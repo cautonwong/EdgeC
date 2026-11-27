@@ -649,6 +649,26 @@ class InventorySelfTest(unittest.TestCase):
             with tempfile.TemporaryDirectory() as out:
                 self.assertEqual(self._main(["--check", "--out", out])[0], 2)
 
+    def test_reverse_gap_drift_exits_2(self):
+        with mock.patch.object(
+            inv, "find_reverse_gaps", return_value=self.reverse_gaps[:-1]
+        ):
+            with tempfile.TemporaryDirectory() as out:
+                self.assertEqual(self._main(["--check", "--out", out])[0], 2)
+
+    def test_alarm_drift_exits_2(self):
+        with mock.patch.object(
+            inv, "alarminfo_counts", return_value=dict(EXPECTED_ALARM, zh_tags=3820)
+        ):
+            with tempfile.TemporaryDirectory() as out:
+                self.assertEqual(self._main(["--check", "--out", out])[0], 2)
+
+    def test_extract_ui_strings_validates_its_output(self):
+        with mock.patch.object(inv, "_extract_schemas", lambda rows, root: None):
+            with self.assertRaises(inv.ValidationError) as raised:
+                inv.extract_ui_strings(inv.REPO_ROOT)
+        self.assertIn("UI category counts", str(raised.exception))
+
     def test_failed_check_does_not_create_out_dir(self):
         broken = self.entries[:-1] + [self.entries[0]]
         with tempfile.TemporaryDirectory() as tmp:
