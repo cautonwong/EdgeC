@@ -52,6 +52,7 @@ add_library(iems_app_lib STATIC
     iems_pf_gate.c
     iems_ev_overload.c
     iems_ev_trigger.c
+    iems_ev_active.c
     iems_pcs_controller.c
     iems_bms_cluster_engine.c
     iems_multi_pcs_dispatcher.c
