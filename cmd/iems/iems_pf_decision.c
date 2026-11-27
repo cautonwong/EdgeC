@@ -98,8 +98,9 @@ iems_pf_decision_t iems_pf_evaluate(const iems_pf_cfg_t *cfg, const iems_pf_stat
     }
 
     if (st.state == IEMS_PF_STATE_DISABLED) {
-        return decision_make(state_reset(IEMS_PF_STATE_STANDBY, in->now_ms), 0.0,
-                             IEMS_PF_REASON_ENABLED);
+        st.state = IEMS_PF_STATE_STANDBY;
+        st.timer = 0u;
+        return decision_make(st, st.q_last, IEMS_PF_REASON_ENABLED);
     }
     if (st.state == IEMS_PF_STATE_FAULT) {
         return decision_make(state_reset(IEMS_PF_STATE_STANDBY, in->now_ms), 0.0,
@@ -123,16 +124,18 @@ iems_pf_decision_t iems_pf_evaluate(const iems_pf_cfg_t *cfg, const iems_pf_stat
     if (fabs(q_al) <= qt) {
         st.state = IEMS_PF_STATE_STANDBY;
         st.timer = 0u;
-        return decision_make(st, 0.0, IEMS_PF_REASON_IN_BAND);
+        return decision_make(st, st.q_last, IEMS_PF_REASON_IN_BAND);
     }
 
     if (st.state == IEMS_PF_STATE_STANDBY) {
-        if (st.timer == 0u) st.timer = in->now_ms + 1u;
+        if (st.timer == 0u) {
+            st.timer = in->now_ms == UINT64_MAX ? UINT64_MAX : in->now_ms + 1u;
+        }
         uint64_t start = st.timer - 1u;
         uint64_t elapsed = in->now_ms > start ? in->now_ms - start : 0u;
         uint64_t delay_ms = resolve_start_delay_ms(cfg->start_delay_s);
         if (elapsed < delay_ms) {
-            return decision_make(st, 0.0, IEMS_PF_REASON_WAITING_START);
+            return decision_make(st, st.q_last, IEMS_PF_REASON_WAITING_START);
         }
         st.state = IEMS_PF_STATE_RUNNING;
     }

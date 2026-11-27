@@ -14,17 +14,17 @@
  *   DISABLED  en_pf_ctrl != 1                         DISABLED  0
  *   DISABLED  reactive_mode == 0                      DISABLED  0
  *   DISABLED  enabled, meter/pf invalid               FAULT     0
- *   DISABLED  enabled, meter valid                    STANDBY   0
+ *   DISABLED  enabled, meter valid                    STANDBY   q_last (first 0)
  *   STANDBY   enable gate fails                       DISABLED  0
  *   STANDBY   meter offline / |pf| > 1 / non-finite   FAULT     0
  *   STANDBY   |P| < p_min_kw                          STANDBY   0
- *   STANDBY   |q_pcc * sigma| <= qt                   STANDBY   0
- *   STANDBY   out of band, elapsed < start_delay_s    STANDBY   0
+ *   STANDBY   |q_pcc * sigma| <= qt                   STANDBY   q_last
+ *   STANDBY   out of band, elapsed < start_delay_s    STANDBY   q_last
  *   STANDBY   out of band, elapsed >= start_delay_s   RUNNING   q_target
  *   RUNNING   enable gate fails                       DISABLED  0
  *   RUNNING   meter offline / |pf| > 1 / non-finite   FAULT     0
  *   RUNNING   |P| < p_min_kw                          STANDBY   0
- *   RUNNING   in band                                 STANDBY   0
+ *   RUNNING   in band                                 STANDBY   q_last
  *   RUNNING   out of band                             RUNNING   q_target
  *   FAULT     enable gate fails                       DISABLED  0
  *   FAULT     meter/pf still bad                      FAULT     0
@@ -32,6 +32,12 @@
  *
  * One transition at most per evaluation. FAULT recovery here only checks the
  * meter; v3 also requires an available PCS, which is outside this module.
+ *
+ * q_last is the last emitted q_target. The ENABLED/IN_BAND/WAITING_START rows
+ * repeat it, so an in-band or waiting tick keeps the PCS on its last command
+ * (v3 strategy_pf_ctrl.c:669-673); every other non-RUNNING row emits 0 and
+ * clears q_last with it. The returned q_target is the actual command, not a
+ * delta, so the caller publishes it on every evaluation.
  *
  * Q target (v3 strategy_pf_ctrl.c:163-193, meter coordinates):
  *
@@ -43,25 +49,30 @@
  *   q_target = q_ref * sigma
  *
  * The band is symmetric in the sigma-aligned frame: in band means
- * |q_pcc * sigma| <= qt. Therefore |q_target| <= q_edge <= qt, and q_target
+ * |q_pcc * sigma| <= qt. A RUNNING q_target is |q_target| <= q_edge <= qt and
  * keeps the measured Q side while pulling it toward the band:
  * sign(q_target) == sign(q_pcc) whenever q_target != 0. It equals sigma only
  * when q_pcc is already on the sigma side. An opposite-side deviation is
- * pulled to -q_edge * sigma, never across zero.
+ * pulled to -q_edge * sigma, never across zero. A held q_last is exempt from
+ * the current band: it was computed against the P at dispatch time.
  *
  * v3 fallbacks applied to the raw settings: |pf_target| outside [0.8, 1.0]
- * becomes +/-0.97 (sign preserved), a non-finite target becomes +0.97,
- * p_min_kw <= 0 or non-finite becomes 2.5, start_delay_s outside [0, 60]
- * becomes 2. pf_deadband (0.02), hold_s (3) and control_cycle_s (2) are
- * carried for parity and later slices; this decision does not use them.
- * control_cycle_s defaults to 2 s because v3's runtime config initializer is
- * 2 (jsonct.c:59); its loader falls back to 1 s only for an out-of-range
- * value (strategy_pf_ctrl.c:106-109), and P5A prefers 1 s.
+ * becomes +/-0.97 (sign preserved; NaN and -Inf become +0.97, where v3 keeps a
+ * defective value), p_min_kw <= 0 or non-finite becomes 2.5 (v3 keeps +Inf;
+ * falling back to 2.5 is safer), start_delay_s outside [0, 60] becomes 2.
+ * Non-finite P/Q/PF forces FAULT, hardening beyond the stated spec.
+ * pf_deadband (0.02), hold_s (3) and control_cycle_s (2) are carried for
+ * parity and later slices; this decision does not use them. control_cycle_s
+ * defaults to 2 s because v3's runtime config initializer is 2 (jsonct.c:59);
+ * its loader falls back to 1 s only for an out-of-range value
+ * (strategy_pf_ctrl.c:106-109), and P5A prefers 1 s. The ticket keeps
+ * p_min_kw at 2.5; v3's jsonct.c:61 runtime value is 5 (recorded residual).
  *
- * Not in this slice: hold, slope/ramp, PID, gain identification,
- * overshoot/no-response detection and per-PCS allocation. STANDBY and FAULT
- * emit q_target 0; v3's PCS hold and FAULT ramp-down belong to the consumer
- * or a later slice. The caller evaluates once per control_cycle_s.
+ * Not in this slice: hold_s timing, slope/ramp, PID, gain identification,
+ * overshoot/no-response detection and per-PCS allocation. v3's PCS-side hold
+ * timer and FAULT ramp-down belong to the consumer or a later slice. The
+ * caller evaluates once per control_cycle_s and publishes the returned
+ * q_target every time.
  */
 
 #ifndef IEMS_PF_DECISION_H
@@ -128,14 +139,16 @@ typedef struct {
 typedef struct {
     iems_pf_status_t state;
     /* 0 = not timing; otherwise the deviation start time + 1, so a start at
-     * now_ms == 0 stays distinguishable from "not timing". */
+     * now_ms == 0 stays distinguishable from "not timing". At
+     * now_ms == UINT64_MAX it saturates instead of wrapping to 0; the delay
+     * then cannot elapse because the caller clock cannot advance further. */
     uint64_t timer;
-    double q_last;    /* mirrors the emitted q_target */
+    double q_last;    /* last emitted q_target (held by ENABLED/IN_BAND/WAITING_START) */
     uint64_t last_ts; /* caller clock at this evaluation */
 } iems_pf_state_t;
 
 typedef struct {
-    double q_target_kvar; /* 0 unless state == RUNNING */
+    double q_target_kvar; /* actual command; see the state table above */
     iems_pf_status_t state;
     iems_pf_reason_t reason;
     iems_pf_state_t next_state;
