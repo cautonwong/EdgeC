@@ -578,6 +578,10 @@ static double rand_power(uint64_t *s) {
     return (double)(next_rand(s) % 400001u) / 1000.0 - 200.0;
 }
 
+static double rand_nonneg_kw(uint64_t *s) {
+    return (double)(next_rand(s) % 200001u) / 1000.0;
+}
+
 static void random_ramp_input(uint64_t *s, double *cfg, double *lim, bool *stable) {
     static const double specials[] = {-5.0, 0.0, 2.0, 2.9, 3.0,   5.0,
                                       10.0, 15.0, 19.9, 20.0, 40.0, 100.0};
@@ -792,13 +796,15 @@ static void test_a13_property(void **state) {
         uint64_t seed = (uint64_t)iter * 2654435761u + 12345u;
 
         /* Ramp: compare against the reference and the repeat call, and check
-         * the observable range. The spec bound current <= max(base, 0) only
-         * holds on the change path; A1(a) shows the fixed branch can exceed a
-         * stale base of 0, so only output >= 0 is asserted here. */
+         * the observable range. States drawn here are non-negative, the
+         * domain the module itself maintains; the spec bound
+         * current <= max(base, 0) still only holds on the change path, since
+         * A1(a) shows the fixed branch can exceed a stale base of 0, so only
+         * output >= 0 is asserted here. */
         {
             iems_bess_expansion_ramp_state_t st = {
-                .current_output_kw = rand_power(&seed) / 4.0,
-                .base_target_kw = rand_power(&seed) / 2.0};
+                .current_output_kw = rand_nonneg_kw(&seed),
+                .base_target_kw = rand_nonneg_kw(&seed)};
             const iems_bess_expansion_ramp_state_t prev = st;
             iems_bess_expansion_ramp_state_t ref = prev;
             iems_bess_expansion_ramp_state_t again = prev;
