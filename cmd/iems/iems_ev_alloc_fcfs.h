@@ -27,11 +27,13 @@
  *
  * BAD_CONFIG (ticket rule 5): NULL in, piles or assigned_kw; count above
  * IEMS_EV_ALLOC_MAX_PILES; a non-finite limit/offline/need/rated/min; a
- * negative limit or offline total. Negative rated or min is also rejected:
- * rule 4 would emit a negative assignment for it, which breaks the
- * non-negative-assigned invariant. BAD_CONFIG writes 0 to all count entries
- * of assigned_kw (when non-NULL) and 0 to remaining_kw. count == 0 is OK with
- * a non-NULL piles/assigned_kw, and remaining_kw may always be NULL.
+ * negative limit, offline total, rated or min. Negative rated or min is
+ * rejected because rule 4 would emit a negative assignment for it, which
+ * breaks the non-negative-assigned invariant. BAD_CONFIG writes 0 to at most
+ * IEMS_EV_ALLOC_MAX_PILES entries of assigned_kw (never more than the module
+ * can index, even when the caller claims a larger count) and 0 to
+ * remaining_kw. count == 0 is OK with a non-NULL piles/assigned_kw, and
+ * remaining_kw may always be NULL.
  */
 
 #ifndef IEMS_EV_ALLOC_FCFS_H

@@ -202,16 +202,14 @@ MISMATCH A3 pile0 actual=90.000000000000 expected=40.000000000000
   pins both readings: limit 50/offline 50 -> remaining 0, and limit
   50/offline 0 -> remaining 50 (invariant 1). The implementation follows the
   invariant; the property test includes count-0 cases with arbitrary limits.
-- Negative `rated_kw` or `min_kw` returns BAD_CONFIG. The ticket's rule 5
-  lists only non-finite values and negative limit/offline, but rule 4 with a
-  negative rated emits a negative assignment, breaking the
-  non-negative-assigned invariant. This extra predicate matches the sibling
-  EV slices' validation style. Remove it if the operator prefers the literal
-  list; no other branch changes.
-- BAD_CONFIG zeroes `assigned_kw` for `count` entries, including
-  `count > 30`, because the input contract documents `assigned_kw` as
-  `count` caller-owned entries. A caller that lies about `count` is out of
-  contract.
+- Negative `rated_kw` or `min_kw` returns BAD_CONFIG. Ticket rule 5
+  explicitly lists both, and rule 4 with a negative rated would emit a
+  negative assignment, breaking the non-negative-assigned invariant. The A8
+  suite pins negative and NaN min plus NaN offline_total.
+- BAD_CONFIG zeroes at most `IEMS_EV_ALLOC_MAX_PILES` entries of
+  `assigned_kw`. The interrogation found that zeroing `count` entries with
+  `count == 31` wrote past a 30-slot caller buffer; the loop is now capped and
+  a 31-slot test pins index 30 untouched.
 - Diff size: production is 169 added lines (header 77, source 91, CMake 1),
   under the ticket's 300-line expectation. Tests add 573 lines (570 + 3
   CMake); the nine vector groups, per-pile printing and the oracle account
@@ -226,3 +224,31 @@ MISMATCH A3 pile0 actual=90.000000000000 expected=40.000000000000
   `evhub_management.c:43-95`.
 - This file replaces the tracked EV-active `verify.md` inherited from
   `8d48e170`; that slice's evidence remains in git history.
+
+## Post-interrogation fix 2026-11-28: rule-5 vectors and the zero cap
+
+Interrogation confirmed the allocator math matches v3 everywhere it could run
+(100k sort cases, branches, offline, determinism), but found two test gaps and
+one out-of-bounds write:
+
+1. Rule-5 clauses were unpinned: dropping the negative-min check or the
+   non-finite offline_total check left the suite green. A8 now feeds negative
+   min, NaN min and NaN offline_total.
+2. BAD_CONFIG zeroed `count` entries; with `count=31` that wrote
+   `assigned[30]`, past a 30-slot buffer (ASAN confirmed). The loop is capped
+   at `IEMS_EV_ALLOC_MAX_PILES`; the 31-slot test now asserts index 30 is
+   untouched.
+
+Red first: `MISMATCH A8 count31 no write past cap actual=0 expected=1`.
+Mutations (red, restored 9/9):
+
+```
+m1a_drop_min_ge        FAILED test_a8_bad_config
+m2_drop_offline_finite FAILED test_a8_bad_config
+m3_write_count         FAILED test_a8_bad_config
+```
+
+m1b (drop only `isfinite(min)`) stays green because `min >= 0` already
+rejects NaN; that clause is redundant, not a gap. Five guards on the fixed
+tree: all rc=0. Logs under `/tmp/p5-03c-ev-alloc-fcfs-verify/fix-*.log` and
+`mutation-fix-*.log`.

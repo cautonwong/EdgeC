@@ -46,7 +46,11 @@ iems_ev_alloc_status_t iems_ev_alloc_fcfs(const iems_ev_alloc_input_t *in) {
 
     if (bad) {
         if (assigned != NULL) {
-            for (size_t i = 0; i < count; i++) assigned[i] = 0.0;
+            /* Never write past the module's own 30-pile cap on rejection: a
+             * caller that claims count > 30 may have sized by the cap. */
+            const size_t zero_count = count < IEMS_EV_ALLOC_MAX_PILES ? count
+                                                                      : IEMS_EV_ALLOC_MAX_PILES;
+            for (size_t i = 0; i < zero_count; i++) assigned[i] = 0.0;
         }
         if (in->remaining_kw != NULL) *in->remaining_kw = 0.0;
         return IEMS_EV_ALLOC_BAD_CONFIG;

@@ -221,12 +221,15 @@ static void test_a8_bad_config(void **state) {
     in.assigned_kw = assigned;
     in.remaining_kw = &remain;
     assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_BAD_CONFIG);
-    for (size_t i = 0; i < 31; i++) {
+    for (size_t i = 0; i < IEMS_EV_ALLOC_MAX_PILES; i++) {
         if (assigned[i] != 0.0) {
             printf("MISMATCH A8 count31 assigned[%zu]=%.3f\n", i, assigned[i]);
         }
         assert_true(assigned[i] == 0.0);
     }
+    /* The rejected call must not write beyond the module's own 30-pile cap,
+     * even though the caller claims 31 entries. */
+    assert_close_msg(assigned[IEMS_EV_ALLOC_MAX_PILES], 1.0, "A8 count31 no write past cap");
     assert_close_msg(remain, 0.0, "A8 count31 remain");
 
     in.count = 2;
@@ -261,6 +264,34 @@ static void test_a8_bad_config(void **state) {
     assert_close_msg(assigned[0], 0.0, "A8 negative limit assigned0");
     assert_close_msg(assigned[1], 0.0, "A8 negative limit assigned1");
     assert_close_msg(remain, 0.0, "A8 negative limit remain");
+
+    printf("A8 negative min\n");
+    piles[1].min_kw = -1.0;
+    assigned[0] = assigned[1] = -1.0;
+    remain = -1.0;
+    in.limit_kw = 100.0;
+    assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_BAD_CONFIG);
+    assert_close_msg(assigned[0], 0.0, "A8 negative min assigned0");
+    assert_close_msg(remain, 0.0, "A8 negative min remain");
+    piles[1].min_kw = 0.0;
+
+    printf("A8 NaN min\n");
+    piles[1].min_kw = NAN;
+    assigned[0] = assigned[1] = -1.0;
+    remain = -1.0;
+    assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_BAD_CONFIG);
+    assert_close_msg(assigned[0], 0.0, "A8 NaN min assigned0");
+    assert_close_msg(remain, 0.0, "A8 NaN min remain");
+    piles[1].min_kw = 0.0;
+
+    printf("A8 NaN offline_total\n");
+    assigned[0] = assigned[1] = -1.0;
+    remain = -1.0;
+    in.offline_total_kw = NAN;
+    assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_BAD_CONFIG);
+    assert_close_msg(assigned[0], 0.0, "A8 NaN offline assigned0");
+    assert_close_msg(remain, 0.0, "A8 NaN offline remain");
+    in.offline_total_kw = 0.0;
 
     printf("A8 negative offline total\n");
     assigned[0] = assigned[1] = -1.0;
