@@ -71,6 +71,19 @@ Class 12 2401 的 A16/A17 是标准自身归属冲突，不在本单范围，保
 `#define DLT698_ACL_MAX_METHODS 12` 改回 8，`CMOCKA_TEST_FILTER=test_slave_class21_esam_dar`
 必须转红；恢复后必须转绿。日志 `mutation-guard.log`。
 
+## 对抗评审退回修订（测试假绿）
+
+- 原溢出用例请求 GET `0x0001` 属性 2，但该属性从未被广告：池界放宽到 2× 时整单
+  仍被 ACL 判 DAR 3，测试假绿。现用例让第一只对象广告属性 2（na=1），其余 99
+  对象不广告属性、各 12 个方法号（共 1200 号 > 1024 B 池）；断言 DAR 3 且
+  `resolve_axdr` 调用 0 次。池界放宽变异时整单被接受、resolver 被调用、响应
+  DAR 6 → 用例红（`test_driver_dlt698.c:1860`，`red-pool-bound.log`）。
+- 新守卫 `DCU-P3-1-acl-pool-bound`：find
+  `(size_t)acl->method_used + (size_t)nm > sizeof(acl->method_ids)` → replace
+  `2u * sizeof(...)`；`run_mutation_guards.py --only` mutated rc=8 红 / restored
+  rc=0 绿，原文件字节与 hash 校验（`mutation-pool-bound.log`）。
+- `ctest -R '^test_driver_dlt698$'` 全绿（`tests-driver.log`）。
+
 ## 验收
 
 `flock /tmp/edgec-land/acceptance.lock` 下串行执行（撞锁等待，不绕过）：
@@ -82,11 +95,13 @@ Class 12 2401 的 A16/A17 是标准自身归属冲突，不在本单范围，保
 dcu-northbound 35 passed（21.93 s）。日志 `acceptance-dcu.log`；报告在
 `/tmp/edgec-land/p3-1-acl-cap/reports/acceptance`。
 
-## 文档漂移（留给 verifier 合入时处理）
+## 文档同步（本轮回写）
 
-`docs/design/DCU_698_OBJECT_MODEL.md` §8.5/§8.6、`DCU_698_DEVIATIONS.md`
-的 Class 18/19/21/23 行、计划 §12.5 仍描述“每对象方法槽 8 / 属性 schema 16”的旧
-HOLD。本单文件边界不含这些文档，证据已给出新口径，合入时同步。
+`DCU_698_OBJECT_MODEL.md` §4.2（每对象 12 B / attr 1..18 / 方法池 1024）、
+Class 12/18/19/21/23 行与 §8.6，以及 `DCU_698_DEVIATIONS.md` 的
+Class 12/18/19/21/23 行已改为新口径：F001 9/10、4307-09 127-129、F100 9-12、
+2301-08 A17/A18 已广告，无来源走 resolver DAR 5；`check_doc_references.py
+--root .` 通过。计划 §12.5 旧句仍留给 verifier 合入时改。
 
 ## 未决
 
