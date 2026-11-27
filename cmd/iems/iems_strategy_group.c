@@ -1,6 +1,6 @@
 /**
  * @file iems_strategy_group.c
- * @brief P5-03d c3: fixed-order arbitration over injected strategy instances.
+ * @brief P5-03d c4: fixed-order arbitration over injected strategy instances.
  */
 
 #include "iems_strategy_group.h"
@@ -10,9 +10,9 @@
 #include <string.h>
 
 static bool group_aliased(const iems_strategy_group_t *g) {
-    const iems_strategy_t *slots[4] = {g->soc_keep, g->economic, g->anti_rev, g->pf};
-    for (size_t i = 0; i < 4; i++) {
-        for (size_t j = i + 1; j < 4; j++) {
+    const iems_strategy_t *slots[5] = {g->soc_keep, g->economic, g->anti_rev, g->pf, g->ev};
+    for (size_t i = 0; i < 5; i++) {
+        for (size_t j = i + 1; j < 5; j++) {
             if (slots[i] != NULL && slots[i] == slots[j]) return true;
         }
     }
@@ -82,6 +82,17 @@ iems_strategy_result_t iems_strategy_group_step(const iems_strategy_group_t *g,
         if (g->pf->ops->step(g->pf->self, in, &q) == IEMS_STRAT_OK) {
             final->setpoints.valid_mask |= q.setpoints.valid_mask & IEMS_STRAT_OUT_PCS_Q;
             final->setpoints.pcs_q_kvar = q.setpoints.pcs_q_kvar;
+        }
+    }
+
+    /* EV is its own channel: adopt only the EV_LIMIT bit and value, so a
+     * reply that also claims P/Q/PV/PF cannot reach those channels. */
+    if (g->ev != NULL) {
+        iems_strategy_output_t e;
+        memset(&e, 0, sizeof e);
+        if (g->ev->ops->step(g->ev->self, in, &e) == IEMS_STRAT_OK) {
+            final->setpoints.valid_mask |= e.setpoints.valid_mask & IEMS_STRAT_OUT_EV_LIMIT;
+            final->setpoints.ev_limit_kw = e.setpoints.ev_limit_kw;
         }
     }
 
