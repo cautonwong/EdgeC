@@ -68,6 +68,7 @@ static void test_over_compensated(void **state) {
         {0.93, 0.90, 0.02, true, "0.93 > 0.92"},
         {-0.95, -0.90, 0.02, true, "|-0.95| > |-0.90|+0.02"},
         {-0.92, 0.90, 0.02, false, "|-0.92| == 0.92 boundary"},
+        {0.5, -0.9, 0.02, false, "target magnitude is abs: 0.5 < 0.92"},
         {0.95, 0.90, 0.00, true, "0.95 > 0.90, zero deadband"},
         {0.90, 0.90, 0.00, false, "equal magnitudes, zero deadband"},
         {NAN, 0.90, 0.02, false, "pf NaN"},
@@ -127,6 +128,10 @@ static void test_noresp_hold_and_clear(void **state) {
     st.noresp_count = 2;
     printf("[A2] dm=0.50 dq=0.00, id=1 -> clear (mutant dm>=0.50 must go red)\n");
     check_noresp("A2", &st, 2, 0.50, 0.00, true, 0, false);
+
+    st.noresp_count = 0;
+    printf("[A2] dm=1.0 dq=0.15 exact dq threshold: strict < -> no increment\n");
+    check_noresp("A2", &st, 0, 1.0, 0.15, false, 0, false);
 
     st.noresp_count = 0;
     printf("[A2] dm=2.0 dq=0.10 id=1: first branch wins -> count 1\n");
@@ -236,6 +241,7 @@ static void test_dispatch_hold(void **state) {
         {102, 100, 3, true, "diff 2 < 3"},
         {103, 100, 3, false, "diff 3 == hold -> inactive"},
         {100, 0, 3, false, "timer 0 means no timer"},
+        {1, 0, 3, false, "timer 0 with now < hold would false-positive without the guard"},
         {99, 100, 3, false, "clock rollback"},
         {100, 100, 0, false, "hold 0"},
         {101, 100, 1, false, "diff 1 == hold 1 -> inactive"},
