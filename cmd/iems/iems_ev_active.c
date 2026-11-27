@@ -17,10 +17,10 @@
  * threshold/ratio/expansion_start is BAD_CONFIG. Equality of max and min is
  * allowed, matching the ticket's strict `max < min`. */
 static bool cfg_valid(const iems_ev_active_cfg_t *cfg) {
-    return isfinite(cfg->min_limit_kw) && isfinite(cfg->max_limit_kw) &&
-           cfg->min_limit_kw >= 0.0 && !(cfg->max_limit_kw < cfg->min_limit_kw) &&
-           isfinite(cfg->add_threshold_kw) && isfinite(cfg->reduce_threshold_kw) &&
-           isfinite(cfg->ratio) && isfinite(cfg->expansion_start_kw);
+    return isfinite(cfg->min_limit_kw) && isfinite(cfg->max_limit_kw) && cfg->min_limit_kw >= 0.0 &&
+           !(cfg->max_limit_kw < cfg->min_limit_kw) && isfinite(cfg->add_threshold_kw) &&
+           isfinite(cfg->reduce_threshold_kw) && isfinite(cfg->ratio) &&
+           isfinite(cfg->expansion_start_kw);
 }
 
 /* v3:643-648 clamps every out-of-range ratio to 1.0. */

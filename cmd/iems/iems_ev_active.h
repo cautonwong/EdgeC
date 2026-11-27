@@ -67,10 +67,7 @@ extern "C" {
 #define IEMS_EV_ACTIVE_DEFAULT_STABLE_DELAY_MS 10000u
 #define IEMS_EV_ACTIVE_DEFAULT_EXIT_DELAY_MS 10000u
 
-typedef enum {
-    IEMS_EV_ACTIVE_OK = 0,
-    IEMS_EV_ACTIVE_BAD_CONFIG
-} iems_ev_active_status_t;
+typedef enum { IEMS_EV_ACTIVE_OK = 0, IEMS_EV_ACTIVE_BAD_CONFIG } iems_ev_active_status_t;
 
 typedef enum {
     IEMS_EV_ACTIVE_DEADBAND = 0,

@@ -72,21 +72,21 @@ static iems_ev_active_input_t input(double cp, double cp_max, double grid, doubl
 }
 
 static void print_state(const char *tag, const iems_ev_active_state_t *st) {
-    printf("%s state={prev=%.3f up=%d/%" PRIu64 " down=%d/%" PRIu64
-           " stable=%d/%" PRIu64 " exit=%d/%" PRIu64 "}",
+    printf("%s state={prev=%.3f up=%d/%" PRIu64 " down=%d/%" PRIu64 " stable=%d/%" PRIu64
+           " exit=%d/%" PRIu64 "}",
            tag, st->prev_target_kw, st->up_trigger, st->up_since_ms, st->down_trigger,
-           st->down_since_ms, st->stable, st->stable_since_ms, st->exit_trigger,
-           st->exit_since_ms);
+           st->down_since_ms, st->stable, st->stable_since_ms, st->exit_trigger, st->exit_since_ms);
 }
 
 static iems_ev_active_decision_t step(const char *tag, const iems_ev_active_cfg_t *cfg,
                                       const iems_ev_active_state_t *state,
                                       iems_ev_active_input_t in) {
     iems_ev_active_decision_t d = iems_ev_active_evaluate(cfg, state, &in);
-    printf("%s cp=%.3f cp_max=%.3f grid=%.3f thr=%.3f max_grid=%.3f ovl=%d bess=%d "
-           "gstable=%d now=%" PRIu64 " ",
-           tag, in.cp_current_kw, in.cp_max_kw, in.grid_kw, in.grid_threshold_kw, in.max_grid_kw,
-           (int)in.grid_overload, (int)in.bess_active, (int)in.grid_power_stable, in.now_ms);
+    printf(
+        "%s cp=%.3f cp_max=%.3f grid=%.3f thr=%.3f max_grid=%.3f ovl=%d bess=%d "
+        "gstable=%d now=%" PRIu64 " ",
+        tag, in.cp_current_kw, in.cp_max_kw, in.grid_kw, in.grid_threshold_kw, in.max_grid_kw,
+        (int)in.grid_overload, (int)in.bess_active, (int)in.grid_power_stable, in.now_ms);
     print_state("", state);
     printf(" -> status=%d target=%.3f inactive=%d reason=%d ", (int)d.status, d.target_kw,
            (int)d.to_inactive, (int)d.reason);
@@ -138,7 +138,8 @@ static void test_a2_up_latch_and_fire(void **unused) {
     iems_ev_active_cfg_t cfg = cfg_default();
     iems_ev_active_state_t st = state_make(100.0);
 
-    iems_ev_active_decision_t d = step("A2-latch", &cfg, &st, input(100, 104, 800, 1000, 800, 1000));
+    iems_ev_active_decision_t d =
+        step("A2-latch", &cfg, &st, input(100, 104, 800, 1000, 800, 1000));
     assert_int_equal(d.status, IEMS_EV_ACTIVE_OK);
     assert_int_equal(d.reason, IEMS_EV_ACTIVE_WAITING_UP);
     assert_close(d.target_kw, 100.0);
@@ -289,7 +290,8 @@ static void test_a8_vehicle_gone(void **unused) {
     st.exit_trigger = true;
     st.exit_since_ms = 40000;
 
-    iems_ev_active_decision_t d = step("A8-fire", &cfg, &st, input(1.0, 104, 800, 1000, 800, 50000));
+    iems_ev_active_decision_t d =
+        step("A8-fire", &cfg, &st, input(1.0, 104, 800, 1000, 800, 50000));
     assert_int_equal(d.status, IEMS_EV_ACTIVE_OK);
     assert_int_equal(d.reason, IEMS_EV_ACTIVE_VEHICLE_GONE);
     assert_close(d.target_kw, 50.0);
@@ -396,9 +398,8 @@ static void test_threshold_and_ratio_clamps(void **unused) {
 static void expect_bad(const char *tag, const iems_ev_active_cfg_t *cfg,
                        const iems_ev_active_state_t *st, const iems_ev_active_input_t *in) {
     iems_ev_active_decision_t d = iems_ev_active_evaluate(cfg, st, in);
-    printf("%s -> status=%d target=%.3f inactive=%d reason=%d next_prev=%.3f\n", tag,
-           (int)d.status, d.target_kw, (int)d.to_inactive, (int)d.reason,
-           d.next_state.prev_target_kw);
+    printf("%s -> status=%d target=%.3f inactive=%d reason=%d next_prev=%.3f\n", tag, (int)d.status,
+           d.target_kw, (int)d.to_inactive, (int)d.reason, d.next_state.prev_target_kw);
     assert_int_equal(d.status, IEMS_EV_ACTIVE_BAD_CONFIG);
     assert_int_equal(d.reason, IEMS_EV_ACTIVE_DEADBAND);
     assert_close(d.target_kw, 0.0);
@@ -475,7 +476,8 @@ static uint64_t rng_next(uint64_t *s) {
 static void test_property_10k(void **unused) {
     (void)unused;
     iems_ev_active_cfg_t cfg = cfg_default();
-    static const double cp_choices[] = {0.0, 0.5, 1.0, 1.0001, 1.5, 10.0, 40.0, 100.0, 100.5, 150.0};
+    static const double cp_choices[] = {0.0,  0.5,  1.0,   1.0001, 1.5,
+                                        10.0, 40.0, 100.0, 100.5,  150.0};
     const size_t cp_count = sizeof(cp_choices) / sizeof(cp_choices[0]);
     uint64_t seed = 0x9E3779B97F4A7C15ULL;
     iems_ev_active_state_t st = {0};
@@ -511,8 +513,7 @@ static void test_property_10k(void **unused) {
         if (in.bess_active && !in.grid_power_stable) unstable_ticks++;
         reason_counts[(int)d.reason]++;
 
-        bool bad = d.status != IEMS_EV_ACTIVE_OK ||
-                   d.next_state.prev_target_kw != d.target_kw ||
+        bool bad = d.status != IEMS_EV_ACTIVE_OK || d.next_state.prev_target_kw != d.target_kw ||
                    (d.next_state.up_trigger && d.next_state.down_trigger) ||
                    !isfinite(d.target_kw) || !isfinite(d.next_state.prev_target_kw) ||
                    d.next_state.exit_trigger != (in.cp_current_kw <= 1.0 && !d.to_inactive) ||
@@ -525,16 +526,16 @@ static void test_property_10k(void **unused) {
         if (bad) {
             violations++;
             if (violations <= 5) {
-                printf("VIOLATION tick=%d cp=%.4f cp_max=%.3f grid=%.3f thr=%.3f "
-                       "max_grid=%.3f ovl=%d bess=%d gstable=%d now=%" PRIu64
-                       " target=%.6f inactive=%d reason=%d next_up=%d next_down=%d "
-                       "next_exit=%d next_prev=%.6f\n",
-                       tick, in.cp_current_kw, in.cp_max_kw, in.grid_kw, in.grid_threshold_kw,
-                       in.max_grid_kw, (int)in.grid_overload, (int)in.bess_active,
-                       (int)in.grid_power_stable, in.now_ms, d.target_kw, (int)d.to_inactive,
-                       (int)d.reason, (int)d.next_state.up_trigger,
-                       (int)d.next_state.down_trigger, (int)d.next_state.exit_trigger,
-                       d.next_state.prev_target_kw);
+                printf(
+                    "VIOLATION tick=%d cp=%.4f cp_max=%.3f grid=%.3f thr=%.3f "
+                    "max_grid=%.3f ovl=%d bess=%d gstable=%d now=%" PRIu64
+                    " target=%.6f inactive=%d reason=%d next_up=%d next_down=%d "
+                    "next_exit=%d next_prev=%.6f\n",
+                    tick, in.cp_current_kw, in.cp_max_kw, in.grid_kw, in.grid_threshold_kw,
+                    in.max_grid_kw, (int)in.grid_overload, (int)in.bess_active,
+                    (int)in.grid_power_stable, in.now_ms, d.target_kw, (int)d.to_inactive,
+                    (int)d.reason, (int)d.next_state.up_trigger, (int)d.next_state.down_trigger,
+                    (int)d.next_state.exit_trigger, d.next_state.prev_target_kw);
             }
         }
         if (d.reason == IEMS_EV_ACTIVE_UP || d.reason == IEMS_EV_ACTIVE_WAITING_UP ||
@@ -544,12 +545,13 @@ static void test_property_10k(void **unused) {
         st = d.next_state;
     }
 
-    printf("property: 10000 ticks, runs=%d overload=%d unstable=%d backwards=%d exits=%d "
-           "reasons[DEADBAND=%d OVERLOAD=%d UP=%d WAITING_UP=%d DOWN=%d WAITING_DOWN=%d "
-           "STABLE=%d VEHICLE_GONE=%d], %d violations\n",
-           runs, overload_ticks, unstable_ticks, backwards, exits, reason_counts[0],
-           reason_counts[1], reason_counts[2], reason_counts[3], reason_counts[4],
-           reason_counts[5], reason_counts[6], reason_counts[7], violations);
+    printf(
+        "property: 10000 ticks, runs=%d overload=%d unstable=%d backwards=%d exits=%d "
+        "reasons[DEADBAND=%d OVERLOAD=%d UP=%d WAITING_UP=%d DOWN=%d WAITING_DOWN=%d "
+        "STABLE=%d VEHICLE_GONE=%d], %d violations\n",
+        runs, overload_ticks, unstable_ticks, backwards, exits, reason_counts[0], reason_counts[1],
+        reason_counts[2], reason_counts[3], reason_counts[4], reason_counts[5], reason_counts[6],
+        reason_counts[7], violations);
     assert_int_equal(violations, 0);
     assert_true(runs > 0);
     assert_true(overload_ticks > 0);
