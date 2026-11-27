@@ -359,6 +359,32 @@ static int _load_lc_user_cfgs(iems_app_t *app, const char *config_dir, char *err
     return iems_lc_user_cfgs_load(&lc_port, &app->lc_user_cfgs, err, err_size);
 }
 
+/* P6-04b/P2-02a/P1-07a: an explicit EDGE_CONFIG_DIR is fail-closed; any loader
+ * error aborts boot so control writes never route from a half-loaded config. */
+static int _load_startup_configs(iems_app_t* app, const char* config_dir) {
+    char config_err[256];
+    if (iems_config_load_apply(config_dir, app->db_service, config_err, sizeof(config_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS config load failed at %s: %s; boot aborted", config_dir,
+                  config_err);
+        return -1;
+    }
+    /* P2-02a: 转换后的 ems/lc 设置；坏文件与 device/port 一样拒启。 */
+    char pcs_err[256];
+    if (_load_pcs_settings(app, config_dir, pcs_err, sizeof(pcs_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS pcs settings load failed at %s: %s; boot aborted",
+                  config_dir, pcs_err);
+        return -1;
+    }
+    /* P1-07a: per-LC 点位覆盖；坏文件与 device/port 一样拒启。 */
+    char lc_err[256];
+    if (_load_lc_user_cfgs(app, config_dir, lc_err, sizeof(lc_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS lc user cfg load failed at %s: %s; boot aborted",
+                  config_dir, lc_err);
+        return -1;
+    }
+    return 0;
+}
+
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     if (!loop) return NULL;
 
@@ -448,27 +474,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
 
     /* P6-04b: 显式配置了 EDGE_CONFIG_DIR 就 fail closed: 错误路由会把控制写落到错误从站。 */
     if (cfg && cfg->config_dir && cfg->config_dir[0]) {
-        char config_err[256];
-        if (iems_config_load_apply(cfg->config_dir, app->db_service, config_err,
-                                   sizeof(config_err)) != 0) {
-            LOG_ERROR(LOG_CAT_CORE, "IEMS config load failed at %s: %s; boot aborted",
-                      cfg->config_dir, config_err);
-            iems_app_destroy(app);
-            return NULL;
-        }
-        /* P2-02a: 转换后的 ems/lc 设置；坏文件与 device/port 一样拒启。 */
-        char pcs_err[256];
-        if (_load_pcs_settings(app, cfg->config_dir, pcs_err, sizeof(pcs_err)) != 0) {
-            LOG_ERROR(LOG_CAT_CORE, "IEMS pcs settings load failed at %s: %s; boot aborted",
-                      cfg->config_dir, pcs_err);
-            iems_app_destroy(app);
-            return NULL;
-        }
-        /* P1-07a: per-LC 点位覆盖；坏文件与 device/port 一样拒启。 */
-        char lc_err[256];
-        if (_load_lc_user_cfgs(app, cfg->config_dir, lc_err, sizeof(lc_err)) != 0) {
-            LOG_ERROR(LOG_CAT_CORE, "IEMS lc user cfg load failed at %s: %s; boot aborted",
-                      cfg->config_dir, lc_err);
+        if (_load_startup_configs(app, cfg->config_dir) != 0) {
             iems_app_destroy(app);
             return NULL;
         }
