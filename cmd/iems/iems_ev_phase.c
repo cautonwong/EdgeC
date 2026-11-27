@@ -40,13 +40,15 @@ iems_ev_phase_decision_t iems_ev_phase_evaluate(const iems_ev_phase_cfg_t *cfg,
             };
             const iems_ev_trigger_decision_t td =
                 iems_ev_trigger_evaluate(&cfg->trigger_cfg, &prev->trigger, &trigger_in);
-            if (td.status == IEMS_EV_TRIGGER_BAD_CONFIG) {
+            if (td.status != IEMS_EV_TRIGGER_OK) {
+                /* BAD_CONFIG, or NOT_INACTIVE from a corrupt INACTIVE state
+                 * whose trigger.active is set: keep the state, report bad. */
                 return bad_config(prev);
             }
             decision.target_kw = td.target_kw;
             decision.trigger_reason = td.reason;
             decision.next_state.trigger = td.next_state;
-            if (td.status == IEMS_EV_TRIGGER_OK && td.active) {
+            if (td.active) {
                 decision.phase = IEMS_EV_PHASE_ACTIVE;
                 decision.next_state.phase = IEMS_EV_PHASE_ACTIVE;
                 decision.next_state.trigger.active = false;
@@ -63,7 +65,7 @@ iems_ev_phase_decision_t iems_ev_phase_evaluate(const iems_ev_phase_cfg_t *cfg,
                 .recover_delay_ms = cfg->overload_recover_delay_ms,
             };
             const iems_ev_overload_input_t overload_in = {
-                .grid_kw = in->grid_kw,
+                .grid_kw = in->grid_apparent_kw, /* v3:570 appr_power */
                 .now_ms = in->now_ms,
             };
             const iems_ev_overload_decision_t od =

@@ -841,6 +841,9 @@ static void test_a8_property_10k(void **unused) {
         }
         in.cp_max_kw = rng_between(0.0, 600.0);
         in.grid_kw = rng_between(0.0, 1400.0);
+        /* v3 overload uses apparent power (:570), the other stages active
+         * power (:651); keep them mostly equal but sometimes divergent. */
+        in.grid_apparent_kw = (rng_next() % 8 == 0) ? rng_between(0.0, 1400.0) : in.grid_kw;
         in.grid_threshold_kw = bad_threshold ? NAN : rng_between(900.0, 1100.0);
         in.max_grid_kw = rng_between(0.0, 1000.0);
         in.bess_active = (rng_next() & 1u) != 0;
