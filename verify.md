@@ -1,278 +1,153 @@
-# P5-03b-c3 verify: coordinator plan from typed EMS settings
+# P5-03d-c2 verify evidence
 
-Unit goal: `ems_cfg.json`'s typed `tou[]` converts to `iems_td_period_t[]`
-(target power, per-slot SOC bounds), the coordinator exposes settable global
-SOC bounds (default 10/95), and a periods entry runs the same single
-`iems_td_evaluate` decision as the old planner entry. No production wiring,
-JSON parsing, demand-config mapping, or price mapping.
+Unit: per-file presence on the typed PCS settings loader + typed adapter into
+`iems_strategy_priority_resolve_lc`.
+Ticket (five-column spec / contract): `/home/edge/migration/p5-03d-c2-priority-loader-adapter-2026-11-27.md`.
+Worktree: `/tmp/iems-p5-03d-c2/wt`; branch `worktree-P5-03d-c2`; base `feat/iems 58c2998b`.
+Red SHA: `8649e066`. Green SHA: `b4480c22`.
 
-Baseline: `worktree-P5-03b-c2` `433985d0`. Prior c2 evidence is preserved at
-that commit; this file covers c3 only.
+Logs: `/tmp/p5-03d-c2-verify/` (configure.log, red.log, green.log,
+green-*-direct.log, mutation-*.log, final-*.log, guard-*.log).
+This file is untracked at the worktree root; it is evidence, not a code change.
 
-## Commits
+## Expected-value derivation (independent of the implementation)
 
-- Red: `1e5fce72bfcabd188f3ebb5ffbe0d0f17723eada` (headers, -1 stubs, tests, CMake)
-- Green: `009e23a519a3885fe373b4f64cd9ca20902011d9` (converter, setter, periods entry, old entry delegation)
+Source: the ticket's five columns and `docs/design/strategy-classification.md`
+§6/§6.1, both written before this code.
 
-Diff `433985d0..HEAD`: 8 files, +647/-9 (ticket expected <500; see Deviations).
+| Rule (spec) | Consequence used as expectation |
+| --- | --- |
+| per-LC: override > base > ABSENT (§6, 业务规则 2) | override 60 and base 80 both present: result value is 60, source `LC_OVERRIDE` |
+| both present and different: `conflict=true`, high wins, never averaged (§6) | the 60/80 case also yields `conflict=true`; 80/80 yields `conflict=false` |
+| 0 is a legal configured value, not ABSENT (业务规则 3) | override 0 + base 80: `OK`, value 0, source `LC_OVERRIDE`, `conflict=true` |
+| ABSENT is only the return code; `source` says which side supplied (§6) | no override + base 80: `OK`, value 80, source `LC_BASE`; both absent: `ABSENT` with `{0, ABSENT, false, false}` |
+| presence and value come from the same settings (数据形状, 不变量) | `lc_present=false` with a zeroed `lc` and no override: `ABSENT`, never `LC_BASE 0` |
+| override entry mapping: type 0 -> int, type 1 -> double; other types are BAD_INPUT (业务规则 2) | type 2 entry: `BAD_INPUT`; non-finite double: `BAD_INPUT`; `out` reset |
+| `deprecated_used` is always false for the LC resolver (§6, 不变量) | asserted false on every successful LC case |
+| golden `lc_devs/LC1..LC5` PowerLimit is type 1 / 80; golden `lc/lc_cfg.json` PowerLimit is int 80 | all five resolve to `OK`, value 80, source `LC_OVERRIDE`, `conflict=false` |
 
-## Expected values derived from the spec, not the implementation
+The verifier can re-derive the load-bearing case independently: override 60
+(type 0 int) vs base 80 -> higher priority override supplies 60, values differ
+so `conflict=true`, return code `OK`, `deprecated_used=false`.
 
-### A1 conversion, hand derivation
+## Commands (run inside `/tmp/iems-p5-03d-c2/wt`)
 
-`tou[0] = {St 0:00, En 8:00, Power -100, SOCLower 5, SOCUpper 90}`:
-start `0*3600 + 0*60 = 0`; end `8*3600 + 0*60 = 28800`; target `-100`;
-soc_min `5`; soc_max `90`; price NONE.
-
-`tou[1] = {St 8:00, En 11:30, Power 100, SOCLower 10, SOCUpper -1}`:
-start `8*3600 = 28800`; end `11*3600 + 30*60 = 39600 + 1800 = 41400`;
-target `100`; soc_min `10`; `SOCUpperLimit == -1` -> soc_max `100`; price NONE.
-
-Order preserved, `count = 2`, `err = ""` (house loader convention clears err
-on entry, `cmd/iems/iems_pcs_settings.c:225`).
-
-### A2 time validity and zero length
-
-- `00:00-00:00` and `08:00-08:00`: `start_sec == end_sec`, v3 never matched
-  them and the module would read a non-zero `start == end` as the whole day.
-  Skipped; the only output is `08:00-24:00` with end `86400`.
-- `EnHour 24` is legal only with `EnMin 0` (v3 `jsonct.c:595` builds
-  `end_time` the same way; the module accepts `end_sec <= 86400`).
-  `StHour 24`, `EnHour 25`, `StMin/EnMin 60`, and negative fields are invalid.
-- A bad later slot rejects the whole table: the valid prefix is not written.
-
-### A4 SOC gate, hand derivation
-
-v3 `get_current_plan` (`jsonct.c:609-616`): `soclower = max(global_min,
-SocLower)`, `socup = min(global_max, SocUp)`; `SocUp == -1` means global.
-Module (c2 semantics): discharge blocked when `soc <= soclower`, charge
-blocked when `soc >= socup`.
-
-Global bounds 15/85 (via `iems_coordinator_set_soc_bounds`, standing in for
-`ems.SOCmin/SOCmax`), period does not narrow:
-- charge -100 at soc 12: `12 < 85` -> -100 (the floor does not block charge).
-- charge -100 at soc 86: `86 >= 85` -> 0 (ceiling blocks charge).
-- discharge +100 at soc 14: `14 <= 15` -> 0.
-- discharge +100 at soc 15: `15 <= 15` -> 0.
-- discharge +100 at soc 16: `16 > 15` -> +100.
-
-Per-slot bounds 15/85 with coordinator defaults 10/95:
-`floor = max(10, 15) = 15`, `ceiling = min(95, 85) = 85`, so the same five
-expected values hold. This is the reading the "ignore per-slot SOC" mutation
-must redden.
-
-### A5 old entry equals new entry
-
-Default planner period table (spec rule 2) is supplied to the new entry
-explicitly. 18 scenarios cover the minute-boundary table (07:59, 08:00,
-11:29, 11:30, 13:59, 14:00, 16:59, 17:00, 20:59, 21:00, 00:00, 23:59) and the
-SOC gates (02:00 at 94.9/95/96, 09:00 at 10.1/10/8). Old target, new target
-and the spec expected value must all match.
-
-### A6 setter
-
-`init` writes 10/95. `set_soc_bounds(15, 85)` writes and returns 0.
-`(-1, 100)`, `(15, 15)`, `(20, 10)`, `(NaN, 85)`, `(15, +inf)`, NULL coord
-return -1 and leave the fields unchanged. `(0, 100)` is legal.
-
-### Verifier's independent derivation
-
-Derive one of these from the spec and compare with the raw run:
-
-1. New entry at 11:30: `iems_td_second_of_day(11, 30) = 11*3600 + 30*60 + 1 =
-   41401`. Slot 08:00-11:30 has end 41400, so `41401 <= 41400` is false; slot
-   11:30-14:00 has start 41400, so `41401 > 41400` is true -> -80.
-2. A4 per-slot discharge at soc 15: `floor = max(10, 15) = 15`, `soc <= floor`
-   -> 0.
-3. A1 `tou[1]` end: `11*3600 + 30*60 = 41400`.
-
-## Red run (tests committed before the implementation)
-
-```
-cmake --build build --target test_iems_coordinator_settings test_iems_tou_demand \
-  test_iems_business_engines test_iems_energy_strategy -j2   # rc=0
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-  -R 'test_iems_coordinator_settings|test_iems_tou_demand|test_iems_business_engines|test_iems_energy_strategy' \
-  --output-on-failure                                         # rc=8
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build --target test_iems_strategy_priority_cfg test_iems_strategy_priority test_iems_pcs_settings -j2
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_strategy_priority_cfg|test_iems_strategy_priority|test_iems_pcs_settings' --output-on-failure
+python3 ci/scripts/check_no_dynamic_memory.py --root .
+python3 ci/scripts/check_stack_usage.py --root .
+python3 ci/scripts/check_alloc_null.py --root .
+python3 ci/scripts/check_component_boundary.py --root .
+python3 ci/scripts/check_plane_isolation.py --root .
 ```
 
-Raw (`/tmp/p5-03b-c3-verify/red-ctest.log`):
+Build used `-j2` per the night-batch rule. Configure rc=0; all builds rc=0.
+No compiler warning came from the changed files (the only warning in the build
+log is the pre-existing third-party `open62541` one).
+
+## Red (SHA 8649e066)
+
+`red.log`: focused ctest rc=8, `33% tests passed, 2 tests failed out of 3`;
+`test_iems_strategy_priority` passed (resolver unchanged), failures were:
 
 ```
-1/4 Test #132: test_iems_business_engines .......   Passed
-2/4 Test #135: test_iems_tou_demand .............***Failed
-[==========] tests: 21 test(s) run.
-[  PASSED  ] 19 test(s).
-[  FAILED  ] tests: 2 test(s), listed below:
-[  FAILED  ] test_coordinator_periods_matches_planner
-[  FAILED  ] test_coordinator_periods_null_table
-3/4 Test #136: test_iems_coordinator_settings ...***Failed
-[==========] tests: 8 test(s) run.
-[  PASSED  ] 1 test(s).
-[  FAILED  ] tests: 7 test(s), listed below:
-4/4 Test #273: test_iems_energy_strategy ........   Passed
+138 - test_iems_strategy_priority_cfg (Failed)   7 of 9 cases:
+  test_golden_override_matches_base
+  test_override_beats_base_conflict
+  test_equal_override_and_base_no_conflict
+  test_base_only_when_override_missing
+  test_override_zero_is_a_value
+  test_settings_null_uses_override
+  test_bad_input
+242 - test_iems_pcs_settings (Failed)            1 of 10 cases:
+  test_presence_tracks_each_file
 ```
 
-Raw first failures (`red-ctest.log`):
+Sample red line (`red.log`), stub always returning ABSENT:
 
 ```
-A1 rc=-1 count=0 err='stale' p0={0,0,0.0,0.0,0.0,0} ...
-[  ERROR   ] --- -1 != 0
-A5 07:59 soc=50.0 expected -100.0 old=-100.0 new=0.0
-[  ERROR   ] --- -1 != 0
+[prio-cfg] override 60 vs base 80  override=type0 int 60 base=80 -> rc=ABSENT value=0 source=ABSENT deprecated_used=0 conflict=0
 ```
 
-The 7 red settings tests are A1, A2 zero-length, A2 invalid times, A3, A4
-global, A4 per-slot, A6. The one passing red test is the NULL-argument test,
-which the -1 stubs already satisfy. All 19 pre-existing `test_iems_tou_demand`
-tests and both older coordinator test binaries stay green on the baseline, so
-existing asserted values are unchanged.
+The two adapter cases that passed in red are the both-absent paths
+(`test_both_absent`, `test_lc_present_false_never_yields_base_zero`), where the
+stub's ABSENT answer happens to match. The failing set still covers A2-A6.
 
-## Green run (implementation)
+## Green (SHA b4480c22)
 
-Same build command; then:
-
-```
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-  -R 'test_iems_coordinator_settings|test_iems_tou_demand|test_iems_business_engines|test_iems_energy_strategy' \
-  --output-on-failure                                         # rc=0
-```
-
-Raw (`/tmp/p5-03b-c3-verify/green-ctest.log`):
+`final-ctest.log`: rc=0, `100% tests passed, 0 tests failed out of 3`.
+Direct binary logs (input and result printed per case):
 
 ```
-1/4 Test #132: test_iems_business_engines .......   Passed
-2/4 Test #135: test_iems_tou_demand .............   Passed
-3/4 Test #136: test_iems_coordinator_settings ...   Passed
-4/4 Test #273: test_iems_energy_strategy ........   Passed
-100% tests passed, 0 tests failed out of 4
+test_iems_strategy_priority_cfg  9 test(s), PASSED 9
+test_iems_strategy_priority     17 test(s), PASSED 17
+test_iems_pcs_settings          10 test(s), PASSED 10
 ```
 
-Direct binary runs (`/tmp/p5-03b-c3-verify/green-settings-direct.log`,
-`green-tou-direct.log`):
+Representative green lines (`green-cfg-direct.log`):
 
 ```
-A1 rc=0 count=2 err='' p0={0,28800,-100.0,5.0,90.0,0} p1={28800,41400,100.0,10.0,100.0,0}
-A2 zero-length+24:00 rc=0 count=1 err='' p0={28800,86400,-100.0}
-A2 invalid[0] St=24:0 En=8:0 rc=-1 count=0 err='tou[0] time out of range'
-A2 invalid[1] St=0:0 En=24:30 rc=-1 count=0 err='tou[0] time out of range'
-A2 invalid prefix rc=-1 count=0 err='tou[1] time out of range' untouched=111/333.0
-A3 tou_count=7 rc=-1 count=0 err='tou_count 7 exceeds 6'
-A3 cap=0 rc=-1 count=0 err='cap is 0'
-A3 tou_count>cap rc=-1 count=0 err='tou_count 2 exceeds cap 1'
-A4 global charge soc12=-100.0 soc86=0.0
-A4 global discharge soc14=0.0 soc15=0.0 soc16=100.0
-A4 per-slot charge soc12=-100.0 soc86=0.0
-A4 per-slot discharge soc14=0.0 soc16=100.0
-defaults soc_min=10.0 soc_max=95.0
-[==========] tests: 8 test(s) run.
-[  PASSED  ] 8 test(s).
-A5 07:59 soc=50.0 expected -100.0 old=-100.0 new=-100.0
-...
-A5 09:00 soc=10.0 expected 0.0 old=0.0 new=0.0
-[==========] tests: 21 test(s) run.
-[  PASSED  ] 21 test(s).
+[prio-cfg] LC1                       override=type1 double 80 base=80 -> rc=OK value=80 source=LC_OVERRIDE deprecated_used=0 conflict=0
+[prio-cfg] override 60 vs base 80    override=type0 int 60 base=80 -> rc=OK value=60 source=LC_OVERRIDE deprecated_used=0 conflict=1
+[prio-cfg] override 80 vs base 80    override=type1 double 80 base=80 -> rc=OK value=80 source=LC_OVERRIDE deprecated_used=0 conflict=0
+[prio-cfg] NULL override, base 80    override=ABSENT base=80 -> rc=OK value=80 source=LC_BASE deprecated_used=0 conflict=0
+[prio-cfg] both absent               override=ABSENT base=ABSENT -> rc=ABSENT value=0 source=ABSENT deprecated_used=0 conflict=0
+[prio-cfg] override 0 vs base 80     override=type0 int 0 base=80 -> rc=OK value=0 source=LC_OVERRIDE deprecated_used=0 conflict=1
+[prio-cfg] override 0, no base       override=type1 double 0 base=ABSENT -> rc=OK value=0 source=LC_OVERRIDE deprecated_used=0 conflict=0
+[prio-cfg] override 60, NULL settings override=type1 double 60 base=ABSENT -> rc=OK value=60 source=LC_OVERRIDE deprecated_used=0 conflict=0
+[prio-cfg] lc_present=0, lc zero     override=ABSENT base=ABSENT -> rc=ABSENT value=0 source=ABSENT deprecated_used=0 conflict=0
+[prio-cfg] entry type 2              override=type2 invalid base=80 -> rc=BAD_INPUT value=0 source=ABSENT deprecated_used=0 conflict=0
+[prio-cfg] override NaN              override=type1 double nan base=80 -> rc=BAD_INPUT value=0 source=ABSENT deprecated_used=0 conflict=0
 ```
 
-## Guards (A8)
+`green-pcs-direct.log`: `test_presence_tracks_each_file` OK; 10/10 pass
+(both-absent double false, ems-only, lc-only, golden both true, `loaded`
+unchanged).
 
-All five ticket guards, run at the green commit:
+## Mutation table (A7)
 
-```
-python3 ci/scripts/check_no_dynamic_memory.py --root .      # rc=0
-python3 ci/scripts/check_stack_usage.py --root .            # rc=0
-python3 ci/scripts/check_alloc_null.py --root .             # rc=0
-python3 ci/scripts/check_component_boundary.py --root .     # rc=0
-python3 ci/scripts/check_plane_isolation.py --root .        # rc=0
-```
+Each mutant was applied on top of green, built, run, then restored with
+`git checkout --` and rebuilt green. Logs in `/tmp/p5-03d-c2-verify/`.
 
-Each printed its clean line (logs `/tmp/p5-03b-c3-verify/guard-*.log`), e.g.
-`[ZERO_DYNAMIC_MEMORY_GUARD] No new violations.`
+| Mutant | Change | Red evidence | Restored |
+| --- | --- | --- | --- |
+| A | override value 0 treated as absent (`*override_key == 0` -> NULL) | `mutation-a-zero-as-absent.log` rc=1, 1 failed: `test_override_zero_is_a_value`; observed `override 0 vs base 80 -> rc=OK value=80 source=LC_BASE conflict=0` | `mutation-a-restored.log` rc=0, 9/9 |
+| B | swap precedence (base passed as the high key) | `mutation-b-base-wins.log` rc=4, 4 failed: `test_override_beats_base_conflict`, `test_base_only_when_override_missing`, `test_override_zero_is_a_value`, `test_settings_null_uses_override`; observed `override 60 vs base 80 -> value=80 source=LC_OVERRIDE` | `mutation-b-restored.log` rc=0, 9/9 |
+| C | average on conflict | `mutation-c-averaged.log` rc=2, 2 failed: `test_override_beats_base_conflict` (observed value 70), `test_override_zero_is_a_value` (observed value 40) | `mutation-c-restored.log` rc=0, 9/9 |
 
-## Mutations (A7)
+## Guards (final tree)
 
-Each was applied to the green tree, built, and run; the file was then restored
-and the focused tests re-run green. Logs under `/tmp/p5-03b-c3-verify/`.
+All five ticket guards rc=0 on the final tree (`final-guard-*.log`):
+`check_no_dynamic_memory`, `check_stack_usage`, `check_alloc_null`,
+`check_component_boundary`, `check_plane_isolation`.
 
-| # | mutation | red test(s) | log | restore |
-| --- | --- | --- | --- | --- |
-| a | converter: `SOCUpperLimit == -1 -> 0.0` | `test_plan_from_ems_a1` | `mutation-a.log` | `mutation-a-restore.log` 8/8 |
-| b | converter: zero-length skip removed | `test_plan_from_ems_a2_zero_length_and_end_of_day` | `mutation-b.log` | `mutation-b-restore.log` 8/8 |
-| c | converter: per-slot SOC written as 0/100 | `test_plan_from_ems_a4_per_slot_bounds` (and A1) | `mutation-c.log` | `mutation-c-restore.log` 8/8 |
-| d | old entry drops the converted table (`period_count = 0`) | `test_coordinator_periods_matches_planner` plus all old-entry tests | `mutation-d.log` | `mutation-d-restore.log`, ctest 4/4 |
+## Deviations
 
-Raw red lines:
+1. The red commit declares `ems_present/lc_present` on `iems_pcs_settings_t`
+   because the presence test cannot compile without the data shape; the loader
+   wiring is the green commit. The red run is therefore a runtime red (7 adapter
+   + 1 presence failures), not a build error.
+2. A2 loads the real golden `lc_devs/LC1..LC5` typed output read-only from
+   `tools/migration/golden/lc` and builds the base from the golden
+   `lc/lc_cfg.json` value (PowerLimit 80) as a typed `settings` struct. The
+   `lc_cfg` loading path itself (including the presence flag) is covered by
+   `test_iems_pcs_settings.c`, not round-tripped a second time here.
+3. Diff size: 487 added lines across 8 files, of which the new test file is 321.
+   Under the ~500 `/interrogate` threshold, above the <400 expectation.
 
-```
-mutation-a: A1 ... p1={28800,41400,100.0,10.0,0.0,0}  -> FAILED test_plan_from_ems_a1
-mutation-b: A2 zero-length+24:00 rc=0 count=3 p0={0,0,50.0} -> FAILED
-mutation-c: A4 global stays green; FAILED test_plan_from_ems_a1,
-            test_plan_from_ems_a4_per_slot_bounds
-mutation-d: A5 07:59 expected -100.0 old=0.0 new=-100.0 -> FAILED
-```
+## Residuals (out of scope, per ticket)
 
-Mutation (d) is a drift stand-in: it keeps the delegation call but hands the
-new entry an empty table, which is the observable effect of the old entry no
-longer sharing the single converted plan.
-
-## Decisions and deviations
-
-1. **Diff size**: +647/-9, over the ticket's "<500 expected". 372 lines are
-   the acceptance tests (A1-A6, evidence prints, and both A4 readings); no
-   production code is speculative. Kept the tests over the soft size estimate.
-2. **Negative time fields are invalid**: the spec names only `> 23` / `> 59`
-   upper bounds, but `iems_ems_tou_t` fields are `int32_t` and the loader does
-   not bound them. A negative hour/minute cannot form a valid second-of-day,
-   so the converter rejects it (`tou[i] time out of range`) rather than
-   casting to a huge `uint32_t`. Fail-closed, tested.
-3. **A4 covers two readings**: the ticket names `ems.SOCmin/SOCmax` (global)
-   while mutation (c) targets per-slot SOC. Both are tested with the same
-   expected values: global 15/85 through `set_soc_bounds`, and per-slot 15/85
-   through the converter with default global bounds.
-4. **err is cleared on entry/success**, matching the house loaders
-   (`iems_pcs_settings.c:225`); `err` may be NULL or `err_size` 0, in which
-   case writing is skipped. The spec lists only `ems/periods/count` as
-   required non-NULL.
-5. **`cap == 0` is always -1**, including `tou_count == 0`, as the spec
-   literally lists it.
-6. **`count` is zeroed before argument validation** where the pointer is
-   valid; `count == NULL` returns -1 without writing.
-7. **Fail-closed means zero writes**: the converter validates every slot
-   before the write loop; a bad later slot leaves even the valid prefix
-   untouched (tested with sentinels).
-8. **Old entry**: `iems_coordinator_evaluate_cycle` still validates `coord`,
-   converts the planner with the unchanged static `planner_to_periods`
-   (zero-length drop preserved), and delegates. `planner == NULL` or
-   `is_schedule_enabled == false` passes an empty table. Existing asserted
-   values in `test_iems_business_engines.c` and `test_iems_energy_strategy.c`
-   are untouched and green.
-9. **New entry validates `periods` before mutating coordinator state**:
-   `periods == NULL && period_count > 0` returns -1 with no field/window/PID
-   update; `periods == NULL && period_count == 0` is the disabled-schedule
-   case and returns 0.
-10. **SOC bounds live only in the coordinator**: defaults are written by
-    `iems_coordinator_init`; a caller that zeroes the struct without init gets
-    0/0 and the module's gate behavior is the caller's error.
-
-## Residuals
-
-- Production callers (`iems_node.c`, app loop) are not wired to the converter
-  or the periods entry; the test stands in for the future `ems.SOCmin/SOCmax`
-  -> `set_soc_bounds` wiring. No JSON parsing, demand-config mapping, price
-  lookup, or `main.c`/`iems_app.c` change (non-goals).
-- The anti-reverse "battery full" branch still compares `battery_soc < 95.0`
-  as a literal (existing behavior outside this ticket); it is not driven by
-  `coord->soc_max_pct`.
-- Per the brief, this run did not execute full ctest, arch gates, ASAN,
-  fanalyzer, or anything in `/home/edge/EdgeC`. No push, no merge.
-- The verifier should re-derive Section "Verifier's independent derivation"
-  and re-run the focused command; the mutation logs are evidence for test
-  sensitivity, not for expected values.
-
-## Post-interrogation fix (2026-11-27)
-
-One adversary confirmed three findings:
-1. CONFIRMED HIGH: the settable charge ceiling was bypassed by the anti-reverse branch's hard literal 95.0. `iems_microgrid_coordinator.c` now uses `coord->soc_max_pct`; `test_coordinator_anti_reverse_respects_soc_ceiling` (bounds 15/85, SOC 86, 25 kW surplus) asserts target 0 and PV limit 175. Mutation (revert to 95.0) red; restored green (`mutation-ceiling*.log`).
-2. CONFIRMED LOW: `count == NULL` returned -1 without an err reason; the converter now writes "count is NULL"; the test asserts `strstr(err, "count")`. Mutation (drop the message) red; restored green (`mutation-count-null*.log`).
-3. CONFIRMED doc: the zero-length skip was justified as "v3 never matched"; that is false for a non-midnight `start == end` (v3's cross-day branch reads it as all-day). The skip is a deliberate EdgeC choice, matching the c2 planner conversion; the ticket and header comments now say so. No code change.
-- Parity probes: 13,271,040 time cases and 3,360 SOC clamp cases, 0 mismatches. No other behavior findings.
+- EMS deprecated production path is not connected: the typed
+  `iems_ems_settings_t` carries only current keys, and the converter drops
+  deprecated keys, so `iems_prio_from_ems_cfg` is not added. It becomes possible
+  when the converter carries deprecated information or the loader accepts the
+  legacy keys. The EMS resolver stays covered by `test_iems_strategy_priority.c`.
+- `price_class` is not connected.
+- The adapter is not wired into the coordinator or the strategy loop; no
+  production caller of `iems_prio_from_lc_cfg` exists yet.
+- Only `PowerLimit` is adapted; other per-LC keys (`Installedcab_coeff` etc.)
+  and per-LC multiplicity are untouched.
+- The adapter reads the base only from `settings->lc_present` per the ticket;
+  callers must pass the presence flag and the value from the same load.
