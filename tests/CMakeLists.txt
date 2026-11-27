@@ -430,6 +430,14 @@ add_edge_test(test_iems_pf_safety test_iems_pf_safety.c)
 target_include_directories(test_iems_pf_safety PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_pf_safety PRIVATE iems_app_lib)
 
+add_edge_test(test_iems_pf_safety test_iems_pf_safety.c)
+target_include_directories(test_iems_pf_safety PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_link_libraries(test_iems_pf_safety PRIVATE iems_app_lib)
+
+add_edge_test(test_iems_pf_dispatch test_iems_pf_dispatch.c)
+target_include_directories(test_iems_pf_dispatch PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_link_libraries(test_iems_pf_dispatch PRIVATE iems_app_lib)
+
 add_edge_test(test_ekf_soc test_ekf_soc.c)
 add_edge_test(test_mpc_dispatcher test_mpc_dispatcher.c)
 add_edge_test(test_sparkplug_b test_sparkplug_b.c)
