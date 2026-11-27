@@ -230,3 +230,7 @@ Last lines: `[ZERO_DYNAMIC_MEMORY_GUARD] No new violations.`,
 - `/tmp/iems-p5-03c-pf-gain/wt/tests/test_iems_pf_gain.c` (new tests)
 - `/tmp/iems-p5-03c-pf-gain/wt/cmd/iems/CMakeLists.txt` (add source)
 - `/tmp/iems-p5-03c-pf-gain/wt/tests/CMakeLists.txt` (add test target)
+
+## Post-interrogation fix (2026-11-27)
+
+The PF stack adversary found that the tests' `assert_float_equal(..., 1e-12)` casts both operands to float, so a 1e-8 error in `effective`/`landing` still passed. Replaced every golden float assert in this file with `assert_double_near` (double `fabs` compare at EPS 1e-12). Mutation `+1e-8` in `iems_pf_gain_effective` now fails `test_effective` and `test_landing`; restored green (`/tmp/p5-03c-pf-gain-verify/mutation-1e8*.log`). Also corrected the header's settle attribution: the first-sample seeding is this module's ticket rule, not v3 (v3 starts prev_q at 0 and can count a first zero sample).

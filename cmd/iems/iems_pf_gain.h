@@ -33,11 +33,12 @@
  * sigma is the pf_target sign, supplied by the caller. A NULL state or any
  * non-finite input returns 0.0.
  *
- * Settle (v3 pf_track_q_pcc_settle/pf_output_settled, strategy_pf_ctrl.c:
- * 224-235): the first finite q_pcc only seeds prev_q, so it never settles.
- * Later samples count consecutive |q_pcc - prev_q| < SETTLE_EPS (exactly
- * SETTLE_EPS does not settle) and saturate at UINT32_MAX. settled means
- * still_count >= SETTLE_N.
+ * Settle (ticket rule 6/A8): the first finite q_pcc only seeds prev_q here,
+ * so it never settles. v3 pf_track_q_pcc_settle/pf_output_settled
+ * (strategy_pf_ctrl.c:224-235) starts prev_q at 0, so it can count a first
+ * zero sample; that seeding difference is deliberate. Later samples count
+ * consecutive |q_pcc - prev_q| < SETTLE_EPS (exactly SETTLE_EPS does not
+ * settle) and saturate at UINT32_MAX. settled means still_count >= SETTLE_N.
  */
 
 #ifndef IEMS_PF_GAIN_H
