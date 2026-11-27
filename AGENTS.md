@@ -53,6 +53,11 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 - 对抗评审只报能用运行证明的发现（命令、实际输出、按意图应得的输出）；verifier 逐条复跑，只保留可复现且违背意图的发现，再打回实现方。风格、命名与需要未来改动才成立的推测不计。
 - 评审发现的缺陷与普通缺陷同规则：同一次改动里补可执行守卫或正反夹具，并登记 `ci/scripts/run_guard_selftest.py`。
 
+#### 规格先行与独立预期（DCU 单元起执行）
+
+- 规格先行：写代码前先写五栏规格，放单元 brief 或 `docs/evidence/DCU-<ID>/spec.md`。五栏是业务规则（输入到输出的判断）、不变量（任何时刻必须成立的状态）、可观测输出（DAR、GET 回读、ACL 广告、对象列表/会话字节、日志、ELF section 等用户或协议能看到的值）、验收判据（每条输出的期望值）、非目标（本单元明确不做的部分）。实现、测试与 `verify.md` 引用同一份规格；规格有歧义时停在规格，不带歧义实现。
+- 独立预期：测试的期望值必须来自规格，不能从实现代码或新实现输出反推。verifier 至少独立推导一个期望值，把推导过程写进 `verify.md`；baseline/treatment 对照只证明差异存在，不证明期望值正确；实现方写的断言不能单独作为独立证据。
+
 ### 架构约束
 
 - 依赖方向：外层依赖内层；domain 不依赖框架、数据库、UI。用 `check_plane_isolation.py`、`check_component_boundary.py`、`check_product_build_graph.py` 强制，不在本文重复。
