@@ -1,0 +1,688 @@
+/**
+ * @file test_iems_ev_run.c
+ * @brief P5-03c behavior tests for the two-step pure EV run entry.
+ *
+ * Expected values come from the ticket five-column spec, v3
+ * src/ems/evhub_management.c:700-735 and 789-833, and the plan/setpoints
+ * vectors documented in their own tests, never from a run of this
+ * implementation:
+ *   A1: FCFS A1 vector, limit 100, two online piles need 10 / rated 5 / min 2
+ *       with times 20 and 10, plus one valid offline pile (offline_power 3)
+ *       and one invalid pile. FCFS first pass [5,5]; base need-fill raises both
+ *       to 10; remaining 80, idle 0. Control on: online value 10 (assigned),
+ *       the offline pile writes 3, the invalid pile is not written.
+ *   A2: the same vector with control off: the online value is rated 5, not
+ *       assigned 10; the offline pile still writes 3.
+ *   A3: AVG A2 vector, limit 100 -> assigned [10,30], remaining 60,
+ *       no_weight false; control on writes value [10,30].
+ *   A4: FOLLOW_NEED A3 vector, limit 100 -> assigned [0,99], remaining 1; base
+ *       does not run; control on writes [0,99] (a 0 assigned is still written).
+ *   A5: every bad-config trigger returns BAD_CONFIG, zeroes min(count,30)
+ *       outputs and leaves the piles unchanged.
+ *   A6: 10k generated groups compared with the direct plan stage plus the spec
+ *       setpoint mapping; 0 counterexamples.
+ *
+ * The A1 vector keeps offline_total_kw 0, matching the plan slice's A1 vector;
+ * offline_total is a caller input and the offline pile's offline_power does not
+ * enter the plan stage.
+ */
+
+#include <cmocka.h>
+#include <math.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "iems_ev_alloc_plan.h"
+#include "iems_ev_run.h"
+
+#define EPS 1e-9
+#define PROPERTY_CASES 10000
+#define RUN_MAX IEMS_EV_RUN_MAX_PILES
+#define OUT_MAX (RUN_MAX + 1)
+
+typedef struct {
+    double assigned[OUT_MAX];
+    bool write[OUT_MAX];
+    double value[OUT_MAX];
+    double remaining;
+    uint32_t idle;
+    bool no_weight;
+} run_out_t;
+
+static iems_ev_run_pile_t run_pile_make(bool valid, bool offline, double need, double rated,
+                                        double min, double real, double offline_power,
+                                        int64_t time_a, int64_t time_b) {
+    iems_ev_run_pile_t pile = {0};
+    pile.valid = valid;
+    pile.offline = offline;
+    pile.need_kw = need;
+    pile.rated_kw = rated;
+    pile.min_kw = min;
+    pile.real_power_kw = real;
+    pile.offline_power_kw = offline_power;
+    pile.charge_time_a_s = time_a;
+    pile.charge_time_b_s = time_b;
+    return pile;
+}
+
+static void assert_close_msg(double actual, double expected, const char *what) {
+    if (!(fabs(actual - expected) <= EPS)) {
+        fail_msg("%s: actual %.12f expected %.12f", what, actual, expected);
+    }
+}
+
+static const char *strategy_name(iems_ev_plan_strategy_t strategy) {
+    switch (strategy) {
+        case IEMS_EV_PLAN_FCFS:
+            return "FCFS";
+        case IEMS_EV_PLAN_AVG:
+            return "AVG";
+        case IEMS_EV_PLAN_FOLLOW_NEED:
+            return "FOLLOW_NEED";
+    }
+    return "INVALID";
+}
+
+/* The plan stage called directly; the entry under test composes it with the
+ * setpoint stage, so this is the independent expected assigned/remaining. */
+static iems_ev_plan_status_t plan_stage(const iems_ev_run_pile_t *piles, size_t count,
+                                        iems_ev_plan_strategy_t strategy, double limit_kw,
+                                        double offline_total_kw, double *assigned_kw,
+                                        double *remaining_kw, uint32_t *idle_count,
+                                        bool *no_weight) {
+    iems_ev_plan_pile_t mapped[OUT_MAX];
+    for (size_t i = 0; i < count; i++) {
+        mapped[i].valid = piles[i].valid;
+        mapped[i].offline = piles[i].offline;
+        mapped[i].need_kw = piles[i].need_kw;
+        mapped[i].rated_kw = piles[i].rated_kw;
+        mapped[i].min_kw = piles[i].min_kw;
+        mapped[i].real_power_kw = piles[i].real_power_kw;
+        mapped[i].charge_time_a_s = piles[i].charge_time_a_s;
+        mapped[i].charge_time_b_s = piles[i].charge_time_b_s;
+    }
+    iems_ev_plan_io_t io = {0};
+    io.strategy = strategy;
+    io.piles = mapped;
+    io.count = count;
+    io.limit_kw = limit_kw;
+    io.offline_total_kw = offline_total_kw;
+    io.assigned_kw = assigned_kw;
+    io.remaining_kw = remaining_kw;
+    io.idle_count = idle_count;
+    io.no_weight = no_weight;
+    return iems_ev_alloc_plan(&io);
+}
+
+static iems_ev_run_status_t run_entry(const iems_ev_run_pile_t *piles, size_t count,
+                                      iems_ev_plan_strategy_t strategy, double limit_kw,
+                                      double offline_total_kw, bool control_enabled,
+                                      run_out_t *out) {
+    for (size_t i = 0; i < OUT_MAX; i++) {
+        out->assigned[i] = -1.0;
+        out->write[i] = true;
+        out->value[i] = -1.0;
+    }
+    out->remaining = -1.0;
+    out->idle = 99;
+    out->no_weight = true;
+
+    iems_ev_run_io_t io = {0};
+    io.strategy = strategy;
+    io.piles = piles;
+    io.count = count;
+    io.limit_kw = limit_kw;
+    io.offline_total_kw = offline_total_kw;
+    io.control_enabled = control_enabled;
+    io.assigned_kw = out->assigned;
+    io.write = out->write;
+    io.value_kw = out->value;
+    io.remaining_kw = &out->remaining;
+    io.idle_count = &out->idle;
+    io.no_weight = &out->no_weight;
+    return iems_ev_alloc_run(&io);
+}
+
+/* v3 mapping read straight from the ticket rules, independent of the
+ * setpoint module. */
+static void spec_setpoint(const iems_ev_run_pile_t *pile, double assigned, bool control,
+                          bool *write, double *value) {
+    if (!pile->valid) {
+        *write = false;
+        *value = 0.0;
+    } else if (pile->offline) {
+        *write = true;
+        *value = pile->offline_power_kw;
+    } else {
+        *write = true;
+        *value = control ? assigned : pile->rated_kw;
+    }
+}
+
+static void print_case(const char *tag, const iems_ev_run_pile_t *piles, size_t count,
+                       iems_ev_plan_strategy_t strategy, bool control,
+                       const double *plan_assigned, double plan_remaining, uint32_t plan_idle,
+                       bool plan_no_weight, const run_out_t *out) {
+    printf("%s strategy=%s control=%d count=%zu\n", tag, strategy_name(strategy), (int)control,
+           count);
+    printf("  plan assigned=[");
+    for (size_t i = 0; i < count; i++) printf("%s%.12g", i == 0 ? "" : ", ", plan_assigned[i]);
+    printf("] remaining=%.12g idle=%u no_weight=%d\n", plan_remaining, plan_idle,
+           (int)plan_no_weight);
+    printf("  run  assigned=[");
+    for (size_t i = 0; i < count; i++) printf("%s%.12g", i == 0 ? "" : ", ", out->assigned[i]);
+    printf("] remaining=%.12g idle=%u no_weight=%d\n", out->remaining, out->idle,
+           (int)out->no_weight);
+    for (size_t i = 0; i < count; i++) {
+        printf("  pile[%zu] valid=%d offline=%d need=%.3f rated=%.3f min=%.3f "
+               "offline_power=%.3f -> write=%d value=%.3f\n",
+               i, (int)piles[i].valid, (int)piles[i].offline, piles[i].need_kw,
+               piles[i].rated_kw, piles[i].min_kw, piles[i].offline_power_kw,
+               (int)out->write[i], out->value[i]);
+    }
+}
+
+/* A1: FCFS plan [10,10] / remaining 80, then control-on setpoints. */
+static void test_a1_fcfs_plan_then_setpoints(void **state) {
+    (void)state;
+    const iems_ev_run_pile_t piles[4] = {
+        run_pile_make(true, false, 10.0, 5.0, 2.0, 5.0, 0.0, 20, 0),
+        run_pile_make(true, false, 10.0, 5.0, 2.0, 5.0, 0.0, 10, 0),
+        run_pile_make(true, true, 10.0, 9.0, 2.0, 5.0, 3.0, 15, 0),
+        run_pile_make(false, false, 10.0, 9.0, 2.0, 5.0, 4.0, 0, 0),
+    };
+    double plan_assigned[OUT_MAX] = {0};
+    double plan_remaining = -1.0;
+    uint32_t plan_idle = 99;
+    bool plan_no_weight = true;
+    assert_int_equal((int)plan_stage(piles, 4, IEMS_EV_PLAN_FCFS, 100.0, 0.0, plan_assigned,
+                                     &plan_remaining, &plan_idle, &plan_no_weight),
+                     (int)IEMS_EV_PLAN_OK);
+
+    run_out_t out;
+    const iems_ev_run_status_t status =
+        run_entry(piles, 4, IEMS_EV_PLAN_FCFS, 100.0, 0.0, true, &out);
+    print_case("A1", piles, 4, IEMS_EV_PLAN_FCFS, true, plan_assigned, plan_remaining, plan_idle,
+               plan_no_weight, &out);
+    assert_int_equal((int)status, (int)IEMS_EV_RUN_OK);
+
+    assert_close_msg(out.assigned[0], 10.0, "A1 assigned0");
+    assert_close_msg(out.assigned[1], 10.0, "A1 assigned1");
+    assert_close_msg(out.assigned[2], 0.0, "A1 offline assigned");
+    assert_close_msg(out.remaining, 80.0, "A1 remaining");
+    assert_int_equal(out.idle, 0u);
+    assert_false(out.no_weight);
+
+    assert_true(out.write[0]);
+    assert_close_msg(out.value[0], 10.0, "A1 online value follows assigned");
+    assert_true(out.write[1]);
+    assert_close_msg(out.value[1], 10.0, "A1 online value follows assigned");
+    assert_true(out.write[2]);
+    assert_close_msg(out.value[2], 3.0, "A1 offline value follows offline_power");
+    assert_false(out.write[3]);
+    assert_close_msg(out.value[3], 0.0, "A1 invalid not written");
+
+    for (size_t i = 0; i < 4; i++) assert_int_equal((int)out.write[i], (int)piles[i].valid);
+    for (size_t i = 4; i < OUT_MAX; i++) {
+        assert_close_msg(out.assigned[i], -1.0, "A1 assigned beyond count untouched");
+        assert_true(out.write[i]);
+        assert_close_msg(out.value[i], -1.0, "A1 value beyond count untouched");
+    }
+}
+
+/* A2: control off maps an online pile to rated, not to assigned. */
+static void test_a2_control_off_maps_rated(void **state) {
+    (void)state;
+    const iems_ev_run_pile_t piles[4] = {
+        run_pile_make(true, false, 10.0, 5.0, 2.0, 5.0, 0.0, 20, 0),
+        run_pile_make(true, false, 10.0, 5.0, 2.0, 5.0, 0.0, 10, 0),
+        run_pile_make(true, true, 10.0, 9.0, 2.0, 5.0, 3.0, 15, 0),
+        run_pile_make(false, false, 10.0, 9.0, 2.0, 5.0, 4.0, 0, 0),
+    };
+    double plan_assigned[OUT_MAX] = {0};
+    double plan_remaining = -1.0;
+    uint32_t plan_idle = 99;
+    bool plan_no_weight = true;
+    assert_int_equal((int)plan_stage(piles, 4, IEMS_EV_PLAN_FCFS, 100.0, 0.0, plan_assigned,
+                                     &plan_remaining, &plan_idle, &plan_no_weight),
+                     (int)IEMS_EV_PLAN_OK);
+
+    run_out_t out;
+    const iems_ev_run_status_t status =
+        run_entry(piles, 4, IEMS_EV_PLAN_FCFS, 100.0, 0.0, false, &out);
+    print_case("A2", piles, 4, IEMS_EV_PLAN_FCFS, false, plan_assigned, plan_remaining, plan_idle,
+               plan_no_weight, &out);
+    assert_int_equal((int)status, (int)IEMS_EV_RUN_OK);
+
+    assert_close_msg(out.assigned[0], 10.0, "A2 assigned unchanged by setpoints");
+    assert_close_msg(out.assigned[1], 10.0, "A2 assigned unchanged by setpoints");
+    assert_close_msg(out.remaining, 80.0, "A2 remaining");
+    assert_int_equal(out.idle, 0u);
+    assert_false(out.no_weight);
+
+    assert_true(out.write[0]);
+    assert_close_msg(out.value[0], 5.0, "A2 control off uses rated, not assigned");
+    assert_true(out.write[1]);
+    assert_close_msg(out.value[1], 5.0, "A2 control off uses rated, not assigned");
+    assert_true(out.write[2]);
+    assert_close_msg(out.value[2], 3.0, "A2 offline still follows offline_power");
+    assert_false(out.write[3]);
+    assert_close_msg(out.value[3], 0.0, "A2 invalid not written");
+}
+
+/* A3: AVG plan [10,30] / remaining 60; control-on values follow assigned. */
+static void test_a3_avg_plan_then_setpoints(void **state) {
+    (void)state;
+    const iems_ev_run_pile_t piles[2] = {
+        run_pile_make(true, false, 10.0, 20.0, 1.0, 5.0, 0.0, 10, 0),
+        run_pile_make(true, false, 30.0, 40.0, 2.0, 5.0, 0.0, 30, 0),
+    };
+    double plan_assigned[OUT_MAX] = {0};
+    double plan_remaining = -1.0;
+    uint32_t plan_idle = 99;
+    bool plan_no_weight = true;
+    assert_int_equal((int)plan_stage(piles, 2, IEMS_EV_PLAN_AVG, 100.0, 0.0, plan_assigned,
+                                     &plan_remaining, &plan_idle, &plan_no_weight),
+                     (int)IEMS_EV_PLAN_OK);
+
+    run_out_t out;
+    const iems_ev_run_status_t status =
+        run_entry(piles, 2, IEMS_EV_PLAN_AVG, 100.0, 0.0, true, &out);
+    print_case("A3", piles, 2, IEMS_EV_PLAN_AVG, true, plan_assigned, plan_remaining, plan_idle,
+               plan_no_weight, &out);
+    assert_int_equal((int)status, (int)IEMS_EV_RUN_OK);
+
+    assert_close_msg(out.assigned[0], 10.0, "A3 assigned0");
+    assert_close_msg(out.assigned[1], 30.0, "A3 assigned1");
+    assert_close_msg(out.remaining, 60.0, "A3 remaining");
+    assert_int_equal(out.idle, 0u);
+    assert_false(out.no_weight);
+
+    assert_true(out.write[0]);
+    assert_close_msg(out.value[0], 10.0, "A3 value follows assigned");
+    assert_true(out.write[1]);
+    assert_close_msg(out.value[1], 30.0, "A3 value follows assigned");
+}
+
+/* A4: FOLLOW_NEED plan [0,99] / remaining 1; base does not run. */
+static void test_a4_follow_need_plan_then_setpoints(void **state) {
+    (void)state;
+    const iems_ev_run_pile_t piles[2] = {
+        run_pile_make(true, false, 1.0, 100.0, 5.0, 5.0, 0.0, 20, 0),
+        run_pile_make(true, false, 99.0, 100.0, 1.0, 5.0, 0.0, 10, 0),
+    };
+    double plan_assigned[OUT_MAX] = {0};
+    double plan_remaining = -1.0;
+    uint32_t plan_idle = 99;
+    bool plan_no_weight = true;
+    assert_int_equal((int)plan_stage(piles, 2, IEMS_EV_PLAN_FOLLOW_NEED, 100.0, 0.0,
+                                     plan_assigned, &plan_remaining, &plan_idle, &plan_no_weight),
+                     (int)IEMS_EV_PLAN_OK);
+
+    run_out_t out;
+    const iems_ev_run_status_t status =
+        run_entry(piles, 2, IEMS_EV_PLAN_FOLLOW_NEED, 100.0, 0.0, true, &out);
+    print_case("A4", piles, 2, IEMS_EV_PLAN_FOLLOW_NEED, true, plan_assigned, plan_remaining,
+               plan_idle, plan_no_weight, &out);
+    assert_int_equal((int)status, (int)IEMS_EV_RUN_OK);
+
+    assert_close_msg(out.assigned[0], 0.0, "A4 assigned0");
+    assert_close_msg(out.assigned[1], 99.0, "A4 assigned1");
+    assert_close_msg(out.remaining, 1.0, "A4 remaining");
+    assert_int_equal(out.idle, 0u);
+    assert_false(out.no_weight);
+
+    assert_true(out.write[0]);
+    assert_close_msg(out.value[0], 0.0, "A4 zero assigned still written");
+    assert_true(out.write[1]);
+    assert_close_msg(out.value[1], 99.0, "A4 value follows assigned");
+}
+
+typedef struct {
+    iems_ev_run_pile_t piles[OUT_MAX];
+    double assigned[OUT_MAX];
+    bool write[OUT_MAX];
+    double value[OUT_MAX];
+    double remaining;
+    uint32_t idle;
+    bool no_weight;
+    iems_ev_run_io_t io;
+} fixture_t;
+
+static void fixture_reset(fixture_t *f, size_t count) {
+    for (size_t i = 0; i < OUT_MAX; i++) {
+        f->piles[i] = run_pile_make(true, false, 10.0, 20.0, 1.0, 5.0, 3.0, 10, 0);
+        f->assigned[i] = -1.0;
+        f->write[i] = true;
+        f->value[i] = -1.0;
+    }
+    f->remaining = -1.0;
+    f->idle = 99;
+    f->no_weight = true;
+    f->io = (iems_ev_run_io_t){0};
+    f->io.strategy = IEMS_EV_PLAN_FCFS;
+    f->io.piles = f->piles;
+    f->io.count = count;
+    f->io.limit_kw = 100.0;
+    f->io.offline_total_kw = 0.0;
+    f->io.control_enabled = true;
+    f->io.assigned_kw = f->assigned;
+    f->io.write = f->write;
+    f->io.value_kw = f->value;
+    f->io.remaining_kw = &f->remaining;
+    f->io.idle_count = &f->idle;
+    f->io.no_weight = &f->no_weight;
+}
+
+static void check_bad(const char *tag, fixture_t *f) {
+    iems_ev_run_pile_t before[OUT_MAX];
+    const size_t count = f->io.count;
+    memcpy(before, f->piles, count * sizeof(before[0]));
+
+    assert_int_equal((int)iems_ev_alloc_run(&f->io), (int)IEMS_EV_RUN_BAD_CONFIG);
+
+    const size_t bounded = count < RUN_MAX ? count : RUN_MAX;
+    for (size_t i = 0; i < bounded; i++) {
+        if (f->io.assigned_kw != NULL) assert_close_msg(f->assigned[i], 0.0, tag);
+        if (f->io.write != NULL) assert_false(f->write[i]);
+        if (f->io.value_kw != NULL) assert_close_msg(f->value[i], 0.0, tag);
+    }
+    for (size_t i = bounded; i < count; i++) {
+        if (f->io.assigned_kw != NULL) assert_close_msg(f->assigned[i], -1.0, tag);
+        if (f->io.write != NULL) assert_true(f->write[i]);
+        if (f->io.value_kw != NULL) assert_close_msg(f->value[i], -1.0, tag);
+    }
+    if (f->io.remaining_kw != NULL) assert_close_msg(f->remaining, 0.0, tag);
+    if (f->io.idle_count != NULL) assert_int_equal(f->idle, 0u);
+    if (f->io.no_weight != NULL) assert_false(f->no_weight);
+    assert_memory_equal(before, f->piles, count * sizeof(before[0]));
+    printf("%s -> BAD_CONFIG, outputs zeroed min(count,30), piles unchanged\n", tag);
+}
+
+/* A5: every validation trigger is BAD_CONFIG with the all-or-nothing clear. */
+static void test_a5_bad_config(void **state) {
+    (void)state;
+    fixture_t f;
+
+    printf("A5 NULL io\n");
+    assert_int_equal((int)iems_ev_alloc_run(NULL), (int)IEMS_EV_RUN_BAD_CONFIG);
+
+    fixture_reset(&f, 1);
+    f.io.piles = NULL;
+    check_bad("A5 NULL piles", &f);
+
+    fixture_reset(&f, 1);
+    f.io.assigned_kw = NULL;
+    check_bad("A5 NULL assigned", &f);
+
+    fixture_reset(&f, 1);
+    f.io.write = NULL;
+    check_bad("A5 NULL write", &f);
+
+    fixture_reset(&f, 1);
+    f.io.value_kw = NULL;
+    check_bad("A5 NULL value", &f);
+
+    fixture_reset(&f, RUN_MAX + 1);
+    check_bad("A5 count 31", &f);
+
+    fixture_reset(&f, 1);
+    f.io.strategy = (iems_ev_plan_strategy_t)3;
+    check_bad("A5 strategy 3", &f);
+
+    fixture_reset(&f, 1);
+    f.io.strategy = (iems_ev_plan_strategy_t)-1;
+    check_bad("A5 strategy -1", &f);
+
+    fixture_reset(&f, 1);
+    f.io.limit_kw = NAN;
+    check_bad("A5 NaN limit", &f);
+
+    fixture_reset(&f, 1);
+    f.io.limit_kw = INFINITY;
+    check_bad("A5 inf limit", &f);
+
+    fixture_reset(&f, 1);
+    f.io.limit_kw = -1.0;
+    check_bad("A5 negative limit", &f);
+
+    fixture_reset(&f, 1);
+    f.io.offline_total_kw = -1.0;
+    check_bad("A5 negative offline total", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].need_kw = NAN;
+    check_bad("A5 NaN need", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].need_kw = -1.0;
+    check_bad("A5 negative need", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].rated_kw = -1.0;
+    check_bad("A5 negative rated", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].min_kw = NAN;
+    check_bad("A5 NaN min", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].real_power_kw = -1.0;
+    check_bad("A5 negative real power", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].real_power_kw = INFINITY;
+    check_bad("A5 inf real power", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].charge_time_a_s = -1;
+    check_bad("A5 negative time A", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].charge_time_b_s = -1;
+    check_bad("A5 negative time B", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].offline_power_kw = NAN;
+    check_bad("A5 NaN offline power", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].offline_power_kw = INFINITY;
+    check_bad("A5 inf offline power", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].offline_power_kw = -1.0;
+    check_bad("A5 negative offline power", &f);
+
+    fixture_reset(&f, 1);
+    f.piles[0].valid = false;
+    f.piles[0].offline_power_kw = NAN;
+    check_bad("A5 NaN offline power on invalid pile", &f);
+}
+
+static uint32_t rng_state = 0x5E7B01C3u;
+
+static uint32_t next_rand(void) {
+    rng_state = rng_state * 1664525u + 1013904223u;
+    return rng_state;
+}
+
+static double pick_kw(void) {
+    static const double values[] = {0.0,  1e-6, 0.001, 0.5,   1.0,   2.0,   5.0,
+                                    10.0, 20.0, 50.0,  100.0, 500.0, 1000.0};
+    if (next_rand() % 4 == 0) return (double)(next_rand() % 100000u) / 100.0;
+    return values[next_rand() % (sizeof(values) / sizeof(values[0]))];
+}
+
+static int64_t pick_time(void) {
+    static const int64_t values[] = {0, 1, 2, 9, 10, 20, 100, 600, 3600};
+    return values[next_rand() % (sizeof(values) / sizeof(values[0]))];
+}
+
+static void generate_case(iems_ev_run_pile_t *piles, size_t *count,
+                          iems_ev_plan_strategy_t *strategy, bool *control, double *limit_kw,
+                          double *offline_total_kw) {
+    const uint32_t shape = next_rand() % 6;
+    *count = shape == 0 ? 0 : shape == 1 ? 1 : RUN_MAX;
+    *strategy = (iems_ev_plan_strategy_t)(next_rand() % 3);
+    *control = next_rand() & 1u;
+    for (size_t i = 0; i < *count; i++) {
+        piles[i] = run_pile_make(next_rand() % 4 != 0, next_rand() % 5 == 0, pick_kw(), pick_kw(),
+                                 pick_kw(), pick_kw(), pick_kw(), pick_time(), pick_time());
+    }
+    *limit_kw = pick_kw();
+    *offline_total_kw = pick_kw();
+}
+
+static unsigned property_case(unsigned iter) {
+    iems_ev_run_pile_t piles[OUT_MAX];
+    size_t count = 0;
+    iems_ev_plan_strategy_t strategy = IEMS_EV_PLAN_FCFS;
+    bool control = false;
+    double limit_kw = 0.0;
+    double offline_total_kw = 0.0;
+    generate_case(piles, &count, &strategy, &control, &limit_kw, &offline_total_kw);
+
+    iems_ev_run_pile_t before[OUT_MAX];
+    memcpy(before, piles, count * sizeof(before[0]));
+
+    double plan_assigned[OUT_MAX] = {0};
+    double plan_remaining = -1.0;
+    uint32_t plan_idle = 99;
+    bool plan_no_weight = true;
+    const iems_ev_plan_status_t plan_status =
+        plan_stage(piles, count, strategy, limit_kw, offline_total_kw, plan_assigned,
+                   &plan_remaining, &plan_idle, &plan_no_weight);
+
+    run_out_t first;
+    const iems_ev_run_status_t status =
+        run_entry(piles, count, strategy, limit_kw, offline_total_kw, control, &first);
+    run_out_t second;
+    const iems_ev_run_status_t status_again =
+        run_entry(piles, count, strategy, limit_kw, offline_total_kw, control, &second);
+
+    unsigned violations = 0;
+    const char *why = "";
+    if (plan_status != IEMS_EV_PLAN_OK) {
+        violations++;
+        why = "direct plan stage failed";
+    }
+    if (status != IEMS_EV_RUN_OK || status_again != IEMS_EV_RUN_OK) {
+        violations++;
+        why = "run status";
+    }
+    for (size_t i = 0; i < count; i++) {
+        bool expected_write = false;
+        double expected_value = 0.0;
+        spec_setpoint(&before[i], plan_assigned[i], control, &expected_write, &expected_value);
+        if (!isfinite(first.assigned[i]) || first.assigned[i] < 0.0) {
+            violations++;
+            why = "assigned not finite non-negative";
+        }
+        if (fabs(first.assigned[i] - plan_assigned[i]) > EPS) {
+            violations++;
+            why = "assigned differs from plan stage";
+        }
+        if (first.write[i] != expected_write) {
+            violations++;
+            why = "write differs from spec";
+        }
+        if (first.value[i] != expected_value) {
+            violations++;
+            why = "value differs from spec";
+        }
+        if (first.write[i] != before[i].valid) {
+            violations++;
+            why = "write != valid";
+        }
+        if (!before[i].valid && first.value[i] != 0.0) {
+            violations++;
+            why = "invalid value";
+        }
+        if (first.assigned[i] != second.assigned[i] || first.write[i] != second.write[i] ||
+            first.value[i] != second.value[i]) {
+            violations++;
+            why = "not deterministic";
+        }
+    }
+    if (!isfinite(first.remaining) || first.remaining < 0.0) {
+        violations++;
+        why = "remaining not finite non-negative";
+    }
+    if (fabs(first.remaining - plan_remaining) > EPS) {
+        violations++;
+        why = "remaining differs from plan stage";
+    }
+    if (first.idle != plan_idle) {
+        violations++;
+        why = "idle differs from plan stage";
+    }
+    if (first.no_weight != plan_no_weight) {
+        violations++;
+        why = "no_weight differs from plan stage";
+    }
+    for (size_t i = count; i < OUT_MAX; i++) {
+        if (first.assigned[i] != -1.0 || !first.write[i] || first.value[i] != -1.0) {
+            violations++;
+            why = "outputs beyond count changed";
+        }
+    }
+    if (memcmp(before, piles, count * sizeof(before[0])) != 0) {
+        violations++;
+        why = "piles modified";
+    }
+    if (violations > 0) {
+        printf("property iter=%u strategy=%s count=%zu control=%d status=%d/%d violations=%u %s\n",
+               iter, strategy_name(strategy), count, (int)control, (int)status, (int)status_again,
+               violations, why);
+        for (size_t i = 0; i < count && i < 4; i++) {
+            printf("  pile[%zu] valid=%d offline=%d need=%.6g rated=%.6g min=%.6g real=%.6g "
+                   "offline_power=%.6g\n",
+                   i, (int)piles[i].valid, (int)piles[i].offline, piles[i].need_kw,
+                   piles[i].rated_kw, piles[i].min_kw, piles[i].real_power_kw,
+                   piles[i].offline_power_kw);
+        }
+        printf("  limit=%.6g offline_total=%.6g run_assigned0=%.12g plan_assigned0=%.12g "
+               "remaining=%.12g plan_remaining=%.12g\n",
+               limit_kw, offline_total_kw, first.assigned[0], plan_assigned[0], first.remaining,
+               plan_remaining);
+    }
+    return violations;
+}
+
+/* A6: 10k random groups (0/1/30 piles, three strategies, both control modes)
+ * against the direct plan stage and the spec setpoint mapping. */
+static void test_a6_property_10k(void **state) {
+    (void)state;
+    rng_state = 0x5E7B01C3u;
+    unsigned failing_cases = 0;
+    unsigned failures = 0;
+    for (unsigned iter = 0; iter < PROPERTY_CASES; iter++) {
+        const unsigned violations = property_case(iter);
+        if (violations > 0) {
+            failing_cases++;
+            failures += violations;
+        }
+    }
+    printf("A6 property cases=%d failing_cases=%u failures=%u\n", PROPERTY_CASES, failing_cases,
+           failures);
+    assert_int_equal(failing_cases, 0u);
+    assert_int_equal(failures, 0u);
+}
+
+int main(void) {
+    const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_a1_fcfs_plan_then_setpoints),
+        cmocka_unit_test(test_a2_control_off_maps_rated),
+        cmocka_unit_test(test_a3_avg_plan_then_setpoints),
+        cmocka_unit_test(test_a4_follow_need_plan_then_setpoints),
+        cmocka_unit_test(test_a5_bad_config),
+        cmocka_unit_test(test_a6_property_10k),
+    };
+    return cmocka_run_group_tests(tests, NULL, NULL);
+}
