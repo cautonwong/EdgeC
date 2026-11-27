@@ -545,6 +545,9 @@ typedef struct {
     iems_strategy_output_t reply;
     const iems_strategy_setpoints_t *desired;
     bool write_out_always; /* non-compliant strategy that writes out on non-OK */
+    uint8_t grid_online;
+    uint8_t all_online;
+    bool captured;
 } fake_strategy_t;
 
 static iems_strategy_result_t fake_step(void *self, const iems_strategy_input_t *in,
@@ -552,6 +555,11 @@ static iems_strategy_result_t fake_step(void *self, const iems_strategy_input_t 
     fake_strategy_t *fake = self;
     fake->calls++;
     fake->desired = in ? in->desired : NULL;
+    if (in) {
+        fake->grid_online = in->grid.online;
+        fake->all_online = in->system.all_online;
+        fake->captured = true;
+    }
     if (fake->rc == IEMS_STRAT_OK || fake->write_out_always) *out = fake->reply;
     return fake->rc;
 }
@@ -741,8 +749,8 @@ static iems_strategy_config_t port_full_cfg(void) {
     cfg.u.pf.hold_s = 3;
     cfg.u.pf.reactive_mode = 1;
     cfg.u.ev.enable = true;
-    cfg.u.ev.max_load_kw = 1000.0;
-    cfg.u.ev.overload_start_kw = 800.0;
+    cfg.u.ev.max_load_kw = 1200.0;
+    cfg.u.ev.overload_start_kw = 600.0;
     return cfg;
 }
 
@@ -861,8 +869,9 @@ static void test_c8_a1_port_null_matches_old(void **state) {
  *   t=100   soc 96, grid -20, pv 200 -> anti-rev PV 200 - (5 - (-20)) = 175
  *   t=500   soc 50 -> SOC idle
  *   t=1000  soc 19, ev 1.5 -> SOC pending (starts at 1000), EV waiting 0
- *   t=3000  soc 19, ev 1.5, grid 800 -> EV ACTIVE (1000 - 800) * 1 = 200
- *   t=4000  soc 19 -> SOC ACTIVE P = -charge = -10, EV still 200
+ *   t=3000  soc 19, ev 1.5, grid 800 -> EV ACTIVE (1200 - 800) * 1 = 400
+ *   t=3999  soc 19 -> SOC still PENDING (2999 of 3000 ms), economic P = -100
+ *   t=4000  soc 19 -> SOC ACTIVE P = -charge = -10, EV still 400
  *   t=10000 soc 19, grid 100 q 30 pf 0.9 -> PF A3 Q = 50 * 0.03 = 1.5,
  *           SOC still -10
  * The PF ctx is reset to the A3 fixture before its golden tick; ctx is
@@ -912,8 +921,15 @@ static void test_c8_a2_single_cfg_five_slots(void **state) {
                      0);
     printf("A2 t=3000 EV -> EV=%.6f has_ev=%d\n", coord.target_ev_limit_kw,
            (int)coord.has_ev_limit);
-    assert_float_equal(coord.target_ev_limit_kw, 200.0, EPS);
+    assert_float_equal(coord.target_ev_limit_kw, 400.0, EPS);
     assert_true(coord.has_ev_limit);
+
+    port.now_ms = 3999;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, 800.0, 0.0, 0.0, 1.5,
+                                                                  19.0, 12, 0, periods, 1, &port),
+                     0);
+    printf("A2 t=3999 pending -> P=%.6f\n", coord.target_pcs_power_kw);
+    assert_float_equal(coord.target_pcs_power_kw, -100.0, EPS);
 
     port.now_ms = 4000;
     assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, 800.0, 0.0, 0.0, 1.5,
@@ -922,7 +938,7 @@ static void test_c8_a2_single_cfg_five_slots(void **state) {
     printf("A2 t=4000 SOC+EV -> P=%.6f EV=%.6f has_ev=%d\n", coord.target_pcs_power_kw,
            coord.target_ev_limit_kw, (int)coord.has_ev_limit);
     assert_float_equal(coord.target_pcs_power_kw, -10.0, EPS);
-    assert_float_equal(coord.target_ev_limit_kw, 200.0, EPS);
+    assert_float_equal(coord.target_ev_limit_kw, 400.0, EPS);
     assert_true(coord.has_ev_limit);
 
     pf_golden_init(&f.pf);
@@ -1100,6 +1116,256 @@ static void test_c8_a6_bit_gates_value(void **state) {
     assert_true(coord.has_ev_limit);
 }
 
+
+/* Review 1: a non-OK P channel does not suppress the independent Q/EV
+ * channels. P keeps its previous target, PV falls back to pv_kw, Q/EV map,
+ * and last_group_result carries the P failure. */
+static void test_c8_non_ok_p_maps_q_ev(void **state) {
+    (void)state;
+    fake_strategy_t eco = {.rc = IEMS_STRAT_BAD_CONFIG,
+                           .write_out_always = true,
+                           .reply = {.result = IEMS_STRAT_OK,
+                                     .setpoints = {.valid_mask = P_BIT, .pcs_p_kw = 999.0}}};
+    fake_strategy_t pf = {.rc = IEMS_STRAT_OK,
+                          .reply = {.result = IEMS_STRAT_OK,
+                                    .setpoints = {.valid_mask = Q_BIT, .pcs_q_kvar = 42.0}}};
+    fake_strategy_t ev = {.rc = IEMS_STRAT_OK,
+                          .reply = {.result = IEMS_STRAT_OK,
+                                    .setpoints = {.valid_mask = EV_BIT, .ev_limit_kw = 77.0}}};
+    iems_strategy_t eco_s = make_fake(&eco, IEMS_STRAT_TOU, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_t pf_s = make_fake(&pf, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_t ev_s = make_fake(&ev, IEMS_STRAT_EV_CAPACITY, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t group = {.economic = &eco_s, .pf = &pf_s, .ev = &ev_s};
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    coord.target_pcs_power_kw = 5.0;
+    coord.target_pv_limit_kw = 6.0;
+    fixture_t f;
+    fixture_init(&f, NULL, 0);
+
+    assert_int_equal(iems_coordinator_apply_group(&coord, &group, &f.in, 7.0),
+                     IEMS_STRAT_BAD_CONFIG);
+    printf("c8 non-OK P -> P=%.6f PV=%.6f Q=%.6f EV=%.6f has_ev=%d last=%d\n",
+           coord.target_pcs_power_kw, coord.target_pv_limit_kw, coord.target_pcs_q_kvar,
+           coord.target_ev_limit_kw, (int)coord.has_ev_limit, (int)coord.last_group_result);
+    assert_float_equal(coord.target_pcs_power_kw, 5.0, EPS);
+    assert_float_equal(coord.target_pv_limit_kw, 7.0, EPS);
+    assert_float_equal(coord.target_pcs_q_kvar, 42.0, EPS);
+    assert_float_equal(coord.target_ev_limit_kw, 77.0, EPS);
+    assert_true(coord.has_ev_limit);
+    assert_int_equal(coord.last_group_result, IEMS_STRAT_BAD_CONFIG);
+}
+
+/* Review 2: a caller group replaces both default slots. With only PF and EV
+ * there is no P source, so P keeps its previous target while Q/EV update; the
+ * port entry still returns 0 and records the group IDLE. */
+static void test_c8_partial_group_keeps_p(void **state) {
+    (void)state;
+    fake_strategy_t pf = {.rc = IEMS_STRAT_OK,
+                          .reply = {.result = IEMS_STRAT_OK,
+                                    .setpoints = {.valid_mask = Q_BIT, .pcs_q_kvar = 42.0}}};
+    fake_strategy_t ev = {.rc = IEMS_STRAT_OK,
+                          .reply = {.result = IEMS_STRAT_OK,
+                                    .setpoints = {.valid_mask = EV_BIT, .ev_limit_kw = 77.0}}};
+    iems_strategy_t pf_s = make_fake(&pf, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_t ev_s = make_fake(&ev, IEMS_STRAT_EV_CAPACITY, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t group = {.pf = &pf_s, .ev = &ev_s};
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    coord.target_pcs_power_kw = 5.0;
+    coord.target_pv_limit_kw = 6.0;
+
+    iems_coordinator_cycle_port_t port = IEMS_COORDINATOR_CYCLE_PORT_INIT;
+    port.group = &group;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &coord, 100.0, 7.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &port),
+                     0);
+    printf("c8 partial group -> P=%.6f PV=%.6f Q=%.6f EV=%.6f has_ev=%d last=%d\n",
+           coord.target_pcs_power_kw, coord.target_pv_limit_kw, coord.target_pcs_q_kvar,
+           coord.target_ev_limit_kw, (int)coord.has_ev_limit, (int)coord.last_group_result);
+    assert_float_equal(coord.target_pcs_power_kw, 5.0, EPS);
+    assert_float_equal(coord.target_pv_limit_kw, 7.0, EPS);
+    assert_float_equal(coord.target_pcs_q_kvar, 42.0, EPS);
+    assert_float_equal(coord.target_ev_limit_kw, 77.0, EPS);
+    assert_true(coord.has_ev_limit);
+    assert_int_equal(coord.last_group_result, IEMS_STRAT_IDLE);
+}
+
+/* Review 3: a zeroed port means offline, not "unset". PF enters FAULT and
+ * publishes Q=0 with the static "pf:fault" reason; the INIT macro starts
+ * online and keeps PF out of FAULT. */
+static void test_c8_zero_port_is_offline(void **state) {
+    (void)state;
+    iems_strategy_config_t cfg = port_full_cfg();
+
+    pf_golden_t pf_raw;
+    pf_golden_init(&pf_raw);
+    iems_microgrid_coordinator_t raw;
+    iems_coordinator_init(&raw, 630.0, 500.0);
+    iems_strategy_group_t raw_group = {.pf = iems_pf_strategy(&pf_raw.ctx)};
+    iems_coordinator_cycle_port_t zero;
+    memset(&zero, 0, sizeof zero);
+    zero.now_ms = 1000;
+    zero.cfg = &cfg;
+    zero.group = &raw_group;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &raw, 100.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &zero),
+                     0);
+    printf("c8 zero port -> pf_state=%d Q=%.6f last=%d\n", (int)pf_raw.ctx.core.decision.state,
+           raw.target_pcs_q_kvar, (int)raw.last_group_result);
+    assert_int_equal(pf_raw.ctx.core.decision.state, IEMS_PF_STATE_FAULT);
+    assert_float_equal(raw.target_pcs_q_kvar, 0.0, EPS);
+    assert_int_equal(raw.last_group_result, IEMS_STRAT_IDLE);
+
+    iems_strategy_input_t in;
+    memset(&in, 0, sizeof in);
+    in.clock.ts_ms = 1000;
+    in.cfg = &cfg;
+    in.auto_mode = true;
+    in.grid.online = 0;
+    pf_golden_t pf_reason;
+    pf_golden_init(&pf_reason);
+    const iems_strategy_t *s = iems_pf_strategy(&pf_reason.ctx);
+    iems_strategy_output_t out;
+    assert_int_equal(s->ops->step(s->self, &in, &out), IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:fault");
+    assert_int_equal(out.setpoints.valid_mask, Q_BIT);
+    assert_float_equal(out.setpoints.pcs_q_kvar, 0.0, EPS);
+
+    pf_golden_t pf_live;
+    pf_golden_init(&pf_live);
+    iems_microgrid_coordinator_t live;
+    iems_coordinator_init(&live, 630.0, 500.0);
+    iems_strategy_group_t live_group = {.pf = iems_pf_strategy(&pf_live.ctx)};
+    iems_coordinator_cycle_port_t port = IEMS_COORDINATOR_CYCLE_PORT_INIT;
+    port.now_ms = 1000;
+    port.cfg = &cfg;
+    port.group = &live_group;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &live, 100.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &port),
+                     0);
+    printf("c8 INIT port -> pf_state=%d last=%d\n", (int)pf_live.ctx.core.decision.state,
+           (int)live.last_group_result);
+    assert_int_not_equal(pf_live.ctx.core.decision.state, IEMS_PF_STATE_FAULT);
+    assert_int_equal(live.last_group_result, IEMS_STRAT_IDLE);
+}
+
+/* Review 4: the group result is visible on the coord. init is IDLE; an OK
+ * group writes OK; a NULL group argument writes BAD_CONFIG; an alias-rejected
+ * port tick returns 0 but records BAD_CONFIG. */
+static void test_c8_last_group_result(void **state) {
+    (void)state;
+    fake_strategy_t eco = {.rc = IEMS_STRAT_OK,
+                           .reply = {.result = IEMS_STRAT_OK,
+                                     .setpoints = {.valid_mask = P_BIT, .pcs_p_kw = 10.0}}};
+    iems_strategy_t eco_s = make_fake(&eco, IEMS_STRAT_TOU, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t group = {.economic = &eco_s};
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    assert_int_equal(coord.last_group_result, IEMS_STRAT_IDLE);
+
+    fixture_t f;
+    fixture_init(&f, NULL, 0);
+    assert_int_equal(iems_coordinator_apply_group(&coord, &group, &f.in, 0.0), IEMS_STRAT_OK);
+    assert_int_equal(coord.last_group_result, IEMS_STRAT_OK);
+
+    assert_int_equal(iems_coordinator_apply_group(&coord, NULL, &f.in, 0.0),
+                     IEMS_STRAT_BAD_CONFIG);
+    assert_int_equal(coord.last_group_result, IEMS_STRAT_BAD_CONFIG);
+
+    fake_strategy_t alias = {.rc = IEMS_STRAT_OK};
+    iems_strategy_t alias_s = make_fake(&alias, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t alias_group = {.pf = &alias_s, .ev = &alias_s};
+    iems_microgrid_coordinator_t alias_coord;
+    iems_coordinator_init(&alias_coord, 630.0, 500.0);
+    iems_coordinator_cycle_port_t port = IEMS_COORDINATOR_CYCLE_PORT_INIT;
+    port.group = &alias_group;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &alias_coord, 100.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &port),
+                     0);
+    printf("c8 last result: init=IDLE ok=%d alias=%d\n", (int)coord.last_group_result,
+           (int)alias_coord.last_group_result);
+    assert_int_equal(alias_coord.last_group_result, IEMS_STRAT_BAD_CONFIG);
+}
+
+/* Review 5: the SOC adapter forwards cfg debounce. A non-default 1000 ms makes
+ * the boundary observable: 1999 is still PENDING (economic P=-100), 2000 is
+ * ACTIVE (P=-10). */
+static void test_c8_soc_debounce_forwarded(void **state) {
+    (void)state;
+    const iems_td_period_t periods[] = {period(SEC(0, 0), SEC(24, 0), -100.0)};
+    iems_strategy_config_t cfg = port_full_cfg();
+    cfg.u.soc_keep.debounce_ms = 1000;
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    iems_soc_strategy_ctx_t soc;
+    memset(&soc, 0, sizeof soc);
+    iems_strategy_group_t group = {
+        .soc_keep = iems_soc_strategy(&soc),
+        .economic = iems_coordinator_economic_strategy(&coord),
+        .anti_rev = iems_coordinator_anti_rev_strategy(&coord),
+    };
+    iems_coordinator_cycle_port_t port = IEMS_COORDINATOR_CYCLE_PORT_INIT;
+    port.cfg = &cfg;
+    port.group = &group;
+
+    port.now_ms = 1000;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &coord, 100.0, 0.0, 0.0, 0.0, 19.0, 12, 0, periods, 1, &port),
+                     0);
+    port.now_ms = 1999;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &coord, 100.0, 0.0, 0.0, 0.0, 19.0, 12, 0, periods, 1, &port),
+                     0);
+    printf("c8 soc debounce 1000 t=1999 -> P=%.6f\n", coord.target_pcs_power_kw);
+    assert_float_equal(coord.target_pcs_power_kw, -100.0, EPS);
+
+    port.now_ms = 2000;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &coord, 100.0, 0.0, 0.0, 0.0, 19.0, 12, 0, periods, 1, &port),
+                     0);
+    printf("c8 soc debounce 1000 t=2000 -> P=%.6f\n", coord.target_pcs_power_kw);
+    assert_float_equal(coord.target_pcs_power_kw, -10.0, EPS);
+}
+
+/* Review 7: the port forwards grid.online and system.all_online. A probe in
+ * the PF slot records the snapshot it receives. */
+static void test_c8_online_flags_forwarded(void **state) {
+    (void)state;
+    fake_strategy_t probe = {.rc = IEMS_STRAT_IDLE};
+    iems_strategy_t probe_s = make_fake(&probe, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t group = {.pf = &probe_s};
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    iems_coordinator_cycle_port_t port = IEMS_COORDINATOR_CYCLE_PORT_INIT;
+    port.now_ms = 1234;
+    port.group = &group;
+    port.grid_online = false;
+    port.all_online = false;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &coord, 100.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &port),
+                     0);
+    printf("c8 online false/false -> seen %d/%d\n", (int)probe.grid_online,
+           (int)probe.all_online);
+    assert_int_equal(probe.grid_online, 0u);
+    assert_int_equal(probe.all_online, 0u);
+
+    port.grid_online = true;
+    port.all_online = true;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &coord, 100.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &port),
+                     0);
+    printf("c8 online true/true -> seen %d/%d\n", (int)probe.grid_online,
+           (int)probe.all_online);
+    assert_int_equal(probe.grid_online, 1u);
+    assert_int_equal(probe.all_online, 1u);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_economic_tou_target),
@@ -1132,6 +1398,12 @@ int main(void) {
         cmocka_unit_test(test_c8_a4_alias_group_maps_fallback),
         cmocka_unit_test(test_c8_a5_port_guards),
         cmocka_unit_test(test_c8_a6_bit_gates_value),
+        cmocka_unit_test(test_c8_non_ok_p_maps_q_ev),
+        cmocka_unit_test(test_c8_partial_group_keeps_p),
+        cmocka_unit_test(test_c8_zero_port_is_offline),
+        cmocka_unit_test(test_c8_last_group_result),
+        cmocka_unit_test(test_c8_soc_debounce_forwarded),
+        cmocka_unit_test(test_c8_online_flags_forwarded),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

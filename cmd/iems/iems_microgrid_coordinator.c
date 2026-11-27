@@ -14,6 +14,7 @@ void iems_coordinator_init(iems_microgrid_coordinator_t* coord, double transform
                            double demand_limit_kw) {
     if (!coord) return;
     memset(coord, 0, sizeof(iems_microgrid_coordinator_t));
+    coord->last_group_result = IEMS_STRAT_IDLE;
     coord->transformer_capacity_kva = (transformer_kva > 0.0) ? transformer_kva : 630.0;
     coord->demand_limit_kw = (demand_limit_kw > 0.0) ? demand_limit_kw : 500.0;
     coord->anti_reverse_deadband_kw = 5.0;  // 5kW 安全防倒送裕度
