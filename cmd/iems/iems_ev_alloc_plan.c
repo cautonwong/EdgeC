@@ -22,9 +22,14 @@ static bool finite_non_negative(double value) {
 
 static bool pile_valid(const iems_ev_plan_pile_t *pile) {
     return isfinite(pile->need_kw) && isfinite(pile->rated_kw) && isfinite(pile->min_kw) &&
-           isfinite(pile->real_power_kw) && pile->need_kw >= 0.0 && pile->rated_kw >= 0.0 &&
-           pile->min_kw >= 0.0 && pile->real_power_kw >= 0.0 && pile->charge_time_a_s >= 0 &&
-           pile->charge_time_b_s >= 0;
+           isfinite(pile->real_power_kw) && pile->rated_kw >= 0.0 && pile->min_kw >= 0.0 &&
+           pile->real_power_kw >= 0.0 && pile->charge_time_a_s >= 0 && pile->charge_time_b_s >= 0;
+}
+
+/* A non-positive need is 0 for every strategy: FCFS's need > 0 filter, AVG's
+ * demand/weight terms and base's min fill all read it as 0. */
+static double clamp_need(double need) {
+    return need > 0.0 ? need : 0.0;
 }
 
 static bool plan_valid(const iems_ev_plan_io_t *io) {
@@ -64,13 +69,13 @@ static iems_ev_plan_status_t reject(const iems_ev_plan_io_t *io) {
     return IEMS_EV_PLAN_BAD_CONFIG;
 }
 
-static bool run_base(const iems_ev_plan_io_t *io) {
+static bool run_base(const iems_ev_plan_io_t *io, const double *order_key) {
     iems_ev_base_pile_t piles[IEMS_EV_PLAN_MAX_PILES];
     for (size_t i = 0; i < io->count; i++) {
         const iems_ev_plan_pile_t *src = &io->piles[i];
         piles[i].valid = src->valid;
         piles[i].offline = src->offline;
-        piles[i].need_kw = src->need_kw;
+        piles[i].need_kw = clamp_need(src->need_kw);
         piles[i].rated_kw = src->rated_kw;
         piles[i].min_kw = src->min_kw;
         piles[i].assigned_kw = io->assigned_kw[i];
@@ -83,6 +88,7 @@ static bool run_base(const iems_ev_plan_io_t *io) {
     base_io.count = io->count;
     base_io.limit_kw = io->limit_kw;
     base_io.offline_total_kw = io->offline_total_kw;
+    base_io.order_key = order_key;
     base_io.remaining_kw = io->remaining_kw;
     base_io.idle_count = io->idle_count;
     if (iems_ev_alloc_base(&base_io) != IEMS_EV_BASE_OK) return false;
@@ -96,7 +102,7 @@ static iems_ev_plan_status_t run_fcfs(const iems_ev_plan_io_t *io) {
         const iems_ev_plan_pile_t *src = &io->piles[i];
         piles[i].valid = src->valid;
         piles[i].offline = src->offline;
-        piles[i].need_kw = src->need_kw;
+        piles[i].need_kw = clamp_need(src->need_kw);
         piles[i].rated_kw = src->rated_kw;
         piles[i].min_kw = src->min_kw;
         piles[i].charge_time_a_s = src->charge_time_a_s;
@@ -109,7 +115,8 @@ static iems_ev_plan_status_t run_fcfs(const iems_ev_plan_io_t *io) {
     in.offline_total_kw = io->offline_total_kw;
     in.assigned_kw = io->assigned_kw;
     if (iems_ev_alloc_fcfs(&in) != IEMS_EV_ALLOC_OK) return reject(io);
-    if (!run_base(io)) return reject(io);
+    /* FCFS keeps the charge-time order: no order key. */
+    if (!run_base(io, NULL)) return reject(io);
     return IEMS_EV_PLAN_OK;
 }
 
@@ -120,7 +127,7 @@ static iems_ev_plan_status_t run_avg(const iems_ev_plan_io_t *io) {
         const iems_ev_plan_pile_t *src = &io->piles[i];
         piles[i].valid = src->valid;
         piles[i].offline = src->offline;
-        piles[i].need_kw = src->need_kw;
+        piles[i].need_kw = clamp_need(src->need_kw);
         piles[i].rated_kw = src->rated_kw;
         piles[i].min_kw = src->min_kw;
         piles[i].real_power_kw = src->real_power_kw;
@@ -136,7 +143,8 @@ static iems_ev_plan_status_t run_avg(const iems_ev_plan_io_t *io) {
     avg_io.assigned_kw = io->assigned_kw;
     avg_io.no_weight = io->no_weight;
     if (iems_ev_alloc_avg(&avg_io) != IEMS_EV_AVG_OK) return reject(io);
-    if (!run_base(io)) return reject(io);
+    /* v3:475: the base arms traverse the AVG weight order. */
+    if (!run_base(io, weight)) return reject(io);
     return IEMS_EV_PLAN_OK;
 }
 
@@ -146,7 +154,7 @@ static iems_ev_plan_status_t run_follow_need(const iems_ev_plan_io_t *io) {
         const iems_ev_plan_pile_t *src = &io->piles[i];
         piles[i].valid = src->valid;
         piles[i].offline = src->offline;
-        piles[i].need_kw = src->need_kw;
+        piles[i].need_kw = clamp_need(src->need_kw);
         piles[i].rated_kw = src->rated_kw;
         piles[i].min_kw = src->min_kw;
     }

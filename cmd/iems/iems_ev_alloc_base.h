@@ -14,7 +14,7 @@
  * 1. Minimum fill (v3:115-147). available = max(limit - offline_total -
  *    sum(assigned of valid piles that are not offline), 0). budget = available
  *    + sum(assigned of valid, non-offline piles whose assigned < min). In
- *    descending charge-time order, a valid, non-offline pile with
+ *    traversal order, a valid, non-offline pile with
  *    assigned < min gets assigned = min when budget >= min - assigned
  *    (budget -= that gap); otherwise assigned = 0. A pile that cannot reach
  *    min does not return its old assigned to the budget (v3 fact: the old
@@ -24,7 +24,7 @@
  *    need - assigned; otherwise the pile is left alone.
  * 3. Over-limit validation (v3:158-217). total = offline_total + sum(assigned
  *    of valid, non-offline piles). When total > limit + 0.01, walk the order
- *    from the tail (shortest charge time): first reduce each assigned > min to
+ *    from the tail: first reduce each assigned > min to
  *    min until total <= limit; if still over, pause each assigned > 0 pile to
  *    0 until total <= limit.
  * 4. Idle fill (v3:219-260). total2 = offline_total + sum(assigned of every
@@ -43,13 +43,18 @@
  * pure: no IO, clock, globals or allocation. The order is a 30-entry stack
  * index array.
  *
- * Order: descending max(charge_time_a_s, charge_time_b_s); equal times fall
- * back to ascending original index. v3's qsort leaves ties undefined; the
- * explicit tie-break is the ticket rule 2 reproducibility deviation, shared
+ * Order. io->order_key selects the traversal key (v3:475 sorts AVG piles by
+ * weight before the base arms): non-NULL -> descending order_key[i]; equal keys
+ * fall back to ascending original index. NULL -> descending
+ * max(charge_time_a_s, charge_time_b_s); equal times fall back to ascending
+ * original index. The key only chooses traversal order; every stage's
+ * comparison and budget rule is unchanged. v3's qsort leaves ties undefined;
+ * the explicit tie-break is the ticket rule 2 reproducibility deviation, shared
  * with the FCFS slice.
  *
  * BAD_CONFIG (ticket rule 9): NULL io or piles, count above
  * IEMS_EV_BASE_MAX_PILES, a non-finite limit or offline_total, a non-finite
+ * order_key entry, a non-finite
  * pile need, rated, min, assigned or real_power, or a negative limit,
  * offline_total, min, rated, assigned or real_power. need may be negative but
  * must be finite. On BAD_CONFIG the piles are left untouched and
@@ -91,6 +96,7 @@ typedef struct {
     size_t count;
     double limit_kw;
     double offline_total_kw;
+    const double *order_key; /* optional, count entries; NULL = charge time */
     double *remaining_kw; /* out; NULL allowed */
     uint32_t *idle_count; /* out; NULL allowed */
 } iems_ev_alloc_base_io_t;

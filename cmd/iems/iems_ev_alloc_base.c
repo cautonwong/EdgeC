@@ -15,12 +15,18 @@ static int64_t pile_max_time(const iems_ev_base_pile_t *pile) {
                                                          : pile->charge_time_b_s;
 }
 
-/* Descending charge time (v3:43-55); equal times fall back to the original
- * index so ordering is deterministic where v3's qsort is not. */
-static bool precedes(const iems_ev_base_pile_t *a, size_t a_index, const iems_ev_base_pile_t *b,
-                     size_t b_index) {
-    const int64_t time_a = pile_max_time(a);
-    const int64_t time_b = pile_max_time(b);
+/* Descending order_key when supplied, else descending charge time (v3:43-55).
+ * Equal values fall back to the original index so ordering is deterministic
+ * where v3's qsort is not. */
+static bool precedes(const iems_ev_alloc_base_io_t *io, size_t a_index, size_t b_index) {
+    if (io->order_key != NULL) {
+        const double key_a = io->order_key[a_index];
+        const double key_b = io->order_key[b_index];
+        if (key_a != key_b) return key_a > key_b;
+        return a_index < b_index;
+    }
+    const int64_t time_a = pile_max_time(&io->piles[a_index]);
+    const int64_t time_b = pile_max_time(&io->piles[b_index]);
     if (time_a != time_b) return time_a > time_b;
     return a_index < b_index;
 }
@@ -50,6 +56,9 @@ iems_ev_base_status_t iems_ev_alloc_base(iems_ev_alloc_base_io_t *io) {
     for (size_t i = 0; !bad && i < io->count; i++) {
         if (!pile_fields_valid(&io->piles[i])) bad = true;
     }
+    for (size_t i = 0; !bad && io->order_key != NULL && i < io->count; i++) {
+        if (!isfinite(io->order_key[i])) bad = true;
+    }
     if (bad) {
         if (remaining_out != NULL) *remaining_out = 0.0;
         if (idle_out != NULL) *idle_out = 0;
@@ -66,7 +75,7 @@ iems_ev_base_status_t iems_ev_alloc_base(iems_ev_alloc_base_io_t *io) {
     for (size_t i = 1; i < count; i++) {
         const size_t key = order[i];
         size_t j = i;
-        while (j > 0 && precedes(&piles[key], key, &piles[order[j - 1]], order[j - 1])) {
+        while (j > 0 && precedes(io, key, order[j - 1])) {
             order[j] = order[j - 1];
             j--;
         }

@@ -23,9 +23,13 @@
  *       Base leaves all three unchanged because available is 0 and no pile
  *       is below min.
  *   A6: each validation trigger is BAD_CONFIG with outputs zeroed for
- *       min(count, 30) entries and the pile array untouched.
+ *       min(count, 30) entries and the pile array untouched. A finite negative
+ *       need is not a trigger; A8b pins its clamp-to-0 behavior.
  *   A7: 10k generated groups against the direct sub-module composition (same
- *       strategy order) plus the spec invariants; 0 counterexamples.
+ *       strategy order, AVG weights passed to base) plus the spec invariants;
+ *       0 counterexamples.
+ *   A8: the AVG audit vector proves the weight order reaches base ([5,0]) and
+ *       FCFS keeps charge time ([0,5]).
  */
 
 #include <cmocka.h>
@@ -118,9 +122,10 @@ static void map_need(const iems_ev_plan_io_t *io, iems_ev_need_pile_t *out) {
 }
 
 /* The strategy's first module alone; used for the A1-A5 log line and by the
- * direct-composition property oracle. */
+ * direct-composition property oracle. weight_out receives the AVG weights so
+ * the oracle can pass them to base as the order key. */
 static iems_ev_plan_status_t direct_first_pass(const iems_ev_plan_io_t *io, double *assigned,
-                                               bool *no_weight) {
+                                               bool *no_weight, double *weight_out) {
     *no_weight = false;
     switch (io->strategy) {
         case IEMS_EV_PLAN_FCFS: {
@@ -137,14 +142,13 @@ static iems_ev_plan_status_t direct_first_pass(const iems_ev_plan_io_t *io, doub
         }
         case IEMS_EV_PLAN_AVG: {
             iems_ev_avg_pile_t piles[PLAN_MAX];
-            double weight[PLAN_MAX];
             map_avg(io, piles);
             iems_ev_alloc_avg_io_t avg_io = {0};
             avg_io.piles = piles;
             avg_io.count = io->count;
             avg_io.limit_kw = io->limit_kw;
             avg_io.offline_total_kw = io->offline_total_kw;
-            avg_io.weight = weight;
+            avg_io.weight = weight_out;
             avg_io.assigned_kw = assigned;
             avg_io.no_weight = no_weight;
             return iems_ev_alloc_avg(&avg_io) == IEMS_EV_AVG_OK ? IEMS_EV_PLAN_OK
@@ -166,7 +170,8 @@ static iems_ev_plan_status_t direct_first_pass(const iems_ev_plan_io_t *io, doub
 }
 
 static iems_ev_plan_status_t direct_base(const iems_ev_plan_io_t *io, const double *in_assigned,
-                                         double *out_assigned, double *remaining, uint32_t *idle) {
+                                         double *out_assigned, double *remaining, uint32_t *idle,
+                                         const double *order_key) {
     iems_ev_base_pile_t piles[PLAN_MAX];
     for (size_t i = 0; i < io->count; i++) {
         piles[i] = (iems_ev_base_pile_t){0};
@@ -187,6 +192,7 @@ static iems_ev_plan_status_t direct_base(const iems_ev_plan_io_t *io, const doub
     base_io.offline_total_kw = io->offline_total_kw;
     base_io.remaining_kw = remaining;
     base_io.idle_count = idle;
+    base_io.order_key = order_key;
     if (iems_ev_alloc_base(&base_io) != IEMS_EV_BASE_OK) return IEMS_EV_PLAN_BAD_CONFIG;
     for (size_t i = 0; i < io->count; i++) out_assigned[i] = piles[i].assigned_kw;
     return IEMS_EV_PLAN_OK;
@@ -203,8 +209,9 @@ typedef struct {
  * separately from the implementation. */
 static iems_ev_plan_status_t direct_pipeline(const iems_ev_plan_io_t *io, ref_result_t *ref) {
     double first[PLAN_MAX] = {0};
+    double weight[PLAN_MAX] = {0};
     bool no_weight = false;
-    if (direct_first_pass(io, first, &no_weight) != IEMS_EV_PLAN_OK) {
+    if (direct_first_pass(io, first, &no_weight, weight) != IEMS_EV_PLAN_OK) {
         return IEMS_EV_PLAN_BAD_CONFIG;
     }
     if (io->strategy == IEMS_EV_PLAN_FOLLOW_NEED) {
@@ -220,7 +227,9 @@ static iems_ev_plan_status_t direct_pipeline(const iems_ev_plan_io_t *io, ref_re
         ref->no_weight = false;
         return IEMS_EV_PLAN_OK;
     }
-    if (direct_base(io, first, ref->assigned, &ref->remaining, &ref->idle) != IEMS_EV_PLAN_OK) {
+    const double *base_key = io->strategy == IEMS_EV_PLAN_AVG ? weight : NULL;
+    if (direct_base(io, first, ref->assigned, &ref->remaining, &ref->idle, base_key) !=
+        IEMS_EV_PLAN_OK) {
         return IEMS_EV_PLAN_BAD_CONFIG;
     }
     ref->no_weight = io->strategy == IEMS_EV_PLAN_AVG ? no_weight : false;
@@ -229,8 +238,9 @@ static iems_ev_plan_status_t direct_pipeline(const iems_ev_plan_io_t *io, ref_re
 
 static iems_ev_plan_status_t run_plan(const char *tag, iems_ev_plan_io_t *io) {
     double first[PLAN_MAX] = {0};
+    double first_weight[PLAN_MAX] = {0};
     bool first_no_weight = false;
-    const iems_ev_plan_status_t probe = direct_first_pass(io, first, &first_no_weight);
+    const iems_ev_plan_status_t probe = direct_first_pass(io, first, &first_no_weight, first_weight);
     const bool base_ran = io->strategy != IEMS_EV_PLAN_FOLLOW_NEED;
 
     printf("%s strategy=%s count=%zu limit=%.6g offline=%.6g\n", tag, strategy_name(io->strategy),
@@ -412,6 +422,80 @@ static void test_a5_strategy_selection(void **state) {
     }
 }
 
+/* A8 (ticket A1): the AVG weight order reaches base. Audit vector: weights
+ * 8.844697/4.005303, first pass 4.129820/1.870180, min 5 each, limit 6.
+ * AVG pauses the lower-weight pile 1 -> [5,0]; FCFS on the same piles keeps
+ * charge time (pile 1, 30 s) and pauses pile 0 -> [0,5]. Both keep 1 kW. */
+static void test_a8_avg_order_key(void **state) {
+    (void)state;
+    const iems_ev_plan_pile_t piles[2] = {
+        pile_make(true, false, 50.0, 50.0, 5.0, 10.0, 10, 10),
+        pile_make(true, false, 5.0, 10.0, 5.0, 10.0, 30, 30),
+    };
+    const iems_ev_plan_strategy_t strategies[2] = {IEMS_EV_PLAN_AVG, IEMS_EV_PLAN_FCFS};
+    const double expect[2][2] = {{5.0, 0.0}, {0.0, 5.0}};
+    const char *tags[2] = {"A8 AVG weight order", "A8 FCFS time order"};
+
+    for (size_t s = 0; s < 2; s++) {
+        double assigned[2] = {-1.0, -1.0};
+        double remaining = -1.0;
+        uint32_t idle = 99;
+        bool no_weight = true;
+        iems_ev_plan_io_t io = {0};
+        io.strategy = strategies[s];
+        io.piles = piles;
+        io.count = 2;
+        io.limit_kw = 6.0;
+        io.offline_total_kw = 0.0;
+        io.assigned_kw = assigned;
+        io.remaining_kw = &remaining;
+        io.idle_count = &idle;
+        io.no_weight = &no_weight;
+
+        assert_int_equal(run_plan(tags[s], &io), IEMS_EV_PLAN_OK);
+        assert_close_msg(assigned[0], expect[s][0], tags[s]);
+        assert_close_msg(assigned[1], expect[s][1], tags[s]);
+        assert_close_msg(remaining, 1.0, tags[s]);
+        assert_int_equal(idle, 0u);
+        assert_false(no_weight);
+    }
+}
+
+/* A8b (ticket A2): a finite negative need is accepted and clamped to 0 before
+ * mapping, so FCFS skips it, AVG counts it as 0, and base still fills min 1;
+ * FOLLOW_NEED takes its idle branch. limit 5, remaining 4. */
+static void test_a8b_negative_need_clamped(void **state) {
+    (void)state;
+    const iems_ev_plan_pile_t pile = pile_make(true, false, -8.0, 60.0, 1.0, 10.0, 10, 10);
+    const iems_ev_plan_strategy_t strategies[3] = {IEMS_EV_PLAN_FCFS, IEMS_EV_PLAN_AVG,
+                                                   IEMS_EV_PLAN_FOLLOW_NEED};
+    const char *tags[3] = {"A8b FCFS negative need", "A8b AVG negative need",
+                           "A8b FOLLOW_NEED negative need"};
+
+    for (size_t s = 0; s < 3; s++) {
+        double assigned[1] = {-1.0};
+        double remaining = -1.0;
+        uint32_t idle = 99;
+        bool no_weight = true;
+        iems_ev_plan_io_t io = {0};
+        io.strategy = strategies[s];
+        io.piles = &pile;
+        io.count = 1;
+        io.limit_kw = 5.0;
+        io.offline_total_kw = 0.0;
+        io.assigned_kw = assigned;
+        io.remaining_kw = &remaining;
+        io.idle_count = &idle;
+        io.no_weight = &no_weight;
+
+        assert_int_equal(run_plan(tags[s], &io), IEMS_EV_PLAN_OK);
+        assert_close_msg(assigned[0], 1.0, tags[s]);
+        assert_close_msg(remaining, 4.0, tags[s]);
+        assert_int_equal(idle, 0u);
+        assert_false(no_weight);
+    }
+}
+
 static void check_bad(const char *tag, iems_ev_plan_io_t *io) {
     iems_ev_plan_pile_t before[PLAN_MAX + 1];
     const bool have_piles = io != NULL && io->piles != NULL;
@@ -508,10 +592,6 @@ static void test_a6_bad_config(void **state) {
     io_reset(&io, piles, 1, assigned, &remaining, &idle, &no_weight);
     piles[0].need_kw = NAN;
     check_bad("A6 NaN need", &io);
-
-    io_reset(&io, piles, 1, assigned, &remaining, &idle, &no_weight);
-    piles[0].need_kw = -1.0;
-    check_bad("A6 negative need", &io);
 
     io_reset(&io, piles, 1, assigned, &remaining, &idle, &no_weight);
     piles[0].rated_kw = -1.0;
@@ -722,6 +802,8 @@ int main(void) {
         cmocka_unit_test(test_a3_follow_need_skips_base),
         cmocka_unit_test(test_a4_follow_need_idle_min),
         cmocka_unit_test(test_a5_strategy_selection),
+        cmocka_unit_test(test_a8_avg_order_key),
+        cmocka_unit_test(test_a8b_negative_need_clamped),
         cmocka_unit_test(test_a6_bad_config),
         cmocka_unit_test(test_a6b_empty_table_ok),
         cmocka_unit_test(test_a7_property_10k),

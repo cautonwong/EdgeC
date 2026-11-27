@@ -27,9 +27,12 @@
  *       does not run; control on writes [0,99] (a 0 assigned is still written).
  *   A5: common bad-config triggers fail in both control modes; plan-field
  *       triggers fail only with control on, and clear min(count,30) outputs
- *       while leaving the piles unchanged.
- *   A6: 10k generated groups compared with the direct plan stage (control on)
- *       or the spec NO_STRATEGY mapping (control off), 0 counterexamples.
+ *       while leaving the piles unchanged. Finite negative need and limit are
+ *       not triggers (A8/A8b).
+ *   A6: 10k generated groups (including finite negative need and limit)
+ *       compared with the direct plan stage (control on, limit clamped to
+ *       max(limit,0)) or the spec NO_STRATEGY mapping (control off), plus the
+ *       negative-limit = limit-0 equivalence; 0 counterexamples.
  */
 
 #include <cmocka.h>
@@ -405,6 +408,63 @@ static void test_a4_follow_need_plan_then_setpoints(void **state) {
     assert_close_msg(out.value[1], 99.0, "A4 value follows assigned");
 }
 
+/* A8 (ticket A2): a finite negative need is accepted. Plan clamps it to 0 at
+ * the strategy mapping, base fills min 1, and the setpoint writes 1. FCFS
+ * skips the non-positive need; AVG counts its demand and weight as 0. limit 5,
+ * remaining 4. */
+static void test_a8_negative_need_ok(void **state) {
+    (void)state;
+    const iems_ev_run_pile_t pile =
+        run_pile_make(true, false, -8.0, 60.0, 1.0, 10.0, 0.0, 10, 10);
+    const iems_ev_plan_strategy_t strategies[2] = {IEMS_EV_PLAN_FCFS, IEMS_EV_PLAN_AVG};
+    const char *tags[2] = {"A8 FCFS negative need", "A8 AVG negative need"};
+
+    for (size_t s = 0; s < 2; s++) {
+        run_out_t out;
+        assert_int_equal(run_entry(&pile, 1, strategies[s], 5.0, true, &out), IEMS_EV_RUN_OK);
+        assert_close_msg(out.assigned[0], 1.0, tags[s]);
+        assert_close_msg(out.remaining, 4.0, tags[s]);
+        assert_int_equal(out.idle, 0u);
+        assert_false(out.no_weight);
+        assert_true(out.write[0]);
+        assert_close_msg(out.value[0], 1.0, tags[s]);
+    }
+}
+
+/* A8b (ticket A3): a finite negative limit is accepted. Control on clamps it
+ * to 0 before plan: one online pile gets assigned 0, the setpoint still
+ * writes it with value 0 (limit=0 equivalence), remaining 0. Control off
+ * keeps the NO_STRATEGY write surface: online assigned/value = rated 60, and
+ * remaining = max(-20 - 60, 0) = 0. */
+static void test_a8b_negative_limit_ok(void **state) {
+    (void)state;
+    const iems_ev_run_pile_t pile =
+        run_pile_make(true, false, 60.0, 60.0, 0.0, 10.0, 0.0, 10, 10);
+    const iems_ev_plan_strategy_t strategies[3] = {IEMS_EV_PLAN_FCFS, IEMS_EV_PLAN_AVG,
+                                                   IEMS_EV_PLAN_FOLLOW_NEED};
+    const char *tags[3] = {"A8b FCFS negative limit", "A8b AVG negative limit",
+                           "A8b FOLLOW_NEED negative limit"};
+
+    for (size_t s = 0; s < 3; s++) {
+        run_out_t out;
+        assert_int_equal(run_entry(&pile, 1, strategies[s], -20.0, true, &out), IEMS_EV_RUN_OK);
+        assert_close_msg(out.assigned[0], 0.0, tags[s]);
+        assert_close_msg(out.remaining, 0.0, tags[s]);
+        assert_int_equal(out.idle, 0u);
+        assert_false(out.no_weight);
+        assert_true(out.write[0]);
+        assert_close_msg(out.value[0], 0.0, tags[s]);
+    }
+
+    run_out_t out;
+    assert_int_equal(run_entry(&pile, 1, IEMS_EV_PLAN_FCFS, -20.0, false, &out), IEMS_EV_RUN_OK);
+    assert_close_msg(out.assigned[0], 60.0, "A8b ctrl-off assigned rated");
+    assert_close_msg(out.value[0], 60.0, "A8b ctrl-off value rated");
+    assert_true(out.write[0]);
+    assert_close_msg(out.remaining, 0.0, "A8b ctrl-off remaining");
+    assert_int_equal(out.idle, 0u);
+}
+
 typedef struct {
     iems_ev_run_pile_t piles[OUT_MAX];
     double assigned[OUT_MAX];
@@ -509,10 +569,6 @@ static void check_common_bad(void) {
         check_bad("A5 inf limit", &f);
 
         fixture_reset(&f, 1, control);
-        f.io.limit_kw = -1.0;
-        check_bad("A5 negative limit", &f);
-
-        fixture_reset(&f, 1, control);
         f.piles[0].rated_kw = NAN;
         check_bad("A5 NaN rated", &f);
 
@@ -546,10 +602,6 @@ static void check_control_on_plan_bad(void) {
     fixture_reset(&f, 1, true);
     f.piles[0].need_kw = NAN;
     check_bad("A5 ctrl-on NaN need", &f);
-
-    fixture_reset(&f, 1, true);
-    f.piles[0].need_kw = -1.0;
-    check_bad("A5 ctrl-on negative need", &f);
 
     fixture_reset(&f, 1, true);
     f.piles[0].min_kw = NAN;
@@ -604,6 +656,16 @@ static double pick_kw(void) {
     return values[next_rand() % (sizeof(values) / sizeof(values[0]))];
 }
 
+static double pick_need(void) {
+    const double need = pick_kw();
+    return next_rand() % 3 == 0 ? -need : need;
+}
+
+static double pick_limit(void) {
+    const double limit = pick_kw();
+    return next_rand() % 5 == 0 ? -limit : limit;
+}
+
 static int64_t pick_time(void) {
     static const int64_t values[] = {0, 1, 2, 9, 10, 20, 100, 600, 3600};
     return values[next_rand() % (sizeof(values) / sizeof(values[0]))];
@@ -616,10 +678,11 @@ static void generate_case(iems_ev_run_pile_t *piles, size_t *count,
     *strategy = (iems_ev_plan_strategy_t)(next_rand() % 3);
     *control = next_rand() & 1u;
     for (size_t i = 0; i < *count; i++) {
-        piles[i] = run_pile_make(next_rand() % 4 != 0, next_rand() % 5 == 0, pick_kw(), pick_kw(),
-                                 pick_kw(), pick_kw(), pick_kw(), pick_time(), pick_time());
+        piles[i] = run_pile_make(next_rand() % 4 != 0, next_rand() % 5 == 0, pick_need(),
+                                 pick_kw(), pick_kw(), pick_kw(), pick_kw(), pick_time(),
+                                 pick_time());
     }
-    *limit_kw = pick_kw();
+    *limit_kw = pick_limit();
 }
 
 static unsigned property_case(unsigned iter) {
@@ -639,8 +702,10 @@ static unsigned property_case(unsigned iter) {
     uint32_t plan_idle = 99;
     bool plan_no_weight = true;
     iems_ev_plan_status_t plan_status = IEMS_EV_PLAN_OK;
+    /* Ticket rule 4: control on clamps a negative limit to 0 before plan. */
+    const double plan_limit = limit_kw > 0.0 ? limit_kw : 0.0;
     if (control) {
-        plan_status = plan_stage(piles, count, strategy, limit_kw, plan_assigned,
+        plan_status = plan_stage(piles, count, strategy, plan_limit, plan_assigned,
                                  &plan_remaining, &plan_idle, &plan_no_weight);
     }
 
@@ -736,6 +801,26 @@ static unsigned property_case(unsigned iter) {
             why = "outputs beyond count changed";
         }
     }
+    /* A6 negative-limit equivalence: a negative limit behaves exactly like 0. */
+    if (limit_kw < 0.0) {
+        run_out_t zero;
+        if (run_entry(piles, count, strategy, 0.0, control, &zero) != IEMS_EV_RUN_OK) {
+            violations++;
+            why = "negative limit: limit 0 run failed";
+        }
+        for (size_t i = 0; i < count; i++) {
+            if (first.assigned[i] != zero.assigned[i] || first.write[i] != zero.write[i] ||
+                first.value[i] != zero.value[i]) {
+                violations++;
+                why = "negative limit differs from 0";
+            }
+        }
+        if (first.remaining != zero.remaining || first.idle != zero.idle ||
+            first.no_weight != zero.no_weight) {
+            violations++;
+            why = "negative limit outputs differ from 0";
+        }
+    }
     if (memcmp(before, piles, count * sizeof(before[0])) != 0) {
         violations++;
         why = "piles modified";
@@ -786,6 +871,8 @@ int main(void) {
         cmocka_unit_test(test_a2_control_off_skips_plan),
         cmocka_unit_test(test_a3_avg_plan_then_setpoints),
         cmocka_unit_test(test_a4_follow_need_plan_then_setpoints),
+        cmocka_unit_test(test_a8_negative_need_ok),
+        cmocka_unit_test(test_a8b_negative_limit_ok),
         cmocka_unit_test(test_a5_bad_config),
         cmocka_unit_test(test_a6_property_10k),
     };

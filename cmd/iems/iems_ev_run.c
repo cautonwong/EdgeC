@@ -46,11 +46,12 @@ static bool pile_common_valid(const iems_ev_run_pile_t *pile) {
            pile->rated_kw >= 0.0 && pile->offline_power_kw >= 0.0;
 }
 
-/* Only the control-enabled path runs the plan stage, so only it reads these. */
+/* Only the control-enabled path runs the plan stage, so only it reads these.
+ * A finite negative need is accepted; plan clamps it at the mapping. */
 static bool pile_plan_fields_valid(const iems_ev_run_pile_t *pile) {
     return isfinite(pile->need_kw) && isfinite(pile->min_kw) && isfinite(pile->real_power_kw) &&
-           pile->need_kw >= 0.0 && pile->min_kw >= 0.0 && pile->real_power_kw >= 0.0 &&
-           pile->charge_time_a_s >= 0 && pile->charge_time_b_s >= 0;
+           pile->min_kw >= 0.0 && pile->real_power_kw >= 0.0 && pile->charge_time_a_s >= 0 &&
+           pile->charge_time_b_s >= 0;
 }
 
 static bool run_valid(const iems_ev_run_io_t *io) {
@@ -58,9 +59,7 @@ static bool run_valid(const iems_ev_run_io_t *io) {
         io->value_kw == NULL || io->count > IEMS_EV_RUN_MAX_PILES) {
         return false;
     }
-    if (!strategy_valid(io->strategy) || !isfinite(io->limit_kw) || io->limit_kw < 0.0) {
-        return false;
-    }
+    if (!strategy_valid(io->strategy) || !isfinite(io->limit_kw)) return false;
     for (size_t i = 0; i < io->count; i++) {
         if (!pile_common_valid(&io->piles[i])) return false;
         if (io->control_enabled && !pile_plan_fields_valid(&io->piles[i])) return false;
@@ -120,7 +119,9 @@ static iems_ev_run_status_t run_with_control(const iems_ev_run_io_t *io, double 
     plan_io.strategy = io->strategy;
     plan_io.piles = plan_piles;
     plan_io.count = io->count;
-    plan_io.limit_kw = io->limit_kw;
+    /* v3 hub consumption is max(limit - offline, 0); the plan contract stays
+     * limit_kw >= 0, so a negative site limit is clamped here. */
+    plan_io.limit_kw = io->limit_kw > 0.0 ? io->limit_kw : 0.0;
     plan_io.offline_total_kw = offline_total;
     plan_io.assigned_kw = io->assigned_kw;
     plan_io.remaining_kw = io->remaining_kw;
