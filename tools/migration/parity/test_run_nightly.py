@@ -13,6 +13,7 @@ PARITY_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PARITY_DIR))
 
 import run_nightly
+import run_parity
 
 
 def _sha256(path):
@@ -66,6 +67,16 @@ class NightlySelfTest(unittest.TestCase):
                 "sha256": _sha256(injected),
             }
         ]
+
+    def test_matrix_is_the_declared_three_cells(self):
+        expected = {
+            ("samples/sample_trace.jsonl", "mock", run_parity.SAMPLE_TRACE_SHA256),
+            ("samples/sample_trace.jsonl", "edgec-modbus", run_parity.SAMPLE_TRACE_SHA256),
+            ("samples/iems_mqtt_trace.jsonl", "iems-mqtt", run_parity.IEMS_MQTT_TRACE_SHA256),
+        }
+        actual = {(cell["trace"], cell["target"], cell["sha256"]) for cell in run_nightly.MATRIX}
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(run_nightly.MATRIX), len(expected))
 
     def test_a2_injected_divergence_is_rc1_and_names_cell_field_t_ms(self):
         parity = self._stage("a2", with_harness=True)
