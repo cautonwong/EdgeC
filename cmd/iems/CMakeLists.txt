@@ -60,6 +60,7 @@ add_library(iems_app_lib STATIC
     iems_ev_alloc_fcfs.c
     iems_ev_alloc_avg.c
     iems_ev_alloc_base.c    iems_ev_phase.c    iems_pcs_controller.c
+    iems_ev_strategy.c
     iems_ev_setpoints.c
     iems_ev_alloc_follow_need.c    iems_bms_cluster_engine.c
     iems_ev_alloc_plan.c
