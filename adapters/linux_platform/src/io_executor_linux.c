@@ -105,17 +105,18 @@ static void _on_curl_poll(uv_poll_t* handle, int status, int events) {
             curl_easy_getinfo(easy, CURLINFO_PRIVATE, &impl);
 
             if (impl) {
+                /* 回调可能 destroy 句柄并释放 impl：先摘句柄、取走 pending，
+                 * 回调后只 unref 本地保存的那份，不再碰 impl/easy。 */
+                net_buf_t* pending = impl->pending_tx;
+                impl->pending_tx = NULL;
+                curl_multi_remove_handle(g_curl_ctx->multi, easy);
                 if (msg->data.result == CURLE_OK) {
                     impl->base.cb(&impl->base, IO_EVENT_TX_DONE, NULL, impl->base.user_data);
                 } else {
                     impl->base.cb(&impl->base, IO_EVENT_ERROR, (void*)(intptr_t)msg->data.result,
                                   impl->base.user_data);
                 }
-                if (impl->pending_tx) {
-                    net_buf_unref(impl->pending_tx);
-                    impl->pending_tx = NULL;
-                }
-                curl_multi_remove_handle(g_curl_ctx->multi, easy);
+                if (pending) net_buf_unref(pending);
             }
         }
     }
@@ -476,12 +477,16 @@ static int _http_write_async(io_handle_t* h, net_buf_t* buf) {
     }
     if (buf) impl->pending_tx = net_buf_ref(buf);
     CURLMcode mrc = curl_multi_add_handle(g_curl_ctx->multi, impl->handle.curl);
+    /* 句柄已在 multi（如 enable_read 已加入）：引用交给在途传输，完成时释放。 */
+    if (mrc == CURLM_ADDED_ALREADY) return 0;
     if (mrc != CURLM_OK) {
         if (impl->pending_tx) {
             net_buf_unref(impl->pending_tx);
             impl->pending_tx = NULL;
         }
-        return (int)mrc;
+        curl_easy_setopt(impl->handle.curl, CURLOPT_POSTFIELDS, NULL);
+        curl_easy_setopt(impl->handle.curl, CURLOPT_POSTFIELDSIZE, 0L);
+        return -(int)mrc;
     }
     return 0;
 }
