@@ -330,6 +330,15 @@ static int _load_pcs_settings(iems_app_t *app, const char *config_dir, char *err
     return iems_pcs_settings_load(&pcs_port, &app->pcs_settings, err, err_size);
 }
 
+/* P1-07a: per-LC 点位覆盖同样从 EDGE_CONFIG_DIR 读；坏文件拒启，缺失继续。 */
+static int _load_lc_user_cfgs(iems_app_t *app, const char *config_dir, char *err,
+                              size_t err_size) {
+    iems_config_file_source_t lc_source;
+    iems_config_file_source_init(&lc_source, config_dir);
+    iems_config_source_t lc_port = iems_config_file_source_port(&lc_source);
+    return iems_lc_user_cfgs_load(&lc_port, &app->lc_user_cfgs, err, err_size);
+}
+
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     if (!loop) return NULL;
 
@@ -427,6 +436,14 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         if (_load_pcs_settings(app, cfg->config_dir, pcs_err, sizeof(pcs_err)) != 0) {
             LOG_ERROR(LOG_CAT_CORE, "IEMS pcs settings load failed at %s: %s; boot aborted",
                       cfg->config_dir, pcs_err);
+            iems_app_destroy(app);
+            return NULL;
+        }
+        /* P1-07a: per-LC 点位覆盖；坏文件与 device/port 一样拒启。 */
+        char lc_err[256];
+        if (_load_lc_user_cfgs(app, cfg->config_dir, lc_err, sizeof(lc_err)) != 0) {
+            LOG_ERROR(LOG_CAT_CORE, "IEMS lc user cfg load failed at %s: %s; boot aborted",
+                      cfg->config_dir, lc_err);
             iems_app_destroy(app);
             return NULL;
         }
