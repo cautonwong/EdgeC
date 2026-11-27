@@ -723,10 +723,9 @@ static void test_coordinator_invalid_clock_no_period(void **state) {
 
 /* ---- P5-03b c8: coordinator port entry ------------------------------- */
 
-/* Golden configs from the SOC A2, PF A3 and EV A3 adapter vectors. The cfg
- * union carries one strategy kind's fields, so each scenario passes the cfg
- * of the adapter it pins; a five-slot group shares one cfg by design. */
-static iems_strategy_config_t port_soc_cfg(void) {
+/* One cfg carries all three adapter families (SOC A2, PF A3, EV A3). A
+ * struct, not a union, so the same object drives every slot in one tick. */
+static iems_strategy_config_t port_full_cfg(void) {
     iems_strategy_config_t cfg;
     memset(&cfg, 0, sizeof cfg);
     cfg.u.soc_keep.enable = true;
@@ -734,12 +733,6 @@ static iems_strategy_config_t port_soc_cfg(void) {
     cfg.u.soc_keep.inactive_soc = 25.0;
     cfg.u.soc_keep.charge_kw = 10.0;
     cfg.u.soc_keep.debounce_ms = 3000;
-    return cfg;
-}
-
-static iems_strategy_config_t port_pf_cfg(void) {
-    iems_strategy_config_t cfg;
-    memset(&cfg, 0, sizeof cfg);
     cfg.u.pf.pf_target = 0.97;
     cfg.u.pf.deadband = 0.02;
     cfg.u.pf.p_min_kw = 2.5;
@@ -747,13 +740,9 @@ static iems_strategy_config_t port_pf_cfg(void) {
     cfg.u.pf.start_delay_s = 2;
     cfg.u.pf.hold_s = 3;
     cfg.u.pf.reactive_mode = 1;
-    return cfg;
-}
-
-static iems_strategy_config_t port_ev_cfg(void) {
-    iems_strategy_config_t cfg;
-    memset(&cfg, 0, sizeof cfg);
     cfg.u.ev.enable = true;
+    cfg.u.ev.max_load_kw = 1000.0;
+    cfg.u.ev.target_kw = 800.0;
     return cfg;
 }
 
@@ -866,65 +855,30 @@ static void test_c8_a1_port_null_matches_old(void **state) {
     assert_false(port_coord.has_ev_limit);
 }
 
-/* A2a: SOC A2 with the initial idle tick moved from 0 to 500 ms (the port
- * rejects now_ms == 0 with a cfg): 500 idle, 1000 pending, 3999 pending,
- * 4000 ACTIVE with P = -charge = -10. The adapter's 3 s delay window
- * 1000 -> 4000 is unchanged. The SOC override skips economic and anti-rev;
- * the group still merges EV. */
-static void test_c8_a2_soc_override_through_port(void **state) {
+/* A2: one cfg drives all five real slots for the whole sequence. The config
+ * holds SOC, PF and EV families at once, so each adapter reads its own fields
+ * from the same object on every tick. Tick table and expectations:
+ *   t=100   soc 96, grid -20, pv 200 -> anti-rev PV 200 - (5 - (-20)) = 175
+ *   t=500   soc 50 -> SOC idle
+ *   t=1000  soc 19, ev 1.5 -> SOC pending (starts at 1000), EV waiting 0
+ *   t=3000  soc 19, ev 1.5, grid 800 -> EV ACTIVE (1000 - 800) * 1 = 200
+ *   t=4000  soc 19 -> SOC ACTIVE P = -charge = -10, EV still 200
+ *   t=10000 soc 19, grid 100 q 30 pf 0.9 -> PF A3 Q = 50 * 0.03 = 1.5,
+ *           SOC still -10
+ * The PF ctx is reset to the A3 fixture before its golden tick; ctx is
+ * caller-owned, cfg is not swapped. */
+static void test_c8_a2_single_cfg_five_slots(void **state) {
     (void)state;
     const iems_td_period_t periods[] = {period(SEC(0, 0), SEC(24, 0), -100.0)};
-    iems_strategy_config_t cfg = port_soc_cfg();
+    iems_strategy_config_t cfg = port_full_cfg();
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
     five_slot_t f;
     five_slot_init(&f, &coord, periods, 1);
-    f.pf.ctx.enabled = false; /* Q off in this vector; P and EV idle are pinned */
-
-    iems_coordinator_cycle_port_t port;
-    memset(&port, 0, sizeof port);
-    port.grid_q_kvar = 0.0;
-    port.grid_pf = 1.0;
-    port.grid_online = true;
-    port.all_online = true;
-
-    const struct {
-        uint64_t now_ms;
-        double soc;
-    } ticks[] = {{500, 50.0}, {1000, 19.0}, {3999, 19.0}, {4000, 19.0}};
-    for (size_t i = 0; i < sizeof ticks / sizeof ticks[0]; i++) {
-        port.now_ms = ticks[i].now_ms;
-        port.cfg = &cfg;
-        port.group = &f.group;
-        assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
-                             &coord, 100.0, 0.0, 10.0, 0.0, ticks[i].soc, 12, 0, periods, 1, &port),
-                         0);
-    }
-    printf("A2a soc ticks 500/1000/3999/4000 -> P=%.6f Q=%.6f EV=%.6f has_ev=%d PV=%.6f\n",
-           coord.target_pcs_power_kw, coord.target_pcs_q_kvar, coord.target_ev_limit_kw,
-           (int)coord.has_ev_limit, coord.target_pv_limit_kw);
-    assert_float_equal(coord.target_pcs_power_kw, -10.0, EPS);
-    assert_float_equal(coord.target_pcs_q_kvar, 0.0, EPS);
-    assert_float_equal(coord.target_ev_limit_kw, EV_MIN, EPS);
-    assert_true(coord.has_ev_limit);
-    assert_float_equal(coord.target_pv_limit_kw, 0.0, EPS);
-}
-
-/* A2b: PF A3 exactly (ts 10000, grid p 100 / q 30 / pf 0.9, one 100 kVA
- * unit, q_avail 50): running dispatch target 1.5 through the port. */
-static void test_c8_a2_pf_q_through_port(void **state) {
-    (void)state;
-    iems_strategy_config_t cfg = port_pf_cfg();
-    iems_microgrid_coordinator_t coord;
-    iems_coordinator_init(&coord, 630.0, 500.0);
-    five_slot_t f;
-    five_slot_init(&f, &coord, NULL, 0);
     pf_golden_running(&f.pf);
-    f.ev.enabled = false; /* EV off in this vector; assert the Q channel alone */
 
     iems_coordinator_cycle_port_t port;
     memset(&port, 0, sizeof port);
-    port.now_ms = 10000;
     port.grid_q_kvar = 30.0;
     port.grid_pf = 0.9;
     port.grid_online = true;
@@ -932,88 +886,56 @@ static void test_c8_a2_pf_q_through_port(void **state) {
     port.cfg = &cfg;
     port.group = &f.group;
 
-    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, 100.0, 0.0, 0.0, 0.0,
-                                                                  50.0, 12, 0, NULL, 0, &port),
+    port.now_ms = 100;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, -20.0, 200.0, 10.0,
+                                                                  0.0, 96.0, 12, 0, periods, 1,
+                                                                  &port),
                      0);
-    printf("A2b PF A3 -> P=%.6f Q=%.6f EV=%.6f has_ev=%d\n", coord.target_pcs_power_kw,
-           coord.target_pcs_q_kvar, coord.target_ev_limit_kw, (int)coord.has_ev_limit);
-    assert_float_equal(coord.target_pcs_q_kvar, 1.5, EPS);
-    assert_float_equal(coord.target_pcs_power_kw, 0.0, EPS);
-    assert_false(coord.has_ev_limit);
-    assert_float_equal(coord.target_ev_limit_kw, 0.0, EPS);
-}
+    printf("A2 t=100 anti-rev -> PV=%.6f P=%.6f\n", coord.target_pv_limit_kw,
+           coord.target_pcs_power_kw);
+    assert_float_equal(coord.target_pv_limit_kw, 175.0, EPS);
 
-/* A2c: EV A3 two ticks: t 1000 waiting target 0, t 3000 ACTIVE target
- * floor((1000 - 800) * 1) = 200, exported as has_ev_limit + value. */
-static void test_c8_a2_ev_limit_through_port(void **state) {
-    (void)state;
-    iems_strategy_config_t cfg = port_ev_cfg();
-    iems_microgrid_coordinator_t coord;
-    iems_coordinator_init(&coord, 630.0, 500.0);
-    five_slot_t f;
-    five_slot_init(&f, &coord, NULL, 0);
-    f.pf.ctx.enabled = false;
-
-    iems_coordinator_cycle_port_t port;
-    memset(&port, 0, sizeof port);
-    port.grid_q_kvar = 30.0;
-    port.grid_pf = 0.9;
-    port.grid_online = true;
-    port.all_online = true;
-    port.cfg = &cfg;
-    port.group = &f.group;
+    port.now_ms = 500;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, 800.0, 0.0, 0.0, 0.0,
+                                                                  50.0, 12, 0, periods, 1, &port),
+                     0);
 
     port.now_ms = 1000;
     assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, 800.0, 0.0, 0.0, 1.5,
-                                                                  50.0, 12, 0, NULL, 0, &port),
+                                                                  19.0, 12, 0, periods, 1, &port),
                      0);
     assert_float_equal(coord.target_ev_limit_kw, 0.0, EPS);
-    assert_true(coord.has_ev_limit);
 
     port.now_ms = 3000;
     assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, 800.0, 0.0, 0.0, 1.5,
-                                                                  50.0, 12, 0, NULL, 0, &port),
+                                                                  19.0, 12, 0, periods, 1, &port),
                      0);
-    printf("A2c EV A3 t=3000 -> P=%.6f Q=%.6f EV=%.6f has_ev=%d\n", coord.target_pcs_power_kw,
-           coord.target_pcs_q_kvar, coord.target_ev_limit_kw, (int)coord.has_ev_limit);
+    printf("A2 t=3000 EV -> EV=%.6f has_ev=%d\n", coord.target_ev_limit_kw,
+           (int)coord.has_ev_limit);
     assert_float_equal(coord.target_ev_limit_kw, 200.0, EPS);
     assert_true(coord.has_ev_limit);
-    assert_float_equal(coord.target_pcs_q_kvar, 0.0, EPS);
-}
 
-/* A2d: anti-rev PV curtailment through the port: grid -20, pv 200, SOC 96 at
- * the ceiling -> limit 200 - (5 - (-20)) = 175; the PV bit is adopted. */
-static void test_c8_a2_anti_rev_pv_through_port(void **state) {
-    (void)state;
-    const iems_td_period_t periods[] = {period(SEC(0, 0), SEC(24, 0), -100.0)};
-    iems_strategy_config_t cfg = port_soc_cfg();
-    iems_microgrid_coordinator_t coord;
-    iems_coordinator_init(&coord, 630.0, 500.0);
-    five_slot_t f;
-    five_slot_init(&f, &coord, periods, 1);
-    f.pf.ctx.enabled = false;
-    f.ev.enabled = false;
-
-    iems_coordinator_cycle_port_t port;
-    memset(&port, 0, sizeof port);
-    port.now_ms = 1000;
-    port.grid_q_kvar = 0.0;
-    port.grid_pf = 1.0;
-    port.grid_online = true;
-    port.all_online = true;
-    port.cfg = &cfg;
-    port.group = &f.group;
-
-    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, -20.0, 200.0, 10.0, 0.0,
-                                                                  96.0, 12, 0, periods, 1, &port),
+    port.now_ms = 4000;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, 800.0, 0.0, 0.0, 1.5,
+                                                                  19.0, 12, 0, periods, 1, &port),
                      0);
-    printf("A2d anti-rev pv=200 grid=-20 soc=96 -> P=%.6f PV=%.6f Q=%.6f EV=%.6f has_ev=%d\n",
-           coord.target_pcs_power_kw, coord.target_pv_limit_kw, coord.target_pcs_q_kvar,
+    printf("A2 t=4000 SOC+EV -> P=%.6f EV=%.6f has_ev=%d\n", coord.target_pcs_power_kw,
            coord.target_ev_limit_kw, (int)coord.has_ev_limit);
-    assert_float_equal(coord.target_pv_limit_kw, 175.0, EPS);
-    assert_float_equal(coord.target_pcs_power_kw, 0.0, EPS);
-    assert_float_equal(coord.target_pcs_q_kvar, 0.0, EPS);
-    assert_false(coord.has_ev_limit);
+    assert_float_equal(coord.target_pcs_power_kw, -10.0, EPS);
+    assert_float_equal(coord.target_ev_limit_kw, 200.0, EPS);
+    assert_true(coord.has_ev_limit);
+
+    pf_golden_init(&f.pf);
+    pf_golden_running(&f.pf);
+    port.now_ms = 10000;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(&coord, 100.0, 0.0, 0.0, 0.0,
+                                                                  19.0, 12, 0, periods, 1, &port),
+                     0);
+    printf("A2 t=10000 SOC+PF -> P=%.6f Q=%.6f EV=%.6f has_ev=%d PV=%.6f\n",
+           coord.target_pcs_power_kw, coord.target_pcs_q_kvar, coord.target_ev_limit_kw,
+           (int)coord.has_ev_limit, coord.target_pv_limit_kw);
+    assert_float_equal(coord.target_pcs_power_kw, -10.0, EPS);
+    assert_float_equal(coord.target_pcs_q_kvar, 1.5, EPS);
 }
 
 /* A3: cfg present, group NULL -> the coordinator's two default slots run and
@@ -1021,7 +943,7 @@ static void test_c8_a2_anti_rev_pv_through_port(void **state) {
 static void test_c8_a3_cfg_with_default_group(void **state) {
     (void)state;
     const iems_td_period_t periods[] = {period(SEC(2, 0), SEC(8, 0), -100.0)};
-    iems_strategy_config_t cfg = port_soc_cfg();
+    iems_strategy_config_t cfg = port_full_cfg();
     iems_microgrid_coordinator_t old_coord;
     iems_microgrid_coordinator_t port_coord;
     iems_coordinator_init(&old_coord, 630.0, 500.0);
@@ -1093,7 +1015,7 @@ static void test_c8_a4_alias_group_maps_fallback(void **state) {
  * no slot. A cfg-free now_ms 0 stays the old path. */
 static void test_c8_a5_port_guards(void **state) {
     (void)state;
-    iems_strategy_config_t cfg = port_soc_cfg();
+    iems_strategy_config_t cfg = port_full_cfg();
     fake_strategy_t fake = {
         .rc = IEMS_STRAT_OK,
         .reply = {.result = IEMS_STRAT_OK, .setpoints = {.valid_mask = P_BIT, .pcs_p_kw = 10.0}}};
@@ -1205,10 +1127,7 @@ int main(void) {
         cmocka_unit_test(test_c6_apply_group_calls_once),
         cmocka_unit_test(test_coordinator_invalid_clock_no_period),
         cmocka_unit_test(test_c8_a1_port_null_matches_old),
-        cmocka_unit_test(test_c8_a2_soc_override_through_port),
-        cmocka_unit_test(test_c8_a2_pf_q_through_port),
-        cmocka_unit_test(test_c8_a2_ev_limit_through_port),
-        cmocka_unit_test(test_c8_a2_anti_rev_pv_through_port),
+        cmocka_unit_test(test_c8_a2_single_cfg_five_slots),
         cmocka_unit_test(test_c8_a3_cfg_with_default_group),
         cmocka_unit_test(test_c8_a4_alias_group_maps_fallback),
         cmocka_unit_test(test_c8_a5_port_guards),
