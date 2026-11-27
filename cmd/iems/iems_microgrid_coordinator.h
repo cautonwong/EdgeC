@@ -99,6 +99,8 @@ typedef struct {
 typedef struct {
     double grid_q_kvar;
     double grid_pf;
+    /* 电网表视在功率 (kVA): 与 q/pf 同一电网表采样, EV 过载判断的唯一来源 */
+    double grid_s_kva;
     bool grid_online;   /* 0/1; 零值 false 是离线, 不是"未提供" */
     bool all_online;    /* 0/1; 零值 false 是离线, 不是"未提供" */
     uint64_t now_ms;    /* cfg != NULL 时必须 > 0 */
