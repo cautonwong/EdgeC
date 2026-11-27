@@ -9,7 +9,9 @@
  *
  * Weight (v3:346-440), for a valid && !offline pile with real_power_kw > 0:
  *   charging_count = #(valid && !offline)
- *   avg_demand = total_need_kw / charging_count        (0 when count == 0)
+ *   total_need = sum(need over valid && !offline), computed here, not trusted
+ *                from the caller
+ *   avg_demand = total_need / charging_count          (0 when count == 0)
  *   avg_rated  = sum(rated over valid && !offline) / charging_count (0 when 0)
  *   all_time   = sum(time_a + time_b) over every valid pile, offline included
  *                (v3:380-384 tests only valid, so an offline pile stays in the
@@ -17,13 +19,16 @@
  *   start      = all_time > 0 ? (time_a + time_b) / all_time : 1.0 (v3:386-391)
  *   util       = rated > 0 ? min(1, need/rated) : 0        (v3:395-399)
  *   weight     = 1.0
- *              + (avg_demand > 0 ? 2.0 * need / avg_demand : 0)
+ *              + (avg_demand > 0 ? 2.0 * (need / avg_demand) : 0)
  *              + (avg_rated  > 0 ? 0.8 * rated / avg_rated : 0)
  *              + 1.5 * start
  *              + 2.5 * util
- * Priority, history and SOC urgency are 0.0 in v3 (v3:418-433), so no term is
- * written for them. An idle pile (real_power_kw == 0) and every invalid or
- * offline pile get weight 0 (v3:361-365).
+ * The demand term divides before multiplying: multiply-first overflows
+ * 2.0 * 1e308 to +inf for a legal extreme input and turns weight, then the
+ * share, non-finite (A1c). Priority, history and SOC urgency are 0.0 in v3
+ * (v3:418-433), so no term is written for them. An idle pile
+ * (real_power_kw == 0) and every invalid or offline pile get weight 0
+ * (v3:361-365).
  *
  * total_weight = sum(weight over valid && !offline). total_weight <= 0 is an
  * explicit no_weight result, never a division: all assigned 0 and remaining =
@@ -31,25 +36,38 @@
  *
  * First pass (v3:457-490): power_remain = max(limit - offline_total, 0). Each
  * valid && !offline pile with need > 0 gets
- *   assigned = min(power_remain * weight / total_weight, need)
+ *   assigned = min(power_remain * (weight / total_weight), need)
  * and power_remain does NOT decrement. v3 keeps it fixed so the second pass can
- * reuse the remainder, so an assignment can stay below the unspent power.
- * Traversal is descending weight with an ascending original index tie-break
- * (v3's qsort tie order is unstable, v3:447-455); the allocation itself is
- * order-independent, the order exists only for deterministic traversal.
+ * reuse the remainder, so an assignment can stay below the unspent power. The
+ * share divides before multiplying for the same overflow reason as the demand
+ * term. Piles are visited in input order; the assignment is order-independent
+ * because power_remain stays fixed, and every output is keyed by the original
+ * index, so no sort or tie-break exists (v3:447-455's qsort order and its
+ * instability have no observable effect here).
  *
  * remaining_kw = max(limit - offline_total - sum assigned(valid && !offline), 0).
  *
  * BAD_CONFIG (ticket rule 7, corrected 2026-11-28): NULL io, piles, weight or
  * assigned_kw; count above IEMS_EV_AVG_MAX_PILES; a non-finite limit,
- * offline_total, total_need, need, rated, min or real_power; a negative limit,
- * offline_total, total_need, need, rated, min, real_power, charge_time_a_s or
+ * offline_total, need, rated, min or real_power; a negative limit,
+ * offline_total, need, rated, min, real_power, charge_time_a_s or
  * charge_time_b_s. Every output is zeroed over min(count, 30) entries,
  * remaining_kw is 0 and no_weight is false; piles is never written. count == 0
  * is OK and leaves remaining = max(limit - offline_total, 0).
  *
  * A negative charge time is BAD_CONFIG because it can drive all_time negative
  * and push a weight below 0, breaking the non-negative-weight invariant.
+ *
+ * If any weight, total_weight, assigned or remaining comes out non-finite,
+ * BAD_CONFIG with the same zeroing: a legal extreme double can still overflow
+ * an intermediate sum, and failing closed beats returning inf/NaN outputs
+ * (A1c).
+ *
+ * Double representation limits, not defects (A1d): total_need is a double sum,
+ * so it can overflow to +inf for needs near DBL_MAX (the demand term then
+ * becomes 0) and total_need / charging_count can underflow to 0 for subnormal
+ * needs (the avg_demand > 0 guard then skips the demand term). No exact real
+ * arithmetic is attempted.
  */
 
 #ifndef IEMS_EV_ALLOC_AVG_H
@@ -81,7 +99,6 @@ typedef struct {
     size_t count;
     double limit_kw;
     double offline_total_kw;
-    double total_need_kw; /* sum of need over valid && !offline, caller-supplied */
     double *weight;       /* out, count entries, caller-owned */
     double *assigned_kw;  /* out, count entries, caller-owned */
     double *remaining_kw; /* out, NULL allowed */

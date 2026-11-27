@@ -13,6 +13,15 @@
  *       = 3.602778, w1 = 9.247222, total 12.85; assigned1 = min(71.962819, 80)
  *       = 71.962819 and remaining 18.037181. A decrementing power_remain would
  *       give 64.76 and 25.24, so this case pins the v3 fact.
+ *   A1c: extreme legal doubles. One pile need=rated=1e308, limit 100 ->
+ *       weight 7.8, assigned 100, remaining 0. Two piles need=rated=8e307,
+ *       limit 1e308 -> weight 7.05 each, share 5e307 each, sum 1e308. The
+ *       demand term and the share divide before multiplying; multiply-first
+ *       overflows and must go red. Non-finite outputs fail closed as
+ *       BAD_CONFIG.
+ *   A1d: total_need/count underflows to 0 for subnormal needs, so the
+ *       avg_demand > 0 guard skips the demand term. This is a double
+ *       representation limit, documented in the header, not a defect.
  *   A2: real_power 0 weights and assigns 0 even with need > 0.
  *   A3: two online piles with real_power 0 -> total_weight 0 -> no_weight,
  *       assigned 0, remaining = limit - offline.
@@ -78,7 +87,7 @@ static void print_factors(const char *tag, size_t index, const iems_ev_avg_pile_
     const double self = (double)pile->charge_time_a_s + (double)pile->charge_time_b_s;
     const double start = all_time > 0.0 ? self / all_time : 1.0;
     const double util = pile->rated_kw > 0.0 ? fmin(1.0, pile->need_kw / pile->rated_kw) : 0.0;
-    const double demand = avg_demand > 0.0 ? 2.0 * pile->need_kw / avg_demand : 0.0;
+    const double demand = avg_demand > 0.0 ? 2.0 * (pile->need_kw / avg_demand) : 0.0;
     const double capacity = avg_rated > 0.0 ? 0.8 * pile->rated_kw / avg_rated : 0.0;
     printf("  %s[%zu] demand=%.4f capacity=%.4f start=%.4f(%.4f) util=%.4f(%.4f) weight=%.4f\n",
            tag, index, demand, capacity, start, 1.5 * start, util, 2.5 * util,
@@ -86,33 +95,31 @@ static void print_factors(const char *tag, size_t index, const iems_ev_avg_pile_
 }
 
 static iems_ev_avg_status_t run_avg(const char *tag, const iems_ev_avg_pile_t *piles, size_t count,
-                                    double limit, double offline, double total_need, double *weight,
-                                    double *assigned, double *remaining, bool *no_weight) {
+                                    double limit, double offline, double *weight, double *assigned,
+                                    double *remaining, bool *no_weight) {
     iems_ev_alloc_avg_io_t io = {0};
     io.piles = piles;
     io.count = count;
     io.limit_kw = limit;
     io.offline_total_kw = offline;
-    io.total_need_kw = total_need;
     io.weight = weight;
     io.assigned_kw = assigned;
     io.remaining_kw = remaining;
     io.no_weight = no_weight;
 
-    printf("%s count=%zu limit=%.4f offline=%.4f total_need=%.4f\n", tag, count, limit, offline,
-           total_need);
+    printf("%s count=%zu limit=%.6g offline=%.6g\n", tag, count, limit, offline);
     for (size_t i = 0; i < count; i++) {
-        printf("  pile[%zu] valid=%d offline=%d need=%.4f rated=%.4f min=%.4f real=%.4f tA=%" PRId64
+        printf("  pile[%zu] valid=%d offline=%d need=%.6g rated=%.6g min=%.6g real=%.6g tA=%" PRId64
                " tB=%" PRId64 "\n",
                i, (int)piles[i].valid, (int)piles[i].offline, piles[i].need_kw, piles[i].rated_kw,
                piles[i].min_kw, piles[i].real_power_kw, piles[i].charge_time_a_s,
                piles[i].charge_time_b_s);
     }
     const iems_ev_avg_status_t status = iems_ev_alloc_avg(&io);
-    printf("  status=%d no_weight=%d remaining=%.6f\n", (int)status,
+    printf("  status=%d no_weight=%d remaining=%.6g\n", (int)status,
            no_weight != NULL ? (int)*no_weight : -1, remaining != NULL ? *remaining : 0.0);
     for (size_t i = 0; i < count; i++) {
-        printf("  weight[%zu]=%.6f assigned[%zu]=%.6f\n", i, weight[i], i, assigned[i]);
+        printf("  weight[%zu]=%.6g assigned[%zu]=%.6g\n", i, weight[i], i, assigned[i]);
     }
     return status;
 }
@@ -131,9 +138,8 @@ static void test_a1_weight_and_first_pass(void **state) {
     printf("A1 factors: charging_count=2 avg_demand=20 avg_rated=30 all_time=40\n");
     print_factors("A1", 0, &piles[0], 20.0, 30.0, 40.0);
     print_factors("A1", 1, &piles[1], 20.0, 30.0, 40.0);
-    assert_int_equal(
-        run_avg("A1", piles, 2, 100.0, 0.0, 40.0, weight, assigned, &remaining, &no_weight),
-        IEMS_EV_AVG_OK);
+    assert_int_equal(run_avg("A1", piles, 2, 100.0, 0.0, weight, assigned, &remaining, &no_weight),
+                     IEMS_EV_AVG_OK);
     assert_close_msg(weight[0], 4.158333333333333, "A1 w0");
     assert_close_msg(weight[1], 8.066666666666666, "A1 w1");
     assert_close_msg(assigned[0], 10.0, "A1 assigned0");
@@ -156,14 +162,77 @@ static void test_a1b_power_remain_does_not_decrement(void **state) {
     printf("A1b factors: charging_count=2 avg_demand=45 avg_rated=30 all_time=40\n");
     print_factors("A1b", 0, &piles[0], 45.0, 30.0, 40.0);
     print_factors("A1b", 1, &piles[1], 45.0, 30.0, 40.0);
-    assert_int_equal(
-        run_avg("A1b", piles, 2, 100.0, 0.0, 90.0, weight, assigned, &remaining, &no_weight),
-        IEMS_EV_AVG_OK);
+    assert_int_equal(run_avg("A1b", piles, 2, 100.0, 0.0, weight, assigned, &remaining, &no_weight),
+                     IEMS_EV_AVG_OK);
     assert_close_msg(weight[0], 3.602777777777778, "A1b w0");
     assert_close_msg(weight[1], 9.247222222222222, "A1b w1");
     assert_close_msg(assigned[0], 10.0, "A1b assigned0");
     assert_close_msg(assigned[1], 71.96281884997838, "A1b assigned1 (fixed power_remain)");
     assert_close_msg(remaining, 18.03718115002162, "A1b remaining");
+    assert_false(no_weight);
+}
+
+static void test_a1c_extreme_legal_doubles(void **state) {
+    (void)state;
+    const iems_ev_avg_pile_t single[1] = {
+        pile_make(true, false, 1e308, 1e308, 0.0, 1.0, 1, 0),
+    };
+    double weight[1] = {-1.0};
+    double assigned[1] = {-1.0};
+    double remaining = -1.0;
+    bool no_weight = true;
+
+    printf("A1c single: 1 + 2*(1e308/1e308) + 0.8 + 1.5 + 2.5 = 7.8\n");
+    assert_int_equal(
+        run_avg("A1c", single, 1, 100.0, 0.0, weight, assigned, &remaining, &no_weight),
+        IEMS_EV_AVG_OK);
+    assert_close_msg(weight[0], 7.8, "A1c single weight");
+    assert_close_msg(assigned[0], 100.0, "A1c single assigned");
+    assert_close_msg(remaining, 0.0, "A1c single remaining");
+    assert_false(no_weight);
+
+    const iems_ev_avg_pile_t pair[2] = {
+        pile_make(true, false, 8e307, 8e307, 0.0, 1.0, 1, 0),
+        pile_make(true, false, 8e307, 8e307, 0.0, 1.0, 1, 0),
+    };
+    double pair_weight[2] = {-1.0, -1.0};
+    double pair_assigned[2] = {-1.0, -1.0};
+
+    printf("A1c pair: weight 7.05 each, share 1e308 * (7.05/14.1) = 5e307 each\n");
+    assert_int_equal(
+        run_avg("A1c", pair, 2, 1e308, 0.0, pair_weight, pair_assigned, &remaining, &no_weight),
+        IEMS_EV_AVG_OK);
+    assert_close_msg(pair_weight[0], 7.05, "A1c pair w0");
+    assert_close_msg(pair_weight[1], 7.05, "A1c pair w1");
+    assert_close_msg(pair_assigned[0], 5e307, "A1c pair assigned0");
+    assert_close_msg(pair_assigned[1], 5e307, "A1c pair assigned1");
+    assert_close_msg(remaining, 0.0, "A1c pair remaining");
+    assert_false(no_weight);
+}
+
+static void test_a1d_subnormal_avg_demand(void **state) {
+    (void)state;
+    const double min_subnormal = nextafter(0.0, 1.0);
+    const iems_ev_avg_pile_t piles[3] = {
+        pile_make(true, false, min_subnormal, 0.0, 0.0, 1.0, 0, 0),
+        pile_make(true, false, 0.0, 0.0, 0.0, 1.0, 0, 0),
+        pile_make(true, false, 0.0, 0.0, 0.0, 1.0, 0, 0),
+    };
+    double weight[3] = {-1.0, -1.0, -1.0};
+    double assigned[3] = {-1.0, -1.0, -1.0};
+    double remaining = -1.0;
+    bool no_weight = true;
+
+    printf("A1d: total_need=min_subnormal, /3 underflows to 0, demand term skipped\n");
+    assert_int_equal(run_avg("A1d", piles, 3, 100.0, 0.0, weight, assigned, &remaining, &no_weight),
+                     IEMS_EV_AVG_OK);
+    assert_close_msg(weight[0], 2.5, "A1d w0");
+    assert_close_msg(weight[1], 2.5, "A1d w1");
+    assert_close_msg(weight[2], 2.5, "A1d w2");
+    assert_close_msg(assigned[0], min_subnormal, "A1d assigned0");
+    assert_close_msg(assigned[1], 0.0, "A1d assigned1");
+    assert_close_msg(assigned[2], 0.0, "A1d assigned2");
+    assert_close_msg(remaining, 100.0, "A1d remaining");
     assert_false(no_weight);
 }
 
@@ -181,9 +250,8 @@ static void test_a2_idle_pile(void **state) {
     printf("A2 factors: charging_count=2 avg_demand=10 avg_rated=20 all_time=20\n");
     print_factors("A2", 0, &piles[0], 10.0, 20.0, 20.0);
     print_factors("A2", 1, &piles[1], 10.0, 20.0, 20.0);
-    assert_int_equal(
-        run_avg("A2", piles, 2, 100.0, 0.0, 20.0, weight, assigned, &remaining, &no_weight),
-        IEMS_EV_AVG_OK);
+    assert_int_equal(run_avg("A2", piles, 2, 100.0, 0.0, weight, assigned, &remaining, &no_weight),
+                     IEMS_EV_AVG_OK);
     assert_close_msg(weight[0], 0.0, "A2 idle weight");
     assert_close_msg(weight[1], 5.8, "A2 online weight");
     assert_close_msg(assigned[0], 0.0, "A2 idle assigned");
@@ -203,9 +271,8 @@ static void test_a3_no_weight(void **state) {
     double remaining = -1.0;
     bool no_weight = false;
 
-    assert_int_equal(
-        run_avg("A3", piles, 2, 100.0, 25.0, 20.0, weight, assigned, &remaining, &no_weight),
-        IEMS_EV_AVG_OK);
+    assert_int_equal(run_avg("A3", piles, 2, 100.0, 25.0, weight, assigned, &remaining, &no_weight),
+                     IEMS_EV_AVG_OK);
     assert_close_msg(weight[0], 0.0, "A3 w0");
     assert_close_msg(weight[1], 0.0, "A3 w1");
     assert_close_msg(assigned[0], 0.0, "A3 assigned0");
@@ -226,9 +293,8 @@ static void test_a4_zero_rated(void **state) {
 
     printf("A4 factors: rated 0 -> util 0; all_time 0 -> start 1\n");
     print_factors("A4", 0, &piles[0], 10.0, 0.0, 0.0);
-    assert_int_equal(
-        run_avg("A4", piles, 1, 100.0, 0.0, 10.0, weight, assigned, &remaining, &no_weight),
-        IEMS_EV_AVG_OK);
+    assert_int_equal(run_avg("A4", piles, 1, 100.0, 0.0, weight, assigned, &remaining, &no_weight),
+                     IEMS_EV_AVG_OK);
     assert_close_msg(weight[0], 4.5, "A4 weight");
     assert_close_msg(assigned[0], 10.0, "A4 assigned");
     assert_close_msg(remaining, 90.0, "A4 remaining");
@@ -251,9 +317,8 @@ static void test_a5_offline_pile_in_all_time(void **state) {
         "A5 factors: charging_count=2 avg_demand=20 avg_rated=30 all_time=140 (offline 100 in)\n");
     print_factors("A5", 0, &piles[0], 20.0, 30.0, 140.0);
     print_factors("A5", 1, &piles[1], 20.0, 30.0, 140.0);
-    assert_int_equal(
-        run_avg("A5", piles, 3, 100.0, 0.0, 40.0, weight, assigned, &remaining, &no_weight),
-        IEMS_EV_AVG_OK);
+    assert_int_equal(run_avg("A5", piles, 3, 100.0, 0.0, weight, assigned, &remaining, &no_weight),
+                     IEMS_EV_AVG_OK);
     assert_close_msg(weight[0], 3.8904761904761904, "A5 w0");
     assert_close_msg(weight[1], 7.2630952380952385, "A5 w1");
     assert_close_msg(weight[2], 0.0, "A5 offline weight");
@@ -269,8 +334,6 @@ typedef enum {
     BAD_LIMIT_NEG,
     BAD_OFFLINE_NAN,
     BAD_OFFLINE_NEG,
-    BAD_TOTAL_NEED_NAN,
-    BAD_TOTAL_NEED_NEG,
     BAD_NEED_NAN,
     BAD_NEED_NEG,
     BAD_RATED_NAN,
@@ -286,10 +349,10 @@ typedef enum {
 
 static const char *bad_kind_name(bad_kind_t kind) {
     static const char *const names[BAD_KIND_COUNT] = {
-        "limit NaN",      "limit negative",      "offline_total NaN", "offline_total negative",
-        "total_need NaN", "total_need negative", "need NaN",          "need negative",
-        "rated NaN",      "rated negative",      "min NaN",           "min negative",
-        "real_power NaN", "real_power negative", "time_a negative",   "time_b negative",
+        "limit NaN",       "limit negative",  "offline_total NaN", "offline_total negative",
+        "need NaN",        "need negative",   "rated NaN",         "rated negative",
+        "min NaN",         "min negative",    "real_power NaN",    "real_power negative",
+        "time_a negative", "time_b negative",
     };
     return names[kind];
 }
@@ -307,12 +370,6 @@ static void apply_bad(bad_kind_t kind, iems_ev_alloc_avg_io_t *io, iems_ev_avg_p
             break;
         case BAD_OFFLINE_NEG:
             io->offline_total_kw = -1.0;
-            break;
-        case BAD_TOTAL_NEED_NAN:
-            io->total_need_kw = NAN;
-            break;
-        case BAD_TOTAL_NEED_NEG:
-            io->total_need_kw = -1.0;
             break;
         case BAD_NEED_NAN:
             piles[1].need_kw = NAN;
@@ -370,7 +427,6 @@ static void test_a6_bad_config(void **state) {
         io.piles = piles;
         io.count = 2;
         io.limit_kw = 100.0;
-        io.total_need_kw = 40.0;
         io.weight = weight;
         io.assigned_kw = assigned;
         io.remaining_kw = &remaining;
@@ -397,7 +453,6 @@ static void test_a6_bad_config(void **state) {
     iems_ev_alloc_avg_io_t io = {0};
     io.count = 2;
     io.limit_kw = 100.0;
-    io.total_need_kw = 40.0;
     io.weight = weight;
     io.assigned_kw = assigned;
     io.remaining_kw = &remaining;
@@ -449,7 +504,6 @@ static void test_a6_bad_config(void **state) {
     }
     io.piles = piles31;
     io.count = 31;
-    io.total_need_kw = 31.0;
     io.weight = weight31;
     io.assigned_kw = assigned31;
     remaining = -1.0;
@@ -485,7 +539,6 @@ static void test_a6_legal_edges(void **state) {
     io.piles = piles30;
     io.count = IEMS_EV_AVG_MAX_PILES;
     io.limit_kw = 100.0;
-    io.total_need_kw = (double)IEMS_EV_AVG_MAX_PILES;
     io.weight = weight30;
     io.assigned_kw = assigned30;
     io.remaining_kw = &remaining;
@@ -507,7 +560,6 @@ static void test_a6_legal_edges(void **state) {
     io.count = 0;
     io.limit_kw = 50.0;
     io.offline_total_kw = 20.0;
-    io.total_need_kw = 0.0;
     io.weight = &slot_weight;
     io.assigned_kw = &slot_assigned;
     remaining = -1.0;
@@ -523,7 +575,6 @@ static void test_a6_legal_edges(void **state) {
     io.count = 2;
     io.limit_kw = 100.0;
     io.offline_total_kw = 0.0;
-    io.total_need_kw = 40.0;
     io.weight = weight30;
     io.assigned_kw = assigned30;
     io.remaining_kw = NULL;
@@ -534,10 +585,10 @@ static void test_a6_legal_edges(void **state) {
 }
 
 /* ---------------------------------------------------------------- A7 */
-/* Independent spec model: recomputes every factor from ticket rule 2 with a
- * selection sort (the implementation uses insertion sort) and its own
- * expression grouping, so an arithmetic or traversal bug in either model
- * surfaces as a mismatch. */
+/* Independent spec model: recomputes every factor from ticket rule 2 with its
+ * own expression grouping and a selection-sort traversal, so an arithmetic bug
+ * in either model surfaces as a mismatch. The implementation iterates input
+ * order and keys every output by the original index; order is not observable. */
 
 static uint64_t rng_state = 0x243F6A8885A308D3ULL;
 
@@ -557,7 +608,7 @@ static double random_kw(void) {
 }
 
 static void generate_case(unsigned iter, iems_ev_avg_pile_t piles[IEMS_EV_AVG_MAX_PILES],
-                          size_t *count, double *limit, double *offline, double *total_need) {
+                          size_t *count, double *limit, double *offline) {
     static const double kNeed[] = {0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,   5.0,
                                    10.0, 20.0, 30.0,  50.0, 80.0, 100.0, 1000.0};
     static const double kRated[] = {0.0,  1e-9, 0.001, 0.5,   1.0,   2.0,   5.0,
@@ -580,7 +631,6 @@ static void generate_case(unsigned iter, iems_ev_avg_pile_t piles[IEMS_EV_AVG_MA
         n = (size_t)(rng_next() % (IEMS_EV_AVG_MAX_PILES + 1u));
     }
     *count = n;
-    *total_need = 0.0;
     for (size_t i = 0; i < n; i++) {
         const bool valid = (rng_next() & 1u) != 0u;
         const bool is_offline = (rng_next() % 4u) == 0u;
@@ -591,20 +641,19 @@ static void generate_case(unsigned iter, iems_ev_avg_pile_t piles[IEMS_EV_AVG_MA
         const int64_t time_b = kTimes[rng_next() % time_count];
         const int64_t time_a = (rng_next() % 2u) == 0u ? time_b : kTimes[rng_next() % time_count];
         piles[i] = pile_make(valid, is_offline, need, rated, min, real, time_a, time_b);
-        if (valid && !offline) *total_need += need;
     }
     *limit = (rng_next() % 3u) == 0u ? random_kw() : pick(kLimit, limit_count);
     *offline = (rng_next() % 3u) == 0u ? random_kw() : pick(kLimit, limit_count);
 }
 
 static void reference_avg(const iems_ev_avg_pile_t *piles, size_t count, double limit,
-                          double offline, double total_need,
-                          double ref_weight[IEMS_EV_AVG_MAX_PILES],
+                          double offline, double ref_weight[IEMS_EV_AVG_MAX_PILES],
                           double ref_assigned[IEMS_EV_AVG_MAX_PILES], double *ref_remaining,
                           bool *ref_no_weight) {
     size_t online = 0;
     double rated_sum = 0.0;
     double all_time = 0.0;
+    double total_need = 0.0;
     for (size_t i = 0; i < count; i++) {
         const iems_ev_avg_pile_t *pile = &piles[i];
         if (pile->valid) {
@@ -613,6 +662,7 @@ static void reference_avg(const iems_ev_avg_pile_t *piles, size_t count, double 
         if (pile->valid && !pile->offline) {
             online++;
             rated_sum += pile->rated_kw;
+            total_need += pile->need_kw;
         }
     }
     const double avg_demand = online > 0 ? total_need / (double)online : 0.0;
@@ -628,7 +678,7 @@ static void reference_avg(const iems_ev_avg_pile_t *piles, size_t count, double 
             const double util =
                 pile->rated_kw > 0.0 ? fmin(1.0, pile->need_kw / pile->rated_kw) : 0.0;
             weight = 1.0 + 1.5 * start + 2.5 * util;
-            if (avg_demand > 0.0) weight += 2.0 * pile->need_kw / avg_demand;
+            if (avg_demand > 0.0) weight += 2.0 * (pile->need_kw / avg_demand);
             if (avg_rated > 0.0) weight += 0.8 * pile->rated_kw / avg_rated;
         }
         ref_weight[i] = weight;
@@ -660,7 +710,7 @@ static void reference_avg(const iems_ev_avg_pile_t *piles, size_t count, double 
             const size_t i = order[k];
             const iems_ev_avg_pile_t *pile = &piles[i];
             if (!pile->valid || pile->offline || !(pile->need_kw > 0.0)) continue;
-            const double share = power_remain * ref_weight[i] / total_weight;
+            const double share = power_remain * (ref_weight[i] / total_weight);
             ref_assigned[i] = share < pile->need_kw ? share : pile->need_kw;
         }
     }
@@ -682,10 +732,9 @@ static int property_case(unsigned iter) {
     size_t count = 0;
     double limit = 0.0;
     double offline = 0.0;
-    double total_need = 0.0;
     int violations = 0;
 
-    generate_case(iter, piles, &count, &limit, &offline, &total_need);
+    generate_case(iter, piles, &count, &limit, &offline);
     for (size_t i = 0; i < IEMS_EV_AVG_MAX_PILES; i++) {
         weight[i] = -12345.0;
         assigned[i] = -12345.0;
@@ -698,7 +747,6 @@ static int property_case(unsigned iter) {
     io.count = count;
     io.limit_kw = limit;
     io.offline_total_kw = offline;
-    io.total_need_kw = total_need;
     io.weight = weight;
     io.assigned_kw = assigned;
     double remaining = -1.0;
@@ -717,8 +765,8 @@ static int property_case(unsigned iter) {
 
     double ref_remaining = -1.0;
     bool ref_no_weight = true;
-    reference_avg(piles, count, limit, offline, total_need, ref_weight, ref_assigned,
-                  &ref_remaining, &ref_no_weight);
+    reference_avg(piles, count, limit, offline, ref_weight, ref_assigned, &ref_remaining,
+                  &ref_no_weight);
 
     double power_remain = limit - offline;
     if (power_remain < 0.0) power_remain = 0.0;
@@ -817,6 +865,8 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_a1_weight_and_first_pass),
         cmocka_unit_test(test_a1b_power_remain_does_not_decrement),
+        cmocka_unit_test(test_a1c_extreme_legal_doubles),
+        cmocka_unit_test(test_a1d_subnormal_avg_demand),
         cmocka_unit_test(test_a2_idle_pile),
         cmocka_unit_test(test_a3_no_weight),
         cmocka_unit_test(test_a4_zero_rated),
