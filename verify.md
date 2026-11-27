@@ -241,3 +241,12 @@ spec's interval definitions, not a run of the implementation. Re-run the red
 and green commands above from the worktree; the red commit must fail
 `test_find_period_rejects_bad_clock` and `test_coordinator_envelope` and the
 green commit must pass all three focused binaries.
+
+## Fix round after dev verification (2026-11-27)
+
+Residual 1 was a real behavior change: at 12:00 with TOU charge -80, net 600 over the 500 limit and SOC <= 10, the module raised the target to +100 and the SOC floor then zeroed it, losing the charge. The pre-convergence coordinator skipped the raise at SOC <= 10 and kept -80. The fix keeps the single decision source: `iems_td_evaluate` applies a positive demand raise only when `soc_pct > soc_floor`; a zero baseline still reports `SOC_LIMIT`, a charge baseline keeps its TOU reason.
+
+- Red: `test_coordinator_demand_does_not_override_charge_at_floor` failed with `0.00000 != -80.00000` (`fix-red-ctest.log`).
+- Green after the fix: focused ctest 3/3 (`fix-green-ctest2.log`).
+- Mutation: remove the `soc_pct > soc_floor` branch -> the new test fails at the same line (`mutation-demand-soc-floor.log`); restore -> focused green (`mutation-demand-soc-floor-restored.log`).
+- Expected values from the spec: SOC 5.0 and 10.0 keep -80; SOC 10.1 allows the raise and wins with +100.
