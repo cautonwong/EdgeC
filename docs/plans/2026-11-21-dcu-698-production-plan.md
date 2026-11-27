@@ -873,6 +873,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | P3-4 | 已合并 feat/dcu | `dcu/P3-4-event-start-time` | `0fe4adca`（merge f02ed19e） | `docs/evidence/DCU-P3-4-EVENT-START/` | 恢复记录按 slot_id 匹配同表发生记录取 start_time；A14 仍每 OI；发生记录被窗口挤出时丢弃恢复并只更新 last_end_time；verifier 红 `2001000000000 != 1001000000000`→绿 45/45、验收 3 连绿、变异守卫 2 条（start-slot / archive-start）红/绿、ASAN 5/5、对抗评审两轮无功能性 finding 并补 archive/eviction 守卫；合并树 373/373、fanalyzer 5 known/0 new |
 | P3-7 | 已合并 feat/dcu | `dcu/P3-7-date-time-tag` | `169c4946`（merge 4ce21c74） | `docs/evidence/DCU-P3-7-DATE-TIME-TAG/` | 新增 `DLT698_TAG_DATE_TIME = 25`；codec/axdr/class_event 的 date_time/date_time_s 标签字面量全部换常量；codec 对象 sha256 前后一致 `eaa6b7c4…`；45/45、验收 3 连绿；纯等价清理无对抗评审 |
 | P3-9 | 已合并 feat/dcu | `dcu/P3-9-heartbeat-demo-slot` | `7877146e`（merge 04baf768） | `docs/evidence/DCU-P3-9-HEARTBEAT-DEMO-SLOT/` | demo 控制 tick 改为档案第一只表的稳定 slot_id，空档案跳过；首版按地址 10000001 被验收 3/3 红打回（台架表 000000000001），重做后红 `0 != 1`→绿 45/45、验收 3 连绿、变异守卫 1 条红/绿；合并树 373/373 |
+| P3-8 | 已合并 feat/dcu | `dcu/P3-8-catalog-gaps` | `7da6226e`（merge eb3312e6） | `docs/evidence/DCU-P3-8-CATALOG-GAPS/` | 生成器按 7.3 真实方法集合校验（Class 7/24 无 3、Class 9 无 6），OI 方法 <127 必须属于类集合或 F001 {9,10} 例外；缺号/多号/重复/越界退 1；真实源生成物逐字节一致；新测试注册进 guard selftest；变异守卫 1 条红/绿；运行时 max 语义另立 |
 
 ### 12.3 本轮验收记录
 
@@ -943,6 +944,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | 2026-11-27 | P3-4 | 已合并 feat/dcu | `docs/evidence/DCU-P3-4-EVENT-START/` | 红 `2001000000000 != 1001000000000`→绿 45/45；验收 3 连绿（2/2，35 passed，22.93/22.92/22.75s）；变异守卫 2 条红/绿；ASAN 5/5；对抗评审两轮无功能性 finding，补 archive/eviction 守卫；合并树 ctest 373/373、fanalyzer 5 known/0 new |
 | 2026-11-27 | P3-7 | 已合并 feat/dcu | `docs/evidence/DCU-P3-7-DATE-TIME-TAG/` | codec 对象 sha256 `eaa6b7c4…` 前后一致；`cmd/dcu` 标签路径无裸 0x19/0x1C；45/45；验收 3 连绿（2/2，35 passed，22.66/22.69/22.58s） |
 | 2026-11-27 | P3-9 | 已合并 feat/dcu | `docs/evidence/DCU-P3-9-HEARTBEAT-DEMO-SLOT/` | 首版 acceptance 3/3 红（trip 帧缺失）已打回；重做后红 `0 != 1`→绿 45/45；验收 3 连绿（2/2，35 passed，22.74/17.85/17.97s）；变异守卫红/绿 |
+| 2026-11-27 | P3-8 | 已合并 feat/dcu | `docs/evidence/DCU-P3-8-CATALOG-GAPS/` | 红（旧码）三条断言退 1；绿 5/5、source_window 6/6、--check 0、catalog matches；生成物 sha256 前后一致；变异守卫红 rc=1/绿 rc=0；guard selftest 注册通过；工具单不改产品代码 |
 
 ### 12.4 并行工作树
 
@@ -961,7 +963,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | F200 属性语义 | 产品把 attr2 当波特率（uint32）、attr3 当校验位（uint8）；目录 Class 22 里 attr2 是设备对象列表（array）、attr3 是数量（unsigned） | 主站按标准读 F200 会拿到类型不符的值；D1-14 的合法写用例沿用了现有产品口径 | 产品点位表拍板后另立 defect；D1-10 只断言位号范围，不判定语义 |
 | 3000/3005 属性号 | `class_id` 已改 24，属性位在 D1-18b 中按 Class 24 重排 | 主站按 Class 24 读会落到未定义属性；位号范围检查发现不了 | D1-18b 收口 |
 | codec 魔数标签 | 已收口（2026-11-26 CLEANUP-CODEC；2026-11-27 P3-7）：新增 `DLT698_TAG_DATE_TIME = 25`，`foundation/src/protocol/dlt698_codec.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_class_event.c` 的 date_time/date_time_s 标签字面量全部换常量；codec 对象 sha256 前后一致 `eaa6b7c4…` | 可读性，易与新标签漂移 | 已完成；证据 `docs/evidence/DCU-P3-7-DATE-TIME-TAG/`；已合并 feat/dcu（merge `4ce21c74`） |
-| A.7 方法上限按类聚合 | 本分支已修（2026-11-26，D1-10A）：夹具新增 per-OI 附录 A 方法集合与 7.3 类表自身上限 `max_class_method`，`test_methods_stay_within_the_oi_definition` 对同类其它 OI 的方法号变红；既有按类 `max_method` 检查保留 | 原缺口已消除：方法放错 OI 会被拒收；7.3 类表内部跳号仍按 max 放行（既有行为，未变） | 证据 `docs/evidence/DCU-D1-10A/`；已合并 feat/dcu（merge `632783b7`） |
+| A.7 方法上限按类聚合 | D1-10A 已加 per-OI 附录 A 方法与 7.3 类表上限；2026-11-27 P3-8 进一步让生成器按 7.3 真实方法集合校验（缺号/多号/重复/越界拒收），并登记守卫 | 生成器/检查器缺口已收口；运行时 `k_class_max_method` 仍按 max 放行，Class 7/24 方法 3、Class 9 方法 6 仍会被广告 | 目录侧证据 `docs/evidence/DCU-P3-8-CATALOG-GAPS/`；运行时方法集合另立单元 |
 | 生成器行窗口 | 已修（2026-11-26，D1-10B）：`appendix_a_window` 按 `附 录 A`/`附 录 B` 标题定位附录 A，再按 `表A.1`..`表A.14`（除数据格式表 A.10）标题及“对象名称”表头校验；行号整体平移后解析结果不变，标题缺失或重复时生成器报错退出 | 原缺口已消除：不再静默丢行 | 证据 `docs/evidence/DCU-D1-10B/`；已合并 feat/dcu（merge `8127a473`） |
 | test-platform 解析器 | `testplatform.protocol.dlt698.parse_get_response_list` 遇到逐项 DAR 抛错、拒绝 count 0；`get_request_list` 仍拒绝空列表 | 验收只能直读 APDU，平台侧无法表达合法空列表与混合结果 | 外部 pinned 仓库更新；本仓不改 |
 | 继电器 OAD 映射与真实 DO 执行 | P4 已提供映射接口：`dcu_relay_map_t`（固定 32 项）由 `dcu_node` 拥有，`dcu_node_set_relay` 填表；空表 129–131 回 DAR 2，命中后因真实 DO 未接线仍回 DAR 5 | 点位表数值（继电器 OAD → 表地址/DO 通道）与跳合闸执行未接线 | 产品点位表拍板后填表；真实 DO 执行另立任务 |
