@@ -22,7 +22,7 @@ SAMPLE_TRACE_SHA256 = "32de3467bb747e751954575e2d12dd56ae80540771335cad9eb09f688
 # Pinned golden hash of samples/iems_mqtt_trace.jsonl; update only with a deliberate trace change.
 IEMS_MQTT_TRACE = BASE_DIR / "samples" / "iems_mqtt_trace.jsonl"
 IEMS_MQTT_TRACE_SHA256 = "3e1256b3f21d8bb75087a167eb7faf82239710b800fcb20988609e4247a264e7"
-SELFTEST_CASES = 17
+SELFTEST_CASES = 21
 
 
 class TraceError(Exception):
@@ -840,6 +840,149 @@ def _selftest_iems_mqtt(reports_dir):
             f"tampered IEMS trace error must show expected and actual hashes: {stderr}",
         )
         _selftest_ok(17, f"tampered IEMS trace rejected before replay, exit={exit_code}")
+
+        overflow_records = load_trace(trace_path)
+        overflow_record = next(
+            record for record in overflow_records if record["key"] == "pcs1.active_power"
+        )
+        for value, label in ((1e308, "1e+308"), (1e307, "1e+307")):
+            overflow_record["value"] = value
+            name = f"overflow_{label.replace('+', '')}"
+            overflow_trace = write_variant(temp, name, overflow_records, annotations)
+            exit_code, stderr = _run_cli(
+                [
+                    "replay",
+                    "--trace",
+                    str(overflow_trace),
+                    "--target",
+                    "iems-mqtt",
+                    "--trace-sha256",
+                    _sha256_file(overflow_trace),
+                    "--report",
+                    str(temp / f"{name}.report.json"),
+                ]
+            )
+            _check(exit_code == 2, f"overflow value {label} must exit 2: {stderr}")
+            _check(
+                "not representable as S32" in stderr and label in stderr,
+                f"overflow value {label} error must name the value: {stderr}",
+            )
+            _check(
+                "Traceback" not in stderr,
+                f"overflow value {label} must not traceback: {stderr}",
+            )
+        _selftest_ok(18, "overflow values 1e+308 and 1e+307 rejected cleanly, exit=2")
+
+        duplicate_entry = json.loads(json.dumps(annotations[victim_key]))
+        payload_hex = duplicate_entry["payload_hex"]
+        duplicate_entry["payload_hex"] = payload_hex[:-1] + (
+            "0" if payload_hex[-1] != "0" else "1"
+        )
+        parts = []
+        for key, entry in annotations.items():
+            if key == victim_key:
+                parts.append(
+                    f"{json.dumps(key)}: {json.dumps(duplicate_entry, ensure_ascii=False)}"
+                )
+            parts.append(f"{json.dumps(key)}: {json.dumps(entry, ensure_ascii=False)}")
+        duplicate_trace = temp / "duplicate_key.jsonl"
+        duplicate_trace.write_bytes(trace_path.read_bytes())
+        (temp / "duplicate_key.annotations.json").write_text(
+            "{\n" + ",\n".join(parts) + "\n}\n", encoding="utf-8"
+        )
+        exit_code, stderr = _run_cli(
+            [
+                "replay",
+                "--trace",
+                str(duplicate_trace),
+                "--target",
+                "iems-mqtt",
+                "--trace-sha256",
+                IEMS_MQTT_TRACE_SHA256,
+                "--report",
+                str(temp / "duplicate_key.report.json"),
+            ]
+        )
+        _check(exit_code == 2, f"duplicate annotation key must exit 2: {stderr}")
+        _check(
+            "duplicate key" in stderr and victim_key in stderr,
+            f"duplicate annotation key error must name t_ms={victim_key}: {stderr}",
+        )
+        _selftest_ok(
+            19, f"duplicate annotation key rejected, t_ms={victim_key}, exit={exit_code}"
+        )
+
+        topic_doc = json.loads(json.dumps(annotations))
+        topic_doc[victim_key]["topic"] = topic_doc[victim_key]["topic"].replace(
+            "GetResp", "SetResp"
+        )
+        topic_trace = write_variant(temp, "topic_only", None, topic_doc)
+        topic_report_path = temp / "topic_only.report.json"
+        exit_code, stderr = _run_cli(
+            [
+                "replay",
+                "--trace",
+                str(topic_trace),
+                "--target",
+                "iems-mqtt",
+                "--trace-sha256",
+                IEMS_MQTT_TRACE_SHA256,
+                "--report",
+                str(topic_report_path),
+            ]
+        )
+        _check(exit_code == 1, f"topic-only annotation mismatch must exit 1: {stderr}")
+        topic_report = json.loads(topic_report_path.read_text(encoding="utf-8"))
+        topic_first = topic_report["annotations"]["first_divergence"]
+        _check(
+            topic_first["field"] == "topic" and topic_first["t_ms"] == victim["t_ms"],
+            f"topic-only annotation mismatch must report field=topic t_ms={victim['t_ms']}",
+        )
+        _check(
+            topic_report["first_divergence"] is None,
+            "topic-only annotation mismatch must not change the trace comparator verdict",
+        )
+        _selftest_ok(
+            20,
+            f"topic-only annotation mismatch reported, field=topic t_ms={victim['t_ms']},"
+            f" exit={exit_code}",
+        )
+
+        fields_doc = json.loads(json.dumps(annotations))
+        fields_doc[victim_key]["fields"]["value"] = victim["value"] + 1.0
+        fields_trace = write_variant(temp, "fields_only", None, fields_doc)
+        fields_report_path = temp / "fields_only.report.json"
+        exit_code, stderr = _run_cli(
+            [
+                "replay",
+                "--trace",
+                str(fields_trace),
+                "--target",
+                "iems-mqtt",
+                "--trace-sha256",
+                IEMS_MQTT_TRACE_SHA256,
+                "--report",
+                str(fields_report_path),
+            ]
+        )
+        _check(exit_code == 1, f"fields-only annotation mismatch must exit 1: {stderr}")
+        fields_report = json.loads(fields_report_path.read_text(encoding="utf-8"))
+        fields_first = fields_report["annotations"]["first_divergence"]
+        _check(
+            fields_first["field"] == "fields.value"
+            and fields_first["t_ms"] == victim["t_ms"],
+            f"fields-only annotation mismatch must report field=fields.value"
+            f" t_ms={victim['t_ms']}",
+        )
+        _check(
+            fields_report["first_divergence"] is None,
+            "fields-only annotation mismatch must not change the trace comparator verdict",
+        )
+        _selftest_ok(
+            21,
+            f"fields-only annotation mismatch reported, field=fields.value"
+            f" t_ms={victim['t_ms']}, exit={exit_code}",
+        )
 
 
 def _cmd_selftest():
