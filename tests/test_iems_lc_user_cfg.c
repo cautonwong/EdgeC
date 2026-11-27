@@ -180,13 +180,23 @@ static void test_golden_lcs_load_typed_entries(void **state) {
 
     assert_null(iems_lc_user_cfg_find(lc1, "Missing"));
 
-    /* LC2..LC5 golden: PowerLimit + Installedcab_coeff, both doubles 80. */
-    const iems_lc_user_cfg_t *lc5 = iems_lc_user_cfgs_find(&model, "LC5");
-    assert_non_null(lc5);
-    assert_int_equal(lc5->count, 2);
-    entry = iems_lc_user_cfg_find(lc5, "Installedcab_coeff");
-    assert_non_null(entry);
-    assert_float_equal(entry->double_value, 80.0, 1e-9);
+    /* LC2..LC5 golden: PowerLimit + Installedcab_coeff, both type1 double 80. */
+    for (size_t i = 1; i < sizeof(lcs) / sizeof(lcs[0]); i++) {
+        const iems_lc_user_cfg_t *cfg = iems_lc_user_cfgs_find(&model, lcs[i]);
+        assert_non_null(cfg);
+        assert_int_equal(cfg->state, IEMS_LC_FILE_LOADED);
+        assert_int_equal(cfg->count, 2);
+
+        entry = iems_lc_user_cfg_find(cfg, "PowerLimit");
+        assert_non_null(entry);
+        assert_int_equal(entry->type, IEMS_LC_VALUE_DOUBLE);
+        assert_float_equal(entry->double_value, 80.0, 1e-9);
+
+        entry = iems_lc_user_cfg_find(cfg, "Installedcab_coeff");
+        assert_non_null(entry);
+        assert_int_equal(entry->type, IEMS_LC_VALUE_DOUBLE);
+        assert_float_equal(entry->double_value, 80.0, 1e-9);
+    }
     assert_null(iems_lc_user_cfgs_find(&model, "LC9"));
 }
 
@@ -449,6 +459,31 @@ static void test_app_getter_returns_loaded_lcs(void **state) {
     close_loop(&loop);
 }
 
+/* A2: app-level counterpart of the loader ABSENT case: a converted root whose
+ * lc_devs/LC1 has no lc_user_cfg.json still boots, and the LC is enumerated
+ * empty. Only a present-but-bad file refuses boot. */
+static void test_app_starts_with_absent_lc_user_cfg(void **state) {
+    (void)state;
+    assert_int_equal(setup_assembly_root(), 0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "absent");
+    assert_non_null(app);
+
+    const iems_lc_user_cfgs_t *cfgs = iems_app_get_lc_user_cfgs(app);
+    assert_non_null(cfgs);
+    assert_int_equal(cfgs->count, 1);
+    assert_false(cfgs->loaded);
+    assert_string_equal(cfgs->lcs[0].name, "LC1");
+    assert_int_equal(cfgs->lcs[0].state, IEMS_LC_FILE_ABSENT);
+    assert_int_equal(cfgs->lcs[0].count, 0);
+
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
 static void test_assembler_refuses_bad_lc_user_cfg(void **state) {
     (void)state;
     assert_int_equal(setup_assembly_root(), 0);
@@ -485,6 +520,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_enumeration_limits_and_non_directory, setup, teardown),
         cmocka_unit_test_setup_teardown(test_too_many_entries_in_one_file, setup, teardown),
         cmocka_unit_test_setup_teardown(test_app_getter_returns_loaded_lcs, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_app_starts_with_absent_lc_user_cfg, setup,
+                                        teardown),
         cmocka_unit_test_setup_teardown(test_assembler_refuses_bad_lc_user_cfg, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
