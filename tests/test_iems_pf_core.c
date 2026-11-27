@@ -349,37 +349,50 @@ static void test_low_power_exit(void **state) {
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
 }
 
-/* A6 part 1: FAULT ramps 10 -> 5 and dispatches it. The decision stays FAULT
- * through PF_OUT_OF_RANGE (meter and PCS both online, as the ticket asks). */
-static void test_fault_ramp_dispatch(void **state) {
+/* A6: the tick that first enters FAULT does not ramp; v3 detects the fault
+ * and breaks out of the state switch, so the next tick runs the ramp. */
+static void test_fault_entry_tick(void **state) {
     (void)state;
     fix_t f;
     fixture_init(&f);
-    f.st.decision.state = IEMS_PF_STATE_FAULT;
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
     f.st.cycle.q_cmd_model = 10.0;
     f.st.cycle.q_last_cmd = 10.0;
     f.in.pf = 1.2; /* decision FAULT/PF_OUT_OF_RANGE */
     iems_pf_core_state_t before = f.st;
 
     iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
-    note_step("A6-ramp", &before, &d);
+    note_step("A6-entry", &before, &d);
 
     assert_int_equal(d.status, IEMS_PF_STATE_FAULT);
     assert_int_equal(d.reason, IEMS_PF_REASON_PF_OUT_OF_RANGE);
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
-    assert_true(d.committed);
-    assert_int_equal(d.out_count, 1);
-    assert_near(d.q_target_kvar, 5.0, "ramp q_target");
-    assert_near(d.q_cmd_model, 5.0, "ramp q_cmd_model");
-    assert_near(d.q_last_cmd, 5.0, "ramp q_last_cmd");
-    assert_near(f.out[0].pct, 10.0, "ramp dispatch pct");
-    assert_near(f.out[0].actual_q, 5.0, "ramp dispatch actual_q");
-    assert_int_equal(f.st.decision.state, IEMS_PF_STATE_FAULT);
-    assert_near(f.st.cycle.q_cmd_model, 5.0, "committed ramp command");
+    assert_false(d.committed);
+    assert_int_equal(d.out_count, 0);
+    assert_true(d.q_target_kvar == 0.0);
+    assert_near(d.q_cmd_model, 10.0, "entry tick keeps the old command");
+    assert_near(d.q_last_cmd, 10.0, "entry tick keeps the old feedback");
+    assert_near(f.out[0].pct, OUT_PCT_SENTINEL, "entry tick does not dispatch");
+    assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_FAULT);
+    assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
+
+    /* The entry tick dispatches nothing, so it needs no unit array. */
+    fix_t g;
+    fixture_init(&g);
+    g.st.decision.state = IEMS_PF_STATE_STANDBY;
+    g.in.pf = 1.2;
+    g.in.units = NULL;
+    g.in.out_units = NULL;
+    iems_pf_core_state_t gbefore = g.st;
+    iems_pf_core_decision_t gd = iems_pf_core_step(&g.st, &CFG, &g.in);
+    note_step("A6-entry-no-units", &gbefore, &gd);
+    assert_int_equal(gd.status, IEMS_PF_STATE_FAULT);
+    assert_false(gd.committed);
+    assert_int_equal(gd.out_count, 0);
 }
 
-/* A6 part 2: a FAULT tick at q = 0.2 takes the zero branch and commits 0.
- * pcs_online false keeps it FAULT (STAY) rather than RECOVERED. */
+/* A6 zero branch: a carried FAULT at q = 0.2 takes the zero branch and
+ * commits 0. pcs_online false keeps it FAULT (STAY) rather than RECOVERED. */
 static void test_fault_zero_branch(void **state) {
     (void)state;
     fix_t f;
@@ -387,7 +400,7 @@ static void test_fault_zero_branch(void **state) {
     f.st.decision.state = IEMS_PF_STATE_FAULT;
     f.st.cycle.q_cmd_model = 0.2;
     f.st.cycle.q_last_cmd = 0.2;
-    f.in.pf = 1.2;
+    f.in.pf = 0.95;
     f.in.pcs_online = false;
     iems_pf_core_state_t before = f.st;
 
@@ -404,7 +417,8 @@ static void test_fault_zero_branch(void **state) {
     assert_true(f.st.cycle.q_last_cmd == 0.0);
 }
 
-/* A7: the FAULT zero branch recovers to STANDBY once meter and PCS are back. */
+/* A7: the sticky FAULT zero branch recovers to STANDBY once meter and PCS are
+ * back; only fault_step's RECOVERED leaves FAULT. */
 static void test_fault_recovered(void **state) {
     (void)state;
     fix_t f;
@@ -412,7 +426,7 @@ static void test_fault_recovered(void **state) {
     f.st.decision.state = IEMS_PF_STATE_FAULT;
     f.st.cycle.q_cmd_model = 0.0;
     f.st.cycle.q_last_cmd = 0.0;
-    f.in.pf = 1.2; /* keeps the decision FAULT so the fault step owns recovery */
+    f.in.pf = 0.95; /* the decision would recover; stickiness keeps FAULT */
     iems_pf_core_state_t before = f.st;
 
     iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
@@ -428,7 +442,7 @@ static void test_fault_recovered(void **state) {
     assert_true(f.st.cycle.q_cmd_model == 0.0);
 }
 
-/* A8: a meter fault goes to FAULT without stepping the cycle. */
+/* A8: a meter fault enters FAULT without stepping the cycle or the ramp. */
 static void test_meter_fault(void **state) {
     (void)state;
     fix_t f;
@@ -444,17 +458,17 @@ static void test_meter_fault(void **state) {
     assert_int_equal(d.status, IEMS_PF_STATE_FAULT);
     assert_int_equal(d.reason, IEMS_PF_REASON_METER_OFFLINE);
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
-    assert_true(d.committed);
+    assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
     assert_q_zero(&d);
     assert_int_equal(f.st.decision.state, IEMS_PF_STATE_FAULT);
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
 }
 
-/* Ticket rule 4 uses every decision exit except IN_BAND as-is, so a meter
- * that returns while a nonzero command is still delivered moves to STANDBY
- * without the fault ramp. Pinned here; flagged in verify.md. */
-static void test_fault_meter_return_skips_ramp(void **state) {
+/* A7b: a carried FAULT is sticky regardless of the decision's recovery; only
+ * fault_step leaves it. q=10 with meter/PCS healthy ramps 10 -> 5 and
+ * dispatches it. */
+static void test_fault_sticky_ramp(void **state) {
     (void)state;
     fix_t f;
     fixture_init(&f);
@@ -464,16 +478,31 @@ static void test_fault_meter_return_skips_ramp(void **state) {
     f.in.pf = 0.95;
     iems_pf_core_state_t before = f.st;
 
-    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
-    note_step("FAULT-return", &before, &d);
+    /* Premise from the decision module, not from the core output. */
+    iems_pf_input_t din = {.now_ms = f.in.now_ms,
+                           .p_kw = f.in.p_kw,
+                           .q_kvar = f.in.q_kvar,
+                           .pf = f.in.pf,
+                           .meter_online = true};
+    iems_pf_decision_t raw = iems_pf_evaluate(&CFG.decision, &before.decision, &din);
+    assert_int_equal(raw.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(raw.reason, IEMS_PF_REASON_FAULT_RECOVERED);
 
-    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A7b", &before, &d);
+
+    assert_int_equal(d.status, IEMS_PF_STATE_FAULT);
     assert_int_equal(d.reason, IEMS_PF_REASON_FAULT_RECOVERED);
-    assert_false(d.committed);
-    assert_int_equal(d.out_count, 0);
-    assert_true(d.q_target_kvar == 0.0);
-    assert_near(d.q_cmd_model, 10.0, "old command kept, not ramped");
-    assert_near(d.q_last_cmd, 10.0, "old feedback kept, not ramped");
+    assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
+    assert_true(d.committed);
+    assert_int_equal(d.out_count, 1);
+    assert_near(d.q_target_kvar, 5.0, "ramp q_target");
+    assert_near(d.q_cmd_model, 5.0, "ramp q_cmd_model");
+    assert_near(d.q_last_cmd, 5.0, "ramp q_last_cmd");
+    assert_near(f.out[0].pct, 10.0, "ramp dispatch pct");
+    assert_near(f.out[0].actual_q, 5.0, "ramp dispatch actual_q");
+    assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_FAULT);
+    assert_near(f.st.cycle.q_cmd_model, 5.0, "committed ramp command");
 }
 
 static void assert_bad_config_rollback(fix_t *f, const iems_pf_core_cfg_t *cfg, const char *what) {
@@ -585,6 +614,14 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
         bad += count_violation(iter, "next_state != carried state");
     if (d->status != d->next_state.decision.state)
         bad += count_violation(iter, "status != next decision state");
+
+    if (before->st.decision.state == IEMS_PF_STATE_FAULT && d->status == IEMS_PF_STATE_RUNNING)
+        bad += count_violation(iter, "FAULT stickiness broken");
+    if (before->st.decision.state != IEMS_PF_STATE_FAULT && d->status == IEMS_PF_STATE_FAULT &&
+        (d->committed || d->out_count != 0 || d->q_target_kvar != 0.0 ||
+         d->q_cmd_model != before->st.cycle.q_cmd_model ||
+         d->q_last_cmd != before->st.cycle.q_last_cmd))
+        bad += count_violation(iter, "FAULT entry ramped or dispatched");
 
     bool dispatched = d->verdict == IEMS_PF_CYCLE_DISPATCH || d->verdict == IEMS_PF_CYCLE_BACKOFF;
     if (dispatched) {
@@ -753,11 +790,11 @@ int main(void) {
         cmocka_unit_test(test_enter_running_dispatch),
         cmocka_unit_test(test_in_band_ignored),
         cmocka_unit_test(test_low_power_exit),
-        cmocka_unit_test(test_fault_ramp_dispatch),
+        cmocka_unit_test(test_fault_entry_tick),
         cmocka_unit_test(test_fault_zero_branch),
+        cmocka_unit_test(test_fault_sticky_ramp),
         cmocka_unit_test(test_fault_recovered),
         cmocka_unit_test(test_meter_fault),
-        cmocka_unit_test(test_fault_meter_return_skips_ramp),
         cmocka_unit_test(test_bad_config_rollback),
         cmocka_unit_test(test_property_10k),
     };
