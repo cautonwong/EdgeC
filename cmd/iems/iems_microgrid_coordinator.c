@@ -40,29 +40,49 @@ void iems_coordinator_setup_default_tou(iems_tou_planner_t* planner) {
                                                    .start_minute = 0,
                                                    .end_hour = 8,
                                                    .end_minute = 0,
-                                                   .action = TOU_ACTION_CHARGE,
                                                    .target_power_kw = -100.0};
     // Slot 2: 08:00 - 11:30 (Peak 峰段放电 1)
     planner->slots[1] = (iems_tou_schedule_slot_t){.start_hour = 8,
                                                    .start_minute = 0,
                                                    .end_hour = 11,
                                                    .end_minute = 30,
-                                                   .action = TOU_ACTION_DISCHARGE,
                                                    .target_power_kw = 100.0};
     // Slot 3: 11:30 - 14:00 (Flat 平段充电 2 / 吸收午间光伏)
     planner->slots[2] = (iems_tou_schedule_slot_t){.start_hour = 11,
                                                    .start_minute = 30,
                                                    .end_hour = 14,
                                                    .end_minute = 0,
-                                                   .action = TOU_ACTION_CHARGE,
                                                    .target_power_kw = -80.0};
     // Slot 4: 17:00 - 21:00 (Peak 尖段放电 2)
     planner->slots[3] = (iems_tou_schedule_slot_t){.start_hour = 17,
                                                    .start_minute = 0,
                                                    .end_hour = 21,
                                                    .end_minute = 0,
-                                                   .action = TOU_ACTION_DISCHARGE,
                                                    .target_power_kw = 120.0};
+}
+
+/* Planner slots are minute [start, end) and the sign carries the direction.
+ * A non-zero start == end period would mean the whole day to the module,
+ * while it never matched in minute terms, so zero-length slots are dropped. */
+static size_t planner_to_periods(const iems_tou_planner_t* planner, iems_td_period_t* periods) {
+    size_t count = 0;
+    size_t slots = planner->slot_count;
+    if (slots > IEMS_MAX_SCHEDULE_SLOTS) slots = IEMS_MAX_SCHEDULE_SLOTS;
+
+    for (size_t i = 0; i < slots; i++) {
+        const iems_tou_schedule_slot_t* slot = &planner->slots[i];
+        uint32_t start_sec =
+            (uint32_t)slot->start_hour * 3600u + (uint32_t)slot->start_minute * 60u;
+        uint32_t end_sec = (uint32_t)slot->end_hour * 3600u + (uint32_t)slot->end_minute * 60u;
+        if (start_sec == end_sec) continue;
+        periods[count++] = (iems_td_period_t){.start_sec = start_sec,
+                                              .end_sec = end_sec,
+                                              .target_power_kw = slot->target_power_kw,
+                                              .soc_min_pct = 0.0,
+                                              .soc_max_pct = 100.0,
+                                              .price_class = IEMS_TD_PRICE_NONE};
+    }
+    return count;
 }
 
 int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double p_grid, double p_pv,
@@ -85,45 +105,37 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
     coord->demand_15min_avg_kw =
         iems_td_window_average(coord->demand_window_sum, coord->demand_window_samples);
 
-    // 1. 基础 TOU 计划功率决策
-    double scheduled_power_kw = 0.0;
+    // 1. TOU + 需量的唯一决策源: 每拍一次 iems_td_evaluate
+    iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS];
+    size_t period_count = 0;
     if (planner && planner->is_schedule_enabled) {
-        uint16_t now_min = (uint16_t)(current_hour * 60 + current_minute);
-        for (uint8_t i = 0; i < planner->slot_count; i++) {
-            const iems_tou_schedule_slot_t* s = &planner->slots[i];
-            uint16_t start_min = (uint16_t)(s->start_hour * 60 + s->start_minute);
-            uint16_t end_min = (uint16_t)(s->end_hour * 60 + s->end_minute);
-            if (now_min >= start_min && now_min < end_min) {
-                if (s->action == TOU_ACTION_CHARGE && battery_soc < 95.0) {
-                    scheduled_power_kw = s->target_power_kw;  // Negative (charging)
-                } else if (s->action == TOU_ACTION_DISCHARGE && battery_soc > 10.0) {
-                    scheduled_power_kw = s->target_power_kw;  // Positive (discharging)
-                }
-                break;
-            }
-        }
+        period_count = planner_to_periods(planner, periods);
     }
 
-    coord->target_pcs_power_kw = scheduled_power_kw;
+    const iems_td_config_t td_cfg = {
+        .periods = periods,
+        .period_count = period_count,
+        .demand = {.mode = IEMS_TD_DEMAND_LIMIT, .limit_kw = coord->demand_limit_kw},
+        // 模块在 target <= floor 时禁放、>= ceiling 时禁充，等价旧 SOC 门限
+        .soc_min_pct = 10.0,
+        .soc_max_pct = 95.0,
+        // 变压器容量即充放电包络 (kVA ~= kW)
+        .max_charge_kw = coord->transformer_capacity_kva,
+        .max_discharge_kw = coord->transformer_capacity_kva};
+    const iems_td_input_t td_in = {
+        .second_of_day = iems_td_second_of_day(current_hour, current_minute),
+        .month = 1,
+        .soc_pct = battery_soc,
+        .grid_kw = net_load,
+        .demand_kw = coord->demand_15min_avg_kw,
+        .window_elapsed_min = 0};
+    iems_td_decision_t decision = iems_td_evaluate(&td_cfg, &coord->td_state, &td_in);
+    coord->td_state = decision.next_state;
+
+    coord->target_pcs_power_kw = decision.target_power_kw;
     coord->target_pv_limit_kw = p_pv;  // Default full generation
     coord->is_anti_reverse_active = false;
-    coord->is_demand_shaving_active = false;
-
-    // 2. 需量控制闭环 (Demand Peak Shaving):
-    // 若瞬时或滚动需量超过需量红线 (demand_limit_kw), 储能强制加大放电进行削峰。
-    // 窗口与削峰目标共用纯算法，避免第二份实现。
-    const iems_td_demand_config_t demand_cfg = {.mode = IEMS_TD_DEMAND_LIMIT,
-                                                 .limit_kw = coord->demand_limit_kw};
-    const iems_td_demand_input_t demand_in = {.grid_kw = net_load,
-                                              .demand_kw = coord->demand_15min_avg_kw};
-    double required_discharge_kw =
-        iems_td_demand_raw(&demand_cfg, (int8_t)IEMS_TD_ACTION_STANDBY, &demand_in, NULL);
-    if (required_discharge_kw > 0.0 && battery_soc > 10.0) {
-        coord->is_demand_shaving_active = true;
-        if (required_discharge_kw > coord->target_pcs_power_kw) {
-            coord->target_pcs_power_kw = required_discharge_kw;
-        }
-    }
+    coord->is_demand_shaving_active = decision.demand_active && decision.target_power_kw > 0.0;
 
     // 3. 动态防逆流闭环 (Anti-Reverse Power Flow / Zero Export with Fast PID):
     // 关口功率倒送 (p_grid < safety_deadband, 出现向电网反送电风险)

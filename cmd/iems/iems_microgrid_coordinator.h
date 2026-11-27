@@ -15,21 +15,16 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 
-#define IEMS_MAX_SCHEDULE_SLOTS 24
+#include "iems_tou_demand.h"
 
-typedef enum {
-    TOU_ACTION_STANDBY = 0,
-    TOU_ACTION_CHARGE = 1,    // 谷段/平段充电
-    TOU_ACTION_DISCHARGE = 2  // 峰段/尖段放电
-} iems_tou_action_t;
+#define IEMS_MAX_SCHEDULE_SLOTS 24
 
 typedef struct {
     uint8_t start_hour;
     uint8_t start_minute;
     uint8_t end_hour;
     uint8_t end_minute;
-    iems_tou_action_t action;
-    double target_power_kw;  // 计划充放电功率 (kW)
+    double target_power_kw;  // 计划充放电功率 (kW), 正放负充
 } iems_tou_schedule_slot_t;
 
 typedef struct {
@@ -62,6 +57,7 @@ typedef struct {
     double demand_window_sum;
     uint32_t demand_window_samples;
     double demand_15min_avg_kw;
+    iems_td_state_t td_state;  // iems_td_evaluate 的跨拍状态
 
     // 输出调度指令
     double target_pcs_power_kw;     // 建议下发 PCS 功率 (正放负充, kW)

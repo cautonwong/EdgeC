@@ -144,7 +144,18 @@ typedef struct {
     iems_td_state_t next_state;
 } iems_td_decision_t;
 
-/* Returns the first matching period index, or -1 when none matches. */
+/* Minute-tick clock helper: the only minute-to-second conversion for the
+ * current clock. Returns hour * 3600 + minute * 60 + 1, or UINT32_MAX when
+ * hour > 23 or minute > 59.
+ *
+ * The module matches (start, end] while a planner slot is minute-granular
+ * [start, end). For a minute m, m*60 + 1 lies in (start*60, end*60] exactly
+ * when m lies in [start, end), so the +1 makes the two interval conventions
+ * agree at every minute tick. */
+uint32_t iems_td_second_of_day(uint8_t hour, uint8_t minute);
+
+/* Returns the first matching period index, or -1 when none matches or
+ * second_of_day >= 86400. */
 int iems_td_find_period(const iems_td_period_t *periods, size_t count, uint32_t second_of_day);
 
 /* Returns false and leaves *out_rate untouched when the month row or the

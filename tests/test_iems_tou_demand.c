@@ -527,6 +527,32 @@ static void test_find_period_rejects_bad_clock(void** state) {
     assert_int_equal(iems_td_find_period(&cross, 1, 90000u), -1);
 }
 
+static void test_second_of_day(void** state) {
+    (void)state;
+
+    /* The +1 makes a minute tick land in the module's (start, end] window
+     * exactly when the minute lies in the planner's [start, end). */
+    static const struct {
+        uint8_t hour;
+        uint8_t minute;
+        uint32_t expected;
+    } cases[] = {
+        {0, 0, 1u},
+        {8, 0, 28801u},
+        {11, 30, 41401u},
+        {23, 59, 86341u},
+        {24, 0, UINT32_MAX},
+        {0, 60, UINT32_MAX},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint32_t got = iems_td_second_of_day(cases[i].hour, cases[i].minute);
+        printf("second_of_day %02u:%02u expected %u got %u\n", (unsigned)cases[i].hour,
+               (unsigned)cases[i].minute, (unsigned)cases[i].expected, (unsigned)got);
+        assert_int_equal(got, cases[i].expected);
+    }
+}
+
 /* Coordinator level: a planner slot is minute-granular [start, end), so the
  * module's (start, end] window must agree at every minute tick. Expected
  * values come from the P5-03b-c2 spec table, not a run of the implementation.
@@ -662,6 +688,7 @@ int main(void) {
         cmocka_unit_test(test_combine_and_reasons),
         cmocka_unit_test(test_idempotent),
         cmocka_unit_test(test_invalid_inputs),
+        cmocka_unit_test(test_second_of_day),
         cmocka_unit_test(test_find_period_rejects_bad_clock),
         cmocka_unit_test(test_coordinator_tou_minute_boundaries),
         cmocka_unit_test(test_coordinator_soc_gate),

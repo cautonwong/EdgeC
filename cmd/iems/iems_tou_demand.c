@@ -21,8 +21,13 @@ static bool period_matches(const iems_td_period_t *period, uint32_t second_of_da
     return second_of_day > period->start_sec || second_of_day <= period->end_sec;
 }
 
+uint32_t iems_td_second_of_day(uint8_t hour, uint8_t minute) {
+    if (hour > 23u || minute > 59u) return UINT32_MAX;
+    return (uint32_t)hour * 3600u + (uint32_t)minute * 60u + 1u;
+}
+
 int iems_td_find_period(const iems_td_period_t *periods, size_t count, uint32_t second_of_day) {
-    if (!periods) return -1;
+    if (!periods || second_of_day >= IEMS_TD_SECONDS_PER_DAY) return -1;
     for (size_t i = 0; i < count; i++) {
         if (period_matches(&periods[i], second_of_day)) return (int)i;
     }
