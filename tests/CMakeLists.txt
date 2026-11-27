@@ -278,6 +278,18 @@ add_edge_test(test_iems_app_runtime test_iems_app_runtime.c)
 add_dependencies(test_iems_app_runtime test_fake_app_host)
 set_property(TEST test_iems_app_runtime APPEND PROPERTY
     ENVIRONMENT "EDGEC_APP_HOST_PATH=$<TARGET_FILE:app-host>;EDGEC_ABI_PROBE_WASM=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/abi_probe.wasm;EDGEC_FAKE_APP_HOST_PATH=$<TARGET_FILE:test_fake_app_host>")
+# P2-03a: native stand-in for the reactive stub wasm app (no wasm toolchain here).
+add_executable(ems_reactive_stub_app fixtures/ems_reactive_stub_app.c
+               ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
+target_include_directories(ems_reactive_stub_app PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
+add_edge_test(test_iems_reactive_stub_app test_iems_reactive_stub_app.c
+              ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
+target_include_directories(test_iems_reactive_stub_app PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
+target_compile_definitions(test_iems_reactive_stub_app PRIVATE
+    EDGEC_REACTIVE_STUB_MANIFEST="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/ems_reactive_stub_manifest.json")
+add_dependencies(test_iems_reactive_stub_app ems_reactive_stub_app)
+set_property(TEST test_iems_reactive_stub_app APPEND PROPERTY
+    ENVIRONMENT "EDGEC_REACTIVE_STUB_APP=$<TARGET_FILE:ems_reactive_stub_app>")
 add_edge_test(test_registry_snapshot test_registry_snapshot.c)
 add_edge_test(test_edge_launcher test_edge_launcher.c)
 target_link_libraries(test_edge_launcher PRIVATE edge_linux_platform)

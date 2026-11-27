@@ -1,0 +1,51 @@
+{
+  "abi": 1,
+  "id": "ems",
+  "name": "EMS reactive strategy stub",
+  "version": "0.1.0",
+  "publisher_id": "edgeos-tests",
+  "language": "c",
+  "execution_profile": "wasm",
+  "entry": "app.wasm",
+  "tick_ms": 100,
+  "limits": {
+    "heapKb": 64,
+    "cpuMsPerSec": 50,
+    "callsPerSec": 1000,
+    "publishPerSec": 1000,
+    "pidsMax": 4
+  },
+  "capabilities": {
+    "tags": {
+      "read": ["grid_p"],
+      "reason": "read the grid active power input"
+    },
+    "points": {
+      "publish": [
+        "app.ems.q_target_kvar",
+        "app.ems.strategy_status",
+        "app.ems.strategy_ts_ms"
+      ],
+      "reason": "stub reactive outputs, own namespace only"
+    },
+    "log": true
+  },
+  "requires": {
+    "points": ["grid_p"]
+  },
+  "contributes": {
+    "telemetry": {
+      "points": [
+        {"name": "q_target_kvar", "type": "number", "unit": "kvar", "contractVersion": 1},
+        {"name": "strategy_status", "type": "text", "contractVersion": 1},
+        {"name": "strategy_ts_ms", "type": "integer", "unit": "ms", "contractVersion": 1}
+      ]
+    }
+  },
+  "settings": {
+    "schemaVersion": 1,
+    "fields": {
+      "enable": {"type": "boolean", "title": "Enable the reactive stub", "default": false}
+    }
+  }
+}
