@@ -18,11 +18,11 @@
  *   rated_power_kw when rated_present else 0; 1..1000 and != 6 gives 60;
  *   <= 0 gives 0 (v3 leaves the zeroed default).
  * - min (online_eff only): min_set_power_kw when min_present else 1.0, clamped
- *   up to MIN_CHARGER_POWER 1.0 (v3:670-671).
+ *   up to MIN_CHARGER_POWER 1.0 (v3:673).
  * - offline_power (any enumerated slot): offline_power_kw when present else 0,
  *   clamped up to 0.
  * - need (online_eff only): set_power_kw when present else 0, plus
- *   adjust = (((raw >> 8) & 0xFF) - 128) * (raw & 0xFF) (v3:676-683). adjust
+ *   adjust = (((raw >> 8) & 0xFF) - 128) * (raw & 0xFF) (v3:678-679). adjust
  *   can be negative, so need can be negative.
  * - real_power (online_eff only): real_power_kw as given.
  * - charge_time_a_s = charge_min_a * 60 + charge_sec_a, and
