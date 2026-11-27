@@ -31,12 +31,10 @@
  *       gating, IDLE zeroes the state, BAD_CONFIG preserves it, finite
  *       targets and determinism, 0 violations.
  *   Metadata: kind EV_CAPACITY, role DECIDE, period 500 ms.
- *   A11: one-slot group pass-through only. The ticket baseline has no EV
- *       field; the DECIDE adapter rides the economic DECIDE slot and the
- *       group copies EV_LIMIT through with P/Q untouched. This is not
- *       arbitration: with soc_keep/anti_rev present the DECIDE slot can
- *       envelope or discard the EV output; the integration branch's EV slot
- *       is the production home and wiring it is a follow-up.
+ *   A11: one-slot group pass-through. The adapter rides the economic DECIDE
+ *       slot (so the P channel returns OK) and the group copies EV_LIMIT
+ *       through with P/Q untouched. The production g.ev slot merges the same
+ *       EV-only output; this vector does not exercise arbitration.
  *
  * Each case prints enabled/cp/grid/apparent/threshold and the resulting
  * phase/status/target. Literal expectations below are hand calculations from
@@ -594,6 +592,8 @@ static void test_a7_bad_config(void **unused) {
 
     fixture_init(&f);
     phase_dirty(&f.ctx.phase);
+    f.ctx.phase.phase = IEMS_EV_PHASE_INACTIVE;
+    f.ctx.phase.trigger.active = false;
     f.ctx.phase_cfg.trigger_cfg.ratio = NAN;
     before = f.ctx.phase;
     assert_int_equal(step("A7-bad-phase-cfg", &f, &out), IEMS_STRAT_BAD_CONFIG);
@@ -798,13 +798,12 @@ static void test_a8_property_10k(void **unused) {
     property_check(exits > 0, -1, "generator reached an exit");
 }
 
-/* A11: one-slot group pass-through. The ticket baseline (8f49f4fc) has no EV
- * slot, so the role-DECIDE adapter rides the economic DECIDE slot with the
- * other slots NULL. This proves the group copies the EV-only output unchanged,
- * not that real arbitration preserves it: with soc_keep/anti_rev present the
- * DECIDE slot is the P channel and can envelope or discard the EV output. The
- * integration branch's EV slot is the production home; wiring it is a
- * follow-up. */
+/* A11: one-slot group pass-through. The role-DECIDE adapter rides the
+ * economic slot with the other slots NULL, so final.result is OK and the
+ * group copies the EV-only output unchanged. The production g.ev slot merges
+ * the same EV_LIMIT bit; this vector is not arbitration (with
+ * soc_keep/anti_rev present the DECIDE slot is the P channel and can envelope
+ * or discard the EV output). */
 static void test_a11_group_integration(void **unused) {
     (void)unused;
     fixture_t f;

@@ -742,7 +742,7 @@ static iems_strategy_config_t port_full_cfg(void) {
     cfg.u.pf.reactive_mode = 1;
     cfg.u.ev.enable = true;
     cfg.u.ev.max_load_kw = 1000.0;
-    cfg.u.ev.target_kw = 800.0;
+    cfg.u.ev.overload_start_kw = 800.0;
     return cfg;
 }
 

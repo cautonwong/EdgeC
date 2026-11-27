@@ -28,14 +28,15 @@ static iems_strategy_result_t ev_step(void *self, const iems_strategy_input_t *i
     }
     out->setpoints.ts_ms = in->clock.ts_ms;
     if (!in->auto_mode || !(in->cfg->u.ev.enable && ctx->enabled)) {
+        memset(&ctx->phase, 0, sizeof ctx->phase);
         out->result = IEMS_STRAT_IDLE;
         out->reason = "ev:idle";
         return IEMS_STRAT_IDLE;
     }
 
     iems_ev_phase_cfg_t cfg = ctx->phase_cfg;
-    if (in->cfg->u.ev.target_kw > 0.0) {
-        cfg.active_cfg.expansion_start_kw = in->cfg->u.ev.target_kw;
+    if (in->cfg->u.ev.overload_start_kw > 0.0) {
+        cfg.active_cfg.expansion_start_kw = in->cfg->u.ev.overload_start_kw;
     }
     const double grid_threshold_kw =
         in->cfg->u.ev.max_load_kw > 0.0 ? in->cfg->u.ev.max_load_kw : ctx->grid_threshold_kw;
