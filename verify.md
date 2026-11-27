@@ -1,232 +1,244 @@
-# P5-03c-pf-gain verify: pure PF plant-gain, landing and settle module
+# P5-03c-pf-alloc verify: pure per-PCS PF reactive allocation
 
-Unit goal: add the pure module `iems_pf_gain` with the v3 delta-method gain
-update (`|dm| >= 0.15`, `g_raw` in `[0.5, 2.0]`, alpha 0.2 low-pass, initial
-1.0), the v3 effective-gain branch, landing prediction, and the settle tracker
-(EPS 0.5, N = 3). No PID, allocation, ramp or decision-state changes.
+Unit goal: add the pure module `iems_pf_alloc` that turns station `q_total` and
+`q_avail` plus per-PCS `{weight, p_max, p_cur, eligible, failed}` into per-PCS
+percentages, equivalent reactive power, `max_abs_pct`, dispatch counts and the
+failed mask. It performs no IO, no PID and no decision-state change; the caller
+dispatches the percentages and backfills `failed`.
 
-Blast radius: `cmd/iems/iems_pf_gain.{h,c}`, `tests/test_iems_pf_gain.c`, and
-the two CMake registrations. `iems_pf_decision.{h,c}` is untouched.
+Blast radius: `cmd/iems/iems_pf_alloc.{h,c}`, `tests/test_iems_pf_alloc.c` and
+the two CMake registrations. `iems_pf_gain.{h,c}` and
+`iems_pf_decision.{h,c}` are untouched.
 
-Base: `feat/iems` `58c2998b`. Branch `worktree-P5-03c-pf-gain`.
+Base: `worktree-P5-03c-pf-gain` `1c328628`. Branch `worktree-P5-03c-pf-alloc`.
 
 ## Commits
 
-- Red: `fe677e2b97e63b3c25b6f493daed2ba24beb841a` (test + final interface
-  header + stub module + CMake registration; the module behavior is the stub).
-- Green: `7520b2ca9c65c1f75f95d813d1f1c6ee4e8e24c4` (implementation and the
-  A8 vector fix described under Deviations).
+- Red: `d24764c095492343a062f37b02886742acd9661d` (interface header, tests,
+  BAD_CONFIG stub, CMake registration; all 12 cases fail against the stub).
+- Green: `dfaf123a96d00a8aeb1f604b4717c7b6aca29f09` (implementation; 12/12).
+
+## Rules implemented
+
+```
+c   = p_max > |p_cur| ? sqrt(p_max^2 - p_cur^2) : 0
+w   = weight <= 0 ? 1 : weight
+w_c = w * c
+participates = eligible && w_c >= 0.01 (and w_c finite)
+q   = q_avail > 0.1 ? clamp(q_total, -q_avail, q_avail) : q_total
+q_i = q * w_c / weight_sum        first round
+q_i = q * w_c / weight_ok         when failed > 0, ok > 0, weight_ok > 0.01
+pct = c > 0.1 ? q_i / c * 100 : 0
+quantize: clamp [-100,100]; 0 < |pct| < 0.1 -> +/-0.1; round(pct*10)/10 (C round)
+```
 
 ## Expected values derived from the spec, not the implementation
 
-Formulas from the ticket five-column spec and iems_v3
-`strategy_pf_ctrl.c:33-36,224-250,551-580,948`:
-
-```
-dm    = q_cmd_model - q_cmd_model_prev
-dq    = q_pcc - q_pcc_prev
-g_raw = -dq / dm
-G_new = 0.20 * g_raw + 0.80 * G_old
-G_eff = ever ? max(G, 0.50) : 2.00
-land  = (q_pcc + q_last_cmd - G_eff * q_cmd_model) * sigma
-settle: 3 consecutive |q_pcc - q_prev| < 0.50 after the first sample
-```
-
-Hand-computed goldens:
+Hand derivations:
 
 | case | derivation | expected |
 | --- | --- | --- |
-| A1 init | v3 initial gain 1.0 (:948); never identified | G=1.0, ever=false, effective=2.0 |
-| A2 first ID | dm=1.0, dq=-0.9, g_raw=0.9; G=0.2*0.9+0.8*1.0=0.18+0.80 | G=0.98, effective=0.98 |
-| A3 | dm=0.149 rejects; dm=0.15 accepted (v3 strict `<`); dm=0 rejects | gate |
-| A4 low edge | g_raw=0.50; G=0.2*0.50+0.8*1.0=0.10+0.80 | G=0.90 |
-| A4 high edge | g_raw=2.00; G=0.2*2.00+0.8*1.0=0.40+0.80 | G=1.20 |
-| A6 | G=0.4 clamps to 0.5; G=0.5 stays 0.5; G=1.5 stays 1.5; non-finite -> 0.5 | as listed |
-| A7 | (10 + 5 - 0.98*6) = 15 - 5.88 | 9.12 |
-| A7 mirrored | sigma=-1 | -9.12 |
-| A7 pre-ID | G_eff=2.00: (10 + 5 - 2.00*6) = 15 - 12 | 3.00 |
+| A1 | w_c=10+10, weight_sum=20, q=10; q_i=10*10/20=5; pct=5/10*100 | pct 50/50, actual 5+5=10, max 50, ok 2 |
+| A2 | w_c=1*10=10 and 2*10=20, weight_sum=30, q=15; q_i=150/30=5 and 300/30=10; pct 50 and 100 | pct 50/100, actual 5+10=15, max 100 |
+| A6 | w_c=10+10+10, weight_sum=30, q=30, #1 failed; weight_ok=20; q_i=30*10/20=15; pct=150 -> clamp 100 | pct 100/0/100, actual 10+0+10=20, failed 1, ok 2 |
+| A6b | same, q=10; q_i=10*10/20=5; pct=5/10*100 | pct 50/0/50, actual 5+0+5=10 |
+| A3 | weight_sum=20, q=30; q_i=15; pct=150 -> clamp | pct 100/100, actual 10+10=20 |
+| A4min | q=0.001, c=10; raw pct=0.001/10*100=0.01; minimum step | pct 0.1, actual 0.1/100*10=0.01 |
+| A8 | q=100, q_avail=20; q=20; q_i=10; pct 100 | available 20, clipped, actual 20 |
 
-A8 sequence, with `prev` after each step:
-
-| q | diff from prev | count | settled |
-| --- | --- | --- | --- |
-| 0.0 (first) | seed | 0 | no |
-| 0.4 | 0.4 | 1 | no |
-| 0.9 | **exactly 0.5** (0.9 - 0.4 == 0.5 in IEEE double) | 0 | no |
-| 0.9 | 0 | 1 | no |
-| 0.9 | 0 | 2 | no |
-| 0.9 | 0 | 3 | yes |
-| > 0.50 jump (test uses 1.5) | 0.6 | 0 | no |
-
-The exact-0.5 boundary is valid in IEEE double because `0.9 - 0.4 == 0.5`
-exactly; Python confirms `repr(0.9-0.4) == '0.5'`.
-
-## Independent derivation for the verifier
-
-- A2: `G = 0.20 * (-(-0.9)/1.0) + 0.80 * 1.0 = 0.18 + 0.80 = 0.98`.
-  `effective = max(0.98, 0.50) = 0.98`.
-- A7: `landing = (10 + 5 - 0.98*6) * 1 = 15 - 5.88 = 9.12`; with `sigma = -1`,
-  `-9.12`; before the first identification `G_eff = 2.00`, so
-  `(10 + 5 - 12) * 1 = 3.00`.
-- A8 last step: the ticket's literal `1.4` after `0.9` is `0.4999999999999999`
-  in IEEE double (one ulp below 0.50), not exactly 0.50. Python confirms:
-  `repr(1.4-0.9) == '0.4999999999999999'` and `(1.4-0.9) < 0.5` is `True`.
-  The implementation's strict `<` therefore counts it; the exact 0.50
-  boundary is covered by 0.4 -> 0.9 instead. See Deviations.
-
-Independent Python evaluation of the spec formulas (not the implementation):
+A5 IEEE double path, C evaluation order `q_i = q*w_c/weight_sum`,
+`pct = q_i/c*100`:
 
 ```
-$ python3 -I -c "..."
-0.9-0.4 repr: 0.5 == 0.5: True  <0.5: False
-1.4-0.9 repr: 0.4999999999999999 == 0.5: False  <0.5: True
-1.5-0.9 repr: 0.6  <0.5: False
-G A2: 0.9800000000000001
-landing A7: 9.120000000000001 -9.120000000000001 3.0
+q=3.334: q_i=3.3340000000000005 pct=33.34 pct*10=333.40000000000003 -> 33.3
+q=3.335: q_i=3.335              pct=33.35 pct*10=333.5              -> 33.4
+q=0.025: q_i=0.025              pct=0.25  pct*10=2.5                -> 0.3
 ```
 
-The goldens above are decimal math; the logged double results differ only in
-the last ulp (`0.9800000000000001`, `9.120000000000001`), inside the test EPS
-of `1e-12`.
+The third vector separates C round (half away from zero) from half-even
+rounding, which would produce 0.2. The A5 33.35 vector does not separate them
+because half-even also rounds 333.5 up to the even 334.
+
+Independent Python evaluation of the spec formulas (not the implementation),
+`python3 -I /tmp/p5-03c-pf-alloc-verify/derive_expected.py`:
+
+```
+A1 q=10: status=OK pct=[50.0, 50.0] actual=[5.0, 5.0]
+    sum=10.0 max_abs=50.0 ok=2 failed=0 available=10.0 clipped=False
+A1 q=-10: status=OK pct=[-50.0, -50.0] actual=[-5.0, -5.0]
+    sum=-10.0 max_abs=50.0 ok=2 failed=0 available=-10.0 clipped=False
+A2 q=15: status=OK pct=[50.0, 100.0] actual=[5.0, 10.0]
+    sum=15.0 max_abs=100.0 ok=2 failed=0 available=15.0 clipped=False
+A3 q=30: status=OK pct=[100.0, 100.0] actual=[10.0, 10.0]
+    sum=20.0 max_abs=100.0 ok=2 failed=0 available=30.0 clipped=False
+A4 q=0.01: status=OK pct=[0.1] actual=[0.01]
+A4min q=0.001: status=OK pct=[0.1] actual=[0.01]
+A6 q=30: status=OK pct=[100.0, 0.0, 100.0] actual=[10.0, 0.0, 10.0]
+    sum=20.0 max_abs=100.0 ok=2 failed=1 available=30.0 clipped=False
+A6b q=10: status=OK pct=[50.0, 0.0, 50.0] actual=[5.0, 0.0, 5.0]
+    sum=10.0 max_abs=50.0 ok=2 failed=1 available=10.0 clipped=False
+A8 q=100 q_avail=20: status=OK pct=[100.0, 100.0] actual=[10.0, 10.0]
+    sum=20.0 max_abs=100.0 ok=2 failed=0 available=20.0 clipped=True
+```
+
+For the verifier: A6b is the easiest independent derivation. Three equal
+`c=10` units, q=10, unit index 1 failed. weight_ok = 10+10 = 20;
+q_i = 10*10/20 = 5; pct = 5/10*100 = 50; actual = 50/100*10 = 5 per successful
+unit. Expected `pct [50, 0, 50]`, `actual_q 10`, `max_abs_pct 50`,
+`dispatch_ok 2`, `dispatch_failed 1`.
 
 ## Build and focused tests
 
-Configure (ticket command):
+Configure (ticket command), rc=0:
 
 ```
 $ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
-    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON            # rc=0
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+-- Build files have been written to: /tmp/iems-p5-03c-pf-alloc/wt/build
 ```
 
-Build with `-j2` because four cores are shared by three agents.
+Build with `-j2` because four cores are shared by three agents, rc=0.
 
-Red run (stub module, before the implementation):
+Red run (stub module, commit `d24764c0`):
 
 ```
-$ cmake --build build --target test_iems_pf_gain -j2          # rc=0
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_gain
-                                                              # exit=1
-[==========] tests: Running 10 test(s).
-[A1] init -> {G=0 ever=0 still=0 prev=0 have_prev=0} effective=0 | expect {1.0,0,0,0,0} effective 2.0 (v3 :948, :243-246)
-[  ERROR   ] --- 0.0000000000 != 1.0000000000
-[  FAILED  ] test_init
-...
-[  PASSED  ] 1 test(s).
-[  FAILED  ] tests: 9 test(s), listed below:
-[  FAILED  ] test_init
-[  FAILED  ] test_first_identification
-[  FAILED  ] test_dm_threshold
-[  FAILED  ] test_gain_clamp
-[  FAILED  ] test_bad_inputs
-[  FAILED  ] test_effective
-[  FAILED  ] test_landing
-[  FAILED  ] test_settle
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_alloc
+exit=12
+[==========] tests: 12 test(s) run.
+[  PASSED  ] 0 test(s).
+[  FAILED  ] test_equal_weights
+[  FAILED  ] test_weighted_share
+[  FAILED  ] test_capacity_clamp
+[  FAILED  ] test_min_step
+[  FAILED  ] test_quantize
+[  FAILED  ] test_redistribution
+[  FAILED  ] test_failed_only_counted_when_participating
+[  FAILED  ] test_all_failed_is_ok_with_no_dispatch
+[  FAILED  ] test_no_capacity
+[  FAILED  ] test_q_avail_clip
+[  FAILED  ] test_bad_input
 [  FAILED  ] test_property_10k
 ```
 
-`test_settle_bad_input` is the one stub pass: it asserts a no-op, which the
-stub vacuously satisfies. The ctest form of the red run, rc=8:
-`LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R '^test_iems_pf_gain$' --output-on-failure`.
-Raw logs: `/tmp/p5-03c-pf-gain-verify/red-ctest.log`,
-`/tmp/p5-03c-pf-gain-verify/red-build.log`.
+ctest red form, rc=8: `test_iems_pf_gain` passed, `test_iems_pf_alloc` failed.
+Logs: `/tmp/p5-03c-pf-alloc-verify/red-build.log`,
+`red-test.log`, `red-ctest.log`.
 
-Green run (ticket acceptance commands):
+Green run (commit `dfaf123a`):
 
 ```
-$ cmake --build build --target test_iems_pf_gain test_iems_pf_decision -j2
-                                                              # rc=0
+$ cmake --build build --target test_iems_pf_alloc test_iems_pf_gain -j2   # rc=0
 $ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-    -R 'test_iems_pf_gain|test_iems_pf_decision' --output-on-failure
-                                                              # rc=0
-1/2 Test #138: test_iems_pf_decision ............   Passed    0.00 sec
-2/2 Test #139: test_iems_pf_gain ................   Passed    0.00 sec
+    -R 'test_iems_pf_alloc|test_iems_pf_gain' --output-on-failure          # rc=0
+1/2 Test #139: test_iems_pf_gain ................   Passed    0.00 sec
+2/2 Test #140: test_iems_pf_alloc ...............   Passed    0.01 sec
 100% tests passed, 0 tests failed out of 2
 ```
 
-`test_iems_pf_gain` reports 10/10 cases passed. Property line:
+`test_iems_pf_alloc` reports 12/12 cases. Property line:
 
 ```
-[A9] property 10k: accepted=953 rejected=9047 settled_ticks=731
-     G_range=[0.82495685027816612, 1.6142122185507286] counterexamples=0
+[A9] property 10k: ok=9495 no_capacity=505 redistributed=3962 clipped=3880
+     failed_units=4377 no_dispatch=415 counterexamples=0
 ```
 
-0 counterexamples for: gain in `[0.5, 2]`, finite gain, `gain_ever_id`
-monotone, the low-pass recurrence, a rejected update leaving every field
-unchanged, and `settled` equal to three consecutive finite deltas `< 0.50`.
-Raw logs: `/tmp/p5-03c-pf-gain-verify/green-build.log`,
-`/tmp/p5-03c-pf-gain-verify/green-ctest.log`,
-`/tmp/p5-03c-pf-gain-verify/green-test-output.log`,
-`/tmp/p5-03c-pf-gain-verify/final-build.log`,
-`/tmp/p5-03c-pf-gain-verify/final-ctest.log`.
+0 counterexamples for: the independent spec reference (pct, actual_q, result
+sum/max/counts/available/clipped), pct bounds and one-decimal form, failed pct
+0, and bit-identical repeat calls (determinism). Logs:
+`/tmp/p5-03c-pf-alloc-verify/green-build.log`, `green-ctest.log`,
+`green-test-output.log`, `final-ctest.log`.
 
 ## Mutations (A10)
 
-Each mutation is applied to the green implementation, the focused test is
-rebuilt and run, then the file is restored with `git checkout --` and the
-green run repeats. Every restore ended `[  PASSED  ] 10 test(s). exit=0`.
+Each mutation is applied to the green implementation, the focused target is
+rebuilt and run, then `git checkout -- cmd/iems/iems_pf_alloc.c` restores and
+the green run repeats. All four restores ended `test_rc=0`,
+`[  PASSED  ] 12 test(s).`.
 
 | # | mutation | red result | log |
 | --- | --- | --- | --- |
-| a | `fabs(dm) < DM_MIN` -> `<=` | `test_dm_threshold` failed (A3: dm=0.15 rejected), exit=1 | `mutation-dm-boundary.log`, restore `mutation-dm-boundary-restored.log` |
-| b | low-pass removed (`plant_gain_id = g_raw`) | `test_first_identification` (0.9 vs 0.98), `test_gain_clamp`, `test_property_10k`, exit=3 | `mutation-no-lowpass.log`, restore `mutation-no-lowpass-restored.log` |
-| c | settle `fabs(diff) < EPS` -> `<=` | `test_settle` (exact 0.5 counted: still=2 vs 0), `test_property_10k`, exit=2 | `mutation-settle-le.log`, restore `mutation-settle-le-restored.log` |
-| d | effective ignores `gain_ever_id` | `test_init`, `test_effective` (1.0 vs 2.0), `test_landing` (9 vs 3), exit=3 | `mutation-effective-noever.log`, restore `mutation-effective-noever-restored.log` |
+| a | remove the `[-100,100]` clamp | `test_capacity_clamp` (150 != 100), `test_redistribution`, `test_q_avail_clip`, `test_property_10k` (9035 counterexamples); exit=4 | `mutation-a-no-clamp.log`, restore `mutation-a-no-clamp-restored.log` |
+| b | remove the 0.1 minimum step | `test_min_step` (A4min pct 0, expected 0.1); exit=1 | `mutation-b-no-minstep.log`, restore `mutation-b-no-minstep-restored.log` |
+| c | redistribution uses `weight_sum` instead of `weight_ok` | `test_redistribution` (A6b 33.3 != 50), `test_property_10k`; exit=2 | `mutation-c-weight-sum.log`, restore `mutation-c-weight-sum-restored.log` |
+| d | remove `round(pct*10)/10` | `test_quantize` (33.34 != 33.3), `test_property_10k` (27874 counterexamples); exit=2 | `mutation-d-no-round.log`, restore `mutation-d-no-round-restored.log` |
 
-All logs are under `/tmp/p5-03c-pf-gain-verify/`.
+Mutation driver: `/tmp/p5-03c-pf-alloc-verify/run_mutations.sh`, summary
+`mutation-summary.log`.
+
+Two ticket vectors cannot catch their mutation on their own, so the suite adds
+distinguishing vectors (see Deviations 1 and 2): A6b for mutation c and A4min /
+A4neg for mutation b. Mutation b is invisible to the A9 property because
+rounding without the step still leaves every pct at 0 or 0.1.
 
 ## Guards (A11)
 
 ```
-$ python3 ci/scripts/check_no_dynamic_memory.py --root .      # rc=0
-$ python3 ci/scripts/check_stack_usage.py --root .            # rc=0
-$ python3 ci/scripts/check_alloc_null.py --root .             # rc=0
-$ python3 ci/scripts/check_component_boundary.py --root .     # rc=0
-$ python3 ci/scripts/check_plane_isolation.py --root .        # rc=0
+$ python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
+$ python3 ci/scripts/check_stack_usage.py --root .         # rc=0
+$ python3 ci/scripts/check_alloc_null.py --root .          # rc=0
+$ python3 ci/scripts/check_component_boundary.py --root .  # rc=0
+$ python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
 ```
 
 Last lines: `[ZERO_DYNAMIC_MEMORY_GUARD] No new violations.`,
 `[STACK_USAGE_GUARD] No new violations.`, `[ALLOC_NULL_GUARD] No violations.`,
 `[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none`,
-`[PLANE_ISOLATION_GUARD] No new violations.` Raw logs:
-`/tmp/p5-03c-pf-gain-verify/guard-*.log`.
+`[PLANE_ISOLATION_GUARD] No new violations.` Logs:
+`/tmp/p5-03c-pf-alloc-verify/guard-*.log`.
 
 ## Deviations and residuals
 
-1. **A8 literal 1.4 after 0.9 does not hold in IEEE double.** `1.4 - 0.9 =
-   0.4999999999999999`, one ulp below 0.50, so the strict `<` rule counts it
-   (`still_count` would go 3 -> 4 and stay settled); the ticket expects 0 and
-   not settled. The rule itself is unambiguous and matches v3 (`fabs(...) <
-   PF_PCC_SETTLE_EPS`), so the implementation keeps the strict comparison. The
-   test proves the exact-0.50 boundary with `0.9 - 0.4 == 0.5` (count stays
-   0), and proves the reset with a 0.6 jump (test uses 1.5) -> count 0, not
-   settled. This is a ticket test-vector defect, not an implementation choice.
-   Options the operator can pick: keep this repo derivation (recommended), or
-   amend the ticket to use values whose difference is exactly 0.5.
+1. **Ticket A6 does not distinguish `weight_ok` from `weight_sum`.** With three
+   equal `c=10` units and q=30, both denominators drive every successful unit
+   past the 100% clamp (150/20 and 150/30 both clamp to 100), so mutation c
+   would stay green on A6 alone. A6b uses q=10 where the two give 50% vs 33.3%.
+   The A6 golden is kept exactly as the ticket states.
 
-2. **`update(NULL, ...)` returns false**, documented in the header. The ticket
-   specifies NULL handling for `effective`, `predict_landing`, `settle_track`
-   and `settled` but not for `update`; the guard keeps the public surface
-   consistent with those four. No caller relies on it yet.
+2. **Ticket A4 does not exercise the 0.1 minimum step.** q=0.01 and c=10 give
+   raw pct 0.1, which round and min-step both leave at 0.1, so removing the
+   step would keep A4 green. A4min (q=0.001, raw pct 0.01) and A4neg pin the
+   rule; without it they output 0. The A4 golden is kept exactly as stated.
 
-3. **Diff size is 612 inserted lines** across five files (`iems_pf_gain.c` 70,
-   `iems_pf_gain.h` 95, `test_iems_pf_gain.c` 442, two CMake lines). This
-   exceeds the ticket's ~500-line `/interrogate` threshold, almost entirely
-   from the required A1-A9 cases plus per-case logs and the 10k property test.
-   The threshold applies before entering `feat/iems`; this branch is not
-   merged.
+3. **NO_CAPACITY zeroes `available_q` and `clipped` too.** The ticket says
+   "全 0 输出" for NO_CAPACITY and the result fields are part of the output, so
+   a clipped q_total reports 0 rather than the clipped value. A7a pins this.
 
-4. `-DCOVERAGE=ON` emitted one `libgcov` timestamp warning when the stale
-   stub `.gcda` met the implementation build. The file was removed before the
-   recorded runs; final logs contain no gcov warning.
+4. **All participating units failed, but capacity exists, returns OK with
+   `dispatch_ok` 0.** The ticket defines NO_CAPACITY only by
+   `weight_sum < 0.01`, and the status enum has no dispatch-failure value; v3
+   returned -1 here. The caller reads `dispatch_ok`/`dispatch_failed`. Pinned
+   by A6d and documented in the header. If the operator prefers the v3
+   failure semantic, the options are to reuse NO_CAPACITY (loses the
+   "capacity existed" meaning) or add a fourth status (changes the ticket's
+   data shape). This unit keeps OK.
 
-5. Not run, per the ticket and the parent brief: full ctest, arch gates,
+5. **Per-unit non-finite fields are local, scalars are global.** Ticket rule 8
+   lists p_max/p_cur/weight in the BAD_CONFIG parenthesis and then says a
+   single unit's non-finite value makes that unit unusable "不整体失败". The
+   second clause is the only consistent reading and is implemented: only
+   q_total/q_avail non-finite return BAD_CONFIG. A8unit/A8unit2/A8unit3 pin it.
+
+6. **BAD_CONFIG zeroes at most `IEMS_PF_ALLOC_MAX_UNITS` out entries.** For
+   count > 64 the module refuses to trust the caller's array length past its
+   fixed capacity and zeroes the first 64. Documented in the header; the
+   count=65 test checks `out[0]` and the status.
+
+7. **Diff size is 1015 inserted lines** across five files (`iems_pf_alloc.h`
+   119, `iems_pf_alloc.c` 145, `test_iems_pf_alloc.c` 746, two CMake lines).
+   This exceeds the ticket's ~500-line `/interrogate` threshold, almost all of
+   it the required A1-A9 cases with per-case input/output logging plus the
+   10k property test. The threshold applies before entering `feat/iems`; this
+   unit is not merged.
+
+8. Not run, per the ticket and parent brief: full ctest, arch gates,
    ASAN/UBSAN/TSAN, fanalyzer, anything under `/home/edge/EdgeC`. No push, no
-   merge.
+   merge, no docs changes.
 
 ## Files
 
-- `/tmp/iems-p5-03c-pf-gain/wt/cmd/iems/iems_pf_gain.h` (new interface)
-- `/tmp/iems-p5-03c-pf-gain/wt/cmd/iems/iems_pf_gain.c` (new implementation)
-- `/tmp/iems-p5-03c-pf-gain/wt/tests/test_iems_pf_gain.c` (new tests)
-- `/tmp/iems-p5-03c-pf-gain/wt/cmd/iems/CMakeLists.txt` (add source)
-- `/tmp/iems-p5-03c-pf-gain/wt/tests/CMakeLists.txt` (add test target)
+- `/tmp/iems-p5-03c-pf-alloc/wt/cmd/iems/iems_pf_alloc.h` (new interface)
+- `/tmp/iems-p5-03c-pf-alloc/wt/cmd/iems/iems_pf_alloc.c` (new implementation)
+- `/tmp/iems-p5-03c-pf-alloc/wt/tests/test_iems_pf_alloc.c` (new tests)
+- `/tmp/iems-p5-03c-pf-alloc/wt/cmd/iems/CMakeLists.txt` (add source)
+- `/tmp/iems-p5-03c-pf-alloc/wt/tests/CMakeLists.txt` (add test target)
+- Evidence logs: `/tmp/p5-03c-pf-alloc-verify/`
