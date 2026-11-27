@@ -44,6 +44,7 @@ add_library(iems_app_lib STATIC
     iems_strategy_exec_io.c
     iems_pf_gain.c
     iems_pf_alloc.c
+    iems_pf_safety.c
     iems_pcs_controller.c
     iems_bms_cluster_engine.c
     iems_multi_pcs_dispatcher.c
