@@ -504,6 +504,9 @@ add_edge_test(test_iems_node test_iems_node.c)
 add_edge_test(test_iems_execution_port test_iems_execution_port.c)
 # P1-08a c1：影子模式下行硬闸（注入端口、四条控制路径、DataHub 控制值不变）
 add_edge_test(test_iems_shadow_gate test_iems_shadow_gate.c)
+# REST 下行入口注入缝：被拒请求不得进入 edge_api 的 raw IO / write_tag。
+target_link_options(test_iems_shadow_gate PRIVATE -Wl,--wrap=edge_api_raw_io
+                                                    -Wl,--wrap=edge_api_write_tag)
 # P4-03c1 B5 回归：无 IO 总线必须恰好一次完成，池不泄漏
 add_edge_test(test_iems_noio_completion test_iems_noio_completion.c)
 
