@@ -34,6 +34,7 @@ add_library(iems_app_lib STATIC
     iems_driver_adapter.c
     iems_microgrid_coordinator.c
     iems_coordinator_settings.c
+    iems_coordinator_strategies.c
     iems_tou_demand.c
     iems_soc_keep.c
     iems_strategy_priority.c
