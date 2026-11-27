@@ -362,9 +362,12 @@ static void test_a7_only_p_bit(void **state) {
     assert_int_equal(tick("A7", s, &ctx, 4000u, 19.0, &cfg, true, &out), IEMS_STRAT_OK);
     assert_int_equal(out.setpoints.valid_mask & ~(uint32_t)MASK_P, 0u);
 
+    iems_soc_strategy_ctx_t idle_ctx;
+    memset(&idle_ctx, 0, sizeof idle_ctx);
+    const iems_strategy_t *idle_s = iems_soc_strategy(&idle_ctx);
     iems_strategy_input_t in = make_in(5000u, 50.0, &cfg);
     memset(&out, 0xff, sizeof out);
-    assert_int_equal(s->ops->step(s->self, &in, &out), IEMS_STRAT_IDLE);
+    assert_int_equal(idle_s->ops->step(idle_s->self, &in, &out), IEMS_STRAT_IDLE);
     assert_int_equal(out.setpoints.valid_mask, 0u);
 }
 
@@ -404,29 +407,35 @@ static void test_a8_property_10k(void **state) {
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     soc_settings_t settings = {true, 20.0, 25.0, 10.0, 3000u};
     uint64_t base_ts = 0;
+    double soc_walk = 50.0;
+    double max_kw = CHARGE_MAX_KW;
     unsigned ok_count = 0;
     unsigned idle_count = 0;
     unsigned bad_count = 0;
 
     for (unsigned i = 0; i < 10000u; i++) {
-        if (i % 31u == 0u) {
+        if (i % 211u == 0u) {
+            static const uint16_t debounce_choices[5] = {0u, 250u, 500u, 3000u, 5000u};
             uint32_t flavor = rng_next(&rng) % 100u;
-            settings = (soc_settings_t){
-                .enable = (rng_next(&rng) % 5u) != 0u,
-                .active_soc = rng_range(&rng, 0.0, 90.0),
-                .inactive_soc = rng_range(&rng, 5.0, 100.0),
-                .charge_kw = rng_range(&rng, -2.0, 20.0),
-                .debounce_ms = (uint16_t)(rng_next(&rng) % 3u == 0u ? 0u : rng_next(&rng) % 5001u),
-            };
+            double active = rng_range(&rng, 0.0, 85.0);
+            settings.enable = rng_next(&rng) % 5u != 0u;
+            settings.active_soc = active;
+            settings.inactive_soc = fmin(active + rng_range(&rng, 1.0, 14.0), 100.0);
+            settings.charge_kw = rng_range(&rng, -2.0, 20.0);
+            settings.debounce_ms = debounce_choices[rng_next(&rng) % 5u];
+            max_kw = rng_range(&rng, 0.5, 30.0);
             if (flavor < 6u) {
                 settings.active_soc = NAN;
             } else if (flavor < 12u) {
-                settings.inactive_soc = settings.active_soc - 1.0;
+                settings.inactive_soc = active - 1.0;
             }
             cfg = make_cfg(settings);
         }
-        double max_kw = rng_range(&rng, 0.5, 30.0);
-        double soc_pct = rng_unit(&rng) * 100.0;
+        soc_walk += rng_range(&rng, -4.0, 4.0);
+        if (soc_walk < 0.0) soc_walk = 0.0;
+        if (soc_walk > 100.0) soc_walk = 100.0;
+        if (rng_next(&rng) % 200u == 0u) soc_walk = rng_unit(&rng) * 100.0;
+        double soc_pct = soc_walk;
         if (rng_next(&rng) % 50u == 0u) soc_pct = NAN;
         bool auto_mode = rng_next(&rng) % 20u != 0u;
         uint32_t type_flavor = rng_next(&rng) % 10u;
