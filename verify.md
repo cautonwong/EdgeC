@@ -203,3 +203,9 @@ value from the ticket (A3 at 3000 ms or A4 at 5000 ms) using the hand
 derivations above. The expected values in the tests come from the five-column
 spec, not from a run of the implementation: the red commit contains the tests
 and only a stub.
+
+## Post-handback doc corrections (2026-11-27)
+
+- Exact live v3 lines: live `ChargingPilesControl_OverloadCheck` is `strategy_chargingpile.c:560-608`; the dead `GetPileMaxAllowPower` body is `:499-558` inside `#if 0` (`:498-559`). The header now cites these.
+- Clearing-tick reason: the tick that clears `active` after the recover delay reports `active=false`, `reason=OK` (option A). Ticket rule 4 was amended; this also matches the `iems_soc_keep` pattern and keeps reason a pure function of the output state.
+- Clock regression reading: only the enter/recover delay transitions are gated by `now >= since` / `now >= last_over`; the latch and `last_over` still follow the current grid (v3 refreshes the recover timer on every overload tick and clears the latch on every below-threshold tick). Ticket rule 6 and the invariant were amended to say exactly this.

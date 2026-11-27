@@ -9,8 +9,8 @@
  * mutable globals, so the same cfg/state/input always give the same decision.
  *
  * Rules, from live v3 ChargingPilesControl_OverloadCheck
- * (src/ems/strategy/strategy_chargingpile.c:558-608). The cap code at
- * :499-557 sits inside `#if 0` and is not migrated:
+ * (src/ems/strategy/strategy_chargingpile.c:560-608). The cap code at
+ * :499-558 sits inside `#if 0` (`:498-559`) and is not migrated:
  *
  * - Overload is grid_kw >= grid_threshold_kw, so equality counts.
  * - The first overload tick latches and records since_ms. active is set when
