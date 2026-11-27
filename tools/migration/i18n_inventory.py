@@ -55,21 +55,20 @@ EXPECTED_ALARM = {
     "zh_only": 149,
     "en_only": 33,
 }
-EXPECTED_MSGSTR_POSITIONS = frozenset(
-    {
-        ("web/products/iems/product.yaml", 97),
-        ("web/permissions/catalog.yaml", 117),
-        ("web/permissions/catalog.yaml", 126),
-        ("web/openapi/core.yaml", 381),
-        ("web/openapi/core.yaml", 590),
-        ("web/openapi/core.yaml", 652),
-        ("web/core/src/modules/dcu/PowerQuality.vue", 278),
-    }
-)
-EXPECTED_MSGSTR_KEYS = 8
-EXPECTED_MSGID_POSITIONS = frozenset(
-    {("web/products/smart_box/src/components/WaveformScope100Hz.vue", 17)}
-)
+EXPECTED_MSGSTR_HITS = {
+    ("web/products/iems/product.yaml", 97): frozenset({"Advanced", "Advanced features"}),
+    ("web/permissions/catalog.yaml", 117): frozenset({"Reboot the device"}),
+    ("web/permissions/catalog.yaml", 126): frozenset({"Restart the service"}),
+    ("web/openapi/core.yaml", 381): frozenset({"Reboot the device"}),
+    ("web/openapi/core.yaml", 590): frozenset({"Read configuration"}),
+    ("web/openapi/core.yaml", 652): frozenset({"Write configuration"}),
+    ("web/core/src/modules/dcu/PowerQuality.vue", 278): frozenset({"PF"}),
+}
+EXPECTED_MSGID_HITS = {
+    ("web/products/smart_box/src/components/WaveformScope100Hz.vue", 17): frozenset(
+        {"Precision"}
+    ),
+}
 EXPECTED_UI_CATEGORIES = {
     "entitlement_description": 2,
     "index_text": 2,
@@ -265,12 +264,6 @@ def validate_po(entries):
     }
 
 
-def validate_classification_counts(counts):
-    actual = {name: counts.get(name, 0) for name in CLASSIFICATIONS}
-    if actual != EXPECTED_CLASSIFICATION:
-        raise ValidationError(f"classification counts {actual} != {EXPECTED_CLASSIFICATION}")
-
-
 def _relative_files(root, suffixes=None):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(name for name in dirnames if name != ".git")
@@ -349,7 +342,11 @@ def classify_messages(messages, root):
 
 def validate_evidence(rows):
     errors = []
-    po_lines = read_text(PO_PATH).splitlines()
+    po_text = read_text(PO_PATH)
+    po_lines = po_text.splitlines()
+    po_line_of = {
+        message["msgid"]: message["line"] for message in messages_of(parse_po(po_text))
+    }
     binary = read_text(IEMS_ROOT / OLD_BINARY)
     texts = {}
 
@@ -362,9 +359,7 @@ def validate_evidence(rows):
         path, _, line_text = row["evidence"].rpartition(":")
         line = int(line_text)
         if row["classification"] == "MISSING":
-            if not (1 <= line <= len(po_lines)) or not po_lines[line - 1].startswith(
-                "msgid"
-            ):
+            if po_line_of.get(row["msgid"]) != line:
                 errors.append(
                     f"MISSING evidence {row['evidence']} is not a po msgid line"
                 )
@@ -795,26 +790,49 @@ def shared_msgstr_keys(key_hits):
     ]
 
 
+def _position_keys(rows):
+    positions = {}
+    for file, line, msg_key in rows:
+        positions.setdefault((file, line), set()).add(msg_key)
+    return positions
+
+
 def validate_matches(matches, key_hits):
     errors = []
     msgstr_hits = [match for match in matches if match["side"] == "msgstr"]
     msgid_hits = [match for match in matches if match["side"] == "msgid"]
-    positions = frozenset((match["ui_file"], match["ui_line"]) for match in msgstr_hits)
-    if positions != EXPECTED_MSGSTR_POSITIONS:
+    msgstr_positions = {(match["ui_file"], match["ui_line"]) for match in msgstr_hits}
+    if msgstr_positions != set(EXPECTED_MSGSTR_HITS):
         errors.append(
-            f"msgstr match positions {sorted(positions)} != {sorted(EXPECTED_MSGSTR_POSITIONS)}"
+            f"msgstr match positions {sorted(msgstr_positions)} != {sorted(EXPECTED_MSGSTR_HITS)}"
         )
-    if len(key_hits) != EXPECTED_MSGSTR_KEYS:
-        errors.append(
-            f"msgstr key-level matches {len(key_hits)} != {EXPECTED_MSGSTR_KEYS}"
-        )
+    msgstr_keys = _position_keys(
+        (file, line, msg_id) for msg_id, file, line in key_hits
+    )
+    for position in sorted(set(msgstr_keys) | set(EXPECTED_MSGSTR_HITS)):
+        actual = msgstr_keys.get(position, set())
+        expected = EXPECTED_MSGSTR_HITS.get(position, frozenset())
+        if actual != expected:
+            errors.append(
+                f"msgstr keys at {position[0]}:{position[1]} "
+                f"{sorted(actual)} != {sorted(expected)}"
+            )
     if any(match["length"] >= 8 for match in msgstr_hits):
         errors.append("msgstr matches at length >= 8 must be 0")
-    msgid_positions = frozenset((match["ui_file"], match["ui_line"]) for match in msgid_hits)
-    if msgid_positions != EXPECTED_MSGID_POSITIONS:
+    msgid_keys = _position_keys(
+        (match["ui_file"], match["ui_line"], match["msg_key"])
+        for match in msgid_hits
+    )
+    if set(msgid_keys) != set(EXPECTED_MSGID_HITS):
         errors.append(
-            f"msgid match positions {sorted(msgid_positions)} != {sorted(EXPECTED_MSGID_POSITIONS)}"
+            f"msgid match positions {sorted(msgid_keys)} != {sorted(EXPECTED_MSGID_HITS)}"
         )
+    for position in sorted(set(msgid_keys) & set(EXPECTED_MSGID_HITS)):
+        if msgid_keys[position] != EXPECTED_MSGID_HITS[position]:
+            errors.append(
+                f"msgid keys at {position[0]}:{position[1]} "
+                f"{sorted(msgid_keys[position])} != {sorted(EXPECTED_MSGID_HITS[position])}"
+            )
     if errors:
         raise ValidationError("; ".join(errors))
     return msgstr_hits, msgid_hits
