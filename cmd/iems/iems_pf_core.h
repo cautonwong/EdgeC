@@ -1,0 +1,125 @@
+/**
+ * @file iems_pf_core.h
+ * @brief P5-03c: pure per-tick PF composition of the decision state machine,
+ * the RUNNING cycle and the FAULT ramp (v3 strategy_pf_ctrl.c:582-930).
+ *
+ * Data shape: the caller owns one iems_pf_core_state_t (the decision state
+ * plus the RUNNING cycle state), one iems_pf_core_cfg_t (both configs), the
+ * unit array, an equally long caller-owned out array and one input sample per
+ * control tick. iems_pf_core_step evaluates the state machine, then dispatches
+ * on the resulting state:
+ *
+ *   DISABLED  pass through: 0 target, INACTIVE, nothing committed or dispatched
+ *   STANDBY   hold decision.q_target_kvar (v3 keeps the PCS command); INACTIVE,
+ *             nothing committed or dispatched
+ *   FAULT     iems_pf_fault_step() then dispatch: ramps toward zero, then
+ *             recovers to STANDBY or falls to DISABLED
+ *   RUNNING   iems_pf_cycle_step(); the cycle verdict decides dispatch, hold,
+ *             wait, exit to STANDBY or FAULT
+ *
+ * It performs no IO, reads no clock, keeps no mutable globals and allocates
+ * nothing, so the same state/cfg/input always produce the same decision. The
+ * caller only carries the returned state and dispatches in->out_units.
+ *
+ * Composition rules the caller can rely on (v3 line anchors):
+ *
+ * - The cycle gate owns the RUNNING exit. decision reports RUNNING -> STANDBY
+ *   whenever |q*sigma| <= qt, while v3 :729-746 also requires a settled
+ *   output, a landing inside the band and not over-compensated. A RUNNING
+ *   tick whose decision says STANDBY/IEMS_PF_REASON_IN_BAND therefore keeps
+ *   the effective state RUNNING and is handed to the cycle, with the decision
+ *   state written back as RUNNING so the next tick does not re-enter. Every
+ *   other decision exit (DISABLED, NO_OUTPUT, LOW_POWER, METER_OFFLINE,
+ *   FAULT) is used as-is.
+ * - Entering RUNNING (input decision state != RUNNING, effective state
+ *   RUNNING) calls iems_pf_cycle_on_enter() exactly once with q_pcc =
+ *   in->q_kvar and q_last_cmd = cycle.q_last_cmd (v3 pf_enter_running :582).
+ * - FAULT runs iems_pf_fault_step() before any recovery test (v3 :897-930).
+ *   The ramp branch (|q_cmd_model| > 0.5) dispatches the halved command
+ *   through iems_pf_dispatch_plan(); a dispatch failure keeps the old
+ *   feedback and stays FAULT. The zero branch commits q_cmd_model =
+ *   q_last_cmd = 0 and then reports RECOVERED (STANDBY), DISABLED or STAY.
+ *   enabled = decision cfg en_pf_ctrl == 1, meter_ok = in->meter_online,
+ *   pcs_ok = in->pcs_online.
+ * - STANDBY never dispatches: its q_target is decision.q_target_kvar, the
+ *   held Q. DISABLED and STANDBY never commit and never fill out_units.
+ * - BAD_CONFIG restores the entire input state byte for byte (decision and
+ *   cycle), returns zero q values, committed false, out_count 0 and verdict
+ *   IEMS_PF_CYCLE_BAD_CONFIG.
+ *
+ * Validation (ticket rule 2): NULL st/cfg/in, in->now_s == 0 and any
+ * non-finite p_kw/q_kvar/pf/q_avail_kvar are BAD_CONFIG up front. The unit
+ * array (units/out non-NULL, 1 <= count <= IEMS_PF_ALLOC_MAX_UNITS) is
+ * required when the effective state is RUNNING or FAULT because both may
+ * dispatch; that check runs after the decision state is known.
+ *
+ * Output: status is the next decision state (the input state on BAD_CONFIG);
+ * reason is the decision reason; verdict is the cycle verdict on a RUNNING
+ * tick and INACTIVE otherwise. committed means this tick wrote
+ * cycle.q_cmd_model/q_last_cmd. q_target_kvar is the app-facing Q: the held
+ * decision target on STANDBY, the dispatched model command on a RUNNING or
+ * FAULT dispatch, the old model command on a failed FAULT dispatch, 0 on a
+ * FAULT zero commit or DISABLED. out_count is in->unit_count exactly on a
+ * dispatch tick and 0 everywhere else.
+ */
+
+#ifndef IEMS_PF_CORE_H
+#define IEMS_PF_CORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "iems_pf_cycle.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    iems_pf_state_t decision;
+    iems_pf_cycle_state_t cycle;
+} iems_pf_core_state_t;
+
+typedef struct {
+    iems_pf_cfg_t decision;
+    iems_pf_cycle_cfg_t cycle;
+} iems_pf_core_cfg_t;
+
+typedef struct {
+    uint64_t now_ms;
+    uint64_t now_s;
+    double p_kw;
+    double q_kvar;
+    double pf;
+    bool meter_online;
+    bool pcs_online;
+    double q_avail_kvar;
+    const iems_pf_alloc_unit_t *units; /* unit_count entries, caller-owned */
+    size_t unit_count;
+    iems_pf_alloc_out_t *out_units; /* unit_count entries, caller-owned */
+} iems_pf_core_input_t;
+
+typedef struct {
+    iems_pf_status_t status; /* next decision state */
+    iems_pf_reason_t reason;
+    iems_pf_cycle_verdict_t verdict; /* INACTIVE for non-RUNNING */
+    double q_target_kvar;
+    double q_cmd_model;
+    double q_last_cmd;
+    bool committed;
+    size_t out_count; /* 0 when no dispatch */
+    iems_pf_core_state_t next_state;
+} iems_pf_core_decision_t;
+
+/* One control tick; see the rules above. NULL st/cfg/in returns BAD_CONFIG
+ * with a zero decision. */
+iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st,
+                                          const iems_pf_core_cfg_t *cfg,
+                                          const iems_pf_core_input_t *in);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* IEMS_PF_CORE_H */
