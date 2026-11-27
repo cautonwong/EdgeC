@@ -280,6 +280,16 @@ def set_cell(rows, form, name, value):
     raise KeyError(form)
 
 
+def forge_all_kinds(rows):
+    for row in rows:
+        row["kind"] = "forged_" + row["form"]
+
+
+def point_all_tou_rows_at_coordinator(rows):
+    for form in TOU_DEMAND_FORMS:
+        set_cell(rows, form, "decision_owner", "iems_microgrid_coordinator")
+
+
 def run_selftest(rows, doc_counts):
     mutations = [
         ("missing_row", lambda r: r.remove(next(row for row in r if row["form"] == "pf_loop")), "MISSING_FORM"),
@@ -296,6 +306,23 @@ def run_selftest(rows, doc_counts):
         ("class_swapped", lambda r: set_cell(r, "pf_loop", "class", "EV"), "WRONG_CLASS"),
         ("family_swapped", lambda r: set_cell(r, "pv_priority", "adr_family", "UNKNOWN"), "WRONG_FAMILY"),
         ("role_swapped", lambda r: set_cell(r, "anti_reflux_limit", "role", "DECIDE"), "WRONG_ROLE"),
+        ("forged_kind_all", forge_all_kinds, "WRONG_KIND"),
+        ("kind_trailing_space_duplicate",
+         lambda r: set_cell(r, "demand_dynamic", "kind", "ems_demand_ctrl "), "DOUBLE_SOURCE"),
+        ("kind_embedded_space",
+         lambda r: set_cell(r, "soc_keep", "kind", "Strategy SocKeep"), "KIND_WHITESPACE"),
+        ("kind_illegal_token",
+         lambda r: set_cell(r, "soc_keep", "kind", "9bad"), "BAD_KIND"),
+        ("forged_decision_owner",
+         lambda r: set_cell(r, "soc_keep", "decision_owner", "forged_owner"), "WRONG_OWNER"),
+        ("forged_execution_owner",
+         lambda r: set_cell(r, "pv_priority", "execution_owner", "forged_owner"), "WRONG_OWNER"),
+        ("pv_storage_owner_coordinator",
+         lambda r: set_cell(r, "pv_storage_self_use", "decision_owner",
+                            "iems_microgrid_coordinator"), "TOU_OWNER"),
+        ("tou_rows_all_coordinator", point_all_tou_rows_at_coordinator, "TOU_OWNER"),
+        ("pf_period_over_contract_max",
+         lambda r: set_cell(r, "pf_loop", "period_ms", "50000"), "PERIOD_RANGE"),
     ]
 
     baseline = validate(rows, doc_counts)

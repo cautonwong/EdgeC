@@ -56,7 +56,8 @@ typedef struct {
 /* EMS key pair: Pmlmax/Pset current key vs its deprecated legacy key.
  * BAD_INPUT when out is NULL or any supplied value is not finite; out is then
  * reset to {0, ABSENT, false, false}. ABSENT when both keys are NULL.
- * conflict is an exact IEEE comparison; no epsilon, no averaging. */
+ * conflict is an exact IEEE comparison; no epsilon, no averaging. +0.0 and
+ * -0.0 compare equal under == (not bitwise), so they are not a conflict. */
 iems_prio_error_t iems_strategy_priority_resolve_ems(const double *current,
                                                      const double *deprecated,
                                                      iems_prio_result_t *out);
