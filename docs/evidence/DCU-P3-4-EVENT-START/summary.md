@@ -94,7 +94,9 @@ python3 ci/scripts/check_public_structs.py --root .
   淘汰时的跳过语义、archive 起点改用本 slot 时间
 - `tests/test_dcu_advanced_modules.c`：新增
   `test_event_recovery_start_time_is_per_slot`（两表同 OI 交错发生/恢复、
-  二次发生、10 条窗口淘汰）
+  二次发生、10 条窗口淘汰）、`test_event_archive_start_is_per_slot`、
+  `test_event_recovery_evicted_occurrence_does_not_archive`
+- `ci/mutation_guards.tsv`：`DCU-P3-4-event-archive-start` 变异守卫
 - `docs/evidence/DCU-P3-4-EVENT-START/`：本证据包
 
 `diffstat.txt` 由 `git diff --stat 99318550..HEAD` 生成于本文件提交之前，
@@ -108,6 +110,26 @@ python3 ci/scripts/check_public_structs.py --root .
   脏行）；A14 结束时间仍更新。
 - 未改动 A14 编码路径与 `dcu_698_class_event.c`。
 - 未修任务范围外缺陷。
+
+## 8. 持久化侧守卫（对抗评审补，仅测试）
+
+评审指出恢复路径的 `archive_event` 起点没有可执行守卫。本次只改测试与变异清单，
+产品代码未动：
+
+- `test_event_archive_start_is_per_slot`：捕获 `archive_event` 实参；两只表同 OI 的
+  发生记录 `epoch_s` 分别设为 1700000000（slot0）与 1700000001（slot1），A14
+  `last_start_time` 指向更晚的 slot1；推 slot0 恢复，断言 archive 起点等于
+  slot0 的发生 1700000000。把 archive 起点回退成 `evt->last_start_time.epoch_s`
+  时测试红（`1700000001 != 1700000000`，`red-archive.log`），恢复后绿
+  （`green-archive.log`）。
+- `test_event_recovery_evicted_occurrence_does_not_archive`：10 条记录窗口全为
+  slot1，slot0 的发生记录已被挤出；推 slot0 恢复后断言 archive sink 调用 0 次、
+  `record_count` 不变、`last_end_time` 仍更新。
+- 变异守卫 `DCU-P3-4-event-archive-start` 已登记 `ci/mutation_guards.tsv`
+  （find/replace archive 起点实参）。`run_mutation_guards.py --build build --only
+  DCU-P3-4-event-archive-start`：mutated 红（rc=8），restored 绿（rc=0），原文件
+  字节与 hash 校验通过，见 `mutation-archive.log`。
+- 回归：`ctest -R 'dlt698|dcu'` 45/45 通过（`tests.log`）。
 
 ## 状态
 

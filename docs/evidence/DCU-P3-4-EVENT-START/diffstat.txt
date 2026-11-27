@@ -1,16 +1,13 @@
- cmd/dcu/dcu_event_monitor.c                    |  35 ++++-
- cmd/dcu/dcu_router.h                           |   1 +
- docs/evidence/DCU-P3-4-EVENT-START/comments.md |   7 +
- docs/evidence/DCU-P3-4-EVENT-START/red.log     |  57 +++++++
- docs/evidence/DCU-P3-4-EVENT-START/summary.md  | 114 ++++++++++++++
- docs/evidence/DCU-P3-4-EVENT-START/tests.log   | 105 +++++++++++++
- tests/test_dcu_advanced_modules.c              | 203 +++++++++++++++++++++++++
- 7 files changed, 515 insertions(+), 7 deletions(-)
-
-28	7	cmd/dcu/dcu_event_monitor.c
-1	0	cmd/dcu/dcu_router.h
-7	0	docs/evidence/DCU-P3-4-EVENT-START/comments.md
-57	0	docs/evidence/DCU-P3-4-EVENT-START/red.log
-114	0	docs/evidence/DCU-P3-4-EVENT-START/summary.md
-105	0	docs/evidence/DCU-P3-4-EVENT-START/tests.log
-203	0	tests/test_dcu_advanced_modules.c
+ ci/mutation_guards.tsv                             |   1 +
+ cmd/dcu/dcu_event_monitor.c                        |  35 ++-
+ cmd/dcu/dcu_router.h                               |   1 +
+ docs/evidence/DCU-P3-4-EVENT-START/comments.md     |   7 +
+ docs/evidence/DCU-P3-4-EVENT-START/diffstat.txt    |  16 +
+ docs/evidence/DCU-P3-4-EVENT-START/red.log         |  57 ++++
+ docs/evidence/DCU-P3-4-EVENT-START/summary.md      | 114 +++++++
+ docs/evidence/DCU-P3-4-EVENT-START/tests.log       | 105 +++++++
+ .../verifier/acceptance-tasks.status               |   2 +
+ .../verifier/mutation-guard.log                    |  10 +
+ docs/evidence/DCU-P3-4-EVENT-START/verify.md       |  26 ++
+ tests/test_dcu_advanced_modules.c                  | 336 +++++++++++++++++++++
+ 12 files changed, 703 insertions(+), 7 deletions(-)
