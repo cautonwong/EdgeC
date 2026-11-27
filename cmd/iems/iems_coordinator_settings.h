@@ -29,9 +29,12 @@ extern "C" {
  * Per slot: start_sec = StHour*3600 + StMin*60, end_sec = EnHour*3600 +
  * EnMin*60. StHour 0..23, EnHour 0..24 (24 only with EnMin 0), minutes 0..59;
  * anything else is -1 with err naming the slot. A zero-length slot
- * (start_sec == end_sec, including 00:00-00:00) is skipped because v3 never
- * matches it. soc_min = SOCLowerLimit; soc_max = 100 when SOCUpperLimit is -1
- * else SOCUpperLimit; price_class is NONE.
+ * (start_sec == end_sec, including 00:00-00:00) is skipped. This is a
+ * deliberate EdgeC choice: v3's cross-day branch would treat a non-midnight
+ * start == end slot as all-day; the migration does not adopt that placeholder
+ * semantics, and the c2 planner path skips it too. soc_min = SOCLowerLimit;
+ * soc_max = 100 when SOCUpperLimit is -1 else SOCUpperLimit; price_class is
+ * NONE.
  *
  * @param cap     periods capacity; must be > 0 and >= tou_count
  * @param count   written period count on success, 0 on failure

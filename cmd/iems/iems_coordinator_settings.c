@@ -62,8 +62,9 @@ int iems_coordinator_plan_from_ems(const iems_ems_settings_t *ems, iems_td_perio
         const iems_ems_tou_t *tou = &ems->tou[i];
         uint32_t start_sec = (uint32_t)tou->StHour * 3600u + (uint32_t)tou->StMin * 60u;
         uint32_t end_sec = (uint32_t)tou->EnHour * 3600u + (uint32_t)tou->EnMin * 60u;
-        /* v3 never matched a zero-length slot; the module would read a
-         * non-zero start == end as the whole day. */
+        /* Deliberate divergence: v3's cross-day branch would treat a
+         * non-midnight start == end as all-day; the module would too. EdgeC
+         * skips the slot, matching the c2 planner conversion. */
         if (start_sec == end_sec) continue;
         periods[written++] = (iems_td_period_t){
             .start_sec = start_sec,

@@ -268,3 +268,11 @@ longer sharing the single converted plan.
 - The verifier should re-derive Section "Verifier's independent derivation"
   and re-run the focused command; the mutation logs are evidence for test
   sensitivity, not for expected values.
+
+## Post-interrogation fix (2026-11-27)
+
+One adversary confirmed three findings:
+1. CONFIRMED HIGH: the settable charge ceiling was bypassed by the anti-reverse branch's hard literal 95.0. `iems_microgrid_coordinator.c` now uses `coord->soc_max_pct`; `test_coordinator_anti_reverse_respects_soc_ceiling` (bounds 15/85, SOC 86, 25 kW surplus) asserts target 0 and PV limit 175. Mutation (revert to 95.0) red; restored green (`mutation-ceiling*.log`).
+2. CONFIRMED LOW: `count == NULL` returned -1 without an err reason; the converter now writes "count is NULL"; the test asserts `strstr(err, "count")`. Mutation (drop the message) red; restored green (`mutation-count-null*.log`).
+3. CONFIRMED doc: the zero-length skip was justified as "v3 never matched"; that is false for a non-midnight `start == end` (v3's cross-day branch reads it as all-day). The skip is a deliberate EdgeC choice, matching the c2 planner conversion; the ticket and header comments now say so. No code change.
+- Parity probes: 13,271,040 time cases and 3,360 SOC clamp cases, 0 mismatches. No other behavior findings.
