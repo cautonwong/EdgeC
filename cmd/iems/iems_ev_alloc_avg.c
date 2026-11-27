@@ -26,13 +26,18 @@ static double pile_time(const iems_ev_avg_pile_t *pile) {
     return (double)pile->charge_time_a_s + (double)pile->charge_time_b_s;
 }
 
-/* Descending weight, ascending original index on a tie: v3's qsort tie order
- * is unstable (v3:447-455). The assignment itself does not depend on this
- * order because power_remain stays fixed; the order keeps traversal
- * deterministic. */
-static bool precedes(double a_weight, size_t a_index, double b_weight, size_t b_index) {
-    if (a_weight != b_weight) return a_weight > b_weight;
-    return a_index < b_index;
+/* Zero every output this module can write, at most the 30 entries it can
+ * index: a caller that claims count > 30 may have sized by the module cap. */
+static void zero_outputs(const iems_ev_alloc_avg_io_t *io, size_t count) {
+    const size_t zero_count = count < IEMS_EV_AVG_MAX_PILES ? count : IEMS_EV_AVG_MAX_PILES;
+    if (io->weight != NULL) {
+        for (size_t i = 0; i < zero_count; i++) io->weight[i] = 0.0;
+    }
+    if (io->assigned_kw != NULL) {
+        for (size_t i = 0; i < zero_count; i++) io->assigned_kw[i] = 0.0;
+    }
+    if (io->remaining_kw != NULL) *io->remaining_kw = 0.0;
+    if (io->no_weight != NULL) *io->no_weight = false;
 }
 
 iems_ev_avg_status_t iems_ev_alloc_avg(const iems_ev_alloc_avg_io_t *io) {
@@ -43,39 +48,30 @@ iems_ev_avg_status_t iems_ev_alloc_avg(const iems_ev_alloc_avg_io_t *io) {
     double *assigned = io->assigned_kw;
     bool bad = io->piles == NULL || weight == NULL || assigned == NULL ||
                count > IEMS_EV_AVG_MAX_PILES || !isfinite(io->limit_kw) || io->limit_kw < 0.0 ||
-               !isfinite(io->offline_total_kw) || io->offline_total_kw < 0.0 ||
-               !isfinite(io->total_need_kw) || io->total_need_kw < 0.0;
+               !isfinite(io->offline_total_kw) || io->offline_total_kw < 0.0;
     for (size_t i = 0; !bad && i < count; i++) {
         if (!pile_valid(&io->piles[i])) bad = true;
     }
 
     if (bad) {
-        /* Never write past the module's own 30-pile cap on rejection: a caller
-         * that claims count > 30 may have sized by the cap. */
-        const size_t zero_count = count < IEMS_EV_AVG_MAX_PILES ? count : IEMS_EV_AVG_MAX_PILES;
-        if (weight != NULL) {
-            for (size_t i = 0; i < zero_count; i++) weight[i] = 0.0;
-        }
-        if (assigned != NULL) {
-            for (size_t i = 0; i < zero_count; i++) assigned[i] = 0.0;
-        }
-        if (io->remaining_kw != NULL) *io->remaining_kw = 0.0;
-        if (io->no_weight != NULL) *io->no_weight = false;
+        zero_outputs(io, count);
         return IEMS_EV_AVG_BAD_CONFIG;
     }
 
     size_t charging_count = 0;
     double rated_sum = 0.0;
     double all_time = 0.0;
+    double total_need = 0.0;
     for (size_t i = 0; i < count; i++) {
         const iems_ev_avg_pile_t *pile = &io->piles[i];
         if (pile->valid) all_time += pile_time(pile);
         if (pile_online(pile)) {
             charging_count++;
             rated_sum += pile->rated_kw;
+            total_need += pile->need_kw;
         }
     }
-    const double avg_demand = charging_count > 0 ? io->total_need_kw / (double)charging_count : 0.0;
+    const double avg_demand = charging_count > 0 ? total_need / (double)charging_count : 0.0;
     const double avg_rated = charging_count > 0 ? rated_sum / (double)charging_count : 0.0;
 
     double total_weight = 0.0;
@@ -87,7 +83,7 @@ iems_ev_avg_status_t iems_ev_alloc_avg(const iems_ev_alloc_avg_io_t *io) {
             const double util =
                 pile->rated_kw > 0.0 ? fmin(1.0, pile->need_kw / pile->rated_kw) : 0.0;
             pile_weight = 1.0;
-            if (avg_demand > 0.0) pile_weight += 2.0 * pile->need_kw / avg_demand;
+            if (avg_demand > 0.0) pile_weight += 2.0 * (pile->need_kw / avg_demand);
             if (avg_rated > 0.0) pile_weight += 0.8 * pile->rated_kw / avg_rated;
             pile_weight += 1.5 * start + 2.5 * util;
         }
@@ -101,22 +97,10 @@ iems_ev_avg_status_t iems_ev_alloc_avg(const iems_ev_alloc_avg_io_t *io) {
     if (power_remain < 0.0) power_remain = 0.0;
 
     if (total_weight > 0.0) {
-        size_t order[IEMS_EV_AVG_MAX_PILES];
-        for (size_t i = 0; i < count; i++) order[i] = i;
-        for (size_t i = 1; i < count; i++) {
-            const size_t key = order[i];
-            size_t j = i;
-            while (j > 0 && precedes(weight[key], key, weight[order[j - 1]], order[j - 1])) {
-                order[j] = order[j - 1];
-                j--;
-            }
-            order[j] = key;
-        }
-        for (size_t k = 0; k < count; k++) {
-            const size_t i = order[k];
+        for (size_t i = 0; i < count; i++) {
             const iems_ev_avg_pile_t *pile = &io->piles[i];
             if (!pile_online(pile) || !(pile->need_kw > 0.0)) continue;
-            double share = power_remain * weight[i] / total_weight;
+            double share = power_remain * (weight[i] / total_weight);
             if (share > pile->need_kw) share = pile->need_kw;
             assigned[i] = share;
         }
@@ -128,6 +112,17 @@ iems_ev_avg_status_t iems_ev_alloc_avg(const iems_ev_alloc_avg_io_t *io) {
     }
     double remaining = power_remain - assigned_sum;
     if (remaining < 0.0) remaining = 0.0;
+
+    /* Fail closed if an intermediate overflowed: legal extreme doubles can
+     * still push a sum to inf, and inf/NaN outputs are not a valid result. */
+    bool non_finite = !isfinite(total_weight) || !isfinite(remaining);
+    for (size_t i = 0; !non_finite && i < count; i++) {
+        if (!isfinite(weight[i]) || !isfinite(assigned[i])) non_finite = true;
+    }
+    if (non_finite) {
+        zero_outputs(io, count);
+        return IEMS_EV_AVG_BAD_CONFIG;
+    }
 
     if (io->remaining_kw != NULL) *io->remaining_kw = remaining;
     if (io->no_weight != NULL) *io->no_weight = !(total_weight > 0.0);
