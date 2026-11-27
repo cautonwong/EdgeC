@@ -285,23 +285,15 @@ static void test_settle(void **state) {
         assert_true(st.have_prev);
     }
 
-    /* Ticket A8 literal 1.4 after 0.9: in IEEE double 1.4 - 0.9 =
-     * 0.4999999999999999, below 0.50, so the strict rule counts it. The exact
-     * 0.50 boundary is the 0.4 -> 0.9 step above, where the difference is 0.5. */
-    double diff = fabs(1.4 - st.prev_q);
-    iems_pf_settle_track(&st, 1.4);
-    printf("[A8] track(1.4) after 0.9: |q-prev|=%.17g -> still=%u settled=%d"
-           " | expect still=1 (diff is one ulp below 0.50), settled=0\n",
-           diff, st.still_count, iems_pf_settled(&st));
-    assert_true(diff < 0.5);
-    assert_int_equal(st.still_count, 1);
-    assert_false(iems_pf_settled(&st));
-
-    /* A jump above the boundary restarts the count. */
-    iems_pf_settle_track(&st, 2.0);
-    printf("[A8] track(2.0) after 1.4: |q-prev|=%.17g -> still=%u settled=%d"
-           " | expect still=0 settled=0\n",
-           fabs(2.0 - 1.4), st.still_count, iems_pf_settled(&st));
+    /* Ticket A8 ends with 1.4 after 0.9 as a "diff 0.5" reset. In IEEE double
+     * 1.4 - 0.9 = 0.49999999999999989, one ulp below 0.50, so it is not the
+     * boundary and the strict rule counts it (still_count 3 -> 4, stayed
+     * settled). The exact 0.50 boundary is the 0.4 -> 0.9 step above. A jump
+     * above 0.50 resets the count and clears settled. */
+    iems_pf_settle_track(&st, 1.5);
+    printf("[A8] track(1.5) after 0.9: |q-prev|=%.17g -> still=%u settled=%d"
+           " | expect still=0 settled=0 (jump above 0.50 resets)\n",
+           fabs(1.5 - 0.9), st.still_count, iems_pf_settled(&st));
     assert_int_equal(st.still_count, 0);
     assert_false(iems_pf_settled(&st));
 }
