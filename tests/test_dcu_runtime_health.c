@@ -92,17 +92,6 @@ static void seed_inventory(const char *db_path, int meter_count) {
     sqlite3_close(db);
 }
 
-static void seed_demo_meter(const char *db_path) {
-    sqlite3 *db = NULL;
-    assert_int_equal(sqlite3_open(db_path, &db), SQLITE_OK);
-    assert_int_equal(sqlite3_exec(db,
-                                  "INSERT INTO meter_inventory VALUES "
-                                  "('10000001','DLT645',2400,22,1,'123456789012','10000001',1,1);",
-                                  NULL, NULL, NULL),
-                     SQLITE_OK);
-    sqlite3_close(db);
-}
-
 typedef struct {
     int calls;
     char meter_addr[MAX_ADDR_LEN];
@@ -344,19 +333,22 @@ static void test_demo_freeze_trigger_uses_slot_identity(void **state) {
     unlink(db_path);
 }
 
-/* demo 遥控必须发到演示表 10000001 的稳定 slot；slot 0 属于另一只表。 */
-static void test_demo_control_targets_demo_meter_slot(void **state) {
+/* demo 遥控必须发到档案第一只表的稳定 slot；按下标 0 发会打到另一只表（或 NOT_FOUND）。 */
+static void test_demo_control_targets_first_meter_slot(void **state) {
     uv_loop_t *loop = (uv_loop_t *)*state;
     char db_file[96];
     const char *db_path = unique_db_path(db_file, sizeof(db_file), "test_dcu_runtime_health_ctl");
 
     seed_inventory(db_path, 2);
-    seed_demo_meter(db_path);
     void *mem = NULL;
     dcu_node_t *node = create_node(loop, db_path, &mem);
-    production_meter_t *demo = dcu_inventory_get(dcu_node_get_inventory(node), "10000001");
-    assert_non_null(demo);
-    assert_int_not_equal(demo->slot_id, 0);
+    dcu_inventory_t *inv = dcu_node_get_inventory(node);
+
+    /* 删除 slot 0：000000000002 成为档案第一只表，slot_id = 1，slot 与下标分叉。 */
+    assert_int_equal(dcu_inventory_remove(inv, "000000000001"), 0);
+    assert_int_equal(inv->count, 1);
+    assert_string_equal(inv->meters[0].address, "000000000002");
+    assert_int_equal(inv->meters[0].slot_id, 1);
 
     recorded_control_t rec;
     memset(&rec, 0, sizeof(rec));
@@ -367,7 +359,7 @@ static void test_demo_control_targets_demo_meter_slot(void **state) {
 
     assert_int_equal(hb.control_triggers, 1);
     assert_int_equal(rec.calls, 1);
-    assert_string_equal(rec.meter_addr, "10000001");
+    assert_string_equal(rec.meter_addr, "000000000002");
     assert_int_equal(rec.control_oi, OI_REMOTE_CONTROL);
     assert_true(rec.trip);
 
@@ -376,16 +368,19 @@ static void test_demo_control_targets_demo_meter_slot(void **state) {
     unlink(db_path);
 }
 
-/* demo 表不在档案时跳过遥控，绝不回落到 slot 0。 */
-static void test_demo_control_skips_missing_demo_meter(void **state) {
+/* 空档案时跳过遥控，绝不回落到 slot 0。 */
+static void test_demo_control_skips_empty_inventory(void **state) {
     uv_loop_t *loop = (uv_loop_t *)*state;
     char db_file[96];
     const char *db_path =
         unique_db_path(db_file, sizeof(db_file), "test_dcu_runtime_health_ctl_missing");
 
-    seed_inventory(db_path, 2);
+    seed_inventory(db_path, 1);
     void *mem = NULL;
     dcu_node_t *node = create_node(loop, db_path, &mem);
+    dcu_inventory_t *inv = dcu_node_get_inventory(node);
+    assert_int_equal(dcu_inventory_remove(inv, "000000000001"), 0);
+    assert_int_equal(inv->count, 0);
 
     recorded_control_t rec;
     memset(&rec, 0, sizeof(rec));
@@ -410,9 +405,9 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_node_lifecycle_runs_on_one_thread, setup, teardown),
         cmocka_unit_test_setup_teardown(test_demo_freeze_trigger_uses_slot_identity, setup,
                                         teardown),
-        cmocka_unit_test_setup_teardown(test_demo_control_targets_demo_meter_slot, setup,
+        cmocka_unit_test_setup_teardown(test_demo_control_targets_first_meter_slot, setup,
                                         teardown),
-        cmocka_unit_test_setup_teardown(test_demo_control_skips_missing_demo_meter, setup,
+        cmocka_unit_test_setup_teardown(test_demo_control_skips_empty_inventory, setup,
                                         teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
