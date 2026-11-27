@@ -172,17 +172,7 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
         .anti_rev = iems_coordinator_anti_rev_strategy(coord),
         .pf = NULL,
     };
-    iems_strategy_output_t final;
-    iems_strategy_result_t result = iems_coordinator_group_step(&group, &in, &final);
-    if (result == IEMS_STRAT_OK) {
-        if ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PCS_P) != 0u) {
-            coord->target_pcs_power_kw = final.setpoints.pcs_p_kw;
-        }
-        coord->target_pv_limit_kw =
-            ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PV_LIMIT) != 0u)
-                ? final.setpoints.pv_limit_kw
-                : p_pv;
-    }
+    (void)iems_coordinator_apply_group(coord, &group, &in, p_pv);
 
     return 0;
 }

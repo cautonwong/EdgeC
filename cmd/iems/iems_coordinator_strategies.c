@@ -176,6 +176,26 @@ iems_strategy_result_t iems_coordinator_group_step(const iems_strategy_group_t *
     return iems_strategy_group_step(g, in, final);
 }
 
+iems_strategy_result_t iems_coordinator_apply_group(iems_microgrid_coordinator_t *coord,
+                                                    const iems_strategy_group_t *g,
+                                                    const iems_strategy_input_t *in,
+                                                    double pv_kw) {
+    if (coord == NULL || g == NULL || in == NULL) return IEMS_STRAT_BAD_CONFIG;
+
+    iems_strategy_output_t final;
+    iems_strategy_result_t result = iems_coordinator_group_step(g, in, &final);
+    if (result != IEMS_STRAT_OK) return result;
+
+    if ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PCS_P) != 0u) {
+        coord->target_pcs_power_kw = final.setpoints.pcs_p_kw;
+    }
+    coord->target_pv_limit_kw =
+        ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PV_LIMIT) != 0u)
+            ? final.setpoints.pv_limit_kw
+            : pv_kw;
+    return result;
+}
+
 const iems_strategy_t *iems_coordinator_economic_strategy(iems_microgrid_coordinator_t *coord) {
     g_economic.self = coord;
     return &g_economic;

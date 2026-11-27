@@ -91,6 +91,18 @@ static void run_economic(iems_microgrid_coordinator_t *coord, fixture_t *f,
     assert_int_equal(out->setpoints.valid_mask, P_BIT);
 }
 
+static iems_strategy_result_t apply_real(iems_microgrid_coordinator_t *coord, fixture_t *f) {
+    iems_strategy_group_t group = {
+        .soc_keep = NULL,
+        .economic = iems_coordinator_economic_strategy(coord),
+        .anti_rev = iems_coordinator_anti_rev_strategy(coord),
+        .pf = NULL,
+    };
+    assert_non_null(group.economic);
+    assert_non_null(group.anti_rev);
+    return iems_coordinator_apply_group(coord, &group, &f->in, f->in.system.pv_p_kw);
+}
+
 static void test_economic_tou_target(void **state) {
     (void)state;
     iems_microgrid_coordinator_t coord;
@@ -428,6 +440,97 @@ static void test_group_matrix_real_adapters(void **state) {
     }
 }
 
+/* C1 safety: SOC exactly at the ceiling must not deepen charge. A charge
+ * period is gated to 0 by TD, so anti-rev must take the PV-curtail branch.
+ * Mutant `soc < ceiling` -> `<=` commands -38 kW charge at full SOC. */
+static void test_c1_anti_rev_at_soc_ceiling(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    const iems_td_period_t periods[] = {period(SEC(0, 0), SEC(24, 0), -100.0)};
+
+    fixture_t f;
+    fixture_init(&f, periods, 1);
+    f.in.system.soc_pct = 95.0;
+    f.in.grid.p_kw = -20.0;
+    f.in.system.pv_p_kw = 200.0;
+
+    assert_int_equal(apply_real(&coord, &f), IEMS_STRAT_OK);
+    printf("C1 soc=95 grid=-20 pv=200 -> P=%.6f pv_limit=%.6f active=%d\n",
+           coord.target_pcs_power_kw, coord.target_pv_limit_kw,
+           (int)coord.is_anti_reverse_active);
+    assert_float_equal(coord.target_pcs_power_kw, 0.0, EPS);
+    assert_float_equal(coord.target_pv_limit_kw, 175.0, EPS);
+    assert_true(coord.is_anti_reverse_active);
+}
+
+/* C2 PID floor: tick1 e=1, I=2.6, D=-240, raw pid=-10.48, floored to e=1,
+ * so P=100-1=99. Deleting `if (pid_out < error)` gives 110.48. */
+static void test_c2_pid_output_floor(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    const iems_td_period_t periods[] = {period(SEC(0, 0), SEC(24, 0), 100.0)};
+
+    fixture_t f;
+    fixture_init(&f, periods, 1);
+    f.in.system.soc_pct = 50.0;
+    f.in.system.load_p_kw = 10.0;
+    f.in.system.pv_p_kw = 0.0;
+    f.in.grid.p_kw = -20.0;
+
+    assert_int_equal(apply_real(&coord, &f), IEMS_STRAT_OK);
+    assert_float_equal(coord.target_pcs_power_kw, 62.0, EPS);
+
+    f.in.grid.p_kw = 4.0;
+    assert_int_equal(apply_real(&coord, &f), IEMS_STRAT_OK);
+    printf("C2 tick1 grid=4 -> P=%.6f integral=%.6f\n", coord.target_pcs_power_kw,
+           coord.pid_integral);
+    assert_float_equal(coord.pid_integral, 2.6, EPS);
+    assert_float_equal(coord.target_pcs_power_kw, 99.0, EPS);
+}
+
+/* C3 deadband equality: grid == 5.0 is not reverse (strict <). Mutant `<` ->
+ * `<=` activates the PID with e=0 and reports the flag. */
+static void test_c3_deadband_equality_idle(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    const iems_td_period_t periods[] = {period(SEC(0, 0), SEC(24, 0), 100.0)};
+
+    fixture_t f;
+    fixture_init(&f, periods, 1);
+    f.in.system.soc_pct = 50.0;
+    f.in.grid.p_kw = 5.0;
+
+    assert_int_equal(apply_real(&coord, &f), IEMS_STRAT_OK);
+    printf("C3 grid=5 -> P=%.6f active=%d integral=%.6f\n", coord.target_pcs_power_kw,
+           (int)coord.is_anti_reverse_active, coord.pid_integral);
+    assert_float_equal(coord.target_pcs_power_kw, 100.0, EPS);
+    assert_false(coord.is_anti_reverse_active);
+    assert_float_equal(coord.pid_integral, 0.0, EPS);
+}
+
+/* C4 EV term: demand net load is load + ev - pv. Tick1 net = 110, limit 100,
+ * so the raise is 10. Dropping ev_p_kw gives 0. */
+static void test_c4_demand_includes_ev(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 100.0);
+
+    assert_int_equal(
+        iems_coordinator_evaluate_cycle_periods(&coord, 0.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0),
+        0);
+    assert_int_equal(
+        iems_coordinator_evaluate_cycle_periods(&coord, 110.0, 0.0, 10.0, 100.0, 50.0, 12, 0,
+                                                NULL, 0),
+        0);
+    printf("C4 grid=110 load=10 ev=100 -> P=%.6f demand=%d\n", coord.target_pcs_power_kw,
+           (int)coord.is_demand_shaving_active);
+    assert_float_equal(coord.target_pcs_power_kw, 10.0, EPS);
+    assert_true(coord.is_demand_shaving_active);
+}
+
 /* ---- helper with fake strategies ------------------------------------- */
 
 typedef struct {
@@ -435,6 +538,7 @@ typedef struct {
     iems_strategy_result_t rc;
     iems_strategy_output_t reply;
     const iems_strategy_setpoints_t *desired;
+    bool write_out_always; /* non-compliant strategy that writes out on non-OK */
 } fake_strategy_t;
 
 static iems_strategy_result_t fake_step(void *self, const iems_strategy_input_t *in,
@@ -442,7 +546,7 @@ static iems_strategy_result_t fake_step(void *self, const iems_strategy_input_t 
     fake_strategy_t *fake = self;
     fake->calls++;
     fake->desired = in ? in->desired : NULL;
-    if (fake->rc == IEMS_STRAT_OK) *out = fake->reply;
+    if (fake->rc == IEMS_STRAT_OK || fake->write_out_always) *out = fake->reply;
     return fake->rc;
 }
 
@@ -528,6 +632,61 @@ static void test_helper_null_args_do_not_write_final(void **state) {
     assert_int_equal(iems_coordinator_group_step(&group, &in, NULL), IEMS_STRAT_BAD_CONFIG);
 }
 
+/* C5 adoption guard: a non-OK group must not touch the previous outputs even
+ * when the fake strategy writes garbage P=999/PV=777. The c3 group zeroes a
+ * non-OK economic output, so the PV output is the observable that catches an
+ * unconditional adoption. */
+static void test_c5_apply_group_keeps_previous_on_non_ok(void **state) {
+    (void)state;
+    fake_strategy_t eco = {
+        .rc = IEMS_STRAT_BAD_CONFIG,
+        .write_out_always = true,
+        .reply = {.result = IEMS_STRAT_OK,
+                  .setpoints = {.valid_mask = P_BIT | PV_BIT,
+                                .pcs_p_kw = 999.0,
+                                .pv_limit_kw = 777.0}}};
+    iems_strategy_t econ_t = make_fake(&eco, IEMS_STRAT_TOU, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t group = {
+        .soc_keep = NULL, .economic = &econ_t, .anti_rev = NULL, .pf = NULL};
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    coord.target_pcs_power_kw = 5.0;
+    coord.target_pv_limit_kw = 6.0;
+    fixture_t f;
+    fixture_init(&f, NULL, 0);
+
+    assert_int_equal(iems_coordinator_apply_group(&coord, &group, &f.in, 7.0),
+                     IEMS_STRAT_BAD_CONFIG);
+    assert_float_equal(coord.target_pcs_power_kw, 5.0, EPS);
+    assert_float_equal(coord.target_pv_limit_kw, 6.0, EPS);
+
+    eco.rc = IEMS_STRAT_IDLE;
+    assert_int_equal(iems_coordinator_apply_group(&coord, &group, &f.in, 7.0), IEMS_STRAT_IDLE);
+    assert_float_equal(coord.target_pcs_power_kw, 5.0, EPS);
+    assert_float_equal(coord.target_pv_limit_kw, 6.0, EPS);
+}
+
+/* C6 one call: the adoption helper calls the group exactly once per apply. */
+static void test_c6_apply_group_calls_once(void **state) {
+    (void)state;
+    fake_strategy_t eco = {.rc = IEMS_STRAT_OK,
+                           .reply = {.result = IEMS_STRAT_OK,
+                                     .setpoints = {.valid_mask = P_BIT, .pcs_p_kw = 100.0}}};
+    iems_strategy_t econ_t = make_fake(&eco, IEMS_STRAT_TOU, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t group = {
+        .soc_keep = NULL, .economic = &econ_t, .anti_rev = NULL, .pf = NULL};
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    fixture_t f;
+    fixture_init(&f, NULL, 0);
+
+    assert_int_equal(iems_coordinator_apply_group(&coord, &group, &f.in, 0.0), IEMS_STRAT_OK);
+    assert_int_equal(eco.calls, 1);
+    assert_float_equal(coord.target_pcs_power_kw, 100.0, EPS);
+}
+
 /* Coordinator keeps rejecting an invalid clock (hour > 23 or minute > 59) as
  * "no period" (old iems_td_second_of_day returns UINT32_MAX), so a 00:00-08:00
  * charge slot must not match at 24:00 or 00:60. */
@@ -566,9 +725,15 @@ int main(void) {
         cmocka_unit_test(test_anti_rev_decays_when_idle_then_recharges),
         cmocka_unit_test(test_anti_rev_bad_config),
         cmocka_unit_test(test_group_matrix_real_adapters),
+        cmocka_unit_test(test_c1_anti_rev_at_soc_ceiling),
+        cmocka_unit_test(test_c2_pid_output_floor),
+        cmocka_unit_test(test_c3_deadband_equality_idle),
+        cmocka_unit_test(test_c4_demand_includes_ev),
         cmocka_unit_test(test_helper_one_group_call),
         cmocka_unit_test(test_helper_economic_non_ok_has_no_p),
         cmocka_unit_test(test_helper_null_args_do_not_write_final),
+        cmocka_unit_test(test_c5_apply_group_keeps_previous_on_non_ok),
+        cmocka_unit_test(test_c6_apply_group_calls_once),
         cmocka_unit_test(test_coordinator_invalid_clock_no_period),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

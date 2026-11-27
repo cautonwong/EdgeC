@@ -3,8 +3,9 @@
  * @brief P5-03b c4: coordinator-side adapters for the P5-03d c3 strategy group.
  *
  * The coordinator no longer decides P itself. Each evaluate_cycle* tick it
- * builds one input snapshot, calls iems_coordinator_group_step() exactly once,
- * and only maps the adopted setpoints to its public outputs.
+ * builds one input snapshot and calls iems_coordinator_apply_group(), which
+ * runs iems_coordinator_group_step() exactly once and maps the adopted
+ * setpoints to the coordinator's public outputs only on IEMS_STRAT_OK.
  *
  * Group order comes from iems_strategy_group.h (SOC OVERRIDE -> economic
  * DECIDE -> anti-rev LIMIT -> PF Q), which follows contract §4.7 with the c3
@@ -61,8 +62,17 @@ iems_strategy_result_t iems_coordinator_group_step(const iems_strategy_group_t *
                                                    const iems_strategy_input_t *in,
                                                    iems_strategy_output_t *final);
 
+/* Coordinator adoption: one group step, then adopt PCS_P only when that bit is
+ * set and PV_LIMIT when that bit is set, else full pv_kw. On any non-OK group
+ * result the previous outputs are kept. Returns the group result. This is the
+ * only place the coordinator copies group setpoints into its public outputs. */
+iems_strategy_result_t iems_coordinator_apply_group(iems_microgrid_coordinator_t *coord,
+                                                    const iems_strategy_group_t *g,
+                                                    const iems_strategy_input_t *in,
+                                                    double pv_kw);
+
 /* Economic adapter (DECIDE): one iems_td_evaluate call, P target in
- * IEMS_STRAT_OUT_PCS_P. Missing cfg -> IDLE; bad ctx -> BAD_CONFIG. */
+ * IEMS_STRAT_OUT_PCS_P. Missing consumer_ctx -> IDLE; bad ctx -> BAD_CONFIG. */
 const iems_strategy_t *iems_coordinator_economic_strategy(iems_microgrid_coordinator_t *coord);
 
 /* Anti-reverse adapter (LIMIT): envelopes in->desired P with the coordinator's
