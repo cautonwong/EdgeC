@@ -214,6 +214,11 @@ static void test_missing_value_defaults_to_zero(void **state) {
     assert_non_null(entry);
     assert_int_equal(entry->type, IEMS_LC_VALUE_DOUBLE);
     assert_float_equal(entry->double_value, 0.0, 1e-9);
+
+    /* v3's 125 default for PowerLimit/Installedcab_coeff (vlc_cfg.c:30-33) is
+     * not synthesized here: an omitted name stays missing for the consumer. */
+    assert_null(iems_lc_user_cfg_find(&model.lcs[0], "PowerLimit"));
+    assert_null(iems_lc_user_cfg_find(&model.lcs[0], "Installedcab_coeff"));
 }
 
 /* A2: a missing file is ABSENT, not fatal; the LC stays enumerated and empty. */
