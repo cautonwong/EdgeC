@@ -78,8 +78,11 @@
  * defective value), p_min_kw <= 0 or non-finite becomes 2.5 (v3 keeps +Inf;
  * falling back to 2.5 is safer), start_delay_s outside [0, 60] becomes 2.
  * Non-finite P/Q/PF forces FAULT, hardening beyond the stated spec.
- * pf_deadband (0.02), hold_s (3) and control_cycle_s (2) are carried for
- * parity and later slices; this decision does not use them. control_cycle_s
+ * pf_deadband (0.02) feeds the over-compensated criterion above (in band and
+ * |pf| > |target| + deadband); its range fallback (outside [0.02, 0.2] ->
+ * 0.02) lives at the adapter boundary. hold_s (3) and control_cycle_s (2) are
+ * carried for parity and later slices; this decision does not use them.
+ * control_cycle_s
  * defaults to 2 s because v3's runtime config initializer is 2 (jsonct.c:59);
  * its loader falls back to 1 s only for an out-of-range value
  * (strategy_pf_ctrl.c:106-109), and P5A prefers 1 s. The ticket keeps
@@ -142,7 +145,7 @@ typedef struct {
     int en_pf_ctrl;      /* v3 EnPFCtrl; only 1 enables */
     int reactive_mode;   /* 0 = no output, 1 = PF, 2 = dynamic Q */
     double pf_target;    /* signed; sign selects the Q direction */
-    double pf_deadband;  /* carried for later slices; not used here */
+    double pf_deadband;  /* over-compensated: in band and |pf| > |target| + deadband */
     double p_min_kw;     /* below this |P| the PF number is meaningless */
     int start_delay_s;   /* deviation must persist this long */
     int hold_s;          /* carried for later slices; not used here */

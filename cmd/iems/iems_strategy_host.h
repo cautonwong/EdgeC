@@ -34,9 +34,11 @@
  * change for the host's lifetime. The EV slot stays even when the cfg
  * disables EV, so the adapter's own IDLE path resets the phase.
  *
- * p_adopted is true only when the coordinator's last group result is
- * IEMS_STRAT_OK. When it is false, pcs_p_kw is the coordinator's retained
- * target, not a fresh decision of this tick.
+ * group_result is the coordinator's last group result and the only result
+ * signal the host exposes. When it is not IEMS_STRAT_OK, pcs_p_kw is the
+ * coordinator's retained target, not a fresh decision of this tick. The group
+ * records only the P channel, so a PF slot failure is invisible here; it
+ * currently surfaces only as the PF slot not committing Q (recorded residual).
  *
  * Pure: no heap, IO or threads; the only mutable global is the singleton
  * owner pointer, managed symmetrically by create/destroy. No wall clock is
@@ -99,7 +101,6 @@ typedef struct {
 typedef struct {
     double pcs_p_kw, pcs_q_kvar, pv_limit_kw, ev_limit_kw;
     bool has_ev_limit;
-    bool p_adopted;
     iems_strategy_result_t group_result;
     bool anti_reverse_active, demand_shaving_active;
     double demand_15min_avg_kw;
@@ -109,8 +110,10 @@ typedef struct {
 /* Returns NULL on an invalid config or a second live host, with out_error set
  * to a static code ("config", "coord", "period_count", "periods", "beat_ms",
  * "ev_phase", "ev_cp_max", "ev_threshold", "soc_keep", "pf_target",
- * "owner"). The storage is zeroed first, so a failed create leaves no
- * half-initialized host. On success out_error is NULL. */
+ * "pf_deadband", "pf_p_min", "owner"). Every rejection except "owner" zeroes
+ * the storage first, so a failed create leaves no half-initialized host; the
+ * owner rejection leaves the live host untouched. On success out_error is
+ * NULL. */
 iems_strategy_host_t *iems_strategy_host_create_in(iems_strategy_host_storage_t *storage,
                                                    const iems_strategy_host_config_t *cfg,
                                                    const char **out_error);
@@ -121,9 +124,9 @@ void iems_strategy_host_destroy(iems_strategy_host_t *host);
 
 /* One strategy beat. Returns 0 and writes every out field, or -1 with out
  * untouched and zero coordinator calls (NULL arguments, now_ms == 0,
- * now_ms <= the last accepted tick, pf_unit_count > 0 with a NULL array, or a
- * coordinator failure). An accepted beat calls the coordinator port entry
- * exactly once. */
+ * now_ms <= the last accepted tick, pf_unit_count > IEMS_PF_ALLOC_MAX_UNITS,
+ * pf_unit_count > 0 with a NULL array, or a coordinator failure). An accepted
+ * beat calls the coordinator port entry exactly once. */
 int iems_strategy_host_step(iems_strategy_host_t *host, const iems_strategy_host_tick_t *tick,
                             iems_strategy_host_output_t *out);
 

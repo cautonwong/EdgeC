@@ -89,7 +89,11 @@ static const char *validate(const iems_strategy_host_config_t *cfg) {
         }
         if (active < 0.0 || active > inactive || inactive > 100.0) return "soc_keep";
     }
-    if (cfg->pf_enabled && !isfinite(cfg->cfg.u.pf.pf_target)) return "pf_target";
+    if (cfg->pf_enabled) {
+        if (!isfinite(cfg->cfg.u.pf.pf_target)) return "pf_target";
+        if (!isfinite(cfg->cfg.u.pf.deadband)) return "pf_deadband";
+        if (!isfinite(cfg->cfg.u.pf.p_min_kw)) return "pf_p_min";
+    }
     return NULL;
 }
 
@@ -98,11 +102,13 @@ iems_strategy_host_t *iems_strategy_host_create_in(iems_strategy_host_storage_t 
                                                    const char **out_error) {
     if (out_error) *out_error = NULL;
     if (!storage) return reject(out_error, "config");
+    /* The owner guard runs before the memset: a second create on the live
+     * host's own storage must not zero that host. */
+    if (g_owner) return reject(out_error, "owner");
     memset(storage, 0, sizeof *storage);
     if (!cfg) return reject(out_error, "config");
     const char *code = validate(cfg);
     if (code) return reject(out_error, code);
-    if (g_owner) return reject(out_error, "owner");
 
     iems_strategy_host_t *host = (iems_strategy_host_t *)(void *)storage->raw;
     host->coord = cfg->coord;
@@ -150,6 +156,7 @@ int iems_strategy_host_step(iems_strategy_host_t *host, const iems_strategy_host
                             iems_strategy_host_output_t *out) {
     if (!host || !tick || !out) return -1;
     if (tick->now_ms == 0u || (host->have_last && tick->now_ms <= host->last_now_ms)) return -1;
+    if (tick->pf_unit_count > IEMS_PF_ALLOC_MAX_UNITS) return -1;
     if (tick->pf_unit_count > 0u && (!tick->pf_units || !tick->pf_out_units)) return -1;
 
     host->pf.q_avail_kvar = tick->q_avail_kvar;
@@ -189,7 +196,6 @@ int iems_strategy_host_step(iems_strategy_host_t *host, const iems_strategy_host
     out->pv_limit_kw = host->coord->target_pv_limit_kw;
     out->ev_limit_kw = host->coord->target_ev_limit_kw;
     out->has_ev_limit = host->coord->has_ev_limit;
-    out->p_adopted = host->coord->last_group_result == IEMS_STRAT_OK;
     out->group_result = host->coord->last_group_result;
     out->anti_reverse_active = host->coord->is_anti_reverse_active;
     out->demand_shaving_active = host->coord->is_demand_shaving_active;
