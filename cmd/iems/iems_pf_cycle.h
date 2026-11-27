@@ -74,6 +74,7 @@
 #include "iems_pf_alloc.h"
 #include "iems_pf_command.h"
 #include "iems_pf_decision.h"
+#include "iems_pf_dispatch.h"
 #include "iems_pf_gain.h"
 #include "iems_pf_gate.h"
 #include "iems_pf_overshoot.h"

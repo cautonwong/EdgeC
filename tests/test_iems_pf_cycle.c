@@ -484,6 +484,7 @@ static void test_backoff(void **state) {
     (void)state;
     fixture_t f;
     fixture_init(&f);
+    f.units[0].p_max_kw = 1500.0; /* 7.5 kvar = 0.5% exactly, no pct rounding */
     iems_pf_cycle_cfg_t cfg = base_cfg();
     iems_pf_cycle_state_t st = base_state();
     settle_at(&st, 0.0);
@@ -502,7 +503,7 @@ static void test_backoff(void **state) {
     assert_double_near(d.q_last_cmd, 7.5, EPS);
     assert_int_equal(d.next_state.gate.hold_since_s, 100);
     assert_true(d.next_state.skip_overshoot); /* backoff does not clear skip */
-    assert_double_near(f.out[0].pct, 0.75, NEAR);
+    assert_double_near(f.out[0].pct, 0.5, NEAR);
     assert_double_near(f.out[0].actual_q, 7.5, NEAR);
 
     fixture_init(&f);
@@ -690,10 +691,14 @@ static void test_bad_config(void **state) {
     cfg.gate.settle_max_s = 0;
     expect_bad_config("A10-gate", &st, &late_before, &cfg, &f.in, &f);
 
-    /* Late BAD_CONFIG: the safety config rejects hold_s > 30. */
+    /* Late BAD_CONFIG: the safety config rejects hold_s > 30; the gate has to
+     * proceed first (out-of-band), so the rollback also covers q_load. */
     fixture_init(&f);
-    st = late_before;
-    settle_at(&st, 0.0);
+    f.in.q_kvar = 90.0;
+    f.in.q_pcc = 90.0;
+    st = base_state();
+    settle_at(&st, 90.0);
+    st.q_cmd_model = 10.0;
     late_before = st;
     cfg = base_cfg();
     cfg.safety.hold_s = 31;
