@@ -33,6 +33,15 @@
 #define EDGE_095 32.56841051788632
 #define QT_097 25.062362435346852
 #define EDGE_097 24.762362435346852
+/* P5-03c target helper expectations, derived from the ticket spec and v3
+ * strategy_pf_ctrl.c:167-204, not from a run (see verify.md):
+ *   100 kW at 0.95, q=40  -> need = 40 - (qt - 0.30) = 7.431589482113679
+ *   2 kW at 0.95          -> qt = 0.6573682103577264, tol = 0.30
+ *                            (0.5*qt = 0.328684 > 0.30, cap wins)
+ *                            edge = 0.3573682103577264 */
+#define NEED_095 7.431589482113679
+#define QT_095_P2 0.6573682103577264
+#define EDGE_095_P2 0.3573682103577264
 
 static iems_pf_cfg_t base_config(void) {
     iems_pf_cfg_t cfg = {0};
@@ -711,14 +720,291 @@ static void test_property_10k(void **state) {
     assert_true(states_seen[IEMS_PF_STATE_FAULT]);
 }
 
+/* --- P5-03c: iems_pf_target_calculate contract (A1-A6) --- */
+
+static void print_target(const char *tag, const iems_pf_input_t *in, double pf_target,
+                         iems_pf_target_t t) {
+    printf(
+        "%s P=%.17g Q=%.17g pf_target=%.17g -> valid=%d sigma=%+.0f qt=%.17g tol=%.17g "
+        "band=[%.17g,%.17g] ref=%.17g target=%.17g need=%.17g\n",
+        tag, in->p_kw, in->q_kvar, pf_target, t.valid, t.sigma, t.qt, t.q_tol, t.q_band_lo,
+        t.q_band_hi, t.q_ref, t.q_target, t.q_need);
+}
+
+static void assert_target_all_zero(iems_pf_target_t t) {
+    assert_false(t.valid);
+    assert_float_equal(t.sigma, 0.0, EPS);
+    assert_float_equal(t.qt, 0.0, EPS);
+    assert_float_equal(t.q_tol, 0.0, EPS);
+    assert_float_equal(t.q_band_lo, 0.0, EPS);
+    assert_float_equal(t.q_band_hi, 0.0, EPS);
+    assert_float_equal(t.q_ref, 0.0, EPS);
+    assert_float_equal(t.q_target, 0.0, EPS);
+    assert_float_equal(t.q_need, 0.0, EPS);
+}
+
+static void test_target_formula_golden(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    iems_pf_input_t in = sample(0, 100.0, 0.0, NAN, true);
+    iems_pf_target_t t;
+
+    /* A1: q=0 is already the target. qt = 100*tan(acos(0.95)) = 32.868...,
+     * tol = min(0.5*qt, 0.30) = 0.30, band +/-qt, ref/target/need 0. A NaN pf
+     * does not invalidate: the target math never reads it. */
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A1", &in, cfg.pf_target, t);
+    assert_true(t.valid);
+    assert_float_equal(t.sigma, 1.0, EPS);
+    assert_float_equal(t.qt, QT_095, EPS);
+    assert_float_equal(t.q_tol, 0.30, EPS);
+    assert_float_equal(t.q_band_lo, -QT_095, EPS);
+    assert_float_equal(t.q_band_hi, QT_095, EPS);
+    assert_float_equal(t.q_ref, 0.0, EPS);
+    assert_float_equal(t.q_target, 0.0, EPS);
+    assert_float_equal(t.q_need, 0.0, EPS);
+
+    /* A2: q=40 is beyond the inner edge qt-tol = 32.568...; ref is clipped
+     * there, target keeps the measured side, need = 40 - 32.568... = 7.431... */
+    in.q_kvar = 40.0;
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A2", &in, cfg.pf_target, t);
+    assert_true(t.valid);
+    assert_float_equal(t.q_ref, EDGE_095, EPS);
+    assert_float_equal(t.q_target, EDGE_095, EPS);
+    assert_float_equal(t.q_need, NEED_095, EPS);
+
+    /* A3: pf_target=-0.95, q=-40 mirrors A2 through sigma=-1. */
+    cfg.pf_target = -0.95;
+    in.q_kvar = -40.0;
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A3", &in, cfg.pf_target, t);
+    assert_true(t.valid);
+    assert_float_equal(t.sigma, -1.0, EPS);
+    assert_float_equal(t.qt, QT_095, EPS);
+    assert_float_equal(t.q_ref, EDGE_095, EPS);
+    assert_float_equal(t.q_target, -EDGE_095, EPS);
+    assert_float_equal(t.q_need, -NEED_095, EPS);
+
+    /* A4: P=2 -> qt=0.657368..., 0.5*qt=0.328684 > 0.30 so the cap sets
+     * tol=0.30; edge=0.357368...; q=40 clips to the edge. */
+    cfg = base_config();
+    in = sample(0, 2.0, 40.0, NAN, true);
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A4", &in, cfg.pf_target, t);
+    assert_true(t.valid);
+    assert_float_equal(t.qt, QT_095_P2, EPS);
+    assert_float_equal(t.q_tol, 0.30, EPS);
+    assert_float_equal(t.q_band_lo, -QT_095_P2, EPS);
+    assert_float_equal(t.q_band_hi, QT_095_P2, EPS);
+    assert_float_equal(t.q_ref, EDGE_095_P2, EPS);
+    assert_float_equal(t.q_target, EDGE_095_P2, EPS);
+
+    /* A5: pf_target=1.0 -> qt=tol=edge=0, ref=target=0, need=q. */
+    cfg.pf_target = 1.0;
+    in = sample(0, 100.0, 40.0, NAN, true);
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A5", &in, cfg.pf_target, t);
+    assert_true(t.valid);
+    assert_float_equal(t.qt, 0.0, EPS);
+    assert_float_equal(t.q_tol, 0.0, EPS);
+    assert_float_equal(t.q_band_lo, 0.0, EPS);
+    assert_float_equal(t.q_band_hi, 0.0, EPS);
+    assert_float_equal(t.q_ref, 0.0, EPS);
+    assert_float_equal(t.q_target, 0.0, EPS);
+    assert_float_equal(t.q_need, 40.0, EPS);
+}
+
+static void test_target_invalid(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    iems_pf_input_t in = sample(0, 100.0, 40.0, 0.9, true);
+    iems_pf_target_t t;
+
+    /* A6: NULL cfg/in and non-finite P/Q are invalid with every field 0. */
+    t = iems_pf_target_calculate(NULL, &in);
+    print_target("A6-null-cfg", &in, NAN, t);
+    assert_target_all_zero(t);
+
+    t = iems_pf_target_calculate(&cfg, NULL);
+    printf("A6-null-in -> valid=%d\n", t.valid);
+    assert_target_all_zero(t);
+
+    in.p_kw = NAN;
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A6-p-nan", &in, cfg.pf_target, t);
+    assert_target_all_zero(t);
+
+    in.p_kw = INFINITY;
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A6-p-inf", &in, cfg.pf_target, t);
+    assert_target_all_zero(t);
+
+    in = sample(0, 100.0, NAN, 0.9, true);
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A6-q-nan", &in, cfg.pf_target, t);
+    assert_target_all_zero(t);
+
+    in.q_kvar = -INFINITY;
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A6-q-neginf", &in, cfg.pf_target, t);
+    assert_target_all_zero(t);
+
+    /* A6: a non-finite pf_target goes through the existing resolver (+0.97),
+     * so the result stays valid; NaN pf above already showed pf is ignored. */
+    cfg.pf_target = NAN;
+    in = sample(0, 100.0, 40.0, NAN, true);
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A6-pf-target-nan", &in, cfg.pf_target, t);
+    double need_097 = 40.0 - EDGE_097;
+    assert_true(t.valid);
+    assert_float_equal(t.sigma, 1.0, EPS);
+    assert_float_equal(t.qt, QT_097, EPS);
+    assert_float_equal(t.q_tol, 0.30, EPS);
+    assert_float_equal(t.q_ref, EDGE_097, EPS);
+    assert_float_equal(t.q_target, EDGE_097, EPS);
+    assert_float_equal(t.q_need, need_097, EPS);
+
+    /* Resolver sign is kept for an out-of-range magnitude. */
+    cfg.pf_target = -1.5;
+    in = sample(0, 100.0, -40.0, 0.9, true);
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A6-pf-target-neg", &in, cfg.pf_target, t);
+    double need_neg_097 = -40.0 + EDGE_097;
+    assert_true(t.valid);
+    assert_float_equal(t.sigma, -1.0, EPS);
+    assert_float_equal(t.qt, QT_097, EPS);
+    assert_float_equal(t.q_target, -EDGE_097, EPS);
+    assert_float_equal(t.q_need, need_neg_097, EPS);
+
+    /* Existing resolver floor is 0.8, not the ticket's 0.05 (see verify.md):
+     * 0.5 resolves to 0.97, the same rule the decision already applied. */
+    cfg.pf_target = 0.5;
+    in = sample(0, 100.0, 40.0, 0.9, true);
+    t = iems_pf_target_calculate(&cfg, &in);
+    print_target("A6-resolver-0.5", &in, cfg.pf_target, t);
+    assert_true(t.valid);
+    assert_float_equal(t.qt, QT_097, EPS);
+    assert_float_equal(t.q_target, EDGE_097, EPS);
+}
+
+/* A7: on the same input the decision's in-band test and dispatched q_target
+ * come from the helper; q_target is compared only when the decision runs. */
+static void test_target_decision_parity(void **state) {
+    (void)state;
+    const double pf_targets[] = {0.95, -0.95, 0.97, 1.0, -1.0, 0.5};
+    const double p_values[] = {100.0, 10.0, 2.5};
+    const double q_values[] = {-40.0, -32.87, -EDGE_095, -0.0, 0.0, 10.0, 32.86, 32.87, 40.0};
+    int cases = 0;
+    int in_band_cases = 0;
+
+    for (size_t i = 0; i < sizeof(pf_targets) / sizeof(pf_targets[0]); i++) {
+        for (size_t j = 0; j < sizeof(p_values) / sizeof(p_values[0]); j++) {
+            for (size_t k = 0; k < sizeof(q_values) / sizeof(q_values[0]); k++) {
+                iems_pf_cfg_t cfg = base_config();
+                cfg.pf_target = pf_targets[i];
+                iems_pf_state_t running = iems_pf_state_init();
+                running.state = IEMS_PF_STATE_RUNNING;
+                iems_pf_input_t in = sample(0, p_values[j], q_values[k], 0.9, true);
+
+                iems_pf_target_t t = iems_pf_target_calculate(&cfg, &in);
+                iems_pf_decision_t d = iems_pf_evaluate(&cfg, &running, &in);
+                assert_true(t.valid);
+
+                double q_al = in.q_kvar * t.sigma;
+                bool helper_in_band = q_al >= t.q_band_lo && q_al <= t.q_band_hi;
+                if (helper_in_band) {
+                    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+                    assert_int_equal(d.reason, IEMS_PF_REASON_IN_BAND);
+                    in_band_cases++;
+                } else {
+                    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+                    assert_int_equal(d.reason, IEMS_PF_REASON_RUNNING);
+                    assert_float_equal(d.q_target_kvar, t.q_target, EPS);
+                }
+                cases++;
+            }
+        }
+    }
+    printf("A7 parity: %d vectors (%d in band), decision matches helper\n", cases, in_band_cases);
+    assert_true(in_band_cases > 0);
+    assert_true(in_band_cases < cases);
+}
+
+/* A8: 10k random cfg/in. Assert the band/tol/target/need invariants and
+ * finiteness on every valid result, plus determinism; 0 counterexamples. */
+static void test_target_property_10k(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    g_rng = 0x5eed03bdu;
+    int violations = 0;
+    int invalid = 0;
+    int resolver_fallbacks = 0;
+
+    for (int i = 0; i < 10000; i++) {
+        uint32_t r = rng_next();
+        cfg.pf_target = random_between(-1.5, 1.5);
+        if ((r % 211u) == 0u) {
+            cfg.pf_target = NAN;
+        } else if ((r % 223u) == 0u) {
+            cfg.pf_target = INFINITY;
+        } else if ((r % 227u) == 0u) {
+            cfg.pf_target = -INFINITY;
+        }
+        if (!isfinite(cfg.pf_target) || fabs(cfg.pf_target) < 0.8 || fabs(cfg.pf_target) > 1.0) {
+            resolver_fallbacks++;
+        }
+        iems_pf_input_t in = sample(0, random_between(-200.0, 200.0), random_between(-120.0, 120.0),
+                                    random_between(-1.2, 1.2), true);
+
+        iems_pf_target_t t = iems_pf_target_calculate(&cfg, &in);
+        iems_pf_target_t again = iems_pf_target_calculate(&cfg, &in);
+        if (!t.valid) {
+            invalid++;
+        } else {
+            if (t.sigma != 1.0 && t.sigma != -1.0) violations++;
+            if (!isfinite(t.sigma) || !isfinite(t.qt) || !isfinite(t.q_tol) ||
+                !isfinite(t.q_band_lo) || !isfinite(t.q_band_hi) || !isfinite(t.q_ref) ||
+                !isfinite(t.q_target) || !isfinite(t.q_need)) {
+                violations++;
+            }
+            if (t.qt < 0.0 || t.q_tol < 0.0) violations++;
+            if (t.q_band_lo != -t.qt || t.q_band_hi != t.qt) violations++;
+            if (fabs(t.q_target) > t.qt + EPS) violations++;
+            if (fabs(t.q_ref) > t.qt - t.q_tol + EPS) violations++;
+            if (fabs(t.q_target - t.q_ref * t.sigma) > EPS) violations++;
+            if (fabs(t.q_need - (in.q_kvar - t.q_target)) > EPS) violations++;
+        }
+        if (t.valid != again.valid || t.sigma != again.sigma || t.qt != again.qt ||
+            t.q_tol != again.q_tol || t.q_band_lo != again.q_band_lo ||
+            t.q_band_hi != again.q_band_hi || t.q_ref != again.q_ref ||
+            t.q_target != again.q_target || t.q_need != again.q_need) {
+            violations++;
+        }
+    }
+    printf("A8 property: 10000 targets, %d invalid, %d resolver fallbacks, %d violations\n",
+           invalid, resolver_fallbacks, violations);
+    assert_int_equal(invalid, 0);
+    assert_int_equal(violations, 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_formula_golden),       cmocka_unit_test(test_low_power),
-        cmocka_unit_test(test_start_delay_sequence), cmocka_unit_test(test_start_delay_boundaries),
-        cmocka_unit_test(test_enable_gate),          cmocka_unit_test(test_fault_and_recovery),
-        cmocka_unit_test(test_config_fallbacks),     cmocka_unit_test(test_bad_config),
-        cmocka_unit_test(test_q_tol_small_p),        cmocka_unit_test(test_closed_interval_boundaries),
+        cmocka_unit_test(test_formula_golden),
+        cmocka_unit_test(test_low_power),
+        cmocka_unit_test(test_start_delay_sequence),
+        cmocka_unit_test(test_start_delay_boundaries),
+        cmocka_unit_test(test_enable_gate),
+        cmocka_unit_test(test_fault_and_recovery),
+        cmocka_unit_test(test_config_fallbacks),
+        cmocka_unit_test(test_bad_config),
+        cmocka_unit_test(test_q_tol_small_p),
+        cmocka_unit_test(test_closed_interval_boundaries),
         cmocka_unit_test(test_property_10k),
+        cmocka_unit_test(test_target_formula_golden),
+        cmocka_unit_test(test_target_invalid),
+        cmocka_unit_test(test_target_decision_parity),
+        cmocka_unit_test(test_target_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

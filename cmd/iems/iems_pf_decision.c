@@ -34,6 +34,13 @@ static uint64_t resolve_start_delay_ms(int start_delay_s) {
     return (uint64_t)seconds * 1000u;
 }
 
+iems_pf_target_t iems_pf_target_calculate(const iems_pf_cfg_t *cfg, const iems_pf_input_t *in) {
+    (void)cfg;
+    (void)in;
+    iems_pf_target_t target = {0};
+    return target;
+}
+
 static iems_pf_state_t state_reset(iems_pf_status_t status, uint64_t now_ms) {
     iems_pf_state_t state = iems_pf_state_init();
     state.state = status;
