@@ -596,6 +596,17 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_int_equal((int)llround(running_state.payload.val.f), 2);
     assert_true(fabs(running_q.payload.val.f - 32.56841051788632) < 1e-3);
 
+    /* A2 hold: back inside the band, v3 keeps the PCS on its last command
+     * (strategy_pf_ctrl.c:669-673). The app must publish that held value,
+     * not 0. */
+    seed_pcc(s->hub, 100.0, 10.0, 0.99, 1.0);
+    point_value_probe_t in_band_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 1.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &in_band_probe, 15000);
+    pipe_msg_t in_band_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &in_band_q), 0);
+    assert_true(fabs(in_band_q.payload.val.f - 32.56841051788632) < 1e-3);
+
     /* A4: meter offline -> FAULT + q 0; back online -> STANDBY. */
     seed_pcc(s->hub, 100.0, 40.0, 0.9, 0.0);
     point_value_probe_t fault_probe = {
@@ -615,6 +626,7 @@ static void test_pf_golden_and_state_sequence(void **state) {
                                  "reason=ENABLED"));
     assert_non_null(strstr(logs, "reason=WAITING_START"));
     assert_non_null(strstr(logs, "state=2 q_target=32.568 reason=RUNNING"));
+    assert_non_null(strstr(logs, "state=1 q_target=32.568 reason=IN_BAND"));
     assert_non_null(strstr(logs, "online=0 state=3 q_target=0.000 reason=METER_OFFLINE"));
     free(logs);
 

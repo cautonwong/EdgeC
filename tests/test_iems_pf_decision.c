@@ -10,6 +10,12 @@
  *   q_edge = qt - q_tol
  *   100 kW at 0.95 -> qt = 32.86841051788632, q_edge = 32.56841051788632
  *   100 kW at 0.97 -> qt = 25.062362435346852, q_edge = 24.762362435346852
+ *   0.5 kW at 0.97 -> qt = 0.12531181217673426,
+ *                     q_tol = 0.5*qt = 0.06265590608836713, q_edge = same
+ *   100 kW at 1.0  -> qt = q_tol = q_edge = 0
+ *
+ * In-band hold (v3 strategy_pf_ctrl.c:669-673): after RUNNING, an in-band or
+ * waiting tick emits the last dispatched Q, not 0, until RUNNING recomputes.
  */
 
 #include <cmocka.h>
@@ -65,6 +71,7 @@ static void test_formula_golden(void **state) {
     iems_pf_cfg_t cfg = base_config();
     iems_pf_state_t running = iems_pf_state_init();
     running.state = IEMS_PF_STATE_RUNNING;
+    running.q_last = EDGE_095;
     iems_pf_input_t in = sample(0, 100.0, 40.0, 0.9, true);
     iems_pf_decision_t d;
 
@@ -75,12 +82,13 @@ static void test_formula_golden(void **state) {
     assert_float_equal(d.q_target_kvar, EDGE_095, EPS);
     assert_float_equal(d.next_state.q_last, EDGE_095, EPS);
 
-    /* Inside the band: no dispatch, STANDBY with q = 0. */
+    /* Inside the band: no new dispatch; the last value is held (v3 :669-673). */
     in.q_kvar = 10.0;
     d = iems_pf_evaluate(&cfg, &running, &in);
     assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
     assert_int_equal(d.reason, IEMS_PF_REASON_IN_BAND);
-    assert_float_equal(d.q_target_kvar, 0.0, EPS);
+    assert_float_equal(d.q_target_kvar, EDGE_095, EPS);
+    assert_float_equal(d.next_state.q_last, EDGE_095, EPS);
 
     /* Opposite-side deviation is pulled toward -q_edge, never across zero:
      * sign(q_target) == sign(q_pcc), not sign(sigma). */
@@ -94,7 +102,7 @@ static void test_formula_golden(void **state) {
     d = iems_pf_evaluate(&cfg, &running, &in);
     assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
     assert_int_equal(d.reason, IEMS_PF_REASON_IN_BAND);
-    assert_float_equal(d.q_target_kvar, 0.0, EPS);
+    assert_float_equal(d.q_target_kvar, EDGE_095, EPS);
 
     in.q_kvar = 32.87;
     d = iems_pf_evaluate(&cfg, &running, &in);
@@ -151,6 +159,16 @@ static void test_low_power(void **state) {
     assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
     double expected_edge_2p5 = 2.5 * tan(acos(0.95)) - 0.30;
     assert_true(fabs(d.q_target_kvar - expected_edge_2p5) < EPS);
+
+    /* LOW_POWER clears the hold: it emits 0, unlike the in-band hold. */
+    iems_pf_state_t held = iems_pf_state_init();
+    held.state = IEMS_PF_STATE_RUNNING;
+    held.q_last = EDGE_095;
+    in = sample(0, 2.0, 40.0, 0.9, true);
+    d = iems_pf_evaluate(&cfg, &held, &in);
+    assert_int_equal(d.reason, IEMS_PF_REASON_LOW_POWER);
+    assert_float_equal(d.q_target_kvar, 0.0, EPS);
+    assert_float_equal(d.next_state.q_last, 0.0, EPS);
 }
 
 static void test_start_delay_sequence(void **state) {
@@ -195,25 +213,30 @@ static void test_start_delay_sequence(void **state) {
     assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
     assert_float_equal(d.q_target_kvar, EDGE_095, EPS);
 
-    /* Back inside the band -> STANDBY and q = 0. */
+    /* Back inside the band -> STANDBY and the last dispatched q is held
+     * (v3 strategy_pf_ctrl.c:669-673: PCS keeps its last command). */
     in.now_ms = 5000;
     in.q_kvar = 10.0;
     d = eval_next(&cfg, &st, &in);
     assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
     assert_int_equal(d.reason, IEMS_PF_REASON_IN_BAND);
-    assert_float_equal(d.q_target_kvar, 0.0, EPS);
+    assert_float_equal(d.q_target_kvar, EDGE_095, EPS);
+    assert_float_equal(d.next_state.q_last, EDGE_095, EPS);
     assert_int_equal(d.next_state.timer, 0);
 
-    /* The delay restarts from scratch after an in-band tick. */
+    /* The delay restarts from scratch after an in-band tick; waiting also
+     * holds the last value. */
     in.now_ms = 6000;
     in.q_kvar = 40.0;
     d = eval_next(&cfg, &st, &in);
     assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
     assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_float_equal(d.q_target_kvar, EDGE_095, EPS);
 
     in.now_ms = 7000;
     d = eval_next(&cfg, &st, &in);
     assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_float_equal(d.q_target_kvar, EDGE_095, EPS);
 
     in.now_ms = 8000;
     d = eval_next(&cfg, &st, &in);
@@ -411,6 +434,93 @@ static void test_config_fallbacks(void **state) {
     assert_int_equal(d.reason, IEMS_PF_REASON_LOW_POWER);
 }
 
+static void test_q_tol_small_p(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    cfg.p_min_kw = 0.1;
+    cfg.pf_target = 0.97;
+    iems_pf_state_t running = iems_pf_state_init();
+    running.state = IEMS_PF_STATE_RUNNING;
+    iems_pf_input_t in = sample(0, 0.5, 1.0, 0.9, true);
+    iems_pf_decision_t d;
+
+    /* P=0.5 kW, target 0.97: qt = 0.12531181217673426. The cap branch wins:
+     * q_tol = min(0.5*qt, 0.30) = 0.06265590608836713 = q_edge. |Q|=1 is
+     * out of band, so q_target is clipped to the edge. A fixed 0.30 tolerance
+     * would make q_edge negative and emit -0.174688. */
+    d = iems_pf_evaluate(&cfg, &running, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_RUNNING);
+    assert_float_equal(d.q_target_kvar, 0.06265590608836713, EPS);
+    assert_float_equal(d.next_state.q_last, 0.06265590608836713, EPS);
+}
+
+static void test_closed_interval_boundaries(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    iems_pf_state_t st;
+    iems_pf_input_t in;
+    iems_pf_decision_t d;
+
+    /* |pf_target| = 1.0 is inside the valid interval, not the 0.97 fallback:
+     * qt = tan(acos(1)) * |P| = 0, q_tol = 0, q_edge = 0, q_target = 0. */
+    cfg.pf_target = 1.0;
+    st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_RUNNING;
+    in = sample(0, 100.0, 40.0, 0.9, true);
+    d = iems_pf_evaluate(&cfg, &st, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_RUNNING);
+    assert_float_equal(d.q_target_kvar, 0.0, EPS);
+
+    /* start_delay_s = 60 is inside the valid interval: the deviation starts
+     * at t=0 and only the 61st out-of-band tick (t=60000) is RUNNING. */
+    cfg = base_config();
+    cfg.start_delay_s = 60;
+    st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    in = sample(0, 100.0, 40.0, 0.9, true);
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    for (uint64_t t = 1000; t < 60000; t += 1000) {
+        in.now_ms = t;
+        d = eval_next(&cfg, &st, &in);
+        assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+        assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    }
+    in.now_ms = 60000;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_RUNNING);
+    assert_float_equal(d.q_target_kvar, EDGE_095, EPS);
+
+    /* A deviation starting at now_ms = 0 keeps the +1 timer sentinel: t=1000
+     * is still waiting, t=2000 has elapsed the 2 s delay. */
+    cfg = base_config();
+    cfg.start_delay_s = 2;
+    st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    in = sample(0, 100.0, 40.0, 0.9, true);
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    in.now_ms = 1000;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    in.now_ms = 2000;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+
+    /* At now_ms = UINT64_MAX the timer saturates instead of wrapping to 0,
+     * which would read as "not timing" forever. */
+    st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    in = sample(UINT64_MAX, 100.0, 40.0, 0.9, true);
+    d = iems_pf_evaluate(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_true(d.next_state.timer != 0);
+}
+
 static void test_bad_config(void **state) {
     (void)state;
     iems_pf_cfg_t cfg = base_config();
@@ -550,6 +660,11 @@ static void test_property_10k(void **state) {
             if (fabs(in.q_kvar) > edge && fabs(fabs(d.q_target_kvar) - edge) > EPS) {
                 violations++;
             }
+        } else if (d.state == IEMS_PF_STATE_STANDBY &&
+                   (d.reason == IEMS_PF_REASON_ENABLED || d.reason == IEMS_PF_REASON_IN_BAND ||
+                    d.reason == IEMS_PF_REASON_WAITING_START)) {
+            /* Hold states emit the last dispatched Q (0 on the first tick). */
+            if (d.q_target_kvar != prev.q_last) violations++;
         } else if (d.q_target_kvar != 0.0) {
             violations++;
         }
@@ -600,6 +715,7 @@ int main(void) {
         cmocka_unit_test(test_start_delay_sequence), cmocka_unit_test(test_start_delay_boundaries),
         cmocka_unit_test(test_enable_gate),          cmocka_unit_test(test_fault_and_recovery),
         cmocka_unit_test(test_config_fallbacks),     cmocka_unit_test(test_bad_config),
+        cmocka_unit_test(test_q_tol_small_p),        cmocka_unit_test(test_closed_interval_boundaries),
         cmocka_unit_test(test_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
