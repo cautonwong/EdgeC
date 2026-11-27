@@ -5,11 +5,19 @@
 
 #include "iems_pf_strategy.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "iems_pf_command.h"
 #include "iems_pf_gate.h"
 #include "iems_pf_safety.h"
+
+/* Boundary validation: a non-finite mapped double is BAD_CONFIG on every
+ * path, before the core's own fallbacks can hide it. */
+static bool pf_cfg_finite(const iems_strategy_config_t *cfg) {
+    return isfinite(cfg->u.pf.pf_target) && isfinite(cfg->u.pf.deadband) &&
+           isfinite(cfg->u.pf.p_min_kw);
+}
 
 static void cfg_update(iems_pf_strategy_ctx_t *ctx, const iems_strategy_config_t *cfg) {
     iems_pf_cfg_t d;
@@ -56,15 +64,22 @@ static iems_strategy_result_t pf_step(void *self, const iems_strategy_input_t *i
     }
 
     iems_pf_strategy_ctx_t *ctx = self;
+    ctx->last_committed = false;
+    ctx->last_out_count = 0;
+    if (!pf_cfg_finite(in->cfg)) {
+        out->result = IEMS_STRAT_BAD_CONFIG;
+        return out->result;
+    }
     if (!in->auto_mode) {
         out->result = IEMS_STRAT_IDLE;
         return out->result;
     }
 
     cfg_update(ctx, in->cfg);
+    iems_pf_alloc_out_t shadow[IEMS_PF_ALLOC_MAX_UNITS];
     iems_pf_core_input_t core_in = {
         .now_ms = in->clock.ts_ms,
-        .now_s = in->clock.ts_ms / 1000u,
+        .now_s = in->clock.ts_ms / 1000u + 1u,
         .p_kw = in->grid.p_kw,
         .q_kvar = in->grid.q_kvar,
         .pf = in->grid.pf,
@@ -73,10 +88,18 @@ static iems_strategy_result_t pf_step(void *self, const iems_strategy_input_t *i
         .q_avail_kvar = ctx->q_avail_kvar,
         .units = ctx->units,
         .unit_count = ctx->unit_count,
-        .out_units = ctx->out_units,
+        /* Shadow so a failed or held tick cannot overwrite the consumer
+         * array; NULL keeps the core's dispatch requirement when the consumer
+         * has not supplied out_units. */
+        .out_units = ctx->out_units ? shadow : NULL,
     };
     iems_pf_core_decision_t decision = iems_pf_core_step(&ctx->core, &ctx->core_cfg, &core_in);
     ctx->core = decision.next_state;
+    ctx->last_committed = decision.committed && decision.out_count > 0;
+    ctx->last_out_count = ctx->last_committed ? decision.out_count : 0;
+    if (ctx->last_committed) {
+        memcpy(ctx->out_units, shadow, ctx->last_out_count * sizeof shadow[0]);
+    }
 
     if (decision.verdict == IEMS_PF_CYCLE_BAD_CONFIG) {
         out->result = IEMS_STRAT_BAD_CONFIG;
