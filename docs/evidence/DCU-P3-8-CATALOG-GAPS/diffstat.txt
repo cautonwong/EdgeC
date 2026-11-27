@@ -1,0 +1,18 @@
+== code and tests: 9d065b6d..89cbe9b3
+ ci/mutation_guards.tsv                        |   1 +
+ docs/evidence/DCU-P3-8-CATALOG-GAPS/design.md |  89 ++++++++++++++++++
+ scripts/extract_dcu_698_catalog.py            |  66 +++++++++++++
+ tests/test_dcu_698_catalog_method_sets.py     | 128 ++++++++++++++++++++++++++
+ 4 files changed, 284 insertions(+)
+
+== evidence package (final commit)
+docs/evidence/DCU-P3-8-CATALOG-GAPS/acceptance-1.log
+docs/evidence/DCU-P3-8-CATALOG-GAPS/comments.md
+docs/evidence/DCU-P3-8-CATALOG-GAPS/diffstat.txt
+docs/evidence/DCU-P3-8-CATALOG-GAPS/guard.log
+docs/evidence/DCU-P3-8-CATALOG-GAPS/red.log
+docs/evidence/DCU-P3-8-CATALOG-GAPS/sha256-before.txt
+docs/evidence/DCU-P3-8-CATALOG-GAPS/sha256-after.txt
+docs/evidence/DCU-P3-8-CATALOG-GAPS/sha256-before-after.txt
+docs/evidence/DCU-P3-8-CATALOG-GAPS/summary.md
+docs/evidence/DCU-P3-8-CATALOG-GAPS/tests.log
