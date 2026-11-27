@@ -525,13 +525,15 @@ static void test_bad_config(void **state) {
     (void)state;
     iems_pf_cfg_t cfg = base_config();
     iems_pf_state_t st = iems_pf_state_init();
-    iems_pf_input_t in = sample(0, 100.0, 40.0, 0.9, true);
+    iems_pf_input_t in = sample(5000, 100.0, 40.0, 0.9, true);
     iems_pf_decision_t d;
 
     d = iems_pf_evaluate(NULL, &st, &in);
     assert_int_equal(d.state, IEMS_PF_STATE_DISABLED);
     assert_int_equal(d.reason, IEMS_PF_REASON_BAD_CONFIG);
     assert_float_equal(d.q_target_kvar, 0.0, EPS);
+    /* Contract: a NULL cfg still advances last_ts when the input is present. */
+    assert_true(d.next_state.last_ts == in.now_ms);
 
     d = iems_pf_evaluate(&cfg, &st, NULL);
     assert_int_equal(d.state, IEMS_PF_STATE_DISABLED);
