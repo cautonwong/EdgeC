@@ -174,3 +174,29 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
 
     return 0;
 }
+
+int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double min, double max) {
+    (void)coord;
+    (void)min;
+    (void)max;
+    return -1;
+}
+
+int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord, double p_grid,
+                                            double p_pv, double p_load, double p_ev,
+                                            double battery_soc, uint8_t current_hour,
+                                            uint8_t current_minute,
+                                            const iems_td_period_t* periods,
+                                            size_t period_count) {
+    (void)coord;
+    (void)p_grid;
+    (void)p_pv;
+    (void)p_load;
+    (void)p_ev;
+    (void)battery_soc;
+    (void)current_hour;
+    (void)current_minute;
+    (void)periods;
+    (void)period_count;
+    return -1;
+}

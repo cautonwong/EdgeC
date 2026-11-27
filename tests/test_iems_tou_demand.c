@@ -705,6 +705,96 @@ static void test_coordinator_demand_does_not_override_charge_at_floor(void** sta
     assert_true(coord.is_demand_shaving_active);
 }
 
+/* A5: the old planner entry converts to the same periods the caller builds
+ * from the default planner, so both entries agree with the spec table. */
+static void test_coordinator_periods_matches_planner(void** state) {
+    (void)state;
+
+    iems_tou_planner_t planner;
+    iems_coordinator_setup_default_tou(&planner);
+
+    /* Default planner per spec rule 2: minute-granular [start, end). */
+    const iems_td_period_t periods[] = {
+        {.start_sec = SEC(0, 0),
+         .end_sec = SEC(8, 0),
+         .target_power_kw = -100.0,
+         .soc_min_pct = 0.0,
+         .soc_max_pct = 100.0,
+         .price_class = IEMS_TD_PRICE_NONE},
+        {.start_sec = SEC(8, 0),
+         .end_sec = SEC(11, 30),
+         .target_power_kw = 100.0,
+         .soc_min_pct = 0.0,
+         .soc_max_pct = 100.0,
+         .price_class = IEMS_TD_PRICE_NONE},
+        {.start_sec = SEC(11, 30),
+         .end_sec = SEC(14, 0),
+         .target_power_kw = -80.0,
+         .soc_min_pct = 0.0,
+         .soc_max_pct = 100.0,
+         .price_class = IEMS_TD_PRICE_NONE},
+        {.start_sec = SEC(17, 0),
+         .end_sec = SEC(21, 0),
+         .target_power_kw = 120.0,
+         .soc_min_pct = 0.0,
+         .soc_max_pct = 100.0,
+         .price_class = IEMS_TD_PRICE_NONE},
+    };
+
+    static const struct {
+        uint8_t hour;
+        uint8_t minute;
+        double soc;
+        double expected_kw;
+    } cases[] = {
+        {7, 59, 50.0, -100.0}, {8, 0, 50.0, 100.0},  {11, 29, 50.0, 100.0},
+        {11, 30, 50.0, -80.0}, {13, 59, 50.0, -80.0}, {14, 0, 50.0, 0.0},
+        {16, 59, 50.0, 0.0},   {17, 0, 50.0, 120.0},  {20, 59, 50.0, 120.0},
+        {21, 0, 50.0, 0.0},    {0, 0, 50.0, -100.0},  {23, 59, 50.0, 0.0},
+        {2, 0, 94.9, -100.0},  {2, 0, 95.0, 0.0},     {2, 0, 96.0, 0.0},
+        {9, 0, 10.1, 100.0},   {9, 0, 10.0, 0.0},     {9, 0, 8.0, 0.0},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        iems_microgrid_coordinator_t old_coord;
+        iems_microgrid_coordinator_t new_coord;
+        iems_coordinator_init(&old_coord, 630.0, 500.0);
+        iems_coordinator_init(&new_coord, 630.0, 500.0);
+
+        int old_rc = iems_coordinator_evaluate_cycle(&old_coord, 100.0, 0.0, 10.0, 0.0,
+                                                     cases[i].soc, cases[i].hour, cases[i].minute,
+                                                     &planner);
+        int new_rc = iems_coordinator_evaluate_cycle_periods(
+            &new_coord, 100.0, 0.0, 10.0, 0.0, cases[i].soc, cases[i].hour, cases[i].minute,
+            periods, sizeof(periods) / sizeof(periods[0]));
+        printf("A5 %02u:%02u soc=%.1f expected %.1f old=%.1f new=%.1f\n",
+               (unsigned)cases[i].hour, (unsigned)cases[i].minute, cases[i].soc,
+               cases[i].expected_kw, old_coord.target_pcs_power_kw, new_coord.target_pcs_power_kw);
+
+        assert_int_equal(old_rc, 0);
+        assert_int_equal(new_rc, 0);
+        assert_float_equal(old_coord.target_pcs_power_kw, cases[i].expected_kw, 1e-6);
+        assert_float_equal(new_coord.target_pcs_power_kw, cases[i].expected_kw, 1e-6);
+    }
+}
+
+static void test_coordinator_periods_null_table(void** state) {
+    (void)state;
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods(&coord, 100.0, 0.0, 10.0, 0.0, 50.0,
+                                                             12, 0, NULL, 1),
+                     -1);
+
+    /* An empty schedule is the planner-disabled case, not an error. */
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods(&coord, 100.0, 0.0, 10.0, 0.0, 50.0,
+                                                             12, 0, NULL, 0),
+                     0);
+    assert_float_equal(coord.target_pcs_power_kw, 0.0, 1e-6);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_period_boundaries),
@@ -726,6 +816,8 @@ int main(void) {
         cmocka_unit_test(test_coordinator_zero_length_slot),
         cmocka_unit_test(test_coordinator_demand_flag),
         cmocka_unit_test(test_coordinator_demand_does_not_override_charge_at_floor),
+        cmocka_unit_test(test_coordinator_periods_matches_planner),
+        cmocka_unit_test(test_coordinator_periods_null_table),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

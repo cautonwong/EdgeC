@@ -57,6 +57,11 @@ typedef struct {
     double demand_window_sum;
     uint32_t demand_window_samples;
     double demand_15min_avg_kw;
+
+    // SOC 全局边界 (放电下限, 充电上限), 用 iems_coordinator_set_soc_bounds 写入
+    double soc_min_pct;
+    double soc_max_pct;
+
     iems_td_state_t td_state;  // iems_td_evaluate 的跨拍状态
 
     // 输出调度指令
@@ -92,6 +97,23 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
                                     double p_load, double p_ev, double battery_soc,
                                     uint8_t current_hour, uint8_t current_minute,
                                     const iems_tou_planner_t* planner);
+
+/**
+ * @brief 设置 SOC 全局边界 (放电下限, 充电上限)
+ * @return 0 写入成功; -1 非有限或 min<0、max>100、min>=max, 字段不变
+ */
+int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double min, double max);
+
+/**
+ * @brief 与 evaluate_cycle 同逻辑, period 表由调用方给, SOC 边界用 coord 字段
+ * @param periods 调用方时段表; periods == NULL 且 period_count > 0 时返回 -1
+ */
+int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord, double p_grid,
+                                            double p_pv, double p_load, double p_ev,
+                                            double battery_soc, uint8_t current_hour,
+                                            uint8_t current_minute,
+                                            const iems_td_period_t* periods,
+                                            size_t period_count);
 
 /**
  * @brief 重置防逆流 PID 积分与历史状态

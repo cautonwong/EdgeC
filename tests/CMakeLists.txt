@@ -386,6 +386,10 @@ add_edge_test(test_iems_tou_demand test_iems_tou_demand.c)
 target_include_directories(test_iems_tou_demand PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_tou_demand PRIVATE iems_app_lib)
 
+add_edge_test(test_iems_coordinator_settings test_iems_coordinator_settings.c)
+target_include_directories(test_iems_coordinator_settings PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_link_libraries(test_iems_coordinator_settings PRIVATE iems_app_lib)
+
 add_edge_test(test_iems_soc_keep test_iems_soc_keep.c)
 target_include_directories(test_iems_soc_keep PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_soc_keep PRIVATE iems_app_lib)
