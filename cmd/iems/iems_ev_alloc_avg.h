@@ -40,18 +40,16 @@
  *
  * remaining_kw = max(limit - offline_total - sum assigned(valid && !offline), 0).
  *
- * BAD_CONFIG (ticket rule 7): NULL io, piles, weight or assigned_kw; count
- * above IEMS_EV_AVG_MAX_PILES; a non-finite limit, offline_total, total_need,
- * need, rated, min or real_power; a negative limit, offline_total, total_need,
- * need, rated, min or real_power. Every output is zeroed over min(count, 30)
- * entries, remaining_kw is 0 and no_weight is false; piles is never written.
- * count == 0 is OK and leaves remaining = max(limit - offline_total, 0).
+ * BAD_CONFIG (ticket rule 7, corrected 2026-11-28): NULL io, piles, weight or
+ * assigned_kw; count above IEMS_EV_AVG_MAX_PILES; a non-finite limit,
+ * offline_total, total_need, need, rated, min or real_power; a negative limit,
+ * offline_total, total_need, need, rated, min, real_power, charge_time_a_s or
+ * charge_time_b_s. Every output is zeroed over min(count, 30) entries,
+ * remaining_kw is 0 and no_weight is false; piles is never written. count == 0
+ * is OK and leaves remaining = max(limit - offline_total, 0).
  *
- * Charge times are durations and the ticket does not list a negative time as
- * BAD_CONFIG, so one is accepted; a negative duration can push start below -1
- * and weight below 0, which breaks the non-negative-weight invariant.
- * shortcut: callers must supply durations >= 0, upgrade if times ever come
- * from untrusted input.
+ * A negative charge time is BAD_CONFIG because it can drive all_time negative
+ * and push a weight below 0, breaking the non-negative-weight invariant.
  */
 
 #ifndef IEMS_EV_ALLOC_AVG_H

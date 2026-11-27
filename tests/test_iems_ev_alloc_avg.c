@@ -20,7 +20,9 @@
  *   A5: a valid offline pile adds to all_time but not to charging_count or
  *       total_weight, exactly as v3:380-384.
  *   A6: every BAD_CONFIG trigger zeroes outputs and never writes piles;
- *       count 30 is legal, 31 is not; count 0 is legal.
+ *       count 30 is legal, 31 is not; count 0 is legal; a negative
+ *       charge_time_a_s or charge_time_b_s is BAD_CONFIG (rule 7 corrected
+ *       2026-11-28).
  *   A7: 10k generated groups against an independent spec model (selection
  *       sort, separate expression grouping); 0 counterexamples required.
  */
@@ -277,6 +279,8 @@ typedef enum {
     BAD_MIN_NEG,
     BAD_REAL_NAN,
     BAD_REAL_NEG,
+    BAD_TIME_A_NEG,
+    BAD_TIME_B_NEG,
     BAD_KIND_COUNT
 } bad_kind_t;
 
@@ -285,7 +289,7 @@ static const char *bad_kind_name(bad_kind_t kind) {
         "limit NaN",      "limit negative",      "offline_total NaN", "offline_total negative",
         "total_need NaN", "total_need negative", "need NaN",          "need negative",
         "rated NaN",      "rated negative",      "min NaN",           "min negative",
-        "real_power NaN", "real_power negative",
+        "real_power NaN", "real_power negative", "time_a negative",   "time_b negative",
     };
     return names[kind];
 }
@@ -333,6 +337,12 @@ static void apply_bad(bad_kind_t kind, iems_ev_alloc_avg_io_t *io, iems_ev_avg_p
             break;
         case BAD_REAL_NEG:
             piles[1].real_power_kw = -1.0;
+            break;
+        case BAD_TIME_A_NEG:
+            piles[1].charge_time_a_s = -1;
+            break;
+        case BAD_TIME_B_NEG:
+            piles[1].charge_time_b_s = -1;
             break;
         case BAD_KIND_COUNT:
             break;
