@@ -9,10 +9,10 @@
  * v3 mapping over its pile array:
  *
  * - valid, not offline: write; value = control_enabled ? assigned_kw : rated_kw.
- *   The control-on arm is set_dc_charger_power (v3:700-711); the
- *   NO_STRATEGY arm is set_dc_charger_to_rated_power (v3:713-735).
+ *   The control-on arm is set_dc_charger_power (v3:704-717); the
+ *   NO_STRATEGY arm is set_dc_charger_to_rated_power (v3:719-735).
  * - valid, offline: write; value = offline_power_kw in both modes
- *   (v3:707-710 and v3:730-734).
+ *   (v3:712-715 and v3:730-733).
  * - invalid: no write; value = 0. Both v3 if-chains have no else branch.
  *
  * control_enabled false means v3 NO_STRATEGY: every valid online pile goes to
