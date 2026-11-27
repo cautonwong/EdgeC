@@ -502,6 +502,8 @@ add_edge_test(test_northbound_lifecycle test_northbound_lifecycle.c)
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 add_edge_test(test_iems_node test_iems_node.c)
 add_edge_test(test_iems_execution_port test_iems_execution_port.c)
+# P1-08a c1：影子模式下行硬闸（注入端口、四条控制路径、DataHub 控制值不变）
+add_edge_test(test_iems_shadow_gate test_iems_shadow_gate.c)
 # P4-03c1 B5 回归：无 IO 总线必须恰好一次完成，池不泄漏
 add_edge_test(test_iems_noio_completion test_iems_noio_completion.c)
 
