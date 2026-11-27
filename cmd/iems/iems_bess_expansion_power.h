@@ -23,6 +23,11 @@
  * anti-reflux 6 at :231):
  * - reset clears the window, cnt, max, pcs_power, anti_exceed and anti_reflux.
  *   delay_cnt, pcs_output_last and time_new are kept, as v3:158-169 does.
+ * - now_s is the caller's absolute epoch second (v3's time(NULL)). A
+ *   startup-relative second makes the first tick miss the > 10 s whole-window
+ *   overwrite: A12 enters at now_s 1000 against a zeroed window (1000 - 0 >
+ *   10); at now_s 1 the same tick takes the diff branch and records one slot
+ *   instead of overwriting all ten.
  * - pcs_power is clamped to [pcs_min, pcs_max] before anything else.
  * - The ring enters when grid differs from the last written slot, when more
  *   than 10 s have passed, or when an anti-exceed run is back inside the
@@ -42,11 +47,12 @@
  * Deviations from v3, also recorded in the ticket:
  * - now_s replaces the several time(NULL) reads inside one call, so a tick
  *   cannot straddle a second boundary.
- * - delay_cnt stays in the state for field-level compatibility but never
- *   changes. v3's delay_cnt++ / >= 10 reset (:266-276) is unreachable: every
- *   entry that clears the diff branch also clears delay_cnt, the timeout path
- *   always reaches the adjustment branch and sets time_new, and an armed
- *   anti-exceed entry returns before the delay counter.
+ * - delay_cnt stays in the state for field-level compatibility. Its v3
+ *   increment / >= 10 reset (:266-276) is unreachable, but the diff branch
+ *   still clears it (A10(a): 7 -> 0): every entry that clears the diff branch
+ *   also resets delay_cnt with time_new, the timeout path always reaches the
+ *   adjustment branch and sets time_new, and an armed anti-exceed entry
+ *   returns before the delay counter.
  * - The flag == 1 reset arm has no v3 call site (the only one passes 0) and is
  *   incomplete in v3. It is implemented per v3:158-169 and tested directly;
  *   the composition passes false.
@@ -88,7 +94,7 @@ typedef struct {
 
 typedef struct {
     int32_t cnt;
-    int32_t delay_cnt; /* v3 legacy, never changes, see the header notes */
+    int32_t delay_cnt; /* v3 legacy; only the diff branch clears it, see notes */
     bool anti_exceed_en;
     int32_t anti_reflux_cnt;
     double pcs_power_kw;
