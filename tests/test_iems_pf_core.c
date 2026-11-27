@@ -450,6 +450,31 @@ static void test_meter_fault(void **state) {
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
 }
 
+/* Ticket rule 4 uses every decision exit except IN_BAND as-is, so a meter
+ * that returns while a nonzero command is still delivered moves to STANDBY
+ * without the fault ramp. Pinned here; flagged in verify.md. */
+static void test_fault_meter_return_skips_ramp(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_FAULT;
+    f.st.cycle.q_cmd_model = 10.0;
+    f.st.cycle.q_last_cmd = 10.0;
+    f.in.pf = 0.95;
+    iems_pf_core_state_t before = f.st;
+
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("FAULT-return", &before, &d);
+
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_FAULT_RECOVERED);
+    assert_false(d.committed);
+    assert_int_equal(d.out_count, 0);
+    assert_true(d.q_target_kvar == 0.0);
+    assert_near(d.q_cmd_model, 10.0, "old command kept, not ramped");
+    assert_near(d.q_last_cmd, 10.0, "old feedback kept, not ramped");
+}
+
 static void assert_bad_config_rollback(fix_t *f, const iems_pf_core_cfg_t *cfg,
                                        const char *what) {
     iems_pf_core_state_t before = f->st;
@@ -731,6 +756,7 @@ int main(void) {
         cmocka_unit_test(test_fault_zero_branch),
         cmocka_unit_test(test_fault_recovered),
         cmocka_unit_test(test_meter_fault),
+        cmocka_unit_test(test_fault_meter_return_skips_ramp),
         cmocka_unit_test(test_bad_config_rollback),
         cmocka_unit_test(test_property_10k),
     };
