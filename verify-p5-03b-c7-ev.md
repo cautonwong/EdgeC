@@ -10,8 +10,9 @@ base `8f49f4fc` (`integration-night-2026-11-27` tip).
 
 - red commit: `04d752a84bd9872b4287c6b0d6244c5046f5ceb8`
 - green commit: `2c5065ed1211e30cacb0cf1f94eb6cb9ef17c2de`
-- production diff: `cmd/iems/iems_ev_strategy.h` (new, 81 lines),
-  `cmd/iems/iems_ev_strategy.c` (new, 86 lines), two CMake registrations.
+- style commit: `63fc469477b3c6a7167898ecb82ed484ca3855a5` (clang-format only)
+- production diff: `cmd/iems/iems_ev_strategy.h` (new, 76 lines),
+  `cmd/iems/iems_ev_strategy.c` (new, 79 lines), two CMake registrations.
   Test file `tests/test_iems_ev_strategy.c` (new) is separate.
 
 Note: the base commit already contains an unrelated tracked `verify.md` at the
