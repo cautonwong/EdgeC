@@ -386,6 +386,41 @@ static int point_value_ready(void *ctx) {
     return fabs(msg.payload.val.f - probe->want) <= probe->tolerance;
 }
 
+/* Shadow write time and published value of one app point, for cadence checks. */
+static int read_point_ts(datahub_t *hub, sqlite_svc_t *db, const char *name, uint64_t *ts,
+                         double *value) {
+    pipe_msg_t msg;
+    if (read_app_point(hub, db, APP_ID, name, &msg) != 0) return -1;
+    if (ts) *ts = msg.ts;
+    if (value) *value = msg.payload.val.f;
+    return 0;
+}
+
+/* Count a needle in the output captured so far. edge_log_out flushes each log
+ * line, and pread leaves the stream's write position alone. */
+static int captured_count(stdout_capture_t *cap, const char *needle) {
+    fflush(stdout);
+    char buf[32768];
+    ssize_t n = pread(fileno(cap->file), buf, sizeof(buf) - 1, 0);
+    if (n < 0) return -1;
+    buf[n] = '\0';
+    return count_substr(buf, needle);
+}
+
+typedef struct {
+    iems_app_runtime_t *runtime;
+    uint64_t want;
+} tick_watermark_t;
+
+static int ticks_reached(void *ctx) {
+    tick_watermark_t *watermark = (tick_watermark_t *)ctx;
+    uint64_t enqueued = 0;
+    uint64_t skipped = 0;
+    if (iems_app_runtime_tick_counters(watermark->runtime, APP_ID, &enqueued, &skipped) != 0)
+        return 0;
+    return enqueued >= watermark->want;
+}
+
 static void test_install_start_tick_stop(void **state) {
     scenario_t *s = (scenario_t *)*state;
     running_probe_t probe = {.runtime = s->runtime};
@@ -607,6 +642,13 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &in_band_q), 0);
     assert_true(fabs(in_band_q.payload.val.f - 32.56841051788632) < 1e-3);
 
+    /* A2 waiting hold: out of band again starts the start delay, and the app
+     * keeps publishing the held Q until it elapses. */
+    seed_pcc(s->hub, 100.0, 60.0, 0.9, 1.0);
+    point_value_probe_t waiting_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 2.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &waiting_probe, 15000);
+
     /* A4: meter offline -> FAULT + q 0; back online -> STANDBY. */
     seed_pcc(s->hub, 100.0, 40.0, 0.9, 0.0);
     point_value_probe_t fault_probe = {
@@ -619,6 +661,11 @@ static void test_pf_golden_and_state_sequence(void **state) {
     point_value_probe_t standby_probe = {
         .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 1.0, .tolerance = 0.5};
     drain_until(&s->loop, point_value_ready, &standby_probe, 15000);
+    /* Recovery emits its zero target on the app point, not only in the
+     * module's decision. */
+    pipe_msg_t recovered_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &recovered_q), 0);
+    assert_true(fabs(recovered_q.payload.val.f) < 1e-9);
     char *logs = restore_stdout(&cap);
 
     /* Every evaluated tick logs P/Q/PF, online, state, q_target and reason. */
@@ -627,8 +674,175 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_non_null(strstr(logs, "reason=WAITING_START"));
     assert_non_null(strstr(logs, "state=2 q_target=32.568 reason=RUNNING"));
     assert_non_null(strstr(logs, "state=1 q_target=32.568 reason=IN_BAND"));
+    assert_non_null(strstr(logs, "state=1 q_target=32.568 reason=WAITING_START"));
     assert_non_null(strstr(logs, "online=0 state=3 q_target=0.000 reason=METER_OFFLINE"));
+    assert_non_null(strstr(logs, "state=1 q_target=0.000 reason=FAULT_RECOVERED"));
     free(logs);
+
+    assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
+    for (int waited = 0; waited < 5000 && iems_app_runtime_is_running(s->runtime, APP_ID);
+         waited += 10) {
+        uv_run(&s->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
+    assert_int_equal(iems_app_runtime_is_running(s->runtime, APP_ID), 0);
+}
+
+/* C1: with enable=true, en_pf_ctrl=0 and the manifest's default 2 s cycle, a
+ * decision tick publishes and the tick between decisions only logs the PCC
+ * sample. The expected cadence comes from the ticket/manifest default (2), not
+ * from the app. */
+static void test_control_cycle_cadence(void **state) {
+    scenario_t *s = (scenario_t *)*state;
+    running_probe_t probe = {.runtime = s->runtime};
+
+    char *manifest = read_text_file(MANIFEST_PATH);
+    assert_int_equal(s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
+                                           sizeof(kStubWasm), "p2-03b-cadence"),
+                     0);
+    free(manifest);
+    drain_until(&s->loop, stub_is_running, &probe, 5000);
+    drain_until(&s->loop, stub_ticked, &probe, 15000);
+
+    assert_setting_number(s->db, "control_cycle_s", 2.0);
+    assert_setting_number(s->db, "en_pf_ctrl", 0.0);
+    assert_setting_text(s->db, "enable", "false");
+
+    /* Let two ticks consume this sample before the measured window so every
+     * captured log line carries it. */
+    seed_pcc(s->hub, 100.0, 40.0, 0.9, 1.0);
+    uint64_t base = 0;
+    uint64_t base_skipped = 0;
+    assert_int_equal(iems_app_runtime_tick_counters(s->runtime, APP_ID, &base, &base_skipped), 0);
+    tick_probe_t settle_probe = {.runtime = s->runtime, .base = base};
+    drain_until(&s->loop, ticks_grew, &settle_probe, 15000);
+
+    stdout_capture_t cap;
+    capture_stdout(&cap);
+    char reason[160];
+    assert_int_equal(
+        s->control.settings_set(s->control.ctx, APP_ID, "enable", "true", reason, sizeof(reason)),
+        0);
+
+    /* Decision tick: the enabled app publishes its three own points. */
+    point_probe_t ts_publish = {.hub = s->hub, .db = s->db, .name = "strategy_ts_ms"};
+    drain_until(&s->loop, point_published, &ts_publish, 5000);
+    uint64_t ts1 = 0;
+    double ts1_value = 0.0;
+    assert_int_equal(read_point_ts(s->hub, s->db, "strategy_ts_ms", &ts1, &ts1_value), 0);
+    uint64_t e1 = 0;
+    uint64_t e1_skipped = 0;
+    assert_int_equal(iems_app_runtime_tick_counters(s->runtime, APP_ID, &e1, &e1_skipped), 0);
+    int log1 = captured_count(&cap, "ems.pf: p=");
+    assert_true(log1 >= 1);
+    pipe_msg_t first_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &first_q), 0);
+    assert_true(fabs(first_q.payload.val.f) < 1e-9);
+
+    /* Skipped tick: its log line arrives, then the shadow must not move. */
+    tick_watermark_t next_tick = {.runtime = s->runtime, .want = e1 + 1};
+    drain_until(&s->loop, ticks_reached, &next_tick, 5000);
+    for (int waited = 0; waited < 5000 && captured_count(&cap, "ems.pf: p=") < log1 + 1;
+         waited += 10) {
+        uv_run(&s->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
+    assert_true(captured_count(&cap, "ems.pf: p=") >= log1 + 1);
+    /* Give any publish carried by that same tick time to reach the host. */
+    for (int i = 0; i < 10; i++) {
+        uv_run(&s->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
+    uint64_t ts_skipped = 0;
+    double ts_skipped_value = 0.0;
+    assert_int_equal(read_point_ts(s->hub, s->db, "strategy_ts_ms", &ts_skipped, &ts_skipped_value),
+                     0);
+    assert_int_equal(ts_skipped, ts1);
+    assert_true(fabs(ts_skipped_value - ts1_value) < 0.5);
+
+    /* Second decision tick: exactly two ticks after the first publish. */
+    tick_watermark_t decision_tick = {.runtime = s->runtime, .want = e1 + 2};
+    drain_until(&s->loop, ticks_reached, &decision_tick, 10000);
+    point_ts_probe_t advanced = {
+        .hub = s->hub, .db = s->db, .name = "strategy_ts_ms", .base_ts = ts1};
+    drain_until(&s->loop, point_ts_advanced, &advanced, 5000);
+    uint64_t ts2 = 0;
+    double ts2_value = 0.0;
+    assert_int_equal(read_point_ts(s->hub, s->db, "strategy_ts_ms", &ts2, &ts2_value), 0);
+    uint64_t e2 = 0;
+    uint64_t e2_skipped = 0;
+    assert_int_equal(iems_app_runtime_tick_counters(s->runtime, APP_ID, &e2, &e2_skipped), 0);
+    char *logs = restore_stdout(&cap);
+
+    assert_true(ts2 > ts1);
+    assert_true(ts2_value > ts1_value);
+    assert_int_equal(e2 - e1, 2);
+
+    /* Every logged tick read all four PCC inputs, the skipped tick included;
+     * fewer full lines means a tick ran without its P/Q/PF/online reads. */
+    int total = count_substr(logs, "ems.pf: p=");
+    int sampled = count_substr(logs, "ems.pf: p=100.000 q=40.000 pf=0.900 online=1");
+    assert_true(total >= 3);
+    assert_int_equal(sampled, total);
+    free(logs);
+
+    assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
+    for (int waited = 0; waited < 5000 && iems_app_runtime_is_running(s->runtime, APP_ID);
+         waited += 10) {
+        uv_run(&s->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
+    assert_int_equal(iems_app_runtime_is_running(s->runtime, APP_ID), 0);
+}
+
+/* C2: disabled ticks still read and evaluate; enable=false alone holds the
+ * decision at DISABLED/0 even when the settings ask for PF control. */
+static void test_disabled_ticks_evaluate_and_gate(void **state) {
+    scenario_t *s = (scenario_t *)*state;
+    running_probe_t probe = {.runtime = s->runtime};
+
+    char *manifest = read_text_file(MANIFEST_PATH);
+    assert_int_equal(s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
+                                           sizeof(kStubWasm), "p2-03b-disabled"),
+                     0);
+    free(manifest);
+    drain_until(&s->loop, stub_is_running, &probe, 5000);
+    drain_until(&s->loop, stub_ticked, &probe, 15000);
+
+    char reason[160];
+    assert_int_equal(
+        s->control.settings_set(s->control.ctx, APP_ID, "en_pf_ctrl", "1", reason, sizeof(reason)),
+        0);
+    assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, "reactive_mode", "1", reason,
+                                             sizeof(reason)),
+                     0);
+    assert_setting_text(s->db, "enable", "false");
+
+    stdout_capture_t cap;
+    capture_stdout(&cap);
+    uint64_t e0 = 0;
+    uint64_t e0_skipped = 0;
+    assert_int_equal(iems_app_runtime_tick_counters(s->runtime, APP_ID, &e0, &e0_skipped), 0);
+    tick_watermark_t three_ticks = {.runtime = s->runtime, .want = e0 + 3};
+    drain_until(&s->loop, ticks_reached, &three_ticks, 15000);
+    uint64_t e1 = 0;
+    uint64_t e1_skipped = 0;
+    assert_int_equal(iems_app_runtime_tick_counters(s->runtime, APP_ID, &e1, &e1_skipped), 0);
+    char *logs = restore_stdout(&cap);
+
+    int total = count_substr(logs, "ems.pf: p=");
+    int disabled = count_substr(logs, "state=0 q_target=0.000 reason=DISABLED");
+    /* One log line per delivered tick; the last may still be in flight. */
+    assert_true(e1 >= e0 + 3);
+    assert_true(total >= (int)(e1 - e0) - 1);
+    assert_true(disabled >= (int)(e1 - e0) - 1);
+    free(logs);
+
+    /* The gate, not the settings, holds the outputs: nothing is published. */
+    pipe_msg_t unpublished;
+    assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &unpublished), 0);
+    assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_state", &unpublished), 0);
+    assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_ts_ms", &unpublished), 0);
 
     assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
     for (int waited = 0; waited < 5000 && iems_app_runtime_is_running(s->runtime, APP_ID);
@@ -886,6 +1100,10 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_install_start_tick_stop, setup_with_publish,
                                         teardown_scenario),
         cmocka_unit_test_setup_teardown(test_pf_golden_and_state_sequence, setup_with_publish,
+                                        teardown_scenario),
+        cmocka_unit_test_setup_teardown(test_control_cycle_cadence, setup_with_publish,
+                                        teardown_scenario),
+        cmocka_unit_test_setup_teardown(test_disabled_ticks_evaluate_and_gate, setup_with_publish,
                                         teardown_scenario),
         cmocka_unit_test_setup_teardown(test_denied_publish_degrades_read_only, setup_read_only,
                                         teardown_scenario),
