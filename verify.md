@@ -1,208 +1,303 @@
-# P5-03c slice PF-fault verify: pure FAULT safety-ramp/recovery step (2026-11-28 night batch)
+# P5-03c-ev-alloc-avg verify: pure weighted-average EV weight and first pass
 
-Worktree `/tmp/iems-p5-03c-pf-fault/wt`, branch `worktree-P5-03c-pf-fault`,
-base `integration-night-2026-11-27` `cd114148`. Not pushed, not merged.
+Unit goal: add the pure weighted-average arm of the v3 EV allocation
+(`calculate_weight` + `avg_assignPower`) as one function that outputs every
+pile's weight, its first-pass assignment, the unspent remainder and an explicit
+`no_weight` flag. No base reuse, no second pass, no strategy selection, no IO,
+no device writes.
 
-- Red commit `fff7e0d653976bb436b2a5f120de2d13c813cd13` (`fff7e0d6`):
-  contract header, zero-decision stub, A1-A8 tests, both CMake registrations.
-- Green commit `65dbec749dc3982644d85afe00d713ed7b1f3c8c` (`65dbec74`):
-  ramp/recovery implementation. This verify file is the commit after it.
+Blast radius: `cmd/iems/iems_ev_alloc_avg.{h,c}`,
+`tests/test_iems_ev_alloc_avg.c`, and the two CMake registrations. No existing
+module is touched.
 
-## Goal
+Base: `cd114148` (`integration-night-2026-11-27`). Branch
+`worktree-P5-03c-ev-alloc-avg`. Worktree
+`/tmp/iems-p5-03c-ev-alloc-avg/wt`. This file replaces the inherited root
+`verify.md` from the previous P5-03c slice, matching the per-slice convention.
 
-Migrate only the v3 PF `PF_STATE_FAULT` tick to a pure
-`iems_pf_fault_step(in)`: halve the model command while `|q| > 0.50`, zero it
-at or below the threshold, then report DISABLED, RECOVERED (caller moves to
-STANDBY and clears the filter) or STAY. No IO, clock, state storage, state
-transition execution or wiring.
+## Commits
 
-## Source mapping and rule order
+- Red: `ae452263215466ff71f87af1f28b34d88b338676` (contract header, rejecting
+  stub, A1-A7 tests with the 10k property oracle, both CMake registrations).
+- Green: `cd3bd0caa0bf23a44d264c01317ad9888ac9ac1e` (implementation only; test
+  target goes 9/9 pass).
+- Evidence v1: `8bccb0177311e40e8fe4c191112605c2cd81faee` (this file's first
+  version plus a whitespace-only `clang-format` pass; green rerun unchanged).
+- Rule-7 correction red: `62f4ae6de28f0f38b72243d0d955f10e6b6b42fe` (contract
+  line plus two A6 negative-duration cases; A6 red, 8/9 functions pass).
+- Rule-7 correction green: `5b380165ab3c69d9b5ff3a420f81c7215c4659a9`
+  (negative `charge_time_a_s`/`charge_time_b_s` is BAD_CONFIG; 9/9 pass).
+- Evidence v2: this file's update (the commit that carries it).
 
-`/home/edge/iems_v3/src/ems/strategy/strategy_pf_ctrl.c`:
+## Expected values derived from the spec, not the implementation
 
-- `:897-930` `PF_STATE_FAULT`: `|q_cmd_model| > 0.5` calls
-  `pf_safe_ramp_down` and breaks, before the enabled/recovery checks.
-- `:904-911` zero branch: zero `q_cmd_model`/`q_last_cmd`/percent, then
-  `EnPFCtrl != 1` -> DISABLED.
-- `:912-928` meter online and at least one PCS online -> STANDBY with
-  `filter_initialized = 0`; otherwise FAULT stays.
-- `:448-462` `pf_safe_ramp_down`: `q_new = q * 0.5`; `|q_new| < 0.5` -> 0.
-  The helper's leading `|q| < 0.5` return at `:450-454` is unreachable from
-  the FAULT call site because the caller tests `|q| > 0.5` first; the ticket's
-  zero branch models that caller-side split.
-
-The implementation reuses `iems_pf_apply_factor(q, IEMS_PF_RAMP_DOWN)` from
-`cmd/iems/iems_pf_safety.h` for the halving and the 0.50 floor; no second copy
-of the threshold. No ticket rule conflicts with v3.
-
-## Commands and raw results
-
-All commands ran in `/tmp/iems-p5-03c-pf-fault/wt`. Build parallelism is `-j2`
-because four cores are shared by parallel night agents.
-
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
-      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --target test_iems_pf_fault -j2
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_fault
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib \
-  ctest --test-dir build -R 'test_iems_pf_fault' --output-on-failure
-
-python3 ci/scripts/check_no_dynamic_memory.py --root .
-python3 ci/scripts/check_stack_usage.py --root .
-python3 ci/scripts/check_alloc_null.py --root .
-python3 ci/scripts/check_component_boundary.py --root .
-python3 ci/scripts/check_plane_isolation.py --root .
-```
-
-Configure rc=0 (`/tmp/p5-03c-pf-fault-verify/configure.log`). Both build and
-focused ctest ran on red and green; rcs are in the sections below.
-
-### Red first (`fff7e0d6`, stub returns a zero decision)
-
-Build rc=0; the stub compiles and links, then all eight tests fail:
+Rule 2 (weight), for a valid && !offline pile with real_power > 0:
 
 ```
+avg_demand = total_need / charging_count
+avg_rated  = sum(rated over valid && !offline) / charging_count
+all_time   = sum(time_a + time_b over valid piles, offline included)
+start      = all_time > 0 ? self_time / all_time : 1
+util       = rated > 0 ? min(1, need / rated) : 0
+weight     = 1 + (avg_demand > 0 ? 2*need/avg_demand : 0)
+               + (avg_rated  > 0 ? 0.8*rated/avg_rated : 0)
+               + 1.5*start + 2.5*util
+```
+
+Rule 4: `power_remain = max(limit - offline_total, 0)`, assigned is
+`min(power_remain * weight / total_weight, need)`, and `power_remain` does not
+decrement. Rule 6: `remaining = max(limit - offline_total - sum(assigned), 0)`.
+
+### A1
+
+piles: (need 10, rated 20, real 5, time 10) and (need 30, rated 40, real 5,
+time 30); limit 100, offline 0, total_need 40.
+
+```
+charging_count = 2, avg_demand = 40/2 = 20, avg_rated = (20+40)/2 = 30
+all_time = 10 + 30 = 40
+w0 = 1 + 2*10/20 + 0.8*20/30 + 1.5*(10/40) + 2.5*min(1,10/20)
+   = 1 + 1 + 8/15 + 3/8 + 5/4 = 499/120 = 4.158333333...
+w1 = 1 + 2*30/20 + 0.8*40/30 + 1.5*(30/40) + 2.5*min(1,30/40)
+   = 1 + 3 + 16/15 + 9/8 + 15/8 = 121/15 = 8.066666666...
+total_weight = 499/120 + 968/120 = 1467/120 = 12.225
+assigned0 = min(100*(499/120)/(1467/120), 10) = min(34.01499..., 10) = 10
+assigned1 = min(100*(968/120)/(1467/120), 30) = min(65.98500..., 30) = 30
+remaining = 100 - 0 - 40 = 60
+```
+
+### A1b (power_remain does not decrement)
+
+same piles with pile1 need 80 and total_need 90.
+
+```
+avg_demand = 90/2 = 45, avg_rated = 30, all_time = 40
+w0 = 1 + 20/45 + 16/30 + 3/8 + 5/4
+   = 1 + 4/9 + 8/15 + 3/8 + 5/4 = 1297/360 = 3.602777777...
+w1 = 1 + 160/45 + 32/30 + 9/8 + 5/2
+   = 1 + 32/9 + 16/15 + 9/8 + 5/2 = 3329/360 = 9.247222222...
+total_weight = 4626/360 = 12.85
+assigned0 = min(100*(1297/360)/(4626/360), 10) = min(28.0372..., 10) = 10
+assigned1 = min(100*(3329/360)/(4626/360), 80) = 166450/2313
+          = 71.962818849... (< 80, so the fixed remain is observable)
+remaining = 100 - 10 - 71.962818849... = 41720/2313 = 18.037181150...
+```
+
+The ticket rounds assigned1 to 71.96 and remaining to 18.04; the test asserts
+the exact fractions with 1e-9 tolerance. A decrementing power_remain starts
+with pile1 (higher weight): assigned1 stays 71.962819, power_remain becomes
+28.037181, assigned0 falls to 7.860835, and the ticket's 64.76 variant is what
+an ascending traversal would produce. Either way the mutant is red.
+
+### A5 (all_time includes valid offline piles)
+
+piles A1 plus a valid offline pile (time 100, real 0); total_need 40, limit
+100, offline_total 0. `charging_count` stays 2 and the offline pile's weight
+is 0, but `all_time = 10 + 30 + 100 = 140`.
+
+```
+w0 = 1 + 1 + 8/15 + 1.5*(10/140) + 1.25
+   = 1 + 1 + 8/15 + 3/28 + 5/4 = 817/210 = 3.890476190...
+w1 = 1 + 3 + 16/15 + 1.5*(30/140) + 1.875
+   = 1 + 3 + 16/15 + 9/28 + 15/8 = 6101/840 = 7.263095238...
+```
+
+Excluding the offline pile from the denominator would give all_time 40 and
+w0 = 4.158333, which A5 catches.
+
+Independent check: the property oracle in the test recomputes every factor
+from the same rule text with a selection sort and a different expression
+grouping; it shares no helper with the implementation.
+
+## Build and focused tests
+
+Configure (ticket command):
+
+```
+$ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON                        # rc=0
+```
+
+Red run (rejecting stub, before the implementation):
+
+```
+$ cmake --build build --target test_iems_ev_alloc_avg -j$(nproc)   # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+    -R 'test_iems_ev_alloc_avg' --output-on-failure                # rc=8
+[==========] tests: 9 test(s) run.
 [  PASSED  ] 0 test(s).
-[  FAILED  ] test_a1_ramp_halves
-[  FAILED  ] test_a2_ramp_to_zero
-[  FAILED  ] test_a3_boundary
-[  FAILED  ] test_a4_ramp_before_enable
-[  FAILED  ] test_a5_recovery
-[  FAILED  ] test_a6_disabled
-[  FAILED  ] test_a7_bad_config
-[  FAILED  ] test_a8_property_10k
-
- 8 FAILED TEST(S)
-```
-
-Direct run rc=8. Focused ctest rc=8:
-
-```
-1/1 Test #151: test_iems_pf_fault ...............***Failed    0.00 sec
+[  FAILED  ] ... all nine ...
 0% tests passed, 1 tests failed out of 1
 ```
 
-Raw: `/tmp/p5-03c-pf-fault-verify/red-build.log`, `red-direct.log`,
-`red-ctest.log`.
+Raw logs: `/tmp/p5-03c-ev-alloc-avg-verify/red-build.log`,
+`/tmp/p5-03c-ev-alloc-avg-verify/red-ctest.log`.
 
-### Green (`65dbec74`)
-
-Build rc=0, direct run rc=0, focused ctest rc=0:
+Green run (ticket acceptance command, after the implementation and again after
+the whitespace-only format pass):
 
 ```
-1/1 Test #151: test_iems_pf_fault ...............   Passed    0.00 sec
-
+$ cmake --build build --target test_iems_ev_alloc_avg -j$(nproc)   # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+    -R 'test_iems_ev_alloc_avg' --output-on-failure                # rc=0
+1/1 Test #158: test_iems_ev_alloc_avg ...........   Passed    0.03 sec
 100% tests passed, 0 tests failed out of 1
+Total Test time (real) =   0.04 sec
 ```
 
-The direct run prints every case:
+Direct binary at the green commit (9/9 functions, key lines; every weight
+factor is printed):
 
 ```
-[A1] q=10 enabled=1 meter=1 pcs=1 -> {status=0, q_cmd=5, dispatch=1, zero=0} | expect {status=0, q_cmd=5, dispatch=1, zero=0}
-[A2] q=0.80000000000000004 enabled=1 meter=1 pcs=1 -> {status=0, q_cmd=0, dispatch=1, zero=0} | expect {status=0, q_cmd=0, dispatch=1, zero=0}
-[A3] q=0.5 enabled=1 meter=1 pcs=1 -> {status=2, q_cmd=0, dispatch=0, zero=1} | expect {status=2, q_cmd=0, dispatch=0, zero=1}
-[A3] q=0.50000009999999995 enabled=1 meter=1 pcs=1 -> {status=0, q_cmd=0, dispatch=1, zero=0} | expect {status=0, q_cmd=0, dispatch=1, zero=0}
-[A4] q=10 enabled=0 meter=0 pcs=0 -> {status=0, q_cmd=5, dispatch=1, zero=0} | expect {status=0, q_cmd=5, dispatch=1, zero=0}
-[A5] q=0 enabled=1 meter=1 pcs=1 -> {status=2, q_cmd=0, dispatch=0, zero=1} | expect {status=2, q_cmd=0, dispatch=0, zero=1}
-[A6] q=0 enabled=0 meter=1 pcs=1 -> {status=1, q_cmd=0, dispatch=0, zero=1} | expect {status=1, q_cmd=0, dispatch=0, zero=1}
-[A7] q=NaN enabled=1 meter=1 pcs=1 -> {status=3, q_cmd=0, dispatch=0, zero=0} | expect BAD_CONFIG, 0, 0, 0
-[A8] property 10k: ramp=6897 zero_disabled=1512 zero_recovered=405 zero_stay=1186 violations=0 | expect 0 violations, every class exercised
+A1 factors: charging_count=2 avg_demand=20 avg_rated=30 all_time=40
+  A1[0] demand=1.0000 capacity=0.5333 start=0.2500(0.3750) util=0.5000(1.2500) weight=4.1583
+  A1[1] demand=3.0000 capacity=1.0667 start=0.7500(1.1250) util=0.7500(1.8750) weight=8.0667
+  status=0 no_weight=0 remaining=60.000000
+  weight[0]=4.158333 assigned[0]=10.000000
+  weight[1]=8.066667 assigned[1]=30.000000
+A1b factors: charging_count=2 avg_demand=45 avg_rated=30 all_time=40
+  A1b[0] demand=0.4444 capacity=0.5333 start=0.2500(0.3750) util=0.5000(1.2500) weight=3.6028
+  A1b[1] demand=3.5556 capacity=1.0667 start=0.7500(1.1250) util=1.0000(2.5000) weight=9.2472
+  status=0 no_weight=0 remaining=18.037181
+  weight[0]=3.602778 assigned[0]=10.000000
+  weight[1]=9.247222 assigned[1]=71.962819
+A2 weight[0]=0.000000 assigned[0]=0.000000 (real_power 0)
+A3 status=0 no_weight=1 remaining=75.000000 (limit 100, offline 25)
+A4 weight[0]=4.500000 assigned[0]=10.000000 (rated 0 -> util 0, all_time 0 -> start 1)
+A5 weight[0]=3.890476 weight[1]=7.263095 weight[2]=0.000000 remaining=60.000000
+A7 property cases=10000 failing_cases=0 failures=0
+[  PASSED  ] 9 test(s).
+```
+
+Rule-7 correction (2026-11-28): a negative `charge_time_a_s` or
+`charge_time_b_s` is BAD_CONFIG. Red-first with the two new A6 cases and the
+implementation unchanged:
+
+```
+$ cmake --build build --target test_iems_ev_alloc_avg -j$(nproc)   # rc=0
+$ ./build/tests/test_iems_ev_alloc_avg                              # rc=1
+A6 time_a negative
+[  ERROR   ] --- 0 != 1
+[  FAILED  ] test_a6_bad_config
 [  PASSED  ] 8 test(s).
 ```
 
-Raw: `/tmp/p5-03c-pf-fault-verify/green-build.log`, `green-direct.log`,
-`green-ctest.log`, `final-ctest.log`.
+After the validation lands:
 
-## Hand-derived expectations (written before implementation, not from a run)
+```
+$ cmake --build build --target test_iems_ev_alloc_avg -j$(nproc)   # rc=0, 0 warnings
+$ ./build/tests/test_iems_ev_alloc_avg                              # rc=0
+A6 time_a negative
+A6 time_b negative
+A7 property cases=10000 failing_cases=0 failures=0
+[  PASSED  ] 9 test(s).
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+    -R 'test_iems_ev_alloc_avg' --output-on-failure                # rc=0
+1/1 Test #158: test_iems_ev_alloc_avg ...........   Passed    0.02 sec
+100% tests passed, 0 tests failed out of 1
+```
 
-Constants from the ticket and `iems_pf_safety.h`: threshold and ramp factor
-both 0.50, floor `|q_new| < 0.50 -> 0`.
+Raw logs: `/tmp/p5-03c-ev-alloc-avg-verify/green-build.log`,
+`green-ctest.log`, `green-direct.log`, `final-build.log`,
+`final-ctest.log`, `final-test-output.log`, `red-amendment.log`,
+`green-amendment.log`, `tip-ctest.log`.
 
-| Vector | Derivation | Expected | Observed |
-| --- | --- | --- | --- |
-| A1 | `|10| > 0.50`; `10 * 0.5 = 5.0`; `|5.0| >= 0.50` keeps | STAY, q 5.0, dispatch, no zero | `q_cmd=5` |
-| A1 negative | symmetric: `-10 * 0.5 = -5.0` | STAY, q -5.0, dispatch, no zero | `q_cmd=-5` |
-| A2 | `|0.8| > 0.50`; `0.8 * 0.5 = 0.4`; `|0.4| < 0.50` -> 0; still a ramp tick | STAY, q 0, dispatch, no zero | `q_cmd=0, dispatch=1` |
-| A2 negative | `-0.8 * 0.5 = -0.4` -> 0 | STAY, q 0, dispatch | `q_cmd=0` |
-| A3 at boundary | `|0.5| > 0.50` is false, so the zero branch runs; all conditions true | RECOVERED, q 0, no dispatch, zero | `status=2, zero=1` |
-| A3 above boundary | `|0.5000001| > 0.50`; `0.5000001 * 0.5 = 0.25000005`; `< 0.50` -> 0, ramp tick | STAY, q 0, dispatch, no zero | `dispatch=1, status=0` |
-| A4 | ramp arm precedes the enabled check (v3 `break`) | disabled q=10 -> STAY, q 5.0, dispatch | `q_cmd=5, status=0` |
-| A5 | zero branch, enabled true; `meter && pcs` -> RECOVERED; one bit false -> STAY | RECOVERED / STAY | matches |
-| A6 | zero branch, `!enabled` -> DISABLED before recovery | DISABLED | `status=1` |
-| A7 | NULL or non-finite `q_cmd_model` -> BAD_CONFIG only | BAD_CONFIG, q 0, no dispatch, no zero | `status=3` |
+Case counts: 9 cmocka test functions (A1, A1b, A2, A3, A4, A5, A6 bad-config,
+A6 legal edges, A7) and 10,000 generated property groups. Each A6 double field
+is covered with both a NaN and a negative value, and after the rule-7
+correction both negative charge times are covered too (16 table cases) plus
+NULL io/piles/weight/assigned, count 31, count 30 legal, count 0 legal, and
+NULL optional outputs. The property test asserts the independent oracle for
+every pile's weight and assignment plus remaining, no_weight, determinism, the
+non-negative bounds, and the sum + remaining invariant; 0 counterexamples,
+0 failing cases.
 
-A8 property: 10000 deterministic inputs (fixed seed 20261128, curated
-boundaries plus uniform `[-100, 100]`) compared against a reference model
-written directly from the ticket rules, plus the stated invariants:
-`dispatch <=> |q| > 0.50`, `zero_feedback <=> |q| <= 0.50`,
-`|q_cmd| <= 0.5 * |q|` on ramp ticks, status in
-{STAY, DISABLED, RECOVERED}, DISABLED implies `!enabled`, RECOVERED implies
-`enabled && meter_ok && pcs_ok`, and dispatch implies STAY. 0 violations;
-all four classes exercised.
+## Mutations (A8)
 
-## Mutations (A9)
+Applied to the green implementation, the focused target rebuilt and the binary
+run directly, then `git checkout -- cmd/iems/iems_ev_alloc_avg.c` and the green
+run repeated. Direct-binary rc is the number of failed test functions (cmocka);
+every restore was rc=0 with `[ PASSED ] 9 test(s)`.
 
-Each mutation was applied to the committed implementation, built, run red,
-then restored with `git checkout -- cmd/iems/iems_pf_fault.c`, rebuilt and
-run green (8/8, rc=0).
-
-| # | Mutation | Target | Observed red | Red rc | Restored |
+| id | mutation | observed red | mutant rc | restored | log |
 | --- | --- | --- | --- | --- | --- |
-| a | ramp factor `0.5` -> `0.75` | A1 | `q=10 -> q_cmd=7.5, expect 5`; 5 failed | 5 | 8/8 green, rc=0 |
-| b | drop the `|q_new| < 0.50 -> 0` floor | A2 | `q=0.8 -> q_cmd=0.4, expect 0`; 4 failed | 4 | 8/8 green, rc=0 |
-| c | move the enabled check before the ramp | A4 | `q=10 enabled=0 -> {DISABLED, 0, dispatch=0}, expect {STAY, 5, dispatch=1}`; 2 failed | 2 | 8/8 green, rc=0 |
-| d | recovery checks `meter_ok` only | A5 | `meter=1 pcs=0 -> RECOVERED, expect STAY`; 2 failed | 2 | 8/8 green, rc=0 |
+| a | demand coefficient 2.0 -> 1.0 | A1 w0 3.658333 vs 4.158333; also A1b, A2, A4, A5, A7 | 5 | 0 | `mutation-a.log` |
+| b | all_time denominator counts only online piles | A5 w0 4.158333 vs 3.890476; A7 | 2 | 0 | `mutation-b.log` |
+| c | power_remain decrements by each assignment | A1 remaining 20 vs 60; **A1b pile0 is cut to 7.860835 vs 10**; A2, A4, A5, A7 | 6 | 0 | `mutation-c.log` |
+| d | idle (real_power 0) pile keeps a weight | A2 idle weight 5.8 vs 0; A3 w0 5.8 vs 0; A7 | 3 | 0 | `mutation-d.log` |
+| e | util no longer clamped to 1 | **A1b w1 11.747222 vs 9.247222; A7. A1 stays green since its 0.5/0.75 ratios do not trigger the clamp** | 2 | 0 | `mutation-e.log` |
+| f | drop negative `charge_time_a_s`/`charge_time_b_s` validation (rule-7 correction) | A6 red on `time_a negative` (then `time_b negative`); 8/9 functions pass | 1 | 0 | `mutation-f.log` |
 
-Raw logs: `/tmp/p5-03c-pf-fault-verify/mutation-{a-factor-075,b-no-zero-floor,
-c-enable-first,d-recovery-meter-only}.log`, their `-build.log` and
-`-restored.log` files, and `mutation-summary.log`.
+All logs live under `/tmp/p5-03c-ev-alloc-avg-verify/` and include the applied
+diff, the mutant test output, and the restored green run.
 
-## Guards (A10)
+## Guards (A9)
 
-| Guard | rc | Final line |
-| --- | --- | --- |
-| `check_no_dynamic_memory.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_stack_usage.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_alloc_null.py --root .` | 0 | `No violations.` |
-| `check_component_boundary.py --root .` | 0 | `clean. Baseline owners: none` |
-| `check_plane_isolation.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+```
+$ python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
+$ python3 ci/scripts/check_stack_usage.py --root .         # rc=0
+$ python3 ci/scripts/check_alloc_null.py --root .          # rc=0
+$ python3 ci/scripts/check_component_boundary.py --root .  # rc=0
+$ python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
+```
 
-Raw: `/tmp/p5-03c-pf-fault-verify/guard-*.log` and `guard-rc.txt`.
+Last lines:
 
-## Verification verdict
+```
+[ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+[STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+[ALLOC_NULL_GUARD] No violations.
+[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
+[PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+```
 
-AGENTS.md `/verify` form. Proposition: for every finite `q_cmd_model`, the
-step returns the ticket's `{status, q_cmd, dispatch, zero_feedback}`.
-
-- Baseline (red stub `fff7e0d6`): focused test 0/8, ctest rc=8.
-- Treatment (green `65dbec74`): focused test 8/8, ctest rc=0, property 0
-  violations, four independent mutations each turn the targeted vector red.
-
-Verdict: `VERIFIED` for the five-column spec, with raw artifacts above. The
-expected values were hand-derived from the ticket and v3 before the green
-implementation; the independent derivations are the A1/A2/A3 rows.
+Raw log: `/tmp/p5-03c-ev-alloc-avg-verify/guards.log`.
 
 ## Deviations and residuals
 
-- Diff is 378 added lines (header 68, implementation 33, tests 273, CMake 4),
-  above the ticket's `<250` expectation. The test file carries eight vector
-  groups, per-case input/decision logging and the 10k reference oracle; no
-  gate enforces the number. The implementation itself is 33 lines.
-- A3's `q=0.5000001` is a ramp tick whose halved value `0.25000005` falls
-  under the 0.50 floor, so the dispatched command is 0. The test pins
-  `dispatch=1, STAY, zero_feedback=0` and `q_cmd=0`, which is the exact
-  reading of ticket rule 3; the ticket's "-> 斜坡" names the branch, not a
-  nonzero output.
-- The harness has no literal `/verify` command; the AGENTS.md
-  baseline/treatment protocol above is the executed form.
-- This file replaces the tracked PF-cycle `verify.md` inherited from
-  `cd114148`, as the task requires this slice's evidence at the worktree
-  root; the PF-cycle evidence remains in git history.
-- `COVERAGE=ON` emits a libgcov "overwriting profile data" warning when a
-  binary is rerun after a relink. It is build-artifact noise; the final green
-  and mutation runs delete `*.gcda` first and show no warning.
-- No existing module was modified; the only shared dependency is the
-  read-only `iems_pf_apply_factor`.
-- Not run, per the ticket's non-goals: full ctest, other gates, ASAN/UBSAN,
-  v3 trace parity, coordinator/app wiring, FAULT state execution.
+1. **Ticket A8(e) mispredicts its catcher.** A8(e) says "util 不 clamp 1 -> A1
+   红", but A1's util ratios are 10/20 = 0.5 and 30/40 = 0.75, both below 1, so
+   removing the clamp cannot change A1. The mutation reddens A1b (80/40 = 2)
+   and A7; A1 stays green because its 0.5/0.75 ratios do not trigger the clamp.
+   The implementation and the asserted outputs are unchanged.
+2. **A1b rounding.** The ticket states assigned1 = 71.96 and remaining = 18.04
+   (2 decimals); the exact spec values are 71.962818849... and
+   18.037181150.... The test asserts the exact fractions. Not a conflict.
+3. **Negative charge durations (resolved).** Rule 7 was corrected on 2026-11-28
+   to make a negative `charge_time_a_s`/`charge_time_b_s` BAD_CONFIG, because
+   it can drive all_time negative and weight below the non-negative invariant.
+   The red commit `62f4ae6d` adds the contract line and the two A6 cases (A6
+   red, 8/9), the green commit `5b380165` adds the check (9/9), and mutation f
+   drops it again to prove A6 catches the regression. All accepted inputs now
+   satisfy weight >= 0.
+4. **Diff size.** 1,067 inserted lines across the five code/CMake files at the
+   final tree (header 99, implementation 135, test 829, four CMake lines); the
+   first green commit was 1,031 before the rule-7 cases. This exceeds the
+   ticket's "diff 预期 <400 行"; the bulk is the required A1-A7 cases,
+   per-field BAD_CONFIG table, factor printing and the independent 10k oracle.
+   No production module is modified.
+5. **A8(c) arithmetic in the ticket.** The ticket's "若 power_remain 递减则
+   64.76" assumes an ascending traversal. v3 sorts by descending weight, so the
+   decrement mutant lets pile1 take its fixed share first and cuts pile0
+   (assigned0) to 7.860835. A1b reddens either way because it asserts both the
+   fixed 71.962819 and assigned0 = 10.
+6. **`count > 30` output zeroing.** BAD_CONFIG zeroes `min(count, 30)` entries
+   of each non-NULL per-pile output so a caller that sized by the module cap is
+   not written past; the test pins that index 30 stays untouched. Same
+   convention as `iems_ev_alloc_fcfs`.
+7. **Process.** The installed pstack 0.15.36 plugin ships skills but no
+   `playbooks/` directory, so the Feature playbook could not be read; the
+   ticket's red-first, mutation, guard and verify.md process was followed
+   directly.
+8. Not run, per the ticket and parent brief: full ctest, architecture gates,
+   ASAN/UBSAN/TSAN, fanalyzer, anything under `/home/edge/EdgeC`. No push, no
+   merge, `/home/edge/test-platform` untouched.
+
+## Files
+
+- `/tmp/iems-p5-03c-ev-alloc-avg/wt/cmd/iems/iems_ev_alloc_avg.h` (new contract)
+- `/tmp/iems-p5-03c-ev-alloc-avg/wt/cmd/iems/iems_ev_alloc_avg.c` (new implementation)
+- `/tmp/iems-p5-03c-ev-alloc-avg/wt/tests/test_iems_ev_alloc_avg.c` (new tests)
+- `/tmp/iems-p5-03c-ev-alloc-avg/wt/cmd/iems/CMakeLists.txt` (add source)
+- `/tmp/iems-p5-03c-ev-alloc-avg/wt/tests/CMakeLists.txt` (add test target)
+- `/tmp/iems-p5-03c-ev-alloc-avg/wt/verify.md` (this file)
