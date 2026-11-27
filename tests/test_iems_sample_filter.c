@@ -175,7 +175,8 @@ static void test_a4_bad_config(void **state) {
     expect_bad("A4 last_n 0", &f, 0);
     expect_bad("A4 last_n > cap", &f, 5);
 
-    const double buffer_before[4] = {SENTINEL, SENTINEL, SENTINEL, SENTINEL};
+    double buffer_before[4];
+    memcpy(buffer_before, buf, sizeof(buffer_before));
     iems_sample_filter_t target = {.values = buf, .cap = 4, .pos = 0, .full = false};
     iems_sample_filter_append(NULL, 9.0);
     iems_sample_filter_append(&no_values, 9.0);
