@@ -398,6 +398,10 @@ add_edge_test(test_iems_pf_decision test_iems_pf_decision.c)
 target_include_directories(test_iems_pf_decision PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_pf_decision PRIVATE iems_app_lib)
 
+add_edge_test(test_iems_ev_capacity test_iems_ev_capacity.c)
+target_include_directories(test_iems_ev_capacity PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_link_libraries(test_iems_ev_capacity PRIVATE iems_app_lib)
+
 add_edge_test(test_ekf_soc test_ekf_soc.c)
 add_edge_test(test_mpc_dispatcher test_mpc_dispatcher.c)
 add_edge_test(test_sparkplug_b test_sparkplug_b.c)

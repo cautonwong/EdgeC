@@ -37,6 +37,7 @@ add_library(iems_app_lib STATIC
     iems_soc_keep.c
     iems_strategy_priority.c
     iems_pf_decision.c
+    iems_ev_capacity.c
     iems_pcs_controller.c
     iems_bms_cluster_engine.c
     iems_multi_pcs_dispatcher.c
