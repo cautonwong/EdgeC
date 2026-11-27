@@ -1,13 +1,15 @@
 /**
  * @file test_iems_reactive_stub_app.c
- * @brief P2-03a: install/start/tick/stop for the reactive stub app, plus point
- * ownership isolation at the product Host ABI ports.
+ * @brief P2-03b: PF strategy app publish wiring over the real product Host ABI.
  *
  * The app under test is tests/fixtures/ems_reactive_stub_app.c, a native
  * stand-in for the wasm package because this environment has no wasm toolchain.
  * It is spawned in place of app-host by the product runtime, so the lifecycle,
- * tick delivery, settings, authz and DataHub writes all go through the real
- * product path.
+ * tick delivery, settings, authz, PCC reads and DataHub writes all go through
+ * the real product path. The pure PF state machine is exercised at its exact
+ * boundaries in test_iems_pf_decision; this file checks the app wiring: the
+ * four PCC inputs, the eight PF settings, the three own points, the per-tick
+ * host log, the enable gate and the denied-publish read-only degrade.
  */
 
 #include <cmocka.h>
@@ -26,6 +28,7 @@
 
 #include "app_points_sqlite.h"
 #include "app_repo_sqlite.h"
+#include "app_settings_sqlite.h"
 #include "datahub_priv.h"
 #include "edge_app_host.h"
 #include "edge_app_mgr.h"
@@ -43,11 +46,17 @@
 #define APP_ID "ems"
 #define OTHER_APP_ID "other"
 #define APP_BASE 131072u
-#define GRID_TAG 1001u
+#define PCC_P_TAG 1001u
+#define PCC_Q_TAG 1002u
+#define PCC_PF_TAG 1003u
+#define PCC_ONLINE_TAG 1004u
 #define MANIFEST_PATH EDGEC_REACTIVE_STUB_MANIFEST
 
 static const edge_tag_meta_t kProductTags[] = {
-    {.id = GRID_TAG, .name = "grid_p", .type = "number", .unit = "kW"},
+    {.id = PCC_P_TAG, .name = "pcc_p_kw", .type = "number", .unit = "kW"},
+    {.id = PCC_Q_TAG, .name = "pcc_q_kvar", .type = "number", .unit = "kvar"},
+    {.id = PCC_PF_TAG, .name = "pcc_pf", .type = "number"},
+    {.id = PCC_ONLINE_TAG, .name = "pcc_online", .type = "number"},
 };
 
 static const uint8_t kStubWasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
@@ -128,8 +137,20 @@ static int read_app_point(datahub_t *hub, sqlite_svc_t *db, const char *app_id, 
     return -1;
 }
 
+static void seed_pcc(datahub_t *hub, double p_kw, double q_kvar, double pf, double online) {
+    pipe_msg_t msg;
+    pipe_msg_init_scalar(&msg, PCC_P_TAG, p_kw, 1720000000000ULL);
+    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    pipe_msg_init_scalar(&msg, PCC_Q_TAG, q_kvar, 1720000000000ULL);
+    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    pipe_msg_init_scalar(&msg, PCC_PF_TAG, pf, 1720000000000ULL);
+    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    pipe_msg_init_scalar(&msg, PCC_ONLINE_TAG, online, 1720000000000ULL);
+    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+}
+
 /* The app logs through the host to stdout; capture it to assert on the
- * observable stub/degradation lines. */
+ * observable per-tick lines. */
 typedef struct {
     int saved_fd;
     FILE *file;
@@ -149,9 +170,9 @@ static char *restore_stdout(stdout_capture_t *cap) {
     assert_int_equal(dup2(cap->saved_fd, STDOUT_FILENO), STDOUT_FILENO);
     close(cap->saved_fd);
     rewind(cap->file);
-    char *buf = calloc(1, 16384);
+    char *buf = calloc(1, 32768);
     assert_non_null(buf);
-    size_t n = fread(buf, 1, 16383, cap->file);
+    size_t n = fread(buf, 1, 32767, cap->file);
     buf[n] = '\0';
     fclose(cap->file);
     return buf;
@@ -162,6 +183,25 @@ static int count_substr(const char *haystack, const char *needle) {
     size_t len = strlen(needle);
     for (const char *p = strstr(haystack, needle); p; p = strstr(p + len, needle)) count++;
     return count;
+}
+
+static void assert_setting_number(sqlite_svc_t *db, const char *key, double want) {
+    char value[64] = "";
+    char reason[64] = "";
+    assert_int_equal(
+        app_settings_value_get(db, APP_ID, key, value, sizeof(value), reason, sizeof(reason)), 1);
+    char *end = NULL;
+    double got = strtod(value, &end);
+    assert_true(end != value);
+    assert_true(fabs(got - want) < 1e-9);
+}
+
+static void assert_setting_text(sqlite_svc_t *db, const char *key, const char *want) {
+    char value[64] = "";
+    char reason[64] = "";
+    assert_int_equal(
+        app_settings_value_get(db, APP_ID, key, value, sizeof(value), reason, sizeof(reason)), 1);
+    assert_string_equal(value, want);
 }
 
 static void scenario_start(scenario_t *s, int grant_publish) {
@@ -192,9 +232,7 @@ static void scenario_start(scenario_t *s, int grant_publish) {
     assert_int_equal(datahub_init(s->hub, &s->loop, s->shm_name, 64, APP_BASE + 4096, NULL, 0,
                                   NULL, NULL, NULL),
                      0);
-    pipe_msg_t seed;
-    pipe_msg_init_scalar(&seed, GRID_TAG, 220.5, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(s->hub, &seed), 0);
+    seed_pcc(s->hub, 220.5, 0.0, 1.0, 1.0);
 
     iems_control_port_init(&s->control, &s->control_ctx, s->mgr, NULL, s->db);
 
@@ -206,7 +244,7 @@ static void scenario_start(scenario_t *s, int grant_publish) {
         .hub = s->hub,
         .db = s->db,
         .tags = kProductTags,
-        .tag_count = 1,
+        .tag_count = 4,
         .app_base = APP_BASE,
         .app_host_path = stub_app,
     };
@@ -214,10 +252,11 @@ static void scenario_start(scenario_t *s, int grant_publish) {
     assert_non_null(s->runtime);
     iems_control_set_app_runtime(&s->control_ctx, s->runtime);
 
-    grant_app(s->db, APP_ID, "tags.read", "[\"grid_p\"]");
+    grant_app(s->db, APP_ID, "tags.read",
+              "[\"pcc_p_kw\",\"pcc_q_kvar\",\"pcc_pf\",\"pcc_online\"]");
     if (grant_publish) {
         grant_app(s->db, APP_ID, "points.publish",
-                  "[\"app.ems.q_target_kvar\",\"app.ems.strategy_status\","
+                  "[\"app.ems.q_target_kvar\",\"app.ems.strategy_state\","
                   "\"app.ems.strategy_ts_ms\"]");
     }
 }
@@ -283,12 +322,14 @@ static int stub_is_running(void *ctx) {
     return iems_app_runtime_is_running(probe->runtime, APP_ID) == 1;
 }
 
+/* tick_ms is 1000, so three acked ticks prove the disabled path read and
+ * logged the PCC sample at least three times. */
 static int stub_ticked(void *ctx) {
     running_probe_t *probe = (running_probe_t *)ctx;
     uint64_t enqueued = 0;
     uint64_t skipped = 0;
     if (iems_app_runtime_tick_counters(probe->runtime, APP_ID, &enqueued, &skipped) != 0) return 0;
-    return enqueued >= 10;
+    return enqueued >= 3;
 }
 
 typedef struct {
@@ -301,7 +342,7 @@ static int ticks_grew(void *ctx) {
     uint64_t enqueued = 0;
     uint64_t skipped = 0;
     if (iems_app_runtime_tick_counters(probe->runtime, APP_ID, &enqueued, &skipped) != 0) return 0;
-    return enqueued >= probe->base + 3;
+    return enqueued >= probe->base + 2;
 }
 
 typedef struct {
@@ -316,6 +357,21 @@ static int point_published(void *ctx) {
     return read_app_point(probe->hub, probe->db, APP_ID, probe->name, &msg) == 0;
 }
 
+typedef struct {
+    datahub_t *hub;
+    sqlite_svc_t *db;
+    const char *name;
+    double want;
+    double tolerance;
+} point_value_probe_t;
+
+static int point_value_ready(void *ctx) {
+    point_value_probe_t *probe = (point_value_probe_t *)ctx;
+    pipe_msg_t msg;
+    if (read_app_point(probe->hub, probe->db, APP_ID, probe->name, &msg) != 0) return 0;
+    return fabs(msg.payload.val.f - probe->want) <= probe->tolerance;
+}
+
 static void test_install_start_tick_stop(void **state) {
     scenario_t *s = (scenario_t *)*state;
     running_probe_t probe = {.runtime = s->runtime};
@@ -324,15 +380,10 @@ static void test_install_start_tick_stop(void **state) {
     stdout_capture_t cap;
     capture_stdout(&cap);
     int install_rc = s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
-                                           sizeof(kStubWasm), "p2-03a-install");
+                                           sizeof(kStubWasm), "p2-03b-install");
     free(manifest);
     drain_until(&s->loop, stub_is_running, &probe, 5000);
-    /* Ten acked ticks prove the host consumed the frames queued after the
-     * startup log; one post may still be in flight at the tenth, so wait for
-     * three more before counting the disabled-tick read lines. */
-    drain_until(&s->loop, stub_ticked, &probe, 5000);
-    tick_probe_t read_probe = {.runtime = s->runtime, .base = 10};
-    drain_until(&s->loop, ticks_grew, &read_probe, 5000);
+    drain_until(&s->loop, stub_ticked, &probe, 15000);
     uint64_t enqueued = 0;
     uint64_t skipped = 0;
     int counts_rc = iems_app_runtime_tick_counters(s->runtime, APP_ID, &enqueued, &skipped);
@@ -340,21 +391,19 @@ static void test_install_start_tick_stop(void **state) {
 
     assert_int_equal(install_rc, 0);
     assert_int_equal(iems_app_runtime_is_running(s->runtime, APP_ID), 1);
-    /* Stub marker: the manifest declares strategy_status as text, which the
-     * product shadow cannot carry, so the app reports it on the host log. */
-    assert_non_null(strstr(startup_logs, "ems.reactive.stub: strategy_status=STUB"));
-    /* A2: disabled ticks still read grid_p once each; enable gates publishing
-     * only, and the app acked at least ten ticks. */
-    assert_true(count_substr(startup_logs, "ems.reactive.stub: grid_p=220.5") >= 10);
+    assert_non_null(strstr(startup_logs, "ems.pf: control ready"));
+    /* A3: disabled ticks still read the PCC sample once each; the enable
+     * setting gates publishing only. */
+    assert_true(count_substr(startup_logs, "ems.pf: p=220.500 q=0.000 pf=1.000 online=1") >= 3);
     free(startup_logs);
 
     app_manifest_t installed;
     assert_int_equal(edge_app_mgr_get_app(s->mgr, APP_ID, &installed), 0);
     assert_int_equal(installed.state, APP_STATE_RUNNING);
-    /* A4: the installed manifest keeps the declared tick period. */
-    assert_int_equal(installed.tick_ms, 100);
+    /* A5: the installed manifest keeps the declared 1 s tick period. */
+    assert_int_equal(installed.tick_ms, 1000);
 
-    /* The manifest declares exactly the three stub points in app.ems. */
+    /* A5: exactly the three own points, with numeric state. */
     app_point_row_t rows[8];
     size_t point_count = 0;
     char reason[160];
@@ -362,46 +411,60 @@ static void test_install_start_tick_stop(void **state) {
                      0);
     assert_int_equal(point_count, 3);
     assert_string_equal(rows[0].name, "q_target_kvar");
-    assert_string_equal(rows[1].name, "strategy_status");
+    assert_int_equal(rows[0].type, APP_POINT_NUMBER);
+    assert_string_equal(rows[1].name, "strategy_state");
+    assert_int_equal(rows[1].type, APP_POINT_INTEGER);
     assert_string_equal(rows[2].name, "strategy_ts_ms");
+    assert_int_equal(rows[2].type, APP_POINT_INTEGER);
 
-    /* A3: settings default enable=false; the app acked >= 10 ticks (a pending
-     * unacked tick would make the server skip instead of enqueue) and published nothing. */
+    /* A5: the manifest's settings defaults, read back from the product store
+     * rather than from the app. */
+    assert_setting_text(s->db, "enable", "false");
+    assert_setting_number(s->db, "en_pf_ctrl", 0.0);
+    assert_setting_number(s->db, "reactive_mode", 0.0);
+    assert_setting_number(s->db, "pf_target", 0.97);
+    assert_setting_number(s->db, "pf_deadband", 0.02);
+    assert_setting_number(s->db, "p_min_kw", 2.5);
+    assert_setting_number(s->db, "start_delay_s", 2.0);
+    assert_setting_number(s->db, "hold_s", 3.0);
+    assert_setting_number(s->db, "control_cycle_s", 1.0);
+
+    /* A3: enable defaults false; the app acked three ticks and published nothing. */
     assert_int_equal(counts_rc, 0);
-    assert_true(enqueued >= 10);
+    assert_true(enqueued >= 3);
 
     pipe_msg_t before_enable;
     assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &before_enable), 0);
-    assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_ts_ms", &before_enable),
+    assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_state", &before_enable),
                          0);
 
-    /* A1: enable=true; every tick publishes the stub target. */
     capture_stdout(&cap);
     int enable_rc = s->control.settings_set(s->control.ctx, APP_ID, "enable", "true", reason,
                                             sizeof(reason));
-    /* The tick publishes q_target before strategy_ts_ms; waiting for the last
-     * point proves both publishes of that tick completed. */
+    /* The tick publishes q_target/state before strategy_ts_ms; waiting for the
+     * last point proves all three publishes of a tick completed. */
     point_probe_t ts_probe = {.hub = s->hub, .db = s->db, .name = "strategy_ts_ms"};
     drain_until(&s->loop, point_published, &ts_probe, 5000);
-
     pipe_msg_t first_tick;
     int first_rc = read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &first_tick);
-    /* The target is constant, so a one-shot publish is indistinguishable by
-     * value; require a second publish across ~4 tick periods (tick_ms=100). */
-    for (int i = 0; i < 40; i++) {
-        uv_run(&s->loop, UV_RUN_NOWAIT);
-        usleep(10000);
-    }
+    pipe_msg_t first_state;
+    int first_state_rc = read_app_point(s->hub, s->db, APP_ID, "strategy_state", &first_state);
+    /* The default en_pf_ctrl=0 keeps the decision DISABLED, so the app still
+     * publishes every enabled tick: q=0 and state=0. */
+    tick_probe_t tick_probe = {.runtime = s->runtime, .base = enqueued};
+    drain_until(&s->loop, ticks_grew, &tick_probe, 15000);
     pipe_msg_t later_tick;
     int later_rc = read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &later_tick);
     char *tick_logs = restore_stdout(&cap);
 
     assert_int_equal(enable_rc, 0);
     assert_int_equal(first_rc, 0);
+    assert_int_equal(first_state_rc, 0);
     assert_int_equal(later_rc, 0);
+    assert_int_equal((int)llround(first_state.payload.val.f), 0);
     assert_true(later_tick.ts > first_tick.ts);
-    /* The tick read the seeded grid input; a deleted read leaves no line. */
-    assert_non_null(strstr(tick_logs, "ems.reactive.stub: grid_p=220.5"));
+    assert_non_null(strstr(tick_logs, "ems.pf: p=220.500"));
+    assert_non_null(strstr(tick_logs, "state=0 q_target=0.000 reason=DISABLED"));
     free(tick_logs);
 
     pipe_msg_t q_target = later_tick;
@@ -411,10 +474,10 @@ static void test_install_start_tick_stop(void **state) {
     assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_ts_ms", &ts_ms), 0);
     assert_true(ts_ms.payload.val.f > 0.0);
 
-    /* The stub value 0.0 lives on the app point; the grid input is untouched. */
-    pipe_msg_t grid;
-    assert_int_equal(datahub_read_shadow(s->hub, GRID_TAG, &grid), 0);
-    assert_true(fabs(grid.payload.val.f - 220.5) < 1e-9);
+    /* The zero target lives on the app point; the PCC product input is untouched. */
+    pipe_msg_t pcc_p;
+    assert_int_equal(datahub_read_shadow(s->hub, PCC_P_TAG, &pcc_p), 0);
+    assert_true(fabs(pcc_p.payload.val.f - 220.5) < 1e-6);
 
     /* A4: stop freezes publishing and leaves no live tick source. */
     assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
@@ -453,8 +516,103 @@ static void test_install_start_tick_stop(void **state) {
     assert_int_equal(stopped.state, APP_STATE_STOPPED);
 }
 
+/* A1/A2/A4 at the app layer: settings injection, the four PCC reads, the
+ * golden Q target, the delayed STANDBY -> RUNNING transition, meter fault and
+ * recovery, and the per-tick host log. Expected values come from the ticket
+ * formula and v3 strategy_pf_ctrl.c:163-193, not from a run of the app. */
+static void test_pf_golden_and_state_sequence(void **state) {
+    scenario_t *s = (scenario_t *)*state;
+    running_probe_t probe = {.runtime = s->runtime};
+
+    char *manifest = read_text_file(MANIFEST_PATH);
+    assert_int_equal(s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
+                                           sizeof(kStubWasm), "p2-03b-pf"),
+                     0);
+    free(manifest);
+    drain_until(&s->loop, stub_is_running, &probe, 5000);
+    drain_until(&s->loop, stub_ticked, &probe, 15000);
+
+    /* A3: nothing is published while the app-level enable is false. */
+    pipe_msg_t before;
+    assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &before), 0);
+    assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_state", &before), 0);
+
+    /* Configure the v3 PF settings while still disabled; pf_target 0.95 and
+     * start_delay 2 s are the ticket's A1/A2 values. */
+    char reason[160];
+    static const char *const keys[] = {"en_pf_ctrl",   "reactive_mode", "pf_target", "pf_deadband",
+                                       "p_min_kw",     "start_delay_s", "hold_s",    "control_cycle_s"};
+    static const char *const values[] = {"1", "1", "0.95", "0.02", "2.5", "2", "3", "1"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, keys[i], values[i], reason,
+                                                 sizeof(reason)),
+                         0);
+    }
+    /* Out-of-band PCC sample: P=100 kW, Q=40 kVAr, PF=0.9, meter online. */
+    seed_pcc(s->hub, 100.0, 40.0, 0.9, 1.0);
+
+    stdout_capture_t cap;
+    capture_stdout(&cap);
+    assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, "enable", "true", reason,
+                                             sizeof(reason)),
+                     0);
+
+    /* The first enabled tick crosses DISABLED -> STANDBY: state 1, q 0. */
+    point_probe_t state_probe = {.hub = s->hub, .db = s->db, .name = "strategy_state"};
+    drain_until(&s->loop, point_published, &state_probe, 5000);
+    pipe_msg_t first_state;
+    pipe_msg_t first_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_state", &first_state), 0);
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &first_q), 0);
+    assert_int_equal((int)llround(first_state.payload.val.f), 1);
+    assert_true(fabs(first_q.payload.val.f) < 1e-9);
+
+    /* A1: qt = 100*tan(acos(0.95)) = 32.8684105; q_tol = min(0.5*qt, 0.30)
+     * = 0.30; q_edge = 32.5684105; |Q|=40 > qt and elapsed >= 2 s ->
+     * RUNNING with q_target = clip(40, +/-32.5684105) = 32.5684105. */
+    point_value_probe_t running_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 2.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &running_probe, 15000);
+    pipe_msg_t running_state;
+    pipe_msg_t running_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_state", &running_state), 0);
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &running_q), 0);
+    assert_int_equal((int)llround(running_state.payload.val.f), 2);
+    assert_true(fabs(running_q.payload.val.f - 32.56841051788632) < 1e-3);
+
+    /* A4: meter offline -> FAULT + q 0; back online -> STANDBY. */
+    seed_pcc(s->hub, 100.0, 40.0, 0.9, 0.0);
+    point_value_probe_t fault_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 3.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &fault_probe, 15000);
+    pipe_msg_t fault_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &fault_q), 0);
+    assert_true(fabs(fault_q.payload.val.f) < 1e-9);
+    seed_pcc(s->hub, 100.0, 40.0, 0.9, 1.0);
+    point_value_probe_t standby_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 1.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &standby_probe, 15000);
+    char *logs = restore_stdout(&cap);
+
+    /* Every evaluated tick logs P/Q/PF, online, state, q_target and reason. */
+    assert_non_null(strstr(logs, "p=100.000 q=40.000 pf=0.900 online=1 state=1 q_target=0.000 "
+                                 "reason=ENABLED"));
+    assert_non_null(strstr(logs, "reason=WAITING_START"));
+    assert_non_null(strstr(logs, "state=2 q_target=32.568 reason=RUNNING"));
+    assert_non_null(strstr(logs, "online=0 state=3 q_target=0.000 reason=METER_OFFLINE"));
+    free(logs);
+
+    assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
+    for (int waited = 0; waited < 5000 && iems_app_runtime_is_running(s->runtime, APP_ID);
+         waited += 10) {
+        uv_run(&s->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
+    assert_int_equal(iems_app_runtime_is_running(s->runtime, APP_ID), 0);
+}
+
 /* Publishing without the points.publish grant is denied; the app must keep
- * running (read-only degradation), not fault. */
+ * running (read-only degradation) and keep reading the PCC inputs. */
 static void test_denied_publish_degrades_read_only(void **state) {
     scenario_t *s = (scenario_t *)*state;
     running_probe_t probe = {.runtime = s->runtime};
@@ -463,10 +621,10 @@ static void test_denied_publish_degrades_read_only(void **state) {
     stdout_capture_t cap;
     capture_stdout(&cap);
     int install_rc = s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
-                                            sizeof(kStubWasm), "p2-03a-denied");
+                                           sizeof(kStubWasm), "p2-03b-denied");
     free(manifest);
     drain_until(&s->loop, stub_is_running, &probe, 5000);
-    drain_until(&s->loop, stub_ticked, &probe, 5000);
+    drain_until(&s->loop, stub_ticked, &probe, 15000);
 
     uint64_t enqueued = 0;
     uint64_t skipped = 0;
@@ -474,13 +632,19 @@ static void test_denied_publish_degrades_read_only(void **state) {
     pipe_msg_t before_enable;
     int before_rc = read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &before_enable);
 
-    /* Enable: the next ticks read grid_p and attempt the publish the manifest
-     * declares but no points.publish grant covers. */
     char reason[160];
+    assert_int_equal(
+        s->control.settings_set(s->control.ctx, APP_ID, "en_pf_ctrl", "1", reason, sizeof(reason)),
+        0);
+    assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, "reactive_mode", "1", reason,
+                                             sizeof(reason)),
+                     0);
+    /* Enable: the next ticks read the PCC sample and attempt the publish the
+     * manifest declares but no points.publish grant covers. */
     int enable_rc = s->control.settings_set(s->control.ctx, APP_ID, "enable", "true", reason,
                                             sizeof(reason));
     tick_probe_t tick_probe = {.runtime = s->runtime, .base = enqueued};
-    drain_until(&s->loop, ticks_grew, &tick_probe, 5000);
+    drain_until(&s->loop, ticks_grew, &tick_probe, 15000);
     /* Let the last queued ticks and their log frames reach the host. */
     for (int i = 0; i < 10; i++) {
         uv_run(&s->loop, UV_RUN_NOWAIT);
@@ -498,13 +662,13 @@ static void test_denied_publish_degrades_read_only(void **state) {
 
     assert_int_equal(install_rc, 0);
     assert_int_equal(counts_rc, 0);
-    assert_true(enqueued >= 10);
+    assert_true(enqueued >= 3);
     /* A3 during the disabled phase: nothing published yet. */
     assert_int_not_equal(before_rc, 0);
     assert_int_equal(enable_rc, 0);
     /* The denied publish did not stop the app: it kept acking ticks. */
     assert_int_equal(after_counts_rc, 0);
-    assert_true(after_enqueued >= enqueued + 3);
+    assert_true(after_enqueued >= enqueued + 2);
     assert_int_equal(running_after, 1);
 
     app_manifest_t manifest_state;
@@ -513,11 +677,10 @@ static void test_denied_publish_degrades_read_only(void **state) {
 
     assert_int_not_equal(publish_rc, 0);
     /* The host rejected the publish with the missing-grant code; the app
-     * degraded to read-only but kept reading grid_p on every later tick. */
-    const char *degrade =
-        strstr(logs, "ems.reactive.stub: publish denied_not_granted, read-only");
+     * degraded to read-only but kept reading the PCC sample. */
+    const char *degrade = strstr(logs, "ems.pf: publish denied_not_granted, read-only");
     assert_non_null(degrade);
-    assert_non_null(strstr(degrade, "ems.reactive.stub: grid_p=220.5"));
+    assert_non_null(strstr(degrade, "ems.pf: p=220.500"));
     free(logs);
 
     assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
@@ -535,8 +698,8 @@ static void child_write_isolation(int fd) {
 
     uint32_t handle = 0;
     const char *access = NULL;
-    const char *err = edge_app_point_resolve(sdk, "grid_p", &handle, &access);
-    if (err || !access || handle != GRID_TAG || strcmp(access, "read") != 0) _exit(11);
+    const char *err = edge_app_point_resolve(sdk, "pcc_p_kw", &handle, &access);
+    if (err || !access || handle != PCC_P_TAG || strcmp(access, "read") != 0) _exit(11);
 
     edge_app_sample_t sample;
     memset(&sample, 0, sizeof(sample));
@@ -545,7 +708,7 @@ static void child_write_isolation(int fd) {
     sample.quality = "good";
 
     /* Writing a product point is a scope violation, not a missing grant. */
-    err = edge_app_point_publish(sdk, GRID_TAG, &sample);
+    err = edge_app_point_publish(sdk, PCC_P_TAG, &sample);
     if (!err || strcmp(err, "denied_scope") != 0) _exit(12);
 
     /* Another app's point resolves read-only and cannot be written. */
@@ -584,7 +747,7 @@ static void test_write_isolation(void **state) {
     sqlite3_stmt *stmt;
     assert_int_equal(sqlite3_prepare_v2(
                          raw,
-                         "INSERT INTO app_registry(id, version, state) VALUES('ems','0.1.0',1);",
+                         "INSERT INTO app_registry(id, version, state) VALUES('ems','0.2.0',1);",
                          -1, &stmt, NULL),
                      SQLITE_OK);
     assert_int_equal(sqlite3_step(stmt), SQLITE_DONE);
@@ -602,8 +765,8 @@ static void test_write_isolation(void **state) {
     snprintf(own[0].name, sizeof(own[0].name), "q_target_kvar");
     own[0].type = APP_POINT_NUMBER;
     own[0].contract_version = 1;
-    snprintf(own[1].name, sizeof(own[1].name), "strategy_status");
-    own[1].type = APP_POINT_TEXT;
+    snprintf(own[1].name, sizeof(own[1].name), "strategy_state");
+    own[1].type = APP_POINT_INTEGER;
     own[1].contract_version = 1;
     snprintf(own[2].name, sizeof(own[2].name), "strategy_ts_ms");
     own[2].type = APP_POINT_INTEGER;
@@ -639,7 +802,7 @@ static void test_write_isolation(void **state) {
         .hub = hub,
         .db = db,
         .product_tags = kProductTags,
-        .product_tag_count = 1,
+        .product_tag_count = 4,
         .app_base = APP_BASE,
     };
     app_host_ports_t ports;
@@ -688,6 +851,8 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_install_start_tick_stop, setup_with_publish,
+                                        teardown_scenario),
+        cmocka_unit_test_setup_teardown(test_pf_golden_and_state_sequence, setup_with_publish,
                                         teardown_scenario),
         cmocka_unit_test_setup_teardown(test_denied_publish_degrades_read_only, setup_read_only,
                                         teardown_scenario),
