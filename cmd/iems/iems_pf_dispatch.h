@@ -9,23 +9,28 @@
  * derives at the end of pf_reactive_allocate:
  *
  *   q_cmd_model = alloc.actual_q
- *   q_last_cmd  = q_cmd_model * iems_pf_gain_effective(gain)
+ *   q_last_cmd  = q_cmd_model * dispatch_scale(gain)
  *   max_abs_pct = alloc.max_abs_pct
  *
+ * dispatch_scale(gain) = max(plant_gain_id, 0.5); v3 initializes the plant
+ * gain to 1.0 (strategy_pf_ctrl.c:948) and uses this clamp at :433-437, not
+ * the pre-identification effective gain (2.0) that the command feedforward
+ * uses. A NULL gain reads as that initialized state (1.0); a non-finite
+ * plant_gain_id reads as the 0.5 floor.
+ *
  * OK and NO_DISPATCH carry the alloc result through (NO_DISPATCH's actual_q
- * and max_abs_pct are 0, so both commands are 0) and scale by the effective
- * plant gain. NO_CAPACITY and BAD_CONFIG return every numeric field 0 with
- * the propagated alloc_status. alloc_status is the only failure source; the
- * caller never combines booleans to decide what happened.
+ * and max_abs_pct are 0, so both commands are 0) and scale by dispatch_scale.
+ * NO_CAPACITY and BAD_CONFIG return every numeric field 0 with the propagated
+ * alloc_status. alloc_status is the only failure source; the caller never
+ * combines booleans to decide what happened.
  *
- * q_last_cmd == q_cmd_model * iems_pf_gain_effective(gain) holds for every
- * input; a zero q_cmd_model always gives q_last_cmd 0.
+ * q_last_cmd == q_cmd_model * dispatch_scale(gain) holds for every input; a
+ * zero q_cmd_model always gives q_last_cmd 0.
  *
- * Pure: no gain or safety state update, no clock, no IO, no allocation. A
- * NULL gain means the effective gain is MAX, exactly as iems_pf_gain.h
- * defines it. units/out NULL or count 0 returns BAD_CONFIG with every numeric
- * field 0 and does not touch out. q_target_kvar and q_avail_kvar are
- * validated by iems_pf_alloc_plan, not repeated here.
+ * Pure: no gain or safety state update, no clock, no IO, no allocation.
+ * units/out NULL or count 0 returns BAD_CONFIG with every numeric field 0 and
+ * does not touch out. q_target_kvar and q_avail_kvar are validated by
+ * iems_pf_alloc_plan, not repeated here.
  */
 
 #ifndef IEMS_PF_DISPATCH_H

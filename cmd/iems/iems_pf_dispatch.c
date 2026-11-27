@@ -5,6 +5,18 @@
 
 #include "iems_pf_dispatch.h"
 
+#include <math.h>
+
+/* v3 :433-437: q_last_cmd scales by max(plant_gain_id, 0.5), and the plant
+ * gain initializes at 1.0 (:948). This is not the pre-identification
+ * effective gain (2.0) used by the command feedforward; NULL reads as the
+ * initialized state. */
+static double dispatch_scale(const iems_pf_gain_state_t *gain) {
+    if (!gain) return IEMS_PF_GAIN_INIT;
+    if (!isfinite(gain->plant_gain_id)) return IEMS_PF_GAIN_MIN;
+    return gain->plant_gain_id > IEMS_PF_GAIN_MIN ? gain->plant_gain_id : IEMS_PF_GAIN_MIN;
+}
+
 iems_pf_dispatch_result_t iems_pf_dispatch_plan(const iems_pf_alloc_unit_t *units, size_t count,
                                                 const iems_pf_gain_state_t *gain,
                                                 double q_target_kvar, double q_avail_kvar,
@@ -26,6 +38,6 @@ iems_pf_dispatch_result_t iems_pf_dispatch_plan(const iems_pf_alloc_unit_t *unit
     r.dispatch_ok = alloc.dispatch_ok;
     r.dispatch_failed = alloc.dispatch_failed;
     r.clipped = alloc.clipped;
-    if (r.q_cmd_model != 0.0) r.q_last_cmd = r.q_cmd_model * iems_pf_gain_effective(gain);
+    if (r.q_cmd_model != 0.0) r.q_last_cmd = r.q_cmd_model * dispatch_scale(gain);
     return r;
 }
