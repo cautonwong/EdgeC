@@ -30,3 +30,10 @@ cmd/dcu/dcu_698_axdr.h:84:/** @brief 解码 date_time_s / date_time（0x1C / 0x1
 
 说明：`dcu_698_class_event.c:101` 为另一个文件的同类裸标签（本单文件范围外，未改）；
 `dcu_698_axdr.h:76/84` 为文档注释，不是代码标签字面量。
+
+$ rg -n "0x19|0x1C" cmd/dcu/ --glob "*.c" --glob "*.h"   # 第二轮收口后
+(no matches; exit 1)
+
+第二轮（verifier 要求）：`dcu_698_class_event.c` `_put_invalid_stamp` 的 `0x1C` 改为
+`DLT698_TAG_DATE_TIME_S`（并显式 include `dlt698_codec.h`）；`dcu_698_axdr.h:76/84`
+注释改为常量名。`cmd/dcu/` 的 .c/.h 已无 `0x19`/`0x1C` 命中；FCS/CRC 查表未动。

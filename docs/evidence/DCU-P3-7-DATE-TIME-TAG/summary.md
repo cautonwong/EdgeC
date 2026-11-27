@@ -47,7 +47,8 @@
   改为 `DLT698_TAG_DATE_TIME` / `DLT698_TAG_DATE_TIME_S`；同文件 `dcu_698_put_date_time_s`
   编码处的 `buf[(*off)++] = 0x1C` 一并改为常量（同一标签路径，行为不变）。
 - 未动 `DLT698_FCS_TAB`（`dlt698_codec.c`）与 Modbus CRC 查表中的 `0x19` 子串。
-- rg：`rg -n "0x19|0x1C" cmd/dcu/dcu_698_axdr.c` 无命中；`cmd/dcu/` 的 .c/.h 剩余命中仅为
-  `dcu_698_class_event.c:101` 的裸 `0x1C`（本单文件范围外，未改）与 `dcu_698_axdr.h:76/84`
-  两处文档注释。
+- 第二轮（verifier 要求）：`dcu_698_class_event.c` `_put_invalid_stamp` 的 `0x1C` 改为
+  `DLT698_TAG_DATE_TIME_S`（该文件显式 include `dlt698_codec.h`）；`dcu_698_axdr.h:76/84`
+  注释里的裸 `0x19`/`0x1C` 改为常量名。
+- rg：`rg -n "0x19|0x1C" cmd/dcu/ --glob "*.c" --glob "*.h"` 已无命中。
 - 测试：`ctest --test-dir build -j1 -R 'dlt698|dcu' --output-on-failure` → 45/45 通过。
