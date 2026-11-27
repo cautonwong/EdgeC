@@ -341,7 +341,9 @@ static void test_low_power_exit(void **state) {
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
-    assert_q_zero(&d);
+    assert_true(d.q_target_kvar == 0.0);
+    assert_near(d.q_cmd_model, 5.0, "non-commit keeps old feedback");
+    assert_near(d.q_last_cmd, 5.0, "non-commit keeps old feedback");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
 }
@@ -572,17 +574,26 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
                                                                  d->verdict == IEMS_PF_CYCLE_WAIT ||
                                                                  d->verdict == IEMS_PF_CYCLE_NO_DISPATCH))
         bad += count_violation(iter, "RUNNING non-commit verdict");
-    if ((d->status == IEMS_PF_STATE_DISABLED || d->status == IEMS_PF_STATE_STANDBY) &&
-        (d->committed || d->out_count != 0 || d->verdict != IEMS_PF_CYCLE_INACTIVE))
-        bad += count_violation(iter, "non-running state committed or dispatched");
+    if (d->status == IEMS_PF_STATE_DISABLED || d->status == IEMS_PF_STATE_STANDBY) {
+        if (d->out_count != 0 || d->verdict != IEMS_PF_CYCLE_INACTIVE)
+            bad += count_violation(iter, "non-running state dispatched");
+        /* The FAULT recovery/disable branch is the one committed non-RUNNING
+         * path (A7): it only zeroes the feedback. */
+        if (d->committed && !(d->q_target_kvar == 0.0 && d->q_cmd_model == 0.0 &&
+                              d->q_last_cmd == 0.0))
+            bad += count_violation(iter, "non-running commit did not zero feedback");
+    }
     if (d->status == IEMS_PF_STATE_FAULT) {
         if (d->verdict != IEMS_PF_CYCLE_INACTIVE)
             bad += count_violation(iter, "FAULT verdict not INACTIVE");
         if (!d->committed) {
             if (d->out_count != 0)
                 bad += count_violation(iter, "FAULT failure dispatched");
-            if (d->q_target_kvar != before->st.cycle.q_cmd_model ||
-                d->q_cmd_model != before->st.cycle.q_cmd_model ||
+            /* Cycle FAULT reports q_target 0; a fault-step dispatch failure
+             * keeps the old model command as the target. Both keep feedback. */
+            if (d->q_target_kvar != 0.0 && d->q_target_kvar != before->st.cycle.q_cmd_model)
+                bad += count_violation(iter, "FAULT failure target");
+            if (d->q_cmd_model != before->st.cycle.q_cmd_model ||
                 d->q_last_cmd != before->st.cycle.q_last_cmd)
                 bad += count_violation(iter, "FAULT failure overwrote feedback");
         } else if (d->out_count == 0) {
