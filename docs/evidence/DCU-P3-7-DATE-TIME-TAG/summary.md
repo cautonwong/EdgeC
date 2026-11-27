@@ -34,9 +34,20 @@
 
 ## 5. 未决
 
-1. `cmd/dcu/dcu_698_axdr.c:34` 仍以裸 `0x19` 判定 date_time，与该头文件注释（`dcu_698_axdr.h:84`）中的 `0x19` 同属任务范围外的同类收口；本任务仅允许改两个文件与 tests，未处理，建议后续单独立项替换为 `DLT698_TAG_DATE_TIME`（需确认该编译单元可见 `dlt698_codec.h`）。
+1. （已由 §7 处理）`cmd/dcu/dcu_698_axdr.c` 的 date_time 裸标签已改为常量；同类残留见 §7 的 rg 结果。
 2. `docs/plans/2026-11-21-dcu-698-production-plan.md` 中“补 `DLT698_TAG_DATE_TIME` 后再替换 `0x19`”的条目（约 954 行）本次已落地，但按任务约束未改 docs/plans，留给计划维护者更新状态。
 
 ## 6. 附注
 
 `diffstat.txt` 由 `git diff --stat 99318550..HEAD` 生成于证据文件已提交的版本，因此不包含 `diffstat.txt` 自身这一行。
+
+## 7. 追加收口（verifier 复核要求）
+
+- `cmd/dcu/dcu_698_axdr.c`：`dcu_698_date_time_s_to_epoch` 的 `data[0] == 0x19` / `data[0] == 0x1C`
+  改为 `DLT698_TAG_DATE_TIME` / `DLT698_TAG_DATE_TIME_S`；同文件 `dcu_698_put_date_time_s`
+  编码处的 `buf[(*off)++] = 0x1C` 一并改为常量（同一标签路径，行为不变）。
+- 未动 `DLT698_FCS_TAB`（`dlt698_codec.c`）与 Modbus CRC 查表中的 `0x19` 子串。
+- rg：`rg -n "0x19|0x1C" cmd/dcu/dcu_698_axdr.c` 无命中；`cmd/dcu/` 的 .c/.h 剩余命中仅为
+  `dcu_698_class_event.c:101` 的裸 `0x1C`（本单文件范围外，未改）与 `dcu_698_axdr.h:76/84`
+  两处文档注释。
+- 测试：`ctest --test-dir build -j1 -R 'dlt698|dcu' --output-on-failure` → 45/45 通过。
