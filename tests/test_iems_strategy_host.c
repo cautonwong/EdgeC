@@ -28,9 +28,15 @@
  *   t=3000 output stays the A1 values (-10 / 200).
  * A5 (result visibility): the c4 economic adapter returns OK with P=0 for an
  *   empty period table and OK with the period target otherwise, so the host
- *   exposes group_result=OK and p_adopted=true in both reachable cases. The
- *   ticket's empty-period IDLE branch is not reachable through the real
- *   economic adapter; see verify.md.
+ *   exposes group_result=OK in both reachable cases. The ticket's empty-period
+ *   IDLE branch is not reachable through the real economic adapter; see
+ *   verify.md.
+ * A6 (owner order): a second create on the live host's own storage is
+ *   rejected before the memset, so the coordinator and group keep working.
+ * A7 (PF create guards): non-finite pf deadband/p_min are rejected like
+ *   pf_target.
+ * A8 (PF unit bound): unit_count above IEMS_PF_ALLOC_MAX_UNITS is rejected
+ *   with zero coordinator calls.
  */
 
 #include <cmocka.h>
@@ -152,10 +158,10 @@ static void assert_close(double actual, double expected, const char *what) {
 
 static void print_out(const char *tag, const iems_strategy_host_output_t *out) {
     printf(
-        "%s t=%llu P=%.6f Q=%.6f PV=%.6f EV=%.6f has_ev=%d group=%d adopted=%d "
+        "%s t=%llu P=%.6f Q=%.6f PV=%.6f EV=%.6f has_ev=%d group=%d "
         "anti=%d demand=%d avg=%.6f\n",
         tag, (unsigned long long)out->ts_ms, out->pcs_p_kw, out->pcs_q_kvar, out->pv_limit_kw,
-        out->ev_limit_kw, (int)out->has_ev_limit, (int)out->group_result, (int)out->p_adopted,
+        out->ev_limit_kw, (int)out->has_ev_limit, (int)out->group_result,
         (int)out->anti_reverse_active, (int)out->demand_shaving_active, out->demand_15min_avg_kw);
 }
 
@@ -236,7 +242,6 @@ static void test_a1_five_slot_golden(void **state) {
     assert_true(out.has_ev_limit);
     assert_close(out.ev_limit_kw, ACTIVE_LIMIT, "A1 t=3000 EV (1000-800)*1");
     assert_int_equal(out.group_result, IEMS_STRAT_OK);
-    assert_true(out.p_adopted);
 
     tick = tick_at(5000, &unit, &pf_out);
     assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
@@ -247,7 +252,6 @@ static void test_a1_five_slot_golden(void **state) {
     assert_true(out.has_ev_limit);
     assert_close(out.ev_limit_kw, ACTIVE_LIMIT, "A1 t=5000 EV stays independent");
     assert_int_equal(out.group_result, IEMS_STRAT_OK);
-    assert_true(out.p_adopted);
     assert_int_equal(out.ts_ms, 5000u);
     assert_false(out.anti_reverse_active);
     assert_false(out.demand_shaving_active);
@@ -264,6 +268,9 @@ static void expect_create_failure(iems_strategy_host_storage_t *storage,
     memset(zero, 0, sizeof zero);
     const char *err = "not cleared";
     iems_strategy_host_t *host = iems_strategy_host_create_in(storage, hc, &err);
+    /* A tree missing this guard creates a live host; release the process
+     * singleton before the assertion aborts the test. */
+    if (host) iems_strategy_host_destroy(host);
     printf("A2 create reject code=%s err=%s\n", code, err ? err : "(null)");
     assert_null(host);
     assert_non_null(err);
@@ -445,7 +452,6 @@ static void test_a3_pf_pacing(void **state) {
         assert_false(out.has_ev_limit);
         assert_close(out.ev_limit_kw, 0.0, "A3 EV off");
         assert_int_equal(out.group_result, IEMS_STRAT_OK);
-        assert_true(out.p_adopted);
         const double expected_q = now_ms < 5000 ? 0.0 : 1.5;
         assert_close(out.pcs_q_kvar, expected_q, "A3 paced Q");
     }
@@ -525,7 +531,7 @@ static void test_a5_result_visible(void **state) {
     iems_strategy_host_output_t out;
 
     /* Empty period table: the c4 economic adapter still returns OK with P=0,
-     * so the coordinator records OK and the host reports the P as adopted. */
+     * so the coordinator records OK and the host reports group_result=OK. */
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
     coord.target_pcs_power_kw = 5.0;
@@ -538,12 +544,11 @@ static void test_a5_result_visible(void **state) {
     print_out("A5 empty periods", &out);
     assert_int_equal(out.group_result, IEMS_STRAT_OK);
     assert_int_equal(out.group_result, coord.last_group_result);
-    assert_true(out.p_adopted);
     assert_close(out.pcs_p_kw, 0.0, "A5 economic no-period target");
 
     destroy_live();
 
-    /* Normal plan: the period target is the adopted P. */
+    /* Normal plan: the period target is the group's P result. */
     const iems_td_period_t periods[] = {all_day_period(-100.0)};
     iems_microgrid_coordinator_t coord2;
     iems_coordinator_init(&coord2, 630.0, 500.0);
@@ -557,8 +562,138 @@ static void test_a5_result_visible(void **state) {
     assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
     print_out("A5 normal plan", &out);
     assert_int_equal(out.group_result, IEMS_STRAT_OK);
-    assert_true(out.p_adopted);
     assert_close(out.pcs_p_kw, -100.0, "A5 economic plan P");
+
+    destroy_live();
+}
+
+/* ------------------------------------------------------------------- A6 */
+
+/* A second create on the live host's own storage must be rejected before the
+ * storage is touched: the owner guard runs before the memset, so the live
+ * host keeps its coordinator and group. */
+static void test_a6_same_storage_owner_reject(void **state) {
+    (void)state;
+    const iems_td_period_t periods[] = {all_day_period(-100.0)};
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    iems_strategy_config_t cfg = chain_cfg();
+    iems_ev_phase_cfg_t ev_phase = chain_ev_phase();
+    iems_strategy_host_config_t hc = {
+        .coord = &coord,
+        .cfg = cfg,
+        .periods = periods,
+        .period_count = 1,
+        .ev_phase = ev_phase,
+        .pf_enabled = true,
+        .ev_grid_threshold_kw = 1000.0,
+        .ev_cp_max_kw = EV_MAX,
+        .beat_ms = 100,
+    };
+    iems_strategy_host_storage_t storage;
+    const char *err = NULL;
+    iems_strategy_host_t *host = create_live(&storage, &hc, &err);
+    assert_non_null(host);
+
+    iems_pf_alloc_unit_t unit;
+    iems_pf_alloc_out_t pf_out;
+    pf_unit_init(&unit);
+    memset(&pf_out, 0, sizeof pf_out);
+    iems_strategy_host_output_t out;
+    iems_strategy_host_tick_t tick = tick_at(1000, &unit, &pf_out);
+    assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
+
+    /* Same storage: rejected without zeroing the live host. */
+    const char *again = NULL;
+    assert_null(iems_strategy_host_create_in(&storage, &hc, &again));
+    assert_string_equal(again, "owner");
+
+    tick = tick_at(3000, &unit, &pf_out);
+    assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
+    print_out("A6 same-storage reject", &out);
+    assert_close(out.pcs_p_kw, -10.0, "A6 coordinator slot survives");
+    assert_close(out.pcs_q_kvar, 0.0, "A6 PF slot survives");
+    assert_int_equal(out.group_result, IEMS_STRAT_OK);
+
+    destroy_live();
+}
+
+/* ------------------------------------------------------------------- A7 */
+
+/* PF finite-config guards at create: deadband and p_min are validated like
+ * pf_target when pf_enabled. */
+static void test_a7_pf_create_guards(void **state) {
+    (void)state;
+    const iems_td_period_t periods[] = {all_day_period(-100.0)};
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    iems_strategy_config_t cfg = chain_cfg();
+    iems_ev_phase_cfg_t ev_phase = chain_ev_phase();
+    iems_strategy_host_config_t hc = {
+        .coord = &coord,
+        .cfg = cfg,
+        .periods = periods,
+        .period_count = 1,
+        .ev_phase = ev_phase,
+        .pf_enabled = true,
+        .ev_grid_threshold_kw = 1000.0,
+        .ev_cp_max_kw = EV_MAX,
+        .beat_ms = 100,
+    };
+    iems_strategy_host_storage_t storage;
+
+    iems_strategy_host_config_t bad = hc;
+    bad.cfg.u.pf.deadband = NAN;
+    expect_create_failure(&storage, &bad, "pf_deadband");
+    bad = hc;
+    bad.cfg.u.pf.p_min_kw = INFINITY;
+    expect_create_failure(&storage, &bad, "pf_p_min");
+}
+
+/* ------------------------------------------------------------------- A8 */
+
+/* A PF unit_count above the allocator bound is rejected at the host boundary,
+ * before any coordinator call. */
+static void test_a8_pf_unit_count_bound(void **state) {
+    (void)state;
+    const iems_td_period_t periods[] = {all_day_period(-100.0)};
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    iems_strategy_config_t cfg = chain_cfg();
+    iems_ev_phase_cfg_t ev_phase = chain_ev_phase();
+    iems_strategy_host_config_t hc = {
+        .coord = &coord,
+        .cfg = cfg,
+        .periods = periods,
+        .period_count = 1,
+        .ev_phase = ev_phase,
+        .pf_enabled = true,
+        .ev_grid_threshold_kw = 1000.0,
+        .ev_cp_max_kw = EV_MAX,
+        .beat_ms = 100,
+    };
+    iems_strategy_host_storage_t storage;
+    const char *err = NULL;
+    iems_strategy_host_t *host = create_live(&storage, &hc, &err);
+    assert_non_null(host);
+
+    iems_pf_alloc_unit_t unit;
+    iems_pf_alloc_out_t pf_out;
+    pf_unit_init(&unit);
+    memset(&pf_out, 0, sizeof pf_out);
+    iems_strategy_host_output_t out;
+    iems_strategy_host_tick_t tick = tick_at(1000, &unit, &pf_out);
+    assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
+
+    iems_microgrid_coordinator_t before = coord;
+    iems_strategy_host_output_t sentinel;
+    memset(&sentinel, 0xA5, sizeof sentinel);
+    tick = tick_at(2000, &unit, &pf_out);
+    tick.pf_unit_count = IEMS_PF_ALLOC_MAX_UNITS + 1u;
+    memset(&out, 0xA5, sizeof out);
+    assert_int_equal(iems_strategy_host_step(host, &tick, &out), -1);
+    assert_memory_equal(&out, &sentinel, sizeof out);
+    assert_memory_equal(&coord, &before, sizeof coord);
 
     destroy_live();
 }
@@ -570,6 +705,10 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_a3_pf_pacing, test_setup, test_teardown),
         cmocka_unit_test_setup_teardown(test_a4_cfg_copy, test_setup, test_teardown),
         cmocka_unit_test_setup_teardown(test_a5_result_visible, test_setup, test_teardown),
+        cmocka_unit_test_setup_teardown(test_a6_same_storage_owner_reject, test_setup,
+                                        test_teardown),
+        cmocka_unit_test_setup_teardown(test_a7_pf_create_guards, test_setup, test_teardown),
+        cmocka_unit_test_setup_teardown(test_a8_pf_unit_count_bound, test_setup, test_teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
