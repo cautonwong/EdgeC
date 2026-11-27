@@ -184,7 +184,6 @@ iems_strategy_result_t iems_coordinator_apply_group(iems_microgrid_coordinator_t
 
     iems_strategy_output_t final;
     iems_strategy_result_t result = iems_coordinator_group_step(g, in, &final);
-    if (result != IEMS_STRAT_OK) return result;
 
     if ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PCS_P) != 0u) {
         coord->target_pcs_power_kw = final.setpoints.pcs_p_kw;
@@ -193,6 +192,16 @@ iems_strategy_result_t iems_coordinator_apply_group(iems_microgrid_coordinator_t
         ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PV_LIMIT) != 0u)
             ? final.setpoints.pv_limit_kw
             : pv_kw;
+    coord->target_pcs_q_kvar = ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PCS_Q) != 0u)
+                                   ? final.setpoints.pcs_q_kvar
+                                   : 0.0;
+    if ((final.setpoints.valid_mask & IEMS_STRAT_OUT_EV_LIMIT) != 0u) {
+        coord->target_ev_limit_kw = final.setpoints.ev_limit_kw;
+        coord->has_ev_limit = true;
+    } else {
+        coord->target_ev_limit_kw = 0.0;
+        coord->has_ev_limit = false;
+    }
     return result;
 }
 
