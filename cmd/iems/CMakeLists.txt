@@ -58,7 +58,7 @@ add_library(iems_app_lib STATIC
     iems_ev_active.c
     iems_ev_alloc_fcfs.c
     iems_ev_alloc_avg.c
-    iems_ev_phase.c    iems_pcs_controller.c
+    iems_ev_alloc_base.c    iems_ev_phase.c    iems_pcs_controller.c
     iems_bms_cluster_engine.c
     iems_multi_pcs_dispatcher.c
     iems_fire_safety_interlock.c

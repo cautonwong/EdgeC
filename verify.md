@@ -1,332 +1,303 @@
-# P5-03c-ev-alloc-avg verify: pure weighted-average EV weight and first pass
+# P5-03c slice EV-alloc-base verify: pure v3 base refinement (2026-11-28 night batch)
 
-Unit goal: add the pure weighted-average arm of the v3 EV allocation
-(`calculate_weight` + `avg_assignPower`) as one function that outputs every
-pile's weight, its first-pass assignment, the unspent remainder and an explicit
-`no_weight` flag. No base reuse, no second pass, no strategy selection, no IO,
-no device writes.
+Worktree `/tmp/iems-p5-03c-ev-alloc-base/wt`, branch
+`worktree-P5-03c-ev-alloc-base`, base `integration-night-2026-11-27`
+`cd114148`. Not pushed, not merged. New files only: the module header and
+source, the test, and one registration line block in each of the two
+CMakeLists.
 
-Blast radius: `cmd/iems/iems_ev_alloc_avg.{h,c}`,
-`tests/test_iems_ev_alloc_avg.c`, and the two CMake registrations. No existing
-module is touched.
+- Red commit `113ee2ad`: contract header, stub returning OK without writing,
+  A1-A9 tests including the 10k property case, both CMake registrations.
+- Green commit `205233e1`: the four-stage implementation.
+- Style commit `b7e978f7`: clang-format only; focused run green again
+  (`style-build.log`, `style-direct.log`).
+- Interrogation commit `92a3966f`: A9a-A9f hand vectors for the five clauses
+  the property oracle shares with the module, plus the idle-over-limit
+  vector.
+- This verify file is committed after `92a3966f`. It replaces the tracked
+  PF-cycle `verify.md` inherited from `cd114148`; that slice's evidence
+  remains in git history. The ticket was revised at 01:56 (A5 corrected to
+  limit 24, A5t added, the A9 paired-clause rule added, A10 remapped); the
+  test header and this file follow the revised text.
 
-Base: `cd114148` (`integration-night-2026-11-27`). Branch
-`worktree-P5-03c-ev-alloc-avg`. Worktree
-`/tmp/iems-p5-03c-ev-alloc-avg/wt`. This file replaces the inherited root
-`verify.md` from the previous P5-03c slice, matching the per-slice convention.
+## Goal
 
-## Commits
+Migrate the three base arms of live v3
+`src/ems/evhub_management.c` into one pure
+`iems_ev_alloc_base(io)` that refines the assigned kW an earlier arm (FCFS or
+weighted average) already wrote. It runs the v3 order, minimum fill, need
+fill, over-limit trim then pause, and idle fill, and writes only
+`assigned_kw`. Strategy selection, the FCFS and average arms, IO, device
+writes, threads and the coordinator stay out.
 
-- Red: `ae452263215466ff71f87af1f28b34d88b338676` (contract header, rejecting
-  stub, A1-A7 tests with the 10k property oracle, both CMake registrations).
-- Green: `cd3bd0caa0bf23a44d264c01317ad9888ac9ac1e` (implementation only; test
-  target goes 9/9 pass).
-- Evidence v1: `8bccb0177311e40e8fe4c191112605c2cd81faee` (first verify.md plus
-  a whitespace-only `clang-format` pass).
-- Rule-7 correction red: `62f4ae6de28f0f38b72243d0d955f10e6b6b42fe` (contract
-  line plus two A6 negative-duration cases; A6 red, 8/9 functions pass).
-- Rule-7 correction green: `5b380165ab3c69d9b5ff3a420f81c7215c4659a9`
-  (negative `charge_time_a_s`/`charge_time_b_s` is BAD_CONFIG; 9/9 pass).
-- Interrogation fixes: `bcbe4bb2dcce2d6188d0b29c2255641b93d2e977` (divide-first
-  demand term and share, dead sort removed, `total_need` computed internally,
-  finite-output guard, A1c/A1d; 11/11 pass).
-- Evidence v3: this file's update (the commit that carries it).
+## Live v3 source and mapping
 
-## Revised contract reflected here
+`/home/edge/iems_v3/src/ems/evhub_management.c`:
 
-- `total_need = sum(need over valid && !offline)` is computed inside the
-  function; `total_need_kw` no longer exists in the io struct, so the caller
-  cannot supply a mismatched need total (the P1 class is gone).
-- Demand term is `2.0 * (need / avg_demand)` and the first-pass share is
-  `power_remain * (weight / total_weight)`: dividing first keeps legal
-  1e308-scale inputs finite (A1c).
-- Piles are visited in input order. The old descending-weight traversal and
-  its tie-break were unobservable (every output is index-keyed and
-  power_remain does not decrement), so the sort and tie-break are removed.
-- If any weight, `total_weight`, assigned or remaining is non-finite after the
-  computation, the result is BAD_CONFIG with the normal zeroing.
-- `total_need / charging_count` can underflow to 0 for subnormal needs; the
-  `avg_demand > 0` guard then skips the demand term. This is a double
-  representation limit, documented in the header and pinned by A1d; no exact
-  real arithmetic is attempted.
+- `:95-156` `base_useAvailablePower`: available power, old below-min assigned
+  added to the budget, minimum fill, need fill.
+- `:158-217` `base_powerValidate`: total over `limit + 0.01`, trim to min from
+  the array tail, then pause from the tail.
+- `:219-260` `base_idleChargerPowerAssign`: total2 over every valid pile
+  (offline included), idle pool, idle fill with no decrement.
+- `:13` of `evhub_management.h`: `MIN_CHARGER_SET_POWER 0.0f`, the value the
+  pause and idle-else branches write.
+- `:827-833`: the call order `assignPower`, `useAvailablePower`,
+  `powerValidate`, `idleChargerPowerAssign`.
 
-## Expected values derived from the spec, not the implementation
+EdgeC deviation ordered by the ticket: v3's idle loop is
+`for (i=0; i<=num; i++)`, an out-of-bounds read on the last iteration. The
+EdgeC loop is `i < count`; the last pile is still visited. A7 pins the last
+pile and count 31.
 
-Rule 2 (weight), for a valid && !offline pile with real_power > 0:
+## Data shape
 
-```
-total_need = sum(need over valid && !offline)
-avg_demand = total_need / charging_count
-avg_rated  = sum(rated over valid && !offline) / charging_count
-all_time   = sum(time_a + time_b over valid piles, offline included)
-start      = all_time > 0 ? self_time / all_time : 1
-util       = rated > 0 ? min(1, need / rated) : 0
-weight     = 1 + (avg_demand > 0 ? 2.0 * (need / avg_demand) : 0)
-               + (avg_rated  > 0 ? 0.8 * rated / avg_rated : 0)
-               + 1.5*start + 2.5*util
-```
+`iems_ev_base_pile_t` carries `valid`, `offline`, `need_kw`, `rated_kw`,
+`min_kw`, `assigned_kw` (in from the earlier arm, out refined),
+`real_power_kw`, and both charge times. `iems_ev_alloc_base_io_t` carries the
+mutable pile array and count, `limit_kw`, `offline_total_kw`, and the optional
+`remaining_kw` and `idle_count` outputs. `IEMS_EV_BASE_MAX_PILES` is 30, from
+`docs/design/strategy-classification.tsv` `ev_allocation`: 120 points/cycle
+at 2 reads + 2 writes per pile, at most 30 piles. The sort uses a 30-entry
+stack index array.
 
-Rule 4: `power_remain = max(limit - offline_total, 0)`, assigned is
-`min(power_remain * (weight / total_weight), need)`, `power_remain` does not
-decrement, and piles are visited in input order. Rule 6:
-`remaining = max(limit - offline_total - sum(assigned), 0)`.
+## Commands and raw results
 
-### A1
+All commands ran in `/tmp/iems-p5-03c-ev-alloc-base/wt`:
 
-piles: (need 10, rated 20, real 5, time 10) and (need 30, rated 40, real 5,
-time 30); limit 100, offline 0.
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
+      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build --target test_iems_ev_alloc_base -j"$(nproc)"
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib \
+  ctest --test-dir build -R 'test_iems_ev_alloc_base' --output-on-failure
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_alloc_base
 
-```
-charging_count = 2, total_need = 40, avg_demand = 20, avg_rated = 30
-all_time = 10 + 30 = 40
-w0 = 1 + 2*(10/20) + 0.8*20/30 + 1.5*(10/40) + 2.5*min(1,10/20)
-   = 1 + 1 + 8/15 + 3/8 + 5/4 = 499/120 = 4.158333333...
-w1 = 1 + 2*(30/20) + 0.8*40/30 + 1.5*(30/40) + 2.5*min(1,30/40)
-   = 1 + 3 + 16/15 + 9/8 + 15/8 = 121/15 = 8.066666666...
-total_weight = 499/120 + 968/120 = 1467/120 = 12.225
-assigned0 = min(100*(499/120)/(1467/120), 10) = min(34.01499..., 10) = 10
-assigned1 = min(100*(968/120)/(1467/120), 30) = min(65.98500..., 30) = 30
-remaining = 100 - 0 - 40 = 60
+python3 ci/scripts/check_no_dynamic_memory.py --root .
+python3 ci/scripts/check_stack_usage.py --root .
+python3 ci/scripts/check_alloc_null.py --root .
+python3 ci/scripts/check_component_boundary.py --root .
+python3 ci/scripts/check_plane_isolation.py --root .
 ```
 
-### A1b (power_remain does not decrement; input-order decrement is 64.76)
+### Red first (`113ee2ad`, stub returns OK and writes nothing)
 
-same piles with pile1 need 80.
-
-```
-avg_demand = 90/2 = 45, avg_rated = 30, all_time = 40
-w0 = 1 + 2*(10/45) + 16/30 + 3/8 + 5/4 = 1297/360 = 3.602777777...
-w1 = 1 + 2*(80/45) + 32/30 + 9/8 + 5/2 = 3329/360 = 9.247222222...
-total_weight = 4626/360 = 12.85
-assigned0 = min(100*(1297/360)/(4626/360), 10) = min(28.0372..., 10) = 10
-assigned1 = min(100*(3329/360)/(4626/360), 80) = 166450/2313
-          = 71.962818849...
-remaining = 100 - 10 - 71.962818849... = 41720/2313 = 18.037181150...
-```
-
-The ticket rounds assigned1 to 71.96; the test asserts the exact fraction. A
-decrementing power_remain in input order assigns pile0 10 first, then
-`90 * 9.247222... / 12.85 = 64.766536...` to pile1, exactly the ticket's 64.76
-(A8(c) mutation). The fixed-remain answer 71.962819 is what A1b asserts.
-
-### A1c (extreme legal doubles)
-
-single pile need=rated=1e308, real 1, time 1, limit 100:
+Configure rc=0, build rc=0. Focused run rc=15, all 15 tests fail; ctest rc=8:
 
 ```
-avg_demand = 1e308, avg_rated = 1e308, all_time = 1, start = 1, util = 1
-weight = 1 + 2*(1e308/1e308) + 0.8*1e308/1e308 + 1.5 + 2.5
-       = 1 + 2 + 0.8 + 1.5 + 2.5 = 7.8
-assigned = min(100 * (7.8/7.8), 1e308) = 100, remaining = 0
-```
-
-two piles need=rated=8e307, real 1, time 1 each, limit 1e308:
-
-```
-total_need = 1.6e308, avg_demand = avg_rated = 8e307, all_time = 2
-start = 0.5, util = 1
-weight = 1 + 2*(8e307/8e307) + 0.8*8e307/8e307 + 0.75 + 2.5
-       = 1 + 2 + 0.8 + 0.75 + 2.5 = 7.05 each; total_weight = 14.1
-share = 1e308 * (7.05/14.1) = 1e308 * 0.5 = 5e307 each
-assigned = 5e307 each (below need 8e307), sum = 1e308, remaining = 0
-```
-
-Multiply-first goes wrong: `2.0 * 1e308` is inf, so the single-pile weight is
-inf and the share becomes `100 * (inf/inf)` = NaN; the finite guard then returns
-BAD_CONFIG instead of 7.8/100. In the pair case the multiply-first share
-`1e308 * 7.05` overflows to inf and `min(inf, 8e307)` caps at 8e307, not 5e307.
-Mutation g reproduces the old order and A1c goes red.
-
-### A1d (subnormal underflow representation limit)
-
-three piles: p0 need = min_subnormal, rated 0, real 1; p1/p2 need 0, rated 0,
-real 1; all times 0; limit 100.
-
-```
-total_need = min_subnormal = 4.9406564584124654e-324
-total_need / 3 underflows to 0, so avg_demand == 0 and the demand term is
-skipped by the avg_demand > 0 guard
-avg_rated = 0, all_time = 0 -> start = 1, util = 0
-weight = 1 + 0 + 0 + 1.5 + 0 = 2.5 for each pile; total_weight = 7.5
-assigned0 = min(100*(2.5/7.5), min_subnormal) = min_subnormal
-assigned1 = assigned2 = 0 (need 0)
-remaining = 100 - min_subnormal = 100 (rounds back)
-```
-
-### A5 (all_time includes valid offline piles)
-
-A1 piles plus a valid offline pile (time 100, real 0). `charging_count` stays
-2 and the offline pile's weight is 0, but `all_time = 140`.
-
-```
-w0 = 1 + 1 + 8/15 + 1.5*(10/140) + 1.25 = 817/210 = 3.890476190...
-w1 = 1 + 3 + 16/15 + 1.5*(30/140) + 1.875 = 6101/840 = 7.263095238...
-```
-
-Excluding the offline pile from the denominator would give all_time 40 and
-w0 = 4.158333, which A5 catches.
-
-Independent check: the property oracle recomputes every factor from the same
-rule text with a selection-sort traversal and a different expression grouping;
-it shares no helper with the implementation. Order is deliberately different
-and unobservable.
-
-## Build and focused tests
-
-Configure (ticket command):
-
-```
-$ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
-    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON                        # rc=0
-```
-
-Red run (rejecting stub, first round):
-
-```
-$ cmake --build build --target test_iems_ev_alloc_avg -j$(nproc)   # rc=0
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-    -R 'test_iems_ev_alloc_avg' --output-on-failure                # rc=8
-[==========] tests: 9 test(s) run.
+[==========] tests: Running 15 test(s).
+A9 property cases=10000 failing_cases=10000 failures=100313
+[==========] tests: 15 test(s) run.
 [  PASSED  ] 0 test(s).
-0% tests passed, 1 tests failed out of 1
+ 15 FAILED TEST(S)
 ```
 
-Green run at `bcbe4bb2` (11/11 functions; the focused ctest command is rc=0):
+Raw: `/tmp/p5-03c-ev-alloc-base-verify/red-build.log`,
+`red-direct.log`, `red-ctest.log`.
+
+### Green (`205233e1`, rerun at `92a3966f`)
+
+At `205233e1` the 15-test suite passed. At `92a3966f` the same binary runs
+21 tests (the 15 original plus A9a-A9f), direct rc=0 and focused ctest rc=0:
 
 ```
-$ cmake --build build --target test_iems_ev_alloc_avg -j$(nproc)   # rc=0, 0 warnings
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-    -R 'test_iems_ev_alloc_avg' --output-on-failure                # rc=0
-1/1 Test #158: test_iems_ev_alloc_avg ...........   Passed    0.02 sec
+[==========] tests: 21 test(s) run.
+[  PASSED  ] 21 test(s).
+A9 property cases=10000 failing_cases=0 failures=0
+
+1/1 Test #158: test_iems_ev_alloc_base ..........   Passed    0.04 sec
 100% tests passed, 0 tests failed out of 1
 ```
 
-Direct binary at the revised contract (key lines; every weight factor is
-printed for A1/A1b/A2/A4/A5 and the new cases):
+Raw: `green-build.log`, `green-direct.log`, `green-ctest.log` (15),
+`newvectors-format-direct.log` (21), `final-ctest.log`. Every vector prints
+each pile in and out plus the independent model's stage counters, for
+example:
 
 ```
-A1  weight[0]=4.15833 assigned[0]=10    weight[1]=8.06667 assigned[1]=30    remaining=60
-A1b weight[0]=3.60278 assigned[0]=10    weight[1]=9.24722 assigned[1]=71.9628 remaining=18.0372
-A1c single: status=0 weight[0]=7.8 assigned[0]=100 remaining=0
-A1c pair:   status=0 weight[0]=7.05 weight[1]=7.05 assigned=5e+307 each remaining=0
-A1d:        status=0 weight=2.5 each assigned[0]=4.94066e-324 remaining=100
-A2 weight[0]=0 assigned[0]=0 (real_power 0)
-A3 status=0 no_weight=1 remaining=75 (limit 100, offline 25)
-A4 weight[0]=4.5 assigned[0]=10 (rated 0 -> util 0, all_time 0 -> start 1)
-A5 weight[0]=3.89048 weight[1]=7.2631 weight[2]=0 remaining=60
-A7 property cases=10000 failing_cases=0 failures=0
-[  PASSED  ] 11 test(s).
+A1 limit=100.000 offline=0.000 count=2
+  in pile[0] ... need=50.000 rated=60.000 min=10.000 assigned=2.000 real=1.000 timeA=10 timeB=0
+  in pile[1] ... need=40.000 rated=40.000 min=5.000 assigned=3.000 real=1.000 timeA=20 timeB=0
+  stages available=95.000 budget=100.000 idle_pool=10.000 min_filled=2 min_zeroed=0 need_filled=2 trim_min=0 paused=0 idle_hits=0
+  out pile[0] ... assigned=50.000
+  out pile[1] ... assigned=40.000
+  -> remaining=10.000 idle_count=0
 ```
 
-Red evidence for the overflow fix: mutation g restores the pre-fix
-multiply-first order on the fixed code and A1c goes red (`A1c` single returns
-status=1 BAD_CONFIG instead of weight 7.8/assigned 100; rc=1).
+## Hand-derived expectations, before the implementation ran
 
-Raw logs: `/tmp/p5-03c-ev-alloc-avg-verify/red-ctest.log`,
-`green-ctest.log`, `green-direct.log`, `red-amendment.log`,
-`green-amendment.log`, `amendment2-build.log`, `amendment2-test.log`,
-`amendment2-ctest.log`, `tip-ctest.log`.
+The derivation column uses only the ticket rules and v3 lines above. A1-A8
+expected values were written into the red test commit before any green code
+existed. A9a-A9f were added after interrogation, derived from the same rules
+before the paired mutations below; those runs prove each vector is live.
 
-Case counts: 11 cmocka test functions (A1, A1b, A1c, A1d, A2, A3, A4, A5,
-A6 bad-config, A6 legal edges, A7) and 10,000 generated property groups. A6
-covers each remaining input double field with a NaN and a negative value
-(12 cases), both negative charge times, NULL io/piles/weight/assigned, count
-31, count 30 legal, count 0 legal, and NULL optional outputs. The property test
-asserts the independent oracle for every pile's weight and assignment plus
-remaining, no_weight, determinism, the non-negative bounds, and the
-sum + remaining invariant; 0 counterexamples, 0 failing cases.
+| Vector | Derivation | Expected |
+| --- | --- | --- |
+| A1 | available = 100 - 0 - (2+3) = 95; budget = 95 + (2+3) = 100; order [1,0]; min P1 5 (spend 2), P0 10 (spend 8), budget 90; need P1 40 (spend 35), P0 50 (spend 40), budget 15; total 90 <= 100.01; real != 0 so no idle hits | [50, 40], remaining 10, idle 0 |
+| A2 | available = 10; budget = 10; min P0 6, P1 gap 6 > 4 so P1 = 0 and its old 0 stays in budget; need P0 gap 4 <= 4 so P0 = 10, P1 gap 10 does not fit | [10, 0], remaining 0, idle 0 |
+| A2b | order [0,1]; budget 10; min 0 so no minimum fill; need P0 gap 6 fits (budget 4), P1 gap 8 does not; reversed order would give [0, 8] | [6, 0], remaining 4 |
+| A2c | available = 14 - 3 = 11; budget = 11 + 3 = 14; order [0,1,2]; min all three 5 (spend 12, budget 2); need P0 6 (budget 1), P1 6 (budget 0), P2 gap 1 does not fit; total 17 > 14.01; trim P1 to 5 (16), P0 to 5 (15); pause P2 to 0 (10) | [5, 5, 0], remaining 4 |
+| A3 | available = 100 - 110 = 0 clamped; no min or need change; total 110 > 100.01; tail P1 60 > 50 -> 50, total 100 | [50, 50], remaining 0 |
+| A3b | total 120 > 100.01; tail-first trims P1 30 -> 10 and stops at total 100; a head-first trim would stop at [50, 30] | [90, 10], remaining 0 |
+| A4 | total 12 > 10.01; no pile is above min; pause walks the tail and sets P1 6 -> 0, total 6 | [6, 0], remaining 4 |
+| A5 | limit 24; available 24; min both 7 (budget 10); need gaps 43 do not fit; total2 14; idle 10 > 7, so both idle piles take 7 and idle is not decremented | [7, 7], remaining 10, idle 2 |
+| A5t | the ticket's literal limit 100; min both 7, budget 86; need gaps 43 fit, so both are 50; total2 100; idle 0; step 7 sets both to 0 because 0 > 7 is false | [0, 0], remaining 100, idle 2 |
+| A5b | limit 14; min 7 (budget 7); total2 7; idle 7; v3 strict `idle > min` is false, so the pile is set to 0 | [0], remaining 14, idle 1 |
+| A6 | available = 64 - 20 - 40 = 4; P3 min gap 1 fits; total 61; total2 = 20 + 5 + 30 + 10 + 1 = 66; idle 0; the offline pile keeps 5, P3 is set to 0 | [5, 30, 10, 0], remaining 4, idle 1 |
+| A9a | limit 10; three online piles need=min=6, in=0, times 10/20/30; order p2,p1,p0; p2 takes 6 (budget 4), p1 and p0 gaps 6 do not fit; input order would give [6,0,0] | [0, 0, 6], remaining 4, idle 0 |
+| A9b | limit 10; p0 max time 50 (A10, B50), p1 max time 20; order [0,1]; p0 takes 6, p1 gap 6 does not fit; a timeA-only key would give [0,6] | [6, 0], remaining 4, idle 0 |
+| A9c | limit 3; one pile in 2, min 6, need 6; available 1, budget 1 + 2 = 3; gap 4 > 3 so the pile is cleared to 0; keeping the old value would leave 2 | [0], remaining 3, idle 0 |
+| A9d | limit 10, offline 6; one pile in 6, min 0, need 6; total 6 + 6 = 12 > 10.01, trim to 0; dropping the offline term leaves 6 | [0], remaining 4, idle 0 |
+| A9e | limit 10; one pile in=need=10.005, min 0; total 10.005 <= 10.01, no trim; dropping the tolerance trims to 0 | [10.005], remaining 0, idle 0 |
+| A9f | limit 10, offline 4; three paused piles need=min=in [7,4,3], real 0, times 40/30/20; total 18 > 10.01 pauses all to 0; total2 4, idle 6; step 7 writes 0, 4, 3 and does not decrement, so the final total is 11 > 10 | [0, 4, 3], remaining 0, idle 3 |
 
-## Mutations (A8, re-run under the revised contract)
+A1 note: the ticket's numbers are unchanged. A2's times are chosen as 20 and
+10 so pile 0 leads, matching the ticket text. A3's insertions equal min so
+the trim vector is isolated. A4's equal times pin the index tie-break.
 
-Applied to `bcbe4bb2`, the focused target rebuilt and the binary run directly,
-then `git checkout -- cmd/iems/iems_ev_alloc_avg.c` and the green run repeated.
-Direct-binary rc is the number of failed test functions (cmocka); every restore
-was rc=0 with `[ PASSED ] 11 test(s)`.
+## Property test (A9)
 
-| id | mutation | observed red | mutant rc | restored | log |
-| --- | --- | --- | --- | --- | --- |
-| a | demand coefficient 2.0 -> 1.0 | A1 w0 3.658333 vs 4.158333; A1b, A2, A4, A5, A1c, A7 | 7 | 0 | `mutation-a.log` |
-| b | all_time denominator counts only online piles | A5 w0 4.158333 vs 3.890476; A7 | 2 | 0 | `mutation-b.log` |
-| c | power_remain decrements in input order | A1b assigned1 **64.766536 vs 71.962819** (pile0 keeps 10); A1 remaining 20 vs 60; A1c pair assigned1 2.5e307 vs 5e307; A2, A4, A5, A7 | 7 | 0 | `mutation-c.log` |
-| d | idle (real_power 0) pile keeps a weight | A2 idle weight 5.8 vs 0; A3 w0 5.8 vs 0; A7 | 3 | 0 | `mutation-d.log` |
-| e | util no longer clamped to 1 | A1b w1 11.747222 vs 9.247222; A7. A1 stays green: its 0.5/0.75 ratios do not trigger the clamp | 2 | 0 | `mutation-e.log` |
-| f | drop negative charge-time validation | A6 red on `time_a negative` (then `time_b negative`) | 1 | 0 | `mutation-f.log` |
-| g | multiply-first demand term and share (the pre-fix order) | A1c single returns BAD_CONFIG (status=1) instead of weight 7.8/assigned 100; rc=1 | 1 | 0 | `mutation-g.log` |
-| h | drop the finite-output guard | **survives, rc=0**; see deviation 5 | 0 | 0 | `mutation-h.log` |
+10,000 deterministic cases with a fixed xorshift64 seed. Counts include 0, 1
+and 30 piles (every 991st, 997th and 1000th case) and random 0..30
+otherwise. Values mix boundary constants, random reals, negative needs,
+frequent time ties, and offline totals above the limit. Per case the test
+asserts, with an independent model that uses selection sort and separately
+written stages:
 
-All logs live under `/tmp/p5-03c-ev-alloc-avg-verify/` and include the applied
-diff, the mutant test output, and the restored green run.
+- OK status on both calls, bit-identical assigned values, remaining and
+  idle_count (determinism on fresh copies of the input),
+- exact agreement with the model's assigned values, remaining and idle_count,
+- every non-assigned field unchanged, and invalid or offline piles keep their
+  input assigned,
+- assigned finite and non-negative, remaining non-negative and equal to
+  `max(limit - offline_total - sum(assigned valid && !offline), 0)`,
+- `idle_count <= count`.
 
-## Guards (A9)
+Result: `A9 property cases=10000 failing_cases=0 failures=0`.
 
-```
-$ python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
-$ python3 ci/scripts/check_stack_usage.py --root .         # rc=0
-$ python3 ci/scripts/check_alloc_null.py --root .          # rc=0
-$ python3 ci/scripts/check_component_boundary.py --root .  # rc=0
-$ python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
-```
+The property model is a second implementation, but it reads the same spec as
+the module. Five clauses therefore need hand vectors: the sort is live,
+`max(timeA, timeB)` is used, a failed minimum fill clears an old assigned,
+the over-limit total includes `offline_total`, and the `+0.01` tolerance is
+live. A9a-A9e are those vectors, A9f pins the idle-over-limit consequence,
+and the paired mutations below show each one goes red when the module and the
+model are edited together.
 
-Last lines:
+## Guards (A11)
 
-```
-[ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-[STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-[ALLOC_NULL_GUARD] No violations.
-[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
-[PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-```
+Final run on the committed tree, all rc=0:
 
-Raw log: `/tmp/p5-03c-ev-alloc-avg-verify/guards.log`.
+| Guard | rc | Final line |
+| --- | --- | --- |
+| `check_no_dynamic_memory.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+| `check_stack_usage.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+| `check_alloc_null.py --root .` | 0 | `No violations.` |
+| `check_component_boundary.py --root .` | 0 | `clean. Baseline owners: none` |
+| `check_plane_isolation.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
 
-## Deviations and residuals
+Raw: `/tmp/p5-03c-ev-alloc-base-verify/final-guard-*.log`. The earlier run on
+the same source is in `guard-*.log`, also rc=0.
 
-1. **Ticket A8(e) mispredicts its catcher.** A8(e) says "util 不 clamp 1 -> A1
-   红", but A1's util ratios are 10/20 = 0.5 and 30/40 = 0.75, both below 1, so
-   removing the clamp cannot change A1. The mutation reddens A1b (80/40 = 2)
-   and A7; A1 stays green because its ratios do not trigger the clamp.
-2. **A1b rounding.** The ticket states assigned1 = 71.96 (2 decimals); the
-   exact spec value is 71.962818849.... The test asserts the exact fraction.
-3. **Negative charge durations (resolved).** Rule 7 was corrected on 2026-11-28
-   to make a negative `charge_time_a_s`/`charge_time_b_s` BAD_CONFIG. Red
-   `62f4ae6d`, green `5b380165`, mutation f proves A6 catches a regression.
-4. **Dead sort removed.** The descending-weight traversal and tie-break had no
-   observable effect; an interrogation mutant that removed them survived, so
-   they are gone. Piles are visited in input order and every output is
-   index-keyed. A8(c)'s 64.76 is now the input-order decrement result
-   (assigned1 = 64.766536, assigned0 stays 10), not the old 7.86.
-5. **Finite guard is defense in depth (mutation h survives).** With divide-first
-   and validated inputs, weight is bounded by `1 + 2*30 + 0.8*30 + 1.5 + 2.5`
-   = 89, total_weight by 30*89 = 2,670, and the share ratio by 1, so no legal
-   input reaches a non-finite output: mutation h has no observable effect today.
-   The guard costs one `isfinite` loop and fails closed if an overflow-producing
-   operation is reintroduced; mutation g shows it firing on the old
-   multiply-first order. A1c pins the guard's contract.
-6. **F3 subnormal representation limit.** `total_need / charging_count` can
-   underflow to 0; the `avg_demand > 0` guard skips the term. A1d pins the
-   behavior and the header documents it as a double limit, not a defect. No
-   exact real arithmetic is attempted.
-7. **Diff size.** 1,129 inserted lines across the five code/CMake files at the
-   final tree (header 116, implementation 130, test 879, four CMake lines).
-   This exceeds the ticket's "diff 预期 <400 行"; the bulk is the required
-   A1-A7 cases, A1c/A1d extremes, per-field BAD_CONFIG table, factor printing
-   and the independent 10k oracle. No production module is modified.
-8. **`count > 30` output zeroing.** BAD_CONFIG zeroes `min(count, 30)` entries
-   of each non-NULL per-pile output so a caller that sized by the module cap is
-   not written past; the test pins that index 30 stays untouched.
-9. **Process.** The installed pstack 0.15.36 plugin ships skills but no
-   `playbooks/` directory, so the Feature playbook could not be read; the
-   ticket's red-first, mutation, guard and verify.md process was followed
-   directly.
-10. Not run, per the ticket and parent brief: full ctest, architecture gates,
-    ASAN/UBSAN/TSAN, fanalyzer, anything under `/home/edge/EdgeC`. No push, no
-    merge, `/home/edge/test-platform` untouched.
+## Mutations (A10)
 
-## Files
+### Implementation-only A10 mutations, rerun on the 21-test suite
 
-- `/tmp/iems-p5-03c-ev-alloc-avg/wt/cmd/iems/iems_ev_alloc_avg.h` (new contract)
-- `/tmp/iems-p5-03c-ev-alloc-avg/wt/cmd/iems/iems_ev_alloc_avg.c` (new implementation)
-- `/tmp/iems-p5-03c-ev-alloc-avg/wt/tests/test_iems_ev_alloc_avg.c` (new tests)
-- `/tmp/iems-p5-03c-ev-alloc-avg/wt/cmd/iems/CMakeLists.txt` (add source)
-- `/tmp/iems-p5-03c-ev-alloc-avg/wt/tests/CMakeLists.txt` (add test target)
-- `/tmp/iems-p5-03c-ev-alloc-avg/wt/verify.md` (this file)
+Each mutation was applied alone to `cmd/iems/iems_ev_alloc_base.c`, built,
+run red, then restored with `git checkout -- cmd/iems/iems_ev_alloc_base.c`,
+rebuilt and run green. Every mutant run was a direct run with a non-zero rc;
+every restored run was 21/21 green with 0 property counterexamples. Patches
+are the exact `git diff` of the mutation. Logs use the
+`mutation-<letter>-rerun` prefix in
+`/tmp/p5-03c-ev-alloc-base-verify/`; the first run on the 15-test suite is
+kept under the `mutation-<letter>-` prefix.
+
+| # | Mutation | Patch | Red tests | Property counterexamples |
+| --- | --- | --- | --- | --- |
+| a | minimum fill drops the old assigned from the budget | `mutation-a-min-budget-drops-old.patch` | A2c, A9 | 1673 cases |
+| b | need fill walks the order backwards | `mutation-b-need-fill-reversed.patch` | A2b, A9 | 113 cases |
+| c | trim-to-min walks from the head | `mutation-c-trim-from-head.patch` | A3b, A9 | 638 cases |
+| d | pause leaves assigned alone | `mutation-d-pause-keeps-assigned.patch` | A2c, A4, A9f, A9 | 6171 cases |
+| e | idle pool decremented after each pile | `mutation-e-idle-decrements.patch` | A5, A9f, A9 | 42 cases |
+| f | charge-time order ascending | `mutation-f-sort-ascending.patch` | A2, A2b, A2c, A3b, A9a, A9b, A9f, A9 | 2193 cases |
+
+### Paired shared-reading mutations (revised A9)
+
+The property oracle lives in the test file and shares the spec reading with
+the module, so an edit applied to both leaves the property green. For each of
+the five clauses, the paired edit was applied to the module and to
+`reference_run`, built, run, then restored with
+`git checkout -- cmd/iems/iems_ev_alloc_base.c tests/test_iems_ev_alloc_base.c`.
+Patch files are `paired-p1..p6-*.patch`; logs are `paired-p*-build.log`,
+`paired-p*-log.log` and `paired-p*-restored.log`.
+
+| Paired edit | Red hand vector | Property |
+| --- | --- | --- |
+| sort ignored, input order kept | A9a | 0 counterexamples |
+| `max(timeA, timeB)` replaced by timeA only | A9b | 0 counterexamples |
+| failed minimum fill keeps the old assigned | A9c | 0 counterexamples |
+| over-limit total drops `offline_total` | A9d, A9f | 0 counterexamples |
+| `+0.01` tolerance removed | A9e | 0 counterexamples |
+| idle pool decremented | A5, A9f | 0 counterexamples |
+
+Every paired run left only the named hand vectors red; every restore was
+21/21 green. This is the revised ticket A9's paired-counterexample
+requirement.
+
+The revised A10 points at A2c, A2b, A3b, A4, A5 and A2, all of which this
+suite pins. A1 and A3 alone would not observe the edits (A1's budget 95 still
+covers every gap; A3 has only one pile above min), which is why A2c and A3b
+exist. Mutation f also turns A2 red because A2's 20/10 times make the walk
+order observable.
+
+## Deviations, choices and residuals
+
+- The earlier A5 line was arithmetically inconsistent with its own rules and
+  v3. With limit=100, min=7, need=50 and in=0, rule 4 makes both piles 7,
+  rule 5 makes both 50 (budget 86 and 43), so total2 is 100 and step 7 sees
+  idle 0 and writes 0, not 7. The revised ticket now uses limit=24 to
+  reproduce the intended [7, 7] and the no-decrement behavior, and adds A5t
+  to pin the literal input's spec-derived [0, 0] with remaining 100. The
+  suite matches the revised text.
+- The red commit's A5t assertion first expected remaining 0, another
+  arithmetic slip (step 7 zeroes the piles, so the post-call sum is 0). The
+  green commit corrected the test to 100; the implementation was already
+  correct and the independent model agreed.
+- The idle step does not decrement `idle` (v3 fact). Several idle piles can
+  each take min, and the resulting sum can exceed the limit. A5 pins the
+  no-decrement case and A9f pins the over-limit consequence (offline 4, idle
+  pool 6, final total 11 > limit 10).
+- The idle loop uses `i < count`; v3's `i <= num` is a deliberate
+  out-of-bounds read not copied. A7 pins the last pile and count 31.
+- A pile that fails the minimum fill is set to 0 and its old assigned stays
+  in the budget (v3 fact). The header documents it; A2 shows the zeroed pile
+  and the later need fill using the remaining budget.
+- Step 7's total2 sums every valid pile, offline included (v3 fact). A6
+  chooses limit 64 so excluding the offline assigned would flip the idle
+  pool from 0 to 3 and change P3 from 0 to 1.
+- BAD_CONFIG leaves the piles untouched and zeroes the outputs. It rejects
+  NULL io or piles, count above 30, non-finite limit/offline/need/rated/min/
+  assigned/real, and negative limit/offline/min/rated/assigned/real. Negative
+  finite need is legal per ticket rule 9 and is pinned in the legal-edge
+  test. count 0 with a non-NULL piles pointer is OK.
+- Tie-break is ascending original index on equal charge time, per ticket rule
+  2; v3's qsort is unstable. This is the documented reproducibility
+  deviation, shared with the FCFS slice.
+- Stage counters are printed by the independent test model. The public API
+  exposes only assigned, remaining and idle_count, per the ticket data shape.
+  Counters are evidence, not asserted behavior.
+- Diff size is 1284 added code lines (header 106, source 156, CMake 4, tests
+  1018), above the ticket's under-450 expectation. The test oracle, the
+  per-pile logging, the bad-config table and the six clause vectors account
+  for it; no gate enforces the number. `verify.md` adds 237 lines and
+  replaces the inherited PF-cycle file.
+- Not run, per the ticket's non-goals: full ctest, other gates, ASAN/UBSAN/
+  TSAN, v3 trace parity, coordinator/app wiring, FCFS or average arms.
+- The five shared-reading clauses are pinned by A9a-A9e and the paired
+  mutation table. The interrogator's idle-over-limit struct was recovered
+  from `/tmp/p5-03c-ev-alloc-base-verify/interrogate-probe-idle-overlimit.c`
+  and is A9f.
+- AGENTS.md independent-expectation rule: A1-A8 were written before the green
+  implementation, and A9a-A9f were derived from the same rules before the
+  paired mutations. A verifier should still independently derive one vector,
+  for example A1 [50, 40] / remaining 10, A4 [6, 0] / remaining 4, or A9f
+  [0, 4, 3] / idle 3, from the ticket and `evhub_management.c:95-260`.
