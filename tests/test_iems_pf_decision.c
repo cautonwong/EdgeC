@@ -625,6 +625,8 @@ static void test_property_10k(void **state) {
         if (i > 0 && (r % 499u) == 0u) {
             st.state = (iems_pf_status_t)(rng_next() % 4u);
             st.timer = ((rng_next() & 1u) != 0u) ? now + 1u : 0u;
+            st.standby_settle_ms =
+                ((rng_next() & 1u) != 0u) ? (now == UINT64_MAX ? UINT64_MAX : now + 1u) : 0u;
             st.last_ts = now;
         }
 
@@ -639,6 +641,7 @@ static void test_property_10k(void **state) {
         if (d.q_target_kvar != again.q_target_kvar || d.state != again.state ||
             d.reason != again.reason || d.next_state.state != again.next_state.state ||
             d.next_state.timer != again.next_state.timer ||
+            d.next_state.standby_settle_ms != again.next_state.standby_settle_ms ||
             d.next_state.q_last != again.next_state.q_last ||
             d.next_state.last_ts != again.next_state.last_ts) {
             violations++;
@@ -656,6 +659,22 @@ static void test_property_10k(void **state) {
         if (d.reason == IEMS_PF_REASON_WAITING_START && d.state != IEMS_PF_STATE_STANDBY) {
             violations++;
         }
+        /* armed lives only in a STANDBY next_state and waits without touching
+         * either timer. */
+        if (d.next_state.standby_settle_ms != 0u && d.next_state.state != IEMS_PF_STATE_STANDBY) {
+            violations++;
+        }
+        if (d.reason == IEMS_PF_REASON_WAITING_SETTLE &&
+            (d.state != IEMS_PF_STATE_STANDBY ||
+             d.next_state.standby_settle_ms != prev.standby_settle_ms ||
+             d.next_state.timer != prev.timer)) {
+            violations++;
+        }
+        if (d.reason == IEMS_PF_REASON_OVER_COMPENSATED &&
+            (d.state != IEMS_PF_STATE_RUNNING || d.next_state.timer != 0u ||
+             d.next_state.standby_settle_ms != 0u)) {
+            violations++;
+        }
 
         if (d.state == IEMS_PF_STATE_RUNNING) {
             double qt = fabs(in.p_kw) * qt_095;
@@ -663,7 +682,9 @@ static void test_property_10k(void **state) {
             double edge = qt - q_tol;
             if (!isfinite(d.q_target_kvar)) violations++;
             if (fabs(d.q_target_kvar) > qt + EPS) violations++;
-            if (fabs(in.q_kvar) <= qt) violations++; /* RUNNING is out of band */
+            /* RUNNING is normally out of band; the in-band over-compensation
+             * migration is the one in-band RUNNING entry. */
+            if (fabs(in.q_kvar) <= qt && !(fabs(in.pf) > 0.97)) violations++;
             if (in.q_kvar != 0.0 && d.q_target_kvar != 0.0 &&
                 ((d.q_target_kvar > 0.0) != (in.q_kvar > 0.0))) {
                 violations++;
@@ -673,7 +694,8 @@ static void test_property_10k(void **state) {
             }
         } else if (d.state == IEMS_PF_STATE_STANDBY &&
                    (d.reason == IEMS_PF_REASON_ENABLED || d.reason == IEMS_PF_REASON_IN_BAND ||
-                    d.reason == IEMS_PF_REASON_WAITING_START)) {
+                    d.reason == IEMS_PF_REASON_WAITING_START ||
+                    d.reason == IEMS_PF_REASON_WAITING_SETTLE)) {
             /* Hold states emit the last dispatched Q (0 on the first tick). */
             if (d.q_target_kvar != prev.q_last) violations++;
         } else if (d.q_target_kvar != 0.0) {
@@ -688,8 +710,10 @@ static void test_property_10k(void **state) {
             if (d.state != IEMS_PF_STATE_STANDBY) violations++;
         }
 
-        /* RUNNING may only be entered after the delay elapsed (or delay 0). */
-        if (d.state == IEMS_PF_STATE_RUNNING && prev.state == IEMS_PF_STATE_STANDBY) {
+        /* RUNNING may only be entered after the delay elapsed (or delay 0), or
+         * immediately through the in-band over-compensation migration. */
+        if (d.state == IEMS_PF_STATE_RUNNING && prev.state == IEMS_PF_STATE_STANDBY &&
+            d.reason != IEMS_PF_REASON_OVER_COMPENSATED) {
             if (prev.timer == 0u) {
                 if (cfg.start_delay_s != 0) violations++;
             } else {
@@ -988,6 +1012,276 @@ static void test_target_property_10k(void **state) {
     assert_int_equal(violations, 0);
 }
 
+/* --- P5-03c PF-fix-C: STANDBY over-compensation and 5 s backoff --- */
+
+/* A1: in-band over-compensation migrates STANDBY -> RUNNING immediately,
+ * without the start delay. qt = 25.062362435, Q=10 in band,
+ * pf = 100/sqrt(10100) = 0.99503719 > 0.97+0.02. */
+static void test_a1_in_band_over_compensated(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    cfg.pf_target = 0.97;
+    cfg.pf_deadband = 0.02;
+    cfg.start_delay_s = 2;
+    iems_pf_state_t st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    st.q_last = 7.0;
+    iems_pf_input_t in = sample(1000, 100.0, 10.0, 0.99503719, true);
+
+    iems_pf_decision_t d = iems_pf_evaluate(&cfg, &st, &in);
+    printf("A1: state=%d reason=%d q=%.17g timer=%llu armed=%llu\n", (int)d.state, (int)d.reason,
+           d.q_target_kvar, (unsigned long long)d.next_state.timer,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_OVER_COMPENSATED);
+    assert_float_equal(d.q_target_kvar, 10.0, EPS);
+    assert_float_equal(d.next_state.q_last, 10.0, EPS);
+    assert_int_equal(d.next_state.timer, 0);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+}
+
+/* A2: the over-compensation criterion is strict; the exact boundary does not
+ * migrate, and a zero deadband makes the raw difference enough. */
+static void test_a2_over_compensation_boundary(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    cfg.pf_target = 0.97;
+    cfg.pf_deadband = 0.02;
+    cfg.start_delay_s = 2;
+    iems_pf_state_t st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    st.q_last = 7.0;
+    iems_pf_input_t in = sample(1000, 100.0, 10.0, 0.99, true);
+    iems_pf_decision_t d;
+
+    /* |pf| == target + deadband -> in band, no migration. */
+    d = iems_pf_evaluate(&cfg, &st, &in);
+    printf("A2-0.99: state=%d reason=%d armed=%llu\n", (int)d.state, (int)d.reason,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_IN_BAND);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+
+    in.pf = 0.9900001;
+    d = iems_pf_evaluate(&cfg, &st, &in);
+    printf("A2-above: state=%d reason=%d q=%.17g\n", (int)d.state, (int)d.reason,
+           d.q_target_kvar);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_OVER_COMPENSATED);
+    assert_float_equal(d.q_target_kvar, 10.0, EPS);
+
+    cfg.pf_deadband = 0.0;
+    in.pf = 0.98;
+    d = iems_pf_evaluate(&cfg, &st, &in);
+    printf("A2-deadband0: state=%d reason=%d\n", (int)d.state, (int)d.reason);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_OVER_COMPENSATED);
+}
+
+/* A6: the 5 s overshoot backoff is strict <; at exactly 5000 ms it ends and
+ * restarts the start delay from that tick. */
+static void test_a6_standby_settle_timeline(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    cfg.pf_target = 0.97;
+    cfg.pf_deadband = 0.02;
+    cfg.start_delay_s = 2;
+    iems_pf_state_t st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    st.q_last = 5.0;
+    st.standby_settle_ms = 100001; /* overshoot at t=100000 */
+    iems_pf_input_t in = sample(0, 100.0, 40.0, 0.9, true); /* out of band */
+    iems_pf_decision_t d;
+
+    const uint64_t waiting[] = {101000, 102000, 103000, 104000, 104999};
+    for (size_t i = 0; i < sizeof waiting / sizeof waiting[0]; i++) {
+        in.now_ms = waiting[i];
+        d = eval_next(&cfg, &st, &in);
+        printf("A6-wait t=%llu state=%d reason=%d q=%.17g timer=%llu armed=%llu\n",
+               (unsigned long long)waiting[i], (int)d.state, (int)d.reason, d.q_target_kvar,
+               (unsigned long long)d.next_state.timer,
+               (unsigned long long)d.next_state.standby_settle_ms);
+        assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+        assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_SETTLE);
+        assert_float_equal(d.q_target_kvar, 5.0, EPS);
+        assert_int_equal(d.next_state.timer, 0);
+        assert_int_equal(d.next_state.standby_settle_ms, 100001);
+    }
+
+    in.now_ms = 105000; /* elapsed == 5000 ends the wait */
+    d = eval_next(&cfg, &st, &in);
+    printf("A6-end t=105000 state=%d reason=%d timer=%llu armed=%llu\n", (int)d.state,
+           (int)d.reason, (unsigned long long)d.next_state.timer,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_int_equal(d.next_state.timer, 105001);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+
+    in.now_ms = 106000;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_int_equal(d.next_state.timer, 105001);
+
+    in.now_ms = 107000; /* start delay 2000 elapsed */
+    d = eval_next(&cfg, &st, &in);
+    printf("A6-run t=107000 state=%d reason=%d q=%.17g\n", (int)d.state, (int)d.reason,
+           d.q_target_kvar);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_RUNNING);
+    assert_float_equal(d.q_target_kvar, EDGE_097, EPS);
+    assert_int_equal(d.next_state.timer, 0);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+
+    /* start_delay 0: the same tick that ends the wait enters RUNNING. */
+    cfg.start_delay_s = 0;
+    st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    st.q_last = 5.0;
+    st.standby_settle_ms = 100001;
+    in.now_ms = 105000;
+    d = eval_next(&cfg, &st, &in);
+    printf("A6-delay0 t=105000 state=%d reason=%d\n", (int)d.state, (int)d.reason);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_RUNNING);
+    assert_int_equal(d.next_state.timer, 0);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+
+    /* A backwards clock reads elapsed 0 and keeps waiting. */
+    cfg.start_delay_s = 2;
+    st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    st.q_last = 5.0;
+    st.standby_settle_ms = 100001;
+    in.now_ms = 99000;
+    d = eval_next(&cfg, &st, &in);
+    printf("A6-rollback t=99000 state=%d reason=%d armed=%llu\n", (int)d.state, (int)d.reason,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_SETTLE);
+    assert_int_equal(d.next_state.standby_settle_ms, 100001);
+
+    /* cycle_s = 2: advancing ticks at +2000/+4000 wait, +6000 ends the wait,
+     * +8000 with the 2 s start delay enters RUNNING. */
+    st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    st.q_last = 5.0;
+    st.standby_settle_ms = 100001;
+    in.now_ms = 102000;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_SETTLE);
+    in.now_ms = 104000;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_SETTLE);
+    in.now_ms = 106000;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_int_equal(d.next_state.timer, 106001);
+    in.now_ms = 108000;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+}
+
+/* A7: in-band without over-compensation cancels the backoff; the next
+ * out-of-band tick starts the normal delay, not a new settle wait. */
+static void test_a7_in_band_cancels_armed(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    cfg.pf_target = 0.97;
+    cfg.pf_deadband = 0.02;
+    cfg.start_delay_s = 2;
+    iems_pf_state_t st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    st.standby_settle_ms = 100001;
+    iems_pf_input_t in = sample(101000, 100.0, 20.0, 0.98058, true);
+    iems_pf_decision_t d = eval_next(&cfg, &st, &in);
+    printf("A7-band state=%d reason=%d timer=%llu armed=%llu\n", (int)d.state, (int)d.reason,
+           (unsigned long long)d.next_state.timer,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_IN_BAND);
+    assert_int_equal(d.next_state.timer, 0);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+
+    in = sample(101500, 100.0, 40.0, 0.928, true);
+    d = eval_next(&cfg, &st, &in);
+    printf("A7-out state=%d reason=%d timer=%llu armed=%llu\n", (int)d.state, (int)d.reason,
+           (unsigned long long)d.next_state.timer,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_int_equal(d.next_state.timer, 101501);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+
+    in.now_ms = 103500;
+    d = eval_next(&cfg, &st, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_RUNNING);
+}
+
+/* A8: every higher-priority gate clears the armed stamp before the band/band
+ * logic; a FAULT recovery never carries the backoff over. */
+static void test_a8_priority_clears_armed(void **state) {
+    (void)state;
+    iems_pf_cfg_t cfg = base_config();
+    cfg.pf_target = 0.97;
+    cfg.pf_deadband = 0.02;
+    cfg.start_delay_s = 2;
+    iems_pf_state_t st = iems_pf_state_init();
+    st.state = IEMS_PF_STATE_STANDBY;
+    st.q_last = 7.0;
+    st.standby_settle_ms = 100001;
+    iems_pf_input_t in = sample(101000, 1.0, 0.0, 0.99, true);
+    iems_pf_decision_t d;
+
+    /* (a) low P */
+    d = iems_pf_evaluate(&cfg, &st, &in);
+    printf("A8-low-p state=%d reason=%d armed=%llu\n", (int)d.state, (int)d.reason,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_LOW_POWER);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+    assert_float_equal(d.q_target_kvar, 0.0, EPS);
+
+    /* (b) reactive_mode 0 */
+    cfg.reactive_mode = 0;
+    in.p_kw = 100.0;
+    d = iems_pf_evaluate(&cfg, &st, &in);
+    printf("A8-mode0 state=%d reason=%d armed=%llu\n", (int)d.state, (int)d.reason,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_DISABLED);
+    assert_int_equal(d.reason, IEMS_PF_REASON_NO_OUTPUT);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+    cfg.reactive_mode = 1;
+
+    /* (c) meter fault, then recovery without a lingering backoff. */
+    in.meter_online = false;
+    d = iems_pf_evaluate(&cfg, &st, &in);
+    assert_int_equal(d.state, IEMS_PF_STATE_FAULT);
+    assert_int_equal(d.reason, IEMS_PF_REASON_METER_OFFLINE);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+
+    iems_pf_state_t faulted = d.next_state;
+    in = sample(102000, 100.0, 0.0, 0.99, true);
+    d = iems_pf_evaluate(&cfg, &faulted, &in);
+    printf("A8-recover state=%d reason=%d armed=%llu\n", (int)d.state, (int)d.reason,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_FAULT_RECOVERED);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+
+    /* The next out-of-band tick uses start_delay, not the 5 s wait. */
+    iems_pf_state_t recovered = d.next_state;
+    in = sample(103000, 100.0, 40.0, 0.93, true);
+    d = iems_pf_evaluate(&cfg, &recovered, &in);
+    printf("A8-after-recover state=%d reason=%d timer=%llu armed=%llu\n", (int)d.state,
+           (int)d.reason, (unsigned long long)d.next_state.timer,
+           (unsigned long long)d.next_state.standby_settle_ms);
+    assert_int_equal(d.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_int_equal(d.next_state.standby_settle_ms, 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_formula_golden),
@@ -1005,6 +1299,11 @@ int main(void) {
         cmocka_unit_test(test_target_invalid),
         cmocka_unit_test(test_target_decision_parity),
         cmocka_unit_test(test_target_property_10k),
+        cmocka_unit_test(test_a1_in_band_over_compensated),
+        cmocka_unit_test(test_a2_over_compensation_boundary),
+        cmocka_unit_test(test_a6_standby_settle_timeline),
+        cmocka_unit_test(test_a7_in_band_cancels_armed),
+        cmocka_unit_test(test_a8_priority_clears_armed),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

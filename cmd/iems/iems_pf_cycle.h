@@ -141,6 +141,9 @@ typedef struct {
     double q_last_cmd;  /* committed this tick, else the input state value */
     iems_pf_safety_action_t safety_action;
     bool committed; /* q_cmd_model/q_last_cmd were updated this tick */
+    /* True only on the overshoot exit (second sign flip); the gate's normal
+     * convergence exit leaves it false. */
+    bool standby_overshoot;
     iems_pf_cycle_state_t next_state;
 } iems_pf_cycle_decision_t;
 

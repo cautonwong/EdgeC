@@ -108,7 +108,10 @@ typedef enum {
     IEMS_PF_REASON_RUNNING,
     IEMS_PF_REASON_ENABLED, /* DISABLED -> STANDBY */
     IEMS_PF_REASON_FAULT_HOLD,
-    IEMS_PF_REASON_FAULT_RECOVERED
+    IEMS_PF_REASON_FAULT_RECOVERED,
+    IEMS_PF_REASON_OVER_COMPENSATED, /* STANDBY in band and over-compensated -> RUNNING */
+    IEMS_PF_REASON_WAITING_SETTLE,   /* overshoot 5 s backoff not elapsed */
+    IEMS_PF_REASON_OVERSHOOT_STANDBY /* core only: the overshoot exit tick */
 } iems_pf_reason_t;
 
 typedef struct {
@@ -172,6 +175,9 @@ typedef struct {
      * now_ms == UINT64_MAX it saturates instead of wrapping to 0; the delay
      * then cannot elapse because the caller clock cannot advance further. */
     uint64_t timer;
+    /* P5-03c: 0 = not armed; otherwise the overshoot standby stamp + 1, so a
+     * stamp at now_ms == 0 stays distinguishable, saturated to UINT64_MAX. */
+    uint64_t standby_settle_ms;
     double q_last;    /* last emitted q_target (held by ENABLED/IN_BAND/WAITING_START) */
     uint64_t last_ts; /* caller clock at this evaluation */
 } iems_pf_state_t;

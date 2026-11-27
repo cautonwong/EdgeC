@@ -336,6 +336,7 @@ static void test_convergence_exit(void **state) {
 
     iems_pf_cycle_decision_t d = run_step("A3", &st, &cfg, &f.in);
     check_verdict("A3", &d, IEMS_PF_CYCLE_STANDBY);
+    assert_false(d.standby_overshoot); /* gate convergence is not an overshoot */
     check_no_commit("A3", &d, 10.0, 10.0);
     assert_true(d.target.valid);
     assert_double_near(d.target.sigma, 1.0, EPS);
@@ -501,6 +502,7 @@ static void test_overshoot_standby(void **state) {
 
     iems_pf_cycle_decision_t d = run_step("A6", &st, &cfg, &f.in);
     check_verdict("A6", &d, IEMS_PF_CYCLE_STANDBY);
+    assert_true(d.standby_overshoot); /* second sign flip */
     check_no_commit("A6", &d, 0.0, 0.0);
     assert_false(d.committed);
     assert_double_near(d.target.q_target, -24.76236243534685, EPS);
@@ -530,6 +532,7 @@ static void test_backoff(void **state) {
 
     iems_pf_cycle_decision_t d = run_step("A7", &st, &cfg, &f.in);
     check_verdict("A7", &d, IEMS_PF_CYCLE_BACKOFF);
+    assert_false(d.standby_overshoot);
     assert_true(d.committed);
     assert_int_equal(d.safety_action, IEMS_PF_SAFETY_BACKOFF);
     assert_int_equal(d.alloc_status, IEMS_PF_ALLOC_OK);

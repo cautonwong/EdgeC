@@ -97,6 +97,12 @@ static const char *reason_name(iems_pf_reason_t r) {
             return "FAULT_HOLD";
         case IEMS_PF_REASON_FAULT_RECOVERED:
             return "FAULT_RECOVERED";
+        case IEMS_PF_REASON_OVER_COMPENSATED:
+            return "OVER_COMPENSATED";
+        case IEMS_PF_REASON_WAITING_SETTLE:
+            return "WAITING_SETTLE";
+        case IEMS_PF_REASON_OVERSHOOT_STANDBY:
+            return "OVERSHOOT_STANDBY";
     }
     return "?";
 }
@@ -223,7 +229,16 @@ static void test_standby_hold(void **state) {
     assert_near(d.q_cmd_model, 12.0, "model command");
     assert_near(d.q_last_cmd, 14.0, "delivery estimate kept");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
-    assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
+    /* The STANDBY tick now advances the settle tracker; the command and gate
+     * stay untouched. */
+    assert_true(f.st.cycle.q_cmd_model == 12.0);
+    assert_true(f.st.cycle.q_last_cmd == 14.0);
+    assert_int_equal(f.st.cycle.gate.hold_since_s, before.cycle.gate.hold_since_s);
+    assert_int_equal(f.st.cycle.gate.settle_since_s, before.cycle.gate.settle_since_s);
+    assert_true(f.st.cycle.gain.have_prev);
+    assert_near(f.st.cycle.gain.prev_q, 0.0, "settle seeds q_pcc");
+    assert_int_equal(f.st.cycle.gain.still_count, 0);
+    assert_near(f.st.cycle.gain.plant_gain_id, before.cycle.gain.plant_gain_id, "gain kept");
     assert_near(f.out[0].pct, OUT_PCT_SENTINEL, "no dispatch leaves out untouched");
 }
 
@@ -248,7 +263,14 @@ static void test_enable_standby_holds_command(void **state) {
     assert_int_equal(d.out_count, 0);
     assert_true(d.q_target_kvar == 0.0);
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
-    assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
+    /* The ENABLED tick also settles: firmware's 40 kvar seeds prev_q. */
+    assert_true(f.st.cycle.q_cmd_model == 0.0);
+    assert_true(f.st.cycle.q_last_cmd == 0.0);
+    assert_int_equal(f.st.cycle.gate.hold_since_s, before.cycle.gate.hold_since_s);
+    assert_int_equal(f.st.cycle.gate.settle_since_s, before.cycle.gate.settle_since_s);
+    assert_true(f.st.cycle.gain.have_prev);
+    assert_near(f.st.cycle.gain.prev_q, 40.0, "settle seeds the fixture q");
+    assert_int_equal(f.st.cycle.gain.still_count, 0);
 }
 
 /* A3 part 1: STANDBY -> RUNNING calls on_enter exactly once. The gate WAITs
@@ -565,11 +587,18 @@ static void test_core_reset_command(void **state) {
     f.st.cycle.gain.prev_q = 3.0;
     f.st.cycle.gain.have_prev = true;
     f.st.cycle.safety.noresp_count = 4;
+    f.st.decision.timer = 7;
+    f.st.decision.standby_settle_ms = 100001;
+    f.st.decision.q_last = 5.0;
+    const double before_q_last = f.st.decision.q_last;
     const iems_pf_cycle_state_t before = f.st.cycle;
 
     iems_pf_core_reset_command(&f.st);
 
     assert_int_equal(f.st.decision.state, IEMS_PF_STATE_RUNNING);
+    assert_true(f.st.decision.q_last == before_q_last);
+    assert_int_equal(f.st.decision.timer, 0);
+    assert_int_equal(f.st.decision.standby_settle_ms, 0);
     assert_true(f.st.cycle.q_cmd_model == 0.0);
     assert_true(f.st.cycle.q_last_cmd == 0.0);
     assert_true(f.st.cycle.q_cmd_model_prev == 0.0);
@@ -590,7 +619,8 @@ static void test_core_reset_command(void **state) {
     assert_int_equal(f.st.cycle.safety.noresp_count, 4u);
 
     iems_pf_core_reset_command(NULL); /* documented no-op */
-    printf("[B-reset] cleared command/overshoot/gate/pair flag, kept gain/settle/state/safety\n");
+    printf("[B-reset] cleared command/overshoot/gate/pair flag and decision timers; "
+           "kept gain/settle/state/safety\n");
 }
 
 /* A7b: a carried FAULT is sticky regardless of the decision's recovery; only
@@ -854,6 +884,21 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
         bad += count_violation(iter, "next_state != carried state");
     if (d->status != d->next_state.decision.state)
         bad += count_violation(iter, "status != next decision state");
+    /* Rule 3: armed lives only in a STANDBY next_state, and an armed tick
+     * never commits. */
+    if (d->next_state.decision.standby_settle_ms != 0 &&
+        d->next_state.decision.state != IEMS_PF_STATE_STANDBY)
+        bad += count_violation(iter, "armed outside STANDBY");
+    if (before->st.decision.standby_settle_ms != 0 &&
+        d->next_state.decision.standby_settle_ms != 0 &&
+        (d->committed || d->out_count != 0))
+        bad += count_violation(iter, "armed tick committed");
+    if (d->reason == IEMS_PF_REASON_OVERSHOOT_STANDBY &&
+        (d->status != IEMS_PF_STATE_STANDBY || d->verdict != IEMS_PF_CYCLE_STANDBY ||
+         d->next_state.decision.timer != 0 ||
+         d->next_state.decision.standby_settle_ms !=
+             (before->in.now_ms == UINT64_MAX ? UINT64_MAX : before->in.now_ms + 1u)))
+        bad += count_violation(iter, "overshoot exit arms the wrong stamp");
     /* Rule 5: the published Q is always the model command. */
     if (d->q_target_kvar != d->q_cmd_model)
         bad += count_violation(iter, "q_target != model command");
@@ -891,7 +936,11 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
             bad += count_violation(iter, "DISABLED did not clear feedback");
     }
     if (d->status == IEMS_PF_STATE_STANDBY) {
-        if (d->verdict != IEMS_PF_CYCLE_INACTIVE)
+        /* INACTIVE holds; the overshoot (or gate) exit from RUNNING reports the
+         * cycle's STANDBY verdict on that one tick. */
+        bool running_exit = before->st.decision.state == IEMS_PF_STATE_RUNNING &&
+                            d->verdict == IEMS_PF_CYCLE_STANDBY;
+        if (d->verdict != IEMS_PF_CYCLE_INACTIVE && !running_exit)
             bad += count_violation(iter, "STANDBY verdict not INACTIVE");
         if (!d->committed) {
             /* Hold, including a failed low-P ramp: publish the model command. */
@@ -965,6 +1014,7 @@ static void test_property_10k(void **state) {
         f.st.decision.state = (rng_u32() % 20 == 0) ? (iems_pf_status_t)(rng_u32() % 7)
                                                     : (iems_pf_status_t)(rng_u32() % 4);
         f.st.decision.timer = (rng_u32() % 3 == 0) ? 0 : (uint64_t)rng_u32();
+        f.st.decision.standby_settle_ms = (rng_u32() % 3 == 0) ? 0 : (uint64_t)rng_u32();
         f.st.decision.q_last = rng_range(-50.0, 50.0);
         f.st.decision.last_ts = rng_u32();
         f.st.cycle.gain.plant_gain_id = rng_range(0.5, 2.0);
@@ -1048,6 +1098,309 @@ static void test_property_10k(void **state) {
     assert_true(committed_count > 0);
 }
 
+/* A1: an in-band over-compensated STANDBY tick enters RUNNING and the cycle
+ * soft-backoffs 10 -> 7.5 through one 50 kVA unit (pct 15, actual 7.5); the
+ * same input again backoffs 7.5*0.75 = 5.625, quantized to 11.3% -> 5.65. */
+static void test_a1_over_compensated_backoff(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    iems_pf_core_cfg_t cfg = CFG;
+    cfg.decision.start_delay_s = 2;
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.decision.q_last = 10.0;
+    f.st.cycle.q_cmd_model = 10.0;
+    f.st.cycle.q_last_cmd = 10.0;
+    f.st.cycle.gain.still_count = IEMS_PF_GAIN_SETTLE_N;
+    f.st.cycle.gain.have_prev = true;
+    f.st.cycle.gain.prev_q = 10.0;
+    f.st.cycle.gain.plant_gain_id = 1.0;
+    f.st.cycle.gain.gain_ever_id = true;
+    f.in.p_kw = 100.0;
+    f.in.q_kvar = 10.0;
+    f.in.pf = 0.99503719;
+    f.units[0].p_max_kw = 50.0;
+
+    iems_pf_core_state_t before = f.st;
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &cfg, &f.in);
+    note_step("A1-over", &before, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_OVER_COMPENSATED);
+    assert_int_equal(d.verdict, IEMS_PF_CYCLE_BACKOFF);
+    assert_true(d.committed);
+    assert_int_equal(d.out_count, 1);
+    assert_near(d.q_target_kvar, 7.5, "backoff q_target");
+    assert_near(d.q_cmd_model, 7.5, "backoff model command");
+    assert_near(d.q_last_cmd, 7.5, "backoff delivery estimate");
+    assert_near(f.out[0].pct, 15.0, "backoff pct");
+    assert_near(f.out[0].actual_q, 7.5, "backoff actual");
+    assert_int_equal(d.next_state.decision.timer, 0);
+    assert_int_equal(d.next_state.decision.standby_settle_ms, 0);
+
+    before = f.st;
+    d = iems_pf_core_step(&f.st, &cfg, &f.in);
+    note_step("A1-over-again", &before, &d);
+    assert_int_equal(d.verdict, IEMS_PF_CYCLE_BACKOFF);
+    assert_near(d.q_cmd_model, 5.65, "second backoff after the 0.1 pct quantization");
+    assert_near(f.out[0].pct, 11.3, "second backoff pct");
+
+    /* Unsettled: the entry tick WAITs and holds 10 without dispatching. */
+    fix_t g;
+    fixture_init(&g);
+    g.st.decision.state = IEMS_PF_STATE_STANDBY;
+    g.st.decision.q_last = 10.0;
+    g.st.cycle.q_cmd_model = 10.0;
+    g.st.cycle.q_last_cmd = 10.0;
+    g.in.p_kw = 100.0;
+    g.in.q_kvar = 10.0;
+    g.in.pf = 0.99503719;
+    g.units[0].p_max_kw = 50.0;
+    iems_pf_core_state_t gbefore = g.st;
+    d = iems_pf_core_step(&g.st, &cfg, &g.in);
+    note_step("A1-unsettled", &gbefore, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_OVER_COMPENSATED);
+    assert_int_equal(d.verdict, IEMS_PF_CYCLE_WAIT);
+    assert_false(d.committed);
+    assert_int_equal(d.out_count, 0);
+    assert_near(d.q_target_kvar, 10.0, "WAIT holds the model command");
+}
+
+/* A3: four STANDBY ticks advance the settle tracker once each, 0/1/2/3. */
+static void test_a3_standby_settle_track(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.in.p_kw = 100.0;
+    f.in.q_kvar = 20.0;
+    f.in.pf = 0.98058;
+    const uint32_t want[4] = {0u, 1u, 2u, 3u};
+
+    for (int k = 0; k < 4; k++) {
+        iems_pf_core_state_t before = f.st;
+        iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+        note_step("A3", &before, &d);
+        assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+        assert_int_equal(d.reason, IEMS_PF_REASON_IN_BAND);
+        assert_false(d.committed);
+        assert_int_equal(d.out_count, 0);
+        assert_int_equal(d.next_state.cycle.gain.still_count, want[k]);
+        assert_true(d.next_state.cycle.gain.have_prev);
+        assert_near(d.next_state.cycle.gain.prev_q, 20.0, "settle prev_q");
+        assert_int_equal(iems_pf_settled(&f.st.cycle.gain), k == 3);
+    }
+}
+
+/* A4: a STANDBY tick identifies the gain when gain_id_ready; the pair and
+ * q_load are not refreshed, so the second tick rejects with dq = 0. */
+static void test_a4_standby_gain_update(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.cycle.gain_id_ready = true;
+    f.st.cycle.q_cmd_model = 10.0;
+    f.st.cycle.q_cmd_model_prev = 0.0;
+    f.st.cycle.q_pcc_prev_eval = 0.0;
+    f.st.cycle.gain.plant_gain_id = 1.0;
+    f.st.cycle.gain.gain_ever_id = false;
+    f.in.p_kw = 100.0;
+    f.in.q_kvar = -9.0;
+    f.in.pf = 0.98058;
+
+    iems_pf_core_state_t before = f.st;
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A4-gain", &before, &d);
+    assert_near(f.st.cycle.gain.plant_gain_id, 0.98, "0.2*0.9 + 0.8*1.0");
+    assert_true(f.st.cycle.gain.gain_ever_id);
+    assert_true(f.st.cycle.q_cmd_model_prev == 0.0);
+    assert_true(f.st.cycle.q_pcc_prev_eval == 0.0);
+    assert_true(f.st.cycle.q_load_estimate == 0.0);
+    assert_true(f.st.cycle.gain.have_prev);
+    assert_near(f.st.cycle.gain.prev_q, -9.0, "settle sample");
+    assert_int_equal(f.st.cycle.gain.still_count, 0);
+
+    /* dq = 0 rejects; the identified plant stays. */
+    f.in.q_kvar = 0.0;
+    d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A4-reject", &before, &d);
+    assert_near(f.st.cycle.gain.plant_gain_id, 0.98, "reject keeps the plant");
+    assert_true(f.st.cycle.gain.gain_ever_id);
+    assert_true(f.st.cycle.q_cmd_model_prev == 0.0);
+    assert_true(f.st.cycle.q_pcc_prev_eval == 0.0);
+
+    /* gain_id_ready = false: settle only, no identification. */
+    fix_t g;
+    fixture_init(&g);
+    g.st.decision.state = IEMS_PF_STATE_STANDBY;
+    g.st.cycle.gain_id_ready = false;
+    g.st.cycle.q_cmd_model = 10.0;
+    g.in.p_kw = 100.0;
+    g.in.q_kvar = -9.0;
+    g.in.pf = 0.98058;
+    d = iems_pf_core_step(&g.st, &CFG, &g.in);
+    note_step("A4-not-ready", &g.st, &d);
+    assert_near(g.st.cycle.gain.plant_gain_id, 1.0, "no update before pair ready");
+    assert_false(g.st.cycle.gain.gain_ever_id);
+}
+
+/* A5: the second sign flip exits to STANDBY and arms the 5 s backoff. */
+static void test_a5_overshoot_arms_standby(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_RUNNING;
+    f.st.cycle.q_cmd_model = 0.0;
+    f.st.cycle.q_last_cmd = 0.0;
+    f.st.cycle.gain.still_count = IEMS_PF_GAIN_SETTLE_N;
+    f.st.cycle.gain.have_prev = true;
+    f.st.cycle.gain.prev_q = -40.0;
+    f.st.cycle.overshoot = (iems_pf_overshoot_state_t){.cross_count = 1, .q_need_prev = 2.0};
+    f.st.cycle.skip_overshoot = false;
+    f.in.p_kw = 100.0;
+    f.in.q_kvar = -40.0;
+    f.in.pf = 0.9;
+
+    iems_pf_core_state_t before = f.st;
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A5", &before, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_OVERSHOOT_STANDBY);
+    assert_int_equal(d.verdict, IEMS_PF_CYCLE_STANDBY);
+    assert_false(d.committed);
+    assert_int_equal(d.out_count, 0);
+    assert_near(d.q_target_kvar, 0.0, "held model command");
+    assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.next_state.decision.timer, 0);
+    assert_int_equal(d.next_state.decision.standby_settle_ms, f.in.now_ms + 1u);
+    assert_int_equal(f.st.cycle.overshoot.cross_count, 0u);
+    assert_near(f.out[0].pct, OUT_PCT_SENTINEL, "overshoot does not dispatch");
+}
+
+/* A8(a): low P outranks the backoff; the armed stamp is cleared and the
+ * carried model command ramps 7 -> 3.5. */
+static void test_a8_low_power_clears_armed(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.decision.standby_settle_ms = 100001;
+    f.st.cycle.q_cmd_model = 7.0;
+    f.st.cycle.q_last_cmd = 7.0;
+    f.in.p_kw = 1.0;
+    f.in.q_kvar = 0.0;
+    f.in.pf = 0.99;
+
+    iems_pf_core_state_t before = f.st;
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A8-low-p", &before, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_LOW_POWER);
+    assert_true(d.committed);
+    assert_int_equal(d.out_count, 1);
+    assert_near(d.q_target_kvar, 3.5, "low-P ramp");
+    assert_int_equal(d.next_state.decision.timer, 0);
+    assert_int_equal(d.next_state.decision.standby_settle_ms, 0);
+}
+
+/* A9: reset clears both decision timers; the next out-of-band tick starts the
+ * normal delay instead of the settle wait. */
+static void test_a9_reset_clears_armed(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.decision.q_last = 5.0;
+    f.st.decision.timer = 7;
+    f.st.decision.standby_settle_ms = 100001;
+
+    iems_pf_core_reset_command(&f.st);
+    assert_int_equal(f.st.decision.state, IEMS_PF_STATE_STANDBY);
+    assert_near(f.st.decision.q_last, 5.0, "state q_last kept");
+    assert_int_equal(f.st.decision.timer, 0);
+    assert_int_equal(f.st.decision.standby_settle_ms, 0);
+
+    iems_pf_core_cfg_t cfg = CFG;
+    cfg.decision.start_delay_s = 2;
+    f.in.p_kw = 100.0;
+    f.in.q_kvar = 40.0;
+    f.in.pf = 0.93;
+    iems_pf_core_state_t before = f.st;
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &cfg, &f.in);
+    note_step("A9-next", &before, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_int_equal(d.next_state.decision.timer, f.in.now_ms + 1u);
+    assert_int_equal(d.next_state.decision.standby_settle_ms, 0);
+}
+
+/* A10: the migration tick samples settle exactly once in the cycle
+ * (2 -> 3), never twice in core + cycle (would be 4). */
+static void test_a10_migration_samples_once(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.cycle.gain.have_prev = true;
+    f.st.cycle.gain.prev_q = 9.9;
+    f.st.cycle.gain.still_count = 2;
+    f.in.p_kw = 100.0;
+    f.in.q_kvar = 10.0;
+    f.in.pf = 0.99503719;
+
+    iems_pf_core_state_t before = f.st;
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A10", &before, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.reason, IEMS_PF_REASON_OVER_COMPENSATED);
+    assert_int_equal(d.next_state.cycle.gain.still_count, 3);
+    assert_true(iems_pf_settled(&f.st.cycle.gain));
+}
+
+/* A11: the gate's normal convergence exit does not arm the backoff; the next
+ * out-of-band tick uses the start delay. */
+static void test_a11_convergence_not_armed(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    iems_pf_core_cfg_t cfg = CFG;
+    cfg.decision.start_delay_s = 2;
+    f.st.decision.state = IEMS_PF_STATE_RUNNING;
+    f.st.cycle.q_cmd_model = 20.0;
+    f.st.cycle.q_last_cmd = 20.0;
+    f.st.cycle.gain.plant_gain_id = 1.0;
+    f.st.cycle.gain.gain_ever_id = true;
+    f.st.cycle.gain.still_count = IEMS_PF_GAIN_SETTLE_N;
+    f.st.cycle.gain.have_prev = true;
+    f.st.cycle.gain.prev_q = 20.0;
+    f.in.p_kw = 100.0;
+    f.in.q_kvar = 20.0;
+    f.in.pf = 0.98058;
+
+    iems_pf_core_state_t before = f.st;
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &cfg, &f.in);
+    note_step("A11-exit", &before, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_IN_BAND);
+    assert_int_equal(d.verdict, IEMS_PF_CYCLE_STANDBY);
+    assert_int_equal(d.next_state.decision.timer, 0);
+    assert_int_equal(d.next_state.decision.standby_settle_ms, 0);
+    assert_near(d.q_target_kvar, 20.0, "held model command");
+
+    f.in.now_ms = 2000;
+    f.in.now_s = 2;
+    f.in.q_kvar = 40.0;
+    f.in.pf = 0.93;
+    before = f.st;
+    d = iems_pf_core_step(&f.st, &cfg, &f.in);
+    note_step("A11-next", &before, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_WAITING_START);
+    assert_int_equal(d.next_state.decision.timer, 2001);
+    assert_int_equal(d.next_state.decision.standby_settle_ms, 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_disabled),
@@ -1069,6 +1422,14 @@ int main(void) {
         cmocka_unit_test(test_core_reset_command),
         cmocka_unit_test(test_bad_config_rollback),
         cmocka_unit_test(test_property_10k),
+        cmocka_unit_test(test_a1_over_compensated_backoff),
+        cmocka_unit_test(test_a3_standby_settle_track),
+        cmocka_unit_test(test_a4_standby_gain_update),
+        cmocka_unit_test(test_a5_overshoot_arms_standby),
+        cmocka_unit_test(test_a8_low_power_clears_armed),
+        cmocka_unit_test(test_a9_reset_clears_armed),
+        cmocka_unit_test(test_a10_migration_samples_once),
+        cmocka_unit_test(test_a11_convergence_not_armed),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
