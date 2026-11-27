@@ -3,16 +3,20 @@
 
 The aggregate boundary guard's WRITE_PATH rule only scans cmd/ and only the
 `edge_api_write_tag(` spelling, so an adapter or a new `_ex`/raw-io caller can
-reach the bus without review (P1-08a c1). This guard scans every git-tracked .c
-file with comments and string literals blanked, and allows each egress symbol
-only in the exact repository-relative paths listed in RULES. A file that defines
-an egress symbol is the port implementation itself, not an egress caller, so its
-definitions and internal delegation are not hits.
+reach the bus without review (P1-08a c1). The round-2 rule counts every
+occurrence of an egress symbol in git-tracked .c files after backslash-newline
+folding and comment/string blanking. A macro alias, a function pointer, a `#if 0`
+body, an identifier split by a line continuation, a symlinked source and an
+inline-asm string are all real references. Allowance is a file+symbol+
+occurrence-count table rather than a "this file defines the symbol" skip, so a
+fake definition cannot blind the rest of a file. Pure extern prototype lines are
+declarations, not egress, and are exempt.
 
---selftest replays the negative cases in memory: a new `_ex` caller under
-adapters/, a new raw-io caller under cmd/, and a write_tag caller outside the
-REST adapter must each be rejected, while whitelisted callers, definitions and
-comment/string mentions must pass.
+--selftest replays six round-2 bypass cases in memory plus a real symlink:
+`#if 0` fake definition, macro alias/function pointer, line continuation, second
+call in a whitelisted file, symlinked source, and inline-asm string. The
+baseline also covers the definition file with a nonstandard return type and
+extern prototypes outside the whitelist.
 """
 
 import argparse
@@ -20,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from c_source_scan import strip_comments
@@ -63,86 +68,130 @@ DEF_RE = {
     for symbol, _allowed in RULES
 }
 
-SELFTEST_FILES = {
+# Round-2 positives: the definition file and extern prototypes are not calls.
+SELFTEST_BASELINE = {
+    "modules/edge_api/src/edge_api.c": (
+        '__attribute__((visibility("default"))) int edge_api_write_tag_ex(int bus_id) {\n'
+        "    return bus_id;\n"
+        "}\n"
+        "\n"
+        "int edge_api_write_tag(int bus_id) {\n"
+        "    return edge_api_write_tag_ex(bus_id);\n"
+        "}\n"
+        "\n"
+        "__typeof__(int) edge_api_raw_io(int bus_id) {\n"
+        "    return bus_id;\n"
+        "}\n"
+    ),
     "cmd/iems/iems_execution_adapter.c": (
-        "int execute_write(unsigned native_id, double value) {\n"
-        '    return edge_api_write_tag_ex(0, "ModbusRTU", 1, native_id, value, NULL, 0, NULL);\n'
+        "void execute_write(void) {\n"
+        '    edge_api_write_tag_ex(0, "ModbusRTU");\n'
         "}\n"
     ),
     "adapters/rest_api/src/rest_server.c": (
-        "int rest_write_tag(unsigned tag_id, double value) {\n"
-        '    return edge_api_write_tag(0, "ModbusRTU", 1, tag_id, value, NULL, NULL);\n'
+        "void rest_write(void) {\n"
+        '    edge_api_write_tag(0, "ModbusRTU");\n'
         "}\n"
         "\n"
-        "int rest_raw_io(void *tx) {\n"
-        "    return edge_api_raw_io(0, tx, NULL);\n"
+        "void rest_raw(void) {\n"
+        "    edge_api_raw_io(0);\n"
         "}\n"
     ),
     "cmd/dcu/dcu_node.c": (
-        "int dcu_raw_io(void *tx) {\n"
-        "    return edge_api_raw_io(1, tx, NULL);\n"
+        "void dcu_raw(void) {\n"
+        "    edge_api_raw_io(0);\n"
         "}\n"
     ),
     "cmd/iems/notes.c": (
-        '/* edge_api_write_tag(0, "ModbusRTU", 1, 2, 3.0, NULL, NULL); */\n'
-        'const char *egress_note = "edge_api_raw_io(0, tx, NULL);";\n'
+        "/* edge_api_write_tag(0); */\n"
+        'const char *note = "edge_api_raw_io(0);";\n'
     ),
-    "modules/edge_api/src/edge_api.c": (
-        "int edge_api_write_tag_ex(int bus_id, const char *protocol, unsigned slave_id,\n"
-        "                          unsigned native_id, double value, const char *desc,\n"
-        "                          unsigned desc_len, void *cb) {\n"
-        "    (void)bus_id; (void)protocol; (void)slave_id; (void)native_id;\n"
-        "    (void)value; (void)desc; (void)desc_len; (void)cb;\n"
-        "    return 0;\n"
-        "}\n"
-        "\n"
-        "int edge_api_write_tag(int bus_id, const char *protocol, unsigned slave_id,\n"
-        "                       unsigned native_id, double value, const char *desc,\n"
-        "                       unsigned desc_len, void *cb) {\n"
-        "    return edge_api_write_tag_ex(bus_id, protocol, slave_id, native_id, value,\n"
-        "                                 desc, desc_len, cb);\n"
-        "}\n"
-        "\n"
-        "int edge_api_raw_io(int bus_id, void *tx_buf, void *cb) {\n"
-        "    (void)bus_id; (void)tx_buf; (void)cb;\n"
-        "    return 0;\n"
-        "}\n"
+    "cmd/iems/externs.c": (
+        "extern int edge_api_write_tag_ex(int bus_id);\n"
+        "extern int edge_api_raw_io(int bus_id);\n"
+        "extern int edge_api_write_tag(int bus_id);\n"
     ),
 }
 
 SELFTEST_EXPECTED_PASSES = [
-    "PASS edge_api_write_tag_ex cmd/iems/iems_execution_adapter.c:2",
-    "PASS edge_api_write_tag adapters/rest_api/src/rest_server.c:2",
     "PASS edge_api_raw_io adapters/rest_api/src/rest_server.c:6",
     "PASS edge_api_raw_io cmd/dcu/dcu_node.c:2",
+    "PASS edge_api_raw_io modules/edge_api/src/edge_api.c:9",
+    "PASS edge_api_write_tag adapters/rest_api/src/rest_server.c:2",
+    "PASS edge_api_write_tag modules/edge_api/src/edge_api.c:5",
+    "PASS edge_api_write_tag_ex cmd/iems/iems_execution_adapter.c:2",
+    "PASS edge_api_write_tag_ex modules/edge_api/src/edge_api.c:1",
+    "PASS edge_api_write_tag_ex modules/edge_api/src/edge_api.c:6",
 ]
 
-SELFTEST_MUTATIONS = [
+# Each case overlays SELFTEST_BASELINE and must be rejected (rc=1) with every
+# expected FAIL line, so a rule deleted later cannot stay green for another fix.
+SELFTEST_CASES = [
     (
-        "write_tag_ex_in_adapters",
-        "adapters/rest_api/src/new_endpoint.c",
-        'void rest_endpoint(void) {\n'
-        '    edge_api_write_tag_ex(0, "ModbusRTU", 1, 2, 3.0, NULL, 0, NULL);\n'
-        "}\n",
-        "FAIL edge_api_write_tag_ex adapters/rest_api/src/new_endpoint.c:2",
+        "if0_fake_definition",
+        {
+            "cmd/iems/blind.c": (
+                "#if 0\n"
+                "int edge_api_write_tag_ex(int bus_id) { return bus_id; }\n"
+                "#endif\n"
+                "int blind_call(void) { return edge_api_write_tag_ex(0); }\n"
+            )
+        },
+        ["FAIL edge_api_write_tag_ex cmd/iems/blind.c:4"],
     ),
     (
-        "raw_io_in_cmd",
-        "cmd/iems/cmd_path.c",
-        "void command_path(void *tx) {\n"
-        "    edge_api_raw_io(0, tx, NULL);\n"
-        "}\n",
-        "FAIL edge_api_raw_io cmd/iems/cmd_path.c:2",
+        "macro_and_function_pointer",
+        {
+            "cmd/iems/alias.c": (
+                "#define WRITE_TAG edge_api_write_tag\n"
+                "static int (*const egress_fn)(int) = edge_api_raw_io;\n"
+            )
+        },
+        [
+            "FAIL edge_api_write_tag cmd/iems/alias.c:1",
+            "FAIL edge_api_raw_io cmd/iems/alias.c:2",
+        ],
     ),
     (
-        "write_tag_outside_rest",
-        "cmd/dcu/writer.c",
-        'void dcu_write(unsigned tag_id, double value) {\n'
-        '    edge_api_write_tag(0, "ModbusRTU", 1, tag_id, value, NULL, NULL);\n'
-        "}\n",
-        "FAIL edge_api_write_tag cmd/dcu/writer.c:2",
+        "line_continuation",
+        {
+            "cmd/iems/continued.c": (
+                "void continued(void) {\n"
+                "    edge_api_write_\\\n"
+                "tag(0);\n"
+                "}\n"
+            )
+        },
+        ["FAIL edge_api_write_tag cmd/iems/continued.c:2"],
+    ),
+    (
+        "second_call_in_whitelisted_file",
+        {
+            "cmd/iems/iems_execution_adapter.c": (
+                "void execute_write(void) {\n"
+                '    edge_api_write_tag_ex(0, "ModbusRTU");\n'
+                "}\n"
+                "void execute_write_again(void) {\n"
+                '    edge_api_write_tag_ex(0, "ModbusRTU");\n'
+                "}\n"
+            )
+        },
+        ["FAIL edge_api_write_tag_ex cmd/iems/iems_execution_adapter.c:5"],
+    ),
+    (
+        "asm_string",
+        {
+            "cmd/iems/asm_escape.c": (
+                "void asm_call(void) {\n"
+                '    __asm__ volatile("call edge_api_raw_io");\n'
+                "}\n"
+            )
+        },
+        ["FAIL edge_api_raw_io cmd/iems/asm_escape.c:2"],
     ),
 ]
+
+SELFTEST_SYMLINK = "cmd/iems/symlinked.c"
 
 
 def blank_literals(text):
@@ -172,6 +221,17 @@ def check_files(files):
             else:
                 failures.append((symbol, rel, line, sorted(RULE_PATHS[symbol])))
     return passes, failures
+
+
+def evaluate_sources(sources):
+    """Red stub: reuse the round-1 engine until the count/fold/asm rules land."""
+    passes, failures = check_files(sources)
+    pass_lines = sorted(f"PASS {symbol} {rel}:{line}" for symbol, rel, line in passes)
+    fail_lines = sorted(
+        f"FAIL {symbol} {rel}:{line} expected one of [{', '.join(allowed)}]"
+        for symbol, rel, line, allowed in failures
+    )
+    return pass_lines, fail_lines
 
 
 def render(passes, failures):
@@ -208,6 +268,11 @@ def load_files(root, rel_paths):
     return files
 
 
+def read_sources(root, rel_paths):
+    """Red stub: read tracked sources only; symlink refusal lands with the engine."""
+    return load_files(root, rel_paths), []
+
+
 def print_rules():
     print("IEMS_COMMAND_EGRESS rules (exact repository-relative paths):")
     for symbol, allowed in RULES:
@@ -215,33 +280,53 @@ def print_rules():
 
 
 def run_selftest():
-    passes, failures = check_files(list(SELFTEST_FILES.items()))
-    lines = render(passes, failures)
-    missing = [expected for expected in SELFTEST_EXPECTED_PASSES if expected not in lines]
-    if failures or missing or len(passes) != len(SELFTEST_EXPECTED_PASSES):
-        print("SELFTEST FAIL baseline is not rc=0 with the 4 whitelisted call sites:")
-        for line in lines:
-            print(f"  {line}")
-        for expected in missing:
-            print(f"  missing {expected}")
-        return 1
-    print(f"SELFTEST PASS baseline rc=0 ({len(passes)} whitelisted call sites)")
     failed = 0
-    for name, rel, text, expected in SELFTEST_MUTATIONS:
-        candidate = dict(SELFTEST_FILES)
-        candidate[rel] = text
-        mutation_passes, mutation_failures = check_files(list(candidate.items()))
-        lines = render(mutation_passes, mutation_failures)
-        if any(line.startswith(expected) for line in lines):
-            print(f"SELFTEST PASS mutation={name} rc=1 {expected}")
+    pass_lines, fail_lines = evaluate_sources(list(SELFTEST_BASELINE.items()))
+    missing_passes = [line for line in SELFTEST_EXPECTED_PASSES if line not in pass_lines]
+    if fail_lines or missing_passes or len(pass_lines) != len(SELFTEST_EXPECTED_PASSES):
+        failed += 1
+        print("SELFTEST FAIL baseline is not rc=0 with the expected allowed occurrences:")
+        for line in pass_lines + fail_lines:
+            print(f"  {line}")
+        for line in missing_passes:
+            print(f"  missing {line}")
+    else:
+        print(f"SELFTEST PASS baseline rc=0 ({len(pass_lines)} allowed occurrences)")
+
+    for name, files, expected in SELFTEST_CASES:
+        tree = dict(SELFTEST_BASELINE)
+        tree.update(files)
+        _pass_lines, case_failures = evaluate_sources(list(tree.items()))
+        missing = [
+            line for line in expected
+            if not any(actual.startswith(line) for actual in case_failures)
+        ]
+        if missing:
+            failed += 1
+            print(f"SELFTEST FAIL case={name} missing {missing!r}, got {case_failures}")
+        else:
+            print(f"SELFTEST PASS case={name} rc=1 {expected[0]}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        target = os.path.join(tmp, "clean_target.c")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("int clean(void) { return 0; }\n")
+        link_dir = os.path.join(tmp, "cmd", "iems")
+        os.makedirs(link_dir)
+        os.symlink("../../clean_target.c", os.path.join(link_dir, "symlinked.c"))
+        _sources, symlinks = read_sources(tmp, [SELFTEST_SYMLINK])
+        if symlinks == [SELFTEST_SYMLINK]:
+            print(f"SELFTEST PASS case=symlinked_source rc=1 {SELFTEST_SYMLINK} refused")
         else:
             failed += 1
-            print(f"SELFTEST FAIL mutation={name} expected {expected!r}, got {lines}")
+            print(f"SELFTEST FAIL case=symlinked_source expected [{SELFTEST_SYMLINK}] "
+                  f"refused, got symlinks={symlinks}")
+
     if failed:
-        print(f"SELFTEST FAIL {failed}/{len(SELFTEST_MUTATIONS)} negative cases were not rejected")
+        print(f"SELFTEST FAIL {failed} baseline/negative check(s) did not hold")
         return 1
     print(
-        f"SELFTEST PASS {len(SELFTEST_MUTATIONS)}/{len(SELFTEST_MUTATIONS)} "
+        f"SELFTEST PASS {len(SELFTEST_CASES) + 1}/{len(SELFTEST_CASES) + 1} "
         "negative cases rejected; baseline rc=0"
     )
     return 0
