@@ -49,8 +49,8 @@
 #define PROPERTY_CASES 10000
 #define PLAN_MAX IEMS_EV_PLAN_MAX_PILES
 
-static iems_ev_plan_pile_t pile_make(bool valid, bool offline, double need, double rated, double min,
-                                     double real, int64_t time_a, int64_t time_b) {
+static iems_ev_plan_pile_t pile_make(bool valid, bool offline, double need, double rated,
+                                     double min, double real, int64_t time_a, int64_t time_b) {
     iems_ev_plan_pile_t pile = {0};
     pile.valid = valid;
     pile.offline = offline;
@@ -72,12 +72,12 @@ static void assert_close_msg(double actual, double expected, const char *what) {
 
 static const char *strategy_name(iems_ev_plan_strategy_t strategy) {
     switch (strategy) {
-    case IEMS_EV_PLAN_FCFS:
-        return "FCFS";
-    case IEMS_EV_PLAN_AVG:
-        return "AVG";
-    case IEMS_EV_PLAN_FOLLOW_NEED:
-        return "FOLLOW_NEED";
+        case IEMS_EV_PLAN_FCFS:
+            return "FCFS";
+        case IEMS_EV_PLAN_AVG:
+            return "AVG";
+        case IEMS_EV_PLAN_FOLLOW_NEED:
+            return "FOLLOW_NEED";
     }
     return "INVALID";
 }
@@ -123,44 +123,44 @@ static iems_ev_plan_status_t direct_first_pass(const iems_ev_plan_io_t *io, doub
                                                bool *no_weight) {
     *no_weight = false;
     switch (io->strategy) {
-    case IEMS_EV_PLAN_FCFS: {
-        iems_ev_pile_t piles[PLAN_MAX];
-        map_fcfs(io, piles);
-        iems_ev_alloc_input_t in = {0};
-        in.piles = piles;
-        in.count = io->count;
-        in.limit_kw = io->limit_kw;
-        in.offline_total_kw = io->offline_total_kw;
-        in.assigned_kw = assigned;
-        return iems_ev_alloc_fcfs(&in) == IEMS_EV_ALLOC_OK ? IEMS_EV_PLAN_OK
-                                                           : IEMS_EV_PLAN_BAD_CONFIG;
-    }
-    case IEMS_EV_PLAN_AVG: {
-        iems_ev_avg_pile_t piles[PLAN_MAX];
-        double weight[PLAN_MAX];
-        map_avg(io, piles);
-        iems_ev_alloc_avg_io_t avg_io = {0};
-        avg_io.piles = piles;
-        avg_io.count = io->count;
-        avg_io.limit_kw = io->limit_kw;
-        avg_io.offline_total_kw = io->offline_total_kw;
-        avg_io.weight = weight;
-        avg_io.assigned_kw = assigned;
-        avg_io.no_weight = no_weight;
-        return iems_ev_alloc_avg(&avg_io) == IEMS_EV_AVG_OK ? IEMS_EV_PLAN_OK
-                                                            : IEMS_EV_PLAN_BAD_CONFIG;
-    }
-    case IEMS_EV_PLAN_FOLLOW_NEED: {
-        iems_ev_need_pile_t piles[PLAN_MAX];
-        map_need(io, piles);
-        iems_ev_alloc_need_io_t need_io = {0};
-        need_io.piles = piles;
-        need_io.count = io->count;
-        need_io.limit_kw = io->limit_kw;
-        need_io.assigned_kw = assigned;
-        return iems_ev_alloc_follow_need(&need_io) == IEMS_EV_NEED_OK ? IEMS_EV_PLAN_OK
-                                                                      : IEMS_EV_PLAN_BAD_CONFIG;
-    }
+        case IEMS_EV_PLAN_FCFS: {
+            iems_ev_pile_t piles[PLAN_MAX];
+            map_fcfs(io, piles);
+            iems_ev_alloc_input_t in = {0};
+            in.piles = piles;
+            in.count = io->count;
+            in.limit_kw = io->limit_kw;
+            in.offline_total_kw = io->offline_total_kw;
+            in.assigned_kw = assigned;
+            return iems_ev_alloc_fcfs(&in) == IEMS_EV_ALLOC_OK ? IEMS_EV_PLAN_OK
+                                                               : IEMS_EV_PLAN_BAD_CONFIG;
+        }
+        case IEMS_EV_PLAN_AVG: {
+            iems_ev_avg_pile_t piles[PLAN_MAX];
+            double weight[PLAN_MAX];
+            map_avg(io, piles);
+            iems_ev_alloc_avg_io_t avg_io = {0};
+            avg_io.piles = piles;
+            avg_io.count = io->count;
+            avg_io.limit_kw = io->limit_kw;
+            avg_io.offline_total_kw = io->offline_total_kw;
+            avg_io.weight = weight;
+            avg_io.assigned_kw = assigned;
+            avg_io.no_weight = no_weight;
+            return iems_ev_alloc_avg(&avg_io) == IEMS_EV_AVG_OK ? IEMS_EV_PLAN_OK
+                                                                : IEMS_EV_PLAN_BAD_CONFIG;
+        }
+        case IEMS_EV_PLAN_FOLLOW_NEED: {
+            iems_ev_need_pile_t piles[PLAN_MAX];
+            map_need(io, piles);
+            iems_ev_alloc_need_io_t need_io = {0};
+            need_io.piles = piles;
+            need_io.count = io->count;
+            need_io.limit_kw = io->limit_kw;
+            need_io.assigned_kw = assigned;
+            return iems_ev_alloc_follow_need(&need_io) == IEMS_EV_NEED_OK ? IEMS_EV_PLAN_OK
+                                                                          : IEMS_EV_PLAN_BAD_CONFIG;
+        }
     }
     return IEMS_EV_PLAN_BAD_CONFIG;
 }
@@ -579,8 +579,8 @@ static uint32_t next_rand(void) {
 }
 
 static double pick_kw(void) {
-    static const double values[] = {0.0,   1e-6,  0.001, 0.5,  1.0,  2.0, 5.0,
-                                    10.0,  20.0,  50.0,  100.0, 500.0, 1000.0};
+    static const double values[] = {0.0,  1e-6, 0.001, 0.5,   1.0,   2.0,   5.0,
+                                    10.0, 20.0, 50.0,  100.0, 500.0, 1000.0};
     if (next_rand() % 4 == 0) return (double)(next_rand() % 100000u) / 100.0;
     return values[next_rand() % (sizeof(values) / sizeof(values[0]))];
 }
@@ -597,12 +597,12 @@ static unsigned property_case(unsigned iter) {
     const iems_ev_plan_strategy_t strategy = (iems_ev_plan_strategy_t)(next_rand() % 3);
     for (size_t i = 0; i < count; i++) {
         piles[i] = pile_make(next_rand() % 4 != 0, next_rand() % 5 == 0, pick_kw(), pick_kw(),
-                            pick_kw(), pick_kw(), pick_time(), pick_time());
+                             pick_kw(), pick_kw(), pick_time(), pick_time());
     }
     iems_ev_plan_pile_t before[PLAN_MAX];
     memcpy(before, piles, count * sizeof(before[0]));
 
-    double assigned[PLAN_MAX];
+    double assigned[PLAN_MAX] = {0};
     for (size_t i = 0; i < count; i++) assigned[i] = -1.0;
     double remaining = -1.0;
     uint32_t idle = 99;
@@ -685,11 +685,12 @@ static unsigned property_case(unsigned iter) {
         printf("property iter=%u strategy=%s count=%zu status=%d violations=%u %s\n", iter,
                strategy_name(strategy), count, (int)status, violations, why);
         for (size_t i = 0; i < count && i < 4; i++) {
-            printf("  pile[%zu] valid=%d offline=%d need=%.6g rated=%.6g min=%.6g real=%.6g "
-                   "tA=%" PRId64 " tB=%" PRId64 "\n",
-                   i, (int)piles[i].valid, (int)piles[i].offline, piles[i].need_kw,
-                   piles[i].rated_kw, piles[i].min_kw, piles[i].real_power_kw,
-                   piles[i].charge_time_a_s, piles[i].charge_time_b_s);
+            printf(
+                "  pile[%zu] valid=%d offline=%d need=%.6g rated=%.6g min=%.6g real=%.6g "
+                "tA=%" PRId64 " tB=%" PRId64 "\n",
+                i, (int)piles[i].valid, (int)piles[i].offline, piles[i].need_kw, piles[i].rated_kw,
+                piles[i].min_kw, piles[i].real_power_kw, piles[i].charge_time_a_s,
+                piles[i].charge_time_b_s);
         }
         printf("  limit=%.6g offline=%.6g assigned0=%.12g remaining=%.12g\n", io.limit_kw,
                io.offline_total_kw, assigned[0], remaining);
