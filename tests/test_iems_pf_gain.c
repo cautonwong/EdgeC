@@ -140,6 +140,33 @@ static void test_gain_clamp(void **state) {
     }
 }
 
+/* A4 (PF-fix-A rule 4): a zero-initialized state identifies exactly like
+ * iems_pf_gain_state_init(); the first low-pass uses the v3 initial 1.0, not
+ * the zero plant_gain_id. */
+static void test_zero_init_equivalence(void **state) {
+    (void)state;
+    iems_pf_gain_state_t zero = {0};
+    iems_pf_gain_state_t init = iems_pf_gain_state_init();
+    bool zok = iems_pf_gain_update(&zero, 1.0, 0.0, -0.9, 0.0);
+    bool iok = iems_pf_gain_update(&init, 1.0, 0.0, -0.9, 0.0);
+    printf("[A4] zero-init update -> ok=%d G=%.17g ever=%d; init -> ok=%d G=%.17g ever=%d"
+           " | expect both 0.98/true\n",
+           zok, zero.plant_gain_id, zero.gain_ever_id, iok, init.plant_gain_id,
+           init.gain_ever_id);
+    assert_true(zok);
+    assert_true(iok);
+    assert_state_fields(&zero, 0.98, true, 0, 0.0, false);
+    assert_state_fields(&init, 0.98, true, 0, 0.0, false);
+
+    /* Set but never identified also low-passes against 1.0. */
+    iems_pf_gain_state_t stale = {.plant_gain_id = 0.4};
+    bool sok = iems_pf_gain_update(&stale, 1.0, 0.0, -0.9, 0.0);
+    printf("[A4] stale G=0.4 never identified -> ok=%d G=%.17g | expect 0.98\n", sok,
+           stale.plant_gain_id);
+    assert_true(sok);
+    assert_double_near(stale.plant_gain_id, 0.98, EPS);
+}
+
 /* A5: non-finite inputs and a NULL state reject without touching the state. */
 static void test_bad_inputs(void **state) {
     (void)state;
@@ -330,7 +357,7 @@ static uint32_t lcg_next(uint32_t *seed) {
 
 static void test_property_10k(void **state) {
     (void)state;
-    iems_pf_gain_state_t st = iems_pf_gain_state_init();
+    iems_pf_gain_state_t st = {0}; /* zero init must match init() (rule 4) */
     uint32_t seed = 20261127u;
     uint32_t accepted = 0;
     uint32_t rejected = 0;
@@ -359,7 +386,8 @@ static void test_property_10k(void **state) {
             accepted++;
             double dm = cmd - cmd_prev;
             double g_raw = -(pcc - pcc_prev) / dm;
-            double expected = 0.2 * g_raw + 0.8 * before.plant_gain_id;
+            double g_prev = before.gain_ever_id ? before.plant_gain_id : IEMS_PF_GAIN_INIT;
+            double expected = 0.2 * g_raw + 0.8 * g_prev;
             if (!isfinite(st.plant_gain_id) || fabs(st.plant_gain_id - expected) > EPS) {
                 if (violations < 5) {
                     printf("[A9] counterexample tick %d: update recurrence G=%.17g"
@@ -383,7 +411,8 @@ static void test_property_10k(void **state) {
                 violations++;
             }
         }
-        if (!isfinite(st.plant_gain_id) || st.plant_gain_id < 0.50 || st.plant_gain_id > 2.00) {
+        if (st.gain_ever_id &&
+            (!isfinite(st.plant_gain_id) || st.plant_gain_id < 0.50 || st.plant_gain_id > 2.00)) {
             if (violations < 5) printf("[A9] counterexample tick %d: G=%.17g out of [0.5,2]\n", i, st.plant_gain_id);
             violations++;
         }
@@ -391,8 +420,10 @@ static void test_property_10k(void **state) {
             if (violations < 5) printf("[A9] counterexample tick %d: gain_ever_id went true -> false\n", i);
             violations++;
         }
-        if (st.plant_gain_id < gain_min) gain_min = st.plant_gain_id;
-        if (st.plant_gain_id > gain_max) gain_max = st.plant_gain_id;
+        if (st.gain_ever_id) {
+            if (st.plant_gain_id < gain_min) gain_min = st.plant_gain_id;
+            if (st.plant_gain_id > gain_max) gain_max = st.plant_gain_id;
+        }
 
         double step = ((int32_t)(lcg_next(&seed) % 21u) - 10) / 10.0;
         if (i % 97 == 0) step = ((int32_t)(lcg_next(&seed) % 2001u) - 1000) / 100.0;
@@ -432,6 +463,7 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_init),
         cmocka_unit_test(test_first_identification),
+        cmocka_unit_test(test_zero_init_equivalence),
         cmocka_unit_test(test_dm_threshold),
         cmocka_unit_test(test_gain_clamp),
         cmocka_unit_test(test_bad_inputs),

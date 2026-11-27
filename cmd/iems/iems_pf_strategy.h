@@ -41,6 +41,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "iems_pf_core.h"
 #include "iems_strategy_port.h"
@@ -61,6 +62,8 @@ typedef struct {
     iems_pf_alloc_out_t *out_units; /* unit_count entries, caller-owned */
     bool last_committed;            /* the core dispatched this tick */
     size_t last_out_count;          /* entries copied this tick, 0 otherwise */
+    bool stepped;                   /* adapter-owned: the core has advanced once */
+    uint64_t last_step_ms;          /* adapter-owned: clock of the last advance */
 } iems_pf_strategy_ctx_t;
 
 /* Returns the process-wide static PF strategy handle with self = ctx. */

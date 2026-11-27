@@ -171,11 +171,14 @@ static void assert_q_zero(const iems_pf_core_decision_t *d) {
     assert_true(d->q_last_cmd == 0.0);
 }
 
-/* A1: disabled controller passes through with no output. */
+/* A1: disabled controller passes through with no output and clears the
+ * carried model command (PF-fix-A rule 3). */
 static void test_disabled(void **state) {
     (void)state;
     fix_t f;
     fixture_init(&f);
+    f.st.cycle.q_cmd_model = 7.0;
+    f.st.cycle.q_last_cmd = 9.0;
     iems_pf_core_cfg_t cfg = CFG;
     cfg.decision.en_pf_ctrl = 0;
 
@@ -190,10 +193,12 @@ static void test_disabled(void **state) {
     assert_int_equal(d.out_count, 0);
     assert_q_zero(&d);
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_DISABLED);
+    assert_true(f.st.cycle.q_cmd_model == 0.0);
+    assert_true(f.st.cycle.q_last_cmd == 0.0);
 }
 
-/* A2: STANDBY publishes the delivered cycle command, not the decision's ideal
- * target, and never dispatches or commits. */
+/* A2: STANDBY publishes the held model command, never the delivery estimate
+ * q_last_cmd, and never dispatches or commits. */
 static void test_standby_hold(void **state) {
     (void)state;
     fix_t f;
@@ -202,8 +207,8 @@ static void test_standby_hold(void **state) {
     f.st.decision.q_last = 24.0; /* ideal target from the decision */
     f.in.q_kvar = 0.0;           /* in band */
     f.in.pf = 0.98;
-    f.st.cycle.q_cmd_model = 12.0;
-    f.st.cycle.q_last_cmd = 12.0; /* delivered command */
+    f.st.cycle.q_cmd_model = 12.0; /* model command */
+    f.st.cycle.q_last_cmd = 14.0;  /* delivery estimate only */
     iems_pf_core_state_t before = f.st;
 
     iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
@@ -214,20 +219,23 @@ static void test_standby_hold(void **state) {
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
-    assert_near(d.q_target_kvar, 12.0, "STANDBY holds cycle.q_last_cmd");
+    assert_near(d.q_target_kvar, 12.0, "STANDBY holds cycle.q_cmd_model");
+    assert_near(d.q_cmd_model, 12.0, "model command");
+    assert_near(d.q_last_cmd, 14.0, "delivery estimate kept");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
     assert_near(f.out[0].pct, OUT_PCT_SENTINEL, "no dispatch leaves out untouched");
 }
 
-/* A2b: the DISABLED -> STANDBY tick holds the delivered command, not 0. */
+/* A2b: the DISABLED -> STANDBY tick holds the cleaned model command (0 after
+ * a disable tick), never a stale delivered Q. */
 static void test_enable_standby_holds_command(void **state) {
     (void)state;
     fix_t f;
     fixture_init(&f);
     f.st.decision.state = IEMS_PF_STATE_DISABLED;
-    f.st.cycle.q_cmd_model = 20.0;
-    f.st.cycle.q_last_cmd = 20.0;
+    f.st.cycle.q_cmd_model = 0.0;
+    f.st.cycle.q_last_cmd = 0.0;
     iems_pf_core_state_t before = f.st;
 
     iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
@@ -238,7 +246,7 @@ static void test_enable_standby_holds_command(void **state) {
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
-    assert_near(d.q_target_kvar, 20.0, "enable tick holds cycle.q_last_cmd");
+    assert_true(d.q_target_kvar == 0.0);
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
 }
@@ -251,7 +259,7 @@ static void test_enter_running_on_enter(void **state) {
     fixture_init(&f);
     f.st.decision.state = IEMS_PF_STATE_STANDBY;
     f.st.cycle.q_cmd_model = 5.0;
-    f.st.cycle.q_last_cmd = 5.0;
+    f.st.cycle.q_last_cmd = 6.0;
     iems_pf_core_state_t before = f.st;
 
     iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
@@ -262,10 +270,10 @@ static void test_enter_running_on_enter(void **state) {
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_WAIT);
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
-    assert_near(d.q_target_kvar, 5.0, "WAIT holds cycle q_last_cmd");
+    assert_near(d.q_target_kvar, 5.0, "WAIT holds the model command");
     assert_int_equal(f.st.decision.state, IEMS_PF_STATE_RUNNING);
     /* on_enter: q_load = q_pcc + q_last_cmd, timers cleared, skip armed. */
-    assert_near(f.st.cycle.q_load_estimate, 45.0, "on_enter q_load");
+    assert_near(f.st.cycle.q_load_estimate, 46.0, "on_enter q_load");
     assert_int_equal(f.st.cycle.gate.settle_since_s, 1);
     assert_int_equal(f.st.cycle.gate.hold_since_s, 0);
     assert_true(f.st.cycle.skip_overshoot);
@@ -337,7 +345,7 @@ static void test_in_band_ignored(void **state) {
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_WAIT);
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
-    assert_near(d.q_target_kvar, 7.0, "RUNNING carries cycle q_last");
+    assert_near(d.q_target_kvar, 5.0, "RUNNING carries the model command");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_RUNNING);
     assert_int_equal(f.st.decision.state, IEMS_PF_STATE_RUNNING);
     assert_int_equal(f.st.cycle.gate.settle_since_s, 1);
@@ -413,14 +421,15 @@ static void test_low_power_ramp_sequence(void **state) {
 }
 
 /* A6: the tick that first enters FAULT does not ramp; v3 detects the fault
- * and breaks out of the state switch, so the next tick runs the ramp. */
+ * and breaks out of the state switch, so the next tick runs the ramp. The
+ * entry tick publishes the held model command, not 0 (rule 5). */
 static void test_fault_entry_tick(void **state) {
     (void)state;
     fix_t f;
     fixture_init(&f);
     f.st.decision.state = IEMS_PF_STATE_STANDBY;
     f.st.cycle.q_cmd_model = 10.0;
-    f.st.cycle.q_last_cmd = 10.0;
+    f.st.cycle.q_last_cmd = 12.0;
     f.in.pf = 1.2; /* decision FAULT/PF_OUT_OF_RANGE */
     iems_pf_core_state_t before = f.st;
 
@@ -432,9 +441,9 @@ static void test_fault_entry_tick(void **state) {
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
-    assert_true(d.q_target_kvar == 0.0);
+    assert_near(d.q_target_kvar, 10.0, "entry tick publishes the held model command");
     assert_near(d.q_cmd_model, 10.0, "entry tick keeps the old command");
-    assert_near(d.q_last_cmd, 10.0, "entry tick keeps the old feedback");
+    assert_near(d.q_last_cmd, 12.0, "entry tick keeps the old delivery estimate");
     assert_near(f.out[0].pct, OUT_PCT_SENTINEL, "entry tick does not dispatch");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_FAULT);
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
@@ -505,12 +514,15 @@ static void test_fault_recovered(void **state) {
     assert_true(f.st.cycle.q_cmd_model == 0.0);
 }
 
-/* A8: a meter fault enters FAULT without stepping the cycle or the ramp. */
+/* A8: a meter fault enters FAULT without stepping the cycle or the ramp; the
+ * entry tick publishes the held model command. */
 static void test_meter_fault(void **state) {
     (void)state;
     fix_t f;
     fixture_init(&f);
     f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.cycle.q_cmd_model = 10.0;
+    f.st.cycle.q_last_cmd = 12.0;
     f.in.meter_online = false;
     f.in.q_kvar = 0.0;
     iems_pf_core_state_t before = f.st;
@@ -523,7 +535,9 @@ static void test_meter_fault(void **state) {
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
-    assert_q_zero(&d);
+    assert_near(d.q_target_kvar, 10.0, "FAULT entry publishes the model command");
+    assert_near(d.q_cmd_model, 10.0, "FAULT entry keeps the model command");
+    assert_near(d.q_last_cmd, 12.0, "FAULT entry keeps the delivery estimate");
     assert_int_equal(f.st.decision.state, IEMS_PF_STATE_FAULT);
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
 }
@@ -566,6 +580,107 @@ static void test_fault_sticky_ramp(void **state) {
     assert_near(f.out[0].actual_q, 5.0, "ramp dispatch actual_q");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_FAULT);
     assert_near(f.st.cycle.q_cmd_model, 5.0, "committed ramp command");
+}
+
+/* A5 (PF-fix-A rule 5): every dispatch publishes the model command, even when
+ * the delivery estimate q_last_cmd differs. Low-P ramp 20 -> 10 through one
+ * 50 kVA unit: pct 20, actual 10; gain 1.5 -> q_last 15. */
+static void test_q_target_dispatch_model_command(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.cycle.q_cmd_model = 20.0;
+    f.st.cycle.q_last_cmd = 30.0;
+    f.st.cycle.gain.plant_gain_id = 1.5;
+    f.st.cycle.gain.gain_ever_id = true;
+    f.in.p_kw = 1.0;
+    f.in.q_kvar = 0.0;
+    iems_pf_core_state_t before = f.st;
+
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A5-dispatch", &before, &d);
+
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_true(d.committed);
+    assert_int_equal(d.out_count, 1);
+    assert_near(d.q_target_kvar, 10.0, "q_target is the model command");
+    assert_near(d.q_cmd_model, 10.0, "model command");
+    assert_near(d.q_last_cmd, 15.0, "delivery estimate 10*1.5");
+    assert_near(f.out[0].pct, 20.0, "alloc pct");
+    assert_near(f.out[0].actual_q, 10.0, "alloc actual_q");
+}
+
+/* A5 hold: a gate HOLD publishes the model command, not q_last_cmd. */
+static void test_q_target_hold_model_command(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_RUNNING;
+    f.st.cycle.q_cmd_model = 10.0;
+    f.st.cycle.q_last_cmd = 15.0;
+    f.st.cycle.gain.plant_gain_id = 1.5;
+    f.st.cycle.gain.gain_ever_id = true;
+    f.st.cycle.gain.have_prev = true;
+    f.st.cycle.gate.hold_since_s = 100;
+    f.in.now_ms = 101000;
+    f.in.now_s = 102; /* 102 - 100 = 2 s < 3 s gate window */
+    f.in.q_kvar = 0.0;
+    f.in.pf = 0.99;
+    iems_pf_core_cfg_t cfg = CFG;
+    cfg.cycle.gate.hold_s = 3; /* the base fixture disables the gate */
+    iems_pf_core_state_t before = f.st;
+
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &cfg, &f.in);
+    note_step("A5-hold", &before, &d);
+
+    assert_int_equal(d.status, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(d.verdict, IEMS_PF_CYCLE_HOLD);
+    assert_false(d.committed);
+    assert_near(d.q_target_kvar, 10.0, "HOLD publishes the model command");
+    assert_near(d.q_cmd_model, 10.0, "model command");
+    assert_near(d.q_last_cmd, 15.0, "delivery estimate kept");
+}
+
+/* A5 fault: the entry tick publishes the held model command; the next tick
+ * ramps 10 -> 5 and publishes the ramp command. */
+static void test_q_target_fault_entry_model_command(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.cycle.q_cmd_model = 10.0;
+    f.st.cycle.q_last_cmd = 15.0;
+    f.st.cycle.gain.plant_gain_id = 1.5;
+    f.st.cycle.gain.gain_ever_id = true;
+    f.in.pf = 1.2; /* decision FAULT/PF_OUT_OF_RANGE */
+    iems_pf_core_state_t before = f.st;
+
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A5-fault-entry", &before, &d);
+
+    assert_int_equal(d.status, IEMS_PF_STATE_FAULT);
+    assert_false(d.committed);
+    assert_int_equal(d.out_count, 0);
+    assert_near(d.q_target_kvar, 10.0, "FAULT entry publishes the held model command");
+    assert_near(d.q_cmd_model, 10.0, "model command kept");
+    assert_near(d.q_last_cmd, 15.0, "delivery estimate kept");
+
+    f.in.now_ms = 2000;
+    f.in.now_s = 2;
+    f.in.pf = 0.95; /* measured value back in range; stickiness stays FAULT */
+    before = f.st;
+    d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A5-fault-ramp", &before, &d);
+
+    assert_int_equal(d.status, IEMS_PF_STATE_FAULT);
+    assert_true(d.committed);
+    assert_int_equal(d.out_count, 1);
+    assert_near(d.q_target_kvar, 5.0, "ramp publishes the halved model command");
+    assert_near(d.q_cmd_model, 5.0, "ramped model command");
+    assert_near(d.q_last_cmd, 7.5, "ramped delivery estimate 5*1.5");
+    assert_near(f.out[0].pct, 10.0, "ramp alloc pct");
+    assert_near(f.out[0].actual_q, 5.0, "ramp alloc actual_q");
 }
 
 static void assert_bad_config_rollback(fix_t *f, const iems_pf_core_cfg_t *cfg, const char *what) {
@@ -688,11 +803,15 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
         bad += count_violation(iter, "next_state != carried state");
     if (d->status != d->next_state.decision.state)
         bad += count_violation(iter, "status != next decision state");
+    /* Rule 5: the published Q is always the model command. */
+    if (d->q_target_kvar != d->q_cmd_model)
+        bad += count_violation(iter, "q_target != model command");
 
     if (before->st.decision.state == IEMS_PF_STATE_FAULT && d->status == IEMS_PF_STATE_RUNNING)
         bad += count_violation(iter, "FAULT stickiness broken");
     if (before->st.decision.state != IEMS_PF_STATE_FAULT && d->status == IEMS_PF_STATE_FAULT &&
-        (d->committed || d->out_count != 0 || d->q_target_kvar != 0.0 ||
+        (d->committed || d->out_count != 0 ||
+         d->q_target_kvar != before->st.cycle.q_cmd_model ||
          d->q_cmd_model != before->st.cycle.q_cmd_model ||
          d->q_last_cmd != before->st.cycle.q_last_cmd))
         bad += count_violation(iter, "FAULT entry ramped or dispatched");
@@ -715,19 +834,19 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
         if (d->out_count != 0 || d->verdict != IEMS_PF_CYCLE_INACTIVE)
             bad += count_violation(iter, "DISABLED dispatched");
         if (d->q_target_kvar != 0.0) bad += count_violation(iter, "DISABLED target not zero");
-        /* The FAULT disable branch is the one committed DISABLED path: it only
-         * zeroes the feedback. */
-        if (d->committed && !(d->q_cmd_model == 0.0 && d->q_last_cmd == 0.0))
-            bad += count_violation(iter, "DISABLED commit did not zero feedback");
+        /* Rule 3: the carried model command is cleared on every DISABLED path. */
+        if (d->q_cmd_model != 0.0 || d->q_last_cmd != 0.0 ||
+            after->st.cycle.q_cmd_model != 0.0 || after->st.cycle.q_last_cmd != 0.0)
+            bad += count_violation(iter, "DISABLED did not clear feedback");
     }
     if (d->status == IEMS_PF_STATE_STANDBY) {
         if (d->verdict != IEMS_PF_CYCLE_INACTIVE)
             bad += count_violation(iter, "STANDBY verdict not INACTIVE");
         if (!d->committed) {
-            /* Hold, including a failed low-P ramp: publish the delivered Q. */
+            /* Hold, including a failed low-P ramp: publish the model command. */
             if (d->out_count != 0) bad += count_violation(iter, "STANDBY hold dispatched");
-            if (d->q_target_kvar != before->st.cycle.q_last_cmd)
-                bad += count_violation(iter, "STANDBY hold target != delivered q_last");
+            if (d->q_target_kvar != before->st.cycle.q_cmd_model)
+                bad += count_violation(iter, "STANDBY hold target != model command");
             if (d->q_cmd_model != before->st.cycle.q_cmd_model ||
                 d->q_last_cmd != before->st.cycle.q_last_cmd)
                 bad += count_violation(iter, "STANDBY hold overwrote feedback");
@@ -746,9 +865,9 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
             bad += count_violation(iter, "FAULT verdict not INACTIVE");
         if (!d->committed) {
             if (d->out_count != 0) bad += count_violation(iter, "FAULT failure dispatched");
-            /* Cycle FAULT reports q_target 0; a fault-step dispatch failure
-             * keeps the old model command as the target. Both keep feedback. */
-            if (d->q_target_kvar != 0.0 && d->q_target_kvar != before->st.cycle.q_cmd_model)
+            /* The cycle FAULT and a fault-step dispatch failure both publish
+             * the held model command. */
+            if (d->q_target_kvar != before->st.cycle.q_cmd_model)
                 bad += count_violation(iter, "FAULT failure target");
             if (d->q_cmd_model != before->st.cycle.q_cmd_model ||
                 d->q_last_cmd != before->st.cycle.q_last_cmd)
@@ -892,6 +1011,9 @@ int main(void) {
         cmocka_unit_test(test_fault_zero_branch),
         cmocka_unit_test(test_fault_sticky_ramp),
         cmocka_unit_test(test_fault_recovered),
+        cmocka_unit_test(test_q_target_dispatch_model_command),
+        cmocka_unit_test(test_q_target_hold_model_command),
+        cmocka_unit_test(test_q_target_fault_entry_model_command),
         cmocka_unit_test(test_meter_fault),
         cmocka_unit_test(test_bad_config_rollback),
         cmocka_unit_test(test_property_10k),
