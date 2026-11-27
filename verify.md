@@ -1,254 +1,219 @@
-# P5-03c BESS-power verify: pure ramp and 10-slot window steps
+# P5-03b c9 verify: app strategy host (composition root)
 
-Unit goal: add the pure module `iems_bess_expansion_power` with two
-caller-owned-state steps and one active-gated composition, ported from v3
-`strategy_chargingpile.c` `GetControlTargetValue` (:85-145), `overload_check`
-(:146-290) and `BessHandler` (:484-490). No IO, tags, activation state
-machine, allocation or globals.
+Unit goal. Add a pure composition-root module that owns the five-slot group,
+the SOC/PF/EV adapter contexts, copies of cfg/periods/ev_phase and the tick
+clock cursor, borrows the aggregate root's coordinator, and calls
+`iems_coordinator_evaluate_cycle_periods_port` exactly once per accepted beat.
+The host maps the coordinator outputs and `last_group_result` into one public
+DTO, so no caller can see or assemble a port, group or adapter context.
 
-Blast radius: `cmd/iems/iems_bess_expansion_power.{h,c}`,
-`tests/test_iems_bess_expansion_power.c`, and the two CMake registrations.
-`iems_bess_expansion_state.{h,c}` is untouched and its
-`iems_bess_expansion_status_t` is reused.
-
-Base: `integration-night-2026-11-27` tip `82112d97`. Branch
-`worktree-P5-03c-bess-power`.
+Baseline `a38a3789` (PF-fix-B merge; includes `any_pcs_online`). Worktree
+`/tmp/iems-p5-03b-c9/wt`, branch `worktree-P5-03b-c9`. Not pushed, not merged,
+`/home/edge/test-platform` untouched.
 
 ## Commits
 
-- Red: `3c967b72` (final header, stub returning BAD_CONFIG, A1-A13 tests,
-  CMake registrations; 13 of 14 test functions fail).
-- Green: `17bfd366` (implementation; 14 of 14 pass).
-- Evidence: the commit carrying this file and the A11(d) mutation guard.
+- Red `a85f670a`: header, stub implementation, five tests and both CMake
+  registrations. With the stub create rejecting every config, all five cases
+  fail (`/tmp/p5-03b-c9-verify/red-run.log`, rc 5). The final suite (after
+  the teardown and extra guard cases) was re-run against the same stub:
+  `red-final-suite.log`, rc 5, all five red.
+- Green `ce5cbee8`: implementation, the final test suite and this file's c9
+  evidence.
 
-## Expected values derived from the spec, not the implementation
+## Acceptance commands and raw results
 
-Constants from v3 `strategy_chargingpile.c:7-12`: MIN_TARGET_POWER 3.0,
-INITIAL_PERCENT 0.5, STEP_PERCENT 0.05, MIN_STEP_SIZE 0.5, ramp dead zone
-0.1, window 10, timeout 10 s, anti-reflux 6. Window defaults for A4-A11:
-M = 13, filter = 1, pcs_max = 100, pcs_min = 0, target = 10.
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build --target test_iems_strategy_host -j"$(nproc)"
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_strategy_host' --output-on-failure
+python3 ci/scripts/check_no_dynamic_memory.py --root .
+python3 ci/scripts/check_stack_usage.py --root .
+python3 ci/scripts/check_alloc_null.py --root .
+python3 ci/scripts/check_component_boundary.py --root .
+python3 ci/scripts/check_plane_isolation.py --root .
+python3 ci/scripts/check_open_closed_plugins.py --root .
+```
 
-### A1 ramp ratio and fixed branch
-
-`ratio = (lim - cfg) / lim` only when `lim > cfg`; change when `ratio < 0.5`
-strictly; fixed output is `min(cfg, lim)` with base untouched.
-
-| case | cfg | lim | ratio | change | eff | next (current, base) | out | error |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| a | 10 | 100 | 90/100 = 0.9 | no | 10 | (10, 0) | 10 | false |
-| b | 10 | 20 | 10/20 = 0.5, not below | no | 10 | (10, 0) | 10 | false |
-| c | 10 | 19.9 | 9.9/19.9 = 0.497487 | yes | 10 | (5, 10) | 5 | false |
-| d | 10 | 6 | else arm, 1 | no | 10 | (6, 0) | 6 | true |
-| e | 2 | 10 | 8/10 = 0.8 | no | 3 unused | (2, 0) | 2 | false |
-| f | -5 -> 0 | 10 | 10/10 = 1 | no | 3 | (0, 0) | 0 | false |
-| g | 0 | 0 | else arm, 1 | no | 3 | (0, 0) | 0 | true |
-
-A1(c): base becomes 10 on the change path, unstable tick pins 10/2 = 5.
-A1(e): the fixed branch does not apply MIN_TARGET_POWER, so 2 is returned.
-A1(a) also shows the spec invariant `current <= max(base, 0)` is false on the
-fixed branch, see Deviations.
-
-### A3 ramp steps, clamp, dead zone, target switch
-
-| case | prev (current, base) | cfg | lim | eff | step | result |
-| --- | --- | --- | --- | --- | --- | --- |
-| a | (5, 10) | 10 | 15 | 10 | max(0.5, 0.5) = 0.5 | 5 < 9.9 -> 5.5 |
-| b | (9.6, 10) | 10 | 15 | 10 | 0.5 | 9.6 + 0.5 = 10.1 -> clamp 10 |
-| c | (9.9, 10) | 10 | 15 | 10 | 0.5 | 9.9 < 9.9 false -> 9.9 |
-| d | (20, 40) | 40 | 50 | 40 | max(2.0, 0.5) = 2.0 | 20 < 39.9 -> 22 |
-| e | (9.5, 10) | 20 | 30 | 20 | max(1.0, 0.5) = 1.0 | base 20, 9.5 < 19.9 -> 10.5 |
-| f | (9.5, 10) | 20 | 30 | 20 | unstable | base 20, output 10.0 |
-| g | (10, 10) | 10 | 100 | 10 | none | ratio 0.9 -> fixed 10, state unchanged |
-
-A3(d): ratio = 10/50 = 0.2, so change is enabled; base stays 40 because
-|40 - 40| is not above 0.1.
-
-### A4 first window call, whole-window overwrite, end clamps
-
-(a) grid 8, pout 0, now 1000. `1000 - 0 > 10` enters and overwrites all ten
-slots with 8. cnt 0 -> 1, arr[1] = 8, arr_max = 8. max_kw is 0 on entry, so
-all ten slots count in cnt_max. anti is false. `8 > 13` is false, and the
-else-if runs because cnt_max >= 3. Filter: pout 0 is inside
-`0 +/- 1` and grid 8 <= 10, so the local pout stays 0. pcs = 8 - 10 + 0 = -2.
-max = 8. End clamp: -2 < 0 takes max(-2, pcs_min 0) = 0. Next state stores
-pcs 0, not -2, because v3 clamps the static itself.
-
-(b) grid 120, pout 20, now 1000. All slots 120, cnt 1, arr_max 120.
-`arr[1] = 120 > 13` takes the over-target branch: pcs = 120 - 10 + 20 = 130,
-max = 120, anti = true. End clamp: min(130, 100) = 100, and the state stores
-100.
-
-### A8 anti-reflux refresh
-
-Precondition from A7(b): cnt 2, arr all 12, max 14, pcs 24, anti false,
-reflux 2, last 20, tn 1002.
-
-| now | delta from tn | entry reason | reflux | result |
-| --- | --- | --- | --- | --- |
-| 1013 | 11 > 10 | timeout | 2 -> 3, below 6 | early return 24; tn stays 1002 |
-| 1014 | 12 > 10 | timeout | 3 -> 4 | early return 24 |
-| 1015 | 13 > 10 | timeout | 4 -> 5 | early return 24 |
-| 1016 | 14 > 10 | timeout | 5 -> 6, not below 6 -> clear | cnt 6, arr all 12, max 12, pcs = 12 - 10 + 20 = 22, anti true, tn 1016 |
-
-The filter does not rewrite pout at 1016: `20 < 25` is true but
-`20 > 23` is false. This is the 5th forced entry counting the armed one, so
-v3's "refresh 6 points" comment is off by one; the module comment says 5.
-
-### A10 flag reset, with and without timeout
-
-Precondition: cnt 4, arr all 99, pcs 50, max 40, anti true, reflux 3,
-delay 7, last 7.
-
-(a) now 1001, tn 1000: reset zeroes arr, cnt, max, pcs, anti and reflux;
-delay 7, last 7 and tn 1000 are kept. Top clamp leaves pcs 0. The gate sees
-`8 != arr[0] = 0`. `1001 - 1000 > 10` is false, so no overwrite. The diff
-branch sets tn 1001 and delay 0. cnt 1, arr[1] = 8, arr_max 8. The scan
-gives cnt_max 1 (only slot 1 is 8 > max_kw 0), cnt_min 0. anti is false,
-reflux is 0. `arr[1] = 8 > 13` false, the else-if needs cnt_max >= 3 or
-cnt_min == 10 or timeout, all false, so no branch runs. max stays 0 and
-pcs stays 0. last becomes 0. arr[0] = 0 proves the reset cleared the old
-slot. Spec A10(a) lists max 8, but v3 assigns max only inside the two target
-branches, and this call takes neither, so the test asserts 0; see
-Deviations.
-
-(b) now 1000, tn 900: reset runs, then `100 > 10` overwrites all slots with
-8 before the diff check. The diff `8 != arr[0] = 8` is therefore false and
-delay 7 survives. cnt 1, arr_max 8, cnt_max 10 (all slots 8 > 0), the
-else-if runs, tn becomes 1000, filter keeps pout 0, pcs = 8 - 10 + 0 = -2,
-max 8, end clamp floors -2 to 0. delay is still 7.
-
-## Build and focused tests
+Configure rc 0 (`configure.log`). Build rc 0 (`final-build.log`). ctest rc 0:
 
 ```
-$ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-rc=0
-$ cmake --build build --target test_iems_bess_expansion_power -j"$(nproc)"
-rc=0
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_bess_expansion_power' --output-on-failure
-1/1 Test #175: test_iems_bess_expansion_power ... Passed
+Test project /tmp/iems-p5-03b-c9/wt/build
+    Start 172: test_iems_strategy_host
+1/1 Test #172: test_iems_strategy_host ..........   Passed    0.00 sec
+
 100% tests passed, 0 tests failed out of 1
-ctest_rc=0
-$ ./build/tests/test_iems_bess_expansion_power
-[==========] tests: 14 test(s) run.
-[  PASSED  ] 14 test(s).
 ```
 
-The 14 test functions are A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11,
-A12, the BAD_CONFIG contract, and A13 (10k random cases). A13 compares every
-tick with an independent reference written from the ticket and also checks
-determinism, `cnt` range, `arr[cnt] == grid`, and the window clamp.
+Direct binary: 5/5 (`impl-run.log`).
 
-Red before green (stub returning BAD_CONFIG; the BAD_CONFIG contract passed by
-construction, so 13 of 14 failed):
-
-```
-ctest_rc=8
-13 FAILED TEST(S)
-0% tests passed, 1 tests failed out of 1
-```
-
-The red log is `/tmp/p5-03c-bess-power-verify/red.log`.
-
-Build warnings in the two new files: none. The only warning in the full log is
-the pre-existing third-party open62541 `unused parameter 'lock'`.
-
-## Mutations (A14)
-
-Each mutation is applied to the green implementation, the focused test is
-rebuilt and run, then the source is restored and the green run repeats. All
-12 builds succeeded, all 12 mutated runs were red, and the restore run was
-green (`build=0 test=0`). Logs are
-`/tmp/p5-03c-bess-power-verify/mutation-M<N>.log`, summary in
-`mutation-summary.txt`.
-
-| # | mutation | red test(s) | build / test rc |
-| --- | --- | --- | --- |
-| M1 | drop `grid != arr[cnt]` from the gate | A9, A10, A11, A13 | 0 / 4 |
-| M2 | timeout `> 10` -> `>= 10` | A5, A13 | 0 / 2 |
-| M3 | `arr[cnt] > target_max` -> `>=` | A11(d), A13 | 0 / 2 |
-| M4 | anti-reflux `< 6` -> `< 5` | A8, A13 | 0 / 2 |
-| M5 | anti-exceed clear arms reflux at 0 | A7, A11, A13 | 0 / 3 |
-| M6 | ramp `ratio < 0.5` -> `<=` | A1, A13 | 0 / 2 |
-| M7 | ramp `current < base - 0.1` -> `<=` | A3 | 0 / 1 |
-| M8 | drop `+ pcs_output` from the target formula | A6, A8, A11, A13 | 0 / 4 |
-| M9 | drop the positive end clamp | A4, A13 | 0 / 2 |
-| M10 | reset also clears `delay_cnt` | A10, A13 | 0 / 2 |
-| M11 | move the timeout overwrite after the diff check | A10, A13 | 0 / 2 |
-| M12 | unstable factor 0.5 -> 0.4 | A1, A2, A3, A12, A13 | 0 / 5 |
-
-M3 needs a note. The ticket names A11(a), but A11(a) returns at the
-anti-reflux arm before the over-target branch, so the `>=` mutation cannot
-change it. A11(d) was added with grid == target_max, no early return and
-arr_max == target_max, where the strict `>` arm skips the branch (max stays
-10, anti false, pcs 0) and the mutation returns 3 with anti true.
-
-## Guards (A15)
-
-All six commands from the ticket acceptance list, run from the worktree root
-after the mutation restore:
-
-| command | rc | first line |
+| Guard | rc | Log |
 | --- | --- | --- |
-| `check_no_dynamic_memory.py --root .` | 0 | `[ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_stack_usage.py --root .` | 0 | `[STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_alloc_null.py --root .` | 0 | `[ALLOC_NULL_GUARD] No violations.` |
-| `check_component_boundary.py --root .` | 0 | `[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none` |
-| `check_plane_isolation.py --root .` | 0 | `[PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_open_closed_plugins.py --root .` | 0 | `[OCP_PLUGIN_GUARD] No new violations. 0 tracked debt item(s) remain pinned.` |
+| check_no_dynamic_memory.py | 0 | guard-check_no_dynamic_memory.log |
+| check_stack_usage.py | 0 | guard-check_stack_usage.log |
+| check_alloc_null.py | 0 | guard-check_alloc_null.log |
+| check_component_boundary.py | 0 | guard-check_component_boundary.log |
+| check_plane_isolation.py | 0 | guard-check_plane_isolation.log |
+| check_open_closed_plugins.py | 0 | guard-check_open_closed_plugins.log |
 
-Logs: `/tmp/p5-03c-bess-power-verify/guard-check_*.log`.
+All logs live in `/tmp/p5-03b-c9-verify/`.
 
-## Deviations and residuals
+Production diff: `cmd/iems/iems_strategy_host.h` 134 lines,
+`cmd/iems/iems_strategy_host.c` 202 lines (plus two-line CMake
+registrations). The test file is not counted.
 
-Ticket deviations, implemented and recorded:
+## A1 five-slot golden, hand calculation
 
-1. `now_s` is one caller-supplied value per call; v3 calls `time(NULL)` two or
-   three times inside one call, so a tick could straddle a second boundary.
-   Window semantics are unchanged.
-2. `delay_cnt` stays in the state for field-level compatibility but never
-   changes. v3's `delay_cnt++` / `>= 10` reset (:266-276) is unreachable: the
-   diff branch clears it, the timeout path always sets `time_new` through the
-   adjustment branch, and an armed anti-exceed entry returns at the
-   anti-reflux arm before the delay block. A10 asserts both the preserved
-   value and the unreachable diff path.
-3. The `flag == 1` reset arm is implemented from v3:158-169 and tested
-   directly (A10a/A10b); v3's only call site passes 0, so the composition
-   passes false.
-4. The timeout whole-window overwrite stays ahead of the diff check. The
-   module comment says the refresh lands on the 5th forced entry; v3's
-   comment at :228 says 6 points and is off by one.
-5. Dropped without behavior change: `cnt_range`, the redundant
-   `cnt_min == WINDOW_SIZE && arr_max < TargetValue` clause, and the
-   duplicated unstable assignment in the ramp's base-change block.
-6. `pcu_target_power` is a `double` here; v3 truncates it to `uint16`
-   (:405-407).
-7. Product questions are kept as v3 behavior and recorded, not fixed:
-   the ratio/change_en margin, MIN_TARGET only on the change path, base
-   exceeding the configured target, and the ramp never lowering its output.
+Inputs: SOC debounce 2000 ms, active 20, inactive 25, charge 10; PF target
+0.97, deadband 0.02, p_min 2.5, cycle 2 s, start delay 2 s, live
+reactive_mode 1, q_avail 50, one unit weight 1 / p_max 100; EV max_load 1000,
+expansion_start 800, ratio 1, min 16, max 500, trip delay 2 s; grid 800,
+Q 300, pf 0.9, s_kva 800, cp 1.5, SOC 19%.
 
-Spec corrections found while writing the expectations (v3 is the tie-breaker):
+- t=1000. SOC 19 < active 20 -> INACTIVE -> PENDING_ON, so the SOC slot is
+  IDLE and economic P = -100. EV cp 1.5 trips the latch, elapsed 0 < 2000 ->
+  WAITING with target 0 and has_ev true. PF core's first beat goes
+  DISABLED -> STANDBY, q_last 0 -> Q = 0.
+- t=3000. SOC pending elapsed 3000-1000 = 2000 >= 2000 -> ACTIVE,
+  P = -charge = -10. EV elapsed 2000 >= 2000 -> TRIGGERED, target
+  floor((1000-800)*1) = 200, has_ev true. PF is out of band
+  (|300*+1| > qt = 800*tan(acos(0.97)) = 200.7), starts the 2 s deviation
+  timer, so Q = 0.
+- t=5000. PF elapsed 5000-3000 = 2000 >= 2000 -> RUNNING, first cycle:
+  q_load_estimate = 300 + 0 = 300; q_target = clip(300, +-(200.7-0.30)) =
+  200.4; ff = 99.6; gain_eff = clip(1.5*sqrt(acos(0.9)/acos(0.97)), 0.3, 1.0)
+  = 1.0; q_fb = 1.0*(300-200.4)*0.30 = 29.88; m = (99.6+29.88)/2 = 64.74;
+  clip to q_avail 50; ramp 50*0.03 = 1.5 -> Q = 1.5. SOC keeps -10, EV keeps
+  200/true.
 
-- A10(a) lists `max=8` after the reset call. v3 assigns `max` only in the two
-  target branches (:245, :259); this call takes neither, so the test and the
-  module keep 0. The A10(a) vector appears copied from A4(a), where the
-  else-if branch legitimately sets max 8.
-- Invariant 3 bounds `current_output_kw` by `max(base, 0)`. The fixed branch
-  returns `min(cfg, lim)` and leaves base untouched, so A1(a) yields current
-  10 with base 0. A13 therefore asserts only `output >= 0` plus reference
-  equality, and draws ramp states from the non-negative reachable domain.
-- M3 names A11(a), which returns before the branch; A11(d) is the direct
-  guard, see the mutation section.
+Observed (`impl-run.log:4-6`):
 
-Residuals and skipped checks:
+```
+A1 t=1000 P=-100.000000 Q=0.000000 PV=0.000000 EV=0.000000 has_ev=1 group=0 adopted=1
+A1 t=3000 P=-10.000000 Q=0.000000 PV=0.000000 EV=200.000000 has_ev=1 group=0 adopted=1
+A1 t=5000 P=-10.000000 Q=1.500000 PV=0.000000 EV=200.000000 has_ev=1 group=0 adopted=1
+```
 
-- No full ctest, no gates, no ASAN, per the ticket.
-- No IO, tag, `EXPANSION_STATUS`/`EXPANSION_POWER`, PCS dispatch or
-  `pile_power_stable` computation; those stay with the caller and later
-  assembly slices.
-- `pcs_output_last_kw` is not tracked on closed-gate ticks, as v3:278, so
-  the anti-reflux equality arm can compare a stale value. Recorded, not
-  changed.
-- The reset arm is unreachable from the v3 call site; it is supported and
-  tested but the example composition never passes true.
-- No hardware or live gateway run was needed or attempted; the deliverable is
-  pure functions.
+`group=0` is IEMS_STRAT_OK; `adopted=1` is p_adopted. PV stays 0 because
+anti-reverse is inactive at grid 800 and the coordinator falls back to p_pv.
+
+## A3 PF pacing, hand calculation
+
+PF cycle 2 s, SOC/EV off, 100 ms beats t=1000..7000 (t=0 is rejected by the
+monotonic guard). The adapter advances the core only when
+now - last_step >= 2000:
+
+- 1000: first beat, DISABLED -> STANDBY, Q = 0.
+- 1100..2900: hold beats, Q = q_cmd_model = 0.
+- 3000: WAITING_START (deviation timer started at 3000, elapsed 0), Q = 0.
+- 3100..4900: hold beats, Q = 0.
+- 5000: RUNNING, first command ramp 1.5 (same arithmetic as A1), Q = 1.5.
+- 5100..6900: hold beats, Q = 1.5.
+- 7000: core advances, but the gate holds (now_s 8 - hold_since_s 6 <
+  hold_s 3), so Q = cycle.q_cmd_model = 1.5.
+
+Observed (`impl-run.log:63-65,84`): Q 0 through 4900, 1.5 at 5000, 5100 and
+7000. The adapter's "pf:hold" reason is not part of the host output DTO, so
+the test can only observe the held Q; the reason is covered by
+`test_iems_pf_strategy`.
+
+## A2 guards and zero-call evidence
+
+The coordinator has no call counter. A rejected beat is proved to make zero
+coordinator calls by snapshotting the whole coordinator before the call and
+asserting byte identity after it, with tick values that differ from the last
+accepted beat (a call would rewrite p_grid_kw and the window state). The
+test also prefills `out` with 0xA5 and asserts it is untouched.
+
+Cases: NULL cfg; EV phase max < min; EV phase ratio NaN; period_count 25;
+beat_ms 99; SOC active > inactive; SOC charge NaN; PF target NaN; count 1
+with periods NULL; coord NULL; EV cp_max 0; EV threshold NaN; now 0;
+now == last; now < last; pf_unit_count 1 with units NULL; pf_unit_count 1
+with out NULL; second live host; re-create after destroy. All create
+failures leave the whole storage zeroed (`expect_create_failure`).
+
+## A4 cfg copy
+
+After the t=1000 beat the caller's cfg, period table and ev_phase are
+`memset` to zero; the t=3000 beat still reports P=-10 and EV=200 (the
+adapter's own earlier state plus the host's copies). Observed
+(`impl-run.log:87`).
+
+## A5 result visibility and the spec discrepancy
+
+Ticket A5 expects: empty periods + SOC off -> "economic returns IDLE" ->
+group_result IDLE, p_adopted false, P target retained. That branch is not
+reachable through the real modules: `iems_coordinator_strategies.c`
+`economic_step` returns `IEMS_STRAT_OK` unconditionally once
+`in->consumer_ctx` is non-NULL, and
+`iems_coordinator_evaluate_cycle_periods_port` always sets that context. An
+empty table therefore yields OK with P=0 (the c9 design report's own risk
+table records this behavior: "空 periods 也返回 OK 的 0 目标"), and the group
+can never return IDLE while its economic slot is present. Because rules 2
+and 4 require all five slots and no external group, the host keeps the
+economic slot and reports the only reachable result.
+
+The test asserts the reachable contract: `out.group_result ==
+coord.last_group_result`, `p_adopted == (group_result == OK)`, P=0 for the
+empty table and P=-100 for the normal plan. Observed
+(`impl-run.log:90-91`). The first half of ticket A5 needs either the
+economic adapter to return IDLE on NO_PERIOD (a c4 change, out of scope) or
+the host to omit the economic slot on an empty table (violates rule 4); it is
+recorded as a residual.
+
+Two smaller spec notes: tick `now_ms == 0` is rejected by rule 3, so A3's
+"t=0..2000" sequence cannot start at 0; the test starts at 1000. The host
+output DTO has no reason field, so A3's "reason pf:hold" is not observable
+through the host.
+
+## Mutations (all red, then restored green)
+
+Restored file sha256 `af9376c9c1a00d99f8915ae69a214c1c329971597d8a47b5ef3a66377d11aff2`;
+the final focused run above is on that file. Each mutation rebuilt rc 0 and
+ran the direct binary red.
+
+| # | Mutation | Test rc | Red cases | Log |
+| --- | --- | --- | --- | --- |
+| a | delete `ev.enabled = true` | 2 | A1, A4 | mutation-a-ev-enabled.log |
+| b | `port.cfg = NULL` | 4 | A1, A2, A3, A4 | mutation-b-no-port-cfg.log |
+| c | delete the `now_ms` monotonic guard | 1 | A2 | mutation-c-no-time-guard.log |
+| d | publish EV limit 0 / false instead of coord fields | 2 | A1, A4 | mutation-d-ignore-ev-bit.log |
+| e | delete `pf.enabled = cfg->pf_enabled` | 2 | A1, A3 | mutation-e-no-pf-enabled.log |
+
+Build logs are `mutation-<name>-build.log`. Mutation (c)'s A2 failure is
+`0 != -1` on the equal-now rejected beat; (e)'s A1 is Q 0 vs 1.5 at t=5000.
+
+## Ownership and singleton
+
+- The coordinator is borrowed. The caller must call `iems_coordinator_init`
+  before create; the host never initializes, resets or frees it and destroy
+  leaves it untouched.
+- cfg, the period table and ev_phase are copied into the host storage at
+  create. The tick borrows the PF unit/out arrays for one call only.
+- The five group slots are wired once, fixed and distinct:
+  SOC -> coordinator economic -> coordinator anti-rev -> PF -> EV. The EV
+  slot stays when cfg disables EV so the adapter's IDLE path resets the
+  phase.
+- The three adapter constructors and the coordinator's economic/anti-rev
+  constructors return process-static descriptors and rebind `self` on every
+  call. A second live host would silently retarget the first host's slots,
+  so a file-scope owner pointer rejects the second create before any
+  constructor runs. destroy clears the owner before zeroing the storage, so
+  the same storage (or another) can be created again. The rejected second
+  create is shown not to disturb the live host (A2: the first host still
+  produces P=-10 afterwards).
+- Tests use per-test teardown to release the owner even when an assertion
+  fails, so one red case cannot poison the rest.
+
+## Residuals
+
+- Ticket A5's empty-period IDLE/p_adopted=false/P-retained branch is
+  unreachable without changing the c4 economic adapter or dropping the
+  economic slot; see above.
+- `p_adopted` is therefore always true through the host today; it becomes
+  meaningful only when a non-OK group result is reachable.
+- The host's `beat_ms` is validated and stored but not enforced; step only
+  enforces strict monotonicity, so the caller owns the cadence.
+- Coverage noise: with `COVERAGE=ON`, rerunning the binary prints
+  `libgcov ... overwriting an existing profile data` on stderr; it is not a
+  test failure and was removed before the ctest run recorded above.
