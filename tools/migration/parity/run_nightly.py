@@ -216,6 +216,10 @@ def run(out_base, parity_dir=BASE_DIR, matrix=MATRIX):
         summary = {
             "run_id": run_id,
             "git_sha": git_sha,
+            "pinned": {
+                "SAMPLE_TRACE_SHA256": run_parity.SAMPLE_TRACE_SHA256,
+                "IEMS_MQTT_TRACE_SHA256": run_parity.IEMS_MQTT_TRACE_SHA256,
+            },
             "selftest": selftest,
             "cells": cells,
             "ok": ok,
