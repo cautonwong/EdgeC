@@ -231,3 +231,12 @@ D6. Storage is a fixed 2048-byte caller buffer, as the ticket suggests. A `_Stat
 - `tests/test_iems_strategy_exec.c` (new): A1-A7 plus tick argument errors.
 - `cmd/iems/CMakeLists.txt`: add the source to `iems_app_lib`.
 - `tests/CMakeLists.txt`: add the test target.
+
+## Fix round after dev verification (2026-11-27)
+
+The residual "a backward caller clock can underflow the heartbeat subtraction into a spurious write" is fixed: the heartbeat clause now requires `now_ms >= last_write_ms` before subtracting. A non-monotonic caller clock yields `SKIPPED_DEADBAND`, not a write; future sample timestamps were already rejected by the staleness check.
+
+- Red: the A4 backward-clock case failed at `tests/test_iems_strategy_exec.c:361` before the guard (`fix-red-ctest.log`).
+- Green: focused 2/2 after the guard (`fix-green-ctest.log`).
+- Mutation: remove `now >= last_write_ms` -> A4 fails; restore -> green (`mutation-heartbeat-underflow*.log`).
+- Expected value from the spec: after a write at now=1000 with heartbeat 5000, a tick at now=500 with the same value must not write.
