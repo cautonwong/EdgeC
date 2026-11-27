@@ -176,9 +176,10 @@ c-overload-clamp,d-exit-delay,e-adjust-enable,f-clock-guard}.log`.
   and `next_state` equal to the input state. The ticket pins only
   status/reason for BAD_CONFIG; the rest follows `iems_ev_trigger` and is
   written in the header so callers keep their own state.
-- Input samples (cp, grid, max grid) are trusted finite live values; only cfg
-  is validated, because rule 1 enumerates cfg errors only. The A10 property
-  feeds finite inputs and targets stay finite.
+- Input samples (cp, grid, max grid) are rejected when non-finite, because the
+  target-finite invariant cannot hold otherwise; this matches the EV trigger
+  and overload evaluators. v3 reads live values without a check. Added in the
+  2026-11-28 fix round below.
 - v3 fact preserved, not "fixed": the UP target is not clamped to
   `max_limit_kw` (A3 gives 600 with max 500), and the DOWN target is clamped
   only below the min.
@@ -199,3 +200,28 @@ c-overload-clamp,d-exit-delay,e-adjust-enable,f-clock-guard}.log`.
 - AGENTS.md 独立预期: the derivations above were written before the green
   implementation; the verifier should still independently derive at least one
   value (A2 150, A3 600, A5 50 or A6 50/100) from the ticket and v3.
+
+## Fix round 2026-11-28: finite input samples
+
+The ticket's target-finite invariant was not enforced: non-finite cp/grid/
+max_grid samples were accepted, and a NaN cp returned the previous target
+(status OK). Added `input_finite`, mirroring `iems_ev_trigger` and
+`iems_ev_overload`; rule 1 and A10b now require BAD_CONFIG. Red first:
+
+```
+BAD-cp-nan -> status=0 target=77.000 inactive=0 reason=0 | expected BAD_CONFIG
+[  FAILED  ] test_bad_config
+```
+
+Green:
+
+```
+BAD-cp-nan -> status=1 target=0.000 inactive=0 reason=0 next_prev=77.000
+BAD-maxgrid-inf -> status=1 target=0.000 inactive=0 reason=0 next_prev=77.000
+property: 10000 ticks ... 0 violations
+[  PASSED  ] 12 test(s).
+```
+
+Mutation (drop `input_finite`) red on `test_bad_config`, restored 12/12 rc=0.
+Five guards on the fixed tree: all rc=0. Logs under
+`/tmp/p5-03c-ev-active-verify/fix-input-*.log` and `mutation-g.log`.

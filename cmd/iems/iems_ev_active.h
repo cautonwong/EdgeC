@@ -42,13 +42,12 @@
  * since, but a latch edge still writes since = now; v3's uint32 wrap is not
  * migrated.
  *
- * Validation (ticket rule 1): a NULL cfg or in, a negative or non-finite
- * min/max, max < min, or any non-finite threshold/ratio/expansion_start is
- * BAD_CONFIG. BAD_CONFIG returns target 0, to_inactive false, reason
+ * Validation (ticket rule 1 and the target-finite invariant): a NULL cfg or
+ * in, a negative or non-finite min/max, max < min, any non-finite
+ * threshold/ratio/expansion_start, or any non-finite cp/grid/max_grid sample
+ * is BAD_CONFIG. BAD_CONFIG returns target 0, to_inactive false, reason
  * DEADBAND and next_state equal to the input state (zero when state is
  * NULL), so callers keep their own state. A NULL state is the zero state.
- * Input samples are trusted finite live values as in v3; only cfg is
- * validated.
  */
 
 #ifndef IEMS_EV_ACTIVE_H

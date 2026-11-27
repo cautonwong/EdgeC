@@ -23,6 +23,13 @@ static bool cfg_valid(const iems_ev_active_cfg_t *cfg) {
            isfinite(cfg->expansion_start_kw);
 }
 
+/* The target-finite invariant requires finite samples, as the EV trigger and
+ * overload evaluators already require; v3 reads live values without a check. */
+static bool input_finite(const iems_ev_active_input_t *in) {
+    return isfinite(in->cp_current_kw) && isfinite(in->cp_max_kw) && isfinite(in->grid_kw) &&
+           isfinite(in->grid_threshold_kw) && isfinite(in->max_grid_kw);
+}
+
 /* v3:643-648 clamps every out-of-range ratio to 1.0. */
 static double clamp_ratio(double ratio) {
     return (ratio > 0.0 && ratio <= EV_ACTIVE_RATIO_MAX) ? ratio : EV_ACTIVE_RATIO_MAX;
@@ -47,7 +54,7 @@ iems_ev_active_decision_t iems_ev_active_evaluate(const iems_ev_active_cfg_t *cf
     decision.reason = IEMS_EV_ACTIVE_DEADBAND;
     decision.next_state = *prev;
 
-    if (cfg == NULL || in == NULL || !cfg_valid(cfg)) {
+    if (cfg == NULL || in == NULL || !cfg_valid(cfg) || !input_finite(in)) {
         decision.status = IEMS_EV_ACTIVE_BAD_CONFIG;
         return decision;
     }

@@ -454,6 +454,25 @@ static void test_bad_config(void **unused) {
     cfg.expansion_start_kw = NAN;
     expect_bad("BAD-expansion-nan", &cfg, &st, &in);
 
+    /* The invariant target_kw finite requires rejecting non-finite samples,
+     * as iems_ev_trigger/overload do; v3 reads live values without a check. */
+    cfg = cfg_default();
+    iems_ev_active_input_t bad = in;
+    bad.cp_current_kw = NAN;
+    expect_bad("BAD-cp-nan", &cfg, &st, &bad);
+    bad = in;
+    bad.cp_max_kw = INFINITY;
+    expect_bad("BAD-cpmax-inf", &cfg, &st, &bad);
+    bad = in;
+    bad.grid_kw = NAN;
+    expect_bad("BAD-grid-nan", &cfg, &st, &bad);
+    bad = in;
+    bad.grid_threshold_kw = NAN;
+    expect_bad("BAD-threshold-nan", &cfg, &st, &bad);
+    bad = in;
+    bad.max_grid_kw = INFINITY;
+    expect_bad("BAD-maxgrid-inf", &cfg, &st, &bad);
+
     /* A NULL state is the zero state, not a rejection: p_diff 4 < add 5
      * latches UP from prev 0 -> WAITING_UP, target 0. */
     cfg = cfg_default();
