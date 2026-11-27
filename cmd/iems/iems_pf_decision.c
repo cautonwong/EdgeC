@@ -7,11 +7,14 @@
 
 #include <math.h>
 
+#include "iems_pf_safety.h"
+
 #define PF_TARGET_MIN_ABS 0.8
 #define PF_TARGET_MAX_ABS 1.0
 #define PF_START_DELAY_MIN_S 0
 #define PF_START_DELAY_MAX_S 60
 #define PF_Q_TOL_KVAR 0.30
+#define PF_STANDBY_SETTLE_MS 5000u
 
 static double resolve_pf_target(double target) {
     if (!isfinite(target)) return IEMS_PF_DEFAULT_PF_TARGET;
@@ -32,6 +35,10 @@ static uint64_t resolve_start_delay_ms(int start_delay_s) {
         seconds = IEMS_PF_DEFAULT_START_DELAY_S;
     }
     return (uint64_t)seconds * 1000u;
+}
+
+static uint64_t stamp_after(uint64_t now_ms) {
+    return now_ms == UINT64_MAX ? UINT64_MAX : now_ms + 1u;
 }
 
 static double pf_clip(double value, double lo, double hi) {
@@ -127,6 +134,7 @@ iems_pf_decision_t iems_pf_evaluate(const iems_pf_cfg_t *cfg, const iems_pf_stat
     if (st.state == IEMS_PF_STATE_DISABLED) {
         st.state = IEMS_PF_STATE_STANDBY;
         st.timer = 0u;
+        st.standby_settle_ms = 0u;
         return decision_make(st, st.q_last, IEMS_PF_REASON_ENABLED);
     }
     if (st.state == IEMS_PF_STATE_FAULT) {
@@ -144,14 +152,36 @@ iems_pf_decision_t iems_pf_evaluate(const iems_pf_cfg_t *cfg, const iems_pf_stat
     double q_al = in->q_kvar * target.sigma;
 
     if (q_al >= target.q_band_lo && q_al <= target.q_band_hi) {
+        /* v3 :662-668: in-band but over-compensated means a residual output
+         * pushed the PCC past the working point; enter RUNNING (soft backoff)
+         * instead of freezing the over-compensation in standby. */
+        if (iems_pf_over_compensated(in->pf, resolve_pf_target(cfg->pf_target),
+                                     cfg->pf_deadband)) {
+            st.state = IEMS_PF_STATE_RUNNING;
+            st.timer = 0u;
+            st.standby_settle_ms = 0u;
+            return decision_make(st, target.q_target, IEMS_PF_REASON_OVER_COMPENSATED);
+        }
         st.state = IEMS_PF_STATE_STANDBY;
         st.timer = 0u;
+        st.standby_settle_ms = 0u;
         return decision_make(st, st.q_last, IEMS_PF_REASON_IN_BAND);
     }
 
     if (st.state == IEMS_PF_STATE_STANDBY) {
+        /* v3 :677-683: the overshoot backoff waits 5 s (strict <) before the
+         * start delay restarts from scratch; a backwards clock reads 0. */
+        if (st.standby_settle_ms != 0u) {
+            uint64_t armed_at = st.standby_settle_ms - 1u;
+            uint64_t armed_elapsed = in->now_ms > armed_at ? in->now_ms - armed_at : 0u;
+            if (armed_elapsed < PF_STANDBY_SETTLE_MS) {
+                return decision_make(st, st.q_last, IEMS_PF_REASON_WAITING_SETTLE);
+            }
+            st.standby_settle_ms = 0u;
+            st.timer = 0u;
+        }
         if (st.timer == 0u) {
-            st.timer = in->now_ms == UINT64_MAX ? UINT64_MAX : in->now_ms + 1u;
+            st.timer = stamp_after(in->now_ms);
         }
         uint64_t start = st.timer - 1u;
         uint64_t elapsed = in->now_ms > start ? in->now_ms - start : 0u;
@@ -163,5 +193,6 @@ iems_pf_decision_t iems_pf_evaluate(const iems_pf_cfg_t *cfg, const iems_pf_stat
     }
 
     st.timer = 0u;
+    st.standby_settle_ms = 0u;
     return decision_make(st, target.q_target, IEMS_PF_REASON_RUNNING);
 }

@@ -294,7 +294,9 @@ static void test_a5_pf_target_selects_band(void **state) {
     report("A5-target-0.8", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
     assert_true(out.setpoints.pcs_q_kvar == 0.0);
-    assert_string_equal(out.reason, "pf:standby");
+    /* 0.9 > 0.8 + 0.02: the in-band over-compensation migration enters
+     * RUNNING; the cycle holds Q=0 there (model 0, no dispatch delta). */
+    assert_string_equal(out.reason, "pf:running");
 
     fix_init(&f);
     prewarm_standby(&f, 0.0);
@@ -333,6 +335,7 @@ static void test_a5_deadband_over_compensation(void **state) {
     f.in.grid.q_kvar = 0.0;
     f.in.grid.pf = 1.0;
     f.cfg.u.pf.deadband = 0.021; /* 1.0 > 0.991 -> soft backoff 10*0.75 */
+    iems_pf_state_t pre_state = f.ctx.core.decision;
     rc = run(&f, &out);
     report("A5-deadband-0.021", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
@@ -340,6 +343,18 @@ static void test_a5_deadband_over_compensation(void **state) {
     assert_string_equal(out.reason, "pf:running");
     assert_true(dispatched(&f));
     assert_q_only(&out, f.in.clock.ts_ms);
+    /* The same carried RUNNING state now reports OVER_COMPENSATED, not
+     * IN_BAND, from the decision layer. */
+    iems_pf_input_t din = {
+        .now_ms = f.in.clock.ts_ms,
+        .p_kw = f.in.grid.p_kw,
+        .q_kvar = f.in.grid.q_kvar,
+        .pf = f.in.grid.pf,
+        .meter_online = f.in.grid.online != 0,
+    };
+    iems_pf_decision_t raw = iems_pf_evaluate(&f.ctx.core_cfg.decision, &pre_state, &din);
+    assert_int_equal(raw.state, IEMS_PF_STATE_RUNNING);
+    assert_int_equal(raw.reason, IEMS_PF_REASON_OVER_COMPENSATED);
 }
 
 static void test_a5_p_min_low_power(void **state) {
@@ -1093,6 +1108,101 @@ static void test_now_s_offset(void **state) {
     }
 }
 
+/* A6 (strategy cadence): cycle_s=2 advances at +2000/+4000 (wait), +6000
+ * (backoff ends, start delay restarts) and +8000 (RUNNING). */
+static void test_a6_cycle2_settle_pacing(void **state) {
+    (void)state;
+    fix_t f;
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 2;
+    f.cfg.u.pf.start_delay_s = 2;
+    prewarm_running(&f, 0.0, 0.0, -40.0, 0, true);
+    f.ctx.core.cycle.skip_overshoot = false;
+    f.ctx.core.cycle.overshoot.cross_count = 1;
+    f.ctx.core.cycle.overshoot.q_need_prev = 2.0;
+    f.in.grid.p_kw = 100.0;
+    f.in.grid.q_kvar = -40.0;
+    f.in.grid.pf = 0.9;
+    f.in.clock.ts_ms = 100000;
+    iems_strategy_output_t out;
+
+    iems_strategy_result_t rc = step_once(&f, &out);
+    report("A6-overshoot", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(f.ctx.core.decision.standby_settle_ms, 100001);
+    assert_int_equal(f.ctx.core.decision.timer, 0);
+
+    const uint64_t wait_ticks[] = {102000, 104000};
+    for (size_t i = 0; i < sizeof wait_ticks / sizeof wait_ticks[0]; i++) {
+        f.in.clock.ts_ms = wait_ticks[i];
+        rc = step_once(&f, &out);
+        report("A6-wait", &f, &out, rc);
+        assert_int_equal(rc, IEMS_STRAT_OK);
+        assert_string_equal(out.reason, "pf:standby");
+        assert_int_equal(f.ctx.core.decision.standby_settle_ms, 100001);
+        assert_int_equal(f.ctx.core.decision.timer, 0);
+    }
+
+    f.in.clock.ts_ms = 106000;
+    rc = step_once(&f, &out);
+    report("A6-end", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_int_equal(f.ctx.core.decision.standby_settle_ms, 0);
+    assert_int_equal(f.ctx.core.decision.timer, 106001);
+
+    f.in.clock.ts_ms = 108000;
+    rc = step_once(&f, &out);
+    report("A6-run", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:running");
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_RUNNING);
+}
+
+/* A8(d): adapter disable parks DISABLED; re-enable goes through
+ * DISABLED -> STANDBY, clearing the armed stamp, so the next out-of-band tick
+ * starts the normal delay instead of a 5 s settle wait. */
+static void test_a8_adapter_disable_clears_backoff(void **state) {
+    (void)state;
+    fix_t f;
+    fix_init(&f);
+    prewarm_standby(&f, 5.0);
+    f.ctx.core.decision.standby_settle_ms = 100001;
+    f.in.clock.ts_ms = 10000;
+    iems_strategy_output_t out;
+
+    f.ctx.enabled = false;
+    iems_strategy_result_t rc = run(&f, &out);
+    report("A8-disabled", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(out.setpoints.valid_mask, 0);
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_DISABLED);
+
+    f.ctx.enabled = true;
+    f.in.clock.ts_ms = 11000;
+    rc = run(&f, &out);
+    report("A8-reenabled", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(f.ctx.core.decision.standby_settle_ms, 0);
+    assert_int_equal(f.ctx.core.decision.timer, 0);
+
+    f.in.clock.ts_ms = 13000;
+    f.in.grid.p_kw = 100.0;
+    f.in.grid.q_kvar = 40.0;
+    f.in.grid.pf = 0.93;
+    rc = run(&f, &out);
+    report("A8-out-of-band", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(f.ctx.core.decision.standby_settle_ms, 0);
+    assert_int_equal(f.ctx.core.decision.timer, 13001);
+}
+
 static uint64_t rng_next(uint64_t *s) {
     uint64_t x = *s;
     x ^= x << 13;
@@ -1335,6 +1445,8 @@ int main(void) {
         cmocka_unit_test(test_a7_nonfinite_cfg),
         cmocka_unit_test(test_out_units_lifecycle),
         cmocka_unit_test(test_now_s_offset),
+        cmocka_unit_test(test_a6_cycle2_settle_pacing),
+        cmocka_unit_test(test_a8_adapter_disable_clears_backoff),
         cmocka_unit_test(test_a8_property_10k),
         cmocka_unit_test(test_a11_group_merges_only_q),
     };

@@ -188,6 +188,7 @@ iems_pf_cycle_decision_t iems_pf_cycle_step(iems_pf_cycle_state_t *st,
     if (overshoot.standby) {
         st->gate.hold_since_s = 0;
         st->gate.settle_since_s = 0;
+        d.standby_overshoot = true;
         d.verdict = IEMS_PF_CYCLE_STANDBY;
         return finish(d, st);
     }

@@ -41,8 +41,8 @@
  *      failure is NO_DISPATCH, never FAULT, and commits nothing.
  *   l. NORMAL: command_plan with q_cmd_model as the prev anchor and the
  *      safety no-response count; invalid -> BAD_CONFIG. Then overshoot_step
- *      with the caller-owned skip flag; standby -> STANDBY with both gate
- *      timers cleared and no dispatch.
+ *      with the caller-owned skip flag; standby -> STANDBY with
+ *      standby_overshoot = true, both gate timers cleared and no dispatch.
  *   m. dispatch_plan. alloc_status BAD_CONFIG -> BAD_CONFIG. dispatch_ok == 0
  *      (NO_CAPACITY / NO_DISPATCH) -> FAULT with the old feedback kept. On
  *      success commit q_cmd_model = alloc actual (not the command plan
@@ -141,6 +141,10 @@ typedef struct {
     double q_last_cmd;  /* committed this tick, else the input state value */
     iems_pf_safety_action_t safety_action;
     bool committed; /* q_cmd_model/q_last_cmd were updated this tick */
+    /* True only on the overshoot exit (second sign flip); the gate's normal
+     * convergence exit leaves it false. The core turns it into the 5 s
+     * standby backoff; the verdict itself stays STANDBY. */
+    bool standby_overshoot;
     iems_pf_cycle_state_t next_state;
 } iems_pf_cycle_decision_t;
 

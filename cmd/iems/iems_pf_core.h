@@ -12,12 +12,20 @@
  *   DISABLED  pass through: 0 target, INACTIVE, nothing committed or
  *             dispatched; the carried model command is cleared
  *   STANDBY   hold the delivered model command cycle.q_cmd_model (q_last_cmd
- *             is only the delivery estimate); a LOW_POWER tick ramps it down
- *             by half instead; INACTIVE
+ *             is only the delivery estimate); every non-low-P tick also feeds
+ *             in->q_kvar to iems_pf_settle_track() and, once gain_id_ready,
+ *             to iems_pf_gain_update() with the carried model/pair samples
+ *             (v3 :660-661). That update neither refreshes the pair nor
+ *             q_load_estimate; the first RUNNING tick still owns the pair
+ *             refresh. A LOW_POWER tick skips both and ramps down by half
+ *             instead; INACTIVE
  *   FAULT     iems_pf_fault_step() then dispatch: ramps toward zero, then
  *             recovers to STANDBY or falls to DISABLED
  *   RUNNING   iems_pf_cycle_step(); the cycle verdict decides dispatch, hold,
- *             wait, exit to STANDBY or FAULT
+ *             wait, exit to STANDBY or FAULT. A cycle STANDBY exit with
+ *             standby_overshoot arms the 5 s backoff: status STANDBY, reason
+ *             OVERSHOOT_STANDBY, timer 0 and standby_settle_ms = now_ms + 1
+ *             (saturated). The gate convergence exit clears both timers.
  *
  * It performs no IO, reads no clock, keeps no mutable globals and allocates
  * nothing, so the same state/cfg/input always produce the same decision. The
@@ -26,14 +34,16 @@
  * Composition rules the caller can rely on (v3 line anchors):
  *
  * - The cycle gate owns the RUNNING exit. decision reports RUNNING -> STANDBY
- *   whenever |q*sigma| <= qt, while v3 :729-746 also requires a settled
- *   output, a landing inside the band and not over-compensated. A RUNNING
- *   tick whose decision says STANDBY/IEMS_PF_REASON_IN_BAND therefore keeps
- *   the effective state RUNNING and is handed to the cycle, with the decision
- *   state written back as RUNNING so the next tick does not re-enter. Every
- *   other decision exit from a non-FAULT carried state (DISABLED, NO_OUTPUT,
- *   LOW_POWER, METER_OFFLINE, FAULT) is used as-is; a carried FAULT state is
- *   sticky (next bullet).
+ *   whenever |q*sigma| <= qt and the tick is not over-compensated, while v3
+ *   :729-746 also requires a settled output, a landing inside the band and not
+ *   over-compensated. A RUNNING tick whose decision says
+ *   STANDBY/IEMS_PF_REASON_IN_BAND therefore keeps the effective state RUNNING
+ *   and is handed to the cycle, with the decision state written back as RUNNING
+ *   so the next tick does not re-enter. An in-band over-compensated tick now
+ *   reports RUNNING/OVER_COMPENSATED from the decision, so it skips that
+ *   override and goes to the cycle as RUNNING. Every other decision exit from a
+ *   non-FAULT carried state (DISABLED, NO_OUTPUT, LOW_POWER, METER_OFFLINE,
+ *   FAULT) is used as-is; a carried FAULT state is sticky (next bullet).
  * - Entering RUNNING (input decision state != RUNNING, effective state
  *   RUNNING) calls iems_pf_cycle_on_enter() exactly once with q_pcc =
  *   in->q_kvar and q_last_cmd = cycle.q_last_cmd (v3 pf_enter_running :582).
@@ -55,17 +65,19 @@
  *   the ramp.
  * - STANDBY publishes cycle.q_cmd_model, the model command the PCS was told
  *   to deliver; cycle.q_last_cmd is the equivalent-compensation estimate and
- *   is telemetry only, never the station command. On IEMS_PF_REASON_LOW_POWER
- *   it runs the safe ramp instead (v3 :611-627): when |q_cmd_model| > 0.5 it
- *   dispatches iems_pf_apply_factor(q_cmd_model, 0.5) through
- *   iems_pf_dispatch_plan(), commits on success with out_count = count and
- *   target = the dispatched model command, and keeps the old feedback
- *   (publishing its model command) on a delivery failure; at
+ *   is telemetry only, never the station command. Each advancing tick samples
+ *   the settle tracker exactly once: the effective-STANDBY branch or the
+ *   RUNNING cycle, never both; a LOW_POWER tick samples zero times. On
+ *   IEMS_PF_REASON_LOW_POWER it runs the safe ramp instead (v3 :611-627):
+ *   when |q_cmd_model| > 0.5 it dispatches iems_pf_apply_factor(q_cmd_model,
+ *   0.5) through iems_pf_dispatch_plan(), commits on success with out_count =
+ *   count and target = the dispatched model command, and keeps the old
+ *   feedback (publishing its model command) on a delivery failure; at
  *   |q_cmd_model| <= 0.5 it commits zero without a dispatch. DISABLED never
  *   dispatches; it clears cycle.q_cmd_model and cycle.q_last_cmd.
  * - BAD_CONFIG restores the entire input state byte for byte (decision and
- *   cycle), returns zero q values, committed false, out_count 0 and verdict
- *   IEMS_PF_CYCLE_BAD_CONFIG.
+ *   cycle, including decision.standby_settle_ms), returns zero q values,
+ *   committed false, out_count 0 and verdict IEMS_PF_CYCLE_BAD_CONFIG.
  *
  * Validation (ticket rule 2): NULL st/cfg/in, in->now_s == 0 and any
  * non-finite p_kw/q_kvar/pf/q_avail_kvar are BAD_CONFIG up front. The unit
@@ -77,8 +89,9 @@
  * known.
  *
  * Output: status is the next decision state (the input state on BAD_CONFIG);
- * reason is the decision reason; verdict is the cycle verdict on a RUNNING
- * tick and INACTIVE otherwise. committed means this tick wrote
+ * reason is the decision reason, except OVERSHOOT_STANDBY on the cycle's
+ * overshoot exit; verdict is the cycle verdict on a RUNNING tick (including
+ * the cycle STANDBY exit), INACTIVE otherwise. committed means this tick wrote
  * cycle.q_cmd_model/q_last_cmd. q_target_kvar is the app-facing Q and is
  * always the model command cycle.q_cmd_model: the dispatched alloc actual on
  * a RUNNING, FAULT or low-P ramp dispatch, the held model command on a
@@ -145,10 +158,12 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
 
 /* Target-change reset (v3 strategy_pf_ctrl.c:967-990): clears the carried
  * command trio q_cmd_model/q_last_cmd/q_cmd_model_prev, the gain pair sample
- * q_pcc_prev_eval, the overshoot state, both gate timers, gain_id_ready and
- * skip_overshoot. Keeps the identified gain (plant_gain_id/gain_ever_id), the
- * settle tracker, q_load_estimate, the decision state and the safety state.
- * The caller publishes 0 on that tick. NULL st is a no-op. */
+ * q_pcc_prev_eval, the overshoot state, both gate timers, gain_id_ready,
+ * skip_overshoot and the decision timers (timer and standby_settle_ms, so a
+ * re-decided target never inherits the 5 s backoff). Keeps the identified
+ * gain (plant_gain_id/gain_ever_id), the settle tracker, q_load_estimate, the
+ * decision state/q_last and the safety state. The caller publishes 0 on that
+ * tick. NULL st is a no-op. */
 void iems_pf_core_reset_command(iems_pf_core_state_t *st);
 
 #ifdef __cplusplus
