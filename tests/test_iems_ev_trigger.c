@@ -238,6 +238,34 @@ static void test_bad_config(void **unused) {
     assert_int_equal(d.status, IEMS_EV_TRIGGER_BAD_CONFIG);
     assert_close(d.target_kw, 0.0);
     assert_int_equal(d.next_state.trigger_since_ms, state.trigger_since_ms);
+
+    /* Rule 4: BAD_CONFIG is validated before NOT_INACTIVE. */
+    iems_ev_trigger_state_t active_state = {true, false, 0};
+    cfg = cfg_default();
+    cfg.max_limit_kw = 40.0;
+    d = step("A7-active-bad", &cfg, &active_state, in);
+    assert_int_equal(d.status, IEMS_EV_TRIGGER_BAD_CONFIG);
+    assert_int_equal(d.reason, IEMS_EV_TRIGGER_IDLE);
+    assert_true(d.next_state.active);
+
+    /* Rule 4: NOT_INACTIVE keeps reason IDLE and the state unchanged. */
+    cfg = cfg_default();
+    d = step("A7-active", &cfg, &active_state, in);
+    assert_int_equal(d.status, IEMS_EV_TRIGGER_NOT_INACTIVE);
+    assert_int_equal(d.reason, IEMS_EV_TRIGGER_IDLE);
+    assert_true(d.next_state.active);
+    assert_close(d.target_kw, 0.0);
+
+    /* Rule 1: max == min is a valid flat limit; a negative min is not. */
+    cfg = cfg_default();
+    cfg.max_limit_kw = cfg.min_limit_kw;
+    d = step("A7-max==min", &cfg, &state, in);
+    assert_int_equal(d.status, IEMS_EV_TRIGGER_OK);
+    cfg.min_limit_kw = -1.0;
+    cfg.max_limit_kw = EV_MAX;
+    d = step("A7-min<0", &cfg, &state, in);
+    assert_int_equal(d.status, IEMS_EV_TRIGGER_BAD_CONFIG);
+    assert_int_equal(d.next_state.trigger, state.trigger);
 }
 
 static void test_clock_backwards(void **unused) {
@@ -268,6 +296,14 @@ static void test_cp_drop(void **unused) {
     assert_false(d.next_state.trigger);
     assert_close(d.target_kw, EV_MIN);
     /* cp loss clears the flag only; the edge timestamp is untouched. */
+    assert_int_equal(d.next_state.trigger_since_ms, 1000);
+
+    /* Rule 8: cp < 1 clears the trigger even when the clock is behind. */
+    d = step("A9-back", &cfg, &state, input(0.5, 800.0, 1000.0, 500));
+    assert_int_equal(d.status, IEMS_EV_TRIGGER_OK);
+    assert_int_equal(d.reason, IEMS_EV_TRIGGER_IDLE);
+    assert_false(d.next_state.trigger);
+    assert_close(d.target_kw, EV_MIN);
     assert_int_equal(d.next_state.trigger_since_ms, 1000);
 }
 

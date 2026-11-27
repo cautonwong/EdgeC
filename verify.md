@@ -197,12 +197,13 @@ Logs: `/tmp/p5-03c-ev-trigger-verify/guard-*.log`.
   checked rule 8 unconditionally and found 3 such ticks; the test check now
   matches v3's order.
 - Non-finite `min_limit_kw`/`max_limit_kw`: rule 1 names only max<min and a
-  non-finite ratio, so the module follows the literal validation; config
-  parsing is a non-goal. A NaN limit would break the [0,max] bound, which is
-  a loader contract. Options: keep literal (chosen) or extend BAD_CONFIG.
-- Diff size is 567 added lines versus the ticket's expected <350, because
-  the 391-line test file covers A1-A10, per-step logs and the 10k property.
-  No behavior was left out to hit the estimate.
+  non-finite ratio. The post-handback fix extended BAD_CONFIG to non-finite
+  limits and to a negative `min_limit_kw`, so the [0,max] target bound holds
+  for every accepted config (v3's loader produces neither).
+- Diff size exceeds the ticket's <350 estimate because the test file covers
+  A1-A11, per-step logs and the 10k property. No behavior was left out to hit
+  the estimate; see `git diff --numstat feat/iems...HEAD` for the current
+  count.
 
 ## Residuals
 
@@ -223,3 +224,42 @@ Logs: `/tmp/p5-03c-ev-trigger-verify/guard-*.log`.
 - Added non-finite `min_limit_kw`/`max_limit_kw` rejection to `cfg_valid` (ticket rule 1 amended); A7-min-nan/A7-max-inf were red, then green; mutation (drop the check) red, restored green (`fix-red/green`, `mutation-minmax*.log`).
 - Recorded the spec readings: BAD_CONFIG validation precedes NOT_INACTIVE (v3 validates before its switch); reason stays IDLE for BAD_CONFIG/NOT_INACTIVE; the clock-regression hold applies only while the vehicle is present (`cp < 1` clears the trigger, v3 checks cp first); the triggered target floors at 0 (deliberate, v3 can emit a negative limit).
 - The evidence file is now committed in the worktree; the /tmp copies remain.
+
+## Post-interrogation fix (2026-11-28)
+
+Interrogation found no shipped-behavior defect. It found four rules whose
+committed tests let a mutation survive, plus the negative-min invariant hole.
+Closed with red tests and a deliberate hardening:
+
+- `cfg_valid` now rejects `min_limit_kw < 0` (BAD_CONFIG). Red first:
+  `A7-min<0 ... status=0 target=200` against the expectation BAD_CONFIG.
+- A7 pins validation order and reason: `active=true` + bad cfg -> BAD_CONFIG;
+  `active=true` + valid cfg -> NOT_INACTIVE with reason IDLE; `max==min`
+  accepted.
+- A9 pins `cp < 1` clearing the trigger on a backwards clock (IDLE, target
+  min, since unchanged).
+
+Green after the fix:
+
+```
+A7-active-bad ... status=2 ... reason=0
+A7-active ... status=1 target=0.000 ... reason=0
+A7-max==min ... status=0 target=50.000 ... reason=2
+A7-min<0 ... status=2 ... reason=0
+A9-back cp=0.500 ... now=500 ... -> status=0 target=50.000 active=0 trigger=0 reason=0
+property: 10000 ticks, 288 runs, 288 transitions, idle=772 waiting=698 triggered=288 backwards=610, 0 violations
+[  PASSED  ] 10 test(s).
+```
+
+Regression mutations (each red, restored green):
+
+```
+skip_validation_when_active  FAILED test_bad_config
+not_inactive_reason          FAILED test_bad_config
+max_eq_min_rejected          FAILED test_bad_config
+accept_negative_min          FAILED test_bad_config
+cp_first                     FAILED test_cp_drop
+```
+
+Five guards re-run on the fixed tree: all rc=0. Logs under
+`/tmp/p5-03c-ev-trigger-verify/fix2-*.log` and `mutation2-*.log`.

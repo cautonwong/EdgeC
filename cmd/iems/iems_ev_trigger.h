@@ -20,8 +20,10 @@
  * v3:665-670; initial limit floor((threshold-grid)*ratio) capped to
  * max_pile_limit v3:674-675; idle minimum v3:679-686. A finite ratio outside
  * (0,1] clamps to 1.0 (v3:643-648) without an error; a non-finite ratio is
- * BAD_CONFIG (ticket rule 1, where v3 would clamp +Inf). A backwards clock
- * (now_ms < trigger_since_ms) never fires and never refreshes the latch.
+ * BAD_CONFIG (ticket rule 1, where v3 would clamp +Inf). min_limit_kw < 0 is
+ * also BAD_CONFIG: a negative power limit has no physical meaning and would
+ * break the target lower bound (v3's loader never produces one). A backwards
+ * clock (now_ms < trigger_since_ms) never fires and never refreshes the latch.
  *
  * Deliberate deviation: v3:675 can emit a negative target when the grid is
  * above its threshold; EdgeC floors the triggered target at 0 (safety).

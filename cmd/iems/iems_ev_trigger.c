@@ -17,12 +17,13 @@ static double clamp_ratio(double ratio) {
     return (ratio > 0.0 && ratio <= EV_TRIGGER_RATIO_MAX) ? ratio : EV_TRIGGER_RATIO_MAX;
 }
 
-/* Ticket rule 1: non-finite min/max, max_limit_kw < min_limit_kw or a
- * non-finite ratio is BAD_CONFIG. Spanning the comparison keeps the literal
- * v3 semantics for finite values. */
+/* Ticket rule 1: non-finite min/max, a negative min, max_limit_kw <
+ * min_limit_kw or a non-finite ratio is BAD_CONFIG. Spanning the comparison
+ * keeps the literal v3 semantics for valid finite limits. */
 static bool cfg_valid(const iems_ev_trigger_cfg_t *cfg) {
     return isfinite(cfg->min_limit_kw) && isfinite(cfg->max_limit_kw) &&
-           !(cfg->max_limit_kw < cfg->min_limit_kw) && isfinite(cfg->ratio);
+           cfg->min_limit_kw >= 0.0 && !(cfg->max_limit_kw < cfg->min_limit_kw) &&
+           isfinite(cfg->ratio);
 }
 
 iems_ev_trigger_decision_t iems_ev_trigger_evaluate(const iems_ev_trigger_cfg_t *cfg,
