@@ -87,7 +87,7 @@ python3 tools/migration/parity/run_parity.py replay \
 
 ## 9. 自检覆盖
 
-`run_parity.py selftest` 的 17 个用例覆盖：
+`run_parity.py selftest` 的 21 个用例覆盖：
 
 1. mock 零差异；
 2. 注入 target 差异后报告首差并退出 `1`；
@@ -102,6 +102,10 @@ python3 tools/migration/parity/run_parity.py replay \
 13. 篡改注释 `payload_hex` → 退出 `1`，只报注释差异；
 14-16. 缺注释、未知注释字段、未知 key → 退出 `2`，不静默跳过；
 17. 篡改 IEMS 轨迹后 pinned 哈希退出 `2`，错误含期望/实际哈希。
+18. 有限 `value` 乘 scale 后溢出为 `inf`（`1e308`）或超出 S32 范围（`1e307`）→ 退出 `2`，错误含 `not representable as S32` 与 `value`，无 traceback；
+19. sidecar 重复顶层 `t_ms` 键 → 退出 `2`，不静默 last-wins；
+20. 只改注释 `topic` → 退出 `1`，报告 `field=topic` 与 `t_ms`；
+21. 只改注释 `fields.value` → 退出 `1`，报告 `field=fields.value` 与 `t_ms`。
 
 ## 10. IEMS MQTT 注释 sidecar（P4-02d，不改 v1 schema）
 

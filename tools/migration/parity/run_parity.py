@@ -141,8 +141,10 @@ def _iems_mqtt_payload(record, corrupt_key):
     if type(value) not in (int, float):
         raise TargetError(f"iems-mqtt point {record['key']!r} needs a numeric value")
     scaled = value * point["scale"]
-    raw = round(scaled)
-    if abs(scaled - raw) > 1e-9 or not (-(2**31) <= raw <= 2**31 - 1):
+    # A finite value times the scale can overflow to inf (1e308 * 10); range-check
+    # before round() so it is rejected instead of raising OverflowError.
+    raw = round(scaled) if -(2**31) <= scaled <= 2**31 - 1 else None
+    if raw is None or abs(scaled - raw) > 1e-9:
         raise TargetError(
             f"iems-mqtt point {record['key']!r} value {value!r} is not representable"
             f" as S32 at scale {point['scale']}"
@@ -205,7 +207,9 @@ class IemsMqttTarget:
             raise TargetError(f"{annotations_path}: missing annotations sidecar")
         try:
             raw = json.loads(
-                annotations_path.read_text(encoding="utf-8"), parse_constant=_reject_constant
+                annotations_path.read_text(encoding="utf-8"),
+                parse_constant=_reject_constant,
+                object_pairs_hook=_reject_duplicate_keys,
             )
         except ValueError as exc:
             raise TargetError(f"{annotations_path}: invalid annotations JSON: {exc}") from exc
@@ -322,6 +326,15 @@ TARGETS = {"mock": MockTarget, "edgec-modbus": EdgecModbusTarget, "iems-mqtt": I
 
 def _reject_constant(name):
     raise ValueError(f"non-finite number {name}")
+
+
+def _reject_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key}")
+        obj[key] = value
+    return obj
 
 
 def _reject_nonfinite_floats(value, where, path="value"):
