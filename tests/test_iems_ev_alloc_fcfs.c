@@ -51,8 +51,8 @@ static iems_ev_pile_t pile_make(bool valid, bool offline, double need, double ra
 static void print_pile(const iems_ev_pile_t *pile, size_t index) {
     printf("  pile[%zu] valid=%d offline=%d need=%.3f rated=%.3f min=%.3f timeA=%" PRId64
            " timeB=%" PRId64 "\n",
-           index, (int)pile->valid, (int)pile->offline, pile->need_kw, pile->rated_kw,
-           pile->min_kw, pile->charge_time_a_s, pile->charge_time_b_s);
+           index, (int)pile->valid, (int)pile->offline, pile->need_kw, pile->rated_kw, pile->min_kw,
+           pile->charge_time_a_s, pile->charge_time_b_s);
 }
 
 static void print_assigned(const double *assigned, size_t count, double remain) {
@@ -169,8 +169,7 @@ static void test_a6_a7_shortage_and_tie_break(void **state) {
     double assigned[2] = {-1.0, -1.0};
     double remain = -1.0;
 
-    assert_int_equal(run_case("A6/A7", piles, 2, 10.0, 0.0, assigned, &remain),
-                     IEMS_EV_ALLOC_OK);
+    assert_int_equal(run_case("A6/A7", piles, 2, 10.0, 0.0, assigned, &remain), IEMS_EV_ALLOC_OK);
     assert_close_msg(assigned[0], 8.0, "A6/A7 pile0 first on tie");
     assert_close_msg(assigned[1], 2.0, "A6/A7 pile1 gets the rest");
     assert_close_msg(remain, 0.0, "A6/A7 remain");
@@ -363,10 +362,10 @@ static double random_kw(void) {
 
 static void generate_case(unsigned iter, iems_ev_pile_t piles[IEMS_EV_ALLOC_MAX_PILES],
                           size_t *count, double *limit_kw, double *offline_kw) {
-    static const double kNeed[] = {-6.0, -1.0, 0.0, 1e-9, 0.001, 0.5, 1.0, 2.0, 5.0,
+    static const double kNeed[] = {-6.0, -1.0, 0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,   5.0,
                                    6.0,  7.0,  10.0, 30.0, 50.0,  60.0, 80.0, 100.0, 1000.0};
-    static const double kRating[] = {0.0, 1e-9, 0.001, 0.5, 1.0, 2.0, 6.0, 10.0,
-                                     30.0, 50.0, 60.0, 80.0, 100.0, 300.0, 1000.0};
+    static const double kRating[] = {0.0,  1e-9, 0.001, 0.5,  1.0,   2.0,   6.0,   10.0,
+                                     30.0, 50.0, 60.0,  80.0, 100.0, 300.0, 1000.0};
     static const double kLimit[] = {0.0, 1e-9, 0.5, 6.0, 10.0, 50.0, 100.0, 1000.0};
     static const int64_t kTimes[] = {-5, -1, 0, 1, 5, 10, 20, 60, 100, 3600};
     const size_t time_count = sizeof(kTimes) / sizeof(kTimes[0]);
@@ -503,13 +502,11 @@ static int property_case(unsigned iter) {
     }
     if (fabs(remain - reference_remain) > EPS) {
         violations++;
-        printf("property iter=%u remain=%.12f reference=%.12f\n", iter, remain,
-               reference_remain);
+        printf("property iter=%u remain=%.12f reference=%.12f\n", iter, remain, reference_remain);
     }
 
     for (size_t i = 0; i < count; i++) {
-        const bool participating =
-            piles[i].valid && !piles[i].offline && piles[i].need_kw > 0.0;
+        const bool participating = piles[i].valid && !piles[i].offline && piles[i].need_kw > 0.0;
         if (!isfinite(assigned[i])) {
             violations++;
             printf("property iter=%u assigned[%zu] not finite\n", iter, i);
@@ -524,9 +521,10 @@ static int property_case(unsigned iter) {
         }
         if (participating && assigned[i] > fmax(power_ref[i], remain_before[i]) + EPS) {
             violations++;
-            printf("property iter=%u pile[%zu] assigned=%.12f > max(power=%.12f, "
-                   "remain_before=%.12f)\n",
-                   iter, i, assigned[i], power_ref[i], remain_before[i]);
+            printf(
+                "property iter=%u pile[%zu] assigned=%.12f > max(power=%.12f, "
+                "remain_before=%.12f)\n",
+                iter, i, assigned[i], power_ref[i], remain_before[i]);
         }
         if (fabs(assigned[i] - reference[i]) > EPS) {
             violations++;

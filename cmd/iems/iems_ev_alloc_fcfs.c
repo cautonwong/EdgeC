@@ -37,9 +37,8 @@ iems_ev_alloc_status_t iems_ev_alloc_fcfs(const iems_ev_alloc_input_t *in) {
 
     const size_t count = in->count;
     double *assigned = in->assigned_kw;
-    bool bad = in->piles == NULL || assigned == NULL ||
-               count > IEMS_EV_ALLOC_MAX_PILES || !isfinite(in->limit_kw) ||
-               in->limit_kw < 0.0 || !isfinite(in->offline_total_kw) ||
+    bool bad = in->piles == NULL || assigned == NULL || count > IEMS_EV_ALLOC_MAX_PILES ||
+               !isfinite(in->limit_kw) || in->limit_kw < 0.0 || !isfinite(in->offline_total_kw) ||
                in->offline_total_kw < 0.0;
     for (size_t i = 0; !bad && i < count; i++) {
         if (!pile_valid(&in->piles[i])) bad = true;
