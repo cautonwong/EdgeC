@@ -15,21 +15,29 @@
  *       300.5; p_diff 7 in [5,10] -> STABLE at 10 s; grid 1000 at the
  *       threshold latches overload, 3 s later OVERLOAD gives
  *       max(100 - floor(850-800), 16) = 50; an overload tick skips exit;
- *       bess_active with an unstable grid disables adjustment.
+ *       bess_active with an unstable grid disables adjustment. v3:570 uses
+ *       apparent power for overload while v3:651 uses active power for
+ *       trigger/active, tested in both directions.
  *   A4: cp 1.0 exit latch at 1000 fires at 11000: target min 16,
  *       to_inactive, phase INACTIVE, all sub-states zero. At exactly cp 1.0
  *       the next INACTIVE tick is WAITING (v3:663 gate), not IDLE; IDLE/min
- *       needs cp < 1.0, so the restart case uses 0.9.
+ *       needs cp < 1.0, so the restart case uses 0.9. A cp > 1.0 tick resets
+ *       the exit latch, so the next cp 1.0 tick restarts the 10 s timer.
  *   A5: INACTIVE ticks never touch overload (grid above threshold leaves
  *       last_over 222); ACTIVE ticks never touch trigger; the trigger-entry
  *       tick does not consult overload either.
  *   A6: trigger/overload/active BAD_CONFIG aborts the whole tick, target 0,
  *       next_state equal to the input state; an overload result from the
- *       same tick is discarded when the active stage fails.
+ *       same tick is discarded when the active stage fails. An INACTIVE
+ *       phase with trigger.active set is corrupt and becomes BAD_CONFIG.
  *   A7: backwards clocks block trigger/up/down/exit delays; the overload
  *       latch follows the overload module (grid refreshes last_over, the
  *       enter delay is blocked by now < since, recovery counts from the last
  *       overload tick).
+ *   S21: a trigger entry normalizes a pre-dirty active sub-state to only
+ *       prev_target = target (v3:813), clearing up/down/stable/exit.
+ *   S23: the configured overload enter/recover delays are passed through;
+ *       enter fires at exactly 1000 ms and recovery at exactly 2000 ms.
  *   A8: 10000 deterministic random ticks assert migration, BAD_CONFIG
  *       state preservation, entry seeding, exit clearing, phase isolation
  *       and finite targets, 0 violations.
@@ -76,6 +84,7 @@ static iems_ev_phase_input_t input(double cp, double grid, uint64_t now) {
     in.cp_current_kw = cp;
     in.cp_max_kw = PH_MAX;
     in.grid_kw = grid;
+    in.grid_apparent_kw = grid;
     in.grid_threshold_kw = 1000.0;
     in.max_grid_kw = 850.0;
     in.now_ms = now;
@@ -226,6 +235,33 @@ static void test_a2_trigger_entry(void **unused) {
     assert_overload_state(&d.next_state.overload, false, 0, false, 0);
 }
 
+/* S21: a trigger entry must normalize a pre-dirty active sub-state to only
+ * prev_target = the entry target. v3:813 seeds prev_target on the entry tick;
+ * no adjustment state may survive the INACTIVE phase. */
+static void test_s21_entry_normalizes_active(void **unused) {
+    (void)unused;
+    iems_ev_phase_cfg_t cfg = cfg_default();
+    iems_ev_phase_state_t st = {0};
+    st.active.prev_target_kw = 999.0;
+    st.active.up_trigger = true;
+    st.active.up_since_ms = 1;
+    st.active.down_trigger = true;
+    st.active.down_since_ms = 2;
+    st.active.stable = true;
+    st.active.stable_since_ms = 3;
+    st.active.exit_trigger = true;
+    st.active.exit_since_ms = 4;
+    st.trigger.trigger = true;
+    st.trigger.trigger_since_ms = 0;
+
+    iems_ev_phase_decision_t d = step("S21", &cfg, &st, input(1.5, 800.0, 2000));
+    assert_int_equal(d.status, IEMS_EV_PHASE_OK);
+    assert_int_equal(d.phase, IEMS_EV_PHASE_ACTIVE);
+    assert_int_equal(d.trigger_reason, IEMS_EV_TRIGGER_TRIGGERED);
+    assert_close(d.target_kw, 200.0);
+    assert_active_state_only_prev(&d.next_state.active, 200.0);
+}
+
 /* A3: every ACTIVE branch through the composer, in v3 order. */
 static void test_a3_active_branches(void **unused) {
     (void)unused;
@@ -336,6 +372,34 @@ static void test_a3_active_branches(void **unused) {
     assert_int_equal(d.phase, IEMS_EV_PHASE_ACTIVE);
     assert_close(d.target_kw, 50.0);
     assert_active_state_only_prev(&d.next_state.active, 50.0);
+
+    /* v3:570 compares apparent power for overload while v3:651 uses active
+     * power for trigger/active. Apparent above the threshold with active
+     * power below must still overload. */
+    st = active_state(200.0);
+    iems_ev_phase_input_t app = input(100.0, 800.0, 1000);
+    app.grid_apparent_kw = 1100.0;
+    d = step("A3-app-overload", &cfg, &st, app);
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_PENDING);
+    assert_overload_state(&d.next_state.overload, true, 1000, false, 1000);
+    assert_int_equal(d.active_reason, IEMS_EV_ACTIVE_WAITING_DOWN);
+    app.now_ms = 4000;
+    d = step("A3-app-overload-fire", &cfg, &d.next_state, app);
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_ACTIVE);
+    assert_int_equal(d.active_reason, IEMS_EV_ACTIVE_OVERLOAD);
+    assert_close(d.target_kw, 50.0);
+    assert_true(d.next_state.overload.active);
+
+    /* Active power above the threshold with apparent power below must not
+     * overload. */
+    st = active_state(200.0);
+    iems_ev_phase_input_t act = input(100.0, 1100.0, 1000);
+    act.grid_apparent_kw = 800.0;
+    d = step("A3-active-grid-only", &cfg, &st, act);
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_OK);
+    assert_overload_state(&d.next_state.overload, false, 0, false, 0);
+    assert_int_equal(d.active_reason, IEMS_EV_ACTIVE_WAITING_DOWN);
+    assert_close(d.target_kw, 200.0);
 }
 
 /* A4: exit after 10 s at cp 1.0, then the INACTIVE restart boundary. The
@@ -378,6 +442,39 @@ static void test_a4_exit_and_restart(void **unused) {
     /* IDLE clears the trigger flag; trigger_since_ms is written only on the
      * rising edge, so the old timestamp survives (trigger header contract). */
     assert_trigger_state(&d.next_state.trigger, false, false, 12000);
+}
+
+/* Exit-latch reset at the phase level: cp > 1.0 clears the latch in
+ * iems_ev_active, so the next cp <= 1.0 tick starts a fresh 10 s timer. */
+static void test_a4_exit_latch_reset(void **unused) {
+    (void)unused;
+    iems_ev_phase_cfg_t cfg = cfg_default();
+    iems_ev_phase_state_t st = active_state(200.0);
+    st.active.exit_trigger = true;
+    st.active.exit_since_ms = 1000;
+
+    iems_ev_phase_decision_t d = step("A4-reset-cp2", &cfg, &st, input(2.0, 800.0, 2000));
+    assert_int_equal(d.phase, IEMS_EV_PHASE_ACTIVE);
+    assert_false(d.to_inactive);
+    assert_false(d.next_state.active.exit_trigger);
+    assert_int_equal(d.next_state.active.exit_since_ms, 1000);
+
+    d = step("A4-reset-relatch", &cfg, &d.next_state, input(1.0, 800.0, 3000));
+    assert_int_equal(d.phase, IEMS_EV_PHASE_ACTIVE);
+    assert_false(d.to_inactive);
+    assert_true(d.next_state.active.exit_trigger);
+    assert_int_equal(d.next_state.active.exit_since_ms, 3000);
+
+    d = step("A4-reset-12999", &cfg, &d.next_state, input(1.0, 800.0, 12999));
+    assert_false(d.to_inactive);
+    assert_true(d.next_state.active.exit_trigger);
+    assert_int_equal(d.next_state.active.exit_since_ms, 3000);
+
+    d = step("A4-reset-13000", &cfg, &d.next_state, input(1.0, 800.0, 13000));
+    assert_true(d.to_inactive);
+    assert_close(d.target_kw, PH_MIN);
+    assert_int_equal(d.phase, IEMS_EV_PHASE_INACTIVE);
+    assert_active_state_zero(&d.next_state.active);
 }
 
 /* A5: each phase calls only its own stage modules. */
@@ -448,8 +545,10 @@ static void test_a6_bad_config(void **unused) {
     assert_int_equal(d.phase, IEMS_EV_PHASE_INACTIVE);
     assert_phase_state_equal(&before, &d.next_state);
 
-    /* A non-finite shared threshold aborts at the overload stage before the
-     * active stage runs; the whole tick keeps the input state. */
+    /* A non-finite shared threshold yields BAD_CONFIG with the input state.
+     * This pins the all-or-nothing rule, not the stage call order: trigger,
+     * overload and active all reject the same sample, so the interface cannot
+     * prove which stage aborted first. */
     cfg = cfg_default();
     st = active_state(200.0);
     st.trigger.trigger_since_ms = 55;
@@ -483,6 +582,29 @@ static void test_a6_bad_config(void **unused) {
     d = iems_ev_phase_evaluate(&cfg, &before, NULL);
     assert_int_equal(d.status, IEMS_EV_PHASE_BAD_CONFIG);
     assert_close(d.target_kw, 0.0);
+    assert_phase_state_equal(&before, &d.next_state);
+}
+
+/* An INACTIVE phase whose trigger sub-state has active=true is inconsistent.
+ * iems_ev_trigger reports NOT_INACTIVE; the composer folds that into
+ * BAD_CONFIG with the whole state preserved (ticket rule 6). */
+static void test_corrupt_state_bad_config(void **unused) {
+    (void)unused;
+    iems_ev_phase_cfg_t cfg = cfg_default();
+    iems_ev_phase_state_t st = {0};
+    st.trigger.active = true;
+    st.trigger.trigger_since_ms = 3000;
+    st.overload.latched = true;
+    st.overload.since_ms = 7;
+    st.overload.active = true;
+    st.overload.last_over_ms = 8;
+    iems_ev_phase_state_t before = st;
+
+    iems_ev_phase_decision_t d = step("corrupt-inactive", &cfg, &st, input(1.5, 800.0, 1000));
+    assert_int_equal(d.status, IEMS_EV_PHASE_BAD_CONFIG);
+    assert_close(d.target_kw, 0.0);
+    assert_false(d.to_inactive);
+    assert_int_equal(d.phase, IEMS_EV_PHASE_INACTIVE);
     assert_phase_state_equal(&before, &d.next_state);
 }
 
@@ -548,6 +670,38 @@ static void test_a7_clock_backwards(void **unused) {
     assert_true(d.next_state.overload.active);
     assert_int_equal(d.active_reason, IEMS_EV_ACTIVE_OVERLOAD);
     assert_close(d.target_kw, 50.0);
+}
+
+/* S23: the phase must pass the configured overload delays, not the v3
+ * defaults. Enter fires at exactly 1000 ms and recovery at exactly 2000 ms. */
+static void test_s23_overload_delays(void **unused) {
+    (void)unused;
+    iems_ev_phase_cfg_t cfg = cfg_default();
+    cfg.overload_enter_delay_ms = 1000;
+    cfg.overload_recover_delay_ms = 2000;
+    iems_ev_phase_state_t st = active_state(200.0);
+
+    iems_ev_phase_decision_t d = step("S23-enter-latch", &cfg, &st, input(100.0, 1000.0, 1000));
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_PENDING);
+    assert_overload_state(&d.next_state.overload, true, 1000, false, 1000);
+
+    d = step("S23-enter-999", &cfg, &d.next_state, input(100.0, 1000.0, 1999));
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_PENDING);
+    assert_false(d.next_state.overload.active);
+
+    d = step("S23-enter-1000", &cfg, &d.next_state, input(100.0, 1000.0, 2000));
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_ACTIVE);
+    assert_true(d.next_state.overload.active);
+    assert_int_equal(d.active_reason, IEMS_EV_ACTIVE_OVERLOAD);
+
+    /* last_over was refreshed at 2000; 1999 ms later is still recovering. */
+    d = step("S23-recover-1999", &cfg, &d.next_state, input(100.0, 800.0, 3999));
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_RECOVERING);
+    assert_true(d.next_state.overload.active);
+
+    d = step("S23-recover-2000", &cfg, &d.next_state, input(100.0, 800.0, 4000));
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_OK);
+    assert_false(d.next_state.overload.active);
 }
 
 static uint64_t rng_state;
@@ -800,10 +954,18 @@ static void test_a8_property_10k(void **unused) {
 
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_a1_inactive_idle),   cmocka_unit_test(test_a2_trigger_entry),
-        cmocka_unit_test(test_a3_active_branches), cmocka_unit_test(test_a4_exit_and_restart),
-        cmocka_unit_test(test_a5_phase_isolation), cmocka_unit_test(test_a6_bad_config),
-        cmocka_unit_test(test_a7_clock_backwards), cmocka_unit_test(test_a8_property_10k),
+        cmocka_unit_test(test_a1_inactive_idle),
+        cmocka_unit_test(test_a2_trigger_entry),
+        cmocka_unit_test(test_s21_entry_normalizes_active),
+        cmocka_unit_test(test_a3_active_branches),
+        cmocka_unit_test(test_a4_exit_and_restart),
+        cmocka_unit_test(test_a4_exit_latch_reset),
+        cmocka_unit_test(test_a5_phase_isolation),
+        cmocka_unit_test(test_a6_bad_config),
+        cmocka_unit_test(test_a7_clock_backwards),
+        cmocka_unit_test(test_s23_overload_delays),
+        cmocka_unit_test(test_corrupt_state_bad_config),
+        cmocka_unit_test(test_a8_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

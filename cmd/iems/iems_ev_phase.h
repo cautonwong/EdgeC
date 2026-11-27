@@ -28,7 +28,10 @@
  *     iems_ev_active_evaluate with grid_overload = overload.active
  *     (v3:697-807). The overload cfg is built from the input
  *     grid_threshold_kw and the phase cfg's overload enter/recover delays, so
- *     the trigger, overload and active stages share one threshold.
+ *     the trigger, overload and active stages share one threshold. The
+ *     overload stage samples input.grid_apparent_kw (v3:570 appr_power) while
+ *     the trigger and active stages sample input.grid_kw (v3:651 act_power),
+ *     matching v3's two different meter fields.
  *     - Either submodule's BAD_CONFIG: the whole decision is BAD_CONFIG,
  *       target 0, next_state equal to the input state. An overload result
  *       from the same tick is discarded, so the tick is all-or-nothing.
@@ -47,9 +50,12 @@
  * on static persistence.
  *
  * BAD_CONFIG is only possible at a phase entry, and it never changes state
- * or reports a non-zero target. Decision reason fields are meaningful only
- * when status is OK; a stage that did not run leaves its reason at zero
- * (trigger IDLE, active DEADBAND, overload OK).
+ * or reports a non-zero target. An INACTIVE phase whose trigger sub-state has
+ * the active flag set is inconsistent; iems_ev_trigger reports NOT_INACTIVE
+ * and the composer folds that into BAD_CONFIG with the input state preserved
+ * (ticket rule 6). Decision reason fields are meaningful only when status is
+ * OK; a stage that did not run leaves its reason at zero (trigger IDLE,
+ * active DEADBAND, overload OK).
  *
  * Two fields extend the ticket's literal data shape because the composed
  * modules require them:
@@ -58,6 +64,7 @@
  * - decision.status is the observable BAD_CONFIG propagation that ticket
  *   rule 6 requires; the submodules expose status/reason and the ticket's
  *   decision shape otherwise has no way to report the failure.
+ * input.grid_apparent_kw is part of the corrected ticket, not an extension.
  *
  * Pure: no IO, no clock read, no globals, no allocation; the same
  * cfg/state/input always produce the same decision. A NULL cfg or in is
@@ -103,8 +110,9 @@ typedef struct {
 
 typedef struct {
     double cp_current_kw;
-    double cp_max_kw; /* v3:621 pcu_power_limit; active's cp_max_kw */
-    double grid_kw;
+    double cp_max_kw;        /* v3:621 pcu_power_limit; active's cp_max_kw */
+    double grid_kw;          /* v3:651 act_power; trigger and active stages */
+    double grid_apparent_kw; /* v3:570 appr_power; overload stage only */
     double grid_threshold_kw;
     double max_grid_kw;
     bool bess_active;
