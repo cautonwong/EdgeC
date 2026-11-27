@@ -631,10 +631,12 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_int_equal((int)llround(running_state.payload.val.f), 2);
     assert_true(fabs(running_q.payload.val.f - 32.56841051788632) < 1e-3);
 
-    /* A2 hold: back inside the band, v3 keeps the PCS on its last command
+    /* A2 hold: back inside the band and NOT over-compensated (|pf| 0.9654 <=
+     * target 0.95 + deadband 0.02), v3 keeps the PCS on its last command
      * (strategy_pf_ctrl.c:669-673). The app must publish that held value,
-     * not 0. */
-    seed_pcc(s->hub, 100.0, 10.0, 0.99, 1.0);
+     * not 0. The old Q=10/pf=0.99 vector is the over-compensated case and now
+     * enters RUNNING by design (PF-fix-C). */
+    seed_pcc(s->hub, 100.0, 27.0, 0.9654, 1.0);
     point_value_probe_t in_band_probe = {
         .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 1.0, .tolerance = 0.5};
     drain_until(&s->loop, point_value_ready, &in_band_probe, 15000);

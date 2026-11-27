@@ -807,42 +807,39 @@ static void test_a8_property_10k(void **unused) {
     property_check(exits > 0, -1, "generator reached an exit");
 }
 
-/* A11: one-slot group pass-through. The role-DECIDE adapter rides the
- * economic slot with the other slots NULL, so final.result is OK and the
- * group copies the EV-only output unchanged. The production g.ev slot merges
- * the same EV_LIMIT bit; this vector is not arbitration (with
- * soc_keep/anti_rev present the DECIDE slot is the P channel and can envelope
- * or discard the EV output). */
+/* A11: the real EV slot. With no P source the group result is IDLE and the
+ * P channel stays absent; the EV slot still merges its EV_LIMIT bit and
+ * value. The channel split keeps the EV bit out of any P source. */
 static void test_a11_group_integration(void **unused) {
     (void)unused;
     fixture_t f;
     fixture_init(&f);
     iems_strategy_group_t g = {0};
-    g.economic = iems_ev_strategy(&f.ctx);
+    g.ev = iems_ev_strategy(&f.ctx);
     iems_strategy_output_t final;
 
     f.in.system.ev_p_kw = 0.0;
     f.in.grid.p_kw = 800.0;
     f.in.clock.ts_ms = 1000;
-    assert_int_equal(iems_strategy_group_step(&g, &f.in, &final), IEMS_STRAT_OK);
-    assert_int_equal(final.result, IEMS_STRAT_OK);
+    assert_int_equal(iems_strategy_group_step(&g, &f.in, &final), IEMS_STRAT_IDLE);
+    assert_int_equal(final.result, IEMS_STRAT_IDLE);
     assert_int_equal(final.setpoints.valid_mask, EV_BIT);
     assert_close(final.setpoints.ev_limit_kw, EV_MIN);
-    assert_string_equal(final.reason, "ev:idle");
+    assert_string_equal(final.reason, "group:no-economic");
     assert_true(final.setpoints.pcs_p_kw == 0.0);
     assert_true(final.setpoints.pcs_q_kvar == 0.0);
     assert_int_equal(final.setpoints.ts_ms, 1000u);
 
     f.in.system.ev_p_kw = 1.5;
     f.in.clock.ts_ms = 2000;
-    assert_int_equal(iems_strategy_group_step(&g, &f.in, &final), IEMS_STRAT_OK);
+    assert_int_equal(iems_strategy_group_step(&g, &f.in, &final), IEMS_STRAT_IDLE);
     assert_close(final.setpoints.ev_limit_kw, 0.0);
 
     f.in.clock.ts_ms = 4000;
-    assert_int_equal(iems_strategy_group_step(&g, &f.in, &final), IEMS_STRAT_OK);
+    assert_int_equal(iems_strategy_group_step(&g, &f.in, &final), IEMS_STRAT_IDLE);
     assert_int_equal(final.setpoints.valid_mask, EV_BIT);
     assert_close(final.setpoints.ev_limit_kw, 200.0);
-    assert_string_equal(final.reason, "ev:active");
+    assert_string_equal(final.reason, "group:no-economic");
     assert_true(final.setpoints.pcs_p_kw == 0.0);
     assert_true(final.setpoints.pcs_q_kvar == 0.0);
     assert_int_equal(f.ctx.phase.phase, IEMS_EV_PHASE_ACTIVE);

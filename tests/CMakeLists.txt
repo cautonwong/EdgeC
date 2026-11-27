@@ -282,7 +282,8 @@ set_property(TEST test_iems_app_runtime APPEND PROPERTY
 # here); it links the pure decision module the future wasm package will port.
 add_executable(ems_reactive_stub_app fixtures/ems_reactive_stub_app.c
                ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c
-               ${CMAKE_SOURCE_DIR}/cmd/iems/iems_pf_decision.c)
+               ${CMAKE_SOURCE_DIR}/cmd/iems/iems_pf_decision.c
+               ${CMAKE_SOURCE_DIR}/cmd/iems/iems_pf_safety.c)
 target_include_directories(ems_reactive_stub_app PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c
                              ${CMAKE_SOURCE_DIR}/cmd/iems)
 target_link_libraries(ems_reactive_stub_app PRIVATE m)
