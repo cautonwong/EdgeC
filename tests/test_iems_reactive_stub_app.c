@@ -844,6 +844,33 @@ static void test_disabled_ticks_evaluate_and_gate(void **state) {
     assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_state", &unpublished), 0);
     assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_ts_ms", &unpublished), 0);
 
+    /* A tick disabled after RUNNING must re-evaluate to DISABLED, not replay
+     * the stale RUNNING decision. */
+    seed_pcc(s->hub, 100.0, 40.0, 0.9, 1.0);
+    capture_stdout(&cap);
+    assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, "enable", "true", reason,
+                                             sizeof(reason)),
+                     0);
+    point_value_probe_t running = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 2.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &running, 20000);
+    char *enabled_logs = restore_stdout(&cap);
+    assert_non_null(strstr(enabled_logs, "reason=RUNNING"));
+    free(enabled_logs);
+
+    capture_stdout(&cap);
+    uint64_t d0 = 0;
+    uint64_t d0_skipped = 0;
+    assert_int_equal(iems_app_runtime_tick_counters(s->runtime, APP_ID, &d0, &d0_skipped), 0);
+    assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, "enable", "false", reason,
+                                             sizeof(reason)),
+                     0);
+    tick_watermark_t next_ticks = {.runtime = s->runtime, .want = d0 + 3};
+    drain_until(&s->loop, ticks_reached, &next_ticks, 15000);
+    char *after_disable = restore_stdout(&cap);
+    assert_non_null(strstr(after_disable, "state=0 q_target=0.000 reason=DISABLED"));
+    free(after_disable);
+
     assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
     for (int waited = 0; waited < 5000 && iems_app_runtime_is_running(s->runtime, APP_ID);
          waited += 10) {
