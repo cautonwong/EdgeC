@@ -245,7 +245,8 @@ static void test_a5_offline_pile_in_all_time(void **state) {
     double remaining = -1.0;
     bool no_weight = true;
 
-    printf("A5 factors: charging_count=2 avg_demand=20 avg_rated=30 all_time=140 (offline 100 in)\n");
+    printf(
+        "A5 factors: charging_count=2 avg_demand=20 avg_rated=30 all_time=140 (offline 100 in)\n");
     print_factors("A5", 0, &piles[0], 20.0, 30.0, 140.0);
     print_factors("A5", 1, &piles[1], 20.0, 30.0, 140.0);
     assert_int_equal(
@@ -281,32 +282,60 @@ typedef enum {
 
 static const char *bad_kind_name(bad_kind_t kind) {
     static const char *const names[BAD_KIND_COUNT] = {
-        "limit NaN",          "limit negative",          "offline_total NaN",
-        "offline_total negative", "total_need NaN",      "total_need negative",
-        "need NaN",           "need negative",           "rated NaN",
-        "rated negative",     "min NaN",                 "min negative",
-        "real_power NaN",     "real_power negative",
+        "limit NaN",      "limit negative",      "offline_total NaN", "offline_total negative",
+        "total_need NaN", "total_need negative", "need NaN",          "need negative",
+        "rated NaN",      "rated negative",      "min NaN",           "min negative",
+        "real_power NaN", "real_power negative",
     };
     return names[kind];
 }
 
 static void apply_bad(bad_kind_t kind, iems_ev_alloc_avg_io_t *io, iems_ev_avg_pile_t *piles) {
     switch (kind) {
-    case BAD_LIMIT_NAN: io->limit_kw = NAN; break;
-    case BAD_LIMIT_NEG: io->limit_kw = -1.0; break;
-    case BAD_OFFLINE_NAN: io->offline_total_kw = NAN; break;
-    case BAD_OFFLINE_NEG: io->offline_total_kw = -1.0; break;
-    case BAD_TOTAL_NEED_NAN: io->total_need_kw = NAN; break;
-    case BAD_TOTAL_NEED_NEG: io->total_need_kw = -1.0; break;
-    case BAD_NEED_NAN: piles[1].need_kw = NAN; break;
-    case BAD_NEED_NEG: piles[1].need_kw = -1.0; break;
-    case BAD_RATED_NAN: piles[1].rated_kw = NAN; break;
-    case BAD_RATED_NEG: piles[1].rated_kw = -1.0; break;
-    case BAD_MIN_NAN: piles[1].min_kw = NAN; break;
-    case BAD_MIN_NEG: piles[1].min_kw = -1.0; break;
-    case BAD_REAL_NAN: piles[1].real_power_kw = NAN; break;
-    case BAD_REAL_NEG: piles[1].real_power_kw = -1.0; break;
-    case BAD_KIND_COUNT: break;
+        case BAD_LIMIT_NAN:
+            io->limit_kw = NAN;
+            break;
+        case BAD_LIMIT_NEG:
+            io->limit_kw = -1.0;
+            break;
+        case BAD_OFFLINE_NAN:
+            io->offline_total_kw = NAN;
+            break;
+        case BAD_OFFLINE_NEG:
+            io->offline_total_kw = -1.0;
+            break;
+        case BAD_TOTAL_NEED_NAN:
+            io->total_need_kw = NAN;
+            break;
+        case BAD_TOTAL_NEED_NEG:
+            io->total_need_kw = -1.0;
+            break;
+        case BAD_NEED_NAN:
+            piles[1].need_kw = NAN;
+            break;
+        case BAD_NEED_NEG:
+            piles[1].need_kw = -1.0;
+            break;
+        case BAD_RATED_NAN:
+            piles[1].rated_kw = NAN;
+            break;
+        case BAD_RATED_NEG:
+            piles[1].rated_kw = -1.0;
+            break;
+        case BAD_MIN_NAN:
+            piles[1].min_kw = NAN;
+            break;
+        case BAD_MIN_NEG:
+            piles[1].min_kw = -1.0;
+            break;
+        case BAD_REAL_NAN:
+            piles[1].real_power_kw = NAN;
+            break;
+        case BAD_REAL_NEG:
+            piles[1].real_power_kw = -1.0;
+            break;
+        case BAD_KIND_COUNT:
+            break;
     }
 }
 
@@ -519,10 +548,10 @@ static double random_kw(void) {
 
 static void generate_case(unsigned iter, iems_ev_avg_pile_t piles[IEMS_EV_AVG_MAX_PILES],
                           size_t *count, double *limit, double *offline, double *total_need) {
-    static const double kNeed[] = {0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,   5.0,  10.0,
-                                   20.0, 30.0, 50.0,  80.0, 100.0, 1000.0};
-    static const double kRated[] = {0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,   5.0,  10.0,
-                                    20.0, 40.0, 100.0, 300.0, 1000.0};
+    static const double kNeed[] = {0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,   5.0,
+                                   10.0, 20.0, 30.0,  50.0, 80.0, 100.0, 1000.0};
+    static const double kRated[] = {0.0,  1e-9, 0.001, 0.5,   1.0,   2.0,   5.0,
+                                    10.0, 20.0, 40.0,  100.0, 300.0, 1000.0};
     static const double kLimit[] = {0.0, 1e-9, 0.5, 6.0, 10.0, 50.0, 100.0, 1000.0};
     static const int64_t kTimes[] = {0, 1, 5, 10, 20, 30, 60, 100, 3600};
     const size_t need_count = sizeof(kNeed) / sizeof(kNeed[0]);
@@ -584,8 +613,7 @@ static void reference_avg(const iems_ev_avg_pile_t *piles, size_t count, double 
         const iems_ev_avg_pile_t *pile = &piles[i];
         double weight = 0.0;
         if (pile->valid && !pile->offline && pile->real_power_kw != 0.0) {
-            const double self =
-                (double)pile->charge_time_a_s + (double)pile->charge_time_b_s;
+            const double self = (double)pile->charge_time_a_s + (double)pile->charge_time_b_s;
             const double start = all_time > 0.0 ? self / all_time : 1.0;
             const double util =
                 pile->rated_kw > 0.0 ? fmin(1.0, pile->need_kw / pile->rated_kw) : 0.0;
@@ -711,7 +739,8 @@ static int property_case(unsigned iter) {
         printf("property iter=%u no_weight=%d reference=%d\n", iter, (int)no_weight,
                (int)ref_no_weight);
     }
-    if (!isfinite(sum) || fabs(sum + remaining - power_remain) > 1e-9 * (1.0 + fabs(power_remain))) {
+    if (!isfinite(sum) ||
+        fabs(sum + remaining - power_remain) > 1e-9 * (1.0 + fabs(power_remain))) {
         violations++;
         printf("property iter=%u sum=%.12f remaining=%.12f power_remain=%.12f\n", iter, sum,
                remaining, power_remain);

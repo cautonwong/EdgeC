@@ -41,10 +41,9 @@ iems_ev_avg_status_t iems_ev_alloc_avg(const iems_ev_alloc_avg_io_t *io) {
     double *weight = io->weight;
     double *assigned = io->assigned_kw;
     bool bad = io->piles == NULL || weight == NULL || assigned == NULL ||
-               count > IEMS_EV_AVG_MAX_PILES || !isfinite(io->limit_kw) ||
-               io->limit_kw < 0.0 || !isfinite(io->offline_total_kw) ||
-               io->offline_total_kw < 0.0 || !isfinite(io->total_need_kw) ||
-               io->total_need_kw < 0.0;
+               count > IEMS_EV_AVG_MAX_PILES || !isfinite(io->limit_kw) || io->limit_kw < 0.0 ||
+               !isfinite(io->offline_total_kw) || io->offline_total_kw < 0.0 ||
+               !isfinite(io->total_need_kw) || io->total_need_kw < 0.0;
     for (size_t i = 0; !bad && i < count; i++) {
         if (!pile_valid(&io->piles[i])) bad = true;
     }
@@ -75,8 +74,7 @@ iems_ev_avg_status_t iems_ev_alloc_avg(const iems_ev_alloc_avg_io_t *io) {
             rated_sum += pile->rated_kw;
         }
     }
-    const double avg_demand =
-        charging_count > 0 ? io->total_need_kw / (double)charging_count : 0.0;
+    const double avg_demand = charging_count > 0 ? io->total_need_kw / (double)charging_count : 0.0;
     const double avg_rated = charging_count > 0 ? rated_sum / (double)charging_count : 0.0;
 
     double total_weight = 0.0;
