@@ -68,12 +68,21 @@ static int app_on_event(void *ctx, const char *event_json) {
         return 0;
     }
 
-    /* The stub target is constant, so the required per-tick read only proves
-     * the input is reachable; a denied or stale input does not change 0 kvar. */
+    /* The stub target is constant, so the per-tick read only proves the input
+     * is reachable; the value itself does not change 0 kvar. The log line makes
+     * that read observable to the host test. */
     if (g_input != 0) {
         edge_app_sample_t input;
         memset(&input, 0, sizeof(input));
-        (void)edge_app_point_read(g_sdk, g_input, &input);
+        const char *read_err = edge_app_point_read(g_sdk, g_input, &input);
+        char message[96];
+        if (read_err == NULL) {
+            snprintf(message, sizeof(message), "ems.reactive.stub: grid_p=%.1f",
+                     input.value.number);
+        } else {
+            snprintf(message, sizeof(message), "ems.reactive.stub: grid_p=%s", read_err);
+        }
+        edge_app_log(g_sdk, "info", message);
     }
 
     edge_app_sample_t q_target;
