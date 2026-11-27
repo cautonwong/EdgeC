@@ -1,74 +1,109 @@
-# P5-03c-pf-dispatch verify: pure PF allocation -> model-command composition
+# P5-03c-pf-safety-loop verify: pure RUNNING safety order composer
 
-Unit goal: add the thin pure `iems_pf_dispatch_plan` that runs
-`iems_pf_alloc_plan` and folds its result into the values v3
-`pf_reactive_allocate` derives at the end (strategy_pf_ctrl.c:414-445):
-`q_cmd_model = alloc.actual_q`,
-`q_last_cmd = q_cmd_model * iems_pf_gain_effective(gain)`,
-`max_abs_pct = alloc.max_abs_pct`, with the typed alloc status propagated.
-No gain state update, no safety loop, no IO.
+Unit goal: add the pure `iems_pf_safety_step`, which composes the v3 RUNNING
+safety order for one control cycle, hold -> no-response -> over-compensation
+backoff -> normal, and returns the typed action, the fault/backoff/hold flags,
+`q_cmd_next` and the no-response count. HOLD freezes the counter, FAULT leaves
+it 0, BACKOFF happens only when over-compensated and `|cmd| > 0.50`. No
+allocation, gain update, state-machine transitions, clock reads or IO.
 
-Blast radius: `cmd/iems/iems_pf_dispatch.{h,c}`, `tests/test_iems_pf_dispatch.c`
-and the two CMake registrations. `iems_pf_alloc.{h,c}`, `iems_pf_gain.{h,c}`
-and `iems_pf_safety.{h,c}` are untouched.
+Blast radius: new `cmd/iems/iems_pf_safety_loop.{h,c}` and
+`tests/test_iems_pf_safety_loop.c`, plus one source line in
+`cmd/iems/CMakeLists.txt` and four test lines in `tests/CMakeLists.txt`.
+`iems_pf_safety.{h,c}`, `iems_pf_gain.{h,c}`, `iems_pf_alloc.{h,c}` and
+`iems_pf_decision.{h,c}` are untouched in the delivered diff.
 
 Base: `interrogate-P5-03c-pf-stack` `0be2d73b`. Branch
-`worktree-P5-03c-pf-dispatch`. Worktree `/tmp/iems-p5-03c-pf-dispatch/wt`.
+`worktree-P5-03c-pf-safety-loop`.
 
 ## Commits
 
-- Red: `0e454361be0657cb71796c0a5b6cd176a59d2414` (interface header, stub
-  module, full behavior tests, both CMake registrations).
-- Green: `e8a4c6d7df16ec4a6167fae9b9c029dc29e7327f` (implementation only).
+- Red: `cb91a10c27c5c0cbfd55dfade9a440fe168380a4` (final interface header,
+  BAD_CONFIG stub, full behavior tests, both CMake registrations).
+- Green: `666fba863c2ef2063dfe5b2263ae7e542c3ede98` (implementation only).
 
-## Formulas and hand derivations
+## Spec ambiguities and choices
 
-From the ticket five-column spec:
+1. **Signature.** 业务规则 1 writes a four-argument form with an `out`
+   parameter; 数据形状 writes `iems_pf_safety_decision_t
+   iems_pf_safety_step(state, cfg, in)`. The data-shape contract wins (the
+   unit goal also says "returning"), and the implementation returns the
+   decision struct. Changing to an out-pointer is mechanical if the operator
+   prefers the four-argument form.
+2. **`hold_s > 30`.** The ticket marks this with a question mark and notes
+   that v3's fallback to 3 s is the caller's job. Implemented as
+   `BAD_CONFIG` so an unsanitized config fails loudly; `hold_s == 30` is
+   accepted and pinned by a boundary test. The alternative is to drop the
+   upper bound and let the hold helper interpret the raw value; that is one
+   condition in `cfg_valid` plus one A7 case.
+3. **Count reported on BAD_CONFIG / INACTIVE.** The decision reports
+   `safety->noresp_count` because the spec says `out->noresp_count` is the
+   count after the tick and the state is unchanged (0 when `safety` is NULL).
+4. **Validation precedence.** BAD_CONFIG wins over `running == false`, since
+   the business rules list validation first; a test case pins it.
+5. **Constants.** The 0.50 command gate uses `IEMS_PF_MIN_ABS_Q` from
+   `iems_pf_safety.h`; the 0.75 factor is caller-provided via
+   `cfg.backoff_factor`, as the ticket says.
+
+## Expected values derived from the spec, not the implementation
+
+Rules from the ticket five-column spec
+(`/home/edge/migration/p5-03c-pf-safety-loop-2026-11-27.md`) and iems_v3
+`strategy_pf_ctrl.c:749-752,774-792,805-817`:
 
 ```
-c           = p_max > |p_cur| ? sqrt(p_max^2 - p_cur^2) : 0
-w_c         = (weight <= 0 ? 1 : weight) * c
-q_i         = q_total * w_c / weight_sum
-pct         = quantize(q_i / c * 100)
-actual_q    = sum of pct/100 * c over successful units
-effective   = gain_ever_id ? max(plant_gain_id, 0.50) : 2.00
-q_cmd_model = alloc.actual_q
-q_last_cmd  = q_cmd_model * effective
+order  INACTIVE -> HOLD -> FAULT -> BACKOFF -> NORMAL
+hold   hold_s != 0 && timer != 0 && now >= timer && now-timer < hold_s
+noresp dm > 0.50 && dq < 0.50*dm*0.30 -> count++ (5th -> fault, count 0)
+       else id_updated || dm <= 0.50 -> count 0
+over   |pf| > |pf_target| + pf_deadband              (strict >)
+back   over && |q_cmd_model| > 0.50
+apply  q*factor; |q*factor| < 0.50 -> 0
 ```
 
-A1 (gain unidentified, effective 2.0): two units weight 1, p_max 10,
-p_cur 0 -> c = 10, w_c = 10, weight_sum = 20. q = 10 gives
-q_i = 10 * 10 / 20 = 5, pct = 5 / 10 * 100 = 50, actual = 5 each,
-alloc.actual_q = 10. `q_cmd_model = 10`, `q_last_cmd = 10 * 2.0 = 20`,
-`max_abs_pct = 50`.
+Hand-computed goldens:
 
-A2 (identified 0.98): the same allocation gives q_cmd_model = 10;
-`q_last_cmd = 10 * 0.98 = 9.8`. In IEEE double `0.98 * 10` is
-`9.799999999999999822...` and the literal `9.8` is
-`9.800000000000000710...`; the 8.9e-16 difference is below the test's 1e-12
-tolerance.
+| case | derivation | expected |
+| --- | --- | --- |
+| A1 | `running=false` with hold, over-compensation and no-response all true | INACTIVE, q 0, count 3 unchanged |
+| A2 | hold `102-100 = 2 < 3`; noresp would give `dm 1.0, dq 0 < 0.15` | HOLD, q 1.0, count 3 frozen |
+| A2 edge | `103-100 = 3 == hold` -> not holding; noresp runs | NORMAL, q 1.0, count 1 |
+| A3 | `dm 1.0, dq 0.0`; threshold `0.50*1.0*0.30 = 0.15`; counts 1,2,3,4 | ticks 1-4 NORMAL count `i` |
+| A3 5th | count `5 >= 5` -> count 0, fault | FAULT, q 0, count 0 |
+| A3 next | count reset, the conditions count again | NORMAL, count 1 |
+| A4 | `0.95 > 0.90+0.02 = 0.92`; `8 > 0.50`; `8*0.75 = 6.0` | BACKOFF, q 6.0 |
+| A5 | `|0.4| > 0.50` false, `|0.5| > 0.50` false (strict) | NORMAL, q 0.4 / 0.5 / -0.5 |
+| A5 0.51 | `|0.51| > 0.50` true; `0.51*0.75 = 0.3825 < 0.50` | BACKOFF, q 0.0 |
+| A5 4.0 | `4*0.75 = 3` | BACKOFF, q 3.0 |
+| A5 band | `|0.92| > 0.92` false (strict) | NORMAL, q 8.0 |
+| A6 | in band, no hold, no fault | NORMAL, q `cmd` |
+| A7 | NULL, NaN/Inf sample, bad target/deadband, factor 0/negative/NaN/Inf, `hold_s 31` | BAD_CONFIG, q 0, state count unchanged |
+| A7 hold max | `hold_s 30`, `129-100 = 29 < 30` | HOLD |
+| A8 | 10k ticks, scripted no-response blocks plus random combinations and injected invalid ticks | 0 counterexamples, every class exercised |
 
-A3 (q_avail 4): `q_avail > 0.1` clamps q_total to 4 and sets clipped.
-q_i = 4 * 10 / 20 = 2, pct = 2 / 10 * 100 = 20, actual = 2 each, so
-alloc.actual_q = 4 and `q_cmd_model = 4`, `q_last_cmd = 4 * 2.0 = 8`,
-`max_abs_pct = 20`.
+## Independent derivation for the verifier
 
-A4 (three failed units): weight_sum = 30 but dispatch_ok = 0, so alloc
-returns NO_DISPATCH with actual 0 and max 0. q_cmd_model = 0 ->
-q_last_cmd = 0, dispatch_failed = 3.
+`python3 -I` evaluation of the spec formulas, not the implementation:
 
-A5 (p_max 0): c = 0 because `0 > 0` is false, w_c = 0, weight_sum = 0 <
-0.01 -> NO_CAPACITY with every numeric field 0.
+```
+A4 over : True | 0.90+0.02 = 0.92
+A4 gate : True | 8*0.75 = 6.0 | |6| >= 0.5: True
+A3 dm=1 dq=0 threshold=0.14999999999999999 noresp=True
+   tick 1 count 1 fault False
+   tick 2 count 2 fault False
+   tick 3 count 3 fault False
+   tick 4 count 4 fault False
+   tick 5 count 0 fault True
+A5 |0.4|>0.5: False | |0.5|>0.5: False | 0.51*0.75 = 0.3825 | <0.5: True
+A2 hold: 102-100 = 2 < 3: True | count stays 3
+A7 hold_max: 129-100 = 29 < 30: True | 31 > 30: True
+A1/A2 over: 0.95 > 0.92: True
+A5 band: |0.92| > 0.92: False
+```
 
-A6 (units NULL / out NULL / count 0): BAD_CONFIG (status 3) with every
-numeric field 0, no crash.
-
-A7 (gain NULL): `iems_pf_gain_effective(NULL) = 2.00`, so the A1 inputs give
-`q_last_cmd = 20`.
-
-A verifier can independently derive A3 end to end: clamp 10 to ±4 -> 4;
-4 * 10 / 20 = 2 per unit; 2 / 10 * 100 = 20%; 20% of c=10 is 2 kvar each,
-4 total; 4 * 2.0 = 8.
+Two values a verifier can independently derive: A4 `8 * 0.75 = 6.0` (and the
+`0.90 + 0.02 = 0.92` strict boundary), and A3's fifth consecutive no-response
+tick, which resets the count to 0 and reports FAULT.
 
 ## Build and focused tests
 
@@ -76,166 +111,127 @@ Configure (ticket command):
 
 ```
 $ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
-    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON                 # rc=0
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON            # rc=0
 ```
 
-The ticket's build line uses `-j"$(nproc)"`; this run used `-j2` because the
-four cores are shared by three agents.
+The ticket's build line uses `-j"$(nproc)"`; every run here used `-j2` because
+four cores are shared by three agents. Logs are in
+`/tmp/p5-03c-pf-safety-loop-verify/`.
 
-Red run (`0e454361`, stub module, before the implementation):
-
-```
-$ cmake --build build --target test_iems_pf_dispatch -j2  # rc=0
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_dispatch
-                                                          # exit=8
-[ RUN      ] test_unidentified_gain     [ FAILED ]
-[ RUN      ] test_identified_gain       [ FAILED ]
-[ RUN      ] test_q_avail_clip          [ FAILED ]
-[ RUN      ] test_all_failed_no_dispatch[ FAILED ]
-[ RUN      ] test_no_capacity           [ FAILED ]
-[ RUN      ] test_bad_input             [ FAILED ]
-[ RUN      ] test_null_gain             [ FAILED ]
-[ RUN      ] test_property_10k          [ FAILED ]
-[  PASSED  ] 0 test(s).
-[  FAILED  ] tests: 8 test(s), listed below: (all eight names above)
-```
-
-The A1 failure line was `fabs(out[0].pct - 50.0) <= 1e-12 is not true`; the
-A4 line was `0 != 2` (stub OK vs NO_DISPATCH). ctest form, rc=8:
-`142 - test_iems_pf_dispatch (Failed)`.
-
-Green run (`e8a4c6d7`, ticket acceptance command):
+Red run (stub returns BAD_CONFIG, before the implementation):
 
 ```
-$ cmake --build build --target test_iems_pf_dispatch test_iems_pf_alloc \
-    test_iems_pf_gain -j2                                 # rc=0
+$ cmake --build build --target test_iems_pf_safety_loop test_iems_pf_safety -j2
+                                                              # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_safety_loop
+                                                              # rc=8
+[==========] tests: Running 8 test(s).
+[A1] running=0 ... -> action=BAD_CONFIG q_next=0 count=0 ... state_count=3
+    expect action=INACTIVE q_next=0 count=3 ...
+[  FAILED  ] test_inactive
+...
+[  FAILED  ] tests: 8 test(s), listed below:
+[  FAILED  ] test_inactive
+[  FAILED  ] test_hold_priority
+[  FAILED  ] test_noresp_fault
+[  FAILED  ] test_backoff
+[  FAILED  ] test_backoff_threshold
+[  FAILED  ] test_normal
+[  FAILED  ] test_bad_config
+[  FAILED  ] test_property_10k
+
+ 8 FAILED TEST(S)
+```
+
+The ctest form of the red run, rc=8, lists
+`142 - test_iems_pf_safety_loop (Failed)`.
+
+Green run (ticket acceptance command):
+
+```
+$ cmake --build build --target test_iems_pf_safety_loop test_iems_pf_safety -j2
+                                                              # rc=0
 $ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-    -R 'test_iems_pf_dispatch|test_iems_pf_alloc|test_iems_pf_gain' --output-on-failure
-                                                          # rc=0
-1/3 Test #139: test_iems_pf_gain ................   Passed
-2/3 Test #140: test_iems_pf_alloc ...............   Passed
-3/3 Test #142: test_iems_pf_dispatch ............   Passed
-100% tests passed, 0 tests failed out of 3
+    -R 'test_iems_pf_safety_loop|test_iems_pf_safety' --output-on-failure
+                                                              # rc=0
+1/2 Test #141: test_iems_pf_safety ..............   Passed
+2/2 Test #142: test_iems_pf_safety_loop .........   Passed
+100% tests passed, 0 tests failed out of 2
 ```
 
-`test_iems_pf_dispatch` binary: `[ PASSED ] 8 test(s).`, rc=0. Key lines:
+Direct run of the new test, rc=0:
 
 ```
-[A1] alloc_status=0 actual(q_cmd)=10 g_use=2 q_last=20 max_abs=50 ok=2 failed=0 clipped=0
-[A2] alloc_status=0 actual(q_cmd)=10 g_use=0.97999999999999998 q_last=9.8000000000000007 max_abs=50 ok=2 failed=0 clipped=0
-[A3] alloc_status=0 actual(q_cmd)=4 g_use=2 q_last=8 max_abs=20 ok=2 failed=0 clipped=1
-[A4] alloc_status=2 actual(q_cmd)=0 g_use=2 q_last=0 max_abs=0 ok=0 failed=3 clipped=0
-[A5] alloc_status=1 actual(q_cmd)=0 g_use=2 q_last=0 max_abs=0 ok=0 failed=0 clipped=0
-[A6a] units NULL -> status=3 q_cmd=0 q_last=0
-[A6b] out NULL   -> status=3 q_cmd=0 q_last=0
-[A6c] count 0    -> status=3 q_cmd=0 q_last=0
-[A7] alloc_status=0 actual(q_cmd)=10 g_use=2 q_last=20 max_abs=50 ok=2 failed=0 clipped=0
-[A8] property 10k: ok=7217 no_capacity=1708 no_dispatch=956 bad_config=119
-     clipped=4058 failed_units=3731 zero_cmd=2783 negative_q=3575 null_gain=2527
-     counterexamples=0 | expect 0 counterexamples, every class > 0
+[A3] ... tick 5 -> action=FAULT q_next=0 count=0 flags{fault=1 backoff=0 hold=0} state_count=0
+[A4] ... pf=0.94999999999999996 cmd=8 ... -> action=BACKOFF q_next=6 count=0 ...
+[A5] ... cmd=0.40000000000000002 ... -> action=NORMAL q_next=0.40000000000000002 ...
+[A5] ... cmd=0.5 ... -> action=NORMAL q_next=0.5 ...
+[A5] ... cmd=0.51000000000000001 ... -> action=BACKOFF q_next=0 ...
+[A8] property 10k: classes INACTIVE=882 NORMAL=6387 HOLD=1220 BACKOFF=1209
+     FAULT=209 BAD_CONFIG=93 counterexamples=0 | expect 0 counterexamples, every class exercised
+[  PASSED  ] 8 test(s).
 ```
-
-The property loop calls `iems_pf_alloc_plan` with the same inputs as the
-reference, then checks: status equality, per-unit `pct`/`actual_q` equality,
-`q_cmd_model == alloc.actual_q`, `max_abs_pct == alloc.max_abs_pct`, copied
-counts/`clipped` on OK/NO_DISPATCH, every numeric field 0 otherwise,
-`q_last_cmd == q_cmd_model * effective(gain)`, zero command -> zero q_last,
-and a second call every 1000 ticks for determinism. It reports 0
-counterexamples and exercises every status class.
-
-Logs: `/tmp/p5-03c-pf-dispatch-verify/red-configure.log`, `red-build.log`,
-`red-test.log`, `red-ctest.log`, `green-build.log`, `green-test-output.log`,
-`green-ctest.log`.
-
-## Mutations (A9)
-
-Each mutation is applied to the green implementation, the focused test is
-rebuilt and run, then the file is restored with `git checkout --` and the
-green run repeats. Every restore ended `[ PASSED ] 8 test(s).` with
-`restore test rc=0`.
-
-| # | mutation | red result | log |
-| --- | --- | --- | --- |
-| a | raw `plant_gain_id` instead of `effective` (`gain ? gain->plant_gain_id : IEMS_PF_GAIN_INIT`) | `test_unidentified_gain`, `test_q_avail_clip`, `test_null_gain`, `test_property_10k`; rc=4 | `mutation-a-raw-gain.log` |
-| b | `q_last_cmd = q_target_kvar` instead of `q_cmd_model * effective` | `test_unidentified_gain`, `test_identified_gain`, `test_q_avail_clip`, `test_null_gain`, `test_property_10k`; rc=5 | `mutation-b-q-target.log` |
-| c | NO_DISPATCH carries `q_target_kvar` as q_cmd (A4 line: q_cmd=10 q_last=20) | `test_all_failed_no_dispatch`, `test_property_10k`; rc=2 | `mutation-c-no-dispatch.log` |
-| d | pass `0.0` as q_avail to alloc (A3 line: pct 50/50, actual 10, clipped 0) | `test_q_avail_clip`, `test_property_10k`; rc=2 | `mutation-d-q-avail.log` |
-
-Restores: `mutation-<name>-restored.log` for each of the four. All logs under
-`/tmp/p5-03c-pf-dispatch-verify/`.
 
 ## Guards (A10)
 
+All five rc=0:
+
 ```
-$ python3 ci/scripts/check_no_dynamic_memory.py --root .      # rc=0
-$ python3 ci/scripts/check_stack_usage.py --root .            # rc=0
-$ python3 ci/scripts/check_alloc_null.py --root .             # rc=0
-$ python3 ci/scripts/check_component_boundary.py --root .     # rc=0
-$ python3 ci/scripts/check_plane_isolation.py --root .        # rc=0
+python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
+  [ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+python3 ci/scripts/check_stack_usage.py --root .         # rc=0
+  [STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+python3 ci/scripts/check_alloc_null.py --root .          # rc=0
+  [ALLOC_NULL_GUARD] No violations.
+python3 ci/scripts/check_component_boundary.py --root .  # rc=0
+  [COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
+python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
+  [PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
 ```
 
-Last lines: `[ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt
-item(s) remain pinned.`, `[STACK_USAGE_GUARD] No new violations. 0 tracked
-debt item(s) remain pinned.`, `[ALLOC_NULL_GUARD] No violations.`,
-`[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none`,
-`[PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain
-pinned.` (the raw logs prefix each with a check mark). Logs:
-`/tmp/p5-03c-pf-dispatch-verify/guard-*.log`.
+## Mutations (A9)
+
+Each mutation was applied alone, the focused new test was rebuilt and run, and
+the tree was restored with `git checkout` before the next one. Four mutations,
+one more than the required three. Logs:
+`/tmp/p5-03c-pf-safety-loop-verify/mutation-*.log`.
+
+| # | mutation | red evidence | restored |
+| --- | --- | --- | --- |
+| (a) | hold check moved after the no-response step | rc=3; `[A2] -> action=HOLD ... count=4 state_count=4`, expected count 3; `test_hold_priority` FAILED | rc=0 |
+| (b) | command gate `>` changed to `>=` | rc=2; `[A5] cmd=0.5 -> action=BACKOFF q_next=0`, expected NORMAL 0.5; property 285 counterexamples | rc=0 |
+| (c) | helper fault branch no longer resets the count | rc=2; `[A3] tick 5 -> action=FAULT ... count=5 state_count=5`, expected 0; property 505 counterexamples | rc=0 |
+| (d) | backoff factor hardcoded 0.5 | rc=3; `[A4] cmd=8 -> action=BACKOFF q_next=4`, expected 6; `test_backoff` FAILED | rc=0 |
+
+Mutation (c) temporarily edited `cmd/iems/iems_pf_safety.c` (removed
+`count = 0;`) because the reset lives in the upstream helper. It was restored
+immediately; the delivered diff does not touch that file. After the last
+restore, both focused tests pass (ctest rc=0, 2/2) and `git status` is empty.
+
+The four reds also show the tests are independent of the implementation:
+each mutation breaks a different acceptance case, and the property model
+catches the two that also violate the composition rules.
 
 ## Deviations and residuals
 
-1. **The ticket contradicts itself on the signature.** Rule 1
-   (`iems_pf_dispatch_plan(..., iems_pf_alloc_out_t *out,
-   iems_pf_dispatch_result_t *result)`), rule 3 and A6 name a `result`
-   out-parameter and its NULL case. The 数据形状 prototype instead returns
-   `iems_pf_dispatch_result_t` by value, and both 数据形状 and 设计优先 say to
-   return the struct rather than a status code. This unit follows the
-   数据形状 prototype and the stack convention (`iems_pf_evaluate`,
-   `iems_pf_safety_step` are return-by-value), and covers `units` NULL,
-   `out` NULL and count 0 (A6a-c). A6's "result NULL" case is unreachable
-   under this signature. Alternatives if the out-parameter was intended:
-   (B) add `iems_pf_dispatch_result_t *result` and return the same struct,
-   or (C) alloc-style status return plus a result out-parameter. Operator
-   decision needed before this branch lands; the tests and header would need
-   the A6 row updated.
-
-2. **Diff size is 463 inserted lines** across five files
-   (`iems_pf_dispatch.h` 66, `iems_pf_dispatch.c` 31,
-   `test_iems_pf_dispatch.c` 361, four CMake lines). The ticket expects
-   < 300. The excess is the per-case logs and the 10k property test the
-   ticket requires. `/interrogate` was not run in this unit: the diff is
-   under the AGENTS.md ~500-line threshold, the parent brief limits this unit
-   to focused tests and guards, and the branch is stacked, not merged.
-
-3. **Mutation (c) had to change shape to go red.** Copying
-   `alloc.actual_q` on NO_DISPATCH cannot fail A4 because alloc already
-   reports actual 0 there. The applied mutation treats NO_DISPATCH as
-   dispatchable and carries `q_target_kvar` as the command
-   (q_cmd=10, q_last=20), which is the failure the ticket's "(c) NO_DISPATCH
-   仍取 actual/q_last" is aimed at.
-
-4. **`clipped` is false on NO_CAPACITY and BAD_CONFIG.** `iems_pf_alloc_plan`
-   zeroes its result on those paths, and this module copies `clipped` only on
-   OK/NO_DISPATCH. The ticket does not list `clipped` for failure paths; the
-   behavior matches alloc.
-
-5. **count > IEMS_PF_ALLOC_MAX_UNITS is alloc's BAD_CONFIG**, propagated
-   without a separate check here. Rule 3 lists only NULL and count 0, and
-   rule 4 says alloc validates its inputs; A6 does not cover the上限.
-
-6. Not run, per the ticket and the parent brief: full ctest, arch gates,
-   ASAN/UBSAN/TSAN, fanalyzer, anything under `/home/edge/EdgeC`. No push,
-   no merge. The module is not wired to the coordinator or app, and the
-   safety loop / gain update / P0-04a frame parity remain later slices.
-
-7. This file replaces the stack-root `verify.md` (the stack convention: one
-   evidence file at the root, each slice overwriting it). The earlier PF
-   slices' evidence remains in their commits, e.g. `a5d4f49c`.
+- The diff is 662 insertions (93 header, 62 source, 502 test, 5 CMake) against
+  the ticket's "expected < 400 lines". The test file carries A1-A8, per-tick
+  logging and the 10k spec model; no production code exists beyond the ticket
+  contract. No test was dropped to hit the line estimate.
+- `hold_s > 30` -> BAD_CONFIG is the stricter reading of a question-marked
+  rule; see "Spec ambiguities" for the alternative.
+- The package composes helpers only. It does not allocate, update gain, move
+  the decision state machine, or perform IO; the caller still owns the clock,
+  the allocation and the RUNNING entry/exit.
+- Not run, per the batch rules: full ctest, architecture gates, ASAN,
+  fanalyzer, and anything in `/home/edge/EdgeC`. TSAN remains WSL-blocked.
+- Not in scope: v3 trajectory comparison (P0-04a), coordinator/app wiring,
+  and AGENTS.md changes. Nothing was pushed or merged.
 
 ## Files
 
-- `/tmp/iems-p5-03c-pf-dispatch/wt/cmd/iems/iems_pf_dispatch.h` (new interface)
-- `/tmp/iems-p5-03c-pf-dispatch/wt/cmd/iems/iems_pf_dispatch.c` (new implementation)
-- `/tmp/iems-p5-03c-pf-dispatch/wt/tests/test_iems_pf_dispatch.c` (new tests)
-- `/tmp/iems-p5-03c-pf-dispatch/wt/cmd/iems/CMakeLists.txt` (add source)
-- `/tmp/iems-p5-03c-pf-dispatch/wt/tests/CMakeLists.txt` (add test target)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/iems_pf_safety_loop.h` (new interface)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/iems_pf_safety_loop.c` (new implementation)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/tests/test_iems_pf_safety_loop.c` (new tests)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/CMakeLists.txt` (add source)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/tests/CMakeLists.txt` (add test target)
