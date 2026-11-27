@@ -631,10 +631,11 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_int_equal((int)llround(running_state.payload.val.f), 2);
     assert_true(fabs(running_q.payload.val.f - 32.56841051788632) < 1e-3);
 
-    /* A2 hold: back inside the band, v3 keeps the PCS on its last command
+    /* A2 hold: back inside the band and NOT over-compensated (|pf| 0.9654 <=
+     * target 0.95 + deadband 0.02), v3 keeps the PCS on its last command
      * (strategy_pf_ctrl.c:669-673). The app must publish that held value,
      * not 0. */
-    seed_pcc(s->hub, 100.0, 10.0, 0.99, 1.0);
+    seed_pcc(s->hub, 100.0, 27.0, 0.9654, 1.0);
     point_value_probe_t in_band_probe = {
         .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 1.0, .tolerance = 0.5};
     drain_until(&s->loop, point_value_ready, &in_band_probe, 15000);
@@ -642,8 +643,31 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &in_band_q), 0);
     assert_true(fabs(in_band_q.payload.val.f - 32.56841051788632) < 1e-3);
 
-    /* A2 waiting hold: out of band again starts the start delay, and the app
-     * keeps publishing the held Q until it elapses. */
+    /* A2 over-compensated: in band (|Q| 10 <= qt 32.868) but |pf| 0.99 >
+     * |target| 0.95 + deadband 0.02 = 0.97, so STANDBY enters RUNNING with
+     * q_target = clip(10, +/-32.568) = 10.0 and reports OVER_COMPENSATED
+     * instead of holding. */
+    seed_pcc(s->hub, 100.0, 10.0, 0.99, 1.0);
+    point_value_probe_t over_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 2.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &over_probe, 15000);
+    pipe_msg_t over_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &over_q), 0);
+    assert_true(fabs(over_q.payload.val.f - 10.0) < 1e-3);
+
+    /* Back in band and not over-compensated: RUNNING -> STANDBY holds the
+     * over-compensated command, so the waiting vector starts from STANDBY. */
+    seed_pcc(s->hub, 100.0, 27.0, 0.9654, 1.0);
+    point_value_probe_t rehold_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 1.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &rehold_probe, 15000);
+    pipe_msg_t rehold_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &rehold_q), 0);
+    assert_true(fabs(rehold_q.payload.val.f - 10.0) < 1e-3);
+
+    /* A2 waiting hold: out of band again starts the start delay from STANDBY,
+     * and the app keeps publishing the held Q (the over-compensated 10.0)
+     * until it elapses. */
     seed_pcc(s->hub, 100.0, 60.0, 0.9, 1.0);
     point_value_probe_t waiting_probe = {
         .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 2.0, .tolerance = 0.5};
@@ -674,7 +698,8 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_non_null(strstr(logs, "reason=WAITING_START"));
     assert_non_null(strstr(logs, "state=2 q_target=32.568 reason=RUNNING"));
     assert_non_null(strstr(logs, "state=1 q_target=32.568 reason=IN_BAND"));
-    assert_non_null(strstr(logs, "state=1 q_target=32.568 reason=WAITING_START"));
+    assert_non_null(strstr(logs, "state=2 q_target=10.000 reason=OVER_COMPENSATED"));
+    assert_non_null(strstr(logs, "state=1 q_target=10.000 reason=WAITING_START"));
     assert_non_null(strstr(logs, "online=0 state=3 q_target=0.000 reason=METER_OFFLINE"));
     assert_non_null(strstr(logs, "state=1 q_target=0.000 reason=FAULT_RECOVERED"));
     free(logs);

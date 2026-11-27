@@ -236,6 +236,53 @@ static void test_partial_files_load_independently(void **state) {
     assert_int_equal(s.lc.PowerLimit, 80);
 }
 
+/* P5-03d c2 A1: per-file presence 只对应文件自身：双在 true、单在只该项 true、
+ * 双缺 false；loaded 语义不变（仍为两者同时成功）。 */
+static void test_presence_tracks_each_file(void **state) {
+    (void)state;
+    iems_pcs_settings_t s;
+    char err[256];
+    char src[512];
+    char dst[512];
+
+    /* 两者缺失 → 双 false，字段零默认 */
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_false(s.ems_present);
+    assert_false(s.lc_present);
+    assert_false(s.loaded);
+
+    /* 只有 ems → ems_present=true，lc_present=false */
+    golden_ems(src, sizeof(src));
+    snprintf(dst, sizeof(dst), "%s/ems_cfg.json", g_root);
+    assert_int_equal(copy_file(src, dst), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_true(s.ems_present);
+    assert_false(s.lc_present);
+    assert_false(s.loaded);
+    unlink(dst);
+
+    /* 只有 lc → lc_present=true，ems_present=false */
+    golden_lc(src, sizeof(src));
+    snprintf(dst, sizeof(dst), "%s/lc/lc_cfg.json", g_root);
+    assert_int_equal(copy_file(src, dst), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_false(s.ems_present);
+    assert_true(s.lc_present);
+    assert_false(s.loaded);
+    unlink(dst);
+
+    /* golden 双在 → 双 true，loaded 不变 */
+    assert_int_equal(copy_golden_pcs(), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_true(s.ems_present);
+    assert_true(s.lc_present);
+    assert_true(s.loaded);
+}
+
 /* A3/A4: 坏文件 → -1，错误含路径与字段，模型不变（无半加载）。 */
 static void expect_ems_failure(const char *ems_text, const char *want_path,
                                const char *want_field) {
@@ -449,6 +496,7 @@ int main(void) {
                                         teardown),
         cmocka_unit_test_setup_teardown(test_absent_files_keep_defaults, setup, teardown),
         cmocka_unit_test_setup_teardown(test_partial_files_load_independently, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_presence_tracks_each_file, setup, teardown),
         cmocka_unit_test_setup_teardown(test_bad_ems_file_fails_closed, setup, teardown),
         cmocka_unit_test_setup_teardown(test_bad_lc_file_fails_closed_without_half_load, setup,
                                         teardown),

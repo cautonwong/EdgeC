@@ -33,12 +33,51 @@ add_library(iems_app_lib STATIC
     iems_north_adapter.c
     iems_driver_adapter.c
     iems_microgrid_coordinator.c
+    iems_coordinator_settings.c
+    iems_coordinator_strategies.c
     iems_tou_demand.c
     iems_soc_keep.c
+    iems_soc_keep_cfg.c
+    iems_soc_strategy.c
     iems_strategy_priority.c
+    iems_strategy_priority_cfg.c
+    iems_strategy_group.c
     iems_pf_decision.c
-    iems_pcs_controller.c
-    iems_bms_cluster_engine.c
+    iems_strategy_exec.c
+    iems_strategy_exec_io.c
+    iems_pf_gain.c
+    iems_pf_command.c
+    iems_pf_alloc.c
+    iems_pf_dispatch.c
+    iems_pf_safety.c
+    iems_pf_safety_loop.c
+    iems_pf_fault.c
+    iems_pf_overshoot.c
+    iems_pf_gate.c
+    iems_pf_cycle.c
+    iems_pf_core.c
+    iems_pf_strategy.c
+    iems_ev_overload.c
+    iems_ev_trigger.c
+    iems_ev_active.c
+    iems_ev_alloc_fcfs.c
+    iems_ev_alloc_avg.c
+    iems_ev_alloc_base.c    iems_ev_phase.c    iems_pcs_controller.c
+    iems_ev_strategy.c
+    iems_ev_setpoints.c
+    iems_ev_alloc_follow_need.c    iems_bms_cluster_engine.c
+    iems_ev_alloc_plan.c
+    iems_ev_run.c
+    iems_ev_hub_piles.c
+    iems_ev_hub_step.c
+    iems_strategy_host.c
+    iems_strategy_host_cfg.c
+    iems_strategy_samples.c
+    iems_sample_filter.c
+    iems_power_stable.c
+    iems_bess_expansion_state.c
+    iems_bess_expansion_power.c
+    iems_bess_cycle.c
     iems_multi_pcs_dispatcher.c
     iems_fire_safety_interlock.c
     iems_commissioning_tool.c

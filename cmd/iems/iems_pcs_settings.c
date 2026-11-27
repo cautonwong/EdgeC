@@ -264,6 +264,8 @@ int iems_pcs_settings_load(const iems_config_source_t *source, iems_pcs_settings
                  IEMS_CONFIG_LC_CFG_FILE);
     }
 
+    result.ems_present = ems_ok;
+    result.lc_present = lc_ok;
     result.loaded = ems_ok && lc_ok;
     *out = result;
     return 0;

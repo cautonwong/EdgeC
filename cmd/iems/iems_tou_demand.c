@@ -21,8 +21,13 @@ static bool period_matches(const iems_td_period_t *period, uint32_t second_of_da
     return second_of_day > period->start_sec || second_of_day <= period->end_sec;
 }
 
+uint32_t iems_td_second_of_day(uint8_t hour, uint8_t minute) {
+    if (hour > 23u || minute > 59u) return UINT32_MAX;
+    return (uint32_t)hour * 3600u + (uint32_t)minute * 60u + 1u;
+}
+
 int iems_td_find_period(const iems_td_period_t *periods, size_t count, uint32_t second_of_day) {
-    if (!periods) return -1;
+    if (!periods || second_of_day >= IEMS_TD_SECONDS_PER_DAY) return -1;
     for (size_t i = 0; i < count; i++) {
         if (period_matches(&periods[i], second_of_day)) return (int)i;
     }
@@ -190,10 +195,18 @@ iems_td_decision_t iems_td_evaluate(const iems_td_config_t *cfg, const iems_td_s
         decision.next_state.demand_action = next_action;
         decision.demand_active = demand_target != 0.0;
         /* Demand raises discharge freely and deepens a non-discharging baseline
-         * toward charge; it never flips an active TOU discharge into charge. */
+         * toward charge; it never flips an active TOU discharge into charge.
+         * A positive raise needs SOC above the floor: at or below it the raise
+         * is infeasible, so the TOU baseline (possibly charging) survives. */
         if (demand_target > 0.0 && demand_target > target) {
-            target = demand_target;
-            decision.reason = IEMS_TD_REASON_DEMAND_DISCHARGE;
+            if (in->soc_pct > soc_floor) {
+                target = demand_target;
+                decision.reason = IEMS_TD_REASON_DEMAND_DISCHARGE;
+            } else if (target == 0.0) {
+                /* A zero baseline still reports the block instead of the
+                 * period reason; a charge baseline keeps its TOU reason. */
+                decision.reason = IEMS_TD_REASON_SOC_LIMIT;
+            }
         } else if (demand_target < 0.0 && target <= 0.0 && demand_target < target) {
             target = demand_target;
             decision.reason = IEMS_TD_REASON_DEMAND_CHARGE;
