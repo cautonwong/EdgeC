@@ -19,6 +19,10 @@ DEFAULT_REPORT = BASE_DIR / "reports" / "replay.report.json"
 EDGEC_TARGET_BIN = BASE_DIR / "edgec_target" / "edgec_modbus_target"
 # Pinned golden hash of samples/sample_trace.jsonl; update only with a deliberate trace change.
 SAMPLE_TRACE_SHA256 = "32de3467bb747e751954575e2d12dd56ae80540771335cad9eb09f688463fa29"
+# Pinned golden hash of samples/iems_mqtt_trace.jsonl; update only with a deliberate trace change.
+IEMS_MQTT_TRACE = BASE_DIR / "samples" / "iems_mqtt_trace.jsonl"
+IEMS_MQTT_TRACE_SHA256 = "3e1256b3f21d8bb75087a167eb7faf82239710b800fcb20988609e4247a264e7"
+SELFTEST_CASES = 17
 
 
 class TraceError(Exception):
@@ -99,7 +103,20 @@ class EdgecModbusTarget:
             proc.kill()
 
 
-TARGETS = {"mock": MockTarget, "edgec-modbus": EdgecModbusTarget}
+class IemsMqttTarget:
+    """The EdgeC IEMS MQTT northbound mapping, mirrored for the parity bench.
+
+    Maps one trace point to the v3 topic (P4-02c section 1.1) and binaryFlow
+    payload section (P4-02b section 1.2), then decodes the frame back.
+    """
+
+    name = "iems-mqtt"
+
+    def __init__(self, corrupt_key=None):
+        raise TargetError("iems-mqtt target is not implemented")
+
+
+TARGETS = {"mock": MockTarget, "edgec-modbus": EdgecModbusTarget, "iems-mqtt": IemsMqttTarget}
 
 
 def _reject_constant(name):
@@ -120,6 +137,11 @@ def _reject_nonfinite_floats(value, where, path="value"):
 
 def _sha256_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _iems_annotations_path(trace_path):
+    path = Path(trace_path)
+    return path.with_name(path.stem + ".annotations.json")
 
 
 def _verify_trace_sha256(path, expected):
@@ -339,6 +361,10 @@ def _check(condition, message):
         raise SystemExit(1)
 
 
+def _selftest_ok(index, message):
+    print(f"selftest {index}/{SELFTEST_CASES} ok: {message}")
+
+
 def _run_cli(argv):
     stderr = io.StringIO()
     try:
@@ -364,6 +390,248 @@ class _CorruptingTarget(MockTarget):
         return [record]
 
 
+def _selftest_iems_mqtt(reports_dir):
+    trace_path = IEMS_MQTT_TRACE
+    _check(
+        _sha256_file(trace_path) == IEMS_MQTT_TRACE_SHA256,
+        "pinned golden hash must match samples/iems_mqtt_trace.jsonl;"
+        " update IEMS_MQTT_TRACE_SHA256 only with a deliberate trace change",
+    )
+
+    try:
+        target = IemsMqttTarget()
+    except TargetError as exc:
+        _check(False, str(exc))
+    golden = run_replay(trace_path, target)
+    golden_path = reports_dir / "selftest_iems_mqtt.json"
+    write_report(golden, golden_path)
+    _check(golden["ok"], "IEMS MQTT golden replay must report zero divergence")
+    _check(
+        golden["expected_records"] == golden["actual_records"] == 8,
+        "IEMS MQTT golden replay must return all 8 sample records",
+    )
+    _check(golden["first_divergence"] is None, "IEMS MQTT golden replay must have no divergence")
+    _check(
+        golden["annotations"]["ok"] and golden["annotations"]["mismatches"] == [],
+        "IEMS MQTT golden frames must match every v3 annotation",
+    )
+    _selftest_ok(
+        11,
+        f"IEMS MQTT golden replay and annotations, expected=8, actual=8, report={golden_path}",
+    )
+
+    victim = next(
+        record
+        for record in load_trace(trace_path)
+        if record["key"] == "pcs1.active_power" and record["t_ms"] == 800
+    )
+    try:
+        corrupt_target = IemsMqttTarget(corrupt_key=victim["key"])
+    except TargetError as exc:
+        _check(False, str(exc))
+    corrupt = run_replay(trace_path, corrupt_target)
+    corrupt_path = reports_dir / "selftest_iems_mqtt_corrupt.json"
+    write_report(corrupt, corrupt_path)
+    _check(not corrupt["ok"], "corrupted IEMS MQTT payload must report a difference")
+    first = corrupt["first_divergence"]
+    _check(first is not None, "corrupted IEMS MQTT payload must report a first divergence")
+    _check(
+        first["key"] == victim["key"] and first["t_ms"] == victim["t_ms"],
+        f"corrupted IEMS MQTT payload must name {victim['key']} at t_ms={victim['t_ms']}",
+    )
+    expected_actual = (round(victim["value"] * 10) + 1) / 10
+    _check(
+        first["fields"].get("value", {}).get("expected") == victim["value"]
+        and first["fields"].get("value", {}).get("actual") == expected_actual,
+        "corrupted IEMS MQTT report must show the value on both sides",
+    )
+    annotation_first = corrupt["annotations"]["first_divergence"]
+    _check(annotation_first is not None, "corrupted IEMS MQTT frame must diverge from the annotation")
+    _check(
+        annotation_first["field"] == "payload_hex"
+        and annotation_first["t_ms"] == victim["t_ms"],
+        f"corrupted IEMS MQTT annotation report must name payload_hex at t_ms={victim['t_ms']}",
+    )
+
+    TARGETS["iems-mqtt-corrupt"] = lambda: IemsMqttTarget(corrupt_key=victim["key"])
+    try:
+        exit_code = main(
+            [
+                "replay",
+                "--trace",
+                str(trace_path),
+                "--target",
+                "iems-mqtt-corrupt",
+                "--report",
+                str(reports_dir / "selftest_iems_mqtt_corrupt_cli.json"),
+            ]
+        )
+    finally:
+        del TARGETS["iems-mqtt-corrupt"]
+    _check(exit_code == 1, "replay with a corrupted IEMS MQTT payload must exit 1")
+    _selftest_ok(
+        12,
+        f"corrupted IEMS MQTT payload {victim['key']}, first divergence"
+        f" t_ms={first['t_ms']}, exit={exit_code}, report={corrupt_path}",
+    )
+
+    annotations_path = _iems_annotations_path(trace_path)
+    annotations = json.loads(annotations_path.read_text(encoding="utf-8"))
+    victim_key = str(victim["t_ms"])
+
+    def write_variant(directory, name, records, annotation_doc):
+        trace_copy = directory / f"{name}.jsonl"
+        if records is None:
+            trace_copy.write_bytes(trace_path.read_bytes())
+        else:
+            trace_copy.write_text(
+                "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
+                encoding="utf-8",
+            )
+        (directory / f"{name}.annotations.json").write_text(
+            json.dumps(annotation_doc, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return trace_copy
+
+    with tempfile.TemporaryDirectory(prefix="parity-iems-") as temp_dir:
+        temp = Path(temp_dir)
+
+        tampered_doc = json.loads(json.dumps(annotations))
+        hex_value = tampered_doc[victim_key]["payload_hex"]
+        tampered_doc[victim_key]["payload_hex"] = hex_value[:-1] + (
+            "0" if hex_value[-1] != "0" else "1"
+        )
+        tampered_trace = write_variant(temp, "tampered_annotation", None, tampered_doc)
+        tampered_report_path = temp / "tampered_annotation.report.json"
+        exit_code, stderr = _run_cli(
+            [
+                "replay",
+                "--trace",
+                str(tampered_trace),
+                "--target",
+                "iems-mqtt",
+                "--trace-sha256",
+                IEMS_MQTT_TRACE_SHA256,
+                "--report",
+                str(tampered_report_path),
+            ]
+        )
+        _check(exit_code == 1, f"tampered annotation must exit 1: {stderr}")
+        tampered_report = json.loads(tampered_report_path.read_text(encoding="utf-8"))
+        annotation_first = tampered_report["annotations"]["first_divergence"]
+        _check(
+            annotation_first["field"] == "payload_hex"
+            and annotation_first["t_ms"] == victim["t_ms"],
+            "tampered annotation report must name payload_hex and its t_ms",
+        )
+        _check(
+            tampered_report["first_divergence"] is None,
+            "annotation-only tamper must not change the trace comparator verdict",
+        )
+        _selftest_ok(
+            13,
+            f"tampered annotation rejected, field=payload_hex t_ms={victim['t_ms']}, exit={exit_code}",
+        )
+
+        missing_doc = json.loads(json.dumps(annotations))
+        del missing_doc[victim_key]
+        missing_trace = write_variant(temp, "missing_annotation", None, missing_doc)
+        exit_code, stderr = _run_cli(
+            [
+                "replay",
+                "--trace",
+                str(missing_trace),
+                "--target",
+                "iems-mqtt",
+                "--trace-sha256",
+                IEMS_MQTT_TRACE_SHA256,
+                "--report",
+                str(temp / "missing_annotation.report.json"),
+            ]
+        )
+        _check(exit_code == 2, f"missing annotation must exit 2: {stderr}")
+        _check(
+            "missing annotation" in stderr and victim_key in stderr,
+            f"missing annotation error must name t_ms={victim_key}: {stderr}",
+        )
+        _selftest_ok(14, f"missing annotation rejected, t_ms={victim_key}, exit={exit_code}")
+
+        extra_doc = json.loads(json.dumps(annotations))
+        extra_doc[victim_key]["note"] = "not-v3"
+        extra_trace = write_variant(temp, "extra_annotation_field", None, extra_doc)
+        exit_code, stderr = _run_cli(
+            [
+                "replay",
+                "--trace",
+                str(extra_trace),
+                "--target",
+                "iems-mqtt",
+                "--trace-sha256",
+                IEMS_MQTT_TRACE_SHA256,
+                "--report",
+                str(temp / "extra_annotation_field.report.json"),
+            ]
+        )
+        _check(exit_code == 2, f"unknown annotation field must exit 2: {stderr}")
+        _check(
+            "unknown annotation field" in stderr and "note" in stderr,
+            f"unknown annotation field error must name 'note': {stderr}",
+        )
+        _selftest_ok(15, f"unknown annotation field rejected, exit={exit_code}")
+
+        records = load_trace(trace_path)
+        records[2]["key"] = "pcs1.unknown_point"
+        unknown_trace = write_variant(temp, "unknown_key", records, annotations)
+        exit_code, stderr = _run_cli(
+            [
+                "replay",
+                "--trace",
+                str(unknown_trace),
+                "--target",
+                "iems-mqtt",
+                "--trace-sha256",
+                _sha256_file(unknown_trace),
+                "--report",
+                str(temp / "unknown_key.report.json"),
+            ]
+        )
+        _check(exit_code == 2, f"unknown key must exit 2: {stderr}")
+        _check(
+            "no iems-mqtt mapping" in stderr and "pcs1.unknown_point" in stderr,
+            f"unknown key error must name the key: {stderr}",
+        )
+        _selftest_ok(16, f"unknown key rejected, exit={exit_code}")
+
+        records = load_trace(trace_path)
+        records[0]["value"] = 999.0
+        tampered_trace = write_variant(temp, "tampered_trace", records, annotations)
+        actual_hash = _sha256_file(tampered_trace)
+        _check(
+            actual_hash != IEMS_MQTT_TRACE_SHA256,
+            "tampered IEMS trace must not keep the pinned hash",
+        )
+        exit_code, stderr = _run_cli(
+            [
+                "replay",
+                "--trace",
+                str(tampered_trace),
+                "--target",
+                "iems-mqtt",
+                "--trace-sha256",
+                IEMS_MQTT_TRACE_SHA256,
+                "--report",
+                str(temp / "tampered_trace.report.json"),
+            ]
+        )
+        _check(exit_code == 2, f"tampered IEMS trace hash must exit 2: {stderr}")
+        _check(
+            IEMS_MQTT_TRACE_SHA256 in stderr and actual_hash in stderr,
+            f"tampered IEMS trace error must show expected and actual hashes: {stderr}",
+        )
+        _selftest_ok(17, f"tampered IEMS trace rejected before replay, exit={exit_code}")
+
+
 def _cmd_selftest():
     trace_path = BASE_DIR / "samples" / "sample_trace.jsonl"
     reports_dir = BASE_DIR / "reports"
@@ -376,9 +644,10 @@ def _cmd_selftest():
     _check(mirror["missing"] == 0 and mirror["extra"] == 0, "identical replay must have no missing or extra records")
     _check(mirror["mismatches"] == 0, "identical replay must have no mismatched records")
     _check(mirror["first_divergence"] is None, "identical replay must have no first divergence")
-    print(
-        f"selftest 1/10 ok: identical replay, expected={mirror['expected_records']},"
-        f" actual={mirror['actual_records']}, report={mirror_path}"
+    _selftest_ok(
+        1,
+        f"identical replay, expected={mirror['expected_records']},"
+        f" actual={mirror['actual_records']}, report={mirror_path}",
     )
 
     victim = None
@@ -430,9 +699,10 @@ def _cmd_selftest():
         del TARGETS["corrupt"]
     _check(exit_code == 1, "replay with a difference must exit 1")
 
-    print(
-        f"selftest 2/10 ok: corrupted {first['kind']} {first['key']},"
-        f" first divergence t_ms={first['t_ms']}, exit={exit_code}, report={corrupt_path}"
+    _selftest_ok(
+        2,
+        f"corrupted {first['kind']} {first['key']},"
+        f" first divergence t_ms={first['t_ms']}, exit={exit_code}, report={corrupt_path}",
     )
 
     try:
@@ -451,9 +721,9 @@ def _cmd_selftest():
         edgec["expected_records"] == edgec["actual_records"] == 14,
         "real EdgeC codec replay must return all 14 sample records",
     )
-    print(
-        f"selftest 3/10 ok: real EdgeC Modbus RTU codec, expected=14, actual=14,"
-        f" report={edgec_path}"
+    _selftest_ok(
+        3,
+        f"real EdgeC Modbus RTU codec, expected=14, actual=14, report={edgec_path}",
     )
 
     corrupt_key = "meter1.grid_power"
@@ -493,10 +763,10 @@ def _cmd_selftest():
         del TARGETS["edgec-modbus-corrupt"]
     _check(exit_code == 1, "replay with a corrupted EdgeC register must exit 1")
 
-    print(
-        f"selftest 4/10 ok: corrupted register {corrupt_key},"
-        f" first divergence t_ms={edgec_first['t_ms']}, exit={exit_code},"
-        f" report={edgec_corrupt_path}"
+    _selftest_ok(
+        4,
+        f"corrupted register {corrupt_key}, first divergence t_ms={edgec_first['t_ms']},"
+        f" exit={exit_code}, report={edgec_corrupt_path}",
     )
 
     golden = SAMPLE_TRACE_SHA256
@@ -520,8 +790,8 @@ def _cmd_selftest():
         ]
     )
     _check(exit_code == 0, f"replay with the pinned trace hash must exit 0: {stderr}")
-    print(
-        f"selftest 5/10 ok: pinned trace SHA256 accepted, exit={exit_code}, report={ok_path}"
+    _selftest_ok(
+        5, f"pinned trace SHA256 accepted, exit={exit_code}, report={ok_path}"
     )
 
     with tempfile.TemporaryDirectory(prefix="parity-selftest-") as temp_dir:
@@ -561,9 +831,9 @@ def _cmd_selftest():
             golden in stderr and tampered_hash in stderr,
             f"hash mismatch error must show expected and actual hashes: {stderr}",
         )
-        print(
-            f"selftest 6/10 ok: tampered trace rejected before replay,"
-            f" exit={exit_code}, actual={tampered_hash}"
+        _selftest_ok(
+            6,
+            f"tampered trace rejected before replay, exit={exit_code}, actual={tampered_hash}",
         )
 
         missing_field = [dict(record) for record in raw]
@@ -607,7 +877,7 @@ def _cmd_selftest():
                 reason in stderr,
                 f"malformed trace ({label}) must be rejected for {reason!r}: {stderr}",
             )
-            print(f"selftest {index}/10 ok: {label} rejected, exit={exit_code}")
+            _selftest_ok(index, f"{label} rejected, exit={exit_code}")
 
         nonfinite = temp / "nonfinite.jsonl"
         nonfinite.write_text(
@@ -634,7 +904,9 @@ def _cmd_selftest():
             f"non-finite value must be rejected by the loader: {stderr}",
         )
         _check("Traceback" not in stderr, f"non-finite value must not traceback: {stderr}")
-        print(f"selftest 10/10 ok: non-finite value rejected, exit={exit_code}")
+        _selftest_ok(10, f"non-finite value rejected, exit={exit_code}")
+
+    _selftest_iems_mqtt(reports_dir)
 
     print("SELFTEST PASS")
     return 0
