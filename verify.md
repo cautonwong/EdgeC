@@ -1,32 +1,45 @@
-# P5-03b c9 verify: app strategy host (composition root)
+# P5-03b c10a verify: typed EMS SOC-keep cfg mapper
 
-Unit goal. Add a pure composition-root module that owns the five-slot group,
-the SOC/PF/EV adapter contexts, copies of cfg/periods/ev_phase and the tick
-clock cursor, borrows the aggregate root's coordinator, and calls
-`iems_coordinator_evaluate_cycle_periods_port` exactly once per accepted beat.
-The host maps the coordinator outputs and `last_group_result` into one public
-DTO, so no caller can see or assemble a port, group or adapter context.
+Unit goal. Add one pure mapper from the typed EMS settings to
+`iems_strategy_config_t.u.soc_keep`, with ABSENT kept distinct from a configured
+0, thresholds reused from `iems_soc_keep_resolve_thresholds`, failure leaving
+cfg untouched, only the soc_keep family written, and debounce 0.
 
-Baseline `a38a3789` (PF-fix-B merge; includes `any_pcs_online`). Worktree
-`/tmp/iems-p5-03b-c9/wt`, branch `worktree-P5-03b-c9`. Not pushed, not merged,
-`/home/edge/test-platform` untouched.
+Baseline `6c9b1e6f` (`integration-night-2026-11-27`, 52 slices). Worktree
+`/tmp/iems-p5-03b-c10a/wt`, branch `worktree-P5-03b-c10a`. Not pushed, not
+merged, `/home/edge/test-platform` untouched.
 
 ## Commits
 
-- Red `a85f670a`: header, stub implementation, five tests and both CMake
-  registrations. With the stub create rejecting every config, all five cases
-  fail (`/tmp/p5-03b-c9-verify/red-run.log`, rc 5). The final suite (after
-  the teardown and extra guard cases) was re-run against the same stub:
-  `red-final-suite.log`, rc 5, all five red.
-- Green `ce5cbee8`: implementation, the final test suite and this file's c9
-  evidence.
+- Red `e636a21e`: header, a stub that returns `IEMS_SOC_CFG_OK` without writing
+  cfg, A1-A8 tests, and both CMake registrations. All 8 cases fail
+  (`/tmp/p5-03b-c10a-verify/red-ctest.log`, rc 8).
+- Green `073f43b9`: implementation. Focused test 8/8
+  (`/tmp/p5-03b-c10a-verify/green-ctest.log`, rc 0).
+- This file is committed on top of the green commit.
 
-## Acceptance commands and raw results
+## Changed files
+
+Production, 101 lines including registrations:
+
+- `cmd/iems/iems_soc_keep_cfg.h` (61 lines, data shape and contract)
+- `cmd/iems/iems_soc_keep_cfg.c` (35 lines)
+- `cmd/iems/CMakeLists.txt` (+1 source in `iems_app_lib`)
+- `tests/CMakeLists.txt` (+4 lines for `test_iems_soc_keep_cfg`)
+
+Test, 345 lines:
+
+- `tests/test_iems_soc_keep_cfg.c`
+
+No existing source file changed. `git diff --stat 6c9b1e6f..073f43b9` is
+5 files changed, 446 insertions(+), 0 deletions.
+
+## Commands and raw output
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --target test_iems_strategy_host -j"$(nproc)"
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_strategy_host' --output-on-failure
+cmake --build build --target test_iems_soc_keep_cfg -j"$(nproc)"
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_soc_keep_cfg' --output-on-failure
 python3 ci/scripts/check_no_dynamic_memory.py --root .
 python3 ci/scripts/check_stack_usage.py --root .
 python3 ci/scripts/check_alloc_null.py --root .
@@ -35,185 +48,106 @@ python3 ci/scripts/check_plane_isolation.py --root .
 python3 ci/scripts/check_open_closed_plugins.py --root .
 ```
 
-Configure rc 0 (`configure.log`). Build rc 0 (`final-build.log`). ctest rc 0:
+Configure rc 0 (`configure.log`). Red build rc 0 (`red-build.log`). Red ctest
+rc 8 (`red-ctest.log`):
 
 ```
-Test project /tmp/iems-p5-03b-c9/wt/build
-    Start 172: test_iems_strategy_host
-1/1 Test #172: test_iems_strategy_host ..........   Passed    0.00 sec
+[  FAILED  ] test_a1_normal
+[  FAILED  ] test_a2_margin_default
+[  FAILED  ] test_a3_clamp
+[  FAILED  ] test_a4_enable_only_exact_one
+[  FAILED  ] test_a5_absent_leaves_cfg_byte_identical
+[  FAILED  ] test_a6_bad_input_leaves_cfg_byte_identical
+[  FAILED  ] test_a7_only_soc_keep_written
+[  FAILED  ] test_a8_property_10k
+ 8 FAILED TEST(S)
+0% tests passed, 1 tests failed out of 1
+```
 
+Green build rc 0 (`green-build.log`). Green ctest rc 0 (`green-ctest.log`):
+
+```
+1/1 Test #138: test_iems_soc_keep_cfg ...........   Passed    0.00 sec
 100% tests passed, 0 tests failed out of 1
 ```
 
-Direct binary: 5/5 (`impl-run.log`).
+Direct binary rc 0 (`green-direct.log`), 8/8 cases and 10000 property cases:
+
+```
+A1 active=20.000000 margin=5.000000 charge=10.000000 enable=1 present=1 -> status=0 | enable=1 active=20.000000 inactive=25.000000 charge=10.000000 debounce=0
+A5 ems=NULL present=0 -> status=1
+A6 active=nan margin=5.000000 charge=10.000000 enable=1 present=1 -> status=2 | cfg unchanged
+A8 property: 10000 cases, ok=2166 absent=2500 bad=5334 violations=0
+[==========] tests: 8 test(s) run.
+[  PASSED  ] 8 test(s).
+```
+
+`clang-format --dry-run --Werror` rc 0 on the three new files.
+
+## Hand calculations
+
+Expected values come from the five-column spec and v3
+`Strategy_SocKeep_cfg_update` (`strategy_sockeep.c:55-73`), not from the new
+implementation.
+
+A1 normal. Inputs `SocKeepActiveSOC=20`, `SocKeepMargin=5`,
+`SocKeepChargePower=10`, `SocKeepModeEnable=1`. The resolver takes a positive
+margin as given, so active = clamp(20, 0, 100) = 20 and inactive =
+clamp(20 + 5) = 25. `enable` is `1 == 1`, charge is finite, debounce is 0.
+Expected `{true, 20, 25, 10, 0}`. Observed matches.
+
+A2 margin default. With active 20, margin 0 gives `0 > 0` false, so the v3 +5
+default applies and inactive = 25. Margin -1 likewise gives 25. Margin 10 is
+positive, so inactive = 30. Observed 25, 25, 30.
+
+A3 clamp. Active 101 with margin 5 gives active = 100 and inactive =
+clamp(106) = 100. Active 0 with margin 0 gives active 0 and inactive 5. Active
+99 with margin 10 gives 99 and 100. Observed matches.
+
+A6 invalid input. Active NaN fails the resolver's finite check. Margin NaN
+fails the same check. Charge NaN or Inf passes the resolver and then fails the
+mapper's `isfinite` check. Active -1 fails the resolver's non-negative check.
+A NULL ems with `ems_present=true` fails before any dereference. A NULL cfg
+fails the first guard. Each path returns before its first assignment to cfg, so
+a cfg prefilled with 0xA5 stays 0xA5 byte for byte. Observed status 2
+(`BAD_INPUT`) and unchanged cfg in every case.
+
+## Mutations
+
+Each mutation changed only `iems_soc_keep_cfg.c`, rebuilt, ran the focused
+ctest, then restored the green file. All four mutations made the focused test
+red; the restored tree is green (`restore-ctest.log`, rc 0).
+
+| # | Mutation | Failing cases | Evidence | Log |
+| --- | --- | --- | --- | --- |
+| a | margin <= 0 ignores the +5 default and adds 0 | A2, A3 | `A2 ... inactive=20.000000`, `20 != 25`; `A3 ... inactive=0.000000`, `0 != 5` | `mutation-a.log` |
+| b | `enable` is always true | A4, A8 | `A4 enable=0 ... enable=1`, `1 != 0`; A8 violations 1876 | `mutation-b.log` |
+| c | ABSENT also zeroes `u.soc_keep` | A5, A8 | A5 memory diff against the 0xA5 pattern; A8 violations 2500 | `mutation-c.log` |
+| d | non-finite charge accepted | A6, A8 | `A6 charge=nan ... status=0`, `0 != 2`; A8 violations 998 | `mutation-d.log` |
+
+All mutation ctest runs rc 8. Logs live in `/tmp/p5-03b-c10a-verify/`.
+
+## Guards (A10)
 
 | Guard | rc | Log |
 | --- | --- | --- |
-| check_no_dynamic_memory.py | 0 | guard-check_no_dynamic_memory.log |
-| check_stack_usage.py | 0 | guard-check_stack_usage.log |
-| check_alloc_null.py | 0 | guard-check_alloc_null.log |
-| check_component_boundary.py | 0 | guard-check_component_boundary.log |
-| check_plane_isolation.py | 0 | guard-check_plane_isolation.log |
-| check_open_closed_plugins.py | 0 | guard-check_open_closed_plugins.log |
+| `check_no_dynamic_memory.py` | 0 | `guard-check_no_dynamic_memory.log` |
+| `check_stack_usage.py` | 0 | `guard-check_stack_usage.log` |
+| `check_alloc_null.py` | 0 | `guard-check_alloc_null.log` |
+| `check_component_boundary.py` | 0 | `guard-check_component_boundary.log` |
+| `check_plane_isolation.py` | 0 | `guard-check_plane_isolation.log` |
+| `check_open_closed_plugins.py` | 0 | `guard-check_open_closed_plugins.log` |
 
-All logs live in `/tmp/p5-03b-c9-verify/`.
-
-Production diff: `cmd/iems/iems_strategy_host.h` 134 lines,
-`cmd/iems/iems_strategy_host.c` 202 lines (plus two-line CMake
-registrations). The test file is not counted.
-
-## A1 five-slot golden, hand calculation
-
-Inputs: SOC debounce 2000 ms, active 20, inactive 25, charge 10; PF target
-0.97, deadband 0.02, p_min 2.5, cycle 2 s, start delay 2 s, live
-reactive_mode 1, q_avail 50, one unit weight 1 / p_max 100; EV max_load 1000,
-expansion_start 800, ratio 1, min 16, max 500, trip delay 2 s; grid 800,
-Q 300, pf 0.9, s_kva 800, cp 1.5, SOC 19%.
-
-- t=1000. SOC 19 < active 20 -> INACTIVE -> PENDING_ON, so the SOC slot is
-  IDLE and economic P = -100. EV cp 1.5 trips the latch, elapsed 0 < 2000 ->
-  WAITING with target 0 and has_ev true. PF core's first beat goes
-  DISABLED -> STANDBY, q_last 0 -> Q = 0.
-- t=3000. SOC pending elapsed 3000-1000 = 2000 >= 2000 -> ACTIVE,
-  P = -charge = -10. EV elapsed 2000 >= 2000 -> TRIGGERED, target
-  floor((1000-800)*1) = 200, has_ev true. PF is out of band
-  (|300*+1| > qt = 800*tan(acos(0.97)) = 200.7), starts the 2 s deviation
-  timer, so Q = 0.
-- t=5000. PF elapsed 5000-3000 = 2000 >= 2000 -> RUNNING, first cycle:
-  q_load_estimate = 300 + 0 = 300; q_target = clip(300, +-(200.7-0.30)) =
-  200.4; ff = 99.6; gain_eff = clip(1.5*sqrt(acos(0.9)/acos(0.97)), 0.3, 1.0)
-  = 1.0; q_fb = 1.0*(300-200.4)*0.30 = 29.88; m = (99.6+29.88)/2 = 64.74;
-  clip to q_avail 50; ramp 50*0.03 = 1.5 -> Q = 1.5. SOC keeps -10, EV keeps
-  200/true.
-
-Observed (`impl-run.log:4-6`):
-
-```
-A1 t=1000 P=-100.000000 Q=0.000000 PV=0.000000 EV=0.000000 has_ev=1 group=0 adopted=1
-A1 t=3000 P=-10.000000 Q=0.000000 PV=0.000000 EV=200.000000 has_ev=1 group=0 adopted=1
-A1 t=5000 P=-10.000000 Q=1.500000 PV=0.000000 EV=200.000000 has_ev=1 group=0 adopted=1
-```
-
-`group=0` is IEMS_STRAT_OK; `adopted=1` is p_adopted. PV stays 0 because
-anti-reverse is inactive at grid 800 and the coordinator falls back to p_pv.
-
-## A3 PF pacing, hand calculation
-
-PF cycle 2 s, SOC/EV off, 100 ms beats t=1000..7000 (t=0 is rejected by the
-monotonic guard). The adapter advances the core only when
-now - last_step >= 2000:
-
-- 1000: first beat, DISABLED -> STANDBY, Q = 0.
-- 1100..2900: hold beats, Q = q_cmd_model = 0.
-- 3000: WAITING_START (deviation timer started at 3000, elapsed 0), Q = 0.
-- 3100..4900: hold beats, Q = 0.
-- 5000: RUNNING, first command ramp 1.5 (same arithmetic as A1), Q = 1.5.
-- 5100..6900: hold beats, Q = 1.5.
-- 7000: core advances, but the gate holds (now_s 8 - hold_since_s 6 <
-  hold_s 3), so Q = cycle.q_cmd_model = 1.5.
-
-Observed (`impl-run.log:63-65,84`): Q 0 through 4900, 1.5 at 5000, 5100 and
-7000. The adapter's "pf:hold" reason is not part of the host output DTO, so
-the test can only observe the held Q; the reason is covered by
-`test_iems_pf_strategy`.
-
-## A2 guards and zero-call evidence
-
-The coordinator has no call counter. A rejected beat is proved to make zero
-coordinator calls by snapshotting the whole coordinator before the call and
-asserting byte identity after it, with tick values that differ from the last
-accepted beat (a call would rewrite p_grid_kw and the window state). The
-test also prefills `out` with 0xA5 and asserts it is untouched.
-
-Cases: NULL cfg; EV phase max < min; EV phase ratio NaN; period_count 25;
-beat_ms 99; SOC active > inactive; SOC charge NaN; PF target NaN; count 1
-with periods NULL; coord NULL; EV cp_max 0; EV threshold NaN; now 0;
-now == last; now < last; pf_unit_count 1 with units NULL; pf_unit_count 1
-with out NULL; second live host; re-create after destroy. All create
-failures leave the whole storage zeroed (`expect_create_failure`).
-
-## A4 cfg copy
-
-After the t=1000 beat the caller's cfg, period table and ev_phase are
-`memset` to zero; the t=3000 beat still reports P=-10 and EV=200 (the
-adapter's own earlier state plus the host's copies). Observed
-(`impl-run.log:87`).
-
-## A5 result visibility and the spec discrepancy
-
-Ticket A5 expects: empty periods + SOC off -> "economic returns IDLE" ->
-group_result IDLE, p_adopted false, P target retained. That branch is not
-reachable through the real modules: `iems_coordinator_strategies.c`
-`economic_step` returns `IEMS_STRAT_OK` unconditionally once
-`in->consumer_ctx` is non-NULL, and
-`iems_coordinator_evaluate_cycle_periods_port` always sets that context. An
-empty table therefore yields OK with P=0 (the c9 design report's own risk
-table records this behavior: "空 periods 也返回 OK 的 0 目标"), and the group
-can never return IDLE while its economic slot is present. Because rules 2
-and 4 require all five slots and no external group, the host keeps the
-economic slot and reports the only reachable result.
-
-The test asserts the reachable contract: `out.group_result ==
-coord.last_group_result`, `p_adopted == (group_result == OK)`, P=0 for the
-empty table and P=-100 for the normal plan. Observed
-(`impl-run.log:90-91`). The first half of ticket A5 needs either the
-economic adapter to return IDLE on NO_PERIOD (a c4 change, out of scope) or
-the host to omit the economic slot on an empty table (violates rule 4); it is
-recorded as a residual.
-
-Two smaller spec notes: tick `now_ms == 0` is rejected by rule 3, so A3's
-"t=0..2000" sequence cannot start at 0; the test starts at 1000. The host
-output DTO has no reason field, so A3's "reason pf:hold" is not observable
-through the host.
-
-## Mutations (all red, then restored green)
-
-Restored file sha256 `af9376c9c1a00d99f8915ae69a214c1c329971597d8a47b5ef3a66377d11aff2`;
-the final focused run above is on that file. Each mutation rebuilt rc 0 and
-ran the direct binary red.
-
-| # | Mutation | Test rc | Red cases | Log |
-| --- | --- | --- | --- | --- |
-| a | delete `ev.enabled = true` | 2 | A1, A4 | mutation-a-ev-enabled.log |
-| b | `port.cfg = NULL` | 4 | A1, A2, A3, A4 | mutation-b-no-port-cfg.log |
-| c | delete the `now_ms` monotonic guard | 1 | A2 | mutation-c-no-time-guard.log |
-| d | publish EV limit 0 / false instead of coord fields | 2 | A1, A4 | mutation-d-ignore-ev-bit.log |
-| e | delete `pf.enabled = cfg->pf_enabled` | 2 | A1, A3 | mutation-e-no-pf-enabled.log |
-
-Build logs are `mutation-<name>-build.log`. Mutation (c)'s A2 failure is
-`0 != -1` on the equal-now rejected beat; (e)'s A1 is Q 0 vs 1.5 at t=5000.
-
-## Ownership and singleton
-
-- The coordinator is borrowed. The caller must call `iems_coordinator_init`
-  before create; the host never initializes, resets or frees it and destroy
-  leaves it untouched.
-- cfg, the period table and ev_phase are copied into the host storage at
-  create. The tick borrows the PF unit/out arrays for one call only.
-- The five group slots are wired once, fixed and distinct:
-  SOC -> coordinator economic -> coordinator anti-rev -> PF -> EV. The EV
-  slot stays when cfg disables EV so the adapter's IDLE path resets the
-  phase.
-- The three adapter constructors and the coordinator's economic/anti-rev
-  constructors return process-static descriptors and rebind `self` on every
-  call. A second live host would silently retarget the first host's slots,
-  so a file-scope owner pointer rejects the second create before any
-  constructor runs. destroy clears the owner before zeroing the storage, so
-  the same storage (or another) can be created again. The rejected second
-  create is shown not to disturb the live host (A2: the first host still
-  produces P=-10 afterwards).
-- Tests use per-test teardown to release the owner even when an assertion
-  fails, so one red case cannot poison the rest.
+Guard logs live in `/tmp/p5-03b-c10a-verify/`.
 
 ## Residuals
 
-- Ticket A5's empty-period IDLE/p_adopted=false/P-retained branch is
-  unreachable without changing the c4 economic adapter or dropping the
-  economic slot; see above.
-- `p_adopted` is therefore always true through the host today; it becomes
-  meaningful only when a non-OK group result is reachable.
-- The host's `beat_ms` is validated and stored but not enforced; step only
-  enforces strict monotonicity, so the caller owns the cadence.
-- Coverage noise: with `COVERAGE=ON`, rerunning the binary prints
-  `libgcov ... overwriting an existing profile data` on stderr; it is not a
-  test failure and was removed before the ctest run recorded above.
+- The ticket excluded full ctest, gates, ASAN, and v3 trajectory comparison;
+  none ran.
+- No loader, schema, converter, or app host change. The host still has to call
+  this mapper and pass the presence flag from the same load as the settings.
+- `ems == NULL` with `ems_present == true` returns `BAD_INPUT`. The ticket did
+  not name this case; it is tested and documented because the alternative is a
+  NULL dereference.
+- The 446-line diff is mostly the 345-line test. Production is 101 lines,
+  within the ticket's estimate.
