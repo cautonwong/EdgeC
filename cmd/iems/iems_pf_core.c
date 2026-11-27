@@ -33,7 +33,8 @@ static bool units_ready(const iems_pf_core_input_t *in) {
 /* Fold one RUNNING cycle verdict into the core decision. Returns false for a
  * verdict a running cycle never produces; the caller then rolls back. */
 static bool running_verdict_apply(const iems_pf_cycle_decision_t *cycle, size_t unit_count,
-                                  iems_pf_core_decision_t *d, iems_pf_core_state_t *cur) {
+                                  uint64_t now_ms, iems_pf_core_decision_t *d,
+                                  iems_pf_core_state_t *cur) {
     d->status = IEMS_PF_STATE_RUNNING;
     switch (cycle->verdict) {
         case IEMS_PF_CYCLE_DISPATCH:
@@ -50,9 +51,19 @@ static bool running_verdict_apply(const iems_pf_cycle_decision_t *cycle, size_t 
             d->q_target_kvar = cycle->q_cmd_model;
             return true;
         case IEMS_PF_CYCLE_STANDBY:
+            d->verdict = cycle->verdict;
             d->status = IEMS_PF_STATE_STANDBY;
             d->q_target_kvar = cycle->q_cmd_model;
             cur->decision.state = IEMS_PF_STATE_STANDBY;
+            cur->decision.timer = 0u;
+            if (cycle->standby_overshoot) {
+                /* v3 :866-867: the overshoot exit arms the 5 s backoff. */
+                d->reason = IEMS_PF_REASON_OVERSHOOT_STANDBY;
+                cur->decision.standby_settle_ms =
+                    now_ms == UINT64_MAX ? UINT64_MAX : now_ms + 1u;
+            } else {
+                cur->decision.standby_settle_ms = 0u;
+            }
             return true;
         case IEMS_PF_CYCLE_FAULT:
             d->status = IEMS_PF_STATE_FAULT;
@@ -78,6 +89,9 @@ void iems_pf_core_reset_command(iems_pf_core_state_t *st) {
     st->cycle.gate.settle_since_s = 0;
     st->cycle.gain_id_ready = false;
     st->cycle.skip_overshoot = false;
+    /* v3 :976-977 clears both state-machine timers on a target change. */
+    st->decision.timer = 0u;
+    st->decision.standby_settle_ms = 0u;
 }
 
 iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_pf_core_cfg_t *cfg,
@@ -144,6 +158,16 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
             d.status = IEMS_PF_STATE_STANDBY;
             cur.decision.state = IEMS_PF_STATE_STANDBY;
             if (decision.reason != IEMS_PF_REASON_LOW_POWER) {
+                /* v3 :660-661: standby is the clean identification window.
+                 * One settle sample per tick; the gain update only after the
+                 * first RUNNING pair refresh, and it never refreshes the pair
+                 * or q_load here. */
+                iems_pf_settle_track(&cur.cycle.gain, in->q_kvar);
+                if (cur.cycle.gain_id_ready) {
+                    (void)iems_pf_gain_update(&cur.cycle.gain, cur.cycle.q_cmd_model,
+                                              cur.cycle.q_cmd_model_prev, in->q_kvar,
+                                              cur.cycle.q_pcc_prev_eval);
+                }
                 /* Hold the model command; q_last_cmd is telemetry only. */
                 d.q_target_kvar = cur.cycle.q_cmd_model;
                 break;
@@ -244,7 +268,7 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
             iems_pf_cycle_decision_t cycle = iems_pf_cycle_step(&cur.cycle, &cfg->cycle, &cycle_in);
             if (cycle.verdict == IEMS_PF_CYCLE_BAD_CONFIG) return bad_config(&saved);
             cur.cycle = cycle.next_state;
-            if (!running_verdict_apply(&cycle, in->unit_count, &d, &cur)) {
+            if (!running_verdict_apply(&cycle, in->unit_count, in->now_ms, &d, &cur)) {
                 return bad_config(&saved);
             }
             break;

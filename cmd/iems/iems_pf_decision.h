@@ -18,12 +18,16 @@
  *   STANDBY   enable gate fails                       DISABLED  0
  *   STANDBY   meter offline / |pf| > 1 / non-finite   FAULT     0
  *   STANDBY   |P| < p_min_kw                          STANDBY   0
- *   STANDBY   |q_pcc * sigma| <= qt                   STANDBY   q_last
+ *   STANDBY   |q_pcc * sigma| <= qt, not over         STANDBY   q_last
+ *   STANDBY   |q_pcc * sigma| <= qt, over-compensated RUNNING   q_target
+ *   STANDBY   out of band, armed, elapsed < 5 s       STANDBY   q_last
+ *   STANDBY   out of band, armed, elapsed >= 5 s      STANDBY   q_last (delay restarts)
  *   STANDBY   out of band, elapsed < start_delay_s    STANDBY   q_last
  *   STANDBY   out of band, elapsed >= start_delay_s   RUNNING   q_target
  *   RUNNING   enable gate fails                       DISABLED  0
  *   RUNNING   meter offline / |pf| > 1 / non-finite   FAULT     0
  *   RUNNING   |P| < p_min_kw                          STANDBY   0
+ *   RUNNING   in band, over-compensated               RUNNING   q_target
  *   RUNNING   in band                                 STANDBY   q_last
  *   RUNNING   out of band                             RUNNING   q_target
  *   FAULT     enable gate fails                       DISABLED  0
@@ -33,11 +37,30 @@
  * One transition at most per evaluation. FAULT recovery here only checks the
  * meter; v3 also requires an available PCS, which is outside this module.
  *
- * q_last is the last emitted q_target. The ENABLED/IN_BAND/WAITING_START rows
- * repeat it, so an in-band or waiting tick keeps the PCS on its last command
- * (v3 strategy_pf_ctrl.c:669-673); every other non-RUNNING row emits 0 and
- * clears q_last with it. The returned q_target is the actual command, not a
- * delta, so the caller publishes it on every evaluation.
+ * q_last is the last emitted q_target. The ENABLED/IN_BAND/WAITING_START/
+ * WAITING_SETTLE rows repeat it, so an in-band or waiting tick keeps the PCS
+ * on its last command (v3 strategy_pf_ctrl.c:669-673); every other non-RUNNING
+ * row emits 0 and clears q_last with it. The returned q_target is the actual
+ * command, not a delta, so the caller publishes it on every evaluation.
+ *
+ * P5-03c standby behavior (v3 strategy_pf_ctrl.c:660-687). An in-band tick
+ * whose |pf| > |resolve_pf_target(cfg->pf_target)| + cfg->pf_deadband
+ * (strictly greater; iems_pf_over_compensated with the same resolve rule as
+ * the target helper) enters RUNNING immediately, skipping the start delay;
+ * the RUNNING cycle then soft-backoffs. This applies to a carried RUNNING
+ * state too, so it reports OVER_COMPENSATED instead of IN_BAND.
+ *
+ * standby_settle_ms is the overshoot backoff stamp: 0 = not armed, otherwise
+ * the arming now_ms + 1 (saturated to UINT64_MAX, so an arming at 0 stays
+ * distinguishable). It is set by the core on the RUNNING overshoot exit, not
+ * here. On an out-of-band STANDBY tick with it armed, elapsed =
+ * now_ms - (standby_settle_ms - 1), with a backwards clock reading 0; elapsed
+ * < 5000 keeps STANDBY/WAITING_SETTLE and touches neither timer, elapsed
+ * >= 5000 clears it and the deviation timer and restarts the start delay on
+ * the same tick (5000 ms is exactly the end: only strict < waits). It is
+ * cleared by every in-band tick, every RUNNING entry, low P, the enable/no
+ * output gates, a meter fault, and the DISABLED/FAULT -> STANDBY transitions.
+ * armed never survives into a RUNNING, DISABLED or FAULT next_state.
  *
  * The Q target and band come from iems_pf_target_calculate() (declared
  * below), the single copy of v3 strategy_pf_ctrl.c:167-204.
@@ -63,10 +86,11 @@
  * p_min_kw at 2.5; v3's jsonct.c:61 runtime value is 5 (recorded residual).
  *
  * Not in this slice: hold_s timing, slope/ramp, PID, gain identification,
- * overshoot/no-response detection and per-PCS allocation. v3's PCS-side hold
- * timer and FAULT ramp-down belong to the consumer or a later slice. The
- * caller evaluates once per control_cycle_s and publishes the returned
- * q_target every time.
+ * overshoot/no-response detection and per-PCS allocation. The STANDBY
+ * settle/gain sampling lives in the core (one gain state, cycle-owned); this
+ * module has no gain state. v3's PCS-side hold timer and FAULT ramp-down
+ * belong to the consumer or a later slice. The caller evaluates once per
+ * control_cycle_s and publishes the returned q_target every time.
  */
 
 #ifndef IEMS_PF_DECISION_H
@@ -175,10 +199,11 @@ typedef struct {
      * now_ms == UINT64_MAX it saturates instead of wrapping to 0; the delay
      * then cannot elapse because the caller clock cannot advance further. */
     uint64_t timer;
-    /* P5-03c: 0 = not armed; otherwise the overshoot standby stamp + 1, so a
-     * stamp at now_ms == 0 stays distinguishable, saturated to UINT64_MAX. */
+    /* 0 = not armed; otherwise the core's overshoot standby stamp + 1 (the
+     * 5 s wait depends on it; see the standby paragraph above), saturated to
+     * UINT64_MAX. */
     uint64_t standby_settle_ms;
-    double q_last;    /* last emitted q_target (held by ENABLED/IN_BAND/WAITING_START) */
+    double q_last;    /* last emitted q_target (held by ENABLED/IN_BAND/WAITING_START/WAITING_SETTLE) */
     uint64_t last_ts; /* caller clock at this evaluation */
 } iems_pf_state_t;
 
