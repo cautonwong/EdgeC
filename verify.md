@@ -20,6 +20,8 @@ Commit chain.
   no-ramp entry tick.
 - Correction red `7915a509`, green `be0b2dfb`: STANDBY publishes the delivered
   command and the LOW_POWER safe ramp.
+- Guard fix `6aa6e0e0`: extract the RUNNING verdict switch so the OCP guard
+  sees 4 outer cases and a 9-case helper, not one 13-case switch.
 
 Goal: compose the P2-03b decision state machine, the P5-03c RUNNING cycle and
 the P5-03c FAULT ramp into one pure per-tick entry. The caller owns the state,
@@ -115,7 +117,7 @@ a carried-FAULT tick, unit count 65, unit count 0, a cycle-level BAD_CONFIG
 (safety hold window 31 s), and a LOW_POWER ramp with units missing
 (`A9-low-p-units`).
 
-Guards (code tip `be0b2dfb`), each rc=0, logs
+Guards (code tip `6aa6e0e0`), each rc=0, logs
 `/tmp/p5-03c-pf-state-verify/guard-*.log`:
 
 | guard | rc | message |
@@ -125,9 +127,17 @@ Guards (code tip `be0b2dfb`), each rc=0, logs
 | check_alloc_null.py | 0 | No violations. |
 | check_component_boundary.py | 0 | clean. Baseline owners: none |
 | check_plane_isolation.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
+| check_open_closed_plugins.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
+| check_architecture_graph.py | 0 | clean parsed subgraph, 0 target/component cycles |
+| test_ci_architecture_guards (ctest #344) | 0 | Passed (guard selftest) |
 
-Final tree: header 144 lines, source 230, test 900, CMake 4; production code
-is 374 lines. The 1278-line code change exceeds the ticket's <800 expectation,
+The OCP guard was red before the extraction (`guard-open-closed-before.log`,
+rc=1): `cmd/iems/iems_pf_core.c:84 => GOD_SWITCH: Monolithic switch block with
+13 cases`. `running_verdict_apply()` now owns the verdict fold: the outer
+switch has 4 cases and the helper 9, and the guard is clean.
+
+Final tree: header 144 lines, source 239, test 900, CMake 4; production code
+is 383 lines. The 1287-line code change exceeds the ticket's <800 expectation,
 carried by the 900-line test, which is smaller than the sibling
 `test_iems_pf_cycle.c` (1160 lines).
 
@@ -260,11 +270,12 @@ committed, q_target = q_cmd = q_last = 0, out_count 0, decision state STANDBY
 
 Ten mutants, each applied alone to `cmd/iems/iems_pf_core.c`, rebuilt
 (`build_rc=0`), run with the ticket command (`ctest_rc=8`), then reverted and
-re-run green (`restore ctest rc=0`). Raw logs
+re-run green (`restore ctest rc=0`). The suite was rerun at the extraction
+commit `6aa6e0e0`; mutant j's patch moved with the RUNNING verdict block into
+`running_verdict_apply()`. Raw logs
 `/tmp/p5-03c-pf-state-verify/mutation-<id>.log`; the summary
 `/tmp/p5-03c-pf-state-verify/mutations-summary.log` is regenerated from those
-raw logs (F1), so mutant g now lists exactly the three failures in its raw
-run.
+raw logs (F1), so mutant g lists exactly the three failures in its raw run.
 
 | id | mutant | expected red | observed failed tests | rc |
 | --- | --- | --- | --- | --- |
@@ -317,3 +328,10 @@ run.
    for mutant g after a targeted rerun; it is now generated from the raw
    `mutation-<id>.log` files after the final mutation run, and mutant g lists
    the same three failures as its raw log.
+8. **Architecture guard fixed by extraction.** `check_open_closed_plugins.py`
+   counted the outer 4-state switch plus the nested 9-verdict switch as one
+   13-case GOD_SWITCH (rc=1 before). `running_verdict_apply()` owns the verdict
+   fold now: outer 4, helper 9. Behavior is byte-identical (same 15 tests, same
+   10k class counts, 0 counterexamples). `test_ci_architecture_guards` and
+   `check_architecture_graph.py` also pass.
+
