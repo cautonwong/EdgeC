@@ -876,6 +876,9 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | P3-8 | 已合并 feat/dcu | `dcu/P3-8-catalog-gaps` | `7da6226e`（merge eb3312e6） | `docs/evidence/DCU-P3-8-CATALOG-GAPS/` | 生成器按 7.3 真实方法集合校验（Class 7/24 无 3、Class 9 无 6），OI 方法 <127 必须属于类集合或 F001 {9,10} 例外；缺号/多号/重复/越界退 1；真实源生成物逐字节一致；新测试注册进 guard selftest；变异守卫 1 条红/绿；运行时 max 语义另立 |
 | P3-1 | 已合并 feat/dcu | `dcu/P3-1-acl-cap` | `fb96cfef`（merge a33af605） | `docs/evidence/DCU-P3-1-ACL-CAP/` | 每对象 ACL 16→12 B、attr 1..18/5 B、方法 12/对象、会话 1024 B 方法池 fail closed；Class 18 F001 9/10、Class 19 4307-09 127-129、Class 21 F100 9-12、Class 23 2301-08 A17/A18 已广告并走 resolver DAR 5；预算会话 3752、对象列表 6014，224/10240/4096 未抬高；对抗评审抓出池溢出测试假绿，已修测试并补池界变异守卫；合并树 373/373、ASAN 32/32、fanalyzer 5 known/0 new |
 | P3-2 | 已合并 feat/dcu | `dcu/P3-2-write-async` | `c741091e`（merge 894c038e） | `docs/evidence/DCU-P3-2-WRITE-ASYNC/` | 统一 write_async 契约：调用方返回后立即 unref；poll/UDP/HTTP 成功时自持引用到完成/失败/destroy；同步消费不持；rc<0 不接管；对抗评审抓出 HTTP 完成回调 destroy 的 UAF/二次释放与 CURLM_ADDED_ALREADY 正 rc，均已修并补测试/守卫；ASAN 17/17；合并树 373/373 |
+| P3-5 | 已合并 feat/dcu | `dcu/P3-5-var-4510` | `607eedb4`（merge 9c45f835） | `docs/evidence/DCU-P3-5-VAR-4510/` | 标量端口 `dcu_value_t` 无 octet-string，4510 A5 按 DEVIATIONS 无来源口径回 DAR 5（旧 DAR 7）；主站 GET 仍 octet-string(6)+MAC；红 `-22 != -21`→绿 45/45；验收 3 连绿；变异守卫 1 条；合并树 373/373、ASAN 103 测试无报告 |
+| P3-9 | 已合并 feat/dcu | `dcu/P3-9-runtime-methods` | `c0449106`（merge 21c84480） | `docs/evidence/DCU-P3-9-RUNTIME-METHODS/` | 运行时类方法集合改为真实 7.3 集合（Class 7/24 无 3、Class 9 无 6）；`absent_methods` 位图 + `dcu_698_class_defines_method`；未定义方法 resolver DAR 4，ACL 先 DAR 3；appconn 零 diff；红编译/断言→绿 45/45、object_model 26/26、catalog 5/5；变异守卫 1 条；合并树 373/373 |
+| P3-6 | 已合并 feat/dcu | `dcu/P3-6-zero-seq-oi` | `cbc416b8`（merge 2415aebf） | `docs/evidence/DCU-P3-6-ZERO-SEQ-OI/` | 删除错误别名 `OAD_ZERO_SEQ_CURRENT` 与唯一种子行（标准 A.3/表204 的 OI 2002 是电压相角，全文无零序 OI；2001 A4 是零线电流）；pytest 守卫注册 guard selftest；删前红/删后绿；45/45；生成物零变化；验收 3 连绿 |
 
 ### 12.3 本轮验收记录
 
@@ -949,6 +952,9 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | 2026-11-27 | P3-8 | 已合并 feat/dcu | `docs/evidence/DCU-P3-8-CATALOG-GAPS/` | 红（旧码）三条断言退 1；绿 5/5、source_window 6/6、--check 0、catalog matches；生成物 sha256 前后一致；变异守卫红 rc=1/绿 rc=0；guard selftest 注册通过；工具单不改产品代码 |
 | 2026-11-27 | P3-1 | 已合并 feat/dcu | `docs/evidence/DCU-P3-1-ACL-CAP/` | 红 5 个用例（四类 DAR `3 != 5`、对象列表 `5828 != 6014`）→绿 45/45；验收 3 连绿（2/2，35 passed，22.42/27.83/21.63s）；变异守卫 4 条（含池界）红/绿；对抗评审 1 finding（假绿测试）已修；OBJECT_MODEL/DEVIATIONS 同步 |
 | 2026-11-27 | P3-2 | 已合并 feat/dcu | `docs/evidence/DCU-P3-2-WRITE-ASYNC/` | 红 4 条失败→绿 45/45；验收 3 连绿（2/2，35 passed，17.49/27.58/18.19s）；ASAN 17/17；变异守卫 3 条红/绿；对抗评审 2 finding（HTTP 回调 UAF、ADDED_ALREADY 正 rc）已修并对原 repro 复跑 |
+| 2026-11-27 | P3-5 | 已合并 feat/dcu | `docs/evidence/DCU-P3-5-VAR-4510/` | 红 `-22 != -21`→绿 45/45；验收 3 连绿（2/2，35 passed，21.56/16.87/22.22s）；变异守卫红/绿；主站 GET 不回归 |
+| 2026-11-27 | P3-9 | 已合并 feat/dcu | `docs/evidence/DCU-P3-9-RUNTIME-METHODS/` | 红（编译/断言）→绿 45/45；验收 3 连绿（2/2，35 passed，22.51/22.02/17.00s）；变异守卫红/绿；集合与 P3-8 CLASS_METHODS 对齐 |
+| 2026-11-27 | P3-6 | 已合并 feat/dcu | `docs/evidence/DCU-P3-6-ZERO-SEQ-OI/` | pytest 删前红/删后绿；45/45；guard selftest 全绿；生成物 sha256 一致；验收 3 连绿（2/2，35 passed，22.43/17.15/17.27s） |
 
 ### 12.4 并行工作树
 
@@ -967,11 +973,11 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | F200 属性语义 | 产品把 attr2 当波特率（uint32）、attr3 当校验位（uint8）；目录 Class 22 里 attr2 是设备对象列表（array）、attr3 是数量（unsigned） | 主站按标准读 F200 会拿到类型不符的值；D1-14 的合法写用例沿用了现有产品口径 | 产品点位表拍板后另立 defect；D1-10 只断言位号范围，不判定语义 |
 | 3000/3005 属性号 | `class_id` 已改 24，属性位在 D1-18b 中按 Class 24 重排 | 主站按 Class 24 读会落到未定义属性；位号范围检查发现不了 | D1-18b 收口 |
 | codec 魔数标签 | 已收口（2026-11-26 CLEANUP-CODEC；2026-11-27 P3-7）：新增 `DLT698_TAG_DATE_TIME = 25`，`foundation/src/protocol/dlt698_codec.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_class_event.c` 的 date_time/date_time_s 标签字面量全部换常量；codec 对象 sha256 前后一致 `eaa6b7c4…` | 可读性，易与新标签漂移 | 已完成；证据 `docs/evidence/DCU-P3-7-DATE-TIME-TAG/`；已合并 feat/dcu（merge `4ce21c74`） |
-| A.7 方法上限按类聚合 | D1-10A 已加 per-OI 附录 A 方法与 7.3 类表上限；2026-11-27 P3-8 进一步让生成器按 7.3 真实方法集合校验（缺号/多号/重复/越界拒收），并登记守卫 | 生成器/检查器缺口已收口；运行时 `k_class_max_method` 仍按 max 放行，Class 7/24 方法 3、Class 9 方法 6 仍会被广告 | 目录侧证据 `docs/evidence/DCU-P3-8-CATALOG-GAPS/`；运行时方法集合另立单元 |
+| A.7 方法上限按类聚合 | D1-10A + P3-8 生成器按真实 7.3 集合校验；2026-11-27 P3-9 运行时也用真实集合（Class 7/24 无 3、Class 9 无 6），未定义方法 resolver DAR 4、ACL 先 DAR 3 | 生成器/检查器与运行时方法集合均已收口 | 证据 `docs/evidence/DCU-P3-8-CATALOG-GAPS/`、`docs/evidence/DCU-P3-9-RUNTIME-METHODS/`；已合并 feat/dcu（merge `21c84480`） |
 | 生成器行窗口 | 已修（2026-11-26，D1-10B）：`appendix_a_window` 按 `附 录 A`/`附 录 B` 标题定位附录 A，再按 `表A.1`..`表A.14`（除数据格式表 A.10）标题及“对象名称”表头校验；行号整体平移后解析结果不变，标题缺失或重复时生成器报错退出 | 原缺口已消除：不再静默丢行 | 证据 `docs/evidence/DCU-D1-10B/`；已合并 feat/dcu（merge `8127a473`） |
 | test-platform 解析器 | `testplatform.protocol.dlt698.parse_get_response_list` 遇到逐项 DAR 抛错、拒绝 count 0；`get_request_list` 仍拒绝空列表 | 验收只能直读 APDU，平台侧无法表达合法空列表与混合结果 | 外部 pinned 仓库更新；本仓不改 |
 | 继电器 OAD 映射与真实 DO 执行 | P4 已提供映射接口：`dcu_relay_map_t`（固定 32 项）由 `dcu_node` 拥有，`dcu_node_set_relay` 填表；空表 129–131 回 DAR 2，命中后因真实 DO 未接线仍回 DAR 5 | 点位表数值（继电器 OAD → 表地址/DO 通道）与跳合闸执行未接线 | 产品点位表拍板后填表；真实 DO 执行另立任务 |
-| `OAD_ZERO_SEQ_CURRENT` 的 OI 编号 | `dcu_router.h` 把它定义成 `0x20020200`，但目录里 OI 2002 属性 2 是电压相角；驱动点表按零序电流命名映射它 | 当前没有对象行或方案引用它，北向名已删；一旦有人按零序电流使用会读错量 | 先确认标准 OI（2002 是相角），改常量或改用正确 OI；另立任务，不在本轮改 |
+| `OAD_ZERO_SEQ_CURRENT` 的 OI 编号 | 已收口（2026-11-27，`dcu/P3-6-zero-seq-oi`）：标准 A.3/表204 的 OI 2002 是电压相角，全文无零序电流 OI；2001 A4 是零线电流（IN=3I0）；删除宏与唯一种子行 | 不再有按零序电流误读的 OAD | 已完成；证据 `docs/evidence/DCU-P3-6-ZERO-SEQ-OI/`；已合并 feat/dcu（merge `2415aebf`）；相邻 3006 注释/脚本硬编码另立 |
 | D2-05 执行路径 | 6016 到 601B 的管理平面可做，但事件上送依赖 D3-02/D3-05b 的事件记录与上报接线；透明转发依赖 raw I/O 的等待/比对与 ADR-0017 REPORT CHOICE[2]；6013 任务当前拒绝 scheme types 2-5 | D2-05 的“事件上送与透明转发各一例”无法在管理平面任务内完成 | 拆成 D2-05a（管理平面、ACL、GET/ACTION、持久化、DAR 诚实，夜间先做）与 D2-05b（执行，等 D3-02/D3-05b 与 raw I/O）；事件上送仍归 D3-02/D3-05b |
 | MS 编码上下文 | ACTION Data 参数与 A2 Data 结构（6014/6015/6016 到 601B）按 H.5.4 编成 `5C choice`；RSD Selector5 的 MS 是协议 SEQUENCE 字段，标准示例（`docs/698_parsed.md` 1825-1833、10311-10317）为裸 choice，产品未实现 Selector5 | 两种上下文不可混用；把 ACTION Data 的 `5C` 当缺陷会破坏 H.5.4 标准帧 | 保持 ACTION Data 的 `5C`；日后实现 RSD Selector5 时另写 typed codec，不共用 `_decode_ms` |
 | D2-06 执行面 | 601C/601D 管理平面可做；SnF/重试/CHOICE[2] 记录上报与生产来源依赖 ADR-0017 与 D3-05b | 验收“主站断开恢复、按序补齐”无法在管理平面完成 | D2-06a 管理平面已做；D2-06b/D3-05b 承接；D2-06-r 显式 storage 与事务助手；ACL cap 由 D2-07/D2-08 提升 |
@@ -1006,6 +1012,8 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | A6 记录序号回绕重复（pre-existing） | 对抗评审 2026-11-27 发现：`new_rec->index = record_count + 1` 在 12 次追加后编出 `11,11,10,…,3`（缺 2）；该行在 `99318550` 与修复 tip 相同 | 若 A6 序号唯一性是契约，主站按序号去重会误判 | 另立任务：按窗口内最大 index + 1 或记录级序号生成；不在 P3-4 范围 |
 | 从站响应池 32 项容量 | D4-04 独立池 32×10496；slave 只用 poll；IEMS_MAX_VBUS=32 多从站可能耗尽并静默丢响应 | DCU 单从站不受影响 | 多从站产品按总线数扩容或加背压；另立任务 |
 | bus_orchestrator destroy 不释放 engine/session | 2026-11-27 P3-2 对抗评审发现：`bus_orchestrator_destroy` 不销毁 `engine_create_master` 创建的 engine/session manager；测试用共享夹具规避 | 进程退出前可能泄漏 engine/session；生产单例生命周期到进程结束 | 另立任务：destroy 释放 setup_master 创建的 engine/session；不在 P3-2（write_async 契约）范围 |
+| dcu_698_value_for_oad 的 4510 A5 标量路径 | 标量端口 `dcu_value_t` 无 octet-string，6 字节 MAC 不可承载；主站 GET 走 `resolve_axdr` 正常 | 标量路径旧回 DAR 7（类型不符） | 已收口（2026-11-27，P3-5）：按 DEVIATIONS 无来源口径回 DAR 5；证据 `docs/evidence/DCU-P3-5-VAR-4510/`；已合并 feat/dcu（merge `9c45f835`） |
+| 3006 注释与 OAD 脚本硬编码（follow-up） | P3-6 发现：`dcu_soe_event_engine.h:24` 把 3006 注释成零序超限；`scripts/parse_*`、`build_exhaustive_idls.py` 硬编码 0x20020200 为零序；`OAD_REACTIVE_ENERGY=0x0020` 命名疑似错位 | 文档/脚本误导，不影响当前产品查表 | 另立任务逐项订正；不在 P3-6 范围 |
 
 ### 12.6 COM 迁移登记（2026-11-22 解阻塞后）
 
