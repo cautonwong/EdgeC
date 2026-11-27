@@ -30,8 +30,7 @@ static bool units_ready(const iems_pf_core_input_t *in) {
            in->unit_count <= IEMS_PF_ALLOC_MAX_UNITS;
 }
 
-iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st,
-                                          const iems_pf_core_cfg_t *cfg,
+iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_pf_core_cfg_t *cfg,
                                           const iems_pf_core_input_t *in) {
     if (!st || !cfg || !in) return bad_config(st);
     const iems_pf_core_state_t saved = *st;
@@ -94,7 +93,8 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st,
                 iems_pf_dispatch_result_t dispatch =
                     iems_pf_dispatch_plan(in->units, in->unit_count, &cur.cycle.gain, fault.q_cmd,
                                           in->q_avail_kvar, in->out_units);
-                if (dispatch.alloc_status == IEMS_PF_ALLOC_BAD_CONFIG || dispatch.dispatch_ok == 0) {
+                if (dispatch.alloc_status == IEMS_PF_ALLOC_BAD_CONFIG ||
+                    dispatch.dispatch_ok == 0) {
                     break; /* old feedback kept; the next tick ramps from it again */
                 }
                 cur.cycle.q_cmd_model = dispatch.q_cmd_model;

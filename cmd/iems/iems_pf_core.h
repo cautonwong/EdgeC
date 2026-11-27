@@ -114,8 +114,7 @@ typedef struct {
 
 /* One control tick; see the rules above. NULL st/cfg/in returns BAD_CONFIG
  * with a zero decision. */
-iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st,
-                                          const iems_pf_core_cfg_t *cfg,
+iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_pf_core_cfg_t *cfg,
                                           const iems_pf_core_input_t *in);
 
 #ifdef __cplusplus

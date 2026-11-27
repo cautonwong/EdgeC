@@ -127,11 +127,12 @@ static const char *verdict_name(iems_pf_cycle_verdict_t v) {
 
 static void note_step(const char *tag, const iems_pf_core_state_t *before,
                       const iems_pf_core_decision_t *d) {
-    printf("[%s] %s -> %s reason=%s verdict=%s committed=%d out_count=%zu "
-           "q_target=%.6f q_cmd=%.6f q_last=%.6f\n",
-           tag, status_name(before->decision.state), status_name(d->status),
-           reason_name(d->reason), verdict_name(d->verdict), (int)d->committed, d->out_count,
-           d->q_target_kvar, d->q_cmd_model, d->q_last_cmd);
+    printf(
+        "[%s] %s -> %s reason=%s verdict=%s committed=%d out_count=%zu "
+        "q_target=%.6f q_cmd=%.6f q_last=%.6f\n",
+        tag, status_name(before->decision.state), status_name(d->status), reason_name(d->reason),
+        verdict_name(d->verdict), (int)d->committed, d->out_count, d->q_target_kvar, d->q_cmd_model,
+        d->q_last_cmd);
 }
 
 static void assert_near(double actual, double expected, const char *what) {
@@ -475,8 +476,7 @@ static void test_fault_meter_return_skips_ramp(void **state) {
     assert_near(d.q_last_cmd, 10.0, "old feedback kept, not ramped");
 }
 
-static void assert_bad_config_rollback(fix_t *f, const iems_pf_core_cfg_t *cfg,
-                                       const char *what) {
+static void assert_bad_config_rollback(fix_t *f, const iems_pf_core_cfg_t *cfg, const char *what) {
     iems_pf_core_state_t before = f->st;
     iems_pf_core_decision_t d = iems_pf_core_step(&f->st, cfg, &f->in);
     note_step(what, &before, &d);
@@ -588,32 +588,32 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
 
     bool dispatched = d->verdict == IEMS_PF_CYCLE_DISPATCH || d->verdict == IEMS_PF_CYCLE_BACKOFF;
     if (dispatched) {
-        if (d->status != IEMS_PF_STATE_RUNNING || !d->committed || d->out_count != before->in.unit_count)
+        if (d->status != IEMS_PF_STATE_RUNNING || !d->committed ||
+            d->out_count != before->in.unit_count)
             bad += count_violation(iter, "DISPATCH/BACKOFF status/commit/out_count");
         if (d->q_target_kvar != d->q_cmd_model)
             bad += count_violation(iter, "DISPATCH/BACKOFF q_target != q_cmd_model");
     }
     if (d->status == IEMS_PF_STATE_RUNNING && d->committed && !dispatched)
         bad += count_violation(iter, "RUNNING commit without DISPATCH/BACKOFF");
-    if (d->status == IEMS_PF_STATE_RUNNING && !d->committed && !(d->verdict == IEMS_PF_CYCLE_HOLD ||
-                                                                 d->verdict == IEMS_PF_CYCLE_WAIT ||
-                                                                 d->verdict == IEMS_PF_CYCLE_NO_DISPATCH))
+    if (d->status == IEMS_PF_STATE_RUNNING && !d->committed &&
+        !(d->verdict == IEMS_PF_CYCLE_HOLD || d->verdict == IEMS_PF_CYCLE_WAIT ||
+          d->verdict == IEMS_PF_CYCLE_NO_DISPATCH))
         bad += count_violation(iter, "RUNNING non-commit verdict");
     if (d->status == IEMS_PF_STATE_DISABLED || d->status == IEMS_PF_STATE_STANDBY) {
         if (d->out_count != 0 || d->verdict != IEMS_PF_CYCLE_INACTIVE)
             bad += count_violation(iter, "non-running state dispatched");
         /* The FAULT recovery/disable branch is the one committed non-RUNNING
          * path (A7): it only zeroes the feedback. */
-        if (d->committed && !(d->q_target_kvar == 0.0 && d->q_cmd_model == 0.0 &&
-                              d->q_last_cmd == 0.0))
+        if (d->committed &&
+            !(d->q_target_kvar == 0.0 && d->q_cmd_model == 0.0 && d->q_last_cmd == 0.0))
             bad += count_violation(iter, "non-running commit did not zero feedback");
     }
     if (d->status == IEMS_PF_STATE_FAULT) {
         if (d->verdict != IEMS_PF_CYCLE_INACTIVE)
             bad += count_violation(iter, "FAULT verdict not INACTIVE");
         if (!d->committed) {
-            if (d->out_count != 0)
-                bad += count_violation(iter, "FAULT failure dispatched");
+            if (d->out_count != 0) bad += count_violation(iter, "FAULT failure dispatched");
             /* Cycle FAULT reports q_target 0; a fault-step dispatch failure
              * keeps the old model command as the target. Both keep feedback. */
             if (d->q_target_kvar != 0.0 && d->q_target_kvar != before->st.cycle.q_cmd_model)
@@ -733,10 +733,11 @@ static void test_property_10k(void **state) {
         }
     }
 
-    printf("[A10] property 10k: DISABLED=%u STANDBY=%u RUNNING=%u FAULT=%u"
-           " BAD_CONFIG=%u fault_dispatch=%u committed=%u counterexamples=%d\n",
-           status_count[0], status_count[1], status_count[2], status_count[3], bad_config,
-           fault_dispatch, committed_count, violations);
+    printf(
+        "[A10] property 10k: DISABLED=%u STANDBY=%u RUNNING=%u FAULT=%u"
+        " BAD_CONFIG=%u fault_dispatch=%u committed=%u counterexamples=%d\n",
+        status_count[0], status_count[1], status_count[2], status_count[3], bad_config,
+        fault_dispatch, committed_count, violations);
     assert_int_equal(violations, 0);
     for (int i = 0; i < 4; i++) assert_true(status_count[i] > 0);
     assert_true(bad_config > 0);
