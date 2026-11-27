@@ -1,96 +1,109 @@
-# P5-03c-pf-safety verify: pure PF safety helpers
+# P5-03c-pf-safety-loop verify: pure RUNNING safety order composer
 
-Unit goal: add the pure module `iems_pf_safety` with the v3 PF safety rules:
-over-compensation (strict `|pf| > |target| + deadband`), the no-response
-counter (`dm > 0.50`, `dq < 0.15*dm`, fault at 5, reset rules), pair refresh,
-the apply factor (0.75 soft backoff, 0.5 ramp-down, `|r| < 0.50` -> 0) and the
-dispatch hold timing (`now == timer` active, `now - timer == hold` inactive).
-No state machine, IO, clock, PID or allocation changes.
+Unit goal: add the pure `iems_pf_safety_step`, which composes the v3 RUNNING
+safety order for one control cycle, hold -> no-response -> over-compensation
+backoff -> normal, and returns the typed action, the fault/backoff/hold flags,
+`q_cmd_next` and the no-response count. HOLD freezes the counter, FAULT leaves
+it 0, BACKOFF happens only when over-compensated and `|cmd| > 0.50`. No
+allocation, gain update, state-machine transitions, clock reads or IO.
 
-Blast radius: `cmd/iems/iems_pf_safety.{h,c}`, `tests/test_iems_pf_safety.c`,
-and the two CMake registrations. `iems_pf_decision.{h,c}` and
-`iems_pf_gain.{h,c}` are untouched (the diff below lists five files).
+Blast radius: new `cmd/iems/iems_pf_safety_loop.{h,c}` and
+`tests/test_iems_pf_safety_loop.c`, plus one source line in
+`cmd/iems/CMakeLists.txt` and four test lines in `tests/CMakeLists.txt`.
+`iems_pf_safety.{h,c}`, `iems_pf_gain.{h,c}`, `iems_pf_alloc.{h,c}` and
+`iems_pf_decision.{h,c}` are untouched in the delivered diff.
 
-Base: `worktree-P5-03c-pf-gain` `1c328628`. Branch `worktree-P5-03c-pf-safety`.
+Base: `interrogate-P5-03c-pf-stack` `0be2d73b`. Branch
+`worktree-P5-03c-pf-safety-loop`.
 
 ## Commits
 
-- Red: `a7ebdd50f80a0af0e0b32adac4b119a02bf7221b` (final interface header,
-  stub module, full behavior tests, CMake registration).
-- Green: `d17c852e784acfd84849cd87f50618cc40243061` (implementation only).
+- Red: `cb91a10c27c5c0cbfd55dfade9a440fe168380a4` (final interface header,
+  BAD_CONFIG stub, full behavior tests, both CMake registrations).
+- Green: `666fba863c2ef2063dfe5b2263ae7e542c3ede98` (implementation only).
 
-The red commit was amended once before the implementation was committed: the
-first property generator drew every sample from the LCG's low bits, which
-repeat with a short period under an 8-draw stride, so every tick read
-`mags[2]` and the no-response class was never exercised. The fix draws from
-the high bits (`lcg_next >> 16`). Red was re-run against the stub with the
-fixed test before the green commit; the SHA above and the red output below
-belong to the fixed test.
+## Spec ambiguities and choices
+
+1. **Signature.** 业务规则 1 writes a four-argument form with an `out`
+   parameter; 数据形状 writes `iems_pf_safety_decision_t
+   iems_pf_safety_step(state, cfg, in)`. The data-shape contract wins (the
+   unit goal also says "returning"), and the implementation returns the
+   decision struct. Changing to an out-pointer is mechanical if the operator
+   prefers the four-argument form.
+2. **`hold_s > 30`.** The ticket marks this with a question mark and notes
+   that v3's fallback to 3 s is the caller's job. Implemented as
+   `BAD_CONFIG` so an unsanitized config fails loudly; `hold_s == 30` is
+   accepted and pinned by a boundary test. The alternative is to drop the
+   upper bound and let the hold helper interpret the raw value; that is one
+   condition in `cfg_valid` plus one A7 case.
+3. **Count reported on BAD_CONFIG / INACTIVE.** The decision reports
+   `safety->noresp_count` because the spec says `out->noresp_count` is the
+   count after the tick and the state is unchanged (0 when `safety` is NULL).
+4. **Validation precedence.** BAD_CONFIG wins over `running == false`, since
+   the business rules list validation first; a test case pins it.
+5. **Constants.** The 0.50 command gate uses `IEMS_PF_MIN_ABS_Q` from
+   `iems_pf_safety.h`; the 0.75 factor is caller-provided via
+   `cfg.backoff_factor`, as the ticket says.
 
 ## Expected values derived from the spec, not the implementation
 
-Formulas from the ticket five-column spec
-(`/home/edge/migration/p5-03c-pf-safety-2026-11-27.md`) and iems_v3
-`strategy_pf_ctrl.c:218-222,448-462,749-752,774-817`:
+Rules from the ticket five-column spec
+(`/home/edge/migration/p5-03c-pf-safety-loop-2026-11-27.md`) and iems_v3
+`strategy_pf_ctrl.c:749-752,774-792,805-817`:
 
 ```
-over  = |pf| > |pf_target| + pf_deadband                (strict >)
-dm    = |q_cmd_model - q_cmd_model_prev|
-dq    = |q_pcc - q_pcc_prev|
-noresp: dm > 0.50 && dq < 0.50 * dm * 0.30 -> count++
-        count >= 5                         -> count = 0, fault = true
-        else id_updated || dm <= 0.50      -> count = 0
-        else                               -> count unchanged
-pair  = id_updated || |dm| <= 0.50
-apply = q * factor; non-finite or |q * factor| < 0.50 -> 0
-hold  = hold != 0 && timer != 0 && now >= timer && now - timer < hold
+order  INACTIVE -> HOLD -> FAULT -> BACKOFF -> NORMAL
+hold   hold_s != 0 && timer != 0 && now >= timer && now-timer < hold_s
+noresp dm > 0.50 && dq < 0.50*dm*0.30 -> count++ (5th -> fault, count 0)
+       else id_updated || dm <= 0.50 -> count 0
+over   |pf| > |pf_target| + pf_deadband              (strict >)
+back   over && |q_cmd_model| > 0.50
+apply  q*factor; |q*factor| < 0.50 -> 0
 ```
 
 Hand-computed goldens:
 
 | case | derivation | expected |
 | --- | --- | --- |
-| A1 over | 0.95 > 0.90 + 0.02 = 0.92 | true |
-| A1 boundary | 0.92 == 0.90 + 0.02 (exact in IEEE double) | false |
-| A1 negative | \|-0.95\| = 0.95 > \|-0.90\| + 0.02 | true |
-| A2 threshold | 0.50 * 1.0 * 0.30 = 0.15; dq 0.10 < 0.15 | count 1 |
-| A2 5th tick | counts 1,2,3,4 then 5 -> fault on the 5th | `{true, 0}` |
-| A2 normal | dq 0.20 >= 0.15, id false | count unchanged |
-| A2 clear | id_updated true, or dm 0.50 / 0.49 | count 0 |
-| A3 | 0.50 <= 0.50 accepts; 0.51 rejects | as listed |
-| A4 backoff | 10 * 0.75 = 7.5 | 7.5 |
-| A4 zeroing | 0.6 * 0.75 = 0.44999999999999996 < 0.50 | 0.0 |
-| A4 ramp-down | -10 * 0.5 = -5 | -5 |
-| A4 boundary | \|1.0 * 0.5\| == 0.50 is not < 0.50 | 0.5 |
-| A5 start | now 100 == timer 100, diff 0 < 3 | true |
-| A5 edge in | 102 - 100 = 2 < 3 | true |
-| A5 edge out | 103 - 100 = 3 == hold 3 | false |
-| A5 no timer | timer 0 | false |
-| A5 rollback | now 99 < timer 100 | false |
+| A1 | `running=false` with hold, over-compensation and no-response all true | INACTIVE, q 0, count 3 unchanged |
+| A2 | hold `102-100 = 2 < 3`; noresp would give `dm 1.0, dq 0 < 0.15` | HOLD, q 1.0, count 3 frozen |
+| A2 edge | `103-100 = 3 == hold` -> not holding; noresp runs | NORMAL, q 1.0, count 1 |
+| A3 | `dm 1.0, dq 0.0`; threshold `0.50*1.0*0.30 = 0.15`; counts 1,2,3,4 | ticks 1-4 NORMAL count `i` |
+| A3 5th | count `5 >= 5` -> count 0, fault | FAULT, q 0, count 0 |
+| A3 next | count reset, the conditions count again | NORMAL, count 1 |
+| A4 | `0.95 > 0.90+0.02 = 0.92`; `8 > 0.50`; `8*0.75 = 6.0` | BACKOFF, q 6.0 |
+| A5 | `|0.4| > 0.50` false, `|0.5| > 0.50` false (strict) | NORMAL, q 0.4 / 0.5 / -0.5 |
+| A5 0.51 | `|0.51| > 0.50` true; `0.51*0.75 = 0.3825 < 0.50` | BACKOFF, q 0.0 |
+| A5 4.0 | `4*0.75 = 3` | BACKOFF, q 3.0 |
+| A5 band | `|0.92| > 0.92` false (strict) | NORMAL, q 8.0 |
+| A6 | in band, no hold, no fault | NORMAL, q `cmd` |
+| A7 | NULL, NaN/Inf sample, bad target/deadband, factor 0/negative/NaN/Inf, `hold_s 31` | BAD_CONFIG, q 0, state count unchanged |
+| A7 hold max | `hold_s 30`, `129-100 = 29 < 30` | HOLD |
+| A8 | 10k ticks, scripted no-response blocks plus random combinations and injected invalid ticks | 0 counterexamples, every class exercised |
 
 ## Independent derivation for the verifier
 
-Python evaluation of the spec formulas, not the implementation
-(`python3 -I`):
+`python3 -I` evaluation of the spec formulas, not the implementation:
 
 ```
-A1 boundary: 0.90+0.02 = 0.92 == 0.92: True
-A1 over: |0.95| > 0.90+0.02: True
-A1 over neg: |-0.95| > |-0.90|+0.02: True
-A2 threshold 0.50*1.0*0.30 = 0.15 | 0.10<: True | 0.15<: False | 0.20<: False
-A2 dm=0.50 threshold 0.50*0.50*0.30 = 0.075
-A3 dm=0.50 <= 0.50: True | dm=0.51 <= 0.50: False
-A4 10*0.75 = 7.5 | 0.6*0.75 = 0.44999999999999996 | -10*0.5 = -5.0
-A4 |0.45| < 0.50: True | |0.5| < 0.50: False
-A5 now=100 timer=100 hold=3: (now-timer)<hold: True
-A5 now=102 timer=100 hold=3: (now-timer)<hold: True
-A5 now=103 timer=100 hold=3: (now-timer)<hold: False
+A4 over : True | 0.90+0.02 = 0.92
+A4 gate : True | 8*0.75 = 6.0 | |6| >= 0.5: True
+A3 dm=1 dq=0 threshold=0.14999999999999999 noresp=True
+   tick 1 count 1 fault False
+   tick 2 count 2 fault False
+   tick 3 count 3 fault False
+   tick 4 count 4 fault False
+   tick 5 count 0 fault True
+A5 |0.4|>0.5: False | |0.5|>0.5: False | 0.51*0.75 = 0.3825 | <0.5: True
+A2 hold: 102-100 = 2 < 3: True | count stays 3
+A7 hold_max: 129-100 = 29 < 30: True | 31 > 30: True
+A1/A2 over: 0.95 > 0.92: True
+A5 band: |0.92| > 0.92: False
 ```
 
-Two values a verifier can derive independently: the A2 threshold
-`0.50 * 1.0 * 0.30 = 0.15` (so `dq = 0.15` does not clear the strict `<`), and
-the A5 boundary `103 - 100 == 3` is not active while `102 - 100 == 2` is.
-`0.90 + 0.02 == 0.92` in IEEE double, so the A1 boundary is exact.
+Two values a verifier can independently derive: A4 `8 * 0.75 = 6.0` (and the
+`0.90 + 0.02 = 0.92` strict boundary), and A3's fifth consecutive no-response
+tick, which resets the count to 0 and reports FAULT.
 
 ## Build and focused tests
 
@@ -101,152 +114,124 @@ $ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON            # rc=0
 ```
 
-The ticket's build line uses `-j"$(nproc)"`; this run used `-j2` because four
-cores are shared by three agents.
+The ticket's build line uses `-j"$(nproc)"`; every run here used `-j2` because
+four cores are shared by three agents. Logs are in
+`/tmp/p5-03c-pf-safety-loop-verify/`.
 
-Red run (stub module, before the implementation):
+Red run (stub returns BAD_CONFIG, before the implementation):
 
 ```
-$ cmake --build build --target test_iems_pf_safety -j2        # rc=0
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_safety
-                                                              # exit=8
+$ cmake --build build --target test_iems_pf_safety_loop test_iems_pf_safety -j2
+                                                              # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_safety_loop
+                                                              # rc=8
 [==========] tests: Running 8 test(s).
-[ RUN      ] test_over_compensated
-[A1] over(pf=0.94999999999999996, target=0.90000000000000002, deadband=0.02) -> 0 | expect 1 (0.95 > 0.90+0.02=0.92)
-[  ERROR   ] --- 0 != 1
-[  FAILED  ] test_over_compensated
-[A2] dm=1 dq=0.10000000000000001 id=0 count_before=0 -> {fault=0, count=0} | expect {fault=0, count=1}
-[  FAILED  ] test_noresp_increment_and_fault
-[  FAILED  ] test_noresp_hold_and_clear
-[  FAILED  ] test_noresp_bad_input
-[  FAILED  ] test_pair_should_update
-[  FAILED  ] test_apply_factor
-[  FAILED  ] test_dispatch_hold
+[A1] running=0 ... -> action=BAD_CONFIG q_next=0 count=0 ... state_count=3
+    expect action=INACTIVE q_next=0 count=3 ...
+[  FAILED  ] test_inactive
+...
+[  FAILED  ] tests: 8 test(s), listed below:
+[  FAILED  ] test_inactive
+[  FAILED  ] test_hold_priority
+[  FAILED  ] test_noresp_fault
+[  FAILED  ] test_backoff
+[  FAILED  ] test_backoff_threshold
+[  FAILED  ] test_normal
+[  FAILED  ] test_bad_config
 [  FAILED  ] test_property_10k
-[  PASSED  ] 0 test(s).
-[  FAILED  ] tests: 8 test(s), listed below: (all eight names above)
+
+ 8 FAILED TEST(S)
 ```
 
-ctest form of the red run, rc=8:
-`LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R '^test_iems_pf_safety$' --output-on-failure`
--> `140 - test_iems_pf_safety (Failed)`.
+The ctest form of the red run, rc=8, lists
+`142 - test_iems_pf_safety_loop (Failed)`.
 
 Green run (ticket acceptance command):
 
 ```
-$ cmake --build build --target test_iems_pf_safety test_iems_pf_gain -j2
+$ cmake --build build --target test_iems_pf_safety_loop test_iems_pf_safety -j2
                                                               # rc=0
 $ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-    -R 'test_iems_pf_safety|test_iems_pf_gain' --output-on-failure
+    -R 'test_iems_pf_safety_loop|test_iems_pf_safety' --output-on-failure
                                                               # rc=0
-1/2 Test #139: test_iems_pf_gain ................   Passed    0.00 sec
-2/2 Test #140: test_iems_pf_safety ..............   Passed    0.00 sec
+1/2 Test #141: test_iems_pf_safety ..............   Passed
+2/2 Test #142: test_iems_pf_safety_loop .........   Passed
 100% tests passed, 0 tests failed out of 2
 ```
 
-`test_iems_pf_safety` binary: `[  PASSED  ] 8 test(s).`, exit 0. Key lines:
+Direct run of the new test, rc=0:
 
 ```
-[A2] tick 5: dm=1.0 dq=0.10 threshold=0.50*1.0*0.30=0.15 0.10<0.15 -> count 0 | expect count=0 fault=1
-[A4] apply(q=0.59999999999999998, factor=0.75) -> 0 | expect 0 (0.6*0.75=0.45 < 0.50 -> 0)
-[A5] hold(now=100, timer=100, hold=3) -> 1 | expect 1 (now == timer -> diff 0 < 3)
-[A5] hold(now=103, timer=100, hold=3) -> 0 | expect 0 (diff 3 == hold -> inactive)
-[A5] hold(now=99, timer=100, hold=3) -> 0 | expect 0 (clock rollback)
-[A6] property 10k: noresp_ticks=3011 faults=31 clears=1976 hold_active=916
-     hold_inactive=9084 counterexamples=0
-     | expect 0 counterexamples, all classes exercised
+[A3] ... tick 5 -> action=FAULT q_next=0 count=0 flags{fault=1 backoff=0 hold=0} state_count=0
+[A4] ... pf=0.94999999999999996 cmd=8 ... -> action=BACKOFF q_next=6 count=0 ...
+[A5] ... cmd=0.40000000000000002 ... -> action=NORMAL q_next=0.40000000000000002 ...
+[A5] ... cmd=0.5 ... -> action=NORMAL q_next=0.5 ...
+[A5] ... cmd=0.51000000000000001 ... -> action=BACKOFF q_next=0 ...
+[A8] property 10k: classes INACTIVE=882 NORMAL=6387 HOLD=1220 BACKOFF=1209
+     FAULT=209 BAD_CONFIG=93 counterexamples=0 | expect 0 counterexamples, every class exercised
+[  PASSED  ] 8 test(s).
 ```
 
-The property loop evaluates the ticket rule directly as the reference on each
-of 10k ticks and compares `{fault, count}` plus the stored count, the stored
-range `[0,4]`, the fault-resets-count rule and the hold predicate. It reports
-0 counterexamples and exercises every class (3011 no-response ticks, 31
-faults, 1976 clears, both hold outcomes).
+## Guards (A10)
 
-Logs: `/tmp/p5-03c-pf-safety-verify/red-configure.log`, `red-build.log`,
-`red-test.log`, `red-ctest.log`, `green-build.log`, `green-test-output.log`,
-`green-ctest.log`.
+All five rc=0:
 
-## Mutations (A7)
+```
+python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
+  [ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+python3 ci/scripts/check_stack_usage.py --root .         # rc=0
+  [STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+python3 ci/scripts/check_alloc_null.py --root .          # rc=0
+  [ALLOC_NULL_GUARD] No violations.
+python3 ci/scripts/check_component_boundary.py --root .  # rc=0
+  [COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
+python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
+  [PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+```
 
-Each mutation is applied to the green implementation, the focused test is
-rebuilt and run, then the file is restored with `git checkout --` and the
-green run repeats. Every restore ended `[  PASSED  ] 8 test(s).` with
-`restore test rc=0`.
+## Mutations (A9)
 
-| # | mutation | red result | log |
+Each mutation was applied alone, the focused new test was rebuilt and run, and
+the tree was restored with `git checkout` before the next one. Four mutations,
+one more than the required three. Logs:
+`/tmp/p5-03c-pf-safety-loop-verify/mutation-*.log`.
+
+| # | mutation | red evidence | restored |
 | --- | --- | --- | --- |
-| a | no-response `dm > 0.50` -> `dm >= 0.50` | `test_noresp_hold_and_clear`, `test_property_10k`; exit 2 | `mutation-dm-ge.log` |
-| b | `else if (id_updated \|\| dm <= 0.50)` -> `else if (dm <= 0.50)` (id_updated no longer clears) | `test_noresp_hold_and_clear`, `test_property_10k`; exit 2 | `mutation-id-no-clear.log` |
-| c | hold `(now - timer) < hold` -> `<=` | `test_dispatch_hold`, `test_property_10k`; exit 2 | `mutation-hold-le.log` |
-| d | apply-factor drops `\|r\| < 0.50 -> 0` | `test_apply_factor`; exit 1 | `mutation-factor-nozero.log` |
+| (a) | hold check moved after the no-response step | rc=3; `[A2] -> action=HOLD ... count=4 state_count=4`, expected count 3; `test_hold_priority` FAILED | rc=0 |
+| (b) | command gate `>` changed to `>=` | rc=2; `[A5] cmd=0.5 -> action=BACKOFF q_next=0`, expected NORMAL 0.5; property 285 counterexamples | rc=0 |
+| (c) | helper fault branch no longer resets the count | rc=2; `[A3] tick 5 -> action=FAULT ... count=5 state_count=5`, expected 0; property 505 counterexamples | rc=0 |
+| (d) | backoff factor hardcoded 0.5 | rc=3; `[A4] cmd=8 -> action=BACKOFF q_next=4`, expected 6; `test_backoff` FAILED | rc=0 |
 
-Restores: `mutation-<name>-restored.log` for each of the four. All logs under
-`/tmp/p5-03c-pf-safety-verify/`.
+Mutation (c) temporarily edited `cmd/iems/iems_pf_safety.c` (removed
+`count = 0;`) because the reset lives in the upstream helper. It was restored
+immediately; the delivered diff does not touch that file. After the last
+restore, both focused tests pass (ctest rc=0, 2/2) and `git status` is empty.
 
-## Guards (A8)
-
-```
-$ python3 ci/scripts/check_no_dynamic_memory.py --root .      # rc=0
-$ python3 ci/scripts/check_stack_usage.py --root .            # rc=0
-$ python3 ci/scripts/check_alloc_null.py --root .             # rc=0
-$ python3 ci/scripts/check_component_boundary.py --root .     # rc=0
-$ python3 ci/scripts/check_plane_isolation.py --root .        # rc=0
-```
-
-Last lines: `[ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt
-item(s) remain pinned.`, `[STACK_USAGE_GUARD] No new violations. 0 tracked
-debt item(s) remain pinned.`, `[ALLOC_NULL_GUARD] No violations.`,
-`[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none`,
-`[PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain
-pinned.` (the raw logs prefix each with a check mark). Logs:
-`/tmp/p5-03c-pf-safety-verify/guard-*.log`.
+The four reds also show the tests are independent of the implementation:
+each mutation breaks a different acceptance case, and the property model
+catches the two that also violate the composition rules.
 
 ## Deviations and residuals
 
-1. **Ticket rule 3 and invariant 2 conflict in one corner.** Rule 3 is an
-   explicit else-if chain: a tick with `dm > 0.50` and
-   `dq < 0.50*dm*0.30` increments before `id_updated` is consulted. Invariant
-   2 says "`dm <= 0.50` 或 `id_updated` 必清零" unconditionally, which would
-   clear instead. The implementation follows the explicit rule order
-   (v3-like), and `test_noresp_hold_and_clear` pins two cases: `dm=2.0,
-   dq=0.10, id=1` from 0 -> 1, and the same from 4 -> fault. The property
-   reference uses the same rule order. If the invariant is the intent, swap
-   the branches; the A2 acceptance vectors do not distinguish them (its
-   `id_updated=true` case uses `dq=0.20`). Operator decision needed.
-
-2. **`apply_factor` also zeroes a non-finite product.** The ticket says
-   non-finite -> 0.0 and then `r = q_cmd * factor`. A finite overflow
-   (`1e308 * 10 = Inf`) is treated as 0.0 as well, because dispatching an
-   infinite command is never safe. Header documents it; `test_apply_factor`
-   covers it. No other function changes behavior on non-finite products.
-
-3. **Diff size is 520 inserted lines** across five files (`iems_pf_safety.h`
-   88, `iems_pf_safety.c` 57, `test_iems_pf_safety.c` 370, two CMake lines).
-   The ticket expects < 400 lines and asks for `/interrogate` before entering
-   `feat/iems` above about 500. The excess is the per-case logs and the 10k
-   property test the ticket requires. `/interrogate` was not run in this unit
-   and is deferred to the landing step; this branch is not merged.
-
-4. **Red commit amended once** for the property-generator defect described
-   under Commits, before the implementation commit. Red output in this file is
-   from the final test content against the stub.
-
-5. **A1 boundary is exact.** `0.90 + 0.02 == 0.92` in IEEE double (verified
-   above), so the strict-`>` boundary is tested without an ulp caveat.
-
-6. Not run, per the ticket and the parent brief: full ctest, arch gates,
-   ASAN/UBSAN/TSAN, fanalyzer, anything under `/home/edge/EdgeC`. No push, no
-   merge. The module is not wired to the coordinator or app yet.
+- The diff is 662 insertions (93 header, 62 source, 502 test, 5 CMake) against
+  the ticket's "expected < 400 lines". The test file carries A1-A8, per-tick
+  logging and the 10k spec model; no production code exists beyond the ticket
+  contract. No test was dropped to hit the line estimate.
+- `hold_s > 30` -> BAD_CONFIG is the stricter reading of a question-marked
+  rule; see "Spec ambiguities" for the alternative.
+- The package composes helpers only. It does not allocate, update gain, move
+  the decision state machine, or perform IO; the caller still owns the clock,
+  the allocation and the RUNNING entry/exit.
+- Not run, per the batch rules: full ctest, architecture gates, ASAN,
+  fanalyzer, and anything in `/home/edge/EdgeC`. TSAN remains WSL-blocked.
+- Not in scope: v3 trajectory comparison (P0-04a), coordinator/app wiring,
+  and AGENTS.md changes. Nothing was pushed or merged.
 
 ## Files
 
-- `/tmp/iems-p5-03c-pf-safety/wt/cmd/iems/iems_pf_safety.h` (new interface)
-- `/tmp/iems-p5-03c-pf-safety/wt/cmd/iems/iems_pf_safety.c` (new implementation)
-- `/tmp/iems-p5-03c-pf-safety/wt/tests/test_iems_pf_safety.c` (new tests)
-- `/tmp/iems-p5-03c-pf-safety/wt/cmd/iems/CMakeLists.txt` (add source)
-- `/tmp/iems-p5-03c-pf-safety/wt/tests/CMakeLists.txt` (add test target)
-
-## Post-interrogation fix (2026-11-27)
-
-The PF stack adversary found that `assert_float_equal(..., 1e-12)` casts to float, so a 1e-8 error in `apply_factor` still passed. Replaced the golden float assert with `assert_double_near` (double `fabs` compare at EPS 1e-12). Mutation `+1e-8` in the returned factor now fails `test_apply_factor`; restored green (`/tmp/p5-03c-pf-safety-verify/mutation-1e8*.log`).
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/iems_pf_safety_loop.h` (new interface)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/iems_pf_safety_loop.c` (new implementation)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/tests/test_iems_pf_safety_loop.c` (new tests)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/CMakeLists.txt` (add source)
+- `/tmp/iems-p5-03c-pf-safety-loop/wt/tests/CMakeLists.txt` (add test target)
