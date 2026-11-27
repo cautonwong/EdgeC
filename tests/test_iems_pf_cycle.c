@@ -1043,8 +1043,11 @@ static void test_property_10k(void **state) {
             if (st.gate.hold_since_s != f.in.now_s) {
                 note_violation(&violations, i, "commit without hold stamp");
             }
-            double scale =
-                st.gain.plant_gain_id > IEMS_PF_GAIN_MIN ? st.gain.plant_gain_id : IEMS_PF_GAIN_MIN;
+            double scale = st.gain.gain_ever_id
+                               ? (st.gain.plant_gain_id > IEMS_PF_GAIN_MIN
+                                      ? st.gain.plant_gain_id
+                                      : IEMS_PF_GAIN_MIN)
+                               : IEMS_PF_GAIN_INIT;
             if (d.q_last_cmd != st.q_cmd_model * scale) {
                 note_violation(&violations, i, "q_last is not model*dispatch_scale");
             }
