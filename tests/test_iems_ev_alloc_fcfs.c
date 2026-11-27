@@ -231,6 +231,7 @@ static void test_a8_bad_config(void **state) {
     assert_close_msg(remain, 0.0, "A8 count31 remain");
 
     in.count = 2;
+    in.piles = piles;
     in.assigned_kw = assigned;
 
     printf("A8 NaN limit\n");
@@ -305,9 +306,16 @@ static void test_a8_legal_edges(void **state) {
     in.assigned_kw = &slot;
     in.remaining_kw = &remain;
 
-    printf("A8 count=0 is OK\n");
+    printf("A8 count=0 is OK; remaining follows invariant 1 (limit - offline)\n");
+    in.limit_kw = 50.0;
+    in.offline_total_kw = 50.0;
     assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_OK);
-    assert_close_msg(remain, 0.0, "A8 count0 remain");
+    assert_close_msg(remain, 0.0, "A8 count0 limit==offline remain");
+    remain = -1.0;
+    in.limit_kw = 50.0;
+    in.offline_total_kw = 0.0;
+    assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_OK);
+    assert_close_msg(remain, 50.0, "A8 count0 limit>0 remain per invariant 1");
 
     iems_ev_pile_t piles[2];
     piles[0] = pile_make(true, false, 60.0, 50.0, 5.0, 10, 0);
