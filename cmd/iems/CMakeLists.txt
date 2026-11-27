@@ -49,6 +49,7 @@ add_library(iems_app_lib STATIC
     iems_pf_dispatch.c
     iems_pf_safety.c
     iems_pf_safety_loop.c
+    iems_pf_fault.c
     iems_pf_overshoot.c
     iems_pf_gate.c
     iems_pf_cycle.c
