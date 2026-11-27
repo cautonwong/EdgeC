@@ -41,7 +41,8 @@
  * re-decides on the new target. A hold beat between the change and that beat
  * still republishes the old command. Other cfg fields rebuild the derived
  * cfg without a reset. last_target, have_target and pending_target_reset are
- * adapter-owned; the caller only zero-initializes them.
+ * adapter-owned; the caller only zero-initializes them. A pending reset on a
+ * DISABLED core is consumed as IDLE with no bits, because nothing is carried.
  *
  * Disable (v3 thread :1052-1058): !auto_mode or ctx->enabled false parks the
  * decision state DISABLED and clears ctx->core.cycle.q_cmd_model/q_last_cmd,

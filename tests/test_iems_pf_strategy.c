@@ -807,6 +807,22 @@ static void test_b1_target_reset(void **state) {
         assert_false(f.ctx.pending_target_reset);
         assert_true(out.reason != NULL && strcmp(out.reason, "pf:target-reset") != 0);
     }
+
+    /* A DISABLED core consumes a pending reset as IDLE with no bits: there is
+     * no carried command to clear. */
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 2;
+    f.cfg.u.pf.reactive_mode = 0;
+    f.in.clock.ts_ms = 0;
+    rc = step_once(&f, &out); /* cache 0.97; core DISABLED */
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    f.cfg.u.pf.pf_target = 0.85;
+    f.in.clock.ts_ms = 2000;
+    rc = step_once(&f, &out);
+    report("B1-disabled-reset", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(out.setpoints.valid_mask, 0);
+    assert_false(f.ctx.pending_target_reset);
 }
 
 /* B2 (A2): non-target cfg changes never reset. A deadband/hold reload on a
