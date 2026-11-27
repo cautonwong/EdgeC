@@ -39,14 +39,8 @@ static bool strategy_valid(iems_ev_plan_strategy_t strategy) {
            strategy == IEMS_EV_PLAN_FOLLOW_NEED;
 }
 
-/* rated and offline_power are read in both control modes: control off routes
- * them straight to the setpoints, offline_total adds offline_power. */
-static bool pile_common_valid(const iems_ev_run_pile_t *pile) {
-    return isfinite(pile->rated_kw) && isfinite(pile->offline_power_kw) &&
-           pile->rated_kw >= 0.0 && pile->offline_power_kw >= 0.0;
-}
-
-/* Only the control-enabled path runs the plan stage, so only it reads these.
+/* rated is read for every valid online pile in both control modes. Only the
+ * control-enabled path runs the plan stage, so only it reads the plan fields.
  * A finite negative need is accepted; plan clamps it at the mapping. */
 static bool pile_plan_fields_valid(const iems_ev_run_pile_t *pile) {
     return isfinite(pile->need_kw) && isfinite(pile->min_kw) && isfinite(pile->real_power_kw) &&
@@ -54,6 +48,20 @@ static bool pile_plan_fields_valid(const iems_ev_run_pile_t *pile) {
            pile->charge_time_b_s >= 0;
 }
 
+static bool pile_online_valid(const iems_ev_run_pile_t *pile, bool control_enabled) {
+    return isfinite(pile->rated_kw) && pile->rated_kw >= 0.0 &&
+           (!control_enabled || pile_plan_fields_valid(pile));
+}
+
+/* A valid offline pile is read only for its offline_power (offline_total, then
+ * the setpoint value). */
+static bool pile_offline_valid(const iems_ev_run_pile_t *pile) {
+    return isfinite(pile->offline_power_kw) && pile->offline_power_kw >= 0.0;
+}
+
+/* Validation follows the read path (ticket rule 1): an invalid pile has no
+ * fields read, an offline pile only offline_power, an online pile rated and
+ * (control enabled) the plan fields. */
 static bool run_valid(const iems_ev_run_io_t *io) {
     if (io == NULL || io->piles == NULL || io->assigned_kw == NULL || io->write == NULL ||
         io->value_kw == NULL || io->count > IEMS_EV_RUN_MAX_PILES) {
@@ -61,8 +69,13 @@ static bool run_valid(const iems_ev_run_io_t *io) {
     }
     if (!strategy_valid(io->strategy) || !isfinite(io->limit_kw)) return false;
     for (size_t i = 0; i < io->count; i++) {
-        if (!pile_common_valid(&io->piles[i])) return false;
-        if (io->control_enabled && !pile_plan_fields_valid(&io->piles[i])) return false;
+        const iems_ev_run_pile_t *pile = &io->piles[i];
+        if (!pile->valid) continue;
+        if (pile->offline) {
+            if (!pile_offline_valid(pile)) return false;
+        } else if (!pile_online_valid(pile, io->control_enabled)) {
+            return false;
+        }
     }
     return true;
 }
@@ -103,17 +116,44 @@ static void run_without_control(const iems_ev_run_io_t *io, double offline_total
     if (io->no_weight != NULL) *io->no_weight = false;
 }
 
+/* Plan shape (ticket rule 2): an invalid pile is all zero, an offline pile
+ * keeps only its flags (offline_power is not a plan field), and an online pile
+ * keeps its plan fields. */
+static void map_plan_pile(const iems_ev_run_pile_t *src, iems_ev_plan_pile_t *dst) {
+    *dst = (iems_ev_plan_pile_t){0};
+    if (!src->valid) return;
+    dst->valid = true;
+    dst->offline = src->offline;
+    if (src->offline) return;
+    dst->need_kw = src->need_kw;
+    dst->rated_kw = src->rated_kw;
+    dst->min_kw = src->min_kw;
+    dst->real_power_kw = src->real_power_kw;
+    dst->charge_time_a_s = src->charge_time_a_s;
+    dst->charge_time_b_s = src->charge_time_b_s;
+}
+
+/* Setpoint shape: assigned and rated are read only for an online pile,
+ * offline_power only for an offline pile. Everything else is cleared so the
+ * strict setpoint contract never sees an unread field. */
+static void map_setpoint_pile(const iems_ev_run_pile_t *src, double assigned,
+                              iems_ev_setpoint_pile_t *dst) {
+    *dst = (iems_ev_setpoint_pile_t){0};
+    if (!src->valid) return;
+    dst->valid = true;
+    dst->offline = src->offline;
+    if (src->offline) {
+        dst->offline_power_kw = src->offline_power_kw;
+        return;
+    }
+    dst->assigned_kw = assigned;
+    dst->rated_kw = src->rated_kw;
+}
+
 static iems_ev_run_status_t run_with_control(const iems_ev_run_io_t *io, double offline_total) {
     iems_ev_plan_pile_t plan_piles[IEMS_EV_RUN_MAX_PILES];
     for (size_t i = 0; i < io->count; i++) {
-        plan_piles[i].valid = io->piles[i].valid;
-        plan_piles[i].offline = io->piles[i].offline;
-        plan_piles[i].need_kw = io->piles[i].need_kw;
-        plan_piles[i].rated_kw = io->piles[i].rated_kw;
-        plan_piles[i].min_kw = io->piles[i].min_kw;
-        plan_piles[i].real_power_kw = io->piles[i].real_power_kw;
-        plan_piles[i].charge_time_a_s = io->piles[i].charge_time_a_s;
-        plan_piles[i].charge_time_b_s = io->piles[i].charge_time_b_s;
+        map_plan_pile(&io->piles[i], &plan_piles[i]);
     }
     iems_ev_plan_io_t plan_io = {0};
     plan_io.strategy = io->strategy;
@@ -131,11 +171,7 @@ static iems_ev_run_status_t run_with_control(const iems_ev_run_io_t *io, double 
 
     iems_ev_setpoint_pile_t setpoint_piles[IEMS_EV_RUN_MAX_PILES];
     for (size_t i = 0; i < io->count; i++) {
-        setpoint_piles[i].valid = io->piles[i].valid;
-        setpoint_piles[i].offline = io->piles[i].offline;
-        setpoint_piles[i].assigned_kw = io->assigned_kw[i];
-        setpoint_piles[i].rated_kw = io->piles[i].rated_kw;
-        setpoint_piles[i].offline_power_kw = io->piles[i].offline_power_kw;
+        map_setpoint_pile(&io->piles[i], io->assigned_kw[i], &setpoint_piles[i]);
     }
     iems_ev_setpoints_io_t setpoint_io = {0};
     setpoint_io.control_enabled = true;
