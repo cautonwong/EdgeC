@@ -17,14 +17,18 @@
  * Q channel: PF merges only pcs_q_kvar and the IEMS_STRAT_OUT_PCS_Q bit; P,
  * PV and EV bits and the reason are never changed by PF.
  *
- * Pure: no IO, no clock, no globals, no allocation. Every strategy is called
- * at most once per tick.
+ * Pure: no IO, no clock, no globals, no allocation. Every non-NULL slot is
+ * called at most once per tick; the four pointers must be distinct. Aliased
+ * pointers are rejected with IEMS_STRAT_BAD_CONFIG before any call, so one
+ * instance cannot be called twice in a step.
  *
  * reason: when a strategy supplies the adopted P output, its reason is
  * propagated verbatim (ticket 业务规则 2/4/5). The group supplies its own
  * static reason only when it synthesizes the output: "group:no-economic"
- * (业务规则 3); NULL inputs return IEMS_STRAT_BAD_CONFIG and final is not
- * written.
+ * (业务规则 3). An economic step that returns non-OK contributes only its
+ * return code: its setpoints stay zero and its reason stays NULL, because
+ * contract §4.3 forbids a non-OK strategy from writing out. NULL or aliased
+ * inputs return IEMS_STRAT_BAD_CONFIG and final is not written.
  */
 
 #ifndef IEMS_STRATEGY_GROUP_H

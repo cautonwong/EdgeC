@@ -224,3 +224,13 @@ purity grep: no allocation/clock/global matches
 - 无 v3 轨迹 oracle；本单元是纯编排，验证口径为规格推导的调用序列/通道正交/边界。
 - 按指令未跑全量 ctest、arch gates、ASAN、fanalyzer；五守卫已跑且 rc=0。
 - 未 push、未合并；仅在 `worktree-P5-03d-c3` 上两个本地提交。
+
+## Post-interrogation fix (2026-11-27)
+
+Two adversaries found one real defect and one misuse precondition:
+- CONFIRMED: a contract-compliant failing economic leaves `out` untouched, so `out.result == OK`; the group adopted that buffer and returned OK, hiding INPUT_FAULT. Fix: carry the step return code and ignore any written setpoints/reason. Repro: /tmp/iems-interrogate-p5-03d-c3-a/wt/tests/repro_econ_nonok_rc.c (before: group_rc=0; after: group_rc=4).
+- Aliased slots called one instance twice, breaking "each strategy at most once". Fix: reject aliased group pointers with BAD_CONFIG before any call.
+- The A4 test double wrote `out` on non-OK (contract §4.3 forbids it), which masked the defect. A4 now uses a compliant double; A4b pins the non-compliant failure (written target ignored).
+- A5c pins anti-without-economic; A8b pins alias rejection.
+- Mutations: revert the rc carry -> A4/A4b red; remove the alias check -> A8b red; both restore green. Logs /tmp/p5-03d-c3-verify/mutation-*-2.log.
+- The stale 6/850 stat earlier in this file predates the evidence commit; `git diff --stat 58c2998b..HEAD` is the truth.
