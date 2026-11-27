@@ -68,6 +68,7 @@ add_library(iems_app_lib STATIC
     iems_ev_alloc_plan.c
     iems_ev_run.c
     iems_ev_hub_piles.c
+    iems_ev_hub_step.c
     iems_sample_filter.c
     iems_power_stable.c
     iems_multi_pcs_dispatcher.c
