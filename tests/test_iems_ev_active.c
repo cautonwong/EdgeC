@@ -404,7 +404,15 @@ static void expect_bad(const char *tag, const iems_ev_active_cfg_t *cfg,
     assert_close(d.target_kw, 0.0);
     assert_false(d.to_inactive);
     if (st != NULL) {
-        assert_memory_equal(&d.next_state, st, sizeof(*st));
+        assert_close(d.next_state.prev_target_kw, st->prev_target_kw);
+        assert_int_equal(d.next_state.up_trigger, st->up_trigger);
+        assert_int_equal(d.next_state.up_since_ms, st->up_since_ms);
+        assert_int_equal(d.next_state.down_trigger, st->down_trigger);
+        assert_int_equal(d.next_state.down_since_ms, st->down_since_ms);
+        assert_int_equal(d.next_state.stable, st->stable);
+        assert_int_equal(d.next_state.stable_since_ms, st->stable_since_ms);
+        assert_int_equal(d.next_state.exit_trigger, st->exit_trigger);
+        assert_int_equal(d.next_state.exit_since_ms, st->exit_since_ms);
     }
 }
 
