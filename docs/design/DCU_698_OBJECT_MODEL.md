@@ -204,6 +204,9 @@ param 白名单与对象/ACL 行。
 
 - 对象表与 ACL：5000–5007 进 ACL；5008/5009/500A/500B/5011 只有对象行（ACL DAR 3，
   GetRecord begin 回 DAR 2）。
+- 7.3.9 方法集合为 1/2/3/4/5/7/8（无 6）：`dcu_698_class_defines_method` 按真实集合
+  判定，对象表未掩码的方法 1/2 回 DAR 5、方法 6 回 DAR 4；ACL 只广告 3/4/5/7/8，
+  主站对未广告方法先回 DAR 3。
 - 属性 3 `{冻结周期, OAD, 存储深度}`（698_parsed 4190–4218）持久化在
   `dcu_freeze_attr3(_meta)`；调度器按 (OI, 条目) 独立周期，方法 3/4/5/7/8 已实现。
 - GetRecord 由 `dcu_698_record.c::dcu_698_record_begin/row/end` 实现，RSD Selector1/2
@@ -224,6 +227,10 @@ Class 24 标准名单是 3000–3008（3006 断流、3007 功率反向、3008 �
 300C–3010 属于 Class 7，不在 Class 24。产品只实现 3000/3005（失压/过流），属性
 A2 关联 OAD 数组、A3 四表计数、A4、A6、A11/A12/A14；A5 因结构随 OI 变化且未存储
 回 DAR 5。Class 7 的目录 OI（3009..）在产品无对象行：resolver 回 DAR 6（D3-08 单测），主站请求因不在 ACL 先回 DAR 3（§4.1）。
+
+7.3.7 与 7.3.24 的方法集合都是 1/2/4/5（无 3）：3000/3005 的方法 3 在
+`dcu_698_check_call` 回 DAR 4，方法 2/4/5 类定义但无处理器回 DAR 5，方法 1 仍执行
+复位；Class 7 无实例，同一判定由 `dcu_698_class_defines_method` 表达。
 
 ### 8.5 Class 20 与 ACL 加载
 
