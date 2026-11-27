@@ -128,13 +128,22 @@ and leaves the pile array byte-identical. Count 31 leaves assigned[30] at its
 sentinel. A6b pins count 0 with a non-NULL piles/assigned pair as legal:
 remaining 70 (limit 100, offline 30), idle 0, no_weight true only for AVG.
 
+The plan's post-validation sub-module BAD_CONFIG propagation checks are
+defensive and unreachable for any input that passes `plan_valid`. A 500k
+valid-input differential found 0 sub-module rejections, and removing every
+propagation check leaves the suite 8/8 green. The checks stay as defense;
+this suite does not exercise them and no invariant claims they are tested.
+
 A7 generates 10,000 deterministic groups with strategy uniform over the three
 values, count in {0, 1, 30}, and fields including 0, subnormal/tiny, ties and
 offline/invalid piles. Each case must match a separately written direct
 composition of the same sub-modules in the same order, and must hold the
 invariants: finite non-negative assigned, finite non-negative remaining,
 no_weight false for non-AVG, idle_count 0 for FOLLOW_NEED, zeroed outputs on
-BAD_CONFIG, and unchanged piles. Result 0 failing cases, 0 violations.
+BAD_CONFIG, and unchanged piles. Result 0 failing cases, 0 violations. The
+oracle reuses the four sub-modules, so it is a composition oracle and is not
+independent of sub-module semantics. Generated cases are all valid inputs;
+A7's BAD_CONFIG branch is never entered.
 
 ## Acceptance commands and raw outputs
 
@@ -172,18 +181,28 @@ rc=0
 Direct treatment run (`/tmp/p5-03c-ev-alloc-plan-verify/green-run.log`):
 
 ```
+[==========] tests: Running 8 test(s).
+[ RUN      ] test_a1_fcfs_then_base
 A1 strategy=FCFS count=2 limit=100 offline=0
   first_pass(status=0 no_weight=0)=[5, 5] base=ran
   status=0 remaining=80 idle=0 no_weight=0 final=[10, 10]
+[       OK ] test_a1_fcfs_then_base
+[ RUN      ] test_a2_avg_then_base
 A2 strategy=AVG count=2 limit=100 offline=0
   first_pass(status=0 no_weight=0)=[10, 30] base=ran
   status=0 remaining=60 idle=0 no_weight=0 final=[10, 30]
+[       OK ] test_a2_avg_then_base
+[ RUN      ] test_a3_follow_need_skips_base
 A3 strategy=FOLLOW_NEED count=2 limit=100 offline=0
   first_pass(status=0 no_weight=0)=[0, 99] base=skipped
   status=0 remaining=1 idle=0 no_weight=0 final=[0, 99]
+[       OK ] test_a3_follow_need_skips_base
+[ RUN      ] test_a4_follow_need_idle_min
 A4 strategy=FOLLOW_NEED count=1 limit=100 offline=20
   first_pass(status=0 no_weight=0)=[5] base=skipped
   status=0 remaining=75 idle=0 no_weight=0 final=[5]
+[       OK ] test_a4_follow_need_idle_min
+[ RUN      ] test_a5_strategy_selection
 A5 FCFS strategy=FCFS count=2 limit=60 offline=0
   first_pass(status=0 no_weight=0)=[0, 60] base=ran
   status=0 remaining=0 idle=0 no_weight=0 final=[0, 60]
@@ -193,7 +212,42 @@ A5 AVG strategy=AVG count=2 limit=60 offline=0
 A5 FOLLOW_NEED strategy=FOLLOW_NEED count=2 limit=60 offline=0
   first_pass(status=0 no_weight=0)=[30, 30] base=skipped
   status=0 remaining=0 idle=0 no_weight=0 final=[30, 30]
+[       OK ] test_a5_strategy_selection
+[ RUN      ] test_a6_bad_config
+A6 NULL io -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 NULL piles -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 NULL assigned -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 count 31 -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 strategy 3 -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 strategy -1 -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 NaN limit -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 inf limit -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 negative limit -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 negative offline -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 NaN need -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 negative need -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 negative rated -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 NaN min -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 negative real power -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 inf real power -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 negative time A -> BAD_CONFIG, outputs zeroed, piles unchanged
+A6 negative time B -> BAD_CONFIG, outputs zeroed, piles unchanged
+[       OK ] test_a6_bad_config
+[ RUN      ] test_a6b_empty_table_ok
+A6b empty strategy=FCFS count=0 limit=100 offline=30
+  first_pass(status=0 no_weight=0)=[] base=ran
+  status=0 remaining=70 idle=0 no_weight=0 final=[]
+A6b empty strategy=AVG count=0 limit=100 offline=30
+  first_pass(status=0 no_weight=1)=[] base=ran
+  status=0 remaining=70 idle=0 no_weight=1 final=[]
+A6b empty strategy=FOLLOW_NEED count=0 limit=100 offline=30
+  first_pass(status=0 no_weight=0)=[] base=skipped
+  status=0 remaining=70 idle=0 no_weight=0 final=[]
+[       OK ] test_a6b_empty_table_ok
+[ RUN      ] test_a7_property_10k
 A7 property cases=10000 failing_cases=0 failures=0
+[       OK ] test_a7_property_10k
+[==========] tests: 8 test(s) run.
 [  PASSED  ] 8 test(s).
 ```
 
@@ -220,6 +274,17 @@ because zeroing its first pass raises base availability from 90 to 100, and
 the need fill needs only 20, so it reconstructs [10, 10]/80 identically.
 A5's FCFS [0, 60] becomes [1, 1], so the mutation is still caught. See
 deviations.
+
+## Interrogation follow-up (2026-11-28)
+
+An independent differential of 500k valid and 200k invalid inputs found 0
+behavior mismatches. It also found that no input passing `plan_valid` reaches
+a sub-module BAD_CONFIG (0 hits). The propagation checks are therefore
+defensive and unreachable for post-validation inputs, and removing every one
+of them leaves 8/8 green. They stay in the code as defense, and the ticket
+invariant is amended to say so. A7's oracle reuses the same four sub-modules,
+so it is a composition oracle, not independent of sub-module semantics, and
+its BAD_CONFIG branch is never generated.
 
 ## Guards
 
@@ -253,7 +318,16 @@ All run from the worktree with `python3 ci/scripts/<name>.py --root .`
    still has need 1/min 5, its output is 0, and base would raise it to 1.
 4. Mutation (d) reddens A5/A7 rather than the ticket's A1, as explained
    above. The mutation still proves base consumes the first-pass assigned.
-5. The implementation diff is 1,019 inserted lines, above the ticket's
+5. Mutation (c) reddens A2, A5, A6b and A7, not A6. A6's cases fail
+   `plan_valid` before the AVG module runs, and the plan's reject path zeroes
+   `no_weight` independently, so dropping the AVG pass-through cannot change
+   A6. The ticket A8 text is corrected accordingly.
+6. The ticket A8 (e) wording "strategy enum defaults to FCFS" is vacuous as
+   written. `plan_valid` rejects any strategy outside the enum before dispatch,
+   so a bad enum never reaches a FCFS default. The meaningful substitute used
+   here is a valid FOLLOW_NEED dispatched to FCFS, which reddens A3, A4, A5
+   and A7. The ticket A8 text is corrected accordingly.
+7. The implementation diff is 1,019 inserted lines, above the ticket's
    expected under 400. The test file is 730 lines, dominated by the A6
    trigger matrix and the 10k direct-composition property oracle. No gate
    enforces the line expectation.
