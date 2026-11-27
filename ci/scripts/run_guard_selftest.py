@@ -1869,6 +1869,7 @@ def main():
         "check_dcu_698_catalog.py",
         "check_iems_control_slave.py",
         "check_iems_stdout_line_buffered.py",
+        "check_iems_strategy_classification.py",
         "check_acceptance_wrapper_signals.py",
         "check_doc_references.py",
         "check_guard_path_independence.py",

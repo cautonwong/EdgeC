@@ -35,6 +35,7 @@ add_library(iems_app_lib STATIC
     iems_microgrid_coordinator.c
     iems_tou_demand.c
     iems_soc_keep.c
+    iems_strategy_priority.c
     iems_pcs_controller.c
     iems_bms_cluster_engine.c
     iems_multi_pcs_dispatcher.c
