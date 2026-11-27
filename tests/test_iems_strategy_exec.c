@@ -200,6 +200,26 @@ static void test_a1_basic_write_and_deadband_boundary(void **state) {
     assert_int_equal(out.map[0].status, IEMS_STRATEGY_EXEC_SKIPPED_DEADBAND);
     assert_int_equal(fake.writes, 3);
 
+    /* Exact-representable equality (deadband 0.5, last 50.0, value 50.5):
+     * |diff| == deadband, so the strict > must not write. One ulp above writes.
+     * This is the boundary that separates > from >= without float rounding. */
+    iems_strategy_exec_map_t exact_maps[1] = {map_at(APP_BASE + 100, 8, 0.5, 0)};
+    iems_strategy_exec_config_t exact_cfg = make_cfg(&fake, exact_maps, 1, 0);
+    iems_strategy_exec_storage_t exact_storage;
+    iems_strategy_exec_t *exact = must_create(&exact_storage, &exact_cfg);
+    fake.read_value = 50.0;
+    assert_int_equal(tick_log(exact, &fake, 2000, &out), 0);
+    assert_int_equal(out.map[0].status, IEMS_STRATEGY_EXEC_WROTE);
+    fake.read_value = 50.5;
+    assert_int_equal(tick_log(exact, &fake, 2001, &out), 0);
+    assert_int_equal(out.map[0].status, IEMS_STRATEGY_EXEC_SKIPPED_DEADBAND);
+    int writes_before_exact = fake.writes;
+    fake.read_value = nextafter(50.5, 51.0);
+    assert_int_equal(tick_log(exact, &fake, 2002, &out), 0);
+    assert_int_equal(out.map[0].status, IEMS_STRATEGY_EXEC_WROTE);
+    assert_int_equal(fake.writes, writes_before_exact + 1);
+    iems_strategy_exec_destroy(exact);
+
     iems_strategy_exec_destroy(exec);
 }
 
