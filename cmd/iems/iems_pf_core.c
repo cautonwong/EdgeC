@@ -67,7 +67,17 @@ static bool running_verdict_apply(const iems_pf_cycle_decision_t *cycle, size_t 
 }
 
 void iems_pf_core_reset_command(iems_pf_core_state_t *st) {
-    (void)st; /* red scaffold: the reset body lands with the green commit */
+    if (!st) return;
+    st->cycle.q_cmd_model = 0.0;
+    st->cycle.q_last_cmd = 0.0;
+    st->cycle.q_cmd_model_prev = 0.0;
+    st->cycle.q_pcc_prev_eval = 0.0;
+    st->cycle.overshoot.cross_count = 0;
+    st->cycle.overshoot.q_need_prev = 0.0;
+    st->cycle.gate.hold_since_s = 0;
+    st->cycle.gate.settle_since_s = 0;
+    st->cycle.gain_id_ready = false;
+    st->cycle.skip_overshoot = false;
 }
 
 iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_pf_core_cfg_t *cfg,

@@ -33,6 +33,16 @@
  * cfg cycle_s is authoritative. ctx->stepped and ctx->last_step_ms are
  * adapter-owned; the caller only zero-initializes the ctx.
  *
+ * Target reset (PF-fix-B rule 1, v3 :967-990): the adapter caches the
+ * fallback-applied pf_target the core sees (|x| < 0.8 or > 1.0 ->
+ * sign*0.97). A change > 0.001 arms pending_target_reset; the next core beat
+ * calls iems_pf_core_reset_command() and republishes 0 as OK with PCS_Q,
+ * reason "pf:target-reset", committed false and out_count 0. The beat after
+ * re-decides on the new target. A hold beat between the change and that beat
+ * still republishes the old command. Other cfg fields rebuild the derived
+ * cfg without a reset. last_target, have_target and pending_target_reset are
+ * adapter-owned; the caller only zero-initializes them.
+ *
  * Disable (v3 thread :1052-1058): !auto_mode or ctx->enabled false parks the
  * decision state DISABLED and clears ctx->core.cycle.q_cmd_model/q_last_cmd,
  * so a re-enable starts from zero. The core DISABLED branch does the same for
@@ -51,8 +61,12 @@
  * auto_mode, ctx->enabled is false, or the core is DISABLED; otherwise OK with
  * PCS_Q as the only bit, pcs_q_kvar = the core's q_target (the model command,
  * not the delivery estimate) and reason "pf:running", "pf:standby",
- * "pf:fault" or "pf:hold" from the core status or the paced beat. It never
- * writes the P, PV, PF or EV bits.
+ * "pf:fault", "pf:hold" from the core status or the paced beat, or
+ * "pf:target-reset" on the reset beat. It never writes the P, PV, PF or EV
+ * bits.
+ *
+ * FAULT recovery reads in->system.any_pcs_online (at least one PCS usable),
+ * never all_online, so one offline PCS cannot hold PF in FAULT.
  * ts_ms is the port clock. now_s = clock.ts_ms / 1000 + 1 (a uniform offset,
  * so interval differences are preserved); ts_ms 0 and 999 map to 1 instead
  * of tripping the core's now_s == 0 guard.

@@ -79,7 +79,8 @@ typedef struct {
 /**
  * @brief evaluate 的调用方端口: 旧快照缺的配置/时钟/电网采样与已组装的 group
  *
- * 每拍快照除 cfg/now_ms/grid q/s/pf/online/all_online/group 外与旧入口相同.
+ * 每拍快照除 cfg/now_ms/grid q/s/pf/online/all_online/any_pcs_online/group
+ * 外与旧入口相同.
  * group == NULL 时使用协调器自建的经济+防逆流两槽组; 非 NULL 时整体替换默认组,
  * 槽位指针归调用方所有 (economic/anti_rev 用 iems_coordinator_*_strategy(coord)
  * 构造). 缺 economic/anti_rev 就没有 P 控制, target_pcs_power_kw 保持上一拍;
@@ -87,14 +88,17 @@ typedef struct {
  * cfg != NULL 时 now_ms 必须 > 0; 违反返回 -1 且不写 coord、不调 group.
  *
  * 零值端口不是"未提供": grid_online/all_online 为 false 表示离线, PF 会进
- * FAULT. 先 IEMS_COORDINATOR_CYCLE_PORT_INIT 起步, 再填 cfg/now/grid/group.
+ * FAULT; any_pcs_online 为 false 表示没有可用 PCS, 同样进 FAULT. 先
+ * IEMS_COORDINATOR_CYCLE_PORT_INIT 起步, 再填 cfg/now/grid/group.
+ * all_online 表示全部在线, any_pcs_online 表示至少一台可用; PF 恢复只看后者.
  *
  * 槽位适配器是进程级单例; 一个进程只跑一个 coordinator 及一组 PF/EV ctx,
  * 双实例会串线.
  * 固定字段: clock.utc_s/weekday 恒 0, plan 恒 NULL, auto_mode 恒 true; 当前
  * 无消费者, 调用方自写策略不得依赖.
  * port == NULL 时 grid q/s/pf 回退 0、online/all_online 回退 1、ts 回退 0、
- * cfg 回退 NULL; 默认两槽不读这些字段, 所以该回退不可经默认组观测.
+ * cfg 回退 NULL, system.any_pcs_online 保持 0; 默认两槽不读这些字段, 所以该
+ * 回退不可经默认组观测.
  */
 typedef struct {
     double grid_q_kvar;
@@ -102,15 +106,16 @@ typedef struct {
     /* 电网表视在功率 (kVA): 与 q/pf 同一电网表采样, EV 过载判断的唯一来源 */
     double grid_s_kva;
     bool grid_online;   /* 0/1; 零值 false 是离线, 不是"未提供" */
-    bool all_online;    /* 0/1; 零值 false 是离线, 不是"未提供" */
-    bool any_pcs_online; /* 0/1; 至少一台 PCS 可用 */
+    bool all_online;    /* 0/1; 全部在线; 零值 false 是离线, 不是"未提供" */
+    bool any_pcs_online; /* 0/1; 至少一台 PCS 可用 (PF FAULT 恢复只看它) */
     uint64_t now_ms;    /* cfg != NULL 时必须 > 0 */
     const iems_strategy_config_t *cfg;  /* NULL -> in.cfg = NULL */
     const iems_strategy_group_t *group; /* NULL -> 协调器两槽 */
 } iems_coordinator_cycle_port_t;
 
 /* 零值端口表示离线; 起步用它再填 cfg/now/grid/group. */
-#define IEMS_COORDINATOR_CYCLE_PORT_INIT { .grid_online = true, .all_online = true }
+#define IEMS_COORDINATOR_CYCLE_PORT_INIT \
+    { .grid_online = true, .all_online = true, .any_pcs_online = true }
 
 /**
  * @brief 初始化微电网多能协同协调器
@@ -163,11 +168,12 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
                                             size_t period_count);
 
 /**
- * @brief 带调用方端口的周期评估: 同一快照 + cfg/单调时钟/grid q/pf/online/all_online/group
+ * @brief 带调用方端口的周期评估: 同一快照 + cfg/单调时钟/grid q/pf/online/
+ * any_pcs_online/group
  *
  * port == NULL 时与 iems_coordinator_evaluate_cycle_periods 完全同行为.
  * port != NULL 时: clock.ts_ms = now_ms, grid.q_kvar/s_kva/pf/online,
- * system.all_online 与 in.cfg 取自端口; consumer_ctx 恒为协调器自建的 period 表上下文.
+ * system.all_online/any_pcs_online 与 in.cfg 取自端口; consumer_ctx 恒为协调器自建的 period 表上下文.
  * port->cfg != NULL && port->now_ms == 0 返回 -1, 不写 coord、不调 group.
  * 每拍至多一次 group_step; apply_group 按位采用 P/PV/Q/EV, 旧入口忽略其返回值.
  */

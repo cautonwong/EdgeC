@@ -85,6 +85,16 @@ static void cfg_update(iems_pf_strategy_ctx_t *ctx, const iems_strategy_config_t
     ctx->have_cfg = true;
 }
 
+/* v3 pf_load_config target fallback, mirrored so the change detector compares
+ * the value the core actually resolves (iems_pf_decision.c). */
+static double pf_target_effective(double target) {
+    const double magnitude = fabs(target);
+    if (magnitude < 0.8 || magnitude > 1.0) {
+        return target < 0.0 ? -IEMS_PF_DEFAULT_PF_TARGET : IEMS_PF_DEFAULT_PF_TARGET;
+    }
+    return target;
+}
+
 static iems_strategy_result_t pf_step(void *self, const iems_strategy_input_t *in,
                                       iems_strategy_output_t *out) {
     if (!out) return IEMS_STRAT_BAD_CONFIG;
@@ -120,6 +130,16 @@ static iems_strategy_result_t pf_step(void *self, const iems_strategy_input_t *i
 
     cfg_update(ctx, in->cfg);
 
+    /* Rule 1: cache the effective target and arm a reset on a real change.
+     * A hold beat still republishes the old command; the next core beat
+     * performs the reset (v3 :967-990). */
+    const double target = pf_target_effective(in->cfg->u.pf.pf_target);
+    if (ctx->have_target && fabs(target - ctx->last_target) > 0.001) {
+        ctx->pending_target_reset = true;
+    }
+    ctx->last_target = target;
+    ctx->have_target = true;
+
     /* Rule 2: v3 runs the PF state machine once per control_cycle_s. Between
      * beats the adapter republishes the held model command; it never advances
      * the core, its state or last_step_ms. */
@@ -140,6 +160,22 @@ static iems_strategy_result_t pf_step(void *self, const iems_strategy_input_t *i
     ctx->stepped = true;
     ctx->last_step_ms = now_ms;
 
+    if (ctx->pending_target_reset) {
+        ctx->pending_target_reset = false;
+        iems_pf_core_reset_command(&ctx->core);
+        if (ctx->core.decision.state == IEMS_PF_STATE_DISABLED) {
+            out->result = IEMS_STRAT_IDLE;
+            return out->result;
+        }
+        /* v3 :985-990 actively sends 0 and clears the old anchor; the next
+         * beat re-decides on the new target. */
+        out->result = IEMS_STRAT_OK;
+        out->setpoints.valid_mask = IEMS_STRAT_OUT_PCS_Q;
+        out->setpoints.pcs_q_kvar = 0.0;
+        out->reason = "pf:target-reset";
+        return out->result;
+    }
+
     iems_pf_alloc_out_t shadow[IEMS_PF_ALLOC_MAX_UNITS];
     iems_pf_core_input_t core_in = {
         .now_ms = in->clock.ts_ms,
@@ -148,7 +184,7 @@ static iems_strategy_result_t pf_step(void *self, const iems_strategy_input_t *i
         .q_kvar = in->grid.q_kvar,
         .pf = in->grid.pf,
         .meter_online = in->grid.online != 0,
-        .pcs_online = in->system.all_online != 0,
+        .pcs_online = in->system.any_pcs_online != 0,
         .q_avail_kvar = ctx->q_avail_kvar,
         .units = ctx->units,
         .unit_count = ctx->unit_count,

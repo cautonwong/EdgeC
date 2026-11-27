@@ -143,7 +143,12 @@ typedef struct {
 iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_pf_core_cfg_t *cfg,
                                           const iems_pf_core_input_t *in);
 
-/* Target-change reset (PF-fix-B rule 1). */
+/* Target-change reset (v3 strategy_pf_ctrl.c:967-990): clears the carried
+ * command trio q_cmd_model/q_last_cmd/q_cmd_model_prev, the gain pair sample
+ * q_pcc_prev_eval, the overshoot state, both gate timers, gain_id_ready and
+ * skip_overshoot. Keeps the identified gain (plant_gain_id/gain_ever_id), the
+ * settle tracker, q_load_estimate, the decision state and the safety state.
+ * The caller publishes 0 on that tick. NULL st is a no-op. */
 void iems_pf_core_reset_command(iems_pf_core_state_t *st);
 
 #ifdef __cplusplus

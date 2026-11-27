@@ -13,7 +13,11 @@
  * Here SOC override skips economic and anti_rev only; PF still runs and
  * merges Q.
  *
- * P channel: exactly one source, soc_keep or economic (through anti_rev).
+ * P channel: exactly one source, soc_keep or economic (through anti_rev). The
+ * adopted P output owns only P and PV: every other valid bit is stripped and
+ * pcs_q_kvar/pf_target/ev_limit_kw are zeroed before the PF/EV slots merge, so
+ * a P source cannot reach the Q, PF or EV channel (PF-fix-B rule 3). P and PV
+ * bits and values pass through unchanged.
  * Q channel: PF merges only pcs_q_kvar and the IEMS_STRAT_OUT_PCS_Q bit; P,
  * PV and EV bits and the reason are never changed by PF.
  * EV channel: ev is called once after PF and merges only the

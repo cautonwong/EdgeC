@@ -76,6 +76,15 @@ iems_strategy_result_t iems_strategy_group_step(const iems_strategy_group_t *g,
         final->setpoints.ts_ms = in->clock.ts_ms;
     }
 
+    /* PF-fix-B rule 3: the adopted P source owns only P/PV. Strip every other
+     * channel bit and zero those values before the PF/EV slots merge, so Q/PF
+     * and EV can only come from their own slots. */
+    final->setpoints.valid_mask &=
+        (uint32_t)(IEMS_STRAT_OUT_PCS_P | IEMS_STRAT_OUT_PV_LIMIT);
+    final->setpoints.pcs_q_kvar = 0.0;
+    final->setpoints.pf_target = 0.0;
+    final->setpoints.ev_limit_kw = 0.0;
+
     /* PF is independent of the P channel: only the Q bit and Q value merge. */
     if (g->pf != NULL) {
         iems_strategy_output_t q;

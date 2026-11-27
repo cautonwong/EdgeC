@@ -778,15 +778,16 @@ static void test_b1_target_reset(void **state) {
     assert_true(fabs(f.ctx.core.cycle.q_load_estimate - 7.0) < NEAR);
     assert_int_equal(f.ctx.core.cycle.safety.noresp_count, 3u);
 
-    /* Next beat re-decides on 0.85; hand calc in verify.md: q=40 is in band,
-     * ff = 7 - 40 = -33, g_use 1.0, q_avail ramp 50*0.03 = 1.5 -> -1.5. */
+    /* Next beat re-decides on 0.85 and never republishes 10. Hand calc in
+     * verify.md: q_load_estimate = q_pcc + q_last = 40 + 0 = 40, q_target 40
+     * (in band), ff = 0, q_fb = 0, m = 0 -> dispatched 0. */
     f.in.clock.ts_ms = 4000;
     rc = step_once(&f, &out);
     report("B1-redecide", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
     assert_string_equal(out.reason, "pf:running");
-    assert_true(fabs(out.setpoints.pcs_q_kvar + 1.5) < NEAR);
-    assert_true(fabs(f.ctx.core.cycle.q_cmd_model + 1.5) < NEAR);
+    assert_true(out.setpoints.pcs_q_kvar == 0.0);
+    assert_true(f.ctx.core.cycle.q_cmd_model == 0.0);
     assert_true(dispatched(&f));
 
     /* The cached target is the fallback value: these all resolve to 0.97 and
@@ -875,7 +876,7 @@ static void test_b3_fault_recovery_any_pcs_online(void **state) {
     assert_int_equal(rc, IEMS_STRAT_OK);
     assert_string_equal(out.reason, "pf:standby");
     assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_STANDBY);
-    assert_true(f.ctx.last_committed);
+    assert_true(f.ctx.core.cycle.q_cmd_model == 0.0);
 
     fix_init(&f);
     f.ctx.core.decision.state = IEMS_PF_STATE_FAULT;

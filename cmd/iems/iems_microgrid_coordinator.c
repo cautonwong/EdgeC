@@ -171,6 +171,9 @@ int iems_coordinator_evaluate_cycle_periods_port(
     in.system.ev_p_kw = p_ev;
     in.system.soc_pct = battery_soc;
     in.system.all_online = (uint8_t)((port && !port->all_online) ? 0u : 1u);
+    /* The old entry has no any-PCS signal and keeps 0; the default two slots
+     * do not read it. */
+    in.system.any_pcs_online = (uint8_t)(port && port->any_pcs_online);
     in.limits.transformer_kva = coord->transformer_capacity_kva;
     in.limits.demand_limit_kw = coord->demand_limit_kw;
     in.limits.anti_reverse_kw = coord->anti_reverse_deadband_kw;
