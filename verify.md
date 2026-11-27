@@ -1,72 +1,66 @@
-# P5-03c slice EV-setpoints verify: pure v3 setpoint mapping (2026-11-28 night batch)
+# P5-03c slice EV-alloc-follow-need verify: pure v3 ratio allocation (2026-11-28 night batch)
 
-Worktree `/tmp/iems-p5-03c-ev-setpoints/wt`, branch
-`worktree-P5-03c-ev-setpoints`, base `integration-night-2026-11-27`
+Worktree `/tmp/iems-p5-03c-ev-alloc-follow-need/wt`, branch
+`worktree-P5-03c-ev-alloc-follow-need`, base `integration-night-2026-11-27`
 `b51a4c38`. Not pushed, not merged. New files only: the module header and
-source, the test, and one registration block in each of the two CMakeLists.
-No existing module is touched.
+source, the test, one registration line in each of the two CMakeLists, and
+this verify file.
 
-- Red commit `2cb5fbec`: contract header, stub returning OK without writing,
-  A1-A6 tests including the 10k property case, both CMake registrations.
-- Green commit `d606ed2b`: the mapping implementation.
-- Comment fix `24234559`: v3 sub-line references corrected, no behavior
-  change; focused run green again.
-- This verify file is committed after `24234559`. It replaces the tracked
-  EV-alloc-base `verify.md` inherited from `b51a4c38`; that slice's evidence
-  remains in git history.
+- Red commit `33ba472a`: contract header, stub returning OK without writing,
+  A1-A8 tests including the 10k property case, both CMake registrations.
+- Green commit `20032fec`: the FOLLOW_NEED implementation.
+- Style commit `6019c5f0`: clang-format only; direct run 9/9 green after it.
 
 ## Goal
 
-Migrate the decision half of live v3 EV charging-pile power control into one
-pure `iems_ev_setpoints_plan(io)`: given each pile's `valid`, `offline`,
-`assigned_kw`, `rated_kw` and `offline_power_kw`, plus whether control is
-enabled, report per pile whether to write SET_POWER and with what kW. The
-caller keeps the device write. Allocation, strategy, base, IO, device
-writes, threads, config and coordinator wiring stay out.
+Migrate the FOLLOW_NEED arm of live v3
+`src/ems/evhub_management.c` into one pure
+`iems_ev_alloc_follow_need(io)` that shares a site limit by each online
+pile's live need, caps at rated power, zeroes a share below minimum, and gives
+an idle or non-allocatable pile its minimum. The base three stages, strategy
+selection, IO, device writes, threads and the coordinator stay out.
 
 ## Live v3 source and mapping
 
 `/home/edge/iems_v3/src/ems/evhub_management.c`:
 
-- `:704-717` `set_dc_charger_power`, the control-enabled write:
-  - `:708-711` valid and not offline: write `assigned_power`.
-  - `:712-715` valid and offline: write `offline_power`.
-  - no else: invalid piles are not written.
-- `:719-735` `set_dc_charger_to_rated_power`, the NO_STRATEGY write:
-  - `:724-729` valid and not offline: write `rated_power`.
-  - `:730-733` valid and offline: write `offline_power`.
-  - no else: invalid piles are not written.
-
-The EdgeC mapping keeps both arms and both offline arms:
-
-| pile | control enabled | write | value |
-| --- | --- | --- | --- |
-| valid, online | true | true | `assigned_kw` |
-| valid, online | false | true | `rated_kw` |
-| valid, offline | either | true | `offline_power_kw` |
-| invalid | either | false | 0 |
+- `:737-771` `assign_dc_charger_power_by_ratio`: the strategy migrated here.
+- `:742` the loop allocates only `valid && offline == false` piles.
+- `:744` the ratio condition uses `need_power > 0 && power_limit > 0 &&
+  total_PCU_need_power > 0`. The total is a cached context field; the ticket
+  replaces it with a live sum over the participating piles.
+- `:746-747` `ratio = need / total`, then `power = ratio * limit` (divide
+  first, so `ratio <= 1`).
+- `:748-755` `power > rated` caps at rated; else `power < min` writes
+  `MIN_CHARGER_SET_POWER`; else keeps power. `MIN_CHARGER_SET_POWER` is
+  `0.0f` (`evhub_management.h:13`), so a below-min share writes 0.
+- `:763-768` the else branch (need 0, limit 0 or total 0) writes `min_power`.
+- `:789-833` `do_power_assign` calls the base stages only for FCFS and
+  weighted average (`strategy != NULL`); FOLLOW_NEED returns after the ratio
+  call at `:820`, so no base pass runs. EdgeC keeps that omission.
 
 ## Data shape
 
-`iems_ev_setpoint_pile_t` carries `valid`, `offline`, `assigned_kw`,
-`rated_kw`, `offline_power_kw`. `iems_ev_setpoints_io_t` carries
-`control_enabled`, the read-only pile array and `count`, and the output
-arrays `write` and `value_kw`. `IEMS_EV_SETPOINTS_MAX_PILES` is 30, from
-`docs/design/strategy-classification.tsv` `ev_allocation`: 120 points/cycle
-at 2 reads + 2 writes per pile, at most 30 piles. The function has no
-state, no allocation and no local arrays.
+`iems_ev_need_pile_t` carries `valid`, `offline`, `need_kw`, `rated_kw` and
+`min_kw`. `iems_ev_alloc_need_io_t` carries the read-only pile array, count,
+`limit_kw` and the caller-owned `assigned_kw` output. `IEMS_EV_NEED_MAX_PILES`
+is 30, from `docs/design/strategy-classification.tsv` `ev_allocation`: 120
+points/cycle at 2 reads + 2 writes per pile, at most 30 piles.
+
+The function is pure: no IO, clock, globals or allocation. Tests print the
+inputs, `total_need`, each ratio, raw power and final assignment.
 
 ## Commands and raw results
 
-All commands ran in `/tmp/iems-p5-03c-ev-setpoints/wt`:
+All commands ran in `/tmp/iems-p5-03c-ev-alloc-follow-need/wt`:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
       -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --target test_iems_ev_setpoints -j"$(nproc)"
+cmake --build build --target test_iems_ev_alloc_follow_need -j"$(nproc)"
 LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib \
-  ctest --test-dir build -R 'test_iems_ev_setpoints' --output-on-failure
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_setpoints
+  ctest --test-dir build -R 'test_iems_ev_alloc_follow_need' --output-on-failure
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_alloc_follow_need
 
 python3 ci/scripts/check_no_dynamic_memory.py --root .
 python3 ci/scripts/check_stack_usage.py --root .
@@ -75,173 +69,158 @@ python3 ci/scripts/check_component_boundary.py --root .
 python3 ci/scripts/check_plane_isolation.py --root .
 ```
 
-Configure rc=0 (`red-configure.log`). Build rc=0 with zero compiler
-warnings in both the red and green builds.
+### Red first (`33ba472a`, stub returns OK and writes nothing)
 
-### Red first (`2cb5fbec`, stub returns OK and writes nothing)
-
-Direct run rc=6, focused ctest rc=8, 6 of 6 tests fail:
+Configure rc=0, build rc=0. Direct run rc=9, all 9 tests fail; focused ctest
+rc=8:
 
 ```
-[==========] tests: Running 6 test(s).
-A6 property cases=10000 failing_cases=6666 failures=465201
-[==========] tests: 6 test(s) run.
+A8 property cases=10000 failing_cases=9664 failures=355626
+[==========] tests: 9 test(s) run.
 [  PASSED  ] 0 test(s).
- 6 FAILED TEST(S)
+ 9 FAILED TEST(S)
 ```
 
-Raw: `/tmp/p5-03c-ev-setpoints-verify/red-build.log`, `red-direct.log`,
-`red-ctest.log`.
+The 336 property cases that pass are count-0 groups, where there is no output
+to disagree. Raw: `/tmp/p5-03c-ev-alloc-follow-need-verify/red-configure.log`,
+`red-build.log`, `red-direct.log`, `red-ctest.log`.
 
-### Green (`d606ed2b`, rerun at `24234559`)
+### Green (`20032fec`, style rerun at `6019c5f0`)
 
-Direct rc=0 and focused ctest rc=0, 6 of 6 tests pass:
+Direct run rc=0 and focused ctest rc=0, 9/9 green:
 
 ```
-Test #161: test_iems_ev_setpoints ...........   Passed    0.01 sec
+A8 property cases=10000 failing_cases=0 failures=0
+[==========] tests: 9 test(s) run.
+[  PASSED  ] 9 test(s).
+
+1/1 Test #161: test_iems_ev_alloc_follow_need ...   Passed    0.01 sec
 100% tests passed, 0 tests failed out of 1
 ```
 
-```
-[==========] tests: 6 test(s) run.
-[  PASSED  ] 6 test(s).
-A6 property cases=10000 failing_cases=0 failures=0
-```
-
 Raw: `green-build.log`, `green-direct.log`, `green-ctest.log`,
-`final-build.log`, `final-ctest.log`. Repeated direct runs under
-`-DCOVERAGE=ON` print a benign gcov note
-(`overwriting an existing profile data with a different timestamp`); the
-exit code stays 0 and the focused ctest result is unaffected.
-
-The fixed vectors print per-pile inputs and outputs:
+`style-build.log`, `style-direct.log`, `final-direct.log`, `final-ctest.log`.
+Every vector prints each pile in and out, for example A1:
 
 ```
-A1 control=1 count=3
-  pile[0] valid=1 offline=0 assigned=7.000 rated=22.000 offline_power=0.000 -> write=1 value=7.000
-  pile[1] valid=1 offline=1 assigned=7.000 rated=22.000 offline_power=3.000 -> write=1 value=3.000
-  pile[2] valid=0 offline=0 assigned=7.000 rated=22.000 offline_power=3.000 -> write=0 value=0.000
-A2 control=0 count=3
-  pile[0] valid=1 offline=0 assigned=7.000 rated=22.000 offline_power=0.000 -> write=1 value=22.000
-  pile[1] valid=1 offline=1 assigned=7.000 rated=22.000 offline_power=3.000 -> write=1 value=3.000
-  pile[2] valid=0 offline=0 assigned=7.000 rated=22.000 offline_power=3.000 -> write=0 value=0.000
-A3 control=1 count=1
-  pile[0] valid=1 offline=0 assigned=0.000 rated=22.000 offline_power=0.000 -> write=1 value=0.000
-A4 control=0 count=1
-  pile[0] valid=1 offline=1 assigned=7.000 rated=22.000 offline_power=3.000 -> write=1 value=3.000
+A1 count=2 limit=100 total_need=40
+  in pile[0] valid=1 offline=0 need=10 rated=50 min=0
+  in pile[1] valid=1 offline=0 need=30 rated=20 min=0
+  status=0
+  out pile[0] ratio=0.25 power=25 assigned=25
+  out pile[1] ratio=0.75 power=75 assigned=20
 ```
 
-## Independent expectations (hand calculation)
+## Hand-derived expectations, before the implementation ran
 
-Derived from the ticket rules and the v3 lines above, before looking at any
-implementation output.
+Only the ticket rules and v3 lines above were used. A1-A8 literals were
+written into the red test commit before any green code existed.
 
-A1, control enabled:
-
-- pile 0: valid, online. Rule says write `assigned`; `assigned=7`, so
-  `write=true, value=7`.
-- pile 1: valid, offline. Rule says write `offline_power` regardless of
-  control; `offline_power=3`, so `write=true, value=3`.
-- pile 2: invalid. v3's if-chains have no else, so `write=false, value=0`.
-- Expected `{(true,7), (true,3), (false,0)}`.
-
-A2, control disabled:
-
-- pile 0: valid, online, NO_STRATEGY arm writes `rated`; `rated=22`, not
-  `assigned=7`, so `write=true, value=22`.
-- pile 1: valid, offline; `offline_power=3` in both modes, so
-  `write=true, value=3`.
-- pile 2: invalid, `write=false, value=0`.
-- Expected `{(true,22), (true,3), (false,0)}`.
-
-A3, control enabled, valid online, `assigned=0`:
-
-- The write decision comes from validity, not from the value. `assigned=0`
-  is a real setpoint, so `write=true, value=0`.
-
-A4, control disabled, valid offline, `offline_power=3`, `rated=22`:
-
-- The offline arm ignores `control_enabled` and writes `offline_power=3`,
-  not `rated=22`. Expected `write=true, value=3`.
-
-A5 and A6 follow the same reading. A5 covers NULL io/piles/write/value,
-count 31 (only entries 0-29 cleared, entry 30 untouched), NaN, +inf, -inf
-and -1 on each of `assigned_kw`, `rated_kw`, `offline_power_kw`, a bad
-field on an offline and on an invalid pile, and `count=0`. A6 runs 10,000
-deterministic random cases over 0, 1 and 30 piles, both control modes and
-boundary values `{0, -0, 0.001, 0.5, 7, 22, 1e12, 3e38}`. It checks the
-spec oracle, `write == valid`, invalid value 0, determinism over two runs,
-control flip for the offline arm, outputs outside `count` untouched, and
-the pile array byte-identical. The property oracle is the same spec
-reading as the module; the independent evidence is the A1-A4 hand vectors
-above, which pin every branch of the mapping separately.
-
-## Mutations (A7)
-
-Each mutation was applied to `iems_ev_setpoints.c`, rebuilt, run directly,
-then restored with `git checkout --` and rebuilt and rerun green. Logs:
-`/tmp/p5-03c-ev-setpoints-verify/mutation-<id>-{build,red,restore-build,green}.log`.
-
-| id | mutation | expected red | observed red | restore |
-| --- | --- | --- | --- | --- |
-| a | control-off branch writes `assigned` instead of `rated` | A2 | A2 + A6, rc=2, 2 failed | 6/6 pass, rc=0 |
-| b | valid offline writes `rated` instead of `offline_power` | A4 | A1, A2, A4 + A6, rc=4, 4 failed | 6/6 pass, rc=0 |
-| c | invalid pile is written (`write=true`, value 0) | A1 (ticket A5/A1) | A1, A2 + A6, rc=3, 3 failed | 6/6 pass, rc=0 |
-| d | skip the write when online `assigned_kw == 0` | A3 | A3 + A6, rc=2, 2 failed | 6/6 pass, rc=0 |
-
-Raw red excerpts:
-
-```
-mutation-a: [  FAILED  ] test_a2_control_disabled_mapping
-            A6 property cases=10000 failing_cases=4047 failures=21524
-mutation-b: [  FAILED  ] test_a1_control_enabled_mapping
-            [  FAILED  ] test_a2_control_disabled_mapping
-            [  FAILED  ] test_a4_offline_ignores_control
-            A6 property cases=10000 failing_cases=4076 failures=44134
-mutation-c: [  FAILED  ] test_a1_control_enabled_mapping
-            [  FAILED  ] test_a2_control_disabled_mapping
-            A6 property cases=10000 failing_cases=4950 failures=155232
-mutation-d: [  FAILED  ] test_a3_zero_assigned_still_writes
-            A6 property cases=10000 failing_cases=3054 failures=18915
-```
-
-After every restore: `A6 property cases=10000 failing_cases=0 failures=0`
-and `[  PASSED  ] 6 test(s).` The final `git status --short` is clean.
-
-## Guards (A8)
-
-All five guards ran at `24234559` with rc=0:
-
-| guard | rc | tail |
+| Vector | Derivation | Expected |
 | --- | --- | --- |
-| `check_no_dynamic_memory.py` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_stack_usage.py` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_alloc_null.py` | 0 | `No violations.` |
-| `check_component_boundary.py` | 0 | `clean. Baseline owners: none` |
-| `check_plane_isolation.py` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+| A1 | total 10+30 = 40; P0 100*(10/40) = 25, rated 50, min 0; P1 100*(30/40) = 75 > rated 20 | [25, 20] |
+| A2 | total 1+99 = 100; P0 100*(1/100) = 1 < min 5 so 0; P1 100*(99/100) = 99, rated 1000 | [0, 99] |
+| A3a | need 0 makes the condition false, idle branch gives min | [5] |
+| A3b | limit 0 makes the condition false, idle branch gives min | [5] |
+| A3c | total 0 makes the condition false, each idle pile gets its own min | [5, 7] |
+| A4 | total 90+10 = 100; P0 200*0.9 = 180 > rated 50; P1 200*0.1 = 20, rated 100 | [50, 20] |
+| A5 | total counts only the online need 10; P0 100*1 = 100 > rated 50; offline and invalid piles are 0. Including the offline need would give 100*10/70 = 14.285714 | [50, 0, 0] |
+| A6a | need == total, so ratio 1 and power == limit 30 | [30] |
+| A6b | power == rated 30, strict `>` does not change the value | [30] |
+| A6c | power == min 30, strict `<` keeps 30 (a `<=` would write 0) | [30] |
+| A7 | NULL io/piles/assigned, count 31, NaN/+Inf/negative limit/need/rated/min: BAD_CONFIG, outputs zeroed over min(count,30), piles untouched; count 30 legal, count 0 legal | status BAD_CONFIG, zeros |
 
-Raw: `guard-<name>.log` in the verify directory.
+A2 note: the ticket names pile 0 need 1 and `total_need=100`; one pile of
+need 1 makes total 1, not 100. A second online pile of need 99 completes the
+named total. Its own share, 99, is asserted too.
 
-## Scope and size
+## Property test (A8)
 
-Production diff at `24234559`: `iems_ev_setpoints.h` 74 added lines and
-`iems_ev_setpoints.c` 53 added lines, 127 total, under the ticket's
-150-line expectation. The test is 436 added lines, mostly the 10k property
-case and the fixed vectors. The two CMakeLists gain 1 and 3 registration
-lines. No other file changes.
+10,000 deterministic cases with a fixed xorshift64 seed. Counts include 0, 1
+and 30 piles (every 991st, 997th and 1000th case) and random 0..30 otherwise.
+Values mix boundary constants, random reals, valid/offline flags and zero
+limits. Per case the test asserts:
 
-## Interpretations and deviations
+- OK status on both calls and bit-identical assigned output on fresh arrays,
+- exact agreement with an independently written spec model,
+- piles are not mutated,
+- invalid or offline piles get exactly 0,
+- participating piles are finite, non-negative and at most `max(rated, min)`,
+- with need 0, limit 0 or total 0 the output is exactly `min`,
+- otherwise the output is the spec branch: `limit*(need/total)` capped at
+  rated, zeroed below min, kept in between.
 
-- `piles == NULL` is BAD_CONFIG even when `count == 0`. The ticket lists
-  NULL piles as a bad-config trigger; "count==0 OK" is read as an empty
-  run with valid pointers. A test pins both sides.
-- On BAD_CONFIG the function clears every non-NULL output array up to
-  `min(count, 30)`; the NULL out array that caused the failure is skipped
-  because it cannot be written. All non-NULL outputs are deterministically
-  zeroed.
-- Validation reads all `count` piles, including invalid and offline ones.
-  A NaN field on an invalid pile is still BAD_CONFIG, matching the base
-  slice convention and the ticket's "any numeric field non-finite".
-- No v3 trajectory comparison, no coordinator or app wiring, no device
-  write, no full ctest/gates/ASAN run, no push. These are the ticket's
-  non-goals.
+Result: `A8 property cases=10000 failing_cases=0 failures=0`.
+
+The model is a second implementation of the same spec. The hand vectors A1-A6
+are the independent expectation; the model scales the checks to 10k inputs.
+
+## Guards (A10)
+
+Final run on the committed tree, all rc=0:
+
+| Guard | rc | Final line |
+| --- | --- | --- |
+| `check_no_dynamic_memory.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+| `check_stack_usage.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+| `check_alloc_null.py --root .` | 0 | `No violations.` |
+| `check_component_boundary.py --root .` | 0 | `clean. Baseline owners: none` |
+| `check_plane_isolation.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+
+Raw: `/tmp/p5-03c-ev-alloc-follow-need-verify/guard-*.log`.
+
+## Mutations (A9)
+
+Each mutation was applied alone to `cmd/iems/iems_ev_alloc_follow_need.c`,
+built, run red, then restored with
+`git checkout -- cmd/iems/iems_ev_alloc_follow_need.c`, rebuilt and run
+green. Every mutant run was a direct run with a non-zero rc; every restored
+run was 9/9 green with 0 property counterexamples. Patch files are the exact
+`git diff` of each mutation.
+
+| # | Mutation | Patch | Red tests | Property counterexamples |
+| --- | --- | --- | --- | --- |
+| a | ratio uses `need / limit` instead of `need / total` | `mutation-a-ratio-need-limit.patch` | A1, A4, A5, A6, A8 | 6994 cases |
+| b | rated cap removed | `mutation-b-drop-rated-cap.patch` | A1, A4, A5, A8 | 5923 cases |
+| c | below-min writes `min` instead of 0 | `mutation-c-below-min-writes-min.patch` | A2, A8 | 6918 cases |
+| d | idle branch writes 0 instead of `min` | `mutation-d-idle-zero.patch` | A3, A8 | 2709 cases |
+| e | `total_need` includes offline piles | `mutation-e-total-includes-offline.patch` | A5, A8 | 4362 cases |
+
+Raw: `mutation-<letter>-build.log`, `mutation-<letter>-run.log`,
+`mutation-<letter>-restore-build.log`, `mutation-<letter>-restore-run.log`.
+Mutant rc values were a=5, b=4, c=2, d=2, e=2; every restore run rc=0.
+
+The ticket requires at least 3 mutations; all 5 named in A9 ran. The A9
+mapping holds: (a) A1 red, (b) A1/A4 red, (c) A2 red, (d) A3 red, (e) A5
+red.
+
+## Deviations, choices and residuals
+
+- The strategy does not run the base three stages. v3 reaches them only for
+  FCFS and weighted average (`evhub_management.c:827-833`); the header and
+  tests keep FOLLOW_NEED on the `:820` path alone.
+- `total_need` is summed inside the function, not read from a cached field,
+  per ticket rule 2. A5 pins the offline exclusion.
+- Negative need is BAD_CONFIG, not the idle branch. v3 would treat `need <= 0`
+  as idle, but ticket rule 5 rejects negative numeric input; the test suite
+  pins the ticket, and a zero need still takes the idle branch.
+- Count 0 with NULL `piles` is BAD_CONFIG because rule 5 rejects NULL piles
+  without a count exception. Count 0 with non-NULL pointers is OK and writes
+  nothing.
+- The comparisons are strict in the ticket order: `power > rated`, else
+  `power < min`. A6b/A6c pin the equality edges.
+- A finite `total_need` can overflow to +inf for extreme legal doubles (for
+  example thirty needs near `DBL_MAX`). The share then becomes 0 and the
+  below-min branch writes 0 or the idle branch writes min; every output stays
+  finite. The ticket sets no total-overflow rule, so none was added.
+- Diff size is 756 added lines (header 76, source 74, tests 602, CMake 4),
+  above the ticket's under-250 expectation. The A7 trigger table, per-pile
+  logging and the 10k model account for it; no gate enforces the number.
+- The style commit is clang-format output only. The focused suite was rerun
+  green after it.
+- Not run, per the ticket's non-goals: full ctest, other gates, ASAN/UBSAN/
+  TSAN, v3 trace parity, coordinator/app wiring, FCFS/avg/base arms.
+- AGENTS.md independent-expectation rule: A1-A8 were written before the green
+  implementation. A verifier should still derive one vector independently,
+  for example A1 [25, 20] or A4 [50, 20], from the ticket and
+  `evhub_management.c:737-771`.
