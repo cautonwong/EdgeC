@@ -16,6 +16,8 @@ void iems_coordinator_init(iems_microgrid_coordinator_t* coord, double transform
     coord->transformer_capacity_kva = (transformer_kva > 0.0) ? transformer_kva : 630.0;
     coord->demand_limit_kw = (demand_limit_kw > 0.0) ? demand_limit_kw : 500.0;
     coord->anti_reverse_deadband_kw = 5.0;  // 5kW 安全防倒送裕度
+    coord->soc_min_pct = 10.0;
+    coord->soc_max_pct = 95.0;
 
     // 默认 PID 参数 (针对 100ms 快速闭环)
     coord->pid_kp = 1.0;
@@ -27,6 +29,15 @@ void iems_coordinator_reset_pid(iems_microgrid_coordinator_t* coord) {
     if (!coord) return;
     coord->pid_integral = 0.0;
     coord->pid_prev_error = 0.0;
+}
+
+int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double min, double max) {
+    if (!coord) return -1;
+    if (!isfinite(min) || !isfinite(max)) return -1;
+    if (min < 0.0 || max > 100.0 || min >= max) return -1;
+    coord->soc_min_pct = min;
+    coord->soc_max_pct = max;
+    return 0;
 }
 
 void iems_coordinator_setup_default_tou(iems_tou_planner_t* planner) {
@@ -91,6 +102,25 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
                                     const iems_tou_planner_t* planner) {
     if (!coord) return -1;
 
+    iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS];
+    size_t period_count = 0;
+    if (planner && planner->is_schedule_enabled) {
+        period_count = planner_to_periods(planner, periods);
+    }
+    return iems_coordinator_evaluate_cycle_periods(coord, p_grid, p_pv, p_load, p_ev, battery_soc,
+                                                   current_hour, current_minute, periods,
+                                                   period_count);
+}
+
+int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord, double p_grid,
+                                            double p_pv, double p_load, double p_ev,
+                                            double battery_soc, uint8_t current_hour,
+                                            uint8_t current_minute,
+                                            const iems_td_period_t* periods,
+                                            size_t period_count) {
+    if (!coord) return -1;
+    if (!periods && period_count > 0u) return -1;
+
     coord->p_grid_kw = p_grid;
     coord->p_pv_kw = p_pv;
     coord->p_load_kw = p_load;
@@ -106,19 +136,13 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
         iems_td_window_average(coord->demand_window_sum, coord->demand_window_samples);
 
     // 1. TOU + 需量的唯一决策源: 每拍一次 iems_td_evaluate
-    iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS];
-    size_t period_count = 0;
-    if (planner && planner->is_schedule_enabled) {
-        period_count = planner_to_periods(planner, periods);
-    }
-
     const iems_td_config_t td_cfg = {
         .periods = periods,
         .period_count = period_count,
         .demand = {.mode = IEMS_TD_DEMAND_LIMIT, .limit_kw = coord->demand_limit_kw},
-        // 模块在 target <= floor 时禁放、>= ceiling 时禁充，等价旧 SOC 门限
-        .soc_min_pct = 10.0,
-        .soc_max_pct = 95.0,
+        // 模块在 target <= floor 时禁放、>= ceiling 时禁充；per-slot 边界在模块内收窄
+        .soc_min_pct = coord->soc_min_pct,
+        .soc_max_pct = coord->soc_max_pct,
         // 变压器容量即充放电包络 (kVA ~= kW)
         .max_charge_kw = coord->transformer_capacity_kva,
         .max_discharge_kw = coord->transformer_capacity_kva};
@@ -173,30 +197,4 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
     }
 
     return 0;
-}
-
-int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double min, double max) {
-    (void)coord;
-    (void)min;
-    (void)max;
-    return -1;
-}
-
-int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord, double p_grid,
-                                            double p_pv, double p_load, double p_ev,
-                                            double battery_soc, uint8_t current_hour,
-                                            uint8_t current_minute,
-                                            const iems_td_period_t* periods,
-                                            size_t period_count) {
-    (void)coord;
-    (void)p_grid;
-    (void)p_pv;
-    (void)p_load;
-    (void)p_ev;
-    (void)battery_soc;
-    (void)current_hour;
-    (void)current_minute;
-    (void)periods;
-    (void)period_count;
-    return -1;
 }
