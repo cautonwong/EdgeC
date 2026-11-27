@@ -87,7 +87,7 @@ python3 tools/migration/parity/run_parity.py replay \
 
 ## 9. 自检覆盖
 
-`run_parity.py selftest` 的 21 个用例覆盖：
+`run_parity.py selftest` 的 22 个用例覆盖：
 
 1. mock 零差异；
 2. 注入 target 差异后报告首差并退出 `1`；
@@ -105,12 +105,14 @@ python3 tools/migration/parity/run_parity.py replay \
 18. 有限 `value` 乘 scale 后溢出为 `inf`（`1e308`）或超出 S32 范围（`1e307`）→ 退出 `2`，错误含 `not representable as S32` 与 `value`，无 traceback；
 19. sidecar 重复顶层 `t_ms` 键 → 退出 `2`，不静默 last-wins；
 20. 只改注释 `topic` → 退出 `1`，报告 `field=topic` 与 `t_ms`；
-21. 只改注释 `fields.value` → 退出 `1`，报告 `field=fields.value` 与 `t_ms`。
+21. 只改注释 `fields.value` → 退出 `1`，报告 `field=fields.value` 与 `t_ms`；
+22. 注释字符串含 lone surrogate（`topic` 或 `fields` 的键/值）→ 退出 `2`，错误含 `not encodable as UTF-8`，不写 report。
 
 ## 10. IEMS MQTT 注释 sidecar（P4-02d，不改 v1 schema）
 
 - 轨迹 `X.jsonl` 的 sidecar 是同目录的 `X.annotations.json`，只在 `--target iems-mqtt` 时读取。
-- 顶层键是十进制 `t_ms` 字符串，必须与轨迹记录一一对应且唯一；缺一条或多一条都退出 `2`。
+- 顶层键是十进制 `t_ms` 字符串，必须与轨迹记录一一对应且唯一；缺一条、多一条或重复键都退出 `2`。
+- 注释中的字符串（`topic`、`fields` 的键与值）必须可 UTF-8 编码；lone surrogate 等不可编码值 → 退出 `2`，且在写 report 前拒绝。
 - 每条值恰好三个字段：
   - `topic`：按 P4-02c §1.1 渲染的 v3 主题；
   - `payload_hex`：v3 binaryFlow 帧的载荷段（`block_num(1) + 块列表`，P4-02b §1.2），小写偶数长度十六进制；帧头 TransId/DevLen/CmdLen 不属于本切片比较范围；

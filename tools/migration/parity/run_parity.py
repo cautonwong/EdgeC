@@ -257,6 +257,9 @@ class IemsMqttTarget:
             if not isinstance(fields, dict):
                 raise TargetError(f"{where}: fields must be an object")
             _reject_nonfinite_floats(fields, where, "fields")
+            _reject_unencodable_strings(topic, where, "topic")
+            _reject_unencodable_strings(payload_hex, where, "payload_hex")
+            _reject_unencodable_strings(fields, where, "fields")
             annotations[key] = {
                 "topic": topic,
                 "payload_hex": payload_hex,
@@ -332,9 +335,24 @@ def _reject_duplicate_keys(pairs):
     obj = {}
     for key, value in pairs:
         if key in obj:
-            raise ValueError(f"duplicate key {key}")
+            raise ValueError(f"duplicate key {key!r}")
         obj[key] = value
     return obj
+
+
+def _reject_unencodable_strings(value, where, path):
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise TargetError(f"{where}: {path} is not encodable as UTF-8") from None
+    elif isinstance(value, dict):
+        for index, (key, item) in enumerate(value.items()):
+            _reject_unencodable_strings(key, where, f"{path} key {index}")
+            _reject_unencodable_strings(item, where, f"{path}[{index}]")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _reject_unencodable_strings(item, where, f"{path}[{index}]")
 
 
 def _reject_nonfinite_floats(value, where, path="value"):
