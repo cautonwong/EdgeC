@@ -123,18 +123,18 @@ static void assert_close_msg(double actual, double expected, const char *what) {
 static void print_out(const char *tag, const iems_ev_hub_pile_in_t *piles, size_t count,
                       iems_ev_plan_strategy_t strategy, double limit, bool control,
                       const hub_out_t *out) {
-    printf("%s limit=%.6g strategy=%s control=%d count=%zu\n", tag, limit,
-           strategy_name(strategy), (int)control, count);
+    printf("%s limit=%.6g strategy=%s control=%d count=%zu\n", tag, limit, strategy_name(strategy),
+           (int)control, count);
     for (size_t i = 0; i < count; i++) {
-        printf("  pile[%zu] enum=%d read_ok=%d online=%d type=%d -> valid=%d offline=%d "
-               "need=%.6g rated=%.6g min=%.6g real=%.6g offline_power=%.6g ta=%lld tb=%lld\n",
-               i, (int)piles[i].enumerated, (int)piles[i].read_ok, (int)piles[i].online,
-               piles[i].charger_type, (int)out->piles_out[i].valid,
-               (int)out->piles_out[i].offline, out->piles_out[i].need_kw,
-               out->piles_out[i].rated_kw, out->piles_out[i].min_kw,
-               out->piles_out[i].real_power_kw, out->piles_out[i].offline_power_kw,
-               (long long)out->piles_out[i].charge_time_a_s,
-               (long long)out->piles_out[i].charge_time_b_s);
+        printf(
+            "  pile[%zu] enum=%d read_ok=%d online=%d type=%d -> valid=%d offline=%d "
+            "need=%.6g rated=%.6g min=%.6g real=%.6g offline_power=%.6g ta=%lld tb=%lld\n",
+            i, (int)piles[i].enumerated, (int)piles[i].read_ok, (int)piles[i].online,
+            piles[i].charger_type, (int)out->piles_out[i].valid, (int)out->piles_out[i].offline,
+            out->piles_out[i].need_kw, out->piles_out[i].rated_kw, out->piles_out[i].min_kw,
+            out->piles_out[i].real_power_kw, out->piles_out[i].offline_power_kw,
+            (long long)out->piles_out[i].charge_time_a_s,
+            (long long)out->piles_out[i].charge_time_b_s);
         printf("  plan[%zu] assigned=%.6g write=%d value=%.6g\n", i, out->assigned[i],
                (int)out->write[i], out->value[i]);
     }
@@ -143,8 +143,7 @@ static void print_out(const char *tag, const iems_ev_hub_pile_in_t *piles, size_
 }
 
 static void io_init(iems_ev_hub_io_t *io, const iems_ev_hub_pile_in_t *piles, size_t count,
-                    iems_ev_plan_strategy_t strategy, double limit, bool control,
-                    hub_out_t *out) {
+                    iems_ev_plan_strategy_t strategy, double limit, bool control, hub_out_t *out) {
     memset(io, 0, sizeof(*io));
     io->limit_kw = limit;
     io->strategy = strategy;
@@ -209,14 +208,12 @@ static bool pile_equal(const iems_ev_run_pile_t *a, const iems_ev_run_pile_t *b)
 
 static bool out_equal(const hub_out_t *a, const hub_out_t *b, size_t count) {
     for (size_t i = 0; i < count; i++) {
-        if (!pile_equal(&a->piles_out[i], &b->piles_out[i]) ||
-            a->assigned[i] != b->assigned[i] || a->write[i] != b->write[i] ||
-            a->value[i] != b->value[i]) {
+        if (!pile_equal(&a->piles_out[i], &b->piles_out[i]) || a->assigned[i] != b->assigned[i] ||
+            a->write[i] != b->write[i] || a->value[i] != b->value[i]) {
             return false;
         }
     }
-    return a->remaining == b->remaining && a->idle == b->idle &&
-           a->no_weight == b->no_weight;
+    return a->remaining == b->remaining && a->idle == b->idle && a->no_weight == b->no_weight;
 }
 
 /* ---------------------------------------------------------------- A1 */
@@ -289,8 +286,7 @@ static void test_a1b_1160_power_adjust(void **state) {
     in.charge_sec_a = 20;
 
     hub_out_t out;
-    assert_int_equal(call_hub("A1b", &in, 1, IEMS_EV_PLAN_FCFS, 100.0, true, &out),
-                     IEMS_EV_HUB_OK);
+    assert_int_equal(call_hub("A1b", &in, 1, IEMS_EV_PLAN_FCFS, 100.0, true, &out), IEMS_EV_HUB_OK);
     assert_pile(&out.piles_out[0], true, false, 12.0, 160.0, 2.0, 5.0, 0.0, 20, 0, "A1b pile");
     assert_close_msg(out.assigned[0], 12.0, "A1b assigned follows need");
     assert_close_msg(out.value[0], 12.0, "A1b value follows assigned");
@@ -329,8 +325,7 @@ static void test_a2_avg_weight_order_chain(void **state) {
     piles[1].charge_sec_b = 30;
 
     hub_out_t out;
-    assert_int_equal(call_hub("A2", piles, 2, IEMS_EV_PLAN_AVG, 6.0, true, &out),
-                     IEMS_EV_HUB_OK);
+    assert_int_equal(call_hub("A2", piles, 2, IEMS_EV_PLAN_AVG, 6.0, true, &out), IEMS_EV_HUB_OK);
     assert_pile(&out.piles_out[0], true, false, 50.0, 50.0, 5.0, 10.0, 0.0, 10, 10, "A2 pile0");
     assert_pile(&out.piles_out[1], true, false, 5.0, 10.0, 5.0, 10.0, 0.0, 30, 30, "A2 pile1");
     assert_close_msg(out.assigned[0], 5.0, "A2 AVG weight order pile0");
@@ -373,17 +368,16 @@ static void test_a3_negative_need_and_limit(void **state) {
     assert_close_msg(out.remaining, 4.0, "A3 remaining");
     assert_true(out.write[0]);
 
-    assert_int_equal(call_hub("A3 neg-limit ctrl-on", &in, 1, IEMS_EV_PLAN_FCFS, -20.0, true,
-                              &out),
+    assert_int_equal(call_hub("A3 neg-limit ctrl-on", &in, 1, IEMS_EV_PLAN_FCFS, -20.0, true, &out),
                      IEMS_EV_HUB_OK);
     assert_close_msg(out.assigned[0], 0.0, "A3 ctrl-on neg limit assigned");
     assert_close_msg(out.value[0], 0.0, "A3 ctrl-on neg limit value");
     assert_close_msg(out.remaining, 0.0, "A3 ctrl-on neg limit remaining");
     assert_true(out.write[0]);
 
-    assert_int_equal(call_hub("A3 neg-limit ctrl-off", &in, 1, IEMS_EV_PLAN_FCFS, -20.0, false,
-                              &out),
-                     IEMS_EV_HUB_OK);
+    assert_int_equal(
+        call_hub("A3 neg-limit ctrl-off", &in, 1, IEMS_EV_PLAN_FCFS, -20.0, false, &out),
+        IEMS_EV_HUB_OK);
     assert_close_msg(out.assigned[0], 60.0, "A3 ctrl-off rated surface");
     assert_close_msg(out.value[0], 60.0, "A3 ctrl-off value rated");
     assert_close_msg(out.remaining, 0.0, "A3 ctrl-off remaining");
@@ -419,9 +413,9 @@ static void test_a4_bad_config_atomicity(void **state) {
     good.charge_sec_a = 10;
     good.charge_sec_b = 10;
     const iems_ev_hub_pile_in_t good_before = good;
-    assert_int_equal(call_hub("A4 run reject", &good, 1, (iems_ev_plan_strategy_t)7, 100.0, true,
-                              &out),
-                     IEMS_EV_HUB_BAD_CONFIG);
+    assert_int_equal(
+        call_hub("A4 run reject", &good, 1, (iems_ev_plan_strategy_t)7, 100.0, true, &out),
+        IEMS_EV_HUB_BAD_CONFIG);
     /* piles_out had been assembled by the piles stage; the run rejection must
      * clear it too. */
     assert_zero_outputs(&out, 1, "A4 run reject");
@@ -595,9 +589,9 @@ static int32_t rand_type(void) {
 }
 
 static double rand_kw(void) {
-    static const double values[] = {0.0,   0.5,  1.0,  2.0,  5.0,  10.0,     20.0,     50.0,
-                                    60.0,  100.0, 160.0, 240.0, -1.0, -8.0,  1e6,      NAN,
-                                    INFINITY, -INFINITY};
+    static const double values[] = {0.0,  0.5,  1.0,  2.0,   5.0,      10.0,
+                                    20.0, 50.0, 60.0, 100.0, 160.0,    240.0,
+                                    -1.0, -8.0, 1e6,  NAN,   INFINITY, -INFINITY};
     return values[rng_next() % (sizeof(values) / sizeof(values[0]))];
 }
 
@@ -607,8 +601,8 @@ static int64_t rand_time(void) {
 }
 
 static double rand_limit(void) {
-    static const double values[] = {0.0, 0.5, 1.0, 5.0, 6.0, 20.0, 100.0, 1000.0, -20.0, NAN,
-                                    INFINITY};
+    static const double values[] = {0.0,   0.5,    1.0,   5.0, 6.0,     20.0,
+                                    100.0, 1000.0, -20.0, NAN, INFINITY};
     return values[rng_next() % (sizeof(values) / sizeof(values[0]))];
 }
 
@@ -646,8 +640,7 @@ static void generate_case(iems_ev_hub_pile_in_t *piles, size_t *count,
 static bool pile_equal(const iems_ev_run_pile_t *a, const iems_ev_run_pile_t *b) {
     return a->valid == b->valid && a->offline == b->offline && a->need_kw == b->need_kw &&
            a->rated_kw == b->rated_kw && a->min_kw == b->min_kw &&
-           a->real_power_kw == b->real_power_kw &&
-           a->offline_power_kw == b->offline_power_kw &&
+           a->real_power_kw == b->real_power_kw && a->offline_power_kw == b->offline_power_kw &&
            a->charge_time_a_s == b->charge_time_a_s && a->charge_time_b_s == b->charge_time_b_s;
 }
 
@@ -769,18 +762,20 @@ static unsigned property_case(unsigned iter) {
     static unsigned printed = 0;
     if (violations > 0 && printed < 5) {
         printed++;
-        printf("property iter=%u count=%zu limit=%.6g strategy=%s control=%d status=%d/%d/%d "
-               "violations=%u %s\n",
-               iter, count, limit_kw, strategy_name(strategy), (int)control, (int)status,
-               (int)status_again, (int)expected, violations, why);
+        printf(
+            "property iter=%u count=%zu limit=%.6g strategy=%s control=%d status=%d/%d/%d "
+            "violations=%u %s\n",
+            iter, count, limit_kw, strategy_name(strategy), (int)control, (int)status,
+            (int)status_again, (int)expected, violations, why);
         for (size_t i = 0; i < count && i < 3; i++) {
-            printf("  in[%zu] enum=%d read_ok=%d online=%d type=%d -> out valid=%d offline=%d "
-                   "need=%.6g rated=%.6g min=%.6g real=%.6g\n",
-                   i, (int)piles[i].enumerated, (int)piles[i].read_ok, (int)piles[i].online,
-                   piles[i].charger_type, (int)first.piles_out[i].valid,
-                   (int)first.piles_out[i].offline, first.piles_out[i].need_kw,
-                   first.piles_out[i].rated_kw, first.piles_out[i].min_kw,
-                   first.piles_out[i].real_power_kw);
+            printf(
+                "  in[%zu] enum=%d read_ok=%d online=%d type=%d -> out valid=%d offline=%d "
+                "need=%.6g rated=%.6g min=%.6g real=%.6g\n",
+                i, (int)piles[i].enumerated, (int)piles[i].read_ok, (int)piles[i].online,
+                piles[i].charger_type, (int)first.piles_out[i].valid,
+                (int)first.piles_out[i].offline, first.piles_out[i].need_kw,
+                first.piles_out[i].rated_kw, first.piles_out[i].min_kw,
+                first.piles_out[i].real_power_kw);
         }
     }
     return violations;
@@ -797,8 +792,8 @@ static void test_a7_property_10k(void **state) {
             failures += violations;
         }
     }
-    printf("A7 property cases=%d failing_cases=%u violations=%u\n", PROPERTY_CASES,
-           failing_cases, failures);
+    printf("A7 property cases=%d failing_cases=%u violations=%u\n", PROPERTY_CASES, failing_cases,
+           failures);
     assert_int_equal(failing_cases, 0u);
     assert_int_equal(failures, 0u);
 }

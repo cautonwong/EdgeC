@@ -66,18 +66,18 @@ extern "C" {
 #endif
 
 typedef struct {
-    double limit_kw;                      /* group/coordinator EV target; may be negative */
-    iems_ev_plan_strategy_t strategy;     /* FCFS / AVG / FOLLOW_NEED */
-    bool control_enabled;                 /* false = v3 NO_STRATEGY */
-    const iems_ev_hub_pile_in_t *piles;   /* count entries, read-only */
+    double limit_kw;                    /* group/coordinator EV target; may be negative */
+    iems_ev_plan_strategy_t strategy;   /* FCFS / AVG / FOLLOW_NEED */
+    bool control_enabled;               /* false = v3 NO_STRATEGY */
+    const iems_ev_hub_pile_in_t *piles; /* count entries, read-only */
     size_t count;
-    iems_ev_run_pile_t *piles_out;        /* out, count entries, caller-owned */
-    double *assigned_kw;                  /* out, count entries */
-    bool *write;                          /* out, count entries */
-    double *value_kw;                     /* out, count entries */
-    double *remaining_kw;                 /* out; NULL allowed */
-    uint32_t *idle_count;                 /* out; NULL allowed */
-    bool *no_weight;                      /* out; NULL allowed */
+    iems_ev_run_pile_t *piles_out; /* out, count entries, caller-owned */
+    double *assigned_kw;           /* out, count entries */
+    bool *write;                   /* out, count entries */
+    double *value_kw;              /* out, count entries */
+    double *remaining_kw;          /* out; NULL allowed */
+    uint32_t *idle_count;          /* out; NULL allowed */
+    bool *no_weight;               /* out; NULL allowed */
 } iems_ev_hub_io_t;
 
 typedef enum { IEMS_EV_HUB_OK = 0, IEMS_EV_HUB_BAD_CONFIG } iems_ev_hub_status_t;
