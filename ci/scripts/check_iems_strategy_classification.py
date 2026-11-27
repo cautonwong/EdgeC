@@ -2,10 +2,13 @@
 """P5-03d c1 classification gate: strategy-classification.tsv vs the contract.
 
 The table is the single machine-readable source. This gate holds the
-independent expectation derived from CONTRACT §1.2 (13 v3 forms), CONTRACT
-§4.4 (6 classes) and ADR-001 §2.2 (families, app quotas, safety families), and
-rejects any drift in class/family/safety, any safety family or over-quota row
-targeted at app, missing rows, duplicate decision keys and stale doc counts.
+independent expectation derived from CONTRACT §1.2 (13 v3 forms and their
+entry symbols), CONTRACT §4.3 (period bounds), CONTRACT §4.4 (6 classes) and
+ADR-001 §2.2 (families, app quotas, safety families), plus the ticket's
+single-source owners. It rejects any drift in kind/class/family/safety/
+period/owner, whitespace or non-token kinds, any safety family or over-quota
+row targeted at app, missing rows, duplicate decision keys (after trimming),
+a coordinator acting as a TOU/demand decision source, and stale doc counts.
 
 --selftest replays the A2 negative cases in memory and requires every one of
 them to be rejected.
@@ -64,31 +67,141 @@ SAFETY_FAMILY_VALUE = {
 SAFETY_LABELS = set(SAFETY_FAMILY_VALUE.values()) | {"none", "capacity"}
 CLASSES = {"TOU", "DEMAND", "LIMIT", "PF", "SOC", "EV"}
 
-# form -> (class, adr_family, safety). This is the audit expectation, not a
-# copy of target/period/owner numbers; those stay single-sourced in the TSV.
+# form -> independent audit expectation. kind is the CONTRACT §1.2 entry
+# symbol of that row; period_ms bounds come from CONTRACT §4.3 (demand_dynamic
+# keeps §1.2's 500ms control period under §4.3's 1000ms window ceiling; §1.2
+# supplies the rows §4.3 has no line for). Owners follow the ticket's
+# single-source rule (TOU/demand = iems_td_evaluate, coordinator executes only)
+# and the planned CONTRACT §4.4/§4.7 symbols. This duplicates the TSV on
+# purpose: the TSV is the working table, EXPECTED is the copy a drift must
+# contradict.
 EXPECTED = {
-    "tou_current_ac": ("TOU", "TOU", "none"),
-    "tou_legacy_loop": ("TOU", "TOU", "none"),
-    "demand_fixed": ("DEMAND", "DEMAND_FIXED", "none"),
-    "demand_dynamic": ("DEMAND", "DEMAND_DYNAMIC", "none"),
-    "anti_reflux_limit": ("LIMIT", "ANTI_REFLUX", "anti_reflux_limit"),
-    "pf_loop": ("PF", "PF", "none"),
-    "soc_keep": ("SOC", "SOC_KEEP", "none"),
-    "pcs_low_soc_protect": ("SOC", "PROTECTION", "protection"),
-    "ev_capacity": ("EV", "EV_CAPACITY", "none"),
-    "ev_allocation": ("EV", "OVER_CAPACITY", "capacity"),
-    "pv_storage_self_use": ("TOU", "PV_PRIORITY", "none"),
-    "standby_backup": ("SOC", "SOC_KEEP", "none"),
-    "pv_priority": ("TOU", "PV_PRIORITY", "none"),
+    "tou_current_ac": {
+        "kind": "ac_Cutpeak_Fillvalley",
+        "class": "TOU",
+        "adr_family": "TOU",
+        "safety": "none",
+        "period_ms": (500, 500),
+        "decision_owner": "iems_td_evaluate",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "tou_legacy_loop": {
+        "kind": "ems_stratagy_period_ctrl",
+        "class": "TOU",
+        "adr_family": "TOU",
+        "safety": "none",
+        "period_ms": (500, 500),
+        "decision_owner": "iems_td_evaluate",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "demand_fixed": {
+        "kind": "ems_demand_ctrl",
+        "class": "DEMAND",
+        "adr_family": "DEMAND_FIXED",
+        "safety": "none",
+        "period_ms": (500, 500),
+        "decision_owner": "iems_td_evaluate",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "demand_dynamic": {
+        "kind": "demand_control_handler",
+        "class": "DEMAND",
+        "adr_family": "DEMAND_DYNAMIC",
+        "safety": "none",
+        "period_ms": (500, 1000),
+        "decision_owner": "iems_td_evaluate",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "anti_reflux_limit": {
+        "kind": "ems_anti_backflow_with_pv_handler",
+        "class": "LIMIT",
+        "adr_family": "ANTI_REFLUX",
+        "safety": "anti_reflux_limit",
+        "period_ms": (200, 200),
+        "decision_owner": "iems_microgrid_coordinator",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "pf_loop": {
+        "kind": "pf_ctrl_thread",
+        "class": "PF",
+        "adr_family": "PF",
+        "safety": "none",
+        "period_ms": (1000, 10000),
+        "decision_owner": "iems_strategy_pf",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "soc_keep": {
+        "kind": "Strategy_SocKeep_Check",
+        "class": "SOC",
+        "adr_family": "SOC_KEEP",
+        "safety": "none",
+        "period_ms": (500, 500),
+        "decision_owner": "iems_soc_keep_evaluate",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "pcs_low_soc_protect": {
+        "kind": "Pcs_ctrl",
+        "class": "SOC",
+        "adr_family": "PROTECTION",
+        "safety": "protection",
+        "period_ms": (0, 0),
+        "decision_owner": "iems_pcs_controller",
+        "execution_owner": "iems_pcs_controller",
+    },
+    "ev_capacity": {
+        "kind": "ChargingPilesControl_Management",
+        "class": "EV",
+        "adr_family": "EV_CAPACITY",
+        "safety": "none",
+        "period_ms": (500, 500),
+        "decision_owner": "iems_strategy_ev_capacity",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "ev_allocation": {
+        "kind": "evhub_ctrl_loop",
+        "class": "EV",
+        "adr_family": "OVER_CAPACITY",
+        "safety": "capacity",
+        "period_ms": (2000, 2000),
+        "decision_owner": "iems_ev_allocator",
+        "execution_owner": "iems_ev_allocator",
+    },
+    "pv_storage_self_use": {
+        "kind": "ac_Photovol_Absorp",
+        "class": "TOU",
+        "adr_family": "PV_PRIORITY",
+        "safety": "none",
+        "period_ms": (500, 500),
+        "decision_owner": "iems_td_evaluate",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "standby_backup": {
+        "kind": "ac_Meet_Standby",
+        "class": "SOC",
+        "adr_family": "SOC_KEEP",
+        "safety": "none",
+        "period_ms": (500, 500),
+        "decision_owner": "iems_strategy_group_step",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
+    "pv_priority": {
+        "kind": "ems_pv_ctrl",
+        "class": "TOU",
+        "adr_family": "PV_PRIORITY",
+        "safety": "none",
+        "period_ms": (1000, 1000),
+        "decision_owner": "iems_strategy_pv",
+        "execution_owner": "iems_microgrid_coordinator",
+    },
 }
 
-TOU_DEMAND_FORMS = {
-    "tou_current_ac",
-    "tou_legacy_loop",
-    "demand_fixed",
-    "demand_dynamic",
-}
 TOU_OWNER = "iems_td_evaluate"
+TOU_DEMAND_FORMS = {
+    form for form, expected in EXPECTED.items() if expected["decision_owner"] == TOU_OWNER
+}
+TOU_DEMAND_CLASSES = {"TOU", "DEMAND"}
+COORDINATOR_OWNER = "iems_microgrid_coordinator"
+LEGAL_KIND_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 APP_QUOTA = {"period_ms": 100, "points_per_cycle": 100, "events_per_s": 1000, "subscriptions": 32}
 
@@ -149,7 +262,7 @@ def validate(rows, doc_counts):
     failures = []
 
     forms = [row["form"] for row in rows]
-    kinds = [row["kind"] for row in rows]
+    kinds = [row["kind"].strip() for row in rows]
     if len(rows) != len(EXPECTED):
         failures.append(("ROW_COUNT", f"{len(rows)} rows, expected {len(EXPECTED)}"))
     missing = sorted(set(EXPECTED) - set(forms))
@@ -169,10 +282,29 @@ def validate(rows, doc_counts):
 
     for row in rows:
         form = row["form"]
+        raw_kind = row["kind"]
+        if raw_kind != raw_kind.strip() or any(ch.isspace() for ch in raw_kind):
+            failures.append(
+                ("KIND_WHITESPACE", f"{form}: kind={raw_kind!r} carries whitespace")
+            )
+        if not LEGAL_KIND_RE.match(raw_kind):
+            failures.append(
+                ("BAD_KIND", f"{form}: kind={raw_kind!r} is not a legal C-identifier token")
+            )
         expected = EXPECTED.get(form)
         if expected is None:
             continue
-        expected_class, expected_family, expected_safety = expected
+        expected_class = expected["class"]
+        expected_family = expected["adr_family"]
+        expected_safety = expected["safety"]
+        if raw_kind.strip() != expected["kind"]:
+            failures.append(
+                (
+                    "WRONG_KIND",
+                    f"{form}: kind={row['kind']!r}, expected {expected['kind']} "
+                    "(CONTRACT 1.2)",
+                )
+            )
         if row["class"] != expected_class:
             failures.append(
                 ("WRONG_CLASS", f"{form}: class={row['class']}, expected {expected_class}")
@@ -228,6 +360,16 @@ def validate(rows, doc_counts):
             numbers[name] = value
             if value is not None and value < 0:
                 failures.append(("QUOTA_NEGATIVE", f"{form}: {name}={value}"))
+        period_min, period_max = expected["period_ms"]
+        period = numbers["period_ms"]
+        if period is not None and not (period_min <= period <= period_max):
+            failures.append(
+                (
+                    "PERIOD_RANGE",
+                    f"{form}: period_ms={period}, expected {period_min}..{period_max} "
+                    "(CONTRACT 4.3)",
+                )
+            )
         if row["target"] == "app":
             for name, limit in APP_QUOTA.items():
                 value = numbers[name]
@@ -246,12 +388,36 @@ def validate(rows, doc_counts):
                     }[name]
                     failures.append((code, f"{form}: {name}={value} > {limit} cannot run as app"))
 
+        if row["decision_owner"] != expected["decision_owner"]:
+            failures.append(
+                (
+                    "WRONG_OWNER",
+                    f"{form}: decision_owner={row['decision_owner']!r}, "
+                    f"expected {expected['decision_owner']}",
+                )
+            )
+        if row["execution_owner"] != expected["execution_owner"]:
+            failures.append(
+                (
+                    "WRONG_OWNER",
+                    f"{form}: execution_owner={row['execution_owner']!r}, "
+                    f"expected {expected['execution_owner']}",
+                )
+            )
         if form in TOU_DEMAND_FORMS and row["decision_owner"] != TOU_OWNER:
             failures.append(
                 (
                     "TOU_OWNER",
                     f"{form}: decision_owner={row['decision_owner']}, "
                     f"TOU/demand single source is {TOU_OWNER}",
+                )
+            )
+        if row["class"] in TOU_DEMAND_CLASSES and row["decision_owner"] == COORDINATOR_OWNER:
+            failures.append(
+                (
+                    "TOU_OWNER",
+                    f"{form}: coordinator cannot be a TOU/demand decision source; "
+                    f"decision is {TOU_OWNER}",
                 )
             )
         if not row["decision_owner"] or not row["execution_owner"]:
@@ -417,8 +583,12 @@ def main():
         f"subs<={APP_QUOTA['subscriptions']}"
     )
     print(
-        f"  PASS [SINGLE_SOURCE] {len(set(row['kind'] for row in rows))} unique kinds; "
+        f"  PASS [SINGLE_SOURCE] {len({row['kind'].strip() for row in rows})} unique kinds; "
         f"{len(TOU_DEMAND_FORMS)} TOU/demand rows owned by {TOU_OWNER}"
+    )
+    print(
+        f"  PASS [EXPECTATIONS] {len(EXPECTED)}/{len(EXPECTED)} rows match CONTRACT "
+        f"1.2 kinds, 4.3 period bounds, and pinned owners"
     )
     print(f"  PASS [EFFECTIVE] {len(rows)}/{len(rows)} module (c1 does not switch targets)")
     print(

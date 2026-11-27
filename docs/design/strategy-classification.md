@@ -14,15 +14,15 @@
 | 列 | 含义 |
 | --- | --- |
 | form | v3 形态 id，对应 CONTRACT §1.2 的一行；共 13 行 |
-| kind | 该形态的唯一决策键；同一 kind 出现两次即判定“同一决策双源” |
+| kind | 该形态的唯一决策键，固定为 CONTRACT §1.2 的入口符号；门禁与 EXPECTED 逐行比对。同一 kind（trim 后）出现两次即判定“同一决策双源”；kind 含空白或不是 C 标识符 token 即失败 |
 | class | 统一策略端口类，取自 CONTRACT §4.4 的 6 类 |
 | adr_family | ADR §2.2 的家族；app 家族 8 个、模块家族 6 个 |
 | target | 目标归属，`app`（条件性，等 P1-06/P1-07/安全签字/ARM p99）或 `module` |
 | effective | 当前归属；c1 全部为 `module` |
 | role | `DECIDE`（产生目标）/`LIMIT`（对 desired 做包络）/`OVERRIDE`（优先级覆盖） |
-| period_ms | 决策周期；`0` 表示事件驱动 |
-| decision_owner | 产生决策的实现单元；已实现者用现有符号，未实现者用 CONTRACT §4.4/§4.7 的计划符号 |
-| execution_owner | 执行/限幅/设备命令的归属 |
+| period_ms | 决策周期；`0` 表示事件驱动。门禁按 CONTRACT §4.3 的上下限逐行审计（§4.3 无对应行时用 §1.2，如 EV 分配 2s、PCS 低 SOC 事件驱动） |
+| decision_owner | 产生决策的实现单元；已实现者用现有符号，未实现者用 CONTRACT §4.4/§4.7 的计划符号。门禁按 EXPECTED 的固定符号审计 |
+| execution_owner | 执行/限幅/设备命令的归属；门禁按 EXPECTED 的固定符号审计 |
 | safety | `none` 或安全家族标签；非 `none` 的行只能 `target=module` |
 | points_per_cycle | 每周期读+写点数上限估计，用于 app 配额检查 |
 | events_per_s | 每应用事件率上限估计 |
@@ -63,7 +63,7 @@ app 家族 8 个：TOU、DEMAND_FIXED、DEMAND_DYNAMIC、ANTI_REFLUX、PV_PRIORI
 - app 目标行必须满足 `period_ms >= 100`、`points_per_cycle <= 100`、`events_per_s <= 1000`、`subscriptions <= 32`（ADR §2.1 第 1、2、6 条）。
 - 每周期超过 100 点的形态（EV 分配）与事件驱动保护留模块，不因非安全而进 app。
 - c1 不切换任何 `effective`；`target=app` 只是条件性目标。
-- TOU/需量的唯一决策源是 `iems_td_evaluate`；coordinator 只保留输入快照、仲裁、包络、执行，不得成为第二个决策源（P5B 结论 + ticket）。
+- TOU/需量的唯一决策源是 `iems_td_evaluate`；coordinator 只保留输入快照、仲裁、包络、执行，不得成为第二个决策源（P5B 结论 + ticket）。门禁按 EXPECTED 的 pinned owner 覆盖全部 5 行（4 个 TOU/需量形态 + `pv_storage_self_use`），并禁止任何 `class=TOU/DEMAND` 的行把 coordinator 记为 decision_owner。
 - role 顺序固定为 OVERRIDE → DECIDE（经济单选）→ LIMIT → 执行；与 CONTRACT §4.7 一致。
 
 ## 6. 键优先级（resolver 规则，本切片只实现纯函数）
@@ -77,9 +77,31 @@ app 家族 8 个：TOU、DEMAND_FIXED、DEMAND_DYNAMIC、ANTI_REFLUX、PV_PRIORI
 - 旧键只要被提供就置 `deprecated_used=true`（即使当前键胜出），用于迁移告警；`source` 说明哪个键供值。
 - 返回码只有 `OK`/`ABSENT`/`BAD_INPUT`；非有限值或 NULL 输出指针为 `BAD_INPUT`，输出被重置为安全零。
 - `Pmlmax/Pset`（EMS）与 LC `PowerLimit` 永不合并：两个 resolver 参数不相通，代码层面无法把它们放进同一次解析。
-- `price_class` 必须由计划提供方赋值；未赋值时 `price_valid=false`，不得猜价格。本切片不做 loader，只记录规则（P5-03b 残余）。
+- `price_class` 必须由计划提供方赋值；未赋值时 `price_valid=false`，不得猜价格。c1 不接 loader，没有可执行路径，门禁不检查；执行覆盖明确记为 c2 残余（接 P1-07a typed loader 时补用例）。
 
 per-LC 文件三值沿用 P1-07a：文件缺失 = ABSENT；文件存在但坏 = ERROR（显式目录下拒启），不按 0 处理。
+
+### 6.1 旧→新键映射
+
+EMS（`config/schema/ems.schema.json` 的 `x-deprecated` 与 current 属性；converter 对旧键记录 `deprecated` 后丢弃，见 `tools/migration/convert_config.py:143-160`）：
+
+| 旧键（deprecated） | 新键（current） |
+| --- | --- |
+| `pv_mode` | `PvMode` |
+| `cab_power` | `CabPower` |
+| `EnPcsRpComp` | `ENRPComp` |
+| `SetPcsPowerFactor` | `SetPowerFactor` |
+| `EnSocKeepMode` | `SocKeepModeEnable` |
+
+resolver 按 (current, deprecated) 键对通用处理，上表是 P1-07a/converter 迁移留下的具体 EMS 键名；旧键只要被提供，`deprecated_used=true`。
+
+per-LC（P1-07a；golden `tools/migration/golden/lc/`）：
+
+| 覆盖键（`lc_devs/LCx/lc_user_cfg.json`） | 基值键（`lc/lc_cfg.json`） | 示例 |
+| --- | --- | --- |
+| `config[]` 条目 `{name, type, int_value|double_value}` | 同名扁平键 | `PowerLimit`（type 1 / 数值 80）、`Installedcab_coeff`（type 1）、`EnProtectDOD`（type 0） |
+
+同名条目 override > base > ABSENT；EMS 与 LC 键永不同次解析，`Pmlmax/Pset` 不会与 LC `PowerLimit` 合并。v3 对缺失 `PowerLimit`/`Installedcab_coeff` 自动补 125 的行为不在此切片生效（P1-07a 残余）。
 
 ## 7. 计数
 
@@ -94,7 +116,9 @@ python3 ci/scripts/check_iems_strategy_classification.py
 python3 ci/scripts/check_iems_strategy_classification.py --selftest
 ```
 
-`--selftest` 在内存中依次注入缺行、安全家族进 app、10ms 进 app、>100 点进 app、>1000 事件/s 进 app、>32 订阅进 app、同一决策双源、TOU 决策源改成 coordinator、effective 变 app、类/家族错位等负例，要求每条都被拒绝（rc=1）；未注入的基线必须 rc=0。
+`--selftest` 在内存中依次注入缺行、安全家族进 app、10ms 进 app、>100 点进 app、>1000 事件/s 进 app、>32 订阅进 app、同一决策双源、TOU 决策源改成 coordinator、effective 变 app、类/家族/角色错位、13 个 kind 全部伪造、kind 尾随空格（trim 后双源）、kind 内嵌空白、非法 kind token、伪造 decision_owner/execution_owner、`pv_storage_self_use` 改 coordinator、全部 TOU/需量行改 coordinator、PF period 50000（超 CONTRACT §4.3 上限 10000）等负例，要求每条都被拒绝（rc=1）；未注入的基线必须 rc=0。
+
+`ci/scripts/run_guard_selftest.py` 的 live 段会调用本门禁的 `--selftest`；门禁自身负例回归时 CI 直接变红，不需要人记得手动跑。
 
 ## 9. 非目标
 
