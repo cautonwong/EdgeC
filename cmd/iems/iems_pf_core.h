@@ -9,9 +9,11 @@
  * control tick. iems_pf_core_step evaluates the state machine, then dispatches
  * on the resulting state:
  *
- *   DISABLED  pass through: 0 target, INACTIVE, nothing committed or dispatched
- *   STANDBY   hold the delivered cycle.q_last_cmd (v3 keeps the PCS command);
- *             a LOW_POWER tick ramps it down by half instead; INACTIVE
+ *   DISABLED  pass through: 0 target, INACTIVE, nothing committed or
+ *             dispatched; the carried model command is cleared
+ *   STANDBY   hold the delivered model command cycle.q_cmd_model (q_last_cmd
+ *             is only the delivery estimate); a LOW_POWER tick ramps it down
+ *             by half instead; INACTIVE
  *   FAULT     iems_pf_fault_step() then dispatch: ramps toward zero, then
  *             recovers to STANDBY or falls to DISABLED
  *   RUNNING   iems_pf_cycle_step(); the cycle verdict decides dispatch, hold,
@@ -47,19 +49,20 @@
  *   STAY. enabled = decision cfg en_pf_ctrl == 1, meter_ok = in->meter_online,
  *   pcs_ok = in->pcs_online.
  * - Entering FAULT from another state does not ramp on that tick: status is
- *   FAULT with q_target 0, committed false, out_count 0, and fault_step is not
- *   called. v3 detects the fault and breaks out of the state switch; the next
- *   tick (input state FAULT) runs the ramp.
- * - STANDBY publishes the delivered command, cycle.q_last_cmd, not the
- *   decision's ideal target; the decision's q_target is a reference, not what
- *   the PCS currently holds. On IEMS_PF_REASON_LOW_POWER it runs the safe
- *   ramp instead (v3 :611-627): when |q_cmd_model| > 0.5 it dispatches
- *   iems_pf_apply_factor(q_cmd_model, 0.5) through iems_pf_dispatch_plan(),
- *   commits on success with out_count = count and target = the dispatched
- *   model command, and keeps the old feedback (publishing q_last_cmd) on a
- *   delivery failure; at |q_cmd_model| <= 0.5 it commits zero without a
- *   dispatch. DISABLED never dispatches; the fault step's zero branch is its
- *   only committed path and only zeroes the feedback.
+ *   FAULT, q_target is the held model command (not 0), committed false and
+ *   out_count 0, and fault_step is not called. v3 detects the fault and
+ *   breaks out of the state switch; the next tick (input state FAULT) runs
+ *   the ramp.
+ * - STANDBY publishes cycle.q_cmd_model, the model command the PCS was told
+ *   to deliver; cycle.q_last_cmd is the equivalent-compensation estimate and
+ *   is telemetry only, never the station command. On IEMS_PF_REASON_LOW_POWER
+ *   it runs the safe ramp instead (v3 :611-627): when |q_cmd_model| > 0.5 it
+ *   dispatches iems_pf_apply_factor(q_cmd_model, 0.5) through
+ *   iems_pf_dispatch_plan(), commits on success with out_count = count and
+ *   target = the dispatched model command, and keeps the old feedback
+ *   (publishing its model command) on a delivery failure; at
+ *   |q_cmd_model| <= 0.5 it commits zero without a dispatch. DISABLED never
+ *   dispatches; it clears cycle.q_cmd_model and cycle.q_last_cmd.
  * - BAD_CONFIG restores the entire input state byte for byte (decision and
  *   cycle), returns zero q values, committed false, out_count 0 and verdict
  *   IEMS_PF_CYCLE_BAD_CONFIG.
@@ -76,11 +79,14 @@
  * Output: status is the next decision state (the input state on BAD_CONFIG);
  * reason is the decision reason; verdict is the cycle verdict on a RUNNING
  * tick and INACTIVE otherwise. committed means this tick wrote
- * cycle.q_cmd_model/q_last_cmd. q_target_kvar is the app-facing Q: the
- * delivered command on a STANDBY hold, the dispatched model command on a
- * RUNNING, FAULT or low-P ramp dispatch, the old delivered command on a
- * failed ramp, 0 on the FAULT entry tick, a zero commit or DISABLED. out_count
- * is in->unit_count exactly on a dispatch tick and 0 everywhere else.
+ * cycle.q_cmd_model/q_last_cmd. q_target_kvar is the app-facing Q and is
+ * always the model command cycle.q_cmd_model: the dispatched alloc actual on
+ * a RUNNING, FAULT or low-P ramp dispatch, the held model command on a
+ * STANDBY hold, a RUNNING HOLD/WAIT/NO_DISPATCH, a failed ramp or the FAULT
+ * entry tick, 0 on a zero commit or DISABLED. q_last_cmd is the delivery
+ * estimate / telemetry and must not be published as the station command.
+ * out_count is in->unit_count exactly on a dispatch tick and 0 everywhere
+ * else.
  */
 
 #ifndef IEMS_PF_CORE_H

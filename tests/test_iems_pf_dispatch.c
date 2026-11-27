@@ -44,9 +44,11 @@
 static const iems_pf_alloc_unit_t UNIT10 = {
     .weight = 1.0, .p_max_kw = 10.0, .p_cur_kw = 0.0, .eligible = true, .failed = false};
 
-/* v3 :433-437: q_last_cmd uses max(plant_gain_id, 0.5), initial 1.0. */
+/* v3 :433-437: q_last_cmd uses max(plant_gain_id, 0.5), and the plant gain
+ * starts at 1.0. Until the first identification, gain_ever_id is false and the
+ * scale is that initial 1.0 regardless of plant_gain_id (PF-fix-A rule 4). */
 static double dispatch_scale(const iems_pf_gain_state_t *gain) {
-    if (!gain) return IEMS_PF_GAIN_INIT;
+    if (!gain || !gain->gain_ever_id) return IEMS_PF_GAIN_INIT;
     if (!isfinite(gain->plant_gain_id)) return IEMS_PF_GAIN_MIN;
     return gain->plant_gain_id > IEMS_PF_GAIN_MIN ? gain->plant_gain_id : IEMS_PF_GAIN_MIN;
 }
@@ -94,6 +96,18 @@ static void test_unidentified_gain(void **state) {
     assert_dispatch(&again, IEMS_PF_ALLOC_OK, 10.0, 10.0, 50.0, 2, 0, false);
     assert_double_near(gain.plant_gain_id, IEMS_PF_GAIN_INIT, EPS);
     assert_int_equal(gain.gain_ever_id, false);
+
+    /* PF-fix-A rule 4: a zero-initialized state and a stale plant_gain_id that
+     * was never identified both read as the initial 1.0. */
+    iems_pf_gain_state_t zero = {0};
+    r = iems_pf_dispatch_plan(units, 2, &zero, 10.0, 0.0, out);
+    dump_case("A1-zero-init", &zero, &r);
+    assert_dispatch(&r, IEMS_PF_ALLOC_OK, 10.0, 10.0, 50.0, 2, 0, false);
+
+    iems_pf_gain_state_t stale = {.plant_gain_id = 0.4};
+    r = iems_pf_dispatch_plan(units, 2, &stale, 10.0, 0.0, out);
+    dump_case("A1-stale", &stale, &r);
+    assert_dispatch(&r, IEMS_PF_ALLOC_OK, 10.0, 10.0, 50.0, 2, 0, false);
 }
 
 /* A2: identified gain 0.98 scales the command: 10 * 0.98 = 9.8. */

@@ -128,13 +128,21 @@ static void prewarm_running(fix_t *f, double q_cmd, double q_last, double q_pcc_
     f->ctx.core.cycle.gate.hold_since_s = hold_since_s;
 }
 
-static iems_strategy_result_t run(fix_t *f, iems_strategy_output_t *out) {
+/* One raw tick: paces exactly as the adapter sees the ctx. */
+static iems_strategy_result_t step_once(fix_t *f, iems_strategy_output_t *out) {
     for (size_t i = 0; i < MAX_UNITS; i++) {
         f->out[i] = (iems_pf_alloc_out_t){.pct = OUT_PCT_SENTINEL, .actual_q = OUT_Q_SENTINEL};
     }
     memset(out, 0, sizeof *out);
     const iems_strategy_t *s = iems_pf_strategy(&f->ctx);
     return s->ops->step(s->self, &f->in, out);
+}
+
+/* Legacy cases keep their "every tick advances" intent: !stepped forces the
+ * adapter to run the core. Pacing itself is covered by test_a2_pacing. */
+static iems_strategy_result_t run(fix_t *f, iems_strategy_output_t *out) {
+    f->ctx.stepped = false;
+    return step_once(f, out);
 }
 
 static bool dispatched(const fix_t *f) {
@@ -168,6 +176,8 @@ static void test_a1_disabled_is_idle(void **state) {
     fix_t f;
     fix_init(&f);
     f.ctx.enabled = false;
+    prewarm_standby(&f, 22.0);
+    f.ctx.core.cycle.q_cmd_model = 20.0;
     iems_strategy_output_t out;
     iems_strategy_result_t rc = run(&f, &out);
     report("A1", &f, &out, rc);
@@ -183,14 +193,17 @@ static void test_a1_disabled_is_idle(void **state) {
     assert_int_equal(out.setpoints.valid_mask, 0);
     assert_true(out.setpoints.pcs_q_kvar == 0.0);
     assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_DISABLED);
+    assert_true(f.ctx.core.cycle.q_cmd_model == 0.0);
+    assert_true(f.ctx.core.cycle.q_last_cmd == 0.0);
     assert_q_only(&out, f.in.clock.ts_ms);
 }
 
-static void test_a2_standby_holds_q_last(void **state) {
+static void test_a2_standby_holds_model_command(void **state) {
     (void)state;
     fix_t f;
     fix_init(&f);
-    prewarm_standby(&f, 5.0);
+    prewarm_standby(&f, 9.0);
+    f.ctx.core.cycle.q_cmd_model = 5.0; /* model command; q_last is telemetry only */
     f.in.grid.p_kw = 10.0;
     f.in.grid.q_kvar = 0.0;
     f.in.grid.pf = 0.99;
@@ -317,10 +330,10 @@ static void test_a5_deadband_over_compensation(void **state) {
     prewarm_running(&f, 10.0, 10.0, 0.0, 0, true);
     f.in.clock.ts_ms = 101000;
     f.in.grid.q_kvar = 0.0;
-    f.in.grid.pf = 0.99;
-    f.cfg.u.pf.deadband = 0.005; /* 0.99 > 0.975 -> soft backoff 10*0.75 */
+    f.in.grid.pf = 1.0;
+    f.cfg.u.pf.deadband = 0.021; /* 1.0 > 0.991 -> soft backoff 10*0.75 */
     rc = run(&f, &out);
-    report("A5-deadband-0.005", &f, &out, rc);
+    report("A5-deadband-0.021", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
     assert_true(fabs(out.setpoints.pcs_q_kvar - 7.5) < NEAR);
     assert_string_equal(out.reason, "pf:running");
@@ -346,14 +359,29 @@ static void test_a5_p_min_low_power(void **state) {
 
     fix_init(&f);
     prewarm_standby(&f, 7.0);
+    f.ctx.core.cycle.q_cmd_model = 7.0;
     f.in.grid.p_kw = 1.0;
     f.in.grid.q_kvar = 0.0;
     f.in.grid.pf = 0.99;
-    f.cfg.u.pf.p_min_kw = 0.5; /* |P|=1 >= 0.5 -> in band, hold q_last */
+    f.cfg.u.pf.p_min_kw = 0.5; /* |P|=1 >= 0.5 -> in band, hold model command */
     rc = run(&f, &out);
     report("A5-pmin-0.5", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
     assert_true(fabs(out.setpoints.pcs_q_kvar - 7.0) < NEAR);
+    assert_string_equal(out.reason, "pf:standby");
+
+    /* p_min <= 0 falls back to 2.5: |P|=1 is low power, so 7 ramps to 3.5. */
+    fix_init(&f);
+    prewarm_standby(&f, 7.0);
+    f.ctx.core.cycle.q_cmd_model = 7.0;
+    f.in.grid.p_kw = 1.0;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    f.cfg.u.pf.p_min_kw = 0.0;
+    rc = run(&f, &out);
+    report("A5-pmin-0", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 3.5) < NEAR);
     assert_string_equal(out.reason, "pf:standby");
     assert_q_only(&out, f.in.clock.ts_ms);
 }
@@ -362,28 +390,344 @@ static void test_a5_hold_gate(void **state) {
     (void)state;
     fix_t f;
     fix_init(&f);
-    prewarm_running(&f, 10.0, 10.0, 30.0, 100, true);
+    prewarm_running(&f, 10.0, 12.0, 30.0, 100, true);
     f.in.clock.ts_ms = 101000;
-    f.cfg.u.pf.hold_s = 3; /* 101 - 100 = 1 s < 3 s -> gate HOLD */
+    f.cfg.u.pf.hold_s = 3; /* now_s 102 - 100 = 2 s < 3 s -> gate HOLD */
     iems_strategy_output_t out;
     iems_strategy_result_t rc = run(&f, &out);
     report("A5-hold-3", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
-    assert_true(fabs(out.setpoints.pcs_q_kvar - 10.0) < NEAR);
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 10.0) < NEAR); /* model command, not q_last 12 */
     assert_string_equal(out.reason, "pf:running");
     assert_false(dispatched(&f));
 
     fix_init(&f);
     prewarm_running(&f, 10.0, 10.0, 30.0, 100, true);
     f.in.clock.ts_ms = 101000;
-    f.cfg.u.pf.hold_s = 0; /* hold disabled -> m 16.809 ramps 10 -> 11.5 */
+    f.cfg.u.pf.hold_s = 1; /* 2 s >= 1 s -> hold closes; m 16.809 ramps 10 -> 11.5 */
     rc = run(&f, &out);
-    report("A5-hold-0", &f, &out, rc);
+    report("A5-hold-1", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
     assert_true(fabs(out.setpoints.pcs_q_kvar - 11.5) < NEAR);
     assert_string_equal(out.reason, "pf:running");
     assert_true(dispatched(&f));
     assert_q_only(&out, f.in.clock.ts_ms);
+}
+
+/* A1 (ticket PF-fix-A rule 1): out-of-range port cfg falls back to the v3
+ * value before the core sees it. Scenarios distinguish the fallback from the
+ * raw value; start_delay has no observable difference (the decision module
+ * already falls back), so its derived core cfg is asserted. */
+static void test_a1_cfg_fallbacks(void **state) {
+    (void)state;
+    fix_t f;
+    iems_strategy_output_t out;
+    iems_strategy_result_t rc;
+
+    /* deadband 0.005 -> 0.02: 0.99 is not over-compensated after the fallback;
+     * the raw 0.005 would soft-backoff 10 -> 7.5. */
+    fix_init(&f);
+    prewarm_running(&f, 10.0, 10.0, 0.0, 0, true);
+    f.in.clock.ts_ms = 101000;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    f.cfg.u.pf.deadband = 0.005;
+    rc = run(&f, &out);
+    report("A1-deadband-0.005", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 10.0) < NEAR);
+    assert_string_equal(out.reason, "pf:standby");
+
+    /* deadband 0.5 -> 0.02: pf 1.0 is over-compensated only with the fallback. */
+    fix_init(&f);
+    prewarm_running(&f, 10.0, 10.0, 0.0, 0, true);
+    f.in.clock.ts_ms = 101000;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 1.0;
+    f.cfg.u.pf.deadband = 0.5;
+    rc = run(&f, &out);
+    report("A1-deadband-0.5", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 7.5) < NEAR);
+    assert_string_equal(out.reason, "pf:running");
+
+    /* hold 60 -> 3: the raw 60 is a safety BAD_CONFIG; the fallback holds. */
+    fix_init(&f);
+    prewarm_running(&f, 10.0, 10.0, 30.0, 100, true);
+    f.in.clock.ts_ms = 101000;
+    f.cfg.u.pf.hold_s = 60;
+    rc = run(&f, &out);
+    report("A1-hold-60", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 10.0) < NEAR);
+    assert_string_equal(out.reason, "pf:running");
+    assert_false(dispatched(&f));
+
+    /* hold 0 -> 3: the raw 0 closes the hold gate and dispatches 11.5. */
+    fix_init(&f);
+    prewarm_running(&f, 10.0, 10.0, 30.0, 100, true);
+    f.in.clock.ts_ms = 101000;
+    f.cfg.u.pf.hold_s = 0;
+    rc = run(&f, &out);
+    report("A1-hold-0", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 10.0) < NEAR);
+    assert_string_equal(out.reason, "pf:running");
+    assert_false(dispatched(&f));
+
+    /* p_min 0 -> 2.5: |P|=1 becomes low power, so 7 ramps to 3.5; the raw 0
+     * would keep the in-band STANDBY hold at 7. */
+    fix_init(&f);
+    prewarm_standby(&f, 7.0);
+    f.ctx.core.cycle.q_cmd_model = 7.0;
+    f.in.grid.p_kw = 1.0;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    f.cfg.u.pf.p_min_kw = 0.0;
+    rc = run(&f, &out);
+    report("A1-pmin-0", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 3.5) < NEAR);
+    assert_string_equal(out.reason, "pf:standby");
+
+    /* start_delay: no behavior difference (the decision already falls back),
+     * so assert the core cfg the adapter derived. */
+    fix_init(&f);
+    f.cfg.u.pf.start_delay_s = UINT32_MAX; /* (uint32_t)-1 on the unsigned port */
+    rc = run(&f, &out);
+    report("A1-start-delay-neg", &f, &out, rc);
+    assert_int_equal(f.ctx.core_cfg.decision.start_delay_s, 2);
+
+    fix_init(&f);
+    f.cfg.u.pf.start_delay_s = 61;
+    rc = run(&f, &out);
+    report("A1-start-delay-61", &f, &out, rc);
+    assert_int_equal(f.ctx.core_cfg.decision.start_delay_s, 2);
+    assert_q_only(&out, f.in.clock.ts_ms);
+}
+
+/* A2 (rule 2): the adapter advances the core only once per cfg.cycle_s. */
+static void test_a2_pacing(void **state) {
+    (void)state;
+    fix_t f;
+    iems_strategy_output_t out;
+    iems_strategy_result_t rc;
+
+    /* cycle_s = 1: t=0 advances, 500/999 hold, 1000 advances. */
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 1;
+    f.in.clock.ts_ms = 0;
+    prewarm_standby(&f, 7.0);
+    f.ctx.core.cycle.q_cmd_model = 7.0;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    rc = step_once(&f, &out);
+    report("A2-t0", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_true(f.ctx.stepped);
+    assert_true(f.ctx.last_step_ms == 0);
+
+    for (size_t i = 0; i < 2; i++) {
+        const uint64_t t = i == 0 ? 500 : 999;
+        iems_pf_core_state_t core_before = f.ctx.core;
+        f.in.clock.ts_ms = t;
+        rc = step_once(&f, &out);
+        report(i == 0 ? "A2-t500" : "A2-t999", &f, &out, rc);
+        assert_int_equal(rc, IEMS_STRAT_OK);
+        assert_int_equal(out.setpoints.valid_mask, IEMS_STRAT_OUT_PCS_Q);
+        assert_true(fabs(out.setpoints.pcs_q_kvar - 7.0) < NEAR);
+        assert_string_equal(out.reason, "pf:hold");
+        assert_true(out.setpoints.ts_ms == t);
+        assert_int_equal(memcmp(&f.ctx.core, &core_before, sizeof core_before), 0);
+        assert_true(f.ctx.last_step_ms == 0);
+        assert_false(dispatched(&f));
+    }
+
+    f.in.clock.ts_ms = 1000;
+    iems_pf_core_state_t core_before = f.ctx.core;
+    rc = step_once(&f, &out);
+    report("A2-t1000", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_true(f.ctx.last_step_ms == 1000);
+    assert_int_equal(f.ctx.core.decision.state, core_before.decision.state);
+
+    /* cycle_s = 2: t=0 advances, 1500 holds, 2000 advances. */
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 2;
+    f.in.clock.ts_ms = 0;
+    prewarm_standby(&f, 7.0);
+    f.ctx.core.cycle.q_cmd_model = 7.0;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    rc = step_once(&f, &out);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    f.in.clock.ts_ms = 1500;
+    rc = step_once(&f, &out);
+    report("A2-cycle2-t1500", &f, &out, rc);
+    assert_string_equal(out.reason, "pf:hold");
+    assert_true(f.ctx.last_step_ms == 0);
+    f.in.clock.ts_ms = 2000;
+    rc = step_once(&f, &out);
+    report("A2-cycle2-t2000", &f, &out, rc);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_true(f.ctx.last_step_ms == 2000);
+
+    /* Clock rollback after an advance at 1000: t=500 does not advance. */
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 1;
+    f.in.clock.ts_ms = 1000;
+    prewarm_standby(&f, 7.0);
+    f.ctx.core.cycle.q_cmd_model = 7.0;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    rc = step_once(&f, &out);
+    assert_string_equal(out.reason, "pf:standby");
+    iems_pf_core_state_t rollback_before = f.ctx.core;
+    f.in.clock.ts_ms = 500;
+    rc = step_once(&f, &out);
+    report("A2-rollback", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:hold");
+    assert_true(f.ctx.last_step_ms == 1000);
+    assert_int_equal(memcmp(&f.ctx.core, &rollback_before, sizeof rollback_before), 0);
+
+    /* cycle_s 0 -> 1 and 11 -> 1: t=1000 advances with the fallback. */
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 0;
+    f.in.clock.ts_ms = 0;
+    prewarm_standby(&f, 7.0);
+    f.ctx.core.cycle.q_cmd_model = 7.0;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    rc = step_once(&f, &out);
+    f.in.clock.ts_ms = 500;
+    rc = step_once(&f, &out);
+    report("A2-cycle0-t500", &f, &out, rc);
+    assert_string_equal(out.reason, "pf:hold");
+    f.in.clock.ts_ms = 1000;
+    rc = step_once(&f, &out);
+    report("A2-cycle0-t1000", &f, &out, rc);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_true(f.ctx.last_step_ms == 1000);
+
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 11;
+    f.in.clock.ts_ms = 0;
+    prewarm_standby(&f, 7.0);
+    f.ctx.core.cycle.q_cmd_model = 7.0;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    rc = step_once(&f, &out);
+    f.in.clock.ts_ms = 1000;
+    rc = step_once(&f, &out);
+    report("A2-cycle11-t1000", &f, &out, rc);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_true(f.ctx.last_step_ms == 1000);
+
+    /* A hold tick while the core is DISABLED is IDLE with no bits. */
+    fix_init(&f);
+    f.ctx.stepped = true;
+    f.ctx.last_step_ms = 0;
+    f.in.clock.ts_ms = 500;
+    rc = step_once(&f, &out);
+    report("A2-hold-disabled", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(out.setpoints.valid_mask, 0);
+    assert_true(out.setpoints.pcs_q_kvar == 0.0);
+    assert_q_only(&out, f.in.clock.ts_ms);
+}
+
+/* A3 (rule 3): disable and no-output ticks clear the model command, so a
+ * re-enable starts from zero and cannot republish the stale Q. */
+static void test_a3_disable_clears_model_command(void **state) {
+    (void)state;
+    fix_t f;
+    iems_strategy_output_t out;
+    iems_strategy_result_t rc;
+
+    /* enabled=false after a RUNNING dispatch at 10. */
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 1;
+    prewarm_running(&f, 10.0, 10.0, 0.0, 0, true);
+    f.ctx.enabled = false;
+    rc = run(&f, &out);
+    report("A3-disabled", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(out.setpoints.valid_mask, 0);
+    assert_true(out.setpoints.pcs_q_kvar == 0.0);
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_DISABLED);
+    assert_true(f.ctx.core.cycle.q_cmd_model == 0.0);
+    assert_true(f.ctx.core.cycle.q_last_cmd == 0.0);
+
+    /* Re-enable: DISABLED -> STANDBY from zero, never the old 10. */
+    f.ctx.enabled = true;
+    f.in.clock.ts_ms = 11000;
+    rc = run(&f, &out);
+    report("A3-reenabled", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_int_equal(out.setpoints.valid_mask, IEMS_STRAT_OUT_PCS_Q);
+    assert_true(out.setpoints.pcs_q_kvar == 0.0);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_STANDBY);
+    assert_false(dispatched(&f));
+
+    /* auto_mode=false follows the same clearing path. */
+    fix_init(&f);
+    prewarm_running(&f, 10.0, 10.0, 0.0, 0, true);
+    f.in.auto_mode = false;
+    rc = run(&f, &out);
+    report("A3-auto-off", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(out.setpoints.valid_mask, 0);
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_DISABLED);
+    assert_true(f.ctx.core.cycle.q_cmd_model == 0.0);
+    assert_true(f.ctx.core.cycle.q_last_cmd == 0.0);
+
+    f.in.auto_mode = true;
+    f.in.clock.ts_ms = 11000;
+    rc = run(&f, &out);
+    report("A3-auto-on", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(out.setpoints.pcs_q_kvar == 0.0);
+    assert_string_equal(out.reason, "pf:standby");
+
+    /* reactive_mode=0: the core DISABLED branch clears the carried command. */
+    fix_init(&f);
+    prewarm_running(&f, 10.0, 10.0, 0.0, 0, true);
+    f.cfg.u.pf.reactive_mode = 0;
+    rc = run(&f, &out);
+    report("A3-reactive-0", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(out.setpoints.valid_mask, 0);
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_DISABLED);
+    assert_true(f.ctx.core.cycle.q_cmd_model == 0.0);
+    assert_true(f.ctx.core.cycle.q_last_cmd == 0.0);
+}
+
+/* A6 (rule 6): a BAD_CONFIG tick after a dispatch clears the per-tick fields
+ * at step entry instead of leaving the previous dispatch visible. */
+static void test_a6_bad_config_clears_tick_fields(void **state) {
+    (void)state;
+    fix_t f;
+    iems_strategy_output_t out;
+
+    fix_init(&f);
+    prewarm_running(&f, 0.0, 0.0, 0.0, 0, false);
+    f.ctx.core.cycle.gain_id_ready = false;
+    iems_strategy_result_t rc = run(&f, &out);
+    report("A6-dispatch", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(f.ctx.last_committed);
+    assert_int_equal(f.ctx.last_out_count, 1);
+
+    f.in.cfg = NULL;
+    rc = run(&f, &out);
+    report("A6-null-cfg", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
+    assert_false(f.ctx.last_committed);
+    assert_int_equal(f.ctx.last_out_count, 0);
 }
 
 static void test_a6_only_q_bits_and_clock(void **state) {
@@ -402,6 +746,7 @@ static void test_a6_only_q_bits_and_clock(void **state) {
 
     fix_init(&f);
     prewarm_standby(&f, 5.0);
+    f.ctx.core.cycle.q_cmd_model = 5.0;
     f.in.grid.p_kw = 10.0;
     f.in.grid.q_kvar = 0.0;
     f.in.grid.pf = 0.99;
@@ -531,6 +876,7 @@ static void test_now_s_offset(void **state) {
         fix_t f;
         fix_init(&f);
         prewarm_standby(&f, 5.0);
+        f.ctx.core.cycle.q_cmd_model = 5.0;
         f.in.clock.ts_ms = stamps[i];
         iems_strategy_output_t out;
         iems_strategy_result_t rc = run(&f, &out);
@@ -555,6 +901,8 @@ static double rnd_range(uint64_t *s, double lo, double hi) {
     return lo + (hi - lo) * (double)(rng_next(s) >> 11) / 9007199254740992.0;
 }
 
+static uint32_t spec_cycle_s(uint32_t v) { return (v < 1 || v > 10) ? 1 : v; }
+
 static void test_a8_property_10k(void **state) {
     (void)state;
     static const double targets[] = {-0.9, 0.8, 0.85, 0.9, 0.95, 0.97, 0.99, 1.0};
@@ -563,7 +911,9 @@ static void test_a8_property_10k(void **state) {
     uint64_t seed = 0x9e3779b97f4a7c15ull;
     unsigned counts[3] = {0, 0, 0}; /* OK, IDLE, BAD_CONFIG */
     unsigned dispatch_count = 0;
+    unsigned hold_count = 0;
     int violations = 0;
+    uint64_t now = 0;
 
     for (int i = 0; i < 10000; i++) {
         f.ctx.enabled = (rng_next(&seed) & 1u) != 0;
@@ -580,11 +930,11 @@ static void test_a8_property_10k(void **state) {
             };
         }
         f.cfg.u.pf.pf_target = targets[rng_next(&seed) % (sizeof targets / sizeof targets[0])];
-        f.cfg.u.pf.deadband = rnd_range(&seed, 0.0, 0.1);
+        f.cfg.u.pf.deadband = rnd_range(&seed, 0.0, 0.3);
         f.cfg.u.pf.p_min_kw = rnd_range(&seed, 0.0, 5.0);
-        f.cfg.u.pf.cycle_s = 1 + (uint32_t)(rng_next(&seed) % 5u);
-        f.cfg.u.pf.start_delay_s = (uint32_t)(rng_next(&seed) % 6u);
-        f.cfg.u.pf.hold_s = (uint32_t)(rng_next(&seed) % 11u);
+        f.cfg.u.pf.cycle_s = (uint32_t)(rng_next(&seed) % 13u); /* 0 and 11..12 out of range */
+        f.cfg.u.pf.start_delay_s = (uint32_t)(rng_next(&seed) % 64u);
+        f.cfg.u.pf.hold_s = (uint32_t)(rng_next(&seed) % 32u);
         f.cfg.u.pf.reactive_mode = (int8_t)(rng_next(&seed) % 3u);
         f.in.auto_mode = (rng_next(&seed) & 1u) != 0;
         f.in.grid.online = (uint8_t)(rng_next(&seed) & 1u);
@@ -592,11 +942,45 @@ static void test_a8_property_10k(void **state) {
         f.in.grid.p_kw = rnd_range(&seed, -200.0, 200.0);
         f.in.grid.q_kvar = rnd_range(&seed, -50.0, 50.0);
         f.in.grid.pf = rnd_range(&seed, -0.99, 0.99);
-        f.in.clock.ts_ms = (uint64_t)(1000 + i * 1000);
 
-        iems_pf_strategy_ctx_t pre = f.ctx;
+        /* Deterministic dispatch windows keep the RUNNING dispatch path in the
+         * sample; random disable/reset ticks would otherwise never let the
+         * start delay elapse. */
+        if (i % 128 < 8) {
+            f.ctx.enabled = true;
+            f.in.auto_mode = true;
+            f.cfg.u.pf.reactive_mode = 1;
+            f.cfg.u.pf.cycle_s = 1;
+            f.cfg.u.pf.start_delay_s = 0;
+            f.cfg.u.pf.p_min_kw = 0.5;
+            f.cfg.u.pf.deadband = 0.02;
+            f.cfg.u.pf.pf_target = 0.97;
+            f.in.grid.online = 1;
+            f.in.system.all_online = 1;
+            f.in.grid.p_kw = 100.0;
+            f.in.grid.q_kvar = 40.0;
+            f.in.grid.pf = 0.93;
+            f.ctx.q_avail_kvar = 100.0;
+            if (i % 128 == 0) {
+                f.ctx.core.decision.state = IEMS_PF_STATE_DISABLED;
+                f.ctx.core.cycle.q_cmd_model = 0.0;
+                f.ctx.core.cycle.q_last_cmd = 0.0;
+            }
+        }
+
+        now += 1000;
+        if (i > 0 && (rng_next(&seed) % 9u) == 0 && now > 4000) now -= 3000;
+        f.in.clock.ts_ms = now;
+
+        const iems_pf_strategy_ctx_t pre = f.ctx;
+        const bool paced = f.in.auto_mode && f.ctx.enabled;
+        const uint64_t period_ms = (uint64_t)spec_cycle_s(f.cfg.u.pf.cycle_s) * 1000u;
+        const bool advances =
+            paced && (!pre.stepped || (now >= pre.last_step_ms &&
+                                       now - pre.last_step_ms >= period_ms));
+
         iems_strategy_output_t out;
-        iems_strategy_result_t rc = run(&f, &out);
+        iems_strategy_result_t rc = step_once(&f, &out);
         iems_pf_strategy_ctx_t post = f.ctx;
         iems_pf_alloc_out_t out_after[2];
         memcpy(out_after, f.out, sizeof out_after);
@@ -604,7 +988,7 @@ static void test_a8_property_10k(void **state) {
 
         if (out.setpoints.valid_mask & ~(uint32_t)IEMS_STRAT_OUT_PCS_Q) violations++;
         if (!isfinite(out.setpoints.pcs_q_kvar)) violations++;
-        if (out.setpoints.ts_ms != f.in.clock.ts_ms) violations++;
+        if (out.setpoints.ts_ms != now) violations++;
         if (out.setpoints.pcs_p_kw != 0.0 || out.setpoints.pv_limit_kw != 0.0 ||
             out.setpoints.pf_target != 0.0 || out.setpoints.ev_limit_kw != 0.0) {
             violations++;
@@ -612,6 +996,15 @@ static void test_a8_property_10k(void **state) {
         if (rc == IEMS_STRAT_OK) {
             if (out.setpoints.valid_mask != IEMS_STRAT_OUT_PCS_Q || out.reason == NULL)
                 violations++;
+            /* Rule 5: the station Q is the model command on every path. */
+            if (out.setpoints.pcs_q_kvar != post.core.cycle.q_cmd_model) {
+                if (violations < 5) {
+                    printf("    tick %d: OK q=%.17g != model %.17g\n", i,
+                           out.setpoints.pcs_q_kvar, post.core.cycle.q_cmd_model);
+                }
+                violations++;
+            }
+            if (out.reason != NULL && strcmp(out.reason, "pf:hold") == 0) hold_count++;
             counts[0]++;
         } else if (rc == IEMS_STRAT_IDLE) {
             if (out.setpoints.valid_mask != 0 || out.setpoints.pcs_q_kvar != 0.0) violations++;
@@ -623,22 +1016,63 @@ static void test_a8_property_10k(void **state) {
             violations++;
         }
 
+        /* Rule 3: disable and no-output paths clear the carried commands. */
+        if (!f.in.auto_mode || !f.ctx.enabled) {
+            if (rc != IEMS_STRAT_IDLE || out.setpoints.valid_mask != 0 ||
+                post.core.decision.state != IEMS_PF_STATE_DISABLED ||
+                post.core.cycle.q_cmd_model != 0.0 || post.core.cycle.q_last_cmd != 0.0) {
+                if (violations < 5) printf("    tick %d: disable did not clear\n", i);
+                violations++;
+            }
+        }
+
+        /* Rule 2: pacing advances at most once per cycle_s, and a gated
+         * non-advancing tick holds without touching the core or last_step_ms. */
+        if (paced) {
+            if (advances) {
+                if (!post.stepped || post.last_step_ms != now) {
+                    if (violations < 5) printf("    tick %d: advance bookkeeping\n", i);
+                    violations++;
+                }
+            } else {
+                if (pre.core.decision.state == IEMS_PF_STATE_DISABLED) {
+                    if (rc != IEMS_STRAT_IDLE || out.setpoints.valid_mask != 0) {
+                        if (violations < 5) printf("    tick %d: disabled hold not IDLE\n", i);
+                        violations++;
+                    }
+                } else if (rc != IEMS_STRAT_OK || out.setpoints.valid_mask != IEMS_STRAT_OUT_PCS_Q ||
+                           out.reason == NULL || strcmp(out.reason, "pf:hold") != 0 ||
+                           out.setpoints.pcs_q_kvar != pre.core.cycle.q_cmd_model) {
+                    if (violations < 5) printf("    tick %d: hold output mismatch\n", i);
+                    violations++;
+                }
+                if (memcmp(&post.core, &pre.core, sizeof pre.core) != 0 ||
+                    post.last_step_ms != pre.last_step_ms) {
+                    if (violations < 5) printf("    tick %d: hold touched core/pacing\n", i);
+                    violations++;
+                }
+            }
+        }
+
         /* Same state and input must produce the same output and state bytes. */
         f.ctx = pre;
         iems_strategy_output_t out2;
-        iems_strategy_result_t rc2 = run(&f, &out2);
+        iems_strategy_result_t rc2 = step_once(&f, &out2);
         if (rc2 != rc || memcmp(&out, &out2, sizeof out) != 0 ||
             memcmp(&f.ctx, &post, sizeof post) != 0 ||
             memcmp(f.out, out_after, sizeof out_after) != 0) {
+            if (violations < 5) printf("    tick %d: replay differs\n", i);
             violations++;
         }
     }
 
-    printf("[A8] property 10k: OK=%u IDLE=%u BAD_CONFIG=%u dispatched=%u counterexamples=%d\n",
-           counts[0], counts[1], counts[2], dispatch_count, violations);
+    printf("[A8] property 10k: OK=%u (hold=%u) IDLE=%u BAD_CONFIG=%u dispatched=%u"
+           " counterexamples=%d\n",
+           counts[0], hold_count, counts[1], counts[2], dispatch_count, violations);
     assert_int_equal(violations, 0);
     assert_true(counts[0] > 0);
     assert_true(counts[1] > 0);
+    assert_true(hold_count > 0);
     assert_true(dispatch_count > 0);
 }
 
@@ -647,6 +1081,7 @@ static void test_a11_group_merges_only_q(void **state) {
     fix_t f;
     fix_init(&f);
     prewarm_standby(&f, 5.0);
+    f.ctx.core.cycle.q_cmd_model = 5.0;
     f.in.grid.p_kw = 10.0;
     f.in.grid.q_kvar = 0.0;
     f.in.grid.pf = 0.99;
@@ -674,14 +1109,18 @@ static void test_a11_group_merges_only_q(void **state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_a1_disabled_is_idle),
-        cmocka_unit_test(test_a2_standby_holds_q_last),
+        cmocka_unit_test(test_a1_cfg_fallbacks),
+        cmocka_unit_test(test_a2_standby_holds_model_command),
+        cmocka_unit_test(test_a2_pacing),
         cmocka_unit_test(test_a3_running_dispatches),
+        cmocka_unit_test(test_a3_disable_clears_model_command),
         cmocka_unit_test(test_a4_fault_entry_and_ramp),
         cmocka_unit_test(test_a5_pf_target_selects_band),
         cmocka_unit_test(test_a5_deadband_over_compensation),
         cmocka_unit_test(test_a5_p_min_low_power),
         cmocka_unit_test(test_a5_hold_gate),
         cmocka_unit_test(test_a6_only_q_bits_and_clock),
+        cmocka_unit_test(test_a6_bad_config_clears_tick_fields),
         cmocka_unit_test(test_a7_bad_inputs),
         cmocka_unit_test(test_a7_nonfinite_cfg),
         cmocka_unit_test(test_out_units_lifecycle),

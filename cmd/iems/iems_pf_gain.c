@@ -26,7 +26,10 @@ bool iems_pf_gain_update(iems_pf_gain_state_t *st, double q_cmd_model, double q_
     double g_raw = -dq / dm;
     if (!isfinite(g_raw) || g_raw < IEMS_PF_GAIN_MIN || g_raw > IEMS_PF_GAIN_MAX) return false;
 
-    double new_gain = IEMS_PF_GAIN_ALPHA * g_raw + (1.0 - IEMS_PF_GAIN_ALPHA) * st->plant_gain_id;
+    /* An uninitialized state reads as v3's 1.0 start; the caller should not
+     * have to remember iems_pf_gain_state_init(). */
+    double prev = st->gain_ever_id ? st->plant_gain_id : IEMS_PF_GAIN_INIT;
+    double new_gain = IEMS_PF_GAIN_ALPHA * g_raw + (1.0 - IEMS_PF_GAIN_ALPHA) * prev;
     if (!isfinite(new_gain)) return false;
 
     st->plant_gain_id = new_gain;
