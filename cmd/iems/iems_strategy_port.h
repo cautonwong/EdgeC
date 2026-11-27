@@ -99,8 +99,12 @@ typedef struct {
     iems_plan_slot_t slots[24];
 } iems_plan_t;
 
+/* Complete strategy configuration: all families coexist in one object, so a
+ * single cfg serves every slot of a group in the same tick. A union here
+ * would let the last written family win and silently zero the others, which
+ * is the misuse this shape removes. Fields of an unconfigured kind are zero. */
 typedef struct {
-    union {
+    struct {
         struct { double target_kw; } tou;
         struct {
             double target_kw, margin_kw, charge_threshold_kw;
