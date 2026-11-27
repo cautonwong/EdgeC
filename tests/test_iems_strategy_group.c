@@ -456,16 +456,41 @@ static void test_a8b_aliased_strategy_rejected(void **state) {
     iems_strategy_group_t g = { .soc_keep = &s, .pf = &s };
     iems_strategy_input_t in = make_in(777);
     iems_strategy_output_t final;
-    memset(&final, 0, sizeof final);
-    final.result = (iems_strategy_result_t)123;
-    final.reason = "sentinel";
+    iems_strategy_output_t zero;
+    memset(&final, 0xAA, sizeof final);
+    memset(&zero, 0, sizeof zero);
 
     iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
-    report("A8b", rc, &final);
 
     assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
-    assert_int_equal(final.result, 123);
-    assert_string_equal(final.reason, "sentinel");
+    assert_memory_equal(&final, &zero, sizeof final);
+    report("A8b", rc, &final);
+    assert_int_equal(d.calls, 0);
+    assert_string_equal(g_seq, "");
+}
+
+/* C8-A7: the reject path zeroes final, so a caller that ignores the return
+ * code can still branch on the output. Prefill 0xAA and alias ev==pf: the
+ * group must return BAD_CONFIG, write an all-zero final, and call nothing. */
+static void test_c8_a7_alias_zeroes_final(void **state) {
+    (void)state;
+    seq_reset();
+    strat_double_t d;
+    dbl_init(&d, 'X', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_P, 10.0, 0.0, 0.0, 0.0, 0.0, 1111, "x"));
+    iems_strategy_t s = make_strategy(&d, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t g = { .pf = &s, .ev = &s };
+    iems_strategy_input_t in = make_in(777);
+    iems_strategy_output_t final;
+    iems_strategy_output_t zero;
+    memset(&final, 0xAA, sizeof final);
+    memset(&zero, 0, sizeof zero);
+
+    iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
+    assert_memory_equal(&final, &zero, sizeof final);
+    report("C8-A7", rc, &final);
     assert_int_equal(d.calls, 0);
     assert_string_equal(g_seq, "");
 }
@@ -771,16 +796,15 @@ static void test_c4_a6_ev_alias_rejected(void **state) {
         }
         iems_strategy_input_t in = make_in(777);
         iems_strategy_output_t final;
-        iems_strategy_output_t before;
+        iems_strategy_output_t zero;
         memset(&final, 0xA5, sizeof final);
-        final.reason = "sentinel";
-        before = final;
+        memset(&zero, 0, sizeof zero);
 
         iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
-        report(c == 0 ? "C4-A6 ev==pf" : "C4-A6 ev==soc", rc, &final);
 
         assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
-        assert_memory_equal(&final, &before, sizeof final);
+        assert_memory_equal(&final, &zero, sizeof final);
+        report(c == 0 ? "C4-A6 ev==pf" : "C4-A6 ev==soc", rc, &final);
         for (int k = 0; k < 5; k++) assert_int_equal(d[k].calls, 0);
         assert_string_equal(g_seq, "");
     }
@@ -842,10 +866,11 @@ static void test_c4_a7_ev_property(void **state) {
         memset(&final, 0xA5, sizeof final);
 
         if (alias_i >= 0) {
-            iems_strategy_output_t before = final;
+            iems_strategy_output_t zero;
+            memset(&zero, 0, sizeof zero);
             iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
             assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
-            assert_memory_equal(&final, &before, sizeof final);
+            assert_memory_equal(&final, &zero, sizeof final);
             for (int k = 0; k < 5; k++) assert_int_equal(d[k].calls, 0);
             assert_string_equal(g_seq, "");
             alias_cases++;
@@ -916,6 +941,7 @@ int main(void) {
         cmocka_unit_test(test_a7_pf_whole_mask),
         cmocka_unit_test(test_a8_null_args),
         cmocka_unit_test(test_a8b_aliased_strategy_rejected),
+        cmocka_unit_test(test_c8_a7_alias_zeroes_final),
         cmocka_unit_test(test_c4_a2_ev_only),
         cmocka_unit_test(test_c4_a3_ev_with_pf),
         cmocka_unit_test(test_c4_a4_ev_non_ok_ignored),
