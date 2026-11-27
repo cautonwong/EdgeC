@@ -79,7 +79,7 @@ typedef struct {
 /**
  * @brief evaluate 的调用方端口: 旧快照缺的配置/时钟/电网采样与已组装的 group
  *
- * 每拍快照除 cfg/now_ms/grid q/pf/online/all_online/group 外与旧入口相同.
+ * 每拍快照除 cfg/now_ms/grid q/s/pf/online/all_online/group 外与旧入口相同.
  * group == NULL 时使用协调器自建的经济+防逆流两槽组; 非 NULL 时整体替换默认组,
  * 槽位指针归调用方所有 (economic/anti_rev 用 iems_coordinator_*_strategy(coord)
  * 构造). 缺 economic/anti_rev 就没有 P 控制, target_pcs_power_kw 保持上一拍;
@@ -93,12 +93,14 @@ typedef struct {
  * 双实例会串线.
  * 固定字段: clock.utc_s/weekday 恒 0, plan 恒 NULL, auto_mode 恒 true; 当前
  * 无消费者, 调用方自写策略不得依赖.
- * port == NULL 时 grid q/pf 回退 0、online/all_online 回退 1、ts 回退 0、
+ * port == NULL 时 grid q/s/pf 回退 0、online/all_online 回退 1、ts 回退 0、
  * cfg 回退 NULL; 默认两槽不读这些字段, 所以该回退不可经默认组观测.
  */
 typedef struct {
     double grid_q_kvar;
     double grid_pf;
+    /* 电网表视在功率 (kVA): 与 q/pf 同一电网表采样, EV 过载判断的唯一来源 */
+    double grid_s_kva;
     bool grid_online;   /* 0/1; 零值 false 是离线, 不是"未提供" */
     bool all_online;    /* 0/1; 零值 false 是离线, 不是"未提供" */
     uint64_t now_ms;    /* cfg != NULL 时必须 > 0 */
@@ -158,8 +160,8 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
  * @brief 带调用方端口的周期评估: 同一快照 + cfg/单调时钟/grid q/pf/online/all_online/group
  *
  * port == NULL 时与 iems_coordinator_evaluate_cycle_periods 完全同行为.
- * port != NULL 时: clock.ts_ms = now_ms, grid.q_kvar/pf/online, system.all_online
- * 与 in.cfg 取自端口; consumer_ctx 恒为协调器自建的 period 表上下文.
+ * port != NULL 时: clock.ts_ms = now_ms, grid.q_kvar/s_kva/pf/online,
+ * system.all_online 与 in.cfg 取自端口; consumer_ctx 恒为协调器自建的 period 表上下文.
  * port->cfg != NULL && port->now_ms == 0 返回 -1, 不写 coord、不调 group.
  * 每拍至多一次 group_step; apply_group 按位采用 P/PV/Q/EV, 旧入口忽略其返回值.
  */

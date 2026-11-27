@@ -22,8 +22,11 @@
  *   active stage's expansion_start, not pcu_target_power (v3 only logs that);
  *   the name keeps a config loader from mapping the wrong v3 field.
  * - samples: cp_current from in->system.ev_p_kw, cp_max from ctx->cp_max_kw,
- *   grid from in->grid.p_kw, apparent/grid-stability from ctx, max_grid from
- *   ctx->max_grid_kw, now from in->clock.ts_ms.
+ *   grid from in->grid.p_kw, apparent from in->grid.s_kva, grid-stability
+ *   from ctx->grid_power_stable, max_grid from ctx->max_grid_kw, now from
+ *   in->clock.ts_ms. s_kva is the grid meter's apparent power, the same
+ *   sample as p/q/pf; the caller fills it every tick. ctx holds strategy
+ *   state only, never a meter sample: the overload input has one source.
  * - exactly one iems_ev_phase_evaluate call per evaluated tick; its
  *   next_state is written back to ctx->phase.
  *
@@ -66,7 +69,6 @@ typedef struct {
     iems_ev_phase_cfg_t phase_cfg; /* full EV settings from the consumer */
     double grid_threshold_kw;      /* default when u.ev.max_load_kw <= 0 */
     double cp_max_kw;              /* pcu_power_limit */
-    double grid_apparent_kw;       /* overload sample */
     double max_grid_kw;            /* p1 max sample */
     bool bess_active, grid_power_stable;
     bool enabled;

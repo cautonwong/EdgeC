@@ -162,6 +162,7 @@ int iems_coordinator_evaluate_cycle_periods_port(
                                  : UINT16_MAX;
     in.grid.p_kw = p_grid;
     in.grid.q_kvar = port ? port->grid_q_kvar : 0.0;
+    in.grid.s_kva = port ? port->grid_s_kva : 0.0;
     in.grid.pf = port ? port->grid_pf : 0.0;
     in.grid.online = (uint8_t)((port && !port->grid_online) ? 0u : 1u);
     in.system.pcs_p_kw = coord->target_pcs_power_kw;

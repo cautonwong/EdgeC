@@ -44,7 +44,7 @@ static iems_strategy_result_t ev_step(void *self, const iems_strategy_input_t *i
         .cp_current_kw = in->system.ev_p_kw,
         .cp_max_kw = ctx->cp_max_kw,
         .grid_kw = in->grid.p_kw,
-        .grid_apparent_kw = ctx->grid_apparent_kw,
+        .grid_apparent_kw = in->grid.s_kva,
         .grid_threshold_kw = grid_threshold_kw,
         .max_grid_kw = ctx->max_grid_kw,
         .bess_active = ctx->bess_active,

@@ -547,6 +547,7 @@ typedef struct {
     bool write_out_always; /* non-compliant strategy that writes out on non-OK */
     uint8_t grid_online;
     uint8_t all_online;
+    iems_strategy_input_t seen;
     bool captured;
 } fake_strategy_t;
 
@@ -558,6 +559,7 @@ static iems_strategy_result_t fake_step(void *self, const iems_strategy_input_t 
     if (in) {
         fake->grid_online = in->grid.online;
         fake->all_online = in->system.all_online;
+        fake->seen = *in;
         fake->captured = true;
     }
     if (fake->rc == IEMS_STRAT_OK || fake->write_out_always) *out = fake->reply;
@@ -811,7 +813,6 @@ static void ev_golden_init(iems_ev_strategy_ctx_t *ctx) {
     ctx->phase_cfg.overload_recover_delay_ms = 5000;
     ctx->grid_threshold_kw = 1000.0;
     ctx->cp_max_kw = EV_MAX;
-    ctx->grid_apparent_kw = 800.0;
     ctx->max_grid_kw = 850.0;
     ctx->enabled = true;
 }
@@ -889,6 +890,7 @@ static void test_c8_a2_single_cfg_five_slots(void **state) {
     iems_coordinator_cycle_port_t port;
     memset(&port, 0, sizeof port);
     port.grid_q_kvar = 30.0;
+    port.grid_s_kva = 800.0;
     port.grid_pf = 0.9;
     port.grid_online = true;
     port.all_online = true;
@@ -1366,6 +1368,52 @@ static void test_c8_online_flags_forwarded(void **state) {
     assert_int_equal(probe.all_online, 1u);
 }
 
+/* c7c A2: port.grid_s_kva is the one source of the EV apparent sample. A
+ * probe slot captures the coordinator snapshot and sees 1100; the real EV
+ * adapter, run on that exact snapshot, finds 1100 >= the 1000 threshold with a
+ * latch older than the 3 s enter delay, so it overloads. Overload target from
+ * the spec: cp 499 - floor(max_grid 100 - expansion 50) = 449, reason
+ * ev:overload; the non-overload arms keep 499 or add, never 449. */
+static void test_c7c_a2_port_s_forwarded(void **state) {
+    (void)state;
+    iems_strategy_config_t cfg = port_full_cfg();
+    cfg.u.ev.max_load_kw = 1000.0;      /* overload threshold (apparent sample) */
+    cfg.u.ev.overload_start_kw = 50.0;  /* active expansion_start */
+
+    fake_strategy_t probe = {.rc = IEMS_STRAT_IDLE};
+    iems_strategy_t probe_s = make_fake(&probe, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t probe_group = {.pf = &probe_s};
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    iems_coordinator_cycle_port_t port = IEMS_COORDINATOR_CYCLE_PORT_INIT;
+    port.now_ms = 13000;
+    port.grid_s_kva = 1100.0;
+    port.cfg = &cfg;
+    port.group = &probe_group;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &coord, 800.0, 0.0, 0.0, 499.0, 50.0, 12, 0, NULL, 0, &port),
+                     0);
+    printf("c7c A2 probe -> in.grid.s=%.6f\n", probe.seen.grid.s_kva);
+    assert_float_equal(probe.seen.grid.s_kva, 1100.0, EPS);
+
+    iems_ev_strategy_ctx_t ev;
+    ev_golden_init(&ev);
+    ev.phase.phase = IEMS_EV_PHASE_ACTIVE;
+    ev.phase.active.prev_target_kw = 499.0;
+    ev.phase.overload.latched = true; /* latch older than the 3 s enter delay */
+    ev.phase.overload.since_ms = 0;
+    ev.max_grid_kw = 100.0;
+    const iems_strategy_t *s = iems_ev_strategy(&ev);
+    iems_strategy_output_t out;
+    memset(&out, 0xA5, sizeof out);
+    assert_int_equal(s->ops->step(s->self, &probe.seen, &out), IEMS_STRAT_OK);
+    printf("c7c A2 EV overload -> EV=%.6f reason=%s\n", out.setpoints.ev_limit_kw,
+           out.reason != NULL ? out.reason : "(null)");
+    assert_float_equal(out.setpoints.ev_limit_kw, 449.0, EPS);
+    assert_string_equal(out.reason, "ev:overload");
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_economic_tou_target),
@@ -1404,6 +1452,7 @@ int main(void) {
         cmocka_unit_test(test_c8_last_group_result),
         cmocka_unit_test(test_c8_soc_debounce_forwarded),
         cmocka_unit_test(test_c8_online_flags_forwarded),
+        cmocka_unit_test(test_c7c_a2_port_s_forwarded),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
