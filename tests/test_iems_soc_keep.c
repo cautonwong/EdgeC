@@ -59,21 +59,25 @@ static void test_hysteresis(void** state) {
     /* SOC 60 -> 49: enter after 3 s. v3: SOC < active_soc (50). */
     d = eval_at(&cfg, &st, 0, 60.0);
     assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_INACTIVE);
+    assert_int_equal(d.next_state.pending_target_status, IEMS_SOC_KEEP_STATUS_INACTIVE);
     assert_false(d.active);
     assert_float_equal(d.target_power_kw, 0.0, EPS);
 
     d = eval_at(&cfg, &st, 0, 49.0);
     assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_PENDING_ON);
+    assert_int_equal(d.next_state.pending_target_status, IEMS_SOC_KEEP_STATUS_ACTIVE);
     assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_SOC_BELOW_ACTIVE);
     assert_false(d.active);
     assert_float_equal(d.target_power_kw, 0.0, EPS);
 
     d = eval_at(&cfg, &st, 1000, 49.0);
     assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_PENDING_ON);
+    assert_int_equal(d.next_state.pending_target_status, IEMS_SOC_KEEP_STATUS_ACTIVE);
     assert_float_equal(d.target_power_kw, 0.0, EPS);
 
     d = eval_at(&cfg, &st, 3000, 49.0);
     assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_ACTIVE);
+    assert_int_equal(d.next_state.pending_target_status, IEMS_SOC_KEEP_STATUS_ACTIVE);
     assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_ACTIVE_CHARGE);
     assert_true(d.active);
     assert_float_equal(d.target_power_kw, -8.0, EPS);
@@ -81,6 +85,7 @@ static void test_hysteresis(void** state) {
     /* SOC 56 >= inactive 55: exit after 3 s; v3 keeps charging meanwhile. */
     d = eval_at(&cfg, &st, 5600, 56.0);
     assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_PENDING_OFF);
+    assert_int_equal(d.next_state.pending_target_status, IEMS_SOC_KEEP_STATUS_INACTIVE);
     assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_SOC_ABOVE_INACTIVE);
     assert_true(d.active);
     assert_float_equal(d.target_power_kw, -8.0, EPS);
@@ -380,11 +385,20 @@ static void test_property_10k(void** state) {
         }
 
         iems_soc_keep_status_t prev_status = st.status;
+        iems_soc_keep_status_t prev_target = st.pending_target_status;
         uint64_t prev_since = st.pending_since_ms;
         uint64_t prev_last = st.last_now_ms;
         bool prev_first = st.first;
 
         iems_soc_keep_decision_t d = iems_soc_keep_evaluate(&cfg, &st, &in);
+
+        /* pending_target_status is derived and must never disagree. */
+        iems_soc_keep_status_t expected_target =
+            d.next_state.status == IEMS_SOC_KEEP_STATUS_PENDING_ON ? IEMS_SOC_KEEP_STATUS_ACTIVE
+            : d.next_state.status == IEMS_SOC_KEEP_STATUS_PENDING_OFF
+                ? IEMS_SOC_KEEP_STATUS_INACTIVE
+                : d.next_state.status;
+        if (d.next_state.pending_target_status != expected_target) violations++;
 
         /* Invariants: power <= 0; ACTIVE/PENDING_OFF charge, others zero. */
         if (d.target_power_kw > 0.0) violations++;
@@ -410,7 +424,9 @@ static void test_property_10k(void** state) {
         if (regress) {
             stale_ticks++;
             if (d.reason != IEMS_SOC_KEEP_REASON_STALE) violations++;
-            if (d.next_state.status != prev_status || d.next_state.pending_since_ms != prev_since ||
+            if (d.next_state.status != prev_status ||
+                d.next_state.pending_target_status != prev_target ||
+                d.next_state.pending_since_ms != prev_since ||
                 d.next_state.last_now_ms != prev_last || d.next_state.first != prev_first) {
                 violations++;
             }

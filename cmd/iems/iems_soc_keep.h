@@ -88,6 +88,8 @@ typedef struct {
 typedef struct {
     iems_soc_keep_status_t status;
     uint64_t pending_since_ms;
+    iems_soc_keep_status_t pending_target_status; /* derived: ACTIVE for PENDING_ON,
+                                                     INACTIVE for PENDING_OFF, else status */
     uint64_t last_now_ms;
     bool first; /* set by iems_soc_keep_state_init until the first evaluation */
 } iems_soc_keep_state_t;
