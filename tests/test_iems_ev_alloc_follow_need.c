@@ -158,8 +158,7 @@ static void test_a3_idle_gives_min(void **state) {
     assert_close_msg(assigned_zero_limit[0], 5.0, "A3b limit 0 gives min");
 
     printf("A3 total_need 0 -> each pile's min\n");
-    assert_int_equal(run_need("A3c", zero_total, 2, 100.0, assigned_zero_total),
-                     IEMS_EV_NEED_OK);
+    assert_int_equal(run_need("A3c", zero_total, 2, 100.0, assigned_zero_total), IEMS_EV_NEED_OK);
     assert_close_msg(assigned_zero_total[0], 5.0, "A3c pile0 min");
     assert_close_msg(assigned_zero_total[1], 7.0, "A3c pile1 min");
 }
@@ -234,9 +233,8 @@ typedef enum {
 
 static const char *bad_kind_name(bad_kind_t kind) {
     static const char *const names[BAD_KIND_COUNT] = {
-        "limit NaN",   "limit +Inf",  "limit negative", "need NaN",    "need +Inf",
-        "need negative", "rated NaN", "rated +Inf",     "rated negative", "min NaN",
-        "min +Inf",    "min negative",
+        "limit NaN", "limit +Inf", "limit negative", "need NaN", "need +Inf", "need negative",
+        "rated NaN", "rated +Inf", "rated negative", "min NaN",  "min +Inf",  "min negative",
     };
     return names[kind];
 }
@@ -411,12 +409,12 @@ static double random_kw(void) {
 
 static void generate_case(unsigned iter, iems_ev_need_pile_t piles[IEMS_EV_NEED_MAX_PILES],
                           size_t *count, double *limit) {
-    static const double kNeed[] = {0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,  5.0,
+    static const double kNeed[] = {0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,   5.0,
                                    10.0, 20.0, 30.0,  50.0, 80.0, 100.0, 1000.0};
     static const double kRated[] = {0.0,  1e-9, 0.001, 0.5,   1.0,   2.0,   5.0,
                                     10.0, 20.0, 40.0,  100.0, 300.0, 1000.0};
-    static const double kMin[] = {0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,  5.0,
-                                  10.0, 20.0, 30.0,  50.0, 100.0};
+    static const double kMin[] = {0.0, 1e-9, 0.001, 0.5,  1.0,  2.0,
+                                  5.0, 10.0, 20.0,  30.0, 50.0, 100.0};
     static const double kLimit[] = {0.0, 1e-9, 0.5, 6.0, 10.0, 50.0, 100.0, 200.0, 1000.0};
     const size_t need_count = sizeof(kNeed) / sizeof(kNeed[0]);
     const size_t rated_count = sizeof(kRated) / sizeof(kRated[0]);
