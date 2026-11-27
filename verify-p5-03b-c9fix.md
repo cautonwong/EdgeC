@@ -164,14 +164,17 @@ All six acceptance guards, run from the worktree root after the restore:
 | `check_plane_isolation.py --root .` | 0 | `[PLANE_ISOLATION_GUARD] No new violations. ...` |
 | `check_open_closed_plugins.py --root .` | 0 | `[OCP_PLUGIN_GUARD] No new violations. ...` |
 
-Logs: `/tmp/p5-03b-c9fix-verify/guard-*.log`.
+Logs: `/tmp/p5-03b-c9fix-verify/guard-*.log`. Because the host output struct
+lost a field, `check_public_structs.py`, `check_caller_allocated_storage.py`
+and `check_composition_root.py` were also run: rc 0 each.
 
-`clang-format --dry-run --Werror` is clean on `iems_strategy_host.{c,h}`,
-`test_iems_strategy_host.c` and `test_iems_reactive_stub_app.c`. The two
-headers and the stub fixture already carried violations at the baseline
-(`iems_bess_expansion_power.h:113-114` signature wrap, `iems_pf_decision.h:209`
-comment, fixture tag comments and reason-table alignment); this change adds no
-new violation to any line it rewrites.
+`clang-format --dry-run --Werror` is clean on `iems_strategy_host.{c,h}` and
+`test_iems_strategy_host.c`. The stub test file, the two headers and the stub
+fixture already carried violations at the baseline
+(`test_iems_reactive_stub_app.c` lines 89-90, 594-595, 696, 725, ...;
+`iems_bess_expansion_power.h:113-114` signature wrap;
+`iems_pf_decision.h:209` comment; fixture tag comments and reason-table
+alignment). No line added by this change is flagged.
 
 ## Item 7
 
