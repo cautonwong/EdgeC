@@ -52,17 +52,18 @@ static iems_ev_hub_pile_in_t in_make(void) {
 
 static void print_pile(const char *tag, size_t i, const iems_ev_hub_pile_in_t *in,
                        const iems_ev_run_pile_t *out) {
-    printf("  %s[%zu] in enum=%d read_ok=%d online=%d type=%d rated_present=%d rated=%.6g "
-           "min_present=%d min=%.6g offline_present=%d offline=%.6g raw=0x%08x set_present=%d "
-           "set=%.6g times=%d:%d/%d:%d -> out valid=%d offline=%d need=%.6g rated=%.6g "
-           "min=%.6g real=%.6g offline=%.6g ta=%lld tb=%lld\n",
-           tag, i, (int)in->enumerated, (int)in->read_ok, (int)in->online, in->charger_type,
-           (int)in->rated_present, in->rated_power_kw, (int)in->min_present, in->min_set_power_kw,
-           (int)in->offline_power_present, in->offline_power_kw, (unsigned)in->power_adjust_raw,
-           (int)in->set_power_present, in->set_power_kw, in->charge_min_a, in->charge_sec_a,
-           in->charge_min_b, in->charge_sec_b, (int)out->valid, (int)out->offline, out->need_kw,
-           out->rated_kw, out->min_kw, out->real_power_kw, out->offline_power_kw,
-           (long long)out->charge_time_a_s, (long long)out->charge_time_b_s);
+    printf(
+        "  %s[%zu] in enum=%d read_ok=%d online=%d type=%d rated_present=%d rated=%.6g "
+        "min_present=%d min=%.6g offline_present=%d offline=%.6g raw=0x%08x set_present=%d "
+        "set=%.6g times=%d:%d/%d:%d -> out valid=%d offline=%d need=%.6g rated=%.6g "
+        "min=%.6g real=%.6g offline=%.6g ta=%lld tb=%lld\n",
+        tag, i, (int)in->enumerated, (int)in->read_ok, (int)in->online, in->charger_type,
+        (int)in->rated_present, in->rated_power_kw, (int)in->min_present, in->min_set_power_kw,
+        (int)in->offline_power_present, in->offline_power_kw, (unsigned)in->power_adjust_raw,
+        (int)in->set_power_present, in->set_power_kw, in->charge_min_a, in->charge_sec_a,
+        in->charge_min_b, in->charge_sec_b, (int)out->valid, (int)out->offline, out->need_kw,
+        out->rated_kw, out->min_kw, out->real_power_kw, out->offline_power_kw,
+        (long long)out->charge_time_a_s, (long long)out->charge_time_b_s);
 }
 
 static iems_ev_hub_piles_status_t build_piles(const char *tag, const iems_ev_hub_pile_in_t *piles,
@@ -91,14 +92,14 @@ static bool close_rel(double actual, double expected) {
 static void out_fill_sentinel(iems_ev_run_pile_t *out, size_t count) {
     for (size_t i = 0; i < count; i++) {
         out[i] = (iems_ev_run_pile_t){.valid = true,
-                                     .offline = true,
-                                     .need_kw = 11.0,
-                                     .rated_kw = 12.0,
-                                     .min_kw = 13.0,
-                                     .real_power_kw = 14.0,
-                                     .offline_power_kw = 15.0,
-                                     .charge_time_a_s = 16,
-                                     .charge_time_b_s = 17};
+                                      .offline = true,
+                                      .need_kw = 11.0,
+                                      .rated_kw = 12.0,
+                                      .min_kw = 13.0,
+                                      .real_power_kw = 14.0,
+                                      .offline_power_kw = 15.0,
+                                      .charge_time_a_s = 16,
+                                      .charge_time_b_s = 17};
     }
 }
 
@@ -118,10 +119,10 @@ typedef struct {
 } rated_case_t;
 
 static const rated_case_t kRated[] = {
-    {1160, false, 0.0, 160.0},  {1240, false, 0.0, 240.0}, {2240, false, 0.0, 240.0},
-    {1001, false, 0.0, 160.0},  {3000, false, 0.0, 160.0}, {999, false, 37.0, 60.0},
-    {2, false, 0.0, 60.0},      {6, true, 55.0, 55.0},     {6, false, 55.0, 0.0},
-    {0, false, 0.0, 0.0},       {-1, false, 0.0, 0.0},
+    {1160, false, 0.0, 160.0}, {1240, false, 0.0, 240.0}, {2240, false, 0.0, 240.0},
+    {1001, false, 0.0, 160.0}, {3000, false, 0.0, 160.0}, {999, false, 37.0, 60.0},
+    {2, false, 0.0, 60.0},     {6, true, 55.0, 55.0},     {6, false, 55.0, 0.0},
+    {0, false, 0.0, 0.0},      {-1, false, 0.0, 0.0},
 };
 
 static void test_a1_rated_table(void **state) {
@@ -339,11 +340,10 @@ typedef enum {
 
 static const char *bad_kind_name(bad_kind_t kind) {
     static const char *const names[BAD_KIND_COUNT] = {
-        "real NaN",       "real +Inf",      "rated NaN",      "rated +Inf",
-        "rated negative", "min NaN",        "min +Inf",       "min negative",
-        "offline NaN",    "offline +Inf",   "offline negative", "set NaN",
-        "set +Inf",       "sec_a negative", "min_a negative", "sec_b negative",
-        "min_b negative",
+        "real NaN",         "real +Inf",      "rated NaN",    "rated +Inf",     "rated negative",
+        "min NaN",          "min +Inf",       "min negative", "offline NaN",    "offline +Inf",
+        "offline negative", "set NaN",        "set +Inf",     "sec_a negative", "min_a negative",
+        "sec_b negative",   "min_b negative",
     };
     return names[kind];
 }
@@ -485,9 +485,7 @@ static void test_a7_legal_edges(void **state) {
     iems_ev_run_pile_t out30[IEMS_EV_RUN_MAX_PILES];
     for (size_t i = 0; i < IEMS_EV_RUN_MAX_PILES; i++) piles30[i] = in_make();
     out_fill_sentinel(out30, IEMS_EV_RUN_MAX_PILES);
-    iems_ev_hub_piles_io_t io = {.piles = piles30,
-                                 .count = IEMS_EV_RUN_MAX_PILES,
-                                 .out = out30};
+    iems_ev_hub_piles_io_t io = {.piles = piles30, .count = IEMS_EV_RUN_MAX_PILES, .out = out30};
 
     printf("A7 count 30 is legal\n");
     assert_int_equal(build_piles("A7 count30", piles30, IEMS_EV_RUN_MAX_PILES, out30),
@@ -629,8 +627,7 @@ static int check_pile(unsigned iter, size_t i, const iems_ev_hub_pile_in_t *in,
                (int)online_eff);
     }
 
-    const double expected_offline_power =
-        in->offline_power_present ? in->offline_power_kw : 0.0;
+    const double expected_offline_power = in->offline_power_present ? in->offline_power_kw : 0.0;
     if (!close_rel(out->offline_power_kw, expected_offline_power)) {
         violations++;
         printf("property iter=%u pile[%zu] offline_power=%.12f expected=%.12f\n", iter, i,
@@ -670,8 +667,8 @@ static int check_pile(unsigned iter, size_t i, const iems_ev_hub_pile_in_t *in,
 
     if (out->real_power_kw != in->real_power_kw) {
         violations++;
-        printf("property iter=%u pile[%zu] real=%.12f expected=%.12f\n", iter, i, out->real_power_kw,
-               in->real_power_kw);
+        printf("property iter=%u pile[%zu] real=%.12f expected=%.12f\n", iter, i,
+               out->real_power_kw, in->real_power_kw);
     }
 
     const int64_t expected_a = (int64_t)in->charge_min_a * 60 + in->charge_sec_a;
@@ -747,14 +744,10 @@ static void test_a8_property_10k(void **state) {
 
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_a1_rated_table),
-        cmocka_unit_test(test_a2_power_adjust),
-        cmocka_unit_test(test_a3_min_floor),
-        cmocka_unit_test(test_a4_durations),
-        cmocka_unit_test(test_a5_offline),
-        cmocka_unit_test(test_a6_not_enumerated),
-        cmocka_unit_test(test_a7_bad_config),
-        cmocka_unit_test(test_a7_legal_edges),
+        cmocka_unit_test(test_a1_rated_table),  cmocka_unit_test(test_a2_power_adjust),
+        cmocka_unit_test(test_a3_min_floor),    cmocka_unit_test(test_a4_durations),
+        cmocka_unit_test(test_a5_offline),      cmocka_unit_test(test_a6_not_enumerated),
+        cmocka_unit_test(test_a7_bad_config),   cmocka_unit_test(test_a7_legal_edges),
         cmocka_unit_test(test_a8_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

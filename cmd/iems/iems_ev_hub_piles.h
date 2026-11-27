@@ -75,20 +75,20 @@ extern "C" {
 #endif
 
 typedef struct {
-    bool enumerated;           /* the device table has this slot */
-    bool read_ok;              /* the A-group sample read succeeded */
-    bool online;               /* STATE_ONLINE == 1 */
-    double real_power_kw;      /* this cycle's summed real power */
-    int32_t charger_type;      /* CHARGE_TYPE */
+    bool enumerated;      /* the device table has this slot */
+    bool read_ok;         /* the A-group sample read succeeded */
+    bool online;          /* STATE_ONLINE == 1 */
+    double real_power_kw; /* this cycle's summed real power */
+    int32_t charger_type; /* CHARGE_TYPE */
     bool rated_present;
-    double rated_power_kw;     /* RATED_POWER, type 6 only */
+    double rated_power_kw; /* RATED_POWER, type 6 only */
     bool min_present;
-    double min_set_power_kw;   /* MIN_POWER_STR */
+    double min_set_power_kw; /* MIN_POWER_STR */
     bool offline_power_present;
-    double offline_power_kw;   /* OFFLINE_POWER */
-    int32_t power_adjust_raw;  /* POWER_ADJUST raw integer */
+    double offline_power_kw;  /* OFFLINE_POWER */
+    int32_t power_adjust_raw; /* POWER_ADJUST raw integer */
     bool set_power_present;
-    double set_power_kw;       /* SET_POWER */
+    double set_power_kw; /* SET_POWER */
     int32_t charge_min_a;
     int32_t charge_sec_a;
     int32_t charge_min_b;
@@ -101,10 +101,7 @@ typedef struct {
     iems_ev_run_pile_t *out; /* count entries, caller-owned */
 } iems_ev_hub_piles_io_t;
 
-typedef enum {
-    IEMS_EV_HUB_PILES_OK = 0,
-    IEMS_EV_HUB_PILES_BAD_CONFIG
-} iems_ev_hub_piles_status_t;
+typedef enum { IEMS_EV_HUB_PILES_OK = 0, IEMS_EV_HUB_PILES_BAD_CONFIG } iems_ev_hub_piles_status_t;
 
 iems_ev_hub_piles_status_t iems_ev_hub_piles_build(const iems_ev_hub_piles_io_t *io);
 
