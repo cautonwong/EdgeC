@@ -1,0 +1,24 @@
+# DCU-P3-1-ACL-CAP diffstat (base 9d065b6d..HEAD)
+
+a6605ba8 feat(dcu): lift per-object ACL attr/method slot caps
+b7402a41 test(dcu): require ACL advertisement of the held class 18/19/21/23 items
+
+ adapters/io_drivers/src/driver_dlt698.c |  40 +++++---
+ ci/mutation_guards.tsv                  |   5 +-
+ cmd/dcu/dcu_698_appconn.c               |  53 +++++-----
+ tests/test_dcu_698_appconn.c            |  45 +++++----
+ tests/test_driver_dlt698.c              | 173 ++++++++++++++++++++++++++++----
+ 5 files changed, 240 insertions(+), 76 deletions(-)
+
+# evidence files added by the docs(evidence) commit
+acceptance-dcu.log
+budgets.txt
+comments.md
+design.md
+diffstat.txt
+mutation-guard.log
+red.log
+spec.md
+summary.md
+tests-focused.log
+tests.log
