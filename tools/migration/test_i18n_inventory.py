@@ -242,7 +242,7 @@ class InventorySelfTest(unittest.TestCase):
 
         cases = [
             ("duplicate rows", duplicate, "duplicate key rows"),
-            ("classification counts", lambda rows: rows.pop(0), "classification counts"),
+            ("classification counts", lambda rows: rows.pop(0), "delta {'C_SOURCE': -1}"),
             (
                 "evidence format",
                 lambda rows: rows[0].__setitem__("evidence", "garbage"),
@@ -504,9 +504,12 @@ class InventorySelfTest(unittest.TestCase):
             for row in self.ui_rows
             if row["category"] not in ("manifest_group", "manifest_page")
         ] + extracted
-        self._assert_single_error(
-            lambda: inv.validate_ui_rows(rows, inv.REPO_ROOT), "UI category counts"
-        )
+        with self.assertRaises(inv.ValidationError) as raised:
+            inv.validate_ui_rows(rows, inv.REPO_ROOT)
+        message = str(raised.exception)
+        self.assertIn("UI category counts", message)
+        self.assertIn("'manifest_page': -28", message)
+        self.assertNotIn("; ", message)
 
     # -- input state --------------------------------------------------------
 
