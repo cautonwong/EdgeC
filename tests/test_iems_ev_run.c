@@ -564,6 +564,10 @@ static void check_control_on_plan_bad(void) {
     check_bad("A5 ctrl-on negative real power", &f);
 
     fixture_reset(&f, 1, true);
+    f.piles[0].real_power_kw = NAN;
+    check_bad("A5 ctrl-on NaN real power", &f);
+
+    fixture_reset(&f, 1, true);
     f.piles[0].real_power_kw = INFINITY;
     check_bad("A5 ctrl-on inf real power", &f);
 
