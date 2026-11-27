@@ -17,11 +17,13 @@
  * - PF slot NULL: PF cycle is a separate slice; Q is never written here.
  *
  * Input context: the adapters read the port's clock/grid/system/limits and
- * take their exact second-of-day period table from in->cfg, which must be
- * NULL (adapter has no plan context: IDLE) or point to a
- * iems_coordinator_strategy_ctx_t whose first member is the port cfg. The tail
- * carries periods in seconds; the port's iems_plan_t minute view would lose
- * sub-minute boundaries that iems_coordinator_evaluate_cycle_periods accepts.
+ * take their exact second-of-day period table from in->consumer_ctx, which
+ * may be NULL (no plan context: IDLE) or point to a
+ * iems_coordinator_strategy_ctx_t. The port never interprets that pointer;
+ * it is a consumer-owned context, not a strategy config, so in->cfg stays
+ * NULL and no type is punned through it. The tail carries periods in seconds;
+ * the port's iems_plan_t minute view would lose sub-minute boundaries that
+ * iems_coordinator_evaluate_cycle_periods accepts.
  *
  * The constructors return a module-static instance whose self is the most
  * recent coordinator. Call the constructor immediately before use and do not
@@ -49,7 +51,6 @@ extern "C" {
 #endif
 
 typedef struct {
-    iems_strategy_config_t cfg; /* port-visible prefix; zeroed, unused here */
     const iems_td_period_t *periods;
     size_t period_count;
 } iems_coordinator_strategy_ctx_t;

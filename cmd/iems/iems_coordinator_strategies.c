@@ -75,10 +75,9 @@ static iems_strategy_result_t economic_step(void *self, const iems_strategy_inpu
     iems_microgrid_coordinator_t *coord = self;
     memset(out, 0, sizeof *out);
     out->result = IEMS_STRAT_IDLE;
-    if (in->cfg == NULL) return IEMS_STRAT_IDLE;
+    if (in->consumer_ctx == NULL) return IEMS_STRAT_IDLE;
 
-    const iems_coordinator_strategy_ctx_t *ctx =
-        (const iems_coordinator_strategy_ctx_t *)(const void *)in->cfg;
+    const iems_coordinator_strategy_ctx_t *ctx = in->consumer_ctx;
     if (ctx->period_count > 0u && ctx->periods == NULL) {
         out->result = IEMS_STRAT_BAD_CONFIG;
         return IEMS_STRAT_BAD_CONFIG;

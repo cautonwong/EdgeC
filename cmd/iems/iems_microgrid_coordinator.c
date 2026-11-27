@@ -161,7 +161,8 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
     in.limits.pcs_discharge_max_kw = coord->transformer_capacity_kva;
     in.limits.soc_min_pct = coord->soc_min_pct;
     in.limits.soc_max_pct = coord->soc_max_pct;
-    in.cfg = &ctx.cfg;
+    in.cfg = NULL;
+    in.consumer_ctx = &ctx;
     in.auto_mode = true;
 
     // 唯一的 P 通道决策: SOC 槽为空 (SOC 边界在 TD 内), PF 槽另切片。

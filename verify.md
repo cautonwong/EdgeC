@@ -51,9 +51,9 @@ existing coordinator test that was not edited.
 | anti-rev at/above SOC ceiling | P unchanged, `pv_limit = pv - (deadband-grid)` | same, `PV_LIMIT` bit carries it | parity, baseline lines 184-190 | `test_anti_rev_curtails_pv_at_ceiling`, `test_coordinator_anti_reverse_respects_soc_ceiling` |
 | PV limit when no PV bit | `p_pv` (full) | `p_pv` when `PV_LIMIT` is clear | parity | `test_anti_rev_passthrough`, `test_anti_rev_charges_below_ceiling` |
 | invalid clock (`hour>23` or `minute>59`) | `iems_td_second_of_day` -> `UINT32_MAX` -> no period -> 0 | `minute_of_day = UINT16_MAX` -> `UINT32_MAX` -> no period -> 0 | same observable; encoding documented in `iems_coordinator_strategies.h` | `test_coordinator_invalid_clock_no_period`, `test_economic_invalid_clock_is_no_period` |
-| second-granular period table | exact `start_sec/end_sec` | exact via `iems_coordinator_strategy_ctx_t` tail | the port's `iems_plan_t` is minute-granular; the ctx keeps `evaluate_cycle_periods` precision (no behavior change) | existing `test_coordinator_periods_matches_planner` (minute-aligned); no sub-minute case, residual |
+| second-granular period table | exact `start_sec/end_sec` | exact via `iems_coordinator_strategy_ctx_t` (consumer_ctx) | the port's `iems_plan_t` is minute-granular; the ctx keeps `evaluate_cycle_periods` precision (no behavior change) | existing `test_coordinator_periods_matches_planner` (minute-aligned); no sub-minute case, residual |
 | group returns non-OK | old code had no strategy fault path | P/PV not adopted; previous outputs kept; call still returns 0 | ticket rule 5; c3 ticket rules 4-5 | `test_helper_null_args_do_not_write_final`, `test_helper_economic_non_ok_has_no_p` (helper level; unreachable from the coordinator with these adapters) |
-| economic IDLE / BAD_CONFIG | n/a | IDLE only when `in->cfg == NULL`; BAD_CONFIG for NULL args or `periods == NULL && count > 0` | port enum comment; adapter precondition; not reachable from the coordinator (`ctx` always set, the entry rejects NULL+count first) | `test_economic_no_context_idle`, `test_economic_bad_config` |
+| economic IDLE / BAD_CONFIG | n/a | IDLE only when `in->consumer_ctx == NULL`; BAD_CONFIG for NULL args or `periods == NULL && count > 0` | port enum comment; adapter precondition; not reachable from the coordinator (`ctx` always set, the entry rejects NULL+count first) | `test_economic_no_context_idle`, `test_economic_cfg_is_not_context`, `test_economic_bad_config` |
 | anti-rev missing desired P | n/a | BAD_CONFIG | LIMIT role needs `desired` (contract §4.7); the group only calls it with the economic P | `test_anti_rev_bad_config` |
 | `is_anti_reverse_active` / `is_demand_shaving_active` writes | coordinator body | adapter with `self = coord` | parity of values; state ownership unchanged (flags and PID still in the coordinator) | all existing coordinator tests below |
 
@@ -217,7 +217,7 @@ Restore: `/tmp/p5-03b-c4-verify/mutation-restored.log` -> `100% tests passed,
   group; anti-rev always receives a valid desired P). The helper-level discard
   is pinned; a coordinator-level fault injection would need a new seam, which
   rule 7 forbids.
-- Sub-minute `evaluate_cycle_periods` boundaries pass through the ctx
+- Sub-minute `evaluate_cycle_periods` boundaries pass through the consumer_ctx
   unchanged, but no sub-minute test was added (existing callers are
   minute-aligned).
 - The adapters are module-static singletons whose `self` is refreshed by each
@@ -228,3 +228,23 @@ Restore: `/tmp/p5-03b-c4-verify/mutation-restored.log` -> `100% tests passed,
   "all values finite" invariant therefore holds for finite inputs only.
 - No v3 trace comparison (P0-04a still blocked); anti-reverse parity is
   against the pre-migration EdgeC formula, which this slice moved verbatim.
+
+## Fix round 2026-11-28: typed consumer context instead of the cfg type pun
+
+The first version passed `iems_coordinator_strategy_ctx_t` through
+`iems_strategy_input_t.cfg` with the port cfg as its first member and cast it
+back in the economic adapter. That works today because the SOC/PF slots are
+NULL, but it lies about the field's type: any future strategy reading `cfg`
+would see a zeroed fake config, and passing a real config to the adapter would
+read past it. Added an explicit `const void *consumer_ctx` field to the port
+input (documented as consumer-owned and opaque), set by the coordinator and
+read by the adapter. `in->cfg` stays NULL; the ctx struct no longer contains a
+fake cfg prefix.
+
+Parity: the full adapter/helper suite passes unchanged, plus a new
+`test_economic_cfg_is_not_context` that sets `in.cfg` to garbage and asserts
+the result is still driven by `consumer_ctx` (OK with the ctx, IDLE with
+consumer_ctx NULL). No numeric behavior differs.
+
+Build/test: focused targets rc=0, full iems suite run per the log under
+`/tmp/p5-03b-c4-verify/full-iems-*.log`. Five guards re-run on the final tree.

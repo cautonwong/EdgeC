@@ -63,7 +63,7 @@ static void fixture_init(fixture_t *f, const iems_td_period_t *periods, size_t c
     f->in.limits.soc_min_pct = 10.0;
     f->in.limits.soc_max_pct = 95.0;
 
-    f->in.cfg = &f->ctx.cfg;
+    f->in.consumer_ctx = &f->ctx;
     f->in.auto_mode = true;
 }
 
@@ -184,7 +184,7 @@ static void test_economic_no_context_idle(void **state) {
 
     fixture_t f;
     fixture_init(&f, NULL, 0);
-    f.in.cfg = NULL;
+    f.in.consumer_ctx = NULL;
 
     const iems_strategy_t *s = iems_coordinator_economic_strategy(&coord);
     assert_non_null(s);
@@ -195,8 +195,30 @@ static void test_economic_no_context_idle(void **state) {
     assert_int_equal(out.setpoints.valid_mask, 0u);
 }
 
-static void test_economic_bad_config(void **state) {
+/* in->cfg is a strategy config, never the consumer context; garbage there
+ * must not change the result. */
+static void test_economic_cfg_is_not_context(void **state) {
     (void)state;
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    const iems_td_period_t periods[] = {period(SEC(0, 0), SEC(8, 0), -100.0)};
+
+    fixture_t f;
+    fixture_init(&f, periods, 1);
+    f.in.clock.minute_of_day = 2u * 60u;
+    f.in.cfg = (const iems_strategy_config_t *)(const void *)&f;
+
+    const iems_strategy_t *s = iems_coordinator_economic_strategy(&coord);
+    assert_non_null(s);
+    iems_strategy_output_t out;
+    assert_int_equal(s->ops->step(s->self, &f.in, &out), IEMS_STRAT_OK);
+    assert_float_equal(out.setpoints.pcs_p_kw, -100.0, EPS);
+
+    f.in.consumer_ctx = NULL;
+    assert_int_equal(s->ops->step(s->self, &f.in, &out), IEMS_STRAT_IDLE);
+}
+
+static void test_economic_bad_config(void **state) {    (void)state;
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
 
@@ -536,6 +558,7 @@ int main(void) {
         cmocka_unit_test(test_economic_soc_gate),
         cmocka_unit_test(test_economic_invalid_clock_is_no_period),
         cmocka_unit_test(test_economic_no_context_idle),
+        cmocka_unit_test(test_economic_cfg_is_not_context),
         cmocka_unit_test(test_economic_bad_config),
         cmocka_unit_test(test_anti_rev_passthrough),
         cmocka_unit_test(test_anti_rev_charges_below_ceiling),
