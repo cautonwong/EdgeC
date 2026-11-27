@@ -131,6 +131,7 @@ static void test_economic_demand_limit(void **state) {
 
     fixture_t f; /* no periods: demand is the whole decision */
     fixture_init(&f, NULL, 0);
+    f.in.limits.demand_limit_kw = 400.0; /* the coordinator snapshot mirrors coord */
     f.in.system.load_p_kw = 550.0;
     f.in.system.soc_pct = 75.0;
 
