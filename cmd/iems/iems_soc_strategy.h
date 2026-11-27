@@ -6,15 +6,17 @@
  * state and the last mapped cfg, so a tick is exactly one evaluate() call with
  * the cfg mapped from the port input. iems_soc_strategy() returns the
  * module-static strategy descriptor whose self is that ctx. The descriptor is a
- * single module-static object: one process owns one SOC-keep instance, reuse
- * the same ctx on every tick, and never share it across threads.
+ * single module-static object: one process owns at most one SOC-keep adapter,
+ * reuse the same ctx on every tick, and never share it across threads. A
+ * second iems_soc_strategy() call returns the same object and retargets self
+ * for every holder, so it is not a factory for concurrent instances.
  *
  * cfg mapping (iems_strategy_config_t -> iems_soc_keep_cfg_t):
  *   enable               <- u.soc_keep.enable
  *   active_soc_pct       <- u.soc_keep.active_soc
  *   inactive_soc_pct     <- u.soc_keep.inactive_soc
  *   charge_power_kw      <- u.soc_keep.charge_kw
- *   max_charge_power_kw  <- in->limits.pcs_charge_max_kw
+ *   max_charge_power_kw  <- in->limits.pcs_charge_max_kw (per-tick sample)
  *   delay_on_ms          <- u.soc_keep.debounce_ms > 0 ? debounce_ms : 3000
  *   delay_off_ms         <- same
  *
@@ -22,12 +24,19 @@
  * delay_trigger_bool_init(&delay_trigger, 3000, 3000, 0)); v3 does not expose
  * the delays as configuration.
  *
- * A mapped cfg that differs from ctx->cfg_cache, or the first tick, resets the
- * evaluator state with iems_soc_keep_state_init() and writes the cache, so a
- * stale pending timer or ACTIVE state cannot leak across a configuration
- * change. An identical cfg keeps the carried state.
+ * The user cfg epoch is enable, active/inactive SOC, charge and debounce. A
+ * change to any of those, or the first tick, resets the evaluator state with
+ * iems_soc_keep_state_init(), so a stale pending timer or ACTIVE state cannot
+ * leak across a configuration change. max_charge_power_kw is a per-tick limit
+ * sample and the mapped cfg always uses the latest one, but a changing sample
+ * must not reset the epoch; otherwise a per-tick limit would restart the
+ * pending timer forever. The cache is rewritten every tick.
  *
- * Output: ACTIVE and PENDING_OFF return IEMS_STRAT_OK with only the PCS P bit
+ * Output: max_charge_power_kw <= 0 returns IEMS_STRAT_BAD_CONFIG before any
+ * mapping, with no valid bits and without touching the carried state; the
+ * soc_keep module alone would accept 0 and publish OK P=0, which the group
+ * would adopt over the economic strategy. ACTIVE and PENDING_OFF return
+ * IEMS_STRAT_OK with only the PCS P bit
  * and the evaluator's signed target, so a 10 kW charge yields pcs_p_kw = -10
  * (正放负充). The evaluator already returns the negative-charge target, so the
  * adapter copies it and does not negate it; negating would produce +10 and
