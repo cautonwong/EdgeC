@@ -38,6 +38,7 @@ add_library(iems_app_lib STATIC
     iems_soc_keep.c
     iems_strategy_priority.c
     iems_strategy_priority_cfg.c
+    iems_strategy_group.c
     iems_pf_decision.c
     iems_strategy_exec.c
     iems_strategy_exec_io.c
