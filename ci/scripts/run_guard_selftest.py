@@ -1662,6 +1662,34 @@ def main():
         print(msg)
         failures.append(msg)
 
+    total_tests += 1
+    rc, out, err = run_cmd([
+        sys.executable, "-I",
+        os.path.join(REPO_ROOT, "tests", "test_dcu_698_catalog_method_sets.py"),
+    ])
+    if rc == 0:
+        print("  ✅ [PASS] test_dcu_698_catalog_method_sets.py "
+              "(method-set gaps rejected, real catalog unchanged)")
+        passed_tests += 1
+    else:
+        msg = f"❌ [FAIL] 698 catalog method-set guard failed:\n{out}\n{err}"
+        print(msg)
+        failures.append(msg)
+
+    total_tests += 1
+    rc, out, err = run_cmd([
+        sys.executable, "-I",
+        os.path.join(REPO_ROOT, "tests", "test_dcu_698_router_oad_catalog.py"),
+    ])
+    if rc == 0:
+        print("  ✅ [PASS] test_dcu_698_router_oad_catalog.py "
+              "(zero-sequence OAD absent, every OAD OI in the catalog)")
+        passed_tests += 1
+    else:
+        msg = f"❌ [FAIL] 698 router OAD catalog guard failed:\n{out}\n{err}"
+        print(msg)
+        failures.append(msg)
+
     # ---- Coverage floor gate: good info passes, low info fails ---------------
     print("\n" + "=" * 80)
     print("📈 [COVERAGE_GATE] Testing coverage floor sensitivity")
