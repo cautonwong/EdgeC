@@ -1,70 +1,68 @@
-# P5-03c slice EV-active verify: pure live-v3 ACTIVE/STABLE adjust machine (2026-11-28 night batch)
+# P5-03c slice EV-alloc-fcfs verify: pure v3 FCFS pile allocation (2026-11-28 night batch)
 
-Worktree `/tmp/iems-p5-03c-ev-active/wt`, branch `worktree-P5-03c-ev-active`,
-base `integration-night-2026-11-27` `a54119e3`. Not pushed, not merged.
+Worktree `/tmp/iems-p5-03c-ev-alloc-fcfs/wt`, branch
+`worktree-P5-03c-ev-alloc-fcfs`, base `integration-night-2026-11-27`
+`8d48e170`. Not pushed, not merged. New files only: the module header and
+source, the test, and one registration line in each of the two CMakeLists.
 
-- Red commit `e397203f0abdbbf13142edc2521d3d2290057f8c` (`e397203f`):
-  contract header, stub, A1-A10 tests, both CMake registrations.
-- Green commit `e223f0ec1e5cc44442206b672bd5df8f3da5c94f` (`e223f0ec`):
-  state-machine implementation, plus the BAD_CONFIG test comparing state
-  fields instead of struct padding.
-- Format commit `2a593073b88086db2c065f6e09fe5f073034142c` (`2a593073`):
-  clang-format only, focused ctest re-run green. This verify file is the
-  commit after it.
+- Red commit `9d8bb5b4` (`9d8bb5b4`): contract header, stub returning OK
+  without writing, A1-A9 tests including the 10k property case, both CMake
+  registrations.
+- Green commit `69304ef8` (`69304ef8`): the allocation implementation.
+- Style commit `133c47d8` (`133c47d8`): clang-format only; focused ctest
+  re-run green (`style-build.log`, `style-ctest.log`). This verify file is
+  committed after it.
 
 ## Goal
 
-Migrate only the ACTIVE arm of live v3
-`src/ems/strategy/strategy_chargingpile.c:690-807` to a pure
-`iems_ev_active_evaluate(cfg, state, input)`: per tick start from
-`prev_target_kw`, derive `p_diff = max(cp_max - cp_cur, 0)`, then apply
-overload first, the 8 s up latch with an adjust-only max clamp, the 60 s down
-latch at the deadband midpoint with a min clamp, the 10 s deadband stable
-timer, and the 10 s exit latch that emits `min_limit_kw` with
-`to_inactive=true`. INACTIVE trigger, overload latch, BESS state, pile
-allocation and IO stay out.
+Migrate only the FCFS arm of live v3
+`src/ems/evhub_management.c:43-95` to a pure
+`iems_ev_alloc_fcfs(input)`: `remain = max(limit - offline_total, 0)`, order
+piles by descending `max(charge_time_a_s, charge_time_b_s)`, allocate
+`min(max(need, min), rated, remain)` under the v3 three-branch rule, and
+return the per-pile assignment plus the unspent remainder. Base/avg
+strategies, strategy selection, PilesHandler, BESS coupling, IO and threads
+stay out.
 
-## Live v3 source and corrected branch mapping
+## Live v3 source and mapping
 
-`/home/edge/iems_v3/src/ems/strategy/strategy_chargingpile.c`:
+`/home/edge/iems_v3/src/ems/evhub_management.c`:
 
-- `:625-629` add floor 3.0, reduce fallback 7.0 below the clamped add.
-- `:643-648` ratio outside (0,1] becomes 1.0.
-- `:690-697` target starts at `prev_target_power`; `p_diff` floored at 0;
-  `adjust_enable = bess_active ? grid_power_stable : true`.
-- `:701-720` overload branch first, clears up/down/stable, adjusts from
-  `floor(max_grid - expansion_start)`, floors at 0 and clamps the target at
-  the min only.
-- `:722-746` `p_diff < add` up latch, 8000 ms, adjust clamped to max, target
-  is `cp_cur + adjust` and is NOT clamped to max.
-- `:747-771` `p_diff > reduce` down latch, 60000 ms, midpoint
-  `(add + reduce) / 2`, target floored at min.
-- `:772-781` else arm clears up/down, stable after 10000 ms.
-- `:783-806` exit latch at `cp <= 1.0`, 10000 ms, target min; cp > 1.0
-  clears it.
-- `:813` unconditional `prev_target_power = target_power`.
+- `:43-55` `compare_pcu_by_charge_time`: descending
+  `MAX(charge_time_A, charge_time_B)`.
+- `:60-61` `power_remain = MAX(power_limit - total_offline_power, 0)`.
+- `:67` `qsort` over the pile array (unstable on ties).
+- `:68` loop while `i < num_of_PCU && power_remain > 0`.
+- `:70` participation gate `valid && need_power > 0 && offline == false`.
+- `:72-84` `power = need_power`; `>` rated -> rated; else `<` min -> min.
+- `:85-86` `assigned = MIN(power, power_remain)`; `power_remain -= assigned`.
 
-Branch mapping after the ticket correction: the deadband is `[add, reduce]`,
-so `p_diff = 4 < add = 5` takes the UP branch, not STABLE. A1 therefore uses
-`cp_max=107` (`p_diff=7` in `[5,10]`), and A3 uses `cp_max=104` to enter the
-UP branch before `grid=400` drives `adjust=600`. A7 keeps `p_diff=4` but sets
-`adjust_enable=false` through `bess_active=true, grid_power_stable=false`, so
-it falls to the deadband/stable else arm. A2 is unchanged.
+EdgeC writes `assigned_kw` by the original index and zeroes non-participants,
+so the caller does not restore the sorted order. Ties are broken by ascending
+original index; v3's `qsort` leaves them undefined, and ticket rule 3 makes
+the tie-break an explicit reproducibility deviation.
+
+## Data shape
+
+`iems_ev_pile_t` carries `valid`, `offline`, `need_kw`, `rated_kw`, `min_kw`,
+`charge_time_a_s`, `charge_time_b_s`. `iems_ev_alloc_input_t` carries the pile
+array and count, `limit_kw`, `offline_total_kw`, the caller-owned
+`assigned_kw[count]` and the optional `remaining_kw`. `IEMS_EV_ALLOC_MAX_PILES`
+is 30, from `docs/design/strategy-classification.tsv` `ev_allocation`: 120
+points/cycle at 2 reads + 2 writes per pile, at most 30 piles. The sort uses a
+30-entry index array on the stack.
 
 ## Commands and raw results
 
-All commands ran in `/tmp/iems-p5-03c-ev-active/wt`. Build parallelism is
-`-j2` instead of `-j$(nproc)`: four cores are shared by parallel night
-agents.
+All commands ran in `/tmp/iems-p5-03c-ev-alloc-fcfs/wt`:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
       -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-# configure rc=0 (/tmp/p5-03c-ev-active-verify/configure.log)
-cmake --build build --target test_iems_ev_active -j2
+cmake --build build --target test_iems_ev_alloc_fcfs -j"$(nproc)"
 LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib \
-  ctest --test-dir build -R 'test_iems_ev_active' --output-on-failure
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_active
+  ctest --test-dir build -R 'test_iems_ev_alloc_fcfs' --output-on-failure
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_alloc_fcfs
 
 python3 ci/scripts/check_no_dynamic_memory.py --root .
 python3 ci/scripts/check_stack_usage.py --root .
@@ -73,74 +71,91 @@ python3 ci/scripts/check_component_boundary.py --root .
 python3 ci/scripts/check_plane_isolation.py --root .
 ```
 
-### Red first (`e397203f`, stub returns a zero decision)
+### Red first (`9d8bb5b4`, stub returns OK and writes nothing)
 
-Build rc=0; the stub compiles and links, then all twelve tests fail:
+Configure rc=0, build rc=0. Focused ctest rc=8, all nine tests fail:
 
 ```
-[==========] tests: 12 test(s) run.
+1/1 Test #155: test_iems_ev_alloc_fcfs ..........***Failed    0.17 sec
+[==========] tests: 9 test(s) run.
+...
+A9 property cases=10000 failing_cases=10000 failures=414512
 [  PASSED  ] 0 test(s).
- 12 FAILED TEST(S)
+ 9 FAILED TEST(S)
+
+0% tests passed, 1 tests failed out of 1
 ```
 
-Direct run rc=12. Focused ctest rc=8 (`153 - test_iems_ev_active (Failed)`).
-Raw: `/tmp/p5-03c-ev-active-verify/red-build.log`,
-`red-direct.log`, `red-ctest.log`.
+Raw: `/tmp/p5-03c-ev-alloc-fcfs-verify/red-build.log`,
+`red-ctest.log` (the property stub fails every generated case, so the log is
+414,599 lines).
 
-### Green (`e223f0ec`, re-confirmed after `2a593073`)
+### Green (`69304ef8`)
 
 Build rc=0, direct run rc=0, focused ctest rc=0:
 
 ```
-1/1 Test #153: test_iems_ev_active ..............   Passed    0.00 sec
+1/1 Test #155: test_iems_ev_alloc_fcfs ..........   Passed    0.03 sec
 
 100% tests passed, 0 tests failed out of 1
 ```
 
-The direct run prints every deterministic tick and the property summary:
+Direct run: `[ PASSED ] 9 test(s).` and
+`A9 property cases=10000 failing_cases=0 failures=0`. Per-pile intermediates
+print in every vector, for example:
 
 ```
-A2-fire cp=100.000 cp_max=104.000 grid=950.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=9000  state={prev=100.000 up=1/1000 down=0/0 stable=0/1000 exit=0/0} -> status=0 target=150.000 inactive=0 reason=2 next state={prev=150.000 up=0/1000 down=0/0 stable=0/9000 exit=0/0}
-A3 cp=100.000 cp_max=104.000 grid=400.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=9000  state={prev=100.000 up=1/1000 down=0/0 stable=0/0 exit=0/0} -> status=0 target=600.000 inactive=0 reason=2 next state={prev=600.000 up=0/1000 down=0/0 stable=0/9000 exit=0/0}
-A5 cp=40.000 cp_max=120.000 grid=800.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=60000  state={prev=40.000 up=0/0 down=1/0 stable=0/0 exit=0/0} -> status=0 target=50.000 inactive=0 reason=4 next state={prev=50.000 up=0/0 down=0/0 stable=0/60000 exit=0/0}
-A6-850 cp=100.000 cp_max=104.000 grid=1050.000 thr=1000.000 max_grid=850.000 ovl=1 bess=0 gstable=0 now=2000  state={prev=123.000 up=1/100 down=0/0 stable=1/5 exit=0/0} -> status=0 target=50.000 inactive=0 reason=1 next state={prev=50.000 up=0/100 down=0/0 stable=0/2000 exit=0/0}
-A6-700 cp=100.000 cp_max=104.000 grid=1050.000 thr=1000.000 max_grid=700.000 ovl=1 bess=0 gstable=0 now=3000  state={prev=123.000 up=0/0 down=1/50 stable=1/5 exit=0/0} -> status=0 target=100.000 inactive=0 reason=1 next state={prev=100.000 up=0/0 down=0/50 stable=0/3000 exit=0/0}
-property: 10000 ticks, runs=6234 overload=1270 unstable=2487 backwards=1014 exits=375 reasons[DEADBAND=1297 OVERLOAD=1224 UP=18 WAITING_UP=655 DOWN=43 WAITING_DOWN=5518 STABLE=870 VEHICLE_GONE=375], 0 violations
-[==========] tests: 12 test(s) run.
-[  PASSED  ] 12 test(s).
+A1 limit=100.000 offline=0.000 count=2
+  pile[0] valid=1 offline=0 need=60.000 rated=50.000 min=5.000 timeA=10 timeB=0
+  pile[1] valid=1 offline=0 need=80.000 rated=80.000 min=10.000 timeA=20 timeB=0
+  status=0
+  -> remain=0.000 assigned=[20.000, 80.000]
+A6/A7 limit=10.000 offline=0.000 count=2
+  pile[0] valid=1 offline=0 need=8.000 rated=8.000 min=0.000 timeA=5 timeB=9
+  pile[1] valid=1 offline=0 need=8.000 rated=8.000 min=0.000 timeA=9 timeB=0
+  status=0
+  -> remain=0.000 assigned=[8.000, 2.000]
 ```
 
-Raw: `/tmp/p5-03c-ev-active-verify/green-direct.log`,
-`green-ctest.log`, `style-direct.log`, `style-ctest.log`.
+Raw: `/tmp/p5-03c-ev-alloc-fcfs-verify/green-build.log`,
+`green-ctest.log`, `green-direct.log`.
 
 ## Hand-derived expectations (before implementation, not from a run)
 
 | Vector | Derivation | Expected | Observed |
 | --- | --- | --- | --- |
-| A1 | `p_diff = 107-100 = 7`, `7 < 5` false and `7 > 10` false -> else; `10000 - 0 >= 10000` and `!stable` -> STABLE; target stays prev | STABLE, target 100, stable=true, no up/down | matches |
-| A2 latch | `p_diff = 104-100 = 4 < 5`, adjust enabled; up unlatched -> up=true, since=1000; `1000-1000 = 0 < 8000` | WAITING_UP, target 100, up=true since 1000 | matches |
-| A2 fire | `9000-1000 = 8000 >= 8000`; `adjust = floor((1000-950)*1) = 50`; `min(50,500) = 50` | UP, target `100+50 = 150`, up=false | `target=150.000` |
-| A3 | `adjust = floor((1000-400)*1) = 600`; `min(600,500) = 500`; target is `cp_cur + adjust`, not clamped | UP, target `100+500 = 600` (exceeds max 500) | `target=600.000` |
-| A4 | `p_diff = 120-100 = 20 > 10`; `60000-0 >= 60000`; `mid = (5+10)/2 = 7.5` | DOWN, `target = 100+7.5 = 107.5` | `target=107.500` |
-| A5 | `p_diff = 120-40 = 80 > 10`; `target = 40+7.5 = 47.5`, below min | DOWN, target 50 | `target=50.000` |
-| A6a | `floor(850-800) = 50`; `max(100-50, 50)` | OVERLOAD, target 50; up/down/stable cleared, stable_since=2000 | matches |
-| A6b | `floor(700-800) = -100`, floored at 0; `max(100-0, 50)` | OVERLOAD, target 100 | `target=100.000` |
-| A7 | `adjust_enable = !true \|\| false = false`, so both up and down arms are skipped; `10000-0 >= 10000` | STABLE, target prev 100, up cleared, never UP | matches |
-| A8 | `50000-40000 = 10000 >= 10000`; exit overrides branch reason; target min | VEHICLE_GONE, target 50, to_inactive=true, exit=false | matches |
-| A9 up | `now=1000 < up_since=5000` blocks the delay; no refresh on a non-edge | WAITING_UP, target 100, up=true since 5000 | matches |
-| A9 down | `1000 < down_since=5000` blocks the 60 s delay | WAITING_DOWN, target 100, down=true since 5000 | matches |
-| Clamps | `add = max(0,3) = 3`; `reduce = 0 < 3 -> 7`; ratio 1.5 and 0 both -> 1.0; `floor(100*1) = 100` | 2<3 UP latch; 4 deadband; 10>7 DOWN latch; target 200 | matches |
-| Boundaries | `p_diff == add` and `p_diff == reduce` are both deadband (strict `<` / `>`); `A1-9999` is DEADBAND; `A4-59999` is WAITING_DOWN | strict edges hold | matches |
+| A1 | `remain0 = max(100-0,0) = 100`; keys max(10,0)=10, max(20,0)=20 -> order [1,0]; pile 1: 80 not > 80, not < 10 -> power 80, assigned min(80,100)=80, remain 20; pile 0: 60 > 50 -> power 50, assigned min(50,20)=20, remain 0 | `[20, 80]`, remain 0 | `assigned=[20.000, 80.000]`, remain 0 |
+| A2 | 2 not > 100, 2 < 6 -> power 6; min(6,100)=6 | `[6]`, remain 94 | `[6.000]`, remain 94 |
+| A3 | 90 > 40 -> power 40; min(40,100)=40 | `[40]`, remain 60 | `[40.000]`, remain 60 |
+| A4 | `remain0 = 100-30 = 70`; pile 1 power 80, assigned min(80,70)=70, remain 0; pile 0 gets 0 | `[0, 70]`, remain 0 | `[0.000, 70.000]`, remain 0 |
+| A5 | invalid, offline, need 0 all skip; only the valid need-10 pile takes min(10,100)=10 | `[0,0,0,10]`, remain 90 | matches |
+| A6 | `remain0 = 10`; keys max(5,9)=9 and max(9,0)=9 tie -> index order [0,1]; pile 0 power 8, assigned min(8,10)=8, remain 2; pile 1 assigned min(8,2)=2, remain 0 | `[8, 2]`, remain 0 | `[8.000, 2.000]`, remain 0 |
+| A7 | same tie; reversing the index tie-break alone gives `[2, 8]` | index 0 first | A6/A7 asserts it |
+| A8 | NULL in/piles/assigned, count 31, NaN limit/need, `+inf` rated, negative limit/offline/rated -> BAD_CONFIG, assigned all 0, remaining 0; count 0 and `remaining_kw == NULL` are legal | status BAD_CONFIG / OK | matches |
+| A9 | 10k generated groups; oracle is a second spec-derived implementation (selection sort, explicit tie-break) compared exactly | 0 counterexamples | `failing_cases=0 failures=0` |
 
-A10 property: 10000 deterministic ticks with fixed seed, mixing overload
-(1270 ticks), BESS-unstable ticks (2487), backwards clocks (1014) and exit
-firings (375). Asserted per tick: `next_state.prev_target_kw == target_kw`,
-`!(up_trigger && down_trigger)`, finite target, `exit_trigger` equals
-`cp <= 1.0 && !to_inactive`, `to_inactive` implies `cp <= 1.0`,
-`target == min_limit_kw` and reason VEHICLE_GONE, and VEHICLE_GONE only when
-`to_inactive`. 0 violations.
+A1 note: removing the rated-cap branch does not change A1, because the
+20 kW residue is below both need 60 and rated 50, so both give 20. A3 is the
+vector that isolates the cap; mutation b confirms this.
 
-## Guards (A12)
+A6 note: the two piles reach the same key through different fields (pile 0
+via B=9, pile 1 via A=9), so A6/A7 also pin `max(charge_time_a_s,
+charge_time_b_s)` rather than either field alone.
+
+## Property test (A9)
+
+10,000 deterministic cases, fixed xorshift64 seed. Counts include 0, 1 and 30
+piles (every 991st, 997th and 1000th case) and random 0..30 otherwise. Power
+values mix boundary constants (0, 1e-9, 1, 2, 5, 6, 7, 10, 30, 50, 60, 80,
+100, 1000, negatives) with random reals; charge times include negatives and
+frequent ties; `offline_total` sometimes exceeds `limit`. Per case the test
+asserts OK, bit-identical output on a second call (determinism), finite
+non-negative assignments, skipped piles exactly 0, participating
+`assigned <= max(power, remain_before)`, `sum(assigned) + remain ==
+max(limit-offline, 0)` within tolerance, and exact agreement with the oracle.
+0 counterexamples.
+
+## Guards (A11)
 
 | Guard | rc | Final line |
 | --- | --- | --- |
@@ -150,112 +165,64 @@ firings (375). Asserted per tick: `next_state.prev_target_kw == target_kw`,
 | `check_component_boundary.py --root .` | 0 | `clean. Baseline owners: none` |
 | `check_plane_isolation.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
 
-Raw: `/tmp/p5-03c-ev-active-verify/guard-*.log`.
+Raw: `/tmp/p5-03c-ev-alloc-fcfs-verify/guard-*.log`.
 
-## Mutations (A11)
+## Mutations (A10)
 
 Each mutation was applied to the committed implementation, built, run red,
-then restored with `git checkout -- cmd/iems/iems_ev_active.c`, rebuilt and
-run green.
+then restored with `git checkout -- cmd/iems/iems_ev_alloc_fcfs.c`, rebuilt
+and run green. Every red run was ctest rc=8; every restore run was 9/9 green,
+ctest rc=0.
 
-| # | Mutation | Expected red | Observed red | Red rc | Restored |
-| --- | --- | --- | --- | --- | --- |
-| a | delete the up-adjust `min(adjust, max_limit_kw)` clamp | A3 | `test_a3_up_adjust_clamped_not_target` | 1 | 12/12 green, rc=0 |
-| b | down midpoint `(add+reduce)/2` -> `add` | A4 | `test_a4_down_midpoint` | 1 | 12/12 green, rc=0 |
-| c | delete the overload `max(overload_adjust, 0)` floor | A6 | `test_a6_overload` | 1 | 12/12 green, rc=0 |
-| d | exit condition ignores `exit_delay_ms` | A8 | `test_a8_vehicle_gone` | 1 | 12/12 green, rc=0 |
-| e | `adjust_enable` forced true | A7 | `test_a7_adjust_disabled` | 1 | 12/12 green, rc=0 |
-| f | up delay drops the `now >= up_since` guard | A9 | `test_a9_clock_backwards` | 1 | 12/12 green, rc=0 |
+| # | Mutation | Expected red | Observed red tests | Patch/log prefix |
+| --- | --- | --- | --- | --- |
+| a | time compare `>` -> `<` (ascending order) | A1 | A1, A4, A8_legal_edges, A9 | `mutation-a-sort-ascending` |
+| b | delete the `need > rated` branch | A1/A3 per ticket; A1 is shielded by the 20 kW residue | A3, A9 | `mutation-b-no-rated-cap` |
+| c | delete the `need < min` floor | A2 | A2, A9 | `mutation-c-no-min-floor` |
+| d | drop the offline deduction | A4 | A4, A8_legal_edges, A9 | `mutation-d-no-offline-deduction` |
+| e | reverse the index tie-break (`<` -> `>`) | A6 | A6/A7, A9 | `mutation-e-reverse-tie-break` |
 
-Raw logs: `/tmp/p5-03c-ev-active-verify/mutation-{a-up-clamp,b-down-mid,
-c-overload-clamp,d-exit-delay,e-adjust-enable,f-clock-guard}.log`.
+Raw under `/tmp/p5-03c-ev-alloc-fcfs-verify/`: one `.patch` (the exact diff),
+`-build.log`, `-ctest.log`, `-restore-build.log`,
+`-restored-green.log` per mutation. Example red line (mutation b):
+
+```
+MISMATCH A3 pile0 actual=90.000000000000 expected=40.000000000000
+[  FAILED  ] test_a3_rated_cap
+```
 
 ## Deviations, choices and residuals
 
-- BAD_CONFIG returns `target_kw=0`, `to_inactive=false`, `reason=DEADBAND`
-  and `next_state` equal to the input state. The ticket pins only
-  status/reason for BAD_CONFIG; the rest follows `iems_ev_trigger` and is
-  written in the header so callers keep their own state.
-- Input samples (cp, grid, max grid) are rejected when non-finite, because the
-  target-finite invariant cannot hold otherwise; this matches the EV trigger
-  and overload evaluators. v3 reads live values without a check. Added in the
-  2026-11-28 fix round below.
-- v3 fact preserved, not "fixed": the UP target is not clamped to
-  `max_limit_kw` (A3 gives 600 with max 500), and the DOWN target is clamped
-  only below the min.
-- On the tick that emits VEHICLE_GONE, a down latch set by the branch that
-  ran that tick remains set in `next_state`; v3's exit arm does not clear
-  `Down_TriggerFlag` either. `up && down` mutual exclusion still holds.
-- v3's uint32 clock wrap is not migrated (ticket rule 8): backwards clocks
-  are guarded by `now >= since`.
-- Diff is 863 added source/test lines (header 136, implementation 144,
-  tests 579, CMake 4), above the ticket's `<450` expectation; the ten vector
-  groups, property test and per-tick logging account for the test size, and
-  no gate enforces the number.
-- This file replaces the tracked EV-trigger `verify.md` inherited from
-  `a54119e3`, as the task requires this slice's evidence at the worktree
-  root; the trigger evidence remains in git history.
-- Not run, per the ticket's non-goals: full ctest, other gates, ASAN/UBSAN,
-  v3 trace parity, and any coordinator/app wiring.
-- AGENTS.md 独立预期: the derivations above were written before the green
-  implementation; the verifier should still independently derive at least one
-  value (A2 150, A3 600, A5 50 or A6 50/100) from the ticket and v3.
-
-## Fix round 2026-11-28: finite input samples
-
-The ticket's target-finite invariant was not enforced: non-finite cp/grid/
-max_grid samples were accepted, and a NaN cp returned the previous target
-(status OK). Added `input_finite`, mirroring `iems_ev_trigger` and
-`iems_ev_overload`; rule 1 and A10b now require BAD_CONFIG. Red first:
-
-```
-BAD-cp-nan -> status=0 target=77.000 inactive=0 reason=0 | expected BAD_CONFIG
-[  FAILED  ] test_bad_config
-```
-
-Green:
-
-```
-BAD-cp-nan -> status=1 target=0.000 inactive=0 reason=0 next_prev=77.000
-BAD-maxgrid-inf -> status=1 target=0.000 inactive=0 reason=0 next_prev=77.000
-property: 10000 ticks ... 0 violations
-[  PASSED  ] 12 test(s).
-```
-
-Mutation (drop `input_finite`) red on `test_bad_config`, restored 12/12 rc=0.
-Five guards on the fixed tree: all rc=0. Logs under
-`/tmp/p5-03c-ev-active-verify/fix-input-*.log` and `mutation-g.log`.
-
-## Post-interrogation fix 2026-11-28: overflow and overload-exit parity
-
-Interrogation confirmed one invariant breach and one v3 parity miss:
-
-1. [High, invariant] Finite inputs can overflow the target arithmetic to
-   +/-inf (1e308 - -1e308, 1e308 + 1e308, or (-1e308 - 1e308) * ratio), and
-   the tick returned OK with target inf and a poisoned next_state. The ticket
-   requires BAD_CONFIG with the input state unchanged. Red first:
-   `BAD-overflow-up -> status=0 target=inf ... next_prev=inf`. Added an
-   `isfinite(target)` guard before the write-back; all three overflow vectors
-   now return BAD_CONFIG and preserve the state.
-2. [Parity] v3's overload arm `break` at strategy_chargingpile.c:719 exits the
-   switch before the exit block, so an overload tick neither starts nor fires
-   the vehicle-gone latch. EdgeC ran the exit check on overload ticks. Red
-   first: `A6-exit-overload ... inactive=1 reason=7`; now reason OVERLOAD,
-   inactive 0, exit latch unchanged, and the next non-overload tick fires it.
-
-The property oracle was updated to the v3 ordering (overload ticks must be
-OVERLOAD, to_inactive false, exit state unchanged) and now asserts per-reason
-counts (DEADBAND/STABLE/UP/DOWN) plus at least one rollback-guard tick.
-
-Mutations (red, restored 13/13):
-
-```
-h_drop_overflow_check  FAILED test_bad_config
-i_exit_on_overload     FAILED test_a6_overload_skips_exit, test_property_10k
-```
-
-Green property: 10000 ticks, overload=1270, exits=339, reasons
-DEADBAND=1292 OVERLOAD=1270 UP=18 WAITING_UP=655 DOWN=43 WAITING_DOWN=5511
-STABLE=872 VEHICLE_GONE=339, 0 violations. Ticket rules 6/8, the invariants
-and the A6/A10b/A11 vectors were corrected. Logs under
-`/tmp/p5-03c-ev-active-verify/fix-overflow-*.log` and `mutation2-*.log`.
+- Tie-break: ascending original index on equal charge time, per ticket rule
+  3. v3's `qsort` is unstable, so this is the documented reproducibility
+  deviation rather than a v3 divergence.
+- Ticket rule 5 says `count==0` is legal with `remaining=0`. With no piles
+  `sum(assigned) == 0`, so invariant 1 forces `remaining =
+  max(limit-offline, 0)`, which is 0 only when `limit == offline`. The test
+  pins both readings: limit 50/offline 50 -> remaining 0, and limit
+  50/offline 0 -> remaining 50 (invariant 1). The implementation follows the
+  invariant; the property test includes count-0 cases with arbitrary limits.
+- Negative `rated_kw` or `min_kw` returns BAD_CONFIG. The ticket's rule 5
+  lists only non-finite values and negative limit/offline, but rule 4 with a
+  negative rated emits a negative assignment, breaking the
+  non-negative-assigned invariant. This extra predicate matches the sibling
+  EV slices' validation style. Remove it if the operator prefers the literal
+  list; no other branch changes.
+- BAD_CONFIG zeroes `assigned_kw` for `count` entries, including
+  `count > 30`, because the input contract documents `assigned_kw` as
+  `count` caller-owned entries. A caller that lies about `count` is out of
+  contract.
+- Diff size: production is 169 added lines (header 77, source 91, CMake 1),
+  under the ticket's 300-line expectation. Tests add 573 lines (570 + 3
+  CMake); the nine vector groups, per-pile printing and the oracle account
+  for it, and no gate enforces the number.
+- The property oracle is a second spec-derived implementation, not a copy of
+  the module: selection sort and a separately written three-branch allocator.
+- Not run, per the ticket's non-goals: full ctest, other gates, ASAN/UBSAN/
+  TSAN, v3 trace parity (P0-04a), coordinator/app wiring, base/avg policies.
+- AGENTS.md 独立预期: the A1/A6 derivations above were written before the
+  green implementation. A verifier should still independently derive one
+  value, e.g. A1 [20,80]/0 or A6 [8,2]/0, from the ticket and
+  `evhub_management.c:43-95`.
+- This file replaces the tracked EV-active `verify.md` inherited from
+  `8d48e170`; that slice's evidence remains in git history.
