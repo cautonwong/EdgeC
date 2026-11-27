@@ -354,6 +354,13 @@ static void test_a4_heartbeat_boundary(void **state) {
     assert_int_equal(out.map[0].status, IEMS_STRATEGY_EXEC_WROTE);
     assert_int_equal(fake.writes, 1);
 
+    /* A backward caller clock must not underflow the heartbeat subtraction
+     * into a spurious write. */
+    fake.read_ts = 500;
+    assert_int_equal(tick_log(exec, &fake, 500, &out), 0);
+    assert_int_equal(out.map[0].status, IEMS_STRATEGY_EXEC_SKIPPED_DEADBAND);
+    assert_int_equal(fake.writes, 1);
+
     /* 4999 ms after the write: not yet. */
     fake.read_ts = 5999;
     assert_int_equal(tick_log(exec, &fake, 5999, &out), 0);

@@ -106,7 +106,7 @@ int iems_strategy_exec_tick(iems_strategy_exec_t *exec, uint64_t now_ms,
         }
         bool due = !map->have_last ||
                    fabs(value - map->last_value) > map->port_map.deadband ||
-                   (map->port_map.heartbeat_ms > 0 &&
+                   (map->port_map.heartbeat_ms > 0 && now_ms >= map->last_write_ms &&
                     now_ms - map->last_write_ms >= map->port_map.heartbeat_ms);
         if (!due) {
             entry->status = IEMS_STRATEGY_EXEC_SKIPPED_DEADBAND;

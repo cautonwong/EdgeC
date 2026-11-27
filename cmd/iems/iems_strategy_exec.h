@@ -18,9 +18,13 @@
  *       now - ts > stale_after_ms)                -> SKIPPED_STALE (no write)
  *   never written/accepted a value                -> write
  *   |value - last_value| > deadband               -> write
- *   heartbeat_ms > 0 &&
+ *   heartbeat_ms > 0 && now >= last_write_ms &&
  *       now - last_write_ms >= heartbeat_ms       -> write
  *   otherwise                                     -> SKIPPED_DEADBAND
+ *
+ * A backward caller clock never triggers a heartbeat write: the subtraction is
+ * guarded by now >= last_write_ms. Sample timestamps in the future are already
+ * rejected by the staleness check above.
  *
  * Write outcomes:
  *   IO_OK     -> WROTE; last_value/last_write_ms/have_last update.
