@@ -1,3 +1,263 @@
+# P5-03c slice EV-alloc-plan verify: strategy-selected pipeline (2026-11-28 night batch)
+
+Worktree `/tmp/iems-p5-03c-ev-alloc-plan/wt`, branch
+`worktree-P5-03c-ev-alloc-plan`, base `integration-night-2026-11-27`
+`5a03dce5` (integration merge of follow-need `d8a70d93`). Not pushed, not
+merged. The four migrated sub-modules are byte-identical to the base
+(`git diff 5a03dce5..HEAD -- cmd/iems/iems_ev_alloc_{fcfs,avg,base,follow_need}.{c,h}`
+is empty). New code files: `cmd/iems/iems_ev_alloc_plan.h`,
+`cmd/iems/iems_ev_alloc_plan.c`, `tests/test_iems_ev_alloc_plan.c`, plus one
+source line in `cmd/iems/CMakeLists.txt` and one test registration in
+`tests/CMakeLists.txt`.
+
+- Red `d6a3f731`: contract header, a stub returning OK without writing, the
+  A1-A7 tests including the 10k property case, and both CMake registrations.
+  Focused ctest rc=8, 8/8 tests fail.
+- Green `8982110c`: the pipeline implementation. Focused ctest rc=0, 8/8
+  tests pass, five guards rc=0.
+
+## Goal
+
+Replace the caller-side strategy assembly with one pure
+`iems_ev_alloc_plan(io)` that selects FCFS, weighted average or FOLLOW_NEED,
+runs the v3 `do_power_assign` order over the already-migrated pure modules,
+runs base only for FCFS/AVG, and propagates any sub-module BAD_CONFIG with
+zeroed outputs and untouched piles.
+
+## Strategy mapping (fixed by ticket rule 3 and v3:789-833)
+
+| strategy | first module | base | remaining source | idle_count | no_weight |
+| --- | --- | --- | --- | --- | --- |
+| `IEMS_EV_PLAN_FCFS` | `iems_ev_alloc_fcfs` | runs | base output | base output | false |
+| `IEMS_EV_PLAN_AVG` | `iems_ev_alloc_avg` (weight + first pass) | runs | base output | base output | avg output |
+| `IEMS_EV_PLAN_FOLLOW_NEED` | `iems_ev_alloc_follow_need` | never runs | `max(limit - offline_total - sum assigned(valid && !offline), 0)` | 0 | false |
+
+v3:825 reaches `useAvailablePower`/`powerValidate`/`idleChargerPowerAssign`
+only when `strategy != NULL`, which FOLLOW_NEED never sets (v3:813-820).
+A3 and mutation (b) pin that omission.
+
+## Independent hand calculations
+
+Expected values come from the ticket five-column spec and v3, not from the
+implementation output. The same calculations are written in the test header.
+
+### A1 FCFS then base
+
+Input: limit 100, offline 0. Pile 0 need 10, rated 5, min 2, real 5, time 20.
+Pile 1 has the same values with time 10. FCFS order is pile 0 then pile 1.
+
+- FCFS: power = min(need 10, rated 5) = 5 for each pile. Assigned [5, 5].
+  Remainder 100 - 5 - 5 = 90. The ticket line says 95, but its own base
+  availability 90 and final remainder 80 agree with 90; see deviations.
+- Base available = 100 - 0 - (5 + 5) = 90. Budget = 90 + 0 because neither
+  assigned is below min 2.
+- Minimum fill does nothing. Need fill in order gives each pile the 5 kW gap.
+  Budget 90 -> 85 -> 80, assigned [10, 10].
+- Over-limit total 20 <= 100.01. Idle fill has no hit because real 5 != 0.
+- Final [10, 10], remaining 100 - 20 = 80, idle 0, no_weight false.
+
+### A2 AVG then base
+
+Input: the avg A1 vector. Pile 0 need 10, rated 20, min 1, real 5, time 10.
+Pile 1 need 30, rated 40, min 2, real 5, time 30. Limit 100, offline 0.
+
+- charging_count 2, total_need 40, avg_demand 20, avg_rated 30, all_time 40.
+- w0 = 1 + 2*(10/20) + 0.8*(20/30) + 1.5*(10/40) + 2.5*min(1, 10/20)
+  = 4.158333333.
+- w1 = 1 + 2*(30/20) + 0.8*(40/30) + 1.5*(30/40) + 2.5*(30/40)
+  = 8.066666667. total_weight 12.225.
+- power_remain stays 100. Share 0 = 100*(4.158333333/12.225) = 34.01, capped
+  at need 10. Share 1 = 65.99, capped at need 30. First pass [10, 30],
+  remaining 100 - 40 = 60.
+- Base available 60, budget 60, no assigned below min, no assigned below need.
+  Total 40 <= 100.01, real 5 has no idle hit.
+- Final [10, 30], remaining 60, idle 0, no_weight false.
+
+### A3 FOLLOW_NEED does not run base
+
+Input: limit 100, offline 0. Pile 0 need 1, rated 100, min 5, real 5, time 20.
+Pile 1 need 99, rated 100, min 1, real 5, time 10.
+
+- total_need 1 + 99 = 100. Pile 0 share = 100*(1/100) = 1 < min 5, so the
+  follow-need rule writes 0. Pile 1 share = 100*(99/100) = 99, not above
+  rated 100 and not below min 1, so it keeps 99.
+- Base is skipped. Final [0, 99], remaining 100 - 99 = 1, idle 0,
+  no_weight false.
+- Counterfactual base if the omission were broken. Available 1, budget 1.
+  Minimum fill cannot cover the 5 kW gap and clears pile 0. Need fill covers
+  the 1 kW need gap and raises pile 0 to 1. A3 therefore fails under
+  mutation (b), which is exactly the ticket intent.
+- The literal one-pile reading (limit 100, need 1, min 5) cannot produce a
+  below-min share. Ratio 1 gives power 100, and the rated cap is an `else if`
+  that skips the min branch (v3:748-755). The ticket's `power1<min->0`
+  requires total_need 100, hence pile 1. See deviations.
+
+### A4 FOLLOW_NEED idle minimum
+
+Input: limit 100, offline 20. One online pile need 0, rated 10, min 5, real 0.
+
+- total_need 0, so the ratio condition is false and the idle branch writes
+  min 5. Base is skipped. Final [5], remaining 100 - 20 - 5 = 75, idle 0,
+  no_weight false.
+- If base ran, it would report idle_count 1 for the real-power-0 pile.
+
+### A5 strategy selection on one table
+
+Input: limit 60, offline 0. Both piles need 100, rated 200, min 1, real 5,
+times 10 and 20.
+
+- FCFS: pile 1 (time 20) takes min(need 100, rated 200) = 100, capped by
+  remain 60, so assigned 60. Pile 0 gets 0. Base available 0, budget 0, no
+  fill, total 60, no idle hit. Final [0, 60], remaining 0.
+- AVG: total_need 200, avg_demand 100, avg_rated 200, all_time 30.
+  w0 = 1 + 2 + 0.8 + 1.5*(10/30) + 2.5*0.5 = 5.55.
+  w1 = 1 + 2 + 0.8 + 1.5*(30/30) + 2.5*0.5 = 6.05. total 11.6.
+  Shares 60*5.55/11.6 = 28.706896552 and 60*6.05/11.6 = 31.293103448.
+  Base does not change them. Final [28.706896552, 31.293103448], remaining 0.
+- FOLLOW_NEED: each ratio 0.5, power 30, rated 200, min 1. Final [30, 30],
+  remaining 0, no base.
+- idle 0 and no_weight false for all three.
+
+### A6 and A7
+
+A6 covers NULL io/piles/assigned, count 31, strategy 3 and -1, NaN/inf/negative
+limit, negative offline, NaN/negative need, negative rated, NaN min, negative
+and inf real power, and negative charge times. Every case returns BAD_CONFIG,
+zeroes min(count, 30) assigned entries, zeroes remaining/idle/no_weight,
+and leaves the pile array byte-identical. Count 31 leaves assigned[30] at its
+sentinel. A6b pins count 0 with a non-NULL piles/assigned pair as legal:
+remaining 70 (limit 100, offline 30), idle 0, no_weight true only for AVG.
+
+A7 generates 10,000 deterministic groups with strategy uniform over the three
+values, count in {0, 1, 30}, and fields including 0, subnormal/tiny, ties and
+offline/invalid piles. Each case must match a separately written direct
+composition of the same sub-modules in the same order, and must hold the
+invariants: finite non-negative assigned, finite non-negative remaining,
+no_weight false for non-AVG, idle_count 0 for FOLLOW_NEED, zeroed outputs on
+BAD_CONFIG, and unchanged piles. Result 0 failing cases, 0 violations.
+
+## Acceptance commands and raw outputs
+
+Configure and build once from the worktree:
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build --target test_iems_ev_alloc_plan -j"$(nproc)"
+```
+
+Baseline and treatment use the same focused command
+(`/tmp/p5-03c-ev-alloc-plan-verify/verify-{baseline,treatment}-ctest.log`):
+
+```
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_ev_alloc_plan' --output-on-failure
+```
+
+Baseline `d6a3f731` (stub):
+
+```
+The following tests FAILED:
+	164 - test_iems_ev_alloc_plan (Failed)
+Errors while running CTest
+rc=8
+```
+
+Treatment `8982110c`:
+
+```
+1/1 Test #164: test_iems_ev_alloc_plan ..........   Passed    0.02 sec
+100% tests passed, 0 tests failed out of 1
+rc=0
+```
+
+Direct treatment run (`/tmp/p5-03c-ev-alloc-plan-verify/green-run.log`):
+
+```
+A1 strategy=FCFS count=2 limit=100 offline=0
+  first_pass(status=0 no_weight=0)=[5, 5] base=ran
+  status=0 remaining=80 idle=0 no_weight=0 final=[10, 10]
+A2 strategy=AVG count=2 limit=100 offline=0
+  first_pass(status=0 no_weight=0)=[10, 30] base=ran
+  status=0 remaining=60 idle=0 no_weight=0 final=[10, 30]
+A3 strategy=FOLLOW_NEED count=2 limit=100 offline=0
+  first_pass(status=0 no_weight=0)=[0, 99] base=skipped
+  status=0 remaining=1 idle=0 no_weight=0 final=[0, 99]
+A4 strategy=FOLLOW_NEED count=1 limit=100 offline=20
+  first_pass(status=0 no_weight=0)=[5] base=skipped
+  status=0 remaining=75 idle=0 no_weight=0 final=[5]
+A5 FCFS strategy=FCFS count=2 limit=60 offline=0
+  first_pass(status=0 no_weight=0)=[0, 60] base=ran
+  status=0 remaining=0 idle=0 no_weight=0 final=[0, 60]
+A5 AVG strategy=AVG count=2 limit=60 offline=0
+  first_pass(status=0 no_weight=0)=[28.7069, 31.2931] base=ran
+  status=0 remaining=0 idle=0 no_weight=0 final=[28.7068965517, 31.2931034483]
+A5 FOLLOW_NEED strategy=FOLLOW_NEED count=2 limit=60 offline=0
+  first_pass(status=0 no_weight=0)=[30, 30] base=skipped
+  status=0 remaining=0 idle=0 no_weight=0 final=[30, 30]
+A7 property cases=10000 failing_cases=0 failures=0
+[  PASSED  ] 8 test(s).
+```
+
+`/verify` verdict: VERIFIED. Baseline rc=8, treatment rc=0, same command,
+raw artifacts kept.
+
+## Mutations
+
+Each mutation was applied to `cmd/iems/iems_ev_alloc_plan.c`, rebuilt, run,
+then reverted with `git checkout` and rerun green. Artifacts are
+`/tmp/p5-03c-ev-alloc-plan-verify/mutation-{a,b,c,d,e}.log` with the diff,
+the red run lines and the restored run.
+
+| id | mutation | red tests | red rc | restored |
+| --- | --- | --- | --- | --- |
+| a | FCFS returns without running base | A1, A5, A6b, A7 | 4 | 8/8 green, rc 0 |
+| b | FOLLOW_NEED also runs base | A3, A7 | 2 | 8/8 green, rc 0 |
+| c | AVG io.no_weight is not passed through | A2, A5, A6b, A7 | 4 | 8/8 green, rc 0 |
+| d | base receives 0 instead of the first pass | A5, A7 | 2 | 8/8 green, rc 0 |
+| e | FOLLOW_NEED dispatch falls through to FCFS | A3, A4, A5, A7 | 4 | 8/8 green, rc 0 |
+
+Mutation (d) differs from the ticket's predicted A1 red. A1 is insensitive
+because zeroing its first pass raises base availability from 90 to 100, and
+the need fill needs only 20, so it reconstructs [10, 10]/80 identically.
+A5's FCFS [0, 60] becomes [1, 1], so the mutation is still caught. See
+deviations.
+
+## Guards
+
+All run from the worktree with `python3 ci/scripts/<name>.py --root .`
+(logs `/tmp/p5-03c-ev-alloc-plan-verify/guard-<name>.log`).
+
+| guard | rc | last line |
+| --- | --- | --- |
+| check_no_dynamic_memory | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
+| check_stack_usage | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
+| check_alloc_null | 0 | No violations. |
+| check_component_boundary | 0 | clean. Baseline owners: none |
+| check_plane_isolation | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
+
+## Deviations from the ticket
+
+1. `tests/CMakeLists.txt:480` at base `5a03dce5` contains
+   `...iems_app_lib)add_edge_test(test_iems_ev_phase ...)` on one line,
+   a merge artifact. CMake configure fails with `Parse error. Expected a
+   newline, got identifier with text "add_edge_test"`. The slice splits it
+   into two lines so any build can configure. This is the only deletion in
+   the diff and is outside the new pipeline.
+2. The ticket A1 line says the FCFS remainder is 95. Two piles each assigned
+   5 leave 90. The ticket's own base availability 90 and final remainder 80
+   are consistent with 90, and the expected final values are unchanged.
+3. The ticket A3 literal vector (limit 100, need 1, min 5) cannot yield a
+   share of 1 with one online pile. Ratio 1 gives power 100, and the rated
+   cap is an `else if` that skips the min branch, so rated 1 yields 1 and a
+   larger rated yields 100. A3 uses the reading implied by `power1<min->0`: a
+   second online pile with need 99 makes total_need 100. The observed pile
+   still has need 1/min 5, its output is 0, and base would raise it to 1.
+4. Mutation (d) reddens A5/A7 rather than the ticket's A1, as explained
+   above. The mutation still proves base consumes the first-pass assigned.
+5. The implementation diff is 1,019 inserted lines, above the ticket's
+   expected under 400. The test file is 730 lines, dominated by the A6
+   trigger matrix and the 10k direct-composition property oracle. No gate
+   enforces the line expectation.
+
 # P5-03c slice EV-alloc-follow-need verify: pure v3 ratio allocation (2026-11-28 night batch)
 
 Worktree `/tmp/iems-p5-03c-ev-alloc-follow-need/wt`, branch
