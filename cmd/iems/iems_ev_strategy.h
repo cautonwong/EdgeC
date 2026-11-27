@@ -9,14 +9,18 @@
  * the phase composer and its submodules.
  *
  * Mapping (ticket 业务规则 2):
- * - enabled = in->cfg->u.ev.enable && ctx->enabled. Either switch off means
- *   IDLE, no output bit, and the phase state is not advanced: evaluate is not
- *   called. !in->auto_mode is IDLE the same way.
+ * - enabled = in->cfg->u.ev.enable && ctx->enabled. Either switch off, or
+ *   !in->auto_mode, means IDLE with no output bit and no evaluate: the phase
+ *   state is zeroed, so no ACTIVE phase, up trigger or prev_target survives
+ *   the session. BAD_CONFIG (NULL/invalid cfg) does not reset.
  * - threshold = u.ev.max_load_kw when > 0, else ctx->grid_threshold_kw. The
  *   phase cfg has no threshold field, so the ticket's "keep the ctx value"
  *   needs this context default; the phase input carries the resolved value.
- * - expansion start = u.ev.target_kw when > 0, else
+ * - overload start = u.ev.overload_start_kw when > 0, else
  *   ctx->phase_cfg.active_cfg.expansion_start_kw (the phase cfg is copied).
+ *   The field is v3 pcu_start_threshold (strategy_chargingpile.c:624), the
+ *   active stage's expansion_start, not pcu_target_power (v3 only logs that);
+ *   the name keeps a config loader from mapping the wrong v3 field.
  * - samples: cp_current from in->system.ev_p_kw, cp_max from ctx->cp_max_kw,
  *   grid from in->grid.p_kw, apparent/grid-stability from ctx, max_grid from
  *   ctx->max_grid_kw, now from in->clock.ts_ms.
@@ -30,16 +34,13 @@
  * INACTIVE phase, "ev:overload" when the active stage reports OVERLOAD,
  * "ev:active" otherwise, and "ev:idle" on the IDLE paths.
  *
- * Group slot caveat: the ticket baseline (8f49f4fc) has
- * soc_keep/economic/anti_rev/pf and no EV field, and this ticket does not
- * modify the group. The adapter is role DECIDE, so this slice exercises it in
- * the group's DECIDE (economic) slot; the group copies its EV-only output
- * through unchanged, leaving P/Q untouched. That one-slot check proves the
- * bits, not the arbitration: in a real group with soc_keep/anti_rev present,
- * the DECIDE slot is the P channel and the EV-only output can be enveloped or
- * discarded (a SOC override skips it; an anti-rev OK reply replaces it). The
- * EV slot added on the integration branch after this baseline is the correct
- * production home; wiring it is a follow-up, not part of this ticket.
+ * Group slot: the group calls ev after PF and merges only the EV_LIMIT bit
+ * when the slot returns OK. When the slot is absent (mode switch) the adapter
+ * never runs, so the caller owns the same ctx reset; a stale phase state must
+ * not survive a slot switch. v3 memsets its whole charging-pile manager on
+ * every entry (:836, :844-848), so its phase never crosses a tick. EdgeC keeps
+ * the state across ticks (the phase machine needs it) and adopts that
+ * exit-reset intent for disabled/manual ticks; BAD_CONFIG is not a reset.
  *
  * Pure: no IO, no clock read, no globals, no allocation; all mutable state is
  * in ctx. The constructor returns one process-global static handle (one per

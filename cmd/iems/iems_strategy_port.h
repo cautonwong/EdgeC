@@ -121,7 +121,14 @@ typedef struct {
             double active_soc, inactive_soc, charge_kw;
             uint16_t debounce_ms;
         } soc_keep;
-        struct { bool enable; double max_load_kw, target_kw; } ev;
+        struct {
+            bool enable;
+            double max_load_kw;
+            /* v3 pcu_start_threshold (strategy_chargingpile.c:624), the active
+             * stage's expansion_start. NOT pcu_target_power, which v3 only
+             * logs. > 0 overrides the ctx expansion; <= 0 keeps it. */
+            double overload_start_kw;
+        } ev;
         struct { double max_kw; } pv;
     } u;
 } iems_strategy_config_t;
