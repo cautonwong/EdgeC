@@ -64,7 +64,7 @@ iems_pf_decision_t iems_pf_evaluate(const iems_pf_cfg_t *cfg, const iems_pf_stat
         iems_pf_state_t st = state ? *state : iems_pf_state_init();
         st.state = IEMS_PF_STATE_DISABLED;
         st.timer = 0u;
-        st.last_ts = state ? state->last_ts : 0u;
+        st.last_ts = in ? in->now_ms : (state ? state->last_ts : 0u);
         return decision_make(st, 0.0, IEMS_PF_REASON_BAD_CONFIG);
     }
 
