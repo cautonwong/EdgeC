@@ -18,7 +18,8 @@ Baseline `a38a3789` (PF-fix-B merge; includes `any_pcs_online`). Worktree
   fail (`/tmp/p5-03b-c9-verify/red-run.log`, rc 5). The final suite (after
   the teardown and extra guard cases) was re-run against the same stub:
   `red-final-suite.log`, rc 5, all five red.
-- Green: implementation and this file.
+- Green `ce5cbee8`: implementation, the final test suite and this file's c9
+  evidence.
 
 ## Acceptance commands and raw results
 
