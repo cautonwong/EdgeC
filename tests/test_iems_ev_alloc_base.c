@@ -5,18 +5,21 @@
  * Expected values are derived from the ticket five-column spec and v3
  * evhub_management.c:95-260, never from a run of the implementation.
  *
- * The ticket's A5 line claims limit=100 with two idle piles (min=7, need=50,
- * in=0) yields [7,7]; its own rules do not: steps 4-5 fill both piles to
- * need 50, step 7 sees idle = 0 and sets both to 0 (v3:145-155, 219-260).
- * A5 below uses limit=24, where the min fill stops at 7 and the idle pool is
- * 10 > min, reproducing the intended [7,7] and catching an idle decrement.
- * A5t pins the literal ticket input and its spec-derived [0,0].
+ * The earlier A5 line claimed limit=100 with two idle piles (min=7, need=50,
+ * in=0) yields [7,7]; the ticket's own rules do not: steps 4-5 fill both
+ * piles to 50, step 7 sees idle = 0 and sets both to 0 (v3:145-155,
+ * 219-260). The revised A5 uses limit=24, where the min fill stops at 7 and
+ * the idle pool is 10 > min, reproducing [7,7] and catching an idle
+ * decrement; A5t pins the literal input and its spec-derived [0,0].
  *
- * Ticket A10's claimed mutation hits do not all hold either: A1 stays
- * [50,40] when the min-fill budget drops the old assigned, and A3 stays
- * [50,50] when the trim walks from the head (only one pile is above min).
- * A2b, A2c and A3b add the order, budget and trim discrimination the
- * mutations need.
+ * Ticket A10 points at A2c, A2b, A3b, A4, A5 and A2 for the six mutations,
+ * which this suite pins. The property oracle shares the spec reading with
+ * the module, so it cannot alone prove five clauses: the sort is live,
+ * max(timeA, timeB) is used, a failed minimum fill clears an old assigned,
+ * the over-limit total includes offline_total, and the +0.01 tolerance is
+ * live. A9a-A9e are hand vectors for those clauses, A9f pins the
+ * idle-over-limit consequence, and a paired edit to the module and the
+ * oracle leaves the property green but turns the matching hand vector red.
  */
 
 #include <cmocka.h>
@@ -674,6 +677,115 @@ static void test_a8_legal_edges(void **state) {
     assert_int_equal(idle_count, 0u);
 }
 
+/* A9a: the walk uses the descending-time order, not the input order. Times
+ * 10/20/30 reverse the array, so the input-order answer [6,0,0] differs from
+ * the sorted answer [0,0,6]. */
+static void test_a9a_sort_effective(void **state) {
+    (void)state;
+    iems_ev_base_pile_t piles[3];
+    piles[0] = pile_make(true, false, 6.0, 6.0, 6.0, 0.0, 1.0, 10, 0);
+    piles[1] = pile_make(true, false, 6.0, 6.0, 6.0, 0.0, 1.0, 20, 0);
+    piles[2] = pile_make(true, false, 6.0, 6.0, 6.0, 0.0, 1.0, 30, 0);
+    double remaining = -1.0;
+    uint32_t idle_count = 99;
+
+    assert_int_equal(run_case("A9a", piles, 3, 10.0, 0.0, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(piles[0].assigned_kw, 0.0, "A9a pile0 not first");
+    assert_close_msg(piles[1].assigned_kw, 0.0, "A9a pile1 not first");
+    assert_close_msg(piles[2].assigned_kw, 6.0, "A9a pile2 longest time wins");
+    assert_close_msg(remaining, 4.0, "A9a remaining");
+    assert_int_equal(idle_count, 0u);
+}
+
+/* A9b: the key is max(timeA, timeB). Pile 0 has the longer B time and must
+ * lead; a timeA-only key would pick pile 1 and give [0,6]. */
+static void test_a9b_max_of_charge_times(void **state) {
+    (void)state;
+    iems_ev_base_pile_t piles[2];
+    piles[0] = pile_make(true, false, 6.0, 6.0, 6.0, 0.0, 1.0, 10, 50);
+    piles[1] = pile_make(true, false, 6.0, 6.0, 6.0, 0.0, 1.0, 20, 0);
+    double remaining = -1.0;
+    uint32_t idle_count = 99;
+
+    assert_int_equal(run_case("A9b", piles, 2, 10.0, 0.0, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(piles[0].assigned_kw, 6.0, "A9b pile0 leads on max time");
+    assert_close_msg(piles[1].assigned_kw, 0.0, "A9b pile1 gap does not fit");
+    assert_close_msg(remaining, 4.0, "A9b remaining");
+    assert_int_equal(idle_count, 0u);
+}
+
+/* A9c: a failed minimum fill clears the old assigned (> 0). Budget 3 is
+ * below the 4 kW gap, so the pile becomes 0; a shared edit that keeps the old
+ * 2 stays [2] with remaining 1. */
+static void test_a9c_min_failure_clears_old(void **state) {
+    (void)state;
+    iems_ev_base_pile_t piles[1];
+    piles[0] = pile_make(true, false, 6.0, 6.0, 6.0, 2.0, 1.0, 0, 0);
+    double remaining = -1.0;
+    uint32_t idle_count = 99;
+
+    assert_int_equal(run_case("A9c", piles, 1, 3.0, 0.0, &remaining, &idle_count), IEMS_EV_BASE_OK);
+    assert_close_msg(piles[0].assigned_kw, 0.0, "A9c failed min fill clears the old 2");
+    assert_close_msg(remaining, 3.0, "A9c remaining");
+    assert_int_equal(idle_count, 0u);
+}
+
+/* A9d: the over-limit total includes offline_total. Total 12 > 10.01 trims
+ * the 6 kW pile to 0; dropping the offline term keeps 6. */
+static void test_a9d_total_includes_offline(void **state) {
+    (void)state;
+    iems_ev_base_pile_t piles[1];
+    piles[0] = pile_make(true, false, 6.0, 6.0, 0.0, 6.0, 1.0, 0, 0);
+    double remaining = -1.0;
+    uint32_t idle_count = 99;
+
+    assert_int_equal(run_case("A9d", piles, 1, 10.0, 6.0, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(piles[0].assigned_kw, 0.0, "A9d offline total forces the trim");
+    assert_close_msg(remaining, 4.0, "A9d remaining");
+    assert_int_equal(idle_count, 0u);
+}
+
+/* A9e: the trim threshold is limit + 0.01. A 10.005 total stays; dropping
+ * the tolerance trims it to 0. */
+static void test_a9e_tolerance_threshold(void **state) {
+    (void)state;
+    iems_ev_base_pile_t piles[1];
+    piles[0] = pile_make(true, false, 10.005, 10.005, 0.0, 10.005, 1.0, 0, 0);
+    double remaining = -1.0;
+    uint32_t idle_count = 99;
+
+    assert_int_equal(run_case("A9e", piles, 1, 10.0, 0.0, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(piles[0].assigned_kw, 10.005, "A9e within the +0.01 tolerance");
+    assert_close_msg(remaining, 0.0, "A9e remaining");
+    assert_int_equal(idle_count, 0u);
+}
+
+/* A9f: the idle step does not decrement its pool, so idle power can push
+ * offline + online over the limit. offline 4, idle pool 6; the three paused
+ * piles have min 7, 4 and 3, so step 7 writes 0, 4 and 3 and the final total
+ * is 11 > limit 10. */
+static void test_a9f_idle_over_limit(void **state) {
+    (void)state;
+    iems_ev_base_pile_t piles[3];
+    piles[0] = pile_make(true, false, 7.0, 7.0, 7.0, 7.0, 0.0, 40, 0);
+    piles[1] = pile_make(true, false, 4.0, 4.0, 4.0, 4.0, 0.0, 30, 0);
+    piles[2] = pile_make(true, false, 3.0, 3.0, 3.0, 3.0, 0.0, 20, 0);
+    double remaining = -1.0;
+    uint32_t idle_count = 99;
+
+    assert_int_equal(run_case("A9f", piles, 3, 10.0, 4.0, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(piles[0].assigned_kw, 0.0, "A9f pile0 min above idle pool");
+    assert_close_msg(piles[1].assigned_kw, 4.0, "A9f pile1 idle min");
+    assert_close_msg(piles[2].assigned_kw, 3.0, "A9f pile2 idle min, pool not shared");
+    assert_close_msg(remaining, 0.0, "A9f remaining");
+    assert_int_equal(idle_count, 3u);
+}
+
 /* ---------------------------------------------------------------- A9 */
 
 static uint64_t rng_state = 0x9E3779B97F4A7C15ULL;
@@ -894,6 +1006,12 @@ int main(void) {
         cmocka_unit_test(test_a7_bounds_and_last_pile),
         cmocka_unit_test(test_a8_bad_config),
         cmocka_unit_test(test_a8_legal_edges),
+        cmocka_unit_test(test_a9a_sort_effective),
+        cmocka_unit_test(test_a9b_max_of_charge_times),
+        cmocka_unit_test(test_a9c_min_failure_clears_old),
+        cmocka_unit_test(test_a9d_total_includes_offline),
+        cmocka_unit_test(test_a9e_tolerance_threshold),
+        cmocka_unit_test(test_a9f_idle_over_limit),
         cmocka_unit_test(test_a9_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
