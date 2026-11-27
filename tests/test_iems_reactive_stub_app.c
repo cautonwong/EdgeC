@@ -393,8 +393,9 @@ static void test_install_start_tick_stop(void **state) {
     assert_int_equal(iems_app_runtime_is_running(s->runtime, APP_ID), 1);
     assert_non_null(strstr(startup_logs, "ems.pf: control ready"));
     /* A3: disabled ticks still read the PCC sample once each; the enable
-     * setting gates publishing only. */
-    assert_true(count_substr(startup_logs, "ems.pf: p=220.500 q=0.000 pf=1.000 online=1") >= 3);
+     * setting gates publishing only. The third tick may still be in flight
+     * when its period is counted, so two completed reads are required. */
+    assert_true(count_substr(startup_logs, "ems.pf: p=220.500 q=0.000 pf=1.000 online=1") >= 2);
     free(startup_logs);
 
     app_manifest_t installed;

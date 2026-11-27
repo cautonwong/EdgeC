@@ -278,10 +278,14 @@ add_edge_test(test_iems_app_runtime test_iems_app_runtime.c)
 add_dependencies(test_iems_app_runtime test_fake_app_host)
 set_property(TEST test_iems_app_runtime APPEND PROPERTY
     ENVIRONMENT "EDGEC_APP_HOST_PATH=$<TARGET_FILE:app-host>;EDGEC_ABI_PROBE_WASM=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/abi_probe.wasm;EDGEC_FAKE_APP_HOST_PATH=$<TARGET_FILE:test_fake_app_host>")
-# P2-03a: native stand-in for the reactive stub wasm app (no wasm toolchain here).
+# P2-03b: native stand-in for the PF strategy wasm app (no wasm toolchain
+# here); it links the pure decision module the future wasm package will port.
 add_executable(ems_reactive_stub_app fixtures/ems_reactive_stub_app.c
-               ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
-target_include_directories(ems_reactive_stub_app PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
+               ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c
+               ${CMAKE_SOURCE_DIR}/cmd/iems/iems_pf_decision.c)
+target_include_directories(ems_reactive_stub_app PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c
+                             ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_link_libraries(ems_reactive_stub_app PRIVATE m)
 add_edge_test(test_iems_reactive_stub_app test_iems_reactive_stub_app.c
               ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
 target_include_directories(test_iems_reactive_stub_app PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
