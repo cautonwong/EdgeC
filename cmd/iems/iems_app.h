@@ -16,6 +16,7 @@
 #include <uv.h>
 
 #include "iems_node.h"
+#include "iems_lc_user_cfg.h"
 #include "iems_pcs_settings.h"
 
 #ifdef __cplusplus
@@ -123,6 +124,14 @@ iems_node_t *iems_app_get_node(iems_app_t *app);
  * 只读：调用方不得修改；策略接线（SOC/功率）属 P2-03/P5-03。
  */
 const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app);
+
+/**
+ * @brief 启动期加载的 per-LC 点位覆盖（只读）。
+ *
+ * 未配置 EDGE_CONFIG_DIR 或无 lc_devs 时 count 为 0；每项 state 区分缺失文件与
+ * 空文件。v3 的 125 默认合并留给消费方，加载器只保留源值。
+ */
+const iems_lc_user_cfgs_t *iems_app_get_lc_user_cfgs(iems_app_t *app);
 
 
 /* DataHub 影子布局：产品 tag 在 app_base 以下，应用点位在其上；容量必须覆盖

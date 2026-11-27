@@ -23,6 +23,7 @@ add_library(iems_app_lib STATIC
     iems_app.c
     iems_health_monitor.c
     iems_pcs_settings.c
+    iems_lc_user_cfg.c
     iems_wal_start.c
     iems_app_manager_adapter.c
     iems_app_runtime.c

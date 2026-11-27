@@ -106,6 +106,9 @@ struct iems_app_s {
     /* P2-02a: 转换后的 PCS/EMS 设置（启动期加载，只读 getter 暴露） */
     iems_pcs_settings_t pcs_settings;
 
+    /* P1-07a: per-LC 点位覆盖（与 device/port 同一个 EDGE_CONFIG_DIR） */
+    iems_lc_user_cfgs_t lc_user_cfgs;
+
     bool buses_attempted;
     iems_bus_wiring_t wiring;
     bool monitor_initialized;
@@ -629,4 +632,8 @@ iems_node_t* iems_app_get_node(iems_app_t* app) {
 
 const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app) {
     return app ? &app->pcs_settings : NULL;
+}
+
+const iems_lc_user_cfgs_t *iems_app_get_lc_user_cfgs(iems_app_t *app) {
+    return app ? &app->lc_user_cfgs : NULL;
 }

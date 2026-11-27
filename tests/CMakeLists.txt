@@ -652,6 +652,13 @@ target_compile_definitions(test_iems_pcs_settings PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 target_link_libraries(test_iems_pcs_settings PRIVATE iems_app_lib SQLite::SQLite3)
 
+# P1-07a 转换后的 per-LC 点位覆盖：golden、三值 source、原子失败、装配拒启
+add_edge_test(test_iems_lc_user_cfg test_iems_lc_user_cfg.c)
+target_include_directories(test_iems_lc_user_cfg PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_compile_definitions(test_iems_lc_user_cfg PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_lc_user_cfg PRIVATE iems_app_lib SQLite::SQLite3)
+
 # P3-01b BMSER-BIN IPC 契约：真实文件计数、字段语义、边界拒绝
 add_edge_test(test_iems_bmser_ipc test_iems_bmser_ipc.c)
 target_include_directories(test_iems_bmser_ipc PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
