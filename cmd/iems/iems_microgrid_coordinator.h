@@ -103,6 +103,7 @@ typedef struct {
     double grid_s_kva;
     bool grid_online;   /* 0/1; 零值 false 是离线, 不是"未提供" */
     bool all_online;    /* 0/1; 零值 false 是离线, 不是"未提供" */
+    bool any_pcs_online; /* 0/1; 至少一台 PCS 可用 */
     uint64_t now_ms;    /* cfg != NULL 时必须 > 0 */
     const iems_strategy_config_t *cfg;  /* NULL -> in.cfg = NULL */
     const iems_strategy_group_t *group; /* NULL -> 协调器两槽 */

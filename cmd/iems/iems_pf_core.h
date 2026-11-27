@@ -143,6 +143,9 @@ typedef struct {
 iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_pf_core_cfg_t *cfg,
                                           const iems_pf_core_input_t *in);
 
+/* Target-change reset (PF-fix-B rule 1). */
+void iems_pf_core_reset_command(iems_pf_core_state_t *st);
+
 #ifdef __cplusplus
 }
 #endif

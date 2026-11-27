@@ -542,6 +542,57 @@ static void test_meter_fault(void **state) {
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
 }
 
+/* PF-fix-B rule 1: the target-change reset clears only the command, overshoot
+ * and gate state and the gain pair readiness; the identified gain, the settle
+ * tracker, the decision state and the safety state survive. */
+static void test_core_reset_command(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_RUNNING;
+    f.st.cycle.q_cmd_model = 10.0;
+    f.st.cycle.q_last_cmd = 12.0;
+    f.st.cycle.q_cmd_model_prev = 9.0;
+    f.st.cycle.q_pcc_prev_eval = 30.0;
+    f.st.cycle.q_load_estimate = 7.5;
+    f.st.cycle.overshoot = (iems_pf_overshoot_state_t){.cross_count = 1, .q_need_prev = 2.5};
+    f.st.cycle.gate = (iems_pf_gate_state_t){.hold_since_s = 100, .settle_since_s = 101};
+    f.st.cycle.gain_id_ready = true;
+    f.st.cycle.skip_overshoot = true;
+    f.st.cycle.gain.plant_gain_id = 1.2;
+    f.st.cycle.gain.gain_ever_id = true;
+    f.st.cycle.gain.still_count = 2;
+    f.st.cycle.gain.prev_q = 3.0;
+    f.st.cycle.gain.have_prev = true;
+    f.st.cycle.safety.noresp_count = 4;
+    const iems_pf_cycle_state_t before = f.st.cycle;
+
+    iems_pf_core_reset_command(&f.st);
+
+    assert_int_equal(f.st.decision.state, IEMS_PF_STATE_RUNNING);
+    assert_true(f.st.cycle.q_cmd_model == 0.0);
+    assert_true(f.st.cycle.q_last_cmd == 0.0);
+    assert_true(f.st.cycle.q_cmd_model_prev == 0.0);
+    assert_true(f.st.cycle.q_pcc_prev_eval == 0.0);
+    assert_int_equal(f.st.cycle.overshoot.cross_count, 0u);
+    assert_true(f.st.cycle.overshoot.q_need_prev == 0.0);
+    assert_true(f.st.cycle.gate.hold_since_s == 0);
+    assert_true(f.st.cycle.gate.settle_since_s == 0);
+    assert_false(f.st.cycle.gain_id_ready);
+    assert_false(f.st.cycle.skip_overshoot);
+    /* Kept: identified gain, settle tracker, load estimate, safety. */
+    assert_near(f.st.cycle.gain.plant_gain_id, 1.2, "plant_gain_id kept");
+    assert_true(f.st.cycle.gain.gain_ever_id);
+    assert_int_equal(f.st.cycle.gain.still_count, before.gain.still_count);
+    assert_near(f.st.cycle.gain.prev_q, before.gain.prev_q, "settle prev_q kept");
+    assert_true(f.st.cycle.gain.have_prev);
+    assert_near(f.st.cycle.q_load_estimate, 7.5, "q_load_estimate kept");
+    assert_int_equal(f.st.cycle.safety.noresp_count, 4u);
+
+    iems_pf_core_reset_command(NULL); /* documented no-op */
+    printf("[B-reset] cleared command/overshoot/gate/pair flag, kept gain/settle/state/safety\n");
+}
+
 /* A7b: a carried FAULT is sticky regardless of the decision's recovery; only
  * fault_step leaves it. q=10 with meter/PCS healthy ramps 10 -> 5 and
  * dispatches it. */
@@ -1015,6 +1066,7 @@ int main(void) {
         cmocka_unit_test(test_q_target_hold_model_command),
         cmocka_unit_test(test_q_target_fault_entry_model_command),
         cmocka_unit_test(test_meter_fault),
+        cmocka_unit_test(test_core_reset_command),
         cmocka_unit_test(test_bad_config_rollback),
         cmocka_unit_test(test_property_10k),
     };

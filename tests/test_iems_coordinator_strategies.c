@@ -547,6 +547,7 @@ typedef struct {
     bool write_out_always; /* non-compliant strategy that writes out on non-OK */
     uint8_t grid_online;
     uint8_t all_online;
+    uint8_t any_pcs_online;
     iems_strategy_input_t seen;
     bool captured;
 } fake_strategy_t;
@@ -559,6 +560,7 @@ static iems_strategy_result_t fake_step(void *self, const iems_strategy_input_t 
     if (in) {
         fake->grid_online = in->grid.online;
         fake->all_online = in->system.all_online;
+        fake->any_pcs_online = in->system.any_pcs_online;
         fake->seen = *in;
         fake->captured = true;
     }
@@ -894,6 +896,7 @@ static void test_c8_a2_single_cfg_five_slots(void **state) {
     port.grid_pf = 0.9;
     port.grid_online = true;
     port.all_online = true;
+    port.any_pcs_online = true;
     port.cfg = &cfg;
     port.group = &f.group;
 
@@ -1334,10 +1337,16 @@ static void test_c8_soc_debounce_forwarded(void **state) {
     assert_float_equal(coord.target_pcs_power_kw, -10.0, EPS);
 }
 
-/* Review 7: the port forwards grid.online and system.all_online. A probe in
- * the PF slot records the snapshot it receives. */
+/* Review 7 / PF-fix-B rule 2: the port forwards grid.online, system.all_online
+ * and system.any_pcs_online. A probe in the PF slot records the snapshot; INIT
+ * defaults every online flag to true. */
 static void test_c8_online_flags_forwarded(void **state) {
     (void)state;
+    const iems_coordinator_cycle_port_t init = IEMS_COORDINATOR_CYCLE_PORT_INIT;
+    assert_true(init.grid_online);
+    assert_true(init.all_online);
+    assert_true(init.any_pcs_online);
+
     fake_strategy_t probe = {.rc = IEMS_STRAT_IDLE};
     iems_strategy_t probe_s = make_fake(&probe, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
     iems_strategy_group_t group = {.pf = &probe_s};
@@ -1349,23 +1358,38 @@ static void test_c8_online_flags_forwarded(void **state) {
     port.group = &group;
     port.grid_online = false;
     port.all_online = false;
+    port.any_pcs_online = false;
     assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
                          &coord, 100.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &port),
                      0);
-    printf("c8 online false/false -> seen %d/%d\n", (int)probe.grid_online,
-           (int)probe.all_online);
+    printf("c8 online false/false/false -> seen %d/%d/%d\n", (int)probe.grid_online,
+           (int)probe.all_online, (int)probe.any_pcs_online);
     assert_int_equal(probe.grid_online, 0u);
     assert_int_equal(probe.all_online, 0u);
+    assert_int_equal(probe.any_pcs_online, 0u);
 
     port.grid_online = true;
     port.all_online = true;
+    port.any_pcs_online = true;
     assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
                          &coord, 100.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &port),
                      0);
-    printf("c8 online true/true -> seen %d/%d\n", (int)probe.grid_online,
-           (int)probe.all_online);
+    printf("c8 online true/true/true -> seen %d/%d/%d\n", (int)probe.grid_online,
+           (int)probe.all_online, (int)probe.any_pcs_online);
     assert_int_equal(probe.grid_online, 1u);
     assert_int_equal(probe.all_online, 1u);
+    assert_int_equal(probe.any_pcs_online, 1u);
+
+    /* any split from all: one usable PCS while the rest are offline. */
+    port.all_online = false;
+    port.any_pcs_online = true;
+    assert_int_equal(iems_coordinator_evaluate_cycle_periods_port(
+                         &coord, 100.0, 0.0, 0.0, 0.0, 50.0, 12, 0, NULL, 0, &port),
+                     0);
+    printf("c8 online true/false/true -> seen %d/%d/%d\n", (int)probe.grid_online,
+           (int)probe.all_online, (int)probe.any_pcs_online);
+    assert_int_equal(probe.all_online, 0u);
+    assert_int_equal(probe.any_pcs_online, 1u);
 }
 
 /* c7c A2: port.grid_s_kva is the one source of the EV apparent sample. A

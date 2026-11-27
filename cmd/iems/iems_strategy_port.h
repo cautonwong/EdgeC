@@ -74,6 +74,7 @@ typedef struct {
     double ev_p_kw;
     double soc_pct;
     uint8_t all_online;
+    uint8_t any_pcs_online; /* at least one PCS usable; all_online still means all */
 } iems_system_sample_t;
 
 typedef struct {

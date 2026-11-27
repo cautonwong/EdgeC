@@ -98,6 +98,7 @@ static void fix_init(fix_t *f) {
         .online = 1,
     };
     f->in.system.all_online = 1;
+    f->in.system.any_pcs_online = 1;
     f->in.cfg = &f->cfg;
     f->in.auto_mode = true;
 }
@@ -706,6 +707,193 @@ static void test_a3_disable_clears_model_command(void **state) {
     assert_true(f.ctx.core.cycle.q_last_cmd == 0.0);
 }
 
+/* B1 (PF-fix-B 规则 1/A1): a runtime target change > 0.001 resets the command
+ * state on the next core beat and publishes 0. A hold beat between the change
+ * and that beat still publishes the old command; the next beat re-decides on
+ * the new target. */
+static void test_b1_target_reset(void **state) {
+    (void)state;
+    fix_t f;
+    iems_strategy_output_t out;
+    iems_strategy_result_t rc;
+
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 2;
+    f.cfg.u.pf.start_delay_s = 0;
+    f.cfg.u.pf.pf_target = 0.97;
+    f.in.grid.q_kvar = 40.0;
+    f.in.grid.pf = 0.93;
+    f.in.clock.ts_ms = 0;
+    rc = step_once(&f, &out); /* first beat caches 0.97; first sight never resets */
+    report("B1-cache", &f, &out, rc);
+    assert_true(out.reason != NULL && strcmp(out.reason, "pf:target-reset") != 0);
+
+    /* Re-prewarm the command state the reset must clear. */
+    prewarm_running(&f, 10.0, 10.0, 30.0, 0, true);
+    f.ctx.core.cycle.q_cmd_model_prev = 9.0;
+    f.ctx.core.cycle.q_pcc_prev_eval = 30.0;
+    f.ctx.core.cycle.q_load_estimate = 7.0;
+    f.ctx.core.cycle.overshoot = (iems_pf_overshoot_state_t){.cross_count = 1, .q_need_prev = 5.0};
+    f.ctx.core.cycle.safety.noresp_count = 3;
+    f.cfg.u.pf.pf_target = 0.85;
+    f.in.clock.ts_ms = 1000; /* cycle_s 2: a hold beat still publishes the old 10 */
+    rc = step_once(&f, &out);
+    report("B1-hold", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:hold");
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 10.0) < NEAR);
+    assert_true(f.ctx.core.cycle.q_cmd_model == 10.0);
+    assert_true(f.ctx.core.cycle.gain_id_ready);
+
+    f.in.clock.ts_ms = 2000; /* next due beat: reset and publish 0 */
+    rc = step_once(&f, &out);
+    report("B1-reset", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_int_equal(out.result, IEMS_STRAT_OK);
+    assert_int_equal(out.setpoints.valid_mask, IEMS_STRAT_OUT_PCS_Q);
+    assert_true(out.setpoints.pcs_q_kvar == 0.0);
+    assert_string_equal(out.reason, "pf:target-reset");
+    assert_false(f.ctx.last_committed);
+    assert_int_equal(f.ctx.last_out_count, 0);
+    assert_false(dispatched(&f));
+    assert_q_only(&out, f.in.clock.ts_ms);
+
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_RUNNING);
+    assert_true(f.ctx.core.cycle.q_cmd_model == 0.0);
+    assert_true(f.ctx.core.cycle.q_last_cmd == 0.0);
+    assert_true(f.ctx.core.cycle.q_cmd_model_prev == 0.0);
+    assert_true(f.ctx.core.cycle.q_pcc_prev_eval == 0.0);
+    assert_int_equal(f.ctx.core.cycle.overshoot.cross_count, 0u);
+    assert_true(f.ctx.core.cycle.overshoot.q_need_prev == 0.0);
+    assert_true(f.ctx.core.cycle.gate.hold_since_s == 0);
+    assert_true(f.ctx.core.cycle.gate.settle_since_s == 0);
+    assert_false(f.ctx.core.cycle.gain_id_ready);
+    assert_false(f.ctx.core.cycle.skip_overshoot);
+    /* Kept: identified gain, settle tracker, load estimate, safety. */
+    assert_true(fabs(f.ctx.core.cycle.gain.plant_gain_id - 1.0) < NEAR);
+    assert_true(f.ctx.core.cycle.gain.gain_ever_id);
+    assert_int_equal(f.ctx.core.cycle.gain.still_count, IEMS_PF_GAIN_SETTLE_N);
+    assert_true(f.ctx.core.cycle.gain.have_prev);
+    assert_true(fabs(f.ctx.core.cycle.gain.prev_q - 30.0) < NEAR);
+    assert_true(fabs(f.ctx.core.cycle.q_load_estimate - 7.0) < NEAR);
+    assert_int_equal(f.ctx.core.cycle.safety.noresp_count, 3u);
+
+    /* Next beat re-decides on 0.85; hand calc in verify.md: q=40 is in band,
+     * ff = 7 - 40 = -33, g_use 1.0, q_avail ramp 50*0.03 = 1.5 -> -1.5. */
+    f.in.clock.ts_ms = 4000;
+    rc = step_once(&f, &out);
+    report("B1-redecide", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:running");
+    assert_true(fabs(out.setpoints.pcs_q_kvar + 1.5) < NEAR);
+    assert_true(fabs(f.ctx.core.cycle.q_cmd_model + 1.5) < NEAR);
+    assert_true(dispatched(&f));
+
+    /* The cached target is the fallback value: these all resolve to 0.97 and
+     * are not a change. */
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 2;
+    f.cfg.u.pf.pf_target = 0.97;
+    f.in.clock.ts_ms = 0;
+    rc = step_once(&f, &out); /* cache 0.97 */
+    assert_true(out.reason != NULL && strcmp(out.reason, "pf:target-reset") != 0);
+    static const double equivalents[] = {1.5, 0.5, 0.79};
+    for (size_t i = 0; i < sizeof equivalents / sizeof equivalents[0]; i++) {
+        f.cfg.u.pf.pf_target = equivalents[i];
+        f.in.clock.ts_ms += 2000;
+        rc = step_once(&f, &out);
+        report("B1-fallback", &f, &out, rc);
+        assert_false(f.ctx.pending_target_reset);
+        assert_true(out.reason != NULL && strcmp(out.reason, "pf:target-reset") != 0);
+    }
+}
+
+/* B2 (A2): non-target cfg changes never reset. A deadband/hold reload on a
+ * due beat under an active hold keeps the command and the state the reset
+ * scope would clear. */
+static void test_b2_non_target_cfg_keeps_state(void **state) {
+    (void)state;
+    fix_t f;
+    iems_strategy_output_t out;
+    iems_strategy_result_t rc;
+
+    fix_init(&f);
+    f.cfg.u.pf.cycle_s = 2;
+    f.cfg.u.pf.pf_target = 0.97;
+    f.in.clock.ts_ms = 0;
+    rc = step_once(&f, &out); /* cache 0.97 */
+    report("B2-cache", &f, &out, rc);
+
+    prewarm_running(&f, 10.0, 10.0, 30.0, 100, true);
+    f.ctx.core.cycle.q_cmd_model_prev = 9.0;
+    f.ctx.core.cycle.q_pcc_prev_eval = 30.0;
+    f.ctx.core.cycle.q_load_estimate = 7.0;
+    f.ctx.core.cycle.overshoot = (iems_pf_overshoot_state_t){.cross_count = 2, .q_need_prev = 5.0};
+    f.ctx.core.cycle.safety.noresp_count = 3;
+    f.cfg.u.pf.deadband = 0.03;
+    f.cfg.u.pf.hold_s = 5;
+    f.in.clock.ts_ms = 2000; /* due beat; now_s 3 < hold_since 100 -> gate HOLD */
+    iems_pf_cycle_state_t before = f.ctx.core.cycle;
+    rc = step_once(&f, &out);
+    report("B2-due", &f, &out, rc);
+
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:running");
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 10.0) < NEAR);
+    assert_false(f.ctx.last_committed);
+    assert_true(f.ctx.core.cycle.q_cmd_model == before.q_cmd_model);
+    assert_true(f.ctx.core.cycle.q_last_cmd == before.q_last_cmd);
+    assert_true(f.ctx.core.cycle.q_cmd_model_prev == before.q_cmd_model_prev);
+    assert_true(f.ctx.core.cycle.q_pcc_prev_eval == before.q_pcc_prev_eval);
+    assert_true(f.ctx.core.cycle.gain_id_ready);
+    assert_true(f.ctx.core.cycle.skip_overshoot);
+    assert_int_equal(f.ctx.core.cycle.overshoot.cross_count, before.overshoot.cross_count);
+    assert_true(f.ctx.core.cycle.gate.hold_since_s == before.gate.hold_since_s);
+    assert_true(f.ctx.core.cycle.gate.settle_since_s == before.gate.settle_since_s);
+    assert_int_equal(f.ctx.core.cycle.safety.noresp_count, before.safety.noresp_count);
+}
+
+/* B3 (规则 2/A3): FAULT recovery reads any_pcs_online, not all_online. A
+ * recovered meter with any=1/all=0 enters STANDBY; any=0/all=1 stays FAULT. */
+static void test_b3_fault_recovery_any_pcs_online(void **state) {
+    (void)state;
+    fix_t f;
+    iems_strategy_output_t out;
+    iems_strategy_result_t rc;
+
+    fix_init(&f);
+    f.ctx.core.decision.state = IEMS_PF_STATE_FAULT;
+    f.ctx.core.cycle.q_cmd_model = 0.0;
+    f.ctx.core.cycle.q_last_cmd = 0.0;
+    f.in.grid.online = 1;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    f.in.system.any_pcs_online = 1;
+    f.in.system.all_online = 0;
+    rc = run(&f, &out);
+    report("B3-any1-all0", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:standby");
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_STANDBY);
+    assert_true(f.ctx.last_committed);
+
+    fix_init(&f);
+    f.ctx.core.decision.state = IEMS_PF_STATE_FAULT;
+    f.ctx.core.cycle.q_cmd_model = 0.0;
+    f.ctx.core.cycle.q_last_cmd = 0.0;
+    f.in.grid.online = 1;
+    f.in.grid.q_kvar = 0.0;
+    f.in.grid.pf = 0.99;
+    f.in.system.any_pcs_online = 0;
+    f.in.system.all_online = 1;
+    rc = run(&f, &out);
+    report("B3-any0-all1", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:fault");
+    assert_int_equal(f.ctx.core.decision.state, IEMS_PF_STATE_FAULT);
+    assert_q_only(&out, f.in.clock.ts_ms);
+}
+
 /* A6 (rule 6): a BAD_CONFIG tick after a dispatch clears the per-tick fields
  * at step entry instead of leaving the previous dispatch visible. */
 static void test_a6_bad_config_clears_tick_fields(void **state) {
@@ -939,6 +1127,7 @@ static void test_a8_property_10k(void **state) {
         f.in.auto_mode = (rng_next(&seed) & 1u) != 0;
         f.in.grid.online = (uint8_t)(rng_next(&seed) & 1u);
         f.in.system.all_online = (uint8_t)(rng_next(&seed) & 1u);
+        f.in.system.any_pcs_online = (uint8_t)(rng_next(&seed) & 1u);
         f.in.grid.p_kw = rnd_range(&seed, -200.0, 200.0);
         f.in.grid.q_kvar = rnd_range(&seed, -50.0, 50.0);
         f.in.grid.pf = rnd_range(&seed, -0.99, 0.99);
@@ -957,6 +1146,7 @@ static void test_a8_property_10k(void **state) {
             f.cfg.u.pf.pf_target = 0.97;
             f.in.grid.online = 1;
             f.in.system.all_online = 1;
+            f.in.system.any_pcs_online = 1;
             f.in.grid.p_kw = 100.0;
             f.in.grid.q_kvar = 40.0;
             f.in.grid.pf = 0.93;
@@ -1114,6 +1304,9 @@ int main(void) {
         cmocka_unit_test(test_a2_pacing),
         cmocka_unit_test(test_a3_running_dispatches),
         cmocka_unit_test(test_a3_disable_clears_model_command),
+        cmocka_unit_test(test_b1_target_reset),
+        cmocka_unit_test(test_b2_non_target_cfg_keeps_state),
+        cmocka_unit_test(test_b3_fault_recovery_any_pcs_online),
         cmocka_unit_test(test_a4_fault_entry_and_ramp),
         cmocka_unit_test(test_a5_pf_target_selects_band),
         cmocka_unit_test(test_a5_deadband_over_compensation),

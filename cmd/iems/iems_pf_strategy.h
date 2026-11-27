@@ -88,6 +88,9 @@ typedef struct {
     size_t last_out_count;          /* entries copied this tick, 0 otherwise */
     bool stepped;                   /* adapter-owned: the core has advanced once */
     uint64_t last_step_ms;          /* adapter-owned: clock of the last advance */
+    double last_target;             /* adapter-owned: last effective pf_target */
+    bool have_target;               /* adapter-owned: last_target is valid */
+    bool pending_target_reset;      /* adapter-owned: reset at the next core beat */
 } iems_pf_strategy_ctx_t;
 
 /* Returns the process-wide static PF strategy handle with self = ctx. */

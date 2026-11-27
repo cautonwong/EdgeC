@@ -196,8 +196,8 @@ static void test_a1_soc_override(void **state) {
     assert_true(final.setpoints.pcs_p_kw == 50.0);
     assert_true(final.setpoints.pcs_q_kvar == 12.5);
     assert_true(final.setpoints.pv_limit_kw == 30.0);
-    assert_true(final.setpoints.pf_target == 0.95);
-    assert_true(final.setpoints.ev_limit_kw == 7.0);
+    assert_true(final.setpoints.pf_target == 0.0); /* P source has no PF channel */
+    assert_true(final.setpoints.ev_limit_kw == 0.0); /* P source has no EV channel */
     assert_true(final.setpoints.ts_ms == 1111);
     assert_int_equal(soc_d.calls, 1);
     assert_int_equal(eco_d.calls, 0);
@@ -247,8 +247,8 @@ static void test_a2_soc_non_ok(void **state) {
     assert_true(final.setpoints.pcs_p_kw == 33.0);
     assert_true(final.setpoints.pcs_q_kvar == 6.5);
     assert_true(final.setpoints.pv_limit_kw == 20.0);
-    assert_true(final.setpoints.pf_target == 0.97);
-    assert_true(final.setpoints.ev_limit_kw == 2.0);
+    assert_true(final.setpoints.pf_target == 0.0); /* P source has no PF channel */
+    assert_true(final.setpoints.ev_limit_kw == 0.0); /* P source has no EV channel */
     assert_true(final.setpoints.ts_ms == 4444);
     assert_int_equal(soc_d.calls, 1);
     assert_int_equal(eco_d.calls, 1);
@@ -556,11 +556,101 @@ static void test_a7_pf_whole_mask(void **state) {
     assert_true(final.setpoints.pcs_p_kw == 20.0);
     assert_true(final.setpoints.pcs_q_kvar == 8.0);
     assert_true(final.setpoints.pv_limit_kw == 10.0);
-    assert_true(final.setpoints.pf_target == 0.90);
-    assert_true(final.setpoints.ev_limit_kw == 2.0);
+    assert_true(final.setpoints.pf_target == 0.0); /* P source PF value stripped */
+    assert_true(final.setpoints.ev_limit_kw == 0.0); /* P source EV value stripped */
     assert_true(final.setpoints.ts_ms == 3333);
     assert_int_equal(pf_d.calls, 1);
     assert_string_equal(g_seq, "EQ");
+}
+
+/* B4 (PF-fix-B 规则 3/A4): the adopted P source owns only the P and PV
+ * channels. Its Q/PF/EV bits and values are stripped before the PF/EV slots
+ * merge, so those channels can only come from their own slots. */
+static void test_b4_p_source_strips_other_channels(void **state) {
+    (void)state;
+    seq_reset();
+    strat_double_t eco_d;
+    dbl_init(&eco_d, 'E', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_P | MASK_Q | MASK_PV | MASK_PF | MASK_EV,
+                      20.0, 50.0, 10.0, 0.50, 40.0, 3333, "eco:run"));
+    iems_strategy_t eco_s = make_strategy(&eco_d, IEMS_STRAT_TOU, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t g = { .economic = &eco_s };
+    iems_strategy_input_t in = make_in(999);
+    iems_strategy_output_t final;
+    memset(&final, 0xA5, sizeof final);
+
+    iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+    report("B4-eco", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_int_equal(final.result, IEMS_STRAT_OK);
+    assert_string_equal(final.reason, "eco:run");
+    assert_int_equal(final.setpoints.valid_mask, MASK_P | MASK_PV);
+    assert_true(final.setpoints.pcs_p_kw == 20.0);
+    assert_true(final.setpoints.pv_limit_kw == 10.0);
+    assert_true(final.setpoints.pcs_q_kvar == 0.0);
+    assert_true(final.setpoints.pf_target == 0.0);
+    assert_true(final.setpoints.ev_limit_kw == 0.0);
+    assert_true(final.setpoints.ts_ms == 3333);
+
+    /* The same P vector plus PF/EV slots: Q and EV come only from the slots. */
+    seq_reset();
+    strat_double_t pf_d, ev_d;
+    dbl_init(&pf_d, 'Q', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_P | MASK_Q | MASK_PF, 999.0, 8.0, 0.0, 0.70, 0.0,
+                      4444, "pf:q"));
+    dbl_init(&ev_d, 'V', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_P | MASK_EV, 0.0, 0.0, 0.0, 0.0, 30.0, 5555,
+                      "ev:limit"));
+    iems_strategy_t pf_s = make_strategy(&pf_d, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_t ev_s = make_strategy(&ev_d, IEMS_STRAT_EV_CAPACITY, IEMS_STRAT_ROLE_LIMIT);
+    iems_strategy_group_t both = { .economic = &eco_s, .pf = &pf_s, .ev = &ev_s };
+    memset(&final, 0xA5, sizeof final);
+
+    rc = iems_strategy_group_step(&both, &in, &final);
+    report("B4-slots", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(final.reason, "eco:run");
+    assert_int_equal(final.setpoints.valid_mask, MASK_P | MASK_PV | MASK_Q | MASK_EV);
+    assert_true(final.setpoints.pcs_p_kw == 20.0);
+    assert_true(final.setpoints.pv_limit_kw == 10.0);
+    assert_true(final.setpoints.pcs_q_kvar == 8.0);
+    assert_true(final.setpoints.ev_limit_kw == 30.0);
+    assert_true(final.setpoints.pf_target == 0.0);
+    assert_true(final.setpoints.ts_ms == 3333);
+    assert_string_equal(g_seq, "EQV");
+
+    /* SOC override owns P the same way, including a claimed Q/EV bit. */
+    seq_reset();
+    strat_double_t soc_d, soc_pf_d, soc_ev_d;
+    dbl_init(&soc_d, 'S', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_P | MASK_Q | MASK_PV | MASK_PF | MASK_EV,
+                      50.0, 9.0, 30.0, 0.95, 7.0, 1111, "soc:keep"));
+    dbl_init(&soc_pf_d, 'Q', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_Q, 0.0, 12.5, 0.0, 0.0, 0.0, 4444, "pf:q"));
+    dbl_init(&soc_ev_d, 'V', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_EV, 0.0, 0.0, 0.0, 0.0, 30.0, 5555, "ev:limit"));
+    iems_strategy_t soc_s = make_strategy(&soc_d, IEMS_STRAT_SOC_KEEP, IEMS_STRAT_ROLE_OVERRIDE);
+    iems_strategy_t soc_pf_s = make_strategy(&soc_pf_d, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_t soc_ev_s =
+        make_strategy(&soc_ev_d, IEMS_STRAT_EV_CAPACITY, IEMS_STRAT_ROLE_LIMIT);
+    iems_strategy_group_t soc_group = { .soc_keep = &soc_s, .pf = &soc_pf_s, .ev = &soc_ev_s };
+    memset(&final, 0xA5, sizeof final);
+
+    rc = iems_strategy_group_step(&soc_group, &in, &final);
+    report("B4-soc", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(final.reason, "soc:keep");
+    assert_int_equal(final.setpoints.valid_mask, MASK_P | MASK_PV | MASK_Q | MASK_EV);
+    assert_true(final.setpoints.pcs_p_kw == 50.0);
+    assert_true(final.setpoints.pv_limit_kw == 30.0);
+    assert_true(final.setpoints.pcs_q_kvar == 12.5);
+    assert_true(final.setpoints.ev_limit_kw == 30.0);
+    assert_true(final.setpoints.pf_target == 0.0);
+    assert_true(final.setpoints.ts_ms == 1111);
+    assert_string_equal(g_seq, "SQV");
 }
 
 /* A8: any NULL of g/in/final -> BAD_CONFIG, final not written, no strategy
@@ -939,6 +1029,7 @@ int main(void) {
         cmocka_unit_test(test_a5c_anti_without_economic),
         cmocka_unit_test(test_a6_pf_non_ok),
         cmocka_unit_test(test_a7_pf_whole_mask),
+        cmocka_unit_test(test_b4_p_source_strips_other_channels),
         cmocka_unit_test(test_a8_null_args),
         cmocka_unit_test(test_a8b_aliased_strategy_rejected),
         cmocka_unit_test(test_c8_a7_alias_zeroes_final),

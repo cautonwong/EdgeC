@@ -66,6 +66,10 @@ static bool running_verdict_apply(const iems_pf_cycle_decision_t *cycle, size_t 
     }
 }
 
+void iems_pf_core_reset_command(iems_pf_core_state_t *st) {
+    (void)st; /* red scaffold: the reset body lands with the green commit */
+}
+
 iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_pf_core_cfg_t *cfg,
                                           const iems_pf_core_input_t *in) {
     if (!st || !cfg || !in) return bad_config(st);
