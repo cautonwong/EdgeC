@@ -55,26 +55,71 @@ EXPECTED_ALARM = {
     "zh_only": 149,
     "en_only": 33,
 }
-EXPECTED_MSGSTR_HITS = 7
+EXPECTED_MSGSTR_POSITIONS = frozenset(
+    {
+        ("web/products/iems/product.yaml", 97),
+        ("web/permissions/catalog.yaml", 117),
+        ("web/permissions/catalog.yaml", 126),
+        ("web/openapi/core.yaml", 381),
+        ("web/openapi/core.yaml", 590),
+        ("web/openapi/core.yaml", 652),
+        ("web/core/src/modules/dcu/PowerQuality.vue", 278),
+    }
+)
+EXPECTED_MSGSTR_KEYS = 8
+EXPECTED_MSGID_POSITIONS = frozenset(
+    {("web/products/smart_box/src/components/WaveformScope100Hz.vue", 17)}
+)
+EXPECTED_UI_CATEGORIES = {
+    "entitlement_description": 2,
+    "index_text": 2,
+    "index_title": 3,
+    "manifest_group": 6,
+    "manifest_page": 28,
+    "openapi_summary": 61,
+    "permission_description": 73,
+    "product_name": 2,
+    "product_page": 3,
+    "schema_hint": 5,
+    "schema_title": 13,
+    "schema_unit": 1,
+    "ui_attr": 112,
+    "ui_text": 988,
+}
+EDGEC_REQUIRED_FILES = (
+    "web/core/modules.manifest.yaml",
+    "web/permissions/catalog.yaml",
+    "web/openapi/core.yaml",
+    "web/schemas/network.firewall.json",
+    "web/schemas/network.interfaces.json",
+    "web/schemas/system.time.json",
+    "web/products/iems/openapi.extension.yaml",
+    "web/products/dcu/openapi.extension.yaml",
+    "web/products/iems/index.html",
+    "web/products/dcu/index.html",
+    "web/products/smart_box/index.html",
+    "web/products/iems/product.yaml",
+    "web/products/dcu/product.yaml",
+    "web/dist/index.html",
+)
+EDGEC_REQUIRED_DIRS = (
+    "web/core/src",
+    "web/products/iems",
+    "web/products/dcu",
+    "web/products/smart_box",
+    "web/schemas",
+)
 MSGSTR_MIN = 4
 MSGID_MIN = 8
 CLASSIFICATIONS = tuple(EXPECTED_CLASSIFICATION)
-OWNERS = ("core", "iems", "dcu", "smart_box", "shared")
-UI_CATEGORIES = (
-    "index_title",
-    "index_text",
-    "manifest_group",
-    "manifest_page",
-    "permission_description",
-    "entitlement_description",
-    "product_name",
-    "product_page",
-    "schema_title",
-    "schema_hint",
-    "schema_unit",
-    "openapi_summary",
-    "ui_text",
-    "ui_attr",
+OWNER_PREFIXES = (
+    ("web/core/", "core"),
+    ("web/products/iems/", "iems"),
+    ("web/products/dcu/", "dcu"),
+    ("web/products/smart_box/", "smart_box"),
+    ("web/permissions/", "shared"),
+    ("web/schemas/", "shared"),
+    ("web/openapi/", "shared"),
 )
 PLACEHOLDER_RE = re.compile(
     r"%(?:\d+\$)?[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|L|z|j|t)?[diouxXeEfFgGaAcspn%]"
@@ -299,43 +344,91 @@ def classify_messages(messages, root):
                 "reverse_gap": "no",
             }
         )
-    validate_key_rows(rows)
     return rows, dict(Counter(row["classification"] for row in rows))
 
 
-def validate_key_rows(rows, expected_counts=None):
+def validate_evidence(rows):
     errors = []
-    if len(rows) != EXPECTED_MESSAGES:
-        errors.append(f"key rows {len(rows)} != {EXPECTED_MESSAGES}")
+    po_lines = read_text(PO_PATH).splitlines()
+    binary = read_text(IEMS_ROOT / OLD_BINARY)
+    texts = {}
+
+    def text_of(rel):
+        if rel not in texts:
+            texts[rel] = read_text(IEMS_ROOT / rel)
+        return texts[rel]
+
+    for row in rows:
+        path, _, line_text = row["evidence"].rpartition(":")
+        line = int(line_text)
+        if row["classification"] == "MISSING":
+            if not (1 <= line <= len(po_lines)) or not po_lines[line - 1].startswith(
+                "msgid"
+            ):
+                errors.append(
+                    f"MISSING evidence {row['evidence']} is not a po msgid line"
+                )
+            continue
+        text = binary if row["classification"] == "BINARY_ONLY" else text_of(path)
+        index = text.find(row["msgid"])
+        if index < 0:
+            errors.append(
+                f"{row['classification']} evidence {row['evidence']} lacks {row['msgid']!r}"
+            )
+        elif _line_of(text, index) != line:
+            errors.append(
+                f"{row['classification']} evidence {row['evidence']} is line {_line_of(text, index)}"
+            )
+    if errors:
+        raise ValidationError("; ".join(errors))
+
+
+def validate_key_rows(rows):
+    errors = []
     msgids = [row["msgid"] for row in rows]
-    if len(set(msgids)) != len(msgids):
-        errors.append("duplicate key rows")
+    duplicates = sorted(
+        msgid for msgid, count in Counter(msgids).items() if count > 1
+    )
+    if duplicates:
+        errors.append(f"duplicate key rows: {duplicates[:3]}")
     counted = dict(Counter(row["classification"] for row in rows))
-    expected = expected_counts if expected_counts is not None else EXPECTED_CLASSIFICATION
-    if counted != {name: expected.get(name, 0) for name in CLASSIFICATIONS}:
-        errors.append(f"classification counts {counted} != {expected}")
+    if counted != EXPECTED_CLASSIFICATION:
+        delta = {
+            name: counted.get(name, 0) - EXPECTED_CLASSIFICATION.get(name, 0)
+            for name in sorted(set(counted) | set(EXPECTED_CLASSIFICATION))
+        }
+        delta = {name: value for name, value in delta.items() if value}
+        errors.append(
+            f"classification counts {counted} != expected {EXPECTED_CLASSIFICATION} (delta {delta})"
+        )
+    valid_rows = []
     for row in rows:
         classification = row["classification"]
-        if classification not in CLASSIFICATIONS:
-            errors.append(f"unknown classification {classification!r}")
-            continue
         match = re.match(r"^(.+):(\d+)$", row["evidence"])
         if not match:
             errors.append(f"evidence is not file:line: {row['evidence']!r}")
             continue
         path = match.group(1)
+        if classification not in CLASSIFICATIONS:
+            continue
         if classification == "C_SOURCE" and not path.endswith((".c", ".h")):
             errors.append(f"C_SOURCE evidence is not C source: {path}")
+            continue
         if classification == "OTHER_TEXT" and (
             path.endswith((".c", ".h")) or path == OLD_BINARY
         ):
             errors.append(f"OTHER_TEXT evidence is C or binary: {path}")
+            continue
         if classification == "BINARY_ONLY" and path != OLD_BINARY:
             errors.append(f"BINARY_ONLY evidence is not the old binary: {path}")
+            continue
         if classification == "MISSING" and path != PO_REL:
             errors.append(f"MISSING evidence is not the po: {path}")
+            continue
+        valid_rows.append(row)
     if errors:
         raise ValidationError("; ".join(errors))
+    validate_evidence(valid_rows)
 
 
 def find_reverse_gaps(messages, root):
@@ -355,6 +448,11 @@ def find_reverse_gaps(messages, root):
     ]
     gaps.sort(key=lambda gap: (gap["file"], gap["line"], gap["text"]))
     return gaps
+
+
+def validate_reverse_gaps(gaps):
+    if len(gaps) != EXPECTED_REVERSE_GAPS:
+        raise ValidationError(f"reverse gaps {len(gaps)} != {EXPECTED_REVERSE_GAPS}")
 
 
 def read_mo_count(path):
@@ -401,6 +499,11 @@ def alarminfo_counts(root):
     }
 
 
+def validate_alarm(alarm):
+    if alarm != EXPECTED_ALARM:
+        raise ValidationError(f"alarminfo {alarm} != {EXPECTED_ALARM}")
+
+
 def _blank(match):
     return "\n" * match.group(0).count("\n")
 
@@ -408,6 +511,40 @@ def _blank(match):
 def _strip_markup(text):
     text = re.sub(r"<!--.*?-->", _blank, text, flags=re.S)
     return re.sub(r"<(script|style)\b.*?</\1>", _blank, text, flags=re.S | re.I)
+
+
+def _text_nodes(text):
+    """Yield (start, end) spans outside tags; a '>' in text is literal."""
+    index, size = 0, len(text)
+    while index < size:
+        start = text.find("<", index)
+        if start < 0:
+            yield index, size
+            return
+        if start > index:
+            yield index, start
+        if text.startswith("<!--", start):
+            end = text.find("-->", start + 4)
+            index = size if end < 0 else end + 3
+            continue
+        cursor = start + 1
+        quote = None
+        while cursor < size:
+            char = text[cursor]
+            if quote:
+                if char == quote:
+                    quote = None
+            elif char in "\"'":
+                quote = char
+            elif char == ">":
+                break
+            cursor += 1
+        index = cursor + 1
+
+
+def _span_line(text, start, end):
+    raw = text[start:end]
+    return _line_of(text, start + len(raw) - len(raw.lstrip()))
 
 
 def _add_ui(rows, rel, line, owner, category, text):
@@ -421,17 +558,17 @@ def _add_ui(rows, rel, line, owner, category, text):
 def _extract_index(rows, root, product):
     rel = f"web/products/{product}/index.html"
     text = _strip_markup(read_text(root / rel))
-    for match in list(re.finditer(r"<title>(.*?)</title>", text, flags=re.S | re.I)):
+    for match in re.finditer(r"<title>(.*?)</title>", text, flags=re.S | re.I):
         _add_ui(rows, rel, _text_line(text, match), product, "index_title", match.group(1))
         text = text[: match.start(1)] + " " * (match.end(1) - match.start(1)) + text[match.end(1):]
-    for match in re.finditer(r">([^<>]+)<", text):
+    for start, end in _text_nodes(text):
         _add_ui(
             rows,
             rel,
-            _text_line(text, match),
+            _span_line(text, start, end),
             product,
             "index_text",
-            match.group(1),
+            text[start:end],
         )
 
 
@@ -485,7 +622,10 @@ def _extract_product(rows, root, product):
 
 
 def _extract_schemas(rows, root):
-    for path in sorted((root / "web/schemas").glob("*.json")):
+    paths = sorted((root / "web/schemas").glob("*.json"))
+    if not paths:
+        raise ValidationError(f"no schema json under {root / 'web/schemas'}")
+    for path in paths:
         rel = path.relative_to(root).as_posix()
         raw = read_text(path)
         for key, category in (
@@ -508,7 +648,7 @@ def _extract_openapi(rows, root):
     for rel, owner in sources:
         path = root / rel
         if not path.is_file():
-            continue
+            raise ValidationError(f"missing OpenAPI source {rel}")
         for line_number, line in enumerate(read_text(path).splitlines(), 1):
             match = re.match(r"^\s*summary:\s*(.+?)\s*$", line)
             if match:
@@ -538,11 +678,11 @@ def _extract_vue(rows, root):
             if any(part in ("generated", "dist", "node_modules") for part in rel.split("/")):
                 continue
             text = _strip_markup(read_text(path))
-            for match in re.finditer(r">([^<>]+)<", text):
-                value = match.group(1)
+            for start, end in _text_nodes(text):
+                value = text[start:end]
                 if "{{" in value or "}}" in value:
                     continue
-                _add_ui(rows, rel, _text_line(text, match), owner, "ui_text", value)
+                _add_ui(rows, rel, _span_line(text, start, end), owner, "ui_text", value)
             for match in attribute.finditer(text):
                 _add_ui(rows, rel, _text_line(text, match), owner, "ui_attr", match.group(1))
 
@@ -563,22 +703,47 @@ def extract_ui_strings(root):
     return rows
 
 
+def derive_owner(rel):
+    for prefix, owner in OWNER_PREFIXES:
+        if rel.startswith(prefix):
+            return owner
+    return None
+
+
 def validate_ui_rows(rows, root):
     errors = []
-    if not rows:
-        errors.append("no EdgeC UI strings extracted")
     for row in rows:
-        if row["owner"] not in OWNERS:
-            errors.append(f"unknown owner {row['owner']!r}")
-        if row["category"] not in UI_CATEGORIES:
-            errors.append(f"unknown category {row['category']!r}")
+        parts = row["file"].split("/")
+        if any(part in ("dist", "generated", "node_modules") for part in parts):
+            errors.append(f"excluded UI source path {row['file']}")
+            continue
+        owner = derive_owner(row["file"])
+        if owner is None:
+            errors.append(f"unexpected UI source path {row['file']}")
+            continue
+        if row["owner"] != owner:
+            errors.append(
+                f"owner {row['owner']!r} != path-derived {owner!r} for {row['file']}"
+            )
         if row["line"] <= 0:
             errors.append(f"bad line {row['line']} in {row['file']}")
         if not (root / row["file"]).is_file():
             errors.append(f"missing source {row['file']}")
+    counted = dict(Counter(row["category"] for row in rows))
+    if counted != EXPECTED_UI_CATEGORIES:
+        delta = {
+            name: counted.get(name, 0) - EXPECTED_UI_CATEGORIES.get(name, 0)
+            for name in sorted(set(counted) | set(EXPECTED_UI_CATEGORIES))
+        }
+        delta = {name: value for name, value in delta.items() if value}
+        errors.append(
+            f"UI category counts {counted} != expected {EXPECTED_UI_CATEGORIES} (delta {delta})"
+        )
     stale = root / "web/dist/index.html"
     if not stale.is_file() or 'lang="en"' not in read_text(stale):
-        errors.append("web/dist/index.html is missing or no longer lang=en; revisit exclusion")
+        errors.append(
+            "web/dist/index.html is missing or no longer lang=en, revisit exclusion"
+        )
     if errors:
         raise ValidationError("; ".join(errors))
 
@@ -590,6 +755,7 @@ def is_hit(haystack, needle, threshold):
 
 def match_ui(ui_rows, messages):
     matches = []
+    key_hits = set()
     seen = set()
     for ui in ui_rows:
         for message in messages:
@@ -599,6 +765,8 @@ def match_ui(ui_rows, messages):
             ):
                 if not is_hit(ui["text"], needle, threshold):
                     continue
+                if side == "msgstr":
+                    key_hits.add((message["msgid"], ui["file"], ui["line"]))
                 key = (ui["file"], ui["line"], side, normalize(needle))
                 if key in seen:
                     continue
@@ -613,7 +781,43 @@ def match_ui(ui_rows, messages):
                     }
                 )
     matches.sort(key=lambda row: (row["ui_file"], row["ui_line"], row["side"], row["msg_key"]))
-    return matches
+    return matches, key_hits
+
+
+def shared_msgstr_keys(key_hits):
+    positions = {}
+    for msgid, file, line in key_hits:
+        positions.setdefault((file, line), set()).add(msgid)
+    return [
+        {"file": file, "line": line, "keys": sorted(keys)}
+        for (file, line), keys in sorted(positions.items())
+        if len(keys) > 1
+    ]
+
+
+def validate_matches(matches, key_hits):
+    errors = []
+    msgstr_hits = [match for match in matches if match["side"] == "msgstr"]
+    msgid_hits = [match for match in matches if match["side"] == "msgid"]
+    positions = frozenset((match["ui_file"], match["ui_line"]) for match in msgstr_hits)
+    if positions != EXPECTED_MSGSTR_POSITIONS:
+        errors.append(
+            f"msgstr match positions {sorted(positions)} != {sorted(EXPECTED_MSGSTR_POSITIONS)}"
+        )
+    if len(key_hits) != EXPECTED_MSGSTR_KEYS:
+        errors.append(
+            f"msgstr key-level matches {len(key_hits)} != {EXPECTED_MSGSTR_KEYS}"
+        )
+    if any(match["length"] >= 8 for match in msgstr_hits):
+        errors.append("msgstr matches at length >= 8 must be 0")
+    msgid_positions = frozenset((match["ui_file"], match["ui_line"]) for match in msgid_hits)
+    if msgid_positions != EXPECTED_MSGID_POSITIONS:
+        errors.append(
+            f"msgid match positions {sorted(msgid_positions)} != {sorted(EXPECTED_MSGID_POSITIONS)}"
+        )
+    if errors:
+        raise ValidationError("; ".join(errors))
+    return msgstr_hits, msgid_hits
 
 
 def render_keys_tsv(key_rows, reverse_rows):
@@ -681,6 +885,30 @@ def render_matches_tsv(matches):
     return "\n".join(lines) + "\n"
 
 
+def _git(root, *args):
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def check_edgec_inputs(root):
+    missing = [
+        f"missing EdgeC input {rel}"
+        for rel in EDGEC_REQUIRED_FILES
+        if not (root / rel).is_file()
+    ]
+    missing += [
+        f"missing EdgeC input dir {rel}"
+        for rel in EDGEC_REQUIRED_DIRS
+        if not (root / rel).is_dir()
+    ]
+    if missing:
+        raise ValidationError("; ".join(missing))
+
+
 def check_inputs():
     errors = []
     if not IEMS_ROOT.is_dir():
@@ -689,55 +917,46 @@ def check_inputs():
         if not (IEMS_ROOT / rel).is_file():
             errors.append(f"missing {IEMS_ROOT / rel}")
     try:
-        sha = subprocess.run(
-            ["git", "-C", str(IEMS_ROOT), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        status = subprocess.run(
-            ["git", "-C", str(IEMS_ROOT), "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        edgec_sha = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        web_status = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "status", "--porcelain", "--", "web"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        sha = _git(IEMS_ROOT, "rev-parse", "HEAD")
+        status = _git(IEMS_ROOT, "status", "--porcelain")
+        edgec_sha = _git(REPO_ROOT, "rev-parse", "HEAD")
+        web_status = _git(REPO_ROOT, "status", "--porcelain", "--", "web")
     except (OSError, subprocess.CalledProcessError) as exc:
         raise ValidationError(f"git input check failed: {exc}") from exc
     if sha != IEMS_SHA:
         errors.append(f"iems_v3 HEAD {sha} != pinned {IEMS_SHA}")
-    if status.strip():
-        errors.append(f"iems_v3 is dirty: {status.strip().splitlines()[:3]}")
-    if web_status.strip():
-        errors.append(f"EdgeC web/ is dirty: {web_status.strip().splitlines()[:3]}")
+    if status:
+        errors.append(f"iems_v3 is dirty: {status.splitlines()[:3]}")
+    if web_status:
+        errors.append(f"EdgeC web/ is dirty: {web_status.splitlines()[:3]}")
     if errors:
         raise ValidationError("; ".join(errors))
+    check_edgec_inputs(REPO_ROOT)
     return {
         "iems_v3": {"path": str(IEMS_ROOT), "sha": sha, "clean": True},
         "edgec": {"path": str(REPO_ROOT), "sha": edgec_sha, "web_clean": True},
     }
 
 
-def validate_ancillary():
-    if (IEMS_ROOT / EMPTY_PO).stat().st_size != 0:
-        raise ValidationError(f"{EMPTY_PO} is not 0 bytes")
-    if f"PO_PATH=../files" not in read_text(IEMS_ROOT / UPDATE_PO):
-        raise ValidationError(f"{UPDATE_PO} no longer points at ../files")
-    mo_counts = {rel: read_mo_count(IEMS_ROOT / rel) for rel in (MO_FIRMWARE, MO_PATCH)}
+def validate_auxiliary(empty_po_size, update_po_text, mo_counts):
+    errors = []
+    if empty_po_size != 0:
+        errors.append(f"{EMPTY_PO} is not 0 bytes")
+    if "PO_PATH=../files" not in update_po_text:
+        errors.append(f"{UPDATE_PO} no longer points at ../files")
     if mo_counts != EXPECTED_MO:
-        raise ValidationError(f"mo headers {mo_counts} != {EXPECTED_MO}")
+        errors.append(f"mo headers {mo_counts} != {EXPECTED_MO}")
+    if errors:
+        raise ValidationError("; ".join(errors))
     return mo_counts
+
+
+def validate_ancillary():
+    return validate_auxiliary(
+        (IEMS_ROOT / EMPTY_PO).stat().st_size,
+        read_text(IEMS_ROOT / UPDATE_PO),
+        {rel: read_mo_count(IEMS_ROOT / rel) for rel in (MO_FIRMWARE, MO_PATCH)},
+    )
 
 
 def collect_input_hashes(ui_rows):
@@ -747,7 +966,7 @@ def collect_input_hashes(ui_rows):
     return {rel: sha256_file(REPO_ROOT / rel) if rel.startswith("web/") else sha256_file(IEMS_ROOT / rel) for rel in paths}
 
 
-def render_report(summary, key_rows, reverse_rows, ui_rows, matches):
+def render_report(summary, key_rows, reverse_rows, ui_rows, matches, shared):
     lines = [
         "# P6-05b b1-a i18n inventory",
         "",
@@ -766,8 +985,9 @@ def render_report(summary, key_rows, reverse_rows, ui_rows, matches):
         f"| empty msgstr / c-format / multiline / msgid==msgstr | {summary['counts']['empty_msgstr']} / {summary['counts']['c_format']} / {summary['counts']['multiline']} / {summary['counts']['msgid_eq_msgstr']} |",
         f"| mo headers firmware / patch | {summary['counts']['mo_firmware']} / {summary['counts']['mo_patch']} |",
         f"| EdgeC UI strings | {summary['counts']['edgec_ui_strings']} |",
-        f"| exact msgstr matches >= {MSGSTR_MIN} / >= 8 | {summary['counts']['msgstr_matches_ge4']} / {summary['counts']['msgstr_matches_ge8']} |",
-        f"| exact msgid matches >= {MSGID_MIN} | {summary['counts']['msgid_matches_ge8']} |",
+        f"| exact msgstr matches >= {MSGSTR_MIN} (positions / keys) | {summary['counts']['msgstr_matches_positions']} / {summary['counts']['msgstr_matches_keys']} |",
+        f"| exact msgstr matches >= 8 | {summary['counts']['msgstr_matches_ge8']} |",
+        f"| exact msgid matches >= {MSGID_MIN} | {summary['counts']['msgid_matches']} |",
         "",
         "## po checks",
         "",
@@ -813,8 +1033,22 @@ def render_report(summary, key_rows, reverse_rows, ui_rows, matches):
         "",
         "## Containment matches",
         "",
-        "Exact whitespace-stripped containment. Thresholds: msgstr >= 4 characters, msgid >= 8. No fuzzy or semantic merge; identical normalized needles on one UI line collapse to the first po key.",
+        "Exact whitespace-stripped containment. Thresholds: msgstr >= 4 characters, msgid >= 8. No fuzzy or semantic merge.",
         "",
+        f"msgstr containment: {summary['counts']['msgstr_matches_positions']} positions / {summary['counts']['msgstr_matches_keys']} keys. Position-level matching records one row per (UI line, side, normalized needle), so keys sharing a msgstr on one line collapse to the first po key. Key-level matching counts every po key separately.",
+        "",
+    ]
+    if shared:
+        lines.append(
+            "Shared msgstr positions: "
+            + "; ".join(
+                f"{', '.join(group['keys'])} at `{group['file']}:{group['line']}`"
+                for group in shared
+            )
+            + "."
+        )
+        lines.append("")
+    lines += [
         "| msg_key | ui_file:line | length | side |",
         "| --- | --- | --- | --- |",
     ]
@@ -845,7 +1079,6 @@ def render_report(summary, key_rows, reverse_rows, ui_rows, matches):
 
 def run_check(out_dir, run_id=None):
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
     if run_id is None:
         run_id = out_dir.name or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     inputs = check_inputs()
@@ -853,27 +1086,23 @@ def run_check(out_dir, run_id=None):
     po_stats = validate_po(entries)
     messages = messages_of(entries)
     key_rows, counts = classify_messages(messages, IEMS_ROOT)
-    validate_key_rows(key_rows, counts)
+    validate_key_rows(key_rows)
     reverse_rows = find_reverse_gaps(messages, IEMS_ROOT)
-    if len(reverse_rows) != EXPECTED_REVERSE_GAPS:
-        raise ValidationError(f"reverse gaps {len(reverse_rows)} != {EXPECTED_REVERSE_GAPS}")
+    validate_reverse_gaps(reverse_rows)
     mo_counts = validate_ancillary()
     alarm = alarminfo_counts(IEMS_ROOT)
-    if alarm != EXPECTED_ALARM:
-        raise ValidationError(f"alarminfo {alarm} != {EXPECTED_ALARM}")
+    validate_alarm(alarm)
     ui_rows = extract_ui_strings(REPO_ROOT)
-    matches = match_ui(ui_rows, messages)
-    msgstr_hits = [match for match in matches if match["side"] == "msgstr"]
-    if len(msgstr_hits) != EXPECTED_MSGSTR_HITS:
-        raise ValidationError(f"msgstr hits {len(msgstr_hits)} != {EXPECTED_MSGSTR_HITS}")
-    if any(match["length"] >= 8 for match in msgstr_hits):
-        raise ValidationError("msgstr hits at length >= 8 must be 0")
+    matches, key_hits = match_ui(ui_rows, messages)
+    msgstr_hits, msgid_hits = validate_matches(matches, key_hits)
+    shared = shared_msgstr_keys(key_hits)
 
     contents = {
         "i18n_keys.tsv": render_keys_tsv(key_rows, reverse_rows),
         "edgec_ui_strings.tsv": render_ui_tsv(ui_rows),
         "matches.tsv": render_matches_tsv(matches),
     }
+    out_dir.mkdir(parents=True, exist_ok=True)
     for name, text in contents.items():
         (out_dir / name).write_text(text, encoding="utf-8")
     outputs = {
@@ -900,11 +1129,10 @@ def run_check(out_dir, run_id=None):
             "mo_firmware": mo_counts[MO_FIRMWARE],
             "mo_patch": mo_counts[MO_PATCH],
             "edgec_ui_strings": len(ui_rows),
-            "msgstr_matches_ge4": len(msgstr_hits),
+            "msgstr_matches_positions": len(msgstr_hits),
+            "msgstr_matches_keys": len(key_hits),
             "msgstr_matches_ge8": sum(1 for match in msgstr_hits if match["length"] >= 8),
-            "msgid_matches_ge8": sum(
-                1 for match in matches if match["side"] == "msgid" and match["length"] >= MSGID_MIN
-            ),
+            "msgid_matches": len(msgid_hits),
         },
         "placeholders": {"c_format": po_stats["c_format"], "consistent": po_stats["c_format"]},
         "alarminfo": alarm,
@@ -918,14 +1146,15 @@ def run_check(out_dir, run_id=None):
         json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     (out_dir / "report.md").write_text(
-        render_report(summary, key_rows, reverse_rows, ui_rows, matches), encoding="utf-8"
+        render_report(summary, key_rows, reverse_rows, ui_rows, matches, shared),
+        encoding="utf-8",
     )
     print(
         "i18n_inventory: ok "
         f"keys={len(key_rows)} C={counts['C_SOURCE']} OTHER={counts['OTHER_TEXT']} "
         f"BIN={counts['BINARY_ONLY']} MISS={counts['MISSING']} reverse={len(reverse_rows)} "
-        f"ui={len(ui_rows)} msgstr_matches={len(msgstr_hits)} "
-        f"msgid_matches={summary['counts']['msgid_matches_ge8']} out={out_dir}"
+        f"ui={len(ui_rows)} msgstr_positions={len(msgstr_hits)} "
+        f"msgstr_keys={len(key_hits)} msgid_matches={len(msgid_hits)} out={out_dir}"
     )
     return summary
 
