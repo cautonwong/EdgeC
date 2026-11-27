@@ -60,17 +60,10 @@ static int publish_or_degrade(uint32_t handle, const edge_app_sample_t *sample) 
 static int app_on_event(void *ctx, const char *event_json) {
     (void)ctx;
     if (event_json == NULL || strstr(event_json, "\"tick\"") == NULL) return 0;
-    if (g_write_disabled || g_q_target == 0 || g_ts_ms == 0) return 0;
 
-    char enabled[16];
-    if (edge_app_setting_get(g_sdk, "enable", enabled, sizeof(enabled)) != NULL ||
-        strcmp(enabled, "true") != 0) {
-        return 0;
-    }
-
-    /* The stub target is constant, so the per-tick read only proves the input
-     * is reachable; the value itself does not change 0 kvar. The log line makes
-     * that read observable to the host test. */
+    /* Every tick reads the read-only input; enable and the read-only degrade
+     * gate only the publishes. The log line makes the read observable to the
+     * host test. */
     if (g_input != 0) {
         edge_app_sample_t input;
         memset(&input, 0, sizeof(input));
@@ -83,6 +76,14 @@ static int app_on_event(void *ctx, const char *event_json) {
             snprintf(message, sizeof(message), "ems.reactive.stub: grid_p=%s", read_err);
         }
         edge_app_log(g_sdk, "info", message);
+    }
+
+    if (g_write_disabled || g_q_target == 0 || g_ts_ms == 0) return 0;
+
+    char enabled[16];
+    if (edge_app_setting_get(g_sdk, "enable", enabled, sizeof(enabled)) != NULL ||
+        strcmp(enabled, "true") != 0) {
+        return 0;
     }
 
     edge_app_sample_t q_target;
