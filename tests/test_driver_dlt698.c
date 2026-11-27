@@ -1775,6 +1775,75 @@ static void test_slave_rejects_over_cap_object_list(void** state) {
     net_buf_pool_destroy(&pool);
 }
 
+typedef struct {
+    uint8_t acl[EDGE_SLAVE_AXDR_MAX];
+    size_t acl_len;
+} big_acl_t;
+
+static int big_acl_object_list(void* ctx, uint32_t oad, uint8_t* buf, size_t cap, size_t* len) {
+    big_acl_t* b = (big_acl_t*)ctx;
+    if (oad != 0x44000200u) return EDGE_SLAVE_SRC_NOT_FOUND;
+    if (b->acl_len > cap) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+    memcpy(buf, b->acl, b->acl_len);
+    *len = b->acl_len;
+    return 0;
+}
+
+static void test_slave_rejects_acl_method_pool_overflow(void** state) {
+    (void)state;
+    static big_acl_t b;
+    memset(&b, 0, sizeof(b));
+    size_t off = 0;
+    b.acl[off++] = 0x01;
+    b.acl[off++] = 0x81;
+    b.acl[off++] = 100;
+    for (uint8_t o = 0; o < 100; o++) {
+        b.acl[off++] = 0x02;
+        b.acl[off++] = 0x02;
+        b.acl[off++] = 0x50;
+        b.acl[off++] = 0x00;
+        b.acl[off++] = 0x01;
+        b.acl[off++] = 0x02;
+        b.acl[off++] = 0x02;
+        b.acl[off++] = 0x01;
+        b.acl[off++] = 0x00;
+        b.acl[off++] = 0x01;
+        b.acl[off++] = 12;
+        for (uint8_t m = 1; m <= 12; m++) {
+            b.acl[off++] = 0x02;
+            b.acl[off++] = 0x02;
+            b.acl[off++] = 0x11;
+            b.acl[off++] = m;
+            b.acl[off++] = 0x03;
+            b.acl[off++] = 0x01;
+        }
+    }
+    assert_true(off <= sizeof(b.acl));
+    b.acl_len = off;
+
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+
+    edge_slave_source_ops_t src;
+    memset(&src, 0, sizeof(src));
+    src.object_list = big_acl_object_list;
+    src.resolve_axdr = fake_resolve_axdr;
+    static const uint8_t get_0001[] = {0x05, 0x01, 0x05, 0x00, 0x01, 0x02, 0x00, 0x00};
+    assert_int_equal(run_slave_apdu(get_0001, sizeof(get_0001), &src, &b, out), 0);
+
+    uint8_t* payload = NULL;
+    uint8_t svc = 0;
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_GET_RES);
+    assert_int_equal(payload[4], 0x00);
+    assert_int_equal(payload[5], DLT698_DAR_DENIED);
+
+    net_buf_unref(out);
+    net_buf_pool_destroy(&pool);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_get_request_layout),
@@ -1808,6 +1877,7 @@ int main(void) {
         cmocka_unit_test(test_slave_encode_failure_clears_half_frame),
         cmocka_unit_test(test_slave_set_read_only_is_denied),
         cmocka_unit_test(test_slave_rejects_over_cap_object_list),
+        cmocka_unit_test(test_slave_rejects_acl_method_pool_overflow),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
