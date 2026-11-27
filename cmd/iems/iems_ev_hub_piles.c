@@ -38,16 +38,24 @@ static double offline_power_for(const iems_ev_hub_pile_in_t *in) {
     return in->offline_power_kw > 0.0 ? in->offline_power_kw : 0.0;
 }
 
+/* Validation follows the run read path (iems_ev_run.h): a non-enumerated slot
+ * is never read, an offline slot only offline_power, an online slot real,
+ * rated for type 6, min, set and both times. */
 static bool pile_input_ok(const iems_ev_hub_pile_in_t *in) {
+    if (!in->enumerated) return true;
+
+    const bool online_eff = in->read_ok && in->online;
+    if (!online_eff) {
+        return !in->offline_power_present ||
+               (isfinite(in->offline_power_kw) && in->offline_power_kw >= 0.0);
+    }
+
     if (!isfinite(in->real_power_kw)) return false;
-    if (in->rated_present && (!isfinite(in->rated_power_kw) || in->rated_power_kw < 0.0)) {
+    if (in->charger_type == 6 && in->rated_present &&
+        (!isfinite(in->rated_power_kw) || in->rated_power_kw < 0.0)) {
         return false;
     }
     if (in->min_present && (!isfinite(in->min_set_power_kw) || in->min_set_power_kw < 0.0)) {
-        return false;
-    }
-    if (in->offline_power_present &&
-        (!isfinite(in->offline_power_kw) || in->offline_power_kw < 0.0)) {
         return false;
     }
     if (in->set_power_present && !isfinite(in->set_power_kw)) return false;

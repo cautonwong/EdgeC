@@ -43,15 +43,24 @@
  * Deviation: offline_power is honored on a slot that has never been online
  * (present value, clamped up to 0). v3 reads the tag only inside the first
  * successful online read, so a persistently offline pile keeps 0. EdgeC lets
- * the caller pass the configured value; only the run's offline total reads it.
+ * the caller pass the configured value; run reads it only for a valid offline
+ * pile, as its offline_total and as the setpoint value (iems_ev_run.h), so an
+ * online slot's offline_power never reaches the run.
+ *
+ * Validation follows the same read path as iems_ev_run (2026-11-28 EV-fix-1):
+ * - non-enumerated slot: no field is inspected.
+ * - enumerated offline slot: only a present offline_power_kw is inspected
+ *   (finite and >= 0); rated/min/set/real and both times are not read.
+ * - enumerated online slot: real_power_kw finite; a present rated_power_kw
+ *   only when charger_type == 6 (finite and >= 0); a present min_set_power_kw
+ *   (finite and >= 0); a present set_power_kw (finite); both charge minutes
+ *   and seconds >= 0. offline_power_kw is not read and not checked.
  *
  * BAD_CONFIG: NULL io; NULL piles or out while count > 0; count above
- * IEMS_EV_RUN_MAX_PILES (30); a non-finite real_power_kw; a non-finite
- * rated_power_kw, min_set_power_kw, offline_power_kw or set_power_kw while its
- * present flag is set; a negative present rated/min/offline_power; a negative
- * charge minute or second. On BAD_CONFIG out is zeroed over min(count, 30)
- * entries when non-NULL, and the input array is never written. count == 0 is
- * OK and writes nothing, even with NULL piles and out.
+ * IEMS_EV_RUN_MAX_PILES (30); a participating field of the class rules above
+ * out of range. On BAD_CONFIG out is zeroed over min(count, 30) entries when
+ * non-NULL, and the input array is never written. count == 0 is OK and writes
+ * nothing, even with NULL piles and out.
  *
  * The 30-pile cap matches IEMS_EV_RUN_MAX_PILES and docs/design/
  * strategy-classification.tsv ev_allocation: 120 points/cycle at 2 reads and 2

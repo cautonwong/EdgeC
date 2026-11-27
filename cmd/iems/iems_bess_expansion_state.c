@@ -73,7 +73,9 @@ iems_bess_expansion_status_t iems_bess_expansion_step(iems_bess_expansion_state_
             st->trigger = false;
         }
     } else {
-        if (in->grid_power_kw < in->end_kw && st->mode == IEMS_BESS_MODE_IDLE) {
+        /* v3:457 keys the exit on the raw sample; the entry arm above keeps
+         * the stabilized mode (v3:433). */
+        if (in->grid_power_kw < in->end_kw && fabs(in->pcs_power_kw) <= PCS_IDLE_BAND_KW) {
             if (!st->trigger) {
                 st->trigger = true;
                 st->trigger_ms = in->now_ms;

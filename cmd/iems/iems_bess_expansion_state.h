@@ -24,8 +24,10 @@
  * - Entry (v3:431-454): while inactive, |grid| >= target and mode != CHARGING
  *   latches trigger, then activates once trigger has held for >= 2000 ms.
  *   A false condition clears trigger.
- * - Exit (v3:455-478): while active, grid < end and mode == IDLE latches
- *   trigger, then deactivates once trigger has held for >= 30000 ms. A false
+ * - Exit (v3:455-478): while active, grid < end and the raw sample is idle
+ *   (|pcs| <= 0.5, v3:457 IS_IDLE_ on PCS_power_all) latches trigger, then
+ *   deactivates once trigger has held for >= 30000 ms. The exit arm reads the
+ *   raw sample, not the stabilized mode the entry arm uses (v3:433). A false
  *   condition, including grid == end, clears trigger.
  * - Entry and exit share trigger/trigger_ms, as v3 does. A backwards clock
  *   (now < the latch timestamp) never fires either timer; a new latch still
