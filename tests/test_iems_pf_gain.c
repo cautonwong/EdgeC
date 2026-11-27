@@ -32,13 +32,16 @@
 #include "iems_pf_gain.h"
 
 #define EPS 1e-12
+/* cmocka assert_float_equal casts to float; these are double formulas. */
+#define assert_double_near(actual, expected, eps) \
+    assert_true(fabs((double)(actual) - (double)(expected)) <= (double)(eps))
 
 static void assert_state_fields(const iems_pf_gain_state_t *st, double gain, bool ever,
                                 uint32_t still_count, double prev_q, bool have_prev) {
-    assert_float_equal(st->plant_gain_id, gain, EPS);
+    assert_double_near(st->plant_gain_id, gain, EPS);
     assert_int_equal(st->gain_ever_id, ever);
     assert_int_equal(st->still_count, still_count);
-    assert_float_equal(st->prev_q, prev_q, EPS);
+    assert_double_near(st->prev_q, prev_q, EPS);
     assert_int_equal(st->have_prev, have_prev);
 }
 
@@ -60,7 +63,7 @@ static void test_init(void **state) {
            " | expect {1.0,0,0,0,0} effective 2.0 (v3 :948, :243-246)\n",
            st.plant_gain_id, st.gain_ever_id, st.still_count, st.prev_q, st.have_prev, eff);
     assert_state_fields(&st, 1.0, false, 0, 0.0, false);
-    assert_float_equal(eff, 2.0, EPS);
+    assert_double_near(eff, 2.0, EPS);
 }
 
 /* A2: first accepted identification, g_raw = 0.9, G = 0.98. */
@@ -75,7 +78,7 @@ static void test_first_identification(void **state) {
            ok, st.plant_gain_id, eff);
     assert_true(ok);
     assert_state_fields(&st, 0.98, true, 0, 0.0, false);
-    assert_float_equal(eff, 0.98, EPS);
+    assert_double_near(eff, 0.98, EPS);
 }
 
 /* A3: |dm| = 0.149 rejects, |dm| = 0.15 accepts (v3 strict <), dm = 0 rejects. */
@@ -181,37 +184,37 @@ static void test_effective(void **state) {
     iems_pf_gain_state_t st = iems_pf_gain_state_init();
     double eff = iems_pf_gain_effective(&st);
     printf("[A6a] ever=false G=%.17g -> effective=%.17g | expect 2.0\n", st.plant_gain_id, eff);
-    assert_float_equal(eff, 2.0, EPS);
+    assert_double_near(eff, 2.0, EPS);
 
     st.gain_ever_id = true;
     st.plant_gain_id = 0.4;
     eff = iems_pf_gain_effective(&st);
     printf("[A6b] ever=true G=0.4 -> effective=%.17g | expect 0.5 (clamped to MIN)\n", eff);
-    assert_float_equal(eff, 0.5, EPS);
+    assert_double_near(eff, 0.5, EPS);
 
     st.plant_gain_id = 0.5;
     eff = iems_pf_gain_effective(&st);
     printf("[A6c] ever=true G=0.5 -> effective=%.17g | expect 0.5 (boundary)\n", eff);
-    assert_float_equal(eff, 0.5, EPS);
+    assert_double_near(eff, 0.5, EPS);
 
     st.plant_gain_id = 1.5;
     eff = iems_pf_gain_effective(&st);
     printf("[A6d] ever=true G=1.5 -> effective=%.17g | expect 1.5\n", eff);
-    assert_float_equal(eff, 1.5, EPS);
+    assert_double_near(eff, 1.5, EPS);
 
     st.plant_gain_id = NAN;
     eff = iems_pf_gain_effective(&st);
     printf("[A6e] ever=true G=NaN -> effective=%.17g | expect 0.5 (defensive MIN)\n", eff);
-    assert_float_equal(eff, 0.5, EPS);
+    assert_double_near(eff, 0.5, EPS);
 
     st.plant_gain_id = INFINITY;
     eff = iems_pf_gain_effective(&st);
     printf("[A6f] ever=true G=Inf -> effective=%.17g | expect 0.5 (defensive MIN)\n", eff);
-    assert_float_equal(eff, 0.5, EPS);
+    assert_double_near(eff, 0.5, EPS);
 
     eff = iems_pf_gain_effective(NULL);
     printf("[A6g] st=NULL -> effective=%.17g | expect 2.0\n", eff);
-    assert_float_equal(eff, 2.0, EPS);
+    assert_double_near(eff, 2.0, EPS);
 }
 
 /* A7: landing prediction goldens and bad inputs. */
@@ -222,37 +225,37 @@ static void test_landing(void **state) {
     st.plant_gain_id = 0.98;
     double landing = iems_pf_predict_landing(&st, 10.0, 5.0, 6.0, 1.0);
     printf("[A7a] G=0.98 (10 + 5 - 0.98*6) * 1 = 9.12 -> %.17g | expect 9.12\n", landing);
-    assert_float_equal(landing, 9.12, EPS);
+    assert_double_near(landing, 9.12, EPS);
 
     landing = iems_pf_predict_landing(&st, 10.0, 5.0, 6.0, -1.0);
     printf("[A7b] G=0.98 sigma=-1 -> %.17g | expect -9.12\n", landing);
-    assert_float_equal(landing, -9.12, EPS);
+    assert_double_near(landing, -9.12, EPS);
 
     iems_pf_gain_state_t fresh = iems_pf_gain_state_init();
     landing = iems_pf_predict_landing(&fresh, 10.0, 5.0, 6.0, 1.0);
     printf("[A7c] ever=false effective=2.0 (10 + 5 - 2.0*6) * 1 -> %.17g | expect 3.0\n",
            landing);
-    assert_float_equal(landing, 3.0, EPS);
+    assert_double_near(landing, 3.0, EPS);
 
     landing = iems_pf_predict_landing(NULL, 10.0, 5.0, 6.0, 1.0);
     printf("[A7d] st=NULL -> %.17g | expect 0.0\n", landing);
-    assert_float_equal(landing, 0.0, EPS);
+    assert_double_near(landing, 0.0, EPS);
 
     landing = iems_pf_predict_landing(&st, NAN, 5.0, 6.0, 1.0);
     printf("[A7e] q_pcc=NaN -> %.17g | expect 0.0\n", landing);
-    assert_float_equal(landing, 0.0, EPS);
+    assert_double_near(landing, 0.0, EPS);
 
     landing = iems_pf_predict_landing(&st, 10.0, INFINITY, 6.0, 1.0);
     printf("[A7f] q_last_cmd=Inf -> %.17g | expect 0.0\n", landing);
-    assert_float_equal(landing, 0.0, EPS);
+    assert_double_near(landing, 0.0, EPS);
 
     landing = iems_pf_predict_landing(&st, 10.0, 5.0, NAN, 1.0);
     printf("[A7g] q_cmd_model=NaN -> %.17g | expect 0.0\n", landing);
-    assert_float_equal(landing, 0.0, EPS);
+    assert_double_near(landing, 0.0, EPS);
 
     landing = iems_pf_predict_landing(&st, 10.0, 5.0, 6.0, NAN);
     printf("[A7h] sigma=NaN -> %.17g | expect 0.0\n", landing);
-    assert_float_equal(landing, 0.0, EPS);
+    assert_double_near(landing, 0.0, EPS);
 }
 
 /* A8: settle tracker; exactly 0.50 does not count (v3 strict <). */
@@ -281,7 +284,7 @@ static void test_settle(void **state) {
                steps[i].settled);
         assert_int_equal(st.still_count, steps[i].still_count);
         assert_int_equal(settled, steps[i].settled);
-        assert_float_equal(st.prev_q, steps[i].q, EPS);
+        assert_double_near(st.prev_q, steps[i].q, EPS);
         assert_true(st.have_prev);
     }
 
