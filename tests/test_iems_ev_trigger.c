@@ -202,6 +202,19 @@ static void test_bad_config(void **unused) {
     assert_int_equal(d.next_state.trigger_since_ms, state.trigger_since_ms);
 
     cfg = cfg_default();
+    cfg.min_limit_kw = NAN;
+    d = step("A7-min-nan", &cfg, &state, in);
+    assert_int_equal(d.status, IEMS_EV_TRIGGER_BAD_CONFIG);
+    assert_close(d.target_kw, 0.0);
+    assert_int_equal(d.next_state.trigger_since_ms, state.trigger_since_ms);
+
+    cfg = cfg_default();
+    cfg.max_limit_kw = INFINITY;
+    d = step("A7-max-inf", &cfg, &state, in);
+    assert_int_equal(d.status, IEMS_EV_TRIGGER_BAD_CONFIG);
+    assert_close(d.target_kw, 0.0);
+
+    cfg = cfg_default();
     iems_ev_trigger_input_t bad_cp = input(NAN, 800.0, 1000.0, 3000);
     d = iems_ev_trigger_evaluate(&cfg, &state, &bad_cp);
     assert_int_equal(d.status, IEMS_EV_TRIGGER_BAD_CONFIG);
