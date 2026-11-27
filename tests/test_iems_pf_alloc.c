@@ -410,8 +410,17 @@ static void test_bad_input(void **state) {
     assert_result(&r, IEMS_PF_ALLOC_BAD_CONFIG, 0.0, 0.0, 0.0, 0, 0, false);
 
     st = iems_pf_alloc_plan(units, 2, 10.0, 0.0, out, NULL);
-    printf("[A8bad] result=NULL -> status=%d | expect BAD_CONFIG\n", (int)st);
+    printf("[A8bad] result=NULL -> status=%d | expect BAD_CONFIG, out untouched\n", (int)st);
     assert_int_equal(st, IEMS_PF_ALLOC_BAD_CONFIG);
+
+    iems_pf_alloc_out_t untouched[2];
+    iems_pf_alloc_out_t expected_untouched[2];
+    memset(untouched, 0xAA, sizeof untouched);
+    memcpy(expected_untouched, untouched, sizeof untouched);
+    st = iems_pf_alloc_plan(units, 2, 10.0, 0.0, untouched, NULL);
+    printf("[A8bad] result=NULL with sentinel out -> status=%d | expect BAD_CONFIG, bytes unchanged\n", (int)st);
+    assert_int_equal(st, IEMS_PF_ALLOC_BAD_CONFIG);
+    assert_memory_equal(untouched, expected_untouched, sizeof untouched);
 
     st = iems_pf_alloc_plan(units, 0, 10.0, 0.0, out, &r);
     printf("[A8bad] count=0 -> status=%d | expect BAD_CONFIG, result zeroed\n", (int)st);
