@@ -30,15 +30,22 @@
  * INACTIVE phase, "ev:overload" when the active stage reports OVERLOAD,
  * "ev:active" otherwise, and "ev:idle" on the IDLE paths.
  *
- * The baseline iems_strategy_group_t has soc_keep/economic/anti_rev/pf, no
- * dedicated EV field, and this ticket does not modify the group. The adapter
- * is role DECIDE, so it rides the group's DECIDE (economic) slot; the group
- * copies its EV-only output through unchanged, leaving P/Q untouched.
+ * Group slot caveat: the ticket baseline (8f49f4fc) has
+ * soc_keep/economic/anti_rev/pf and no EV field, and this ticket does not
+ * modify the group. The adapter is role DECIDE, so this slice exercises it in
+ * the group's DECIDE (economic) slot; the group copies its EV-only output
+ * through unchanged, leaving P/Q untouched. That one-slot check proves the
+ * bits, not the arbitration: in a real group with soc_keep/anti_rev present,
+ * the DECIDE slot is the P channel and the EV-only output can be enveloped or
+ * discarded (a SOC override skips it; an anti-rev OK reply replaces it). The
+ * EV slot added on the integration branch after this baseline is the correct
+ * production home; wiring it is a follow-up, not part of this ticket.
  *
  * Pure: no IO, no clock read, no globals, no allocation; all mutable state is
- * in ctx. One strategy instance exists per module (static handle refreshed by
- * the constructor), matching the coordinator adapter pattern: build it right
- * before use and do not share it across threads.
+ * in ctx. The constructor returns one process-global static handle (one per
+ * process, not one per instance) and refreshes its self pointer on every call,
+ * matching the coordinator adapter pattern: build it immediately before use
+ * and do not share it across threads or hold it across constructors.
  */
 
 #ifndef IEMS_EV_STRATEGY_H
@@ -64,7 +71,7 @@ typedef struct {
     bool enabled;
 } iems_ev_strategy_ctx_t;
 
-/* Returns the module-static strategy with self = ctx, kind EV_CAPACITY,
+/* Returns the process-global static strategy with self = ctx, kind EV_CAPACITY,
  * role DECIDE, period 500 ms. A NULL ctx is kept and every step returns
  * IEMS_STRAT_BAD_CONFIG. */
 const iems_strategy_t *iems_ev_strategy(iems_ev_strategy_ctx_t *ctx);

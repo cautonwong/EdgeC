@@ -15,6 +15,9 @@
  *   A5: u.ev.max_load_kw=1000/target_kw=800 override ctx 900/700: trigger
  *       target floor((1000-850)*1) = 150 and overload 50; <=0 values keep
  *       ctx: 50 and max(100-(850-700),16) = 16.
+ *   A5b: non-positive and NaN u.ev.target_kw keep ctx expansion 700. The
+ *       vector separates retention from override: max_grid 100, cp 499 gives
+ *       499 retained, 299 with -100 applied, BAD_CONFIG with NaN applied.
  *   A6: every OK path writes exactly EV_LIMIT, ts=clock.ts_ms, and leaves
  *       P/Q/PV/PF zero.
  *   A7: NULL self/in/out/cfg and phase BAD_CONFIG (non-finite ctx sample,
@@ -22,9 +25,13 @@
  *   A8: 10000 deterministic random ticks assert bit isolation, enabled
  *       gating, state preservation on IDLE/BAD_CONFIG, finite targets and
  *       determinism, 0 violations.
- *   A11: the group's baseline has no dedicated EV field; the DECIDE adapter
- *       rides the economic DECIDE slot and the group copies EV_LIMIT through
- *       with P/Q untouched.
+ *   Metadata: kind EV_CAPACITY, role DECIDE, period 500 ms.
+ *   A11: one-slot group pass-through only. The ticket baseline has no EV
+ *       field; the DECIDE adapter rides the economic DECIDE slot and the
+ *       group copies EV_LIMIT through with P/Q untouched. This is not
+ *       arbitration: with soc_keep/anti_rev present the DECIDE slot can
+ *       envelope or discard the EV output; the integration branch's EV slot
+ *       is the production home and wiring it is a follow-up.
  *
  * Each case prints enabled/cp/grid/apparent/threshold and the resulting
  * phase/status/target. Literal expectations below are hand calculations from
@@ -339,6 +346,56 @@ static void test_a5_mapping(void **unused) {
     assert_close(out.setpoints.ev_limit_kw, 50.0);
 }
 
+/* A5b: a non-positive or NaN u.ev.target_kw keeps the context expansion start.
+ * Overload target = max(cp - floor(max_grid - expansion_start), 16): with
+ * max_grid 100 and ctx expansion 700 the retained value is
+ * max(499 - floor(100-700), 16) = 499; applying -100 would give
+ * 499 - floor(100-(-100)) = 299; applying NaN would make the target non-finite
+ * and the active stage returns BAD_CONFIG. */
+static void test_a5b_target_retention(void **unused) {
+    (void)unused;
+    const double overrides[] = {0.0, -100.0, NAN};
+    const char *tags[] = {"A5b-zero", "A5b-negative", "A5b-nan"};
+    for (size_t i = 0; i < 3; i++) {
+        fixture_t f;
+        fixture_init(&f);
+        f.ctx.grid_threshold_kw = 1000.0;
+        f.ctx.phase_cfg.active_cfg.expansion_start_kw = 700.0;
+        f.ctx.phase.phase = IEMS_EV_PHASE_ACTIVE;
+        f.ctx.phase.active.prev_target_kw = 499.0;
+        f.ctx.grid_apparent_kw = 1100.0;
+        f.ctx.max_grid_kw = 100.0;
+        f.cfg.u.ev.max_load_kw = 0.0;
+        f.cfg.u.ev.target_kw = overrides[i];
+        f.in.system.ev_p_kw = 499.0;
+
+        f.in.clock.ts_ms = 10000;
+        iems_strategy_output_t out = step_ok(tags[i], &f);
+        assert_close(out.setpoints.ev_limit_kw, 499.0);
+        f.in.clock.ts_ms = 13000;
+        out = step_ok(tags[i], &f);
+        assert_close(out.setpoints.ev_limit_kw, 499.0);
+        assert_string_equal(out.reason, "ev:overload");
+        assert_int_equal(f.ctx.phase.phase, IEMS_EV_PHASE_ACTIVE);
+    }
+}
+
+/* Metadata is part of the group contract: the handle must identify the EV
+ * capacity DECIDE strategy and its 500 ms period. */
+static void test_metadata(void **unused) {
+    (void)unused;
+    fixture_t f;
+    fixture_init(&f);
+    const iems_strategy_t *s = iems_ev_strategy(&f.ctx);
+    assert_non_null(s);
+    assert_non_null(s->ops);
+    assert_non_null(s->ops->step);
+    assert_ptr_equal(s->self, &f.ctx);
+    assert_int_equal(s->kind, IEMS_STRAT_EV_CAPACITY);
+    assert_int_equal(s->role, IEMS_STRAT_ROLE_DECIDE);
+    assert_int_equal(s->period_ms, 500u);
+}
+
 /* A6: an explicit walk over idle, waiting, entry, overload and exit paths,
  * each still EV-only with the consumer timestamp. step_ok enforces the mask
  * and the untouched P/Q/PV/PF values. */
@@ -611,9 +668,13 @@ static void test_a8_property_10k(void **unused) {
     property_check(exits > 0, -1, "generator reached an exit");
 }
 
-/* A11: group integration. The baseline group has no dedicated EV field, so the
- * role-DECIDE adapter rides the economic DECIDE slot; the group copies the
- * EV-only output through and leaves P/Q untouched. */
+/* A11: one-slot group pass-through. The ticket baseline (8f49f4fc) has no EV
+ * slot, so the role-DECIDE adapter rides the economic DECIDE slot with the
+ * other slots NULL. This proves the group copies the EV-only output unchanged,
+ * not that real arbitration preserves it: with soc_keep/anti_rev present the
+ * DECIDE slot is the P channel and can envelope or discard the EV output. The
+ * integration branch's EV slot is the production home; wiring it is a
+ * follow-up. */
 static void test_a11_group_integration(void **unused) {
     (void)unused;
     fixture_t f;
@@ -656,9 +717,11 @@ int main(void) {
         cmocka_unit_test(test_a3_trigger),
         cmocka_unit_test(test_a4_active_overload_and_bess),
         cmocka_unit_test(test_a5_mapping),
+        cmocka_unit_test(test_a5b_target_retention),
         cmocka_unit_test(test_a6_only_ev_bit),
         cmocka_unit_test(test_a7_bad_config),
         cmocka_unit_test(test_a8_property_10k),
+        cmocka_unit_test(test_metadata),
         cmocka_unit_test(test_a11_group_integration),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
