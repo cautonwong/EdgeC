@@ -162,6 +162,7 @@ typedef struct {
  */
 typedef struct {
     uint16_t index;
+    uint32_t slot_id;
     dcu_event_stamp_t start_time;
     dcu_event_stamp_t end_time;
     float snapshot_value;
