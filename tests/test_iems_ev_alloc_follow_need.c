@@ -23,10 +23,14 @@
  *       capped to a different value; power == min (30) is kept because the
  *       below-min test is strict.
  *   A7: every BAD_CONFIG trigger zeroes assigned and never writes piles;
- *       count 30 is legal, 31 is not; count 0 is legal; negative limit/need/
- *       rated/min and non-finite values are rejected.
+ *       count 30 is legal, 31 is not; count 0 is legal; negative limit/rated/
+ *       min and non-finite values are rejected. A finite negative need is
+ *       legal: it enters total_need raw and its pile takes the idle branch.
  *   A8: 10k generated groups against an independent spec model, plus
  *       invariants and determinism; 0 counterexamples required.
+ *   A9 (ticket EV-fix-2 A2): raw total: A need 50, B need -20, limit 100.
+ *       total_need 30; A = 100*50/30 = 166.666667 (under rated 200); B takes
+ *       the idle branch at min 1.
  */
 
 #include <cmocka.h>
@@ -215,13 +219,29 @@ static void test_a6_strict_boundaries(void **state) {
     assert_close_msg(assigned_at_min[0], 30.0, "A6c power == min kept");
 }
 
+/* Ticket EV-fix-2 A2: v3 adds every online need into total_PCU_need_power
+ * without a positivity test (v3:683), so B's -20 lowers the denominator:
+ * A = 100 * 50/30 = 166.666667 (under rated 200); B fails the need > 0 gate
+ * and takes the idle branch at min 1. */
+static void test_a9_negative_need_raw_sum(void **state) {
+    (void)state;
+    const iems_ev_need_pile_t piles[2] = {
+        pile_make(true, false, 50.0, 200.0, 1.0),
+        pile_make(true, false, -20.0, 200.0, 1.0),
+    };
+    double assigned[2] = {-1.0, -1.0};
+
+    assert_int_equal(run_need("A9", piles, 2, 100.0, assigned), IEMS_EV_NEED_OK);
+    assert_close_msg(assigned[0], 100.0 * (50.0 / 30.0), "A9 A raw ratio share");
+    assert_close_msg(assigned[1], 1.0, "A9 B idle branch min");
+}
+
 typedef enum {
     BAD_LIMIT_NAN,
     BAD_LIMIT_INF,
     BAD_LIMIT_NEG,
     BAD_NEED_NAN,
     BAD_NEED_INF,
-    BAD_NEED_NEG,
     BAD_RATED_NAN,
     BAD_RATED_INF,
     BAD_RATED_NEG,
@@ -233,8 +253,8 @@ typedef enum {
 
 static const char *bad_kind_name(bad_kind_t kind) {
     static const char *const names[BAD_KIND_COUNT] = {
-        "limit NaN", "limit +Inf", "limit negative", "need NaN", "need +Inf", "need negative",
-        "rated NaN", "rated +Inf", "rated negative", "min NaN",  "min +Inf",  "min negative",
+        "limit NaN", "limit +Inf", "limit negative", "need NaN", "need +Inf",
+        "rated NaN", "rated +Inf", "rated negative", "min NaN",  "min +Inf", "min negative",
     };
     return names[kind];
 }
@@ -255,9 +275,6 @@ static void apply_bad(bad_kind_t kind, iems_ev_alloc_need_io_t *io, iems_ev_need
             break;
         case BAD_NEED_INF:
             piles[1].need_kw = INFINITY;
-            break;
-        case BAD_NEED_NEG:
-            piles[1].need_kw = -1.0;
             break;
         case BAD_RATED_NAN:
             piles[1].rated_kw = NAN;
@@ -594,6 +611,7 @@ int main(void) {
         cmocka_unit_test(test_a4_rated_cap),
         cmocka_unit_test(test_a5_skips_invalid_and_offline),
         cmocka_unit_test(test_a6_strict_boundaries),
+        cmocka_unit_test(test_a9_negative_need_raw_sum),
         cmocka_unit_test(test_a7_bad_config),
         cmocka_unit_test(test_a7_legal_edges),
         cmocka_unit_test(test_a8_property_10k),

@@ -30,6 +30,18 @@
  *       0 counterexamples.
  *   A8: the AVG audit vector proves the weight order reaches base ([5,0]) and
  *       FCFS keeps charge time ([0,5]).
+ *   A9 (ticket EV-fix-2 A1): AVG no_weight, one online pile real 0, need 10,
+ *       min 5, rated 10, limit 100. Base must not run: assigned 0, remaining
+ *       100, idle 0, no_weight true (v3's NaN path also lands on 0).
+ *   A10 (ticket EV-fix-2 A2): FOLLOW_NEED raw total: A need 50, B need -20,
+ *       rated 200, min 1, limit 100. total_need 30; A 100*50/30 = 166.666667,
+ *       B idle branch 1; remaining clamps to 0.
+ *   A11 (ticket EV-fix-2 A3): AVG negative need clamp record: A need 100,
+ *       B need -40, rated 200, min 1, real 10, times 10, limit 60. Weights
+ *       7.8/2.55; A 60*7.8/10.35 = 45.217391; base min fill B to 1; remaining
+ *       13.782609; no_weight false. v3 feeds the raw -40 into total_need, the
+ *       weights and base's need fill, so its numbers differ; this pins the
+ *       recorded clamp deviation, not v3 parity.
  */
 
 #include <cmocka.h>
@@ -86,11 +98,17 @@ static const char *strategy_name(iems_ev_plan_strategy_t strategy) {
     return "INVALID";
 }
 
+/* The plan clamps demand for FCFS/AVG/base and keeps it raw for FOLLOW_NEED;
+ * the oracle maps the same way so both sides share one stated contract. */
+static double clamp_need(double need) {
+    return need > 0.0 ? need : 0.0;
+}
+
 static void map_fcfs(const iems_ev_plan_io_t *io, iems_ev_pile_t *out) {
     for (size_t i = 0; i < io->count; i++) {
         out[i].valid = io->piles[i].valid;
         out[i].offline = io->piles[i].offline;
-        out[i].need_kw = io->piles[i].need_kw;
+        out[i].need_kw = clamp_need(io->piles[i].need_kw);
         out[i].rated_kw = io->piles[i].rated_kw;
         out[i].min_kw = io->piles[i].min_kw;
         out[i].charge_time_a_s = io->piles[i].charge_time_a_s;
@@ -102,7 +120,7 @@ static void map_avg(const iems_ev_plan_io_t *io, iems_ev_avg_pile_t *out) {
     for (size_t i = 0; i < io->count; i++) {
         out[i].valid = io->piles[i].valid;
         out[i].offline = io->piles[i].offline;
-        out[i].need_kw = io->piles[i].need_kw;
+        out[i].need_kw = clamp_need(io->piles[i].need_kw);
         out[i].rated_kw = io->piles[i].rated_kw;
         out[i].min_kw = io->piles[i].min_kw;
         out[i].real_power_kw = io->piles[i].real_power_kw;
@@ -177,7 +195,7 @@ static iems_ev_plan_status_t direct_base(const iems_ev_plan_io_t *io, const doub
         piles[i] = (iems_ev_base_pile_t){0};
         piles[i].valid = io->piles[i].valid;
         piles[i].offline = io->piles[i].offline;
-        piles[i].need_kw = io->piles[i].need_kw;
+        piles[i].need_kw = clamp_need(io->piles[i].need_kw);
         piles[i].rated_kw = io->piles[i].rated_kw;
         piles[i].min_kw = io->piles[i].min_kw;
         piles[i].assigned_kw = in_assigned[i];
@@ -228,6 +246,17 @@ static iems_ev_plan_status_t direct_pipeline(const iems_ev_plan_io_t *io, ref_re
         return IEMS_EV_PLAN_OK;
     }
     const double *base_key = io->strategy == IEMS_EV_PLAN_AVG ? weight : NULL;
+    if (io->strategy == IEMS_EV_PLAN_AVG && no_weight) {
+        /* total_weight <= 0: AVG already zeroed every assigned; base is
+         * skipped, so remaining is max(limit - offline_total, 0) and idle 0. */
+        for (size_t i = 0; i < io->count; i++) ref->assigned[i] = first[i];
+        double remaining = io->limit_kw - io->offline_total_kw;
+        if (remaining < 0.0) remaining = 0.0;
+        ref->remaining = remaining;
+        ref->idle = 0;
+        ref->no_weight = true;
+        return IEMS_EV_PLAN_OK;
+    }
     if (direct_base(io, first, ref->assigned, &ref->remaining, &ref->idle, base_key) !=
         IEMS_EV_PLAN_OK) {
         return IEMS_EV_PLAN_BAD_CONFIG;
@@ -241,7 +270,8 @@ static iems_ev_plan_status_t run_plan(const char *tag, iems_ev_plan_io_t *io) {
     double first_weight[PLAN_MAX] = {0};
     bool first_no_weight = false;
     const iems_ev_plan_status_t probe = direct_first_pass(io, first, &first_no_weight, first_weight);
-    const bool base_ran = io->strategy != IEMS_EV_PLAN_FOLLOW_NEED;
+    const bool base_ran = io->strategy != IEMS_EV_PLAN_FOLLOW_NEED &&
+                          !(io->strategy == IEMS_EV_PLAN_AVG && first_no_weight);
 
     printf("%s strategy=%s count=%zu limit=%.6g offline=%.6g\n", tag, strategy_name(io->strategy),
            io->count, io->limit_kw, io->offline_total_kw);
@@ -494,6 +524,110 @@ static void test_a8b_negative_need_clamped(void **state) {
         assert_int_equal(idle, 0u);
         assert_false(no_weight);
     }
+}
+
+/* Ticket EV-fix-2 A1: total_weight 0 (the only online pile is idle) is v3's
+ * NaN path; EdgeC keeps the valid result: assigned 0, remaining 100, and base
+ * (which would fill min 5) must not run. */
+static void test_a9_avg_no_weight_skips_base(void **state) {
+    (void)state;
+    const iems_ev_plan_pile_t piles[1] = {
+        pile_make(true, false, 10.0, 10.0, 5.0, 0.0, 0, 0),
+    };
+    double assigned[1] = {-1.0};
+    double remaining = -1.0;
+    uint32_t idle = 99;
+    bool no_weight = false;
+    iems_ev_plan_io_t io = {0};
+    io.strategy = IEMS_EV_PLAN_AVG;
+    io.piles = piles;
+    io.count = 1;
+    io.limit_kw = 100.0;
+    io.offline_total_kw = 0.0;
+    io.assigned_kw = assigned;
+    io.remaining_kw = &remaining;
+    io.idle_count = &idle;
+    io.no_weight = &no_weight;
+
+    assert_int_equal(run_plan("A9 AVG no_weight", &io), IEMS_EV_PLAN_OK);
+    printf("A9 no_weight=%d total_weight=0 (real_power 0)\n", (int)no_weight);
+    assert_true(no_weight);
+    assert_close_msg(assigned[0], 0.0, "A9 assigned0 stays 0");
+    assert_close_msg(remaining, 100.0, "A9 remaining = max(100 - 0, 0)");
+    assert_int_equal(idle, 0u);
+}
+
+/* Ticket EV-fix-2 A2: FOLLOW_NEED sums raw needs, so B's -20 lowers the
+ * denominator. total_need 30; A = 100*50/30 (under rated 200); B takes the
+ * idle branch at min 1; the assigned sum exceeds the limit, so remaining is 0. */
+static void test_a10_follow_need_raw_need_sum(void **state) {
+    (void)state;
+    const iems_ev_plan_pile_t piles[2] = {
+        pile_make(true, false, 50.0, 200.0, 1.0, 5.0, 10, 0),
+        pile_make(true, false, -20.0, 200.0, 1.0, 5.0, 10, 0),
+    };
+    double assigned[2] = {-1.0, -1.0};
+    double remaining = -1.0;
+    uint32_t idle = 99;
+    bool no_weight = true;
+    iems_ev_plan_io_t io = {0};
+    io.strategy = IEMS_EV_PLAN_FOLLOW_NEED;
+    io.piles = piles;
+    io.count = 2;
+    io.limit_kw = 100.0;
+    io.offline_total_kw = 0.0;
+    io.assigned_kw = assigned;
+    io.remaining_kw = &remaining;
+    io.idle_count = &idle;
+    io.no_weight = &no_weight;
+
+    printf("A10 raw total_need = 50 + -20 = %.12g\n", 50.0 + -20.0);
+    assert_int_equal(run_plan("A10 FOLLOW_NEED raw need", &io), IEMS_EV_PLAN_OK);
+    assert_close_msg(assigned[0], 100.0 * (50.0 / 30.0), "A10 A = 100*50/30");
+    assert_close_msg(assigned[1], 1.0, "A10 B idle branch min");
+    assert_close_msg(remaining, 0.0, "A10 remaining clamps at 0");
+    assert_int_equal(idle, 0u);
+    assert_false(no_weight);
+}
+
+/* Ticket EV-fix-2 A3: EdgeC clamps B's -40 to 0 before mapping into AVG.
+ * Hand calculation from the module formulas: avg_demand 50, avg_rated 200,
+ * all_time 20; weight A = 1 + 4 + 0.8 + 0.75 + 1.25 = 7.8, weight B = 1 + 0 +
+ * 0.8 + 0.75 + 0 = 2.55; A share = 60 * 7.8/10.35 = 45.217391. B need 0 takes
+ * no AVG share; base min fill raises it to 1; remaining 60 - 46.217391 =
+ * 13.782609. v3 uses the raw -40 in total_need/avg_demand, the utilization
+ * term and base's need fill, so its numbers differ; this records the clamp. */
+static void test_a11_avg_negative_need_clamp_record(void **state) {
+    (void)state;
+    const iems_ev_plan_pile_t piles[2] = {
+        pile_make(true, false, 100.0, 200.0, 1.0, 10.0, 10, 0),
+        pile_make(true, false, -40.0, 200.0, 1.0, 10.0, 10, 0),
+    };
+    const double weight_a = 7.8;
+    const double weight_b = 2.55;
+    const double expect_a = 60.0 * (weight_a / (weight_a + weight_b));
+    const double expect_remaining = 60.0 - expect_a - 1.0;
+    double assigned[2] = {-1.0, -1.0};
+    double remaining = -1.0;
+    uint32_t idle = 99;
+    bool no_weight = true;
+    iems_ev_plan_io_t io = {0};
+    io.strategy = IEMS_EV_PLAN_AVG;
+    io.piles = piles;
+    io.count = 2;
+    io.limit_kw = 60.0;
+    io.offline_total_kw = 0.0;
+    io.assigned_kw = assigned;
+    io.remaining_kw = &remaining;
+    io.idle_count = &idle;
+    io.no_weight = &no_weight;
+
+    assert_int_equal(run_plan("A11 AVG negative need clamped", &io), IEMS_EV_PLAN_OK);
+    assert_close_msg(assigned[0], expect_a, "A11 A = 60*7.8/10.35");
+    assert_close_msg(assigned[1], 1.0, "A11 B base min fill");
+    assert_close_msg(remaining, expect_remaining, "A11 remaining = 60 - A - 1");
+    assert_int_equal(idle, 0u);
+    assert_false(no_weight);
 }
 
 static void check_bad(const char *tag, iems_ev_plan_io_t *io) {
@@ -804,6 +938,9 @@ int main(void) {
         cmocka_unit_test(test_a5_strategy_selection),
         cmocka_unit_test(test_a8_avg_order_key),
         cmocka_unit_test(test_a8b_negative_need_clamped),
+        cmocka_unit_test(test_a9_avg_no_weight_skips_base),
+        cmocka_unit_test(test_a10_follow_need_raw_need_sum),
+        cmocka_unit_test(test_a11_avg_negative_need_clamp_record),
         cmocka_unit_test(test_a6_bad_config),
         cmocka_unit_test(test_a6b_empty_table_ok),
         cmocka_unit_test(test_a7_property_10k),

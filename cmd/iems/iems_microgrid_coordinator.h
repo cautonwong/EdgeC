@@ -132,6 +132,11 @@ void iems_coordinator_setup_default_tou(iems_tou_planner_t* planner);
  * @param current_hour 当前挂钟小时 (0~23)
  * @param current_minute 当前挂钟分钟 (0~59)
  * @param planner TOU 调度计划
+ * @note 本函数与 iems_coordinator_evaluate_cycle_periods 没有 grid.s_kva 来源,
+ *       grid.s_kva 恒 0. EV 过载判断读 grid.s_kva ("iems_ev_strategy.c:47"),
+ *       所以含 EV 槽的 group 必须改用 iems_coordinator_evaluate_cycle_periods_port
+ *       并在 iems_coordinator_cycle_port_t.grid_s_kva 填同一电网表采样; 否则 EV
+ *       槽看到的是 0 kVA. 默认两槽 (economic + anti_rev) 不含 EV 槽, 不受影响.
  */
 int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double p_grid, double p_pv,
                                     double p_load, double p_ev, double battery_soc,
