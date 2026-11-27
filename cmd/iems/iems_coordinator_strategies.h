@@ -5,9 +5,11 @@
  * The coordinator no longer decides P itself. Each evaluate_cycle* tick it
  * builds one input snapshot and calls iems_coordinator_apply_group(), which
  * runs iems_coordinator_group_step() exactly once and maps each adopted
- * setpoint to the coordinator's public output by its valid bit. The group
- * zeroes final on every non-NULL return, including a reject, so the bit map
- * is safe whatever the result: a missing bit clears that channel's target.
+ * setpoint to the coordinator's public output by its valid bit. final is
+ * zeroed at entry and every channel is gated by its own bit. When the P
+ * channel is non-OK, the independent PF and EV channels still run and may set
+ * their bits, while the P target keeps its previous value; the result code is
+ * returned unchanged and recorded in coord->last_group_result.
  * This slice adds the Q and EV channels (P5-03b c8); the caller's five-slot
  * group supplies SOC/PF/EV, and the default group keeps the c4 two slots.
  * - SOC slot NULL in the default group: the coordinator has no standalone
@@ -64,10 +66,13 @@ iems_strategy_result_t iems_coordinator_group_step(const iems_strategy_group_t *
 
 /* Coordinator adoption: one group step, then map each channel by its valid bit
  * in final: PCS_P when set (else keep), PV_LIMIT when set (else pv_kw), PCS_Q
- * when set (else 0), EV_LIMIT when set (else 0 and has_ev_limit=false). The
- * group zeroes final on every non-NULL return, so the map runs even when the
- * result is non-OK and returns that result unchanged. This is the only place
- * the coordinator copies group setpoints into its public outputs. */
+ * when set (else 0), EV_LIMIT when set (else 0 and has_ev_limit=false). final
+ * is zeroed at entry, so a missing bit clears that channel. A non-OK P channel
+ * does not stop the independent PF/EV channels: their bits and values still
+ * map, and the result code is returned unchanged and written to
+ * coord->last_group_result. A NULL g or in also records BAD_CONFIG when coord
+ * is non-NULL. This is the only place the coordinator copies group setpoints
+ * into its public outputs. */
 iems_strategy_result_t iems_coordinator_apply_group(iems_microgrid_coordinator_t *coord,
                                                     const iems_strategy_group_t *g,
                                                     const iems_strategy_input_t *in,

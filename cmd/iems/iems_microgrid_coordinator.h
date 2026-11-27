@@ -71,6 +71,7 @@ typedef struct {
     double target_pv_limit_kw;      // 建议下发光伏出力限额 (kW)
     double target_ev_limit_kw;      // 建议下发 EV 容量限额 (kW), 仅 EV 位存在时有效
     bool has_ev_limit;              // target_ev_limit_kw 是否为本拍 EV 位给出的值
+    iems_strategy_result_t last_group_result;  // 最近一次 group_step 的返回码
     bool is_anti_reverse_active;    // 是否触发防逆流调节
     bool is_demand_shaving_active;  // 是否触发需量削峰
 } iems_microgrid_coordinator_t;
@@ -79,20 +80,34 @@ typedef struct {
  * @brief evaluate 的调用方端口: 旧快照缺的配置/时钟/电网采样与已组装的 group
  *
  * 每拍快照除 cfg/now_ms/grid q/pf/online/all_online/group 外与旧入口相同.
- * group == NULL 时使用协调器自建的经济+防逆流两槽组; 非 NULL 时槽位指针
- * 归调用方所有 (economic/anti_rev 用 iems_coordinator_*_strategy(coord) 构造),
- * 协调器只采用其输出, 不修改 group 或 port.
+ * group == NULL 时使用协调器自建的经济+防逆流两槽组; 非 NULL 时整体替换默认组,
+ * 槽位指针归调用方所有 (economic/anti_rev 用 iems_coordinator_*_strategy(coord)
+ * 构造). 缺 economic/anti_rev 就没有 P 控制, target_pcs_power_kw 保持上一拍;
+ * PF/EV 通道仍按位独立合并. 协调器只采用输出, 不修改 group 或 port.
  * cfg != NULL 时 now_ms 必须 > 0; 违反返回 -1 且不写 coord、不调 group.
+ *
+ * 零值端口不是"未提供": grid_online/all_online 为 false 表示离线, PF 会进
+ * FAULT. 先 IEMS_COORDINATOR_CYCLE_PORT_INIT 起步, 再填 cfg/now/grid/group.
+ *
+ * 槽位适配器是进程级单例; 一个进程只跑一个 coordinator 及一组 PF/EV ctx,
+ * 双实例会串线.
+ * 固定字段: clock.utc_s/weekday 恒 0, plan 恒 NULL, auto_mode 恒 true; 当前
+ * 无消费者, 调用方自写策略不得依赖.
+ * port == NULL 时 grid q/pf 回退 0、online/all_online 回退 1、ts 回退 0、
+ * cfg 回退 NULL; 默认两槽不读这些字段, 所以该回退不可经默认组观测.
  */
 typedef struct {
     double grid_q_kvar;
     double grid_pf;
-    bool grid_online;   /* 0/1 */
-    bool all_online;    /* 0/1 */
+    bool grid_online;   /* 0/1; 零值 false 是离线, 不是"未提供" */
+    bool all_online;    /* 0/1; 零值 false 是离线, 不是"未提供" */
     uint64_t now_ms;    /* cfg != NULL 时必须 > 0 */
     const iems_strategy_config_t *cfg;  /* NULL -> in.cfg = NULL */
     const iems_strategy_group_t *group; /* NULL -> 协调器两槽 */
 } iems_coordinator_cycle_port_t;
+
+/* 零值端口表示离线; 起步用它再填 cfg/now/grid/group. */
+#define IEMS_COORDINATOR_CYCLE_PORT_INIT { .grid_online = true, .all_online = true }
 
 /**
  * @brief 初始化微电网多能协同协调器

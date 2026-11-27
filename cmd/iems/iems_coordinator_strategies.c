@@ -180,10 +180,15 @@ iems_strategy_result_t iems_coordinator_apply_group(iems_microgrid_coordinator_t
                                                     const iems_strategy_group_t *g,
                                                     const iems_strategy_input_t *in,
                                                     double pv_kw) {
-    if (coord == NULL || g == NULL || in == NULL) return IEMS_STRAT_BAD_CONFIG;
+    if (coord == NULL) return IEMS_STRAT_BAD_CONFIG;
+    if (g == NULL || in == NULL) {
+        coord->last_group_result = IEMS_STRAT_BAD_CONFIG;
+        return IEMS_STRAT_BAD_CONFIG;
+    }
 
     iems_strategy_output_t final;
     iems_strategy_result_t result = iems_coordinator_group_step(g, in, &final);
+    coord->last_group_result = result;
 
     if ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PCS_P) != 0u) {
         coord->target_pcs_power_kw = final.setpoints.pcs_p_kw;
