@@ -51,6 +51,9 @@ typedef struct {
     // P1-08a c1: 影子模式。true 时所有下行控制写在聚合根与执行出口被拒绝，
     // 读/轮询/遥测照常。由组合根从 IEMS_SHADOW_MODE 解析一次传进来。
     bool shadow_mode;
+    // P1-08a c1 round2: REST /api/v1/io/raw 原始帧写入口。默认关闭；只有
+    // IEMS_REST_RAW_IO=1 显式开启且非影子模式才放行。由组合根读一次传进来。
+    bool rest_raw_io_enabled;
 } iems_app_config_t;
 
 /**

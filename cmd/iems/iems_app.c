@@ -489,6 +489,9 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
                                            &app->app_mgr_mem);
     iems_control_port_init(&app->control, &app->control_ctx, app->app_mgr,
                            app->stream_eng, app->db_service);
+    /* REST 下行写策略由组合根在这里注入；适配器只问端口。 */
+    app->control_ctx.shadow_mode = app->exec_config.shadow_mode;
+    app->control_ctx.rest_raw_io_enabled = cfg && cfg->rest_raw_io_enabled;
     service_set_control_port(app->svc, &app->control);
 
     uint32_t app_tag_count = 0;

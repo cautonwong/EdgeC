@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <uv.h>
 
 #include "arbiter.h"
@@ -68,6 +69,11 @@ static int fake_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id,
 /* REST 边界测试的注入缝：被禁的请求不得进入 edge_api 的下行入口。 */
 static int g_raw_io_calls;
 static int g_write_tag_calls;
+
+int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb);
+int __wrap_edge_api_write_tag(int bus_id, const char *protocol, uint32_t slave_id,
+                              uint32_t physical_tag_id, double value, legacy_on_complete_cb cb,
+                              void *user_data);
 
 int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
     (void)bus_id;

@@ -255,6 +255,13 @@ int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32
 
 int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_actual_kw) {
     if (!node) return -1;
+    /* 影子模式下 PCS 调度同样是下行控制写：早退，不改 PCS 状态与控制镜像。 */
+    if (node->execution.shadow_mode) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS shadow gate: path=pcs-dispatch denied tag %u rc=%d",
+                 IEMS_TAG_PCS_CONTROL, IEMS_WRITE_DENIED_SHADOW);
+        if (out_actual_kw) *out_actual_kw = 0.0;
+        return IEMS_WRITE_DENIED_SHADOW;
+    }
     uint64_t t_start = uv_hrtime();
 
     /* 0. 控制环路看门狗超时降级检查 (Watchdog Degradation Check) */

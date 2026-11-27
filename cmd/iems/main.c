@@ -59,6 +59,8 @@ int main(int argc, char* argv[]) {
     const char* rest_bind = getenv("EDGE_REST_BIND");
     if (rest_bind && !rest_bind[0]) rest_bind = NULL;
     const char* rest_legacy = getenv("EDGE_REST_LEGACY_UPLOAD");
+    // IEMS_REST_RAW_IO=1 显式重开 REST 原始帧写入口;默认关闭,影子模式下仍拒绝
+    const char* rest_raw_io = getenv("IEMS_REST_RAW_IO");
     // P1-08a c1: IEMS_SHADOW_MODE 只在这里读一次;未设/0=正常,1=影子,其它值拒绝启动
     bool shadow_mode = false;
     if (iems_app_shadow_mode_parse(getenv("IEMS_SHADOW_MODE"), &shadow_mode) != 0) {
@@ -77,7 +79,8 @@ int main(int argc, char* argv[]) {
         .north_sock = north_sock,
         .ui_sock = ui_sock,
         .config_dir = getenv("EDGE_CONFIG_DIR"),
-        .shadow_mode = shadow_mode
+        .shadow_mode = shadow_mode,
+        .rest_raw_io_enabled = rest_raw_io && atoi(rest_raw_io) != 0
     };
 
     g_app = iems_app_assemble(loop, &cfg);

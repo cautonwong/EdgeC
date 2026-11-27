@@ -157,8 +157,10 @@ typedef enum {
     IEMS_WRITE_DONE_TIMEOUT = 2
 } iems_write_done_status_t;
 
-/* 影子模式拒绝下行控制写的 typed 返回码（失败关闭，调用方必须按 <0 失败处理）。 */
-#define IEMS_WRITE_DENIED_SHADOW (-3)
+/* 影子模式拒绝下行控制写的 typed 返回码（失败关闭，调用方必须按 <0 失败处理）。
+ * 取独立值：正常模式 BMS L3 闭锁也返回 -3，同码会让调用方无法区分两种拒绝。
+ * 仅本产品内部 C 宏；调用方契约仍是 rc != 0（<0）即失败，无协议/线格式变化。 */
+#define IEMS_WRITE_DENIED_SHADOW (-100)
 
 /* 完成回调可能在总线/IO 线程触发，实现方必须自己保证线程安全（北向用 uv_async 回投）。
  * on_done 为 NULL 时行为与旧接口一致：只提交，不要结果。 */
