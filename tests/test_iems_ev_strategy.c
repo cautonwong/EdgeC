@@ -25,8 +25,9 @@
  *       applied.
  *   A6: every OK path writes exactly EV_LIMIT, ts=clock.ts_ms, and leaves
  *       P/Q/PV/PF zero.
- *   A7: NULL self/in/out/cfg and phase BAD_CONFIG (non-finite ctx sample,
- *       non-finite cfg) -> BAD_CONFIG with the dirty phase state preserved.
+ *   A7: NULL self/in/out/cfg and phase BAD_CONFIG (non-finite grid s or ctx
+ *       sample, non-finite cfg) -> BAD_CONFIG with the dirty phase state
+ *       preserved.
  *   A8: 10000 deterministic random ticks assert bit isolation, enabled
  *       gating, IDLE zeroes the state, BAD_CONFIG preserves it, finite
  *       targets and determinism, 0 violations.
@@ -86,7 +87,7 @@ static void fixture_init(fixture_t *f) {
     f->ctx.phase_cfg.overload_recover_delay_ms = 5000;
     f->ctx.grid_threshold_kw = 1000.0;
     f->ctx.cp_max_kw = EV_MAX;
-    f->ctx.grid_apparent_kw = 800.0;
+    f->in.grid.s_kva = 800.0;
     f->ctx.max_grid_kw = 850.0;
     f->ctx.enabled = true;
 
@@ -112,7 +113,7 @@ static iems_strategy_result_t step(const char *tag, fixture_t *f, iems_strategy_
         "thr=%.3f expand=%.3f} ovr={max_load=%.3f overload_start=%.3f} -> rc=%d "
         "phase=%d->%d mask=0x%x ev=%.3f reason=%s ts=%" PRIu64 "\n",
         tag, (int)f->ctx.enabled, (int)f->cfg.u.ev.enable, (int)f->in.auto_mode,
-        f->in.system.ev_p_kw, f->in.grid.p_kw, f->ctx.grid_apparent_kw, resolved_threshold(f),
+        f->in.system.ev_p_kw, f->in.grid.p_kw, f->in.grid.s_kva, resolved_threshold(f),
         f->ctx.phase_cfg.active_cfg.expansion_start_kw, f->cfg.u.ev.max_load_kw,
         f->cfg.u.ev.overload_start_kw, (int)rc, (int)prev_phase, (int)f->ctx.phase.phase,
         out->setpoints.valid_mask, out->setpoints.ev_limit_kw,
@@ -349,7 +350,7 @@ static void test_a3_overload_start_mapping(void **unused) {
         f.ctx.phase.phase = IEMS_EV_PHASE_ACTIVE;
         f.ctx.phase.active.prev_target_kw = 499.0;
         f.ctx.phase_cfg.active_cfg.expansion_start_kw = 700.0;
-        f.ctx.grid_apparent_kw = 1100.0;
+        f.in.grid.s_kva = 1100.0;
         f.ctx.max_grid_kw = 100.0;
         f.cfg.u.ev.max_load_kw = 0.0;
         f.cfg.u.ev.overload_start_kw = starts[i];
@@ -374,7 +375,7 @@ static void test_a4_active_overload_and_bess(void **unused) {
     fixture_init(&f);
     f.ctx.phase.phase = IEMS_EV_PHASE_ACTIVE;
     f.ctx.phase.active.prev_target_kw = 200.0;
-    f.ctx.grid_apparent_kw = 1100.0;
+    f.in.grid.s_kva = 1100.0;
     f.ctx.max_grid_kw = 850.0;
     f.in.system.ev_p_kw = 100.0;
     f.in.grid.p_kw = 800.0;
@@ -429,7 +430,7 @@ static void test_a5_mapping(void **unused) {
     out = step_ok("A5-override-entry", &f);
     assert_close(out.setpoints.ev_limit_kw, 150.0);
 
-    f.ctx.grid_apparent_kw = 1100.0;
+    f.in.grid.s_kva = 1100.0;
     f.in.system.ev_p_kw = 100.0;
     f.in.clock.ts_ms = 10000;
     step_ok("A5-override-latch", &f);
@@ -450,7 +451,7 @@ static void test_a5_mapping(void **unused) {
     out = step_ok("A5-retain-entry", &f);
     assert_close(out.setpoints.ev_limit_kw, 50.0);
 
-    f.ctx.grid_apparent_kw = 1100.0;
+    f.in.grid.s_kva = 1100.0;
     f.in.system.ev_p_kw = 100.0;
     f.in.clock.ts_ms = 10000;
     step_ok("A5-retain-latch", &f);
@@ -488,7 +489,7 @@ static void test_a5b_overload_start_retention(void **unused) {
         f.ctx.phase_cfg.active_cfg.expansion_start_kw = 700.0;
         f.ctx.phase.phase = IEMS_EV_PHASE_ACTIVE;
         f.ctx.phase.active.prev_target_kw = 499.0;
-        f.ctx.grid_apparent_kw = 1100.0;
+        f.in.grid.s_kva = 1100.0;
         f.ctx.max_grid_kw = 100.0;
         f.cfg.u.ev.max_load_kw = 0.0;
         f.cfg.u.ev.overload_start_kw = overrides[i];
@@ -544,7 +545,7 @@ static void test_a6_only_ev_bit(void **unused) {
     out = step_ok("A6-entry", &f);
     assert_close(out.setpoints.ev_limit_kw, 200.0);
 
-    f.ctx.grid_apparent_kw = 1100.0;
+    f.in.grid.s_kva = 1100.0;
     f.in.system.ev_p_kw = 100.0;
     f.in.clock.ts_ms = 10000;
     step_ok("A6-overload-latch", &f);
@@ -614,6 +615,14 @@ static void test_a7_bad_config(void **unused) {
     f.in.system.ev_p_kw = 100.0;
     before = f.ctx.phase;
     assert_int_equal(step("A7-nan-cp-max", &f, &out), IEMS_STRAT_BAD_CONFIG);
+    assert_state_unchanged(&before, &f.ctx.phase);
+
+    fixture_init(&f);
+    phase_dirty(&f.ctx.phase);
+    f.in.grid.s_kva = NAN;
+    f.in.system.ev_p_kw = 499.0;
+    before = f.ctx.phase;
+    assert_int_equal(step("A7-nan-apparent", &f, &out), IEMS_STRAT_BAD_CONFIG);
     assert_state_unchanged(&before, &f.ctx.phase);
 }
 
@@ -687,7 +696,7 @@ static void test_a8_property_10k(void **unused) {
         f.ctx.grid_threshold_kw = (rng_next() % 20u == 0) ? NAN : rng_between(800.0, 1100.0);
         f.ctx.cp_max_kw = rng_between(0.0, 600.0);
         f.ctx.max_grid_kw = rng_between(0.0, 1000.0);
-        f.ctx.grid_apparent_kw = rng_between(0.0, 1400.0);
+        f.in.grid.s_kva = rng_between(0.0, 1400.0);
         f.ctx.bess_active = (rng_next() & 1u) != 0;
         f.ctx.grid_power_stable = (rng_next() & 1u) != 0;
 
