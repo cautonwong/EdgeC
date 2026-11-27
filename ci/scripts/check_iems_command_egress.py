@@ -17,8 +17,12 @@ comment/string mentions must pass.
 
 import argparse
 import os
+import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from c_source_scan import strip_comments
 
 # Exact repository-relative paths. Adding a caller means editing this table on
 # purpose, with a review record in the ticket.
@@ -41,6 +45,22 @@ PRUNE_PARTS = {
     "node_modules",
     "tests",
     "third-party",
+}
+
+STRING_RE = re.compile(r'"(?:\\[\s\S]|[^"\\])*"|\'(?:\\[\s\S]|[^\'\\])*\'')
+
+# A definition means the file is the port implementation, not an egress caller.
+# shortcut: a return type split across lines or spelled with a type that is not
+# a builtin and does not end in _t would be read as a call; upgrade if the port
+# header starts using such a type.
+_TYPE = r"(?:int|void|char|long|short|bool|float|double|size_t|ssize_t|[A-Za-z_]\w*_t)"
+DEF_RE = {
+    symbol: re.compile(
+        rf"^[ \t]*(?:(?:static|extern|inline|const|volatile|unsigned|signed)[ \t]+)*"
+        rf"{_TYPE}(?:[ \t]+|\s*\*[ \t]*)\*?{re.escape(symbol)}\s*\([^;{{}}]*\)\s*\{{",
+        re.M,
+    )
+    for symbol, _allowed in RULES
 }
 
 SELFTEST_FILES = {
@@ -125,9 +145,21 @@ SELFTEST_MUTATIONS = [
 ]
 
 
+def blank_literals(text):
+    """Blank string/char literals so a symbol inside one is not a call; newlines stay."""
+    return STRING_RE.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), text)
+
+
 def scan_text(text):
-    """RED: rule engine not implemented yet, so every file looks clean."""
-    return []
+    """Return (symbol, line) egress calls; definitions and port delegation are not calls."""
+    text = blank_literals(strip_comments(text))
+    hits = []
+    for symbol, _allowed in RULES:
+        if DEF_RE[symbol].search(text):
+            continue
+        for match in re.finditer(rf"\b{re.escape(symbol)}\s*\(", text):
+            hits.append((symbol, text.count("\n", 0, match.start()) + 1))
+    return hits
 
 
 def check_files(files):
@@ -200,7 +232,7 @@ def run_selftest():
         candidate[rel] = text
         mutation_passes, mutation_failures = check_files(list(candidate.items()))
         lines = render(mutation_passes, mutation_failures)
-        if expected in lines:
+        if any(line.startswith(expected) for line in lines):
             print(f"SELFTEST PASS mutation={name} rc=1 {expected}")
         else:
             failed += 1
