@@ -71,6 +71,7 @@ add_library(iems_app_lib STATIC
     iems_ev_hub_piles.c
     iems_ev_hub_step.c
     iems_strategy_host.c
+    iems_strategy_samples.c
     iems_sample_filter.c
     iems_power_stable.c
     iems_bess_expansion_state.c
