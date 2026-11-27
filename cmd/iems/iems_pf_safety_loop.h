@@ -7,10 +7,14 @@
  * cycle. The caller owns iems_pf_safety_state_t across cycles and injects the
  * cycle's command/meter samples; the returned decision carries this cycle's
  * action, flags, command and no-response count. The module performs no IO,
- * reads no clock, allocates nothing, does not allocate, update gain or move
+ * reads no clock, allocates nothing, does not update gain or move
  * the decision state machine, and updates the safety state only through
  * iems_pf_noresp_step, so the same state/cfg/sample always produce the same
  * decision.
+ *
+ * Validation runs first: NULL, non-finite numerics, backoff_factor <= 0 and
+ * hold_s > 30 return BAD_CONFIG before INACTIVE or HOLD, so a bad input is
+ * observable even when running == false.
  *
  * Order (v3 strategy_pf_ctrl.c:749-752,774-792,805-817):
  *
