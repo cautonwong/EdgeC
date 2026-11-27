@@ -103,17 +103,218 @@ class EdgecModbusTarget:
             proc.kill()
 
 
+IEMS_MQTT_SN = "E4B853F333"
+IEMS_MQTT_ENDPOINTS = {
+    # P4-02c section 1.1 sample config: module/dev_id/type.
+    "pcs1": {"module": "ems", "dev_id": "pcs456", "type": "pcsdata"},
+    "meter1": {"module": "env", "dev_id": "ems", "type": "emsctrl"},
+}
+# v3 config/bmser_ipc_bin.json: block id and 1-based sub index; all three are S32 scale 10.
+IEMS_MQTT_POINTS = {
+    "pcs1.active_power": {"endpoint": "pcs1", "block_id": 0x8021, "start_sub_id": 12, "scale": 10},
+    "pcs1.reactive_power": {"endpoint": "pcs1", "block_id": 0x8021, "start_sub_id": 16, "scale": 10},
+    "meter1.grid_power": {"endpoint": "meter1", "block_id": 0x8001, "start_sub_id": 2, "scale": 10},
+}
+IEMS_MQTT_POINTS_BY_BLOCK = {
+    (point["block_id"], point["start_sub_id"]): key
+    for key, point in IEMS_MQTT_POINTS.items()
+}
+IEMS_MQTT_VERB = "GetResp"  # v3 publishes device data as GetResp (mqtt_north.c:935).
+
+
+def _iems_mqtt_topic(endpoint_name):
+    endpoint = IEMS_MQTT_ENDPOINTS[endpoint_name]
+    return (
+        f"ipc/{IEMS_MQTT_SN}/{endpoint['module']}/{endpoint['dev_id']}"
+        f"/{endpoint['type']}/{IEMS_MQTT_VERB}/binaryFlow"
+    )
+
+
+def _iems_mqtt_payload(record, corrupt_key):
+    """binaryFlow payload section: block_num(1) + block(P4-02b section 1.2)."""
+    if record["kind"] != "point":
+        raise TargetError(f"iems-mqtt target only maps point records, got {record['kind']!r}")
+    point = IEMS_MQTT_POINTS.get(record["key"])
+    if point is None:
+        raise TargetError(f"no iems-mqtt mapping for key {record['key']!r}")
+    value = record["value"]
+    if type(value) not in (int, float):
+        raise TargetError(f"iems-mqtt point {record['key']!r} needs a numeric value")
+    scaled = value * point["scale"]
+    raw = round(scaled)
+    if abs(scaled - raw) > 1e-9 or not (-(2**31) <= raw <= 2**31 - 1):
+        raise TargetError(
+            f"iems-mqtt point {record['key']!r} value {value!r} is not representable"
+            f" as S32 at scale {point['scale']}"
+        )
+    if corrupt_key == record["key"]:
+        raw += 1
+    data = raw.to_bytes(4, "big", signed=True)
+    block = (
+        point["block_id"].to_bytes(4, "big")
+        + point["start_sub_id"].to_bytes(2, "big")
+        + (1).to_bytes(2, "big")
+        + len(data).to_bytes(2, "big")
+        + data
+    )
+    return b"\x01" + block
+
+
+def _decode_iems_mqtt_payload(payload):
+    if len(payload) != 15 or payload[0] != 1:
+        raise TargetError("iems-mqtt frame must carry exactly one block")
+    block = payload[1:]
+    block_id = int.from_bytes(block[0:4], "big")
+    start_sub_id = int.from_bytes(block[4:6], "big")
+    sub_num = int.from_bytes(block[6:8], "big")
+    data_len = int.from_bytes(block[8:10], "big")
+    data = block[10:]
+    if sub_num != 1 or data_len != 4:
+        raise TargetError("iems-mqtt frame block must carry exactly one S32")
+    key = IEMS_MQTT_POINTS_BY_BLOCK.get((block_id, start_sub_id))
+    if key is None:
+        raise TargetError(
+            f"iems-mqtt frame has no mapping for block {block_id:#06x} sub {start_sub_id}"
+        )
+    return key, int.from_bytes(data, "big", signed=True)
+
+
 class IemsMqttTarget:
     """The EdgeC IEMS MQTT northbound mapping, mirrored for the parity bench.
 
     Maps one trace point to the v3 topic (P4-02c section 1.1) and binaryFlow
-    payload section (P4-02b section 1.2), then decodes the frame back.
+    payload section (P4-02b section 1.2), then decodes the frame back. The
+    annotation sidecar carries the v3-derived topic and frame bytes; a replay
+    is only green when both the round trip and every annotation match.
+
+    shortcut: the bench doubles the mapping in Python instead of linking the
+    EdgeC C codec; upgrade when the product target can link edge_codec directly.
     """
 
     name = "iems-mqtt"
 
     def __init__(self, corrupt_key=None):
-        raise TargetError("iems-mqtt target is not implemented")
+        if corrupt_key is not None and corrupt_key not in IEMS_MQTT_POINTS:
+            raise TargetError(f"iems-mqtt target has no mapping for corrupt key {corrupt_key!r}")
+        self.corrupt_key = corrupt_key
+        self._annotations = None
+
+    def prepare(self, trace_path, records):
+        annotations_path = _iems_annotations_path(trace_path)
+        if not annotations_path.is_file():
+            raise TargetError(f"{annotations_path}: missing annotations sidecar")
+        try:
+            raw = json.loads(
+                annotations_path.read_text(encoding="utf-8"), parse_constant=_reject_constant
+            )
+        except ValueError as exc:
+            raise TargetError(f"{annotations_path}: invalid annotations JSON: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise TargetError(f"{annotations_path}: annotations must be an object keyed by t_ms")
+        expected = {}
+        for record in records:
+            key = str(record["t_ms"])
+            if key in expected:
+                raise TargetError(
+                    f"{annotations_path}: duplicate t_ms {key} in trace; annotations need unique keys"
+                )
+            expected[key] = record
+        missing = sorted(set(expected) - set(raw))
+        if missing:
+            raise TargetError(f"{annotations_path}: missing annotation for t_ms {missing[0]}")
+        extra = sorted(set(raw) - set(expected))
+        if extra:
+            raise TargetError(
+                f"{annotations_path}: annotation for unknown t_ms {extra[0]!r} has no trace record"
+            )
+        annotations = {}
+        for key, entry in raw.items():
+            where = f"{annotations_path}: annotation t_ms {key}"
+            if not isinstance(entry, dict):
+                raise TargetError(f"{where} must be an object")
+            unknown = sorted(set(entry) - {"topic", "payload_hex", "fields"})
+            if unknown:
+                raise TargetError(f"{where}: unknown annotation field {unknown[0]!r}")
+            lacking = sorted({"topic", "payload_hex", "fields"} - set(entry))
+            if lacking:
+                raise TargetError(f"{where}: missing annotation field {lacking[0]!r}")
+            topic = entry["topic"]
+            if not isinstance(topic, str) or not topic:
+                raise TargetError(f"{where}: topic must be a non-empty string")
+            payload_hex = entry["payload_hex"]
+            if (
+                not isinstance(payload_hex, str)
+                or not payload_hex
+                or len(payload_hex) % 2
+                or any(char not in "0123456789abcdef" for char in payload_hex)
+            ):
+                raise TargetError(f"{where}: payload_hex must be lowercase even-length hex")
+            fields = entry["fields"]
+            if not isinstance(fields, dict):
+                raise TargetError(f"{where}: fields must be an object")
+            _reject_nonfinite_floats(fields, where, "fields")
+            annotations[key] = {
+                "topic": topic,
+                "payload_hex": payload_hex,
+                "fields": fields,
+            }
+        self._annotations = annotations
+
+    def apply(self, record):
+        payload = _iems_mqtt_payload(record, self.corrupt_key)
+        key, raw = _decode_iems_mqtt_payload(payload)
+        return [
+            {
+                "v": TRACE_VERSION,
+                "t_ms": record["t_ms"],
+                "source": self.name,
+                "kind": "point",
+                "key": key,
+                "value": raw / IEMS_MQTT_POINTS[key]["scale"],
+            }
+        ]
+
+    def describe(self, record):
+        payload = _iems_mqtt_payload(record, self.corrupt_key)
+        key, raw = _decode_iems_mqtt_payload(payload)
+        return {
+            "topic": _iems_mqtt_topic(IEMS_MQTT_POINTS[key]["endpoint"]),
+            "payload_hex": payload.hex(),
+            "fields": {"value": raw / IEMS_MQTT_POINTS[key]["scale"]},
+        }
+
+    def annotation_report(self, records):
+        mismatches = []
+        for record in records:
+            expected = self._annotations[str(record["t_ms"])]
+            actual = self.describe(record)
+            for field in ("topic", "payload_hex"):
+                if expected[field] != actual[field]:
+                    mismatches.append(
+                        {
+                            "field": field,
+                            "t_ms": record["t_ms"],
+                            "key": record["key"],
+                            "expected": expected[field],
+                            "actual": actual[field],
+                        }
+                    )
+            wanted = expected["fields"]
+            got = actual["fields"]
+            for name in sorted(set(wanted) | set(got)):
+                if name in wanted and name in got and _canon(wanted[name]) == _canon(got[name]):
+                    continue
+                mismatches.append(
+                    {
+                        "field": f"fields.{name}",
+                        "t_ms": record["t_ms"],
+                        "key": record["key"],
+                        "expected": wanted.get(name),
+                        "actual": got.get(name),
+                    }
+                )
+        first = mismatches[0] if mismatches else None
+        return {"ok": not mismatches, "mismatches": mismatches, "first_divergence": first}
 
 
 TARGETS = {"mock": MockTarget, "edgec-modbus": EdgecModbusTarget, "iems-mqtt": IemsMqttTarget}
@@ -314,6 +515,9 @@ def compare(expected, actual):
 
 def run_replay(trace_path, target):
     expected = load_trace(trace_path)
+    prepare = getattr(target, "prepare", None)
+    if prepare is not None:
+        prepare(trace_path, expected)
     actual = []
     try:
         for record in expected:
@@ -323,6 +527,12 @@ def run_replay(trace_path, target):
         if close is not None:
             close()
     report = compare(expected, actual)
+    annotation_report = getattr(target, "annotation_report", None)
+    if annotation_report is not None:
+        annotations = annotation_report(expected)
+        report["annotations"] = annotations
+        if not annotations["ok"]:
+            report["ok"] = False
     report["trace"] = str(trace_path)
     report["trace_sha256"] = _sha256_file(trace_path)
     report["target"] = target.name
@@ -423,7 +633,7 @@ def _selftest_iems_mqtt(reports_dir):
     victim = next(
         record
         for record in load_trace(trace_path)
-        if record["key"] == "pcs1.active_power" and record["t_ms"] == 800
+        if record["key"] == "pcs1.reactive_power"
     )
     try:
         corrupt_target = IemsMqttTarget(corrupt_key=victim["key"])
@@ -947,7 +1157,20 @@ def main(argv=None):
         if report["ok"]:
             print(f"OK: no divergence, report={args.report}")
             return 0
-        print(f"DIFF: first divergence {_describe_first(report['first_divergence'])}, report={args.report}")
+        if report["first_divergence"] is not None:
+            print(
+                f"DIFF: first divergence {_describe_first(report['first_divergence'])},"
+                f" report={args.report}"
+            )
+        else:
+            divergence = report["annotations"]["first_divergence"]
+            print(
+                f"DIFF: annotation field {divergence['field']}"
+                f" at t_ms={divergence['t_ms']}"
+                f" expected {json.dumps(divergence['expected'], ensure_ascii=False)}"
+                f" actual {json.dumps(divergence['actual'], ensure_ascii=False)},"
+                f" report={args.report}"
+            )
         return 1
     except (TraceError, TargetError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
