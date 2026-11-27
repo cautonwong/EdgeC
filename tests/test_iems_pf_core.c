@@ -192,17 +192,18 @@ static void test_disabled(void **state) {
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_DISABLED);
 }
 
-/* A2: STANDBY holds the decision q_target and never dispatches. */
+/* A2: STANDBY publishes the delivered cycle command, not the decision's ideal
+ * target, and never dispatches or commits. */
 static void test_standby_hold(void **state) {
     (void)state;
     fix_t f;
     fixture_init(&f);
     f.st.decision.state = IEMS_PF_STATE_STANDBY;
-    f.st.decision.q_last = 12.0;
-    f.in.q_kvar = 0.0; /* in band */
+    f.st.decision.q_last = 24.0; /* ideal target from the decision */
+    f.in.q_kvar = 0.0;           /* in band */
     f.in.pf = 0.98;
-    f.st.cycle.q_cmd_model = 4.0;
-    f.st.cycle.q_last_cmd = 4.0;
+    f.st.cycle.q_cmd_model = 12.0;
+    f.st.cycle.q_last_cmd = 12.0; /* delivered command */
     iems_pf_core_state_t before = f.st;
 
     iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
@@ -213,10 +214,33 @@ static void test_standby_hold(void **state) {
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
-    assert_near(d.q_target_kvar, 12.0, "STANDBY holds decision q_target");
+    assert_near(d.q_target_kvar, 12.0, "STANDBY holds cycle.q_last_cmd");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
     assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
     assert_near(f.out[0].pct, OUT_PCT_SENTINEL, "no dispatch leaves out untouched");
+}
+
+/* A2b: the DISABLED -> STANDBY tick holds the delivered command, not 0. */
+static void test_enable_standby_holds_command(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_DISABLED;
+    f.st.cycle.q_cmd_model = 20.0;
+    f.st.cycle.q_last_cmd = 20.0;
+    iems_pf_core_state_t before = f.st;
+
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A2b", &before, &d);
+
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_ENABLED);
+    assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
+    assert_false(d.committed);
+    assert_int_equal(d.out_count, 0);
+    assert_near(d.q_target_kvar, 20.0, "enable tick holds cycle.q_last_cmd");
+    assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
 }
 
 /* A3 part 1: STANDBY -> RUNNING calls on_enter exactly once. The gate WAITs
@@ -320,7 +344,7 @@ static void test_in_band_ignored(void **state) {
     assert_true(!f.st.cycle.skip_overshoot); /* not a re-entry */
 }
 
-/* A5: low P exits RUNNING through the decision module (not IN_BAND). */
+/* A5: low P exits RUNNING and the STANDBY safe ramp dispatches 5 -> 2.5. */
 static void test_low_power_exit(void **state) {
     (void)state;
     fix_t f;
@@ -330,8 +354,6 @@ static void test_low_power_exit(void **state) {
     f.st.cycle.q_last_cmd = 5.0;
     f.in.p_kw = 1.0;
     f.in.q_kvar = 0.0;
-    f.in.units = NULL;
-    f.in.out_units = NULL;
     iems_pf_core_state_t before = f.st;
 
     iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
@@ -340,13 +362,54 @@ static void test_low_power_exit(void **state) {
     assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
     assert_int_equal(d.reason, IEMS_PF_REASON_LOW_POWER);
     assert_int_equal(d.verdict, IEMS_PF_CYCLE_INACTIVE);
-    assert_false(d.committed);
-    assert_int_equal(d.out_count, 0);
-    assert_true(d.q_target_kvar == 0.0);
-    assert_near(d.q_cmd_model, 5.0, "non-commit keeps old feedback");
-    assert_near(d.q_last_cmd, 5.0, "non-commit keeps old feedback");
+    assert_true(d.committed);
+    assert_int_equal(d.out_count, 1);
+    assert_near(d.q_target_kvar, 2.5, "low-P ramp target");
+    assert_near(d.q_cmd_model, 2.5, "low-P ramp command");
+    assert_near(d.q_last_cmd, 2.5, "low-P ramp feedback");
+    assert_near(f.out[0].pct, 5.0, "low-P ramp pct");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_STANDBY);
-    assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
+    assert_near(f.st.cycle.q_cmd_model, 2.5, "committed ramp command");
+}
+
+/* A5b: the LOW_POWER ramp halves each tick until zero. Unit capacity 6.25
+ * keeps every alloc pct on an exact tenth (40, 20, 10, 0). */
+static void test_low_power_ramp_sequence(void **state) {
+    (void)state;
+    fix_t f;
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.cycle.q_cmd_model = 5.0;
+    f.st.cycle.q_last_cmd = 5.0;
+    f.units[0].p_max_kw = 6.25;
+    f.in.p_kw = 1.0;
+    f.in.q_kvar = 0.0;
+    const double expected[4] = {2.5, 1.25, 0.625, 0.0};
+
+    for (int k = 0; k < 4; k++) {
+        iems_pf_core_state_t before = f.st;
+        iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+        note_step("A5b", &before, &d);
+        assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+        assert_int_equal(d.reason, IEMS_PF_REASON_LOW_POWER);
+        assert_true(d.committed);
+        assert_int_equal(d.out_count, 1);
+        assert_near(d.q_target_kvar, expected[k], "ramp target");
+        assert_near(d.q_cmd_model, expected[k], "ramp command");
+        assert_near(f.st.cycle.q_cmd_model, expected[k], "committed ramp command");
+    }
+
+    /* q is zero now: the zero branch commits without a dispatch or units. */
+    f.in.units = NULL;
+    f.in.out_units = NULL;
+    iems_pf_core_state_t before = f.st;
+    iems_pf_core_decision_t d = iems_pf_core_step(&f.st, &CFG, &f.in);
+    note_step("A5b-zero", &before, &d);
+    assert_int_equal(d.status, IEMS_PF_STATE_STANDBY);
+    assert_int_equal(d.reason, IEMS_PF_REASON_LOW_POWER);
+    assert_true(d.committed);
+    assert_int_equal(d.out_count, 0);
+    assert_q_zero(&d);
 }
 
 /* A6: the tick that first enters FAULT does not ramp; v3 detects the fault
@@ -565,6 +628,17 @@ static void test_bad_config_rollback(void **state) {
     iems_pf_core_cfg_t bad_hold = CFG;
     bad_hold.cycle.gate.hold_s = 31;
     assert_bad_config_rollback(&f, &bad_hold, "A9-cycle-bad-config");
+
+    /* h. STANDBY LOW_POWER ramp without a unit array */
+    fixture_init(&f);
+    f.st.decision.state = IEMS_PF_STATE_STANDBY;
+    f.st.cycle.q_cmd_model = 5.0;
+    f.st.cycle.q_last_cmd = 5.0;
+    f.in.p_kw = 1.0;
+    f.in.q_kvar = 0.0;
+    f.in.units = NULL;
+    f.in.out_units = NULL;
+    assert_bad_config_rollback(&f, &CFG, "A9-low-p-units");
 }
 
 static uint64_t rng_state = 0x9e3779b97f4a7c15ull;
@@ -637,14 +711,35 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
         !(d->verdict == IEMS_PF_CYCLE_HOLD || d->verdict == IEMS_PF_CYCLE_WAIT ||
           d->verdict == IEMS_PF_CYCLE_NO_DISPATCH))
         bad += count_violation(iter, "RUNNING non-commit verdict");
-    if (d->status == IEMS_PF_STATE_DISABLED || d->status == IEMS_PF_STATE_STANDBY) {
+    if (d->status == IEMS_PF_STATE_DISABLED) {
         if (d->out_count != 0 || d->verdict != IEMS_PF_CYCLE_INACTIVE)
-            bad += count_violation(iter, "non-running state dispatched");
-        /* The FAULT recovery/disable branch is the one committed non-RUNNING
-         * path (A7): it only zeroes the feedback. */
-        if (d->committed &&
-            !(d->q_target_kvar == 0.0 && d->q_cmd_model == 0.0 && d->q_last_cmd == 0.0))
-            bad += count_violation(iter, "non-running commit did not zero feedback");
+            bad += count_violation(iter, "DISABLED dispatched");
+        if (d->q_target_kvar != 0.0) bad += count_violation(iter, "DISABLED target not zero");
+        /* The FAULT disable branch is the one committed DISABLED path: it only
+         * zeroes the feedback. */
+        if (d->committed && !(d->q_cmd_model == 0.0 && d->q_last_cmd == 0.0))
+            bad += count_violation(iter, "DISABLED commit did not zero feedback");
+    }
+    if (d->status == IEMS_PF_STATE_STANDBY) {
+        if (d->verdict != IEMS_PF_CYCLE_INACTIVE)
+            bad += count_violation(iter, "STANDBY verdict not INACTIVE");
+        if (!d->committed) {
+            /* Hold, including a failed low-P ramp: publish the delivered Q. */
+            if (d->out_count != 0) bad += count_violation(iter, "STANDBY hold dispatched");
+            if (d->q_target_kvar != before->st.cycle.q_last_cmd)
+                bad += count_violation(iter, "STANDBY hold target != delivered q_last");
+            if (d->q_cmd_model != before->st.cycle.q_cmd_model ||
+                d->q_last_cmd != before->st.cycle.q_last_cmd)
+                bad += count_violation(iter, "STANDBY hold overwrote feedback");
+        } else if (d->out_count == 0) {
+            /* LOW_POWER zero branch or the FAULT recovery zero branch. */
+            if (d->q_target_kvar != 0.0 || d->q_cmd_model != 0.0 || d->q_last_cmd != 0.0)
+                bad += count_violation(iter, "STANDBY zero commit not zero");
+        } else {
+            /* The LOW_POWER safe ramp is the one STANDBY dispatch. */
+            if (d->out_count != before->in.unit_count || d->q_target_kvar != d->q_cmd_model)
+                bad += count_violation(iter, "STANDBY ramp dispatch mismatch");
+        }
     }
     if (d->status == IEMS_PF_STATE_FAULT) {
         if (d->verdict != IEMS_PF_CYCLE_INACTIVE)
@@ -666,8 +761,9 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
                 bad += count_violation(iter, "FAULT ramp dispatch mismatch");
         }
     }
-    if (d->out_count != 0 && d->status != IEMS_PF_STATE_RUNNING && d->status != IEMS_PF_STATE_FAULT)
-        bad += count_violation(iter, "dispatch outside RUNNING/FAULT");
+    if (d->out_count != 0 && d->status != IEMS_PF_STATE_RUNNING &&
+        d->status != IEMS_PF_STATE_FAULT && d->status != IEMS_PF_STATE_STANDBY)
+        bad += count_violation(iter, "dispatch outside RUNNING/FAULT/STANDBY");
     if (d->out_count != 0 && d->out_count != before->in.unit_count)
         bad += count_violation(iter, "out_count != unit_count");
     return bad;
@@ -786,10 +882,12 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_disabled),
         cmocka_unit_test(test_standby_hold),
+        cmocka_unit_test(test_enable_standby_holds_command),
         cmocka_unit_test(test_enter_running_on_enter),
         cmocka_unit_test(test_enter_running_dispatch),
         cmocka_unit_test(test_in_band_ignored),
         cmocka_unit_test(test_low_power_exit),
+        cmocka_unit_test(test_low_power_ramp_sequence),
         cmocka_unit_test(test_fault_entry_tick),
         cmocka_unit_test(test_fault_zero_branch),
         cmocka_unit_test(test_fault_sticky_ramp),
