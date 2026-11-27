@@ -49,7 +49,7 @@ iems_pf_command_t iems_pf_command_plan(const iems_pf_command_cfg_t *cfg,
     double g_use = iems_pf_gain_effective(gain);
     double gain_eff = iems_pf_gain_eff(in->pf_pcc, in->pf_target);
     double ff = in->q_load_estimate - in->q_target;
-    double q_fb = gain_eff * (in->q_target - in->q_pcc) * cfg->feedback_derate;
+    double q_fb = gain_eff * (in->q_pcc - in->q_target) * cfg->feedback_derate;
     double q_cmd = (ff + q_fb) / g_use;
 
     iems_pf_command_t out = {0};
@@ -64,8 +64,9 @@ iems_pf_command_t iems_pf_command_plan(const iems_pf_command_cfg_t *cfg,
         double ramp_max = in->q_avail_kvar * cfg->ramp_ratio;
         double delta = q_cmd - in->q_cmd_model_prev;
         if (fabs(delta) > ramp_max) {
-            q_cmd = in->q_cmd_model_prev + (delta > 0.0 ? ramp_max : -ramp_max);
-            out.ramped = true;
+            double ramp_cmd = in->q_cmd_model_prev + (delta > 0.0 ? ramp_max : -ramp_max);
+            out.ramped = ramp_cmd != q_cmd;
+            q_cmd = ramp_cmd;
         }
     }
     if (in->noresp_count > 0 && fabs(q_cmd) > fabs(in->q_cmd_model_prev)) {

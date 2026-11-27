@@ -7,7 +7,9 @@
  *
  *   gain_eff = clip(1.5*sqrt(acos(|pf|)/acos(|pf_target|)), 0.3, 1.0)
  *   ff = q_load_estimate - q_target
- *   q_fb = gain_eff * (q_target - q_pcc) * feedback_derate
+ *   q_fb = gain_eff * (q_pcc - q_target) * feedback_derate
+ *          (v3 PID(setpoint=q_pcc, measurement=q_target): error = setpoint -
+ *          measurement, pid.c)
  *   g_use = effective(gain) (2.0 while unidentified or gain NULL)
  *   m = (ff + q_fb) / g_use
  *   q_avail > 0.1: clip m to +/-q_avail, then ramp |delta| <= q_avail*ramp_ratio
@@ -16,8 +18,8 @@
  * Hand-computed goldens:
  *   acos(0.99)=0.1415394733, acos(0.9)=0.4510268118,
  *   1.5*sqrt(0.3138160961) = 0.8402893646
- *   (10 + 0.3*10*0.3) / 2 = 5.45
- *   (10 + 0.9) / 0.9 = 12.1111111111
+ *   (10 - 0.3*10*0.3) / 2 = 4.55
+ *   (10 - 0.9) / 0.9 = 10.1111111111
  */
 
 #include <cmocka.h>
@@ -58,6 +60,15 @@ static iems_pf_command_input_t input(double load, double target, double pcc, dou
     return in;
 }
 
+/* Spec intermediates for the logs, so a mutant shows its actual ff/q_fb/m. */
+static void intermediates(const iems_pf_command_cfg_t *cfg, const iems_pf_command_input_t *in,
+                          double g_use, double *ff, double *q_fb, double *m) {
+    *ff = in->q_load_estimate - in->q_target;
+    *q_fb = iems_pf_gain_eff(in->pf_pcc, in->pf_target) * (in->q_pcc - in->q_target) *
+            cfg->feedback_derate;
+    *m = (*ff + *q_fb) / g_use;
+}
+
 /* A1: v3 pf_calculate_target gain (:198-204). */
 static void test_gain_eff(void **state) {
     (void)state;
@@ -90,9 +101,12 @@ static void test_feedforward(void **state) {
     iems_pf_command_cfg_t cfg = default_cfg();
     iems_pf_command_input_t in = input(100.0, 0.0, 0.0, 1.0, 0.9, 50.0, 1000.0, 0);
     iems_pf_command_t r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A2] ff=100 q_fb=0.3*(0-0)*0.3=0 g_use=2 m=50 prev=50 ramp_max=30"
+    double ff, q_fb, m;
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A2] ff=%.17g q_fb=%.17g g_use=2 m=%.17g prev=50 ramp_max=%.17g"
            " -> q=%.17g gain_eff=%.17g clipped=%d ramped=%d frozen=%d | expect 50, 0.3, no flags\n",
-           r.q_cmd, r.gain_eff, r.clipped, r.ramped, r.frozen);
+           ff, q_fb, m, in.q_avail_kvar * cfg.ramp_ratio, r.q_cmd, r.gain_eff, r.clipped,
+           r.ramped, r.frozen);
     assert_true(r.valid);
     assert_double_near(r.q_cmd, 50.0, EPS);
     assert_double_near(r.gain_eff, 0.3, EPS);
@@ -108,17 +122,21 @@ static void test_derate_and_identified_gain(void **state) {
     iems_pf_command_input_t in = input(20.0, 10.0, 0.0, 1.0, 0.9, 0.0, 0.0, 0);
 
     iems_pf_command_t r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A3] ff=10 q_fb=0.3*10*0.3=0.9 g_use=2 m=10.9/2 -> q=%.17g | expect 5.45\n", r.q_cmd);
+    double ff, q_fb, m;
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A3] ff=%.17g q_fb=%.17g g_use=2 m=%.17g -> q=%.17g | expect 4.55\n", ff, q_fb, m,
+           r.q_cmd);
     assert_true(r.valid);
-    assert_double_near(r.q_cmd, 5.45, EPS);
+    assert_double_near(r.q_cmd, 4.55, EPS);
 
     iems_pf_gain_state_t gain = iems_pf_gain_state_init();
     gain.gain_ever_id = true;
     gain.plant_gain_id = 0.9;
     r = iems_pf_command_plan(&cfg, &gain, &in);
-    printf("[A4] g_use=0.9 m=10.9/0.9 -> q=%.17g | expect 12.11111111111111\n", r.q_cmd);
+    intermediates(&cfg, &in, 0.9, &ff, &q_fb, &m);
+    printf("[A4] g_use=0.9 m=%.17g -> q=%.17g | expect 10.11111111111111\n", m, r.q_cmd);
     assert_true(r.valid);
-    assert_double_near(r.q_cmd, 10.9 / 0.9, EPS);
+    assert_double_near(r.q_cmd, 9.1 / 0.9, EPS);
 }
 
 /* A5: clip to +/-q_avail; prev already at the bound keeps the ramp quiet. */
@@ -127,7 +145,9 @@ static void test_clip(void **state) {
     iems_pf_command_cfg_t cfg = default_cfg();
     iems_pf_command_input_t in = input(100.0, 0.0, 0.0, 1.0, 0.9, 4.0, 4.0, 0);
     iems_pf_command_t r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A5] m=50 q_avail=4 prev=4 -> q=%.17g clipped=%d ramped=%d | expect 4, clipped\n",
+    double ff, q_fb, m;
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A5] m=%.17g q_avail=4 prev=4 -> q=%.17g clipped=%d ramped=%d | expect 4, clipped\n", m,
            r.q_cmd, r.clipped, r.ramped);
     assert_true(r.valid);
     assert_double_near(r.q_cmd, 4.0, EPS);
@@ -136,8 +156,9 @@ static void test_clip(void **state) {
 
     in = input(-100.0, 0.0, 0.0, 1.0, 0.9, -4.0, 4.0, 0);
     r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A5] m=-50 q_avail=4 prev=-4 -> q=%.17g clipped=%d | expect -4, clipped\n", r.q_cmd,
-           r.clipped);
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A5] m=%.17g q_avail=4 prev=-4 -> q=%.17g clipped=%d | expect -4, clipped\n", m,
+           r.q_cmd, r.clipped);
     assert_double_near(r.q_cmd, -4.0, EPS);
     assert_true(r.clipped);
 }
@@ -148,23 +169,40 @@ static void test_ramp(void **state) {
     iems_pf_command_cfg_t cfg = default_cfg();
     iems_pf_command_input_t in = input(100.0, 0.0, 0.0, 1.0, 0.9, 0.0, 1000.0, 0);
     iems_pf_command_t r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A6] m=50 prev=0 ramp_max=1000*0.03=30 -> q=%.17g ramped=%d | expect 30, ramped\n",
-           r.q_cmd, r.ramped);
+    double ff, q_fb, m;
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A6] m=%.17g prev=0 ramp_max=%.17g -> q=%.17g ramped=%d | expect 30, ramped\n", m,
+           in.q_avail_kvar * cfg.ramp_ratio, r.q_cmd, r.ramped);
     assert_true(r.valid);
     assert_double_near(r.q_cmd, 30.0, EPS);
     assert_true(r.ramped);
 
     in = input(-100.0, 0.0, 0.0, 1.0, 0.9, 0.0, 1000.0, 0);
     r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A6] m=-50 prev=0 -> q=%.17g ramped=%d | expect -30, ramped\n", r.q_cmd, r.ramped);
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A6] m=%.17g prev=0 -> q=%.17g ramped=%d | expect -30, ramped\n", m, r.q_cmd,
+           r.ramped);
     assert_double_near(r.q_cmd, -30.0, EPS);
     assert_true(r.ramped);
 
     in = input(60.0, 0.0, 0.0, 1.0, 0.9, 0.0, 1000.0, 0);
     r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A6] m=30 prev=0 delta=ramp_max=30 -> q=%.17g ramped=%d | expect 30, not ramped\n",
-           r.q_cmd, r.ramped);
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A6] m=%.17g prev=0 delta=%.17g ramp_max=%.17g -> q=%.17g ramped=%d"
+           " | expect 30, not ramped\n",
+           m, m - in.q_cmd_model_prev, in.q_avail_kvar * cfg.ramp_ratio, r.q_cmd, r.ramped);
     assert_double_near(r.q_cmd, 30.0, EPS);
+    assert_false(r.ramped);
+
+    /* IEEE boundary: |10 - 9.7| = 0.3000000000000007 > ramp_max = 0.3, yet
+     * 9.7 + 0.3 rounds back to 10, so the ramp changes nothing. */
+    in = input(1000.0, 0.0, 0.0, 1.0, 0.9, 9.7, 10.0, 0);
+    r = iems_pf_command_plan(&cfg, NULL, &in);
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A6] m=%.17g clip->10 prev=9.7 ramp_max=%.17g -> q=%.17g ramped=%d"
+           " | expect 10, not ramped (ramp result equals post-clip)\n",
+           m, in.q_avail_kvar * cfg.ramp_ratio, r.q_cmd, r.ramped);
+    assert_double_near(r.q_cmd, 10.0, EPS);
     assert_false(r.ramped);
 }
 
@@ -174,7 +212,9 @@ static void test_freeze(void **state) {
     iems_pf_command_cfg_t cfg = default_cfg();
     iems_pf_command_input_t in = input(100.0, 0.0, 0.0, 1.0, 0.9, 10.0, 0.0, 1);
     iems_pf_command_t r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A7] m=50 prev=10 noresp=1 -> q=%.17g frozen=%d | expect 10, frozen\n", r.q_cmd,
+    double ff, q_fb, m;
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A7] m=%.17g prev=10 noresp=1 -> q=%.17g frozen=%d | expect 10, frozen\n", m, r.q_cmd,
            r.frozen);
     assert_true(r.valid);
     assert_double_near(r.q_cmd, 10.0, EPS);
@@ -183,22 +223,28 @@ static void test_freeze(void **state) {
 
     in.noresp_count = 0;
     r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A7] noresp=0 -> q=%.17g frozen=%d | expect 50, not frozen\n", r.q_cmd, r.frozen);
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A7] m=%.17g noresp=0 -> q=%.17g frozen=%d | expect 50, not frozen\n", m, r.q_cmd,
+           r.frozen);
     assert_double_near(r.q_cmd, 50.0, EPS);
     assert_false(r.frozen);
 
     in = input(100.0, 0.0, 0.0, 1.0, 0.9, 100.0, 0.0, 1);
     r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A7] m=50 prev=100 noresp=1 -> q=%.17g frozen=%d | expect 50, not frozen\n", r.q_cmd,
-           r.frozen);
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    printf("[A7] m=%.17g prev=100 noresp=1 -> q=%.17g frozen=%d | expect 50, not frozen\n", m,
+           r.q_cmd, r.frozen);
     assert_double_near(r.q_cmd, 50.0, EPS);
     assert_false(r.frozen);
 
     in = input(100.0, 0.0, 0.0, 1.0, 0.9, 10.0, 1000.0, 1);
     r = iems_pf_command_plan(&cfg, NULL, &in);
-    printf("[A7] clip/ramp then freeze: m=50 ramp->40 prev=10 noresp=1 -> q=%.17g"
+    intermediates(&cfg, &in, 2.0, &ff, &q_fb, &m);
+    double ramp_q = in.q_cmd_model_prev + (m > in.q_cmd_model_prev ? 1.0 : -1.0) *
+                                                in.q_avail_kvar * cfg.ramp_ratio;
+    printf("[A7] clip/ramp then freeze: m=%.17g ramp->%.17g prev=10 noresp=1 -> q=%.17g"
            " ramped=%d frozen=%d | expect 10, both flags\n",
-           r.q_cmd, r.ramped, r.frozen);
+           m, ramp_q, r.q_cmd, r.ramped, r.frozen);
     assert_double_near(r.q_cmd, 10.0, EPS);
     assert_true(r.ramped);
     assert_true(r.frozen);
@@ -273,11 +319,13 @@ static void test_invalid(void **state) {
     edge.feedback_derate = 1.0;
     iems_pf_command_input_t edge_in = input(20.0, 10.0, 0.0, 1.0, 0.9, 0.0, 1000.0, 0);
     iems_pf_command_t r = iems_pf_command_plan(&edge, NULL, &edge_in);
-    printf("[A8] ramp_ratio=1, derate=1: ff=10 q_fb=0.3*10*1=3 m=13/2 -> q=%.17g"
-           " | expect valid 6.5\n",
-           r.q_cmd);
+    double ff, q_fb, m;
+    intermediates(&edge, &edge_in, 2.0, &ff, &q_fb, &m);
+    printf("[A8] ramp_ratio=1, derate=1: ff=%.17g q_fb=%.17g m=%.17g -> q=%.17g"
+           " | expect valid 3.5\n",
+           ff, q_fb, m, r.q_cmd);
     assert_true(r.valid);
-    assert_double_near(r.q_cmd, 6.5, EPS);
+    assert_double_near(r.q_cmd, 3.5, EPS);
 }
 
 static double ref_clip(double v, double lo, double hi) {
@@ -306,7 +354,7 @@ static iems_pf_command_t ref_plan(const iems_pf_command_cfg_t *cfg,
     double g_use = ref_effective(gain);
     double eff = ref_gain_eff(in->pf_pcc, in->pf_target);
     double ff = in->q_load_estimate - in->q_target;
-    double m = (ff + eff * (in->q_target - in->q_pcc) * cfg->feedback_derate) / g_use;
+    double m = (ff + eff * (in->q_pcc - in->q_target) * cfg->feedback_derate) / g_use;
     double q = m;
     if (in->q_avail_kvar > 0.1) {
         q = ref_clip(m, -in->q_avail_kvar, in->q_avail_kvar);
@@ -314,8 +362,9 @@ static iems_pf_command_t ref_plan(const iems_pf_command_cfg_t *cfg,
         double ramp_max = in->q_avail_kvar * cfg->ramp_ratio;
         double delta = q - in->q_cmd_model_prev;
         if (fabs(delta) > ramp_max) {
-            q = in->q_cmd_model_prev + (delta > 0.0 ? ramp_max : -ramp_max);
-            r.ramped = true;
+            double ramp_q = in->q_cmd_model_prev + (delta > 0.0 ? ramp_max : -ramp_max);
+            r.ramped = ramp_q != q;
+            q = ramp_q;
         }
     }
     if (in->noresp_count > 0 && fabs(q) > fabs(in->q_cmd_model_prev)) {

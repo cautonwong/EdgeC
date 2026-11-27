@@ -180,3 +180,58 @@ Each log ends with the restored run: `[ PASSED ] 8 test(s).`
 - No v3 trajectory comparison (P0-04a) and no overshoot state machine.
 - `q_cmd_model_prev` is an input; the caller must feed back the emitted
   command. The gain state is read-only here.
+
+## Fix round 2026-11-28: feedback sign and ramped flag
+
+Interrogation confirmed two defects against live v3:
+
+1. [High] The feedback sign was inverted. v3 calls
+   `PIDController_Update(&ctx->pf_pid, q_pcc_filtered, q_target)`
+   (strategy_pf_ctrl.c:832-833) and pid.c computes
+   `error = setpoint - measurement`, so
+   `q_fb = gain_eff*(q_pcc - q_target)*derate`. The module used
+   `(q_target - q_pcc)`. The ticket itself carried the wrong formula, so the
+   test goldens agreed with the defect. Corrected goldens: A3
+   `(10 - 0.9)/2 = 4.55`, A4 `9.1/0.9 = 10.1111111111`, A8 edge derate=1
+   `(10 - 3)/2 = 3.5`.
+2. [Low] `ramped` was set whenever the ramp branch fired, even when rounding
+   made the ramp result equal the post-clip value. The ticket invariant says
+   `ramped` iff the ramp changed the value. Fixed with a comparison; A6 now
+   includes the IEEE boundary `prev=9.7, q_cmd=10, ramp_max=0.3`, where
+   `|10-9.7| = 0.3000000000000007 > 0.3` but `9.7+0.3` rounds back to 10.
+
+Test logs now print computed `ff/q_fb/m` intermediates instead of literals.
+
+Red first (corrected tests, old module):
+
+```
+[A3] ff=10 q_fb=-0.89999999999999991 g_use=2 m=4.5499999999999998 -> q=5.4500000000000002 | expect 4.55
+[  ERROR   ] --- fabs(actual - expected) <= eps is not true
+[  FAILED  ] test_derate_and_identified_gain
+```
+
+Green after the fix (direct run):
+
+```
+[A3] ff=10 q_fb=-0.89999999999999991 g_use=2 m=4.5499999999999998 -> q=4.5499999999999998 | expect 4.55
+[A4] g_use=0.9 m=10.111111111111111 -> q=10.111111111111111 | expect 10.11111111111111
+[A8] ramp_ratio=1, derate=1: ff=10 q_fb=-3 m=3.5 -> q=3.5 | expect valid 3.5
+[A6] m=500 clip->10 prev=9.7 ramp_max=0.29999999999999999 -> q=10 ramped=0 | expect 10, not ramped
+[A9] property 10k: clipped=2001 ramped=5735 frozen=1989 counterexamples=0
+100% tests passed, 0 tests failed out of 1
+```
+
+Mutations (each red, restored green):
+
+```
+sign_revert    test=3  FAILED test_derate_and_identified_gain
+derate_hard1   test=2  FAILED test_derate_and_identified_gain
+ramp_hard1     test=3  FAILED test_ramp
+no_freeze      test=2  FAILED test_freeze
+ramped_always  test=1  FAILED test_ramp
+```
+
+Five guards on the fixed tree: `check_no_dynamic_memory`,
+`check_stack_usage`, `check_alloc_null`, `check_component_boundary`,
+`check_plane_isolation` all rc=0. Logs under
+`/tmp/p5-03c-pf-command-verify/fix-*.log` and `mutation-*.log`.

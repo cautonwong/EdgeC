@@ -19,14 +19,16 @@
  *
  *   g_use    = iems_pf_gain_effective(gain); gain NULL reads as 2.0
  *   ff       = q_load_estimate - q_target
- *   q_fb     = gain_eff * (q_target - q_pcc) * feedback_derate
- *              (v3 PID Kp=gain_eff with Ki=Kd=0, then PF_FB_DERATE)
+ *   q_fb     = gain_eff * (q_pcc - q_target) * feedback_derate
+ *              (v3 PID setpoint=q_pcc, measurement=q_target, so
+ *              error = setpoint - measurement = q_pcc - q_target; Kp=gain_eff,
+ *              Ki=Kd=0, then PF_FB_DERATE)
  *   m        = (ff + q_fb) / g_use
  *   q_avail_kvar > 0.1:
  *              q_cmd = clip(m, -q_avail, q_avail), clipped = q_cmd != m
  *              ramp_max = q_avail * ramp_ratio
  *              if |q_cmd - prev| > ramp_max: q_cmd = prev + sign(delta)*ramp_max,
- *              ramped = true
+ *              ramped = q_cmd != clip result
  *   noresp_count > 0 and |q_cmd| > |prev|: q_cmd = prev, frozen = true
  *
  * Defaults are supplied by the caller: ramp_ratio 0.03, feedback_derate 0.30
