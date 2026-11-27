@@ -12,7 +12,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
+#include "iems_microgrid_coordinator.h"
 #include "iems_tou_demand.h"
 
 #define SEC(h, m) ((uint32_t)(h) * 3600u + (uint32_t)(m) * 60u)
@@ -514,6 +516,139 @@ static void test_invalid_inputs(void** state) {
     assert_float_equal(d.target_power_kw, 0.0, EPS);
 }
 
+static void test_find_period_rejects_bad_clock(void** state) {
+    (void)state;
+
+    /* A clock at or past 86400 must never fall into a cross-midnight period. */
+    const iems_td_period_t cross = {
+        .start_sec = SEC(22, 0), .end_sec = SEC(6, 0), .target_power_kw = -50.0};
+    assert_int_equal(iems_td_find_period(&cross, 1, SEC(23, 59)), 0);
+    assert_int_equal(iems_td_find_period(&cross, 1, 86400u), -1);
+    assert_int_equal(iems_td_find_period(&cross, 1, 90000u), -1);
+}
+
+/* Coordinator level: a planner slot is minute-granular [start, end), so the
+ * module's (start, end] window must agree at every minute tick. Expected
+ * values come from the P5-03b-c2 spec table, not a run of the implementation.
+ * Net load 10 kW and grid 100 kW keep demand and anti-reverse idle. */
+static double coordinator_target(uint8_t hour, uint8_t minute, double soc,
+                                 const iems_tou_planner_t* planner) {
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    int rc = iems_coordinator_evaluate_cycle(&coord, 100.0, 0.0, 10.0, 0.0, soc, hour, minute,
+                                             planner);
+    assert_int_equal(rc, 0);
+    return coord.target_pcs_power_kw;
+}
+
+static void test_coordinator_tou_minute_boundaries(void** state) {
+    (void)state;
+
+    static const struct {
+        uint8_t hour;
+        uint8_t minute;
+        double expected_kw;
+    } cases[] = {
+        {7, 59, -100.0}, {8, 0, 100.0},  {11, 29, 100.0}, {11, 30, -80.0},
+        {13, 59, -80.0}, {14, 0, 0.0},   {16, 59, 0.0},   {17, 0, 120.0},
+        {20, 59, 120.0}, {21, 0, 0.0},   {0, 0, -100.0},  {23, 59, 0.0},
+    };
+    iems_tou_planner_t planner;
+    iems_coordinator_setup_default_tou(&planner);
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        double got = coordinator_target(cases[i].hour, cases[i].minute, 50.0, &planner);
+        printf("boundary %02u:%02u expected %.1f got %.1f\n", (unsigned)cases[i].hour,
+               (unsigned)cases[i].minute, cases[i].expected_kw, got);
+        assert_float_equal(got, cases[i].expected_kw, 1e-6);
+    }
+}
+
+static void test_coordinator_soc_gate(void** state) {
+    (void)state;
+
+    iems_tou_planner_t planner;
+    iems_coordinator_setup_default_tou(&planner);
+
+    /* Charging at 02:00 is blocked at or above the 95% ceiling. */
+    assert_float_equal(coordinator_target(2, 0, 94.9, &planner), -100.0, 1e-6);
+    assert_float_equal(coordinator_target(2, 0, 95.0, &planner), 0.0, 1e-6);
+    assert_float_equal(coordinator_target(2, 0, 96.0, &planner), 0.0, 1e-6);
+
+    /* Discharging at 09:00 is blocked at or below the 10% floor. */
+    assert_float_equal(coordinator_target(9, 0, 10.1, &planner), 100.0, 1e-6);
+    assert_float_equal(coordinator_target(9, 0, 10.0, &planner), 0.0, 1e-6);
+    assert_float_equal(coordinator_target(9, 0, 8.0, &planner), 0.0, 1e-6);
+}
+
+static void test_coordinator_envelope(void** state) {
+    (void)state;
+
+    iems_tou_planner_t planner = {0};
+    planner.is_schedule_enabled = true;
+    planner.slot_count = 1;
+    planner.slots[0] = (iems_tou_schedule_slot_t){.start_hour = 0,
+                                                  .start_minute = 0,
+                                                  .end_hour = 24,
+                                                  .end_minute = 0,
+                                                  .target_power_kw = 1000.0};
+
+    /* The transformer capacity is the charge/discharge envelope (kVA ~= kW). */
+    assert_float_equal(coordinator_target(12, 0, 50.0, &planner), 630.0, 1e-6);
+    planner.slots[0].target_power_kw = -1000.0;
+    assert_float_equal(coordinator_target(12, 0, 50.0, &planner), -630.0, 1e-6);
+    planner.slots[0].target_power_kw = 100.0;
+    assert_float_equal(coordinator_target(12, 0, 50.0, &planner), 100.0, 1e-6);
+    planner.slots[0].target_power_kw = -100.0;
+    assert_float_equal(coordinator_target(12, 0, 50.0, &planner), -100.0, 1e-6);
+}
+
+static void test_coordinator_zero_length_slot(void** state) {
+    (void)state;
+
+    iems_tou_planner_t planner;
+    iems_coordinator_setup_default_tou(&planner);
+
+    /* An 08:00-08:00 slot never matched in minute terms; the module reads a
+     * non-zero start == end as the whole day, so the converter must drop it. */
+    for (uint8_t i = planner.slot_count; i > 0; i--) {
+        planner.slots[i] = planner.slots[i - 1];
+    }
+    planner.slots[0] = (iems_tou_schedule_slot_t){.start_hour = 8,
+                                                  .start_minute = 0,
+                                                  .end_hour = 8,
+                                                  .end_minute = 0,
+                                                  .target_power_kw = 50.0};
+    planner.slot_count++;
+
+    assert_float_equal(coordinator_target(8, 0, 50.0, &planner), 100.0, 1e-6);
+    assert_float_equal(coordinator_target(15, 0, 50.0, &planner), 0.0, 1e-6);
+    assert_float_equal(coordinator_target(23, 0, 50.0, &planner), 0.0, 1e-6);
+}
+
+static void test_coordinator_demand_flag(void** state) {
+    (void)state;
+
+    iems_tou_planner_t planner;
+    iems_coordinator_setup_default_tou(&planner);
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    /* 09:00: TOU +100 and net 600 > 500 -> demand shave 100, flag on. */
+    int rc = iems_coordinator_evaluate_cycle(&coord, 500.0, 50.0, 650.0, 0.0, 80.0, 9, 0,
+                                             &planner);
+    assert_int_equal(rc, 0);
+    assert_true(coord.is_demand_shaving_active);
+    assert_float_equal(coord.target_pcs_power_kw, 100.0, 1e-6);
+
+    /* Same TOU discharge with net load under the limit is not demand shaving. */
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    rc = iems_coordinator_evaluate_cycle(&coord, 100.0, 0.0, 100.0, 0.0, 80.0, 9, 0, &planner);
+    assert_int_equal(rc, 0);
+    assert_false(coord.is_demand_shaving_active);
+    assert_float_equal(coord.target_pcs_power_kw, 100.0, 1e-6);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_period_boundaries),
@@ -527,6 +662,12 @@ int main(void) {
         cmocka_unit_test(test_combine_and_reasons),
         cmocka_unit_test(test_idempotent),
         cmocka_unit_test(test_invalid_inputs),
+        cmocka_unit_test(test_find_period_rejects_bad_clock),
+        cmocka_unit_test(test_coordinator_tou_minute_boundaries),
+        cmocka_unit_test(test_coordinator_soc_gate),
+        cmocka_unit_test(test_coordinator_envelope),
+        cmocka_unit_test(test_coordinator_zero_length_slot),
+        cmocka_unit_test(test_coordinator_demand_flag),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
