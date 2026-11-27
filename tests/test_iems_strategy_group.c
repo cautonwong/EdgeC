@@ -35,6 +35,16 @@
 #define MASK_PF (1u << 3)
 #define MASK_EV (1u << 4)
 
+/* Slot order used by the c4 property and alias cases: soc, economic, anti,
+ * pf, ev. The EV tag is 'V' ('E' is the economic tag). */
+static const char SLOT_TAG[5] = {'S', 'E', 'A', 'Q', 'V'};
+static const iems_strategy_kind_t SLOT_KIND[5] = {
+    IEMS_STRAT_SOC_KEEP, IEMS_STRAT_TOU, IEMS_STRAT_ANTI_REVERSE, IEMS_STRAT_PF,
+    IEMS_STRAT_EV_CAPACITY};
+static const iems_strategy_role_t SLOT_ROLE[5] = {
+    IEMS_STRAT_ROLE_OVERRIDE, IEMS_STRAT_ROLE_DECIDE, IEMS_STRAT_ROLE_LIMIT,
+    IEMS_STRAT_ROLE_DECIDE, IEMS_STRAT_ROLE_LIMIT};
+
 typedef struct {
     char tag;
     int calls;
@@ -596,6 +606,303 @@ static void test_determinism(void **state) {
     assert_int_equal(pf_d.calls, 2);
 }
 
+/* C4-A2: EV alone returns OK with only EV_LIMIT -> the group still has no P
+ * source (IDLE, group:no-economic); the EV bit and value merge, no P/Q/PV
+ * bit appears and ts_ms stays the group's clock copy (业务规则 3, A2). */
+static void test_c4_a2_ev_only(void **state) {
+    (void)state;
+    seq_reset();
+    strat_double_t ev_d;
+    dbl_init(&ev_d, 'V', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_EV, 0.0, 0.0, 0.0, 0.0, 50.0, 4444,
+                      "ev:limit"));
+    iems_strategy_t ev_s = make_strategy(&ev_d, IEMS_STRAT_EV_CAPACITY, IEMS_STRAT_ROLE_LIMIT);
+    iems_strategy_group_t g = { .ev = &ev_s };
+    iems_strategy_input_t in = make_in(777);
+    iems_strategy_output_t final;
+    memset(&final, 0xA5, sizeof final);
+
+    iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+    report("C4-A2", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(final.result, IEMS_STRAT_IDLE);
+    assert_string_equal(final.reason, "group:no-economic");
+    assert_int_equal(final.setpoints.valid_mask, MASK_EV);
+    assert_true(final.setpoints.pcs_p_kw == 0.0);
+    assert_true(final.setpoints.pcs_q_kvar == 0.0);
+    assert_true(final.setpoints.pv_limit_kw == 0.0);
+    assert_true(final.setpoints.pf_target == 0.0);
+    assert_true(final.setpoints.ev_limit_kw == 50.0);
+    assert_true(final.setpoints.ts_ms == 777);
+    assert_int_equal(ev_d.calls, 1);
+    assert_string_equal(g_seq, "V");
+}
+
+/* C4-A3: PF Q and EV are independent channels; both merge into one final
+ * with their own values, the P bit stays clear, EV runs after PF
+ * (业务规则 3, A3). */
+static void test_c4_a3_ev_with_pf(void **state) {
+    (void)state;
+    seq_reset();
+    strat_double_t pf_d, ev_d;
+    dbl_init(&pf_d, 'Q', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_Q, 0.0, -3.5, 0.0, 0.0, 0.0, 5555, "pf:q"));
+    dbl_init(&ev_d, 'V', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_EV, 0.0, 0.0, 0.0, 0.0, 50.0, 4444,
+                      "ev:limit"));
+    iems_strategy_t pf_s = make_strategy(&pf_d, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_t ev_s = make_strategy(&ev_d, IEMS_STRAT_EV_CAPACITY, IEMS_STRAT_ROLE_LIMIT);
+    iems_strategy_group_t g = { .pf = &pf_s, .ev = &ev_s };
+    iems_strategy_input_t in = make_in(777);
+    iems_strategy_output_t final;
+    memset(&final, 0xA5, sizeof final);
+
+    iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+    report("C4-A3", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(final.result, IEMS_STRAT_IDLE);
+    assert_string_equal(final.reason, "group:no-economic");
+    assert_int_equal(final.setpoints.valid_mask, MASK_Q | MASK_EV);
+    assert_true(final.setpoints.pcs_p_kw == 0.0);
+    assert_true(final.setpoints.pcs_q_kvar == -3.5);
+    assert_true(final.setpoints.pv_limit_kw == 0.0);
+    assert_true(final.setpoints.pf_target == 0.0);
+    assert_true(final.setpoints.ev_limit_kw == 50.0);
+    assert_true(final.setpoints.ts_ms == 777);
+    assert_int_equal(pf_d.calls, 1);
+    assert_int_equal(ev_d.calls, 1);
+    assert_string_equal(g_seq, "QV");
+}
+
+/* C4-A4: EV non-OK -> not a single byte of final changes, even when the
+ * failing strategy wrote setpoints and OK in its buffer (业务规则 3,
+ * 不变量 3, A4). Both a fault code and IDLE are exercised. */
+static void test_c4_a4_ev_non_ok_ignored(void **state) {
+    (void)state;
+    const iems_strategy_result_t ev_rc[2] = {IEMS_STRAT_BAD_CONFIG, IEMS_STRAT_IDLE};
+    for (size_t c = 0; c < 2; c++) {
+        seq_reset();
+        strat_double_t eco_d, ev_d;
+        dbl_init(&eco_d, 'E', IEMS_STRAT_OK,
+                 make_out(IEMS_STRAT_OK, MASK_P | MASK_PV, 20.0, 0.0, 10.0, 0.90, 2.0,
+                          3333, "eco:run"));
+        dbl_init(&ev_d, 'V', ev_rc[c],
+                 make_out(IEMS_STRAT_OK, MASK_P | MASK_Q | MASK_PV | MASK_PF | MASK_EV,
+                          555.0, 555.0, 555.0, 0.50, 555.0, 4444, "ev:ignored"));
+        iems_strategy_t eco_s = make_strategy(&eco_d, IEMS_STRAT_TOU, IEMS_STRAT_ROLE_DECIDE);
+        iems_strategy_t ev_s =
+            make_strategy(&ev_d, IEMS_STRAT_EV_CAPACITY, IEMS_STRAT_ROLE_LIMIT);
+        iems_strategy_group_t g4 = { .economic = &eco_s };
+        iems_strategy_group_t g5 = { .economic = &eco_s, .ev = &ev_s };
+        iems_strategy_input_t in = make_in(777);
+        iems_strategy_output_t without, with_ev;
+        memset(&without, 0xA5, sizeof without);
+        memset(&with_ev, 0xA5, sizeof with_ev);
+
+        iems_strategy_result_t rc4 = iems_strategy_group_step(&g4, &in, &without);
+        seq_reset();
+        iems_strategy_result_t rc5 = iems_strategy_group_step(&g5, &in, &with_ev);
+        report("C4-A4", rc5, &with_ev);
+
+        assert_int_equal(rc4, IEMS_STRAT_OK);
+        assert_int_equal(rc5, rc4);
+        assert_memory_equal(&with_ev, &without, sizeof with_ev);
+        assert_int_equal(ev_d.calls, 1);
+        assert_string_equal(g_seq, "EV");
+    }
+}
+
+/* C4-A5: an EV reply that claims P/Q/PV/PF bits and values too -> only the
+ * EV_LIMIT bit and ev_limit_kw appear; no other bit or value reaches final
+ * (业务规则 3, 不变量 1, A5). With no P source this also proves EV alone
+ * cannot create a P/Q/PV channel. */
+static void test_c4_a5_ev_extra_bits_ignored(void **state) {
+    (void)state;
+    seq_reset();
+    strat_double_t ev_d;
+    dbl_init(&ev_d, 'V', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_P | MASK_Q | MASK_PV | MASK_PF | MASK_EV,
+                      555.0, 555.0, 555.0, 0.50, 50.0, 4444, "ev:limit"));
+    iems_strategy_t ev_s = make_strategy(&ev_d, IEMS_STRAT_EV_CAPACITY, IEMS_STRAT_ROLE_LIMIT);
+    iems_strategy_group_t g = { .ev = &ev_s };
+    iems_strategy_input_t in = make_in(777);
+    iems_strategy_output_t final;
+    memset(&final, 0xA5, sizeof final);
+
+    iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+    report("C4-A5", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(final.result, IEMS_STRAT_IDLE);
+    assert_string_equal(final.reason, "group:no-economic");
+    assert_int_equal(final.setpoints.valid_mask, MASK_EV);
+    assert_true(final.setpoints.pcs_p_kw == 0.0);
+    assert_true(final.setpoints.pcs_q_kvar == 0.0);
+    assert_true(final.setpoints.pv_limit_kw == 0.0);
+    assert_true(final.setpoints.pf_target == 0.0);
+    assert_true(final.setpoints.ev_limit_kw == 50.0);
+    assert_true(final.setpoints.ts_ms == 777);
+    assert_int_equal(ev_d.calls, 1);
+    assert_string_equal(g_seq, "V");
+}
+
+/* C4-A6: the EV slot joins the alias set; ev==pf and ev==soc are rejected
+ * before any of the five strategies is called (业务规则 2, 不变量 2, A6). */
+static void test_c4_a6_ev_alias_rejected(void **state) {
+    (void)state;
+    for (int c = 0; c < 2; c++) {
+        seq_reset();
+        strat_double_t d[5];
+        iems_strategy_t s[5];
+        for (int k = 0; k < 5; k++) {
+            dbl_init(&d[k], SLOT_TAG[k], IEMS_STRAT_OK,
+                     make_out(IEMS_STRAT_OK, MASK_P, 10.0, 0.0, 0.0, 0.0, 0.0, 1111,
+                              "alias:must-not-run"));
+            s[k] = make_strategy(&d[k], SLOT_KIND[k], SLOT_ROLE[k]);
+        }
+        iems_strategy_group_t g = { .soc_keep = &s[0], .economic = &s[1],
+                                    .anti_rev = &s[2], .pf = &s[3], .ev = &s[4] };
+        if (c == 0) {
+            g.pf = g.ev;
+        } else {
+            g.soc_keep = g.ev;
+        }
+        iems_strategy_input_t in = make_in(777);
+        iems_strategy_output_t final;
+        iems_strategy_output_t before;
+        memset(&final, 0xA5, sizeof final);
+        final.reason = "sentinel";
+        before = final;
+
+        iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+        report(c == 0 ? "C4-A6 ev==pf" : "C4-A6 ev==soc", rc, &final);
+
+        assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
+        assert_memory_equal(&final, &before, sizeof final);
+        for (int k = 0; k < 5; k++) assert_int_equal(d[k].calls, 0);
+        assert_string_equal(g_seq, "");
+    }
+}
+
+/* C4-A7: property over 10k random groups. Oracle from the spec: the no-EV run
+ * is the c3 result; with EV, an OK reply adds exactly (mask & EV_LIMIT) to
+ * valid_mask plus ev_limit_kw and nothing else; a non-OK reply changes
+ * nothing; any aliased pair rejects with zero calls. */
+static uint32_t g_prng = 0x5EED1234u;
+
+static uint32_t prng_next(void) {
+    g_prng ^= g_prng << 13;
+    g_prng ^= g_prng >> 17;
+    g_prng ^= g_prng << 5;
+    return g_prng;
+}
+
+static double prng_double(void) {
+    return (double)(prng_next() % 4001u) - 2000.0;
+}
+
+static void test_c4_a7_ev_property(void **state) {
+    (void)state;
+    const iems_strategy_result_t results[6] = {
+        IEMS_STRAT_OK,        IEMS_STRAT_IDLE,          IEMS_STRAT_STALE,
+        IEMS_STRAT_BAD_CONFIG, IEMS_STRAT_INPUT_FAULT,  IEMS_STRAT_INTERNAL_FAULT};
+    const char *reasons[2] = {"prop:out", NULL};
+    int alias_cases = 0;
+    int ev_present = 0;
+
+    for (int it = 0; it < 10000; it++) {
+        seq_reset();
+        strat_double_t d[5];
+        iems_strategy_t s[5];
+        for (int k = 0; k < 5; k++) {
+            iems_strategy_result_t r = results[prng_next() % 6u];
+            dbl_init(&d[k], SLOT_TAG[k], r,
+                     make_out(r, prng_next() % 32u, prng_double(), prng_double(),
+                              prng_double(), prng_double(), prng_double(),
+                              (uint64_t)prng_next(), reasons[prng_next() & 1u]));
+            s[k] = make_strategy(&d[k], SLOT_KIND[k], SLOT_ROLE[k]);
+        }
+        const iems_strategy_t *slot[5];
+        for (int k = 0; k < 5; k++) slot[k] = (prng_next() & 1u) ? &s[k] : NULL;
+
+        int alias_i = -1;
+        int alias_j = -1;
+        if ((prng_next() & 7u) == 0) {
+            alias_i = (int)(prng_next() % 5u);
+            alias_j = (alias_i + 1 + (int)(prng_next() % 4u)) % 5;
+            slot[alias_i] = &s[alias_i];
+            slot[alias_j] = &s[alias_i];
+        }
+        iems_strategy_group_t g = { .soc_keep = slot[0], .economic = slot[1],
+                                    .anti_rev = slot[2], .pf = slot[3], .ev = slot[4] };
+        iems_strategy_input_t in = make_in(700 + (uint64_t)it);
+        iems_strategy_output_t final;
+        memset(&final, 0xA5, sizeof final);
+
+        if (alias_i >= 0) {
+            iems_strategy_output_t before = final;
+            iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+            assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
+            assert_memory_equal(&final, &before, sizeof final);
+            for (int k = 0; k < 5; k++) assert_int_equal(d[k].calls, 0);
+            assert_string_equal(g_seq, "");
+            alias_cases++;
+            continue;
+        }
+
+        iems_strategy_group_t g4 = g;
+        g4.ev = NULL;
+        iems_strategy_output_t f4;
+        memset(&f4, 0xA5, sizeof f4);
+        iems_strategy_result_t rc4 = iems_strategy_group_step(&g4, &in, &f4);
+        char seq4[SEQ_MAX];
+        snprintf(seq4, sizeof seq4, "%s", g_seq);
+        int calls4[5];
+        for (int k = 0; k < 5; k++) calls4[k] = d[k].calls;
+
+        seq_reset();
+        iems_strategy_output_t f5;
+        memset(&f5, 0xA5, sizeof f5);
+        iems_strategy_result_t rc5 = iems_strategy_group_step(&g, &in, &f5);
+
+        for (int k = 0; k < 5; k++) {
+            int expected = k == 4 ? (slot[4] != NULL ? 1 : 0) : calls4[k];
+            assert_int_equal(d[k].calls - calls4[k], expected);
+        }
+        if (slot[4] == NULL) {
+            assert_int_equal(rc5, rc4);
+            assert_memory_equal(&f5, &f4, sizeof f5);
+            assert_string_equal(g_seq, seq4);
+            continue;
+        }
+        ev_present++;
+        char expect_seq[SEQ_MAX + 1];
+        snprintf(expect_seq, sizeof expect_seq, "%sV", seq4);
+        assert_string_equal(g_seq, expect_seq);
+        if (d[4].rc == IEMS_STRAT_OK) {
+            uint32_t ev_mask = d[4].reply.setpoints.valid_mask;
+            assert_int_equal(rc5, rc4);
+            assert_int_equal(f5.result, f4.result);
+            assert_true(f5.reason == f4.reason);
+            assert_int_equal(f5.setpoints.valid_mask,
+                             f4.setpoints.valid_mask | (ev_mask & MASK_EV));
+            assert_true(f5.setpoints.pcs_p_kw == f4.setpoints.pcs_p_kw);
+            assert_true(f5.setpoints.pcs_q_kvar == f4.setpoints.pcs_q_kvar);
+            assert_true(f5.setpoints.pv_limit_kw == f4.setpoints.pv_limit_kw);
+            assert_true(f5.setpoints.pf_target == f4.setpoints.pf_target);
+            assert_true(f5.setpoints.ev_limit_kw == d[4].reply.setpoints.ev_limit_kw);
+            assert_true(f5.setpoints.ts_ms == f4.setpoints.ts_ms);
+        } else {
+            assert_int_equal(rc5, rc4);
+            assert_memory_equal(&f5, &f4, sizeof f5);
+        }
+    }
+    printf("C4-A7 10000 cases: aliased=%d ev_present=%d, no counterexample\n",
+           alias_cases, ev_present);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_a1_soc_override),
@@ -609,6 +916,12 @@ int main(void) {
         cmocka_unit_test(test_a7_pf_whole_mask),
         cmocka_unit_test(test_a8_null_args),
         cmocka_unit_test(test_a8b_aliased_strategy_rejected),
+        cmocka_unit_test(test_c4_a2_ev_only),
+        cmocka_unit_test(test_c4_a3_ev_with_pf),
+        cmocka_unit_test(test_c4_a4_ev_non_ok_ignored),
+        cmocka_unit_test(test_c4_a5_ev_extra_bits_ignored),
+        cmocka_unit_test(test_c4_a6_ev_alias_rejected),
+        cmocka_unit_test(test_c4_a7_ev_property),
         cmocka_unit_test(test_determinism),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
