@@ -1,0 +1,75 @@
+Test project /tmp/edgec-land/p3-9-heartbeat-demo-slot/build
+    Start 23: test_dcu_runtime_health
+1/1 Test #23: test_dcu_runtime_health ..........***Failed    7.32 sec
+[==========] tests: Running 6 test(s).
+[ RUN      ] test_production_cycle_has_no_demo_behavior
+[2026-11-27 09:51:20][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-27 09:51:20][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+ [Metrics] Registered: Tag=12001, Name=datahub.ring.watermark
+ [Metrics] Registered: Tag=12002, Name=datahub.ring.drop_count
+ [Metrics] Registered: Tag=12003, Name=datahub.ring.read_latency
+ [Metrics] Registered: Tag=12004, Name=datahub.shadow.write_count
+[2026-11-27 09:51:21][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 1)
+[2026-11-27 09:51:21][INFO][SCHED] 💓 [HEARTBEAT] Cycle 1 completed (saved=0)
+[2026-11-27 09:51:21][INFO][SCHED] 💓 [HEARTBEAT] Cycle 2 completed (saved=0)
+[2026-11-27 09:51:21][INFO][SCHED] 💓 [HEARTBEAT] Cycle 3 completed (saved=0)
+[       OK ] test_production_cycle_has_no_demo_behavior
+[ RUN      ] test_demo_mode_restores_bench_behavior
+[2026-11-27 09:51:27][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-27 09:51:27][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-27 09:51:27][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 201)
+[2026-11-27 09:51:27][INFO][BUS] 🏁 [TEST] Triggering demo relay control for Meter 10000001...
+[2026-11-27 09:51:27][WARN][CORE] DCU control: 聚合根拒绝/下发失败 dev=000000000001 action=1 rc=-4
+[2026-11-27 09:51:27][INFO][SCHED] 💓 [HEARTBEAT] Cycle 1 completed (saved=1)
+💓 [HEARTBEAT] Marathon Cycle 1 Completed. Database Flushed.
+🎛️ [RELAY] Dev 200: Triggering Action 1
+[2026-11-27 09:51:27][WARN][CORE] DCU control: 聚合根拒绝/下发失败 dev=000000000201 action=1 rc=-4
+[2026-11-27 09:51:27][INFO][SCHED] 💓 [HEARTBEAT] Cycle 2 completed (saved=0)
+[2026-11-27 09:51:27][INFO][SCHED] 💓 [HEARTBEAT] Cycle 3 completed (saved=0)
+[2026-11-27 09:51:27][INFO][SCHED] 🏁 [TEST] Marathon Completed. Self-terminating...
+[       OK ] test_demo_mode_restores_bench_behavior
+[ RUN      ] test_node_lifecycle_runs_on_one_thread
+[2026-11-27 09:51:27][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-27 09:51:27][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-27 09:51:27][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 1)
+[       OK ] test_node_lifecycle_runs_on_one_thread
+[ RUN      ] test_demo_freeze_trigger_uses_slot_identity
+[2026-11-27 09:51:27][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-27 09:51:27][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-27 09:51:27][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 3)
+[2026-11-27 09:51:27][INFO][CORE] WASM: Secure Runtime initialized
+[2026-11-27 09:51:27][INFO][SCHED] 💓 [HEARTBEAT] Cycle 1 completed (saved=1)
+💓 [HEARTBEAT] Marathon Cycle 1 Completed. Database Flushed.
+[       OK ] test_demo_freeze_trigger_uses_slot_identity
+[ RUN      ] test_demo_control_targets_demo_meter_slot
+[2026-11-27 09:51:27][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-27 09:51:27][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-27 09:51:28][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 3)
+[2026-11-27 09:51:28][INFO][BUS] 🏁 [TEST] Triggering demo relay control for Meter 10000001...
+[  ERROR   ] --- "000000000001" != "10000001"
+[   LINE   ] --- /tmp/edgec-land/p3-9-heartbeat-demo-slot/tests/test_dcu_runtime_health.c:370: error: Failure!
+[  FAILED  ] test_demo_control_targets_demo_meter_slot
+[ RUN      ] test_demo_control_skips_missing_demo_meter
+[2026-11-27 09:51:28][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-27 09:51:28][INFO][BUS] Sealed memfd Ring created (FD: 17, Size: 2052 KB)
+[2026-11-27 09:51:28][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 2)
+[2026-11-27 09:51:28][INFO][BUS] 🏁 [TEST] Triggering demo relay control for Meter 10000001...
+[  ERROR   ] --- 1 != 0
+[   LINE   ] --- /tmp/edgec-land/p3-9-heartbeat-demo-slot/tests/test_dcu_runtime_health.c:398: error: Failure!
+[  FAILED  ] test_demo_control_skips_missing_demo_meter
+[==========] tests: 6 test(s) run.
+[  PASSED  ] 4 test(s).
+[  FAILED  ] tests: 2 test(s), listed below:
+[  FAILED  ] test_demo_control_targets_demo_meter_slot
+[  FAILED  ] test_demo_control_skips_missing_demo_meter
+
+ 2 FAILED TEST(S)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   7.34 sec
+
+The following tests FAILED:
+	 23 - test_dcu_runtime_health (Failed)
+Errors while running CTest
