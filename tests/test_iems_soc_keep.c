@@ -276,6 +276,34 @@ static void test_bad_config(void** state) {
     assert_float_equal(d.target_power_kw, 0.0, EPS);
 }
 
+static void test_zero_delay_rejected(void** state) {
+    (void)state;
+    iems_soc_keep_cfg_t cfg = base_config();
+    iems_soc_keep_state_t st = iems_soc_keep_state_init();
+    iems_soc_keep_input_t in = tick(0, 49.0);
+    iems_soc_keep_decision_t d;
+
+    /* Invariant: ACTIVE is only reachable through PENDING_ON. A zero enter
+     * delay would skip it, so the config is BAD_CONFIG, not a shortcut. */
+    cfg.delay_on_ms = 0;
+    d = iems_soc_keep_evaluate(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_BAD_CONFIG);
+    assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_INACTIVE);
+    assert_false(d.active);
+    assert_float_equal(d.target_power_kw, 0.0, EPS);
+
+    /* Same for the exit delay: PENDING_OFF must not be skippable. */
+    cfg = base_config();
+    eval_at(&cfg, &st, 0, 49.0);
+    eval_at(&cfg, &st, 3000, 49.0); /* ACTIVE */
+    cfg.delay_off_ms = 0;
+    d = eval_at(&cfg, &st, 4000, 56.0);
+    assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_BAD_CONFIG);
+    assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_INACTIVE);
+    assert_false(d.active);
+    assert_float_equal(d.target_power_kw, 0.0, EPS);
+}
+
 static void test_disabled_and_unsupported(void** state) {
     (void)state;
     iems_soc_keep_cfg_t cfg = base_config();
@@ -310,6 +338,47 @@ static void test_disabled_and_unsupported(void** state) {
     in.strategy_type = IEMS_SOC_KEEP_STRATEGY_PV_STORAGE;
     d = iems_soc_keep_evaluate(&cfg, &st, &in);
     assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_PENDING_ON);
+    assert_float_equal(d.target_power_kw, 0.0, EPS);
+}
+
+static void test_disabled_unsupported_before_stale(void** state) {
+    (void)state;
+    iems_soc_keep_cfg_t cfg = base_config();
+    iems_soc_keep_state_t st = iems_soc_keep_state_init();
+    iems_soc_keep_decision_t d;
+
+    /* ACTIVE at t=3000; the ticks below go backwards to t=1000. */
+    eval_at(&cfg, &st, 0, 49.0);
+    eval_at(&cfg, &st, 3000, 49.0);
+    assert_int_equal(st.status, IEMS_SOC_KEEP_STATUS_ACTIVE);
+
+    /* A4 outranks A5: a disabled strategy is not evaluating, so the stale
+     * clock cannot mask the reset to INACTIVE with 0 power. */
+    cfg.enable = false;
+    d = eval_at(&cfg, &st, 1000, 49.0);
+    assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_DISABLED);
+    assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_INACTIVE);
+    assert_int_equal(d.next_state.pending_since_ms, 0);
+    assert_false(d.active);
+    assert_float_equal(d.target_power_kw, 0.0, EPS);
+
+    /* The runtime enable flag behaves the same on a backwards tick. */
+    cfg.enable = true;
+    iems_soc_keep_input_t in = tick(1000, 49.0);
+    in.enabled = false;
+    d = iems_soc_keep_evaluate(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_DISABLED);
+    assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_INACTIVE);
+    assert_false(d.active);
+    assert_float_equal(d.target_power_kw, 0.0, EPS);
+
+    /* Unsupported strategy likewise outranks STALE. */
+    in = tick(1000, 49.0);
+    in.strategy_type = 1; /* v3 DEMAND_FIXED */
+    d = iems_soc_keep_evaluate(&cfg, &st, &in);
+    assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_UNSUPPORTED);
+    assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_INACTIVE);
+    assert_false(d.active);
     assert_float_equal(d.target_power_kw, 0.0, EPS);
 }
 
@@ -501,7 +570,9 @@ int main(void) {
         cmocka_unit_test(test_threshold_resolution),
         cmocka_unit_test(test_charge_power_selection),
         cmocka_unit_test(test_bad_config),
+        cmocka_unit_test(test_zero_delay_rejected),
         cmocka_unit_test(test_disabled_and_unsupported),
+        cmocka_unit_test(test_disabled_unsupported_before_stale),
         cmocka_unit_test(test_stale_clock),
         cmocka_unit_test(test_property_10k),
     };
