@@ -22,7 +22,7 @@ SAMPLE_TRACE_SHA256 = "32de3467bb747e751954575e2d12dd56ae80540771335cad9eb09f688
 # Pinned golden hash of samples/iems_mqtt_trace.jsonl; update only with a deliberate trace change.
 IEMS_MQTT_TRACE = BASE_DIR / "samples" / "iems_mqtt_trace.jsonl"
 IEMS_MQTT_TRACE_SHA256 = "3e1256b3f21d8bb75087a167eb7faf82239710b800fcb20988609e4247a264e7"
-SELFTEST_CASES = 21
+SELFTEST_CASES = 22
 
 
 class TraceError(Exception):
@@ -996,6 +996,48 @@ def _selftest_iems_mqtt(reports_dir):
             f"fields-only annotation mismatch reported, field=fields.value"
             f" t_ms={victim['t_ms']}, exit={exit_code}",
         )
+
+        surrogate_docs = []
+        surrogate_topic = json.loads(json.dumps(annotations))
+        surrogate_topic[victim_key]["topic"] = "\ud800"
+        surrogate_docs.append(("surrogate_topic", surrogate_topic))
+        surrogate_field_key = json.loads(json.dumps(annotations))
+        surrogate_field_key[victim_key]["fields"]["\ud800"] = 0.0
+        surrogate_docs.append(("surrogate_fields_key", surrogate_field_key))
+        surrogate_field_value = json.loads(json.dumps(annotations))
+        surrogate_field_value[victim_key]["fields"]["value"] = "\ud800"
+        surrogate_docs.append(("surrogate_fields_value", surrogate_field_value))
+        for name, doc in surrogate_docs:
+            surrogate_trace = temp / f"{name}.jsonl"
+            surrogate_trace.write_bytes(trace_path.read_bytes())
+            (temp / f"{name}.annotations.json").write_text(
+                json.dumps(doc, ensure_ascii=True) + "\n", encoding="utf-8"
+            )
+            report_path = temp / f"{name}.report.json"
+            exit_code, stderr = _run_cli(
+                [
+                    "replay",
+                    "--trace",
+                    str(surrogate_trace),
+                    "--target",
+                    "iems-mqtt",
+                    "--trace-sha256",
+                    IEMS_MQTT_TRACE_SHA256,
+                    "--report",
+                    str(report_path),
+                ]
+            )
+            _check(exit_code == 2, f"{name} must exit 2: {stderr}")
+            _check(
+                "not encodable as UTF-8" in stderr,
+                f"{name} error must name the UTF-8 rejection: {stderr}",
+            )
+            _check("Traceback" not in stderr, f"{name} must not traceback: {stderr}")
+            _check(
+                not report_path.exists(),
+                f"{name} must not leave a report behind, report={report_path}",
+            )
+        _selftest_ok(22, "lone surrogates in topic and fields rejected, exit=2, no report")
 
 
 def _cmd_selftest():
