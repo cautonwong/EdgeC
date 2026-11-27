@@ -77,6 +77,7 @@ add_library(iems_app_lib STATIC
     iems_power_stable.c
     iems_bess_expansion_state.c
     iems_bess_expansion_power.c
+    iems_bess_cycle.c
     iems_multi_pcs_dispatcher.c
     iems_fire_safety_interlock.c
     iems_commissioning_tool.c
