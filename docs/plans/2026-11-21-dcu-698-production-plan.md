@@ -874,6 +874,8 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | P3-7 | 已合并 feat/dcu | `dcu/P3-7-date-time-tag` | `169c4946`（merge 4ce21c74） | `docs/evidence/DCU-P3-7-DATE-TIME-TAG/` | 新增 `DLT698_TAG_DATE_TIME = 25`；codec/axdr/class_event 的 date_time/date_time_s 标签字面量全部换常量；codec 对象 sha256 前后一致 `eaa6b7c4…`；45/45、验收 3 连绿；纯等价清理无对抗评审 |
 | P3-9 | 已合并 feat/dcu | `dcu/P3-9-heartbeat-demo-slot` | `7877146e`（merge 04baf768） | `docs/evidence/DCU-P3-9-HEARTBEAT-DEMO-SLOT/` | demo 控制 tick 改为档案第一只表的稳定 slot_id，空档案跳过；首版按地址 10000001 被验收 3/3 红打回（台架表 000000000001），重做后红 `0 != 1`→绿 45/45、验收 3 连绿、变异守卫 1 条红/绿；合并树 373/373 |
 | P3-8 | 已合并 feat/dcu | `dcu/P3-8-catalog-gaps` | `7da6226e`（merge eb3312e6） | `docs/evidence/DCU-P3-8-CATALOG-GAPS/` | 生成器按 7.3 真实方法集合校验（Class 7/24 无 3、Class 9 无 6），OI 方法 <127 必须属于类集合或 F001 {9,10} 例外；缺号/多号/重复/越界退 1；真实源生成物逐字节一致；新测试注册进 guard selftest；变异守卫 1 条红/绿；运行时 max 语义另立 |
+| P3-1 | 已合并 feat/dcu | `dcu/P3-1-acl-cap` | `fb96cfef`（merge a33af605） | `docs/evidence/DCU-P3-1-ACL-CAP/` | 每对象 ACL 16→12 B、attr 1..18/5 B、方法 12/对象、会话 1024 B 方法池 fail closed；Class 18 F001 9/10、Class 19 4307-09 127-129、Class 21 F100 9-12、Class 23 2301-08 A17/A18 已广告并走 resolver DAR 5；预算会话 3752、对象列表 6014，224/10240/4096 未抬高；对抗评审抓出池溢出测试假绿，已修测试并补池界变异守卫；合并树 373/373、ASAN 32/32、fanalyzer 5 known/0 new |
+| P3-2 | 已合并 feat/dcu | `dcu/P3-2-write-async` | `c741091e`（merge 894c038e） | `docs/evidence/DCU-P3-2-WRITE-ASYNC/` | 统一 write_async 契约：调用方返回后立即 unref；poll/UDP/HTTP 成功时自持引用到完成/失败/destroy；同步消费不持；rc<0 不接管；对抗评审抓出 HTTP 完成回调 destroy 的 UAF/二次释放与 CURLM_ADDED_ALREADY 正 rc，均已修并补测试/守卫；ASAN 17/17；合并树 373/373 |
 
 ### 12.3 本轮验收记录
 
@@ -945,6 +947,8 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | 2026-11-27 | P3-7 | 已合并 feat/dcu | `docs/evidence/DCU-P3-7-DATE-TIME-TAG/` | codec 对象 sha256 `eaa6b7c4…` 前后一致；`cmd/dcu` 标签路径无裸 0x19/0x1C；45/45；验收 3 连绿（2/2，35 passed，22.66/22.69/22.58s） |
 | 2026-11-27 | P3-9 | 已合并 feat/dcu | `docs/evidence/DCU-P3-9-HEARTBEAT-DEMO-SLOT/` | 首版 acceptance 3/3 红（trip 帧缺失）已打回；重做后红 `0 != 1`→绿 45/45；验收 3 连绿（2/2，35 passed，22.74/17.85/17.97s）；变异守卫红/绿 |
 | 2026-11-27 | P3-8 | 已合并 feat/dcu | `docs/evidence/DCU-P3-8-CATALOG-GAPS/` | 红（旧码）三条断言退 1；绿 5/5、source_window 6/6、--check 0、catalog matches；生成物 sha256 前后一致；变异守卫红 rc=1/绿 rc=0；guard selftest 注册通过；工具单不改产品代码 |
+| 2026-11-27 | P3-1 | 已合并 feat/dcu | `docs/evidence/DCU-P3-1-ACL-CAP/` | 红 5 个用例（四类 DAR `3 != 5`、对象列表 `5828 != 6014`）→绿 45/45；验收 3 连绿（2/2，35 passed，22.42/27.83/21.63s）；变异守卫 4 条（含池界）红/绿；对抗评审 1 finding（假绿测试）已修；OBJECT_MODEL/DEVIATIONS 同步 |
+| 2026-11-27 | P3-2 | 已合并 feat/dcu | `docs/evidence/DCU-P3-2-WRITE-ASYNC/` | 红 4 条失败→绿 45/45；验收 3 连绿（2/2，35 passed，17.49/27.58/18.19s）；ASAN 17/17；变异守卫 3 条红/绿；对抗评审 2 finding（HTTP 回调 UAF、ADDED_ALREADY 正 rc）已修并对原 repro 复跑 |
 
 ### 12.4 并行工作树
 
@@ -992,14 +996,16 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | 事件快照 device_id 错位 | `dcu_698_var.c::_read_element` 把 OAD 低字节当 device_id 传 `read_shadow`，`_capture_record_snapshots` 用元素序号当设备号；F5R 测试把 snapshot_count 置 0 隔离 | 事件 A2/A6 关联数据快照不跟表 | F5S 已修：快照按 `ev->device_id` 经 `dcu_698_var_encode_axdr_device` 取表；本条仅留作历史 |
 | 事件恢复记录 start_time 身份 | 已收口（2026-11-27，`dcu/P3-4-event-start-time`）：`dcu_event_record_t` 增加 `slot_id`，恢复记录按同 slot 的最新 active 记录取 `start_time`；发生记录被 10 条窗口挤出时不追加恢复记录，只更新 A14 `last_end_time`（不伪造起点）；A14 `last_start_time` 仍每 OI | 同一 OI 两只表交错不再串时间；淘汰分支是显式产品语义（丢弃而非伪造） | 已完成；证据 `docs/evidence/DCU-P3-4-EVENT-START/`；已合并 feat/dcu（merge `f02ed19e`） |
 | Class 19 设备管理 producer | 4300/4307–4309 对象行与只读 ACL 已就绪（D4-04）；无设备身份/版本/复位/数据初始化/恢复出厂/事件初始化/需量初始化端口 | GET 与方法按类定义回 DAR 5 | 有设备身份与平台端口后补 mask、处理器与验收值；另立任务 |
-| Class 19 子设备方法 127..129 | 表178 类方法 1..6；4307..4309 另定义 127..129（出厂启用/阀门控制/机电同步） | D4-04 记入 resolver 定义但 ACL 不广告（每对象 `method_ids` 8 槽，类方法占 6），主站 ACTION 回 DAR 3 | 方法空间 9 > 8 | 扩 `method_ids` 或裁减类方法广告，并重算 `DRIVER_PRIV_SIZE` |
-| 从站响应池与 write_async 引用契约 | D4-04 给从站独立 `EDGE_SLAVE_AXDR_MAX + 256` × 32 池；poll `write_async` 持引用，UDP/HTTP/OPCUA 不持引用 | slave 当前只用 poll io；IEMS 32 从站总线可能耗尽 32 缓冲并静默丢响应 | 既有契约缺口 | 统一 `write_async` 引用契约或按 io 类型区分；多从站产品按总线数扩容 |
-| Class 21 ESAM producer 与方法 9..12 | F100 对象行/只读 ACL 已就绪（D4-07），方法 1..8 广告、9..12 因每对象方法槽 8 记 HOLD；无 ESAM 硬件/会话来源 | 方法 9..12 主站 ACTION 回 DAR 3；A2/A3 序列号/版本与安全会话不可用 | 有 ESAM 硬件或安全会话端口后补值、处理器与验收；扩 ACL 方法槽需重算 `DRIVER_PRIV_SIZE` |
-| Class 23 总加组 producer 与 A17/A18 | 2301..2308 对象行/只读 ACL 已就绪（D4-09），A1..A16 广告、A17/A18 因 ACL 属性 schema 16 记 HOLD；无总加配置/总加值/滑差/功控来源 | A17/A18 主站 DAR 3；总加值与滑差不可用 | 有配置与总加来源后补 mask、处理器与验收；扩 ACL 属性槽需重算 `DRIVER_PRIV_SIZE` |
-| Class 18 文件传输 producer 与 F001 9/10 | F000..F002 对象行/只读 ACL 已就绪（D4-06），方法 1..8 广告、F001 9/10 因每对象方法槽 8 记 HOLD；无文件存储/DFU 激活/校验/回滚来源 | F001 9/10 主站 DAR 3；分块传输与激活不可用 | 有文件存储与 DFU 端口后补 mask、处理器与验收；扩方法槽需重算 `DRIVER_PRIV_SIZE` |
+| Class 19 子设备方法 127..129 | 已收口（2026-11-27，`dcu/P3-1-acl-cap`）：每对象方法上限 8→12、会话级 1024 B 方法池；4307..4309 方法 1..6+127..129 已广告 | ACTION 到 resolver 回 DAR 5（无来源）；不再 DAR 3 | 已完成；证据 `docs/evidence/DCU-P3-1-ACL-CAP/`；已合并 feat/dcu（merge `a33af605`） |
+| 从站响应池与 write_async 引用契约 | 已收口（2026-11-27，`dcu/P3-2-write-async`）：`io_executor.h` 写明契约；poll/UDP/HTTP 成功时自持引用到完成/失败/destroy，调用方无论 rc 立即 unref；HTTP 完成回调 destroy 顺序与 CURLM_ADDED_ALREADY 已修 | slave 只用 poll 的路径安全；UDP/HTTP 引用不再漏/双释放；MQTT 仍按库拷贝假设，未验证 | 契约完成；证据 `docs/evidence/DCU-P3-2-WRITE-ASYNC/`；MQTT 真实端点另立 |
+| Class 21 ESAM producer 与方法 9..12 | 已收口（2026-11-27，`dcu/P3-1-acl-cap`）：F100 方法 1..12 已广告 | 方法 9..12 ACTION 回 DAR 5（无 ESAM 来源）；A2/A3 序列号/版本与安全会话仍无来源 | 已完成；证据 `docs/evidence/DCU-P3-1-ACL-CAP/`；已合并 feat/dcu（merge `a33af605`） |
+| Class 23 总加组 producer 与 A17/A18 | 已收口（2026-11-27，`dcu/P3-1-acl-cap`）：2301..2308 A1..A18 已广告 | A17/A18 GET 回 DAR 5（无来源）；SET 仍 DAR 3；总加值与滑差仍不可用 | 已完成；证据 `docs/evidence/DCU-P3-1-ACL-CAP/`；已合并 feat/dcu（merge `a33af605`） |
+| Class 18 文件传输 producer 与 F001 9/10 | 已收口（2026-11-27，`dcu/P3-1-acl-cap`）：F001 方法 1..10 已广告 | F001 9/10 ACTION 回 DAR 5（无来源）；文件存储/DFU 激活/校验/回滚仍不可用 | 已完成；证据 `docs/evidence/DCU-P3-1-ACL-CAP/`；已合并 feat/dcu（merge `a33af605`） |
 | heartbeat 演示冻结 device_id | 已收口（2026-11-26，`dcu/F5-heartbeat-slot`）：DCU_DEMO_MODE 下冻结触发与演示跳闸改用 `inv->meters[i].slot_id`，不再用循环下标；删除重排后冻结断面与跳闸按稳定身份归表 | 原 demo-only 错表/丢冻结已消除，生产不走 | 已完成；证据 `docs/evidence/DCU-F5-HEARTBEAT/` |
 | heartbeat 演示控制 tick 目标 | 已收口（2026-11-27，`dcu/P3-9-heartbeat-demo-slot`）：`dcu_heartbeat_control_tick` 从档案第一只表取稳定 slot_id，空档案跳过；不再写死 slot 0 或地址 10000001 | demo-only；生产遥控路径未改 | 已完成；证据 `docs/evidence/DCU-P3-9-HEARTBEAT-DEMO-SLOT/`；已合并 feat/dcu（merge `04baf768`） |
 | A6 记录序号回绕重复（pre-existing） | 对抗评审 2026-11-27 发现：`new_rec->index = record_count + 1` 在 12 次追加后编出 `11,11,10,…,3`（缺 2）；该行在 `99318550` 与修复 tip 相同 | 若 A6 序号唯一性是契约，主站按序号去重会误判 | 另立任务：按窗口内最大 index + 1 或记录级序号生成；不在 P3-4 范围 |
+| 从站响应池 32 项容量 | D4-04 独立池 32×10496；slave 只用 poll；IEMS_MAX_VBUS=32 多从站可能耗尽并静默丢响应 | DCU 单从站不受影响 | 多从站产品按总线数扩容或加背压；另立任务 |
+| bus_orchestrator destroy 不释放 engine/session | 2026-11-27 P3-2 对抗评审发现：`bus_orchestrator_destroy` 不销毁 `engine_create_master` 创建的 engine/session manager；测试用共享夹具规避 | 进程退出前可能泄漏 engine/session；生产单例生命周期到进程结束 | 另立任务：destroy 释放 setup_master 创建的 engine/session；不在 P3-2（write_async 契约）范围 |
 
 ### 12.6 COM 迁移登记（2026-11-22 解阻塞后）
 
