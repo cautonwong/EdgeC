@@ -119,6 +119,12 @@ static void test_a1_normal(void **state) {
     assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 600, true, false, true, 5.0, &out),
                      IEMS_SAMPLES_OK);
     assert_tick_fields(&out, NOW_MS, 600, 100.3, 50.0, 155.3, 5.0, 55.0, true, false, true);
+
+    iems_strategy_host_tick_t again;
+    memset(&again, 0, sizeof again);
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 600, true, false, true, 5.0, &again),
+                     IEMS_SAMPLES_OK);
+    assert_memory_equal(&out, &again, sizeof out);
 }
 
 static void test_a2_invert_and_scale(void **state) {
