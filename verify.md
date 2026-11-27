@@ -1,181 +1,236 @@
-# P2-04a-s2 verification
+# P5-03c-pf-gain verify: pure PF plant-gain, landing and settle module
 
-Unit: real DataHub/node IO adapter for the strategy-execution bridge, slice s2.
-Ticket: `/home/edge/migration/p2-04a-s2-datahub-io-2026-11-27.md`.
-Worktree: `/tmp/iems-p2-04a-s2/wt`.
-Branch: `worktree-P2-04a-s2`, base `worktree-P2-04a-s1` `93f8af5f`.
+Unit goal: add the pure module `iems_pf_gain` with the v3 delta-method gain
+update (`|dm| >= 0.15`, `g_raw` in `[0.5, 2.0]`, alpha 0.2 low-pass, initial
+1.0), the v3 effective-gain branch, landing prediction, and the settle tracker
+(EPS 0.5, N = 3). No PID, allocation, ramp or decision-state changes.
 
-The unit turns a real `iems_node_t` into the s1 bridge's `iems_strategy_exec_io_t`:
-app shadows in, product control tags out. No composition-root wiring, no mapping
-config, no arbitration.
+Blast radius: `cmd/iems/iems_pf_gain.{h,c}`, `tests/test_iems_pf_gain.c`, and
+the two CMake registrations. `iems_pf_decision.{h,c}` is untouched.
 
-| Commit | Purpose |
-| --- | --- |
-| `6511c5ca71e3073ffa96ce9a2db8c4991b6da0b0` | Red: contract header, stub, A1-A6 tests, CMake targets |
-| `0bbb0ee959fea319e0e78161b217b7349b748ee6` | Green: implementation |
-| this commit | Evidence: verify.md replaces the s1 slice's evidence file |
+Base: `feat/iems` `58c2998b`. Branch `worktree-P5-03c-pf-gain`.
 
-Final tree state: clean. Only s2 files changed against the s1 base
-(`cmd/iems/iems_strategy_exec_io.{h,c}`, `tests/test_iems_strategy_exec_io.c`,
-`cmd/iems/CMakeLists.txt`, `tests/CMakeLists.txt`, `verify.md`). s1 files are
-untouched: `iems_strategy_exec.{h,c}` do not appear in the diff and the s1 test
-still passes. Diff size: 407 added lines, 313 of them the test. The ticket
-expects under 400 and asks for `/interrogate` only above about 500.
+## Commits
 
-Raw logs are in `/tmp/p2-04a-s2-verify/`.
+- Red: `fe677e2b97e63b3c25b6f493daed2ba24beb841a` (test + final interface
+  header + stub module + CMake registration; the module behavior is the stub).
+- Green: `7520b2ca9c65c1f75f95d813d1f1c6ee4e8e24c4` (implementation and the
+  A8 vector fix described under Deviations).
 
-## Commands run
+## Expected values derived from the spec, not the implementation
 
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --target test_iems_strategy_exec_io test_iems_strategy_exec -j2
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-  -R 'test_iems_strategy_exec_io|test_iems_strategy_exec' --output-on-failure
-python3 ci/scripts/check_no_dynamic_memory.py --root .
-python3 ci/scripts/check_stack_usage.py --root .
-python3 ci/scripts/check_alloc_null.py --root .
-python3 ci/scripts/check_component_boundary.py --root .
-python3 ci/scripts/check_plane_isolation.py --root .
+Formulas from the ticket five-column spec and iems_v3
+`strategy_pf_ctrl.c:33-36,224-250,551-580,948`:
+
+```
+dm    = q_cmd_model - q_cmd_model_prev
+dq    = q_pcc - q_pcc_prev
+g_raw = -dq / dm
+G_new = 0.20 * g_raw + 0.80 * G_old
+G_eff = ever ? max(G, 0.50) : 2.00
+land  = (q_pcc + q_last_cmd - G_eff * q_cmd_model) * sigma
+settle: 3 consecutive |q_pcc - q_prev| < 0.50 after the first sample
 ```
 
-Only the focused targets and the five ticket guards ran. No full ctest, no arch
-gates, no ASAN, no fanalyzer, nothing outside this worktree. Builds use `-j2`
-because the machine is shared.
+Hand-computed goldens:
 
-## Expected values from the spec
-
-These are derived from the ticket's five-column spec, not from a run of the
-implementation.
-
-| Port input | Expected port result | Source |
+| case | derivation | expected |
 | --- | --- | --- |
-| Shadow at handle 1024: SCALAR, tag_id 1024, quality 0, value 42.5, ts 1_500_000_000 ns | `IO_OK`, value 42.5, ts_ms 1500 | A1 plus "ts / 1000000ULL"; independent check 1_500_000_000 / 1_000_000 = 1500 |
-| No shadow at the handle (zeroed slot) | `IO_FAILED`, out params untouched | A2; a zeroed slot has type 0, not SCALAR |
-| quality 1 (bad), quality 2 (uncertain) | `IO_FAILED`, out params untouched | A2 plus quality mapping 0 good / 1 bad / 2 uncertain |
-| `type != PIPEMSG_TYPE_SCALAR` | `IO_FAILED`, out params untouched | A2 |
-| `msg.tag_id != handle.value` | `IO_FAILED`, out params untouched | A2 |
-| `iems_node_write_tag` returns 0 | `IO_OK` | A3 |
-| `iems_node_write_tag` returns -100 (`IEMS_WRITE_DENIED_SHADOW`, shadow gate) | `IO_DENIED`, fake execution port never called | A4 |
-| `iems_node_write_tag` returns -3 | `IO_FAILED`, port called once | A5 |
-| Bridge tick with fresh 42.5 at now 10000 ms, deadband 0 | `WROTE`, one fake port call with 42.5 | A6 |
-| Same sample on the next tick | `SKIPPED_DEADBAND`, no call | A6 plus s1 decision order |
-| Changed value 43.0 with ts 8999 ms at now 10000 ms, stale_after_ms 1000 | `SKIPPED_STALE`, no call, `entry.value == 43.0` (read succeeded) | A6; 10000 - 8999 = 1001 > 1000, and the change proves freshness, not deadband, rejected it |
+| A1 init | v3 initial gain 1.0 (:948); never identified | G=1.0, ever=false, effective=2.0 |
+| A2 first ID | dm=1.0, dq=-0.9, g_raw=0.9; G=0.2*0.9+0.8*1.0=0.18+0.80 | G=0.98, effective=0.98 |
+| A3 | dm=0.149 rejects; dm=0.15 accepted (v3 strict `<`); dm=0 rejects | gate |
+| A4 low edge | g_raw=0.50; G=0.2*0.50+0.8*1.0=0.10+0.80 | G=0.90 |
+| A4 high edge | g_raw=2.00; G=0.2*2.00+0.8*1.0=0.40+0.80 | G=1.20 |
+| A6 | G=0.4 clamps to 0.5; G=0.5 stays 0.5; G=1.5 stays 1.5; non-finite -> 0.5 | as listed |
+| A7 | (10 + 5 - 0.98*6) = 15 - 5.88 | 9.12 |
+| A7 mirrored | sigma=-1 | -9.12 |
+| A7 pre-ID | G_eff=2.00: (10 + 5 - 2.00*6) = 15 - 12 | 3.00 |
 
-The fake execution port records `(bus_id, slave_id, tag_id, value, proto,
-on_done)`. A3 wants `(3, 7, 7, 42.5, "ModbusRTU", NULL)`. See Deviations for
-the ticket's `device=0` field.
+A8 sequence, with `prev` after each step:
 
-## Red evidence (commit 6511c5ca)
+| q | diff from prev | count | settled |
+| --- | --- | --- | --- |
+| 0.0 (first) | seed | 0 | no |
+| 0.4 | 0.4 | 1 | no |
+| 0.9 | **exactly 0.5** (0.9 - 0.4 == 0.5 in IEEE double) | 0 | no |
+| 0.9 | 0 | 1 | no |
+| 0.9 | 0 | 2 | no |
+| 0.9 | 0 | 3 | yes |
+| > 0.50 jump (test uses 1.5) | 0.6 | 0 | no |
 
-Build rc=0, so the stub compiles and the tests fail by name. Raw output from
-`/tmp/p2-04a-s2-verify/red-test.log`:
+The exact-0.5 boundary is valid in IEEE double because `0.9 - 0.4 == 0.5`
+exactly; Python confirms `repr(0.9-0.4) == '0.5'`.
 
-```text
-1/1 Test #140: test_iems_strategy_exec_io .......***Failed    0.00 sec
-[  ERROR   ] --- io.read_app_point != NULL is not true
-[  FAILED  ] test_a1_read_scalar_shadow_ns_to_ms
-[  FAILED  ] test_a2_read_rejects_bad_shadow
-[  FAILED  ] test_a3_write_records_command_on_real_node
-[  FAILED  ] test_a4_shadow_gate_maps_to_denied
-[  FAILED  ] test_a5_port_failure_maps_to_failed
-[  FAILED  ] test_a6_end_to_end_bridge_over_real_node
-[       OK ] test_create_null_returns_empty_ports
-[==========] tests: 7 test(s) run.
-[  PASSED  ] 1 test(s).
-[  FAILED  ] tests: 6 test(s), listed below:
-...
-0% tests passed, 1 tests failed out of 1
+## Independent derivation for the verifier
+
+- A2: `G = 0.20 * (-(-0.9)/1.0) + 0.80 * 1.0 = 0.18 + 0.80 = 0.98`.
+  `effective = max(0.98, 0.50) = 0.98`.
+- A7: `landing = (10 + 5 - 0.98*6) * 1 = 15 - 5.88 = 9.12`; with `sigma = -1`,
+  `-9.12`; before the first identification `G_eff = 2.00`, so
+  `(10 + 5 - 12) * 1 = 3.00`.
+- A8 last step: the ticket's literal `1.4` after `0.9` is `0.4999999999999999`
+  in IEEE double (one ulp below 0.50), not exactly 0.50. Python confirms:
+  `repr(1.4-0.9) == '0.4999999999999999'` and `(1.4-0.9) < 0.5` is `True`.
+  The implementation's strict `<` therefore counts it; the exact 0.50
+  boundary is covered by 0.4 -> 0.9 instead. See Deviations.
+
+Independent Python evaluation of the spec formulas (not the implementation):
+
+```
+$ python3 -I -c "..."
+0.9-0.4 repr: 0.5 == 0.5: True  <0.5: False
+1.4-0.9 repr: 0.4999999999999999 == 0.5: False  <0.5: True
+1.5-0.9 repr: 0.6  <0.5: False
+G A2: 0.9800000000000001
+landing A7: 9.120000000000001 -9.120000000000001 3.0
 ```
 
-`ctest` rc=8. The one passing test is the create contract (NULL node or storage
-returns NULL ports), which the stub already satisfies; it would fail a stub that
-returned usable ports.
+The goldens above are decimal math; the logged double results differ only in
+the last ulp (`0.9800000000000001`, `9.120000000000001`), inside the test EPS
+of `1e-12`.
 
-## Green evidence (commit 0bbb0ee9)
+## Build and focused tests
 
-Build rc=0. Focused `ctest` rc=0 (`/tmp/p2-04a-s2-verify/green-test.log`):
+Configure (ticket command):
 
-```text
-1/2 Test #139: test_iems_strategy_exec ..........   Passed    0.00 sec
-2/2 Test #140: test_iems_strategy_exec_io .......   Passed    0.00 sec
+```
+$ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON            # rc=0
+```
 
+Build with `-j2` because four cores are shared by three agents.
+
+Red run (stub module, before the implementation):
+
+```
+$ cmake --build build --target test_iems_pf_gain -j2          # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_gain
+                                                              # exit=1
+[==========] tests: Running 10 test(s).
+[A1] init -> {G=0 ever=0 still=0 prev=0 have_prev=0} effective=0 | expect {1.0,0,0,0,0} effective 2.0 (v3 :948, :243-246)
+[  ERROR   ] --- 0.0000000000 != 1.0000000000
+[  FAILED  ] test_init
+...
+[  PASSED  ] 1 test(s).
+[  FAILED  ] tests: 9 test(s), listed below:
+[  FAILED  ] test_init
+[  FAILED  ] test_first_identification
+[  FAILED  ] test_dm_threshold
+[  FAILED  ] test_gain_clamp
+[  FAILED  ] test_bad_inputs
+[  FAILED  ] test_effective
+[  FAILED  ] test_landing
+[  FAILED  ] test_settle
+[  FAILED  ] test_property_10k
+```
+
+`test_settle_bad_input` is the one stub pass: it asserts a no-op, which the
+stub vacuously satisfies. The ctest form of the red run, rc=8:
+`LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R '^test_iems_pf_gain$' --output-on-failure`.
+Raw logs: `/tmp/p5-03c-pf-gain-verify/red-ctest.log`,
+`/tmp/p5-03c-pf-gain-verify/red-build.log`.
+
+Green run (ticket acceptance commands):
+
+```
+$ cmake --build build --target test_iems_pf_gain test_iems_pf_decision -j2
+                                                              # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+    -R 'test_iems_pf_gain|test_iems_pf_decision' --output-on-failure
+                                                              # rc=0
+1/2 Test #138: test_iems_pf_decision ............   Passed    0.00 sec
+2/2 Test #139: test_iems_pf_gain ................   Passed    0.00 sec
 100% tests passed, 0 tests failed out of 2
 ```
 
-Direct binaries (`/tmp/p2-04a-s2-verify/green-direct.log`): s2 test 7/7 passed,
-rc=0; s1 test 8/8 passed, rc=0.
+`test_iems_pf_gain` reports 10/10 cases passed. Property line:
 
-## Mutation evidence (A7)
-
-Each mutation was applied to `cmd/iems/iems_strategy_exec_io.c`, the target was
-rebuilt, the test binary was run, the file was restored with `git checkout --`,
-rebuilt and rerun green. The log for each holds the mutation diff, the failing
-names and both `rc` values.
-
-| Mutation | Red test(s) | Red rc | Restored green |
-| --- | --- | --- | --- |
-| a. accept `quality != 0` (drop the check) | test_a2_read_rejects_bad_shadow | 1 | 7/7 passed, rc=0 |
-| b. map -100 to FAILED (drop the DENIED branch) | test_a4_shadow_gate_maps_to_denied | 1 | 7/7 passed, rc=0 |
-| c. swap bus/slave in the write call | test_a3_write_records_command_on_real_node, test_a6_end_to_end_bridge_over_real_node | 2 | 7/7 passed, rc=0 |
-| d. skip the tag_id match | test_a2_read_rejects_bad_shadow | 1 | 7/7 passed, rc=0 |
-
-Logs: `/tmp/p2-04a-s2-verify/mutation-a.log`, `-b.log`, `-c.log`, `-d.log`.
-
-## Guard evidence
-
-Raw output `/tmp/p2-04a-s2-verify/guards.log`:
-
-```text
-=== check_no_dynamic_memory ===
-✅ [ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-rc=0
-=== check_stack_usage ===
-✅ [STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-rc=0
-=== check_alloc_null ===
-✅ [ALLOC_NULL_GUARD] No violations.
-rc=0
-=== check_component_boundary ===
-✅ [COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
-rc=0
-=== check_plane_isolation ===
-✅ [PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-rc=0
+```
+[A9] property 10k: accepted=953 rejected=9047 settled_ticks=731
+     G_range=[0.82495685027816612, 1.6142122185507286] counterexamples=0
 ```
 
-## Deviations and interpretations
+0 counterexamples for: gain in `[0.5, 2]`, finite gain, `gain_ever_id`
+monotone, the low-pass recurrence, a rejected update leaving every field
+unchanged, and `settled` equal to three consecutive finite deltas `< 0.50`.
+Raw logs: `/tmp/p5-03c-pf-gain-verify/green-build.log`,
+`/tmp/p5-03c-pf-gain-verify/green-ctest.log`,
+`/tmp/p5-03c-pf-gain-verify/green-test-output.log`,
+`/tmp/p5-03c-pf-gain-verify/final-build.log`,
+`/tmp/p5-03c-pf-gain-verify/final-ctest.log`.
 
-1. **A3's `device=0` is not observable at the execution port.** The injected
-   `iems_execution_port_t.write_tag` signature has no `device_id` parameter.
-   `device_id` only selects the node's DataHub slot before the port call.
-   The test asserts every field the port can see and the adapter passes
-   `map->device_id` at its single `iems_node_write_tag` call site.
-2. **Positive `rc` maps to FAILED.** The ticket says "other negative values ->
-   FAILED"; the implementation maps any nonzero other than -100 to FAILED.
-   `iems_node_write_tag` documents `rc != 0` as failure and today returns only
-   0, -1, -2, -3, -4 and -100, so a positive value cannot occur. If the
-   verifier wants the literal negative-only form, no test or behavior changes.
-3. **A2 "no shadow" is tested through the zeroed slot.** An unwritten DataHub
-   slot reads back as a zeroed message (type 0), which the type check rejects.
-   The test asserts FAILED for an unseeded handle, which is the same path as a
-   read error for this adapter.
-4. **A6 stale input.** Ticket says "shadow ts is now - 1001". The test uses
-   now_ms 10000 and a shadow ts of 8_999_000_000 ns (8999 ms), so the gap is
-   1001 ms > 1000 ms. The value also changed from 42.5 to 43.0, and the test
-   asserts `entry.value == 43.0`, to prove the read succeeded and only the
-   freshness rule suppressed the write.
-5. **Diff is 407 added lines**, just over the ticket's under-400 expectation
-   and below the about-500 `/interrogate` trigger. The test is 313 of those.
-6. **verify.md replaces the s1 slice's evidence file in this stacked tree.**
-   The s1 file stays on `worktree-P2-04a-s1` and in `/tmp/iems-p2-04a-s1/wt`,
-   matching the convention of the other stacked slices.
+## Mutations (A10)
 
-## Residuals
+Each mutation is applied to the green implementation, the focused test is
+rebuilt and run, then the file is restored with `git checkout --` and the
+green run repeats. Every restore ended `[  PASSED  ] 10 test(s). exit=0`.
 
-- Not wired into `main.c` / `iems_app.c`; no mapping table, config or
-  arbitration. Those stay with s3, c3, P5-01c and P0-04a.
-- `iems_node_write_tag` also mirrors the control value into the node's DataHub
-  shadow. That is real node behavior, not the adapter's; tests do not assert
-  the mirror.
-- Coverage is the focused unit plus the four mutations. No full ctest, ASAN,
-  fanalyzer or arch gates, per the ticket and the night-batch instruction.
+| # | mutation | red result | log |
+| --- | --- | --- | --- |
+| a | `fabs(dm) < DM_MIN` -> `<=` | `test_dm_threshold` failed (A3: dm=0.15 rejected), exit=1 | `mutation-dm-boundary.log`, restore `mutation-dm-boundary-restored.log` |
+| b | low-pass removed (`plant_gain_id = g_raw`) | `test_first_identification` (0.9 vs 0.98), `test_gain_clamp`, `test_property_10k`, exit=3 | `mutation-no-lowpass.log`, restore `mutation-no-lowpass-restored.log` |
+| c | settle `fabs(diff) < EPS` -> `<=` | `test_settle` (exact 0.5 counted: still=2 vs 0), `test_property_10k`, exit=2 | `mutation-settle-le.log`, restore `mutation-settle-le-restored.log` |
+| d | effective ignores `gain_ever_id` | `test_init`, `test_effective` (1.0 vs 2.0), `test_landing` (9 vs 3), exit=3 | `mutation-effective-noever.log`, restore `mutation-effective-noever-restored.log` |
+
+All logs are under `/tmp/p5-03c-pf-gain-verify/`.
+
+## Guards (A11)
+
+```
+$ python3 ci/scripts/check_no_dynamic_memory.py --root .      # rc=0
+$ python3 ci/scripts/check_stack_usage.py --root .            # rc=0
+$ python3 ci/scripts/check_alloc_null.py --root .             # rc=0
+$ python3 ci/scripts/check_component_boundary.py --root .     # rc=0
+$ python3 ci/scripts/check_plane_isolation.py --root .        # rc=0
+```
+
+Last lines: `[ZERO_DYNAMIC_MEMORY_GUARD] No new violations.`,
+`[STACK_USAGE_GUARD] No new violations.`, `[ALLOC_NULL_GUARD] No violations.`,
+`[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none`,
+`[PLANE_ISOLATION_GUARD] No new violations.` Raw logs:
+`/tmp/p5-03c-pf-gain-verify/guard-*.log`.
+
+## Deviations and residuals
+
+1. **A8 literal 1.4 after 0.9 does not hold in IEEE double.** `1.4 - 0.9 =
+   0.4999999999999999`, one ulp below 0.50, so the strict `<` rule counts it
+   (`still_count` would go 3 -> 4 and stay settled); the ticket expects 0 and
+   not settled. The rule itself is unambiguous and matches v3 (`fabs(...) <
+   PF_PCC_SETTLE_EPS`), so the implementation keeps the strict comparison. The
+   test proves the exact-0.50 boundary with `0.9 - 0.4 == 0.5` (count stays
+   0), and proves the reset with a 0.6 jump (test uses 1.5) -> count 0, not
+   settled. This is a ticket test-vector defect, not an implementation choice.
+   Options the operator can pick: keep this repo derivation (recommended), or
+   amend the ticket to use values whose difference is exactly 0.5.
+
+2. **`update(NULL, ...)` returns false**, documented in the header. The ticket
+   specifies NULL handling for `effective`, `predict_landing`, `settle_track`
+   and `settled` but not for `update`; the guard keeps the public surface
+   consistent with those four. No caller relies on it yet.
+
+3. **Diff size is 612 inserted lines** across five files (`iems_pf_gain.c` 70,
+   `iems_pf_gain.h` 95, `test_iems_pf_gain.c` 442, two CMake lines). This
+   exceeds the ticket's ~500-line `/interrogate` threshold, almost entirely
+   from the required A1-A9 cases plus per-case logs and the 10k property test.
+   The threshold applies before entering `feat/iems`; this branch is not
+   merged.
+
+4. `-DCOVERAGE=ON` emitted one `libgcov` timestamp warning when the stale
+   stub `.gcda` met the implementation build. The file was removed before the
+   recorded runs; final logs contain no gcov warning.
+
+5. Not run, per the ticket and the parent brief: full ctest, arch gates,
+   ASAN/UBSAN/TSAN, fanalyzer, anything under `/home/edge/EdgeC`. No push, no
+   merge.
+
+## Files
+
+- `/tmp/iems-p5-03c-pf-gain/wt/cmd/iems/iems_pf_gain.h` (new interface)
+- `/tmp/iems-p5-03c-pf-gain/wt/cmd/iems/iems_pf_gain.c` (new implementation)
+- `/tmp/iems-p5-03c-pf-gain/wt/tests/test_iems_pf_gain.c` (new tests)
+- `/tmp/iems-p5-03c-pf-gain/wt/cmd/iems/CMakeLists.txt` (add source)
+- `/tmp/iems-p5-03c-pf-gain/wt/tests/CMakeLists.txt` (add test target)
+
+## Post-interrogation fix (2026-11-27)
+
+The PF stack adversary found that the tests' `assert_float_equal(..., 1e-12)` casts both operands to float, so a 1e-8 error in `effective`/`landing` still passed. Replaced every golden float assert in this file with `assert_double_near` (double `fabs` compare at EPS 1e-12). Mutation `+1e-8` in `iems_pf_gain_effective` now fails `test_effective` and `test_landing`; restored green (`/tmp/p5-03c-pf-gain-verify/mutation-1e8*.log`). Also corrected the header's settle attribution: the first-sample seeding is this module's ticket rule, not v3 (v3 starts prev_q at 0 and can count a first zero sample).
