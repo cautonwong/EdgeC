@@ -1778,6 +1778,7 @@ static void test_slave_rejects_over_cap_object_list(void** state) {
 typedef struct {
     uint8_t acl[EDGE_SLAVE_AXDR_MAX];
     size_t acl_len;
+    int resolve_calls;
 } big_acl_t;
 
 static int big_acl_object_list(void* ctx, uint32_t oad, uint8_t* buf, size_t cap, size_t* len) {
@@ -1787,6 +1788,15 @@ static int big_acl_object_list(void* ctx, uint32_t oad, uint8_t* buf, size_t cap
     memcpy(buf, b->acl, b->acl_len);
     *len = b->acl_len;
     return 0;
+}
+
+static int big_acl_resolve(void* ctx, uint32_t oad, uint8_t* buf, size_t cap, size_t* len) {
+    (void)oad;
+    (void)buf;
+    (void)cap;
+    (void)len;
+    ((big_acl_t*)ctx)->resolve_calls++;
+    return EDGE_SLAVE_SRC_NOT_FOUND;
 }
 
 static void test_slave_rejects_acl_method_pool_overflow(void** state) {
@@ -1806,7 +1816,16 @@ static void test_slave_rejects_acl_method_pool_overflow(void** state) {
         b.acl[off++] = 0x02;
         b.acl[off++] = 0x02;
         b.acl[off++] = 0x01;
-        b.acl[off++] = 0x00;
+        b.acl[off++] = (o == 0) ? 1 : 0;
+        if (o == 0) {
+            /* 第一只对象广告属性 2：整单被池界拒绝时它也不得可用。 */
+            b.acl[off++] = 0x02;
+            b.acl[off++] = 0x02;
+            b.acl[off++] = 0x11;
+            b.acl[off++] = 0x02;
+            b.acl[off++] = 0x16;
+            b.acl[off++] = 0x01;
+        }
         b.acl[off++] = 0x01;
         b.acl[off++] = 12;
         for (uint8_t m = 1; m <= 12; m++) {
@@ -1829,7 +1848,7 @@ static void test_slave_rejects_acl_method_pool_overflow(void** state) {
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
     src.object_list = big_acl_object_list;
-    src.resolve_axdr = fake_resolve_axdr;
+    src.resolve_axdr = big_acl_resolve;
     static const uint8_t get_0001[] = {0x05, 0x01, 0x05, 0x00, 0x01, 0x02, 0x00, 0x00};
     assert_int_equal(run_slave_apdu(get_0001, sizeof(get_0001), &src, &b, out), 0);
 
@@ -1839,6 +1858,7 @@ static void test_slave_rejects_acl_method_pool_overflow(void** state) {
     assert_int_equal(svc, DLT698_SVC_GET_RES);
     assert_int_equal(payload[4], 0x00);
     assert_int_equal(payload[5], DLT698_DAR_DENIED);
+    assert_int_equal(b.resolve_calls, 0);
 
     net_buf_unref(out);
     net_buf_pool_destroy(&pool);
