@@ -111,12 +111,13 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 - 掌管`feat/iems`分支,是`iems-v3`迁移任务(`/home/edge/migration/`)的唯一负责人/设计者,负责给`iems-dev`派活/调度,负责验证->验收(合并到`feat/iems`和清理)
 - 派活`一任务一worktree`
 - 以`poteto-mode`的夜间模式持续调度,除非被喊停`收工`或者任务全部达成
-
+- 以/verify和/interrogate 验证
 ---
 `dcu-verifier`
 - 掌管`feat/dcu`分支,是任务(`docs/plans/2026-11-21-dcu-698-production-plan.md)`)的唯一负责人/设计者,负责给`dcu-dev`派活/调度,负责验证->验收(合并到`feat/dcu`和清理)
 - 派活`一任务一worktree`
 - 以`poteto-mode`的夜间模式持续调度,除非被喊停`收工`或者任务全部达成
+- 以/verify和/interrogate 验证
 
 ---
 `edgec-verifier`
@@ -126,6 +127,7 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 - 负责此monorepo的架构设计和质量保证
 - 接受并处理到`main`的合入请求
 - 跑此monorepo的全量CI
+- 以/verify和/interrogate 验证
 - 收工流程见下面的`收工流程`
 ---
 `iems-dev`
