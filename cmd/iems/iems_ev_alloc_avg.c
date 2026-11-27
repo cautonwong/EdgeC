@@ -18,7 +18,8 @@ static bool pile_online(const iems_ev_avg_pile_t *pile) {
 static bool pile_valid(const iems_ev_avg_pile_t *pile) {
     return isfinite(pile->need_kw) && isfinite(pile->rated_kw) && isfinite(pile->min_kw) &&
            isfinite(pile->real_power_kw) && pile->need_kw >= 0.0 && pile->rated_kw >= 0.0 &&
-           pile->min_kw >= 0.0 && pile->real_power_kw >= 0.0;
+           pile->min_kw >= 0.0 && pile->real_power_kw >= 0.0 && pile->charge_time_a_s >= 0 &&
+           pile->charge_time_b_s >= 0;
 }
 
 static double pile_time(const iems_ev_avg_pile_t *pile) {
