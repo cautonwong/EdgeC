@@ -59,7 +59,16 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
         cur.decision.state = IEMS_PF_STATE_RUNNING;
     }
 
-    if ((effective == IEMS_PF_STATE_RUNNING || effective == IEMS_PF_STATE_FAULT) &&
+    /* A carried FAULT is sticky: v3 ramps the delivered command to zero before
+     * it even looks at the recovery conditions (:897-930), so the decision's
+     * FAULT_RECOVERED cannot leave FAULT on its own. */
+    const bool fault_ramp = prev == IEMS_PF_STATE_FAULT;
+    if (fault_ramp) {
+        effective = IEMS_PF_STATE_FAULT;
+        cur.decision.state = IEMS_PF_STATE_FAULT;
+    }
+
+    if ((effective == IEMS_PF_STATE_RUNNING || (effective == IEMS_PF_STATE_FAULT && fault_ramp)) &&
         !units_ready(in)) {
         return bad_config(&saved);
     }
@@ -79,6 +88,13 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
             cur.decision.state = IEMS_PF_STATE_STANDBY;
             break;
         case IEMS_PF_STATE_FAULT: {
+            d.status = IEMS_PF_STATE_FAULT;
+            if (!fault_ramp) {
+                /* v3 detects the fault and breaks out of the state switch;
+                 * the ramp starts on the next tick. */
+                cur.decision.state = IEMS_PF_STATE_FAULT;
+                break;
+            }
             iems_pf_fault_input_t fault_in = {
                 .q_cmd_model = cur.cycle.q_cmd_model,
                 .enabled = cfg->decision.en_pf_ctrl == 1,
@@ -86,7 +102,6 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
                 .pcs_ok = in->pcs_online,
             };
             iems_pf_fault_decision_t fault = iems_pf_fault_step(&fault_in);
-            d.status = IEMS_PF_STATE_FAULT;
             d.q_target_kvar = cur.cycle.q_cmd_model;
             if (fault.status == IEMS_PF_FAULT_BAD_CONFIG) return bad_config(&saved);
             if (fault.dispatch) {

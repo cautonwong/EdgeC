@@ -29,20 +29,31 @@
  *   tick whose decision says STANDBY/IEMS_PF_REASON_IN_BAND therefore keeps
  *   the effective state RUNNING and is handed to the cycle, with the decision
  *   state written back as RUNNING so the next tick does not re-enter. Every
- *   other decision exit (DISABLED, NO_OUTPUT, LOW_POWER, METER_OFFLINE,
- *   FAULT) is used as-is.
+ *   other decision exit from a non-FAULT carried state (DISABLED, NO_OUTPUT,
+ *   LOW_POWER, METER_OFFLINE, FAULT) is used as-is; a carried FAULT state is
+ *   sticky (next bullet).
  * - Entering RUNNING (input decision state != RUNNING, effective state
  *   RUNNING) calls iems_pf_cycle_on_enter() exactly once with q_pcc =
  *   in->q_kvar and q_last_cmd = cycle.q_last_cmd (v3 pf_enter_running :582).
- * - FAULT runs iems_pf_fault_step() before any recovery test (v3 :897-930).
- *   The ramp branch (|q_cmd_model| > 0.5) dispatches the halved command
- *   through iems_pf_dispatch_plan(); a dispatch failure keeps the old
- *   feedback and stays FAULT. The zero branch commits q_cmd_model =
- *   q_last_cmd = 0 and then reports RECOVERED (STANDBY), DISABLED or STAY.
- *   enabled = decision cfg en_pf_ctrl == 1, meter_ok = in->meter_online,
+ * - FAULT is sticky. A tick whose input decision state is FAULT runs
+ *   iems_pf_fault_step() regardless of what the decision returned that tick,
+ *   including FAULT_RECOVERED; the decision state is written back as FAULT.
+ *   Only the fault step's zero branch may leave FAULT (RECOVERED -> STANDBY,
+ *   DISABLED, or STAY -> FAULT), so the delivered command always ramps to zero
+ *   before a recovery (v3 :897-930). The ramp branch (|q_cmd_model| > 0.5)
+ *   dispatches the halved command through iems_pf_dispatch_plan(); a dispatch
+ *   failure keeps the old feedback and stays FAULT. The zero branch commits
+ *   q_cmd_model = q_last_cmd = 0 before it reports RECOVERED, DISABLED or
+ *   STAY. enabled = decision cfg en_pf_ctrl == 1, meter_ok = in->meter_online,
  *   pcs_ok = in->pcs_online.
+ * - Entering FAULT from another state does not ramp on that tick: status is
+ *   FAULT with q_target 0, committed false, out_count 0, and fault_step is not
+ *   called. v3 detects the fault and breaks out of the state switch; the next
+ *   tick (input state FAULT) runs the ramp.
  * - STANDBY never dispatches: its q_target is decision.q_target_kvar, the
- *   held Q. DISABLED and STANDBY never commit and never fill out_units.
+ *   held Q. DISABLED and STANDBY never dispatch or fill out_units; the only
+ *   committed non-RUNNING path is the fault step's zero branch, which only
+ *   zeroes the feedback.
  * - BAD_CONFIG restores the entire input state byte for byte (decision and
  *   cycle), returns zero q values, committed false, out_count 0 and verdict
  *   IEMS_PF_CYCLE_BAD_CONFIG.
@@ -50,17 +61,18 @@
  * Validation (ticket rule 2): NULL st/cfg/in, in->now_s == 0 and any
  * non-finite p_kw/q_kvar/pf/q_avail_kvar are BAD_CONFIG up front. The unit
  * array (units/out non-NULL, 1 <= count <= IEMS_PF_ALLOC_MAX_UNITS) is
- * required when the effective state is RUNNING or FAULT because both may
- * dispatch; that check runs after the decision state is known.
+ * required when the tick may dispatch: RUNNING, or FAULT with an input state
+ * already FAULT (the ramp). The FAULT entry tick dispatches nothing and needs
+ * no unit array. That check runs after the decision state is known.
  *
  * Output: status is the next decision state (the input state on BAD_CONFIG);
  * reason is the decision reason; verdict is the cycle verdict on a RUNNING
  * tick and INACTIVE otherwise. committed means this tick wrote
  * cycle.q_cmd_model/q_last_cmd. q_target_kvar is the app-facing Q: the held
  * decision target on STANDBY, the dispatched model command on a RUNNING or
- * FAULT dispatch, the old model command on a failed FAULT dispatch, 0 on a
- * FAULT zero commit or DISABLED. out_count is in->unit_count exactly on a
- * dispatch tick and 0 everywhere else.
+ * FAULT ramp dispatch, the old model command on a failed FAULT ramp dispatch,
+ * 0 on the FAULT entry tick, a FAULT zero commit or DISABLED. out_count is
+ * in->unit_count exactly on a dispatch tick and 0 everywhere else.
  */
 
 #ifndef IEMS_PF_CORE_H
