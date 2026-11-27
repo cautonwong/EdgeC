@@ -242,3 +242,12 @@ Last lines: `[ZERO_DYNAMIC_MEMORY_GUARD] No new violations.`,
 - `/tmp/iems-p5-03c-pf-alloc/wt/cmd/iems/CMakeLists.txt` (add source)
 - `/tmp/iems-p5-03c-pf-alloc/wt/tests/CMakeLists.txt` (add test target)
 - Evidence logs: `/tmp/p5-03c-pf-alloc-verify/`
+
+## Fix round after dev verification (2026-11-27)
+
+A plan with capacity but every participating unit failed used to return `OK` with `dispatch_ok 0`, which a caller could mistake for a successful zero plan. It now returns the distinct `IEMS_PF_ALLOC_NO_DISPATCH`; `NO_CAPACITY` stays reserved for `weight_sum < 0.01`, so the caller can tell the two apart without reading counters.
+
+- Red: `test_all_failed_is_no_dispatch` and the property oracle failed with `OK != NO_DISPATCH` (`fix-red-ctest.log`).
+- Green: focused 2/2 after the typed status (`fix-green-ctest2.log`).
+- Mutation: disable the `dispatch_ok == 0` return -> A6d and property red; restore -> green (`mutation-no-dispatch*.log`).
+- Expected from the spec: capacity exists but no successful unit -> NO_DISPATCH, dispatch_ok 0, dispatch_failed N, pct/actual 0, available_q still the clipped request.
