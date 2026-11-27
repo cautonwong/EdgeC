@@ -52,18 +52,29 @@ EXPECTED_UI_CATEGORIES = {
     "ui_text": 988,
 }
 EXPECTED_UI_ROWS = 1299
-EXPECTED_MATCH_POSITIONS = {
-    ("web/products/iems/product.yaml", 97),
-    ("web/permissions/catalog.yaml", 117),
-    ("web/permissions/catalog.yaml", 126),
-    ("web/openapi/core.yaml", 381),
-    ("web/openapi/core.yaml", 590),
-    ("web/openapi/core.yaml", 652),
-    ("web/core/src/modules/dcu/PowerQuality.vue", 278),
+EXPECTED_MSGSTR_HITS = {
+    ("web/products/iems/product.yaml", 97): {"Advanced", "Advanced features"},
+    ("web/permissions/catalog.yaml", 117): {"Reboot the device"},
+    ("web/permissions/catalog.yaml", 126): {"Restart the service"},
+    ("web/openapi/core.yaml", 381): {"Reboot the device"},
+    ("web/openapi/core.yaml", 590): {"Read configuration"},
+    ("web/openapi/core.yaml", 652): {"Write configuration"},
+    ("web/core/src/modules/dcu/PowerQuality.vue", 278): {"PF"},
 }
 EXPECTED_MSGSTR_KEY_HITS = 8
-EXPECTED_MSGID_POSITIONS = {
-    ("web/products/smart_box/src/components/WaveformScope100Hz.vue", 17)
+EXPECTED_MSGSTR_MATCH_KEYS = {
+    ("web/products/iems/product.yaml", 97): "Advanced",
+    ("web/permissions/catalog.yaml", 117): "Reboot the device",
+    ("web/permissions/catalog.yaml", 126): "Restart the service",
+    ("web/openapi/core.yaml", 381): "Reboot the device",
+    ("web/openapi/core.yaml", 590): "Read configuration",
+    ("web/openapi/core.yaml", 652): "Write configuration",
+    ("web/core/src/modules/dcu/PowerQuality.vue", 278): "PF",
+}
+EXPECTED_MSGID_HITS = {
+    ("web/products/smart_box/src/components/WaveformScope100Hz.vue", 17): {
+        "Precision"
+    },
 }
 EXPECTED_TABLE_ROWS = 634
 EXPECTED_REVERSE_GAPS = 19
@@ -233,9 +244,12 @@ class InventorySelfTest(unittest.TestCase):
         binary_index = next(
             index for index, row in enumerate(rows) if row["classification"] == "BINARY_ONLY"
         )
-        missing_index = next(
-            index for index, row in enumerate(rows) if row["classification"] == "MISSING"
-        )
+        missing_indexes = [
+            index
+            for index, row in enumerate(rows)
+            if row["classification"] == "MISSING"
+        ]
+        missing_index = missing_indexes[0]
 
         def duplicate(rows):
             rows[1] = dict(rows[0])
@@ -290,6 +304,13 @@ class InventorySelfTest(unittest.TestCase):
                 ),
                 "is not a po msgid line",
             ),
+            (
+                "MISSING identity",
+                lambda rows: rows[missing_index].__setitem__(
+                    "evidence", rows[missing_indexes[1]]["evidence"]
+                ),
+                "is not a po msgid line",
+            ),
         ]
         for name, mutate, token in cases:
             with self.subTest(check=name):
@@ -307,6 +328,21 @@ class InventorySelfTest(unittest.TestCase):
         with self.assertRaises(inv.ValidationError) as raised:
             inv.validate_key_rows(rows)
         self.assertIn("is line", str(raised.exception))
+
+    def test_swapped_missing_evidence_is_rejected(self):
+        rows = _copy_rows(self.key_rows)
+        indexes = [
+            index
+            for index, row in enumerate(rows)
+            if row["classification"] == "MISSING"
+        ]
+        rows[indexes[0]]["evidence"], rows[indexes[1]]["evidence"] = (
+            rows[indexes[1]]["evidence"],
+            rows[indexes[0]]["evidence"],
+        )
+        with self.assertRaises(inv.ValidationError) as raised:
+            inv.validate_key_rows(rows)
+        self.assertIn("is not a po msgid line", str(raised.exception))
 
     def test_reverse_gaps_match_p6_05a(self):
         self.assertEqual(len(self.reverse_gaps), EXPECTED_REVERSE_GAPS)
@@ -552,26 +588,28 @@ class InventorySelfTest(unittest.TestCase):
 
     def test_expected_containment_matches(self):
         msgstr_hits = [match for match in self.matches if match["side"] == "msgstr"]
-        positions = {(match["ui_file"], match["ui_line"]) for match in msgstr_hits}
-        self.assertEqual(positions, EXPECTED_MATCH_POSITIONS)
-        self.assertEqual(len(positions), 7, "position-level count")
-        self.assertEqual(len(self.key_hits), EXPECTED_MSGSTR_KEY_HITS, "key-level count")
-        shared = {}
+        hit_keys = {}
         for msg_id, file, line in self.key_hits:
-            shared.setdefault((file, line), set()).add(msg_id)
+            hit_keys.setdefault((file, line), set()).add(msg_id)
+        self.assertEqual(hit_keys, EXPECTED_MSGSTR_HITS, "each position pins its po keys")
+        self.assertEqual(len(hit_keys), 7, "position-level count")
+        self.assertEqual(len(self.key_hits), EXPECTED_MSGSTR_KEY_HITS, "key-level count")
         self.assertEqual(
-            shared[("web/products/iems/product.yaml", 97)],
-            {"Advanced", "Advanced features"},
-            "one shared msgstr adds a key-level hit without a position",
+            {
+                (match["ui_file"], match["ui_line"]): match["msg_key"]
+                for match in msgstr_hits
+            },
+            EXPECTED_MSGSTR_MATCH_KEYS,
+            "each match row pins its emitted po key",
         )
-        self.assertEqual(sum(1 for keys in shared.values() if len(keys) > 1), 1)
         self.assertEqual(len(self.matches), 8, "7 msgstr positions plus 1 msgid hit")
         msgid_hits = [match for match in self.matches if match["side"] == "msgid"]
-        self.assertEqual(
-            {(match["ui_file"], match["ui_line"]) for match in msgid_hits},
-            EXPECTED_MSGID_POSITIONS,
-        )
-        self.assertEqual([match["msg_key"] for match in msgid_hits], ["Precision"])
+        msgid_keys = {}
+        for match in msgid_hits:
+            msgid_keys.setdefault((match["ui_file"], match["ui_line"]), set()).add(
+                match["msg_key"]
+            )
+        self.assertEqual(msgid_keys, EXPECTED_MSGID_HITS)
         self.assertEqual([match for match in msgstr_hits if match["length"] >= 8], [])
         for match in self.matches:
             self.assertGreaterEqual(
@@ -585,7 +623,34 @@ class InventorySelfTest(unittest.TestCase):
             return matches, keys
 
         def drop_key(matches, keys):
-            return matches, set(sorted(keys)[:-1])
+            keys = set(keys)
+            keys.discard(("Advanced features", "web/products/iems/product.yaml", 97))
+            return matches, keys
+
+        def drop_all_keys_at_position(matches, keys):
+            return matches, {
+                hit for hit in keys if hit[1:] != ("web/permissions/catalog.yaml", 117)
+            }
+
+        def swap_key_identity(matches, keys):
+            matches = _copy_rows(matches)
+            next(
+                match
+                for match in matches
+                if (match["ui_file"], match["ui_line"])
+                == ("web/permissions/catalog.yaml", 117)
+            )["msg_key"] = "Restart the service"
+            keys = set(keys)
+            keys.discard(("Reboot the device", "web/permissions/catalog.yaml", 117))
+            keys.add(("Restart the service", "web/permissions/catalog.yaml", 117))
+            return matches, keys
+
+        def swap_msgid_identity(matches, keys):
+            matches = _copy_rows(matches)
+            next(match for match in matches if match["side"] == "msgid")[
+                "msg_key"
+            ] = "G100 Enable"
+            return matches, keys
 
         def long_msgstr(matches, keys):
             matches = _copy_rows(matches)
@@ -602,10 +667,29 @@ class InventorySelfTest(unittest.TestCase):
 
         cases = [
             ("position set", drop_position, "msgstr match positions"),
-            ("key count", drop_key, "msgstr key-level matches"),
+            (
+                "key count",
+                drop_key,
+                "msgstr keys at web/products/iems/product.yaml:97",
+            ),
+            (
+                "key position",
+                drop_all_keys_at_position,
+                "msgstr keys at web/permissions/catalog.yaml:117",
+            ),
+            (
+                "key identity",
+                swap_key_identity,
+                "msgstr keys at web/permissions/catalog.yaml:117",
+            ),
             ("length >= 8", long_msgstr, "length >= 8"),
             ("msgid hit", drop_msgid, "msgid match positions"),
             ("msgid position", drift_msgid, "msgid match positions"),
+            (
+                "msgid key identity",
+                swap_msgid_identity,
+                "msgid keys at web/products/smart_box/src/components/WaveformScope100Hz.vue:17",
+            ),
         ]
         for name, mutate, token in cases:
             with self.subTest(check=name):
@@ -671,6 +755,18 @@ class InventorySelfTest(unittest.TestCase):
             with self.assertRaises(inv.ValidationError) as raised:
                 inv.extract_ui_strings(inv.REPO_ROOT)
         self.assertIn("UI category counts", str(raised.exception))
+
+    def test_match_validation_is_wired(self):
+        dropped = ("web/permissions/catalog.yaml", 117)
+        matches = [
+            match
+            for match in self.matches
+            if (match["ui_file"], match["ui_line"]) != dropped
+        ]
+        key_hits = {hit for hit in self.key_hits if hit[1:] != dropped}
+        with mock.patch.object(inv, "match_ui", return_value=(matches, key_hits)):
+            with tempfile.TemporaryDirectory() as out:
+                self.assertEqual(self._main(["--check", "--out", out])[0], 2)
 
     def test_failed_check_does_not_create_out_dir(self):
         broken = self.entries[:-1] + [self.entries[0]]
