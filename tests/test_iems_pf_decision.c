@@ -877,8 +877,8 @@ static void test_target_invalid(void **state) {
     assert_float_equal(t.q_target, -EDGE_097, EPS);
     assert_float_equal(t.q_need, need_neg_097, EPS);
 
-    /* Existing resolver floor is 0.8, not the ticket's 0.05 (see verify.md):
-     * 0.5 resolves to 0.97, the same rule the decision already applied. */
+    /* Resolver band is [0.8, 1.0] with sign kept (ticket rule 2): 0.5 resolves
+     * to +0.97, the same rule the decision already applied. */
     cfg.pf_target = 0.5;
     in = sample(0, 100.0, 40.0, 0.9, true);
     t = iems_pf_target_calculate(&cfg, &in);
