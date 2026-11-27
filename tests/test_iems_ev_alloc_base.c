@@ -81,13 +81,11 @@ static bool same_double(double a, double b) {
 }
 
 /* Invariant 1: every field except assigned_kw must survive the call. */
-static bool same_pile_except_assigned(const iems_ev_base_pile_t *a,
-                                      const iems_ev_base_pile_t *b) {
-    return a->valid == b->valid && a->offline == b->offline && same_double(a->need_kw, b->need_kw) &&
-           same_double(a->rated_kw, b->rated_kw) && same_double(a->min_kw, b->min_kw) &&
-           same_double(a->real_power_kw, b->real_power_kw) &&
-           a->charge_time_a_s == b->charge_time_a_s &&
-           a->charge_time_b_s == b->charge_time_b_s;
+static bool same_pile_except_assigned(const iems_ev_base_pile_t *a, const iems_ev_base_pile_t *b) {
+    return a->valid == b->valid && a->offline == b->offline &&
+           same_double(a->need_kw, b->need_kw) && same_double(a->rated_kw, b->rated_kw) &&
+           same_double(a->min_kw, b->min_kw) && same_double(a->real_power_kw, b->real_power_kw) &&
+           a->charge_time_a_s == b->charge_time_a_s && a->charge_time_b_s == b->charge_time_b_s;
 }
 
 static bool same_pile(const iems_ev_base_pile_t *a, const iems_ev_base_pile_t *b) {
@@ -95,19 +93,21 @@ static bool same_pile(const iems_ev_base_pile_t *a, const iems_ev_base_pile_t *b
 }
 
 static void print_pile(const char *phase, size_t index, const iems_ev_base_pile_t *pile) {
-    printf("  %s pile[%zu] valid=%d offline=%d need=%.3f rated=%.3f min=%.3f assigned=%.3f "
-           "real=%.3f timeA=%" PRId64 " timeB=%" PRId64 "\n",
-           phase, index, (int)pile->valid, (int)pile->offline, pile->need_kw, pile->rated_kw,
-           pile->min_kw, pile->assigned_kw, pile->real_power_kw, pile->charge_time_a_s,
-           pile->charge_time_b_s);
+    printf(
+        "  %s pile[%zu] valid=%d offline=%d need=%.3f rated=%.3f min=%.3f assigned=%.3f "
+        "real=%.3f timeA=%" PRId64 " timeB=%" PRId64 "\n",
+        phase, index, (int)pile->valid, (int)pile->offline, pile->need_kw, pile->rated_kw,
+        pile->min_kw, pile->assigned_kw, pile->real_power_kw, pile->charge_time_a_s,
+        pile->charge_time_b_s);
 }
 
 static void print_stages(const ref_stages_t *stages) {
-    printf("  stages available=%.3f budget=%.3f idle_pool=%.3f min_filled=%u min_zeroed=%u "
-           "need_filled=%u trim_min=%u paused=%u idle_hits=%u\n",
-           stages->available, stages->budget_start, stages->idle_pool, stages->min_filled,
-           stages->min_zeroed, stages->need_filled, stages->trim_min, stages->paused,
-           stages->idle_hits);
+    printf(
+        "  stages available=%.3f budget=%.3f idle_pool=%.3f min_filled=%u min_zeroed=%u "
+        "need_filled=%u trim_min=%u paused=%u idle_hits=%u\n",
+        stages->available, stages->budget_start, stages->idle_pool, stages->min_filled,
+        stages->min_zeroed, stages->need_filled, stages->trim_min, stages->paused,
+        stages->idle_hits);
 }
 
 /* Independent spec model: selection sort (the module uses insertion sort),
@@ -302,8 +302,7 @@ static void test_a2_min_shortfall_then_need(void **state) {
     double remaining = -1.0;
     uint32_t idle_count = 99;
 
-    assert_int_equal(run_case("A2", piles, 2, 10.0, 0.0, &remaining, &idle_count),
-                     IEMS_EV_BASE_OK);
+    assert_int_equal(run_case("A2", piles, 2, 10.0, 0.0, &remaining, &idle_count), IEMS_EV_BASE_OK);
     assert_close_msg(piles[0].assigned_kw, 10.0, "A2 pile0");
     assert_close_msg(piles[1].assigned_kw, 0.0, "A2 pile1 stays 0 after min shortfall");
     assert_close_msg(remaining, 0.0, "A2 remaining");
@@ -393,8 +392,7 @@ static void test_a4_pause_shortest(void **state) {
     double remaining = -1.0;
     uint32_t idle_count = 99;
 
-    assert_int_equal(run_case("A4", piles, 2, 10.0, 0.0, &remaining, &idle_count),
-                     IEMS_EV_BASE_OK);
+    assert_int_equal(run_case("A4", piles, 2, 10.0, 0.0, &remaining, &idle_count), IEMS_EV_BASE_OK);
     assert_close_msg(piles[0].assigned_kw, 6.0, "A4 pile0 kept");
     assert_close_msg(piles[1].assigned_kw, 0.0, "A4 pile1 paused");
     assert_close_msg(remaining, 4.0, "A4 remaining");
@@ -413,8 +411,7 @@ static void test_a5_idle_no_decrement(void **state) {
     double remaining = -1.0;
     uint32_t idle_count = 99;
 
-    assert_int_equal(run_case("A5", piles, 2, 24.0, 0.0, &remaining, &idle_count),
-                     IEMS_EV_BASE_OK);
+    assert_int_equal(run_case("A5", piles, 2, 24.0, 0.0, &remaining, &idle_count), IEMS_EV_BASE_OK);
     assert_close_msg(piles[0].assigned_kw, 7.0, "A5 pile0 idle min");
     assert_close_msg(piles[1].assigned_kw, 7.0, "A5 pile1 idle min, pool not decremented");
     assert_close_msg(remaining, 10.0, "A5 remaining");
@@ -485,14 +482,13 @@ static void test_a7_bounds_and_last_pile(void **state) {
     for (size_t i = 0; i < IEMS_EV_BASE_MAX_PILES - 1; i++) {
         piles[i] = pile_make(true, false, 0.0, 0.0, 0.0, 0.0, 1.0, 0, 0);
     }
-    piles[IEMS_EV_BASE_MAX_PILES - 1] =
-        pile_make(true, false, 5.0, 5.0, 0.0, 5.0, 0.0, 0, 0);
+    piles[IEMS_EV_BASE_MAX_PILES - 1] = pile_make(true, false, 5.0, 5.0, 0.0, 5.0, 0.0, 0, 0);
     double remaining = -1.0;
     uint32_t idle_count = 99;
 
-    assert_int_equal(run_case("A7 last pile", piles, IEMS_EV_BASE_MAX_PILES, 10.0, 0.0,
-                              &remaining, &idle_count),
-                     IEMS_EV_BASE_OK);
+    assert_int_equal(
+        run_case("A7 last pile", piles, IEMS_EV_BASE_MAX_PILES, 10.0, 0.0, &remaining, &idle_count),
+        IEMS_EV_BASE_OK);
     assert_close_msg(piles[IEMS_EV_BASE_MAX_PILES - 1].assigned_kw, 0.0,
                      "A7 last pile reached by the idle loop");
     assert_close_msg(remaining, 10.0, "A7 remaining");
@@ -670,8 +666,8 @@ static void test_a8_legal_edges(void **state) {
     iems_ev_base_pile_t negative_need = pile_make(true, false, -5.0, 0.0, 0.0, 0.0, 1.0, 0, 0);
     remaining = -1.0;
     idle_count = 99;
-    assert_int_equal(run_case("A8 negative need is legal", &negative_need, 1, 10.0, 0.0,
-                              &remaining, &idle_count),
+    assert_int_equal(run_case("A8 negative need is legal", &negative_need, 1, 10.0, 0.0, &remaining,
+                              &idle_count),
                      IEMS_EV_BASE_OK);
     assert_close_msg(negative_need.assigned_kw, 0.0, "A8 negative need assigns nothing");
     assert_close_msg(remaining, 10.0, "A8 negative need remaining");
@@ -701,8 +697,8 @@ static void generate_case(unsigned iter, iems_ev_base_pile_t piles[IEMS_EV_BASE_
                           size_t *count, double *limit_kw, double *offline_kw) {
     static const double kNeed[] = {-6.0, -1.0, 0.0,  1e-9, 0.001, 0.5,  1.0,  2.0,   5.0,
                                    6.0,  7.0,  10.0, 30.0, 50.0,  60.0, 80.0, 100.0, 1000.0};
-    static const double kNonNeg[] = {0.0,  1e-9, 0.001, 0.5,  1.0,   2.0,   5.0,   6.0,
-                                     7.0,  10.0, 30.0,  50.0, 60.0,  80.0,  100.0, 1000.0};
+    static const double kNonNeg[] = {0.0, 1e-9, 0.001, 0.5,  1.0,  2.0,  5.0,   6.0,
+                                     7.0, 10.0, 30.0,  50.0, 60.0, 80.0, 100.0, 1000.0};
     static const int64_t kTimes[] = {-5, -1, 0, 1, 5, 10, 20, 60, 100, 3600};
     const size_t time_count = sizeof(kTimes) / sizeof(kTimes[0]);
 
@@ -783,8 +779,8 @@ static int property_case(unsigned iter) {
 
     if (status1 != IEMS_EV_BASE_OK || status2 != IEMS_EV_BASE_OK) {
         violations++;
-        if (reported++ < 3) printf("property iter=%u status=%d/%d\n", iter, (int)status1,
-                                   (int)status2);
+        if (reported++ < 3)
+            printf("property iter=%u status=%d/%d\n", iter, (int)status1, (int)status2);
     }
     if (remain1 != remain2 || idle1 != idle2) {
         violations++;
@@ -799,8 +795,8 @@ static int property_case(unsigned iter) {
     }
     if ((size_t)idle1 > count) {
         violations++;
-        if (reported++ < 3) printf("property iter=%u idle_count=%u > count=%zu\n", iter, idle1,
-                                   count);
+        if (reported++ < 3)
+            printf("property iter=%u idle_count=%u > count=%zu\n", iter, idle1, count);
     }
     if (fabs(remain1 - ref.remaining) > EPS) {
         violations++;
@@ -821,15 +817,15 @@ static int property_case(unsigned iter) {
         const iems_ev_base_pile_t *pile = &run1[i];
         if (!same_pile_except_assigned(&original[i], pile)) {
             violations++;
-            if (reported++ < 3) printf("property iter=%u pile[%zu] non-assigned field changed\n",
-                                       iter, i);
+            if (reported++ < 3)
+                printf("property iter=%u pile[%zu] non-assigned field changed\n", iter, i);
         }
         if ((!original[i].valid || original[i].offline) &&
             !same_double(pile->assigned_kw, original[i].assigned_kw)) {
             violations++;
             if (reported++ < 3) {
-                printf("property iter=%u pile[%zu] skipped pile assigned %.12f -> %.12f\n", iter,
-                       i, original[i].assigned_kw, pile->assigned_kw);
+                printf("property iter=%u pile[%zu] skipped pile assigned %.12f -> %.12f\n", iter, i,
+                       original[i].assigned_kw, pile->assigned_kw);
             }
         }
         if (!isfinite(pile->assigned_kw)) {

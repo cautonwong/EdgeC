@@ -17,8 +17,8 @@ static int64_t pile_max_time(const iems_ev_base_pile_t *pile) {
 
 /* Descending charge time (v3:43-55); equal times fall back to the original
  * index so ordering is deterministic where v3's qsort is not. */
-static bool precedes(const iems_ev_base_pile_t *a, size_t a_index,
-                     const iems_ev_base_pile_t *b, size_t b_index) {
+static bool precedes(const iems_ev_base_pile_t *a, size_t a_index, const iems_ev_base_pile_t *b,
+                     size_t b_index) {
     const int64_t time_a = pile_max_time(a);
     const int64_t time_b = pile_max_time(b);
     if (time_a != time_b) return time_a > time_b;
@@ -27,9 +27,8 @@ static bool precedes(const iems_ev_base_pile_t *a, size_t a_index,
 
 static bool pile_fields_valid(const iems_ev_base_pile_t *pile) {
     return isfinite(pile->need_kw) && isfinite(pile->rated_kw) && isfinite(pile->min_kw) &&
-           isfinite(pile->assigned_kw) && isfinite(pile->real_power_kw) &&
-           pile->rated_kw >= 0.0 && pile->min_kw >= 0.0 && pile->assigned_kw >= 0.0 &&
-           pile->real_power_kw >= 0.0;
+           isfinite(pile->assigned_kw) && isfinite(pile->real_power_kw) && pile->rated_kw >= 0.0 &&
+           pile->min_kw >= 0.0 && pile->assigned_kw >= 0.0 && pile->real_power_kw >= 0.0;
 }
 
 static double online_assigned_sum(const iems_ev_base_pile_t *piles, size_t count) {
@@ -46,9 +45,8 @@ iems_ev_base_status_t iems_ev_alloc_base(iems_ev_alloc_base_io_t *io) {
     double *remaining_out = io->remaining_kw;
     uint32_t *idle_out = io->idle_count;
 
-    bool bad = io->piles == NULL || io->count > IEMS_EV_BASE_MAX_PILES ||
-               !isfinite(io->limit_kw) || io->limit_kw < 0.0 ||
-               !isfinite(io->offline_total_kw) || io->offline_total_kw < 0.0;
+    bool bad = io->piles == NULL || io->count > IEMS_EV_BASE_MAX_PILES || !isfinite(io->limit_kw) ||
+               io->limit_kw < 0.0 || !isfinite(io->offline_total_kw) || io->offline_total_kw < 0.0;
     for (size_t i = 0; !bad && i < io->count; i++) {
         if (!pile_fields_valid(&io->piles[i])) bad = true;
     }
