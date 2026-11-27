@@ -32,7 +32,6 @@ static int mock_write_async(io_handle_t* h, net_buf_t* buf) {
         memcpy(last_written, buf->b.data, buf->b.len);
         last_written_len = buf->b.len;
     }
-    net_buf_unref(buf);
     return 0;
 }
 
