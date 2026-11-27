@@ -248,6 +248,30 @@ static void test_shadow_mode_env_parse(void **state) {
     assert_int_equal(iems_app_shadow_mode_parse("01", &shadow), -1);
 }
 
+/* IEMS_REST_RAW_IO 只有精确 "1" 才开启；其它值一律关闭，不拒绝启动。 */
+static void test_rest_raw_io_env_parse(void **state) {
+    (void)state;
+    bool enabled = true;
+
+    assert_int_equal(iems_app_rest_raw_io_parse(NULL, &enabled), 0);
+    assert_false(enabled);
+
+    assert_int_equal(iems_app_rest_raw_io_parse("0", &enabled), 0);
+    assert_false(enabled);
+
+    assert_int_equal(iems_app_rest_raw_io_parse("1", &enabled), 0);
+    assert_true(enabled);
+
+    assert_int_equal(iems_app_rest_raw_io_parse("2", &enabled), 0);
+    assert_false(enabled);
+    assert_int_equal(iems_app_rest_raw_io_parse("01", &enabled), 0);
+    assert_false(enabled);
+    assert_int_equal(iems_app_rest_raw_io_parse("TRUE", &enabled), 0);
+    assert_false(enabled);
+    assert_int_equal(iems_app_rest_raw_io_parse("", &enabled), 0);
+    assert_false(enabled);
+}
+
 /* --- REST 管理面：写策略由组合根注入，适配器不读 env --- */
 
 static const edge_tag_meta_t k_rest_meta[] = {
@@ -425,6 +449,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_shadow_execution_port_is_fail_closed, setup, teardown),
         cmocka_unit_test_setup_teardown(test_normal_mode_write_reaches_port_once, setup, teardown),
         cmocka_unit_test_setup_teardown(test_shadow_mode_env_parse, setup, teardown),
+        cmocka_unit_test(test_rest_raw_io_env_parse),
         cmocka_unit_test_setup_teardown(test_shadow_rest_control_writes_denied, rest_setup,
                                         rest_teardown),
         cmocka_unit_test(test_rest_write_policy_defaults_closed),

@@ -68,6 +68,15 @@ typedef struct {
 int iems_app_shadow_mode_parse(const char *raw, bool *out_shadow);
 
 /**
+ * @brief 解析 IEMS_REST_RAW_IO：只有精确 "1" 开启，其它值（含未设）一律关闭。
+ *
+ * @param raw 环境变量原值（可为 NULL）
+ * @param out_enabled 出参：是否开启 REST 原始帧写入口
+ * @return 0（非法值按关闭处理，不拒绝启动）
+ */
+int iems_app_rest_raw_io_parse(const char *raw, bool *out_enabled);
+
+/**
  * @brief 启动 WAL：打开并回放；任一步失败时记录错误并关闭 WAL（明确降级）
  *
  * 只关闭持久化能力，不中断产品启动。
