@@ -470,6 +470,17 @@ static void test_a11_target_max_boundary_and_anti_reflux_equality(void **state) 
     assert_near(ov_step("A11c", &st, 10.0, 20.0, 1001), 24.0, "A11c out");
     want = ov_state(2, 10.0, 14.0, 24.0, false, 2, 20.0, 1001, 0);
     assert_ov_state(&st, &want, "A11c state");
+
+    /* (d) grid == target_max with no early return and arr_max == 13. The
+     * strict > arm skips the over-target branch, so max stays 10, anti stays
+     * false and pcs stays 0; a >= mutation returns 3 and sets anti. The
+     * ticket's M3 names A11(a), but A11(a) returns at the anti-reflux arm
+     * before this branch, so this vector is the direct guard. */
+    st = ov_state(1, 10.0, 10.0, 0.0, false, 0, 0.0, 1000, 0);
+    assert_near(ov_step("A11d", &st, 13.0, 0.0, 1001), 0.0, "A11d out");
+    want = ov_state(2, 10.0, 10.0, 0.0, false, 0, 0.0, 1001, 0);
+    want.arr[2] = 13.0;
+    assert_ov_state(&st, &want, "A11d state");
 }
 
 /* ---------------------------------------------------------------- A12 */
@@ -557,12 +568,25 @@ static void test_bad_config_contract(void **state) {
                      IEMS_BESS_EXPANSION_BAD_CONFIG);
     assert_ov_state(&ov, &ov_before, "bad ov null out");
 
-    /* Composition: a null output is rejected and an inactive tick still
-     * reports 0. */
+    /* Composition: a null output is rejected, invalid inputs are rejected even
+     * while inactive, and an inactive tick still reports 0 without touching
+     * either state. */
     bool config_error = true;
+    double power = 7.0;
     assert_int_equal(iems_bess_expansion_power_step(&ramp, &ov, true, 10.0, 15.0, false, 8.0, 100.0,
                                                     0.0, 1000, NULL, &config_error),
                      IEMS_BESS_EXPANSION_BAD_CONFIG);
+    assert_int_equal(iems_bess_expansion_power_step(NULL, &ov, true, 10.0, 15.0, false, 8.0, 100.0,
+                                                    0.0, 1000, &power, &config_error),
+                     IEMS_BESS_EXPANSION_BAD_CONFIG);
+    assert_near(power, 0.0, "bad composition out");
+    power = 7.0;
+    assert_int_equal(iems_bess_expansion_power_step(&ramp, &ov, false, 10.0, 15.0, false, NAN, 100.0,
+                                                    0.0, 1000, &power, &config_error),
+                     IEMS_BESS_EXPANSION_BAD_CONFIG);
+    assert_near(power, 0.0, "bad inactive composition out");
+    assert_true(ramp_equal(&ramp, &ramp_before));
+    assert_ov_state(&ov, &ov_before, "bad composition state");
 }
 
 /* ---------------------------------------------------------------- A13 */

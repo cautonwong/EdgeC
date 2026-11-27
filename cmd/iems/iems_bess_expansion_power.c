@@ -186,7 +186,9 @@ iems_bess_expansion_status_t iems_bess_expansion_power_step(
     double *out_expansion_power_kw, bool *out_config_error) {
     if (out_expansion_power_kw != NULL) *out_expansion_power_kw = 0.0;
     if (out_config_error != NULL) *out_config_error = false;
-    if (out_expansion_power_kw == NULL || out_config_error == NULL) {
+    if (ramp == NULL || overload == NULL || out_expansion_power_kw == NULL ||
+        out_config_error == NULL || !isfinite(cfg_target_kw) || !isfinite(max_load_limit_kw) ||
+        !isfinite(grid_kw) || !isfinite(pcs_max_kw) || !isfinite(pcs_output_kw)) {
         return IEMS_BESS_EXPANSION_BAD_CONFIG;
     }
     if (!active) return IEMS_BESS_EXPANSION_OK; /* v3:484, states stay untouched */
