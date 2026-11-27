@@ -195,10 +195,18 @@ iems_td_decision_t iems_td_evaluate(const iems_td_config_t *cfg, const iems_td_s
         decision.next_state.demand_action = next_action;
         decision.demand_active = demand_target != 0.0;
         /* Demand raises discharge freely and deepens a non-discharging baseline
-         * toward charge; it never flips an active TOU discharge into charge. */
+         * toward charge; it never flips an active TOU discharge into charge.
+         * A positive raise needs SOC above the floor: at or below it the raise
+         * is infeasible, so the TOU baseline (possibly charging) survives. */
         if (demand_target > 0.0 && demand_target > target) {
-            target = demand_target;
-            decision.reason = IEMS_TD_REASON_DEMAND_DISCHARGE;
+            if (in->soc_pct > soc_floor) {
+                target = demand_target;
+                decision.reason = IEMS_TD_REASON_DEMAND_DISCHARGE;
+            } else if (target == 0.0) {
+                /* A zero baseline still reports the block instead of the
+                 * period reason; a charge baseline keeps its TOU reason. */
+                decision.reason = IEMS_TD_REASON_SOC_LIMIT;
+            }
         } else if (demand_target < 0.0 && target <= 0.0 && demand_target < target) {
             target = demand_target;
             decision.reason = IEMS_TD_REASON_DEMAND_CHARGE;

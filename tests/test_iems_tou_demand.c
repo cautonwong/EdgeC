@@ -675,6 +675,36 @@ static void test_coordinator_demand_flag(void** state) {
     assert_float_equal(coord.target_pcs_power_kw, 100.0, 1e-6);
 }
 
+static void test_coordinator_demand_does_not_override_charge_at_floor(void** state) {
+    (void)state;
+
+    iems_tou_planner_t planner;
+    iems_coordinator_setup_default_tou(&planner);
+
+    /* 12:00 TOU charge -80. Net 600 > limit 500 raises demand to +100. At or
+     * below the 10% floor the raise is infeasible, so the TOU charge survives;
+     * the pre-convergence coordinator skipped the raise there. */
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    int rc = iems_coordinator_evaluate_cycle(&coord, 600.0, 0.0, 600.0, 0.0, 5.0, 12, 0,
+                                             &planner);
+    assert_int_equal(rc, 0);
+    assert_float_equal(coord.target_pcs_power_kw, -80.0, 1e-6);
+    assert_false(coord.is_demand_shaving_active);
+
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    rc = iems_coordinator_evaluate_cycle(&coord, 600.0, 0.0, 600.0, 0.0, 10.0, 12, 0, &planner);
+    assert_int_equal(rc, 0);
+    assert_float_equal(coord.target_pcs_power_kw, -80.0, 1e-6);
+
+    /* One tenth above the floor the raise is allowed and wins over the charge. */
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    rc = iems_coordinator_evaluate_cycle(&coord, 600.0, 0.0, 600.0, 0.0, 10.1, 12, 0, &planner);
+    assert_int_equal(rc, 0);
+    assert_float_equal(coord.target_pcs_power_kw, 100.0, 1e-6);
+    assert_true(coord.is_demand_shaving_active);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_period_boundaries),
@@ -695,6 +725,7 @@ int main(void) {
         cmocka_unit_test(test_coordinator_envelope),
         cmocka_unit_test(test_coordinator_zero_length_slot),
         cmocka_unit_test(test_coordinator_demand_flag),
+        cmocka_unit_test(test_coordinator_demand_does_not_override_charge_at_floor),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
