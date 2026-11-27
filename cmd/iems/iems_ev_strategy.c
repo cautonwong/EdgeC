@@ -37,9 +37,8 @@ static iems_strategy_result_t ev_step(void *self, const iems_strategy_input_t *i
     if (in->cfg->u.ev.target_kw > 0.0) {
         cfg.active_cfg.expansion_start_kw = in->cfg->u.ev.target_kw;
     }
-    const double grid_threshold_kw = in->cfg->u.ev.max_load_kw > 0.0
-                                         ? in->cfg->u.ev.max_load_kw
-                                         : ctx->grid_threshold_kw;
+    const double grid_threshold_kw =
+        in->cfg->u.ev.max_load_kw > 0.0 ? in->cfg->u.ev.max_load_kw : ctx->grid_threshold_kw;
     const iems_ev_phase_input_t phase_in = {
         .cp_current_kw = in->system.ev_p_kw,
         .cp_max_kw = ctx->cp_max_kw,
@@ -51,8 +50,7 @@ static iems_strategy_result_t ev_step(void *self, const iems_strategy_input_t *i
         .grid_power_stable = ctx->grid_power_stable,
         .now_ms = in->clock.ts_ms,
     };
-    const iems_ev_phase_decision_t decision =
-        iems_ev_phase_evaluate(&cfg, &ctx->phase, &phase_in);
+    const iems_ev_phase_decision_t decision = iems_ev_phase_evaluate(&cfg, &ctx->phase, &phase_in);
     ctx->phase = decision.next_state;
     if (decision.status != IEMS_EV_PHASE_OK) {
         out->result = IEMS_STRAT_BAD_CONFIG;

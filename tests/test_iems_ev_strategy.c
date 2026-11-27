@@ -97,15 +97,16 @@ static iems_strategy_result_t step(const char *tag, fixture_t *f, iems_strategy_
     const iems_ev_phase_t prev_phase = f->ctx.phase.phase;
     const iems_strategy_t *s = iems_ev_strategy(&f->ctx);
     iems_strategy_result_t rc = s->ops->step(s->self, &f->in, out);
-    printf("%s enabled={ctx=%d ev=%d auto=%d} in={cp=%.3f grid=%.3f apparent=%.3f "
-           "thr=%.3f expand=%.3f} ovr={max_load=%.3f target=%.3f} -> rc=%d "
-           "phase=%d->%d mask=0x%x ev=%.3f reason=%s ts=%" PRIu64 "\n",
-           tag, (int)f->ctx.enabled, (int)f->cfg.u.ev.enable, (int)f->in.auto_mode,
-           f->in.system.ev_p_kw, f->in.grid.p_kw, f->ctx.grid_apparent_kw,
-           resolved_threshold(f), f->ctx.phase_cfg.active_cfg.expansion_start_kw,
-           f->cfg.u.ev.max_load_kw, f->cfg.u.ev.target_kw, (int)rc, (int)prev_phase,
-           (int)f->ctx.phase.phase, out->setpoints.valid_mask, out->setpoints.ev_limit_kw,
-           out->reason != NULL ? out->reason : "(null)", out->setpoints.ts_ms);
+    printf(
+        "%s enabled={ctx=%d ev=%d auto=%d} in={cp=%.3f grid=%.3f apparent=%.3f "
+        "thr=%.3f expand=%.3f} ovr={max_load=%.3f target=%.3f} -> rc=%d "
+        "phase=%d->%d mask=0x%x ev=%.3f reason=%s ts=%" PRIu64 "\n",
+        tag, (int)f->ctx.enabled, (int)f->cfg.u.ev.enable, (int)f->in.auto_mode,
+        f->in.system.ev_p_kw, f->in.grid.p_kw, f->ctx.grid_apparent_kw, resolved_threshold(f),
+        f->ctx.phase_cfg.active_cfg.expansion_start_kw, f->cfg.u.ev.max_load_kw,
+        f->cfg.u.ev.target_kw, (int)rc, (int)prev_phase, (int)f->ctx.phase.phase,
+        out->setpoints.valid_mask, out->setpoints.ev_limit_kw,
+        out->reason != NULL ? out->reason : "(null)", out->setpoints.ts_ms);
     return rc;
 }
 
@@ -135,8 +136,7 @@ static void assert_state_unchanged(const iems_ev_phase_state_t *before,
     assert_memory_equal(after, before, sizeof *before);
 }
 
-static bool phase_state_equal(const iems_ev_phase_state_t *a,
-                              const iems_ev_phase_state_t *b) {
+static bool phase_state_equal(const iems_ev_phase_state_t *a, const iems_ev_phase_state_t *b) {
     return a->phase == b->phase && a->trigger.active == b->trigger.active &&
            a->trigger.trigger == b->trigger.trigger &&
            a->trigger.trigger_since_ms == b->trigger.trigger_since_ms &&
@@ -497,8 +497,7 @@ static void test_a8_property_10k(void **unused) {
             f.cfg.u.ev.target_kw = rng_between(100.0, 1000.0);
             overrides++;
         }
-        f.ctx.grid_threshold_kw =
-            (rng_next() % 20u == 0) ? NAN : rng_between(800.0, 1100.0);
+        f.ctx.grid_threshold_kw = (rng_next() % 20u == 0) ? NAN : rng_between(800.0, 1100.0);
         f.ctx.cp_max_kw = rng_between(0.0, 600.0);
         f.ctx.max_grid_kw = rng_between(0.0, 1000.0);
         f.ctx.grid_apparent_kw = rng_between(0.0, 1400.0);
@@ -535,12 +534,10 @@ static void test_a8_property_10k(void **unused) {
         memset(&out, 0xA5, sizeof out);
         iems_strategy_result_t rc = s->ops->step(s->self, &f.in, &out);
 
-        const bool mask_ok = out.setpoints.valid_mask == 0u ||
-                             out.setpoints.valid_mask == EV_BIT;
+        const bool mask_ok = out.setpoints.valid_mask == 0u || out.setpoints.valid_mask == EV_BIT;
         property_check(mask_ok, tick, "mask is 0 or EV_LIMIT");
         property_check(out.setpoints.pcs_p_kw == 0.0 && out.setpoints.pcs_q_kvar == 0.0 &&
-                           out.setpoints.pv_limit_kw == 0.0 &&
-                           out.setpoints.pf_target == 0.0,
+                           out.setpoints.pv_limit_kw == 0.0 && out.setpoints.pf_target == 0.0,
                        tick, "P/Q/PV/PF untouched");
         property_check(rc == out.result, tick, "return code mirrors out->result");
         property_check(out.setpoints.ts_ms == now, tick, "ts is clock.ts_ms");
@@ -577,12 +574,10 @@ static void test_a8_property_10k(void **unused) {
             disabled_ticks++;
             property_check(rc == IEMS_STRAT_IDLE, tick, "disabled tick is IDLE");
         }
-        if (before.phase == IEMS_EV_PHASE_INACTIVE &&
-            f.ctx.phase.phase == IEMS_EV_PHASE_ACTIVE) {
+        if (before.phase == IEMS_EV_PHASE_INACTIVE && f.ctx.phase.phase == IEMS_EV_PHASE_ACTIVE) {
             entries++;
         }
-        if (before.phase == IEMS_EV_PHASE_ACTIVE &&
-            f.ctx.phase.phase == IEMS_EV_PHASE_INACTIVE) {
+        if (before.phase == IEMS_EV_PHASE_ACTIVE && f.ctx.phase.phase == IEMS_EV_PHASE_INACTIVE) {
             exits++;
         }
 
@@ -602,10 +597,10 @@ static void test_a8_property_10k(void **unused) {
         }
     }
 
-    printf("property: 10000 ticks, ok=%d idle=%d bad_config=%d enabled=%d disabled=%d "
-           "overrides=%d entries=%d exits=%d, 0 violations\n",
-           ok_ticks, idle_ticks, bad_ticks, enabled_ticks, disabled_ticks, overrides, entries,
-           exits);
+    printf(
+        "property: 10000 ticks, ok=%d idle=%d bad_config=%d enabled=%d disabled=%d "
+        "overrides=%d entries=%d exits=%d, 0 violations\n",
+        ok_ticks, idle_ticks, bad_ticks, enabled_ticks, disabled_ticks, overrides, entries, exits);
     property_check(ok_ticks > 0, -1, "generator reached OK");
     property_check(idle_ticks > 0, -1, "generator reached IDLE");
     property_check(bad_ticks > 0, -1, "generator reached BAD_CONFIG");
