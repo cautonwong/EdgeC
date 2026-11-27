@@ -358,6 +358,17 @@ static void test_property_10k(void **state) {
                              ? q_edges[lcg_next(&seed) % 8u]
                              : (double)((int32_t)(lcg_next(&seed) % 2001u) - 1000) / 100.0;
 
+        /* Force the two coverage blind spots: an in_band=false tick kills a
+         * dropped in_band term, and an exact settle-cap tick kills < -> <= at
+         * elapsed == settle_max_s. */
+        if (i % 5 == 0) in.in_band = false;
+        if (i % 11 == 0 && st.settle_since_s != 0) {
+            in.settled = false;
+            in.q_cmd_model = 5.0;
+            in.now_s = st.settle_since_s + cfg.settle_max_s;
+            now = in.now_s;
+        }
+
         bool invalid = (i % 997) == 996;
         if (invalid) {
             if (i % 2 == 0) cfg.settle_max_s = 0;

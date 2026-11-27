@@ -30,8 +30,11 @@
  * windows are strict: elapsed == hold_s closes the hold gate (v3 :750 `<`),
  * elapsed == settle_max_s times out the settle gate (v3 :760 `<`). The
  * |q_cmd_model| <= 0.1 first-dispatch exemption is v3 :756-757; exactly 0.1
- * skips the settle gate. hold_s == 0 is legal and disables the hold gate
- * (v3 clamps hold_time_s into [1, 30], so 0 exists only in this API).
+ * skips the settle gate. hold_s == 0 is legal and disables only the hold gate
+ * (v3 clamps hold_time_s into [1, 30], so 0 exists only in this API); the
+ * settle gate still applies. The caller must pass now_s >= 1, as v3's
+ * time(NULL) never returns 0; at now_s == 0 the 0 sentinel defers arming the
+ * settle timer to the next tick.
  *
  * Clock rollback: v3 keeps signed time_t timers, so now_s < since makes the
  * difference negative and smaller than hold_s/settle_max_s; the gate stays

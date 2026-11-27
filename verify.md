@@ -198,11 +198,11 @@ Last lines, raw logs `guard-check_*.log`:
    returns HOLD on rollback. Ticket rule 6 says `hold_s == 0` is legal and the
    hold period never takes effect, and its parenthetical "elapsed < 0
    impossible" is wrong under signed `time_t`. The implementation gives rule
-   6 precedence and guards with `hold_s > 0`, so a rollback with `hold_s == 0`
-   returns PROCEED (`A7-hold-0-rollback`). v3 clamps `hold_time_s` into
+   6 precedence and guards with `hold_s > 0`, so the hold gate never fires
+   with `hold_s == 0`; a rollback tick can still return WAIT_SETTLE when the
+   settle gate applies (`A7-hold-0-rollback`). v3 clamps `hold_time_s` into
    `[1, 30]` (`strategy_pf_ctrl.c:117-119`), so no v3-reachable state differs.
-   The operator should confirm this reading. The alternative is to treat
-   `hold_since != 0` alone as the HOLD condition on rollback.
+   The ticket and header now state this scoping.
 
 2. Diff size. 661 inserted lines across five files (`iems_pf_gate.c` 52,
    `iems_pf_gate.h` 96, `test_iems_pf_gate.c` 509, two CMake lines). The
@@ -237,3 +237,29 @@ Last lines, raw logs `guard-check_*.log`:
 - `/tmp/iems-p5-03c-pf-gate/wt/tests/CMakeLists.txt` (add test target)
 - `/tmp/p5-03c-pf-gate-verify/` (red, green, guard, mutation and independent
   arithmetic logs)
+
+## Fix round 2026-11-28: property-generator coverage
+
+Interrogation found no module defect (2.73M-case differential, 0 mismatches)
+but confirmed two blind spots in the A9 generator:
+
+- It never emitted `in_band=false` (the LCG parity fixed the bit), so the
+  property alone did not kill a mutation that drops the `in_band` term.
+- It never emitted `elapsed == settle_max_s`, so it did not kill `<` -> `<=`.
+
+The generator now forces `in_band=false` every 5th tick (2023 ticks in the
+run) and an exact settle-cap tick every 11th tick when a timer is armed.
+Both previously surviving mutants now fail `test_property_10k` in addition to
+their direct tests:
+
+```
+m20_drop_in_band   FAILED test_convergence_exit, test_property_10k
+m17_settle_le      FAILED test_settle_boundary, test_property_10k
+restored 9/9 rc=0
+```
+
+Also scoped the ticket/header `hold_s == 0` + rollback wording: the hold gate
+never fires, but the settle gate may still return WAIT_SETTLE. Documented that
+`now_s` must be >= 1 because 0 is the sentinel. Module code unchanged. Logs
+under `/tmp/p5-03c-pf-gate-verify/fix-coverage-*.log` and
+`mutation-coverage-*.log`.
