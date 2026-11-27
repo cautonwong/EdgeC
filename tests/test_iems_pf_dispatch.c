@@ -6,16 +6,18 @@
  * iems_v3 strategy_pf_ctrl.c:414-445, not from a run of the implementation:
  *
  *   q_cmd_model = alloc.actual_q
- *   q_last_cmd  = q_cmd_model * iems_pf_gain_effective(gain)
+ *   q_last_cmd  = q_cmd_model * dispatch_scale(gain)
  *   max_abs_pct = alloc.max_abs_pct (OK/NO_DISPATCH only)
- *   effective(gain) = 2.0 until identified, then max(plant_gain_id, 0.5)
+ *   dispatch_scale(gain) = max(plant_gain_id, 0.5); init 1.0; NULL reads as 1.0
+ *                          (v3 :433-437 uses g_use=max(plant_gain_id,MIN), not
+ *                          the pre-identification effective gain MAX)
  *
  * Hand-computed goldens:
  *   A1 two c=10 units, q=10, gain unidentified -> alloc 50/50, actual 10,
- *      q_cmd 10, q_last 10*2.0 = 20, max 50
+ *      q_cmd 10, q_last 10*1.0 = 10, max 50
  *   A2 identified gain 0.98                    -> q_last 10*0.98 = 9.8
  *   A3 q_avail 4                               -> alloc pct 20/20, actual 4,
- *      q_cmd 4, q_last 4*2.0 = 8, clipped
+ *      q_cmd 4, q_last 4*1.0 = 4, clipped
  *   A4 three failed units                      -> NO_DISPATCH, q_cmd/q_last 0
  *   A5 p_max 0                                 -> NO_CAPACITY, q_cmd/q_last 0
  *
@@ -42,11 +44,18 @@
 static const iems_pf_alloc_unit_t UNIT10 = {
     .weight = 1.0, .p_max_kw = 10.0, .p_cur_kw = 0.0, .eligible = true, .failed = false};
 
+/* v3 :433-437: q_last_cmd uses max(plant_gain_id, 0.5), initial 1.0. */
+static double dispatch_scale(const iems_pf_gain_state_t *gain) {
+    if (!gain) return IEMS_PF_GAIN_INIT;
+    if (!isfinite(gain->plant_gain_id)) return IEMS_PF_GAIN_MIN;
+    return gain->plant_gain_id > IEMS_PF_GAIN_MIN ? gain->plant_gain_id : IEMS_PF_GAIN_MIN;
+}
+
 static void dump_case(const char *tag, const iems_pf_gain_state_t *gain,
                       const iems_pf_dispatch_result_t *r) {
     printf("[%s] alloc_status=%d actual(q_cmd)=%.17g g_use=%.17g q_last=%.17g"
            " max_abs=%.17g ok=%u failed=%u clipped=%d\n",
-           tag, (int)r->alloc_status, r->q_cmd_model, iems_pf_gain_effective(gain),
+           tag, (int)r->alloc_status, r->q_cmd_model, dispatch_scale(gain),
            r->q_last_cmd, r->max_abs_pct, (unsigned)r->dispatch_ok,
            (unsigned)r->dispatch_failed, (int)r->clipped);
 }
@@ -63,7 +72,7 @@ static void assert_dispatch(const iems_pf_dispatch_result_t *r, iems_pf_alloc_st
     assert_int_equal(r->clipped, clipped);
 }
 
-/* A1: unidentified gain reads as MAX (2.0); q_last is 2x the model command. */
+/* A1: unidentified gain keeps v3's initial plant gain 1.0; q_last is 1x the model command. */
 static void test_unidentified_gain(void **state) {
     (void)state;
     const iems_pf_alloc_unit_t units[2] = {UNIT10, UNIT10};
@@ -72,17 +81,17 @@ static void test_unidentified_gain(void **state) {
 
     iems_pf_dispatch_result_t r = iems_pf_dispatch_plan(units, 2, &gain, 10.0, 0.0, out);
     dump_case("A1", &gain, &r);
-    printf("[A1] expect pct 50/50, actual 10, g_use 2.0, q_cmd 10, q_last 20, max 50\n");
+    printf("[A1] expect pct 50/50, actual 10, g_use 1.0, q_cmd 10, q_last 10, max 50\n");
     assert_double_near(out[0].pct, 50.0, EPS);
     assert_double_near(out[1].pct, 50.0, EPS);
     assert_double_near(out[0].actual_q, 5.0, EPS);
     assert_double_near(out[1].actual_q, 5.0, EPS);
-    assert_dispatch(&r, IEMS_PF_ALLOC_OK, 10.0, 20.0, 50.0, 2, 0, false);
+    assert_dispatch(&r, IEMS_PF_ALLOC_OK, 10.0, 10.0, 50.0, 2, 0, false);
 
     /* Pure and deterministic: the same inputs give the same fields and the
      * caller's gain state is untouched. */
     iems_pf_dispatch_result_t again = iems_pf_dispatch_plan(units, 2, &gain, 10.0, 0.0, out);
-    assert_dispatch(&again, IEMS_PF_ALLOC_OK, 10.0, 20.0, 50.0, 2, 0, false);
+    assert_dispatch(&again, IEMS_PF_ALLOC_OK, 10.0, 10.0, 50.0, 2, 0, false);
     assert_double_near(gain.plant_gain_id, IEMS_PF_GAIN_INIT, EPS);
     assert_int_equal(gain.gain_ever_id, false);
 }
@@ -109,12 +118,12 @@ static void test_q_avail_clip(void **state) {
 
     iems_pf_dispatch_result_t r = iems_pf_dispatch_plan(units, 2, &gain, 10.0, 4.0, out);
     dump_case("A3", &gain, &r);
-    printf("[A3] expect pct 20/20, actual 4, q_cmd 4, q_last 4*2.0=8, clipped 1\n");
+    printf("[A3] expect pct 20/20, actual 4, q_cmd 4, q_last 4*1.0=4, clipped 1\n");
     assert_double_near(out[0].pct, 20.0, EPS);
     assert_double_near(out[1].pct, 20.0, EPS);
     assert_double_near(out[0].actual_q, 2.0, EPS);
     assert_double_near(out[1].actual_q, 2.0, EPS);
-    assert_dispatch(&r, IEMS_PF_ALLOC_OK, 4.0, 8.0, 20.0, 2, 0, true);
+    assert_dispatch(&r, IEMS_PF_ALLOC_OK, 4.0, 4.0, 20.0, 2, 0, true);
 }
 
 /* A4: capacity exists but every unit failed: NO_DISPATCH, no command. */
@@ -177,7 +186,7 @@ static void test_bad_input(void **state) {
     assert_dispatch(&r, IEMS_PF_ALLOC_BAD_CONFIG, 0.0, 0.0, 0.0, 0, 0, false);
 }
 
-/* A7: a NULL gain state means the effective gain is MAX, like iems_pf_gain. */
+/* A7: a NULL gain state reads as v3's initialized state, plant gain 1.0. */
 static void test_null_gain(void **state) {
     (void)state;
     const iems_pf_alloc_unit_t units[2] = {UNIT10, UNIT10};
@@ -185,9 +194,8 @@ static void test_null_gain(void **state) {
 
     iems_pf_dispatch_result_t r = iems_pf_dispatch_plan(units, 2, NULL, 10.0, 0.0, out);
     dump_case("A7", NULL, &r);
-    printf("[A7] expect NULL gain -> g_use 2.0, q_cmd 10, q_last 20\n");
-    assert_double_near(iems_pf_gain_effective(NULL), IEMS_PF_GAIN_MAX, EPS);
-    assert_dispatch(&r, IEMS_PF_ALLOC_OK, 10.0, 20.0, 50.0, 2, 0, false);
+    printf("[A7] expect NULL gain -> g_use 1.0, q_cmd 10, q_last 10\n");
+    assert_dispatch(&r, IEMS_PF_ALLOC_OK, 10.0, 10.0, 50.0, 2, 0, false);
 }
 
 /* A8: 10k random plans; the alloc result is the reference, the dispatch
@@ -277,7 +285,7 @@ static void test_property_10k(void **state) {
         for (size_t i = 0; i < count; i++) {
             if (out[i].pct != ref_out[i].pct || out[i].actual_q != ref_out[i].actual_q) bad = true;
         }
-        double g_use = iems_pf_gain_effective(gain);
+        double g_use = dispatch_scale(gain);
         if (ref_st == IEMS_PF_ALLOC_OK || ref_st == IEMS_PF_ALLOC_NO_DISPATCH) {
             if (r.q_cmd_model != ref.actual_q || r.max_abs_pct != ref.max_abs_pct ||
                 r.dispatch_ok != ref.dispatch_ok || r.dispatch_failed != ref.dispatch_failed ||

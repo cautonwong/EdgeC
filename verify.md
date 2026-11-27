@@ -239,3 +239,48 @@ pinned.` (the raw logs prefix each with a check mark). Logs:
 - `/tmp/iems-p5-03c-pf-dispatch/wt/tests/test_iems_pf_dispatch.c` (new tests)
 - `/tmp/iems-p5-03c-pf-dispatch/wt/cmd/iems/CMakeLists.txt` (add source)
 - `/tmp/iems-p5-03c-pf-dispatch/wt/tests/CMakeLists.txt` (add test target)
+
+## Fix round 2026-11-28: q_last gain is the v3 dispatch clamp, not effective
+
+The PF composition audit found that `q_last_cmd` used
+`iems_pf_gain_effective(gain)`, which is 2.0 before the first identification.
+v3 computes `g_use = max(plant_gain_id, 0.5)` at `strategy_pf_ctrl.c:433-437`
+with `plant_gain_id` initialized to 1.0 (`:948`), so the pre-ID scale is 1.0,
+not 2.0. q_last feeds `q_load = q_pcc + q_last` and the landing prediction, so
+the old value changed control behavior, not only telemetry. The ticket itself
+carried the wrong formula.
+
+Fix: `dispatch_scale(gain) = max(plant_gain_id, 0.5)`, NULL reads as 1.0,
+non-finite as 0.5. Goldens: A1 10 (was 20), A3 4 (was 8), A7 10 (was 20); A2
+9.8 unchanged.
+
+Red first (corrected tests, old module):
+
+```
+[A1] actual(q_cmd)=10 g_use=1 q_last=20 | expect q_last 10
+[  FAILED  ] test_unidentified_gain
+[A3] actual(q_cmd)=4 g_use=1 q_last=8 | expect q_last 4
+[  FAILED  ] test_q_avail_clip
+```
+
+Green after the fix:
+
+```
+[A1] g_use=1 q_last=10
+[A2] g_use=0.98 q_last=9.8
+[A3] g_use=1 q_last=4
+[A7] NULL gain -> g_use=1 q_last=10
+[A8] property 10k: counterexamples=0
+[  PASSED  ] 8 test(s).
+```
+
+Mutations (red, restored green):
+
+```
+old_effective  FAILED test_unidentified_gain   (use iems_pf_gain_effective)
+fixed_one      FAILED test_identified_gain      (return 1.0 always)
+null_min       FAILED test_null_gain            (NULL reads 0.5)
+```
+
+Five guards on the fixed tree: all rc=0. Logs under
+`/tmp/p5-03c-pf-dispatch-verify/fix-*.log` and `mutation-*.log`.
