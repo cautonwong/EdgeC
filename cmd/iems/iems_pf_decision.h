@@ -39,14 +39,8 @@
  * clears q_last with it. The returned q_target is the actual command, not a
  * delta, so the caller publishes it on every evaluation.
  *
- * Q target (v3 strategy_pf_ctrl.c:163-193, meter coordinates):
- *
- *   sigma    = pf_target >= 0 ? +1 : -1
- *   qt       = |P| * tan(acos(min(|pf_target|, 1)))
- *   q_tol    = min(0.5 * qt, 0.30)
- *   q_edge   = qt - q_tol
- *   q_ref    = clip(q_pcc * sigma, -q_edge, +q_edge)
- *   q_target = q_ref * sigma
+ * The Q target and band come from iems_pf_target_calculate() (declared
+ * below), the single copy of v3 strategy_pf_ctrl.c:167-204.
  *
  * The band is symmetric in the sigma-aligned frame: in band means
  * |q_pcc * sigma| <= qt. A RUNNING q_target is |q_target| <= q_edge <= qt and
@@ -135,6 +129,41 @@ typedef struct {
     double pf;
     bool meter_online;
 } iems_pf_input_t;
+
+/* P5-03c: v3 pf_calculate_target (strategy_pf_ctrl.c:167-204) as one pure
+ * function. This is the single copy of the target/band/q_need math; this
+ * module's evaluator and the RUNNING cycle/gate consumers call it instead of
+ * repeating the arithmetic.
+ *
+ *   pf_target = resolve_pf_target(cfg->pf_target)
+ *               non-finite -> +0.97; |pf_target| outside [0.8, 1.0] ->
+ *               +/-0.97 with the sign kept (this module's existing rule)
+ *   sigma     = pf_target >= 0 ? +1 : -1
+ *   qt        = |P| * tan(acos(clip(|pf_target|, 0.01, 1.0)))
+ *   q_tol     = min(0.5 * qt, 0.30)
+ *   band      = [-qt, +qt]
+ *   q_ref     = clip(q_pcc * sigma, -(qt - q_tol), +(qt - q_tol))
+ *   q_target  = q_ref * sigma
+ *   q_need    = q_pcc - q_target
+ *
+ * valid is false only when cfg or in is NULL or P/Q is non-finite; every
+ * numeric field is then 0. A non-finite pf does not invalidate the result
+ * (the math never reads it), and a non-finite pf_target goes through the
+ * resolver above. No IO, clock, global or allocation: the same cfg/in always
+ * yields the same fields. */
+typedef struct {
+    bool valid;
+    double sigma;     /* sign(resolved pf_target) */
+    double qt;        /* |P| * tan(acos(clip(|pf_target|, 0.01, 1.0))) */
+    double q_tol;     /* min(0.5*qt, 0.30) */
+    double q_band_lo; /* -qt */
+    double q_band_hi; /* +qt */
+    double q_ref;     /* clip(q_pcc*sigma, -(qt-q_tol), +(qt-q_tol)) */
+    double q_target;  /* q_ref * sigma */
+    double q_need;    /* q_pcc - q_target */
+} iems_pf_target_t;
+
+iems_pf_target_t iems_pf_target_calculate(const iems_pf_cfg_t *cfg, const iems_pf_input_t *in);
 
 typedef struct {
     iems_pf_status_t state;

@@ -1,261 +1,271 @@
-# P5-03c slice EV-active verify: pure live-v3 ACTIVE/STABLE adjust machine (2026-11-28 night batch)
+# P5-03c slice PF-target verify: one pure target/band/q_need helper (2026-11-28 night batch)
 
-Worktree `/tmp/iems-p5-03c-ev-active/wt`, branch `worktree-P5-03c-ev-active`,
-base `integration-night-2026-11-27` `a54119e3`. Not pushed, not merged.
+Worktree `/tmp/iems-p5-03c-pf-target/wt`, branch `worktree-P5-03c-pf-target`,
+base `integration-night-2026-11-27` `8d48e1703f0e669342c80b603d8b08c6af87d4b0`.
+Not pushed, not merged.
 
-- Red commit `e397203f0abdbbf13142edc2521d3d2290057f8c` (`e397203f`):
-  contract header, stub, A1-A10 tests, both CMake registrations.
-- Green commit `e223f0ec1e5cc44442206b672bd5df8f3da5c94f` (`e223f0ec`):
-  state-machine implementation, plus the BAD_CONFIG test comparing state
-  fields instead of struct padding.
-- Format commit `2a593073b88086db2c065f6e09fe5f073034142c` (`2a593073`):
-  clang-format only, focused ctest re-run green. This verify file is the
-  commit after it.
+- Red commit `ccc19d90ba0af2980cd40eeeafa4c08a6af4f9af` (`ccc19d90`):
+  `iems_pf_target_t` contract, `iems_pf_target_calculate()` stub returning
+  all zeros, four new test functions (A1-A8), clang-format.
+- Green commit `8ca6e580f861f6e798f9670be90d000eecc9768b` (`8ca6e580`):
+  helper implementation and `iems_pf_evaluate()` taking the band and
+  q_target from it.
+- Evidence commit follows this file; it also fixes the one test comment that
+  still quoted the pre-correction resolver floor. Worktree clean.
 
 ## Goal
 
-Migrate only the ACTIVE arm of live v3
-`src/ems/strategy/strategy_chargingpile.c:690-807` to a pure
-`iems_ev_active_evaluate(cfg, state, input)`: per tick start from
-`prev_target_kw`, derive `p_diff = max(cp_max - cp_cur, 0)`, then apply
-overload first, the 8 s up latch with an adjust-only max clamp, the 60 s down
-latch at the deadband midpoint with a min clamp, the 10 s deadband stable
-timer, and the 10 s exit latch that emits `min_limit_kw` with
-`to_inactive=true`. INACTIVE trigger, overload latch, BESS state, pile
-allocation and IO stay out.
+Extract v3 `pf_calculate_target` (`src/ems/strategy/strategy_pf_ctrl.c:167-204`)
+from `iems_pf_decision.c` into one public pure function so the decision and
+the later RUNNING cycle/gate share one copy of the math. `iems_pf_evaluate()`
+keeps its state machine, reasons and q_last hold exactly; only the source of
+`q_target` and the in-band test changes. No new behavior.
 
-## Live v3 source and corrected branch mapping
+## Live v3 source and formulas
 
-`/home/edge/iems_v3/src/ems/strategy/strategy_chargingpile.c`:
-
-- `:625-629` add floor 3.0, reduce fallback 7.0 below the clamped add.
-- `:643-648` ratio outside (0,1] becomes 1.0.
-- `:690-697` target starts at `prev_target_power`; `p_diff` floored at 0;
-  `adjust_enable = bess_active ? grid_power_stable : true`.
-- `:701-720` overload branch first, clears up/down/stable, adjusts from
-  `floor(max_grid - expansion_start)`, floors at 0 and clamps the target at
-  the min only.
-- `:722-746` `p_diff < add` up latch, 8000 ms, adjust clamped to max, target
-  is `cp_cur + adjust` and is NOT clamped to max.
-- `:747-771` `p_diff > reduce` down latch, 60000 ms, midpoint
-  `(add + reduce) / 2`, target floored at min.
-- `:772-781` else arm clears up/down, stable after 10000 ms.
-- `:783-806` exit latch at `cp <= 1.0`, 10000 ms, target min; cp > 1.0
-  clears it.
-- `:813` unconditional `prev_target_power = target_power`.
-
-Branch mapping after the ticket correction: the deadband is `[add, reduce]`,
-so `p_diff = 4 < add = 5` takes the UP branch, not STABLE. A1 therefore uses
-`cp_max=107` (`p_diff=7` in `[5,10]`), and A3 uses `cp_max=104` to enter the
-UP branch before `grid=400` drives `adjust=600`. A7 keeps `p_diff=4` but sets
-`adjust_enable=false` through `bess_active=true, grid_power_stable=false`, so
-it falls to the deadband/stable else arm. A2 is unchanged.
-
-## Commands and raw results
-
-All commands ran in `/tmp/iems-p5-03c-ev-active/wt`. Build parallelism is
-`-j2` instead of `-j$(nproc)`: four cores are shared by parallel night
-agents.
-
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
-      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-# configure rc=0 (/tmp/p5-03c-ev-active-verify/configure.log)
-cmake --build build --target test_iems_ev_active -j2
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib \
-  ctest --test-dir build -R 'test_iems_ev_active' --output-on-failure
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_active
-
-python3 ci/scripts/check_no_dynamic_memory.py --root .
-python3 ci/scripts/check_stack_usage.py --root .
-python3 ci/scripts/check_alloc_null.py --root .
-python3 ci/scripts/check_component_boundary.py --root .
-python3 ci/scripts/check_plane_isolation.py --root .
-```
-
-### Red first (`e397203f`, stub returns a zero decision)
-
-Build rc=0; the stub compiles and links, then all twelve tests fail:
+`/home/edge/iems_v3/src/ems/strategy/strategy_pf_ctrl.c:167-204`:
 
 ```
-[==========] tests: 12 test(s) run.
-[  PASSED  ] 0 test(s).
- 12 FAILED TEST(S)
+p_abs   = |p_pcc_filtered|
+sigma   = pf_target >= 0 ? +1 : -1
+pf_abs  = clip(|pf_target|, 0.01, 1.0)
+qt      = p_abs * tan(acos(pf_abs))
+q_tol   = min(qt * 0.5, 0.30)
+band    = [-qt, +qt]
+q_edge  = qt - q_tol
+q_al    = q_pcc_filtered * sigma
+q_ref   = clip(q_al, -q_edge, +q_edge)
+q_target= q_ref * sigma
+q_need  = q_pcc_filtered - q_target
 ```
 
-Direct run rc=12. Focused ctest rc=8 (`153 - test_iems_ev_active (Failed)`).
-Raw: `/tmp/p5-03c-ev-active-verify/red-build.log`,
-`red-direct.log`, `red-ctest.log`.
+In-band in v3 `pf_check_deadband` is `q_al >= band_lo && q_al <= band_hi`.
+The extraction keeps `resolve_pf_target` as the only fallback path
+(non-finite -> +0.97; |pf_target| outside [0.8, 1.0] -> +/-0.97 with the sign
+kept, ticket rule 2 as corrected on 2026-11-28). The helper's 0.01 lower clip
+is a no-op after that resolver, so the decision arithmetic is unchanged.
 
-### Green (`e223f0ec`, re-confirmed after `2a593073`)
+## Expected values derived from the spec, not the implementation
 
-Build rc=0, direct run rc=0, focused ctest rc=0:
+Independent arithmetic run with Python `-I`, log
+`/tmp/p5-03c-pf-target-verify/independent-values.log`:
 
 ```
-1/1 Test #153: test_iems_ev_active ..............   Passed    0.00 sec
+$ python3 -I - <<'PY'
+import math
+qt95 = 100.0*math.tan(math.acos(0.95))
+edge95 = qt95 - 0.30
+p2qt = 2.0*math.tan(math.acos(0.95))
+print(repr(qt95), repr(min(0.5*qt95,0.30)), repr(edge95), repr(40.0-edge95))
+print(repr(p2qt), repr(0.5*p2qt), repr(min(0.5*p2qt,0.30)), repr(p2qt-min(0.5*p2qt,0.30)))
+PY
+A1/A2 qt(100,0.95) = 32.86841051788632
+A1 q_tol = min(0.5*qt,0.30) = 0.3
+A2 q_edge = qt - 0.30 = 32.56841051788632
+A2 q_need = 40 - edge = 7.431589482113679
+A3 q_need = -40 - (-edge) = -7.431589482113679
+A4 p2qt(2,0.95) = 0.6573682103577264
+A4 0.5*qt = 0.3286841051788632 vs 0.30 -> cap wins: True
+A4 q_tol = 0.3
+A4 q_edge = 0.3573682103577264
+A5 qt(100,1.0) = 0.0
+0.97 qt/edge = 25.062362435346852 24.76236243534685
+```
 
+Hand calculations for the ticket criteria:
+
+| case | derivation | expected |
+| --- | --- | --- |
+| A1 | `100*tan(acos(0.95)) = 32.8684`; `min(16.4342, 0.30) = 0.30`; q=0 is the target | qt 32.8684, tol 0.30, band +/-32.8684, ref/target/need 0 |
+| A2 | q_al=40 > edge `32.8684-0.30 = 32.5684`; ref clips to the edge; need `40-32.5684` | ref=target 32.5684, need 7.431589482113679 |
+| A3 | pf_target<0 -> sigma=-1; q=-40 -> q_al=40; target `32.5684*-1`; need `-40-(-32.5684)` | sigma -1, target -32.5684, need -7.431589482113679 |
+| A4 | P=2 -> qt `2*tan(acos(0.95)) = 0.657368`; `0.5*qt = 0.328684 > 0.30`, so the 0.30 cap wins; edge `0.657368-0.30` | qt 0.657368, tol 0.30, band +/-0.657368, edge 0.357368 |
+| A5 | pf_target=1 -> acos(1)=0, tan(0)=0; edge 0; q=40 clips to 0 | qt=tol=ref=target=0, need 40 |
+| A6 | NULL cfg/in, P NaN/Inf, Q NaN/-Inf -> invalid; pf_target NaN -> resolver +0.97, q=40 clips to 24.762362 | invalid all 0; NaN target: qt 25.062362, tol 0.30, ref=target 24.762362, need 15.237637564653148 |
+
+The ticket's A4 parenthetical says `0.5*qt<0.3`; `0.5*0.657368 = 0.328684` is
+greater than 0.30, so the parenthetical has the sign backwards. The listed
+tol=0.30 and edge=0.357 conclusions are correct and are what the test pins.
+Ticket rule 2 was corrected mid-run to the actual resolver band [0.8, 1.0];
+the implementation and tests always used that resolver, and
+`A6-resolver-0.5` pins `0.5 -> +0.97`.
+
+## Build and focused tests
+
+Configure (ticket command, rc=0, log `configure.log`):
+
+```
+$ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+```
+
+Red run against the stub, logs `red-build.log`, `red-run.log`, `red-ctest.log`:
+
+```
+$ cmake --build build --target test_iems_pf_decision -j4      # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_decision
+                                                              # rc=4
+[==========] tests: 15 test(s) run.
+[  PASSED  ] 11 test(s).
+[  FAILED  ] tests: 4 test(s), listed below:
+[  FAILED  ] test_target_formula_golden
+[  FAILED  ] test_target_invalid
+[  FAILED  ] test_target_decision_parity
+[  FAILED  ] test_target_property_10k
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+    -R 'test_iems_pf_decision' --output-on-failure              # rc=8
+0% tests passed, 1 tests failed out of 1
+```
+
+The four new functions fail because the stub returns `valid=false` and zeros.
+The 11 existing decision functions pass in red.
+
+Green run, logs `green-build.log`, `green-run.log`, `green-ctest.log`,
+`final-build.log`, `final-ctest.log`:
+
+```
+$ cmake --build build --target test_iems_pf_decision -j4      # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_decision
+                                                              # rc=0
+[==========] tests: 15 test(s) run.
+[  PASSED  ] 15 test(s).
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+    -R 'test_iems_pf_decision' --output-on-failure              # rc=0
+1/1 Test #140: test_iems_pf_decision ............   Passed    0.00 sec
 100% tests passed, 0 tests failed out of 1
 ```
 
-The direct run prints every deterministic tick and the property summary:
+Printed intermediates from `green-run.log` (`%.17g`):
 
 ```
-A2-fire cp=100.000 cp_max=104.000 grid=950.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=9000  state={prev=100.000 up=1/1000 down=0/0 stable=0/1000 exit=0/0} -> status=0 target=150.000 inactive=0 reason=2 next state={prev=150.000 up=0/1000 down=0/0 stable=0/9000 exit=0/0}
-A3 cp=100.000 cp_max=104.000 grid=400.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=9000  state={prev=100.000 up=1/1000 down=0/0 stable=0/0 exit=0/0} -> status=0 target=600.000 inactive=0 reason=2 next state={prev=600.000 up=0/1000 down=0/0 stable=0/9000 exit=0/0}
-A5 cp=40.000 cp_max=120.000 grid=800.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=60000  state={prev=40.000 up=0/0 down=1/0 stable=0/0 exit=0/0} -> status=0 target=50.000 inactive=0 reason=4 next state={prev=50.000 up=0/0 down=0/0 stable=0/60000 exit=0/0}
-A6-850 cp=100.000 cp_max=104.000 grid=1050.000 thr=1000.000 max_grid=850.000 ovl=1 bess=0 gstable=0 now=2000  state={prev=123.000 up=1/100 down=0/0 stable=1/5 exit=0/0} -> status=0 target=50.000 inactive=0 reason=1 next state={prev=50.000 up=0/100 down=0/0 stable=0/2000 exit=0/0}
-A6-700 cp=100.000 cp_max=104.000 grid=1050.000 thr=1000.000 max_grid=700.000 ovl=1 bess=0 gstable=0 now=3000  state={prev=123.000 up=0/0 down=1/50 stable=1/5 exit=0/0} -> status=0 target=100.000 inactive=0 reason=1 next state={prev=100.000 up=0/0 down=0/50 stable=0/3000 exit=0/0}
-property: 10000 ticks, runs=6234 overload=1270 unstable=2487 backwards=1014 exits=375 reasons[DEADBAND=1297 OVERLOAD=1224 UP=18 WAITING_UP=655 DOWN=43 WAITING_DOWN=5518 STABLE=870 VEHICLE_GONE=375], 0 violations
-[==========] tests: 12 test(s) run.
-[  PASSED  ] 12 test(s).
+A1 P=100 Q=0 pf_target=0.95 -> valid=1 sigma=+1 qt=32.868410517886318 tol=0.29999999999999999 band=[-32.868410517886318,32.868410517886318] ref=0 target=0 need=0
+A2 P=100 Q=40 pf_target=0.95 -> valid=1 sigma=+1 qt=32.868410517886318 tol=0.29999999999999999 band=[-32.868410517886318,32.868410517886318] ref=32.568410517886321 target=32.568410517886321 need=7.4315894821136794
+A3 P=100 Q=-40 pf_target=-0.95 -> valid=1 sigma=-1 qt=32.868410517886318 tol=0.29999999999999999 band=[-32.868410517886318,32.868410517886318] ref=32.568410517886321 target=-32.568410517886321 need=-7.4315894821136794
+A4 P=2 Q=40 pf_target=0.95 -> valid=1 sigma=+1 qt=0.65736821035772641 tol=0.29999999999999999 band=[-0.65736821035772641,0.65736821035772641] ref=0.35736821035772642 target=0.35736821035772642 need=39.642631789642273
+A5 P=100 Q=40 pf_target=1 -> valid=1 sigma=+1 qt=0 tol=0 band=[-0,0] ref=0 target=0 need=40
+A6-pf-target-nan P=100 Q=40 pf_target=nan -> valid=1 sigma=+1 qt=25.062362435346852 tol=0.29999999999999999 band=[-25.062362435346852,25.062362435346852] ref=24.762362435346851 target=24.762362435346851 need=15.237637564653149
+A6-resolver-0.5 P=100 Q=40 pf_target=0.5 -> valid=1 sigma=+1 qt=25.062362435346852 tol=0.29999999999999999 ref=24.762362435346851 target=24.762362435346851 need=15.237637564653149
+A7 parity: 162 vectors (44 in band), decision matches helper
+A8 property: 10000 targets, 0 invalid, 8639 resolver fallbacks, 0 violations
+property: 10000 ticks, 4838 transitions, 2468 waiting-start ticks, states seen disabled=1 standby=1 running=1 fault=1, 0 violations
 ```
 
-Raw: `/tmp/p5-03c-ev-active-verify/green-direct.log`,
-`green-ctest.log`, `style-direct.log`, `style-ctest.log`.
+Case counts: 15 test functions. The 11 existing functions are unchanged and
+all pass. The four new functions cover A1-A5 golden vectors, 9 A6 invalid or
+resolver cases, 162 A7 parity vectors, and 10000 A8 random targets with 0
+counterexamples. `q_band_lo` at qt=0 prints `-0`, which equals 0.0 and keeps
+the `q_band_lo == -qt` invariant exactly.
 
-## Hand-derived expectations (before implementation, not from a run)
+## Decision tests unchanged, and decision parity
 
-| Vector | Derivation | Expected | Observed |
-| --- | --- | --- | --- |
-| A1 | `p_diff = 107-100 = 7`, `7 < 5` false and `7 > 10` false -> else; `10000 - 0 >= 10000` and `!stable` -> STABLE; target stays prev | STABLE, target 100, stable=true, no up/down | matches |
-| A2 latch | `p_diff = 104-100 = 4 < 5`, adjust enabled; up unlatched -> up=true, since=1000; `1000-1000 = 0 < 8000` | WAITING_UP, target 100, up=true since 1000 | matches |
-| A2 fire | `9000-1000 = 8000 >= 8000`; `adjust = floor((1000-950)*1) = 50`; `min(50,500) = 50` | UP, target `100+50 = 150`, up=false | `target=150.000` |
-| A3 | `adjust = floor((1000-400)*1) = 600`; `min(600,500) = 500`; target is `cp_cur + adjust`, not clamped | UP, target `100+500 = 600` (exceeds max 500) | `target=600.000` |
-| A4 | `p_diff = 120-100 = 20 > 10`; `60000-0 >= 60000`; `mid = (5+10)/2 = 7.5` | DOWN, `target = 100+7.5 = 107.5` | `target=107.500` |
-| A5 | `p_diff = 120-40 = 80 > 10`; `target = 40+7.5 = 47.5`, below min | DOWN, target 50 | `target=50.000` |
-| A6a | `floor(850-800) = 50`; `max(100-50, 50)` | OVERLOAD, target 50; up/down/stable cleared, stable_since=2000 | matches |
-| A6b | `floor(700-800) = -100`, floored at 0; `max(100-0, 50)` | OVERLOAD, target 100 | `target=100.000` |
-| A7 | `adjust_enable = !true \|\| false = false`, so both up and down arms are skipped; `10000-0 >= 10000` | STABLE, target prev 100, up cleared, never UP | matches |
-| A8 | `50000-40000 = 10000 >= 10000`; exit overrides branch reason; target min | VEHICLE_GONE, target 50, to_inactive=true, exit=false | matches |
-| A9 up | `now=1000 < up_since=5000` blocks the delay; no refresh on a non-edge | WAITING_UP, target 100, up=true since 5000 | matches |
-| A9 down | `1000 < down_since=5000` blocks the 60 s delay | WAITING_DOWN, target 100, down=true since 5000 | matches |
-| Clamps | `add = max(0,3) = 3`; `reduce = 0 < 3 -> 7`; ratio 1.5 and 0 both -> 1.0; `floor(100*1) = 100` | 2<3 UP latch; 4 deadband; 10>7 DOWN latch; target 200 | matches |
-| Boundaries | `p_diff == add` and `p_diff == reduce` are both deadband (strict `<` / `>`); `A1-9999` is DEADBAND; `A4-59999` is WAITING_DOWN | strict edges hold | matches |
-
-A10 property: 10000 deterministic ticks with fixed seed, mixing overload
-(1270 ticks), BESS-unstable ticks (2487), backwards clocks (1014) and exit
-firings (375). Asserted per tick: `next_state.prev_target_kw == target_kw`,
-`!(up_trigger && down_trigger)`, finite target, `exit_trigger` equals
-`cp <= 1.0 && !to_inactive`, `to_inactive` implies `cp <= 1.0`,
-`target == min_limit_kw` and reason VEHICLE_GONE, and VEHICLE_GONE only when
-`to_inactive`. 0 violations.
-
-## Guards (A12)
-
-| Guard | rc | Final line |
-| --- | --- | --- |
-| `check_no_dynamic_memory.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_stack_usage.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
-| `check_alloc_null.py --root .` | 0 | `No violations.` |
-| `check_component_boundary.py --root .` | 0 | `clean. Baseline owners: none` |
-| `check_plane_isolation.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
-
-Raw: `/tmp/p5-03c-ev-active-verify/guard-*.log`.
-
-## Mutations (A11)
-
-Each mutation was applied to the committed implementation, built, run red,
-then restored with `git checkout -- cmd/iems/iems_ev_active.c`, rebuilt and
-run green.
-
-| # | Mutation | Expected red | Observed red | Red rc | Restored |
-| --- | --- | --- | --- | --- | --- |
-| a | delete the up-adjust `min(adjust, max_limit_kw)` clamp | A3 | `test_a3_up_adjust_clamped_not_target` | 1 | 12/12 green, rc=0 |
-| b | down midpoint `(add+reduce)/2` -> `add` | A4 | `test_a4_down_midpoint` | 1 | 12/12 green, rc=0 |
-| c | delete the overload `max(overload_adjust, 0)` floor | A6 | `test_a6_overload` | 1 | 12/12 green, rc=0 |
-| d | exit condition ignores `exit_delay_ms` | A8 | `test_a8_vehicle_gone` | 1 | 12/12 green, rc=0 |
-| e | `adjust_enable` forced true | A7 | `test_a7_adjust_disabled` | 1 | 12/12 green, rc=0 |
-| f | up delay drops the `now >= up_since` guard | A9 | `test_a9_clock_backwards` | 1 | 12/12 green, rc=0 |
-
-Raw logs: `/tmp/p5-03c-ev-active-verify/mutation-{a-up-clamp,b-down-mid,
-c-overload-clamp,d-exit-delay,e-adjust-enable,f-clock-guard}.log`.
-
-## Deviations, choices and residuals
-
-- BAD_CONFIG returns `target_kw=0`, `to_inactive=false`, `reason=DEADBAND`
-  and `next_state` equal to the input state. The ticket pins only
-  status/reason for BAD_CONFIG; the rest follows `iems_ev_trigger` and is
-  written in the header so callers keep their own state.
-- Input samples (cp, grid, max grid) are rejected when non-finite, because the
-  target-finite invariant cannot hold otherwise; this matches the EV trigger
-  and overload evaluators. v3 reads live values without a check. Added in the
-  2026-11-28 fix round below.
-- v3 fact preserved, not "fixed": the UP target is not clamped to
-  `max_limit_kw` (A3 gives 600 with max 500), and the DOWN target is clamped
-  only below the min.
-- On the tick that emits VEHICLE_GONE, a down latch set by the branch that
-  ran that tick remains set in `next_state`; v3's exit arm does not clear
-  `Down_TriggerFlag` either. `up && down` mutual exclusion still holds.
-- v3's uint32 clock wrap is not migrated (ticket rule 8): backwards clocks
-  are guarded by `now >= since`.
-- Diff is 863 added source/test lines (header 136, implementation 144,
-  tests 579, CMake 4), above the ticket's `<450` expectation; the ten vector
-  groups, property test and per-tick logging account for the test size, and
-  no gate enforces the number.
-- This file replaces the tracked EV-trigger `verify.md` inherited from
-  `a54119e3`, as the task requires this slice's evidence at the worktree
-  root; the trigger evidence remains in git history.
-- Not run, per the ticket's non-goals: full ctest, other gates, ASAN/UBSAN,
-  v3 trace parity, and any coordinator/app wiring.
-- AGENTS.md 独立预期: the derivations above were written before the green
-  implementation; the verifier should still independently derive at least one
-  value (A2 150, A3 600, A5 50 or A6 50/100) from the ticket and v3.
-
-## Fix round 2026-11-28: finite input samples
-
-The ticket's target-finite invariant was not enforced: non-finite cp/grid/
-max_grid samples were accepted, and a NaN cp returned the previous target
-(status OK). Added `input_finite`, mirroring `iems_ev_trigger` and
-`iems_ev_overload`; rule 1 and A10b now require BAD_CONFIG. Red first:
+`git diff 8d48e170 -- tests/test_iems_pf_decision.c` removes only the six
+`cmocka_unit_test` registry lines in `main()`; the replacement registry is a
+superset with the same 11 entries plus the four new ones. No assertion,
+constant or expected value changed (log `decision-tests-unchanged.log`):
 
 ```
-BAD-cp-nan -> status=0 target=77.000 inactive=0 reason=0 | expected BAD_CONFIG
-[  FAILED  ] test_bad_config
+== test file removed lines vs base (8d48e170) ==
+-        cmocka_unit_test(test_formula_golden),       cmocka_unit_test(test_low_power),
+-        cmocka_unit_test(test_start_delay_sequence), cmocka_unit_test(test_start_delay_boundaries),
+-        cmocka_unit_test(test_enable_gate),          cmocka_unit_test(test_fault_and_recovery),
+-        cmocka_unit_test(test_config_fallbacks),     cmocka_unit_test(test_bad_config),
+-        cmocka_unit_test(test_q_tol_small_p),        cmocka_unit_test(test_closed_interval_boundaries),
 ```
 
-Green:
+Stronger evidence: a temporary differential harness linked the base
+`iems_pf_decision.c` (symbols renamed with `-D`) against the green one and
+compared every public output field bit-for-bit on the same cfg/state/input,
+including NULL state and invalid carried states. 100000 random cases, 0
+mismatches (`differential/diff_harness.c`, `differential/differential.log`):
 
 ```
-BAD-cp-nan -> status=1 target=0.000 inactive=0 reason=0 next_prev=77.000
-BAD-maxgrid-inf -> status=1 target=0.000 inactive=0 reason=0 next_prev=77.000
-property: 10000 ticks ... 0 violations
-[  PASSED  ] 12 test(s).
+differential: 100000 cases, 0 mismatches
 ```
 
-Mutation (drop `input_finite`) red on `test_bad_config`, restored 12/12 rc=0.
-Five guards on the fixed tree: all rc=0. Logs under
-`/tmp/p5-03c-ev-active-verify/fix-input-*.log` and `mutation-g.log`.
+This is exact `memcmp` on q_target and q_last, plus state, reason, timer and
+last_ts equality. The cmocka `assert_float_equal` macro in the repo suite casts
+its arguments to float, so the printed `%.17g` values and the differential
+harness carry the double-precision evidence; the suite follows the existing
+test convention.
 
-## Post-interrogation fix 2026-11-28: overflow and overload-exit parity
+## Mutations (A9)
 
-Interrogation confirmed one invariant breach and one v3 parity miss:
+Each mutation is applied to the green helper, rebuilt, and run; the intended
+tests must fail. `git checkout --` restores the file, rebuild and run must
+return 15/15 rc=0. Runner `/tmp/p5-03c-pf-target-verify/run_mutations.py`,
+logs `mutation-<name>.log`, `mutation-<name>-restored.log`, summary
+`mutation-results.txt`.
 
-1. [High, invariant] Finite inputs can overflow the target arithmetic to
-   +/-inf (1e308 - -1e308, 1e308 + 1e308, or (-1e308 - 1e308) * ratio), and
-   the tick returned OK with target inf and a poisoned next_state. The ticket
-   requires BAD_CONFIG with the input state unchanged. Red first:
-   `BAD-overflow-up -> status=0 target=inf ... next_prev=inf`. Added an
-   `isfinite(target)` guard before the write-back; all three overflow vectors
-   now return BAD_CONFIG and preserve the state.
-2. [Parity] v3's overload arm `break` at strategy_chargingpile.c:719 exits the
-   switch before the exit block, so an overload tick neither starts nor fires
-   the vehicle-gone latch. EdgeC ran the exit check on overload ticks. Red
-   first: `A6-exit-overload ... inactive=1 reason=7`; now reason OVERLOAD,
-   inactive 0, exit latch unchanged, and the next non-overload tick fires it.
+| # | mutation | red failing tests | red rc | restore |
+| --- | --- | --- | --- | --- |
+| a | tol cap `0.30` -> `0.5` | golden, low_power, start_delay_sequence, config_fallbacks, closed_interval_boundaries, property_10k, target_formula_golden, target_invalid | run 8 | 15/15 rc=0 |
+| b | clip inner edge `qt-tol` -> `qt` | golden, low_power, start_delay_sequence, config_fallbacks, q_tol_small_p, closed_interval_boundaries, property_10k, target_formula_golden, target_invalid, target_property_10k | run 10 | 15/15 rc=0 |
+| c | sigma always `+1` | target_formula_golden, target_invalid | run 2 | 15/15 rc=0 |
+| d | q_need -> `target-q` | target_formula_golden, target_invalid, target_property_10k | run 3 | 15/15 rc=0 |
 
-The property oracle was updated to the v3 ordering (overload ticks must be
-OVERLOAD, to_inactive false, exit state unchanged) and now asserts per-reason
-counts (DEADBAND/STABLE/UP/DOWN) plus at least one rollback-guard tick.
+Mutations a and b also turn existing decision tests red, which is expected now
+that the decision consumes the helper. Mutation c fails only the new sigma
+assertions: q_target itself is `clip(q_pcc, +/-edge)` in either sign because
+sigma cancels in `q_ref*sigma`, so the helper's sigma field and q_need sign are
+what A3 pins. All four restored builds end `[  PASSED  ] 15 test(s).`
 
-Mutations (red, restored 13/13):
+## Guards (A10)
+
+Run in the worktree on the final tree, logs `guard-*.log`:
 
 ```
-h_drop_overflow_check  FAILED test_bad_config
-i_exit_on_overload     FAILED test_a6_overload_skips_exit, test_property_10k
+$ python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
+$ python3 ci/scripts/check_stack_usage.py --root .         # rc=0
+$ python3 ci/scripts/check_alloc_null.py --root .          # rc=0
+$ python3 ci/scripts/check_component_boundary.py --root .  # rc=0
+$ python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
 ```
 
-Green property: 10000 ticks, overload=1270, exits=339, reasons
-DEADBAND=1292 OVERLOAD=1270 UP=18 WAITING_UP=655 DOWN=43 WAITING_DOWN=5511
-STABLE=872 VEHICLE_GONE=339, 0 violations. Ticket rules 6/8, the invariants
-and the A6/A10b/A11 vectors were corrected. Logs under
-`/tmp/p5-03c-ev-active-verify/fix-overflow-*.log` and `mutation2-*.log`.
+Last lines:
+
+```
+[ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+[STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+[ALLOC_NULL_GUARD] No violations.
+[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
+[PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+```
+
+## Deviations and residuals
+
+1. Ticket A4 parenthetical. `0.5*qt < 0.3` is false (`0.328684 > 0.30`); the
+   0.30 cap wins. Expected tol=0.30 and edge=0.357 are correct as stated.
+
+2. Ticket rule 2 was corrected during the run to the resolver's real band
+   [0.8, 1.0] with sign kept. No code or expectation change was needed: the
+   helper always called the existing resolver, and `A6-resolver-0.5` pins
+   `0.5 -> +0.97`.
+
+3. Diff size. 360 insertions and 24 deletions across the three allowed files
+   (`iems_pf_decision.h` 45, `iems_pf_decision.c` 43, test file 296). The
+   ticket expected <300 lines; the excess is the A1-A8 per-vector logging,
+   the 162-vector parity test and the 10k property test. The code diff stays
+   under the about 500 line `/interrogate` threshold; no module outside the
+   ticket scope is touched.
+
+4. Decision behavior equivalence. The inline version used
+   `fmin(|pf_target|, 1.0)` and `fabs(q_al) <= qt`; the helper uses
+   `clip(|pf_target|, 0.01, 1.0)` and the two-sided band check. After
+   `resolve_pf_target` the magnitude is in [0.8, 1.0], so the lower clip never
+   binds; for finite q_al and qt>=0 the two in-band forms are the same
+   predicate. The 100k differential run confirms bit-identical outputs.
+
+5. Root evidence file. The base tree tracks `verify.md` from the EV-active
+   slice; this branch replaces it with the PF-target evidence, following the
+   sibling slice convention. The EV-active evidence remains on its own branch.
+
+6. Not run, per the ticket and the parent brief: full ctest, other-arch gates,
+   ASAN/UBSAN/TSAN, fanalyzer, v3 trace parity, and anything under
+   `/home/edge/EdgeC` beyond the `git worktree add`. No push, no merge.
+
+## Files
+
+- `/tmp/iems-p5-03c-pf-target/wt/cmd/iems/iems_pf_decision.h` (contract and doc)
+- `/tmp/iems-p5-03c-pf-target/wt/cmd/iems/iems_pf_decision.c` (helper + decision call)
+- `/tmp/iems-p5-03c-pf-target/wt/tests/test_iems_pf_decision.c` (A1-A8 tests, old ones untouched)
+- `/tmp/p5-03c-pf-target-verify/` (configure, red, green, final, mutation, guard, independent-value and differential logs)

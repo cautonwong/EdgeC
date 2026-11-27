@@ -34,6 +34,33 @@ static uint64_t resolve_start_delay_ms(int start_delay_s) {
     return (uint64_t)seconds * 1000u;
 }
 
+static double pf_clip(double value, double lo, double hi) {
+    return value > hi ? hi : (value < lo ? lo : value);
+}
+
+iems_pf_target_t iems_pf_target_calculate(const iems_pf_cfg_t *cfg, const iems_pf_input_t *in) {
+    iems_pf_target_t target = {0};
+    if (!cfg || !in || !isfinite(in->p_kw) || !isfinite(in->q_kvar)) {
+        return target;
+    }
+
+    double pf_target = resolve_pf_target(cfg->pf_target);
+    double pf_abs = pf_clip(fabs(pf_target), 0.01, 1.0);
+    target.valid = true;
+    target.sigma = pf_target >= 0.0 ? 1.0 : -1.0;
+    target.qt = fabs(in->p_kw) * tan(acos(pf_abs));
+    target.q_tol = fmin(0.5 * target.qt, PF_Q_TOL_KVAR);
+    target.q_band_lo = -target.qt;
+    target.q_band_hi = target.qt;
+
+    double q_edge = target.qt - target.q_tol;
+    double q_al = in->q_kvar * target.sigma;
+    target.q_ref = pf_clip(q_al, -q_edge, q_edge);
+    target.q_target = target.q_ref * target.sigma;
+    target.q_need = in->q_kvar - target.q_target;
+    return target;
+}
+
 static iems_pf_state_t state_reset(iems_pf_status_t status, uint64_t now_ms) {
     iems_pf_state_t state = iems_pf_state_init();
     state.state = status;
@@ -113,15 +140,10 @@ iems_pf_decision_t iems_pf_evaluate(const iems_pf_cfg_t *cfg, const iems_pf_stat
                              IEMS_PF_REASON_LOW_POWER);
     }
 
-    double pf_target = resolve_pf_target(cfg->pf_target);
-    double sigma = pf_target >= 0.0 ? 1.0 : -1.0;
-    double pf_abs = fmin(fabs(pf_target), 1.0);
-    double qt = fabs(in->p_kw) * tan(acos(pf_abs));
-    double q_tol = fmin(0.5 * qt, PF_Q_TOL_KVAR);
-    double q_edge = qt - q_tol;
-    double q_al = in->q_kvar * sigma;
+    iems_pf_target_t target = iems_pf_target_calculate(cfg, in);
+    double q_al = in->q_kvar * target.sigma;
 
-    if (fabs(q_al) <= qt) {
+    if (q_al >= target.q_band_lo && q_al <= target.q_band_hi) {
         st.state = IEMS_PF_STATE_STANDBY;
         st.timer = 0u;
         return decision_make(st, st.q_last, IEMS_PF_REASON_IN_BAND);
@@ -141,6 +163,5 @@ iems_pf_decision_t iems_pf_evaluate(const iems_pf_cfg_t *cfg, const iems_pf_stat
     }
 
     st.timer = 0u;
-    double q_ref = q_al > q_edge ? q_edge : (q_al < -q_edge ? -q_edge : q_al);
-    return decision_make(st, q_ref * sigma, IEMS_PF_REASON_RUNNING);
+    return decision_make(st, target.q_target, IEMS_PF_REASON_RUNNING);
 }
