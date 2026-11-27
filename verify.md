@@ -1,271 +1,301 @@
-# P5-03c slice PF-target verify: one pure target/band/q_need helper (2026-11-28 night batch)
+# P5-03c slice PF-cycle verify: one pure RUNNING tick composer (2026-11-28 night batch)
 
-Worktree `/tmp/iems-p5-03c-pf-target/wt`, branch `worktree-P5-03c-pf-target`,
-base `integration-night-2026-11-27` `8d48e1703f0e669342c80b603d8b08c6af87d4b0`.
-Not pushed, not merged.
+Worktree `/tmp/iems-p5-03c-pf-cycle/wt`, branch `worktree-P5-03c-pf-cycle`,
+base `integration-night-2026-11-27` `354cf634`. Not pushed, not merged.
 
-- Red commit `ccc19d90ba0af2980cd40eeeafa4c08a6af4f9af` (`ccc19d90`):
-  `iems_pf_target_t` contract, `iems_pf_target_calculate()` stub returning
-  all zeros, four new test functions (A1-A8), clang-format.
-- Green commit `8ca6e580f861f6e798f9670be90d000eecc9768b` (`8ca6e580`):
-  helper implementation and `iems_pf_evaluate()` taking the band and
-  q_target from it.
-- Evidence commit follows this file; it also fixes the one test comment that
-  still quoted the pre-correction resolver floor. Worktree clean.
+- Red commit `5b96c376`: `iems_pf_cycle.{h,c}` contract + BAD_CONFIG stub,
+  `tests/test_iems_pf_cycle.c` (14 tests), both CMakeLists.
+- Green commit `66287b70`: the composition in `iems_pf_cycle.c`; the focused
+  test binary passes 14/14, including the 10k property run.
+- Evidence commit follows this file (mutation logs and this verify).
 
 ## Goal
 
-Extract v3 `pf_calculate_target` (`src/ems/strategy/strategy_pf_ctrl.c:167-204`)
-from `iems_pf_decision.c` into one public pure function so the decision and
-the later RUNNING cycle/gate share one copy of the math. `iems_pf_evaluate()`
-keeps its state machine, reasons and q_last hold exactly; only the source of
-`q_target` and the in-band test changes. No new behavior.
+v3 `PF_STATE_RUNNING` (`src/ems/strategy/strategy_pf_ctrl.c:726-890`) is one
+ordered tick over eight migrated pure modules. Without a composer each caller
+re-invents the order and repeats the pitfalls in
+`/home/edge/migration/pf-composition-audit-2026-11-28.md`. This slice adds one
+pure `iems_pf_cycle_step()` plus `iems_pf_cycle_on_enter()`; callers feed
+samples, config and per-unit state and get the verdict and the per-unit
+percentages back. No control rule is new: every branch is the ticket's
+five-column spec of the v3 order.
 
-## Live v3 source and formulas
-
-`/home/edge/iems_v3/src/ems/strategy/strategy_pf_ctrl.c:167-204`:
-
-```
-p_abs   = |p_pcc_filtered|
-sigma   = pf_target >= 0 ? +1 : -1
-pf_abs  = clip(|pf_target|, 0.01, 1.0)
-qt      = p_abs * tan(acos(pf_abs))
-q_tol   = min(qt * 0.5, 0.30)
-band    = [-qt, +qt]
-q_edge  = qt - q_tol
-q_al    = q_pcc_filtered * sigma
-q_ref   = clip(q_al, -q_edge, +q_edge)
-q_target= q_ref * sigma
-q_need  = q_pcc_filtered - q_target
-```
-
-In-band in v3 `pf_check_deadband` is `q_al >= band_lo && q_al <= band_hi`.
-The extraction keeps `resolve_pf_target` as the only fallback path
-(non-finite -> +0.97; |pf_target| outside [0.8, 1.0] -> +/-0.97 with the sign
-kept, ticket rule 2 as corrected on 2026-11-28). The helper's 0.01 lower clip
-is a no-op after that resolver, so the decision arithmetic is unchanged.
-
-## Expected values derived from the spec, not the implementation
-
-Independent arithmetic run with Python `-I`, log
-`/tmp/p5-03c-pf-target-verify/independent-values.log`:
+## Contract (ticket rule 4)
 
 ```
-$ python3 -I - <<'PY'
-import math
-qt95 = 100.0*math.tan(math.acos(0.95))
-edge95 = qt95 - 0.30
-p2qt = 2.0*math.tan(math.acos(0.95))
-print(repr(qt95), repr(min(0.5*qt95,0.30)), repr(edge95), repr(40.0-edge95))
-print(repr(p2qt), repr(0.5*p2qt), repr(min(0.5*p2qt,0.30)), repr(p2qt-min(0.5*p2qt,0.30)))
-PY
-A1/A2 qt(100,0.95) = 32.86841051788632
-A1 q_tol = min(0.5*qt,0.30) = 0.3
-A2 q_edge = qt - 0.30 = 32.56841051788632
-A2 q_need = 40 - edge = 7.431589482113679
-A3 q_need = -40 - (-edge) = -7.431589482113679
-A4 p2qt(2,0.95) = 0.6573682103577264
-A4 0.5*qt = 0.3286841051788632 vs 0.30 -> cap wins: True
-A4 q_tol = 0.3
-A4 q_edge = 0.3573682103577264
-A5 qt(100,1.0) = 0.0
-0.97 qt/edge = 25.062362435346852 24.76236243534685
+a NULL st/cfg/in -> BAD_CONFIG (zero decision, no state access)
+b running false -> INACTIVE, no sub-module, units/out may be NULL
+c running input validation: count 1..64, units/out non-NULL, now_s >= 1,
+  finite p/q/pf/q_pcc/q_avail -> else BAD_CONFIG, state unchanged
+d target = iems_pf_target_calculate(cfg.safety.pf_target, in P/Q); in_band
+e settle_track(q_pcc)
+f gate: in_band, over_compensated, settled, landing in band; gate owns hold;
+  TO_STANDBY/HOLD/WAIT/BAD_CONFIG return here
+g q_load = q_pcc + q_last_cmd (old feedback)
+h gain update only when gain_id_ready; id_updated
+i safety with last_dispatch_s = 0; FAULT returns before the pair refresh
+j pair refresh on id_updated or |dm| <= 0.50, then gain_id_ready = true
+k BACKOFF: q = safety.q_cmd_next, overshoot prev refresh with skip=true,
+  dispatch; failure NO_DISPATCH, never FAULT, no commit
+l NORMAL: command plan (prev = delivered model), overshoot, standby exit
+m dispatch: BAD_CONFIG -> BAD_CONFIG; dispatch_ok 0 -> FAULT; success commits
+  alloc actual + q_last, hold=now, skip=false -> DISPATCH
 ```
 
-Hand calculations for the ticket criteria:
+`BAD_CONFIG` restores the whole state, including sub-state that advanced
+before a late config rejection (gate settle cap, safety hold cap, command
+ramp ratio). `committed` is true only for DISPATCH and a successful BACKOFF;
+every other path keeps `q_cmd_model`/`q_last_cmd`.
 
-| case | derivation | expected |
-| --- | --- | --- |
-| A1 | `100*tan(acos(0.95)) = 32.8684`; `min(16.4342, 0.30) = 0.30`; q=0 is the target | qt 32.8684, tol 0.30, band +/-32.8684, ref/target/need 0 |
-| A2 | q_al=40 > edge `32.8684-0.30 = 32.5684`; ref clips to the edge; need `40-32.5684` | ref=target 32.5684, need 7.431589482113679 |
-| A3 | pf_target<0 -> sigma=-1; q=-40 -> q_al=40; target `32.5684*-1`; need `-40-(-32.5684)` | sigma -1, target -32.5684, need -7.431589482113679 |
-| A4 | P=2 -> qt `2*tan(acos(0.95)) = 0.657368`; `0.5*qt = 0.328684 > 0.30`, so the 0.30 cap wins; edge `0.657368-0.30` | qt 0.657368, tol 0.30, band +/-0.657368, edge 0.357368 |
-| A5 | pf_target=1 -> acos(1)=0, tan(0)=0; edge 0; q=40 clips to 0 | qt=tol=ref=target=0, need 40 |
-| A6 | NULL cfg/in, P NaN/Inf, Q NaN/-Inf -> invalid; pf_target NaN -> resolver +0.97, q=40 clips to 24.762362 | invalid all 0; NaN target: qt 25.062362, tol 0.30, ref=target 24.762362, need 15.237637564653148 |
+## Independent arithmetic (spec-derived, never from a run)
 
-The ticket's A4 parenthetical says `0.5*qt<0.3`; `0.5*0.657368 = 0.328684` is
-greater than 0.30, so the parenthetical has the sign backwards. The listed
-tol=0.30 and edge=0.357 conclusions are correct and are what the test pins.
-Ticket rule 2 was corrected mid-run to the actual resolver band [0.8, 1.0];
-the implementation and tests always used that resolver, and
-`A6-resolver-0.5` pins `0.5 -> +0.97`.
+Log `/tmp/p5-03c-pf-cycle-verify/independent-values.log`, run with
+`python3 -I`:
+
+```
+qt(P=100,pf_target=0.97) = 25.062362435346852
+q_tol = min(0.5*qt,0.30) = 0.3
+q_edge = qt - q_tol = 24.76236243534685
+A5 ff = q_load 100 - q_target 0 = 100.0
+A5 g_use (gain never identified) = 2.0, m = ff/2 = 50.0
+A5 ramp_max = q_avail 1000 * 0.03 = 30.0
+A5 pct = 30/1000*100 = 3.0 actual = pct/100*1000 = 30.0
+A5b ramp_max = 10000*0.03 = 300.0 m stays 50
+A5c q_load = 2+100 = 102.0 target = q_pcc 2 = 2, ff = 100, m = 50
+A5c anchor 10 -> q_cmd = 10 + 30 = 40.0 vs pair anchor 0 -> 30
+A6 q_target = -q_edge = -24.76236243534685
+A6 q_need = q_pcc -40 - q_target = -15.237637564653149
+A6 ff = q_load -40 - q_target = -15.237637564653149
+A6 q_fb = 1.0*(q_pcc - q_target)*0.30 = -4.571291269395944
+A6 m = (ff+q_fb)/2 = -9.904464417024545
+A7 backoff q = 10*0.75 = 7.5
+A7 c = sqrt(1500^2) = 1500; pct = 7.5/1500*100 = 0.5
+A7 actual = 0.5/100*1500 = 7.5
+A12e dm = 10-0 = 10, dq = 90-95 = -5, g_raw = -dq/dm = 0.5
+A12e new plant if wrongly accepted = 0.2*0.5+0.8*1.0 = 0.9
+```
+
+## A5/A6/A7 hand calculations
+
+**A5 normal dispatch** (`test_normal_dispatch`). State `q_last_cmd=100`,
+`q_cmd_model=0`, gain initial (`plant_gain_id=1.0`, never identified), first
+sample (`have_prev=false`), `skip=true`. Input `P=100, q_kvar=0, q_pcc=0,
+pf=1.0, q_avail=1000`, one unit `p_max=1000, p_cur=0, eligible,
+failed=false`.
+
+- target: `qt = 100*tan(acos(0.97)) = 25.0624`, `tol=0.30`,
+  `edge=24.7624`, `q_al = 0*1 = 0`, `q_target = 0`, `q_need = 0`.
+- gate: in band, but `over = |1.0| > 0.97+0.02 = 0.99` blocks the
+  convergence exit; the first sample is not settled and
+  `|q_cmd_model| = 0 <= 0.1` skips the settle gate, so PROCEED.
+- `q_load = q_pcc + q_last = 0 + 100 = 100`; gain update skipped
+  (`gain_id_ready=false`); safety NORMAL (`dm=0`).
+- pair `|0-0| <= 0.50` -> `prev=0, pcc_prev=0`, then `gain_id_ready=true`.
+- command: `g_use=2.0` (never identified),
+  `gain_eff = 1.5*sqrt(acos(1)/acos(0.97)) = 0 -> clip 0.30`,
+  `ff = 100-0 = 100`, `q_fb = 0.30*(0-0)*0.30 = 0`,
+  `m = 100/2 = 50`, `ramp_max = 1000*0.03 = 30`,
+  `|50-0| > 30` -> `q_cmd = 0+30 = 30`.
+- dispatch: `c = sqrt(1000^2-0^2)=1000`, `pct = 30/1000*100 = 3.0`,
+  `actual = 3.0/100*1000 = 30`, `q_last = 30*max(1.0,0.5) = 30`.
+- commit `q_cmd_model=30, q_last=30`, `hold_since=now`, `skip=false`,
+  verdict DISPATCH. A5b repeats with `q_avail=10000` (ramp cap 300): m=50 is
+  not capped -> actual 50. A5c sets `q_cmd_model=10, q_cmd_model_prev=0`:
+  `ff=102-2=100, m=50`, anchor 10 -> `10+30=40`; the pair anchor 0 would give
+  30, so the test pins the delivered model as the ramp anchor.
+
+**A6 overshoot standby** (`test_overshoot_standby`). `P=100`,
+`q_kvar=q_pcc=-40`, `pf=0.97`, overshoot `{cross_count=1, q_need_prev=2}`,
+`q_cmd_model=q_last=0`, `skip=false`.
+
+- `q_al = -40*1 = -40 > edge 24.7624` -> `q_ref=-24.7624`,
+  `q_target=-24.7624`, `q_need = -40 - (-24.7624) = -15.237637564653149`.
+- gate: out of band, not over, settled -> PROCEED; `q_load=-40`; safety
+  NORMAL; command m derives -9.9044 but is only planned.
+- overshoot: `q_need*prev = -15.2376*2 < 0` and `|2| > 0.5`, so
+  count 1->2: standby, count reset 0, `q_need_prev=-15.237637564653149`.
+- STANDBY with no dispatch; `q_cmd_model`/`q_last_cmd` stay 0; both gate
+  timers clear.
+
+**A7 soft backoff** (`test_backoff`). Over-compensated `|pf|=1.0 > 0.99`,
+`q_cmd_model=10`, `q_last=10`, settled gain, speed 0.75, one unit
+`p_max=1500, p_cur=0`.
+
+- safety BACKOFF: `|10| > 0.5` -> `q = iems_pf_apply_factor(10,0.75) = 7.5`
+  (7.5 >= 0.5, not zeroed).
+- alloc: `c = sqrt(1500^2)=1500`, `pct = 7.5/1500*100 = 0.5`,
+  `actual = 0.5/100*1500 = 7.5`, `q_last = 7.5*max(1.0,0.5)=7.5`.
+- commit and verdict BACKOFF, `hold_since=now`, skip stays true.
+- all-failed variant: capacity exists (`weight_sum=1500`) but
+  `dispatch_ok=0`, so alloc reports NO_DISPATCH; the cycle maps it to the
+  NO_DISPATCH verdict, not FAULT, and commits nothing (`q` stays 10/10).
+
+**A12e first tick** (`test_first_tick_no_identify`). `gain_id_ready=false`,
+`q_cmd_model=10, q_cmd_model_prev=0, q_pcc=90, q_pcc_prev_eval=95`:
+`dm=10 >= 0.15`, `dq=-5`, `g_raw = 0.5` would be accepted and would move
+the plant to `0.2*0.5+0.8*1.0 = 0.9`; because the pair step has not run the
+cycle must skip the update. The test asserts plant 1.0 and `gain_ever_id`
+false after the tick.
 
 ## Build and focused tests
 
-Configure (ticket command, rc=0, log `configure.log`):
+Configure (ticket command, `rc=0`, `configure.log`):
 
 ```
 $ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 ```
 
-Red run against the stub, logs `red-build.log`, `red-run.log`, `red-ctest.log`:
+Red (stub), logs `red-build.log`, `red-run.log`, `red-ctest.log`:
 
 ```
-$ cmake --build build --target test_iems_pf_decision -j4      # rc=0
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_decision
-                                                              # rc=4
-[==========] tests: 15 test(s) run.
-[  PASSED  ] 11 test(s).
-[  FAILED  ] tests: 4 test(s), listed below:
-[  FAILED  ] test_target_formula_golden
-[  FAILED  ] test_target_invalid
-[  FAILED  ] test_target_decision_parity
-[  FAILED  ] test_target_property_10k
+$ cmake --build build --target test_iems_pf_cycle -j$(nproc)      # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_cycle
+                                                                  # rc=13
+[==========] tests: 14 test(s) run.
+[  PASSED  ] 1 test(s).
+[  FAILED  ] tests: 13 test(s), listed below:
+[  FAILED  ] test_inactive
+[  FAILED  ] test_on_enter
+[  FAILED  ] test_convergence_exit
+[  FAILED  ] test_hold
+[  FAILED  ] test_normal_dispatch
+[  FAILED  ] test_normal_no_ramp
+[  FAILED  ] test_command_prev_is_model
+[  FAILED  ] test_overshoot_standby
+[  FAILED  ] test_backoff
+[  FAILED  ] test_normal_fault
+[  FAILED  ] test_noresp_fault
+[  FAILED  ] test_first_tick_no_identify
+[  FAILED  ] test_property_10k
 $ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-    -R 'test_iems_pf_decision' --output-on-failure              # rc=8
+    -R 'test_iems_pf_cycle' --output-on-failure                     # rc=8
 0% tests passed, 1 tests failed out of 1
 ```
 
-The four new functions fail because the stub returns `valid=false` and zeros.
-The 11 existing decision functions pass in red.
+`test_bad_config` passes against the BAD_CONFIG stub, as expected.
 
-Green run, logs `green-build.log`, `green-run.log`, `green-ctest.log`,
-`final-build.log`, `final-ctest.log`:
+Green, logs `green-build.log`, `green-run.log`, `green-ctest.log`:
 
 ```
-$ cmake --build build --target test_iems_pf_decision -j4      # rc=0
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_decision
-                                                              # rc=0
-[==========] tests: 15 test(s) run.
-[  PASSED  ] 15 test(s).
+$ cmake --build build --target test_iems_pf_cycle -j$(nproc)      # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_cycle
+                                                                  # rc=0
+[==========] tests: 14 test(s) run.
+[  PASSED  ] 14 test(s).
+[A11] property 10k: INACTIVE=505 HOLD=765 WAIT=3049 STANDBY=892 FAULT=1167
+      BACKOFF=968 DISPATCH=1536 NO_DISPATCH=784 BAD_CONFIG=334
+      counterexamples=0 | expect 0 counterexamples and every class exercised
 $ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-    -R 'test_iems_pf_decision' --output-on-failure              # rc=0
-1/1 Test #140: test_iems_pf_decision ............   Passed    0.00 sec
-100% tests passed, 0 tests failed out of 1
+    -R 'test_iems_pf_cycle' --output-on-failure                     # rc=0
+1/1 Test #152: test_iems_pf_cycle ...............   Passed    0.11 sec
 ```
 
-Printed intermediates from `green-run.log` (`%.17g`):
+Every scenario test prints one line per tick with verdict, target, committed,
+`q_cmd_model`/`q_last_cmd`, alloc/safety action and the next sub-state; the
+property run prints the same compact line per tick plus the class census.
+
+Test count: 14 test functions; the property generator runs 10,000 ticks and
+asserts verdict range, commit flags, feedback preservation, q_load identity,
+q_last = model*dispatch_scale, out sum = committed model, out-tail canaries,
+no-dispatch paths not writing out, no-response count <= 4, per-scenario
+verdicts, determinism (same state/cfg/input twice), and every verdict class
+exercised.
+
+## 20 composition pitfalls -> code/test
+
+| # | Pitfall (audit) | Handled by | Pinned by |
+| --- | --- | --- | --- |
+| 1 | dispatch q_last not effective | `iems_pf_dispatch_plan` (already fixed `a83f87fa`); cycle never computes q_last | A7, property `q_last == model*max(plant,0.5)` |
+| 2 | decision RUNNING exit too early | cycle never calls `iems_pf_evaluate`; gate TO_STANDBY needs in band + not over + settled + landing in band | A3 (exit) vs A5 (over -> proceeds), A6 |
+| 3 | decision in-band target uses hold q_last | target comes from `iems_pf_target_calculate` | A3/A5/A6 target fields |
+| 4 | reactive_mode 0 / low P | caller's state machine; the cycle has no such input | scope note in header |
+| 5 | FAULT recovery needs PCS online | caller; cycle only reports FAULT | A8, A9 |
+| 6 | target/band glue missing | `iems_pf_target_calculate` (declared in `iems_pf_decision.h`) | A3/A5/A6 target asserts |
+| 7 | settle first sample is one tick late | gain module owns it; cycle calls `iems_pf_settle_track` once | A5 (first sample not settled), A12e |
+| 8 | no module state for gain_id_ready | explicit `iems_pf_cycle_state_t.gain_id_ready`; false until pair refresh | A12e, A9 (still false on early FAULT), A5/A7 (true after) |
+| 9 | q_cmd_model must be alloc actual, not command plan | commit reads `dispatch.q_cmd_model`; command receives the old model as prev | A5c (plan 50, actual 40), A5/A5b |
+| 10 | backoff failure not FAULT; normal failure FAULT | backoff -> NO_DISPATCH; normal -> FAULT | A7-failed vs A8 |
+| 11 | failure must not overwrite old feedback | only commit paths write q; `check_no_commit` | A7-failed, A8, A9, property |
+| 12 | two-pass alloc / failed redistribution | out of scope: one alloc pass, caller feeds `units[].failed` | header + ticket non-goal |
+| 13 | double hold (gate + safety) | gate owns hold; safety sample `last_dispatch_s = 0` | A4, A7 (backoff at now), property HOLD class |
+| 14 | RUNNING entry reset | `iems_pf_cycle_on_enter` resets skip/overshoot/gate/q_load, keeps gain/safety | A2 |
+| 15 | q_last held on exit | cycle returns verdict only; tests assert the old q stays | A3, A6 |
+| 16 | units s vs ms | all cycle intervals are `now_s` seconds; target's unused `now_ms` stays 0 | struct/header, A4/A7 |
+| 17 | decision q_last != v3 q_last_cmd | cycle has its own `q_cmd_model`/`q_last_cmd`; never uses decision state | struct + A5/A7 |
+| 18 | overshoot trigger tick prev refresh | backoff calls `iems_pf_overshoot_step(..., skip=true)`; normal passes skip; on_enter clears | A6, A7, A2 |
+| 19 | signed max_dispatch_pct telemetry | out of scope; alloc exposes only `max_abs_pct` | ticket non-goal |
+| 20 | capacity/units ownership | input takes `q_avail_kvar` + `units[]`/`count`; no device read | every dispatch test |
+
+## Mutations (ticket A12, five run)
+
+Script `/tmp/p5-03c-pf-cycle-verify/run_mutations.py`, summary
+`mutation-summary.txt`, per-mutation `mutation-<name>-{build,run}.log` and
+`mutation-<name>-restore-*` logs. Each mutation is applied to
+`iems_pf_cycle.c`, the focused target rebuilt, the binary run, then the green
+source restored and rebuilt.
+
+| Mutation | Expected red | Observed failed tests | Restore |
+| --- | --- | --- | --- |
+| (a) gate HOLD bypassed (`break` into the normal path) | A4 | `test_hold`, `test_property_10k` | 14/14 pass |
+| (b) command prev = pair sample instead of delivered model | A5c | `test_command_prev_is_model` | 14/14 pass |
+| (c) normal dispatch failure falls through to commit | A8 | `test_normal_fault` | 14/14 pass |
+| (d) backoff dispatch failure returns FAULT | A7 | `test_backoff`, `test_property_10k` | 14/14 pass |
+| (e) gain identification ignores gain_id_ready on the first tick | A12e | `test_first_tick_no_identify` | 14/14 pass |
+
+Every mutation produced `run_rc != 0`; every restore produced `run_rc == 0`
+with `[  PASSED  ] 14 test(s).`
+
+## Guards (rc)
 
 ```
-A1 P=100 Q=0 pf_target=0.95 -> valid=1 sigma=+1 qt=32.868410517886318 tol=0.29999999999999999 band=[-32.868410517886318,32.868410517886318] ref=0 target=0 need=0
-A2 P=100 Q=40 pf_target=0.95 -> valid=1 sigma=+1 qt=32.868410517886318 tol=0.29999999999999999 band=[-32.868410517886318,32.868410517886318] ref=32.568410517886321 target=32.568410517886321 need=7.4315894821136794
-A3 P=100 Q=-40 pf_target=-0.95 -> valid=1 sigma=-1 qt=32.868410517886318 tol=0.29999999999999999 band=[-32.868410517886318,32.868410517886318] ref=32.568410517886321 target=-32.568410517886321 need=-7.4315894821136794
-A4 P=2 Q=40 pf_target=0.95 -> valid=1 sigma=+1 qt=0.65736821035772641 tol=0.29999999999999999 band=[-0.65736821035772641,0.65736821035772641] ref=0.35736821035772642 target=0.35736821035772642 need=39.642631789642273
-A5 P=100 Q=40 pf_target=1 -> valid=1 sigma=+1 qt=0 tol=0 band=[-0,0] ref=0 target=0 need=40
-A6-pf-target-nan P=100 Q=40 pf_target=nan -> valid=1 sigma=+1 qt=25.062362435346852 tol=0.29999999999999999 band=[-25.062362435346852,25.062362435346852] ref=24.762362435346851 target=24.762362435346851 need=15.237637564653149
-A6-resolver-0.5 P=100 Q=40 pf_target=0.5 -> valid=1 sigma=+1 qt=25.062362435346852 tol=0.29999999999999999 ref=24.762362435346851 target=24.762362435346851 need=15.237637564653149
-A7 parity: 162 vectors (44 in band), decision matches helper
-A8 property: 10000 targets, 0 invalid, 8639 resolver fallbacks, 0 violations
-property: 10000 ticks, 4838 transitions, 2468 waiting-start ticks, states seen disabled=1 standby=1 running=1 fault=1, 0 violations
+check_no_dynamic_memory.py --root .   rc=0  No new violations
+check_stack_usage.py --root .         rc=0  No new violations
+check_alloc_null.py --root .          rc=0  No violations
+check_component_boundary.py --root .  rc=0  clean
+check_plane_isolation.py --root .     rc=0  No new violations
 ```
 
-Case counts: 15 test functions. The 11 existing functions are unchanged and
-all pass. The four new functions cover A1-A5 golden vectors, 9 A6 invalid or
-resolver cases, 162 A7 parity vectors, and 10000 A8 random targets with 0
-counterexamples. `q_band_lo` at qt=0 prints `-0`, which equals 0.0 and keeps
-the `q_band_lo == -qt` invariant exactly.
-
-## Decision tests unchanged, and decision parity
-
-`git diff 8d48e170 -- tests/test_iems_pf_decision.c` removes only the six
-`cmocka_unit_test` registry lines in `main()`; the replacement registry is a
-superset with the same 11 entries plus the four new ones. No assertion,
-constant or expected value changed (log `decision-tests-unchanged.log`):
-
-```
-== test file removed lines vs base (8d48e170) ==
--        cmocka_unit_test(test_formula_golden),       cmocka_unit_test(test_low_power),
--        cmocka_unit_test(test_start_delay_sequence), cmocka_unit_test(test_start_delay_boundaries),
--        cmocka_unit_test(test_enable_gate),          cmocka_unit_test(test_fault_and_recovery),
--        cmocka_unit_test(test_config_fallbacks),     cmocka_unit_test(test_bad_config),
--        cmocka_unit_test(test_q_tol_small_p),        cmocka_unit_test(test_closed_interval_boundaries),
-```
-
-Stronger evidence: a temporary differential harness linked the base
-`iems_pf_decision.c` (symbols renamed with `-D`) against the green one and
-compared every public output field bit-for-bit on the same cfg/state/input,
-including NULL state and invalid carried states. 100000 random cases, 0
-mismatches (`differential/diff_harness.c`, `differential/differential.log`):
-
-```
-differential: 100000 cases, 0 mismatches
-```
-
-This is exact `memcmp` on q_target and q_last, plus state, reason, timer and
-last_ts equality. The cmocka `assert_float_equal` macro in the repo suite casts
-its arguments to float, so the printed `%.17g` values and the differential
-harness carry the double-precision evidence; the suite follows the existing
-test convention.
-
-## Mutations (A9)
-
-Each mutation is applied to the green helper, rebuilt, and run; the intended
-tests must fail. `git checkout --` restores the file, rebuild and run must
-return 15/15 rc=0. Runner `/tmp/p5-03c-pf-target-verify/run_mutations.py`,
-logs `mutation-<name>.log`, `mutation-<name>-restored.log`, summary
-`mutation-results.txt`.
-
-| # | mutation | red failing tests | red rc | restore |
-| --- | --- | --- | --- | --- |
-| a | tol cap `0.30` -> `0.5` | golden, low_power, start_delay_sequence, config_fallbacks, closed_interval_boundaries, property_10k, target_formula_golden, target_invalid | run 8 | 15/15 rc=0 |
-| b | clip inner edge `qt-tol` -> `qt` | golden, low_power, start_delay_sequence, config_fallbacks, q_tol_small_p, closed_interval_boundaries, property_10k, target_formula_golden, target_invalid, target_property_10k | run 10 | 15/15 rc=0 |
-| c | sigma always `+1` | target_formula_golden, target_invalid | run 2 | 15/15 rc=0 |
-| d | q_need -> `target-q` | target_formula_golden, target_invalid, target_property_10k | run 3 | 15/15 rc=0 |
-
-Mutations a and b also turn existing decision tests red, which is expected now
-that the decision consumes the helper. Mutation c fails only the new sigma
-assertions: q_target itself is `clip(q_pcc, +/-edge)` in either sign because
-sigma cancels in `q_ref*sigma`, so the helper's sigma field and q_need sign are
-what A3 pins. All four restored builds end `[  PASSED  ] 15 test(s).`
-
-## Guards (A10)
-
-Run in the worktree on the final tree, logs `guard-*.log`:
-
-```
-$ python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
-$ python3 ci/scripts/check_stack_usage.py --root .         # rc=0
-$ python3 ci/scripts/check_alloc_null.py --root .          # rc=0
-$ python3 ci/scripts/check_component_boundary.py --root .  # rc=0
-$ python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
-```
-
-Last lines:
-
-```
-[ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-[STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-[ALLOC_NULL_GUARD] No violations.
-[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
-[PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-```
+Logs `guard-check_*.log`.
 
 ## Deviations and residuals
 
-1. Ticket A4 parenthetical. `0.5*qt < 0.3` is false (`0.328684 > 0.30`); the
-   0.30 cap wins. Expected tol=0.30 and edge=0.357 are correct as stated.
+- There is no `cmd/iems/iems_pf_target.h`: the target helper was merged into
+  `iems_pf_decision.h`/`.c` in base `354cf634`. The cycle includes it from
+  there; no sub-module change.
+- Ticket A12(b) is phrased as "command prev uses q_cmd"; in the composed API
+  the two real anchors are the delivered model (correct) and the pair-refresh
+  sample. The mutation uses the pair sample, and A5c separates them
+  (`q_cmd_model=10` vs `prev=0` -> 40 vs 30).
+- A7 with `p_max=1000` would quantize the backoff command 7.5 kvar to pct
+  0.75 -> 0.8 -> actual 8.0 (alloc rounds one decimal). The test uses
+  `p_max=1500`, where 7.5 kvar is exactly 0.5%, so the hand value stays 7.5;
+  this is a fixture choice, not a behavior difference.
+- `BAD_CONFIG` from a sub-module config (gate `settle_max_s=0`, safety
+  `hold_s>30`, command `ramp_ratio=0`) rolls the whole state back, because the
+  ticket invariant says BAD_CONFIG never changes state. The failure appears
+  after gain/pair/q_load/safety advanced; the rollback is tested in
+  `test_bad_config`.
+- `q_load_estimate` is not refreshed on the gate TO_STANDBY path: the ticket
+  puts the refresh after the gate, while v3 `:734` refreshes it inside the
+  convergence exit. `on_enter` recomputes it, so the next RUNNING entry is
+  correct. Recorded as a residual.
+- Out of scope per the ticket: decision/STANDBY/FAULT state transitions, IO,
+  coordinator wiring, two-pass failed-unit redistribution (single pass; failed
+  comes from the caller), signed `max_dispatch_pct` telemetry, v3 trajectory
+  diff (P0-04a).
+- Safety's HOLD branch stays compiled in the sub-module but is unreachable
+  from the cycle (`last_dispatch_s=0`); the property HOLD class is the gate's.
 
-2. Ticket rule 2 was corrected during the run to the resolver's real band
-   [0.8, 1.0] with sign kept. No code or expectation change was needed: the
-   helper always called the existing resolver, and `A6-resolver-0.5` pins
-   `0.5 -> +0.97`.
+## Files changed
 
-3. Diff size. 360 insertions and 24 deletions across the three allowed files
-   (`iems_pf_decision.h` 45, `iems_pf_decision.c` 43, test file 296). The
-   ticket expected <300 lines; the excess is the A1-A8 per-vector logging,
-   the 162-vector parity test and the 10k property test. The code diff stays
-   under the about 500 line `/interrogate` threshold; no module outside the
-   ticket scope is touched.
+- `cmd/iems/iems_pf_cycle.h` (new, 159 lines)
+- `cmd/iems/iems_pf_cycle.c` (new, 207 lines)
+- `tests/test_iems_pf_cycle.c` (new, 1098 lines, 14 tests + 10k property)
+- `cmd/iems/CMakeLists.txt`, `tests/CMakeLists.txt` (registration)
+- `verify.md` (this file)
 
-4. Decision behavior equivalence. The inline version used
-   `fmin(|pf_target|, 1.0)` and `fabs(q_al) <= qt`; the helper uses
-   `clip(|pf_target|, 0.01, 1.0)` and the two-sided band check. After
-   `resolve_pf_target` the magnitude is in [0.8, 1.0], so the lower clip never
-   binds; for finite q_al and qt>=0 the two in-band forms are the same
-   predicate. The 100k differential run confirms bit-identical outputs.
-
-5. Root evidence file. The base tree tracks `verify.md` from the EV-active
-   slice; this branch replaces it with the PF-target evidence, following the
-   sibling slice convention. The EV-active evidence remains on its own branch.
-
-6. Not run, per the ticket and the parent brief: full ctest, other-arch gates,
-   ASAN/UBSAN/TSAN, fanalyzer, v3 trace parity, and anything under
-   `/home/edge/EdgeC` beyond the `git worktree add`. No push, no merge.
-
-## Files
-
-- `/tmp/iems-p5-03c-pf-target/wt/cmd/iems/iems_pf_decision.h` (contract and doc)
-- `/tmp/iems-p5-03c-pf-target/wt/cmd/iems/iems_pf_decision.c` (helper + decision call)
-- `/tmp/iems-p5-03c-pf-target/wt/tests/test_iems_pf_decision.c` (A1-A8 tests, old ones untouched)
-- `/tmp/p5-03c-pf-target-verify/` (configure, red, green, final, mutation, guard, independent-value and differential logs)
+The full diff is 1468 inserted lines, above the ticket's <800 expectation.
+The excess is the required test mass: per-tick verdict/target/sub-state
+printing, 14 scenario tests, and the 9-scenario 10k property with
+determinism checks. Implementation plus header are 366 lines.
