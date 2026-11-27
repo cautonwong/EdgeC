@@ -153,6 +153,10 @@ typedef struct {
     iems_limits_t limits;
     const iems_plan_t *plan;             /* TOU/需量计划；NULL=无 */
     const iems_strategy_config_t *cfg;
+    /* Consumer-owned opaque context, passed through unchanged by the group.
+     * The consumer and its strategies agree on the type; the port does not
+     * interpret it. NULL when the consumer has none. */
+    const void *consumer_ctx;
     const iems_strategy_setpoints_t *desired; /* LIMIT/OVERRIDE 角色使用 */
     bool auto_mode;
 } iems_strategy_input_t;

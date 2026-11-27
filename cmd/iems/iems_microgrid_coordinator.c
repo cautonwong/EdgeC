@@ -4,6 +4,7 @@
  */
 
 #include "iems_microgrid_coordinator.h"
+#include "iems_coordinator_strategies.h"
 #include "iems_tou_demand.h"
 
 #include <math.h>
@@ -135,66 +136,43 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
     coord->demand_15min_avg_kw =
         iems_td_window_average(coord->demand_window_sum, coord->demand_window_samples);
 
-    // 1. TOU + 需量的唯一决策源: 每拍一次 iems_td_evaluate
-    const iems_td_config_t td_cfg = {
-        .periods = periods,
-        .period_count = period_count,
-        .demand = {.mode = IEMS_TD_DEMAND_LIMIT, .limit_kw = coord->demand_limit_kw},
-        // 模块在 target <= floor 时禁放、>= ceiling 时禁充；per-slot 边界在模块内收窄
-        .soc_min_pct = coord->soc_min_pct,
-        .soc_max_pct = coord->soc_max_pct,
-        // 变压器容量即充放电包络 (kVA ~= kW)
-        .max_charge_kw = coord->transformer_capacity_kva,
-        .max_discharge_kw = coord->transformer_capacity_kva};
-    const iems_td_input_t td_in = {
-        .second_of_day = iems_td_second_of_day(current_hour, current_minute),
-        .month = 1,
-        .soc_pct = battery_soc,
-        .grid_kw = net_load,
-        .demand_kw = coord->demand_15min_avg_kw,
-        .window_elapsed_min = 0};
-    iems_td_decision_t decision = iems_td_evaluate(&td_cfg, &coord->td_state, &td_in);
-    coord->td_state = decision.next_state;
+    // 输入快照: 每拍一次, 单位/符号沿用 iems_strategy_port.h (正放负充)。
+    iems_coordinator_strategy_ctx_t ctx = {0};
+    ctx.periods = periods;
+    ctx.period_count = period_count;
 
-    coord->target_pcs_power_kw = decision.target_power_kw;
-    coord->target_pv_limit_kw = p_pv;  // Default full generation
-    coord->is_anti_reverse_active = false;
-    coord->is_demand_shaving_active = decision.demand_active && decision.target_power_kw > 0.0;
+    iems_strategy_input_t in = {0};
+    in.clock.minute_of_day = (current_hour <= 23u && current_minute <= 59u)
+                                 ? (uint16_t)((uint16_t)current_hour * 60u + current_minute)
+                                 : UINT16_MAX;
+    in.grid.p_kw = p_grid;
+    in.grid.online = 1u;
+    in.system.pcs_p_kw = coord->target_pcs_power_kw;
+    in.system.pv_p_kw = p_pv;
+    in.system.load_p_kw = p_load;
+    in.system.ev_p_kw = p_ev;
+    in.system.soc_pct = battery_soc;
+    in.system.all_online = 1u;
+    in.limits.transformer_kva = coord->transformer_capacity_kva;
+    in.limits.demand_limit_kw = coord->demand_limit_kw;
+    in.limits.anti_reverse_kw = coord->anti_reverse_deadband_kw;
+    in.limits.pv_max_kw = p_pv;
+    in.limits.pcs_charge_max_kw = coord->transformer_capacity_kva;
+    in.limits.pcs_discharge_max_kw = coord->transformer_capacity_kva;
+    in.limits.soc_min_pct = coord->soc_min_pct;
+    in.limits.soc_max_pct = coord->soc_max_pct;
+    in.cfg = NULL;
+    in.consumer_ctx = &ctx;
+    in.auto_mode = true;
 
-    // 3. 动态防逆流闭环 (Anti-Reverse Power Flow / Zero Export with Fast PID):
-    // 关口功率倒送 (p_grid < safety_deadband, 出现向电网反送电风险)
-    if (p_grid < coord->anti_reverse_deadband_kw) {
-        coord->is_anti_reverse_active = true;
-        double error = coord->anti_reverse_deadband_kw - p_grid;
-
-        // PID 调节量计算 (dt = 0.1s = 100ms)
-        double dt = 0.1;
-        coord->pid_integral += error * dt;
-        if (coord->pid_integral > 500.0) coord->pid_integral = 500.0;
-        if (coord->pid_integral < -500.0) coord->pid_integral = -500.0;
-
-        double derivative = (error - coord->pid_prev_error) / dt;
-        double pid_out = coord->pid_kp * error + coord->pid_ki * coord->pid_integral +
-                         coord->pid_kd * derivative;
-        coord->pid_prev_error = error;
-
-        if (pid_out < error) pid_out = error;
-
-        // 优先利用储能加大充电功率吸收余电；充电上限用配置的 SOC 边界
-        if (battery_soc < coord->soc_max_pct) {
-            coord->target_pcs_power_kw -= pid_out;  // 进一步加大充电功率 (负值加大)
-        } else {
-            // 储能已满，光伏逆变器快速降额限出力
-            double surplus_kw = coord->anti_reverse_deadband_kw - p_grid;
-            coord->target_pv_limit_kw = (p_pv > surplus_kw) ? (p_pv - surplus_kw) : 0.0;
-        }
-    } else {
-        // 无倒送风险时缓慢复位 PID 误差
-        coord->pid_prev_error = 0.0;
-        if (coord->pid_integral > 0.0) {
-            coord->pid_integral *= 0.95;
-        }
-    }
+    // 唯一的 P 通道决策: SOC 槽为空 (SOC 边界在 TD 内), PF 槽另切片。
+    iems_strategy_group_t group = {
+        .soc_keep = NULL,
+        .economic = iems_coordinator_economic_strategy(coord),
+        .anti_rev = iems_coordinator_anti_rev_strategy(coord),
+        .pf = NULL,
+    };
+    (void)iems_coordinator_apply_group(coord, &group, &in, p_pv);
 
     return 0;
 }
