@@ -12,7 +12,6 @@
  */
 
 #include <cmocka.h>
-
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -39,22 +38,32 @@ typedef struct {
 
 static const char *state_name(iems_pf_status_t s) {
     switch (s) {
-        case IEMS_PF_STATE_DISABLED: return "DISABLED";
-        case IEMS_PF_STATE_STANDBY: return "STANDBY";
-        case IEMS_PF_STATE_RUNNING: return "RUNNING";
-        case IEMS_PF_STATE_FAULT: return "FAULT";
+        case IEMS_PF_STATE_DISABLED:
+            return "DISABLED";
+        case IEMS_PF_STATE_STANDBY:
+            return "STANDBY";
+        case IEMS_PF_STATE_RUNNING:
+            return "RUNNING";
+        case IEMS_PF_STATE_FAULT:
+            return "FAULT";
     }
     return "?";
 }
 
 static const char *result_name(iems_strategy_result_t r) {
     switch (r) {
-        case IEMS_STRAT_OK: return "OK";
-        case IEMS_STRAT_IDLE: return "IDLE";
-        case IEMS_STRAT_STALE: return "STALE";
-        case IEMS_STRAT_BAD_CONFIG: return "BAD_CONFIG";
-        case IEMS_STRAT_INPUT_FAULT: return "INPUT_FAULT";
-        case IEMS_STRAT_INTERNAL_FAULT: return "INTERNAL_FAULT";
+        case IEMS_STRAT_OK:
+            return "OK";
+        case IEMS_STRAT_IDLE:
+            return "IDLE";
+        case IEMS_STRAT_STALE:
+            return "STALE";
+        case IEMS_STRAT_BAD_CONFIG:
+            return "BAD_CONFIG";
+        case IEMS_STRAT_INPUT_FAULT:
+            return "INPUT_FAULT";
+        case IEMS_STRAT_INTERNAL_FAULT:
+            return "INTERNAL_FAULT";
     }
     return "?";
 }
@@ -67,7 +76,11 @@ static void fix_init(fix_t *f) {
     f->ctx.unit_count = 1;
     f->ctx.out_units = f->out;
     f->units[0] = (iems_pf_alloc_unit_t){
-        .weight = 1.0, .p_max_kw = 100.0, .p_cur_kw = 0.0, .eligible = true, .failed = false,
+        .weight = 1.0,
+        .p_max_kw = 100.0,
+        .p_cur_kw = 0.0,
+        .eligible = true,
+        .failed = false,
     };
     f->cfg.u.pf.pf_target = 0.97;
     f->cfg.u.pf.deadband = 0.02;
@@ -78,7 +91,11 @@ static void fix_init(fix_t *f) {
     f->cfg.u.pf.reactive_mode = 1;
     f->in.clock.ts_ms = 10000;
     f->in.grid = (iems_grid_sample_t){
-        .p_kw = 100.0, .q_kvar = 30.0, .s_kva = 104.4, .pf = 0.9, .online = 1,
+        .p_kw = 100.0,
+        .q_kvar = 30.0,
+        .s_kva = 104.4,
+        .pf = 0.9,
+        .online = 1,
     };
     f->in.system.all_online = 1;
     f->in.cfg = &f->cfg;
@@ -130,8 +147,8 @@ static bool dispatched(const fix_t *f) {
 static void report(const char *tag, const fix_t *f, const iems_strategy_output_t *out,
                    iems_strategy_result_t rc) {
     printf("[%s] enabled=%d core=%s result=%s reason=%s q=%.3f mask=0x%x ts=%llu dispatched=%d\n",
-           tag, f->ctx.enabled ? 1 : 0, state_name(f->ctx.core.decision.state),
-           result_name(rc), out->reason ? out->reason : "(none)", out->setpoints.pcs_q_kvar,
+           tag, f->ctx.enabled ? 1 : 0, state_name(f->ctx.core.decision.state), result_name(rc),
+           out->reason ? out->reason : "(none)", out->setpoints.pcs_q_kvar,
            out->setpoints.valid_mask, (unsigned long long)out->setpoints.ts_ms,
            dispatched(f) ? 1 : 0);
 }
@@ -359,11 +376,11 @@ static void test_a5_hold_gate(void **state) {
     fix_init(&f);
     prewarm_running(&f, 10.0, 10.0, 30.0, 100, true);
     f.in.clock.ts_ms = 101000;
-    f.cfg.u.pf.hold_s = 0; /* hold disabled -> command 8.5 */
+    f.cfg.u.pf.hold_s = 0; /* hold disabled -> m 16.786 ramps 10 -> 11.5 */
     rc = run(&f, &out);
     report("A5-hold-0", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
-    assert_true(fabs(out.setpoints.pcs_q_kvar - 8.5) < NEAR);
+    assert_true(fabs(out.setpoints.pcs_q_kvar - 11.5) < NEAR);
     assert_string_equal(out.reason, "pf:running");
     assert_true(dispatched(&f));
     assert_q_only(&out, f.in.clock.ts_ms);
@@ -514,7 +531,8 @@ static void test_a8_property_10k(void **state) {
             violations++;
         }
         if (rc == IEMS_STRAT_OK) {
-            if (out.setpoints.valid_mask != IEMS_STRAT_OUT_PCS_Q || out.reason == NULL) violations++;
+            if (out.setpoints.valid_mask != IEMS_STRAT_OUT_PCS_Q || out.reason == NULL)
+                violations++;
             counts[0]++;
         } else if (rc == IEMS_STRAT_IDLE) {
             if (out.setpoints.valid_mask != 0 || out.setpoints.pcs_q_kvar != 0.0) violations++;
@@ -556,10 +574,10 @@ static void test_a11_group_merges_only_q(void **state) {
     iems_strategy_group_t g = {.pf = iems_pf_strategy(&f.ctx)};
     iems_strategy_output_t final;
     iems_strategy_result_t rc = iems_strategy_group_step(&g, &f.in, &final);
-    printf("[A11] group result=%s reason=%s mask=0x%x q=%.3f p=%.3f ts=%llu\n",
-           result_name(rc), final.reason ? final.reason : "(none)",
-           final.setpoints.valid_mask, final.setpoints.pcs_q_kvar, final.setpoints.pcs_p_kw,
-           (unsigned long long)final.setpoints.ts_ms);
+    printf("[A11] group result=%s reason=%s mask=0x%x q=%.3f p=%.3f ts=%llu\n", result_name(rc),
+           final.reason ? final.reason : "(none)", final.setpoints.valid_mask,
+           final.setpoints.pcs_q_kvar, final.setpoints.pcs_p_kw,
+           (unsigned long long) final.setpoints.ts_ms);
 
     /* No P source in the group: it synthesizes IDLE and PF only merges Q. */
     assert_int_equal(rc, IEMS_STRAT_IDLE);
