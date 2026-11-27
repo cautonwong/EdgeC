@@ -4,6 +4,7 @@
  docs/evidence/DCU-P3-2-WRITE-ASYNC/asan.log        | 205 +++++++++++++++++++++
  docs/evidence/DCU-P3-2-WRITE-ASYNC/comments.md     |   7 +
  docs/evidence/DCU-P3-2-WRITE-ASYNC/design.md       |  70 +++++++
+ docs/evidence/DCU-P3-2-WRITE-ASYNC/diffstat.txt    |  17 ++
  .../DCU-P3-2-WRITE-ASYNC/mutation-guard.log        |  11 ++
  docs/evidence/DCU-P3-2-WRITE-ASYNC/red.log         | 152 +++++++++++++++
  docs/evidence/DCU-P3-2-WRITE-ASYNC/spec.md         |  73 ++++++++
@@ -14,4 +15,4 @@
  tests/test_iems_full_stack.c                       |   2 -
  tests/test_io_executor.c                           | 127 +++++++++++++
  tests/test_passthrough.c                           | 152 ++++++++++++++-
- 16 files changed, 1157 insertions(+), 12 deletions(-)
+ 17 files changed, 1174 insertions(+), 12 deletions(-)

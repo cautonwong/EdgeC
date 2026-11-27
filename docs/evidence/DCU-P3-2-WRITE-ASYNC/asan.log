@@ -1,4 +1,64 @@
-$ ASAN_OPTIONS=detect_leaks=1 build-asan/tests/test_io_executor
+$ ASAN_OPTIONS=detect_leaks=1 CMOCKA_TEST_FILTER=test_io_http_write_async_holds_ref_until_complete ./build-asan/tests/test_io_executor
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_io_http_write_async_holds_ref_until_complete
+[NETBUF][INFO] NetBufPool 0x50d000000040: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x50d000000040: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x50d000000040: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x50d000000040: Unref (1 -> 0)
+[       OK ] test_io_http_write_async_holds_ref_until_complete
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 1 test(s).
+exit=0
+
+$ ASAN_OPTIONS=detect_leaks=1 CMOCKA_TEST_FILTER=test_passthrough_write_async_delayed_completion_ownership ./build-asan/tests/test_passthrough
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_passthrough_write_async_delayed_completion_ownership
+[2026-11-27 11:45:45][INFO][BUS] Sealed memfd Ring created (FD: 9, Size: 8 KB)
+ [Metrics] Registered: Tag=12001, Name=datahub.ring.watermark
+ [Metrics] Registered: Tag=12002, Name=datahub.ring.drop_count
+ [Metrics] Registered: Tag=12003, Name=datahub.ring.read_latency
+ [Metrics] Registered: Tag=12004, Name=datahub.shadow.write_count
+[2026-11-27 11:45:45][INFO][IO] Registered Protocol Template: DLT698
+[NETBUF][INFO] NetBufPool 0x50d000000110: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x50d000000110: Ref (1 -> 2)
+🔗 [ORCHESTRATOR] Bus 0: Early-Attached IO 0x5bfb04a68760 to Engine 0x506000000020
+[2026-11-27 11:45:45][INFO][BUS] Bus 0: Physical I/O attached (Type: 0)
+[2026-11-27 11:45:45][INFO][BUS] Passthrough: Listening on port 53561 for Bus 0
+[2026-11-27 11:45:45][INFO][BUS] Passthrough: New connection for Bus 0. Attempting exclusive hold...
+[2026-11-27 11:45:45][INFO][BUS] Passthrough: Exclusive hold acquired. Tunnel active.
+[NETBUF][INFO] NetBufPool 0x50d000000110: Ref (2 -> 3)
+[NETBUF][INFO] NetBufPool 0x50d000000110: Unref (3 -> 2)
+[2026-11-27 11:45:46][INFO][BUS] Passthrough: Session closed on Bus 0. Regular polling resumed.
+[       OK ] test_passthrough_write_async_delayed_completion_ownership
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 1 test(s).
+exit=0
+
+$ ASAN_OPTIONS=detect_leaks=1 CMOCKA_TEST_FILTER=test_passthrough_write_async_sync_failure_ownership ./build-asan/tests/test_passthrough
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_passthrough_write_async_sync_failure_ownership
+[2026-11-27 11:45:49][INFO][BUS] Sealed memfd Ring created (FD: 9, Size: 8 KB)
+ [Metrics] Registered: Tag=12001, Name=datahub.ring.watermark
+ [Metrics] Registered: Tag=12002, Name=datahub.ring.drop_count
+ [Metrics] Registered: Tag=12003, Name=datahub.ring.read_latency
+ [Metrics] Registered: Tag=12004, Name=datahub.shadow.write_count
+[2026-11-27 11:45:49][INFO][IO] Registered Protocol Template: DLT698
+[NETBUF][INFO] NetBufPool 0x50d000000110: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x50d000000110: Ref (1 -> 2)
+🔗 [ORCHESTRATOR] Bus 0: Early-Attached IO 0x5a13343bd760 to Engine 0x506000000020
+[2026-11-27 11:45:49][INFO][BUS] Bus 0: Physical I/O attached (Type: 0)
+[2026-11-27 11:45:49][INFO][BUS] Passthrough: Listening on port 34789 for Bus 0
+[2026-11-27 11:45:49][INFO][BUS] Passthrough: New connection for Bus 0. Attempting exclusive hold...
+[2026-11-27 11:45:49][INFO][BUS] Passthrough: Exclusive hold acquired. Tunnel active.
+[NETBUF][INFO] NetBufPool 0x50d000000110: Ref (2 -> 3)
+[NETBUF][INFO] NetBufPool 0x50d000000110: Unref (3 -> 2)
+[2026-11-27 11:45:50][INFO][BUS] Passthrough: Session closed on Bus 0. Regular polling resumed.
+[       OK ] test_passthrough_write_async_sync_failure_ownership
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 1 test(s).
+exit=0
+
+$ ASAN_OPTIONS=detect_leaks=1 ./build-asan/tests/test_io_executor   # 全部用例
 [==========] tests: Running 15 test(s).
 [ RUN      ] test_io_create_uart
 [       OK ] test_io_create_uart
@@ -13,7 +73,7 @@ $ ASAN_OPTIONS=detect_leaks=1 build-asan/tests/test_io_executor
 [       OK ] test_io_uart_pty
 [ RUN      ] test_io_uart_unsupported_baud
 [NETBUF][INFO] NetBufPool 0x50d000000110: Created (Refs: 1)
-[2026-11-27 11:26:06][ERROR][IO] io_executor: unsupported UART baud 1234 for /dev/pts/9
+[2026-11-27 11:45:52][ERROR][IO] io_executor: unsupported UART baud 1234 for /dev/pts/8
 [NETBUF][INFO] NetBufPool 0x50d000000110: Unref (1 -> 0)
 [       OK ] test_io_uart_unsupported_baud
 [ RUN      ] test_io_tcp_loopback
@@ -72,134 +132,49 @@ $ ASAN_OPTIONS=detect_leaks=1 build-asan/tests/test_io_executor
 [       OK ] test_io_http_write_async_holds_ref_until_complete
 [==========] tests: 15 test(s) run.
 [  PASSED  ] 15 test(s).
+exit=0
 
-=================================================================
-==81273==ERROR: LeakSanitizer: detected memory leaks
-
-Direct leak of 448 byte(s) in 1 object(s) allocated from:
-    #0 0x78b2dcbe7a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x5d6517cfcff4 in uv_loop_init (/tmp/edgec-land/p3-2-write-async/build-asan/tests/test_io_executor+0xaeff4)
-
-Direct leak of 256 byte(s) in 1 object(s) allocated from:
-    #0 0x78b2dcbe7c38 in __interceptor_realloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:164
-    #1 0x5d6517cf6a9b in uv__reallocf (/tmp/edgec-land/p3-2-write-async/build-asan/tests/test_io_executor+0xa8a9b)
-
-SUMMARY: AddressSanitizer: 704 byte(s) leaked in 2 allocation(s).
-exit=1
-
-$ ASAN_OPTIONS=detect_leaks=1 build-asan/tests/test_passthrough
+$ ASAN_OPTIONS=detect_leaks=1 ./build-asan/tests/test_passthrough   # 全部用例
 [==========] tests: Running 3 test(s).
 [ RUN      ] test_passthrough_basic
-[2026-11-27 11:26:07][INFO][BUS] Sealed memfd Ring created (FD: 9, Size: 8 KB)
+[2026-11-27 11:45:53][INFO][BUS] Sealed memfd Ring created (FD: 9, Size: 8 KB)
  [Metrics] Registered: Tag=12001, Name=datahub.ring.watermark
  [Metrics] Registered: Tag=12002, Name=datahub.ring.drop_count
  [Metrics] Registered: Tag=12003, Name=datahub.ring.read_latency
  [Metrics] Registered: Tag=12004, Name=datahub.shadow.write_count
-[2026-11-27 11:26:07][INFO][IO] Registered Protocol Template: DLT698
+[2026-11-27 11:45:53][INFO][IO] Registered Protocol Template: DLT698
 [NETBUF][INFO] NetBufPool 0x50d000000110: Created (Refs: 1)
 [NETBUF][INFO] NetBufPool 0x50d000000110: Ref (1 -> 2)
-🔗 [ORCHESTRATOR] Bus 0: Early-Attached IO 0x7ffe3d3250e0 to Engine 0x506000000020
-[2026-11-27 11:26:07][INFO][BUS] Bus 0: Physical I/O attached (Type: 0)
-[2026-11-27 11:26:07][INFO][BUS] Passthrough: Listening on port 29988 for Bus 0
-[2026-11-27 11:26:07][INFO][BUS] Passthrough: New connection for Bus 0. Attempting exclusive hold...
-[2026-11-27 11:26:07][INFO][BUS] Passthrough: Exclusive hold acquired. Tunnel active.
+🔗 [ORCHESTRATOR] Bus 0: Early-Attached IO 0x5fe4e3c77720 to Engine 0x506000000020
+[2026-11-27 11:45:53][INFO][BUS] Bus 0: Physical I/O attached (Type: 0)
+[2026-11-27 11:45:53][INFO][BUS] Passthrough: Listening on port 29988 for Bus 0
+[2026-11-27 11:45:53][INFO][BUS] Passthrough: New connection for Bus 0. Attempting exclusive hold...
+[2026-11-27 11:45:53][INFO][BUS] Passthrough: Exclusive hold acquired. Tunnel active.
 [NETBUF][INFO] NetBufPool 0x50d000000110: Ref (2 -> 3)
 [NETBUF][INFO] NetBufPool 0x50d000000110: Unref (3 -> 2)
-[2026-11-27 11:26:09][INFO][BUS] Passthrough: Session closed on Bus 0. Regular polling resumed.
+[2026-11-27 11:45:54][INFO][BUS] Passthrough: Session closed on Bus 0. Regular polling resumed.
 [       OK ] test_passthrough_basic
 [ RUN      ] test_passthrough_write_async_delayed_completion_ownership
-[2026-11-27 11:26:09][INFO][BUS] Sealed memfd Ring created (FD: 9, Size: 8 KB)
-[2026-11-27 11:26:09][INFO][IO] Registered Protocol Template: DLT698
-[NETBUF][INFO] NetBufPool 0x50d0000001e0: Created (Refs: 1)
-[NETBUF][INFO] NetBufPool 0x50d0000001e0: Ref (1 -> 2)
-🔗 [ORCHESTRATOR] Bus 0: Early-Attached IO 0x7ffe3d325100 to Engine 0x506000000080
-[2026-11-27 11:26:09][INFO][BUS] Bus 0: Physical I/O attached (Type: 0)
-[2026-11-27 11:26:09][INFO][BUS] Passthrough: Listening on port 35397 for Bus 0
-[2026-11-27 11:26:09][INFO][BUS] Passthrough: New connection for Bus 0. Attempting exclusive hold...
-[2026-11-27 11:26:09][INFO][BUS] Passthrough: Exclusive hold acquired. Tunnel active.
-[NETBUF][INFO] NetBufPool 0x50d0000001e0: Ref (2 -> 3)
-[NETBUF][INFO] NetBufPool 0x50d0000001e0: Unref (3 -> 2)
-[2026-11-27 11:26:10][INFO][BUS] Passthrough: Session closed on Bus 0. Regular polling resumed.
+🔗 [ORCHESTRATOR] Bus 0: Early-Attached IO 0x5fe4e3c77760 to Engine 0x506000000020
+[2026-11-27 11:45:54][INFO][BUS] Bus 0: Physical I/O attached (Type: 0)
+[2026-11-27 11:45:54][INFO][BUS] Passthrough: Listening on port 40993 for Bus 0
+[2026-11-27 11:45:54][INFO][BUS] Passthrough: New connection for Bus 0. Attempting exclusive hold...
+[2026-11-27 11:45:54][INFO][BUS] Passthrough: Exclusive hold acquired. Tunnel active.
+[NETBUF][INFO] NetBufPool 0x50d000000110: Ref (2 -> 3)
+[NETBUF][INFO] NetBufPool 0x50d000000110: Unref (3 -> 2)
+[2026-11-27 11:45:55][INFO][BUS] Passthrough: Session closed on Bus 0. Regular polling resumed.
 [       OK ] test_passthrough_write_async_delayed_completion_ownership
 [ RUN      ] test_passthrough_write_async_sync_failure_ownership
-[2026-11-27 11:26:13][INFO][BUS] Sealed memfd Ring created (FD: 9, Size: 8 KB)
-[2026-11-27 11:26:13][INFO][IO] Registered Protocol Template: DLT698
-[NETBUF][INFO] NetBufPool 0x50d0000002b0: Created (Refs: 1)
-[NETBUF][INFO] NetBufPool 0x50d0000002b0: Ref (1 -> 2)
-🔗 [ORCHESTRATOR] Bus 0: Early-Attached IO 0x7ffe3d325100 to Engine 0x5060000000e0
-[2026-11-27 11:26:13][INFO][BUS] Bus 0: Physical I/O attached (Type: 0)
-[2026-11-27 11:26:13][INFO][BUS] Passthrough: Listening on port 40599 for Bus 0
-[2026-11-27 11:26:13][INFO][BUS] Passthrough: New connection for Bus 0. Attempting exclusive hold...
-[2026-11-27 11:26:13][INFO][BUS] Passthrough: Exclusive hold acquired. Tunnel active.
-[NETBUF][INFO] NetBufPool 0x50d0000002b0: Ref (2 -> 3)
-[NETBUF][INFO] NetBufPool 0x50d0000002b0: Unref (3 -> 2)
-[2026-11-27 11:26:14][INFO][BUS] Passthrough: Session closed on Bus 0. Regular polling resumed.
+🔗 [ORCHESTRATOR] Bus 0: Early-Attached IO 0x5fe4e3c77760 to Engine 0x506000000020
+[2026-11-27 11:45:58][INFO][BUS] Bus 0: Physical I/O attached (Type: 0)
+[2026-11-27 11:45:58][INFO][BUS] Passthrough: Listening on port 59693 for Bus 0
+[2026-11-27 11:45:58][INFO][BUS] Passthrough: New connection for Bus 0. Attempting exclusive hold...
+[2026-11-27 11:45:58][INFO][BUS] Passthrough: Exclusive hold acquired. Tunnel active.
+[NETBUF][INFO] NetBufPool 0x50d000000110: Ref (2 -> 3)
+[NETBUF][INFO] NetBufPool 0x50d000000110: Unref (3 -> 2)
+[2026-11-27 11:45:59][INFO][BUS] Passthrough: Session closed on Bus 0. Regular polling resumed.
 [       OK ] test_passthrough_write_async_sync_failure_ownership
 [==========] tests: 3 test(s) run.
 [  PASSED  ] 3 test(s).
-
-=================================================================
-==81374==ERROR: LeakSanitizer: detected memory leaks
-
-Direct leak of 11560 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f03253da2f in _run_probe_session /tmp/edgec-land/p3-2-write-async/tests/test_passthrough.c:220
-    #2 0x56f032561446 in cmocka_run_one_test_or_fixture (/tmp/edgec-land/p3-2-write-async/build-asan/tests/test_passthrough+0x2f446)
-
-Direct leak of 11560 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f03253ce2f in test_passthrough_basic /tmp/edgec-land/p3-2-write-async/tests/test_passthrough.c:61
-    #2 0x56f032561446 in cmocka_run_one_test_or_fixture (/tmp/edgec-land/p3-2-write-async/build-asan/tests/test_passthrough+0x2f446)
-
-Direct leak of 56 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f032542924 in engine_create_master /tmp/edgec-land/p3-2-write-async/modules/edge_io/src/engines/master_engine.c:313
-    #2 0x56f03253e9a1 in bus_orchestrator_setup_master /tmp/edgec-land/p3-2-write-async/modules/edge_io/src/bus_orchestrator.c:101
-    #3 0x56f03253dba7 in _run_probe_session /tmp/edgec-land/p3-2-write-async/tests/test_passthrough.c:236
-    #4 0x56f032561446 in cmocka_run_one_test_or_fixture (/tmp/edgec-land/p3-2-write-async/build-asan/tests/test_passthrough+0x2f446)
-
-Direct leak of 56 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f032542924 in engine_create_master /tmp/edgec-land/p3-2-write-async/modules/edge_io/src/engines/master_engine.c:313
-    #2 0x56f03253e9a1 in bus_orchestrator_setup_master /tmp/edgec-land/p3-2-write-async/modules/edge_io/src/bus_orchestrator.c:101
-    #3 0x56f03253cf87 in test_passthrough_basic /tmp/edgec-land/p3-2-write-async/tests/test_passthrough.c:76
-    #4 0x56f032561446 in cmocka_run_one_test_or_fixture (/tmp/edgec-land/p3-2-write-async/build-asan/tests/test_passthrough+0x2f446)
-
-Indirect leak of 10960 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f032563cbf in net_buf_pool_init /tmp/edgec-land/p3-2-write-async/foundation/src/net_buf.c:48
-
-Indirect leak of 4416 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f03254293f in engine_create_master /tmp/edgec-land/p3-2-write-async/modules/edge_io/src/engines/master_engine.c:315
-    #2 0x56f03253e9a1 in bus_orchestrator_setup_master /tmp/edgec-land/p3-2-write-async/modules/edge_io/src/bus_orchestrator.c:101
-    #3 0x56f03253cf87 in test_passthrough_basic /tmp/edgec-land/p3-2-write-async/tests/test_passthrough.c:76
-    #4 0x56f032561446 in cmocka_run_one_test_or_fixture (/tmp/edgec-land/p3-2-write-async/build-asan/tests/test_passthrough+0x2f446)
-
-Indirect leak of 4096 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f032563089 in session_manager_create /tmp/edgec-land/p3-2-write-async/modules/edge_session/src/session_manager.c:73
-
-Indirect leak of 352 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f032563054 in session_manager_create /tmp/edgec-land/p3-2-write-async/modules/edge_session/src/session_manager.c:68
-
-Indirect leak of 144 byte(s) in 1 object(s) allocated from:
-    #0 0x79f860859a57 in __interceptor_calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:154
-    #1 0x56f032563d23 in net_buf_pool_new /tmp/edgec-land/p3-2-write-async/foundation/src/net_buf.c:24
-
-SUMMARY: AddressSanitizer: 43200 byte(s) leaked in 9 allocation(s).
-exit=1
-
-## detect_leaks=0：仅关 LSAN，ASAN 的 UAF/double-free 检测仍开启
-$ ASAN_OPTIONS=detect_leaks=0 build-asan/tests/test_io_executor
 exit=0
-[       OK ] test_io_http_write_async_holds_ref_until_complete
-[==========] tests: 15 test(s) run.
-[  PASSED  ] 15 test(s).
 
-$ ASAN_OPTIONS=detect_leaks=0 build-asan/tests/test_passthrough
-exit=0
-[       OK ] test_passthrough_write_async_sync_failure_ownership
-[==========] tests: 3 test(s) run.
-[  PASSED  ] 3 test(s).

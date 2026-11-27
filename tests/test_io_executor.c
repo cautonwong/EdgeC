@@ -541,6 +541,7 @@ static void test_io_http_write_async_holds_ref_until_complete(void** state) {
     io_executor_cleanup();
     for (int i = 0; i < 50; i++) uv_run(&loop, UV_RUN_NOWAIT);
     net_buf_pool_destroy(pool);
+    assert_int_equal(uv_loop_close(&loop), 0);
 }
 
 static void test_io_tcp_keepalive_defaults(void** state) {

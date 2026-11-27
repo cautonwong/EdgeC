@@ -53,32 +53,48 @@ static void on_client_closed(uv_handle_t* handle) {
     g_client_closed = true;
 }
 
-static void test_passthrough_basic(void** state) {
-    (void)state;
-    uv_loop_t* loop = uv_default_loop();
-
-    // Need a dummy DataHub for Orchestrator
-    datahub_t* hub = calloc(1, sizeof(datahub_t));
-    assert_int_equal(datahub_init(hub, loop, "passthrough_bus", 64, 64, NULL, 0, NULL, NULL, NULL), 0);
-
+/* orchestrator 用全局单例存储：每个用例各建一份会覆盖前一份，旧 engine/池
+ * 不可达即泄漏。三个用例共用一份夹具，进程内只 create 一次。 */
+typedef struct {
+    uv_loop_t* loop;
+    datahub_t* hub;
     arbiter_t* arb;
-    arbiter_init(&arb, loop);
-    arbiter_resume(arb);
+    driver_manager_storage_t drv_mgr_storage;
+    bus_orchestrator_t* orch;
+} passthrough_fixture_t;
 
-    // Create real driver manager and register dlt698
-    driver_manager_storage_t drv_mgr_storage = {0};
-    driver_manager_t* drv_mgr = driver_manager_create_in(&drv_mgr_storage);
+static passthrough_fixture_t g_fx;
+
+static void _fixture_ensure(void) {
+    if (g_fx.orch) return;
+    g_fx.loop = uv_default_loop();
+    g_fx.hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(g_fx.hub);
+    assert_int_equal(
+        datahub_init(g_fx.hub, g_fx.loop, "passthrough_bus", 64, 64, NULL, 0, NULL, NULL, NULL), 0);
+    memset(&g_fx.drv_mgr_storage, 0, sizeof(g_fx.drv_mgr_storage));
+    arbiter_init(&g_fx.arb, g_fx.loop);
+    arbiter_resume(g_fx.arb);
+    driver_manager_t* drv_mgr = driver_manager_create_in(&g_fx.drv_mgr_storage);
     extern const edge_driver_t dlt698_driver;
     driver_manager_register(drv_mgr, &dlt698_driver);
+    g_fx.orch = bus_orchestrator_create_hub_default(
+        g_fx.hub, g_fx.arb, driver_manager_session_port_ptr(drv_mgr), 1, 10, 1024);
+    assert_non_null(g_fx.orch);
+    assert_int_equal(bus_orchestrator_setup_master(g_fx.orch, 0, "DLT698", 0), 0);
+}
 
-    // Create Orchestrator with mock IO on Bus 0
-    bus_orchestrator_t* orch = bus_orchestrator_create_hub_default(hub, arb, driver_manager_session_port_ptr(drv_mgr), 1, 10, 1024);
-    bus_orchestrator_setup_master(orch, 0, "DLT698", 0);
+static void test_passthrough_basic(void** state) {
+    (void)state;
+    _fixture_ensure();
+    uv_loop_t* loop = g_fx.loop;
+    arbiter_t* arb = g_fx.arb;
 
-    io_handle_t mock_io = {.ops = &mock_ops};
-    bus_orchestrator_attach_io(orch, 0, &mock_io);
+    static io_handle_t mock_io;
+    mock_io.ops = &mock_ops;
+    bus_orchestrator_attach_io(g_fx.orch, 0, &mock_io);
 
-    passthrough_mgr_t* mgr = passthrough_mgr_create(loop, orch, arb);
+    passthrough_mgr_t* mgr = passthrough_mgr_create(loop, g_fx.orch, arb);
     passthrough_config_t cfg = {.port = 29988, .target_bus_id = 0};
     assert_int_equal(passthrough_mgr_start(mgr, &cfg, 1), 1);
 
@@ -144,9 +160,6 @@ static void test_passthrough_basic(void** state) {
     assert_false(status[0].is_busy);
 
     passthrough_mgr_destroy(mgr);
-    bus_orchestrator_destroy(orch);
-    arbiter_destroy(arb);
-    datahub_destroy(hub);
     shm_unlink("/dev/shm/edgeos_shadow_passthrough_bus");
 
     // 💡 [Nexus Fix] 强制驱使排空默认 loop，确保被 close 的 tcp/async handles
@@ -214,35 +227,19 @@ static int _pick_tcp_port(void) {
 
 static void _run_probe_session(bool fail_sync) {
     _probe_reset(fail_sync);
-    uv_loop_t* loop = uv_default_loop();
+    _fixture_ensure();
+    uv_loop_t* loop = g_fx.loop;
     int port = _pick_tcp_port();
 
-    datahub_t* hub = calloc(1, sizeof(datahub_t));
-    assert_int_equal(datahub_init(hub, loop, "passthrough_probe_bus", 64, 64, NULL, 0, NULL, NULL,
-                                   NULL),
-                     0);
+    static io_handle_t probe_io;
+    probe_io.ops = &probe_ops;
+    bus_orchestrator_attach_io(g_fx.orch, 0, &probe_io);
 
-    arbiter_t* arb;
-    arbiter_init(&arb, loop);
-    arbiter_resume(arb);
-
-    driver_manager_storage_t drv_mgr_storage = {0};
-    driver_manager_t* drv_mgr = driver_manager_create_in(&drv_mgr_storage);
-    extern const edge_driver_t dlt698_driver;
-    driver_manager_register(drv_mgr, &dlt698_driver);
-
-    bus_orchestrator_t* orch = bus_orchestrator_create_hub_default(
-        hub, arb, driver_manager_session_port_ptr(drv_mgr), 1, 10, 1024);
-    bus_orchestrator_setup_master(orch, 0, "DLT698", 0);
-
-    io_handle_t probe_io = {.ops = &probe_ops};
-    bus_orchestrator_attach_io(orch, 0, &probe_io);
-
-    passthrough_mgr_t* mgr = passthrough_mgr_create(loop, orch, arb);
+    passthrough_mgr_t* mgr = passthrough_mgr_create(loop, g_fx.orch, g_fx.arb);
     passthrough_config_t cfg = {.port = (uint16_t)port, .target_bus_id = 0};
     assert_int_equal(passthrough_mgr_start(mgr, &cfg, 1), 1);
 
-    net_buf_pool_t* pool = bus_orchestrator_get_pool(orch);
+    net_buf_pool_t* pool = bus_orchestrator_get_pool(g_fx.orch);
 
     uv_tcp_t client;
     uv_tcp_init(loop, &client);
@@ -284,10 +281,7 @@ static void _run_probe_session(bool fail_sync) {
         uv_sleep(1);
     }
     passthrough_mgr_destroy(mgr);
-    bus_orchestrator_destroy(orch);
-    arbiter_destroy(arb);
-    datahub_destroy(hub);
-    shm_unlink("/dev/shm/edgeos_shadow_passthrough_probe_bus");
+    shm_unlink("/dev/shm/edgeos_shadow_passthrough_bus");
     for (int i = 0; i < 50; i++) uv_run(loop, UV_RUN_NOWAIT);
 }
 

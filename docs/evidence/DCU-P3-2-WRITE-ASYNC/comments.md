@@ -5,3 +5,6 @@
   不是解释实现细节的代码注释。其余 `.c` 实现与测试未新增注释。
 - 未删除任何既有 why 注释；`slave_engine.c` 既有“write_async 自己持有引用”的
   注释与新契约一致，保留原样。
+- ASAN 复核修订新增一条测试注释：`tests/test_passthrough.c` 的共享 orchestrator
+  夹具上方说明“全局单例存储，每用例各建一份会覆盖前一份造成泄漏”，解释夹具为何
+  只 create 一次。

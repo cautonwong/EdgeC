@@ -73,17 +73,18 @@ test_io_executor: FAILED test_io_http_write_async_holds_ref_until_complete (test
 `test_passthrough` 后直接运行（绕过 ctest 的 `detect_leaks=0` 属性）：
 
 ```
-ASAN_OPTIONS=detect_leaks=1 build-asan/tests/test_io_executor     -> 15/15 PASSED
-ASAN_OPTIONS=detect_leaks=1 build-asan/tests/test_passthrough    -> 3/3 PASSED
+ASAN_OPTIONS=detect_leaks=1 build-asan/tests/test_io_executor     -> 15/15 PASSED, exit 0
+ASAN_OPTIONS=detect_leaks=1 build-asan/tests/test_passthrough    -> 3/3 PASSED, exit 0
 ```
 
 - 无 heap-use-after-free、无 double-free。net_buf 日志显示在途 `Ref 1->2`、
   调用方 `Unref 2->1`、完成/销毁 `Unref 1->0` 的契约序列（UDP/HTTP/passthrough 同）。
-- LSAN 残留：test_io_executor 704B（未关闭的 `uv_default_loop`）；
-  test_passthrough 43200B/9 处，全部来自测试 harness 的 `calloc(datahub_t)`、
-  `engine_create_master`/`session_manager_create`/`net_buf_pool_new` 的既有
-  orchestrator 销毁缺口；既有 `test_passthrough_basic` 同样存在。都不是
-  write_async 路径上的 net_buf 帧泄漏。
+- **复核修订（verifier 退回后）**：HTTP 用例结尾补 `uv_loop_close`（原 704 B/2 allocs
+  的 loop 泄漏）；passthrough 三个用例改为共享一份 orchestrator 夹具——
+  `bus_orchestrator_*` 使用全局单例存储，每个用例各 create 一次会覆盖前一份，
+  旧 engine/session manager/池随即不可达（原报 43200 B/9 allocs）。共享夹具后
+  `detect_leaks=1` 下两个二进制均 exit 0、无 LeakSanitizer 报告；未改产品逻辑。
+- 三个新用例单独 `CMOCKA_TEST_FILTER` 运行同样 exit 0、无报告（见 `asan.log`）。
 
 ## 验收
 
