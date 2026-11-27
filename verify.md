@@ -1,252 +1,270 @@
-# P5-03b-c2 verify: coordinator single TOU+demand decision source
+# P5-03b-c3 verify: coordinator plan from typed EMS settings
 
-Unit goal: `iems_coordinator_evaluate_cycle` calls the pure `iems_td_evaluate`
-once per cycle as the only TOU+demand decision source, the duplicate TOU/SOC/
-demand logic is deleted, and the minute-tick clock helper carries the `+1`
-equivalence proof. Existing asserted values in `test_iems_business_engines.c`
-and `test_iems_energy_strategy.c` stay unchanged.
+Unit goal: `ems_cfg.json`'s typed `tou[]` converts to `iems_td_period_t[]`
+(target power, per-slot SOC bounds), the coordinator exposes settable global
+SOC bounds (default 10/95), and a periods entry runs the same single
+`iems_td_evaluate` decision as the old planner entry. No production wiring,
+JSON parsing, demand-config mapping, or price mapping.
 
-## Expected values derived from the spec, not from the implementation
-
-Default planner slots (minute granularity `[start, end)`, spec rule 2):
-
-| slot | minutes | target kW |
-| --- | --- | --- |
-| 0 | 00:00-08:00 | -100 |
-| 1 | 08:00-11:30 | +100 |
-| 2 | 11:30-14:00 | -80 |
-| 3 | 17:00-21:00 | +120 |
-
-Module interval semantics are `(start_sec, end_sec]` (v3 `jsonct.c:598`). The
-clock helper maps a minute tick `m` to `m*60 + 1`. Equivalence proof, for any
-integer minute `m` and slot bounds `s`, `e` expressed in minutes:
-
-```
-m*60 + 1 in (s*60, e*60]
-  <=> m*60 + 1 > s*60  and  m*60 + 1 <= e*60
-  <=> m*60 >= s*60     and  m*60 < e*60        (integers, step 60)
-  <=> m >= s           and  m < e
-  <=> m in [s, e)
-```
-
-So 07:59 -> -100, 08:00 -> +100 (start included, previous end excluded),
-11:29 -> +100, 11:30 -> -80, 13:59 -> -80, 14:00 -> 0, 16:59 -> 0,
-17:00 -> +120, 20:59 -> +120, 21:00 -> 0, 00:00 -> -100, 23:59 -> 0.
-
-Independent boundary derivation for the verifier: at 11:30 the previous slot
-(08:00-11:30) contributes `iems_td_second_of_day(11, 30) = 11*3600 + 30*60 + 1
-= 41401`, and `41401 > 11*3600 + 30*60 = 41400` fails the `(start, end]` test,
-so slot 1 cannot match; slot 2 starts at 41400, and `41401 > 41400`, so slot 2
-(-80) wins. The old minute loop read `now_min = 11*60 + 30 = 690` against
-`[480, 690)`, also excluding 690. Both conventions switch exactly at 11:30.
-
-SOC gate equivalence (spec rule 5): old gate charged only when `soc < 95` and
-discharged only when `soc > 10`; the module blocks charge at `soc >= 95` and
-discharge at `soc <= 10`, applied to a signed target. Same decision at every
-SOC, including the exact 10.0/95.0 boundaries.
-
-Envelope (spec rule 5): `max_charge_kw = max_discharge_kw =
-transformer_capacity_kva`, so a 630 kVA coordinator clamps planner targets to
-+/-630 kW and leaves +/-100 kW untouched.
-
-Zero-length slot (spec rule 2): an `08:00-08:00` slot never matched in minute
-terms; a non-zero `start == end` period would match the whole day in the
-module, so the converter must drop it.
-
-Bad clock (spec invariant): `iems_td_find_period` returns -1 for
-`second_of_day >= 86400`, so a clock past the day cannot fall into a
-cross-midnight period.
+Baseline: `worktree-P5-03b-c2` `433985d0`. Prior c2 evidence is preserved at
+that commit; this file covers c3 only.
 
 ## Commits
 
-- Red: `3ccbe9661d49d29c1e6e06d1c9065bab2c2a8829` (tests only, build green, two tests red)
-- Green: `051846b74ebf1ca96cdfddc1d81943ea578f9d61` (implementation + clock-helper test)
+- Red: `1e5fce72bfcabd188f3ebb5ffbe0d0f17723eada` (headers, -1 stubs, tests, CMake)
+- Green: `009e23a519a3885fe373b4f64cd9ca20902011d9` (converter, setter, periods entry, old entry delegation)
 
-## Red run (before the implementation)
+Diff `433985d0..HEAD`: 8 files, +647/-9 (ticket expected <500; see Deviations).
+
+## Expected values derived from the spec, not the implementation
+
+### A1 conversion, hand derivation
+
+`tou[0] = {St 0:00, En 8:00, Power -100, SOCLower 5, SOCUpper 90}`:
+start `0*3600 + 0*60 = 0`; end `8*3600 + 0*60 = 28800`; target `-100`;
+soc_min `5`; soc_max `90`; price NONE.
+
+`tou[1] = {St 8:00, En 11:30, Power 100, SOCLower 10, SOCUpper -1}`:
+start `8*3600 = 28800`; end `11*3600 + 30*60 = 39600 + 1800 = 41400`;
+target `100`; soc_min `10`; `SOCUpperLimit == -1` -> soc_max `100`; price NONE.
+
+Order preserved, `count = 2`, `err = ""` (house loader convention clears err
+on entry, `cmd/iems/iems_pcs_settings.c:225`).
+
+### A2 time validity and zero length
+
+- `00:00-00:00` and `08:00-08:00`: `start_sec == end_sec`, v3 never matched
+  them and the module would read a non-zero `start == end` as the whole day.
+  Skipped; the only output is `08:00-24:00` with end `86400`.
+- `EnHour 24` is legal only with `EnMin 0` (v3 `jsonct.c:595` builds
+  `end_time` the same way; the module accepts `end_sec <= 86400`).
+  `StHour 24`, `EnHour 25`, `StMin/EnMin 60`, and negative fields are invalid.
+- A bad later slot rejects the whole table: the valid prefix is not written.
+
+### A4 SOC gate, hand derivation
+
+v3 `get_current_plan` (`jsonct.c:609-616`): `soclower = max(global_min,
+SocLower)`, `socup = min(global_max, SocUp)`; `SocUp == -1` means global.
+Module (c2 semantics): discharge blocked when `soc <= soclower`, charge
+blocked when `soc >= socup`.
+
+Global bounds 15/85 (via `iems_coordinator_set_soc_bounds`, standing in for
+`ems.SOCmin/SOCmax`), period does not narrow:
+- charge -100 at soc 12: `12 < 85` -> -100 (the floor does not block charge).
+- charge -100 at soc 86: `86 >= 85` -> 0 (ceiling blocks charge).
+- discharge +100 at soc 14: `14 <= 15` -> 0.
+- discharge +100 at soc 15: `15 <= 15` -> 0.
+- discharge +100 at soc 16: `16 > 15` -> +100.
+
+Per-slot bounds 15/85 with coordinator defaults 10/95:
+`floor = max(10, 15) = 15`, `ceiling = min(95, 85) = 85`, so the same five
+expected values hold. This is the reading the "ignore per-slot SOC" mutation
+must redden.
+
+### A5 old entry equals new entry
+
+Default planner period table (spec rule 2) is supplied to the new entry
+explicitly. 18 scenarios cover the minute-boundary table (07:59, 08:00,
+11:29, 11:30, 13:59, 14:00, 16:59, 17:00, 20:59, 21:00, 00:00, 23:59) and the
+SOC gates (02:00 at 94.9/95/96, 09:00 at 10.1/10/8). Old target, new target
+and the spec expected value must all match.
+
+### A6 setter
+
+`init` writes 10/95. `set_soc_bounds(15, 85)` writes and returns 0.
+`(-1, 100)`, `(15, 15)`, `(20, 10)`, `(NaN, 85)`, `(15, +inf)`, NULL coord
+return -1 and leave the fields unchanged. `(0, 100)` is legal.
+
+### Verifier's independent derivation
+
+Derive one of these from the spec and compare with the raw run:
+
+1. New entry at 11:30: `iems_td_second_of_day(11, 30) = 11*3600 + 30*60 + 1 =
+   41401`. Slot 08:00-11:30 has end 41400, so `41401 <= 41400` is false; slot
+   11:30-14:00 has start 41400, so `41401 > 41400` is true -> -80.
+2. A4 per-slot discharge at soc 15: `floor = max(10, 15) = 15`, `soc <= floor`
+   -> 0.
+3. A1 `tou[1]` end: `11*3600 + 30*60 = 41400`.
+
+## Red run (tests committed before the implementation)
 
 ```
-cmake --build build --target test_iems_tou_demand test_iems_business_engines \
-  test_iems_energy_strategy -j2                      # rc=0
+cmake --build build --target test_iems_coordinator_settings test_iems_tou_demand \
+  test_iems_business_engines test_iems_energy_strategy -j2   # rc=0
 LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-  -R 'test_iems_tou_demand|test_iems_business_engines|test_iems_energy_strategy' \
-  --output-on-failure                                # rc=8, 1 of 3 binaries failed
+  -R 'test_iems_coordinator_settings|test_iems_tou_demand|test_iems_business_engines|test_iems_energy_strategy' \
+  --output-on-failure                                         # rc=8
 ```
 
-Raw excerpt (`/tmp/p5-03b-c2-verify/red-ctest.log`):
+Raw (`/tmp/p5-03b-c3-verify/red-ctest.log`):
 
 ```
-[  ERROR   ] --- 0 != -1
-[   LINE   ] --- tests/test_iems_tou_demand.c:526: error: Failure!
-[  FAILED  ] test_find_period_rejects_bad_clock
-...
-[  ERROR   ] --- 0.00000 != 630.00000
-[   LINE   ] --- tests/test_iems_tou_demand.c:597: error: Failure!
-[  FAILED  ] test_coordinator_envelope
-[==========] tests: 17 test(s) run.
-[  PASSED  ] 15 test(s).
+1/4 Test #132: test_iems_business_engines .......   Passed
+2/4 Test #135: test_iems_tou_demand .............***Failed
+[==========] tests: 21 test(s) run.
+[  PASSED  ] 19 test(s).
 [  FAILED  ] tests: 2 test(s), listed below:
-[  FAILED  ] test_find_period_rejects_bad_clock
-[  FAILED  ] test_coordinator_envelope
+[  FAILED  ] test_coordinator_periods_matches_planner
+[  FAILED  ] test_coordinator_periods_null_table
+3/4 Test #136: test_iems_coordinator_settings ...***Failed
+[==========] tests: 8 test(s) run.
+[  PASSED  ] 1 test(s).
+[  FAILED  ] tests: 7 test(s), listed below:
+4/4 Test #273: test_iems_energy_strategy ........   Passed
 ```
 
-Why each red: `iems_td_find_period` matched `second_of_day >= 86400` against a
-cross-midnight period (returned 0 where the spec requires -1); the old
-coordinator only acted on the `action` field and had no envelope, so a planner
-target of 1000 kW with no action produced 0 instead of the 630 kVA cap. The
-boundary, SOC, zero-length and demand-flag tests already passed on that
-baseline: they pin behavior the switch must preserve, and they fail under the
-mutations below.
-
-## Green run (after the implementation)
+Raw first failures (`red-ctest.log`):
 
 ```
-cmake --build build --target test_iems_tou_demand test_iems_business_engines \
-  test_iems_energy_strategy -j2                      # rc=0
+A1 rc=-1 count=0 err='stale' p0={0,0,0.0,0.0,0.0,0} ...
+[  ERROR   ] --- -1 != 0
+A5 07:59 soc=50.0 expected -100.0 old=-100.0 new=0.0
+[  ERROR   ] --- -1 != 0
+```
+
+The 7 red settings tests are A1, A2 zero-length, A2 invalid times, A3, A4
+global, A4 per-slot, A6. The one passing red test is the NULL-argument test,
+which the -1 stubs already satisfy. All 19 pre-existing `test_iems_tou_demand`
+tests and both older coordinator test binaries stay green on the baseline, so
+existing asserted values are unchanged.
+
+## Green run (implementation)
+
+Same build command; then:
+
+```
 LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-  -R 'test_iems_tou_demand|test_iems_business_engines|test_iems_energy_strategy' \
-  --output-on-failure                                # rc=0
+  -R 'test_iems_coordinator_settings|test_iems_tou_demand|test_iems_business_engines|test_iems_energy_strategy' \
+  --output-on-failure                                         # rc=0
 ```
 
-Raw (`/tmp/p5-03b-c2-verify/green-final-ctest.log`):
+Raw (`/tmp/p5-03b-c3-verify/green-ctest.log`):
 
 ```
-1/3 Test #132: test_iems_business_engines .......   Passed    0.00 sec
-2/3 Test #135: test_iems_tou_demand .............   Passed    0.00 sec
-3/3 Test #272: test_iems_energy_strategy ........   Passed    0.01 sec
-
-100% tests passed, 0 tests failed out of 3
+1/4 Test #132: test_iems_business_engines .......   Passed
+2/4 Test #135: test_iems_tou_demand .............   Passed
+3/4 Test #136: test_iems_coordinator_settings ...   Passed
+4/4 Test #273: test_iems_energy_strategy ........   Passed
+100% tests passed, 0 tests failed out of 4
 ```
 
-`test_iems_tou_demand` alone runs 18 tests, 18 passed
-(`/tmp/p5-03b-c2-verify/green-test-output.log`). Direct binary runs give
-`test_iems_business_engines` 3/3 and `test_iems_energy_strategy` 4/4
-(`/tmp/p5-03b-c2-verify/green-test_iems_business_engines-output.log`,
-`/tmp/p5-03b-c2-verify/green-test_iems_energy_strategy-output.log`); 25 tests
-in all, 0 failures. Its logged tables:
+Direct binary runs (`/tmp/p5-03b-c3-verify/green-settings-direct.log`,
+`green-tou-direct.log`):
 
 ```
-second_of_day 00:00 expected 1 got 1
-second_of_day 08:00 expected 28801 got 28801
-second_of_day 11:30 expected 41401 got 41401
-second_of_day 23:59 expected 86341 got 86341
-second_of_day 24:00 expected 4294967295 got 4294967295
-second_of_day 00:60 expected 4294967295 got 4294967295
-boundary 07:59 expected -100.0 got -100.0
-boundary 08:00 expected 100.0 got 100.0
-boundary 11:29 expected 100.0 got 100.0
-boundary 11:30 expected -80.0 got -80.0
-boundary 13:59 expected -80.0 got -80.0
-boundary 14:00 expected 0.0 got 0.0
-boundary 16:59 expected 0.0 got 0.0
-boundary 17:00 expected 120.0 got 120.0
-boundary 20:59 expected 120.0 got 120.0
-boundary 21:00 expected 0.0 got 0.0
-boundary 00:00 expected -100.0 got -100.0
-boundary 23:59 expected 0.0 got 0.0
-```
-
-The unchanged assertions of `test_iems_business_engines.c` and
-`test_iems_energy_strategy.c` pass as committed at `58c2998b`; neither file was
-edited.
-
-## Mutations (A7)
-
-Each mutation was applied to the green tree, built, run, then restored; the
-restored tree is byte-identical to the green commit (`git diff` empty) and the
-focused ctest is green again (`/tmp/p5-03b-c2-verify/green-final-ctest.log`).
-
-| mutation | change | red evidence (rc=8) | log |
-| --- | --- | --- | --- |
-| a | `iems_td_second_of_day` drops `+ 1u` | `test_second_of_day` (00:00 expected 1 got 0), `test_coordinator_tou_minute_boundaries` (08:00 expected 100.0 got -100.0), `test_coordinator_zero_length_slot` (08:00 expected 100.0 got -100.0): 15 passed, 3 failed | `/tmp/p5-03b-c2-verify/mutation-remove-plus-one.log` |
-| b | coordinator SOC floor/ceiling 10/95 -> 0/100 | `test_coordinator_soc_gate` (95% charge expected 0.0 got -100.0) and `test_iems_energy_strategy::test_tou_schedule_arbitrage` (line 54, expected 0.0 got -100.0): both binaries failed | `/tmp/p5-03b-c2-verify/mutation-soc-0-100.log` |
-| c | envelope cap removed (`max_charge_kw = max_discharge_kw = 1e9`) | `test_coordinator_envelope` (1000.0 expected 630.0): 17 passed, 1 failed | `/tmp/p5-03b-c2-verify/mutation-remove-envelope.log` |
-
-Raw mutation (a) excerpt:
-
-```
-second_of_day 00:00 expected 1 got 0
-[  ERROR   ] --- 0 != 1
-boundary 08:00 expected 100.0 got -100.0
-[  ERROR   ] --- -100.00000 != 100.00000
-[  FAILED  ] test_second_of_day
-[  FAILED  ] test_coordinator_tou_minute_boundaries
-[  FAILED  ] test_coordinator_zero_length_slot
+A1 rc=0 count=2 err='' p0={0,28800,-100.0,5.0,90.0,0} p1={28800,41400,100.0,10.0,100.0,0}
+A2 zero-length+24:00 rc=0 count=1 err='' p0={28800,86400,-100.0}
+A2 invalid[0] St=24:0 En=8:0 rc=-1 count=0 err='tou[0] time out of range'
+A2 invalid[1] St=0:0 En=24:30 rc=-1 count=0 err='tou[0] time out of range'
+A2 invalid prefix rc=-1 count=0 err='tou[1] time out of range' untouched=111/333.0
+A3 tou_count=7 rc=-1 count=0 err='tou_count 7 exceeds 6'
+A3 cap=0 rc=-1 count=0 err='cap is 0'
+A3 tou_count>cap rc=-1 count=0 err='tou_count 2 exceeds cap 1'
+A4 global charge soc12=-100.0 soc86=0.0
+A4 global discharge soc14=0.0 soc15=0.0 soc16=100.0
+A4 per-slot charge soc12=-100.0 soc86=0.0
+A4 per-slot discharge soc14=0.0 soc16=100.0
+defaults soc_min=10.0 soc_max=95.0
+[==========] tests: 8 test(s) run.
+[  PASSED  ] 8 test(s).
+A5 07:59 soc=50.0 expected -100.0 old=-100.0 new=-100.0
+...
+A5 09:00 soc=10.0 expected 0.0 old=0.0 new=0.0
+[==========] tests: 21 test(s) run.
+[  PASSED  ] 21 test(s).
 ```
 
 ## Guards (A8)
 
+All five ticket guards, run at the green commit:
+
 ```
-python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
-python3 ci/scripts/check_stack_usage.py --root .         # rc=0
-python3 ci/scripts/check_alloc_null.py --root .          # rc=0
-python3 ci/scripts/check_component_boundary.py --root .  # rc=0
-python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
+python3 ci/scripts/check_no_dynamic_memory.py --root .      # rc=0
+python3 ci/scripts/check_stack_usage.py --root .            # rc=0
+python3 ci/scripts/check_alloc_null.py --root .             # rc=0
+python3 ci/scripts/check_component_boundary.py --root .     # rc=0
+python3 ci/scripts/check_plane_isolation.py --root .        # rc=0
 ```
 
-Logs: `/tmp/p5-03b-c2-verify/guard-check_*.log`. Note the stack guard's
-`ARRAY_DECL` only matches builtin element types, so the
-`iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS]` frame array (24 * 40 =
-960 bytes) is outside its scan; it is bounded and does not escape the cycle.
+Each printed its clean line (logs `/tmp/p5-03b-c3-verify/guard-*.log`), e.g.
+`[ZERO_DYNAMIC_MEMORY_GUARD] No new violations.`
 
-## Deviations
+## Mutations (A7)
 
-1. Spec-internal tension: business rule 2 mandates
-   `start_sec = start_hour*3600 + start_minute*60` in the coordinator, while
-   an invariant says `iems_td_second_of_day` is the only minute-to-second
-   conversion and no other file writes a `*3600` combination. I implemented
-   rule 2's explicit slot formula and kept the helper as the only conversion
-   of the current clock. Options if the invariant is meant literally:
-   (a) keep this (chosen: rule 2 is the specific instruction and a 24:00 end
-   slot must still map to 86400), (b) add a slot-boundary helper to the module
-   and amend the invariant, (c) compute slots as
-   `iems_td_second_of_day(h, m) - 1`, which breaks slots ending at 24:00.
-2. New coordinator tests live in `tests/test_iems_tou_demand.c` rather than a
-   new target. That target already links `iems_app_lib` and includes
-   `cmd/iems`, and it is in the ticket's build/ctest command, so no
-   `tests/CMakeLists.txt` change was needed.
-3. The `iems_td_second_of_day` test (A3) landed in the green commit, not the
-   red one: the function does not exist on the red baseline, and putting the
-   call there would have broken the red build that must run the other red
-   tests. The parent's red-first scope (boundary/SOC/envelope) is in the red
-   commit.
+Each was applied to the green tree, built, and run; the file was then restored
+and the focused tests re-run green. Logs under `/tmp/p5-03b-c3-verify/`.
+
+| # | mutation | red test(s) | log | restore |
+| --- | --- | --- | --- | --- |
+| a | converter: `SOCUpperLimit == -1 -> 0.0` | `test_plan_from_ems_a1` | `mutation-a.log` | `mutation-a-restore.log` 8/8 |
+| b | converter: zero-length skip removed | `test_plan_from_ems_a2_zero_length_and_end_of_day` | `mutation-b.log` | `mutation-b-restore.log` 8/8 |
+| c | converter: per-slot SOC written as 0/100 | `test_plan_from_ems_a4_per_slot_bounds` (and A1) | `mutation-c.log` | `mutation-c-restore.log` 8/8 |
+| d | old entry drops the converted table (`period_count = 0`) | `test_coordinator_periods_matches_planner` plus all old-entry tests | `mutation-d.log` | `mutation-d-restore.log`, ctest 4/4 |
+
+Raw red lines:
+
+```
+mutation-a: A1 ... p1={28800,41400,100.0,10.0,0.0,0}  -> FAILED test_plan_from_ems_a1
+mutation-b: A2 zero-length+24:00 rc=0 count=3 p0={0,0,50.0} -> FAILED
+mutation-c: A4 global stays green; FAILED test_plan_from_ems_a1,
+            test_plan_from_ems_a4_per_slot_bounds
+mutation-d: A5 07:59 expected -100.0 old=0.0 new=-100.0 -> FAILED
+```
+
+Mutation (d) is a drift stand-in: it keeps the delegation call but hands the
+new entry an empty table, which is the observable effect of the old entry no
+longer sharing the single converted plan.
+
+## Decisions and deviations
+
+1. **Diff size**: +647/-9, over the ticket's "<500 expected". 372 lines are
+   the acceptance tests (A1-A6, evidence prints, and both A4 readings); no
+   production code is speculative. Kept the tests over the soft size estimate.
+2. **Negative time fields are invalid**: the spec names only `> 23` / `> 59`
+   upper bounds, but `iems_ems_tou_t` fields are `int32_t` and the loader does
+   not bound them. A negative hour/minute cannot form a valid second-of-day,
+   so the converter rejects it (`tou[i] time out of range`) rather than
+   casting to a huge `uint32_t`. Fail-closed, tested.
+3. **A4 covers two readings**: the ticket names `ems.SOCmin/SOCmax` (global)
+   while mutation (c) targets per-slot SOC. Both are tested with the same
+   expected values: global 15/85 through `set_soc_bounds`, and per-slot 15/85
+   through the converter with default global bounds.
+4. **err is cleared on entry/success**, matching the house loaders
+   (`iems_pcs_settings.c:225`); `err` may be NULL or `err_size` 0, in which
+   case writing is skipped. The spec lists only `ems/periods/count` as
+   required non-NULL.
+5. **`cap == 0` is always -1**, including `tou_count == 0`, as the spec
+   literally lists it.
+6. **`count` is zeroed before argument validation** where the pointer is
+   valid; `count == NULL` returns -1 without writing.
+7. **Fail-closed means zero writes**: the converter validates every slot
+   before the write loop; a bad later slot leaves even the valid prefix
+   untouched (tested with sentinels).
+8. **Old entry**: `iems_coordinator_evaluate_cycle` still validates `coord`,
+   converts the planner with the unchanged static `planner_to_periods`
+   (zero-length drop preserved), and delegates. `planner == NULL` or
+   `is_schedule_enabled == false` passes an empty table. Existing asserted
+   values in `test_iems_business_engines.c` and `test_iems_energy_strategy.c`
+   are untouched and green.
+9. **New entry validates `periods` before mutating coordinator state**:
+   `periods == NULL && period_count > 0` returns -1 with no field/window/PID
+   update; `periods == NULL && period_count == 0` is the disabled-schedule
+   case and returns 0.
+10. **SOC bounds live only in the coordinator**: defaults are written by
+    `iems_coordinator_init`; a caller that zeroes the struct without init gets
+    0/0 and the module's gate behavior is the caller's error.
 
 ## Residuals
 
-1. Combined demand + low SOC at a charge slot: old coordinator skipped the
-   demand raise when `soc <= 10`, leaving the TOU charge target; the module
-   raises the target first and the SOC floor then zeroes the positive result.
-   The new outcome (0 kW) follows from spec rule 5 (SOC gate lives only in
-   `iems_td_evaluate`); no existing assertion covers this corner. The reverse
-   case (high SOC at a discharge slot) is unchanged.
-2. Invalid clock input: the old minute arithmetic could wrap an out-of-range
-   minute into a slot (07:60 -> minute index 480 matched 08:00); the helper now
-   returns `UINT32_MAX` and no period matches. Required by spec rules 3 and the
-   `second_of_day >= 86400` invariant; only the module level is tested (A4).
-3. `price_class` is `IEMS_TD_PRICE_NONE` on every converted period; price.json
-   wiring remains the P5-03b non-goal.
-4. The envelope uses `transformer_capacity_kva` for both directions. A caller
-   that mutates it to <= 0 after `iems_coordinator_init` gets a 0 kW envelope
-   (the module clamps negative maxima to 0), while init itself defaults it to
-   630. Not specified; not asserted.
-5. Not run per the ticket: full ctest, architecture gates, ASAN, fanalyzer;
-   nothing in `/home/edge/EdgeC`. No push, no merge.
-
-## For the verifier
-
-The independent boundary derivation is the 11:30 switch in the section above:
-slot 1 (08:00-11:30) cannot match `iems_td_second_of_day(11, 30) = 41401`
-because `(start, end]` excludes 41400, while slot 2 starts at 41400 and
-includes 41401, so -80 kW is the only correct answer. That derivation uses the
-spec's interval definitions, not a run of the implementation. Re-run the red
-and green commands above from the worktree; the red commit must fail
-`test_find_period_rejects_bad_clock` and `test_coordinator_envelope` and the
-green commit must pass all three focused binaries.
-
-## Fix round after dev verification (2026-11-27)
-
-Residual 1 was a real behavior change: at 12:00 with TOU charge -80, net 600 over the 500 limit and SOC <= 10, the module raised the target to +100 and the SOC floor then zeroed it, losing the charge. The pre-convergence coordinator skipped the raise at SOC <= 10 and kept -80. The fix keeps the single decision source: `iems_td_evaluate` applies a positive demand raise only when `soc_pct > soc_floor`; a zero baseline still reports `SOC_LIMIT`, a charge baseline keeps its TOU reason.
-
-- Red: `test_coordinator_demand_does_not_override_charge_at_floor` failed with `0.00000 != -80.00000` (`fix-red-ctest.log`).
-- Green after the fix: focused ctest 3/3 (`fix-green-ctest2.log`).
-- Mutation: remove the `soc_pct > soc_floor` branch -> the new test fails at the same line (`mutation-demand-soc-floor.log`); restore -> focused green (`mutation-demand-soc-floor-restored.log`).
-- Expected values from the spec: SOC 5.0 and 10.0 keep -80; SOC 10.1 allows the raise and wins with +100.
+- Production callers (`iems_node.c`, app loop) are not wired to the converter
+  or the periods entry; the test stands in for the future `ems.SOCmin/SOCmax`
+  -> `set_soc_bounds` wiring. No JSON parsing, demand-config mapping, price
+  lookup, or `main.c`/`iems_app.c` change (non-goals).
+- The anti-reverse "battery full" branch still compares `battery_soc < 95.0`
+  as a literal (existing behavior outside this ticket); it is not driven by
+  `coord->soc_max_pct`.
+- Per the brief, this run did not execute full ctest, arch gates, ASAN,
+  fanalyzer, or anything in `/home/edge/EdgeC`. No push, no merge.
+- The verifier should re-derive Section "Verifier's independent derivation"
+  and re-run the focused command; the mutation logs are evidence for test
+  sensitivity, not for expected values.
