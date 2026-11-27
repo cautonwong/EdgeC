@@ -111,12 +111,12 @@ static iems_strategy_result_t step(const char *tag, fixture_t *f, iems_strategy_
     iems_strategy_result_t rc = s->ops->step(s->self, &f->in, out);
     printf(
         "%s enabled={ctx=%d ev=%d auto=%d} in={cp=%.3f grid=%.3f apparent=%.3f "
-        "thr=%.3f expand=%.3f} ovr={max_load=%.3f target=%.3f} -> rc=%d "
+        "thr=%.3f expand=%.3f} ovr={max_load=%.3f overload_start=%.3f} -> rc=%d "
         "phase=%d->%d mask=0x%x ev=%.3f reason=%s ts=%" PRIu64 "\n",
         tag, (int)f->ctx.enabled, (int)f->cfg.u.ev.enable, (int)f->in.auto_mode,
         f->in.system.ev_p_kw, f->in.grid.p_kw, f->ctx.grid_apparent_kw, resolved_threshold(f),
         f->ctx.phase_cfg.active_cfg.expansion_start_kw, f->cfg.u.ev.max_load_kw,
-        f->cfg.u.ev.target_kw, (int)rc, (int)prev_phase, (int)f->ctx.phase.phase,
+        f->cfg.u.ev.overload_start_kw, (int)rc, (int)prev_phase, (int)f->ctx.phase.phase,
         out->setpoints.valid_mask, out->setpoints.ev_limit_kw,
         out->reason != NULL ? out->reason : "(null)", out->setpoints.ts_ms);
     return rc;
@@ -335,6 +335,39 @@ static void test_trigger_entry(void **unused) {
     assert_false(f.ctx.phase.trigger.active);
 }
 
+/* A3: the port's overload start is the active stage's expansion_start, not
+ * pcu_target_power. ACTIVE + latched overload, cp 499, max_grid 100:
+ *   overload_start 50  -> expansion 50  -> adjust floor(100-50)=50 -> 449
+ *   overload_start 180 -> adjust max(100-180,0)=0 -> 499
+ * A non-positive or NaN field keeps ctx expansion 700 (A5b), also 499. */
+static void test_a3_overload_start_mapping(void **unused) {
+    (void)unused;
+    const double starts[] = {50.0, 180.0};
+    const double expected[] = {449.0, 499.0};
+    const char *tags[] = {"A3-start-50", "A3-start-180"};
+    for (size_t i = 0; i < 2; i++) {
+        fixture_t f;
+        fixture_init(&f);
+        f.ctx.phase.phase = IEMS_EV_PHASE_ACTIVE;
+        f.ctx.phase.active.prev_target_kw = 499.0;
+        f.ctx.phase_cfg.active_cfg.expansion_start_kw = 700.0;
+        f.ctx.grid_apparent_kw = 1100.0;
+        f.ctx.max_grid_kw = 100.0;
+        f.cfg.u.ev.max_load_kw = 0.0;
+        f.cfg.u.ev.overload_start_kw = starts[i];
+        f.in.system.ev_p_kw = 499.0;
+        f.in.grid.p_kw = 800.0;
+
+        f.in.clock.ts_ms = 10000;
+        step_ok(tags[i], &f);
+        f.in.clock.ts_ms = 13000;
+        iems_strategy_output_t out = step_ok(tags[i], &f);
+        assert_close(out.setpoints.ev_limit_kw, expected[i]);
+        assert_string_equal(out.reason, "ev:overload");
+        assert_int_equal(f.ctx.phase.phase, IEMS_EV_PHASE_ACTIVE);
+    }
+}
+
 /* A4: ACTIVE overload runs on apparent power and uses max_grid minus the
  * expansion start; the BESS/stable flags gate the 8 s UP adjustment. */
 static void test_a4_active_overload_and_bess(void **unused) {
@@ -388,7 +421,7 @@ static void test_a5_mapping(void **unused) {
     f.ctx.grid_threshold_kw = 900.0;
     f.ctx.phase_cfg.active_cfg.expansion_start_kw = 700.0;
     f.cfg.u.ev.max_load_kw = 1000.0;
-    f.cfg.u.ev.target_kw = 800.0;
+    f.cfg.u.ev.overload_start_kw = 800.0;
     f.in.system.ev_p_kw = 1.5;
     f.in.grid.p_kw = 850.0;
 
@@ -410,7 +443,7 @@ static void test_a5_mapping(void **unused) {
     f.ctx.grid_threshold_kw = 900.0;
     f.ctx.phase_cfg.active_cfg.expansion_start_kw = 700.0;
     f.cfg.u.ev.max_load_kw = 0.0;
-    f.cfg.u.ev.target_kw = 0.0;
+    f.cfg.u.ev.overload_start_kw = 0.0;
     f.in.system.ev_p_kw = 1.5;
     f.in.grid.p_kw = 850.0;
     f.in.clock.ts_ms = 1000;
@@ -430,7 +463,7 @@ static void test_a5_mapping(void **unused) {
     fixture_init(&f);
     f.ctx.grid_threshold_kw = 900.0;
     f.cfg.u.ev.max_load_kw = -1.0;
-    f.cfg.u.ev.target_kw = -5.0;
+    f.cfg.u.ev.overload_start_kw = -5.0;
     f.in.system.ev_p_kw = 1.5;
     f.in.grid.p_kw = 850.0;
     f.in.clock.ts_ms = 1000;
@@ -440,13 +473,13 @@ static void test_a5_mapping(void **unused) {
     assert_close(out.setpoints.ev_limit_kw, 50.0);
 }
 
-/* A5b: a non-positive or NaN u.ev.target_kw keeps the context expansion start.
+/* A5b: a non-positive or NaN u.ev.overload_start_kw keeps the context expansion start.
  * Overload target = max(cp - floor(max_grid - expansion_start), 16): with
  * max_grid 100 and ctx expansion 700 the retained value is
  * max(499 - floor(100-700), 16) = 499; applying -100 would give
  * 499 - floor(100-(-100)) = 299; applying NaN would make the target non-finite
  * and the active stage returns BAD_CONFIG. */
-static void test_a5b_target_retention(void **unused) {
+static void test_a5b_overload_start_retention(void **unused) {
     (void)unused;
     const double overrides[] = {0.0, -100.0, NAN};
     const char *tags[] = {"A5b-zero", "A5b-negative", "A5b-nan"};
@@ -460,7 +493,7 @@ static void test_a5b_target_retention(void **unused) {
         f.ctx.grid_apparent_kw = 1100.0;
         f.ctx.max_grid_kw = 100.0;
         f.cfg.u.ev.max_load_kw = 0.0;
-        f.cfg.u.ev.target_kw = overrides[i];
+        f.cfg.u.ev.overload_start_kw = overrides[i];
         f.in.system.ev_p_kw = 499.0;
 
         f.in.clock.ts_ms = 10000;
@@ -534,7 +567,8 @@ static void test_a6_only_ev_bit(void **unused) {
 }
 
 /* A7: illegal handles and configurations are BAD_CONFIG without touching the
- * phase state. Non-finite context values are rejected by the phase modules. */
+ * phase state, even when that state is dirty. Non-finite context values are
+ * rejected by the phase modules. */
 static void test_a7_bad_config(void **unused) {
     (void)unused;
     fixture_t f;
@@ -552,12 +586,14 @@ static void test_a7_bad_config(void **unused) {
     assert_int_equal(s->ops->step(s->self, &f.in, NULL), IEMS_STRAT_BAD_CONFIG);
 
     f.in.cfg = NULL;
+    phase_dirty(&f.ctx.phase);
     before = f.ctx.phase;
     assert_int_equal(step("A7-null-cfg", &f, &out), IEMS_STRAT_BAD_CONFIG);
     assert_int_equal(out.setpoints.valid_mask, 0u);
     assert_state_unchanged(&before, &f.ctx.phase);
 
     fixture_init(&f);
+    phase_dirty(&f.ctx.phase);
     f.ctx.phase_cfg.trigger_cfg.ratio = NAN;
     before = f.ctx.phase;
     assert_int_equal(step("A7-bad-phase-cfg", &f, &out), IEMS_STRAT_BAD_CONFIG);
@@ -565,6 +601,7 @@ static void test_a7_bad_config(void **unused) {
     assert_state_unchanged(&before, &f.ctx.phase);
 
     fixture_init(&f);
+    phase_dirty(&f.ctx.phase);
     f.ctx.grid_threshold_kw = NAN;
     f.in.system.ev_p_kw = 0.0;
     before = f.ctx.phase;
@@ -572,8 +609,7 @@ static void test_a7_bad_config(void **unused) {
     assert_state_unchanged(&before, &f.ctx.phase);
 
     fixture_init(&f);
-    f.ctx.phase.phase = IEMS_EV_PHASE_ACTIVE;
-    f.ctx.phase.active.prev_target_kw = 200.0;
+    phase_dirty(&f.ctx.phase);
     f.ctx.cp_max_kw = NAN;
     f.in.system.ev_p_kw = 100.0;
     before = f.ctx.phase;
@@ -607,9 +643,9 @@ static void property_check(bool ok, int tick, const char *what) {
 }
 
 /* A8: 10000 deterministic random ticks. The adapter never writes a non-EV
- * bit, disabled ticks are IDLE without state movement, enabled ticks are OK or
- * BAD_CONFIG, BAD_CONFIG preserves the state, OK targets are finite, and the
- * same pre-state/input replays the same output and next state. */
+ * bit, disabled ticks are IDLE and zero the phase state, enabled ticks are OK
+ * or BAD_CONFIG, BAD_CONFIG preserves the state, OK targets are finite, and
+ * the same pre-state/input replays the same output and next state. */
 static void test_a8_property_10k(void **unused) {
     (void)unused;
     rng_state = 0x9E3779B97F4A7C15ull;
@@ -641,11 +677,11 @@ static void test_a8_property_10k(void **unused) {
         }
         pick = rng_next() % 5u;
         if (pick == 0) {
-            f.cfg.u.ev.target_kw = -5.0;
+            f.cfg.u.ev.overload_start_kw = -5.0;
         } else if (pick == 1) {
-            f.cfg.u.ev.target_kw = 0.0;
+            f.cfg.u.ev.overload_start_kw = 0.0;
         } else {
-            f.cfg.u.ev.target_kw = rng_between(100.0, 1000.0);
+            f.cfg.u.ev.overload_start_kw = rng_between(100.0, 1000.0);
             overrides++;
         }
         f.ctx.grid_threshold_kw = (rng_next() % 20u == 0) ? NAN : rng_between(800.0, 1100.0);
@@ -704,8 +740,8 @@ static void test_a8_property_10k(void **unused) {
                 idle_ticks++;
                 property_check(out.setpoints.valid_mask == 0u, tick, "IDLE no bits");
                 property_check(!enabled, tick, "IDLE implies disabled or auto off");
-                property_check(phase_state_equal(&f.ctx.phase, &before), tick,
-                               "IDLE keeps the state");
+                property_check(phase_state_is_zero(&f.ctx.phase), tick,
+                               "IDLE zeroes the phase state");
                 break;
             case IEMS_STRAT_BAD_CONFIG:
                 bad_ticks++;
@@ -810,9 +846,10 @@ int main(void) {
         cmocka_unit_test(test_a2_disable_reenable),
         cmocka_unit_test(test_no_vehicle_min_limit),
         cmocka_unit_test(test_trigger_entry),
+        cmocka_unit_test(test_a3_overload_start_mapping),
         cmocka_unit_test(test_a4_active_overload_and_bess),
         cmocka_unit_test(test_a5_mapping),
-        cmocka_unit_test(test_a5b_target_retention),
+        cmocka_unit_test(test_a5b_overload_start_retention),
         cmocka_unit_test(test_a6_only_ev_bit),
         cmocka_unit_test(test_a7_bad_config),
         cmocka_unit_test(test_a8_property_10k),
