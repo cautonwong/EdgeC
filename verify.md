@@ -250,3 +250,11 @@ pinned.` (the raw logs prefix each with a check mark). Logs:
 ## Post-interrogation fix (2026-11-27)
 
 The PF stack adversary found that `assert_float_equal(..., 1e-12)` casts to float, so a 1e-8 error in `apply_factor` still passed. Replaced the golden float assert with `assert_double_near` (double `fabs` compare at EPS 1e-12). Mutation `+1e-8` in the returned factor now fails `test_apply_factor`; restored green (`/tmp/p5-03c-pf-safety-verify/mutation-1e8*.log`).
+
+## Post-interrogation test-teeth fix (2026-11-27)
+
+The safety-loop adversary showed the composer's A8 delegates hold/over to these helpers, so three helper mutations stayed green at the composer level. Pinned them in the helper suite instead:
+- hold: `timer=0, now=1, hold=3 -> false` (timer-zero guard).
+- over: `pf=0.5, target=-0.9, deadband=0.02 -> false` (target magnitude is abs).
+- noresp: `dm=1.0, dq=0.15` exact -> no increment (strict `<`).
+Mutations removing the timer guard, dropping `fabs(target)`, and `dq '<' -> '<='` each fail the corresponding test; restored green (`/tmp/p5-03c-pf-safety-verify/mut-*.log`).
