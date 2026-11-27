@@ -37,6 +37,7 @@ add_library(iems_app_lib STATIC
     iems_coordinator_strategies.c
     iems_tou_demand.c
     iems_soc_keep.c
+    iems_soc_keep_cfg.c
     iems_soc_strategy.c
     iems_strategy_priority.c
     iems_strategy_priority_cfg.c
