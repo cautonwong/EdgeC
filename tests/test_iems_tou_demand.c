@@ -705,6 +705,29 @@ static void test_coordinator_demand_does_not_override_charge_at_floor(void** sta
     assert_true(coord.is_demand_shaving_active);
 }
 
+/* The configured charge ceiling also binds the anti-reverse branch: at SOC 86
+ * with bounds 15/85 the module's charge target is 0, and the anti-reverse
+ * path must not re-add charge; it curtails PV instead. */
+static void test_coordinator_anti_reverse_respects_soc_ceiling(void** state) {
+    (void)state;
+
+    iems_tou_planner_t planner;
+    iems_coordinator_setup_default_tou(&planner);
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 15.0, 85.0), 0);
+
+    /* 12:00 TOU charge -80; SOC 86 >= 85 -> module target 0. p_grid -20 with
+     * p_pv 200 gives a 25 kW surplus, so the PV limit is 175 kW. */
+    int rc = iems_coordinator_evaluate_cycle(&coord, -20.0, 200.0, 30.0, 0.0, 86.0, 12, 0,
+                                             &planner);
+    assert_int_equal(rc, 0);
+    assert_true(coord.is_anti_reverse_active);
+    assert_float_equal(coord.target_pcs_power_kw, 0.0, 1e-6);
+    assert_float_equal(coord.target_pv_limit_kw, 175.0, 1e-6);
+}
+
 /* A5: the old planner entry converts to the same periods the caller builds
  * from the default planner, so both entries agree with the spec table. */
 static void test_coordinator_periods_matches_planner(void** state) {
@@ -816,6 +839,7 @@ int main(void) {
         cmocka_unit_test(test_coordinator_zero_length_slot),
         cmocka_unit_test(test_coordinator_demand_flag),
         cmocka_unit_test(test_coordinator_demand_does_not_override_charge_at_floor),
+        cmocka_unit_test(test_coordinator_anti_reverse_respects_soc_ceiling),
         cmocka_unit_test(test_coordinator_periods_matches_planner),
         cmocka_unit_test(test_coordinator_periods_null_table),
     };

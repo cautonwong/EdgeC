@@ -219,6 +219,7 @@ static void test_plan_from_ems_null_args(void **state) {
 
     assert_int_equal(iems_coordinator_plan_from_ems(&ems, periods, 1, NULL, err, sizeof(err)),
                      -1);
+    assert_non_null(strstr(err, "count"));
 }
 
 /* A4 (first reading): ems.SOCmin/SOCmax reach the setter as the global floor

@@ -180,8 +180,8 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
 
         if (pid_out < error) pid_out = error;
 
-        // 优先利用储能加大充电功率吸收余电
-        if (battery_soc < 95.0) {
+        // 优先利用储能加大充电功率吸收余电；充电上限用配置的 SOC 边界
+        if (battery_soc < coord->soc_max_pct) {
             coord->target_pcs_power_kw -= pid_out;  // 进一步加大充电功率 (负值加大)
         } else {
             // 储能已满，光伏逆变器快速降额限出力

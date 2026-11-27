@@ -27,7 +27,10 @@ static bool tou_time_valid(const iems_ems_tou_t *tou) {
 int iems_coordinator_plan_from_ems(const iems_ems_settings_t *ems, iems_td_period_t *periods,
                                    size_t cap, size_t *count, char *err, size_t err_size) {
     if (err && err_size > 0u) err[0] = '\0';
-    if (!count) return -1;
+    if (!count) {
+        write_err(err, err_size, "count is NULL");
+        return -1;
+    }
     *count = 0;
 
     if (!ems || !periods) {
