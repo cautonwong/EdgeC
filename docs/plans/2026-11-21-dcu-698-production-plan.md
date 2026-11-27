@@ -769,7 +769,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 
 ### 12.2 任务状态
 
-> 谱系说明（2026-11-27）：表中「已合并 feat/dcu」指已合入集成分支并经批次验收。2026-11-26 夜间批次（merge `656731ab`）经 edgec-verifier 验收后进入 main；远端以单进口提交 `a253c4db` 把它带入新谱系，随后 PR #591 的 CI 修复与 dependabot 更新进入 `origin/main`（`8d9bc384`）。批次验收明细见 `.audit/dcu-plan-night.tsv` 的 `batch-accepted` 行；旧本地历史保留在 `backup/local-main-656731ab`。2026-11-27 起新任务从 `origin/main` tip 开 worktree。
+> 谱系说明（2026-11-27）：表中「已合并 feat/dcu」指已合入集成分支并经批次验收。2026-11-26 夜间批次（merge `656731ab`）经 edgec-verifier 验收后进入 main；远端以单进口提交 `a253c4db` 把它带入新谱系，随后 PR #591 的 CI 修复与 dependabot 更新进入 `origin/main`（`8d9bc384`）。批次验收明细见 `.audit/dcu-plan-night.tsv` 的 `batch-accepted` 行；旧本地历史保留在 `backup/local-main-656731ab`。2026-11-27 起 `feat/dcu` 重建到 `8d9bc384`（旧 tip 归档在 `archive/feat-dcu-656731ab`）并已 ff 到 main；新任务从最新 `feat/dcu` 开 worktree。
 
 | 任务 | 状态 | 分支 | HEAD | 证据 | 备注 |
 | --- | --- | --- | --- | --- | --- |
@@ -945,7 +945,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | 2026-11-26 | D4-09 | 已合并 feat/dcu | `docs/evidence/DCU-D4-09/` | 红 5/45→绿 45/45；变异守卫 1/1；验收 3 连绿（2/2，3+35 passed）；对抗评审 NO FINDINGS；对象 128/ACL 115/列表 5551 B；详见 §12.2 D4-09 |
 | 2026-11-26 | D4-06 | 已合并 feat/dcu | `docs/evidence/DCU-D4-06/` | 红 5/45→绿 45/45；变异守卫 1/1；验收 3 连绿（2/2，3+35 passed）；对抗评审 NO FINDINGS；对象 131/ACL 118/列表 5806 B；详见 §12.2 D4-06 |
 | 2026-11-26 | 夜间批次收尾（12 单元及同批） | 已合并 main（经 `656731ab`） | `.audit/dcu-plan-night.tsv` 的 `batch-accepted` 行 | edgec-verifier 验收：Release 373/373、验收 11/11（19/19 任务，COVERAGE=ON）、守卫 287/287、mutation 15/15、formal 1073 属性/84083 状态；最终 tip ASAN 4 目标绿、无报告；UBSAN/trimmed/arm64 未跑（operator 提前停止） |
-| 2026-11-27 | 谱系切换 | 已同步 | `origin/main` `8d9bc384`；进口提交 `a253c4db` | 本地 main 由 reflog 记录 reset 到 origin/main；DCU 路径与新 main 内容一致，全树仅 19 个非 DCU 文件不同；旧本地历史保留在 `backup/local-main-656731ab`；后续任务从 `8d9bc384` 开 worktree，不复用旧构建缓存；新 main 本地复验（edgec-verifier 报告）：构建警告 0、ctest 373/373、formal 1073/84083、守卫 287/287、验收 11/11、fanalyzer 5 known/0 new |
+| 2026-11-27 | 谱系切换 | 已同步 | `origin/main` `8d9bc384`；进口提交 `a253c4db` | 本地 main 由 reflog 记录 reset 到 origin/main；DCU 路径与新 main 内容一致，全树仅 19 个非 DCU 文件不同；旧本地历史保留在 `backup/local-main-656731ab`；feat/dcu 已重建到 `8d9bc384`（旧 tip 归档在 `archive/feat-dcu-656731ab`）并已 ff 到 main；后续任务从最新 feat/dcu 开 worktree，不复用旧构建缓存；新 main 本地复验（edgec-verifier 报告）：构建警告 0、ctest 373/373、formal 1073/84083、守卫 287/287、验收 11/11、fanalyzer 5 known/0 new |
 | 2026-11-27 | P3-4 | 已合并 feat/dcu | `docs/evidence/DCU-P3-4-EVENT-START/` | 红 `2001000000000 != 1001000000000`→绿 45/45；验收 3 连绿（2/2，35 passed，22.93/22.92/22.75s）；变异守卫 2 条红/绿；ASAN 5/5；对抗评审两轮无功能性 finding，补 archive/eviction 守卫；合并树 ctest 373/373、fanalyzer 5 known/0 new |
 | 2026-11-27 | P3-7 | 已合并 feat/dcu | `docs/evidence/DCU-P3-7-DATE-TIME-TAG/` | codec 对象 sha256 `eaa6b7c4…` 前后一致；`cmd/dcu` 标签路径无裸 0x19/0x1C；45/45；验收 3 连绿（2/2，35 passed，22.66/22.69/22.58s） |
 | 2026-11-27 | P3-9 | 已合并 feat/dcu | `docs/evidence/DCU-P3-9-HEARTBEAT-DEMO-SLOT/` | 首版 acceptance 3/3 红（trip 帧缺失）已打回；重做后红 `0 != 1`→绿 45/45；验收 3 连绿（2/2，35 passed，22.74/17.85/17.97s）；变异守卫红/绿 |
