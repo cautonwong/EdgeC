@@ -1,165 +1,71 @@
-# P5-03c slice EV-trigger verify: pure live-v3 EV INACTIVE trigger (2026-11-27 night batch)
+# P5-03c slice EV-active verify: pure live-v3 ACTIVE/STABLE adjust machine (2026-11-28 night batch)
 
-Branch `worktree-P5-03c-ev-trigger`; base `feat/iems` `58c2998b`.
-Red commit `9972a3d2dce581ab7964990b83b85184872a9231` (`9972a3d2`);
-green tip `56fa4832d933326d5b70896ff5dd260c5c206c83` (`56fa4832`).
-Worktree clean, not pushed, not merged. Build dir inside the worktree.
+Worktree `/tmp/iems-p5-03c-ev-active/wt`, branch `worktree-P5-03c-ev-active`,
+base `integration-night-2026-11-27` `a54119e3`. Not pushed, not merged.
+
+- Red commit `e397203f0abdbbf13142edc2521d3d2290057f8c` (`e397203f`):
+  contract header, stub, A1-A10 tests, both CMake registrations.
+- Green commit `e223f0ec1e5cc44442206b672bd5df8f3da5c94f` (`e223f0ec`):
+  state-machine implementation, plus the BAD_CONFIG test comparing state
+  fields instead of struct padding.
+- Format commit `2a593073b88086db2c065f6e09fe5f073034142c` (`2a593073`):
+  clang-format only, focused ctest re-run green. This verify file is the
+  commit after it.
 
 ## Goal
 
-Migrate only the INACTIVE arm of live v3 `strategy_chargingpile.c:648-690`
-to a pure `iems_ev_trigger_evaluate(cfg, state, input)`: cp < 1 emits the
-minimum limit, cp >= 1 latches a 2 s timer, and expiry emits
-`max(min(floor((grid_threshold-grid)*ratio), max_limit), 0)` with active=true.
-ratio outside (0,1] clamps to 1.0, a backwards clock holds, and a non-OK
-state never mutates the input state. ACTIVE/STABLE, BESS coupling and pile
-allocation are later slices.
+Migrate only the ACTIVE arm of live v3
+`src/ems/strategy/strategy_chargingpile.c:690-807` to a pure
+`iems_ev_active_evaluate(cfg, state, input)`: per tick start from
+`prev_target_kw`, derive `p_diff = max(cp_max - cp_cur, 0)`, then apply
+overload first, the 8 s up latch with an adjust-only max clamp, the 60 s down
+latch at the deadband midpoint with a min clamp, the 10 s deadband stable
+timer, and the 10 s exit latch that emits `min_limit_kw` with
+`to_inactive=true`. INACTIVE trigger, overload latch, BESS state, pile
+allocation and IO stay out.
 
-## Commands
+## Live v3 source and corrected branch mapping
+
+`/home/edge/iems_v3/src/ems/strategy/strategy_chargingpile.c`:
+
+- `:625-629` add floor 3.0, reduce fallback 7.0 below the clamped add.
+- `:643-648` ratio outside (0,1] becomes 1.0.
+- `:690-697` target starts at `prev_target_power`; `p_diff` floored at 0;
+  `adjust_enable = bess_active ? grid_power_stable : true`.
+- `:701-720` overload branch first, clears up/down/stable, adjusts from
+  `floor(max_grid - expansion_start)`, floors at 0 and clamps the target at
+  the min only.
+- `:722-746` `p_diff < add` up latch, 8000 ms, adjust clamped to max, target
+  is `cp_cur + adjust` and is NOT clamped to max.
+- `:747-771` `p_diff > reduce` down latch, 60000 ms, midpoint
+  `(add + reduce) / 2`, target floored at min.
+- `:772-781` else arm clears up/down, stable after 10000 ms.
+- `:783-806` exit latch at `cp <= 1.0`, 10000 ms, target min; cp > 1.0
+  clears it.
+- `:813` unconditional `prev_target_power = target_power`.
+
+Branch mapping after the ticket correction: the deadband is `[add, reduce]`,
+so `p_diff = 4 < add = 5` takes the UP branch, not STABLE. A1 therefore uses
+`cp_max=107` (`p_diff=7` in `[5,10]`), and A3 uses `cp_max=104` to enter the
+UP branch before `grid=400` drives `adjust=600`. A7 keeps `p_diff=4` but sets
+`adjust_enable=false` through `bess_active=true, grid_power_stable=false`, so
+it falls to the deadband/stable else arm. A2 is unchanged.
+
+## Commands and raw results
+
+All commands ran in `/tmp/iems-p5-03c-ev-active/wt`. Build parallelism is
+`-j2` instead of `-j$(nproc)`: four cores are shared by parallel night
+agents.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
       -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --target test_iems_ev_trigger -j2
+# configure rc=0 (/tmp/p5-03c-ev-active-verify/configure.log)
+cmake --build build --target test_iems_ev_active -j2
 LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib \
-  ctest --test-dir build -R 'test_iems_ev_trigger' --output-on-failure
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_trigger
-```
+  ctest --test-dir build -R 'test_iems_ev_active' --output-on-failure
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_active
 
-`-j2`, not `-j$(nproc)`: four cores are shared by three agents tonight.
-
-## Red first
-
-The red commit adds the contract header, a stub `iems_ev_trigger_evaluate`
-returning BAD_CONFIG, the ten behavior tests and both CMake registrations.
-Build rc=0; the stub compiles and links, then all ten tests fail:
-
-```
-[  FAILED  ] tests: 10 test(s), listed below:
-[  FAILED  ] test_idle
-[  FAILED  ] test_vehicle_arrival
-[  FAILED  ] test_trigger_boundary
-[  FAILED  ] test_max_clamp
-[  FAILED  ] test_negative_adjust
-[  FAILED  ] test_ratio_clamp
-[  FAILED  ] test_bad_config
-[  FAILED  ] test_clock_backwards
-[  FAILED  ] test_cp_drop
-[  FAILED  ] test_property_10k
- 10 FAILED TEST(S)
-```
-
-Direct run rc=10; focused ctest rc=8 (`139 - test_iems_ev_trigger (Failed)`).
-Logs: `/tmp/p5-03c-ev-trigger-verify/red-direct.log`,
-`/tmp/p5-03c-ev-trigger-verify/red-ctest.log`,
-`/tmp/p5-03c-ev-trigger-verify/red-build2.log`.
-
-## Green
-
-At `56fa4832`, build rc=0, direct run rc=0, ctest rc=0:
-
-```
-1/1 Test #139: test_iems_ev_trigger .............   Passed    0.00 sec
-
-100% tests passed, 0 tests failed out of 1
-```
-
-The direct run prints every deterministic step (A1-A9) and the property
-summary:
-
-```
-property: 10000 ticks, 288 runs, 288 transitions, idle=772 waiting=698
-triggered=288 backwards=610, 0 violations
-[  PASSED  ] 10 test(s).
-```
-
-Logs: `/tmp/p5-03c-ev-trigger-verify/green-build.log`,
-`/tmp/p5-03c-ev-trigger-verify/green-direct.log`,
-`/tmp/p5-03c-ev-trigger-verify/green-ctest.log`.
-
-## Independent golden-value derivation (from the spec and v3, not the run)
-
-Config for A3/A5: min=50, max=500, ratio=1.0, delay=2000 ms; the latched
-state is `{active=false, trigger=true, trigger_since_ms=1000}`.
-
-- A3 at now=3000 with grid=800, threshold=1000:
-  elapsed = 3000-1000 = 2000 >= 2000 -> fire.
-  adjust = floor((1000-800)*1.0) = floor(200) = 200.
-  target = min(200, 500) = 200; max(200, 0) = 200.
-  At now=2999 elapsed = 1999 < 2000 -> WAITING, target 0.
-- A5 with grid=1200, threshold=1000:
-  adjust = floor((1000-1200)*1.0) = floor(-200) = -200.
-  v3's ternary `(adjust > max) ? max : adjust` keeps -200, so v3 would
-  command -200 kW. EdgeC's deliberate floor `max(-200, 0)` -> 0.
-- A4: floor((1500-900)*1.0) = 600; min(600, 500) = 500.
-- A6: in-range 0.5 -> floor(200*0.5)=100; ratios 0, 1.5 and -3 clamp to
-  1.0 -> 200.
-
-These values are asserted from the ticket five-column spec; no test value
-was copied from implementation output. The verifier can re-derive A3=200 or
-A5=0 from the arithmetic above.
-
-## Live v3 mapping (`strategy_chargingpile.c`, INACTIVE segment 648-690)
-
-- v3:663 `if (cp_cur_power >= 1.0)` presence gate.
-- v3:665-669 `TriggerFlag = true; TriggerTime = now` latch on the edge.
-- v3:670 `now - TriggerTime >= 2000` hard-coded 2 s delay.
-- v3:672 clear `TriggerFlag` when firing.
-- v3:674 `floor((grid_threshold - grid_power) * ratio)`.
-- v3:675 `(adjust_power > max_pile_limit) ? max_pile_limit : adjust_power`.
-- v3:676 `active = RUN_STEP_ACTIVE`.
-- v3:679-686 else: clear `TriggerFlag`, `target_power = min_pile_limit`.
-- v3:644-648 finite ratio outside (0,1] clamps to 1.0 (log only).
-
-The header (`cmd/iems/iems_ev_trigger.h`) records the line anchors, the 2 s
-edge, the ratio clamp and the deliberate 0-floor deviation.
-
-## Data shape and design decisions
-
-The public types and function signature are exactly the ticket's data shape.
-`IEMS_EV_TRIGGER_DEFAULT_DELAY_MS` is 2000. `state` may be NULL (zero state).
-`next_state` always equals the input state on NOT_INACTIVE and BAD_CONFIG
-(zero when `state` is NULL); the top-level `active`/`trigger` echo it.
-`target_kw` is 0 on those statuses.
-
-- Validation precedes state dispatch, matching v3, which validates ratio
-  (644-648) before the switch (659). BAD_CONFIG therefore wins when a state
-  is active and the input is invalid.
-- `reason` is assigned only for OK statuses; BAD_CONFIG and NOT_INACTIVE
-  leave it IDLE (0), the only unassigned value the enum permits. Tests do
-  not assert reason there.
-- `trigger_since_ms` is written only on the hidden->visible trigger edge and
-  is never refreshed. Firing clears the flag but keeps the timestamp (v3
-  clears only TriggerFlag); cp < 1 also keeps the timestamp.
-- ratio: finite values in (0,1] pass through; every other finite value
-  clamps to 1.0; non-finite ratio is BAD_CONFIG per ticket rule 1 (v3 would
-  silently clamp +Inf).
-- Non-finite cp/grid/threshold is BAD_CONFIG with state unchanged (rule 7).
-- Triggered target: `floor` first, cap to `max_limit`, then floor at 0.
-
-## Mutations (4/4 red, each restored green)
-
-Each mutation was applied to `cmd/iems/iems_ev_trigger.c`, the focused target
-rebuilt, the direct test and focused ctest run, then the file restored with
-`git checkout -- cmd/iems/iems_ev_trigger.c` and the test re-run green
-(10/10 passed, rc=0).
-
-| id | mutation | red tests | red rc | restored |
-| --- | --- | --- | --- | --- |
-| a | ignore the 2 s delay (`if (now >= since)`) | A2 test_vehicle_arrival, A3 test_trigger_boundary, property | direct=3, ctest=8 | 10/10 |
-| b | ratio not clamped (`return ratio`) | A6 test_ratio_clamp | direct=1, ctest=8 | 10/10 |
-| c | remove `if (target < 0) target = 0` | A5 test_negative_adjust, property | direct=2, ctest=8 | 10/10 |
-| d | cp drop does not clear trigger | A9 test_cp_drop, property | direct=2, ctest=8 | 10/10 |
-
-Logs (diff + red output + restored green):
-`/tmp/p5-03c-ev-trigger-verify/mutation-a-ignore-delay.log`,
-`mutation-b-ratio-clamp.log`, `mutation-c-zero-floor.log`,
-`mutation-d-cp-drop.log`, with raw `mutation-*-red.log`,
-`mutation-*-ctest.log`, `mutation-*-restore.log`.
-
-## Five guards (rc=0)
-
-```sh
 python3 ci/scripts/check_no_dynamic_memory.py --root .
 python3 ci/scripts/check_stack_usage.py --root .
 python3 ci/scripts/check_alloc_null.py --root .
@@ -167,99 +73,129 @@ python3 ci/scripts/check_component_boundary.py --root .
 python3 ci/scripts/check_plane_isolation.py --root .
 ```
 
-```
-check_no_dynamic_memory rc=0
-✅ [ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-check_stack_usage rc=0
-✅ [STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-check_alloc_null rc=0
-✅ [ALLOC_NULL_GUARD] No violations.
-check_component_boundary rc=0
-✅ [COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
-check_plane_isolation rc=0
-✅ [PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-```
+### Red first (`e397203f`, stub returns a zero decision)
 
-Logs: `/tmp/p5-03c-ev-trigger-verify/guard-*.log`.
-
-## Deviations
-
-- Target floor at 0 is deliberate (ticket rule 5). v3:675 can emit a
-  negative target when grid exceeds the threshold; EdgeC emits 0. Header,
-  A5 test and this file all state it.
-- BAD_CONFIG precedes NOT_INACTIVE when both apply (validation order follows
-  v3). The spec does not state this precedence; chosen from v3's order and
-  documented in the header.
-- `reason` for BAD_CONFIG/NOT_INACTIVE is IDLE (0), unspecified by the spec.
-- cp < 1 plus a backwards clock: the cp branch clears the trigger (IDLE,
-  target=min) because v3 tests cp at 663 before anything else. Rule 8's
-  hold applies only while the vehicle is present. The property initially
-  checked rule 8 unconditionally and found 3 such ticks; the test check now
-  matches v3's order.
-- Non-finite `min_limit_kw`/`max_limit_kw`: rule 1 names only max<min and a
-  non-finite ratio. The post-handback fix extended BAD_CONFIG to non-finite
-  limits and to a negative `min_limit_kw`, so the [0,max] target bound holds
-  for every accepted config (v3's loader produces neither).
-- Diff size exceeds the ticket's <350 estimate because the test file covers
-  A1-A11, per-step logs and the 10k property. No behavior was left out to hit
-  the estimate; see `git diff --numstat feat/iems...HEAD` for the current
-  count.
-
-## Residuals
-
-- Out of scope by ticket: ACTIVE/STABLE adjustment, BESS coupling,
-  inter-pile allocation, the rest of `PilesHandler`, config parsing, device
-  tag I/O, coordinator/app wiring and v3 trace parity (P0-04a).
-- Only the focused build/test and the five guards were run; full ctest,
-  arch gates, ASAN and fanalyzer were not run per the night-batch rule.
-- The property resets the state every 20-50 ticks because active never
-  clears; it still evaluates 10,000 ticks (288 runs, 610 backwards ticks,
-  0 violations) and checks the per-decision invariants. It prints a summary;
-  A1-A9 print every step.
-- The module performs no IO, reads no clock and allocates nothing; the
-  zero-dynamic-memory guard is clean.
-
-## Post-handback fix (2026-11-27)
-
-- Added non-finite `min_limit_kw`/`max_limit_kw` rejection to `cfg_valid` (ticket rule 1 amended); A7-min-nan/A7-max-inf were red, then green; mutation (drop the check) red, restored green (`fix-red/green`, `mutation-minmax*.log`).
-- Recorded the spec readings: BAD_CONFIG validation precedes NOT_INACTIVE (v3 validates before its switch); reason stays IDLE for BAD_CONFIG/NOT_INACTIVE; the clock-regression hold applies only while the vehicle is present (`cp < 1` clears the trigger, v3 checks cp first); the triggered target floors at 0 (deliberate, v3 can emit a negative limit).
-- The evidence file is now committed in the worktree; the /tmp copies remain.
-
-## Post-interrogation fix (2026-11-28)
-
-Interrogation found no shipped-behavior defect. It found four rules whose
-committed tests let a mutation survive, plus the negative-min invariant hole.
-Closed with red tests and a deliberate hardening:
-
-- `cfg_valid` now rejects `min_limit_kw < 0` (BAD_CONFIG). Red first:
-  `A7-min<0 ... status=0 target=200` against the expectation BAD_CONFIG.
-- A7 pins validation order and reason: `active=true` + bad cfg -> BAD_CONFIG;
-  `active=true` + valid cfg -> NOT_INACTIVE with reason IDLE; `max==min`
-  accepted.
-- A9 pins `cp < 1` clearing the trigger on a backwards clock (IDLE, target
-  min, since unchanged).
-
-Green after the fix:
+Build rc=0; the stub compiles and links, then all twelve tests fail:
 
 ```
-A7-active-bad ... status=2 ... reason=0
-A7-active ... status=1 target=0.000 ... reason=0
-A7-max==min ... status=0 target=50.000 ... reason=2
-A7-min<0 ... status=2 ... reason=0
-A9-back cp=0.500 ... now=500 ... -> status=0 target=50.000 active=0 trigger=0 reason=0
-property: 10000 ticks, 288 runs, 288 transitions, idle=772 waiting=698 triggered=288 backwards=610, 0 violations
-[  PASSED  ] 10 test(s).
+[==========] tests: 12 test(s) run.
+[  PASSED  ] 0 test(s).
+ 12 FAILED TEST(S)
 ```
 
-Regression mutations (each red, restored green):
+Direct run rc=12. Focused ctest rc=8 (`153 - test_iems_ev_active (Failed)`).
+Raw: `/tmp/p5-03c-ev-active-verify/red-build.log`,
+`red-direct.log`, `red-ctest.log`.
+
+### Green (`e223f0ec`, re-confirmed after `2a593073`)
+
+Build rc=0, direct run rc=0, focused ctest rc=0:
 
 ```
-skip_validation_when_active  FAILED test_bad_config
-not_inactive_reason          FAILED test_bad_config
-max_eq_min_rejected          FAILED test_bad_config
-accept_negative_min          FAILED test_bad_config
-cp_first                     FAILED test_cp_drop
+1/1 Test #153: test_iems_ev_active ..............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 1
 ```
 
-Five guards re-run on the fixed tree: all rc=0. Logs under
-`/tmp/p5-03c-ev-trigger-verify/fix2-*.log` and `mutation2-*.log`.
+The direct run prints every deterministic tick and the property summary:
+
+```
+A2-fire cp=100.000 cp_max=104.000 grid=950.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=9000  state={prev=100.000 up=1/1000 down=0/0 stable=0/1000 exit=0/0} -> status=0 target=150.000 inactive=0 reason=2 next state={prev=150.000 up=0/1000 down=0/0 stable=0/9000 exit=0/0}
+A3 cp=100.000 cp_max=104.000 grid=400.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=9000  state={prev=100.000 up=1/1000 down=0/0 stable=0/0 exit=0/0} -> status=0 target=600.000 inactive=0 reason=2 next state={prev=600.000 up=0/1000 down=0/0 stable=0/9000 exit=0/0}
+A5 cp=40.000 cp_max=120.000 grid=800.000 thr=1000.000 max_grid=800.000 ovl=0 bess=0 gstable=0 now=60000  state={prev=40.000 up=0/0 down=1/0 stable=0/0 exit=0/0} -> status=0 target=50.000 inactive=0 reason=4 next state={prev=50.000 up=0/0 down=0/0 stable=0/60000 exit=0/0}
+A6-850 cp=100.000 cp_max=104.000 grid=1050.000 thr=1000.000 max_grid=850.000 ovl=1 bess=0 gstable=0 now=2000  state={prev=123.000 up=1/100 down=0/0 stable=1/5 exit=0/0} -> status=0 target=50.000 inactive=0 reason=1 next state={prev=50.000 up=0/100 down=0/0 stable=0/2000 exit=0/0}
+A6-700 cp=100.000 cp_max=104.000 grid=1050.000 thr=1000.000 max_grid=700.000 ovl=1 bess=0 gstable=0 now=3000  state={prev=123.000 up=0/0 down=1/50 stable=1/5 exit=0/0} -> status=0 target=100.000 inactive=0 reason=1 next state={prev=100.000 up=0/0 down=0/50 stable=0/3000 exit=0/0}
+property: 10000 ticks, runs=6234 overload=1270 unstable=2487 backwards=1014 exits=375 reasons[DEADBAND=1297 OVERLOAD=1224 UP=18 WAITING_UP=655 DOWN=43 WAITING_DOWN=5518 STABLE=870 VEHICLE_GONE=375], 0 violations
+[==========] tests: 12 test(s) run.
+[  PASSED  ] 12 test(s).
+```
+
+Raw: `/tmp/p5-03c-ev-active-verify/green-direct.log`,
+`green-ctest.log`, `style-direct.log`, `style-ctest.log`.
+
+## Hand-derived expectations (before implementation, not from a run)
+
+| Vector | Derivation | Expected | Observed |
+| --- | --- | --- | --- |
+| A1 | `p_diff = 107-100 = 7`, `7 < 5` false and `7 > 10` false -> else; `10000 - 0 >= 10000` and `!stable` -> STABLE; target stays prev | STABLE, target 100, stable=true, no up/down | matches |
+| A2 latch | `p_diff = 104-100 = 4 < 5`, adjust enabled; up unlatched -> up=true, since=1000; `1000-1000 = 0 < 8000` | WAITING_UP, target 100, up=true since 1000 | matches |
+| A2 fire | `9000-1000 = 8000 >= 8000`; `adjust = floor((1000-950)*1) = 50`; `min(50,500) = 50` | UP, target `100+50 = 150`, up=false | `target=150.000` |
+| A3 | `adjust = floor((1000-400)*1) = 600`; `min(600,500) = 500`; target is `cp_cur + adjust`, not clamped | UP, target `100+500 = 600` (exceeds max 500) | `target=600.000` |
+| A4 | `p_diff = 120-100 = 20 > 10`; `60000-0 >= 60000`; `mid = (5+10)/2 = 7.5` | DOWN, `target = 100+7.5 = 107.5` | `target=107.500` |
+| A5 | `p_diff = 120-40 = 80 > 10`; `target = 40+7.5 = 47.5`, below min | DOWN, target 50 | `target=50.000` |
+| A6a | `floor(850-800) = 50`; `max(100-50, 50)` | OVERLOAD, target 50; up/down/stable cleared, stable_since=2000 | matches |
+| A6b | `floor(700-800) = -100`, floored at 0; `max(100-0, 50)` | OVERLOAD, target 100 | `target=100.000` |
+| A7 | `adjust_enable = !true \|\| false = false`, so both up and down arms are skipped; `10000-0 >= 10000` | STABLE, target prev 100, up cleared, never UP | matches |
+| A8 | `50000-40000 = 10000 >= 10000`; exit overrides branch reason; target min | VEHICLE_GONE, target 50, to_inactive=true, exit=false | matches |
+| A9 up | `now=1000 < up_since=5000` blocks the delay; no refresh on a non-edge | WAITING_UP, target 100, up=true since 5000 | matches |
+| A9 down | `1000 < down_since=5000` blocks the 60 s delay | WAITING_DOWN, target 100, down=true since 5000 | matches |
+| Clamps | `add = max(0,3) = 3`; `reduce = 0 < 3 -> 7`; ratio 1.5 and 0 both -> 1.0; `floor(100*1) = 100` | 2<3 UP latch; 4 deadband; 10>7 DOWN latch; target 200 | matches |
+| Boundaries | `p_diff == add` and `p_diff == reduce` are both deadband (strict `<` / `>`); `A1-9999` is DEADBAND; `A4-59999` is WAITING_DOWN | strict edges hold | matches |
+
+A10 property: 10000 deterministic ticks with fixed seed, mixing overload
+(1270 ticks), BESS-unstable ticks (2487), backwards clocks (1014) and exit
+firings (375). Asserted per tick: `next_state.prev_target_kw == target_kw`,
+`!(up_trigger && down_trigger)`, finite target, `exit_trigger` equals
+`cp <= 1.0 && !to_inactive`, `to_inactive` implies `cp <= 1.0`,
+`target == min_limit_kw` and reason VEHICLE_GONE, and VEHICLE_GONE only when
+`to_inactive`. 0 violations.
+
+## Guards (A12)
+
+| Guard | rc | Final line |
+| --- | --- | --- |
+| `check_no_dynamic_memory.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+| `check_stack_usage.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+| `check_alloc_null.py --root .` | 0 | `No violations.` |
+| `check_component_boundary.py --root .` | 0 | `clean. Baseline owners: none` |
+| `check_plane_isolation.py --root .` | 0 | `No new violations. 0 tracked debt item(s) remain pinned.` |
+
+Raw: `/tmp/p5-03c-ev-active-verify/guard-*.log`.
+
+## Mutations (A11)
+
+Each mutation was applied to the committed implementation, built, run red,
+then restored with `git checkout -- cmd/iems/iems_ev_active.c`, rebuilt and
+run green.
+
+| # | Mutation | Expected red | Observed red | Red rc | Restored |
+| --- | --- | --- | --- | --- | --- |
+| a | delete the up-adjust `min(adjust, max_limit_kw)` clamp | A3 | `test_a3_up_adjust_clamped_not_target` | 1 | 12/12 green, rc=0 |
+| b | down midpoint `(add+reduce)/2` -> `add` | A4 | `test_a4_down_midpoint` | 1 | 12/12 green, rc=0 |
+| c | delete the overload `max(overload_adjust, 0)` floor | A6 | `test_a6_overload` | 1 | 12/12 green, rc=0 |
+| d | exit condition ignores `exit_delay_ms` | A8 | `test_a8_vehicle_gone` | 1 | 12/12 green, rc=0 |
+| e | `adjust_enable` forced true | A7 | `test_a7_adjust_disabled` | 1 | 12/12 green, rc=0 |
+| f | up delay drops the `now >= up_since` guard | A9 | `test_a9_clock_backwards` | 1 | 12/12 green, rc=0 |
+
+Raw logs: `/tmp/p5-03c-ev-active-verify/mutation-{a-up-clamp,b-down-mid,
+c-overload-clamp,d-exit-delay,e-adjust-enable,f-clock-guard}.log`.
+
+## Deviations, choices and residuals
+
+- BAD_CONFIG returns `target_kw=0`, `to_inactive=false`, `reason=DEADBAND`
+  and `next_state` equal to the input state. The ticket pins only
+  status/reason for BAD_CONFIG; the rest follows `iems_ev_trigger` and is
+  written in the header so callers keep their own state.
+- Input samples (cp, grid, max grid) are trusted finite live values; only cfg
+  is validated, because rule 1 enumerates cfg errors only. The A10 property
+  feeds finite inputs and targets stay finite.
+- v3 fact preserved, not "fixed": the UP target is not clamped to
+  `max_limit_kw` (A3 gives 600 with max 500), and the DOWN target is clamped
+  only below the min.
+- On the tick that emits VEHICLE_GONE, a down latch set by the branch that
+  ran that tick remains set in `next_state`; v3's exit arm does not clear
+  `Down_TriggerFlag` either. `up && down` mutual exclusion still holds.
+- v3's uint32 clock wrap is not migrated (ticket rule 8): backwards clocks
+  are guarded by `now >= since`.
+- Diff is 863 added source/test lines (header 136, implementation 144,
+  tests 579, CMake 4), above the ticket's `<450` expectation; the ten vector
+  groups, property test and per-tick logging account for the test size, and
+  no gate enforces the number.
+- This file replaces the tracked EV-trigger `verify.md` inherited from
+  `a54119e3`, as the task requires this slice's evidence at the worktree
+  root; the trigger evidence remains in git history.
+- Not run, per the ticket's non-goals: full ctest, other gates, ASAN/UBSAN,
+  v3 trace parity, and any coordinator/app wiring.
+- AGENTS.md 独立预期: the derivations above were written before the green
+  implementation; the verifier should still independently derive at least one
+  value (A2 150, A3 600, A5 50 or A6 50/100) from the ticket and v3.
