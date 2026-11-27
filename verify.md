@@ -1,312 +1,195 @@
-# P5-03b c8 verify: coordinator five-slot cycle port
+# P5-03c PF-fix-A verify: adapter boundary, pacing, disable clearing, gain and Q command
 
-Unit goal. The coordinator gets a caller port that carries the strategy cfg,
-a monotonic clock, grid q/pf/online, all_online and a pre-assembled five-slot
-group. `apply_group` adopts the PF Q channel and the EV limit into new public
-outputs, and the group alias reject now zeroes `final` so the adopted result
-is decidable on every path. The old `evaluate_cycle_periods` entry keeps its
-exact snapshot and behavior. `iems_strategy_config_t.u` is a struct, not a
-union, so one cfg object carries the SOC, PF and EV families at once and
-serves every slot of the group in the same tick.
+Unit goal. The PF adapter over the pure PF core is brought back to the v3
+contract in six places: out-of-range port cfg falls back instead of failing
+the tick; the adapter advances the core once per `cfg.cycle_s` and republishes
+the held model command between beats; disable and no-output ticks clear the
+carried `q_cmd_model`/`q_last_cmd`; an uninitialized gain state behaves like
+`iems_pf_gain_state_init()`; every published `q_target_kvar` is the model
+command; and the adapter's per-tick bookkeeping is cleared at step entry.
 
-Baseline `818d90ff` (`integration-night-2026-11-27`). Worktree
-`/tmp/iems-p5-03b-c8/wt`, branch `worktree-P5-03b-c8`. Not pushed, not merged
-to any shared branch.
+Baseline `58ce5fc6` (`integration-night-2026-11-27`, 44 slices). Worktree
+`/tmp/iems-p5-03c-pf-fix-a/wt`, branch `worktree-P5-03c-pf-fix-a`. Not pushed,
+not merged, `/home/edge/test-platform` untouched.
 
 ## Commits
 
-- Red `b1f63d61` tests only: the group alias-zero cases fail with
-  "Memory is not equal"; the port target does not compile because
-  `target_pcs_q_kvar`, `target_ev_limit_kw`, `has_ev_limit` and
-  `iems_coordinator_evaluate_cycle_periods_port` do not exist.
-- Green `4ed20402` port entry, Q/EV mapping, alias zero, docs.
-- Red `507e31a1` one-cfg five-slot A2 test: against the union header the EV
-  family wins, SOC reads active_soc = 1000 and P is -100, not -10.
-- Green `0655d284` `u` becomes a struct; one cfg drives all five slots.
-- Red `20f0c41a` review cases: compile red for `last_group_result` and the
-  INIT macro, plus the behavioural pins listed below.
-- Green `140a10d7` `last_group_result`, the INIT macro and contract comments.
+- Red `114eb096` tests only plus the adapter-owned `stepped`/`last_step_ms`
+  fields. Replay of that commit: build rc=0, ctest rc=8, 19 failing cases
+  (A1-A6 below).
+- Green `3f1dc263` cfg fallbacks, pacing, disable clearing, gain default,
+  model-command Q and the header contracts.
 - Evidence this file.
 
-Red logs: `/tmp/p5-03b-c8-verify/red-group-ctest.log` (4 alias cases fail),
-`/tmp/p5-03b-c8-verify/red-port-build.log` (missing fields and function),
-`/tmp/p5-03b-c8-verify/red-union-run.log` (union keeps one family; P=-100),
-`/tmp/p5-03b-c8-verify/red-review-build.log` (missing field and macro).
+Red log: `/tmp/p5-03c-pf-fix-a-verify/ctest-red-commit.log`.
+
+```
+1/4 Test #146: test_iems_pf_gain ................***Failed
+2/4 Test #150: test_iems_pf_dispatch ............***Failed
+3/4 Test #156: test_iems_pf_core ................***Failed
+4/4 Test #157: test_iems_pf_strategy ............***Failed
+0% tests passed, 4 tests failed out of 4
+```
+
+Failing at red: `test_a1_disabled_is_idle`, `test_a1_cfg_fallbacks`,
+`test_a2_standby_holds_model_command`, `test_a2_pacing`,
+`test_a3_disable_clears_model_command`, `test_a5_hold_gate`,
+`test_a6_bad_config_clears_tick_fields`, `test_a8_property_10k`,
+`test_disabled`, `test_standby_hold`, `test_enter_running_on_enter`,
+`test_in_band_ignored`, `test_fault_entry_tick`, `test_meter_fault`,
+`test_q_target_hold_model_command`, `test_q_target_fault_entry_model_command`,
+`test_unidentified_gain`, `test_zero_init_equivalence`, `test_property_10k`.
 
 ## Acceptance commands and raw results
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --target test_iems_coordinator_strategies test_iems_strategy_group \
-  test_iems_coordinator_settings test_iems_energy_strategy test_iems_tou_demand \
-  test_iems_business_engines -j"$(nproc)"
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R \
-  'test_iems_coordinator_strategies|test_iems_strategy_group|test_iems_coordinator_settings|test_iems_energy_strategy|test_iems_tou_demand|test_iems_business_engines' \
-  --output-on-failure
+cmake --build build --target test_iems_pf_strategy test_iems_pf_core test_iems_pf_gain test_iems_pf_dispatch -j"$(nproc)"
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_pf_strategy|test_iems_pf_core|test_iems_pf_gain|test_iems_pf_dispatch' --output-on-failure
 ```
 
-Build rc 0, no warnings (`/tmp/p5-03b-c8-verify/final-build.log`).
+Configure rc=0, build rc=0. Green ctest (`ctest-green-commit.log`) rc=0:
 
 ```
-1/6 Test #132: test_iems_business_engines .........   Passed
-2/6 Test #135: test_iems_tou_demand ...............   Passed
-3/6 Test #136: test_iems_coordinator_settings .....   Passed
-4/6 Test #144: test_iems_strategy_group ...........   Passed
-5/6 Test #145: test_iems_coordinator_strategies ...   Passed
-6/6 Test #302: test_iems_energy_strategy ..........   Passed
-100% tests passed, 0 tests failed out of 6
+1/4 Test #146: test_iems_pf_gain ................   Passed
+2/4 Test #150: test_iems_pf_dispatch ............   Passed
+3/4 Test #156: test_iems_pf_core ................   Passed
+4/4 Test #157: test_iems_pf_strategy ............   Passed
+100% tests passed, 0 tests failed out of 4
 ```
 
-Direct binaries: coordinator 36/36, group 19/19.
+Direct binaries (`final-test_iems_pf_*.out`): 56 tests total, 0 failed.
+gain 11, dispatch 8, core 18, strategy 19.
 
-| Guard | rc | Log |
+```
+[A9] property 10k: accepted=953 rejected=9047 settled_ticks=731 counterexamples=0
+[A8] property 10k: ok=7217 no_capacity=1708 no_dispatch=956 bad_config=119 counterexamples=0
+[A10] property 10k: DISABLED=2715 STANDBY=2145 RUNNING=906 FAULT=2712 BAD_CONFIG=1522 counterexamples=0
+[A8] property 10k: OK=1521 (hold=290) IDLE=8479 BAD_CONFIG=0 dispatched=109 counterexamples=0
+```
+
+## A2 hand calculation (pacing)
+
+Rule: advance when `!stepped`, or `now >= last_step_ms && now - last_step_ms
+>= cycle_s*1000`; otherwise hold with reason `pf:hold` and Q = the held model
+command.
+
+- `cycle_s=1`, prewarmed STANDBY model 7. t=0: first tick, advance, last=0.
+  t=500: 500-0=500 < 1000, hold q=7. t=999: 999 < 1000, hold. t=1000:
+  1000 >= 1000, advance, last=1000.
+- `cycle_s=2`. t=0: advance, last=0. t=1500: 1500 < 2000, hold. t=2000:
+  2000 >= 2000, advance.
+- rollback: last=1000, t=500 -> `now < last`, hold, last stays 1000.
+- `cycle_s=0 -> fallback 1` and `cycle_s=11 -> fallback 1`: t=1000 advances.
+- core DISABLED on a hold beat -> IDLE with no bits.
+
+Observed (`final-test_iems_pf_strategy.out`): `A2-t500/A2-t999 reason=pf:hold
+q=7.000`, `A2-t1000 reason=pf:standby`, `A2-cycle2-t1500 reason=pf:hold`,
+`A2-cycle2-t2000 reason=pf:standby`, `A2-rollback reason=pf:hold`,
+`A2-cycle0-t1000/A2-cycle11-t1000 reason=pf:standby`.
+
+## A3 hand calculation (disable clearing)
+
+RUNNING state with `q_cmd_model = q_last_cmd = 10`, `enabled=false`: the
+adapter parks the decision state DISABLED, writes both cycle fields 0, and
+returns IDLE with mask 0. Re-enable at the next moving beat: the decision
+takes DISABLED -> STANDBY (reason ENABLED); the STANDBY hold publishes
+`q_cmd_model = 0`, so the port emits Q=0 / `pf:standby`, never 10. The same
+clearing runs for `auto_mode=false`. `reactive_mode=0` reaches the core
+DISABLED branch (reason NO_OUTPUT), which clears both fields; the adapter
+then returns IDLE.
+
+Observed: `A3-disabled result=IDLE mask=0x0`, `A3-reenabled q=0.000
+reason=pf:standby core=STANDBY`, `A3-auto-off`, `A3-reactive-0` both IDLE
+with the core fields zero.
+
+## A5 hand calculation (Q command = model command)
+
+1. Dispatch, gain 1.5, STANDBY `q_cmd_model=20`, low P:
+   `apply_factor(20, 0.5) = 10`; one 50 kVA unit -> pct `10/50*100 = 20`,
+   `actual_q = 20/100*50 = 10`; `q_last = 10*1.5 = 15`; published
+   `q_target = q_cmd_model = 10`, not 15.
+2. Gate HOLD, RUNNING `q_cmd_model=10`, `q_last_cmd=15`, `now_s=102`,
+   `hold_since_s=100`, gate hold 3: `102-100 = 2 < 3` -> HOLD; published
+   `q_target = 10`, not 15.
+3. FAULT entry, STANDBY model 10, `pf=1.2`: entry tick publishes
+   `q_target = 10`, committed false, out_count 0. Next tick: the fault ramp
+   halves `10 -> 5`, dispatches actual 5, `q_last = 5*1.5 = 7.5`, published
+   `q_target = 5`.
+
+Observed: `A5-dispatch q_target=10 q_cmd=10 q_last=15 pct=20`,
+`A5-hold verdict=HOLD q_target=10 q_last=15`,
+`A5-fault-entry q_target=10 committed=0`, `A5-fault-ramp q_target=5
+q_last=7.5`.
+
+## Fallback table (rule 1)
+
+| field | v3 fallback (`strategy_pf_ctrl.c:97-118`) | adapter |
 | --- | --- | --- |
-| check_no_dynamic_memory.py | 0 | guard-check_no_dynamic_memory.log |
-| check_stack_usage.py | 0 | guard-check_stack_usage.log |
-| check_alloc_null.py | 0 | guard-check_alloc_null.log |
-| check_component_boundary.py | 0 | guard-check_component_boundary.log |
-| check_plane_isolation.py | 0 | guard-check_plane_isolation.log |
-| check_open_closed_plugins.py | 0 | guard-check_open_closed_plugins.log |
+| `deadband` | outside `[0.02-1e-6, 0.2+1e-6]` -> 0.02 | `pf_deadband_fallback` |
+| `hold_s` | outside `[1, 30]` -> 3 | `pf_hold_fallback` |
+| `cycle_s` | outside `[1, 10]` -> 1 | `pf_cycle_fallback` |
+| `start_delay_s` | outside `[0, 60]` -> 2 | `pf_start_delay_fallback` (port is unsigned; only `>60` can occur) |
+| `p_min_kw` | `<= 0` -> 2.5 | `pf_p_min_fallback` |
+| `pf_target` | decision resolve (existing) | not changed |
 
-All logs live in `/tmp/p5-03b-c8-verify/`.
+Non-finite `pf_target`/`deadband`/`p_min_kw` remains BAD_CONFIG (boundary
+choice recorded in the ticket). The fallback is applied once in `cfg_update`
+and the clamped hold reaches both the safety and gate cfg.
 
-## A1 old path unchanged
+Scenarios: deadband 0.005 / 0.5 with pf 0.99 / 1.0 (no soft backoff vs
+over-compensated backoff 7.5), hold 60 / 0 (hold window 2 s), cycle 0 / 11
+(pacing at t=1000), p_min 0 (|P|=1 low power -> ramp 7 -> 3.5), start_delay
+`UINT32_MAX` / 61 (derived core cfg = 2; behavior is not distinguishable
+because the decision module applies the same fallback).
 
-`evaluate_cycle_periods` forwards `evaluate_cycle_periods_port(..., NULL)`;
-the port field assignments fall back to the old constants (`ts_ms 0`, grid
-q/pf 0, online/all_online 1, cfg NULL). `test_c8_a1_port_null_matches_old`
-runs the old and the NULL-port entry on identical fresh coords and asserts
-`assert_memory_equal(&old_coord, &port_coord, sizeof)` plus Q=0,
-EV=0, has_ev=false.
+## Mutation table (rule 8 / A8)
 
-```
-A1 old rc=0 port rc=0 P=100.000000 PV=0.000000 Q=0.000000 EV=0.000000 has_ev=0
-```
+Each mutation was applied to a backup copy, built and run, then restored with
+`cmp` verification. Logs `/tmp/p5-03c-pf-fix-a-verify/mutation-*.log`.
 
-All pre-existing coordinator and group tests stayed green. The old evaluate
-path's two-slot group can only return OK (economic returns non-OK only for a
-NULL table with count > 0, which evaluate rejects first; anti-rev returns
-non-OK only without a desired P bit, and an OK economic always sets it), so
-removing the early return in `apply_group` cannot change the old entry.
+| # | mutation | red test(s) | rc |
+| --- | --- | --- | --- |
+| a | pacing throttle removed (`false &&`) | `test_a2_pacing`, `test_a8_property_10k` | 2 |
+| b | deadband fallback returns the raw value | `test_a1_cfg_fallbacks` | 1 |
+| c | disable path no longer zeroes cycle Q | `test_a1_disabled_is_idle`, `test_a3_disable_clears_model_command`, property | 3 |
+| d | unidentified `dispatch_scale` returns 0 | `test_unidentified_gain`, `test_q_avail_clip`, `test_null_gain`, property | 4 |
+| e | STANDBY hold publishes `q_last_cmd` | `test_standby_hold`, `test_property_10k` | 2 |
+| f | FAULT entry publishes 0 | `test_fault_entry_tick`, `test_meter_fault`, `test_q_target_fault_entry_model_command`, property | 4 |
 
-## A2 one cfg, five real slots
+After restoring, the four targets rebuilt and ctest returned rc=0.
 
-Golden values come from the adapter tickets, not from this implementation.
+## Guards
 
-- SOC `test_iems_soc_strategy.c` A2: cfg enable true, active 20, inactive 25,
-  charge 10, debounce 3000. Original ticks 0, 1000, 3999, 4000 ms. The port
-  rejects `now_ms == 0` with a cfg, so only the initial idle tick moves from 0
-  to 500 ms. The delay window stays 1000 -> 4000: pending starts at 1000, 3999
-  is short by 1 ms, 4000 is ACTIVE with P = -charge = -10.
-- PF `test_iems_pf_strategy.c` A3: ts 10000, grid p 100, q 30, pf 0.9,
-  q_avail 50, one 100 kVA unit, cfg 0.97/0.02/2.5/cycle 2/start 2/hold 3,
-  core prewarmed RUNNING. Q = q_avail ramp 50 * 0.03 = 1.5.
-- EV `test_iems_ev_strategy.c` A3: two ticks, t 1000 with cp 1.5 gives
-  WAITING target 0, t 3000 gives ACTIVE target (threshold - grid) * 1. The cfg
-  deliberately supplies `max_load_kw = 1200` and `target_kw = 600`, different
-  from the ctx defaults 1000/800, so the entry target is (1200 - 800) * 1 =
-  400. A ctx-only adapter would give 200 (mutation h).
-- Anti-rev PV `test_iems_coordinator_strategies.c` C1 vector: grid -20,
-  pv 200, soc 96 at the coordinator ceiling, limit = 200 - (5 - (-20)) = 175.
+All from the ticket command list, run on the green tree:
 
-`test_c8_a2_single_cfg_five_slots` uses one `iems_strategy_config_t` for the
-whole sequence and one real five-slot group (SOC, economic, anti-rev, PF, EV).
-The tick table feeds each adapter its golden vector:
+| guard | rc |
+| --- | --- |
+| `check_no_dynamic_memory.py` | 0 |
+| `check_stack_usage.py` | 0 |
+| `check_alloc_null.py` | 0 |
+| `check_component_boundary.py` | 0 |
+| `check_plane_isolation.py` | 0 |
+| `check_open_closed_plugins.py` | 0 |
 
-| t (ms) | grid p | pv | ev | soc | asserted |
-| --- | --- | --- | --- | --- | --- |
-| 100 | -20 | 200 | 0 | 96 | anti-rev PV = 175 |
-| 500 | 800 | 0 | 0 | 50 | SOC idle |
-| 1000 | 800 | 0 | 1.5 | 19 | EV waiting 0 |
-| 3000 | 800 | 0 | 1.5 | 19 | EV ACTIVE (1200 - 800) = 400 |
-| 3999 | 800 | 0 | 1.5 | 19 | SOC still PENDING, economic P = -100 |
-| 4000 | 800 | 0 | 1.5 | 19 | SOC P = -10 and EV = 400 together |
-| 10000 | 100 | 0 | 0 | 19 | PF Q = 1.5 with SOC P = -10 together |
+Logs `/tmp/p5-03c-pf-fix-a-verify/guard-*.log`. `check_open_closed_plugins`
+also emitted `[OCP_PLUGIN_GUARD] No new violations`.
 
-The PF ctx is reset to the A3 fixture before its golden tick; the ctx is
-caller-owned and the cfg is never swapped. Grid q 30 and pf 0.9 are filled on
-every tick, online and all_online are true.
+## Residuals
 
-```
-A2 t=100 anti-rev -> PV=175.000000 P=0.000000
-A2 t=3000 EV -> EV=400.000000 has_ev=1
-A2 t=3999 pending -> P=-100.000000
-A2 t=4000 SOC+EV -> P=-10.000000 EV=400.000000 has_ev=1
-A2 t=10000 SOC+PF -> P=-10.000000 Q=1.500000 EV=400.000000 has_ev=1 PV=0.000000
-```
-
-The t=4000 line proves SOC and EV adopt from the same cfg in one tick; the
-t=10000 line proves SOC and PF do too. The t=3999 line pins the 1 ms SOC
-delay boundary (PENDING still leaves P to economic), and the 400 EV value
-proves the cfg's EV fields beat the ctx defaults. With the old union header
-the same test is red (mutation f).
-
-## A3 cfg with the default group
-
-`test_c8_a3_cfg_with_default_group` passes the full cfg port with
-`group = NULL` and compares the whole coord against the old entry on the
-same vector. The default two slots ignore cfg, Q stays 0 and has_ev false.
-
-```
-A3 cfg+group NULL -> P=-100.000000 PV=0.000000 Q=0.000000 EV=0.000000 has_ev=0
-```
-
-## A4 alias group
-
-`test_c8_a4_alias_group_maps_fallback`: group has `pf == ev` (one counting
-fake). The group returns BAD_CONFIG with an all-zero final and zero calls;
-evaluate returns 0 (old semantics ignore the group result). With a coord
-pre-set to P=5 and PV=6, the bit map keeps P=5, falls PV back to pv_kw=7,
-clears Q to 0 and has_ev to false. This matches the coordinator's
-clarification that the alias path maps from the zeroed final.
-
-```
-A4 alias ev==pf -> rc=0 calls=0 P=5.000000 PV=7.000000 Q=0.000000 EV=0.000000 has_ev=0
-```
-
-## A5 port guards
-
-`test_c8_a5_port_guards`, counting fake. With cfg present and `now_ms = 0`
-the call returns -1, the coord bytes are unchanged (`assert_memory_equal`
-against the pre-call copy) and the slot is not called. `periods == NULL` with
-count 1 returns -1 the same way. With cfg NULL and now_ms 0 the call runs the
-old path and the slot is called once.
-
-## A6 bit gates value
-
-`test_c8_a6_bit_gates_value`: fake strategies return OK with Q value 42 and
-EV value 77. With no Q/EV bits the coord gets Q=0, EV=0, has_ev=false; with
-the bits set the same values become 42 and 77 with has_ev=true.
-
-```
-A6 no Q/EV bits, values 42/77 -> P=10.000000 Q=0.000000 EV=0.000000 has_ev=0
-A6 with Q/EV bits, values 42/77 -> Q=42.000000 EV=77.000000 has_ev=1
-```
-
-## A7 alias zeroes final
-
-`test_c8_a7_alias_zeroes_final` prefills final with 0xAA, aliases ev==pf,
-and asserts the render after the call is all zero with zero strategy calls.
-The same contract is asserted in the updated `test_a8b`, `test_c4_a6` and
-the 10k property alias branch.
-
-```
-C8-A7 seq= rc=3 result=0 mask=0x00 p=0.0 q=0.0 pv=0.0 pf=0.00 ev=0.0 ts=0 reason=(null)
-```
-
-## Review fixes
-
-The adversarial review's actionable findings are pinned here.
-
-- Comment correction: `final` is zeroed at entry and each channel is bit
-  gated. A non-OK P channel leaves the independent PF/EV channels free to set
-  their bits and keeps the previous P target. `test_c8_non_ok_p_maps_q_ev`
-  returns BAD_CONFIG from economic with Q=42/EV=77 and asserts P=5 (kept),
-  PV=7 (fallback), Q=42, EV=77, last=BAD_CONFIG.
-- Partial group: `test_c8_partial_group_keeps_p` uses only PF and EV, so there
-  is no P source; P keeps 5 while Q/EV update, the port returns 0 and
-  last_group_result is IDLE.
-- Zero port: `test_c8_zero_port_is_offline` shows a zeroed port drives PF to
-  FAULT with Q=0 and static reason "pf:fault"; the INIT macro keeps PF at
-  STANDBY.
-- Result visibility: `test_c8_last_group_result` starts at IDLE, sees OK from
-  an OK group, BAD_CONFIG from a NULL group argument and BAD_CONFIG from an
-  alias-rejected port tick (port return still 0).
-- SOC boundary and debounce: the A2 sequence asserts P=-100 at t=3999 and
-  P=-10 at t=4000; `test_c8_soc_debounce_forwarded` uses a non-default 1000 ms
-  debounce so ignoring cfg would fail at t=2000.
-- EV cfg vs ctx: the A2 EV is 400 from cfg 1200/600; ctx defaults would give
-  200.
-- online/all_online: `test_c8_online_flags_forwarded` probes the PF slot and
-  sees false/false then true/true. The port NULL fallbacks (q/pf 0,
-  online/all_online 1, ts 0, cfg NULL) are not readable by the default two
-  slots; the header states this.
-- Singleton and fixed fields: the port comment now states the adapters are
-  process singles, and that utc_s/weekday are 0, plan is NULL and auto_mode
-  is true, with no consumers, so caller-written strategies must not depend on
-  them.
-
-```
-c8 non-OK P -> P=5.000000 PV=7.000000 Q=42.000000 EV=77.000000 has_ev=1 last=3
-c8 partial group -> P=5.000000 PV=7.000000 Q=42.000000 EV=77.000000 has_ev=1 last=1
-c8 zero port -> pf_state=3 Q=0.000000 last=1
-c8 INIT port -> pf_state=1 last=1
-c8 last result: init=IDLE ok=3 alias=3
-c8 soc debounce 1000 t=1999 -> P=-100.000000
-c8 soc debounce 1000 t=2000 -> P=-10.000000
-c8 online false/false -> seen 0/0
-c8 online true/true -> seen 1/1
-```
-
-Values: strategy result OK=0, IDLE=1, BAD_CONFIG=3; PF state STANDBY=1,
-FAULT=3.
-
-## Mutation table
-
-Each mutant was applied to the committed green tip, built, run, then the
-file was restored with `git checkout` and both the build and the test were
-re-run green.
-
-| Mutant | Red case | Log |
-| --- | --- | --- |
-| a apply_group does not map Q | A2 t=10000 Q 0 != 1.5, A6 Q 0 != 42 | mutation-a-q-not-mapped.log |
-| b EV flag set without the bit | C5, A1, A3 has_ev false expected | mutation-b-ev-flag-without-bit.log |
-| c now_ms guard removed | A5 0 != -1 | mutation-c-no-now-guard.log |
-| d alias reject leaves final | C8-A7, A8b, C4-A6 memory differs | mutation-d-alias-keeps-final.log |
-| e port cfg not forwarded | A2 EV 0 != 400, zero-port state, debounce test | mutation-e-cfg-not-forwarded.log |
-| f cfg is a union again (struct -> union) | A2 t=4000 P -100 != -10 | mutation-f-union-regression.log |
-| g SOC adapter ignores cfg debounce | debounce test t=2000 P -100 != -10 | mutation-g-soc-debounce-not-forwarded.log |
-| h EV adapter ignores cfg u.ev | A2 EV 200 != 400 | mutation-h-ev-ignores-cfg.log |
-| i INIT macro starts offline | zero-port INIT case enters FAULT | mutation-i-init-macro-offline.log |
-| j last_group_result not written | non-OK P last IDLE != BAD, last-result test | mutation-j-group-result-not-written.log |
-
-Restored-green logs: `mutation-<name>-restored.log`, each build rc 0, run
-rc 0.
-
-## Contract changes in existing tests
-
-The existing tests and the port header changed as follows, each mandated by
-the five-column rules or the design fix.
-
-- `iems_strategy_group_step` alias reject now zeroes final (rule 4). The old
-  A8b, C4-A6 and C4-A7 property assertions that final was untouched were
-  updated to assert an all-zero output.
-- `iems_coordinator_apply_group` no longer returns early on a non-OK group
-  (rule 3). The old C5 test expected the previous outputs on non-OK; it now
-  asserts the bit map from the zeroed final: P kept, PV = pv_kw, Q/EV
-  cleared. This is the coordinator's A4 clarification.
-- `cmd/iems/iems_strategy_port.h` changes `iems_strategy_config_t.u` from a
-  union to a struct. All families coexist, so one cfg serves all slots. The
-  adapter mapping code and the adapter tests are unchanged; a test that
-  memset the cfg and fills one family still sees that family, and the
-  single-cfg A2 test proves three families at once. The union-to-struct
-  regression is mutation f.
-
-## Diff size and residual risks
-
-Production diff is 136 added and 33 removed lines across the two modules,
-three headers and the port header. Tests add 720 lines for the A1-A7 matrix
-and the review fixes. The combined diff is above the ticket's expected
-`<500` lines because the acceptance matrix, the single-cfg sequence and the
-review probes are test-heavy; the production change itself is 136 added
-lines.
-
-Residual risks.
-
-- `iems_strategy_config_t` grew from a union to the sum of all families, so
-  a config now costs more stack and image space wherever it is held. The six
-  guards, including check_stack_usage.py, pass; the shape is the design fix.
-- PF core prewarm is caller state in the tests. A production caller must
-  advance the PF ctx before the first port tick; the port does not fabricate
-  it.
-- `apply_group` now writes `target_pv_limit_kw = pv_kw` on a non-OK group.
-  The old evaluate path cannot reach that branch, but a direct apply_group
-  caller sees the new mapping.
-- The port NULL fallbacks (grid q/pf 0, online/all_online 1, ts 0, cfg NULL)
-  are not observable through the default two slots. The header says so; a
-  caller that needs those fields must pass a port.
-- Adapters are process singles and the fixed snapshot fields have no
-  consumers. The header states both; a second coordinator or a strategy that
-  depends on utc_s/weekday/plan/auto_mode would break.
-- No app runtime, config loader, device write, or v3 trajectory comparison
-  is wired (non-goals).
+- The red commit's test set is final; three expectations were corrected on the
+  way to green and are part of that commit: on_enter `q_load = q_pcc +
+  q_last_cmd = 40 + 6 = 46`; the core gate-HOLD case needs a local
+  `gate.hold_s = 3` because the base fixture disables the gate; the strategy
+  property adds deterministic dispatch windows so random disable/reset ticks
+  still exercise RUNNING dispatch. The red replay still fails 19 cases.
+- `start_delay` and `deadband > 0.2` fallbacks are asserted through the
+  derived core cfg where the behavior has no distinguishing input (the
+  decision applies the same start-delay fallback; |pf| <= 1 cannot exceed
+  0.97 + 0.5).
+- Disable parks the decision state DISABLED, matching v3 thread
+  `:1052-1058`, but leaves the decision module's private `q_last`; that value
+  is never published because the core publishes `cycle.q_cmd_model`.
+- `period_ms` stays 1000 metadata; the adapter's pacing uses the port
+  `cycle_s`.
+- Not run per ticket: full ctest/gates/ASAN; no push.
