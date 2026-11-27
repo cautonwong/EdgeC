@@ -7,7 +7,8 @@
  * the implementation. Each tick prints SOC / thresholds / state / reason / P.
  *
  * A0 is the data-shape check, A1-A7 the worked vectors, A8 the 10k property
- * (including dual-instance determinism), A11 the group-integration vector.
+ * (singleton replay determinism), A11 the group-integration vector, and A4b /
+ * A4c the zero-max and singleton rules.
  */
 
 #include <cmocka.h>
@@ -91,26 +92,34 @@ static const char *result_name(iems_strategy_result_t result) {
     return "?";
 }
 
-static iems_strategy_result_t tick(const char *tag, const iems_strategy_t *s,
-                                   iems_soc_strategy_ctx_t *ctx, uint64_t ts_ms, double soc_pct,
-                                   const iems_strategy_config_t *cfg, bool auto_mode,
-                                   iems_strategy_output_t *out) {
+static iems_strategy_result_t tick_max(const char *tag, const iems_strategy_t *s,
+                                       iems_soc_strategy_ctx_t *ctx, uint64_t ts_ms, double soc_pct,
+                                       const iems_strategy_config_t *cfg, bool auto_mode,
+                                       double max_kw, iems_strategy_output_t *out) {
     iems_strategy_input_t in = make_in(ts_ms, soc_pct, cfg);
     in.auto_mode = auto_mode;
+    in.limits.pcs_charge_max_kw = max_kw;
     memset(out, 0, sizeof *out);
     iems_strategy_result_t rc = s->ops->step(s->self, &in, out);
-    printf("%-4s ts=%5llu soc=%6.2f ", tag, (unsigned long long)ts_ms, soc_pct);
+    printf("%-5s ts=%5llu soc=%6.2f ", tag, (unsigned long long)ts_ms, soc_pct);
     if (cfg != NULL) {
-        printf("active=%5.1f inactive=%5.1f charge=%5.1f deb=%4u auto=%d ",
+        printf("active=%5.1f inactive=%5.1f charge=%5.1f max=%5.1f deb=%4u auto=%d ",
                cfg->u.soc_keep.active_soc, cfg->u.soc_keep.inactive_soc, cfg->u.soc_keep.charge_kw,
-               (unsigned)cfg->u.soc_keep.debounce_ms, (int)auto_mode);
+               max_kw, (unsigned)cfg->u.soc_keep.debounce_ms, (int)auto_mode);
     } else {
-        printf("cfg=NULL auto=%d ", (int)auto_mode);
+        printf("cfg=NULL max=%5.1f auto=%d ", max_kw, (int)auto_mode);
     }
     printf("-> rc=%s state=%s reason=%s mask=0x%02x p=%.3f\n", result_name(rc),
            status_name(ctx->state.status), out->reason != NULL ? out->reason : "(null)",
            (unsigned)out->setpoints.valid_mask, out->setpoints.pcs_p_kw);
     return rc;
+}
+
+static iems_strategy_result_t tick(const char *tag, const iems_strategy_t *s,
+                                   iems_soc_strategy_ctx_t *ctx, uint64_t ts_ms, double soc_pct,
+                                   const iems_strategy_config_t *cfg, bool auto_mode,
+                                   iems_strategy_output_t *out) {
+    return tick_max(tag, s, ctx, ts_ms, soc_pct, cfg, auto_mode, CHARGE_MAX_KW, out);
 }
 
 static void assert_idle(const iems_strategy_output_t *out, uint64_t ts_ms) {
@@ -238,6 +247,83 @@ static void test_a4_cfg_change_resets_state(void **state) {
     assert_int_equal(tick("A4", s, &ctx, 7001u, 19.0, &cfg12, true, &out), IEMS_STRAT_OK);
     assert_ok_p(&out, -12.0, 7001u, "soc:active-charge");
     assert_int_equal(ctx.state.status, IEMS_SOC_KEEP_STATUS_ACTIVE);
+}
+
+/* A4 user epoch vs per-tick limit sample: max_charge is sampled every tick, so
+ * alternating 10/20 must not restart the 3000 ms pending timer. 61 ticks at
+ * 50 ms reach 3000 ms and ACTIVE. */
+static void test_a4_user_epoch_vs_limit_sample(void **state) {
+    (void)state;
+    iems_soc_strategy_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
+    iems_strategy_output_t out;
+
+    for (unsigned i = 0; i <= 60u; i++) {
+        uint64_t ts_ms = (uint64_t)i * 50u;
+        double max_kw = (i % 2u == 0u) ? 10.0 : 20.0;
+        iems_strategy_result_t rc =
+            tick_max("A4max", s, &ctx, ts_ms, 19.0, &cfg, true, max_kw, &out);
+        if (ts_ms < 3000u) {
+            assert_int_equal(rc, IEMS_STRAT_IDLE);
+            assert_int_equal(ctx.state.status, IEMS_SOC_KEEP_STATUS_PENDING_ON);
+        } else {
+            assert_int_equal(rc, IEMS_STRAT_OK);
+            assert_ok_p(&out, -10.0, ts_ms, "soc:active-charge");
+        }
+    }
+    assert_int_equal(ctx.state.status, IEMS_SOC_KEEP_STATUS_ACTIVE);
+}
+
+/* A4b: max_charge <= 0 is a bad limit sample. BAD_CONFIG, no bits, and the
+ * carried state is untouched, so a valid sample on the next tick resumes. */
+static void test_a4b_zero_max_bad_config(void **state) {
+    (void)state;
+    iems_soc_strategy_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
+    iems_strategy_output_t out;
+
+    assert_int_equal(tick_max("A4b", s, &ctx, 0u, 19.0, &cfg, true, 10.0, &out), IEMS_STRAT_IDLE);
+    assert_int_equal(tick_max("A4b", s, &ctx, 3000u, 19.0, &cfg, true, 10.0, &out), IEMS_STRAT_OK);
+    assert_ok_p(&out, -10.0, 3000u, "soc:active-charge");
+
+    assert_int_equal(tick_max("A4b", s, &ctx, 4000u, 19.0, &cfg, true, 0.0, &out),
+                     IEMS_STRAT_BAD_CONFIG);
+    assert_int_equal(out.result, IEMS_STRAT_BAD_CONFIG);
+    assert_int_equal(out.setpoints.valid_mask, 0u);
+    assert_string_equal(out.reason, "soc:bad-config");
+    assert_int_equal(ctx.state.status, IEMS_SOC_KEEP_STATUS_ACTIVE);
+
+    assert_int_equal(tick_max("A4b", s, &ctx, 4001u, 19.0, &cfg, true, 10.0, &out), IEMS_STRAT_OK);
+    assert_ok_p(&out, -10.0, 4001u, "soc:active-charge");
+}
+
+/* A4c: the descriptor is a process singleton. A second factory call returns
+ * the same object and retargets self for every holder, so only one SOC-keep
+ * instance may be live per process. */
+static void test_a4c_singleton_descriptor(void **state) {
+    (void)state;
+    iems_soc_strategy_ctx_t ctx_a;
+    iems_soc_strategy_ctx_t ctx_b;
+    memset(&ctx_a, 0, sizeof ctx_a);
+    memset(&ctx_b, 0, sizeof ctx_b);
+    const iems_strategy_t *sa = iems_soc_strategy(&ctx_a);
+    assert_true(sa->self == &ctx_a);
+    const iems_strategy_t *sb = iems_soc_strategy(&ctx_b);
+    assert_true(sa == sb);
+    assert_true(sb->self == &ctx_b);
+    assert_true(sa->self == &ctx_b);
+
+    iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
+    iems_strategy_input_t in = make_in(1000u, 19.0, &cfg);
+    iems_strategy_output_t out;
+    memset(&out, 0, sizeof out);
+    assert_int_equal(sa->ops->step(sa->self, &in, &out), IEMS_STRAT_IDLE);
+    assert_int_equal(ctx_b.state.status, IEMS_SOC_KEEP_STATUS_PENDING_ON);
+    assert_int_equal(ctx_a.state.status, IEMS_SOC_KEEP_STATUS_INACTIVE);
 }
 
 /* A5: debounce 0 maps to the v3 3000 ms default; debounce 500 is used as is;
@@ -394,9 +480,11 @@ static double expected_charge_kw(double charge_kw, double max_kw) {
     return power < 0.0 ? power : 0.0;
 }
 
-/* A8: 10k random ticks over two identical instances. Invariants from the
- * ticket: OK => P bit only and p = -charge <= 0; IDLE => no bits; BAD_CONFIG =>
- * no bits; deterministic replay produces the same output every tick. */
+/* A8: 10k random ticks with a per-tick max sample and a user-cfg epoch. The
+ * ticket invariants: OK => P bit only and p = -charge <= 0; IDLE => no bits;
+ * BAD_CONFIG => no bits. The factory is a singleton, so the replay retargets
+ * it to ctx_b before each step; identical inputs must yield identical
+ * outputs. */
 static void test_a8_property_10k(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx_a;
@@ -408,7 +496,6 @@ static void test_a8_property_10k(void **state) {
     soc_settings_t settings = {true, 20.0, 25.0, 10.0, 3000u};
     uint64_t base_ts = 0;
     double soc_walk = 50.0;
-    double max_kw = CHARGE_MAX_KW;
     unsigned ok_count = 0;
     unsigned idle_count = 0;
     unsigned bad_count = 0;
@@ -423,7 +510,6 @@ static void test_a8_property_10k(void **state) {
             settings.inactive_soc = fmin(active + rng_range(&rng, 1.0, 14.0), 100.0);
             settings.charge_kw = rng_range(&rng, -2.0, 20.0);
             settings.debounce_ms = debounce_choices[rng_next(&rng) % 5u];
-            max_kw = rng_range(&rng, 0.5, 30.0);
             if (flavor < 6u) {
                 settings.active_soc = NAN;
             } else if (flavor < 12u) {
@@ -450,6 +536,7 @@ static void test_a8_property_10k(void **state) {
             ts_ms = base_ts - rng_next(&rng) % 5000u;
         }
         const iems_strategy_config_t *cfg_ptr = rng_next(&rng) % 100u == 0u ? NULL : &cfg;
+        double max_kw = rng_range(&rng, 0.5, 30.0);
 
         iems_strategy_input_t in = make_in(ts_ms, soc_pct, cfg_ptr);
         in.limits.pcs_charge_max_kw = max_kw;
@@ -608,6 +695,9 @@ int main(void) {
         cmocka_unit_test(test_a2_enter_delay),
         cmocka_unit_test(test_a3_exit_delay_keeps_charging),
         cmocka_unit_test(test_a4_cfg_change_resets_state),
+        cmocka_unit_test(test_a4_user_epoch_vs_limit_sample),
+        cmocka_unit_test(test_a4b_zero_max_bad_config),
+        cmocka_unit_test(test_a4c_singleton_descriptor),
         cmocka_unit_test(test_a5_debounce_and_charge_mapping),
         cmocka_unit_test(test_a6_classification_and_bad_config),
         cmocka_unit_test(test_a7_only_p_bit),
