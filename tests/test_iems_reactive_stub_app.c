@@ -157,6 +157,13 @@ static char *restore_stdout(stdout_capture_t *cap) {
     return buf;
 }
 
+static int count_substr(const char *haystack, const char *needle) {
+    int count = 0;
+    size_t len = strlen(needle);
+    for (const char *p = strstr(haystack, needle); p; p = strstr(p + len, needle)) count++;
+    return count;
+}
+
 static void scenario_start(scenario_t *s, int grant_publish) {
     memset(s, 0, sizeof(*s));
     assert_int_equal(uv_loop_init(&s->loop), 0);
@@ -321,8 +328,11 @@ static void test_install_start_tick_stop(void **state) {
     free(manifest);
     drain_until(&s->loop, stub_is_running, &probe, 5000);
     /* Ten acked ticks prove the host consumed the frames queued after the
-     * startup log, so the STUB line below is in the captured buffer. */
+     * startup log; one post may still be in flight at the tenth, so wait for
+     * three more before counting the disabled-tick read lines. */
     drain_until(&s->loop, stub_ticked, &probe, 5000);
+    tick_probe_t read_probe = {.runtime = s->runtime, .base = 10};
+    drain_until(&s->loop, ticks_grew, &read_probe, 5000);
     uint64_t enqueued = 0;
     uint64_t skipped = 0;
     int counts_rc = iems_app_runtime_tick_counters(s->runtime, APP_ID, &enqueued, &skipped);
@@ -333,11 +343,16 @@ static void test_install_start_tick_stop(void **state) {
     /* Stub marker: the manifest declares strategy_status as text, which the
      * product shadow cannot carry, so the app reports it on the host log. */
     assert_non_null(strstr(startup_logs, "ems.reactive.stub: strategy_status=STUB"));
+    /* A2: disabled ticks still read grid_p once each; enable gates publishing
+     * only, and the app acked at least ten ticks. */
+    assert_true(count_substr(startup_logs, "ems.reactive.stub: grid_p=220.5") >= 10);
     free(startup_logs);
 
     app_manifest_t installed;
     assert_int_equal(edge_app_mgr_get_app(s->mgr, APP_ID, &installed), 0);
     assert_int_equal(installed.state, APP_STATE_RUNNING);
+    /* A4: the installed manifest keeps the declared tick period. */
+    assert_int_equal(installed.tick_ms, 100);
 
     /* The manifest declares exactly the three stub points in app.ems. */
     app_point_row_t rows[8];
@@ -466,6 +481,11 @@ static void test_denied_publish_degrades_read_only(void **state) {
                                             sizeof(reason));
     tick_probe_t tick_probe = {.runtime = s->runtime, .base = enqueued};
     drain_until(&s->loop, ticks_grew, &tick_probe, 5000);
+    /* Let the last queued ticks and their log frames reach the host. */
+    for (int i = 0; i < 10; i++) {
+        uv_run(&s->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
 
     uint64_t after_enqueued = 0;
     uint64_t after_skipped = 0;
@@ -492,10 +512,12 @@ static void test_denied_publish_degrades_read_only(void **state) {
     assert_int_equal(manifest_state.state, APP_STATE_RUNNING);
 
     assert_int_not_equal(publish_rc, 0);
-    /* The app reached the enabled path (grid read), the host rejected the
-     * publish with the missing-grant code, and the app degraded to read-only. */
-    assert_non_null(strstr(logs, "ems.reactive.stub: grid_p=220.5"));
-    assert_non_null(strstr(logs, "ems.reactive.stub: publish denied_not_granted, read-only"));
+    /* The host rejected the publish with the missing-grant code; the app
+     * degraded to read-only but kept reading grid_p on every later tick. */
+    const char *degrade =
+        strstr(logs, "ems.reactive.stub: publish denied_not_granted, read-only");
+    assert_non_null(degrade);
+    assert_non_null(strstr(degrade, "ems.reactive.stub: grid_p=220.5"));
     free(logs);
 
     assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
