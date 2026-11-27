@@ -279,16 +279,28 @@ static void test_property_10k(void **unused) {
     int waiting_ticks = 0;
     int triggered_ticks = 0;
     int backwards_ticks = 0;
+    int runs = 0;
+    int scenario_left = 0;
 
     for (int i = 0; i < 10000; i++) {
+        /* active never clears, so restart the scenario periodically to cover
+         * IDLE -> WAITING -> TRIGGERED more than once. */
+        bool new_run = scenario_left == 0;
+        if (new_run) {
+            st = (iems_ev_trigger_state_t){0};
+            scenario_left = 20 + (int)(rng_next(&rng) % 31ULL);
+            runs++;
+        }
+        scenario_left--;
         now += 1ULL + rng_next(&rng) % 5000ULL;
         if ((rng_next(&rng) & 15ULL) == 0ULL && now > 3000ULL) {
             now -= 1ULL + rng_next(&rng) % 3000ULL;
             backwards_ticks++;
         }
-        double cp = (rng_next(&rng) % 3ULL == 0ULL)
-                        ? (double)(rng_next(&rng) % 100ULL) / 100.0
-                        : 1.0 + (double)(rng_next(&rng) % 400ULL) / 100.0;
+        double cp = new_run ? 0.2
+                            : (rng_next(&rng) % 3ULL == 0ULL)
+                                  ? (double)(rng_next(&rng) % 100ULL) / 100.0
+                                  : 1.0 + (double)(rng_next(&rng) % 400ULL) / 100.0;
         double grid = (double)(rng_next(&rng) % 1601ULL);
         double threshold = 500.0 + (double)(rng_next(&rng) % 1001ULL);
 
@@ -298,7 +310,7 @@ static void test_property_10k(void **unused) {
 
         if (d.status == IEMS_EV_TRIGGER_OK) {
             if (d.target_kw < 0.0 || d.target_kw > EV_MAX) violations++;
-            if (prev.active && !d.next_state.active) violations++;
+            if (!new_run && prev.active && !d.next_state.active) violations++;
             if (!prev.active && d.next_state.active) {
                 uint64_t since = prev.trigger ? prev.trigger_since_ms : now;
                 if (d.reason != IEMS_EV_TRIGGER_TRIGGERED || cp < 1.0) violations++;
@@ -308,7 +320,10 @@ static void test_property_10k(void **unused) {
                 !(!prev.trigger && d.next_state.trigger && d.next_state.trigger_since_ms == now)) {
                 violations++;
             }
-            if (prev.trigger && now < prev.trigger_since_ms) {
+            /* Rule 8 holds while the vehicle is present; v3 checks cp first
+             * (v3:663), so cp < 1 clears the trigger even on a backwards
+             * clock. */
+            if (cp >= 1.0 && prev.trigger && now < prev.trigger_since_ms) {
                 if (d.next_state.active || !d.next_state.trigger ||
                     d.next_state.trigger_since_ms != prev.trigger_since_ms ||
                     d.reason != IEMS_EV_TRIGGER_WAITING || d.target_kw != 0.0) {
@@ -347,10 +362,11 @@ static void test_property_10k(void **unused) {
     }
 
     printf(
-        "property: 10000 ticks, %d transitions, idle=%d waiting=%d triggered=%d backwards=%d, "
-        "%d violations\n",
-        transitions, idle_ticks, waiting_ticks, triggered_ticks, backwards_ticks, violations);
+        "property: 10000 ticks, %d runs, %d transitions, idle=%d waiting=%d triggered=%d "
+        "backwards=%d, %d violations\n",
+        runs, transitions, idle_ticks, waiting_ticks, triggered_ticks, backwards_ticks, violations);
     assert_int_equal(violations, 0);
+    assert_true(runs > 0);
     assert_true(transitions > 0);
     assert_true(idle_ticks > 0);
     assert_true(waiting_ticks > 0);
