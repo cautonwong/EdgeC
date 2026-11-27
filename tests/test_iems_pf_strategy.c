@@ -217,7 +217,7 @@ static void test_a3_running_dispatches(void **state) {
     iems_strategy_result_t rc = run(&f, &out);
     report("A3", &f, &out, rc);
 
-    /* Hand calc in verify.md: target 24.78, ff 5.22, q_fb 1.566, m 3.393,
+    /* Hand calc in verify.md: target 24.7624, ff 5.2376, q_fb 1.5713, m 3.4045,
      * q_avail ramp 50*0.03 = 1.5; one 100 kVA unit -> 1.5. */
     assert_int_equal(rc, IEMS_STRAT_OK);
     assert_int_equal(out.setpoints.valid_mask, IEMS_STRAT_OUT_PCS_Q);
@@ -376,7 +376,7 @@ static void test_a5_hold_gate(void **state) {
     fix_init(&f);
     prewarm_running(&f, 10.0, 10.0, 30.0, 100, true);
     f.in.clock.ts_ms = 101000;
-    f.cfg.u.pf.hold_s = 0; /* hold disabled -> m 16.786 ramps 10 -> 11.5 */
+    f.cfg.u.pf.hold_s = 0; /* hold disabled -> m 16.809 ramps 10 -> 11.5 */
     rc = run(&f, &out);
     report("A5-hold-0", &f, &out, rc);
     assert_int_equal(rc, IEMS_STRAT_OK);
@@ -450,17 +450,96 @@ static void test_a7_bad_inputs(void **state) {
 
 static void test_a7_nonfinite_cfg(void **state) {
     (void)state;
+    static const iems_pf_status_t states[] = {IEMS_PF_STATE_DISABLED, IEMS_PF_STATE_STANDBY,
+                                              IEMS_PF_STATE_RUNNING};
+    static const char *state_tags[] = {"DISABLED", "STANDBY", "RUNNING"};
+    static const char *field_tags[] = {"pf_target", "deadband", "p_min_kw"};
+    int red = 0;
+
+    for (size_t s = 0; s < 3; s++) {
+        for (size_t fld = 0; fld < 3; fld++) {
+            fix_t f;
+            fix_init(&f);
+            if (states[s] == IEMS_PF_STATE_STANDBY) {
+                prewarm_standby(&f, 5.0);
+            } else if (states[s] == IEMS_PF_STATE_RUNNING) {
+                prewarm_running(&f, 0.0, 0.0, 0.0, 0, false);
+            }
+            if (fld == 0) f.cfg.u.pf.pf_target = NAN;
+            if (fld == 1) f.cfg.u.pf.deadband = NAN;
+            if (fld == 2) f.cfg.u.pf.p_min_kw = NAN;
+            iems_strategy_output_t out;
+            iems_strategy_result_t rc = run(&f, &out);
+            report(field_tags[fld], &f, &out, rc);
+            if (rc != IEMS_STRAT_BAD_CONFIG || out.result != IEMS_STRAT_BAD_CONFIG ||
+                out.setpoints.valid_mask != 0) {
+                red++;
+            }
+            /* Validation sits at the adapter boundary, before the core call. */
+            assert_int_equal(f.ctx.core.decision.state, states[s]);
+            assert_q_only(&out, f.in.clock.ts_ms);
+            printf("[A7-nan] state=%s field=%s -> result=%s mask=0x%x\n", state_tags[s],
+                   field_tags[fld], result_name(rc), out.setpoints.valid_mask);
+        }
+    }
+    assert_int_equal(red, 0);
+}
+
+static void test_out_units_lifecycle(void **state) {
+    (void)state;
     fix_t f;
+    iems_strategy_output_t out;
+
     fix_init(&f);
     prewarm_running(&f, 0.0, 0.0, 0.0, 0, false);
-    f.cfg.u.pf.deadband = NAN; /* the core safety config rejects it */
-    iems_strategy_output_t out;
+    f.ctx.core.cycle.gain_id_ready = false;
     iems_strategy_result_t rc = run(&f, &out);
-    report("A7-nan-deadband", &f, &out, rc);
-    assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
-    assert_int_equal(out.result, IEMS_STRAT_BAD_CONFIG);
-    assert_int_equal(out.setpoints.valid_mask, 0);
-    assert_q_only(&out, f.in.clock.ts_ms);
+    report("out-dispatch", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_true(f.ctx.last_committed);
+    assert_int_equal(f.ctx.last_out_count, 1);
+    assert_true(fabs(f.out[0].pct - 1.5) < NEAR);
+
+    fix_init(&f);
+    prewarm_running(&f, 10.0, 10.0, 30.0, 100, true);
+    f.in.clock.ts_ms = 101000;
+    rc = run(&f, &out);
+    report("out-hold", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_false(f.ctx.last_committed);
+    assert_int_equal(f.ctx.last_out_count, 0);
+    assert_true(f.out[0].pct == OUT_PCT_SENTINEL && f.out[0].actual_q == OUT_Q_SENTINEL);
+
+    fix_init(&f);
+    prewarm_running(&f, 0.0, 0.0, 0.0, 0, false);
+    f.ctx.core.cycle.gain_id_ready = false;
+    f.units[0].failed = true; /* allocation fails: no dispatch commit */
+    rc = run(&f, &out);
+    report("out-failed", &f, &out, rc);
+    assert_int_equal(rc, IEMS_STRAT_OK);
+    assert_string_equal(out.reason, "pf:fault");
+    assert_true(out.setpoints.pcs_q_kvar == 0.0);
+    assert_false(f.ctx.last_committed);
+    assert_int_equal(f.ctx.last_out_count, 0);
+    assert_true(f.out[0].pct == OUT_PCT_SENTINEL && f.out[0].actual_q == OUT_Q_SENTINEL);
+}
+
+static void test_now_s_offset(void **state) {
+    (void)state;
+    static const uint64_t stamps[] = {0, 999, 1000};
+    for (size_t i = 0; i < 3; i++) {
+        fix_t f;
+        fix_init(&f);
+        prewarm_standby(&f, 5.0);
+        f.in.clock.ts_ms = stamps[i];
+        iems_strategy_output_t out;
+        iems_strategy_result_t rc = run(&f, &out);
+        report("now_s", &f, &out, rc);
+        assert_int_equal(rc, IEMS_STRAT_OK);
+        assert_true(fabs(out.setpoints.pcs_q_kvar - 5.0) < NEAR);
+        assert_true(out.setpoints.ts_ms == stamps[i]);
+        assert_false(f.ctx.last_committed);
+    }
 }
 
 static uint64_t rng_next(uint64_t *s) {
@@ -513,7 +592,7 @@ static void test_a8_property_10k(void **state) {
         f.in.grid.p_kw = rnd_range(&seed, -200.0, 200.0);
         f.in.grid.q_kvar = rnd_range(&seed, -50.0, 50.0);
         f.in.grid.pf = rnd_range(&seed, -0.99, 0.99);
-        f.in.clock.ts_ms = 1000ull + (uint64_t)i * 1000ull;
+        f.in.clock.ts_ms = (uint64_t)(1000 + i * 1000);
 
         iems_pf_strategy_ctx_t pre = f.ctx;
         iems_strategy_output_t out;
@@ -605,6 +684,8 @@ int main(void) {
         cmocka_unit_test(test_a6_only_q_bits_and_clock),
         cmocka_unit_test(test_a7_bad_inputs),
         cmocka_unit_test(test_a7_nonfinite_cfg),
+        cmocka_unit_test(test_out_units_lifecycle),
+        cmocka_unit_test(test_now_s_offset),
         cmocka_unit_test(test_a8_property_10k),
         cmocka_unit_test(test_a11_group_merges_only_q),
     };

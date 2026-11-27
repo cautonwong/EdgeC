@@ -19,16 +19,19 @@
  *
  * Consumer contract, every tick before step: fill ctx->units (unit_count
  * entries), ctx->out_units (the same length, caller-owned) and
- * ctx->q_avail_kvar. The core writes the per-PCS allocation into
- * ctx->out_units only on a dispatch tick; the site-level Q target is this
- * step's output. The adapter never changes out_units itself.
+ * ctx->q_avail_kvar. The adapter runs the core on a stack shadow out array and
+ * copies it into ctx->out_units only when the core dispatched, so a held,
+ * failed or zero-commit tick leaves the consumer array untouched.
+ * ctx->last_committed and ctx->last_out_count report that tick.
  *
- * Output: BAD_CONFIG on a bad port input or a core config failure; IDLE when
- * not auto_mode or the core is DISABLED; otherwise OK with PCS_Q as the only
- * bit, pcs_q_kvar = the core's q_target and reason "pf:running",
- * "pf:standby" or "pf:fault" from the core status. It never writes the P, PV,
- * PF or EV bits. ts_ms is the port clock. now_s = clock.ts_ms / 1000, so a
- * clock below 1000 ms is BAD_CONFIG (the core's now_s == 0 guard).
+ * Output: BAD_CONFIG on a bad port input, a non-finite mapped cfg field
+ * (pf_target, deadband, p_min_kw) or a core config failure; IDLE when not
+ * auto_mode or the core is DISABLED; otherwise OK with PCS_Q as the only bit,
+ * pcs_q_kvar = the core's q_target and reason "pf:running", "pf:standby" or
+ * "pf:fault" from the core status. It never writes the P, PV, PF or EV bits.
+ * ts_ms is the port clock. now_s = clock.ts_ms / 1000 + 1 (a uniform offset,
+ * so interval differences are preserved); ts_ms 0 and 999 map to 1 instead
+ * of tripping the core's now_s == 0 guard.
  *
  * Pure: no IO, allocation or wall clock; all state lives in ctx.
  */
@@ -56,6 +59,8 @@ typedef struct {
     const iems_pf_alloc_unit_t *units; /* unit_count entries, caller-owned */
     size_t unit_count;
     iems_pf_alloc_out_t *out_units; /* unit_count entries, caller-owned */
+    bool last_committed;            /* the core dispatched this tick */
+    size_t last_out_count;          /* entries copied this tick, 0 otherwise */
 } iems_pf_strategy_ctx_t;
 
 /* Returns the process-wide static PF strategy handle with self = ctx. */
