@@ -13,6 +13,7 @@ modified.
 - Green commit `671770ce`: `iems_pf_core_step` composition.
 - Pin commit `ace8b471`: one test pinning the decision FAULT_RECOVERED
   precedence (see Deviations 1).
+- Style commit `2f3250f0`: clang-format only; 13/13 green after the reformat.
 
 Goal: compose the P2-03b decision state machine, the P5-03c RUNNING cycle and
 the P5-03c FAULT ramp into one pure per-tick entry. The caller owns the state,
@@ -83,7 +84,7 @@ for: units missing on a RUNNING entry, NaN P, `now_s == 0`, units missing on
 a FAULT tick, unit count 65, unit count 0, and a cycle-level BAD_CONFIG
 (safety hold window 31 s).
 
-Guards (final tip `ace8b471`), each rc=0, logs
+Guards (code tip `2f3250f0`), each rc=0, logs
 `/tmp/p5-03c-pf-state-verify/guard-*.log`:
 
 | guard | rc | message |
@@ -94,8 +95,8 @@ Guards (final tip `ace8b471`), each rc=0, logs
 | check_component_boundary.py | 0 | clean. Baseline owners: none |
 | check_plane_isolation.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
 
-Diff `b51a4c38..ace8b471`: 1072 insertions over 5 files (header 125, source
-179, test 764, CMake 4). Production code is 304 lines; the ticket's <800
+Diff `b51a4c38..2f3250f0`: 1072 insertions over 5 files (header 124, source
+179, test 765, CMake 4). Production code is 303 lines; the ticket's <800
 expectation is exceeded only by the test file, which is smaller than the
 sibling `test_iems_pf_cycle.c` (1160 lines).
 
