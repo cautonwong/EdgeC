@@ -92,24 +92,32 @@ static void golden_lc_user_cfg(const char *lc, char *path, size_t cap) {
     snprintf(path, cap, "%s/lc/lc_devs/%s/lc_user_cfg.json", IEMS_CONFIG_GOLDEN_DIR, lc);
 }
 
+static int checked_snprintf(char *out, size_t cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(out, cap, fmt, ap);
+    va_end(ap);
+    return (n < 0 || (size_t)n >= cap) ? -1 : 0;
+}
+
 /* Copies the golden lc_user_cfg.json into <root>/lc_devs/<lc>/ (mkdir as needed). */
 static int copy_golden_lc(const char *lc) {
     char src[512];
     char dir[512];
     char dst[512];
     golden_lc_user_cfg(lc, src, sizeof(src));
-    snprintf(dir, sizeof(dir), "%s/lc_devs/%s", g_root, lc);
+    if (checked_snprintf(dir, sizeof(dir), "%s/lc_devs/%s", g_root, lc) != 0) return -1;
     if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
-    snprintf(dst, sizeof(dst), "%s/lc_user_cfg.json", dir);
+    if (checked_snprintf(dst, sizeof(dst), "%s/lc_user_cfg.json", dir) != 0) return -1;
     return copy_file(src, dst);
 }
 
 static int write_lc_doc(const char *lc, const char *text) {
     char dir[512];
     char path[512];
-    snprintf(dir, sizeof(dir), "%s/lc_devs/%s", g_root, lc);
+    if (checked_snprintf(dir, sizeof(dir), "%s/lc_devs/%s", g_root, lc) != 0) return -1;
     if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
-    snprintf(path, sizeof(path), "%s/lc_user_cfg.json", dir);
+    if (checked_snprintf(path, sizeof(path), "%s/lc_user_cfg.json", dir) != 0) return -1;
     return write_text(path, text);
 }
 
