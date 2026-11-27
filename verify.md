@@ -209,3 +209,7 @@ and only a stub.
 - Exact live v3 lines: live `ChargingPilesControl_OverloadCheck` is `strategy_chargingpile.c:560-608`; the dead `GetPileMaxAllowPower` body is `:499-558` inside `#if 0` (`:498-559`). The header now cites these.
 - Clearing-tick reason: the tick that clears `active` after the recover delay reports `active=false`, `reason=OK` (option A). Ticket rule 4 was amended; this also matches the `iems_soc_keep` pattern and keeps reason a pure function of the output state.
 - Clock regression reading: only the enter/recover delay transitions are gated by `now >= since` / `now >= last_over`; the latch and `last_over` still follow the current grid (v3 refreshes the recover timer on every overload tick and clears the latch on every below-threshold tick). Ticket rule 6 and the invariant were amended to say exactly this.
+
+## Post-interrogation (2026-11-27)
+
+The EV overload adversary found no behavioral findings: 3,000,000-tick differential against the verbatim live v3 function (0 mismatches), 5,691,840 exhaustive invariant checks (0 failures), and all four mutations reproduced. Corrected the header's clock sentence: each guard only blocks its own delay (enter vs since, recover vs last_over); the latch and last_over stay grid-driven. The verify.md deviation text about the clearing tick predates the ticket amendment; rule 4 now requires active=false/reason=OK, which the code does.

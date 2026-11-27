@@ -22,9 +22,10 @@
  *   overload_recover_time). Once the grid drops below the threshold, active
  *   clears only when now_ms - last_over_ms >= recover_delay_ms, measured from
  *   the last overload tick.
- * - A backwards clock (now_ms < since_ms or now_ms < last_over_ms) triggers
- *   neither the enter nor the recovery transition; unlatch on a below-grid
- *   tick still happens.
+ * - A backwards clock only blocks its own delay: enter needs
+ *   now_ms >= since_ms, recovery needs now_ms >= last_over_ms. The latch and
+ *   last_over still follow the current grid (overload refreshes last_over;
+ *   below-grid unlatches), matching v3's grid-driven flags.
  *
  * v3 defaults are enter_delay_ms = 3000 and recover_delay_ms = 5000; they are
  * caller settings and this module never hardcodes them.
