@@ -354,7 +354,9 @@ static void test_a4_exit_and_restart(void **unused) {
     assert_int_equal(d.phase, IEMS_EV_PHASE_INACTIVE);
     assert_close(d.target_kw, PH_MIN);
     assert_int_equal(d.trigger_reason, IEMS_EV_TRIGGER_IDLE);
-    assert_trigger_state(&d.next_state.trigger, false, false, 0);
+    /* IDLE clears the trigger flag; trigger_since_ms is written only on the
+     * rising edge, so the old timestamp survives (trigger header contract). */
+    assert_trigger_state(&d.next_state.trigger, false, false, 12000);
 }
 
 /* A5: each phase calls only its own stage modules. */
@@ -731,8 +733,6 @@ static void test_a8_property_10k(void **unused) {
             }
         } else {
             property_check(prev.phase == IEMS_EV_PHASE_ACTIVE, tick, "phase is one of two");
-            property_check(trigger_state_equal(&d.next_state.trigger, &prev.trigger), tick,
-                           "ACTIVE tick leaves trigger state");
             if (d.to_inactive) {
                 exits++;
                 property_check(d.phase == IEMS_EV_PHASE_INACTIVE, tick, "exit moves to INACTIVE");
@@ -748,6 +748,8 @@ static void test_a8_property_10k(void **unused) {
                                "exit zeroes overload");
                 property_check(active_state_zero(&d.next_state.active), tick, "exit zeroes active");
             } else {
+                property_check(trigger_state_equal(&d.next_state.trigger, &prev.trigger), tick,
+                               "ACTIVE tick leaves trigger state");
                 property_check(d.phase == IEMS_EV_PHASE_ACTIVE, tick, "ACTIVE stays ACTIVE");
                 property_check(d.active_reason != IEMS_EV_ACTIVE_VEHICLE_GONE, tick,
                                "VEHICLE_GONE implies exit");
