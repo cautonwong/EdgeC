@@ -572,6 +572,36 @@ static void test_a6_phase_owner_and_purity(void **state) {
     assert_false(no_weight);
 }
 
+/* Ticket A6 of EV-fix-1: garbage on a non-participating slot must not turn the
+ * whole tick into BAD_CONFIG. The online pile gets its 10, the offline pile
+ * reports its configured 3, and the remainder is 100 - 3 - 10 = 87. */
+static void test_a8_offline_garbage_not_fatal(void **state) {
+    (void)state;
+    iems_ev_hub_pile_in_t piles[2] = {in_make(), in_make()};
+    piles[0].set_power_present = true;
+    piles[0].set_power_kw = 10.0;
+    piles[0].min_present = true;
+    piles[0].min_set_power_kw = 1.0;
+    piles[0].real_power_kw = 5.0;
+    piles[1].charger_type = 6;
+    piles[1].online = false;
+    piles[1].offline_power_present = true;
+    piles[1].offline_power_kw = 3.0;
+    piles[1].rated_present = true;
+    piles[1].rated_power_kw = NAN;
+
+    hub_out_t out;
+    assert_int_equal(call_hub("A8 offline garbage", piles, 2, IEMS_EV_PLAN_FCFS, 100.0, true, &out),
+                     IEMS_EV_HUB_OK);
+    assert_close_msg(out.assigned[0], 10.0, "A8 online assigned");
+    assert_true(out.write[0]);
+    assert_close_msg(out.value[0], 10.0, "A8 online value");
+    assert_close_msg(out.assigned[1], 0.0, "A8 offline assigned");
+    assert_true(out.write[1]);
+    assert_close_msg(out.value[1], 3.0, "A8 offline value");
+    assert_close_msg(out.remaining, 87.0, "A8 remaining");
+}
+
 /* ---------------------------------------------------------------- A7 */
 
 static uint64_t rng_state = 0x9E3779B97F4A7C15ULL;
@@ -807,6 +837,7 @@ int main(void) {
         cmocka_unit_test(test_a4_bad_config_atomicity),
         cmocka_unit_test(test_a5_control_off_and_follow_need),
         cmocka_unit_test(test_a6_phase_owner_and_purity),
+        cmocka_unit_test(test_a8_offline_garbage_not_fatal),
         cmocka_unit_test(test_a7_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

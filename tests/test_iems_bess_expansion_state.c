@@ -9,8 +9,11 @@
  *       leaves trigger clear, so the next tick keeps active.
  *   A3 entry: |10| >= target 10, idle mode; t=1000 latches, 2999-1000=1999 is
  *       short, 3000-1000=2000 fires. Charging mode fails the condition.
- *   A4 exit: grid 4.9 < end 5, idle; t=1000 latches, 30999-1000=29999 keeps
- *       active, 31000-1000=30000 deactivates. grid == end does not latch.
+ *   A4 exit: grid 4.9 < end 5 and |pcs| <= 0.5; t=1000 latches,
+ *       30999-1000=29999 keeps active, 31000-1000=30000 deactivates. grid ==
+ *       end does not latch. Ticket A1/A2: the exit arm reads the raw sample
+ *       (v3:457 IS_IDLE_), so pcs 1.0 does not latch and an idle sample
+ *       latches at once even while the stabilized mode is DISCHARGING.
  *   A5 mode: pending CHARGING at t=0 reports IDLE until 2000-0=2000; a switch
  *       back to idle at t=2500 reports IDLE only at 4500-2500=2000.
  *   A6 boundaries: the +-0.5 comparisons are strict; |grid| == target and
@@ -179,14 +182,13 @@ static void test_a2_discharge_immediate(void **state) {
     assert_true(st.active);
 
     /* v3:422 promotes before the switch, so this same call also runs the exit
-     * arm; mode is still IDLE and grid < end latches the exit trigger. */
+     * arm; the raw discharge sample keeps the exit trigger clear (v3:457). */
     st = (iems_bess_expansion_state_t){0};
     in = mk(true, 0.0, 1.0, 20.0, 5.0, 1000);
     assert_int_equal(step_logged("A2 discharge with grid < end", &st, &in, &out),
                      IEMS_BESS_EXPANSION_OK);
     assert_out(&out, true, IEMS_BESS_MODE_IDLE, "A2 same-call exit arm");
-    assert_true(st.trigger);
-    assert_int_equal(st.trigger_ms, 1000);
+    assert_false(st.trigger);
 }
 
 /* ---------------------------------------------------------------- A3 */
@@ -238,6 +240,16 @@ static void test_a3_entry_timers_and_charging_block(void **state) {
     assert_out(&out, false, IEMS_BESS_MODE_CHARGING, "A3 charging blocks");
     assert_false(st.trigger);
 
+    /* Ticket A2 control: the entry arm keeps reading the stabilized mode, so
+     * a raw idle sample is not enough while the reported mode is CHARGING. */
+    st = (iems_bess_expansion_state_t){
+        .mode = IEMS_BESS_MODE_CHARGING, .pending_mode = IEMS_BESS_MODE_CHARGING};
+    in = mk(true, 10.0, 0.0, 10.0, 5.0, 5000);
+    assert_int_equal(step_logged("A3 stable charging blocks", &st, &in, &out),
+                     IEMS_BESS_EXPANSION_OK);
+    assert_out(&out, false, IEMS_BESS_MODE_CHARGING, "A3 stable charging blocks");
+    assert_false(st.trigger);
+
     /* A backwards clock cannot fire the entry timer. */
     st = (iems_bess_expansion_state_t){.mode = IEMS_BESS_MODE_IDLE,
                                        .pending_mode = IEMS_BESS_MODE_IDLE,
@@ -283,14 +295,33 @@ static void test_a4_exit_timers_and_end_boundary(void **state) {
     assert_int_equal(step_logged("A4 grid == end later", &st, &in, &out), IEMS_BESS_EXPANSION_OK);
     assert_out(&out, true, IEMS_BESS_MODE_IDLE, "A4 grid == end later");
 
-    /* The exit arm needs the stabilized IDLE mode, not just an idle sample. */
+    /* Ticket A1: the exit arm reads the raw PCS sample (v3:457 IS_IDLE_), so a
+     * discharge sample keeps it closed even while the reported mode is IDLE. */
+    st = (iems_bess_expansion_state_t){
+        .active = true, .mode = IEMS_BESS_MODE_IDLE, .pending_mode = IEMS_BESS_MODE_IDLE};
+    in = mk(true, 4.9, 1.0, 10.0, 5.0, 0);
+    assert_int_equal(step_logged("A1 raw discharge", &st, &in, &out), IEMS_BESS_EXPANSION_OK);
+    assert_out(&out, true, IEMS_BESS_MODE_IDLE, "A1 raw discharge");
+    assert_false(st.trigger);
+
+    st = (iems_bess_expansion_state_t){
+        .active = true, .mode = IEMS_BESS_MODE_IDLE, .pending_mode = IEMS_BESS_MODE_IDLE};
+    in = mk(true, 4.9, 0.0, 10.0, 5.0, 0);
+    assert_int_equal(step_logged("A1 raw idle latches", &st, &in, &out), IEMS_BESS_EXPANSION_OK);
+    assert_out(&out, true, IEMS_BESS_MODE_IDLE, "A1 raw idle latches");
+    assert_true(st.trigger);
+    assert_int_equal(st.trigger_ms, 0);
+
+    /* Ticket A2: an idle sample latches at once even while the 2 s mode filter
+     * still reports DISCHARGING; only the entry arm uses the stable mode. */
     st = (iems_bess_expansion_state_t){.active = true,
                                        .mode = IEMS_BESS_MODE_DISCHARGING,
                                        .pending_mode = IEMS_BESS_MODE_DISCHARGING};
     in = mk(true, 4.9, 0.0, 10.0, 5.0, 1000);
-    assert_int_equal(step_logged("A4 not idle mode", &st, &in, &out), IEMS_BESS_EXPANSION_OK);
-    assert_out(&out, true, IEMS_BESS_MODE_DISCHARGING, "A4 not idle mode");
-    assert_false(st.trigger);
+    assert_int_equal(step_logged("A2 raw idle latches", &st, &in, &out), IEMS_BESS_EXPANSION_OK);
+    assert_out(&out, true, IEMS_BESS_MODE_DISCHARGING, "A2 raw idle latches");
+    assert_true(st.trigger);
+    assert_int_equal(st.trigger_ms, 1000);
 
     /* A backwards clock cannot fire the exit timer. */
     st = (iems_bess_expansion_state_t){.active = true,
@@ -506,7 +537,7 @@ static iems_bess_expansion_status_t reference_step(iems_bess_expansion_state_t *
             st->trigger = false;
         }
     } else {
-        const bool exit = in->grid_power_kw < in->end_kw && st->mode == IEMS_BESS_MODE_IDLE;
+        const bool exit = in->grid_power_kw < in->end_kw && fabs(in->pcs_power_kw) <= 0.5;
         if (exit) {
             if (!st->trigger) {
                 st->trigger = true;

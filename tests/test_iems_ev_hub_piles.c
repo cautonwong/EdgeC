@@ -16,10 +16,16 @@
  *       keeps offline_power (present 3, absent 0) and zeroes everything else.
  *       An online pile still carries its offline_power.
  *   A6 non-enumerated: the whole entry is zero even with every input set.
- *   A7 invalid: NULL io/piles/out, count 31, non-finite or negative present
- *       values and negative times are BAD_CONFIG; out is zeroed over
- *       min(count, 30), inputs are unchanged. Absent values are not inspected;
- *       count 30 is legal and count 0 writes nothing.
+ *   A7 invalid: NULL io/piles/out, count 31, a non-finite or negative present
+ *       value the run read path consumes, and negative times on a participating
+ *       pile are BAD_CONFIG; out is zeroed over min(count, 30), inputs are
+ *       unchanged. Absent values are not inspected; count 30 is legal and
+ *       count 0 writes nothing.
+ *   A9-A11 read scope (EV-fix-1): an offline pile's rated is never read, a
+ *       non-enumerated pile's fields are never inspected, and the fields the
+ *       run reads stay strict (online rated for type 6, min, set, real, both
+ *       times; offline offline_power). An online pile's offline_power is not
+ *       read, and an online rated outside type 6 is decided by the table.
  *   A8 property: 10k generated groups against the spec invariants and a
  *       reference model, determinism, untouched input and untouched tail.
  */
@@ -315,6 +321,95 @@ static void test_a6_not_enumerated(void **state) {
     assert_out_zero(&out, "A6 non-enumerated");
 }
 
+/* ------------------------------------------------- A9-A11 read scope */
+
+static void test_a9_offline_garbage_ignored(void **state) {
+    (void)state;
+    /* Ticket A3: the offline pile's rated (and min/set/real/times) is never
+     * read, so a NaN there must not fail the group. */
+    iems_ev_hub_pile_in_t piles[2] = {in_make(), in_make()};
+    piles[0].set_power_present = true;
+    piles[0].set_power_kw = 10.0;
+    piles[0].min_present = true;
+    piles[0].min_set_power_kw = 1.0;
+    piles[0].real_power_kw = 5.0;
+    piles[1].charger_type = 6;
+    piles[1].online = false;
+    piles[1].offline_power_present = true;
+    piles[1].offline_power_kw = 3.0;
+    piles[1].rated_present = true;
+    piles[1].rated_power_kw = NAN;
+
+    iems_ev_run_pile_t out[2];
+    assert_int_equal(build_piles("A9 offline garbage", piles, 2, out), IEMS_EV_HUB_PILES_OK);
+    assert_true(out[0].valid);
+    assert_false(out[0].offline);
+    assert_close_msg(out[0].rated_kw, 60.0, "A9 online rated");
+    assert_close_msg(out[0].need_kw, 10.0, "A9 online need");
+    assert_close_msg(out[0].min_kw, 1.0, "A9 online min");
+    assert_close_msg(out[0].real_power_kw, 5.0, "A9 online real");
+    assert_close_msg(out[0].offline_power_kw, 0.0, "A9 online offline_power");
+    assert_int_equal(out[0].charge_time_a_s, 0);
+    assert_int_equal(out[0].charge_time_b_s, 0);
+    assert_true(out[1].valid);
+    assert_true(out[1].offline);
+    assert_close_msg(out[1].offline_power_kw, 3.0, "A9 offline power");
+    assert_close_msg(out[1].need_kw, 0.0, "A9 offline need");
+    assert_close_msg(out[1].rated_kw, 0.0, "A9 offline rated");
+    assert_close_msg(out[1].min_kw, 0.0, "A9 offline min");
+    assert_close_msg(out[1].real_power_kw, 0.0, "A9 offline real");
+    assert_int_equal(out[1].charge_time_a_s, 0);
+    assert_int_equal(out[1].charge_time_b_s, 0);
+}
+
+static void test_a10_non_enumerated_garbage_ignored(void **state) {
+    (void)state;
+    /* Ticket A4: a slot the device table lacks is not read at all. */
+    iems_ev_hub_pile_in_t in = in_make();
+    in.enumerated = false;
+    in.charge_sec_a = -1;
+
+    iems_ev_run_pile_t out;
+    out_fill_sentinel(&out, 1);
+    assert_int_equal(build_piles("A10 non-enumerated garbage", &in, 1, &out),
+                     IEMS_EV_HUB_PILES_OK);
+    assert_out_zero(&out, "A10 non-enumerated garbage");
+}
+
+static void test_a11_participating_fields_strict(void **state) {
+    (void)state;
+    iems_ev_run_pile_t out;
+
+    /* Ticket A5: the fields the run reads stay BAD_CONFIG. */
+    iems_ev_hub_pile_in_t bad = in_make();
+    bad.charger_type = 6;
+    bad.rated_present = true;
+    bad.rated_power_kw = NAN;
+    assert_int_equal(build_piles("A11 online type6 rated NaN", &bad, 1, &out),
+                     IEMS_EV_HUB_PILES_BAD_CONFIG);
+
+    bad = in_make();
+    bad.charge_sec_a = -1;
+    assert_int_equal(build_piles("A11 online negative second", &bad, 1, &out),
+                     IEMS_EV_HUB_PILES_BAD_CONFIG);
+
+    bad = in_make();
+    bad.online = false;
+    bad.offline_power_present = true;
+    bad.offline_power_kw = NAN;
+    assert_int_equal(build_piles("A11 offline NaN power", &bad, 1, &out),
+                     IEMS_EV_HUB_PILES_BAD_CONFIG);
+
+    /* Online rated is read only for type 6; any other type is table-driven and
+     * its present value is never inspected. */
+    iems_ev_hub_pile_in_t type1 = in_make();
+    type1.rated_present = true;
+    type1.rated_power_kw = NAN;
+    assert_int_equal(build_piles("A11 online type1 rated NaN", &type1, 1, &out),
+                     IEMS_EV_HUB_PILES_OK);
+    assert_close_msg(out.rated_kw, 60.0, "A11 type1 table rated");
+}
+
 /* ---------------------------------------------------------------- A7 */
 
 typedef enum {
@@ -346,6 +441,10 @@ static const char *bad_kind_name(bad_kind_t kind) {
         "sec_b negative",   "min_b negative",
     };
     return names[kind];
+}
+
+static bool offline_bad_kind(bad_kind_t kind) {
+    return kind == BAD_OFFLINE_NAN || kind == BAD_OFFLINE_INF || kind == BAD_OFFLINE_NEG;
 }
 
 static void apply_bad(bad_kind_t kind, iems_ev_hub_pile_in_t *pile) {
@@ -430,6 +529,9 @@ static void test_a7_bad_config(void **state) {
         iems_ev_hub_pile_in_t piles[2];
         memcpy(piles, base, sizeof(piles));
         apply_bad((bad_kind_t)kind, &piles[1]);
+        /* offline_power is read only on an offline pile, so those bad values
+         * sit on the class that reads them. */
+        if (offline_bad_kind((bad_kind_t)kind)) piles[1].online = false;
         iems_ev_hub_pile_in_t before[2];
         memcpy(before, piles, sizeof(before));
         iems_ev_run_pile_t out[2];
@@ -747,6 +849,9 @@ int main(void) {
         cmocka_unit_test(test_a1_rated_table),  cmocka_unit_test(test_a2_power_adjust),
         cmocka_unit_test(test_a3_min_floor),    cmocka_unit_test(test_a4_durations),
         cmocka_unit_test(test_a5_offline),      cmocka_unit_test(test_a6_not_enumerated),
+        cmocka_unit_test(test_a9_offline_garbage_ignored),
+        cmocka_unit_test(test_a10_non_enumerated_garbage_ignored),
+        cmocka_unit_test(test_a11_participating_fields_strict),
         cmocka_unit_test(test_a7_bad_config),   cmocka_unit_test(test_a7_legal_edges),
         cmocka_unit_test(test_a8_property_10k),
     };
