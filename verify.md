@@ -11,9 +11,14 @@ CMakeLists.
 - Green commit `205233e1`: the four-stage implementation.
 - Style commit `b7e978f7`: clang-format only; focused run green again
   (`style-build.log`, `style-direct.log`).
-- This verify file is committed after the style commit. It replaces the
-  tracked PF-cycle `verify.md` inherited from `cd114148`; that slice's
-  evidence remains in git history.
+- Interrogation commit `92a3966f`: A9a-A9f hand vectors for the five clauses
+  the property oracle shares with the module, plus the idle-over-limit
+  vector.
+- This verify file is committed after `92a3966f`. It replaces the tracked
+  PF-cycle `verify.md` inherited from `cd114148`; that slice's evidence
+  remains in git history. The ticket was revised at 01:56 (A5 corrected to
+  limit 24, A5t added, the A9 paired-clause rule added, A10 remapped); the
+  test header and this file follow the revised text.
 
 ## Goal
 
@@ -90,22 +95,24 @@ A9 property cases=10000 failing_cases=10000 failures=100313
 Raw: `/tmp/p5-03c-ev-alloc-base-verify/red-build.log`,
 `red-direct.log`, `red-ctest.log`.
 
-### Green (`205233e1`, rerun at `b7e978f7`)
+### Green (`205233e1`, rerun at `92a3966f`)
 
-Build rc=0, direct run rc=0, focused ctest rc=0:
+At `205233e1` the 15-test suite passed. At `92a3966f` the same binary runs
+21 tests (the 15 original plus A9a-A9f), direct rc=0 and focused ctest rc=0:
 
 ```
-[==========] tests: 15 test(s) run.
-[  PASSED  ] 15 test(s).
+[==========] tests: 21 test(s) run.
+[  PASSED  ] 21 test(s).
 A9 property cases=10000 failing_cases=0 failures=0
 
 1/1 Test #158: test_iems_ev_alloc_base ..........   Passed    0.04 sec
 100% tests passed, 0 tests failed out of 1
 ```
 
-Raw: `green-build.log`, `green-direct.log`, `green-ctest.log`,
-`final-ctest.log`. Every vector prints each pile in and out plus the
-independent model's stage counters, for example:
+Raw: `green-build.log`, `green-direct.log`, `green-ctest.log` (15),
+`newvectors-format-direct.log` (21), `final-ctest.log`. Every vector prints
+each pile in and out plus the independent model's stage counters, for
+example:
 
 ```
 A1 limit=100.000 offline=0.000 count=2
@@ -119,9 +126,10 @@ A1 limit=100.000 offline=0.000 count=2
 
 ## Hand-derived expectations, before the implementation ran
 
-The derivation column uses only the ticket rules and v3 lines above. The
+The derivation column uses only the ticket rules and v3 lines above. A1-A8
 expected values were written into the red test commit before any green code
-existed.
+existed. A9a-A9f were added after interrogation, derived from the same rules
+before the paired mutations below; those runs prove each vector is live.
 
 | Vector | Derivation | Expected |
 | --- | --- | --- |
@@ -136,6 +144,12 @@ existed.
 | A5t | the ticket's literal limit 100; min both 7, budget 86; need gaps 43 fit, so both are 50; total2 100; idle 0; step 7 sets both to 0 because 0 > 7 is false | [0, 0], remaining 100, idle 2 |
 | A5b | limit 14; min 7 (budget 7); total2 7; idle 7; v3 strict `idle > min` is false, so the pile is set to 0 | [0], remaining 14, idle 1 |
 | A6 | available = 64 - 20 - 40 = 4; P3 min gap 1 fits; total 61; total2 = 20 + 5 + 30 + 10 + 1 = 66; idle 0; the offline pile keeps 5, P3 is set to 0 | [5, 30, 10, 0], remaining 4, idle 1 |
+| A9a | limit 10; three online piles need=min=6, in=0, times 10/20/30; order p2,p1,p0; p2 takes 6 (budget 4), p1 and p0 gaps 6 do not fit; input order would give [6,0,0] | [0, 0, 6], remaining 4, idle 0 |
+| A9b | limit 10; p0 max time 50 (A10, B50), p1 max time 20; order [0,1]; p0 takes 6, p1 gap 6 does not fit; a timeA-only key would give [0,6] | [6, 0], remaining 4, idle 0 |
+| A9c | limit 3; one pile in 2, min 6, need 6; available 1, budget 1 + 2 = 3; gap 4 > 3 so the pile is cleared to 0; keeping the old value would leave 2 | [0], remaining 3, idle 0 |
+| A9d | limit 10, offline 6; one pile in 6, min 0, need 6; total 6 + 6 = 12 > 10.01, trim to 0; dropping the offline term leaves 6 | [0], remaining 4, idle 0 |
+| A9e | limit 10; one pile in=need=10.005, min 0; total 10.005 <= 10.01, no trim; dropping the tolerance trims to 0 | [10.005], remaining 0, idle 0 |
+| A9f | limit 10, offline 4; three paused piles need=min=in [7,4,3], real 0, times 40/30/20; total 18 > 10.01 pauses all to 0; total2 4, idle 6; step 7 writes 0, 4, 3 and does not decrement, so the final total is 11 > 10 | [0, 4, 3], remaining 0, idle 3 |
 
 A1 note: the ticket's numbers are unchanged. A2's times are chosen as 20 and
 10 so pile 0 leads, matching the ticket text. A3's insertions equal min so
@@ -161,6 +175,14 @@ written stages:
 
 Result: `A9 property cases=10000 failing_cases=0 failures=0`.
 
+The property model is a second implementation, but it reads the same spec as
+the module. Five clauses therefore need hand vectors: the sort is live,
+`max(timeA, timeB)` is used, a failed minimum fill clears an old assigned,
+the over-limit total includes `offline_total`, and the `+0.01` tolerance is
+live. A9a-A9e are those vectors, A9f pins the idle-over-limit consequence,
+and the paired mutations below show each one goes red when the module and the
+model are edited together.
+
 ## Guards (A11)
 
 Final run on the committed tree, all rc=0:
@@ -178,55 +200,72 @@ the same source is in `guard-*.log`, also rc=0.
 
 ## Mutations (A10)
 
-Each mutation was written into the committed source, built, run red, then
-restored with `git checkout -- cmd/iems/iems_ev_alloc_base.c`, rebuilt and
-run green. Every mutant run was a direct run with a non-zero rc; every
-restored run was 15/15 green with 0 property counterexamples. Patches are the
-exact `git diff` of the mutation. Logs use the `mutation-<letter>-` prefix in
-`/tmp/p5-03c-ev-alloc-base-verify/`.
+### Implementation-only A10 mutations, rerun on the 21-test suite
+
+Each mutation was applied alone to `cmd/iems/iems_ev_alloc_base.c`, built,
+run red, then restored with `git checkout -- cmd/iems/iems_ev_alloc_base.c`,
+rebuilt and run green. Every mutant run was a direct run with a non-zero rc;
+every restored run was 21/21 green with 0 property counterexamples. Patches
+are the exact `git diff` of the mutation. Logs use the
+`mutation-<letter>-rerun` prefix in
+`/tmp/p5-03c-ev-alloc-base-verify/`; the first run on the 15-test suite is
+kept under the `mutation-<letter>-` prefix.
 
 | # | Mutation | Patch | Red tests | Property counterexamples |
 | --- | --- | --- | --- | --- |
 | a | minimum fill drops the old assigned from the budget | `mutation-a-min-budget-drops-old.patch` | A2c, A9 | 1673 cases |
 | b | need fill walks the order backwards | `mutation-b-need-fill-reversed.patch` | A2b, A9 | 113 cases |
 | c | trim-to-min walks from the head | `mutation-c-trim-from-head.patch` | A3b, A9 | 638 cases |
-| d | pause leaves assigned alone | `mutation-d-pause-keeps-assigned.patch` | A2c, A4, A9 | 6171 cases |
-| e | idle pool decremented after each pile | `mutation-e-idle-decrements.patch` | A5, A9 | 42 cases |
-| f | charge-time order ascending | `mutation-f-sort-ascending.patch` | A2, A2b, A2c, A3b, A9 | 2193 cases |
+| d | pause leaves assigned alone | `mutation-d-pause-keeps-assigned.patch` | A2c, A4, A9f, A9 | 6171 cases |
+| e | idle pool decremented after each pile | `mutation-e-idle-decrements.patch` | A5, A9f, A9 | 42 cases |
+| f | charge-time order ascending | `mutation-f-sort-ascending.patch` | A2, A2b, A2c, A3b, A9a, A9b, A9f, A9 | 2193 cases |
 
-The ticket's claimed hits for these mutations do not all hold against its
-A1-A5 as written:
+### Paired shared-reading mutations (revised A9)
 
-- (a) A1 stays [50, 40]: budget 95 still covers every gap, so the old-value
-  term is not observable there. A2c makes it observable.
-- (b) A2 stays [10, 0] under a reversed need walk: only one pile's gap fits
-  the remaining 4 either way. A2b makes the order observable.
-- (c) A3 stays [50, 50] under a head-first trim: only pile 1 is above min, so
-  both directions trim it. A3b has two different above-min piles.
-- (e) A5 with limit 100 never sees a non-zero idle pool, because steps 4-5
-  fill both piles to need 50. A decrement changes nothing. A5 uses limit 24,
-  where the pool is 10 and the second pile would be zeroed by a decrement.
+The property oracle lives in the test file and shares the spec reading with
+the module, so an edit applied to both leaves the property green. For each of
+the five clauses, the paired edit was applied to the module and to
+`reference_run`, built, run, then restored with
+`git checkout -- cmd/iems/iems_ev_alloc_base.c tests/test_iems_ev_alloc_base.c`.
+Patch files are `paired-p1..p6-*.patch`; logs are `paired-p*-build.log`,
+`paired-p*-log.log` and `paired-p*-restored.log`.
 
-Mutation f does turn A2 red because A2's 20/10 times make the walk order
-observable; A1 alone would not.
+| Paired edit | Red hand vector | Property |
+| --- | --- | --- |
+| sort ignored, input order kept | A9a | 0 counterexamples |
+| `max(timeA, timeB)` replaced by timeA only | A9b | 0 counterexamples |
+| failed minimum fill keeps the old assigned | A9c | 0 counterexamples |
+| over-limit total drops `offline_total` | A9d, A9f | 0 counterexamples |
+| `+0.01` tolerance removed | A9e | 0 counterexamples |
+| idle pool decremented | A5, A9f | 0 counterexamples |
+
+Every paired run left only the named hand vectors red; every restore was
+21/21 green. This is the revised ticket A9's paired-counterexample
+requirement.
+
+The revised A10 points at A2c, A2b, A3b, A4, A5 and A2, all of which this
+suite pins. A1 and A3 alone would not observe the edits (A1's budget 95 still
+covers every gap; A3 has only one pile above min), which is why A2c and A3b
+exist. Mutation f also turns A2 red because A2's 20/10 times make the walk
+order observable.
 
 ## Deviations, choices and residuals
 
-- Ticket A5 is arithmetically inconsistent with its own rules and v3. With
-  limit=100, min=7, need=50 and in=0, rule 4 makes both piles 7, rule 5 makes
-  both 50 (budget 86 and 43), so total2 is 100 and step 7 sees idle 0 and
-  writes 0, not 7. The stated intermediate "total2=0, idle=100" would require
-  steps 4-5 to skip valid piles with need 50, which neither the ticket rules
-  nor v3 do. A5 therefore uses limit=24 to reproduce the intended [7, 7] and
-  the no-decrement behavior, and A5t pins the literal input's spec-derived
-  [0, 0] with remaining 100. The verifier must decide whether to correct the
-  ticket text or the intent.
+- The earlier A5 line was arithmetically inconsistent with its own rules and
+  v3. With limit=100, min=7, need=50 and in=0, rule 4 makes both piles 7,
+  rule 5 makes both 50 (budget 86 and 43), so total2 is 100 and step 7 sees
+  idle 0 and writes 0, not 7. The revised ticket now uses limit=24 to
+  reproduce the intended [7, 7] and the no-decrement behavior, and adds A5t
+  to pin the literal input's spec-derived [0, 0] with remaining 100. The
+  suite matches the revised text.
 - The red commit's A5t assertion first expected remaining 0, another
   arithmetic slip (step 7 zeroes the piles, so the post-call sum is 0). The
   green commit corrected the test to 100; the implementation was already
   correct and the independent model agreed.
 - The idle step does not decrement `idle` (v3 fact). Several idle piles can
-  each take min, and the resulting sum can exceed the limit. A5 pins it.
+  each take min, and the resulting sum can exceed the limit. A5 pins the
+  no-decrement case and A9f pins the over-limit consequence (offline 4, idle
+  pool 6, final total 11 > limit 10).
 - The idle loop uses `i < count`; v3's `i <= num` is a deliberate
   out-of-bounds read not copied. A7 pins the last pile and count 31.
 - A pile that fails the minimum fill is set to 0 and its old assigned stays
@@ -246,13 +285,19 @@ observable; A1 alone would not.
 - Stage counters are printed by the independent test model. The public API
   exposes only assigned, remaining and idle_count, per the ticket data shape.
   Counters are evidence, not asserted behavior.
-- Diff size is 1166 added lines (header 106, source 156, CMake 4, tests 900),
-  above the ticket's under-450 expectation. The test oracle, the per-pile
-  logging and the bad-config table account for it; no gate enforces the
-  number.
+- Diff size is 1284 added code lines (header 106, source 156, CMake 4, tests
+  1018), above the ticket's under-450 expectation. The test oracle, the
+  per-pile logging, the bad-config table and the six clause vectors account
+  for it; no gate enforces the number. `verify.md` adds 237 lines and
+  replaces the inherited PF-cycle file.
 - Not run, per the ticket's non-goals: full ctest, other gates, ASAN/UBSAN/
   TSAN, v3 trace parity, coordinator/app wiring, FCFS or average arms.
-- AGENTS.md independent-expectation rule: the table above was written before
-  the green implementation. A verifier should still independently derive one
-  vector, for example A1 [50, 40] / remaining 10 or A4 [6, 0] / remaining 4,
-  from the ticket and `evhub_management.c:95-260`.
+- The five shared-reading clauses are pinned by A9a-A9e and the paired
+  mutation table. The interrogator's idle-over-limit struct was recovered
+  from `/tmp/p5-03c-ev-alloc-base-verify/interrogate-probe-idle-overlimit.c`
+  and is A9f.
+- AGENTS.md independent-expectation rule: A1-A8 were written before the green
+  implementation, and A9a-A9f were derived from the same rules before the
+  paired mutations. A verifier should still independently derive one vector,
+  for example A1 [50, 40] / remaining 10, A4 [6, 0] / remaining 4, or A9f
+  [0, 4, 3] / idle 3, from the ticket and `evhub_management.c:95-260`.
