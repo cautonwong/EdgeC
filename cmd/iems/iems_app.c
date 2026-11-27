@@ -75,6 +75,7 @@ struct iems_app_s {
     uv_loop_t* loop;
     iems_node_t* node;
     iems_node_storage_t node_storage;
+    iems_execution_config_t exec_config;
     service_t* svc;
     datahub_t* hub;
     arbiter_t* arb;
@@ -193,6 +194,19 @@ static void _on_reconcile_timer(uv_timer_t* timer) {
 static bool _iems_production_env(void) {
     const char *env = getenv("EDGE_ENV");
     return env && (strcmp(env, "production") == 0 || strcmp(env, "prod") == 0);
+}
+
+int iems_app_shadow_mode_parse(const char *raw, bool *out_shadow) {
+    if (!out_shadow) return -1;
+    if (!raw || strcmp(raw, "0") == 0) {
+        *out_shadow = false;
+        return 0;
+    }
+    if (strcmp(raw, "1") == 0) {
+        *out_shadow = true;
+        return 0;
+    }
+    return -1;
 }
 
 /* 北向控制写的取数与路由都在产品侧：driver 不认识点位模型。 */
@@ -348,6 +362,11 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->loop = loop;
     loop->data = app;
 
+    app->exec_config.shadow_mode = cfg && cfg->shadow_mode;
+    LOG_INFO(LOG_CAT_CORE, "IEMS startup: shadow mode %s (downlink control writes %s)",
+             app->exec_config.shadow_mode ? "ON" : "OFF",
+             app->exec_config.shadow_mode ? "DENIED" : "enabled");
+
     // =========================================================================
     // Phase 1: 实例化 IEMS 聚合根 (Aggregate Root)
     // =========================================================================
@@ -371,7 +390,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->north_adapter.submit_control = iems_control_submit;
     app->north_adapter.submit_ctx = app->node;
     iems_north_results_reset(&app->north_adapter);
-    iems_node_set_execution_port(app->node, iems_execution_port_create(app));
+    iems_node_set_execution_port(app->node, iems_execution_port_create(&app->exec_config));
 
     // =========================================================================
     // Phase 2: DataHub 高可靠服务 (Metrics, WAL, Snapshots, Compaction)

@@ -48,7 +48,21 @@ typedef struct {
     // NULL/空串 = 不加载,沿用既有契约/数据库种子。由组合根从 EDGE_CONFIG_DIR
     // 读一次传进来。显式设置后加载失败会拒绝启动。
     const char *config_dir;
+    // P1-08a c1: 影子模式。true 时所有下行控制写在聚合根与执行出口被拒绝，
+    // 读/轮询/遥测照常。由组合根从 IEMS_SHADOW_MODE 解析一次传进来。
+    bool shadow_mode;
 } iems_app_config_t;
+
+/**
+ * @brief 解析 IEMS_SHADOW_MODE 启动开关（组合根边界，只在这里读 raw 值）
+ *
+ * 未设或 "0" = 正常；"1" = 影子；其它值返回 -1，调用方必须拒绝启动。
+ *
+ * @param raw 环境变量原值（可为 NULL）
+ * @param out_shadow 出参：是否影子模式
+ * @return 0 合法，-1 非法
+ */
+int iems_app_shadow_mode_parse(const char *raw, bool *out_shadow);
 
 /**
  * @brief 启动 WAL：打开并回放；任一步失败时记录错误并关闭 WAL（明确降级）

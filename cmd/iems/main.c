@@ -59,6 +59,12 @@ int main(int argc, char* argv[]) {
     const char* rest_bind = getenv("EDGE_REST_BIND");
     if (rest_bind && !rest_bind[0]) rest_bind = NULL;
     const char* rest_legacy = getenv("EDGE_REST_LEGACY_UPLOAD");
+    // P1-08a c1: IEMS_SHADOW_MODE 只在这里读一次;未设/0=正常,1=影子,其它值拒绝启动
+    bool shadow_mode = false;
+    if (iems_app_shadow_mode_parse(getenv("IEMS_SHADOW_MODE"), &shadow_mode) != 0) {
+        fprintf(stderr, "FATAL: invalid IEMS_SHADOW_MODE (accepted: unset, 0, 1). Boot aborted.\n");
+        return -1;
+    }
     iems_app_config_t cfg = {
         .db_path = getenv("EDGE_DB_PATH"),
         .shm_name = getenv("EDGE_SHM_NAME"),
@@ -70,7 +76,8 @@ int main(int argc, char* argv[]) {
         .rest_legacy_upload = rest_legacy && atoi(rest_legacy) != 0,
         .north_sock = north_sock,
         .ui_sock = ui_sock,
-        .config_dir = getenv("EDGE_CONFIG_DIR")
+        .config_dir = getenv("EDGE_CONFIG_DIR"),
+        .shadow_mode = shadow_mode
     };
 
     g_app = iems_app_assemble(loop, &cfg);
