@@ -30,6 +30,41 @@ static bool units_ready(const iems_pf_core_input_t *in) {
            in->unit_count <= IEMS_PF_ALLOC_MAX_UNITS;
 }
 
+/* Fold one RUNNING cycle verdict into the core decision. Returns false for a
+ * verdict a running cycle never produces; the caller then rolls back. */
+static bool running_verdict_apply(const iems_pf_cycle_decision_t *cycle, size_t unit_count,
+                                  iems_pf_core_decision_t *d, iems_pf_core_state_t *cur) {
+    d->status = IEMS_PF_STATE_RUNNING;
+    switch (cycle->verdict) {
+        case IEMS_PF_CYCLE_DISPATCH:
+        case IEMS_PF_CYCLE_BACKOFF:
+            d->verdict = cycle->verdict;
+            d->q_target_kvar = cycle->q_cmd_model;
+            d->committed = cycle->committed;
+            d->out_count = unit_count;
+            return true;
+        case IEMS_PF_CYCLE_HOLD:
+        case IEMS_PF_CYCLE_WAIT:
+        case IEMS_PF_CYCLE_NO_DISPATCH:
+            d->verdict = cycle->verdict;
+            d->q_target_kvar = cycle->q_last_cmd;
+            return true;
+        case IEMS_PF_CYCLE_STANDBY:
+            d->status = IEMS_PF_STATE_STANDBY;
+            d->q_target_kvar = cycle->q_last_cmd;
+            cur->decision.state = IEMS_PF_STATE_STANDBY;
+            return true;
+        case IEMS_PF_CYCLE_FAULT:
+            d->status = IEMS_PF_STATE_FAULT;
+            cur->decision.state = IEMS_PF_STATE_FAULT;
+            return true;
+        case IEMS_PF_CYCLE_INACTIVE:
+        case IEMS_PF_CYCLE_BAD_CONFIG:
+        default:
+            return false;
+    }
+}
+
 iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_pf_core_cfg_t *cfg,
                                           const iems_pf_core_input_t *in) {
     if (!st || !cfg || !in) return bad_config(st);
@@ -187,34 +222,8 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
             iems_pf_cycle_decision_t cycle = iems_pf_cycle_step(&cur.cycle, &cfg->cycle, &cycle_in);
             if (cycle.verdict == IEMS_PF_CYCLE_BAD_CONFIG) return bad_config(&saved);
             cur.cycle = cycle.next_state;
-            d.status = IEMS_PF_STATE_RUNNING;
-            switch (cycle.verdict) {
-                case IEMS_PF_CYCLE_DISPATCH:
-                case IEMS_PF_CYCLE_BACKOFF:
-                    d.verdict = cycle.verdict;
-                    d.q_target_kvar = cycle.q_cmd_model;
-                    d.committed = cycle.committed;
-                    d.out_count = in->unit_count;
-                    break;
-                case IEMS_PF_CYCLE_HOLD:
-                case IEMS_PF_CYCLE_WAIT:
-                case IEMS_PF_CYCLE_NO_DISPATCH:
-                    d.verdict = cycle.verdict;
-                    d.q_target_kvar = cycle.q_last_cmd;
-                    break;
-                case IEMS_PF_CYCLE_STANDBY:
-                    d.status = IEMS_PF_STATE_STANDBY;
-                    d.q_target_kvar = cycle.q_last_cmd;
-                    cur.decision.state = IEMS_PF_STATE_STANDBY;
-                    break;
-                case IEMS_PF_CYCLE_FAULT:
-                    d.status = IEMS_PF_STATE_FAULT;
-                    cur.decision.state = IEMS_PF_STATE_FAULT;
-                    break;
-                case IEMS_PF_CYCLE_INACTIVE:
-                case IEMS_PF_CYCLE_BAD_CONFIG:
-                default:
-                    return bad_config(&saved);
+            if (!running_verdict_apply(&cycle, in->unit_count, &d, &cur)) {
+                return bad_config(&saved);
             }
             break;
         }
