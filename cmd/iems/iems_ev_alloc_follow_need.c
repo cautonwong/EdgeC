@@ -17,7 +17,7 @@ static bool pile_online(const iems_ev_need_pile_t *pile) {
 
 static bool pile_valid(const iems_ev_need_pile_t *pile) {
     return isfinite(pile->need_kw) && isfinite(pile->rated_kw) && isfinite(pile->min_kw) &&
-           pile->need_kw >= 0.0 && pile->rated_kw >= 0.0 && pile->min_kw >= 0.0;
+           pile->rated_kw >= 0.0 && pile->min_kw >= 0.0;
 }
 
 iems_ev_need_status_t iems_ev_alloc_follow_need(const iems_ev_alloc_need_io_t *io) {
@@ -42,8 +42,9 @@ iems_ev_need_status_t iems_ev_alloc_follow_need(const iems_ev_alloc_need_io_t *i
         return IEMS_EV_NEED_BAD_CONFIG;
     }
 
-    /* v3:744 reads the cached total_PCU_need_power; the ticket requires the
-     * live sum so a stale field cannot skew the ratio. */
+    /* v3:744 reads the cached total_PCU_need_power, which v3:683 built by
+     * adding every online need without a positivity test; the ticket requires
+     * the same live raw sum, so a negative need lowers the denominator. */
     double total_need = 0.0;
     for (size_t i = 0; i < count; i++) {
         if (pile_online(&io->piles[i])) total_need += io->piles[i].need_kw;

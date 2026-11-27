@@ -31,7 +31,12 @@
  *   (now < the latch timestamp) never fires either timer; a new latch still
  *   writes its timestamp.
  * - enable == false zeroes the whole state (v3:415-420 memsets the manager)
- *   and reports inactive/IDLE.
+ *   and reports inactive/IDLE. Recorded deviation: v3's mode, pending_mode and
+ *   trigger_time live in the static locals of
+ *   ChargingPilesControl_BessStatusHandler (v3:354-388), so the memset does
+ *   not clear them and a re-enable resumes the stabilized mode. In EdgeC they
+ *   are part of the caller-owned state and are cleared with it, so a re-enable
+ *   restarts the mode filter from IDLE.
  *
  * Validation: a NULL state, input or output, or a non-finite grid, pcs,
  * target or end value is BAD_CONFIG. BAD_CONFIG zeroes the output and leaves

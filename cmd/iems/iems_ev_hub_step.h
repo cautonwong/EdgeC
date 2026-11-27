@@ -24,9 +24,10 @@
  * - control_enabled == false is v3 NO_STRATEGY (v3:804-807). The allocation
  *   pipeline does not run: a valid online pile writes rated_kw, a valid
  *   offline pile writes offline_power_kw, an invalid pile is not written.
- *   v3 writes that surface only on the first tick (`first_time`); this pure
- *   entry returns the write plan every tick and the caller owns the first_time
- *   folding. The hub also dedupes the repeated rated/offline writes.
+ *   This pure entry returns the write plan every tick; it does not fold the
+ *   repetition. The caller folds the repeated NO_STRATEGY writes the way v3's
+ *   first_time does: write once on the first tick after start, and once on
+ *   the first control-off tick that follows any control-on tick.
  * - The charging-pile power-control master switch off (v3 PCU_EN_CTRL == 0)
  *   means the caller must not call this entry at all: v3 never reaches
  *   do_power_assign in that state. It is not expressed as
