@@ -436,7 +436,7 @@ static void test_a5t_literal_ticket_inputs(void **state) {
                      IEMS_EV_BASE_OK);
     assert_close_msg(piles[0].assigned_kw, 0.0, "A5t pile0 idle pool 0");
     assert_close_msg(piles[1].assigned_kw, 0.0, "A5t pile1 idle pool 0");
-    assert_close_msg(remaining, 0.0, "A5t remaining");
+    assert_close_msg(remaining, 100.0, "A5t remaining after step 7 zeroes both");
     assert_int_equal(idle_count, 2u);
 }
 
