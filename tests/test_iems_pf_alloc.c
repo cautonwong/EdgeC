@@ -274,9 +274,9 @@ static void test_failed_only_counted_when_participating(void **state) {
     assert_result(&r, IEMS_PF_ALLOC_OK, 10.0, 10.0, 100.0, 1, 0, false);
 }
 
-/* Capacity exists but every participating unit failed: the plan is OK with
- * dispatch_ok 0 (NO_CAPACITY is reserved for weight_sum < 0.01). */
-static void test_all_failed_is_ok_with_no_dispatch(void **state) {
+/* Capacity exists but every participating unit failed: NO_DISPATCH (not OK,
+ * and not NO_CAPACITY, which stays reserved for weight_sum < 0.01). */
+static void test_all_failed_is_no_dispatch(void **state) {
     (void)state;
     const iems_pf_alloc_unit_t units[2] = {
         {.weight = 1.0, .p_max_kw = 10.0, .p_cur_kw = 0.0, .eligible = true, .failed = true},
@@ -287,11 +287,11 @@ static void test_all_failed_is_ok_with_no_dispatch(void **state) {
 
     iems_pf_alloc_status_t st = iems_pf_alloc_plan(units, 2, -10.0, 0.0, out, &r);
     dump_case("A6d", units, 2, out, &r);
-    printf("[A6d] all failed: status OK, pct 0/0, ok 0 failed 2, actual 0\n");
-    assert_int_equal(st, IEMS_PF_ALLOC_OK);
+    printf("[A6d] all failed: status NO_DISPATCH, pct 0/0, ok 0 failed 2, actual 0\n");
+    assert_int_equal(st, IEMS_PF_ALLOC_NO_DISPATCH);
     assert_float_equal(out[0].pct, 0.0, EPS);
     assert_float_equal(out[1].pct, 0.0, EPS);
-    assert_result(&r, IEMS_PF_ALLOC_OK, -10.0, 0.0, 0.0, 0, 2, false);
+    assert_result(&r, IEMS_PF_ALLOC_NO_DISPATCH, -10.0, 0.0, 0.0, 0, 2, false);
 }
 
 /* A7: no capacity zeroes every output, including available_q and clipped. */
@@ -610,8 +610,14 @@ static void test_property_10k(void **state) {
         if (clipped) clipped_cases++;
 
         bool expect_no_capacity = weight_sum < 0.01;
+        uint8_t expect_dispatch_ok = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (active[i] && !units[i].failed) expect_dispatch_ok++;
+        }
         iems_pf_alloc_status_t expect_status =
-            expect_no_capacity ? IEMS_PF_ALLOC_NO_CAPACITY : IEMS_PF_ALLOC_OK;
+            expect_no_capacity ? IEMS_PF_ALLOC_NO_CAPACITY
+                               : (expect_dispatch_ok == 0 ? IEMS_PF_ALLOC_NO_DISPATCH
+                                                          : IEMS_PF_ALLOC_OK);
         if (st != expect_status) {
             if (violations < 5) {
                 printf("[A9] counterexample tick %d: status=%d expected=%d (weight_sum=%.17g)\n",
@@ -736,7 +742,7 @@ int main(void) {
         cmocka_unit_test(test_quantize),
         cmocka_unit_test(test_redistribution),
         cmocka_unit_test(test_failed_only_counted_when_participating),
-        cmocka_unit_test(test_all_failed_is_ok_with_no_dispatch),
+        cmocka_unit_test(test_all_failed_is_no_dispatch),
         cmocka_unit_test(test_no_capacity),
         cmocka_unit_test(test_q_avail_clip),
         cmocka_unit_test(test_bad_input),

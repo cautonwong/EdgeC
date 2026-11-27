@@ -47,8 +47,10 @@
  *   q_i = q_total * w_c / weight_ok
  *
  * with the same quantization. Failed units stay 0. Without that condition the
- * first round is kept. A plan with capacity but no successful unit is OK with
- * dispatch_ok 0; status reports capacity, the caller reads dispatch_ok.
+ * first round is kept. A plan with capacity but no successful unit returns
+ * NO_DISPATCH with dispatch_ok 0; NO_CAPACITY stays reserved for
+ * weight_sum < 0.01, so the caller can tell "no capacity" from "capacity
+ * existed but every participating unit failed".
  *
  * Bad input returns BAD_CONFIG with zeroed outputs: a NULL units/out/result,
  * count outside 1..IEMS_PF_ALLOC_MAX_UNITS, or a non-finite q_total/q_avail.
@@ -79,6 +81,7 @@ extern "C" {
 typedef enum {
     IEMS_PF_ALLOC_OK = 0,
     IEMS_PF_ALLOC_NO_CAPACITY,
+    IEMS_PF_ALLOC_NO_DISPATCH,
     IEMS_PF_ALLOC_BAD_CONFIG
 } iems_pf_alloc_status_t;
 
