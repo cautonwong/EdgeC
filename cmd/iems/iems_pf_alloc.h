@@ -52,11 +52,12 @@
  * weight_sum < 0.01, so the caller can tell "no capacity" from "capacity
  * existed but every participating unit failed".
  *
- * Bad input returns BAD_CONFIG with zeroed outputs: a NULL units/out/result,
- * count outside 1..IEMS_PF_ALLOC_MAX_UNITS, or a non-finite q_total/q_avail.
- * A non-finite per-unit weight/p_max/p_cur makes only that unit unusable
- * (c = 0), not the whole plan. On BAD_CONFIG the module zeroes at most
- * IEMS_PF_ALLOC_MAX_UNITS out entries when out is non-NULL.
+ * Bad input returns BAD_CONFIG: a NULL units/out/result, count outside
+ * 1..IEMS_PF_ALLOC_MAX_UNITS, or a non-finite q_total/q_avail. Outputs are
+ * zeroed when out is non-NULL; result == NULL returns BAD_CONFIG without
+ * touching out. A non-finite per-unit weight/p_max/p_cur makes only that unit
+ * unusable (c = 0), not the whole plan. On BAD_CONFIG the module zeroes at
+ * most IEMS_PF_ALLOC_MAX_UNITS out entries when out is non-NULL.
  *
  * Outputs: out[i].pct and out[i].actual_q = pct / 100 * c for every successful
  * unit (0 otherwise); result.actual_q is their sum; max_abs_pct is the largest

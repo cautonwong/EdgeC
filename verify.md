@@ -251,3 +251,7 @@ A plan with capacity but every participating unit failed used to return `OK` wit
 - Green: focused 2/2 after the typed status (`fix-green-ctest2.log`).
 - Mutation: disable the `dispatch_ok == 0` return -> A6d and property red; restore -> green (`mutation-no-dispatch*.log`).
 - Expected from the spec: capacity exists but no successful unit -> NO_DISPATCH, dispatch_ok 0, dispatch_failed N, pct/actual 0, available_q still the clipped request.
+
+## Post-interrogation fix (2026-11-27)
+
+The PF stack adversary found that `result==NULL` returned BAD_CONFIG before touching `out`, while the header claimed bad input zeroes outputs. The intended contract is now explicit and pinned: `result==NULL` returns BAD_CONFIG without touching `out` (the caller violated a precondition); the header says so, and a sentinel test asserts the bytes are unchanged. Mutation (zero the sentinel on that path) fails `test_bad_input`; restored green (`/tmp/p5-03c-pf-alloc-verify/mutation-result-null*.log`).
