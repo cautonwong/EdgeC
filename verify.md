@@ -1,337 +1,209 @@
-# P5-03c slice PF-state verify: one pure per-tick PF composition (2026-11-28 night batch)
+# P5-03b c6 verify: PF strategy-port adapter
 
-Worktree `/tmp/iems-p5-03c-pf-state/wt`, branch
-`worktree-P5-03c-pf-state`, base `integration-night-2026-11-27` `b51a4c38`.
-Not pushed, not merged. New files only: `cmd/iems/iems_pf_core.h`,
-`cmd/iems/iems_pf_core.c`, `tests/test_iems_pf_core.c`, one source line in
-`cmd/iems/CMakeLists.txt`, one test block in `tests/CMakeLists.txt`, and this
-verify file. No sub-module (decision/cycle/fault/dispatch/gate/safety) was
-modified.
+Unit goal: the group's PF Q slot gets a real strategy. `iems_pf_core_step` is
+wrapped as an `iems_strategy_t`; the adapter maps the port clock, grid,
+system and `u.pf` config onto the core, keeps the core state and caller-owned
+unit/out arrays in `iems_pf_strategy_ctx_t`, publishes only the site-level
+`pcs_q_kvar` (PCS_Q bit) and leaves the per-PCS allocation in `ctx->out_units`
+for the consumer. The core rules are not copied.
 
-Commit chain.
+Baseline: `integration-night-2026-11-27` `8f49f4fc`.
+Worktree: `/tmp/iems-p5-03b-c6-pf/wt`; branch `worktree-P5-03b-c6-pf`.
+Not pushed, not merged.
 
-- Red `bc815704`: contract header, stub returning BAD_CONFIG, A1-A10 tests
-  including the 10k property case, both CMake registrations.
-- Green `671770ce`: first `iems_pf_core_step` composition.
-- Pin `ace8b471`: a test pinning the first-pass decision FAULT_RECOVERED
-  precedence.
-- Verify `ecce9dd3`, style `2f3250f0`, docs `49996b5a`: evidence, formatting.
-- Correction red `1a70b264`, green `699bfda3`: FAULT stickiness and the
-  no-ramp entry tick.
-- Correction red `7915a509`, green `be0b2dfb`: STANDBY publishes the delivered
-  command and the LOW_POWER safe ramp.
-- Guard fix `6aa6e0e0`: extract the RUNNING verdict switch so the OCP guard
-  sees 4 outer cases and a 9-case helper, not one 13-case switch.
+## Commits
 
-Goal: compose the P2-03b decision state machine, the P5-03c RUNNING cycle and
-the P5-03c FAULT ramp into one pure per-tick entry. The caller owns the state,
-config, unit array and out array; the module performs no IO, reads no clock,
-keeps no globals and allocates nothing.
+- Red: `7432517963dc7c102992b4ee762cfaac03adc3cc` (header, red scaffold
+  returning BAD_CONFIG, 13 acceptance cases, both CMake entries)
+- Green: `bdb834407f9e504e2e269d339a9cc292ba390c07` (port mapping, cfg
+  cache, Q-only output, DISABLED -> IDLE, BAD_CONFIG pass-through)
 
-## Corrected semantics after review
+## Spec to implementation
 
-- **FAULT is sticky.** When the input decision state is FAULT, that tick runs
-  `iems_pf_fault_step` regardless of what the decision returned, including
-  FAULT_RECOVERED, and writes the decision state back as FAULT. Only the fault
-  step's zero branch leaves FAULT: RECOVERED to STANDBY, DISABLED, or STAY. The
-  delivered command always ramps to zero before recovery (v3
-  strategy_pf_ctrl.c:897-930).
-- **The FAULT entry tick does not ramp.** Entering FAULT from another state
-  sets status FAULT, q_target 0, committed false, out_count 0, and does not
-  call `fault_step`; v3 detects the fault and breaks out of the state switch,
-  so the next tick runs the ramp.
-- **STANDBY publishes the delivered command.** The hold branch reports
-  `cycle.q_last_cmd`, not the decision's ideal q_target. The decision's
-  q_target is a reference; the PCS holds the last delivered command. This
-  includes the DISABLED -> STANDBY enable tick.
-- **LOW_POWER runs the STANDBY safe ramp.** When the reason is LOW_POWER:
-  `|q_cmd_model| > 0.5` dispatches `iems_pf_apply_factor(q_cmd_model, 0.5)`
-  through `iems_pf_dispatch_plan`, committing on success with
-  `out_count = count` and q_target = the dispatched model command; a delivery
-  failure keeps the old feedback and publishes `q_last_cmd`; `|q_cmd_model| <=
-  0.5` commits zero without a dispatch.
-- **Units** are required only when the tick may dispatch: RUNNING, a FAULT tick
-  with input state FAULT (the ramp), or a LOW_POWER STANDBY tick with
-  `|q_cmd_model| > 0.5` (the safe ramp). The FAULT entry tick and the low-P
-  zero commit need no unit array.
+| ticket rule | code |
+| --- | --- |
+| 1 data shape, static DECIDE strategy, 1 s period | `cmd/iems/iems_pf_strategy.h:49-62`, `cmd/iems/iems_pf_strategy.c:99-110` |
+| 2 NULL self/in/out or in->cfg -> BAD_CONFIG; !auto_mode -> IDLE | `cmd/iems/iems_pf_strategy.c:48-62` |
+| 2 cfg mapping (en_pf_ctrl = ctx->enabled) | `cmd/iems/iems_pf_strategy.c:17-24` |
+| 2 core cfg: safety/command/gate values | `cmd/iems/iems_pf_strategy.c:31-44` |
+| 2 cfg change keeps core state, rebuilds core cfg and cache | `cmd/iems/iems_pf_strategy.c:25-29,45` |
+| 2 core input: clock/grid/system/q_avail/units/out | `cmd/iems/iems_pf_strategy.c:65-77` |
+| 2 write back next_state; BAD_CONFIG / DISABLED / OK mapping | `cmd/iems/iems_pf_strategy.c:78-95` |
+| 3 units/out/q_avail consumer contract | `cmd/iems/iems_pf_strategy.h:29-34` |
+| 4 pure, state only in ctx | no IO/alloc/clock call in the adapter |
+| 5 enabled=false -> core DISABLED -> IDLE | `cmd/iems/iems_pf_strategy.c:85-88`, A1 |
 
 ## Commands and raw results
 
-All commands from `/tmp/iems-p5-03c-pf-state/wt`.
+All commands run from `/tmp/iems-p5-03b-c6-pf/wt`. Logs in
+`/tmp/p5-03b-c6-pf-verify/`.
 
-```
+```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-```
-rc=0; log `/tmp/p5-03c-pf-state-verify/configure.log`.
+# rc=0 (configure.log)
 
-First red (`bc815704`): ctest rc=8, 11 of 12 test functions failed
-(`ctest-red.log`). Correction reds: `1a70b264` failed 6 of 13 with 574 property
-counterexamples (`focused-red2.log`); `7915a509` failed 6 of 15 with 2115
-counterexamples (`focused-red3.log`):
+cmake --build build --target test_iems_pf_strategy -j4
+# rc=0 (build-red.log after the scaffold signature fix, build-green.log at green)
 
-```
-[==========] tests: 15 test(s) run.
-[  FAILED  ] test_standby_hold
-[  FAILED  ] test_enable_standby_holds_command
-[  FAILED  ] test_low_power_exit
-[  FAILED  ] test_low_power_ramp_sequence
-[  FAILED  ] test_bad_config_rollback
-[  FAILED  ] test_property_10k
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_pf_strategy' --output-on-failure
 ```
 
-Correction green (`be0b2dfb`):
+Red run (`ctest-red.log`), rc=8:
 
 ```
-cmake --build build --target test_iems_pf_core -j"$(nproc)"   # rc=0
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_pf_core'
+1/1 Test #156: test_iems_pf_strategy ............***Failed    0.00 sec
+[==========] tests: Running 13 test(s).
+[  FAILED  ] 13 test(s).
+0% tests passed, 1 tests failed out of 1
 ```
 
-rc=0; `/tmp/p5-03c-pf-state-verify/ctest-green3.log`; 15/15 tests. Per-tick
-logs from `/tmp/p5-03c-pf-state-verify/focused-green3.log`:
+Every case failed on the scaffold's `IEMS_STRAT_BAD_CONFIG`; the A8 line was
+`OK=0 IDLE=0 BAD_CONFIG=10000 ... counterexamples=10000`.
+
+Green run (`ctest-green.log`), rc=0:
 
 ```
-[A1] DISABLED -> DISABLED reason=DISABLED verdict=INACTIVE committed=0 out_count=0 q_target=0 q_cmd=0 q_last=0
-[A2] STANDBY -> STANDBY reason=IN_BAND verdict=INACTIVE committed=0 out_count=0 q_target=12 q_cmd=12 q_last=12
-[A2b] DISABLED -> STANDBY reason=ENABLED verdict=INACTIVE committed=0 out_count=0 q_target=20 q_cmd=20 q_last=20
-[A3-on_enter] STANDBY -> RUNNING reason=RUNNING verdict=WAIT committed=0 out_count=0 q_target=5 q_cmd=5 q_last=5
-[A3-dispatch] STANDBY -> RUNNING reason=RUNNING verdict=DISPATCH committed=1 out_count=1 q_target=9.9 q_cmd=9.9 q_last=9.9
-[A4] RUNNING -> RUNNING reason=IN_BAND verdict=WAIT committed=0 out_count=0 q_target=7 q_cmd=5 q_last=7
-[A5] RUNNING -> STANDBY reason=LOW_POWER verdict=INACTIVE committed=1 out_count=1 q_target=2.5 q_cmd=2.5 q_last=2.5
-[A5b] STANDBY -> STANDBY reason=LOW_POWER verdict=INACTIVE committed=1 out_count=1 q_target=2.5 q_cmd=2.5 q_last=2.5
-[A5b] STANDBY -> STANDBY reason=LOW_POWER verdict=INACTIVE committed=1 out_count=1 q_target=1.25 q_cmd=1.25 q_last=1.25
-[A5b] STANDBY -> STANDBY reason=LOW_POWER verdict=INACTIVE committed=1 out_count=1 q_target=0.625 q_cmd=0.625 q_last=0.625
-[A5b] STANDBY -> STANDBY reason=LOW_POWER verdict=INACTIVE committed=1 out_count=1 q_target=0 q_cmd=0 q_last=0
-[A5b-zero] STANDBY -> STANDBY reason=LOW_POWER verdict=INACTIVE committed=1 out_count=0 q_target=0 q_cmd=0 q_last=0
-[A6-entry] STANDBY -> FAULT reason=PF_OUT_OF_RANGE verdict=INACTIVE committed=0 out_count=0 q_target=0 q_cmd=10 q_last=10
-[A6-entry-no-units] STANDBY -> FAULT reason=PF_OUT_OF_RANGE verdict=INACTIVE committed=0 out_count=0 q_target=0 q_cmd=0 q_last=0
-[A6-zero] FAULT -> FAULT reason=FAULT_RECOVERED verdict=INACTIVE committed=1 out_count=0 q_target=0 q_cmd=0 q_last=0
-[A7b] FAULT -> FAULT reason=FAULT_RECOVERED verdict=INACTIVE committed=1 out_count=1 q_target=5 q_cmd=5 q_last=5
-[A7] FAULT -> STANDBY reason=FAULT_RECOVERED verdict=INACTIVE committed=1 out_count=0 q_target=0 q_cmd=0 q_last=0
-[A8] STANDBY -> FAULT reason=METER_OFFLINE verdict=INACTIVE committed=0 out_count=0 q_target=0 q_cmd=0 q_last=0
-[A10] property 10k: DISABLED=2715 STANDBY=2145 RUNNING=906 FAULT=2712 BAD_CONFIG=1522 fault_dispatch=987 committed=1317 counterexamples=0
+100% tests passed, 0 tests failed out of 1
 ```
 
-The A9 sub-cases log `BAD_CONFIG` with `committed=0 out_count=0` and zero q
-for: units missing on a RUNNING entry, NaN P, `now_s == 0`, units missing on
-a carried-FAULT tick, unit count 65, unit count 0, a cycle-level BAD_CONFIG
-(safety hold window 31 s), and a LOW_POWER ramp with units missing
-(`A9-low-p-units`).
+Direct binary (`test-direct-green.log`), rc=0:
 
-Guards (code tip `6aa6e0e0`), each rc=0, logs
-`/tmp/p5-03c-pf-state-verify/guard-*.log`:
+```
+[==========] tests: 13 test(s) run.
+[  PASSED  ] 13 test(s).
+```
 
-| guard | rc | message |
-| --- | --- | --- |
-| check_no_dynamic_memory.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
-| check_stack_usage.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
-| check_alloc_null.py | 0 | No violations. |
-| check_component_boundary.py | 0 | clean. Baseline owners: none |
-| check_plane_isolation.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
-| check_open_closed_plugins.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
-| check_architecture_graph.py | 0 | clean parsed subgraph, 0 target/component cycles |
-| test_ci_architecture_guards (ctest #344) | 0 | Passed (guard selftest) |
+Raw case log (`test-direct-green.log`), verbatim:
 
-The OCP guard was red before the extraction (`guard-open-closed-before.log`,
-rc=1): `cmd/iems/iems_pf_core.c:84 => GOD_SWITCH: Monolithic switch block with
-13 cases`. `running_verdict_apply()` now owns the verdict fold: the outer
-switch has 4 cases and the helper 9, and the guard is clean.
+```
+[A1] enabled=0 core=DISABLED result=IDLE reason=(none) q=0.000 mask=0x0 ts=10000 dispatched=0
+[A2] enabled=1 core=STANDBY result=OK reason=pf:standby q=5.000 mask=0x2 ts=10000 dispatched=0
+[A3] enabled=1 core=RUNNING result=OK reason=pf:running q=1.500 mask=0x2 ts=10000 dispatched=1
+[A4-entry] enabled=1 core=FAULT result=OK reason=pf:fault q=0.000 mask=0x2 ts=10000 dispatched=0
+[A4-ramp] enabled=1 core=FAULT result=OK reason=pf:fault q=2.000 mask=0x2 ts=10000 dispatched=1
+[A5-target-0.8] enabled=1 core=STANDBY result=OK reason=pf:standby q=0.000 mask=0x2 ts=10000 dispatched=0
+[A5-target-0.97] enabled=1 core=RUNNING result=OK reason=pf:running q=1.500 mask=0x2 ts=10000 dispatched=1
+[A5-deadband-0.02] enabled=1 core=STANDBY result=OK reason=pf:standby q=10.000 mask=0x2 ts=101000 dispatched=0
+[A5-deadband-0.005] enabled=1 core=RUNNING result=OK reason=pf:running q=7.500 mask=0x2 ts=101000 dispatched=1
+[A5-pmin-2.5] enabled=1 core=STANDBY result=OK reason=pf:standby q=0.000 mask=0x2 ts=10000 dispatched=0
+[A5-pmin-0.5] enabled=1 core=STANDBY result=OK reason=pf:standby q=7.000 mask=0x2 ts=10000 dispatched=0
+[A5-hold-3] enabled=1 core=RUNNING result=OK reason=pf:running q=10.000 mask=0x2 ts=101000 dispatched=0
+[A5-hold-0] enabled=1 core=RUNNING result=OK reason=pf:running q=11.500 mask=0x2 ts=101000 dispatched=1
+[A6-idle] enabled=0 core=DISABLED result=IDLE reason=(none) q=0.000 mask=0x0 ts=10000 dispatched=0
+[A6-standby] enabled=1 core=STANDBY result=OK reason=pf:standby q=5.000 mask=0x2 ts=10000 dispatched=0
+[A6-fault] enabled=1 core=FAULT result=OK reason=pf:fault q=0.000 mask=0x2 ts=10000 dispatched=0
+[A6-badcfg] enabled=1 core=RUNNING result=BAD_CONFIG reason=(none) q=0.000 mask=0x0 ts=10000 dispatched=0
+[A7] NULL self/in/out/cfg -> BAD_CONFIG, no bits
+[A7-nan-deadband] enabled=1 core=RUNNING result=BAD_CONFIG reason=(none) q=0.000 mask=0x0 ts=10000 dispatched=0
+[A8] property 10k: OK=1914 IDLE=8086 BAD_CONFIG=0 dispatched=23 counterexamples=0
+[A11] group result=IDLE reason=group:no-economic mask=0x2 q=5.000 p=0.000 ts=10000
+```
 
-Final tree: header 144 lines, source 239, test 900, CMake 4; production code
-is 383 lines. The 1287-line code change exceeds the ticket's <800 expectation,
-carried by the 900-line test, which is smaller than the sibling
-`test_iems_pf_cycle.c` (1160 lines).
+`dispatched=1` means some `ctx->out_units[i].pct` differs from the 777.0
+sentinel. `mask=0x2` is PCS_Q only. `core=` is the post-step core state.
 
 ## Independent hand calculations
 
-Expected values come from the ticket spec, the corrected FAULT/STANDBY rules
-and the v3 order, computed with Python (`math`) before the implementation was
-run; the test asserts them with `NEAR 1e-9`. Shared PF arithmetic (ticket
-target helper, v3 strategy_pf_ctrl.c:167-204):
+Derived from the module headers and the ticket, not from a run of the
+adapter. A3/A4/A5 numbers were computed before the green build.
 
-```
-theta_target = acos(0.97)              = 0.2455655175
-qt           = 100 * tan(theta_target) = 25.0623624353
-q_tol        = min(0.5 * qt, 0.30)     = 0.30
-q_edge       = qt - q_tol              = 24.7623624353
-```
+A2 (STANDBY hold): `sigma=+1`; `qt = 10 * tan(acos(0.97)) = 2.5081`;
+`|q*sigma| = 0 <= qt`, so the decision is STANDBY/IN_BAND. The core STANDBY
+branch publishes the delivered `cycle.q_last_cmd = 5.0`, not the decision's
+ideal target. Result OK, Q=5.0, no dispatch.
 
-### A2 / A2b (STANDBY holds the delivered command)
+A3 (RUNNING dispatch):
+`qt = 100 * tan(acos(0.97)) = 25.0809`, `q_tol = min(0.5*25.0809, 0.30) = 0.30`,
+`q_ref = clip(30, -(25.0809-0.30), +(25.0809-0.30)) = 24.7809`,
+`q_target = 24.7809`. `ff = q_load - q_target = 30 - 24.7809 = 5.2191`.
+`gain_eff = clip(1.5*sqrt(acos(0.9)/acos(0.97)), 0.3, 1) = 1.0`.
+`q_fb = 1.0*(30 - 24.7809)*0.30 = 1.5657`.
+Before the first gain identification `g_use = 2.0`, so
+`m = (5.2191 + 1.5657)/2 = 3.3924`. With `q_avail=50`,
+`ramp_max = 50*0.03 = 1.5`, and `|3.3924 - 0| > 1.5` gives `q_cmd = 1.5`.
+One 100 kVA unit (`c = sqrt(100^2 - 0) = 100`, `w_c = 100`) gets
+`pct = 1.5/100*100 = 1.5`, `actual_q = 1.5`; `q_last = 1.5*max(1.0,0.5) = 1.5`.
+Result OK, Q=1.5, out_units written.
 
-A2: decision state STANDBY, `decision.q_last = 24` (the ideal target),
-`cycle.q_last_cmd = 12` (delivered), in band. The decision returns
-IN_BAND/STANDBY with q_target 24; the composition publishes
-`cycle.q_last_cmd = 12` and never dispatches or commits.
+A4 (FAULT): the entry tick does not ramp (v3 breaks out of the switch), so
+Q=0 and out_units is untouched. On the next FAULT tick with a pre-warmed
+`q_cmd_model=4.0`, the ramp applies `4.0 * 0.5 = 2.0`; one 100 kVA unit gives
+`pct = 2.0`, `actual_q = 2.0`, so Q=2.0.
 
-A2b: decision state DISABLED, `cycle.q_last_cmd = 20`. The decision returns
-STANDBY/ENABLED with its own q_last 0; the composition publishes 20. Both
-assert `q_target` 12 and 20 respectively.
+A5 mappings:
+- pf_target: `qt(0.8) = 100*tan(acos(0.8)) = 75`, `q=30` in band -> STANDBY
+  Q=0; `qt(0.97) = 25.0809`, out of band with `start_delay_s=0` -> RUNNING and
+  the same command as A3 -> Q=1.5.
+- deadband: `0.99 == 0.97 + 0.02` is not over-compensated, so the gate exits
+  to STANDBY with Q=10; with `0.005`, `0.99 > 0.975`, the soft backoff gives
+  `10*0.75 = 7.5`.
+- p_min: `|1| < 2.5` is LOW_POWER and the zero commit gives Q=0; with 0.5,
+  `|1| >= 0.5` and in-band STANDBY holds Q=7.
+- hold: `now_s=101`, `hold_since_s=100`, `hold_s=3`; `101-100=1 < 3` fires
+  HOLD, Q=`q_last_cmd=10`. With `hold_s=0` the hold gate is disabled, the
+  settled output proceeds, `q_load = 30+10 = 40`, `ff = 40-24.7809 = 15.2191`,
+  `q_fb = 1.5657`, identified `g_use = max(1.0,0.5) = 1.0`, so
+  `m = 16.7848`; the 1.5 ramp gives `q_cmd = 10+1.5 = 11.5`.
+- A11: the group has no P source, so it synthesizes IDLE with
+  `group:no-economic`; the PF step returns OK and the group merges only the Q
+  bit and Q value (Q=5, mask 0x2), leaving P/PV/PF/EV zero.
 
-### A3 (enter RUNNING, first tick dispatch)
+A8 property: 10k deterministic pseudo-random ticks over cfg, measurement,
+units, online flags, `enabled` and `auto_mode`. It asserts the result is one
+of OK/IDLE/BAD_CONFIG, no bit outside PCS_Q, finite Q, `ts_ms == clock.ts_ms`,
+zero P/PV/PF/EV fields, and same-state/same-input replay equality. Result:
+`OK=1914 IDLE=8086 BAD_CONFIG=0 ... counterexamples=0`. BAD_CONFIG is 0
+because every generated cfg/measurement value is finite and the unit array is
+always structurally valid.
 
-Input `p=100`, `q=40`, `pf=0.93`, `pf_target=0.97`, `start_delay_s=0`,
-one eligible unit `p_max=50`, `p_cur=0`, `q_avail=1000`, gain unidentified.
+## Mutation table (ticket A9)
 
-- decision: `|q*sigma| = 40 > qt`; STANDBY timer starts at `now_ms` and
-  `elapsed 0 >= delay 0` -> RUNNING, `q_target = q_edge = 24.7623624353`.
-- `on_enter`: `q_load = q_kvar + q_last_cmd = 40 + 0 = 40`; skip_overshoot=1,
-  gate timers 0, overshoot count/prev 0 (v3 :582-600).
-- gain_eff: `theta_cur = acos(0.93) = 0.3763834823`; ratio 1.5327;
-  `1.5*sqrt(ratio) = 2.07` clipped to 1.0.
-- `g_use = 2.0` (gain_ever_id false -> IEMS_PF_GAIN_MAX).
-- `ff = 40 - 24.7623624353 = 15.2376375647`
-- `q_fb = 1.0 * (40 - 24.7623624353) * 0.30 = 4.5712912694`
-- `m = (ff + q_fb) / 2.0 = 9.9044644170`; no q_avail clip (1000) and
-  `ramp_max = 1000*0.03 = 30 > 9.9044`, so no ramp.
-- allocation: `c = sqrt(50^2 - 0^2) = 50`, one unit -> `pct = m/50*100 =
-  19.808928834` -> round to one decimal 19.8 -> `actual_q = 19.8/100*50 = 9.9`.
-- dispatch scale `max(plant_gain_id=1.0, 0.5) = 1.0` -> `q_last = 9.9`.
+Each mutation was applied to the green `cmd/iems/iems_pf_strategy.c`, rebuilt,
+run with the focused ctest, then restored with `git checkout --` and rebuilt
+green. All logs are in `/tmp/p5-03b-c6-pf-verify/`.
 
-Expected and asserted: DISPATCH, committed, out_count 1, `q_target=q_cmd=9.9`,
-`out[0].pct=19.8`.
-
-The `on_enter` test sets `cycle.q_last_cmd = 5` and asserts
-`q_load_estimate == 45` after a WAIT tick. The gate WAITs because the settle
-tracker has only seeded its first sample and `|q_cmd_model| = 5 > 0.1`
-(v3 :756-765), so the gate returns before step g; only `on_enter` can have
-written `q_load`.
-
-### A4 (IN_BAND exit ignored)
-
-Input `p=100`, `q=0`, `pf=0.98`, state RUNNING, `decision.q_last=7`,
-`cycle.q_cmd_model=5`, `cycle.q_last_cmd=7`. `|0*sigma| = 0 <= qt`, so the
-decision module returns `STANDBY` with `reason=IN_BAND` (asserted directly on
-`iems_pf_evaluate`). The composition keeps the effective state RUNNING and
-writes the decision state back as RUNNING. The cycle then takes the gate WAIT
-branch as in A3 (unsettled, `|5|>0.1`), so the tick is RUNNING/WAIT,
-committed false, out_count 0, `q_target = cycle.q_last_cmd = 7`.
-
-### A5 / A5b (LOW_POWER safe ramp)
-
-A5: state RUNNING, `cycle.q_cmd_model=5`, `p=1 kW < p_min=2.5`, `pf=0.95`.
-The decision returns STANDBY/LOW_POWER. `|5| > 0.5` ->
-`apply_factor(5, 0.5) = 2.5`; unit `c = 50` -> `pct = 2.5/50*100 = 5.0` ->
-`actual_q = 5/100*50 = 2.5`; `q_last = 2.5 * max(1.0, 0.5) = 2.5`. Committed,
-out_count 1, q_target 2.5.
-
-A5b: state STANDBY, `cycle.q_cmd_model=5`, same low-P input, unit capacity
-`p_max = 6.25` chosen so every alloc pct is an exact tenth:
-
-| tick | q_cmd_model in | apply_factor(*0.5) | pct | actual_q = out |
+| # | mutation | red case(s) | ctest rc | log |
 | --- | --- | --- | --- | --- |
-| 1 | 5 | 2.5 | 40.0 | 2.5 |
-| 2 | 2.5 | 1.25 | 20.0 | 1.25 |
-| 3 | 1.25 | 0.625 | 10.0 | 0.625 |
-| 4 | 0.625 | 0.3125 -> 0 (below 0.5) | 0 | 0 |
-| 5 | 0 | zero branch, no dispatch | - | 0 |
+| a | OK path writes `PCS_Q \| PCS_P` | `test_a6_only_q_bits_and_clock` plus A2/A3/A4/A5/A8 (9 total) | 8 | `mutation-a.log` |
+| b | DISABLED returns OK with the Q bit | `test_a1_disabled_is_idle`, `test_a6_only_q_bits_and_clock`, `test_a8_property_10k` | 8 | `mutation-b.log` |
+| c | core input `q_avail_kvar = 0.0` (ctx value not passed) | `test_a3_running_dispatches`, `test_a5_hold_gate`, `test_a5_pf_target_selects_band` | 8 | `mutation-c.log` |
+| d | safety and gate `hold_s` mapped to 0 | `test_a5_hold_gate` | 8 | `mutation-d.log` |
 
-Ticks 1-4 are dispatches (committed, out_count 1, q_target = the dispatched
-model command); tick 5 is the zero commit (committed, out_count 0, units not
-needed). All five assert committed and the published q_target.
+Restore: `mutation-restored.log` -> `100% tests passed, 0 tests failed out of
+1`, rc=0.
 
-### A6 entry tick (no ramp)
+## Guards
 
-Input state STANDBY, `cycle.q_cmd_model=10`, `pf=1.2` -> decision
-FAULT/PF_OUT_OF_RANGE. The effective state is FAULT, but because the input
-state was not FAULT this is the entry tick: no `fault_step`, no dispatch, no
-commit, `q_target 0`, and the 10 kvar command is retained for the next tick's
-ramp. v3 detects the fault in the RUNNING/STANDBY case and breaks before the
-FAULT case body. Asserted: committed false, out_count 0, out array untouched.
-A second fixture with `units = NULL` proves the entry tick needs no unit array.
+All from `/tmp/iems-p5-03b-c6-pf/wt`, rc=0 each:
 
-### A6 zero branch (sticky FAULT, q = 0.2)
+| script | rc | tail |
+| --- | --- | --- |
+| `ci/scripts/check_no_dynamic_memory.py --root .` | 0 | No new violations |
+| `ci/scripts/check_stack_usage.py --root .` | 0 | No new violations |
+| `ci/scripts/check_alloc_null.py --root .` | 0 | No violations |
+| `ci/scripts/check_component_boundary.py --root .` | 0 | clean |
+| `ci/scripts/check_plane_isolation.py --root .` | 0 | No new violations |
+| `ci/scripts/check_open_closed_plugins.py --root .` | 0 | No new violations |
 
-Input state FAULT, `cycle.q_cmd_model=0.2`, `pcs_online=false`, `pf=0.95`
-(the decision recovers, but stickiness keeps FAULT). `|0.2| <= 0.5` -> zero
-branch; enabled && meter && pcs is false -> STAY. Expected and asserted:
-FAULT/INACTIVE, committed, out_count 0, q_target = q_cmd = q_last = 0
-(v3 :904-906).
+Logs: `guard-check_*.log`.
 
-### A7b (sticky FAULT ramps despite a decision recovery)
+## Deviations and open decisions
 
-Input state FAULT, `cycle.q_cmd_model=10`, `meter_online=1`, `pcs_online=1`,
-`pf=0.95`. Premise asserted directly on `iems_pf_evaluate`: the decision returns
-STANDBY/FAULT_RECOVERED. Stickiness keeps FAULT, so `fault_step` runs:
-`|10| > 0.5` -> STAY, `q_cmd = 10 * 0.5 = 5` (`|5| >= 0.5`), dispatch true
-(v3 :899-902). `dispatch_plan(q=5, q_avail=1000)`: unit `c=50`,
-`pct = 5/50*100 = 10.0`, `actual_q = 10/100*50 = 5.0`,
-`q_last = 5.0 * max(1.0, 0.5) = 5.0`. Expected and asserted: FAULT/INACTIVE,
-committed, out_count 1, q_target = q_cmd = q_last = 5.0, `out[0].pct = 10.0`,
-next decision state FAULT.
-
-### A7 (recovery only at zero)
-
-Input state FAULT, `cycle.q_cmd_model=0`, enabled=1, `meter_online=1`,
-`pcs_online=1`, `pf=0.95`. Stickiness keeps FAULT for this tick; the zero
-branch sees `enabled && meter_ok && pcs_ok` -> RECOVERED: status STANDBY,
-committed, q_target = q_cmd = q_last = 0, out_count 0, decision state STANDBY
-(v3 :923-926).
-
-## Mutations (A11, corrected set)
-
-Ten mutants, each applied alone to `cmd/iems/iems_pf_core.c`, rebuilt
-(`build_rc=0`), run with the ticket command (`ctest_rc=8`), then reverted and
-re-run green (`restore ctest rc=0`). The suite was rerun at the extraction
-commit `6aa6e0e0`; mutant j's patch moved with the RUNNING verdict block into
-`running_verdict_apply()`. Raw logs
-`/tmp/p5-03c-pf-state-verify/mutation-<id>.log`; the summary
-`/tmp/p5-03c-pf-state-verify/mutations-summary.log` is regenerated from those
-raw logs (F1), so mutant g lists exactly the three failures in its raw run.
-
-| id | mutant | expected red | observed failed tests | rc |
-| --- | --- | --- | --- | --- |
-| a | IN_BAND condition `reason == NONE` (exit used) | A4 | test_in_band_ignored | 8 |
-| b | on_enter condition inverted (`prev == RUNNING`) | A3 | test_enter_running_on_enter, test_in_band_ignored | 8 |
-| c | FAULT ramp only dispatches on RECOVERED (never) | A7b | test_fault_sticky_ramp, test_property_10k | 8 |
-| d | RECOVERED mapped to the DISABLED branch | A7 | test_fault_recovered | 8 |
-| e | cycle BAD_CONFIG writes `*st = cur` before returning | A9 | test_bad_config_rollback, test_property_10k | 8 |
-| f | FAULT stickiness removed (`effective = decision.state`) | A7b | test_fault_recovered, test_fault_sticky_ramp, test_fault_zero_branch | 8 |
-| g | entry guard made unreachable (ramp on the entry tick) | A6 entry | test_fault_entry_tick, test_meter_fault, test_property_10k | 8 |
-| h | STANDBY publishes `decision.q_target_kvar` | A2 | test_standby_hold, test_enable_standby_holds_command, test_property_10k | 8 |
-| i | LOW_POWER ramp removed (falls into the hold branch) | A5 | test_low_power_exit, test_low_power_ramp_sequence | 8 |
-| j | HOLD/WAIT report `out_count = unit_count` | invariant | test_enter_running_on_enter, test_in_band_ignored | 8 |
-
-## Deviations, spec conflicts, findings
-
-1. **FAULT semantics corrected after review.** The first composition used the
-   decision FAULT_RECOVERED exit as-is, which let a fault clear with a nonzero
-   delivered command and skip the ramp. Correction red `1a70b264`, green
-   `699bfda3`.
-2. **STANDBY and LOW_POWER corrected after review.** The first composition
-   held `decision.q_target_kvar` (the ideal) and left a 5 kvar command
-   delivered while the app reported 0 at no load. Correction red `7915a509`,
-   green `be0b2dfb`: STANDBY publishes `cycle.q_last_cmd`, and LOW_POWER
-   dispatches the half-ramp through `dispatch_plan` until zero. The ramp starts
-   on the RUNNING -> STANDBY transition tick, one tick earlier than v3, which
-   only enters the STANDBY case on the next tick; this is the ticket's rule
-   and is safer (reduction starts at no load immediately).
-3. **"out_count == count only on RUNNING dispatch" vs A6/A7b.** The FAULT ramp
-   dispatch carries `out_count = count`. Resolved in favor of the acceptance
-   criteria: `out_count == in->unit_count` on RUNNING DISPATCH/BACKOFF, a
-   successful FAULT ramp dispatch, and a successful LOW_POWER ramp dispatch;
-   0 everywhere else.
-4. **Validation clarifications applied.** `now_s == 0` is BAD_CONFIG on every
-   tick (checked up front with the NULL/non-finite checks). Units are required
-   only when the tick may dispatch: RUNNING, a FAULT tick with input state
-   FAULT (the ramp), or a LOW_POWER STANDBY tick with `|q_cmd_model| > 0.5`
-   (the safe ramp). A9 covers the RUNNING, carried-FAULT and low-P unit
-   checks; A6 entry covers the no-units entry tick.
-5. **BAD_CONFIG status field.** The ticket pins `next_state` and the zero q;
-   `status` is set to the input decision state because `next_state` is the
-   input state. No test asserts a different value.
-6. **Red-phase caveat.** In the first red phase 11 of 12 test functions were
-   red against the always-BAD_CONFIG stub; `test_bad_config_rollback` passed
-   against that stub because it happened to satisfy the rollback shape.
-   Mutation (e) shows the test catches a real rollback failure. Both
-   correction red phases are fully meaningful: 6 failures each against the
-   previous composition.
-7. **Evidence-file fix (F1).** The earlier `mutations-summary.log` was stale
-   for mutant g after a targeted rerun; it is now generated from the raw
-   `mutation-<id>.log` files after the final mutation run, and mutant g lists
-   the same three failures as its raw log.
-8. **Architecture guard fixed by extraction.** `check_open_closed_plugins.py`
-   counted the outer 4-state switch plus the nested 9-verdict switch as one
-   13-case GOD_SWITCH (rc=1 before). `running_verdict_apply()` owns the verdict
-   fold now: outer 4, helper 9. Behavior is byte-identical (same 15 tests, same
-   10k class counts, 0 counterexamples). `test_ci_architecture_guards` and
-   `check_architecture_graph.py` also pass.
-
+- Diff size is 794 added lines, above the ticket's "<400" expectation: 178
+  lines of adapter/header, 4 CMake registration lines, and 612 lines of the
+  13-case acceptance suite (including the 10k property and the group vector).
+  The non-test change is 182 lines.
+- A7 non-finite cfg is handled by the core, not by an adapter-side validator:
+  a NaN `pf_deadband` is rejected by the RUNNING safety config (BAD_CONFIG).
+  In STANDBY the core does not read the deadband, so the same NaN yields
+  STANDBY, matching the core contract. The ticket allowed "core or mapping".
+- The ticket mandates a static `iems_strategy_t`; one process can therefore
+  expose only one PF context through `iems_pf_strategy()`.
+- `ts_ms` is set from the port clock on IDLE and BAD_CONFIG as well as OK.
+  Non-OK outputs carry no bits and the group ignores them.
+- The first A5-hold-0 hand calculation used the pre-identification effective
+  gain (2.0) and expected 8.5. The core uses `max(plant_gain_id, 0.5)=1.0`
+  once the gain is identified (`gain_ever_id=true`), so the spec-derived
+  value is 11.5; the test asserts 11.5 and the arithmetic is above.
+- No core/port/group file was modified. No v3 trajectory diff, no config
+  loading, no coordinator wiring, no per-PCS port output (out of scope).
