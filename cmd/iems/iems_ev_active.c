@@ -129,20 +129,34 @@ iems_ev_active_decision_t iems_ev_active_evaluate(const iems_ev_active_cfg_t *cf
         }
     }
 
-    if (in->cp_current_kw <= EV_ACTIVE_CP_PRESENT_KW) {
-        if (!decision.next_state.exit_trigger) {
-            decision.next_state.exit_trigger = true;
-            decision.next_state.exit_since_ms = in->now_ms;
-        }
-        if (in->now_ms >= decision.next_state.exit_since_ms &&
-            in->now_ms - decision.next_state.exit_since_ms >= cfg->exit_delay_ms) {
+    /* v3's overload arm breaks out of the switch, skipping the exit block. */
+    if (!in->grid_overload) {
+        if (in->cp_current_kw <= EV_ACTIVE_CP_PRESENT_KW) {
+            if (!decision.next_state.exit_trigger) {
+                decision.next_state.exit_trigger = true;
+                decision.next_state.exit_since_ms = in->now_ms;
+            }
+            if (in->now_ms >= decision.next_state.exit_since_ms &&
+                in->now_ms - decision.next_state.exit_since_ms >= cfg->exit_delay_ms) {
+                decision.next_state.exit_trigger = false;
+                target = cfg->min_limit_kw;
+                decision.to_inactive = true;
+                decision.reason = IEMS_EV_ACTIVE_VEHICLE_GONE;
+            }
+        } else {
             decision.next_state.exit_trigger = false;
-            target = cfg->min_limit_kw;
-            decision.to_inactive = true;
-            decision.reason = IEMS_EV_ACTIVE_VEHICLE_GONE;
         }
-    } else {
-        decision.next_state.exit_trigger = false;
+    }
+
+    /* Extreme finite inputs can overflow to +/-inf; the ticket's target-finite
+     * invariant makes that BAD_CONFIG with the input state preserved. */
+    if (!isfinite(target)) {
+        decision.status = IEMS_EV_ACTIVE_BAD_CONFIG;
+        decision.target_kw = 0.0;
+        decision.to_inactive = false;
+        decision.reason = IEMS_EV_ACTIVE_DEADBAND;
+        decision.next_state = *prev;
+        return decision;
     }
 
     decision.next_state.prev_target_kw = target;

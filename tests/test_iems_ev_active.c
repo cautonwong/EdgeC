@@ -255,6 +255,33 @@ static void test_a6_overload(void **unused) {
     assert_close(d.target_kw, 50.0);
 }
 
+/* A6b: v3's overload arm breaks out of the switch before the exit block, so
+ * an overload tick neither starts nor fires the vehicle-gone latch. */
+static void test_a6_overload_skips_exit(void **unused) {
+    (void)unused;
+    iems_ev_active_cfg_t cfg = cfg_default();
+    iems_ev_active_state_t st = state_make(100.0);
+    st.exit_trigger = true;
+    st.exit_since_ms = 0;
+
+    iems_ev_active_input_t in = input(1.0, 104, 1050, 1000, 850, 10000);
+    in.grid_overload = true;
+    iems_ev_active_decision_t d = step("A6-exit-overload", &cfg, &st, in);
+    assert_int_equal(d.status, IEMS_EV_ACTIVE_OK);
+    assert_int_equal(d.reason, IEMS_EV_ACTIVE_OVERLOAD);
+    assert_close(d.target_kw, 50.0);
+    assert_false(d.to_inactive);
+    assert_true(d.next_state.exit_trigger);
+    assert_int_equal(d.next_state.exit_since_ms, 0);
+
+    /* The next non-overload tick resumes the exit and fires at 10000 ms. */
+    in.grid_overload = false;
+    d = step("A6-exit-resume", &cfg, &d.next_state, in);
+    assert_int_equal(d.reason, IEMS_EV_ACTIVE_VEHICLE_GONE);
+    assert_true(d.to_inactive);
+    assert_close(d.target_kw, 50.0);
+}
+
 /* A7: BESS active + grid unstable blocks up even with the timer long expired. */
 static void test_a7_adjust_disabled(void **unused) {
     (void)unused;
@@ -473,6 +500,33 @@ static void test_bad_config(void **unused) {
     bad.max_grid_kw = INFINITY;
     expect_bad("BAD-maxgrid-inf", &cfg, &st, &bad);
 
+    /* Finite inputs whose arithmetic overflows must also be BAD_CONFIG;
+     * the target-finite invariant otherwise breaks with +/-inf targets. */
+    cfg = cfg_default();
+    cfg.max_limit_kw = 1e308;
+    st = state_make(100.0);
+    st.up_trigger = true;
+    st.up_since_ms = 0;
+    bad = input(1e308, 1e308, -1e308, 1e308, 0, 8000);
+    expect_bad("BAD-overflow-up", &cfg, &st, &bad);
+
+    cfg = cfg_default();
+    cfg.add_threshold_kw = 1e308;
+    cfg.reduce_threshold_kw = 1e308;
+    st = state_make(100.0);
+    st.down_trigger = true;
+    st.down_since_ms = 0;
+    bad = input(6e307, 1.7e308, 0, 0, 0, 60000);
+    expect_bad("BAD-overflow-down", &cfg, &st, &bad);
+
+    cfg = cfg_default();
+    cfg.max_limit_kw = 1e308;
+    st = state_make(100.0);
+    st.up_trigger = true;
+    st.up_since_ms = 0;
+    bad = input(100, 104, 1e308, -1e308, 0, 8000);
+    expect_bad("BAD-overflow-neg-up", &cfg, &st, &bad);
+
     /* A NULL state is the zero state, not a rejection: p_diff 4 < add 5
      * latches UP from prev 0 -> WAITING_UP, target 0. */
     cfg = cfg_default();
@@ -507,6 +561,7 @@ static void test_property_10k(void **unused) {
     int unstable_ticks = 0;
     int backwards = 0;
     int exits = 0;
+    int rollback_guard_ticks = 0;
     int reason_counts[8] = {0};
 
     for (int tick = 0; tick < 10000; tick++) {
@@ -527,6 +582,13 @@ static void test_property_10k(void **unused) {
         }
         now = in.now_ms;
 
+        if ((st.up_trigger && in.now_ms < st.up_since_ms) ||
+            (st.down_trigger && in.now_ms < st.down_since_ms) ||
+            (st.exit_trigger && in.now_ms < st.exit_since_ms) ||
+            in.now_ms < st.stable_since_ms) {
+            rollback_guard_ticks++;
+        }
+
         iems_ev_active_decision_t d = iems_ev_active_evaluate(&cfg, &st, &in);
         if (in.grid_overload) overload_ticks++;
         if (in.bess_active && !in.grid_power_stable) unstable_ticks++;
@@ -535,7 +597,11 @@ static void test_property_10k(void **unused) {
         bool bad = d.status != IEMS_EV_ACTIVE_OK || d.next_state.prev_target_kw != d.target_kw ||
                    (d.next_state.up_trigger && d.next_state.down_trigger) ||
                    !isfinite(d.target_kw) || !isfinite(d.next_state.prev_target_kw) ||
-                   d.next_state.exit_trigger != (in.cp_current_kw <= 1.0 && !d.to_inactive) ||
+                   (in.grid_overload
+                        ? d.reason != IEMS_EV_ACTIVE_OVERLOAD || d.to_inactive ||
+                              d.next_state.exit_trigger != st.exit_trigger ||
+                              d.next_state.exit_since_ms != st.exit_since_ms
+                        : d.next_state.exit_trigger != (in.cp_current_kw <= 1.0 && !d.to_inactive)) ||
                    (!d.to_inactive && d.reason == IEMS_EV_ACTIVE_VEHICLE_GONE);
         if (d.to_inactive) {
             exits++;
@@ -577,6 +643,11 @@ static void test_property_10k(void **unused) {
     assert_true(unstable_ticks > 0);
     assert_true(backwards > 0);
     assert_true(exits > 0);
+    assert_true(rollback_guard_ticks > 0);
+    assert_true(reason_counts[IEMS_EV_ACTIVE_DEADBAND] > 0);
+    assert_true(reason_counts[IEMS_EV_ACTIVE_STABLE] > 0);
+    assert_true(reason_counts[IEMS_EV_ACTIVE_UP] > 0);
+    assert_true(reason_counts[IEMS_EV_ACTIVE_DOWN] > 0);
 }
 
 int main(void) {
@@ -587,6 +658,7 @@ int main(void) {
         cmocka_unit_test(test_a4_down_midpoint),
         cmocka_unit_test(test_a5_down_min_clamp),
         cmocka_unit_test(test_a6_overload),
+        cmocka_unit_test(test_a6_overload_skips_exit),
         cmocka_unit_test(test_a7_adjust_disabled),
         cmocka_unit_test(test_a8_vehicle_gone),
         cmocka_unit_test(test_a9_clock_backwards),

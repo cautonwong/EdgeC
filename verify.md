@@ -225,3 +225,37 @@ property: 10000 ticks ... 0 violations
 Mutation (drop `input_finite`) red on `test_bad_config`, restored 12/12 rc=0.
 Five guards on the fixed tree: all rc=0. Logs under
 `/tmp/p5-03c-ev-active-verify/fix-input-*.log` and `mutation-g.log`.
+
+## Post-interrogation fix 2026-11-28: overflow and overload-exit parity
+
+Interrogation confirmed one invariant breach and one v3 parity miss:
+
+1. [High, invariant] Finite inputs can overflow the target arithmetic to
+   +/-inf (1e308 - -1e308, 1e308 + 1e308, or (-1e308 - 1e308) * ratio), and
+   the tick returned OK with target inf and a poisoned next_state. The ticket
+   requires BAD_CONFIG with the input state unchanged. Red first:
+   `BAD-overflow-up -> status=0 target=inf ... next_prev=inf`. Added an
+   `isfinite(target)` guard before the write-back; all three overflow vectors
+   now return BAD_CONFIG and preserve the state.
+2. [Parity] v3's overload arm `break` at strategy_chargingpile.c:719 exits the
+   switch before the exit block, so an overload tick neither starts nor fires
+   the vehicle-gone latch. EdgeC ran the exit check on overload ticks. Red
+   first: `A6-exit-overload ... inactive=1 reason=7`; now reason OVERLOAD,
+   inactive 0, exit latch unchanged, and the next non-overload tick fires it.
+
+The property oracle was updated to the v3 ordering (overload ticks must be
+OVERLOAD, to_inactive false, exit state unchanged) and now asserts per-reason
+counts (DEADBAND/STABLE/UP/DOWN) plus at least one rollback-guard tick.
+
+Mutations (red, restored 13/13):
+
+```
+h_drop_overflow_check  FAILED test_bad_config
+i_exit_on_overload     FAILED test_a6_overload_skips_exit, test_property_10k
+```
+
+Green property: 10000 ticks, overload=1270, exits=339, reasons
+DEADBAND=1292 OVERLOAD=1270 UP=18 WAITING_UP=655 DOWN=43 WAITING_DOWN=5511
+STABLE=872 VEHICLE_GONE=339, 0 violations. Ticket rules 6/8, the invariants
+and the A6/A10b/A11 vectors were corrected. Logs under
+`/tmp/p5-03c-ev-active-verify/fix-overflow-*.log` and `mutation2-*.log`.

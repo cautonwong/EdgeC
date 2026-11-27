@@ -33,14 +33,20 @@
  *   min_limit_kw) (v3:760-765).
  * - Otherwise the else arm clears up/down and sets stable once
  *   now - stable_since >= stable_delay (10000 ms in v3:774).
- * - Exit (v3:783-806): cp_current_kw <= 1.0 latches exit; once
- *   now - exit_since >= exit_delay (10000 ms in v3:791) the tick reports
- *   to_inactive, target = min_limit_kw and reason VEHICLE_GONE, overriding
- *   the branch reason. cp_current_kw > 1.0 clears the exit latch.
- * - next_state.prev_target_kw always receives target_kw (v3:807/813).
+ * - Exit (v3:783-806, after up/down/deadband only): cp_current_kw <= 1.0
+ *   latches exit; once now - exit_since >= exit_delay (10000 ms in v3:791)
+ *   the tick reports to_inactive, target = min_limit_kw and reason
+ *   VEHICLE_GONE, overriding the branch reason. cp_current_kw > 1.0 clears
+ *   the exit latch. v3's overload arm breaks at :719 and skips this block, so
+ *   an overload tick neither starts nor fires the exit latch.
+ * - next_state.prev_target_kw always receives target_kw on OK ticks (v3:807/813).
  * A backwards clock (now_ms < since) never fires a delay and never refreshes
- * since, but a latch edge still writes since = now; v3's uint32 wrap is not
- * migrated.
+ * the up/down/exit since, but a latch edge still writes since = now. The
+ * up/down/overload arms still write stable_since_ms = now unconditionally
+ * (v3:703/724/748), even on a backwards tick; that only delays STABLE. v3's
+ * uint32 wrap is not migrated. A finite-input arithmetic overflow (target
+ * becomes +/-inf) returns BAD_CONFIG with the input state unchanged, keeping
+ * the target-finite invariant.
  *
  * Validation (ticket rule 1 and the target-finite invariant): a NULL cfg or
  * in, a negative or non-finite min/max, max < min, any non-finite
