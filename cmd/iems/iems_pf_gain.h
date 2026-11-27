@@ -16,11 +16,15 @@
  *   dq = q_pcc - q_pcc_prev; non-finite     -> reject
  *   g_raw = -dq / dm
  *   g_raw < MIN, g_raw > MAX or non-finite  -> reject
- *   plant_gain_id = ALPHA * g_raw + (1 - ALPHA) * plant_gain_id
+ *   prev = gain_ever_id ? plant_gain_id : INIT (v3 :948, 1.0)
+ *   plant_gain_id = ALPHA * g_raw + (1 - ALPHA) * prev
  *
  * A reject leaves the state byte-for-byte unchanged, gain_ever_id included.
  * The exact boundaries |dm| == DM_MIN, g_raw == MIN and g_raw == MAX are
- * accepted: v3 compares with strict < and >.
+ * accepted: v3 compares with strict < and >. gain_ever_id is the "gain was
+ * ever identified" switch: a zero-initialized state and
+ * iems_pf_gain_state_init() behave identically until the first accepted
+ * update, so the caller only has to zero-initialize.
  *
  * effective gain (v3 g_pred, strategy_pf_ctrl.c:243-246): MAX until the first
  * accepted update; afterwards max(plant_gain_id, MIN). A non-finite

@@ -47,15 +47,16 @@ static bool running_verdict_apply(const iems_pf_cycle_decision_t *cycle, size_t 
         case IEMS_PF_CYCLE_WAIT:
         case IEMS_PF_CYCLE_NO_DISPATCH:
             d->verdict = cycle->verdict;
-            d->q_target_kvar = cycle->q_last_cmd;
+            d->q_target_kvar = cycle->q_cmd_model;
             return true;
         case IEMS_PF_CYCLE_STANDBY:
             d->status = IEMS_PF_STATE_STANDBY;
-            d->q_target_kvar = cycle->q_last_cmd;
+            d->q_target_kvar = cycle->q_cmd_model;
             cur->decision.state = IEMS_PF_STATE_STANDBY;
             return true;
         case IEMS_PF_CYCLE_FAULT:
             d->status = IEMS_PF_STATE_FAULT;
+            d->q_target_kvar = cycle->q_cmd_model;
             cur->decision.state = IEMS_PF_STATE_FAULT;
             return true;
         case IEMS_PF_CYCLE_INACTIVE:
@@ -118,15 +119,19 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
 
     switch (effective) {
         case IEMS_PF_STATE_DISABLED:
+            /* Rule 3: a disabled or no-output tick clears the carried command,
+             * so a re-enable cannot republish stale Q. */
             d.status = IEMS_PF_STATE_DISABLED;
+            cur.cycle.q_cmd_model = 0.0;
+            cur.cycle.q_last_cmd = 0.0;
             cur.decision.state = IEMS_PF_STATE_DISABLED;
             break;
         case IEMS_PF_STATE_STANDBY:
             d.status = IEMS_PF_STATE_STANDBY;
             cur.decision.state = IEMS_PF_STATE_STANDBY;
             if (decision.reason != IEMS_PF_REASON_LOW_POWER) {
-                /* Hold the delivered command, not the decision's ideal target. */
-                d.q_target_kvar = cur.cycle.q_last_cmd;
+                /* Hold the model command; q_last_cmd is telemetry only. */
+                d.q_target_kvar = cur.cycle.q_cmd_model;
                 break;
             }
             if (fabs(cur.cycle.q_cmd_model) <= IEMS_PF_MIN_ABS_Q) {
@@ -147,8 +152,9 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
                     return bad_config(&saved);
                 }
                 if (dispatch.dispatch_ok == 0) {
-                    /* Ramp delivery failed: keep the old feedback and publish it. */
-                    d.q_target_kvar = cur.cycle.q_last_cmd;
+                    /* Ramp delivery failed: keep the old feedback and publish
+                     * its model command. */
+                    d.q_target_kvar = cur.cycle.q_cmd_model;
                     break;
                 }
                 cur.cycle.q_cmd_model = dispatch.q_cmd_model;
@@ -162,7 +168,9 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
             d.status = IEMS_PF_STATE_FAULT;
             if (!fault_ramp) {
                 /* v3 detects the fault and breaks out of the state switch;
-                 * the ramp starts on the next tick. */
+                 * the ramp starts on the next tick. Entry publishes the held
+                 * model command, not 0 (rule 5). */
+                d.q_target_kvar = cur.cycle.q_cmd_model;
                 cur.decision.state = IEMS_PF_STATE_FAULT;
                 break;
             }

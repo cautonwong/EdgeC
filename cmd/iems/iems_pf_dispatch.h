@@ -12,11 +12,13 @@
  *   q_last_cmd  = q_cmd_model * dispatch_scale(gain)
  *   max_abs_pct = alloc.max_abs_pct
  *
- * dispatch_scale(gain) = max(plant_gain_id, 0.5); v3 initializes the plant
- * gain to 1.0 (strategy_pf_ctrl.c:948) and uses this clamp at :433-437, not
- * the pre-identification effective gain (2.0) that the command feedforward
- * uses. A NULL gain reads as that initialized state (1.0); a non-finite
- * plant_gain_id reads as the 0.5 floor.
+ * dispatch_scale(gain) = gain_ever_id ? max(plant_gain_id, 0.5) : 1.0; v3
+ * initializes the plant gain to 1.0 (strategy_pf_ctrl.c:948) and uses this
+ * clamp at :433-437, not the pre-identification effective gain (2.0) that the
+ * command feedforward uses. gain_ever_id false (including a zero-initialized
+ * or stale plant_gain_id) reads as that initialized state; a NULL gain reads
+ * the same way. An identified but non-finite plant_gain_id reads as the 0.5
+ * floor.
  *
  * OK and NO_DISPATCH carry the alloc result through (NO_DISPATCH's actual_q
  * and max_abs_pct are 0, so both commands are 0) and scale by dispatch_scale.
