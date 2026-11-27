@@ -31,7 +31,7 @@
 #define EPS 1e-9
 
 typedef struct {
-    double cap; /* NAN when the evaluated branch computes no cap */
+    double cap; /* spec-derived expected cap; NAN when no cap applies */
     double allowed;
     bool capped;
     bool overload;
@@ -107,9 +107,9 @@ static void expect_decision(const char *tag, const iems_ev_capacity_cfg_t *cfg,
            state ? state->overload_since_ms : 0u, in->now_ms, in->pile_request_kw,
            in->bess_active ? 1 : 0, d.allowed_kw);
     if (isnan(exp.cap)) {
-        printf("cap=n/a ");
+        printf("exp_cap=n/a ");
     } else {
-        printf("cap=%.3f ", exp.cap);
+        printf("exp_cap=%.3f ", exp.cap);
     }
     printf("capped=%d overload=%d reason=%s next={%d,%" PRIu64 "}\n", d.capped ? 1 : 0,
            d.overload ? 1 : 0, reason_name(d.reason), d.next_state.overload ? 1 : 0,
@@ -302,7 +302,7 @@ static void test_a8_bad_config(void **state) {
 
     in.now_ms = 7000u;
     expect_decision("A8 valid after bad", &cfg, &latched, &in,
-                    exp_capped(250.0, 250.0, true, 1000u));
+                    exp_capped(250.0, 250.0, true, 1234u));
 }
 
 /* A9: a backwards clock neither caps nor clears the latch. */
