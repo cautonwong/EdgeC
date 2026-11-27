@@ -122,6 +122,19 @@ iems_pf_alloc_status_t iems_pf_alloc_plan(const iems_pf_alloc_unit_t *units, siz
         }
     }
 
+    /* Capacity exists but every participating unit failed: a typed status, so
+     * the caller cannot mistake this for a successful zero plan. */
+    if (dispatch_ok == 0) {
+        result->status = IEMS_PF_ALLOC_NO_DISPATCH;
+        result->available_q = q;
+        result->actual_q = 0.0;
+        result->max_abs_pct = 0.0;
+        result->dispatch_ok = 0;
+        result->dispatch_failed = dispatch_failed;
+        result->clipped = clipped;
+        return IEMS_PF_ALLOC_NO_DISPATCH;
+    }
+
     double actual_q = 0.0;
     double max_abs_pct = 0.0;
     for (size_t i = 0; i < count; i++) {
