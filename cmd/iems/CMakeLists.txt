@@ -55,6 +55,7 @@ add_library(iems_app_lib STATIC
     iems_pf_gate.c
     iems_pf_cycle.c
     iems_pf_core.c
+    iems_pf_strategy.c
     iems_ev_overload.c
     iems_ev_trigger.c
     iems_ev_active.c
