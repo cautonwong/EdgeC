@@ -347,6 +347,7 @@ static void test_convergence_exit(void **state) {
     assert_double_near(d.target.q_need, 0.0, EPS);
     assert_int_equal(d.next_state.gate.hold_since_s, 0);
     assert_int_equal(d.next_state.gate.settle_since_s, 0);
+    assert_double_near(d.next_state.q_load_estimate, 10.0, EPS); /* v3 :734 */
     assert_true(out_untouched(&f));
 }
 
@@ -366,6 +367,39 @@ static void test_hold(void **state) {
     iems_pf_cycle_decision_t d = run_step("A4", &st, &cfg, &f.in);
     check_verdict("A4", &d, IEMS_PF_CYCLE_HOLD);
     check_no_commit("A4", &d, 10.0, 10.0);
+    assert_int_equal(d.next_state.gate.hold_since_s, 99);
+    assert_true(out_untouched(&f));
+}
+
+/* A4b: cfg.gate.hold_s is the single hold source. A stale safety.hold_s = 31
+ * must not turn a reachable safety step into BAD_CONFIG, and the gate window
+ * still holds. */
+static void test_hold_single_source(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f);
+    iems_pf_cycle_cfg_t cfg = base_cfg();
+    cfg.safety.hold_s = 31;
+    cfg.gate.hold_s = 3;
+
+    /* No gate hold: the step reaches safety; the override feeds hold_s=3. */
+    iems_pf_cycle_state_t st = base_state();
+    st.q_last_cmd = 100.0;
+    st.skip_overshoot = true;
+    iems_pf_cycle_decision_t d = run_step("A4b-config", &st, &cfg, &f.in);
+    check_verdict("A4b-config", &d, IEMS_PF_CYCLE_DISPATCH);
+    assert_int_equal(d.safety_action, IEMS_PF_SAFETY_NORMAL);
+
+    /* Gate hold open: the gate still wins before safety is consulted. */
+    fixture_init(&f);
+    st = base_state();
+    st.gain.have_prev = true;
+    st.gain.prev_q = 1.0;
+    st.q_cmd_model = 10.0;
+    st.q_last_cmd = 10.0;
+    st.gate.hold_since_s = 99;
+    d = run_step("A4b-hold", &st, &cfg, &f.in);
+    check_verdict("A4b-hold", &d, IEMS_PF_CYCLE_HOLD);
     assert_int_equal(d.next_state.gate.hold_since_s, 99);
     assert_true(out_untouched(&f));
 }
@@ -581,6 +615,36 @@ static void test_noresp_fault(void **state) {
     assert_true(out_untouched(&f));
 }
 
+/* A9b: an accepted identification (g_raw 0.6, plant 0.92) must reach safety
+ * as id_updated=true: the no-response count 3 resets to 0 and the pair
+ * samples refresh. */
+static void test_id_updated_wiring(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f);
+    f.in.q_kvar = -6.0;
+    f.in.q_pcc = -6.0;
+    iems_pf_cycle_cfg_t cfg = base_cfg();
+    iems_pf_cycle_state_t st = base_state();
+    settle_at(&st, -6.0);
+    st.safety.noresp_count = 3;
+    st.q_cmd_model = 10.0;
+    st.q_last_cmd = 0.0;
+    st.q_cmd_model_prev = 0.0;
+    st.q_pcc_prev_eval = 0.0;
+    st.gain_id_ready = true;
+    st.skip_overshoot = true;
+
+    iems_pf_cycle_decision_t d = run_step("A9b", &st, &cfg, &f.in);
+    check_verdict("A9b", &d, IEMS_PF_CYCLE_DISPATCH);
+    assert_int_equal(d.safety_action, IEMS_PF_SAFETY_NORMAL);
+    assert_int_equal(d.next_state.safety.noresp_count, 0); /* id_updated clears it */
+    assert_double_near(d.next_state.gain.plant_gain_id, 0.92, EPS);
+    assert_true(d.next_state.gain.gain_ever_id);
+    assert_double_near(d.next_state.q_cmd_model_prev, 10.0, EPS);
+    assert_double_near(d.next_state.q_pcc_prev_eval, -6.0, EPS);
+}
+
 /* A12e: the first tick (gain_id_ready false) must not identify the gain even
  * when dm/dq would satisfy the delta method (g_raw 0.5 -> 0.9). */
 static void test_first_tick_no_identify(void **state) {
@@ -691,8 +755,9 @@ static void test_bad_config(void **state) {
     cfg.gate.settle_max_s = 0;
     expect_bad_config("A10-gate", &st, &late_before, &cfg, &f.in, &f);
 
-    /* Late BAD_CONFIG: the safety config rejects hold_s > 30; the gate has to
-     * proceed first (out-of-band), so the rollback also covers q_load. */
+    /* Late BAD_CONFIG: the gate hold window rejects > 30 (it is the single
+     * hold source); the gate has to proceed first (out-of-band), so the
+     * rollback also covers q_load. */
     fixture_init(&f);
     f.in.q_kvar = 90.0;
     f.in.q_pcc = 90.0;
@@ -701,7 +766,8 @@ static void test_bad_config(void **state) {
     st.q_cmd_model = 10.0;
     late_before = st;
     cfg = base_cfg();
-    cfg.safety.hold_s = 31;
+    cfg.safety.hold_s = 3;
+    cfg.gate.hold_s = 31;
     expect_bad_config("A10-safety", &st, &late_before, &cfg, &f.in, &f);
 
     /* Late BAD_CONFIG: the command config rejects ramp_ratio 0; by then the
@@ -1009,8 +1075,10 @@ static void test_property_10k(void **state) {
             }
         }
         if (d.verdict == IEMS_PF_CYCLE_DISPATCH || d.verdict == IEMS_PF_CYCLE_BACKOFF ||
-            d.verdict == IEMS_PF_CYCLE_NO_DISPATCH || d.verdict == IEMS_PF_CYCLE_FAULT) {
-            /* Every FAULT comes after the q_load refresh in this composer. */
+            d.verdict == IEMS_PF_CYCLE_NO_DISPATCH || d.verdict == IEMS_PF_CYCLE_FAULT ||
+            d.verdict == IEMS_PF_CYCLE_STANDBY) {
+            /* Every path past the gate refreshes q_load, including the
+             * convergence exit (v3 :734). */
             if (st.q_load_estimate != f.in.q_pcc + old.q_last_cmd) {
                 note_violation(&violations, i, "q_load is not q_pcc + old q_last_cmd");
             }
@@ -1079,20 +1147,14 @@ static void test_property_10k(void **state) {
 
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_inactive),
-        cmocka_unit_test(test_on_enter),
-        cmocka_unit_test(test_convergence_exit),
-        cmocka_unit_test(test_hold),
-        cmocka_unit_test(test_normal_dispatch),
-        cmocka_unit_test(test_normal_no_ramp),
-        cmocka_unit_test(test_command_prev_is_model),
-        cmocka_unit_test(test_overshoot_standby),
-        cmocka_unit_test(test_backoff),
-        cmocka_unit_test(test_normal_fault),
-        cmocka_unit_test(test_noresp_fault),
-        cmocka_unit_test(test_first_tick_no_identify),
-        cmocka_unit_test(test_bad_config),
-        cmocka_unit_test(test_property_10k),
+        cmocka_unit_test(test_inactive),           cmocka_unit_test(test_on_enter),
+        cmocka_unit_test(test_convergence_exit),   cmocka_unit_test(test_hold),
+        cmocka_unit_test(test_hold_single_source), cmocka_unit_test(test_normal_dispatch),
+        cmocka_unit_test(test_normal_no_ramp),     cmocka_unit_test(test_command_prev_is_model),
+        cmocka_unit_test(test_overshoot_standby),  cmocka_unit_test(test_backoff),
+        cmocka_unit_test(test_normal_fault),       cmocka_unit_test(test_noresp_fault),
+        cmocka_unit_test(test_id_updated_wiring),  cmocka_unit_test(test_first_tick_no_identify),
+        cmocka_unit_test(test_bad_config),         cmocka_unit_test(test_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

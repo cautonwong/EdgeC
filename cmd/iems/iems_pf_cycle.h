@@ -25,13 +25,15 @@
  *      input P/Q; in_band = |q_kvar * sigma| <= qt
  *   e. settle_track(q_pcc)
  *   f. gate    = iems_pf_gate_step() with in_band, over_compensated, settled,
- *      predicted landing inside the band. The gate owns hold: TO_STANDBY,
- *      HOLD, WAIT_SETTLE and BAD_CONFIG return here.
+ *      predicted landing inside the band. The gate owns hold: TO_STANDBY
+ *      refreshes q_load_estimate = q_pcc + q_last_cmd (v3 :734) and returns;
+ *      HOLD, WAIT_SETTLE and BAD_CONFIG also return here.
  *   g. q_load_estimate = q_pcc + q_last_cmd (old feedback, v3 :766-768)
  *   h. gain update only when gain_id_ready (v3 :551,771); id_updated
- *   i. safety  = iems_pf_safety_step() with last_dispatch_s = 0, so the
- *      gate's hold stays the only hold (v3 :749-752,774-802). FAULT returns
- *      before the pair refresh, exactly like v3's break at :788.
+ *   i. safety  = iems_pf_safety_step() with last_dispatch_s = 0 and
+ *      hold_s = cfg->gate.hold_s, so the gate's window is the single hold
+ *      source (v3 :749-752,774-802). FAULT returns before the pair refresh,
+ *      exactly like v3's break at :788.
  *   j. pair refresh when id_updated or |q_cmd_model - q_cmd_model_prev| <=
  *      STEP_MIN_Q; then gain_id_ready = true unconditionally (v3 :798-802)
  *   k. BACKOFF (safety action): q_cmd = safety.q_cmd_next; refresh the
@@ -100,9 +102,10 @@ typedef struct {
 } iems_pf_cycle_state_t;
 
 typedef struct {
-    iems_pf_safety_cfg_t safety;   /* pf target/deadband, hold, backoff factor */
+    iems_pf_safety_cfg_t safety;   /* pf target/deadband, backoff factor; hold_s is
+                                    * overridden from gate.hold_s at step i */
     iems_pf_command_cfg_t command; /* ramp ratio, feedback derate */
-    iems_pf_gate_cfg_t gate;       /* hold window, settle cap */
+    iems_pf_gate_cfg_t gate;       /* hold window (single hold source), settle cap */
 } iems_pf_cycle_cfg_t;
 
 typedef struct {

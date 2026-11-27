@@ -90,6 +90,7 @@ iems_pf_cycle_decision_t iems_pf_cycle_step(iems_pf_cycle_state_t *st,
     st->gate = gate.next_state;
     switch (gate.action) {
         case IEMS_PF_GATE_TO_STANDBY:
+            st->q_load_estimate = in->q_pcc + st->q_last_cmd; /* v3 :734 */
             d.verdict = IEMS_PF_CYCLE_STANDBY;
             return finish(d, st);
         case IEMS_PF_GATE_HOLD:
@@ -122,7 +123,12 @@ iems_pf_cycle_decision_t iems_pf_cycle_step(iems_pf_cycle_state_t *st,
         .now_s = in->now_s,
         .last_dispatch_s = 0, /* the gate owns hold; keeps safety's hold branch off */
     };
-    iems_pf_safety_decision_t safety = iems_pf_safety_step(&st->safety, &cfg->safety, &sample);
+    /* The gate owns hold. Feed its window to the safety step so one field is
+     * the single source; saturate an oversized gate window so the safety
+     * config check still rejects it instead of wrapping. */
+    iems_pf_safety_cfg_t safety_cfg = cfg->safety;
+    safety_cfg.hold_s = cfg->gate.hold_s > UINT32_MAX ? UINT32_MAX : (uint32_t)cfg->gate.hold_s;
+    iems_pf_safety_decision_t safety = iems_pf_safety_step(&st->safety, &safety_cfg, &sample);
     d.safety_action = safety.action;
     if (safety.action == IEMS_PF_SAFETY_BAD_CONFIG) {
         *st = saved;
