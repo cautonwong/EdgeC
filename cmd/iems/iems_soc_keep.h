@@ -9,15 +9,16 @@
  *
  * State machine (at most one transition per evaluation):
  *
- *   from        condition                             to
- *   INACTIVE    soc < active_soc_pct, delay_on_ms > 0 PENDING_ON
- *   INACTIVE    soc < active_soc_pct, delay_on_ms = 0 ACTIVE
- *   PENDING_ON  soc >= active_soc_pct                 INACTIVE (condition gone)
- *   PENDING_ON  soc < active, elapsed >= delay_on     ACTIVE
- *   ACTIVE      soc >= inactive_soc_pct, delay_off > 0 PENDING_OFF
- *   ACTIVE      soc >= inactive_soc_pct, delay_off = 0 INACTIVE
- *   PENDING_OFF soc < inactive_soc_pct                ACTIVE (condition gone)
- *   PENDING_OFF soc >= inactive, elapsed >= delay_off INACTIVE
+ *   from        condition                              to
+ *   INACTIVE    soc < active_soc_pct                   PENDING_ON
+ *   PENDING_ON  soc >= active_soc_pct                  INACTIVE (condition gone)
+ *   PENDING_ON  soc < active, elapsed >= delay_on      ACTIVE
+ *   ACTIVE      soc >= inactive_soc_pct                PENDING_OFF
+ *   PENDING_OFF soc < inactive_soc_pct                 ACTIVE (condition gone)
+ *   PENDING_OFF soc >= inactive, elapsed >= delay_off  INACTIVE
+ *
+ * delay_on_ms and delay_off_ms must be > 0; a zero delay would skip the
+ * pending state and break the invariant, so it is BAD_CONFIG.
  *
  * v3 keeps get_sockeep_status() true through the exit delay
  * (strategy_sockeep.c:120-125: delay_trigger_bool_check still returns true
@@ -25,7 +26,7 @@
  * keeps charging. PENDING_ON outputs 0. Power is always <= 0 (正放负充).
  *
  * Reason mapping:
- *   DISABLED / UNSUPPORTED  not participating; state forced INACTIVE
+ *   DISABLED / UNSUPPORTED  not participating; state forced INACTIVE, outranks STALE
  *   SOC_BELOW_ACTIVE        first tick of an enter delay
  *   PENDING_ON              still waiting to enter
  *   SOC_ABOVE_INACTIVE      first tick of an exit delay, a completed exit, and
@@ -117,10 +118,12 @@ iems_soc_keep_state_t iems_soc_keep_state_init(void);
 bool iems_soc_keep_resolve_thresholds(double active_soc_pct, double margin_pct,
                                       double *out_active_pct, double *out_inactive_pct);
 
-/* Pure evaluation; next_state is the caller's to carry. BAD_CONFIG (NULL or
- * non-finite inputs, active outside 0..100, active > inactive, or negative
- * max_charge_power_kw) resets to INACTIVE with 0 power. STALE (clock went
- * backwards) leaves the state untouched and keeps its power. */
+/* Pure evaluation; next_state is the caller's to carry. DISABLED/UNSUPPORTED
+ * outrank STALE and reset to INACTIVE with 0 power, because no decision is
+ * under way. BAD_CONFIG (NULL or non-finite inputs, active outside 0..100,
+ * active > inactive, negative max_charge_power_kw, or a zero delay) resets to
+ * INACTIVE with 0 power. STALE (participating, clock went backwards) leaves
+ * the state untouched and keeps its power. */
 iems_soc_keep_decision_t iems_soc_keep_evaluate(const iems_soc_keep_cfg_t *cfg,
                                                 const iems_soc_keep_state_t *state,
                                                 const iems_soc_keep_input_t *in);

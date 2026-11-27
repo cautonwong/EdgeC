@@ -35,6 +35,8 @@ static bool cfg_valid(const iems_soc_keep_cfg_t *cfg) {
         return false;
     }
     if (cfg->active_soc_pct > cfg->inactive_soc_pct) return false;
+    /* A zero delay would skip PENDING_ON/PENDING_OFF; the invariant needs them. */
+    if (cfg->delay_on_ms == 0u || cfg->delay_off_ms == 0u) return false;
     return cfg->max_charge_power_kw >= 0.0;
 }
 
@@ -104,6 +106,20 @@ iems_soc_keep_decision_t iems_soc_keep_evaluate(const iems_soc_keep_cfg_t *cfg,
     }
 
     iems_soc_keep_state_t st = state ? *state : iems_soc_keep_state_init();
+
+    /* A4 outranks A5: a disabled or unsupported strategy is not evaluating,
+     * so a backwards clock must not mask the reset to INACTIVE. */
+    if (!cfg->enable || !in->enabled) {
+        decision.reason = IEMS_SOC_KEEP_REASON_DISABLED;
+        decision.next_state = state_reset(&st, in->now_ms);
+        return decision;
+    }
+    if (!strategy_supported(in->strategy_type)) {
+        decision.reason = IEMS_SOC_KEEP_REASON_UNSUPPORTED;
+        decision.next_state = state_reset(&st, in->now_ms);
+        return decision;
+    }
+
     if (st.first) {
         st.last_now_ms = in->now_ms;
         st.first = false;
@@ -117,17 +133,6 @@ iems_soc_keep_decision_t iems_soc_keep_evaluate(const iems_soc_keep_cfg_t *cfg,
         st.last_now_ms = in->now_ms;
     }
 
-    if (!cfg->enable || !in->enabled) {
-        decision.reason = IEMS_SOC_KEEP_REASON_DISABLED;
-        decision.next_state = state_reset(&st, in->now_ms);
-        return decision;
-    }
-    if (!strategy_supported(in->strategy_type)) {
-        decision.reason = IEMS_SOC_KEEP_REASON_UNSUPPORTED;
-        decision.next_state = state_reset(&st, in->now_ms);
-        return decision;
-    }
-
     iems_soc_keep_reason_t reason;
     uint64_t pending_since = st.pending_since_ms;
     switch (st.status) {
@@ -137,10 +142,6 @@ iems_soc_keep_decision_t iems_soc_keep_evaluate(const iems_soc_keep_cfg_t *cfg,
             if (st.status == IEMS_SOC_KEEP_STATUS_INACTIVE) {
                 if (!below) {
                     reason = IEMS_SOC_KEEP_REASON_SOC_ABOVE_INACTIVE;
-                } else if (cfg->delay_on_ms == 0u) {
-                    st.status = IEMS_SOC_KEEP_STATUS_ACTIVE;
-                    pending_since = 0;
-                    reason = IEMS_SOC_KEEP_REASON_ACTIVE_CHARGE;
                 } else {
                     st.status = IEMS_SOC_KEEP_STATUS_PENDING_ON;
                     pending_since = in->now_ms;
@@ -165,10 +166,6 @@ iems_soc_keep_decision_t iems_soc_keep_evaluate(const iems_soc_keep_cfg_t *cfg,
             if (st.status == IEMS_SOC_KEEP_STATUS_ACTIVE) {
                 if (!above) {
                     reason = IEMS_SOC_KEEP_REASON_ACTIVE_CHARGE;
-                } else if (cfg->delay_off_ms == 0u) {
-                    st.status = IEMS_SOC_KEEP_STATUS_INACTIVE;
-                    pending_since = 0;
-                    reason = IEMS_SOC_KEEP_REASON_SOC_ABOVE_INACTIVE;
                 } else {
                     st.status = IEMS_SOC_KEEP_STATUS_PENDING_OFF;
                     pending_since = in->now_ms;

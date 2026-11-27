@@ -179,6 +179,11 @@ static void test_threshold_resolution(void** state) {
     assert_float_equal(active, 100.0, EPS);
     assert_float_equal(inactive, 100.0, EPS);
 
+    /* active itself clamps too: 150 -> 100, and 100 + 5 -> 100. */
+    assert_true(iems_soc_keep_resolve_thresholds(150.0, 5.0, &active, &inactive));
+    assert_float_equal(active, 100.0, EPS);
+    assert_float_equal(inactive, 100.0, EPS);
+
     /* NaN, infinite or negative active is BAD_CONFIG, never guessed. */
     assert_false(iems_soc_keep_resolve_thresholds(NAN, 5.0, &active, &inactive));
     assert_false(iems_soc_keep_resolve_thresholds(INFINITY, 5.0, &active, &inactive));
@@ -416,6 +421,34 @@ static void test_stale_clock(void** state) {
     assert_float_equal(d.target_power_kw, 0.0, EPS);
 }
 
+static void test_exit_threshold_equality(void** state) {
+    (void)state;
+    iems_soc_keep_cfg_t cfg = base_config();
+    iems_soc_keep_state_t st = iems_soc_keep_state_init();
+    iems_soc_keep_decision_t d;
+
+    eval_at(&cfg, &st, 0, 49.0);
+    eval_at(&cfg, &st, 3000, 49.0); /* ACTIVE */
+    assert_int_equal(st.status, IEMS_SOC_KEEP_STATUS_ACTIVE);
+
+    /* v3 exits at SOC >= inactive_soc_pct; equality (55) is an exit, not a
+     * hold. The delay then charges on the way out and zeroes at expiry. */
+    d = eval_at(&cfg, &st, 4000, 55.0);
+    assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_PENDING_OFF);
+    assert_int_equal(d.reason, IEMS_SOC_KEEP_REASON_SOC_ABOVE_INACTIVE);
+    assert_true(d.active);
+    assert_float_equal(d.target_power_kw, -8.0, EPS);
+
+    d = eval_at(&cfg, &st, 6999, 55.0);
+    assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_PENDING_OFF);
+    assert_float_equal(d.target_power_kw, -8.0, EPS);
+
+    d = eval_at(&cfg, &st, 7000, 55.0);
+    assert_int_equal(d.next_state.status, IEMS_SOC_KEEP_STATUS_INACTIVE);
+    assert_false(d.active);
+    assert_float_equal(d.target_power_kw, 0.0, EPS);
+}
+
 static uint32_t g_rng;
 
 static uint32_t rng_next(void) {
@@ -574,6 +607,7 @@ int main(void) {
         cmocka_unit_test(test_disabled_and_unsupported),
         cmocka_unit_test(test_disabled_unsupported_before_stale),
         cmocka_unit_test(test_stale_clock),
+        cmocka_unit_test(test_exit_threshold_equality),
         cmocka_unit_test(test_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
