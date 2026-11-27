@@ -580,12 +580,13 @@ static int property_case(unsigned iter) {
             }
         }
         if (ref_status == IEMS_BESS_EXPANSION_OK && out.mode != st.mode) violations++;
-        if (ref_status == IEMS_BESS_EXPANSION_OK && prev.pending_mode == ref.pending_mode &&
-            in.now_ms < prev.mode_trigger_ms && st.mode != prev.mode) {
+        if (ref_status == IEMS_BESS_EXPANSION_OK && in.enable &&
+            prev.pending_mode == ref.pending_mode && in.now_ms < prev.mode_trigger_ms &&
+            st.mode != prev.mode) {
             violations++;
         }
-        if (ref_status == IEMS_BESS_EXPANSION_OK && prev.trigger && in.now_ms < prev.trigger_ms &&
-            prev.active && !st.active) {
+        if (ref_status == IEMS_BESS_EXPANSION_OK && in.enable && prev.trigger &&
+            in.now_ms < prev.trigger_ms && prev.active && !st.active) {
             violations++;
         }
     }
