@@ -1,143 +1,250 @@
-# P5-03d c4 策略组 EV 限制槽 verify（2026-11-28 夜批）
+# P5-03b-c5 verify: SOC-keep strategy adapter
 
-目标：给 `iems_strategy_group_t` 增加第五槽 `ev`，在 SOC→经济→防逆流→PF Q 之后独立调用一次，只合并
-`IEMS_STRAT_OUT_EV_LIMIT` 位与 `ev_limit_kw`；五槽别名检查先于任何调用；现有四槽行为逐字节不变。
+Unit goal: wrap the migrated pure `iems_soc_keep_evaluate` as an
+`iems_strategy_t` that fills the strategy group's SOC OVERRIDE slot. While
+charging (ACTIVE, including PENDING_OFF) the adapter publishes a negative P;
+every other state returns IDLE with no opinion. It does no cfg loading, IO,
+wall-clock read or allocation; evaluator state lives only in the caller ctx.
+`max_charge_power_kw` is a per-tick limit sample, and a non-positive sample is
+rejected instead of masking the economic strategy with OK P=0.
 
-- Worktree `/tmp/iems-p5-03d-c4/wt`，branch `worktree-P5-03d-c4`，base `integration-night-2026-11-27` `8f49f4fc`。
-- 未 push，未 merge。
-- 规格：`/home/edge/migration/p5-03d-c4-group-ev-slot-2026-11-28.md` 五栏（业务规则 1-6，不变量，A1-A9）。
-  实现、测试、本文件引用同一份 ticket 规格；本文 A2-A6 期望值由规格手算，不取自实现输出。
-- 红：`36e17a62`（仅测试，对 `8f49f4fc` 的结构编译失败，9 个 `has no member named 'ev'`）。
-- 绿：`8193cafd`（实现 + 测试）。
+Baseline: `integration-night-2026-11-27` `8f49f4fc`.
+Worktree: `/tmp/iems-p5-03b-c5-soc/wt`; branch `worktree-P5-03b-c5-soc`.
+Evidence logs: `/tmp/p5-03b-c5-soc-verify/`.
 
-判定：**VERIFIED**。可证伪命题“EV 槽只影响 EV_LIMIT 位与 `ev_limit_kw`，四槽路径不变，别名先拒”在
-focused ctest A1-A7、四条变异（全部红后恢复绿）与六守卫下成立。
+## Commits
 
-## 命令与原始输出
+- Red `c96b48b4d3c90730349b19f5afe1c8017c38aed4`: header, factory stub,
+  A0-A8/A11 vectors, 10k property, both CMake entries. 9 of 10 cases fail
+  against the stub (`red-run.log`).
+- Green `c3026e6b875ff2f0728cbf0497c6274a7c54457c`: first adapter
+  implementation, 10/10 pass.
+- Interrogation red `47c2d84e`: A4 user-epoch-vs-limit sample (61 alternating
+  max ticks), A4b zero max, A4c singleton, and the property now samples
+  `max_charge` every tick. A4max/A4b/A8 fail against `c3026e6b`
+  (`fix-red-run.log`, binary rc 3).
+- Interrogation green `dabb73fd`: max sample no longer resets the user epoch;
+  max <= 0 returns BAD_CONFIG without touching state; singleton documented.
+  13/13 pass.
+- This verify commit.
 
-构建与 focused 测试（`/tmp/p5-03d-c4-verify/` 下保留原始日志）：
+Only `cmd/iems/iems_soc_strategy.{h,c}` and
+`tests/test_iems_soc_strategy.c` are new; the two CMakeLists register them.
+`iems_soc_keep`, the port and the group are untouched.
+
+## Spec to implementation
+
+| ticket rule | code |
+| --- | --- |
+| 1 data shape: state + cfg cache + have_cfg + strategy type | `cmd/iems/iems_soc_strategy.h:65-70` |
+| 1 module-static descriptor, kind SOC_KEEP, role OVERRIDE, 500 ms, self=ctx | `cmd/iems/iems_soc_strategy.c:118-126` |
+| 2 NULL args / NULL cfg -> BAD_CONFIG; !auto_mode -> IDLE | `cmd/iems/iems_soc_strategy.c:41-56` |
+| 2 user cfg epoch and debounce 0 -> 3000 ms | `cmd/iems/iems_soc_strategy.c:15-21, 23-37` |
+| 2 max <= 0 -> BAD_CONFIG, no bits, state and cache untouched | `cmd/iems/iems_soc_strategy.c:56-62` |
+| 2 user-field change or first tick resets to `iems_soc_keep_state_init()` | `cmd/iems/iems_soc_strategy.c:64-71` |
+| 2 max sample updates the cache but never resets the epoch | `cmd/iems/iems_soc_strategy.c:15-21, 70-71` |
+| 2 one evaluate call, state fed back | `cmd/iems/iems_soc_strategy.c:73-80` |
+| 2 DISABLED/UNSUPPORTED/STALE/INACTIVE/PENDING_ON -> IDLE | `cmd/iems/iems_soc_strategy.c:82-93, 102-107` |
+| 2 ACTIVE/PENDING_OFF -> OK, P bit only, signed P, static reason | `cmd/iems/iems_soc_strategy.c:95-113` |
+| 3 PENDING_OFF keeps charging | `cmd/iems/iems_soc_strategy.c:99-101` |
+| 4 pure: no allocation, clock, IO; state only in ctx | whole file; guards below |
+| 5 max <= 0 is the adapter's guard; other cfg validity stays in soc_keep | `cmd/iems/iems_soc_strategy.c:56-62`; `iems_soc_keep.c:36-51` |
+
+## Independent derivation from the spec (not from the new code)
+
+Inputs for A2/A3/A4: `active=20`, `inactive=25`, `charge=10`, `max=20`,
+`debounce=3000`, strategy type PERIOD_CTRL, auto_mode true. v3 switches when
+`elapsed >= delay` (`strategy_sockeep.c:120-125`, `base/function.c:63-67`) and
+keeps `get_sockeep_status()` true through the exit delay. Charge is
+`-fabs(charge)` when `charge > 5`, else `-max_charge`
+(`strategy_sockeep.c:65-72`).
+
+A2 enter boundary:
+
+1. `t=0, soc=50`: `50 >= active 20`, INACTIVE; no decision -> IDLE, P=0.
+2. `t=1000, soc=19`: `19 < 20`, INACTIVE -> PENDING_ON, pending_since=1000.
+   Not yet charging -> IDLE, P=0.
+3. `t=3999`: `3999 - 1000 = 2999 < 3000` -> still PENDING_ON -> IDLE.
+4. `t=4000`: `4000 - 1000 = 3000 >= 3000` -> ACTIVE. `10 > 5`, so
+   `target = -fabs(10) = -10` -> OK, mask 0x01, P=-10.
+   Log: `A2 ts= 4000 ... rc=OK state=ACTIVE ... mask=0x01 p=-10.000`.
+
+A3 exit boundary:
+
+1. ACTIVE at `t=4000`.
+2. `t=5000, soc=26`: `26 >= inactive 25` -> PENDING_OFF, pending_since=5000.
+   v3 still reports charging -> OK, P=-10, reason `soc:pending-off`.
+3. `t=7999`: `2999 < 3000` -> PENDING_OFF, P=-10.
+4. `t=8000`: `3000 >= 3000` -> INACTIVE, not charging -> IDLE, mask 0.
+
+A4 user cfg change:
+
+1. `t=0, soc=19` -> PENDING_ON; `t=3000` -> ACTIVE, P=-10.
+2. At `t=4000` charge changes 10 -> 12. This is a user-epoch field, so the
+   state resets to `state_init()` before evaluating. `soc=19 < 20` ->
+   PENDING_ON, pending_since=4000 -> IDLE, P=0.
+3. `t=7000`: `3000 - 0 = 3000` since the reset -> ACTIVE. `12 > 5` ->
+   P=-12. `t=7001` with the identical cfg keeps ACTIVE -> P=-12.
+
+A4max per-tick limit sample:
+
+1. User cfg stays `active=20, inactive=25, charge=10, debounce=3000`.
+   `max` alternates 10/20 on every 50 ms tick.
+2. `t=0, soc=19` -> PENDING_ON, pending_since=0. A changed max is not a
+   user-epoch change, so ticks 50..2950 stay PENDING_ON.
+3. `t=3000`: `3000 - 0 = 3000` -> ACTIVE. `charge=10 > 5`, so P=-10
+   independently of the alternating max. 61 ticks, 60 IDLE then OK.
+   Log: `A4max ts= 3000 ... rc=OK state=ACTIVE ... p=-10.000`.
+
+A4b zero max:
+
+1. ACTIVE at `t=3000` with max=10.
+2. `t=4000, max=0`: the adapter rejects before mapping -> BAD_CONFIG,
+   mask 0x00, carried state stays ACTIVE.
+3. `t=4001, max=10`: the user epoch is unchanged and the state survived ->
+   OK, P=-10. Log: `A4b ts= 4000 ... rc=BAD_CONFIG state=ACTIVE ... mask=0x00`.
+
+A4c singleton:
+
+1. `sa = iems_soc_strategy(&ctx_a)`; `sb = iems_soc_strategy(&ctx_b)`.
+2. `sa == sb` and both `self` point at `ctx_b`.
+3. Stepping through `sa` advances `ctx_b` to PENDING_ON and leaves `ctx_a`
+   INACTIVE. One adapter per process.
+
+A5 mapping:
+
+- `debounce=0` -> 3000: pending at 1000, 3999 short, 4000 ACTIVE.
+- `debounce=500`: 1499 short, 1500 ACTIVE.
+- `charge=5.0` -> not `> 5` -> `-max = -20`; `charge=6.0` -> `-6`.
+
+## Commands and raw outputs
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --target test_iems_strategy_group -j"$(nproc)"
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_strategy_group' --output-on-failure
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_strategy_group
+cmake --build build --target test_iems_soc_strategy -j"$(nproc)"
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R 'test_iems_soc_strategy' --output-on-failure
 ```
 
-`configure.log` rc=0；`baseline-build.log` rc=0；`green-build.log` rc=0；`green-test.log`：
+Configure rc=0 (`configure.log`), build rc=0 (`fix-build-final.log`).
 
+Original red run (`red-run.log`, stub returns IDLE):
+
+```text
+[==========] tests: 10 test(s) run.
+[  PASSED  ] 1 test(s).
+[  FAILED  ] tests: 9 test(s), listed below:
+[  FAILED  ] test_a1_steady_idle
+... test_a2/a3/a4/a5/a6/a7/a8/a11 ...
+ 9 FAILED TEST(S)
 ```
+
+Binary exit code 9. Interrogation red run (`fix-red-run.log`, before the fix):
+
+```text
+[  FAILED  ] test_a4_user_epoch_vs_limit_sample
+[  FAILED  ] test_a4b_zero_max_bad_config
+A8 property 10k: ok=0 idle=8152 bad_config=1848 counterexamples=0
+[  FAILED  ] test_a8_property_10k
+```
+
+Binary exit code 3.
+
+Final green run (`fix-green-run.log`):
+
+```text
+[==========] tests: 13 test(s) run.
+[  PASSED  ] 13 test(s).
+A8 property 10k: ok=1306 idle=6846 bad_config=1848 counterexamples=0
+A11 ts=1000 econ_calls=1 anti_calls=1 pf_calls=1 rc=OK mask=0x03 p=4.00 q=-3.50 reason=anti
+A11 ts=4000 econ_calls=1 anti_calls=1 pf_calls=2 rc=OK mask=0x03 p=-10.00 q=-3.50 reason=soc:active-charge
+```
+
+Binary exit code 0. ctest (`fix-ctest-green.log`):
+
+```text
+1/1 Test #138: test_iems_soc_strategy ...........   Passed    0.00 sec
 100% tests passed, 0 tests failed out of 1
 ```
 
-`green-test-raw.log`（18 cases，A1-A8b 为 c3 既有用例，期望值未改）：
+A11 detail: on the PENDING_ON tick the SOC slot has no opinion, so the group
+falls back to economic (5.0) enveloped by anti_reverse (4.0). On the ACTIVE
+tick the SOC -10 owns P, economic and anti_reverse are not called, PF still
+merges its Q (-3.5), and the SOC reason is propagated verbatim.
 
-```
-[==========] tests: Running 18 test(s).
-A1 seq=SQ rc=0 result=0 mask=0x07 p=50.0 q=12.5 pv=30.0 pf=0.95 ev=7.0 ts=1111 reason=soc:keep
-A2 seq=SEAQ rc=0 result=0 mask=0x07 p=33.0 q=6.5 pv=20.0 pf=0.97 ev=2.0 ts=4444 reason=anti:cap
-A3 seq=EAQ rc=0 result=0 mask=0x03 p=41.0 q=4.0 pv=0.0 pf=0.92 ev=0.0 ts=3333 reason=eco:run
-A4 seq=EQ rc=4 result=4 mask=0x02 p=0.0 q=3.0 pv=0.0 pf=0.00 ev=0.0 ts=0 reason=(null)
-A4b seq=EQ rc=4 result=4 mask=0x02 p=0.0 q=3.0 pv=0.0 pf=0.00 ev=0.0 ts=0 reason=(null)
-A5a seq= rc=1 result=1 mask=0x00 p=0.0 q=0.0 pv=0.0 pf=0.00 ev=0.0 ts=777 reason=group:no-economic
-A5b seq=Q rc=1 result=1 mask=0x02 p=0.0 q=5.0 pv=0.0 pf=0.00 ev=0.0 ts=777 reason=group:no-economic
-A5c seq= rc=1 result=1 mask=0x00 p=0.0 q=0.0 pv=0.0 pf=0.00 ev=0.0 ts=777 reason=group:no-economic
-A6 seq=EQ rc=0 result=0 mask=0x01 p=20.0 q=0.0 pv=0.0 pf=0.90 ev=0.0 ts=3333 reason=eco:run
-A7 seq=EQ rc=0 result=0 mask=0x03 p=20.0 q=8.0 pv=10.0 pf=0.90 ev=2.0 ts=3333 reason=eco:run
-A8 seq= (all BAD_CONFIG, no calls)
-A8b seq= rc=3 result=123 mask=0x00 p=0.0 q=0.0 pv=0.0 pf=0.00 ev=0.0 ts=0 reason=sentinel
-C4-A2 seq=V rc=1 result=1 mask=0x10 p=0.0 q=0.0 pv=0.0 pf=0.00 ev=50.0 ts=777 reason=group:no-economic
-C4-A3 seq=QV rc=1 result=1 mask=0x12 p=0.0 q=-3.5 pv=0.0 pf=0.00 ev=50.0 ts=777 reason=group:no-economic
-C4-A4 seq=EV rc=0 result=0 mask=0x05 p=20.0 q=0.0 pv=10.0 pf=0.90 ev=2.0 ts=3333 reason=eco:run
-C4-A4 seq=EV rc=0 result=0 mask=0x05 p=20.0 q=0.0 pv=10.0 pf=0.90 ev=2.0 ts=3333 reason=eco:run
-C4-A5 seq=V rc=1 result=1 mask=0x10 p=0.0 q=0.0 pv=0.0 pf=0.00 ev=50.0 ts=777 reason=group:no-economic
-C4-A6 ev==pf seq= rc=3 result=-1515870811 mask=0xa5a5a5a5 ... reason=sentinel
-C4-A6 ev==soc seq= rc=3 result=-1515870811 mask=0xa5a5a5a5 ... reason=sentinel
-C4-A7 10000 cases: aliased=1264 ev_present=4311, no counterexample
-[==========] tests: 18 test(s) run.
-[  PASSED  ] 18 test(s).
-```
+## Corrections and deviations
 
-红态（`36e17a62` 树，实现未落盘时）`red-build.log` rc=1：
+- D1 (ticket formula vs soc_keep sign): ticket 业务规则 2 writes
+  `pcs_p_kw = -d.target_power_kw`, and the invariant writes
+  `pcs_p_kw == -target_power_kw <= 0`. The migrated evaluator already returns
+  the negative-charge target (`iems_soc_keep.h:25-26`, `iems_soc_keep.c:58-63`
+  returns `-fabs(charge)` / `-max`), so the literal negation yields +10 and
+  violates both A2 (`P=-charge`) and the `<= 0` invariant. The adapter copies
+  the evaluator target unchanged (`iems_soc_strategy.c:110-112`), matching v3
+  (`strategy_sockeep.c:155-163` writes the negative `cfg.charge_power`).
+  A2/A3/A8/A11 pin P <= 0.
+- D2 (diff size): 921 inserted source/test lines vs the ticket's "<400
+  expected". Production code is 208 lines (81 header + 127 source); the
+  behavior matrix A0-A11 plus A4max/A4b/A4c and the 10k property need 708 test
+  lines, comparable to the existing `tests/test_iems_soc_keep.c` (615 lines).
+- D3 (test harness corrections, tests only): the property generator initially
+  randomized `max_charge` every tick, which the first implementation counted
+  as a cfg change, so OK was unreachable; after the fix a per-tick max is the
+  intended sample, and the property now exercises it. The dirty-buffer IDLE
+  check uses a fresh ctx because an ACTIVE ctx at soc=50 correctly enters
+  PENDING_OFF (OK).
+- D4 (manual mode): the ticket does not say whether `!auto_mode` advances
+  evaluator state. The adapter returns IDLE before `evaluate` and leaves state
+  and cfg cache untouched, because no decision is under way.
+- D5 (singleton): the earlier header and verify wording implied two
+  concurrent instances; the descriptor is one module-static object and a
+  second `iems_soc_strategy()` call retargets `self` for every holder. The
+  header now says one adapter per process, and A4c pins `sa == sb` plus the
+  retarget to `ctx_b`. The 10k property's replay re-calls the factory per tick
+  for `ctx_b` for the same reason.
 
-```
-tests/test_iems_strategy_group.c:620:34: error: 'iems_strategy_group_t' has no member named 'ev'
-```
+## Mutations (A9, red then restored green)
 
-变异恢复后 `post-mutation-green-build.log` rc=0，`post-mutation-green.log` 18/18 PASS。
-重跑 `recheck-green.log` 与 `green-test-raw.log` `diff` 为空。
+Each mutation was applied to `cmd/iems/iems_soc_strategy.c`, rebuilt, run
+(`mutation-*.log` contains the diff and the raw output), then reverted with
+`git checkout --` and rebuilt; every restore exits 0 with 13/13 passing
+(`restore-*.log`). All six were re-run against `dabb73fd`.
 
-## A2-A6 手算（从规格独立推导）
+| id | mutation | failing cases | binary rc |
+| --- | --- | --- | --- |
+| a | `pcs_p_kw = -target` (P sign flipped) | A2, A3, A4, A4max, A4b, A5, A8, A11 | 8 |
+| b | PENDING_OFF returns IDLE (no charge during exit delay) | A3 | 1 |
+| c | user cfg epoch ignores `charge_power_kw` (no reset on cfg change) | A4 | 1 |
+| d | debounce 0 passed as 0 instead of 3000 | A5 | 1 |
+| e | `max_charge` back in the user epoch comparison | A4max, A8 | 2 |
+| f | drop the `max_charge <= 0` rejection | A4b | 1 |
 
-记 `P=0x01, Q=0x02, PV=0x04, PF=0x08, EV=0x10`（port 中位定义）。无 P 源时 group 合成
-`result=IDLE, reason="group:no-economic", ts_ms=in.clock.ts_ms`，其余 setpoints 为 0（规则 3）。
-EV OK 时 `mask |= ev.mask & EV` 且 `ev_limit_kw = ev.ev_limit_kw`，其他字段不动；EV 非 OK 时 final 不变。
+## Guards (A10)
 
-- A2（`C4-A2`）：仅 EV，in.ts=777，EV OK mask=EV，ev=50。无 P/Q 源 → IDLE，mask=0，
-  p/q/pv/pf=0，ts=777；合并后 mask=0|(EV&EV)=0x10，ev=50。期望 result=IDLE，reason
-  `group:no-economic`，mask=0x10，P/Q/PV 位 0，ts=777。观测一致。
-- A3（`C4-A3`）：PF OK Q=-3.5 mask=Q → mask=0x02，q=-3.5；EV OK mask=EV，ev=50 → mask=0x12，ev=50；
-  无 P 源 → IDLE，P 位 0。期望 mask=0x12，q=-3.5，ev=50，p=0。观测一致，调用序 `QV`。
-- A4（`C4-A4`）：经济 OK P|PV，p=20，pv=10，ts=3333。EV 分别 BAD_CONFIG / IDLE，且 EV 缓冲区
-  故意写入 P|Q|PV|PF|EV 与 555 等值。按“非 OK 忽略”，final 与无 EV 运行逐字节相同：result=0，
-  mask=0x05，p=20，q=0，pv=10，pf=0.90，ev=2，ts=3333。`assert_memory_equal` 通过。
-- A5（`C4-A5`）：仅 EV，EV OK mask=P|Q|PV|PF|EV，p=q=pv=555，pf=0.5，ev=50。无 P 源 → IDLE，
-  mask=0；合并只取 `0x1F & 0x10 = 0x10`，只写 ev_limit_kw=50。期望 mask=0x10（其他位不出现），
-  p/q/pv/pf=0，ev=50。观测一致。
-- A6（`C4-A6`）：ev==pf（或 ev==soc）使 5 指针中有两个非 NULL 相同。别名检查先于
-  `memset(final)` 与任何 step → BAD_CONFIG，final 哨兵不变，五个计数器全 0，seq 空。观测一致。
+All run from the worktree root with `--root .`, rc=0:
 
-## A7 性质（10k 随机）
-
-每轮随机 5 槽 present/absent、随机 rc（6 种）、随机 mask 0..31、随机值、随机 ts；1/8 轮随机选
-`i≠j` 制造别名。预言机来自规格：先跑 `ev=NULL` 的 c3 组得到 f4（含每槽调用次数与 seq），再跑含
-EV 的组：
-
-- 别名轮：BAD_CONFIG、final 哨兵不变、五槽零调用、seq 空。
-- 非别名轮：每槽调用次数与 f4 轮一致；EV 存在时恰调用一次且 seq = f4.seq + `V`；EV OK 时
-  mask = f4.mask | (ev.mask & EV)、ev 值取自 EV 输出，其余 result/reason/P/Q/PV/PF/ts 与 f4 相同；
-  EV 非 OK 时与 f4 逐字节相同；EV absent 时与 f4 逐字节相同。
-
-结果：10000 轮，aliased=1264，ev_present=4311，0 反例。
-
-## 变异表（A8，红后恢复绿）
-
-| 变异 | 改动 | 期望红 | 观测 | rc | 日志 |
-| --- | --- | --- | --- | --- | --- |
-| a | EV 合并掩码改为 `EV_LIMIT \| PCS_P` | A5 | `C4-A5 mask=0x11`（期望 0x10）；A5、A7 红 | 2 | `mutation-a.log` |
-| b | `group_aliased` 只查前 4 槽（slots[4]，循环 <4） | A6 | `C4-A6 ev==pf seq=SVV rc=0`（应 BAD_CONFIG 且零调用）；A6、A7 红 | 2 | `mutation-b.log` |
-| c | EV 非 OK 分支 `memset(final,0,sizeof *final)` | A4 | `C4-A4 ... mask=0x00 result=0`（应与无 EV 运行逐字节相同）；A4、A7 红 | 2 | `mutation-c.log` |
-| d | 删除 EV 调用与合并块 | A2 | `C4-A2 seq= mask=0x00`（应调用一次并得 0x10）；A2/A3/A4/A7 红 | 5 | `mutation-d.log` |
-
-每条变异后 `git checkout -- cmd/iems/iems_strategy_group.c` 恢复，重建后 18/18 绿
-（`post-mutation-green.log`）。
-
-## 守卫（A9，rc 全 0）
-
-| 守卫 | rc | 日志 |
+| guard | rc | last line |
 | --- | --- | --- |
-| `check_no_dynamic_memory.py --root .` | 0 | `guard-check_no_dynamic_memory.log` |
-| `check_stack_usage.py --root .` | 0 | `guard-check_stack_usage.log` |
-| `check_alloc_null.py --root .` | 0 | `guard-check_alloc_null.log` |
-| `check_component_boundary.py --root .` | 0 | `guard-check_component_boundary.log` |
-| `check_plane_isolation.py --root .` | 0 | `guard-check_plane_isolation.log` |
-| `check_open_closed_plugins.py --root .` | 0 | `guard-check_open_closed_plugins.log` |
+| `check_no_dynamic_memory.py` | 0 | `[ZERO_DYNAMIC_MEMORY_GUARD] No new violations.` |
+| `check_stack_usage.py` | 0 | `[STACK_USAGE_GUARD] No new violations.` |
+| `check_alloc_null.py` | 0 | `[ALLOC_NULL_GUARD] No violations.` |
+| `check_component_boundary.py` | 0 | `[COMPONENT_BOUNDARY_GUARD] clean.` |
+| `check_plane_isolation.py` | 0 | `[PLANE_ISOLATION_GUARD] No new violations.` |
+| `check_open_closed_plugins.py` (OCP) | 0 | `[OCP_PLUGIN_GUARD] No new violations.` |
 
-守卫原始结语（日志保留完整输出）：`No new violations` / `No violations` / `clean`（OCP 同为
-`No new violations`）。
+The adapter's status switch has 3 case labels, far below the OCP limit of 12.
 
-## 兼容性与范围
+## Case inventory
 
-- 现有调用方（`iems_microgrid_coordinator.c`、`tests/test_iems_coordinator_strategies.c`）全部用指定
-  初始化器，未列出的新字段按 C 语义为 NULL；`iems_app_lib` 全量构建 rc=0，无需改其他模块。
-- 测试 diff 仅新增（313 行，0 行删除），既有 12 个用例的输入与期望未动。
-- 改动范围仅 `cmd/iems/iems_strategy_group.{h,c}` 与新增测试；未动 port 与任何策略。
-- 非目标（未做）：不接 coordinator/配置；不改 EV 适配器；不做 v3 轨迹对拍。
-- 构建启用 `COVERAGE=ON`，恢复变异后重建时 gcov 打印一次 `.gcda timestamp` 警告，非测试失败，
-  测试进程 rc=0。
+13 cmocka cases: A0 descriptor, A1 steady IDLE, A2 enter boundary
+(2999/3000), A3 exit boundary (2999/3000, PENDING_OFF keeps P), A4 cfg-change
+reset plus cache hit, A4max per-tick max sample does not reset the epoch,
+A4b max=0 BAD_CONFIG with state preserved, A4c singleton and retarget, A5
+debounce 0/500 and charge 5/6, A6 classification and BAD_CONFIG (NULL args,
+NULL cfg, crossed thresholds, NaN), A7 only-P-bit and dirty buffer, A8 10k
+property with singleton replay determinism, A11 group integration. Every tick
+prints ts/soc/thresholds/charge/max/state/reason/mask/P.
 
-## 工件路径
-
-- 证据目录 `/tmp/p5-03d-c4-verify/`（构建、ctest、raw、变异、守卫日志）。
-- 代码 `/tmp/iems-p5-03d-c4/wt/cmd/iems/iems_strategy_group.{h,c}`，测试
-  `/tmp/iems-p5-03d-c4/wt/tests/test_iems_strategy_group.c`。
+Residual: the descriptor is one module-static object per process (ticket rule
+1), so at most one SOC-keep adapter may be live. With `COVERAGE=ON`, repeated
+runs print a `libgcov ... overwriting an existing profile data` warning; it
+does not affect rc.
