@@ -1,237 +1,215 @@
-# P5-03c-pf-safety-loop verify: pure RUNNING safety order composer
+# P5-03c EV-overload verification (2026-11-27)
 
-Unit goal: add the pure `iems_pf_safety_step`, which composes the v3 RUNNING
-safety order for one control cycle, hold -> no-response -> over-compensation
-backoff -> normal, and returns the typed action, the fault/backoff/hold flags,
-`q_cmd_next` and the no-response count. HOLD freezes the counter, FAULT leaves
-it 0, BACKOFF happens only when over-compensated and `|cmd| > 0.50`. No
-allocation, gain update, state-machine transitions, clock reads or IO.
+Unit goal: replace `iems_ev_capacity` with `iems_ev_overload`, a pure live-v3
+overload state machine. Grid >= threshold latches; 3000 ms from the latch
+edge sets active; every over-limit tick refreshes `last_over`; below the
+threshold clears the latch and clears active 5000 ms after the last over-limit
+tick. Typed decision and next state, no cap, no pile allocation, no IO.
 
-Blast radius: new `cmd/iems/iems_pf_safety_loop.{h,c}` and
-`tests/test_iems_pf_safety_loop.c`, plus one source line in
-`cmd/iems/CMakeLists.txt` and four test lines in `tests/CMakeLists.txt`.
-`iems_pf_safety.{h,c}`, `iems_pf_gain.{h,c}`, `iems_pf_alloc.{h,c}` and
-`iems_pf_decision.{h,c}` are untouched in the delivered diff.
+Supersedes `p5-03c-ev-cap-2026-11-27.md` and the previous `verify.md`.
 
-Base: `interrogate-P5-03c-pf-stack` `0be2d73b`. Branch
-`worktree-P5-03c-pf-safety-loop`.
+- Worktree `/tmp/iems-p5-03c-ev-cap/wt`, branch `worktree-P5-03c-ev-cap`
+- Base `feat/iems` `58c2998b`
+- Red commit `1c7a5f9d` (new tests + stub, old capacity files deleted)
+- Green commit `859857ee` (state machine implementation)
 
-## Commits
+## Live v3 source of truth
 
-- Red: `cb91a10c27c5c0cbfd55dfade9a440fe168380a4` (final interface header,
-  BAD_CONFIG stub, full behavior tests, both CMake registrations).
-- Green: `666fba863c2ef2063dfe5b2263ae7e542c3ede98` (implementation only).
+`/home/edge/iems_v3/src/ems/strategy/strategy_chargingpile.c`:
 
-## Spec ambiguities and choices
+- `#if 0` opens at line 498. The dead `ChargingPilesControl_GetPileMaxAllowPower`
+  body is 499-559 and `#endif` is 559. The old ticket's `:499-557` citation is
+  this dead block; it is not parity source and nothing from it is migrated.
+- `ChargingPilesControl_OverloadCheck` starts at 560 and ends at 608 (next
+  function starts at 610). The ticket cites `:558-608`; `rg` on the checked-in
+  file shows the ranges are shifted by two lines (498/559 dead, 560-608 live).
+  The same live function is cited either way.
+- Key live lines: 579 `grid_power >= grid_threshold`; 581
+  `overload_recover_time = now`; 587 `now - OverloadTime >= 3000`; 601
+  `now - overload_recover_time >= 5000`.
 
-1. **Signature.** 业务规则 1 writes a four-argument form with an `out`
-   parameter; 数据形状 writes `iems_pf_safety_decision_t
-   iems_pf_safety_step(state, cfg, in)`. The data-shape contract wins (the
-   unit goal also says "returning"), and the implementation returns the
-   decision struct. Changing to an out-pointer is mechanical if the operator
-   prefers the four-argument form.
-2. **`hold_s > 30`.** The ticket marks this with a question mark and notes
-   that v3's fallback to 3 s is the caller's job. Implemented as
-   `BAD_CONFIG` so an unsanitized config fails loudly; `hold_s == 30` is
-   accepted and pinned by a boundary test. The alternative is to drop the
-   upper bound and let the hold helper interpret the raw value; that is one
-   condition in `cfg_valid` plus one A7 case.
-3. **Count reported on BAD_CONFIG / INACTIVE.** The decision reports
-   `safety->noresp_count` because the spec says `out->noresp_count` is the
-   count after the tick and the state is unchanged (0 when `safety` is NULL).
-4. **Validation precedence.** BAD_CONFIG wins over `running == false`, since
-   the business rules list validation first; a test case pins it.
-5. **Constants.** The 0.50 command gate uses `IEMS_PF_MIN_ABS_Q` from
-   `iems_pf_safety.h`; the 0.75 factor is caller-provided via
-   `cfg.backoff_factor`, as the ticket says.
+Mapping to the module:
 
-## Expected values derived from the spec, not the implementation
+- `>=` overload, equality included (v3:579).
+- `last_over_ms` refreshed on every over-limit tick (v3:581, recover time).
+- `latched`/`since_ms` set on the first over-limit tick; active set once
+  `now - since >= enter_delay` (v3:583-590). v3 clears its `OverloadFlag` when
+  the enter delay elapses and sets it again on the next tick, so the module
+  re-latches during a sustained overload while `active` stays set.
+- Below the threshold the latch clears; active clears once
+  `now - last_over >= recover_delay` (v3:592-604).
 
-Rules from the ticket five-column spec
-(`/home/edge/migration/p5-03c-pf-safety-loop-2026-11-27.md`) and iems_v3
-`strategy_pf_ctrl.c:749-752,774-792,805-817`:
+## Files replaced
 
-```
-order  INACTIVE -> HOLD -> FAULT -> BACKOFF -> NORMAL
-hold   hold_s != 0 && timer != 0 && now >= timer && now-timer < hold_s
-noresp dm > 0.50 && dq < 0.50*dm*0.30 -> count++ (5th -> fault, count 0)
-       else id_updated || dm <= 0.50 -> count 0
-over   |pf| > |pf_target| + pf_deadband              (strict >)
-back   over && |q_cmd_model| > 0.50
-apply  q*factor; |q*factor| < 0.50 -> 0
-```
+- Removed `cmd/iems/iems_ev_capacity.{h,c}`, `tests/test_iems_ev_capacity.c`
+- Added `cmd/iems/iems_ev_overload.{h,c}`, `tests/test_iems_ev_overload.c`
+- `cmd/iems/CMakeLists.txt` and `tests/CMakeLists.txt` point at the new module
+  and target; no compatibility layer remains.
 
-Hand-computed goldens:
+## Commands and raw results
 
-| case | derivation | expected |
-| --- | --- | --- |
-| A1 | `running=false` with hold, over-compensation and no-response all true | INACTIVE, q 0, count 3 unchanged |
-| A2 | hold `102-100 = 2 < 3`; noresp would give `dm 1.0, dq 0 < 0.15` | HOLD, q 1.0, count 3 frozen |
-| A2 edge | `103-100 = 3 == hold` -> not holding; noresp runs | NORMAL, q 1.0, count 1 |
-| A3 | `dm 1.0, dq 0.0`; threshold `0.50*1.0*0.30 = 0.15`; counts 1,2,3,4 | ticks 1-4 NORMAL count `i` |
-| A3 5th | count `5 >= 5` -> count 0, fault | FAULT, q 0, count 0 |
-| A3 next | count reset, the conditions count again | NORMAL, count 1 |
-| A4 | `0.95 > 0.90+0.02 = 0.92`; `8 > 0.50`; `8*0.75 = 6.0` | BACKOFF, q 6.0 |
-| A5 | `|0.4| > 0.50` false, `|0.5| > 0.50` false (strict) | NORMAL, q 0.4 / 0.5 / -0.5 |
-| A5 0.51 | `|0.51| > 0.50` true; `0.51*0.75 = 0.3825 < 0.50` | BACKOFF, q 0.0 |
-| A5 4.0 | `4*0.75 = 3` | BACKOFF, q 3.0 |
-| A5 band | `|0.92| > 0.92` false (strict) | NORMAL, q 8.0 |
-| A6 | in band, no hold, no fault | NORMAL, q `cmd` |
-| A7 | NULL, NaN/Inf sample, bad target/deadband, factor 0/negative/NaN/Inf, `hold_s 31` | BAD_CONFIG, q 0, state count unchanged |
-| A7 hold max | `hold_s 30`, `129-100 = 29 < 30` | HOLD |
-| A8 | 10k ticks, scripted no-response blocks plus random combinations and injected invalid ticks | 0 counterexamples, every class exercised |
+All commands ran in `/tmp/iems-p5-03c-ev-cap/wt`. Build parallelism is `-j2`.
 
-## Independent derivation for the verifier
-
-`python3 -I` evaluation of the spec formulas, not the implementation:
-
-```
-A4 over : True | 0.90+0.02 = 0.92
-A4 gate : True | 8*0.75 = 6.0 | |6| >= 0.5: True
-A3 dm=1 dq=0 threshold=0.14999999999999999 noresp=True
-   tick 1 count 1 fault False
-   tick 2 count 2 fault False
-   tick 3 count 3 fault False
-   tick 4 count 4 fault False
-   tick 5 count 0 fault True
-A5 |0.4|>0.5: False | |0.5|>0.5: False | 0.51*0.75 = 0.3825 | <0.5: True
-A2 hold: 102-100 = 2 < 3: True | count stays 3
-A7 hold_max: 129-100 = 29 < 30: True | 31 > 30: True
-A1/A2 over: 0.95 > 0.92: True
-A5 band: |0.92| > 0.92: False
-```
-
-Two values a verifier can independently derive: A4 `8 * 0.75 = 6.0` (and the
-`0.90 + 0.02 = 0.92` strict boundary), and A3's fifth consecutive no-response
-tick, which resets the count to 0 and reports FAULT.
-
-## Build and focused tests
-
-Configure (ticket command):
-
-```
+```sh
 $ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
-    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON            # rc=0
-```
+      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+configure rc=0
 
-The ticket's build line uses `-j"$(nproc)"`; every run here used `-j2` because
-four cores are shared by three agents. Logs are in
-`/tmp/p5-03c-pf-safety-loop-verify/`.
-
-Red run (stub returns BAD_CONFIG, before the implementation):
-
-```
-$ cmake --build build --target test_iems_pf_safety_loop test_iems_pf_safety -j2
-                                                              # rc=0
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_safety_loop
-                                                              # rc=8
-[==========] tests: Running 8 test(s).
-[A1] running=0 ... -> action=BAD_CONFIG q_next=0 count=0 ... state_count=3
-    expect action=INACTIVE q_next=0 count=3 ...
-[  FAILED  ] test_inactive
-...
-[  FAILED  ] tests: 8 test(s), listed below:
-[  FAILED  ] test_inactive
-[  FAILED  ] test_hold_priority
-[  FAILED  ] test_noresp_fault
-[  FAILED  ] test_backoff
-[  FAILED  ] test_backoff_threshold
-[  FAILED  ] test_normal
-[  FAILED  ] test_bad_config
-[  FAILED  ] test_property_10k
-
- 8 FAILED TEST(S)
-```
-
-The ctest form of the red run, rc=8, lists
-`142 - test_iems_pf_safety_loop (Failed)`.
-
-Green run (ticket acceptance command):
-
-```
-$ cmake --build build --target test_iems_pf_safety_loop test_iems_pf_safety -j2
-                                                              # rc=0
+# red commit 1c7a5f9d (stub implementation)
+$ cmake --build build --target test_iems_ev_overload -j2
+build rc=0
 $ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-    -R 'test_iems_pf_safety_loop|test_iems_pf_safety' --output-on-failure
-                                                              # rc=0
-1/2 Test #141: test_iems_pf_safety ..............   Passed
-2/2 Test #142: test_iems_pf_safety_loop .........   Passed
-100% tests passed, 0 tests failed out of 2
+      -R 'test_iems_ev_overload' --output-on-failure
+1/1 Test #139: test_iems_ev_overload ............***Failed    0.01 sec
+[  FAILED  ] test_a2_first_overload_latches
+[  FAILED  ] test_a3_enter_boundary
+[  FAILED  ] test_a4_recover_boundary
+[  FAILED  ] test_a5_last_over_renewal
+[  FAILED  ] test_a6_reoverload_before_recovery
+[  FAILED  ] test_a7_strict_boundary
+[  FAILED  ] test_a8_clock_backwards
+[  FAILED  ] test_a9_bad_config
+[  FAILED  ] test_a10_property_10k
+0% tests passed, 1 tests failed out of 1
+ctest rc=8
+# raw: /tmp/p5-03c-ev-overload-verify/red-ctest.log
+
+# green commit 859857ee
+$ cmake --build build --target test_iems_ev_overload -j2
+build rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+      -R 'test_iems_ev_overload' --output-on-failure
+1/1 Test #139: test_iems_ev_overload ............   Passed    0.01 sec
+100% tests passed, 0 tests failed out of 1
+ctest rc=0
+# raw: /tmp/p5-03c-ev-overload-verify/green-ctest.log
+
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_overload
+direct rc=0
+# raw, 10000 per-tick lines: /tmp/p5-03c-ev-overload-verify/green-direct.log
 ```
 
-Direct run of the new test, rc=0:
+Selected raw ticks from the green direct run:
 
-```
-[A3] ... tick 5 -> action=FAULT q_next=0 count=0 flags{fault=1 backoff=0 hold=0} state_count=0
-[A4] ... pf=0.94999999999999996 cmd=8 ... -> action=BACKOFF q_next=6 count=0 ...
-[A5] ... cmd=0.40000000000000002 ... -> action=NORMAL q_next=0.40000000000000002 ...
-[A5] ... cmd=0.5 ... -> action=NORMAL q_next=0.5 ...
-[A5] ... cmd=0.51000000000000001 ... -> action=BACKOFF q_next=0 ...
-[A8] property 10k: classes INACTIVE=882 NORMAL=6387 HOLD=1220 BACKOFF=1209
-     FAULT=209 BAD_CONFIG=93 counterexamples=0 | expect 0 counterexamples, every class exercised
-[  PASSED  ] 8 test(s).
+```text
+[A3-3000ms] grid=1000.000 thr=1000.000 in={latched=1 since=1000 active=0 last_over=3999} now=4000 -> active=1 latched=0 reason=ACTIVE next={latched=0 since=1000 active=1 last_over=4000}
+[A4-4999ms] grid=900.000 thr=1000.000 in={latched=0 since=0 active=1 last_over=1000} now=5999 -> active=1 latched=0 reason=RECOVERING next={latched=0 since=0 active=1 last_over=1000}
+[A4-5000ms] grid=900.000 thr=1000.000 in={latched=0 since=0 active=1 last_over=1000} now=6000 -> active=0 latched=0 reason=OK next={latched=0 since=0 active=0 last_over=1000}
+[A5-over-4000] grid=1100.000 thr=1000.000 in={latched=1 since=2000 active=1 last_over=2000} now=4000 -> active=1 latched=1 reason=ACTIVE next={latched=1 since=2000 active=1 last_over=4000}
+[A5-8999] grid=900.000 thr=1000.000 in={latched=1 since=2000 active=1 last_over=4000} now=8999 -> active=1 latched=0 reason=RECOVERING next={latched=0 since=2000 active=1 last_over=4000}
+[A10] property 10k: active_ticks=9415 backwards_ticks=993 violations state=0 reason=0 active=0 latch=0 last_over=0
 ```
 
-## Guards (A10)
+Five guards, all rc=0 (`/tmp/p5-03c-ev-overload-verify/guards.log`):
 
-All five rc=0:
-
-```
-python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
-  [ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-python3 ci/scripts/check_stack_usage.py --root .         # rc=0
-  [STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-python3 ci/scripts/check_alloc_null.py --root .          # rc=0
-  [ALLOC_NULL_GUARD] No violations.
-python3 ci/scripts/check_component_boundary.py --root .  # rc=0
-  [COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
-python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
-  [PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+```text
+check_no_dynamic_memory    rc=0  No new violations
+check_stack_usage          rc=0  No new violations
+check_alloc_null           rc=0  No violations
+check_component_boundary   rc=0  clean
+check_plane_isolation      rc=0  No new violations
 ```
 
-## Mutations (A9)
+## Hand derivations (independent of the implementation)
 
-Each mutation was applied alone, the focused new test was rebuilt and run, and
-the tree was restored with `git checkout` before the next one. Four mutations,
-one more than the required three. Logs:
-`/tmp/p5-03c-pf-safety-loop-verify/mutation-*.log`.
+- A3 enter boundary: latch edge `since_ms = 1000`, `enter_delay_ms = 3000`.
+  The first tick with `now >= since` and `now - since >= 3000` is
+  `now = 1000 + 3000 = 4000`. At `now = 3999`, `3999 - 1000 = 2999 < 3000`,
+  so it is still PENDING. A3 asserts ACTIVE at 4000, A2 asserts PENDING at
+  3999.
+- A4 recover boundary: `last_over_ms = 1000`, `recover_delay_ms = 5000`.
+  At `now = 5999`, `5999 - 1000 = 4999 < 5000`, so active stays set and the
+  reason is RECOVERING. At `now = 6000`, `6000 - 1000 = 5000 >= 5000`, so
+  active clears; the decision's active is false and the reason is OK (see the
+  deviation on the clearing-tick reason).
+- A5 renewal: over-limit ticks at 2000 and 4000 set `last_over_ms` to 2000 and
+  then 4000. The first recovery tick is therefore `4000 + 5000 = 9000`; at
+  8999 the elapsed time is 4999, so the tick is still RECOVERING. A stale
+  `last_over` of 1000 or 2000 would have cleared active at 6000 or 7000.
+- Equality: `grid_kw = 1000.0` and `threshold = 1000.0` satisfy
+  `1000 >= 1000`, so it latches (A2, A7). `999.999` does not.
 
-| # | mutation | red evidence | restored |
+## Mutation results
+
+Each mutation was applied to `cmd/iems/iems_ev_overload.c`, the focused target
+was rebuilt, ctest was run, then the file was restored with `git checkout` and
+the green run repeated. Logs live in `/tmp/p5-03c-ev-overload-verify/`.
+
+| # | Mutation | Red tests | restore |
 | --- | --- | --- | --- |
-| (a) | hold check moved after the no-response step | rc=3; `[A2] -> action=HOLD ... count=4 state_count=4`, expected count 3; `test_hold_priority` FAILED | rc=0 |
-| (b) | command gate `>` changed to `>=` | rc=2; `[A5] cmd=0.5 -> action=BACKOFF q_next=0`, expected NORMAL 0.5; property 285 counterexamples | rc=0 |
-| (c) | helper fault branch no longer resets the count | rc=2; `[A3] tick 5 -> action=FAULT ... count=5 state_count=5`, expected 0; property 505 counterexamples | rc=0 |
-| (d) | backoff factor hardcoded 0.5 | rc=3; `[A4] cmd=8 -> action=BACKOFF q_next=4`, expected 6; `test_backoff` FAILED | rc=0 |
+| A | `grid_kw >= threshold` -> `>` | A2, A3, A7, A9, A10 (rc=8) | rc=0 |
+| B | enter delay -> immediate (`if (true)`) | A2, A5, A6, A7, A8, A9, A10 (rc=8) | rc=0 |
+| C | recover delay removed (`if (st.active)`) | A4, A5, A6, A8, A10 (rc=8) | rc=0 |
+| D | `last_over` refreshed only at the latch edge | A2, A3, A5, A8, A10 (rc=8) | rc=0 |
 
-Mutation (c) temporarily edited `cmd/iems/iems_pf_safety.c` (removed
-`count = 0;`) because the reset lives in the upstream helper. It was restored
-immediately; the delivered diff does not touch that file. After the last
-restore, both focused tests pass (ctest rc=0, 2/2) and `git status` is empty.
+Logs: `mutation-a-ge.log`, `mutation-b-enter-immediate.log`,
+`mutation-c-recover-immediate.log`, `mutation-d-last-over-stale.log`.
 
-The four reds also show the tests are independent of the implementation:
-each mutation breaks a different acceptance case, and the property model
-catches the two that also violate the composition rules.
+## Deviations from the ticket/v3
 
-## Deviations and residuals
+1. **Clearing-tick reason.** Business rule 4 says the tick that clears active
+   after the recover delay reports `RECOVERING`; acceptance A4 says at
+   `now = 6000` the decision is `active=false, reason=OK`. The ticket is
+   internally inconsistent. Implemented A4 (clearing tick reason OK), which
+   also makes reason a pure function of the output state and matches the
+   `iems_soc_keep` house pattern (the clearing tick reports the condition, not
+   the pending phase). Flagged to the batch owner. To switch to rule 4, change
+   the below-threshold reason assignment to remember that it cleared this tick
+   and update the A4-5000ms expectation to RECOVERING.
+2. **Clock regression.** v3 uses `uint32_t` subtraction; a backwards clock
+   wraps and would enter or recover immediately. Spec rule 6 mandates no
+   enter/recover on `now < since` or `now < last_over`, implemented with the
+   guarded subtraction shown in the code. This is the only intentional
+   semantic difference from raw v3.
+3. **"Delay overflow cannot be represented".** Both delays are `uint64_t` and
+   are only used in `now - since` / `now - last_over` under a `now >= ...`
+   guard, so no representable delay can overflow. There is no rejection path
+   to implement; this input clause has no observable case.
+4. **Defaults.** v3's 3000/5000 are documented in the header as caller
+   settings. The pure module does not hardcode them.
+5. **BAD_CONFIG fields.** Rule 5 pins `active=false` and `next_state == input
+   state`; `decision.latched` mirrors `next_state.latched`. When the input
+   state has `active=true`, `decision.active` is false while
+   `next_state.active` stays true, as rule 5 requires.
+6. **Line offsets.** The ticket cites live `:558-608` and dead `:499-557`;
+   the file in `/home/edge/iems_v3` has dead 498-559 and live 560-608.
+7. **A8 "state kept" scope.** On a backwards over-limit tick, rule 3 and the
+   invariant "last_over_ms is now_ms on every over-limit tick" require
+   `last_over_ms = now_ms`; A8's "state kept" is read as latched/since/active
+   only, and the test asserts `last_over=500` for `now=500`. On a backwards
+   below-threshold tick, rule 3 and the invariant clear `latched` while active
+   stays set; "state kept" there is read as no enter/recover (active kept),
+   not as freezing the latch. A full-state freeze on a backwards clock would
+   contradict rules 3 and the invariants and needs a spec amendment first.
 
-- The diff is 662 insertions (93 header, 62 source, 502 test, 5 CMake) against
-  the ticket's "expected < 400 lines". The test file carries A1-A8, per-tick
-  logging and the 10k spec model; no production code exists beyond the ticket
-  contract. No test was dropped to hit the line estimate.
-- `hold_s > 30` -> BAD_CONFIG is the stricter reading of a question-marked
-  rule; see "Spec ambiguities" for the alternative.
-- The package composes helpers only. It does not allocate, update gain, move
-  the decision state machine, or perform IO; the caller still owns the clock,
-  the allocation and the RUNNING entry/exit.
-- Not run, per the batch rules: full ctest, architecture gates, ASAN,
-  fanalyzer, and anything in `/home/edge/EdgeC`. TSAN remains WSL-blocked.
-- Not in scope: v3 trajectory comparison (P0-04a), coordinator/app wiring,
-  and AGENTS.md changes. Nothing was pushed or merged.
+## Residuals
 
-## Files
+- The module is pure and not wired to the coordinator/app; wiring is a
+  non-goal for this slice.
+- No v3 trace parity (P0-04a is a non-goal).
+- `docs/design/strategy-classification.tsv` still carries the `ev_capacity`
+  row naming `iems_strategy_ev_capacity`; untouched per scope. The superseded
+  ticket remains marked superseded.
+- Diff vs the previous capacity head `791f5701`: 617 insertions, 605
+  deletions. That exceeds the ticket's ~500-line `/interrogate` trigger, so
+  the ticket requires `/interrogate` before entering `feat/iems`.
+- Per the unit brief only the focused target and the five guards ran. No full
+  ctest, ASAN, fanalyzer or arch gates. No push.
 
-- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/iems_pf_safety_loop.h` (new interface)
-- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/iems_pf_safety_loop.c` (new implementation)
-- `/tmp/iems-p5-03c-pf-safety-loop/wt/tests/test_iems_pf_safety_loop.c` (new tests)
-- `/tmp/iems-p5-03c-pf-safety-loop/wt/cmd/iems/CMakeLists.txt` (add source)
-- `/tmp/iems-p5-03c-pf-safety-loop/wt/tests/CMakeLists.txt` (add test target)
+## For the verifier
+
+Re-run the focused command and the guards; then independently derive one
+value from the ticket (A3 at 3000 ms or A4 at 5000 ms) using the hand
+derivations above. The expected values in the tests come from the five-column
+spec, not from a run of the implementation: the red commit contains the tests
+and only a stub.
+
+## Post-handback doc corrections (2026-11-27)
+
+- Exact live v3 lines: live `ChargingPilesControl_OverloadCheck` is `strategy_chargingpile.c:560-608`; the dead `GetPileMaxAllowPower` body is `:499-558` inside `#if 0` (`:498-559`). The header now cites these.
+- Clearing-tick reason: the tick that clears `active` after the recover delay reports `active=false`, `reason=OK` (option A). Ticket rule 4 was amended; this also matches the `iems_soc_keep` pattern and keeps reason a pure function of the output state.
+- Clock regression reading: only the enter/recover delay transitions are gated by `now >= since` / `now >= last_over`; the latch and `last_over` still follow the current grid (v3 refreshes the recover timer on every overload tick and clears the latch on every below-threshold tick). Ticket rule 6 and the invariant were amended to say exactly this.
+
+## Post-interrogation (2026-11-27)
+
+The EV overload adversary found no behavioral findings: 3,000,000-tick differential against the verbatim live v3 function (0 mismatches), 5,691,840 exhaustive invariant checks (0 failures), and all four mutations reproduced. Corrected the header's clock sentence: each guard only blocks its own delay (enter vs since, recover vs last_over); the latch and last_over stay grid-driven. The verify.md deviation text about the clearing tick predates the ticket amendment; rule 4 now requires active=false/reason=OK, which the code does.
