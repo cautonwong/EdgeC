@@ -1,265 +1,239 @@
-# P5-03c slice EV-trigger verify: pure live-v3 EV INACTIVE trigger (2026-11-27 night batch)
+# P5-03c-pf-gate verify: pure PF RUNNING gates
 
-Branch `worktree-P5-03c-ev-trigger`; base `feat/iems` `58c2998b`.
-Red commit `9972a3d2dce581ab7964990b83b85184872a9231` (`9972a3d2`);
-green tip `56fa4832d933326d5b70896ff5dd260c5c206c83` (`56fa4832`).
-Worktree clean, not pushed, not merged. Build dir inside the worktree.
+Unit goal. Add the pure module `iems_pf_gate` with the four v3 RUNNING gates
+that run before the command math (v3 `strategy_pf_ctrl.c:38,726-768`). The
+convergence exit returns `TO_STANDBY` and clears both timers. The dispatch
+hold window returns `HOLD` and keeps the state. The settle gate seeds and
+caps `settle_since_s` and returns `WAIT_SETTLE`, or `PROCEED` on timeout with
+the timer kept. Settled or `|q| <= 0.1` clears the settle timer. Bad config
+returns `BAD_CONFIG` with the state unchanged. No command math, allocation,
+dispatch, gain update, state transition or clock is added.
 
-## Goal
+Blast radius. `cmd/iems/iems_pf_gate.{h,c}`, `tests/test_iems_pf_gate.c`, and
+the two CMake registrations. Existing PF modules are untouched.
 
-Migrate only the INACTIVE arm of live v3 `strategy_chargingpile.c:648-690`
-to a pure `iems_ev_trigger_evaluate(cfg, state, input)`: cp < 1 emits the
-minimum limit, cp >= 1 latches a 2 s timer, and expiry emits
-`max(min(floor((grid_threshold-grid)*ratio), max_limit), 0)` with active=true.
-ratio outside (0,1] clamps to 1.0, a backwards clock holds, and a non-OK
-state never mutates the input state. ACTIVE/STABLE, BESS coupling and pile
-allocation are later slices.
+Base `a54119e3` (`integration-night-2026-11-27`). Branch
+`worktree-P5-03c-pf-gate`. Worktree `/tmp/iems-p5-03c-pf-gate/wt`.
 
-## Commands
+## Commits
 
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
-      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build build --target test_iems_ev_trigger -j2
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib \
-  ctest --test-dir build -R 'test_iems_ev_trigger' --output-on-failure
-LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_ev_trigger
-```
+- Red `74396fa8ec1d7c176b08c14e8617bd154fe316ba`. Final interface header,
+  stub module returning `PROCEED {0,0}`, A1-A9 tests, CMake registration.
+- Green `b3882c20c6e1e48209199c64d89a361e78a768bb`. Implementation only.
+- Evidence commit follows this file. Worktree clean; not pushed, not merged.
 
-`-j2`, not `-j$(nproc)`: four cores are shared by three agents tonight.
+## Expected values derived from the spec, not the implementation
 
-## Red first
-
-The red commit adds the contract header, a stub `iems_ev_trigger_evaluate`
-returning BAD_CONFIG, the ten behavior tests and both CMake registrations.
-Build rc=0; the stub compiles and links, then all ten tests fail:
+Rules from the ticket five-column spec and iems_v3
+`strategy_pf_ctrl.c:38,726-768`:
 
 ```
-[  FAILED  ] tests: 10 test(s), listed below:
-[  FAILED  ] test_idle
-[  FAILED  ] test_vehicle_arrival
-[  FAILED  ] test_trigger_boundary
-[  FAILED  ] test_max_clamp
-[  FAILED  ] test_negative_adjust
-[  FAILED  ] test_ratio_clamp
+1. in_band && !over_compensated && settled && landing_in_band
+     -> TO_STANDBY, {hold_since, settle_since} = {0, 0}      (v3 :734-741)
+2. hold_since != 0 && hold_s > 0 &&
+   (now < hold_since || now - hold_since < hold_s)
+     -> HOLD, state unchanged                                (v3 :749-752)
+   else hold_since = 0
+3. !settled && |q| > 0.1: settle_since = now when 0;
+   (now < settle_since || now - settle_since < settle_max)
+     -> WAIT_SETTLE, else PROCEED with settle_since kept     (v3 :755-765)
+4. settled || |q| <= 0.1 -> settle_since = 0, PROCEED
+5. rollback now < since: signed time_t difference is negative, so the gate
+   stays closed and neither timer is cleared or refreshed
+6. cfg/in NULL, settle_max 0, non-finite q -> BAD_CONFIG, state unchanged
+```
+
+Hand calculations for the ticket boundaries:
+
+| case | derivation | expected |
+| --- | --- | --- |
+| A3 elapsed 1 | `101 - 100 = 1`; `1 < 3` | HOLD, hold 100 |
+| A3 elapsed 3 | `103 - 100 = 3`; `3 < 3` is false (strict `<`) | PROCEED, hold 0 |
+| A4 elapsed 14 | `114 - 100 = 14`; `14 < 15` | WAIT_SETTLE, settle 100 |
+| A4 elapsed 15 | `115 - 100 = 15`; `15 < 15` is false (strict `<`) | PROCEED, settle kept 100 |
+| A5 boundary | `|0.1| > 0.1` is false in IEEE double | PROCEED, settle 0 |
+| A5 next ulp | `nextafter(0.1, 1) = 0.10000000000000002 > 0.1` | WAIT_SETTLE, settle 100 |
+| A7 hold rollback | `100 < 200`, negative elapsed `< 3` | HOLD, hold kept 200 |
+| A7 settle rollback | `100 < 200`, negative elapsed `< 15` | WAIT_SETTLE, settle kept 200 |
+
+Independent arithmetic, run with Python `-I` in
+`/tmp/p5-03c-pf-gate-verify/independent-boundaries.log`, not from the module:
+
+```
+$ python3 -I - <<'PY'
+hold_s, settle_max = 3, 15
+def hold(since, now):
+    return since != 0 and (now < since or now - since < hold_s)
+def settle(since, now):
+    return since != 0 and (now < since or now - since < settle_max)
+...
+PY
+A3 hold since=100 now=101 -> True (101-100=1 < 3)
+A3 hold since=100 now=103 -> False (103-100=3, 3<3 false)
+A4 settle since=100 now=114 -> True (114-100=14 < 15)
+A4 settle since=100 now=115 -> False (115-100=15, 15<15 false)
+A5 fabs(0.1) > 0.1 -> False (repr: 0.1 )
+A5 nextafter(0.1,1) = 0.10000000000000002 > 0.1 -> True
+A7 hold since=200 now=100 -> True (now < since)
+A7 settle since=200 now=100 -> True (now < since)
+```
+
+The verifier still owes one independent derivation per
+`AGENTS.md`「规格先行与独立预期」. The values above come from the ticket text
+and plain integer and edge arithmetic, not from `iems_pf_gate_step`.
+
+## Build and focused tests
+
+Configure (ticket command):
+
+```
+$ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON      # rc=0
+```
+
+Red run before the implementation. Raw logs
+`/tmp/p5-03c-pf-gate-verify/red-configure.log`, `red-build.log`,
+`red-run.log`, `red-ctest.log`.
+
+```
+$ cmake --build build --target test_iems_pf_gate -j2      # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_gate
+                                                          # rc=8
+[==========] tests: 9 test(s) run.
+[  PASSED  ] 1 test(s).
+[  FAILED  ] tests: 8 test(s), listed below:
+[  FAILED  ] test_convergence_exit
+[  FAILED  ] test_over_compensated_blocks_standby
+[  FAILED  ] test_hold_boundary
+[  FAILED  ] test_settle_boundary
+[  FAILED  ] test_first_tick_skip
+[  FAILED  ] test_clock_rollback
 [  FAILED  ] test_bad_config
-[  FAILED  ] test_clock_backwards
-[  FAILED  ] test_cp_drop
 [  FAILED  ] test_property_10k
- 10 FAILED TEST(S)
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+    -R 'test_iems_pf_gate' --output-on-failure              # rc=8
+0% tests passed, 1 tests failed out of 1
 ```
 
-Direct run rc=10; focused ctest rc=8 (`139 - test_iems_ev_trigger (Failed)`).
-Logs: `/tmp/p5-03c-ev-trigger-verify/red-direct.log`,
-`/tmp/p5-03c-ev-trigger-verify/red-ctest.log`,
-`/tmp/p5-03c-ev-trigger-verify/red-build2.log`.
+`test_settle_cleared` is the single stub pass. Its expected `PROCEED {0,0}`
+is what the stub returns for every input.
 
-## Green
-
-At `56fa4832`, build rc=0, direct run rc=0, ctest rc=0:
+Green run. Raw logs `/tmp/p5-03c-pf-gate-verify/green-build.log`,
+`green-run.log`, `green-ctest.log`.
 
 ```
-1/1 Test #139: test_iems_ev_trigger .............   Passed    0.00 sec
-
+$ cmake --build build --target test_iems_pf_gate -j2      # rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_gate
+                                                          # rc=0
+[==========] tests: 9 test(s) run.
+[  PASSED  ] 9 test(s).
+[A9] property 10k: PROCEED=3376 HOLD=1851 WAIT_SETTLE=3099 TO_STANDBY=1664 BAD_CONFIG=10
+     rollback=4245 timeout=878 hold0=1995 q_skip=37 counterexamples=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+    -R 'test_iems_pf_gate' --output-on-failure              # rc=0
+1/1 Test #151: test_iems_pf_gate ................   Passed    0.05 sec
 100% tests passed, 0 tests failed out of 1
 ```
 
-The direct run prints every deterministic step (A1-A9) and the property
-summary:
+The green run logs every tick with inputs, state, action and next state.
+A-vector coverage:
 
-```
-property: 10000 ticks, 288 runs, 288 transitions, idle=772 waiting=698
-triggered=288 backwards=610, 0 violations
-[  PASSED  ] 10 test(s).
-```
+| vector | cases | result |
+| --- | --- | --- |
+| A1 convergence exit + one-false AND cases | 5 | pass |
+| A2 over-compensation blocks standby (settle and hold paths) | 3 | pass |
+| A3 hold boundary 0, 1, 2, 3 s + hold over settle | 5 | pass |
+| A4 settle seed, 14 s, 15 s timeout, after timeout, elapsed 0 | 5 | pass |
+| A5 q = +0.1, -0.1, next ulp, 0.11 | 4 | pass |
+| A6 settled and q-small clear the settle timer | 2 | pass |
+| A7 hold rollback, settle rollback, both, hold_s 0 rollback | 4 | pass |
+| A8 bad cfg/in/settle_max/NaN/Inf/-Inf/NULL state/hold_s 0 | 11 | pass |
+| A9 property 10k ticks with 0 counterexamples | 10000 | pass |
 
-Logs: `/tmp/p5-03c-ev-trigger-verify/green-build.log`,
-`/tmp/p5-03c-ev-trigger-verify/green-direct.log`,
-`/tmp/p5-03c-ev-trigger-verify/green-ctest.log`.
+## Mutations (A10)
 
-## Independent golden-value derivation (from the spec and v3, not the run)
+Each mutation is applied to the green module, rebuilt, and run. The intended
+test must fail. The file is then restored with `git checkout --`, rebuilt, and
+must return to `[  PASSED  ] 9 test(s).` with rc=0. Runner
+`/tmp/p5-03c-pf-gate-verify/run_mutations.py`. Logs `mutation-<name>.log`,
+`mutation-<name>-restored.log`, diffs `mutation-<name>.diff`, summary
+`mutation-results.txt`.
 
-Config for A3/A5: min=50, max=500, ratio=1.0, delay=2000 ms; the latched
-state is `{active=false, trigger=true, trigger_since_ms=1000}`.
-
-- A3 at now=3000 with grid=800, threshold=1000:
-  elapsed = 3000-1000 = 2000 >= 2000 -> fire.
-  adjust = floor((1000-800)*1.0) = floor(200) = 200.
-  target = min(200, 500) = 200; max(200, 0) = 200.
-  At now=2999 elapsed = 1999 < 2000 -> WAITING, target 0.
-- A5 with grid=1200, threshold=1000:
-  adjust = floor((1000-1200)*1.0) = floor(-200) = -200.
-  v3's ternary `(adjust > max) ? max : adjust` keeps -200, so v3 would
-  command -200 kW. EdgeC's deliberate floor `max(-200, 0)` -> 0.
-- A4: floor((1500-900)*1.0) = 600; min(600, 500) = 500.
-- A6: in-range 0.5 -> floor(200*0.5)=100; ratios 0, 1.5 and -3 clamp to
-  1.0 -> 200.
-
-These values are asserted from the ticket five-column spec; no test value
-was copied from implementation output. The verifier can re-derive A3=200 or
-A5=0 from the arithmetic above.
-
-## Live v3 mapping (`strategy_chargingpile.c`, INACTIVE segment 648-690)
-
-- v3:663 `if (cp_cur_power >= 1.0)` presence gate.
-- v3:665-669 `TriggerFlag = true; TriggerTime = now` latch on the edge.
-- v3:670 `now - TriggerTime >= 2000` hard-coded 2 s delay.
-- v3:672 clear `TriggerFlag` when firing.
-- v3:674 `floor((grid_threshold - grid_power) * ratio)`.
-- v3:675 `(adjust_power > max_pile_limit) ? max_pile_limit : adjust_power`.
-- v3:676 `active = RUN_STEP_ACTIVE`.
-- v3:679-686 else: clear `TriggerFlag`, `target_power = min_pile_limit`.
-- v3:644-648 finite ratio outside (0,1] clamps to 1.0 (log only).
-
-The header (`cmd/iems/iems_ev_trigger.h`) records the line anchors, the 2 s
-edge, the ratio clamp and the deliberate 0-floor deviation.
-
-## Data shape and design decisions
-
-The public types and function signature are exactly the ticket's data shape.
-`IEMS_EV_TRIGGER_DEFAULT_DELAY_MS` is 2000. `state` may be NULL (zero state).
-`next_state` always equals the input state on NOT_INACTIVE and BAD_CONFIG
-(zero when `state` is NULL); the top-level `active`/`trigger` echo it.
-`target_kw` is 0 on those statuses.
-
-- Validation precedes state dispatch, matching v3, which validates ratio
-  (644-648) before the switch (659). BAD_CONFIG therefore wins when a state
-  is active and the input is invalid.
-- `reason` is assigned only for OK statuses; BAD_CONFIG and NOT_INACTIVE
-  leave it IDLE (0), the only unassigned value the enum permits. Tests do
-  not assert reason there.
-- `trigger_since_ms` is written only on the hidden->visible trigger edge and
-  is never refreshed. Firing clears the flag but keeps the timestamp (v3
-  clears only TriggerFlag); cp < 1 also keeps the timestamp.
-- ratio: finite values in (0,1] pass through; every other finite value
-  clamps to 1.0; non-finite ratio is BAD_CONFIG per ticket rule 1 (v3 would
-  silently clamp +Inf).
-- Non-finite cp/grid/threshold is BAD_CONFIG with state unchanged (rule 7).
-- Triggered target: `floor` first, cap to `max_limit`, then floor at 0.
-
-## Mutations (4/4 red, each restored green)
-
-Each mutation was applied to `cmd/iems/iems_ev_trigger.c`, the focused target
-rebuilt, the direct test and focused ctest run, then the file restored with
-`git checkout -- cmd/iems/iems_ev_trigger.c` and the test re-run green
-(10/10 passed, rc=0).
-
-| id | mutation | red tests | red rc | restored |
+| # | mutation | red evidence | red rc | restore |
 | --- | --- | --- | --- | --- |
-| a | ignore the 2 s delay (`if (now >= since)`) | A2 test_vehicle_arrival, A3 test_trigger_boundary, property | direct=3, ctest=8 | 10/10 |
-| b | ratio not clamped (`return ratio`) | A6 test_ratio_clamp | direct=1, ctest=8 | 10/10 |
-| c | remove `if (target < 0) target = 0` | A5 test_negative_adjust, property | direct=2, ctest=8 | 10/10 |
-| d | cp drop does not clear trigger | A9 test_cp_drop, property | direct=2, ctest=8 | 10/10 |
+| a | convergence exit drops `!over_compensated` | `test_over_compensated_blocks_standby` `3 != 0`, property `2080 != 0` | 3 | 9/9 rc=0 |
+| b | hold `<` becomes `<=` | `test_hold_boundary` `1 != 0`, property `18 != 0` | 2 | 9/9 rc=0 |
+| c | settle cap comparison always true | `test_settle_boundary` `2 != 0`, property `1292 != 0` | 2 | 9/9 rc=0 |
+| d | `|q| > 0.1` exemption removed | `test_first_tick_skip` `2 != 0`, property `66 != 0` | 4 | 9/9 rc=0 |
+| e | rollback treated as timeout (both gates) | `test_clock_rollback` `0 != 1`, property `1328 != 0` | 2 | 9/9 rc=0 |
+| f | rollback refreshes `settle_since` | `test_clock_rollback` `100 != 200`, property `312 != 0` | 2 | 9/9 rc=0 |
 
-Logs (diff + red output + restored green):
-`/tmp/p5-03c-ev-trigger-verify/mutation-a-ignore-delay.log`,
-`mutation-b-ratio-clamp.log`, `mutation-c-zero-floor.log`,
-`mutation-d-cp-drop.log`, with raw `mutation-*-red.log`,
-`mutation-*-ctest.log`, `mutation-*-restore.log`.
+All six restores ended `[  PASSED  ] 9 test(s).` with rc=0. The restored logs
+also show the known `-DCOVERAGE=ON` libgcov timestamp warning at exit. It is a
+coverage artifact of rebuilding the same `.gcda`, not a test failure.
 
-## Five guards (rc=0)
-
-```sh
-python3 ci/scripts/check_no_dynamic_memory.py --root .
-python3 ci/scripts/check_stack_usage.py --root .
-python3 ci/scripts/check_alloc_null.py --root .
-python3 ci/scripts/check_component_boundary.py --root .
-python3 ci/scripts/check_plane_isolation.py --root .
-```
+## Guards (A11)
 
 ```
-check_no_dynamic_memory rc=0
-✅ [ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-check_stack_usage rc=0
-✅ [STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
-check_alloc_null rc=0
-✅ [ALLOC_NULL_GUARD] No violations.
-check_component_boundary rc=0
-✅ [COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
-check_plane_isolation rc=0
-✅ [PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+$ python3 ci/scripts/check_no_dynamic_memory.py --root .   # rc=0
+$ python3 ci/scripts/check_stack_usage.py --root .         # rc=0
+$ python3 ci/scripts/check_alloc_null.py --root .          # rc=0
+$ python3 ci/scripts/check_component_boundary.py --root .  # rc=0
+$ python3 ci/scripts/check_plane_isolation.py --root .     # rc=0
 ```
 
-Logs: `/tmp/p5-03c-ev-trigger-verify/guard-*.log`.
-
-## Deviations
-
-- Target floor at 0 is deliberate (ticket rule 5). v3:675 can emit a
-  negative target when grid exceeds the threshold; EdgeC emits 0. Header,
-  A5 test and this file all state it.
-- BAD_CONFIG precedes NOT_INACTIVE when both apply (validation order follows
-  v3). The spec does not state this precedence; chosen from v3's order and
-  documented in the header.
-- `reason` for BAD_CONFIG/NOT_INACTIVE is IDLE (0), unspecified by the spec.
-- cp < 1 plus a backwards clock: the cp branch clears the trigger (IDLE,
-  target=min) because v3 tests cp at 663 before anything else. Rule 8's
-  hold applies only while the vehicle is present. The property initially
-  checked rule 8 unconditionally and found 3 such ticks; the test check now
-  matches v3's order.
-- Non-finite `min_limit_kw`/`max_limit_kw`: rule 1 names only max<min and a
-  non-finite ratio. The post-handback fix extended BAD_CONFIG to non-finite
-  limits and to a negative `min_limit_kw`, so the [0,max] target bound holds
-  for every accepted config (v3's loader produces neither).
-- Diff size exceeds the ticket's <350 estimate because the test file covers
-  A1-A11, per-step logs and the 10k property. No behavior was left out to hit
-  the estimate; see `git diff --numstat feat/iems...HEAD` for the current
-  count.
-
-## Residuals
-
-- Out of scope by ticket: ACTIVE/STABLE adjustment, BESS coupling,
-  inter-pile allocation, the rest of `PilesHandler`, config parsing, device
-  tag I/O, coordinator/app wiring and v3 trace parity (P0-04a).
-- Only the focused build/test and the five guards were run; full ctest,
-  arch gates, ASAN and fanalyzer were not run per the night-batch rule.
-- The property resets the state every 20-50 ticks because active never
-  clears; it still evaluates 10,000 ticks (288 runs, 610 backwards ticks,
-  0 violations) and checks the per-decision invariants. It prints a summary;
-  A1-A9 print every step.
-- The module performs no IO, reads no clock and allocates nothing; the
-  zero-dynamic-memory guard is clean.
-
-## Post-handback fix (2026-11-27)
-
-- Added non-finite `min_limit_kw`/`max_limit_kw` rejection to `cfg_valid` (ticket rule 1 amended); A7-min-nan/A7-max-inf were red, then green; mutation (drop the check) red, restored green (`fix-red/green`, `mutation-minmax*.log`).
-- Recorded the spec readings: BAD_CONFIG validation precedes NOT_INACTIVE (v3 validates before its switch); reason stays IDLE for BAD_CONFIG/NOT_INACTIVE; the clock-regression hold applies only while the vehicle is present (`cp < 1` clears the trigger, v3 checks cp first); the triggered target floors at 0 (deliberate, v3 can emit a negative limit).
-- The evidence file is now committed in the worktree; the /tmp copies remain.
-
-## Post-interrogation fix (2026-11-28)
-
-Interrogation found no shipped-behavior defect. It found four rules whose
-committed tests let a mutation survive, plus the negative-min invariant hole.
-Closed with red tests and a deliberate hardening:
-
-- `cfg_valid` now rejects `min_limit_kw < 0` (BAD_CONFIG). Red first:
-  `A7-min<0 ... status=0 target=200` against the expectation BAD_CONFIG.
-- A7 pins validation order and reason: `active=true` + bad cfg -> BAD_CONFIG;
-  `active=true` + valid cfg -> NOT_INACTIVE with reason IDLE; `max==min`
-  accepted.
-- A9 pins `cp < 1` clearing the trigger on a backwards clock (IDLE, target
-  min, since unchanged).
-
-Green after the fix:
+Last lines, raw logs `guard-check_*.log`:
 
 ```
-A7-active-bad ... status=2 ... reason=0
-A7-active ... status=1 target=0.000 ... reason=0
-A7-max==min ... status=0 target=50.000 ... reason=2
-A7-min<0 ... status=2 ... reason=0
-A9-back cp=0.500 ... now=500 ... -> status=0 target=50.000 active=0 trigger=0 reason=0
-property: 10000 ticks, 288 runs, 288 transitions, idle=772 waiting=698 triggered=288 backwards=610, 0 violations
-[  PASSED  ] 10 test(s).
+[ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+[STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+[ALLOC_NULL_GUARD] No violations.
+[COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
+[PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
 ```
 
-Regression mutations (each red, restored green):
+## Deviations and residuals
 
-```
-skip_validation_when_active  FAILED test_bad_config
-not_inactive_reason          FAILED test_bad_config
-max_eq_min_rejected          FAILED test_bad_config
-accept_negative_min          FAILED test_bad_config
-cp_first                     FAILED test_cp_drop
-```
+1. `hold_s == 0` plus clock rollback. Ticket rule 5 says `hold_since != 0`
+   returns HOLD on rollback. Ticket rule 6 says `hold_s == 0` is legal and the
+   hold period never takes effect, and its parenthetical "elapsed < 0
+   impossible" is wrong under signed `time_t`. The implementation gives rule
+   6 precedence and guards with `hold_s > 0`, so a rollback with `hold_s == 0`
+   returns PROCEED (`A7-hold-0-rollback`). v3 clamps `hold_time_s` into
+   `[1, 30]` (`strategy_pf_ctrl.c:117-119`), so no v3-reachable state differs.
+   The operator should confirm this reading. The alternative is to treat
+   `hold_since != 0` alone as the HOLD condition on rollback.
 
-Five guards re-run on the fixed tree: all rc=0. Logs under
-`/tmp/p5-03c-ev-trigger-verify/fix2-*.log` and `mutation2-*.log`.
+2. Diff size. 661 inserted lines across five files (`iems_pf_gate.c` 52,
+   `iems_pf_gate.h` 96, `test_iems_pf_gate.c` 509, two CMake lines). The
+   ticket expects `< 300` and `/interrogate` triggers above about 500 lines.
+   The excess is the required A1-A9 per-tick logging plus the 10k property
+   test. The branch is not merged.
+
+3. Zero state timers. `hold_since_s == 0` and `settle_since_s == 0` are the
+   v3 sentinels. A tick at `now_s == 0` that seeds the settle timer still
+   reads as "not waiting" on the next tick, exactly the v3 sentinel behavior.
+   The property test includes `now_s == 0`.
+
+4. BAD_CONFIG precedence. Validation runs before the convergence exit, so
+   four true conditions with a NaN command return `BAD_CONFIG`, not
+   `TO_STANDBY` (ticket rule 6; `A8-q-nan` has all four true).
+
+5. Root evidence file. The base tree `a54119e3` tracks `verify.md` from the
+   EV-trigger slice. This branch replaces it with the gate evidence, following
+   the sibling slice convention. The EV-trigger evidence remains on its own
+   branch and in `/tmp/p5-03c-ev-trigger-verify/`.
+
+6. Not run, per the ticket and the parent brief. Full ctest, other arch gates,
+   ASAN/UBSAN/TSAN, fanalyzer, v3 trace parity, and anything under
+   `/home/edge/EdgeC` beyond the `git worktree add`. No push, no merge.
+
+## Files
+
+- `/tmp/iems-p5-03c-pf-gate/wt/cmd/iems/iems_pf_gate.h` (new interface)
+- `/tmp/iems-p5-03c-pf-gate/wt/cmd/iems/iems_pf_gate.c` (new implementation)
+- `/tmp/iems-p5-03c-pf-gate/wt/tests/test_iems_pf_gate.c` (new tests)
+- `/tmp/iems-p5-03c-pf-gate/wt/cmd/iems/CMakeLists.txt` (add source)
+- `/tmp/iems-p5-03c-pf-gate/wt/tests/CMakeLists.txt` (add test target)
+- `/tmp/p5-03c-pf-gate-verify/` (red, green, guard, mutation and independent
+  arithmetic logs)
