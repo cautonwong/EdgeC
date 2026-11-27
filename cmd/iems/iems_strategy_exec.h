@@ -23,8 +23,9 @@
  *   otherwise                                     -> SKIPPED_DEADBAND
  *
  * A backward caller clock never triggers a heartbeat write: the subtraction is
- * guarded by now >= last_write_ms. Sample timestamps in the future are already
- * rejected by the staleness check above.
+ * guarded by now >= last_write_ms. A future sample timestamp is rejected by the
+ * staleness check when stale_after_ms > 0; stale_after_ms == 0 trusts the read
+ * port.
  *
  * Write outcomes:
  *   IO_OK     -> WROTE; last_value/last_write_ms/have_last update.

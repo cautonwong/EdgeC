@@ -11,10 +11,10 @@
  *   - stale is strict: now - ts > stale_after_ms is stale; == is fresh.
  *   - heartbeat is inclusive: now - last_write >= heartbeat_ms writes;
  *     one millisecond earlier does not.
- * A1's "50.5 with deadband 0.4 does not write" contradicts the rule above
- * (50.5 - 50 = 0.5 > 0.4) and the verifier cue "50.4 no write, 50.41 write";
- * the boundary cases below follow the rule, and verify.md records the
- * discrepancy.
+ * A1 originally said "50.5 with deadband 0.4 does not write", which contradicts
+ * the rule above (50.5 - 50 = 0.5 > 0.4). The ticket was corrected during the
+ * night to the exact boundary 50.5 with deadband 0.5 (no write); the boundary
+ * cases below follow that corrected rule.
  *
  * The write port sees bus_id/slave_id/device_id/dest/proto/value exactly as
  * configured, so the assertions check what a real device command gets.
@@ -772,6 +772,38 @@ static void test_tick_argument_errors(void **state) {
     iems_strategy_exec_destroy(exec);
 }
 
+static void test_create_copies_maps_and_proto(void **state) {
+    (void)state;
+    fake_io_t fake = {.read_rc = IEMS_STRATEGY_EXEC_IO_OK,
+                      .write_rc = IEMS_STRATEGY_EXEC_IO_OK};
+    char proto[] = "modbus";
+    iems_strategy_exec_map_t maps[1] = {map_at(APP_BASE + 100, 7, 0.0, 0)};
+    maps[0].proto = proto;
+    iems_strategy_exec_config_t cfg = make_cfg(&fake, maps, 1, 0);
+    iems_strategy_exec_storage_t storage;
+    iems_strategy_exec_t *exec = must_create(&storage, &cfg);
+
+    /* The caller's map and proto buffer are mutable after create; the bridge
+     * must keep its own copy, not the caller's pointers. */
+    maps[0] = map_at(APP_BASE + 200, 8, 0.0, 0);
+    memset(proto, 'x', sizeof(proto) - 1);
+
+    fake.read_value = 42.5;
+    fake.read_ts = 1000;
+    iems_strategy_exec_result_t out;
+    assert_int_equal(iems_strategy_exec_tick(exec, 1000, &out), 0);
+    assert_int_equal(out.map[0].status, IEMS_STRATEGY_EXEC_WROTE);
+    assert_int_equal(fake.writes, 1);
+    assert_int_equal(fake.rec[0].bus_id, 1);
+    assert_int_equal(fake.rec[0].slave_id, 2);
+    assert_int_equal(fake.rec[0].device_id, 3);
+    assert_int_equal(fake.rec[0].tag, 7);
+    assert_string_equal(fake.rec[0].proto, "modbus");
+    assert_float_equal(fake.rec[0].value, 42.5, EPS);
+
+    iems_strategy_exec_destroy(exec);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_a1_basic_write_and_deadband_boundary),
@@ -781,6 +813,7 @@ int main(void) {
         cmocka_unit_test(test_a5_create_rejects_invalid_configs),
         cmocka_unit_test(test_a6_denied_vs_failed_retry),
         cmocka_unit_test(test_a7_property_oracle),
+        cmocka_unit_test(test_create_copies_maps_and_proto),
         cmocka_unit_test(test_tick_argument_errors),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

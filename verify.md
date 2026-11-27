@@ -240,3 +240,11 @@ The residual "a backward caller clock can underflow the heartbeat subtraction in
 - Green: focused 2/2 after the guard (`fix-green-ctest.log`).
 - Mutation: remove `now >= last_write_ms` -> A4 fails; restore -> green (`mutation-heartbeat-underflow*.log`).
 - Expected value from the spec: after a write at now=1000 with heartbeat 5000, a tick at now=500 with the same value must not write.
+
+## Post-interrogation addendum (2026-11-27)
+
+Two adversarial reviews (interrogate-P2-04a-s1-a/b) found no behavioral findings. They noted stale documentation and one test-strength gap, closed here:
+- Added `test_create_copies_maps_and_proto`: create with a mutable map/proto, mutate both after create, tick, assert the write uses the copied bus/slave/device/tag/proto/value. Mutation (keep the caller's proto pointer) makes it red; restored green (`mutation-proto-copy*.log`).
+- Corrected the test header note: the ticket's A1 now uses the exact boundary 50.5 with deadband 0.5; the 50.4/50.41 cases follow the rule.
+- Corrected the module header note: a future sample timestamp is rejected by the staleness check only when `stale_after_ms > 0`; 0 trusts the read port.
+- The earlier D1/residual text refers to the pre-correction ticket wording. The ticket was amended during the night; the implementation already matched the corrected rule.
