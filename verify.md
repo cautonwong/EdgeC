@@ -1,187 +1,237 @@
-# P5-03c PF-overshoot verification (2026-11-27)
+# P5-03c PF-command verification (2026-11-27)
 
-Unit goal: add the pure PF overshoot state behind
-`iems_pf_overshoot_step`. `q_need = q_pcc - q_target`; when not skipping,
-opposite signs against the previous `q_need` with `|prev|` strictly above 0.5
-increment the count, the second increment resets it and reports standby, and
-`prev` refreshes on every finite tick. The caller owns the `skip` lifecycle,
-the target/PCC inputs and the RUNNING -> STANDBY transition. No IO, clock,
-allocation or other PF file.
+Unit goal: replace the v3 PF RUNNING command math with `iems_pf_command`, a
+pure function that turns the gain state and one cycle of measurements into
+`q_cmd` plus typed flags. Gain is
+`clip(1.5*sqrt(acos(|pf|)/acos(|pf_target|)), 0.3, 1.0)`; the command is
+feedforward plus derated proportional feedback over the effective plant gain,
+then `q_avail` clip, 3% ramp and the no-response freeze, in that order.
 
-- Worktree `/tmp/iems-p5-03c-pf-overshoot/wt`, branch
-  `worktree-P5-03c-pf-overshoot`
+Supersedes `p5-03c-pf-command-2026-11-27.md`'s evidence slot and the previous
+`verify.md` (EV-overload).
+
+- Worktree `/tmp/iems-p5-03c-pf-command/wt`
+- Branch `worktree-P5-03c-pf-command`
 - Base `integration-night-2026-11-27` `2b0cd7eb`
-- Red commit `507aaf7e` (test + stub, no counting and no prev refresh)
-- Green commit `50be53f5` (implementation)
+- Red commit `9f4dc729` (tests + test registration; module absent)
+- Green commit `de100f89` (module + library registration)
 
 ## Live v3 source of truth
 
-`/home/edge/iems_v3/src/ems/strategy/strategy_pf_ctrl.c`, checked with `nl`:
+`/home/edge/iems_v3/src/ems/strategy/strategy_pf_ctrl.c`:
 
-- `:588-590` entering RUNNING: `skip_overshoot_check = 1`,
-  `pf_overshoot_cnt = 0`, `q_need_prev = 0`
-- `:809` soft-backoff path refreshes `q_need_prev = q_need`
-- `:861-875` the check: non-skip, `q_need * q_need_prev < 0`,
-  `fabs(q_need_prev) > PF_STEP_MIN_Q`; `pf_overshoot_cnt++`; at `>= 2` set
-  STANDBY and reset the count
-- `:876` normal path refreshes `q_need_prev = q_need`
-- `:880` clears `skip_overshoot_check` after a successful dispatch
-- `:30` `PF_STEP_MIN_Q` is `0.50`. The ticket's citations match this file
-  exactly.
+- `pf_calculate_target` :167-204. `theta_target = acos(pf_clip(|pf_target|,0.01,1.0))`,
+  `theta_cur = acos(pf_clip(|pf|,0.01,1.0))`, `ratio = theta_target > 0.01 ?
+  theta_cur/theta_target : 1`, `1.5*sqrt(ratio)` clamped to [0.3, 1.0] (:198-204).
+- RUNNING command :819-880. `g_use` = `PF_GAIN_ID_MAX` until identified, then
+  `max(plant_gain_id, PF_GAIN_ID_MIN=0.50)` (:821-826); `ff =
+  q_load_estimate - q_target` (:828); PID with `Kp=gain_eff`, `Ki=Kd=0`
+  (:831-835); `q_fb *= PF_FB_DERATE 0.30` (:839); `m = (ff+q_fb)/g_use`
+  (:841); clip at `q_available_max > 0.1` (:844-846); ramp `q_available_max *
+  PF_RAMP_RATIO 0.03` with strict `fabs(delta) > ramp_max` (:850-855); freeze
+  at `noresp_cnt > 0 && fabs(q_cmd) > fabs(q_cmd_model)` (:860-862).
+- Constants :39-40 `PF_FB_DERATE 0.30`, `PF_RAMP_RATIO 0.03`; :33-34
+  `PF_GAIN_ID_MIN 0.50`, `PF_GAIN_ID_MAX 2.00`.
 
-`q_need` itself is computed by the caller (`:193` in v3 uses
-`q_pcc_filtered - q_target`); the module takes `q_target`/`q_pcc` and applies
-the ticket's formula.
+The module reuses `iems_pf_gain_effective` for `g_use`, so a NULL gain state
+reads as `PF_GAIN_ID_MAX` (2.0), exactly as v3 before identification.
 
-## Files
+## Hand derivations (from the spec, not from a run)
 
-- Added `cmd/iems/iems_pf_overshoot.h`, `cmd/iems/iems_pf_overshoot.c`
-- Added `tests/test_iems_pf_overshoot.c`
-- `cmd/iems/CMakeLists.txt`: `iems_pf_overshoot.c` in `iems_app_lib`
-- `tests/CMakeLists.txt`: `add_edge_test(test_iems_pf_overshoot ...)` with the
-  `cmd/iems` include dir and `iems_app_lib` link, the same shape as the other
-  PF tests
-- No other PF file changed; `iems_pf_decision` and AGENTS.md untouched.
-- Diff vs base: 430 insertions, 0 deletions (see deviation 1).
+- A1 `pf=0.99, target=0.9`: `acos(0.99)=0.14153947332442729`,
+  `acos(0.9)=0.45102681179626236`, ratio `0.31381609612238182`,
+  `1.5*sqrt(ratio)=0.84028936460921555`. Ticket rounds this to 0.8403.
+- A1 `pf=0.5, target=0.9`: ratio `2.3218077591130823`, raw `2.2856218974`,
+  clamp to 1.0.
+- A1 `pf=0.9999, target=0.9`: raw `0.2656130371`, clamp to 0.3.
+- A1 `pf=1.0, target=0.9`: `theta_cur=0`, ratio 0, raw 0, clamp to 0.3.
+- A1 `pf=0.95, target=1.0`: `theta_target=0` takes the ratio-1 branch, raw
+  1.5, clamp to 1.0.
+- A1 non-finite pf or target: 0.3 (clamp floor).
+- A2 `ff = 100 - 0 = 100`; `q_fb = 0.3*(0-0)*0.3 = 0`; `g_use = 2.0`;
+  `m = 100/2 = 50`. `q_avail=1000` gives `ramp_max = 30`; `prev=50` leaves
+  delta 0, so no flag.
+- A3 `ff = 20 - 10 = 10`; `q_fb = 0.3*(10-0)*0.3 = 0.9`;
+  `m = 10.9/2 = 5.45`. `q_avail=0` disables clip and ramp.
+- A4 identified `G=0.9` gives `g_use=0.9`; `m = 10.9/0.9 = 12.11111111111111`.
+- A5 `clip(50, -4, 4) = 4`, `clip(-50, -4, 4) = -4`; `prev` at the bound
+  keeps the ramp quiet.
+- A6 `ramp_max = 1000*0.03 = 30`; `50 -> 30`, `-50 -> -30`; delta exactly
+  30 is not ramped because v3 compares with strict `>`.
+- A7 `|50| > |10|` freezes at 10; `noresp=0` and `|50| <= |100|` do not
+  freeze; with `q_avail=1000` the command ramps 50 -> 40, then freezes at 10
+  with both `ramped` and `frozen` set.
+- A8 invalid: NULL cfg/input, any non-finite input field, `ramp_ratio` in
+  `{0, 1.5, NaN}`, `feedback_derate` in `{-0.1, 1.5, NaN}`. The closed edges
+  `ramp_ratio=1` and `feedback_derate=1` are valid: `ff=10`,
+  `q_fb=0.3*10*1=3`, `m=13/2=6.5`.
 
-## Commands and raw results
+## Acceptance commands and raw results
 
-All commands ran in `/tmp/iems-p5-03c-pf-overshoot/wt`. Build parallelism is
-`-j2` per the unit brief. Raw logs are in `/tmp/p5-03c-pf-overshoot-verify/`.
-
-```sh
-$ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
-      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-configure rc=0                                   # configure.log
-
-# red commit 507aaf7e (stub)
-$ cmake --build build --target test_iems_pf_overshoot -j2
-build rc=0                                       # build-red.log (462/462)
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-      -R 'test_iems_pf_overshoot' --output-on-failure
-ctest rc=8                                       # red-ctest.log
-[  FAILED  ] test_first_tick
-[  FAILED  ] test_one_flip_counts
-[  FAILED  ] test_two_flips_standby_and_restart
-[  FAILED  ] test_magnitude_boundary
-[  FAILED  ] test_skip_suppresses_count_only
-[  FAILED  ] test_zero_is_not_a_flip
-[  FAILED  ] test_property_10k
-[  PASSED  ] 1 test(s).
-0% tests passed, 1 tests failed out of 1
-```
-
-`test_bad_input_leaves_state` is the one red-commit pass: the stub already
-returns the untouched state on the non-finite path, which is the whole A7
-contract. The seven failures are behavioral: the stub reports
-`q_need=0 counted=0` and never refreshes `prev`.
+Configure:
 
 ```sh
-# green commit 50be53f5
-$ cmake --build build --target test_iems_pf_overshoot -j2
-build rc=0                                       # build-green.log
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
-      -R 'test_iems_pf_overshoot' --output-on-failure
-ctest rc=0                                       # green-ctest.log
-100% tests passed, 0 tests failed out of 1
-$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_overshoot
-direct rc=0, 8/8 passed                         # green-direct.log
-[A8] property 10k: counted=2590 standby=1294 skip=1819 zero=1166 boundary=845
-     counterexamples=0 | expect 0 counterexamples and every class > 0
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON \
+      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON          # rc=0
 ```
 
-Selected raw ticks from the green direct run:
+Red, at `9f4dc729`:
+
+```sh
+cmake --build build --target test_iems_pf_command -j2
+```
 
 ```text
-[A2b] q_target=3 q_pcc=2 skip=0 -> standby=0 count=1 q_need=-1 counted=1 | next count=1 prev=-1
-[A3b] q_target=-2 q_pcc=0 skip=0 -> standby=1 count=0 q_need=2 counted=1 | next count=0 prev=2
-[A3c] q_target=3 q_pcc=2 skip=0 -> standby=0 count=1 q_need=-1 counted=1 | next count=1 prev=-1
-[A4a] q_target=1 q_pcc=0 skip=0 -> standby=0 count=0 q_need=-1 counted=0 | next count=0 prev=-1
-[A4c] q_target=1 q_pcc=0 skip=0 -> standby=0 count=1 q_need=-1 counted=1 | next count=1 prev=-1
-[A5a] q_target=3 q_pcc=2 skip=1 -> standby=0 count=1 q_need=-1 counted=0 | next count=1 prev=-1
-[A5b] q_target=-3 q_pcc=0 skip=0 -> standby=1 count=0 q_need=3 counted=1 | next count=0 prev=3
-[A6a] q_target=2 q_pcc=2 skip=0 -> standby=0 count=0 q_need=0 counted=0 | next count=0 prev=0
+/tmp/iems-p5-03c-pf-command/wt/tests/test_iems_pf_command.c:31:10: fatal error: iems_pf_command.h: No such file or directory
+compilation terminated.
+ninja: build stopped: subcommand failed.
 ```
 
-Five guards, all rc=0 (`/tmp/p5-03c-pf-overshoot-verify/guards.log`):
+Build and test at `de100f89`:
+
+```sh
+cmake --build build --target test_iems_pf_command test_iems_pf_gain -j2   # rc=0
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+  -R 'test_iems_pf_command|test_iems_pf_gain' --output-on-failure
+```
 
 ```text
-check_no_dynamic_memory    rc=0  No new violations. 0 tracked debt item(s) remain pinned.
-check_stack_usage          rc=0  No new violations. 0 tracked debt item(s) remain pinned.
-check_alloc_null           rc=0  No violations.
-check_component_boundary   rc=0  clean. Baseline owners: none
-check_plane_isolation      rc=0  No new violations. 0 tracked debt item(s) remain pinned.
+1/2 Test #144: test_iems_pf_gain ................   Passed    0.00 sec
+2/2 Test #145: test_iems_pf_command .............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 2
 ```
 
-## Hand derivations (independent of the implementation)
+Direct run of the case log:
 
-- A1: `q_need = 3 - 0 = 3`, `prev = 0`. Product `3 * 0 = 0`, not `< 0`, so no
-  count. `prev := 3`.
-- A2: `q_need = 2 - 3 = -1`, `prev = 2`. Product `-1 * 2 = -2 < 0` and
-  `|2| = 2 > 0.5`, so `count = 0 + 1 = 1`; `1 < 2`, no standby. `prev := -1`.
-- A3: `q_need = 0 - (-2) = 2`, `prev = -1`. Product `2 * -1 = -2 < 0` and
-  `|-1| = 1 > 0.5`, so `count = 1 + 1 = 2`; `2 >= 2`, so `count = 0`,
-  `standby = true`. `prev := 2`. The next flip (`q_need = -1`) counts 1 again,
-  which pins standby to the 1 -> 2 step.
-- A4: `q_need = 0 - 1 = -1`. With `prev = 0.5`, the product `-0.5` is `< 0` but
-  `0.5 > 0.5` is false, so no count. With `prev = 0.5001`, `0.5001 > 0.5` is
-  true, so count 1. With `prev = -0.5` the same strict gate rejects it.
-- A5: skip tick: `q_need = 2 - 3 = -1`, `prev = 2`; the flip and magnitude
-  conditions hold but `skip` suppresses the count, so `count` stays 1;
-  `prev := -1`. Next non-skip tick: `q_need = 0 - (-3) = 3`, `prev = -1`;
-  `3 * -1 = -3 < 0`, `|-1| > 0.5`, so `count = 2 -> 0`, `standby = true`.
-- A6: `q_need = 2 - 2 = 0`, `prev = 2`. Product `0 * 2 = 0`, not `< 0`, so no
-  count; `prev := 0`.
-- A7: a NULL state or a non-finite `q_target`/`q_pcc` returns before either
-  field is written, so `count`/`prev` keep their input values and the result is
-  `{standby=false, count=state?count:0, q_need=0, counted=false}`.
+```sh
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_pf_command
+```
 
-For the verifier: A3 is the value to derive independently. With `prev = -1` and
-`q_need = +2`, the strict conditions are `(-1)(2) < 0` and `|-1| > 0.5`; the
-second increment must report `standby=true` and `cross_count=0`, and the
-following flip must count 1 again.
+```text
+[A1] gain_eff(pf=0.98999999999999999,target=0.90000000000000002)=0.84028936460921555 | expect 0.84028936460921555
+[A2] ff=100 q_fb=0.3*(0-0)*0.3=0 g_use=2 m=50 prev=50 ramp_max=30 -> q=50 gain_eff=0.29999999999999999 clipped=0 ramped=0 frozen=0
+[A3] ff=10 q_fb=0.3*10*0.3=0.9 g_use=2 m=10.9/2 -> q=5.4500000000000002 | expect 5.45
+[A4] g_use=0.9 m=10.9/0.9 -> q=12.111111111111111 | expect 12.11111111111111
+[A5] m=50 q_avail=4 prev=4 -> q=4 clipped=1 ramped=0
+[A6] m=50 prev=0 ramp_max=1000*0.03=30 -> q=30 ramped=1
+[A6] m=30 prev=0 delta=ramp_max=30 -> q=30 ramped=0
+[A7] m=50 prev=10 noresp=1 -> q=10 frozen=1
+[A7] clip/ramp then freeze: m=50 ramp->40 prev=10 noresp=1 -> q=10 ramped=1 frozen=1
+[A8] ramp_ratio=1, derate=1: ... m=13/2 -> q=6.5 | expect valid 6.5
+[A9] property 10k: clipped=1510 ramped=5672 frozen=1572 counterexamples=0
+[  PASSED  ] 8 test(s).
+```
 
-## Mutation results
+Five guards (A11), each rc=0:
 
-Each mutation was applied to `cmd/iems/iems_pf_overshoot.c`, the focused target
-rebuilt, ctest run, then `git checkout` restored the file and the green run
-repeated. Every mutation build and run is logged.
+```text
+check_no_dynamic_memory rc=0    ✅ [ZERO_DYNAMIC_MEMORY_GUARD] No new violations.
+check_stack_usage rc=0          ✅ [STACK_USAGE_GUARD] No new violations.
+check_alloc_null rc=0           ✅ [ALLOC_NULL_GUARD] No violations.
+check_component_boundary rc=0   ✅ [COMPONENT_BOUNDARY_GUARD] clean.
+check_plane_isolation rc=0      ✅ [PLANE_ISOLATION_GUARD] No new violations.
+```
 
-| # | Mutation | Red tests (ctest rc=8) | restore |
-| --- | --- | --- | --- |
-| A | `fabs(prev) > 0.5` -> `>= 0.5` | `test_magnitude_boundary`, `test_property_10k` | rc=0 |
-| B | `cross_count >= 2` -> `>= 3` | `test_two_flips_standby_and_restart`, `test_skip_suppresses_count_only`, `test_property_10k` | rc=0 |
-| C | skip ignored (`(skip \|\| 1)` gate) | `test_skip_suppresses_count_only`, `test_property_10k` | rc=0 |
-| D | `state->q_need_prev = q_need;` deleted | `test_first_tick`, `test_one_flip_counts`, `test_two_flips_standby_and_restart`, `test_magnitude_boundary`, `test_skip_suppresses_count_only`, `test_zero_is_not_a_flip`, `test_property_10k` | rc=0 |
+Logs: `/tmp/p5-03c-pf-command-verify/` (`red-build.log`,
+`green-build.log`, `green-test.log`, `test-output.log`, `guards.log`,
+`mutation-*.log`).
 
-Logs: `mutation-{a,b,c,d}-build.log`, `mutation-{a,b,c,d}-ctest.log`,
-`mutation-{a,b,c,d}-restore-{build,ctest}.log`. A4 red under mutation A shows
-`prev=0.5, q_need=-1 -> counted=1`, the exact strict-boundary regression.
-Mutation D red includes A1/A2 as A9(d) requires. The working tree is clean and
-the focused test green after every restore.
+## Mutations (A10)
 
-## Deviations from the ticket
+Each mutation was applied to `de100f89`, rebuilt, run, then reverted to a
+clean tree and green again.
 
-1. **Diff size.** The ticket expects `diff < 300` lines; the unit is 430
-   insertions (test 325, header 66, module 35, CMake 4). The test size is
-   driven by the required A1-A8 cases, per-tick logging and the 10k property
-   oracle. This is under AGENTS.md's ~500-line `/interrogate` trigger. Flagged
-   to the batch owner; no code behavior is affected.
-2. **None in semantics.** Every business rule, invariant, boundary and output
-   field is implemented as specified; no ambiguous or contradictory rule was
-   found.
+| # | Mutation | Failed tests | Observed red | Log |
+| --- | --- | --- | --- | --- |
+| a | `feedback_derate` hardcoded 1.0 | `test_derate_and_identified_gain`, `test_property_10k` | A3 q=6.5 expect 5.45; A9 counterexamples | `mutation-a-derate-1.0.log` |
+| b | `ramp_ratio` hardcoded 1.0 | `test_ramp`, `test_freeze`, `test_property_10k` | A6 q=50 ramped=0 expect 30 ramped | `mutation-b-ramp-1.0.log` |
+| c | freeze block removed | `test_freeze`, `test_property_10k` | A7 q=50 frozen=0 expect 10 frozen | `mutation-c-no-freeze.log` |
+| d | `gain_eff` uses raw ratio, no sqrt | `test_gain_eff`, `test_property_10k` | A1 pf=0.99 -> 0.4707241442 expect 0.8402893646 | `mutation-d-raw-ratio.log` |
+
+Each log ends with the restored run: `[ PASSED ] 8 test(s).`
+
+## Assumptions and deviations
+
+1. Ticket A2 gives `q_avail=1000` with `q_cmd 50, no flags` but no
+   `q_cmd_model_prev`. With `prev=0` the ramp rule would emit 30 and set
+   `ramped`, so the fixture uses `prev=50` (delta 0). Ticket A5 has the same
+   gap; the fixture uses `prev=4` / `prev=-4`, the previously clipped
+   command.
+2. The module rejects a computed `q_cmd` that is non-finite even when all
+   inputs were finite (intermediate overflow). This keeps the ticket
+   invariant `valid => q_cmd finite`; v3 has no such guard, and no A-vector
+   uses extreme inputs.
+3. `q_avail_kvar <= 0.1` disables both clip and ramp, per the explicit v3
+   gate. A negative availability is not rejected; the caller (safety/alloc
+   slices) owns availability. Recorded as a residual, not reinterpreted.
+4. On invalid output the whole struct is zeroed, so `gain_eff=0` as well.
+   The ticket only fixes `valid=false`, `q_cmd=0` and false flags.
+5. v3's PID output clamp of +/-1e6 is omitted as the ticket directs; it
+   cannot fire in the normal range.
+6. The change adds 599 lines (81 impl, 97 header, 417 tests, 4 CMake) versus
+   the ticket's <450 expectation. The test carries the full A1-A9 matrix; no
+   production code beyond the two module files was added.
 
 ## Residuals
 
-- The module is pure and not wired to the coordinator/app; standby does not yet
-  move PF state. Both are explicit non-goals for this slice.
-- No v3 trace parity (P0-04a is a non-goal).
-- `q_need = q_pcc - q_target` is computed from finite inputs, but two finite
-  extremes near `DBL_MAX` could overflow to `+-inf`; the spec's non-finite guard
-  covers inputs only, so such a value would be stored in `prev`. Physical kVAr
-  values are nowhere near this range; left literal to the spec.
-- The A8 oracle is a second transcription of the same five-column spec, not an
-  independent implementation; the independent evidence is the hand-derived
-  A1-A7 values above.
-- Per the unit brief only the focused target and the five guards ran. No full
-  ctest, ASAN, fanalyzer or arch gates. Nothing was pushed.
+- No caller yet: coordinator/dispatch wiring, `q_avail` sourcing and feeding
+  `noresp_count` from the safety state belong to later slices.
+- No v3 trajectory comparison (P0-04a) and no overshoot state machine.
+- `q_cmd_model_prev` is an input; the caller must feed back the emitted
+  command. The gain state is read-only here.
+
+## Fix round 2026-11-28: feedback sign and ramped flag
+
+Interrogation confirmed two defects against live v3:
+
+1. [High] The feedback sign was inverted. v3 calls
+   `PIDController_Update(&ctx->pf_pid, q_pcc_filtered, q_target)`
+   (strategy_pf_ctrl.c:832-833) and pid.c computes
+   `error = setpoint - measurement`, so
+   `q_fb = gain_eff*(q_pcc - q_target)*derate`. The module used
+   `(q_target - q_pcc)`. The ticket itself carried the wrong formula, so the
+   test goldens agreed with the defect. Corrected goldens: A3
+   `(10 - 0.9)/2 = 4.55`, A4 `9.1/0.9 = 10.1111111111`, A8 edge derate=1
+   `(10 - 3)/2 = 3.5`.
+2. [Low] `ramped` was set whenever the ramp branch fired, even when rounding
+   made the ramp result equal the post-clip value. The ticket invariant says
+   `ramped` iff the ramp changed the value. Fixed with a comparison; A6 now
+   includes the IEEE boundary `prev=9.7, q_cmd=10, ramp_max=0.3`, where
+   `|10-9.7| = 0.3000000000000007 > 0.3` but `9.7+0.3` rounds back to 10.
+
+Test logs now print computed `ff/q_fb/m` intermediates instead of literals.
+
+Red first (corrected tests, old module):
+
+```
+[A3] ff=10 q_fb=-0.89999999999999991 g_use=2 m=4.5499999999999998 -> q=5.4500000000000002 | expect 4.55
+[  ERROR   ] --- fabs(actual - expected) <= eps is not true
+[  FAILED  ] test_derate_and_identified_gain
+```
+
+Green after the fix (direct run):
+
+```
+[A3] ff=10 q_fb=-0.89999999999999991 g_use=2 m=4.5499999999999998 -> q=4.5499999999999998 | expect 4.55
+[A4] g_use=0.9 m=10.111111111111111 -> q=10.111111111111111 | expect 10.11111111111111
+[A8] ramp_ratio=1, derate=1: ff=10 q_fb=-3 m=3.5 -> q=3.5 | expect valid 3.5
+[A6] m=500 clip->10 prev=9.7 ramp_max=0.29999999999999999 -> q=10 ramped=0 | expect 10, not ramped
+[A9] property 10k: clipped=2001 ramped=5735 frozen=1989 counterexamples=0
+100% tests passed, 0 tests failed out of 1
+```
+
+Mutations (each red, restored green):
+
+```
+sign_revert    test=3  FAILED test_derate_and_identified_gain
+derate_hard1   test=2  FAILED test_derate_and_identified_gain
+ramp_hard1     test=3  FAILED test_ramp
+no_freeze      test=2  FAILED test_freeze
+ramped_always  test=1  FAILED test_ramp
+```
+
+Five guards on the fixed tree: `check_no_dynamic_memory`,
+`check_stack_usage`, `check_alloc_null`, `check_component_boundary`,
+`check_plane_isolation` all rc=0. Logs under
+`/tmp/p5-03c-pf-command-verify/fix-*.log` and `mutation-*.log`.
