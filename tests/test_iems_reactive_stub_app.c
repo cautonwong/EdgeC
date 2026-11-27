@@ -128,6 +128,35 @@ static int read_app_point(datahub_t *hub, sqlite_svc_t *db, const char *app_id, 
     return -1;
 }
 
+/* The app logs through the host to stdout; capture it to assert on the
+ * observable stub/degradation lines. */
+typedef struct {
+    int saved_fd;
+    FILE *file;
+} stdout_capture_t;
+
+static void capture_stdout(stdout_capture_t *cap) {
+    fflush(stdout);
+    cap->saved_fd = dup(STDOUT_FILENO);
+    assert_true(cap->saved_fd >= 0);
+    cap->file = tmpfile();
+    assert_non_null(cap->file);
+    assert_int_equal(dup2(fileno(cap->file), STDOUT_FILENO), STDOUT_FILENO);
+}
+
+static char *restore_stdout(stdout_capture_t *cap) {
+    fflush(stdout);
+    assert_int_equal(dup2(cap->saved_fd, STDOUT_FILENO), STDOUT_FILENO);
+    close(cap->saved_fd);
+    rewind(cap->file);
+    char *buf = calloc(1, 16384);
+    assert_non_null(buf);
+    size_t n = fread(buf, 1, 16383, cap->file);
+    buf[n] = '\0';
+    fclose(cap->file);
+    return buf;
+}
+
 static void scenario_start(scenario_t *s, int grant_publish) {
     memset(s, 0, sizeof(*s));
     assert_int_equal(uv_loop_init(&s->loop), 0);
@@ -256,6 +285,19 @@ static int stub_ticked(void *ctx) {
 }
 
 typedef struct {
+    iems_app_runtime_t *runtime;
+    uint64_t base;
+} tick_probe_t;
+
+static int ticks_grew(void *ctx) {
+    tick_probe_t *probe = (tick_probe_t *)ctx;
+    uint64_t enqueued = 0;
+    uint64_t skipped = 0;
+    if (iems_app_runtime_tick_counters(probe->runtime, APP_ID, &enqueued, &skipped) != 0) return 0;
+    return enqueued >= probe->base + 3;
+}
+
+typedef struct {
     datahub_t *hub;
     sqlite_svc_t *db;
     const char *name;
@@ -269,16 +311,29 @@ static int point_published(void *ctx) {
 
 static void test_install_start_tick_stop(void **state) {
     scenario_t *s = (scenario_t *)*state;
+    running_probe_t probe = {.runtime = s->runtime};
 
     char *manifest = read_text_file(MANIFEST_PATH);
-    assert_int_equal(s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
-                                            sizeof(kStubWasm), "p2-03a-install"),
-                     0);
+    stdout_capture_t cap;
+    capture_stdout(&cap);
+    int install_rc = s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
+                                           sizeof(kStubWasm), "p2-03a-install");
     free(manifest);
-
-    running_probe_t probe = {.runtime = s->runtime};
     drain_until(&s->loop, stub_is_running, &probe, 5000);
+    /* Ten acked ticks prove the host consumed the frames queued after the
+     * startup log, so the STUB line below is in the captured buffer. */
+    drain_until(&s->loop, stub_ticked, &probe, 5000);
+    uint64_t enqueued = 0;
+    uint64_t skipped = 0;
+    int counts_rc = iems_app_runtime_tick_counters(s->runtime, APP_ID, &enqueued, &skipped);
+    char *startup_logs = restore_stdout(&cap);
+
+    assert_int_equal(install_rc, 0);
     assert_int_equal(iems_app_runtime_is_running(s->runtime, APP_ID), 1);
+    /* Stub marker: the manifest declares strategy_status as text, which the
+     * product shadow cannot carry, so the app reports it on the host log. */
+    assert_non_null(strstr(startup_logs, "ems.reactive.stub: strategy_status=STUB"));
+    free(startup_logs);
 
     app_manifest_t installed;
     assert_int_equal(edge_app_mgr_get_app(s->mgr, APP_ID, &installed), 0);
@@ -295,12 +350,9 @@ static void test_install_start_tick_stop(void **state) {
     assert_string_equal(rows[1].name, "strategy_status");
     assert_string_equal(rows[2].name, "strategy_ts_ms");
 
-    /* A3: settings default enable=false; the app acks >= 10 ticks (a pending
-     * unacked tick would make the server skip instead of enqueue) and publishes nothing. */
-    drain_until(&s->loop, stub_ticked, &probe, 5000);
-    uint64_t enqueued = 0;
-    uint64_t skipped = 0;
-    assert_int_equal(iems_app_runtime_tick_counters(s->runtime, APP_ID, &enqueued, &skipped), 0);
+    /* A3: settings default enable=false; the app acked >= 10 ticks (a pending
+     * unacked tick would make the server skip instead of enqueue) and published nothing. */
+    assert_int_equal(counts_rc, 0);
     assert_true(enqueued >= 10);
 
     pipe_msg_t before_enable;
@@ -308,17 +360,36 @@ static void test_install_start_tick_stop(void **state) {
     assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "strategy_ts_ms", &before_enable),
                          0);
 
-    /* A1: enable=true; the next tick publishes the stub target. */
-    assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, "enable", "true", reason,
-                                             sizeof(reason)),
-                     0);
+    /* A1: enable=true; every tick publishes the stub target. */
+    capture_stdout(&cap);
+    int enable_rc = s->control.settings_set(s->control.ctx, APP_ID, "enable", "true", reason,
+                                            sizeof(reason));
     /* The tick publishes q_target before strategy_ts_ms; waiting for the last
      * point proves both publishes of that tick completed. */
     point_probe_t ts_probe = {.hub = s->hub, .db = s->db, .name = "strategy_ts_ms"};
     drain_until(&s->loop, point_published, &ts_probe, 5000);
 
-    pipe_msg_t q_target;
-    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &q_target), 0);
+    pipe_msg_t first_tick;
+    int first_rc = read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &first_tick);
+    /* The target is constant, so a one-shot publish is indistinguishable by
+     * value; require a second publish across ~4 tick periods (tick_ms=100). */
+    for (int i = 0; i < 40; i++) {
+        uv_run(&s->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
+    pipe_msg_t later_tick;
+    int later_rc = read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &later_tick);
+    char *tick_logs = restore_stdout(&cap);
+
+    assert_int_equal(enable_rc, 0);
+    assert_int_equal(first_rc, 0);
+    assert_int_equal(later_rc, 0);
+    assert_true(later_tick.ts > first_tick.ts);
+    /* The tick read the seeded grid input; a deleted read leaves no line. */
+    assert_non_null(strstr(tick_logs, "ems.reactive.stub: grid_p=220.5"));
+    free(tick_logs);
+
+    pipe_msg_t q_target = later_tick;
     assert_true(fabs(q_target.payload.val.f - 0.0) < 1e-9);
 
     pipe_msg_t ts_ms;
@@ -371,35 +442,61 @@ static void test_install_start_tick_stop(void **state) {
  * running (read-only degradation), not fault. */
 static void test_denied_publish_degrades_read_only(void **state) {
     scenario_t *s = (scenario_t *)*state;
+    running_probe_t probe = {.runtime = s->runtime};
 
     char *manifest = read_text_file(MANIFEST_PATH);
-    assert_int_equal(s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
-                                            sizeof(kStubWasm), "p2-03a-denied"),
-                     0);
+    stdout_capture_t cap;
+    capture_stdout(&cap);
+    int install_rc = s->control.install_app(s->control.ctx, manifest, NULL, 0, NULL, kStubWasm,
+                                            sizeof(kStubWasm), "p2-03a-denied");
     free(manifest);
-
-    running_probe_t probe = {.runtime = s->runtime};
     drain_until(&s->loop, stub_is_running, &probe, 5000);
-    assert_int_equal(iems_app_runtime_is_running(s->runtime, APP_ID), 1);
-
     drain_until(&s->loop, stub_ticked, &probe, 5000);
+
     uint64_t enqueued = 0;
     uint64_t skipped = 0;
-    assert_int_equal(iems_app_runtime_tick_counters(s->runtime, APP_ID, &enqueued, &skipped), 0);
-    assert_true(enqueued >= 10);
+    int counts_rc = iems_app_runtime_tick_counters(s->runtime, APP_ID, &enqueued, &skipped);
+    pipe_msg_t before_enable;
+    int before_rc = read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &before_enable);
 
-    /* Let the app hit the denied publish and keep acking ticks. */
-    for (int i = 0; i < 50; i++) {
-        uv_run(&s->loop, UV_RUN_NOWAIT);
-        usleep(10000);
-    }
-    assert_int_equal(iems_app_runtime_is_running(s->runtime, APP_ID), 1);
+    /* Enable: the next ticks read grid_p and attempt the publish the manifest
+     * declares but no points.publish grant covers. */
+    char reason[160];
+    int enable_rc = s->control.settings_set(s->control.ctx, APP_ID, "enable", "true", reason,
+                                            sizeof(reason));
+    tick_probe_t tick_probe = {.runtime = s->runtime, .base = enqueued};
+    drain_until(&s->loop, ticks_grew, &tick_probe, 5000);
+
+    uint64_t after_enqueued = 0;
+    uint64_t after_skipped = 0;
+    int after_counts_rc = iems_app_runtime_tick_counters(s->runtime, APP_ID, &after_enqueued,
+                                                         &after_skipped);
+    int running_after = iems_app_runtime_is_running(s->runtime, APP_ID);
+    pipe_msg_t q_target;
+    int publish_rc = read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &q_target);
+    char *logs = restore_stdout(&cap);
+
+    assert_int_equal(install_rc, 0);
+    assert_int_equal(counts_rc, 0);
+    assert_true(enqueued >= 10);
+    /* A3 during the disabled phase: nothing published yet. */
+    assert_int_not_equal(before_rc, 0);
+    assert_int_equal(enable_rc, 0);
+    /* The denied publish did not stop the app: it kept acking ticks. */
+    assert_int_equal(after_counts_rc, 0);
+    assert_true(after_enqueued >= enqueued + 3);
+    assert_int_equal(running_after, 1);
+
     app_manifest_t manifest_state;
     assert_int_equal(edge_app_mgr_get_app(s->mgr, APP_ID, &manifest_state), 0);
     assert_int_equal(manifest_state.state, APP_STATE_RUNNING);
 
-    pipe_msg_t q_target;
-    assert_int_not_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &q_target), 0);
+    assert_int_not_equal(publish_rc, 0);
+    /* The app reached the enabled path (grid read), the host rejected the
+     * publish with the missing-grant code, and the app degraded to read-only. */
+    assert_non_null(strstr(logs, "ems.reactive.stub: grid_p=220.5"));
+    assert_non_null(strstr(logs, "ems.reactive.stub: publish denied_not_granted, read-only"));
+    free(logs);
 
     assert_int_equal(s->control.stop_app(s->control.ctx, APP_ID), 0);
     for (int waited = 0; waited < 5000 && iems_app_runtime_is_running(s->runtime, APP_ID);
