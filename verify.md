@@ -246,3 +246,7 @@ pinned.` (the raw logs prefix each with a check mark). Logs:
 - `/tmp/iems-p5-03c-pf-safety/wt/tests/test_iems_pf_safety.c` (new tests)
 - `/tmp/iems-p5-03c-pf-safety/wt/cmd/iems/CMakeLists.txt` (add source)
 - `/tmp/iems-p5-03c-pf-safety/wt/tests/CMakeLists.txt` (add test target)
+
+## Post-interrogation fix (2026-11-27)
+
+The PF stack adversary found that `assert_float_equal(..., 1e-12)` casts to float, so a 1e-8 error in `apply_factor` still passed. Replaced the golden float assert with `assert_double_near` (double `fabs` compare at EPS 1e-12). Mutation `+1e-8` in the returned factor now fails `test_apply_factor`; restored green (`/tmp/p5-03c-pf-safety-verify/mutation-1e8*.log`).

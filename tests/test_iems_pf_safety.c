@@ -35,6 +35,9 @@
 #include "iems_pf_safety.h"
 
 #define EPS 1e-12
+/* cmocka assert_float_equal casts to float; these are double formulas. */
+#define assert_double_near(actual, expected, eps) \
+    assert_true(fabs((double)(actual) - (double)(expected)) <= (double)(eps))
 
 static void check_noresp(const char *tag, iems_pf_safety_state_t *st, uint32_t count_before,
                          double dm, double dq, bool id_updated, uint32_t expected_count,
@@ -214,7 +217,7 @@ static void test_apply_factor(void **state) {
         double got = iems_pf_apply_factor(cases[i].q, cases[i].factor);
         printf("[A4] apply(q=%.17g, factor=%.17g) -> %.17g | expect %.17g (%s)\n",
                cases[i].q, cases[i].factor, got, cases[i].expected, cases[i].why);
-        assert_float_equal(got, cases[i].expected, EPS);
+        assert_double_near(got, cases[i].expected, EPS);
     }
 }
 
