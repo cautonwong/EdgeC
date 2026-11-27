@@ -45,6 +45,7 @@ typedef struct {
     bool record_as_eco_out;   /* eco emits: save the output address for the peer check */
     bool check_peer_out;      /* anti checks: desired == &eco_output.setpoints */
     bool desired_is_eco_out;
+    bool suppress_out_on_non_ok; /* contract 4.3: a failing strategy leaves out untouched */
 } strat_double_t;
 
 static char g_seq[SEQ_MAX];
@@ -73,7 +74,7 @@ static iems_strategy_result_t double_step(void *self, const iems_strategy_input_
     d->desired = in->desired;
     if (d->check_peer_out) d->desired_is_eco_out = in->desired == &g_eco_out->setpoints;
     if (d->record_as_eco_out) g_eco_out = out;
-    *out = d->reply;
+    if (!(d->rc != IEMS_STRAT_OK && d->suppress_out_on_non_ok)) *out = d->reply;
     return d->rc;
 }
 
@@ -287,15 +288,16 @@ static void test_a3_anti_non_ok(void **state) {
     assert_string_equal(g_seq, "EAQ");
 }
 
-/* A4: economic non-OK -> final takes its result/setpoints/reason, anti_rev is
- * not called, PF still merges (业务规则 4/6, A9 mutation b). */
+/* A4: economic non-OK (contract-compliant: it leaves out untouched) -> the
+ * group carries the step return code, not the zeroed buffer, and does not
+ * adopt any setpoints; anti_rev is not called, PF still merges. */
 static void test_a4_economic_non_ok(void **state) {
     (void)state;
     seq_reset();
     strat_double_t eco_d, anti_d, pf_d;
-    dbl_init(&eco_d, 'E', IEMS_STRAT_INPUT_FAULT,
-             make_out(IEMS_STRAT_INPUT_FAULT, MASK_P, 12.0, 0.0, 0.0, 0.0, 0.0, 3333,
-                      "eco:fault"));
+    dbl_init(&eco_d, 'E', IEMS_STRAT_INPUT_FAULT, make_out(IEMS_STRAT_OK, 0, 0.0, 0.0, 0.0, 0.0,
+                                                           0.0, 0, NULL));
+    eco_d.suppress_out_on_non_ok = true;
     dbl_init(&anti_d, 'A', IEMS_STRAT_OK,
              make_out(IEMS_STRAT_OK, MASK_P, 7.0, 0.0, 0.0, 0.0, 0.0, 4444,
                       "anti:must-not-run"));
@@ -315,13 +317,47 @@ static void test_a4_economic_non_ok(void **state) {
 
     assert_int_equal(rc, IEMS_STRAT_INPUT_FAULT);
     assert_int_equal(final.result, IEMS_STRAT_INPUT_FAULT);
-    assert_string_equal(final.reason, "eco:fault");
-    assert_int_equal(final.setpoints.valid_mask, MASK_P | MASK_Q);
-    assert_true(final.setpoints.pcs_p_kw == 12.0);
+    assert_null(final.reason);
+    assert_int_equal(final.setpoints.valid_mask, MASK_Q);
+    assert_true(final.setpoints.pcs_p_kw == 0.0);
     assert_true(final.setpoints.pcs_q_kvar == 3.0);
-    assert_true(final.setpoints.ts_ms == 3333);
+    assert_true(final.setpoints.ts_ms == 0);
     assert_int_equal(eco_d.calls, 1);
     assert_int_equal(anti_d.calls, 0);
+    assert_int_equal(pf_d.calls, 1);
+    assert_string_equal(g_seq, "EQ");
+}
+
+/* A4b: a non-compliant failing economic writes a target and OK; the return
+ * code still wins and its setpoints are not adopted. */
+static void test_a4b_economic_non_ok_ignores_written_output(void **state) {
+    (void)state;
+    seq_reset();
+    strat_double_t eco_d, pf_d;
+    dbl_init(&eco_d, 'E', IEMS_STRAT_INPUT_FAULT,
+             make_out(IEMS_STRAT_OK, MASK_P, 12.0, 0.0, 0.0, 0.0, 0.0, 3333,
+                      "eco:fault"));
+    dbl_init(&pf_d, 'Q', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_Q, 0.0, 3.0, 0.0, 0.0, 0.0, 5555, "pf:q"));
+
+    iems_strategy_t eco_s = make_strategy(&eco_d, IEMS_STRAT_TOU, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_t pf_s = make_strategy(&pf_d, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t g = { .economic = &eco_s, .pf = &pf_s };
+    iems_strategy_input_t in = make_in(999);
+    iems_strategy_output_t final;
+    memset(&final, 0xA5, sizeof final);
+
+    iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+    report("A4b", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_INPUT_FAULT);
+    assert_int_equal(final.result, IEMS_STRAT_INPUT_FAULT);
+    assert_null(final.reason);
+    assert_int_equal(final.setpoints.valid_mask, MASK_Q);
+    assert_true(final.setpoints.pcs_p_kw == 0.0);
+    assert_true(final.setpoints.pcs_q_kvar == 3.0);
+    assert_true(final.setpoints.ts_ms == 0);
+    assert_int_equal(eco_d.calls, 1);
     assert_int_equal(pf_d.calls, 1);
     assert_string_equal(g_seq, "EQ");
 }
@@ -371,6 +407,57 @@ static void test_a5_no_economic(void **state) {
     assert_true(final.setpoints.ts_ms == 777);
     assert_int_equal(pf_d.calls, 1);
     assert_string_equal(g_seq, "Q");
+}
+
+/* A5c: anti present without economic -> IDLE, anti not called; the LIMIT slot
+ * only wraps an economic output (业务规则 4/5). */
+static void test_a5c_anti_without_economic(void **state) {
+    (void)state;
+    seq_reset();
+    strat_double_t anti_d;
+    dbl_init(&anti_d, 'A', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_P, 7.0, 0.0, 0.0, 0.0, 0.0, 4444,
+                      "anti:must-not-run"));
+    iems_strategy_t anti_s = make_strategy(&anti_d, IEMS_STRAT_ANTI_REVERSE, IEMS_STRAT_ROLE_LIMIT);
+    iems_strategy_group_t g = { .anti_rev = &anti_s };
+    iems_strategy_input_t in = make_in(777);
+    iems_strategy_output_t final;
+    memset(&final, 0, sizeof final);
+
+    iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+    report("A5c", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_IDLE);
+    assert_int_equal(final.result, IEMS_STRAT_IDLE);
+    assert_string_equal(final.reason, "group:no-economic");
+    assert_int_equal(anti_d.calls, 0);
+    assert_string_equal(g_seq, "");
+}
+
+/* A8b: aliasing one instance into two slots would call it twice in a step and
+ * break "each non-NULL slot at most once"; reject the group before any call. */
+static void test_a8b_aliased_strategy_rejected(void **state) {
+    (void)state;
+    seq_reset();
+    strat_double_t d;
+    dbl_init(&d, 'X', IEMS_STRAT_OK,
+             make_out(IEMS_STRAT_OK, MASK_P, 10.0, 0.0, 0.0, 0.0, 0.0, 1111, "x"));
+    iems_strategy_t s = make_strategy(&d, IEMS_STRAT_PF, IEMS_STRAT_ROLE_DECIDE);
+    iems_strategy_group_t g = { .soc_keep = &s, .pf = &s };
+    iems_strategy_input_t in = make_in(777);
+    iems_strategy_output_t final;
+    memset(&final, 0, sizeof final);
+    final.result = (iems_strategy_result_t)123;
+    final.reason = "sentinel";
+
+    iems_strategy_result_t rc = iems_strategy_group_step(&g, &in, &final);
+    report("A8b", rc, &final);
+
+    assert_int_equal(rc, IEMS_STRAT_BAD_CONFIG);
+    assert_int_equal(final.result, 123);
+    assert_string_equal(final.reason, "sentinel");
+    assert_int_equal(d.calls, 0);
+    assert_string_equal(g_seq, "");
 }
 
 /* A6: PF non-OK -> Q bit not set, pcs_q_kvar keeps the P channel's value, and
@@ -515,10 +602,13 @@ int main(void) {
         cmocka_unit_test(test_a2_soc_non_ok),
         cmocka_unit_test(test_a3_anti_non_ok),
         cmocka_unit_test(test_a4_economic_non_ok),
+        cmocka_unit_test(test_a4b_economic_non_ok_ignores_written_output),
         cmocka_unit_test(test_a5_no_economic),
+        cmocka_unit_test(test_a5c_anti_without_economic),
         cmocka_unit_test(test_a6_pf_non_ok),
         cmocka_unit_test(test_a7_pf_whole_mask),
         cmocka_unit_test(test_a8_null_args),
+        cmocka_unit_test(test_a8b_aliased_strategy_rejected),
         cmocka_unit_test(test_determinism),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

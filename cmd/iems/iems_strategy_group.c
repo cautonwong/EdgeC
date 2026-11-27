@@ -9,10 +9,23 @@
 #include <stddef.h>
 #include <string.h>
 
+static bool group_aliased(const iems_strategy_group_t *g) {
+    const iems_strategy_t *slots[4] = {g->soc_keep, g->economic, g->anti_rev, g->pf};
+    for (size_t i = 0; i < 4; i++) {
+        for (size_t j = i + 1; j < 4; j++) {
+            if (slots[i] != NULL && slots[i] == slots[j]) return true;
+        }
+    }
+    return false;
+}
+
 iems_strategy_result_t iems_strategy_group_step(const iems_strategy_group_t *g,
                                                 const iems_strategy_input_t *in,
                                                 iems_strategy_output_t *final) {
     if (g == NULL || in == NULL || final == NULL) return IEMS_STRAT_BAD_CONFIG;
+    /* One instance cannot play two roles; reject before any call, so the
+     * "each slot at most once" invariant cannot become a double call. */
+    if (group_aliased(g)) return IEMS_STRAT_BAD_CONFIG;
     memset(final, 0, sizeof *final);
 
     iems_strategy_output_t chosen;
@@ -33,9 +46,12 @@ iems_strategy_result_t iems_strategy_group_step(const iems_strategy_group_t *g,
     if (!have_p && g->economic != NULL) {
         iems_strategy_output_t eco;
         memset(&eco, 0, sizeof eco);
-        if (g->economic->ops->step(g->economic->self, in, &eco) !=
-            IEMS_STRAT_OK) {
-            chosen = eco;
+        iems_strategy_result_t eco_rc = g->economic->ops->step(g->economic->self, in, &eco);
+        if (eco_rc != IEMS_STRAT_OK) {
+            /* Contract §4.3: a non-OK strategy must not write out, so its
+             * buffer is not authoritative. Carry the return code and drop any
+             * (non-compliant) setpoints, so a fault cannot inject a target. */
+            chosen = (iems_strategy_output_t){.result = eco_rc};
         } else if (g->anti_rev != NULL) {
             iems_strategy_input_t limited = *in;
             limited.desired = &eco.setpoints;
