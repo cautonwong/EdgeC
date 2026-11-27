@@ -394,6 +394,13 @@ add_edge_test(test_iems_strategy_priority test_iems_strategy_priority.c)
 target_include_directories(test_iems_strategy_priority PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_strategy_priority PRIVATE iems_app_lib)
 
+# P5-03d c2: typed loader (presence + lc_user_cfg/lc_cfg) to priority resolver adapter
+add_edge_test(test_iems_strategy_priority_cfg test_iems_strategy_priority_cfg.c)
+target_include_directories(test_iems_strategy_priority_cfg PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_compile_definitions(test_iems_strategy_priority_cfg PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_strategy_priority_cfg PRIVATE iems_app_lib SQLite::SQLite3)
+
 add_edge_test(test_iems_pf_decision test_iems_pf_decision.c)
 target_include_directories(test_iems_pf_decision PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_pf_decision PRIVATE iems_app_lib)

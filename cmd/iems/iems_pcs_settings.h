@@ -105,6 +105,11 @@ typedef struct {
 typedef struct {
     iems_ems_settings_t ems;
     iems_lc_settings_t lc;
+    /* Per-file presence: true only when that file was present and valid.
+     * ABSENT leaves the family at its zero defaults; read a family's values
+     * only through its presence flag, so an unloaded zero is not a config 0. */
+    bool ems_present;
+    bool lc_present;
     /* true only when both files were present and valid. false means "not both
      * loaded", NOT "nothing loaded": an OK file still fills its family while
      * the other one stays at defaults. */
