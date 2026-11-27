@@ -44,3 +44,24 @@
 2. 标准无可判定零序电流 OI：PDF/parsed 全文无“零序”；2001 A4 零线电流、2027 电流不平衡率、3006 断流事件均非零序。
 3. 唯一保持主站行为不变的修法是移除宏与 `dcu_698_rules.c:42` 种子行；该文件不在本单文件边界内。
 4. 按任务约束“修复必须改 `cmd/dcu/dcu_698_rules.c` 或超出边界 → 停在 spec 回报”，本单不实施 commit 2、变异守卫与验收，等待 verifier 拆跨文件修复单。
+
+## 裁决与实施（verifier 2026-11-27）
+
+裁决：采用最小删除——删除 `OAD_ZERO_SEQ_CURRENT` 宏与唯一生产引用（`cmd/dcu/dcu_698_rules.c`
+种子行），不做 2001 A4 派生、不造私有 OI。依据：表 A.3（`docs/698_parsed.md:6652`）与
+7.4.4 表 204（`:5752`）的 OI 2002 是电压相角；全标准无零序电流 OI；2001 A4 是零线电流
+（`698_parsed.md:6651`，IN=3I0），语义不同；当前无对象/ACL/方案消费。授权边界扩展到
+`cmd/dcu/dcu_698_rules.c`、`tests/test_dcu_698_rules.c`、`tests/test_dcu_698_scheme_mgmt.c`
+（仅该 OAD 相关断言）、`docs/design/DCU_698_OAD_STATUS.md`、宏所在头文件、本 pytest 与证据。
+
+实施：删宏；删规则种子行；更新规则期望表；`test_rule_dar_cases` 的 NOT_FOUND 场景改为
+先成功删除 `OAD_REACTIVE_POWER_TOTAL`、再删一次得 NOT_FOUND（同一语义：映射在、标准行 0）；
+`test_dcu_north_source.c` 去掉零序断言（保留同样“无北向名”的 `OAD_REACTIVE_POWER_TOTAL`）；
+`DCU_698_OAD_STATUS.md` 删该 OAD 行并把“2002（零序电流）”订正为“2002（电压相角）/ 标准无零序 OI”。
+新 pytest 保持为守卫：宏缺失即合规、每个 OAD 宏的 OI 必须在目录中；已注册进
+`ci/scripts/run_guard_selftest.py`（全绿，见 `guard-selftest.log`）。
+
+验证：删除前 pytest 红（`red.log`，d9943a37）；删除后 pytest 绿、`ctest -R 'dcu|dlt698'`
+45/45（`tests-after-delete.log`，137.24s）、验收 1 轮退出 0、全部合格 2 个验收任务
+（`acceptance-1.log`）。相邻误标（3006 注释、scripts 硬编码、`OAD_REACTIVE_ENERGY` 命名）
+按裁决留作 follow-up，本单未改。

@@ -47,3 +47,16 @@
      两协议侧都是反向有功），与本单根因不同。
 4. **如果产品确需零序电流**：要么按 `IN/3` 从 OI 2001 A4 派生（需换算与命名约定），
    要么定义产品私有 OI（需目录/ACL/对象表同步）；两者都不能沿用 `0x20020200`。
+
+## 裁决后实施（2026-11-27）
+
+verifier 裁决最小删除后，本单已完成：
+- 删 `cmd/dcu/dcu_router.h` 的 `OAD_ZERO_SEQ_CURRENT` 宏与 `cmd/dcu/dcu_698_rules.c` 种子行；
+- `tests/test_dcu_698_rules.c` 期望表同步删除；`tests/test_dcu_698_scheme_mgmt.c` 的
+  NOT_FOUND 场景改为对 `OAD_REACTIVE_POWER_TOTAL` 连删两次（首次 0、再次 NOT_FOUND）；
+  `tests/test_dcu_north_source.c` 删零序断言；
+- `docs/design/DCU_698_OAD_STATUS.md` 删该 OAD 行，并订正“OI 2002 = 电压相角 / 标准无零序 OI”；
+- 新 pytest 保持为守卫并注册进 `ci/scripts/run_guard_selftest.py`（全绿）。
+验证：pytest 删前红（red.log）、删后绿；`ctest -R 'dcu|dlt698'` 45/45；
+`run_guard_selftest.py` 全绿；验收 1 轮退出 0、全部合格 2 个验收任务。
+相邻误标（3006 注释、scripts 硬编码、OAD_REACTIVE_ENERGY 命名）按裁决留 follow-up。
