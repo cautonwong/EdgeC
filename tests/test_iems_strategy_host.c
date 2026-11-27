@@ -108,6 +108,17 @@ static void pf_unit_init(iems_pf_alloc_unit_t *unit) {
         .weight = 1.0, .p_max_kw = 100.0, .p_cur_kw = 0.0, .eligible = true, .failed = false};
 }
 
+/* c8 period helper: the coordinator applies the period SOC bounds, so an
+ * all-day plan needs the full 0..100 range or the period narrows the ceiling
+ * to 0 and the economic target is zeroed as SOC_LIMIT. */
+static iems_td_period_t all_day_period(double target_power_kw) {
+    return (iems_td_period_t){.start_sec = 0,
+                              .end_sec = 86400,
+                              .target_power_kw = target_power_kw,
+                              .soc_min_pct = 0.0,
+                              .soc_max_pct = 100.0};
+}
+
 /* A1/A4/A5 tick vector: grid 800, q 300, pf 0.9, EV 1.5 kW, SOC 19%. */
 static iems_strategy_host_tick_t tick_at(uint64_t now_ms, iems_pf_alloc_unit_t *unit,
                                          iems_pf_alloc_out_t *pf_out) {
@@ -148,12 +159,39 @@ static void print_out(const char *tag, const iems_strategy_host_output_t *out) {
         (int)out->anti_reverse_active, (int)out->demand_shaving_active, out->demand_15min_avg_kw);
 }
 
+/* The singleton owner guard is process state: a failed assertion must not
+ * leave a live host behind for the next test. Per-test teardown destroys it. */
+static iems_strategy_host_t *g_live_host;
+
+static iems_strategy_host_t *create_live(iems_strategy_host_storage_t *storage,
+                                         const iems_strategy_host_config_t *hc,
+                                         const char **out_error) {
+    iems_strategy_host_t *host = iems_strategy_host_create_in(storage, hc, out_error);
+    if (host) g_live_host = host;
+    return host;
+}
+
+static void destroy_live(void) {
+    if (g_live_host) iems_strategy_host_destroy(g_live_host);
+    g_live_host = NULL;
+}
+
+static int test_setup(void **state) {
+    (void)state;
+    return 0;
+}
+
+static int test_teardown(void **state) {
+    (void)state;
+    destroy_live();
+    return 0;
+}
+
 /* ------------------------------------------------------------------- A1 */
 
 static void test_a1_five_slot_golden(void **state) {
     (void)state;
-    const iems_td_period_t periods[] = {
-        {.start_sec = 0, .end_sec = 86400, .target_power_kw = -100.0}};
+    const iems_td_period_t periods[] = {all_day_period(-100.0)};
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
     iems_strategy_config_t cfg = chain_cfg();
@@ -171,7 +209,7 @@ static void test_a1_five_slot_golden(void **state) {
     };
     iems_strategy_host_storage_t storage;
     const char *err = NULL;
-    iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &hc, &err);
+    iems_strategy_host_t *host = create_live(&storage, &hc, &err);
     printf("A1 create err=%s\n", err ? err : "(null)");
     assert_non_null(host);
     assert_null(err);
@@ -215,7 +253,7 @@ static void test_a1_five_slot_golden(void **state) {
     assert_false(out.demand_shaving_active);
     assert_close(out.demand_15min_avg_kw, 1.5, "A1 window average of net load 1.5");
 
-    iems_strategy_host_destroy(host);
+    destroy_live();
 }
 
 /* ------------------------------------------------------------------- A2 */
@@ -235,8 +273,7 @@ static void expect_create_failure(iems_strategy_host_storage_t *storage,
 
 static void test_a2_guards(void **state) {
     (void)state;
-    const iems_td_period_t periods[] = {
-        {.start_sec = 0, .end_sec = 86400, .target_power_kw = -100.0}};
+    const iems_td_period_t periods[] = {all_day_period(-100.0)};
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
     iems_strategy_config_t cfg = chain_cfg();
@@ -274,9 +311,25 @@ static void test_a2_guards(void **state) {
     bad = hc;
     bad.cfg.u.pf.pf_target = NAN;
     expect_create_failure(&storage, &bad, "pf_target");
+    bad = hc;
+    bad.period_count = 1;
+    bad.periods = NULL;
+    expect_create_failure(&storage, &bad, "periods");
+    bad = hc;
+    bad.coord = NULL;
+    expect_create_failure(&storage, &bad, "coord");
+    bad = hc;
+    bad.ev_cp_max_kw = 0.0;
+    expect_create_failure(&storage, &bad, "ev_cp_max");
+    bad = hc;
+    bad.ev_grid_threshold_kw = NAN;
+    expect_create_failure(&storage, &bad, "ev_threshold");
+    bad = hc;
+    bad.cfg.u.soc_keep.charge_kw = NAN;
+    expect_create_failure(&storage, &bad, "soc_keep");
 
     const char *err = NULL;
-    iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &hc, &err);
+    iems_strategy_host_t *host = create_live(&storage, &hc, &err);
     assert_non_null(host);
     assert_null(err);
 
@@ -337,24 +390,23 @@ static void test_a2_guards(void **state) {
     print_out("A2 first host after second reject", &out);
     assert_close(out.pcs_p_kw, -10.0, "A2 first host still drives its own ctx");
 
-    iems_strategy_host_destroy(host);
+    destroy_live();
 
     /* destroy releases the singleton guard; the same storage can be reused. */
     err = NULL;
-    host = iems_strategy_host_create_in(&storage, &hc, &err);
+    host = create_live(&storage, &hc, &err);
     assert_non_null(host);
     assert_null(err);
     tick = tick_at(4000, &unit, &pf_out);
     assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
-    iems_strategy_host_destroy(host);
+    destroy_live();
 }
 
 /* ------------------------------------------------------------------- A3 */
 
 static void test_a3_pf_pacing(void **state) {
     (void)state;
-    const iems_td_period_t periods[] = {
-        {.start_sec = 0, .end_sec = 86400, .target_power_kw = -100.0}};
+    const iems_td_period_t periods[] = {all_day_period(-100.0)};
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
     iems_strategy_config_t cfg = chain_cfg();
@@ -374,7 +426,7 @@ static void test_a3_pf_pacing(void **state) {
     };
     iems_strategy_host_storage_t storage;
     const char *err = NULL;
-    iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &hc, &err);
+    iems_strategy_host_t *host = create_live(&storage, &hc, &err);
     assert_non_null(host);
 
     iems_pf_alloc_unit_t unit;
@@ -398,14 +450,14 @@ static void test_a3_pf_pacing(void **state) {
         assert_close(out.pcs_q_kvar, expected_q, "A3 paced Q");
     }
 
-    iems_strategy_host_destroy(host);
+    destroy_live();
 }
 
 /* ------------------------------------------------------------------- A4 */
 
 static void test_a4_cfg_copy(void **state) {
     (void)state;
-    iems_td_period_t periods[] = {{.start_sec = 0, .end_sec = 86400, .target_power_kw = -100.0}};
+    iems_td_period_t periods[] = {all_day_period(-100.0)};
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
     iems_strategy_config_t cfg = chain_cfg();
@@ -423,7 +475,7 @@ static void test_a4_cfg_copy(void **state) {
     };
     iems_strategy_host_storage_t storage;
     const char *err = NULL;
-    iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &hc, &err);
+    iems_strategy_host_t *host = create_live(&storage, &hc, &err);
     assert_non_null(host);
 
     iems_pf_alloc_unit_t unit;
@@ -446,7 +498,7 @@ static void test_a4_cfg_copy(void **state) {
     assert_true(out.has_ev_limit);
     assert_close(out.ev_limit_kw, ACTIVE_LIMIT, "A4 EV cfg copy");
 
-    iems_strategy_host_destroy(host);
+    destroy_live();
 }
 
 /* ------------------------------------------------------------------- A5 */
@@ -479,7 +531,7 @@ static void test_a5_result_visible(void **state) {
     coord.target_pcs_power_kw = 5.0;
     hc.coord = &coord;
     const char *err = NULL;
-    iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &hc, &err);
+    iems_strategy_host_t *host = create_live(&storage, &hc, &err);
     assert_non_null(host);
     iems_strategy_host_tick_t tick = tick_at(1000, &unit, &pf_out);
     assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
@@ -489,18 +541,17 @@ static void test_a5_result_visible(void **state) {
     assert_true(out.p_adopted);
     assert_close(out.pcs_p_kw, 0.0, "A5 economic no-period target");
 
-    iems_strategy_host_destroy(host);
+    destroy_live();
 
     /* Normal plan: the period target is the adopted P. */
-    const iems_td_period_t periods[] = {
-        {.start_sec = 0, .end_sec = 86400, .target_power_kw = -100.0}};
+    const iems_td_period_t periods[] = {all_day_period(-100.0)};
     iems_microgrid_coordinator_t coord2;
     iems_coordinator_init(&coord2, 630.0, 500.0);
     hc.coord = &coord2;
     hc.periods = periods;
     hc.period_count = 1;
     err = NULL;
-    host = iems_strategy_host_create_in(&storage, &hc, &err);
+    host = create_live(&storage, &hc, &err);
     assert_non_null(host);
     tick = tick_at(1000, &unit, &pf_out);
     assert_int_equal(iems_strategy_host_step(host, &tick, &out), 0);
@@ -509,14 +560,16 @@ static void test_a5_result_visible(void **state) {
     assert_true(out.p_adopted);
     assert_close(out.pcs_p_kw, -100.0, "A5 economic plan P");
 
-    iems_strategy_host_destroy(host);
+    destroy_live();
 }
 
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_a1_five_slot_golden), cmocka_unit_test(test_a2_guards),
-        cmocka_unit_test(test_a3_pf_pacing),        cmocka_unit_test(test_a4_cfg_copy),
-        cmocka_unit_test(test_a5_result_visible),
+        cmocka_unit_test_setup_teardown(test_a1_five_slot_golden, test_setup, test_teardown),
+        cmocka_unit_test_setup_teardown(test_a2_guards, test_setup, test_teardown),
+        cmocka_unit_test_setup_teardown(test_a3_pf_pacing, test_setup, test_teardown),
+        cmocka_unit_test_setup_teardown(test_a4_cfg_copy, test_setup, test_teardown),
+        cmocka_unit_test_setup_teardown(test_a5_result_visible, test_setup, test_teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
