@@ -16,6 +16,8 @@
 | WA-6 | HTTP 传输在途时再次写返回 `-EBUSY`，不接管新引用；UDP/HTTP 在异步传输期间自持引用。 |
 | WA-7 | 透传（passthrough）作为调用方，不得泄漏其分配的引用。 |
 | WA-8 | slave/master 引擎“alloc → write_async → unref 自己那份”的既有释放逻辑与本契约一致，不改。 |
+| WA-9 | HTTP 完成回调可能在同一回调内 `destroy` 句柄：poll 必须在回调前取走 `pending_tx` 并 `curl_multi_remove_handle`；回调返回后不得再访问 `impl`/easy 句柄，只能 unref 本地保存的引用。 |
+| WA-10 | `write_async` 在句柄已在 multi（`CURLM_ADDED_ALREADY`）时视为成功：保留引用，等既有在途传输的完成回调释放；其他 `curl_multi_add_handle` 错误返回负值，不接管引用并清空 POSTFIELDS。 |
 
 ## 2. 不变量
 
@@ -25,6 +27,7 @@
 | INV-2 | 同步失败路径调用返回后，池立即回到基线。 |
 | INV-3 | 任何路径都不出现 net_buf 双重释放或 use-after-free。 |
 | INV-4 | 完成/错误事件的 payload 为 NULL，回调不访问帧缓冲。 |
+| INV-5 | HTTP 回调内 destroy 的路径完成后，池回到基线，且清理阶段无 use-after-free / 二次 unref。 |
 
 ## 3. 可观测输出
 
@@ -41,7 +44,8 @@
 | 编号 | 判据 |
 | --- | --- |
 | AC-1 | 旧实现下 4 条新断言失败（`red.log`：passthrough 2 条、UDP 1 条、HTTP 1 条）。 |
-| AC-2 | 新实现下 `test_io_executor` 15/15、`test_passthrough` 3/3 通过。 |
+| AC-2 | 新实现下 `test_io_executor` 15/15（收尾后 17/17）、`test_passthrough` 3/3 通过。 |
+| AC-7 | 收尾复跑：callback-destroy 与 ADDED_ALREADY 两条新用例先红（3!=4、7!=0）后绿；ASAN `detect_leaks=1` 下 17/17 exit 0 无报告。 |
 | AC-3 | `ctest -R '^(test_driver_|test_io|test_edge_io|test_slave)'` 13/13、`ctest -R 'dcu|dlt698'` 45/45、`test_iems_full_stack`+`test_iems_modbus_tcp_loopback` 2/2 通过。 |
 | AC-4 | ASAN 构建下新测试全通过，无 UAF/double-free；LSAN 残留仅为测试 harness/既有 orchestrator 分配。 |
 | AC-5 | 变异守卫“去掉 passthrough 的 unref”后新测试红，恢复后绿。 |
@@ -65,9 +69,13 @@
 | WA-1, WA-6, INV-1, OUT-1, OUT-3 | `test_io_http_write_async_holds_ref_until_complete` | 调用方 unref 后 `free_count == 3`；CURLMSG_DONE 后 `free_count == 4`；收到 TX_DONE 或 ERROR |
 | WA-5 | 代码审查 + `test_io_write_hard_error_releases_pending_tx`（既有） | 失败路径归还引用（hard error 已测；启动失败为残余风险） |
 | WA-8, INV-3 | `test_driver_*`、`test_dcu*`、`test_dlt698*`、`test_iems_full_stack`、`test_iems_modbus_tcp_loopback` | 全绿，引擎路径无断言回归 |
+| WA-9, INV-3, INV-5, OUT-1, OUT-4 | `test_io_http_callback_destroy_keeps_pending_ref_count` | 回调内 destroy 后 `free_count == 4`；ASAN 无 UAF/二次 unref |
+| WA-10, WA-6, INV-1, OUT-1 | `test_io_http_write_after_enable_read_keeps_ref` | `write_async` 返回 0；在途 `free_count == 3`；destroy 后 `free_count == 4` |
 
 ## 7. 独立预期（供 verifier）
 
 verifier 可独立推导的期望值：在 `test_passthrough_write_async_delayed_completion_ownership`
 中，若契约 A 成立，则“调用方 unref + 驱动自持”的在途态池空闲数 = `base - 1`；
 旧实现（调用方不 unref）为 `base - 2`，旧断言因此必然红。该差值不依赖具体池大小。
+
+另一条不依赖池大小的推导：WA-9 要求回调 destroy 只释放一次引用；旧顺序在回调后还会再读 `impl->pending_tx`，要么二次 unref、要么丢失本地引用，完成态空闲数不可能稳定等于 base（4）。

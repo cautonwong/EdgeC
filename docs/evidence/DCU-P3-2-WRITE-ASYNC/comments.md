@@ -8,3 +8,7 @@
 - ASAN 复核修订新增一条测试注释：`tests/test_passthrough.c` 的共享 orchestrator
   夹具上方说明“全局单例存储，每用例各建一份会覆盖前一份造成泄漏”，解释夹具为何
   只 create 一次。
+- HTTP 所有权修订新增两处 why 注释：`io_executor_linux.c` 的 `_on_curl_poll`
+  （回调可能 destroy 句柄，先摘句柄/取走 pending）与 `_http_write_async`
+  （`CURLM_ADDED_ALREADY` 视为成功）；
+  `tests/test_io_executor.c` 新增一条用例说明（enable_read 已把句柄加入 multi）。

@@ -104,6 +104,28 @@ acceptance exit=0
 - 变异：去掉 `passthrough_mgr.c` 中 write_async 后的 `net_buf_unref(nb)`。
 - 结果：见 `mutation-guard.log`（mutated 红、restored 绿）。
 
+## 对抗评审退回修订（HTTP 所有权两处）
+
+Finding 1（高）：`_on_curl_poll` 原先先回调后 unref `impl->pending_tx`；公开 API
+`io_executor_http_request` 的回调会在 TX_DONE/ERROR 内 `destroy` 句柄，`_http_destroy`
+先 unref 并释放 impl，poll 随后读取已释放内存（ASAN heap-use-after-free）并可能
+二次 unref，完成态 `free_count` 为 3（契约应 4）。修复：回调前取走 `pending_tx`
+并置 NULL、先 `curl_multi_remove_handle`；回调后只 unref 本地保存的引用，不再碰
+impl/easy。测试 `test_io_http_callback_destroy_keeps_pending_ref_count`：旧码
+`3 != 4`（`red-http-ownership.log`），新码绿；ASAN 无 UAF。
+
+Finding 2（中）：`_http_write_async` 在 `CURLM_ADDED_ALREADY` 时释放刚 ref 的
+pending 并返回正数 7；调用方按契约 unref，而在途传输仍使用该缓冲。修复：该码视为
+成功（保留引用、返回 0，完成回调释放）；其他错误返回负值、清 POSTFIELDS。测试
+`test_io_http_write_after_enable_read_keeps_ref`：旧码 `7 != 0`
+（`red-http-ownership.log`），新码 `free_count` 3→4。
+
+- 变异守卫 `DCU-P3-2-http-poll-after-cb`、`DCU-P3-2-http-added-already`：
+  mutated rc=8 红 / restored rc=0 绿，源文件 hash 校验（`mutation-http-ownership.log`）。
+- 回归：`test_io_executor` 17/17；`ctest -R 'dcu|dlt698'` 45/45（175 s）；
+  ASAN `detect_leaks=1` 全二进制 17/17 exit 0 无报告（`asan-http-ownership.log`）；
+  acceptance 1 轮 exit 0、全部合格 2 个验收任务（`acceptance-dcu-http.log`）。
+
 ## 残余风险
 
 - `uv_poll_start` 失败的泄漏修复没有构造性测试（需构造非法句柄状态），由代码
