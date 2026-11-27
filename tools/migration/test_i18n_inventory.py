@@ -8,10 +8,14 @@ classification, 19 reverse gaps, mo headers 526/426, alarminfo 16/15 and
 hits at the seven source lines named in the P6-05b ticket.
 """
 
+import contextlib
+import io
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOL_DIR))
@@ -59,8 +63,11 @@ class InventorySelfTest(unittest.TestCase):
         self.assertEqual(stats["msgid_eq_msgstr"], 2)
 
     def test_deleted_key_is_rejected(self):
+        # 616 entries but 614 messages: only the 615-message check can catch it.
+        broken = self.entries[:-1] + [self.entries[0]]
+        self.assertEqual(len(broken), 616)
         with self.assertRaises(inv.ValidationError):
-            inv.validate_po(self.entries[:-1])
+            inv.validate_po(broken)
 
     def test_duplicate_key_is_rejected(self):
         with self.assertRaises(inv.ValidationError):
@@ -80,6 +87,35 @@ class InventorySelfTest(unittest.TestCase):
                 break
         with self.assertRaises(inv.ValidationError):
             inv.validate_po(broken)
+
+    def _main_rc(self, argv):
+        with contextlib.redirect_stderr(io.StringIO()):
+            return inv.main(argv)
+
+    def test_deleted_key_exits_2(self):
+        broken = self.entries[:-1] + [self.entries[0]]
+        with mock.patch.object(inv, "parse_po", return_value=broken):
+            with tempfile.TemporaryDirectory() as out:
+                self.assertEqual(self._main_rc(["--check", "--out", out]), 2)
+
+    def test_duplicate_key_exits_2(self):
+        with mock.patch.object(inv, "parse_po", return_value=self.entries + [self.entries[1]]):
+            with tempfile.TemporaryDirectory() as out:
+                self.assertEqual(self._main_rc(["--check", "--out", out]), 2)
+
+    def test_misclassified_key_exits_2(self):
+        rows = _copy(self.key_rows)
+        next(row for row in rows if row["classification"] == "MISSING")[
+            "classification"
+        ] = "C_SOURCE"
+        with mock.patch.object(inv, "classify_messages", return_value=(rows, self.class_counts)):
+            with tempfile.TemporaryDirectory() as out:
+                self.assertEqual(self._main_rc(["--check", "--out", out]), 2)
+
+    def test_missing_input_exits_2(self):
+        with mock.patch.object(inv, "IEMS_ROOT", Path("/nonexistent-iems-v3")):
+            with tempfile.TemporaryDirectory() as out:
+                self.assertEqual(self._main_rc(["--check", "--out", out]), 2)
 
     def test_wrong_classification_count_is_rejected(self):
         counts = dict(self.class_counts)
