@@ -209,6 +209,12 @@ int iems_app_shadow_mode_parse(const char *raw, bool *out_shadow) {
     return -1;
 }
 
+int iems_app_rest_raw_io_parse(const char *raw, bool *out_enabled) {
+    if (!out_enabled) return -1;
+    *out_enabled = raw != NULL && strcmp(raw, "1") == 0;
+    return 0;
+}
+
 /* 北向控制写的取数与路由都在产品侧：driver 不认识点位模型。 */
 static void _iems_north_bind(iems_north_ctx_t *adapter, void *north, sqlite_svc_t *db) {
     atomic_store_explicit(&adapter->north, north, memory_order_release);
