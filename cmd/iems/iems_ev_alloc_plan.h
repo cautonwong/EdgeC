@@ -5,9 +5,15 @@
  * One entry point composes the already-migrated pure modules in the v3
  * `do_power_assign` order (src/ems/evhub_management.c:789-833):
  *
- *   FCFS        -> iems_ev_alloc_fcfs        -> iems_ev_alloc_base
- *   AVG         -> iems_ev_alloc_avg         -> iems_ev_alloc_base
+ *   FCFS        -> iems_ev_alloc_fcfs        -> iems_ev_alloc_base (charge time)
+ *   AVG         -> iems_ev_alloc_avg         -> iems_ev_alloc_base (weight)
  *   FOLLOW_NEED -> iems_ev_alloc_follow_need -> (no base)
+ *
+ * The base traversal order is strategy-specific (v3:475): FCFS passes no order
+ * key, so base uses descending charge time; AVG passes the weight array
+ * iems_ev_alloc_avg wrote, so base uses descending weight with ties by
+ * original index. Strategy differences stay in this mapping; base is not
+ * duplicated.
  *
  * v3:825 reaches the base stages (useAvailablePower, powerValidate,
  * idleChargerPowerAssign) only through the FCFS and weighted-average strategy
@@ -27,8 +33,16 @@
  *
  * Input validation (ticket rule 2): NULL io/piles/assigned_kw, count above
  * IEMS_EV_PLAN_MAX_PILES, a strategy outside the enum, a non-finite field, a
- * negative limit/offline_total/need/rated/min/real_power, or a negative
+ * negative limit/offline_total/rated/min/real_power, or a negative
  * charge time is BAD_CONFIG with the same zeroing and no pile write.
+ *
+ * Negative need (ticket rule 3): need must be finite but may be negative; the
+ * pipeline accepts it and clamps need_kw = max(need_kw, 0) when mapping into
+ * fcfs/avg/base/follow_need, so every sub-module keeps its need >= 0 contract
+ * unchanged and a finite bad reading no longer fails the whole tick. Deviation
+ * from v3, which sums the raw negative value into AVG's total_need and weight
+ * terms; EdgeC treats a non-positive demand as 0, which matches the observable
+ * v3 FCFS/base paths, and AVG counts the weight demand term as 0.
  *
  * Pure: no IO, clock, globals or allocation. The strategy mapping arrays are
  * fixed 30-entry stack arrays. count == 0 with non-NULL piles/assigned_kw is

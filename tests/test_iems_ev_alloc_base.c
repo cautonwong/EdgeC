@@ -20,6 +20,9 @@
  * live. A9a-A9e are hand vectors for those clauses, A9f pins the
  * idle-over-limit consequence, and a paired edit to the module and the
  * oracle leaves the property green but turns the matching hand vector red.
+ * A10 pins the optional order_key (weight order wins, NULL keeps charge time,
+ * equal keys keep the original index); A11 pins non-finite keys as
+ * BAD_CONFIG.
  */
 
 #include <cmocka.h>
@@ -245,6 +248,21 @@ static void assert_close_msg(double actual, double expected, const char *what) {
         printf("MISMATCH %s actual=%.12f expected=%.12f\n", what, actual, expected);
     }
     assert_true(fabs(actual - expected) <= EPS);
+}
+
+/* Direct io call with an explicit traversal key; no time-order reference. */
+static iems_ev_base_status_t run_ordered(iems_ev_base_pile_t *piles, size_t count, double limit,
+                                         const double *order_key, double *remaining,
+                                         uint32_t *idle_count) {
+    iems_ev_alloc_base_io_t io = {0};
+    io.piles = piles;
+    io.count = count;
+    io.limit_kw = limit;
+    io.offline_total_kw = 0.0;
+    io.remaining_kw = remaining;
+    io.idle_count = idle_count;
+    io.order_key = order_key;
+    return iems_ev_alloc_base(&io);
 }
 
 static iems_ev_base_status_t run_case(const char *tag, iems_ev_base_pile_t *piles, size_t count,
@@ -786,6 +804,86 @@ static void test_a9f_idle_over_limit(void **state) {
     assert_int_equal(idle_count, 3u);
 }
 
+/* A10: a non-NULL order_key replaces the charge-time order at every stage.
+ * AVG audit vector (v3:475): weights 8.844697/4.005303, first pass
+ * 4.129820/1.870180, min 5 each, limit 6. Weight order pauses pile 1 -> [5,0],
+ * remaining 1; the same piles with order_key NULL follow charge time (pile 1
+ * is 30 s) and pause pile 0 -> [0,5]. Equal keys fall back to the original
+ * index, so a one-unit min budget reaches pile 0 first even though pile 1 has
+ * the longer charge time. */
+static void test_a10_order_key_overrides_time(void **state) {
+    (void)state;
+    const double weight_key[2] = {8.844696969696969, 4.005303030303031};
+    const double first_pass[2] = {4.129819596745667, 1.8701804032543334};
+
+    iems_ev_base_pile_t weighted[2];
+    weighted[0] = pile_make(true, false, 50.0, 50.0, 5.0, first_pass[0], 10.0, 10, 10);
+    weighted[1] = pile_make(true, false, 5.0, 10.0, 5.0, first_pass[1], 10.0, 30, 30);
+    double remaining = -1.0;
+    uint32_t idle_count = 99;
+    printf("A10 weight order\n");
+    assert_int_equal(run_ordered(weighted, 2, 6.0, weight_key, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(weighted[0].assigned_kw, 5.0, "A10 weight order keeps pile0");
+    assert_close_msg(weighted[1].assigned_kw, 0.0, "A10 weight order pauses pile1");
+    assert_close_msg(remaining, 1.0, "A10 weight order remaining");
+    assert_int_equal(idle_count, 0u);
+
+    iems_ev_base_pile_t by_time[2];
+    by_time[0] = pile_make(true, false, 50.0, 50.0, 5.0, first_pass[0], 10.0, 10, 10);
+    by_time[1] = pile_make(true, false, 5.0, 10.0, 5.0, first_pass[1], 10.0, 30, 30);
+    remaining = -1.0;
+    idle_count = 99;
+    printf("A10 NULL order key keeps charge time\n");
+    assert_int_equal(run_ordered(by_time, 2, 6.0, NULL, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(by_time[0].assigned_kw, 0.0, "A10 time order pauses pile0");
+    assert_close_msg(by_time[1].assigned_kw, 5.0, "A10 time order keeps pile1");
+    assert_close_msg(remaining, 1.0, "A10 time order remaining");
+    assert_int_equal(idle_count, 0u);
+
+    const double tie_key[2] = {5.0, 5.0};
+    iems_ev_base_pile_t tied[2];
+    tied[0] = pile_make(true, false, 10.0, 10.0, 1.0, 0.0, 10.0, 10, 0);
+    tied[1] = pile_make(true, false, 10.0, 10.0, 1.0, 0.0, 10.0, 30, 0);
+    remaining = -1.0;
+    idle_count = 99;
+    printf("A10 equal keys keep original index\n");
+    assert_int_equal(run_ordered(tied, 2, 1.0, tie_key, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(tied[0].assigned_kw, 1.0, "A10 tie takes pile0 min");
+    assert_close_msg(tied[1].assigned_kw, 0.0, "A10 tie leaves pile1");
+    assert_close_msg(remaining, 0.0, "A10 tie remaining");
+    assert_int_equal(idle_count, 0u);
+}
+
+/* A11: any non-finite order key is BAD_CONFIG with outputs zeroed and the
+ * piles untouched. */
+static void expect_bad_key(const char *tag, const double *order_key) {
+    iems_ev_base_pile_t piles[2];
+    piles[0] = pile_make(true, false, 10.0, 10.0, 1.0, 2.0, 1.0, 10, 0);
+    piles[1] = pile_make(true, false, 10.0, 10.0, 1.0, 2.0, 1.0, 20, 0);
+    iems_ev_base_pile_t before[2] = {piles[0], piles[1]};
+    double remaining = -1.0;
+    uint32_t idle_count = 99;
+    printf("A11 %s\n", tag);
+    assert_int_equal(run_ordered(piles, 2, 100.0, order_key, &remaining, &idle_count),
+                     IEMS_EV_BASE_BAD_CONFIG);
+    assert_close_msg(remaining, 0.0, tag);
+    assert_int_equal(idle_count, 0u);
+    for (size_t i = 0; i < 2; i++) {
+        assert_true(same_pile(&before[i], &piles[i]));
+    }
+}
+
+static void test_a11_order_key_bad(void **state) {
+    (void)state;
+    const double nan_key[2] = {5.0, NAN};
+    const double inf_key[2] = {INFINITY, 1.0};
+    expect_bad_key("NaN order key", nan_key);
+    expect_bad_key("infinite order key", inf_key);
+}
+
 /* ---------------------------------------------------------------- A9 */
 
 static uint64_t rng_state = 0x9E3779B97F4A7C15ULL;
@@ -1012,6 +1110,8 @@ int main(void) {
         cmocka_unit_test(test_a9d_total_includes_offline),
         cmocka_unit_test(test_a9e_tolerance_threshold),
         cmocka_unit_test(test_a9f_idle_over_limit),
+        cmocka_unit_test(test_a10_order_key_overrides_time),
+        cmocka_unit_test(test_a11_order_key_bad),
         cmocka_unit_test(test_a9_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

@@ -32,10 +32,26 @@
  * after the setpoint stage a valid offline pile is cleared to write = false,
  * value = 0 for FOLLOW_NEED.
  *
+ * Negative limit (ticket rule 4). v3 can put a negative target into
+ * PCU_POWER_LIMIT and its hub consumes it as max(limit - offline, 0), which is
+ * to allocate and write 0. Control enabled mirrors that here: run clamps the
+ * plan limit to max(limit_kw, 0) before calling plan, so the allocation is the
+ * limit=0 result and remaining is 0. Control disabled (NO_STRATEGY) does not
+ * use limit for the write surface: assigned/value stay rated for online piles
+ * and offline_power for offline piles, and remaining =
+ * max(limit - offline_total - assigned sum, 0), which is 0 for a negative
+ * limit.
+ *
+ * Negative need (ticket rule 3). The plan entry accepts any finite need and
+ * clamps it to 0 when mapping, so with control enabled a negative need behaves
+ * as 0 and can still receive its minimum through base; it never fails the
+ * whole tick. Control disabled never reads need.
+ *
  * BAD_CONFIG is all-or-nothing: NULL io/piles/assigned_kw/write/value_kw, count
- * above IEMS_EV_RUN_MAX_PILES, a strategy outside the enum, a non-finite or
- * negative limit_kw/rated_kw/offline_power_kw, or (control enabled only) a
- * non-finite or negative need_kw/min_kw/real_power_kw or a negative charge time
+ * above IEMS_EV_RUN_MAX_PILES, a strategy outside the enum, a non-finite
+ * limit_kw, a non-finite or negative rated_kw/offline_power_kw, or (control
+ * enabled only) a non-finite need_kw/min_kw/real_power_kw, a negative
+ * min_kw/real_power_kw or a negative charge time
  * returns IEMS_EV_RUN_BAD_CONFIG: assigned/write/value are zeroed over
  * min(count, 30) entries, remaining_kw/idle_count/no_weight are zeroed when
  * non-NULL, and the pile array is never written. A plan or setpoint sub-call
