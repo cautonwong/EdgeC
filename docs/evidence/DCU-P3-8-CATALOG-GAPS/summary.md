@@ -86,6 +86,14 @@ cd /tmp/edgec-land/p3-8-catalog-gaps && flock /tmp/edgec-land/acceptance.lock \
 `✅ [ACCEPTANCE_TASKS] 2/2 expected tasks exited 0`；
 dcu-northbound 35 passed。详见 `acceptance-1.log`。
 
+## 守卫自注册（verifier 复核补）
+
+`tests/test_dcu_698_catalog_method_sets.py` 已登记进 `ci/scripts/run_guard_selftest.py`
+（紧跟 source-window 块，total_tests/passed_tests/failures 同口径）。
+`python3 ci/scripts/run_guard_selftest.py` 退出 0，全部守卫通过，
+本轮 `[PASS] test_dcu_698_catalog_method_sets.py (method-set gaps rejected,
+real catalog unchanged)`；详见 `run-guard-selftest.log`。
+
 ## 未决
 
 - 本次边界只到生成器/检查器：生成头仍只携带按类最大号，C 侧
