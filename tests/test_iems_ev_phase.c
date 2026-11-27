@@ -66,9 +66,8 @@ static iems_ev_phase_cfg_t cfg_default(void) {
     cfg.active_cfg.down_delay_ms = IEMS_EV_ACTIVE_DEFAULT_DOWN_DELAY_MS;
     cfg.active_cfg.stable_delay_ms = IEMS_EV_ACTIVE_DEFAULT_STABLE_DELAY_MS;
     cfg.active_cfg.exit_delay_ms = IEMS_EV_ACTIVE_DEFAULT_EXIT_DELAY_MS;
-    cfg.overload_cfg.grid_threshold_kw = 1000.0;
-    cfg.overload_cfg.enter_delay_ms = 3000;
-    cfg.overload_cfg.recover_delay_ms = 5000;
+    cfg.overload_enter_delay_ms = 3000;
+    cfg.overload_recover_delay_ms = 5000;
     return cfg;
 }
 
@@ -315,6 +314,28 @@ static void test_a3_active_branches(void **unused) {
     assert_close(d.target_kw, 120.0);
     assert_false(d.next_state.active.up_trigger);
     assert_false(d.next_state.active.down_trigger);
+
+    /* One input threshold feeds overload and trigger: with threshold 1100,
+     * grid 1050 is below it (no latch), and the trigger computes
+     * floor((1100-1050)*1) = 50. A separate overload threshold would drift. */
+    st = active_state(200.0);
+    iems_ev_phase_input_t hi = input(100.0, 1050.0, 1000);
+    hi.grid_threshold_kw = 1100.0;
+    d = step("A3-shared-thr-active", &cfg, &st, hi);
+    assert_int_equal(d.overload_reason, IEMS_EV_OVERLOAD_OK);
+    assert_int_equal(d.active_reason, IEMS_EV_ACTIVE_WAITING_DOWN);
+    assert_overload_state(&d.next_state.overload, false, 0, false, 0);
+
+    st = (iems_ev_phase_state_t){0};
+    st.trigger.trigger = true;
+    st.trigger.trigger_since_ms = 0;
+    hi.cp_current_kw = 1.5;
+    hi.now_ms = 2000;
+    d = step("A3-shared-thr-trigger", &cfg, &st, hi);
+    assert_int_equal(d.trigger_reason, IEMS_EV_TRIGGER_TRIGGERED);
+    assert_int_equal(d.phase, IEMS_EV_PHASE_ACTIVE);
+    assert_close(d.target_kw, 50.0);
+    assert_active_state_only_prev(&d.next_state.active, 50.0);
 }
 
 /* A4: exit after 10 s at cp 1.0, then the INACTIVE restart boundary. The
@@ -427,12 +448,15 @@ static void test_a6_bad_config(void **unused) {
     assert_int_equal(d.phase, IEMS_EV_PHASE_INACTIVE);
     assert_phase_state_equal(&before, &d.next_state);
 
+    /* A non-finite shared threshold aborts at the overload stage before the
+     * active stage runs; the whole tick keeps the input state. */
     cfg = cfg_default();
-    cfg.overload_cfg.grid_threshold_kw = NAN;
     st = active_state(200.0);
     st.trigger.trigger_since_ms = 55;
     before = st;
-    d = step("A6-overload", &cfg, &st, input(100.0, 1000.0, 1000));
+    iems_ev_phase_input_t bad_in = input(100.0, 1000.0, 1000);
+    bad_in.grid_threshold_kw = NAN;
+    d = step("A6-overload", &cfg, &st, bad_in);
     assert_int_equal(d.status, IEMS_EV_PHASE_BAD_CONFIG);
     assert_close(d.target_kw, 0.0);
     assert_int_equal(d.phase, IEMS_EV_PHASE_ACTIVE);
@@ -625,7 +649,7 @@ static void test_a8_property_10k(void **unused) {
                     cfg.active_cfg.min_limit_kw = -1.0;
                     break;
                 case 2:
-                    cfg.overload_cfg.grid_threshold_kw = INFINITY;
+                    cfg.active_cfg.ratio = NAN;
                     break;
                 case 3:
                     cfg.active_cfg.max_limit_kw = NAN;
@@ -646,6 +670,7 @@ static void test_a8_property_10k(void **unused) {
 
         iems_ev_phase_input_t in = {0};
         in.now_ms = now;
+        bool bad_threshold = rng_next() % 40 == 0;
         switch (rng_next() % 4) {
             case 0:
                 in.cp_current_kw = 0.5; /* exit bait */
@@ -662,14 +687,10 @@ static void test_a8_property_10k(void **unused) {
         }
         in.cp_max_kw = rng_between(0.0, 600.0);
         in.grid_kw = rng_between(0.0, 1400.0);
-        in.grid_threshold_kw = rng_between(900.0, 1100.0);
+        in.grid_threshold_kw = bad_threshold ? NAN : rng_between(900.0, 1100.0);
         in.max_grid_kw = rng_between(0.0, 1000.0);
         in.bess_active = (rng_next() & 1u) != 0;
         in.grid_power_stable = (rng_next() & 1u) != 0;
-        /* Rule 5: the caller keeps the two thresholds consistent. */
-        if (cfg.overload_cfg.grid_threshold_kw != INFINITY) {
-            cfg.overload_cfg.grid_threshold_kw = in.grid_threshold_kw;
-        }
 
         iems_ev_phase_state_t prev = st;
         iems_ev_phase_decision_t d = iems_ev_phase_evaluate(&cfg, &prev, &in);

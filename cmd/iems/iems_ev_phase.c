@@ -56,12 +56,18 @@ iems_ev_phase_decision_t iems_ev_phase_evaluate(const iems_ev_phase_cfg_t *cfg,
             break;
         }
         case IEMS_EV_PHASE_ACTIVE: {
+            /* One threshold feeds every stage (ticket rule 5 as corrected). */
+            const iems_ev_overload_cfg_t overload_cfg = {
+                .grid_threshold_kw = in->grid_threshold_kw,
+                .enter_delay_ms = cfg->overload_enter_delay_ms,
+                .recover_delay_ms = cfg->overload_recover_delay_ms,
+            };
             const iems_ev_overload_input_t overload_in = {
                 .grid_kw = in->grid_kw,
                 .now_ms = in->now_ms,
             };
             const iems_ev_overload_decision_t od =
-                iems_ev_overload_evaluate(&cfg->overload_cfg, &prev->overload, &overload_in);
+                iems_ev_overload_evaluate(&overload_cfg, &prev->overload, &overload_in);
             if (od.reason == IEMS_EV_OVERLOAD_BAD_CONFIG) {
                 return bad_config(prev);
             }

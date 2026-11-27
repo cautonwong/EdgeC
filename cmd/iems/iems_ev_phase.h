@@ -26,7 +26,9 @@
  *
  *   ACTIVE -> iems_ev_overload_evaluate first, then
  *     iems_ev_active_evaluate with grid_overload = overload.active
- *     (v3:697-807).
+ *     (v3:697-807). The overload cfg is built from the input
+ *     grid_threshold_kw and the phase cfg's overload enter/recover delays, so
+ *     the trigger, overload and active stages share one threshold.
  *     - Either submodule's BAD_CONFIG: the whole decision is BAD_CONFIG,
  *       target 0, next_state equal to the input state. An overload result
  *       from the same tick is discarded, so the tick is all-or-nothing.
@@ -61,10 +63,10 @@
  * cfg/state/input always produce the same decision. A NULL cfg or in is
  * BAD_CONFIG (zero next_state when state is NULL); a NULL state is the zero
  * state (INACTIVE, no sub-state). An out-of-range phase is BAD_CONFIG with
- * the input state preserved. The caller keeps trigger_cfg.grid threshold
- * (the phase input's grid_threshold_kw) and overload_cfg.grid_threshold_kw
- * consistent (ticket rule 5); the composer passes each module its own
- * setting and does not cross-check them.
+ * the input state preserved. One input grid_threshold_kw feeds the trigger,
+ * overload and active stages, and each ACTIVE tick builds the overload cfg
+ * from that shared threshold plus the phase cfg's enter/recover delays
+ * (ticket rule 5 as corrected), so the stages cannot drift apart.
  */
 
 #ifndef IEMS_EV_PHASE_H
@@ -88,7 +90,8 @@ typedef enum { IEMS_EV_PHASE_OK = 0, IEMS_EV_PHASE_BAD_CONFIG } iems_ev_phase_st
 typedef struct {
     iems_ev_trigger_cfg_t trigger_cfg;
     iems_ev_active_cfg_t active_cfg;
-    iems_ev_overload_cfg_t overload_cfg;
+    uint64_t overload_enter_delay_ms;   /* 3000 in v3 */
+    uint64_t overload_recover_delay_ms; /* 5000 in v3 */
 } iems_ev_phase_cfg_t;
 
 typedef struct {
