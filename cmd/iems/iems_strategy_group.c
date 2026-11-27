@@ -23,10 +23,11 @@ iems_strategy_result_t iems_strategy_group_step(const iems_strategy_group_t *g,
                                                 const iems_strategy_input_t *in,
                                                 iems_strategy_output_t *final) {
     if (g == NULL || in == NULL || final == NULL) return IEMS_STRAT_BAD_CONFIG;
-    /* One instance cannot play two roles; reject before any call, so the
-     * "each slot at most once" invariant cannot become a double call. */
-    if (group_aliased(g)) return IEMS_STRAT_BAD_CONFIG;
     memset(final, 0, sizeof *final);
+    /* One instance cannot play two roles; reject before any call, so the
+     * "each slot at most once" invariant cannot become a double call. The
+     * zero above makes the rejected output deterministic for callers. */
+    if (group_aliased(g)) return IEMS_STRAT_BAD_CONFIG;
 
     iems_strategy_output_t chosen;
     bool have_p = false;

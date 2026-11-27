@@ -4,25 +4,25 @@
  *
  * The coordinator no longer decides P itself. Each evaluate_cycle* tick it
  * builds one input snapshot and calls iems_coordinator_apply_group(), which
- * runs iems_coordinator_group_step() exactly once and maps the adopted
- * setpoints to the coordinator's public outputs only on IEMS_STRAT_OK.
- *
- * Group order comes from iems_strategy_group.h (SOC OVERRIDE -> economic
- * DECIDE -> anti-rev LIMIT -> PF Q), which follows contract §4.7 with the c3
- * correction: SOC override skips economic and anti-rev, PF still merges Q.
- * This slice fills only the economic and anti-reverse slots:
- * - SOC slot NULL: the coordinator has no standalone iems_soc_keep_state_t or
- *   config; its SOC floor/ceiling already travel inside iems_td_config_t, and
- *   a second SOC decision would be a second source. Wiring waits for a real
- *   SOC-keep config source (residual).
- * - PF slot NULL: PF cycle is a separate slice; Q is never written here.
+ * runs iems_coordinator_group_step() exactly once and maps each adopted
+ * setpoint to the coordinator's public output by its valid bit. The group
+ * zeroes final on every non-NULL return, including a reject, so the bit map
+ * is safe whatever the result: a missing bit clears that channel's target.
+ * This slice adds the Q and EV channels (P5-03b c8); the caller's five-slot
+ * group supplies SOC/PF/EV, and the default group keeps the c4 two slots.
+ * - SOC slot NULL in the default group: the coordinator has no standalone
+ *   iems_soc_keep_state_t or config; its SOC floor/ceiling already travel
+ *   inside iems_td_config_t. A caller port may supply the SOC slot.
+ * - PF slot NULL in the default group: Q is written only when a caller's PF
+ *   slot returns the Q bit.
  *
  * Input context: the adapters read the port's clock/grid/system/limits and
  * take their exact second-of-day period table from in->consumer_ctx, which
  * may be NULL (no plan context: IDLE) or point to a
  * iems_coordinator_strategy_ctx_t. The port never interprets that pointer;
- * it is a consumer-owned context, not a strategy config, so in->cfg stays
- * NULL and no type is punned through it. The tail carries periods in seconds;
+ * it is a consumer-owned context, not a strategy config. The strategy cfg
+ * travels separately as in->cfg, supplied by the caller's port or NULL in
+ * the default path. The tail carries periods in seconds;
  * the port's iems_plan_t minute view would lose sub-minute boundaries that
  * iems_coordinator_evaluate_cycle_periods accepts.
  *
@@ -62,10 +62,12 @@ iems_strategy_result_t iems_coordinator_group_step(const iems_strategy_group_t *
                                                    const iems_strategy_input_t *in,
                                                    iems_strategy_output_t *final);
 
-/* Coordinator adoption: one group step, then adopt PCS_P only when that bit is
- * set and PV_LIMIT when that bit is set, else full pv_kw. On any non-OK group
- * result the previous outputs are kept. Returns the group result. This is the
- * only place the coordinator copies group setpoints into its public outputs. */
+/* Coordinator adoption: one group step, then map each channel by its valid bit
+ * in final: PCS_P when set (else keep), PV_LIMIT when set (else pv_kw), PCS_Q
+ * when set (else 0), EV_LIMIT when set (else 0 and has_ev_limit=false). The
+ * group zeroes final on every non-NULL return, so the map runs even when the
+ * result is non-OK and returns that result unchanged. This is the only place
+ * the coordinator copies group setpoints into its public outputs. */
 iems_strategy_result_t iems_coordinator_apply_group(iems_microgrid_coordinator_t *coord,
                                                     const iems_strategy_group_t *g,
                                                     const iems_strategy_input_t *in,

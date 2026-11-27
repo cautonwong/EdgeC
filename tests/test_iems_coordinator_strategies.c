@@ -866,9 +866,11 @@ static void test_c8_a1_port_null_matches_old(void **state) {
     assert_false(port_coord.has_ev_limit);
 }
 
-/* A2a: SOC A2 shifted +1000 ms (the port rejects now_ms == 0 with a cfg):
- * 1000 idle, 2000 pending, 4999 pending, 5000 ACTIVE with P = -charge = -10.
- * The SOC override skips economic and anti-rev; the group still merges EV. */
+/* A2a: SOC A2 with the initial idle tick moved from 0 to 500 ms (the port
+ * rejects now_ms == 0 with a cfg): 500 idle, 1000 pending, 3999 pending,
+ * 4000 ACTIVE with P = -charge = -10. The adapter's 3 s delay window
+ * 1000 -> 4000 is unchanged. The SOC override skips economic and anti-rev;
+ * the group still merges EV. */
 static void test_c8_a2_soc_override_through_port(void **state) {
     (void)state;
     const iems_td_period_t periods[] = {period(SEC(0, 0), SEC(24, 0), -100.0)};
@@ -889,7 +891,7 @@ static void test_c8_a2_soc_override_through_port(void **state) {
     const struct {
         uint64_t now_ms;
         double soc;
-    } ticks[] = {{1000, 50.0}, {2000, 19.0}, {4999, 19.0}, {5000, 19.0}};
+    } ticks[] = {{500, 50.0}, {1000, 19.0}, {3999, 19.0}, {4000, 19.0}};
     for (size_t i = 0; i < sizeof ticks / sizeof ticks[0]; i++) {
         port.now_ms = ticks[i].now_ms;
         port.cfg = &cfg;
@@ -898,7 +900,7 @@ static void test_c8_a2_soc_override_through_port(void **state) {
                              &coord, 100.0, 0.0, 10.0, 0.0, ticks[i].soc, 12, 0, periods, 1, &port),
                          0);
     }
-    printf("A2a soc ticks 1000/2000/4999/5000 -> P=%.6f Q=%.6f EV=%.6f has_ev=%d PV=%.6f\n",
+    printf("A2a soc ticks 500/1000/3999/4000 -> P=%.6f Q=%.6f EV=%.6f has_ev=%d PV=%.6f\n",
            coord.target_pcs_power_kw, coord.target_pcs_q_kvar, coord.target_ev_limit_kw,
            (int)coord.has_ev_limit, coord.target_pv_limit_kw);
     assert_float_equal(coord.target_pcs_power_kw, -10.0, EPS);

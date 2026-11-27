@@ -119,8 +119,21 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
                                             uint8_t current_minute,
                                             const iems_td_period_t* periods,
                                             size_t period_count) {
+    return iems_coordinator_evaluate_cycle_periods_port(coord, p_grid, p_pv, p_load, p_ev,
+                                                        battery_soc, current_hour, current_minute,
+                                                        periods, period_count, NULL);
+}
+
+int iems_coordinator_evaluate_cycle_periods_port(
+    iems_microgrid_coordinator_t* coord, double p_grid, double p_pv, double p_load, double p_ev,
+    double battery_soc, uint8_t current_hour, uint8_t current_minute,
+    const iems_td_period_t* periods, size_t period_count,
+    const iems_coordinator_cycle_port_t* port) {
     if (!coord) return -1;
     if (!periods && period_count > 0u) return -1;
+    /* cfg without a monotonic clock would silently stamp every strategy tick
+     * at ts 0; reject before the snapshot writes anything. */
+    if (port && port->cfg && port->now_ms == 0u) return -1;
 
     coord->p_grid_kw = p_grid;
     coord->p_pv_kw = p_pv;
@@ -142,17 +155,20 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
     ctx.period_count = period_count;
 
     iems_strategy_input_t in = {0};
+    in.clock.ts_ms = port ? port->now_ms : 0u;
     in.clock.minute_of_day = (current_hour <= 23u && current_minute <= 59u)
                                  ? (uint16_t)((uint16_t)current_hour * 60u + current_minute)
                                  : UINT16_MAX;
     in.grid.p_kw = p_grid;
-    in.grid.online = 1u;
+    in.grid.q_kvar = port ? port->grid_q_kvar : 0.0;
+    in.grid.pf = port ? port->grid_pf : 0.0;
+    in.grid.online = (uint8_t)((port && !port->grid_online) ? 0u : 1u);
     in.system.pcs_p_kw = coord->target_pcs_power_kw;
     in.system.pv_p_kw = p_pv;
     in.system.load_p_kw = p_load;
     in.system.ev_p_kw = p_ev;
     in.system.soc_pct = battery_soc;
-    in.system.all_online = 1u;
+    in.system.all_online = (uint8_t)((port && !port->all_online) ? 0u : 1u);
     in.limits.transformer_kva = coord->transformer_capacity_kva;
     in.limits.demand_limit_kw = coord->demand_limit_kw;
     in.limits.anti_reverse_kw = coord->anti_reverse_deadband_kw;
@@ -161,18 +177,19 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
     in.limits.pcs_discharge_max_kw = coord->transformer_capacity_kva;
     in.limits.soc_min_pct = coord->soc_min_pct;
     in.limits.soc_max_pct = coord->soc_max_pct;
-    in.cfg = NULL;
+    in.cfg = port ? port->cfg : NULL;
     in.consumer_ctx = &ctx;
     in.auto_mode = true;
 
-    // 唯一的 P 通道决策: SOC 槽为空 (SOC 边界在 TD 内), PF 槽另切片。
-    iems_strategy_group_t group = {
+    // 默认组只装经济+防逆流; 调用方给了 group 就整组采用, 槽位指针归调用方。
+    iems_strategy_group_t defaults = {
         .soc_keep = NULL,
         .economic = iems_coordinator_economic_strategy(coord),
         .anti_rev = iems_coordinator_anti_rev_strategy(coord),
         .pf = NULL,
     };
-    (void)iems_coordinator_apply_group(coord, &group, &in, p_pv);
+    const iems_strategy_group_t* group = (port && port->group) ? port->group : &defaults;
+    (void)iems_coordinator_apply_group(coord, group, &in, p_pv);
 
     return 0;
 }

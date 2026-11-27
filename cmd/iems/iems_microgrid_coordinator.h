@@ -15,6 +15,7 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 
+#include "iems_strategy_group.h"
 #include "iems_tou_demand.h"
 
 #define IEMS_MAX_SCHEDULE_SLOTS 24
@@ -66,10 +67,32 @@ typedef struct {
 
     // 输出调度指令
     double target_pcs_power_kw;     // 建议下发 PCS 功率 (正放负充, kW)
+    double target_pcs_q_kvar;       // 建议下发 PCS 无功 (kvar), 仅 Q 位存在时写入
     double target_pv_limit_kw;      // 建议下发光伏出力限额 (kW)
+    double target_ev_limit_kw;      // 建议下发 EV 容量限额 (kW), 仅 EV 位存在时有效
+    bool has_ev_limit;              // target_ev_limit_kw 是否为本拍 EV 位给出的值
     bool is_anti_reverse_active;    // 是否触发防逆流调节
     bool is_demand_shaving_active;  // 是否触发需量削峰
 } iems_microgrid_coordinator_t;
+
+/**
+ * @brief evaluate 的调用方端口: 旧快照缺的配置/时钟/电网采样与已组装的 group
+ *
+ * 每拍快照除 cfg/now_ms/grid q/pf/online/all_online/group 外与旧入口相同.
+ * group == NULL 时使用协调器自建的经济+防逆流两槽组; 非 NULL 时槽位指针
+ * 归调用方所有 (economic/anti_rev 用 iems_coordinator_*_strategy(coord) 构造),
+ * 协调器只采用其输出, 不修改 group 或 port.
+ * cfg != NULL 时 now_ms 必须 > 0; 违反返回 -1 且不写 coord、不调 group.
+ */
+typedef struct {
+    double grid_q_kvar;
+    double grid_pf;
+    bool grid_online;   /* 0/1 */
+    bool all_online;    /* 0/1 */
+    uint64_t now_ms;    /* cfg != NULL 时必须 > 0 */
+    const iems_strategy_config_t *cfg;  /* NULL -> in.cfg = NULL */
+    const iems_strategy_group_t *group; /* NULL -> 协调器两槽 */
+} iems_coordinator_cycle_port_t;
 
 /**
  * @brief 初始化微电网多能协同协调器
@@ -107,6 +130,7 @@ int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double 
 /**
  * @brief 与 evaluate_cycle 同逻辑, period 表由调用方给, SOC 边界用 coord 字段
  * @param periods 调用方时段表; periods == NULL 且 period_count > 0 时返回 -1
+ * @note 等价于 iems_coordinator_evaluate_cycle_periods_port(..., NULL), 行为不变
  */
 int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord, double p_grid,
                                             double p_pv, double p_load, double p_ev,
@@ -114,6 +138,21 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
                                             uint8_t current_minute,
                                             const iems_td_period_t* periods,
                                             size_t period_count);
+
+/**
+ * @brief 带调用方端口的周期评估: 同一快照 + cfg/单调时钟/grid q/pf/online/all_online/group
+ *
+ * port == NULL 时与 iems_coordinator_evaluate_cycle_periods 完全同行为.
+ * port != NULL 时: clock.ts_ms = now_ms, grid.q_kvar/pf/online, system.all_online
+ * 与 in.cfg 取自端口; consumer_ctx 恒为协调器自建的 period 表上下文.
+ * port->cfg != NULL && port->now_ms == 0 返回 -1, 不写 coord、不调 group.
+ * 每拍至多一次 group_step; apply_group 按位采用 P/PV/Q/EV, 旧入口忽略其返回值.
+ */
+int iems_coordinator_evaluate_cycle_periods_port(
+    iems_microgrid_coordinator_t* coord, double p_grid, double p_pv, double p_load, double p_ev,
+    double battery_soc, uint8_t current_hour, uint8_t current_minute,
+    const iems_td_period_t* periods, size_t period_count,
+    const iems_coordinator_cycle_port_t* port);
 
 /**
  * @brief 重置防逆流 PID 积分与历史状态

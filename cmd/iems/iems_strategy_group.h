@@ -32,8 +32,12 @@
  * static reason only when it synthesizes the output: "group:no-economic"
  * (业务规则 3). An economic step that returns non-OK contributes only its
  * return code: its setpoints stay zero and its reason stays NULL, because
- * contract §4.3 forbids a non-OK strategy from writing out. NULL or aliased
- * inputs return IEMS_STRAT_BAD_CONFIG and final is not written.
+ * contract §4.3 forbids a non-OK strategy from writing out.
+ *
+ * Failure paths: g, in or final NULL returns IEMS_STRAT_BAD_CONFIG and final
+ * is not written. Otherwise final is zeroed before the alias check, so an
+ * aliased group returns IEMS_STRAT_BAD_CONFIG with an all-zero final and no
+ * strategy called; a caller can read final on every non-NULL return.
  */
 
 #ifndef IEMS_STRATEGY_GROUP_H
@@ -57,8 +61,9 @@ typedef struct {
 
 /* One arbitration tick. g, in and final must be non-NULL; otherwise returns
  * IEMS_STRAT_BAD_CONFIG without calling any strategy and without writing
- * final. final is zeroed on entry. Returns final->result; when no strategy
- * supplies a P output it is IEMS_STRAT_IDLE. */
+ * final. Otherwise final is zeroed on entry; an aliased group returns
+ * IEMS_STRAT_BAD_CONFIG with that all-zero final and no calls. Returns
+ * final->result; when no strategy supplies a P output it is IEMS_STRAT_IDLE. */
 iems_strategy_result_t iems_strategy_group_step(const iems_strategy_group_t *g,
                                                 const iems_strategy_input_t *in,
                                                 iems_strategy_output_t *final);
