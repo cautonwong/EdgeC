@@ -641,12 +641,15 @@ issue 正文直接复制该任务行，再补四块：
 每个任务提交时附带：
 
 ```text
+docs/evidence/DCU-<ID>/spec.md        # 五栏规格：业务规则/不变量/可观测输出/验收判据/非目标
 docs/evidence/DCU-<ID>/summary.md     # 改了什么、为什么、完成定义逐项勾选
 docs/evidence/DCU-<ID>/tests.log      # 构建与目标测试输出
 docs/evidence/DCU-<ID>/runtime.log    # 验收或模拟主站抓包
 docs/evidence/DCU-<ID>/diffstat.txt   # git show --stat
 docs/evidence/DCU-<ID>/comments.md    # /no-comments 审查结果：删除、保留、HOLD
 ```
+
+每个单元先写 `spec.md` 五栏规格；verifier 的 `verify.md` 至少独立推导一条期望值并写推导过程。规则见 `AGENTS.md` 的「验证强度」。
 
 证据要求按任务类型：
 
