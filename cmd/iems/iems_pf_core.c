@@ -68,7 +68,11 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
         cur.decision.state = IEMS_PF_STATE_FAULT;
     }
 
-    if ((effective == IEMS_PF_STATE_RUNNING || (effective == IEMS_PF_STATE_FAULT && fault_ramp)) &&
+    const bool low_power_ramp = effective == IEMS_PF_STATE_STANDBY &&
+                                decision.reason == IEMS_PF_REASON_LOW_POWER &&
+                                fabs(cur.cycle.q_cmd_model) > IEMS_PF_MIN_ABS_Q;
+    if ((effective == IEMS_PF_STATE_RUNNING || (effective == IEMS_PF_STATE_FAULT && fault_ramp) ||
+         low_power_ramp) &&
         !units_ready(in)) {
         return bad_config(&saved);
     }
@@ -84,8 +88,40 @@ iems_pf_core_decision_t iems_pf_core_step(iems_pf_core_state_t *st, const iems_p
             break;
         case IEMS_PF_STATE_STANDBY:
             d.status = IEMS_PF_STATE_STANDBY;
-            d.q_target_kvar = decision.q_target_kvar;
             cur.decision.state = IEMS_PF_STATE_STANDBY;
+            if (decision.reason != IEMS_PF_REASON_LOW_POWER) {
+                /* Hold the delivered command, not the decision's ideal target. */
+                d.q_target_kvar = cur.cycle.q_last_cmd;
+                break;
+            }
+            if (fabs(cur.cycle.q_cmd_model) <= IEMS_PF_MIN_ABS_Q) {
+                cur.cycle.q_cmd_model = 0.0;
+                cur.cycle.q_last_cmd = 0.0;
+                d.q_target_kvar = 0.0;
+                d.committed = true;
+                break;
+            }
+            {
+                /* Low P: ramp the still-delivered command down by half
+                 * (v3 :611-627 STANDBY low-P -> pf_safe_ramp_down). */
+                double q_cmd = iems_pf_apply_factor(cur.cycle.q_cmd_model, IEMS_PF_RAMP_DOWN);
+                iems_pf_dispatch_result_t dispatch =
+                    iems_pf_dispatch_plan(in->units, in->unit_count, &cur.cycle.gain, q_cmd,
+                                          in->q_avail_kvar, in->out_units);
+                if (dispatch.alloc_status == IEMS_PF_ALLOC_BAD_CONFIG) {
+                    return bad_config(&saved);
+                }
+                if (dispatch.dispatch_ok == 0) {
+                    /* Ramp delivery failed: keep the old feedback and publish it. */
+                    d.q_target_kvar = cur.cycle.q_last_cmd;
+                    break;
+                }
+                cur.cycle.q_cmd_model = dispatch.q_cmd_model;
+                cur.cycle.q_last_cmd = dispatch.q_last_cmd;
+                d.q_target_kvar = dispatch.q_cmd_model;
+                d.committed = true;
+                d.out_count = in->unit_count;
+            }
             break;
         case IEMS_PF_STATE_FAULT: {
             d.status = IEMS_PF_STATE_FAULT;

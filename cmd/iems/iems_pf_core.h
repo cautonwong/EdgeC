@@ -10,8 +10,8 @@
  * on the resulting state:
  *
  *   DISABLED  pass through: 0 target, INACTIVE, nothing committed or dispatched
- *   STANDBY   hold decision.q_target_kvar (v3 keeps the PCS command); INACTIVE,
- *             nothing committed or dispatched
+ *   STANDBY   hold the delivered cycle.q_last_cmd (v3 keeps the PCS command);
+ *             a LOW_POWER tick ramps it down by half instead; INACTIVE
  *   FAULT     iems_pf_fault_step() then dispatch: ramps toward zero, then
  *             recovers to STANDBY or falls to DISABLED
  *   RUNNING   iems_pf_cycle_step(); the cycle verdict decides dispatch, hold,
@@ -50,10 +50,16 @@
  *   FAULT with q_target 0, committed false, out_count 0, and fault_step is not
  *   called. v3 detects the fault and breaks out of the state switch; the next
  *   tick (input state FAULT) runs the ramp.
- * - STANDBY never dispatches: its q_target is decision.q_target_kvar, the
- *   held Q. DISABLED and STANDBY never dispatch or fill out_units; the only
- *   committed non-RUNNING path is the fault step's zero branch, which only
- *   zeroes the feedback.
+ * - STANDBY publishes the delivered command, cycle.q_last_cmd, not the
+ *   decision's ideal target; the decision's q_target is a reference, not what
+ *   the PCS currently holds. On IEMS_PF_REASON_LOW_POWER it runs the safe
+ *   ramp instead (v3 :611-627): when |q_cmd_model| > 0.5 it dispatches
+ *   iems_pf_apply_factor(q_cmd_model, 0.5) through iems_pf_dispatch_plan(),
+ *   commits on success with out_count = count and target = the dispatched
+ *   model command, and keeps the old feedback (publishing q_last_cmd) on a
+ *   delivery failure; at |q_cmd_model| <= 0.5 it commits zero without a
+ *   dispatch. DISABLED never dispatches; the fault step's zero branch is its
+ *   only committed path and only zeroes the feedback.
  * - BAD_CONFIG restores the entire input state byte for byte (decision and
  *   cycle), returns zero q values, committed false, out_count 0 and verdict
  *   IEMS_PF_CYCLE_BAD_CONFIG.
@@ -61,18 +67,20 @@
  * Validation (ticket rule 2): NULL st/cfg/in, in->now_s == 0 and any
  * non-finite p_kw/q_kvar/pf/q_avail_kvar are BAD_CONFIG up front. The unit
  * array (units/out non-NULL, 1 <= count <= IEMS_PF_ALLOC_MAX_UNITS) is
- * required when the tick may dispatch: RUNNING, or FAULT with an input state
- * already FAULT (the ramp). The FAULT entry tick dispatches nothing and needs
- * no unit array. That check runs after the decision state is known.
+ * required when the tick may dispatch: RUNNING, FAULT with an input state
+ * already FAULT (the ramp), or a LOW_POWER STANDBY tick with
+ * |q_cmd_model| > 0.5 (the safe ramp). The FAULT entry tick and the low-P
+ * zero commit need no unit array. That check runs after the decision state is
+ * known.
  *
  * Output: status is the next decision state (the input state on BAD_CONFIG);
  * reason is the decision reason; verdict is the cycle verdict on a RUNNING
  * tick and INACTIVE otherwise. committed means this tick wrote
- * cycle.q_cmd_model/q_last_cmd. q_target_kvar is the app-facing Q: the held
- * decision target on STANDBY, the dispatched model command on a RUNNING or
- * FAULT ramp dispatch, the old model command on a failed FAULT ramp dispatch,
- * 0 on the FAULT entry tick, a FAULT zero commit or DISABLED. out_count is
- * in->unit_count exactly on a dispatch tick and 0 everywhere else.
+ * cycle.q_cmd_model/q_last_cmd. q_target_kvar is the app-facing Q: the
+ * delivered command on a STANDBY hold, the dispatched model command on a
+ * RUNNING, FAULT or low-P ramp dispatch, the old delivered command on a
+ * failed ramp, 0 on the FAULT entry tick, a zero commit or DISABLED. out_count
+ * is in->unit_count exactly on a dispatch tick and 0 everywhere else.
  */
 
 #ifndef IEMS_PF_CORE_H
