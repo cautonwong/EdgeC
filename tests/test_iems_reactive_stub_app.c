@@ -361,6 +361,20 @@ typedef struct {
     datahub_t *hub;
     sqlite_svc_t *db;
     const char *name;
+    uint64_t base_ts;
+} point_ts_probe_t;
+
+static int point_ts_advanced(void *ctx) {
+    point_ts_probe_t *probe = (point_ts_probe_t *)ctx;
+    pipe_msg_t msg;
+    if (read_app_point(probe->hub, probe->db, APP_ID, probe->name, &msg) != 0) return 0;
+    return msg.ts > probe->base_ts;
+}
+
+typedef struct {
+    datahub_t *hub;
+    sqlite_svc_t *db;
+    const char *name;
     double want;
     double tolerance;
 } point_value_probe_t;
@@ -428,7 +442,7 @@ static void test_install_start_tick_stop(void **state) {
     assert_setting_number(s->db, "p_min_kw", 2.5);
     assert_setting_number(s->db, "start_delay_s", 2.0);
     assert_setting_number(s->db, "hold_s", 3.0);
-    assert_setting_number(s->db, "control_cycle_s", 1.0);
+    assert_setting_number(s->db, "control_cycle_s", 2.0);
 
     /* A3: enable defaults false; the app acked three ticks and published nothing. */
     assert_int_equal(counts_rc, 0);
@@ -452,8 +466,9 @@ static void test_install_start_tick_stop(void **state) {
     int first_state_rc = read_app_point(s->hub, s->db, APP_ID, "strategy_state", &first_state);
     /* The default en_pf_ctrl=0 keeps the decision DISABLED, so the app still
      * publishes every enabled tick: q=0 and state=0. */
-    tick_probe_t tick_probe = {.runtime = s->runtime, .base = enqueued};
-    drain_until(&s->loop, ticks_grew, &tick_probe, 15000);
+    point_ts_probe_t ts_advanced = {
+        .hub = s->hub, .db = s->db, .name = "q_target_kvar", .base_ts = first_tick.ts};
+    drain_until(&s->loop, point_ts_advanced, &ts_advanced, 15000);
     pipe_msg_t later_tick;
     int later_rc = read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &later_tick);
     char *tick_logs = restore_stdout(&cap);
@@ -638,6 +653,11 @@ static void test_denied_publish_degrades_read_only(void **state) {
         s->control.settings_set(s->control.ctx, APP_ID, "en_pf_ctrl", "1", reason, sizeof(reason)),
         0);
     assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, "reactive_mode", "1", reason,
+                                             sizeof(reason)),
+                     0);
+    /* One-tick cadence keeps the denial observable in this test; the default
+     * 2 s cadence is pinned by the manifest assertion above. */
+    assert_int_equal(s->control.settings_set(s->control.ctx, APP_ID, "control_cycle_s", "1", reason,
                                              sizeof(reason)),
                      0);
     /* Enable: the next ticks read the PCC sample and attempt the publish the

@@ -32,6 +32,8 @@ static uint32_t g_state;    /* app.ems.strategy_state, own publish point */
 static uint32_t g_ts_ms;    /* app.ems.strategy_ts_ms, own publish point */
 static int g_write_disabled;
 static iems_pf_state_t g_pf_state;
+static uint64_t g_tick_seq;
+static iems_pf_decision_t g_last_decision;
 
 static const char *const k_reasons[] = {
     "NONE",        "BAD_CONFIG",   "DISABLED",     "NO_OUTPUT",   "METER_OFFLINE",
@@ -102,6 +104,10 @@ static void app_init(void *ctx) {
     g_state = resolve("app.ems.strategy_state", "publish");
     g_ts_ms = resolve("app.ems.strategy_ts_ms", "publish");
     g_pf_state = iems_pf_state_init();
+    g_tick_seq = 0;
+    memset(&g_last_decision, 0, sizeof(g_last_decision));
+    g_last_decision.state = IEMS_PF_STATE_DISABLED;
+    g_last_decision.reason = IEMS_PF_REASON_DISABLED;
     edge_app_log(g_sdk, "info", "ems.pf: control ready");
 }
 
@@ -138,7 +144,8 @@ static int app_on_event(void *ctx, const char *event_json) {
     if (event_json == NULL || strstr(event_json, "\"tick\"") == NULL) return 0;
 
     /* Every tick reads the read-only inputs; enable and the read-only degrade
-     * gate only the publishes and the state machine's advance. */
+     * gate only the publishes. control_cycle_s is the decision period in
+     * ticks, so skipped ticks log the previous decision and publish nothing. */
     double p_kw = NAN;
     double q_kvar = NAN;
     double pf = NAN;
@@ -169,8 +176,15 @@ static int app_on_event(void *ctx, const char *event_json) {
         .pf = pf,
         .meter_online = online != 0.0,
     };
-    iems_pf_decision_t decision = iems_pf_evaluate(&cfg, &g_pf_state, &in);
-    g_pf_state = decision.next_state;
+    g_tick_seq++;
+    int cycle = cfg.control_cycle_s > 0 ? cfg.control_cycle_s : 1;
+    int evaluated = !enabled || cycle <= 1 || (g_tick_seq % (uint64_t)cycle) == 0;
+    iems_pf_decision_t decision = g_last_decision;
+    if (evaluated) {
+        decision = iems_pf_evaluate(&cfg, &g_pf_state, &in);
+        g_pf_state = decision.next_state;
+        g_last_decision = decision;
+    }
 
     /* Observable trace: P/Q/PF, meter state, decision state, Q target, reason. */
     char message[192];
@@ -180,6 +194,7 @@ static int app_on_event(void *ctx, const char *event_json) {
              reason_name(decision.reason));
     edge_app_log(g_sdk, "info", message);
 
+    if (!evaluated) return 0;
     if (!enabled || g_write_disabled || g_q_target == 0 || g_state == 0 || g_ts_ms == 0) return 0;
     if (publish_number(g_q_target, decision.q_target_kvar) != 0) return 0;
     if (publish_integer(g_state, (int64_t)decision.state) != 0) return 0;
