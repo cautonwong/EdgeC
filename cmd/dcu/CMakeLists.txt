@@ -42,6 +42,7 @@ add_library(dcu_app_lib STATIC
     dcu_topology_lineloss.c
     dcu_load_control.c
     dcu_outage_detector.c
+    dcu_698_outage_bridge.c
     dcu_vertical_tasks.c
     dcu_horizontal_tasks.c
     dcu_soe_event_engine.c
