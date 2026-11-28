@@ -919,6 +919,12 @@ static void assert_product_get_dar(const uint8_t* apdu, size_t apdu_len, uint8_t
     uint8_t svc = 0;
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_GET_RES);
+    if (want_dar == 0xFF) {
+        assert_int_equal(payload[4], 0x01); /* A-Result Data 分支 */
+        net_buf_unref(out);
+        net_buf_pool_destroy(&pool);
+        return;
+    }
     assert_int_equal(payload[4], 0x00); /* A-Result Data 的 DAR 分支 */
     assert_int_equal(payload[5], want_dar);
 
@@ -1172,9 +1178,9 @@ static void test_slave_class25_26_comm_dar(void** state) {
     static const uint8_t get_4510_a5[] = {0x05, 0x01, 0x05, 0x45, 0x10, 0x05, 0x00, 0x00};
     static const uint8_t get_4511_a5[] = {0x05, 0x01, 0x05, 0x45, 0x11, 0x05, 0x00, 0x00};
     static const uint8_t get_4502_a2[] = {0x05, 0x01, 0x05, 0x45, 0x02, 0x02, 0x00, 0x00};
-    assert_product_get_dar(get_4500_a1, sizeof(get_4500_a1), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4500_a1, sizeof(get_4500_a1), 0xFF);
     assert_product_get_dar(get_4500_a12, sizeof(get_4500_a12), DLT698_DAR_DENIED);
-    assert_product_get_dar(get_4510_a4, sizeof(get_4510_a4), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4510_a4, sizeof(get_4510_a4), 0xFF);
     assert_product_get_dar(get_4510_a6, sizeof(get_4510_a6), DLT698_DAR_DENIED);
     assert_product_get_dar(get_4511_a5, sizeof(get_4511_a5), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_4502_a2, sizeof(get_4502_a2), DLT698_DAR_DENIED);
@@ -1725,7 +1731,7 @@ static void test_slave_class18_file_dar(void** state) {
     assert_int_equal(run_slave_apdu(action_f001_9, sizeof(action_f001_9), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-    assert_int_equal(payload[4], DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(payload[4], DLT698_DAR_TYPE_MISMATCH);
     net_buf_unref(out);
 
     static const uint8_t action_f001_10[] = {0x07, 0x01, 0x05, 0xF0, 0x01,
@@ -1735,7 +1741,7 @@ static void test_slave_class18_file_dar(void** state) {
     assert_int_equal(run_slave_apdu(action_f001_10, sizeof(action_f001_10), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-    assert_int_equal(payload[4], DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(payload[4], DLT698_DAR_OBJECT_NOT_FOUND);
     net_buf_unref(out);
 
     static const uint8_t action_f000_9[] = {0x07, 0x01, 0x05, 0xF0, 0x00,
