@@ -352,6 +352,7 @@ static void test_record_page_overflow_returns_dar2(void **state) {
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     src.record.begin = dcu_698_record_begin;
     src.record.row = dcu_698_record_row;
@@ -429,6 +430,7 @@ static void assert_trailer_boundary_dar2(size_t total, size_t row_len) {
     size_t flen = mk_get_record_frame(frame, apdu, sizeof(apdu));
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     src.record.begin = fake_record_begin;
     src.record.row = fake_record_row;

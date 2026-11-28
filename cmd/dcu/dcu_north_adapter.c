@@ -117,6 +117,7 @@ void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t*
         .accept_action = dcu_north_accept_action,
         .resolve_axdr = dcu_north_resolve_axdr,
         .accept_axdr = dcu_north_accept_axdr,
+        .object_list_oad = 0x44000200u,
         .object_list = dcu_698_appconn_resolve,
         .record = {.begin = dcu_698_record_begin,
                    .row = dcu_698_record_row,

@@ -154,6 +154,7 @@ static void _exchange_apdu(const uint8_t *apdu, size_t apdu_len, uint8_t expecte
     size_t flen = _build_frame(frame, apdu, apdu_len);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = _object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_axdr = dcu_north_accept_axdr;

@@ -1410,6 +1410,7 @@ static int test_exchange_with(void *priv, const uint8_t *frame, size_t frame_len
                               const edge_slave_source_ops_t *src, net_buf_t *out, size_t *consumed,
                               int (*object_list)(void *, uint32_t, uint8_t *, size_t, size_t *)) {
     edge_slave_source_ops_t wrapped = *src;
+    wrapped.object_list_oad = 0x44000200u;
     wrapped.object_list = object_list;
     static uint8_t session[4096];
     memset(session, 0, sizeof(session));

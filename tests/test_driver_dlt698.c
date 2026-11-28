@@ -335,6 +335,7 @@ static int run_record_case(const uint8_t* apdu, size_t apdu_len, fake_record_t* 
     size_t flen = build_slave_frame(frame, req_apdu, apdu_len + 3);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     if (with_port) {
         src.record.begin = fake_begin;
@@ -534,6 +535,7 @@ static void connect_session(uint8_t* session, fake_record_t* f) {
     f->acl_len = build_acl(f->acl, ois, 1);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
 
     uint8_t apdu[64];
@@ -747,6 +749,7 @@ static void test_slave_parses_long_form_acl_224(void** state) {
                                          0x00};
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     src.resolve_axdr = fake_resolve_axdr;
 
@@ -808,6 +811,7 @@ static void test_get_maps_source_rc_to_dar(void** state) {
 
         edge_slave_source_ops_t src;
         memset(&src, 0, sizeof(src));
+        src.object_list_oad = 0x44000200u;
         src.object_list = fake_object_list;
         src.resolve_axdr = fake_resolve_axdr;
 
@@ -887,6 +891,7 @@ static void test_slave_accepts_product_object_list_42(void** state) {
     static const uint8_t get_4000[] = {0x05, 0x01, 0x05, 0x40, 0x00, 0x02, 0x00, 0x00};
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     assert_int_equal(run_slave_apdu(get_4000, sizeof(get_4000), &src, NULL, out), 0);
@@ -911,6 +916,7 @@ static void assert_product_get_dar(const uint8_t* apdu, size_t apdu_len, uint8_t
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     assert_int_equal(run_slave_apdu(apdu, apdu_len, &src, NULL, out), 0);
@@ -957,6 +963,7 @@ static void test_slave_class17_display_dar(void** state) {
     assert_non_null(out);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     static const uint8_t set_f300_a2[] = {0x06, 0x01, 0x05, 0xF3, 0x00, 0x02,
@@ -1002,6 +1009,7 @@ static void test_slave_class24_300b_dar(void** state) {
     assert_non_null(out);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_axdr = dcu_north_accept_axdr;
@@ -1041,6 +1049,7 @@ static void test_slave_class11_collection_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1111,6 +1120,7 @@ static void test_slave_class12_pulse_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1189,6 +1199,7 @@ static void test_slave_class25_26_comm_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1271,6 +1282,7 @@ static void test_slave_class19_devmgr_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1356,6 +1368,7 @@ static void test_slave_object_list_does_not_overflow_pool_buffer(void** state) {
     static const uint8_t get_4400[] = {0x05, 0x01, 0x05, 0x44, 0x00, 0x02, 0x00, 0x00};
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     assert_int_equal(run_slave_apdu(get_4400, sizeof(get_4400), &src, NULL, out), 0);
@@ -1386,6 +1399,7 @@ static void test_slave_object_list_fits_production_slave_pool(void** state) {
     static const uint8_t get_4400[] = {0x05, 0x01, 0x05, 0x44, 0x00, 0x02, 0x00, 0x00};
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     assert_int_equal(run_slave_apdu(get_4400, sizeof(get_4400), &src, NULL, out), 0);
@@ -1448,6 +1462,7 @@ static int run_list_case(list_buf_case_t* c, size_t n, net_buf_t* out) {
     apdu[o++] = 0x00; /* 时间标签 */
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = list_case_object_list;
     src.resolve_axdr = list_case_resolve;
     return run_slave_apdu(apdu, o, &src, c, out);
@@ -1529,6 +1544,7 @@ static void test_slave_class21_esam_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1614,6 +1630,7 @@ static void test_slave_class23_group_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1704,6 +1721,7 @@ static void test_slave_class18_file_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1792,6 +1810,7 @@ static void test_slave_set_read_only_is_denied(void** state) {
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     static const uint8_t set_5004[] = {0x06, 0x01, 0x05, 0x50, 0x04, 0x02, 0x00, 0x09, 0x00, 0x00};
     assert_int_equal(run_slave_apdu(set_5004, sizeof(set_5004), &src, &f, out), 0);
@@ -1821,6 +1840,7 @@ static void test_slave_rejects_over_cap_object_list(void** state) {
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     src.resolve_axdr = fake_resolve_axdr;
     static const uint8_t get_2000[] = {0x05, 0x01, 0x05, 0x20, 0x00, 0x02, 0x00, 0x00};
@@ -1909,6 +1929,7 @@ static void test_slave_rejects_acl_method_pool_overflow(void** state) {
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = big_acl_object_list;
     src.resolve_axdr = big_acl_resolve;
     static const uint8_t get_0001[] = {0x05, 0x01, 0x05, 0x00, 0x01, 0x02, 0x00, 0x00};
@@ -2006,6 +2027,7 @@ static void test_slave_set_4000_a2_dar_contract(void** state) {
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_axdr = dcu_north_accept_axdr;
@@ -2036,6 +2058,7 @@ static void test_slave_set_4000_a2_dar_contract(void** state) {
     ro.acl_len = build_acl(ro.acl, ro_ois, 1);
     edge_slave_source_ops_t ro_src;
     memset(&ro_src, 0, sizeof(ro_src));
+    ro_src.object_list_oad = 0x44000200u;
     ro_src.object_list = fake_object_list;
     ro_src.resolve_axdr = dcu_north_resolve_axdr;
     ro_src.accept_axdr = dcu_north_accept_axdr;

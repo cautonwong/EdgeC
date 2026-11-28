@@ -117,8 +117,7 @@ static int product_object_list(void *ctx, uint32_t oad, uint8_t *buf, size_t cap
     return dcu_698_appconn_object_list(buf, cap, len) == 0 ? 0 : EDGE_SLAVE_SRC_TEMPORARY;
 }
 
-static const edge_slave_source_ops_t k_product_src = {
-    .object_list = product_object_list,
+static const edge_slave_source_ops_t k_product_src = {.object_list_oad = 0x44000200u, .object_list = product_object_list,
     .resolve_axdr = dcu_north_resolve_axdr,
     .accept_axdr = dcu_north_accept_axdr,
     .accept_action = dcu_north_accept_action,
@@ -357,8 +356,7 @@ static int dar_object_list(void *ctx, uint32_t oad, uint8_t *buf, size_t cap, si
     return 0;
 }
 
-static const edge_slave_source_ops_t k_dar_src = {
-    .object_list = dar_object_list,
+static const edge_slave_source_ops_t k_dar_src = {.object_list_oad = 0x44000200u, .object_list = dar_object_list,
     .resolve_axdr = dcu_north_resolve_axdr,
 };
 
@@ -547,8 +545,7 @@ static int fake_record_end(void *ctx, uint32_t oad) {
 
 static void get_record_case(size_t selector, const uint8_t *sel_tail, size_t sel_tail_len,
                             uint8_t piid, const uint8_t *want, size_t want_len) {
-    static const edge_slave_source_ops_t src = {
-        .object_list = product_object_list,
+    static const edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u, .object_list = product_object_list,
         .record = {.begin = fake_record_begin, .row = fake_record_row, .end = fake_record_end},
     };
     uint8_t apdu[64];
@@ -604,8 +601,7 @@ static void test_get_record_selector1_and_2(void **state) {
 /* 反例：Selector1 缺时间值与 RCSD。表67 要求完整结构，报文应被丢弃。 */
 static void test_get_record_truncated_is_dropped(void **state) {
     (void)state;
-    static const edge_slave_source_ops_t src = {
-        .object_list = product_object_list,
+    static const edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u, .object_list = product_object_list,
         .record = {.begin = fake_record_begin, .row = fake_record_row, .end = fake_record_end},
     };
     static const uint8_t apdu[] = {0x05, 0x03, 0x01, 0x50, 0x04, 0x02,
@@ -668,7 +664,7 @@ static uint8_t g_report_session[4096];
 
 static void report_confirm_case(uint8_t response_piid, bool expect_resent) {
     memset(g_report_session, 0, sizeof(g_report_session));
-    edge_slave_source_ops_t src = {.object_list = report_object_list,
+    edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u, .object_list = report_object_list,
                                    .report = {.next = fake_report_next, .ctx = NULL}};
 
     uint8_t apdu[64];
@@ -906,8 +902,7 @@ static void test_get_record_rcsd_overflow_and_unsupported_selectors(void **state
         -1);
     assert_int_equal(out.b.len, 0);
 
-    static const edge_slave_source_ops_t src = {
-        .object_list = product_object_list,
+    static const edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u, .object_list = product_object_list,
         .record = {.begin = fake_record_begin, .row = fake_record_row, .end = fake_record_end},
     };
     static const uint8_t selectors[] = {0x03, 0x04, 0x05};

@@ -90,6 +90,7 @@ static void _exchange(const uint8_t *apdu, size_t apdu_len, uint8_t *backing, si
     size_t flen = _build_frame(frame, apdu, apdu_len);
 
     edge_slave_source_ops_t src = {0};
+    src.object_list_oad = 0x44000200u;
     src.object_list = _object_list;
     src.resolve = dcu_north_resolve_scalar;
     src.resolve_axdr = dcu_north_resolve_axdr;
