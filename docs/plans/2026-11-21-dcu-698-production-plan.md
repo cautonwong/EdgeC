@@ -898,7 +898,10 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | DCU-D4-04b | 已合并 feat/dcu | `dcu/D4-04b-devmgr-engine` | `c49875d6` | `docs/evidence/DCU-D4-04b/` | Class 19 `4300` 设备管理软件面领域引擎 `dcu_698_devmgr.{h,c}` 落地：A2..A5 A-XDR 编码、M3/M5/M6 软件初始化端口分派、M1/M4 诚实 DAR 5，零动态内存；`test_dcu_698_devmgr` 6/6、ASAN 绿 |
 | DCU-D4-WIRING | 已合并 feat/dcu | `dcu/D4-wiring-group-devmgr` | `baaf01c8` | `docs/evidence/DCU-D4-WIRING/` | 将 `dcu_698_group`（`2301..2308`）与 `dcu_698_devmgr`（`4300`）接入 `dcu_698_object_model.c` 与 `dcu_698_axdr.c`，抽取 `dcu_698_axdr_handles_action_oi` 使 `dcu_north_adapter.c` 缩至 201 行；`dcu|dlt698` 全绿、ASAN 绿 |
 | DCU-D4-06b | 已合并 feat/dcu | `dcu/D4-06b-file-engine` | `daa06bbd` | `docs/evidence/DCU-D4-06b/` | Class 18 文件传输（`F000..F002`）纯软件领域引擎 `dcu_698_file.{h,c}` 落地：静态 64×256 B 分块缓冲、位图、IEEE CRC32 校验与 A-XDR 编码，无硬件 DFU 端口诚实 DAR 5，零动态内存；`test_dcu_698_file` 6/6、ASAN 绿（待接对象模型） |
-| DCU-D4-10b | 已合并 feat/dcu | `dcu/D4-10b-comm-engine` | `7650e40b` | `docs/evidence/DCU-D4-10b/` | Class 25/26 通信参数（`4500..4517`）纯软件配置领域引擎 `dcu_698_comm.{h,c}` 落地：无线 APN/IP 与以太网 IP/掩码/网关/端口、A-XDR 编解码、持久化失败原子回滚，零动态内存；`test_dcu_698_comm` 4/4、ASAN 绿（待接对象模型） |
+| DCU-D4-10b | 已合并 feat/dcu | `dcu/D4-10b-comm-engine` | `7650e40b` | `docs/evidence/DCU-D4-10b/` | Class 25/26 通信参数（`4500..4517`）纯软件配置领域引擎 `dcu_698_comm.{h,c}` 落地：无线 APN/IP 与以太网 IP/掩码/网关/端口、A-XDR 编解码、持久化失败原子回滚，零动态内存；`test_dcu_698_comm` 4/4、ASAN 绿 |
+| DCU-D4-WIRING2 | 已合并 feat/dcu | `dcu/D4-wiring2-file-comm` | `0ec6ca6b` | `docs/evidence/DCU-D4-WIRING2/` | 将 `dcu_698_file`（`F001` A2/A3、M7..M10）与 `dcu_698_comm`（`4500..4501` A1..A3、`4510..4517` A1..A4）接入对象模型与北向通道，保留 `4510 A5` 物理单播 MAC，`dcu_north_adapter.c` 保持 201 行；`dcu|dlt698` 全绿、ASAN 绿 |
+| DCU-D5-01b | 已合并 feat/dcu | `dcu/D5-01b-demand-engine` | `5d13e033` | `docs/evidence/DCU-D5-01b/` | Class 2 最大需量（`1010..1013` / `1020..1040`）15 分钟滑差计算纯软件领域引擎 `dcu_698_demand.{h,c}` 落地：15×1 分钟环形滑差窗口、总及 4 费率最大需量与发生时标、A-XDR 编码，零动态内存；`test_dcu_698_demand` 9/9、ASAN 绿 |
+| DCU-D3-07b | 已合并 feat/dcu | `dcu/D3-07b-outage-bridge` | `666df057` | `docs/evidence/DCU-D3-07b/` | `dcu_outage_detector` 跃迁桥接本地 `dcu_soe_event_engine`（`3011`/`3106`）领域模块 `dcu_698_outage_bridge.{h,c}` 落地：边沿触发、稳态去抖、零动态内存；`test_dcu_698_outage_bridge` 3/3、ASAN 绿 |
 
 ### 12.3 本轮验收记录
 
