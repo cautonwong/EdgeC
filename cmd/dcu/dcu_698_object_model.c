@@ -806,6 +806,10 @@ static bool _class_defines_method(uint8_t class_id, uint16_t oi, uint8_t method_
     return dcu_698_class_defines_method(class_id, method_id);
 }
 
+bool dcu_698_oi_defines_method(uint16_t oi, uint8_t class_id, uint8_t method_id) {
+    return _class_defines_method(class_id, oi, method_id);
+}
+
 const router_sink_ops_t *dcu_698_internal_sink_ops(void) {
     return &g_router_sink_ops;
 }

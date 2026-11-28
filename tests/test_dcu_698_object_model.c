@@ -875,6 +875,8 @@ static void test_class18_file_rows_are_empty(void **state) {
     assert_int_equal(dcu_698_call(MK_OMD(0xF001, 11), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF000, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF002, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
+    assert_true(dcu_698_oi_defines_method(0xF001, 18, 9));
+    assert_true(dcu_698_oi_defines_method(0xF001, 18, 10));
 
     dcu_poller_destroy(&poller);
     dcu_inventory_destroy(&inv);

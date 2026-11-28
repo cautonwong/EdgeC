@@ -110,6 +110,8 @@ bool dcu_698_oi_defines_attr(uint16_t oi, uint8_t class_id, uint8_t attr_id);
 
 bool dcu_698_class_defines_method(uint8_t class_id, uint8_t method_id);
 
+bool dcu_698_oi_defines_method(uint16_t oi, uint8_t class_id, uint8_t method_id);
+
 /** @brief 取当前注入的影子读取端口（变量类处理器用）；未初始化时为全零。 */
 const router_bus_ops_t *dcu_698_object_model_bus_ops(void);
 
