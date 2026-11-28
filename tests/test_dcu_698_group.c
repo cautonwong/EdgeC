@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "dcu_698_group.h"
+#include "dcu_698_object_model.h"
 #include "dlt698_codec.h"
 
 typedef struct {
@@ -272,6 +273,11 @@ static void test_axdr_encoding_a2_to_a10_and_cap_bounds(void **state) {
     assert_int_equal(len, 9);
     assert_true(_decode_be64(&buf[1]) == -1234);
 
+    assert_int_equal(dcu_698_group_encode_attr(4, 4, buf, sizeof(buf), &len), 0);
+    assert_true(_decode_be64(&buf[1]) == -56);
+    assert_int_equal(dcu_698_group_encode_attr(4, 6, buf, sizeof(buf), &len), 0);
+    assert_true(_decode_be64(&buf[1]) == -56);
+
     /* A7..A10: array(1) of long64 (11 字节) */
     assert_int_equal(dcu_698_group_encode_attr(4, 7, buf, sizeof(buf), &len), 0);
     assert_int_equal(len, 11);
@@ -280,11 +286,35 @@ static void test_axdr_encoding_a2_to_a10_and_cap_bounds(void **state) {
     assert_int_equal(buf[2], DLT698_TAG_LONG64);
     assert_true(_decode_be64(&buf[3]) == -7890);
     assert_int_equal(dcu_698_group_encode_attr(4, 7, buf, 10, &len), -1);
+    assert_int_equal(dcu_698_group_encode_attr(4, 8, buf, sizeof(buf), &len), 0);
+    assert_true(_decode_be64(&buf[3]) == -111);
+    assert_int_equal(dcu_698_group_encode_attr(4, 9, buf, sizeof(buf), &len), 0);
+    assert_true(_decode_be64(&buf[3]) == -222);
+    assert_int_equal(dcu_698_group_encode_attr(4, 10, buf, sizeof(buf), &len), 0);
+    assert_true(_decode_be64(&buf[3]) == -333);
+
+    /* slot_id fallback TSA (tsa_len == 0) in A2 encoding */
+    dcu_group_member_t slot_m = {.slot_id = 0x01020304u, .tsa_len = 0, .calc_flag = 1};
+    assert_int_equal(dcu_698_group_add_member(5, &slot_m), 0);
+    assert_int_equal(dcu_698_group_encode_attr(5, 2, buf, sizeof(buf), &len), 0);
+    assert_int_equal(buf[5], 6);
 
     /* 非法属性与越界组 */
     assert_int_equal(dcu_698_group_encode_attr(4, 1, buf, sizeof(buf), &len), -1);
     assert_int_equal(dcu_698_group_encode_attr(4, 11, buf, sizeof(buf), &len), -1);
     assert_int_equal(dcu_698_group_encode_attr(DCU_GROUP_COUNT, 3, buf, sizeof(buf), &len), -1);
+
+    /* Scalar obj->read on sampled group 4 (0x2305 A3..A10) */
+    router_sink_ops_t sink = {0};
+    router_bus_ops_t bus = {0};
+    assert_int_equal(dcu_698_object_model_init(NULL, NULL, sink, NULL, NULL, NULL, NULL, bus), 0);
+    const dcu_698_object_t *gobj = dcu_698_find(0x2305u);
+    assert_non_null(gobj);
+    assert_non_null(gobj->read);
+    int64_t gscalar = 0;
+    for (uint8_t a = 3; a <= 10; a++) {
+        assert_int_equal(gobj->read(gobj, a, 0, &gscalar), 0);
+    }
 }
 
 int main(void) {

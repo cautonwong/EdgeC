@@ -200,6 +200,21 @@ static void test_devmgr_methods_dispatch_and_honest_dar5(void **state) {
     assert_int_equal(dcu_698_devmgr_call(99, &ops, &ctx), EDGE_SLAVE_SRC_UNDEFINED);
 }
 
+static void test_devmgr_get_and_set_info_clamp(void **state) {
+    (void)state;
+    dcu_698_devmgr_reset_info();
+    const dcu_devmgr_info_t *cur = dcu_698_devmgr_get_info();
+    assert_non_null(cur);
+    assert_int_equal(cur->protocol_count, 2);
+
+    dcu_devmgr_info_t custom = *cur;
+    custom.protocol_count = DCU_DEVMGR_MAX_PROTOCOLS + 3;
+    dcu_698_devmgr_set_info(NULL);
+    dcu_698_devmgr_set_info(&custom);
+    assert_int_equal(dcu_698_devmgr_get_info()->protocol_count, DCU_DEVMGR_MAX_PROTOCOLS);
+    dcu_698_devmgr_reset_info();
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_devmgr_encode_a2_descriptor),
@@ -208,6 +223,7 @@ int main(void) {
         cmocka_unit_test(test_devmgr_encode_a5_protocols),
         cmocka_unit_test(test_devmgr_encode_cap_boundaries_and_unknown_attr),
         cmocka_unit_test(test_devmgr_methods_dispatch_and_honest_dar5),
+        cmocka_unit_test(test_devmgr_get_and_set_info_clamp),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

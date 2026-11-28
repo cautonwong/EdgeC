@@ -299,6 +299,51 @@ static void test_negative_boundaries_and_dar7(void **state) {
     dcu_comm_wireless_cfg_t got = {0};
     assert_int_equal(dcu_698_comm_get_wireless(0x4500, &got), 0);
     assert_int_equal(strlen(got.apn), DCU_COMM_APN_MAX - 1);
+
+    /* DHCP mode (0) allows empty IP/netmask/gateway octet strings on 4510 A4 */
+    uint8_t dhcp_a4[] = {
+        DLT698_TAG_STRUCTURE, 6,
+        DLT698_TAG_ENUM, DCU_ETH_MODE_DHCP,
+        DLT698_TAG_OCTET_STRING, 0,
+        DLT698_TAG_OCTET_STRING, 0,
+        DLT698_TAG_OCTET_STRING, 0,
+        DLT698_TAG_VISIBLE_STRING, 0,
+        DLT698_TAG_VISIBLE_STRING, 0,
+    };
+    assert_int_equal(dcu_698_comm_decode_set(0x4510, 4, dhcp_a4, sizeof(dhcp_a4)), 0);
+    /* Static mode (1) rejects empty IP octet string -> DAR 7 */
+    dhcp_a4[3] = DCU_ETH_MODE_STATIC;
+    assert_int_equal(dcu_698_comm_decode_set(0x4510, 4, dhcp_a4, sizeof(dhcp_a4)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    /* Invalid mode (> PPPOE) -> DAR 7 */
+    dhcp_a4[3] = 9;
+    assert_int_equal(dcu_698_comm_decode_set(0x4510, 4, dhcp_a4, sizeof(dhcp_a4)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    /* Truncated wireless A2 -> DAR 7 */
+    uint8_t bad_w_a2[] = {DLT698_TAG_STRUCTURE, 12, DLT698_TAG_ENUM, 9};
+    assert_int_equal(dcu_698_comm_decode_set(0x4500, 2, bad_w_a2, sizeof(bad_w_a2)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    /* Encode capacity bounds across attributes */
+    for (size_t c = 0; c < 12; c++) {
+        (void)dcu_698_comm_encode_attr(0x4500, 2, buf, c, &len);
+        (void)dcu_698_comm_encode_attr(0x4500, 3, buf, c, &len);
+        (void)dcu_698_comm_encode_attr(0x4510, 3, buf, c, &len);
+        (void)dcu_698_comm_encode_attr(0x4510, 4, buf, c, &len);
+    }
+
+    /* set_eth NULL & read-only attr 2 on 4510 & persistence save failure rollback */
+    assert_int_equal(dcu_698_comm_set_eth(0x4510, NULL), EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_698_comm_decode_set(0x4510, 2, bad_tag, sizeof(bad_tag)),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    mock_comm_store_t fail_store = {.fail_save = true};
+    dcu_comm_store_t fs = {.ctx = &fail_store, .save = _mock_save, .load = _mock_load};
+    dcu_698_comm_init(&fs);
+    dcu_comm_eth_cfg_t eth = {.ip_mode = DCU_ETH_MODE_DHCP, .master_ip = {1, 2, 3, 4}, .master_port = 9000};
+    assert_int_equal(dcu_698_comm_set_eth(0x4510, &eth), EDGE_SLAVE_SRC_TEMPORARY);
+    dhcp_a4[3] = DCU_ETH_MODE_DHCP;
+    assert_int_equal(dcu_698_comm_decode_set(0x4510, 4, dhcp_a4, sizeof(dhcp_a4)),
+                     EDGE_SLAVE_SRC_TEMPORARY);
+    dcu_698_comm_init(NULL);
 }
 
 int main(void) {

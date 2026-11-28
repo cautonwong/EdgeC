@@ -167,6 +167,12 @@ static void test_file_encode_axdr_a2_and_a3(void **state) {
                      EDGE_SLAVE_SRC_UNDEFINED);
 }
 
+static int _fake_dfu_ok(void *ctx) {
+    int *calls = (int *)ctx;
+    (*calls)++;
+    return 0;
+}
+
 static void test_file_dfu_ports_uninjected_return_dar5(void **state) {
     (void)state;
     dcu_698_file_reset();
@@ -177,6 +183,26 @@ static void test_file_dfu_ports_uninjected_return_dar5(void **state) {
     dcu_file_dfu_ops_t empty_ops = {0};
     assert_int_equal(dcu_698_file_activate(&empty_ops, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_file_rollback(&empty_ops, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
+
+    int calls = 0;
+    dcu_file_dfu_ops_t ops = {.activate = _fake_dfu_ok, .rollback = _fake_dfu_ok};
+    assert_int_equal(dcu_698_file_activate(&ops, &calls), EDGE_SLAVE_SRC_TEMPORARY);
+    fill_pattern_512();
+    uint32_t crc = dcu_698_file_crc32(s_payload_512, sizeof(s_payload_512));
+    assert_int_equal(dcu_698_file_start("ota.bin", 512u, 256u, crc), 0);
+    assert_int_equal(dcu_698_file_write_block(0u, s_payload_512, 256u), 0);
+    assert_int_equal(dcu_698_file_write_block(1u, s_payload_512 + 256u, 256u), 0);
+    assert_int_equal(dcu_698_file_verify(), 0);
+    assert_int_equal(dcu_698_file_activate(&ops, &calls), 0);
+    assert_int_equal(dcu_698_file_rollback(&ops, &calls), 0);
+    assert_int_equal(calls, 2);
+
+    uint8_t buf[64];
+    size_t out_len = 0;
+    assert_int_equal(dcu_698_file_encode_attr(0xF000u, 3u, buf, sizeof(buf), &out_len), 0);
+    assert_int_equal(dcu_698_file_encode_attr(0xF002u, 4u, buf, sizeof(buf), &out_len),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_698_file_encode_attr(0xF001u, 4u, buf, sizeof(buf), &out_len), 0);
 }
 
 int main(void) {

@@ -23,6 +23,15 @@ int main(void) {
     assert(conv.converted_bytes == sizeof(raw));
 
     printf("Converted Payload: %s\n", out);
+
+    /* Negative & hex-string fallback paths */
+    assert(protocol_converter_convert(NULL, raw, sizeof(raw), out, sizeof(out), &written) == -1);
+    protocol_converter_init(&conv, PROTO_FMT_RAW_HEX, PROTO_FMT_MODBUS_RTU);
+    assert(protocol_converter_convert(&conv, raw, 2, out, sizeof(out), &written) == 0);
+    assert(written > 0);
+    protocol_converter_init(&conv, PROTO_FMT_RAW_HEX, PROTO_FMT_SPARKPLUG_B_JSON);
+    assert(protocol_converter_convert(&conv, raw, sizeof(raw), out, 4, &written) == -2);
+
     printf("[TEST] Protocol Converter PASSED!\n");
     return 0;
 }

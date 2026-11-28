@@ -305,6 +305,31 @@ static void test_p4_class18_file_transfer(void **state) {
     assert_int_equal(dcu_698_call(MK_OMD(0xF000, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0xF002, 9), NULL, 0),
                      EDGE_SLAVE_SRC_UNDEFINED);
+    uint8_t rbuf[32];
+    size_t rlen = 0;
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0xF001, 1), rbuf, sizeof(rbuf), &rlen),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x4300, 1), rbuf, sizeof(rbuf), &rlen),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2301, 1), rbuf, sizeof(rbuf), &rlen),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4300, 3), u8_val, sizeof(u8_val)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_north_accept_axdr(NULL, 0x45100500u, u8_val, sizeof(u8_val)),
+                     EDGE_SLAVE_SRC_DENIED);
+
+    /* Scalar obj->read on Class 23 group (0x2301 A2..A10) */
+    const dcu_698_object_t *gobj = dcu_698_find(0x2301);
+    assert_non_null(gobj);
+    assert_non_null(gobj->read);
+    uint32_t gcnt = 99;
+    assert_int_equal(gobj->read(gobj, 2, 0, &gcnt), 0);
+    assert_int_equal(gobj->read(gobj, 1, 0, &gcnt), EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(gobj->read(gobj, 99, 0, &gcnt), EDGE_SLAVE_SRC_UNDEFINED);
+    int64_t gval = 0;
+    for (uint8_t a = 3; a <= 10; a++) {
+        assert_int_equal(gobj->read(gobj, a, 0, &gval), EDGE_SLAVE_SRC_TEMPORARY);
+    }
 }
 
 static void test_p4_class19_device_mgmt(void **state) {

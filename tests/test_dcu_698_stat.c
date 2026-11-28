@@ -283,10 +283,68 @@ static void test_stat_negative_and_capacity(void **state) {
                      EDGE_SLAVE_SRC_TEMPORARY);
 
     /* Small buffer on resolve_axdr -> DAR 7 */
-    uint8_t tiny[4];
+    uint8_t tiny[1];
     size_t out_len = 0;
     assert_int_equal(dcu_north_resolve_axdr(NULL, 0x21100200u, tiny, sizeof(tiny), &out_len),
                      EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x21000200u, tiny, sizeof(tiny), &out_len),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x21200200u, tiny, sizeof(tiny), &out_len),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+
+    /* Indexed element access (elem_idx 1 valid, elem_idx 99 NOT_FOUND) */
+    uint8_t elem_buf[64];
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x21100201u, elem_buf, sizeof(elem_buf), &out_len),
+                     0);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x21100263u, elem_buf, sizeof(elem_buf), &out_len),
+                     EDGE_SLAVE_SRC_NOT_FOUND);
+
+    /* Undefined attr -> DAR 4; M3 with TI units 0,2,3 + nested threshold array */
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x21109900u, elem_buf, sizeof(elem_buf), &out_len),
+                     EDGE_SLAVE_SRC_UNDEFINED);
+    uint8_t m3_c14_nested[] = {
+        DLT698_TAG_STRUCTURE, 4,
+        DLT698_TAG_OAD, 0x20, 0x04, 0x02, 0x00,
+        DLT698_TAG_ARRAY, 1,
+        DLT698_TAG_STRUCTURE, 1,
+        DLT698_TAG_DOUBLE_LONG, 0, 0, 0, 10,
+        DLT698_TAG_UNSIGNED, 1,
+        DLT698_TAG_TI, 3, 0x00, 0x01,
+    };
+    assert_int_equal(
+        dcu_north_accept_action(NULL, MK_OMD(0x2100, 3), m3_c14_nested, sizeof(m3_c14_nested)), 0);
+    dcu_stat_op_t op;
+    uint8_t m3_sec[] = {
+        DLT698_TAG_STRUCTURE, 3,
+        DLT698_TAG_OAD, 0x20, 0x05, 0x02, 0x00,
+        DLT698_TAG_UNSIGNED, 1,
+        DLT698_TAG_TI, 0, 0x00, 0x05,
+    };
+    assert_int_equal(dcu_698_stat_decode_op(0x2110, 3, m3_sec, sizeof(m3_sec), &op), 0);
+    m3_sec[10] = 2; /* hours */
+    assert_int_equal(dcu_698_stat_decode_op(0x2110, 3, m3_sec, sizeof(m3_sec), &op), 0);
+    m3_sec[10] = 9; /* default unit */
+    assert_int_equal(dcu_698_stat_decode_op(0x2110, 3, m3_sec, sizeof(m3_sec), &op), 0);
+
+    /* Non-civil timestamp (0) encodes 7 zero bytes in Class 16 */
+    plen = _encode_m3_c15_16(p, 0x20000200u, 1, 1, 1);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2120, 3), p, plen), 0);
+    /* Re-adding same OAD updates period_s */
+    plen = _encode_m3_c15_16(p, 0x20000200u, 1, 1, 10);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2120, 3), p, plen), 0);
+    dcu_698_stat_ingest(0x20000200u, 12.34, 0ULL);
+    assert_int_equal(dcu_698_stat_encode_axdr(0x21200201u, elem_buf, sizeof(elem_buf), &out_len), 0);
+    assert_int_equal(dcu_698_stat_encode_axdr(0x21200201u, elem_buf, 15, &out_len),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+
+    /* Scalar dcu_698_stat_read / dcu_698_stat_execute error branches */
+    uint32_t scnt = 0;
+    const dcu_698_object_t *sobj = dcu_698_find(0x2120);
+    assert_non_null(sobj);
+    assert_int_equal(dcu_698_stat_read(sobj, 1, 0, &scnt), EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_698_stat_read(sobj, 99, 0, &scnt), EDGE_SLAVE_SRC_UNDEFINED);
+    assert_int_equal(dcu_698_stat_execute(sobj, 2, &op, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_698_stat_execute(sobj, 99, &op, NULL), EDGE_SLAVE_SRC_UNDEFINED);
 }
 
 int main(void) {
