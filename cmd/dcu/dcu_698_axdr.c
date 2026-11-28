@@ -561,11 +561,11 @@ static int _accept_group_action(uint32_t omd, uint8_t method, const uint8_t *axd
 }
 
 bool dcu_698_axdr_handles_action_oi(uint16_t oi) {
+    const dcu_698_object_t *obj = dcu_698_find(oi);
+    if (obj && obj->action_axdr) return true;
     return oi == OI_TASK_SCHEDULER || oi == OI_NORMAL_SCHEME || oi == OI_METER_DISCOVERY ||
            oi == OI_EVENT_SCHEME || oi == OI_TRANSPARENT_SCHEME || oi == OI_REPORT_SCHEME ||
-           oi == OI_RULE_LIBRARY || (oi >= 0x5000 && oi <= 0x5007) || dcu_698_stat_is_oi(oi) ||
-           (oi >= DCU_GROUP_OI_BASE && oi < DCU_GROUP_OI_BASE + DCU_GROUP_COUNT) ||
-           oi == OI_DEVICE_ELECTRIC || oi == OI_FILE_CHUNK;
+           oi == OI_RULE_LIBRARY || (oi >= 0x5000 && oi <= 0x5007);
 }
 
 static int _take_u32(axdr_cursor_t *c, uint32_t *out) {
@@ -618,21 +618,102 @@ static int _decode_file_op(uint8_t method, const uint8_t *buf, size_t len, dcu_f
     return _time_tag_absent(buf, c.off, c.len) ? 0 : EDGE_SLAVE_SRC_TYPE_MISMATCH;
 }
 
+int dcu_698_axdr_read_stat(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len) {
+    (void)obj;
+    return dcu_698_stat_encode_axdr(oad, buf, cap, len);
+}
+
+int dcu_698_axdr_action_stat(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                             size_t len) {
+    (void)obj;
+    dcu_stat_op_t op;
+    int rc = dcu_698_stat_decode_op((uint16_t)(omd >> 16), (uint8_t)((omd >> 8) & 0xFF), axdr, len,
+                                    &op);
+    return rc == 0 ? dcu_698_call(omd, &op, NULL) : rc;
+}
+
+int dcu_698_axdr_read_group(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                            size_t *len) {
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id < 2 || attr_id > 10) {
+        return dcu_698_class_defines_attr(IC_GROUP, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+                                                             : EDGE_SLAVE_SRC_UNDEFINED;
+    }
+    return dcu_698_group_encode_attr((uint8_t)(obj->oi - DCU_GROUP_OI_BASE), attr_id, buf, cap,
+                                     len) == 0
+               ? 0
+               : EDGE_SLAVE_SRC_TEMPORARY;
+}
+
+int dcu_698_axdr_action_group(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                              size_t len) {
+    (void)obj;
+    return _accept_group_action(omd, (uint8_t)((omd >> 8) & 0xFF), axdr, len);
+}
+
+int dcu_698_axdr_read_devmgr(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                             size_t *len) {
+    (void)obj;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id < 2 || attr_id > 5) {
+        return dcu_698_class_defines_attr(IC_DEVICE_MGMT, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+                                                                   : EDGE_SLAVE_SRC_UNDEFINED;
+    }
+    return dcu_698_devmgr_encode_attr(attr_id, buf, cap, len) == 0 ? 0 : EDGE_SLAVE_SRC_TEMPORARY;
+}
+
+int dcu_698_axdr_action_devmgr(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                               size_t len) {
+    (void)obj;
+    uint8_t method = (uint8_t)((omd >> 8) & 0xFF);
+    if (method != 1 && method != 4 &&
+        (!axdr || len == 0 || axdr[0] != DLT698_TAG_NULL || !_time_tag_absent(axdr, 1, len))) {
+        return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+    }
+    return dcu_698_call(omd, NULL, NULL);
+}
+
+int dcu_698_axdr_read_file(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len) {
+    uint8_t fa = (uint8_t)((oad >> 8) & 0xFF);
+    if (!dcu_mask_test(obj->attr_mask, fa)) {
+        return dcu_698_oi_defines_attr(obj->oi, obj->class_id, fa) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+                                                                   : EDGE_SLAVE_SRC_UNDEFINED;
+    }
+    return dcu_698_file_encode_attr(obj->oi, fa, buf, cap, len);
+}
+
+int dcu_698_axdr_action_file(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                             size_t len) {
+    (void)obj;
+    static dcu_file_op_t file_op;
+    int rc = _decode_file_op((uint8_t)((omd >> 8) & 0xFF), axdr, len, &file_op);
+    return rc == 0 ? dcu_698_call(omd, &file_op, NULL) : rc;
+}
+
+int dcu_698_axdr_read_comm(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len) {
+    if (oad == 0x45100500u) return dcu_comm_info_encode_axdr(oad, buf, cap, len);
+    return dcu_698_comm_encode_attr(obj->oi, (uint8_t)((oad >> 8) & 0xFF), buf, cap, len);
+}
+
+int dcu_698_axdr_write_comm(const dcu_698_object_t *obj, uint32_t oad, const uint8_t *axdr,
+                            size_t len) {
+    if (oad == 0x45100500u) return EDGE_SLAVE_SRC_DENIED;
+    return dcu_698_comm_decode_set(obj->oi, (uint8_t)((oad >> 8) & 0xFF), axdr, len);
+}
+
 int dcu_698_accept_action_axdr(uint32_t omd, const uint8_t *axdr, size_t axdr_len) {
     const dcu_698_object_t *obj = NULL;
     int rc = dcu_698_check_call(omd, &obj);
     if (rc != 0) return rc;
+    if (obj->action_axdr) return obj->action_axdr(obj, omd, axdr, axdr_len);
 
     uint16_t oi = (uint16_t)(omd >> 16);
     uint8_t method = (uint8_t)((omd >> 8) & 0xFF);
     if (oi == OI_METER_DISCOVERY) {
         return _accept_discovery_action(omd, axdr, axdr_len);
-    }
-    if (oi == OI_FILE_CHUNK) {
-        static dcu_file_op_t file_op;
-        rc = _decode_file_op(method, axdr, axdr_len, &file_op);
-        if (rc != 0) return rc;
-        return dcu_698_call(omd, &file_op, NULL);
     }
     if (oi == OI_TASK_SCHEDULER && method == 1) {
         if (!axdr || axdr[0] != DLT698_TAG_NULL || !_time_tag_absent(axdr, 1, axdr_len))
@@ -675,23 +756,6 @@ int dcu_698_accept_action_axdr(uint32_t omd, const uint8_t *axdr, size_t axdr_le
         rc = dcu_698_freeze_decode_op(method, axdr, axdr_len, &op);
         if (rc != 0) return rc;
         return dcu_698_call(omd, &op, NULL);
-    }
-    if (dcu_698_stat_is_oi(oi)) {
-        dcu_stat_op_t op;
-        rc = dcu_698_stat_decode_op(oi, method, axdr, axdr_len, &op);
-        if (rc != 0) return rc;
-        return dcu_698_call(omd, &op, NULL);
-    }
-    if (oi >= DCU_GROUP_OI_BASE && oi < DCU_GROUP_OI_BASE + DCU_GROUP_COUNT) {
-        return _accept_group_action(omd, method, axdr, axdr_len);
-    }
-    if (oi == OI_DEVICE_ELECTRIC) {
-        if (method == 1 || method == 4) return dcu_698_call(omd, NULL, NULL);
-        if (!axdr || axdr_len == 0 || axdr[0] != DLT698_TAG_NULL ||
-            !_time_tag_absent(axdr, 1, axdr_len)) {
-            return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-        }
-        return dcu_698_call(omd, NULL, NULL);
     }
     if (oi != OI_TASK_SCHEDULER) {
         return dcu_698_call(omd, NULL, NULL);
@@ -927,48 +991,14 @@ int dcu_north_resolve_axdr(void* ctx, uint32_t oad, uint8_t* buf, size_t cap, si
     }
 
     uint16_t oi = (uint16_t)(oad >> 16);
-    /* Class 25/26 通信参数：只有平台网络配置能给的属性回真实值。 */
-    if ((oi >= OI_WIRELESS_COMM_FIRST && oi <= OI_WIRELESS_COMM_LAST) ||
-        (oi >= OI_ETHERNET_COMM_FIRST && oi <= OI_ETHERNET_COMM_LAST)) {
-        if (oad == 0x45100500u) return dcu_comm_info_encode_axdr(oad, buf, cap, len);
-        return dcu_698_comm_encode_attr(oi, (uint8_t)((oad >> 8) & 0xFF), buf, cap, len);
-    }
-    if (oi == OI_FILE_CHUNK) {
-        const dcu_698_object_t *f = dcu_698_find(oi);
-        uint8_t fa = (uint8_t)((oad >> 8) & 0xFF);
-        if (f && dcu_mask_test(f->attr_mask, fa)) return dcu_698_file_encode_attr(oi, fa, buf, cap, len);
-    }
+    const dcu_698_object_t *obj = dcu_698_find(oi);
+    if (obj && obj->read_axdr) return obj->read_axdr(obj, oad, buf, cap, len);
     if (oi == OI_METER_DISCOVERY) {
-        const dcu_698_object_t *disc_obj = dcu_698_find(oi);
-        if (!disc_obj) return EDGE_SLAVE_SRC_NOT_FOUND;
-        return dcu_698_acq_6002_encode(disc_obj, oad, buf, cap, len);
+        if (!obj) return EDGE_SLAVE_SRC_NOT_FOUND;
+        return dcu_698_acq_6002_encode(obj, oad, buf, cap, len);
     }
     if (dcu_698_var_is_oi(oi)) {
         return dcu_698_var_encode_axdr(oad, buf, cap, len);
-    }
-    if (dcu_698_stat_is_oi(oi)) {
-        return dcu_698_stat_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi >= DCU_GROUP_OI_BASE && oi < DCU_GROUP_OI_BASE + DCU_GROUP_COUNT) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (attr_id < 2 || attr_id > 10) {
-            return dcu_698_class_defines_attr(IC_GROUP, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                                 : EDGE_SLAVE_SRC_UNDEFINED;
-        }
-        uint8_t idx = (uint8_t)(oi - DCU_GROUP_OI_BASE);
-        return dcu_698_group_encode_attr(idx, attr_id, buf, cap, len) == 0
-                   ? 0
-                   : EDGE_SLAVE_SRC_TEMPORARY;
-    }
-    if (oi == OI_DEVICE_ELECTRIC) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (attr_id < 2 || attr_id > 5) {
-            return dcu_698_class_defines_attr(IC_DEVICE_MGMT, attr_id)
-                       ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                       : EDGE_SLAVE_SRC_UNDEFINED;
-        }
-        return dcu_698_devmgr_encode_attr(attr_id, buf, cap, len) == 0 ? 0
-                                                                       : EDGE_SLAVE_SRC_TEMPORARY;
     }
     if (oi == OI_METER_ARCHIVE || oi == OI_ARCHIVE_UNIT) {
         return dcu_698_archive_encode_axdr(dcu_698_internal_inventory(), oad, buf, cap, len);
@@ -1247,7 +1277,7 @@ int dcu_north_accept_axdr(void *ctx, uint32_t oad, const uint8_t *axdr, size_t l
     if (!dcu_mask_test(obj->attr_mask, attr_id))
         return dcu_698_class_defines_attr(obj->class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
                                                                   : EDGE_SLAVE_SRC_UNDEFINED;
-    if (dcu_698_comm_is_oi(oi) && oad != 0x45100500u) return dcu_698_comm_decode_set(oi, attr_id, axdr, len);
+    if (obj->write_axdr) return obj->write_axdr(obj, oad, axdr, len);
     if (!obj->write) return EDGE_SLAVE_SRC_DENIED;
 
     write_kind_t kind;

@@ -318,6 +318,8 @@ static dcu_698_object_t g_objects[] = {
      .scope = DCU_OBJ_SHARED,                                 \
      .read = dcu_698_stat_read,                               \
      .method = dcu_698_stat_execute,                          \
+     .read_axdr = dcu_698_axdr_read_stat,                     \
+     .action_axdr = dcu_698_axdr_action_stat,                 \
      .attr_mask = {[BYTE(2)] = BIT(2)},                       \
      .method_mask = {[BYTE(1)] = BIT(1) | BIT(3) | BIT(4)}}
     STAT_ROW(0x2100, IC_INTERVAL_STAT),
@@ -355,6 +357,8 @@ static dcu_698_object_t g_objects[] = {
      .scope = DCU_OBJ_SINGLETON,                                                           \
      .read = _group_read,                                                                  \
      .method = _group_execute,                                                             \
+     .read_axdr = dcu_698_axdr_read_group,                                                 \
+     .action_axdr = dcu_698_axdr_action_group,                                             \
      .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4) | BIT(5) | BIT(6) | BIT(7),        \
                    [BYTE(8)] = BIT(8) | BIT(9) | BIT(10)},                                 \
      .method_mask = {[BYTE(3)] = BIT(3) | BIT(4) | BIT(5)}}
@@ -377,6 +381,8 @@ static dcu_698_object_t g_objects[] = {
      .scope = DCU_OBJ_SINGLETON,
      .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3)},
      .method = _file_method,
+     .read_axdr = dcu_698_axdr_read_file,
+     .action_axdr = dcu_698_axdr_action_file,
      .method_mask = {[BYTE(7)] = BIT(7), [BYTE(8)] = BIT(8) | BIT(9) | BIT(10)}},
     {.oi = OI_FILE_EXT, .class_id = IC_FILE_TRANSFER, .scope = DCU_OBJ_SINGLETON},
 
@@ -387,6 +393,8 @@ static dcu_698_object_t g_objects[] = {
      .scope = DCU_OBJ_SINGLETON,
      .read = _devmgr_read,
      .method = _devmgr_execute,
+     .read_axdr = dcu_698_axdr_read_devmgr,
+     .action_axdr = dcu_698_axdr_action_devmgr,
      .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4) | BIT(5)},
      .method_mask = {[BYTE(1)] = BIT(1) | BIT(3) | BIT(4) | BIT(5) | BIT(6)}},
     {.oi = OI_DEVICE_WATER, .class_id = IC_DEVICE_MGMT, .scope = DCU_OBJ_SINGLETON},
@@ -398,6 +406,7 @@ static dcu_698_object_t g_objects[] = {
      * 其余空掩码让 resolver 按类定义如实回 DAR 5，不伪造通信参数。 */
 #define WL_ROW(o) \
     {.oi = (o), .class_id = IC_WIRELESS_PUBLIC, .scope = DCU_OBJ_SINGLETON, \
+     .read_axdr = dcu_698_axdr_read_comm, .write_axdr = dcu_698_axdr_write_comm, \
      .attr_mask = {[BYTE(1)] = BIT(1) | BIT(2) | BIT(3)}}
     WL_ROW(OI_WIRELESS_COMM_FIRST),
     WL_ROW(OI_WIRELESS_COMM_LAST),
@@ -405,14 +414,16 @@ static dcu_698_object_t g_objects[] = {
     {.oi = OI_ETHERNET_COMM_FIRST,
      .class_id = IC_ETHERNET,
      .scope = DCU_OBJ_SINGLETON,
+     .read_axdr = dcu_698_axdr_read_comm,
+     .write_axdr = dcu_698_axdr_write_comm,
      .attr_mask = {[BYTE(1)] = BIT(1) | BIT(2) | BIT(3) | BIT(4) | BIT(5)}},
-    {.oi = OI_ETHERNET_COMM_FIRST + 1, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
-    {.oi = OI_ETHERNET_COMM_FIRST + 2, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
-    {.oi = OI_ETHERNET_COMM_FIRST + 3, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
-    {.oi = OI_ETHERNET_COMM_FIRST + 4, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
-    {.oi = OI_ETHERNET_COMM_FIRST + 5, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
-    {.oi = OI_ETHERNET_COMM_FIRST + 6, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
-    {.oi = OI_ETHERNET_COMM_LAST, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 1, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .read_axdr = dcu_698_axdr_read_comm, .write_axdr = dcu_698_axdr_write_comm, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 2, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .read_axdr = dcu_698_axdr_read_comm, .write_axdr = dcu_698_axdr_write_comm, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 3, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .read_axdr = dcu_698_axdr_read_comm, .write_axdr = dcu_698_axdr_write_comm, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 4, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .read_axdr = dcu_698_axdr_read_comm, .write_axdr = dcu_698_axdr_write_comm, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 5, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .read_axdr = dcu_698_axdr_read_comm, .write_axdr = dcu_698_axdr_write_comm, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 6, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .read_axdr = dcu_698_axdr_read_comm, .write_axdr = dcu_698_axdr_write_comm, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_LAST, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .read_axdr = dcu_698_axdr_read_comm, .write_axdr = dcu_698_axdr_write_comm, .attr_mask = ETH_MASK},
 
     /* F300/F301：Class 17 显示没有显示配置来源，空掩码让 resolver 按类定义
      * 如实回 DAR 5，不伪造轮显表或显示参数。 */

@@ -28,6 +28,17 @@ int dcu_north_resolve_axdr(void *ctx, uint32_t oad, uint8_t *buf, size_t cap, si
 int dcu_north_accept_axdr(void *ctx, uint32_t oad, const uint8_t *axdr, size_t len);
 bool dcu_698_axdr_handles_action_oi(uint16_t oi);
 
+int dcu_698_axdr_read_stat(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_action_stat(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+int dcu_698_axdr_read_group(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_action_group(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+int dcu_698_axdr_read_devmgr(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_action_devmgr(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+int dcu_698_axdr_read_file(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_action_file(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+int dcu_698_axdr_read_comm(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_write_comm(const dcu_698_object_t *obj, uint32_t oad, const uint8_t *axdr, size_t len);
+
 /**
  * @brief 携带长度的原始 ACTION 入口（D1-20a 的 rebase 调用这一行）。
  *
