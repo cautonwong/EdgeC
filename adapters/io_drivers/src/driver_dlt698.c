@@ -269,8 +269,6 @@ static uint8_t _dar_for_action_rc(int rc) {
 
 /* ---- Class 20 应用连接：会话状态与对象列表 ACL（ADR-0015） ---- */
 
-#define DLT698_OI_CONN 0x4400u
-#define DLT698_OI_CONN_OBJECT_LIST 0x44000200u
 #define DLT698_ACL_MAX_OBJECTS EDGE_SLAVE_ACL_MAX_OBJECTS
 #define DLT698_ACL_MAX_ATTRS 18
 #define DLT698_ACL_MAX_METHODS 12
@@ -396,10 +394,10 @@ static bool _acl_load(dlt698_session_t *s, const edge_slave_source_ops_t *src, v
     if (!s) return false;
     s->acl.loaded = false;
     s->acl.count = 0;
-    if (!src || !src->object_list) return false;
+    if (!src || !src->object_list || src->object_list_oad == 0) return false;
     size_t len = 0;
-    if (src->object_list(src_ctx, DLT698_OI_CONN_OBJECT_LIST, s_axdr_buf, sizeof(s_axdr_buf),
-                         &len) != 0 ||
+    if (src->object_list(src_ctx, src->object_list_oad, s_axdr_buf, sizeof(s_axdr_buf), &len) !=
+            0 ||
         len == 0 || len > sizeof(s_axdr_buf)) {
         return false;
     }
@@ -436,8 +434,11 @@ static bool _acl_check(dlt698_session_t *s, const edge_slave_source_ops_t *src, 
     if (!s) return false;
     uint16_t oi = (uint16_t)(oad_or_omd >> 16);
     uint8_t id = (uint8_t)((oad_or_omd >> 8) & 0xFF);
-    /* 预连接窗口：允许读类 20 自己的对象列表，否则主站无从得知窗口。 */
-    if (!method && !write && oi == DLT698_OI_CONN && id == 2) return true;
+    /* 预连接窗口：允许读产品注入的对象列表 OAD，否则主站无从得知窗口。 */
+    if (!method && !write && src && src->object_list_oad != 0 &&
+        (oad_or_omd & 0xFFFFFF00u) == (src->object_list_oad & 0xFFFFFF00u)) {
+        return true;
+    }
 
     if (!s->acl.loaded && !_acl_load(s, src, src_ctx)) return false;
     const dlt698_acl_object_t *obj = _acl_find(s, oi);

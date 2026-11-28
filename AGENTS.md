@@ -170,3 +170,6 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 | 关键不变量测试必须对真实缺陷变异变红；变异后测试仍绿即门禁失败 | `ci/scripts/run_mutation_guards.py` + `ci/mutation_guards.tsv`（`--selftest` 正反自测；manifest 每条先证红后证绿） |
 | 注释删除范围：只删当前 diff 新增的注释；删除既有 why 注释须在证据里逐条给理由 | 人工 review + no-comments 流程（判断类，无可执行的真相来源） |
 | 守卫的 tests/fixtures 豁免必须相对扫描目标判断，禁止匹配绝对路径子串（检出目录名含 tests/guards/fixtures 时守卫会静默跳过或假红） | `ci/scripts/check_guard_path_independence.py`（正反夹具 + live，已登记 `run_guard_selftest.py`）；用 `c_source_scan.rel_scan_parts` / `skip_subtree`、`guard_baseline.is_selftest_fixture` |
+| 协议 ID（698 OI/OAD/OMD、Modbus 寄存器、104 IOA、645 DI）只能出现在 `cmd/` 下，由 `cmd/` 调用领域方法或 infra | `ci/scripts/check_protocol_id_isolation.py`（正反夹具 + live，已登记 `run_guard_selftest.py`）；`edge_slave_source_ops_t.object_list_oad` 由 `cmd/` 注入 |
+| 698 A-XDR 读写/动作分发走 `dcu_698_object_t` 表驱动函数指针，禁止在 `dcu_698_axdr.c` 追加按 OI 硬编码的 if 链 | `cmd/dcu/dcu_698_object_model.h`（`read_axdr` / `write_axdr` / `action_axdr`） |
+| 改 codec/formal 后推 PR 前本地先跑对应 shard 的严格形式化门禁 | `./ci/scripts/check_formal.sh --strict --owner dcu` |

@@ -30,6 +30,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_protocol_id_isolation.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_protocol_id_isolation.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_protocol_id_isolation"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_protocol_id_isolation"),
+        "arg_flag": "--root",
+        "expect_bad": "PROTOCOL_ID_OUTSIDE_CMD"
+    },
+    {
         "guard_name": "check_architecture_graph.py",
         "script": os.path.join(SCRIPTS_DIR, "check_architecture_graph.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_arch_graph"),
@@ -1868,6 +1876,7 @@ def main():
     # live violations in #410 hide (#411).
     for script_name in [
         "check_plane_isolation.py",
+        "check_protocol_id_isolation.py",
         "check_architecture_graph.py",
         "check_app_isolation.py",
         "check_caller_allocated_storage.py",

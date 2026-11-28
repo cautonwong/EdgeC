@@ -41,6 +41,12 @@ typedef int (*dcu_698_write_fn)(const dcu_698_object_t *obj, uint8_t attr_id, ui
                                 const void *in_val);
 typedef int (*dcu_698_method_fn)(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
                                  void *result);
+typedef int (*dcu_698_axdr_read_fn)(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                    size_t cap, size_t *len);
+typedef int (*dcu_698_axdr_write_fn)(const dcu_698_object_t *obj, uint32_t oad, const uint8_t *axdr,
+                                     size_t len);
+typedef int (*dcu_698_axdr_action_fn)(const dcu_698_object_t *obj, uint32_t omd,
+                                      const uint8_t *axdr, size_t len);
 
 /** 表 A.9 的 OI 8000 方法范围（127…131）。 */
 #define DCU_ACTION_METHOD_FIRST 127
@@ -63,6 +69,9 @@ struct dcu_698_object_s {
     dcu_698_read_fn read;     /* NULL 表示属性不可读 */
     dcu_698_write_fn write;   /* NULL 表示只读 */
     dcu_698_method_fn method; /* NULL 表示无方法 */
+    dcu_698_axdr_read_fn read_axdr;
+    dcu_698_axdr_write_fn write_axdr;
+    dcu_698_axdr_action_fn action_axdr;
     const void *instance;     /* 聚合根或实体指针；不拥有、不释放 */
     uint8_t attr_mask[32];
     uint8_t method_mask[32];
@@ -100,6 +109,8 @@ bool dcu_698_class_defines_attr(uint8_t class_id, uint8_t attr_id);
 bool dcu_698_oi_defines_attr(uint16_t oi, uint8_t class_id, uint8_t attr_id);
 
 bool dcu_698_class_defines_method(uint8_t class_id, uint8_t method_id);
+
+bool dcu_698_oi_defines_method(uint16_t oi, uint8_t class_id, uint8_t method_id);
 
 /** @brief 取当前注入的影子读取端口（变量类处理器用）；未初始化时为全零。 */
 const router_bus_ops_t *dcu_698_object_model_bus_ops(void);

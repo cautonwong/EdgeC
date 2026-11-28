@@ -1,6 +1,7 @@
 #ifndef DCU_698_AXDR_H
 #define DCU_698_AXDR_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -12,8 +13,31 @@
 extern "C" {
 #endif
 
+/* F001 M7..M10 的类型化参数：M7 {name,total,block,crc32}、M8 {idx,data}、M9 idx、M10 NULL。 */
+typedef struct {
+    char name[64];
+    uint32_t total;
+    uint32_t crc32;
+    uint16_t block;
+    uint16_t idx;
+    uint16_t len;
+    uint8_t data[256];
+} dcu_file_op_t;
+
 int dcu_north_resolve_axdr(void *ctx, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
 int dcu_north_accept_axdr(void *ctx, uint32_t oad, const uint8_t *axdr, size_t len);
+bool dcu_698_axdr_handles_action_oi(uint16_t oi);
+
+int dcu_698_axdr_read_stat(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_action_stat(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+int dcu_698_axdr_read_group(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_action_group(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+int dcu_698_axdr_read_devmgr(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_action_devmgr(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+int dcu_698_axdr_read_file(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_action_file(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+int dcu_698_axdr_read_comm(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
+int dcu_698_axdr_write_comm(const dcu_698_object_t *obj, uint32_t oad, const uint8_t *axdr, size_t len);
 
 /**
  * @brief 携带长度的原始 ACTION 入口（D1-20a 的 rebase 调用这一行）。

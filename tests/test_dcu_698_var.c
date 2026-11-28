@@ -360,7 +360,7 @@ static void test_4510_a5_scalar_path_refuses_octet_string(void **state) {
     assert_int_equal(dcu_698_value_for_oad(MK_OAD(OI_ETHERNET_COMM_FIRST, 6), &v),
                      EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_value_for_oad(MK_OAD(OI_WIRELESS_COMM_FIRST, 1), &v),
-                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
     assert_int_equal(dcu_698_value_for_oad(MK_OAD(OI_ETHERNET_COMM_FIRST + 1, 5), &v),
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
 

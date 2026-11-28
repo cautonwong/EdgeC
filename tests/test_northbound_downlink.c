@@ -17,6 +17,7 @@
 #include "thread_port_uv.h"
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <string.h>
 #include <unistd.h>
@@ -105,7 +106,7 @@ static void test_decode_rejects_unsafe_and_nested(void** state) {
 /* ---- 2. 编排层只送字节 ---- */
 
 typedef struct {
-    int subs;
+    atomic_int subs;
     char topic[128];
     void (*cb)(void* user, const char* topic, const uint8_t* p, size_t len);
     void* cb_user;
@@ -122,10 +123,10 @@ static int ft_subscribe(void* ctx, const char* topic,
                         void (*cb)(void* user, const char* topic, const uint8_t* p, size_t len),
                         void* user) {
     fake_transport_t* ft = (fake_transport_t*)ctx;
-    ft->subs++;
     snprintf(ft->topic, sizeof(ft->topic), "%s", topic);
     ft->cb = cb;
     ft->cb_user = user;
+    atomic_fetch_add_explicit(&ft->subs, 1, memory_order_release);
     return 0;
 }
 static bool ft_connected(void* ctx) {
@@ -171,8 +172,9 @@ static void test_orchestrator_forwards_raw_bytes(void** state) {
     assert_int_equal(northbound_mgr_start(&mgr), 0);
 
     /* 订阅发生在 poll 里（100ms 一次），等它发生 */
-    for (int i = 0; i < 100 && ft.subs == 0; i++) usleep(20000);
-    assert_int_equal(ft.subs, 1);
+    for (int i = 0; i < 100 && atomic_load_explicit(&ft.subs, memory_order_acquire) == 0; i++)
+        usleep(20000);
+    assert_int_equal(atomic_load_explicit(&ft.subs, memory_order_acquire), 1);
     assert_string_equal(ft.topic, "edge/N1/NCMD");
     assert_non_null(ft.cb);
 

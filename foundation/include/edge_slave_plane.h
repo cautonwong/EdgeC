@@ -168,11 +168,18 @@ typedef struct {
     int (*accept_axdr)(void *ctx, uint32_t oad, const uint8_t *axdr, size_t len);
 
     /**
+     * @brief 由产品组合根（cmd/）注入的对象列表 OAD（如 DL/T 698 Class 20 为 0x44000200）。
+     *
+     * 驱动只负责在预连接窗口放行并向产品查询该 OAD，协议 ID 不得硬编码在驱动内。
+     */
+    uint32_t object_list_oad;
+
+    /**
      * @brief 取对象列表类属性的原始字节（ADR-0015）。
      *
      * 698 用它取 Class 20 的对象列表做会话 ACL。与 `resolve_axdr` 分开，
      * 是为了不改变普通取值路径"有 A-XDR 就走 A-XDR、否则回落标量"的判定。
-     * 未实现时为 NULL，驱动据此判定 ACL 不可用并拒绝数据请求。
+     * 未实现或 `object_list_oad == 0` 时，驱动据此判定 ACL 不可用并拒绝数据请求。
      */
     int (*object_list)(void *ctx, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
 

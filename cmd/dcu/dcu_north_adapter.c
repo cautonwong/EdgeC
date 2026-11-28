@@ -60,17 +60,13 @@ int dcu_north_accept_action(void* ctx, uint32_t omd, const uint8_t* axdr, size_t
     uint16_t oi = (uint16_t)(omd >> 16);
     uint8_t method = (uint8_t)((omd >> 8) & 0xFF);
     if (oi == OI_METER_ARCHIVE) return dcu_698_accept_archive_action(omd, axdr, axdr_len);
-    if (oi == OI_TASK_SCHEDULER || oi == OI_NORMAL_SCHEME || oi == OI_METER_DISCOVERY ||
-        oi == OI_EVENT_SCHEME || oi == OI_TRANSPARENT_SCHEME || oi == OI_REPORT_SCHEME ||
-        oi == OI_RULE_LIBRARY || (oi >= 0x5000 && oi <= 0x5007))
-        return dcu_698_accept_action_axdr(omd, axdr, axdr_len);
+    if (dcu_698_axdr_handles_action_oi(oi)) return dcu_698_accept_action_axdr(omd, axdr, axdr_len);
     if (oi != OI_REMOTE_CONTROL) return dcu_698_call(omd, axdr, NULL);
 
     dcu_action_param_t param = {0};
     int rc = dcu_698_decode_action_param(method, axdr, axdr_len, &param);
     if (rc != 0) {
-        LOG_WARN(LOG_CAT_NB, "DCU north ACTION OI=8000 method=%u：参数解码失败 rc=%d", method,
-                 rc);
+        LOG_WARN(LOG_CAT_NB, "DCU north ACTION OI=8000 method=%u：参数解码失败 rc=%d", method, rc);
         return rc;
     }
     return dcu_698_call(omd, &param, NULL);
@@ -121,6 +117,7 @@ void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t*
         .accept_action = dcu_north_accept_action,
         .resolve_axdr = dcu_north_resolve_axdr,
         .accept_axdr = dcu_north_accept_axdr,
+        .object_list_oad = 0x44000200u,
         .object_list = dcu_698_appconn_resolve,
         .record = {.begin = dcu_698_record_begin,
                    .row = dcu_698_record_row,
