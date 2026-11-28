@@ -14,12 +14,24 @@ TLA_LIMIT=120
 OUT_DIR="${FORMAL_OUT_DIR:-$ROOT_DIR/build/formal}"
 
 STRICT=0
-if [ "${1:-}" = "--strict" ]; then
-    STRICT=1
-elif [ $# -gt 0 ]; then
-    echo "usage: $0 [--strict]" >&2
-    exit 2
-fi
+OWNER=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --strict)
+            STRICT=1
+            shift
+            ;;
+        --owner)
+            [ $# -ge 2 ] || { echo "usage: $0 [--strict] [--owner <shard>]" >&2; exit 2; }
+            OWNER="$2"
+            shift 2
+            ;;
+        *)
+            echo "usage: $0 [--strict] [--owner <shard>]" >&2
+            exit 2
+            ;;
+    esac
+done
 
 START=$SECONDS
 fail() {
@@ -35,6 +47,11 @@ trap 'rm -f "$ROWS_FILE"' EXIT
 if ! python3 "$ROOT_DIR/ci/scripts/formal_manifest.py" --root "$ROOT_DIR" --rows \
         > "$ROWS_FILE"; then
     fail "manifest parse failed"
+fi
+if [ -n "$OWNER" ]; then
+    FILTERED_ROWS="$(mktemp)"
+    awk -F'\t' -v owner="$OWNER" '$10 == owner' "$ROWS_FILE" > "$FILTERED_ROWS"
+    mv "$FILTERED_ROWS" "$ROWS_FILE"
 fi
 [ -s "$ROWS_FILE" ] || fail "no manifest rows"
 mkdir -p "$OUT_DIR"
