@@ -141,6 +141,8 @@ static void _assert_get_data(uint32_t oad) {
     assert_int_equal(payload[4], 0x01); /* GetResult ::= Data */
 }
 
+#define GET_DATA 0xFFu
+
 static uint8_t _get_dar(uint32_t oad) {
     uint8_t apdu[8] = {
         DLT698_SVC_GET_REQ,
@@ -159,6 +161,7 @@ static uint8_t _get_dar(uint32_t oad) {
     _exchange(apdu, sizeof(apdu), backing, sizeof(backing), &svc, &payload, &plen, NULL);
     assert_int_equal(svc, DLT698_SVC_GET_RES);
     assert_true(plen >= 6);
+    if (payload[4] == 0x01) return 0xFF; /* GetResult ::= Data */
     assert_int_equal(payload[4], 0x00); /* GetResult ::= DAR */
     return payload[5];
 }
@@ -278,7 +281,10 @@ static void test_p4_class18_file_transfer(void **state) {
     static const uint8_t max_attr[] = {5, 4, 4};
     for (size_t i = 0; i < 3; i++) {
         for (uint8_t a = 1; a <= max_attr[i]; a++) {
-            assert_int_equal(_get_dar(MK_OAD(ois[i], a)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+            assert_int_equal(_get_dar(MK_OAD(ois[i], a)),
+                             (ois[i] == 0xF001 && (a == 2 || a == 3))
+                                 ? GET_DATA
+                                 : DLT698_DAR_OBJECT_CLASS_MISMATCH);
         }
     }
 
@@ -288,7 +294,10 @@ static void test_p4_class18_file_transfer(void **state) {
     }
 
     for (uint8_t m = 1; m <= 10; m++) {
-        assert_int_equal(_action_dar(MK_OMD(0xF001, m), NULL, 0), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+        uint8_t want = DLT698_DAR_OBJECT_CLASS_MISMATCH;
+        if (m >= 7 && m <= 9) want = DLT698_DAR_TYPE_MISMATCH;
+        else if (m == 10) want = DLT698_DAR_OBJECT_NOT_FOUND;
+        assert_int_equal(_action_dar(MK_OMD(0xF001, m), NULL, 0), want);
     }
 
     assert_int_equal(dcu_698_call(MK_OMD(0xF001, 11), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
@@ -467,7 +476,8 @@ static void test_p4_class25_wireless_public(void **state) {
 
     for (size_t i = 0; i < 2; i++) {
         for (uint8_t a = 1; a <= 11; a++) {
-            assert_int_equal(_get_dar(MK_OAD(ois[i], a)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+            assert_int_equal(_get_dar(MK_OAD(ois[i], a)),
+                             a <= 3 ? GET_DATA : DLT698_DAR_OBJECT_CLASS_MISMATCH);
         }
         assert_int_equal(_set_dar(MK_OAD(ois[i], 2), u8_val, sizeof(u8_val)), DLT698_DAR_DENIED);
         assert_int_equal(_action_dar(MK_OMD(ois[i], 1), NULL, 0), DLT698_DAR_OBJECT_CLASS_MISMATCH);
@@ -512,7 +522,7 @@ static void test_p4_class26_ethernet(void **state) {
     size_t tlen = 0;
     for (uint16_t oi = 0x4510; oi <= 0x4517; oi++) {
         for (uint8_t a = 1; a <= 4; a++) {
-            assert_int_equal(_get_dar(MK_OAD(oi, a)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+            assert_int_equal(_get_dar(MK_OAD(oi, a)), GET_DATA);
         }
         if (oi != 0x4510) {
             assert_int_equal(_get_dar(MK_OAD(oi, 5)), DLT698_DAR_OBJECT_CLASS_MISMATCH);

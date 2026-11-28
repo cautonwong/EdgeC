@@ -1,6 +1,9 @@
 #include <stdint.h>
 
 #include "dcu_comm_info.h"
+#include "dcu_698_axdr.h"
+#include "dcu_698_comm.h"
+#include "dcu_698_file.h"
 #include "dcu_698_devmgr.h"
 #include "dcu_698_group.h"
 #include "dcu_698_object_internal.h"
@@ -11,6 +14,26 @@
 
 #define BIT(id) ((uint8_t)(1U << ((id)&7)))
 #define BYTE(id) ((id) >> 3)
+
+#define ETH_MASK {[BYTE(1)] = BIT(1) | BIT(2) | BIT(3) | BIT(4)}
+
+/* F001 M7 启动、M8 写块、M9 读块、M10 校验；激活/回滚方法号不广告，未注入 DFU 端口时如实回 DAR 5。 */
+static int _file_method(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
+                        void *result) {
+    (void)obj;
+    const dcu_file_op_t *op = (const dcu_file_op_t *)param;
+    if (method_id == 10) return dcu_698_file_verify();
+    if (!op) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+    if (method_id == 7) return dcu_698_file_start(op->name, op->total, op->block, op->crc32);
+    if (method_id == 8) return dcu_698_file_write_block(op->idx, op->data, op->len);
+    if (method_id != 9) return EDGE_SLAVE_SRC_UNDEFINED;
+    dcu_file_op_t scratch;
+    dcu_file_op_t *out = result ? (dcu_file_op_t *)result : &scratch;
+    size_t n = 0;
+    int rc = dcu_698_file_read_block(op->idx, out->data, sizeof(out->data), &n);
+    out->len = (uint16_t)n;
+    return rc;
+}
 
 static int _group_read(const dcu_698_object_t *obj, uint8_t attr_id, uint8_t elem_idx,
                        void *out_val) {
@@ -349,7 +372,12 @@ static dcu_698_object_t g_objects[] = {
      * 空掩码让 resolver 按类定义如实回 DAR 5；传输/校验/上传/下载方法没有处理器，
      * 绝不接收分块、不校验、不激活、不回滚。 */
     {.oi = OI_FILE_FRAME, .class_id = IC_FILE_TRANSFER, .scope = DCU_OBJ_SINGLETON},
-    {.oi = OI_FILE_CHUNK, .class_id = IC_FILE_TRANSFER, .scope = DCU_OBJ_SINGLETON},
+    {.oi = OI_FILE_CHUNK,
+     .class_id = IC_FILE_TRANSFER,
+     .scope = DCU_OBJ_SINGLETON,
+     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3)},
+     .method = _file_method,
+     .method_mask = {[BYTE(7)] = BIT(7), [BYTE(8)] = BIT(8) | BIT(9) | BIT(10)}},
     {.oi = OI_FILE_EXT, .class_id = IC_FILE_TRANSFER, .scope = DCU_OBJ_SINGLETON},
 
     /* 4300：Class 19 电气设备管理（A2..A5，M3/M5/M6 软件初始化端口，M1/M4 诚实回 DAR 5）；
@@ -368,19 +396,23 @@ static dcu_698_object_t g_objects[] = {
     /* 4500/4501 与 4510–4517：Class 25/26 通信模块。产品没有 APN/ICCID/IMSI/
      * 信号/端口配置来源；平台只给第一个以太网口的 MAC，所以只广告 4510 A5，
      * 其余空掩码让 resolver 按类定义如实回 DAR 5，不伪造通信参数。 */
-    {.oi = OI_WIRELESS_COMM_FIRST, .class_id = IC_WIRELESS_PUBLIC, .scope = DCU_OBJ_SINGLETON},
-    {.oi = OI_WIRELESS_COMM_LAST, .class_id = IC_WIRELESS_PUBLIC, .scope = DCU_OBJ_SINGLETON},
+#define WL_ROW(o) \
+    {.oi = (o), .class_id = IC_WIRELESS_PUBLIC, .scope = DCU_OBJ_SINGLETON, \
+     .attr_mask = {[BYTE(1)] = BIT(1) | BIT(2) | BIT(3)}}
+    WL_ROW(OI_WIRELESS_COMM_FIRST),
+    WL_ROW(OI_WIRELESS_COMM_LAST),
+#undef WL_ROW
     {.oi = OI_ETHERNET_COMM_FIRST,
      .class_id = IC_ETHERNET,
      .scope = DCU_OBJ_SINGLETON,
-     .attr_mask = {[BYTE(5)] = BIT(5)}},
-    {.oi = OI_ETHERNET_COMM_FIRST + 1, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON},
-    {.oi = OI_ETHERNET_COMM_FIRST + 2, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON},
-    {.oi = OI_ETHERNET_COMM_FIRST + 3, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON},
-    {.oi = OI_ETHERNET_COMM_FIRST + 4, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON},
-    {.oi = OI_ETHERNET_COMM_FIRST + 5, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON},
-    {.oi = OI_ETHERNET_COMM_FIRST + 6, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON},
-    {.oi = OI_ETHERNET_COMM_LAST, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON},
+     .attr_mask = {[BYTE(1)] = BIT(1) | BIT(2) | BIT(3) | BIT(4) | BIT(5)}},
+    {.oi = OI_ETHERNET_COMM_FIRST + 1, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 2, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 3, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 4, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 5, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_FIRST + 6, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
+    {.oi = OI_ETHERNET_COMM_LAST, .class_id = IC_ETHERNET, .scope = DCU_OBJ_SINGLETON, .attr_mask = ETH_MASK},
 
     /* F300/F301：Class 17 显示没有显示配置来源，空掩码让 resolver 按类定义
      * 如实回 DAR 5，不伪造轮显表或显示参数。 */
@@ -616,6 +648,8 @@ int dcu_698_object_model_init(dcu_inventory_t *inv, dcu_poller_t *poller,
     dcu_comm_info_t comm_info;
     dcu_comm_info_read(&comm_info);
     dcu_comm_info_install(&comm_info);
+    dcu_698_comm_init(NULL);
+    dcu_698_file_reset();
 
     _set_instance(OI_METER_ARCHIVE, inv);
     _set_instance(OI_ARCHIVE_UNIT, inv);
@@ -635,6 +669,8 @@ void dcu_698_object_model_reset(void) {
     g_router_sink_ops = (router_sink_ops_t){0};
     s_router_inv = NULL;
     dcu_comm_info_reset();
+    dcu_698_comm_init(NULL);
+    dcu_698_file_reset();
     dcu_698_param_reset();
     dcu_698_stat_reset();
     dcu_698_group_init();

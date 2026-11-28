@@ -731,7 +731,8 @@ static void test_class25_26_comm_rows(void **state) {
         const dcu_698_object_t *obj = dcu_698_find(wireless[i]);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, 25);
-        assert_mask_matches(obj->attr_mask, NULL, 0);
+        static const uint8_t k_wl[] = {1, 2, 3};
+        assert_mask_matches(obj->attr_mask, k_wl, 3);
         assert_mask_matches(obj->method_mask, NULL, 0);
         assert_int_equal(dcu_698_call(MK_OMD(wireless[i], 1), NULL, NULL),
                          EDGE_SLAVE_SRC_CLASS_MISMATCH);
@@ -740,16 +741,17 @@ static void test_class25_26_comm_rows(void **state) {
     }
 
     /* 表199 定义 Class 26 的 A1..A5、方法 1；平台只给 4510 的 MAC（A5）。 */
-    static const uint8_t k_attr_mac[] = {5};
+    static const uint8_t k_attr_mac[] = {1, 2, 3, 4, 5};
+    static const uint8_t k_attr_eth[] = {1, 2, 3, 4};
     const dcu_698_object_t *first = dcu_698_find(0x4510);
     assert_non_null(first);
     assert_int_equal(first->class_id, 26);
-    assert_mask_matches(first->attr_mask, k_attr_mac, 1);
+    assert_mask_matches(first->attr_mask, k_attr_mac, 5);
     for (uint16_t oi = 0x4511; oi <= 0x4517; oi++) {
         const dcu_698_object_t *obj = dcu_698_find(oi);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, 26);
-        assert_mask_matches(obj->attr_mask, NULL, 0);
+        assert_mask_matches(obj->attr_mask, k_attr_eth, 4);
     }
     for (uint16_t oi = 0x4510; oi <= 0x4517; oi++) {
         assert_int_equal(dcu_698_call(MK_OMD(oi, 1), NULL, NULL),
@@ -849,17 +851,27 @@ static void test_class18_file_rows_are_empty(void **state) {
         const dcu_698_object_t *obj = dcu_698_find(ois[i]);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, 18);
-        assert_mask_matches(obj->attr_mask, NULL, 0);
-        assert_mask_matches(obj->method_mask, NULL, 0);
+        static const uint8_t k_chunk_attr[] = {2, 3};
+        static const uint8_t k_chunk_meth[] = {7, 8, 9, 10};
+        if (ois[i] == 0xF001) {
+            assert_mask_matches(obj->attr_mask, k_chunk_attr, 2);
+            assert_mask_matches(obj->method_mask, k_chunk_meth, 4);
+        } else {
+            assert_mask_matches(obj->attr_mask, NULL, 0);
+            assert_mask_matches(obj->method_mask, NULL, 0);
+        }
         for (uint8_t method = 1; method <= 8; method++) {
+            if (ois[i] == 0xF001 && method >= 7) continue;
             assert_int_equal(dcu_698_call(MK_OMD(ois[i], method), NULL, NULL),
                              EDGE_SLAVE_SRC_CLASS_MISMATCH);
         }
     }
-    for (uint8_t method = 9; method <= 10; method++) {
+    /* F001 M7/M8/M9 无参数 → DAR 7；M10 无会话 → 未找到。 */
+    for (uint8_t method = 7; method <= 9; method++) {
         assert_int_equal(dcu_698_call(MK_OMD(0xF001, method), NULL, NULL),
-                         EDGE_SLAVE_SRC_CLASS_MISMATCH);
+                         EDGE_SLAVE_SRC_TYPE_MISMATCH);
     }
+    assert_int_equal(dcu_698_call(MK_OMD(0xF001, 10), NULL, NULL), EDGE_SLAVE_SRC_NOT_FOUND);
     assert_int_equal(dcu_698_call(MK_OMD(0xF001, 11), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF000, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF002, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
