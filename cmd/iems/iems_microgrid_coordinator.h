@@ -57,7 +57,7 @@ typedef struct {
     double transformer_capacity_kva;  // 变压器额定容量 (kVA, 如 630kVA)
     double demand_limit_kw;           // 需量控制红线 (kW, 如 500kW)
     double anti_reverse_deadband_kw;  // 防逆流安全死区 (kW, 如 5kW)
-    // PCS 充放上限 (正数幅值)；init 默认等于 transformer，由 envelope setter 覆盖
+    // PCS 充放上限 (正数幅值, kW)
     double pcs_charge_max_kw;
     double pcs_discharge_max_kw;
 

@@ -74,18 +74,14 @@ int iems_coordinator_apply_soc_bounds(iems_microgrid_coordinator_t *coord,
  *
  * No-op when settings->ems_present is false or none of the envelope keys
  * (Pmlmax/K1/Pset/MaxDemand/DemandMargin/chargeMaxPower/dischargeMaxPower) is
- * present. Otherwise reads the current envelope through the coordinator
- * getter, replaces only the directions whose key is present, derives the
- * values the envelope does not carry, and calls
- * iems_coordinator_set_power_envelope once. The setter is the only validator
+ * present. Applies the present keys atomically; -1 leaves the coordinator
+ * unchanged. The setter is the only validator
  * for the five envelope values; K1 (0..100), MaxDemand (>= 0) and
  * DemandMargin (>= 0) are checked here because the envelope cannot see them.
  *
- * Derivations follow v3: demand = min(Pmlmax, MaxDemand) - DemandMargin
- * floored at 0 when MaxDemand is present, else Pmlmax*K1/100 when either
- * Pmlmax or K1 is present (absent K1 keeps v3's initializer default 100);
- * v3's runtime margin turns a 0 Margin into 30. Pset drives the anti-reverse
- * reserve, charge/dischargeMaxPower the PCS magnitudes. EnProtect* values
+ * v3: demand = min(Pmlmax,MaxDemand)-margin floored at 0, else Pmlmax*K1/100
+ * (absent K1=100); margin 0 -> 30. Pset drives the anti-reverse reserve,
+ * charge/dischargeMaxPower the PCS magnitudes. EnProtect* values
  * stay in the settings only; they gate no strategy in this slice.
  *
  * @param coord    Initialized coordinator; never NULL in the app path.

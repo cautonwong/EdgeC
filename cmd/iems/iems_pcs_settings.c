@@ -105,7 +105,6 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
     /* 0 is a legal SOC value, so presence comes from key existence only. */
     s.SOCmax_present = cJSON_GetObjectItemCaseSensitive(root, "SOCmax") != NULL;
     s.SOCmin_present = cJSON_GetObjectItemCaseSensitive(root, "SOCmin") != NULL;
-    /* c17 power envelope: same 0-is-legal rule for all nine keys. */
 #define EMS_POWER_INT(field)                                                                 \
     do {                                                                                     \
         s.power.field##_present = cJSON_GetObjectItemCaseSensitive(root, #field) != NULL;    \

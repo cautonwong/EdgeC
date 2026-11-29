@@ -35,7 +35,7 @@ typedef struct {
     double max_charge_kw;       // 最大允许充电功率 (e.g. 250.0 kW)
     double max_discharge_kw;    // 最大允许放电功率 (e.g. 250.0 kW)
     double max_reactive_kvar;   // 最大无功调节范围 (e.g. 150.0 kVAR)
-    // 硬件额定上限：init 写入，配置包络超限时显式夹并计数，作为唯一硬件夹点
+    // 硬件额定上限；包络超限时显式夹并计数
     double hardware_max_charge_kw;
     double hardware_max_discharge_kw;
     uint32_t hardware_clamp_count;
@@ -67,7 +67,7 @@ int iems_pcs_set_mode(iems_pcs_controller_t* pcs, iems_pcs_mode_t target_mode);
  * @brief 把站点包络的 PCS 充放限写入控制器
  *
  * 值来自 coordinator envelope setter（唯一语义校验点）。超过 init 记录的
- * 硬件额定值时显式夹到硬件上限并递增 hardware_clamp_count；0 合法。
+ * 硬件额定值时显式夹并计数；0 合法。
  * @return 0 写入; -1 当 pcs 为 NULL、值非有限或为负, 限值与计数都不变
  */
 int iems_pcs_set_power_limits(iems_pcs_controller_t* pcs, double charge_kw, double discharge_kw);

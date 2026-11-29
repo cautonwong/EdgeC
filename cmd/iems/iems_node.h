@@ -80,12 +80,9 @@ edge_composition_container_t *iems_node_get_container(iems_node_t *node);
 /* --- 核心业务领域方法 (Domain Operations) --- */
 
 /**
- * @brief 把 coordinator 的 PCS 充放包络镜像到 PCS controller
+ * @brief 把 coordinator 的 PCS 充放包络镜像到 controller；超硬件显式夹并计数
  *
- * 读唯一的 coordinator 包络，经 iems_pcs_set_power_limits 写入控制器；超过
- * init 记录的硬件额定值时由控制器显式夹并计数。启动路径在
- * iems_coordinator_apply_power_envelope 成功后调用。包络值已由 setter 校验，
- * 因此镜像本身没有可失败分支；node 为 NULL 时什么都不做。
+ * 启动时在 apply_power_envelope 之后调用；node 为 NULL 时无操作。
  */
 void iems_node_sync_pcs_envelope(iems_node_t *node);
 

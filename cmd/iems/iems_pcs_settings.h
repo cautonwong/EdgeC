@@ -84,10 +84,8 @@ typedef struct {
     double PCUPowerLimit;    /* v3 PCUPowerLimit, kW */
 } iems_ems_ev_t;
 
-/* v3 site power envelope (define.h:26-32,122-123,288; jsonct.c:20-40).
- * 0 is legal for every key (Pset 0 is a legal anti-reverse reserve and
- * charge/discharge 0 keeps a direction idle), so presence is key existence
- * and never inferred from the value. All nine are int32 in the schema. */
+/* v3 site power envelope (define.h:26-32,122-123,288; jsonct.c:20-40); all
+ * nine int32. Presence is key existence, never inferred from 0 (see header). */
 typedef struct {
     int32_t Pmlmax; /* kVA label, consumed as kW (v3 behavior) */
     bool Pmlmax_present;

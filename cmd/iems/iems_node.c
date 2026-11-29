@@ -83,9 +83,7 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     iems_pcs_init(&node->pcs_ctrl, node->cfg.max_pcs_power_kw);
     iems_coordinator_init(&node->coordinator, node->cfg.transformer_capacity_kva,
                           node->cfg.demand_limit_kw);
-    /* Startup envelope: the PCS pair is the hardware rating, so the coordinator
-     * and controller start from one envelope instead of the old 630 vs 500
-     * split. A loaded ems config replaces only its present directions. */
+    /* Start both sides from the PCS hardware rating; loaded ems keys override present directions. */
     iems_power_envelope_t startup_env = {0};
     if (iems_coordinator_get_power_envelope(&node->coordinator, &startup_env) == 0) {
         startup_env.pcs_charge_max_kw = node->cfg.max_pcs_power_kw;
