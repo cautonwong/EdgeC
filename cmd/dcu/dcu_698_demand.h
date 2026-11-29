@@ -55,6 +55,15 @@ int dcu_698_demand_get(int meter_slot, uint16_t oad_class, uint8_t entry, double
  */
 int dcu_698_demand_encode_attr(int meter_slot, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
 
+/**
+ * @brief 对象表表驱动 A-XDR 读取（attr 2）；槽位 0 为终端计量点。
+ *
+ * A1/A3 属类定义但未实现 → DAR 5；未定义属性号 → DAR 4；编码失败 → DAR 2。
+ */
+struct dcu_698_object_s;
+int dcu_698_demand_read_axdr(const struct dcu_698_object_s *obj, uint32_t oad, uint8_t *buf,
+                             size_t cap, size_t *len);
+
 #ifdef __cplusplus
 }
 #endif

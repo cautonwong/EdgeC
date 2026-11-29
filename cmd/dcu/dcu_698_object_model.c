@@ -3,6 +3,7 @@
 #include "dcu_comm_info.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_comm.h"
+#include "dcu_698_demand.h"
 #include "dcu_698_file.h"
 #include "dcu_698_devmgr.h"
 #include "dcu_698_group.h"
@@ -106,6 +107,7 @@ static int _devmgr_event_init(void *ctx) {
 
 static int _devmgr_demand_init(void *ctx) {
     (void)ctx;
+    dcu_698_demand_reset(-1);
     return 0;
 }
 
@@ -305,10 +307,18 @@ static dcu_698_object_t g_objects[] = {
      .read = dcu_698_var_read,
      .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3)}},
 
-    {.oi = 0x1010, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x1011, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x1012, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x1013, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
+    /* 1010–1013：Class 2 最大需量 A2，表驱动引擎读槽位 0（终端计量点）。 */
+#define DEMAND_ROW(v)                           \
+    {.oi = (v),                                 \
+     .class_id = IC_MAX_DEMAND,                 \
+     .scope = DCU_OBJ_PER_METER,                \
+     .read_axdr = dcu_698_demand_read_axdr,     \
+     .attr_mask = {[BYTE(2)] = BIT(2)}}
+    DEMAND_ROW(0x1010),
+    DEMAND_ROW(0x1011),
+    DEMAND_ROW(0x1012),
+    DEMAND_ROW(0x1013),
+#undef DEMAND_ROW
     {.oi = 0x200D,
      .class_id = IC_HARMONIC,
      .scope = DCU_OBJ_PER_METER,
@@ -671,6 +681,7 @@ int dcu_698_object_model_init(dcu_inventory_t *inv, dcu_poller_t *poller,
     dcu_698_comm_init(NULL);
     dcu_698_file_reset();
     dcu_698_harmonic_reset();
+    dcu_698_demand_reset(-1);
 
     _set_instance(OI_METER_ARCHIVE, inv);
     _set_instance(OI_ARCHIVE_UNIT, inv);
@@ -693,6 +704,7 @@ void dcu_698_object_model_reset(void) {
     dcu_698_comm_init(NULL);
     dcu_698_file_reset();
     dcu_698_harmonic_reset();
+    dcu_698_demand_reset(-1);
     dcu_698_param_reset();
     dcu_698_stat_reset();
     dcu_698_group_init();

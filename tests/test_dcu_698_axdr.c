@@ -374,8 +374,11 @@ static void test_product_class2_and_5_have_no_value_yet(void **state) {
     uint8_t buf[EDGE_SLAVE_AXDR_MAX];
     size_t len = 0;
     static const uint16_t defined[] = {0x1010, 0x1011, 0x1012, 0x1013};
+    /* A2 已接表驱动引擎；A1/A3 属类定义未实现 -> DAR 5；A4+ 未定义 -> DAR 4。 */
     for (size_t i = 0; i < sizeof(defined) / sizeof(defined[0]); i++) {
-        for (uint8_t attr = 1; attr <= 3; attr++) {
+        assert_int_equal(
+            dcu_north_resolve_axdr(NULL, MK_OAD(defined[i], 2), buf, sizeof(buf), &len), 0);
+        for (uint8_t attr = 1; attr <= 3; attr += 2) {
             assert_int_equal(
                 dcu_north_resolve_axdr(NULL, MK_OAD(defined[i], attr), buf, sizeof(buf), &len),
                 EDGE_SLAVE_SRC_CLASS_MISMATCH);
