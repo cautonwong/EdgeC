@@ -54,8 +54,8 @@ static iems_strategy_host_config_t prefilled_out(void) {
     return out;
 }
 
-/* PF fields fall back to the v3 pf_load_config values even when the whole
- * settings family is absent (zero struct); PF stays disabled. */
+/* PF fields fall back to the v3 pf_load_config values for a zero PF/EV
+ * snapshot (family present, PF/EV fields unset); PF stays disabled. */
 static void expect_pf_defaults(const iems_strategy_host_config_t *out) {
     assert_float_equal(out->cfg.u.pf.pf_target, 0.97, EPS);
     assert_float_equal(out->cfg.u.pf.deadband, 0.02, EPS);

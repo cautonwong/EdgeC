@@ -23,7 +23,6 @@ iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinato
     if (cap == 0u) return IEMS_HOST_CFG_BAD_INPUT;
     if (!ems_present) return IEMS_HOST_CFG_ABSENT;
 
-    /* ev_phase stays zero: the EV phase constants are a later slice. */
     iems_strategy_host_config_t cfg = {0};
     if (iems_soc_keep_cfg_apply(ems, true, &cfg.cfg) != IEMS_SOC_CFG_OK) {
         return IEMS_HOST_CFG_BAD_INPUT;
