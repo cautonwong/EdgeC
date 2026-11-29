@@ -327,7 +327,6 @@ static const dlt645_map_t s_dlt645_points[] = {
 };
 static const size_t s_dlt645_points_count = sizeof(s_dlt645_points) / sizeof(s_dlt645_points[0]);
 
-/* 静态协议点表的只读枚举；Modbus 家族三个规范名共用一张表。 */
 static int iems_protocol_is_modbus(const char *protocol) {
     return strcasecmp(protocol, "ModbusRTU") == 0 ||
            strcasecmp(protocol, "ModbusRTUHiCRC") == 0 ||

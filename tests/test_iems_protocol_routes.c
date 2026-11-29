@@ -12,12 +12,14 @@
 typedef enum {
     ROUTE_OK = 0,
     ROUTE_META_BAD,
-    ROUTE_UNROUTED,     /* metadata tag 既无路由也不在白名单 */
-    ROUTE_MISSING_META, /* 路由 tag 无 metadata */
-    ROUTE_DUP,          /* (protocol, tag) 重复 */
-    ROUTE_STALE_LOCAL,  /* 白名单 tag 已有路由 */
-    ROUTE_LOCAL_UNKNOWN, /* 白名单 tag 无 metadata */
+    ROUTE_DUP_META,
+    ROUTE_UNROUTED,
+    ROUTE_MISSING_META,
+    ROUTE_DUP,
+    ROUTE_STALE_LOCAL,
+    ROUTE_LOCAL_UNKNOWN,
     ROUTE_LOCAL_DUP,
+    ROUTE_LOCAL_BAD,
 } route_error_t;
 
 typedef struct {
@@ -42,6 +44,8 @@ static const char *route_error_name(route_error_t error) {
             return "OK";
         case ROUTE_META_BAD:
             return "META_BAD";
+        case ROUTE_DUP_META:
+            return "DUP_META";
         case ROUTE_UNROUTED:
             return "UNROUTED";
         case ROUTE_MISSING_META:
@@ -54,6 +58,8 @@ static const char *route_error_name(route_error_t error) {
             return "LOCAL_UNKNOWN";
         case ROUTE_LOCAL_DUP:
             return "LOCAL_DUP";
+        case ROUTE_LOCAL_BAD:
+            return "LOCAL_BAD";
     }
     return "UNKNOWN";
 }
@@ -106,7 +112,7 @@ static route_error_t routes_check(const edge_tag_meta_t *meta, size_t meta_len,
         }
         for (size_t j = 0; j < i; j++) {
             if (meta[j].id == meta[i].id) {
-                return ROUTE_META_BAD; /* 枚举没有 DUP_META；重复 id 归入坏元数据 */
+                return ROUTE_DUP_META;
             }
         }
     }
@@ -149,7 +155,7 @@ static route_error_t routes_check(const edge_tag_meta_t *meta, size_t meta_len,
             }
         }
         if (!route_text(local[i].reason)) {
-            return ROUTE_META_BAD; /* 枚举没有 LOCAL_BAD；空理由归入坏条目 */
+            return ROUTE_LOCAL_BAD;
         }
     }
     return ROUTE_OK;
@@ -186,7 +192,6 @@ static size_t append_protocol_routes(const char *protocol, route_t *routes, size
     return len;
 }
 
-/* 不走协议点表的本地 tag：每条都带为什么不上协议表的理由。 */
 static const local_only_t s_local_only[] = {
     {IEMS_TAG_ADC_RAW_DATA, "local ADC ring sample, no field device"},
     {IEMS_TAG_ADC_VOLTAGE_RMS, "RMS derived locally from the ADC ring"},
@@ -273,7 +278,6 @@ static void test_accessor_contract(void **state) {
         }
     }
 
-    /* index 越界按各自表判断：4 在 Modbus 表中有效，在 CAN 表中无效。 */
     tag_id = sentinel;
     assert_int_equal(iems_get_protocol_tag("CAN", 2, &tag_id), -1);
     assert_int_equal(tag_id, sentinel);
@@ -357,7 +361,7 @@ static void test_bad_metadata(void **state) {
                   0, NULL, 0);
     expect_routes(ROUTE_META_BAD, "metadata name NULL", null_name, ROUTES_COUNT(null_name), NULL, 0,
                   NULL, 0);
-    expect_routes(ROUTE_META_BAD, "duplicate metadata id 1001", dup_id, ROUTES_COUNT(dup_id), NULL,
+    expect_routes(ROUTE_DUP_META, "duplicate metadata id 1001", dup_id, ROUTES_COUNT(dup_id), NULL,
                   0, NULL, 0);
 }
 
@@ -365,8 +369,7 @@ static void test_local_only_empty_reason(void **state) {
     (void)state;
     const edge_tag_meta_t meta[] = {META(1001, "VOLTAGE_PHASE_A")};
     const local_only_t local[] = {{1001, ""}};
-    /* 枚举没有专用 LOCAL_BAD，空理由复用通用坏条目码。 */
-    expect_routes(ROUTE_META_BAD, "local-only tag 1001 with empty reason", meta,
+    expect_routes(ROUTE_LOCAL_BAD, "local-only tag 1001 with empty reason", meta,
                   ROUTES_COUNT(meta), NULL, 0, local, ROUTES_COUNT(local));
 }
 

@@ -150,15 +150,16 @@ against the constant-OK checker; "green" is at `e9110644`.
 | A5 | local 1003 also has a route | STALE_LOCAL | `want STALE_LOCAL, got OK` | `test_route_on_local_only_tag` OK |
 | A6 | local 1999 has no metadata | LOCAL_UNKNOWN | `want LOCAL_UNKNOWN, got OK` | `test_local_only_without_metadata` OK |
 | A6b | local 1001 listed twice | LOCAL_DUP | `want LOCAL_DUP, got OK` | `test_duplicate_local_only` OK |
-| A7 | metadata id 0; name ""; name NULL; duplicate id 1001 | META_BAD | `want META_BAD, got OK` each | `test_bad_metadata` OK |
-| A7b | local 1001 reason "" | META_BAD | `want META_BAD, got OK` | `test_local_only_empty_reason` OK |
+| A7 | metadata id 0; name ""; name NULL | META_BAD | `want META_BAD, got OK` each | `test_bad_metadata` OK |
+| A7c | duplicate metadata id 1001 | DUP_META | `want META_BAD, got OK` at the red SHA; split after comment review | `test_bad_metadata` OK |
+| A7b | local 1001 reason "" | LOCAL_BAD | `want META_BAD, got OK` at the red SHA; split after comment review | `test_local_only_empty_reason` OK |
 | A8 | accessor contract: unknown/NULL name, NULL out, per-table index bounds, Modbus three names agree | 0/-1 and no write | stub returns 0/-1 for every name, so the Modbus count and tag equality checks fail | `test_accessor_contract` OK |
 | pos | one route each, same tag routed by Modbus and DLT645, one local-only tag | OK | passes on the stub, as designed | `test_synthetic_ok` OK |
 
-The ticket's enum has no dedicated code for a duplicate metadata id or an
-empty local-only reason. Both reuse `ROUTE_META_BAD` as the generic
-malformed-entry code, the same way c12 reuses its generic BAD_ENTRY. If a
-later slice adds dedicated codes, these two cases should switch to them.
+The original red state reused `ROUTE_META_BAD` for a duplicate metadata id and
+an empty local-only reason because the ticket enum had no dedicated codes. The
+2026-11-29 comment review split them into `ROUTE_DUP_META` and
+`ROUTE_LOCAL_BAD`; the red log above predates the split.
 
 ## A9 mutations
 
@@ -211,5 +212,5 @@ debt entry was added or changed.
   intended failure mode.
 - The local-only reasons are test specification, not production data. A
   future consumer that needs them at runtime must move them out of the test.
-- Duplicate metadata id and empty local-only reason share `ROUTE_META_BAD`
-  because the ticket enum has no dedicated codes.
+- The red log above predates the comment-review split of duplicate metadata id
+  and empty local-only reason into `ROUTE_DUP_META` and `ROUTE_LOCAL_BAD`.
