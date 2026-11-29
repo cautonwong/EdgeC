@@ -463,15 +463,57 @@ static void test_a3_pf_fallbacks(void **state) {
     }
 }
 
-/* A4: EV keys map to the adapter cfg; ev_phase stays zero. */
+/* c19 A5: the "ev_phase stays zero" contract becomes "zero while EV is off,
+ * complete phase while EV is enabled". Enabled values come from ticket rule 2;
+ * the delays are the module constants, and ratio is passed through unclamped. */
+static void expect_enabled_ev_phase(const iems_ems_ev_t *ev,
+                                    const iems_ev_phase_cfg_t *phase) {
+    const iems_ev_trigger_cfg_t *trigger = &phase->trigger_cfg;
+    const iems_ev_active_cfg_t *active = &phase->active_cfg;
+    assert_float_equal(trigger->min_limit_kw, (double)ev->PileMinPower, EPS);
+    assert_float_equal(trigger->max_limit_kw, (double)ev->PileMaxPower, EPS);
+    assert_float_equal(trigger->ratio, ev->PileCtrlRatio, EPS);
+    assert_int_equal(trigger->trigger_delay_ms, IEMS_EV_TRIGGER_DEFAULT_DELAY_MS);
+    assert_float_equal(active->min_limit_kw, (double)ev->PileMinPower, EPS);
+    assert_float_equal(active->max_limit_kw, (double)ev->PileMaxPower, EPS);
+    assert_float_equal(active->add_threshold_kw, (double)ev->PileAddThreshold, EPS);
+    assert_float_equal(active->reduce_threshold_kw, (double)ev->PileReduceThreshold, EPS);
+    assert_float_equal(active->ratio, ev->PileCtrlRatio, EPS);
+    assert_float_equal(active->expansion_start_kw, (double)ev->ExpansionStart, EPS);
+    assert_int_equal(active->up_delay_ms, IEMS_EV_ACTIVE_DEFAULT_UP_DELAY_MS);
+    assert_int_equal(active->down_delay_ms, IEMS_EV_ACTIVE_DEFAULT_DOWN_DELAY_MS);
+    assert_int_equal(active->stable_delay_ms, IEMS_EV_ACTIVE_DEFAULT_STABLE_DELAY_MS);
+    assert_int_equal(active->exit_delay_ms, IEMS_EV_ACTIVE_DEFAULT_EXIT_DELAY_MS);
+    assert_int_equal(phase->overload_enter_delay_ms, IEMS_EV_OVERLOAD_ENTER_MS);
+    assert_int_equal(phase->overload_recover_delay_ms, IEMS_EV_OVERLOAD_RECOVER_MS);
+}
+
+static void expect_ev_phase(const iems_ems_ev_t *ev, const iems_ev_phase_cfg_t *phase) {
+    if (ev->PCUEnCtrl == 1) {
+        expect_enabled_ev_phase(ev, phase);
+        return;
+    }
+    const iems_ev_phase_cfg_t zero = {0};
+    assert_memory_equal(phase, &zero, sizeof zero);
+}
+
+/* A4: EV keys map to the adapter cfg; Pile* build the complete phase while EV
+ * is enabled and leave it zero while EV is off. */
 static void test_a4_ev_mapping(void **state) {
     (void)state;
     iems_microgrid_coordinator_t coord;
     init_coord(&coord);
     iems_td_period_t periods[IEMS_EMS_TOU_MAX];
     iems_ems_settings_t ems = golden_ems();
-    ems.ev = (iems_ems_ev_t){
-        .PCUEnCtrl = 1, .MaxLoadLimit = 10, .ExpansionStart = 5, .PCUPowerLimit = 20.0};
+    ems.ev = (iems_ems_ev_t){.PCUEnCtrl = 1,
+                             .MaxLoadLimit = 10,
+                             .ExpansionStart = 5,
+                             .PCUPowerLimit = 20.0,
+                             .PileMinPower = 2,
+                             .PileMaxPower = 10,
+                             .PileAddThreshold = 3,
+                             .PileReduceThreshold = 7,
+                             .PileCtrlRatio = 1.0};
 
     iems_strategy_host_config_t out = prefilled_out();
     assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
@@ -483,8 +525,7 @@ static void test_a4_ev_mapping(void **state) {
     assert_float_equal(out.cfg.u.ev.overload_start_kw, 5.0, EPS);
     assert_float_equal(out.ev_cp_max_kw, 20.0, EPS);
     assert_float_equal(out.ev_grid_threshold_kw, 10.0, EPS);
-    const iems_strategy_host_config_t zero = {0};
-    assert_memory_equal(&out.ev_phase, &zero.ev_phase, sizeof out.ev_phase);
+    expect_enabled_ev_phase(&ems.ev, &out.ev_phase);
 
     ems.ev.MaxLoadLimit = 0;
     out = prefilled_out();
@@ -500,11 +541,13 @@ static void test_a4_ev_mapping(void **state) {
         ems.ev.MaxLoadLimit = 10;
         out = prefilled_out();
         assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
-        printf("A4 PCUEnCtrl=%d -> ev_enable=%d\n", (int)not_one[i],
-               out.cfg.u.ev.enable ? 1 : 0);
+        printf("A4 PCUEnCtrl=%d -> ev_enable=%d phase_zero=%d\n", (int)not_one[i],
+               out.cfg.u.ev.enable ? 1 : 0,
+               memcmp(&out.ev_phase, &(const iems_ev_phase_cfg_t){0}, sizeof out.ev_phase) == 0);
         assert_false(out.cfg.u.ev.enable);
         assert_float_equal(out.cfg.u.ev.max_load_kw, 10.0, EPS);
         assert_float_equal(out.ev_grid_threshold_kw, 10.0, EPS);
+        expect_ev_phase(&ems.ev, &out.ev_phase);
     }
 }
 
@@ -517,8 +560,15 @@ static void test_a5_ev_host_create_guard(void **state) {
     iems_td_period_t periods[IEMS_EMS_TOU_MAX];
     iems_ems_settings_t ems = golden_ems();
     ems.pf = explicit_pf();
-    ems.ev = (iems_ems_ev_t){
-        .PCUEnCtrl = 1, .MaxLoadLimit = 10, .ExpansionStart = 5, .PCUPowerLimit = 20.0};
+    ems.ev = (iems_ems_ev_t){.PCUEnCtrl = 1,
+                             .MaxLoadLimit = 10,
+                             .ExpansionStart = 5,
+                             .PCUPowerLimit = 20.0,
+                             .PileMinPower = 2,
+                             .PileMaxPower = 10,
+                             .PileAddThreshold = 3,
+                             .PileReduceThreshold = 7,
+                             .PileCtrlRatio = 1.0};
 
     iems_strategy_host_config_t out = prefilled_out();
     assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
@@ -557,6 +607,214 @@ static void test_a5_ev_host_create_guard(void **state) {
            error ? error : "none");
     assert_null(host);
     assert_string_equal(error, "pf_target");
+}
+
+/* c19 A2: PCUEnCtrl=1 plus the five Pile* keys build the complete ev_phase.
+ * Expected values come from ticket rule 2 and the v3 delay constants
+ * (iems_ev_trigger.h:50; iems_ev_active.h:70-73; v3
+ * strategy_chargingpile.c:736,760,774,791,583-606). Ratio 1.0 is v3's clamp
+ * of the never-loaded PileCtrlRatio (v3:643-648). */
+static void test_a10_ev_phase_golden(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    init_coord(&coord);
+    iems_td_period_t periods[IEMS_EMS_TOU_MAX];
+    iems_ems_settings_t ems = golden_ems();
+    ems.ev = (iems_ems_ev_t){.PCUEnCtrl = 1,
+                             .MaxLoadLimit = 10,
+                             .ExpansionStart = 5,
+                             .PCUPowerLimit = 20.0,
+                             .PileMinPower = 2,
+                             .PileMaxPower = 10,
+                             .PileAddThreshold = 3,
+                             .PileReduceThreshold = 7,
+                             .PileCtrlRatio = 1.0};
+
+    iems_strategy_host_config_t out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    const iems_ev_trigger_cfg_t *trigger = &out.ev_phase.trigger_cfg;
+    const iems_ev_active_cfg_t *active = &out.ev_phase.active_cfg;
+    printf("A2 phase: trigger={%.3f,%.3f,%.3f,%llu} "
+           "active={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%llu,%llu} "
+           "overload={%llu,%llu}\n",
+           trigger->min_limit_kw, trigger->max_limit_kw, trigger->ratio,
+           (unsigned long long)trigger->trigger_delay_ms, active->min_limit_kw,
+           active->max_limit_kw, active->add_threshold_kw, active->reduce_threshold_kw,
+           active->ratio, active->expansion_start_kw,
+           (unsigned long long)active->up_delay_ms,
+           (unsigned long long)active->down_delay_ms,
+           (unsigned long long)active->stable_delay_ms,
+           (unsigned long long)active->exit_delay_ms,
+           (unsigned long long)out.ev_phase.overload_enter_delay_ms,
+           (unsigned long long)out.ev_phase.overload_recover_delay_ms);
+
+    assert_float_equal(trigger->min_limit_kw, 2.0, EPS);
+    assert_float_equal(trigger->max_limit_kw, 10.0, EPS);
+    assert_float_equal(trigger->ratio, 1.0, EPS);
+    assert_int_equal(trigger->trigger_delay_ms, 2000u);
+    assert_float_equal(active->min_limit_kw, 2.0, EPS);
+    assert_float_equal(active->max_limit_kw, 10.0, EPS);
+    assert_float_equal(active->add_threshold_kw, 3.0, EPS);
+    assert_float_equal(active->reduce_threshold_kw, 7.0, EPS);
+    assert_float_equal(active->ratio, 1.0, EPS);
+    assert_float_equal(active->expansion_start_kw, 5.0, EPS);
+    assert_int_equal(active->up_delay_ms, 8000u);
+    assert_int_equal(active->down_delay_ms, 60000u);
+    assert_int_equal(active->stable_delay_ms, 10000u);
+    assert_int_equal(active->exit_delay_ms, 10000u);
+    assert_int_equal(out.ev_phase.overload_enter_delay_ms, 3000u);
+    assert_int_equal(out.ev_phase.overload_recover_delay_ms, 5000u);
+
+    /* Mutation d: a non-1 ratio must survive the mapper unclamped. */
+    ems.ev.PileCtrlRatio = 0.5;
+    out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    printf("A2 ratio pass-through: trigger=%f active=%f\n", out.ev_phase.trigger_cfg.ratio,
+           out.ev_phase.active_cfg.ratio);
+    assert_float_equal(out.ev_phase.trigger_cfg.ratio, 0.5, EPS);
+    assert_float_equal(out.ev_phase.active_cfg.ratio, 0.5, EPS);
+
+    /* EV off leaves the phase zero; the host skips its validation. */
+    ems.ev.PCUEnCtrl = 0;
+    out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    expect_ev_phase(&ems.ev, &out.ev_phase);
+}
+
+/* c19 A3: one mapped host, six ticks. Hand calculation from v3:663-794 with
+ * threshold 10, ratio 1, min 2, max 10, add 3, reduce 7, cp max 20:
+ *   t=1000 p_ev=0 -> IDLE, limit min 2
+ *   t=1500 p_ev=3 -> trigger latches, WAITING limit 0
+ *   t=3500        -> 2000 ms reached, floor((10-5)*1)=5, ACTIVE limit 5
+ *   t=3600 p_ev=3 -> p_diff 17 > 7, DOWN latches, limit still 5
+ *   t=63600       -> 60000 ms reached, mid=(3+7)/2=5, max(3+5,2)=8
+ *   t=63700 p_ev=0 -> exit latches, limit still 8
+ *   t=73700       -> 10000 ms reached, EXIT limit min 2
+ */
+static void test_a11_ev_phase_host_ticks(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    init_coord(&coord);
+    iems_ems_settings_t ems = golden_ems();
+    ems.ev = (iems_ems_ev_t){.PCUEnCtrl = 1,
+                             .MaxLoadLimit = 10,
+                             .ExpansionStart = 5,
+                             .PCUPowerLimit = 20.0,
+                             .PileMinPower = 2,
+                             .PileMaxPower = 10,
+                             .PileAddThreshold = 3,
+                             .PileReduceThreshold = 7,
+                             .PileCtrlRatio = 1.0};
+    iems_td_period_t periods[IEMS_EMS_TOU_MAX];
+    size_t count = 0;
+    iems_strategy_host_config_t out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+
+    iems_strategy_host_storage_t storage;
+    memset(&storage, 0, sizeof storage);
+    const char *error = NULL;
+    iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &out, &error);
+    printf("A3 create: host=%s error=%s\n", host ? "set" : "NULL", error ? error : "none");
+    assert_non_null(host);
+    assert_null(error);
+
+    static const struct {
+        uint64_t now_ms;
+        double p_ev_kw;
+        double want_limit_kw;
+    } steps[] = {
+        {1000u, 0.0, 2.0}, {1500u, 3.0, 0.0},  {3500u, 3.0, 5.0}, {3600u, 3.0, 5.0},
+        {63600u, 3.0, 8.0}, {63700u, 0.0, 8.0}, {73700u, 0.0, 2.0},
+    };
+    for (size_t i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        iems_strategy_host_tick_t tick = {0};
+        tick.now_ms = steps[i].now_ms;
+        tick.minute_of_day = 0;
+        tick.p_grid_kw = 5.0;
+        tick.p_ev_kw = steps[i].p_ev_kw;
+        tick.soc_pct = 50.0;
+        iems_strategy_host_output_t host_out;
+        memset(&host_out, 0xA5, sizeof host_out);
+        assert_int_equal(iems_strategy_host_step(host, &tick, &host_out), 0);
+        printf("A3 t=%llu p_ev=%.0f grid=5 target=%.1f has=%d\n",
+               (unsigned long long)steps[i].now_ms, steps[i].p_ev_kw, host_out.ev_limit_kw,
+               host_out.has_ev_limit ? 1 : 0);
+        assert_true(host_out.has_ev_limit);
+        assert_float_equal(host_out.ev_limit_kw, steps[i].want_limit_kw, EPS);
+    }
+    iems_strategy_host_destroy(host);
+}
+
+/* c19 A4: an enabled EV with a zero or inverted phase ceiling is rejected at
+ * host creation; a zero phase is legal only while EV is off. */
+static void test_a5b_ev_phase_fail_closed(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    init_coord(&coord);
+    iems_td_period_t periods[IEMS_EMS_TOU_MAX];
+    iems_ems_settings_t ems = golden_ems();
+    ems.ev = (iems_ems_ev_t){.PCUEnCtrl = 1,
+                             .MaxLoadLimit = 10,
+                             .ExpansionStart = 5,
+                             .PCUPowerLimit = 20.0,
+                             .PileMinPower = 0,
+                             .PileMaxPower = 0,
+                             .PileAddThreshold = 3,
+                             .PileReduceThreshold = 7,
+                             .PileCtrlRatio = 1.0};
+    iems_strategy_host_storage_t storage;
+    const char *error = NULL;
+
+    iems_strategy_host_config_t out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    memset(&storage, 0, sizeof storage);
+    error = NULL;
+    iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &out, &error);
+    printf("A4 max=0 min=0 -> host=%s error=%s\n", host ? "set" : "NULL",
+           error ? error : "none");
+    assert_null(host);
+    assert_string_equal(error, "ev_phase");
+
+    ems.ev.PileMinPower = 5;
+    ems.ev.PileMaxPower = 2;
+    out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    memset(&storage, 0, sizeof storage);
+    error = NULL;
+    host = iems_strategy_host_create_in(&storage, &out, &error);
+    printf("A4 max=2 min=5 -> host=%s error=%s\n", host ? "set" : "NULL",
+           error ? error : "none");
+    assert_null(host);
+    assert_string_equal(error, "ev_phase");
+
+    /* EV off: the mapper leaves the phase zero and create succeeds. */
+    ems.ev.PCUEnCtrl = 0;
+    out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    expect_ev_phase(&ems.ev, &out.ev_phase);
+    memset(&storage, 0, sizeof storage);
+    error = NULL;
+    host = iems_strategy_host_create_in(&storage, &out, &error);
+    printf("A4 ev off + zero phase -> host=%s error=%s\n", host ? "set" : "NULL",
+           error ? error : "none");
+    assert_non_null(host);
+    assert_null(error);
+    iems_strategy_host_destroy(host);
+
+    /* A valid phase still lets the existing ev_cp_max guard speak first. */
+    ems.ev.PCUEnCtrl = 1;
+    ems.ev.PileMinPower = 2;
+    ems.ev.PileMaxPower = 10;
+    ems.ev.PCUPowerLimit = 0.0;
+    out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    memset(&storage, 0, sizeof storage);
+    error = NULL;
+    host = iems_strategy_host_create_in(&storage, &out, &error);
+    printf("A4 ev_cp_max=0 -> host=%s error=%s\n", host ? "set" : "NULL",
+           error ? error : "none");
+    assert_null(host);
+    assert_string_equal(error, "ev_cp_max");
 }
 
 static uint64_t rng_state = 0x9E3779B97F4A7C15ull;
@@ -791,6 +1049,11 @@ static void test_a9_pf_ev_property_10k(void **state) {
     static const int32_t max_load_pool[] = {-5, 0, 1, 10, 5000};
     static const int32_t expansion_pool[] = {-5, 0, 5, 5000};
     static const double cp_pool[] = {-1.0, 0.0, 0.5, 20.0, NAN, INFINITY};
+    static const int32_t pile_min_pool[] = {-5, 0, 2, 10};
+    static const int32_t pile_max_pool[] = {-5, 0, 5, 10, 50};
+    static const int32_t pile_add_pool[] = {-1, 0, 3, 100};
+    static const int32_t pile_reduce_pool[] = {-1, 0, 7, 100};
+    static const double pile_ratio_pool[] = {0.0, 0.5, 1.0, 1.5};
     const iems_strategy_host_config_t zero = {0};
     uint32_t ok = 0, absent = 0, violations = 0;
 
@@ -817,6 +1080,18 @@ static void test_a9_pf_ev_property_10k(void **state) {
             pick(expansion_pool, sizeof expansion_pool / sizeof expansion_pool[0], next_random());
         ems.ev.PCUPowerLimit =
             pick_double(cp_pool, sizeof cp_pool / sizeof cp_pool[0], next_random());
+        ems.ev.PileMinPower =
+            pick(pile_min_pool, sizeof pile_min_pool / sizeof pile_min_pool[0], next_random());
+        ems.ev.PileMaxPower =
+            pick(pile_max_pool, sizeof pile_max_pool / sizeof pile_max_pool[0], next_random());
+        ems.ev.PileAddThreshold =
+            pick(pile_add_pool, sizeof pile_add_pool / sizeof pile_add_pool[0], next_random());
+        ems.ev.PileReduceThreshold =
+            pick(pile_reduce_pool, sizeof pile_reduce_pool / sizeof pile_reduce_pool[0],
+                 next_random());
+        ems.ev.PileCtrlRatio =
+            pick_double(pile_ratio_pool, sizeof pile_ratio_pool / sizeof pile_ratio_pool[0],
+                        next_random());
 
         iems_td_period_t periods[IEMS_EMS_TOU_MAX];
         memset(periods, PREFILL, sizeof periods);
@@ -864,7 +1139,29 @@ static void test_a9_pf_ev_property_10k(void **state) {
                          ems.ev.MaxLoadLimit > 0 ? (double)ems.ev.MaxLoadLimit : 0.0)) {
             violations++;
         }
-        if (memcmp(&out.ev_phase, &zero.ev_phase, sizeof zero.ev_phase) != 0) violations++;
+        if (ems.ev.PCUEnCtrl == 1) {
+            const iems_ev_phase_cfg_t *phase = &out.ev_phase;
+            if (phase->trigger_cfg.min_limit_kw != (double)ems.ev.PileMinPower ||
+                phase->trigger_cfg.max_limit_kw != (double)ems.ev.PileMaxPower ||
+                phase->trigger_cfg.ratio != ems.ev.PileCtrlRatio ||
+                phase->trigger_cfg.trigger_delay_ms != IEMS_EV_TRIGGER_DEFAULT_DELAY_MS ||
+                phase->active_cfg.min_limit_kw != (double)ems.ev.PileMinPower ||
+                phase->active_cfg.max_limit_kw != (double)ems.ev.PileMaxPower ||
+                phase->active_cfg.add_threshold_kw != (double)ems.ev.PileAddThreshold ||
+                phase->active_cfg.reduce_threshold_kw != (double)ems.ev.PileReduceThreshold ||
+                phase->active_cfg.ratio != ems.ev.PileCtrlRatio ||
+                phase->active_cfg.expansion_start_kw != (double)ems.ev.ExpansionStart ||
+                phase->active_cfg.up_delay_ms != IEMS_EV_ACTIVE_DEFAULT_UP_DELAY_MS ||
+                phase->active_cfg.down_delay_ms != IEMS_EV_ACTIVE_DEFAULT_DOWN_DELAY_MS ||
+                phase->active_cfg.stable_delay_ms != IEMS_EV_ACTIVE_DEFAULT_STABLE_DELAY_MS ||
+                phase->active_cfg.exit_delay_ms != IEMS_EV_ACTIVE_DEFAULT_EXIT_DELAY_MS ||
+                phase->overload_enter_delay_ms != IEMS_EV_OVERLOAD_ENTER_MS ||
+                phase->overload_recover_delay_ms != IEMS_EV_OVERLOAD_RECOVER_MS) {
+                violations++;
+            }
+        } else if (memcmp(&out.ev_phase, &zero.ev_phase, sizeof zero.ev_phase) != 0) {
+            violations++;
+        }
         if (memcmp(&out.cfg.u.tou, &zero.cfg.u.tou, sizeof zero.cfg.u.tou) != 0 ||
             memcmp(&out.cfg.u.demand, &zero.cfg.u.demand, sizeof zero.cfg.u.demand) != 0 ||
             memcmp(&out.cfg.u.pv, &zero.cfg.u.pv, sizeof zero.cfg.u.pv) != 0) {
@@ -891,6 +1188,9 @@ int main(void) {
         cmocka_unit_test(test_a3_pf_fallbacks),
         cmocka_unit_test(test_a4_ev_mapping),
         cmocka_unit_test(test_a5_ev_host_create_guard),
+        cmocka_unit_test(test_a10_ev_phase_golden),
+        cmocka_unit_test(test_a11_ev_phase_host_ticks),
+        cmocka_unit_test(test_a5b_ev_phase_fail_closed),
         cmocka_unit_test(test_a9_pf_ev_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
