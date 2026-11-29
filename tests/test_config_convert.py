@@ -161,6 +161,36 @@ class TestConfigConvert(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("0 uncovered file(s)", proc.stdout)
 
+    def test_ev_phase_ems_keys_convert_to_golden(self):
+        """c19: the five Pile* ems keys convert byte-exact; the pinned golden
+        validates and keeps the ratio as a JSON number."""
+        fixture = os.path.join(FIXTURES_DIR, "config_convert_ev_phase_src")
+        proc = run([CONVERTER, "--root", fixture])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK ems_cfg.json: bytes match", proc.stdout)
+        self.assertIn("RESULT CHECK OK: 1 file(s)", proc.stdout)
+
+        expected_keys = {
+            "schema_version", "PileMinPower", "PileMaxPower",
+            "PileAddThreshold", "PileReduceThreshold", "PileCtrlRatio",
+        }
+        with tempfile.TemporaryDirectory() as output:
+            proc = convert("ems", fixture, output)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            with open(os.path.join(output, "ems_cfg.json"), "r",
+                      encoding="utf-8") as handle:
+                document = json.load(handle)
+            self.assertEqual(set(document), expected_keys)
+            self.assertEqual(document["PileMinPower"], 2)
+            self.assertEqual(document["PileMaxPower"], 10)
+            self.assertEqual(document["PileAddThreshold"], 3)
+            self.assertEqual(document["PileReduceThreshold"], 7)
+            self.assertEqual(document["PileCtrlRatio"], 1.0)
+            proc = run([SCHEMA_TOOL, "--root", output, "--mode", "converted"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("0 uncovered file(s)", proc.stdout)
+            self.assertNotIn("SKIP", proc.stdout)
+
     def convert_ems_source(self, text):
         source = tempfile.TemporaryDirectory()
         self.addCleanup(source.cleanup)

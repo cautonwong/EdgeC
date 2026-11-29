@@ -27,7 +27,7 @@
 #error "IEMS_CONFIG_GOLDEN_DIR must point at tools/migration/golden"
 #endif
 
-_Static_assert(IEMS_EMS_SETTINGS_SCALAR_KEYS == 36, "ems schema has 36 retained scalar keys");
+_Static_assert(IEMS_EMS_SETTINGS_SCALAR_KEYS == 41, "ems schema has 41 retained scalar keys");
 _Static_assert(IEMS_LC_SETTINGS_KEYS == 24, "lc schema object branch has 24 keys");
 
 static char g_root[256];
@@ -622,11 +622,15 @@ static void test_pf_ev_defaults_when_absent(void **state) {
     assert_string_equal(err, "");
     assert_true(s.ems_present);
 
-    printf("A1 defaults: pf={%d,%d,%.6f,%.6f,%.6f,%d,%d,%d} ev={%d,%d,%d,%.6f}\n",
+    printf("A1 defaults: pf={%d,%d,%.6f,%.6f,%.6f,%d,%d,%d} "
+           "ev={%d,%d,%d,%.6f,%d,%d,%d,%d,%.6f}\n",
            (int)s.ems.pf.ctrl_enable, (int)s.ems.pf.reactive_mode, s.ems.pf.target_pf,
            s.ems.pf.deadband, s.ems.pf.low_power_limit, (int)s.ems.pf.adjust_period,
            (int)s.ems.pf.reactive_delay, (int)s.ems.pf.hold_time, (int)s.ems.ev.PCUEnCtrl,
-           (int)s.ems.ev.MaxLoadLimit, (int)s.ems.ev.ExpansionStart, s.ems.ev.PCUPowerLimit);
+           (int)s.ems.ev.MaxLoadLimit, (int)s.ems.ev.ExpansionStart, s.ems.ev.PCUPowerLimit,
+           (int)s.ems.ev.PileMinPower, (int)s.ems.ev.PileMaxPower,
+           (int)s.ems.ev.PileAddThreshold, (int)s.ems.ev.PileReduceThreshold,
+           s.ems.ev.PileCtrlRatio);
 
     assert_int_equal(s.ems.pf.ctrl_enable, 0);
     assert_int_equal(s.ems.pf.reactive_mode, 0);
@@ -641,9 +645,14 @@ static void test_pf_ev_defaults_when_absent(void **state) {
     assert_int_equal(s.ems.ev.MaxLoadLimit, 0);
     assert_int_equal(s.ems.ev.ExpansionStart, 0);
     assert_float_equal(s.ems.ev.PCUPowerLimit, 0.0, 1e-12);
+    assert_int_equal(s.ems.ev.PileMinPower, 0);
+    assert_int_equal(s.ems.ev.PileMaxPower, 0);
+    assert_int_equal(s.ems.ev.PileAddThreshold, 0);
+    assert_int_equal(s.ems.ev.PileReduceThreshold, 0);
+    assert_float_equal(s.ems.ev.PileCtrlRatio, 0.0, 1e-12);
 }
 
-/* A2: 12 键显式值逐字段加载；显式 0 不等于键缺席默认值。 */
+/* A2: 17 键显式值逐字段加载；显式 0 不等于键缺席默认值。 */
 static void test_pf_ev_explicit_values_load(void **state) {
     (void)state;
     char path[512];
@@ -652,18 +661,24 @@ static void test_pf_ev_explicit_values_load(void **state) {
         "{\"schema_version\":\"1.0.0\","
         "\"ctrl_enable\":1,\"reactive_mode\":2,\"target_pf\":0.9,\"deadband\":0.05,"
         "\"low_power_limit\":6,\"adjust_period\":5,\"reactive_delay\":0,\"hold_time\":4,"
-        "\"PCUEnCtrl\":1,\"MaxLoadLimit\":10,\"ExpansionStart\":5,\"PCUPowerLimit\":20}";
+        "\"PCUEnCtrl\":1,\"MaxLoadLimit\":10,\"ExpansionStart\":5,\"PCUPowerLimit\":20,"
+        "\"PileMinPower\":2,\"PileMaxPower\":10,\"PileAddThreshold\":3,"
+        "\"PileReduceThreshold\":7,\"PileCtrlRatio\":0.5}";
     assert_int_equal(write_text(path, explicit_values), 0);
 
     iems_pcs_settings_t s;
     memset(&s, 0, sizeof(s));
     char err[256];
     assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
-    printf("A2 explicit: pf={%d,%d,%.6f,%.6f,%.6f,%d,%d,%d} ev={%d,%d,%d,%.6f}\n",
+    printf("A2 explicit: pf={%d,%d,%.6f,%.6f,%.6f,%d,%d,%d} "
+           "ev={%d,%d,%d,%.6f,%d,%d,%d,%d,%.6f}\n",
            (int)s.ems.pf.ctrl_enable, (int)s.ems.pf.reactive_mode, s.ems.pf.target_pf,
            s.ems.pf.deadband, s.ems.pf.low_power_limit, (int)s.ems.pf.adjust_period,
            (int)s.ems.pf.reactive_delay, (int)s.ems.pf.hold_time, (int)s.ems.ev.PCUEnCtrl,
-           (int)s.ems.ev.MaxLoadLimit, (int)s.ems.ev.ExpansionStart, s.ems.ev.PCUPowerLimit);
+           (int)s.ems.ev.MaxLoadLimit, (int)s.ems.ev.ExpansionStart, s.ems.ev.PCUPowerLimit,
+           (int)s.ems.ev.PileMinPower, (int)s.ems.ev.PileMaxPower,
+           (int)s.ems.ev.PileAddThreshold, (int)s.ems.ev.PileReduceThreshold,
+           s.ems.ev.PileCtrlRatio);
 
     assert_int_equal(s.ems.pf.ctrl_enable, 1);
     assert_int_equal(s.ems.pf.reactive_mode, 2);
@@ -677,6 +692,11 @@ static void test_pf_ev_explicit_values_load(void **state) {
     assert_int_equal(s.ems.ev.MaxLoadLimit, 10);
     assert_int_equal(s.ems.ev.ExpansionStart, 5);
     assert_float_equal(s.ems.ev.PCUPowerLimit, 20.0, 1e-12);
+    assert_int_equal(s.ems.ev.PileMinPower, 2);
+    assert_int_equal(s.ems.ev.PileMaxPower, 10);
+    assert_int_equal(s.ems.ev.PileAddThreshold, 3);
+    assert_int_equal(s.ems.ev.PileReduceThreshold, 7);
+    assert_float_equal(s.ems.ev.PileCtrlRatio, 0.5, 1e-12);
 
     const char *explicit_zeros =
         "{\"schema_version\":\"1.0.0\","
@@ -714,6 +734,10 @@ static void test_pf_ev_loader_strict(void **state) {
                        "ems_cfg.json", NULL);
     expect_ems_failure("{\"schema_version\":\"1.0.0\",\"PCUPowerLimit\":\"20\"}",
                        "ems_cfg.json", "PCUPowerLimit");
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"PileCtrlRatio\":\"1.0\"}",
+                       "ems_cfg.json", "PileCtrlRatio");
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"PileMaxPower\":1.5}",
+                       "ems_cfg.json", "PileMaxPower");
     /* v3 里有定义但本切片未建模的 EV 键仍是未知键。 */
     expect_ems_failure("{\"schema_version\":\"1.0.0\",\"PCUCtrlType\":2}",
                        "ems_cfg.json", "PCUCtrlType");

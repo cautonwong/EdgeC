@@ -15,10 +15,11 @@
  * threshold rule; no threshold or slot rule is copied here. PF is enabled only
  * when ctrl_enable == 1, EV only when PCUEnCtrl == 1; PF fields may be non-zero
  * while disabled because the host gates on the flag, not on the values.
- * ev_phase stays zero and beat_ms is 100 in this contract. coord is
- * borrowed and must already be initialized; cfg is copied into out; periods
- * stays the caller's buffer and out keeps a borrowed pointer to it, so the
- * buffer must outlive the config.
+ * ev_phase is built in full only while EV is enabled, from the five Pile* keys
+ * and the EV modules' named delay constants; a disabled EV leaves it zero.
+ * beat_ms is 100 in this contract. coord is borrowed and must already be
+ * initialized; cfg is copied into out; periods stays the caller's buffer and
+ * out keeps a borrowed pointer to it, so the buffer must outlive the config.
  *
  * Failure atomicity: ABSENT and BAD_INPUT leave out byte-for-byte unchanged.
  * On BAD_INPUT the periods buffer and *period_count are not a valid result and
