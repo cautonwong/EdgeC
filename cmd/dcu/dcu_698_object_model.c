@@ -6,6 +6,7 @@
 #include "dcu_698_file.h"
 #include "dcu_698_devmgr.h"
 #include "dcu_698_group.h"
+#include "dcu_698_harmonic.h"
 #include "dcu_698_object_internal.h"
 #include "dcu_698_param.h"
 #include "dcu_698_stat.h"
@@ -308,8 +309,16 @@ static dcu_698_object_t g_objects[] = {
     {.oi = 0x1011, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
     {.oi = 0x1012, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
     {.oi = 0x1013, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x200D, .class_id = IC_HARMONIC, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x200E, .class_id = IC_HARMONIC, .scope = DCU_OBJ_PER_METER},
+    {.oi = 0x200D,
+     .class_id = IC_HARMONIC,
+     .scope = DCU_OBJ_PER_METER,
+     .read_axdr = dcu_698_harmonic_read_axdr,
+     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4)}},
+    {.oi = 0x200E,
+     .class_id = IC_HARMONIC,
+     .scope = DCU_OBJ_PER_METER,
+     .read_axdr = dcu_698_harmonic_read_axdr,
+     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4)}},
 
     /* 2100–2104/2110–2114/2120–2124：Class 14/15/16 统计/累加平均/极值引擎（A2 + M1/M3/M4）。 */
 #define STAT_ROW(v, cls)                                      \
@@ -661,6 +670,7 @@ int dcu_698_object_model_init(dcu_inventory_t *inv, dcu_poller_t *poller,
     dcu_comm_info_install(&comm_info);
     dcu_698_comm_init(NULL);
     dcu_698_file_reset();
+    dcu_698_harmonic_reset();
 
     _set_instance(OI_METER_ARCHIVE, inv);
     _set_instance(OI_ARCHIVE_UNIT, inv);
@@ -682,6 +692,7 @@ void dcu_698_object_model_reset(void) {
     dcu_comm_info_reset();
     dcu_698_comm_init(NULL);
     dcu_698_file_reset();
+    dcu_698_harmonic_reset();
     dcu_698_param_reset();
     dcu_698_stat_reset();
     dcu_698_group_init();

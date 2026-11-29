@@ -384,6 +384,8 @@ static void test_product_class2_and_5_have_no_value_yet(void **state) {
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x1010, 4), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_UNDEFINED);
 
+    /* 0x200D/0x200E 已接线 harmonic 适配器：A2/A3/A4 未采样回 DAR 5，
+     * A1/A5/A6 已定义但未实现回 DAR 5，A7+ 未定义回 DAR 4。 */
     for (uint8_t attr = 1; attr <= 6; attr++) {
         assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x200D, attr), buf, sizeof(buf), &len),
                          EDGE_SLAVE_SRC_CLASS_MISMATCH);
