@@ -229,26 +229,168 @@ orchestrator/db/stream/north/service assembly, store and port wiring, timer
 registration, management-plane env reads, and the read-only getters. Assemble
 is 192 lines; the rest is the helper block plus getters/run.
 
+## 2026-11-29 comment-review round (A13-A23)
+
+Branch commits: test/pin red `3864de6b` (tests + shared helper only, source still
+pre-fix), fix green `b866dfa9`. Baseline `98da2bdc`; comment cleanup
+`18dd6f7f`. Not pushed, not merged.
+
+### Design
+
+- Ownership order, not a skip guard: `iems_app_destroy` now detaches the bus
+  orchestrator engines *before* `iems_ui_channel_close`,
+  `iems_north_listener_close`, `iems_north_iec104_close` and
+  `iems_tcp_link_close_all`. Engine detach calls `enable_read(io, false)`
+  (`uv_poll_stop`); with a connected IEC104/Modbus-slave master the old order
+  closed the slave io first and libuv aborted on the closing handle.
+- `rest_uds_server` owns every accepted `uds_client_t` in an intrusive list.
+  `rest_uds_server_stop` closes the listener and every client, and frees the
+  server block from the last close callback (`pending_closes`). A client can no
+  longer outlive the block that backs `handle_frame`.
+- `rest_server_destroy` counts the listener, the timeout timer and every client
+  close. `rest_client_close` increments when a close *starts*, so a client that
+  was already closing before destroy is covered. The block is freed by the
+  callback retiring the last handle; libuv close-callback order is not relied
+  on.
+- One shared `edge_loop_drain_closing(loop, max_rounds)` in `edge_infra`
+  (`modules/edge_infra/src/edge_loop_drain.c`) returns false when closing
+  handles remain. The app and the composition root log ERROR and keep their
+  storage instead of freeing it; ASan builds instrument the walk with a payload
+  read. The app-level final drain stays because app storage holds the monitor/
+  pressure/reconcile/observe timers; it is not redundant in the test path.
+- The app manager busy drain is bounded to 200 loop turns (10 ms each, the
+  same bound as `iems_app_runtime_destroy`) and logs ERROR on timeout.
+- Removed the stale `Assembler and Lifecycle Implementation` file header and
+  recorded the composition-root budget shrink 592 -> 591.
+
+### Red / green by finding
+
+| # | Red (pre-fix `18dd6f7f`) | Green (`b866dfa9`) |
+| --- | --- | --- |
+| 1 IEC104/Modbus master | probes 15/16/17 rc 134: `uv_poll_stop: Assertion '!uv__is_closing(handle)' failed`; real product with client exit -6 | probes 15/16/17 rc 0, `handles=0 closing=0 uv_loop_close=0`; real product `client=True iems exit=0` |
+| 2 appctl clients | probe 12 `handles=1` after destroy; ASan probe 13 heap-use-after-free at `rest_uds_server.c:162 handle_frame` | probe 12 `handles=0`; probes 12/13 rc 0, ASan probe 13 rc 0 |
+| 3 REST pre-closing client | probe 3 rc 134 SIGSEGV (`uv_run` <- `iems_app_destroy` <- `check_destroy_cb`); ASan probe 3 UAF at `rest_server.c:952 on_client_close` | probe 3 rc 0, `handles=0 closing=0 uv_loop_close=0`; ASan probe 3 rc 0 |
+| 4 composition-root drain | removing the drain at `18dd6f7f` stayed green in Release (`gap-comp-root-drain-before.log`) | A23; removing the drain is an ASan UAF at `edge_loop_drain.c:15 _count_closing_handle` (A23 alone reproduces) |
+| 5 southbound TCP link | removing `iems_tcp_link_close_all` stayed green (suite never created a link, `gap-tcp-link-before.log`) | A21 boots `OMNIS_BUS_0_DEV=tcp://127.0.0.1:19991` against a listening socket; removing the close fails A21 |
+| 6 node-create owner | removing the owner release wedged reassemble: probe 5 `assemble after failed create -> (nil)`, rc 4 (`gap-nodefail-before.log`) | A22 creates a wrong-size shadow, assemble -> NULL, a second assemble -> APP |
+
+Red test commit proof: `git checkout 3864de6b -- ...` then the suite aborts in
+`test_a18_iec104_master_connected_destroy` with the same libuv assertion,
+rc 134 (`red-at-3864de6b.log`). Green tip: 14/14 in Release and 14/14 under
+ASan.
+
+### Commands
+
+```
+$ cmake --build build --target test_iems_app_teardown -j4                       rc=0
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ./build/tests/test_iems_app_teardown
+  [==========] tests: Running 14 test(s).
+  [  PASSED  ] 14 test(s).                                                     rc=0
+
+$ cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCOVERAGE=ON \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DCMAKE_C_FLAGS="-fsanitize=address -fno-omit-frame-pointer -g" \
+    -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address"                              rc=0
+$ cmake --build build-asan --target test_iems_app_teardown -j4                 rc=0
+$ ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib \
+    ./build-asan/tests/test_iems_app_teardown
+  [  PASSED  ] 14 test(s).                                                     rc=0
+
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+   -R '^(test_iems_app_teardown|test_iems_app_observe_app|test_iems_pcs_settings|test_iems_app_runtime|test_app_host_process|app_platform_e2e)$' \
+   --output-on-failure                                                         6/6 passed
+$ LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build \
+   -R '^(test_rest_uds|test_rest_boundaries|test_rest_limits|test_caller_allocated_storage|test_rest_apps)$' \
+   --output-on-failure                                                         5/5 passed
+```
+
+ASan probe runs (sources compiled with ASan by
+`/tmp/p5-03b-c13-app-teardown-verify/build_probes.py`):
+
+```
+probe 13 with old rest_uds_server.c -> UAF rest_uds_server.c:162 handle_frame
+probe 3  with old rest_server.c     -> UAF rest_server.c:952 on_client_close
+probe 3/13 with the fix             -> rc 0, handles 0, uv_loop_close 0
+```
+
+Real product (`repro/real_iems_destroy.py` against
+`build/products/iems/bin/iems`): client connected `iems exit=-6` before,
+`client=True iems exit=0` after; no client `exit=0` in both.
+
+### Mutation table (A17)
+
+Each mutation was applied alone to the green tree, rebuilt, run, then restored.
+
+| Mutation | Surface | Red evidence |
+| --- | --- | --- |
+| orchestrator destroy moved back after the north closes | A18 | rc 134 `uv_poll_stop` assertion (`mutation-a18-order.log`) |
+| old `rest_uds_server_stop` (listener only) | A19 | Release `1 != 0`; ASan UAF `rest_uds_server.c:162 handle_frame` (A19 alone) |
+| old `rest_server_destroy` (free from server callback) | A20 | ASan UAF `rest_server.c:952 on_client_close`; Release timing lets it pass, so ASan is the gate (`asan-mutation-a20.log`) |
+| skip `iems_tcp_link_close_all` | A21 | `test_a21_southbound_tcp_link_destroy` fails with residual handles |
+| skip owner release on node-create failure | A22 | reassemble NULL, `test_a22_node_create_failure_releases_owner` fails |
+| skip `edge_loop_drain_closing` in the composition root | A23 | ASan UAF `edge_loop_drain.c:15 _count_closing_handle`; A23 alone reproduces (`asan-mutation-a23-alone.log`) |
+
+The two Release-green mutations (A20, A23) are the reason the ASan build is
+part of this evidence: without the sanitizer the freed memory is still mapped
+and the close callback happens to finish.
+
+### Acceptance A13-A23
+
+| Criterion | Evidence |
+| --- | --- |
+| A13 out-of-order close / refcount | `rest_server` counts every handle close from close start; A20 + ASan mutation |
+| A14 one drain helper, no free on failure | one `edge_loop_drain_closing` in edge_infra used by lifecycle and composition root; both log ERROR and keep storage |
+| A15 bounded app_mgr drain | 200 turns, 10 ms each, ERROR on timeout |
+| A16 stale file header | `iems_app.c` header now says assembler only |
+| A17 mutation coverage | 6-row mutation table above |
+| A18 IEC104 master destroy | real product exit 0; probe 15/16/17 green; A18 |
+| A19 appctl client destroy | probe 12 handles 0; ASan probe 13 green; A19; mutation UAF |
+| A20 REST pre-closing + in-loop destroy | probe 3 green; A20; ASan mutation UAF |
+| A21 southbound TCP link | A21 boots `tcp://127.0.0.1:19991`; mutation fails A21 |
+| A22 node-create failure releases owner | A22 NULL then APP; mutation fails A22 |
+| A23 composition-root drain pinned | A23 alone ASan UAF when the drain is removed |
+
+### Guards
+
+```
+check_no_dynamic_memory rc=0   check_stack_usage rc=0      check_alloc_null rc=0
+check_component_boundary rc=0  check_plane_isolation rc=0  check_open_closed_plugins rc=0
+check_single_responsibility rc=0
+check_composition_root_budget rc=0 (cmd/iems/iems_app.c 591)
+```
+
+ASan build: one first-run `uv_loop_close rc=-16` appeared in
+`test_a5_repeat_destroy_is_a_noop` (walk total 0); the next five full ASan runs
+were green. Not reproduced; recorded in residuals.
+
 ## Residual risks
 
+- A20 and A23 only fail under ASan. Release can pass the mutation because the
+  freed block is still mapped, so the main-thread battery must keep the ASan
+  teardown run.
+- A drain that reports failure (64 rounds with handles still closing) makes the
+  app keep its storage, set `destroy_failed` and return; the composition root
+  keeps the DataHub block and returns -1. That is a deliberate leak instead of
+  a use-after-free; no test forces the timeout.
+- The bounded app-manager drain logs ERROR and continues after 200 turns. A job
+  that is genuinely stuck can still be using `app_mgr`/`stream_engine` when
+  they are freed; the alternative was the previous unbounded wait.
 - The process owner is not synchronized. It assumes one loop thread, the same
   contract as the existing strategy-host singleton.
 - Repeated destroy compares the (possibly dangling) pointer value with the
   process owner. If malloc reuses a freed app address for a new app, a stale
   `iems_app_destroy` on the old pointer would name the new app. Callers must
   not destroy a handle after assembling a successor.
-- `_drain_closing_handles` runs the loop while closing handles remain (max 64
-  iterations). On a shared loop this can dispatch an unrelated due timer; app
+- `edge_loop_drain_closing` runs the loop while closing handles remain (max 64
+  rounds). On a shared loop this can dispatch an unrelated due timer; app
   teardown stops its own timers first, so only foreign handles are at risk.
 - The composition-root drain also applies to DCU/SmartBox teardown, where the
   composition root is shared. Their teardown order was not changed or
   re-verified here.
-- `rest_server_destroy` relies on libuv's LIFO close-callback order; a libuv
-  behavior change would need the `pending_closes` counter used by the failed-
-  start path instead.
-- Full ctest, architecture gates, fanalyzer and ASAN/TSAN were not run, per the
-  ticket; the main thread runs the full battery after merge.
-- Environment: `/dev/shm` is a shared 64 MB mount. A crashed run can leak its
-  ~8 MB shadow segment and a full mount makes the next run die with SIGBUS.
-  This slice deletes only its own `c13*` segments; a full-mount failure in a
-  diagnostic run was environmental, not product behavior.
+- `g_active_orch`/`_engine_on_start_wrapper` remain untouched, per the ticket;
+  the workaround stays a follow-up.
+- Full ctest, architecture gates, fanalyzer and the full ASAN/TSAN battery were
+  not run; the main thread runs that after merge.
+- Environment: `/dev/shm` is a shared 64 MB mount. A crashed ASan run leaves its
+  ~8 MB shadow segment; this slice deleted only its own `c13*` segments.
+
