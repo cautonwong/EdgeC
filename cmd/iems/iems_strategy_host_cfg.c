@@ -6,6 +6,8 @@
 
 #include "iems_strategy_host_cfg.h"
 
+#include <math.h>
+
 #include "iems_coordinator_settings.h"
 #include "iems_soc_keep_cfg.h"
 
@@ -21,8 +23,7 @@ iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinato
     if (cap == 0u) return IEMS_HOST_CFG_BAD_INPUT;
     if (!ems_present) return IEMS_HOST_CFG_ABSENT;
 
-    /* Every field outside SOC-keep and the period table stays at zero: PF/EV
-     * are disabled and ev_phase is zero until a new data point enables them. */
+    /* ev_phase stays zero: the EV phase constants are a later slice. */
     iems_strategy_host_config_t cfg = {0};
     if (iems_soc_keep_cfg_apply(ems, true, &cfg.cfg) != IEMS_SOC_CFG_OK) {
         return IEMS_HOST_CFG_BAD_INPUT;
@@ -32,6 +33,38 @@ iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinato
     if (iems_coordinator_plan_from_ems(ems, periods, cap, period_count, err, sizeof err) != 0) {
         return IEMS_HOST_CFG_BAD_INPUT;
     }
+
+    /* v3 pf_load_config fallbacks (strategy_pf_ctrl.c:82-120); the target and
+     * deadband checks stay bit-for-bit v3 so an in-range value is not nudged. */
+    cfg.pf_enabled = (ems->pf.ctrl_enable == 1);
+    cfg.cfg.u.pf.reactive_mode = (ems->pf.reactive_mode >= 0 && ems->pf.reactive_mode <= 2)
+                                     ? (int8_t)ems->pf.reactive_mode
+                                     : 0;
+    double target_pf = ems->pf.target_pf;
+    if (fabs(target_pf) < 0.8 || fabs(target_pf) > 1.0) {
+        target_pf = target_pf < 0.0 ? -0.97 : 0.97;
+    }
+    cfg.cfg.u.pf.pf_target = target_pf;
+    cfg.cfg.u.pf.deadband = (ems->pf.deadband < 0.02 - 1e-6 || ems->pf.deadband > 0.2 + 1e-6)
+                                ? 0.02
+                                : ems->pf.deadband;
+    cfg.cfg.u.pf.p_min_kw = ems->pf.low_power_limit > 0.0 ? ems->pf.low_power_limit : 2.5;
+    cfg.cfg.u.pf.cycle_s = (ems->pf.adjust_period >= 1 && ems->pf.adjust_period <= 10)
+                               ? (uint32_t)ems->pf.adjust_period
+                               : 1u;
+    cfg.cfg.u.pf.start_delay_s = (ems->pf.reactive_delay >= 0 && ems->pf.reactive_delay <= 60)
+                                     ? (uint32_t)ems->pf.reactive_delay
+                                     : 2u;
+    cfg.cfg.u.pf.hold_s = (ems->pf.hold_time >= 1 && ems->pf.hold_time <= 30)
+                              ? (uint32_t)ems->pf.hold_time
+                              : 3u;
+
+    cfg.cfg.u.ev.enable = (ems->ev.PCUEnCtrl == 1);
+    cfg.cfg.u.ev.max_load_kw = (double)ems->ev.MaxLoadLimit;
+    cfg.cfg.u.ev.overload_start_kw = (double)ems->ev.ExpansionStart;
+    cfg.ev_cp_max_kw = ems->ev.PCUPowerLimit;
+    cfg.ev_grid_threshold_kw =
+        ems->ev.MaxLoadLimit > 0 ? (double)ems->ev.MaxLoadLimit : 0.0;
 
     cfg.coord = coord;
     cfg.periods = periods;

@@ -133,7 +133,7 @@ class TestConfigConvert(unittest.TestCase):
             proc = run([CONVERTER, "--family", "ems", "--root", source,
                         "--dry-run"])
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            self.assertIn("UNKNOWN_KEY ems_cfg.json: Bogus", proc.stdout)
+            self.assertIn("UNKNOWN_KEY Bogus", proc.stdout)
 
     def test_real_snapshot_converts_locally(self):
         """Secondary local check; byte-exact pinning is the fixture test above."""

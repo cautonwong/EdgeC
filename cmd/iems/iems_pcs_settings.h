@@ -52,8 +52,9 @@ typedef struct {
 } iems_ems_tou_t;
 
 /* v3 ems_cfg.json PF keys (define.h:534-541). Absent keys keep the v3
- * initializer defaults below (jsonct.c:54-62): those are initialization values,
- * not the runtime fallbacks. PF stays disabled unless ctrl_enable is 1. */
+ * jsonct.c:54-62 initializer defaults (0/0/0.97/0.02/5/2/2/3), which are
+ * initialization values, not the runtime fallbacks; an explicit 0 overrides
+ * them. PF stays disabled unless ctrl_enable is 1. */
 typedef struct {
     int32_t ctrl_enable;     /* v3 CTRL_ENABLE, 0/1 */
     int32_t reactive_mode;   /* v3 REACTIVE_MODE, 0/1/2 */
@@ -65,8 +66,9 @@ typedef struct {
     int32_t hold_time;       /* v3 HOLD_TIME, s */
 } iems_ems_pf_t;
 
-/* v3 ems_cfg.json EV keys (define.h:520-523,179-183). v3 has no initializer
- * for these, so an absent key is 0. EV stays disabled unless PCUEnCtrl is 1. */
+/* v3 ems_cfg.json EV keys (define.h:520-523,179-183). v3's initializer leaves
+ * them zero (jsonct.c:43-45 for the PCU fields), so an absent key is 0. EV
+ * stays disabled unless PCUEnCtrl is 1. */
 typedef struct {
     int32_t PCUEnCtrl;       /* v3 PCUEnCtrl, 0/1 */
     int32_t MaxLoadLimit;    /* v3 MaxLoadLimit, kW */

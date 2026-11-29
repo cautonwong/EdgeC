@@ -1,8 +1,8 @@
 {
-  "PCUEnCtrl": 1,
-  "PCUPowerLimit": 20.0,
   "ExpansionStart": 5,
   "MaxLoadLimit": 10,
+  "PCUEnCtrl": 1,
+  "PCUPowerLimit": 20.0,
   "adjust_period": 5,
   "ctrl_enable": 1,
   "deadband": 0.05,

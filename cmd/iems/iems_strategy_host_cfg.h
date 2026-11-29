@@ -9,12 +9,15 @@
  * config 0.
  *
  * Assembly only: the SOC-keep family comes from iems_soc_keep_cfg_apply
- * (c10a) and the period table from iems_coordinator_plan_from_ems (c3); no
- * threshold or slot rule is copied here. coord is borrowed and must already be
- * initialized; cfg is copied into out; periods stays the caller's buffer and
- * out keeps a borrowed pointer to it, so the buffer must outlive the config.
- * PF and EV stay disabled, ev_phase stays zero and beat_ms is 100 in this
- * contract until a new data point or config enables them.
+ * (c10a), the period table from iems_coordinator_plan_from_ems (c3), and PF/EV
+ * from the typed settings through v3's pf_load_config fallbacks; no threshold
+ * or slot rule is copied here. PF is enabled only when ctrl_enable == 1, EV
+ * only when PCUEnCtrl == 1; PF fields may be non-zero while disabled because
+ * the host gates on the flag, not on the values. ev_phase stays zero and
+ * beat_ms is 100 in this contract until a later slice owns them. coord is
+ * borrowed and must already be initialized; cfg is copied into out; periods
+ * stays the caller's buffer and out keeps a borrowed pointer to it, so the
+ * buffer must outlive the config.
  *
  * Failure atomicity: ABSENT and BAD_INPUT leave out byte-for-byte unchanged.
  * On BAD_INPUT the periods buffer and *period_count are not a valid result and
