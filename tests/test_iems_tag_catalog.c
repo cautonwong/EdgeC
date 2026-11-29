@@ -1,0 +1,274 @@
+#include <cmocka.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "iems_driver_adapter.h"
+#include "iems_point_model.h"
+
+typedef enum {
+    TAG_CATALOG_OK = 0,
+    TAG_CATALOG_BAD_META,       /* id=0、空 name、空 category/type、poll=0 */
+    TAG_CATALOG_DUP_ID,         /* 元数据 id 或已映射 tag 重复 */
+    TAG_CATALOG_DUP_NAME,       /* 元数据 name 重复 */
+    TAG_CATALOG_MISSING_POINT,  /* 元数据 tag 在 point model 无条目 */
+    TAG_CATALOG_MISSING_META,   /* point model 已映射 tag 无元数据 */
+    TAG_CATALOG_BAD_DENSE,      /* 已映射 dense 不在 0..15 且不是 NONE */
+    TAG_CATALOG_DUP_DENSE,      /* 已映射 dense 重复 */
+    TAG_CATALOG_HEALTH_DENSE,   /* HEALTH 条目 dense 不是 NONE */
+    TAG_CATALOG_NONHEALTH_NONE, /* 非 HEALTH 条目 dense 是 NONE */
+    TAG_CATALOG_TAG_NONE_DENSE, /* tag=NONE 的旧名条目 dense 不是 NONE */
+} tag_catalog_error_t;
+
+#define TAG_CATALOG_COUNT(array) (sizeof(array) / sizeof((array)[0]))
+
+#define META_AC(id_value, name_value)                                                           \
+    {                                                                                           \
+        .id = (id_value), .name = (name_value), .type = "FLOAT", .unit = "V", .category = "AC", \
+        .poll_interval_ms = 1000                                                                \
+    }
+
+#define META_HEALTH(id_value, name_value)                                                          \
+    {                                                                                              \
+        .id = (id_value), .name = (name_value), .type = "INT32", .unit = "", .category = "HEALTH", \
+        .poll_interval_ms = 1000                                                                   \
+    }
+
+#define POINT(name_value, tag_value, dense_value) \
+    { .name = (name_value), .tag_id = (tag_value), .dense_idx = (dense_value) }
+
+static const char *tag_catalog_error_name(tag_catalog_error_t error) {
+    switch (error) {
+        case TAG_CATALOG_OK:
+            return "OK";
+        case TAG_CATALOG_BAD_META:
+            return "BAD_META";
+        case TAG_CATALOG_DUP_ID:
+            return "DUP_ID";
+        case TAG_CATALOG_DUP_NAME:
+            return "DUP_NAME";
+        case TAG_CATALOG_MISSING_POINT:
+            return "MISSING_POINT";
+        case TAG_CATALOG_MISSING_META:
+            return "MISSING_META";
+        case TAG_CATALOG_BAD_DENSE:
+            return "BAD_DENSE";
+        case TAG_CATALOG_DUP_DENSE:
+            return "DUP_DENSE";
+        case TAG_CATALOG_HEALTH_DENSE:
+            return "HEALTH_DENSE";
+        case TAG_CATALOG_NONHEALTH_NONE:
+            return "NONHEALTH_NONE";
+        case TAG_CATALOG_TAG_NONE_DENSE:
+            return "TAG_NONE_DENSE";
+    }
+    return "UNKNOWN";
+}
+
+static tag_catalog_error_t tag_catalog_check(const edge_tag_meta_t *meta, size_t meta_len,
+                                             const iems_point_name_entry_t *points,
+                                             size_t points_len) {
+    (void)meta;
+    (void)meta_len;
+    (void)points;
+    (void)points_len;
+    return TAG_CATALOG_OK;
+}
+
+static void expect_catalog(tag_catalog_error_t want, const char *where, const edge_tag_meta_t *meta,
+                           size_t meta_len, const iems_point_name_entry_t *points,
+                           size_t points_len) {
+    tag_catalog_error_t first = tag_catalog_check(meta, meta_len, points, points_len);
+    tag_catalog_error_t again = tag_catalog_check(meta, meta_len, points, points_len);
+    if (first != want || again != first) {
+        printf("tag catalog %s: want %s, got %s (repeat %s)\n", where, tag_catalog_error_name(want),
+               tag_catalog_error_name(first), tag_catalog_error_name(again));
+    }
+    assert_int_equal(first, again);
+    assert_int_equal(first, want);
+}
+
+static void test_real_catalog(void **state) {
+    (void)state;
+    uint32_t meta_len = 0;
+    const edge_tag_meta_t *meta = iems_get_tag_metadata(&meta_len);
+    assert_non_null(meta);
+    assert_non_null(g_iems_point_names);
+
+    size_t mapped = 0;
+    size_t health = 0;
+    size_t unmapped = 0;
+    for (size_t i = 0; i < g_iems_point_names_len; i++) {
+        const iems_point_name_entry_t *entry = &g_iems_point_names[i];
+        if (entry->tag_id == IEMS_POINT_TAG_NONE) {
+            unmapped++;
+            continue;
+        }
+        if (entry->dense_idx == IEMS_POINT_DENSE_NONE) {
+            health++;
+        } else {
+            mapped++;
+        }
+    }
+    printf("%u metadata / %zu mapped / %zu health / %zu unmapped legacy\n", (unsigned)meta_len,
+           mapped, health, unmapped);
+
+    assert_int_equal(meta_len, 19u);
+    assert_int_equal(mapped, 14u);
+    assert_int_equal(health, 5u);
+    assert_int_equal(unmapped, 8u);
+
+    tag_catalog_error_t got =
+        tag_catalog_check(meta, meta_len, g_iems_point_names, g_iems_point_names_len);
+    if (got != TAG_CATALOG_OK) {
+        printf("real tag catalog: %s\n", tag_catalog_error_name(got));
+    }
+    assert_int_equal(got, TAG_CATALOG_OK);
+}
+
+static void test_dup_metadata_id(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_AC(1001, "VOLTAGE_PHASE_A"), META_AC(1001, "OTHER_NAME")};
+    const iems_point_name_entry_t points[] = {POINT("VOLTAGE_PHASE_A", 1001, 0)};
+    expect_catalog(TAG_CATALOG_DUP_ID, "dup metadata id 1001", meta, TAG_CATALOG_COUNT(meta),
+                   points, TAG_CATALOG_COUNT(points));
+}
+
+static void test_dup_point_tag(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_AC(1001, "VOLTAGE_PHASE_A")};
+    const iems_point_name_entry_t points[] = {POINT("VOLTAGE_PHASE_A", 1001, 0),
+                                              POINT("VOLTAGE_ALIAS", 1001, 1)};
+    expect_catalog(TAG_CATALOG_DUP_ID, "dup point tag 1001", meta, TAG_CATALOG_COUNT(meta), points,
+                   TAG_CATALOG_COUNT(points));
+}
+
+static void test_dup_metadata_name(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_AC(1001, "GRID_POWER"), META_AC(1002, "GRID_POWER")};
+    const iems_point_name_entry_t points[] = {POINT("GRID_POWER", 1001, 0),
+                                              POINT("GRID_POWER_B", 1002, 1)};
+    expect_catalog(TAG_CATALOG_DUP_NAME, "dup metadata name GRID_POWER", meta,
+                   TAG_CATALOG_COUNT(meta), points, TAG_CATALOG_COUNT(points));
+}
+
+static void test_bad_metadata(void **state) {
+    (void)state;
+    const edge_tag_meta_t zero_id[] = {META_AC(0, "VOLTAGE_PHASE_A")};
+    const edge_tag_meta_t empty_name[] = {META_AC(1001, "")};
+    const edge_tag_meta_t null_category[] = {{.id = 1001,
+                                              .name = "VOLTAGE_PHASE_A",
+                                              .type = "FLOAT",
+                                              .unit = "V",
+                                              .category = NULL,
+                                              .poll_interval_ms = 1000}};
+    const edge_tag_meta_t zero_poll[] = {{.id = 1001,
+                                          .name = "VOLTAGE_PHASE_A",
+                                          .type = "FLOAT",
+                                          .unit = "V",
+                                          .category = "AC",
+                                          .poll_interval_ms = 0}};
+    const iems_point_name_entry_t empty_point_name[] = {POINT("", 1001, 0)};
+
+    expect_catalog(TAG_CATALOG_BAD_META, "metadata id 0", zero_id, TAG_CATALOG_COUNT(zero_id), NULL,
+                   0);
+    expect_catalog(TAG_CATALOG_BAD_META, "metadata name empty", empty_name,
+                   TAG_CATALOG_COUNT(empty_name), NULL, 0);
+    expect_catalog(TAG_CATALOG_BAD_META, "metadata category NULL", null_category,
+                   TAG_CATALOG_COUNT(null_category), NULL, 0);
+    expect_catalog(TAG_CATALOG_BAD_META, "metadata poll 0", zero_poll, TAG_CATALOG_COUNT(zero_poll),
+                   NULL, 0);
+    expect_catalog(TAG_CATALOG_BAD_META, "point name empty", NULL, 0, empty_point_name,
+                   TAG_CATALOG_COUNT(empty_point_name));
+}
+
+static void test_metadata_tag_missing_from_points(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_AC(1001, "VOLTAGE_PHASE_A"), META_AC(1999, "EXTRA_POINT")};
+    const iems_point_name_entry_t points[] = {POINT("VOLTAGE_PHASE_A", 1001, 0)};
+    expect_catalog(TAG_CATALOG_MISSING_POINT, "metadata tag 1999 has no point", meta,
+                   TAG_CATALOG_COUNT(meta), points, TAG_CATALOG_COUNT(points));
+}
+
+static void test_point_tag_missing_from_metadata(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_AC(1001, "VOLTAGE_PHASE_A")};
+    const iems_point_name_entry_t points[] = {POINT("VOLTAGE_PHASE_A", 1001, 0),
+                                              POINT("EXTRA_POINT", 1999, 1)};
+    expect_catalog(TAG_CATALOG_MISSING_META, "point tag 1999 has no metadata", meta,
+                   TAG_CATALOG_COUNT(meta), points, TAG_CATALOG_COUNT(points));
+}
+
+static void test_bad_dense(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_AC(1001, "VOLTAGE_PHASE_A")};
+    const iems_point_name_entry_t points[] = {POINT("VOLTAGE_PHASE_A", 1001, 16)};
+    expect_catalog(TAG_CATALOG_BAD_DENSE, "mapped dense 16", meta, TAG_CATALOG_COUNT(meta), points,
+                   TAG_CATALOG_COUNT(points));
+}
+
+static void test_dup_dense(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_AC(1001, "VOLTAGE_PHASE_A"),
+                                    META_AC(1002, "CURRENT_PHASE_A")};
+    const iems_point_name_entry_t points[] = {POINT("VOLTAGE_PHASE_A", 1001, 2),
+                                              POINT("CURRENT_PHASE_A", 1002, 2)};
+    expect_catalog(TAG_CATALOG_DUP_DENSE, "two tags at dense 2", meta, TAG_CATALOG_COUNT(meta),
+                   points, TAG_CATALOG_COUNT(points));
+}
+
+static void test_health_dense(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_HEALTH(9001, "EMS_POWER")};
+    const iems_point_name_entry_t points[] = {POINT("EMS.EMSPower", 9001, 4)};
+    expect_catalog(TAG_CATALOG_HEALTH_DENSE, "HEALTH tag 9001 at dense 4", meta,
+                   TAG_CATALOG_COUNT(meta), points, TAG_CATALOG_COUNT(points));
+}
+
+static void test_nonhealth_none(void **state) {
+    (void)state;
+    const edge_tag_meta_t meta[] = {META_AC(1001, "VOLTAGE_PHASE_A")};
+    const iems_point_name_entry_t points[] = {
+        POINT("VOLTAGE_PHASE_A", 1001, IEMS_POINT_DENSE_NONE)};
+    expect_catalog(TAG_CATALOG_NONHEALTH_NONE, "AC tag 1001 dense NONE", meta,
+                   TAG_CATALOG_COUNT(meta), points, TAG_CATALOG_COUNT(points));
+}
+
+static void test_tag_none_dense(void **state) {
+    (void)state;
+    const iems_point_name_entry_t points[] = {
+        POINT("LC1.PCS.SmokeDetectStatus", IEMS_POINT_TAG_NONE, 3)};
+    expect_catalog(TAG_CATALOG_TAG_NONE_DENSE, "legacy name with dense 3", NULL, 0, points,
+                   TAG_CATALOG_COUNT(points));
+}
+
+static void test_tag_none_legacy_ok(void **state) {
+    (void)state;
+    const iems_point_name_entry_t points[] = {
+        POINT("LC1.PCS.SmokeDetectStatus", IEMS_POINT_TAG_NONE, IEMS_POINT_DENSE_NONE)};
+    expect_catalog(TAG_CATALOG_OK, "legacy name without dense", NULL, 0, points,
+                   TAG_CATALOG_COUNT(points));
+}
+
+int main(void) {
+    const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_real_catalog),
+        cmocka_unit_test(test_dup_metadata_id),
+        cmocka_unit_test(test_dup_point_tag),
+        cmocka_unit_test(test_dup_metadata_name),
+        cmocka_unit_test(test_bad_metadata),
+        cmocka_unit_test(test_metadata_tag_missing_from_points),
+        cmocka_unit_test(test_point_tag_missing_from_metadata),
+        cmocka_unit_test(test_bad_dense),
+        cmocka_unit_test(test_dup_dense),
+        cmocka_unit_test(test_health_dense),
+        cmocka_unit_test(test_nonhealth_none),
+        cmocka_unit_test(test_tag_none_dense),
+        cmocka_unit_test(test_tag_none_legacy_ok),
+    };
+    return cmocka_run_group_tests(tests, NULL, NULL);
+}
