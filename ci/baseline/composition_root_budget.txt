@@ -43,7 +43,9 @@ cmd/edge_mcp_server/main.c|184
 #   assemble 保持 < 200 行（SRP 门禁）。
 # 2026-11-27: cmd/iems/iems_app.c 632 -> 690；P1-07a typed lc loader 与 P1-08a shadow/REST 写策略
 #   注入接入组合根；SRP 重构把 config-dir 加载块抽成 _load_startup_configs，assemble 保持 < 200 行。
-cmd/iems/iems_app.c|690
+# 2026-11-29: cmd/iems/iems_app.c 690 -> 792；c10 observe-only host assembly 与 100 ms timer
+#   接线接入组合根；装配抽成 _assemble_observe，assemble 保持 < 200 行（SRP 门禁）。
+cmd/iems/iems_app.c|792
 cmd/iems/iems_north_listener.c|170
 # 2026-11-19: cmd/iems/iems_north_iec104.c 基线 203；IEC104 TCP 监听 + 从站 source ops 接线适配器。
 # 2026-11-22: cmd/iems/iems_north_iec104.c 203 -> 180；既有改动缩小了根，刷新基线（只降不升）。

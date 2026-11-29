@@ -428,6 +428,41 @@ static int _load_startup_configs(iems_app_t* app, const char* config_dir) {
     return 0;
 }
 
+/* c10-observe: build the one strategy host and its read port. The caller
+ * aborts boot on failure; observe never writes control. */
+static int _assemble_observe(iems_app_t* app) {
+    if (!app->pcs_settings.ems_present) {
+        LOG_INFO(LOG_CAT_CORE, "IEMS observe: ems absent; observe disabled");
+        return 0;
+    }
+    iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS];
+    size_t period_count = 0;
+    iems_strategy_host_config_t host_cfg;
+    if (iems_strategy_host_cfg_from_ems(
+            iems_node_get_coordinator(app->node), &app->pcs_settings.ems, true, periods,
+            IEMS_MAX_SCHEDULE_SLOTS, &period_count, &host_cfg) != IEMS_HOST_CFG_OK) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS observe: EMS to host config failed; boot aborted");
+        return -1;
+    }
+    const char* host_err = NULL;
+    app->observe_host =
+        iems_strategy_host_create_in(&app->observe_host_storage, &host_cfg, &host_err);
+    if (!app->observe_host) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS observe: strategy host create failed (%s); boot aborted",
+                  host_err ? host_err : "unknown");
+        return -1;
+    }
+    const iems_sample_cfg_t sample_cfg = iems_observe_sample_cfg_default();
+    if (iems_observe_init(&app->observe, app->observe_host,
+                          (iems_sample_read_port_t){iems_observe_read_shadow, app->hub},
+                          &sample_cfg) != IEMS_OBSERVE_OK) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS observe: init rejected the sample config; boot aborted");
+        return -1;
+    }
+    LOG_INFO(LOG_CAT_CORE, "IEMS observe: strategy host assembled (observe only)");
+    return 0;
+}
+
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     if (!loop) return NULL;
 
@@ -523,37 +558,9 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         }
     }
 
-    if (app->pcs_settings.ems_present) {
-        iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS];
-        size_t period_count = 0;
-        iems_strategy_host_config_t host_cfg;
-        if (iems_strategy_host_cfg_from_ems(
-                iems_node_get_coordinator(app->node), &app->pcs_settings.ems, true, periods,
-                IEMS_MAX_SCHEDULE_SLOTS, &period_count, &host_cfg) != IEMS_HOST_CFG_OK) {
-            LOG_ERROR(LOG_CAT_CORE, "IEMS observe: EMS to host config failed; boot aborted");
-            iems_app_destroy(app);
-            return NULL;
-        }
-        const char* host_err = NULL;
-        app->observe_host =
-            iems_strategy_host_create_in(&app->observe_host_storage, &host_cfg, &host_err);
-        if (!app->observe_host) {
-            LOG_ERROR(LOG_CAT_CORE, "IEMS observe: strategy host create failed (%s); boot aborted",
-                      host_err ? host_err : "unknown");
-            iems_app_destroy(app);
-            return NULL;
-        }
-        const iems_sample_cfg_t sample_cfg = iems_observe_sample_cfg_default();
-        if (iems_observe_init(&app->observe, app->observe_host,
-                              (iems_sample_read_port_t){iems_observe_read_shadow, app->hub},
-                              &sample_cfg) != IEMS_OBSERVE_OK) {
-            LOG_ERROR(LOG_CAT_CORE, "IEMS observe: init rejected the sample config; boot aborted");
-            iems_app_destroy(app);
-            return NULL;
-        }
-        LOG_INFO(LOG_CAT_CORE, "IEMS observe: strategy host assembled (observe only)");
-    } else {
-        LOG_INFO(LOG_CAT_CORE, "IEMS observe: ems absent; observe disabled");
+    if (_assemble_observe(app) != 0) {
+        iems_app_destroy(app);
+        return NULL;
     }
 
     app->stream_eng =
