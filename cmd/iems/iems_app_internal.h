@@ -1,8 +1,3 @@
-/**
- * @file iems_app_internal.h
- * @brief Private iems_app state shared by the assembler and the lifecycle module.
- */
-
 #ifndef IEMS_APP_INTERNAL_H
 #define IEMS_APP_INTERNAL_H
 
@@ -73,14 +68,11 @@ struct iems_app_s {
     bool poll_initialized;
     iems_internal_bus_t internal_bus;
 
-    /* P6-02b: 硬件健康门控（1s 读 /proc/stat、/proc/meminfo、statvfs） */
     iems_health_monitor_t health;
     iems_health_linux_source_t health_linux;
 
-    /* P2-02a: 转换后的 PCS/EMS 设置（启动期加载，只读 getter 暴露） */
     iems_pcs_settings_t pcs_settings;
 
-    /* P1-07a: per-LC 点位覆盖（与 device/port 同一个 EDGE_CONFIG_DIR） */
     iems_lc_user_cfgs_t lc_user_cfgs;
 
     bool buses_attempted;

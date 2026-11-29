@@ -78,7 +78,6 @@ static void _monitor_shadow_tick(uv_timer_t *handle) {
 int iems_app_start(iems_app_t *app) {
     if (!app || app->started) return -1;
 
-    // 南向总线只由组合根连一次;没走过那一步就启动 = 半装配,拒绝起
     if (!app->buses_attempted) {
         LOG_ERROR(LOG_CAT_CORE,
                   "IEMS start: iems_app_connect_buses() was never called; southbound buses are "
@@ -99,7 +98,7 @@ int iems_app_start(iems_app_t *app) {
 
     uv_timer_init(app->loop, &app->timer_monitor);
     app->timer_monitor.data = app;
-    app->monitor_initialized = true;  // 此刻起 destroy 必须关掉这个已 uv_init 的 timer
+    app->monitor_initialized = true;
     uv_timer_start(&app->timer_monitor, _monitor_shadow_tick, 1000, 1000);
 
     iems_internal_bus_start(&app->internal_bus, app->loop, app->hub);
@@ -203,8 +202,6 @@ void iems_app_destroy(iems_app_t *app) {
         app->hub = NULL;
     }
 
-    /* Wiring links, health/poll/orchestrator timers and the app_runtime live
-     * in this allocation; the loop must finish their closes before it goes. */
     _drain_closing_handles(app->loop);
 
     iems_app_owner_release(app);

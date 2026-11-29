@@ -549,7 +549,6 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->reconcile_initialized = true;
 
     if (_assemble_management_plane(app, cfg) != 0) {
-        /* 管理面起不来就是启动失败;具体绑定错误已由 rest_server 打印。 */
         iems_app_destroy(app);
         return NULL;
     }

@@ -1,12 +1,3 @@
-/**
- * @file test_iems_app_teardown.c
- * @brief P5-03b c13: app teardown leaves no loop handles; one live app per process.
- *
- * A1/A2 walk the loop after destroy; A3/A4 cover the stop-before-start and boot
- * failure paths; A5 the repeated destroy; A9/A10 the process singleton and the
- * second start; A11 destroy then assemble on the same loop.
- */
-
 #include <cmocka.h>
 #include <dirent.h>
 #include <errno.h>
@@ -244,8 +235,6 @@ static void test_a4_boot_failure_leaves_no_handles(void **state) {
     char shm[64];
     snprintf(shm, sizeof(shm), "c13a4_%d", (int)getpid());
 
-    /* Late failure: everything up to the REST listener is built, the bind fails
-     * and the assembler must tear its own half-built app down. */
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
     uv_tcp_t blocker;
@@ -260,7 +249,6 @@ static void test_a4_boot_failure_leaves_no_handles(void **state) {
     for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
     assert_loop_closable(&loop);
 
-    /* Early failure: the config loader rejects the boot before the REST step. */
     char ems[512];
     snprintf(ems, sizeof(ems), "%s/ems_cfg.json", g_root);
     FILE *f = fopen(ems, "wb");
@@ -440,7 +428,7 @@ static void test_a10_second_start_rejected(void **state) {
     run_loop_for(&loop, 250);
     printf("A10 observe ticks after rejected start: %llu -> %llu\n", (unsigned long long)ticks,
            (unsigned long long)obs->counters.ticks);
-    assert_true(obs->counters.ticks > ticks); /* the first start's timer still fires */
+    assert_true(obs->counters.ticks > ticks);
     iems_app_destroy(app);
     assert_loop_closable(&loop);
 }
