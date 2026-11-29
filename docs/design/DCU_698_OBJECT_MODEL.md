@@ -156,10 +156,10 @@ A.9 控制族的 8 个 OI（`0x8001` A2..A5 只读、`0x8100/8101/8102/8103` A2 
 | 类 | 等级 | 实际落点 / 说明 |
 | --- | --- | --- |
 | 1 电能量 | read | `dcu_698_var.c`（2000.. 变量族） |
-| 2 最大需量 | DAR | 对象行 1010–1013，无掩码 → DAR 5；无来源 |
+| 2 最大需量 | read（槽位 0） | `dcu_698_demand.c` `dcu_698_demand_read_axdr`；1010–1013 行挂 `.read_axdr` 与 A2 掩码，A1/A3 回 DAR 5、A4+ 回 DAR 4；槽位 0 为终端计量点，数据由 `cmd/dcu/dcu_node.c` 采样缝 `dcu_698_demand_ingest` 注入；见 `docs/evidence/DCU-D5-01c/` |
 | 3 分相变量 | read | `dcu_698_var.c` |
 | 4 功率 | read | `dcu_698_var.c` |
-| 5 谐波 | DAR | 200D/200E 对象行（`object_model.c:183-184`，IC_HARMONIC=5），无 attr_mask，无来源 → DAR 5 |
+| 5 谐波 | read（按相） | `dcu_698_harmonic.c` `dcu_698_harmonic_read_axdr`；200D/200E 的 A2/A3/A4 编码 array[30]（0.01%，2..31 次），未采样或 A1/A5/A6 回 DAR 5、A7+ 回 DAR 4，不伪造零数组；采样经 `dcu_698_harmonic_update` 端口注入，无真实 ADC 源；见 `docs/evidence/DCU-D5-02b/` |
 | 6 数据变量 | read | `dcu_698_var.c` |
 | 7 事件对象 | DAR（3009/300C/3011/3013） | `3009/300C/3011/3013` 对象行（`dcu_698_object_model.c`，`IC_EVENT`=7，空掩码）并进 ACL（`dcu_698_appconn.c`，A1..A10 只读、0 方法）；无事件引擎/生产者 → 经驱动 GET A1..A10 越过 ACL 到 resolver 如实回 DAR 5，A11 在 ACL 回 DAR 3（resolver 回 DAR 4），SET 回 DAR 3；方法 1/2/4/5 在 `dcu_698_call` 回 DAR 5、方法 3/6 回 DAR 4；其余 Class 7 目录 OI 仍无对象行（resolver DAR 6，主站 ACL DAR 3）；见 `docs/evidence/DCU-D3-08b/` |
 | 8 参数变量 | full（白名单） | `dcu_698_param.c`；4000–4004、401C–4021；`dcu_params`/审计。A.9 控制族里 IC 8 的七个 OI 也在本类（698_parsed 8756/8821/8822/8824/8931/8932/8933，对象行 IC_PARAM，落点 `dcu_698_axdr.c`），均已按只读进 Class 20 ACL（`dcu_698_appconn.c`）：8001（A2..A5 只读）与 8100/8101/8102（A2 只读）主站 GET 越过 ACL 到 resolver 回 DAR 2、SET 回 DAR 3；810E/810F/8110 在 ACL 仅保留 0 属性存在性（主站访问 DAR 3），类定义但实例未声明 → resolver 回 DAR 5（单测 test_dcu_698_axdr.c:2207 断言 810E0200） |
@@ -168,9 +168,9 @@ A.9 控制族的 8 个 OI（`0x8001` A2..A5 只读、`0x8100/8101/8102/8103` A2 
 | 11 集合类 | full / DAR | `dcu_698_class_acq.c`、`dcu_698_scheme_axdr.c`、`dcu_698_rules.c`：6014/6016/6018/601A/601C/601E/6032/6034 与 6002 均 IC_COLLECTION（6032 A2 仍回 DAR 2）；6000 的 A.7 偏差（标准 11、产品 10，reconciliation:48）；6001 是 IC 8。A.8 的 7000（`OI_FILE_SET`）与 7010（`OI_SCRIPT_SET`）只有对象行与只读 ACL（空掩码）：7010 A2 在 `dcu_north_resolve_axdr` 回 DAR 5，7000 方法 127–129 与 7010 方法 127–130 在 `dcu_698_check_call` 回 DAR 5，类未定义回 DAR 4，主站未在 ACL 先回 DAR 3；无文件/脚本集合存储，不返回空集合或伪造元素；见 `docs/evidence/DCU-D5-03/` |
 | 12 脉冲计量 | DAR | 2401 对象行（`dcu_698_object_model.c`，IC_PULSE=12，空掩码）并进 ACL（`dcu_698_appconn.c`，属性 1..15 只读、方法 1..4）；无脉冲量来源 → resolver 对表157 定义的 A1..A19 回 DAR 5、A20 回 DAR 4；16/17 的归属在表157/158 之间冲突（`698_parsed.md:4365-4366` vs `:4423-4425`），按类定义表157 记为已定义但 ACL 不广告（HOLD，主站先 DAR 3）；A18/A19 仍不广告（ACL 只放 1..15，schema 已支持到 18）；方法与 SET 不伪造成功；见 `docs/evidence/DCU-D5-04/` |
 | 13 控制 | read/DAR | `dcu_698_class_control.c`、`dcu_698_axdr.c`；8000（A.9 IC 8、产品偏差 13，reconciliation:76）只读 A2/A4/A5 DAR 2（无继电器来源，D4-02a），方法 129–131 无继电器 OAD→表地址映射 → DAR 2；8103（A.9 IC 13）已进 Class 20 ACL（A2 只读，0 方法），主站 GET 越过 ACL 到 resolver 回 DAR 2，SET 回 DAR 3 |
-| 14 区间统计 | DAR | 2100–2104 对象行（`dcu_698_object_model.c`，IC_INTERVAL_STAT=14，空掩码）并进 ACL（`dcu_698_appconn.c`，属性 1..3 只读、方法 1..4）；无统计生产者，resolver 回 DAR 5、类未定义 DAR 4（主站先被 ACL 拒为 DAR 3）；方法与 SET 不伪造成功；见 `docs/evidence/DCU-D5-05/` |
-| 15 累加平均 | DAR | 2110–2114 对象行（IC_AVERAGE=15，空掩码）并进 ACL（属性 1..3 只读、方法 1..4）；无生产者 → resolver DAR 5/4、主站未广告先 DAR 3；不伪造统计值 |
-| 16 极值工具 | DAR | 2120–2124 对象行（IC_EXTREMUM=16，空掩码）并进 ACL（属性 1..3 只读、方法 1..4）；无生产者 → resolver DAR 5/4、主站未广告先 DAR 3；`_class_max_method` 按表 171 修正为 4 |
+| 14 区间统计 | read | `dcu_698_stat.c`；2100–2104 行挂 A2 与 M1/M3/M4 表驱动；样本由 `cmd/dcu/dcu_node.c` 采样缝 `dcu_698_stat_ingest` 注入（槽位 0）；未配置条目返回空数组 `01 00`；见 `docs/evidence/DCU-D5-05b/`、`docs/evidence/DCU-D3-07c/` |
+| 15 累加平均 | read | `dcu_698_stat.c`；2110–2114 同上（A2 + M1/M3/M4）；未配置条目返回空数组 |
+| 16 极值工具 | read | `dcu_698_stat.c`；2120–2124 同上（A2 + M1/M3/M4）；`_class_max_method` 按表 171 修正为 4 |
 | 17 显示 | DAR | F300/F301 对象行（`dcu_698_object_model.c`，IC_DISPLAY=17，空掩码）并进 ACL（`dcu_698_appconn.c`，属性 2..4 只读、方法 1..6）；无显示配置来源 → resolver DAR 5/4、主站未广告属性先 DAR 3；方法与 SET 不伪造成功；见 `docs/evidence/DCU-D5-06/` |
 | 18 文件传输 | DAR | F000/F001/F002 对象行（`dcu_698_object_model.c`，IC_FILE_TRANSFER=18，空掩码；`k_oi_max_attr` 登记 F000 A1..A5、F001/F002 A1..A4）并进 ACL（`dcu_698_appconn.c`：F000 A1..A5、F001/F002 A1..A4 只读，F000/F002 方法 1..8、F001 方法 1..10）；无文件传输/DFU 来源 → resolver 对已定义属性与方法回 DAR 5、类/OI 未定义回 DAR 4；F001 方法 9/10 已广告，主站 ACTION 回 DAR 5；SET 回 DAR 3；不伪造传输结果；见 `docs/evidence/DCU-D4-06/` |
 | 19 设备管理 | DAR | 4300/4307–4309 对象行（`dcu_698_object_model.c`，IC_DEVICE_MGMT=19，空掩码）并进 ACL（`dcu_698_appconn.c`，A1..A10 只读、方法 1..6）；无设备描述/版本/复位/初始化端口 → resolver 对表178 定义的 A1..A10 回 DAR 5、A11 回 DAR 4；方法 1..6 回 DAR 5（绝不执行复位/数据初始化/恢复出厂/事件初始化/需量初始化）；4307..4309 的 127..129 已计入定义并进入 ACL，主站 ACTION 回 DAR 5；SET 回 DAR 3；见 `docs/evidence/DCU-D4-04/` |
