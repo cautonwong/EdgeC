@@ -8,7 +8,11 @@
 - **生产落盘路径必须经过该缝**：poller 的 `sink_ops.record_telemetry` 是生产唯一写入点（`dcu_poller.c` 里只有这一处调用）。
   把 `poller_sink_ops_t.ctx` 从 `&node->storage` 改为 `node`，并新增
   `static int _node_record_telemetry(void *ctx, const char *addr, uint32_t device_id, uint32_t tag_id, double val)`：
-  先 `dcu_storage_write_telemetry`，写成功再 `_node_ingest_sample(node, device_id, tag_id, val, time(NULL))`。
+  先 `dcu_storage_write_telemetry(&node->storage, ...)`，写成功再
+  `_node_ingest_sample(node, device_id, tag_id, val, (uint64_t)time(NULL))`。
+  同一 sink 的 `commit_batch` 共用 `ctx`，必须同步改为
+  `static int _node_commit_batch(void *ctx)`，内部调用 `dcu_storage_flush(&((dcu_node_t *)ctx)->storage)`，
+  否则批量提交会把 `dcu_node_t *` 当 `dcu_storage_t *` 用。
   **不改 `dcu_poller.c` 的回调线程模型与函数签名**。
 - **测试/聚合入口复用同一缝**：`dcu_node_feed_meter_reading` 在原有持久化与 DataHub 发布之后调用
   `_node_ingest_sample`；原有返回值、持久化与发布语义不变。
