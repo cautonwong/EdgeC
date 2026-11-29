@@ -2424,12 +2424,13 @@ static void test_archive_config_short_buffer_dar2(void **state) {
     dcu_inventory_destroy(&inv);
 }
 
-/* 3009/300C/3011/3013 为 Class 7 空掩码骨架：类定义属性回 DAR 5，越界属性回 DAR 4。 */
+/* 3009/300C/3013 为 Class 7 空掩码骨架：类定义属性回 DAR 5，越界属性回 DAR 4。
+ * 3011 已挂 A2 编码器，未绑实例时按空实例回 DAR 6。 */
 static void test_event_catalog_ois_without_instance(void **state) {
     (void)state;
     dcu_698_object_model_reset();
     init_product_model();
-    const uint16_t class7_ois[] = {0x3009u, 0x300Cu, 0x3011u, 0x3013u};
+    const uint16_t class7_ois[] = {0x3009u, 0x300Cu, 0x3013u};
     uint8_t buf[EDGE_SLAVE_AXDR_MAX];
     size_t len = 0;
     for (size_t i = 0; i < sizeof(class7_ois) / sizeof(class7_ois[0]); i++) {
@@ -2440,6 +2441,10 @@ static void test_event_catalog_ois_without_instance(void **state) {
         assert_int_equal(dcu_north_resolve_axdr(NULL, oad_a11, buf, sizeof(buf), &len),
                          EDGE_SLAVE_SRC_UNDEFINED);
     }
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110200u, buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_NOT_FOUND);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110B00u, buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_north_resolve_axdr(NULL, 0x300B0200u, buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
 }

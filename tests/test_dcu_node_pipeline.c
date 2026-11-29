@@ -16,6 +16,7 @@
 
 #include "dcu_698_axdr.h"
 #include "dcu_698_demand.h"
+#include "dlt698_codec.h"
 #include "dcu_698_outage_bridge.h"
 #include "dcu_698_stat.h"
 #include "dcu_node.h"
@@ -249,12 +250,151 @@ static void test_monotonic_clock_civil_fallback(void **state) {
     unlink(db_path);
 }
 
+/* 表49 date_time_s 布局：tag + 年(2) + 月 + 日 + 时 + 分 + 秒。期望值由标准构造，
+ * 不读被测编码器的输出。 */
+static size_t put_expected_stamp(uint8_t *out, size_t off, uint64_t epoch_s) {
+    time_t t = (time_t)epoch_s;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    int year = tm.tm_year + 1900;
+    out[off++] = DLT698_TAG_DATE_TIME_S;
+    out[off++] = (uint8_t)((unsigned)year >> 8);
+    out[off++] = (uint8_t)year;
+    out[off++] = (uint8_t)(tm.tm_mon + 1);
+    out[off++] = (uint8_t)tm.tm_mday;
+    out[off++] = (uint8_t)tm.tm_hour;
+    out[off++] = (uint8_t)tm.tm_min;
+    out[off++] = (uint8_t)tm.tm_sec;
+    return off;
+}
+
+/* 表3301 标准事件记录单元：序号, 发生, 结束, NULL 源, 空上报状态。 */
+static size_t put_expected_unit(uint8_t *out, size_t off, uint16_t index, uint64_t start_s,
+                                bool active, uint64_t end_s) {
+    out[off++] = 0x02; /* structure */
+    out[off++] = 0x05;
+    out[off++] = 0x06; /* double-long-unsigned */
+    out[off++] = 0x00;
+    out[off++] = 0x00;
+    out[off++] = (uint8_t)(index >> 8);
+    out[off++] = (uint8_t)index;
+    off = put_expected_stamp(out, off, start_s);
+    if (active) {
+        out[off++] = DLT698_TAG_DATE_TIME_S;
+        for (int i = 0; i < 7; i++) out[off++] = 0xFF; /* 表49 非法时标 */
+    } else {
+        off = put_expected_stamp(out, off, end_s);
+    }
+    out[off++] = 0x00; /* 发生源 NULL */
+    out[off++] = 0x01; /* 上报状态 array(0) */
+    out[off++] = 0x00;
+    return off;
+}
+
+static void test_outage_3011_event_records(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    char db_file[96];
+    const char *db_path = unique_db_path(db_file, sizeof(db_file), "test_dcu_pipeline_3011");
+    unlink(db_path);
+    void *node_mem = NULL;
+    dcu_node_t *node = make_node(loop, db_path, &node_mem);
+    assert_non_null(node);
+
+    dcu_inventory_t *inv = dcu_node_get_inventory(node);
+    assert_int_equal(dcu_inventory_add(inv, "10000001", "DLT698", 9600, 1), 0);
+
+    uint8_t buf[256];
+    size_t len = 0;
+
+    /* 空表：array(0) = 01 00。 */
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110200u, buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, 2);
+    assert_int_equal(buf[0], 0x01);
+    assert_int_equal(buf[1], 0x00);
+
+    /* 非 A2：类定义未实现 DAR 5，未定义 DAR 4。 */
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110300u, buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110900u, buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110B00u, buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_UNDEFINED);
+
+    const uint64_t base_s = UINT64_C(1700000000);
+    const uint64_t start_s = base_s + 12;   /* C 相也失压，形成全停电边沿 */
+    const uint64_t recover_s = base_s + 20; /* A 相恢复，离开全停电 */
+    const uint64_t start2_s = base_s + 32;  /* 第二次全停电 */
+
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", OAD_VOLTAGE, 0.0,
+                                                 (base_s + 10) * UINT64_C(1000000000)),
+                     0);
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", TAG_VOLTAGE_B, 0.0,
+                                                 (base_s + 11) * UINT64_C(1000000000)),
+                     0);
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", TAG_VOLTAGE_C, 0.0,
+                                                 start_s * UINT64_C(1000000000)),
+                     0);
+
+    uint8_t want[256];
+    size_t want_len = 0;
+    want[want_len++] = 0x01; /* array */
+    want[want_len++] = 0x01;
+    want_len = put_expected_unit(want, want_len, 1, start_s, true, 0);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110200u, buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, want_len);
+    assert_memory_equal(buf, want, want_len);
+
+    /* 恢复：同一记录的结束时间变为真实时标。 */
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", OAD_VOLTAGE, 220.0,
+                                                 recover_s * UINT64_C(1000000000)),
+                     0);
+    want_len = 0;
+    want[want_len++] = 0x01;
+    want[want_len++] = 0x01;
+    want_len = put_expected_unit(want, want_len, 1, start_s, false, recover_s);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110200u, buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, want_len);
+    assert_memory_equal(buf, want, want_len);
+
+    /* 其余两相恢复是稳态，不追加记录。 */
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", TAG_VOLTAGE_B, 220.0,
+                                                 (base_s + 21) * UINT64_C(1000000000)),
+                     0);
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", TAG_VOLTAGE_C, 220.0,
+                                                 (base_s + 22) * UINT64_C(1000000000)),
+                     0);
+
+    /* 第二次停电：新记录在 records[0]，index=2；旧记录保留其结束时间。 */
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", OAD_VOLTAGE, 0.0,
+                                                 (base_s + 30) * UINT64_C(1000000000)),
+                     0);
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", TAG_VOLTAGE_B, 0.0,
+                                                 (base_s + 31) * UINT64_C(1000000000)),
+                     0);
+    assert_int_equal(dcu_node_feed_meter_reading(node, "10000001", TAG_VOLTAGE_C, 0.0,
+                                                 start2_s * UINT64_C(1000000000)),
+                     0);
+    want_len = 0;
+    want[want_len++] = 0x01;
+    want[want_len++] = 0x02;
+    want_len = put_expected_unit(want, want_len, 2, start2_s, true, 0);
+    want_len = put_expected_unit(want, want_len, 1, start_s, false, recover_s);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110200u, buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, want_len);
+    assert_memory_equal(buf, want, want_len);
+
+    dcu_node_destroy(node);
+    free(node_mem);
+    unlink(db_path);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_sink_path_stats_and_soe, setup, teardown),
         cmocka_unit_test_setup_teardown(test_feed_path_demand_window, setup, teardown),
         cmocka_unit_test_setup_teardown(test_non_slot0_isolation, setup, teardown),
         cmocka_unit_test_setup_teardown(test_monotonic_clock_civil_fallback, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_outage_3011_event_records, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

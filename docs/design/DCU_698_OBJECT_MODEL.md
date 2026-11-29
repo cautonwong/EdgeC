@@ -161,7 +161,7 @@ A.9 控制族的 8 个 OI（`0x8001` A2..A5 只读、`0x8100/8101/8102/8103` A2 
 | 4 功率 | read | `dcu_698_var.c` |
 | 5 谐波 | read（按相） | `dcu_698_harmonic.c` `dcu_698_harmonic_read_axdr`；200D/200E 的 A2/A3/A4 编码 array[30]（0.01%，2..31 次），未采样或 A1/A5/A6 回 DAR 5、A7+ 回 DAR 4，不伪造零数组；采样经 `dcu_698_harmonic_update` 端口注入，无真实 ADC 源；见 `docs/evidence/DCU-D5-02b/` |
 | 6 数据变量 | read | `dcu_698_var.c` |
-| 7 事件对象 | DAR（3009/300C/3011/3013） | `3009/300C/3011/3013` 对象行（`dcu_698_object_model.c`，`IC_EVENT`=7，空掩码）并进 ACL（`dcu_698_appconn.c`，A1..A10 只读、0 方法）；无事件引擎/生产者 → 经驱动 GET A1..A10 越过 ACL 到 resolver 如实回 DAR 5，A11 在 ACL 回 DAR 3（resolver 回 DAR 4），SET 回 DAR 3；方法 1/2/4/5 在 `dcu_698_call` 回 DAR 5、方法 3/6 回 DAR 4；其余 Class 7 目录 OI 仍无对象行（resolver DAR 6，主站 ACL DAR 3）；见 `docs/evidence/DCU-D3-08b/` |
+| 7 事件对象 | read（3011 A2）/ DAR（3009/300C/3013） | `3009/300C/3011/3013` 对象行（`dcu_698_object_model.c`，`IC_EVENT`=7）并进 ACL（`dcu_698_appconn.c`，A1..A10 只读、0 方法）；3011 挂 `.read_axdr = dcu_698_event_3011_encode_axdr` 与 A2 掩码，A2 编码表3301 标准事件记录单元（空表 `01 00`），记录由 `cmd/dcu/dcu_node.c` 采样缝在全停电边沿追加（发生/恢复，槽位 0），聚合根绑定实例；3009/300C/3013 仍空掩码 → GET 越过 ACL 到 resolver 回 DAR 5（3011 未绑实例时 A2 回 DAR 6）；A11 在 ACL 回 DAR 3（resolver 回 DAR 4），SET 回 DAR 3；方法 1/2/4/5 在 `dcu_698_call` 回 DAR 5、方法 3/6 回 DAR 4；其余 Class 7 目录 OI 仍无对象行（resolver DAR 6，主站 ACL DAR 3）；见 `docs/evidence/DCU-D3-08b/`、`docs/evidence/DCU-D3-07d/` |
 | 8 参数变量 | full（白名单） | `dcu_698_param.c`；4000–4004、401C–4021；`dcu_params`/审计。A.9 控制族里 IC 8 的七个 OI 也在本类（698_parsed 8756/8821/8822/8824/8931/8932/8933，对象行 IC_PARAM，落点 `dcu_698_axdr.c`），均已按只读进 Class 20 ACL（`dcu_698_appconn.c`）：8001（A2..A5 只读）与 8100/8101/8102（A2 只读）主站 GET 越过 ACL 到 resolver 回 DAR 2、SET 回 DAR 3；810E/810F/8110 在 ACL 仅保留 0 属性存在性（主站访问 DAR 3），类定义但实例未声明 → resolver 回 DAR 5（单测 test_dcu_698_axdr.c:2207 断言 810E0200） |
 | 9 冻结数据 | full (5000–5007) | `dcu_698_freeze.{c,h}`、`dcu_698_freeze_cfg.{c,h}`、`dcu_698_record.c`；5008–5011 只有对象行 |
 | 10 采集监控 | full | `dcu_698_class_acq.c`、`dcu_698_scheme_axdr.c`、`dcu_698_rules.c` |
@@ -225,10 +225,11 @@ Class 24 标准名单是 3000–3008（3006 断流、3007 功率反向、3008 �
 A2 关联 OAD 数组、A3 四表计数、A4、A6、A11/A12/A14；A5 因结构随 OI 变化且未存储
 回 DAR 5；`300B` 已是空掩码对象行（`IC_SUB_EVENT`，不挂实例）：标准定义 A5..A9，ACL 只读广告
 5..9，GET A5..A9 越过 ACL 到 resolver 回 DAR 5、A15 未广告主站先回 DAR 3（resolver 回 DAR 4），
-SET 回 DAR 3；事件处理器先看掩码再看实例，不因实例为空回 DAR 6，也不伪造事件记录。Class 7 的 `3009/300C/3011/3013`
+SET 回 DAR 3；事件处理器先看掩码再看实例，不因实例为空回 DAR 6，也不伪造事件记录。Class 7 的 `3009/300C/3013`
 已登记为空掩码对象行（`IC_EVENT`）并按 A1..A10 只读、0 方法进 Class 20 ACL：GET 越过 ACL 到 resolver
-如实回 DAR 5（非 DAR 6、非 DAR 3），SET 回 DAR 3，不伪造事件记录；其余 Class 7 目录 OI 仍无对象行
-（resolver 回 DAR 6，主站请求先回 DAR 3，§4.1）。
+如实回 DAR 5（非 DAR 6、非 DAR 3），SET 回 DAR 3，不伪造事件记录。`3011` 的 A2 由聚合根停电事件记录
+提供（表3301 标准事件记录单元，全停电发生/恢复边沿、槽位 0），未绑实例时 A2 回 DAR 6、其余类定义属性
+仍回 DAR 5；其余 Class 7 目录 OI 仍无对象行（resolver 回 DAR 6，主站请求先回 DAR 3，§4.1）。
 
 7.3.7 与 7.3.24 的方法集合都是 1/2/4/5（无 3）：3000/3005 的方法 3 在
 `dcu_698_check_call` 回 DAR 4，方法 2/4/5 类定义但无处理器回 DAR 5，方法 1 仍执行
