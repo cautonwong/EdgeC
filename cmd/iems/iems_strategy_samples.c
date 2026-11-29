@@ -16,6 +16,12 @@ static double scaled(const iems_sample_channel_t *channel, double value) {
     return (channel->invert ? -1.0 : 1.0) * value * channel->scale;
 }
 
+static double clamp_unit(double value) {
+    if (value > 1.0) return 1.0;
+    if (value < -1.0) return -1.0;
+    return value;
+}
+
 static bool raw_valid(const iems_sample_channel_t *channel, const iems_sample_raw_t *sample,
                       uint64_t now_ms, uint64_t max_age_ms) {
     return sample->rc == 0 && sample->type == (uint8_t)PIPEMSG_TYPE_SCALAR &&
@@ -42,9 +48,10 @@ iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
         return IEMS_SAMPLES_INVALID;
     }
 
-    const iems_sample_channel_t *const channels[4] = {&cfg->grid_power, &cfg->pv_power,
-                                                      &cfg->battery_power, &cfg->battery_soc};
-    for (size_t i = 0; i < 4u; ++i) {
+    const iems_sample_channel_t *const channels[6] = {
+        &cfg->grid_power, &cfg->pv_power, &cfg->battery_power,
+        &cfg->battery_soc, &cfg->grid_reactive_power, &cfg->grid_apparent_power};
+    for (size_t i = 0; i < 6u; ++i) {
         if (channels[i]->tag_id == 0u ||
             !raw_valid(channels[i], &raw[i], now_ms, cfg->max_age_ms)) {
             return IEMS_SAMPLES_INVALID;
@@ -54,6 +61,9 @@ iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
     const double grid_kw = scaled(&cfg->grid_power, raw[0].value);
     const double pv_kw = scaled(&cfg->pv_power, raw[1].value);
     const double battery_kw = scaled(&cfg->battery_power, raw[2].value);
+    const double grid_q_kvar = scaled(&cfg->grid_reactive_power, raw[4].value);
+    const double grid_s_kva = scaled(&cfg->grid_apparent_power, raw[5].value);
+    const double grid_pf = grid_s_kva > 0.0 ? clamp_unit(grid_kw / grid_s_kva) : 0.0;
 
     out->now_ms = now_ms;
     out->minute_of_day = minute_of_day;
@@ -62,10 +72,12 @@ iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
     out->p_load_kw = grid_kw + pv_kw + battery_kw - p_ev_kw;
     out->p_ev_kw = p_ev_kw;
     out->soc_pct = scaled(&cfg->battery_soc, raw[3].value);
-    out->grid_q_kvar = 0.0;
-    out->grid_pf = 0.0;
-    out->grid_s_kva = 0.0;
-    out->grid_online = false;
+    out->grid_q_kvar = grid_q_kvar;
+    out->grid_pf = grid_pf;
+    out->grid_s_kva = grid_s_kva;
+    /* Fail-closed validation covers all six channels, so a built tick always
+     * has fresh grid P/q/s. The flag is derived, never caller-supplied. */
+    out->grid_online = true;
     out->all_online = all_online;
     out->any_pcs_online = any_pcs_online;
     out->q_avail_kvar = 0.0;
@@ -84,10 +96,12 @@ iems_samples_status_t iems_samples_read(const iems_sample_read_port_t *port,
     if (port == NULL || port->read == NULL || cfg == NULL || out_raw == NULL) {
         return IEMS_SAMPLES_INVALID;
     }
-    memset(out_raw, 0, 4u * sizeof out_raw[0]);
-    const uint32_t tag_ids[4] = {cfg->grid_power.tag_id, cfg->pv_power.tag_id,
-                                 cfg->battery_power.tag_id, cfg->battery_soc.tag_id};
-    for (size_t i = 0; i < 4u; ++i) {
+    memset(out_raw, 0, 6u * sizeof out_raw[0]);
+    const uint32_t tag_ids[6] = {
+        cfg->grid_power.tag_id, cfg->pv_power.tag_id, cfg->battery_power.tag_id,
+        cfg->battery_soc.tag_id, cfg->grid_reactive_power.tag_id,
+        cfg->grid_apparent_power.tag_id};
+    for (size_t i = 0; i < 6u; ++i) {
         const int rc = port->read(port->ctx, tag_ids[i], &out_raw[i]);
         out_raw[i].rc = rc;
         if (rc != 0) {

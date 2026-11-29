@@ -10,13 +10,17 @@ iems_sample_cfg_t iems_observe_sample_cfg_default(void) {
         .pv_power = {.scale = 0.001, .invert = false, .tag_id = 8001u},
         .battery_power = {.scale = 1.0, .invert = false, .tag_id = 4003u},
         .battery_soc = {.scale = 1.0, .invert = false, .tag_id = 4001u},
+        .grid_reactive_power = {.scale = 0.1, .invert = false, .tag_id = 1005u},
+        .grid_apparent_power = {.scale = 0.1, .invert = false, .tag_id = 1006u},
         .max_age_ms = 3000u,
     };
 }
 
 static bool tags_valid(const iems_sample_cfg_t *samples) {
     return samples->grid_power.tag_id != 0u && samples->pv_power.tag_id != 0u &&
-           samples->battery_power.tag_id != 0u && samples->battery_soc.tag_id != 0u;
+           samples->battery_power.tag_id != 0u && samples->battery_soc.tag_id != 0u &&
+           samples->grid_reactive_power.tag_id != 0u &&
+           samples->grid_apparent_power.tag_id != 0u;
 }
 
 iems_observe_status_t iems_observe_init(iems_observe_ctx_t *ctx, iems_strategy_host_t *host,

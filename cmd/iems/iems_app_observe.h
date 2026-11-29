@@ -2,19 +2,20 @@
  * @file iems_app_observe.h
  * @brief P5-03b c10-observe: observe-only strategy beat wired into iems_app.
  *
- * The app runs one 100 ms timer that re-reads the four c10a samples, builds
+ * The app runs one 100 ms timer that re-reads the six c18 samples, builds
  * one strategy tick and steps the c10 strategy host. It is observe-only: the
  * module has no DataHub write handle, no execution port and calls no write,
  * publish, node-write or dispatch API. The only inputs are the injected read
  * port and the borrowed host, so crossing the read boundary needs an explicit
  * interface change, not one added call.
  *
- * Data shape. One tick reads GRID_POWER, SOLAR_POWER, BATTERY_POWER and
- * BATTERY_SOC in that fixed order (iems_strategy_samples.h owns the order and
- * validation), converts them through the sample cfg and hands the tick to
- * iems_strategy_host_step. Anything invalid becomes a counter, never a control
- * write and never a fabricated sample: a sample failure leaves the tick and
- * output zero, a host rejection leaves the output zero.
+ * Data shape. One tick reads GRID_POWER, SOLAR_POWER, BATTERY_POWER,
+ * BATTERY_SOC, GRID_REACTIVE_POWER and GRID_APPARENT_POWER in that fixed order
+ * (iems_strategy_samples.h owns the order and validation), converts them
+ * through the sample cfg and hands the tick to iems_strategy_host_step.
+ * Anything invalid becomes a counter, never a control write and never a
+ * fabricated sample: a sample failure leaves the tick and output zero, a host
+ * rejection leaves the output zero.
  *
  * Ownership. ctx borrows the host; the app creates it before init and keeps it
  * alive until after the last tick. Teardown order is timer close, then
@@ -30,10 +31,12 @@
  * whenever now_ms - last_log_ms >= 1000; a true log_now advances last_log_ms
  * and logs++, so the caller logs at most once per second.
  *
- * Placeholders. The three online flags are passed as true (the
+ * Placeholders. all_online and any_pcs_online are passed as true (the
  * IEMS_COORDINATOR_CYCLE_PORT_INIT default): no DataHub online point exists
- * yet, so false would mean "offline" to every slot. p_ev_kw is 0.0 and the PF
- * and EV tick fields keep the zeros iems_samples_build writes.
+ * yet, so false would mean "offline" to every slot. grid_online is no longer a
+ * placeholder: build derives it from the fail-closed six-sample validation.
+ * p_ev_kw is 0.0 and the PF and EV tick fields keep the zeros
+ * iems_samples_build writes.
  *
  * Read port. iems_observe_read_shadow is the DataHub adapter: it only reads
  * the shadow and converts msg.ts from monotonic nanoseconds to milliseconds.
@@ -57,7 +60,7 @@ extern "C" {
 
 typedef struct {
     uint64_t ticks;          /* valid-input ticks, including failed samples */
-    uint64_t sample_ok;      /* four samples read and built */
+    uint64_t sample_ok;      /* six samples read and built */
     uint64_t sample_invalid; /* read or build failed */
     uint64_t host_rejected;  /* iems_strategy_host_step returned -1 */
     uint64_t logs;           /* log_now beats actually signalled */
@@ -88,13 +91,15 @@ typedef enum {
 } iems_observe_status_t;
 
 /**
- * @brief The four samples the observe beat reads.
+ * @brief The six samples the observe beat reads.
  *
  * 1003 GRID_POWER and 8001 SOLAR_POWER use scale 0.001 (W -> kW); 4003
- * BATTERY_POWER and 4001 BATTERY_SOC use scale 1.0. None inverts: the GRID and
- * BATTERY sign conventions are still unverified on site, recorded as residual.
- * max_age_ms 3000 is three 1 s poll cycles. Units and sign are the caller's
- * contract; iems_strategy_samples.h documents the conversion.
+ * BATTERY_POWER and 4001 BATTERY_SOC use scale 1.0. 1005 GRID_REACTIVE_POWER
+ * and 1006 GRID_APPARENT_POWER use scale 0.1 (v3 coefficient 10 -> kvar/kVA).
+ * None inverts: the GRID and q direction conventions are still unverified on
+ * site, recorded as residual. max_age_ms 3000 is three 1 s poll cycles. Units
+ * and sign are the caller's contract; iems_strategy_samples.h documents the
+ * conversion.
  */
 iems_sample_cfg_t iems_observe_sample_cfg_default(void);
 
@@ -104,7 +109,7 @@ iems_sample_cfg_t iems_observe_sample_cfg_default(void);
  * @param ctx     Target; unchanged on BAD_INPUT.
  * @param host    Borrowed strategy host; must already be created.
  * @param port    read must be non-NULL; the struct is copied.
- * @param samples Non-NULL copy; max_age_ms must be > 0 and all four tag_ids
+ * @param samples Non-NULL copy; max_age_ms must be > 0 and all six tag_ids
  *                non-zero.
  * @return IEMS_OBSERVE_OK, or IEMS_OBSERVE_BAD_INPUT (NULL pointers, NULL
  *         read, zero max_age_ms, zero tag_id) with ctx untouched.
@@ -114,7 +119,7 @@ iems_observe_status_t iems_observe_init(iems_observe_ctx_t *ctx, iems_strategy_h
                                         const iems_sample_cfg_t *samples);
 
 /**
- * @brief Run one observe beat: read four samples, build one tick, step host.
+ * @brief Run one observe beat: read six samples, build one tick, step host.
  *
  * Returns IEMS_OBSERVE_BAD_INPUT for NULL ctx/out, now_ms == 0 or now_ms <=
  * ctx->last_tick_ms; out and the counters stay untouched. Otherwise *out is

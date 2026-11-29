@@ -150,9 +150,9 @@ static void test_a1_normal_tick(void **state) {
     assert_float_equal(res.tick.p_load_kw, 9.0, EPS);
     assert_float_equal(res.tick.soc_pct, 50.0, EPS);
     assert_float_equal(res.tick.p_ev_kw, 0.0, EPS);
-    assert_float_equal(res.tick.grid_q_kvar, 3.0, EPS);
-    assert_float_equal(res.tick.grid_s_kva, 10.44, EPS);
-    assert_float_equal(res.tick.grid_pf, 10.0 / 10.44, EPS);
+    assert_double_equal(res.tick.grid_q_kvar, 3.0, EPS);
+    assert_double_equal(res.tick.grid_s_kva, 10.44, EPS);
+    assert_double_equal(res.tick.grid_pf, 10.0 / 10.44, EPS);
     assert_int_equal(f->fake.reads, 6);
     assert_true(res.tick.grid_online);
     assert_true(res.tick.all_online);

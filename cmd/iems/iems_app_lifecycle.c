@@ -57,13 +57,15 @@ static void _on_observe_timer(uv_timer_t *timer) {
     const double batt_kw = result.tick.p_load_kw - result.tick.p_grid_kw - result.tick.p_pv_kw;
     LOG_INFO(LOG_CAT_CORE,
              "[IEMS-OBSERVE] ticks=%llu sample_ok=%llu sample_invalid=%llu host_rejected=%llu "
-             "logs=%llu grid=%.3f pv=%.3f batt=%.3f soc=%.3f pcs_p=%.3f group_result=%d",
+             "logs=%llu grid=%.3f pv=%.3f batt=%.3f soc=%.3f q=%.3f s=%.3f pf=%.3f pcs_p=%.3f "
+             "group_result=%d",
              (unsigned long long)app->observe.counters.ticks,
              (unsigned long long)app->observe.counters.sample_ok,
              (unsigned long long)app->observe.counters.sample_invalid,
              (unsigned long long)app->observe.counters.host_rejected,
              (unsigned long long)app->observe.counters.logs, result.tick.p_grid_kw,
-             result.tick.p_pv_kw, batt_kw, result.tick.soc_pct, result.output.pcs_p_kw,
+             result.tick.p_pv_kw, batt_kw, result.tick.soc_pct, result.tick.grid_q_kvar,
+             result.tick.grid_s_kva, result.tick.grid_pf, result.output.pcs_p_kw,
              (int)result.output.group_result);
 }
 

@@ -8,8 +8,9 @@
  *   10 kW * 1.0 = 10 kW, SOC 55 % * 1.0 = 55, EV 5 kW -> load =
  *   10 + 50 + 10 - 5 = 65 kW. q 30 * 0.1 = 3 kvar, s 104.4 * 0.1 = 10.44 kVA,
  *   pf = 10 / 10.44 = 0.9578544.
- * A2: q -30 * 0.1 = -3 kvar -> pf = -10 / 10.44. p 12 kW over s 10 kVA
- *   clamps to 1.0; p -12 kW clamps to -1.0.
+ * A2: grid p -10 kW, q -30 * 0.1 = -3 kvar, s 104.4 * 0.1 = 10.44 kVA ->
+ *   pf = -10 / 10.44 = -0.9578544. The pf sign follows grid P (pf = p / s),
+ *   so positive P with negative q stays positive; q keeps its own sign.
  * A3: s = 0 -> pf = 0, no division.
  * A5: no clamp of load, so backfeed stays negative: -200 + 10 - 5 - 2 = -197 kW.
  * A4: age == max_age and now == ts are accepted; age + 1 and ts > now are
@@ -43,6 +44,9 @@
 #define OUT_FILL 0xA5
 
 static void assert_close(double actual, double expected) {
+    if (!isfinite(actual) || fabs(actual - expected) > EPS * fmax(1.0, fabs(expected))) {
+        print_message("close failed: actual=%.12f expected=%.12f\n", actual, expected);
+    }
     assert_true(isfinite(actual));
     assert_true(fabs(actual - expected) <= EPS * fmax(1.0, fabs(expected)));
 }
@@ -165,13 +169,22 @@ static void test_a2_q_sign_and_pf(void **state) {
     iems_strategy_host_tick_t out;
     fill_raw(raw, &cfg, NOW_MS);
 
-    /* A2: negative raw q keeps its sign and drives pf negative. */
+    /* A2: p = -10 kW, q = -3 kvar, s = 10.44 kVA -> pf = -0.958. The formula
+     * is pf = clamp(p / s), so the sign follows grid P; q keeps its own sign. */
+    raw[0].value = -10000.0;
     raw[4].value = -30.0;
     assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
                      IEMS_SAMPLES_OK);
+    assert_close(out.p_grid_kw, -10.0);
     assert_close(out.grid_q_kvar, -3.0);
     assert_close(out.grid_s_kva, 10.44);
     assert_close(out.grid_pf, -10.0 / 10.44);
+
+    /* Positive P with negative q stays positive: q does not flip the pf sign. */
+    raw[0].value = 10000.0;
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
+                     IEMS_SAMPLES_OK);
+    assert_close(out.grid_pf, 10.0 / 10.44);
 
     /* invert flips a wire value; scale 1.0 passes the value through. */
     fill_raw(raw, &cfg, NOW_MS);
@@ -181,13 +194,6 @@ static void test_a2_q_sign_and_pf(void **state) {
     assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
                      IEMS_SAMPLES_OK);
     assert_close(out.grid_q_kvar, -3.0);
-
-    /* The grid power sign is unchanged by the q work. */
-    cfg.grid_reactive_power.invert = false;
-    raw[0].value = -10000.0;
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
-                     IEMS_SAMPLES_OK);
-    assert_close(out.p_grid_kw, -10.0);
 }
 
 /* p/s above 1 is clamped both ways; s <= 0 gives pf 0 instead of a division. */

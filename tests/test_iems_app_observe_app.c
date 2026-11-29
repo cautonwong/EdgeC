@@ -341,9 +341,10 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     assert_float_equal(pv, 2.0, EPS);
     assert_float_equal(batt, -3.0, EPS);
     assert_float_equal(soc, 50.0, EPS);
-    assert_float_equal(q, 3.0, EPS);
-    assert_float_equal(s, 10.44, EPS);
-    assert_float_equal(pf, 10.0 / 10.44, EPS);
+    assert_double_equal(q, 3.0, EPS);
+    assert_double_equal(s, 10.44, EPS);
+    /* The log prints three decimals, so the check carries the log precision. */
+    assert_double_equal(pf, 10.0 / 10.44, 1e-3);
     free(observed);
 
     assert_true(obs->counters.sample_ok >= 1);
