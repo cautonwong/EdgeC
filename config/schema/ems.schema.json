@@ -36,6 +36,24 @@
     "Pset": {
       "type": "integer"
     },
+    "MaxDemand": {
+      "type": "integer"
+    },
+    "DemandMargin": {
+      "type": "integer"
+    },
+    "chargeMaxPower": {
+      "type": "integer"
+    },
+    "dischargeMaxPower": {
+      "type": "integer"
+    },
+    "EnProtectTransf": {
+      "type": "integer"
+    },
+    "EnProtectReverse": {
+      "type": "integer"
+    },
     "cab_power": {
       "type": "integer"
     },

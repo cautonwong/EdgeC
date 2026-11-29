@@ -308,6 +308,14 @@ static int _load_startup_configs(iems_app_t* app, const char* config_dir) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS soc bounds apply failed: %s; boot aborted", soc_err);
         return -1;
     }
+    char power_err[256];
+    if (iems_coordinator_apply_power_envelope(iems_node_get_coordinator(app->node),
+                                              &app->pcs_settings, power_err,
+                                              sizeof(power_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS power envelope apply failed: %s; boot aborted", power_err);
+        return -1;
+    }
+    iems_node_sync_pcs_envelope(app->node);
     /* P1-07a: per-LC 点位覆盖；坏文件与 device/port 一样拒启。 */
     char lc_err[256];
     if (_load_lc_user_cfgs(app, config_dir, lc_err, sizeof(lc_err)) != 0) {

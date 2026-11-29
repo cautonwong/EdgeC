@@ -491,6 +491,106 @@ static void test_iems_node_device_slot_failure_is_visible(void **state) {
     assert_int_equal(iems_node_ingest_sample(node, 1, 0, 1.0, 1), -1);
 }
 
+/* c17 A4/A5: the node startup envelope takes the transformer/demand from its
+ * config and the PCS pair from the hardware rating. A sync mirrors the
+ * coordinator's configured PCS pair into the controller, clamping above the
+ * rating with a visible counter. */
+static void assert_node_envelope(iems_microgrid_coordinator_t *coord,
+                                 iems_power_envelope_t want) {
+    iems_power_envelope_t got = {0};
+    assert_int_equal(iems_coordinator_get_power_envelope(coord, &got), 0);
+    assert_float_equal(got.transformer_kva, want.transformer_kva, 0.001);
+    assert_float_equal(got.demand_limit_kw, want.demand_limit_kw, 0.001);
+    assert_float_equal(got.anti_reverse_kw, want.anti_reverse_kw, 0.001);
+    assert_float_equal(got.pcs_charge_max_kw, want.pcs_charge_max_kw, 0.001);
+    assert_float_equal(got.pcs_discharge_max_kw, want.pcs_discharge_max_kw, 0.001);
+}
+
+static void test_iems_node_power_envelope(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(fix->node);
+    iems_pcs_controller_t *pcs = iems_node_get_pcs(fix->node);
+
+    assert_node_envelope(coord, (iems_power_envelope_t){630.0, 500.0, 5.0, 500.0, 500.0});
+    assert_float_equal(pcs->max_charge_kw, 500.0, 0.001);
+    assert_float_equal(pcs->max_discharge_kw, 500.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 0u);
+
+    /* Config below the 500 kW rating: controller follows with no clamp. */
+    iems_power_envelope_t in = {700.0, 600.0, 7.0, 400.0, 450.0};
+    assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
+    iems_node_sync_pcs_envelope(fix->node);
+    assert_float_equal(pcs->max_charge_kw, 400.0, 0.001);
+    assert_float_equal(pcs->max_discharge_kw, 450.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 0u);
+
+    /* Config above the rating: explicit clamp in both directions, counted;
+     * the coordinator keeps the configured envelope as the single source. */
+    in = (iems_power_envelope_t){700.0, 600.0, 7.0, 700.0, 600.0};
+    assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
+    iems_node_sync_pcs_envelope(fix->node);
+    assert_float_equal(pcs->max_charge_kw, 500.0, 0.001);
+    assert_float_equal(pcs->max_discharge_kw, 500.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 2u);
+    assert_node_envelope(coord, in);
+    printf("c17 node clamps 700/600 -> %.1f/%.1f count=%u\n", pcs->max_charge_kw,
+           pcs->max_discharge_kw, (unsigned)pcs->hardware_clamp_count);
+
+    iems_node_sync_pcs_envelope(NULL);
+}
+
+/* c17 A5: with an 800 kW hardware rating a configured 800/700 pair reaches
+ * the controller unchanged; no silent 500 cap remains. */
+static void test_iems_node_power_envelope_800kw(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_node_storage_t storage;
+    char shm[64];
+    snprintf(shm, sizeof(shm), "IEMS_TEST_800_%d", (int)getpid());
+    iems_node_config_t cfg = {
+        .product_name = "IEMS_TEST",
+        .shm_name = shm,
+        .datahub_capacity = 256,
+        .max_pcs_power_kw = 800.0,
+        .transformer_capacity_kva = 630.0,
+        .demand_limit_kw = 500.0,
+    };
+    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    assert_non_null(node);
+    iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(node);
+    iems_pcs_controller_t *pcs = iems_node_get_pcs(node);
+
+    assert_node_envelope(coord, (iems_power_envelope_t){630.0, 500.0, 5.0, 800.0, 800.0});
+    assert_float_equal(pcs->max_charge_kw, 800.0, 0.001);
+    assert_float_equal(pcs->max_discharge_kw, 800.0, 0.001);
+
+    iems_power_envelope_t in = {800.0, 720.0, 5.0, 800.0, 700.0};
+    assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
+    iems_node_sync_pcs_envelope(node);
+    assert_float_equal(pcs->max_charge_kw, 800.0, 0.001);
+    assert_float_equal(pcs->max_discharge_kw, 700.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 0u);
+    printf("c17 node hardware 800 allows 800/700 with no clamp\n");
+
+    /* End to end: an 800 kW target reaches the PCS unchanged when the
+     * configured pair and the hardware rating both allow it. */
+    in = (iems_power_envelope_t){800.0, 720.0, 5.0, 800.0, 800.0};
+    assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
+    iems_node_sync_pcs_envelope(node);
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 10.0, 50.0, 28.0), 0);
+    double actual_kw = 0.0;
+    assert_int_equal(iems_node_dispatch_power(node, 800.0, &actual_kw), 0);
+    printf("c17 node dispatch 800 -> actual %.1f pcs %.1f\n", actual_kw,
+           pcs->current_active_kw);
+    assert_float_equal(actual_kw, 800.0, 0.001);
+    assert_float_equal(pcs->current_active_kw, 800.0, 0.001);
+
+    iems_node_destroy(node);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_iems_node_assembly, setup_node, teardown_node),
@@ -510,6 +610,9 @@ int main(void) {
                                         setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_device_slot_failure_is_visible, setup_node,
                                         teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_power_envelope, setup_node,
+                                        teardown_node),
+        cmocka_unit_test(test_iems_node_power_envelope_800kw),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

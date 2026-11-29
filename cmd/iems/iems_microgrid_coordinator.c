@@ -18,6 +18,8 @@ void iems_coordinator_init(iems_microgrid_coordinator_t* coord, double transform
     coord->transformer_capacity_kva = (transformer_kva > 0.0) ? transformer_kva : 630.0;
     coord->demand_limit_kw = (demand_limit_kw > 0.0) ? demand_limit_kw : 500.0;
     coord->anti_reverse_deadband_kw = 5.0;  // 5kW 安全防倒送裕度
+    coord->pcs_charge_max_kw = coord->transformer_capacity_kva;
+    coord->pcs_discharge_max_kw = coord->transformer_capacity_kva;
     coord->soc_min_pct = 10.0;
     coord->soc_max_pct = 95.0;
 
@@ -47,6 +49,37 @@ int iems_coordinator_get_soc_bounds(const iems_microgrid_coordinator_t* coord, d
     if (!coord || !min || !max) return -1;
     *min = coord->soc_min_pct;
     *max = coord->soc_max_pct;
+    return 0;
+}
+
+int iems_coordinator_set_power_envelope(iems_microgrid_coordinator_t* coord,
+                                        const iems_power_envelope_t* in) {
+    if (!coord || !in) return -1;
+    if (!isfinite(in->transformer_kva) || !isfinite(in->demand_limit_kw) ||
+        !isfinite(in->anti_reverse_kw) || !isfinite(in->pcs_charge_max_kw) ||
+        !isfinite(in->pcs_discharge_max_kw)) {
+        return -1;
+    }
+    if (in->transformer_kva <= 0.0 || in->demand_limit_kw < 0.0 || in->anti_reverse_kw < 0.0 ||
+        in->pcs_charge_max_kw < 0.0 || in->pcs_discharge_max_kw < 0.0) {
+        return -1;
+    }
+    coord->transformer_capacity_kva = in->transformer_kva;
+    coord->demand_limit_kw = in->demand_limit_kw;
+    coord->anti_reverse_deadband_kw = in->anti_reverse_kw;
+    coord->pcs_charge_max_kw = in->pcs_charge_max_kw;
+    coord->pcs_discharge_max_kw = in->pcs_discharge_max_kw;
+    return 0;
+}
+
+int iems_coordinator_get_power_envelope(const iems_microgrid_coordinator_t* coord,
+                                        iems_power_envelope_t* out) {
+    if (!coord || !out) return -1;
+    *out = (iems_power_envelope_t){.transformer_kva = coord->transformer_capacity_kva,
+                                   .demand_limit_kw = coord->demand_limit_kw,
+                                   .anti_reverse_kw = coord->anti_reverse_deadband_kw,
+                                   .pcs_charge_max_kw = coord->pcs_charge_max_kw,
+                                   .pcs_discharge_max_kw = coord->pcs_discharge_max_kw};
     return 0;
 }
 
@@ -186,8 +219,8 @@ int iems_coordinator_evaluate_cycle_periods_port(
     in.limits.demand_limit_kw = coord->demand_limit_kw;
     in.limits.anti_reverse_kw = coord->anti_reverse_deadband_kw;
     in.limits.pv_max_kw = p_pv;
-    in.limits.pcs_charge_max_kw = coord->transformer_capacity_kva;
-    in.limits.pcs_discharge_max_kw = coord->transformer_capacity_kva;
+    in.limits.pcs_charge_max_kw = coord->pcs_charge_max_kw;
+    in.limits.pcs_discharge_max_kw = coord->pcs_discharge_max_kw;
     in.limits.soc_min_pct = coord->soc_min_pct;
     in.limits.soc_max_pct = coord->soc_max_pct;
     in.cfg = port ? port->cfg : NULL;

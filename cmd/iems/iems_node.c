@@ -83,6 +83,15 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     iems_pcs_init(&node->pcs_ctrl, node->cfg.max_pcs_power_kw);
     iems_coordinator_init(&node->coordinator, node->cfg.transformer_capacity_kva,
                           node->cfg.demand_limit_kw);
+    /* Startup envelope: the PCS pair is the hardware rating, so the coordinator
+     * and controller start from one envelope instead of the old 630 vs 500
+     * split. A loaded ems config replaces only its present directions. */
+    iems_power_envelope_t startup_env = {0};
+    if (iems_coordinator_get_power_envelope(&node->coordinator, &startup_env) == 0) {
+        startup_env.pcs_charge_max_kw = node->cfg.max_pcs_power_kw;
+        startup_env.pcs_discharge_max_kw = node->cfg.max_pcs_power_kw;
+        (void)iems_coordinator_set_power_envelope(&node->coordinator, &startup_env);
+    }
     iems_fire_interlock_init(&node->fire_safety);
     iems_pcs_dispatcher_init(&node->pcs_dispatcher, 1000.0);
 
@@ -159,6 +168,21 @@ datahub_t *iems_node_get_datahub(iems_node_t *node) {
 
 edge_composition_container_t *iems_node_get_container(iems_node_t *node) {
     return node ? node->comp_root : NULL;
+}
+
+void iems_node_sync_pcs_envelope(iems_node_t *node) {
+    if (!node) return;
+    iems_power_envelope_t env = {0};
+    if (iems_coordinator_get_power_envelope(&node->coordinator, &env) != 0) return;
+    /* The envelope setter already rejected non-finite and negative values, so
+     * this call cannot fail; the hardware clamp is the only adjustment. */
+    (void)iems_pcs_set_power_limits(&node->pcs_ctrl, env.pcs_charge_max_kw,
+                                    env.pcs_discharge_max_kw);
+    LOG_INFO(LOG_CAT_CORE,
+             "IEMS PCS envelope: charge=%.1f discharge=%.1f hardware=%.1f/%.1f clamps=%u",
+             node->pcs_ctrl.max_charge_kw, node->pcs_ctrl.max_discharge_kw,
+             node->pcs_ctrl.hardware_max_charge_kw, node->pcs_ctrl.hardware_max_discharge_kw,
+             (unsigned)node->pcs_ctrl.hardware_clamp_count);
 }
 
 static inline void _iems_node_record_cycle(iems_node_t *node, uint64_t t_start) {

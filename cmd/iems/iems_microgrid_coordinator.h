@@ -20,6 +20,17 @@ extern "C" {
 
 #define IEMS_MAX_SCHEDULE_SLOTS 24
 
+/* The one site power envelope. The coordinator owns it; the PCS controller
+ * mirrors the two PCS directions with its hardware rating as an explicit,
+ * counted cap. All values are finite and >= 0, transformer > 0. */
+typedef struct {
+    double transformer_kva;
+    double demand_limit_kw;
+    double anti_reverse_kw;
+    double pcs_charge_max_kw;
+    double pcs_discharge_max_kw;
+} iems_power_envelope_t;
+
 typedef struct {
     uint8_t start_hour;
     uint8_t start_minute;
@@ -46,6 +57,9 @@ typedef struct {
     double transformer_capacity_kva;  // 变压器额定容量 (kVA, 如 630kVA)
     double demand_limit_kw;           // 需量控制红线 (kW, 如 500kW)
     double anti_reverse_deadband_kw;  // 防逆流安全死区 (kW, 如 5kW)
+    // PCS 充放上限 (正数幅值)；init 默认等于 transformer，由 envelope setter 覆盖
+    double pcs_charge_max_kw;
+    double pcs_discharge_max_kw;
 
     // PID 快速防逆流闭环参数 (<100ms)
     double pid_kp;
@@ -161,6 +175,21 @@ int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double 
  */
 int iems_coordinator_get_soc_bounds(const iems_microgrid_coordinator_t* coord, double* min,
                                     double* max);
+
+/**
+ * @brief 写入站点功率包络 (唯一校验点)
+ * @return 0 写入五个字段; -1 当 coord/in 为 NULL、transformer <= 0、任一值非有限或
+ *         为负, 五个字段都不变
+ */
+int iems_coordinator_set_power_envelope(iems_microgrid_coordinator_t* coord,
+                                        const iems_power_envelope_t* in);
+
+/**
+ * @brief 读取站点功率包络
+ * @return 0 写五个字段; -1 当 coord/out 为 NULL, 不写任何输出
+ */
+int iems_coordinator_get_power_envelope(const iems_microgrid_coordinator_t* coord,
+                                        iems_power_envelope_t* out);
 
 /**
  * @brief 与 evaluate_cycle 同逻辑, period 表由调用方给, SOC 边界用 coord 字段

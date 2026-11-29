@@ -49,7 +49,10 @@ cmd/edge_mcp_server/main.c|184
 #   管理面抽成 _assemble_management_plane，组合根只剩装配与 getter；c14 SOC 边界加 7 行不可约接线
 #   （include/缓冲/apply 调用/错误日志/返回/括号），合并后 593；comment review 删叙事注释与过时文件头。
 #   assemble 保持 < 200 行（SRP 门禁）。
-cmd/iems/iems_app.c|593
+# 2026-11-29: cmd/iems/iems_app.c 593 -> 601；c17 功率包络加 8 行不可约接线（power_err 缓冲、
+#   apply 调用与 fail-closed 错误路径、PCS 包络镜像一行）；限额数学在 coordinator/envelope 模块。
+#   assemble 保持 < 200 行（SRP 门禁）。
+cmd/iems/iems_app.c|601
 cmd/iems/iems_north_listener.c|170
 # 2026-11-19: cmd/iems/iems_north_iec104.c 基线 203；IEC104 TCP 监听 + 从站 source ops 接线适配器。
 # 2026-11-22: cmd/iems/iems_north_iec104.c 203 -> 180；既有改动缩小了根，刷新基线（只降不升）。

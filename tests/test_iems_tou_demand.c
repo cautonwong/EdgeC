@@ -619,7 +619,7 @@ static void test_coordinator_envelope(void** state) {
                                                   .end_minute = 0,
                                                   .target_power_kw = 1000.0};
 
-    /* The transformer capacity is the charge/discharge envelope (kVA ~= kW). */
+    /* The init default is the transformer capacity for both directions. */
     assert_float_equal(coordinator_target(12, 0, 50.0, &planner), 630.0, 1e-6);
     planner.slots[0].target_power_kw = -1000.0;
     assert_float_equal(coordinator_target(12, 0, 50.0, &planner), -630.0, 1e-6);
@@ -627,6 +627,44 @@ static void test_coordinator_envelope(void** state) {
     assert_float_equal(coordinator_target(12, 0, 50.0, &planner), 100.0, 1e-6);
     planner.slots[0].target_power_kw = -100.0;
     assert_float_equal(coordinator_target(12, 0, 50.0, &planner), -100.0, 1e-6);
+}
+
+/* c17 A2: evaluate reads the coordinator's PCS charge/discharge limits, not
+ * the transformer; 630/300/400 clamps -1000/+1000 to -300/+400. */
+static void test_coordinator_pcs_envelope(void **state) {
+    (void)state;
+
+    iems_tou_planner_t planner = {0};
+    planner.is_schedule_enabled = true;
+    planner.slot_count = 1;
+    planner.slots[0] = (iems_tou_schedule_slot_t){.start_hour = 0,
+                                                  .start_minute = 0,
+                                                  .end_hour = 24,
+                                                  .end_minute = 0,
+                                                  .target_power_kw = 0.0};
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 1000.0);
+    iems_power_envelope_t envelope = {.transformer_kva = 630.0,
+                                      .demand_limit_kw = 1000.0,
+                                      .anti_reverse_kw = 5.0,
+                                      .pcs_charge_max_kw = 300.0,
+                                      .pcs_discharge_max_kw = 400.0};
+    assert_int_equal(iems_coordinator_set_power_envelope(&coord, &envelope), 0);
+
+    planner.slots[0].target_power_kw = 1000.0;
+    assert_int_equal(iems_coordinator_evaluate_cycle(&coord, 100.0, 0.0, 10.0, 0.0, 50.0, 12, 0,
+                                                     &planner),
+                     0);
+    printf("c17 evaluate discharge 1000 -> %.1f (want 400)\n", coord.target_pcs_power_kw);
+    assert_float_equal(coord.target_pcs_power_kw, 400.0, 1e-6);
+
+    planner.slots[0].target_power_kw = -1000.0;
+    assert_int_equal(iems_coordinator_evaluate_cycle(&coord, 100.0, 0.0, 10.0, 0.0, 50.0, 12, 0,
+                                                     &planner),
+                     0);
+    printf("c17 evaluate charge -1000 -> %.1f (want -300)\n", coord.target_pcs_power_kw);
+    assert_float_equal(coord.target_pcs_power_kw, -300.0, 1e-6);
 }
 
 static void test_coordinator_zero_length_slot(void** state) {
@@ -836,6 +874,7 @@ int main(void) {
         cmocka_unit_test(test_coordinator_tou_minute_boundaries),
         cmocka_unit_test(test_coordinator_soc_gate),
         cmocka_unit_test(test_coordinator_envelope),
+        cmocka_unit_test(test_coordinator_pcs_envelope),
         cmocka_unit_test(test_coordinator_zero_length_slot),
         cmocka_unit_test(test_coordinator_demand_flag),
         cmocka_unit_test(test_coordinator_demand_does_not_override_charge_at_floor),

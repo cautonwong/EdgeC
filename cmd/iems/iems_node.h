@@ -80,6 +80,16 @@ edge_composition_container_t *iems_node_get_container(iems_node_t *node);
 /* --- 核心业务领域方法 (Domain Operations) --- */
 
 /**
+ * @brief 把 coordinator 的 PCS 充放包络镜像到 PCS controller
+ *
+ * 读唯一的 coordinator 包络，经 iems_pcs_set_power_limits 写入控制器；超过
+ * init 记录的硬件额定值时由控制器显式夹并计数。启动路径在
+ * iems_coordinator_apply_power_envelope 成功后调用。包络值已由 setter 校验，
+ * 因此镜像本身没有可失败分支；node 为 NULL 时什么都不做。
+ */
+void iems_node_sync_pcs_envelope(iems_node_t *node);
+
+/**
  * @brief 调度充放电功率 (带消防联动闭锁、BMS热失控限功率与变流器多机分摊保护)
  *
  * @param node 聚合根句柄

@@ -127,10 +127,68 @@ static void test_iems_bms_cluster_16_racks(void** state) {
     assert_true(cluster.is_emergency_trip);  // Emergency Level 3 Trip activated!
 }
 
+/* c17 A5: the PCS controller keeps its hardware rating and accepts the
+ * configured charge/discharge limits from the site envelope. A limit above
+ * the rating is clamped explicitly and counted, never silently. */
+static void test_iems_pcs_power_limits(void** state) {
+    (void)state;
+
+    iems_pcs_controller_t pcs;
+    iems_pcs_init(&pcs, 250.0);
+    assert_float_equal(pcs.hardware_max_charge_kw, 250.0, 0.001);
+    assert_float_equal(pcs.hardware_max_discharge_kw, 250.0, 0.001);
+    assert_float_equal(pcs.max_charge_kw, 250.0, 0.001);
+    assert_float_equal(pcs.max_discharge_kw, 250.0, 0.001);
+    assert_int_equal(pcs.hardware_clamp_count, 0u);
+
+    /* Within the rating: no clamp, no counter. */
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, 200.0, 220.0), 0);
+    assert_float_equal(pcs.max_charge_kw, 200.0, 0.001);
+    assert_float_equal(pcs.max_discharge_kw, 220.0, 0.001);
+    assert_int_equal(pcs.hardware_clamp_count, 0u);
+    assert_int_equal(iems_pcs_set_mode(&pcs, PCS_MODE_GRID_PQ), 0);
+    assert_int_equal(iems_pcs_exec_pq_control(&pcs, 1000.0, 0.0), 0);
+    assert_float_equal(pcs.current_active_kw, 220.0, 0.001);
+    assert_int_equal(iems_pcs_exec_pq_control(&pcs, -1000.0, 0.0), 0);
+    assert_float_equal(pcs.current_active_kw, -200.0, 0.001);
+
+    /* One direction above the rating: explicit clamp plus one count. */
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, 300.0, 100.0), 0);
+    assert_float_equal(pcs.max_charge_kw, 250.0, 0.001);
+    assert_float_equal(pcs.max_discharge_kw, 100.0, 0.001);
+    assert_int_equal(pcs.hardware_clamp_count, 1u);
+    printf("c17 pcs limits 300/100 -> %.1f/%.1f clamps=%u\n", pcs.max_charge_kw,
+           pcs.max_discharge_kw, (unsigned)pcs.hardware_clamp_count);
+
+    /* Both directions above the rating: two more counted clamps. */
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, 251.0, 251.0), 0);
+    assert_float_equal(pcs.max_charge_kw, 250.0, 0.001);
+    assert_float_equal(pcs.max_discharge_kw, 250.0, 0.001);
+    assert_int_equal(pcs.hardware_clamp_count, 3u);
+
+    /* Explicit zero disables a direction without touching the counter. */
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, 0.0, 0.0), 0);
+    assert_float_equal(pcs.max_charge_kw, 0.0, 0.001);
+    assert_float_equal(pcs.max_discharge_kw, 0.0, 0.001);
+    assert_int_equal(pcs.hardware_clamp_count, 3u);
+    assert_int_equal(iems_pcs_exec_pq_control(&pcs, 100.0, 0.0), 0);
+    assert_float_equal(pcs.current_active_kw, 0.0, 0.001);
+
+    /* Invalid requests are rejected without changing the limits or counter. */
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, 200.0, 220.0), 0);
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, -1.0, 220.0), -1);
+    assert_int_equal(iems_pcs_set_power_limits(&pcs, NAN, 220.0), -1);
+    assert_float_equal(pcs.max_charge_kw, 200.0, 0.001);
+    assert_float_equal(pcs.max_discharge_kw, 220.0, 0.001);
+    assert_int_equal(pcs.hardware_clamp_count, 3u);
+    assert_int_equal(iems_pcs_set_power_limits(NULL, 1.0, 1.0), -1);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_microgrid_zero_export_and_tou),
         cmocka_unit_test(test_iems_pcs_vsg_and_droop),
+        cmocka_unit_test(test_iems_pcs_power_limits),
         cmocka_unit_test(test_iems_bms_cluster_16_racks),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

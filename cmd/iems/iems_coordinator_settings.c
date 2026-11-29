@@ -108,3 +108,74 @@ int iems_coordinator_apply_soc_bounds(iems_microgrid_coordinator_t *coord,
     LOG_INFO(LOG_CAT_CORE, "IEMS soc bounds: applied SOCmin=%.1f SOCmax=%.1f", new_min, new_max);
     return 0;
 }
+
+/* v3 micro_dev_model.c:5071-5072 turns a zero runtime margin into 30 kW. */
+static double power_demand_margin_kw(const iems_ems_power_t *p) {
+    if (!p->DemandMargin_present || p->DemandMargin == 0) return 30.0;
+    return (double)p->DemandMargin;
+}
+
+int iems_coordinator_apply_power_envelope(iems_microgrid_coordinator_t *coord,
+                                          const iems_pcs_settings_t *settings, char *err,
+                                          size_t err_size) {
+    if (err && err_size > 0u) err[0] = '\0';
+    if (!coord || !settings) {
+        write_err(err, err_size, "%s is NULL", !coord ? "coord" : "settings");
+        return -1;
+    }
+    if (!settings->ems_present) return 0;
+    const iems_ems_power_t *p = &settings->ems.power;
+    /* EnProtect* are stored only and gate no envelope direction. */
+    if (!p->Pmlmax_present && !p->K1_present && !p->Pset_present && !p->MaxDemand_present &&
+        !p->DemandMargin_present && !p->chargeMaxPower_present &&
+        !p->dischargeMaxPower_present) {
+        return 0;
+    }
+    /* The envelope setter cannot see these three keys, so the mapping checks
+     * their v3 ranges here before deriving the envelope. */
+    if (p->K1_present && (p->K1 < 0 || p->K1 > 100)) {
+        write_err(err, err_size, "K1 out of range 0..100: %d", (int)p->K1);
+        return -1;
+    }
+    if (p->MaxDemand_present && p->MaxDemand < 0) {
+        write_err(err, err_size, "MaxDemand is negative: %d", (int)p->MaxDemand);
+        return -1;
+    }
+    if (p->DemandMargin_present && p->DemandMargin < 0) {
+        write_err(err, err_size, "DemandMargin is negative: %d", (int)p->DemandMargin);
+        return -1;
+    }
+
+    iems_power_envelope_t next = {0};
+    if (iems_coordinator_get_power_envelope(coord, &next) != 0) {
+        write_err(err, err_size, "cannot read current power envelope");
+        return -1;
+    }
+    if (p->Pmlmax_present) next.transformer_kva = (double)p->Pmlmax;
+    if (p->Pset_present) next.anti_reverse_kw = (double)p->Pset;
+    if (p->chargeMaxPower_present) next.pcs_charge_max_kw = (double)p->chargeMaxPower;
+    if (p->dischargeMaxPower_present) next.pcs_discharge_max_kw = (double)p->dischargeMaxPower;
+    if (p->MaxDemand_present) {
+        double max_demand = next.transformer_kva < (double)p->MaxDemand
+                                ? next.transformer_kva
+                                : (double)p->MaxDemand;
+        double limit = max_demand - power_demand_margin_kw(p);
+        next.demand_limit_kw = limit > 0.0 ? limit : 0.0;
+    } else if (p->Pmlmax_present || p->K1_present) {
+        double k1 = p->K1_present ? (double)p->K1 : 100.0; /* v3 jsonct.c initializer */
+        next.demand_limit_kw = next.transformer_kva * k1 / 100.0;
+    }
+    if (iems_coordinator_set_power_envelope(coord, &next) != 0) {
+        write_err(err, err_size,
+                  "set_power_envelope rejected transformer=%.1f demand=%.1f anti_reverse=%.1f "
+                  "pcs=%.1f/%.1f",
+                  next.transformer_kva, next.demand_limit_kw, next.anti_reverse_kw,
+                  next.pcs_charge_max_kw, next.pcs_discharge_max_kw);
+        return -1;
+    }
+    LOG_INFO(LOG_CAT_CORE,
+             "IEMS power envelope: transformer=%.1f demand=%.1f anti_reverse=%.1f pcs=%.1f/%.1f",
+             next.transformer_kva, next.demand_limit_kw, next.anti_reverse_kw,
+             next.pcs_charge_max_kw, next.pcs_discharge_max_kw);
+    return 0;
+}

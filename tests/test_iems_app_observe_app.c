@@ -139,6 +139,35 @@ static void assert_app_soc_bounds(iems_app_t *app, double want_min, double want_
     assert_float_equal(max, want_max, EPS);
 }
 
+/* c17: the app writes the loaded power keys into the one coordinator envelope
+ * and mirrors the PCS pair into the controller (hardware capped, counted). */
+static void assert_app_power_envelope(iems_app_t *app, iems_power_envelope_t want,
+                                      uint32_t want_clamps) {
+    iems_node_t *node = iems_app_get_node(app);
+    iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(node);
+    iems_pcs_controller_t *pcs = iems_node_get_pcs(node);
+    iems_power_envelope_t got = {0};
+    assert_int_equal(iems_coordinator_get_power_envelope(coord, &got), 0);
+    printf("c17 app envelope %.1f/%.1f/%.1f pcs %.1f/%.1f (want %.1f/%.1f/%.1f pcs %.1f/%.1f, "
+           "controller %.1f/%.1f clamps=%u)\n",
+           got.transformer_kva, got.demand_limit_kw, got.anti_reverse_kw, got.pcs_charge_max_kw,
+           got.pcs_discharge_max_kw, want.transformer_kva, want.demand_limit_kw, want.anti_reverse_kw,
+           want.pcs_charge_max_kw, want.pcs_discharge_max_kw, pcs->max_charge_kw,
+           pcs->max_discharge_kw, (unsigned)pcs->hardware_clamp_count);
+    assert_float_equal(got.transformer_kva, want.transformer_kva, EPS);
+    assert_float_equal(got.demand_limit_kw, want.demand_limit_kw, EPS);
+    assert_float_equal(got.anti_reverse_kw, want.anti_reverse_kw, EPS);
+    assert_float_equal(got.pcs_charge_max_kw, want.pcs_charge_max_kw, EPS);
+    assert_float_equal(got.pcs_discharge_max_kw, want.pcs_discharge_max_kw, EPS);
+    /* Config within the 500 kW node rating reaches the controller unchanged;
+     * above it the controller clamps and counts. */
+    double want_charge = want.pcs_charge_max_kw > 500.0 ? 500.0 : want.pcs_charge_max_kw;
+    double want_discharge = want.pcs_discharge_max_kw > 500.0 ? 500.0 : want.pcs_discharge_max_kw;
+    assert_float_equal(pcs->max_charge_kw, want_charge, EPS);
+    assert_float_equal(pcs->max_discharge_kw, want_discharge, EPS);
+    assert_int_equal(pcs->hardware_clamp_count, want_clamps);
+}
+
 static void set_app_env(void) {
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);
@@ -495,6 +524,142 @@ static void test_c14_app_invalid_bounds_refuse_boot(void **state) {
     }
 }
 
+static void test_c17_app_golden_envelope(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(copy_golden_ems_lc(), 0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c17golden");
+    assert_non_null(app);
+    /* Pmlmax*K1/100 = 800*90/100 = 720; absent PCS keys keep the node's
+     * hardware-rating startup pair 500/500. */
+    assert_app_power_envelope(app,
+                              (iems_power_envelope_t){800.0, 720.0, 5.0, 500.0, 500.0}, 0u);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+/* The v3 site config: Pmlmax=1000, K1=100, Pset=5, SOC 95/5. The stale EdgeC
+ * 630/500/5 must not survive; the PCS pair stays at the 500 kW hardware
+ * rating because the site config does not set the two PCS keys. */
+static void test_c17_app_v3_site_config(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"Pmlmax\":1000,"
+                               "\"K1\":100,\"Pset\":5,\"SOCmax\":95,\"SOCmin\":5}"),
+                     0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c17site");
+    assert_non_null(app);
+    assert_app_power_envelope(app,
+                              (iems_power_envelope_t){1000.0, 1000.0, 5.0, 500.0, 500.0}, 0u);
+    assert_app_soc_bounds(app, 5.0, 95.0);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c17_app_absent_keeps_startup(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c17absent");
+    assert_non_null(app);
+    assert_app_power_envelope(app,
+                              (iems_power_envelope_t){630.0, 500.0, 5.0, 500.0, 500.0}, 0u);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c17_app_configured_pcs_limits(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"Pmlmax\":800,"
+                               "\"K1\":90,\"Pset\":5,\"chargeMaxPower\":300,"
+                               "\"dischargeMaxPower\":400}"),
+                     0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c17pcs");
+    assert_non_null(app);
+    assert_app_power_envelope(app,
+                              (iems_power_envelope_t){800.0, 720.0, 5.0, 300.0, 400.0}, 0u);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+/* Configured 800/700 exceeds the app's 500 kW hardware rating: boot succeeds,
+ * the controller clamps both directions and counts them. */
+static void test_c17_app_above_hardware_clamps(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"chargeMaxPower\":800,"
+                               "\"dischargeMaxPower\":700}"),
+                     0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c17clamp");
+    assert_non_null(app);
+    assert_app_power_envelope(app,
+                              (iems_power_envelope_t){630.0, 500.0, 5.0, 800.0, 700.0}, 2u);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c17_app_explicit_zero_pcs(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"chargeMaxPower\":0,"
+                               "\"dischargeMaxPower\":0}"),
+                     0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c17zero");
+    assert_non_null(app);
+    assert_app_power_envelope(app,
+                              (iems_power_envelope_t){630.0, 500.0, 5.0, 0.0, 0.0}, 0u);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c17_app_invalid_power_refuses_boot(void **state) {
+    (void)state;
+    const char *cases[] = {
+        "{\"schema_version\":\"1.0.0\",\"Pmlmax\":0}",
+        "{\"schema_version\":\"1.0.0\",\"K1\":101}",
+        "{\"schema_version\":\"1.0.0\",\"chargeMaxPower\":-1}",
+        "{\"schema_version\":\"1.0.0\",\"MaxDemand\":-1}",
+    };
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        assert_int_equal(copy_golden_device_port(), 0);
+        assert_int_equal(write_ems(cases[i]), 0);
+        set_app_env();
+        char tag[32];
+        snprintf(tag, sizeof(tag), "c17bad%zu", i);
+        uv_loop_t loop;
+        assert_int_equal(uv_loop_init(&loop), 0);
+        iems_app_t *app = assemble_root(&loop, tag);
+        assert_null(app);
+        close_loop(&loop);
+        printf("c17 invalid[%zu]: assemble NULL\n", i);
+    }
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_a8_app_assembly_zero_write_sentinel, setup,
@@ -509,6 +674,13 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_c14_app_only_max, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c14_app_explicit_zero, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c14_app_invalid_bounds_refuse_boot, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c17_app_golden_envelope, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c17_app_v3_site_config, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c17_app_absent_keeps_startup, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c17_app_configured_pcs_limits, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c17_app_above_hardware_clamps, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c17_app_explicit_zero_pcs, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c17_app_invalid_power_refuses_boot, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
