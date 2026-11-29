@@ -40,8 +40,8 @@
 extern "C" {
 #endif
 
-/* ems.schema.json: 36 non-deprecated scalar keys + tou (maxItems 6). */
-#define IEMS_EMS_SETTINGS_SCALAR_KEYS 36u
+/* ems.schema.json: 41 non-deprecated scalar keys + tou (maxItems 6). */
+#define IEMS_EMS_SETTINGS_SCALAR_KEYS 41u
 #define IEMS_EMS_TOU_MAX 6u
 #define IEMS_EMS_TOU_KEYS 8u
 
@@ -74,14 +74,23 @@ typedef struct {
     int32_t hold_time;       /* v3 HOLD_TIME, s */
 } iems_ems_pf_t;
 
-/* v3 ems_cfg.json EV keys (define.h:520-523,179-183). v3's initializer leaves
- * them zero (jsonct.c:43-45 for the PCU fields), so an absent key is 0. EV
- * stays disabled unless PCUEnCtrl is 1. */
+/* v3 ems_cfg.json EV keys (define.h:520-523,179-188). v3's initializer leaves
+ * the PCU/Pile fields zero (jsonct.c:43-45), so an absent key is 0 and an
+ * explicit 0 is the same value. EV stays disabled unless PCUEnCtrl is 1; an
+ * enabled EV needs a positive PileMaxPower, which the host enforces because
+ * the phase limits have no meaning without it. PileCtrlRatio is passed as
+ * loaded; the EV engine owns the (0,1] clamp bound. The phase delay constants
+ * live in iems_ev_trigger.h/iems_ev_active.h/iems_ev_overload.h, never here. */
 typedef struct {
     int32_t PCUEnCtrl;       /* v3 PCUEnCtrl, 0/1 */
     int32_t MaxLoadLimit;    /* v3 MaxLoadLimit, kW */
     int32_t ExpansionStart;  /* v3 ExpansionStart, kW */
     double PCUPowerLimit;    /* v3 PCUPowerLimit, kW */
+    int32_t PileMinPower;    /* v3 PileMinPower, kW */
+    int32_t PileMaxPower;    /* v3 PileMaxPower, kW; > 0 when EV is enabled */
+    int32_t PileAddThreshold;    /* v3 PileAddThreshold, kW */
+    int32_t PileReduceThreshold; /* v3 PileReduceThreshold, kW */
+    double PileCtrlRatio;        /* v3 PileCtrlRatio; clamp is the engine's */
 } iems_ems_ev_t;
 
 /* v3 site power envelope (define.h:26-32,122-123,288; jsonct.c:20-40); all

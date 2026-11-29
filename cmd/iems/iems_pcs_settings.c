@@ -41,6 +41,8 @@ static const char *const k_ems_keys[] = {
     "ctrl_enable",    "reactive_mode",  "target_pf",    "deadband",
     "low_power_limit", "adjust_period", "reactive_delay", "hold_time",
     "PCUEnCtrl",      "MaxLoadLimit",   "ExpansionStart", "PCUPowerLimit",
+    "PileMinPower",   "PileMaxPower",   "PileAddThreshold", "PileReduceThreshold",
+    "PileCtrlRatio",
 };
 static const char *const k_lc_keys[] = {
     "schema_version",      "EnBmsAlarm",        "EnProtectDOD",      "BmsPowerLimit",
@@ -56,7 +58,7 @@ static const char *const k_tou_keys[] = {
 };
 
 _Static_assert(sizeof(k_ems_keys) / sizeof(k_ems_keys[0]) == IEMS_EMS_SETTINGS_SCALAR_KEYS + 2,
-               "ems keys must be schema_version + 36 scalars + tou");
+               "ems keys must be schema_version + 41 scalars + tou");
 _Static_assert(sizeof(k_lc_keys) / sizeof(k_lc_keys[0]) == IEMS_LC_SETTINGS_KEYS + 1,
                "lc keys must be schema_version + 24 fields");
 _Static_assert(sizeof(k_tou_keys) / sizeof(k_tou_keys[0]) == IEMS_EMS_TOU_KEYS,
@@ -176,10 +178,15 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
     return -1
     EMS_EV_INT(MaxLoadLimit);
     EMS_EV_INT(ExpansionStart);
+    EMS_EV_INT(PileMinPower);
+    EMS_EV_INT(PileMaxPower);
+    EMS_EV_INT(PileAddThreshold);
+    EMS_EV_INT(PileReduceThreshold);
 #undef EMS_EV_INT
 #define EMS_EV_DOUBLE(field)                                                                \
     if (_get_double(root, #field, rel, err, err_size, &s.ev.field) != 0) return -1
     EMS_EV_DOUBLE(PCUPowerLimit);
+    EMS_EV_DOUBLE(PileCtrlRatio);
 #undef EMS_EV_DOUBLE
 
     cJSON *tou = cJSON_GetObjectItemCaseSensitive(root, "tou");

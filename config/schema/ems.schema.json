@@ -138,6 +138,21 @@
     "PCUPowerLimit": {
       "type": "number"
     },
+    "PileMinPower": {
+      "type": "integer"
+    },
+    "PileMaxPower": {
+      "type": "integer"
+    },
+    "PileAddThreshold": {
+      "type": "integer"
+    },
+    "PileReduceThreshold": {
+      "type": "integer"
+    },
+    "PileCtrlRatio": {
+      "type": "number"
+    },
     "tou": {
       "type": "array",
       "maxItems": 6,

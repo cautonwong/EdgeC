@@ -706,7 +706,6 @@ static void test_a11_ev_phase_host_ticks(void **state) {
                              .PileReduceThreshold = 7,
                              .PileCtrlRatio = 1.0};
     iems_td_period_t periods[IEMS_EMS_TOU_MAX];
-    size_t count = 0;
     iems_strategy_host_config_t out = prefilled_out();
     assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
 

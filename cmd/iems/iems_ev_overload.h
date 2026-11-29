@@ -47,6 +47,10 @@
 extern "C" {
 #endif
 
+/* v3 hard-codes these delays (strategy_chargingpile.c:583-606). */
+#define IEMS_EV_OVERLOAD_ENTER_MS 3000u
+#define IEMS_EV_OVERLOAD_RECOVER_MS 5000u
+
 typedef enum {
     IEMS_EV_OVERLOAD_OK = 0,
     IEMS_EV_OVERLOAD_PENDING,
