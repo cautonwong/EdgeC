@@ -100,12 +100,58 @@ static bool route_same_protocol(const char *left, const char *right) {
 static route_error_t routes_check(const edge_tag_meta_t *meta, size_t meta_len,
                                   const route_t *routes, size_t route_len,
                                   const local_only_t *local, size_t local_len) {
-    (void)meta;
-    (void)meta_len;
-    (void)routes;
-    (void)route_len;
-    (void)local;
-    (void)local_len;
+    for (size_t i = 0; i < meta_len; i++) {
+        if (meta[i].id == 0 || !route_text(meta[i].name)) {
+            return ROUTE_META_BAD;
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (meta[j].id == meta[i].id) {
+                return ROUTE_META_BAD; /* 枚举没有 DUP_META；重复 id 归入坏元数据 */
+            }
+        }
+    }
+
+    for (size_t i = 0; i < meta_len; i++) {
+        bool is_local = route_tag_local(local, local_len, meta[i].id);
+        bool routed = route_tag_routed(routes, route_len, meta[i].id);
+        if (is_local) {
+            if (routed) {
+                return ROUTE_STALE_LOCAL;
+            }
+        } else if (!routed) {
+            return ROUTE_UNROUTED;
+        }
+    }
+
+    for (size_t i = 0; i < route_len; i++) {
+        const route_t *entry = &routes[i];
+        if (route_meta_for(meta, meta_len, entry->tag_id) == NULL) {
+            return ROUTE_MISSING_META;
+        }
+        if (route_tag_local(local, local_len, entry->tag_id)) {
+            return ROUTE_STALE_LOCAL;
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (routes[j].tag_id == entry->tag_id &&
+                route_same_protocol(routes[j].protocol, entry->protocol)) {
+                return ROUTE_DUP;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < local_len; i++) {
+        if (route_meta_for(meta, meta_len, local[i].tag_id) == NULL) {
+            return ROUTE_LOCAL_UNKNOWN;
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (local[j].tag_id == local[i].tag_id) {
+                return ROUTE_LOCAL_DUP;
+            }
+        }
+        if (!route_text(local[i].reason)) {
+            return ROUTE_META_BAD; /* 枚举没有 LOCAL_BAD；空理由归入坏条目 */
+        }
+    }
     return ROUTE_OK;
 }
 
@@ -177,9 +223,18 @@ static void test_real_protocol_routes(void **state) {
     }
     size_t local_len = ROUTES_COUNT(s_local_only);
     printf("%zu routed / %zu local-only / %u metadata\n", routed, local_len, (unsigned)meta_len);
+    printf("protocol rows: Modbus %zu / IEC104 %zu / CAN %zu / DLT645 %zu\n", modbus_count,
+           iec104_count, can_count, dlt645_count);
     for (size_t i = 0; i < local_len; i++) {
         printf("local-only %u: %s\n", (unsigned)s_local_only[i].tag_id, s_local_only[i].reason);
     }
+
+    /* 先验不变量，再看计数：漏掉一张协议表时先报 UNROUTED，而不是计数不符。 */
+    route_error_t got = routes_check(meta, meta_len, routes, len, s_local_only, local_len);
+    if (got != ROUTE_OK) {
+        printf("real protocol routes: %s\n", route_error_name(got));
+    }
+    assert_int_equal(got, ROUTE_OK);
 
     assert_int_equal(meta_len, 19u);
     assert_int_equal(modbus_count, 8u);
@@ -189,12 +244,6 @@ static void test_real_protocol_routes(void **state) {
     assert_int_equal(len, 18u);
     assert_int_equal(routed, 11u);
     assert_int_equal(local_len, 8u);
-
-    route_error_t got = routes_check(meta, meta_len, routes, len, s_local_only, local_len);
-    if (got != ROUTE_OK) {
-        printf("real protocol routes: %s\n", route_error_name(got));
-    }
-    assert_int_equal(got, ROUTE_OK);
 }
 
 static void test_accessor_contract(void **state) {
