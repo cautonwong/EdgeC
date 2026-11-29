@@ -156,7 +156,7 @@ A.9 控制族的 8 个 OI（`0x8001` A2..A5 只读、`0x8100/8101/8102/8103` A2 
 | 类 | 等级 | 实际落点 / 说明 |
 | --- | --- | --- |
 | 1 电能量 | read | `dcu_698_var.c`（2000.. 变量族） |
-| 2 最大需量 | read（槽位 0） | `dcu_698_demand.c` `dcu_698_demand_read_axdr`；1010–1013 行挂 `.read_axdr` 与 A2 掩码，A1/A3 回 DAR 5、A4+ 回 DAR 4；槽位 0 为终端计量点，数据由 `cmd/dcu/dcu_node.c` 采样缝 `dcu_698_demand_ingest` 注入；见 `docs/evidence/DCU-D5-01c/` |
+| 2 最大需量 | read（槽位 0，1010–1013）/ DAR（1020–1043） | `dcu_698_demand.c` `dcu_698_demand_read_axdr`；1010–1013 行挂 `.read_axdr` 与 A2 掩码，A1/A3 回 DAR 5、A4+ 回 DAR 4；槽位 0 为终端计量点，数据由 `cmd/dcu/dcu_node.c` 采样缝 `dcu_698_demand_ingest` 注入；1020–1043 只有空掩码对象行与 ACL，无数据源 → GET 回 DAR 5、未定义属性 DAR 4，不返回全零需量；见 `docs/evidence/DCU-D5-01c/`、`docs/evidence/DCU-D5-01d/` |
 | 3 分相变量 | read | `dcu_698_var.c` |
 | 4 功率 | read | `dcu_698_var.c` |
 | 5 谐波 | read（按相） | `dcu_698_harmonic.c` `dcu_698_harmonic_read_axdr`；200D/200E 的 A2/A3/A4 编码 array[30]（0.01%，2..31 次），未采样或 A1/A5/A6 回 DAR 5、A7+ 回 DAR 4，不伪造零数组；采样经 `dcu_698_harmonic_update` 端口注入，无真实 ADC 源；见 `docs/evidence/DCU-D5-02b/` |
