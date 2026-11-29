@@ -27,7 +27,7 @@
 #error "IEMS_CONFIG_GOLDEN_DIR must point at tools/migration/golden"
 #endif
 
-_Static_assert(IEMS_EMS_SETTINGS_SCALAR_KEYS == 30, "ems schema has 30 retained scalar keys");
+_Static_assert(IEMS_EMS_SETTINGS_SCALAR_KEYS == 36, "ems schema has 36 retained scalar keys");
 _Static_assert(IEMS_LC_SETTINGS_KEYS == 24, "lc schema object branch has 24 keys");
 
 static char g_root[256];
@@ -147,8 +147,8 @@ static void test_golden_files_load_every_retained_field(void **state) {
     assert_true(s.loaded);
 
     /* ems: 13 个保留旧键（golden 值） */
-    assert_int_equal(s.ems.Pmlmax, 800);
-    assert_int_equal(s.ems.K1, 90);
+    assert_int_equal(s.ems.power.Pmlmax, 800);
+    assert_int_equal(s.ems.power.K1, 90);
     assert_int_equal(s.ems.K2, 90);
     assert_int_equal(s.ems.EnProtectDOD, 1);
     assert_int_equal(s.ems.EnBmsAlarm, 1);
@@ -156,7 +156,18 @@ static void test_golden_files_load_every_retained_field(void **state) {
     assert_int_equal(s.ems.SOCmin, 10);
     assert_true(s.ems.SOCmax_present);
     assert_true(s.ems.SOCmin_present);
-    assert_int_equal(s.ems.Pset, 5);
+    assert_int_equal(s.ems.power.Pset, 5);
+    /* c17: the golden carries Pmlmax/K1/Pset; the six power-envelope keys are
+     * absent, so their presence flags stay false. */
+    assert_true(s.ems.power.Pmlmax_present);
+    assert_true(s.ems.power.K1_present);
+    assert_true(s.ems.power.Pset_present);
+    assert_false(s.ems.power.MaxDemand_present);
+    assert_false(s.ems.power.DemandMargin_present);
+    assert_false(s.ems.power.chargeMaxPower_present);
+    assert_false(s.ems.power.dischargeMaxPower_present);
+    assert_false(s.ems.power.EnProtectTransf_present);
+    assert_false(s.ems.power.EnProtectReverse_present);
     assert_int_equal(s.ems.Adjpreriod, 5);
     assert_int_equal(s.ems.SleepMode, 1);
     assert_float_equal(s.ems.SocKeepActiveSOC, 40.0, 1e-9);
@@ -205,7 +216,7 @@ static void test_absent_files_keep_defaults(void **state) {
     char err[256];
     assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
     assert_false(s.loaded);
-    assert_int_equal(s.ems.Pmlmax, 0);
+    assert_int_equal(s.ems.power.Pmlmax, 0);
     assert_int_equal(s.lc.PowerLimit, 0);
 }
 
@@ -223,7 +234,7 @@ static void test_partial_files_load_independently(void **state) {
     char err[256];
     assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
     assert_false(s.loaded);
-    assert_int_equal(s.ems.Pmlmax, 800);
+    assert_int_equal(s.ems.power.Pmlmax, 800);
     assert_int_equal(s.lc.PowerLimit, 0);
     unlink(dst);
 
@@ -234,7 +245,7 @@ static void test_partial_files_load_independently(void **state) {
     memset(&s, 0, sizeof(s));
     assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
     assert_false(s.loaded);
-    assert_int_equal(s.ems.Pmlmax, 0);
+    assert_int_equal(s.ems.power.Pmlmax, 0);
     assert_int_equal(s.lc.PowerLimit, 80);
 }
 
@@ -332,10 +343,92 @@ static void test_soc_key_presence(void **state) {
            (int)s.ems.SOCmin_present, (int)s.ems.SOCmax, (int)s.ems.SOCmax_present);
 }
 
+/* c17 A1: all nine power-envelope keys carry key-existence presence. A bare
+ * schema_version leaves every value 0 and every flag false; an explicit 0 is
+ * present, and each new key loads its own value. */
+static void test_power_key_presence(void **state) {
+    (void)state;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
+    iems_pcs_settings_t s;
+    char err[256];
+
+    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\"}"), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    const iems_ems_power_t *p = &s.ems.power;
+    assert_false(p->Pmlmax_present);
+    assert_false(p->K1_present);
+    assert_false(p->Pset_present);
+    assert_false(p->MaxDemand_present);
+    assert_false(p->DemandMargin_present);
+    assert_false(p->chargeMaxPower_present);
+    assert_false(p->dischargeMaxPower_present);
+    assert_false(p->EnProtectTransf_present);
+    assert_false(p->EnProtectReverse_present);
+    assert_int_equal(p->Pmlmax, 0);
+    assert_int_equal(p->K1, 0);
+    assert_int_equal(p->Pset, 0);
+    assert_int_equal(p->MaxDemand, 0);
+    assert_int_equal(p->DemandMargin, 0);
+    assert_int_equal(p->chargeMaxPower, 0);
+    assert_int_equal(p->dischargeMaxPower, 0);
+    assert_int_equal(p->EnProtectTransf, 0);
+    assert_int_equal(p->EnProtectReverse, 0);
+    printf("c17 presence bare: Pmlmax=%d/%d K1=%d/%d Pset=%d/%d MaxDemand=%d/%d "
+           "DemandMargin=%d/%d charge=%d/%d discharge=%d/%d transf=%d/%d reverse=%d/%d\n",
+           (int)p->Pmlmax, (int)p->Pmlmax_present, (int)p->K1, (int)p->K1_present,
+           (int)p->Pset, (int)p->Pset_present, (int)p->MaxDemand,
+           (int)p->MaxDemand_present, (int)p->DemandMargin, (int)p->DemandMargin_present,
+           (int)p->chargeMaxPower, (int)p->chargeMaxPower_present, (int)p->dischargeMaxPower,
+           (int)p->dischargeMaxPower_present, (int)p->EnProtectTransf,
+           (int)p->EnProtectTransf_present, (int)p->EnProtectReverse,
+           (int)p->EnProtectReverse_present);
+
+    assert_int_equal(write_text(path,
+                                "{\"schema_version\":\"1.0.0\",\"Pmlmax\":0,\"K1\":0,"
+                                "\"Pset\":0,\"MaxDemand\":0,\"DemandMargin\":0,"
+                                "\"chargeMaxPower\":0,\"dischargeMaxPower\":0,"
+                                "\"EnProtectTransf\":0,\"EnProtectReverse\":0}"),
+                     0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    p = &s.ems.power;
+    assert_true(p->Pmlmax_present);
+    assert_true(p->K1_present);
+    assert_true(p->Pset_present);
+    assert_true(p->MaxDemand_present);
+    assert_true(p->DemandMargin_present);
+    assert_true(p->chargeMaxPower_present);
+    assert_true(p->dischargeMaxPower_present);
+    assert_true(p->EnProtectTransf_present);
+    assert_true(p->EnProtectReverse_present);
+    printf("c17 presence explicit zeros: all nine flags true\n");
+
+    assert_int_equal(write_text(path,
+                                "{\"schema_version\":\"1.0.0\",\"Pmlmax\":1000,\"K1\":100,"
+                                "\"Pset\":5,\"MaxDemand\":700,\"DemandMargin\":30,"
+                                "\"chargeMaxPower\":300,\"dischargeMaxPower\":400,"
+                                "\"EnProtectTransf\":2,\"EnProtectReverse\":1}"),
+                     0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    p = &s.ems.power;
+    assert_int_equal(p->Pmlmax, 1000);
+    assert_int_equal(p->K1, 100);
+    assert_int_equal(p->Pset, 5);
+    assert_int_equal(p->MaxDemand, 700);
+    assert_int_equal(p->DemandMargin, 30);
+    assert_int_equal(p->chargeMaxPower, 300);
+    assert_int_equal(p->dischargeMaxPower, 400);
+    assert_int_equal(p->EnProtectTransf, 2);
+    assert_int_equal(p->EnProtectReverse, 1);
+    printf("c17 presence values: 1000/100/5/700/30/300/400/2/1\n");
+}
+
 /* A3/A4: 坏文件 → -1，错误含路径与字段，模型不变（无半加载）。 */
 static void expect_ems_failure(const char *ems_text, const char *want_path,
-                               const char *want_field) {
-    char path[512];
+                               const char *want_field) {    char path[512];
     snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
     assert_int_equal(write_text(path, ems_text), 0);
     iems_pcs_settings_t model;
@@ -360,6 +453,12 @@ static void test_bad_ems_file_fails_closed(void **state) {
     expect_ems_failure("{\"schema_version\":\"1.0.0\",\"Pmlmax\":\"x\"}", "ems_cfg.json", "Pmlmax");
     expect_ems_failure("{\"schema_version\":\"1.0.0\",\"Pmlmax\":5000000000}", "ems_cfg.json",
                        "Pmlmax");
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"chargeMaxPower\":\"x\"}",
+                       "ems_cfg.json", "chargeMaxPower");
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"dischargeMaxPower\":5000000000}",
+                       "ems_cfg.json", "dischargeMaxPower");
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"MaxDemand\":1.5}", "ems_cfg.json",
+                       "MaxDemand");
     expect_ems_failure("{\"schema_version\":\"1.0.0\",\"SocKeepMargin\":1e400}",
                        "ems_cfg.json", "SocKeepMargin");
     expect_ems_failure(
@@ -450,7 +549,7 @@ static void test_app_getter_returns_loaded_settings(void **state) {
     const iems_pcs_settings_t *settings = iems_app_get_pcs_settings(app);
     assert_non_null(settings);
     assert_true(settings->loaded);
-    assert_int_equal(settings->ems.Pmlmax, 800);
+    assert_int_equal(settings->ems.power.Pmlmax, 800);
     assert_float_equal(settings->ems.SocKeepActiveSOC, 40.0, 1e-9);
     assert_int_equal(settings->lc.PowerLimit, 80);
     assert_float_equal(settings->lc.singleMaxVoltage, 4.1, 1e-9);
@@ -505,7 +604,7 @@ static void test_ems_tou_entries_load(void **state) {
 
     /* 未用到的 slot 与未给出的标量保持零默认；lc 缺失 → loaded=false（不是“什么都没加载”） */
     assert_int_equal(s.ems.tou[2].StHour, 0);
-    assert_int_equal(s.ems.Pmlmax, 0);
+    assert_int_equal(s.ems.power.Pmlmax, 0);
     assert_false(s.loaded);
 }
 
@@ -719,6 +818,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_partial_files_load_independently, setup, teardown),
         cmocka_unit_test_setup_teardown(test_presence_tracks_each_file, setup, teardown),
         cmocka_unit_test_setup_teardown(test_soc_key_presence, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_power_key_presence, setup, teardown),
         cmocka_unit_test_setup_teardown(test_bad_ems_file_fails_closed, setup, teardown),
         cmocka_unit_test_setup_teardown(test_bad_lc_file_fails_closed_without_half_load, setup,
                                         teardown),

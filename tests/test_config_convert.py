@@ -135,6 +135,32 @@ class TestConfigConvert(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("UNKNOWN_KEY Bogus", proc.stdout)
 
+    def test_power_envelope_ems_keys_convert_to_golden(self):
+        """c17: the six new power-envelope keys pass the ems schema byte-exact
+        alongside Pmlmax/K1/Pset; the pinned golden stays sorted and validates."""
+        fixture = os.path.join(FIXTURES_DIR, "config_convert_power_src")
+        proc = run([CONVERTER, "--root", fixture])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK ems_cfg.json: bytes match", proc.stdout)
+        self.assertIn("RESULT CHECK OK: 1 file(s)", proc.stdout)
+
+        expected_keys = {
+            "schema_version", "Pmlmax", "K1", "Pset", "MaxDemand",
+            "DemandMargin", "chargeMaxPower", "dischargeMaxPower",
+            "EnProtectTransf", "EnProtectReverse",
+        }
+        with tempfile.TemporaryDirectory() as output:
+            proc = convert("ems", fixture, output)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            with open(os.path.join(output, "ems_cfg.json"), "r",
+                      encoding="utf-8") as handle:
+                document = json.load(handle)
+            self.assertEqual(set(document), expected_keys)
+            self.assertEqual(document["EnProtectTransf"], 2)
+            proc = run([SCHEMA_TOOL, "--root", output, "--mode", "converted"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("0 uncovered file(s)", proc.stdout)
+
     def convert_ems_source(self, text):
         source = tempfile.TemporaryDirectory()
         self.addCleanup(source.cleanup)
@@ -152,6 +178,8 @@ class TestConfigConvert(unittest.TestCase):
             ('{"target_pf": 1e999}', "TYPE_MISMATCH target_pf"),
             ('{"MaxLoadLimit": 5000000000}', "TYPE_MISMATCH MaxLoadLimit"),
             ('{"Pmlmax": 5000000000}', "TYPE_MISMATCH Pmlmax"),
+            ('{"chargeMaxPower": 5000000000}', "TYPE_MISMATCH chargeMaxPower"),
+            ('{"MaxDemand": 1.5}', "TYPE_MISMATCH MaxDemand"),
         )
         for text, expected in cases:
             with self.subTest(value=text):
