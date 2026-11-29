@@ -18,13 +18,9 @@ call in a whitelisted file, symlinked source, and inline-asm string. The
 baseline also covers the definition file with a nonstandard return type and
 extern prototypes outside the whitelist.
 
-P5-03b c20 adds the 8005 single-writer rule. `execution.write_tag(` may appear
-only in cmd/iems/iems_node.c; a call whose tag argument is statically
-IEMS_TAG_PCS_CONTROL or 8005 must sit inside iems_node_apply_pcs_command, and
-the 8005 DataHub publish (`pipe_msg_init_scalar` with that tag) must sit inside
-_iems_node_publish_pcs_control. The generic tag-parameter call in
-iems_node_write_tag is allowed; tag variables are not resolvable statically, so
-the rule pins the literal/macro call sites rather than dataflow.
+8005 rule: execution.write_tag with IEMS_TAG_PCS_CONTROL/8005 must sit inside
+iems_node_apply_pcs_command; the 8005 pipe_msg_init_scalar publish must sit
+inside _iems_node_publish_pcs_control. Tag variables are not resolved statically.
 """
 
 import argparse

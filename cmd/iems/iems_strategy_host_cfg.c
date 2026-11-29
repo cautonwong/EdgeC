@@ -67,11 +67,6 @@ iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinato
     cfg.ev_grid_threshold_kw =
         ems->ev.MaxLoadLimit > 0 ? (double)ems->ev.MaxLoadLimit : 0.0;
 
-    /* Pile* build the complete phase only while EV is enabled. An absent key
-     * is 0 (v3 initializer), so an enabled EV with PileMaxPower <= 0 keeps a
-     * zero ceiling here and the host rejects it; a disabled EV leaves the
-     * phase zero and the host skips its validation. Delays are the v3 module
-     * constants; ratio passes through and the engine owns its clamp. */
     if (ems->ev.PCUEnCtrl == 1) {
         cfg.ev_phase.trigger_cfg = (iems_ev_trigger_cfg_t){
             .min_limit_kw = (double)ems->ev.PileMinPower,

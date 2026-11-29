@@ -65,8 +65,6 @@ static void on_poll_task_trigger(uv_periodic_t *handle) {
          * 量纲也由产品给。三件事都在这一层做完，驱动不查表、不标定。 */
         uint32_t native_id = iems_driver_adapter_native_id(task->protocol, task->tag_id);
         double scale = iems_driver_adapter_tag_scale(task->protocol, task->tag_id);
-        /* 读描述是静态点位知识：1005 走 FC4+int16，1006 走 FC4 unsigned，
-         * 其余点位 NULL 保持 FC3 unsigned。指针生命周期覆盖异步 setup。 */
         const modbus_read_desc_t *read_desc =
             iems_driver_adapter_modbus_read_desc(task->tag_id);
         /* 周期采集是后台任务：低优先级。device_id 是控制写/镜像槽的设备身份，

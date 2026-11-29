@@ -30,10 +30,10 @@ struct iems_node_s {
     /* 控制环路看门狗与延迟预算 (AEP-407) */
     iems_loop_watchdog_stats_t wd_stats;
     iems_execution_port_t execution;
-    bool write_enable; /* c20: 默认 false，sink 建好后由后续切片打开 */
+    bool write_enable; /* 执行写总开关，默认 false */
     uint64_t pcs_cmd_seq;
-    double last_command_kw;      /* 最近一次 accepted strategy 命令（tag 夹后） */
-    uint64_t last_command_ts_ms; /* 该命令的决策时刻，用于死区/心跳 */
+    double last_written_kw;      /* 最近一次 accepted 命令实际写入的功率 */
+    uint64_t last_written_ts_ms; /* 该次写入对应命令的决策时刻，用于死区/心跳 */
     iems_pcs_command_stats_t pcs_cmd_stats;
 
     bool running;
@@ -448,10 +448,10 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
             return IEMS_WRITE_DENIED_STALE;
         }
         /* 0.5 kW 死区内不重写；心跳到期强制一次，保证设备有周期刷新。 */
-        bool heartbeat = node->last_command_ts_ms != 0 && cmd->ts_ms >= node->last_command_ts_ms &&
-                         cmd->ts_ms - node->last_command_ts_ms >= IEMS_PCS_COMMAND_HEARTBEAT_MS;
+        bool heartbeat = node->last_written_ts_ms != 0 && cmd->ts_ms >= node->last_written_ts_ms &&
+                         cmd->ts_ms - node->last_written_ts_ms >= IEMS_PCS_COMMAND_HEARTBEAT_MS;
         if (node->pcs_cmd_stats.by_source[IEMS_PCS_SOURCE_STRATEGY].accepted > 0 && !heartbeat &&
-            fabs(cmd->p_kw - node->last_command_kw) < IEMS_PCS_COMMAND_DEADBAND_KW) {
+            fabs(cmd->p_kw - node->last_written_kw) < IEMS_PCS_COMMAND_DEADBAND_KW) {
             if (src) src->dropped++;
             return IEMS_WRITE_DENIED_DEADBAND;
         }
@@ -467,7 +467,7 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
         if (exec_rc != 0) node->pcs_cmd_stats.execution_errors++;
     }
     if (dispatch_rc < 0 && !safety) {
-        /* 安全梯拒绝已经写 0：计数，不改上一条有效命令。 */
+        /* 安全梯拒绝已经写 0：计数，不改上一次有效写入。 */
         if (src) src->rejected++;
         return dispatch_rc;
     }
@@ -475,8 +475,8 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
     if (!safety) {
         /* 死区基线是最后真正写下的值，不是需求值：ramp/夹仍在收敛时，
          * 同一个需求下一拍要再写一次才能继续逼近。 */
-        node->last_command_kw = actual_kw;
-        node->last_command_ts_ms = cmd->ts_ms;
+        node->last_written_kw = actual_kw;
+        node->last_written_ts_ms = cmd->ts_ms;
     }
     node->pcs_cmd_stats.last_source = (uint32_t)cmd->source;
     node->pcs_cmd_stats.last_seq = cmd->seq;

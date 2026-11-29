@@ -74,13 +74,10 @@ typedef struct {
     int32_t hold_time;       /* v3 HOLD_TIME, s */
 } iems_ems_pf_t;
 
-/* v3 ems_cfg.json EV keys (define.h:520-523,179-188). v3's initializer leaves
- * the PCU/Pile fields zero (jsonct.c:43-45), so an absent key is 0 and an
- * explicit 0 is the same value. EV stays disabled unless PCUEnCtrl is 1; an
- * enabled EV needs a positive PileMaxPower, which the host enforces because
- * the phase limits have no meaning without it. PileCtrlRatio is passed as
- * loaded; the EV engine owns the (0,1] clamp bound. The phase delay constants
- * live in iems_ev_trigger.h/iems_ev_active.h/iems_ev_overload.h, never here. */
+/* v3 ems_cfg.json EV keys (define.h:520-523,179-188). An absent Pile* key is
+ * 0 (v3 jsonct.c:43-45); EV is disabled unless PCUEnCtrl is 1, and an enabled
+ * EV needs a positive PileMaxPower. PileCtrlRatio passes through unclamped;
+ * the EV engine owns the (0,1] bound. */
 typedef struct {
     int32_t PCUEnCtrl;       /* v3 PCUEnCtrl, 0/1 */
     int32_t MaxLoadLimit;    /* v3 MaxLoadLimit, kW */

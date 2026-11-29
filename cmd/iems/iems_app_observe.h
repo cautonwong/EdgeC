@@ -33,9 +33,8 @@
  *
  * Placeholders. all_online and any_pcs_online are passed as true (the
  * IEMS_COORDINATOR_CYCLE_PORT_INIT default): no DataHub online point exists
- * yet, so false would mean "offline" to every slot. grid_online is no longer a
- * placeholder: build derives it from the fail-closed six-sample validation.
- * p_ev_kw is 0.0 and the PF and EV tick fields keep the zeros
+ * yet, so false would mean "offline" to every slot. p_ev_kw is 0.0 and the PF
+ * and EV tick fields keep the zeros
  * iems_samples_build writes.
  *
  * Read port. iems_observe_read_shadow is the DataHub adapter: it only reads
