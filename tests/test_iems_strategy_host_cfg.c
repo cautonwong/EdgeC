@@ -681,8 +681,9 @@ static void test_a10_ev_phase_golden(void **state) {
     expect_ev_phase(&ems.ev, &out.ev_phase);
 }
 
-/* c19 A3: one mapped host, six ticks. Hand calculation from v3:663-794 with
- * threshold 10, ratio 1, min 2, max 10, add 3, reduce 7, cp max 20:
+/* c19 A3: one mapped host, ticks across a full vehicle session. Hand
+ * calculation from v3:663-794 with threshold 10, ratio 1, min 2, max 10,
+ * add 3, reduce 7, cp max 20:
  *   t=1000 p_ev=0 -> IDLE, limit min 2
  *   t=1500 p_ev=3 -> trigger latches, WAITING limit 0
  *   t=3500        -> 2000 ms reached, floor((10-5)*1)=5, ACTIVE limit 5
@@ -690,6 +691,12 @@ static void test_a10_ev_phase_golden(void **state) {
  *   t=63600       -> 60000 ms reached, mid=(3+7)/2=5, max(3+5,2)=8
  *   t=63700 p_ev=0 -> exit latches, limit still 8
  *   t=73700       -> 10000 ms reached, EXIT limit min 2
+ * A second session pins the UP delay (v3:736): trigger again, then
+ * p_ev=18 gives p_diff=2 < add 3:
+ *   t=74000 p_ev=3 -> trigger latches, limit 0
+ *   t=76000        -> 2000 ms reached, ACTIVE limit 5
+ *   t=77000 p_ev=18 -> UP latches, limit still 5
+ *   t=85000         -> 8000 ms reached, adjust=floor((10-5)*1)=5, target=18+5=23
  */
 static void test_a11_ev_phase_host_ticks(void **state) {
     (void)state;
@@ -722,8 +729,9 @@ static void test_a11_ev_phase_host_ticks(void **state) {
         double p_ev_kw;
         double want_limit_kw;
     } steps[] = {
-        {1000u, 0.0, 2.0}, {1500u, 3.0, 0.0},  {3500u, 3.0, 5.0}, {3600u, 3.0, 5.0},
-        {63600u, 3.0, 8.0}, {63700u, 0.0, 8.0}, {73700u, 0.0, 2.0},
+        {1000u, 0.0, 2.0},  {1500u, 3.0, 0.0},  {3500u, 3.0, 5.0},  {3600u, 3.0, 5.0},
+        {63600u, 3.0, 8.0}, {63700u, 0.0, 8.0}, {73700u, 0.0, 2.0}, {74000u, 3.0, 0.0},
+        {76000u, 3.0, 5.0}, {77000u, 18.0, 5.0}, {85000u, 18.0, 23.0},
     };
     for (size_t i = 0; i < sizeof steps / sizeof steps[0]; i++) {
         iems_strategy_host_tick_t tick = {0};
