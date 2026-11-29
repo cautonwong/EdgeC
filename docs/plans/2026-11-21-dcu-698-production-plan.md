@@ -909,6 +909,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | DCU-D5-01d | 已合并 feat/dcu | `dcu/D5-01d-batch8` | `82c59f42`（merge `51bf8668`） | `docs/evidence/DCU-D5-01d/` | Class 2 其余 12 个 OI（`1020..1043`）空掩码对象行 + ACL，无数据源 → GET DAR 5/4，不返回全零需量；对象表 143→155、ACL 138→150；12 个新条目各 41 字节（3 属性 + 2 方法）→ 对象列表 7351→7843；变异守卫 `DCU-D5-01d-class2-remaining-demand-row` |
 | DCU-D6-02c | 已合并 feat/dcu | `dcu/D6-02c-batch8` | `478179e7`（merge `e78a224c`） | `docs/evidence/DCU-D6-02c/` | 线缆级 A-XDR 向量：`1010` A2 无样本 42B / 15 分钟 56B（TZ 固定 UTC）、`200D` A2 未采样 DAR 5 / 采样后 92B；负向自检改字节即红 |
 | DCU-D6-04a | 已合并 feat/dcu | `dcu/D6-04a-batch8` | `797093a8`（merge `a127519c`） | `docs/evidence/DCU-D6-04a/` | 驱动帧级矩阵：`1010` 成功帧 42B、A3 DAR 5、`200D` A1..A6 DAR 5 / A7 DAR 3、采样后 Data 92B；实测修正规格（ACL 先于 resolver） |
+| DCU-D6-04b | 已合并 feat/dcu | `dcu/D6-04b-batch12` | `c116f29e`（merge `3d4da55a`） | `docs/evidence/DCU-D6-04b/` | 3011 驱动帧级矩阵：空表 `01 00`、发生记录 28B（序号/发生/表49 非法结束/NULL/空上报状态）、恢复后结束时间变真实 `date_time_s`、A3/A9 DAR 5、A11 DAR 3/4 |
 | DCU-FORMAL-04b | 已合并 feat/dcu | `dcu/FORMAL-04b-batch9` | `98a8c8fe`（merge `716ae195`） | `docs/evidence/DCU-FORMAL-04b/` | 多条目成功编码有界证明：`n=2/3`、`dlen=1`、`FORMAL_MULTI_LEN=51`，3383 属性 0 失败、cover SATISFIED、负例删 `_fits` 变红；DCU shard 21820 属性 |
 
 ### 12.3 本轮验收记录
