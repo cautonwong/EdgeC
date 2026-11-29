@@ -36,7 +36,7 @@ static void test_object_list_shape_and_capacity(void **state) {
     assert_true(len > 0 && len <= EDGE_SLAVE_AXDR_MAX);
     assert_int_equal(buf[0], 0x01); /* array */
     assert_int_equal(buf[1], 0x81); /* A-XDR 长格式 1 字节长度 */
-    assert_int_equal(buf[2], 138);
+    assert_int_equal(buf[2], 150);
     assert_int_equal(buf[3], 0x02); /* structure */
     assert_int_equal(buf[4], 0x02);
 
@@ -299,6 +299,24 @@ static void test_class14_15_16_acl_is_read_only(void **state) {
             assert_int_equal(acl.rights[attr], 1);
         }
         for (uint8_t method = 1; method <= 4; method++) {
+            assert_true(acl.method_seen[method]);
+            assert_int_equal(acl.method_rights[method], 1);
+        }
+    }
+}
+static void test_class2_max_demand_acl_reuses_demand_rights(void **state) {
+    (void)state;
+    static const uint16_t ois[] = {0x1010, 0x1011, 0x1012, 0x1013, 0x1020, 0x1021, 0x1022,
+                                   0x1023, 0x1030, 0x1031, 0x1032, 0x1033, 0x1040, 0x1041,
+                                   0x1042, 0x1043};
+    for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
+        acl_rights_t acl;
+        assert_int_equal(_acl_rights_for(ois[i], &acl), 0);
+        for (uint8_t attr = 1; attr <= 3; attr++) {
+            assert_true(acl.seen[attr]);
+            assert_int_equal(acl.rights[attr], 1);
+        }
+        for (uint8_t method = 1; method <= 2; method++) {
             assert_true(acl.method_seen[method]);
             assert_int_equal(acl.method_rights[method], 1);
         }
@@ -645,6 +663,7 @@ int main(void) {
         cmocka_unit_test(test_object_list_shape_and_capacity),
         cmocka_unit_test(test_class22_acl_advertises_read_only_attrs),
         cmocka_unit_test(test_class14_15_16_acl_is_read_only),
+        cmocka_unit_test(test_class2_max_demand_acl_reuses_demand_rights),
         cmocka_unit_test(test_class17_acl_is_read_only),
         cmocka_unit_test(test_class11_acl_is_read_only),
         cmocka_unit_test(test_class12_pulse_acl_is_read_only),

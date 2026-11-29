@@ -319,6 +319,25 @@ static dcu_698_object_t g_objects[] = {
     DEMAND_ROW(0x1012),
     DEMAND_ROW(0x1013),
 #undef DEMAND_ROW
+    /* 1020–1043：Class 2 反向有功/组合无功需量，产品无数据源。
+     * 空掩码、无 read_axdr：GET 已定义属性回 DAR 5、未定义属性回 DAR 4，绝不伪造零数组。 */
+#define HONEST_DEMAND_ROW(v)    \
+    {.oi = (v),                 \
+     .class_id = IC_MAX_DEMAND, \
+     .scope = DCU_OBJ_PER_METER}
+    HONEST_DEMAND_ROW(0x1020),
+    HONEST_DEMAND_ROW(0x1021),
+    HONEST_DEMAND_ROW(0x1022),
+    HONEST_DEMAND_ROW(0x1023),
+    HONEST_DEMAND_ROW(0x1030),
+    HONEST_DEMAND_ROW(0x1031),
+    HONEST_DEMAND_ROW(0x1032),
+    HONEST_DEMAND_ROW(0x1033),
+    HONEST_DEMAND_ROW(0x1040),
+    HONEST_DEMAND_ROW(0x1041),
+    HONEST_DEMAND_ROW(0x1042),
+    HONEST_DEMAND_ROW(0x1043),
+#undef HONEST_DEMAND_ROW
     {.oi = 0x200D,
      .class_id = IC_HARMONIC,
      .scope = DCU_OBJ_PER_METER,
