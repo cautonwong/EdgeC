@@ -224,9 +224,11 @@ static void test_new_grid_q_s_tags(void **state) {
         uint16_t dense;
         uint64_t key;
         double scaler;
+        uint8_t read_fc;
+        bool signed_value;
     } want[] = {
-        {1005, "GRID_REACTIVE_POWER", "kvar", -3276.8, 3276.7, 14, 30315, 0.1},
-        {1006, "GRID_APPARENT_POWER", "kVA", 0.0, 3276.7, 15, 30319, 0.1},
+        {1005, "GRID_REACTIVE_POWER", "kvar", -3276.8, 3276.7, 14, 30315, 0.1, 0x04, true},
+        {1006, "GRID_APPARENT_POWER", "kVA", 0.0, 3276.7, 15, 30319, 0.1, 0x04, false},
     };
 
     for (size_t i = 0; i < TAG_CATALOG_COUNT(want); i++) {
@@ -256,8 +258,57 @@ static void test_new_grid_q_s_tags(void **state) {
         assert_int_equal(row->length, 1);
         assert_int_equal(row->access, 0x01);
         assert_float_equal((double)row->scaler, want[i].scaler, 1e-6);
+        assert_int_equal(row->read_fc, want[i].read_fc);
+        assert_int_equal(row->signed_value, want[i].signed_value);
         assert_int_equal(iems_get_tag_poll_interval_ms(want[i].id), 1000u);
     }
+}
+
+static __attribute__((noinline)) void clobber_stack(void) {
+    volatile uint8_t wipe[2048];
+    for (size_t i = 0; i < sizeof wipe; i++) wipe[i] = 0xA5;
+}
+
+static __attribute__((noinline)) const modbus_read_desc_t *desc_from_call(uint32_t tag_id) {
+    return iems_driver_adapter_modbus_read_desc(tag_id);
+}
+
+/* D2: 点表字段与静态读描述工厂。默认点位必须是 FC3-unsigned；只有 1005
+ * 是 FC4-signed、1006 是 FC4-unsigned。描述指针在调用栈返回后仍有效。 */
+static void test_modbus_read_desc_factory(void **state) {
+    (void)state;
+    const modbus_map_t *q_row = edge_get_map_modbus_by_tag(1005);
+    const modbus_map_t *s_row = edge_get_map_modbus_by_tag(1006);
+    const modbus_map_t *p_row = edge_get_map_modbus_by_tag(1003);
+    assert_non_null(q_row);
+    assert_non_null(s_row);
+    assert_non_null(p_row);
+    assert_int_equal(p_row->read_fc, 0u);
+    assert_false(p_row->signed_value);
+
+    const modbus_read_desc_t *q = desc_from_call(1005);
+    const modbus_read_desc_t *s = desc_from_call(1006);
+    const modbus_read_desc_t *p = desc_from_call(1003);
+    assert_non_null(q);
+    assert_int_equal(q->fc, MODBUS_FC_READ_INPUT_REGS);
+    assert_true(q->signed_value);
+    assert_non_null(s);
+    assert_int_equal(s->fc, MODBUS_FC_READ_INPUT_REGS);
+    assert_false(s->signed_value);
+    assert_non_null(p);
+    assert_int_equal(p->fc, MODBUS_FC_READ_HOLDING_REGS);
+    assert_false(p->signed_value);
+    assert_null(desc_from_call(2001)); /* ADC raw is not a Modbus point */
+
+    /* 静态生命周期：工厂在别处返回后，栈已经被覆盖，描述仍必须可读。 */
+    clobber_stack();
+    assert_int_equal(q->fc, MODBUS_FC_READ_INPUT_REGS);
+    assert_true(q->signed_value);
+    assert_int_equal(s->fc, MODBUS_FC_READ_INPUT_REGS);
+    assert_false(s->signed_value);
+    assert_ptr_equal(desc_from_call(1005), q);
+    assert_ptr_equal(desc_from_call(1006), s);
+    assert_ptr_equal(desc_from_call(1003), p);
 }
 
 static void test_dup_metadata_id(void **state) {
@@ -388,6 +439,7 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_real_catalog),
         cmocka_unit_test(test_new_grid_q_s_tags),
+        cmocka_unit_test(test_modbus_read_desc_factory),
         cmocka_unit_test(test_dup_metadata_id),
         cmocka_unit_test(test_dup_point_tag),
         cmocka_unit_test(test_dup_metadata_name),

@@ -81,6 +81,20 @@ typedef struct {
 } modbus_write_desc_t;
 
 /**
+ * @brief 读请求的点位描述（随 edge_api_read_tag_ex 的 point_desc 传入）。
+ *
+ * 缺描述时保持旧默认：FC3，单寄存器按 unsigned u16，两个寄存器按 u32 ABCD。
+ * 描述存在时 `point_desc_len` 必须等于 sizeof(modbus_read_desc_t)，`fc` 只允许
+ * 3/4。`signed_value` 只对单寄存器做 int16 符号扩展；多寄存器仍按 unsigned 合包。
+ *
+ * 描述必须是静态存储：请求层在总线异步 setup 时才读取它，栈对象会悬空。
+ */
+typedef struct {
+    uint8_t fc;        /**< 3 或 4；只用于读 */
+    bool signed_value; /**< 单寄存器 int16 符号扩展 */
+} modbus_read_desc_t;
+
+/**
  * @brief 按写描述把 double 编码成寄存器序列。
  *
  * 整数类型先做 double 区间检查再向零截断（与既有默认和 v3 的隐式转换一致）；

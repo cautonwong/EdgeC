@@ -318,6 +318,14 @@ double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id) {
     return 1.0;
 }
 
+/* 点级读描述工厂。红态只返回 FC3 默认，D2 的 1005/1006 用例据此变红。 */
+static const modbus_read_desc_t s_read_desc_fc3_unsigned = {.fc = MODBUS_FC_READ_HOLDING_REGS,
+                                                            .signed_value = false};
+const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id) {
+    (void)tag_id;
+    return &s_read_desc_fc3_unsigned;
+}
+
 /* ==============================================================================
  * 5. DL/T 645-2007 静态测点映射表
  * ============================================================================== */
