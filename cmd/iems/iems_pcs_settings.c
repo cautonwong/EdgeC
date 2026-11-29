@@ -36,6 +36,9 @@ static const char *const k_ems_keys[] = {
     "Pset",           "Adjpreriod",     "SleepMode",    "SocKeepActiveSOC",
     "SocKeepMargin",  "SocKeepChargePower", "PvMode",   "CabPower",
     "ENRPComp",       "SetPowerFactor", "SocKeepModeEnable", "tou",
+    "ctrl_enable",    "reactive_mode",  "target_pf",    "deadband",
+    "low_power_limit", "adjust_period", "reactive_delay", "hold_time",
+    "PCUEnCtrl",      "MaxLoadLimit",   "ExpansionStart", "PCUPowerLimit",
 };
 static const char *const k_lc_keys[] = {
     "schema_version",      "EnBmsAlarm",        "EnProtectDOD",      "BmsPowerLimit",
@@ -85,6 +88,18 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
 
     iems_ems_settings_t s;
     memset(&s, 0, sizeof(s));
+    /* v3 jsonct.c:54-62 PF initializer values: an absent key keeps its
+     * default, an explicit 0 overrides it. v3's EV/PCU defaults are all 0. */
+    s.pf = (iems_ems_pf_t){
+        .ctrl_enable = 0,
+        .reactive_mode = 0,
+        .target_pf = 0.97,
+        .deadband = 0.02,
+        .low_power_limit = 5.0,
+        .adjust_period = 2,
+        .reactive_delay = 2,
+        .hold_time = 3,
+    };
 #define EMS_INT(field)                                                                       \
     if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.field) != 0) return -1
     EMS_INT(Pmlmax);
@@ -109,6 +124,44 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
     EMS_DOUBLE(SocKeepChargePower);
     EMS_DOUBLE(SetPowerFactor);
 #undef EMS_DOUBLE
+/* ctrl_enable/PCUEnCtrl are 0/1 and reactive_mode 0..2 in v3. v3 treats any
+ * nonzero as enabled; this loader fails closed instead, so a bad config cannot
+ * silently disable PF/EV or coerce the mode. */
+#define EMS_PF_ENUM(field, max)                                                             \
+    if (iems_config_get_int_range(root, #field, 0, 0, (max), rel, err, err_size,            \
+                                  &s.pf.field) != 0)                                        \
+    return -1
+    EMS_PF_ENUM(ctrl_enable, 1);
+    EMS_PF_ENUM(reactive_mode, 2);
+#undef EMS_PF_ENUM
+#define EMS_PF_INT(field)                                                                   \
+    if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.pf.field) != 0) \
+    return -1
+    EMS_PF_INT(adjust_period);
+    EMS_PF_INT(reactive_delay);
+    EMS_PF_INT(hold_time);
+#undef EMS_PF_INT
+#define EMS_PF_DOUBLE(field)                                                                \
+    if (_get_double(root, #field, rel, err, err_size, &s.pf.field) != 0) return -1
+    EMS_PF_DOUBLE(target_pf);
+    EMS_PF_DOUBLE(deadband);
+    EMS_PF_DOUBLE(low_power_limit);
+#undef EMS_PF_DOUBLE
+#define EMS_EV_ENUM(field)                                                                  \
+    if (iems_config_get_int_range(root, #field, 0, 0, 1, rel, err, err_size, &s.ev.field) != 0) \
+    return -1
+    EMS_EV_ENUM(PCUEnCtrl);
+#undef EMS_EV_ENUM
+#define EMS_EV_INT(field)                                                                   \
+    if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.ev.field) != 0) \
+    return -1
+    EMS_EV_INT(MaxLoadLimit);
+    EMS_EV_INT(ExpansionStart);
+#undef EMS_EV_INT
+#define EMS_EV_DOUBLE(field)                                                                \
+    if (_get_double(root, #field, rel, err, err_size, &s.ev.field) != 0) return -1
+    EMS_EV_DOUBLE(PCUPowerLimit);
+#undef EMS_EV_DOUBLE
 
     cJSON *tou = cJSON_GetObjectItemCaseSensitive(root, "tou");
     if (tou) {

@@ -78,6 +78,48 @@
     "SocKeepModeEnable": {
       "type": "integer"
     },
+    "ctrl_enable": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "reactive_mode": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2
+    },
+    "target_pf": {
+      "type": "number"
+    },
+    "deadband": {
+      "type": "number"
+    },
+    "low_power_limit": {
+      "type": "number"
+    },
+    "adjust_period": {
+      "type": "integer"
+    },
+    "reactive_delay": {
+      "type": "integer"
+    },
+    "hold_time": {
+      "type": "integer"
+    },
+    "PCUEnCtrl": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "MaxLoadLimit": {
+      "type": "integer"
+    },
+    "ExpansionStart": {
+      "type": "integer"
+    },
+    "PCUPowerLimit": {
+      "type": "number"
+    },
     "tou": {
       "type": "array",
       "maxItems": 6,

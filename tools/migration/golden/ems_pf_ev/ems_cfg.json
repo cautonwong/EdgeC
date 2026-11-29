@@ -1,0 +1,15 @@
+{
+  "ExpansionStart": 5,
+  "MaxLoadLimit": 10,
+  "PCUEnCtrl": 1,
+  "PCUPowerLimit": 20.0,
+  "adjust_period": 5,
+  "ctrl_enable": 1,
+  "deadband": 0.05,
+  "hold_time": 4,
+  "low_power_limit": 6.0,
+  "reactive_delay": 0,
+  "reactive_mode": 2,
+  "schema_version": "1.0.0",
+  "target_pf": 0.9
+}

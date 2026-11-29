@@ -27,7 +27,7 @@
 #error "IEMS_CONFIG_GOLDEN_DIR must point at tools/migration/golden"
 #endif
 
-_Static_assert(IEMS_EMS_SETTINGS_SCALAR_KEYS == 18, "ems schema has 18 retained scalar keys");
+_Static_assert(IEMS_EMS_SETTINGS_SCALAR_KEYS == 30, "ems schema has 30 retained scalar keys");
 _Static_assert(IEMS_LC_SETTINGS_KEYS == 24, "lc schema object branch has 24 keys");
 
 static char g_root[256];
@@ -460,6 +460,178 @@ static void test_ems_tou_entries_load(void **state) {
     assert_false(s.loaded);
 }
 
+/* A1: PF/EV 键缺席 → PF 取 v3 初始化默认值，EV 全零。 */
+static void test_pf_ev_defaults_when_absent(void **state) {
+    (void)state;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
+    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\"}"), 0);
+
+    iems_pcs_settings_t s;
+    memset(&s, 0, sizeof(s));
+    char err[256];
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_string_equal(err, "");
+    assert_true(s.ems_present);
+
+    printf("A1 defaults: pf={%d,%d,%.6f,%.6f,%.6f,%d,%d,%d} ev={%d,%d,%d,%.6f}\n",
+           (int)s.ems.pf.ctrl_enable, (int)s.ems.pf.reactive_mode, s.ems.pf.target_pf,
+           s.ems.pf.deadband, s.ems.pf.low_power_limit, (int)s.ems.pf.adjust_period,
+           (int)s.ems.pf.reactive_delay, (int)s.ems.pf.hold_time, (int)s.ems.ev.PCUEnCtrl,
+           (int)s.ems.ev.MaxLoadLimit, (int)s.ems.ev.ExpansionStart, s.ems.ev.PCUPowerLimit);
+
+    assert_int_equal(s.ems.pf.ctrl_enable, 0);
+    assert_int_equal(s.ems.pf.reactive_mode, 0);
+    assert_float_equal(s.ems.pf.target_pf, 0.97, 1e-12);
+    assert_float_equal(s.ems.pf.deadband, 0.02, 1e-12);
+    assert_float_equal(s.ems.pf.low_power_limit, 5.0, 1e-12);
+    assert_int_equal(s.ems.pf.adjust_period, 2);
+    assert_int_equal(s.ems.pf.reactive_delay, 2);
+    assert_int_equal(s.ems.pf.hold_time, 3);
+
+    assert_int_equal(s.ems.ev.PCUEnCtrl, 0);
+    assert_int_equal(s.ems.ev.MaxLoadLimit, 0);
+    assert_int_equal(s.ems.ev.ExpansionStart, 0);
+    assert_float_equal(s.ems.ev.PCUPowerLimit, 0.0, 1e-12);
+}
+
+/* A2: 12 键显式值逐字段加载；显式 0 不等于键缺席默认值。 */
+static void test_pf_ev_explicit_values_load(void **state) {
+    (void)state;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
+    const char *explicit_values =
+        "{\"schema_version\":\"1.0.0\","
+        "\"ctrl_enable\":1,\"reactive_mode\":2,\"target_pf\":0.9,\"deadband\":0.05,"
+        "\"low_power_limit\":6,\"adjust_period\":5,\"reactive_delay\":0,\"hold_time\":4,"
+        "\"PCUEnCtrl\":1,\"MaxLoadLimit\":10,\"ExpansionStart\":5,\"PCUPowerLimit\":20}";
+    assert_int_equal(write_text(path, explicit_values), 0);
+
+    iems_pcs_settings_t s;
+    memset(&s, 0, sizeof(s));
+    char err[256];
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    printf("A2 explicit: pf={%d,%d,%.6f,%.6f,%.6f,%d,%d,%d} ev={%d,%d,%d,%.6f}\n",
+           (int)s.ems.pf.ctrl_enable, (int)s.ems.pf.reactive_mode, s.ems.pf.target_pf,
+           s.ems.pf.deadband, s.ems.pf.low_power_limit, (int)s.ems.pf.adjust_period,
+           (int)s.ems.pf.reactive_delay, (int)s.ems.pf.hold_time, (int)s.ems.ev.PCUEnCtrl,
+           (int)s.ems.ev.MaxLoadLimit, (int)s.ems.ev.ExpansionStart, s.ems.ev.PCUPowerLimit);
+
+    assert_int_equal(s.ems.pf.ctrl_enable, 1);
+    assert_int_equal(s.ems.pf.reactive_mode, 2);
+    assert_float_equal(s.ems.pf.target_pf, 0.9, 1e-12);
+    assert_float_equal(s.ems.pf.deadband, 0.05, 1e-12);
+    assert_float_equal(s.ems.pf.low_power_limit, 6.0, 1e-12);
+    assert_int_equal(s.ems.pf.adjust_period, 5);
+    assert_int_equal(s.ems.pf.reactive_delay, 0);
+    assert_int_equal(s.ems.pf.hold_time, 4);
+    assert_int_equal(s.ems.ev.PCUEnCtrl, 1);
+    assert_int_equal(s.ems.ev.MaxLoadLimit, 10);
+    assert_int_equal(s.ems.ev.ExpansionStart, 5);
+    assert_float_equal(s.ems.ev.PCUPowerLimit, 20.0, 1e-12);
+
+    const char *explicit_zeros =
+        "{\"schema_version\":\"1.0.0\","
+        "\"ctrl_enable\":0,\"reactive_mode\":0,\"target_pf\":0,\"deadband\":0,"
+        "\"low_power_limit\":0,\"adjust_period\":0,\"reactive_delay\":0,\"hold_time\":0,"
+        "\"PCUEnCtrl\":0,\"MaxLoadLimit\":0,\"ExpansionStart\":0,\"PCUPowerLimit\":0}";
+    assert_int_equal(write_text(path, explicit_zeros), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    printf("A2 explicit zeros: pf={%d,%d,%.6f,%.6f,%.6f,%d,%d,%d}\n",
+           (int)s.ems.pf.ctrl_enable, (int)s.ems.pf.reactive_mode, s.ems.pf.target_pf,
+           s.ems.pf.deadband, s.ems.pf.low_power_limit, (int)s.ems.pf.adjust_period,
+           (int)s.ems.pf.reactive_delay, (int)s.ems.pf.hold_time);
+    assert_int_equal(s.ems.pf.ctrl_enable, 0);
+    assert_int_equal(s.ems.pf.reactive_mode, 0);
+    assert_float_equal(s.ems.pf.target_pf, 0.0, 1e-12);
+    assert_float_equal(s.ems.pf.deadband, 0.0, 1e-12);
+    assert_float_equal(s.ems.pf.low_power_limit, 0.0, 1e-12);
+    assert_int_equal(s.ems.pf.adjust_period, 0);
+    assert_int_equal(s.ems.pf.reactive_delay, 0);
+    assert_int_equal(s.ems.pf.hold_time, 0);
+}
+
+/* A8: PF/EV 坏类型、非有限数与未知键 fail closed，不产生半加载。 */
+static void test_pf_ev_loader_strict(void **state) {
+    (void)state;
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"ctrl_enable\":1.5}",
+                       "ems_cfg.json", "ctrl_enable");
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"target_pf\":\"0.9\"}",
+                       "ems_cfg.json", "target_pf");
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"target_pf\":1e999}",
+                       "ems_cfg.json", "target_pf");
+    /* cJSON 不保证接受 NaN 字面量：解析失败或非有限值都必须被挡住。 */
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"target_pf\":NaN}",
+                       "ems_cfg.json", NULL);
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"PCUPowerLimit\":\"20\"}",
+                       "ems_cfg.json", "PCUPowerLimit");
+    /* v3 里有定义但本切片未建模的 EV 键仍是未知键。 */
+    expect_ems_failure("{\"schema_version\":\"1.0.0\",\"PCUCtrlType\":2}",
+                       "ems_cfg.json", "PCUCtrlType");
+    char cleanup[512];
+    snprintf(cleanup, sizeof(cleanup), "%s/ems_cfg.json", g_root);
+    unlink(cleanup);
+}
+
+/* A3b: 枚举/布尔键越界 → INVALID_VALUE 且不半加载。v3 把任意非零当真，这里
+ * 有意 fail closed：只接受 0..max，越界拒载而不是静默关闭/降级。 */
+static void test_pf_ev_enum_ranges(void **state) {
+    (void)state;
+    static const struct {
+        const char *key;
+        int value;
+    } rejected[] = {
+        {"ctrl_enable", 2},
+        {"ctrl_enable", -1},
+        {"PCUEnCtrl", 2},
+        {"PCUEnCtrl", -1},
+        {"reactive_mode", 3},
+        {"reactive_mode", -1},
+    };
+    char path[512];
+    snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
+    for (size_t i = 0; i < sizeof rejected / sizeof rejected[0]; i++) {
+        char text[128];
+        snprintf(text, sizeof(text), "{\"schema_version\":\"1.0.0\",\"%s\":%d}",
+                 rejected[i].key, rejected[i].value);
+        assert_int_equal(write_text(path, text), 0);
+        iems_pcs_settings_t model;
+        memset(&model, 0xA5, sizeof(model));
+        iems_pcs_settings_t before;
+        memcpy(&before, &model, sizeof(model));
+        char err[256];
+        assert_int_equal(load_root(g_root, &model, err, sizeof(err)), -1);
+        printf("A3b %s=%d -> %s\n", rejected[i].key, rejected[i].value, err);
+        assert_non_null(strstr(err, "INVALID_VALUE"));
+        assert_non_null(strstr(err, rejected[i].key));
+        assert_memory_equal(&model, &before, sizeof(model));
+    }
+
+    const char *upper =
+        "{\"schema_version\":\"1.0.0\",\"ctrl_enable\":1,\"reactive_mode\":2,"
+        "\"PCUEnCtrl\":1}";
+    iems_pcs_settings_t s;
+    char err[256];
+    assert_int_equal(write_text(path, upper), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_int_equal(s.ems.pf.ctrl_enable, 1);
+    assert_int_equal(s.ems.pf.reactive_mode, 2);
+    assert_int_equal(s.ems.ev.PCUEnCtrl, 1);
+
+    const char *lower =
+        "{\"schema_version\":\"1.0.0\",\"ctrl_enable\":0,\"reactive_mode\":0,"
+        "\"PCUEnCtrl\":0}";
+    assert_int_equal(write_text(path, lower), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_int_equal(s.ems.pf.ctrl_enable, 0);
+    assert_int_equal(s.ems.pf.reactive_mode, 0);
+    assert_int_equal(s.ems.ev.PCUEnCtrl, 0);
+    unlink(path);
+}
+
 /* P2-02a r2: device/port 合法但 ems 损坏 → iems_app_assemble 走 PCS fail-closed
  * 分支返回 NULL（不需要跑 loop/服务）。 */
 static void test_assembler_refuses_corrupt_ems(void **state) {
@@ -502,6 +674,10 @@ int main(void) {
                                         teardown),
         cmocka_unit_test_setup_teardown(test_lc_unknown_key_and_bad_version_fail, setup, teardown),
         cmocka_unit_test_setup_teardown(test_ems_tou_entries_load, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_pf_ev_defaults_when_absent, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_pf_ev_explicit_values_load, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_pf_ev_loader_strict, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_pf_ev_enum_ranges, setup, teardown),
         cmocka_unit_test_setup_teardown(test_app_getter_returns_loaded_settings, setup, teardown),
         cmocka_unit_test_setup_teardown(test_assembler_refuses_corrupt_ems, setup, teardown),
     };

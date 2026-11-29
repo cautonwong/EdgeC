@@ -369,8 +369,9 @@ static int _get_string(cJSON *object, const char *key, int required, int nonempt
     return 0;
 }
 
-int iems_config_get_int(cJSON *object, const char *key, int required, int minimum, const char *path,
-                    char *err, size_t err_size, int *out) {
+int iems_config_get_int_range(cJSON *object, const char *key, int required, int minimum,
+                              int maximum, const char *path, char *err, size_t err_size,
+                              int *out) {
     cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
     char field[192];
     iems_config_path_key(field, sizeof(field), path, key);
@@ -387,8 +388,15 @@ int iems_config_get_int(cJSON *object, const char *key, int required, int minimu
         return iems_config_fail(err, err_size, "INVALID_TYPE", field, "expected integer");
     }
     if (value < (double)minimum) return iems_config_fail(err, err_size, "INVALID_VALUE", field, "below minimum");
+    if (value > (double)maximum) return iems_config_fail(err, err_size, "INVALID_VALUE", field, "above maximum");
     if (out) *out = (int)value;
     return 0;
+}
+
+int iems_config_get_int(cJSON *object, const char *key, int required, int minimum, const char *path,
+                    char *err, size_t err_size, int *out) {
+    return iems_config_get_int_range(object, key, required, minimum, INT_MAX, path, err, err_size,
+                                     out);
 }
 
 static int _get_array(cJSON *object, const char *key, int required, const char *path, char *err,

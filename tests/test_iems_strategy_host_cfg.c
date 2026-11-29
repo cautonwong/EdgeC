@@ -54,15 +54,28 @@ static iems_strategy_host_config_t prefilled_out(void) {
     return out;
 }
 
-/* Everything the c10b contract fixes outside SOC-keep and the period table. */
+/* PF fields fall back to the v3 pf_load_config values for a zero PF/EV
+ * snapshot (family present, PF/EV fields unset); PF stays disabled. */
+static void expect_pf_defaults(const iems_strategy_host_config_t *out) {
+    assert_float_equal(out->cfg.u.pf.pf_target, 0.97, EPS);
+    assert_float_equal(out->cfg.u.pf.deadband, 0.02, EPS);
+    assert_float_equal(out->cfg.u.pf.p_min_kw, 2.5, EPS);
+    assert_int_equal(out->cfg.u.pf.cycle_s, 1u);
+    assert_int_equal(out->cfg.u.pf.start_delay_s, 0u);
+    assert_int_equal(out->cfg.u.pf.hold_s, 3u);
+    assert_int_equal(out->cfg.u.pf.reactive_mode, 0);
+}
+
+/* Everything the contract fixes outside SOC-keep and the period table for a
+ * zero PF/EV snapshot. */
 static void expect_zero_host_extras(const iems_strategy_host_config_t *out) {
     const iems_strategy_host_config_t zero = {0};
     assert_memory_equal(&out->cfg.u.tou, &zero.cfg.u.tou, sizeof out->cfg.u.tou);
     assert_memory_equal(&out->cfg.u.demand, &zero.cfg.u.demand, sizeof out->cfg.u.demand);
-    assert_memory_equal(&out->cfg.u.pf, &zero.cfg.u.pf, sizeof out->cfg.u.pf);
     assert_memory_equal(&out->cfg.u.ev, &zero.cfg.u.ev, sizeof out->cfg.u.ev);
     assert_memory_equal(&out->cfg.u.pv, &zero.cfg.u.pv, sizeof out->cfg.u.pv);
     assert_memory_equal(&out->ev_phase, &zero.ev_phase, sizeof out->ev_phase);
+    expect_pf_defaults(out);
     assert_false(out->pf_enabled);
     assert_true(out->ev_grid_threshold_kw == 0.0);
     assert_true(out->ev_cp_max_kw == 0.0);
@@ -279,6 +292,273 @@ static void test_a5_disabled(void **state) {
     expect_zero_host_extras(&out);
 }
 
+static iems_ems_pf_t explicit_pf(void) {
+    return (iems_ems_pf_t){.ctrl_enable = 1,
+                           .reactive_mode = 2,
+                           .target_pf = 0.9,
+                           .deadband = 0.05,
+                           .low_power_limit = 6.0,
+                           .adjust_period = 5,
+                           .reactive_delay = 0,
+                           .hold_time = 4};
+}
+
+static iems_host_cfg_status_t map_present(iems_microgrid_coordinator_t *coord,
+                                          const iems_ems_settings_t *ems,
+                                          iems_td_period_t *periods,
+                                          iems_strategy_host_config_t *out) {
+    size_t count = 0;
+    return iems_strategy_host_cfg_from_ems(coord, ems, true, periods, IEMS_EMS_TOU_MAX, &count,
+                                           out);
+}
+
+/* A2: explicit PF values map as-is; v3 enables PF only when ctrl_enable == 1. */
+static void test_a2_pf_explicit(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    init_coord(&coord);
+    iems_td_period_t periods[IEMS_EMS_TOU_MAX];
+    iems_ems_settings_t ems = golden_ems();
+    ems.pf = explicit_pf();
+
+    iems_strategy_host_config_t out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    printf("A2 pf: enabled=%d mode=%d target=%f deadband=%f p_min=%f cycle=%u start=%u hold=%u\n",
+           out.pf_enabled ? 1 : 0, (int)out.cfg.u.pf.reactive_mode, out.cfg.u.pf.pf_target,
+           out.cfg.u.pf.deadband, out.cfg.u.pf.p_min_kw, (unsigned)out.cfg.u.pf.cycle_s,
+           (unsigned)out.cfg.u.pf.start_delay_s, (unsigned)out.cfg.u.pf.hold_s);
+
+    assert_true(out.pf_enabled);
+    assert_int_equal(out.cfg.u.pf.reactive_mode, 2);
+    assert_float_equal(out.cfg.u.pf.pf_target, 0.9, EPS);
+    assert_float_equal(out.cfg.u.pf.deadband, 0.05, EPS);
+    assert_float_equal(out.cfg.u.pf.p_min_kw, 6.0, EPS);
+    assert_int_equal(out.cfg.u.pf.cycle_s, 5u);
+    assert_int_equal(out.cfg.u.pf.start_delay_s, 0u);
+    assert_int_equal(out.cfg.u.pf.hold_s, 4u);
+
+    static const int32_t not_one[] = {0, 2, -1};
+    for (size_t i = 0; i < sizeof not_one / sizeof not_one[0]; i++) {
+        ems.pf.ctrl_enable = not_one[i];
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A2 ctrl_enable=%d -> pf_enabled=%d\n", (int)not_one[i],
+               out.pf_enabled ? 1 : 0);
+        assert_false(out.pf_enabled);
+    }
+}
+
+/* A3: v3 strategy_pf_ctrl.c:82-120 fallbacks, including the 1e-6 deadband
+ * epsilon and reactive_delay 0 staying legal. */
+static void test_a3_pf_fallbacks(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    init_coord(&coord);
+    iems_td_period_t periods[IEMS_EMS_TOU_MAX];
+    iems_ems_settings_t ems;
+    iems_strategy_host_config_t out;
+
+    const struct {
+        double in, want;
+    } targets[] = {{0.5, 0.97},   {-0.5, -0.97}, {1.2, 0.97},
+                   {-1.2, -0.97}, {0.8, 0.8},    {1.0, 1.0}};
+    for (size_t i = 0; i < sizeof targets / sizeof targets[0]; i++) {
+        ems = golden_ems();
+        ems.pf = explicit_pf();
+        ems.pf.target_pf = targets[i].in;
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A3 target_pf=%f -> %f\n", targets[i].in, out.cfg.u.pf.pf_target);
+        assert_float_equal(out.cfg.u.pf.pf_target, targets[i].want, EPS);
+    }
+
+    const struct {
+        double in, want;
+    } deadbands[] = {{0.01, 0.02},
+                     {0.3, 0.02},
+                     {0.02 - 1e-6, 0.02 - 1e-6},
+                     {0.2 + 1e-6, 0.2 + 1e-6},
+                     {0.02 - 2e-6, 0.02},
+                     {0.2 + 2e-6, 0.02}};
+    for (size_t i = 0; i < sizeof deadbands / sizeof deadbands[0]; i++) {
+        ems = golden_ems();
+        ems.pf = explicit_pf();
+        ems.pf.deadband = deadbands[i].in;
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A3 deadband=%f -> %f\n", deadbands[i].in, out.cfg.u.pf.deadband);
+        assert_float_equal(out.cfg.u.pf.deadband, deadbands[i].want, EPS);
+    }
+
+    const struct {
+        double in, want;
+    } p_mins[] = {{0.0, 2.5}, {-1.0, 2.5}, {0.001, 0.001}, {5.0, 5.0}};
+    for (size_t i = 0; i < sizeof p_mins / sizeof p_mins[0]; i++) {
+        ems = golden_ems();
+        ems.pf = explicit_pf();
+        ems.pf.low_power_limit = p_mins[i].in;
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A3 low_power_limit=%f -> %f\n", p_mins[i].in, out.cfg.u.pf.p_min_kw);
+        assert_float_equal(out.cfg.u.pf.p_min_kw, p_mins[i].want, EPS);
+    }
+
+    const struct {
+        int32_t in;
+        uint32_t want;
+    } cycles[] = {{0, 1u}, {11, 1u}, {1, 1u}, {10, 10u}};
+    for (size_t i = 0; i < sizeof cycles / sizeof cycles[0]; i++) {
+        ems = golden_ems();
+        ems.pf = explicit_pf();
+        ems.pf.adjust_period = cycles[i].in;
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A3 adjust_period=%d -> %u\n", (int)cycles[i].in,
+               (unsigned)out.cfg.u.pf.cycle_s);
+        assert_int_equal(out.cfg.u.pf.cycle_s, cycles[i].want);
+    }
+
+    const struct {
+        int32_t in;
+        uint32_t want;
+    } delays[] = {{-1, 2u}, {61, 2u}, {0, 0u}, {60, 60u}};
+    for (size_t i = 0; i < sizeof delays / sizeof delays[0]; i++) {
+        ems = golden_ems();
+        ems.pf = explicit_pf();
+        ems.pf.reactive_delay = delays[i].in;
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A3 reactive_delay=%d -> %u\n", (int)delays[i].in,
+               (unsigned)out.cfg.u.pf.start_delay_s);
+        assert_int_equal(out.cfg.u.pf.start_delay_s, delays[i].want);
+    }
+
+    const struct {
+        int32_t in;
+        uint32_t want;
+    } holds[] = {{0, 3u}, {31, 3u}, {1, 1u}, {30, 30u}};
+    for (size_t i = 0; i < sizeof holds / sizeof holds[0]; i++) {
+        ems = golden_ems();
+        ems.pf = explicit_pf();
+        ems.pf.hold_time = holds[i].in;
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A3 hold_time=%d -> %u\n", (int)holds[i].in, (unsigned)out.cfg.u.pf.hold_s);
+        assert_int_equal(out.cfg.u.pf.hold_s, holds[i].want);
+    }
+
+    const struct {
+        int32_t in;
+        int8_t want;
+    } modes[] = {{0, 0}, {1, 1}, {2, 2}, {3, 0}, {-1, 0}};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        ems = golden_ems();
+        ems.pf = explicit_pf();
+        ems.pf.reactive_mode = modes[i].in;
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A3 reactive_mode=%d -> %d\n", (int)modes[i].in,
+               (int)out.cfg.u.pf.reactive_mode);
+        assert_int_equal(out.cfg.u.pf.reactive_mode, modes[i].want);
+    }
+}
+
+/* A4: EV keys map to the adapter cfg; ev_phase stays zero. */
+static void test_a4_ev_mapping(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    init_coord(&coord);
+    iems_td_period_t periods[IEMS_EMS_TOU_MAX];
+    iems_ems_settings_t ems = golden_ems();
+    ems.ev = (iems_ems_ev_t){
+        .PCUEnCtrl = 1, .MaxLoadLimit = 10, .ExpansionStart = 5, .PCUPowerLimit = 20.0};
+
+    iems_strategy_host_config_t out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    printf("A4 ev: enable=%d max_load=%f overload_start=%f cp_max=%f threshold=%f\n",
+           out.cfg.u.ev.enable ? 1 : 0, out.cfg.u.ev.max_load_kw,
+           out.cfg.u.ev.overload_start_kw, out.ev_cp_max_kw, out.ev_grid_threshold_kw);
+    assert_true(out.cfg.u.ev.enable);
+    assert_float_equal(out.cfg.u.ev.max_load_kw, 10.0, EPS);
+    assert_float_equal(out.cfg.u.ev.overload_start_kw, 5.0, EPS);
+    assert_float_equal(out.ev_cp_max_kw, 20.0, EPS);
+    assert_float_equal(out.ev_grid_threshold_kw, 10.0, EPS);
+    const iems_strategy_host_config_t zero = {0};
+    assert_memory_equal(&out.ev_phase, &zero.ev_phase, sizeof out.ev_phase);
+
+    ems.ev.MaxLoadLimit = 0;
+    out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    printf("A4 MaxLoadLimit=0 -> max_load=%f threshold=%f\n", out.cfg.u.ev.max_load_kw,
+           out.ev_grid_threshold_kw);
+    assert_float_equal(out.cfg.u.ev.max_load_kw, 0.0, EPS);
+    assert_float_equal(out.ev_grid_threshold_kw, 0.0, EPS);
+
+    static const int32_t not_one[] = {0, 2, -1};
+    for (size_t i = 0; i < sizeof not_one / sizeof not_one[0]; i++) {
+        ems.ev.PCUEnCtrl = not_one[i];
+        ems.ev.MaxLoadLimit = 10;
+        out = prefilled_out();
+        assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+        printf("A4 PCUEnCtrl=%d -> ev_enable=%d\n", (int)not_one[i],
+               out.cfg.u.ev.enable ? 1 : 0);
+        assert_false(out.cfg.u.ev.enable);
+        assert_float_equal(out.cfg.u.ev.max_load_kw, 10.0, EPS);
+        assert_float_equal(out.ev_grid_threshold_kw, 10.0, EPS);
+    }
+}
+
+/* A5/A6: host create accepts a mapped PF+EV config; a zero PCU limit or a
+ * constructed NaN PF target is rejected by the host's own validate. */
+static void test_a5_ev_host_create_guard(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    init_coord(&coord);
+    iems_td_period_t periods[IEMS_EMS_TOU_MAX];
+    iems_ems_settings_t ems = golden_ems();
+    ems.pf = explicit_pf();
+    ems.ev = (iems_ems_ev_t){
+        .PCUEnCtrl = 1, .MaxLoadLimit = 10, .ExpansionStart = 5, .PCUPowerLimit = 20.0};
+
+    iems_strategy_host_config_t out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+
+    iems_strategy_host_storage_t storage;
+    memset(&storage, 0, sizeof storage);
+    const char *error = NULL;
+    iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &out, &error);
+    printf("A5 create: host=%s error=%s\n", host ? "set" : "NULL", error ? error : "none");
+    assert_non_null(host);
+    assert_null(error);
+    iems_strategy_host_destroy(host);
+
+    ems.ev.PCUPowerLimit = 0.0;
+    out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    assert_float_equal(out.ev_cp_max_kw, 0.0, EPS);
+    memset(&storage, 0, sizeof storage);
+    error = NULL;
+    host = iems_strategy_host_create_in(&storage, &out, &error);
+    printf("A5 ev_cp_max=0 -> host=%s error=%s\n", host ? "set" : "NULL",
+           error ? error : "none");
+    assert_null(host);
+    assert_string_equal(error, "ev_cp_max");
+
+    ems.ev.PCUPowerLimit = 20.0;
+    ems.ev.PCUEnCtrl = 0;
+    out = prefilled_out();
+    assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
+    out.pf_enabled = true;
+    out.cfg.u.pf.pf_target = NAN;
+    memset(&storage, 0, sizeof storage);
+    error = NULL;
+    host = iems_strategy_host_create_in(&storage, &out, &error);
+    printf("A5 pf_target=NaN -> host=%s error=%s\n", host ? "set" : "NULL",
+           error ? error : "none");
+    assert_null(host);
+    assert_string_equal(error, "pf_target");
+}
+
 static uint64_t rng_state = 0x9E3779B97F4A7C15ull;
 
 static uint64_t next_random(void) {
@@ -422,10 +702,15 @@ static void test_a6_property_10k(void **state) {
             out.beat_ms != 100u) {
             violations++;
         }
+        if (out.cfg.u.pf.reactive_mode != 0 || out.cfg.u.pf.pf_target != 0.97 ||
+            out.cfg.u.pf.deadband != 0.02 || out.cfg.u.pf.p_min_kw != 2.5 ||
+            out.cfg.u.pf.cycle_s != 1u || out.cfg.u.pf.start_delay_s != 0u ||
+            out.cfg.u.pf.hold_s != 3u) {
+            violations++;
+        }
         if (memcmp(&out.ev_phase, &zero.ev_phase, sizeof zero.ev_phase) != 0) violations++;
         if (memcmp(&out.cfg.u.tou, &zero.cfg.u.tou, sizeof zero.cfg.u.tou) != 0 ||
             memcmp(&out.cfg.u.demand, &zero.cfg.u.demand, sizeof zero.cfg.u.demand) != 0 ||
-            memcmp(&out.cfg.u.pf, &zero.cfg.u.pf, sizeof zero.cfg.u.pf) != 0 ||
             memcmp(&out.cfg.u.ev, &zero.cfg.u.ev, sizeof zero.cfg.u.ev) != 0 ||
             memcmp(&out.cfg.u.pv, &zero.cfg.u.pv, sizeof zero.cfg.u.pv) != 0) {
             violations++;
@@ -457,6 +742,143 @@ static void test_a6_property_10k(void **state) {
     assert_true(bad_count > 0);
 }
 
+static double pick_double(const double *table, size_t n, uint64_t r) {
+    return table[r % n];
+}
+
+static bool same_double(double a, double b) {
+    if (isnan(a) || isnan(b)) return isnan(a) && isnan(b);
+    return a == b;
+}
+
+/* Independent restatement of the mapper fallbacks from the ticket rules. */
+static double ref_pf_target(double v) {
+    return (fabs(v) < 0.8 || fabs(v) > 1.0) ? (v < 0.0 ? -0.97 : 0.97) : v;
+}
+
+static double ref_pf_deadband(double v) {
+    return (v < 0.02 - 1e-6 || v > 0.2 + 1e-6) ? 0.02 : v;
+}
+
+static double ref_p_min(double v) {
+    return v > 0.0 ? v : 2.5;
+}
+
+static int8_t ref_reactive_mode(int32_t v) {
+    return (v >= 0 && v <= 2) ? (int8_t)v : 0;
+}
+
+static uint32_t ref_window(int32_t v, int32_t lo, int32_t hi, uint32_t fallback) {
+    return (v < lo || v > hi) ? fallback : (uint32_t)v;
+}
+
+/* A9: 10k randomized PF/EV snapshots. Every OK output must match the reference
+ * field by field; every absent call leaves out byte-identical. */
+static void test_a9_pf_ev_property_10k(void **state) {
+    (void)state;
+    iems_microgrid_coordinator_t coord;
+    init_coord(&coord);
+    static const int32_t en_ctrl[] = {-2, -1, 0, 1, 2, 7};
+    static const int32_t modes[] = {-3, -1, 0, 1, 2, 3, 5};
+    static const double targets[] = {0.0,   0.5,  -0.5, 0.8, -0.8, 0.97,
+                                     1.0,   -1.0, 1.2,  -1.2, NAN, INFINITY};
+    static const double deadbands[] = {0.0, 0.01, 0.02 - 1e-6, 0.02, 0.05,
+                                       0.2, 0.2 + 1e-6, 0.3, NAN, INFINITY};
+    static const double p_mins[] = {-1.0, 0.0, 0.001, 2.5, 5.0, 100.0, NAN};
+    static const int32_t cycle_pool[] = {-1, 0, 1, 2, 5, 10, 11, 100};
+    static const int32_t delay_pool[] = {-1, 0, 1, 2, 60, 61, 1000};
+    static const int32_t hold_pool[] = {-1, 0, 1, 3, 30, 31};
+    static const int32_t max_load_pool[] = {-5, 0, 1, 10, 5000};
+    static const int32_t expansion_pool[] = {-5, 0, 5, 5000};
+    static const double cp_pool[] = {-1.0, 0.0, 0.5, 20.0, NAN, INFINITY};
+    const iems_strategy_host_config_t zero = {0};
+    uint32_t ok = 0, absent = 0, violations = 0;
+
+    for (uint32_t i = 0; i < 10000u; i++) {
+        bool present = (next_random() % 5u) != 0u;
+        iems_ems_settings_t ems = golden_ems();
+        ems.pf.ctrl_enable = pick(en_ctrl, sizeof en_ctrl / sizeof en_ctrl[0], next_random());
+        ems.pf.reactive_mode = pick(modes, sizeof modes / sizeof modes[0], next_random());
+        ems.pf.target_pf =
+            pick_double(targets, sizeof targets / sizeof targets[0], next_random());
+        ems.pf.deadband =
+            pick_double(deadbands, sizeof deadbands / sizeof deadbands[0], next_random());
+        ems.pf.low_power_limit =
+            pick_double(p_mins, sizeof p_mins / sizeof p_mins[0], next_random());
+        ems.pf.adjust_period =
+            pick(cycle_pool, sizeof cycle_pool / sizeof cycle_pool[0], next_random());
+        ems.pf.reactive_delay =
+            pick(delay_pool, sizeof delay_pool / sizeof delay_pool[0], next_random());
+        ems.pf.hold_time = pick(hold_pool, sizeof hold_pool / sizeof hold_pool[0], next_random());
+        ems.ev.PCUEnCtrl = pick(en_ctrl, sizeof en_ctrl / sizeof en_ctrl[0], next_random());
+        ems.ev.MaxLoadLimit =
+            pick(max_load_pool, sizeof max_load_pool / sizeof max_load_pool[0], next_random());
+        ems.ev.ExpansionStart =
+            pick(expansion_pool, sizeof expansion_pool / sizeof expansion_pool[0], next_random());
+        ems.ev.PCUPowerLimit =
+            pick_double(cp_pool, sizeof cp_pool / sizeof cp_pool[0], next_random());
+
+        iems_td_period_t periods[IEMS_EMS_TOU_MAX];
+        memset(periods, PREFILL, sizeof periods);
+        size_t count = 99;
+        iems_strategy_host_config_t out = prefilled_out();
+        iems_strategy_host_config_t before = out;
+        iems_host_cfg_status_t status = iems_strategy_host_cfg_from_ems(
+            &coord, present ? &ems : NULL, present, periods, IEMS_EMS_TOU_MAX, &count, &out);
+        iems_host_cfg_status_t expected_status =
+            present ? IEMS_HOST_CFG_OK : IEMS_HOST_CFG_ABSENT;
+        if (status != expected_status) {
+            violations++;
+            printf("A9 status case %u: got %d want %d\n", (unsigned)i, (int)status,
+                   (int)expected_status);
+            continue;
+        }
+        if (!present) {
+            if (memcmp(&before, &out, sizeof out) != 0) violations++;
+            absent++;
+            continue;
+        }
+
+        ok++;
+        if (out.coord != &coord || out.periods != periods || out.period_count != count ||
+            count != 2u) {
+            violations++;
+        }
+        if (out.pf_enabled != (ems.pf.ctrl_enable == 1)) violations++;
+        if (out.cfg.u.pf.reactive_mode != ref_reactive_mode(ems.pf.reactive_mode)) violations++;
+        if (!same_double(out.cfg.u.pf.pf_target, ref_pf_target(ems.pf.target_pf))) violations++;
+        if (!same_double(out.cfg.u.pf.deadband, ref_pf_deadband(ems.pf.deadband))) violations++;
+        if (!same_double(out.cfg.u.pf.p_min_kw, ref_p_min(ems.pf.low_power_limit))) {
+            violations++;
+        }
+        if (out.cfg.u.pf.cycle_s != ref_window(ems.pf.adjust_period, 1, 10, 1u)) violations++;
+        if (out.cfg.u.pf.start_delay_s != ref_window(ems.pf.reactive_delay, 0, 60, 2u)) {
+            violations++;
+        }
+        if (out.cfg.u.pf.hold_s != ref_window(ems.pf.hold_time, 1, 30, 3u)) violations++;
+        if (out.cfg.u.ev.enable != (ems.ev.PCUEnCtrl == 1)) violations++;
+        if (out.cfg.u.ev.max_load_kw != (double)ems.ev.MaxLoadLimit) violations++;
+        if (out.cfg.u.ev.overload_start_kw != (double)ems.ev.ExpansionStart) violations++;
+        if (!same_double(out.ev_cp_max_kw, ems.ev.PCUPowerLimit)) violations++;
+        if (!same_double(out.ev_grid_threshold_kw,
+                         ems.ev.MaxLoadLimit > 0 ? (double)ems.ev.MaxLoadLimit : 0.0)) {
+            violations++;
+        }
+        if (memcmp(&out.ev_phase, &zero.ev_phase, sizeof zero.ev_phase) != 0) violations++;
+        if (memcmp(&out.cfg.u.tou, &zero.cfg.u.tou, sizeof zero.cfg.u.tou) != 0 ||
+            memcmp(&out.cfg.u.demand, &zero.cfg.u.demand, sizeof zero.cfg.u.demand) != 0 ||
+            memcmp(&out.cfg.u.pv, &zero.cfg.u.pv, sizeof zero.cfg.u.pv) != 0) {
+            violations++;
+        }
+    }
+
+    printf("A9 PF/EV property: 10000 cases, ok=%u absent=%u violations=%u\n", ok, absent,
+           violations);
+    assert_int_equal(violations, 0);
+    assert_true(ok > 0);
+    assert_true(absent > 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_a1_golden),
@@ -465,6 +887,11 @@ int main(void) {
         cmocka_unit_test(test_a4_capacity),
         cmocka_unit_test(test_a5_disabled),
         cmocka_unit_test(test_a6_property_10k),
+        cmocka_unit_test(test_a2_pf_explicit),
+        cmocka_unit_test(test_a3_pf_fallbacks),
+        cmocka_unit_test(test_a4_ev_mapping),
+        cmocka_unit_test(test_a5_ev_host_create_guard),
+        cmocka_unit_test(test_a9_pf_ev_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

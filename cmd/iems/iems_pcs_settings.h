@@ -4,17 +4,22 @@
  *
  * Data shape: every non-deprecated key of config/schema/ems.schema.json and
  * the object branch of lc.schema.json gets a named field; there is no dynamic
- * map. Defaults are zero values: the schemas define no defaults, and v3's
- * runtime static defaults (e.g. SOCmax=100, SOCmaxErr=5) are NOT applied here.
- * The golden files' values are test placeholders. Fields are named exactly
- * like the JSON keys so the mapping stays reviewable.
+ * map. Defaults are zero values except the PF family, which the loader presets
+ * from v3's jsonct.c initializer before parsing, so an absent key keeps that
+ * default and an explicit 0 overrides it. The schemas define no defaults, and
+ * v3's runtime static defaults (e.g. SOCmax=100, SOCmaxErr=5) are NOT applied
+ * here. The golden files' values are test placeholders. Fields are named
+ * exactly like the JSON keys so the mapping stays reviewable.
  *
  * Trust boundary: only P1-03b converted artifacts (schema_version "1.0.0")
  * are accepted. The loader revalidates keys and representation itself
  * (integers must fit int32, doubles must be finite), rejects deprecated keys
- * (the converter drops them), and never resolves secrets. The schemas carry no
- * min/max/enum: semantic bounds (SOC 0..100 etc.) are deliberately not
- * enforced here - that belongs to P2-03/P5-03 or a schema update.
+ * (the converter drops them), and never resolves secrets. ctrl_enable and
+ * PCUEnCtrl are 0/1 and reactive_mode is 0..2, checked here and in the ems
+ * schema; v3 treats any nonzero as enabled, this loader rejects out-of-range
+ * values instead of silently disabling or coercing. Other semantic bounds
+ * (SOC 0..100 etc.) are deliberately not enforced here - that belongs to
+ * P2-03/P5-03 or a schema update.
  */
 
 #ifndef IEMS_PCS_SETTINGS_H
@@ -30,8 +35,8 @@
 extern "C" {
 #endif
 
-/* ems.schema.json: 18 non-deprecated scalar keys + tou (maxItems 6). */
-#define IEMS_EMS_SETTINGS_SCALAR_KEYS 18u
+/* ems.schema.json: 30 non-deprecated scalar keys + tou (maxItems 6). */
+#define IEMS_EMS_SETTINGS_SCALAR_KEYS 30u
 #define IEMS_EMS_TOU_MAX 6u
 #define IEMS_EMS_TOU_KEYS 8u
 
@@ -48,6 +53,31 @@ typedef struct {
     int32_t SOCUpperLimit;
     int32_t SOCLowerLimit;
 } iems_ems_tou_t;
+
+/* v3 ems_cfg.json PF keys (define.h:534-541). Absent keys keep the v3
+ * jsonct.c:54-62 initializer defaults (0/0/0.97/0.02/5/2/2/3), which are
+ * initialization values, not the runtime fallbacks; an explicit 0 overrides
+ * them. PF stays disabled unless ctrl_enable is 1. */
+typedef struct {
+    int32_t ctrl_enable;     /* v3 CTRL_ENABLE, 0/1 */
+    int32_t reactive_mode;   /* v3 REACTIVE_MODE, 0/1/2 */
+    double target_pf;        /* v3 TARGET_PF, signed */
+    double deadband;         /* v3 DEADBAND */
+    double low_power_limit;  /* v3 LOW_POWER_LIMIT, kW */
+    int32_t adjust_period;   /* v3 ADJUST_PERIOD, s */
+    int32_t reactive_delay;  /* v3 REACTIVE_DELAY, s */
+    int32_t hold_time;       /* v3 HOLD_TIME, s */
+} iems_ems_pf_t;
+
+/* v3 ems_cfg.json EV keys (define.h:520-523,179-183). v3's initializer leaves
+ * them zero (jsonct.c:43-45 for the PCU fields), so an absent key is 0. EV
+ * stays disabled unless PCUEnCtrl is 1. */
+typedef struct {
+    int32_t PCUEnCtrl;       /* v3 PCUEnCtrl, 0/1 */
+    int32_t MaxLoadLimit;    /* v3 MaxLoadLimit, kW */
+    int32_t ExpansionStart;  /* v3 ExpansionStart, kW */
+    double PCUPowerLimit;    /* v3 PCUPowerLimit, kW */
+} iems_ems_ev_t;
 
 typedef struct {
     /* 13 个保留旧键（golden ems/ems_cfg.json 的形态）。 */
@@ -73,6 +103,8 @@ typedef struct {
     /* tou：仅保留已出现的元素，tou_count <= 6。 */
     iems_ems_tou_t tou[IEMS_EMS_TOU_MAX];
     uint32_t tou_count;
+    iems_ems_pf_t pf;
+    iems_ems_ev_t ev;
 } iems_ems_settings_t;
 
 typedef struct {
