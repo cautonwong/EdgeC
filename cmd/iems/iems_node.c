@@ -30,6 +30,11 @@ struct iems_node_s {
     /* 控制环路看门狗与延迟预算 (AEP-407) */
     iems_loop_watchdog_stats_t wd_stats;
     iems_execution_port_t execution;
+    bool write_enable; /* c20: 默认 false，sink 建好后由后续切片打开 */
+    uint64_t pcs_cmd_seq;
+    double last_command_kw;      /* 最近一次 accepted strategy 命令（tag 夹后） */
+    uint64_t last_command_ts_ms; /* 该命令的决策时刻，用于死区/心跳 */
+    iems_pcs_command_stats_t pcs_cmd_stats;
 
     bool running;
 };
@@ -210,6 +215,35 @@ int iems_node_set_execution_port(iems_node_t *node, iems_execution_port_t port) 
 #define IEMS_SAFETY_PCS_SLAVE 1
 #define IEMS_SAFETY_PCS_PROTO "ModbusRTU"
 
+static uint64_t _iems_node_monotonic_ms(void) {
+    return uv_hrtime() / 1000000ULL;
+}
+
+/* 8005 command/zero has exactly one DataHub publisher: the safety ladder below.
+ * The sink and emergency trip both reach it through iems_node_dispatch_power. */
+static void _iems_node_publish_pcs_control(iems_node_t *node, double value) {
+    if (!node->hub) return;
+    pipe_msg_t msg;
+    pipe_msg_init_scalar(&msg, IEMS_TAG_PCS_CONTROL, value, uv_hrtime());
+    (void)datahub_publish(node->hub, &msg);
+}
+
+/* 路由由调用方从 DB 轮询表解析后传入；缺一项就拒绝，不猜默认从站。 */
+static bool _iems_node_pcs_route_valid(int bus_id, uint32_t slave_id, const char *proto) {
+    return bus_id >= 0 && slave_id != 0 && proto != NULL && proto[0] != '\0';
+}
+
+/* 点表 8005 的量程是命令合同（-500..500 kW）。超范围在 ingress 夹，
+ * 不让不可表示的值进入安全梯。 */
+static double _iems_node_clamp_pcs_tag(double p_kw) {
+    const edge_tag_meta_t *meta = iems_get_tag_meta(IEMS_TAG_PCS_CONTROL);
+    double min_kw = meta ? meta->min : -500.0;
+    double max_kw = meta ? meta->max : 500.0;
+    if (p_kw < min_kw) return min_kw;
+    if (p_kw > max_kw) return max_kw;
+    return p_kw;
+}
+
 /* 镜像聚合的唯一写入口：先写 (device_id, tag_id) 槽（可选按设备做时间戳守卫），
  * 再派生 device 0 的 tag 级视图（视图有自己的时间戳守卫）。
  * per-device 只进影子不进 ring：北向按 tag 读 ring，一条 tag 只能有一条值。
@@ -252,16 +286,18 @@ int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32
     }
 
     if (tag_id == IEMS_TAG_PCS_CONTROL) {
-        double actual_kw = 0.0;
-        int rc = iems_node_dispatch_power(node, value, &actual_kw);
-        if (rc < 0) {
-            /* 安全拒绝不能只是“什么都不做”：主动把零功率写下去，
-             * 否则设备会保持上一条设定值。拒绝路径的结果没有意义，不带回调。 */
-            (void)node->execution.write_tag(node->execution.ctx, bus_id, slave_id, tag_id, 0.0,
-                                            proto, NULL, NULL);
-            return rc;
-        }
-        value = actual_kw;
+        /* auto 模式下 operator/远程不持有 8005 命令写口：交给唯一 sink 计数拒绝。
+         * ControlMode/manual 尚无状态，后续切片加模式后再放行 manual/remote。 */
+        iems_pcs_command_t cmd = {
+            .source = IEMS_PCS_SOURCE_OPERATOR,
+            .seq = ++node->pcs_cmd_seq,
+            .ts_ms = _iems_node_monotonic_ms(),
+            .p_kw = value,
+            .valid_mask = IEMS_PCS_COMMAND_VALID_P,
+            .ttl_ms = 0,
+            .group_result = IEMS_STRAT_OK,
+        };
+        return iems_node_apply_pcs_command(node, &cmd, bus_id, slave_id, proto);
     } else if (node->hub) {
         /* 控制写以提交时刻为准：设备槽不设守卫；视图仍按 ts 守卫。
          * 影子写失败只记录，不拦截下发——镜像容量故障不能挡住控制动作。 */
@@ -277,20 +313,24 @@ int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32
 
 int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_actual_kw) {
     if (!node) return -1;
+    if (out_actual_kw) *out_actual_kw = 0.0;
     /* 影子模式下 PCS 调度同样是下行控制写：早退，不改 PCS 状态与控制镜像。 */
     if (node->execution.shadow_mode) {
         LOG_WARN(LOG_CAT_CORE, "IEMS shadow gate: path=pcs-dispatch denied tag %u rc=%d",
                  IEMS_TAG_PCS_CONTROL, IEMS_WRITE_DENIED_SHADOW);
-        if (out_actual_kw) *out_actual_kw = 0.0;
         return IEMS_WRITE_DENIED_SHADOW;
+    }
+    if (!isfinite(target_kw)) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: rejected non-finite target");
+        return IEMS_WRITE_DENIED_INVALID;
     }
     uint64_t t_start = uv_hrtime();
 
     /* 0. 控制环路看门狗超时降级检查 (Watchdog Degradation Check) */
     if (node->wd_stats.watchdog_degraded) {
         LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: Rejected! Watchdog timeout degradation active.");
-        if (out_actual_kw) *out_actual_kw = 0.0;
         iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
+        _iems_node_publish_pcs_control(node, 0.0);
         _iems_node_record_cycle(node, t_start);
         return -4;
     }
@@ -299,8 +339,8 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
     if (node->fire_safety.is_pcs_emergency_stop || node->fire_safety.is_hv_breaker_tripped ||
         node->fire_safety.current_stage >= FIRE_STAGE_2_ALARM) {
         LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: Rejected! Fire safety interlock active.");
-        if (out_actual_kw) *out_actual_kw = 0.0;
         iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
+        _iems_node_publish_pcs_control(node, 0.0);
         _iems_node_record_cycle(node, t_start);
         return -2;
     }
@@ -320,8 +360,8 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
 
     if (highest_alarm >= BMS_ALARM_LEVEL_3) {
         LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: Rejected! BMS Level 3 Thermal Runaway alarm.");
-        if (out_actual_kw) *out_actual_kw = 0.0;
         iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
+        _iems_node_publish_pcs_control(node, 0.0);
         _iems_node_record_cycle(node, t_start);
         return -3;
     }
@@ -340,25 +380,110 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
         permitted_kw = 0.0;  // 放空不放
     }
 
-    /* 5. 多 PCS 功率分摊调度 */
+    /* 5. 多 PCS 功率分摊调度：ramp 与分摊结果是结论，不能丢回原始需求。 */
     int rc = iems_pcs_dispatcher_dispatch(&node->pcs_dispatcher, permitted_kw, 1.0);
-    if (rc != 0) {
-        permitted_kw = 0.0;
-    }
+    permitted_kw = (rc == 0) ? node->pcs_dispatcher.last_total_dispatched_kw : 0.0;
 
-    /* 6. 执行最终指令下发并同步影子寄存器 */
+    /* 站点硬件额定夹（node max_pcs_power_kw）。 */
+    double rating_kw = node->cfg.max_pcs_power_kw;
+    if (permitted_kw > rating_kw) permitted_kw = rating_kw;
+    if (permitted_kw < -rating_kw) permitted_kw = -rating_kw;
+
+    /* 6. 执行最终指令下发并同步影子寄存器。PCS controller 还会按配置的
+     * 充/放方向夹；out 与 8005 必须是最终夹后值（c17 residual）。 */
     iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_GRID_PQ);
-    iems_pcs_exec_pq_control(&node->pcs_ctrl, permitted_kw, 0.0);
+    (void)iems_pcs_exec_pq_control(&node->pcs_ctrl, permitted_kw, 0.0);
+    double actual_kw = node->pcs_ctrl.current_active_kw;
+    _iems_node_publish_pcs_control(node, actual_kw);
 
-    if (node->hub) {
-        pipe_msg_t msg;
-        pipe_msg_init_scalar(&msg, IEMS_TAG_PCS_CONTROL, permitted_kw, uv_hrtime());
-        datahub_publish(node->hub, &msg);
-    }
-
-    if (out_actual_kw) *out_actual_kw = permitted_kw;
+    if (out_actual_kw) *out_actual_kw = actual_kw;
     _iems_node_record_cycle(node, t_start);
     return 0;
+}
+
+int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd, int bus_id,
+                                uint32_t slave_id, const char *proto) {
+    if (!node || !cmd) return -1;
+    iems_pcs_source_stats_t *src = NULL;
+    if ((uint32_t)cmd->source < (uint32_t)IEMS_PCS_SOURCE_COUNT) {
+        src = &node->pcs_cmd_stats.by_source[cmd->source];
+    }
+    if (node->execution.shadow_mode) {
+        if (src) src->rejected++;
+        LOG_WARN(LOG_CAT_CORE, "IEMS shadow gate: path=pcs-command source=%d denied rc=%d",
+                 (int)cmd->source, IEMS_WRITE_DENIED_SHADOW);
+        return IEMS_WRITE_DENIED_SHADOW;
+    }
+    const bool safety = cmd->source == IEMS_PCS_SOURCE_SAFETY;
+    /* auto 模式（本切片唯一模式）只有 strategy 持有命令写口；安全旁路例外。 */
+    if (cmd->source != IEMS_PCS_SOURCE_STRATEGY && !safety) {
+        if (src) src->rejected++;
+        LOG_WARN(LOG_CAT_CORE, "IEMS PCS command: source %d rejected in auto mode",
+                 (int)cmd->source);
+        return IEMS_WRITE_DENIED_NOT_OWNER;
+    }
+    if (!safety && (!node->execution.write_tag || !node->write_enable)) {
+        if (src) src->rejected++;
+        return IEMS_WRITE_DENIED_WRITE_DISABLED;
+    }
+    if ((cmd->valid_mask & IEMS_PCS_COMMAND_VALID_P) == 0 || !isfinite(cmd->p_kw)) {
+        if (src) src->rejected++;
+        return IEMS_WRITE_DENIED_INVALID;
+    }
+    if (cmd->group_result != IEMS_STRAT_OK) {
+        if (src) src->rejected++;
+        return IEMS_WRITE_DENIED_GROUP_RESULT;
+    }
+    if (!_iems_node_pcs_route_valid(bus_id, slave_id, proto)) {
+        if (src) src->rejected++;
+        LOG_WARN(LOG_CAT_CORE, "IEMS PCS command: incomplete route (bus=%d slave=%u proto=%s)",
+                 bus_id, (unsigned)slave_id, proto ? proto : "(null)");
+        return IEMS_WRITE_DENIED_NO_ROUTE;
+    }
+    if (!safety) {
+        uint64_t now_ms = _iems_node_monotonic_ms();
+        uint32_t ttl_ms = cmd->ttl_ms ? cmd->ttl_ms : IEMS_PCS_COMMAND_TTL_MS;
+        if (cmd->ts_ms == 0 || (now_ms > cmd->ts_ms && now_ms - cmd->ts_ms > ttl_ms)) {
+            if (src) src->rejected++;
+            return IEMS_WRITE_DENIED_STALE;
+        }
+        /* 0.5 kW 死区内不重写；心跳到期强制一次，保证设备有周期刷新。 */
+        bool heartbeat = node->last_command_ts_ms != 0 && cmd->ts_ms >= node->last_command_ts_ms &&
+                         cmd->ts_ms - node->last_command_ts_ms >= IEMS_PCS_COMMAND_HEARTBEAT_MS;
+        if (node->pcs_cmd_stats.by_source[IEMS_PCS_SOURCE_STRATEGY].accepted > 0 && !heartbeat &&
+            fabs(cmd->p_kw - node->last_command_kw) < IEMS_PCS_COMMAND_DEADBAND_KW) {
+            if (src) src->dropped++;
+            return IEMS_WRITE_DENIED_DEADBAND;
+        }
+    }
+
+    double permitted_kw = _iems_node_clamp_pcs_tag(cmd->p_kw);
+    double actual_kw = 0.0;
+    int dispatch_rc = iems_node_dispatch_power(node, permitted_kw, &actual_kw);
+    int exec_rc = 0;
+    if (node->execution.write_tag) {
+        exec_rc = node->execution.write_tag(node->execution.ctx, bus_id, slave_id,
+                                            IEMS_TAG_PCS_CONTROL, actual_kw, proto, NULL, NULL);
+        if (exec_rc != 0) node->pcs_cmd_stats.execution_errors++;
+    }
+    if (dispatch_rc < 0 && !safety) {
+        /* 安全梯拒绝已经写 0：计数，不改上一条有效命令。 */
+        if (src) src->rejected++;
+        return dispatch_rc;
+    }
+    if (src) src->accepted++;
+    if (!safety) {
+        /* 死区基线是最后真正写下的值，不是需求值：ramp/夹仍在收敛时，
+         * 同一个需求下一拍要再写一次才能继续逼近。 */
+        node->last_command_kw = actual_kw;
+        node->last_command_ts_ms = cmd->ts_ms;
+    }
+    node->pcs_cmd_stats.last_source = (uint32_t)cmd->source;
+    node->pcs_cmd_stats.last_seq = cmd->seq;
+    node->pcs_cmd_stats.last_ts_ms = cmd->ts_ms;
+    node->pcs_cmd_stats.last_applied_kw = actual_kw;
+    node->pcs_cmd_stats.last_apply_ms = cmd->ts_ms;
+    return exec_rc != 0 ? exec_rc : 0;
 }
 
 int iems_node_emergency_trip(iems_node_t *node, const char *reason) {
@@ -376,18 +501,20 @@ int iems_node_emergency_trip(iems_node_t *node, const char *reason) {
     node->fire_safety.is_hv_breaker_tripped = true;
     node->fire_safety.current_stage = FIRE_STAGE_3_RELEASE;
     iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_FAULT);
-    iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
+    (void)iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
 
-    if (node->hub) {
-        pipe_msg_t msg;
-        pipe_msg_init_scalar(&msg, IEMS_TAG_PCS_CONTROL, 0.0, uv_hrtime());
-        datahub_publish(node->hub, &msg);
-    }
-    if (node->execution.write_tag) {
-        (void)node->execution.write_tag(node->execution.ctx, IEMS_SAFETY_PCS_BUS,
-                                        IEMS_SAFETY_PCS_SLAVE, IEMS_TAG_PCS_CONTROL, 0.0,
-                                        IEMS_SAFETY_PCS_PROTO, NULL, NULL);
-    }
+    /* 安全旁路也走唯一 sink：锁存后写 0，与 strategy 命令共用一次执行写。 */
+    iems_pcs_command_t cmd = {
+        .source = IEMS_PCS_SOURCE_SAFETY,
+        .seq = ++node->pcs_cmd_seq,
+        .ts_ms = _iems_node_monotonic_ms(),
+        .p_kw = 0.0,
+        .valid_mask = IEMS_PCS_COMMAND_VALID_P,
+        .ttl_ms = 0,
+        .group_result = IEMS_STRAT_OK,
+    };
+    (void)iems_node_apply_pcs_command(node, &cmd, IEMS_SAFETY_PCS_BUS, IEMS_SAFETY_PCS_SLAVE,
+                                      IEMS_SAFETY_PCS_PROTO);
     _iems_node_record_cycle(node, t_start);
     return 0;
 }
@@ -443,5 +570,17 @@ int iems_node_reset_watchdog_degrade(iems_node_t *node) {
     if (!node) return -1;
     node->wd_stats.watchdog_degraded = false;
     LOG_INFO(LOG_CAT_CORE, "IEMS Watchdog degradation state reset to normal");
+    return 0;
+}
+
+int iems_node_set_write_enable(iems_node_t *node, bool enable) {
+    if (!node) return -1;
+    node->write_enable = enable;
+    return 0;
+}
+
+int iems_node_get_pcs_command_stats(iems_node_t *node, iems_pcs_command_stats_t *out) {
+    if (!node || !out) return -1;
+    *out = node->pcs_cmd_stats;
     return 0;
 }

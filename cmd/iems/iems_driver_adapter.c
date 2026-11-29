@@ -528,15 +528,12 @@ static const edge_stage_def_t _stages_dsp_processor[] = {
     { "dsp_rms", "dsp_rms", { 0, 0, 0, 2002, "", "", "", 0, 0 }, { -1, -1, -1, -1 } },
 };
 
-static const edge_stage_def_t _stages_island_protection[] = {
-    { "mpc_dispatch", "mpc_dispatch", { 1.0, 100.0, 50.0, 4001, "", "", "", 0, 8005 }, { -1, -1, -1, -1 } },
-};
-
+/* c20: island/MPC 是限制/advisory，不再是 8005 的第二写者。原 island_protection
+ * pipeline 直接把 MPC 输出发布到 8005；退役到有独立 advisory tag 的切片再加回。 */
 static const edge_pipeline_def_t s_iems_pipelines[] = {
     { "energy_manager", 1003, NULL, 0, _stages_energy_manager, 2 },
     { "overvoltage_protection", 2002, NULL, 0, _stages_overvoltage_protection, 1 },
     { "dsp_processor", 2001, NULL, 0, _stages_dsp_processor, 1 },
-    { "island_protection", 4001, NULL, 0, _stages_island_protection, 1 },
 };
 
 const edge_pipeline_def_t *g_pipeline_metadata = s_iems_pipelines;

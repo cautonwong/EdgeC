@@ -19,6 +19,7 @@
 #include "iems_microgrid_coordinator.h"
 #include "iems_multi_pcs_dispatcher.h"
 #include "iems_pcs_controller.h"
+#include "iems_strategy_port.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -168,6 +169,14 @@ typedef enum {
  * 取独立值：正常模式 BMS L3 闭锁也返回 -3，同码会让调用方无法区分两种拒绝。
  * 仅本产品内部 C 宏；调用方契约仍是 rc != 0（<0）即失败，无协议/线格式变化。 */
 #define IEMS_WRITE_DENIED_SHADOW (-100)
+/* c20 单一 writer 拒绝码。取独立值，调用方按 <0 失败处理。 */
+#define IEMS_WRITE_DENIED_NOT_OWNER (-101)         /* auto 下 strategy 以外的 8005 来源 */
+#define IEMS_WRITE_DENIED_WRITE_DISABLED (-102)    /* write_enable=false（本切片默认） */
+#define IEMS_WRITE_DENIED_STALE (-103)             /* 命令超过 ttl，保留上一条目标 */
+#define IEMS_WRITE_DENIED_NO_ROUTE (-104)          /* 路由不完整，不猜地址 */
+#define IEMS_WRITE_DENIED_DEADBAND (-105)          /* 死区内且未到心跳：丢弃，不写 */
+#define IEMS_WRITE_DENIED_INVALID (-106)           /* NaN/Inf 或 P 位无效 */
+#define IEMS_WRITE_DENIED_GROUP_RESULT (-107)      /* group_result != IEMS_STRAT_OK */
 
 /* 完成回调可能在总线/IO 线程触发，实现方必须自己保证线程安全（北向用 uv_async 回投）。
  * on_done 为 NULL 时行为与旧接口一致：只提交，不要结果。 */
@@ -192,12 +201,79 @@ int iems_node_set_execution_port(iems_node_t *node, iems_execution_port_t port);
  *
  * slave_id 是点位的物理设备地址，由调用方的轮询路由决定；聚合根不猜默认值。
  * device_id 是 inventory 身份（影子槽键），0 表示只写 tag 级视图。
- * on_done/on_done_user 可选；PCS_CONTROL 的完成回调只覆盖最终这一路写，
- * iems_node_dispatch_power 内部的多路分摊结果本轮不聚合（accepted 语义仍有效）。
+ * on_done/on_done_user 可选。8005 不再走本入口：auto 下 operator/远程写由
+ * iems_node_apply_pcs_command 计数拒绝，命令写口只归 strategy sink（c20）。
  */
 int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32_t device_id,
                         uint32_t tag_id, double value, const char *proto,
                         iems_write_done_fn on_done, void *on_done_user);
+
+/* --- P5-03b c20: 8005 单一命令 sink (v3 auto 语义) --- */
+
+/* 8005 命令来源。auto 模式（本切片唯一的模式；ControlMode/manual 尚未实现）
+ * 只接受 STRATEGY；SAFETY 是既有紧急停机旁路；OPERATOR 是北向/远程/REST/CLI，
+ * auto 下拒绝并计数；ISLAND 不是写者，本切片没有 island 状态输入，来源一律拒绝。 */
+typedef enum {
+    IEMS_PCS_SOURCE_STRATEGY = 0,
+    IEMS_PCS_SOURCE_OPERATOR,
+    IEMS_PCS_SOURCE_ISLAND,
+    IEMS_PCS_SOURCE_SAFETY,
+    IEMS_PCS_SOURCE_COUNT
+} iems_pcs_command_source_t;
+
+/* 命令记录（消费者定义）。seq/ts_ms/source 用于追踪唯一 producer；p_kw 正放负充，
+ * 单位 kW；valid_mask 的 P 位必须置位；group_result 是产生该拍的上游 group 结果，
+ * 非 IEMS_STRAT_OK 表示这不是一拍新决策，sink 不写并保留上一条有效目标。
+ * ttl_ms 为 0 时用 IEMS_PCS_COMMAND_TTL_MS。 */
+typedef struct {
+    iems_pcs_command_source_t source;
+    uint64_t seq;
+    uint64_t ts_ms; /* 单调毫秒，命令决策时刻 */
+    double p_kw;
+    uint32_t valid_mask;
+    uint32_t ttl_ms;
+    iems_strategy_result_t group_result;
+} iems_pcs_command_t;
+
+#define IEMS_PCS_COMMAND_VALID_P (1u << 0)
+#define IEMS_PCS_COMMAND_TTL_MS 3000u
+#define IEMS_PCS_COMMAND_DEADBAND_KW 0.5
+#define IEMS_PCS_COMMAND_HEARTBEAT_MS 1000u
+
+/* 每源 accepted/rejected/dropped 与 winner 追踪 (source/seq/ts)。 */
+typedef struct {
+    uint64_t accepted;
+    uint64_t rejected;
+    uint64_t dropped;
+} iems_pcs_source_stats_t;
+
+typedef struct {
+    iems_pcs_source_stats_t by_source[IEMS_PCS_SOURCE_COUNT];
+    uint64_t execution_errors;
+    uint32_t last_source;
+    uint64_t last_seq;
+    uint64_t last_ts_ms;
+    double last_applied_kw;
+    uint64_t last_apply_ms;
+} iems_pcs_command_stats_t;
+
+/**
+ * @brief 8005 的唯一执行写入口：过来源/模式/新鲜度/死区门，再走 dispatch 安全梯，
+ *        对执行端口做一次写，dispatch 对 DataHub 做一次 shadow publish。
+ *
+ * route (bus/slave/proto) 由调用方从 DB 轮询路由解析后传入（北向适配器同一模式）；
+ * 不完整路由拒绝，不猜地址。write_enable 默认 false：本切片只建 sink 与守卫，
+ * 不打开执行写。shadow 模式先拒绝，8005 字节不变、零 execution 调用。
+ * @return 0 接受并写完；<0 拒绝/丢弃码见 IEMS_WRITE_DENIED_*，或 dispatch 安全梯码。
+ */
+int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd, int bus_id,
+                                uint32_t slave_id, const char *proto);
+
+/* 执行写总开关。默认 false；c18b/c19 真实输入就绪后由组合根打开。 */
+int iems_node_set_write_enable(iems_node_t *node, bool enable);
+
+/* 快照每源计数与最近一次 winner。 */
+int iems_node_get_pcs_command_stats(iems_node_t *node, iems_pcs_command_stats_t *out);
 
 #ifdef __cplusplus
 }

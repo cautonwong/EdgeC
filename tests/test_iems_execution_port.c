@@ -102,10 +102,9 @@ static void test_reject_and_trip_write_zero(void **state) {
     exec.calls = 0;
     int rc = iems_node_write_tag(node, 0, 1, 0, IEMS_TAG_PCS_CONTROL, 100.0, "ModbusRTU", NULL,
                                  NULL);
-    assert_int_equal(rc, -2); /* fire interlock */
-    assert_int_equal(exec.calls, 1);
-    assert_int_equal(exec.tag_id, IEMS_TAG_PCS_CONTROL);
-    assert_true(exec.value == 0.0);
+    /* c20: auto 下 operator/远程 8005 下行被唯一 sink 拒绝并计数，不再进安全梯下发 0。 */
+    assert_int_equal(rc, IEMS_WRITE_DENIED_NOT_OWNER);
+    assert_int_equal(exec.calls, 0);
 
     iems_node_destroy(node);
     uv_run(&loop, UV_RUN_NOWAIT);

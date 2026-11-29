@@ -576,15 +576,16 @@ IEMS 的 `{p,v}` 下行生产链路：传输订阅 → `_on_transport_msg` →
 | reset 与在途回调 | reset 与回调共用槽锁：reset 返回后迟到的回调只看到失效槽，不再解引用 ctx；重叠用例在回调停于队列锁时 reset + mprotect ctx，必须干净退出 | `test_reset_races_inflight_callback_safely` |
 | destroy 顺序 | 组合根在 `northbound_mgr_stop` 之前调用 `iems_north_results_reset()`：清空在途槽并把 `ctx->north` 置 NULL；停后迟到的完成回调安全丢弃 | `iems_app_destroy`；`test_late_completion_after_reset_is_safe` |
 | 早退完成语义 | 提交返回 0（已接受）的命令，完成回调必须恰好一次：master engine 的 io/req NULL、ops missing、setup/encode 失败、tx 分配失败都先 `on_finish(status)` 再结算；请求层 `legacy_finish` 幂等兜底 | `modules/edge_io/src/engines/master_engine.c` 的 `_master_run_command`；`test_iems_noio_completion` |
-| PCS_CONTROL 残余 | 结果回执只覆盖最终这一路 `execution.write_tag`；`iems_node_dispatch_power` 内部的多路 PCS 分摊未聚合，accepted 语义仍有效 | `iems_node_write_tag` 注释；残余任务 1 |
+| PCS_CONTROL 归属 | c20 后 auto 模式只有一个 8005 writer：`iems_node_apply_pcs_command` 走完安全梯后写一次执行口并发布一次 shadow；北向/远程 8005 下行以 `IEMS_WRITE_DENIED_NOT_OWNER` 拒绝并计入 `by_source[OPERATOR]`，不再进安全梯 | `iems_node_apply_pcs_command`；`test_iems_pcs_sink.c` A10；`check_iems_command_egress.py` |
 | 失败回执 | 坏帧 `ack.0=0`；未知点名/无唯一路由/提交失败带原点位名与 tag，`ok=0`（这些路径没有完成上下文，不产生结果回执） | `tests/test_northbound_downlink_e2e.c` |
 | 重复命令 | `{p,v}` 没有命令 ID，同一帧每收到一次执行一次写并各回一次 accepted/结果；幂等由主站负责 | `test_duplicate_frame_writes_and_acks_each_time` |
-| 业务校验 | 除 PCS_CONTROL（走 `iems_node_dispatch_power` 的安全/功率分配）外，`{p,v}` 下行按路由直接写点位，未过 `accept()`/聚合根方法，也无 SOC 包络等业务校验；N6-2 的“字段 → 聚合根方法”映射仍待组合根补齐 | 残余任务 4；N6-2 待定 |
+| 业务校验 | 除 PCS_CONTROL（auto 下由唯一 sink 拒绝 operator 写）外，`{p,v}` 下行按路由直接写点位，未过 `accept()`/聚合根方法，也无 SOC 包络等业务校验；N6-2 的“字段 → 聚合根方法”映射仍待组合根补齐 | 残余任务 4；N6-2 待定 |
 | 写权限 | 下行无写权限检查，任何能发布到该主题的客户端都能控点 | 残余任务 3；当前依赖 broker/网络 ACL |
 
 残余任务（按依赖顺序）：
-1. PCS_CONTROL 多路结果聚合：`iems_node_dispatch_power` 目前只产生最终一路执行写，
-   结果回执不聚合内部多路分摊（未来按“命令序号 + 聚合”另立任务）；accepted 语义仍有效。
+1. PCS_CONTROL 多路结果聚合：`iems_node_dispatch_power` 仍是聚合级单路执行写，
+   每台 PCS 的分摊结果未分别下发/聚合回执（未来按“命令序号 + 聚合”另立任务）；
+   c20 只保证一次 accepted beat 至多一次 8005 执行写。
 2. 命令 ID 去重窗口（N6-4）。
 3. 下行鉴权矩阵（X-03a）。
 4. 聚合根/SOC 包络与业务校验（N6-2 的“字段 → 聚合根方法”映射）：当前 `{p,v}` 下行
