@@ -473,7 +473,9 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
     }
     if (src) src->accepted++;
     if (!safety) {
-        node->last_command_kw = permitted_kw;
+        /* 死区基线是最后真正写下的值，不是需求值：ramp/夹仍在收敛时，
+         * 同一个需求下一拍要再写一次才能继续逼近。 */
+        node->last_command_kw = actual_kw;
         node->last_command_ts_ms = cmd->ts_ms;
     }
     node->pcs_cmd_stats.last_source = (uint32_t)cmd->source;

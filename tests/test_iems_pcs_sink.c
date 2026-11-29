@@ -220,7 +220,8 @@ static void test_a3_invalid_and_ramp_split(void **state) {
     assert_int_equal(apply(&f, &bad), IEMS_WRITE_DENIED_INVALID);
     assert_int_equal(f.exec.calls, 0);
 
-    /* 50 kW/s、dt=1s：100 -> 50，200 -> 100；旧实现会跳过 ramp 直接 200。 */
+    /* 50 kW/s、dt=1s：100 -> 50；同一个 100 再拍必须再写（死区基线是实际 50），
+     * 才能继续 ramp；200 -> 150。旧实现会跳过 ramp 直接写需求值。 */
     iems_multi_pcs_dispatcher_t *disp = iems_node_get_pcs_dispatcher(f.node);
     assert_non_null(disp);
     disp->ramp_rate_limit_kw_per_sec = 50.0;
@@ -230,12 +231,17 @@ static void test_a3_invalid_and_ramp_split(void **state) {
     assert_float_equal(f.exec.value, 50.0, 0.001);
     assert_float_equal(shadow_8005(f.node), 50.0, 0.001);
 
-    cmd = strategy_cmd(200.0, now_ms() - 5, 3);
+    cmd = strategy_cmd(100.0, now_ms() - 5, 3);
     assert_int_equal(apply(&f, &cmd), 0);
     assert_float_equal(f.exec.value, 100.0, 0.001);
     assert_float_equal(shadow_8005(f.node), 100.0, 0.001);
+
+    cmd = strategy_cmd(200.0, now_ms(), 4);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_float_equal(f.exec.value, 150.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), 150.0, 0.001);
     double split_sum = disp->units[0].target_power_kw + disp->units[1].target_power_kw;
-    assert_float_equal(split_sum, 100.0, 0.001);
+    assert_float_equal(split_sum, 150.0, 0.001);
     printf("c20 ramp split 200 -> %.1f (units %.1f+%.1f)\n", f.exec.value,
            disp->units[0].target_power_kw, disp->units[1].target_power_kw);
 
