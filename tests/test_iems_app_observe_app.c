@@ -3,11 +3,11 @@
  * @brief P5-03b c10-observe: iems_app wiring, fail-closed boot and 8005 sentinel.
  *
  * A8 golden: assemble from the converted golden root, publish the 8005 shadow
- * sentinel, connect buses and start, run the loop past one 100 ms observe beat;
- * the sentinel bytes must be unchanged and the observe counters must advance.
- * A9: a bad ems still refuses boot; an occupied host singleton makes assembly
- * fail without leaving a host behind; a missing ems disables observe (getter
- * NULL) without failing boot.
+ * sentinel plus the four samples, connect buses and start, run the loop past
+ * one 100 ms observe beat; the sentinel bytes must be unchanged, samples must
+ * reach the host, and the counters must advance. A9: a bad ems still refuses
+ * boot; an occupied host singleton makes assembly fail without leaving a host
+ * behind; a missing ems disables observe (getter NULL) without failing boot.
  */
 
 #include <cmocka.h>
@@ -213,6 +213,15 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     pipe_msg_t sentinel;
     pipe_msg_init_scalar(&sentinel, SENTINEL_TAG, 321.5, uv_hrtime());
     assert_int_equal(datahub_publish(hub, &sentinel), 0);
+    /* The golden buses are not connected in this test, so seed the four
+     * samples the beat reads; uv_hrtime and sched_mono_now share one clock. */
+    const uint32_t tags[4] = {1003u, 8001u, 4003u, 4001u};
+    const double values[4] = {10000.0, 2000.0, -3.0, 50.0};
+    for (size_t i = 0; i < 4u; i++) {
+        pipe_msg_t sample;
+        pipe_msg_init_scalar(&sample, tags[i], values[i], uv_hrtime());
+        assert_int_equal(datahub_publish(hub, &sample), 0);
+    }
     pipe_msg_t before, after;
     assert_int_equal(datahub_read_shadow(hub, SENTINEL_TAG, &before), 0);
 
@@ -222,6 +231,8 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     run_loop_for(&loop, 250);
 
     assert_true(obs->counters.ticks >= 1);
+    assert_true(obs->counters.sample_ok >= 1);
+    assert_int_equal(obs->counters.host_rejected, 0);
     assert_int_equal(obs->counters.ticks, obs->counters.sample_ok + obs->counters.sample_invalid);
     assert_int_equal(datahub_read_shadow(hub, SENTINEL_TAG, &after), 0);
     assert_memory_equal(&before, &after, sizeof(before));

@@ -365,6 +365,44 @@ static void test_a7_zero_writes(void **state) {
            (unsigned long long)f->obs.counters.ticks);
 }
 
+/* A9: init rejects every bad input without touching ctx; tick rejects NULL
+ * ctx/out and now 0 without counting or touching out. The app cannot reach
+ * observe-init failure (the default cfg is valid), so this module test is the
+ * A9 observe-init half. */
+static void test_a9_init_and_tick_guards(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    iems_observe_ctx_t probe;
+    memset(&probe, 0xA5, sizeof(probe));
+    iems_observe_ctx_t probe_sentinel;
+    memcpy(&probe_sentinel, &probe, sizeof(probe));
+    const iems_sample_cfg_t cfg = iems_observe_sample_cfg_default();
+    const iems_sample_read_port_t port = {.read = fake_read, .ctx = &f->fake};
+
+    assert_int_equal(iems_observe_init(NULL, f->host, port, &cfg), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, NULL, port, &cfg), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, f->host, (iems_sample_read_port_t){NULL, NULL}, &cfg),
+                     IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, f->host, port, NULL), IEMS_OBSERVE_BAD_INPUT);
+    iems_sample_cfg_t bad_age = cfg;
+    bad_age.max_age_ms = 0;
+    assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_age), IEMS_OBSERVE_BAD_INPUT);
+    iems_sample_cfg_t bad_tag = cfg;
+    bad_tag.battery_soc.tag_id = 0;
+    assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_tag), IEMS_OBSERVE_BAD_INPUT);
+    assert_memory_equal(&probe, &probe_sentinel, sizeof(probe));
+
+    iems_observe_result_t out;
+    memset(&out, 0xA5, sizeof(out));
+    iems_observe_result_t out_sentinel;
+    memcpy(&out_sentinel, &out, sizeof(out));
+    const iems_observe_counters_t counters_before = f->obs.counters;
+    assert_int_equal(iems_observe_tick(NULL, 1000, 480, &out), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_tick(&f->obs, 1000, 480, NULL), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_tick(&f->obs, 0, 480, &out), IEMS_OBSERVE_BAD_INPUT);
+    assert_memory_equal(&out, &out_sentinel, sizeof(out));
+    assert_memory_equal(&f->obs.counters, &counters_before, sizeof(counters_before));
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_a1_normal_tick, setup, teardown),
@@ -374,6 +412,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_a5_host_rejection, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a6_read_shadow_adapter, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a7_zero_writes, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a9_init_and_tick_guards, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
