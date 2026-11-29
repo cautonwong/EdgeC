@@ -213,7 +213,6 @@ static void test_real_catalog(void **state) {
     assert_int_equal(got, TAG_CATALOG_OK);
 }
 
-/* c18a: v3 GRID_METER q/s rows reach all four tables with the v3 scale. */
 static void test_new_grid_q_s_tags(void **state) {
     (void)state;
     static const struct {
