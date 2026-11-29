@@ -1,4 +1,5 @@
 #include <cmocka.h>
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,12 +12,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <uv.h>
 
 #include "datahub.h"
+#include "edge_composition_root.h"
+#include "edge_loop_drain.h"
 #include "iems_app.h"
 #include "iems_app_observe.h"
 #include "iems_node.h"
@@ -97,6 +102,7 @@ static int setup(void **state) {
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
+    assert_int_equal(unsetenv("OMNIS_BUS_0_DEV"), 0);
     return 0;
 }
 
@@ -460,6 +466,217 @@ static void test_a11_destroy_then_assemble_same_loop(void **state) {
     assert_loop_closable(&loop);
 }
 
+static void run_loop_now(uv_loop_t *loop, int iterations) {
+    for (int i = 0; i < iterations; i++) uv_run(loop, UV_RUN_NOWAIT);
+}
+
+static int connect_tcp_loopback(int port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    assert_int_equal(inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr), 1);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int connect_unix_loopback(const char *path) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static void test_a18_iec104_master_connected_destroy(void **state) {
+    (void)state;
+    char shm[64];
+    snprintf(shm, sizeof(shm), "c13a18_%d", (int)getpid());
+    assert_int_equal(setenv("IEMS_IEC104_PORT", "19501", 1), 0);
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_app(&loop, "a18", shm, 19318);
+    assert_non_null(app);
+
+    int fd = connect_tcp_loopback(19501);
+    assert_true(fd >= 0);
+    run_loop_now(&loop, 10);
+    printf("A18 destroying with an IEC104 master connected\n");
+    iems_app_destroy(app);
+    printf("A18 destroy returned with an IEC104 master connected\n");
+    close(fd);
+    assert_loop_closable(&loop);
+}
+
+static void test_a19_appctl_client_destroy(void **state) {
+    (void)state;
+    char shm[64];
+    snprintf(shm, sizeof(shm), "c13a19_%d", (int)getpid());
+    char sock[300];
+    snprintf(sock, sizeof(sock), "%s/appctl.sock", g_root);
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_app(&loop, "a19", shm, 19319);
+    assert_non_null(app);
+
+    int fd = connect_unix_loopback(sock);
+    assert_true(fd >= 0);
+    run_loop_now(&loop, 5);
+    iems_app_destroy(app);
+
+    /* Count before any loop turn: the owner must close the client itself; the
+     * old stop left it for the peer (or a later read) to close. */
+    walk_count_t leaked = {0};
+    uv_walk(&loop, count_handle, &leaked);
+    printf("A19 handles after destroy=%d closing=%d\n", leaked.total, leaked.closing);
+
+    /* CTL1 | method_len=3 | path_len=14 | body_len=0 | GET | /api/v1/health */
+    uint8_t frame[33];
+    memcpy(frame, "CTL1", 4);
+    frame[4] = 3;
+    frame[5] = frame[6] = frame[7] = 0;
+    frame[8] = 14;
+    frame[9] = frame[10] = frame[11] = 0;
+    frame[12] = frame[13] = frame[14] = frame[15] = 0;
+    memcpy(frame + 16, "GET", 3);
+    memcpy(frame + 19, "/api/v1/health", 14);
+    ssize_t sent = send(fd, frame, sizeof(frame), MSG_NOSIGNAL);
+    printf("A19 post-destroy appctl send=%zd\n", sent);
+    run_loop_now(&loop, 5);
+    assert_int_equal(leaked.total, 0);
+    assert_int_equal(leaked.closing, 0);
+    close(fd);
+    run_loop_now(&loop, 5);
+    assert_loop_closable(&loop);
+}
+
+static iems_app_t *g_inloop_app;
+static int g_inloop_destroys;
+
+static void on_inloop_destroy_check(uv_check_t *check) {
+    uv_check_stop(check);
+    iems_app_destroy(g_inloop_app);
+    g_inloop_app = NULL;
+    g_inloop_destroys++;
+}
+
+static void test_a20_rest_client_closing_inloop_destroy(void **state) {
+    (void)state;
+    char shm[64];
+    snprintf(shm, sizeof(shm), "c13a20_%d", (int)getpid());
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_app(&loop, "a20", shm, 19321);
+    assert_non_null(app);
+
+    int fd = connect_tcp_loopback(19321);
+    assert_true(fd >= 0);
+    run_loop_now(&loop, 5);
+    const char *partial = "GET /api/v1/health HTTP/1.1\r\nHost: x\r\n";
+    assert_int_equal((int)write(fd, partial, strlen(partial)), (int)strlen(partial));
+    run_loop_now(&loop, 3);
+    close(fd); /* the server client handle is closing when destroy runs */
+
+    g_inloop_app = app;
+    g_inloop_destroys = 0;
+    uv_check_t check;
+    assert_int_equal(uv_check_init(&loop, &check), 0);
+    assert_int_equal(uv_check_start(&check, on_inloop_destroy_check), 0);
+    assert_int_equal(uv_run(&loop, UV_RUN_NOWAIT), 0);
+    printf("A20 in-loop destroy calls=%d\n", g_inloop_destroys);
+    assert_int_equal(g_inloop_destroys, 1);
+    uv_close((uv_handle_t *)&check, NULL);
+    run_loop_now(&loop, 10);
+    assert_loop_closable(&loop);
+}
+
+static void test_a21_southbound_tcp_link_destroy(void **state) {
+    (void)state;
+    char shm[64];
+    snprintf(shm, sizeof(shm), "c13a21_%d", (int)getpid());
+    int srv = socket(AF_INET, SOCK_STREAM, 0);
+    assert_true(srv >= 0);
+    int one = 1;
+    assert_int_equal(setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)), 0);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(19991);
+    assert_int_equal(inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr), 1);
+    assert_int_equal(bind(srv, (struct sockaddr *)&addr, sizeof(addr)), 0);
+    assert_int_equal(listen(srv, 4), 0);
+    assert_int_equal(setenv("OMNIS_BUS_0_DEV", "tcp://127.0.0.1:19991", 1), 0);
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_app(&loop, "a21", shm, 19322);
+    assert_non_null(app);
+    int configured = 0;
+    assert_true(iems_app_connect_buses(app, &configured) >= 0);
+    run_loop_for(&loop, 200);
+    printf("A21 destroying with a TCP southbound link (%d configured)\n", configured);
+    iems_app_destroy(app);
+    close(srv);
+    assert_loop_closable(&loop);
+}
+
+static void test_a22_node_create_failure_releases_owner(void **state) {
+    (void)state;
+    char bad[96], good[64], path[300];
+    snprintf(bad, sizeof(bad), "c13a22bad_%d", (int)getpid());
+    snprintf(good, sizeof(good), "c13a22good_%d", (int)getpid());
+    snprintf(path, sizeof(path), "/edgeos_shadow_%s", bad);
+    shm_unlink(path);
+    int fd = shm_open(path, O_RDWR | O_CREAT, 0666);
+    assert_true(fd >= 0);
+    assert_int_equal(ftruncate(fd, 1), 0); /* wrong layout size: node create fails */
+    close(fd);
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    assert_null(assemble_app(&loop, "a22bad", bad, 19323));
+    iems_app_t *app = assemble_app(&loop, "a22", good, 19324);
+    printf("A22 reassemble after node-create failure: %s\n", app ? "APP" : "NULL");
+    assert_non_null(app);
+    iems_app_destroy(app);
+    shm_unlink(path);
+    assert_loop_closable(&loop);
+}
+
+static void test_a23_composition_root_drain_before_free(void **state) {
+    (void)state;
+    char shm[64];
+    snprintf(shm, sizeof(shm), "c13a23_%d", (int)getpid());
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    edge_composition_config_t cfg = {
+        .product_name = "c13a23",
+        .datahub_capacity = 64,
+        .loop = &loop,
+        .shm_name = shm,
+        .ring_capacity = 64,
+    };
+    edge_composition_container_storage_t store;
+    edge_composition_container_t *root = edge_composition_root_create_in(&store, &cfg);
+    assert_non_null(root);
+    assert_int_equal(edge_composition_root_destroy(root), 0);
+    /* The hub block held the handles datahub_destroy closed. If the owner freed
+     * it before their callbacks ran, this walk reads freed storage. */
+    assert_true(edge_loop_drain_closing(&loop, 64));
+    assert_loop_closable(&loop);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_a1_a2_destroy_leaves_no_handles, setup, teardown),
@@ -472,6 +689,16 @@ int main(void) {
                                         teardown),
         cmocka_unit_test_setup_teardown(test_a10_second_start_rejected, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a11_destroy_then_assemble_same_loop, setup,
+                                        teardown),
+        cmocka_unit_test_setup_teardown(test_a18_iec104_master_connected_destroy, setup,
+                                        teardown),
+        cmocka_unit_test_setup_teardown(test_a19_appctl_client_destroy, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a20_rest_client_closing_inloop_destroy, setup,
+                                        teardown),
+        cmocka_unit_test_setup_teardown(test_a21_southbound_tcp_link_destroy, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a22_node_create_failure_releases_owner, setup,
+                                        teardown),
+        cmocka_unit_test_setup_teardown(test_a23_composition_root_drain_before_free, setup,
                                         teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
