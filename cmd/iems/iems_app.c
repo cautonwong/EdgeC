@@ -688,3 +688,8 @@ const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app) {
 const iems_lc_user_cfgs_t *iems_app_get_lc_user_cfgs(iems_app_t *app) {
     return app ? &app->lc_user_cfgs : NULL;
 }
+
+const iems_observe_ctx_t *iems_app_get_observe(iems_app_t *app) {
+    (void)app;
+    return NULL;
+}
