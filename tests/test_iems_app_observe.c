@@ -97,7 +97,7 @@ static int setup(void **state) {
                                   NULL),
                      0);
     f->fake = (fake_port_t){
-        .grid = 10000.0, .pv = 2000.0, .batt = -3.0, .soc = 50.0, .q = 30.0, .s = 104.4};
+        .grid = 10000.0, .pv = 2000.0, .batt = -3.0, .soc = 50.0, .q = 3.0, .s = 10.44};
     iems_coordinator_init(&f->coord, 630.0, 500.0);
     iems_strategy_host_config_t hc = {.coord = &f->coord, .beat_ms = 100u};
     const char *err = NULL;
@@ -182,8 +182,8 @@ static void test_default_cfg_six_channels(void **state) {
     assert_int_equal(cfg.battery_soc.tag_id, SOC_TAG);
     assert_int_equal(cfg.grid_reactive_power.tag_id, GRID_Q_TAG);
     assert_int_equal(cfg.grid_apparent_power.tag_id, GRID_S_TAG);
-    assert_float_equal(cfg.grid_reactive_power.scale, 0.1, EPS);
-    assert_float_equal(cfg.grid_apparent_power.scale, 0.1, EPS);
+    assert_float_equal(cfg.grid_reactive_power.scale, 1.0, EPS);
+    assert_float_equal(cfg.grid_apparent_power.scale, 1.0, EPS);
     assert_false(cfg.grid_reactive_power.invert);
     assert_false(cfg.grid_apparent_power.invert);
     printf("default cfg tags 1003/8001/4003/4001/1005/1006 scales q=%.1f s=%.1f\n",
@@ -489,8 +489,8 @@ static void test_adapter_quality(void **state) {
     publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
     publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
     publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
-    publish_at(&f->hub, GRID_Q_TAG, 30.0, ts_ns);
-    publish_at(&f->hub, GRID_S_TAG, 104.4, ts_ns);
+    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
     assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
@@ -509,8 +509,8 @@ static void test_adapter_type(void **state) {
     publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
     publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
     publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
-    publish_at(&f->hub, GRID_Q_TAG, 30.0, ts_ns);
-    publish_at(&f->hub, GRID_S_TAG, 104.4, ts_ns);
+    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
     assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
@@ -528,8 +528,8 @@ static void test_adapter_tag(void **state) {
     publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
     publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
     publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
-    publish_at(&f->hub, GRID_Q_TAG, 30.0, ts_ns);
-    publish_at(&f->hub, GRID_S_TAG, 104.4, ts_ns);
+    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
     assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);

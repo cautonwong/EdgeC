@@ -10,8 +10,8 @@ iems_sample_cfg_t iems_observe_sample_cfg_default(void) {
         .pv_power = {.scale = 0.001, .invert = false, .tag_id = 8001u},
         .battery_power = {.scale = 1.0, .invert = false, .tag_id = 4003u},
         .battery_soc = {.scale = 1.0, .invert = false, .tag_id = 4001u},
-        .grid_reactive_power = {.scale = 0.1, .invert = false, .tag_id = 1005u},
-        .grid_apparent_power = {.scale = 0.1, .invert = false, .tag_id = 1006u},
+        .grid_reactive_power = {.scale = 1.0, .invert = false, .tag_id = 1005u},
+        .grid_apparent_power = {.scale = 1.0, .invert = false, .tag_id = 1006u},
         .max_age_ms = 3000u,
     };
 }

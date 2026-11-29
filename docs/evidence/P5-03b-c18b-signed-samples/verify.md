@@ -55,7 +55,8 @@ insertions, 162 deletions. Most of that is tests, including the new vector file.
   `grid_apparent_power`; build takes `raw[6]` and no longer takes a
   caller-supplied `grid_online`; read fills `raw[6]` in the order 1003, 8001,
   4003, 4001, 1005, 1006.
-- `cmd/iems/iems_app_observe.c`: default cfg adds 1005/1006 at scale 0.1,
+- `cmd/iems/iems_app_observe.c`: default cfg adds 1005/1006 at scale 1.0
+  (the point table's 0.1 wire coefficient is applied before the shadow),
   invert false; `tags_valid` covers six; the tick reads six.
 - `cmd/iems/iems_app_lifecycle.c`: the `[IEMS-OBSERVE]` line carries
   `q=%.3f s=%.3f pf=%.3f`.
@@ -208,16 +209,10 @@ on the green tree (`/tmp/p5-03b-c18b-verify/guards/<name>.log`).
 
 ## Residual risks
 
-- Observe q/s scale may double-apply the coefficient. The poll path passes
-  `iems_driver_adapter_tag_scale` into `edge_api_read_tag_ex` and
-  `req_driver_legacy.c:135` multiplies the decoded raw by it, so the DataHub
-  shadow for 1005/1006 already holds kvar/kVA (the 0.1 row scaler). The ticket
-  sets the observe sample cfg to 0.1, which multiplies again at the tick
-  boundary. The unit tests follow the port contract (the fake port returns raw
-  wire values), so they pass, but a live poll would put 0.3 kvar in the tick
-  for a 3 kvar meter. Either the two cfg scales should be 1.0 or the point
-  table scaler must not be applied before the shadow. This is the main open
-  decision for c19; it is not changed here because D4 pins scale 0.1.
+- Observe q/s double scale: resolved before merge. The poll path applies the
+  point table's 0.1 coefficient before the shadow, so the default cfg uses
+  scale 1.0 for 1005/1006 and the app test seeds 3.0/10.44 engineering values.
+  The sample layer keeps its own scale contract and unit tests.
 - 1003 stays untouched: key 12, length 2, scaler 1.0, metadata min 0. The v3
   30311 alignment is still a separate config migration.
 - Read and write descriptors are both 2 bytes, so length alone cannot tell

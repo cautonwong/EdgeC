@@ -309,7 +309,7 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     /* The golden buses are not connected in this test, so seed the six
      * samples the beat reads; uv_hrtime and sched_mono_now share one clock. */
     const uint32_t tags[6] = {1003u, 8001u, 4003u, 4001u, 1005u, 1006u};
-    const double values[6] = {10000.0, 2000.0, -3.0, 50.0, 30.0, 104.4};
+    const double values[6] = {10000.0, 2000.0, -3.0, 50.0, 3.0, 10.44};
     for (size_t i = 0; i < 6u; i++) {
         pipe_msg_t sample;
         pipe_msg_init_scalar(&sample, tags[i], values[i], uv_hrtime());

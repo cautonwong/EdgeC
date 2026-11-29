@@ -95,8 +95,9 @@ typedef enum {
  *
  * 1003 GRID_POWER and 8001 SOLAR_POWER use scale 0.001 (W -> kW); 4003
  * BATTERY_POWER and 4001 BATTERY_SOC use scale 1.0. 1005 GRID_REACTIVE_POWER
- * and 1006 GRID_APPARENT_POWER use scale 0.1 (v3 coefficient 10 -> kvar/kVA).
- * None inverts: the GRID and q direction conventions are still unverified on
+ * and 1006 GRID_APPARENT_POWER also use 1.0: the point table's 0.1 wire
+ * coefficient is applied before the shadow, so the sample boundary sees
+ * kvar/kVA. None inverts: the GRID and q direction conventions are still unverified on
  * site, recorded as residual. max_age_ms 3000 is three 1 s poll cycles. Units
  * and sign are the caller's contract; iems_strategy_samples.h documents the
  * conversion.
