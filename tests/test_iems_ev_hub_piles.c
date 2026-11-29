@@ -16,10 +16,10 @@
  *       keeps offline_power (present 3, absent 0) and zeroes everything else.
  *       An online pile still carries its offline_power.
  *   A6 non-enumerated: the whole entry is zero even with every input set.
- *   A7 invalid: NULL io/piles/out, count 31, a non-finite or negative present
+ *   A7 invalid: NULL io/piles/out, count MAX+1, a non-finite or negative present
  *       value the run read path consumes, and negative times on a participating
- *       pile are BAD_CONFIG; out is zeroed over min(count, 30), inputs are
- *       unchanged. Absent values are not inspected; count 30 is legal and
+ *       pile are BAD_CONFIG; out is zeroed over min(count, MAX), inputs are
+ *       unchanged. Absent values are not inspected; count MAX is legal and
  *       count 0 writes nothing.
  *   A9-A11 read scope (EV-fix-1): an offline pile's rated is never read, a
  *       non-enumerated pile's fields are never inspected, and the fields the
@@ -559,44 +559,56 @@ static void test_a7_bad_config(void **state) {
     io.out = NULL;
     assert_int_equal(iems_ev_hub_piles_build(&io), IEMS_EV_HUB_PILES_BAD_CONFIG);
 
-    printf("A7 count 31 over the 30-pile cap\n");
-    iems_ev_hub_pile_in_t piles31[31];
-    iems_ev_run_pile_t out31[31];
-    for (size_t i = 0; i < 31; i++) piles31[i] = in_make();
-    out_fill_sentinel(out31, 31);
-    iems_ev_hub_pile_in_t before31[31];
-    memcpy(before31, piles31, sizeof(before31));
-    io.piles = piles31;
-    io.count = 31;
-    io.out = out31;
+    printf("A7 count 32 over the 31-pile cap\n");
+    iems_ev_hub_pile_in_t over[32];
+    iems_ev_run_pile_t out_over[32];
+    for (size_t i = 0; i < 32; i++) over[i] = in_make();
+    out_fill_sentinel(out_over, 32);
+    iems_ev_hub_pile_in_t before_over[32];
+    memcpy(before_over, over, sizeof(before_over));
+    io.piles = over;
+    io.count = 32;
+    io.out = out_over;
     assert_int_equal(iems_ev_hub_piles_build(&io), IEMS_EV_HUB_PILES_BAD_CONFIG);
     for (size_t i = 0; i < IEMS_EV_RUN_MAX_PILES; i++) {
-        assert_out_zero(&out31[i], "A7 count31 out zeroed");
+        assert_out_zero(&out_over[i], "A7 count32 out zeroed");
     }
     {
         iems_ev_run_pile_t sentinel[1];
         out_fill_sentinel(sentinel, 1);
-        assert_memory_equal(&out31[IEMS_EV_RUN_MAX_PILES], sentinel, sizeof(sentinel));
+        assert_memory_equal(&out_over[IEMS_EV_RUN_MAX_PILES], sentinel, sizeof(sentinel));
     }
-    assert_memory_equal(piles31, before31, sizeof(before31));
+    assert_memory_equal(over, before_over, sizeof(before_over));
 }
 
 static void test_a7_legal_edges(void **state) {
     (void)state;
-    iems_ev_hub_pile_in_t piles30[IEMS_EV_RUN_MAX_PILES];
-    iems_ev_run_pile_t out30[IEMS_EV_RUN_MAX_PILES];
-    for (size_t i = 0; i < IEMS_EV_RUN_MAX_PILES; i++) piles30[i] = in_make();
-    out_fill_sentinel(out30, IEMS_EV_RUN_MAX_PILES);
-    iems_ev_hub_piles_io_t io = {.piles = piles30, .count = IEMS_EV_RUN_MAX_PILES, .out = out30};
+    iems_ev_hub_pile_in_t piles30[30];
+    iems_ev_run_pile_t out30[30];
+    for (size_t i = 0; i < 30; i++) piles30[i] = in_make();
+    out_fill_sentinel(out30, 30);
+    iems_ev_hub_piles_io_t io = {.piles = piles30, .count = 30, .out = out30};
 
     printf("A7 count 30 is legal\n");
-    assert_int_equal(build_piles("A7 count30", piles30, IEMS_EV_RUN_MAX_PILES, out30),
-                     IEMS_EV_HUB_PILES_OK);
-    for (size_t i = 0; i < IEMS_EV_RUN_MAX_PILES; i++) {
+    assert_int_equal(build_piles("A7 count30", piles30, 30, out30), IEMS_EV_HUB_PILES_OK);
+    for (size_t i = 0; i < 30; i++) {
         assert_true(out30[i].valid);
         assert_false(out30[i].offline);
         assert_close_msg(out30[i].rated_kw, 60.0, "A7 count30 rated");
         assert_close_msg(out30[i].min_kw, 1.0, "A7 count30 min");
+    }
+
+    iems_ev_hub_pile_in_t piles31[31];
+    iems_ev_run_pile_t out31[31];
+    for (size_t i = 0; i < 31; i++) piles31[i] = in_make();
+    out_fill_sentinel(out31, 31);
+    printf("A7 MAX=%d count=31 is legal\n", IEMS_EV_RUN_MAX_PILES);
+    assert_int_equal(build_piles("A7 count31", piles31, 31, out31), IEMS_EV_HUB_PILES_OK);
+    for (size_t i = 0; i < 31; i++) {
+        assert_true(out31[i].valid);
+        assert_false(out31[i].offline);
+        assert_close_msg(out31[i].rated_kw, 60.0, "A7 count31 rated");
+        assert_close_msg(out31[i].min_kw, 1.0, "A7 count31 min");
     }
 
     printf("A7 count 0 with NULL piles and out is OK\n");

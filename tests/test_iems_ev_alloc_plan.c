@@ -696,7 +696,7 @@ static void test_a6_bad_config(void **state) {
     check_bad("A6 NULL assigned", &io);
 
     io_reset(&io, piles, PLAN_MAX + 1, assigned, &remaining, &idle, &no_weight);
-    check_bad("A6 count 31", &io);
+    check_bad("A6 count MAX+1", &io);
     assert_true(assigned[PLAN_MAX] == 7.0);
 
     io_reset(&io, piles, 1, assigned, &remaining, &idle, &no_weight);
@@ -782,6 +782,43 @@ static void test_a6b_empty_table_ok(void **state) {
         } else {
             assert_false(no_weight);
         }
+    }
+}
+
+/* A6c: v3 covers 31 charging-pile slots, so every strategy allocates all 31. */
+static void test_a6c_max_piles_accepts_31(void **state) {
+    (void)state;
+    iems_ev_plan_pile_t piles[31];
+    double assigned[31];
+    for (size_t i = 0; i < 31; i++) {
+        piles[i] = pile_make(true, false, 1.0, 10.0, 0.0, 1.0, (int64_t)(30 - i), 0);
+    }
+    printf("A6c MAX=%d count=31\n", PLAN_MAX);
+    for (int s = 0; s < 3; s++) {
+        for (size_t i = 0; i < 31; i++) assigned[i] = -1.0;
+        double remaining = -1.0;
+        uint32_t idle = 99;
+        bool no_weight = true;
+        iems_ev_plan_io_t io = {0};
+        io.strategy = (iems_ev_plan_strategy_t)s;
+        io.piles = piles;
+        io.count = 31;
+        io.limit_kw = io.strategy == IEMS_EV_PLAN_AVG ? 100.0 : 31.0;
+        io.offline_total_kw = 0.0;
+        io.assigned_kw = assigned;
+        io.remaining_kw = &remaining;
+        io.idle_count = &idle;
+        io.no_weight = &no_weight;
+
+        const char *tag = strategy_name(io.strategy);
+        printf("A6c %s count=31\n", tag);
+        assert_int_equal(iems_ev_alloc_plan(&io), IEMS_EV_PLAN_OK);
+        for (size_t i = 0; i < 31; i++) {
+            assert_close_msg(assigned[i], 1.0, tag);
+        }
+        assert_close_msg(remaining, io.strategy == IEMS_EV_PLAN_AVG ? 69.0 : 0.0, tag);
+        assert_int_equal(idle, 0u);
+        assert_false(no_weight);
     }
 }
 
@@ -943,6 +980,7 @@ int main(void) {
         cmocka_unit_test(test_a11_avg_negative_need_clamp_record),
         cmocka_unit_test(test_a6_bad_config),
         cmocka_unit_test(test_a6b_empty_table_ok),
+        cmocka_unit_test(test_a6c_max_piles_accepts_31),
         cmocka_unit_test(test_a7_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
