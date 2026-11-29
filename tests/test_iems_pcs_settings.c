@@ -285,8 +285,6 @@ static void test_presence_tracks_each_file(void **state) {
     assert_true(s.loaded);
 }
 
-/* P5-03b c14 A2/A5: SOCmax/SOCmin presence comes from key existence, not from
- * the value; 0 is a legal SOCmin and must not read as absent. */
 static void test_soc_key_presence(void **state) {
     (void)state;
     char path[512];

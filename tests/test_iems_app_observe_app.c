@@ -128,8 +128,6 @@ static int write_ems(const char *text) {
     return write_text(path, text);
 }
 
-/* P5-03b c14: read the coordinator bounds the app wired through the only read
- * side an opaque coordinator exposes. */
 static void assert_app_soc_bounds(iems_app_t *app, double want_min, double want_max) {
     iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(iems_app_get_node(app));
     assert_non_null(coord);
@@ -393,14 +391,12 @@ static void test_a9_ems_absent_disables_observe(void **state) {
     iems_app_t *app = assemble_root(&loop, "absent");
     assert_non_null(app);
     assert_null(iems_app_get_observe(app));
-    /* P5-03b c14 A7: no ems file means no SOC wiring; defaults survive. */
     assert_app_soc_bounds(app, 10.0, 95.0);
     iems_app_destroy(app);
     close_loop(&loop);
     printf("A9 ems absent: boot OK, observe getter NULL, bounds 10/95\n");
 }
 
-/* P5-03b c14 A1: both keys present are applied in one setter call. */
 static void test_c14_app_both_keys(void **state) {
     (void)state;
     assert_int_equal(copy_golden_device_port(), 0);
@@ -416,7 +412,6 @@ static void test_c14_app_both_keys(void **state) {
     close_loop(&loop);
 }
 
-/* P5-03b c14 A2: an ems file without SOC keys applies nothing. */
 static void test_c14_app_absent_keys_keep_defaults(void **state) {
     (void)state;
     assert_int_equal(copy_golden_device_port(), 0);
@@ -432,7 +427,6 @@ static void test_c14_app_absent_keys_keep_defaults(void **state) {
     close_loop(&loop);
 }
 
-/* P5-03b c14 A3: only SOCmin present; the max direction keeps the default. */
 static void test_c14_app_only_min(void **state) {
     (void)state;
     assert_int_equal(copy_golden_device_port(), 0);
@@ -448,7 +442,6 @@ static void test_c14_app_only_min(void **state) {
     close_loop(&loop);
 }
 
-/* P5-03b c14 A4: only SOCmax present; the min direction keeps the default. */
 static void test_c14_app_only_max(void **state) {
     (void)state;
     assert_int_equal(copy_golden_device_port(), 0);
@@ -464,7 +457,6 @@ static void test_c14_app_only_max(void **state) {
     close_loop(&loop);
 }
 
-/* P5-03b c14 A5: SOCmin=0 is a present key, not an absent one. */
 static void test_c14_app_explicit_zero(void **state) {
     (void)state;
     assert_int_equal(copy_golden_device_port(), 0);
@@ -480,8 +472,6 @@ static void test_c14_app_explicit_zero(void **state) {
     close_loop(&loop);
 }
 
-/* P5-03b c14 A6: the setter rejects the pair, so boot refuses without a
- * partial bounds change (atomic write is covered at the coordinator level). */
 static void test_c14_app_invalid_bounds_refuse_boot(void **state) {
     (void)state;
     const char *cases[] = {

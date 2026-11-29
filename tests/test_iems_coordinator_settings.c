@@ -358,7 +358,6 @@ static void test_set_soc_bounds(void **state) {
     assert_int_equal(iems_coordinator_set_soc_bounds(NULL, 15.0, 85.0), -1);
 }
 
-/* P5-03b c14: the getter is the only read side for the opaque coordinator. */
 static void test_get_soc_bounds(void **state) {
     (void)state;
 
@@ -402,8 +401,6 @@ static iems_pcs_settings_t make_pcs_settings(bool ems_present, bool min_present,
     return s;
 }
 
-/* P5-03b c14 A1-A5: a present key overwrites only its direction; an absent key
- * keeps the coordinator's current bound. Expected values from the ticket. */
 static void test_apply_soc_bounds_present_directions(void **state) {
     (void)state;
 
@@ -416,10 +413,10 @@ static void test_apply_soc_bounds_present_directions(void **state) {
         double want_min;
         double want_max;
     } cases[] = {
-        {true, true, 20, true, 80, 20.0, 80.0},  /* A1 both keys */
-        {true, false, 0, false, 0, 10.0, 95.0},  /* A2 both absent */
-        {true, true, 5, false, 0, 5.0, 95.0},    /* A3 min only */
-        {true, false, 0, true, 90, 10.0, 90.0},  /* A4 max only */
+        {true, true, 20, true, 80, 20.0, 80.0},
+        {true, false, 0, false, 0, 10.0, 95.0},
+        {true, true, 5, false, 0, 5.0, 95.0},
+        {true, false, 0, true, 90, 10.0, 90.0},
         {true, true, 0, true, 100, 0.0, 100.0},  /* A5 explicit 0 is present */
         {false, true, 1, true, 99, 10.0, 95.0},  /* ems file absent: no wiring */
     };
@@ -444,8 +441,6 @@ static void test_apply_soc_bounds_present_directions(void **state) {
     }
 }
 
-/* P5-03b c14 A6: the setter is the only validator. A rejected pair leaves the
- * coordinator unchanged; the snapshot uses the getter as the app's read side. */
 static void test_apply_soc_bounds_rejects_invalid(void **state) {
     (void)state;
 
