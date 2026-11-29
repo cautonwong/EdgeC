@@ -626,7 +626,10 @@ static void test_class7_event_get_dar5_and_set_denied(void **state) {
     const uint8_t null_val[] = {0x00};
     for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
         for (uint8_t attr = 1; attr <= 10; attr++) {
-            assert_int_equal(_get_dar_oi(ois[i], attr), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+            /* 3011 A2 已挂编码器但本用例未绑实例，按空实例回 DAR 6。 */
+            uint8_t want = (ois[i] == 0x3011 && attr == 2) ? DLT698_DAR_OBJECT_NOT_FOUND
+                                                           : DLT698_DAR_OBJECT_CLASS_MISMATCH;
+            assert_int_equal(_get_dar_oi(ois[i], attr), want);
         }
         assert_int_equal(_get_dar_oi(ois[i], 11), DLT698_DAR_DENIED);
         assert_int_equal(_set_dar_oi(ois[i], 2, null_val, sizeof(null_val)), DLT698_DAR_DENIED);

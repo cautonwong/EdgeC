@@ -2,6 +2,7 @@
 
 #include "dcu_comm_info.h"
 #include "dcu_698_axdr.h"
+#include "dcu_698_class_event.h"
 #include "dcu_698_comm.h"
 #include "dcu_698_demand.h"
 #include "dcu_698_file.h"
@@ -631,11 +632,16 @@ static dcu_698_object_t g_objects[] = {
     {.oi = OI_FILE_SET, .class_id = IC_COLLECTION, .scope = DCU_OBJ_SINGLETON},
     {.oi = OI_SCRIPT_SET, .class_id = IC_COLLECTION, .scope = DCU_OBJ_SINGLETON},
 
-    /* 3009/300C/3011/3013：Class 7 事件对象骨架。产品没有事件引擎/生产者，空掩码
-     * 让 resolver 按类定义如实回 DAR 5，不伪造事件记录或状态。 */
+    /* 3009/300C/3013：Class 7 事件对象骨架。产品没有对应事件生产者，空掩码让
+     * resolver 按类定义如实回 DAR 5、未定义属性 DAR 4，不伪造记录或状态。
+     * 3011 停电事件由聚合根维护记录，A2 编码表3301 的标准事件记录单元。 */
     {.oi = 0x3009, .class_id = IC_EVENT, .scope = DCU_OBJ_SHARED},
     {.oi = 0x300C, .class_id = IC_EVENT, .scope = DCU_OBJ_SHARED},
-    {.oi = 0x3011, .class_id = IC_EVENT, .scope = DCU_OBJ_SHARED},
+    {.oi = 0x3011,
+     .class_id = IC_EVENT,
+     .scope = DCU_OBJ_SHARED,
+     .read_axdr = dcu_698_event_3011_encode_axdr,
+     .attr_mask = {[BYTE(2)] = BIT(2)}},
     {.oi = 0x3013, .class_id = IC_EVENT, .scope = DCU_OBJ_SHARED},
 
     /* 300B：Class 24 无功需量超限事件，标准定义 A5..A9。产品没有该事件引擎，空掩码
@@ -681,6 +687,10 @@ static dcu_698_object_t *_find_mut(uint16_t oi) {
 static void _set_instance(uint16_t oi, const void *instance) {
     dcu_698_object_t *obj = _find_mut(oi);
     if (obj) obj->instance = instance;
+}
+
+void dcu_698_object_model_set_event_3011(dcu_event_obj_t *evt) {
+    _set_instance(0x3011, evt);
 }
 
 int dcu_698_object_model_init(dcu_inventory_t *inv, dcu_poller_t *poller,
