@@ -38,7 +38,7 @@ modules/edge_bootstrap/src/edge_composition_root.c |  31 ++    drain before free
 modules/edge_io/src/bus_orchestrator.c             |  14 ++    engines + audit timer
 tests/CMakeLists.txt                               |   5 +    test registration
 tests/test_iems_app_teardown.c                     | 488 ++    A1-A5, A9-A11
-11 files changed, 920 insertions(+), 246 deletions(-)   (98da2bdc..evidence)
+green commit 51ce4eeb: 10 files changed, 434 insertions(+), 247 deletions(-)
 ```
 
 ## Design first
