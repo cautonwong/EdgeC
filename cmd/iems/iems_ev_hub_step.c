@@ -5,10 +5,7 @@
 
 #include "iems_ev_hub_step.h"
 
-/* Zero at most the IEMS_EV_MAX_PILES entries the two stages can index, so a
- * rejected caller that claims a larger count is never written past its own
- * cap. piles_out is cleared too: BAD_CONFIG is all-or-nothing over every
- * output. */
+/* Bound to the cap; clear piles_out too: BAD_CONFIG is all-or-nothing. */
 static void zero_outputs(const iems_ev_hub_io_t *io) {
     if (io == NULL) return;
     const size_t bounded = io->count < IEMS_EV_RUN_MAX_PILES ? io->count : IEMS_EV_RUN_MAX_PILES;

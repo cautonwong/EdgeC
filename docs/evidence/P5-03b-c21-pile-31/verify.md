@@ -193,10 +193,9 @@ both `>` and `>=`.
   gates and fanalyzer are the merged-branch battery.
 - The v3 31-slot fact comes from the slice and handover §5.2 item 5; no live
   v3 trajectory comparison was run.
-- `docs/design/strategy-classification.tsv` still says the `ev_allocation`
-  row has at most 30 piles / 120 points per cycle. The classification result
-  is unchanged at 31 (124 > 100), and that design doc is outside this slice;
-  it is left as a doc-truth follow-up.
+- `docs/design/strategy-classification.tsv` `ev_allocation` row was updated in
+  ac601c21 to 31 piles / 124 points / 62 events per cycle; OVER_CAPACITY
+  remains (124 > 100).
 - `check_stack_usage.py` scans source arrays with literal bounds; the EV
   module arrays use the macro, so the guard rc=0 does not measure their frames.
   No `-fstack-usage` artifact was produced. This is unchanged from the 30-pile

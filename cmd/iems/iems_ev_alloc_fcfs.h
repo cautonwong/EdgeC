@@ -22,7 +22,7 @@
  *   restores the sorted order. Non-participating piles and piles reached
  *   after remain hits 0 get 0.
  * - The capacity is the shared IEMS_EV_MAX_PILES (31 slots, v3 handover §5.2
- *   item 5). The sort uses an IEMS_EV_MAX_PILES-entry index array on the stack.
+ *   item 5).
  *
  * BAD_CONFIG (ticket rule 5): NULL in, piles or assigned_kw; count above
  * IEMS_EV_ALLOC_MAX_PILES; a non-finite limit/offline/need/rated/min; a

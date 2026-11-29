@@ -783,7 +783,7 @@ static unsigned property_case(unsigned iter) {
         if (!pile_equal(&first.piles_out[i], &sentinel) || first.assigned[i] != -1.0 ||
             !first.write[i] || first.value[i] != -1.0) {
             violations++;
-            why = "wrote past min(count,30)";
+            why = "wrote past min(count, IEMS_EV_MAX_PILES)";
         }
     }
     if (memcmp(before, piles, count * sizeof(before[0])) != 0) {

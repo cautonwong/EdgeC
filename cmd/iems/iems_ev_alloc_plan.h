@@ -70,8 +70,7 @@
  * v3, and the A11 test in tests/test_iems_ev_alloc_plan.c records one vector.
  * See iems_ev_alloc_follow_need.h for the raw-need contract.
  *
- * Pure: no IO, clock, globals or allocation. The strategy mapping arrays are
- * fixed IEMS_EV_MAX_PILES-entry stack arrays. count == 0 with non-NULL
+ * Pure: no IO, clock, globals or allocation. count == 0 with non-NULL
  * piles/assigned_kw is legal. FCFS still runs base (remaining = max(limit -
  * offline_total, 0));
  * AVG reports no_weight true and skips base, so assigned stays untouched and

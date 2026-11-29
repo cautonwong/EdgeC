@@ -40,8 +40,7 @@
  *
  * Only assigned_kw is written, and only for valid, non-offline piles; invalid
  * and offline piles keep the assigned they came in with. The function is
- * pure: no IO, clock, globals or allocation. The order is an
- * IEMS_EV_MAX_PILES-entry stack index array.
+ * pure: no IO, clock, globals or allocation.
  *
  * Order. io->order_key selects the traversal key (v3:475 sorts AVG piles by
  * weight before the base arms): non-NULL -> descending order_key[i]; equal keys

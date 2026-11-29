@@ -23,7 +23,7 @@
  *       Base leaves all three unchanged because available is 0 and no pile
  *       is below min.
  *   A6: each validation trigger is BAD_CONFIG with outputs zeroed for
- *       min(count, 30) entries and the pile array untouched. A finite negative
+ *       min(count, IEMS_EV_MAX_PILES) entries and the pile array untouched. A finite negative
  *       need is not a trigger; A8b pins its clamp-to-0 behavior.
  *   A7: 10k generated groups against the direct sub-module composition (same
  *       strategy order, AVG weights passed to base) plus the spec invariants;

@@ -26,8 +26,8 @@
  *   A4: FOLLOW_NEED A3 vector, limit 100 -> assigned [0,99], remaining 1; base
  *       does not run; control on writes [0,99] (a 0 assigned is still written).
  *   A5: common bad-config triggers fail in both control modes; plan-field
- *       triggers fail only with control on, and clear min(count,30) outputs
- *       while leaving the piles unchanged. Finite negative need and limit are
+ *       triggers fail only with control on, and clear min(count, IEMS_EV_MAX_PILES)
+ *       outputs while leaving the piles unchanged. Finite negative need and limit are
  *       not triggers (A8/A8b).
  *   A6: 10k generated groups (including finite negative need and limit)
  *       compared with the direct plan stage (control on, limit clamped to
@@ -114,10 +114,8 @@ static double derive_offline_total(const iems_ev_run_pile_t *piles, size_t count
 
 /* The plan stage called directly; the entry under test composes it with the
  * setpoint stage, so this is the independent expected assigned/remaining. The
- * run contract clears unread plan fields first: an invalid pile is all zero,
- * an offline pile keeps only its flags, an online pile keeps its plan fields.
- * AVG sums charge time over every valid pile, so an offline time must be 0
- * here exactly as it is in the run. */
+ * run clears unread plan fields and AVG sums charge time over every valid
+ * pile, so the oracle zeroes an invalid/offline pile's plan fields too. */
 static iems_ev_plan_status_t plan_stage(const iems_ev_run_pile_t *piles, size_t count,
                                         iems_ev_plan_strategy_t strategy, double limit_kw,
                                         double *assigned_kw, double *remaining_kw,

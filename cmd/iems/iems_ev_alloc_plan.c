@@ -51,9 +51,7 @@ static bool plan_valid(const iems_ev_plan_io_t *io) {
     return true;
 }
 
-/* Zero at most the IEMS_EV_MAX_PILES entries the pipeline can index, so a
- * rejected caller that claims a larger count is never written past its own
- * cap. */
+/* Bound to the cap: a rejected caller claiming more may have sized by the cap. */
 static void zero_outputs(const iems_ev_plan_io_t *io) {
     if (io == NULL) return;
     if (io->assigned_kw != NULL) {
