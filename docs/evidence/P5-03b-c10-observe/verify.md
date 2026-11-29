@@ -212,6 +212,50 @@ Logs are `/tmp/p5-03b-c10-observe-verify/guard-*.log`. Focused ctest is green
 (module 8/8, app 4/4). Full ctest, arch gates, fanalyzer and ASAN were not
 run, per the ticket; the main thread runs the full battery after merge.
 
+## Hardening pass: mutation gaps (A10b)
+
+The c10-observe interrogator (2026-11-29) verified eight mutations that kept
+the committed A1-A9 suite green. Each gap now has a test. The
+battery is `/tmp/p5-03b-c10-observe-verify/hardening/run_mutations.sh` with
+logs in `.../mutations/`; each row below was run three times: hardened suite
+(expect red), committed tests on the same mutation (expect green), restored
+(expect green).
+
+New module tests (`tests/test_iems_app_observe.c`):
+
+- `test_invalid_beat_does_not_step_host`: after a read failure at now 1000 and
+  a build failure at now 5000, a direct `iems_strategy_host_step` at each now
+  succeeds (0); it returns -1 if the invalid beat consumed the host slot.
+- `test_first_log_below_1000`: a first tick at now 500 sets log_now and logs 1.
+- `test_adapter_quality/type/tag`: the GRID shadow slot holds quality 1, type
+  EVENT or tag 9999; the adapter returns those exact fields and the full tick
+  is SAMPLE_INVALID with sample_ok 0 and the host not stepped.
+
+New A8 assertions (`tests/test_iems_app_observe_app.c`): stdout and stderr are
+dup2'd to a file for the run, the loop runs until `ticks >= 2` (bounded at
+1 s), and the capture must hold exactly one `[IEMS-OBSERVE]` line whose
+`grid=10.000 pv=2.000 batt=-3.000 soc=50.000` matches the A1 values.
+
+| Mutation | Hardened suite | New red test (first assertion) | Committed suite |
+| --- | --- | --- | --- |
+| read-failure branch steps host at now | rc 8 | `test_invalid_beat_does_not_step_host` (-1 != 0) | 2/2 green |
+| build-failure branch steps host at now | rc 8 | `test_invalid_beat_does_not_step_host`, `test_adapter_quality/type/tag` (-1 != 0) | 2/2 green |
+| delete `if (!result.log_now) return;` | rc 8 | A8 (2 != 1 log lines) | 2/2 green |
+| log batt field adds grid and pv | rc 8 | A8 (21.000 != -3.000) | 2/2 green |
+| adapter `quality = 0` | rc 8 | `test_adapter_quality` (0 != 1) | 2/2 green |
+| adapter `type = SCALAR` | rc 8 | `test_adapter_type` (1 != 4) | 2/2 green |
+| adapter `tag_id = tag_id` (requested) | rc 8 | `test_adapter_tag` (1003 != 9999) | 2/2 green |
+| delete first-log `logs == 0` term | rc 8 | `test_first_log_below_1000` (log_now false) | 2/2 green |
+
+The A8 window is `ticks >= 2` rather than a fixed 250 ms: a stalled runner can
+deliver one beat in 250 ms, which would hide the deleted log gate. Two beats
+make the single-line assertion decisive.
+
+An A8 assertion failure longjmps before `iems_app_destroy`, so a red app run
+leaves that app live for the rest of the binary (A9 cascade) and leaks its
+DataHub segment; the battery removes unmapped segments between runs. This is a
+red-path artifact only; the green path destroys the app.
+
 ## Residuals and deviations
 
 1. A1 prose vs formula. The ticket says "batt=-3000 kW" but also expects
@@ -269,3 +313,23 @@ run, per the ticket; the main thread runs the full battery after merge.
 8. The A9 module guard test and the A8 seeded samples were added after the
    green commit during self-review, not in the red commit. They pass without
    implementation changes; the red-first sequence covers A1-A8.
+
+## Residual: c10 app lifecycle (moved to c13)
+
+The app-lifecycle adversary review (2026-11-29) found three defects in the same
+lifecycle class, none in the observe beat:
+
+- a second `iems_app_assemble` in one process returns NULL at the host
+  singleton but still runs `iems_app_destroy`, which unlinks the live app's
+  DataHub shadow, clears wasm globals and leaves edge_api/orchestrator globals
+  pointing at freed storage; the live app then wedges;
+- a second `iems_app_start` re-runs `uv_timer_init` and segfaults, and
+  `iems_node_start`'s -1 is ignored;
+- `iems_app_destroy` leaves the pre-existing REST/bus/engine handles open
+  (Residual 3), and destroy A then assemble B on the same loop crashes in
+  `uv__finish_close`.
+
+A8 pins only the observe-specific contract (no active 100 ms timer after
+destroy). The three findings are out of this slice and are tracked, with the
+reproduction matrix, in
+`/home/edge/migration/p5-03b-c13-app-teardown-leaks-2026-11-29.md`.
