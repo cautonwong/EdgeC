@@ -100,6 +100,9 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
         .reactive_delay = 2,
         .hold_time = 3,
     };
+    /* 0 is a legal SOC value, so presence comes from key existence only. */
+    s.SOCmax_present = cJSON_GetObjectItemCaseSensitive(root, "SOCmax") != NULL;
+    s.SOCmin_present = cJSON_GetObjectItemCaseSensitive(root, "SOCmin") != NULL;
 #define EMS_INT(field)                                                                       \
     if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.field) != 0) return -1
     EMS_INT(Pmlmax);

@@ -8,6 +8,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "edge_log.h"
+
 static void write_err(char *err, size_t err_size, const char *fmt, ...) {
     if (!err || err_size == 0u) return;
     va_list args;
@@ -75,5 +77,34 @@ int iems_coordinator_plan_from_ems(const iems_ems_settings_t *ems, iems_td_perio
             .price_class = IEMS_TD_PRICE_NONE};
     }
     *count = written;
+    return 0;
+}
+
+int iems_coordinator_apply_soc_bounds(iems_microgrid_coordinator_t *coord,
+                                      const iems_pcs_settings_t *settings, char *err,
+                                      size_t err_size) {
+    if (err && err_size > 0u) err[0] = '\0';
+    if (!coord || !settings) {
+        write_err(err, err_size, "%s is NULL", !coord ? "coord" : "settings");
+        return -1;
+    }
+    if (!settings->ems_present ||
+        (!settings->ems.SOCmax_present && !settings->ems.SOCmin_present)) {
+        return 0;
+    }
+
+    double cur_min = 0.0;
+    double cur_max = 0.0;
+    if (iems_coordinator_get_soc_bounds(coord, &cur_min, &cur_max) != 0) {
+        write_err(err, err_size, "cannot read current SOC bounds");
+        return -1;
+    }
+    double new_min = settings->ems.SOCmin_present ? (double)settings->ems.SOCmin : cur_min;
+    double new_max = settings->ems.SOCmax_present ? (double)settings->ems.SOCmax : cur_max;
+    if (iems_coordinator_set_soc_bounds(coord, new_min, new_max) != 0) {
+        write_err(err, err_size, "set_soc_bounds rejected min=%.1f max=%.1f", new_min, new_max);
+        return -1;
+    }
+    LOG_INFO(LOG_CAT_CORE, "IEMS soc bounds: applied SOCmin=%.1f SOCmax=%.1f", new_min, new_max);
     return 0;
 }

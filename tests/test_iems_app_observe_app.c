@@ -122,6 +122,23 @@ static int copy_golden_ems_lc(void) {
     return copy_file(IEMS_CONFIG_GOLDEN_DIR "/lc/lc/lc_cfg.json", dst);
 }
 
+static int write_ems(const char *text) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
+    return write_text(path, text);
+}
+
+static void assert_app_soc_bounds(iems_app_t *app, double want_min, double want_max) {
+    iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(iems_app_get_node(app));
+    assert_non_null(coord);
+    double min = -1.0;
+    double max = -1.0;
+    assert_int_equal(iems_coordinator_get_soc_bounds(coord, &min, &max), 0);
+    printf("c14 app bounds min=%.1f max=%.1f (want %.1f/%.1f)\n", min, max, want_min, want_max);
+    assert_float_equal(min, want_min, EPS);
+    assert_float_equal(max, want_max, EPS);
+}
+
 static void set_app_env(void) {
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);
@@ -249,6 +266,9 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_root(&loop, "sentinel");
     assert_non_null(app);
+    /* The golden ems carries SOCmax=90/SOCmin=10, so boot moves the
+     * coordinator from its 10/95 defaults to 10/90. */
+    assert_app_soc_bounds(app, 10.0, 90.0);
     const iems_observe_ctx_t *obs = iems_app_get_observe(app);
     assert_non_null(obs);
 
@@ -371,9 +391,108 @@ static void test_a9_ems_absent_disables_observe(void **state) {
     iems_app_t *app = assemble_root(&loop, "absent");
     assert_non_null(app);
     assert_null(iems_app_get_observe(app));
+    assert_app_soc_bounds(app, 10.0, 95.0);
     iems_app_destroy(app);
     close_loop(&loop);
-    printf("A9 ems absent: boot OK, observe getter NULL\n");
+    printf("A9 ems absent: boot OK, observe getter NULL, bounds 10/95\n");
+}
+
+static void test_c14_app_both_keys(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"SOCmax\":80,\"SOCmin\":20}"), 0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c14both");
+    assert_non_null(app);
+    assert_app_soc_bounds(app, 20.0, 80.0);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c14_app_absent_keys_keep_defaults(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\"}"), 0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c14absent");
+    assert_non_null(app);
+    assert_app_soc_bounds(app, 10.0, 95.0);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c14_app_only_min(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"SOCmin\":5}"), 0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c14min");
+    assert_non_null(app);
+    assert_app_soc_bounds(app, 5.0, 95.0);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c14_app_only_max(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"SOCmax\":90}"), 0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c14max");
+    assert_non_null(app);
+    assert_app_soc_bounds(app, 10.0, 90.0);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c14_app_explicit_zero(void **state) {
+    (void)state;
+    assert_int_equal(copy_golden_device_port(), 0);
+    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"SOCmax\":100,\"SOCmin\":0}"), 0);
+    set_app_env();
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_root(&loop, "c14zero");
+    assert_non_null(app);
+    assert_app_soc_bounds(app, 0.0, 100.0);
+    iems_app_destroy(app);
+    close_loop(&loop);
+}
+
+static void test_c14_app_invalid_bounds_refuse_boot(void **state) {
+    (void)state;
+    const char *cases[] = {
+        "{\"schema_version\":\"1.0.0\",\"SOCmin\":90,\"SOCmax\":10}",
+        "{\"schema_version\":\"1.0.0\",\"SOCmin\":-1}",
+        "{\"schema_version\":\"1.0.0\",\"SOCmax\":101}",
+    };
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        assert_int_equal(copy_golden_device_port(), 0);
+        assert_int_equal(write_ems(cases[i]), 0);
+        set_app_env();
+        char tag[32];
+        snprintf(tag, sizeof(tag), "c14bad%zu", i);
+        uv_loop_t loop;
+        assert_int_equal(uv_loop_init(&loop), 0);
+        iems_app_t *app = assemble_root(&loop, tag);
+        assert_null(app);
+        close_loop(&loop);
+        printf("c14 A6 invalid[%zu]: assemble NULL\n", i);
+    }
 }
 
 int main(void) {
@@ -384,6 +503,12 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_a9_host_create_failure_leaves_no_host, setup,
                                         teardown),
         cmocka_unit_test_setup_teardown(test_a9_ems_absent_disables_observe, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c14_app_both_keys, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c14_app_absent_keys_keep_defaults, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c14_app_only_min, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c14_app_only_max, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c14_app_explicit_zero, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c14_app_invalid_bounds_refuse_boot, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

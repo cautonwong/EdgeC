@@ -42,6 +42,14 @@ int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double 
     return 0;
 }
 
+int iems_coordinator_get_soc_bounds(const iems_microgrid_coordinator_t* coord, double* min,
+                                    double* max) {
+    if (!coord || !min || !max) return -1;
+    *min = coord->soc_min_pct;
+    *max = coord->soc_max_pct;
+    return 0;
+}
+
 void iems_coordinator_setup_default_tou(iems_tou_planner_t* planner) {
     if (!planner) return;
     memset(planner, 0, sizeof(iems_tou_planner_t));

@@ -35,6 +35,7 @@
 #include "iems_app_manager_adapter.h"
 #include "iems_app_runtime.h"
 #include "iems_config_loader.h"
+#include "iems_coordinator_settings.h"
 #include "iems_driver_adapter.h"
 #include "iems_execution_adapter.h"
 #include "iems_internal_bus_adapter.h"
@@ -416,6 +417,12 @@ static int _load_startup_configs(iems_app_t* app, const char* config_dir) {
     if (_load_pcs_settings(app, config_dir, pcs_err, sizeof(pcs_err)) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS pcs settings load failed at %s: %s; boot aborted",
                   config_dir, pcs_err);
+        return -1;
+    }
+    char soc_err[256];
+    if (iems_coordinator_apply_soc_bounds(iems_node_get_coordinator(app->node),
+                                          &app->pcs_settings, soc_err, sizeof(soc_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS soc bounds apply failed: %s; boot aborted", soc_err);
         return -1;
     }
     /* P1-07a: per-LC 点位覆盖；坏文件与 device/port 一样拒启。 */

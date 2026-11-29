@@ -156,6 +156,13 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
 int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double min, double max);
 
 /**
+ * @brief 读取当前 SOC 全局边界 (放电下限, 充电上限)
+ * @return 0 写 min 与 max; -1 当 coord/min/max 为 NULL, 不写任何输出
+ */
+int iems_coordinator_get_soc_bounds(const iems_microgrid_coordinator_t* coord, double* min,
+                                    double* max);
+
+/**
  * @brief 与 evaluate_cycle 同逻辑, period 表由调用方给, SOC 边界用 coord 字段
  * @param periods 调用方时段表; periods == NULL 且 period_count > 0 时返回 -1
  * @note 等价于 iems_coordinator_evaluate_cycle_periods_port(..., NULL), 行为不变

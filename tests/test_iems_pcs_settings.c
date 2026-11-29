@@ -154,6 +154,8 @@ static void test_golden_files_load_every_retained_field(void **state) {
     assert_int_equal(s.ems.EnBmsAlarm, 1);
     assert_int_equal(s.ems.SOCmax, 90);
     assert_int_equal(s.ems.SOCmin, 10);
+    assert_true(s.ems.SOCmax_present);
+    assert_true(s.ems.SOCmin_present);
     assert_int_equal(s.ems.Pset, 5);
     assert_int_equal(s.ems.Adjpreriod, 5);
     assert_int_equal(s.ems.SleepMode, 1);
@@ -281,6 +283,53 @@ static void test_presence_tracks_each_file(void **state) {
     assert_true(s.ems_present);
     assert_true(s.lc_present);
     assert_true(s.loaded);
+}
+
+static void test_soc_key_presence(void **state) {
+    (void)state;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
+    iems_pcs_settings_t s;
+    char err[256];
+
+    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\"}"), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_false(s.ems.SOCmax_present);
+    assert_false(s.ems.SOCmin_present);
+    assert_int_equal(s.ems.SOCmax, 0);
+    assert_int_equal(s.ems.SOCmin, 0);
+    printf("c14 presence absent: min=%d/%d max=%d/%d\n", (int)s.ems.SOCmin,
+           (int)s.ems.SOCmin_present, (int)s.ems.SOCmax, (int)s.ems.SOCmax_present);
+
+    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\",\"SOCmin\":0}"), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_false(s.ems.SOCmax_present);
+    assert_true(s.ems.SOCmin_present);
+    assert_int_equal(s.ems.SOCmin, 0);
+    printf("c14 presence min0: min=%d/%d max=%d/%d\n", (int)s.ems.SOCmin,
+           (int)s.ems.SOCmin_present, (int)s.ems.SOCmax, (int)s.ems.SOCmax_present);
+
+    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\",\"SOCmax\":100}"), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_true(s.ems.SOCmax_present);
+    assert_false(s.ems.SOCmin_present);
+    assert_int_equal(s.ems.SOCmax, 100);
+    printf("c14 presence max100: min=%d/%d max=%d/%d\n", (int)s.ems.SOCmin,
+           (int)s.ems.SOCmin_present, (int)s.ems.SOCmax, (int)s.ems.SOCmax_present);
+
+    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\",\"SOCmax\":80,\"SOCmin\":20}"),
+                     0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_true(s.ems.SOCmax_present);
+    assert_true(s.ems.SOCmin_present);
+    assert_int_equal(s.ems.SOCmax, 80);
+    assert_int_equal(s.ems.SOCmin, 20);
+    printf("c14 presence both: min=%d/%d max=%d/%d\n", (int)s.ems.SOCmin,
+           (int)s.ems.SOCmin_present, (int)s.ems.SOCmax, (int)s.ems.SOCmax_present);
 }
 
 /* A3/A4: 坏文件 → -1，错误含路径与字段，模型不变（无半加载）。 */
@@ -669,6 +718,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_absent_files_keep_defaults, setup, teardown),
         cmocka_unit_test_setup_teardown(test_partial_files_load_independently, setup, teardown),
         cmocka_unit_test_setup_teardown(test_presence_tracks_each_file, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_soc_key_presence, setup, teardown),
         cmocka_unit_test_setup_teardown(test_bad_ems_file_fails_closed, setup, teardown),
         cmocka_unit_test_setup_teardown(test_bad_lc_file_fails_closed_without_half_load, setup,
                                         teardown),
