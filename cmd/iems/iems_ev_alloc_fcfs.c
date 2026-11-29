@@ -46,8 +46,8 @@ iems_ev_alloc_status_t iems_ev_alloc_fcfs(const iems_ev_alloc_input_t *in) {
 
     if (bad) {
         if (assigned != NULL) {
-            /* Never write past the module's own 30-pile cap on rejection: a
-             * caller that claims count > 30 may have sized by the cap. */
+            /* Never write past the shared capacity on rejection: a caller that
+             * claims a larger count may have sized by the cap. */
             const size_t zero_count = count < IEMS_EV_ALLOC_MAX_PILES ? count
                                                                       : IEMS_EV_ALLOC_MAX_PILES;
             for (size_t i = 0; i < zero_count; i++) assigned[i] = 0.0;

@@ -499,41 +499,59 @@ static void test_a6_offline_sums(void **state) {
 
 static void test_a7_bounds_and_last_pile(void **state) {
     (void)state;
-    iems_ev_base_pile_t piles[IEMS_EV_BASE_MAX_PILES];
-    for (size_t i = 0; i < IEMS_EV_BASE_MAX_PILES - 1; i++) {
-        piles[i] = pile_make(true, false, 0.0, 0.0, 0.0, 0.0, 1.0, 0, 0);
+    iems_ev_base_pile_t piles30[30];
+    for (size_t i = 0; i < 29; i++) {
+        piles30[i] = pile_make(true, false, 0.0, 0.0, 0.0, 0.0, 1.0, 0, 0);
     }
-    piles[IEMS_EV_BASE_MAX_PILES - 1] = pile_make(true, false, 5.0, 5.0, 0.0, 5.0, 0.0, 0, 0);
+    piles30[29] = pile_make(true, false, 5.0, 5.0, 0.0, 5.0, 0.0, 0, 0);
     double remaining = -1.0;
     uint32_t idle_count = 99;
 
-    assert_int_equal(
-        run_case("A7 last pile", piles, IEMS_EV_BASE_MAX_PILES, 10.0, 0.0, &remaining, &idle_count),
-        IEMS_EV_BASE_OK);
-    assert_close_msg(piles[IEMS_EV_BASE_MAX_PILES - 1].assigned_kw, 0.0,
-                     "A7 last pile reached by the idle loop");
+    assert_int_equal(run_case("A7 last pile", piles30, 30, 10.0, 0.0, &remaining, &idle_count),
+                     IEMS_EV_BASE_OK);
+    assert_close_msg(piles30[29].assigned_kw, 0.0, "A7 last pile reached by the idle loop");
     assert_close_msg(remaining, 10.0, "A7 remaining");
     assert_int_equal(idle_count, 1u);
 
-    iems_ev_base_pile_t piles31[TEST_MAX_PILES];
-    for (size_t i = 0; i < TEST_MAX_PILES; i++) {
-        piles31[i] = pile_make(true, false, 10.0, 10.0, 1.0, 7.0, 1.0, 0, 0);
+    iems_ev_base_pile_t piles31[31];
+    for (size_t i = 0; i < 30; i++) {
+        piles31[i] = pile_make(true, false, 0.0, 0.0, 0.0, 0.0, 1.0, 0, 0);
     }
+    piles31[30] = pile_make(true, false, 5.0, 5.0, 0.0, 5.0, 0.0, 0, 0);
     remaining = -1.0;
     idle_count = 99;
     iems_ev_alloc_base_io_t io = {0};
     io.piles = piles31;
+    io.count = 31;
+    io.limit_kw = 10.0;
+    io.offline_total_kw = 0.0;
+    io.remaining_kw = &remaining;
+    io.idle_count = &idle_count;
+    printf("A7 MAX=%d count=31\n", IEMS_EV_BASE_MAX_PILES);
+    assert_int_equal(iems_ev_alloc_base(&io), IEMS_EV_BASE_OK);
+    assert_close_msg(piles31[30].assigned_kw, 0.0, "A7 count31 last pile idle");
+    assert_close_msg(remaining, 10.0, "A7 count31 remaining");
+    assert_int_equal(idle_count, 1u);
+
+    iems_ev_base_pile_t over[TEST_MAX_PILES];
+    for (size_t i = 0; i < TEST_MAX_PILES; i++) {
+        over[i] = pile_make(true, false, 10.0, 10.0, 1.0, 7.0, 1.0, 0, 0);
+    }
+    remaining = -1.0;
+    idle_count = 99;
+    io = (iems_ev_alloc_base_io_t){0};
+    io.piles = over;
     io.count = TEST_MAX_PILES;
     io.limit_kw = 100.0;
     io.offline_total_kw = 0.0;
     io.remaining_kw = &remaining;
     io.idle_count = &idle_count;
-    printf("A7 count=31\n");
+    printf("A7 count=%d over the cap\n", TEST_MAX_PILES);
     assert_int_equal(iems_ev_alloc_base(&io), IEMS_EV_BASE_BAD_CONFIG);
     for (size_t i = 0; i < TEST_MAX_PILES; i++) {
-        assert_close_msg(piles31[i].assigned_kw, 7.0, "A7 count31 pile untouched");
+        assert_close_msg(over[i].assigned_kw, 7.0, "A7 over-cap pile untouched");
     }
-    assert_close_msg(remaining, 0.0, "A7 count31 remaining");
+    assert_close_msg(remaining, 0.0, "A7 over-cap remaining");
     assert_int_equal(idle_count, 0u);
 
     iems_ev_base_pile_t dummy = pile_make(true, false, 0.0, 0.0, 0.0, 0.0, 1.0, 0, 0);

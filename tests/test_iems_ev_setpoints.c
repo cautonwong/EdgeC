@@ -164,7 +164,7 @@ static void expect_bad_vector(const char *tag, iems_ev_setpoint_pile_t *piles, s
     assert_memory_equal(copy, piles, count * sizeof(piles[0]));
 }
 
-/* A5: every bad-config trigger returns BAD_CONFIG, clears min(count, 30)
+/* A5: every bad-config trigger returns BAD_CONFIG, clears min(count, MAX)
  * outputs and leaves the piles unchanged. */
 static void test_a5_bad_config(void **state) {
     (void)state;
@@ -204,9 +204,9 @@ static void test_a5_bad_config(void **state) {
     for (size_t i = 0; i < 2; i++) assert_false(write[i]);
     io.value_kw = value;
 
-    iems_ev_setpoint_pile_t piles31[MAX_OUT];
-    for (size_t i = 0; i < MAX_OUT; i++) piles31[i] = pile_make(true, false, 7.0, 22.0, 0.0);
-    expect_bad_vector("count=31 keeps entry 30 untouched", piles31, MAX_OUT);
+    iems_ev_setpoint_pile_t over[MAX_OUT];
+    for (size_t i = 0; i < MAX_OUT; i++) over[i] = pile_make(true, false, 7.0, 22.0, 0.0);
+    expect_bad_vector("count MAX+1 keeps entry MAX untouched", over, MAX_OUT);
 
     static const double bad_values[] = {NAN, INFINITY, -INFINITY, -1.0};
     static const char *const fields[] = {"assigned", "rated", "offline_power"};
@@ -247,6 +247,32 @@ static void test_a5_bad_config(void **state) {
     printf("A5 NULL piles at count=0 is BAD_CONFIG\n");
     assert_int_equal((int)iems_ev_setpoints_plan(&zero_io), (int)IEMS_EV_SETPOINTS_BAD_CONFIG);
     assert_true(zero_write[0]);
+}
+
+/* A6c: v3 covers 31 charging-pile slots, so all 31 map to a setpoint. */
+static void test_a6c_max_piles_accepts_31(void **state) {
+    (void)state;
+    iems_ev_setpoint_pile_t piles[31];
+    bool write[31];
+    double value[31];
+    for (size_t i = 0; i < 31; i++) {
+        piles[i] = pile_make(true, false, (double)i, 100.0, 0.0);
+        write[i] = false;
+        value[i] = -1.0;
+    }
+    iems_ev_setpoints_io_t io = {0};
+    io.control_enabled = true;
+    io.piles = piles;
+    io.count = 31;
+    io.write = write;
+    io.value_kw = value;
+
+    printf("A6c MAX=%d count=31\n", IEMS_EV_SETPOINTS_MAX_PILES);
+    assert_int_equal((int)iems_ev_setpoints_plan(&io), (int)IEMS_EV_SETPOINTS_OK);
+    for (size_t i = 0; i < 31; i++) {
+        assert_true(write[i]);
+        assert_close_msg(value[i], (double)i, "A6c count31 value");
+    }
 }
 
 static uint32_t rng_state;
@@ -403,7 +429,7 @@ static int property_case(unsigned iter) {
     return violations;
 }
 
-/* A6: 10k random cases over 0/1/30 piles, both control modes and boundary
+/* A6: 10k random cases over 0/1/MAX piles, both control modes and boundary
  * values; the mapping and every invariant must match the spec oracle. */
 static void test_a6_property_10k(void **state) {
     (void)state;
@@ -430,6 +456,7 @@ int main(void) {
         cmocka_unit_test(test_a3_zero_assigned_still_writes),
         cmocka_unit_test(test_a4_offline_ignores_control),
         cmocka_unit_test(test_a5_bad_config),
+        cmocka_unit_test(test_a6c_max_piles_accepts_31),
         cmocka_unit_test(test_a6_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

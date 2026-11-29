@@ -10,8 +10,9 @@
 #include "iems_ev_alloc_plan.h"
 #include "iems_ev_setpoints.h"
 
-/* Zero at most the 30 entries the two stages can index, so a rejected caller
- * that claims count > 30 is never written past its own cap. */
+/* Zero at most the IEMS_EV_MAX_PILES entries the two stages can index, so a
+ * rejected caller that claims a larger count is never written past its own
+ * cap. */
 static void zero_outputs(const iems_ev_run_io_t *io) {
     if (io == NULL) return;
     const size_t bounded = io->count < IEMS_EV_RUN_MAX_PILES ? io->count : IEMS_EV_RUN_MAX_PILES;

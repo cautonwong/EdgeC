@@ -26,8 +26,9 @@ static double pile_time(const iems_ev_avg_pile_t *pile) {
     return (double)pile->charge_time_a_s + (double)pile->charge_time_b_s;
 }
 
-/* Zero every output this module can write, at most the 30 entries it can
- * index: a caller that claims count > 30 may have sized by the module cap. */
+/* Zero every output this module can write, at most the IEMS_EV_MAX_PILES
+ * entries it can index: a caller that claims a larger count may have sized by
+ * the cap. */
 static void zero_outputs(const iems_ev_alloc_avg_io_t *io, size_t count) {
     const size_t zero_count = count < IEMS_EV_AVG_MAX_PILES ? count : IEMS_EV_AVG_MAX_PILES;
     if (io->weight != NULL) {

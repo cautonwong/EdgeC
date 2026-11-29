@@ -33,8 +33,8 @@ iems_ev_need_status_t iems_ev_alloc_follow_need(const iems_ev_alloc_need_io_t *i
 
     if (bad) {
         if (assigned != NULL) {
-            /* Never write past the module's own 30-pile cap on rejection: a
-             * caller that claims count > 30 may have sized by the cap. */
+            /* Never write past the shared capacity on rejection: a caller that
+             * claims a larger count may have sized by the cap. */
             const size_t zero_count =
                 count < IEMS_EV_NEED_MAX_PILES ? count : IEMS_EV_NEED_MAX_PILES;
             for (size_t i = 0; i < zero_count; i++) assigned[i] = 0.0;

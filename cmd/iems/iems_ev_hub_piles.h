@@ -57,17 +57,17 @@
  *   and seconds >= 0. offline_power_kw is not read and not checked.
  *
  * BAD_CONFIG: NULL io; NULL piles or out while count > 0; count above
- * IEMS_EV_RUN_MAX_PILES (30); a participating field of the class rules above
- * out of range. On BAD_CONFIG out is zeroed over min(count, 30) entries when
- * non-NULL, and the input array is never written. count == 0 is OK and writes
- * nothing, even with NULL piles and out.
+ * IEMS_EV_RUN_MAX_PILES (31); a participating field of the class rules above
+ * out of range. On BAD_CONFIG out is zeroed over min(count, IEMS_EV_MAX_PILES)
+ * entries when non-NULL, and the input array is never written. count == 0 is
+ * OK and writes nothing, even with NULL piles and out.
  *
- * The 30-pile cap matches IEMS_EV_RUN_MAX_PILES and docs/design/
- * strategy-classification.tsv ev_allocation: 120 points/cycle at 2 reads and 2
- * writes per pile allows at most 30 piles.
+ * The capacity is the shared IEMS_EV_MAX_PILES (31 slots, v3 handover §5.2
+ * item 5).
  *
  * Pure: no IO, clock, globals or allocation, no stack array, at most count
- * (<= 30) entries written, same input always gives the same output.
+ * (<= IEMS_EV_MAX_PILES) entries written, same input always gives the same
+ * output.
  */
 
 #ifndef IEMS_EV_HUB_PILES_H
