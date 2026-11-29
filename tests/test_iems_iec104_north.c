@@ -155,12 +155,17 @@ static int teardown(void **state) {
     fixture_t *f = (fixture_t *)*state;
     if (!f) return 0;
 
+    /* Detach engines while the listener's io is still open; destroying the
+     * orchestrator after the close would call uv_poll_stop on a closing handle. */
+    if (f->orch) {
+        bus_orchestrator_destroy(f->orch);
+        f->orch = NULL;
+    }
     iems_north_iec104_close(&f->listener);
     for (int i = 0; i < 20; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
 
     if (f->db) sqlite_svc_destroy(f->db);
     unlink(f->db_path);
-    bus_orchestrator_destroy(f->orch);
     if (f->arb) arbiter_destroy(f->arb);
     if (f->mgr) driver_manager_destroy(f->mgr);
     if (f->node) iems_node_destroy(f->node);
