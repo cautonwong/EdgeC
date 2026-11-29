@@ -10,10 +10,15 @@
 #include <string.h>
 #include <time.h>
 
+#include "dcu_698_axdr.h"
+#include "dcu_698_class_event.h"
+#include "dcu_698_demand.h"
 #include "dcu_698_freeze.h"
 #include "dcu_698_freeze_cfg.h"
+#include "dcu_698_outage_bridge.h"
 #include "dcu_698_param.h"
 #include "dcu_698_rules.h"
+#include "dcu_698_stat.h"
 #include "dcu_698_var.h"
 #include "dcu_driver_adapter.h"
 #include "dcu_scheme_store.h"
@@ -34,8 +39,14 @@ struct dcu_node_s {
     dcu_rule_cache_t rule_cache;
     dcu_event_obj_t evt_3000;
     dcu_event_obj_t evt_3005;
+    dcu_event_obj_t evt_3011; /* 停电事件记录（A2 表3301），槽位 0 边沿追加 */
+    bool outage_active_prev;  /* 上一电压样本是否全停电，用于取发生/恢复边沿 */
     dcu_discovery_t discovery;
     dcu_relay_map_t relay_map; /* 产品点位表：继电器 OAD → 表地址 + DO 通道 */
+    dcu_outage_detector_t outage_detector;
+    dcu_soe_event_engine_t soe_engine;
+    dcu_698_outage_bridge_t outage_bridge;
+    double last_ua, last_ub, last_uc; /* 最近一次三相电压（V），初值额定 220 */
     uv_timer_t poller_timer;
     bool poller_timer_inited;
     dcu_freeze_scheduler_t freeze_sched;
@@ -251,6 +262,61 @@ static int _node_control_sink(void *ctx, const char *meter_addr, uint16_t contro
     return dcu_node_execute_control((dcu_node_t *)ctx, meter_addr, control_oi, trip);
 }
 
+/* 采样唯一领域缝：生产落盘路径与测试/聚合入料都只喂样本，分发集中在此。
+ * 698 date_time_s 只接受民用时间；单调时标（poller 的 uv_hrtime）在此回退到墙上时钟。
+ * mono_ns 是样本的单调时标副本，与 epoch_s 一起进 3011 事件记录。
+ * 槽位 0 是终端计量点约定，其它槽位不进引擎，避免多表混成一份统计/停电状态。 */
+static void _node_ingest_sample(dcu_node_t *node, uint32_t device_id, uint32_t tag_id, double val,
+                                uint64_t epoch_s, uint64_t mono_ns) {
+    if (!node) return;
+    if (!dcu_698_epoch_is_civil(epoch_s)) {
+        time_t now = time(NULL);
+        epoch_s = (now > 0) ? (uint64_t)now : 0;
+    }
+    if (device_id != 0) return;
+
+    dcu_698_stat_ingest(tag_id, val, epoch_s);
+
+    if (tag_id == OAD_ACTIVE_POWER_TOTAL) {
+        dcu_698_demand_ingest(0, 0x1010u, val, 0, epoch_s);
+        return;
+    }
+
+    if (tag_id == OAD_VOLTAGE) {
+        node->last_ua = val;
+    } else if (tag_id == TAG_VOLTAGE_B) {
+        node->last_ub = val;
+    } else if (tag_id == TAG_VOLTAGE_C) {
+        node->last_uc = val;
+    } else {
+        return;
+    }
+    dcu_outage_status_t st = dcu_698_outage_bridge_evaluate(
+        &node->outage_bridge, &node->outage_detector, &node->soe_engine, node->last_ua,
+        node->last_ub, node->last_uc, 220.0, 3300, epoch_s * 1000ULL);
+    bool now_out = (st == OUTAGE_STATUS_FULL_BLACKOUT);
+    if (now_out != node->outage_active_prev) {
+        dcu_698_event_append(&node->evt_3011, 0, mono_ns, epoch_s, !now_out);
+        node->outage_active_prev = now_out;
+    }
+}
+
+/* poller sink：先落盘，写成功再进采样缝（生产路径无样本时标参数，用墙上时钟）。 */
+static int _node_record_telemetry(void *ctx, const char *addr, uint32_t device_id, uint32_t tag_id,
+                                  double val) {
+    dcu_node_t *node = (dcu_node_t *)ctx;
+    if (!node) return -1;
+    if (dcu_storage_write_telemetry(&node->storage, addr, device_id, tag_id, val) != 0) return -1;
+    _node_ingest_sample(node, device_id, tag_id, val, (uint64_t)time(NULL), uv_hrtime());
+    return 0;
+}
+
+/* ctx 与 record_telemetry 共用 node，批量提交必须自己取回 storage。 */
+static int _node_commit_batch(void *ctx) {
+    dcu_node_t *node = (dcu_node_t *)ctx;
+    return node ? dcu_storage_flush(&node->storage) : -1;
+}
+
 size_t dcu_node_storage_size(const dcu_node_config_t *cfg) {
     return cfg ? sizeof(struct dcu_node_s) : 0;
 }
@@ -329,10 +395,18 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
     node->evt_3005.snapshot_count = 1;
     node->evt_3005.snapshot_oads[0] = OAD_CURRENT;
 
+    memset(&node->evt_3011, 0, sizeof(dcu_event_obj_t));
+    node->evt_3011.oi = 0x3011;
+    node->evt_3011.is_enabled = true;
+
     dcu_discovery_init(&node->discovery);
 
     /* 5. Initialize Poller and Wire Router Operations */
     dcu_poller_init(&node->poller);
+    dcu_outage_detector_init(&node->outage_detector);
+    dcu_soe_init(&node->soe_engine);
+    dcu_698_outage_bridge_init(&node->outage_bridge);
+    node->last_ua = node->last_ub = node->last_uc = 220.0;
     /* 变量类属性 2 是数组，相/总通道都要采集，否则整条读取按 DAR 6 失败。 */
     uint32_t default_tags[MAX_SCHEME_OADS];
     uint16_t tag_count = (uint16_t)dcu_698_var_poll_tags(default_tags, MAX_SCHEME_OADS);
@@ -360,9 +434,9 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
         dcu_poller_add_task(&node->poller, 1, 5, 1);
     }
 
-    poller_sink_ops_t poller_sink = {.ctx = &node->storage,
-                                     .record_telemetry = (void *)dcu_storage_write_telemetry,
-                                     .commit_batch = (void *)dcu_storage_flush};
+    poller_sink_ops_t poller_sink = {.ctx = node,
+                                     .record_telemetry = _node_record_telemetry,
+                                     .commit_batch = _node_commit_batch};
     poller_bus_ops_t poller_bus = {
         .ctx = node, .publish_realtime = _node_publish_realtime_device, .push_event = NULL};
     dcu_poller_start(&node->poller, node->cfg.source_ops, poller_bus, poller_sink);
@@ -391,6 +465,8 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
                                    .read_shadow = _node_read_shadow};
     dcu_router_init_ex(&node->inventory, &node->poller, router_sink, NULL, &node->discovery,
                        &node->evt_3000, &node->evt_3005, router_bus);
+    /* init 会先清空全部实例，3011 在它之后绑定。 */
+    dcu_698_object_model_set_event_3011(&node->evt_3011);
     dcu_param_store_t param_store = {
         .ctx = &node->storage, .save = _node_param_save, .load = _node_param_load};
     dcu_698_param_set_clock(dcu_clock_port_system());
@@ -520,6 +596,10 @@ dcu_event_obj_t *dcu_node_get_event_3005(dcu_node_t *node) {
     return node ? &node->evt_3005 : NULL;
 }
 
+const dcu_soe_event_engine_t *dcu_node_get_soe_engine(const dcu_node_t *node) {
+    return node ? &node->soe_engine : NULL;
+}
+
 int dcu_node_set_event_handler(dcu_node_t *node, dcu_event_handler_t handler, void *user_data) {
     if (!node) return -1;
     node->event_handler = handler;
@@ -554,6 +634,9 @@ int dcu_node_feed_meter_reading(dcu_node_t *node, const char *meter_addr, uint32
         bus_msg.device_id = dev_id;
         datahub_publish(node->hub, &bus_msg);
     }
+
+    /* 3b. 进采样缝：统计/需量/停上电副作用与生产落盘路径共用同一分发。 */
+    _node_ingest_sample(node, dev_id, oad, val, now_ns / 1000000000ULL, now_ns);
 
     /* 4. 越限异常评估 (失压 / 过流领域事件) */
     bool alarm_triggered = false;

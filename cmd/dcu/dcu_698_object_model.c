@@ -2,10 +2,13 @@
 
 #include "dcu_comm_info.h"
 #include "dcu_698_axdr.h"
+#include "dcu_698_class_event.h"
 #include "dcu_698_comm.h"
+#include "dcu_698_demand.h"
 #include "dcu_698_file.h"
 #include "dcu_698_devmgr.h"
 #include "dcu_698_group.h"
+#include "dcu_698_harmonic.h"
 #include "dcu_698_object_internal.h"
 #include "dcu_698_param.h"
 #include "dcu_698_stat.h"
@@ -105,6 +108,7 @@ static int _devmgr_event_init(void *ctx) {
 
 static int _devmgr_demand_init(void *ctx) {
     (void)ctx;
+    dcu_698_demand_reset(-1);
     return 0;
 }
 
@@ -304,12 +308,47 @@ static dcu_698_object_t g_objects[] = {
      .read = dcu_698_var_read,
      .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3)}},
 
-    {.oi = 0x1010, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x1011, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x1012, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x1013, .class_id = IC_MAX_DEMAND, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x200D, .class_id = IC_HARMONIC, .scope = DCU_OBJ_PER_METER},
-    {.oi = 0x200E, .class_id = IC_HARMONIC, .scope = DCU_OBJ_PER_METER},
+    /* 1010–1013：Class 2 最大需量 A2，表驱动引擎读槽位 0（终端计量点）。 */
+#define DEMAND_ROW(v)                           \
+    {.oi = (v),                                 \
+     .class_id = IC_MAX_DEMAND,                 \
+     .scope = DCU_OBJ_PER_METER,                \
+     .read_axdr = dcu_698_demand_read_axdr,     \
+     .attr_mask = {[BYTE(2)] = BIT(2)}}
+    DEMAND_ROW(0x1010),
+    DEMAND_ROW(0x1011),
+    DEMAND_ROW(0x1012),
+    DEMAND_ROW(0x1013),
+#undef DEMAND_ROW
+    /* 1020–1043：Class 2 反向有功/组合无功需量，产品无数据源。
+     * 空掩码、无 read_axdr：GET 已定义属性回 DAR 5、未定义属性回 DAR 4，绝不伪造零数组。 */
+#define HONEST_DEMAND_ROW(v)    \
+    {.oi = (v),                 \
+     .class_id = IC_MAX_DEMAND, \
+     .scope = DCU_OBJ_PER_METER}
+    HONEST_DEMAND_ROW(0x1020),
+    HONEST_DEMAND_ROW(0x1021),
+    HONEST_DEMAND_ROW(0x1022),
+    HONEST_DEMAND_ROW(0x1023),
+    HONEST_DEMAND_ROW(0x1030),
+    HONEST_DEMAND_ROW(0x1031),
+    HONEST_DEMAND_ROW(0x1032),
+    HONEST_DEMAND_ROW(0x1033),
+    HONEST_DEMAND_ROW(0x1040),
+    HONEST_DEMAND_ROW(0x1041),
+    HONEST_DEMAND_ROW(0x1042),
+    HONEST_DEMAND_ROW(0x1043),
+#undef HONEST_DEMAND_ROW
+    {.oi = 0x200D,
+     .class_id = IC_HARMONIC,
+     .scope = DCU_OBJ_PER_METER,
+     .read_axdr = dcu_698_harmonic_read_axdr,
+     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4)}},
+    {.oi = 0x200E,
+     .class_id = IC_HARMONIC,
+     .scope = DCU_OBJ_PER_METER,
+     .read_axdr = dcu_698_harmonic_read_axdr,
+     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4)}},
 
     /* 2100–2104/2110–2114/2120–2124：Class 14/15/16 统计/累加平均/极值引擎（A2 + M1/M3/M4）。 */
 #define STAT_ROW(v, cls)                                      \
@@ -593,11 +632,16 @@ static dcu_698_object_t g_objects[] = {
     {.oi = OI_FILE_SET, .class_id = IC_COLLECTION, .scope = DCU_OBJ_SINGLETON},
     {.oi = OI_SCRIPT_SET, .class_id = IC_COLLECTION, .scope = DCU_OBJ_SINGLETON},
 
-    /* 3009/300C/3011/3013：Class 7 事件对象骨架。产品没有事件引擎/生产者，空掩码
-     * 让 resolver 按类定义如实回 DAR 5，不伪造事件记录或状态。 */
+    /* 3009/300C/3013：Class 7 事件对象骨架。产品没有对应事件生产者，空掩码让
+     * resolver 按类定义如实回 DAR 5、未定义属性 DAR 4，不伪造记录或状态。
+     * 3011 停电事件由聚合根维护记录，A2 编码表3301 的标准事件记录单元。 */
     {.oi = 0x3009, .class_id = IC_EVENT, .scope = DCU_OBJ_SHARED},
     {.oi = 0x300C, .class_id = IC_EVENT, .scope = DCU_OBJ_SHARED},
-    {.oi = 0x3011, .class_id = IC_EVENT, .scope = DCU_OBJ_SHARED},
+    {.oi = 0x3011,
+     .class_id = IC_EVENT,
+     .scope = DCU_OBJ_SHARED,
+     .read_axdr = dcu_698_event_3011_encode_axdr,
+     .attr_mask = {[BYTE(2)] = BIT(2)}},
     {.oi = 0x3013, .class_id = IC_EVENT, .scope = DCU_OBJ_SHARED},
 
     /* 300B：Class 24 无功需量超限事件，标准定义 A5..A9。产品没有该事件引擎，空掩码
@@ -645,6 +689,10 @@ static void _set_instance(uint16_t oi, const void *instance) {
     if (obj) obj->instance = instance;
 }
 
+void dcu_698_object_model_set_event_3011(dcu_event_obj_t *evt) {
+    _set_instance(0x3011, evt);
+}
+
 int dcu_698_object_model_init(dcu_inventory_t *inv, dcu_poller_t *poller,
                               router_sink_ops_t sink_ops, dcu_esam_t *esam,
                               dcu_discovery_t *discovery, dcu_event_obj_t *evt_3000,
@@ -661,6 +709,8 @@ int dcu_698_object_model_init(dcu_inventory_t *inv, dcu_poller_t *poller,
     dcu_comm_info_install(&comm_info);
     dcu_698_comm_init(NULL);
     dcu_698_file_reset();
+    dcu_698_harmonic_reset();
+    dcu_698_demand_reset(-1);
 
     _set_instance(OI_METER_ARCHIVE, inv);
     _set_instance(OI_ARCHIVE_UNIT, inv);
@@ -682,6 +732,8 @@ void dcu_698_object_model_reset(void) {
     dcu_comm_info_reset();
     dcu_698_comm_init(NULL);
     dcu_698_file_reset();
+    dcu_698_harmonic_reset();
+    dcu_698_demand_reset(-1);
     dcu_698_param_reset();
     dcu_698_stat_reset();
     dcu_698_group_init();

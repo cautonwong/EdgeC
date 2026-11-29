@@ -902,6 +902,15 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | DCU-D4-WIRING2 | 已合并 feat/dcu | `dcu/D4-wiring2-file-comm` | `0ec6ca6b` | `docs/evidence/DCU-D4-WIRING2/` | 将 `dcu_698_file`（`F001` A2/A3、M7..M10）与 `dcu_698_comm`（`4500..4501` A1..A3、`4510..4517` A1..A4）接入对象模型与北向通道，保留 `4510 A5` 物理单播 MAC，`dcu_north_adapter.c` 保持 201 行；`dcu|dlt698` 全绿、ASAN 绿 |
 | DCU-D5-01b | 已合并 feat/dcu | `dcu/D5-01b-demand-engine` | `5d13e033` | `docs/evidence/DCU-D5-01b/` | Class 2 最大需量（`1010..1013` / `1020..1040`）15 分钟滑差计算纯软件领域引擎 `dcu_698_demand.{h,c}` 落地：15×1 分钟环形滑差窗口、总及 4 费率最大需量与发生时标、A-XDR 编码，零动态内存；`test_dcu_698_demand` 9/9、ASAN 绿 |
 | DCU-D3-07b | 已合并 feat/dcu | `dcu/D3-07b-outage-bridge` | `666df057` | `docs/evidence/DCU-D3-07b/` | `dcu_outage_detector` 跃迁桥接本地 `dcu_soe_event_engine`（`3011`/`3106`）领域模块 `dcu_698_outage_bridge.{h,c}` 落地：边沿触发、稳态去抖、零动态内存；`test_dcu_698_outage_bridge` 3/3、ASAN 绿 |
+| DCU-D5-01c | 已合并 feat/dcu | `dcu/D5-01c-demand-wiring` | `677a6720`（merge `3089a526`） | `docs/evidence/DCU-D5-01c/` | Class 2 `1010..1013` 接表驱动 `dcu_698_demand_read_axdr`（A2；A1/A3 DAR 5、A4+ DAR 4），槽位 0 为终端计量点；对象表 143 / ACL 138 不变；变异守卫 `DCU-D5-01c-demand-axdr-read-wiring` |
+| DCU-D5-02b | 已合并 feat/dcu | `dcu/D5-02b-harmonic-wiring` | `a5b5eab7`（merge `131bb1d1`） | `docs/evidence/DCU-D5-02b/` | Class 5 `200D/200E` A2/A3/A4 谐波 `array[30]`（0.01%，2..31 次），未采样/A1/A5/A6 回 DAR 5，A7+ DAR 4，不伪造零数组；变异守卫 `DCU-D5-02b-harmonic-unsampled-dar5` |
+| DCU-D3-07c | 已合并 feat/dcu | `dcu/D3-07c-node-pipeline` | `dddb5721`（merge `d3fcc0f0`） | `docs/evidence/DCU-D3-07c/` | poller 生产 sink 统一进 `_node_ingest_sample`（stat/demand/outage 分发，民用时标回退，槽位 0 隔离）；`_node_commit_batch` 随 ctx 迁移；变异守卫 `DCU-D3-07c-sink-ingest` |
+| DCU-D3-07d | 已合并 feat/dcu | `dcu/D3-07d-batch11` | `2d74ada8`（merge `65c90322`） | `docs/evidence/DCU-D3-07d/` | 3011 停电事件可读：`dcu_698_event_append` 在全停电边沿追加发生/恢复记录，A2 编码表3301 标准事件记录单元（发生源 NULL、上报状态空数组、未结束用表49 非法时标）；聚合根绑定实例；变异守卫 `DCU-D3-07d-3011-occurrence-append` |
+| DCU-D5-01d | 已合并 feat/dcu | `dcu/D5-01d-batch8` | `82c59f42`（merge `51bf8668`） | `docs/evidence/DCU-D5-01d/` | Class 2 其余 12 个 OI（`1020..1043`）空掩码对象行 + ACL，无数据源 → GET DAR 5/4，不返回全零需量；对象表 143→155、ACL 138→150；12 个新条目各 41 字节（3 属性 + 2 方法）→ 对象列表 7351→7843；变异守卫 `DCU-D5-01d-class2-remaining-demand-row` |
+| DCU-D6-02c | 已合并 feat/dcu | `dcu/D6-02c-batch8` | `478179e7`（merge `e78a224c`） | `docs/evidence/DCU-D6-02c/` | 线缆级 A-XDR 向量：`1010` A2 无样本 42B / 15 分钟 56B（TZ 固定 UTC）、`200D` A2 未采样 DAR 5 / 采样后 92B；负向自检改字节即红 |
+| DCU-D6-04a | 已合并 feat/dcu | `dcu/D6-04a-batch8` | `797093a8`（merge `a127519c`） | `docs/evidence/DCU-D6-04a/` | 驱动帧级矩阵：`1010` 成功帧 42B、A3 DAR 5、`200D` A1..A6 DAR 5 / A7 DAR 3、采样后 Data 92B；实测修正规格（ACL 先于 resolver） |
+| DCU-D6-04b | 已合并 feat/dcu | `dcu/D6-04b-batch12` | `c116f29e`（merge `3d4da55a`） | `docs/evidence/DCU-D6-04b/` | 3011 驱动帧级矩阵：空表 `01 00`、发生记录 28B（序号/发生/表49 非法结束/NULL/空上报状态）、恢复后结束时间变真实 `date_time_s`、A3/A9 DAR 5、A11 DAR 3/4 |
+| DCU-FORMAL-04b | 已合并 feat/dcu | `dcu/FORMAL-04b-batch9` | `98a8c8fe`（merge `716ae195`） | `docs/evidence/DCU-FORMAL-04b/` | 多条目成功编码有界证明：`n=2/3`、`dlen=1`、`FORMAL_MULTI_LEN=51`，3383 属性 0 失败、cover SATISFIED、负例删 `_fits` 变红；DCU shard 21820 属性 |
 
 ### 12.3 本轮验收记录
 
@@ -1054,7 +1063,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 
 | foundation/src/protocol 覆盖率插桩 | 已收口（2026-11-28，D6-09b，`a755e60d`）：覆盖构建下给 `edge_codec` 加 `--coverage`，protocol 产出 16 个 `.gcno`、下限 78.5；foundation 口径 94.4；ALL/cmd 因 launcher gcda 不稳定保旧下限 | 该目录已有门禁；两个新下限距实测仅 0.07/0.09 个百分点，确定性下降会变红 | 已完成；证据 `docs/evidence/DCU-D6-09b/` |
 
-| FORMAL-04 多条目成功路径 | CBMC 界 24 只容纳 1 项成功帧；界提到 48 时 300s 内未收敛（7.7M 变量、41M 子句） | 多条目成功编码的越界性质未证明，仅拒绝路径对任意 symbolic n 有证明 | 另立单：有界迭代/分段证明或重构为显式长度计算后再证；不得为过而放宽断言 |
+| FORMAL-04 多条目成功路径 | 已收口（2026-11-29，DCU-FORMAL-04b，`98a8c8fe`）：新工程 `formal/cbmc/dlt698_encode_get_list_multi.c` 固定 n=2/3、dlen=1，证明成功帧长度在 cap 内且 `rc==0` 当且仅当重算容量成立（3383 属性，proof 38–58s、cover SATISFIED，负例删 `_fits` 后变红）；DCU shard 合计 21820 属性 | 多条目成功编码在 n=2/3 有界域已证明；n=4..8 与其它 dlen 仍未证明，拒绝路径仍由原工程对任意 symbolic n 覆盖 | 后续若需 n=4..8，按同一有界/分段方式另立单，不得放宽断言 |
 
 ### 12.6 COM 迁移登记（2026-11-22 解阻塞后）
 

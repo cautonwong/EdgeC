@@ -374,8 +374,11 @@ static void test_product_class2_and_5_have_no_value_yet(void **state) {
     uint8_t buf[EDGE_SLAVE_AXDR_MAX];
     size_t len = 0;
     static const uint16_t defined[] = {0x1010, 0x1011, 0x1012, 0x1013};
+    /* A2 已接表驱动引擎；A1/A3 属类定义未实现 -> DAR 5；A4+ 未定义 -> DAR 4。 */
     for (size_t i = 0; i < sizeof(defined) / sizeof(defined[0]); i++) {
-        for (uint8_t attr = 1; attr <= 3; attr++) {
+        assert_int_equal(
+            dcu_north_resolve_axdr(NULL, MK_OAD(defined[i], 2), buf, sizeof(buf), &len), 0);
+        for (uint8_t attr = 1; attr <= 3; attr += 2) {
             assert_int_equal(
                 dcu_north_resolve_axdr(NULL, MK_OAD(defined[i], attr), buf, sizeof(buf), &len),
                 EDGE_SLAVE_SRC_CLASS_MISMATCH);
@@ -384,6 +387,8 @@ static void test_product_class2_and_5_have_no_value_yet(void **state) {
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x1010, 4), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_UNDEFINED);
 
+    /* 0x200D/0x200E 已接线 harmonic 适配器：A2/A3/A4 未采样回 DAR 5，
+     * A1/A5/A6 已定义但未实现回 DAR 5，A7+ 未定义回 DAR 4。 */
     for (uint8_t attr = 1; attr <= 6; attr++) {
         assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x200D, attr), buf, sizeof(buf), &len),
                          EDGE_SLAVE_SRC_CLASS_MISMATCH);
@@ -408,6 +413,37 @@ static void test_product_class2_and_5_have_no_value_yet(void **state) {
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_accept_action(NULL, MK_OAD(0x200E, 2), NULL, 0),
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
+}
+
+/* 1020–1043 无数据源：空掩码、无 read_axdr，GET 已定义属性回 DAR 5、未定义回 DAR 4，
+ * 绝不返回全零需量数组。0x1010..0x1013 的 A2 仍由表驱动引擎提供。 */
+static void test_product_class2_remaining_max_demand_is_honest(void **state) {
+    (void)state;
+    init_product_model();
+
+    uint8_t buf[EDGE_SLAVE_AXDR_MAX];
+    size_t len = 0;
+    static const uint16_t ois[] = {0x1020, 0x1021, 0x1022, 0x1023, 0x1030, 0x1031,
+                                   0x1032, 0x1033, 0x1040, 0x1041, 0x1042, 0x1043};
+    for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
+        for (uint8_t attr = 1; attr <= 3; attr++) {
+            assert_int_equal(
+                dcu_north_resolve_axdr(NULL, MK_OAD(ois[i], attr), buf, sizeof(buf), &len),
+                EDGE_SLAVE_SRC_CLASS_MISMATCH);
+        }
+        assert_int_equal(
+            dcu_north_resolve_axdr(NULL, MK_OAD(ois[i], 4), buf, sizeof(buf), &len),
+            EDGE_SLAVE_SRC_UNDEFINED);
+        assert_int_equal(dcu_north_accept_action(NULL, MK_OAD(ois[i], 1), NULL, 0),
+                         EDGE_SLAVE_SRC_CLASS_MISMATCH);
+        assert_int_equal(dcu_north_accept_action(NULL, MK_OAD(ois[i], 2), NULL, 0),
+                         EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    }
+
+    /* 1010 A2 仍由需量引擎编码（返回 0），行为不变。 */
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x1010, 2), buf, sizeof(buf), &len), 0);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x1010, 4), buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_UNDEFINED);
 }
 
 static void test_product_class14_15_16_stat_contract(void **state) {
@@ -2388,12 +2424,13 @@ static void test_archive_config_short_buffer_dar2(void **state) {
     dcu_inventory_destroy(&inv);
 }
 
-/* 3009/300C/3011/3013 为 Class 7 空掩码骨架：类定义属性回 DAR 5，越界属性回 DAR 4。 */
+/* 3009/300C/3013 为 Class 7 空掩码骨架：类定义属性回 DAR 5，越界属性回 DAR 4。
+ * 3011 已挂 A2 编码器，未绑实例时按空实例回 DAR 6。 */
 static void test_event_catalog_ois_without_instance(void **state) {
     (void)state;
     dcu_698_object_model_reset();
     init_product_model();
-    const uint16_t class7_ois[] = {0x3009u, 0x300Cu, 0x3011u, 0x3013u};
+    const uint16_t class7_ois[] = {0x3009u, 0x300Cu, 0x3013u};
     uint8_t buf[EDGE_SLAVE_AXDR_MAX];
     size_t len = 0;
     for (size_t i = 0; i < sizeof(class7_ois) / sizeof(class7_ois[0]); i++) {
@@ -2404,6 +2441,10 @@ static void test_event_catalog_ois_without_instance(void **state) {
         assert_int_equal(dcu_north_resolve_axdr(NULL, oad_a11, buf, sizeof(buf), &len),
                          EDGE_SLAVE_SRC_UNDEFINED);
     }
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110200u, buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_NOT_FOUND);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, 0x30110B00u, buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_north_resolve_axdr(NULL, 0x300B0200u, buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
 }
@@ -2670,6 +2711,7 @@ int main(void) {
         cmocka_unit_test(test_product_accept_set_paths),
         cmocka_unit_test(test_product_class8_datetime_round_trip),
         cmocka_unit_test(test_product_class2_and_5_have_no_value_yet),
+        cmocka_unit_test(test_product_class2_remaining_max_demand_is_honest),
         cmocka_unit_test(test_product_class14_15_16_stat_contract),
         cmocka_unit_test(test_product_class17_has_no_value_yet),
         cmocka_unit_test(test_product_class11_collection_sets_have_no_value_yet),

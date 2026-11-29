@@ -20,6 +20,7 @@
 #include "dcu_poller.h"
 #include "dcu_relay_map.h"
 #include "dcu_router.h"
+#include "dcu_soe_event_engine.h"
 #include "dcu_storage.h"
 #include "edge_composition_root.h"
 
@@ -116,6 +117,9 @@ edge_composition_container_t *dcu_node_get_container(dcu_node_t *node);
  */
 dcu_event_obj_t *dcu_node_get_event_3000(dcu_node_t *node);
 dcu_event_obj_t *dcu_node_get_event_3005(dcu_node_t *node);
+
+/** @brief 只读访问器：采样缝产生的停上电 SOE 事件（3011/3106）。 */
+const dcu_soe_event_engine_t *dcu_node_get_soe_engine(const dcu_node_t *node);
 
 /**
  * @brief 领域事件类型定义 (微服务架构消息解耦)

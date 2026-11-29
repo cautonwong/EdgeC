@@ -963,17 +963,24 @@ def test_set_datetime_moves_clock_or_reports_failure():
 
 @case(
     id="D_00_00_02_000023",
-    clause="free: 类 2/5 无产品数据源时 GET 必须回 DAR 5，不得回 0 或空数组",
+    clause="free: 类 2 A2 无样本返回 5 组 0+NULL；类 5 无采样/无来源 GET 必须回 DAR 5，不得回零数组",
     tags=["北向"],
 )
 @pytest.mark.contract
 def test_class2_and_class5_read_reports_class_mismatch():
-    oads = [
-        0x10100200, 0x10110200, 0x10120200, 0x10130200,
-        0x200D0200, 0x200D0300, 0x200D0400, 0x200D0500, 0x200D0600,
-        0x200E0200,
-    ]
-    for oad in oads:
+    # 1010..1013 A2 已接表驱动需量引擎：无样本 = array[5]，每组 {dlu 0, NULL}。
+    empty_demand = bytes.fromhex("0105") + bytes.fromhex("0202060000000000") * 5
+    for oad in (0x10100200, 0x10110200, 0x10120200, 0x10130200):
+        apdu = _exchange(dlt698.get_request(0x01, oad)).apdu
+        # [7] 是 Get-Result CHOICE（1=Data，0=DAR），Data 从 [8] 起；
+        # 载荷后还有跟随上报(0)与时间标签(0)两字节，只断言 Data 前缀。
+        assert apdu[7] == 0x01, f"OAD {oad:08X} 应回 Data 而不是 DAR：{apdu.hex()}"
+        assert apdu[8 : 8 + len(empty_demand)] == empty_demand, (
+            f"OAD {oad:08X} 应回 5 组空需量：{apdu.hex()}"
+        )
+
+    # 200D/200E 未采样（或无来源）回 DAR 5，绝不返回全零谐波数组。
+    for oad in (0x200D0200, 0x200D0300, 0x200D0400, 0x200D0500, 0x200D0600, 0x200E0200):
         apdu = _exchange(dlt698.get_request(0x01, oad)).apdu
         assert apdu[7] == 0x00, f"OAD {oad:08X} 应回 DAR 而不是 Data：{apdu.hex()}"
         assert apdu[8] == 5, f"OAD {oad:08X} 应回 DAR 5，收到 {apdu[8]}（{apdu.hex()}）"

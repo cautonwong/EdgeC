@@ -106,7 +106,7 @@ static void test_all_ois_resolvable_with_class_and_mask(void **state) {
     dcu_poller_t poller;
     init_model(&inv, &poller);
 
-    assert_int_equal(dcu_698_object_count(), 143);
+    assert_int_equal(dcu_698_object_count(), 155);
 
     for (size_t i = 0; i < sizeof(k_expected) / sizeof(k_expected[0]); i++) {
         const dcu_698_object_t *obj = dcu_698_find(k_expected[i].oi);
@@ -889,14 +889,19 @@ static void test_class7_event_rows_are_empty(void **state) {
     init_model(&inv, &poller);
 
     /* 表142/表A.4：Class 7 定义 A1..A10、方法 1/2/4/5（无 3）。
-     * 3009/300C/3011/3013 只广告对象存在性，无事件生产者。 */
+     * 3009/300C/3013 只广告对象存在性；3011 的 A2 由聚合根停电记录提供。 */
     static const uint16_t ois[] = {0x3009, 0x300C, 0x3011, 0x3013};
+    static const uint8_t attr_3011[] = {2};
     static const uint8_t defined_methods[] = {1, 2, 4, 5};
     for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
         const dcu_698_object_t *obj = dcu_698_find(ois[i]);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, IC_EVENT);
-        assert_mask_matches(obj->attr_mask, NULL, 0);
+        if (ois[i] == 0x3011) {
+            assert_mask_matches(obj->attr_mask, attr_3011, 1);
+        } else {
+            assert_mask_matches(obj->attr_mask, NULL, 0);
+        }
         assert_mask_matches(obj->method_mask, NULL, 0);
         for (size_t m = 0; m < sizeof(defined_methods) / sizeof(defined_methods[0]); m++) {
             assert_int_equal(dcu_698_call(MK_OMD(ois[i], defined_methods[m]), NULL, NULL),

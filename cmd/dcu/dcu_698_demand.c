@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "dcu_698_axdr.h"
+#include "edge_slave_plane.h"
 
 #define AXDR_ARRAY 0x01
 #define AXDR_STRUCTURE 0x02
@@ -143,4 +144,16 @@ int dcu_698_demand_encode_attr(int meter_slot, uint32_t oad, uint8_t *buf, size_
     }
     *len = off;
     return 0;
+}
+
+int dcu_698_demand_read_axdr(const struct dcu_698_object_s *obj, uint32_t oad, uint8_t *buf,
+                             size_t cap, size_t *len) {
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFFu);
+    if (attr_id != 2u) {
+        return dcu_698_class_defines_attr(obj->class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+                                                                  : EDGE_SLAVE_SRC_UNDEFINED;
+    }
+    /* 槽位 0 是终端计量点；OAD 的 OI 与对象不一致按对象不存在，不猜表号。 */
+    if ((uint16_t)(oad >> 16) != obj->oi) return EDGE_SLAVE_SRC_NOT_FOUND;
+    return dcu_698_demand_encode_attr(0, oad, buf, cap, len) == 0 ? 0 : EDGE_SLAVE_SRC_TEMPORARY;
 }
