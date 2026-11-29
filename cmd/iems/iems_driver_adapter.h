@@ -146,6 +146,12 @@ const iec104_map_t *edge_get_map_iec104_by_tag(edge_tag_id_t tag_id);
 /* 静态 IEC104 点表（IOA 16385..16388）；总召唤按此枚举。 */
 const iec104_map_t *iems_get_iec104_map(size_t *count);
 
+/* 静态协议点表的只读枚举。protocol 是 iems_driver_protocol_canonical 的规范名；
+ * ModbusRTU/ModbusRTUHiCRC/ModbusTCP 共用同一张表。未知协议返回 0。 */
+size_t iems_get_protocol_tag_count(const char *protocol);
+/* 0 成功写 tag_id；index 越界、未知协议、NULL 出参返回 -1，且不写。 */
+int iems_get_protocol_tag(const char *protocol, size_t index, uint32_t *tag_id);
+
 /* v3 的遥控/遥调地址分段（iems_v3/src/automatic_north/north_automatic.h:38-41、
  * iec104_create.c:64-67）：
  *   RemoteCtrl = 24577 + 20*section + n

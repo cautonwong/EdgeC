@@ -327,6 +327,46 @@ static const dlt645_map_t s_dlt645_points[] = {
 };
 static const size_t s_dlt645_points_count = sizeof(s_dlt645_points) / sizeof(s_dlt645_points[0]);
 
+static int iems_protocol_is_modbus(const char *protocol) {
+    return strcasecmp(protocol, "ModbusRTU") == 0 ||
+           strcasecmp(protocol, "ModbusRTUHiCRC") == 0 ||
+           strcasecmp(protocol, "ModbusTCP") == 0;
+}
+
+size_t iems_get_protocol_tag_count(const char *protocol) {
+    if (!protocol) return 0;
+    if (iems_protocol_is_modbus(protocol)) return s_modbus_points_count;
+    if (strcasecmp(protocol, "IEC104") == 0) return s_iec104_points_count;
+    if (strcasecmp(protocol, "CAN") == 0) return s_can_points_count;
+    if (strcasecmp(protocol, "DLT645") == 0) return s_dlt645_points_count;
+    return 0;
+}
+
+int iems_get_protocol_tag(const char *protocol, size_t index, uint32_t *tag_id) {
+    if (!protocol || !tag_id) return -1;
+    if (iems_protocol_is_modbus(protocol)) {
+        if (index >= s_modbus_points_count) return -1;
+        *tag_id = s_modbus_points[index].tag_id;
+        return 0;
+    }
+    if (strcasecmp(protocol, "IEC104") == 0) {
+        if (index >= s_iec104_points_count) return -1;
+        *tag_id = s_iec104_points[index].tag_id;
+        return 0;
+    }
+    if (strcasecmp(protocol, "CAN") == 0) {
+        if (index >= s_can_points_count) return -1;
+        *tag_id = s_can_points[index].tag_id;
+        return 0;
+    }
+    if (strcasecmp(protocol, "DLT645") == 0) {
+        if (index >= s_dlt645_points_count) return -1;
+        *tag_id = s_dlt645_points[index].tag_id;
+        return 0;
+    }
+    return -1;
+}
+
 /* ==============================================================================
  * 6. 点位翻译（ADR-002）：驱动不再拿点位表，翻译全在产品侧
  * ============================================================================== */

@@ -859,6 +859,9 @@ target_link_libraries(test_iems_point_model PRIVATE iems_points)
 add_edge_test(test_iems_tag_catalog test_iems_tag_catalog.c)
 target_link_libraries(test_iems_tag_catalog PRIVATE iems_points)
 
+# P5-03b c15 协议点表路由守卫：每个非 local-only metadata tag 至少一条协议路由
+add_edge_test(test_iems_protocol_routes test_iems_protocol_routes.c)
+
 # P5-04a 告警定义仓库：真实 alarm_def 计数、严格 JSON 边界、重复键查询顺序与容量
 # 默认用仓库内逐字节夹具，CI 不依赖 v3 checkout；文件缺失时测试失败而非跳过。
 # 可用 -DIEMS_ALARM_REAL_DIR=<dir> 覆盖，覆盖路径缺失同样失败。
