@@ -250,12 +250,14 @@ static void test_golden_families_load(void **state) {
     assert_string_equal(d->protocol, "ModbusRTUHiCRC");
     assert_int_equal(d->addr, 1);
     assert_int_equal(d->bus_id, 0);
-    assert_int_equal(d->point_count, 8);
+    assert_int_equal(d->point_count, 10);
     assert_string_equal(d->source_path, "device_config.json");
     _assert_point(d, 1001, "VOLTAGE_PHASE_A", 0, 0.1, MODBUS_NATIVE(0, 1));
     _assert_point(d, 1003, "GRID_POWER", 2, 1.0, MODBUS_NATIVE(12, 2));
     _assert_point(d, 4003, "BATTERY_POWER", 9, 0.01, MODBUS_NATIVE(15, 1));
     _assert_point(d, 4001, "BATTERY_SOC", 7, 1.0, MODBUS_NATIVE(261, 1));
+    _assert_point(d, 1005, "GRID_REACTIVE_POWER", 14, 0.1, MODBUS_NATIVE(30315, 1));
+    _assert_point(d, 1006, "GRID_APPARENT_POWER", 15, 0.1, MODBUS_NATIVE(30319, 1));
     /* 槽位公式：device_id * 16 + dense_idx（P6-04b1 起 ingest 也按这个键落槽）。 */
     assert_int_equal(iems_tag_map_fn(1001, d->device_id), 16);
 
@@ -369,17 +371,28 @@ static void test_apply_sqlite_and_routes(void **state) {
     assert_int_equal(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM poll_tasks;", -1, &stmt, NULL),
                      SQLITE_OK);
     assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
-    assert_int_equal(sqlite3_column_int(stmt, 0), 10);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 12);
     sqlite3_finalize(stmt);
 
     /* 既有产品 API 直接看到加载结果。 */
     g_loaded_tasks = 0;
-    assert_int_equal(iems_poll_tasks_load(svc, _count_loaded_task, NULL), 10);
-    assert_int_equal(g_loaded_tasks, 10);
+    assert_int_equal(iems_poll_tasks_load(svc, _count_loaded_task, NULL), 12);
+    assert_int_equal(g_loaded_tasks, 12);
 
     iems_device_route_t route;
     memset(&route, 0, sizeof(route));
     assert_int_equal(iems_poll_task_route(svc, 1001, &route), 0);
+    assert_int_equal(route.bus_id, 0);
+    assert_int_equal(route.slave_id, 1);
+    assert_string_equal(route.protocol, "ModbusRTUHiCRC");
+    /* c18a：1005/1006 的 poll 路由落在 v3 GRID_METER 设备（bus 0, 从站 1）。 */
+    memset(&route, 0, sizeof(route));
+    assert_int_equal(iems_poll_task_route(svc, 1005, &route), 0);
+    assert_int_equal(route.bus_id, 0);
+    assert_int_equal(route.slave_id, 1);
+    assert_string_equal(route.protocol, "ModbusRTUHiCRC");
+    memset(&route, 0, sizeof(route));
+    assert_int_equal(iems_poll_task_route(svc, 1006, &route), 0);
     assert_int_equal(route.bus_id, 0);
     assert_int_equal(route.slave_id, 1);
     assert_string_equal(route.protocol, "ModbusRTUHiCRC");
@@ -416,7 +429,7 @@ static void test_load_apply_entry(void **state) {
     assert_int_equal(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM poll_tasks;", -1, &stmt, NULL),
                      SQLITE_OK);
     assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
-    assert_int_equal(sqlite3_column_int(stmt, 0), 10);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 12);
     sqlite3_finalize(stmt);
     sqlite_svc_destroy(svc);
     unlink(db_path);
@@ -1116,7 +1129,7 @@ static void test_linked_converted_output(void **state) {
     const iems_config_device_t *d = _device_at(model, 0);
     assert_string_equal(d->protocol, "ModbusRTUHiCRC");
     assert_int_equal(d->bus_id, 0);
-    assert_int_equal(d->point_count, 8);
+    assert_int_equal(d->point_count, 10);
     d = _device_at(model, 4);
     assert_string_equal(d->protocol, "CAN");
     assert_int_equal(d->bus_id, 1);
