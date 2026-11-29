@@ -623,7 +623,9 @@ void iems_app_runtime_destroy(iems_app_runtime_t *rt) {
         uv_signal_stop(&rt->sigchld);
         uv_close((uv_handle_t *)&rt->sigchld, NULL);
         rt->sigchld_active = 0;
-        uv_run(rt->loop, UV_RUN_NOWAIT);
     }
+    /* stop_timer and the sigchld watcher live in `rt`; finish their deferred
+     * closes before the block goes away. */
+    uv_run(rt->loop, UV_RUN_NOWAIT);
     free(rt);
 }

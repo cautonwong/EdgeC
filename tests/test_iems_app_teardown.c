@@ -432,7 +432,13 @@ static void test_a10_second_start_rejected(void **state) {
     const int second = iems_app_start(app);
     printf("A10 second iems_app_start returned %d\n", second);
     assert_int_equal(second, -1);
-    run_loop_for(&loop, 200);
+    const iems_observe_ctx_t *obs = iems_app_get_observe(app);
+    assert_non_null(obs);
+    const uint64_t ticks = obs->counters.ticks;
+    run_loop_for(&loop, 250);
+    printf("A10 observe ticks after rejected start: %llu -> %llu\n", (unsigned long long)ticks,
+           (unsigned long long)obs->counters.ticks);
+    assert_true(obs->counters.ticks > ticks); /* the first start's timer still fires */
     iems_app_destroy(app);
     assert_loop_closable(&loop);
 }

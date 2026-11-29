@@ -1470,6 +1470,12 @@ static void _on_rest_server_close(uv_handle_t *h) {
 
 void rest_server_destroy(rest_server_t *srv) {
     if (!srv) return;
+    /* uv_close callbacks run last-in-first-out, so the server closes first and
+     * its callback frees the block last; clients and the timer below live in
+     * that block and must finish before it. */
+    if (!uv_is_closing((uv_handle_t *)&srv->server)) {
+        uv_close((uv_handle_t *)&srv->server, _on_rest_server_close);
+    }
     for (int i = 0; i < srv->limits.max_clients; i++) {
         if (srv->clients[i].in_use && !uv_is_closing((uv_handle_t *)&srv->clients[i].tcp)) {
             uv_close((uv_handle_t *)&srv->clients[i].tcp, on_client_close);
@@ -1478,8 +1484,5 @@ void rest_server_destroy(rest_server_t *srv) {
     if (srv->timer_init && !uv_is_closing((uv_handle_t *)&srv->timeout_timer)) {
         uv_timer_stop(&srv->timeout_timer);
         uv_close((uv_handle_t *)&srv->timeout_timer, NULL);
-    }
-    if (!uv_is_closing((uv_handle_t *)&srv->server)) {
-        uv_close((uv_handle_t *)&srv->server, _on_rest_server_close);
     }
 }

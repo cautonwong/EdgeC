@@ -45,7 +45,10 @@ cmd/edge_mcp_server/main.c|184
 #   注入接入组合根；SRP 重构把 config-dir 加载块抽成 _load_startup_configs，assemble 保持 < 200 行。
 # 2026-11-29: cmd/iems/iems_app.c 690 -> 792；c10 observe-only host assembly 与 100 ms timer
 #   接线接入组合根；装配抽成 _assemble_observe，assemble 保持 < 200 行（SRP 门禁）。
-cmd/iems/iems_app.c|792
+# 2026-11-29: cmd/iems/iems_app.c 792 -> 592；c13 把 start/teardown 与进程单例移到
+#   iems_app_lifecycle.c，管理面（REST/appctl/UI）抽成 _assemble_management_plane；
+#   组合根只剩装配与 getter，assemble 保持 < 200 行。
+cmd/iems/iems_app.c|592
 cmd/iems/iems_north_listener.c|170
 # 2026-11-19: cmd/iems/iems_north_iec104.c 基线 203；IEC104 TCP 监听 + 从站 source ops 接线适配器。
 # 2026-11-22: cmd/iems/iems_north_iec104.c 203 -> 180；既有改动缩小了根，刷新基线（只降不升）。

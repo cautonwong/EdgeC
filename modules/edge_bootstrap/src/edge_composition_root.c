@@ -14,6 +14,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <uv.h>
+
+static void _count_closing_handle(uv_handle_t *handle, void *arg) {
+    if (uv_is_closing(handle)) (*(int *)arg)++;
+}
+
+/* datahub_destroy closes the hub's async and timers; those handles live in the
+ * hub block that the composition root frees right after. uv_close is deferred,
+ * so the loop must finish the close callbacks before the block goes away. */
+static void _drain_closing_handles(uv_loop_t *loop) {
+    if (!loop) return;
+    for (int i = 0; i < 64; i++) {
+        int closing = 0;
+        uv_walk(loop, _count_closing_handle, &closing);
+        if (closing == 0) return;
+        uv_run(loop, UV_RUN_NOWAIT);
+    }
+}
 
 struct edge_composition_container {
     edge_composition_config_t config;
@@ -270,16 +288,23 @@ int edge_composition_root_destroy(edge_composition_container_t *container) {
         container->mem_pool = NULL;
     }
 
-    if (container->hub) {
-        datahub_destroy(container->hub);
-        free(container->hub);
+    datahub_t *hub = container->hub;
+    if (hub) {
+        datahub_destroy(hub);
         container->hub = NULL;
     }
 
     container->initialized = false;
     bool was_caller_alloc = container->is_caller_allocated;
+    uv_loop_t *loop = container->config.loop;
     pthread_mutex_unlock(&container->lock);
     pthread_mutex_destroy(&container->lock);
+
+    /* Outside the container lock: the close callbacks run arbitrary loop work. */
+    if (hub) {
+        _drain_closing_handles(loop);
+        free(hub);
+    }
 
     if (!was_caller_alloc) {
         free(container);
