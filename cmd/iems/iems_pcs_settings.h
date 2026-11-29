@@ -20,6 +20,10 @@
  * values instead of silently disabling or coercing. Other semantic bounds
  * (SOC 0..100 etc.) are deliberately not enforced here - that belongs to
  * P2-03/P5-03 or a schema update.
+ *
+ * SOCmax/SOCmin carry per-key presence flags because 0 is a legal value: only
+ * the key's existence distinguishes an explicit 0 from an absent direction.
+ * The loader sets them; consumers read the value only when the flag is true.
  */
 
 #ifndef IEMS_PCS_SETTINGS_H
@@ -88,6 +92,10 @@ typedef struct {
     int32_t EnBmsAlarm;
     int32_t SOCmax;
     int32_t SOCmin;
+    /* true only when the key exists in ems_cfg.json; 0 is a legal value, so
+     * presence is never inferred from the value. Set by the loader. */
+    bool SOCmax_present;
+    bool SOCmin_present;
     int32_t Pset;
     int32_t Adjpreriod;
     int32_t SleepMode;
