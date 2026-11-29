@@ -8,7 +8,11 @@
 - **生产落盘路径必须经过该缝**：poller 的 `sink_ops.record_telemetry` 是生产唯一写入点（`dcu_poller.c` 里只有这一处调用）。
   把 `poller_sink_ops_t.ctx` 从 `&node->storage` 改为 `node`，并新增
   `static int _node_record_telemetry(void *ctx, const char *addr, uint32_t device_id, uint32_t tag_id, double val)`：
-  先 `dcu_storage_write_telemetry`，写成功再 `_node_ingest_sample(node, device_id, tag_id, val, time(NULL))`。
+  先 `dcu_storage_write_telemetry(&node->storage, ...)`，写成功再
+  `_node_ingest_sample(node, device_id, tag_id, val, (uint64_t)time(NULL))`。
+  同一 sink 的 `commit_batch` 共用 `ctx`，必须同步改为
+  `static int _node_commit_batch(void *ctx)`，内部调用 `dcu_storage_flush(&((dcu_node_t *)ctx)->storage)`，
+  否则批量提交会把 `dcu_node_t *` 当 `dcu_storage_t *` 用。
   **不改 `dcu_poller.c` 的回调线程模型与函数签名**。
 - **测试/聚合入口复用同一缝**：`dcu_node_feed_meter_reading` 在原有持久化与 DataHub 发布之后调用
   `_node_ingest_sample`；原有返回值、持久化与发布语义不变。
@@ -45,19 +49,20 @@
 
 ## 3. 可观测输出（Observable Outputs）
 
-- 直接调用 `dcu_node_get_poller(node)->sink_ops.record_telemetry`（生产路径）喂入 15 个连续分钟的
-  `OAD_ACTIVE_POWER_TOTAL` 样本后，`dcu_698_demand_get(0, 0x1010, 0, ...)` 读出有效最大需量，且发生时标落在民用时间区间。
-- 生产路径喂入 `TAG_VOLTAGE_B` / `TAG_VOLTAGE_C` 为 0、`OAD_VOLTAGE` 为 0 后，
-  `dcu_node_get_soe_engine(node)` 记录到 `3011` 与 `3106` 触发事件；恢复三相后记录恢复事件；稳态重复不新增。
-- 生产路径喂入非槽位 0 的电压 0.0 不产生 SOE，不改变槽位 0 的需量。
-- `dcu_node_feed_meter_reading` 喂入同样样本得到同一结果（测试入口与生产入口共用缝）。
+- 直接调用 `dcu_node_get_poller(node)->sink_ops.record_telemetry`（生产路径，无样本时标参数）喂入电压与功率样本后：
+  `dcu_698_stat_get_entries` 计数递增，三相全失压/恢复在 `dcu_node_get_soe_engine(node)` 产生 `3011`/`3106` 边沿记录，稳态重复不新增。
+  该路径的时标来自 `time(NULL)`，因此不用于验证 15 分钟滑差窗口。
+- `dcu_node_feed_meter_reading`（带受控民用时标）喂入 15 个连续分钟的 `OAD_ACTIVE_POWER_TOTAL` 后，
+  `dcu_698_demand_get(0, 0x1010, 0, ...)` 读出有效最大需量，发生时标等于第 15 个样本的民用时标。
+- 生产路径喂入非槽位 0 的电压 0.0 不产生 SOE，不改变槽位 0 的统计与需量。
+- 两个入口共用 `_node_ingest_sample`：生产入口证明分发路由，受控入口证明滑差窗口与时标语义。
 
 ## 4. 验收判据（Acceptance Criteria）
 
 - Clean Release 编译 0 warnings（`check_build_warnings.py`）。
 - 新增 `tests/test_dcu_node_pipeline.c`（并在 `tests/CMakeLists.txt` 注册），覆盖：
-  生产 sink 路径的 demand 15 分钟滑差与 stat 计数、三相全失压/恢复 SOE 边沿与去抖、
-  非槽位 0 隔离、单调时标回退民用时间的编码可读性；测试全过且 ASAN 绿。
+  生产 sink 路径的 stat 计数与三相全失压/恢复 SOE 边沿与去抖、`dcu_node_feed_meter_reading` 受控路径的
+  demand 15 分钟滑差与民用发生时标、非槽位 0 隔离、单调时标回退民用时间后需量编码仍可读；测试全过且 ASAN 绿。
 - `ci/mutation_guards.tsv` 新增一条针对 `_node_record_telemetry` 调用 `_node_ingest_sample` 的变异守卫
   （先证红、恢复后证绿）。
 - `run_guard_selftest.py`、`check_protocol_id_isolation.py`、`check_no_dynamic_memory.py` 绿。
