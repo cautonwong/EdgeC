@@ -331,8 +331,10 @@ def main() -> int:
     env["DCU_DEMO_MODE"] = "1"
 
     # env 是白名单：没转发的变量落到产品默认值，用例会把这种"沉默"误读成产品没反应。
+    # TZ 必须转发：冻结用例用 time.mktime 按用例进程时区算虚拟时钟，产品若落到
+    # /etc/localtime（本地常见 UTC）就会把同一个 epoch 解释成另一个民用时间。
     for _k in ("MQTT_BROKER", "MQTT_NODE_ID", "MQTT_GROUP_ID", "MQTT_PROTOCOL", "DCU_NORTH_SOCK",
-               "DCU_HEARTBEAT_CYCLES", "DCU_CONTROL_DELAY_MS"):
+               "DCU_HEARTBEAT_CYCLES", "DCU_CONTROL_DELAY_MS", "TZ"):
         if os.environ.get(_k):
             env[_k] = os.environ[_k]
     if args.keep_alive:
