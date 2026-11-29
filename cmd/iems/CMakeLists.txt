@@ -21,6 +21,7 @@ add_library(iems_app_lib STATIC
     iems_node.c
     iems_bess_aggregate.c
     iems_app.c
+    iems_app_lifecycle.c
     iems_app_observe.c
     iems_health_monitor.c
     iems_pcs_settings.c

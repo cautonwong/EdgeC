@@ -10,10 +10,12 @@
 #include "edge_log.h"
 #include "edge_guard.h"
 #include "edge_io_guard_port.h"
+#include "edge_loop_drain.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <uv.h>
 
 struct edge_composition_container {
     edge_composition_config_t config;
@@ -257,6 +259,7 @@ int edge_composition_root_init(edge_composition_container_t **out_container,
 int edge_composition_root_destroy(edge_composition_container_t *container) {
     if (!container) return -1;
 
+    int rc = 0;
     pthread_mutex_lock(&container->lock);
 
     if (container->acl_engine) {
@@ -270,21 +273,35 @@ int edge_composition_root_destroy(edge_composition_container_t *container) {
         container->mem_pool = NULL;
     }
 
-    if (container->hub) {
-        datahub_destroy(container->hub);
-        free(container->hub);
+    datahub_t *hub = container->hub;
+    if (hub) {
+        datahub_destroy(hub);
         container->hub = NULL;
     }
 
     container->initialized = false;
     bool was_caller_alloc = container->is_caller_allocated;
+    uv_loop_t *loop = container->config.loop;
     pthread_mutex_unlock(&container->lock);
     pthread_mutex_destroy(&container->lock);
+
+    /* Outside the container lock: the close callbacks run arbitrary loop work.
+     * The hub holds the handles datahub_destroy just closed; keep it if their
+     * callbacks have not finished, freeing it would be a use-after-free. */
+    if (hub) {
+        if (edge_loop_drain_closing(loop, 64)) {
+            free(hub);
+        } else {
+            LOG_ERROR(LOG_CAT_CORE,
+                      "Composition root: DataHub close callbacks still pending; hub storage kept");
+            rc = -1;
+        }
+    }
 
     if (!was_caller_alloc) {
         free(container);
     }
-    return 0;
+    return rc;
 }
 
 int edge_composition_root_get_ports(edge_composition_container_t *container,

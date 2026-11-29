@@ -24,6 +24,7 @@ typedef struct uds_client_s {
     uv_pipe_t handle;
     uv_write_t write;
     rest_uds_server_t *server;
+    struct uds_client_s *next;
     uint8_t *frame;
     size_t frame_len;
     size_t frame_cap;
@@ -36,6 +37,9 @@ struct rest_uds_server_s {
     uv_pipe_t handle;
     service_t *svc;
     char path[128];
+    uds_client_t *clients;
+    int pending_closes;
+    bool stopping;
 };
 
 static uint32_t read_u32(const uint8_t *p) {
@@ -60,15 +64,32 @@ static int uid_allowed(uid_t uid) {
 
 static void on_client_close(uv_handle_t *handle) {
     uds_client_t *client = (uds_client_t *)handle->data;
+    rest_uds_server_t *srv = client->server;
+    if (srv) {
+        uds_client_t **slot = &srv->clients;
+        while (*slot && *slot != client) slot = &(*slot)->next;
+        if (*slot == client) *slot = client->next;
+    }
     free(client->frame);
     free(client->out);
     free(client);
+    if (!srv) return;
+    if (srv->pending_closes > 0) srv->pending_closes--;
+    if (srv->stopping && srv->pending_closes == 0) free(srv);
+}
+
+static void on_server_close(uv_handle_t *handle) {
+    rest_uds_server_t *srv = (rest_uds_server_t *)handle->data;
+    if (!srv) return;
+    if (srv->pending_closes > 0) srv->pending_closes--;
+    if (srv->pending_closes == 0) free(srv);
 }
 
 static void client_close(uds_client_t *client) {
     if (!client || client->closing) return;
     client->closing = 1;
     uv_read_stop((uv_stream_t *)&client->handle);
+    if (client->server) client->server->pending_closes++;
     uv_close((uv_handle_t *)&client->handle, on_client_close);
 }
 
@@ -222,6 +243,8 @@ static void on_connect(uv_stream_t *server, int status) {
     uds_client_t *client = calloc(1, sizeof(*client));
     if (!client) return;
     client->server = srv;
+    client->next = srv->clients;
+    srv->clients = client;
     client->handle.data = client;
     uv_pipe_init(server->loop, &client->handle, 0);
     if (uv_accept(server, (uv_stream_t *)&client->handle) != 0) {
@@ -276,7 +299,12 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
 }
 
 void rest_uds_server_stop(rest_uds_server_t *srv) {
-    if (!srv) return;
+    if (!srv || srv->stopping) return;
+    /* The server block backs every client's dispatch context, so it may only be
+     * freed after the listener and all tracked clients have finished closing. */
+    srv->stopping = true;
     unlink(srv->path);
-    uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);
+    srv->pending_closes++;
+    uv_close((uv_handle_t *)&srv->handle, on_server_close);
+    for (uds_client_t *client = srv->clients; client; client = client->next) client_close(client);
 }

@@ -1,6 +1,6 @@
 /**
  * @file iems_app.h
- * @brief IEMS Application Assembler and Lifecycle Coordinator (AEP-406)
+ * @brief IEMS Application Assembler (AEP-406); lifecycle lives in iems_app_lifecycle.c
  *
  * Implements Composition Root Exclusivity & Assembler Pattern:
  * 1. Encapsulates full assembly sequence (Node, Orchestrator, StreamEngine, Northbound, Timers)

@@ -1,9 +1,4 @@
-/**
- * @file iems_app.c
- * @brief IEMS Application Assembler and Lifecycle Implementation (AEP-406 & AEP-400)
- */
-
-#include "iems_app.h"
+#include "iems_app_internal.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -74,112 +69,10 @@ static void _on_app_restarted(void* ctx, const char* app_id) {
     iems_control_app_restarted((iems_control_ctx_t*)ctx, app_id);
 }
 
-struct iems_app_s {
-    uv_loop_t* loop;
-    iems_node_t* node;
-    iems_node_storage_t node_storage;
-    iems_execution_config_t exec_config;
-    service_t* svc;
-    datahub_t* hub;
-    arbiter_t* arb;
-    bus_orchestrator_t* orch;
-    edge_driver_runtime_t driver_runtime;
-    snf_store_port_t snf_store;
-    stream_engine_t* stream_eng;
-    northbound_mgr_t* north;
-    north_driver_adapter_storage_t north_driver_storage;
-    iems_north_ctx_t north_adapter;
-    sqlite_svc_t* db_service;
-    char* db_path;
-    edge_app_mgr_t* app_mgr;
-    void* app_mgr_mem;
-    edge_params_t* pipeline_params;
-    edge_params_storage_t pipeline_params_storage;
-    edge_params_store_t pipeline_param_store;
-    iems_control_ctx_t control_ctx;
-    iems_control_write_ctx_t control_write_ctx;
-    rest_control_port_t control;
-
-    iems_poll_scheduler_t poll;
-    iems_internal_bus_t internal_bus;
-
-    /* P6-02b: 硬件健康门控（1s 读 /proc/stat、/proc/meminfo、statvfs） */
-    iems_health_monitor_t health;
-    iems_health_linux_source_t health_linux;
-
-    /* P2-02a: 转换后的 PCS/EMS 设置（启动期加载，只读 getter 暴露） */
-    iems_pcs_settings_t pcs_settings;
-
-    /* P1-07a: per-LC 点位覆盖（与 device/port 同一个 EDGE_CONFIG_DIR） */
-    iems_lc_user_cfgs_t lc_user_cfgs;
-
-    bool buses_attempted;
-    iems_bus_wiring_t wiring;
-    bool monitor_initialized;
-    uv_timer_t timer_monitor;
-
-    bool pressure_initialized;
-    app_pressure_t pressure;
-    app_pressure_port_t pressure_port;
-    iems_pressure_ctx_t pressure_ctx;
-    uv_timer_t timer_pressure;
-
-    bool reconcile_initialized;
-    uv_timer_t timer_reconcile;
-    uint64_t last_time_sync_ms;
-
-    bool observe_timer_initialized;
-    iems_strategy_host_storage_t observe_host_storage;
-    iems_strategy_host_t *observe_host;
-    iems_observe_ctx_t observe;
-    uv_timer_t timer_observe;
-
-    iems_ui_channel_t ui;
-    iems_north_listener_t north_listener;
-    iems_north_iec104_t north_iec104;
-    rest_uds_server_t* ctl_server;
-    iems_app_runtime_t* app_runtime;
-};
-
 static void _on_pressure_timer(uv_timer_t* timer) {
     iems_app_t* app = (iems_app_t*)timer->data;
     if (!app || !app->pressure_initialized) return;
     iems_pressure_tick(&app->pressure, uv_now(app->loop));
-}
-
-static uint16_t _local_minute_of_day(void) {
-    const wall_time_t wall_ms = sched_wall_now();
-    if (wall_ms <= 0) return UINT16_MAX;
-    const time_t seconds = (time_t)(wall_ms / 1000);
-    struct tm local;
-    if (localtime_r(&seconds, &local) == NULL) return UINT16_MAX;
-    return (uint16_t)(local.tm_hour * 60 + local.tm_min);
-}
-
-static void _on_observe_timer(uv_timer_t* timer) {
-    iems_app_t* app = (iems_app_t*)timer->data;
-    if (!app || !app->observe_host) return;
-    const uint64_t now_ms = (uint64_t)sched_mono_now();
-    iems_observe_result_t result;
-    if (iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result) ==
-        IEMS_OBSERVE_BAD_INPUT) {
-        return;
-    }
-    if (!result.log_now) return;
-    /* The tick carries load, not the raw battery sample; with p_ev 0 the
-     * battery power is load - grid - pv, so the line keeps the ticket fields
-     * without stashing a stale raw value. */
-    const double batt_kw = result.tick.p_load_kw - result.tick.p_grid_kw - result.tick.p_pv_kw;
-    LOG_INFO(LOG_CAT_CORE,
-             "[IEMS-OBSERVE] ticks=%llu sample_ok=%llu sample_invalid=%llu host_rejected=%llu "
-             "logs=%llu grid=%.3f pv=%.3f batt=%.3f soc=%.3f pcs_p=%.3f group_result=%d",
-             (unsigned long long)app->observe.counters.ticks,
-             (unsigned long long)app->observe.counters.sample_ok,
-             (unsigned long long)app->observe.counters.sample_invalid,
-             (unsigned long long)app->observe.counters.host_rejected,
-             (unsigned long long)app->observe.counters.logs, result.tick.p_grid_kw,
-             result.tick.p_pv_kw, batt_kw, result.tick.soc_pct, result.output.pcs_p_kw,
-             (int)result.output.group_result);
 }
 
 static int _reconcile_app_running(void* ctx, const char* app_id) {
@@ -273,16 +166,6 @@ int iems_app_connect_buses(iems_app_t* app, int* configured) {
                                         app->wiring.link, NULL, configured);
     app->buses_attempted = (rc >= 0);  // 只在装配契约可用时才算「连过了」
     return rc;
-}
-
-static void _monitor_shadow_tick(uv_timer_t* handle) {
-    iems_app_t* app = (iems_app_t*)handle->data;
-    if (app && app->hub && datahub_shadow_ready(app->hub)) {
-        pipe_msg_t msg;
-        if (datahub_read_shadow(app->hub, IEMS_TAG_VOLTAGE_PHASE_A, &msg) == 0) {
-            printf("\033[36m[HEARTBEAT] Shadow Tag 1001 = %.2f\033[0m\n", msg.payload.val.f);
-        }
-    }
 }
 
 static const edge_param_info_t k_iems_pipeline_params[] = {    {.name = "batt_max_soc", .type = PARAM_TYPE_FLOAT, .def_val.f = 95.0, .id = 0, .tag_id = 1,
@@ -470,15 +353,45 @@ static int _assemble_observe(iems_app_t* app) {
     return 0;
 }
 
+/* REST API, appctl socket and the UI companion channel: the operator-facing
+ * management plane. A REST bind failure aborts boot; the other two degrade. */
+static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* cfg) {
+    int rest_port = (cfg && cfg->rest_port > 0) ? cfg->rest_port : 9091;
+    rest_limits_t rest_limits;
+    rest_limits_default(&rest_limits);
+    if (cfg && cfg->rest_bind) rest_limits.bind_addr = cfg->rest_bind;
+    /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
+    rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
+    app->rest_server = rest_server_create_in_ex(NULL, app->loop, app->svc, rest_port, &rest_limits);
+    if (!app->rest_server) return -1;
+
+    const char* ctl_sock = getenv("EDGEC_APPCTL_SOCK");
+    if (!ctl_sock || !ctl_sock[0]) ctl_sock = "/tmp/edgeos_appctl.sock";
+    app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock);
+    if (!app->ctl_server) {
+        LOG_WARN(LOG_CAT_CORE, "appctl: management socket unavailable at %s", ctl_sock);
+    }
+
+    const char* ui_path =
+        (cfg && cfg->ui_sock && cfg->ui_sock[0]) ? cfg->ui_sock : EDGE_UI_SOCKET_PATH;
+    iems_ui_channel_start(&app->ui, app->loop, app->hub, ui_path);
+    return 0;
+}
+
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     if (!loop) return NULL;
 
     iems_app_t* app = (iems_app_t*)calloc(1, sizeof(iems_app_t));
     if (!app) return NULL;
+    /* The owner check runs before node/DataHub/orchestrator creation: a second
+     * boot in the same process must not create or tear down any state. */
+    if (!iems_app_owner_claim(app)) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS assembler: an app already owns this process; rejected");
+        free(app);
+        return NULL;
+    }
 
     app->loop = loop;
-    loop->data = app;
-
     app->exec_config.shadow_mode = cfg && cfg->shadow_mode;
     LOG_INFO(LOG_CAT_CORE, "IEMS startup: shadow mode %s (downlink control writes %s)",
              app->exec_config.shadow_mode ? "ON" : "OFF",
@@ -498,9 +411,11 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->node = iems_node_create_in(&app->node_storage, loop, &node_cfg);
     if (!app->node) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS Assembler: Failed to create iems_node aggregate root");
+        iems_app_owner_release(app);
         free(app);
         return NULL;
     }
+    loop->data = app;
     app->hub = iems_node_get_datahub(app->node);
     app->north_adapter.node = app->node;
     app->north_adapter.hub = app->hub;
@@ -525,6 +440,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     arbiter_init(&app->arb, loop);
     if (edge_driver_runtime_init(&app->driver_runtime) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "Failed to create driver runtime");
+        iems_app_destroy(app);
         return NULL;
     }
     iems_driver_registry_init(&app->driver_runtime.registry);
@@ -553,6 +469,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         }
     }
     iems_poll_scheduler_init(&app->poll, loop, app->node, app->db_service);
+    app->poll_initialized = true;
     iems_health_linux_source_init(&app->health_linux);
     iems_health_monitor_init(&app->health, app->hub,
                              iems_health_linux_source_port(&app->health_linux));
@@ -633,28 +550,10 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     uv_timer_start(&app->timer_reconcile, _on_reconcile_timer, reconcile_ms, reconcile_ms);
     app->reconcile_initialized = true;
 
-    int rest_port = (cfg && cfg->rest_port > 0) ? cfg->rest_port : 9091;
-    rest_limits_t rest_limits;
-    rest_limits_default(&rest_limits);
-    if (cfg && cfg->rest_bind) rest_limits.bind_addr = cfg->rest_bind;
-    /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
-    rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
-    if (!rest_server_create_in_ex(NULL, loop, app->svc, rest_port, &rest_limits)) {
-        /* 管理面起不来就是启动失败;具体绑定错误已由 rest_server 打印。 */
+    if (_assemble_management_plane(app, cfg) != 0) {
         iems_app_destroy(app);
         return NULL;
     }
-
-    const char* ctl_sock = getenv("EDGEC_APPCTL_SOCK");
-    if (!ctl_sock || !ctl_sock[0]) ctl_sock = "/tmp/edgeos_appctl.sock";
-    app->ctl_server = rest_uds_server_start(loop, app->svc, ctl_sock);
-    if (!app->ctl_server) {
-        LOG_WARN(LOG_CAT_CORE, "appctl: management socket unavailable at %s", ctl_sock);
-    }
-
-    const char* ui_path =
-        (cfg && cfg->ui_sock && cfg->ui_sock[0]) ? cfg->ui_sock : EDGE_UI_SOCKET_PATH;
-    iems_ui_channel_start(&app->ui, loop, app->hub, ui_path);
 
     /* IEC104 是 TCP 端点；路由与取值依赖 db/聚合根，故在两者就绪后接线。 */
     const char* iec_host = getenv("IEMS_IEC104_HOST");
@@ -671,115 +570,10 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     return app;
 }
 
-int iems_app_start(iems_app_t* app) {
-    if (!app) return -1;
-
-    // 南向总线只由组合根连一次;没走过那一步就启动 = 半装配,拒绝起
-    if (!app->buses_attempted) {
-        LOG_ERROR(LOG_CAT_CORE,
-                  "IEMS start: iems_app_connect_buses() was never called; southbound buses are "
-                  "not wired. Boot aborted.");
-        return -1;
-    }
-
-    iems_node_start(app->node);
-
-    if (app->observe_host) {
-        uv_timer_init(app->loop, &app->timer_observe);
-        app->timer_observe.data = app;
-        app->observe_timer_initialized = true;
-        uv_timer_start(&app->timer_observe, _on_observe_timer, 100, 100);
-    }
-
-    iems_poll_scheduler_start(&app->poll);
-    iems_health_monitor_start(&app->health, app->loop, 1000);
-
-    uv_timer_init(app->loop, &app->timer_monitor);
-    app->timer_monitor.data = app;
-    app->monitor_initialized = true;  // 此刻起 destroy 必须关掉这个已 uv_init 的 timer
-    uv_timer_start(&app->timer_monitor, _monitor_shadow_tick, 1000, 1000);
-
-    iems_internal_bus_start(&app->internal_bus, app->loop, app->hub);
-
-    arbiter_resume(app->arb);
-    LOG_INFO(LOG_CAT_CORE, "IEMS Application started successfully");
-    return 0;
-}
-
 int iems_app_run(iems_app_t* app) {
     if (!app || !app->svc) return -1;
     if (app->north) northbound_mgr_start(app->north);
     return service_run(app->svc);
-}
-
-void iems_app_destroy(iems_app_t* app) {
-    if (!app) return;
-
-    iems_poll_scheduler_stop(&app->poll);
-    iems_health_monitor_stop(&app->health);
-
-    // timer_monitor 的 uv_init 在 iems_app_start 里;
-    // 启动前就调用 destroy 时(组合根在 connect 失败后退场)不能 uv_close 未初始化的 handle。
-    if (app->monitor_initialized) {
-        uv_timer_stop(&app->timer_monitor);
-        uv_close((uv_handle_t*)&app->timer_monitor, NULL);
-    }
-    if (app->pressure_initialized) {
-        uv_timer_stop(&app->timer_pressure);
-        uv_close((uv_handle_t*)&app->timer_pressure, NULL);
-    }
-    if (app->reconcile_initialized) {
-        uv_timer_stop(&app->timer_reconcile);
-        uv_close((uv_handle_t*)&app->timer_reconcile, NULL);
-    }
-    if (app->observe_timer_initialized) {
-        uv_timer_stop(&app->timer_observe);
-        uv_close((uv_handle_t*)&app->timer_observe, NULL);
-    }
-    iems_internal_bus_stop(&app->internal_bus);
-
-    iems_ui_channel_close(&app->ui);
-    iems_north_listener_close(&app->north_listener);
-    iems_north_iec104_close(&app->north_iec104);
-    rest_uds_server_stop(app->ctl_server);
-    app->ctl_server = NULL;
-    iems_tcp_link_close_all(app->wiring.link, IEMS_MAX_VBUS);
-    uv_run(app->loop, UV_RUN_NOWAIT);
-
-    /* 异步 app 任务完成回调还会用 app_mgr 与 stream_engine，先排空再拆。 */
-    while (edge_app_mgr_is_busy(app->app_mgr)) uv_run(app->loop, UV_RUN_ONCE);
-
-    iems_app_runtime_destroy(app->app_runtime);
-    app->app_runtime = NULL;
-
-    iems_internal_bus_join(&app->internal_bus);
-
-    if (app->stream_eng) stream_engine_destroy(app->stream_eng);
-    wasm_mgr_cleanup();
-    iems_app_manager_destroy(app->app_mgr, app->app_mgr_mem);
-    /* 先清在途结果上下文并断开 ctx->north，再停北向线程：停后迟到的完成回调只能丢弃。 */
-    iems_north_results_reset(&app->north_adapter);
-    if (app->north) northbound_mgr_stop(app->north);
-    if (app->svc) service_delete(app->svc);
-    if (app->pipeline_params) edge_params_destroy(app->pipeline_params);
-    if (app->db_service) sqlite_svc_destroy(app->db_service);
-    if (app->orch) bus_orchestrator_destroy(app->orch);
-    if (app->arb) arbiter_destroy(app->arb);
-    edge_driver_runtime_destroy(&app->driver_runtime);
-    if (app->north) free(app->north);
-    if (app->db_path) free(app->db_path);
-
-    /* The host borrows the node's coordinator, so it dies before the node. */
-    iems_strategy_host_destroy(app->observe_host);
-    app->observe_host = NULL;
-
-    if (app->node) {
-        iems_node_destroy(app->node);
-        app->node = NULL;
-        app->hub = NULL;
-    }
-
-    free(app);
 }
 
 iems_node_t* iems_app_get_node(iems_app_t* app) {

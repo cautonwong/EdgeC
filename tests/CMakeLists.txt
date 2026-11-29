@@ -530,6 +530,11 @@ target_include_directories(test_iems_app_observe_app PRIVATE "${CMAKE_SOURCE_DIR
 target_compile_definitions(test_iems_app_observe_app PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 target_link_libraries(test_iems_app_observe_app PRIVATE iems_app_lib SQLite::SQLite3)
+add_edge_test(test_iems_app_teardown test_iems_app_teardown.c)
+target_include_directories(test_iems_app_teardown PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_compile_definitions(test_iems_app_teardown PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_app_teardown PRIVATE iems_app_lib SQLite::SQLite3)
 add_edge_test(test_iems_power_stable test_iems_power_stable.c)
 target_include_directories(test_iems_power_stable PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_power_stable PRIVATE iems_app_lib)

@@ -21,6 +21,7 @@ struct bus_orchestrator_s {
     io_handle_t *io_handles[ARBITER_MAX_BUSES];
 
     uv_timer_t audit_timer;
+    bool audit_timer_initialized;
 };
 
 // 【实事求是】全局编排器实例，用于解决 C 语言异步回调中的对象找回难题
@@ -66,6 +67,7 @@ bus_orchestrator_t *bus_orchestrator_create_in(bus_orchestrator_storage_t *stora
 
     uv_timer_init(ctx->loop, &ctx->audit_timer);
     ctx->audit_timer.data = ctx;
+    ctx->audit_timer_initialized = true;
     return ctx;
 }
 
@@ -166,9 +168,21 @@ struct net_buf_pool *bus_orchestrator_get_pool(bus_orchestrator_t *ctx) {
 
 void bus_orchestrator_destroy(bus_orchestrator_t *ctx) {
     if (!ctx) return;
+    /* Engines live in orchestrator-owned slots and borrow their io handle from
+     * the bus; detach closes each engine timer before the caller drops the io. */
+    for (int i = 0; i < ARBITER_MAX_BUSES; i++) {
+        if (!ctx->engines[i]) continue;
+        if (ctx->engines[i]->detach) ctx->engines[i]->detach(ctx->engines[i]);
+        ctx->engines[i] = NULL;
+    }
     if (ctx->slave_pool) {
         net_buf_pool_unref(ctx->slave_pool);
         ctx->slave_pool = NULL;
+    }
+    if (ctx->audit_timer_initialized && !uv_is_closing((uv_handle_t *)&ctx->audit_timer)) {
+        uv_timer_stop(&ctx->audit_timer);
+        uv_close((uv_handle_t *)&ctx->audit_timer, NULL);
+        ctx->audit_timer_initialized = false;
     }
     if (g_active_orch == ctx) g_active_orch = NULL;
 }
