@@ -66,7 +66,7 @@ static uint64_t now_ms(void) {
     return uv_hrtime() / 1000000ULL;
 }
 
-static void fixture_up(fixture_t *f, const char *tag, bool shadow) {
+static void fixture_up_rating(fixture_t *f, const char *tag, bool shadow, double max_pcs_kw) {
     memset(f, 0, sizeof(*f));
     assert_int_equal(uv_loop_init(&f->loop), 0);
     char shm[64];
@@ -75,7 +75,7 @@ static void fixture_up(fixture_t *f, const char *tag, bool shadow) {
         .product_name = "IEMS_TEST",
         .shm_name = shm,
         .datahub_capacity = 256,
-        .max_pcs_power_kw = 500.0,
+        .max_pcs_power_kw = max_pcs_kw,
     };
     f->node = iems_node_create_in(&f->storage, &f->loop, &cfg);
     assert_non_null(f->node);
@@ -88,6 +88,10 @@ static void fixture_up(fixture_t *f, const char *tag, bool shadow) {
     assert_int_equal(iems_node_set_execution_port(f->node, port), 0);
     /* 健康 BMS：SOC 50%，无告警。 */
     assert_int_equal(iems_node_update_bms_rack(f->node, 1, 750.0, 10.0, 50.0, 28.0), 0);
+}
+
+static void fixture_up(fixture_t *f, const char *tag, bool shadow) {
+    fixture_up_rating(f, tag, shadow, 500.0);
 }
 
 static void fixture_down(fixture_t *f) {
@@ -234,6 +238,21 @@ static void test_a3_invalid_and_ramp_split(void **state) {
     assert_float_equal(split_sum, 100.0, 0.001);
     printf("c20 ramp split 200 -> %.1f (units %.1f+%.1f)\n", f.exec.value,
            disp->units[0].target_power_kw, disp->units[1].target_power_kw);
+
+    fixture_down(&f);
+}
+
+/* A3c: 点表合同 ±500 先于节点硬件额定；800 kW 节点收到 600 仍只允许 500。 */
+static void test_a3_tag_contract_beats_rating(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up_rating(&f, "A3c", false, 800.0);
+    assert_int_equal(iems_node_set_write_enable(f.node, true), 0);
+
+    iems_pcs_command_t cmd = strategy_cmd(600.0, now_ms() - 10, 1);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_float_equal(f.exec.value, 500.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), 500.0, 0.001);
 
     fixture_down(&f);
 }
@@ -467,6 +486,7 @@ int main(void) {
         cmocka_unit_test(test_a2_strategy_command_is_one_write),
         cmocka_unit_test(test_a3_tag_and_direction_clamps),
         cmocka_unit_test(test_a3_invalid_and_ramp_split),
+        cmocka_unit_test(test_a3_tag_contract_beats_rating),
         cmocka_unit_test(test_a4_shadow_keeps_8005_and_zero_exec),
         cmocka_unit_test(test_a5_stale_command_holds_last_value),
         cmocka_unit_test(test_a6_group_result_gates_write),
