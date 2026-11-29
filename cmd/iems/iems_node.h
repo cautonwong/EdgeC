@@ -201,8 +201,8 @@ int iems_node_set_execution_port(iems_node_t *node, iems_execution_port_t port);
  *
  * slave_id 是点位的物理设备地址，由调用方的轮询路由决定；聚合根不猜默认值。
  * device_id 是 inventory 身份（影子槽键），0 表示只写 tag 级视图。
- * on_done/on_done_user 可选；PCS_CONTROL 的完成回调只覆盖最终这一路写，
- * iems_node_dispatch_power 内部的多路分摊结果本轮不聚合（accepted 语义仍有效）。
+ * on_done/on_done_user 可选。8005 不再走本入口：auto 下 operator/远程写由
+ * iems_node_apply_pcs_command 计数拒绝，命令写口只归 strategy sink（c20）。
  */
 int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32_t device_id,
                         uint32_t tag_id, double value, const char *proto,

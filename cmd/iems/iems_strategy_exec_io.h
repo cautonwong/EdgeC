@@ -10,8 +10,10 @@
  *
  * write_product issues exactly one iems_node_write_tag (no retry, split or
  * scaling): rc 0 -> IO_OK, IEMS_WRITE_DENIED_SHADOW (-100) -> IO_DENIED, any
- * other nonzero -> IO_FAILED. Ranges are already validated by the bridge's
- * create; this adapter resolves no names and reads no config.
+ * other nonzero -> IO_FAILED. A dest of 8005 is rejected in auto by the single
+ * PCS sink (c20), so maps must target other product points. Ranges are already
+ * validated by the bridge's create; this adapter resolves no names and reads
+ * no config.
  *
  * The caller keeps storage alive for the whole port lifetime and drives the
  * ports on the thread that calls iems_strategy_exec_tick. The node is
