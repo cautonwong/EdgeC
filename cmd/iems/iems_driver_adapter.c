@@ -119,8 +119,8 @@ static const modbus_map_t s_modbus_points[] = {
     {.key = 261, .tag_id = IEMS_TAG_BATTERY_SOC,       .dense_idx = 7,  .scaler = 1.0f,  .length = 1, .access = 0x01},
     /* v3 config/tag_addr_map.json GRID_METER: ReactivePower 30315, ApparentPower 30319,
      * int/AB/coefficient 10 -> scaler 0.1 kvar/kVA. */
-    {.key = 30315, .tag_id = IEMS_TAG_GRID_REACTIVE_POWER, .dense_idx = 14, .scaler = 0.1f, .length = 1, .access = 0x01},
-    {.key = 30319, .tag_id = IEMS_TAG_GRID_APPARENT_POWER, .dense_idx = 15, .scaler = 0.1f, .length = 1, .access = 0x01},
+    {.key = 30315, .tag_id = IEMS_TAG_GRID_REACTIVE_POWER, .dense_idx = 14, .scaler = 0.1f, .length = 1, .access = 0x01, .read_fc = 0x04, .signed_value = true},
+    {.key = 30319, .tag_id = IEMS_TAG_GRID_APPARENT_POWER, .dense_idx = 15, .scaler = 0.1f, .length = 1, .access = 0x01, .read_fc = 0x04, .signed_value = false},
 };
 static const size_t s_modbus_points_count = sizeof(s_modbus_points) / sizeof(s_modbus_points[0]);
 
@@ -316,6 +316,24 @@ double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id) {
         if (m && m->scaler > 0.0f) return (double)m->scaler;
     }
     return 1.0;
+}
+
+/* 点级读描述工厂：只有点表声明的点位才返回描述；三个描述都是静态存储，
+ * 请求层在总线异步 setup 时才读取，栈对象会悬空。 */
+static const modbus_read_desc_t s_read_desc_fc3_unsigned = {.fc = MODBUS_FC_READ_HOLDING_REGS,
+                                                            .signed_value = false};
+static const modbus_read_desc_t s_read_desc_fc4_unsigned = {.fc = MODBUS_FC_READ_INPUT_REGS,
+                                                            .signed_value = false};
+static const modbus_read_desc_t s_read_desc_fc4_signed = {.fc = MODBUS_FC_READ_INPUT_REGS,
+                                                          .signed_value = true};
+
+const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id) {
+    const modbus_map_t *m = (const modbus_map_t *)iems_lookup_modbus_by_tag(tag_id);
+    if (!m) return NULL;
+    if (m->read_fc == MODBUS_FC_READ_INPUT_REGS) {
+        return m->signed_value ? &s_read_desc_fc4_signed : &s_read_desc_fc4_unsigned;
+    }
+    return &s_read_desc_fc3_unsigned;
 }
 
 /* ==============================================================================

@@ -11,6 +11,7 @@
 
 #include "edge_driver_registry_port.h"
 #include "edge_driver.h"
+#include "modbus_codec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,6 +80,10 @@ int iems_driver_protocol_from_config(const char *token, char out[16]);
  *   raw×scaler。读路径乘它、写路径除以它，两者互逆，TCP/RTU 不按协议分叉。 */
 uint32_t iems_driver_adapter_native_id(const char *proto, uint32_t tag_id);
 double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id);
+
+/* 点级 Modbus 读描述。返回三个静态常量之一（FC3-u / FC4-u / FC4-s）；
+ * 未知或非 Modbus 点位返回 NULL。静态存储必须覆盖异步 setup 的生命周期。 */
+const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id);
 
 /**
  * @brief IEMS 本地测点到 DataHub 影子槽位的 O(1) 稠密映射函数

@@ -306,11 +306,11 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     pipe_msg_t sentinel;
     pipe_msg_init_scalar(&sentinel, SENTINEL_TAG, 321.5, uv_hrtime());
     assert_int_equal(datahub_publish(hub, &sentinel), 0);
-    /* The golden buses are not connected in this test, so seed the four
+    /* The golden buses are not connected in this test, so seed the six
      * samples the beat reads; uv_hrtime and sched_mono_now share one clock. */
-    const uint32_t tags[4] = {1003u, 8001u, 4003u, 4001u};
-    const double values[4] = {10000.0, 2000.0, -3.0, 50.0};
-    for (size_t i = 0; i < 4u; i++) {
+    const uint32_t tags[6] = {1003u, 8001u, 4003u, 4001u, 1005u, 1006u};
+    const double values[6] = {10000.0, 2000.0, -3.0, 50.0, 3.0, 10.44};
+    for (size_t i = 0; i < 6u; i++) {
         pipe_msg_t sample;
         pipe_msg_init_scalar(&sample, tags[i], values[i], uv_hrtime());
         assert_int_equal(datahub_publish(hub, &sample), 0);
@@ -333,13 +333,18 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     assert_non_null(line);
     const char *fields = strstr(line, "grid=");
     assert_non_null(fields);
-    double grid = 0.0, pv = 0.0, batt = 0.0, soc = 0.0;
-    assert_int_equal(sscanf(fields, "grid=%lf pv=%lf batt=%lf soc=%lf", &grid, &pv, &batt, &soc),
-                     4);
+    double grid = 0.0, pv = 0.0, batt = 0.0, soc = 0.0, q = 0.0, s = 0.0, pf = 0.0;
+    assert_int_equal(sscanf(fields, "grid=%lf pv=%lf batt=%lf soc=%lf q=%lf s=%lf pf=%lf", &grid,
+                            &pv, &batt, &soc, &q, &s, &pf),
+                     7);
     assert_float_equal(grid, 10.0, EPS);
     assert_float_equal(pv, 2.0, EPS);
     assert_float_equal(batt, -3.0, EPS);
     assert_float_equal(soc, 50.0, EPS);
+    assert_double_equal(q, 3.0, EPS);
+    assert_double_equal(s, 10.44, EPS);
+    /* The log prints three decimals, so the check carries the log precision. */
+    assert_double_equal(pf, 10.0 / 10.44, 1e-3);
     free(observed);
 
     assert_true(obs->counters.sample_ok >= 1);

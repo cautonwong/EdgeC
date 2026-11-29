@@ -43,10 +43,12 @@
 #define PV_TAG 8001u
 #define BATT_TAG 4003u
 #define SOC_TAG 4001u
+#define GRID_Q_TAG 1005u
+#define GRID_S_TAG 1006u
 #define SENTINEL_TAG 8005u
 
 typedef struct {
-    double grid, pv, batt, soc;
+    double grid, pv, batt, soc, q, s;
     uint32_t fail_tag; /* 0 = no failure */
     uint8_t quality;
     uint64_t ts_ms;
@@ -62,6 +64,8 @@ static int fake_read(void *ctx, uint32_t tag_id, iems_sample_raw_t *out) {
     else if (tag_id == PV_TAG) value = f->pv;
     else if (tag_id == BATT_TAG) value = f->batt;
     else if (tag_id == SOC_TAG) value = f->soc;
+    else if (tag_id == GRID_Q_TAG) value = f->q;
+    else if (tag_id == GRID_S_TAG) value = f->s;
     *out = (iems_sample_raw_t){
         .rc = 0,
         .type = (uint8_t)PIPEMSG_TYPE_SCALAR,
@@ -92,7 +96,8 @@ static int setup(void **state) {
     assert_int_equal(datahub_init(&f->hub, &f->loop, f->shm_name, 64, 9216, NULL, 0, NULL, NULL,
                                   NULL),
                      0);
-    f->fake = (fake_port_t){.grid = 10000.0, .pv = 2000.0, .batt = -3.0, .soc = 50.0};
+    f->fake = (fake_port_t){
+        .grid = 10000.0, .pv = 2000.0, .batt = -3.0, .soc = 50.0, .q = 3.0, .s = 10.44};
     iems_coordinator_init(&f->coord, 630.0, 500.0);
     iems_strategy_host_config_t hc = {.coord = &f->coord, .beat_ms = 100u};
     const char *err = NULL;
@@ -145,7 +150,10 @@ static void test_a1_normal_tick(void **state) {
     assert_float_equal(res.tick.p_load_kw, 9.0, EPS);
     assert_float_equal(res.tick.soc_pct, 50.0, EPS);
     assert_float_equal(res.tick.p_ev_kw, 0.0, EPS);
-    assert_float_equal(res.tick.grid_q_kvar, 0.0, EPS);
+    assert_double_equal(res.tick.grid_q_kvar, 3.0, EPS);
+    assert_double_equal(res.tick.grid_s_kva, 10.44, EPS);
+    assert_double_equal(res.tick.grid_pf, 10.0 / 10.44, EPS);
+    assert_int_equal(f->fake.reads, 6);
     assert_true(res.tick.grid_online);
     assert_true(res.tick.all_online);
     assert_true(res.tick.any_pcs_online);
@@ -162,6 +170,24 @@ static void test_a1_normal_tick(void **state) {
            res.tick.p_grid_kw, res.tick.p_pv_kw, res.tick.p_load_kw, res.tick.soc_pct,
            (int)res.tick.grid_online, (int)res.tick.all_online, (int)res.tick.any_pcs_online,
            (unsigned long long)res.output.ts_ms);
+}
+
+/* D4: the default cfg carries all six tags and the v3 q/s coefficient. */
+static void test_default_cfg_six_channels(void **state) {
+    (void)state;
+    const iems_sample_cfg_t cfg = iems_observe_sample_cfg_default();
+    assert_int_equal(cfg.grid_power.tag_id, GRID_TAG);
+    assert_int_equal(cfg.pv_power.tag_id, PV_TAG);
+    assert_int_equal(cfg.battery_power.tag_id, BATT_TAG);
+    assert_int_equal(cfg.battery_soc.tag_id, SOC_TAG);
+    assert_int_equal(cfg.grid_reactive_power.tag_id, GRID_Q_TAG);
+    assert_int_equal(cfg.grid_apparent_power.tag_id, GRID_S_TAG);
+    assert_float_equal(cfg.grid_reactive_power.scale, 1.0, EPS);
+    assert_float_equal(cfg.grid_apparent_power.scale, 1.0, EPS);
+    assert_false(cfg.grid_reactive_power.invert);
+    assert_false(cfg.grid_apparent_power.invert);
+    printf("default cfg tags 1003/8001/4003/4001/1005/1006 scales q=%.1f s=%.1f\n",
+           cfg.grid_reactive_power.scale, cfg.grid_apparent_power.scale);
 }
 
 static void test_a2_log_cadence(void **state) {
@@ -377,6 +403,12 @@ static void test_a9_init_and_tick_guards(void **state) {
     iems_sample_cfg_t bad_tag = cfg;
     bad_tag.battery_soc.tag_id = 0;
     assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_tag), IEMS_OBSERVE_BAD_INPUT);
+    iems_sample_cfg_t bad_q = cfg;
+    bad_q.grid_reactive_power.tag_id = 0;
+    assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_q), IEMS_OBSERVE_BAD_INPUT);
+    iems_sample_cfg_t bad_s = cfg;
+    bad_s.grid_apparent_power.tag_id = 0;
+    assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_s), IEMS_OBSERVE_BAD_INPUT);
     assert_memory_equal(&probe, &probe_sentinel, sizeof(probe));
 
     iems_observe_result_t out;
@@ -457,6 +489,8 @@ static void test_adapter_quality(void **state) {
     publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
     publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
     publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
+    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
     assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
@@ -475,6 +509,8 @@ static void test_adapter_type(void **state) {
     publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
     publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
     publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
+    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
     assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
@@ -492,6 +528,8 @@ static void test_adapter_tag(void **state) {
     publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
     publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
     publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
+    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
     assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
@@ -503,6 +541,7 @@ static void test_adapter_tag(void **state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_a1_normal_tick, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_default_cfg_six_channels, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a2_log_cadence, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a3_sample_read_failure_skips_host, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a4_sample_validation, setup, teardown),

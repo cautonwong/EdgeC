@@ -1,18 +1,23 @@
 /**
  * @file test_iems_strategy_samples.c
- * @brief P5-03b c10a-s1: sample validation and strategy tick construction.
+ * @brief P5-03b c18b: six-channel sample validation and tick construction.
  *
  * Expected values come from the ticket's five-column spec, never from a run of
  * iems_strategy_samples.c. Hand calculations:
- * A1: grid 100300 W * 0.001 = 100.3 kW, pv 50000 W * 0.001 = 50 kW, battery
+ * A1: grid 10000 W * 0.001 = 10 kW, pv 50000 W * 0.001 = 50 kW, battery
  *   10 kW * 1.0 = 10 kW, SOC 55 % * 1.0 = 55, EV 5 kW -> load =
- *   100.3 + 50 + 10 - 5 = 155.3 kW.
- * A5: no clamp, so backfeed stays negative: -200 + 10 - 5 - 2 = -197 kW.
- * A3/A4: age == max_age and now == ts are accepted; age + 1 and ts > now are
+ *   10 + 50 + 10 - 5 = 65 kW. q 30 * 0.1 = 3 kvar, s 104.4 * 0.1 = 10.44 kVA,
+ *   pf = 10 / 10.44 = 0.9578544.
+ * A2: grid p -10 kW, q -30 * 0.1 = -3 kvar, s 104.4 * 0.1 = 10.44 kVA ->
+ *   pf = -10 / 10.44 = -0.9578544. The pf sign follows grid P (pf = p / s),
+ *   so positive P with negative q stays positive; q keeps its own sign.
+ * A3: s = 0 -> pf = 0, no division.
+ * A5: no clamp of load, so backfeed stays negative: -200 + 10 - 5 - 2 = -197 kW.
+ * A4: age == max_age and now == ts are accepted; age + 1 and ts > now are
  *   rejected; minute UINT16_MAX is forwarded unchanged.
  *
  * The file also holds the independent reference for the A7 property loop: it
- * re-derives validity and every output field from the spec above.
+ * re-derives validity, q/s/pf and every output field from the spec above.
  */
 
 #include <cmocka.h>
@@ -31,14 +36,25 @@
 #define TAG_PV 8001u
 #define TAG_BATTERY_POWER 4003u
 #define TAG_BATTERY_SOC 4001u
+#define TAG_GRID_Q 1005u
+#define TAG_GRID_S 1006u
 #define NOW_MS 1000000ULL
 #define MAX_AGE_MS 3000ULL
 #define EPS 1e-9
 #define OUT_FILL 0xA5
 
 static void assert_close(double actual, double expected) {
+    if (!isfinite(actual) || fabs(actual - expected) > EPS * fmax(1.0, fabs(expected))) {
+        print_message("close failed: actual=%.12f expected=%.12f\n", actual, expected);
+    }
     assert_true(isfinite(actual));
     assert_true(fabs(actual - expected) <= EPS * fmax(1.0, fabs(expected)));
+}
+
+static double clamp_ref(double value) {
+    if (value > 1.0) return 1.0;
+    if (value < -1.0) return -1.0;
+    return value;
 }
 
 static iems_sample_cfg_t valid_cfg(void) {
@@ -50,18 +66,22 @@ static iems_sample_cfg_t valid_cfg(void) {
         (iems_sample_channel_t){.scale = 1.0, .invert = false, .tag_id = TAG_BATTERY_POWER};
     cfg.battery_soc =
         (iems_sample_channel_t){.scale = 1.0, .invert = false, .tag_id = TAG_BATTERY_SOC};
+    cfg.grid_reactive_power =
+        (iems_sample_channel_t){.scale = 0.1, .invert = false, .tag_id = TAG_GRID_Q};
+    cfg.grid_apparent_power =
+        (iems_sample_channel_t){.scale = 0.1, .invert = false, .tag_id = TAG_GRID_S};
     cfg.max_age_ms = MAX_AGE_MS;
     return cfg;
 }
 
-static void fill_raw(iems_sample_raw_t raw[4], const iems_sample_cfg_t *cfg, uint64_t now_ms) {
-    memset(raw, 0, 4u * sizeof raw[0]);
+static void fill_raw(iems_sample_raw_t raw[6], const iems_sample_cfg_t *cfg, uint64_t now_ms) {
+    memset(raw, 0, 6u * sizeof raw[0]);
     raw[0] = (iems_sample_raw_t){.rc = 0,
                                  .type = (uint8_t)PIPEMSG_TYPE_SCALAR,
                                  .tag_id = cfg->grid_power.tag_id,
                                  .quality = 0,
                                  .ts_ms = now_ms - 500u,
-                                 .value = 100300.0};
+                                 .value = 10000.0};
     raw[1] = (iems_sample_raw_t){.rc = 0,
                                  .type = (uint8_t)PIPEMSG_TYPE_SCALAR,
                                  .tag_id = cfg->pv_power.tag_id,
@@ -80,12 +100,24 @@ static void fill_raw(iems_sample_raw_t raw[4], const iems_sample_cfg_t *cfg, uin
                                  .quality = 0,
                                  .ts_ms = now_ms - 500u,
                                  .value = 55.0};
+    raw[4] = (iems_sample_raw_t){.rc = 0,
+                                 .type = (uint8_t)PIPEMSG_TYPE_SCALAR,
+                                 .tag_id = cfg->grid_reactive_power.tag_id,
+                                 .quality = 0,
+                                 .ts_ms = now_ms - 500u,
+                                 .value = 30.0};
+    raw[5] = (iems_sample_raw_t){.rc = 0,
+                                 .type = (uint8_t)PIPEMSG_TYPE_SCALAR,
+                                 .tag_id = cfg->grid_apparent_power.tag_id,
+                                 .quality = 0,
+                                 .ts_ms = now_ms - 500u,
+                                 .value = 104.4};
 }
 
 static void assert_tick_fields(const iems_strategy_host_tick_t *out, uint64_t now_ms,
                                uint16_t minute_of_day, double grid_kw, double pv_kw, double load_kw,
-                               double ev_kw, double soc_pct, bool grid_online, bool all_online,
-                               bool any_pcs_online) {
+                               double ev_kw, double soc_pct, double q_kvar, double s_kva,
+                               double grid_pf, bool all_online, bool any_pcs_online) {
     assert_true(out->now_ms == now_ms);
     assert_true(out->minute_of_day == minute_of_day);
     assert_close(out->p_grid_kw, grid_kw);
@@ -93,10 +125,12 @@ static void assert_tick_fields(const iems_strategy_host_tick_t *out, uint64_t no
     assert_close(out->p_load_kw, load_kw);
     assert_close(out->p_ev_kw, ev_kw);
     assert_close(out->soc_pct, soc_pct);
-    assert_close(out->grid_q_kvar, 0.0);
-    assert_close(out->grid_pf, 0.0);
-    assert_close(out->grid_s_kva, 0.0);
-    assert_true(out->grid_online == grid_online);
+    assert_close(out->grid_q_kvar, q_kvar);
+    assert_close(out->grid_s_kva, s_kva);
+    assert_close(out->grid_pf, grid_pf);
+    /* Six fresh samples is the only way build succeeds, so a built tick is
+     * always online for the three grid channels. */
+    assert_true(out->grid_online);
     assert_true(out->all_online == all_online);
     assert_true(out->any_pcs_online == any_pcs_online);
     assert_close(out->q_avail_kvar, 0.0);
@@ -111,68 +145,110 @@ static void assert_tick_fields(const iems_strategy_host_tick_t *out, uint64_t no
 static void test_a1_normal(void **state) {
     (void)state;
     const iems_sample_cfg_t cfg = valid_cfg();
-    iems_sample_raw_t raw[4];
+    iems_sample_raw_t raw[6];
     fill_raw(raw, &cfg, NOW_MS);
     iems_strategy_host_tick_t out;
     memset(&out, 0, sizeof out);
 
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 600, true, false, true, 5.0, &out),
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 600, false, true, 5.0, &out),
                      IEMS_SAMPLES_OK);
-    assert_tick_fields(&out, NOW_MS, 600, 100.3, 50.0, 155.3, 5.0, 55.0, true, false, true);
+    assert_tick_fields(&out, NOW_MS, 600, 10.0, 50.0, 65.0, 5.0, 55.0, 3.0, 10.44, 10.0 / 10.44,
+                       false, true);
 
     iems_strategy_host_tick_t again;
     memset(&again, 0, sizeof again);
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 600, true, false, true, 5.0, &again),
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 600, false, true, 5.0, &again),
                      IEMS_SAMPLES_OK);
     assert_memory_equal(&out, &again, sizeof out);
 }
 
-static void test_a2_invert_and_scale(void **state) {
+static void test_a2_q_sign_and_pf(void **state) {
     (void)state;
     iems_sample_cfg_t cfg = valid_cfg();
-    iems_sample_raw_t raw[4];
+    iems_sample_raw_t raw[6];
     iems_strategy_host_tick_t out;
     fill_raw(raw, &cfg, NOW_MS);
 
-    /* A positive wire value with invert flips to -100.3 kW. */
-    cfg.grid_power.invert = true;
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, true, 0.0, &out),
+    /* A2: p = -10 kW, q = -3 kvar, s = 10.44 kVA -> pf = -0.958. The formula
+     * is pf = clamp(p / s), so the sign follows grid P; q keeps its own sign. */
+    raw[0].value = -10000.0;
+    raw[4].value = -30.0;
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
                      IEMS_SAMPLES_OK);
-    assert_close(out.p_grid_kw, -100.3);
+    assert_close(out.p_grid_kw, -10.0);
+    assert_close(out.grid_q_kvar, -3.0);
+    assert_close(out.grid_s_kva, 10.44);
+    assert_close(out.grid_pf, -10.0 / 10.44);
 
-    /* invert=false leaves the caller's negative value negative. */
-    cfg.grid_power.invert = false;
-    raw[0].value = -100300.0;
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, true, 0.0, &out),
+    /* Positive P with negative q stays positive: q does not flip the pf sign. */
+    raw[0].value = 10000.0;
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
                      IEMS_SAMPLES_OK);
-    assert_close(out.p_grid_kw, -100.3);
+    assert_close(out.grid_pf, 10.0 / 10.44);
 
-    /* scale 1.0 passes the value through unchanged (caller responsibility). */
+    /* invert flips a wire value; scale 1.0 passes the value through. */
     fill_raw(raw, &cfg, NOW_MS);
-    cfg.pv_power.scale = 1.0;
-    raw[1].value = 50.0;
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, true, 0.0, &out),
+    cfg.grid_reactive_power.invert = true;
+    cfg.grid_reactive_power.scale = 1.0;
+    raw[4].value = 3.0;
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
                      IEMS_SAMPLES_OK);
-    assert_close(out.p_pv_kw, 50.0);
+    assert_close(out.grid_q_kvar, -3.0);
 }
 
-static void expect_invalid(const iems_sample_cfg_t *cfg, const iems_sample_raw_t raw[4],
+/* p/s above 1 is clamped both ways; s <= 0 gives pf 0 instead of a division. */
+static void test_a2_pf_clamp_and_zero_s(void **state) {
+    (void)state;
+    const iems_sample_cfg_t cfg = valid_cfg();
+    iems_sample_raw_t raw[6];
+    iems_strategy_host_tick_t out;
+    fill_raw(raw, &cfg, NOW_MS);
+
+    raw[0].value = 12000.0; /* 12 kW over 10.44 kVA -> clamped to 1 */
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
+                     IEMS_SAMPLES_OK);
+    assert_close(out.grid_pf, 1.0);
+
+    raw[0].value = -12000.0;
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
+                     IEMS_SAMPLES_OK);
+    assert_close(out.grid_pf, -1.0);
+
+    /* A3: s = 0 is not a division by zero. */
+    raw[0].value = 10000.0;
+    raw[5].value = 0.0;
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
+                     IEMS_SAMPLES_OK);
+    assert_close(out.grid_s_kva, 0.0);
+    assert_close(out.grid_pf, 0.0);
+    assert_close(out.grid_q_kvar, 3.0);
+
+    /* Negative s from an inverted channel is not a valid magnitude: pf 0. */
+    raw[5].value = 104.4;
+    iems_sample_cfg_t inverted = cfg;
+    inverted.grid_apparent_power.invert = true;
+    assert_int_equal(iems_samples_build(&inverted, raw, NOW_MS, 0, true, true, 0.0, &out),
+                     IEMS_SAMPLES_OK);
+    assert_close(out.grid_s_kva, -10.44);
+    assert_close(out.grid_pf, 0.0);
+}
+
+static void expect_invalid(const iems_sample_cfg_t *cfg, const iems_sample_raw_t raw[6],
                            uint64_t now_ms, uint16_t minute_of_day, double p_ev_kw) {
     iems_strategy_host_tick_t out;
     iems_strategy_host_tick_t before;
     memset(&out, OUT_FILL, sizeof out);
     before = out;
-    assert_int_equal(
-        iems_samples_build(cfg, raw, now_ms, minute_of_day, true, false, true, p_ev_kw, &out),
-        IEMS_SAMPLES_INVALID);
+    assert_int_equal(iems_samples_build(cfg, raw, now_ms, minute_of_day, true, false, p_ev_kw, &out),
+                     IEMS_SAMPLES_INVALID);
     assert_memory_equal(&out, &before, sizeof out);
 }
 
-static void test_a3_validation_matrix(void **state) {
+static void test_a4_validation_matrix(void **state) {
     (void)state;
     const iems_sample_cfg_t base = valid_cfg();
-    iems_sample_raw_t raw[4];
-    iems_sample_raw_t r[4];
+    iems_sample_raw_t raw[6];
+    iems_sample_raw_t r[6];
     iems_sample_cfg_t cfg;
     fill_raw(raw, &base, NOW_MS);
 
@@ -188,9 +264,16 @@ static void test_a3_validation_matrix(void **state) {
     r[0].tag_id = TAG_PV;
     expect_invalid(&base, r, NOW_MS, 600, 5.0);
 
-    for (size_t i = 0; i < 4u; ++i) {
+    for (size_t i = 0; i < 6u; ++i) {
         memcpy(r, raw, sizeof r);
         r[i].quality = 1;
+        expect_invalid(&base, r, NOW_MS, 600, 5.0);
+    }
+
+    /* A4: a stale q or s sample fails the whole beat, no fabricated zero. */
+    for (size_t i = 4; i < 6u; ++i) {
+        memcpy(r, raw, sizeof r);
+        r[i].ts_ms = NOW_MS - MAX_AGE_MS - 1u;
         expect_invalid(&base, r, NOW_MS, 600, 5.0);
     }
 
@@ -226,6 +309,14 @@ static void test_a3_validation_matrix(void **state) {
     cfg.battery_soc.tag_id = 0;
     expect_invalid(&cfg, raw, NOW_MS, 600, 5.0);
 
+    cfg = base;
+    cfg.grid_reactive_power.tag_id = 0;
+    expect_invalid(&cfg, raw, NOW_MS, 600, 5.0);
+
+    cfg = base;
+    cfg.grid_apparent_power.tag_id = 0;
+    expect_invalid(&cfg, raw, NOW_MS, 600, 5.0);
+
     expect_invalid(&base, raw, 0, 600, 5.0);
     expect_invalid(&base, raw, NOW_MS, 1440, 5.0);
 
@@ -233,35 +324,35 @@ static void test_a3_validation_matrix(void **state) {
     iems_strategy_host_tick_t before;
     memset(&out, OUT_FILL, sizeof out);
     before = out;
-    assert_int_equal(iems_samples_build(NULL, raw, NOW_MS, 600, true, false, true, 5.0, &out),
+    assert_int_equal(iems_samples_build(NULL, raw, NOW_MS, 600, true, false, 5.0, &out),
                      IEMS_SAMPLES_INVALID);
     assert_memory_equal(&out, &before, sizeof out);
-    assert_int_equal(iems_samples_build(&base, NULL, NOW_MS, 600, true, false, true, 5.0, &out),
+    assert_int_equal(iems_samples_build(&base, NULL, NOW_MS, 600, true, false, 5.0, &out),
                      IEMS_SAMPLES_INVALID);
     assert_memory_equal(&out, &before, sizeof out);
-    assert_int_equal(iems_samples_build(&base, raw, NOW_MS, 600, true, false, true, 5.0, NULL),
+    assert_int_equal(iems_samples_build(&base, raw, NOW_MS, 600, true, false, 5.0, NULL),
                      IEMS_SAMPLES_INVALID);
 }
 
 static void test_a4_boundaries(void **state) {
     (void)state;
     const iems_sample_cfg_t cfg = valid_cfg();
-    iems_sample_raw_t raw[4];
+    iems_sample_raw_t raw[6];
     iems_strategy_host_tick_t out;
 
     fill_raw(raw, &cfg, NOW_MS);
-    for (size_t i = 0; i < 4u; ++i) raw[i].ts_ms = NOW_MS - MAX_AGE_MS;
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 1439, true, true, true, 0.0, &out),
+    for (size_t i = 0; i < 6u; ++i) raw[i].ts_ms = NOW_MS - MAX_AGE_MS;
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 1439, true, true, 0.0, &out),
                      IEMS_SAMPLES_OK);
     assert_true(out.minute_of_day == 1439);
 
     fill_raw(raw, &cfg, NOW_MS);
-    for (size_t i = 0; i < 4u; ++i) raw[i].ts_ms = NOW_MS;
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, true, 0.0, &out),
+    for (size_t i = 0; i < 6u; ++i) raw[i].ts_ms = NOW_MS;
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 0, true, true, 0.0, &out),
                      IEMS_SAMPLES_OK);
 
     fill_raw(raw, &cfg, NOW_MS);
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, UINT16_MAX, true, true, true, 0.0, &out),
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, UINT16_MAX, true, true, 0.0, &out),
                      IEMS_SAMPLES_OK);
     assert_true(out.minute_of_day == UINT16_MAX);
 }
@@ -269,29 +360,30 @@ static void test_a4_boundaries(void **state) {
 static void test_a5_negative_load(void **state) {
     (void)state;
     const iems_sample_cfg_t cfg = valid_cfg();
-    iems_sample_raw_t raw[4];
+    iems_sample_raw_t raw[6];
     iems_strategy_host_tick_t out;
     fill_raw(raw, &cfg, NOW_MS);
     raw[0].value = -200000.0; /* -200 kW backfeed */
     raw[1].value = 10000.0;   /* 10 kW pv */
     raw[2].value = -5.0;      /* -5 kW battery */
     raw[3].value = 40.0;
-    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 600, true, true, true, 2.0, &out),
+    assert_int_equal(iems_samples_build(&cfg, raw, NOW_MS, 600, true, true, 2.0, &out),
                      IEMS_SAMPLES_OK);
-    assert_tick_fields(&out, NOW_MS, 600, -200.0, 10.0, -197.0, 2.0, 40.0, true, true, true);
+    assert_tick_fields(&out, NOW_MS, 600, -200.0, 10.0, -197.0, 2.0, 40.0, 3.0, 10.44, -1.0, true,
+                       true);
 }
 
 typedef struct {
     int calls;
     int fail_at;
-    uint32_t tags[4];
-    iems_sample_raw_t samples[4];
+    uint32_t tags[6];
+    iems_sample_raw_t samples[6];
 } fake_port_t;
 
 static int fake_read(void *ctx, uint32_t tag_id, iems_sample_raw_t *out) {
     fake_port_t *fake = ctx;
     const int index = fake->calls;
-    assert_true(index < 4);
+    assert_true(index < 6);
     fake->tags[index] = tag_id;
     fake->calls = index + 1;
     if (index == fake->fail_at) return -7;
@@ -302,7 +394,7 @@ static int fake_read(void *ctx, uint32_t tag_id, iems_sample_raw_t *out) {
 static void test_a6_read_port(void **state) {
     (void)state;
     const iems_sample_cfg_t cfg = valid_cfg();
-    iems_sample_raw_t expected[4];
+    iems_sample_raw_t expected[6];
     fill_raw(expected, &cfg, NOW_MS);
 
     fake_port_t fake;
@@ -310,20 +402,24 @@ static void test_a6_read_port(void **state) {
     fake.fail_at = -1;
     memcpy(fake.samples, expected, sizeof expected);
     iems_sample_read_port_t port = {.read = fake_read, .ctx = &fake};
-    iems_sample_raw_t got[4];
+    iems_sample_raw_t got[6];
 
     assert_int_equal(iems_samples_read(&port, &cfg, got), IEMS_SAMPLES_OK);
-    assert_int_equal(fake.calls, 4);
+    assert_int_equal(fake.calls, 6);
     assert_true(fake.tags[0] == TAG_GRID);
     assert_true(fake.tags[1] == TAG_PV);
     assert_true(fake.tags[2] == TAG_BATTERY_POWER);
     assert_true(fake.tags[3] == TAG_BATTERY_SOC);
+    assert_true(fake.tags[4] == TAG_GRID_Q);
+    assert_true(fake.tags[5] == TAG_GRID_S);
     assert_memory_equal(got, expected, sizeof expected);
 
     iems_strategy_host_tick_t tick;
-    assert_int_equal(iems_samples_build(&cfg, got, NOW_MS, 600, true, false, true, 5.0, &tick),
+    assert_int_equal(iems_samples_build(&cfg, got, NOW_MS, 600, false, true, 5.0, &tick),
                      IEMS_SAMPLES_OK);
-    assert_close(tick.p_load_kw, 155.3);
+    assert_close(tick.p_load_kw, 65.0);
+    assert_close(tick.grid_q_kvar, 3.0);
+    assert_close(tick.grid_pf, 10.0 / 10.44);
 
     fake.calls = 0;
     fake.fail_at = 1;
@@ -331,6 +427,14 @@ static void test_a6_read_port(void **state) {
     assert_int_equal(iems_samples_read(&port, &cfg, got), IEMS_SAMPLES_INVALID);
     assert_int_equal(fake.calls, 2);
     assert_int_equal(got[1].rc, -7);
+
+    /* A failed q read stops before s. */
+    fake.calls = 0;
+    fake.fail_at = 4;
+    memset(got, 0, sizeof got);
+    assert_int_equal(iems_samples_read(&port, &cfg, got), IEMS_SAMPLES_INVALID);
+    assert_int_equal(fake.calls, 5);
+    assert_int_equal(got[4].rc, -7);
 
     assert_int_equal(iems_samples_read(NULL, &cfg, got), IEMS_SAMPLES_INVALID);
     assert_int_equal(iems_samples_read(&port, NULL, got), IEMS_SAMPLES_INVALID);
@@ -363,7 +467,7 @@ static bool ref_channel_ok(const iems_sample_channel_t *ch, const iems_sample_ra
            raw->ts_ms <= now_ms && now_ms - raw->ts_ms <= max_age_ms && isfinite(raw->value);
 }
 
-static bool ref_ok(const iems_sample_cfg_t *cfg, const iems_sample_raw_t raw[4], uint64_t now_ms,
+static bool ref_ok(const iems_sample_cfg_t *cfg, const iems_sample_raw_t raw[6], uint64_t now_ms,
                    uint16_t minute_of_day, double p_ev_kw) {
     if (now_ms == 0u || (minute_of_day > 1439u && minute_of_day != UINT16_MAX) ||
         cfg->max_age_ms == 0u) {
@@ -373,7 +477,9 @@ static bool ref_ok(const iems_sample_cfg_t *cfg, const iems_sample_raw_t raw[4],
     return ref_channel_ok(&cfg->grid_power, &raw[0], now_ms, cfg->max_age_ms) &&
            ref_channel_ok(&cfg->pv_power, &raw[1], now_ms, cfg->max_age_ms) &&
            ref_channel_ok(&cfg->battery_power, &raw[2], now_ms, cfg->max_age_ms) &&
-           ref_channel_ok(&cfg->battery_soc, &raw[3], now_ms, cfg->max_age_ms);
+           ref_channel_ok(&cfg->battery_soc, &raw[3], now_ms, cfg->max_age_ms) &&
+           ref_channel_ok(&cfg->grid_reactive_power, &raw[4], now_ms, cfg->max_age_ms) &&
+           ref_channel_ok(&cfg->grid_apparent_power, &raw[5], now_ms, cfg->max_age_ms);
 }
 
 static void test_a7_property(void **state) {
@@ -381,10 +487,12 @@ static void test_a7_property(void **state) {
     for (int iter = 0; iter < 10000; ++iter) {
         iems_sample_cfg_t cfg;
         memset(&cfg, 0, sizeof cfg);
-        const uint32_t tags[4] = {TAG_GRID, TAG_PV, TAG_BATTERY_POWER, TAG_BATTERY_SOC};
-        iems_sample_channel_t *channels[4] = {&cfg.grid_power, &cfg.pv_power, &cfg.battery_power,
-                                              &cfg.battery_soc};
-        for (int c = 0; c < 4; ++c) {
+        const uint32_t tags[6] = {TAG_GRID, TAG_PV,        TAG_BATTERY_POWER,
+                                  TAG_BATTERY_SOC, TAG_GRID_Q, TAG_GRID_S};
+        iems_sample_channel_t *channels[6] = {&cfg.grid_power,           &cfg.pv_power,
+                                              &cfg.battery_power,        &cfg.battery_soc,
+                                              &cfg.grid_reactive_power, &cfg.grid_apparent_power};
+        for (int c = 0; c < 6; ++c) {
             switch (rnd64() % 8u) {
                 case 0:
                     channels[c]->tag_id = 0u;
@@ -402,9 +510,9 @@ static void test_a7_property(void **state) {
         cfg.max_age_ms = (rnd64() % 16u == 0u) ? 0u : 1u + rnd64() % 5000u;
         const uint64_t now_ms = (rnd64() % 32u == 0u) ? 0u : 1u + rnd64() % 10000000u;
 
-        iems_sample_raw_t raw[4];
+        iems_sample_raw_t raw[6];
         memset(raw, 0, sizeof raw);
-        for (int c = 0; c < 4; ++c) {
+        for (int c = 0; c < 6; ++c) {
             raw[c].rc = (rnd64() % 8u == 0u) ? (int32_t)(rnd64() % 5u) + 1 : 0;
             raw[c].type = (uint8_t)((rnd64() % 8u == 0u) ? PIPEMSG_TYPE_REF : PIPEMSG_TYPE_SCALAR);
             raw[c].tag_id = (rnd64() % 8u == 0u) ? channels[c]->tag_id + 1u : channels[c]->tag_id;
@@ -468,7 +576,6 @@ static void test_a7_property(void **state) {
                 minute_of_day = (uint16_t)(rnd64() % 1440u);
                 break;
         }
-        const bool grid_online = (rnd64() & 1u) != 0u;
         const bool all_online = (rnd64() & 1u) != 0u;
         const bool any_pcs_online = (rnd64() & 1u) != 0u;
 
@@ -478,8 +585,8 @@ static void test_a7_property(void **state) {
         before = out;
         const bool want_ok = ref_ok(&cfg, raw, now_ms, minute_of_day, p_ev_kw);
         const iems_samples_status_t got =
-            iems_samples_build(&cfg, raw, now_ms, minute_of_day, grid_online, all_online,
-                               any_pcs_online, p_ev_kw, &out);
+            iems_samples_build(&cfg, raw, now_ms, minute_of_day, all_online, any_pcs_online, p_ev_kw,
+                               &out);
         assert_int_equal(got, want_ok ? IEMS_SAMPLES_OK : IEMS_SAMPLES_INVALID);
         if (!want_ok) {
             assert_memory_equal(&out, &before, sizeof out);
@@ -488,18 +595,22 @@ static void test_a7_property(void **state) {
         const double grid_kw = scaled_ref(&cfg.grid_power, raw[0].value);
         const double pv_kw = scaled_ref(&cfg.pv_power, raw[1].value);
         const double battery_kw = scaled_ref(&cfg.battery_power, raw[2].value);
+        const double q_kvar = scaled_ref(&cfg.grid_reactive_power, raw[4].value);
+        const double s_kva = scaled_ref(&cfg.grid_apparent_power, raw[5].value);
+        const double grid_pf = s_kva > 0.0 ? clamp_ref(grid_kw / s_kva) : 0.0;
         assert_tick_fields(&out, now_ms, minute_of_day, grid_kw, pv_kw,
                            grid_kw + pv_kw + battery_kw - p_ev_kw, p_ev_kw,
-                           scaled_ref(&cfg.battery_soc, raw[3].value), grid_online, all_online,
-                           any_pcs_online);
+                           scaled_ref(&cfg.battery_soc, raw[3].value), q_kvar, s_kva, grid_pf,
+                           all_online, any_pcs_online);
     }
 }
 
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_a1_normal),
-        cmocka_unit_test(test_a2_invert_and_scale),
-        cmocka_unit_test(test_a3_validation_matrix),
+        cmocka_unit_test(test_a2_q_sign_and_pf),
+        cmocka_unit_test(test_a2_pf_clamp_and_zero_s),
+        cmocka_unit_test(test_a4_validation_matrix),
         cmocka_unit_test(test_a4_boundaries),
         cmocka_unit_test(test_a5_negative_load),
         cmocka_unit_test(test_a6_read_port),

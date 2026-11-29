@@ -1,17 +1,18 @@
 /**
  * @file iems_strategy_samples.h
- * @brief P5-03b c10a-s1: validate the four DataHub samples and build one
+ * @brief P5-03b c18b: validate the six DataHub samples and build one
  * strategy tick.
  *
- * The 100 ms strategy beat re-reads four points that update once per second:
- * GRID_POWER 1003, SOLAR_POWER 8001, BATTERY_POWER 4003 and BATTERY_SOC 4001.
- * This module is the sampling boundary: it validates rc, type, tag, quality,
- * timestamp, age and finiteness itself, then converts by channel and derives
- * the load for iems_strategy_host_tick_t.
+ * The 100 ms strategy beat re-reads six points that update once per second:
+ * GRID_POWER 1003, SOLAR_POWER 8001, BATTERY_POWER 4003, BATTERY_SOC 4001,
+ * GRID_REACTIVE_POWER 1005 and GRID_APPARENT_POWER 1006. This module is the
+ * sampling boundary: it validates rc, type, tag, quality, timestamp, age and
+ * finiteness itself, then converts by channel and derives the load and the
+ * grid power factor for iems_strategy_host_tick_t.
  *
  * Validation. cfg, raw and out must be non-NULL; now_ms > 0; minute_of_day in
  * 0..1439 or UINT16_MAX (invalid wall clock, forwarded unchanged); max_age_ms
- * > 0; all four channel tag_ids non-zero; p_ev_kw finite and >= 0. Each raw
+ * > 0; all six channel tag_ids non-zero; p_ev_kw finite and >= 0. Each raw
  * slot must have rc == 0, type == PIPEMSG_TYPE_SCALAR, tag_id equal to its
  * channel tag_id, quality == 0, ts_ms > 0, ts_ms <= now_ms,
  * now_ms - ts_ms <= max_age_ms and a finite value. Any failure returns
@@ -20,17 +21,23 @@
  *
  * Units and sign. The caller owns the wire units and the sign convention:
  * converted = (invert ? -1 : 1) * value * scale per channel. The raw order is
- * fixed: grid power, pv power, battery power, battery SOC. A 1003/8001 channel
- * typically uses scale 0.001 (W -> kW); 4003/4001 use 1.0. scale == 0 or a
- * non-finite scale is caller error and is not validated here.
+ * fixed: grid power, pv power, battery power, battery SOC, grid reactive
+ * power, grid apparent power. A 1003/8001 channel typically uses scale 0.001
+ * (W -> kW); 4003/4001 use 1.0; 1005/1006 use 0.1 (raw count -> kvar/kVA).
+ * scale == 0 or a non-finite scale is caller error and is not validated here.
+ *
+ * Derived grid values. grid_q_kvar/grid_s_kva are the converted q/s channels
+ * with their sign. grid_pf = clamp(p_grid_kw / grid_s_kva, -1, 1) when
+ * grid_s_kva > 0, else 0 (no division by zero). grid_online is derived: the
+ * fail-closed validation means a built tick always has all three grid
+ * channels fresh, so it is true on OK and the caller cannot claim it.
  *
  * Load. p_load_kw = p_grid_kw + p_pv_kw + p_battery_kw - p_ev_kw. It is not
  * clamped, so backfeed can make it negative.
  *
- * PF/EV are off. No DataHub points or cfg fields exist for grid q/pf/s, PF
- * units or EV telemetry, so the tick writes zeros for grid_q_kvar, grid_pf,
- * grid_s_kva and q_avail_kvar, NULL/0 for the PF arrays, and false/false/0 for
- * the three EV fields. They must stay off until new points exist.
+ * PF/EV are off. The tick writes zeros for q_avail_kvar, NULL/0 for the PF
+ * arrays, and false/false/0 for the three EV fields. They must stay off until
+ * c19 enables them.
  *
  * QC status (2026-11-28 survey). DataHub quality is always 0; a failed poll
  * leaves the old ts; a successful read of a slot that was never written has
@@ -38,7 +45,7 @@
  * caller chooses max_age_ms.
  *
  * Pure. build has no IO, clock, globals or allocation. The read port is
- * injected; iems_samples_read is the thin shell that fills raw[4] for build.
+ * injected; iems_samples_read is the thin shell that fills raw[6] for build.
  */
 
 #ifndef IEMS_STRATEGY_SAMPLES_H
@@ -70,15 +77,16 @@ typedef struct {
 
 typedef struct {
     iems_sample_channel_t grid_power, pv_power, battery_power, battery_soc;
+    iems_sample_channel_t grid_reactive_power, grid_apparent_power;
     uint64_t max_age_ms; /* > 0; caller decides, e.g. 3000 */
 } iems_sample_cfg_t;
 
 typedef enum { IEMS_SAMPLES_OK = 0, IEMS_SAMPLES_INVALID } iems_samples_status_t;
 
-/* One tick from four validated samples. INVALID leaves *out untouched. */
+/* One tick from six validated samples. INVALID leaves *out untouched. */
 iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
-                                         const iems_sample_raw_t raw[4], uint64_t now_ms,
-                                         uint16_t minute_of_day, bool grid_online, bool all_online,
+                                         const iems_sample_raw_t raw[6], uint64_t now_ms,
+                                         uint16_t minute_of_day, bool all_online,
                                          bool any_pcs_online, double p_ev_kw,
                                          iems_strategy_host_tick_t *out);
 
@@ -89,12 +97,12 @@ typedef struct {
     void *ctx;
 } iems_sample_read_port_t;
 
-/* Fills out_raw[4] in the fixed order grid, pv, battery power, battery SOC.
- * The port return code is recorded in out_raw[i].rc. Returns OK only when all
- * four reads return 0; INVALID on a NULL port/read/cfg/out_raw or the first
- * nonzero read. */
+/* Fills out_raw[6] in the fixed order grid power, pv power, battery power,
+ * battery SOC, grid reactive power, grid apparent power. The port return code
+ * is recorded in out_raw[i].rc. Returns OK only when all six reads return 0;
+ * INVALID on a NULL port/read/cfg/out_raw or the first nonzero read. */
 iems_samples_status_t iems_samples_read(const iems_sample_read_port_t *port,
-                                        const iems_sample_cfg_t *cfg, iems_sample_raw_t out_raw[4]);
+                                        const iems_sample_cfg_t *cfg, iems_sample_raw_t out_raw[6]);
 
 #ifdef __cplusplus
 }

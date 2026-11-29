@@ -202,6 +202,8 @@ typedef struct {
     float scaler;
     uint16_t length;
     uint32_t access;
+    uint8_t read_fc;     /* 0 = 默认 FC3；4 = 输入寄存器 */
+    bool signed_value;   /* 单寄存器读按 int16 符号扩展 */
 } modbus_map_t;
 
 typedef struct {

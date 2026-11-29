@@ -29,6 +29,8 @@ typedef struct {
     uint16_t addr;
     uint16_t quantity;
     uint8_t slave_id;
+    uint8_t fc;             /**< 读请求功能码：3 或 4；写请求不用 */
+    bool signed_value;      /**< 单寄存器读按 int16 符号扩展 */
     uint16_t raw[MB_MAX_REGS];
     uint16_t raw_n;
     bool is_write;  /**< 写请求：编码成 FC06/FC16 而不是读 */
@@ -57,6 +59,8 @@ static int mb_rtu_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
     p->slave_id = (uint8_t)slave_id;
     p->raw_n = 0;
     p->is_write = is_write;
+    p->fc = MODBUS_FC_READ_HOLDING_REGS;
+    p->signed_value = false;
     if (is_write) {
         /* 类型与字序是点位模型的知识，由消费方经 point_desc 给；描述只用于写，
          * 读忽略（与 DLMS 一致）。尺寸不对或半截描述一律拒绝，不按默认猜。 */
@@ -67,6 +71,17 @@ static int mb_rtu_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
         }
         if (modbus_encode_write_regs(value, desc, p->quantity, p->raw) != 0) return -1;
         p->raw_n = p->quantity;
+    } else if (point_desc != NULL || point_desc_len != 0) {
+        /* 读描述：必须精确匹配尺寸，fc 只允许 3/4。描述由消费方以静态存储给出
+         * （请求层在总线异步 setup 时才读它）。 */
+        if (!point_desc || point_desc_len != sizeof(modbus_read_desc_t)) return -1;
+        const modbus_read_desc_t *desc = (const modbus_read_desc_t *)point_desc;
+        if (desc->fc != MODBUS_FC_READ_HOLDING_REGS &&
+            desc->fc != MODBUS_FC_READ_INPUT_REGS) {
+            return -1;
+        }
+        p->fc = desc->fc;
+        p->signed_value = desc->signed_value;
     }
     return 0;
 }
@@ -82,8 +97,7 @@ static int mb_rtu_req_encode_impl(void *priv, bool hi_crc, net_buf_t *out) {
         return modbus_rtu_encode_write_multiple_ex(p->slave_id, p->addr, p->quantity, p->raw, hi_crc,
                                                    out);
     }
-    return modbus_rtu_encode_read_ex(p->slave_id, MODBUS_FC_READ_HOLDING_REGS, p->addr, p->quantity,
-                                     hi_crc, out);
+    return modbus_rtu_encode_read_ex(p->slave_id, p->fc, p->addr, p->quantity, hi_crc, out);
 }
 
 static int mb_rtu_req_encode(void *priv, void *session, net_buf_t *out) {
@@ -171,7 +185,8 @@ static int mb_rtu_req_decode_impl(void *priv, const uint8_t *buf, size_t len, si
         uint32_t v32 = ((uint32_t)p->raw[0] << 16) | p->raw[1];
         v = (double)v32;
     } else if (p->raw_n >= 1) {
-        v = (double)p->raw[0];
+        v = (p->signed_value && p->quantity == 1) ? (double)(int16_t)p->raw[0]
+                                                  : (double)p->raw[0];
     }
     if (out_value) *out_value = v;
     return 0;
