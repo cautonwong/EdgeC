@@ -8,7 +8,7 @@
   - `int dcu_698_harmonic_update(uint16_t oi, uint8_t phase_idx, double fundamental, const double *components);`：校验 `oi` 为 `0x200D` 或 `0x200E`、`phase_idx < 3`，调用 `dcu_analyze_harmonics_thd(fundamental, components, &slot)` 并将 `sampled` 置 `true`。
   - `int dcu_698_harmonic_read_axdr(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);`：
     - `attr_id` 对应 A2（A 相，phase 0）、A3（B 相，phase 1）、A4（C 相，phase 2）。
-    - 非 `0x200D`/`0x200E` 返回 `EDGE_SLAVE_SRC_NOT_FOUND`；未定义的属性号返回 `EDGE_SLAVE_SRC_UNDEFINED`（DAR 4）；未实现的已定义属性（如 A1/A5/A6）或对应相尚未采样（`!sampled`）返回 `EDGE_SLAVE_SRC_UNSUPPORTED`（DAR 5），绝不伪造 0 值谐波。
+    - 非 `0x200D`/`0x200E` 返回 `EDGE_SLAVE_SRC_NOT_FOUND`；未定义的属性号返回 `EDGE_SLAVE_SRC_UNDEFINED`（DAR 4）；未实现的已定义属性（如 A1/A5/A6）或对应相尚未采样（`!sampled`）返回 `EDGE_SLAVE_SRC_CLASS_MISMATCH`（DAR 5），绝不伪造 0 值谐波。
     - 已采样时按 A-XDR 编码 `array[30]`（`0x01 0x1E`）共 30 个 `long`（tag `0x10`，2 字节有符号大端，单位 `0.01%`，对应 2..31 次谐波含有率 `harmonic_pct[2..31] * 100.0` 四舍五入并限幅至 `[INT16_MIN, INT16_MAX]`）。
 - 在 `cmd/dcu/dcu_698_object_model.c` 中：
   - 将 `0x200D` 与 `0x200E` 行配置 `.read_axdr = dcu_698_harmonic_read_axdr` 与 `.attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4)}`。
@@ -24,7 +24,7 @@
 
 ## 3. 可观测输出（Observable Outputs）
 
-- 未调用 `dcu_698_harmonic_update` 时，`dcu_north_resolve_axdr(ctx, 0x200D0200, ...)` 返回 `EDGE_SLAVE_SRC_UNSUPPORTED`（DAR 5）。
+- 未调用 `dcu_698_harmonic_update` 时，`dcu_north_resolve_axdr(ctx, 0x200D0200, ...)` 返回 `EDGE_SLAVE_SRC_CLASS_MISMATCH`（DAR 5）。
 - 调用 `dcu_698_harmonic_update(0x200D, 0, 220.0, components)` 后，`0x200D0200` 返回 `01 1E` + 30 个 `10 <hi> <lo>`（92 字节载荷）。
 - `0x200D0500` 返回 DAR 5，`0x200D0900` 返回 DAR 4。
 

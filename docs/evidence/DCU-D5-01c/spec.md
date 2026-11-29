@@ -5,7 +5,7 @@
 - 在 `cmd/dcu/dcu_698_demand.{h,c}` 新增表驱动 A-XDR 读取适配器：
   `int dcu_698_demand_read_axdr(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len)`
   - 仅支持 `attr_id == 2`（最大需量及发生时间数组）。
-  - `attr_id` 属于 Class 2 定义（`dcu_698_class_defines_attr(IC_MAX_DEMAND, attr_id)`，即 A1/A3）但未实现时返回 `EDGE_SLAVE_SRC_UNSUPPORTED`（DAR 5）；未定义的属性号返回 `EDGE_SLAVE_SRC_UNDEFINED`（DAR 4）。
+  - `attr_id` 属于 Class 2 定义（`dcu_698_class_defines_attr(IC_MAX_DEMAND, attr_id)`，即 A1/A3）但未实现时返回 `EDGE_SLAVE_SRC_CLASS_MISMATCH`（DAR 5）；未定义的属性号返回 `EDGE_SLAVE_SRC_UNDEFINED`（DAR 4）。
   - `attr_id == 2` 时调用 `dcu_698_demand_encode_attr(0, oad, buf, cap, len)`；若返回非 0（如缓冲区不足或无效 OAD），返回 `EDGE_SLAVE_SRC_TEMPORARY`（DAR 2）或 `EDGE_SLAVE_SRC_NOT_FOUND`（DAR 6）。
   - 槽位 0 是终端计量点约定（`scope` 无寻址能力）；本单只暴露槽位 0 的需量，多表寻址为非目标。
 - 在 `cmd/dcu/dcu_698_object_model.c` 中：
@@ -23,7 +23,7 @@
 ## 3. 可观测输出（Observable Outputs）
 
 - `dcu_north_resolve_axdr(ctx, 0x10100200, buf, cap, &len)` 返回 `0`，输出 `01 05`（array[5]）及 5 组 `02 02 06 <u32> <date_time_s | 00>`。
-- `dcu_north_resolve_axdr(ctx, 0x10100300, ...)` 返回 `EDGE_SLAVE_SRC_UNSUPPORTED`（DAR 5）；`0x10100900` 返回 `EDGE_SLAVE_SRC_UNDEFINED`（DAR 4）。
+- `dcu_north_resolve_axdr(ctx, 0x10100300, ...)` 返回 `EDGE_SLAVE_SRC_CLASS_MISMATCH`（DAR 5）；`0x10100900` 返回 `EDGE_SLAVE_SRC_UNDEFINED`（DAR 4）。
 - 注入 15 分钟功率样本后，`0x10100200` 回读反映总需量及对应费率（单位 `0.0001 kW`）与真实 `date_time_s`。
 
 ## 4. 验收判据（Acceptance Criteria）
