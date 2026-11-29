@@ -202,7 +202,9 @@ static void assert_walk_zero(uv_loop_t *loop) {
 
 static void assert_loop_closable(uv_loop_t *loop) {
     assert_walk_zero(loop);
-    assert_int_equal(uv_loop_close(loop), 0);
+    const int rc = uv_loop_close(loop);
+    fprintf(stderr, "uv_loop_close rc=%d\n", rc);
+    assert_int_equal(rc, 0);
 }
 
 /* The app lifecycle test binaries share one process, so each case uses its own
