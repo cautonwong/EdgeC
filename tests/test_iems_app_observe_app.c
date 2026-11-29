@@ -226,12 +226,13 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     assert_int_equal(datahub_read_shadow(hub, SENTINEL_TAG, &after), 0);
     assert_memory_equal(&before, &after, sizeof(before));
     printf("A8 ticks=%llu sample_ok=%llu sample_invalid=%llu host_rejected=%llu logs=%llu; "
-           "8005 bytes equal\n",
+           "8005 before=%.3f after=%.3f bytes_equal=%d\n",
            (unsigned long long)obs->counters.ticks,
            (unsigned long long)obs->counters.sample_ok,
            (unsigned long long)obs->counters.sample_invalid,
            (unsigned long long)obs->counters.host_rejected,
-           (unsigned long long)obs->counters.logs);
+           (unsigned long long)obs->counters.logs, before.payload.val.f, after.payload.val.f,
+           (int)(memcmp(&before, &after, sizeof(before)) == 0));
 
     iems_app_destroy(app);
     for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
