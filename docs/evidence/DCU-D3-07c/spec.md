@@ -2,41 +2,69 @@
 
 ## 1. 业务规则（Business Rules）
 
-- 在 `cmd/dcu/dcu_node.c` 的 `struct dcu_node_s` 中增加：
-  - `dcu_outage_detector_t outage_detector;`
-  - `dcu_soe_event_engine_t soe_engine;`
-  - `dcu_698_outage_bridge_t outage_bridge;`
-  - `double last_ua, last_ub, last_uc;`（初值 `220.0`，随相电压或总电压样本更新）。
-- 在 `dcu_node_create_in` 中初始化 `dcu_outage_detector_init`、`dcu_soe_event_engine_init`、`dcu_698_outage_bridge_init` 及默认三相电压 `220.0`。
-- 在 `dcu_node_feed_meter_reading(node, meter_addr, oad, val, ts_ns)` 采样落盘路径：
-  - 将 `ts_s = now_ns / 1000000000ULL`（若为 0 则回退 `(uint64_t)time(NULL)`，确保非零民用时间戳用于滑差窗口）。
-  - 调用 `dcu_698_stat_ingest(oad, val, ts_s)`。
-  - 若 `oad == OAD_ACTIVE_POWER_TOTAL` 且 `dev_id < DCU_DEMAND_MAX_METERS`，调用 `dcu_698_demand_ingest((int)dev_id, 0x1010u, val, 0, ts_s)`。
-  - 若 `oad == OAD_VOLTAGE`（或相电压 OAD `0x20000201`/`0x20000202`/`0x20000203`）：更新对应相电压（总电压 `OAD_VOLTAGE` 同步更新 `last_ua/last_ub/last_uc`），并调用 `dcu_698_outage_bridge_evaluate(&node->outage_bridge, &node->outage_detector, &node->soe_engine, node->last_ua, node->last_ub, node->last_uc, 220.0, 3300, now_ns / 1000000ULL)`。
-- 在 `cmd/dcu/dcu_node.h` 新增只读访问器：
+- **采样入口只有一个领域缝**：在 `cmd/dcu/dcu_node.c` 新增
+  `static void _node_ingest_sample(dcu_node_t *node, uint32_t device_id, uint32_t tag_id, double val, uint64_t epoch_s)`，
+  所有统计/需量/停上电副作用都在这里发生；调用方只提供样本，不重复分发。
+- **生产落盘路径必须经过该缝**：poller 的 `sink_ops.record_telemetry` 是生产唯一写入点（`dcu_poller.c` 里只有这一处调用）。
+  把 `poller_sink_ops_t.ctx` 从 `&node->storage` 改为 `node`，并新增
+  `static int _node_record_telemetry(void *ctx, const char *addr, uint32_t device_id, uint32_t tag_id, double val)`：
+  先 `dcu_storage_write_telemetry`，写成功再 `_node_ingest_sample(node, device_id, tag_id, val, time(NULL))`。
+  **不改 `dcu_poller.c` 的回调线程模型与函数签名**。
+- **测试/聚合入口复用同一缝**：`dcu_node_feed_meter_reading` 在原有持久化与 DataHub 发布之后调用
+  `_node_ingest_sample`；原有返回值、持久化与发布语义不变。
+- **民用时标边界规则**：样本时标是单调时钟（poller 传 `uv_hrtime()`），698 的 `date_time_s` 只接受民用时间。
+  在入口统一换算：`epoch_s = ts_ns / 1000000000ULL`；`dcu_698_epoch_is_civil(epoch_s)` 不成立时改用 `(uint64_t)time(NULL)`。
+  单调时标绝不进入 `dcu_698_stat_ingest` / `dcu_698_demand_ingest` / `dcu_698_outage_bridge_evaluate`。
+- **_node_ingest_sample 的分发规则**（`device_id` 是槽位 `slot_id`）：
+  - `dcu_698_stat_ingest(tag_id, val, epoch_s)`；**仅 `device_id == 0`**。
+  - `tag_id == OAD_ACTIVE_POWER_TOTAL && device_id == 0` 时调用
+    `dcu_698_demand_ingest(0, 0x1010u, val, 0, epoch_s)`。
+  - 相电压来源用生产实际发出的内部 tag（`dcu_698_rules.c` 的 `oad` 列）：
+    `OAD_VOLTAGE` → A 相、`TAG_VOLTAGE_B` → B 相、`TAG_VOLTAGE_C` → C 相；
+    **仅 `device_id == 0`** 时更新 `node->last_ua/last_ub/last_uc` 并调用
+    `dcu_698_outage_bridge_evaluate(&node->outage_bridge, &node->outage_detector, &node->soe_engine, last_ua, last_ub, last_uc, 220.0, 3300, epoch_s * 1000ULL)`。
+  - 槽位 0 是终端计量点约定：对象表无按表寻址能力（`scope` 无读者），多表寻址列为非目标。
+    其它槽位的样本不进入这三个引擎，避免把多块表混成一个统计值或一个停电状态。
+- 在 `cmd/dcu/dcu_node.c` 的 `struct dcu_node_s` 增加 `dcu_outage_detector_t outage_detector;`、
+  `dcu_soe_event_engine_t soe_engine;`、`dcu_698_outage_bridge_t outage_bridge;`、
+  `double last_ua, last_ub, last_uc;`（初值 `220.0`）；在 `dcu_node_create_in` 中
+  `dcu_outage_detector_init` / `dcu_soe_init` / `dcu_698_outage_bridge_init` 并置三相初值。
+- 在 `cmd/dcu/dcu_node.h` 新增只读访问器
   `const dcu_soe_event_engine_t *dcu_node_get_soe_engine(const dcu_node_t *node);`
-- **严禁**修改 `cmd/dcu/dcu_698_axdr.c`；`dcu_node.c` 保持简洁（当前 701 行，远低于 1500 行上限）。
+- 协议常量只用 `cmd/dcu/dcu_router.h` 已有的 `OAD_ACTIVE_POWER_TOTAL` / `OAD_VOLTAGE` /
+  `TAG_VOLTAGE_B` / `TAG_VOLTAGE_C`；不得在 `dcu_node.c` 写相电压裸 OAD，不得修改 `cmd/dcu/dcu_698_axdr.c`。
 
 ## 2. 不变量（Invariants）
 
 - 零动态内存分配（`check_no_dynamic_memory.py` 绿）。
-- 协议 OI/OAD 常量仅存在于 `cmd/` 下（`check_protocol_id_isolation.py` 绿）。
-- 停上电 SOE 仅在 `FULL_BLACKOUT` 边沿跃迁时产生 `3011`/`3106` 记录，稳态重复喂入电压不重复记录。
-- `dcu_node_feed_meter_reading` 原有返回值、持久化与 DataHub 发布语义保持不变。
+- `dcu_poller.c` 不改；生产样本只在 `_node_record_telemetry` 一处进入领域引擎。
+- 单调时标不进入 698 编码器：stat/demand 的 `date_time_s` 只可能是民用时间或 NULL。
+- 停上电 SOE 仅在 `FULL_BLACKOUT` 边沿跃迁时产生 `3011`/`3106`；稳态重复喂入同一相电压不新增记录。
+- 非槽位 0 的样本不改变 stat 条目、demand 槽位 0 或停电状态。
+- `dcu_node_feed_meter_reading` 返回值、持久化与 DataHub 发布语义不变。
 
 ## 3. 可观测输出（Observable Outputs）
 
-- 连续向 `dcu_node_feed_meter_reading` 喂入 15 个连续分钟的 `OAD_ACTIVE_POWER_TOTAL` 样本后，`dcu_698_demand_get(dev_id, 0x1010, 0, ...)` 可读出有效最大需量与发生时标。
-- 若 `dcu_698_stat` 已配置对应 `src_oad`，喂入样本后 `dcu_698_stat_get_entries` 计数递增。
-- 喂入 `OAD_VOLTAGE = 0.0` 触发全失压后，`dcu_node_get_soe_engine(node)` 记录到 `3011` 与 `3106` 触发事件；恢复 `220.0` 后记录到恢复事件；稳态重复 `0.0` 或 `220.0` 不新增记录。
+- 直接调用 `dcu_node_get_poller(node)->sink_ops.record_telemetry`（生产路径）喂入 15 个连续分钟的
+  `OAD_ACTIVE_POWER_TOTAL` 样本后，`dcu_698_demand_get(0, 0x1010, 0, ...)` 读出有效最大需量，且发生时标落在民用时间区间。
+- 生产路径喂入 `TAG_VOLTAGE_B` / `TAG_VOLTAGE_C` 为 0、`OAD_VOLTAGE` 为 0 后，
+  `dcu_node_get_soe_engine(node)` 记录到 `3011` 与 `3106` 触发事件；恢复三相后记录恢复事件；稳态重复不新增。
+- 生产路径喂入非槽位 0 的电压 0.0 不产生 SOE，不改变槽位 0 的需量。
+- `dcu_node_feed_meter_reading` 喂入同样样本得到同一结果（测试入口与生产入口共用缝）。
 
 ## 4. 验收判据（Acceptance Criteria）
 
 - Clean Release 编译 0 warnings（`check_build_warnings.py`）。
-- 新增 `tests/test_dcu_node_pipeline.c`（并在 `tests/CMakeLists.txt` 注册），验证 demand + stat + outage SOE 端到端闭环，测试全过且 ASAN 绿。
-- `ci/mutation_guards.tsv` 新增一条针对 `dcu_node_feed_meter_reading` 桥接调用的变异守卫（先证红、恢复后证绿）。
+- 新增 `tests/test_dcu_node_pipeline.c`（并在 `tests/CMakeLists.txt` 注册），覆盖：
+  生产 sink 路径的 demand 15 分钟滑差与 stat 计数、三相全失压/恢复 SOE 边沿与去抖、
+  非槽位 0 隔离、单调时标回退民用时间的编码可读性；测试全过且 ASAN 绿。
+- `ci/mutation_guards.tsv` 新增一条针对 `_node_record_telemetry` 调用 `_node_ingest_sample` 的变异守卫
+  （先证红、恢复后证绿）。
+- `run_guard_selftest.py`、`check_protocol_id_isolation.py`、`check_no_dynamic_memory.py` 绿。
 
 ## 5. 非目标（Non-Goals）
 
-- 不改 `dcu_poller.c` 异步回调线程模型（保留在 `dcu_node` 聚合根路径）。
+- 不实现按表（多槽位）寻址的 698 对象读取；槽位 0 是终端计量点约定，其它槽位不在北向暴露。
+- 不接入终端自身辅助电源的真实电压采样端口（通过样本注入端口驱动）。
+- 不改 `dcu_poller.c` 异步回调线程模型。
 - 不接入主站主动上报（ADR-0017 不在本单元范围内）。

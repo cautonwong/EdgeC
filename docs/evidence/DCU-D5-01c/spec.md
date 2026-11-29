@@ -7,6 +7,7 @@
   - 仅支持 `attr_id == 2`（最大需量及发生时间数组）。
   - `attr_id` 属于 Class 2 定义（`dcu_698_class_defines_attr(IC_MAX_DEMAND, attr_id)`，即 A1/A3）但未实现时返回 `EDGE_SLAVE_SRC_UNSUPPORTED`（DAR 5）；未定义的属性号返回 `EDGE_SLAVE_SRC_UNDEFINED`（DAR 4）。
   - `attr_id == 2` 时调用 `dcu_698_demand_encode_attr(0, oad, buf, cap, len)`；若返回非 0（如缓冲区不足或无效 OAD），返回 `EDGE_SLAVE_SRC_TEMPORARY`（DAR 2）或 `EDGE_SLAVE_SRC_NOT_FOUND`（DAR 6）。
+  - 槽位 0 是终端计量点约定（`scope` 无寻址能力）；本单只暴露槽位 0 的需量，多表寻址为非目标。
 - 在 `cmd/dcu/dcu_698_object_model.c` 中：
   - 将 `0x1010..0x1013` 四行配置 `.read_axdr = dcu_698_demand_read_axdr` 与 `.attr_mask = {[BYTE(2)] = BIT(2)}`。
   - 在 `dcu_698_object_model_init` 与 `dcu_698_object_model_reset` 中调用 `dcu_698_demand_reset(-1)`；在 `_devmgr_demand_init`（4300 M6）中调用 `dcu_698_demand_reset(-1)`。
