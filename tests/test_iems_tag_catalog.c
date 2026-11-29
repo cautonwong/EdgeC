@@ -12,15 +12,15 @@
 
 typedef enum {
     TAG_CATALOG_OK = 0,
-    TAG_CATALOG_BAD_META,       /* id=0、空 name、空 category/type、poll=0 */
+    TAG_CATALOG_BAD_ENTRY,
     TAG_CATALOG_DUP_ID,         /* 元数据 id 或已映射 tag 重复 */
-    TAG_CATALOG_DUP_NAME,       /* 元数据 name 重复 */
-    TAG_CATALOG_MISSING_POINT,  /* 元数据 tag 在 point model 无条目 */
-    TAG_CATALOG_MISSING_META,   /* point model 已映射 tag 无元数据 */
+    TAG_CATALOG_DUP_NAME,
+    TAG_CATALOG_MISSING_POINT,
+    TAG_CATALOG_MISSING_META,
     TAG_CATALOG_BAD_DENSE,      /* 已映射 dense 不在 0..15 且不是 NONE */
-    TAG_CATALOG_DUP_DENSE,      /* 已映射 dense 重复 */
-    TAG_CATALOG_HEALTH_DENSE,   /* HEALTH 条目 dense 不是 NONE */
-    TAG_CATALOG_NONHEALTH_NONE, /* 非 HEALTH 条目 dense 是 NONE */
+    TAG_CATALOG_DUP_DENSE,
+    TAG_CATALOG_HEALTH_DENSE,
+    TAG_CATALOG_NONHEALTH_NONE,
     TAG_CATALOG_TAG_NONE_DENSE, /* tag=NONE 的旧名条目 dense 不是 NONE */
 } tag_catalog_error_t;
 
@@ -45,7 +45,7 @@ static const char *tag_catalog_error_name(tag_catalog_error_t error) {
     switch (error) {
         case TAG_CATALOG_OK:
             return "OK";
-        case TAG_CATALOG_BAD_META:
+        case TAG_CATALOG_BAD_ENTRY:
             return "BAD_META";
         case TAG_CATALOG_DUP_ID:
             return "DUP_ID";
@@ -91,7 +91,7 @@ static tag_catalog_error_t tag_catalog_check(const edge_tag_meta_t *meta, size_t
         if (entry->id == 0 || !tag_catalog_text(entry->name) ||
             !tag_catalog_text(entry->category) || !tag_catalog_text(entry->type) ||
             entry->poll_interval_ms == 0) {
-            return TAG_CATALOG_BAD_META;
+            return TAG_CATALOG_BAD_ENTRY;
         }
         for (size_t j = 0; j < i; j++) {
             if (meta[j].id == entry->id) {
@@ -108,7 +108,7 @@ static tag_catalog_error_t tag_catalog_check(const edge_tag_meta_t *meta, size_t
     for (size_t i = 0; i < points_len; i++) {
         const iems_point_name_entry_t *entry = &points[i];
         if (!tag_catalog_text(entry->name)) {
-            return TAG_CATALOG_BAD_META;
+            return TAG_CATALOG_BAD_ENTRY;
         }
         if (entry->tag_id == IEMS_POINT_TAG_NONE) {
             if (entry->dense_idx != IEMS_POINT_DENSE_NONE) {
@@ -256,15 +256,15 @@ static void test_bad_metadata(void **state) {
                                           .poll_interval_ms = 0}};
     const iems_point_name_entry_t empty_point_name[] = {POINT("", 1001, 0)};
 
-    expect_catalog(TAG_CATALOG_BAD_META, "metadata id 0", zero_id, TAG_CATALOG_COUNT(zero_id), NULL,
+    expect_catalog(TAG_CATALOG_BAD_ENTRY, "metadata id 0", zero_id, TAG_CATALOG_COUNT(zero_id), NULL,
                    0);
-    expect_catalog(TAG_CATALOG_BAD_META, "metadata name empty", empty_name,
+    expect_catalog(TAG_CATALOG_BAD_ENTRY, "metadata name empty", empty_name,
                    TAG_CATALOG_COUNT(empty_name), NULL, 0);
-    expect_catalog(TAG_CATALOG_BAD_META, "metadata category NULL", null_category,
+    expect_catalog(TAG_CATALOG_BAD_ENTRY, "metadata category NULL", null_category,
                    TAG_CATALOG_COUNT(null_category), NULL, 0);
-    expect_catalog(TAG_CATALOG_BAD_META, "metadata poll 0", zero_poll, TAG_CATALOG_COUNT(zero_poll),
+    expect_catalog(TAG_CATALOG_BAD_ENTRY, "metadata poll 0", zero_poll, TAG_CATALOG_COUNT(zero_poll),
                    NULL, 0);
-    expect_catalog(TAG_CATALOG_BAD_META, "point name empty", NULL, 0, empty_point_name,
+    expect_catalog(TAG_CATALOG_BAD_ENTRY, "point name empty", NULL, 0, empty_point_name,
                    TAG_CATALOG_COUNT(empty_point_name));
 }
 

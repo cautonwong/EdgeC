@@ -848,7 +848,6 @@ target_link_libraries(test_iems_vendor_semantics PRIVATE iems_vendor)
 add_edge_test(test_iems_point_model test_iems_point_model.c)
 target_link_libraries(test_iems_point_model PRIVATE iems_points)
 
-# P5-03b c12 标签目录守卫：元数据表与 point model 的集合/dense 约定
 add_edge_test(test_iems_tag_catalog test_iems_tag_catalog.c)
 target_link_libraries(test_iems_tag_catalog PRIVATE iems_points)
 
