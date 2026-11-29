@@ -130,7 +130,6 @@ static bool tick_is_zero(const iems_strategy_host_tick_t *tick) {
     return memcmp(tick, &zero, sizeof(zero)) == 0;
 }
 
-/* A1: one accepted beat converts the four samples and writes the host result. */
 static void test_a1_normal_tick(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
     f->fake.ts_ms = 900;
@@ -165,7 +164,6 @@ static void test_a1_normal_tick(void **state) {
            (unsigned long long)res.output.ts_ms);
 }
 
-/* A2: the log beat is the first tick and each >= 1000 ms after the last log. */
 static void test_a2_log_cadence(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
     const uint64_t nows[4] = {1000, 1500, 2000, 2500};
@@ -183,7 +181,6 @@ static void test_a2_log_cadence(void **state) {
     assert_int_equal(f->obs.counters.sample_ok, 4);
 }
 
-/* A3: a read failure is a counter only; the host is not called and recovers. */
 static void test_a3_sample_read_failure_skips_host(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
     f->fake.ts_ms = 900;
@@ -214,7 +211,6 @@ static void test_a3_sample_read_failure_skips_host(void **state) {
     assert_false(res.log_now);
 }
 
-/* A4: age > 3000 and quality != 0 fail validation; age 2999 passes. */
 static void test_a4_sample_validation(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
     iems_observe_result_t res;
@@ -238,8 +234,6 @@ static void test_a4_sample_validation(void **state) {
     assert_float_equal(res.tick.p_grid_kw, 10.0, EPS);
 }
 
-/* A5: a host rejected beat is a counter, zero output, and recovers when the
- * observe clock passes the host's last accepted tick. */
 static void test_a5_host_rejection(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
     iems_strategy_host_tick_t early = {.now_ms = 5000, .minute_of_day = 480};
@@ -269,16 +263,12 @@ static void test_a5_host_rejection(void **state) {
     assert_int_equal(f->obs.counters.ticks, 2);
     assert_int_equal(f->obs.counters.host_rejected, 1);
 
-    /* The observe contract also rejects a repeated now itself (BAD_INPUT, no
-     * counters, out untouched); this is what A10(d) removes. */
     iems_observe_result_t repeated;
     memset(&repeated, 0x5A, sizeof(repeated));
     assert_int_equal(iems_observe_tick(&f->obs, 6000, 480, &repeated), IEMS_OBSERVE_BAD_INPUT);
     assert_int_equal(f->obs.counters.ticks, 2);
 }
 
-/* A6: the adapter reads one published scalar and reports a missing slot as a
- * failure without claiming a value. */
 static void test_a6_read_shadow_adapter(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
     const uint64_t ts_ns = uv_hrtime();
@@ -317,8 +307,6 @@ static void publish_sample(datahub_t *hub, uint32_t tag, double value) {
     assert_int_equal(datahub_publish(hub, &msg), 0);
 }
 
-/* A7: the observe module performs zero shadow writes on a bare hub: 40 adapter
- * reads add only reads, 10 observe ticks add nothing, 8005 bytes stay equal. */
 static void test_a7_zero_writes(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
     publish_sample(&f->hub, GRID_TAG, 10000.0);

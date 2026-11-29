@@ -1,8 +1,3 @@
-/**
- * @file iems_app_observe.c
- * @brief P5-03b c10-observe: observe-only strategy beat wired into iems_app.
- */
-
 #include "iems_app_observe.h"
 
 #include <string.h>

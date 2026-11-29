@@ -1,13 +1,6 @@
 /**
  * @file test_iems_app_observe_app.c
  * @brief P5-03b c10-observe: iems_app wiring, fail-closed boot and 8005 sentinel.
- *
- * A8 golden: assemble from the converted golden root, publish the 8005 shadow
- * sentinel plus the four samples, connect buses and start, run the loop past
- * one 100 ms observe beat; the sentinel bytes must be unchanged, samples must
- * reach the host, and the counters must advance. A9: a bad ems still refuses
- * boot; an occupied host singleton makes assembly fail without leaving a host
- * behind; a missing ems disables observe (getter NULL) without failing boot.
  */
 
 #include <cmocka.h>
@@ -194,7 +187,6 @@ static void inspect_handle(uv_handle_t *handle, void *arg) {
     }
 }
 
-/* A8: golden assembly, observe timer live, zero 8005 writes, clean teardown. */
 static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     (void)state;
     assert_int_equal(copy_golden_device_port(), 0);
@@ -247,10 +239,6 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
 
     iems_app_destroy(app);
     for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
-    /* The ticket asks for a zero-handle uv_walk after destroy, but iems_app
-     * destroy leaves pre-existing subsystem handles (REST server it discards,
-     * bus/engine timers); see verify.md. The observe-owned handle is checked
-     * by shape: a leaked observe timer would still be an active 100 ms timer. */
     walk_count_t counts = {0};
     uv_walk(&loop, inspect_handle, &counts);
     assert_int_equal(counts.active_100ms_timers, 0);
@@ -260,7 +248,6 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     close_loop(&loop);
 }
 
-/* A9: a bad ems file (unknown key) still refuses boot. */
 static void test_a9_bad_ems_refuses_boot(void **state) {
     (void)state;
     assert_int_equal(copy_golden_device_port(), 0);
@@ -277,8 +264,6 @@ static void test_a9_bad_ems_refuses_boot(void **state) {
     printf("A9 bad ems: assemble NULL\n");
 }
 
-/* A9: an occupied host singleton makes assembly fail; the failure leaves no
- * live host and the loop still closes. */
 static void test_a9_host_create_failure_leaves_no_host(void **state) {
     (void)state;
     assert_int_equal(copy_golden_device_port(), 0);

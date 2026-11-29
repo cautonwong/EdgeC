@@ -127,7 +127,6 @@ struct iems_app_s {
     uv_timer_t timer_reconcile;
     uint64_t last_time_sync_ms;
 
-    /* P5-03b c10-observe: 100 ms observe-only strategy beat (no control write). */
     bool observe_timer_initialized;
     iems_strategy_host_storage_t observe_host_storage;
     iems_strategy_host_t *observe_host;
@@ -524,9 +523,6 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         }
     }
 
-    /* c10-observe: ems loaded -> one strategy host and the observe beat; ems
-     * absent -> observe disabled (ABSENT is not a zero config). A host config,
-     * host create or observe-init failure aborts boot like the config loaders. */
     if (app->pcs_settings.ems_present) {
         iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS];
         size_t period_count = 0;
