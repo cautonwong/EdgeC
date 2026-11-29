@@ -164,8 +164,12 @@ void iems_app_destroy(iems_app_t *app) {
         usleep(10000);
     }
     if (edge_app_mgr_is_busy(app->app_mgr)) {
+        /* The in-flight job still holds app_mgr and stream_engine; freeing them
+         * here would be a use-after-free. Keep the storage, as the drain path. */
         LOG_ERROR(LOG_CAT_CORE,
-                  "IEMS destroy: app manager still busy after 200 loop turns; continuing");
+                  "IEMS destroy: app manager still busy after 200 loop turns; storage kept");
+        app->destroy_failed = true;
+        return;
     }
 
     iems_app_runtime_destroy(app->app_runtime);
