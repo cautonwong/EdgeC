@@ -9,6 +9,7 @@
 
 #include "dcu_698_appconn.h"
 #include "dcu_698_axdr.h"
+#include "dcu_698_harmonic.h"
 #include "dcu_698_object_model.h"
 #include "dcu_comm_info.h"
 #include "dcu_inventory.h"
@@ -561,6 +562,64 @@ static void test_p4_class26_ethernet(void **state) {
     }
 }
 
+/* Batch 7 新接线对象（Class 2 0x1010 / Class 5 0x200D）的驱动帧级 DAR/ACL 矩阵。
+ * 期望值由 edge_slave_plane.h 的 EDGE_SLAVE_SRC_* 与 driver_dlt698.c 的 DAR 映射推导。 */
+static void test_p4_batch7_demand_harmonic(void **state) {
+    (void)state;
+    static uint8_t backing[512];
+    uint8_t svc = 0;
+    uint8_t *payload = NULL;
+    size_t plen = 0;
+    uint8_t tmp[64];
+    size_t tlen = 0;
+
+    /* 0x1010 A2：ACL 放行（k_attrs_demand 广告 A1..A3），无样本 → 42 字节
+     * `01 05` + 5 组空需量（struct{ double-long-unsigned 0, NULL }）。 */
+    const uint8_t get_1010_a2[] = {DLT698_SVC_GET_REQ, 0x01, 0x01, 0x10, 0x10, 0x02, 0x00, 0x00};
+    _exchange(get_1010_a2, sizeof(get_1010_a2), backing, sizeof(backing), &svc, &payload, &plen,
+              NULL);
+    assert_int_equal(svc, DLT698_SVC_GET_RES);
+    assert_int_equal(payload[4], 0x01);         /* GetResult ::= Data */
+    assert_int_equal(plen, 4 + 1 + 42 + 1 + 1); /* OAD|Data|data|follow|时间标签 */
+    assert_int_equal(payload[5], 0x01);         /* array */
+    assert_int_equal(payload[6], 5);
+    const uint8_t empty_entry[8] = {0x02, 0x02, 0x06, 0, 0, 0, 0, 0x00};
+    for (int i = 0; i < 5; i++) assert_memory_equal(&payload[7 + i * 8], empty_entry, 8);
+
+    /* 0x1010 A3：类定义未实现 → DAR 5；A9：未定义 → DAR 4。
+     * A9 不在 ACL 广告范围，DAR 4 由解析器 EDGE_SLAVE_SRC_UNDEFINED 映射得出。 */
+    assert_int_equal(_get_dar(MK_OAD(0x1010, 3)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x1010, 9), tmp, sizeof(tmp), &tlen),
+                     EDGE_SLAVE_SRC_UNDEFINED);
+
+    /* 0x200D：ACL 广告 A1..A6（GET 越过 ACL 到对象表 → DAR 5），A7 不广告 → DAR 3。 */
+    for (uint8_t a = 1; a <= 6; a++) {
+        assert_int_equal(_get_dar(MK_OAD(0x200D, a)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    }
+    assert_int_equal(_get_dar(MK_OAD(0x200D, 7)), DLT698_DAR_DENIED);
+
+    /* 注入 A 相：2.2% 的 2 次谐波 / 220 V 基波 → 1.00% = 100（0.01%），92 字节数组。 */
+    double components[32] = {0};
+    components[2] = 2.2;
+    assert_int_equal(dcu_698_harmonic_update(0x200D, 0, 220.0, components), 0);
+
+    const uint8_t get_200d_a2[] = {DLT698_SVC_GET_REQ, 0x01, 0x01, 0x20, 0x0D, 0x02, 0x00, 0x00};
+    _exchange(get_200d_a2, sizeof(get_200d_a2), backing, sizeof(backing), &svc, &payload, &plen,
+              NULL);
+    assert_int_equal(svc, DLT698_SVC_GET_RES);
+    assert_int_equal(payload[4], 0x01);
+    assert_int_equal(plen, 4 + 1 + 92 + 1 + 1);
+    assert_int_equal(payload[5], 0x01); /* array */
+    assert_int_equal(payload[6], 0x1E); /* 30 次谐波（2..31） */
+    assert_int_equal(payload[7], 0x10); /* long */
+    assert_int_equal(payload[8], 0x00);
+    assert_int_equal(payload[9], 0x64); /* 100 */
+
+    /* 0x200D A9：未定义 → DAR 4（同 0x1010，只有解析器可达）。 */
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x200D, 9), tmp, sizeof(tmp), &tlen),
+                     EDGE_SLAVE_SRC_UNDEFINED);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_p4_class13_control, setup_model, teardown_model),
@@ -574,6 +633,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_p4_class25_wireless_public, setup_model,
                                         teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class26_ethernet, setup_model, teardown_model),
+        cmocka_unit_test_setup_teardown(test_p4_batch7_demand_harmonic, setup_model,
+                                        teardown_model),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
