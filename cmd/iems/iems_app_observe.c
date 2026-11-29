@@ -1,36 +1,122 @@
 /**
  * @file iems_app_observe.c
- * @brief P5-03b c10-observe: red stub. Replaced by the implementation.
+ * @brief P5-03b c10-observe: observe-only strategy beat wired into iems_app.
  */
 
 #include "iems_app_observe.h"
 
+#include <string.h>
+
+#include "pipe_msg.h"
+
 iems_sample_cfg_t iems_observe_sample_cfg_default(void) {
-    return (iems_sample_cfg_t){0};
+    return (iems_sample_cfg_t){
+        .grid_power = {.scale = 0.001, .invert = false, .tag_id = 1003u},
+        .pv_power = {.scale = 0.001, .invert = false, .tag_id = 8001u},
+        .battery_power = {.scale = 1.0, .invert = false, .tag_id = 4003u},
+        .battery_soc = {.scale = 1.0, .invert = false, .tag_id = 4001u},
+        .max_age_ms = 3000u,
+    };
+}
+
+static bool tags_valid(const iems_sample_cfg_t *samples) {
+    return samples->grid_power.tag_id != 0u && samples->pv_power.tag_id != 0u &&
+           samples->battery_power.tag_id != 0u && samples->battery_soc.tag_id != 0u;
 }
 
 iems_observe_status_t iems_observe_init(iems_observe_ctx_t *ctx, iems_strategy_host_t *host,
                                         iems_sample_read_port_t port,
                                         const iems_sample_cfg_t *samples) {
-    (void)ctx;
-    (void)host;
-    (void)port;
-    (void)samples;
-    return IEMS_OBSERVE_BAD_INPUT;
+    if (ctx == NULL || host == NULL || port.read == NULL || samples == NULL) {
+        return IEMS_OBSERVE_BAD_INPUT;
+    }
+    if (samples->max_age_ms == 0u || !tags_valid(samples)) return IEMS_OBSERVE_BAD_INPUT;
+
+    ctx->host = host;
+    ctx->samples = *samples;
+    ctx->port = port;
+    ctx->last_tick_ms = 0u;
+    ctx->last_log_ms = 0u;
+    ctx->counters = (iems_observe_counters_t){0};
+    return IEMS_OBSERVE_OK;
+}
+
+static void note_log(iems_observe_ctx_t *ctx, uint64_t now_ms, bool *log_now) {
+    *log_now = ctx->counters.logs == 0u || now_ms - ctx->last_log_ms >= 1000u;
+    if (*log_now) {
+        ctx->last_log_ms = now_ms;
+        ctx->counters.logs++;
+    }
 }
 
 iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms,
                                         uint16_t minute_of_day, iems_observe_result_t *out) {
-    (void)ctx;
-    (void)now_ms;
-    (void)minute_of_day;
-    (void)out;
-    return IEMS_OBSERVE_BAD_INPUT;
+    if (ctx == NULL || out == NULL || now_ms == 0u || now_ms <= ctx->last_tick_ms) {
+        return IEMS_OBSERVE_BAD_INPUT;
+    }
+    memset(out, 0, sizeof(*out));
+
+    iems_sample_raw_t raw[4];
+    if (iems_samples_read(&ctx->port, &ctx->samples, raw) != IEMS_SAMPLES_OK) {
+        ctx->counters.sample_invalid++;
+        ctx->counters.ticks++;
+        out->sample_status = IEMS_SAMPLES_INVALID;
+        note_log(ctx, now_ms, &out->log_now);
+        ctx->last_tick_ms = now_ms;
+        return IEMS_OBSERVE_SAMPLE_INVALID;
+    }
+
+    /* online flags are placeholders: no DataHub online point exists yet, and
+     * false would tell every slot "offline". p_ev_kw stays off (PF/EV off). */
+    if (iems_samples_build(&ctx->samples, raw, now_ms, minute_of_day, true, true, true, 0.0,
+                           &out->tick) != IEMS_SAMPLES_OK) {
+        ctx->counters.sample_invalid++;
+        ctx->counters.ticks++;
+        out->sample_status = IEMS_SAMPLES_INVALID;
+        note_log(ctx, now_ms, &out->log_now);
+        ctx->last_tick_ms = now_ms;
+        return IEMS_OBSERVE_SAMPLE_INVALID;
+    }
+
+    if (iems_strategy_host_step(ctx->host, &out->tick, &out->output) != 0) {
+        ctx->counters.sample_ok++;
+        ctx->counters.host_rejected++;
+        ctx->counters.ticks++;
+        out->host_rc = -1;
+        /* host_step leaves *out untouched on -1, and *out was zeroed above. */
+        note_log(ctx, now_ms, &out->log_now);
+        ctx->last_tick_ms = now_ms;
+        return IEMS_OBSERVE_HOST_REJECTED;
+    }
+
+    ctx->counters.sample_ok++;
+    ctx->counters.ticks++;
+    out->host_rc = 0;
+    out->sample_status = IEMS_SAMPLES_OK;
+    note_log(ctx, now_ms, &out->log_now);
+    ctx->last_tick_ms = now_ms;
+    return IEMS_OBSERVE_OK;
 }
 
 int iems_observe_read_shadow(void *user, uint32_t tag_id, iems_sample_raw_t *out) {
-    (void)user;
-    (void)tag_id;
-    (void)out;
-    return -1;
+    if (user == NULL || out == NULL) return -1;
+    pipe_msg_t msg;
+    const int rc = datahub_read_shadow((datahub_t *)user, tag_id, &msg);
+    if (rc != 0) {
+        out->rc = rc;
+        return rc;
+    }
+    /* A never-written slot reads back with ts 0; report it as missing so a
+     * zero sample is never passed on as a value. */
+    if (msg.ts == 0u) {
+        out->rc = -1;
+        return -1;
+    }
+    out->rc = 0;
+    out->type = (uint8_t)msg.type;
+    out->tag_id = msg.tag_id;
+    out->quality = msg.quality;
+    out->ts_ms = msg.ts / 1000000u;
+    out->value = msg.payload.val.f;
+    return 0;
 }

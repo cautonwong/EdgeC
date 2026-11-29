@@ -5,13 +5,16 @@
  * Expected values come from the ticket five-column spec and the c10a sample
  * contract, never from a run of this implementation. Hand calculations:
  *
- * A1: grid 10000 W * 0.001 = 10 kW; pv 2000 W * 0.001 = 2 kW; batt -3000 *
- *   1.0 = -3 kW; soc 50 * 1.0 = 50; load = 10 + 2 - 3 - 0 = 9 kW.
+ * A1: grid 10000 W * 0.001 = 10 kW; pv 2000 W * 0.001 = 2 kW; batt -3.0 kW
+ *   * 1.0 = -3 kW; soc 50 * 1.0 = 50; load = 10 + 2 - 3 - 0 = 9 kW. (The
+ *   ticket's prose says "batt=-3000 kW"; with the 4003 scale 1.0 that cannot
+ *   produce the ticket's own p_load 9.0, so the spec formula wins.)
  * A2: log at t=1000 (first) and t=2000 (2000-1000 >= 1000); t=1500 and 2500
  *   are 500 ms after the previous log.
  * A4: age 4000 > max_age 3000 fails; age 2999 passes.
  * A5: a direct host step at 5000 makes the later observe tick at 1000
- *   non-monotonic; 6000 is accepted again.
+ *   non-monotonic; 6000 is accepted again. Repeating 6000 is the observe
+ *   BAD_INPUT guard (no counters, no host call).
  */
 
 #include <cmocka.h>
@@ -89,7 +92,7 @@ static int setup(void **state) {
     assert_int_equal(datahub_init(&f->hub, &f->loop, f->shm_name, 64, 9216, NULL, 0, NULL, NULL,
                                   NULL),
                      0);
-    f->fake = (fake_port_t){.grid = 10000.0, .pv = 2000.0, .batt = -3000.0, .soc = 50.0};
+    f->fake = (fake_port_t){.grid = 10000.0, .pv = 2000.0, .batt = -3.0, .soc = 50.0};
     iems_coordinator_init(&f->coord, 630.0, 500.0);
     iems_strategy_host_config_t hc = {.coord = &f->coord, .beat_ms = 100u};
     const char *err = NULL;
@@ -265,6 +268,13 @@ static void test_a5_host_rejection(void **state) {
     assert_int_equal(res.output.ts_ms, 6000);
     assert_int_equal(f->obs.counters.ticks, 2);
     assert_int_equal(f->obs.counters.host_rejected, 1);
+
+    /* The observe contract also rejects a repeated now itself (BAD_INPUT, no
+     * counters, out untouched); this is what A10(d) removes. */
+    iems_observe_result_t repeated;
+    memset(&repeated, 0x5A, sizeof(repeated));
+    assert_int_equal(iems_observe_tick(&f->obs, 6000, 480, &repeated), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(f->obs.counters.ticks, 2);
 }
 
 /* A6: the adapter reads one published scalar and reports a missing slot as a
@@ -357,13 +367,13 @@ static void test_a7_zero_writes(void **state) {
 
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_a1_normal_tick),
-        cmocka_unit_test(test_a2_log_cadence),
-        cmocka_unit_test(test_a3_sample_read_failure_skips_host),
-        cmocka_unit_test(test_a4_sample_validation),
-        cmocka_unit_test(test_a5_host_rejection),
-        cmocka_unit_test(test_a6_read_shadow_adapter),
-        cmocka_unit_test(test_a7_zero_writes),
+        cmocka_unit_test_setup_teardown(test_a1_normal_tick, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a2_log_cadence, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a3_sample_read_failure_skips_host, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a4_sample_validation, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a5_host_rejection, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a6_read_shadow_adapter, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_a7_zero_writes, setup, teardown),
     };
-    return cmocka_run_group_tests(tests, setup, teardown);
+    return cmocka_run_group_tests(tests, NULL, NULL);
 }
