@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <uv.h>
 
@@ -46,6 +47,7 @@
 #include "iems_poll_scheduler.h"
 #include "iems_pressure_adapter.h"
 #include "iems_southbound_adapter.h"
+#include "iems_strategy_host_cfg.h"
 #include "iems_ui_channel.h"
 #include "stream_bus_datahub_adapter.h"
 #include "stream_sqlite_adapter.h"
@@ -125,6 +127,12 @@ struct iems_app_s {
     uv_timer_t timer_reconcile;
     uint64_t last_time_sync_ms;
 
+    bool observe_timer_initialized;
+    iems_strategy_host_storage_t observe_host_storage;
+    iems_strategy_host_t *observe_host;
+    iems_observe_ctx_t observe;
+    uv_timer_t timer_observe;
+
     iems_ui_channel_t ui;
     iems_north_listener_t north_listener;
     iems_north_iec104_t north_iec104;
@@ -136,6 +144,41 @@ static void _on_pressure_timer(uv_timer_t* timer) {
     iems_app_t* app = (iems_app_t*)timer->data;
     if (!app || !app->pressure_initialized) return;
     iems_pressure_tick(&app->pressure, uv_now(app->loop));
+}
+
+static uint16_t _local_minute_of_day(void) {
+    const wall_time_t wall_ms = sched_wall_now();
+    if (wall_ms <= 0) return UINT16_MAX;
+    const time_t seconds = (time_t)(wall_ms / 1000);
+    struct tm local;
+    if (localtime_r(&seconds, &local) == NULL) return UINT16_MAX;
+    return (uint16_t)(local.tm_hour * 60 + local.tm_min);
+}
+
+static void _on_observe_timer(uv_timer_t* timer) {
+    iems_app_t* app = (iems_app_t*)timer->data;
+    if (!app || !app->observe_host) return;
+    const uint64_t now_ms = (uint64_t)sched_mono_now();
+    iems_observe_result_t result;
+    if (iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result) ==
+        IEMS_OBSERVE_BAD_INPUT) {
+        return;
+    }
+    if (!result.log_now) return;
+    /* The tick carries load, not the raw battery sample; with p_ev 0 the
+     * battery power is load - grid - pv, so the line keeps the ticket fields
+     * without stashing a stale raw value. */
+    const double batt_kw = result.tick.p_load_kw - result.tick.p_grid_kw - result.tick.p_pv_kw;
+    LOG_INFO(LOG_CAT_CORE,
+             "[IEMS-OBSERVE] ticks=%llu sample_ok=%llu sample_invalid=%llu host_rejected=%llu "
+             "logs=%llu grid=%.3f pv=%.3f batt=%.3f soc=%.3f pcs_p=%.3f group_result=%d",
+             (unsigned long long)app->observe.counters.ticks,
+             (unsigned long long)app->observe.counters.sample_ok,
+             (unsigned long long)app->observe.counters.sample_invalid,
+             (unsigned long long)app->observe.counters.host_rejected,
+             (unsigned long long)app->observe.counters.logs, result.tick.p_grid_kw,
+             result.tick.p_pv_kw, batt_kw, result.tick.soc_pct, result.output.pcs_p_kw,
+             (int)result.output.group_result);
 }
 
 static int _reconcile_app_running(void* ctx, const char* app_id) {
@@ -480,6 +523,39 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         }
     }
 
+    if (app->pcs_settings.ems_present) {
+        iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS];
+        size_t period_count = 0;
+        iems_strategy_host_config_t host_cfg;
+        if (iems_strategy_host_cfg_from_ems(
+                iems_node_get_coordinator(app->node), &app->pcs_settings.ems, true, periods,
+                IEMS_MAX_SCHEDULE_SLOTS, &period_count, &host_cfg) != IEMS_HOST_CFG_OK) {
+            LOG_ERROR(LOG_CAT_CORE, "IEMS observe: EMS to host config failed; boot aborted");
+            iems_app_destroy(app);
+            return NULL;
+        }
+        const char* host_err = NULL;
+        app->observe_host =
+            iems_strategy_host_create_in(&app->observe_host_storage, &host_cfg, &host_err);
+        if (!app->observe_host) {
+            LOG_ERROR(LOG_CAT_CORE, "IEMS observe: strategy host create failed (%s); boot aborted",
+                      host_err ? host_err : "unknown");
+            iems_app_destroy(app);
+            return NULL;
+        }
+        const iems_sample_cfg_t sample_cfg = iems_observe_sample_cfg_default();
+        if (iems_observe_init(&app->observe, app->observe_host,
+                              (iems_sample_read_port_t){iems_observe_read_shadow, app->hub},
+                              &sample_cfg) != IEMS_OBSERVE_OK) {
+            LOG_ERROR(LOG_CAT_CORE, "IEMS observe: init rejected the sample config; boot aborted");
+            iems_app_destroy(app);
+            return NULL;
+        }
+        LOG_INFO(LOG_CAT_CORE, "IEMS observe: strategy host assembled (observe only)");
+    } else {
+        LOG_INFO(LOG_CAT_CORE, "IEMS observe: ems absent; observe disabled");
+    }
+
     app->stream_eng =
         stream_engine_create_datahub(app->hub, NULL, app->orch, edge_stage_factory_get_registry());
     pipeline_loader_ctx_t loader_ctx = _iems_loader_ctx(app);
@@ -594,6 +670,13 @@ int iems_app_start(iems_app_t* app) {
 
     iems_node_start(app->node);
 
+    if (app->observe_host) {
+        uv_timer_init(app->loop, &app->timer_observe);
+        app->timer_observe.data = app;
+        app->observe_timer_initialized = true;
+        uv_timer_start(&app->timer_observe, _on_observe_timer, 100, 100);
+    }
+
     iems_poll_scheduler_start(&app->poll);
     iems_health_monitor_start(&app->health, app->loop, 1000);
 
@@ -635,6 +718,10 @@ void iems_app_destroy(iems_app_t* app) {
         uv_timer_stop(&app->timer_reconcile);
         uv_close((uv_handle_t*)&app->timer_reconcile, NULL);
     }
+    if (app->observe_timer_initialized) {
+        uv_timer_stop(&app->timer_observe);
+        uv_close((uv_handle_t*)&app->timer_observe, NULL);
+    }
     iems_internal_bus_stop(&app->internal_bus);
 
     iems_ui_channel_close(&app->ui);
@@ -668,6 +755,10 @@ void iems_app_destroy(iems_app_t* app) {
     if (app->north) free(app->north);
     if (app->db_path) free(app->db_path);
 
+    /* The host borrows the node's coordinator, so it dies before the node. */
+    iems_strategy_host_destroy(app->observe_host);
+    app->observe_host = NULL;
+
     if (app->node) {
         iems_node_destroy(app->node);
         app->node = NULL;
@@ -687,4 +778,8 @@ const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app) {
 
 const iems_lc_user_cfgs_t *iems_app_get_lc_user_cfgs(iems_app_t *app) {
     return app ? &app->lc_user_cfgs : NULL;
+}
+
+const iems_observe_ctx_t *iems_app_get_observe(iems_app_t *app) {
+    return (app && app->observe_host) ? &app->observe : NULL;
 }
