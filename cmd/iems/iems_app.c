@@ -1,8 +1,3 @@
-/**
- * @file iems_app.c
- * @brief IEMS application assembler: builds the app from its parts (AEP-406 & AEP-400).
- */
-
 #include "iems_app_internal.h"
 
 #include <errno.h>
