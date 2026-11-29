@@ -170,7 +170,7 @@ typedef enum {
  * 仅本产品内部 C 宏；调用方契约仍是 rc != 0（<0）即失败，无协议/线格式变化。 */
 #define IEMS_WRITE_DENIED_SHADOW (-100)
 /* c20 单一 writer 拒绝码。取独立值，调用方按 <0 失败处理。 */
-#define IEMS_WRITE_DENIED_NOT_OWNER (-101)         /* auto 下非 strategy/operator 8005 写 */
+#define IEMS_WRITE_DENIED_NOT_OWNER (-101)         /* auto 下 strategy 以外的 8005 来源 */
 #define IEMS_WRITE_DENIED_WRITE_DISABLED (-102)    /* write_enable=false（本切片默认） */
 #define IEMS_WRITE_DENIED_STALE (-103)             /* 命令超过 ttl，保留上一条目标 */
 #define IEMS_WRITE_DENIED_NO_ROUTE (-104)          /* 路由不完整，不猜地址 */
@@ -212,7 +212,7 @@ int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32
 
 /* 8005 命令来源。auto 模式（本切片唯一的模式；ControlMode/manual 尚未实现）
  * 只接受 STRATEGY；SAFETY 是既有紧急停机旁路；OPERATOR 是北向/远程/REST/CLI，
- * auto 下拒绝并计数；ISLAND 只作为 sink 内的限制/advisory，不是写者。 */
+ * auto 下拒绝并计数；ISLAND 不是写者，本切片没有 island 状态输入，来源一律拒绝。 */
 typedef enum {
     IEMS_PCS_SOURCE_STRATEGY = 0,
     IEMS_PCS_SOURCE_OPERATOR,
