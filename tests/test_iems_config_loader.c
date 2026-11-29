@@ -362,6 +362,19 @@ static void test_apply_sqlite_and_routes(void **state) {
 
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
     assert_non_null(db);
+    /* c18a：1005/1006 的 poll 路由落在 v3 GRID_METER 设备（bus 0, 从站 1）。
+     * 先验路由再验计数：漏掉轮询行时先报 -1，而不是只报计数差。 */
+    iems_device_route_t route;
+    memset(&route, 0, sizeof(route));
+    assert_int_equal(iems_poll_task_route(svc, 1005, &route), 0);
+    assert_int_equal(route.bus_id, 0);
+    assert_int_equal(route.slave_id, 1);
+    assert_string_equal(route.protocol, "ModbusRTUHiCRC");
+    memset(&route, 0, sizeof(route));
+    assert_int_equal(iems_poll_task_route(svc, 1006, &route), 0);
+    assert_int_equal(route.bus_id, 0);
+    assert_int_equal(route.slave_id, 1);
+    assert_string_equal(route.protocol, "ModbusRTUHiCRC");
     sqlite3_stmt *stmt = NULL;
     assert_int_equal(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM inventory;", -1, &stmt, NULL),
                      SQLITE_OK);
@@ -379,20 +392,8 @@ static void test_apply_sqlite_and_routes(void **state) {
     assert_int_equal(iems_poll_tasks_load(svc, _count_loaded_task, NULL), 12);
     assert_int_equal(g_loaded_tasks, 12);
 
-    iems_device_route_t route;
     memset(&route, 0, sizeof(route));
     assert_int_equal(iems_poll_task_route(svc, 1001, &route), 0);
-    assert_int_equal(route.bus_id, 0);
-    assert_int_equal(route.slave_id, 1);
-    assert_string_equal(route.protocol, "ModbusRTUHiCRC");
-    /* c18a：1005/1006 的 poll 路由落在 v3 GRID_METER 设备（bus 0, 从站 1）。 */
-    memset(&route, 0, sizeof(route));
-    assert_int_equal(iems_poll_task_route(svc, 1005, &route), 0);
-    assert_int_equal(route.bus_id, 0);
-    assert_int_equal(route.slave_id, 1);
-    assert_string_equal(route.protocol, "ModbusRTUHiCRC");
-    memset(&route, 0, sizeof(route));
-    assert_int_equal(iems_poll_task_route(svc, 1006, &route), 0);
     assert_int_equal(route.bus_id, 0);
     assert_int_equal(route.slave_id, 1);
     assert_string_equal(route.protocol, "ModbusRTUHiCRC");
@@ -1015,7 +1016,7 @@ static void test_apply_rollback_on_failure(void **state) {
     int inventory = _count_rows(db, "inventory");
     int tasks = _count_rows(db, "poll_tasks");
     assert_int_equal(inventory, 1);
-    assert_int_equal(tasks, 8);
+    assert_int_equal(tasks, 10);
 
     assert_int_equal(sqlite3_exec(db,
                                   "CREATE TRIGGER fail_insert BEFORE INSERT ON poll_tasks "
