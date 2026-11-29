@@ -36,6 +36,9 @@ static const char *const k_ems_keys[] = {
     "Pset",           "Adjpreriod",     "SleepMode",    "SocKeepActiveSOC",
     "SocKeepMargin",  "SocKeepChargePower", "PvMode",   "CabPower",
     "ENRPComp",       "SetPowerFactor", "SocKeepModeEnable", "tou",
+    "ctrl_enable",    "reactive_mode",  "target_pf",    "deadband",
+    "low_power_limit", "adjust_period", "reactive_delay", "hold_time",
+    "PCUEnCtrl",      "MaxLoadLimit",   "ExpansionStart", "PCUPowerLimit",
 };
 static const char *const k_lc_keys[] = {
     "schema_version",      "EnBmsAlarm",        "EnProtectDOD",      "BmsPowerLimit",

@@ -95,6 +95,46 @@ class TestConfigConvert(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("RESULT OK", proc.stdout)
 
+    def test_pf_ev_ems_keys_convert_to_golden(self):
+        """The 12 PF/EV ems keys convert byte-exact; absent keys stay absent,
+        unknown keys still fail, and the converted root validates."""
+        fixture = os.path.join(FIXTURES_DIR, "config_convert_pf_ev_src")
+        proc = run([CONVERTER, "--root", fixture])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK ems_cfg.json: bytes match", proc.stdout)
+        self.assertIn("RESULT CHECK OK: 1 file(s)", proc.stdout)
+
+        expected_keys = {
+            "schema_version", "ctrl_enable", "reactive_mode", "target_pf",
+            "deadband", "low_power_limit", "adjust_period", "reactive_delay",
+            "hold_time", "PCUEnCtrl", "MaxLoadLimit", "ExpansionStart",
+            "PCUPowerLimit",
+        }
+        with tempfile.TemporaryDirectory() as output:
+            proc = convert("ems", fixture, output)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            with open(os.path.join(output, "ems_cfg.json"), "r",
+                      encoding="utf-8") as handle:
+                document = json.load(handle)
+            self.assertEqual(set(document), expected_keys)
+            proc = run([SCHEMA_TOOL, "--root", output, "--mode", "converted"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("0 uncovered file(s)", proc.stdout)
+            self.assertNotIn("SKIP", proc.stdout)
+
+        with tempfile.TemporaryDirectory() as source:
+            shutil.copytree(fixture, source, dirs_exist_ok=True)
+            path = os.path.join(source, "ems_cfg.json")
+            with open(path, "r", encoding="utf-8") as handle:
+                document = json.load(handle)
+            document["Bogus"] = 1
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(document, handle)
+            proc = run([CONVERTER, "--family", "ems", "--root", source,
+                        "--dry-run"])
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("UNKNOWN_KEY ems_cfg.json: Bogus", proc.stdout)
+
     def test_real_snapshot_converts_locally(self):
         """Secondary local check; byte-exact pinning is the fixture test above."""
         if not os.path.isdir(SNAPSHOT):
