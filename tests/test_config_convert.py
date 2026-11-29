@@ -135,6 +135,51 @@ class TestConfigConvert(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("UNKNOWN_KEY Bogus", proc.stdout)
 
+    def convert_ems_source(self, text):
+        source = tempfile.TemporaryDirectory()
+        self.addCleanup(source.cleanup)
+        output = tempfile.TemporaryDirectory()
+        self.addCleanup(output.cleanup)
+        with open(os.path.join(source.name, "ems_cfg.json"), "w",
+                  encoding="utf-8") as handle:
+            handle.write(text)
+        return convert("ems", source.name, output.name), output.name
+
+    def test_ems_numeric_bounds_reject(self):
+        """A7: non-finite doubles and integers beyond int32 must not become
+        artifacts the strict loader rejects."""
+        cases = (
+            ('{"target_pf": 1e999}', "TYPE_MISMATCH target_pf"),
+            ('{"MaxLoadLimit": 5000000000}', "TYPE_MISMATCH MaxLoadLimit"),
+            ('{"Pmlmax": 5000000000}', "TYPE_MISMATCH Pmlmax"),
+        )
+        for text, expected in cases:
+            with self.subTest(value=text):
+                proc, output = self.convert_ems_source(text)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(expected, proc.stdout)
+                self.assertEqual(relative_files(output), [])
+
+    def test_ems_enum_bounds_reject(self):
+        """The 0..1/0..2 schema bounds reject at conversion what the loader
+        rejects at load."""
+        cases = (
+            ('{"ctrl_enable": 2}', "MAXIMUM ctrl_enable"),
+            ('{"reactive_mode": 3}', "MAXIMUM reactive_mode"),
+            ('{"PCUEnCtrl": -1}', "MINIMUM PCUEnCtrl"),
+        )
+        for text, expected in cases:
+            with self.subTest(value=text):
+                proc, output = self.convert_ems_source(text)
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(expected, proc.stdout)
+                self.assertEqual(relative_files(output), [])
+
+    def test_format_document_refuses_non_finite(self):
+        """allow_nan=False is the last-line guard behind the is_number check."""
+        with self.assertRaises(ValueError):
+            convert_config.format_document({"target_pf": float("inf")})
+
     def test_real_snapshot_converts_locally(self):
         """Secondary local check; byte-exact pinning is the fixture test above."""
         if not os.path.isdir(SNAPSHOT):

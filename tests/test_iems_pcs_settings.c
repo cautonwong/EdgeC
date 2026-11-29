@@ -574,6 +574,64 @@ static void test_pf_ev_loader_strict(void **state) {
     unlink(cleanup);
 }
 
+/* A3b: 枚举/布尔键越界 → INVALID_VALUE 且不半加载。v3 把任意非零当真，这里
+ * 有意 fail closed：只接受 0..max，越界拒载而不是静默关闭/降级。 */
+static void test_pf_ev_enum_ranges(void **state) {
+    (void)state;
+    static const struct {
+        const char *key;
+        int value;
+    } rejected[] = {
+        {"ctrl_enable", 2},
+        {"ctrl_enable", -1},
+        {"PCUEnCtrl", 2},
+        {"PCUEnCtrl", -1},
+        {"reactive_mode", 3},
+        {"reactive_mode", -1},
+    };
+    char path[512];
+    snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
+    for (size_t i = 0; i < sizeof rejected / sizeof rejected[0]; i++) {
+        char text[128];
+        snprintf(text, sizeof(text), "{\"schema_version\":\"1.0.0\",\"%s\":%d}",
+                 rejected[i].key, rejected[i].value);
+        assert_int_equal(write_text(path, text), 0);
+        iems_pcs_settings_t model;
+        memset(&model, 0xA5, sizeof(model));
+        iems_pcs_settings_t before;
+        memcpy(&before, &model, sizeof(model));
+        char err[256];
+        assert_int_equal(load_root(g_root, &model, err, sizeof(err)), -1);
+        printf("A3b %s=%d -> %s\n", rejected[i].key, rejected[i].value, err);
+        assert_non_null(strstr(err, "INVALID_VALUE"));
+        assert_non_null(strstr(err, rejected[i].key));
+        assert_memory_equal(&model, &before, sizeof(model));
+    }
+
+    const char *upper =
+        "{\"schema_version\":\"1.0.0\",\"ctrl_enable\":1,\"reactive_mode\":2,"
+        "\"PCUEnCtrl\":1}";
+    iems_pcs_settings_t s;
+    char err[256];
+    assert_int_equal(write_text(path, upper), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_int_equal(s.ems.pf.ctrl_enable, 1);
+    assert_int_equal(s.ems.pf.reactive_mode, 2);
+    assert_int_equal(s.ems.ev.PCUEnCtrl, 1);
+
+    const char *lower =
+        "{\"schema_version\":\"1.0.0\",\"ctrl_enable\":0,\"reactive_mode\":0,"
+        "\"PCUEnCtrl\":0}";
+    assert_int_equal(write_text(path, lower), 0);
+    memset(&s, 0, sizeof(s));
+    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
+    assert_int_equal(s.ems.pf.ctrl_enable, 0);
+    assert_int_equal(s.ems.pf.reactive_mode, 0);
+    assert_int_equal(s.ems.ev.PCUEnCtrl, 0);
+    unlink(path);
+}
+
 /* P2-02a r2: device/port 合法但 ems 损坏 → iems_app_assemble 走 PCS fail-closed
  * 分支返回 NULL（不需要跑 loop/服务）。 */
 static void test_assembler_refuses_corrupt_ems(void **state) {
@@ -619,6 +677,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_pf_ev_defaults_when_absent, setup, teardown),
         cmocka_unit_test_setup_teardown(test_pf_ev_explicit_values_load, setup, teardown),
         cmocka_unit_test_setup_teardown(test_pf_ev_loader_strict, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_pf_ev_enum_ranges, setup, teardown),
         cmocka_unit_test_setup_teardown(test_app_getter_returns_loaded_settings, setup, teardown),
         cmocka_unit_test_setup_teardown(test_assembler_refuses_corrupt_ems, setup, teardown),
     };
