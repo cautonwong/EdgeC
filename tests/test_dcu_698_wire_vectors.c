@@ -6,11 +6,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #include "dcu_698_appconn.h"
 #include "dcu_698_axdr.h"
+#include "dcu_698_demand.h"
+#include "dcu_698_harmonic.h"
 #include "dcu_698_object_model.h"
 #include "dcu_698_param.h"
 #include "dcu_clock_port.h"
@@ -18,6 +21,7 @@
 #include "dcu_inventory.h"
 #include "dcu_north_adapter.h"
 #include "dcu_poller.h"
+#include "dcu_power_quality.h"
 #include "dcu_relay_map.h"
 #include "dcu_router.h"
 #include "dlt698_codec.h"
@@ -31,7 +35,6 @@ extern const edge_driver_t dlt698_driver;
  * 所以 APDU 起点 = 9。 */
 #define APDU_OFF 9
 #define MK_OAD(oi, attr) (((uint32_t)(oi) << 16) | ((uint32_t)(attr) << 8))
-
 
 static dcu_inventory_t g_inv;
 static dcu_poller_t g_poller;
@@ -117,12 +120,13 @@ static int product_object_list(void *ctx, uint32_t oad, uint8_t *buf, size_t cap
     return dcu_698_appconn_object_list(buf, cap, len) == 0 ? 0 : EDGE_SLAVE_SRC_TEMPORARY;
 }
 
-static const edge_slave_source_ops_t k_product_src = {.object_list_oad = 0x44000200u, .object_list = product_object_list,
+static const edge_slave_source_ops_t k_product_src = {
+    .object_list_oad = 0x44000200u,
+    .object_list = product_object_list,
     .resolve_axdr = dcu_north_resolve_axdr,
     .accept_axdr = dcu_north_accept_axdr,
     .accept_action = dcu_north_accept_action,
 };
-
 
 static size_t build_frame(uint8_t *out, const uint8_t *apdu, size_t apdu_len) {
     size_t n = 0;
@@ -175,7 +179,6 @@ static void assert_response(const uint8_t *backing, size_t out_len, const uint8_
     assert_memory_equal(backing + APDU_OFF, want, want_len);
 }
 
-
 static void test_get_normal_single(void **state) {
     (void)state;
     uint8_t backing[512];
@@ -218,7 +221,6 @@ static void test_get_normal_truncated_is_dropped(void **state) {
     assert_int_equal(out_len, 0);
 }
 
-
 static void test_get_normal_list_per_item_dar(void **state) {
     (void)state;
     /* 以太网口 MAC（4510 A5）回数据；F200 A3 按类定义存在而未实现 → DAR 5。
@@ -257,7 +259,6 @@ static void test_get_normal_list_count_mismatch_is_dropped(void **state) {
     assert_int_equal(out_len, 0);
 }
 
-
 static void test_set_success_and_type_error(void **state) {
     (void)state;
     uint8_t backing[512];
@@ -285,7 +286,6 @@ static void test_set_success_and_type_error(void **state) {
                                          0x02, 0x00, 0x07, 0x00, 0x00};
     assert_response(backing, out_len, wrong_resp, sizeof(wrong_resp));
 }
-
 
 /* 只广告下面三条 OAD，让请求越过 ACL 到达真实 resolver，分别产生 DAR 4/5/6。
  * 产品默认对象列表不会广告“未定义属性/未知 OI”，所以这里用测试 ACL。 */
@@ -356,7 +356,9 @@ static int dar_object_list(void *ctx, uint32_t oad, uint8_t *buf, size_t cap, si
     return 0;
 }
 
-static const edge_slave_source_ops_t k_dar_src = {.object_list_oad = 0x44000200u, .object_list = dar_object_list,
+static const edge_slave_source_ops_t k_dar_src = {
+    .object_list_oad = 0x44000200u,
+    .object_list = dar_object_list,
     .resolve_axdr = dcu_north_resolve_axdr,
 };
 
@@ -411,7 +413,6 @@ static void test_dar_unadvertised_attr_denied(void **state) {
                                    0x00, 0x00, 0x03, 0x00, 0x00};
     assert_response(backing, out_len, want, sizeof(want));
 }
-
 
 static const uint8_t k_add_task_7_60s[] = {
     0x01, 0x01,             /* array[1] */
@@ -513,7 +514,6 @@ static void test_action_6012_truncated_dar7(void **state) {
     assert_int_equal(g_task_apply_calls, before);
 }
 
-
 static int fake_record_begin(void *ctx, uint32_t oad, const uint8_t *sel, size_t sel_len,
                              size_t *total) {
     (void)ctx;
@@ -545,7 +545,9 @@ static int fake_record_end(void *ctx, uint32_t oad) {
 
 static void get_record_case(size_t selector, const uint8_t *sel_tail, size_t sel_tail_len,
                             uint8_t piid, const uint8_t *want, size_t want_len) {
-    static const edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u, .object_list = product_object_list,
+    static const edge_slave_source_ops_t src = {
+        .object_list_oad = 0x44000200u,
+        .object_list = product_object_list,
         .record = {.begin = fake_record_begin, .row = fake_record_row, .end = fake_record_end},
     };
     uint8_t apdu[64];
@@ -601,7 +603,9 @@ static void test_get_record_selector1_and_2(void **state) {
 /* 反例：Selector1 缺时间值与 RCSD。表67 要求完整结构，报文应被丢弃。 */
 static void test_get_record_truncated_is_dropped(void **state) {
     (void)state;
-    static const edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u, .object_list = product_object_list,
+    static const edge_slave_source_ops_t src = {
+        .object_list_oad = 0x44000200u,
+        .object_list = product_object_list,
         .record = {.begin = fake_record_begin, .row = fake_record_row, .end = fake_record_end},
     };
     static const uint8_t apdu[] = {0x05, 0x03, 0x01, 0x50, 0x04, 0x02,
@@ -614,7 +618,6 @@ static void test_get_record_truncated_is_dropped(void **state) {
         exchange(session, &src, NULL, apdu, sizeof(apdu), backing, sizeof(backing), &out_len), -1);
     assert_int_equal(out_len, 0);
 }
-
 
 static uint8_t g_report_body[64];
 static size_t g_report_body_len;
@@ -664,7 +667,8 @@ static uint8_t g_report_session[4096];
 
 static void report_confirm_case(uint8_t response_piid, bool expect_resent) {
     memset(g_report_session, 0, sizeof(g_report_session));
-    edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u, .object_list = report_object_list,
+    edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u,
+                                   .object_list = report_object_list,
                                    .report = {.next = fake_report_next, .ctx = NULL}};
 
     uint8_t apdu[64];
@@ -776,7 +780,8 @@ static void test_link_layer_bad_hcs_and_fcs_dropped(void **state) {
     static uint8_t session[4096];
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
 
-    /* 1. 破坏 HCS 字节（帧头 68 | L(2) | 43 | SA_cfg(1) | SA(1) | CA(1) | HCS(2)，故 HCS 在 [7..8]） */
+    /* 1. 破坏 HCS 字节（帧头 68 | L(2) | 43 | SA_cfg(1) | SA(1) | CA(1) | HCS(2)，故 HCS 在
+     * [7..8]） */
     uint8_t bad_hcs[128];
     memcpy(bad_hcs, frame, flen);
     bad_hcs[7] ^= 0x01;
@@ -891,8 +896,8 @@ static void test_get_record_rcsd_overflow_and_unsupported_selectors(void **state
 
     dlt698_record_stream_t stream;
     memset(&stream, 0, sizeof(stream));
-    assert_int_equal(dlt698_encode_get_record_response_begin(
-                         &stream, &sa, 0x01, 0x50040200u, rcsd, DLT698_RCSD_MAX + 1, 1, &out),
+    assert_int_equal(dlt698_encode_get_record_response_begin(&stream, &sa, 0x01, 0x50040200u, rcsd,
+                                                             DLT698_RCSD_MAX + 1, 1, &out),
                      -1);
     assert_int_equal(out.b.len, 0);
 
@@ -902,7 +907,9 @@ static void test_get_record_rcsd_overflow_and_unsupported_selectors(void **state
         -1);
     assert_int_equal(out.b.len, 0);
 
-    static const edge_slave_source_ops_t src = {.object_list_oad = 0x44000200u, .object_list = product_object_list,
+    static const edge_slave_source_ops_t src = {
+        .object_list_oad = 0x44000200u,
+        .object_list = product_object_list,
         .record = {.begin = fake_record_begin, .row = fake_record_row, .end = fake_record_end},
     };
     static const uint8_t selectors[] = {0x03, 0x04, 0x05};
@@ -927,10 +934,13 @@ static void test_get_record_rcsd_overflow_and_unsupported_selectors(void **state
             exchange(session, &src, NULL, apdu, sizeof(apdu), backing, sizeof(backing), &out_len),
             0);
         uint8_t want[] = {
-            0x85, 0x03, piid, 0x50, 0x04, 0x02, 0x00, /* svc | [3]Record | PIID | OAD */
-            0x00,                                     /* RCSD count = 0 */
-            0x00, DLT698_DAR_TEMPORARY_FAILURE,       /* [0] DAR 2 */
-            0x00, 0x00,                               /* FollowReport + TimeTag */
+            0x85, 0x03,
+            piid, 0x50,
+            0x04, 0x02,
+            0x00,                               /* svc | [3]Record | PIID | OAD */
+            0x00,                               /* RCSD count = 0 */
+            0x00, DLT698_DAR_TEMPORARY_FAILURE, /* [0] DAR 2 */
+            0x00, 0x00,                         /* FollowReport + TimeTag */
         };
         assert_response(backing, out_len, want, sizeof(want));
     }
@@ -993,7 +1003,174 @@ static void test_connect_and_release_response_frame_layout(void **state) {
     assert_int_equal(svc, 0x83);
 }
 
+/* Batch 7 新接线（DCU-D6-02c）。以下向量走对象表解析路径 `dcu_north_resolve_axdr`，
+ * 与生产 `dcu_north_adapter` 同一入口；期望字节由规格与 A-XDR 规则手工推导，不另建编码器。
+ * 规格：docs/evidence/DCU-D6-02c/spec.md。 */
+
+/* 0x1010 A2（Class 2 最大需量）无样本：array[5] 每项结构 {0, NULL}，不伪造发生时间。
+ * 2 + 5 × 8 = 42 字节。 */
+static void test_wire_demand_no_sample_axdr(void **state) {
+    (void)state;
+    uint8_t buf[64];
+    size_t len = 0;
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x1010, 2), buf, sizeof(buf), &len), 0);
+    static const uint8_t want[42] = {
+        0x01, 0x05,                                     /* array[5] */
+        0x02, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, /* 总 */
+        0x02, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, /* 费率 1 */
+        0x02, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, /* 费率 2 */
+        0x02, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, /* 费率 3 */
+        0x02, 0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, /* 费率 4 */
+    };
+    assert_int_equal(len, sizeof(want));
+    assert_memory_equal(buf, want, sizeof(want));
+}
+
+/* 0x1010 A2，15 个连续分钟 1.2345 kW（费率 0）：总与费率 1 各带 date_time_s；
+ * 1.2345 kW = 12345 = 0x00003039，单位 0.0001 kW（换算 -4）。最后样本 ts=%llu
+ * （1700000040 + 14×60，UTC 2023-11-14 22:28:00）→ `1C 07 E7 0B 0E 16 1C 00`。
+ * 总 2 + 15 + 15 + 3 × 8 = 56 字节。 */
+static void test_wire_demand_after_window_axdr(void **state) {
+    (void)state;
+    uint64_t t0 = 1700000040ULL; /* 分钟对齐 */
+    for (int m = 0; m < 15; m++)
+        assert_int_equal(dcu_698_demand_ingest(0, 0x1010, 1.2345, 0, t0 + (uint64_t)m * 60u), 0);
+
+    uint8_t buf[64];
+    size_t len = 0;
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x1010, 2), buf, sizeof(buf), &len), 0);
+    static const uint8_t want[56] = {
+        0x01,
+        0x05, /* array[5] */
+        /* 总：{dlu 0x00003039, date_time_s} */
+        0x02,
+        0x02,
+        0x06,
+        0x00,
+        0x00,
+        0x30,
+        0x39,
+        0x1C,
+        0x07,
+        0xE7,
+        0x0B,
+        0x0E,
+        0x16,
+        0x1C,
+        0x00,
+        /* 费率 1：同样带时标 */
+        0x02,
+        0x02,
+        0x06,
+        0x00,
+        0x00,
+        0x30,
+        0x39,
+        0x1C,
+        0x07,
+        0xE7,
+        0x0B,
+        0x0E,
+        0x16,
+        0x1C,
+        0x00,
+        /* 费率 2..4：未发生，值为 0 且时标为 NULL */
+        0x02,
+        0x02,
+        0x06,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x02,
+        0x02,
+        0x06,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x02,
+        0x02,
+        0x06,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+    };
+    assert_int_equal(len, sizeof(want));
+    assert_memory_equal(buf, want, sizeof(want));
+
+    dcu_698_demand_reset(-1);
+}
+
+/* 0x200D A2（Class 5 谐波电压 A 相）未采样：回 CLASS_MISMATCH（DAR 5），
+ * 不返回零数组（*len 保持 0）。 */
+static void test_wire_harmonic_unsampled_axdr(void **state) {
+    (void)state;
+    uint8_t buf[128];
+    size_t len = 0;
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x200D, 2), buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(len, 0);
+}
+
+/* 0x200D A2 注入 A 相 components[2]=2.2（fundamental=220 V）：2 次含有率 = 1.0%，
+ * 单位 0.01% → 100 = 0x0064；其余 0。payload = array[30]（`01 1E` + 30 × `10 hi lo`）
+ * = 92 字节。 */
+static void test_wire_harmonic_sampled_axdr(void **state) {
+    (void)state;
+    double components[DCU_MAX_HARMONICS] = {0};
+    components[2] = 2.2;
+    assert_int_equal(dcu_698_harmonic_update(0x200D, 0, 220.0, components), 0);
+
+    uint8_t buf[128];
+    size_t len = 0;
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x200D, 2), buf, sizeof(buf), &len), 0);
+    static const uint8_t want[92] = {
+        0x01, 0x1E,       /* array[30] */
+        0x10, 0x00, 0x64, /* 2 次 = 100 */
+        0x10, 0x00, 0x00, /* 3 次 */
+        0x10, 0x00, 0x00, /* 4 次 */
+        0x10, 0x00, 0x00, /* 5 次 */
+        0x10, 0x00, 0x00, /* 6 次 */
+        0x10, 0x00, 0x00, /* 7 次 */
+        0x10, 0x00, 0x00, /* 8 次 */
+        0x10, 0x00, 0x00, /* 9 次 */
+        0x10, 0x00, 0x00, /* 10 次 */
+        0x10, 0x00, 0x00, /* 11 次 */
+        0x10, 0x00, 0x00, /* 12 次 */
+        0x10, 0x00, 0x00, /* 13 次 */
+        0x10, 0x00, 0x00, /* 14 次 */
+        0x10, 0x00, 0x00, /* 15 次 */
+        0x10, 0x00, 0x00, /* 16 次 */
+        0x10, 0x00, 0x00, /* 17 次 */
+        0x10, 0x00, 0x00, /* 18 次 */
+        0x10, 0x00, 0x00, /* 19 次 */
+        0x10, 0x00, 0x00, /* 20 次 */
+        0x10, 0x00, 0x00, /* 21 次 */
+        0x10, 0x00, 0x00, /* 22 次 */
+        0x10, 0x00, 0x00, /* 23 次 */
+        0x10, 0x00, 0x00, /* 24 次 */
+        0x10, 0x00, 0x00, /* 25 次 */
+        0x10, 0x00, 0x00, /* 26 次 */
+        0x10, 0x00, 0x00, /* 27 次 */
+        0x10, 0x00, 0x00, /* 28 次 */
+        0x10, 0x00, 0x00, /* 29 次 */
+        0x10, 0x00, 0x00, /* 30 次 */
+        0x10, 0x00, 0x00, /* 31 次 */
+    };
+    assert_int_equal(len, sizeof(want));
+    assert_memory_equal(buf, want, sizeof(want));
+}
+
 int main(void) {
+    /* date_time_s 编码依赖 localtime_r；固定 UTC 让 56 字节向量在任何主机时区下可复现。 */
+    setenv("TZ", "UTC", 1);
+    tzset();
+
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_get_normal_single, setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_get_normal_truncated_is_dropped, setup_model,
@@ -1024,6 +1201,14 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_get_record_rcsd_overflow_and_unsupported_selectors,
                                         setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_connect_and_release_response_frame_layout, setup_model,
+                                        teardown_model),
+        cmocka_unit_test_setup_teardown(test_wire_demand_no_sample_axdr, setup_model,
+                                        teardown_model),
+        cmocka_unit_test_setup_teardown(test_wire_demand_after_window_axdr, setup_model,
+                                        teardown_model),
+        cmocka_unit_test_setup_teardown(test_wire_harmonic_unsampled_axdr, setup_model,
+                                        teardown_model),
+        cmocka_unit_test_setup_teardown(test_wire_harmonic_sampled_axdr, setup_model,
                                         teardown_model),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
