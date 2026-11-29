@@ -20,6 +20,7 @@ set(INFRA_SOURCES
     npu/npu_enclave.c
     npu/npu_power_manager.c
     src/edge_bus_resilience.c
+    src/edge_loop_drain.c
 )
 
 set(INFRA_PUBLIC_LIBS edge_common_interface edge_core)

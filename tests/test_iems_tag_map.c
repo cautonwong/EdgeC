@@ -22,6 +22,7 @@ static const mapped_tag_t k_mapped[] = {
     {"BATTERY_CURRENT", 4002, 8, 131064},   {"BATTERY_POWER", 4003, 9, 131065},
     {"SOLAR_POWER", 8001, 10, 131066},      {"SOLAR_VOLTS", 8003, 11, 131067},
     {"SOLAR_RELAY", 8004, 12, 131068},      {"PCS_CONTROL", 8005, 13, 131069},
+    {"GRID_REACTIVE_POWER", 1005, 14, 131070}, {"GRID_APPARENT_POWER", 1006, 15, 131071},
 };
 
 static void test_short_names_share_dense_with_point_model(void **state) {
@@ -67,7 +68,7 @@ static void test_unknown_tag_below_64_falls_back_to_tag_id(void **state) {
     assert_int_equal(iems_tag_map_fn(37, 5), 37);
     assert_int_equal(iems_tag_map_fn(63, 8191), 63);
     assert_int_equal(iems_tag_map_fn(64, 5), -1);
-    assert_int_equal(iems_tag_map_fn(1005, 5), -1);
+    assert_int_equal(iems_tag_map_fn(1007, 5), -1);
     assert_int_equal(iems_tag_map_fn(9999, 5), -1);
 }
 

@@ -1,6 +1,7 @@
 /**
  * @file iems_coordinator_settings.h
- * @brief P5-03b/c3: pure mapping of typed EMS TOU settings to coordinator periods.
+ * @brief P5-03b/c3/c14: typed EMS settings to coordinator periods and SOC
+ * bounds.
  *
  * Data shape: ems_cfg.json's typed tou[] (iems_ems_settings_t, P2-02a) becomes
  * the coordinator's iems_td_period_t[] table. The mapping keeps each slot's
@@ -9,6 +10,10 @@
  * The converter is pure: no IO, no clock, no mutable globals. It validates
  * every slot before writing anything, so on -1 the output is untouched and
  * *count is 0; callers must discard the output on the return code.
+ *
+ * The SOC bounds apply is the one stateful entry: it writes the loaded
+ * SOCmax/SOCmin keys into an initialized coordinator at boot, and the
+ * coordinator setter remains the only validator.
  */
 
 #ifndef IEMS_COORDINATOR_SETTINGS_H
@@ -16,6 +21,7 @@
 
 #include <stddef.h>
 
+#include "iems_microgrid_coordinator.h"
 #include "iems_pcs_settings.h"
 #include "iems_tou_demand.h"
 
@@ -43,6 +49,51 @@ extern "C" {
  */
 int iems_coordinator_plan_from_ems(const iems_ems_settings_t *ems, iems_td_period_t *periods,
                                    size_t cap, size_t *count, char *err, size_t err_size);
+
+/**
+ * @brief Apply the loaded SOCmax/SOCmin keys to the coordinator global bounds.
+ *
+ * No-op when settings->ems_present is false or both per-key presence flags are
+ * false. Otherwise reads the current bounds through the coordinator getter,
+ * replaces only the directions whose key is present, and calls
+ * iems_coordinator_set_soc_bounds once. The setter is the only validation
+ * point; on -1 the coordinator is unchanged. Logs one INFO line per write.
+ *
+ * @param coord    Initialized coordinator; never NULL in the app path.
+ * @param settings Loaded PCS settings; only the ems family is read.
+ * @param err      Failure reason; cleared on entry.
+ * @return 0 after applying or when there is nothing to apply; -1 on NULL
+ *         arguments, a getter failure, or a rejected bounds pair.
+ */
+int iems_coordinator_apply_soc_bounds(iems_microgrid_coordinator_t *coord,
+                                      const iems_pcs_settings_t *settings, char *err,
+                                      size_t err_size);
+
+/**
+ * @brief Apply the nine loaded ems power keys to the coordinator envelope.
+ *
+ * No-op when settings->ems_present is false or none of the envelope keys
+ * (Pmlmax/K1/Pset/MaxDemand/DemandMargin/chargeMaxPower/dischargeMaxPower) is
+ * present. Applies the present keys atomically; -1 leaves the coordinator
+ * unchanged. The setter is the only validator
+ * for the five envelope values; K1 (0..100), MaxDemand (>= 0) and
+ * DemandMargin (>= 0) are checked here because the envelope cannot see them.
+ *
+ * v3: demand = min(Pmlmax,MaxDemand)-margin floored at 0, else Pmlmax*K1/100
+ * (absent K1=100); margin 0 -> 30. Pset drives the anti-reverse reserve,
+ * charge/dischargeMaxPower the PCS magnitudes. EnProtect* values
+ * stay in the settings only; they gate no strategy in this slice.
+ *
+ * @param coord    Initialized coordinator; never NULL in the app path.
+ * @param settings Loaded PCS settings; only the ems family is read.
+ * @param err      Failure reason; cleared on entry.
+ * @return 0 after applying or when there is nothing to apply; -1 on NULL
+ *         arguments, a getter failure, an out-of-range key, or a rejected
+ *         envelope. The coordinator is unchanged on -1.
+ */
+int iems_coordinator_apply_power_envelope(iems_microgrid_coordinator_t *coord,
+                                          const iems_pcs_settings_t *settings, char *err,
+                                          size_t err_size);
 
 #ifdef __cplusplus
 }

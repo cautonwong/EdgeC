@@ -399,8 +399,9 @@ static void test_write_desc_accepts_boundaries(void **state) {
     }
 }
 
-/* 读请求忽略写描述：同一份描述（甚至尺寸不对）不能影响读帧 */
-static void test_read_ignores_write_desc(void **state) {
+/* 读请求只接受读描述尺寸。写描述不再被静默忽略：尺寸不对必须拒绝，
+ * 无描述仍发 FC3，保持旧默认。 */
+static void test_read_rejects_write_desc(void **state) {
     (void)state;
     const edge_driver_t *drivers[] = {&modbus_rtu_driver, &modbus_tcp_driver};
     for (size_t d = 0; d < 2; d++) {
@@ -409,6 +410,10 @@ static void test_read_ignores_write_desc(void **state) {
         memset(priv, 0, sizeof(priv));
         assert_int_equal(drivers[d]->req_prepare(priv, 1, MODBUS_NATIVE(5, 2), NULL, 0, &desc,
                                                  sizeof(desc) - 1, false, 0.0),
+                         -1);
+        memset(priv, 0, sizeof(priv));
+        assert_int_equal(drivers[d]->req_prepare(priv, 1, MODBUS_NATIVE(5, 2), NULL, 0, NULL, 0,
+                                                 false, 0.0),
                          0);
         net_buf_pool_t pool;
         assert_int_equal(net_buf_pool_init(&pool, 4, 256, 0, NULL, NULL), 0);
@@ -507,7 +512,7 @@ int main(void) {
         cmocka_unit_test(test_quantity_boundaries),
         cmocka_unit_test(test_write_desc_rejects_bad_input),
         cmocka_unit_test(test_write_desc_accepts_boundaries),
-        cmocka_unit_test(test_read_ignores_write_desc),
+        cmocka_unit_test(test_read_rejects_write_desc),
         cmocka_unit_test(test_word_order_negative),
         cmocka_unit_test(test_v3_wire_order_mapping),
     };

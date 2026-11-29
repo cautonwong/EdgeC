@@ -117,6 +117,10 @@ static const modbus_map_t s_modbus_points[] = {
     {.key = 256, .tag_id = IEMS_TAG_SOLAR_VOLTS,       .dense_idx = 11, .scaler = 0.1f,  .length = 1, .access = 0x01},
     {.key = 258, .tag_id = IEMS_TAG_SOLAR_RELAY,       .dense_idx = 12, .scaler = 1.0f,  .length = 1, .access = 0x01},
     {.key = 261, .tag_id = IEMS_TAG_BATTERY_SOC,       .dense_idx = 7,  .scaler = 1.0f,  .length = 1, .access = 0x01},
+    /* v3 config/tag_addr_map.json GRID_METER: ReactivePower 30315, ApparentPower 30319,
+     * int/AB/coefficient 10 -> scaler 0.1 kvar/kVA. */
+    {.key = 30315, .tag_id = IEMS_TAG_GRID_REACTIVE_POWER, .dense_idx = 14, .scaler = 0.1f, .length = 1, .access = 0x01, .read_fc = 0x04, .signed_value = true},
+    {.key = 30319, .tag_id = IEMS_TAG_GRID_APPARENT_POWER, .dense_idx = 15, .scaler = 0.1f, .length = 1, .access = 0x01, .read_fc = 0x04, .signed_value = false},
 };
 static const size_t s_modbus_points_count = sizeof(s_modbus_points) / sizeof(s_modbus_points[0]);
 
@@ -314,6 +318,24 @@ double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id) {
     return 1.0;
 }
 
+/* 点级读描述工厂：只有点表声明的点位才返回描述；三个描述都是静态存储，
+ * 请求层在总线异步 setup 时才读取，栈对象会悬空。 */
+static const modbus_read_desc_t s_read_desc_fc3_unsigned = {.fc = MODBUS_FC_READ_HOLDING_REGS,
+                                                            .signed_value = false};
+static const modbus_read_desc_t s_read_desc_fc4_unsigned = {.fc = MODBUS_FC_READ_INPUT_REGS,
+                                                            .signed_value = false};
+static const modbus_read_desc_t s_read_desc_fc4_signed = {.fc = MODBUS_FC_READ_INPUT_REGS,
+                                                          .signed_value = true};
+
+const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id) {
+    const modbus_map_t *m = (const modbus_map_t *)iems_lookup_modbus_by_tag(tag_id);
+    if (!m) return NULL;
+    if (m->read_fc == MODBUS_FC_READ_INPUT_REGS) {
+        return m->signed_value ? &s_read_desc_fc4_signed : &s_read_desc_fc4_unsigned;
+    }
+    return &s_read_desc_fc3_unsigned;
+}
+
 /* ==============================================================================
  * 5. DL/T 645-2007 静态测点映射表
  * ============================================================================== */
@@ -326,6 +348,46 @@ static const dlt645_map_t s_dlt645_points[] = {
     {.key = 0x00010000, .tag_id = IEMS_TAG_ENERGY_ACTIVE_IMP, .dense_idx = 6, .scaler = 0.01f,  .length = 4, .access = 0x01},
 };
 static const size_t s_dlt645_points_count = sizeof(s_dlt645_points) / sizeof(s_dlt645_points[0]);
+
+static int iems_protocol_is_modbus(const char *protocol) {
+    return strcasecmp(protocol, "ModbusRTU") == 0 ||
+           strcasecmp(protocol, "ModbusRTUHiCRC") == 0 ||
+           strcasecmp(protocol, "ModbusTCP") == 0;
+}
+
+size_t iems_get_protocol_tag_count(const char *protocol) {
+    if (!protocol) return 0;
+    if (iems_protocol_is_modbus(protocol)) return s_modbus_points_count;
+    if (strcasecmp(protocol, "IEC104") == 0) return s_iec104_points_count;
+    if (strcasecmp(protocol, "CAN") == 0) return s_can_points_count;
+    if (strcasecmp(protocol, "DLT645") == 0) return s_dlt645_points_count;
+    return 0;
+}
+
+int iems_get_protocol_tag(const char *protocol, size_t index, uint32_t *tag_id) {
+    if (!protocol || !tag_id) return -1;
+    if (iems_protocol_is_modbus(protocol)) {
+        if (index >= s_modbus_points_count) return -1;
+        *tag_id = s_modbus_points[index].tag_id;
+        return 0;
+    }
+    if (strcasecmp(protocol, "IEC104") == 0) {
+        if (index >= s_iec104_points_count) return -1;
+        *tag_id = s_iec104_points[index].tag_id;
+        return 0;
+    }
+    if (strcasecmp(protocol, "CAN") == 0) {
+        if (index >= s_can_points_count) return -1;
+        *tag_id = s_can_points[index].tag_id;
+        return 0;
+    }
+    if (strcasecmp(protocol, "DLT645") == 0) {
+        if (index >= s_dlt645_points_count) return -1;
+        *tag_id = s_dlt645_points[index].tag_id;
+        return 0;
+    }
+    return -1;
+}
 
 /* ==============================================================================
  * 6. 点位翻译（ADR-002）：驱动不再拿点位表，翻译全在产品侧
@@ -344,6 +406,8 @@ static const iems_tag_poll_t s_iems_tag_polls[] = {
     {IEMS_TAG_CURRENT_PHASE_A,   1000},
     {IEMS_TAG_GRID_POWER,        1000},
     {IEMS_TAG_GRID_FREQUENCY,    1000},
+    {IEMS_TAG_GRID_REACTIVE_POWER, 1000},
+    {IEMS_TAG_GRID_APPARENT_POWER, 1000},
     {IEMS_TAG_ADC_RAW_DATA,      10},
     {IEMS_TAG_ADC_VOLTAGE_RMS,   100},
     {IEMS_TAG_ENERGY_ACTIVE_IMP, 10000},
@@ -464,15 +528,12 @@ static const edge_stage_def_t _stages_dsp_processor[] = {
     { "dsp_rms", "dsp_rms", { 0, 0, 0, 2002, "", "", "", 0, 0 }, { -1, -1, -1, -1 } },
 };
 
-static const edge_stage_def_t _stages_island_protection[] = {
-    { "mpc_dispatch", "mpc_dispatch", { 1.0, 100.0, 50.0, 4001, "", "", "", 0, 8005 }, { -1, -1, -1, -1 } },
-};
-
+/* c20: island/MPC 是限制/advisory，不再是 8005 的第二写者。原 island_protection
+ * pipeline 直接把 MPC 输出发布到 8005；退役到有独立 advisory tag 的切片再加回。 */
 static const edge_pipeline_def_t s_iems_pipelines[] = {
     { "energy_manager", 1003, NULL, 0, _stages_energy_manager, 2 },
     { "overvoltage_protection", 2002, NULL, 0, _stages_overvoltage_protection, 1 },
     { "dsp_processor", 2001, NULL, 0, _stages_dsp_processor, 1 },
-    { "island_protection", 4001, NULL, 0, _stages_island_protection, 1 },
 };
 
 const edge_pipeline_def_t *g_pipeline_metadata = s_iems_pipelines;
@@ -491,6 +552,10 @@ static const edge_tag_meta_t s_iems_tag_metadata[] = {
     { .id = 1002, .name = "CURRENT_PHASE_A",   .type = "FLOAT",  .unit = "A",   .category = "AC",       .min = 0,    .max = 100,     .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 1003, .name = "GRID_POWER",        .type = "FLOAT",  .unit = "W",   .category = "AC",       .min = 0,    .max = 50000,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 1004, .name = "GRID_FREQUENCY",    .type = "FLOAT",  .unit = "Hz",  .category = "AC",       .min = 45,   .max = 65,      .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    /* v3 GRID_METER.ReactivePower/ApparentPower: int16 x 0.1 -> kvar/kVA range below;
+     * v3 defines no site engineering range, so the register bound is the contract bound. */
+    { .id = 1005, .name = "GRID_REACTIVE_POWER", .type = "FLOAT", .unit = "kvar", .category = "AC",     .min = -3276.8, .max = 3276.7, .persist = false, .upload = true, .poll_interval_ms = 1000 },
+    { .id = 1006, .name = "GRID_APPARENT_POWER", .type = "FLOAT", .unit = "kVA", .category = "AC",      .min = 0,      .max = 3276.7, .persist = false, .upload = true, .poll_interval_ms = 1000 },
     { .id = 2001, .name = "ADC_RAW_DATA",      .type = "FLOAT",  .unit = "RAW", .category = "FAST_ADC", .min = 0,    .max = 4096,    .persist = false, .upload = false, .poll_interval_ms = 10 },
     { .id = 2002, .name = "ADC_VOLTAGE_RMS",   .type = "FLOAT",  .unit = "V",   .category = "FAST_ADC", .min = 0,    .max = 500,     .persist = false, .upload = true,  .poll_interval_ms = 100 },
     { .id = 3001, .name = "ENERGY_ACTIVE_IMP", .type = "DOUBLE", .unit = "kWh", .category = "METER",    .min = 0,    .max = 1000000, .persist = true,  .upload = true,  .poll_interval_ms = 10000 },

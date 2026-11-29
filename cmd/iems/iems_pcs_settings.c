@@ -33,9 +33,16 @@
 static const char *const k_ems_keys[] = {
     "schema_version", "Pmlmax",         "K1",           "K2",
     "EnProtectDOD",   "EnBmsAlarm",     "SOCmax",       "SOCmin",
-    "Pset",           "Adjpreriod",     "SleepMode",    "SocKeepActiveSOC",
+    "Pset",           "MaxDemand",      "DemandMargin", "chargeMaxPower",
+    "dischargeMaxPower", "EnProtectTransf", "EnProtectReverse",
+    "Adjpreriod",     "SleepMode",    "SocKeepActiveSOC",
     "SocKeepMargin",  "SocKeepChargePower", "PvMode",   "CabPower",
     "ENRPComp",       "SetPowerFactor", "SocKeepModeEnable", "tou",
+    "ctrl_enable",    "reactive_mode",  "target_pf",    "deadband",
+    "low_power_limit", "adjust_period", "reactive_delay", "hold_time",
+    "PCUEnCtrl",      "MaxLoadLimit",   "ExpansionStart", "PCUPowerLimit",
+    "PileMinPower",   "PileMaxPower",   "PileAddThreshold", "PileReduceThreshold",
+    "PileCtrlRatio",
 };
 static const char *const k_lc_keys[] = {
     "schema_version",      "EnBmsAlarm",        "EnProtectDOD",      "BmsPowerLimit",
@@ -51,7 +58,7 @@ static const char *const k_tou_keys[] = {
 };
 
 _Static_assert(sizeof(k_ems_keys) / sizeof(k_ems_keys[0]) == IEMS_EMS_SETTINGS_SCALAR_KEYS + 2,
-               "ems keys must be schema_version + 18 scalars + tou");
+               "ems keys must be schema_version + 41 scalars + tou");
 _Static_assert(sizeof(k_lc_keys) / sizeof(k_lc_keys[0]) == IEMS_LC_SETTINGS_KEYS + 1,
                "lc keys must be schema_version + 24 fields");
 _Static_assert(sizeof(k_tou_keys) / sizeof(k_tou_keys[0]) == IEMS_EMS_TOU_KEYS,
@@ -85,16 +92,45 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
 
     iems_ems_settings_t s;
     memset(&s, 0, sizeof(s));
+    /* v3 jsonct.c:54-62 PF initializer values: an absent key keeps its
+     * default, an explicit 0 overrides it. v3's EV/PCU defaults are all 0. */
+    s.pf = (iems_ems_pf_t){
+        .ctrl_enable = 0,
+        .reactive_mode = 0,
+        .target_pf = 0.97,
+        .deadband = 0.02,
+        .low_power_limit = 5.0,
+        .adjust_period = 2,
+        .reactive_delay = 2,
+        .hold_time = 3,
+    };
+    /* 0 is a legal SOC value, so presence comes from key existence only. */
+    s.SOCmax_present = cJSON_GetObjectItemCaseSensitive(root, "SOCmax") != NULL;
+    s.SOCmin_present = cJSON_GetObjectItemCaseSensitive(root, "SOCmin") != NULL;
+#define EMS_POWER_INT(field)                                                                 \
+    do {                                                                                     \
+        s.power.field##_present = cJSON_GetObjectItemCaseSensitive(root, #field) != NULL;    \
+        if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size,                \
+                                &s.power.field) != 0)                                        \
+            return -1;                                                                       \
+    } while (0)
+    EMS_POWER_INT(Pmlmax);
+    EMS_POWER_INT(K1);
+    EMS_POWER_INT(Pset);
+    EMS_POWER_INT(MaxDemand);
+    EMS_POWER_INT(DemandMargin);
+    EMS_POWER_INT(chargeMaxPower);
+    EMS_POWER_INT(dischargeMaxPower);
+    EMS_POWER_INT(EnProtectTransf);
+    EMS_POWER_INT(EnProtectReverse);
+#undef EMS_POWER_INT
 #define EMS_INT(field)                                                                       \
     if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.field) != 0) return -1
-    EMS_INT(Pmlmax);
-    EMS_INT(K1);
     EMS_INT(K2);
     EMS_INT(EnProtectDOD);
     EMS_INT(EnBmsAlarm);
     EMS_INT(SOCmax);
     EMS_INT(SOCmin);
-    EMS_INT(Pset);
     EMS_INT(Adjpreriod);
     EMS_INT(SleepMode);
     EMS_INT(PvMode);
@@ -109,6 +145,49 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
     EMS_DOUBLE(SocKeepChargePower);
     EMS_DOUBLE(SetPowerFactor);
 #undef EMS_DOUBLE
+/* ctrl_enable/PCUEnCtrl are 0/1 and reactive_mode 0..2 in v3. v3 treats any
+ * nonzero as enabled; this loader fails closed instead, so a bad config cannot
+ * silently disable PF/EV or coerce the mode. */
+#define EMS_PF_ENUM(field, max)                                                             \
+    if (iems_config_get_int_range(root, #field, 0, 0, (max), rel, err, err_size,            \
+                                  &s.pf.field) != 0)                                        \
+    return -1
+    EMS_PF_ENUM(ctrl_enable, 1);
+    EMS_PF_ENUM(reactive_mode, 2);
+#undef EMS_PF_ENUM
+#define EMS_PF_INT(field)                                                                   \
+    if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.pf.field) != 0) \
+    return -1
+    EMS_PF_INT(adjust_period);
+    EMS_PF_INT(reactive_delay);
+    EMS_PF_INT(hold_time);
+#undef EMS_PF_INT
+#define EMS_PF_DOUBLE(field)                                                                \
+    if (_get_double(root, #field, rel, err, err_size, &s.pf.field) != 0) return -1
+    EMS_PF_DOUBLE(target_pf);
+    EMS_PF_DOUBLE(deadband);
+    EMS_PF_DOUBLE(low_power_limit);
+#undef EMS_PF_DOUBLE
+#define EMS_EV_ENUM(field)                                                                  \
+    if (iems_config_get_int_range(root, #field, 0, 0, 1, rel, err, err_size, &s.ev.field) != 0) \
+    return -1
+    EMS_EV_ENUM(PCUEnCtrl);
+#undef EMS_EV_ENUM
+#define EMS_EV_INT(field)                                                                   \
+    if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.ev.field) != 0) \
+    return -1
+    EMS_EV_INT(MaxLoadLimit);
+    EMS_EV_INT(ExpansionStart);
+    EMS_EV_INT(PileMinPower);
+    EMS_EV_INT(PileMaxPower);
+    EMS_EV_INT(PileAddThreshold);
+    EMS_EV_INT(PileReduceThreshold);
+#undef EMS_EV_INT
+#define EMS_EV_DOUBLE(field)                                                                \
+    if (_get_double(root, #field, rel, err, err_size, &s.ev.field) != 0) return -1
+    EMS_EV_DOUBLE(PCUPowerLimit);
+    EMS_EV_DOUBLE(PileCtrlRatio);
+#undef EMS_EV_DOUBLE
 
     cJSON *tou = cJSON_GetObjectItemCaseSensitive(root, "tou");
     if (tou) {

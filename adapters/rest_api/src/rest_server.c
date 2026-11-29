@@ -65,13 +65,27 @@ struct rest_server_s {
     uv_timer_t timeout_timer;
     bool is_allocated;
     bool timer_init;
-    bool aborting_start;
+    bool tearing_down;
     int pending_closes;
     rest_limits_t limits;
     char bind_addr[REST_MAX_BIND_ADDR];
     char cors_origin[REST_MAX_CORS_ORIGIN];
     rest_client_t clients[REST_MAX_CLIENTS];
 };
+
+/* The listener, the timeout timer and every client handle live inside this
+ * block, so it may only be freed by the close callback that retires the last
+ * one. Counting handles, not relying on libuv's close-callback order. */
+static void _rest_server_maybe_free(rest_server_t *srv) {
+    if (srv && srv->tearing_down && srv->pending_closes == 0 && srv->is_allocated) free(srv);
+}
+
+static void _on_tracked_handle_close(uv_handle_t *handle) {
+    rest_server_t *srv = (rest_server_t *)handle->data;
+    if (!srv) return;
+    if (srv->pending_closes > 0) srv->pending_closes--;
+    _rest_server_maybe_free(srv);
+}
 
 // --- API Handlers ---
 
@@ -950,6 +964,7 @@ char *rest_dispatch(service_t *svc, const char *method, const char *path, const 
 
 static void on_client_close(uv_handle_t *handle) {
     rest_client_t *client = (rest_client_t *)handle->data;
+    rest_server_t *srv = client ? client->server : NULL;
     if (client) {
         free(client->dyn_tx_buf);
         free(client->header_buf);
@@ -961,6 +976,17 @@ static void on_client_close(uv_handle_t *handle) {
         client->responded = false;
         client->headers_done = false;
     }
+    if (!srv) return;
+    if (srv->pending_closes > 0) srv->pending_closes--;
+    _rest_server_maybe_free(srv);
+}
+
+/* Every client close goes through here so destroy can wait for clients that
+ * were already closing before it ran, not only the ones it closes itself. */
+static void rest_client_close(rest_client_t *client) {
+    if (!client || uv_is_closing((uv_handle_t *)&client->tcp)) return;
+    if (client->server) client->server->pending_closes++;
+    uv_close((uv_handle_t *)&client->tcp, on_client_close);
 }
 
 static void on_write(uv_write_t *req, int status) {
@@ -969,9 +995,7 @@ static void on_write(uv_write_t *req, int status) {
     if (!client) return;
     free(client->dyn_tx_buf);
     client->dyn_tx_buf = NULL;
-    if (!uv_is_closing((uv_handle_t *)&client->tcp)) {
-        uv_close((uv_handle_t *)&client->tcp, on_client_close);
-    }
+    rest_client_close(client);
 }
 
 static void on_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
@@ -1018,9 +1042,7 @@ static void client_respond(rest_client_t *client, int status, const char *json) 
     } else {
         buf = malloc(need);
         if (!buf) {
-            if (!uv_is_closing((uv_handle_t *)&client->tcp)) {
-                uv_close((uv_handle_t *)&client->tcp, on_client_close);
-            }
+            rest_client_close(client);
             return;
         }
         client->dyn_tx_buf = buf;
@@ -1040,9 +1062,7 @@ static void client_respond(rest_client_t *client, int status, const char *json) 
     if (n < 0 || (size_t)n + json_len >= need) {
         if (client->dyn_tx_buf) free(client->dyn_tx_buf);
         client->dyn_tx_buf = NULL;
-        if (!uv_is_closing((uv_handle_t *)&client->tcp)) {
-            uv_close((uv_handle_t *)&client->tcp, on_client_close);
-        }
+        rest_client_close(client);
         return;
     }
     size_t send_len = (size_t)n;
@@ -1053,9 +1073,8 @@ static void client_respond(rest_client_t *client, int status, const char *json) 
     client->close_after_write = true;
     client->write_req.data = client;
     uv_buf_t write_buf = uv_buf_init(buf, (unsigned int)send_len);
-    if (uv_write(&client->write_req, (uv_stream_t *)&client->tcp, &write_buf, 1, on_write) != 0 &&
-        !uv_is_closing((uv_handle_t *)&client->tcp)) {
-        uv_close((uv_handle_t *)&client->tcp, on_client_close);
+    if (uv_write(&client->write_req, (uv_stream_t *)&client->tcp, &write_buf, 1, on_write) != 0) {
+        rest_client_close(client);
     }
 }
 
@@ -1170,9 +1189,7 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     if (!client) return;
     if (nread == 0) return;
     if (nread < 0) {
-        if (!uv_is_closing((uv_handle_t *)stream)) {
-            uv_close((uv_handle_t *)stream, on_client_close);
-        }
+        rest_client_close(client);
         return;
     }
     if (client->responded) return;
@@ -1297,7 +1314,7 @@ static void on_new_connection(uv_stream_t *server, int status) {
     if (uv_accept(server, (uv_stream_t *)&client->tcp) == 0) {
         uv_read_start((uv_stream_t *)&client->tcp, on_alloc, on_read);
     } else {
-        uv_close((uv_handle_t *)&client->tcp, on_client_close);
+        rest_client_close(client);
     }
 }
 
@@ -1335,25 +1352,17 @@ static void rest_server_apply_limits(rest_server_t *srv, const rest_limits_t *in
     }
 }
 
-/* Both handles live inside rest_server_t, so a heap-allocated server may only
- * be freed after libuv has finished closing every one of them. */
-static void _on_aborted_handle_closed(uv_handle_t *h) {
-    rest_server_t *srv = (rest_server_t *)h->data;
-    if (!srv || !srv->aborting_start) return;
-    if (--srv->pending_closes == 0 && srv->is_allocated) free(srv);
-}
-
 /* Startup failure is fatal to the caller; release the loop handles here so a
  * failed create leaves nothing running behind it. */
 static void _rest_server_abort_start(rest_server_t *srv) {
-    srv->aborting_start = true;
+    srv->tearing_down = true;
     srv->pending_closes = 0;
     if (srv->timer_init) {
         srv->pending_closes++;
-        uv_close((uv_handle_t *)&srv->timeout_timer, _on_aborted_handle_closed);
+        uv_close((uv_handle_t *)&srv->timeout_timer, _on_tracked_handle_close);
     }
     srv->pending_closes++;
-    uv_close((uv_handle_t *)&srv->server, _on_aborted_handle_closed);
+    uv_close((uv_handle_t *)&srv->server, _on_tracked_handle_close);
 }
 
 static int _rest_server_bind_and_listen(rest_server_t *srv, uv_loop_t *loop, service_t *svc,
@@ -1461,25 +1470,20 @@ int rest_server_get_bound_addr(const rest_server_t *srv, char *ip, size_t ip_len
     return 0;
 }
 
-static void _on_rest_server_close(uv_handle_t *h) {
-    rest_server_t *srv = (rest_server_t *)h->data;
-    if (srv && srv->is_allocated) {
-        free(srv);
-    }
-}
-
 void rest_server_destroy(rest_server_t *srv) {
-    if (!srv) return;
+    if (!srv || srv->tearing_down) return;
+    srv->tearing_down = true;
+    if (!uv_is_closing((uv_handle_t *)&srv->server)) {
+        srv->pending_closes++;
+        uv_close((uv_handle_t *)&srv->server, _on_tracked_handle_close);
+    }
     for (int i = 0; i < srv->limits.max_clients; i++) {
-        if (srv->clients[i].in_use && !uv_is_closing((uv_handle_t *)&srv->clients[i].tcp)) {
-            uv_close((uv_handle_t *)&srv->clients[i].tcp, on_client_close);
-        }
+        if (srv->clients[i].in_use) rest_client_close(&srv->clients[i]);
     }
     if (srv->timer_init && !uv_is_closing((uv_handle_t *)&srv->timeout_timer)) {
+        srv->pending_closes++;
         uv_timer_stop(&srv->timeout_timer);
-        uv_close((uv_handle_t *)&srv->timeout_timer, NULL);
+        uv_close((uv_handle_t *)&srv->timeout_timer, _on_tracked_handle_close);
     }
-    if (!uv_is_closing((uv_handle_t *)&srv->server)) {
-        uv_close((uv_handle_t *)&srv->server, _on_rest_server_close);
-    }
+    _rest_server_maybe_free(srv);
 }

@@ -11,6 +11,7 @@
 
 #include "edge_driver_registry_port.h"
 #include "edge_driver.h"
+#include "modbus_codec.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,6 +30,8 @@ extern "C" {
 #define IEMS_TAG_CURRENT_PHASE_A     1002
 #define IEMS_TAG_GRID_POWER          1003
 #define IEMS_TAG_GRID_FREQUENCY      1004
+#define IEMS_TAG_GRID_REACTIVE_POWER 1005
+#define IEMS_TAG_GRID_APPARENT_POWER 1006
 #define IEMS_TAG_ADC_RAW_DATA        2001
 #define IEMS_TAG_ADC_VOLTAGE_RMS     2002
 #define IEMS_TAG_ENERGY_ACTIVE_IMP   3001
@@ -77,6 +80,10 @@ int iems_driver_protocol_from_config(const char *token, char out[16]);
  *   raw×scaler。读路径乘它、写路径除以它，两者互逆，TCP/RTU 不按协议分叉。 */
 uint32_t iems_driver_adapter_native_id(const char *proto, uint32_t tag_id);
 double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id);
+
+/* 点级 Modbus 读描述。返回三个静态常量之一（FC3-u / FC4-u / FC4-s）；
+ * 未知或非 Modbus 点位返回 NULL。静态存储必须覆盖异步 setup 的生命周期。 */
+const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id);
 
 /**
  * @brief IEMS 本地测点到 DataHub 影子槽位的 O(1) 稠密映射函数
@@ -145,6 +152,12 @@ const iec104_map_t *edge_get_map_iec104(uint64_t key);
 const iec104_map_t *edge_get_map_iec104_by_tag(edge_tag_id_t tag_id);
 /* 静态 IEC104 点表（IOA 16385..16388）；总召唤按此枚举。 */
 const iec104_map_t *iems_get_iec104_map(size_t *count);
+
+/* 静态协议点表的只读枚举。protocol 是 iems_driver_protocol_canonical 的规范名；
+ * ModbusRTU/ModbusRTUHiCRC/ModbusTCP 共用同一张表。未知协议返回 0。 */
+size_t iems_get_protocol_tag_count(const char *protocol);
+/* 0 成功写 tag_id；index 越界、未知协议、NULL 出参返回 -1，且不写。 */
+int iems_get_protocol_tag(const char *protocol, size_t index, uint32_t *tag_id);
 
 /* v3 的遥控/遥调地址分段（iems_v3/src/automatic_north/north_automatic.h:38-41、
  * iec104_create.c:64-67）：

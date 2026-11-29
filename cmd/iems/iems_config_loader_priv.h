@@ -29,6 +29,11 @@ int iems_config_check_keys(cJSON *object, const char *path, const char *const *a
 int iems_config_check_root(cJSON *root, const char *rel, char *err, size_t err_size);
 int iems_config_get_int(cJSON *object, const char *key, int required, int minimum,
                         const char *path, char *err, size_t err_size, int *out);
+/* Same int32/representation checks plus an inclusive maximum. Enum/boolean keys
+ * use this so an out-of-range value is rejected at the boundary, not clamped. */
+int iems_config_get_int_range(cJSON *object, const char *key, int required, int minimum,
+                              int maximum, const char *path, char *err, size_t err_size,
+                              int *out);
 int iems_config_strict_parse(const char *data, size_t len, const char *rel, cJSON **out,
                              char *err, size_t err_size);
 

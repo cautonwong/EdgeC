@@ -21,7 +21,7 @@
  *       0. Control off limit -20 -> rated 60 written, remaining 0.
  *   A4: a hub-piles rejection (present NaN rated) and a run rejection (bad
  *       strategy) both zero every output, piles_out included; NULL io/piles/
- *       piles_out/assigned and count 31 are BAD_CONFIG with only the 30
+ *       piles_out/assigned and count MAX+1 are BAD_CONFIG with only the MAX
  *       entries the stages can index cleared.
  *   A5: control off writes the NO_STRATEGY surface for every strategy: online
  *       rated 60, offline offline_power 3, invalid not written, remaining
@@ -451,13 +451,14 @@ static void test_a4_bad_config_atomicity(void **state) {
 
     iems_ev_hub_pile_in_t many[OUT_MAX];
     for (size_t i = 0; i < OUT_MAX; i++) many[i] = in_make();
-    assert_int_equal(call_hub("A4 count 31", many, OUT_MAX, IEMS_EV_PLAN_FCFS, 100.0, true, &out),
+    assert_int_equal(call_hub("A4 count MAX+1", many, OUT_MAX, IEMS_EV_PLAN_FCFS, 100.0, true,
+                              &out),
                      IEMS_EV_HUB_BAD_CONFIG);
-    assert_zero_outputs(&out, MAX_PILES, "A4 count 31 bounded zeroing");
+    assert_zero_outputs(&out, MAX_PILES, "A4 count MAX+1 bounded zeroing");
     assert_true(out.piles_out[MAX_PILES].valid);
-    assert_close_msg(out.assigned[MAX_PILES], -1.0, "A4 count 31 tail untouched");
+    assert_close_msg(out.assigned[MAX_PILES], -1.0, "A4 count MAX+1 tail untouched");
     assert_true(out.write[MAX_PILES]);
-    assert_close_msg(out.value[MAX_PILES], -1.0, "A4 count 31 tail value untouched");
+    assert_close_msg(out.value[MAX_PILES], -1.0, "A4 count MAX+1 tail value untouched");
 }
 
 /* ---------------------------------------------------------------- A5 */
@@ -782,7 +783,7 @@ static unsigned property_case(unsigned iter) {
         if (!pile_equal(&first.piles_out[i], &sentinel) || first.assigned[i] != -1.0 ||
             !first.write[i] || first.value[i] != -1.0) {
             violations++;
-            why = "wrote past min(count,30)";
+            why = "wrote past min(count, IEMS_EV_MAX_PILES)";
         }
     }
     if (memcmp(before, piles, count * sizeof(before[0])) != 0) {

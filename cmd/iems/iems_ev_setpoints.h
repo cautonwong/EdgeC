@@ -23,13 +23,12 @@
  * BAD_CONFIG: NULL io, piles, write or value; count above
  * IEMS_EV_SETPOINTS_MAX_PILES; a non-finite assigned_kw, rated_kw or
  * offline_power_kw; or a negative assigned_kw, rated_kw or offline_power_kw.
- * On BAD_CONFIG every write is false and every value is 0 for min(count, 30)
- * entries, and the piles are left unchanged. count == 0 with a non-NULL piles
- * pointer is OK.
+ * On BAD_CONFIG every write is false and every value is 0 for
+ * min(count, IEMS_EV_MAX_PILES) entries, and the piles are left unchanged.
+ * count == 0 with a non-NULL piles pointer is OK.
  *
- * The 30-pile cap comes from docs/design/strategy-classification.tsv
- * ev_allocation: 120 points/cycle at 2 reads + 2 writes per pile, at most 30
- * piles.
+ * The capacity is the shared IEMS_EV_MAX_PILES (31 slots, v3 handover §5.2
+ * item 5).
  *
  * Not in scope: allocation, strategy, base, device writes, threads, config,
  * the coordinator and app wiring.
@@ -41,11 +40,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "iems_ev_limits.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define IEMS_EV_SETPOINTS_MAX_PILES 30
+#define IEMS_EV_SETPOINTS_MAX_PILES IEMS_EV_MAX_PILES
 
 typedef struct {
     bool valid;

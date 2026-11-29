@@ -29,7 +29,7 @@
  *   A5: a valid offline pile adds to all_time but not to charging_count or
  *       total_weight, exactly as v3:380-384.
  *   A6: every BAD_CONFIG trigger zeroes outputs and never writes piles;
- *       count 30 is legal, 31 is not; count 0 is legal; a negative
+ *       count 31 is legal, 32 is not; count 0 is legal; a negative
  *       charge_time_a_s or charge_time_b_s is BAD_CONFIG (rule 7 corrected
  *       2026-11-28).
  *   A7: 10k generated groups against an independent spec model (selection
@@ -493,29 +493,29 @@ static void test_a6_bad_config(void **state) {
     assert_close_msg(remaining, 0.0, "A6 NULL assigned remaining");
     assert_false(no_weight);
 
-    printf("A6 count 31 over the 30-pile cap\n");
-    iems_ev_avg_pile_t piles31[31];
-    double weight31[31];
-    double assigned31[31];
-    for (size_t i = 0; i < 31; i++) {
-        piles31[i] = pile_make(true, false, 1.0, 10.0, 0.0, 1.0, (int64_t)i, 0);
-        weight31[i] = -1.0;
-        assigned31[i] = -1.0;
+    printf("A6 count 32 over the 31-pile cap\n");
+    iems_ev_avg_pile_t piles32[32];
+    double weight32[32];
+    double assigned32[32];
+    for (size_t i = 0; i < 32; i++) {
+        piles32[i] = pile_make(true, false, 1.0, 10.0, 0.0, 1.0, (int64_t)i, 0);
+        weight32[i] = -1.0;
+        assigned32[i] = -1.0;
     }
-    io.piles = piles31;
-    io.count = 31;
-    io.weight = weight31;
-    io.assigned_kw = assigned31;
+    io.piles = piles32;
+    io.count = 32;
+    io.weight = weight32;
+    io.assigned_kw = assigned32;
     remaining = -1.0;
     no_weight = true;
     assert_int_equal(iems_ev_alloc_avg(&io), IEMS_EV_AVG_BAD_CONFIG);
     for (size_t i = 0; i < IEMS_EV_AVG_MAX_PILES; i++) {
-        assert_close_msg(weight31[i], 0.0, "A6 count31 weight zeroed");
-        assert_close_msg(assigned31[i], 0.0, "A6 count31 assigned zeroed");
+        assert_close_msg(weight32[i], 0.0, "A6 count32 weight zeroed");
+        assert_close_msg(assigned32[i], 0.0, "A6 count32 assigned zeroed");
     }
-    assert_close_msg(weight31[IEMS_EV_AVG_MAX_PILES], -1.0, "A6 count31 no write past cap");
-    assert_close_msg(assigned31[IEMS_EV_AVG_MAX_PILES], -1.0, "A6 count31 no write past cap");
-    assert_close_msg(remaining, 0.0, "A6 count31 remaining");
+    assert_close_msg(weight32[IEMS_EV_AVG_MAX_PILES], -1.0, "A6 count32 no write past cap");
+    assert_close_msg(assigned32[IEMS_EV_AVG_MAX_PILES], -1.0, "A6 count32 no write past cap");
+    assert_close_msg(remaining, 0.0, "A6 count32 remaining");
     assert_false(no_weight);
 }
 
@@ -525,10 +525,10 @@ static void test_a6_legal_edges(void **state) {
         pile_make(true, false, 10.0, 20.0, 1.0, 5.0, 10, 0),
         pile_make(true, false, 30.0, 40.0, 2.0, 5.0, 30, 0),
     };
-    iems_ev_avg_pile_t piles30[IEMS_EV_AVG_MAX_PILES];
-    double weight30[IEMS_EV_AVG_MAX_PILES];
-    double assigned30[IEMS_EV_AVG_MAX_PILES];
-    for (size_t i = 0; i < IEMS_EV_AVG_MAX_PILES; i++) {
+    iems_ev_avg_pile_t piles30[30];
+    double weight30[30];
+    double assigned30[30];
+    for (size_t i = 0; i < 30; i++) {
         piles30[i] = pile_make(true, false, 1.0, 10.0, 0.0, 1.0, (int64_t)i, 0);
         weight30[i] = -1.0;
         assigned30[i] = -1.0;
@@ -537,7 +537,7 @@ static void test_a6_legal_edges(void **state) {
     bool no_weight = true;
     iems_ev_alloc_avg_io_t io = {0};
     io.piles = piles30;
-    io.count = IEMS_EV_AVG_MAX_PILES;
+    io.count = 30;
     io.limit_kw = 100.0;
     io.weight = weight30;
     io.assigned_kw = assigned30;
@@ -546,11 +546,39 @@ static void test_a6_legal_edges(void **state) {
 
     printf("A6 count=30 is legal\n");
     assert_int_equal(iems_ev_alloc_avg(&io), IEMS_EV_AVG_OK);
-    for (size_t i = 0; i < IEMS_EV_AVG_MAX_PILES; i++) {
+    for (size_t i = 0; i < 30; i++) {
         assert_true(weight30[i] > 0.0);
         assert_true(assigned30[i] >= 0.0);
         assert_true(assigned30[i] <= 1.0);
     }
+    assert_false(no_weight);
+
+    iems_ev_avg_pile_t piles31[31];
+    double weight31[31];
+    double assigned31[31];
+    for (size_t i = 0; i < 31; i++) {
+        piles31[i] = pile_make(true, false, 1.0, 10.0, 0.0, 1.0, 10, 0);
+        weight31[i] = -1.0;
+        assigned31[i] = -1.0;
+    }
+    io.piles = piles31;
+    io.count = 31;
+    io.limit_kw = 100.0;
+    io.weight = weight31;
+    io.assigned_kw = assigned31;
+    remaining = -1.0;
+    no_weight = true;
+
+    printf("A6 MAX=%d count=31 is legal\n", IEMS_EV_AVG_MAX_PILES);
+    assert_int_equal(iems_ev_alloc_avg(&io), IEMS_EV_AVG_OK);
+    /* Identical piles: all_time 310, start 1/31, util 0.1,
+     * weight = 1 + 2 + 0.8 + 1.5/31 + 0.25; share 100/31 > need so each 1. */
+    const double expected_weight = 4.05 + 1.5 / 31.0;
+    for (size_t i = 0; i < 31; i++) {
+        assert_close_msg(weight31[i], expected_weight, "A6 count31 weight");
+        assert_close_msg(assigned31[i], 1.0, "A6 count31 assigned");
+    }
+    assert_close_msg(remaining, 69.0, "A6 count31 remaining");
     assert_false(no_weight);
 
     printf("A6 count=0 is OK; remaining follows max(limit - offline, 0)\n");

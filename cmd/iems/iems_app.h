@@ -1,6 +1,6 @@
 /**
  * @file iems_app.h
- * @brief IEMS Application Assembler and Lifecycle Coordinator (AEP-406)
+ * @brief IEMS Application Assembler (AEP-406); lifecycle lives in iems_app_lifecycle.c
  *
  * Implements Composition Root Exclusivity & Assembler Pattern:
  * 1. Encapsulates full assembly sequence (Node, Orchestrator, StreamEngine, Northbound, Timers)
@@ -16,6 +16,7 @@
 #include <uv.h>
 
 #include "iems_node.h"
+#include "iems_app_observe.h"
 #include "iems_lc_user_cfg.h"
 #include "iems_pcs_settings.h"
 
@@ -158,6 +159,15 @@ const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app);
  * 空文件。v3 的 125 默认合并留给消费方，加载器只保留源值。
  */
 const iems_lc_user_cfgs_t *iems_app_get_lc_user_cfgs(iems_app_t *app);
+
+/**
+ * @brief 观察拍（只读）：策略 host 与样本读取装配后的计数器。
+ *
+ * 仅在启动期成功加载 ems 并建好 observe host 时非 NULL；ems 缺失或未配置
+ * config_dir 时返回 NULL（ABSENT 不是 OK）。返回的指针由 app 持有，调用方
+ * 不得修改；app 销毁后失效。
+ */
+const iems_observe_ctx_t *iems_app_get_observe(iems_app_t *app);
 
 
 /* DataHub 影子布局：产品 tag 在 app_base 以下，应用点位在其上；容量必须覆盖

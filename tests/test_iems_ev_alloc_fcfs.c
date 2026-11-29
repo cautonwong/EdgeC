@@ -181,7 +181,7 @@ static void test_a8_bad_config(void **state) {
     piles[0] = pile_make(true, false, 10.0, 10.0, 0.0, 1, 0);
     piles[1] = pile_make(true, false, 10.0, 10.0, 0.0, 2, 0);
     iems_ev_alloc_input_t in = {0};
-    double assigned[31];
+    double assigned[32];
     double remain = -1.0;
 
     printf("A8 NULL input\n");
@@ -209,28 +209,28 @@ static void test_a8_bad_config(void **state) {
     assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_BAD_CONFIG);
     assert_close_msg(remain, 0.0, "A8 assigned NULL remain");
 
-    printf("A8 count=31 over the 30-pile cap\n");
-    iems_ev_pile_t piles31[31];
-    for (size_t i = 0; i < 31; i++) {
-        piles31[i] = pile_make(true, false, 1.0, 1.0, 0.0, (int64_t)i, 0);
+    printf("A8 count=32 over the 31-pile cap\n");
+    iems_ev_pile_t piles32[32];
+    for (size_t i = 0; i < 32; i++) {
+        piles32[i] = pile_make(true, false, 1.0, 1.0, 0.0, (int64_t)i, 0);
         assigned[i] = 1.0;
     }
     remain = -1.0;
-    in.piles = piles31;
-    in.count = 31;
+    in.piles = piles32;
+    in.count = 32;
     in.assigned_kw = assigned;
     in.remaining_kw = &remain;
     assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_BAD_CONFIG);
     for (size_t i = 0; i < IEMS_EV_ALLOC_MAX_PILES; i++) {
         if (assigned[i] != 0.0) {
-            printf("MISMATCH A8 count31 assigned[%zu]=%.3f\n", i, assigned[i]);
+            printf("MISMATCH A8 count32 assigned[%zu]=%.3f\n", i, assigned[i]);
         }
         assert_true(assigned[i] == 0.0);
     }
-    /* The rejected call must not write beyond the module's own 30-pile cap,
-     * even though the caller claims 31 entries. */
-    assert_close_msg(assigned[IEMS_EV_ALLOC_MAX_PILES], 1.0, "A8 count31 no write past cap");
-    assert_close_msg(remain, 0.0, "A8 count31 remain");
+    /* The rejected call must not write beyond the shared capacity, even
+     * though the caller claims one more entry. */
+    assert_close_msg(assigned[IEMS_EV_ALLOC_MAX_PILES], 1.0, "A8 count32 no write past cap");
+    assert_close_msg(remain, 0.0, "A8 count32 remain");
 
     in.count = 2;
     in.piles = piles;
@@ -361,6 +361,32 @@ static void test_a8_legal_edges(void **state) {
     assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_OK);
     assert_close_msg(assigned[0], 20.0, "A8 remaining NULL assigned0");
     assert_close_msg(assigned[1], 80.0, "A8 remaining NULL assigned1");
+}
+
+/* A10: v3 covers 31 charging-pile slots, so a full 31-pile table allocates. */
+static void test_a10_max_piles_accepts_31(void **state) {
+    (void)state;
+    iems_ev_pile_t piles[31];
+    double assigned[31];
+    double remain = -1.0;
+    for (size_t i = 0; i < 31; i++) {
+        piles[i] = pile_make(true, false, 1.0, 10.0, 0.0, (int64_t)i, 0);
+        assigned[i] = -1.0;
+    }
+    iems_ev_alloc_input_t in = {0};
+    in.piles = piles;
+    in.count = 31;
+    in.limit_kw = 31.0;
+    in.offline_total_kw = 0.0;
+    in.assigned_kw = assigned;
+    in.remaining_kw = &remain;
+
+    printf("A10 MAX=%d count=31\n", IEMS_EV_ALLOC_MAX_PILES);
+    assert_int_equal(iems_ev_alloc_fcfs(&in), IEMS_EV_ALLOC_OK);
+    for (size_t i = 0; i < 31; i++) {
+        assert_close_msg(assigned[i], 1.0, "A10 count31 assigned");
+    }
+    assert_close_msg(remain, 0.0, "A10 count31 remain");
 }
 
 /* ---------------------------------------------------------------- A9 */
@@ -593,6 +619,7 @@ int main(void) {
         cmocka_unit_test(test_a6_a7_shortage_and_tie_break),
         cmocka_unit_test(test_a8_bad_config),
         cmocka_unit_test(test_a8_legal_edges),
+        cmocka_unit_test(test_a10_max_piles_accepts_31),
         cmocka_unit_test(test_a9_property_10k),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

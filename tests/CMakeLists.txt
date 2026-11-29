@@ -337,6 +337,7 @@ target_link_libraries(test_dcu_698_appconn PRIVATE dcu_app_lib)
 add_edge_test(test_driver_iec104 test_driver_iec104.c)
 add_edge_test(test_driver_v3 test_driver_v3.c)
 add_edge_test(test_modbus_v3 test_modbus_v3.c)
+add_edge_test(test_modbus_read_desc test_modbus_read_desc.c)
 add_edge_test(test_modbus_write_guard test_modbus_write_guard.c)
 add_edge_test(test_modbus_write_desc test_modbus_write_desc.c)
 add_edge_test(test_fuzz_modbus test_fuzz_modbus.c)
@@ -522,6 +523,19 @@ target_link_libraries(test_iems_sample_filter PRIVATE iems_app_lib)
 add_edge_test(test_iems_strategy_samples test_iems_strategy_samples.c)
 target_include_directories(test_iems_strategy_samples PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_strategy_samples PRIVATE iems_app_lib)
+add_edge_test(test_iems_app_observe test_iems_app_observe.c)
+target_include_directories(test_iems_app_observe PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_link_libraries(test_iems_app_observe PRIVATE iems_app_lib)
+add_edge_test(test_iems_app_observe_app test_iems_app_observe_app.c)
+target_include_directories(test_iems_app_observe_app PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_compile_definitions(test_iems_app_observe_app PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_app_observe_app PRIVATE iems_app_lib SQLite::SQLite3)
+add_edge_test(test_iems_app_teardown test_iems_app_teardown.c)
+target_include_directories(test_iems_app_teardown PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_compile_definitions(test_iems_app_teardown PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_app_teardown PRIVATE iems_app_lib SQLite::SQLite3)
 add_edge_test(test_iems_power_stable test_iems_power_stable.c)
 target_include_directories(test_iems_power_stable PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_power_stable PRIVATE iems_app_lib)
@@ -655,6 +669,8 @@ add_edge_test(test_northbound_lifecycle test_northbound_lifecycle.c)
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 add_edge_test(test_iems_node test_iems_node.c)
 add_edge_test(test_iems_execution_port test_iems_execution_port.c)
+# P5-03b c20：8005 单一 writer sink（来源/模式门、夹、死区、每源计数）
+add_edge_test(test_iems_pcs_sink test_iems_pcs_sink.c)
 # P1-08a c1：影子模式下行硬闸（注入端口、四条控制路径、DataHub 控制值不变）
 add_edge_test(test_iems_shadow_gate test_iems_shadow_gate.c)
 # REST 下行入口注入缝：被拒请求不得进入 edge_api 的 raw IO / write_tag。
@@ -847,6 +863,12 @@ target_link_libraries(test_iems_vendor_semantics PRIVATE iems_vendor)
 # P1-02 点位模型骨架：名称往返、槽位边界与旧名依赖登记
 add_edge_test(test_iems_point_model test_iems_point_model.c)
 target_link_libraries(test_iems_point_model PRIVATE iems_points)
+
+add_edge_test(test_iems_tag_catalog test_iems_tag_catalog.c)
+target_link_libraries(test_iems_tag_catalog PRIVATE iems_points)
+
+# P5-03b c15 协议点表路由守卫：每个非 local-only metadata tag 至少一条协议路由
+add_edge_test(test_iems_protocol_routes test_iems_protocol_routes.c)
 
 # P5-04a 告警定义仓库：真实 alarm_def 计数、严格 JSON 边界、重复键查询顺序与容量
 # 默认用仓库内逐字节夹具，CI 不依赖 v3 checkout；文件缺失时测试失败而非跳过。

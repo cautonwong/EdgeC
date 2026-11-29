@@ -23,7 +23,7 @@
  *       capped to a different value; power == min (30) is kept because the
  *       below-min test is strict.
  *   A7: every BAD_CONFIG trigger zeroes assigned and never writes piles;
- *       count 30 is legal, 31 is not; count 0 is legal; negative limit/rated/
+ *       count 31 is legal, 32 is not; count 0 is legal; negative limit/rated/
  *       min and non-finite values are rejected. A finite negative need is
  *       legal: it enters total_need raw and its pile takes the idle branch.
  *   A8: 10k generated groups against an independent spec model, plus
@@ -346,21 +346,21 @@ static void test_a7_bad_config(void **state) {
     io.assigned_kw = NULL;
     assert_int_equal(iems_ev_alloc_follow_need(&io), IEMS_EV_NEED_BAD_CONFIG);
 
-    printf("A7 count 31 over the 30-pile cap\n");
-    iems_ev_need_pile_t piles31[31];
-    double assigned31[31];
-    for (size_t i = 0; i < 31; i++) {
-        piles31[i] = pile_make(true, false, 1.0, 10.0, 0.0);
-        assigned31[i] = -1.0;
+    printf("A7 count 32 over the 31-pile cap\n");
+    iems_ev_need_pile_t piles32[32];
+    double assigned32[32];
+    for (size_t i = 0; i < 32; i++) {
+        piles32[i] = pile_make(true, false, 1.0, 10.0, 0.0);
+        assigned32[i] = -1.0;
     }
-    io.piles = piles31;
-    io.count = 31;
-    io.assigned_kw = assigned31;
+    io.piles = piles32;
+    io.count = 32;
+    io.assigned_kw = assigned32;
     assert_int_equal(iems_ev_alloc_follow_need(&io), IEMS_EV_NEED_BAD_CONFIG);
     for (size_t i = 0; i < IEMS_EV_NEED_MAX_PILES; i++) {
-        assert_close_msg(assigned31[i], 0.0, "A7 count31 assigned zeroed");
+        assert_close_msg(assigned32[i], 0.0, "A7 count32 assigned zeroed");
     }
-    assert_close_msg(assigned31[IEMS_EV_NEED_MAX_PILES], -1.0, "A7 count31 no write past cap");
+    assert_close_msg(assigned32[IEMS_EV_NEED_MAX_PILES], -1.0, "A7 count32 no write past cap");
 }
 
 static void test_a7_legal_edges(void **state) {
@@ -369,22 +369,40 @@ static void test_a7_legal_edges(void **state) {
         pile_make(true, false, 10.0, 50.0, 0.0),
         pile_make(true, false, 30.0, 40.0, 0.0),
     };
-    iems_ev_need_pile_t piles30[IEMS_EV_NEED_MAX_PILES];
-    double assigned30[IEMS_EV_NEED_MAX_PILES];
-    for (size_t i = 0; i < IEMS_EV_NEED_MAX_PILES; i++) {
+    iems_ev_need_pile_t piles30[30];
+    double assigned30[30];
+    for (size_t i = 0; i < 30; i++) {
         piles30[i] = pile_make(true, false, 1.0, 10.0, 0.0);
         assigned30[i] = -1.0;
     }
     iems_ev_alloc_need_io_t io = {0};
     io.piles = piles30;
-    io.count = IEMS_EV_NEED_MAX_PILES;
+    io.count = 30;
     io.limit_kw = 30.0;
     io.assigned_kw = assigned30;
 
     printf("A7 count=30 is legal; total_need 30, limit 30 -> each 1\n");
     assert_int_equal(iems_ev_alloc_follow_need(&io), IEMS_EV_NEED_OK);
-    for (size_t i = 0; i < IEMS_EV_NEED_MAX_PILES; i++) {
+    for (size_t i = 0; i < 30; i++) {
         assert_close_msg(assigned30[i], 1.0, "A7 count30 assigned");
+    }
+
+    iems_ev_need_pile_t piles31[31];
+    double assigned31[31];
+    for (size_t i = 0; i < 31; i++) {
+        piles31[i] = pile_make(true, false, 1.0, 10.0, 0.0);
+        assigned31[i] = -1.0;
+    }
+    io.piles = piles31;
+    io.count = 31;
+    io.limit_kw = 31.0;
+    io.assigned_kw = assigned31;
+
+    printf("A7 MAX=%d count=31 is legal; total_need 31, limit 31 -> each 1\n",
+           IEMS_EV_NEED_MAX_PILES);
+    assert_int_equal(iems_ev_alloc_follow_need(&io), IEMS_EV_NEED_OK);
+    for (size_t i = 0; i < 31; i++) {
+        assert_close_msg(assigned31[i], 1.0, "A7 count31 assigned");
     }
 
     printf("A7 count=0 is OK and writes nothing\n");

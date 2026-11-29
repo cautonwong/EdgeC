@@ -26,8 +26,8 @@
  *   A4: FOLLOW_NEED A3 vector, limit 100 -> assigned [0,99], remaining 1; base
  *       does not run; control on writes [0,99] (a 0 assigned is still written).
  *   A5: common bad-config triggers fail in both control modes; plan-field
- *       triggers fail only with control on, and clear min(count,30) outputs
- *       while leaving the piles unchanged. Finite negative need and limit are
+ *       triggers fail only with control on, and clear min(count, IEMS_EV_MAX_PILES)
+ *       outputs while leaving the piles unchanged. Finite negative need and limit are
  *       not triggers (A8/A8b).
  *   A6: 10k generated groups (including finite negative need and limit)
  *       compared with the direct plan stage (control on, limit clamped to
@@ -113,15 +113,20 @@ static double derive_offline_total(const iems_ev_run_pile_t *piles, size_t count
 }
 
 /* The plan stage called directly; the entry under test composes it with the
- * setpoint stage, so this is the independent expected assigned/remaining. */
+ * setpoint stage, so this is the independent expected assigned/remaining. The
+ * run clears unread plan fields and AVG sums charge time over every valid
+ * pile, so the oracle zeroes an invalid/offline pile's plan fields too. */
 static iems_ev_plan_status_t plan_stage(const iems_ev_run_pile_t *piles, size_t count,
                                         iems_ev_plan_strategy_t strategy, double limit_kw,
                                         double *assigned_kw, double *remaining_kw,
                                         uint32_t *idle_count, bool *no_weight) {
     iems_ev_plan_pile_t mapped[OUT_MAX];
     for (size_t i = 0; i < count; i++) {
-        mapped[i].valid = piles[i].valid;
+        mapped[i] = (iems_ev_plan_pile_t){0};
+        if (!piles[i].valid) continue;
+        mapped[i].valid = true;
         mapped[i].offline = piles[i].offline;
+        if (piles[i].offline) continue;
         mapped[i].need_kw = piles[i].need_kw;
         mapped[i].rated_kw = piles[i].rated_kw;
         mapped[i].min_kw = piles[i].min_kw;
@@ -528,7 +533,7 @@ static void check_bad(const char *tag, fixture_t *f) {
     if (f->io.idle_count != NULL) assert_int_equal(f->idle, 0u);
     if (f->io.no_weight != NULL) assert_false(f->no_weight);
     assert_memory_equal(before, f->piles, count * sizeof(before[0]));
-    printf("%s -> BAD_CONFIG, outputs zeroed min(count,30), piles unchanged\n", tag);
+    printf("%s -> BAD_CONFIG, outputs zeroed min(count,MAX), piles unchanged\n", tag);
 }
 
 /* Common triggers fail in both control modes. */
@@ -556,7 +561,7 @@ static void check_common_bad(void) {
         check_bad("A5 NULL value", &f);
 
         fixture_reset(&f, RUN_MAX + 1, control);
-        check_bad("A5 count 31", &f);
+        check_bad("A5 count MAX+1", &f);
 
         fixture_reset(&f, 1, control);
         f.io.strategy = (iems_ev_plan_strategy_t)3;
@@ -652,6 +657,27 @@ static void test_a5_bad_config(void **state) {
 
     check_common_bad();
     check_control_on_plan_bad();
+}
+
+/* A6c: v3 covers 31 charging-pile slots, so the run allocates and writes 31. */
+static void test_a6c_max_piles_accepts_31(void **state) {
+    (void)state;
+    iems_ev_run_pile_t piles[31];
+    for (size_t i = 0; i < 31; i++) {
+        piles[i] = run_pile_make(true, false, 1.0, 10.0, 0.0, 1.0, 0.0, (int64_t)i, 0);
+    }
+    run_out_t out;
+    printf("A6c MAX=%d count=31\n", IEMS_EV_RUN_MAX_PILES);
+    assert_int_equal((int)run_entry(piles, 31, IEMS_EV_PLAN_FCFS, 31.0, true, &out),
+                     (int)IEMS_EV_RUN_OK);
+    for (size_t i = 0; i < 31; i++) {
+        assert_close_msg(out.assigned[i], 1.0, "A6c count31 assigned");
+        assert_true(out.write[i]);
+        assert_close_msg(out.value[i], 1.0, "A6c count31 value");
+    }
+    assert_close_msg(out.remaining, 0.0, "A6c count31 remaining");
+    assert_int_equal(out.idle, 0u);
+    assert_false(out.no_weight);
 }
 
 /* Scope A1: a valid offline pile's rated is unread. The audit vector is one
@@ -1036,7 +1062,7 @@ static unsigned property_case(unsigned iter) {
     return violations;
 }
 
-/* A6: 10k random groups (0/1/30 piles, three strategies, both control modes)
+/* A6: 10k random groups (0/1/MAX piles, three strategies, both control modes)
  * against the direct plan stage or the spec NO_STRATEGY mapping. */
 static void test_a6_property_10k(void **state) {
     (void)state;
@@ -1328,6 +1354,7 @@ int main(void) {
         cmocka_unit_test(test_a8_negative_need_ok),
         cmocka_unit_test(test_a8b_negative_limit_ok),
         cmocka_unit_test(test_a5_bad_config),
+        cmocka_unit_test(test_a6c_max_piles_accepts_31),
         cmocka_unit_test(test_scope_a1_offline_nan_rated),
         cmocka_unit_test(test_scope_a2_invalid_garbage),
         cmocka_unit_test(test_scope_a3_participating_strict),

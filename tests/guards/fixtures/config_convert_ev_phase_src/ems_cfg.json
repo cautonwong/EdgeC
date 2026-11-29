@@ -1,0 +1,7 @@
+{
+  "PileAddThreshold": 3,
+  "PileCtrlRatio": 1.0,
+  "PileMaxPower": 10,
+  "PileMinPower": 2,
+  "PileReduceThreshold": 7
+}

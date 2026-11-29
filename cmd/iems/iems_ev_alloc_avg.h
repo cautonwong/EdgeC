@@ -51,8 +51,8 @@
  * assigned_kw; count above IEMS_EV_AVG_MAX_PILES; a non-finite limit,
  * offline_total, need, rated, min or real_power; a negative limit,
  * offline_total, need, rated, min, real_power, charge_time_a_s or
- * charge_time_b_s. Every output is zeroed over min(count, 30) entries,
- * remaining_kw is 0 and no_weight is false; piles is never written. count == 0
+ * charge_time_b_s. Every output is zeroed over min(count, IEMS_EV_MAX_PILES)
+ * entries, remaining_kw is 0 and no_weight is false; piles is never written. count == 0
  * is OK and leaves remaining = max(limit - offline_total, 0).
  *
  * A negative charge time is BAD_CONFIG because it can drive all_time negative
@@ -77,11 +77,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "iems_ev_limits.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define IEMS_EV_AVG_MAX_PILES 30
+#define IEMS_EV_AVG_MAX_PILES IEMS_EV_MAX_PILES
 
 typedef struct {
     bool valid;

@@ -96,8 +96,8 @@ iems_ev_hub_piles_status_t iems_ev_hub_piles_build(const iems_ev_hub_piles_io_t 
 
     if (bad) {
         if (io->out != NULL) {
-            /* A caller with count > 30 may have sized by the cap; never write
-             * past the module's own limit while rejecting. */
+            /* A caller with a count above the cap may have sized by the cap;
+             * never write past the module's own limit while rejecting. */
             const size_t zero_count = count < IEMS_EV_RUN_MAX_PILES ? count : IEMS_EV_RUN_MAX_PILES;
             for (size_t i = 0; i < zero_count; i++) io->out[i] = (iems_ev_run_pile_t){0};
         }

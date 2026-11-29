@@ -39,9 +39,9 @@ extern "C" {
  * 失败回执：坏帧回 `ack.<tag_id>`（tag_id=0），未知点名/无唯一路由/提交失败带原
  * 点位名与 tag，ok=0；这些路径没有可登记的完成上下文，不会产生结果回执。
  *
- * PCS_CONTROL 残余：该点位走 iems_node_dispatch_power 的安全/功率分配，结果回执只覆盖
- * 最终这一路 execution.write_tag；dispatch 内部的多路分摊（未来多 PCS 拆分写）未聚合，
- * accepted 语义仍然有效，多路结果需后续按“命令序号 + 聚合”另立任务。
+ * PCS_CONTROL（c20）：auto 下北向/远程 8005 下行由 iems_node_apply_pcs_command
+ * 以 IEMS_WRITE_DENIED_NOT_OWNER 拒绝并计数，不再进安全梯；8005 执行写只归
+ * strategy sink。ControlMode/manual 落地后这里再按模式放行 manual/remote。
  *
  * 重复命令：{p,v} 帧没有命令 ID/序号，同一帧每收到一次就执行一次控制写并各回一次
  * accepted（与结果）回执；幂等由主站/上层负责（命令 ID 去重窗口见

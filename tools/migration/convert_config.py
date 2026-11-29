@@ -217,7 +217,8 @@ def inject_version(document, schema, version):
 
 def format_document(document):
     return json.dumps(
-        document, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
+        document, sort_keys=True, ensure_ascii=False, indent=2,
+        allow_nan=False) + "\n"
 
 
 def load_case(root):

@@ -66,6 +66,9 @@ static const char *validate_ev_phase(const iems_ev_phase_cfg_t *phase) {
     if (active->min_limit_kw < 0.0 || active->max_limit_kw < active->min_limit_kw) {
         return "ev_phase";
     }
+    /* Enabled EV needs a positive ceiling on both phase configs; a zero phase
+     * ceiling would be published as has_ev_limit=true with ev_limit=0. */
+    if (trigger->max_limit_kw <= 0.0 || active->max_limit_kw <= 0.0) return "ev_phase";
     return NULL;
 }
 

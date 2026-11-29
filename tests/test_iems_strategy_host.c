@@ -103,8 +103,8 @@ static iems_ev_phase_cfg_t chain_ev_phase(void) {
     phase.active_cfg.down_delay_ms = IEMS_EV_ACTIVE_DEFAULT_DOWN_DELAY_MS;
     phase.active_cfg.stable_delay_ms = IEMS_EV_ACTIVE_DEFAULT_STABLE_DELAY_MS;
     phase.active_cfg.exit_delay_ms = IEMS_EV_ACTIVE_DEFAULT_EXIT_DELAY_MS;
-    phase.overload_enter_delay_ms = 3000;
-    phase.overload_recover_delay_ms = 5000;
+    phase.overload_enter_delay_ms = IEMS_EV_OVERLOAD_ENTER_MS;
+    phase.overload_recover_delay_ms = IEMS_EV_OVERLOAD_RECOVER_MS;
     return phase;
 }
 
