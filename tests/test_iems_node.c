@@ -573,6 +573,19 @@ static void test_iems_node_power_envelope_800kw(void **state) {
     assert_int_equal(pcs->hardware_clamp_count, 0u);
     printf("c17 node hardware 800 allows 800/700 with no clamp\n");
 
+    /* End to end: an 800 kW target reaches the PCS unchanged when the
+     * configured pair and the hardware rating both allow it. */
+    in = (iems_power_envelope_t){800.0, 720.0, 5.0, 800.0, 800.0};
+    assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
+    iems_node_sync_pcs_envelope(node);
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 10.0, 50.0, 28.0), 0);
+    double actual_kw = 0.0;
+    assert_int_equal(iems_node_dispatch_power(node, 800.0, &actual_kw), 0);
+    printf("c17 node dispatch 800 -> actual %.1f pcs %.1f\n", actual_kw,
+           pcs->current_active_kw);
+    assert_float_equal(actual_kw, 800.0, 0.001);
+    assert_float_equal(pcs->current_active_kw, 800.0, 0.001);
+
     iems_node_destroy(node);
     uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);

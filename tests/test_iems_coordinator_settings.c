@@ -708,6 +708,29 @@ static void test_apply_power_envelope_directions(void **state) {
     s.ems.power.EnProtectReverse = 1;
     s.ems.power.EnProtectReverse_present = true;
     apply_envelope(&coord, &s, make_envelope(630.0, 500.0, 5.0, 630.0, 630.0));
+
+    /* All nine keys present in one apply: min(900,750)-25 = 725. */
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    s = make_power_settings();
+    s.ems.power.Pmlmax = 900;
+    s.ems.power.Pmlmax_present = true;
+    s.ems.power.K1 = 80;
+    s.ems.power.K1_present = true;
+    s.ems.power.Pset = 7;
+    s.ems.power.Pset_present = true;
+    s.ems.power.MaxDemand = 750;
+    s.ems.power.MaxDemand_present = true;
+    s.ems.power.DemandMargin = 25;
+    s.ems.power.DemandMargin_present = true;
+    s.ems.power.chargeMaxPower = 250;
+    s.ems.power.chargeMaxPower_present = true;
+    s.ems.power.dischargeMaxPower = 350;
+    s.ems.power.dischargeMaxPower_present = true;
+    s.ems.power.EnProtectTransf = 2;
+    s.ems.power.EnProtectTransf_present = true;
+    s.ems.power.EnProtectReverse = 1;
+    s.ems.power.EnProtectReverse_present = true;
+    apply_envelope(&coord, &s, make_envelope(900.0, 725.0, 7.0, 250.0, 350.0));
 }
 
 /* c17 A3: any invalid present key rejects the whole apply and leaves the
