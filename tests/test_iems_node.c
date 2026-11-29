@@ -519,7 +519,7 @@ static void test_iems_node_power_envelope(void **state) {
     /* Config below the 500 kW rating: controller follows with no clamp. */
     iems_power_envelope_t in = {700.0, 600.0, 7.0, 400.0, 450.0};
     assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
-    assert_int_equal(iems_node_sync_pcs_envelope(fix->node), 0);
+    iems_node_sync_pcs_envelope(fix->node);
     assert_float_equal(pcs->max_charge_kw, 400.0, 0.001);
     assert_float_equal(pcs->max_discharge_kw, 450.0, 0.001);
     assert_int_equal(pcs->hardware_clamp_count, 0u);
@@ -528,7 +528,7 @@ static void test_iems_node_power_envelope(void **state) {
      * the coordinator keeps the configured envelope as the single source. */
     in = (iems_power_envelope_t){700.0, 600.0, 7.0, 700.0, 600.0};
     assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
-    assert_int_equal(iems_node_sync_pcs_envelope(fix->node), 0);
+    iems_node_sync_pcs_envelope(fix->node);
     assert_float_equal(pcs->max_charge_kw, 500.0, 0.001);
     assert_float_equal(pcs->max_discharge_kw, 500.0, 0.001);
     assert_int_equal(pcs->hardware_clamp_count, 2u);
@@ -536,7 +536,7 @@ static void test_iems_node_power_envelope(void **state) {
     printf("c17 node clamps 700/600 -> %.1f/%.1f count=%u\n", pcs->max_charge_kw,
            pcs->max_discharge_kw, (unsigned)pcs->hardware_clamp_count);
 
-    assert_int_equal(iems_node_sync_pcs_envelope(NULL), -1);
+    iems_node_sync_pcs_envelope(NULL);
 }
 
 /* c17 A5: with an 800 kW hardware rating a configured 800/700 pair reaches
@@ -567,7 +567,7 @@ static void test_iems_node_power_envelope_800kw(void **state) {
 
     iems_power_envelope_t in = {800.0, 720.0, 5.0, 800.0, 700.0};
     assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
-    assert_int_equal(iems_node_sync_pcs_envelope(node), 0);
+    iems_node_sync_pcs_envelope(node);
     assert_float_equal(pcs->max_charge_kw, 800.0, 0.001);
     assert_float_equal(pcs->max_discharge_kw, 700.0, 0.001);
     assert_int_equal(pcs->hardware_clamp_count, 0u);

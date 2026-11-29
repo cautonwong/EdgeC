@@ -33,7 +33,9 @@
 static const char *const k_ems_keys[] = {
     "schema_version", "Pmlmax",         "K1",           "K2",
     "EnProtectDOD",   "EnBmsAlarm",     "SOCmax",       "SOCmin",
-    "Pset",           "Adjpreriod",     "SleepMode",    "SocKeepActiveSOC",
+    "Pset",           "MaxDemand",      "DemandMargin", "chargeMaxPower",
+    "dischargeMaxPower", "EnProtectTransf", "EnProtectReverse",
+    "Adjpreriod",     "SleepMode",    "SocKeepActiveSOC",
     "SocKeepMargin",  "SocKeepChargePower", "PvMode",   "CabPower",
     "ENRPComp",       "SetPowerFactor", "SocKeepModeEnable", "tou",
     "ctrl_enable",    "reactive_mode",  "target_pf",    "deadband",
@@ -54,7 +56,7 @@ static const char *const k_tou_keys[] = {
 };
 
 _Static_assert(sizeof(k_ems_keys) / sizeof(k_ems_keys[0]) == IEMS_EMS_SETTINGS_SCALAR_KEYS + 2,
-               "ems keys must be schema_version + 18 scalars + tou");
+               "ems keys must be schema_version + 36 scalars + tou");
 _Static_assert(sizeof(k_lc_keys) / sizeof(k_lc_keys[0]) == IEMS_LC_SETTINGS_KEYS + 1,
                "lc keys must be schema_version + 24 fields");
 _Static_assert(sizeof(k_tou_keys) / sizeof(k_tou_keys[0]) == IEMS_EMS_TOU_KEYS,
@@ -103,16 +105,31 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
     /* 0 is a legal SOC value, so presence comes from key existence only. */
     s.SOCmax_present = cJSON_GetObjectItemCaseSensitive(root, "SOCmax") != NULL;
     s.SOCmin_present = cJSON_GetObjectItemCaseSensitive(root, "SOCmin") != NULL;
+    /* c17 power envelope: same 0-is-legal rule for all nine keys. */
+#define EMS_POWER_INT(field)                                                                 \
+    do {                                                                                     \
+        s.power.field##_present = cJSON_GetObjectItemCaseSensitive(root, #field) != NULL;    \
+        if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size,                \
+                                &s.power.field) != 0)                                        \
+            return -1;                                                                       \
+    } while (0)
+    EMS_POWER_INT(Pmlmax);
+    EMS_POWER_INT(K1);
+    EMS_POWER_INT(Pset);
+    EMS_POWER_INT(MaxDemand);
+    EMS_POWER_INT(DemandMargin);
+    EMS_POWER_INT(chargeMaxPower);
+    EMS_POWER_INT(dischargeMaxPower);
+    EMS_POWER_INT(EnProtectTransf);
+    EMS_POWER_INT(EnProtectReverse);
+#undef EMS_POWER_INT
 #define EMS_INT(field)                                                                       \
     if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.field) != 0) return -1
-    EMS_INT(Pmlmax);
-    EMS_INT(K1);
     EMS_INT(K2);
     EMS_INT(EnProtectDOD);
     EMS_INT(EnBmsAlarm);
     EMS_INT(SOCmax);
     EMS_INT(SOCmin);
-    EMS_INT(Pset);
     EMS_INT(Adjpreriod);
     EMS_INT(SleepMode);
     EMS_INT(PvMode);

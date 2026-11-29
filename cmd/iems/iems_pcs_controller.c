@@ -15,6 +15,8 @@ void iems_pcs_init(iems_pcs_controller_t* pcs, double max_power_kw) {
     double p_max = (max_power_kw > 0.0) ? max_power_kw : 250.0;
     pcs->max_charge_kw = p_max;
     pcs->max_discharge_kw = p_max;
+    pcs->hardware_max_charge_kw = p_max;
+    pcs->hardware_max_discharge_kw = p_max;
     pcs->max_reactive_kvar = p_max * 0.6;  // 0.6 S_rated for VAR capability
 
     pcs->rated_voltage_v = 400.0;
@@ -37,6 +39,23 @@ int iems_pcs_set_mode(iems_pcs_controller_t* pcs, iems_pcs_mode_t target_mode) {
     } else if (target_mode == PCS_MODE_GRID_PQ || target_mode == PCS_MODE_VSG) {
         pcs->is_grid_connected = true;
     }
+    return 0;
+}
+
+int iems_pcs_set_power_limits(iems_pcs_controller_t* pcs, double charge_kw, double discharge_kw) {
+    if (!pcs) return -1;
+    if (!isfinite(charge_kw) || !isfinite(discharge_kw)) return -1;
+    if (charge_kw < 0.0 || discharge_kw < 0.0) return -1;
+    if (charge_kw > pcs->hardware_max_charge_kw) {
+        charge_kw = pcs->hardware_max_charge_kw;
+        pcs->hardware_clamp_count++;
+    }
+    if (discharge_kw > pcs->hardware_max_discharge_kw) {
+        discharge_kw = pcs->hardware_max_discharge_kw;
+        pcs->hardware_clamp_count++;
+    }
+    pcs->max_charge_kw = charge_kw;
+    pcs->max_discharge_kw = discharge_kw;
     return 0;
 }
 

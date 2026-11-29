@@ -21,9 +21,10 @@
  * (SOC 0..100 etc.) are deliberately not enforced here - that belongs to
  * P2-03/P5-03 or a schema update.
  *
- * SOCmax/SOCmin carry per-key presence flags because 0 is a legal value: only
- * the key's existence distinguishes an explicit 0 from an absent direction.
- * The loader sets them; consumers read the value only when the flag is true.
+ * SOCmax/SOCmin and the nine power-envelope keys carry per-key presence flags
+ * because 0 is a legal value: only the key's existence distinguishes an
+ * explicit 0 from an absent direction. The loader sets them; consumers read
+ * the value only when the flag is true.
  */
 
 #ifndef IEMS_PCS_SETTINGS_H
@@ -39,8 +40,8 @@
 extern "C" {
 #endif
 
-/* ems.schema.json: 30 non-deprecated scalar keys + tou (maxItems 6). */
-#define IEMS_EMS_SETTINGS_SCALAR_KEYS 30u
+/* ems.schema.json: 36 non-deprecated scalar keys + tou (maxItems 6). */
+#define IEMS_EMS_SETTINGS_SCALAR_KEYS 36u
 #define IEMS_EMS_TOU_MAX 6u
 #define IEMS_EMS_TOU_KEYS 8u
 
@@ -83,10 +84,34 @@ typedef struct {
     double PCUPowerLimit;    /* v3 PCUPowerLimit, kW */
 } iems_ems_ev_t;
 
+/* v3 site power envelope (define.h:26-32,122-123,288; jsonct.c:20-40).
+ * 0 is legal for every key (Pset 0 is a legal anti-reverse reserve and
+ * charge/discharge 0 keeps a direction idle), so presence is key existence
+ * and never inferred from the value. All nine are int32 in the schema. */
+typedef struct {
+    int32_t Pmlmax; /* kVA label, consumed as kW (v3 behavior) */
+    bool Pmlmax_present;
+    int32_t K1; /* percent */
+    bool K1_present;
+    int32_t Pset; /* kW, positive import reserve */
+    bool Pset_present;
+    int32_t MaxDemand; /* kW, max-demand mode target */
+    bool MaxDemand_present;
+    int32_t DemandMargin; /* kW, v3 runtime 0 -> 30 */
+    bool DemandMargin_present;
+    int32_t chargeMaxPower; /* kW positive magnitude */
+    bool chargeMaxPower_present;
+    int32_t dischargeMaxPower; /* kW positive magnitude */
+    bool dischargeMaxPower_present;
+    int32_t EnProtectTransf; /* enum, v3 code uses 1 and 2 */
+    bool EnProtectTransf_present;
+    int32_t EnProtectReverse; /* enum 0/1/2 */
+    bool EnProtectReverse_present;
+} iems_ems_power_t;
+
 typedef struct {
     /* 13 个保留旧键（golden ems/ems_cfg.json 的形态）。 */
-    int32_t Pmlmax;
-    int32_t K1;
+    iems_ems_power_t power;
     int32_t K2;
     int32_t EnProtectDOD;
     int32_t EnBmsAlarm;
@@ -96,7 +121,6 @@ typedef struct {
      * presence is never inferred from the value. Set by the loader. */
     bool SOCmax_present;
     bool SOCmin_present;
-    int32_t Pset;
     int32_t Adjpreriod;
     int32_t SleepMode;
     double SocKeepActiveSOC;
