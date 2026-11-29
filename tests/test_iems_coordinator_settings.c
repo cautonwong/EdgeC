@@ -358,6 +358,140 @@ static void test_set_soc_bounds(void **state) {
     assert_int_equal(iems_coordinator_set_soc_bounds(NULL, 15.0, 85.0), -1);
 }
 
+/* P5-03b c14: the getter is the only read side for the opaque coordinator. */
+static void test_get_soc_bounds(void **state) {
+    (void)state;
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    double min = -123.0;
+    double max = -456.0;
+    assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &min, &max), 0);
+    assert_float_equal(min, 10.0, EPS);
+    assert_float_equal(max, 95.0, EPS);
+
+    assert_int_equal(iems_coordinator_get_soc_bounds(NULL, &min, &max), -1);
+    assert_float_equal(min, 10.0, EPS);
+    assert_float_equal(max, 95.0, EPS);
+    assert_int_equal(iems_coordinator_get_soc_bounds(&coord, NULL, &max), -1);
+    assert_float_equal(max, 95.0, EPS);
+    assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &min, NULL), -1);
+    assert_float_equal(min, 10.0, EPS);
+
+    assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 20.0, 80.0), 0);
+    assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &min, &max), 0);
+    assert_float_equal(min, 20.0, EPS);
+    assert_float_equal(max, 80.0, EPS);
+
+    assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 0.0, 100.0), 0);
+    assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &min, &max), 0);
+    assert_float_equal(min, 0.0, EPS);
+    assert_float_equal(max, 100.0, EPS);
+    printf("c14 getter: default 10/95, null args rejected, round-trip 20/80 and 0/100\n");
+}
+
+static iems_pcs_settings_t make_pcs_settings(bool ems_present, bool min_present, int32_t min,
+                                             bool max_present, int32_t max) {
+    iems_pcs_settings_t s;
+    memset(&s, 0, sizeof(s));
+    s.ems_present = ems_present;
+    s.ems.SOCmin_present = min_present;
+    s.ems.SOCmin = min;
+    s.ems.SOCmax_present = max_present;
+    s.ems.SOCmax = max;
+    return s;
+}
+
+/* P5-03b c14 A1-A5: a present key overwrites only its direction; an absent key
+ * keeps the coordinator's current bound. Expected values from the ticket. */
+static void test_apply_soc_bounds_present_directions(void **state) {
+    (void)state;
+
+    const struct {
+        bool ems_present;
+        bool min_present;
+        int32_t min;
+        bool max_present;
+        int32_t max;
+        double want_min;
+        double want_max;
+    } cases[] = {
+        {true, true, 20, true, 80, 20.0, 80.0},  /* A1 both keys */
+        {true, false, 0, false, 0, 10.0, 95.0},  /* A2 both absent */
+        {true, true, 5, false, 0, 5.0, 95.0},    /* A3 min only */
+        {true, false, 0, true, 90, 10.0, 90.0},  /* A4 max only */
+        {true, true, 0, true, 100, 0.0, 100.0},  /* A5 explicit 0 is present */
+        {false, true, 1, true, 99, 10.0, 95.0},  /* ems file absent: no wiring */
+    };
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        iems_microgrid_coordinator_t coord;
+        iems_coordinator_init(&coord, 630.0, 500.0);
+        iems_pcs_settings_t s =
+            make_pcs_settings(cases[i].ems_present, cases[i].min_present, cases[i].min,
+                              cases[i].max_present, cases[i].max);
+        char err[128] = "stale";
+        assert_int_equal(iems_coordinator_apply_soc_bounds(&coord, &s, err, sizeof(err)), 0);
+        assert_string_equal(err, "");
+        double min = -1.0;
+        double max = -1.0;
+        assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &min, &max), 0);
+        printf("c14 apply[%zu] ems=%d present={%d:%d,%d:%d} -> %.1f/%.1f\n", i,
+               (int)cases[i].ems_present, (int)cases[i].min_present, (int)cases[i].min,
+               (int)cases[i].max_present, (int)cases[i].max, min, max);
+        assert_float_equal(min, cases[i].want_min, EPS);
+        assert_float_equal(max, cases[i].want_max, EPS);
+    }
+}
+
+/* P5-03b c14 A6: the setter is the only validator. A rejected pair leaves the
+ * coordinator unchanged; the snapshot uses the getter as the app's read side. */
+static void test_apply_soc_bounds_rejects_invalid(void **state) {
+    (void)state;
+
+    const struct {
+        bool min_present;
+        int32_t min;
+        bool max_present;
+        int32_t max;
+    } cases[] = {
+        {true, 90, true, 10},  /* min >= max */
+        {true, -1, false, 0},  /* min < 0 */
+        {false, 0, true, 101}, /* max > 100 */
+    };
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        iems_microgrid_coordinator_t coord;
+        iems_coordinator_init(&coord, 630.0, 500.0);
+        double before_min = 0.0;
+        double before_max = 0.0;
+        assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &before_min, &before_max), 0);
+        iems_pcs_settings_t s =
+            make_pcs_settings(true, cases[i].min_present, cases[i].min, cases[i].max_present,
+                              cases[i].max);
+        char err[128] = {0};
+        assert_int_equal(iems_coordinator_apply_soc_bounds(&coord, &s, err, sizeof(err)), -1);
+        assert_true(err[0] != '\0');
+        double after_min = 0.0;
+        double after_max = 0.0;
+        assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &after_min, &after_max), 0);
+        printf("c14 A6 reject[%zu] min=%d/%d max=%d/%d -> %s (bounds %.1f/%.1f -> %.1f/%.1f)\n",
+               i, (int)cases[i].min_present, (int)cases[i].min, (int)cases[i].max_present,
+               (int)cases[i].max, err, before_min, before_max, after_min, after_max);
+        assert_float_equal(after_min, before_min, EPS);
+        assert_float_equal(after_max, before_max, EPS);
+    }
+
+    iems_microgrid_coordinator_t coord;
+    iems_coordinator_init(&coord, 630.0, 500.0);
+    iems_pcs_settings_t s = make_pcs_settings(true, true, 20, true, 80);
+    char err[128] = {0};
+    assert_int_equal(iems_coordinator_apply_soc_bounds(NULL, &s, err, sizeof(err)), -1);
+    assert_true(err[0] != '\0');
+    assert_int_equal(iems_coordinator_apply_soc_bounds(&coord, NULL, err, sizeof(err)), -1);
+    assert_true(err[0] != '\0');
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_plan_from_ems_a1),
@@ -368,6 +502,9 @@ int main(void) {
         cmocka_unit_test(test_plan_from_ems_a4_global_bounds),
         cmocka_unit_test(test_plan_from_ems_a4_per_slot_bounds),
         cmocka_unit_test(test_set_soc_bounds),
+        cmocka_unit_test(test_get_soc_bounds),
+        cmocka_unit_test(test_apply_soc_bounds_present_directions),
+        cmocka_unit_test(test_apply_soc_bounds_rejects_invalid),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
