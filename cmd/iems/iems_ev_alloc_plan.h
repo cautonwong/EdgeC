@@ -29,9 +29,9 @@
  * (v3:813-820), so this pipeline never runs base for it.
  *
  * A BAD_CONFIG from any selected sub-module propagates: the pipeline returns
- * IEMS_EV_PLAN_BAD_CONFIG, zeroes assigned for min(count, 30) entries, zeroes
- * remaining_kw/idle_count/no_weight when non-NULL, and never writes the pile
- * array.
+ * IEMS_EV_PLAN_BAD_CONFIG, zeroes assigned for min(count, IEMS_EV_MAX_PILES)
+ * entries, zeroes remaining_kw/idle_count/no_weight when non-NULL, and never
+ * writes the pile array.
  *
  * FOLLOW_NEED writes assigned from the ratio arm; remaining_kw is
  * max(limit - offline_total - sum assigned over valid && !offline, 0),
@@ -71,8 +71,9 @@
  * See iems_ev_alloc_follow_need.h for the raw-need contract.
  *
  * Pure: no IO, clock, globals or allocation. The strategy mapping arrays are
- * fixed 30-entry stack arrays. count == 0 with non-NULL piles/assigned_kw is
- * legal. FCFS still runs base (remaining = max(limit - offline_total, 0));
+ * fixed IEMS_EV_MAX_PILES-entry stack arrays. count == 0 with non-NULL
+ * piles/assigned_kw is legal. FCFS still runs base (remaining = max(limit -
+ * offline_total, 0));
  * AVG reports no_weight true and skips base, so assigned stays untouched and
  * remaining = max(limit - offline_total, 0); FOLLOW_NEED has no base and
  * remaining = max(limit - offline_total, 0).
@@ -85,11 +86,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "iems_ev_limits.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define IEMS_EV_PLAN_MAX_PILES 30
+#define IEMS_EV_PLAN_MAX_PILES IEMS_EV_MAX_PILES
 
 typedef enum {
     IEMS_EV_PLAN_FCFS = 0,

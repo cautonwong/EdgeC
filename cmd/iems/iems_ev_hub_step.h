@@ -38,11 +38,12 @@
  * only enters remaining_kw. A finite negative limit is not BAD_CONFIG.
  *
  * BAD_CONFIG is all-or-nothing (ticket rule 2): a NULL io/piles/assigned_kw/
- * write/value_kw, count above IEMS_EV_RUN_MAX_PILES (30), a NULL piles_out
+ * write/value_kw, count above IEMS_EV_RUN_MAX_PILES (31), a NULL piles_out
  * while count > 0, a piles_build rejection, or a run rejection zeroes every
- * output over min(count, 30) entries, piles_out included, and never writes the
- * input pile array. A run rejection after a successful assembly still clears
- * the assembled piles_out, matching the run's all-or-nothing verdict.
+ * output over min(count, IEMS_EV_MAX_PILES) entries, piles_out included, and
+ * never writes the input pile array. A run rejection after a successful
+ * assembly still clears the assembled piles_out, matching the run's
+ * all-or-nothing verdict.
  *
  * count == 0 with non-NULL piles is OK and writes nothing; a NULL piles_out is
  * accepted at count 0 and the entry feeds run a scratch empty pile (run

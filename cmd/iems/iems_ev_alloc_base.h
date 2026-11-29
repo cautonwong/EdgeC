@@ -40,8 +40,8 @@
  *
  * Only assigned_kw is written, and only for valid, non-offline piles; invalid
  * and offline piles keep the assigned they came in with. The function is
- * pure: no IO, clock, globals or allocation. The order is a 30-entry stack
- * index array.
+ * pure: no IO, clock, globals or allocation. The order is an
+ * IEMS_EV_MAX_PILES-entry stack index array.
  *
  * Order. io->order_key selects the traversal key (v3:475 sorts AVG piles by
  * weight before the base arms): non-NULL -> descending order_key[i]; equal keys
@@ -61,9 +61,8 @@
  * remaining_kw / idle_count are set to 0 when non-NULL. count == 0 with a
  * non-NULL piles pointer is OK.
  *
- * The 30-pile cap comes from docs/design/strategy-classification.tsv
- * ev_allocation: 120 points/cycle at 2 reads + 2 writes per pile, at most 30
- * piles.
+ * The capacity is the shared IEMS_EV_MAX_PILES (31 slots, v3 handover §5.2
+ * item 5).
  */
 
 #ifndef IEMS_EV_ALLOC_BASE_H
@@ -73,11 +72,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "iems_ev_limits.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define IEMS_EV_BASE_MAX_PILES 30
+#define IEMS_EV_BASE_MAX_PILES IEMS_EV_MAX_PILES
 
 typedef struct {
     bool valid;

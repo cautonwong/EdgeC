@@ -21,9 +21,8 @@
  * - assigned_kw is written by the original index, so the caller never
  *   restores the sorted order. Non-participating piles and piles reached
  *   after remain hits 0 get 0.
- * - The 30-pile cap comes from docs/design/strategy-classification.tsv
- *   ev_allocation: 120 points/cycle at 2 reads + 2 writes per pile, at most
- *   30 piles. The sort uses a 30-entry index array on the stack.
+ * - The capacity is the shared IEMS_EV_MAX_PILES (31 slots, v3 handover §5.2
+ *   item 5). The sort uses an IEMS_EV_MAX_PILES-entry index array on the stack.
  *
  * BAD_CONFIG (ticket rule 5): NULL in, piles or assigned_kw; count above
  * IEMS_EV_ALLOC_MAX_PILES; a non-finite limit/offline/need/rated/min; a
@@ -43,11 +42,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "iems_ev_limits.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define IEMS_EV_ALLOC_MAX_PILES 30
+#define IEMS_EV_ALLOC_MAX_PILES IEMS_EV_MAX_PILES
 
 typedef struct {
     bool valid;

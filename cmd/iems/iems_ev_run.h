@@ -74,10 +74,10 @@
  * count above IEMS_EV_RUN_MAX_PILES, a strategy outside the enum, a
  * non-finite limit_kw, or a participating field of a valid pile as listed
  * above returns IEMS_EV_RUN_BAD_CONFIG: assigned/write/value are zeroed over
- * min(count, 30) entries, remaining_kw/idle_count/no_weight are zeroed when
- * non-NULL, and the pile array is never written. A plan or setpoint sub-call
- * that rejects its cleared input still fails the control-enabled run the same
- * way.
+ * min(count, IEMS_EV_MAX_PILES) entries, remaining_kw/idle_count/no_weight
+ * are zeroed when non-NULL, and the pile array is never written. A plan or
+ * setpoint sub-call that rejects its cleared input still fails the
+ * control-enabled run the same way.
  *
  * Deviation from v3, recorded: a participating pile with a negative
  * real_power_kw or a negative charge time stays BAD_CONFIG (v3 tolerates the
@@ -97,12 +97,13 @@
 #include <stdint.h>
 
 #include "iems_ev_alloc_plan.h"
+#include "iems_ev_limits.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define IEMS_EV_RUN_MAX_PILES 30
+#define IEMS_EV_RUN_MAX_PILES IEMS_EV_MAX_PILES
 
 typedef struct {
     bool valid;

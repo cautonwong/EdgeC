@@ -39,9 +39,8 @@
  * else. count == 0 with non-NULL piles and assigned_kw is OK and writes
  * nothing.
  *
- * The 30-pile cap comes from docs/design/strategy-classification.tsv
- * ev_allocation: 120 points/cycle at 2 reads + 2 writes per pile, at most 30
- * piles.
+ * The capacity is the shared IEMS_EV_MAX_PILES (31 slots, v3 handover §5.2
+ * item 5).
  */
 
 #ifndef IEMS_EV_ALLOC_FOLLOW_NEED_H
@@ -50,11 +49,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "iems_ev_limits.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define IEMS_EV_NEED_MAX_PILES 30
+#define IEMS_EV_NEED_MAX_PILES IEMS_EV_MAX_PILES
 
 typedef struct {
     bool valid;

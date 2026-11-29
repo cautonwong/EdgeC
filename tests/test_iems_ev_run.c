@@ -113,15 +113,22 @@ static double derive_offline_total(const iems_ev_run_pile_t *piles, size_t count
 }
 
 /* The plan stage called directly; the entry under test composes it with the
- * setpoint stage, so this is the independent expected assigned/remaining. */
+ * setpoint stage, so this is the independent expected assigned/remaining. The
+ * run contract clears unread plan fields first: an invalid pile is all zero,
+ * an offline pile keeps only its flags, an online pile keeps its plan fields.
+ * AVG sums charge time over every valid pile, so an offline time must be 0
+ * here exactly as it is in the run. */
 static iems_ev_plan_status_t plan_stage(const iems_ev_run_pile_t *piles, size_t count,
                                         iems_ev_plan_strategy_t strategy, double limit_kw,
                                         double *assigned_kw, double *remaining_kw,
                                         uint32_t *idle_count, bool *no_weight) {
     iems_ev_plan_pile_t mapped[OUT_MAX];
     for (size_t i = 0; i < count; i++) {
-        mapped[i].valid = piles[i].valid;
+        mapped[i] = (iems_ev_plan_pile_t){0};
+        if (!piles[i].valid) continue;
+        mapped[i].valid = true;
         mapped[i].offline = piles[i].offline;
+        if (piles[i].offline) continue;
         mapped[i].need_kw = piles[i].need_kw;
         mapped[i].rated_kw = piles[i].rated_kw;
         mapped[i].min_kw = piles[i].min_kw;

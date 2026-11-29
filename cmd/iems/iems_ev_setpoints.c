@@ -14,7 +14,7 @@ static bool pile_fields_valid(const iems_ev_setpoint_pile_t *pile) {
 }
 
 /* BAD_CONFIG clears only the entries the caller is guaranteed to have: the
- * 30-pile cap keeps a caller that sized its arrays to the cap in bounds. */
+ * shared capacity keeps a caller that sized its arrays to the cap in bounds. */
 static void clear_bounded_outputs(bool *write, double *value_kw, size_t count) {
     const size_t bounded =
         count > IEMS_EV_SETPOINTS_MAX_PILES ? IEMS_EV_SETPOINTS_MAX_PILES : count;
