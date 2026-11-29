@@ -10,28 +10,12 @@
 #include "edge_log.h"
 #include "edge_guard.h"
 #include "edge_io_guard_port.h"
+#include "edge_loop_drain.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
 #include <uv.h>
-
-static void _count_closing_handle(uv_handle_t *handle, void *arg) {
-    if (uv_is_closing(handle)) (*(int *)arg)++;
-}
-
-/* datahub_destroy closes the hub's async and timers; those handles live in the
- * hub block that the composition root frees right after. uv_close is deferred,
- * so the loop must finish the close callbacks before the block goes away. */
-static void _drain_closing_handles(uv_loop_t *loop) {
-    if (!loop) return;
-    for (int i = 0; i < 64; i++) {
-        int closing = 0;
-        uv_walk(loop, _count_closing_handle, &closing);
-        if (closing == 0) return;
-        uv_run(loop, UV_RUN_NOWAIT);
-    }
-}
 
 struct edge_composition_container {
     edge_composition_config_t config;
@@ -275,6 +259,7 @@ int edge_composition_root_init(edge_composition_container_t **out_container,
 int edge_composition_root_destroy(edge_composition_container_t *container) {
     if (!container) return -1;
 
+    int rc = 0;
     pthread_mutex_lock(&container->lock);
 
     if (container->acl_engine) {
@@ -300,16 +285,23 @@ int edge_composition_root_destroy(edge_composition_container_t *container) {
     pthread_mutex_unlock(&container->lock);
     pthread_mutex_destroy(&container->lock);
 
-    /* Outside the container lock: the close callbacks run arbitrary loop work. */
+    /* Outside the container lock: the close callbacks run arbitrary loop work.
+     * The hub holds the handles datahub_destroy just closed; keep it if their
+     * callbacks have not finished, freeing it would be a use-after-free. */
     if (hub) {
-        _drain_closing_handles(loop);
-        free(hub);
+        if (edge_loop_drain_closing(loop, 64)) {
+            free(hub);
+        } else {
+            LOG_ERROR(LOG_CAT_CORE,
+                      "Composition root: DataHub close callbacks still pending; hub storage kept");
+            rc = -1;
+        }
     }
 
     if (!was_caller_alloc) {
         free(container);
     }
-    return 0;
+    return rc;
 }
 
 int edge_composition_root_get_ports(edge_composition_container_t *container,

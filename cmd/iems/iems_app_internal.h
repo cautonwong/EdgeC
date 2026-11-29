@@ -77,6 +77,7 @@ struct iems_app_s {
 
     bool buses_attempted;
     bool started;
+    bool destroy_failed;
     iems_bus_wiring_t wiring;
     bool monitor_initialized;
     uv_timer_t timer_monitor;

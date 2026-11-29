@@ -12,8 +12,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "edge_log.h"
+#include "edge_loop_drain.h"
 #include "iems_driver_adapter.h"
 #include "sched_time.h"
 #include "wasm_mgr.h"
@@ -109,27 +111,10 @@ int iems_app_start(iems_app_t *app) {
     return 0;
 }
 
-static void _count_closing_handle(uv_handle_t *handle, void *arg) {
-    if (uv_is_closing(handle)) (*(int *)arg)++;
-}
-
-/* uv_close only marks a handle; the loop removes it later. App-owned storage
- * holds those handles, so destroy finishes the close callbacks before the
- * caller (or this module) frees that storage. */
-static void _drain_closing_handles(uv_loop_t *loop) {
-    if (!loop) return;
-    for (int i = 0; i < 64; i++) {
-        int closing = 0;
-        uv_walk(loop, _count_closing_handle, &closing);
-        if (closing == 0) return;
-        uv_run(loop, UV_RUN_NOWAIT);
-    }
-}
-
 void iems_app_destroy(iems_app_t *app) {
     /* The process owner is the one live app; a repeated destroy no longer
      * names it and must not touch the released storage. */
-    if (!app || g_app_owner != app) return;
+    if (!app || g_app_owner != app || app->destroy_failed) return;
 
     if (app->poll_initialized) iems_poll_scheduler_stop(&app->poll);
     iems_health_monitor_stop(&app->health);
@@ -154,6 +139,12 @@ void iems_app_destroy(iems_app_t *app) {
     }
     iems_internal_bus_stop(&app->internal_bus);
 
+    /* The engines borrow io handles from the north/south planes. Detach them
+     * while those io handles are still open; closing a listener or link first
+     * would leave detach calling uv_poll_stop on an already-closing handle. */
+    if (app->orch) bus_orchestrator_destroy(app->orch);
+    app->orch = NULL;
+
     iems_ui_channel_close(&app->ui);
     iems_north_listener_close(&app->north_listener);
     iems_north_iec104_close(&app->north_iec104);
@@ -163,15 +154,19 @@ void iems_app_destroy(iems_app_t *app) {
         rest_server_destroy(app->rest_server);
         app->rest_server = NULL;
     }
-    /* The engines borrow io handles from the southbound links, so the
-     * orchestrator detaches them while those io handles are still alive. */
-    if (app->orch) bus_orchestrator_destroy(app->orch);
-    app->orch = NULL;
     iems_tcp_link_close_all(app->wiring.link, IEMS_MAX_VBUS);
     uv_run(app->loop, UV_RUN_NOWAIT);
 
-    /* 异步 app 任务完成回调还会用 app_mgr 与 stream_engine，先排空再拆。 */
-    while (edge_app_mgr_is_busy(app->app_mgr)) uv_run(app->loop, UV_RUN_ONCE);
+    /* Async app tasks still use app_mgr and stream_engine; bound the wait like
+     * the app_runtime child drain so a stuck job cannot hang shutdown. */
+    for (int attempt = 0; edge_app_mgr_is_busy(app->app_mgr) && attempt < 200; attempt++) {
+        uv_run(app->loop, UV_RUN_NOWAIT);
+        usleep(10000);
+    }
+    if (edge_app_mgr_is_busy(app->app_mgr)) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "IEMS destroy: app manager still busy after 200 loop turns; continuing");
+    }
 
     iems_app_runtime_destroy(app->app_runtime);
     app->app_runtime = NULL;
@@ -202,7 +197,15 @@ void iems_app_destroy(iems_app_t *app) {
         app->hub = NULL;
     }
 
-    _drain_closing_handles(app->loop);
+    /* App storage holds the timers closed above; finish their close callbacks
+     * before the block goes. If they do not finish, keep the block: freeing it
+     * would be a use-after-free in the pending callbacks. */
+    if (!edge_loop_drain_closing(app->loop, 64)) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "IEMS destroy: close callbacks still pending; app storage kept");
+        app->destroy_failed = true;
+        return;
+    }
 
     iems_app_owner_release(app);
     free(app);
