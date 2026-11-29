@@ -69,13 +69,95 @@ static const char *tag_catalog_error_name(tag_catalog_error_t error) {
     return "UNKNOWN";
 }
 
+static bool tag_catalog_text(const char *text) {
+    return text != NULL && text[0] != '\0';
+}
+
+static const edge_tag_meta_t *tag_catalog_meta_for(const edge_tag_meta_t *meta, size_t meta_len,
+                                                   uint32_t tag_id) {
+    for (size_t i = 0; i < meta_len; i++) {
+        if (meta[i].id == tag_id) {
+            return &meta[i];
+        }
+    }
+    return NULL;
+}
+
 static tag_catalog_error_t tag_catalog_check(const edge_tag_meta_t *meta, size_t meta_len,
                                              const iems_point_name_entry_t *points,
                                              size_t points_len) {
-    (void)meta;
-    (void)meta_len;
-    (void)points;
-    (void)points_len;
+    for (size_t i = 0; i < meta_len; i++) {
+        const edge_tag_meta_t *entry = &meta[i];
+        if (entry->id == 0 || !tag_catalog_text(entry->name) ||
+            !tag_catalog_text(entry->category) || !tag_catalog_text(entry->type) ||
+            entry->poll_interval_ms == 0) {
+            return TAG_CATALOG_BAD_META;
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (meta[j].id == entry->id) {
+                return TAG_CATALOG_DUP_ID;
+            }
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (strcmp(meta[j].name, entry->name) == 0) {
+                return TAG_CATALOG_DUP_NAME;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < points_len; i++) {
+        const iems_point_name_entry_t *entry = &points[i];
+        if (!tag_catalog_text(entry->name)) {
+            return TAG_CATALOG_BAD_META;
+        }
+        if (entry->tag_id == IEMS_POINT_TAG_NONE) {
+            if (entry->dense_idx != IEMS_POINT_DENSE_NONE) {
+                return TAG_CATALOG_TAG_NONE_DENSE;
+            }
+            continue;
+        }
+        for (size_t j = 0; j < i; j++) {
+            if (points[j].tag_id == entry->tag_id) {
+                return TAG_CATALOG_DUP_ID;
+            }
+        }
+        const edge_tag_meta_t *meta_entry = tag_catalog_meta_for(meta, meta_len, entry->tag_id);
+        if (meta_entry == NULL) {
+            return TAG_CATALOG_MISSING_META;
+        }
+        if (entry->dense_idx >= IEMS_POINT_DENSE_PER_DEVICE &&
+            entry->dense_idx != IEMS_POINT_DENSE_NONE) {
+            return TAG_CATALOG_BAD_DENSE;
+        }
+        if (entry->dense_idx != IEMS_POINT_DENSE_NONE) {
+            for (size_t j = 0; j < i; j++) {
+                if (points[j].tag_id != IEMS_POINT_TAG_NONE &&
+                    points[j].dense_idx == entry->dense_idx) {
+                    return TAG_CATALOG_DUP_DENSE;
+                }
+            }
+        }
+        bool health = strcmp(meta_entry->category, "HEALTH") == 0;
+        if (entry->dense_idx == IEMS_POINT_DENSE_NONE) {
+            if (!health) {
+                return TAG_CATALOG_NONHEALTH_NONE;
+            }
+        } else if (health) {
+            return TAG_CATALOG_HEALTH_DENSE;
+        }
+    }
+
+    for (size_t i = 0; i < meta_len; i++) {
+        size_t hits = 0;
+        for (size_t j = 0; j < points_len; j++) {
+            if (points[j].tag_id == meta[i].id) {
+                hits++;
+            }
+        }
+        if (hits != 1) {
+            return TAG_CATALOG_MISSING_POINT;
+        }
+    }
     return TAG_CATALOG_OK;
 }
 
