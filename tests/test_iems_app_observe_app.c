@@ -6,6 +6,7 @@
 #include <cmocka.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -32,6 +33,7 @@
 #endif
 
 #define SENTINEL_TAG 8005u
+#define EPS 1e-9
 
 static char g_root[256];
 
@@ -173,6 +175,56 @@ static void run_loop_for(uv_loop_t *loop, uint64_t ms) {
     uv_run(loop, UV_RUN_NOWAIT);
 }
 
+/* The observe log line goes to stdout through edge_log_out, so the only way
+ * to observe the app's 1 s log gate is to capture the fds for the run. */
+typedef struct {
+    char path[512];
+    int fd;
+    int saved_stdout;
+    int saved_stderr;
+} log_capture_t;
+
+static void capture_begin(log_capture_t *cap) {
+    snprintf(cap->path, sizeof(cap->path), "%s/observe.log", g_root);
+    cap->fd = open(cap->path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    assert_true(cap->fd >= 0);
+    fflush(NULL);
+    cap->saved_stdout = dup(STDOUT_FILENO);
+    cap->saved_stderr = dup(STDERR_FILENO);
+    assert_true(cap->saved_stdout >= 0);
+    assert_true(cap->saved_stderr >= 0);
+    assert_int_equal(dup2(cap->fd, STDOUT_FILENO), STDOUT_FILENO);
+    assert_int_equal(dup2(cap->fd, STDERR_FILENO), STDERR_FILENO);
+}
+
+static char *capture_end(log_capture_t *cap) {
+    fflush(NULL);
+    assert_int_equal(dup2(cap->saved_stdout, STDOUT_FILENO), STDOUT_FILENO);
+    assert_int_equal(dup2(cap->saved_stderr, STDERR_FILENO), STDERR_FILENO);
+    close(cap->saved_stdout);
+    close(cap->saved_stderr);
+    close(cap->fd);
+
+    FILE *fp = fopen(cap->path, "rb");
+    assert_non_null(fp);
+    assert_int_equal(fseek(fp, 0, SEEK_END), 0);
+    const long size = ftell(fp);
+    assert_true(size >= 0);
+    rewind(fp);
+    char *text = (char *)malloc((size_t)size + 1u);
+    assert_non_null(text);
+    assert_int_equal(fread(text, 1, (size_t)size, fp), (size_t)size);
+    text[size] = '\0';
+    fclose(fp);
+    return text;
+}
+
+static int marker_count(const char *text, const char *marker) {
+    int count = 0;
+    for (const char *p = text; (p = strstr(p, marker)) != NULL; p += strlen(marker)) count++;
+    return count;
+}
+
 typedef struct {
     int residual;
     int active_100ms_timers;
@@ -220,9 +272,27 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     int configured = 0;
     assert_true(iems_app_connect_buses(app, &configured) >= 0);
     assert_int_equal(iems_app_start(app), 0);
-    run_loop_for(&loop, 250);
+    /* Two beats are the minimum that makes the 1 s gate observable: with the
+     * gate, one line; without it, one line per beat. */
+    log_capture_t capture;
+    capture_begin(&capture);
+    for (int i = 0; i < 20 && obs->counters.ticks < 2u; i++) run_loop_for(&loop, 50);
+    char *observed = capture_end(&capture);
+    assert_true(obs->counters.ticks >= 2);
+    assert_int_equal(marker_count(observed, "[IEMS-OBSERVE]"), 1);
+    const char *line = strstr(observed, "[IEMS-OBSERVE]");
+    assert_non_null(line);
+    const char *fields = strstr(line, "grid=");
+    assert_non_null(fields);
+    double grid = 0.0, pv = 0.0, batt = 0.0, soc = 0.0;
+    assert_int_equal(sscanf(fields, "grid=%lf pv=%lf batt=%lf soc=%lf", &grid, &pv, &batt, &soc),
+                     4);
+    assert_float_equal(grid, 10.0, EPS);
+    assert_float_equal(pv, 2.0, EPS);
+    assert_float_equal(batt, -3.0, EPS);
+    assert_float_equal(soc, 50.0, EPS);
+    free(observed);
 
-    assert_true(obs->counters.ticks >= 1);
     assert_true(obs->counters.sample_ok >= 1);
     assert_int_equal(obs->counters.host_rejected, 0);
     assert_int_equal(obs->counters.ticks, obs->counters.sample_ok + obs->counters.sample_invalid);

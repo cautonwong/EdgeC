@@ -391,6 +391,115 @@ static void test_a9_init_and_tick_guards(void **state) {
     assert_memory_equal(&f->obs.counters, &counters_before, sizeof(counters_before));
 }
 
+/* The host rejects a repeated now, so a direct step at the failed beat's now
+ * succeeds only if the invalid beat never consumed the host slot. */
+static void test_invalid_beat_does_not_step_host(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    iems_observe_result_t res;
+    iems_strategy_host_tick_t probe = {.now_ms = 1000, .minute_of_day = 480};
+    iems_strategy_host_output_t probe_out;
+
+    f->fake.ts_ms = 900;
+    f->fake.fail_tag = BATT_TAG;
+    assert_int_equal(iems_observe_tick(&f->obs, 1000, 480, &res), IEMS_OBSERVE_SAMPLE_INVALID);
+    assert_int_equal(iems_strategy_host_step(f->host, &probe, &probe_out), 0);
+
+    f->fake.fail_tag = 0;
+    f->fake.ts_ms = 1999; /* now 5000: age 3001, stale */
+    assert_int_equal(iems_observe_tick(&f->obs, 5000, 480, &res), IEMS_OBSERVE_SAMPLE_INVALID);
+    probe.now_ms = 5000;
+    assert_int_equal(iems_strategy_host_step(f->host, &probe, &probe_out), 0);
+    printf("invalid beats: direct host step accepted after read and build failures\n");
+}
+
+/* The first accepted beat logs at any now >= 1; the 1 s gate must not require
+ * a full second since init. */
+static void test_first_log_below_1000(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    f->fake.ts_ms = 400;
+    iems_observe_result_t res;
+    assert_int_equal(iems_observe_tick(&f->obs, 500, 480, &res), IEMS_OBSERVE_OK);
+    assert_true(res.log_now);
+    assert_int_equal(f->obs.counters.logs, 1);
+    printf("first tick now=500 log_now=%d logs=%llu\n", (int)res.log_now,
+           (unsigned long long)f->obs.counters.logs);
+}
+
+static void publish_at(datahub_t *hub, uint32_t tag, double value, uint64_t ts_ns) {
+    pipe_msg_t msg;
+    pipe_msg_init_scalar(&msg, tag, value, ts_ns);
+    assert_int_equal(datahub_publish(hub, &msg), 0);
+}
+
+/* A full observe tick over the shadow adapter must reject the bad sample and
+ * leave the host untouched. */
+static void assert_shadow_tick_invalid_without_host_step(obs_fixture_t *f) {
+    const iems_sample_cfg_t cfg = iems_observe_sample_cfg_default();
+    const iems_sample_read_port_t port = {.read = iems_observe_read_shadow, .ctx = &f->hub};
+    iems_observe_ctx_t ctx;
+    assert_int_equal(iems_observe_init(&ctx, f->host, port, &cfg), IEMS_OBSERVE_OK);
+    const uint64_t now_ms = uv_hrtime() / 1000000u;
+    iems_observe_result_t res;
+    assert_int_equal(iems_observe_tick(&ctx, now_ms, 480, &res), IEMS_OBSERVE_SAMPLE_INVALID);
+    assert_int_equal(ctx.counters.sample_ok, 0);
+    iems_strategy_host_tick_t probe = {.now_ms = now_ms, .minute_of_day = 480};
+    iems_strategy_host_output_t probe_out;
+    assert_int_equal(iems_strategy_host_step(f->host, &probe, &probe_out), 0);
+}
+
+static void test_adapter_quality(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    const uint64_t ts_ns = uv_hrtime();
+    pipe_msg_t msg;
+    pipe_msg_init_scalar(&msg, GRID_TAG, 10000.0, ts_ns);
+    msg.quality = 1;
+    assert_int_equal(datahub_publish(&f->hub, &msg), 0);
+    publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
+    publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
+    publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
+
+    iems_sample_raw_t raw;
+    assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
+    assert_int_equal(raw.quality, 1);
+    assert_shadow_tick_invalid_without_host_step(f);
+    printf("adapter quality=%u rejected without a host step\n", (unsigned)raw.quality);
+}
+
+static void test_adapter_type(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    const uint64_t ts_ns = uv_hrtime();
+    pipe_msg_t msg;
+    pipe_msg_init_scalar(&msg, GRID_TAG, 10000.0, ts_ns);
+    msg.type = PIPEMSG_TYPE_EVENT;
+    assert_int_equal(datahub_write_shadow_idx(&f->hub, (int)GRID_TAG, &msg), 0);
+    publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
+    publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
+    publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
+
+    iems_sample_raw_t raw;
+    assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
+    assert_int_equal(raw.type, (uint8_t)PIPEMSG_TYPE_EVENT);
+    assert_shadow_tick_invalid_without_host_step(f);
+    printf("adapter type=%u rejected without a host step\n", (unsigned)raw.type);
+}
+
+static void test_adapter_tag(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    const uint64_t ts_ns = uv_hrtime();
+    pipe_msg_t msg;
+    pipe_msg_init_scalar(&msg, 9999u, 10000.0, ts_ns);
+    assert_int_equal(datahub_write_shadow_idx(&f->hub, (int)GRID_TAG, &msg), 0);
+    publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
+    publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
+    publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
+
+    iems_sample_raw_t raw;
+    assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
+    assert_int_equal(raw.tag_id, 9999u);
+    assert_shadow_tick_invalid_without_host_step(f);
+    printf("adapter tag=%u rejected without a host step\n", raw.tag_id);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_a1_normal_tick, setup, teardown),
@@ -401,6 +510,11 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_a6_read_shadow_adapter, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a7_zero_writes, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a9_init_and_tick_guards, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_invalid_beat_does_not_step_host, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_first_log_below_1000, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_adapter_quality, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_adapter_type, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_adapter_tag, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
