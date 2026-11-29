@@ -34,7 +34,9 @@ iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinato
     }
 
     /* v3 pf_load_config fallbacks (strategy_pf_ctrl.c:82-120); the target and
-     * deadband checks stay bit-for-bit v3 so an in-range value is not nudged. */
+     * deadband checks stay bit-for-bit v3 so an in-range value is not nudged.
+     * The loader already rejects reactive_mode outside 0..2; the clamp below
+     * only defends programmatically built structs. */
     cfg.pf_enabled = (ems->pf.ctrl_enable == 1);
     cfg.cfg.u.pf.reactive_mode = (ems->pf.reactive_mode >= 0 && ems->pf.reactive_mode <= 2)
                                      ? (int8_t)ems->pf.reactive_mode

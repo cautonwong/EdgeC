@@ -124,11 +124,19 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
     EMS_DOUBLE(SocKeepChargePower);
     EMS_DOUBLE(SetPowerFactor);
 #undef EMS_DOUBLE
+/* ctrl_enable/PCUEnCtrl are 0/1 and reactive_mode 0..2 in v3. v3 treats any
+ * nonzero as enabled; this loader fails closed instead, so a bad config cannot
+ * silently disable PF/EV or coerce the mode. */
+#define EMS_PF_ENUM(field, max)                                                             \
+    if (iems_config_get_int_range(root, #field, 0, 0, (max), rel, err, err_size,            \
+                                  &s.pf.field) != 0)                                        \
+    return -1
+    EMS_PF_ENUM(ctrl_enable, 1);
+    EMS_PF_ENUM(reactive_mode, 2);
+#undef EMS_PF_ENUM
 #define EMS_PF_INT(field)                                                                   \
     if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.pf.field) != 0) \
     return -1
-    EMS_PF_INT(ctrl_enable);
-    EMS_PF_INT(reactive_mode);
     EMS_PF_INT(adjust_period);
     EMS_PF_INT(reactive_delay);
     EMS_PF_INT(hold_time);
@@ -139,10 +147,14 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
     EMS_PF_DOUBLE(deadband);
     EMS_PF_DOUBLE(low_power_limit);
 #undef EMS_PF_DOUBLE
+#define EMS_EV_ENUM(field)                                                                  \
+    if (iems_config_get_int_range(root, #field, 0, 0, 1, rel, err, err_size, &s.ev.field) != 0) \
+    return -1
+    EMS_EV_ENUM(PCUEnCtrl);
+#undef EMS_EV_ENUM
 #define EMS_EV_INT(field)                                                                   \
     if (iems_config_get_int(root, #field, 0, INT_MIN, rel, err, err_size, &s.ev.field) != 0) \
     return -1
-    EMS_EV_INT(PCUEnCtrl);
     EMS_EV_INT(MaxLoadLimit);
     EMS_EV_INT(ExpansionStart);
 #undef EMS_EV_INT

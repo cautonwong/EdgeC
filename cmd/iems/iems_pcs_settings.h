@@ -14,9 +14,12 @@
  * Trust boundary: only P1-03b converted artifacts (schema_version "1.0.0")
  * are accepted. The loader revalidates keys and representation itself
  * (integers must fit int32, doubles must be finite), rejects deprecated keys
- * (the converter drops them), and never resolves secrets. The schemas carry no
- * min/max/enum: semantic bounds (SOC 0..100 etc.) are deliberately not
- * enforced here - that belongs to P2-03/P5-03 or a schema update.
+ * (the converter drops them), and never resolves secrets. ctrl_enable and
+ * PCUEnCtrl are 0/1 and reactive_mode is 0..2, checked here and in the ems
+ * schema; v3 treats any nonzero as enabled, this loader rejects out-of-range
+ * values instead of silently disabling or coercing. Other semantic bounds
+ * (SOC 0..100 etc.) are deliberately not enforced here - that belongs to
+ * P2-03/P5-03 or a schema update.
  */
 
 #ifndef IEMS_PCS_SETTINGS_H

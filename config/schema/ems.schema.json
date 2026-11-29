@@ -79,10 +79,14 @@
       "type": "integer"
     },
     "ctrl_enable": {
-      "type": "integer"
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1
     },
     "reactive_mode": {
-      "type": "integer"
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2
     },
     "target_pf": {
       "type": "number"
@@ -103,7 +107,9 @@
       "type": "integer"
     },
     "PCUEnCtrl": {
-      "type": "integer"
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1
     },
     "MaxLoadLimit": {
       "type": "integer"
