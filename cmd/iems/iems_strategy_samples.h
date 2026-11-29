@@ -70,15 +70,16 @@ typedef struct {
 
 typedef struct {
     iems_sample_channel_t grid_power, pv_power, battery_power, battery_soc;
+    iems_sample_channel_t grid_reactive_power, grid_apparent_power;
     uint64_t max_age_ms; /* > 0; caller decides, e.g. 3000 */
 } iems_sample_cfg_t;
 
 typedef enum { IEMS_SAMPLES_OK = 0, IEMS_SAMPLES_INVALID } iems_samples_status_t;
 
-/* One tick from four validated samples. INVALID leaves *out untouched. */
+/* One tick from six validated samples. INVALID leaves *out untouched. */
 iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
-                                         const iems_sample_raw_t raw[4], uint64_t now_ms,
-                                         uint16_t minute_of_day, bool grid_online, bool all_online,
+                                         const iems_sample_raw_t raw[6], uint64_t now_ms,
+                                         uint16_t minute_of_day, bool all_online,
                                          bool any_pcs_online, double p_ev_kw,
                                          iems_strategy_host_tick_t *out);
 
@@ -94,7 +95,7 @@ typedef struct {
  * four reads return 0; INVALID on a NULL port/read/cfg/out_raw or the first
  * nonzero read. */
 iems_samples_status_t iems_samples_read(const iems_sample_read_port_t *port,
-                                        const iems_sample_cfg_t *cfg, iems_sample_raw_t out_raw[4]);
+                                        const iems_sample_cfg_t *cfg, iems_sample_raw_t out_raw[6]);
 
 #ifdef __cplusplus
 }

@@ -25,8 +25,8 @@ static bool raw_valid(const iems_sample_channel_t *channel, const iems_sample_ra
 }
 
 iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
-                                         const iems_sample_raw_t raw[4], uint64_t now_ms,
-                                         uint16_t minute_of_day, bool grid_online, bool all_online,
+                                         const iems_sample_raw_t raw[6], uint64_t now_ms,
+                                         uint16_t minute_of_day, bool all_online,
                                          bool any_pcs_online, double p_ev_kw,
                                          iems_strategy_host_tick_t *out) {
     if (cfg == NULL || raw == NULL || out == NULL) {
@@ -65,7 +65,7 @@ iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
     out->grid_q_kvar = 0.0;
     out->grid_pf = 0.0;
     out->grid_s_kva = 0.0;
-    out->grid_online = grid_online;
+    out->grid_online = false;
     out->all_online = all_online;
     out->any_pcs_online = any_pcs_online;
     out->q_avail_kvar = 0.0;
@@ -80,7 +80,7 @@ iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
 
 iems_samples_status_t iems_samples_read(const iems_sample_read_port_t *port,
                                         const iems_sample_cfg_t *cfg,
-                                        iems_sample_raw_t out_raw[4]) {
+                                        iems_sample_raw_t out_raw[6]) {
     if (port == NULL || port->read == NULL || cfg == NULL || out_raw == NULL) {
         return IEMS_SAMPLES_INVALID;
     }

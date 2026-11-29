@@ -51,7 +51,7 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
     }
     memset(out, 0, sizeof(*out));
 
-    iems_sample_raw_t raw[4];
+    iems_sample_raw_t raw[6];
     if (iems_samples_read(&ctx->port, &ctx->samples, raw) != IEMS_SAMPLES_OK) {
         ctx->counters.sample_invalid++;
         ctx->counters.ticks++;
@@ -63,7 +63,7 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
 
     /* online flags are placeholders: no DataHub online point exists yet, and
      * false would tell every slot "offline". p_ev_kw stays off (PF/EV off). */
-    if (iems_samples_build(&ctx->samples, raw, now_ms, minute_of_day, true, true, true, 0.0,
+    if (iems_samples_build(&ctx->samples, raw, now_ms, minute_of_day, true, true, 0.0,
                            &out->tick) != IEMS_SAMPLES_OK) {
         ctx->counters.sample_invalid++;
         ctx->counters.ticks++;
