@@ -1,4 +1,5 @@
 #include <cmocka.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -199,8 +200,8 @@ static void test_real_catalog(void **state) {
     printf("%u metadata / %zu mapped / %zu health / %zu unmapped legacy\n", (unsigned)meta_len,
            mapped, health, unmapped);
 
-    assert_int_equal(meta_len, 19u);
-    assert_int_equal(mapped, 14u);
+    assert_int_equal(meta_len, 21u);
+    assert_int_equal(mapped, 16u);
     assert_int_equal(health, 5u);
     assert_int_equal(unmapped, 8u);
 
@@ -210,6 +211,53 @@ static void test_real_catalog(void **state) {
         printf("real tag catalog: %s\n", tag_catalog_error_name(got));
     }
     assert_int_equal(got, TAG_CATALOG_OK);
+}
+
+static void test_new_grid_q_s_tags(void **state) {
+    (void)state;
+    static const struct {
+        uint32_t id;
+        const char *name;
+        const char *unit;
+        double min;
+        double max;
+        uint16_t dense;
+        uint64_t key;
+        double scaler;
+    } want[] = {
+        {1005, "GRID_REACTIVE_POWER", "kvar", -3276.8, 3276.7, 14, 30315, 0.1},
+        {1006, "GRID_APPARENT_POWER", "kVA", 0.0, 3276.7, 15, 30319, 0.1},
+    };
+
+    for (size_t i = 0; i < TAG_CATALOG_COUNT(want); i++) {
+        const edge_tag_meta_t *meta = iems_get_tag_meta(want[i].id);
+        assert_non_null(meta);
+        assert_string_equal(meta->name, want[i].name);
+        assert_string_equal(meta->type, "FLOAT");
+        assert_string_equal(meta->unit, want[i].unit);
+        assert_string_equal(meta->category, "AC");
+        assert_float_equal(meta->min, want[i].min, 0.0);
+        assert_float_equal(meta->max, want[i].max, 0.0);
+        assert_int_equal(meta->poll_interval_ms, 1000u);
+        assert_false(meta->persist);
+        assert_true(meta->upload);
+
+        uint32_t tag = 0;
+        assert_int_equal(iems_point_lookup_name(want[i].name, &tag), 0);
+        assert_int_equal(tag, want[i].id);
+        uint32_t dense = 0xA5A5A5A5u;
+        assert_int_equal(iems_point_slot(want[i].id, &dense), 0);
+        assert_int_equal(dense, want[i].dense);
+
+        const modbus_map_t *row = (const modbus_map_t *)iems_lookup_modbus_by_tag(want[i].id);
+        assert_non_null(row);
+        assert_int_equal(row->key, want[i].key);
+        assert_int_equal(row->dense_idx, want[i].dense);
+        assert_int_equal(row->length, 1);
+        assert_int_equal(row->access, 0x01);
+        assert_float_equal((double)row->scaler, want[i].scaler, 1e-6);
+        assert_int_equal(iems_get_tag_poll_interval_ms(want[i].id), 1000u);
+    }
 }
 
 static void test_dup_metadata_id(void **state) {
@@ -339,6 +387,7 @@ static void test_tag_none_legacy_ok(void **state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_real_catalog),
+        cmocka_unit_test(test_new_grid_q_s_tags),
         cmocka_unit_test(test_dup_metadata_id),
         cmocka_unit_test(test_dup_point_tag),
         cmocka_unit_test(test_dup_metadata_name),

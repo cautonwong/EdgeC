@@ -9,11 +9,11 @@
  * （见 /home/edge/migration/datahub-capacity.md 的 1,024 槽实测）。
  *
  * 名称表静态只读，无动态分配。条目分两类：
- *   - tag_id != IEMS_POINT_TAG_NONE：EdgeC 14 条元数据短名，名字与 tag
+ *   - tag_id != IEMS_POINT_TAG_NONE：EdgeC 16 条元数据短名，名字与 tag
  *     双向可查，dense_idx 与 iems_tag_map_fn 一致；
  *   - tag_id == IEMS_POINT_TAG_NONE：iems_v3 旧名样例，已确认存在但缺
  *     模板/点表输入，按未知名返回 -1；B1-B4 输入到位后再补 tag_id。
- * iems_v3 的 424 个 dev.node 全名与 14 条短名当前 0 匹配
+ * iems_v3 的 424 个 dev.node 全名与 16 条短名当前 0 匹配
  * （/home/edge/migration/tag-config-map.md §2.3），所以这里不伪造
  * dev.node 映射。
  *

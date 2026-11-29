@@ -117,6 +117,10 @@ static const modbus_map_t s_modbus_points[] = {
     {.key = 256, .tag_id = IEMS_TAG_SOLAR_VOLTS,       .dense_idx = 11, .scaler = 0.1f,  .length = 1, .access = 0x01},
     {.key = 258, .tag_id = IEMS_TAG_SOLAR_RELAY,       .dense_idx = 12, .scaler = 1.0f,  .length = 1, .access = 0x01},
     {.key = 261, .tag_id = IEMS_TAG_BATTERY_SOC,       .dense_idx = 7,  .scaler = 1.0f,  .length = 1, .access = 0x01},
+    /* v3 config/tag_addr_map.json GRID_METER: ReactivePower 30315, ApparentPower 30319,
+     * int/AB/coefficient 10 -> scaler 0.1 kvar/kVA. */
+    {.key = 30315, .tag_id = IEMS_TAG_GRID_REACTIVE_POWER, .dense_idx = 14, .scaler = 0.1f, .length = 1, .access = 0x01},
+    {.key = 30319, .tag_id = IEMS_TAG_GRID_APPARENT_POWER, .dense_idx = 15, .scaler = 0.1f, .length = 1, .access = 0x01},
 };
 static const size_t s_modbus_points_count = sizeof(s_modbus_points) / sizeof(s_modbus_points[0]);
 
@@ -384,6 +388,8 @@ static const iems_tag_poll_t s_iems_tag_polls[] = {
     {IEMS_TAG_CURRENT_PHASE_A,   1000},
     {IEMS_TAG_GRID_POWER,        1000},
     {IEMS_TAG_GRID_FREQUENCY,    1000},
+    {IEMS_TAG_GRID_REACTIVE_POWER, 1000},
+    {IEMS_TAG_GRID_APPARENT_POWER, 1000},
     {IEMS_TAG_ADC_RAW_DATA,      10},
     {IEMS_TAG_ADC_VOLTAGE_RMS,   100},
     {IEMS_TAG_ENERGY_ACTIVE_IMP, 10000},
@@ -531,6 +537,10 @@ static const edge_tag_meta_t s_iems_tag_metadata[] = {
     { .id = 1002, .name = "CURRENT_PHASE_A",   .type = "FLOAT",  .unit = "A",   .category = "AC",       .min = 0,    .max = 100,     .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 1003, .name = "GRID_POWER",        .type = "FLOAT",  .unit = "W",   .category = "AC",       .min = 0,    .max = 50000,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 1004, .name = "GRID_FREQUENCY",    .type = "FLOAT",  .unit = "Hz",  .category = "AC",       .min = 45,   .max = 65,      .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    /* v3 GRID_METER.ReactivePower/ApparentPower: int16 x 0.1 -> kvar/kVA range below;
+     * v3 defines no site engineering range, so the register bound is the contract bound. */
+    { .id = 1005, .name = "GRID_REACTIVE_POWER", .type = "FLOAT", .unit = "kvar", .category = "AC",     .min = -3276.8, .max = 3276.7, .persist = false, .upload = true, .poll_interval_ms = 1000 },
+    { .id = 1006, .name = "GRID_APPARENT_POWER", .type = "FLOAT", .unit = "kVA", .category = "AC",      .min = 0,      .max = 3276.7, .persist = false, .upload = true, .poll_interval_ms = 1000 },
     { .id = 2001, .name = "ADC_RAW_DATA",      .type = "FLOAT",  .unit = "RAW", .category = "FAST_ADC", .min = 0,    .max = 4096,    .persist = false, .upload = false, .poll_interval_ms = 10 },
     { .id = 2002, .name = "ADC_VOLTAGE_RMS",   .type = "FLOAT",  .unit = "V",   .category = "FAST_ADC", .min = 0,    .max = 500,     .persist = false, .upload = true,  .poll_interval_ms = 100 },
     { .id = 3001, .name = "ENERGY_ACTIVE_IMP", .type = "DOUBLE", .unit = "kWh", .category = "METER",    .min = 0,    .max = 1000000, .persist = true,  .upload = true,  .poll_interval_ms = 10000 },

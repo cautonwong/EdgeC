@@ -241,13 +241,13 @@ static void test_real_protocol_routes(void **state) {
     }
     assert_int_equal(got, ROUTE_OK);
 
-    assert_int_equal(meta_len, 19u);
-    assert_int_equal(modbus_count, 8u);
+    assert_int_equal(meta_len, 21u);
+    assert_int_equal(modbus_count, 10u);
     assert_int_equal(iec104_count, 4u);
     assert_int_equal(can_count, 2u);
     assert_int_equal(dlt645_count, 4u);
-    assert_int_equal(len, 18u);
-    assert_int_equal(routed, 11u);
+    assert_int_equal(len, 20u);
+    assert_int_equal(routed, 13u);
     assert_int_equal(local_len, 8u);
 }
 
@@ -266,7 +266,7 @@ static void test_accessor_contract(void **state) {
 
     const char *modbus_names[] = {"ModbusRTU", "ModbusRTUHiCRC", "ModbusTCP"};
     size_t modbus_count = iems_get_protocol_tag_count("ModbusRTU");
-    assert_int_equal(modbus_count, 8u);
+    assert_int_equal(modbus_count, 10u);
     for (size_t n = 1; n < ROUTES_COUNT(modbus_names); n++) {
         assert_int_equal(iems_get_protocol_tag_count(modbus_names[n]), modbus_count);
         for (size_t i = 0; i < modbus_count; i++) {

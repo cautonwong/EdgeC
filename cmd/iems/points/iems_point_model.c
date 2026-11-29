@@ -20,6 +20,8 @@ const iems_point_name_entry_t g_iems_point_names[] = {
     {.name = "SOLAR_VOLTS", .tag_id = 8003, .dense_idx = 11},
     {.name = "SOLAR_RELAY", .tag_id = 8004, .dense_idx = 12},
     {.name = "PCS_CONTROL", .tag_id = 8005, .dense_idx = 13},
+    {.name = "GRID_REACTIVE_POWER", .tag_id = 1005, .dense_idx = 14},
+    {.name = "GRID_APPARENT_POWER", .tag_id = 1006, .dense_idx = 15},
     /* 系统级硬件健康点：UA 名可查，无设备槽（dense NONE；DataHub 回退 idx=tag）。 */
     {.name = "EMS.EMSPower", .tag_id = 9001, .dense_idx = IEMS_POINT_DENSE_NONE},
     {.name = "EMS.EMSCpuHigh", .tag_id = 9002, .dense_idx = IEMS_POINT_DENSE_NONE},

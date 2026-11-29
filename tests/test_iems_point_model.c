@@ -19,6 +19,7 @@ static const known_point_t k_known[] = {
     {"ENERGY_ACTIVE_IMP", 3001, 6}, {"BATTERY_SOC", 4001, 7},     {"BATTERY_CURRENT", 4002, 8},
     {"BATTERY_POWER", 4003, 9},     {"SOLAR_POWER", 8001, 10},    {"SOLAR_VOLTS", 8003, 11},
     {"SOLAR_RELAY", 8004, 12},      {"PCS_CONTROL", 8005, 13},
+    {"GRID_REACTIVE_POWER", 1005, 14}, {"GRID_APPARENT_POWER", 1006, 15},
 };
 
 /* tag-config-map.md 里点名的真实旧名；没有模板/点表输入，当前不可映射。 */
