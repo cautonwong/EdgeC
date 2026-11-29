@@ -322,6 +322,18 @@ SELFTEST_CASES = [
         },
         ["FAIL edge_api_raw_io cmd/iems/asm_escape.c:2"],
     ),
+    (
+        # P5-03b c20: the 8005 sink is the only execution.write_tag caller.
+        "execution_port_outside_sink",
+        {
+            "cmd/iems/rogue.c": (
+                "void rogue(struct iems_node_s *node) {\n"
+                "    node->execution.write_tag(0, 1, 8005, 1.0, \"ModbusRTU\", NULL, NULL);\n"
+                "}\n"
+            )
+        },
+        ["FAIL execution.write_tag cmd/iems/rogue.c:2"],
+    ),
 ]
 
 SELFTEST_SYMLINK = "cmd/iems/symlinked.c"

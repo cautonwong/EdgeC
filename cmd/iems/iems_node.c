@@ -30,6 +30,7 @@ struct iems_node_s {
     /* 控制环路看门狗与延迟预算 (AEP-407) */
     iems_loop_watchdog_stats_t wd_stats;
     iems_execution_port_t execution;
+    bool write_enable; /* c20: 默认 false，sink 建好后由后续切片打开 */
 
     bool running;
 };
@@ -443,5 +444,29 @@ int iems_node_reset_watchdog_degrade(iems_node_t *node) {
     if (!node) return -1;
     node->wd_stats.watchdog_degraded = false;
     LOG_INFO(LOG_CAT_CORE, "IEMS Watchdog degradation state reset to normal");
+    return 0;
+}
+
+/* c20 red stub: the sink contract exists so the acceptance suite builds and
+ * fails on behavior; the green implementation follows. */
+int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd, int bus_id,
+                                uint32_t slave_id, const char *proto) {
+    (void)node;
+    (void)cmd;
+    (void)bus_id;
+    (void)slave_id;
+    (void)proto;
+    return -1;
+}
+
+int iems_node_set_write_enable(iems_node_t *node, bool enable) {
+    if (!node) return -1;
+    node->write_enable = enable;
+    return 0;
+}
+
+int iems_node_get_pcs_command_stats(iems_node_t *node, iems_pcs_command_stats_t *out) {
+    if (!node || !out) return -1;
+    memset(out, 0, sizeof(*out));
     return 0;
 }

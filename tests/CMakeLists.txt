@@ -668,6 +668,8 @@ add_edge_test(test_northbound_lifecycle test_northbound_lifecycle.c)
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 add_edge_test(test_iems_node test_iems_node.c)
 add_edge_test(test_iems_execution_port test_iems_execution_port.c)
+# P5-03b c20：8005 单一 writer sink（来源/模式门、夹、死区、每源计数）
+add_edge_test(test_iems_pcs_sink test_iems_pcs_sink.c)
 # P1-08a c1：影子模式下行硬闸（注入端口、四条控制路径、DataHub 控制值不变）
 add_edge_test(test_iems_shadow_gate test_iems_shadow_gate.c)
 # REST 下行入口注入缝：被拒请求不得进入 edge_api 的 raw IO / write_tag。
