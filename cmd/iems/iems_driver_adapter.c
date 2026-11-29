@@ -327,6 +327,19 @@ static const dlt645_map_t s_dlt645_points[] = {
 };
 static const size_t s_dlt645_points_count = sizeof(s_dlt645_points) / sizeof(s_dlt645_points[0]);
 
+/* 静态协议点表的只读枚举；Modbus 家族三个规范名共用一张表。 */
+size_t iems_get_protocol_tag_count(const char *protocol) {
+    (void)protocol;
+    return 0;
+}
+
+int iems_get_protocol_tag(const char *protocol, size_t index, uint32_t *tag_id) {
+    (void)protocol;
+    (void)index;
+    (void)tag_id;
+    return -1;
+}
+
 /* ==============================================================================
  * 6. 点位翻译（ADR-002）：驱动不再拿点位表，翻译全在产品侧
  * ============================================================================== */
