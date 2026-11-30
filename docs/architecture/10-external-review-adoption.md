@@ -31,7 +31,7 @@
 | D-58 | 重构报告 D-01、D-06 | `.local` 49 MB、1660 个受跟踪文件；`build.sh` 构建时写 `/data/apps`；顶层 11 个 `find_package(... REQUIRED)`，其中 10 个第三方库，另有 Python3 | `du -sh .local`；`git ls-files .local` 共 1660 个；`build.sh:35-37`；`CMakeLists.txt:29-38`、`:46` | 00、02、09 |
 | D-59 | 重构报告 D-09、主报告 6.2 | `edge_core` 至少有 7 套未接主循环的调度器；`edge_stream/src/wasm_runtime` 放了产品专用 WASM 代码 | `edge_edf_scheduler.c`、`edge_rms_scheduler.c`、`edge_pcp_mutex.c`、`edge_mixed_criticality.c`、`edge_swarm_offload.c`、`edge_thermal_scheduler.c`、`edge_tmr_voter.c`；`rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` | 00、03、07、09 |
 | D-60 | 主报告 P0-5 | IEMS 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite。前两项不是同一线程路径 | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:27-34` | 00、06、09 |
-| D-61 | 主报告 6.2 | 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载它 | `cmd/iems/iems_alarm_registry.h:78`；`rg iems_alarm_registry_load cmd/iems` 无产品调用者 | 00、06、09 |
+| D-61 | 主报告 6.2 | 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载它（已修复 2026-11-30，P5-04a-1） | `cmd/iems/iems_alarm_catalog.c`；`cmd/iems/iems_app.c:332` | 00、06、09 |
 | D-62 | 主报告 P0-4（部分） | 645 地址表只在启动填充，6000 档案增删后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142` 唯一调用者；`cmd/dcu/dcu_bus_source.c:161-166` | 00、04、06、09 |
 
 ## 3. 采纳时修正或拒绝的外部结论

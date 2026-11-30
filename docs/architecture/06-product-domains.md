@@ -99,7 +99,7 @@
 1. 消防三级倒计时为空体，随后无条件置 `is_gas_released`（`cmd/iems/iems_fire_safety_interlock.c:36-42`，D-51）。当前 interlock 只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`），未接产品 tick，属潜伏安全缺陷。
 2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`cmd/iems/iems_north_adapter.c:169-238`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
 3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`cmd/iems/iems_north_listener.c:30-41`、`cmd/iems/iems_app_runtime.c:621-659`、`cmd/iems/iems_app_host_ports.c:27-34`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
-4. 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载（`cmd/iems/iems_alarm_registry.h:78`，D-61）。
+4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`cmd/iems/iems_alarm_catalog.c`、`cmd/iems/iems_app.c:332`）。
 
 ### SOC 不变量碎片化
 
@@ -176,7 +176,7 @@ SOC 限制出现在四个地方：
 | D-53 | SmartBox 造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
 | D-59 | 产品专用 WASM 代码放在 `edge_stream` 公共层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
 | D-60 | IEMS 三个阻塞或延迟点：accept poll、destroy usleep、IPC 鉴权同步 SQLite | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:27-34` |
-| D-61 | 告警注册表 3 MiB 类型未接线 | `cmd/iems/iems_alarm_registry.h:78` |
+| D-61 | 告警注册表已接线：控制块 + 调用方 arena，启动按语言加载 | `cmd/iems/iems_alarm_registry.h:83-85`；`cmd/iems/iems_alarm_catalog.c` |
 | D-62 | DCU 645 地址表只在启动填充，档案变更后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142`；`cmd/dcu/dcu_bus_source.c:161-166` |
 
 ## 8. 验证命令

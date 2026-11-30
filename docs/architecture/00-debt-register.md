@@ -123,7 +123,7 @@
 | D-58 | medium | 【部分完成 2026-11-30】构建越权副作用已修（PLAT-03）；open62541 `tests/`+`examples/` 已裁并合入（PLAT-06 merge `5545d313`，code `51ddffb5`，evidence `143cefcb`）；`.local` 低风险裁剪已合入（PLAT-11 merge `594f0666`）；`.local` J 组（libzlog.a/paho3c/libcurl.la）已裁并合入（PLAT-15 merge `f0e92fd6`）；Python bootstrap 已锁并带哈希（PLAT-16 merge `6157b735`）；SBOM 已补到 12 组件，3 项版本漂移待 re-pin | `build.sh:38-45`（`/data/apps` 仅 `--with-wasm-apps`）；PLAT-03 merge `3996c78e`；审计报告 `/home/edge/migration/plat-05-d58-supply-chain-audit.md`；PLAT-06 merge `5545d313`（code `51ddffb5`，evidence `143cefcb`；1760 文件、29M→15M，doc/ 保留）；PLAT-11 merge `594f0666`（code `db0ebb7f`，evidence `07f0a1ae`；.local 49M→39M、tracked 1660→581）；PLAT-15 merge `f0e92fd6`（code `fb12dd03`，evidence `a1986fd3`；J 组 6 文件删除、tracked 581→575、39M→38M）；PLAT-16 merge `6157b735`（code `cf8f40c5`，evidence `cf8f40c5`；33 锁包、`--require-hashes`、check_python_lock 正反夹具）、SBOM 已补到 12 组件（PLAT-07 merge `0d092f36`），cmocka/cyclonedds 已 re-pin（PLAT-09 `5b8658d5`），cjson/libuv/zlog 三项漂移待 re-pin、`requirements.txt` 顶层 15 包经 `requirements.lock` 全固定+sha256（PLAT-16 merge `6157b735`） | 供应链仍不可完整审计；最小构建仍被 10 个顶级 `find_package` 绑死（cmocka 已移出到默认测试分支）；剩余步骤见审计报告第 8 节 |
 | D-59 | medium | `edge_core` 至少有 7 套未接主循环的调度器；`edge_stream` 放了产品专用 WASM 代码 | `edge_edf_scheduler.c`、`edge_rms_scheduler.c`、`edge_pcp_mutex.c`、`edge_mixed_criticality.c`、`edge_swarm_offload.c`、`edge_thermal_scheduler.c`、`edge_tmr_voter.c`；`rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` | 核心包被未使用代码与产品代码污染 |
 | D-60 | high | 【部分修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite。accept 与 destroy 已修；鉴权在主循环，clean p99 0.37ms，测量后无生产改动 | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:27-34` | accept 路径卡 20 ms；teardown 延迟；每次 IPC 请求被鉴权拖慢 |
-| D-61 | medium | 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载 | `cmd/iems/iems_alarm_registry.h:78`；`rg iems_alarm_registry_load cmd/iems` 无产品调用者 | 死类型占设计面；若接线会带来大块内存 |
+| D-61 | medium | 【已修复 2026-11-30，P5-04a-1 merge `efc4d698`（code `44d334e8`，evidence `04b440df`）】告警注册表类型不再内嵌 3 MiB 字符串区：sizeof 3,507,232→361,528 B，字符串改调用方静态 arena；IEMS 启动按 `IEMS_ALARM_LANG` 加载 `alarminfo/<lang>/alarm_def.json`，缺/坏/超限/未知语言拒启 | `cmd/iems/iems_alarm_registry.h:83-85`；`cmd/iems/iems_alarm_catalog.c`；`cmd/iems/iems_app.c:329-341`；`tests/test_iems_alarm_startup.c`；`docs/evidence/P5-04a-1/verify.md`（sizeof 3,507,232→361,528；zh_CN 3,167,403 B、en_US 3,499,146 B 真文件装载） | 3.5 MiB 静态 BSS 常驻，预算已重标定；P5-04b tag 映射与告警运行时仍未接（UNCHECKED） |
 | D-62 | high | 645 地址表只在启动时填充，6000 档案增删后不刷新；后续按数组下标取地址 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142` 是唯一调用者；`cmd/dcu/dcu_bus_source.c:161-166` | 档案变化后可能发往错误电表地址 |
 
 ## 11. 去向
@@ -131,7 +131,7 @@
 - D-11 到 D-15、D-18 到 D-20 是功能与安全缺陷，按缺陷流程先修，单独 ticket 与守卫，不混入重构。
 - 缺陷前置：D-49、D-51 到 D-55、D-60、D-62。私钥、消防、假数据、流单位、阻塞调用与 645 地址表先处理。
 - 阶段 0：D-02、D-26、D-37、D-38、D-39。
-- 阶段 1：D-03、D-04、D-07、D-08、D-09、D-23、D-30、D-56、D-57、D-58、D-61。
+- 阶段 1：D-03、D-04、D-07、D-08、D-09、D-23、D-30、D-56、D-57、D-58。
 - 阶段 2：D-05、D-43、D-45、D-48。
 - 阶段 3：D-11 到 D-17、D-46、D-54、D-59。
 - 阶段 4：D-27、D-31 到 D-36。
