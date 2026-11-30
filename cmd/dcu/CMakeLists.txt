@@ -21,6 +21,7 @@ add_library(dcu_app_lib STATIC
     dcu_698_devmgr.c
     dcu_698_file.c
     dcu_698_axdr.c
+    dcu_698_file_axdr.c
     dcu_698_scheme_axdr.c
     dcu_698_param.c
     dcu_clock_port.c

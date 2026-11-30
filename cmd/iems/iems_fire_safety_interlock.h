@@ -38,7 +38,7 @@ typedef struct {
     bool is_pcs_emergency_stop;    // PCS 紧急封锁停机
     bool is_hv_breaker_tripped;    // 高压箱主断路器硬联锁分断
     bool is_gas_released;          // 灭火气体 (全氟己酮) 释放已触发
-    uint32_t release_countdown_s;  // 灭火延时倒计时 (秒, 留出人员疏散时间, 如 30s)
+    double release_countdown_s;  // 灭火延时倒计时 (秒, 留出人员疏散时间, 如 30s)
 } iems_fire_safety_interlock_t;
 
 /**

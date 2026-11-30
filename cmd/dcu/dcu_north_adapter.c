@@ -115,6 +115,7 @@ void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t*
     static const edge_slave_source_ops_t src = {
         .resolve = dcu_north_resolve_scalar,
         .accept_action = dcu_north_accept_action,
+        .action_result = dcu_698_axdr_action_result,
         .resolve_axdr = dcu_north_resolve_axdr,
         .accept_axdr = dcu_north_accept_axdr,
         .object_list_oad = 0x44000200u,

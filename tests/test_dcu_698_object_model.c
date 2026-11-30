@@ -845,16 +845,16 @@ static void test_class18_file_rows_are_empty(void **state) {
     init_model(&inv, &poller);
 
     /* 表175/表A.11：Class 18 定义 A1..A3、方法 1..8；F000 另有 A4/A5，
-     * F001/F002 另有 A4，F001 另有方法 9/10。产品没有文件传输/DFU 来源。 */
+     * F001/F002 另有 A4，F001 另有方法 9/10。F001 的 A2/A3/A4 有内存会话来源。 */
     static const uint16_t ois[] = {0xF000, 0xF001, 0xF002};
     for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
         const dcu_698_object_t *obj = dcu_698_find(ois[i]);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, 18);
-        static const uint8_t k_chunk_attr[] = {2, 3};
+        static const uint8_t k_chunk_attr[] = {2, 3, 4};
         static const uint8_t k_chunk_meth[] = {7, 8, 9, 10};
         if (ois[i] == 0xF001) {
-            assert_mask_matches(obj->attr_mask, k_chunk_attr, 2);
+            assert_mask_matches(obj->attr_mask, k_chunk_attr, 3);
             assert_mask_matches(obj->method_mask, k_chunk_meth, 4);
         } else {
             assert_mask_matches(obj->attr_mask, NULL, 0);
@@ -866,12 +866,13 @@ static void test_class18_file_rows_are_empty(void **state) {
                              EDGE_SLAVE_SRC_CLASS_MISMATCH);
         }
     }
-    /* F001 M7/M8/M9 无参数 → DAR 7；M10 无会话 → 未找到。 */
+    /* 直接对象层调用跳过 A-XDR 解码：M7/M8/M9 无参数 → DAR 7；M10 无来源 → DAR 5。 */
     for (uint8_t method = 7; method <= 9; method++) {
         assert_int_equal(dcu_698_call(MK_OMD(0xF001, method), NULL, NULL),
                          EDGE_SLAVE_SRC_TYPE_MISMATCH);
     }
-    assert_int_equal(dcu_698_call(MK_OMD(0xF001, 10), NULL, NULL), EDGE_SLAVE_SRC_NOT_FOUND);
+    assert_int_equal(dcu_698_call(MK_OMD(0xF001, 10), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0xF001, 11), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF000, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF002, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);

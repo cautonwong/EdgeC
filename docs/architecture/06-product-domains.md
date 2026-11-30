@@ -35,7 +35,7 @@
 
 ### 698 对象模型
 
-对象表 `g_objects[]` 在 `cmd/dcu/dcu_698_object_model.c:143`，计数宏在 `:671`，公开计数在 `:753`。当前 155 行，测试断言在 `tests/test_dcu_698_object_model.c:109`。
+对象表 `g_objects[]` 在 `cmd/dcu/dcu_698_object_model.c:144`，计数宏在 `:672`，公开计数在 `:754`。当前 155 行，测试断言在 `tests/test_dcu_698_object_model.c:109`。
 
 会话 ACL 表 `k_objects[]` 在 `cmd/dcu/dcu_698_appconn.c:122`，计数在 `:232-236`，当前 150 项，测试断言在 `tests/test_dcu_698_appconn.c:39`。Class 8 参数白名单 11 个 OI（`cmd/dcu/dcu_698_param.h:24-30`）。
 
@@ -97,8 +97,8 @@
 除控制链路外，外部复核在当前树复核出四条：
 
 1. 消防三级倒计时为空体，随后无条件置 `is_gas_released`（`cmd/iems/iems_fire_safety_interlock.c:36-42`，D-51）。当前 interlock 只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`），未接产品 tick，属潜伏安全缺陷。
-2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`cmd/iems/iems_north_adapter.c:123-168`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
-3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`cmd/iems/iems_north_listener.c:30-41`、`cmd/iems/iems_app_runtime.c:603-620`、`cmd/iems/iems_app_host_ports.c:27-34`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
+2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`cmd/iems/iems_north_adapter.c:169-238`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
+3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`cmd/iems/iems_north_listener.c:30-41`、`cmd/iems/iems_app_runtime.c:621-659`、`cmd/iems/iems_app_host_ports.c:27-34`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
 4. 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载（`cmd/iems/iems_alarm_registry.h:78`，D-61）。
 
 ### SOC 不变量碎片化
@@ -166,16 +166,16 @@ SOC 限制出现在四个地方：
 
 | 编号 | 问题 | 证据 |
 |---|---|---|
-| D-43 | 698 三张表手工同步，文档计数与代码不一致 | `dcu_698_object_model.c:143`；`dcu_698_appconn.c:122`；`dcu_698_param.h:24`；`tests/test_dcu_698_object_model.c:109`；`tests/test_dcu_698_appconn.c:39` |
+| D-43 | 698 三张表手工同步，文档计数与代码不一致 | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`；`dcu_698_param.h:24`；`tests/test_dcu_698_object_model.c:109`；`tests/test_dcu_698_appconn.c:39` |
 | D-44 | 产品域部分未接线或演示态；不变量有多个真相源 | DCU 线损、负荷控制与电能质量仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、BESS 未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合；SmartBox 节点未创建 |
 | D-08 | 三套测点映射与 `idx = tag_id` 回退 | `cmd/dcu/dcu_router.c:14-37`；`iems_driver_adapter.c:425-432`；`smartbox_driver_adapter.c:82-90`；`datahub_shm.c:284-289` |
 | D-41 | SnF 只有 IEMS | `cmd/iems/iems_app.c:253-255`；`dcu_north_adapter.c:175`；`smartbox_north_adapter.c:98` |
 | D-45 | 三个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:389-581`；`cmd/smart_box/main.c:43-66` |
 | D-51 | IEMS 消防三级倒计时为空体，接线后会立即喷放；当前未接产品 tick | `cmd/iems/iems_fire_safety_interlock.c:36-42`；`tests/test_iems_advanced_delivery.c:70` |
-| D-52 | IEMS MQTT 下行无鉴权、无幂等 | `cmd/iems/iems_north_adapter.c:123-168` |
+| D-52 | IEMS MQTT 下行无鉴权、无幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 | D-53 | SmartBox 造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
 | D-59 | 产品专用 WASM 代码放在 `edge_stream` 公共层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
-| D-60 | IEMS 三个阻塞或延迟点：accept poll、destroy usleep、IPC 鉴权同步 SQLite | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:603-620`；`cmd/iems/iems_app_host_ports.c:27-34` |
+| D-60 | IEMS 三个阻塞或延迟点：accept poll、destroy usleep、IPC 鉴权同步 SQLite | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:27-34` |
 | D-61 | 告警注册表 3 MiB 类型未接线 | `cmd/iems/iems_alarm_registry.h:78` |
 | D-62 | DCU 645 地址表只在启动填充，档案变更后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142`；`cmd/dcu/dcu_bus_source.c:161-166` |
 
