@@ -12,10 +12,10 @@
 
 | 编号 | 问题 | 为什么先处理 |
 |---|---|---|
-| D-49 | 仓库历史仍含 PEM 私钥；工作树已清理、PEM 门禁已加 | 历史处理与发布签名轮换待 operator |
+| D-49 | 【部分完成/风险接受 2026-11-30】仓库历史仍含 PEM 私钥；工作树已清理、PEM 门禁已加 | operator 决定不做历史重写与签名轮换，接受当前状态 |
 | D-51 | 【已修 2026-11-30，IEMS 审计批 e86abf4d】IEMS 消防三级倒计时为空体，接线后会立即喷放 | interlock 仍未接产品 tick，属潜伏安全缺陷；倒计时已修 |
 | D-31 | 设备 REST 无身份，OpenAPI 多数路径只有 mock 实现 | 安全与契约同时失真，前端绿灯不代表设备可用 |
-| D-33 | 应用平台半成品，目标产品错位 | 决定后续投入方向，必须先做产品决策 |
+| D-33 | 【决策已定 2026-11-30】应用平台半成品，目标产品为 DCU 与 IEMS 双产品 | 投入方向已定（双产品）；实现（注册表事务、ABI、双产品接线）待推进 |
 | D-44 | 产品域部分未接线或演示态 | 质量证据覆盖的是产品不运行的代码 |
 | D-07 | 死目标与演示物进入交付 | 交付面与构建时间被无价值代码占用 |
 | D-05 | 测点映射三套加 `idx = tag_id` 回退 | 静默槽位冲突，数据面错误难定位 |
@@ -86,7 +86,7 @@
 |---|---|---|---|---|
 | D-31 | blocker | 设备 REST 无认证、会话、CSRF、TLS；OpenAPI 50 路径多数只有 mock 实现。设备侧有 `system/time`、`actor/set`、`io/raw` 等真实路由 | `adapters/rest_api/src/rest_server.c:879-957`；`web/openapi/core.yaml`；`web/mock-server/server.mjs` | 设备管理面裸露；前端绿灯不代表设备可用 |
 | D-32 | high | 三套响应 envelope；六个 API 面（C REST、UDS、Go edge-api、Go smart-box、mock、静态） | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` | 客户端要写多套适配 |
-| D-33 | blocker | 应用平台半成品：设计说 DCU 是 P0，代码只在 IEMS；注册表事务非原子；ABI 无协商 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` | 投入方向未定，继续建会放大返工 |
+| D-33 | blocker | 【决策已定 2026-11-30：DCU 与 IEMS 都是目标产品（operator，ADR-0012 决策 1 已修订）；实现待推进】应用平台半成品：原设计只把 DCU 定为 P0，代码只在 IEMS；注册表事务非原子；ABI 无协商 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` | 投入方向已定（双产品）；实现仍待推进，继续建仍会放大返工 |
 | D-34 | high | 两套 WASM 栈；独立 MCP 守护进程的 DataHub 无生产者 | `modules/edge_stream/src/wasm_runtime/wasm_mgr.c:170-342`；`cmd/app-host/main.c:205`；`cmd/edge_mcp_server/main.c:86-88` | 两套 ABI 与错误模型；MCP 守护进程空转 |
 | D-35 | medium | Go 网关注册无认证；`p2p`、`twin`、`webrtc`、`logger` 无命令行导入者 | `go/cmd/edge-gateway/main.go:44-53`、`:128`、`:320`；`go/internal/` | 开发件进入生产代码树 |
 | D-36 | medium | Web 依赖声明与安装版本不一致；core 缺 `tsconfig.json`（不存在）；SmartBox 绕过注册表 | `web/core/package.json:12-16`；`web/products/smart_box/src/main.ts:1-6` | 构建不可复现；产品差异失控 |
@@ -111,7 +111,7 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-49 | high | 【部分完成 2026-11-30：工作树私钥已删，PEM 门禁已加；历史清洗与发布签名轮换待 operator】仓库历史仍含测试/开发用 PEM 私钥 | 已删 `keys/edgec_signing_private.pem`（commit `287081fc`，merge `fce3fd65`）；`git ls-files keys` 现仅 `edgec_signing_public.pem`；历史提交 `cac62df7` 与远端历史仍含私钥；门禁见 D-50 | 信任链暴露风险仍取决于历史密钥是否用于发布签名；剩余动作：历史处理结论 + operator 轮换 |
+| D-49 | high | 【部分完成/风险接受 2026-11-30：工作树私钥已删，PEM 门禁已加；operator 决定不做历史重写与发布签名轮换，接受当前状态】仓库历史仍含测试/开发用 PEM 私钥 | 已删 `keys/edgec_signing_private.pem`（commit `287081fc`，merge `fce3fd65`）；`git ls-files keys` 现仅 `edgec_signing_public.pem`；历史提交 `cac62df7` 与远端历史仍含私钥；门禁见 D-50 | 信任链暴露风险仍取决于历史密钥是否用于发布签名；历史处理与轮换已由 operator 决定不做（2026-11-30，风险接受） |
 | D-50 | high | 【已修复 2026-11-30，PLAT-01 merge `fce3fd65`】明文密钥门禁已扫描 PEM 等扩展并识别私钥头 | `ci/scripts/check_plaintext_secrets.py:40`（`PEM_SUFFIXES`）、`:41`（`PEM_PRIVATE`）；`run_guard_selftest.py:1063-1068` 坏夹具 `keys/leaked_private.pem`；commit `287081fc`；验证：`python3 ci/scripts/check_plaintext_secrets.py --root .` 扫描 661 文件 rc=0 | 私钥类文件不再绕过门禁；历史密钥问题归 D-49 |
 | D-51 | high | 【已修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS 消防三级倒计时为空体，随后立即置喷放标志；interlock 目前只被测试调用，未接产品 tick | `cmd/iems/iems_fire_safety_interlock.c:36-42`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88` | 接线后会跳过疏散倒计时直接喷放 |
 | D-52 | high | 【已修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS MQTT 下行帧无应用层身份与命令幂等；现要求 token + 命令 ID，未配置 token 全拒；TLS/签名/轮换不在本单 | `cmd/iems/iems_north_adapter.c:169-238` | 任意可发布到 topic 的客户端可重放或下发写命令 |
