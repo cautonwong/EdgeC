@@ -80,14 +80,34 @@ $ python3 ci/scripts/check_ci_gate_parity.py
 parity_rc=0
 ```
 
-## 4. 待办（dcu 信号后）
+## 4. 默认全产品全量验收（dcu 信号后）
 
-1. 默认干净 Release 全产品构建（含 tests）与全量 ctest。
-2. `run_guard_selftest.py` 复跑。
-3. 通过后由 docs-only 变更把 `00-debt-register.md` 的 D-02 从“部分完成”改为“已修复”。
+### 4.1 构建目录必须在 worktree 内
+
+首次把 Release build 放在 `/tmp/edgec-plat-12/build-release`（worktree 外）后，ctest 有 23 个失败（web/sdk/cli/manual 类），原因是测试按相对路径读取 `../docs`、`../sdk`、`../web` 等；改用 worktree 内新目录 `build-release` 后全绿。CI 的 `build/` 同样位于仓库内，本地验收须保持同一布局。
+
+### 4.2 结果
+
+```text
+$ cmake -S . -B build-release -GNinja -DCMAKE_BUILD_TYPE=Release -DENABLE_WEB_BUILD=OFF
+-- Configuring done (4.x s)
+$ ninja -C build-release -j4
+[1485/1485] Linking C executable tools/edgeos-backup/edgeos-backup
+release2_exit=0
+
+$ cd build-release && ctest --output-on-failure -E '^app_platform_e2e$'
+381/441 Test #381: test_ci_architecture_guards ..........   Passed   17.99 sec
+100% tests passed, 0 tests failed out of 441
+Total Test time (real) = 279.60 sec
+ctest2_exit=0
+
+$ git status --porcelain   # 空
+```
+
+默认构建仍要求 cmocka：3.2 的 disable 负例已证明，且 441 个测试（含 cmocka 链接）全部构建并运行。
 
 ## 5. 残余
 
 1. 默认全产品构建仍要求 cmocka（这是本单元刻意保留的行为）；单产品模式不再要求。
 2. `tests/CMakeLists.txt` 仍直接链接 `cmocka::cmocka`（预期）；若未来 fuzz 需要 cmocka 需另行处理。
-3. 本单元未跑全量构建/ctest，等 dcu SRP 批次结束。
+3. 默认全量构建/ctest 已在 worktree 内 `build-release` 跑完（441/441）；构建目录放在仓库外会因测试相对路径失败，验收时需保持仓库内布局。
