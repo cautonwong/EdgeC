@@ -1,6 +1,20 @@
 cmake_minimum_required(VERSION 3.16)
 project(EdgeC C)
 
+# Single-product build: empty keeps the monorepo-wide target set. Valid values
+# are exactly the products that own cmd/<product>/prj.conf.
+set(EDGEC_PRODUCT "" CACHE STRING "Build only one product (empty builds every product)")
+file(GLOB _edgec_product_prj_confs RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/cmd"
+     "${CMAKE_CURRENT_SOURCE_DIR}/cmd/*/prj.conf")
+set(_edgec_products "")
+foreach(_prj_conf IN LISTS _edgec_product_prj_confs)
+    get_filename_component(_product "${_prj_conf}" DIRECTORY)
+    list(APPEND _edgec_products "${_product}")
+endforeach()
+if(EDGEC_PRODUCT AND NOT EDGEC_PRODUCT IN_LIST _edgec_products)
+    message(FATAL_ERROR "EDGEC_PRODUCT='${EDGEC_PRODUCT}' has no cmd/${EDGEC_PRODUCT}/prj.conf; valid values: ${_edgec_products}")
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -52,7 +66,11 @@ set(DOTCONFIG_FILE "${CMAKE_BINARY_DIR}/.config")
 set(AUTOCONF_HEADER "${CMAKE_BINARY_DIR}/autoconf.h")
 
 if(NOT CONF_FILE)
-    set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmd/iems/prj.conf")
+    if(EDGEC_PRODUCT)
+        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmd/${EDGEC_PRODUCT}/prj.conf")
+    else()
+        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmd/iems/prj.conf")
+    endif()
 endif()
 
 find_program(DEFCONFIG_BIN defconfig HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.venv/bin")
@@ -268,21 +286,30 @@ add_subdirectory(adapters/mcp_industry)
 include(WebBuild)
 include(EdgeInstall)
 
-add_subdirectory(cmd/smart_box)
-add_subdirectory(cmd/iems)
-add_subdirectory(cmd/dcu)
-add_subdirectory(cmd/edgeos-launcher)
-add_subdirectory(cmd/app-host)
-add_subdirectory(cmd/edge_mcp_server)
-add_subdirectory(cmd/nexus_lab)
+if(EDGEC_PRODUCT)
+    # Single-product mode: only the selected product's cmd directory is added.
+    # Sibling products, tests and fuzz are skipped: tests/CMakeLists.txt links
+    # iems_app_lib unconditionally, so including tests would drag every product
+    # (and other products' app libraries) back into the build.
+    message(STATUS "[Build] Single-product mode: ${EDGEC_PRODUCT} (CONF_FILE=${CONF_FILE})")
+    add_subdirectory(cmd/${EDGEC_PRODUCT})
+else()
+    add_subdirectory(cmd/smart_box)
+    add_subdirectory(cmd/iems)
+    add_subdirectory(cmd/dcu)
+    add_subdirectory(cmd/edgeos-launcher)
+    add_subdirectory(cmd/app-host)
+    add_subdirectory(cmd/edge_mcp_server)
+    add_subdirectory(cmd/nexus_lab)
+    enable_testing()
+    add_subdirectory(tests)
+    add_subdirectory(fuzz)
+endif()
 add_subdirectory(examples/custom_driver)
 add_subdirectory(examples/custom_algo)
 add_subdirectory(tools/edgeos-pack)
 add_subdirectory(tools/appctl)
 add_subdirectory(tools/edgeos-backup)
-enable_testing()
-add_subdirectory(tests)
-add_subdirectory(fuzz)
 
 # ==============================================================================
 # 7. CPack Packaging Configuration
