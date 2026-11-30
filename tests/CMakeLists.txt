@@ -148,6 +148,8 @@ target_link_libraries(test_dcu_698_object_model PRIVATE dcu_app_lib)
 add_edge_test(test_dcu_698_archive test_dcu_698_archive.c)
 target_include_directories(test_dcu_698_archive PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
 target_link_libraries(test_dcu_698_archive PRIVATE dcu_app_lib)
+# D-62：捕获 edge_api 交给 645 驱动的地址表，证明档案删除后帧地址随下标刷新。
+target_link_options(test_dcu_698_archive PRIVATE -Wl,--wrap=edge_api_set_protocol_meta)
 
 add_edge_test(test_dcu_698_catalog test_dcu_698_catalog.c)
 target_include_directories(test_dcu_698_catalog PRIVATE

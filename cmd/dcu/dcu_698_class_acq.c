@@ -4,6 +4,7 @@
 #include <uv.h>
 
 #include "dcu_discovery.h"
+#include "dcu_driver_adapter.h"
 #include "dcu_poller.h"
 #include "dcu_698_rules.h"
 #include "dcu_scheme_store.h"
@@ -346,14 +347,8 @@ static int _add_batch(dcu_inventory_t *inv, const router_sink_ops_t *sink,
     return 0;
 }
 
-int dcu_698_acq_6000_execute(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
-                             void *result) {
-    (void)result;
-    dcu_inventory_t *inv = (dcu_inventory_t *)obj->instance;
-    const dcu_archive_op_t *op = (const dcu_archive_op_t *)param;
-    const router_sink_ops_t *sink = dcu_698_internal_sink_ops();
-    if (!inv || !op) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-
+static int _execute_archive_method(dcu_inventory_t *inv, const router_sink_ops_t *sink,
+                                   uint8_t method_id, const dcu_archive_op_t *op) {
     switch (method_id) {
         case 127:
             if (op->unit_count != 1) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
@@ -427,4 +422,18 @@ int dcu_698_acq_6000_execute(const dcu_698_object_t *obj, uint8_t method_id, con
         default:
             return EDGE_SLAVE_SRC_CLASS_MISMATCH;
     }
+}
+
+int dcu_698_acq_6000_execute(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
+                             void *result) {
+    (void)result;
+    dcu_inventory_t *inv = (dcu_inventory_t *)obj->instance;
+    const dcu_archive_op_t *op = (const dcu_archive_op_t *)param;
+    const router_sink_ops_t *sink = dcu_698_internal_sink_ops();
+    if (!inv || !op) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+
+    int rc = _execute_archive_method(inv, sink, method_id, op);
+    /* D-62：地址表是档案的投影，档案变更（含回滚）后重建，避免按旧下标寻址。 */
+    dcu_driver_adapter_set_meters(inv->meters, inv->count);
+    return rc;
 }

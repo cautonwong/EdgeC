@@ -56,7 +56,7 @@
 
 ### 地址表
 
-- 645 地址表 `s_meter_addr_bcd` 只在启动时由 `dcu_driver_adapter_set_meters` 填充（`cmd/dcu/dcu_driver_adapter.c:43-71`、`cmd/dcu/main.c:142` 是唯一调用者），6000 档案增删后不刷新；后续按数组下标取表计（`cmd/dcu/dcu_bus_source.c:161-166`）。这是 D-62。
+- 645 地址表 `s_meter_addr_bcd` 是档案的投影，由 `dcu_driver_adapter_set_meters` 从 `meters[0..count)` 重建（`cmd/dcu/dcu_driver_adapter.c:48-71`）：启动加载后由组合根登记一次（`cmd/dcu/main.c:142`），运行期每次 6000 档案方法返回前重建（`cmd/dcu/dcu_698_class_acq.c:427-439`，含批量/落库失败的回滚路径）。总线源仍按档案数组下标提交（`cmd/dcu/dcu_bus_source.c:161-166`），表条数与档案下标因此保持同步；D-62 已修复。
 
 ## 3. IEMS
 

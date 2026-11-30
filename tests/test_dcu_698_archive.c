@@ -11,17 +11,40 @@
 #include <sqlite3.h>
 
 #include "dcu_698_object_internal.h"
+#include "dcu_driver_adapter.h"
 #include "dcu_inventory.h"
 #include "dcu_poller.h"
+#include "driver_dlt645.h"
+#include "edge_api.h"
 #include "edge_slave_plane.h"
+#include "net_buf.h"
 
 #define MK_OMD(oi, method) (((uint32_t)(oi) << 16) | ((uint32_t)(method) << 8))
+
+extern const edge_driver_t dlt645_driver;
 
 static dcu_inventory_t g_inv;
 static dcu_poller_t g_poller;
 static sqlite3 *g_db;
 static char g_db_path[64];
 static bool g_fail_save;
+
+/* D-62：在 edge_api 的登记边界捕获 645 地址表。驱动 req_prepare 实际拿到的
+ * 就是这张表，所以这里的快照能证明帧地址。 */
+static uint8_t g_addr_table[MAX_METERS][6];
+static uint32_t g_addr_table_count;
+static bool g_addr_table_seen;
+
+void __real_edge_api_set_protocol_meta(const char *protocol, const void *meta, uint32_t count);
+void __wrap_edge_api_set_protocol_meta(const char *protocol, const void *meta, uint32_t count);
+void __wrap_edge_api_set_protocol_meta(const char *protocol, const void *meta, uint32_t count) {
+    if (protocol && strcmp(protocol, "DLT645") == 0) {
+        g_addr_table_count = count > MAX_METERS ? MAX_METERS : count;
+        if (meta && g_addr_table_count) memcpy(g_addr_table, meta, g_addr_table_count * 6);
+        g_addr_table_seen = true;
+    }
+    __real_edge_api_set_protocol_meta(protocol, meta, count);
+}
 
 static int _save(void *ctx, const production_meter_t *m) {
     if (g_fail_save) return -1;
@@ -169,6 +192,55 @@ static void test_update_and_delete_forms(void **state) {
     del_port.units[0] = _unit("21000033", 22);
     assert_int_equal(_call(133, &del_port), 0);
     assert_int_equal(g_inv.count, 0);
+
+    dcu_698_object_model_reset();
+}
+
+/* D-62：删除用末元素覆盖删除位，数组下标会变。父提交只在启动登记一次地址表，
+ * 删除后 table[0] 仍是已删表的地址，按下标 0 提交的 645 请求会发给错误电表。 */
+static void test_645_addr_table_follows_archive_delete(void **state) {
+    (void)state;
+    /* 000000000002 的 6 字节 BCD，A0 为最低字节。 */
+    static const uint8_t b_bcd[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x00};
+    router_sink_ops_t sink = {.ctx = g_db, .archive_save = _save, .archive_delete = _delete,
+                              .archive_clear = _clear};
+    _init_model(&sink);
+    g_addr_table_seen = false;
+    g_addr_table_count = 0;
+    memset(g_addr_table, 0, sizeof(g_addr_table));
+
+    dcu_archive_op_t add = {0};
+    add.method = 127;
+    add.unit_count = 1;
+    add.units[0] = _unit("000000000001", 22);
+    assert_int_equal(_call(127, &add), 0);
+    add.units[0] = _unit("000000000002", 22);
+    assert_int_equal(_call(127, &add), 0);
+
+    /* 组合根在启动时登记一次；之后的档案变更必须自己刷新这张表。 */
+    dcu_driver_adapter_set_meters(g_inv.meters, g_inv.count);
+    assert_true(g_addr_table_seen);
+    assert_int_equal(g_addr_table_count, 2);
+
+    dcu_archive_op_t del = {0};
+    del.method = 131;
+    del.config_seq = 1;
+    assert_int_equal(_call(131, &del), 0);
+    assert_int_equal(g_inv.count, 1);
+    assert_string_equal(g_inv.meters[0].address, "000000000002");
+
+    /* 提交下标仍是 0；表地址必须是换位后留下的 B 表。 */
+    uint8_t mem[64];
+    net_buf_t out;
+    net_buf_simple_init_with_data(&out.b, mem, sizeof(mem));
+    dlt645_req_t req;
+    assert_int_equal(dlt645_driver.req_prepare(&req, 0, 0x02010100u, g_addr_table,
+                                               g_addr_table_count, NULL, 0, false, 0.0),
+                     0);
+    assert_int_equal(dlt645_driver.req_encode(&req, NULL, &out), 0);
+    assert_int_equal(out.b.data[0], 0x68);
+    assert_memory_equal(out.b.data + 1, b_bcd, sizeof(b_bcd));
+    assert_int_equal(g_addr_table_count, (uint32_t)g_inv.count);
 
     dcu_698_object_model_reset();
 }
@@ -388,6 +460,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_add_delete_clear_round_trip, setup, teardown),
         cmocka_unit_test_setup_teardown(test_add_batch_is_all_or_nothing, setup, teardown),
         cmocka_unit_test_setup_teardown(test_update_and_delete_forms, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_645_addr_table_follows_archive_delete, setup,
+                                        teardown),
         cmocka_unit_test_setup_teardown(test_add_without_persistence_is_refused, setup, teardown),
         cmocka_unit_test(test_decode_add_param_from_axdr),
         cmocka_unit_test_setup_teardown(test_load_assigns_config_seq_from_one, setup, teardown),

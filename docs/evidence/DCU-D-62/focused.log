@@ -1,0 +1,5 @@
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_645_addr_table_follows_archive_delete
+[       OK ] test_645_addr_table_follows_archive_delete
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 1 test(s).
