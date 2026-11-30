@@ -96,6 +96,17 @@ static int setup(void **state) {
     if (copy_file(IEMS_CONFIG_GOLDEN_DIR "/ems/ems_cfg.json", dst) != 0) return -1;
     snprintf(dst, sizeof(dst), "%s/lc/lc_cfg.json", g_root);
     if (copy_file(IEMS_CONFIG_GOLDEN_DIR "/lc/lc/lc_cfg.json", dst) != 0) return -1;
+    /* P5-04a-1: assembly also requires alarminfo/<lang>/alarm_def.json. */
+    snprintf(dst, sizeof(dst), "%s/alarminfo", g_root);
+    if (mkdir(dst, 0755) != 0 && errno != EEXIST) return -1;
+    snprintf(dst, sizeof(dst), "%s/alarminfo/zh_CN", g_root);
+    if (mkdir(dst, 0755) != 0 && errno != EEXIST) return -1;
+    snprintf(dst, sizeof(dst), "%s/alarminfo/zh_CN/alarm_def.json", g_root);
+    FILE *alarm = fopen(dst, "wb");
+    if (!alarm) return -1;
+    int wrote = fputs("{\"lang\":\"zh_CN\",\"vendor_models\":[]}", alarm) >= 0 ? 0 : -1;
+    fclose(alarm);
+    if (wrote != 0) return -1;
 
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);

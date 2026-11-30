@@ -29,6 +29,7 @@
 #include "edge_params.h"
 #include "iems_app_manager_adapter.h"
 #include "iems_app_runtime.h"
+#include "iems_alarm_catalog.h"
 #include "iems_config_loader.h"
 #include "iems_coordinator_settings.h"
 #include "iems_driver_adapter.h"
@@ -286,9 +287,11 @@ static int _load_lc_user_cfgs(iems_app_t *app, const char *config_dir, char *err
     return iems_lc_user_cfgs_load(&lc_port, &app->lc_user_cfgs, err, err_size);
 }
 
-/* P6-04b/P2-02a/P1-07a: an explicit EDGE_CONFIG_DIR is fail-closed; any loader
- * error aborts boot so control writes never route from a half-loaded config. */
-static int _load_startup_configs(iems_app_t* app, const char* config_dir) {
+/* P6-04b/P2-02a/P1-07a/P5-04a-1: an explicit EDGE_CONFIG_DIR is fail-closed;
+ * any loader error aborts boot so control writes never route from a
+ * half-loaded config. */
+static int _load_startup_configs(iems_app_t* app, const iems_app_config_t* cfg) {
+    const char* config_dir = cfg->config_dir;
     char config_err[256];
     if (iems_config_load_apply(config_dir, app->db_service, config_err, sizeof(config_err)) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS config load failed at %s: %s; boot aborted", config_dir,
@@ -323,6 +326,18 @@ static int _load_startup_configs(iems_app_t* app, const char* config_dir) {
                   config_dir, lc_err);
         return -1;
     }
+    /* P5-04a-1: 站点告警定义。缺文件/坏文件/未知语言都拒启；P5-04b 的 tag
+     * 映射与告警运行时不在本切片。 */
+    char alarm_err[256];
+    if (iems_alarm_catalog_load(config_dir, cfg->alarm_lang, alarm_err,
+                                sizeof(alarm_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS alarm catalog load failed at %s: %s; boot aborted",
+                  config_dir, alarm_err);
+        return -1;
+    }
+    LOG_INFO(LOG_CAT_CORE, "IEMS alarm catalog: lang=%s defs=%u",
+             iems_alarm_catalog_get()->lang, iems_alarm_catalog_get()->def_count);
+    app->alarm_loaded = true;
     return 0;
 }
 
@@ -484,7 +499,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
 
     /* P6-04b: 显式配置了 EDGE_CONFIG_DIR 就 fail closed: 错误路由会把控制写落到错误从站。 */
     if (cfg && cfg->config_dir && cfg->config_dir[0]) {
-        if (_load_startup_configs(app, cfg->config_dir) != 0) {
+        if (_load_startup_configs(app, cfg) != 0) {
             iems_app_destroy(app);
             return NULL;
         }
@@ -594,6 +609,10 @@ const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app) {
 
 const iems_lc_user_cfgs_t *iems_app_get_lc_user_cfgs(iems_app_t *app) {
     return app ? &app->lc_user_cfgs : NULL;
+}
+
+const iems_alarm_registry_t *iems_app_get_alarm_registry(iems_app_t *app) {
+    return (app && app->alarm_loaded) ? iems_alarm_catalog_get() : NULL;
 }
 
 const iems_observe_ctx_t *iems_app_get_observe(iems_app_t *app) {

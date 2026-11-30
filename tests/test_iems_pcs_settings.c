@@ -85,6 +85,18 @@ static int write_text(const char *path, const char *text) {
     return rc;
 }
 
+/* P5-04a-1: assembly also requires alarminfo/<lang>/alarm_def.json. These
+ * cases exercise the other startup loaders, so give them a minimal valid file. */
+static int write_alarm_stub(void) {
+    char dir[512];
+    snprintf(dir, sizeof(dir), "%s/alarminfo", g_root);
+    if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
+    snprintf(dir, sizeof(dir), "%s/alarminfo/zh_CN", g_root);
+    if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
+    snprintf(dir, sizeof(dir), "%s/alarminfo/zh_CN/alarm_def.json", g_root);
+    return write_text(dir, "{\"lang\":\"zh_CN\",\"vendor_models\":[]}");
+}
+
 static void golden_ems(char *path, size_t cap) {
     snprintf(path, cap, "%s/ems/ems_cfg.json", IEMS_CONFIG_GOLDEN_DIR);
 }
@@ -126,7 +138,7 @@ static int setup(void **state) {
     char lc[512];
     snprintf(lc, sizeof(lc), "%s/lc", g_root);
     if (mkdir(g_root, 0755) != 0 || mkdir(lc, 0755) != 0) return -1;
-    return 0;
+    return write_alarm_stub();
 }
 
 static int teardown(void **state) {

@@ -926,6 +926,15 @@ target_include_directories(test_iems_alarm_registry PRIVATE ${CMAKE_SOURCE_DIR}/
 target_compile_definitions(test_iems_alarm_registry PRIVATE
     IEMS_ALARM_REAL_DIR="${IEMS_ALARM_REAL_DIR}")
 
+# P5-04a-1 启动接线：按站点语言从 EDGE_CONFIG_DIR/alarminfo/<lang>/ 装载；
+# 缺文件/坏文件/未知语言拒启。真实 zh_CN 与 en_US 文件走启动路径。
+add_edge_test(test_iems_alarm_startup test_iems_alarm_startup.c)
+target_include_directories(test_iems_alarm_startup PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_compile_definitions(test_iems_alarm_startup PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden"
+    IEMS_ALARM_REAL_DIR="${IEMS_ALARM_REAL_DIR}")
+target_link_libraries(test_iems_alarm_startup PRIVATE iems_app_lib SQLite::SQLite3)
+
 # P5-04a 实时告警表：raise/ack/recover/suppress 迁移、no-op、容量与映射端口
 add_edge_test(test_iems_alarm_state test_iems_alarm_state.c)
 target_include_directories(test_iems_alarm_state PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)

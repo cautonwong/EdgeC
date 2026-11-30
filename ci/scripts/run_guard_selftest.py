@@ -500,6 +500,14 @@ TEST_MATRIX = [
         "expect_bad": "libmystery.a"
     },
     {
+        "guard_name": "check_sbom_artifacts.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_missing"),
+        "arg_flag": "--root",
+        "expect_bad": "libmissing.a"
+    },
+    {
         "guard_name": "check_python_lock.py",
         "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),

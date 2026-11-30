@@ -13,14 +13,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "iems_alarm_registry.h"
 #include "iems_config_loader.h"
 
-/* Byte-identical copy of iems_v3 zh_CN alarm_def.json: 3,167,403 bytes,
- * sha256 13703cee8acfc606c3d531ffe3fc0e17df573efe8d1ada0a4992a47f89546b5a.
- * CMake defines this to tests/fixtures; a missing file is a test failure, not
- * a skip, so CI always runs the real-file assertions. */
+/* Real v3 files, byte-identical copies. zh_CN lives at the fixture root
+ * (3,167,403 B, sha256 13703cee...); en_US is the 3,499,146 B site maximum in
+ * en_US/alarm_def.json. CMake defines the root to tests/fixtures; a missing
+ * file is a test failure, not a skip, so CI always runs the real-file
+ * assertions. */
 #ifndef IEMS_ALARM_REAL_DIR
 #error "IEMS_ALARM_REAL_DIR must point at tests/fixtures"
 #endif
@@ -29,6 +31,16 @@ _Static_assert(IEMS_ALARM_MAX_DEFS > 3821u, "zh_CN snapshot (3821 rows) must fit
 _Static_assert(IEMS_ALARM_MAX_VENDOR_MODELS > 16u, "zh_CN snapshot (16 entries) must fit");
 
 static iems_alarm_registry_t g_reg;
+/* Caller-owned arena: the registry only keeps pointers into this buffer. */
+static char g_arena[IEMS_ALARM_MAX_STRINGS];
+
+/* P5-04a-1: the registry is a control block; the string arena belongs to the
+ * caller so this type must not carry the 3 MiB buffer. */
+static void test_registry_is_control_block(void **state) {
+    (void)state;
+    print_message("sizeof(iems_alarm_registry_t)=%zu\n", sizeof(iems_alarm_registry_t));
+    assert_true(sizeof(iems_alarm_registry_t) < 512u * 1024u);
+}
 
 typedef struct {
     const char *text;
@@ -64,7 +76,15 @@ static iems_config_source_t mem_port(mem_source_t *src) {
 static int load_text(const char *text, char *err, size_t err_size) {
     mem_source_t src = {.text = text};
     iems_config_source_t port = mem_port(&src);
-    return iems_alarm_registry_load(&port, &g_reg, err, err_size);
+    return iems_alarm_registry_load(&port, &g_reg, g_arena, sizeof(g_arena), err, err_size);
+}
+
+static int load_fixture_root(const char *root, size_t cap, char *err, size_t err_size) {
+    iems_config_file_source_t fs;
+    iems_config_file_source_init(&fs, root);
+    fs.max_file_bytes = cap;
+    iems_config_source_t port = iems_config_file_source_port(&fs);
+    return iems_alarm_registry_load(&port, &g_reg, g_arena, sizeof(g_arena), err, err_size);
 }
 
 static size_t distinct_vendor_model_count(const iems_alarm_registry_t *reg) {
@@ -174,50 +194,23 @@ static void test_synthetic_load_and_lookup(void **state) {
     assert_null(iems_alarm_registry_find_by_code(&g_reg, 99999, 0));
 }
 
-static char *read_text_file(const char *path) {
-    FILE *file = fopen(path, "rb");
-    if (!file) return NULL;
-    if (fseek(file, 0, SEEK_END) != 0) {
-        fclose(file);
-        return NULL;
-    }
-    long size = ftell(file);
-    if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
-        fclose(file);
-        return NULL;
-    }
-    char *text = malloc((size_t)size + 1);
-    if (!text) {
-        fclose(file);
-        return NULL;
-    }
-    size_t got = fread(text, 1, (size_t)size, file);
-    int closed = fclose(file);
-    if (closed != 0 || got != (size_t)size) {
-        free(text);
-        return NULL;
-    }
-    text[got] = '\0';
-    return text;
-}
-
 static void test_real_alarm_def_counts(void **state) {
     (void)state;
-    const char *path = IEMS_ALARM_REAL_DIR "/alarm_def.json";
+    const char *root = IEMS_ALARM_REAL_DIR;
 
-    /* The shared config file source caps files at 1 MiB; the real alarm file
-     * is ~3.1 MiB, so inject the bytes through the test source port. */
-    char *text = read_text_file(path);
-    if (!text) print_message("real alarm_def fixture is not readable: %s\n", path);
-    assert_non_null(text);
+    /* The shared config source stays capped at 1 MiB; the alarm source carries
+     * its own 4 MiB limit so the real 3.1 MiB file loads end to end. */
     char err[512] = {0};
-    int rc = load_text(text, err, sizeof(err));
-    free(text);
+    int rc = load_fixture_root(root, IEMS_ALARM_MAX_FILE_BYTES, err, sizeof(err));
     if (rc != 0) print_message("real load failed: %s\n", err);
     assert_int_equal(rc, 0);
-    print_message("real alarm_def: lang=%s vendor_models=%u defs=%u distinct_vendor_model=%zu\n",
+    assert_ptr_equal(g_reg.arena, g_arena);
+    assert_int_equal(g_reg.arena_cap, sizeof(g_arena));
+    assert_true(g_reg.arena_used > 0);
+    print_message("real alarm_def: lang=%s vendor_models=%u defs=%u distinct_vendor_model=%zu "
+                  "arena_used=%zu\n",
                   g_reg.lang, g_reg.vendor_model_count, g_reg.def_count,
-                  distinct_vendor_model_count(&g_reg));
+                  distinct_vendor_model_count(&g_reg), g_reg.arena_used);
 
     assert_string_equal(g_reg.lang, "zh_CN");
     assert_int_equal(g_reg.vendor_model_count, 16);
@@ -291,6 +284,131 @@ static void test_real_alarm_def_counts(void **state) {
 
     assert_null(iems_alarm_registry_find(&g_reg, "PCS", "Livoltek", "PCS", "NoSuchTag"));
     assert_null(iems_alarm_registry_find_by_code(&g_reg, 1, 0));
+}
+
+/* en_US is the largest real site file (3,499,146 B): the alarm source must
+ * accept it through the same 4 MiB limit. */
+static void test_real_alarm_def_en_us_counts(void **state) {
+    (void)state;
+    char err[512] = {0};
+    int rc = load_fixture_root(IEMS_ALARM_REAL_DIR "/en_US", IEMS_ALARM_MAX_FILE_BYTES, err,
+                               sizeof(err));
+    if (rc != 0) print_message("en_US load failed: %s\n", err);
+    assert_int_equal(rc, 0);
+    print_message("en_US alarm_def: lang=%s vendor_models=%u defs=%u arena_used=%zu\n", g_reg.lang,
+                  g_reg.vendor_model_count, g_reg.def_count, g_reg.arena_used);
+
+    assert_string_equal(g_reg.lang, "en_US");
+    assert_int_equal(g_reg.vendor_model_count, 15);
+    assert_int_equal(g_reg.def_count, 3705);
+    assert_int_equal(distinct_vendor_model_count(&g_reg), 6);
+    assert_string_equal(g_reg.defs[0].vendor, "Livoltek");
+    assert_string_equal(g_reg.defs[0].name, "EMS controller communication failure");
+    assert_string_equal(g_reg.defs[0].severity, "Critical");
+    assert_string_equal(iems_alarm_registry_find_by_code(&g_reg, 10101, 1)->name,
+                        "Grid Overvoltage");
+    assert_non_null(iems_alarm_registry_find_by_code(&g_reg, 10101, 2));
+}
+
+static void test_shared_source_stays_at_1_mib(void **state) {
+    (void)state;
+    iems_config_file_source_t fs;
+    iems_config_file_source_init(&fs, IEMS_ALARM_REAL_DIR);
+    iems_config_source_t port = iems_config_file_source_port(&fs);
+    char *data = NULL;
+    size_t len = 0;
+    char err[512] = {0};
+    assert_int_equal(port.read_file(port.ctx, "alarm_def.json", &data, &len, err, sizeof(err)),
+                     IEMS_CONFIG_SOURCE_ERROR);
+    assert_null(data);
+    assert_non_null(strstr(err, "exceeds"));
+
+    iems_config_file_source_init(&fs, IEMS_ALARM_REAL_DIR);
+    fs.max_file_bytes = IEMS_ALARM_MAX_FILE_BYTES;
+    port = iems_config_file_source_port(&fs);
+    err[0] = '\0';
+    assert_int_equal(port.read_file(port.ctx, "alarm_def.json", &data, &len, err, sizeof(err)),
+                     IEMS_CONFIG_SOURCE_OK);
+    print_message("alarm source read %zu bytes (shared cap %u, alarm cap %u)\n", len,
+                  1024u * 1024u, IEMS_ALARM_MAX_FILE_BYTES);
+    assert_int_equal(len, 3167403u);
+    free(data);
+}
+
+static void test_alarm_source_rejects_over_limit(void **state) {
+    (void)state;
+    char tmpl[] = "/tmp/p5_04a1_cap_XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_non_null(dir);
+    char path[512];
+    snprintf(path, sizeof(path), "%s/alarm_def.json", dir);
+    FILE *file = fopen(path, "wb");
+    assert_non_null(file);
+    assert_int_equal(ftruncate(fileno(file), (off_t)IEMS_ALARM_MAX_FILE_BYTES + 1), 0);
+    fclose(file);
+
+    char err[512] = {0};
+    assert_int_equal(load_fixture_root(dir, IEMS_ALARM_MAX_FILE_BYTES, err, sizeof(err)), -1);
+    assert_non_null(strstr(err, "exceeds"));
+    assert_int_equal(g_reg.def_count, 0);
+
+    /* Exactly at the cap the source reads the whole file; the zero bytes are
+     * not JSON, so the parse rejects it. Nothing is truncated before parsing. */
+    file = fopen(path, "wb");
+    assert_non_null(file);
+    assert_int_equal(ftruncate(fileno(file), (off_t)IEMS_ALARM_MAX_FILE_BYTES), 0);
+    fclose(file);
+    err[0] = '\0';
+    assert_int_equal(load_fixture_root(dir, IEMS_ALARM_MAX_FILE_BYTES, err, sizeof(err)), -1);
+    assert_null(strstr(err, "exceeds"));
+    assert_int_equal(g_reg.def_count, 0);
+    unlink(path);
+    rmdir(dir);
+}
+
+static void test_missing_and_bad_file_fail_closed(void **state) {
+    (void)state;
+    char tmpl[] = "/tmp/p5_04a1_miss_XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_non_null(dir);
+    char err[512] = {0};
+    assert_int_equal(load_fixture_root(dir, IEMS_ALARM_MAX_FILE_BYTES, err, sizeof(err)), -1);
+    assert_non_null(strstr(err, "MISSING_FILE"));
+    assert_int_equal(g_reg.def_count, 0);
+    assert_string_equal(g_reg.lang, "");
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/alarm_def.json", dir);
+    FILE *file = fopen(path, "wb");
+    assert_non_null(file);
+    assert_int_equal(fputs("{\"lang\":", file) >= 0 ? 0 : -1, 0);
+    fclose(file);
+    err[0] = '\0';
+    assert_int_equal(load_fixture_root(dir, IEMS_ALARM_MAX_FILE_BYTES, err, sizeof(err)), -1);
+    assert_true(err[0] != '\0');
+    assert_int_equal(g_reg.def_count, 0);
+    assert_string_equal(g_reg.lang, "");
+    unlink(path);
+    rmdir(dir);
+}
+
+static void test_arena_is_required(void **state) {
+    (void)state;
+    mem_source_t src = {.text = k_two_vendor_models};
+    iems_config_source_t port = mem_port(&src);
+    char err[512] = {0};
+    assert_int_equal(iems_alarm_registry_load(&port, &g_reg, NULL, 0, err, sizeof(err)), -1);
+    assert_int_equal(g_reg.def_count, 0);
+    err[0] = '\0';
+    assert_int_equal(iems_alarm_registry_load(&port, &g_reg, g_arena, 0, err, sizeof(err)), -1);
+    assert_int_equal(g_reg.def_count, 0);
+    char small[8];
+    err[0] = '\0';
+    assert_int_equal(iems_alarm_registry_load(&port, &g_reg, small, sizeof(small), err,
+                                              sizeof(err)),
+                     -1);
+    assert_int_equal(g_reg.def_count, 0);
+    assert_non_null(strstr(err, "CAPACITY_EXCEEDED"));
 }
 
 static void expect_rejected(const char *text) {
@@ -441,8 +559,14 @@ static void test_failed_reload_empties_registry(void **state) {
 
 int main(void) {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_registry_is_control_block),
         cmocka_unit_test(test_synthetic_load_and_lookup),
         cmocka_unit_test(test_real_alarm_def_counts),
+        cmocka_unit_test(test_real_alarm_def_en_us_counts),
+        cmocka_unit_test(test_shared_source_stays_at_1_mib),
+        cmocka_unit_test(test_alarm_source_rejects_over_limit),
+        cmocka_unit_test(test_missing_and_bad_file_fail_closed),
+        cmocka_unit_test(test_arena_is_required),
         cmocka_unit_test(test_rejects_unknown_keys),
         cmocka_unit_test(test_rejects_wrong_types_and_missing_fields),
         cmocka_unit_test(test_rejects_strict_json_violations),
