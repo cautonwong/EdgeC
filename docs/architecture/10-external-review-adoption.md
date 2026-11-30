@@ -42,7 +42,7 @@
 | IEMS 点模型“仅映射 14 个短名” | 当前表有 29 个名字，16 个密集点、5 个 EMS 系统点、8 个未映射 v3 点（`cmd/iems/points/iems_point_model.c:8-51`） | 拒绝旧计数，保留本库 29/16/5/8 |
 | `datahub_t`、`datahub_router_t`、`stream_engine_t` 仍公开结构体（#413） | 头文件使用前向声明与 `*_storage_t`，完整布局在 `*_priv.h`（`modules/edge_core/include/datahub_ops.h:27`、`modules/edge_core/include/datahub_router.h:30`、`modules/edge_stream/include/stream_engine.h:103`） | 拒绝为当前债务；如仍有字段访问，属另一条 finding |
 | 告警注册表 3 MiB “常驻内存” | 类型内确实有 `char strings[3 MiB]`，但产品没有实例化或调用加载函数 | 采纳为“未接线的 3 MiB 类型”，不采纳“常驻 3 MiB” |
-| DCU 心跳 “把异步 push 包进事务” | `stream_engine_push` 在调用线程同步执行 pipeline（`modules/edge_stream/src/stream_engine.c:537-553`）；`dcu_storage_write_freeze` 也内联执行（`cmd/dcu/dcu_storage.c:126-139`）；`begin_trans`/`commit` 覆盖这些写入（`cmd/dcu/dcu_storage.c:406-415`） | 拒绝“事务无效”；没有存储 sink worker |
+| DCU 心跳 “把异步 push 包进事务” | `stream_engine_push` 在调用线程同步执行 pipeline（`modules/edge_stream/src/stream_engine.c:537-553`）；`dcu_storage_write_freeze` 也内联执行（`cmd/dcu/dcu_storage.c:126-138`）；`begin_trans`/`commit` 覆盖这些写入（`cmd/dcu/dcu_storage.c:406-415`） | 拒绝“事务无效”；没有存储 sink worker |
 | DCU 事件监控跨线程访问档案与存储 | `stream_engine_start` 只被 IEMS 调用（`cmd/iems/iems_app.c:504`）；DCU 只 `create_datahub`（`cmd/dcu/main.c:193-196`），`stream_engine_push` 内联执行（`modules/edge_stream/src/stream_engine.c:537-553`） | 拒绝；DCU 没有 StreamEngine 线程，跨线程前提不成立 |
 
 ## 4. 待复核，不写成事实
