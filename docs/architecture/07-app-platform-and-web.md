@@ -25,7 +25,7 @@ launcher 是真正的隔离边界：
 3. 设置 `PDEATHSIG`、检查调用者是 root、配置 cgroup 内存与进程数、只读挂载、降权（`:464-486`）。
 4. 可选 seccomp、清理 fd、构建最小环境、`fexecve`（`:491-527`）。
 
-产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`adapters/linux_platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。只有 IEMS 使用这条链路（`cmd/iems/iems_app_runtime.c:415-449`）。DCU 与 SmartBox 没有 app-manager 或 app-host。
+产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`adapters/linux_platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。只有 IEMS 使用这条链路（`cmd/iems/iems_app_runtime.c:416-466`）。DCU 与 SmartBox 没有 app-manager 或 app-host。
 
 ## 3. 注册表、授权与包
 
@@ -123,7 +123,7 @@ Playwright 有四个工程：iems、ai、dcu、smartbox，启动 mock-server 与
 | D-36 | Web 依赖声明与安装不一致，core 缺 tsconfig，SmartBox 绕过注册表 | `web/core/package.json:12-16`；`web/products/smart_box/src/main.ts:1-6` |
 | D-27 | 前端 E2E 只证明 mock | `web/playwright.config.ts:13-24`；`web/mock-server/server.mjs` |
 | D-53 | SmartBox 运行时造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
-| D-52 | IEMS MQTT 下行无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:123-168` |
+| D-52 | IEMS MQTT 下行无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 | D-59 | 产品专用 WASM 代码放在公共流层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
 
 ## 9. 验证命令

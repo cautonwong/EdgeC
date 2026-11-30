@@ -83,14 +83,61 @@ static void test_iems_fire_safety_3_stages(void** state) {
     assert_true(fire.is_fire_damper_closed);
     assert_false(fire.is_ventilation_fan_on);
     assert_false(fire.is_gas_released);
+    assert_true(fabs(fire.release_countdown_s - 30.0) < 1e-9);
 
-    // 3. Stage 3 (Release): Dual Confirmation (CO 120ppm + Smoke) -> Trip HV Breaker + Release
+    // 3. Stage 3 (Release): Trip HV breaker at once, hold gas for the 30s evacuation countdown
     rc = iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 0.1);
     assert_int_equal(rc, 0);
     assert_int_equal(fire.current_stage, FIRE_STAGE_3_RELEASE);
     assert_true(fire.is_hv_breaker_tripped);
     assert_true(fire.is_pcs_emergency_stop);
+    assert_false(fire.is_gas_released);
+    assert_true(fabs(fire.release_countdown_s - 29.9) < 1e-9);
+
+    // dt_s=0.1: calls 2..299 stay false, call 300 reaches 30s and releases.
+    for (int i = 2; i <= 299; i++) {
+        assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 0.1), 0);
+        assert_false(fire.is_gas_released);
+    }
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 0.1), 0);
     assert_true(fire.is_gas_released);
+    assert_true(fabs(fire.release_countdown_s) < 1e-9);
+}
+
+static void test_iems_fire_safety_release_countdown(void** state) {
+    (void)state;
+
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+
+    // dt_s=1.0: 29 ticks stay false, the 30th releases.
+    for (int i = 1; i <= 29; i++) {
+        assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 1.0), 0);
+        assert_int_equal(fire.current_stage, FIRE_STAGE_3_RELEASE);
+        assert_false(fire.is_gas_released);
+    }
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 1.0), 0);
+    assert_true(fire.is_gas_released);
+    assert_true(fabs(fire.release_countdown_s) < 1e-9);
+
+    // Dropping to Stage 2 mid-countdown cancels release and re-arms 30s.
+    iems_fire_interlock_init(&fire);
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 0.1), 0);
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 0.1), 0);
+    assert_false(fire.is_gas_released);
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 40.0, 50.0, 30.0, true, false, 0.1), 0);
+    assert_int_equal(fire.current_stage, FIRE_STAGE_2_ALARM);
+    assert_false(fire.is_gas_released);
+    assert_true(fabs(fire.release_countdown_s - 30.0) < 1e-9);
+
+    // dt_s<=0 keeps the 0.1s default step.
+    iems_fire_interlock_init(&fire);
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 0.0), 0);
+    assert_false(fire.is_gas_released);
+    assert_true(fabs(fire.release_countdown_s - 29.9) < 1e-9);
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, -1.0), 0);
+    assert_false(fire.is_gas_released);
+    assert_true(fabs(fire.release_countdown_s - 29.8) < 1e-9);
 }
 
 static void test_iems_site_commissioning_preflight(void** state) {
@@ -127,6 +174,7 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_multi_pcs_load_sharing),
         cmocka_unit_test(test_iems_fire_safety_3_stages),
+        cmocka_unit_test(test_iems_fire_safety_release_countdown),
         cmocka_unit_test(test_iems_site_commissioning_preflight),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
