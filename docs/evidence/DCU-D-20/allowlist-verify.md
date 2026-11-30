@@ -105,11 +105,12 @@ uint32_t tag;
 
 原因：参数声明的 `;` 在顶层重置了 header 起点，`{` 前 header 为空，解析器看不到定义；旧正则也不匹配（非 `static bool fn(uint32_t`）。
 
-修复：`ci/scripts/check_slave_engine_no_write_acl.py` 新增 `kr_definitions()`（:53-82）：
+修复：`ci/scripts/check_slave_engine_no_write_acl.py` 新增 `kr_definitions()`（:53-91）：
 
-- 只看顶格行（`line == line.lstrip()`）且以 `)` 结尾的 header；
-- 其后跳过空行，要求至少一行 `type name;` 形式的参数声明；
+- header 允许任意缩进，要求「类型 + 函数名 + `(...)`」形状、以 `)` 结尾且不以 `;` 结尾；
+- 其后允许空行，收集连续以 `;` 结尾的声明行（参数声明或 `__attribute__((unused));` 等属性行），至少 1 行；
 - 再下一非空行以 `{` 开头；命中即 rc=1，错误串含 header 行号与函数名。
+- ANSI 定义（header 后直接 `{`）不匹配，普通原型（`;` 结尾）不匹配。
 
 新增夹具 `tests/guards/fixtures/bad_slave_engine_no_write_acl_knr`，并在 `run_guard_selftest.py` 增加第 5 组正反断言（K&R definition，expect `_gate_kr`）。
 
@@ -130,6 +131,30 @@ $ bad_slave_engine_no_write_acl_inline           # rc=1
 $ bad_slave_engine_no_write_acl_knr              # rc=1
 $ python3 ci/scripts/run_guard_selftest.py       # rc=0，5 组正反断言 + LIVE_PASS
 ```
+
+### 4.1 追加：缩进参数声明与属性行变体（verifier 第二轮探测）
+
+verifier 进一步探测到两个 K&R 变体在首版 `kr_definitions` 下仍 rc=0：
+
+```c
+static bool _gate_kr_i(tag)
+    uint32_t tag;          /* 参数声明缩进 */
+{ return tag != 0; }
+
+static bool _gate_kr_attr(tag)
+uint32_t tag;              /* 参数声明 + 属性行 */
+__attribute__((unused));
+{ return tag != 0; }
+```
+
+规则已按上文放宽（任意缩进 header、任意缩进的 `;` 声明/属性行、空行容忍）。新增夹具：
+
+- `bad_slave_engine_no_write_acl_knr_indent` → rc=1，错误点出 `_gate_kr_i`（第 59 行）；
+- `bad_slave_engine_no_write_acl_knr_attr` → rc=1，错误点出 `_gate_kr_attr`（第 59 行）；
+- 双参数 K&R（`static bool _gate_kr_two(a,b)` + `uint32_t a, b;`）手工临时树 → rc=1，点出 `_gate_kr_two`。
+- `run_guard_selftest.py:896-912` 增加两组正反断言（缩进声明、属性行），K&R 共 3 组。
+
+回归结果：live rc=0、好夹具 rc=0、旧坏夹具与 auditor 三变体均 rc=1；selftest rc=0（6 组 slave-engine 正反断言 + LIVE_PASS）。
 
 非阻塞观察（按 verifier 结论不改）：
 

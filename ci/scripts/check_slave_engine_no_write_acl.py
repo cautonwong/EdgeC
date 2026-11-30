@@ -51,32 +51,43 @@ FUNCTION_ALLOWLIST = frozenset({
 
 
 def kr_definitions(source):
-    """K&R-style definitions: `header)` then `type name;` lines then `{`.
+    """K&R-style definitions: a header ending in `)` + declaration lines + `{`.
 
-    The brace-depth parser cannot attribute these (the parameter declaration's
-    `;` resets the header), so detect the shape explicitly. Returns
-    (line_number, function_name) pairs.
+    Any indentation is accepted for the header and declarations; declaration
+    lines are consecutive `;`-terminated lines (parameter declarations or
+    attributes such as `__attribute__((unused));`), separated by blank lines.
+    ANSI definitions (header followed directly by `{`) are not matched.
+    Returns (line_number, function_name) pairs.
     """
     lines = ["" if line.lstrip().startswith("#") else line for line in source.splitlines()]
-    declaration = re.compile(r"^[A-Za-z_][A-Za-z0-9_ \t*]*\s+\**\w+\s*;\s*$")
+    header = re.compile(
+        r"^(?:static\s+)?(?:inline\s+)?[A-Za-z_][A-Za-z0-9_ \t*]*\s+\**"
+        r"([A-Za-z_]\w*)\s*\([^(){};]*\)\s*$"
+    )
     found = []
     for index, raw in enumerate(lines):
-        line = raw.rstrip()
-        if not line or line != line.lstrip() or not line.endswith(")"):
+        line = raw.strip()
+        if not line or line.endswith(";") or not line.endswith(")"):
+            continue
+        match = header.match(line)
+        if not match:
             continue
         cursor = index + 1
-        while cursor < len(lines) and not lines[cursor].strip():
-            cursor += 1
         declarations = 0
-        while cursor < len(lines) and declaration.match(lines[cursor].rstrip()):
-            declarations += 1
-            cursor += 1
-            while cursor < len(lines) and not lines[cursor].strip():
+        while cursor < len(lines):
+            candidate = lines[cursor].strip()
+            if not candidate:
                 cursor += 1
-        if declarations == 0 or cursor >= len(lines) or not lines[cursor].lstrip().startswith("{"):
+                continue
+            if candidate.endswith(";"):
+                declarations += 1
+                cursor += 1
+                continue
+            break
+        if declarations == 0 or cursor >= len(lines):
             continue
-        match = re.search(r"([A-Za-z_]\w*)\s*\([^(){};]*\)\s*$", line.strip())
-        found.append((index + 1, match.group(1) if match else line.strip()))
+        if lines[cursor].lstrip().startswith("{"):
+            found.append((index + 1, match.group(1)))
     return found
 
 
