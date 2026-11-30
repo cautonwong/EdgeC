@@ -500,6 +500,30 @@ TEST_MATRIX = [
         "expect_bad": "libmystery.a"
     },
     {
+        "guard_name": "check_python_lock.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_missing_hash"),
+        "arg_flag": "--root",
+        "expect_bad": "has no --hash"
+    },
+    {
+        "guard_name": "check_python_lock.py (unpinned)",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_unpinned"),
+        "arg_flag": "--root",
+        "expect_bad": "not pinned to ==version"
+    },
+    {
+        "guard_name": "check_python_lock.py (missing top-level)",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_missing_top"),
+        "arg_flag": "--root",
+        "expect_bad": "missing or not marked"
+    },
+    {
         "guard_name": "check_exemptions.py",
         "script": os.path.join(SCRIPTS_DIR, "check_exemptions.py"),
         "good_target": os.path.join(REPO_ROOT, "ci", "exemptions.json"),
