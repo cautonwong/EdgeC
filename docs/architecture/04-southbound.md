@@ -1,0 +1,157 @@
+# 04 南向
+
+状态：2026-11-30，基线 `main@ef387aa1`。本文描述当前实现。
+
+## 1. 范围
+
+南向负责三件事：
+
+1. 把现场协议帧变成采样值。
+2. 把控制命令变成协议帧并下发。
+3. 在一条总线、一台设备、一个请求的粒度上隔离失败。
+
+南向分两个平面。主站平面由产品主动发起请求。从站平面由外部主站发帧触发，读影子值或把写请求交给领域层（`docs/design/slave_plane_architecture.md`）。
+
+## 2. 驱动模型
+
+所有具体驱动是静态库，注册为 `const edge_driver_t` 模板（`adapters/io_drivers/CMakeLists.txt:6-26`）。没有每驱动线程。驱动调用都跑在单一 libuv 循环上，由总线引擎调度。传输层是 `io_executor`，基于 libuv poll；ADC 是例外，用阻塞 pthread。
+
+| 驱动 | 入口 | 能力 |
+|---|---|---|
+| ModbusRTU 与 HiCRC | `adapters/io_drivers/src/modbus_rtu_driver.c:335`、`:348` | 请求编解码、从站应答；每总线一个在途请求 |
+| ModbusTCP | `adapters/io_drivers/src/modbus_tcp_driver.c:324` | 请求编解码；驱动内校验 MBAP/TID |
+| DLT645 | `adapters/io_drivers/src/driver_dlt645.c:357` | 请求编解码 |
+| DLT698 | `adapters/io_drivers/src/driver_dlt698.c:965` | 请求编解码、从站应答、`req_tick`、会话 |
+| IEC104 | `adapters/io_drivers/src/driver_iec104.c:672` | 请求编解码、APCI 会话、`req_tick` |
+| CAN | `adapters/io_drivers/src/driver_can.c:101` | 请求编解码、无状态 |
+| YDT1363 | `adapters/io_drivers/src/driver_ydt1363.c:209` | 请求编解码 |
+| MQTT JSON 与 SparkplugB | `driver_mqtt_json.c:150`、`driver_sparkplug_b.c:194` | 仅 `req_tick`，北向生产者 |
+
+以下驱动只出现在测试里，不进入产品驱动注册表：IEC101（`driver_iec101.c:334`）、DLMS（`driver_dlms.c:366`）、HL7 FHIR（`driver_hl7_fhir.c:103`）、CCSDS（`driver_ccsds.c:105`）、CiA402（`driver_cia402.c:148`）。后三个缺 `const`，符号是全局的。
+
+非驱动实现：雷达 FMCW 直接解析并发布（`driver_radar_fmcw.c:22`、`:27`，测试用）；ADC 用阻塞 `recvmsg` 加 `SCM_RIGHTS`（`adc_driver.c:31`，IEMS 内部总线使用，`cmd/iems/iems_internal_bus_adapter.c:24`）。
+
+## 3. 注册与生命周期
+
+1. `edge_driver_runtime_init` 创建驱动管理器（`modules/edge_bootstrap/src/edge_driver_runtime.c:5`）。
+2. 产品注册驱动表：DCU `cmd/dcu/dcu_driver_adapter.c:28-40`，IEMS `cmd/iems/iems_driver_adapter.c:33-41`，SmartBox `cmd/smart_box/smartbox_driver_adapter.c:24-28`。
+3. 驱动管理器拒绝 legacy 与 native 混用（`adapters/io_drivers/src/driver_manager.c:115-152`），提供别名查找（`:174-180`），实例上下文上限 4096 字节（`:187`）。
+4. 会话生命周期在 `modules/edge_session/src/session_manager.c:66`、`:92`、`:104`。
+
+热插拔与发现是空壳。`driver_hotplug_load` 接收已加载的 ops 指针，没有 `dlopen`，也没有调用者（`adapters/io_drivers/src/driver_hotplug.c:47`）。`cmd/dcu/dcu_discovery.c` 只有一个状态结构。`edge_poll_policy_t.max_retries` 有声明（`adapters/io_drivers/include/driver_manager.h:30`），没有读取。唯一的设备级重试是 DCU 备用 DI（`cmd/dcu/dcu_bus_source.c:110-120`）与每表 30 秒熔断（`cmd/dcu/dcu_poller.h:30`、`cmd/dcu/dcu_poller.c:340-379`）。
+
+## 4. 请求调度
+
+`bus_orchestrator` 提交命令到仲裁器（`modules/edge_io/src/bus_orchestrator.c:146`）。仲裁器用优先级老化与 EDF（`modules/edge_core/src/arbiter.c:281-304`），队列上限 128（`foundation/include/arbiter_types.h:21-22`）。同一总线只有一个所有者（`arbiter.c:170-205`），队列满返回 `QUEUE_FULL` 或 `RATE_LIMITED`（`:241-277`）。
+
+主站引擎负责发送：
+
+1. 清空或丢弃残留 RX（`modules/edge_io/src/engines/master_engine.c:215-220`）。
+2. 初始化请求（`:232`），分配 TX 缓冲（`:238`），编码（`:245`）。
+3. 设置超时（`:249`），异步写（`:256`）。
+4. 收到 RX 后累积（`:170-186`），调用请求解码（`:184`）。
+5. 结算（`:101-125`）。`current_cmd != msg` 与 `arbiter_owns_cmd` 防止重复结算（`:31-58`、`arbiter.c:105`）。
+
+默认超时 1500 ms（`arbiter_types.h:21`），`edge_api` 读请求硬编码 2000 ms（`modules/edge_api/src/edge_api.c:94`）。超时后仲裁器有一个恢复窗口，防止迟到响应被分配给下一个请求，代价是总线多占用一个超时周期（`arbiter.c:181-190`）。
+
+## 5. 采集路径
+
+以 DCU 698 读为例：
+
+1. 节点定时器触发轮询（`cmd/dcu/dcu_node.c:505-510`、`:173`）。
+2. `dcu_poller_step` 推进通道链（`cmd/dcu/dcu_poller.c:678`、`:610`），每通道一个在途请求（`:620`）。
+3. `dcu_bus_source` 把 OAD 映射为协议 ID（`cmd/dcu/dcu_bus_source.c:153`、`cmd/dcu/dcu_driver_adapter.c:83`）。
+4. `edge_api_read_tag` 创建请求并提交（`modules/edge_api/src/edge_api.c:59`、`:76`、`:94`、`:98`）。
+5. 仲裁器选路，主站引擎编码发送（`modules/edge_io/src/engines/master_engine.c:199-256`）。
+6. 驱动 `req_prepare`、`req_encode`、`req_decode` 完成帧组装与解析（`modules/edge_io/src/requests/req_driver_legacy.c:47`、`:87-102`、`:118-139`）。
+7. 完成回调把采样写存储并发布到 DataHub（`cmd/dcu/dcu_poller.c:571-586`、`cmd/dcu/dcu_node.c:181-187`、`:305-311`）。
+
+北向读不触发南向读。从站引擎直接读影子（`modules/edge_io/src/engines/slave_engine.c:44`、`:65`，`cmd/dcu/dcu_north_adapter.c:34`、`:42`）。
+
+## 6. 控制写路径
+
+以 DCU 698 OI 8000 遥控 ACTION 跳合闸为例：
+
+1. 从站接收 ACTION（`cmd/dcu/dcu_north_adapter.c:58`）。
+2. 698 对象模型分派到控制方法（`cmd/dcu/dcu_698_object_model.c:920`、`cmd/dcu/dcu_698_class_control.c:11`）。
+3. 控制 sink 检查在线状态与 OI 白名单，发领域事件，然后自己拼 645 控制帧（`cmd/dcu/dcu_node.c:694-744`）。
+4. 用 `edge_api_raw_io` 下发预拼帧，回调传 NULL（`cmd/dcu/dcu_node.c:747`、`modules/edge_api/src/edge_api.c:149`）。
+5. `req_raw_io` 复制预拼帧，收到第一块 RX 就判定完成（`modules/edge_io/src/requests/req_raw_io.c:16`、`:29-37`、`:45`）。
+
+这条路径绕过了 DLT645 驱动的 `encode_write`、点表缩放、元数据与响应校验。`cmd/dcu/dcu_node.c:747` 的回调是 NULL，返回 0 只代表提交成功，不代表设备执行成功。这是 D-18。
+
+## 7. 编解码器与协议边界
+
+线缆编解码器在 foundation：`foundation/src/protocol/modbus_codec.c`、`dlt645_codec.c`、`dlt698_codec.c`、`iec104_apci.c`、`iec_asdu_codec.c`、`can_codec.c`、`dlms_*.c`。驱动只是薄适配器，包含这些头文件（`modbus_rtu_driver.c:20`、`driver_dlt645.c:29`、`driver_dlt698.c:18-19`、`driver_iec104.c:35-36`）。
+
+协议 ID、点表与业务语义在 `cmd/`：
+
+- `cmd/dcu/dcu_698_rules.c:12-26` 维护 OAD 到 DI、寄存器与缩放的映射。
+- `cmd/dcu/dcu_698_object_model.c`、`dcu_698_axdr.c`、`dcu_698_class_*.c` 是对象模型。
+- `cmd/dcu/dcu_driver_adapter.c:83-111` 把 OAD 映射为协议 ID。
+
+`check_protocol_id_isolation.py` 只检查名字前缀与声明（`ci/scripts/check_protocol_id_isolation.py:22-46`、`:56-71`）。裸数字 ID、`DLT645_CTRL_*`（`foundation/include/dlt645_codec.h:14-19`）和 698 A-XDR 类型码（`adapters/io_drivers/src/driver_dlt698.h:12-17`）在 cmd 之外也能通过。隔离是语法级的，不是语义级的。这是 D-06。
+
+## 8. NetBuf 与内存
+
+`net_buf` 是固定池，带原子引用（`foundation/include/net_buf.h:39-80`）。池初始化一次 `calloc` 出 `count * node`（`foundation/src/net_buf.c:35`、`:49-50`），分配在 `:99`，引用在 `:146`，释放在 `:151`。
+
+所有权契约在 `io_executor` 是真实的：RX 载荷在回调返回前借用，`write_async` 自己持有引用（`modules/edge_io/include/io_executor.h:12-20`、`:44-60`）。
+
+超时不是真的。`net_buf_alloc` 对任意正超时只做一次 `uv_cond_wait`，然后无条件退出循环，没有计算截止时间（`foundation/src/net_buf.c:116-123`）。调用失败在事件循环里表现为立即 NULL，不是有界等待。这是 D-19。
+
+所有者审计也是空的。`last_owner` 只写 `"unknown"`（`net_buf.c:132`），审计只打日志，`reclaimed` 恒为 0（`:231-260`），唯一调用者是一个空定时器（`modules/edge_io/src/bus_orchestrator.c:197`）。
+
+内存池按平面划分：
+
+- DCU 总线编排池同时是 DataHub IO 池，8192 个 4096 字节缓冲，约 32 MiB，启动即分配（`cmd/dcu/main.c:172-173`、`net_buf.c:49`）。
+- 从站响应另用 32 个 `AXDR + 256` 的池（`bus_orchestrator.c:116-121`）。
+- 北向生产者私有 32 个 1024 字节缓冲（`north_driver_adapter.c:55`）。
+
+跨平面靠复制。IO RX 复制到引擎累积器（`master_engine.c:170-186`），`raw_io` 把 TX 字节复制到引擎池帧（`req_raw_io.c:16-21`）。只有借用的 RX 不复制。
+
+## 9. 错误与不变量
+
+| 机制 | 当前行为 |
+|---|---|
+| CRC/FCS | 645 校验和（`foundation/src/protocol/dlt645_codec.c:120-121`）、Modbus CRC 滑动重同步（`modbus_codec.c:280-286`、`modbus_rtu_driver.c:126-129`）、698 HCS/FCS（`dlt698_codec.c:82-87`）；校验失败不重试，直接 `PROTO_ERROR` |
+| 超时 | 引擎定时器与仲裁器扫描；恢复窗口防止迟到响应错配 |
+| 设备隔离 | 每表熔断、每通道独立链、每通道一个在途请求 |
+| 请求结算 | 每个请求恰好一次 `on_finish`，由 legacy 标志保证（`req_driver_legacy.c:31-33`、`:179-181`） |
+| 驱动视角 | 驱动看不到 tag_id（`req_driver_legacy.c:128-138`） |
+| 从站写 ACL | `_slave_is_write_allowed` 恒返回 true（`modules/edge_io/src/engines/slave_engine.c:38-42`） |
+
+最后一条是安全缺口。从站写请求没有点级 ACL，也没有设备级授权，只有驱动与领域层自己的检查。
+
+## 10. 问题清单
+
+| 编号 | 问题 | 证据 |
+|---|---|---|
+| D-18 | DCU 控制帧绕过驱动与响应校验，提交成功即返回成功 | `cmd/dcu/dcu_node.c:726-747`；`req_raw_io.c:29-37` |
+| D-19 | `net_buf_alloc` 超时是假的；所有者审计未实现 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260` |
+| D-20 | 从站写 ACL 恒真 | `modules/edge_io/src/engines/slave_engine.c:38-42` |
+| D-06 | 协议 ID 门禁只检查名字，裸数字与类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-46`、`:56-71` |
+| D-21 | CRC16 有四处实现；Modbus RTU 与 TCP 解码重复；产品驱动表重复 | `modbus_codec.c:6`、`foundation/include/edge_common_types.h:28`、`modules/edge_mgmt/src/api/sniffer_ws.c:13`、`driver_radar_fmcw.c:7` |
+| D-22 | 重试与退避没有模型；`max_retries` 未使用；超时恢复窗口加倍占用总线 | `driver_manager.h:30`；`arbiter.c:181-190` |
+| D-23 | 死代码与测试专用驱动混在产品树；`protocol_bridge` 提交 `req == NULL` 必被拒绝 | `driver_hotplug.c:47`；`protocol_bridge.c:57-66`、`:94`；`master_engine.c:199-214` |
+| D-24 | 环境与阈值硬编码：`/tmp/rs485_%d.sock`、`/tmp/dcu_north_slave.sock`、GPIO sysfs、220.0/3300 | `cmd/dcu/dcu_bus_adapter.c:28`；`dcu_north_adapter.c:106`；`smartbox_hw_io_adapter.c:16-21`；`dcu_node.c:296` |
+| D-25 | 进程级单例把一进程限制为一套总线表 | `bus_orchestrator.c:26`；`master_engine.c:18` |
+| D-55 | `io_executor_linux.c` 在启动路径同步 `getaddrinfo` 并 `poll(...,1000)`；若由事件循环回调触发会阻塞整个 libuv 循环；文件 1062 行，混装 UART、TCP、UDP、HTTP、MQTT | `adapters/linux_platform/src/io_executor_linux.c:687-719`、`:790` |
+| D-56 | `modules/edge_io/src` 有五个一行墓碑文件，其中四个与 `cmd/dcu` 同名；不是可维护模块 | `modules/edge_io/src/dcu_poller.c`、`modules/edge_io/src/dcu_dynamic_poller.c`、`modules/edge_io/src/dcu_inventory.c`、`modules/edge_io/src/dcu_router.c`、`modules/edge_io/src/dcu_storage.c` |
+| D-57 | 9 个 DataHub 桥接适配器；4 处全局状态分布在 bridges、edge_ports 与 io_drivers | `adapters/datahub_bridges/src`；`north_source_datahub_adapter.c:16`；`adapters/edge_ports/src/edge_port_adapters.c:84`；`adapters/io_drivers/src/driver_manager.c:53`；`adapters/io_drivers/src/modbus_tcp_driver.c:50` |
+| D-62 | DCU 645 地址表只在启动填充，6000 档案增删后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142`；`cmd/dcu/dcu_bus_source.c:161-166` |
+
+## 11. 验证命令
+
+```bash
+ctest --test-dir build -R 'modbus|dlt645|dlt698|iec104|arbiter|bus_' --output-on-failure
+cd ci/scripts && python3 check_protocol_id_isolation.py --root ../..
+python3 ci/scripts/check_net_buf_alloc_timeout.py --root .
+```
+
+## 12. 相关文档
+
+- 从站平面设计：`docs/design/slave_plane_architecture.md`
+- 698 端口 ADR：`docs/adr/0013-698-slave-axdr-port.md` 到 `0017-698-slave-report-port.md`
+- 驱动接口：`foundation/include/edge_driver.h`、`edge_driver_registry_port.h`、`edge_driver_session_port.h`
+- 仲裁器：`foundation/include/arbiter_types.h`、`modules/edge_core/src/arbiter.c`
