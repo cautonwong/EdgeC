@@ -20,12 +20,13 @@
 
 #define ETH_MASK {[BYTE(1)] = BIT(1) | BIT(2) | BIT(3) | BIT(4)}
 
-/* F001 M7 启动、M8 写块、M9 读块、M10 校验；激活/回滚方法号不广告，未注入 DFU 端口时如实回 DAR 5。 */
+/* F001 M7 启动、M8 写块、M9 读块、M10 软件比对（无 ESAM/软件镜像来源，如实回 DAR 5）；
+ * 激活/回滚方法号不广告，未注入 DFU 端口时如实回 DAR 5。 */
 static int _file_method(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
                         void *result) {
     (void)obj;
     const dcu_file_op_t *op = (const dcu_file_op_t *)param;
-    if (method_id == 10) return dcu_698_file_verify();
+    if (method_id == 10) return EDGE_SLAVE_SRC_CLASS_MISMATCH;
     if (!op) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     if (method_id == 7) return dcu_698_file_start(op->name, op->total, op->block, op->crc32);
     if (method_id == 8) return dcu_698_file_write_block(op->idx, op->data, op->len);
@@ -54,18 +55,8 @@ static int _group_read(const dcu_698_object_t *obj, uint8_t attr_id, uint8_t ele
         *(uint32_t *)out_val = (uint32_t)g->member_count;
         return 0;
     }
-    if (!g->has_sample) return EDGE_SLAVE_SRC_TEMPORARY;
-    switch (attr_id) {
-        case 3: *(int64_t *)out_val = g->active_power; return 0;
-        case 4: *(int64_t *)out_val = g->reactive_power; return 0;
-        case 5: *(int64_t *)out_val = g->slip_active_power; return 0;
-        case 6: *(int64_t *)out_val = g->slip_reactive_power; return 0;
-        case 7: *(int64_t *)out_val = g->pos_active_energy; return 0;
-        case 8: *(int64_t *)out_val = g->neg_active_energy; return 0;
-        case 9: *(int64_t *)out_val = g->pos_reactive_energy; return 0;
-        case 10: *(int64_t *)out_val = g->neg_reactive_energy; return 0;
-        default: return EDGE_SLAVE_SRC_UNDEFINED;
-    }
+    /* A3..A10 没有总加值 producer，按拍板回 DAR 5。 */
+    return EDGE_SLAVE_SRC_CLASS_MISMATCH;
 }
 
 static int _group_execute(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
@@ -74,21 +65,27 @@ static int _group_execute(const dcu_698_object_t *obj, uint8_t method_id, const 
     if (!obj || obj->oi < DCU_GROUP_OI_BASE || obj->oi >= DCU_GROUP_OI_BASE + DCU_GROUP_COUNT)
         return EDGE_SLAVE_SRC_NOT_FOUND;
     uint8_t idx = (uint8_t)(obj->oi - DCU_GROUP_OI_BASE);
+    if (method_id == 1) {
+        return dcu_698_group_clear(idx) == 0 ? 0 : EDGE_SLAVE_SRC_TEMPORARY;
+    }
     if (method_id == 3) {
         const dcu_group_member_t *m = (const dcu_group_member_t *)param;
         if (!m) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
         return dcu_698_group_add_member(idx, m) == 0 ? 0 : EDGE_SLAVE_SRC_TEMPORARY;
     }
     if (method_id == 4) {
-        const dcu_group_member_t *m = (const dcu_group_member_t *)param;
-        if (!m) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-        return dcu_698_group_delete_member(idx, m->slot_id, m->tsa_len ? m->tsa : NULL,
-                                           m->tsa_len) == 0
-                   ? 0
-                   : EDGE_SLAVE_SRC_NOT_FOUND;
+        const dcu_group_batch_t *b = (const dcu_group_batch_t *)param;
+        if (!b || (b->count > 0 && !b->items)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+        return dcu_698_group_add_batch(idx, b->items, b->count) == 0 ? 0
+                                                                    : EDGE_SLAVE_SRC_TEMPORARY;
     }
     if (method_id == 5) {
-        return dcu_698_group_clear(idx) == 0 ? 0 : EDGE_SLAVE_SRC_TEMPORARY;
+        const dcu_group_member_t *m = (const dcu_group_member_t *)param;
+        if (!m || m->tsa_len < 2 || m->tsa_len > DCU_GROUP_TSA_MAX)
+            return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+        return dcu_698_group_delete_member(idx, m->tsa, m->tsa_len) == 0
+                   ? 0
+                   : EDGE_SLAVE_SRC_NOT_FOUND;
     }
     return dcu_698_class_defines_method(obj->class_id, method_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
                                                                 : EDGE_SLAVE_SRC_UNDEFINED;
@@ -389,7 +386,7 @@ static dcu_698_object_t g_objects[] = {
     {.oi = 0x2407, .class_id = IC_PULSE, .scope = DCU_OBJ_SINGLETON},
     {.oi = 0x2408, .class_id = IC_PULSE, .scope = DCU_OBJ_SINGLETON},
 
-    /* 2301–2308：Class 23 总加组（A2..A10，M3 加成员/M4 删成员/M5 清空）。 */
+    /* 2301–2308：Class 23 总加组（A2..A10；M1 清空/M3 加一个/M4 批量加/M5 删一个）。 */
 #define GROUP_ROW(v)                                                                       \
     {.oi = (v),                                                                            \
      .class_id = IC_GROUP,                                                                 \
@@ -400,7 +397,7 @@ static dcu_698_object_t g_objects[] = {
      .action_axdr = dcu_698_axdr_action_group,                                             \
      .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4) | BIT(5) | BIT(6) | BIT(7),        \
                    [BYTE(8)] = BIT(8) | BIT(9) | BIT(10)},                                 \
-     .method_mask = {[BYTE(3)] = BIT(3) | BIT(4) | BIT(5)}}
+     .method_mask = {[BYTE(1)] = BIT(1) | BIT(3) | BIT(4) | BIT(5)}}
     GROUP_ROW(OI_GROUP_FIRST),
     GROUP_ROW(OI_GROUP_FIRST + 1),
     GROUP_ROW(OI_GROUP_FIRST + 2),
@@ -411,14 +408,14 @@ static dcu_698_object_t g_objects[] = {
     GROUP_ROW(OI_GROUP_LAST),
 #undef GROUP_ROW
 
-    /* F000/F001/F002：Class 18 文件传输。产品没有文件存储/DFU 激活/校验/回滚来源，
-     * 空掩码让 resolver 按类定义如实回 DAR 5；传输/校验/上传/下载方法没有处理器，
-     * 绝不接收分块、不校验、不激活、不回滚。 */
+    /* F000/F001/F002：Class 18 文件传输。F001 按表 A.11 提供 A2/A3/A4 与 M7..M10；
+     * M7/M8/M9 只操作内存会话（无持久文件存储），M10 无 ESAM/软件镜像来源回 DAR 5。
+     * F000/F002 空掩码：无来源的属性/方法由 resolver 按类定义如实回 DAR 5。 */
     {.oi = OI_FILE_FRAME, .class_id = IC_FILE_TRANSFER, .scope = DCU_OBJ_SINGLETON},
     {.oi = OI_FILE_CHUNK,
      .class_id = IC_FILE_TRANSFER,
      .scope = DCU_OBJ_SINGLETON,
-     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3)},
+     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4)},
      .method = _file_method,
      .read_axdr = dcu_698_axdr_read_file,
      .action_axdr = dcu_698_axdr_action_file,

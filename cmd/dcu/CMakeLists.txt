@@ -21,6 +21,7 @@ add_library(dcu_app_lib STATIC
     dcu_698_devmgr.c
     dcu_698_file.c
     dcu_698_axdr.c
+    dcu_698_file_axdr.c
     dcu_698_scheme_axdr.c
     dcu_698_param.c
     dcu_clock_port.c
@@ -35,6 +36,7 @@ add_library(dcu_app_lib STATIC
     dcu_698_harmonic.c
     dcu_power_quality.c
     dcu_698_group.c
+    dcu_698_group_axdr.c
     dcu_698_comm.c
     dcu_698_report.c
     dcu_router.c

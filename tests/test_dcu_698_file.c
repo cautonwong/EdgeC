@@ -105,7 +105,8 @@ static void test_file_bounds_and_inactive_rejected(void **state) {
 
     /* Inactive session read/write/verify rejected. */
     assert_int_not_equal(dcu_698_file_write_block(0u, blk, 16u), 0);
-    assert_int_not_equal(dcu_698_file_read_block(0u, blk, sizeof(blk), &rd_len), 0);
+    assert_int_equal(dcu_698_file_read_block(0u, blk, sizeof(blk), &rd_len),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH); /* 缺源 → DAR 5 */
     assert_int_not_equal(dcu_698_file_verify(), 0);
 
     /* Invalid start parameters rejected. */
@@ -129,7 +130,7 @@ static void test_file_bounds_and_inactive_rejected(void **state) {
     assert_int_equal(dcu_698_file_write_block(1u, blk, 44u), 0);
 }
 
-static void test_file_encode_axdr_a2_and_a3(void **state) {
+static void test_file_encode_axdr_a3_enum_and_a4_bitmap(void **state) {
     (void)state;
     dcu_698_file_reset();
     fill_pattern_512();
@@ -147,18 +148,33 @@ static void test_file_encode_axdr_a2_and_a3(void **state) {
     assert_int_equal(buf[3], 7u);
     assert_memory_equal(buf + 4, "ota.bin", 7u);
 
-    /* A3 bitmap: 2 blocks, block 0 written (bit 0 = 1), block 1 not written => 0x01. */
+    /* A3 命令结果：enum，1/2 块已写 => 49%。 */
     assert_int_equal(dcu_698_file_encode_attr(0xF001u, 3u, buf, sizeof(buf), &out_len), 0);
+    assert_int_equal(out_len, 2u);
+    assert_int_equal(buf[0], DLT698_TAG_ENUM);
+    assert_int_equal(buf[1], (1u * 99u) / 2u);
+
+    /* A4 传输块状态字：2 比特，块 0 已写 => bit0 在字节最高位 0x80。 */
+    assert_int_equal(dcu_698_file_encode_attr(0xF001u, 4u, buf, sizeof(buf), &out_len), 0);
     assert_int_equal(out_len, 3u);
     assert_int_equal(buf[0], 0x04u);
     assert_int_equal(buf[1], 2u);
-    assert_int_equal(buf[2], 0x01u);
+    assert_int_equal(buf[2], 0x80u);
 
-    /* Write block 1 => bitmap becomes 0x03. */
+    /* 写块 1 => A3 100，A4 bit0|bit1 => 0xC0。 */
     assert_int_equal(dcu_698_file_write_block(1u, s_payload_512 + 256u, 256u), 0);
     assert_int_equal(dcu_698_file_encode_attr(0xF001u, 3u, buf, sizeof(buf), &out_len), 0);
-    assert_int_equal(out_len, 3u);
-    assert_int_equal(buf[2], 0x03u);
+    assert_int_equal(buf[0], DLT698_TAG_ENUM);
+    assert_int_equal(buf[1], DCU_FILE_RES_OK);
+    assert_int_equal(dcu_698_file_encode_attr(0xF001u, 4u, buf, sizeof(buf), &out_len), 0);
+    assert_int_equal(buf[2], 0xC0u);
+
+    /* 无会话时 A4 是空 bit-string，不伪造块状态。 */
+    dcu_698_file_reset();
+    assert_int_equal(dcu_698_file_encode_attr(0xF001u, 4u, buf, sizeof(buf), &out_len), 0);
+    assert_int_equal(out_len, 2u);
+    assert_int_equal(buf[0], 0x04u);
+    assert_int_equal(buf[1], 0u);
 
     /* Unknown OI and unknown attr return expected DARs. */
     assert_int_equal(dcu_698_file_encode_attr(0x4300u, 2u, buf, sizeof(buf), &out_len),
@@ -211,7 +227,7 @@ int main(void) {
         cmocka_unit_test(test_file_idempotent_overwrite_and_tamper_fail),
         cmocka_unit_test(test_file_missing_block_and_unwritten_read_rejected),
         cmocka_unit_test(test_file_bounds_and_inactive_rejected),
-        cmocka_unit_test(test_file_encode_axdr_a2_and_a3),
+        cmocka_unit_test(test_file_encode_axdr_a3_enum_and_a4_bitmap),
         cmocka_unit_test(test_file_dfu_ports_uninjected_return_dar5),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

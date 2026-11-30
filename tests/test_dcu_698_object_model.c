@@ -813,24 +813,24 @@ static void test_class19_devmgr_rows_are_empty(void **state) {
     dcu_inventory_destroy(&inv);
 }
 
-static void test_class23_group_rows_are_empty(void **state) {
+static void test_class23_group_rows_contract(void **state) {
     (void)state;
     dcu_inventory_t inv;
     dcu_poller_t poller;
     init_model(&inv, &poller);
 
-    /* 表190：Class 23 定义 A1..A18、方法 1..5；2301..2308 接入 A2..A10 与 M3/M4/M5。 */
+    /* 表190：Class 23 定义 A1..A18、方法 1..5；2301..2308 接入 A2..A10 与 M1/M3/M4/M5。 */
     const uint8_t grp_attrs[] = {2, 3, 4, 5, 6, 7, 8, 9, 10};
-    const uint8_t grp_methods[] = {3, 4, 5};
+    const uint8_t grp_methods[] = {1, 3, 4, 5};
     for (uint16_t oi = 0x2301; oi <= 0x2308; oi++) {
         const dcu_698_object_t *obj = dcu_698_find(oi);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, 23);
         assert_mask_matches(obj->attr_mask, grp_attrs, 9);
-        assert_mask_matches(obj->method_mask, grp_methods, 3);
-        assert_int_equal(dcu_698_call(MK_OMD(oi, 1), NULL, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
+        assert_mask_matches(obj->method_mask, grp_methods, 4);
+        assert_int_equal(dcu_698_call(MK_OMD(oi, 1), NULL, NULL), 0);
         assert_int_equal(dcu_698_call(MK_OMD(oi, 2), NULL, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
-        assert_int_equal(dcu_698_call(MK_OMD(oi, 5), NULL, NULL), 0);
+        assert_int_equal(dcu_698_call(MK_OMD(oi, 5), NULL, NULL), EDGE_SLAVE_SRC_TYPE_MISMATCH);
         assert_int_equal(dcu_698_call(MK_OMD(oi, 6), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     }
 
@@ -845,16 +845,16 @@ static void test_class18_file_rows_are_empty(void **state) {
     init_model(&inv, &poller);
 
     /* 表175/表A.11：Class 18 定义 A1..A3、方法 1..8；F000 另有 A4/A5，
-     * F001/F002 另有 A4，F001 另有方法 9/10。产品没有文件传输/DFU 来源。 */
+     * F001/F002 另有 A4，F001 另有方法 9/10。F001 的 A2/A3/A4 有内存会话来源。 */
     static const uint16_t ois[] = {0xF000, 0xF001, 0xF002};
     for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
         const dcu_698_object_t *obj = dcu_698_find(ois[i]);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, 18);
-        static const uint8_t k_chunk_attr[] = {2, 3};
+        static const uint8_t k_chunk_attr[] = {2, 3, 4};
         static const uint8_t k_chunk_meth[] = {7, 8, 9, 10};
         if (ois[i] == 0xF001) {
-            assert_mask_matches(obj->attr_mask, k_chunk_attr, 2);
+            assert_mask_matches(obj->attr_mask, k_chunk_attr, 3);
             assert_mask_matches(obj->method_mask, k_chunk_meth, 4);
         } else {
             assert_mask_matches(obj->attr_mask, NULL, 0);
@@ -866,12 +866,13 @@ static void test_class18_file_rows_are_empty(void **state) {
                              EDGE_SLAVE_SRC_CLASS_MISMATCH);
         }
     }
-    /* F001 M7/M8/M9 无参数 → DAR 7；M10 无会话 → 未找到。 */
+    /* 直接对象层调用跳过 A-XDR 解码：M7/M8/M9 无参数 → DAR 7；M10 无来源 → DAR 5。 */
     for (uint8_t method = 7; method <= 9; method++) {
         assert_int_equal(dcu_698_call(MK_OMD(0xF001, method), NULL, NULL),
                          EDGE_SLAVE_SRC_TYPE_MISMATCH);
     }
-    assert_int_equal(dcu_698_call(MK_OMD(0xF001, 10), NULL, NULL), EDGE_SLAVE_SRC_NOT_FOUND);
+    assert_int_equal(dcu_698_call(MK_OMD(0xF001, 10), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0xF001, 11), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF000, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF002, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
@@ -964,7 +965,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_class12_pulse_row_is_empty, setup, teardown),
         cmocka_unit_test_setup_teardown(test_class25_26_comm_rows, setup, teardown),
         cmocka_unit_test_setup_teardown(test_class19_devmgr_rows_are_empty, setup, teardown),
-        cmocka_unit_test_setup_teardown(test_class23_group_rows_are_empty, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_class23_group_rows_contract, setup, teardown),
         cmocka_unit_test_setup_teardown(test_class18_file_rows_are_empty, setup, teardown),
         cmocka_unit_test_setup_teardown(test_class7_event_rows_are_empty, setup, teardown),
         cmocka_unit_test_setup_teardown(test_reset_returns_to_uninitialized, setup, teardown),

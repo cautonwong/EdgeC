@@ -608,6 +608,7 @@ static iems_north_ctx_t g_north_ctx;
 static int g_north_bus_id;
 static uint32_t g_north_slave_id;
 static bool g_north_started;
+static unsigned g_north_cmd_seq;
 
 static int _north_publish(void *ctx, const char *topic, const uint8_t *payload, size_t len) {
     (void)topic;
@@ -689,6 +690,8 @@ static void _north_setup(void) {
     g_north_ctx.north = &g_north_mgr;
     g_north_ctx.submit_control = _north_submit;
     g_north_ctx.route_for_tag = _north_route;
+    g_north_ctx.downlink_token = "pty-token";
+    g_north_cmd_seq = 0;
     northbound_mgr_set_north_source(&g_north_mgr, iems_north_source_ops(), &g_north_ctx);
 
     assert_int_equal(northbound_mgr_start(&g_north_mgr), 0);
@@ -725,7 +728,13 @@ static void _north_teardown(void) {
 }
 
 static void _north_inject(void) {
-    const char *frame = "{\"p\":\"VOLTAGE_PHASE_A\",\"v\":220.1}";
+    /* 每次注入一个新命令 ID：本用例要的是连续多条独立下行，不是重复帧。 */
+    char frame[160];
+    int n = snprintf(frame, sizeof(frame),
+                     "{\"p\":\"VOLTAGE_PHASE_A\",\"v\":220.1,\"id\":\"pty-%u\","
+                     "\"token\":\"pty-token\"}",
+                     ++g_north_cmd_seq);
+    assert_true(n > 0 && (size_t)n < sizeof(frame));
     assert_int_equal(iems_north_source_ops()->on_downlink(&g_north_ctx, "spBv1.0/G/NCMD/N1",
                                                           (const uint8_t *)frame, strlen(frame)),
                      0);

@@ -94,8 +94,8 @@ done
 
 `cmd/dcu/main.c` 先创建节点，再在 `main` 里补齐总线、执行器与 API：
 
-1. 创建节点 `_create_dcu_node`（`cmd/dcu/main.c:122`），进入 `dcu_node_create_in`（`cmd/dcu/dcu_node.c:324`）。
-2. `dcu_node_create_in` 内部创建 DataHub、SQLite、事件对象、轮询器、698 路由（`cmd/dcu/dcu_node.c:348-477`）。
+1. 创建节点 `_create_dcu_node`（`cmd/dcu/main.c:122`），进入 `dcu_node_create_in`（`cmd/dcu/dcu_node.c:325`）。
+2. `dcu_node_create_in` 内部创建 DataHub、SQLite、事件对象、轮询器、698 路由（`cmd/dcu/dcu_node.c:350-470`）。
 3. `main` 继续注入驱动表、总线源、仲裁器、驱动运行时、总线编排器、IO 池与 `edge_api`（`cmd/dcu/main.c:142-176`）。
 4. 启动 `dcu_node`、心跳与自退出定时器，再运行总线与 `edge_service`（`cmd/dcu/main.c:199-211`）。
 
@@ -129,7 +129,7 @@ ctest --test-dir build --output-on-failure
 
 脚本 `./build.sh` 使用 Debug，并传入 `-DENABLE_UI=ON`；真实选项是 `ENABLE_WEB_BUILD`，默认就是 ON，所以 Web 构建并没有被脚本关掉（`build.sh:54`、`CMakeLists.txt:16`）。脚本还会编译 `rehab_companion.wasm`，并运行部分架构门禁。
 
-打包用 CPack，产物是 TGZ 与 DEB（`CMakeLists.txt:290-300`）。安装规则不统一：只有 DCU 调用 `install_edge_product`（`cmd/dcu/CMakeLists.txt:131`）；IEMS 直接安装二进制（`cmd/iems/CMakeLists.txt:173`、`:202`）；SmartBox 没有安装规则。
+打包用 CPack，产物是 TGZ 与 DEB（`CMakeLists.txt:290-300`）。安装规则不统一：只有 DCU 调用 `install_edge_product`（`cmd/dcu/CMakeLists.txt:133`）；IEMS 直接安装二进制（`cmd/iems/CMakeLists.txt:173`、`:202`）；SmartBox 没有安装规则。
 
 生产部署是 Docker 镜像（`docker/Dockerfile.prod:71-72`）。仓库内没有 systemd 单元。
 
@@ -153,7 +153,7 @@ ctest --test-dir build --output-on-failure
 | 不能只构建一个产品 | `CMakeLists.txt:271-273` | 构建时间与二开隔离变差 |
 | `build.sh` 选项错误 | `build.sh:54`、`CMakeLists.txt:16` | 守护进程构建仍依赖 npm |
 | 生产配置要求 cmocka | `CMakeLists.txt:37` | 生产环境多一个测试依赖 |
-| 安装规则不一致 | `cmd/dcu/CMakeLists.txt:131`、`cmd/iems/CMakeLists.txt:173`、`cmd/smart_box/CMakeLists.txt` 末尾 | 打包产物不一致 |
+| 安装规则不一致 | `cmd/dcu/CMakeLists.txt:133`、`cmd/iems/CMakeLists.txt:173`、`cmd/smart_box/CMakeLists.txt` 末尾 | 打包产物不一致 |
 | 设备路径硬编码 | `cmd/dcu/main.c:96`、`cmd/iems/iems_app_runtime.c:160`、`:171-174` | 部署不可移植 |
 | 演示程序进入安装 | `cmd/nexus_lab/CMakeLists.txt:16` | 交付面混入演示物 |
 | 死目标 | `adapters/stream_algo/CMakeLists.txt`、`modules/edge_security_policy/CMakeLists.txt` | 生产无链接消费者，见 D-07 |

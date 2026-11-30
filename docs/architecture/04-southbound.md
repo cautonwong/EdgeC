@@ -73,12 +73,12 @@
 以 DCU 698 OI 8000 遥控 ACTION 跳合闸为例：
 
 1. 从站接收 ACTION（`cmd/dcu/dcu_north_adapter.c:58`）。
-2. 698 对象模型分派到控制方法（`cmd/dcu/dcu_698_object_model.c:920`、`cmd/dcu/dcu_698_class_control.c:11`）。
-3. 控制 sink 检查在线状态与 OI 白名单，发领域事件，然后自己拼 645 控制帧（`cmd/dcu/dcu_node.c:694-744`）。
-4. 用 `edge_api_raw_io` 下发预拼帧，回调传 NULL（`cmd/dcu/dcu_node.c:747`、`modules/edge_api/src/edge_api.c:149`）。
+2. 698 对象模型分派到控制方法（`cmd/dcu/dcu_698_object_model.c:921`、`cmd/dcu/dcu_698_class_control.c:11`）。
+3. 控制 sink 检查在线状态与 OI 白名单，发领域事件，然后自己拼 645 控制帧（`cmd/dcu/dcu_node.c:696-744`）。
+4. 用 `edge_api_raw_io` 下发预拼帧，回调传 NULL（`cmd/dcu/dcu_node.c:749`、`modules/edge_api/src/edge_api.c:149`）。
 5. `req_raw_io` 复制预拼帧，收到第一块 RX 就判定完成（`modules/edge_io/src/requests/req_raw_io.c:16`、`:29-37`、`:45`）。
 
-这条路径绕过了 DLT645 驱动的 `encode_write`、点表缩放、元数据与响应校验。`cmd/dcu/dcu_node.c:747` 的回调是 NULL，返回 0 只代表提交成功，不代表设备执行成功。这是 D-18。
+这条路径绕过了 DLT645 驱动的 `encode_write`、点表缩放、元数据与响应校验。`cmd/dcu/dcu_node.c:749` 的回调是 NULL，返回 0 只代表提交成功，不代表设备执行成功。这是 D-18。
 
 ## 7. 编解码器与协议边界
 
@@ -127,7 +127,7 @@
 
 | 编号 | 问题 | 证据 |
 |---|---|---|
-| D-18 | DCU 控制帧绕过驱动与响应校验，提交成功即返回成功 | `cmd/dcu/dcu_node.c:726-747`；`req_raw_io.c:29-37` |
+| D-18 | DCU 控制帧绕过驱动与响应校验，提交成功即返回成功 | `cmd/dcu/dcu_node.c:726-749`；`req_raw_io.c:29-37` |
 | D-19 | `net_buf_alloc` 超时是假的；所有者审计未实现 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260` |
 | D-20 | 从站写 ACL 恒真 | `modules/edge_io/src/engines/slave_engine.c:38-42` |
 | D-06 | 协议 ID 门禁只检查名字，裸数字与类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71` |

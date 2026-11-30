@@ -9,10 +9,8 @@
 
 #include "dcu_comm_info.h"
 #include "dcu_698_comm.h"
-#include "dcu_698_file.h"
 #include "dcu_698_appconn.h"
 #include "dcu_698_devmgr.h"
-#include "dcu_698_group.h"
 #include "dcu_698_object_internal.h"
 #include "dcu_698_param.h"
 #include "dcu_698_stat.h"
@@ -515,51 +513,6 @@ static int _accept_discovery_action(uint32_t omd, const uint8_t *axdr, size_t ax
     return EDGE_SLAVE_SRC_UNDEFINED;
 }
 
-static int _take_group_tsa(axdr_cursor_t *c, uint8_t tsa[DCU_GROUP_TSA_MAX], uint8_t *tsa_len) {
-    const uint8_t *p = NULL;
-    if (!_take(c, 2, &p)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    if (p[0] != AXDR_TAG_TSA && p[0] != DLT698_TAG_OCTET_STRING)
-        return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    uint8_t len = p[1];
-    if (len < 2 || len > DCU_GROUP_TSA_MAX) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    const uint8_t *bytes = NULL;
-    if (!_take(c, len, &bytes)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    memcpy(tsa, bytes, len);
-    *tsa_len = len;
-    return 0;
-}
-
-static int _accept_group_action(uint32_t omd, uint8_t method, const uint8_t *axdr, size_t axdr_len) {
-    if (method == 5) {
-        if (!axdr || axdr_len == 0 || axdr[0] != DLT698_TAG_NULL ||
-            !_time_tag_absent(axdr, 1, axdr_len)) {
-            return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-        }
-        return dcu_698_call(omd, NULL, NULL);
-    }
-    if (!axdr || axdr_len == 0 || axdr_len > UINT16_MAX) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    axdr_cursor_t c = {.p = axdr, .len = axdr_len, .off = 0};
-    dcu_group_member_t member;
-    memset(&member, 0, sizeof(member));
-    int rc = 0;
-    if (method == 3) {
-        rc = _take_head(&c, DLT698_TAG_STRUCTURE, 3);
-        if (rc == 0) rc = _take_group_tsa(&c, member.tsa, &member.tsa_len);
-        if (rc == 0) rc = _take_u8(&c, DLT698_TAG_ENUM, &member.calc_flag);
-        if (rc == 0) rc = _take_u8(&c, DLT698_TAG_ENUM, &member.add_sub_flag);
-        if (rc == 0 && (member.calc_flag > 1 || member.add_sub_flag > 1)) {
-            rc = EDGE_SLAVE_SRC_TYPE_MISMATCH;
-        }
-    } else if (method == 4) {
-        rc = _take_group_tsa(&c, member.tsa, &member.tsa_len);
-    } else {
-        return EDGE_SLAVE_SRC_CLASS_MISMATCH;
-    }
-    if (rc != 0) return rc;
-    if (!_time_tag_absent(axdr, c.off, c.len)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    return dcu_698_call(omd, &member, NULL);
-}
-
 bool dcu_698_axdr_handles_action_oi(uint16_t oi) {
     const dcu_698_object_t *obj = dcu_698_find(oi);
     if (obj && obj->action_axdr) return true;
@@ -568,55 +521,6 @@ bool dcu_698_axdr_handles_action_oi(uint16_t oi) {
            oi == OI_RULE_LIBRARY || (oi >= 0x5000 && oi <= 0x5007);
 }
 
-static int _take_u32(axdr_cursor_t *c, uint32_t *out) {
-    const uint8_t *p = NULL;
-    if (!_take(c, 5, &p) || p[0] != DLT698_TAG_DOUBLE_LONG_UNSIGNED) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    *out = ((uint32_t)p[1] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 8) | p[4];
-    return 0;
-}
-
-static int _take_bytes(axdr_cursor_t *c, uint8_t tag, uint8_t *dst, size_t cap, uint16_t *n) {
-    const uint8_t *p = NULL;
-    if (!_take(c, 2, &p) || p[0] != tag) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    size_t l = p[1];
-    if (l == 0x81u || l == 0x82u) {
-        const uint8_t *e = NULL;
-        size_t w = l - 0x80u;
-        if (!_take(c, w, &e)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-        l = (w == 1) ? e[0] : (size_t)((e[0] << 8) | e[1]);
-    } else if (l > 0x7Fu) {
-        return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    }
-    if (l > cap || !_take(c, l, &p)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    if (l > 0) memcpy(dst, p, l);
-    *n = (uint16_t)l;
-    return 0;
-}
-
-static int _decode_file_op(uint8_t method, const uint8_t *buf, size_t len, dcu_file_op_t *op) {
-    axdr_cursor_t c = {.p = buf, .len = len, .off = 0};
-    uint16_t n = 0;
-    int rc = 0;
-    memset(op, 0, sizeof(*op));
-    if (!buf) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    if (method == 7) {
-        rc = _take_head(&c, DLT698_TAG_STRUCTURE, 4);
-        if (rc == 0) rc = _take_bytes(&c, DLT698_TAG_VISIBLE_STRING, (uint8_t *)op->name, sizeof(op->name) - 1u, &n);
-        if (rc == 0) rc = _take_u32(&c, &op->total);
-        if (rc == 0) rc = _take_u16(&c, DLT698_TAG_LONG_UNSIGNED, &op->block);
-        if (rc == 0) rc = _take_u32(&c, &op->crc32);
-    } else if (method == 8) {
-        rc = _take_head(&c, DLT698_TAG_STRUCTURE, 2);
-        if (rc == 0) rc = _take_u16(&c, DLT698_TAG_LONG_UNSIGNED, &op->idx);
-        if (rc == 0) rc = _take_bytes(&c, DLT698_TAG_OCTET_STRING, op->data, sizeof(op->data), &op->len);
-    } else if (method == 9) {
-        rc = _take_u16(&c, DLT698_TAG_LONG_UNSIGNED, &op->idx);
-    } else {
-        rc = (c.len > 0 && buf[0] == DLT698_TAG_NULL && _take(&c, 1, NULL)) ? 0 : EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    }
-    if (rc != 0) return rc;
-    return _time_tag_absent(buf, c.off, c.len) ? 0 : EDGE_SLAVE_SRC_TYPE_MISMATCH;
-}
 
 int dcu_698_axdr_read_stat(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
                            size_t *len) {
@@ -631,25 +535,6 @@ int dcu_698_axdr_action_stat(const dcu_698_object_t *obj, uint32_t omd, const ui
     int rc = dcu_698_stat_decode_op((uint16_t)(omd >> 16), (uint8_t)((omd >> 8) & 0xFF), axdr, len,
                                     &op);
     return rc == 0 ? dcu_698_call(omd, &op, NULL) : rc;
-}
-
-int dcu_698_axdr_read_group(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
-                            size_t *len) {
-    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-    if (attr_id < 2 || attr_id > 10) {
-        return dcu_698_class_defines_attr(IC_GROUP, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                             : EDGE_SLAVE_SRC_UNDEFINED;
-    }
-    return dcu_698_group_encode_attr((uint8_t)(obj->oi - DCU_GROUP_OI_BASE), attr_id, buf, cap,
-                                     len) == 0
-               ? 0
-               : EDGE_SLAVE_SRC_TEMPORARY;
-}
-
-int dcu_698_axdr_action_group(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
-                              size_t len) {
-    (void)obj;
-    return _accept_group_action(omd, (uint8_t)((omd >> 8) & 0xFF), axdr, len);
 }
 
 int dcu_698_axdr_read_devmgr(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
@@ -672,24 +557,6 @@ int dcu_698_axdr_action_devmgr(const dcu_698_object_t *obj, uint32_t omd, const 
         return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     }
     return dcu_698_call(omd, NULL, NULL);
-}
-
-int dcu_698_axdr_read_file(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
-                           size_t *len) {
-    uint8_t fa = (uint8_t)((oad >> 8) & 0xFF);
-    if (!dcu_mask_test(obj->attr_mask, fa)) {
-        return dcu_698_oi_defines_attr(obj->oi, obj->class_id, fa) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                                   : EDGE_SLAVE_SRC_UNDEFINED;
-    }
-    return dcu_698_file_encode_attr(obj->oi, fa, buf, cap, len);
-}
-
-int dcu_698_axdr_action_file(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
-                             size_t len) {
-    (void)obj;
-    static dcu_file_op_t file_op;
-    int rc = _decode_file_op((uint8_t)((omd >> 8) & 0xFF), axdr, len, &file_op);
-    return rc == 0 ? dcu_698_call(omd, &file_op, NULL) : rc;
 }
 
 int dcu_698_axdr_read_comm(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,

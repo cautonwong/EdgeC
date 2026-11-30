@@ -1637,7 +1637,7 @@ static void test_slave_class23_group_dar(void** state) {
 
     uint8_t* payload = NULL;
     uint8_t svc = 0;
-    /* M1/M2 回 DAR 5；M3/M4 空参回 DAR 7；M5 清空回 DAR 0。 */
+    /* M1 NULL 清空回 DAR 0；M2 无产品语义回 DAR 5；M3/M4/M5 空参形状错回 DAR 7。 */
     for (uint8_t method = 1; method <= 5; method++) {
         uint8_t action_2301[9] = {0x07, 0x01, 0x05, 0x23, 0x01, method, 0x00, 0x00, 0x00};
         net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1645,10 +1645,10 @@ static void test_slave_class23_group_dar(void** state) {
         assert_int_equal(run_slave_apdu(action_2301, sizeof(action_2301), &src, NULL, out), 0);
         decode_payload(out, &payload, &svc);
         assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-        uint8_t want_dar = (method == 5)
+        uint8_t want_dar = (method == 1)
                                ? DLT698_DAR_SUCCESS
-                               : (method == 3 || method == 4) ? DLT698_DAR_TYPE_MISMATCH
-                                                              : DLT698_DAR_OBJECT_CLASS_MISMATCH;
+                               : (method == 2) ? DLT698_DAR_OBJECT_CLASS_MISMATCH
+                                               : DLT698_DAR_TYPE_MISMATCH;
         assert_int_equal(payload[4], want_dar);
         net_buf_unref(out);
     }
@@ -1712,7 +1712,8 @@ static void test_slave_class18_file_dar(void** state) {
     assert_product_get_dar(get_f000_a1, sizeof(get_f000_a1), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_f000_a5, sizeof(get_f000_a5), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_f000_a6, sizeof(get_f000_a6), DLT698_DAR_DENIED);
-    assert_product_get_dar(get_f001_a4, sizeof(get_f001_a4), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    /* F001 A4 是传输块状态字（有来源）；F002 A4 仍无来源 → DAR 5。 */
+    assert_product_get_dar(get_f001_a4, sizeof(get_f001_a4), 0xFF);
     assert_product_get_dar(get_f001_a5, sizeof(get_f001_a5), DLT698_DAR_DENIED);
     assert_product_get_dar(get_f002_a4, sizeof(get_f002_a4), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_f003_a2, sizeof(get_f003_a2), DLT698_DAR_DENIED);
@@ -1740,8 +1741,8 @@ static void test_slave_class18_file_dar(void** state) {
         net_buf_unref(out);
     }
 
-    /* F001 的 OI 方法 9/10 已计入 resolver 定义并进 ACL：ACTION 回 DAR 5；
-     * F000/F002 没有 9/10，ACL 先回 DAR 3。 */
+    /* F001 的 OI 方法 9/10 已计入 resolver 定义并进 ACL：NULL 参数不是标准结构 →
+     * DAR 7；F000/F002 没有 9/10，ACL 先回 DAR 3。 */
     static const uint8_t action_f001_9[] = {0x07, 0x01, 0x05, 0xF0, 0x01,
                                             0x09, 0x00, 0x00, 0x00};
     net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1759,7 +1760,7 @@ static void test_slave_class18_file_dar(void** state) {
     assert_int_equal(run_slave_apdu(action_f001_10, sizeof(action_f001_10), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-    assert_int_equal(payload[4], DLT698_DAR_OBJECT_NOT_FOUND);
+    assert_int_equal(payload[4], DLT698_DAR_TYPE_MISMATCH);
     net_buf_unref(out);
 
     static const uint8_t action_f000_9[] = {0x07, 0x01, 0x05, 0xF0, 0x00,

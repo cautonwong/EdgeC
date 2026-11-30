@@ -13,7 +13,8 @@
 extern "C" {
 #endif
 
-/* F001 M7..M10 的类型化参数：M7 {name,total,block,crc32}、M8 {idx,data}、M9 idx、M10 NULL。 */
+/* F001 M7..M10 的类型化参数：M7 {文件信息, 块大小, 校验}、M8 {idx,data}、
+ * M9 {idx}、M10 软件比对（只校验形状，不保留字段）；M9 应答块数据写 data/len。 */
 typedef struct {
     char name[64];
     uint32_t total;
@@ -22,6 +23,9 @@ typedef struct {
     uint16_t idx;
     uint16_t len;
     uint8_t data[256];
+    uint8_t check_type;
+    uint16_t check_len;
+    uint8_t check_val[32];
 } dcu_file_op_t;
 
 int dcu_north_resolve_axdr(void *ctx, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
@@ -36,6 +40,18 @@ int dcu_698_axdr_read_devmgr(const dcu_698_object_t *obj, uint32_t oad, uint8_t 
 int dcu_698_axdr_action_devmgr(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
 int dcu_698_axdr_read_file(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
 int dcu_698_axdr_action_file(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
+
+/**
+ * @brief 取走 F001 M9 暂存的 ACTION 应答 Data（structure(1){octet-string}）。
+ *
+ * 驱动在 `accept_action` 返回 0 后调用；OMD 不匹配或无暂存数据时返回 0 且
+ * `*len = 0`。缓冲不够返回 EDGE_SLAVE_SRC_TYPE_MISMATCH，驱动按失败 DAR 回，
+ * 绝不静默丢块数据。
+ */
+int dcu_698_axdr_take_action_result(uint32_t omd, uint8_t *buf, size_t cap, size_t *len);
+
+/** @brief `edge_slave_source_ops_t.action_result` 端口形状；北向适配器直接注册。 */
+int dcu_698_axdr_action_result(void *ctx, uint32_t omd, uint8_t *buf, size_t cap, size_t *len);
 int dcu_698_axdr_read_comm(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
 int dcu_698_axdr_write_comm(const dcu_698_object_t *obj, uint32_t oad, const uint8_t *axdr, size_t len);
 

@@ -172,12 +172,12 @@ A.9 控制族的 8 个 OI（`0x8001` A2..A5 只读、`0x8100/8101/8102/8103` A2 
 | 15 累加平均 | read | `dcu_698_stat.c`；2110–2114 同上（A2 + M1/M3/M4）；未配置条目返回空数组 |
 | 16 极值工具 | read | `dcu_698_stat.c`；2120–2124 同上（A2 + M1/M3/M4）；`_class_max_method` 按表 171 修正为 4 |
 | 17 显示 | DAR | F300/F301 对象行（`dcu_698_object_model.c`，IC_DISPLAY=17，空掩码）并进 ACL（`dcu_698_appconn.c`，属性 2..4 只读、方法 1..6）；无显示配置来源 → resolver DAR 5/4、主站未广告属性先 DAR 3；方法与 SET 不伪造成功；见 `docs/evidence/DCU-D5-06/` |
-| 18 文件传输 | DAR | F000/F001/F002 对象行（`dcu_698_object_model.c`，IC_FILE_TRANSFER=18，空掩码；`k_oi_max_attr` 登记 F000 A1..A5、F001/F002 A1..A4）并进 ACL（`dcu_698_appconn.c`：F000 A1..A5、F001/F002 A1..A4 只读，F000/F002 方法 1..8、F001 方法 1..10）；无文件传输/DFU 来源 → resolver 对已定义属性与方法回 DAR 5、类/OI 未定义回 DAR 4；F001 方法 9/10 已广告，主站 ACTION 回 DAR 5；SET 回 DAR 3；不伪造传输结果；见 `docs/evidence/DCU-D4-06/` |
+| 18 文件传输 | read/DAR | F000/F002 对象行空掩码；F001（`dcu_698_object_model.c`，IC_FILE_TRANSFER=18）广告 A2/A3/A4 与 M7..M10：A3 命令结果 enum、A4 传输块状态字 bit-string（MSB-first），M7/M8/M9 操作内存会话（M9 应答经 `action_result` 端口带 structure{块数据}），M10 软件比对无 ESAM/软件镜像来源 DAR 5；F000/F002 与 F001 无来源属性/方法回 DAR 5/4，SET DAR 3；无持久文件存储/DFU；见 `docs/evidence/DCU-AUDIT-02/` |
 | 19 设备管理 | DAR | 4300/4307–4309 对象行（`dcu_698_object_model.c`，IC_DEVICE_MGMT=19，空掩码）并进 ACL（`dcu_698_appconn.c`，A1..A10 只读、方法 1..6）；无设备描述/版本/复位/初始化端口 → resolver 对表178 定义的 A1..A10 回 DAR 5、A11 回 DAR 4；方法 1..6 回 DAR 5（绝不执行复位/数据初始化/恢复出厂/事件初始化/需量初始化）；4307..4309 的 127..129 已计入定义并进入 ACL，主站 ACTION 回 DAR 5；SET 回 DAR 3；见 `docs/evidence/DCU-D4-04/` |
 | 20 应用连接 | A2 only（ACL） | `dcu_698_appconn.c` + 驱动 `_acl_load/_acl_parse`；A3/A4/A5 与方法 1/2 无 0x4400 对象行与 ACL；0x4400 例外见 §4.1 |
 | 21 ESAM | DAR | OI `F100`（表184；F101 是 Class 8 安全模式参数，不是本类实例）：对象行空掩码并进 ACL（A1..A15 只读、方法 1..12）。产品没有 ESAM 硬件/会话来源，软件 ESAM 模拟只保留 C API；resolver 对 A1..A15 回 DAR 5、A16 回 DAR 4；方法 1..12 回 DAR 5（698 面不执行复位/读取/密钥/证书/钱包/红外认证）；SET 回 DAR 3；不返回序列号/版本/会话/MAC；见 `docs/evidence/DCU-D4-07/` |
 | 22 输入输出 | read/DAR | 目录 F200..F20C 的 13 个 OI 都有对象行（`dcu_698_object_model.c`，IC_PERIPHERAL、SINGLETON）并进 ACL（`dcu_698_appconn.c`）；A.12 只读属性如实广告：A2 全部，F203/F204/F206/F20C 加 A4，F209 加 A5/A6；无端口配置来源 → resolver：已广告属性 DAR 2、类定义未广告 DAR 5、类未定义 DAR 4（主站对未广告属性先被 ACL 拒，回 DAR 3）；SET 回 DAR 3；A.12 的 OI 专属方法 127/128 已计入定义（resolver DAR 5、未实现；主站 ACTION 因 ACL 无方法回 DAR 3） |
-| 23 总加组 | DAR | 2301–2308 对象行（`dcu_698_object_model.c`，IC_GROUP=23，空掩码）并进 ACL（`dcu_698_appconn.c`，A1..A18 只读、方法 1..5）；无总加组配置/总加值/滑差/功控来源 → resolver 对表190 定义的 A1..A18 回 DAR 5、A19 回 DAR 4；方法 1..5 回 DAR 5（绝不执行清空/添加/删除/执行）；SET 回 DAR 3；不伪造总加值、滑差或轮次；见 `docs/evidence/DCU-D4-09/` |
+| 23 总加组 | config + DAR | 2301–2308 对象行（`dcu_698_object_model.c`，IC_GROUP=23，`attr_mask` A2..A10、`method_mask` M1/M3/M4/M5）并进 ACL（`dcu_698_appconn.c`，A1..A18 只读、方法 1..5）；`dcu_698_group.c` + `dcu_698_group_axdr.c` 实现表191 A2 标准配置单元 {TSA, 总加标志 0 正/1 反, 运算符 0 加/1 减} 与表192 M1 清空(NULL)/M3 加一个/M4 原子批量加/M5 按 TSA 删一个；组容量 16，溢出 DAR 2（偏差 D-AUDIT-03-1）；A3..A10 无总加值 producer 回 DAR 5，A1/A11..A18 回 DAR 5、A19 回 DAR 4；M2 回 DAR 5；SET 回 DAR 3；不伪造总加值、滑差或轮次；见 `docs/evidence/DCU-AUDIT-03/` |
 | 24 分项事件 | full（3000/3005）/ DAR（300B） | `dcu_698_class_event.c`；3000/3005 实现 A2/A3/A4/A6/A11/A12/A14；300B（无功需量超限）是空掩码对象行（不挂实例），并进 ACL（A5..A9 只读、0 方法）：GET A5..A9 越过 ACL 到 resolver 回 DAR 5、A15 未广告主站先回 DAR 3（resolver 回 DAR 4），SET 回 DAR 3；无事件引擎不伪造记录；其余 Class 24 OI 仍无对象行（resolver DAR 6，主站 ACL DAR 3）；见 `docs/evidence/DCU-D3-08c/` |
 | 25 无线公网通信 | DAR | 4500/4501 对象行（`dcu_698_object_model.c`，`IC_WIRELESS_PUBLIC`=25，空掩码）并进 ACL（`dcu_698_appconn.c`，A1..A11 只读、方法 1）；产品没有 APN/ICCID/IMSI/SIM 号码/信号强度来源 → resolver 对表196 定义的 A1..A11 回 DAR 5、A12 回 DAR 4；主站未在 ACL 先 DAR 3；方法与 SET 不伪造成功；见 `docs/evidence/DCU-D4-10/` |
 | 26 以太网通信 | DAR + 只读 MAC | 4510–4517 对象行（`IC_ETHERNET`=26）；4510 A5 是唯一有来源的属性（`dcu_comm_info.c` 读平台第一个物理单播以太网口的 MAC：type=1、无 wireless/ 与 bridge/、有总线 device 链接），A1..A4 与 4511–4517 的 A5 回 DAR 5、A6 回 DAR 4；ACL A1..A5 只读、方法 1；平台没有符合判据的以太网口（含容器 veth）时 A5 也回 DAR 5，不伪造；见 `docs/evidence/DCU-D4-10/` |
@@ -340,7 +340,7 @@ reset 时清空；4510 A5 编码成 octet-string，其余类定义属性在 reso
 - 对象表 26 类全部落点、ACL 覆盖所有已发布 OI、scope 产生真实寻址行为。
 - Class 7 事件对象、Class 12/14/15/16/17/18/19/25/26 的处理器。
 - 控制执行 129/130/131 与继电器/功控真实来源（D4-02 后续）。
-- Class 23 总加组（D4-09）的对象/处理器；Class 25/26 已落只读 DAR 骨架与 4510 的
-  平台 MAC，通信参数的写、持久化与 APN/ICCID/IMSI/信号来源仍是目标态。
+- Class 23 总加组的 A3..A10 总加值 producer（配置表与 M1/M3/M4/M5 已按 AUDIT-03 落地）；
+  Class 25/26 已落只读 DAR 骨架与 4510 的平台 MAC，通信参数的写、持久化与 APN/ICCID/IMSI/信号来源仍是目标态。
 - 上述目标的进度以 `docs/plans/2026-11-21-dcu-698-production-plan.md` 为准；本文不
   把它们写成已实现。

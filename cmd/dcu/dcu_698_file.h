@@ -84,17 +84,18 @@ int dcu_698_file_start(const char *filename, uint32_t total_size, uint16_t block
 int dcu_698_file_write_block(uint16_t block_idx, const uint8_t *data, size_t len);
 
 /**
- * @brief 读文件分块（对应 F001 M9）；未写入块返回未就绪错误。
+ * @brief 读文件分块（对应 F001 M9）；无会话返回缺源 DAR 5，未写入块返回暂时失效。
  */
 int dcu_698_file_read_block(uint16_t block_idx, uint8_t *out_buf, size_t cap, size_t *out_len);
 
 /**
- * @brief 校验文件完整性与 CRC32（对应 F001 M10/M4）。
+ * @brief 校验文件完整性与 CRC32（file 域名接口，对应标准 F001 M4；M10 是软件比对，不调它）。
  */
 int dcu_698_file_verify(void);
 
 /**
- * @brief 编码 Class 18 属性为 A-XDR 字节流（F001 A2 文件信息/状态、A3 传输位图）。
+ * @brief 编码 Class 18 属性为 A-XDR 字节流（F001 A2 文件信息、A3 命令结果 enum、
+ * A4 传输块状态字 bit-string）。
  */
 int dcu_698_file_encode_attr(uint16_t oi, uint8_t attr_id, uint8_t *buf, size_t cap,
                              size_t *out_len);

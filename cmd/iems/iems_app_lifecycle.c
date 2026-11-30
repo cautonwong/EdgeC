@@ -88,6 +88,11 @@ int iems_app_start(iems_app_t *app) {
                   "not wired. Boot aborted.");
         return -1;
     }
+
+    /* 下行应用层身份：未配置即 fail-closed，所有 MQTT 下行写被拒。
+     * iems_app_run 启动 northbound 之前读取，env 只在这里读一次。 */
+    app->north_adapter.downlink_token = getenv("IEMS_NORTH_DOWNLINK_TOKEN");
+
     if (iems_node_start(app->node) != 0) return -1;
 
     if (app->observe_host) {
