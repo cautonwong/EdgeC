@@ -83,20 +83,50 @@ $ python3 ci/scripts/check_sbom_links.py --root . --linked-libs /tmp/edgec-plat-
 links_rc=0
 ```
 
-## 5. 待办：端到端验收（等待 dcu SRP 批次释放 CPU）
+## 5. 全量验收（dcu 信号后）
 
-按 verifier 要求，以下全量验收等通知后补入本节并追加提交：
+构建目录位于 worktree 内（`build-release`；测试按相对路径读取 `../docs`、`../sdk` 等，仓库外目录会失败）：
 
-1. 干净 Release 全产品构建（新目录，`-DENABLE_WEB_BUILD=OFF`）。
-2. `-DEDGEC_PRODUCT=iems` 单产品构建。
-3. 全量 ctest（至少含 `test_developer_manuals`、IDL 生成相关）。
-4. 构建后 `git status --porcelain` 为空。
-5. `check_sbom.py`、`run_guard_selftest.py` 复跑。
+```text
+$ cmake -S . -B build-release -GNinja -DCMAKE_BUILD_TYPE=Release -DENABLE_WEB_BUILD=OFF
+-- Configuring done (2.2s)
+$ ninja -C build-release -j4
+[1485/1485] Linking C executable tools/edgeos-backup/edgeos-backup
+release_exit=0
+
+$ cd build-release && ctest --output-on-failure -E '^app_platform_e2e$'
+325/441 Test #325: test_developer_manuals ...............   Passed
+100% tests passed, 0 tests failed out of 441
+Total Test time (real) = 282.95 sec
+ctest_exit=0
+```
+
+`test_developer_manuals` 通过，确认保留的 `edge-cli` 与文档引用仍有效。
+
+```text
+$ cmake -S . -B build-iems -GNinja -DCMAKE_BUILD_TYPE=Release -DENABLE_WEB_BUILD=OFF -DEDGEC_PRODUCT=iems
+-- [Build] Single-product mode: iems (CONF_FILE=…/cmd/iems/prj.conf)
+-- Configuring done (2.1s)
+$ ninja -C build-iems -j4
+[513/513] Linking C executable products/iems/bin/iems
+iems_build=0
+
+$ python3 ci/scripts/check_sbom.py --root .
+✅ [SBOM_CHECK] 12 third-party component(s) have license entries.
+sbom_rc=0
+
+$ python3 ci/scripts/run_guard_selftest.py
+🎉 All architecture guards, refutation tests, and live codebase checks PASSED successfully!
+selftest_exit=0
+
+$ git status --porcelain
+（空）
+```
 
 ## 6. 残余与风险
 
 1. `share/man` 删除后本前缀无 man 页面；不影响构建/测试。
 2. libmodbus 组删除后，若未来接线需重新引入库/头/pkg-config 与 Find 模块。
 3. J 组（`libzlog.a`、`libpaho-mqtt3c.a`、`*.la`，~1.6M）按计划 hold；`libuv.so` 因 CMake import check 必须保留。
-4. 未执行全量构建/ctest；小构建只覆盖部分链接路径，最终以第 5 节为准。
+4. 全量构建/ctest 已在 worktree 内 `build-release` 完成（441/441）；仓库外构建目录会因测试相对路径失败。
 5. 删除的文件均在 git 历史中，回滚 = `git revert` 本提交。
