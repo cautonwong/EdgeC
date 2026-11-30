@@ -119,9 +119,9 @@
 | 设备隔离 | 每表熔断、每通道独立链、每通道一个在途请求 |
 | 请求结算 | 每个请求恰好一次 `on_finish`，由 legacy 标志保证（`req_driver_legacy.c:31-33`、`:179-181`） |
 | 驱动视角 | 驱动看不到 tag_id（`req_driver_legacy.c:128-138`） |
-| 从站写 ACL | `_slave_is_write_allowed` 恒返回 true（`modules/edge_io/src/engines/slave_engine.c:38-42`） |
+| 从站写 ACL | 引擎为纯传输，不持有写 ACL（D-20 已修复）；逐点授权在 698 Class 20 ACL 或产品 accept 口 |
 
-最后一条是安全缺口。从站写请求没有点级 ACL，也没有设备级授权，只有驱动与领域层自己的检查。
+D-20 修复后：引擎不再持有写 ACL，逐点授权在 698 Class 20 ACL 或产品 accept 口（组应答前拒绝）；legacy `handle_rx` 驱动失去引擎兜底，授权需驱动/产品自担。
 
 ## 10. 问题清单
 
@@ -129,7 +129,7 @@
 |---|---|---|
 | D-18 | DCU 控制帧绕过驱动与响应校验，提交成功即返回成功 | `cmd/dcu/dcu_node.c:726-749`；`req_raw_io.c:29-37` |
 | D-19 | `net_buf_alloc` 超时是假的；所有者审计未实现 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260` |
-| D-20 | 从站写 ACL 恒真 | `modules/edge_io/src/engines/slave_engine.c:38-42` |
+| D-20 | 从站写 ACL 恒真（已修复 2026-11-30，DCU-D-20） | 引擎纯传输；守卫 `ci/scripts/check_slave_engine_no_write_acl.py` |
 | D-06 | 协议 ID 门禁只检查名字，裸数字与类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71` |
 | D-21 | CRC16 有四处实现；Modbus RTU 与 TCP 解码重复；产品驱动表重复 | `modbus_codec.c:6`、`foundation/include/edge_common_types.h:28`、`modules/edge_mgmt/src/api/sniffer_ws.c:13`、`driver_radar_fmcw.c:7` |
 | D-22 | 重试与退避没有模型；`max_retries` 未使用；超时恢复窗口加倍占用总线 | `driver_manager.h:30`；`arbiter.c:181-190` |
