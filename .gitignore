@@ -97,3 +97,6 @@ changed_files.txt
 # Local agent/skill metadata, not part of the product
 .agent/
 .claude/
+
+# Local signing keys, never commit
+keys/*_private.pem

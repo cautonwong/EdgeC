@@ -1035,6 +1035,14 @@ TEST_MATRIX = [
         "expect_bad": "cfg/app.json:2 key=password"
     },
     {
+        "guard_name": "check_plaintext_secrets.py (pem private key)",
+        "script": os.path.join(SCRIPTS_DIR, "check_plaintext_secrets.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_plaintext_secrets"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_plaintext_secret_pem"),
+        "arg_flag": "--root",
+        "expect_bad": "keys/leaked_private.pem:1"
+    },
+    {
         "guard_name": "check_plaintext_secrets.py (yaml plaintext)",
         "script": os.path.join(SCRIPTS_DIR, "check_plaintext_secrets.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_plaintext_secrets"),

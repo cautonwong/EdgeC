@@ -2,11 +2,12 @@
 """Reject plaintext secrets in tracked configuration and script files.
 
 Scans every `git ls-files` path under --root and selects config/script text
-(json, yaml/yml, ini, toml, conf, env, sh, py, Dockerfile). A sensitive key
-name (pass/password/passwd/secret/token/api_key/access_key/private_key/
-secret_key/client_secret, case-insensitive whole word) with a non-empty
-string value is red unless the value is `$secret:<name>`, `${ENV_NAME}` or
-`$ENV_NAME`. Empty values are warnings. An exact-path allowlist at
+(json, yaml/yml, ini, toml, conf, env, sh, py, Dockerfile) plus key-like files
+(pem/key/crt/cer/p12/pfx). A sensitive key name (pass/password/passwd/secret/
+token/api_key/access_key/private_key/secret_key/client_secret, case-insensitive
+whole word) with a non-empty string value is red unless the value is
+`$secret:<name>`, `${ENV_NAME}` or `$ENV_NAME`. A PEM private-key header in a
+key-like file is red. Empty values are warnings. An exact-path allowlist at
 `<root>/ci/baseline/plaintext_secret_allowlist.txt` suppresses reviewed
 findings; every entry must still suppress one finding or the guard reports
 STALE_ALLOWLIST (shrink-only). Values are never printed.
@@ -14,7 +15,8 @@ STALE_ALLOWLIST (shrink-only). Values are never printed.
 Known limits: YAML is parsed line by line (no block scalars, anchors or
 multi-line flow values); scripts are checked for literal assignments only
 (not dict literals, call arguments or command substitutions); URL-embedded
-credentials, encoded secrets and non-selected extensions are not scanned.
+credentials and encoded secrets are not scanned. PEM private keys are
+detected only in the key-like extensions above.
 JSON line numbers are best effort when a key repeats.
 """
 
@@ -35,6 +37,8 @@ STATUS_VALUES = {
     "0", "1", "true", "false", "yes", "no", "ok", "fail", "failed",
     "passed", "success", "error", "skip", "skipped", "n/a", "none", "null",
 }
+PEM_SUFFIXES = {".pem", ".key", ".crt", ".cer", ".p12", ".pfx"}
+PEM_PRIVATE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 
 SECRET_REF = re.compile(r"^\$secret:[A-Za-z0-9_.-]+$")
 ENV_BRACED = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
@@ -337,7 +341,8 @@ def main():
     scanned = 0
     for path in paths:
         kind = kind_of(path)
-        if not kind:
+        pem_candidate = os.path.splitext(path)[1].lower() in PEM_SUFFIXES
+        if not kind and not pem_candidate:
             continue
         full = os.path.join(root, path)
         if os.path.islink(full):
@@ -358,7 +363,14 @@ def main():
             skipped["decode"] += 1
             continue
         scanned += 1
-        if kind == "json":
+        if pem_candidate:
+            file_findings = [
+                (lineno, "PEM private key")
+                for lineno, line in enumerate(text.splitlines(), 1)
+                if PEM_PRIVATE.search(line)
+            ]
+            file_warnings = []
+        elif kind == "json":
             file_findings, file_warnings = scan_json(text)
         elif kind == "env":
             file_findings, file_warnings = scan_env(text)
