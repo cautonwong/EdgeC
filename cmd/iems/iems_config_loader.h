@@ -54,9 +54,15 @@ typedef struct {
 typedef struct {
     char root[512];
     char real_root[1024]; /* realpath(root); root itself may be a symlink */
+    size_t max_file_bytes; /* per-file cap; iems_config_file_source_init sets 1 MiB */
 } iems_config_file_source_t;
 
 void iems_config_file_source_init(iems_config_file_source_t *fs, const char *root);
+
+/* Ordinary converted config keeps the 1 MiB cap set by init. Consumers with
+ * larger legal files (the real alarm_def.json is ~3.1-3.5 MiB) raise
+ * fs->max_file_bytes before reading; files over it are an error, never
+ * truncated. */
 iems_config_source_t iems_config_file_source_port(iems_config_file_source_t *fs);
 
 typedef enum {

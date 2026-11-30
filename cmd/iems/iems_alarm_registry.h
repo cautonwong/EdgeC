@@ -4,8 +4,10 @@
  *
  * Data shape: one flat definition array in file order plus a vendor_model
  * table that keeps every file entry, including entries whose tags array is
- * empty. Strings live in registry-owned storage, so a loaded registry must
- * not be copied or moved and returned definitions must not outlive it.
+ * empty. Strings are copied into a caller-owned arena passed to the loader;
+ * the registry keeps only pointers into it, so the arena must outlive the
+ * registry and neither may be copied or moved. Returned definitions must not
+ * outlive either.
  *
  * Trust boundary: only the repository alarm_def.json format is accepted.
  * Parsing is strict JSON (unknown keys, duplicate keys, wrong types, control
@@ -42,6 +44,9 @@ extern "C" {
 #define IEMS_ALARM_MAX_DEFS 4096u
 #define IEMS_ALARM_MAX_VENDOR_MODELS 32u
 #define IEMS_ALARM_MAX_STRINGS (3u * 1024u * 1024u)
+/* The real en_US alarm_def.json is 3,499,146 B. The shared config source stays
+ * capped at 1 MiB; alarm composition injects this larger explicit limit. */
+#define IEMS_ALARM_MAX_FILE_BYTES (4u * 1024u * 1024u)
 #define IEMS_ALARM_LANG_MAX 16u
 
 /** @brief One alarm definition, named after the JSON fields it comes from. */
@@ -75,8 +80,9 @@ typedef struct {
     uint32_t vendor_model_count;
     iems_alarm_def_t defs[IEMS_ALARM_MAX_DEFS];
     uint32_t def_count;
-    char strings[IEMS_ALARM_MAX_STRINGS];
-    uint32_t strings_used;
+    char *arena;      /* caller-owned string storage; outlives the registry */
+    size_t arena_cap; /* bytes at arena */
+    size_t arena_used;
 } iems_alarm_registry_t;
 
 /**
@@ -84,16 +90,17 @@ typedef struct {
  *
  * Reads the fixed relative path "alarm_def.json". On success every count,
  * string and lookup is populated. On failure the registry is emptied
- * (counts zero, lang empty) and every lookup returns NULL.
+ * (counts zero, lang empty, arena_used zero) and every lookup returns NULL.
  *
- * The shared iems_config_file_source_t rejects files over 1 MiB and the real
- * alarm file is ~3.1 MiB, so composition must inject a source that accepts
- * it; the loader itself has no file-size assumption beyond the arena cap.
+ * Strings are copied into @p arena, which the caller owns and must keep alive
+ * (and unmodified) for as long as the registry is used. A NULL arena or a zero
+ * cap is rejected. The shared iems_config_file_source_t rejects files over
+ * 1 MiB; alarm composition injects a source with IEMS_ALARM_MAX_FILE_BYTES.
  *
  * @return 0 on success; -1 with "KIND path: detail" in err on failure.
  */
 int iems_alarm_registry_load(const iems_config_source_t *source, iems_alarm_registry_t *out,
-                             char *err, size_t err_size);
+                             char *arena, size_t arena_cap, char *err, size_t err_size);
 
 /**
  * @brief First file-order match for (class_type, vendor, model, tag).

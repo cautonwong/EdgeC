@@ -97,7 +97,14 @@ static int setup(void **state) {
     char lc[512];
     snprintf(lc, sizeof(lc), "%s/lc", g_root);
     if (mkdir(g_root, 0755) != 0 || mkdir(lc, 0755) != 0) return -1;
-    return 0;
+    /* P5-04a-1: assembly also requires alarminfo/<lang>/alarm_def.json. */
+    char alarminfo[512];
+    snprintf(alarminfo, sizeof(alarminfo), "%s/alarminfo", g_root);
+    if (mkdir(alarminfo, 0755) != 0 && errno != EEXIST) return -1;
+    snprintf(alarminfo, sizeof(alarminfo), "%s/alarminfo/zh_CN", g_root);
+    if (mkdir(alarminfo, 0755) != 0 && errno != EEXIST) return -1;
+    snprintf(alarminfo, sizeof(alarminfo), "%s/alarminfo/zh_CN/alarm_def.json", g_root);
+    return write_text(alarminfo, "{\"lang\":\"zh_CN\",\"vendor_models\":[]}");
 }
 
 static int teardown(void **state) {

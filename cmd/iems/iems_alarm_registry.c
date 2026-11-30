@@ -70,17 +70,17 @@ static int _get_array(cJSON *object, const char *key, const char *path, char *er
     return 0;
 }
 
-/** Copy one string into the registry arena; the registry owns it afterwards. */
+/** Copy one string into the caller-owned arena; the registry points at it afterwards. */
 static int _arena_put(iems_alarm_registry_t *reg, const char *value, const char *path, char *err,
                       size_t err_size, const char **out) {
     size_t len = strlen(value) + 1;
-    size_t used = (size_t)reg->strings_used;
-    if (len > (size_t)IEMS_ALARM_MAX_STRINGS - used) {
+    size_t used = reg->arena_used;
+    if (len > reg->arena_cap - used) {
         return iems_config_fail(err, err_size, "CAPACITY_EXCEEDED", path, "string arena full");
     }
-    memcpy(reg->strings + used, value, len);
-    if (out) *out = reg->strings + used;
-    reg->strings_used = (uint32_t)(used + len);
+    memcpy(reg->arena + used, value, len);
+    if (out) *out = reg->arena + used;
+    reg->arena_used = used + len;
     return 0;
 }
 
@@ -228,9 +228,14 @@ static int _parse_vendor_model(cJSON *vm_obj, size_t index, const char *vm_array
 }
 
 int iems_alarm_registry_load(const iems_config_source_t *source, iems_alarm_registry_t *out,
-                             char *err, size_t err_size) {
+                             char *arena, size_t arena_cap, char *err, size_t err_size) {
     if (!out) return iems_config_fail(err, err_size, "INVALID_ARGUMENT", "$", "registry is NULL");
     memset(out, 0, sizeof(*out));
+    if (!arena || arena_cap == 0) {
+        return iems_config_fail(err, err_size, "INVALID_ARGUMENT", "$", "arena is empty");
+    }
+    out->arena = arena;
+    out->arena_cap = arena_cap;
     if (!source || !source->read_file) {
         return iems_config_fail(err, err_size, "INVALID_ARGUMENT", "$", "source port is NULL");
     }
@@ -293,7 +298,7 @@ done:
         out->lang[0] = '\0';
         out->vendor_model_count = 0;
         out->def_count = 0;
-        out->strings_used = 0;
+        out->arena_used = 0;
     }
     return ret;
 }
