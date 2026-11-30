@@ -1,0 +1,100 @@
+# DCU-AUDIT-01 red log (commit 11900fd0, buggy decoder)
+
+$ ./build/tests/test_dlt698_axdr
+[==========] tests: Running 9 test(s).
+[ RUN      ] test_axdr_long_unsigned
+[       OK ] test_axdr_long_unsigned
+[ RUN      ] test_axdr_double_long
+[       OK ] test_axdr_double_long
+[ RUN      ] test_axdr_date_time_s
+[       OK ] test_axdr_date_time_s
+[ RUN      ] test_decode_rejects_truncated_tags
+[       OK ] test_decode_rejects_truncated_tags
+[ RUN      ] test_decode_truncates_long_string
+[       OK ] test_decode_truncates_long_string
+[ RUN      ] test_decode_nested_within_max_depth
+[       OK ] test_decode_nested_within_max_depth
+[ RUN      ] test_decode_rejects_excessive_depth
+[       OK ] test_decode_rejects_excessive_depth
+[ RUN      ] test_decode_rejects_pool_overflow_mid_decode
+[       OK ] test_decode_rejects_pool_overflow_mid_decode
+[ RUN      ] test_decode_accepts_large_array_after_small_array
+[  ERROR   ] --- -1 != 0
+[   LINE   ] --- /tmp/dcu-AUDIT-01/tests/test_dlt698_axdr.c:259: error: Failure!
+[  FAILED  ] test_decode_accepts_large_array_after_small_array
+[==========] tests: 9 test(s) run.
+[  PASSED  ] 8 test(s).
+[  FAILED  ] tests: 1 test(s), listed below:
+[  FAILED  ] test_decode_accepts_large_array_after_small_array
+
+ 1 FAILED TEST(S)
+exit=1
+
+$ CMOCKA_TEST_FILTER=test_decode_accepts_large_array_after_small_array ./build/tests/test_dlt698_axdr
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_decode_accepts_large_array_after_small_array
+[  ERROR   ] --- -1 != 0
+[   LINE   ] --- /tmp/dcu-AUDIT-01/tests/test_dlt698_axdr.c:259: error: Failure!
+[  FAILED  ] test_decode_accepts_large_array_after_small_array
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 0 test(s).
+[  FAILED  ] tests: 1 test(s), listed below:
+[  FAILED  ] test_decode_accepts_large_array_after_small_array
+
+ 1 FAILED TEST(S)
+exit=1
+
+$ ctest --test-dir build -R "^test_dlt698_axdr$" --output-on-failure
+Test project /tmp/dcu-AUDIT-01/build
+    Start 9: test_dlt698_axdr
+1/1 Test #9: test_dlt698_axdr .................***Failed    0.01 sec
+[==========] tests: Running 9 test(s).
+[ RUN      ] test_axdr_long_unsigned
+[       OK ] test_axdr_long_unsigned
+[ RUN      ] test_axdr_double_long
+[       OK ] test_axdr_double_long
+[ RUN      ] test_axdr_date_time_s
+[       OK ] test_axdr_date_time_s
+[ RUN      ] test_decode_rejects_truncated_tags
+[       OK ] test_decode_rejects_truncated_tags
+[ RUN      ] test_decode_truncates_long_string
+[       OK ] test_decode_truncates_long_string
+[ RUN      ] test_decode_nested_within_max_depth
+[       OK ] test_decode_nested_within_max_depth
+[ RUN      ] test_decode_rejects_excessive_depth
+[       OK ] test_decode_rejects_excessive_depth
+[ RUN      ] test_decode_rejects_pool_overflow_mid_decode
+[       OK ] test_decode_rejects_pool_overflow_mid_decode
+[ RUN      ] test_decode_accepts_large_array_after_small_array
+[  ERROR   ] --- -1 != 0
+[   LINE   ] --- /tmp/dcu-AUDIT-01/tests/test_dlt698_axdr.c:259: error: Failure!
+[  FAILED  ] test_decode_accepts_large_array_after_small_array
+[==========] tests: 9 test(s) run.
+[  PASSED  ] 8 test(s).
+[  FAILED  ] tests: 1 test(s), listed below:
+[  FAILED  ] test_decode_accepts_large_array_after_small_array
+
+ 1 FAILED TEST(S)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.07 sec
+
+The following tests FAILED:
+	  9 - test_dlt698_axdr (Failed)
+Errors while running CTest
+exit=8
+
+# Baseline runtime repro, same command as audit §3 P0-1:
+$ gdb -q -batch -x /tmp/audit-pool-gdb.txt ./build/tests/test_dlt698_axdr
+Breakpoint 1 at 0x6dd0
+warning: Error disabling address space randomization: Operation not permitted
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+
+Breakpoint 1, 0x0000594d78342dd0 in main ()
+pool before first call: 0
+ARRAY(5) rc=0 off=7 pool=5
+pool before second call: 5
+ARRAY(60) rc=-1 off=2 pool=5
