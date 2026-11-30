@@ -21,12 +21,17 @@ else
 fi
 export ENV_PYTHON
 
-# 2. Dependencies
+# 2. Dependencies (pinned + hashed; requirements.txt remains the top-level source)
+LOCK_FILE="$PROJECT_ROOT/requirements.lock"
 if [ -f "$PROJECT_ROOT/requirements.txt" ]; then
+    if [ ! -f "$LOCK_FILE" ]; then
+        echo "[Env] Missing requirements.lock; cannot install pinned Python dependencies." >&2
+        exit 1
+    fi
     if ! "$ENV_PYTHON" -c "import numpy" 2>/dev/null; then
-        echo "[Env] Dependency 'numpy' missing. Installing..."
+        echo "[Env] Dependencies missing. Installing from requirements.lock..."
         "$ENV_PYTHON" -m pip install -q --upgrade pip
-        "$ENV_PYTHON" -m pip install -q -r "$PROJECT_ROOT/requirements.txt"
+        "$ENV_PYTHON" -m pip install -q --require-hashes -r "$LOCK_FILE"
     fi
 fi
 

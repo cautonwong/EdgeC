@@ -102,6 +102,8 @@ typedef struct {
     } params;
 } io_config_t;
 
+/* IO_TYPE_TCP：host 必须是数字 IPv4；create 不等待连接，非瞬时连通的远端
+ * 返回 NULL（errno=EINPROGRESS），应改用 io_executor_tcp_connect_async。 */
 io_handle_t *io_executor_create(uv_loop_t *loop, const io_config_t *cfg, net_buf_pool_t *pool);
 void io_executor_cleanup(void);
 io_handle_t *io_executor_create_from_fd(uv_loop_t *loop, int fd, net_buf_pool_t *pool);

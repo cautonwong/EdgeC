@@ -48,7 +48,6 @@ find_package(PahoMQTT REQUIRED)
 find_package(CURL REQUIRED)
 find_package(QuickJS REQUIRED)
 find_package(iwasm REQUIRED)
-find_package(cmocka REQUIRED)
 find_package(OpenSSL REQUIRED)
 
 # Python3 Interpreter detection (supports system python, venv, and virtual environments)
@@ -302,6 +301,10 @@ else()
     add_subdirectory(cmd/edge_mcp_server)
     add_subdirectory(cmd/nexus_lab)
     enable_testing()
+    # cmocka is linked only by tests/ (tests/CMakeLists.txt); keep it out of the
+    # top-level dependency list so -DEDGEC_PRODUCT=<p> does not require the test
+    # framework, while the default all-product build still does.
+    find_package(cmocka REQUIRED)
     add_subdirectory(tests)
     add_subdirectory(fuzz)
 endif()
