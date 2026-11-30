@@ -4,10 +4,11 @@ Class 18 F001 按 DL/T 698.45 修正，缺源回 DAR 5；M9 块数据经 option 
 
 - 分支：`dcu/AUDIT-02-class18`
 - worktree：`/tmp/dcu-AUDIT-02`
-- 基线：`9127375d`，已 merge 最新 `feat/dcu`（含 main `818ac482`）到 `acba4cb4`
+- 基线：`9127375d`，已 merge 最新 `feat/dcu`（含 main）到 `d1f8f926`
 - 拍板：AUDIT-26，跟标准修，缺源回 DAR 5
-- spec：`7eee091c`；红测试：`072ff1d3`；修复：`43ef0cdb`；证据：`1a2ead4f`
-- 状态：未合并、未 push；全量 56/56 与 acceptance 等 `edgec-verifier` 的 iems 电池结束后补跑
+- spec：`7eee091c`；红测试：`072ff1d3`；修复：`43ef0cdb`；证据：`1a2ead4f`；
+  拆分：`7f73a2d2`；预算/文档：`1e96e3ce`（当前 tip）
+- 状态：未合并、未 push；全量 ctest 441/441 已跑绿，acceptance 与 formal 待跑
 
 ## 缺陷与根因
 
@@ -16,6 +17,14 @@ F001 把 bitmap 编在 A3，A4 不可读；M7 要求 structure(4) 平铺字段�
 ## 契约变更（option B）
 
 `foundation/include/edge_slave_plane.h` 新增可选 `action_result(ctx, omd, buf, cap, len)` 和 `EDGE_SLAVE_ACTION_RESULT_MAX 512`。驱动在 `accept_action` 返回 0 后调用一次，填写 ACTION-Response 的 Data；取不出数据按失败 DAR 回。`accept_action` 签名和 106 个调用点不变。`contracts/schema/core_readonly_whitelist.txt` 已加 AUDIT-02 登记注释，架构签字随合入申请。
+
+## 模块拆分（SRP）
+
+`cmd/dcu/dcu_698_axdr.c` 达到 1617 行，触发 SRP 1500 行门禁。F001 的 M7/M8/M9/M10 解码、
+BIT STRING/字节串辅助、`read_file`/`action_file` 与 M9 应答暂存移到
+`cmd/dcu/dcu_698_file_axdr.c`；公开原型仍在 `cmd/dcu/dcu_698_axdr.h`，对象模型与北向适配器调用点不变，
+`dcu_698_axdr.c` 现 1419 行。`dcu_698_axdr_action_result` 直接注册进北向 ops，
+`cmd/dcu/dcu_north_adapter.c` 保持 203 行（基线 205）。组合根预算与 doc-reference 门禁均绿。
 
 ## 标准结构
 
@@ -36,8 +45,9 @@ F001 把 bitmap 编在 A3，A4 不可读；M7 要求 structure(4) 平铺字段�
 - 驱动/线级 3/3：`test_dlt698_action`、`test_dcu_698_wire_vectors`、`test_dlt698_conformance_suite`。
 - ASAN 同 6 目标，`detect_leaks=1`，6/6。
 - 变异守卫 `DCU-AUDIT-02-f001-a3-enum` 红 rc=8 / 绿 rc=0。
-- Release clean build 833 目标，0 error、0 warning；build warning、protocol ID isolation、plane isolation、stack、doc references、component boundary、alloc null、zero dynamic memory、resource discipline、public structs、caller-allocated storage 全 rc=0。
-- 全量 56/56、acceptance、全量 mutation 等 iems 电池结束后补跑。
+- Release clean build 0 error、0 warning；build warning、protocol ID isolation、plane isolation、stack、doc references、component boundary、alloc null、zero dynamic memory、resource discipline、public structs、caller-allocated storage、SRP、composition-root budget 全 rc=0。
+- 全量 `ctest --test-dir build -j4 -E '^app_platform_e2e$'` 441/441 绿。
+- acceptance 与 formal 待跑。
 
 ## 残余
 
@@ -45,4 +55,4 @@ F001 把 bitmap 编在 A3，A4 不可读；M7 要求 structure(4) 平铺字段�
 - F001 内存会话是进程单例，沿用既有行为。
 - 文件名保留 63 字节产品上限。
 - M4 校验、持久文件存储、DFU 激活/回滚、ESAM/软件镜像仍是非目标，回 DAR 5。
-- 全量 ctest、acceptance、formal 未跑；等安静窗口。
+- acceptance 与 formal 未跑。
