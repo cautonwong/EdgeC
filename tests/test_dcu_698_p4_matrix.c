@@ -126,7 +126,7 @@ static void _exchange(const uint8_t *apdu, size_t apdu_len, uint8_t *backing, si
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_axdr = dcu_north_accept_axdr;
     src.accept_action = dcu_north_accept_action;
-    src.action_result = dcu_north_action_result;
+    src.action_result = dcu_698_axdr_action_result;
 
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));

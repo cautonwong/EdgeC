@@ -49,6 +49,9 @@ int dcu_698_axdr_action_file(const dcu_698_object_t *obj, uint32_t omd, const ui
  * 绝不静默丢块数据。
  */
 int dcu_698_axdr_take_action_result(uint32_t omd, uint8_t *buf, size_t cap, size_t *len);
+
+/** @brief `edge_slave_source_ops_t.action_result` 端口形状；北向适配器直接注册。 */
+int dcu_698_axdr_action_result(void *ctx, uint32_t omd, uint8_t *buf, size_t cap, size_t *len);
 int dcu_698_axdr_read_comm(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
 int dcu_698_axdr_write_comm(const dcu_698_object_t *obj, uint32_t oad, const uint8_t *axdr, size_t len);
 

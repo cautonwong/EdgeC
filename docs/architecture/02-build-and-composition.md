@@ -94,8 +94,8 @@ done
 
 `cmd/dcu/main.c` 先创建节点，再在 `main` 里补齐总线、执行器与 API：
 
-1. 创建节点 `_create_dcu_node`（`cmd/dcu/main.c:122`），进入 `dcu_node_create_in`（`cmd/dcu/dcu_node.c:324`）。
-2. `dcu_node_create_in` 内部创建 DataHub、SQLite、事件对象、轮询器、698 路由（`cmd/dcu/dcu_node.c:348-477`）。
+1. 创建节点 `_create_dcu_node`（`cmd/dcu/main.c:122`），进入 `dcu_node_create_in`（`cmd/dcu/dcu_node.c:325`）。
+2. `dcu_node_create_in` 内部创建 DataHub、SQLite、事件对象、轮询器、698 路由（`cmd/dcu/dcu_node.c:350-470`）。
 3. `main` 继续注入驱动表、总线源、仲裁器、驱动运行时、总线编排器、IO 池与 `edge_api`（`cmd/dcu/main.c:142-176`）。
 4. 启动 `dcu_node`、心跳与自退出定时器，再运行总线与 `edge_service`（`cmd/dcu/main.c:199-211`）。
 
