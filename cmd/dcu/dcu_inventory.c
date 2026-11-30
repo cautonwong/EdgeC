@@ -367,7 +367,7 @@ int dcu_inventory_load_from_db(dcu_inventory_t* inv, const char* db_path) {
         return -2;
     }
 
-    /* 防御未初始化的容器：序号从 1 开始，0 保留给“未分配”。 */
+    /* 序号 0 保留给“未分配”：未初始化（memset）的容器也按 1 起号。 */
     if (inv->next_config_seq == 0) inv->next_config_seq = 1;
 
     int loaded = 0;
@@ -429,7 +429,9 @@ int dcu_inventory_load_from_db(dcu_inventory_t* inv, const char* db_path) {
         loaded++;
     }
 
-    if (inv->terminal_slot == UINT32_MAX) _rebind_terminal(inv);
+    /* 装载后按实际档案无条件重算绑定：memset 容器残留的 0 与陈旧值都不能留；
+     * 空库解绑，非空库绑定仍存活的最小 slot。 */
+    _rebind_terminal(inv);
     sqlite3_finalize(stmt);
     sqlite3_close(db);
     inv->revision += inserted; // 只统计真的入库行：超出 MAX_METERS 被丢弃的不算变更
