@@ -124,7 +124,7 @@
 | D-59 | medium | `edge_core` 至少有 7 套未接主循环的调度器；`edge_stream` 放了产品专用 WASM 代码 | `edge_edf_scheduler.c`、`edge_rms_scheduler.c`、`edge_pcp_mutex.c`、`edge_mixed_criticality.c`、`edge_swarm_offload.c`、`edge_thermal_scheduler.c`、`edge_tmr_voter.c`；`rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` | 核心包被未使用代码与产品代码污染 |
 | D-60 | high | 【部分修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite。accept 与 destroy 已修；鉴权在主循环，clean p99 0.37ms，测量后无生产改动 | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:27-34` | accept 路径卡 20 ms；teardown 延迟；每次 IPC 请求被鉴权拖慢 |
 | D-61 | medium | 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载 | `cmd/iems/iems_alarm_registry.h:78`；`rg iems_alarm_registry_load cmd/iems` 无产品调用者 | 死类型占设计面；若接线会带来大块内存 |
-| D-62 | high | 645 地址表只在启动时填充，6000 档案增删后不刷新；后续按数组下标取地址 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142` 是唯一调用者；`cmd/dcu/dcu_bus_source.c:161-166` | 档案变化后可能发往错误电表地址 |
+| D-62 | high | 【已修复 2026-11-30，DCU-D-62 code `1b5ca8a3`】645 地址表改为档案的投影：启动加载后由组合根登记一次，运行期每次 6000 档案方法返回前从 `meters[0..count)` 重建（含批量/落库失败的回滚路径）；总线源仍按数组下标提交，表条数与下标保持同步 | `cmd/dcu/dcu_698_class_acq.c:427-439`；`cmd/dcu/dcu_driver_adapter.c:48-71`；`cmd/dcu/main.c:142`；`tests/test_dcu_698_archive.c:201-241`；`ci/mutation_guards.tsv`（`DCU-D-62-addr-refresh`）；`docs/evidence/DCU-D-62/summary.md` | 残余：已提交但尚未编码的在途请求跨档案变更时仍按旧下标取表；未改动 645 帧格式与 Modbus/698 的 `slave_id` 语义 |
 
 ## 11. 去向
 
