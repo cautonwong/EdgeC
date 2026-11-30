@@ -13,7 +13,7 @@
 
 ## 决策
 
-1. **目标产品是 DCU；主进程是 C 的 `dcu` 进程，不是 Go 网关。** Go 网关不进入 P0 依赖链。
+1. **目标产品是 DCU 与 IEMS 双产品（2026-11-30 operator 决策，原为仅 DCU）；主进程是各产品自己的 C 进程（`dcu`/`iems`），不是 Go 网关。** Go 网关不进入 P0 依赖链。
 2. **app-manager 是产品进程内的模块**，不是独立进程；它是注册表唯一写者，持有 grant 表与 `grant_generation`，并承担授权最终判定。app-host 是独立进程，由产品进程 `posix_spawn` 拉起；不单独实现 supervisor。
 3. **应用点位用"注册表名字 + DataHub 槽位"承载。** 注册表拥有 `app.<app-id>.<point-name>` 并分配相对槽位；产品进程计算 `app_tag = app_base + slot`；产品 `map_fn` 对 `tag_id >= app_base` 必须返回 `<0`，让 DataHub 回退为 `idx = tag_id`。槽位可回收，历史不按槽位存（历史键为 `(app_id, point_name, contract_version)`）。
 4. **app-host 与产品进程之间用继承的 `socketpair(AF_UNIX, SOCK_SEQPACKET)`**，产品进程在 `posix_spawn` 前创建、把一端 `dup2` 给 app-host；每实例令牌随帧发送；`point_resolve` 返回 `(handle, grant_generation)`，每次调用复查代次，撤销后旧句柄返回 `DENIED_REVOKED`。
