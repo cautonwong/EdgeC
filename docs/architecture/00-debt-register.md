@@ -20,7 +20,7 @@
 | D-07 | 死目标与演示物进入交付 | 交付面与构建时间被无价值代码占用 |
 | D-05 | 测点映射三套加 `idx = tag_id` 回退 | 静默槽位冲突，数据面错误难定位 |
 | D-18 | DCU 控制帧绕过驱动与响应校验 | 控制成功语义失真 |
-| D-20 | 从站写 ACL 恒真 | 从站写入口没有逐点授权 |
+| D-20 | 【已修 2026-11-30】从站写 ACL 恒真 | 引擎改为纯传输；逐点授权在 698 Class 20 ACL/产品 accept 口 |
 | D-38 | 文档与代码多处计数和路径漂移 | 每个新人都先学到错的事实 |
 
 ## 3. 事实源与构建
@@ -65,7 +65,7 @@
 |---|---|---|---|---|
 | D-18 | high | DCU 控制帧在 `cmd` 内预拼，走 `raw_io`，回调 NULL；绕过驱动编码、缩放、元数据与响应校验 | `cmd/dcu/dcu_node.c:726-749`；`modules/edge_io/src/requests/req_raw_io.c:29-37` | 提交成功被当作执行成功 |
 | D-19 | high | `net_buf_alloc` 对正超时只等待一次就退出，无截止时间；owner 审计未实现，`reclaimed` 恒 0 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260`；`bus_orchestrator.c:197` | 池耗尽时立即失败；泄漏不可见 |
-| D-20 | blocker | 从站写 ACL 恒真 | `modules/edge_io/src/engines/slave_engine.c:38-42` | 从站层无逐点授权，写入依赖领域层兜底 |
+| D-20 | blocker | 【已修复 2026-11-30，DCU-D-20 merge `e1038b9d`（code `ef912b11`，evidence `96f85dbb`）】从站写 ACL 恒真：`_slave_is_write_allowed` 忽略 tag、恒返回 true，且在驱动 `write_async(resp)` 之后才执行，只能事后丢消息；引擎改为纯传输，逐点授权留在 698 Class 20 ACL 与产品 accept 口（均可在组应答前拒绝）；源码守卫 `check_slave_engine_no_write_acl.py` | `modules/edge_io/src/engines/slave_engine.c:36-38`；`ci/scripts/check_slave_engine_no_write_acl.py`；`tests/test_driver_dlt698.c`；`docs/evidence/DCU-D-20/summary.md` | 残余：legacy `handle_rx` 驱动失去引擎兜底（授权需驱动/产品自担）；`resp_out` 仍在异步消息前发送 |
 | D-06 | high | 协议 ID 门禁只检查名字前缀与声明；裸数字、控制码、A-XDR 类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71`；`foundation/include/dlt645_codec.h:14-19`；`adapters/io_drivers/src/driver_dlt698.h:12-17` | 协议知识回流到通用层 |
 | D-21 | medium | CRC16 四处实现；Modbus RTU 与 TCP 解码重复；三套产品驱动表重复 | `modbus_codec.c:6`；`foundation/include/edge_common_types.h:28`；`modules/edge_mgmt/src/api/sniffer_ws.c:13`；`driver_radar_fmcw.c:7`；`modbus_rtu_driver.c:113-160`；`modbus_tcp_driver.c:118-160` | 修一处漏三处 |
 | D-22 | medium | 重试与退避没有模型；`max_retries` 未读；超时恢复窗口加倍占用总线 | `adapters/io_drivers/include/driver_manager.h:30`；`arbiter.c:181-190` | 弱链路吞吐低，错误恢复靠运气 |
@@ -129,13 +129,13 @@
 ## 11. 去向
 
 - D-11 到 D-15、D-18 到 D-20 是功能与安全缺陷，按缺陷流程先修，单独 ticket 与守卫，不混入重构。
-- 缺陷前置：D-49、D-51 到 D-55、D-60、D-62。私钥、消防、假数据、流单位、阻塞调用与 645 地址表先处理。
+- 缺陷前置：D-49、D-51 到 D-55、D-60。私钥、消防、假数据、流单位、阻塞调用先处理。
 - 阶段 0：D-02、D-26、D-37、D-38、D-39。
 - 阶段 1：D-03、D-04、D-07、D-08、D-09、D-23、D-30、D-56、D-57、D-58。
 - 阶段 2：D-05、D-43、D-45、D-48。
 - 阶段 3：D-11 到 D-17、D-46、D-54、D-59。
 - 阶段 4：D-27、D-31 到 D-36。
-- 阶段 5：D-06、D-18、D-20 到 D-22、D-41、D-43、D-44、D-52、D-60、D-62。
+- 阶段 5：D-06、D-18、D-21、D-22、D-41、D-43、D-44、D-52、D-60。
 - 阶段 6：D-26、D-28、D-29、D-37。
 
 外部任务池指针，不复制条目：
