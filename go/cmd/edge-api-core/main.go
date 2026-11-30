@@ -625,7 +625,8 @@ func main() {
 		shmName = "iems"
 	}
 	var err error
-	matrix, err = shm.OpenShadowMatrix(shmName, 1024)
+	// 0 accepts the capacity recorded in the segment; IEMS creates 135168 slots.
+	matrix, err = shm.OpenShadowMatrix(shmName, 0)
 	if err != nil {
 		log.Printf("Warning: Failed to open DataHub SHM: %v", err)
 	} else {
