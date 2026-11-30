@@ -2284,6 +2284,27 @@ add_edge_test(test_iec_cp56time test_iec_cp56time.c)
 
 add_edge_test(test_iems_connectivity test_iems_connectivity.c)
 add_edge_test(test_iems_north_iec104 test_iems_iec104_north.c)
+
+# IEMS-ARCH-D60a：accept 路径阻塞探针。测试 TU 直接包含实现文件并用桩替换
+# io/bus 依赖，驱动真实 accept 回调；不链接 iems_app_lib 以免同名符号冲突。
+add_executable(test_iems_north_accept_block test_iems_north_accept_block.c)
+target_include_directories(test_iems_north_accept_block PRIVATE
+    ${CMAKE_SOURCE_DIR}/cmd/iems
+    ${CMAKE_SOURCE_DIR}/foundation/include
+    ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_api/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_io/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_io/src
+    ${CMAKE_SOURCE_DIR}/modules/edge_io/src/requests
+    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_north/include
+    ${CMAKE_SOURCE_DIR}/adapters/io_drivers/include
+)
+target_link_libraries(test_iems_north_accept_block PRIVATE libuv::uv_a pthread dl rt m)
+add_test(NAME test_iems_north_accept_block COMMAND test_iems_north_accept_block)
+set_tests_properties(test_iems_north_accept_block PROPERTIES TIMEOUT 30)
+
 add_edge_test(test_iems_southbound_transport test_iems_southbound_transport.c)
 add_edge_test(test_iems_southbound_uart_pty test_iems_southbound_uart_pty.c)
 add_edge_test(test_iems_modbus_rtu_uart_pty test_iems_modbus_rtu_uart_pty.c)
