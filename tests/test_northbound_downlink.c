@@ -81,6 +81,41 @@ static void test_decode_rejects_incomplete(void** state) {
         mqtt_json_decode_downlink((const uint8_t*)arr, strlen(arr), name, sizeof(name), &v), 0);
 }
 
+/* ---- 1b. 严格下行：应用层 token 与命令 ID 必填 ---- */
+
+static void test_decode_cmd_valid(void** state) {
+    (void)state;
+    /* 键顺序无关、允许空白；额外标量键沿用旧解析器的忽略规则 */
+    const char* body = "{ \"token\" : \"t0k\", \"v\" : 7, \"seq\":12, \"id\" : \"cmd-1\", \"p\" : \"SOC\" }";
+    mqtt_downlink_cmd_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    assert_int_equal(mqtt_json_decode_downlink_cmd((const uint8_t*)body, strlen(body), &cmd), 0);
+    assert_string_equal(cmd.name, "SOC");
+    assert_true(cmd.value > 6.99 && cmd.value < 7.01);
+    assert_string_equal(cmd.id, "cmd-1");
+    assert_string_equal(cmd.token, "t0k");
+}
+
+static void test_decode_cmd_rejects_missing_identity(void** state) {
+    (void)state;
+    /* 期望值来自 ticket 验收判据：缺 token、缺/空 id、旧 {p,v} 都必须判错 */
+    const char* cases[] = {
+        "{\"p\":\"SOC\",\"v\":1}",
+        "{\"p\":\"SOC\",\"v\":1,\"id\":\"c1\"}",
+        "{\"p\":\"SOC\",\"v\":1,\"token\":\"t\"}",
+        "{\"p\":\"SOC\",\"v\":1,\"id\":\"\",\"token\":\"t\"}",
+        "{\"p\":\"SOC\",\"v\":1,\"id\":\"c1\",\"token\":\"\"}",
+        "{\"p\":\"SOC\",\"v\":1,\"id\":7,\"token\":\"t\"}",
+        "{\"p\":\"SOC\",\"v\":1,\"id\":\"c1\",\"token\":7}",
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        mqtt_downlink_cmd_t cmd;
+        memset(&cmd, 0x5a, sizeof(cmd));
+        assert_int_not_equal(
+            mqtt_json_decode_downlink_cmd((const uint8_t*)cases[i], strlen(cases[i]), &cmd), 0);
+    }
+}
+
 static void test_decode_rejects_unsafe_and_nested(void** state) {
     (void)state;
     char name[64];
@@ -198,6 +233,8 @@ int main(void) {
         cmocka_unit_test(test_decode_key_order_and_whitespace),
         cmocka_unit_test(test_decode_rejects_incomplete),
         cmocka_unit_test(test_decode_rejects_unsafe_and_nested),
+        cmocka_unit_test(test_decode_cmd_valid),
+        cmocka_unit_test(test_decode_cmd_rejects_missing_identity),
         cmocka_unit_test(test_orchestrator_forwards_raw_bytes),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
