@@ -1,8 +1,10 @@
 # DCU 审计任务池（2026-11-30）
 
 来源：`docs/evidence/DCU-AUDIT-2026-11-30/audit.md`、`docs/architecture/00-debt-register.md`、`docs/architecture/09-architecture-refactor-proposal.md`。
-状态：待派活。一项一单；AUDIT-26 是决策门，不写代码。
+状态：AUDIT-01、AUDIT-05 已实现待合并；AUDIT-26 已拍板；AUDIT-02/03/04 待派活；其余待派活。
 顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02/03/04 → D-62 → D-20 → D-18 → D-43 → D-56。
+
+决策（2026-11-30）：operator 拍板“跟标准修，缺源回 DAR 5”。AUDIT-02/03/04 按此执行；AUDIT-01 在 `dcu/AUDIT-01-decode-pool`，AUDIT-05 在 `dcu/AUDIT-05-slot0`。
 
 ## AUDIT-01 解码池跨调用回归
 
@@ -39,6 +41,7 @@
 | 非目标 | 不在本单改实现、改测试或改文档正文 |
 | 依赖 | operator 拍板 |
 | 来源 | `docs/evidence/DCU-AUDIT-2026-11-30/audit.md` §3；计划 §12.8 |
+| 决策结果 | 2026-11-30 operator 拍板“跟标准修，缺源回 DAR 5”；AUDIT-02/03/04 按标准修，属性/方法编号按标准，缺源值回 DAR 5。 |
 
 ## AUDIT-02 Class 18 F001 标准一致性
 
