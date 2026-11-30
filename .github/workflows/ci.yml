@@ -324,7 +324,7 @@ jobs:
         run: |
           python3 -m pip install jinja2 pyyaml
           mkdir -p build && cd build
-          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Debug -DENABLE_UI=ON
+          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Debug -DENABLE_WEB_BUILD=ON
           ninja generated_contracts || true
 
       - name: Run Multi-Product E2E Tests (${{ matrix.product }})
