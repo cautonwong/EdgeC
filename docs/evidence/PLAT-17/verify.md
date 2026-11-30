@@ -92,7 +92,7 @@ selftest_exit=0
 
 ## 5. main 前进处理
 
-发送前 main 从 `e39d3494` 前进到 `efc4d698`；按要求先 `git merge main` 到本分支，再复跑真实树守卫与 selftest（见 §3），提交后发送。
+发送前 main 从 `e39d3494` 前进到 `efc4d698`；按要求先 `git merge main` 到本分支（merge commit `b6af3bf7`）。合并后复跑：`check_sbom_artifacts` rc=0（10 artifact / 2 system 跳过）、`check_dependencies` rc=0、`check_sbom` 12 组件 rc=0、`run_guard_selftest` rc=0、`git status` 空。
 
 ## 6. 复现
 
