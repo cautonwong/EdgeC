@@ -1,7 +1,7 @@
 # DCU 审计任务池（2026-11-30）
 
 来源：`docs/evidence/DCU-AUDIT-2026-11-30/audit.md`、`docs/architecture/00-debt-register.md`、`docs/architecture/09-architecture-refactor-proposal.md`。
-状态（2026-11-30）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 spec 完成，待实现；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62/D-20/D-18/D-43/D-56 待派活。
+状态（2026-11-30）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 已实现并合入 feat/dcu `1151765a`，待 main；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62/D-20/D-18/D-43/D-56 待派活。
 顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02 → AUDIT-03 → AUDIT-04 → D-62 → D-20 → D-18 → D-43 → D-56。
 
 AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_appconn.c`，属串行冲突域，按顺序执行，不并行。若要并行，先抽一个只改对象模型/ACL 的共享接线单。
