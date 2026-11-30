@@ -647,6 +647,7 @@ add_edge_test(test_integration test_integration.c)
 add_edge_test(test_sdk_full_chain test_sdk_full_chain.c)
 add_edge_test(test_bus_orchestrator test_bus_orchestrator.c)
 add_edge_test(test_protocol_loopback test_protocol_loopback.c)
+add_edge_test(test_slave_write_acl test_slave_write_acl.c)
 add_edge_test(test_omnis_integration test_omnis_integration.c)
 add_edge_test(test_dcu test_dcu.c)
 

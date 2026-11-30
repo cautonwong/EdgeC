@@ -1,0 +1,11 @@
+# CC  -fsyntax-only  tests/test_slave_write_acl.c  (DCU-D-20 red round, base 96848539)
+# cc -std=gnu11 -fsyntax-only -I.local/linux-x86_64/include -Ifoundation/include -Imodules/edge_core/include -Imodules/edge_io/include -Imodules/edge_session/include -Imodules/edge_north/include -Iadapters/io_drivers/include tests/test_slave_write_acl.c
+tests/test_slave_write_acl.c: In function 'test_slave_write_unauthorized_dropped':
+tests/test_slave_write_acl.c:175:8: error: 'edge_slave_source_ops_t' has no member named 'authorize_write'
+  175 |     src.authorize_write = fake_authorize;
+      |        ^
+tests/test_slave_write_acl.c: In function 'test_slave_write_authorized_published':
+tests/test_slave_write_acl.c:189:8: error: 'edge_slave_source_ops_t' has no member named 'authorize_write'
+  189 |     src.authorize_write = fake_authorize;
+      |        ^
+# exit: 1 (expected: authorize_write does not exist yet)
