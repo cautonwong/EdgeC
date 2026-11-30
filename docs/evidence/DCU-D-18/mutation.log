@@ -2,24 +2,24 @@ $ python3 -I - <<'PY' (parse manifest, count find occurrences)
 manifest rows: 50
 find occurrences: 1
 build_target: test_dcu_control_path
-test_cmd: ctest --test-dir {build} -R '^test_dcu_control_path$' --output-on-failure
+test_cmd: CMOCKA_TEST_FILTER=test_dc_is_error ctest --test-dir {build} -R '^test_dcu_control_path$' --output-on-failure
 
 $ python3 -I ci/scripts/run_mutation_guards.py --selftest
-  [mutate] /tmp/mutation-selftest-_99suuyw/guarded.c: 1 occurrence replaced
+  [mutate] /tmp/mutation-selftest-38b20fo2/guarded.c: 1 occurrence replaced
   [mutated] build rc=0, test rc=1
-  [restore] /tmp/mutation-selftest-_99suuyw/guarded.c: original bytes and hash verified
+  [restore] /tmp/mutation-selftest-38b20fo2/guarded.c: original bytes and hash verified
   [restored] build rc=0, test rc=0
   ✅ [SELFTEST] sensitive mutation is red, restore is green
-  [mutate] /tmp/mutation-selftest-od482j20/guarded.c: 1 occurrence replaced
+  [mutate] /tmp/mutation-selftest-dpu45zu1/guarded.c: 1 occurrence replaced
   [mutated] build rc=0, test rc=0
-  [restore] /tmp/mutation-selftest-od482j20/guarded.c: original bytes and hash verified
+  [restore] /tmp/mutation-selftest-dpu45zu1/guarded.c: original bytes and hash verified
   [restored] build rc=0, test rc=0
   ✅ [SELFTEST] insensitive mutation is reported
   ✅ [SELFTEST] find string with 0 occurrences fails
   ✅ [SELFTEST] find string with 2 occurrences fails
-  [mutate] /tmp/mutation-selftest-4ap72v4p/guarded.c: 1 occurrence replaced
+  [mutate] /tmp/mutation-selftest-7ixoes2r/guarded.c: 1 occurrence replaced
   [mutated] build rc=1, test rc=skipped
-  [restore] /tmp/mutation-selftest-4ap72v4p/guarded.c: original bytes and hash verified
+  [restore] /tmp/mutation-selftest-7ixoes2r/guarded.c: original bytes and hash verified
   [restored] build rc=1, test rc=skipped
   ✅ [SELFTEST] build failure is reported and source restored
   ✅ [SELFTEST] \n and \t escapes decode
