@@ -1110,7 +1110,7 @@ feat/dcu 验收：clean Release build 0 warning；`check_build_warnings.py` 0 ne
 | AUDIT-01 | P0 | 已合并 main 7a24cba4 | REFACTOR-01 解码池跨调用回归，池索引非零时合法 60 元素数组返回 -1 | `foundation/src/protocol/dlt698_codec.c:805,826-829` | 补“先 ARRAY(5) 再 ARRAY(60)”回归，修池所有权 |
 | AUDIT-02 | P0 | 已合并 main 7a24cba4 | Class 18 F001 A3/A4 与 M7/M9/M10 不符合标准 | `cmd/dcu/dcu_698_file.c:237`、`dcu_698_axdr.c:602-615`、`dcu_698_object_model.c:421`；标准 `docs/698_parsed.md:4851,8977,8981,9002,9008` | 标准修，缺源 DAR 5；先补标准帧级用例 |
 | AUDIT-03 | P0 | 已合并 main dab83845 | Class 23 M1/M4/M5 错位，A2 总加方向丢失，A7..A10 物理量错误 | `dcu_698_object_model.c:80-92`、`dcu_698_group.h:23-29`、`dcu_698_group.c:219-234`；标准 `docs/698_parsed.md:5267-5270,5297-5303,5404-5413` | 标准修，缺源 DAR 5；`dcu_698_group_sample` 无生产调用者也要一并决定 |
-| AUDIT-04 | P0 | 已实现待合并 main（feat/dcu 1151765a） | Class 19 4300 A5/A6 互换，M5 事件初始化假成功 | `dcu_698_devmgr.c:111`、`dcu_698_object_model.c:104,437`；标准 `docs/698_parsed.md:4957-4958,4981-4983` | 标准修，缺源 DAR 5；M5 要么真清事件，要么回 DAR 5 |
+| AUDIT-04 | P0 | 已合并 main e39d3494 | Class 19 4300 A5/A6 互换，M5 事件初始化假成功 | `dcu_698_devmgr.c:111`、`dcu_698_object_model.c:104,437`；标准 `docs/698_parsed.md:4957-4958,4981-4983` | 标准修，缺源 DAR 5；M5 要么真清事件，要么回 DAR 5 |
 | AUDIT-05 | P0 | 已合并 main 7a24cba4 | slot 0 采样在档案清空或删 slot 0 后失效，需量/统计/停电静默停止 | `cmd/dcu/dcu_node.c:276`、`dcu_inventory.c:36-50,226-232`、`dcu_698_class_acq.c:421-425` | 保留终端计量点绑定，或清空时复位 `next_slot` |
 | AUDIT-06 | P1 | 待修 | Class 15 累加值在 INT32_MAX 饱和，约 5.7 天到顶 | `cmd/dcu/dcu_698_stat.c:117-122,150` | 改编码宽度或分周期策略，补长样本测试 |
 | AUDIT-07 | P1 | 待修 | 未采样统计写全零 date_time_s，不是表 49 的 FFFF 无效时标 | `cmd/dcu/dcu_698_stat.c:124-132`、`dcu_698_class_event.c:131-137` | 改用 `_put_invalid_stamp` 的写法 |
