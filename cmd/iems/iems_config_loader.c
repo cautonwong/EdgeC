@@ -187,9 +187,11 @@ static iems_config_source_rc_t _fs_read(void *ctx, const char *relative_path, ch
         close(fd);
         return _source_fail(err, err_size, "READ_FAILED", relative_path, "size unavailable");
     }
-    if ((unsigned long)st.st_size > IEMS_CONFIG_MAX_FILE_BYTES) {
+    if ((unsigned long)st.st_size > fs->max_file_bytes) {
+        char detail[64];
+        snprintf(detail, sizeof(detail), "file exceeds %zu bytes", fs->max_file_bytes);
         close(fd);
-        return _source_fail(err, err_size, "READ_FAILED", relative_path, "file exceeds 1 MiB");
+        return _source_fail(err, err_size, "READ_FAILED", relative_path, detail);
     }
     FILE *f = fdopen(fd, "rb");
     if (!f) {
@@ -272,6 +274,7 @@ static const iems_config_source_t k_file_source = {
 void iems_config_file_source_init(iems_config_file_source_t *fs, const char *root) {
     if (!fs) return;
     memset(fs, 0, sizeof(*fs));
+    fs->max_file_bytes = IEMS_CONFIG_MAX_FILE_BYTES;
     if (!root) return;
     snprintf(fs->root, sizeof(fs->root), "%s", root);
     char *resolved = realpath(root, NULL);

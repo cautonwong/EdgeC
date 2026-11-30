@@ -84,6 +84,7 @@ add_library(iems_app_lib STATIC
     iems_fire_safety_interlock.c
     iems_commissioning_tool.c
     iems_alarm_registry.c
+    iems_alarm_catalog.c
     iems_alarm_state.c
     iems_config_loader.c
     iems_bmser_ipc.c

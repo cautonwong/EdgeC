@@ -82,6 +82,7 @@ int main(int argc, char* argv[]) {
         .north_sock = north_sock,
         .ui_sock = ui_sock,
         .config_dir = getenv("EDGE_CONFIG_DIR"),
+        .alarm_lang = getenv("IEMS_ALARM_LANG"),
         .shadow_mode = shadow_mode,
         .rest_raw_io_enabled = rest_raw_io_enabled
     };

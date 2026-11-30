@@ -62,7 +62,7 @@
 
 ### 装配
 
-入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:389`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:16-40`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
+入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:404`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:16-40`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
 
 ### 聚合与策略
 
@@ -99,7 +99,7 @@
 1. 消防三级倒计时为空体，随后无条件置 `is_gas_released`（`cmd/iems/iems_fire_safety_interlock.c:36-42`，D-51）。当前 interlock 只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`），未接产品 tick，属潜伏安全缺陷。
 2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`cmd/iems/iems_north_adapter.c:169-238`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
 3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`cmd/iems/iems_north_listener.c:30-41`、`cmd/iems/iems_app_runtime.c:621-659`、`cmd/iems/iems_app_host_ports.c:27-34`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
-4. 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载（`cmd/iems/iems_alarm_registry.h:78`，D-61）。
+4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`cmd/iems/iems_alarm_catalog.c`、`cmd/iems/iems_app.c:332`）。
 
 ### SOC 不变量碎片化
 
@@ -107,7 +107,7 @@ SOC 限制出现在四个地方：
 
 1. 节点硬编码 98/5（`cmd/iems/iems_node.c:376-380`）。
 2. BESS 聚合的可配置四点窗口（`cmd/iems/iems_bess_aggregate.c:109-195`）。
-3. 流参数 95/10（`cmd/iems/iems_app.c:171-173`、`modules/edge_stream/src/pipeline_loader.c:99-100`）。
+3. 流参数 95/10（`cmd/iems/iems_app.c:172-173`、`modules/edge_stream/src/pipeline_loader.c:99-100`）。
 4. SOC 保持策略的激活与停用（`cmd/iems/iems_strategy_host.c:87-93`）。
 
 一个不变量有四个真相源，调整一个就会与其余冲突。这属于 D-44 的核心部分。
@@ -170,13 +170,13 @@ SOC 限制出现在四个地方：
 | D-44 | 产品域部分未接线或演示态；不变量有多个真相源 | DCU 线损、负荷控制与电能质量仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、BESS 未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合；SmartBox 节点未创建 |
 | D-08 | 三套测点映射与 `idx = tag_id` 回退 | `cmd/dcu/dcu_router.c:14-37`；`iems_driver_adapter.c:425-432`；`smartbox_driver_adapter.c:82-90`；`datahub_shm.c:284-289` |
 | D-41 | SnF 只有 IEMS | `cmd/iems/iems_app.c:253-255`；`dcu_north_adapter.c:175`；`smartbox_north_adapter.c:98` |
-| D-45 | 三个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:389-581`；`cmd/smart_box/main.c:43-66` |
+| D-45 | 三个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:404-594`；`cmd/smart_box/main.c:43-66` |
 | D-51 | IEMS 消防三级倒计时为空体，接线后会立即喷放；当前未接产品 tick | `cmd/iems/iems_fire_safety_interlock.c:36-42`；`tests/test_iems_advanced_delivery.c:70` |
 | D-52 | IEMS MQTT 下行无鉴权、无幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 | D-53 | SmartBox 造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
 | D-59 | 产品专用 WASM 代码放在 `edge_stream` 公共层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
 | D-60 | IEMS 三个阻塞或延迟点：accept poll、destroy usleep、IPC 鉴权同步 SQLite | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:27-34` |
-| D-61 | 告警注册表 3 MiB 类型未接线 | `cmd/iems/iems_alarm_registry.h:78` |
+| D-61 | 告警注册表已接线：控制块 + 调用方 arena，启动按语言加载 | `cmd/iems/iems_alarm_registry.h:83-85`；`cmd/iems/iems_alarm_catalog.c` |
 | D-62 | DCU 645 地址表只在启动填充，档案变更后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142`；`cmd/dcu/dcu_bus_source.c:161-166` |
 
 ## 8. 验证命令
