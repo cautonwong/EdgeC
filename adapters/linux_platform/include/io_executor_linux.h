@@ -9,6 +9,10 @@ extern "C" {
 
 io_handle_t *io_executor_create_uart(uv_loop_t *loop, const char *dev_path, uint32_t baud,
                                      net_buf_pool_t *pool);
+/* 仅接受数字 IPv4（如 "192.0.2.1"），且不等待 connect 完成：
+ * - hostname → NULL，errno=EINVAL；
+ * - 非瞬时连通的对端 → NULL，errno=EINPROGRESS，改用 io_executor_tcp_connect_async。
+ * loopback/同机等立即完成的连接仍同步返回已连通句柄。 */
 io_handle_t *io_executor_create_tcp(uv_loop_t *loop, const char *host, uint16_t port,
                                     net_buf_pool_t *pool);
 
