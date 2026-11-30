@@ -50,6 +50,36 @@ FUNCTION_ALLOWLIST = frozenset({
 })
 
 
+def kr_definitions(source):
+    """K&R-style definitions: `header)` then `type name;` lines then `{`.
+
+    The brace-depth parser cannot attribute these (the parameter declaration's
+    `;` resets the header), so detect the shape explicitly. Returns
+    (line_number, function_name) pairs.
+    """
+    lines = ["" if line.lstrip().startswith("#") else line for line in source.splitlines()]
+    declaration = re.compile(r"^[A-Za-z_][A-Za-z0-9_ \t*]*\s+\**\w+\s*;\s*$")
+    found = []
+    for index, raw in enumerate(lines):
+        line = raw.rstrip()
+        if not line or line != line.lstrip() or not line.endswith(")"):
+            continue
+        cursor = index + 1
+        while cursor < len(lines) and not lines[cursor].strip():
+            cursor += 1
+        declarations = 0
+        while cursor < len(lines) and declaration.match(lines[cursor].rstrip()):
+            declarations += 1
+            cursor += 1
+            while cursor < len(lines) and not lines[cursor].strip():
+                cursor += 1
+        if declarations == 0 or cursor >= len(lines) or not lines[cursor].lstrip().startswith("{"):
+            continue
+        match = re.search(r"([A-Za-z_]\w*)\s*\([^(){};]*\)\s*$", line.strip())
+        found.append((index + 1, match.group(1) if match else line.strip()))
+    return found
+
+
 def function_definitions(source):
     """Names of top-level function definitions (static/inline/any return type).
 
@@ -117,6 +147,11 @@ def check(root):
                 "is transport-only. Register the function in this guard's allowlist only "
                 "if it carries no write-authorization decision (D-20)"
             )
+    for lineno, name in kr_definitions(source):
+        violations.append(
+            f"{TARGET}:{lineno}: K&R-style function definition `{name}`; the slave "
+            "engine is transport-only and must use prototype-style definitions (D-20)"
+        )
     for name in sorted(FUNCTION_ALLOWLIST - set(definitions)):
         violations.append(
             f"{TARGET}: allowlist entry `{name}` not found; remove the stale entry or "

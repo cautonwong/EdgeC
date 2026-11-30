@@ -93,7 +93,50 @@ selftest_rc=0
 
 `git status` 提交后为空。
 
-## 4. 残余与使用约束
+## 4. 追加：K&R 风格定义绕过（verifier 探测）
+
+verifier 额外探测发现 K&R 定义可绕过 allowlist 解析器：
+
+```c
+static bool _gate_kr(tag)
+uint32_t tag;
+{ return tag != 0; }
+```
+
+原因：参数声明的 `;` 在顶层重置了 header 起点，`{` 前 header 为空，解析器看不到定义；旧正则也不匹配（非 `static bool fn(uint32_t`）。
+
+修复：`ci/scripts/check_slave_engine_no_write_acl.py` 新增 `kr_definitions()`（:53-82）：
+
+- 只看顶格行（`line == line.lstrip()`）且以 `)` 结尾的 header；
+- 其后跳过空行，要求至少一行 `type name;` 形式的参数声明；
+- 再下一非空行以 `{` 开头；命中即 rc=1，错误串含 header 行号与函数名。
+
+新增夹具 `tests/guards/fixtures/bad_slave_engine_no_write_acl_knr`，并在 `run_guard_selftest.py` 增加第 5 组正反断言（K&R definition，expect `_gate_kr`）。
+
+结果（修复后）：
+
+```text
+$ … --root tests/guards/fixtures/bad_slave_engine_no_write_acl_knr
+❌ [SLAVE_ENGINE_WRITE_ACL] 1 violation(s):
+  - modules/edge_io/src/engines/slave_engine.c:59: K&R-style function definition `_gate_kr`; the slave engine is transport-only and must use prototype-style definitions (D-20)
+rc=1
+
+$ … --root .                          # live rc=0
+$ … --root good_slave_engine_no_write_acl        # rc=0
+$ bad_slave_engine_no_write_acl                  # rc=1
+$ bad_slave_engine_no_write_acl_renamed          # rc=1
+$ bad_slave_engine_no_write_acl_inline_ptr       # rc=1
+$ bad_slave_engine_no_write_acl_inline           # rc=1
+$ bad_slave_engine_no_write_acl_knr              # rc=1
+$ python3 ci/scripts/run_guard_selftest.py       # rc=0，5 组正反断言 + LIVE_PASS
+```
+
+非阻塞观察（按 verifier 结论不改）：
+
+- `static bool (*_gate_fp(void))(uint32_t)`：函数指针返回声明使解析器把 `bool` 当作定义名，`bool` 不在 allowlist → rc=1（fail-closed，可接受）。
+- 带 `__attribute__((unused))` 的定义仍被原 `TAG_BOOL_FN` 捕获，rc=1。
+
+## 5. 残余与使用约束
 
 1. 新增 transport-only 函数必须显式登记 `FUNCTION_ALLOWLIST`；这是刻意的防绕过摩擦，不是遗漏。
 2. 解析器覆盖仓库现有 C 风格（`{` 函数体、无 K&R）；若未来出现宏生成函数或非常规声明，需要扩展解析器并在 selftest 加夹具。
