@@ -1,7 +1,7 @@
 # DCU 审计任务池（2026-11-30）
 
 来源：`docs/evidence/DCU-AUDIT-2026-11-30/audit.md`、`docs/architecture/00-debt-register.md`、`docs/architecture/09-architecture-refactor-proposal.md`。
-状态（2026-11-30）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 spec 完成，待实现；D-62/D-20/D-18/D-43/D-56 待派活。
+状态（2026-11-30）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 spec 完成，待实现；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62/D-20/D-18/D-43/D-56 待派活。
 顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02 → AUDIT-03 → AUDIT-04 → D-62 → D-20 → D-18 → D-43 → D-56。
 
 AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_appconn.c`，属串行冲突域，按顺序执行，不并行。若要并行，先抽一个只改对象模型/ACL 的共享接线单。
@@ -141,3 +141,15 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 非目标 | 不移动 `cmd/dcu` 的真实文件；不改模块边界 |
 | 依赖 | 无 |
 | 来源 | `docs/architecture/00-debt-register.md` D-56；`docs/architecture/09-architecture-refactor-proposal.md` 阶段 1 |
+
+## D-33 应用平台目标（decision recorded）
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | DCU 与 IEMS 双应用平台目标 |
+| 类型 | decision |
+| 决策 | Operator 2026-11-30：DCU 和 IEMS 都是应用平台目标，不是二选一。 |
+| 验收谓词 | 决策记录在池；`docs/adr` 的 ADR-0012 与 00 的 D-33 由 edgec 统一改；本单不写代码。 |
+| 非目标 | 不在 DCU 池实现 app platform；不动 DCU 代码。 |
+| 依赖 | 无 |
+| 来源 | `docs/architecture/00-debt-register.md` D-33；operator 2026-11-30 拍板 |
