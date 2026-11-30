@@ -54,8 +54,10 @@ cmd/edge_mcp_server/main.c|184
 #   assemble 保持 < 200 行（SRP 门禁）。
 # 2026-11-30: cmd/iems/iems_app.c 601 -> 620；P5-04a-1 告警目录启动接线（include、_load_startup_configs
 #   改收 cfg、一次 catalog load + 日志 + 只读 getter + 本 app 的 loaded 标志）。内存：3 MiB 字符串
-#   arena（3,145,728 B）+ sizeof(registry)=361,528 B 控制块，固定静态 BSS，无堆；真实 en_US
-#   3,499,146 B 文件经独立 4 MiB alarm source 读入（共享配置源仍 1 MiB）。
+#   arena（3,145,728 B）+ sizeof(registry)=361,528 B 控制块，常驻固定静态 BSS；启动装载经
+#   iems_config_file_source malloc(size+1) 读入约 3.5 MB 文件缓冲，再由 cJSON 建树，这两段是启动期
+#   临时堆、峰值计入预算（常驻 BSS 无堆不等于装载路径无堆）。真实 en_US 3,499,146 B 文件经独立
+#   4 MiB alarm source 读入（共享配置源仍 1 MiB）。
 #   P5-04b tag 映射/运行时 UNCHECKED。assemble 保持 < 200 行（SRP 门禁）。
 cmd/iems/iems_app.c|620
 cmd/iems/iems_north_listener.c|170
