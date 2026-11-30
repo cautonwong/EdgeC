@@ -1372,6 +1372,7 @@ static void test_slave_class19_devmgr_dar(void** state) {
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_SET_RES);
     assert_int_equal(payload[4], DLT698_DAR_DENIED);
+    net_buf_unref(out);
 
     /* A6 已暴露但只读：SET 仍被 ACL 拒为 DAR 3。 */
     static const uint8_t set_4300_a6[] = {0x06, 0x01, 0x05, 0x43, 0x00,
@@ -1859,6 +1860,46 @@ static void test_slave_set_read_only_is_denied(void** state) {
     net_buf_pool_destroy(&pool);
 }
 
+static int g_acl_absent_accept_calls;
+
+static int acl_absent_accept(void* ctx, uint32_t oad, const uint8_t* axdr, size_t len) {
+    (void)ctx;
+    (void)oad;
+    (void)axdr;
+    (void)len;
+    g_acl_absent_accept_calls++;
+    return 0;
+}
+
+/* ACL 不可用（产品没给对象列表端口）时 SET 必须默认拒绝，且不能到达产品 accept。
+ * 用可写参数点 0x4000 A2 作被测点：拒绝来自 ACL 缺失，不是属性只读。 */
+static void test_slave_set_acl_unavailable_is_denied(void** state) {
+    (void)state;
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+
+    g_acl_absent_accept_calls = 0;
+    edge_slave_source_ops_t src;
+    memset(&src, 0, sizeof(src));
+    src.accept_axdr = acl_absent_accept;
+
+    static const uint8_t set_4000_a2[] = {0x06, 0x01, 0x05, 0x40, 0x00, 0x02, 0x00,
+                                          0x1C, 0x07, 0xE9, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00};
+    assert_int_equal(run_slave_apdu(set_4000_a2, sizeof(set_4000_a2), &src, NULL, out), 0);
+
+    uint8_t* payload = NULL;
+    uint8_t svc = 0;
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_SET_RES);
+    assert_int_equal(payload[4], DLT698_DAR_DENIED);
+    assert_int_equal(g_acl_absent_accept_calls, 0);
+
+    net_buf_unref(out);
+    net_buf_pool_destroy(&pool);
+}
+
 static void test_slave_rejects_over_cap_object_list(void** state) {
     (void)state;
     net_buf_pool_t pool;
@@ -2136,6 +2177,7 @@ int main(void) {
         cmocka_unit_test(test_slave_list_item_reserves_frame_trailer),
         cmocka_unit_test(test_slave_encode_failure_clears_half_frame),
         cmocka_unit_test(test_slave_set_read_only_is_denied),
+        cmocka_unit_test(test_slave_set_acl_unavailable_is_denied),
         cmocka_unit_test(test_slave_rejects_over_cap_object_list),
         cmocka_unit_test(test_slave_rejects_acl_method_pool_overflow),
         cmocka_unit_test(test_slave_set_4000_a2_dar_contract),
