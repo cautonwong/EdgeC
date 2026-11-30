@@ -3,6 +3,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <string.h>
+#include <time.h>
 
 #include "edge_log.h"
 #include "iec_asdu.h"
@@ -120,51 +121,119 @@ void iems_north_results_reset(iems_north_ctx_t *ctx) {
     atomic_store_explicit(&ctx->north, NULL, memory_order_release);
 }
 
+/* 固定时间比较：不因首个不同字节提前返回，长度本身可见。 */
+static bool _token_equal(const char *a, const char *b) {
+    size_t la = strlen(a);
+    size_t lb = strlen(b);
+    size_t diff = la ^ lb;
+    size_t n = la > lb ? la : lb;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ca = i < la ? (unsigned char)a[i] : 0;
+        unsigned char cb = i < lb ? (unsigned char)b[i] : 0;
+        diff |= (size_t)(ca ^ cb);
+    }
+    return diff == 0;
+}
+
+static uint64_t _mono_now_us(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+/* 找 TTL 内同 id 的槽（重复）；否则占用最早到期的槽（空槽 expires=0 优先）并登记。
+ * 只在下行回调线程调用；缓存满时淘汰最旧项，不做无界增长。 */
+static iems_north_cmd_slot_t *_cmd_slot(iems_north_ctx_t *ctx, const char *id, uint64_t now_us,
+                                        bool *duplicate) {
+    size_t victim = 0;
+    uint64_t victim_exp = UINT64_MAX;
+    for (size_t i = 0; i < IEMS_NORTH_CMD_CACHE_SLOTS; i++) {
+        iems_north_cmd_slot_t *s = &ctx->cmd_cache[i];
+        if (s->expires_us > now_us && strcmp(s->id, id) == 0) {
+            *duplicate = true;
+            return s;
+        }
+        if (s->expires_us < victim_exp) {
+            victim = i;
+            victim_exp = s->expires_us;
+        }
+    }
+    iems_north_cmd_slot_t *s = &ctx->cmd_cache[victim];
+    snprintf(s->id, sizeof(s->id), "%s", id);
+    s->expires_us = now_us + IEMS_NORTH_CMD_TTL_US;
+    s->accepted = false;
+    *duplicate = false;
+    return s;
+}
+
 static int _on_downlink(void *ctx_v, const char *address, const uint8_t *payload, size_t len) {
     iems_north_ctx_t *ctx = (iems_north_ctx_t *)ctx_v;
     if (!ctx) return -1;
     northbound_mgr_t *north = atomic_load_explicit(&ctx->north, memory_order_acquire);
     if (!north) return -1;
 
-    char name[64];
-    double value = 0.0;
-    if (mqtt_json_decode_downlink(payload, len, name, sizeof(name), &value) != 0) {
-        LOG_WARN(LOG_CAT_NB, "IEMS downlink on '%s': 不是 {p,v} 帧", address);
+    mqtt_downlink_cmd_t cmd;
+    if (mqtt_json_decode_downlink_cmd(payload, len, &cmd) != 0) {
+        ctx->downlink_rejected++;
+        LOG_WARN(LOG_CAT_NB, "IEMS downlink on '%s': 不是 {p,v,id,token} 帧", address);
+        (void)northbound_mgr_publish_ack_async(north, 0, NULL, false);
+        return -1;
+    }
+    /* 未配置 token 一律拒绝：fail-closed，不依赖 broker 的部署假设。 */
+    if (!ctx->downlink_token || !_token_equal(cmd.token, ctx->downlink_token)) {
+        ctx->downlink_rejected++;
+        LOG_WARN(LOG_CAT_NB, "IEMS downlink on '%s': token 缺失或无效，拒绝", address);
         (void)northbound_mgr_publish_ack_async(north, 0, NULL, false);
         return -1;
     }
 
     uint32_t tag_id = 0;
-    if (_resolve_name(ctx, name, &tag_id) != 0) {
+    if (_resolve_name(ctx, cmd.name, &tag_id) != 0) {
+        ctx->downlink_rejected++;
         LOG_WARN(LOG_CAT_NB, "IEMS downlink on '%s': 点位 '%s' 不在点位表里，拒绝", address,
-                 name);
-        (void)northbound_mgr_publish_ack_async(north, 0, name, false);
+                 cmd.name);
+        (void)northbound_mgr_publish_ack_async(north, 0, cmd.name, false);
         return -1;
     }
 
     iems_device_route_t route;
     int route_rc = _route_for_tag(ctx, tag_id, &route);
     if (route_rc != 0) {
+        ctx->downlink_rejected++;
         LOG_WARN(LOG_CAT_NB, "IEMS downlink on '%s': tag %u 没有唯一轮询路由 (rc=%d)，拒绝", address,
                  tag_id, route_rc);
-        (void)northbound_mgr_publish_ack_async(north, tag_id, name, false);
+        (void)northbound_mgr_publish_ack_async(north, tag_id, cmd.name, false);
         return -1;
     }
 
-    /* 结果上下文池满时只丢结果回执，accepted 照发；完成回调传 NULL，行为退回旧接口。 */
-    iems_north_result_slot_t *slot = _result_slot_claim(tag_id, name, north);
-    if (!slot) {
-        LOG_WARN(LOG_CAT_NB,
-                 "IEMS downlink: 结果上下文池已满(%d)，'%s' 只发 accepted 回执，结果回执丢弃",
-                 IEMS_NORTH_RESULT_SLOTS, name);
+    bool duplicate = false;
+    iems_north_cmd_slot_t *slot = _cmd_slot(ctx, cmd.id, _mono_now_us(), &duplicate);
+    if (duplicate) {
+        ctx->downlink_duplicates++;
+        LOG_INFO(LOG_CAT_NB, "IEMS downlink on '%s': 命令 id '%s' 在 %d s 内重复，不再提交",
+                 address, cmd.id, (int)(IEMS_NORTH_CMD_TTL_US / 1000000u));
+        (void)northbound_mgr_publish_ack_async(north, tag_id, cmd.name, slot->accepted);
+        return 0;
     }
 
-    int rc = ctx->submit_control(ctx->submit_ctx, &route, tag_id, value,
-                                 slot ? _on_result_done : NULL, slot);
-    /* 提交失败不会有完成回调，槽当场归还。 */
-    if (rc != 0 && slot) _result_slot_release(slot);
+    /* 结果上下文池满时只丢结果回执，accepted 照发；完成回调传 NULL，行为退回旧接口。 */
+    iems_north_result_slot_t *result = _result_slot_claim(tag_id, cmd.name, north);
+    if (!result) {
+        LOG_WARN(LOG_CAT_NB,
+                 "IEMS downlink: 结果上下文池已满(%d)，'%s' 只发 accepted 回执，结果回执丢弃",
+                 IEMS_NORTH_RESULT_SLOTS, cmd.name);
+    }
+
+    int rc = ctx->submit_control(ctx->submit_ctx, &route, tag_id, cmd.value,
+                                 result ? _on_result_done : NULL, result);
+    /* 提交失败不会有完成回调，槽当场归还；id 仍留在缓存里，同 id 重投不再提交。 */
+    if (rc != 0) {
+        ctx->downlink_rejected++;
+        if (result) _result_slot_release(result);
+    }
+    slot->accepted = (rc == 0);
     /* accepted 也走队列：rc 是提交到执行端口的返回值，不是设备执行结果。 */
-    (void)northbound_mgr_publish_ack_async(north, tag_id, name, rc == 0);
+    (void)northbound_mgr_publish_ack_async(north, tag_id, cmd.name, rc == 0);
     return rc;
 }
 
