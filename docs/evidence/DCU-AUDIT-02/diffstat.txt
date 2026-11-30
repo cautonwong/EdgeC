@@ -1,0 +1,21 @@
+ adapters/io_drivers/src/driver_dlt698.c      |  17 ++-
+ ci/mutation_guards.tsv                       |   1 +
+ cmd/dcu/dcu_698_axdr.c                       | 148 +++++++++++++++++--
+ cmd/dcu/dcu_698_axdr.h                       |  15 +-
+ cmd/dcu/dcu_698_file.c                       |  33 +++--
+ cmd/dcu/dcu_698_file.h                       |   7 +-
+ cmd/dcu/dcu_698_object_model.c               |  13 +-
+ cmd/dcu/dcu_north_adapter.c                  |   6 +
+ cmd/dcu/dcu_north_adapter.h                  |   3 +
+ contracts/schema/core_readonly_whitelist.txt |   5 +
+ docs/design/DCU_698_DEVIATIONS.md            |   2 +-
+ docs/design/DCU_698_OBJECT_MODEL.md          |   2 +-
+ docs/evidence/DCU-AUDIT-02/spec.md           | 155 ++++++++++++++++++++
+ foundation/include/dlt698_codec.h            |   1 +
+ foundation/include/edge_slave_plane.h        |  16 ++
+ tests/test_dcu_698_axdr.c                    | 172 +++++++++++++++++-----
+ tests/test_dcu_698_file.c                    |  32 +++-
+ tests/test_dcu_698_object_model.c            |  11 +-
+ tests/test_dcu_698_p4_matrix.c               | 210 ++++++++++++++++++++++++++-
+ tests/test_driver_dlt698.c                   |   9 +-
+ 20 files changed, 765 insertions(+), 93 deletions(-)

@@ -31,7 +31,7 @@
    2. 传输块大小 long-unsigned；
    3. 校验 `structure(2)`：校验类型 enum、校验值 octet-string（表 177 方法 4，`:4887-4898`）。
    任何标签/个数/尾随字节不符返回 DAR 7。解码成功后用文件大小、传输块大小建立内存会话；
-   文件路径只用于 A2 回读（目标文件非空取目标文件，否则取源文件，都为空则空串），
+   文件路径只用于 A2 回读（目标文件非空取目标文件，否则取源文件，都为空则 DAR 5，无文件标识），
    不打开也不落盘任何文件。校验类型 0（CRC）要求校验值 4 字节，保存为会话期望值；
    类型 1/2/255 无实现来源，返回 DAR 5。文件大小/块大小超出会话上限（16384 B / 256 B / 64 块）
    沿用现状返回 DAR 7（参数超出产品支持范围，非本单审计项）。
@@ -44,7 +44,8 @@
    `structure(1){块序号 long-unsigned}`；应答为 `structure(1){块数据 octet-string}`。
    参数形状错误返回 DAR 7。无会话（源文件不存在）返回 DAR 5；块未写入返回 DAR 2；
    块号越界返回 DAR 7。命中块时 ACTION 应答 Data 必须为 `0x02 0x01 0x09 <长度> <块字节>`
-   （structure(1) 包一个 octet-string），DAR 0。**该应答数据通道当前不存在，见第 6 节阻塞项。**
+   （structure(1) 包一个 octet-string），DAR 0。应答数据经第 6 节 option B 的 `action_result`
+   端口回填；端口失败时驱动回失败 DAR，不空 Data 假成功。
 
 7. **M10 软件比对（表 A.11，`:9008-9020`）**。参数严格为
    `structure(5){CPU 编号 unsigned, 密钥索引 unsigned, 因子起始地址 double-long-unsigned,
@@ -113,11 +114,17 @@
 - 不改变 F000/F002 的可见行为与对象行；不新增 OI；不改变 F001 的 ACL 属性/方法广告集合。
 - 不实现断点续传（A5 当前指针属 F000 表 A.11，不在 F001）。
 - 不扩大 64 块 / 256 B / 16384 B 会话上限，不引入动态内存。
-- 不改 `edge_slave_plane.h` 或其他 foundation 契约；M9 应答通道的契约决定见第 6 节。
+- 不改 `accept_action` 签名；只新增可选 `action_result` 端口（第 6 节 option B，verifier 已签核，
+  白名单条目见 `contracts/schema/core_readonly_whitelist.txt`）。
 
-## 6. 阻塞项：M9 ACTION 应答数据通道
+## 6. M9 ACTION 应答数据通道（决策：option B，已实现）
 
-**事实（本单在 spec 阶段核验）**
+**决策（2026-11-30，verifier）**：选 **option B**。新增可选端口
+`int (*action_result)(ctx, omd, uint8_t *buf, size_t cap, size_t *len)`；`accept_action`
+签名与 106 处测试调用不变。`edge_slave_plane.h` 已有白名单条目，在其上方加 AUDIT-02 注释，
+合入请求携带架构签核。
+
+**事实（base `9127375d` 核验；行号是改动前的）**
 
 1. 从站端口契约 `edge_slave_source_ops_t.accept_action` 只返回 `int`
    （`foundation/include/edge_slave_plane.h:141`），没有应答数据出参。
@@ -132,24 +139,17 @@
    参数（`foundation/include/dlt698_codec.h:340-342`），测试也验证过带返回数据的帧
    （`tests/test_dlt698_conformance_suite.c:637`）。缺口只在「产品 → 驱动」的出参通道。
 
-**契约选项（需 verifier/架构签核，dev 不擅自改 foundation 头）**
+**实现（option B）**
 
-- **A. 扩展现有 `accept_action` 出参**：`int (*accept_action)(ctx, omd, axdr, axdr_len,
-  uint8_t *resp, size_t cap, size_t *resp_len)`。驱动传调用方缓冲，产品成功且有返回数据时填充，
-  驱动据此编 Data OPTIONAL。改动：`edge_slave_plane.h`（受保护头，需 whitelist 条目）、
-  `driver_dlt698.c`、`dcu_north_adapter.c`、`dcu_698_object_model.h` 的 `action_axdr`、
-  `dcu_698_axdr.c/.h`、`dcu_698_object_model.c`；测试中 106 处直接调用
-  `dcu_north_accept_action` 需要加实参。破坏面最大，语义最直接。
-- **B. 新增可选端口 `action_result`**：`int (*action_result)(ctx, omd, uint8_t *buf, size_t cap,
-  size_t *len)`，驱动仅在 `accept_action` 返回成功后调用一次。现有 `accept_action` 签名不变，
-  106 处测试调用不受影响；`edge_slave_source_ops_t` 结构体尾部加一个指针（designated initializer
-  均兼容）。代价是两段式时序耦合（结果只在紧随其后的调用内有效），以及一个额外端口。
-- **C. 回调式**：`accept_action(..., edge_slave_action_emit_fn emit, void *ud)`，驱动用回调把数据写进
-  应答缓冲。无预分配尺寸问题，但同样改签名，且多一层回调与容量处理，破坏面同 A。
-- **D. 不扩展契约，M9 回 DAR 5**：解码标准 `structure(1)` 后因「应答数据通道缺源」返回 DAR 5，
-  在 `docs/design/DCU_698_DEVIATIONS.md` 登记偏差。改动最小、不碰受保护头，
-  满足「M9 不空心成功」；但不满足标准 M9 的应答块数据，与「跟标准修」的拍板有张力。
-  若选 D，本单其余 A3/A4/M7/M10 与 M9 解码可立即实现。
+1. `foundation/include/edge_slave_plane.h`：新增 `EDGE_SLAVE_ACTION_RESULT_MAX = 512` 与
+   `action_result` 可选端口；`accept_action` 不变。
+2. `adapters/io_drivers/src/driver_dlt698.c`：`accept_action` 返回 0 后调用一次
+   `action_result`；`*len > 0` 时把 Data 编进 ACTION-Response，端口返回非 0 时改回失败 DAR。
+3. `cmd/dcu/dcu_698_axdr.c`：F001 M9 成功后把 `structure(1){octet-string}` 暂存为应答 Data；
+   `dcu_698_axdr_take_action_result` 校验 OMD 后取走，容量不够返回 DAR 7 而不是静默丢数据。
+4. `cmd/dcu/dcu_north_adapter.c`：`dcu_north_action_result` 注册到生产 `edge_slave_source_ops_t`。
+5. `contracts/schema/core_readonly_whitelist.txt`：`foundation/include/edge_slave_plane.h`
+   条目上方加 AUDIT-02 注释（option B，签名不变）。
 
-**本单停止点**：按任务说明，在 spec 阶段确认 M9 出参通道必须改契约后停止，不写红测试、不改代码，
-等 verifier 选定 A/B/C/D 后再继续。A3/A4/M7/M10 与 M9 解码部分的规格已独立成立，不受该决定影响。
+**备选（未采用，留档）**：A 扩展现有 `accept_action` 出参（106 处测试调用要改）；
+C 回调式（同 A 的签名破坏面）；D 不扩展契约、M9 回 DAR 5（不满足标准应答块数据）。
