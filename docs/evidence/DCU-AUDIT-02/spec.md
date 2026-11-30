@@ -116,6 +116,9 @@
 - 不扩大 64 块 / 256 B / 16384 B 会话上限，不引入动态内存。
 - 不改 `accept_action` 签名；只新增可选 `action_result` 端口（第 6 节 option B，verifier 已签核，
   白名单条目见 `contracts/schema/core_readonly_whitelist.txt`）。
+- 模块拆分：F001 的 M7/M8/M9/M10 解码、BIT STRING 辅助、`read_file`/`action_file` 与 M9 应答暂存
+  放在 `cmd/dcu/dcu_698_file_axdr.c`；公开原型仍在 `cmd/dcu/dcu_698_axdr.h`，对象模型与北向适配器
+  调用点不变，`dcu_698_axdr.c` 保持 < 1500 行（SRP 门禁）。拆分不改行为。
 
 ## 6. M9 ACTION 应答数据通道（决策：option B，已实现）
 
