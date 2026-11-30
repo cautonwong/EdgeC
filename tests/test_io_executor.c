@@ -984,6 +984,75 @@ static void test_io_tcp_connect_async_is_async(void** state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
+/* startup 阻塞探针：create 不得在调用线程等待；10ms timer 必须按时触发。 */
+typedef struct {
+    uv_timer_t timer;
+    uint64_t fired_ns;
+} startup_probe_t;
+
+static void on_startup_probe_timer(uv_timer_t* timer) {
+    startup_probe_t* probe = (startup_probe_t*)timer->data;
+    probe->fired_ns = uv_hrtime();
+    uv_timer_stop(timer);
+}
+
+static void test_io_tcp_create_does_not_block_loop(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    net_buf_pool_t* pool = net_buf_pool_new(4, 256, 0);
+    assert_non_null(pool);
+
+    startup_probe_t probe = {0};
+    assert_int_equal(uv_timer_init(&loop, &probe.timer), 0);
+    probe.timer.data = &probe;
+    uint64_t start_ns = uv_hrtime();
+    assert_int_equal(uv_timer_start(&probe.timer, on_startup_probe_timer, 10, 0), 0);
+
+    io_handle_t* h = io_executor_create_tcp(&loop, "192.0.2.1", 65000, pool);
+    uint64_t create_ns = uv_hrtime() - start_ns;
+    assert_true(create_ns < 50ULL * 1000 * 1000); /* 旧实现会阻塞约 1000ms */
+    assert_null(h);
+    uv_run(&loop, UV_RUN_DEFAULT);
+    assert_true(probe.fired_ns != 0);
+    assert_true(probe.fired_ns - start_ns < 150ULL * 1000 * 1000);
+    uv_close((uv_handle_t*)&probe.timer, NULL);
+    uv_run(&loop, UV_RUN_DEFAULT);
+
+    net_buf_pool_destroy(pool);
+    assert_int_equal(uv_loop_close(&loop), 0);
+}
+
+static void test_io_tcp_create_remote_fails_fast(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    net_buf_pool_t* pool = net_buf_pool_new(4, 256, 0);
+    assert_non_null(pool);
+
+    uint64_t start_ns = uv_hrtime();
+    io_handle_t* h = io_executor_create_tcp(&loop, "192.0.2.1", 65000, pool);
+    uint64_t elapsed_ns = uv_hrtime() - start_ns;
+    assert_null(h);
+    assert_true(elapsed_ns < 50ULL * 1000 * 1000);
+
+    net_buf_pool_destroy(pool);
+    assert_int_equal(uv_loop_close(&loop), 0);
+}
+
+static void test_io_tcp_create_rejects_hostname(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+
+    errno = 0;
+    io_handle_t* h = io_executor_create_tcp(&loop, "example.com", 80, NULL);
+    assert_null(h);
+    assert_int_equal(errno, EINVAL);
+
+    assert_int_equal(uv_loop_close(&loop), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_io_create_uart),
@@ -998,6 +1067,9 @@ int main(void) {
         cmocka_unit_test(test_io_tcp_connect_async_is_async),
         cmocka_unit_test(test_io_tcp_link_cb_reports_error_after_data_cb),
         cmocka_unit_test(test_io_tcp_refused),
+        cmocka_unit_test(test_io_tcp_create_does_not_block_loop),
+        cmocka_unit_test(test_io_tcp_create_remote_fails_fast),
+        cmocka_unit_test(test_io_tcp_create_rejects_hostname),
         cmocka_unit_test(test_io_write_hard_error_releases_pending_tx),
         cmocka_unit_test(test_io_udp_write_async_holds_ref_until_send_done),
         cmocka_unit_test(test_io_http_write_async_holds_ref_until_complete),
