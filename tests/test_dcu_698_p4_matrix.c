@@ -405,7 +405,7 @@ static void test_p4_class18_file_transfer(void **state) {
     assert_int_equal(dcu_north_accept_axdr(NULL, 0x45100500u, u8_val, sizeof(u8_val)),
                      EDGE_SLAVE_SRC_DENIED);
 
-    /* Scalar obj->read on Class 23 group (0x2301 A2..A10) */
+    /* Scalar obj->read on Class 23 group (0x2301 A2..A10)；A3..A10 无 producer 回 DAR 5。 */
     const dcu_698_object_t *gobj = dcu_698_find(0x2301);
     assert_non_null(gobj);
     assert_non_null(gobj->read);
@@ -415,7 +415,7 @@ static void test_p4_class18_file_transfer(void **state) {
     assert_int_equal(gobj->read(gobj, 99, 0, &gcnt), EDGE_SLAVE_SRC_UNDEFINED);
     int64_t gval = 0;
     for (uint8_t a = 3; a <= 10; a++) {
-        assert_int_equal(gobj->read(gobj, a, 0, &gval), EDGE_SLAVE_SRC_TEMPORARY);
+        assert_int_equal(gobj->read(gobj, a, 0, &gval), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     }
 }
 
@@ -723,21 +723,171 @@ static void test_p4_class23_group(void **state) {
 
     for (uint16_t oi = 0x2301; oi <= 0x2308; oi++) {
         _assert_get_data(MK_OAD(oi, 2));
+        /* A3..A10 没有总加值 producer，按拍板回 DAR 5。 */
         for (uint8_t a = 3; a <= 10; a++) {
-            assert_int_equal(_get_dar(MK_OAD(oi, a)), DLT698_DAR_TEMPORARY_FAILURE);
+            assert_int_equal(_get_dar(MK_OAD(oi, a)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
         }
         assert_int_equal(_get_dar(MK_OAD(oi, 1)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
         for (uint8_t a = 11; a <= 18; a++) {
             assert_int_equal(_get_dar(MK_OAD(oi, a)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
         }
         assert_int_equal(_set_dar(MK_OAD(oi, 2), u8_val, sizeof(u8_val)), DLT698_DAR_DENIED);
-        assert_int_equal(_action_dar(MK_OMD(oi, 1), NULL, 0), DLT698_DAR_OBJECT_CLASS_MISMATCH);
-        assert_int_equal(_action_dar(MK_OMD(oi, 2), NULL, 0), DLT698_DAR_OBJECT_CLASS_MISMATCH);
-        assert_int_equal(_action_dar(MK_OMD(oi, 5), null_arg, sizeof(null_arg)), DLT698_DAR_SUCCESS);
+        /* M1 清空标准帧成功；M2 可选执行无产品语义回 DAR 5；M5 参数必须是 TSA。 */
+        assert_int_equal(_action_dar(MK_OMD(oi, 1), null_arg, sizeof(null_arg)),
+                         DLT698_DAR_SUCCESS);
+        assert_int_equal(_action_dar(MK_OMD(oi, 2), null_arg, sizeof(null_arg)),
+                         DLT698_DAR_OBJECT_CLASS_MISMATCH);
+        assert_int_equal(_action_dar(MK_OMD(oi, 5), null_arg, sizeof(null_arg)),
+                         DLT698_DAR_TYPE_MISMATCH);
         assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(oi, 19), tmp, sizeof(tmp), &tlen),
                          EDGE_SLAVE_SRC_UNDEFINED);
         assert_int_equal(dcu_698_call(MK_OMD(oi, 6), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     }
+}
+
+/* 表192 标准配置单元：structure(3){TSA, 总加标志, 运算符}。 */
+static void _group_unit_bytes(uint8_t out[14], uint8_t id) {
+    static const uint8_t head[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0};
+    memcpy(out, head, sizeof(head));
+    out[9] = id;
+    out[10] = 0x16;
+    out[11] = 0;
+    out[12] = 0x16;
+    out[13] = 0;
+}
+
+static void _group_tsa_bytes(uint8_t out[8], uint8_t id) {
+    static const uint8_t head[] = {85, 6, 0x05, 0, 0, 0, 0};
+    memcpy(out, head, sizeof(head));
+    out[7] = id;
+}
+
+static void test_p4_class23_standard_frames(void **state) {
+    (void)state;
+    const uint8_t null_arg[] = {DLT698_TAG_NULL};
+    static const uint8_t u1[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 1, 0x16, 0, 0x16, 0};
+    static const uint8_t u2[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 2, 0x16, 1, 0x16, 1};
+    static const uint8_t u3[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 3, 0x16, 0, 0x16, 0};
+    static const uint8_t u2_forward_add[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 2, 0x16, 0, 0x16, 0};
+    static const uint8_t m5_u2[] = {85, 6, 0x05, 0, 0, 0, 0, 2};
+    static const uint8_t empty_a2[] = {1, 0};
+    uint8_t one_a2[2 + sizeof(u1)];
+    uint8_t three_a2[2 + sizeof(u1) + sizeof(u2) + sizeof(u3)];
+    uint8_t updated_a2[sizeof(three_a2)];
+    uint8_t two_a2[2 + sizeof(u1) + sizeof(u3)];
+    uint8_t m4[2 + sizeof(u2) + sizeof(u3)];
+    uint8_t got[256];
+    size_t glen = 0;
+
+    one_a2[0] = 1;
+    one_a2[1] = 1;
+    memcpy(one_a2 + 2, u1, sizeof(u1));
+
+    three_a2[0] = 1;
+    three_a2[1] = 3;
+    memcpy(three_a2 + 2, u1, sizeof(u1));
+    memcpy(three_a2 + 2 + sizeof(u1), u2, sizeof(u2));
+    memcpy(three_a2 + 2 + sizeof(u1) + sizeof(u2), u3, sizeof(u3));
+
+    memcpy(updated_a2, three_a2, sizeof(three_a2));
+    memcpy(updated_a2 + 2 + sizeof(u1), u2_forward_add, sizeof(u2_forward_add));
+
+    two_a2[0] = 1;
+    two_a2[1] = 2;
+    memcpy(two_a2 + 2, u1, sizeof(u1));
+    memcpy(two_a2 + 2 + sizeof(u1), u3, sizeof(u3));
+
+    m4[0] = DLT698_TAG_ARRAY;
+    m4[1] = 2;
+    memcpy(m4 + 2, u2, sizeof(u2));
+    memcpy(m4 + 2 + sizeof(u2), u3, sizeof(u3));
+
+    /* M1 清空标准帧：NULL 参数，空组仍成功。 */
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 1), null_arg, sizeof(null_arg)),
+                     DLT698_DAR_SUCCESS);
+    _get_data(MK_OAD(0x2301, 2), got, sizeof(got), &glen);
+    assert_int_equal(glen, sizeof(empty_a2));
+    assert_memory_equal(got, empty_a2, sizeof(empty_a2));
+
+    /* M3 添加一个标准配置单元，A2 精确回读。 */
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 3), u1, sizeof(u1)), DLT698_DAR_SUCCESS);
+    _get_data(MK_OAD(0x2301, 2), got, sizeof(got), &glen);
+    assert_int_equal(glen, sizeof(one_a2));
+    assert_memory_equal(got, one_a2, sizeof(one_a2));
+
+    /* M4 原子批量添加两个单元。 */
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 4), m4, sizeof(m4)), DLT698_DAR_SUCCESS);
+    _get_data(MK_OAD(0x2301, 2), got, sizeof(got), &glen);
+    assert_int_equal(glen, sizeof(three_a2));
+    assert_memory_equal(got, three_a2, sizeof(three_a2));
+
+    /* M3 同 TSA 原地更新方向与运算符，顺序不变。 */
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 3), u2_forward_add, sizeof(u2_forward_add)),
+                     DLT698_DAR_SUCCESS);
+    _get_data(MK_OAD(0x2301, 2), got, sizeof(got), &glen);
+    assert_int_equal(glen, sizeof(updated_a2));
+    assert_memory_equal(got, updated_a2, sizeof(updated_a2));
+
+    /* M5 删除一个 TSA，A2 只去掉该单元。 */
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 5), m5_u2, sizeof(m5_u2)), DLT698_DAR_SUCCESS);
+    _get_data(MK_OAD(0x2301, 2), got, sizeof(got), &glen);
+    assert_int_equal(glen, sizeof(two_a2));
+    assert_memory_equal(got, two_a2, sizeof(two_a2));
+
+    /* 再删同一个 TSA：DAR 6，表不变。 */
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 5), m5_u2, sizeof(m5_u2)),
+                     DLT698_DAR_OBJECT_NOT_FOUND);
+
+    /* M2 无产品语义回 DAR 5；M1 参数非 NULL 回 DAR 7。 */
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 2), null_arg, sizeof(null_arg)),
+                     DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 1), u1, sizeof(u1)),
+                     DLT698_DAR_TYPE_MISMATCH);
+
+    /* M3 畸形参数：结构个数、枚举、TSA 长度。 */
+    static const uint8_t bad_struct[] = {2, 2, 85, 6, 0x05, 0, 0, 0, 0, 1};
+    static const uint8_t bad_enum[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 1, 0x16, 2, 0x16, 0};
+    static const uint8_t bad_tsa[] = {2, 3, 85, 1, 0x05, 0x16, 0, 0x16, 0};
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 3), bad_struct, sizeof(bad_struct)),
+                     DLT698_DAR_TYPE_MISMATCH);
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 3), bad_enum, sizeof(bad_enum)),
+                     DLT698_DAR_TYPE_MISMATCH);
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 3), bad_tsa, sizeof(bad_tsa)),
+                     DLT698_DAR_TYPE_MISMATCH);
+
+    /* M4 空数组：成功空操作。 */
+    static const uint8_t empty_batch[] = {1, 0};
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 4), empty_batch, sizeof(empty_batch)),
+                     DLT698_DAR_SUCCESS);
+
+    /* 容量：16 个后第 17 个 M3 新 TSA 回 DAR 2，表不变。 */
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 1), null_arg, sizeof(null_arg)),
+                     DLT698_DAR_SUCCESS);
+    for (uint8_t i = 0; i < 16; i++) {
+        uint8_t unit[14];
+        _group_unit_bytes(unit, i);
+        assert_int_equal(_action_dar(MK_OMD(0x2301, 3), unit, sizeof(unit)), DLT698_DAR_SUCCESS);
+    }
+    uint8_t unit17[14];
+    _group_unit_bytes(unit17, 16);
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 3), unit17, sizeof(unit17)),
+                     DLT698_DAR_TEMPORARY_FAILURE);
+    _get_data(MK_OAD(0x2301, 2), got, sizeof(got), &glen);
+    assert_int_equal(got[1], 16);
+
+    /* M4 批量溢出：删一个到 15，再批量加两个新 TSA 回 DAR 2，表保持 15。 */
+    uint8_t m5_u0[8];
+    _group_tsa_bytes(m5_u0, 0);
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 5), m5_u0, sizeof(m5_u0)), DLT698_DAR_SUCCESS);
+    uint8_t batch2[2 + 14 + 14];
+    batch2[0] = DLT698_TAG_ARRAY;
+    batch2[1] = 2;
+    _group_unit_bytes(batch2 + 2, 100);
+    _group_unit_bytes(batch2 + 2 + 14, 101);
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 4), batch2, sizeof(batch2)),
+                     DLT698_DAR_TEMPORARY_FAILURE);
+    _get_data(MK_OAD(0x2301, 2), got, sizeof(got), &glen);
+    assert_int_equal(got[1], 15);
 }
 
 static void test_p4_class25_wireless_public(void **state) {
@@ -939,6 +1089,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_p4_class21_esam, setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class22_peripheral, setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class23_group, setup_model, teardown_model),
+        cmocka_unit_test_setup_teardown(test_p4_class23_standard_frames, setup_model,
+                                        teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class25_wireless_public, setup_model,
                                         teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class26_ethernet, setup_model, teardown_model),

@@ -803,7 +803,8 @@ static void test_product_class23_group_dar(void **state) {
     uint8_t buf[EDGE_SLAVE_AXDR_MAX];
     size_t len = 0;
 
-    /* 表190：2301..2308 接入 A2..A10 与 M3/M4/M5。 */
+    /* 表190：2301..2308 接入 A2 与 M1/M3/M4/M5；A3..A10 无 producer，恒回 DAR 5。 */
+    static const uint8_t null_param[] = {DLT698_TAG_NULL};
     for (uint16_t oi = 0x2301; oi <= 0x2308; oi++) {
         len = 0;
         assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(oi, 2), buf, sizeof(buf), &len), 0);
@@ -812,7 +813,7 @@ static void test_product_class23_group_dar(void **state) {
         assert_int_equal(buf[1], 0);
         for (uint8_t attr = 3; attr <= 10; attr++) {
             assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(oi, attr), buf, sizeof(buf), &len),
-                             EDGE_SLAVE_SRC_TEMPORARY);
+                             EDGE_SLAVE_SRC_CLASS_MISMATCH);
         }
         assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(oi, 1), buf, sizeof(buf), &len),
                          EDGE_SLAVE_SRC_CLASS_MISMATCH);
@@ -822,43 +823,114 @@ static void test_product_class23_group_dar(void **state) {
         }
         assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(oi, 19), buf, sizeof(buf), &len),
                          EDGE_SLAVE_SRC_UNDEFINED);
-        assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(oi, 1), NULL, 0),
-                         EDGE_SLAVE_SRC_CLASS_MISMATCH);
-        assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(oi, 2), NULL, 0),
+        assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(oi, 1), null_param,
+                                                 sizeof(null_param)),
+                         0);
+        assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(oi, 2), null_param,
+                                                 sizeof(null_param)),
                          EDGE_SLAVE_SRC_CLASS_MISMATCH);
         assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(oi, 6), NULL, 0),
                          EDGE_SLAVE_SRC_UNDEFINED);
     }
 
-    /* 端到端 M3 加成员 -> A2 读出 -> M4 删成员 / M5 清空恢复空数组 */
-    static const uint8_t add_m3[] = {
-        DLT698_TAG_STRUCTURE, 3,
-        85, 6, 0x05, 0x00, 0x00, 0x00, 0x00, 0x01,
-        DLT698_TAG_ENUM, 1,
-        DLT698_TAG_ENUM, 0,
-    };
-    static const uint8_t del_m4[] = {85, 6, 0x05, 0x00, 0x00, 0x00, 0x00, 0x01};
-    static const uint8_t clr_m5[] = {DLT698_TAG_NULL};
+    /* 标准配置单元：{TSA, 总加标志 0 正/1 反, 运算符 0 加/1 减}。 */
+    static const uint8_t u1[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 1, 0x16, 0, 0x16, 0};
+    static const uint8_t u2[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 2, 0x16, 1, 0x16, 1};
+    static const uint8_t u3[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 3, 0x16, 0, 0x16, 0};
+    static const uint8_t u2_forward_add[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 2, 0x16, 0, 0x16, 0};
+    static const uint8_t m5_u2[] = {85, 6, 0x05, 0, 0, 0, 0, 2};
+    uint8_t m4[2 + sizeof(u2) + sizeof(u3)];
+    m4[0] = DLT698_TAG_ARRAY;
+    m4[1] = 2;
+    memcpy(m4 + 2, u2, sizeof(u2));
+    memcpy(m4 + 2 + sizeof(u2), u3, sizeof(u3));
 
-    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), add_m3, sizeof(add_m3)), 0);
-    len = 0;
+    /* M3 添加一个；A2 回 01 01 + U1。 */
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), u1, sizeof(u1)), 0);
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2301, 2), buf, sizeof(buf), &len), 0);
-    assert_true(len > 2);
-    assert_int_equal(buf[0], DLT698_TAG_ARRAY);
+    assert_int_equal(len, 2 + sizeof(u1));
+    assert_int_equal(buf[0], 1);
     assert_int_equal(buf[1], 1);
+    assert_memory_equal(buf + 2, u1, sizeof(u1));
 
-    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 4), del_m4, sizeof(del_m4)), 0);
-    len = 0;
+    /* M4 原子批量添加；A2 回 01 03 + U1 + U2 + U3。 */
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 4), m4, sizeof(m4)), 0);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2301, 2), buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, 2 + sizeof(u1) + sizeof(u2) + sizeof(u3));
+    assert_int_equal(buf[1], 3);
+    assert_memory_equal(buf + 2, u1, sizeof(u1));
+    assert_memory_equal(buf + 2 + sizeof(u1), u2, sizeof(u2));
+    assert_memory_equal(buf + 2 + sizeof(u1) + sizeof(u2), u3, sizeof(u3));
+
+    /* M3 同 TSA 原地更新；数量不变、顺序不变。 */
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), u2_forward_add,
+                                             sizeof(u2_forward_add)),
+                     0);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2301, 2), buf, sizeof(buf), &len), 0);
+    assert_int_equal(buf[1], 3);
+    assert_memory_equal(buf + 2 + sizeof(u1), u2_forward_add, sizeof(u2_forward_add));
+
+    /* M5 删除一个 TSA；A2 回 01 02 + U1 + U3。 */
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 5), m5_u2, sizeof(m5_u2)), 0);
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2301, 2), buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, 2 + sizeof(u1) + sizeof(u3));
+    assert_int_equal(buf[1], 2);
+    assert_memory_equal(buf + 2, u1, sizeof(u1));
+    assert_memory_equal(buf + 2 + sizeof(u1), u3, sizeof(u3));
+
+    /* 再删同一个 TSA -> NOT_FOUND；M1 参数非 NULL -> 类型错。 */
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 5), m5_u2, sizeof(m5_u2)),
+                     EDGE_SLAVE_SRC_NOT_FOUND);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 1), u1, sizeof(u1)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+
+    /* M1 清空 -> 空数组。 */
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 1), null_param,
+                                             sizeof(null_param)),
+                     0);
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2301, 2), buf, sizeof(buf), &len), 0);
     assert_int_equal(len, 2);
     assert_int_equal(buf[1], 0);
 
-    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), add_m3, sizeof(add_m3)), 0);
-    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 5), clr_m5, sizeof(clr_m5)), 0);
-    len = 0;
+    /* 畸形参数：结构个数、枚举、TSA 长度 -> DAR 7；空批量 -> 成功空操作。 */
+    static const uint8_t bad_struct[] = {2, 2, 85, 6, 0x05, 0, 0, 0, 0, 1};
+    static const uint8_t bad_enum[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 1, 0x16, 2, 0x16, 0};
+    static const uint8_t bad_tsa[] = {2, 3, 85, 1, 0x05, 0x16, 0, 0x16, 0};
+    static const uint8_t empty_batch[] = {1, 0};
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), bad_struct,
+                                             sizeof(bad_struct)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), bad_enum, sizeof(bad_enum)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), bad_tsa, sizeof(bad_tsa)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 4), empty_batch,
+                                             sizeof(empty_batch)),
+                     0);
+
+    /* 容量：16 个后第 17 个 M3 新 TSA -> TEMPORARY。 */
+    for (uint8_t i = 0; i < 16; i++) {
+        uint8_t unit[14] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, i, 0x16, 0, 0x16, 0};
+        assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), unit, sizeof(unit)), 0);
+    }
+    static const uint8_t unit17[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 16, 0x16, 0, 0x16, 0};
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 3), unit17, sizeof(unit17)),
+                     EDGE_SLAVE_SRC_TEMPORARY);
+
+    /* M4 批量溢出：删一个到 15，再批量加两个新 TSA -> TEMPORARY，表保持 15。 */
+    static const uint8_t m5_u0[] = {85, 6, 0x05, 0, 0, 0, 0, 0};
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 5), m5_u0, sizeof(m5_u0)), 0);
+    static const uint8_t b100[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 100, 0x16, 0, 0x16, 0};
+    static const uint8_t b101[] = {2, 3, 85, 6, 0x05, 0, 0, 0, 0, 101, 0x16, 0, 0x16, 0};
+    uint8_t batch2[2 + 14 + 14];
+    batch2[0] = DLT698_TAG_ARRAY;
+    batch2[1] = 2;
+    memcpy(batch2 + 2, b100, sizeof(b100));
+    memcpy(batch2 + 2 + 14, b101, sizeof(b101));
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2301, 4), batch2, sizeof(batch2)),
+                     EDGE_SLAVE_SRC_TEMPORARY);
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2301, 2), buf, sizeof(buf), &len), 0);
-    assert_int_equal(len, 2);
-    assert_int_equal(buf[1], 0);
+    assert_int_equal(buf[1], 15);
 
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2309, 2), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_NOT_FOUND);
