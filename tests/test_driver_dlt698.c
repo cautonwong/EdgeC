@@ -1372,6 +1372,7 @@ static void test_slave_class19_devmgr_dar(void** state) {
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_SET_RES);
     assert_int_equal(payload[4], DLT698_DAR_DENIED);
+    net_buf_unref(out);
 
     /* A6 已暴露但只读：SET 仍被 ACL 拒为 DAR 3。 */
     static const uint8_t set_4300_a6[] = {0x06, 0x01, 0x05, 0x43, 0x00,
