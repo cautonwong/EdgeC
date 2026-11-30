@@ -314,6 +314,8 @@ set_property(TEST test_app_host_process APPEND PROPERTY
 add_executable(test_fake_app_host fake_app_host.c)
 add_edge_test(test_iems_app_runtime test_iems_app_runtime.c)
 add_dependencies(test_iems_app_runtime test_fake_app_host)
+target_compile_definitions(test_iems_app_runtime PRIVATE
+    IEMS_APP_RUNTIME_SOURCE="${CMAKE_SOURCE_DIR}/cmd/iems/iems_app_runtime.c")
 set_property(TEST test_iems_app_runtime APPEND PROPERTY
     ENVIRONMENT "EDGEC_APP_HOST_PATH=$<TARGET_FILE:app-host>;EDGEC_ABI_PROBE_WASM=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/abi_probe.wasm;EDGEC_FAKE_APP_HOST_PATH=$<TARGET_FILE:test_fake_app_host>")
 # P2-03b: native stand-in for the PF strategy wasm app (no wasm toolchain
