@@ -541,7 +541,8 @@ int dcu_698_axdr_read_devmgr(const dcu_698_object_t *obj, uint32_t oad, uint8_t 
                              size_t *len) {
     (void)obj;
     uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-    if (attr_id < 2 || attr_id > 5) {
+    /* A5 子设备列表无来源 -> DAR 5；A1/A7..A10 类定义但无来源 -> DAR 5。 */
+    if (attr_id == 5 || attr_id < 2 || attr_id > 6) {
         return dcu_698_class_defines_attr(IC_DEVICE_MGMT, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
                                                                    : EDGE_SLAVE_SRC_UNDEFINED;
     }
