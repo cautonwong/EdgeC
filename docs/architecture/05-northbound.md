@@ -53,11 +53,11 @@ DCU 是 698.45 服务端。对象模型是表驱动：
 | REPORT-Response | `:832` |
 | 周期 `req_tick` | `:924` |
 
-ACL 是第一道门，在 `driver_dlt698.c:432-448`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:984`、`:1268`、`:707`。
+ACL 是第一道门，在 `driver_dlt698.c:432-448`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:575`、`:852`、`:1136`。
 
 事件与上报：节点持有 3000、3005、3011 事件对象、SOE 与停电桥（`cmd/dcu/dcu_node.c:43-49`）。停电桥产出 3011 与 3106（`cmd/dcu/dcu_698_outage_bridge.c:21-34`）。上报队列在 `cmd/dcu/dcu_698_report.c:77`。
 
-OI 8000 遥控 ACTION 是 fail-closed。方法 129 到 131 在 `cmd/dcu/dcu_698_class_control.c:33-62` 一定拒绝：前两个方法返回 `TEMPORARY`，其余即使继电器映射命中，也因为没有真实 DO 执行返回 `CLASS_MISMATCH`。其他类 ACTION（4300、组、F001）已接线，测试断言 `DAR_SUCCESS`（`tests/test_dcu_698_p4_matrix.c:414-416`、`:538`），标准一致性见 AUDIT-02..04。硬件写只存在于 `DCU_DEMO_MODE` 下的心跳演示路径（`cmd/dcu/dcu_heartbeat.c:98-107`、`:131`、`:152`）。
+OI 8000 遥控 ACTION 是 fail-closed。方法 129 到 131 在 `cmd/dcu/dcu_698_class_control.c:33-62` 一定拒绝：前两个方法返回 `TEMPORARY`，其余即使继电器映射命中，也因为没有真实 DO 执行返回 `CLASS_MISMATCH`。其他类 ACTION（4300、组、F001）已接线：4300 M3/M6、组 M1/M3/M4/M5 与 F001 M7/M8/M9 在标准帧测试中断言 `DAR_SUCCESS`；4300 M1/M2/M4/M5（无事件存储）与无来源类回 DAR 5。标准一致性见 AUDIT-02..04。硬件写只存在于 `DCU_DEMO_MODE` 下的心跳演示路径（`cmd/dcu/dcu_heartbeat.c:98-107`、`:131`、`:152`）。
 
 ### IEMS 从站
 
