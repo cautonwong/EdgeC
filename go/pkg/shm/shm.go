@@ -5,14 +5,15 @@ import (
 	"os"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
 const (
 	PipeMsgSize   = 64
 	ShmMagic      = 0x44484231
-	ShmABIVersion = 1
-	ShmHeaderSize = 32
+	ShmABIVersion = 2
+	ShmHeaderSize = 40
 	ShmSeqSize    = 8
 )
 
@@ -25,7 +26,22 @@ type shmHeader struct {
 	RecordSize uint32
 	Sequence   uint64
 	DataOffset uint64
+	Generation uint64
 }
+
+// legacyHeaderV1 is the pre-generation 32-byte header still readable for
+// segments created before ABI 2. It is never written.
+type legacyHeaderV1 struct {
+	Magic      uint32
+	ABIVersion uint16
+	HeaderSize uint16
+	Capacity   uint32
+	RecordSize uint32
+	Sequence   uint64
+	DataOffset uint64
+}
+
+const legacyHeaderV1Size = 32
 
 // PipeMsg mirrors the C structure
 type PipeMsg struct {
@@ -63,41 +79,89 @@ func shadowTotalSize(capacity uint32) int {
 	return ShmHeaderSize + int(capacity)*PipeMsgSize
 }
 
+// attachMapped validates the mapping with the same header conditions as
+// datahub_attach in modules/edge_core/src/datahub_shm.c:239-243. A segment that
+// claims ABI 2 is never reinterpreted as the headerless legacy layout.
 func attachMapped(file *os.File, mapping []byte, capacity uint32) (*ShadowMatrix, error) {
 	if len(mapping) < ShmHeaderSize {
-		return nil, fmt.Errorf("shm is smaller than its header")
+		return nil, fmt.Errorf("shm is %d bytes, smaller than the %d-byte ABI %d header",
+			len(mapping), ShmHeaderSize, ShmABIVersion)
 	}
 	h := (*shmHeader)(unsafe.Pointer(&mapping[0]))
-	if h.Magic != ShmMagic || h.ABIVersion != ShmABIVersion ||
-		h.HeaderSize != ShmHeaderSize || h.RecordSize != PipeMsgSize ||
-		h.Capacity == 0 || int(h.Capacity)*PipeMsgSize > len(mapping) {
-		if len(mapping)%PipeMsgSize != 0 {
-			return nil, fmt.Errorf("incompatible shm header")
+	if h.Magic == ShmMagic && h.ABIVersion == ShmABIVersion {
+		if err := validateABI2(h, len(mapping), capacity); err != nil {
+			return nil, err
 		}
+		data := unsafe.Slice((*PipeMsg)(unsafe.Pointer(&mapping[h.DataOffset])), int(h.Capacity))
+		return &ShadowMatrix{
+			data:    data,
+			seq:     &h.Sequence,
+			mapping: mapping,
+			file:    file,
+			header:  h,
+		}, nil
+	}
+	if h.Magic == ShmMagic && h.ABIVersion == 1 {
+		return attachLegacyV1(file, mapping, capacity)
+	}
+	if len(mapping)%PipeMsgSize == 0 {
 		legacyCapacity := uint32(len(mapping) / PipeMsgSize)
 		if legacyCapacity == 0 {
-			return nil, fmt.Errorf("incompatible shm header")
+			return nil, fmt.Errorf("shm has no slots")
 		}
 		data := unsafe.Slice((*PipeMsg)(unsafe.Pointer(&mapping[0])), int(legacyCapacity))
 		return &ShadowMatrix{data: data, mapping: mapping, file: file}, nil
 	}
+	if h.Magic == ShmMagic {
+		return nil, fmt.Errorf("shm header abi_version %d is unsupported (want %d)",
+			h.ABIVersion, ShmABIVersion)
+	}
+	return nil, fmt.Errorf("shm has no valid header and its size %d is not a multiple of pipe_msg_t size %d",
+		len(mapping), PipeMsgSize)
+}
+
+func validateABI2(h *shmHeader, mappingLen int, capacity uint32) error {
+	switch {
+	case h.HeaderSize != ShmHeaderSize:
+		return fmt.Errorf("shm header_size %d does not match ABI %d header size %d",
+			h.HeaderSize, ShmABIVersion, ShmHeaderSize)
+	case h.RecordSize != PipeMsgSize:
+		return fmt.Errorf("shm record_size %d does not match pipe_msg_t size %d", h.RecordSize, PipeMsgSize)
+	case h.Capacity == 0:
+		return fmt.Errorf("shm capacity is zero")
+	case h.DataOffset != ShmHeaderSize:
+		return fmt.Errorf("shm data_offset %d does not match header size %d", h.DataOffset, ShmHeaderSize)
+	case h.Generation == 0:
+		return fmt.Errorf("shm generation is zero; segment was not created by an ABI %d writer", ShmABIVersion)
+	case capacity != 0 && h.Capacity != capacity:
+		return fmt.Errorf("shm capacity %d does not match requested %d", h.Capacity, capacity)
+	case int(h.DataOffset)+int(h.Capacity)*PipeMsgSize != mappingLen:
+		return fmt.Errorf("shm size %d does not match data_offset %d + capacity %d * record_size %d",
+			mappingLen, h.DataOffset, h.Capacity, PipeMsgSize)
+	}
+	return nil
+}
+
+// attachLegacyV1 keeps the read path for 32-byte-header segments created before
+// ABI 2, with the same acceptance rules the old reader used.
+func attachLegacyV1(file *os.File, mapping []byte, capacity uint32) (*ShadowMatrix, error) {
+	if len(mapping) < legacyHeaderV1Size {
+		return nil, fmt.Errorf("legacy ABI 1 shm is smaller than its %d-byte header", legacyHeaderV1Size)
+	}
+	h := (*legacyHeaderV1)(unsafe.Pointer(&mapping[0]))
+	if h.HeaderSize != legacyHeaderV1Size || h.RecordSize != PipeMsgSize ||
+		h.Capacity == 0 || h.DataOffset != legacyHeaderV1Size {
+		return nil, fmt.Errorf("legacy ABI 1 shm header is invalid (header_size=%d record_size=%d capacity=%d data_offset=%d)",
+			h.HeaderSize, h.RecordSize, h.Capacity, h.DataOffset)
+	}
 	if capacity != 0 && h.Capacity != capacity {
 		return nil, fmt.Errorf("shm capacity %d does not match requested %d", h.Capacity, capacity)
 	}
-	dataStart := int(h.DataOffset)
-	dataEnd := dataStart + int(h.Capacity)*PipeMsgSize
-	if h.DataOffset != ShmHeaderSize || dataEnd > len(mapping) {
-		return nil, fmt.Errorf("shm offsets exceed mapping")
+	if int(h.DataOffset)+int(h.Capacity)*PipeMsgSize > len(mapping) {
+		return nil, fmt.Errorf("legacy ABI 1 shm slots exceed mapping")
 	}
-	data := unsafe.Slice((*PipeMsg)(unsafe.Pointer(&mapping[dataStart])), int(h.Capacity))
-	seq := &h.Sequence
-	return &ShadowMatrix{
-		data:    data,
-		seq:     seq,
-		mapping: mapping,
-		file:    file,
-		header:  h,
-	}, nil
+	data := unsafe.Slice((*PipeMsg)(unsafe.Pointer(&mapping[h.DataOffset])), int(h.Capacity))
+	return &ShadowMatrix{data: data, seq: &h.Sequence, mapping: mapping, file: file}, nil
 }
 
 // OpenShadowMatrix maps the DataHub shadow table from shared memory
@@ -151,6 +215,10 @@ func CreateOrOpenShadowMatrix(name string, capacity uint32) (*ShadowMatrix, erro
 		return nil, fmt.Errorf("failed to stat shm: %v", err)
 	}
 	created := st.Size() == 0
+	if created && capacity == 0 {
+		f.Close()
+		return nil, fmt.Errorf("capacity must be nonzero to create shm")
+	}
 	if created {
 		if err := f.Truncate(int64(size)); err != nil {
 			f.Close()
@@ -178,6 +246,12 @@ func CreateOrOpenShadowMatrix(name string, capacity uint32) (*ShadowMatrix, erro
 		h.RecordSize = PipeMsgSize
 		h.DataOffset = ShmHeaderSize
 		h.Sequence = 0
+		// generation marks a rebuild and must be nonzero for C attach.
+		generation := uint64(time.Now().UnixNano())
+		if generation == 0 {
+			generation = 1
+		}
+		h.Generation = generation
 	}
 	m, err := attachMapped(f, data, capacity)
 	if err != nil {
@@ -196,6 +270,9 @@ func init() {
 	}
 	if size := unsafe.Sizeof(shmHeader{}); size != ShmHeaderSize {
 		panic(fmt.Sprintf("shmHeader size mismatch: expected %d, got %d", ShmHeaderSize, size))
+	}
+	if size := unsafe.Sizeof(legacyHeaderV1{}); size != legacyHeaderV1Size {
+		panic(fmt.Sprintf("legacyHeaderV1 size mismatch: expected %d, got %d", legacyHeaderV1Size, size))
 	}
 }
 
