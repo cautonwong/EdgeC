@@ -62,7 +62,7 @@
 
 ### 装配
 
-入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:389`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:16-41`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
+入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:389`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:16-40`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
 
 ### 聚合与策略
 
