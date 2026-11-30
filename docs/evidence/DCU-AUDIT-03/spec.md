@@ -1,10 +1,10 @@
 # DCU-AUDIT-03 五栏规格：Class 23 总加组（2301..2308）标准一致性
 
-> 状态：spec 已评审（F1..F5 已拍板，见文末决策 D1..D5 与偏差记录），待 AUDIT-02 合并后实现；本轮只写规格，不动产品代码。
+> 状态：已实现（分支 `dcu/AUDIT-03-class23`，2026-11-30）。红/绿证据见同目录 `red.log`、`tests.log` 与 `verify.md`。
 > 拍板：operator 2026-11-30「跟标准修，缺源回 DAR 5」（AUDIT-26 决策结果，`/tmp/dcu-audit-tasks/docs/plans/2026-11-30-dcu-audit-task-pool.md:46`）。
 > 标准：`docs/698_parsed.md` 7.3.23（表190/191/192，5253-5413）、6.3.3.13（表36，TSA）、6.3.3.11（表34，DAR）。
 > 串行依赖：本单实现在 AUDIT-02 合并后开始；与 AUDIT-02/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_appconn.c`，不并行。
-> 审计证据：`/home/edge/EdgeC-dcu-remote-audit-2026-11-30.md` §3 P0-3；现状代码 `cmd/dcu/dcu_698_object_model.c:41-92,393-403`、`cmd/dcu/dcu_698_group.h:23-38`、`cmd/dcu/dcu_698_group.c:41-82,130-185,192-242`、`cmd/dcu/dcu_698_axdr.c:518-561,636-653`、`cmd/dcu/dcu_698_appconn.c:90-94,190-197`。
+> 审计证据：`/home/edge/EdgeC-dcu-remote-audit-2026-11-30.md` §3 P0-3；实现前代码（行号为 AUDIT-03 前基线）`cmd/dcu/dcu_698_object_model.c:41-92,393-403`、`cmd/dcu/dcu_698_group.h:23-38`、`cmd/dcu/dcu_698_group.c:41-82,130-185,192-242`、`cmd/dcu/dcu_698_axdr.c:518-561,636-653`、`cmd/dcu/dcu_698_appconn.c:90-94,190-197`。
 
 ## 1. 业务规则
 

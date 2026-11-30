@@ -405,7 +405,7 @@ static void test_p4_class18_file_transfer(void **state) {
     assert_int_equal(dcu_north_accept_axdr(NULL, 0x45100500u, u8_val, sizeof(u8_val)),
                      EDGE_SLAVE_SRC_DENIED);
 
-    /* Scalar obj->read on Class 23 group (0x2301 A2..A10) */
+    /* Scalar obj->read on Class 23 group (0x2301 A2..A10)；A3..A10 无 producer 回 DAR 5。 */
     const dcu_698_object_t *gobj = dcu_698_find(0x2301);
     assert_non_null(gobj);
     assert_non_null(gobj->read);
@@ -415,7 +415,7 @@ static void test_p4_class18_file_transfer(void **state) {
     assert_int_equal(gobj->read(gobj, 99, 0, &gcnt), EDGE_SLAVE_SRC_UNDEFINED);
     int64_t gval = 0;
     for (uint8_t a = 3; a <= 10; a++) {
-        assert_int_equal(gobj->read(gobj, a, 0, &gval), EDGE_SLAVE_SRC_TEMPORARY);
+        assert_int_equal(gobj->read(gobj, a, 0, &gval), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     }
 }
 
