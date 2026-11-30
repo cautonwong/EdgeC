@@ -13,6 +13,7 @@
 #include "dcu_698_appconn.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_class_event.h"
+#include "dcu_698_file.h"
 #include "dcu_698_harmonic.h"
 #include "dcu_698_object_model.h"
 #include "dcu_comm_info.h"
@@ -114,7 +115,7 @@ static size_t _build_frame(uint8_t *out, const uint8_t *apdu, size_t apdu_len) {
 static void _exchange(const uint8_t *apdu, size_t apdu_len, uint8_t *backing, size_t backing_cap,
                       uint8_t *svc_out, uint8_t **payload_out, size_t *payload_len_out,
                       size_t *frame_len_out) {
-    uint8_t frame[256];
+    uint8_t frame[512];
     assert_true(apdu_len + 16 <= sizeof(frame));
     size_t flen = _build_frame(frame, apdu, apdu_len);
 
@@ -125,6 +126,7 @@ static void _exchange(const uint8_t *apdu, size_t apdu_len, uint8_t *backing, si
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_axdr = dcu_north_accept_axdr;
     src.accept_action = dcu_north_accept_action;
+    src.action_result = dcu_698_axdr_action_result;
 
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));
@@ -268,6 +270,43 @@ static uint8_t _action_dar(uint32_t omd, const uint8_t *param, size_t param_len)
     return payload[4];
 }
 
+/* 发送 ACTION 并取回应答 Data（Data OPTIONAL=1）。返回 Data 长度；*dar_out 为 DAR。 */
+static size_t _action_data(uint32_t omd, const uint8_t *param, size_t param_len, uint8_t *out,
+                           size_t cap, uint8_t *dar_out) {
+    uint8_t apdu[320];
+    size_t n = 0;
+    apdu[n++] = DLT698_SVC_ACTION_REQ;
+    apdu[n++] = 0x01;
+    apdu[n++] = 0x03;
+    apdu[n++] = (uint8_t)(omd >> 24);
+    apdu[n++] = (uint8_t)(omd >> 16);
+    apdu[n++] = (uint8_t)(omd >> 8);
+    apdu[n++] = (uint8_t)omd;
+    assert_true(param_len == 0 || param != NULL);
+    assert_true(n + param_len + 1 <= sizeof(apdu));
+    if (param_len > 0) {
+        memcpy(apdu + n, param, param_len);
+        n += param_len;
+    } else {
+        apdu[n++] = DLT698_TAG_NULL;
+    }
+    apdu[n++] = 0x00;
+
+    uint8_t backing[512];
+    uint8_t svc = 0;
+    uint8_t *payload = NULL;
+    size_t plen = 0;
+    _exchange(apdu, n, backing, sizeof(backing), &svc, &payload, &plen, NULL);
+    assert_int_equal(svc, DLT698_SVC_ACTION_RES);
+    assert_true(plen >= 6);
+    *dar_out = payload[4];
+    if (payload[4] != DLT698_DAR_SUCCESS || payload[5] != 0x01 || plen < 8) return 0;
+    size_t dlen = plen - 8;
+    assert_true(dlen <= cap);
+    memcpy(out, payload + 6, dlen);
+    return dlen;
+}
+
 static void test_p4_class13_control(void **state) {
     (void)state;
     static const uint8_t k_8000_attrs[] = {2, 4, 5};
@@ -332,7 +371,7 @@ static void test_p4_class18_file_transfer(void **state) {
     for (size_t i = 0; i < 3; i++) {
         for (uint8_t a = 1; a <= max_attr[i]; a++) {
             assert_int_equal(_get_dar(MK_OAD(ois[i], a)),
-                             (ois[i] == 0xF001 && (a == 2 || a == 3))
+                             (ois[i] == 0xF001 && (a == 2 || a == 3 || a == 4))
                                  ? GET_DATA
                                  : DLT698_DAR_OBJECT_CLASS_MISMATCH);
         }
@@ -343,10 +382,9 @@ static void test_p4_class18_file_transfer(void **state) {
         assert_int_equal(_set_dar(MK_OAD(ois[i], 2), u8_val, sizeof(u8_val)), DLT698_DAR_DENIED);
     }
 
+    /* F001 方法 1..6 无处理器 → DAR 5；M7..M10 标准参数都是结构，NULL → DAR 7。 */
     for (uint8_t m = 1; m <= 10; m++) {
-        uint8_t want = DLT698_DAR_OBJECT_CLASS_MISMATCH;
-        if (m >= 7 && m <= 9) want = DLT698_DAR_TYPE_MISMATCH;
-        else if (m == 10) want = DLT698_DAR_OBJECT_NOT_FOUND;
+        uint8_t want = (m >= 7) ? DLT698_DAR_TYPE_MISMATCH : DLT698_DAR_OBJECT_CLASS_MISMATCH;
         assert_int_equal(_action_dar(MK_OMD(0xF001, m), NULL, 0), want);
     }
 
@@ -379,6 +417,166 @@ static void test_p4_class18_file_transfer(void **state) {
     for (uint8_t a = 3; a <= 10; a++) {
         assert_int_equal(gobj->read(gobj, a, 0, &gval), EDGE_SLAVE_SRC_TEMPORARY);
     }
+}
+
+/* DCU-AUDIT-02：F001 标准帧端到端（A3 enum / A4 bit-string / M9 应答块数据 / M10 DAR 5）。 */
+static void test_p4_class18_f001_standard_frames(void **state) {
+    (void)state;
+    uint8_t file[300];
+    for (size_t i = 0; i < sizeof(file); i++) file[i] = (uint8_t)(i * 7u + 3u);
+    uint32_t crc = dcu_698_file_crc32(file, sizeof(file));
+    uint8_t crc_be[4] = {(uint8_t)(crc >> 24), (uint8_t)(crc >> 16), (uint8_t)(crc >> 8),
+                         (uint8_t)crc};
+
+    uint8_t data[512];
+    uint8_t dar = 0xFF;
+    size_t dlen = 0;
+
+    /* 无会话 M9 → DAR 5（缺源）。 */
+    static const uint8_t m9_std[] = {DLT698_TAG_STRUCTURE, 1, DLT698_TAG_LONG_UNSIGNED, 0, 0};
+    dlen = _action_data(MK_OMD(0xF001, 9), m9_std, sizeof(m9_std), data, sizeof(data), &dar);
+    assert_int_equal(dar, DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(dlen, 0u);
+
+    /* M7 标准 structure(3){文件信息(6), 传输块大小, 校验(2)}。 */
+    uint8_t m7[128];
+    size_t n = 0;
+    m7[n++] = DLT698_TAG_STRUCTURE;
+    m7[n++] = 3;
+    m7[n++] = DLT698_TAG_STRUCTURE;
+    m7[n++] = 6;
+    m7[n++] = DLT698_TAG_VISIBLE_STRING;
+    m7[n++] = 3;
+    memcpy(m7 + n, "fw1", 3);
+    n += 3;
+    m7[n++] = DLT698_TAG_VISIBLE_STRING;
+    m7[n++] = 3;
+    memcpy(m7 + n, "fw1", 3);
+    n += 3;
+    m7[n++] = DLT698_TAG_DOUBLE_LONG_UNSIGNED;
+    m7[n++] = 0x00;
+    m7[n++] = 0x00;
+    m7[n++] = 0x01;
+    m7[n++] = 0x2C;
+    m7[n++] = 0x04;
+    m7[n++] = 3;
+    m7[n++] = 0xC0;
+    m7[n++] = DLT698_TAG_VISIBLE_STRING;
+    m7[n++] = 4;
+    memcpy(m7 + n, "V1.0", 4);
+    n += 4;
+    m7[n++] = DLT698_TAG_ENUM;
+    m7[n++] = 0;
+    m7[n++] = DLT698_TAG_LONG_UNSIGNED;
+    m7[n++] = 0x01;
+    m7[n++] = 0x00;
+    m7[n++] = DLT698_TAG_STRUCTURE;
+    m7[n++] = 2;
+    m7[n++] = DLT698_TAG_ENUM;
+    m7[n++] = 0;
+    m7[n++] = DLT698_TAG_OCTET_STRING;
+    m7[n++] = 4;
+    memcpy(m7 + n, crc_be, 4);
+    n += 4;
+    dlen = _action_data(MK_OMD(0xF001, 7), m7, n, data, sizeof(data), &dar);
+    assert_int_equal(dar, DLT698_DAR_SUCCESS);
+    assert_int_equal(dlen, 0u);
+
+    uint8_t got[64];
+    size_t glen = 0;
+    _get_data(MK_OAD(0xF001, 3), got, sizeof(got), &glen);
+    static const uint8_t a3_start[] = {DLT698_TAG_ENUM, 0};
+    assert_int_equal(glen, sizeof(a3_start));
+    assert_memory_equal(got, a3_start, sizeof(a3_start));
+    _get_data(MK_OAD(0xF001, 4), got, sizeof(got), &glen);
+    static const uint8_t a4_start[] = {0x04, 2, 0};
+    assert_int_equal(glen, sizeof(a4_start));
+    assert_memory_equal(got, a4_start, sizeof(a4_start));
+
+    /* 未写块 → DAR 2。 */
+    dlen = _action_data(MK_OMD(0xF001, 9), m9_std, sizeof(m9_std), data, sizeof(data), &dar);
+    assert_int_equal(dar, DLT698_DAR_TEMPORARY_FAILURE);
+    assert_int_equal(dlen, 0u);
+
+    for (uint16_t blk = 0; blk < 2; blk++) {
+        uint8_t m8[300];
+        size_t dl = blk == 0 ? 256 : 44;
+        size_t k = 0;
+        m8[k++] = DLT698_TAG_STRUCTURE;
+        m8[k++] = 2;
+        m8[k++] = DLT698_TAG_LONG_UNSIGNED;
+        m8[k++] = 0;
+        m8[k++] = (uint8_t)blk;
+        m8[k++] = DLT698_TAG_OCTET_STRING;
+        if (dl >= 0x100) {
+            m8[k++] = 0x82;
+            m8[k++] = (uint8_t)(dl >> 8);
+            m8[k++] = (uint8_t)dl;
+        } else {
+            m8[k++] = (uint8_t)dl;
+        }
+        memcpy(m8 + k, file + blk * 256, dl);
+        k += dl;
+        dlen = _action_data(MK_OMD(0xF001, 8), m8, k, data, sizeof(data), &dar);
+        assert_int_equal(dar, DLT698_DAR_SUCCESS);
+        assert_int_equal(dlen, 0u);
+    }
+
+    _get_data(MK_OAD(0xF001, 3), got, sizeof(got), &glen);
+    static const uint8_t a3_done[] = {DLT698_TAG_ENUM, 100};
+    assert_int_equal(glen, sizeof(a3_done));
+    assert_memory_equal(got, a3_done, sizeof(a3_done));
+    _get_data(MK_OAD(0xF001, 4), got, sizeof(got), &glen);
+    static const uint8_t a4_done[] = {0x04, 2, 0xC0};
+    assert_int_equal(glen, sizeof(a4_done));
+    assert_memory_equal(got, a4_done, sizeof(a4_done));
+
+    /* M9 块 0 → structure(1){octet-string 256}（长度 0x82 0x01 0x00）。 */
+    dlen = _action_data(MK_OMD(0xF001, 9), m9_std, sizeof(m9_std), data, sizeof(data), &dar);
+    assert_int_equal(dar, DLT698_DAR_SUCCESS);
+    assert_int_equal(dlen, 262u);
+    assert_int_equal(data[0], DLT698_TAG_STRUCTURE);
+    assert_int_equal(data[1], 1u);
+    assert_int_equal(data[2], DLT698_TAG_OCTET_STRING);
+    assert_int_equal(data[3], 0x82u);
+    assert_int_equal(data[4], 0x01u);
+    assert_int_equal(data[5], 0x00u);
+    assert_memory_equal(data + 6, file, 256u);
+
+    static const uint8_t m9_blk1[] = {DLT698_TAG_STRUCTURE, 1, DLT698_TAG_LONG_UNSIGNED, 0, 1};
+    dlen = _action_data(MK_OMD(0xF001, 9), m9_blk1, sizeof(m9_blk1), data, sizeof(data), &dar);
+    assert_int_equal(dar, DLT698_DAR_SUCCESS);
+    assert_int_equal(dlen, 2u + 1u + 1u + 44u);
+    assert_int_equal(data[3], 44u);
+    assert_memory_equal(data + 4, file + 256, 44u);
+
+    /* M10 标准 structure(5) → DAR 5（无 ESAM/软件镜像来源）。 */
+    uint8_t m10[32];
+    size_t mn = 0;
+    m10[mn++] = DLT698_TAG_STRUCTURE;
+    m10[mn++] = 5;
+    m10[mn++] = DLT698_TAG_UNSIGNED;
+    m10[mn++] = 0;
+    m10[mn++] = DLT698_TAG_UNSIGNED;
+    m10[mn++] = 0;
+    m10[mn++] = DLT698_TAG_DOUBLE_LONG_UNSIGNED;
+    memset(m10 + mn, 0, 4);
+    mn += 4;
+    m10[mn++] = DLT698_TAG_DOUBLE_LONG_UNSIGNED;
+    memset(m10 + mn, 0, 4);
+    mn += 4;
+    m10[mn++] = DLT698_TAG_LONG_UNSIGNED;
+    m10[mn++] = 0;
+    m10[mn++] = 0;
+    dlen = _action_data(MK_OMD(0xF001, 10), m10, mn, data, sizeof(data), &dar);
+    assert_int_equal(dar, DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(dlen, 0u);
+
+    /* 旧非标帧：M9 裸 long-unsigned → DAR 7。 */
+    static const uint8_t m9_bare[] = {DLT698_TAG_LONG_UNSIGNED, 0, 0};
+    dlen = _action_data(MK_OMD(0xF001, 9), m9_bare, sizeof(m9_bare), data, sizeof(data), &dar);
+    assert_int_equal(dar, DLT698_DAR_TYPE_MISMATCH);
+    assert_int_equal(dlen, 0u);
 }
 
 static void test_p4_class19_device_mgmt(void **state) {
@@ -733,6 +931,8 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_p4_class13_control, setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class18_file_transfer, setup_model, teardown_model),
+        cmocka_unit_test_setup_teardown(test_p4_class18_f001_standard_frames, setup_model,
+                                        teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class19_device_mgmt, setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class20_appconn_and_acl, setup_model,
                                         teardown_model),

@@ -10,8 +10,6 @@
 #include "dlt698_codec.h"
 #include "edge_slave_plane.h"
 
-#define DCU_FILE_TAG_BIT_STRING 0x04u
-
 static dcu_file_session_t s_file_session = {
     .active = false,
     .verified = false,
@@ -113,14 +111,16 @@ int dcu_698_file_write_block(uint16_t block_idx, const uint8_t *data, size_t len
     s_file_session.verified = false;
 
     uint16_t rx_blocks = _bitmap_count(s_file_session.bitmap, s_file_session.total_blocks);
-    s_file_session.cmd_result = (uint8_t)((rx_blocks * 99u) / s_file_session.total_blocks);
+    s_file_session.cmd_result = (rx_blocks == s_file_session.total_blocks)
+                                    ? (uint8_t)DCU_FILE_RES_OK
+                                    : (uint8_t)((rx_blocks * 99u) / s_file_session.total_blocks);
     return 0;
 }
 
 int dcu_698_file_read_block(uint16_t block_idx, uint8_t *out_buf, size_t cap, size_t *out_len) {
     if (out_len) *out_len = 0u;
     if (!out_buf || !out_len) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    if (!s_file_session.active) return EDGE_SLAVE_SRC_NOT_FOUND;
+    if (!s_file_session.active) return EDGE_SLAVE_SRC_CLASS_MISMATCH;
     if (block_idx >= s_file_session.total_blocks) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     if (!_bitmap_get(s_file_session.bitmap, block_idx)) return EDGE_SLAVE_SRC_TEMPORARY;
 
@@ -197,9 +197,9 @@ static int _encode_file_info_a2(const dcu_file_session_t *s, uint8_t *buf, size_
     if (_put_visible_string(buf, cap, off, name, DCU_FILE_NAME_MAX - 1u) != 0) return -1;
     if (_put_u32(buf, cap, off, (uint8_t)DLT698_TAG_DOUBLE_LONG_UNSIGNED, size) != 0) return -1;
 
-    /* 文件属性 bit-string(SIZE(3)): read | write | exec = 0xE0 (MSB-first) */
+    /* 文件属性 bit-string(SIZE(3))：bit0 读、bit1 写 = 0xC0（高位在前）。 */
     if (*off + 3u > cap) return -1;
-    buf[(*off)++] = (uint8_t)DCU_FILE_TAG_BIT_STRING;
+    buf[(*off)++] = (uint8_t)DLT698_TAG_BIT_STRING;
     buf[(*off)++] = 3u;
     buf[(*off)++] = s->active ? 0xC0u : 0x00u;
 
@@ -208,16 +208,21 @@ static int _encode_file_info_a2(const dcu_file_session_t *s, uint8_t *buf, size_
     return 0;
 }
 
+static uint8_t _bit_reverse8(uint8_t b) {
+    b = (uint8_t)(((b & 0xF0u) >> 4) | ((b & 0x0Fu) << 4));
+    b = (uint8_t)(((b & 0xCCu) >> 2) | ((b & 0x33u) << 2));
+    b = (uint8_t)(((b & 0xAAu) >> 1) | ((b & 0x55u) << 1));
+    return b;
+}
+
+/* A4 BIT STRING：bit0 是第一个字节的最高位（A-XDR/ASN.1）；内部位图按 LSB-first 存。 */
 static int _encode_bitmap(const dcu_file_session_t *s, uint8_t *buf, size_t cap, size_t *off) {
     uint16_t nbits = s->active ? s->total_blocks : 0u;
     size_t nbytes = (size_t)((nbits + 7u) / 8u);
     if (*off + 2u + nbytes > cap) return -1;
-    buf[(*off)++] = (uint8_t)DCU_FILE_TAG_BIT_STRING;
+    buf[(*off)++] = (uint8_t)DLT698_TAG_BIT_STRING;
     buf[(*off)++] = (uint8_t)nbits;
-    if (nbytes > 0u) {
-        memcpy(buf + *off, s->bitmap, nbytes);
-        *off += nbytes;
-    }
+    for (size_t i = 0; i < nbytes; i++) buf[(*off)++] = _bit_reverse8(s->bitmap[i]);
     return 0;
 }
 
@@ -235,11 +240,7 @@ int dcu_698_file_encode_attr(uint16_t oi, uint8_t attr_id, uint8_t *buf, size_t 
             rc = _encode_file_info_a2(&s_file_session, buf, cap, &off);
             break;
         case 3:
-            if (oi == 0xF001u) {
-                rc = _encode_bitmap(&s_file_session, buf, cap, &off);
-            } else {
-                rc = _put_u8(buf, cap, &off, (uint8_t)DLT698_TAG_ENUM, s_file_session.cmd_result);
-            }
+            rc = _put_u8(buf, cap, &off, (uint8_t)DLT698_TAG_ENUM, s_file_session.cmd_result);
             break;
         case 4:
             if (oi == 0xF001u) {
