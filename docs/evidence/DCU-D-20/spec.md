@@ -3,120 +3,130 @@
 基线：`feat/dcu` `96848539`；分支 `dcu/D-20-slave-acl`。
 任务：`docs/plans/2026-11-30-dcu-audit-task-pool.md:97-107`（D-20）。
 来源：`docs/architecture/00-debt-register.md:23,68`、`docs/architecture/09-architecture-refactor-proposal.md` §2.4、
-`docs/architecture/04-southbound.md:122-124`、`docs/design/slave_plane_architecture.md:57,134`。
-
-本单只提交规格与红色测试，不改产品代码、不改受保护头文件。
+`docs/architecture/04-southbound.md:122-124`、`docs/design/slave_plane_architecture.md` §2.4/§4。
+决策：2026-11-30 coordinator 拍板 **Option B**。前提证据与"引擎鉴权在应答之后"的
+分析保留在本规格第 8 节，不随规格改写而丢失。
 
 ## 1. 五栏
 
 | 业务规则 | 不变量 | 可观测输出 | 验收判据 | 非目标 |
 | --- | --- | --- | --- | --- |
-| S1 默认拒绝：引擎在发布驱动产出的异步写消息前，必须调用产品注入的逐点授权谓词；谓词缺失（NULL）或返回非 0 一律不发布。当前 `_slave_is_write_allowed(uint32_t)` 忽略 tag 恒返回 true 是要消除的默认放行。 | 没有授权来源时没有任何异步写到达总线；拒绝按消息逐条判定，不影响同批其它消息。 | 假总线端口 publish 调用 0 次；一条 WARN 日志带被拒 tag；测试 `test_slave_write_default_deny_without_predicate`。 | 谓词 NULL 时 publish=0 且谓词调用次数=0；实现前该测试编译失败（字段不存在），实现后通过。 | 不把 NULL 解释为放行；不引入全局开关或环境变量。 |
-| S2 未授权点拒绝：谓词对某 tag 返回非 0，该消息不发布。 | 被拒消息不改变总线影子值；引擎的拒绝是对总线的丢弃，不是协议拒绝；协议拒绝必须由驱动/产品在组应答前完成（本单不改该顺序）。 | 授权谓词以该 tag 被调用一次；publish 不计数；WARN `SlaveEngine: Write to Tag %u REJECTED by Slave Plane ACL`；测试 `test_slave_write_unauthorized_dropped`。 | 返回非 0 时 publish=0；同批其它消息独立处理。 | 不在引擎里伪造 DAR/异常码；不改 698 Class 20 表。 |
-| S3 授权点放行：谓词返回 0，消息按原样发布一次；随后仍走现有 guard 端口 DPI 校验。 | 引擎不修改消息内容；授权判定先于 DPI；两层门都通过才发布。 | publish=1，tag 与 payload 等于驱动产出；测试 `test_slave_write_authorized_published`。 | publish=1，谓词调用一次，传入 tag 与 `pipe_msg_t.tag_id` 相同。 | 不改 guard 端口契约与 DPI 规则；不新增第二套值域检查。 |
-| S4 授权来源（端口形状）：在 `edge_slave_source_ops_t` **末尾**追加 `int (*authorize_write)(void *ctx, uint32_t point_id);`；0=授权，非 0=拒绝，NULL=拒绝。由组合根经 `bus_orchestrator_set_slave_source` 注入，引擎按值保存一份。 | 追加在结构末尾，现有 designated initializer 全部零初始化；未设置成员为 NULL；已有字段偏移不变（源兼容）。 | 实现前编译错误 `no member named 'authorize_write'`；实现后新测试编译并运行。 | 头文件变更登记 `contracts/schema/core_readonly_whitelist.txt`（第 166 行已有该文件条目），条目注释写明 D-20 与架构签核。 | 不改 `accept` / `accept_axdr` / `accept_action` 签名；不新增结构体、全局端口或配置文件。 |
-| S5 边界：谓词只在 `slave_engine` 的 `handle_rx` 异步消息发布路径调用。`req_slave_exchange`（所有生产驱动：698/Modbus/IEC101/IEC104/645/DLMS）不经过该路径，继续由协议驱动 ACL（698 Class 20）与产品 accept 端口在应答前判定。698 Class 20 表不改。 | 生产 request-native 从站写路径的 DAR/异常码与授权语义不变；引擎谓词不是也不能替代应答前授权。 | 现有 `test_driver_dlt698`、`test_modbus_write_guard`、`test_protocol_loopback` 结果不变；新测试只覆盖 legacy 引擎路径。 | 聚焦 ctest 回归集合全绿；`grep -rn "\.handle_rx" adapters/` 无生产命中。 | 不在本单为 DCU 实现谓词（DCU 698 北向是 request-native，引擎谓词收不到它的写）；不新增 tag→OAD 映射；不重构 resp_out 与 async 的先后顺序。 |
+| S1 引擎只做传输：删除 `slave_engine.c` 的 `_slave_is_write_allowed` 及其调用；引擎对驱动产出的每条 async 写消息直接交给总线，不做逐点写鉴权。 | `slave_engine.c` 不存在写授权判定；async 循环只保留 DPI guard、`bus.publish` 与引用归还。 | `python3 ci/scripts/check_slave_engine_no_write_acl.py --root .` 退出 0；`grep -n "write_allowed\|authorize_write" modules/edge_io/src/engines/slave_engine.c` 无命中。 | 实现后全仓守卫与 `run_guard_selftest.py` 的 live 检查通过；现有 `test_protocol_loopback` / `test_bus_orchestrator` / `test_dx_scaffolding` 行为不变。 | 不新增引擎级谓词、白名单或配置；不改 `edge_slave_source_ops_t`（受保护头文件零变更）。 |
+| S2 生产 698 写路径保持 fail-closed：SET/ACTION 在调用 accept 前经 Class 20 ACL；ACL 不可用时 `_acl_check` 返回 false（DAR 3）；产品 accept 对只读对象返回 `EDGE_SLAVE_SRC_DENIED`。 | 授权判定在组应答之前；拒绝以 DAR 3 回主站，不是"应答成功后丢弃"。 | `driver_dlt698.c:530,854` 的 ACL 分支；`_acl_check` 在 `:443` 对 ACL 缺失返回 false；`dcu_698_axdr.c:1136-1149` 的 DENIED。 | `tests/test_driver_dlt698.c` 的只读拒绝、ACL 缺失拒绝、可写放行用例全绿；698 Class 20 表零改动。 | 不改 ACL 表、DAR 映射、产品 accept 语义；不在引擎里伪造协议拒绝。 |
+| S3 ACL 不可用的默认拒绝负例：产品没有对象列表端口时，SET 到可写参数点 0x4000 A2 必须回 DAR 3，且不得到达产品 accept。 | 用可写点反证拒绝来自 ACL 缺失，不是属性只读；accept 调用次数为 0。 | 新增 `test_driver_dlt698.c::test_slave_set_acl_unavailable_is_denied`：`SET-RES` 的 DAR=3，`g_acl_absent_accept_calls == 0`。 | 该用例实现后通过；它锁定的是既有 fail-closed 行为，不是本单的变更点。 | 不新增 ACL 解析分支；不改对象列表端口契约。 |
+| S4 结构守卫：新增 `ci/scripts/check_slave_engine_no_write_acl.py`，禁止 `slave_engine.c` 再出现写授权标识符（`*write_allowed*`、`authorize_write`、`*can_write*`、`write_acl` 等）或 `static bool fn(uint32_t)` 形状的逐 tag 布尔判定。 | 守卫扫相对路径 `modules/edge_io/src/engines/slave_engine.c`；文件缺失也报错，避免移动后静默变绿。 | 守卫在 live 树的红输出（本单删除前采集）与 bad fixture 的红输出存 `docs/evidence/DCU-D-20/red.log`；good fixture 退出 0。 | `run_guard_selftest.py` 的 TEST_MATRIX 与 live 列表均登记该守卫；`expect_bad: SLAVE_ENGINE_WRITE_ACL`；正反 fixture 各一份。 | 不新增第二个引擎文件扫描；不把守卫做成注释匹配（先 `strip_comments`）。 |
+| S5 边界与回归：legacy `handle_rx` 驱动若将来重新启用，必须在组应答前自行授权（协议 ACL 或产品 accept）；生产 request-native 驱动（698/Modbus/IEC101/IEC104/645/DLMS）路径不变。 | 引擎无权可鉴，因此不承诺为 legacy 写做兜底；`grep -rn "\.handle_rx" adapters/ modules/ cmd/` 仍无生产命中。 | 设计文档 `docs/design/slave_plane_architecture.md` §2.4/§4 改为"引擎传输、驱动/产品授权"；无 `_slave_is_write_allowed` 残留引用。 | `check_doc_references.py` 通过；聚焦 ctest 回归集合通过（构建由下一轮/全量电池执行）。 | 不删除 legacy `handle_rx` 驱动接口本身；不重构 resp_out 与 async 的先后顺序。 |
 
-## 2. 权威边界：三选一
+## 2. 权威边界：为什么是 Option B
 
-### 事实（本树核验）
+事实（本树核验，详见第 8 节）：
 
-1. `_slave_is_write_allowed` 只在 `_slave_io_cb` 的 async 循环里调用一次
-   （`modules/edge_io/src/engines/slave_engine.c:81`）；该循环只在驱动实现 legacy
-   `handle_rx` 时才有消息。
-2. `session_manager_handle_rx` 优先走 `req_slave_exchange` 并在该分支直接返回
-   （`modules/edge_session/src/session_manager.c:161-169`），生产驱动全部走这条。
-   `grep -rn "\.handle_rx" adapters/ modules/ cmd/` 无生产命中；只有
-   `tests/test_dx_scaffolding.c` 的测试驱动实现它。
-3. 698 驱动在调用 accept 之前用 Class 20 ACL 拒绝 SET/ACTION
-   （`adapters/io_drivers/src/driver_dlt698.c:530,854`）；ACL 不可用时
-   `_acl_check` 返回 false（`:443`），即默认拒绝。产品 accept 对只读对象返回
-   `EDGE_SLAVE_SRC_DENIED`（`cmd/dcu/dcu_698_axdr.c:1136-1149`）。
-4. Modbus/645/IEC104 在 accept 失败时如实回异常/异常码/COT
-   （`adapters/io_drivers/src/modbus_rtu_driver.c:281-287`、`driver_dlt645.c:347-350`、
-   `driver_iec104.c:521-527`）。
-5. 引擎先 `write_async(resp)` 再处理 async 写消息
-   （`slave_engine.c:77-84`）。因此引擎层授权只能"应答后丢弃"，不能把拒绝编码进应答。
-6. 生产 698 从站写路径不产生 `pipe_msg_t`，引擎谓词不会收到 698 的 OAD/OMD。
+1. `_slave_is_write_allowed` 只在 `_slave_io_cb` 的 async 循环里调用
+   （`slave_engine.c:81`），该循环只在 legacy `handle_rx` 驱动下产生消息。
+2. 生产驱动全部实现 `req_slave_exchange`，`session_manager_handle_rx` 在该分支直接返回
+   （`session_manager.c:161-169`）；`grep "\.handle_rx"` 在 `adapters/ modules/ cmd/` 无生产命中。
+3. 698 驱动在 accept 前用 Class 20 ACL 拒绝 SET/ACTION（`driver_dlt698.c:530,854`），
+   ACL 不可用时 `_acl_check` 返回 false（`:443`）。产品 accept 对只读对象返回 DENIED
+   （`dcu_698_axdr.c:1136-1149`）。Modbus/645/IEC104 在 accept 失败时回异常/COT
+   （`modbus_rtu_driver.c:281-287`、`driver_dlt645.c:347-350`、`driver_iec104.c:521-527`）。
+4. 引擎先 `write_async(resp)` 再处理 async 写（`slave_engine.c:73-84`）。引擎层判定发生在
+   应答之后，无法给出协议拒绝；把它补成默认拒绝只会造成"主站收到成功、写入被丢"。
 
-### 选项评估
+结论：引擎没有点位模型，也不在能拒绝的时序位置。给引擎加谓词（Option A）会为一条
+无生产驱动的路径扩展受保护头文件，并把"授权"放回错误的位置；引擎内置白名单（Option C）
+重复 698 ACL 且需要新配置来源。B 删除伪门，把授权留在唯一能在应答前说"不"的两处：
+协议驱动 ACL 与产品 accept 端口。代价是 legacy 驱动失去引擎兜底，由 S5 的文档契约承担。
 
-- **Option A（推荐）**：产品经 `edge_slave_source_ops_t` 注入逐点谓词，NULL 默认拒绝。
-  与"消费者定接口"一致：引擎不知道点位模型，产品知道；复用既有从站端口注入链，
-  不新建认证模型，不改 698 Class 20 表。追加字段在结构末尾，零初始化即 NULL，
-  天然 fail closed。代价：受保护头文件变更，需要架构签核；且按事实 5/6，
-  它只是 legacy 引擎路径的兜底，不替代协议驱动 ACL 与产品 accept 的应答前授权。
-- **Option B（未采用）**：删除 `_slave_is_write_allowed`，文档声明引擎只做传输。
-  它诚实地承认事实 5（引擎无法在应答前拒绝），也没有 API 变更；但任务卡的
-  验收要求"从站写入口默认拒绝 + 负例"，B 无法在引擎侧给出该行为，且未来任何
-  legacy 从站驱动仍没有任何兜底。若评审认为"应答后丢弃"不可接受、宁可把授权
-  全部留在驱动/产品，则改选 B，本规格 S1-S4 作废，授权测试改为
-  `_acl_check`/accept 路径（现有测试已覆盖拒绝，需补 ACL 不可用默认拒绝负例）。
-- **Option C（未采用）**：引擎内置点位白名单。它会复制 698 ACL、需要新的配置来源和
-  tag→点位映射，正是任务卡禁止的"新建认证模型"，同时继承事实 5 的应答后问题。
+## 3. 实现变更（本轮按 coordinator 决定执行）
 
-### 决策
+1. `modules/edge_io/src/engines/slave_engine.c`：删除 `_slave_is_write_allowed` 与
+   async 循环里的调用；保留 DPI guard、`bus.publish` 与 `net_buf_unref`。加一行边界注释。
+2. `docs/design/slave_plane_architecture.md`：§2.4 写数据流与 §4 第 2 条改为
+   "引擎只做传输，逐点授权在驱动 ACL/产品 accept，拒绝必须在组应答前"。
+3. 不改 `foundation/include/edge_slave_plane.h`，不改 698 Class 20 表。
 
-选 **Option A**，按 S1-S5 执行。前提是评审接受：引擎谓词是 legacy 路径的
-**兜底与审计**，主授权仍在协议驱动 ACL 与产品 accept（事实 3/4）。
-若评审否决该前提，回退 Option B。
+## 4. 红色证据与测试映射
 
-## 3. API 形状（精确）
-
-```c
-/* foundation/include/edge_slave_plane.h，追加在 edge_slave_source_ops_t 末尾（report 之后） */
-/**
- * @brief 逐点写授权（从站写入口，默认拒绝）。
- *
- * 引擎把驱动产出的异步写消息发布到总线前调用；返回 0 才发布。
- * 回调为 NULL 表示产品没有提供授权来源，一律拒绝。
- * point_id 是驱动写进 pipe_msg_t.tag_id 的协议原生点位标识。
- */
-int (*authorize_write)(void *ctx, uint32_t point_id);
-```
-
-引擎侧（实现单）：
-
-```c
-/* slave_priv_t 增加按值拷贝的端口与 ctx，_slave_set_source 时保存 */
-if (!priv->src.authorize_write ||
-    priv->src.authorize_write(priv->src_ctx, async_msgs[i].tag_id) != 0) {
-    LOG_WARN(LOG_CAT_CORE, "SlaveEngine: Write to Tag %u REJECTED by Slave Plane ACL",
-             async_msgs[i].tag_id);
-    continue;
-}
-```
-
-命名备选：`is_write_allowed` 返回 bool。推荐 `authorize_write` + 0 成功，与其他
-端口（`accept`、`enumerate`、`validate_telemetry`）的返回约定一致。
-
-## 4. 条目 → 红色测试映射
-
-| 条目 | 测试文件::测试名 | 关键断言 |
+| 条目 | 产物 | 红/绿 |
 | --- | --- | --- |
-| S2 | `tests/test_slave_write_acl.c::test_slave_write_unauthorized_dropped` | 谓词返回 -1：调用 1 次、tag=7、publish=0 |
-| S3 | `tests/test_slave_write_acl.c::test_slave_write_authorized_published` | 谓词返回 0：调用 1 次、tag=7、publish=1、发布 tag=7 |
-| S1 | `tests/test_slave_write_acl.c::test_slave_write_default_deny_without_predicate` | 谓词为 NULL：谓词调用 0 次、publish=0 |
+| S4 | `docs/evidence/DCU-D-20/red.log` | 红：守卫在删除前的 live 树报 2 处 `_slave_is_write_allowed`（`:38`, `:81`），bad fixture 同样报红。 |
+| S4 | `ci/scripts/check_slave_engine_no_write_acl.py` + `tests/guards/fixtures/{good,bad}_slave_engine_no_write_acl/` | 绿：删除后 live 与 good fixture 退出 0；bad fixture 由 `run_guard_selftest.py` 断言必红。 |
+| S3 | `tests/test_driver_dlt698.c::test_slave_set_acl_unavailable_is_denied` | 契约绿：既有 `_acl_check` 已 fail-closed；本用例补上缺失的负例，不作为本单红证据。 |
+| S2 | 既有 `test_slave_set_read_only_is_denied`、`test_slave_set_4000_a2_dar_contract`、`test_modbus_write_guard` | 回归绿：生产授权语义不变。 |
 
-测试用 legacy 假驱动（只实现 `.handle_rx`）+ 假总线端口，经真实
-`bus_orchestrator_setup_slave` / `set_slave_source` / socketpair IO 触发，不 mock 引擎。
-红证据：`docs/evidence/DCU-D-20/red.log`（编译错误 `has no member named
-'authorize_write'`）。
+红证据命令（已执行，输出见 red.log）：
 
-## 5. 独立预期
+```
+python3 ci/scripts/check_slave_engine_no_write_acl.py --root .
+python3 ci/scripts/check_slave_engine_no_write_acl.py --root tests/guards/fixtures/bad_slave_engine_no_write_acl
+```
 
-- 默认拒绝来自 S4 的契约（NULL=拒绝），不是从实现输出反推。
-- 已授权用例的期望 tag=7 来自测试驱动写入的 `pipe_msg_t.tag_id`（`foundation/include/pipe_msg.h:44`）。
-- 拒绝时总线 publish=0 来自 S1/S2；引擎不改写消息来自 S3。
+## 5. 验收判据（实现后）
 
-## 6. 未决分叉
+1. 守卫 live 检查退出 0；`run_guard_selftest.py` 中该守卫 good fixture 退出 0、bad fixture
+   退出非 0 且输出含 `SLAVE_ENGINE_WRITE_ACL`。
+2. `ctest -R 'test_driver_dlt698|test_protocol_loopback|test_bus_orchestrator|test_dx_scaffolding'`
+   全绿（构建留给全量电池，本轮不跑）。
+3. `check_doc_references.py --root .` 通过；`grep -rn "_slave_is_write_allowed"` 在仓库无命中。
+4. `git diff --stat` 不含 `foundation/include/edge_slave_plane.h`、`cmd/dcu/dcu_698_appconn.c`。
 
-1. **受保护头文件签核**：`foundation/include/edge_slave_plane.h` 已在
-   `contracts/schema/core_readonly_whitelist.txt:166` 有白名单条目（D1-21/AUDIT-02）。
-   本单按任务要求不改该头；实现单需在条目注释追加 D-20 理由并携带架构签核。
-2. **DCU 谓词实现**：DCU 698 北向是 request-native，D-20 不需要它实现谓词；
-   若未来给 legacy 698 驱动接谓词，需要 tag→OAD/OMD 映射，本树不存在。
-3. **应答后丢弃**：事实 5 是既有 legacy 路径语义。若要引擎拒绝也进协议应答，
-   需要驱动在组应答前拿到授权结果，属另一项接口变更，不在 D-20。
-4. **Option A/B 最终取舍**：若评审不接受"兜底而非主授权"的定位，选 B，
-   本规格的端口变更为零，测试改到 `_acl_check`/accept 层。
+## 6. 非目标
+
+- 不新增授权模型、引擎谓词、点位白名单或全局开关。
+- 不改 698 Class 20 ACL 表、DAR 映射、产品 accept 语义。
+- 不删除 legacy `handle_rx` 驱动接口；不重构引擎应答与 async 处理的先后顺序。
+- 不在本单为任何产品新增写授权实现；生产路径已由驱动 ACL 与 accept 端口覆盖。
+
+## 7. 未决分叉
+
+1. **legacy 驱动兜底**：B 之后，将来若注册 legacy `handle_rx` 从站驱动，授权完全由该驱动
+   负责；引擎不再有兜底。当前无生产驱动使用该接口（S5 证据）。
+2. **mutations**：本单用源码守卫而非 `ci/mutation_guards.tsv` 变异条目。若评审要求行为级
+   变异，可把 `_acl_check` 的 SET 分支改成恒 true 并要求 `test_slave_set_read_only_is_denied`
+   变红。
+3. **债务状态**：`00-debt-register.md` 的 D-20 状态与 `04-southbound.md` 的状态行由
+   verifier 验收时更新，本单只改设计文档与证据。
+
+## 8. 独立发现（前提证据与应答时序）
+
+### 8.1 引擎写 ACL 不在生产路径上
+
+- `_slave_is_write_allowed` 唯一调用点是 `_slave_io_cb` 的 async 循环
+  （`slave_engine.c:81`）。只有实现 legacy `handle_rx` 的驱动才会产生 `async_msgs`。
+- `session_manager_handle_rx` 优先走 `req_slave_exchange` 并在该分支直接返回
+  （`session_manager.c:161-169`）。生产驱动全部实现 `req_slave_exchange`：DLT698、
+  Modbus RTU/TCP、IEC101、IEC104、DLT645、DLMS、CIA402、CCSDS。
+- `grep -rn "\.handle_rx" adapters/ modules/ cmd/` 无生产命中；只有
+  `tests/test_dx_scaffolding.c` 的测试驱动实现它，且该测试不经从站引擎。
+- 结论：引擎 hook 是 legacy 架构残留，生产写入不会经过它。
+
+### 8.2 引擎鉴权发生在应答之后
+
+删除前 `_slave_io_cb` 的顺序：
+
+1. `session_manager_handle_rx(...)` 由驱动组好 `resp_out`；
+2. `if (resp->b.len > 0) write_async(resp)`，成功/拒绝应答已发给主站；
+3. 才遍历 `async_msgs` 做 ACL 判定与 `bus.publish`。
+
+因此引擎层的"拒绝"只能是应答成功后的静默丢弃，无法把拒绝编码进协议应答。
+要让拒绝可见，判定必须在第 1 步之前完成。生产路径正是这样：698 在
+`driver_dlt698.c:530,854` 用 Class 20 ACL 先拒，ACL 不可用时 `_acl_check`
+在 `:443` 返回 false；产品 accept 对只读对象返回 `EDGE_SLAVE_SRC_DENIED`
+（`cmd/dcu/dcu_698_axdr.c:1136-1149`）。Modbus/645/IEC104 在 accept 失败时
+分别回异常帧/异常码/COT（`modbus_rtu_driver.c:281-287`、`driver_dlt645.c:347-350`、
+`driver_iec104.c:521-527`）。
+
+这条时序是选择 Option B 的决定性证据：引擎不缺一个默认值，它缺的是在应答前
+做判定的位置。Option A（注入谓词）与 Option C（引擎白名单）都改不了这一点。
+
+### 8.3 Option A 分析（未采用）
+
+Option A 在 `edge_slave_source_ops_t` 末尾追加
+`int (*authorize_write)(void *ctx, uint32_t point_id)`，0=允许、非 0=拒绝、NULL=拒绝。
+优点：消费者定义端口、零初始化 fail closed、不改 698 ACL 表。未采用的原因：
+
+1. 只覆盖 legacy `handle_rx`，该路径无生产驱动（8.1）；
+2. 判定在应答之后（8.2），默认拒绝会变成"成功应答 + 丢弃"；
+3. 需要修改受保护的 `foundation/include/edge_slave_plane.h`；
+4. DCU 698 北向是 request-native，谓词收不到它的 OAD/OMD，需要不存在的 tag→OAD 映射。
+

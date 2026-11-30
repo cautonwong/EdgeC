@@ -1,11 +1,14 @@
-# CC  -fsyntax-only  tests/test_slave_write_acl.c  (DCU-D-20 red round, base 96848539)
-# cc -std=gnu11 -fsyntax-only -I.local/linux-x86_64/include -Ifoundation/include -Imodules/edge_core/include -Imodules/edge_io/include -Imodules/edge_session/include -Imodules/edge_north/include -Iadapters/io_drivers/include tests/test_slave_write_acl.c
-tests/test_slave_write_acl.c: In function 'test_slave_write_unauthorized_dropped':
-tests/test_slave_write_acl.c:175:8: error: 'edge_slave_source_ops_t' has no member named 'authorize_write'
-  175 |     src.authorize_write = fake_authorize;
-      |        ^
-tests/test_slave_write_acl.c: In function 'test_slave_write_authorized_published':
-tests/test_slave_write_acl.c:189:8: error: 'edge_slave_source_ops_t' has no member named 'authorize_write'
-  189 |     src.authorize_write = fake_authorize;
-      |        ^
-# exit: 1 (expected: authorize_write does not exist yet)
+# DCU-D-20 option B red evidence, base 96848539
+# live tree still carries the always-true hook
+$ python3 ci/scripts/check_slave_engine_no_write_acl.py --root .
+❌ [SLAVE_ENGINE_WRITE_ACL] 2 violation(s):
+  - modules/edge_io/src/engines/slave_engine.c:38: `_slave_is_write_allowed` in the slave engine; per-point write authorization belongs in the protocol driver ACL or the product accept port (D-20)
+  - modules/edge_io/src/engines/slave_engine.c:81: `_slave_is_write_allowed` in the slave engine; per-point write authorization belongs in the protocol driver ACL or the product accept port (D-20)
+# exit: 1
+
+# refutation fixture (same output shape, reproducible after the hook is deleted)
+$ python3 ci/scripts/check_slave_engine_no_write_acl.py --root tests/guards/fixtures/bad_slave_engine_no_write_acl
+❌ [SLAVE_ENGINE_WRITE_ACL] 2 violation(s):
+  - modules/edge_io/src/engines/slave_engine.c:10: `_slave_is_write_allowed` in the slave engine; per-point write authorization belongs in the protocol driver ACL or the product accept port (D-20)
+  - modules/edge_io/src/engines/slave_engine.c:17: `_slave_is_write_allowed` in the slave engine; per-point write authorization belongs in the protocol driver ACL or the product accept port (D-20)
+# exit: 1
