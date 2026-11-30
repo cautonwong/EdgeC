@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """已实现态设计文档引用的文件与 dcu_* 符号必须真实存在。
 
+检查 docs/design/DCU_698_OBJECT_MODEL.md 与 docs/architecture/*.md。
 目标态/设计态/不存在的列举行用同行的“目标态/设计态/不存在/未实现/计划/旧稿/另立”
 标记豁免；豁免只针对该行，不针对整篇。
 """
@@ -10,10 +11,12 @@ import re
 import sys
 
 TARGET_DOCS = ("docs/design/DCU_698_OBJECT_MODEL.md",)
+ARCH_DOCS_DIR = "docs/architecture"
 EXEMPT = ("目标态", "设计态", "不存在", "未实现", "计划", "旧稿", "另立", "后续")
 PATH_RE = re.compile(
-    r"(?<![\w/])((?:cmd|adapters|foundation|modules|tests|ci|scripts|acceptance|docs)/"
-    r"[A-Za-z0-9_./-]+?\.(?:c|h|md|py|txt|json|cmake))(?::\d+)?")
+    r"(?<![\w/])((?:cmd|adapters|foundation|modules|tests|ci|scripts|acceptance|docs|go|web|"
+    r"keys|contracts|sdk|formal|tools|config|cmake|\.github)/"
+    r"[A-Za-z0-9_./-]+?\.(?:tsx|tsv|ts|c|h|md|py|txt|json|cmake|yaml|yml|sh|go|toml|conf))(?::\d+)?(?![\w])")
 SYM_RE = re.compile(r"\b(dcu_[a-z0-9_]+)\s*\(")
 
 
@@ -42,7 +45,17 @@ def main():
     args = parser.parse_args()
     errors = []
     symbols = None
-    for rel in TARGET_DOCS:
+    targets = list(TARGET_DOCS)
+    arch_dir = os.path.join(args.root, ARCH_DOCS_DIR)
+    if os.path.isdir(arch_dir):
+        targets.extend(
+            sorted(
+                os.path.join(ARCH_DOCS_DIR, name)
+                for name in os.listdir(arch_dir)
+                if name.endswith(".md")
+            )
+        )
+    for rel in targets:
         path = os.path.join(args.root, rel)
         if not os.path.isfile(path):
             continue
