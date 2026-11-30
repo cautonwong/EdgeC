@@ -264,6 +264,9 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
   无 warning/error。
 - `docs/evidence/DCU-D-18/mutation.log`：manifest 行解析、find 唯一性与 runner
   `--selftest` 原始输出。
+- `docs/evidence/DCU-D-18/guards.log`：协议 ID 隔离、动态内存、strncpy 边界、分配判空、
+  资源纪律（heap_calls=176 未升）、栈用量、平面隔离、组合根、组件边界九个守卫的
+  live 输出，全部 rc=0。
 
 未执行（重活轮）：全仓构建、`ctest -R 'test_dcu_control_path|test_dlt645_control|test_dcu_node'`、
 ASAN/UBSAN/TSAN、`run_mutation_guards.py --only DCU-D18-control-response-verified`。
