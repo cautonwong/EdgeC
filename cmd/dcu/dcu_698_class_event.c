@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "dcu_698_axdr.h"
+#include "dcu_698_class_event.h"
 #include "dcu_698_object_internal.h"
 #include "dcu_698_var.h"
 #include "dlt698_codec.h"
@@ -45,6 +46,37 @@ int dcu_698_event_write(const dcu_698_object_t *obj, uint8_t attr_id, uint8_t el
         return 0;
     }
     return -2;
+}
+
+int dcu_698_event_append(dcu_event_obj_t *evt, uint32_t slot_id, uint64_t mono_ns, uint64_t epoch_s,
+                         bool recover) {
+    if (!evt) return -1;
+    if (recover) {
+        /* 倒序表：第一条命中就是该 slot 最新的活动记录。 */
+        for (uint16_t i = 0; i < evt->record_count; i++) {
+            dcu_event_record_t *rec = &evt->records[i];
+            if (!rec->is_active || rec->slot_id != slot_id) continue;
+            rec->end_time = (dcu_event_stamp_t){mono_ns, epoch_s};
+            rec->is_active = false;
+            evt->last_end_time = rec->end_time;
+            return 0;
+        }
+        return -1;
+    }
+
+    uint16_t newest = evt->record_count > 0 ? evt->records[0].index : 0;
+    uint16_t count = evt->record_count;
+    if (count < MAX_EVENT_RECORDS) count++;
+    for (uint16_t i = (uint16_t)(count - 1); i > 0; i--) evt->records[i] = evt->records[i - 1];
+    dcu_event_record_t *rec = &evt->records[0];
+    memset(rec, 0, sizeof(*rec));
+    rec->index = (uint16_t)(newest + 1);
+    rec->slot_id = slot_id;
+    rec->start_time = (dcu_event_stamp_t){mono_ns, epoch_s};
+    rec->is_active = true;
+    evt->record_count = count;
+    evt->last_start_time = rec->start_time;
+    return 0;
 }
 
 static int _put_head(uint8_t *buf, size_t cap, size_t *off, uint8_t tag, uint8_t count) {
@@ -124,13 +156,13 @@ int dcu_698_event_encode_axdr(const dcu_698_object_t *obj, uint32_t oad, uint8_t
                               size_t *len) {
     if (!obj || !buf || !len) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     dcu_event_obj_t *evt = (dcu_event_obj_t *)obj->instance;
-    if (!evt) return EDGE_SLAVE_SRC_NOT_FOUND;
 
     uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
     if (!dcu_mask_test(obj->attr_mask, attr_id)) {
         return dcu_698_class_defines_attr(obj->class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
                                                                   : EDGE_SLAVE_SRC_UNDEFINED;
     }
+    if (!evt) return EDGE_SLAVE_SRC_NOT_FOUND;
 
     size_t off = 0;
     int rc = 0;
@@ -195,6 +227,39 @@ int dcu_698_event_encode_axdr(const dcu_698_object_t *obj, uint32_t oad, uint8_t
         return EDGE_SLAVE_SRC_CLASS_MISMATCH;
     }
 
+    if (rc != 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+    *len = off;
+    return 0;
+}
+
+int dcu_698_event_3011_encode_axdr(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                   size_t cap, size_t *len) {
+    if (!obj || !buf || !len) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+    if (obj->oi != 0x3011) return EDGE_SLAVE_SRC_NOT_FOUND;
+
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id != 2) {
+        return dcu_698_class_defines_attr(obj->class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+                                                                  : EDGE_SLAVE_SRC_UNDEFINED;
+    }
+    dcu_event_obj_t *evt = (dcu_event_obj_t *)obj->instance;
+    if (!evt) return EDGE_SLAVE_SRC_NOT_FOUND;
+
+    /* 表3301：array<structure{序号, 发生时间, 结束时间, 发生源, 上报状态}>。
+     * 3011 的发生源无来源，编 NULL；上报状态不按通道存储，编空数组。 */
+    uint16_t count = evt->record_count;
+    if (count > MAX_EVENT_RECORDS) count = MAX_EVENT_RECORDS;
+    size_t off = 0;
+    int rc = _put_head(buf, cap, &off, DCU_698_TAG_ARRAY, (uint8_t)count);
+    for (uint16_t i = 0; rc == 0 && i < count; i++) {
+        const dcu_event_record_t *rec = &evt->records[i];
+        rc = _put_head(buf, cap, &off, DCU_698_TAG_STRUCTURE, 5);
+        if (rc == 0) rc = _put_u32(buf, cap, &off, DCU_698_TAG_DOUBLE_LONG_UNSIGNED, rec->index);
+        if (rc == 0) rc = _put_required_stamp(&rec->start_time, buf, cap, &off);
+        if (rc == 0) rc = _put_a6_end_stamp(&rec->end_time, buf, cap, &off);
+        if (rc == 0) rc = _put_null(buf, cap, &off);
+        if (rc == 0) rc = _put_head(buf, cap, &off, DCU_698_TAG_ARRAY, 0);
+    }
     if (rc != 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     *len = off;
     return 0;

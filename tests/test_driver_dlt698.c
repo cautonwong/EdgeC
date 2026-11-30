@@ -335,6 +335,7 @@ static int run_record_case(const uint8_t* apdu, size_t apdu_len, fake_record_t* 
     size_t flen = build_slave_frame(frame, req_apdu, apdu_len + 3);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     if (with_port) {
         src.record.begin = fake_begin;
@@ -534,6 +535,7 @@ static void connect_session(uint8_t* session, fake_record_t* f) {
     f->acl_len = build_acl(f->acl, ois, 1);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
 
     uint8_t apdu[64];
@@ -624,9 +626,9 @@ static void test_report_frame_layout(void** state) {
     size_t payload_len = 0;
     assert_int_equal(dlt698_decode_frame_ex(&nb, &sa, &svc, &choice, &piid, &payload, &payload_len),
                      0);
-    static const uint8_t want[] = {0x08, 0x01, 0x07, 0x01, 0x30, 0x00, 0x04,
+    static const uint8_t want[] = {0x88, 0x01, 0x07, 0x01, 0x30, 0x00, 0x04,
                                    0x00, 0x01, 0x12, 0x00, 0x01, 0x00};
-    assert_int_equal(svc, DLT698_SVC_REPORT_NOTIFICATION);
+    assert_int_equal(svc, 0x88); /* 表55：REPORT-Notification [136] */
     assert_int_equal(payload_len + 3, sizeof(want));
     assert_memory_equal(payload - 3, want, sizeof(want));
 
@@ -747,6 +749,7 @@ static void test_slave_parses_long_form_acl_224(void** state) {
                                          0x00};
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     src.resolve_axdr = fake_resolve_axdr;
 
@@ -808,6 +811,7 @@ static void test_get_maps_source_rc_to_dar(void** state) {
 
         edge_slave_source_ops_t src;
         memset(&src, 0, sizeof(src));
+        src.object_list_oad = 0x44000200u;
         src.object_list = fake_object_list;
         src.resolve_axdr = fake_resolve_axdr;
 
@@ -873,7 +877,8 @@ static void test_slave_accepts_product_object_list_42(void** state) {
     uint8_t list[EDGE_SLAVE_AXDR_MAX];
     size_t list_len = 0;
     assert_int_equal(dcu_698_appconn_object_list(list, sizeof(list), &list_len), 0);
-    assert_int_equal(list[1], 118);
+    assert_int_equal(list[1], 0x81);
+    assert_int_equal(list[2], 150);
 
     static const dcu_clock_port_t clock = {.now = slave_clock_now, .set = slave_clock_set};
     dcu_698_param_set_clock(&clock);
@@ -886,6 +891,7 @@ static void test_slave_accepts_product_object_list_42(void** state) {
     static const uint8_t get_4000[] = {0x05, 0x01, 0x05, 0x40, 0x00, 0x02, 0x00, 0x00};
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     assert_int_equal(run_slave_apdu(get_4000, sizeof(get_4000), &src, NULL, out), 0);
@@ -910,6 +916,7 @@ static void assert_product_get_dar(const uint8_t* apdu, size_t apdu_len, uint8_t
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     assert_int_equal(run_slave_apdu(apdu, apdu_len, &src, NULL, out), 0);
@@ -918,6 +925,12 @@ static void assert_product_get_dar(const uint8_t* apdu, size_t apdu_len, uint8_t
     uint8_t svc = 0;
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_GET_RES);
+    if (want_dar == 0xFF) {
+        assert_int_equal(payload[4], 0x01); /* A-Result Data 分支 */
+        net_buf_unref(out);
+        net_buf_pool_destroy(&pool);
+        return;
+    }
     assert_int_equal(payload[4], 0x00); /* A-Result Data 的 DAR 分支 */
     assert_int_equal(payload[5], want_dar);
 
@@ -950,11 +963,59 @@ static void test_slave_class17_display_dar(void** state) {
     assert_non_null(out);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     static const uint8_t set_f300_a2[] = {0x06, 0x01, 0x05, 0xF3, 0x00, 0x02,
                                           0x00, 0x09, 0x00, 0x00};
     assert_int_equal(run_slave_apdu(set_f300_a2, sizeof(set_f300_a2), &src, NULL, out), 0);
+    uint8_t* payload = NULL;
+    uint8_t svc = 0;
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_SET_RES);
+    assert_int_equal(payload[4], DLT698_DAR_DENIED);
+    net_buf_unref(out);
+    net_buf_pool_destroy(&pool);
+    dcu_698_object_model_reset();
+}
+
+static void test_slave_class24_300b_dar(void** state) {
+    (void)state;
+    static dcu_inventory_t inv;
+    static dcu_poller_t poller;
+    assert_int_equal(dcu_inventory_init(&inv), 0);
+    assert_int_equal(dcu_poller_init(&poller), 0);
+    router_sink_ops_t sink;
+    router_bus_ops_t bus;
+    memset(&sink, 0, sizeof(sink));
+    memset(&bus, 0, sizeof(bus));
+    assert_int_equal(dcu_698_object_model_init(&inv, &poller, sink, NULL, NULL, NULL, NULL, bus), 0);
+
+    static const uint8_t get_a5[] = {0x05, 0x01, 0x05, 0x30, 0x0B, 0x05, 0x00, 0x00};
+    static const uint8_t get_a6[] = {0x05, 0x01, 0x05, 0x30, 0x0B, 0x06, 0x00, 0x00};
+    static const uint8_t get_a7[] = {0x05, 0x01, 0x05, 0x30, 0x0B, 0x07, 0x00, 0x00};
+    static const uint8_t get_a8[] = {0x05, 0x01, 0x05, 0x30, 0x0B, 0x08, 0x00, 0x00};
+    static const uint8_t get_a9[] = {0x05, 0x01, 0x05, 0x30, 0x0B, 0x09, 0x00, 0x00};
+    static const uint8_t get_a15[] = {0x05, 0x01, 0x05, 0x30, 0x0B, 0x0F, 0x00, 0x00};
+    const uint8_t* gets[] = {get_a5, get_a6, get_a7, get_a8, get_a9};
+    for (size_t i = 0; i < sizeof(gets) / sizeof(gets[0]); i++) {
+        assert_product_get_dar(gets[i], sizeof(get_a5), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    }
+    assert_product_get_dar(get_a15, sizeof(get_a15), DLT698_DAR_DENIED);
+
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    edge_slave_source_ops_t src;
+    memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
+    src.object_list = product_object_list;
+    src.resolve_axdr = dcu_north_resolve_axdr;
+    src.accept_axdr = dcu_north_accept_axdr;
+    static const uint8_t set_a5[] = {0x06, 0x01, 0x05, 0x30, 0x0B, 0x05,
+                                     0x00, 0x09, 0x00, 0x00};
+    assert_int_equal(run_slave_apdu(set_a5, sizeof(set_a5), &src, NULL, out), 0);
     uint8_t* payload = NULL;
     uint8_t svc = 0;
     decode_payload(out, &payload, &svc);
@@ -988,6 +1049,7 @@ static void test_slave_class11_collection_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1046,16 +1108,19 @@ static void test_slave_class12_pulse_dar(void** state) {
     static const uint8_t get_2401_a16[] = {0x05, 0x01, 0x05, 0x24, 0x01, 0x10, 0x00, 0x00};
     static const uint8_t get_2401_a20[] = {0x05, 0x01, 0x05, 0x24, 0x01, 0x14, 0x00, 0x00};
     static const uint8_t get_2402_a2[] = {0x05, 0x01, 0x05, 0x24, 0x02, 0x02, 0x00, 0x00};
+    static const uint8_t get_2409_a2[] = {0x05, 0x01, 0x05, 0x24, 0x09, 0x02, 0x00, 0x00};
     assert_product_get_dar(get_2401_a1, sizeof(get_2401_a1), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_2401_a15, sizeof(get_2401_a15), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_2401_a16, sizeof(get_2401_a16), DLT698_DAR_DENIED);
     assert_product_get_dar(get_2401_a20, sizeof(get_2401_a20), DLT698_DAR_DENIED);
-    assert_product_get_dar(get_2402_a2, sizeof(get_2402_a2), DLT698_DAR_DENIED);
+    assert_product_get_dar(get_2402_a2, sizeof(get_2402_a2), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_2409_a2, sizeof(get_2409_a2), DLT698_DAR_DENIED);
 
     net_buf_pool_t pool;
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1123,9 +1188,9 @@ static void test_slave_class25_26_comm_dar(void** state) {
     static const uint8_t get_4510_a5[] = {0x05, 0x01, 0x05, 0x45, 0x10, 0x05, 0x00, 0x00};
     static const uint8_t get_4511_a5[] = {0x05, 0x01, 0x05, 0x45, 0x11, 0x05, 0x00, 0x00};
     static const uint8_t get_4502_a2[] = {0x05, 0x01, 0x05, 0x45, 0x02, 0x02, 0x00, 0x00};
-    assert_product_get_dar(get_4500_a1, sizeof(get_4500_a1), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4500_a1, sizeof(get_4500_a1), 0xFF);
     assert_product_get_dar(get_4500_a12, sizeof(get_4500_a12), DLT698_DAR_DENIED);
-    assert_product_get_dar(get_4510_a4, sizeof(get_4510_a4), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4510_a4, sizeof(get_4510_a4), 0xFF);
     assert_product_get_dar(get_4510_a6, sizeof(get_4510_a6), DLT698_DAR_DENIED);
     assert_product_get_dar(get_4511_a5, sizeof(get_4511_a5), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_4502_a2, sizeof(get_4502_a2), DLT698_DAR_DENIED);
@@ -1134,6 +1199,7 @@ static void test_slave_class25_26_comm_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1216,14 +1282,14 @@ static void test_slave_class19_devmgr_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
 
     uint8_t* payload = NULL;
     uint8_t svc = 0;
-    /* 复位/执行/数据初始化/恢复出厂/事件初始化/需量初始化都广告，ACTION 到对象表
-     * 如实回 DAR 5，绝不运行。 */
+    /* M1/M2/M4 仍回 DAR 5，M3/M5/M6 走软件初始化回 DAR 0。 */
     for (uint8_t method = 1; method <= 6; method++) {
         uint8_t action_4300[9] = {0x07, 0x01, 0x05, 0x43, 0x00, method, 0x00, 0x00, 0x00};
         net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1231,7 +1297,10 @@ static void test_slave_class19_devmgr_dar(void** state) {
         assert_int_equal(run_slave_apdu(action_4300, sizeof(action_4300), &src, NULL, out), 0);
         decode_payload(out, &payload, &svc);
         assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-        assert_int_equal(payload[4], DLT698_DAR_OBJECT_CLASS_MISMATCH);
+        uint8_t want_dar = (method == 3 || method == 5 || method == 6)
+                               ? DLT698_DAR_SUCCESS
+                               : DLT698_DAR_OBJECT_CLASS_MISMATCH;
+        assert_int_equal(payload[4], want_dar);
         net_buf_unref(out);
     }
 
@@ -1299,6 +1368,7 @@ static void test_slave_object_list_does_not_overflow_pool_buffer(void** state) {
     static const uint8_t get_4400[] = {0x05, 0x01, 0x05, 0x44, 0x00, 0x02, 0x00, 0x00};
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     assert_int_equal(run_slave_apdu(get_4400, sizeof(get_4400), &src, NULL, out), 0);
@@ -1318,7 +1388,7 @@ static void test_slave_object_list_does_not_overflow_pool_buffer(void** state) {
     net_buf_pool_destroy(&pool);
 }
 
-/* 生产从站池尺寸下，106 项对象列表必须完整装入，且缓冲末尾之后不被触碰。 */
+/* 生产从站池尺寸下，150 项对象列表必须完整装入，且缓冲末尾之后不被触碰。 */
 static void test_slave_object_list_fits_production_slave_pool(void** state) {
     (void)state;
     net_buf_pool_t pool;
@@ -1329,11 +1399,12 @@ static void test_slave_object_list_fits_production_slave_pool(void** state) {
     static const uint8_t get_4400[] = {0x05, 0x01, 0x05, 0x44, 0x00, 0x02, 0x00, 0x00};
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     assert_int_equal(run_slave_apdu(get_4400, sizeof(get_4400), &src, NULL, out), 0);
 
-    assert_int_equal(out->b.len, 6014);
+    assert_int_equal(out->b.len, 7843);
     assert_true(out->b.len <= out->b.size);
     const uint8_t* end = out->b.__buf + out->b.size;
     for (int i = 0; i < 64; i++) assert_int_equal(end[i], 0);
@@ -1344,7 +1415,8 @@ static void test_slave_object_list_fits_production_slave_pool(void** state) {
     assert_int_equal(svc, DLT698_SVC_GET_RES);
     assert_int_equal(payload[4], 0x01); /* A-Result Data */
     assert_int_equal(payload[5], 0x01); /* array */
-    assert_int_equal(payload[6], 118);  /* 对象列表项数 */
+    assert_int_equal(payload[6], 0x81); /* A-XDR 长格式 1 字节长度 */
+    assert_int_equal(payload[7], 150);  /* 对象列表项数 */
 
     net_buf_unref(out);
     net_buf_pool_destroy(&pool);
@@ -1390,6 +1462,7 @@ static int run_list_case(list_buf_case_t* c, size_t n, net_buf_t* out) {
     apdu[o++] = 0x00; /* 时间标签 */
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = list_case_object_list;
     src.resolve_axdr = list_case_resolve;
     return run_slave_apdu(apdu, o, &src, c, out);
@@ -1471,6 +1544,7 @@ static void test_slave_class21_esam_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1556,13 +1630,14 @@ static void test_slave_class23_group_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
 
     uint8_t* payload = NULL;
     uint8_t svc = 0;
-    /* 清空/执行/添加/批量添加/删除：全部无处理器，DAR 5，绝不执行总加配置。 */
+    /* M1/M2 回 DAR 5；M3/M4 空参回 DAR 7；M5 清空回 DAR 0。 */
     for (uint8_t method = 1; method <= 5; method++) {
         uint8_t action_2301[9] = {0x07, 0x01, 0x05, 0x23, 0x01, method, 0x00, 0x00, 0x00};
         net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1570,7 +1645,11 @@ static void test_slave_class23_group_dar(void** state) {
         assert_int_equal(run_slave_apdu(action_2301, sizeof(action_2301), &src, NULL, out), 0);
         decode_payload(out, &payload, &svc);
         assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-        assert_int_equal(payload[4], DLT698_DAR_OBJECT_CLASS_MISMATCH);
+        uint8_t want_dar = (method == 5)
+                               ? DLT698_DAR_SUCCESS
+                               : (method == 3 || method == 4) ? DLT698_DAR_TYPE_MISMATCH
+                                                              : DLT698_DAR_OBJECT_CLASS_MISMATCH;
+        assert_int_equal(payload[4], want_dar);
         net_buf_unref(out);
     }
 
@@ -1642,6 +1721,7 @@ static void test_slave_class18_file_dar(void** state) {
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = product_object_list;
     src.resolve_axdr = dcu_north_resolve_axdr;
     src.accept_action = dcu_north_accept_action;
@@ -1669,7 +1749,7 @@ static void test_slave_class18_file_dar(void** state) {
     assert_int_equal(run_slave_apdu(action_f001_9, sizeof(action_f001_9), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-    assert_int_equal(payload[4], DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(payload[4], DLT698_DAR_TYPE_MISMATCH);
     net_buf_unref(out);
 
     static const uint8_t action_f001_10[] = {0x07, 0x01, 0x05, 0xF0, 0x01,
@@ -1679,7 +1759,7 @@ static void test_slave_class18_file_dar(void** state) {
     assert_int_equal(run_slave_apdu(action_f001_10, sizeof(action_f001_10), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-    assert_int_equal(payload[4], DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(payload[4], DLT698_DAR_OBJECT_NOT_FOUND);
     net_buf_unref(out);
 
     static const uint8_t action_f000_9[] = {0x07, 0x01, 0x05, 0xF0, 0x00,
@@ -1730,6 +1810,7 @@ static void test_slave_set_read_only_is_denied(void** state) {
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     static const uint8_t set_5004[] = {0x06, 0x01, 0x05, 0x50, 0x04, 0x02, 0x00, 0x09, 0x00, 0x00};
     assert_int_equal(run_slave_apdu(set_5004, sizeof(set_5004), &src, &f, out), 0);
@@ -1759,6 +1840,7 @@ static void test_slave_rejects_over_cap_object_list(void** state) {
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     src.resolve_axdr = fake_resolve_axdr;
     static const uint8_t get_2000[] = {0x05, 0x01, 0x05, 0x20, 0x00, 0x02, 0x00, 0x00};
@@ -1847,6 +1929,7 @@ static void test_slave_rejects_acl_method_pool_overflow(void** state) {
 
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
     src.object_list = big_acl_object_list;
     src.resolve_axdr = big_acl_resolve;
     static const uint8_t get_0001[] = {0x05, 0x01, 0x05, 0x00, 0x01, 0x02, 0x00, 0x00};
@@ -1862,6 +1945,128 @@ static void test_slave_rejects_acl_method_pool_overflow(void** state) {
 
     net_buf_unref(out);
     net_buf_pool_destroy(&pool);
+}
+
+typedef struct {
+    struct tm value;
+    int fail_set;
+} slave_clock_state_t;
+
+static int test_clock_now(void* ctx, struct tm* out) {
+    const slave_clock_state_t* st = (const slave_clock_state_t*)ctx;
+    *out = st->value;
+    return 0;
+}
+
+static int test_clock_set(void* ctx, const struct tm* in) {
+    slave_clock_state_t* st = (slave_clock_state_t*)ctx;
+    if (st->fail_set) return -1;
+    st->value = *in;
+    return 0;
+}
+
+static void assert_slave_set_4000_dar(const edge_slave_source_ops_t* src, void* ctx,
+                                      const uint8_t* apdu, size_t apdu_len, uint8_t want_dar) {
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(run_slave_apdu(apdu, apdu_len, src, ctx, out), 0);
+
+    uint8_t* payload = NULL;
+    uint8_t svc = 0;
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_SET_RES);
+    assert_int_equal(payload[4], want_dar);
+
+    net_buf_unref(out);
+    net_buf_pool_destroy(&pool);
+}
+
+static void assert_slave_get_4000_bytes(const edge_slave_source_ops_t* src, void* ctx,
+                                        const uint8_t* want_8bytes) {
+    static const uint8_t get_4000[] = {0x05, 0x01, 0x05, 0x40, 0x00, 0x02, 0x00, 0x00};
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(run_slave_apdu(get_4000, sizeof(get_4000), src, ctx, out), 0);
+
+    uint8_t* payload = NULL;
+    uint8_t svc = 0;
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_GET_RES);
+    assert_int_equal(payload[4], 0x01);
+    assert_memory_equal(payload + 5, want_8bytes, 8);
+
+    net_buf_unref(out);
+    net_buf_pool_destroy(&pool);
+}
+
+static void test_slave_set_4000_a2_dar_contract(void** state) {
+    (void)state;
+    static dcu_inventory_t inv;
+    static dcu_poller_t poller;
+    assert_int_equal(dcu_inventory_init(&inv), 0);
+    assert_int_equal(dcu_poller_init(&poller), 0);
+    router_sink_ops_t sink;
+    router_bus_ops_t bus;
+    memset(&sink, 0, sizeof(sink));
+    memset(&bus, 0, sizeof(bus));
+    assert_int_equal(dcu_698_object_model_init(&inv, &poller, sink, NULL, NULL, NULL, NULL, bus),
+                     0);
+
+    slave_clock_state_t clock_state = {
+        .value =
+            {.tm_year = 124, .tm_mon = 4, .tm_mday = 6, .tm_hour = 7, .tm_min = 8, .tm_sec = 9},
+        .fail_set = 0};
+    dcu_clock_port_t clock = {
+        .now = test_clock_now, .set = test_clock_set, .ctx = &clock_state};
+    dcu_698_param_set_clock(&clock);
+    dcu_698_param_reset();
+
+    edge_slave_source_ops_t src;
+    memset(&src, 0, sizeof(src));
+    src.object_list_oad = 0x44000200u;
+    src.object_list = product_object_list;
+    src.resolve_axdr = dcu_north_resolve_axdr;
+    src.accept_axdr = dcu_north_accept_axdr;
+
+    static const uint8_t t_new[] = {0x1C, 0x07, 0xE9, 0x01, 0x02, 0x03, 0x04, 0x05};
+    static const uint8_t t_later[] = {0x1C, 0x07, 0xEA, 0x02, 0x03, 0x04, 0x05, 0x06};
+    static const uint8_t set_valid[] = {0x06, 0x01, 0x05, 0x40, 0x00, 0x02, 0x00, 0x1C,
+                                        0x07, 0xE9, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00};
+    static const uint8_t set_later[] = {0x06, 0x01, 0x05, 0x40, 0x00, 0x02, 0x00, 0x1C,
+                                        0x07, 0xEA, 0x02, 0x03, 0x04, 0x05, 0x06, 0x00};
+    static const uint8_t set_bad[] = {0x06, 0x01, 0x05, 0x40, 0x00, 0x02, 0x00, 0x11, 0x01, 0x00};
+
+    assert_slave_set_4000_dar(&src, NULL, set_valid, sizeof(set_valid), DLT698_DAR_SUCCESS);
+    assert_slave_get_4000_bytes(&src, NULL, t_new);
+
+    clock_state.fail_set = 1;
+    assert_slave_set_4000_dar(&src, NULL, set_later, sizeof(set_later),
+                              DLT698_DAR_TEMPORARY_FAILURE);
+    assert_slave_get_4000_bytes(&src, NULL, t_new);
+
+    clock_state.fail_set = 0;
+    assert_slave_set_4000_dar(&src, NULL, set_bad, sizeof(set_bad), DLT698_DAR_TYPE_MISMATCH);
+    assert_slave_get_4000_bytes(&src, NULL, t_new);
+
+    fake_record_t ro;
+    memset(&ro, 0, sizeof(ro));
+    static const uint16_t ro_ois[] = {0x4000};
+    ro.acl_len = build_acl(ro.acl, ro_ois, 1);
+    edge_slave_source_ops_t ro_src;
+    memset(&ro_src, 0, sizeof(ro_src));
+    ro_src.object_list_oad = 0x44000200u;
+    ro_src.object_list = fake_object_list;
+    ro_src.resolve_axdr = dcu_north_resolve_axdr;
+    ro_src.accept_axdr = dcu_north_accept_axdr;
+    assert_slave_set_4000_dar(&ro_src, &ro, set_later, sizeof(set_later), DLT698_DAR_DENIED);
+    assert_slave_get_4000_bytes(&src, NULL, t_new);
+    (void)t_later;
+
+    dcu_698_object_model_reset();
 }
 
 int main(void) {
@@ -1884,6 +2089,7 @@ int main(void) {
         cmocka_unit_test(test_get_maps_source_rc_to_dar),
         cmocka_unit_test(test_slave_accepts_product_object_list_42),
         cmocka_unit_test(test_slave_class17_display_dar),
+        cmocka_unit_test(test_slave_class24_300b_dar),
         cmocka_unit_test(test_slave_class11_collection_dar),
         cmocka_unit_test(test_slave_class12_pulse_dar),
         cmocka_unit_test(test_slave_class25_26_comm_dar),
@@ -1898,6 +2104,7 @@ int main(void) {
         cmocka_unit_test(test_slave_set_read_only_is_denied),
         cmocka_unit_test(test_slave_rejects_over_cap_object_list),
         cmocka_unit_test(test_slave_rejects_acl_method_pool_overflow),
+        cmocka_unit_test(test_slave_set_4000_a2_dar_contract),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

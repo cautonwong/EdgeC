@@ -170,16 +170,23 @@ void bus_orchestrator_destroy(bus_orchestrator_t *ctx) {
     if (!ctx) return;
     /* Engines live in orchestrator-owned slots and borrow their io handle from
      * the bus; detach closes each engine timer before the caller drops the io. */
-    for (int i = 0; i < ARBITER_MAX_BUSES; i++) {
-        if (!ctx->engines[i]) continue;
-        if (ctx->engines[i]->detach) ctx->engines[i]->detach(ctx->engines[i]);
-        ctx->engines[i] = NULL;
+    for (int i = 0; i < ctx->max_buses && i < ARBITER_MAX_BUSES; i++) {
+        if (ctx->engines[i]) {
+            if (ctx->engines[i]->detach) ctx->engines[i]->detach(ctx->engines[i]);
+            ctx->engines[i] = NULL;
+        }
+        ctx->io_handles[i] = NULL;
+    }
+    if (ctx->pool) {
+        net_buf_pool_unref(ctx->pool);
+        ctx->pool = NULL;
     }
     if (ctx->slave_pool) {
         net_buf_pool_unref(ctx->slave_pool);
         ctx->slave_pool = NULL;
     }
-    if (ctx->audit_timer_initialized && !uv_is_closing((uv_handle_t *)&ctx->audit_timer)) {
+    if (ctx->audit_timer_initialized && ctx->loop && ctx->audit_timer.type == UV_TIMER &&
+        !uv_is_closing((uv_handle_t *)&ctx->audit_timer)) {
         uv_timer_stop(&ctx->audit_timer);
         uv_close((uv_handle_t *)&ctx->audit_timer, NULL);
         ctx->audit_timer_initialized = false;

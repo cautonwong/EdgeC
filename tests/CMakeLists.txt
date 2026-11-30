@@ -85,9 +85,21 @@ add_edge_test(test_dcu_integration test_dcu_integration.c)
 add_edge_test(test_dcu_router test_dcu_router.c)
 add_edge_test(test_dcu_north_source test_dcu_north_source.c)
 add_edge_test(test_dcu_advanced_modules test_dcu_advanced_modules.c)
+add_edge_test(test_dcu_698_outage_bridge test_dcu_698_outage_bridge.c)
+target_include_directories(test_dcu_698_outage_bridge PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_outage_bridge PRIVATE dcu_app_lib edge_infra edge_security_policy)
+
 add_edge_test(test_dcu_business_engines test_dcu_business_engines.c)
 target_include_directories(test_dcu_business_engines PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
 target_link_libraries(test_dcu_business_engines PRIVATE dcu_app_lib edge_infra edge_security_policy)
+
+add_edge_test(test_dcu_698_devmgr test_dcu_698_devmgr.c)
+target_include_directories(test_dcu_698_devmgr PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_devmgr PRIVATE dcu_app_lib edge_infra edge_codec)
+
+add_edge_test(test_dcu_698_file test_dcu_698_file.c)
+target_include_directories(test_dcu_698_file PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_file PRIVATE dcu_app_lib edge_infra edge_codec)
 
 add_edge_test(test_dcu_phase1_delivery test_dcu_phase1_delivery.c)
 target_link_libraries(test_dcu_phase1_delivery PRIVATE dcu_app_lib edge_infra edge_infra_security edge_security_policy)
@@ -96,12 +108,16 @@ add_edge_test(test_dcu_node test_dcu_node.c)
 target_include_directories(test_dcu_node PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu" "${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include")
 target_link_libraries(test_dcu_node PRIVATE dcu_app_lib edge_bootstrap)
 
+add_edge_test(test_dcu_node_pipeline test_dcu_node_pipeline.c)
+target_include_directories(test_dcu_node_pipeline PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu" "${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include")
+target_link_libraries(test_dcu_node_pipeline PRIVATE dcu_app_lib edge_bootstrap)
+
 add_edge_test(test_dcu_runtime_health test_dcu_runtime_health.c)
 
 if(ENABLE_TSAN)
     # 只有同时打开 storage 与档案库的用例会触发 SQLite 内部 open/close 相反的
     # 锁序；抑制文件只挂在这些用例上，其他用例保持无抑制。
-    foreach(tsan_sqlite_test test_dcu_node test_dcu_runtime_health)
+    foreach(tsan_sqlite_test test_dcu_node test_dcu_node_pipeline test_dcu_runtime_health)
         set_tests_properties(${tsan_sqlite_test} PROPERTIES ENVIRONMENT
             "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
     endforeach()
@@ -151,6 +167,14 @@ add_edge_test(test_dcu_698_axdr test_dcu_698_axdr.c)
 target_include_directories(test_dcu_698_axdr PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
 target_link_libraries(test_dcu_698_axdr PRIVATE dcu_app_lib)
 
+add_edge_test(test_dcu_698_harmonic test_dcu_698_harmonic.c)
+target_include_directories(test_dcu_698_harmonic PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_harmonic PRIVATE dcu_app_lib)
+
+add_edge_test(test_dcu_698_wire_vectors test_dcu_698_wire_vectors.c)
+target_include_directories(test_dcu_698_wire_vectors PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_wire_vectors PRIVATE dcu_app_lib)
+
 add_edge_test(test_dcu_698_param test_dcu_698_param.c)
 target_include_directories(test_dcu_698_param PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
 target_link_libraries(test_dcu_698_param PRIVATE dcu_app_lib)
@@ -186,6 +210,20 @@ target_link_libraries(test_dcu_698_rules PRIVATE dcu_app_lib)
 add_edge_test(test_dcu_698_freeze test_dcu_698_freeze.c)
 target_include_directories(test_dcu_698_freeze PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
 target_link_libraries(test_dcu_698_freeze PRIVATE dcu_app_lib)
+add_edge_test(test_dcu_698_stat test_dcu_698_stat.c)
+target_include_directories(test_dcu_698_stat PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_stat PRIVATE dcu_app_lib)
+
+add_edge_test(test_dcu_698_demand test_dcu_698_demand.c)
+target_include_directories(test_dcu_698_demand PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_demand PRIVATE dcu_app_lib)
+add_edge_test(test_dcu_698_group test_dcu_698_group.c)
+target_include_directories(test_dcu_698_group PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_group PRIVATE dcu_app_lib)
+
+add_edge_test(test_dcu_698_comm test_dcu_698_comm.c)
+target_include_directories(test_dcu_698_comm PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_comm PRIVATE dcu_app_lib)
 add_edge_test(test_dcu_runtime_self_exit test_dcu_runtime_self_exit.c)
 target_include_directories(test_dcu_runtime_self_exit PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
 target_link_libraries(test_dcu_runtime_self_exit PRIVATE dcu_app_lib)
@@ -334,6 +372,10 @@ target_include_directories(test_dlt698_appconn PRIVATE ${CMAKE_SOURCE_DIR}/modul
 add_edge_test(test_dcu_698_appconn test_dcu_698_appconn.c)
 target_include_directories(test_dcu_698_appconn PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
 target_link_libraries(test_dcu_698_appconn PRIVATE dcu_app_lib)
+
+add_edge_test(test_dcu_698_p4_matrix test_dcu_698_p4_matrix.c)
+target_include_directories(test_dcu_698_p4_matrix PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_link_libraries(test_dcu_698_p4_matrix PRIVATE dcu_app_lib)
 add_edge_test(test_driver_iec104 test_driver_iec104.c)
 add_edge_test(test_driver_v3 test_driver_v3.c)
 add_edge_test(test_modbus_v3 test_modbus_v3.c)

@@ -120,6 +120,7 @@ static int exchange(uint8_t* session, const uint8_t* apdu, size_t apdu_len, fake
     edge_slave_source_ops_t src;
     memset(&src, 0, sizeof(src));
     src.resolve_axdr = fake_resolve_axdr;
+    src.object_list_oad = 0x44000200u;
     src.object_list = fake_object_list;
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));
