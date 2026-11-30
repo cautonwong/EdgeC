@@ -10,11 +10,10 @@ the product `accept*` port, which returns EDGE_SLAVE_SRC_DENIED before the
 response is built.
 
 This guard keeps the engine from growing a write-ACL decision again. It checks
-the legacy identifiers and the `static bool fn(uint32_t)` shape, and it also
-requires every top-level function definition in `slave_engine.c` to be on an
-explicit allowlist: a renamed gate with any return type/parameter list fails
-until the new definition is registered here, and stale allowlist entries fail
-too (so deleting a function cannot silently widen the allowlist).
+the legacy identifiers, and it tokenizes the (comment/preprocessor-stripped)
+source to find every top-level function definition, including multi-line and
+K&R-style headers, then requires the name to be on an explicit allowlist:
+unregistered definitions fail, and stale allowlist entries fail too.
 """
 import argparse
 import os
@@ -31,11 +30,9 @@ AUTH_IDENT = re.compile(
     r"\b\w*(?:is_write_allowed|write_allowed|authorize_write|can_write|"
     r"write_permitted|write_acl)\w*\b"
 )
-# The old hook's shape: a boolean decision keyed only by a uint32 tag.
-TAG_BOOL_FN = re.compile(r"\bstatic\s+bool\s+(\w+)\s*\(\s*uint32_t\b")
 
 # Every top-level function definition currently in slave_engine.c. A renamed
-# write gate of any return type/parameter list is unregistered and fails; a
+# write gate of any return type/parameter list fails until registered here; a
 # stale entry (function deleted) also fails, so this list cannot drift silently.
 FUNCTION_ALLOWLIST = frozenset({
     "_slave_io_cb",
@@ -49,78 +46,144 @@ FUNCTION_ALLOWLIST = frozenset({
     "engine_slave_add_protocol",
 })
 
+# Keywords/type words that must never be mistaken for a function name.
+NOT_A_FUNCTION = frozenset({
+    "if", "else", "for", "while", "switch", "case", "return", "sizeof",
+    "struct", "union", "enum", "typedef", "static", "inline", "const",
+    "volatile", "extern", "register", "auto", "signed", "unsigned", "long",
+    "short", "int", "char", "float", "double", "void", "bool", "_Bool",
+})
 
-def kr_definitions(source):
-    """K&R-style definitions: a header ending in `)` + declaration lines + `{`.
 
-    Any indentation is accepted for the header and declarations; declaration
-    lines are consecutive `;`-terminated lines (parameter declarations or
-    attributes such as `__attribute__((unused));`), separated by blank lines.
-    ANSI definitions (header followed directly by `{`) are not matched.
-    Returns (line_number, function_name) pairs.
+def _strip_preprocessor(text):
+    """Blank preprocessor directives (including `\\` continuations)."""
+    lines = []
+    skipping = False
+    for line in text.splitlines():
+        if skipping:
+            skipping = line.rstrip().endswith("\\")
+            lines.append("")
+            continue
+        if line.lstrip().startswith("#"):
+            skipping = line.rstrip().endswith("\\")
+            lines.append("")
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _tokens(text):
+    """(kind, text, line) tokens; strings/chars are skipped so braces inside them
+    never affect the top-level brace depth."""
+    tokens = []
+    index = 0
+    line = 1
+    while index < len(text):
+        char = text[index]
+        if char == "\n":
+            line += 1
+            index += 1
+        elif char.isspace():
+            index += 1
+        elif char in "\"'":
+            quote = char
+            index += 1
+            while index < len(text):
+                if text[index] == "\\":
+                    index += 2
+                    continue
+                if text[index] == quote:
+                    index += 1
+                    break
+                if text[index] == "\n":
+                    line += 1
+                index += 1
+        elif char.isalpha() or char == "_":
+            end = index + 1
+            while end < len(text) and (text[end].isalnum() or text[end] == "_"):
+                end += 1
+            tokens.append(("ident", text[index:end], line))
+            index = end
+        elif char.isdigit():
+            end = index + 1
+            while end < len(text) and (text[end].isalnum() or text[end] in ".xX"):
+                end += 1
+            tokens.append(("number", text[index:end], line))
+            index = end
+        else:
+            tokens.append(("punct", char, line))
+            index += 1
+    return tokens
+
+
+def _matching_paren(tokens, open_index):
+    depth = 0
+    for index in range(open_index, len(tokens)):
+        kind, text, _line = tokens[index]
+        if kind != "punct":
+            continue
+        if text == "(":
+            depth += 1
+        elif text == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _definition_before_brace(tokens, start, brace_index):
+    """Last function-like declarator in tokens[start:brace_index], or None.
+
+    A definition's `{` is preceded by `)` (ANSI) or `;` (K&R parameter or
+    attribute lines); struct/union/enum bodies and `= { ... }` initializers are
+    preceded by something else and are ignored.
     """
-    lines = ["" if line.lstrip().startswith("#") else line for line in source.splitlines()]
-    header = re.compile(
-        r"^(?:static\s+)?(?:inline\s+)?[A-Za-z_][A-Za-z0-9_ \t*]*\s+\**"
-        r"([A-Za-z_]\w*)\s*\([^(){};]*\)\s*$"
-    )
-    found = []
-    for index, raw in enumerate(lines):
-        line = raw.strip()
-        if not line or line.endswith(";") or not line.endswith(")"):
+    if brace_index == 0:
+        return None
+    prev_kind, prev_text, _ = tokens[brace_index - 1]
+    if prev_kind != "punct" or prev_text not in (")", ";"):
+        return None
+    candidate = None
+    for index in range(start, brace_index):
+        kind, text, line = tokens[index]
+        if kind != "ident" or text in NOT_A_FUNCTION:
             continue
-        match = header.match(line)
-        if not match:
+        if index + 1 >= brace_index or tokens[index + 1][:2] != ("punct", "("):
             continue
-        cursor = index + 1
-        declarations = 0
-        while cursor < len(lines):
-            candidate = lines[cursor].strip()
-            if not candidate:
-                cursor += 1
-                continue
-            if candidate.endswith(";"):
-                declarations += 1
-                cursor += 1
-                continue
-            break
-        if declarations == 0 or cursor >= len(lines):
+        if index == 0:
             continue
-        if lines[cursor].lstrip().startswith("{"):
-            found.append((index + 1, match.group(1)))
-    return found
+        before = tokens[index - 1]
+        if not (before[0] == "ident" or (before[0] == "punct" and before[1] == "*")):
+            continue
+        close = _matching_paren(tokens, index + 1)
+        if close is None or close >= brace_index:
+            continue
+        if any(t[0] == "punct" and t[1] == "=" for t in tokens[close + 1:brace_index]):
+            continue
+        candidate = (text, line)
+    return candidate
 
 
 def function_definitions(source):
-    """Names of top-level function definitions (static/inline/any return type).
-
-    `source` must already have comments stripped. Braced initializers (=) and
-    struct/union/enum bodies have no preceding `)` header and are skipped.
-    """
-    text = "\n".join(
-        "" if line.lstrip().startswith("#") else line for line in source.splitlines()
-    )
+    tokens = _tokens(_strip_preprocessor(strip_comments(source)))
     definitions = []
-    index = 0
     depth = 0
-    header_start = 0
-    while index < len(text):
-        char = text[index]
-        if char == "{":
+    segment_start = 0
+    for index, (kind, text, _line) in enumerate(tokens):
+        if kind != "punct":
+            continue
+        if text == "{":
             if depth == 0:
-                header = text[header_start:index]
-                if ")" in header and "=" not in header:
-                    match = re.search(r"([A-Za-z_]\w*)\s*\([^{};]*\)\s*$", header.strip(), re.S)
-                    if match:
-                        definitions.append(match.group(1))
-            depth += 1
-        elif char == "}":
-            depth = max(0, depth - 1)
+                candidate = _definition_before_brace(tokens, segment_start, index)
+                if candidate:
+                    definitions.append(candidate)
+                depth = 1
+            else:
+                depth += 1
+        elif text == "}" and depth > 0:
+            depth -= 1
             if depth == 0:
-                header_start = index + 1
-        elif char == ";" and depth == 0:
-            header_start = index + 1
-        index += 1
+                segment_start = index + 1
     return definitions
 
 
@@ -130,10 +193,9 @@ def check(root):
         return [f"{TARGET}: target missing; update this guard if the slave engine moved"]
     with open(path, encoding="utf-8", errors="replace") as handle:
         source = strip_comments(handle.read())
-    lines = source.splitlines()
 
     violations = []
-    for idx, line in enumerate(lines, 1):
+    for idx, line in enumerate(source.splitlines(), 1):
         match = AUTH_IDENT.search(line)
         if match:
             violations.append(
@@ -141,29 +203,16 @@ def check(root):
                 "write authorization belongs in the protocol driver ACL or the product "
                 "accept port (D-20)"
             )
-            continue
-        match = TAG_BOOL_FN.search(line)
-        if match:
-            violations.append(
-                f"{TARGET}:{idx}: static bool {match.group(1)}(uint32_t) in the slave "
-                "engine; the engine is transport-only, authorize before the response "
-                "in the driver ACL or product accept port (D-20)"
-            )
 
     definitions = function_definitions(source)
-    for name in definitions:
+    for name, line in definitions:
         if name not in FUNCTION_ALLOWLIST:
             violations.append(
-                f"{TARGET}: unregistered function definition `{name}`; the slave engine "
-                "is transport-only. Register the function in this guard's allowlist only "
-                "if it carries no write-authorization decision (D-20)"
+                f"{TARGET}:{line}: unregistered function definition `{name}`; the slave "
+                "engine is transport-only. Register the function in this guard's "
+                "allowlist only if it carries no write-authorization decision (D-20)"
             )
-    for lineno, name in kr_definitions(source):
-        violations.append(
-            f"{TARGET}:{lineno}: K&R-style function definition `{name}`; the slave "
-            "engine is transport-only and must use prototype-style definitions (D-20)"
-        )
-    for name in sorted(FUNCTION_ALLOWLIST - set(definitions)):
+    for name in sorted(FUNCTION_ALLOWLIST - {name for name, _line in definitions}):
         violations.append(
             f"{TARGET}: allowlist entry `{name}` not found; remove the stale entry or "
             "update this guard if the function moved (D-20)"

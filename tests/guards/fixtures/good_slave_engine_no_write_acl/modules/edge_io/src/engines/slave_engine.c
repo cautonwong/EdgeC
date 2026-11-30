@@ -1,3 +1,4 @@
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -6,6 +7,17 @@ typedef struct {
     int (*publish)(void *ctx, const void *msg);
     void *ctx;
 } fake_bus_t;
+
+/* Decoys: none of these are function definitions. */
+struct decoy_s {
+    int x;
+};
+enum decoy_e { DECOY_A, DECOY_B };
+typedef struct decoy_s decoy_t;
+int decoy_proto(void);
+static int decoy_array[] = {1, 2};
+static int (*decoy_fp)(void) = decoy_proto;
+static bool (*decoy_fp_proto(void))(uint32_t);
 
 /* Transport only: every decoded async write reaches the bus. Authorization
  * happens in the protocol driver ACL or the product accept port. This fixture

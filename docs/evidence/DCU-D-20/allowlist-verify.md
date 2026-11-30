@@ -156,10 +156,53 @@ __attribute__((unused));
 
 回归结果：live rc=0、好夹具 rc=0、旧坏夹具与 auditor 三变体均 rc=1；selftest rc=0（6 组 slave-engine 正反断言 + LIVE_PASS）。
 
+### 4.2 改为 token 级扫描：多行 header（verifier 第三轮探测）
+
+verifier 又复现多行 K&R 定义在行正则版本下 rc=0：
+
+```c
+static bool
+_kr_gate (tag)
+    uint32_t tag;
+{
+    (void)tag;
+    return true;
+}
+```
+
+原因：类型与函数名不在同一行，行正则无法把 header 拼起来。
+
+修复：删除按行/按形状的 `function_definitions`、`kr_definitions` 与 `TAG_BOOL_FN`，改为 token 级扫描：
+
+- `_strip_preprocessor()`（:58）：剥离注释后清空预处理行（含 `\` 续行）。
+- `_tokens()`（:75）：轻量词法（标识符/数字/标点，跳过字符串与字符字面量），保留行号。
+- 顶层花括号深度扫描；遇到顶层 `{` 时向前找候选：
+  - `{` 前必须是 `)`（ANSI）或 `;`（K&R 参数/属性行）；struct/union/enum 体与 `= { ... }` 初始化器的前导 token 不满足，直接忽略；
+  - 候选为「声明符形状」的标识符 + `(`…`)`：标识符前一个 token 是标识符或 `*`，排除关键字/类型词与属性调用（`__attribute__(...)` 前是 `;`/`)`，不会被选中）；
+  - 取段内**最后一个**候选；候选 `)` 与 `{` 之间不得有 `=`；header/参数可跨行、任意缩进。
+- 产出定义列表与 `FUNCTION_ALLOWLIST` 双向比对：未登记/陈旧均 rc=1 并点出名字与行号；`AUTH_IDENT` 名称检查保留。
+
+新增夹具 `bad_slave_engine_no_write_acl_knr_multiline`（auditor 样例），selftest 增加第 7 组正反断言（:912-919，expect `_kr_gate`）。
+
+结果：
+
+```text
+$ … --root tests/guards/fixtures/bad_slave_engine_no_write_acl_knr_multiline
+❌ … slave_engine.c:71: unregistered function definition `_kr_gate`; … (D-20)
+rc=1
+```
+
+回归：
+
+- live rc=0；好夹具（已加入 struct/enum/typedef、函数原型、`static int a[] = {1,2};`、函数指针变量初始化等 decoy）rc=0，且定义列表仍恰好 9 个 allowlist 函数。
+- 旧坏夹具与 auditor 三变体、canonical/缩进/属性 K&R 共 8 个坏夹具全部 rc=1。
+- 额外临时树：双参数 K&R（`_gate_kr_two`）、ANSI+`__attribute__((unused))`（`_gate_attr`）均 rc=1 且点出名字。
+- `run_guard_selftest.py` rc=0（7 组 slave-engine 正反断言 + LIVE_PASS）。
+
 非阻塞观察（按 verifier 结论不改）：
 
-- `static bool (*_gate_fp(void))(uint32_t)`：函数指针返回声明使解析器把 `bool` 当作定义名，`bool` 不在 allowlist → rc=1（fail-closed，可接受）。
-- 带 `__attribute__((unused))` 的定义仍被原 `TAG_BOOL_FN` 捕获，rc=1。
+- `static bool (*_gate_fp(void))(uint32_t)`：token 扫描把定义名解析为 `_gate_fp`（不在 allowlist）→ rc=1，fail-closed，可接受。
+- 带 `__attribute__((unused))` 的定义由 token 扫描的「`{` 前为 `)`/`;` + 候选声明符」规则捕获，rc=1（`TAG_BOOL_FN` 已随行正则版本删除）。
 
 ## 5. 残余与使用约束
 
