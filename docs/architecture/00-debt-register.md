@@ -40,7 +40,7 @@
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | D-05 | high | 三套测点映射（OAD 哈希、密集、表）；`map_fn` 回退 `idx = tag_id`；单位与缩放三处来源；tag 唯一性检查空跑 | `cmd/dcu/dcu_router.c:14-37`；`cmd/iems/iems_driver_adapter.c:425-432`；`cmd/smart_box/smartbox_driver_adapter.c:82-90`；`datahub_shm.c:284-289`；`tools/check_contract_collisions.py:31`；`scripts/check_tag_consistency.sh:22-83` | 槽位冲突静默；量纲错误难发现 |
-| D-43 | high | 698 对象表、ACL、参数白名单三张表手工同步；文档计数 136/131 与 132/126 并存，代码与测试是 155/150 | `dcu_698_object_model.c:143`；`dcu_698_appconn.c:122`、`:232-236`；`dcu_698_param.h:24-30`；`tests/test_dcu_698_object_model.c:109`；`tests/test_dcu_698_appconn.c:39` | 改一处漏两处；审计口径不一致 |
+| D-43 | high | 698 对象表、ACL、参数白名单三张表手工同步；文档计数 136/131 与 132/126 并存，代码与测试是 155/150 | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`、`:232-236`；`dcu_698_param.h:24-30`；`tests/test_dcu_698_object_model.c:109`；`tests/test_dcu_698_appconn.c:39` | 改一处漏两处；审计口径不一致 |
 | D-44 | blocker | 产品域部分未接线或演示态：DCU 线损、负荷控制、电能质量等仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、`write_enable` 默认 false 且无产品调用者、BESS 聚合未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合；SmartBox 节点从未创建；产品链接 `edge_power`、`edge_battery` 但定向扫描未发现调用（需 nm 确认） | `cmd/dcu/dcu_topology_lineloss.c`；`cmd/iems/iems_app_lifecycle.c:44-70`；`cmd/iems/iems_node.c:33`、`:576`；`cmd/iems/iems_bess_aggregate.c:109`；`cmd/smart_box/main.c:43`；`tests/test_smartbox_node.c:38` | 质量证据与真实产品行为脱节 |
 | D-45 | high | 三个组合根职责过重；`edge_bootstrap` 成第二个聚合器；产品复制链接列表 | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:389-581`；`cmd/smart_box/main.c:43-66`；`modules/edge_bootstrap/CMakeLists.txt:22-33`；`cmd/iems/CMakeLists.txt:150-172` | 产品隔离与二开 onboarding 受阻 |
 | D-48 | medium | 三产品都链接 `edge_power`、`edge_battery`；对 `edge_power_`、`edge_battery_`、`battery_thermal_`、`algo_battery_`、`vsg_controller_`、`facility_` 在 `cmd/` 定向扫描未发现调用，零调用仍需 nm 或链接图确认 | `cmd/dcu/CMakeLists.txt:83-97`；`cmd/iems/CMakeLists.txt:120-139`；`cmd/smart_box/CMakeLists.txt:25-39` | 疑似构建体积与依赖面虚增 |
@@ -63,7 +63,7 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-18 | high | DCU 控制帧在 `cmd` 内预拼，走 `raw_io`，回调 NULL；绕过驱动编码、缩放、元数据与响应校验 | `cmd/dcu/dcu_node.c:726-747`；`modules/edge_io/src/requests/req_raw_io.c:29-37` | 提交成功被当作执行成功 |
+| D-18 | high | DCU 控制帧在 `cmd` 内预拼，走 `raw_io`，回调 NULL；绕过驱动编码、缩放、元数据与响应校验 | `cmd/dcu/dcu_node.c:726-749`；`modules/edge_io/src/requests/req_raw_io.c:29-37` | 提交成功被当作执行成功 |
 | D-19 | high | `net_buf_alloc` 对正超时只等待一次就退出，无截止时间；owner 审计未实现，`reclaimed` 恒 0 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260`；`bus_orchestrator.c:197` | 池耗尽时立即失败；泄漏不可见 |
 | D-20 | blocker | 从站写 ACL 恒真 | `modules/edge_io/src/engines/slave_engine.c:38-42` | 从站层无逐点授权，写入依赖领域层兜底 |
 | D-06 | high | 协议 ID 门禁只检查名字前缀与声明；裸数字、控制码、A-XDR 类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71`；`foundation/include/dlt645_codec.h:14-19`；`adapters/io_drivers/src/driver_dlt698.h:12-17` | 协议知识回流到通用层 |

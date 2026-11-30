@@ -164,12 +164,46 @@ static void test_slot_id_survives_remove(void** state) {
     assert_null(dcu_inventory_by_slot(&inv, slot_c + 100));
 }
 
+/* 装载必须按实际档案重算终端绑定：memset 容器的 0 与陈旧值都不能留。 */
+static void test_inventory_load_rebinds_terminal(void** state) {
+    (void)state;
+    char db_file[96];
+    const char *db_path = unique_db_path(db_file, sizeof(db_file), "test_dcu_inv_terminal");
+    remove(db_path);
+
+    /* 空库 + memset 容器（terminal_slot 残留 0）：必须解绑，不能指向不存在的 slot 0。 */
+    dcu_inventory_t inv;
+    memset(&inv, 0, sizeof(inv));
+    assert_int_equal(dcu_inventory_load_from_db(&inv, db_path), 0);
+    assert_int_equal(inv.count, 0);
+    assert_int_equal(inv.terminal_slot, UINT32_MAX);
+
+    /* 陈旧绑定：装载后按实际档案重算，而不是保留旧值。 */
+    dcu_inventory_init(&inv);
+    inv.terminal_slot = 12345;
+    sqlite3* db = NULL;
+    assert_int_equal(sqlite3_open(db_path, &db), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(db,
+                                  "INSERT INTO meter_inventory(address, protocol, baud, channel) "
+                                  "VALUES('LOAD_T','dlt698',9600,1);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    sqlite3_close(db);
+    assert_int_equal(dcu_inventory_load_from_db(&inv, db_path), 1);
+    assert_int_equal(inv.count, 1);
+    assert_int_equal(inv.terminal_slot, inv.meters[0].slot_id);
+
+    dcu_inventory_destroy(&inv);
+    remove(db_path);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_inventory_add_remove),
         cmocka_unit_test(test_slot_id_survives_remove),
         cmocka_unit_test(test_inventory_channel_protocol),
         cmocka_unit_test(test_inventory_load_revision),
+        cmocka_unit_test(test_inventory_load_rebinds_terminal),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

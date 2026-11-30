@@ -265,7 +265,8 @@ static int _node_control_sink(void *ctx, const char *meter_addr, uint16_t contro
 /* 采样唯一领域缝：生产落盘路径与测试/聚合入料都只喂样本，分发集中在此。
  * 698 date_time_s 只接受民用时间；单调时标（poller 的 uv_hrtime）在此回退到墙上时钟。
  * mono_ns 是样本的单调时标副本，与 epoch_s 一起进 3011 事件记录。
- * 槽位 0 是终端计量点约定，其它槽位不进引擎，避免多表混成一份统计/停电状态。 */
+ * 只有档案当前绑定为终端计量点的表（inventory.terminal_slot）进引擎；绑定由档案在
+ * 清空/删除时维护，逻辑点号仍为 0，避免多表混成一份统计/停电状态。 */
 static void _node_ingest_sample(dcu_node_t *node, uint32_t device_id, uint32_t tag_id, double val,
                                 uint64_t epoch_s, uint64_t mono_ns) {
     if (!node) return;
@@ -273,7 +274,7 @@ static void _node_ingest_sample(dcu_node_t *node, uint32_t device_id, uint32_t t
         time_t now = time(NULL);
         epoch_s = (now > 0) ? (uint64_t)now : 0;
     }
-    if (device_id != 0) return;
+    if (device_id != node->inventory.terminal_slot) return;
 
     dcu_698_stat_ingest(tag_id, val, epoch_s);
 
@@ -327,6 +328,7 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
 
     dcu_node_t *node = (dcu_node_t *)storage;
     memset(node, 0, sizeof(*node));
+    dcu_inventory_init(&node->inventory);
     node->loop = loop;
     node->cfg = *cfg;
     if (!node->cfg.product_name) node->cfg.product_name = "DCU";

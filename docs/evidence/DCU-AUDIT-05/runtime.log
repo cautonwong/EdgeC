@@ -1,0 +1,86 @@
+UpdateCTestConfiguration  from :/tmp/dcu-AUDIT-05/build/DartConfiguration.tcl
+Test project /tmp/dcu-AUDIT-05/build
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 13
+    Start 13: test_dcu_inventory
+
+13: Test command: /tmp/dcu-AUDIT-05/build/tests/test_dcu_inventory
+13: Working Directory: /tmp/dcu-AUDIT-05/build/tests
+13: Test timeout computed to be: 180
+13: [==========] tests: Running 5 test(s).
+13: [ RUN      ] test_inventory_add_remove
+13: [       OK ] test_inventory_add_remove
+13: [ RUN      ] test_slot_id_survives_remove
+13: [       OK ] test_slot_id_survives_remove
+13: [ RUN      ] test_inventory_channel_protocol
+13: [2026-11-30 10:25:37][WARN][SCHED] ⚠️ [ARCHIVE] channel 22 mixes protocols (DLT645 vs DLT698); using DLT645
+13: [       OK ] test_inventory_channel_protocol
+13: [ RUN      ] test_inventory_load_revision
+13: [       OK ] test_inventory_load_revision
+13: [ RUN      ] test_inventory_load_rebinds_terminal
+13: [       OK ] test_inventory_load_rebinds_terminal
+13: [==========] tests: 5 test(s) run.
+13: [  PASSED  ] 5 test(s).
+1/2 Test #13: test_dcu_inventory ...............   Passed    1.12 sec
+test 26
+    Start 26: test_dcu_node_pipeline
+
+26: Test command: /tmp/dcu-AUDIT-05/build/tests/test_dcu_node_pipeline
+26: Working Directory: /tmp/dcu-AUDIT-05/build/tests
+26: Test timeout computed to be: 180
+26: [==========] tests: Running 7 test(s).
+26: [ RUN      ] test_sink_path_stats_and_soe
+26: [2026-11-30 10:25:38][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+26: [2026-11-30 10:25:38][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+26:  [Metrics] Registered: Tag=12001, Name=datahub.ring.watermark
+26:  [Metrics] Registered: Tag=12002, Name=datahub.ring.drop_count
+26:  [Metrics] Registered: Tag=12003, Name=datahub.ring.read_latency
+26:  [Metrics] Registered: Tag=12004, Name=datahub.shadow.write_count
+26: [2026-11-30 10:25:38][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+26: [       OK ] test_sink_path_stats_and_soe
+26: [ RUN      ] test_feed_path_demand_window
+26: [2026-11-30 10:25:39][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+26: [2026-11-30 10:25:39][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+26: [2026-11-30 10:25:39][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+26: [       OK ] test_feed_path_demand_window
+26: [ RUN      ] test_non_slot0_isolation
+26: [2026-11-30 10:25:39][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+26: [2026-11-30 10:25:39][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+26: [2026-11-30 10:25:39][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+26: [       OK ] test_non_slot0_isolation
+26: [ RUN      ] test_monotonic_clock_civil_fallback
+26: [2026-11-30 10:25:39][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+26: [2026-11-30 10:25:39][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+26: [2026-11-30 10:25:39][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+26: [       OK ] test_monotonic_clock_civil_fallback
+26: [ RUN      ] test_outage_3011_event_records
+26: [2026-11-30 10:25:39][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+26: [2026-11-30 10:25:39][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+26: [2026-11-30 10:25:40][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+26: [       OK ] test_outage_3011_event_records
+26: [ RUN      ] test_terminal_point_survives_archive_clear
+26: [2026-11-30 10:25:40][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+26: [2026-11-30 10:25:40][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+26: [2026-11-30 10:25:40][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+26: [       OK ] test_terminal_point_survives_archive_clear
+26: [ RUN      ] test_terminal_point_moves_when_bound_meter_deleted
+26: [2026-11-30 10:25:40][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+26: [2026-11-30 10:25:40][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+26: [2026-11-30 10:25:41][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+26: [       OK ] test_terminal_point_moves_when_bound_meter_deleted
+26: [==========] tests: 7 test(s) run.
+26: [  PASSED  ] 7 test(s).
+2/2 Test #26: test_dcu_node_pipeline ...........   Passed    2.37 sec
+
+The following tests passed:
+	test_dcu_inventory
+	test_dcu_node_pipeline
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   3.52 sec

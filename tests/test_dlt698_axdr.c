@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "dlt698_codec.h"
 
@@ -236,6 +237,35 @@ static void test_decode_rejects_pool_overflow_mid_decode(void** state) {
     assert_int_equal(dlt698_decode_data(buf, (uint16_t)pos, &offset, &res), -1);
 }
 
+static void test_decode_accepts_large_array_after_small_array(void** state) {
+    (void)state;
+    /* DCU-AUDIT-01: 上一次调用的池占用不得缩小本次调用的 64 槽预算。 */
+    uint8_t first[2 + 5];
+    first[0] = DLT698_TAG_ARRAY;
+    first[1] = 5;
+    memset(&first[2], DLT698_TAG_NULL, 5);
+
+    uint8_t second[2 + 60];
+    second[0] = DLT698_TAG_ARRAY;
+    second[1] = 60;
+    memset(&second[2], DLT698_TAG_NULL, 60);
+
+    dlt698_data_t res;
+    uint16_t offset = 0;
+    assert_int_equal(dlt698_decode_data(first, sizeof(first), &offset, &res), 0);
+    assert_int_equal(offset, sizeof(first));
+
+    offset = 0;
+    assert_int_equal(dlt698_decode_data(second, sizeof(second), &offset, &res), 0);
+    assert_int_equal(offset, sizeof(second));
+    assert_int_equal(res.tag, DLT698_TAG_ARRAY);
+    assert_int_equal(res.val.container.count, 60);
+    assert_non_null(res.val.container.items);
+    for (int i = 0; i < 60; i++) {
+        assert_int_equal(res.val.container.items[i].tag, DLT698_TAG_NULL);
+    }
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_axdr_long_unsigned),
@@ -246,6 +276,7 @@ int main(void) {
         cmocka_unit_test(test_decode_nested_within_max_depth),
         cmocka_unit_test(test_decode_rejects_excessive_depth),
         cmocka_unit_test(test_decode_rejects_pool_overflow_mid_decode),
+        cmocka_unit_test(test_decode_accepts_large_array_after_small_array),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

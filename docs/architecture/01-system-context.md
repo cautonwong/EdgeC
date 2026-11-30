@@ -80,7 +80,7 @@ flowchart LR
 两条关键规则：
 
 1. 北向读影子，不触发南向读。DCU 698 的读路径经 `dcu_north_resolve_scalar`（`cmd/dcu/dcu_north_adapter.c:34`）调用 `dcu_698_value_for_oad`（`:42`），再到 `datahub_read_shadow_device`（`cmd/dcu/dcu_698_var.c:332`、`:121-125`）。
-2. 控制写入必须经领域聚合根。DCU 698 ACTION 经对象表方法进入控制 sink（`cmd/dcu/dcu_698_object_model.c:920`、`cmd/dcu/dcu_698_class_control.c:11`），再由产品决定如何下发。
+2. 控制写入必须经领域聚合根。DCU 698 ACTION 经对象表方法进入控制 sink（`cmd/dcu/dcu_698_object_model.c:921`、`cmd/dcu/dcu_698_class_control.c:11`），再由产品决定如何下发。
 
 这两条规则在实现上有例外与缺口，见 00 债务登记的 D-07 与 D-18。
 

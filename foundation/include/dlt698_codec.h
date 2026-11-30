@@ -374,6 +374,7 @@ typedef enum {
     DLT698_TAG_ARRAY = 1,
     DLT698_TAG_STRUCTURE = 2,
     DLT698_TAG_BOOLEAN = 3,
+    DLT698_TAG_BIT_STRING = 4,
     DLT698_TAG_DOUBLE_LONG = 5,
     DLT698_TAG_DOUBLE_LONG_UNSIGNED = 6,
     DLT698_TAG_OCTET_STRING = 9,
@@ -426,7 +427,9 @@ typedef struct dlt698_data_s {
 } dlt698_data_t;
 
 /**
- * @brief 通用 A-XDR 递归解码器
+ * @brief 通用 A-XDR 迭代解码器
+ *
+ * 容器元素来自线程局部 64 槽池；返回的树仅在下次 dlt698_decode_data 调用前有效。
  */
 int dlt698_decode_data(const uint8_t *buf, uint16_t len, uint16_t *offset, dlt698_data_t *res);
 void dlt698_free_data(dlt698_data_t *data);
