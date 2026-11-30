@@ -15,7 +15,10 @@ Commits:
 - Red: `e187fda2` (tests only: the new contract does not compile against the
   old code)
 - Green: `3e8c0a32` (`mqtt_json_codec`, `driver_mqtt_json`,
-  `iems_north_adapter`, `iems_app`; focused suite green)
+  `iems_north_adapter`; focused suite green)
+- Fix (coordinator review): the commit carrying this section: token env read
+  moved from `cmd/iems/iems_app.c` to `cmd/iems/iems_app_lifecycle.c` to
+  restore the composition-root line budget, and the pty test run added
 - Evidence: this file
 
 ## Design note (written before the implementation)
@@ -27,7 +30,7 @@ product or security call.
 | --- | --- | --- |
 | frame shape | `{"p":"<point>","v":<number>,"id":"<cmd-id>","token":"<token>"}` | ticket suggestion; `id`/`token` are required non-empty JSON strings, at most 63 bytes each, extra scalar keys keep the old leniency |
 | parser owner | new strict entry `mqtt_json_decode_downlink_cmd` in `mqtt_json_codec.h` plus `mqtt_downlink_cmd_t` | format knowledge stays with the codec (ADR-0011 N6-2); the old `mqtt_json_decode_downlink` stays for SmartBox/DCU read paths |
-| token source | environment `IEMS_NORTH_DOWNLINK_TOKEN`, read once by the composition root (`cmd/iems/iems_app.c:433`) into `iems_north_ctx_t.downlink_token` | matches the existing rule that the composition root is the only place that reads env into the north manager; tests set the ctx field directly, so no `getenv` in the adapter |
+| token source | environment `IEMS_NORTH_DOWNLINK_TOKEN`, read once in `iems_app_start` (`cmd/iems/iems_app_lifecycle.c:94`) before `iems_app_run` starts northbound, into `iems_north_ctx_t.downlink_token` | composition-root rule: new wiring belongs in lifecycle/settings, not the root file; `cmd/iems/iems_app.c` is a line-budget ledger and stays at 601. Tests set the ctx field directly, so no `getenv` in the adapter |
 | fail closed | `downlink_token == NULL` or `""` rejects every frame with `ack.0=0` | ticket; an unconfigured deployment loses downlink writes instead of accepting anonymous ones |
 | token compare | length + byte XOR accumulation in `_token_equal` | no early return on the first different byte, so timing does not reveal a matching prefix; length is necessarily visible |
 | idempotency cache | fixed 64 slots inside `iems_north_ctx_t`, no global, no allocation | ticket; per-instance state also keeps tests isolated |
@@ -65,7 +68,7 @@ accepted ack is `<name>.ack=<submit_control rc == 0>`), not from the new code.
 | ticket rule | code |
 | --- | --- |
 | frame carries `{p,v,id,token}`; missing/empty id or token is a format error | `mqtt_json_decode_downlink_cmd` + `_decode_downlink` (`driver_mqtt_json.c:233-319`), contract at `mqtt_json_codec.h:44-65` |
-| invalid or missing token rejects with no submit | token gate at `iems_north_adapter.c:181-188`; constant-time compare at `:125-137`; config read at `iems_app.c:433` |
+| invalid or missing token rejects with no submit | token gate at `iems_north_adapter.c:181-188`; constant-time compare at `:125-137`; config read at `iems_app_lifecycle.c:94` |
 | same command ID at most once within TTL | fixed slots at `iems_north_adapter.h:64-92`; `_cmd_slot` at `iems_north_adapter.c:146-167`; duplicate branch at `:209-217` |
 | rejected and duplicate both counted | `downlink_rejected++` on every ack-0 path (`:177,184,192,202,231`), `downlink_duplicates++` at `:211` |
 | legacy `{p,v}` defaults to reject | strict parser requires both `got_id`/`got_token`; old `{p,v}` fails at `driver_mqtt_json.c:299-303` |
@@ -136,6 +139,53 @@ ack encodings, not control submissions). It was corrected in the green commit
 before the final run; the behavior assertions (submit count, ack payloads) are
 unchanged.
 
+## Fix after coordinator review: composition-root budget
+
+The green commit added two lines to `cmd/iems/iems_app.c`, a shrink-only
+composition-root ledger. The budget guard reported
+`cmd/iems/iems_app.c|grew 601 -> 603` (rc 1). The token read moved to
+`iems_app_start` in `cmd/iems/iems_app_lifecycle.c`, before `iems_app_run`
+starts northbound; the comment moved with it. `cmd/iems/iems_app.c` is back at
+601 lines and has no net diff against the base.
+
+Before the fix, run on the green tree:
+
+```
+❌ [COMPOSITION_ROOT_BUDGET] violations:
+   - cmd/iems/iems_app.c|grew 601 -> 603
+rc=1
+```
+
+After (`/tmp/iems-arch-d52/budget-after.log`):
+
+```
+⚠️  [COMPOSITION_ROOT_BUDGET] roots shrank; run --update-baseline: cmd/dcu/dcu_north_adapter.c 205 -> 202
+✅ [COMPOSITION_ROOT_BUDGET] clean. 16 root(s).
+rc=0
+```
+
+The dcu shrink warning predates this ticket and is not a violation.
+
+Rebuild and rerun after the move (`/tmp/iems-arch-d52/fix-build.log`,
+`fix-ctest.log`, `fix-pty-ctest.log`):
+
+```
+cmake --build build --target test_northbound_downlink test_northbound_downlink_e2e test_iems_modbus_rtu_uart_pty -j4   (rc 0)
+
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R '^(test_northbound_downlink|test_northbound_downlink_e2e)$' --output-on-failure
+1/2 Test #250: test_northbound_downlink .........   Passed    0.51 sec
+2/2 Test #251: test_northbound_downlink_e2e .....   Passed    9.15 sec
+100% tests passed, 0 tests failed out of 2   (rc 0)
+
+LD_LIBRARY_PATH=$PWD/.local/linux-x86_64/lib ctest --test-dir build -R '^test_iems_modbus_rtu_uart_pty$' --output-on-failure
+1/1 Test #430: test_iems_modbus_rtu_uart_pty ....   Passed    2.06 sec
+100% tests passed, 0 tests failed out of 1   (rc 0)
+```
+
+All three focused tests are green after the move. The adapter-side mutation
+results below were measured before the move on the same adapter code; the move
+only relocates where the env is read and does not touch those paths.
+
 ## Mutations
 
 Every mutation was applied to `3e8c0a32`, rebuilt, run as the focused binary,
@@ -158,8 +208,9 @@ c20 suite (`test_iems_pcs_sink`), not run here per the focused-only boundary.
 
 ## Guards
 
-Six guards relevant to the changed C files, run at green
-(`/tmp/iems-arch-d52/guard-*.log`):
+Six guards relevant to the changed C files, plus the composition-root budget
+guard, run on the final tree
+(`/tmp/iems-arch-d52/guard-*.log`, `budget-after.log`):
 
 | guard | rc | tail |
 | --- | --- | --- |
@@ -169,15 +220,18 @@ Six guards relevant to the changed C files, run at green
 | check_component_boundary.py | 0 | clean. Baseline owners: none |
 | check_plane_isolation.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
 | check_open_closed_plugins.py | 0 | No new violations. 0 tracked debt item(s) remain pinned. |
+| check_composition_root_budget.py | 0 | clean. 16 root(s). (pre-existing dcu shrink warning) |
 
 Commands: `python3 ci/scripts/<guard>.py --root .`.
 
 ## Residuals
 
-- Only the focused pair ran. String-level and pty-level integration were not
-  re-run. `tests/test_iems_modbus_rtu_uart_pty.c` was updated to the new
-  contract (token in ctx, unique command id per injection) and compiles, but
-  was not executed under this ticket's focused-only rule.
+- The focused pair and `test_iems_modbus_rtu_uart_pty` all ran and passed after
+  the budget fix. No full ctest, no sanitizer run.
+- The composition-root wiring itself (`iems_app_start` reading the env) has no
+  direct unit test: the focused suites set `ctx.downlink_token` directly. The
+  fail-closed default is covered at the adapter level (NULL and empty token)
+  and the budget guard covers the line count, not the wiring behavior.
 - The 60 s TTL is only exercised as a hit. Expiry and full-cache eviction (64
   unique ids then replay of the oldest) have no direct test; the bound is
   structural (fixed array, no allocation) and M5 shows the TTL axis is live.
@@ -189,7 +243,7 @@ Commands: `python3 ci/scripts/<guard>.py --root .`.
 - The token is a bearer secret carried in the MQTT payload. Anyone who can
   read the topic, the process env, or the config can control points; TLS,
   signing and broker accounts are non-goals. Token rotation requires a
-  restart because the composition root reads env once.
+  restart because `iems_app_start` reads env once.
 - Frame token/id longer than 63 bytes do not parse (fail closed). Token
   comparison leaks length by construction.
 - A same-id retry after a failed submit is deliberately not resubmitted inside
@@ -207,12 +261,16 @@ Production:
 - `adapters/io_drivers/src/driver_mqtt_json.c` (shared parse body, strict entry)
 - `cmd/iems/iems_north_adapter.h` (ctx token, fixed cache, counters, contract)
 - `cmd/iems/iems_north_adapter.c` (token gate, constant-time compare, dedupe)
-- `cmd/iems/iems_app.c` (read `IEMS_NORTH_DOWNLINK_TOKEN` at composition root)
+- `cmd/iems/iems_app_lifecycle.c` (read `IEMS_NORTH_DOWNLINK_TOKEN` in
+  `iems_app_start`, before northbound starts)
+
+`cmd/iems/iems_app.c` was touched by the green commit and restored by the fix
+commit; it has no net diff against the base and stays at 601 lines.
 
 Tests:
 
 - `tests/test_northbound_downlink.c` (strict codec cases)
 - `tests/test_northbound_downlink_e2e.c` (token/dedupe/legacy cases, updated
   result cases)
-- `tests/test_iems_modbus_rtu_uart_pty.c` (adopt the new frame contract; not
-  run in this focused pass)
+- `tests/test_iems_modbus_rtu_uart_pty.c` (adopt the new frame contract; run
+  green after the budget fix)

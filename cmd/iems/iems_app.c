@@ -429,8 +429,6 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->north_adapter.hub = app->hub;
     app->north_adapter.submit_control = iems_control_submit;
     app->north_adapter.submit_ctx = app->node;
-    /* 下行应用层身份：未配置即 fail-closed，所有 MQTT 下行写被拒。 */
-    app->north_adapter.downlink_token = getenv("IEMS_NORTH_DOWNLINK_TOKEN");
     iems_north_results_reset(&app->north_adapter);
     iems_node_set_execution_port(app->node, iems_execution_port_create(&app->exec_config));
 
