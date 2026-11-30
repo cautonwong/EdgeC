@@ -61,11 +61,12 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 
 | 字段 | 内容 |
 | --- | --- |
-| 标题 | 让 Class 23 的 M1/M4/M5、A2 和 A7..A10 符合标准，或回退成诚实 DAR 5 |
+| 标题 | 让 Class 23 的 M1/M3/M4/M5、A2 和 A7..A10 符合标准；缺源回诚实 DAR 5 |
 | 类型 | bug |
-| 证据 | `cmd/dcu/dcu_698_object_model.c:80-92`、`cmd/dcu/dcu_698_group.h:23-29`、`cmd/dcu/dcu_698_group.c:219-234`；审计 §3 P0-3 |
-| 验收谓词 | 标准帧 M1 清空、M4 批量添加、M5 删除一个按拍板结果通过或回 DAR 5；A2 保留总加方向；A7..A10 为日月电量；`dcu_698_group_sample` 有生产调用者或撤掉广告 |
+| 证据 | `cmd/dcu/dcu_698_object_model.c:80-92`、`cmd/dcu/dcu_698_group.h:23-29`、`cmd/dcu/dcu_698_group.c:219-234`；审计 §3 P0-3；实现证据 `docs/evidence/DCU-AUDIT-03/` |
+| 验收谓词 | 标准帧 M1 清空、M3 添加一个、M4 原子批量、M5 按 TSA 删除；A2 保留总加方向和运算符；A3..A10 保持广告但 GET 恒 DAR 5；`dcu_698_group_sample` 仅内部/测试，不接线上路径；未来有 producer 时另立总加值用例 |
 | 非目标 | 不在本单接总加值 producer；不改 Class 23 对象行数量 |
+| 残余/处置 | 组满回 DAR 2，标准 DAR 8「越界」需扩展 `edge_slave_plane.h` rc 映射；偏差 `D-AUDIT-03-1` 由后续 rc 映射扩展单复核，不在本单 |
 | 依赖 | AUDIT-26；AUDIT-02（共用 object_model/axdr/appconn 串行域） |
 | 来源 | `docs/architecture/00-debt-register.md` D-44；`docs/architecture/09-architecture-refactor-proposal.md` §2.4；审计 §3 P0-3 |
 
