@@ -45,6 +45,13 @@ set(UA_NAMESPACE_ZERO REDUCED CACHE STRING "" FORCE)
 set(UA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(UA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(UA_BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+# tests/ and examples/ are not vendored. Force the remaining upstream options
+# that reference them (fuzzing uses tests/fuzz, interop uses tests/interop) so a
+# stale cache or caller cannot re-enable a path that no longer exists.
+set(UA_BUILD_FUZZING OFF CACHE BOOL "" FORCE)
+set(UA_BUILD_FUZZING_CORPUS OFF CACHE BOOL "" FORCE)
+set(UA_BUILD_OSS_FUZZ OFF CACHE BOOL "" FORCE)
+set(UA_BUILD_INTEROP_TESTS OFF CACHE BOOL "" FORCE)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 add_subdirectory(open62541)
 set(CMAKE_C_FLAGS "${_edgec_c_flags_saved}" CACHE STRING "" FORCE)
