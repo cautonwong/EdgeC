@@ -1103,6 +1103,8 @@ feat/dcu 验收：clean Release build 0 warning；`check_build_warnings.py` 0 ne
 
 处理前不要 push `main`。P0-2、P0-3、P0-4 先由 operator 拍板“按标准修”或“回退成诚实 DAR 5 并撤掉广告”，再派活。修复必须带标准帧级正反例和变异守卫，不能只用对象级测试证明。
 
+一项一单明细见 `docs/plans/2026-11-30-dcu-audit-task-pool.md`。顺序：AUDIT-01 → AUDIT-05 → AUDIT-26（拍板）→ AUDIT-02/03/04 → D-62 → D-20 → D-18 → D-43 → D-56。
+
 | ID | 严重度 | 状态 | 发现 | 落点 | 下一步 |
 | --- | --- | --- | --- | --- | --- |
 | AUDIT-01 | P0 | 待修 | REFACTOR-01 解码池跨调用回归，池索引非零时合法 60 元素数组返回 -1 | `foundation/src/protocol/dlt698_codec.c:805,826-829` | 补“先 ARRAY(5) 再 ARRAY(60)”回归，修池所有权 |

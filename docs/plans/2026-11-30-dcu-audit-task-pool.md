@@ -1,0 +1,137 @@
+# DCU 审计任务池（2026-11-30）
+
+来源：`docs/evidence/DCU-AUDIT-2026-11-30/audit.md`、`docs/architecture/00-debt-register.md`、`docs/architecture/09-architecture-refactor-proposal.md`。
+状态：待派活。一项一单；AUDIT-26 是决策门，不写代码。
+顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02/03/04 → D-62 → D-20 → D-18 → D-43 → D-56。
+
+## AUDIT-01 解码池跨调用回归
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 修复 `dlt698_decode_data` 在线程池索引非零时拒绝合法数组 |
+| 类型 | bug |
+| 证据 | `foundation/src/protocol/dlt698_codec.c:805,826-829`；复现 `gdb -q -batch -x /tmp/audit-pool-gdb.txt ./build/tests/test_dlt698_axdr`，ARRAY(5) 后 ARRAY(60) 返回 -1；审计 §3 P0-1 |
+| 验收谓词 | 同一线程先解 `ARRAY(5)` 再解 `ARRAY(60)` 返回 0；调用内 68 元素溢出仍返回 -1；新增正反用例和变异守卫 |
+| 非目标 | 不扩大 64 项池；不改 `dlt698_data_t` 布局；不引入动态内存 |
+| 依赖 | 无 |
+| 来源 | `docs/evidence/DCU-AUDIT-2026-11-30/audit.md` §3 P0-1；计划 §12.8 |
+
+## AUDIT-05 slot 0 采样绑定
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 档案清空或删除后保留终端计量点 slot 0 绑定 |
+| 类型 | bug |
+| 证据 | `cmd/dcu/dcu_node.c:276`、`cmd/dcu/dcu_inventory.c:226-232`、`cmd/dcu/dcu_698_class_acq.c:421-425`；审计 §3 P0-5 |
+| 验收谓词 | 6000 M134 清档案后重新加表，采样仍进需量、统计、停电检测；删除 slot 0 不再静默停止；新增档案变更回归用例 |
+| 非目标 | 不改 `MAX_METERS`；不新增全局状态 |
+| 依赖 | 无 |
+| 来源 | `docs/evidence/DCU-AUDIT-2026-11-30/audit.md` §3 P0-5；计划 §12.8 |
+
+## AUDIT-26 Class 18/19/23 标准一致性拍板
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 决定 Class 18、19、23 按标准修还是回退成诚实 DAR 5 |
+| 类型 | decision |
+| 证据 | 审计 §3 P0-2/P0-3/P0-4；标准 `docs/698_parsed.md:4851,8977,8981,9002,9008,4957-4958,4981-4983,5267-5270,5297-5303,5404-5413` |
+| 验收谓词 | 在计划 §12.8 写一条拍板记录，列出每类选“跟标准”或“DAR 5”；选跟标准时列出标准帧和 DAR 合同；本单不写代码 |
+| 非目标 | 不在本单改实现、改测试或改文档正文 |
+| 依赖 | operator 拍板 |
+| 来源 | `docs/evidence/DCU-AUDIT-2026-11-30/audit.md` §3；计划 §12.8 |
+
+## AUDIT-02 Class 18 F001 标准一致性
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 让 F001 的 A3/A4 与 M7/M9/M10 符合标准，或回退成诚实 DAR 5 |
+| 类型 | bug |
+| 证据 | `cmd/dcu/dcu_698_file.c:237`、`cmd/dcu/dcu_698_axdr.c:602-615`、`cmd/dcu/dcu_698_object_model.c:421`；审计 §3 P0-2 |
+| 验收谓词 | 标准帧 GET F001 A3/A4、ACTION M7/M9/M10 按拍板结果通过或回 DAR 5；M9 不再空心成功；新增 wire 级正反例和变异守卫 |
+| 非目标 | 不实现文件存储、DFU 激活、校验或回滚来源 |
+| 依赖 | AUDIT-26 |
+| 来源 | `docs/architecture/00-debt-register.md` D-44；`docs/architecture/09-architecture-refactor-proposal.md` §2.4；审计 §3 P0-2 |
+
+## AUDIT-03 Class 23 总加组标准一致性
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 让 Class 23 的 M1/M4/M5、A2 和 A7..A10 符合标准，或回退成诚实 DAR 5 |
+| 类型 | bug |
+| 证据 | `cmd/dcu/dcu_698_object_model.c:80-92`、`cmd/dcu/dcu_698_group.h:23-29`、`cmd/dcu/dcu_698_group.c:219-234`；审计 §3 P0-3 |
+| 验收谓词 | 标准帧 M1 清空、M4 批量添加、M5 删除一个按拍板结果通过或回 DAR 5；A2 保留总加方向；A7..A10 为日月电量；`dcu_698_group_sample` 有生产调用者或撤掉广告 |
+| 非目标 | 不在本单接总加值 producer；不改 Class 23 对象行数量 |
+| 依赖 | AUDIT-26 |
+| 来源 | `docs/architecture/00-debt-register.md` D-44；`docs/architecture/09-architecture-refactor-proposal.md` §2.4；审计 §3 P0-3 |
+
+## AUDIT-04 Class 19 4300 标准一致性
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 修正 4300 的 A5/A6 互换和 M5 事件初始化假成功 |
+| 类型 | bug |
+| 证据 | `cmd/dcu/dcu_698_devmgr.c:111`、`cmd/dcu/dcu_698_object_model.c:104,437`；审计 §3 P0-4 |
+| 验收谓词 | 标准帧 GET 4300 A5 返回子设备 OI 列表、A6 返回规约列表，或按拍板回 DAR 5；M5 真清事件存储或回 DAR 5；新增 wire 级正反例 |
+| 非目标 | 不在本单接设备身份、版本、复位或初始化来源 |
+| 依赖 | AUDIT-26 |
+| 来源 | `docs/architecture/00-debt-register.md` D-44；`docs/architecture/09-architecture-refactor-proposal.md` §2.4；审计 §3 P0-4 |
+
+## D-62 645 地址表随档案刷新
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 档案增删后刷新 645 地址表，停止按数组下标取旧地址 |
+| 类型 | bug |
+| 证据 | `cmd/dcu/dcu_driver_adapter.c:43-71`、`cmd/dcu/main.c:142`、`cmd/dcu/dcu_bus_source.c:161-166`；00 D-62 |
+| 验收谓词 | 6000 档案增删后，645 请求帧地址与新表一致；新增档案变更用例，改前必红 |
+| 非目标 | 不改 645 驱动协议；不改地址格式 |
+| 依赖 | 无 |
+| 来源 | `docs/architecture/00-debt-register.md` D-62；`docs/architecture/09-architecture-refactor-proposal.md` 缺陷前置 |
+
+## D-20 从站逐点 ACL
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 从站写路径逐点鉴权，默认拒绝 |
+| 类型 | bug |
+| 证据 | `modules/edge_io/src/engines/slave_engine.c:38-42`；00 D-20 |
+| 验收谓词 | 无写权限的点被拒；有权限的点放行；默认拒绝有负例；新增守卫或变异条目 |
+| 非目标 | 不新建认证模型；不改 698 Class 20 ACL 表 |
+| 依赖 | 无 |
+| 来源 | `docs/architecture/00-debt-register.md` D-20；`docs/architecture/09-architecture-refactor-proposal.md` §2.4 与阶段 5 |
+
+## D-18 OI 8000 控制帧经驱动与响应校验
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | OI 8000 遥控帧走驱动编码与响应校验，不再用 raw_io 预拼 |
+| 类型 | bug |
+| 证据 | `cmd/dcu/dcu_node.c:726-747`、`modules/edge_io/src/requests/req_raw_io.c:29-37`；00 D-18 |
+| 验收谓词 | 控制成功只在设备响应校验通过后返回；失败返回错误；端到端测试用假驱动响应；`raw_io` 不再承载控制路径 |
+| 非目标 | 不接真实继电器 DO；映射和 DO 未齐前 OI 8000 保持 fail-closed |
+| 依赖 | 无；真实 DO 另行立项 |
+| 来源 | `docs/architecture/00-debt-register.md` D-18；`docs/architecture/09-architecture-refactor-proposal.md` §2.4 |
+
+## D-43 698 三表同源
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 对象表、Class 20 ACL、Class 8 参数白名单同源生成或同源校验 |
+| 类型 | refactor |
+| 证据 | `cmd/dcu/dcu_698_object_model.c:143`、`cmd/dcu/dcu_698_appconn.c:122,232-236`、`cmd/dcu/dcu_698_param.h:24-30`；实测对象 155、ACL 150 |
+| 验收谓词 | 一处生成或校验三表；对象 155、ACL 150 由同一来源产出；文档计数同源；不一致时守卫变红 |
+| 非目标 | 不改对象模型语义；不新增类 |
+| 依赖 | 无 |
+| 来源 | `docs/architecture/00-debt-register.md` D-43；`docs/architecture/09-architecture-refactor-proposal.md` §2.3 |
+
+## D-56 五个墓碑文件清理
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 删除 `modules/edge_io/src` 下五个一行墓碑文件 |
+| 类型 | refactor |
+| 证据 | `modules/edge_io/src/dcu_poller.c`、`dcu_dynamic_poller.c`、`dcu_inventory.c`、`dcu_router.c`、`dcu_storage.c`，`wc -l` 均为 1，内容指向 `/workspaces/...`；00 D-56 |
+| 验收谓词 | 五个文件删除；构建、目标测试和守卫通过；无残留引用 |
+| 非目标 | 不移动 `cmd/dcu` 的真实文件；不改模块边界 |
+| 依赖 | 无 |
+| 来源 | `docs/architecture/00-debt-register.md` D-56；`docs/architecture/09-architecture-refactor-proposal.md` 阶段 1 |
