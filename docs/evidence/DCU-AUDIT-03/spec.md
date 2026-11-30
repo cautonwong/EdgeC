@@ -1,6 +1,6 @@
 # DCU-AUDIT-03 五栏规格：Class 23 总加组（2301..2308）标准一致性
 
-> 状态：spec 评审中，未实现；本单只写规格，不动产品代码。
+> 状态：spec 已评审（F1..F5 已拍板，见文末决策 D1..D5 与偏差记录），待 AUDIT-02 合并后实现；本轮只写规格，不动产品代码。
 > 拍板：operator 2026-11-30「跟标准修，缺源回 DAR 5」（AUDIT-26 决策结果，`/tmp/dcu-audit-tasks/docs/plans/2026-11-30-dcu-audit-task-pool.md:46`）。
 > 标准：`docs/698_parsed.md` 7.3.23（表190/191/192，5253-5413）、6.3.3.13（表36，TSA）、6.3.3.11（表34，DAR）。
 > 串行依赖：本单实现在 AUDIT-02 合并后开始；与 AUDIT-02/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_appconn.c`，不并行。
@@ -57,10 +57,11 @@ A7..A10 总加日/月有功/无功电量∷=array 电能量；电能量∷=long6
 
 1. 成员在线上由 TSA 标识。TSA∷=octet-string(SIZE(2…17))，A-XDR 标签 0x55。同一组内 TSA 不得重复。
 2. `slot_id` 只是产品内部的本地表绑定，不上线，也不由 M3/M4 写入（线上配置的成员 slot_id 恒 0）。A2 只编码成员已存储的 TSA 字节，禁止再按 slot_id 合成或改写地址。现状 `cmd/dcu/dcu_698_group.c:41-63` 的 `05 00 00 00 00 <slot>` 回退必须删除。
-3. `dcu_698_group_add_member` 只接受 tsa_len 2..17；tsa_len 0 或 1 返回 -1。成员数量上限 `DCU_GROUP_MAX_MEMBERS = 16`。
-4. M3/M4 对已存在 TSA 的单元是原地更新两个标志，不增加数量；M4 参数内重复 TSA 时后者覆盖前者，只占一个槽位。
-5. M5 按 TSA 精确匹配（长度与字节都相等）删除一个单元；不匹配返回 -1（线上 DAR 6）。
-6. M1 清空该组全部成员及任何内部缓存状态；空组再清空仍返回成功。
+3. 域模型字段：`total_flag`（标准总加标志，0 正向/1 反向）与 `operator_flag`（标准运算符，0 加/1 减，替代原 `add_sub_flag` 的语义）。删除 `calc_flag`，不保留任何「参与」标志；已配置成员一律参与。
+4. `dcu_698_group_add_member` 只接受 tsa_len 2..17；tsa_len 0 或 1 返回 -1。成员数量上限 `DCU_GROUP_MAX_MEMBERS = 16`。
+5. M3/M4 对已存在 TSA 的单元是原地更新两个标志，不增加数量；M4 参数内重复 TSA 时后者覆盖前者，只占一个槽位。
+6. M5 按 TSA 精确匹配（长度与字节都相等）删除一个单元；不匹配返回 -1（线上 DAR 6）。
+7. M1 清空该组全部成员及任何内部缓存状态；空组再清空仍返回成功。
 
 ### 1.3 方法参数与 A2 编码
 
@@ -79,7 +80,7 @@ A7..A10 总加日/月有功/无功电量∷=array 电能量；电能量∷=long6
 3. GET A1、A11..A18：DAR 5（表190 已定义但本单不实现）；GET A19 及以上：DAR 4（类未定义）。
 4. 标量读通道 `_group_read` 与 A-XDR 读通道 `dcu_698_axdr_read_group` 对 A3..A10 必须给出同一 DAR 5。A2 标量读继续返回 member_count（现有测试口径），A-XDR 读返回配置数组。
 5. SET A2..A18：ACL 只读，线上 DAR 3；直接走产品源时保持现有 `attr_mask` 口径（A2 已置位但无写处理器 → DENIED）。
-6. A7..A10 若未来接入 producer（另立单元），形状固定为 `array (1+n)` 个 `long64`，第一个是总电能量，其后费率 1..n。本单不实现、不广告数值。
+6. A7..A10 的形状只锁标准 `array 电能量`：`array (1+n)` 个 `long64`，第一个是总电能量，其后费率 1..n，A18 换算按 §1.1。本单不定义费率个数 n、不接 producer、不广告数值；A7..A10 在 producer 存在前保持 DAR 5。
 
 ### 1.5 方法 DAR 合同
 
@@ -107,7 +108,7 @@ ACL 与广告：`cmd/dcu/dcu_698_appconn.c:90-94,190-197` 保持 A1..A18 只读�
 2. 容量：任一组 `member_count <= 16`；A2 数组计数等于 member_count；M3/M4/M5 失败时配置表逐字节不变。
 3. slot/TSA 分离：`slot_id` 不参与线上身份、匹配或编码；M5 只按 TSA 匹配；线上新增成员的 slot_id 为 0。
 4. 无假总加：A3..A10 的读路径不读取 `dcu_group_state_t` 的总量/滑差字段，不因 `has_sample` 改变 DAR；`dcu_698_group_sample` 无生产调用者，其输出不是 A3..A10 的来源。
-5. 标准编号：A2 单元固定为 structure(3){TSA, enum 总加标志, enum 运算符}；方法只用 M1/M3/M4/M5 的编号与参数形状；不新增属性/方法号，不改 8 行对象。
+5. 标准编号：A2 单元固定为 structure(3){TSA, enum 总加标志, enum 运算符}；域模型只有 `total_flag` 与 `operator_flag`，没有 `calc_flag`/参与标志；方法只用 M1/M3/M4/M5 的编号与参数形状；不新增属性/方法号，不改 8 行对象。
 6. 无动态内存：新增代码不使用 malloc/free；批量解析用固定 16 项数组，栈帧受 `check_stack_usage.py` 的 512 字节约束，必要时沿用 `dcu_698_axdr_action_file` 的 static scratch 模式。
 7. 无新全局状态：仍只有 `g_groups[8]`；不新增线程、定时器或 DataHub 写点。
 8. 配置只在 RAM：M1/M3/M4/M5 不写库、不落盘；重启后为空组（与现状一致）。
@@ -147,7 +148,7 @@ ACL 与广告：`cmd/dcu/dcu_698_appconn.c:90-94,190-197` 保持 A1..A18 只读�
 
 1. 红先：在修复提交的父提交上，新增/改写后的 wire 级测试必须红。现状基线：M1 标准帧回 DAR 5、M4 标准 array 回 DAR 7、M5 标准 TSA 回 DAR 7、A3..A10 回 DAR 2。红日志存 `docs/evidence/DCU-AUDIT-03/red.log`；修复提交上同测试全绿。
 2. A2 往返：M3 添加 U1、M4 批量添加 U2/U3、M3 原地更新、M5 删除、M1 清空，逐步断言 §3 的精确字节与 DAR；空组 `01 00`。
-3. 方向语义：M3 写入总加标志 0/1 与运算符 0/1 后，A2 原样返回；域状态保存标准字段（`calc_flag` 不再存在）；用标准帧（第二枚举 0）配置的成员参与内部聚合（现状会因 `calc_flag=0` 被跳过），该域测试在修复前红。
+3. 方向语义：M3 写入总加标志 0/1 与运算符 0/1 后，A2 原样返回；域状态保存 `total_flag`/`operator_flag`，`calc_flag` 及参与标志不再存在；用标准帧（第二枚举 0）配置的成员参与内部聚合（现状会因 `calc_flag=0` 被跳过），该域测试在修复前红。
 4. A3..A10 对 2301..2308 全部回 DAR 5（wire 与 `dcu_north_resolve_axdr` 两条路径），且不依赖 `has_sample`。
 5. M1/M3/M4/M5 标准帧 DAR 0；M2 DAR 5；畸形参数 DAR 7；容量超限 DAR 2 且无部分生效；M5 缺失 TSA DAR 6；方法 6 直接源 DAR 4。
 6. 更新既有测试到新合同：`tests/test_dcu_698_group.c`（标准单元、无 calc_flag、A7..A10 编码入口返回 -1）、`tests/test_dcu_698_axdr.c::test_product_class23_group_dar`、`tests/test_dcu_698_p4_matrix.c::test_p4_class23_group`（A3..A10 DAR 5、M1 成功、M5 NULL DAR 7）、`tests/test_dcu_698_object_model.c::test_class23_group_rows_are_empty`（method_mask {1,3,4,5}、M1 成功、M5 NULL TYPE_MISMATCH）；`tests/test_dcu_698_appconn.c::test_class23_group_acl_is_read_only` 不改。
@@ -166,16 +167,20 @@ ACL 与广告：`cmd/dcu/dcu_698_appconn.c:90-94,190-197` 保持 A1..A18 只读�
 - 不改 `dcu_698_appconn.c` 的 ACL 计数与内容（A1..A18、M1..M5）。
 - 不改 `foundation/`、`dlt698_codec`、驱动 DAR 映射（不新增 DAR 8）。
 - 不动 AUDIT-02（F001）与 AUDIT-04（4300）的对象行/处理器；串行域只改本单需要的 Class 23 分支。
-- 不把 `dcu_698_group_sample` 的输出接到任何线上路径；该内部引擎的去留见 F5。
+- 不把 `dcu_698_group_sample` 的输出接到任何线上路径；本单保留该内部/测试引擎，不删除（D5）。
 
-## 未决分叉（verifier 拍板）
+## 已拍板决策（verifier，2026-11-30）
 
-F1. A7..A10 的广告方式：推荐保持 ACL A1..A18 只读广告 + 产品源 DAR 5。备选是从 `k_attrs_group` 撤掉 A3..A10（线上变 DAR 3，违背「缺源回 DAR 5」），或只从对象 `attr_mask` 撤掉（GET 走 read_axdr，不受影响；只改 SET 的源内 DAR）。推荐前者，ACL 不动。任务池谓词「`dcu_698_group_sample` 有生产调用者或撤掉广告」在本单落实为：广告的属性一律回 DAR 5，不再暗示可用总加值；从 ACL 删除会把请求变成 DAR 3，与拍板冲突。
+D1. A7..A10 广告：保留 ACL A1..A18 只读、`attr_mask` A2..A10；GET A3..A10 无条件回 DAR 5。不撤 ACL，否则请求在驱动层变 DAR 3，既违背「缺源回 DAR 5」又隐藏标准属性。A1/A11..A18 回 DAR 5，A19 回 DAR 4。
 
-F2. 日/月电量数组的将来形状：标准只规定 `array 电能量`，第一个总、其后费率 1..n；费率个数 n 与数据来源由未来 producer 单元定。本单只锁 `array(1+n) of long64` 形状与 A18 换算，不实现。需 verifier 确认是否接受「本单不定义 n」。
+D2. 日/月电量：不定义费率个数 n、不接 producer。只锁标准 `array 电能量`（元素 long64）形状与 A18 换算；A7..A10 在 producer 存在前保持 DAR 5。
 
-F3. `calc_flag`：推荐删除，全部已配置成员参与。备选是保留为内部参与标志但不上线，这会留下标准没有的状态，且线上配置恒为默认值。推荐删除。
+D3. `calc_flag`：从线上与域模型删除。保留标准总加标志为 `total_flag`（0 正向/1 反向），标准运算符为 `operator_flag`（0 加/1 减，替代 `add_sub_flag`）；不保留任何「参与」标志，已配置成员一律参与。
 
-F4. 容量满的 DAR：推荐 DAR 2（沿用 `EDGE_SLAVE_SRC_TEMPORARY`）。标准 DAR 8「越界」更贴切，但需要扩展 `edge_slave_plane.h` 的 rc 映射与驱动表，超出本单。需 verifier 确认是否接受 DAR 2。
+D4. 容量满：回 DAR 2（`EDGE_SLAVE_SRC_TEMPORARY`），在偏差记录中登记为临时产品限制；DAR 8 需要扩展 `edge_slave_plane.h` 的 rc 映射与驱动表，超出本单。
 
-F5. `dcu_698_group_sample` 是否在本单删除：推荐保留为纯内部/测试域引擎（仍有独立单元测试，且 `cmd/dcu` 覆盖下限 86.8% 对删除敏感），但读路径不得引用；若 verifier 要求删除，需同步删除滑差/总量状态与 3 个域测试，并重算覆盖率。
+D5. `dcu_698_group_sample`：保留为内部/测试域引擎，不删除；不得被任何生产路径或读路径引用。
+
+## 偏差与后续
+
+- D-AUDIT-03-1：组满回 DAR 2 而不是标准 DAR 8「越界」。原因：`edge_slave_plane.h` 的 `edge_slave_src_rc_t` 与驱动 DAR 映射没有 DAR 8，扩展超出本单。后续在扩展 rc 映射或接入 producer 时复核；本单不静默选择。
