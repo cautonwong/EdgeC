@@ -5,7 +5,6 @@
 #include <linux/can.h>
 #include <linux/can/raw.h>
 #include <net/if.h>
-#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -684,54 +683,55 @@ static void _tcp_apply_keepalive(int fd, uint32_t idle_s, uint32_t intvl_s, uint
     }
 }
 
+/* 只接受数字 IPv4；非阻塞 connect 不等待。未在 poll(0) 内完成的对端必须
+ * 改用 io_executor_tcp_connect_async，create 不再冻结事件循环。 */
 static int _tcp_connect_fd(const char* host, uint16_t port) {
-    struct addrinfo hints;
-    struct addrinfo* res = NULL;
-    char port_str[6];
-
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    snprintf(port_str, sizeof(port_str), "%u", (unsigned)port);
-    if (getaddrinfo(host, port_str, &hints, &res) != 0) return -1;
-
-    int fd = -1;
-    for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
-        fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) continue;
-        int flags = fcntl(fd, F_GETFL, 0);
-        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-            close(fd);
-            fd = -1;
-            continue;
-        }
-        /* SO_SNDTIMEO 不约束 connect；非阻塞 connect 加 1 秒 poll 才是真正的启动上限 */
-        int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
-        if (rc != 0) {
-            if (errno != EINPROGRESS) {
-                close(fd);
-                fd = -1;
-                continue;
-            }
-            struct pollfd pfd = {.fd = fd, .events = POLLOUT};
-            int prc;
-            do {
-                prc = poll(&pfd, 1, 1000);
-            } while (prc < 0 && errno == EINTR);
-            int soerr = 0;
-            socklen_t len = sizeof(soerr);
-            if (prc <= 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &len) != 0 ||
-                soerr != 0) {
-                close(fd);
-                fd = -1;
-                continue;
-            }
-        }
-        /* TCP 半开探测：对端消失无 RST 时由内核 keepalive 触发断链 */
-        _tcp_apply_keepalive(fd, 0, 0, 0);
-        break;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
+        LOG_ERROR(LOG_CAT_IO,
+                  "io_executor: TCP host '%s' is not a numeric IPv4 address; use "
+                  "io_executor_tcp_connect_async for hostnames",
+                  host ? host : "");
+        errno = EINVAL;
+        return -1;
     }
-    freeaddrinfo(res);
+
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        return -1;
+    }
+    int rc = connect(fd, (struct sockaddr*)&addr, sizeof(addr));
+    if (rc != 0) {
+        if (errno != EINPROGRESS) {
+            int err = errno;
+            close(fd);
+            errno = err;
+            return -1;
+        }
+        struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+        int prc;
+        do {
+            prc = poll(&pfd, 1, 0);
+        } while (prc < 0 && errno == EINTR);
+        int soerr = 0;
+        socklen_t len = sizeof(soerr);
+        if (prc <= 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &len) != 0 || soerr != 0) {
+            int err = soerr != 0 ? soerr : (prc == 0 ? EINPROGRESS : errno);
+            close(fd);
+            errno = err;
+            return -1;
+        }
+    }
+    /* TCP 半开探测：对端消失无 RST 时由内核 keepalive 触发断链 */
+    _tcp_apply_keepalive(fd, 0, 0, 0);
     return fd;
 }
 
