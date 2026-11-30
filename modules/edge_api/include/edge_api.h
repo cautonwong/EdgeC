@@ -80,7 +80,7 @@ typedef void (*edge_control_on_complete_cb)(int status, void *user_data);
  *
  * 控制只交给实现了 `req_prepare_control` 的驱动；驱动没有控制能力时请求层
  * 直接拒绝，不降级成读/写/raw。命令以 ARBITER_PRIO_HIGH 提交，超时 2000 ms。
- * control_desc 的生命周期由调用方保证：请求层在总线异步 setup 时才读它。
+ * control_desc 在提交时复制，调用方无需保证其生命周期（避免异步 setup 读到失效栈帧）。
  */
 int edge_api_control(int bus_id, const char *protocol, uint32_t slave_id,
                      const void *control_desc, size_t control_desc_len,

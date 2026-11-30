@@ -25,7 +25,7 @@ edgec-verifier 的全量电池结束后的重活轮，本轮只做 CPU-light 编
 | S6 OI 8000 标准方法保持 fail-closed：方法 129-131 在继电器映射未命中时回 DAR 2，映射命中但真实 DO 未接线时回 DAR 5，不因本单变成成功。 | `dcu_698_control_execute` 的控制方法分支与继电器映射表不变；对象模型计数不变。 | 698 ACTION 仍回 DAR 2/5；`dcu_698_object_count()` 不变。 | 既有 `tests/test_dcu_698_object_model.c`、`tests/test_dcu_node.c` 相关用例绿。 | 不接真实继电器 DO；不填继电器映射表；不改 698 对象表/ACL。 |
 | S7 测试先行：红色测试锁定 S1-S5 的用户可见行为；实现阶段不得改测试期望，除非评审要求调整契约名。 | 测试期望值来自本规格的帧布局与状态语义，不从实现输出反推。 | `docs/evidence/DCU-D-18/red.log` 记录编译红；实现后同一测试转绿。 | 红日志存在且失败点是指向缺失 API 的编译错误；实现后 focused ctest 绿。 | 本轮不构建全仓、不跑 ctest。 |
 
-## 2. 现状证据（本树核验）
+## 2. 现状证据（基线 e1038b9d，改动前）
 
 1. `cmd/dcu/dcu_node.c:696-760` 的 `dcu_node_execute_control` 在 cmd 内预拼控制帧：
    `dlt645_build_ctrl_request` 组帧（`:743`），`edge_api_raw_io(..., NULL)` 下发（`:749`）。
@@ -122,8 +122,11 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 - `REMOTE_TRIP` 领域事件保持在提交时发出，语义是"命令尝试"审计，不是执行成功证据。
 - 表地址下标使用档案数组下标，与读路径 `edge_api_read_tag(..., meter_idx, ...)` 和
   `dcu_driver_adapter_set_meters` 的 meta 索引一致。
+- 请求层在提交时复制 `dlt645_ctrl_desc_t`，暂存在请求上下文的 `drv_priv` scratch，
+  不新增堆分配；异步 setup 读的是副本，`dcu_node` 的栈上描述在函数返回后失效也不会
+  造成悬垂指针。
 
-## 4. 契约选项（需 verifier 拍板）
+## 4. 契约选项（已拍板 Option A）
 
 ### Option A（推荐）请求层控制动作 + 可选驱动槽位
 
@@ -238,7 +241,9 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 4. `modules/edge_api/include/edge_api.h` 与 `src/edge_api.c` 增加 `edge_api_control`，
    HIGH 优先级、2000 ms 超时。
 5. `modules/edge_io/src/requests/req_driver_legacy.{h,c}` 增加控制请求分支：
-   只走 `req_prepare_control`，复用 `req_encode`/`req_decode`，完成回调只回 status。
+   只走 `req_prepare_control`，复用 `req_encode`/`req_decode`，完成回调只回 status；
+   控制描述在提交时复制到请求的 `drv_priv` scratch，异步 setup 不依赖调用方栈帧，
+   也不新增堆分配。
 6. `adapters/io_drivers/src/driver_dlt645.{h,c}` 实现控制准备、1CH 组帧与 9C/DC 校验：
    地址必须匹配，9C 必须 L=0，DC 必须 L=1 并记录错误码，CS 与 0x16 结束符都要验。
 7. `cmd/dcu/dcu_node.c` 改为构造 `dlt645_ctrl_desc_t` 并调用 `edge_api_control`；
@@ -254,8 +259,9 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 
 - `docs/evidence/DCU-D-18/red.log`：实现前的编译红，`dcu_node_execute_control`
   参数数量不符。
-- `docs/evidence/DCU-D-18/compile.log`：实现后 10 个相关 C 文件的 `-fsyntax-only`
-  全部 rc=0（含全部控制 sink 消费方）。
+- `docs/evidence/DCU-D-18/compile.log`：实现后 10 个相关 C 文件按项目完整告警集
+  （`-Wall -Wextra -Wconversion -Wmissing-prototypes` 等）`-fsyntax-only` 全部 rc=0，
+  无 warning/error。
 - `docs/evidence/DCU-D-18/mutation.log`：manifest 行解析、find 唯一性与 runner
   `--selftest` 原始输出。
 

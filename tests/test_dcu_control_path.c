@@ -42,6 +42,8 @@
 
 static int g_raw_io_calls;
 
+int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb);
+
 int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
     (void)bus_id;
     (void)cb;

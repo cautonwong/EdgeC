@@ -76,10 +76,21 @@ static int legacy_setup(edge_req_t *req, void *engine_ctx) {
             !ctx->drv_ctx->driver->req_prepare_control) {
             return -1;
         }
+        if (!ctx->point_desc || ctx->point_desc_len == 0 ||
+            ctx->point_desc_len > sizeof(ctx->drv_priv)) {
+            return -1;
+        }
+        /* 控制描述暂存在 drv_priv（见 req_legacy_control_create）。先复制到栈上，
+         * 再清空驱动 scratch，避免驱动写自己的 priv 结构时覆盖描述。 */
+        uint8_t control_desc[REQ_DRV_PRIV_MAX];
+        size_t control_desc_len = ctx->point_desc_len;
+        memcpy(control_desc, ctx->point_desc, control_desc_len);
+        ctx->point_desc = NULL;
+        ctx->point_desc_len = 0;
         memset(ctx->drv_priv, 0, sizeof(ctx->drv_priv));
-        if (ctx->drv_ctx->driver->req_prepare_control(
-                ctx->drv_priv, ctx->slave_id, ctx->meta_list, ctx->meta_list_len, ctx->point_desc,
-                ctx->point_desc_len) != 0) {
+        if (ctx->drv_ctx->driver->req_prepare_control(ctx->drv_priv, ctx->slave_id,
+                                                      ctx->meta_list, ctx->meta_list_len,
+                                                      control_desc, control_desc_len) != 0) {
             return -1;
         }
         ctx->drv_priv_ready = true;
@@ -266,11 +277,18 @@ edge_req_t *req_legacy_control_create(const char *protocol, uint32_t slave_id,
                                       const void *meta_list, uint32_t meta_list_len,
                                       const void *control_desc, size_t control_desc_len,
                                       legacy_control_on_complete_cb user_cb, void *user_data) {
+    if (!control_desc || control_desc_len == 0 || control_desc_len > REQ_DRV_PRIV_MAX) return NULL;
     edge_req_t *req = req_legacy_driver_create(
         protocol, slave_id, CMD_ACTION_CONTROL, 0, 0, slave_id, 1.0, 0.0, meta_list, meta_list_len,
         control_desc, control_desc_len, NULL, NULL);
     if (!req) return NULL;
+
     legacy_req_ctx_t *ctx = (legacy_req_ctx_t *)req->priv_data;
+    /* 描述暂存在 drv_priv：setup 在总线派发时才读，调用方的栈帧可能已经失效。
+     * 不新增堆分配；setup 会先复制到栈上再清空这块 scratch。 */
+    memcpy(ctx->drv_priv, control_desc, control_desc_len);
+    ctx->point_desc = ctx->drv_priv;
+    ctx->point_desc_len = control_desc_len;
     ctx->control_cb = user_cb;
     ctx->user_data = user_data;
     return req;
