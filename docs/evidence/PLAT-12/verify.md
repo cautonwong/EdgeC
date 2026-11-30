@@ -102,6 +102,10 @@ Total Test time (real) = 279.60 sec
 ctest2_exit=0
 
 $ git status --porcelain   # 空
+
+$ python3 ci/scripts/run_guard_selftest.py
+🎉 All architecture guards, refutation tests, and live codebase checks PASSED successfully!
+selftest_exit=0
 ```
 
 默认构建仍要求 cmocka：3.2 的 disable 负例已证明，且 441 个测试（含 cmocka 链接）全部构建并运行。
