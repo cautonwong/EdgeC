@@ -784,7 +784,7 @@ static void test_source_oversized_optional_file(void **state) {
     free(model);
     assert_int_equal(rc, -1);
     assert_non_null(strstr(err, "READ_FAILED"));
-    assert_non_null(strstr(err, "exceeds 1 MiB"));
+    assert_non_null(strstr(err, "exceeds 1048576 bytes"));
 }
 
 static void test_source_lc_devs_not_directory(void **state) {

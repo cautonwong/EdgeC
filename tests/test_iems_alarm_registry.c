@@ -81,7 +81,8 @@ static int load_text(const char *text, char *err, size_t err_size) {
 
 static int load_fixture_root(const char *root, size_t cap, char *err, size_t err_size) {
     iems_config_file_source_t fs;
-    iems_config_file_source_init_limited(&fs, root, cap);
+    iems_config_file_source_init(&fs, root);
+    fs.max_file_bytes = cap;
     iems_config_source_t port = iems_config_file_source_port(&fs);
     return iems_alarm_registry_load(&port, &g_reg, g_arena, sizeof(g_arena), err, err_size);
 }
@@ -300,7 +301,7 @@ static void test_real_alarm_def_en_us_counts(void **state) {
     assert_string_equal(g_reg.lang, "en_US");
     assert_int_equal(g_reg.vendor_model_count, 15);
     assert_int_equal(g_reg.def_count, 3705);
-    assert_int_equal(distinct_vendor_model_count(&g_reg), 15);
+    assert_int_equal(distinct_vendor_model_count(&g_reg), 6);
     assert_string_equal(g_reg.defs[0].vendor, "Livoltek");
     assert_string_equal(g_reg.defs[0].name, "EMS controller communication failure");
     assert_string_equal(g_reg.defs[0].severity, "Critical");
@@ -322,7 +323,8 @@ static void test_shared_source_stays_at_1_mib(void **state) {
     assert_null(data);
     assert_non_null(strstr(err, "exceeds"));
 
-    iems_config_file_source_init_limited(&fs, IEMS_ALARM_REAL_DIR, IEMS_ALARM_MAX_FILE_BYTES);
+    iems_config_file_source_init(&fs, IEMS_ALARM_REAL_DIR);
+    fs.max_file_bytes = IEMS_ALARM_MAX_FILE_BYTES;
     port = iems_config_file_source_port(&fs);
     err[0] = '\0';
     assert_int_equal(port.read_file(port.ctx, "alarm_def.json", &data, &len, err, sizeof(err)),

@@ -16,6 +16,7 @@
 #include <uv.h>
 
 #include "iems_node.h"
+#include "iems_alarm_registry.h"
 #include "iems_app_observe.h"
 #include "iems_lc_user_cfg.h"
 #include "iems_pcs_settings.h"
@@ -49,6 +50,10 @@ typedef struct {
     // NULL/空串 = 不加载,沿用既有契约/数据库种子。由组合根从 EDGE_CONFIG_DIR
     // 读一次传进来。显式设置后加载失败会拒绝启动。
     const char *config_dir;
+    // P5-04a-1: 告警定义语言。由组合根从 IEMS_ALARM_LANG 读一次传进来；
+    // NULL/空串 = zh_CN。只接受 zh_CN/en_US；config_dir 下
+    // alarminfo/<lang>/alarm_def.json 缺失或损坏会拒绝启动。
+    const char *alarm_lang;
     // P1-08a c1: 影子模式。true 时所有下行控制写在聚合根与执行出口被拒绝，
     // 读/轮询/遥测照常。由组合根从 IEMS_SHADOW_MODE 解析一次传进来。
     bool shadow_mode;
@@ -159,6 +164,14 @@ const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app);
  * 空文件。v3 的 125 默认合并留给消费方，加载器只保留源值。
  */
 const iems_lc_user_cfgs_t *iems_app_get_lc_user_cfgs(iems_app_t *app);
+
+/**
+ * @brief 启动期按站点语言加载的告警定义仓库（只读）。
+ *
+ * 未配置 EDGE_CONFIG_DIR 时返回 NULL；配置后加载失败会拒启，不会带着半份
+ * 定义进入运行期。catalog 在进程级固定 BSS 中，调用方不得修改。
+ */
+const iems_alarm_registry_t *iems_app_get_alarm_registry(iems_app_t *app);
 
 /**
  * @brief 观察拍（只读）：策略 host 与样本读取装配后的计数器。
