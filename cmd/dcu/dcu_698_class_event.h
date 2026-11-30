@@ -22,4 +22,12 @@ int dcu_698_event_append(dcu_event_obj_t *evt, uint32_t slot_id, uint64_t mono_n
 int dcu_698_event_3011_encode_axdr(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
                                    size_t cap, size_t *len);
 
+/**
+ * @brief 清空一个事件对象的历史记录与最近发生/结束时间。
+ *
+ * 只清数据字段（records/record_count/last_*_time），保留关联对象表、门限、
+ * 上报标识与有效标识等配置；M5 事件初始化与对象级 M1 共用。
+ */
+void dcu_698_event_clear(dcu_event_obj_t *evt);
+
 #endif /* DCU_698_CLASS_EVENT_H */

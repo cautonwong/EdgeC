@@ -1,0 +1,1030 @@
+Test project /tmp/dcu-AUDIT-04/build
+    Start  22: test_dcu_698_devmgr
+1/5 Test  #22: test_dcu_698_devmgr ..............***Failed    0.00 sec
+[==========] tests: Running 7 test(s).
+[ RUN      ] test_devmgr_encode_a2_descriptor
+[       OK ] test_devmgr_encode_a2_descriptor
+[ RUN      ] test_devmgr_encode_a3_version_info
+[       OK ] test_devmgr_encode_a3_version_info
+[ RUN      ] test_devmgr_encode_a4_prod_date
+[       OK ] test_devmgr_encode_a4_prod_date
+[ RUN      ] test_devmgr_encode_a6_protocols
+[  ERROR   ] --- 0 != -21
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_devmgr.c:110: error: Failure!
+[  FAILED  ] test_devmgr_encode_a6_protocols
+[ RUN      ] test_devmgr_encode_cap_boundaries_and_unknown_attr
+[  ERROR   ] --- -23 != -1
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_devmgr.c:153: error: Failure!
+[  FAILED  ] test_devmgr_encode_cap_boundaries_and_unknown_attr
+[ RUN      ] test_devmgr_methods_dispatch_and_honest_dar5
+[       OK ] test_devmgr_methods_dispatch_and_honest_dar5
+[ RUN      ] test_devmgr_get_and_set_info_clamp
+[       OK ] test_devmgr_get_and_set_info_clamp
+[==========] tests: 7 test(s) run.
+[  PASSED  ] 5 test(s).
+[  FAILED  ] tests: 2 test(s), listed below:
+[  FAILED  ] test_devmgr_encode_a6_protocols
+[  FAILED  ] test_devmgr_encode_cap_boundaries_and_unknown_attr
+
+ 2 FAILED TEST(S)
+
+    Start  29: test_dcu_698_object_model
+2/5 Test  #29: test_dcu_698_object_model ........***Failed    0.00 sec
+[==========] tests: Running 28 test(s).
+[ RUN      ] test_all_ois_resolvable_with_class_and_mask
+[       OK ] test_all_ois_resolvable_with_class_and_mask
+[ RUN      ] test_catalog_instance_attr_limits_are_defined
+[       OK ] test_catalog_instance_attr_limits_are_defined
+[ RUN      ] test_mask_bitmap_supports_wide_ids
+[       OK ] test_mask_bitmap_supports_wide_ids
+[ RUN      ] test_mask_rejects_missing_attr_and_method
+[       OK ] test_mask_rejects_missing_attr_and_method
+[ RUN      ] test_discovery_oi_attributes_beyond_class_table
+[       OK ] test_discovery_oi_attributes_beyond_class_table
+[ RUN      ] test_task_scheduler_reset_and_add
+[       OK ] test_task_scheduler_reset_and_add
+[ RUN      ] test_discovery_exposes_results_count_and_status
+[       OK ] test_discovery_exposes_results_count_and_status
+[ RUN      ] test_dar_classification_by_class_definition
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 127: 产品没有告警输出，拒绝执行
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 128: 产品没有告警输出，拒绝执行
+[       OK ] test_dar_classification_by_class_definition
+[ RUN      ] test_class24_missing_method_is_undefined
+[       OK ] test_class24_missing_method_is_undefined
+[ RUN      ] test_class_method_sets_exclude_standard_holes
+[       OK ] test_class_method_sets_exclude_standard_holes
+[ RUN      ] test_dispatch_read_write_call
+[       OK ] test_dispatch_read_write_call
+[ RUN      ] test_event_class24_attr_reads
+[       OK ] test_event_class24_attr_reads
+[ RUN      ] test_event_class24_attr_writes
+[       OK ] test_event_class24_attr_writes
+[ RUN      ] test_event_class7_attr_numbers_are_not_served
+[       OK ] test_event_class7_attr_numbers_are_not_served
+[ RUN      ] test_class24_300b_empty_event_row
+[       OK ] test_class24_300b_empty_event_row
+[ RUN      ] test_event_method1_resets_records
+🧹 [EVENT] ACTION: 成功复位事件 3000 的历史事件记录表。
+[       OK ] test_event_method1_resets_records
+[ RUN      ] test_facade_and_table_api_agree
+[       OK ] test_facade_and_table_api_agree
+[ RUN      ] test_discovery_snapshot_and_clear
+[       OK ] test_discovery_snapshot_and_clear
+[ RUN      ] test_class14_15_16_stats_rows_are_wired
+[       OK ] test_class14_15_16_stats_rows_are_wired
+[ RUN      ] test_class17_display_rows_are_empty
+[       OK ] test_class17_display_rows_are_empty
+[ RUN      ] test_class11_collection_rows_are_empty
+[       OK ] test_class11_collection_rows_are_empty
+[ RUN      ] test_class12_pulse_row_is_empty
+[       OK ] test_class12_pulse_row_is_empty
+[ RUN      ] test_class25_26_comm_rows
+[       OK ] test_class25_26_comm_rows
+[ RUN      ] test_class19_devmgr_rows_are_empty
+[  ERROR   ] --- Memory is not equal:
+
+- [00000000] 3c 00 00 00 00 00 00 00   00 00 00 00 00 00 00 00   <....... ........
++ [00000000] 5c 00 00 00 00 00 00 00   00 00 00 00 00 00 00 00   \....... ........
+  [00000010] 00 00 00 00 00 00 00 00   00 00 00 00 00 00 00 00   ........ ........
+
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_object_model.c:100: error: Failure!
+[  FAILED  ] test_class19_devmgr_rows_are_empty
+[ RUN      ] test_class23_group_rows_contract
+[       OK ] test_class23_group_rows_contract
+[ RUN      ] test_class18_file_rows_are_empty
+[       OK ] test_class18_file_rows_are_empty
+[ RUN      ] test_class7_event_rows_are_empty
+[       OK ] test_class7_event_rows_are_empty
+[ RUN      ] test_reset_returns_to_uninitialized
+[       OK ] test_reset_returns_to_uninitialized
+[==========] tests: 28 test(s) run.
+[  PASSED  ] 27 test(s).
+[  FAILED  ] tests: 1 test(s), listed below:
+[  FAILED  ] test_class19_devmgr_rows_are_empty
+
+ 1 FAILED TEST(S)
+
+    Start  34: test_dcu_698_axdr
+3/5 Test  #34: test_dcu_698_axdr ................***Failed    0.05 sec
+[==========] tests: Running 64 test(s).
+[ RUN      ] test_driver_get_unadvertised_and_undefined_dar
+[       OK ] test_driver_get_unadvertised_and_undefined_dar
+[ RUN      ] test_product_variable_axdr_types
+[       OK ] test_product_variable_axdr_types
+[ RUN      ] test_discovery_standard_attribute_shapes
+[       OK ] test_discovery_standard_attribute_shapes
+[ RUN      ] test_discovery_action_start_duplicate_and_clear
+[       OK ] test_discovery_action_start_duplicate_and_clear
+[ RUN      ] test_event_class24_attrs_on_the_wire
+[NETBUF][INFO] NetBufPool 0x626445fd2360: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2360: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2360: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2360: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2400: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2400: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2400: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2400: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd24a0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd24a0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd24a0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd24a0: Unref (1 -> 0)
+[       OK ] test_event_class24_attrs_on_the_wire
+[ RUN      ] test_event_class24_complex_attrs
+[       OK ] test_event_class24_complex_attrs
+[ RUN      ] test_event_class24_record_and_status_times
+[       OK ] test_event_class24_record_and_status_times
+[ RUN      ] test_product_axdr_rejects_small_buffer_and_complex
+[       OK ] test_product_axdr_rejects_small_buffer_and_complex
+[ RUN      ] test_driver_scalar_fallback_still_works
+[NETBUF][INFO] NetBufPool 0x626445fd2540: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2540: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2540: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2540: Unref (1 -> 0)
+[       OK ] test_driver_scalar_fallback_still_works
+[ RUN      ] test_driver_high_byte_oad_has_no_signed_shift
+[NETBUF][INFO] NetBufPool 0x626445fd25e0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd25e0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd25e0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd25e0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2680: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2680: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2680: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2680: Unref (1 -> 0)
+[       OK ] test_driver_high_byte_oad_has_no_signed_shift
+[ RUN      ] test_driver_carries_structure_axdr
+[NETBUF][INFO] NetBufPool 0x626445fd2720: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2720: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2720: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2720: Unref (1 -> 0)
+[       OK ] test_driver_carries_structure_axdr
+[ RUN      ] test_driver_rejects_axdr_buffer_shortage
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_driver_rejects_axdr_buffer_shortage
+[ RUN      ] test_driver_normal_list_uses_axdr_per_item
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_driver_normal_list_uses_axdr_per_item
+[ RUN      ] test_driver_normal_list_mixed_success_and_dar
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_driver_normal_list_mixed_success_and_dar
+[ RUN      ] test_driver_normal_list_empty_request
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_driver_normal_list_empty_request
+[ RUN      ] test_driver_normal_list_duplicate_oad_each_answered
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_driver_normal_list_duplicate_oad_each_answered
+[ RUN      ] test_driver_normal_list_reuses_one_buffer
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_driver_normal_list_reuses_one_buffer
+[ RUN      ] test_get_normal_dar_mapping
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_get_normal_dar_mapping
+[ RUN      ] test_get_normal_encode_type_mismatch_returns_dar
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_get_normal_encode_type_mismatch_returns_dar
+[ RUN      ] test_normal_list_dar_mapping
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd27c0: Unref (1 -> 0)
+[       OK ] test_normal_list_dar_mapping
+[ RUN      ] test_product_accept_set_paths
+[       OK ] test_product_accept_set_paths
+[ RUN      ] test_product_class8_datetime_round_trip
+[2026-11-30 14:22:05][WARN][NB] DCU 698 SET OI=0x4000 attr=1 被拒绝 rc=-21
+[2026-11-30 14:22:05][WARN][NB] DCU 698 SET OI=0x4000 attr=2 被拒绝 rc=-22
+[       OK ] test_product_class8_datetime_round_trip
+[ RUN      ] test_product_class2_and_5_have_no_value_yet
+[       OK ] test_product_class2_and_5_have_no_value_yet
+[ RUN      ] test_product_class2_remaining_max_demand_is_honest
+[       OK ] test_product_class2_remaining_max_demand_is_honest
+[ RUN      ] test_product_class14_15_16_stat_contract
+[       OK ] test_product_class14_15_16_stat_contract
+[ RUN      ] test_product_class17_has_no_value_yet
+[       OK ] test_product_class17_has_no_value_yet
+[ RUN      ] test_product_class11_collection_sets_have_no_value_yet
+[       OK ] test_product_class11_collection_sets_have_no_value_yet
+[ RUN      ] test_product_class12_pulse_has_no_value_yet
+[       OK ] test_product_class12_pulse_has_no_value_yet
+[ RUN      ] test_product_class25_26_comm_dar
+[       OK ] test_product_class25_26_comm_dar
+[ RUN      ] test_product_class19_devmgr_dar
+[  ERROR   ] --- 0 != -21
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_axdr.c:689: error: Failure!
+[  FAILED  ] test_product_class19_devmgr_dar
+[ RUN      ] test_product_class21_esam_dar
+[       OK ] test_product_class21_esam_dar
+[ RUN      ] test_product_class23_group_dar
+[       OK ] test_product_class23_group_dar
+[ RUN      ] test_product_class18_file_dar
+[       OK ] test_product_class18_file_dar
+[ RUN      ] test_comm_info_platform_snapshot_encodes_or_refuses
+[       OK ] test_comm_info_platform_snapshot_encodes_or_refuses
+[ RUN      ] test_f001_standard_frames_end_to_end
+[       OK ] test_f001_standard_frames_end_to_end
+[ RUN      ] test_wiring2_comm_set_get_end_to_end
+[       OK ] test_wiring2_comm_set_get_end_to_end
+[ RUN      ] test_comm_info_scan_prefers_eth0
+[       OK ] test_comm_info_scan_prefers_eth0
+[ RUN      ] test_comm_info_scan_rejects_multicast_only
+[       OK ] test_comm_info_scan_rejects_multicast_only
+[ RUN      ] test_comm_info_scan_skips_multicast_for_physical
+[       OK ] test_comm_info_scan_skips_multicast_for_physical
+[ RUN      ] test_comm_info_scan_skips_en_named_bridge
+[       OK ] test_comm_info_scan_skips_en_named_bridge
+[ RUN      ] test_comm_info_scan_rejects_wireless_and_non_ethernet
+[       OK ] test_comm_info_scan_rejects_wireless_and_non_ethernet
+[ RUN      ] test_comm_info_scan_rejects_all_zero_mac
+[       OK ] test_comm_info_scan_rejects_all_zero_mac
+[ RUN      ] test_comm_info_scan_rejects_veth_named_eth0
+[       OK ] test_comm_info_scan_rejects_veth_named_eth0
+[ RUN      ] test_product_accept_set_event_attrs
+[       OK ] test_product_accept_set_event_attrs
+[ RUN      ] test_set_response_dar_paths
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_set_response_dar_paths
+[ RUN      ] test_set_missing_data_dar7
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_set_missing_data_dar7
+[ RUN      ] test_set_scalar_fallback
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_set_scalar_fallback
+[ RUN      ] test_set_scalar_fallback_rejects_structure
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_set_scalar_fallback_rejects_structure
+[ RUN      ] test_action_127_128_null_param
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 127: 产品没有告警输出，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 128: 产品没有告警输出，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=127：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=128：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_127_128_null_param
+[ RUN      ] test_action_129_trip_param
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 129: 参数已解码（2 项，继电器 OAD=0x20000400），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 129: 参数已解码（1 项，继电器 OAD=0x20000400），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=129：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=129：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=129：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=129：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=129：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_129_trip_param
+[ RUN      ] test_action_130_close_param
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 130: 参数已解码（1 项，继电器 OAD=0x20000400），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=130：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=130：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_130_close_param
+[ RUN      ] test_action_131_password_close_param
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 131: 参数已解码（1 项，继电器 OAD=0x20000400），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=131：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=131：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_131_password_close_param
+[ RUN      ] test_action_129_131_empty_relay_map_dar2
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 129: 参数已解码（1 项，继电器 OAD=0x20000400），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 130: 参数已解码（1 项，继电器 OAD=0x20000400），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 131: 参数已解码（1 项，继电器 OAD=0x20000400），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_129_131_empty_relay_map_dar2
+[ RUN      ] test_action_129_131_relay_map_resolves_target
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 129: 继电器 OAD=0x20000400 已解析到表 202610180001 DO 通道 7，但产品未接真实 DO 执行，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 130: 继电器 OAD=0x20000400 已解析到表 202610180001 DO 通道 7，但产品未接真实 DO 执行，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][CORE] OI 8000 method 131: 继电器 OAD=0x20000400 已解析到表 202610180001 DO 通道 7，但产品未接真实 DO 执行，拒绝执行
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_129_131_relay_map_resolves_target
+[ RUN      ] test_relay_map_set_find_and_limits
+[       OK ] test_relay_map_set_find_and_limits
+[ RUN      ] test_action_rejects_other_methods_and_trailing_bytes
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=126：参数解码失败 rc=-20
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=127：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[2026-11-30 14:22:05][WARN][NB] DCU north ACTION OI=8000 method=127：参数解码失败 rc=-22
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_rejects_other_methods_and_trailing_bytes
+[ RUN      ] test_action_class9_attr3_method_shape_dar7
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_class9_attr3_method_shape_dar7
+[ RUN      ] test_archive_config_short_buffer_dar2
+[       OK ] test_archive_config_short_buffer_dar2
+[ RUN      ] test_event_catalog_ois_without_instance
+[       OK ] test_event_catalog_ois_without_instance
+[ RUN      ] test_class13_readonly_dar
+[       OK ] test_class13_readonly_dar
+[ RUN      ] test_action_unknown_oi_dar6
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_unknown_oi_dar6
+[ RUN      ] test_action_non8000_reaches_handler
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_non8000_reaches_handler
+[ RUN      ] test_action_6012_method127_valid_body_dar0
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_6012_method127_valid_body_dar0
+[ RUN      ] test_action_6012_method127_truncated_body_dar7_no_state_change
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Created (Refs: 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x626445fd2830: Unref (1 -> 0)
+[       OK ] test_action_6012_method127_truncated_body_dar7_no_state_change
+[==========] tests: 64 test(s) run.
+[  PASSED  ] 63 test(s).
+[  FAILED  ] tests: 1 test(s), listed below:
+[  FAILED  ] test_product_class19_devmgr_dar
+
+ 1 FAILED TEST(S)
+
+    Start 112: test_driver_dlt698
+4/5 Test #112: test_driver_dlt698 ...............***Failed    5.11 sec
+[==========] tests: Running 34 test(s).
+[ RUN      ] test_get_request_layout
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (1 -> 0)
+[       OK ] test_get_request_layout
+[ RUN      ] test_set_long_unsigned
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (1 -> 0)
+[       OK ] test_set_long_unsigned
+[ RUN      ] test_set_double_long
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (1 -> 0)
+[       OK ] test_set_double_long
+[ RUN      ] test_set_rejects_bad_input
+[2026-11-30 14:22:05][WARN][IO] DLT698: 写请求缺少 A-XDR 类型描述
+[2026-11-30 14:22:05][WARN][IO] DLT698: 不支持的 A-XDR 类型 0x11
+[2026-11-30 14:22:05][WARN][IO] DLT698: long-unsigned 越界 70000
+[2026-11-30 14:22:05][WARN][IO] DLT698: long-unsigned 越界 -1
+[NETBUF][INFO] NetBufPool 0x7fffa7c39a50: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39a50: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39a50: Unref (1 -> 0)
+[       OK ] test_set_rejects_bad_input
+[ RUN      ] test_slave_get_record_page
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (1 -> 0)
+[       OK ] test_slave_get_record_page
+[ RUN      ] test_slave_get_record_unsupported_selector
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (1 -> 0)
+[       OK ] test_slave_get_record_unsupported_selector
+[ RUN      ] test_slave_get_record_begin_failure
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (1 -> 0)
+[       OK ] test_slave_get_record_begin_failure
+[ RUN      ] test_slave_get_record_row_failure_aborts_page
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (1 -> 0)
+[       OK ] test_slave_get_record_row_failure_aborts_page
+[ RUN      ] test_slave_get_record_port_absent
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (1 -> 0)
+[       OK ] test_slave_get_record_port_absent
+[ RUN      ] test_slave_get_record_malformed_is_dropped
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ac0: Unref (1 -> 0)
+[       OK ] test_slave_get_record_malformed_is_dropped
+[ RUN      ] test_report_frame_layout
+[NETBUF][INFO] NetBufPool 0x7fffa7c387c0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c387c0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c387c0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ab0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ab0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ab0: Unref (1 -> 0)
+[       OK ] test_report_frame_layout
+[ RUN      ] test_report_no_session_no_send
+[NETBUF][INFO] NetBufPool 0x7fffa7c39af0: Unref (1 -> 0)
+[       OK ] test_report_no_session_no_send
+[ RUN      ] test_report_confirm_clears_pending
+[NETBUF][INFO] NetBufPool 0x7fffa7c38670: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38670: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38670: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38960: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389f0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389f0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389f0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38960: Ref (2 -> 3)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38960: Unref (3 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38960: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38960: Unref (1 -> 0)
+[       OK ] test_report_confirm_clears_pending
+[ RUN      ] test_report_timeout_unblocks
+[NETBUF][INFO] NetBufPool 0x7fffa7c387d0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c387d0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c387d0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38aa0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38aa0: Ref (2 -> 3)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38aa0: Unref (3 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38aa0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38aa0: Unref (1 -> 0)
+[       OK ] test_report_timeout_unblocks
+[ RUN      ] test_slave_parses_long_form_acl_224
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Unref (1 -> 0)
+[       OK ] test_slave_parses_long_form_acl_224
+[ RUN      ] test_get_maps_source_rc_to_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c389d0: Unref (1 -> 0)
+[       OK ] test_get_maps_source_rc_to_dar
+[ RUN      ] test_slave_accepts_product_object_list_42
+[NETBUF][INFO] NetBufPool 0x7fffa7c372e0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c372e0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c372e0: Unref (1 -> 0)
+[       OK ] test_slave_accepts_product_object_list_42
+[ RUN      ] test_slave_class17_display_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c398d0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (1 -> 0)
+[       OK ] test_slave_class17_display_dar
+[ RUN      ] test_slave_class24_300b_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (1 -> 0)
+[       OK ] test_slave_class24_300b_dar
+[ RUN      ] test_slave_class11_collection_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39890: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (1 -> 0)
+[       OK ] test_slave_class11_collection_dar
+[ RUN      ] test_slave_class12_pulse_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (1 -> 0)
+[       OK ] test_slave_class12_pulse_dar
+[ RUN      ] test_slave_class25_26_comm_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39880: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ad0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[       OK ] test_slave_class25_26_comm_dar
+[ RUN      ] test_slave_class19_devmgr_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c39860: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39860: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39860: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39860: Ref (1 -> 2)
+[  ERROR   ] --- 1 != 0
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_driver_dlt698.c:934: error: Failure!
+[  FAILED  ] test_slave_class19_devmgr_dar
+[ RUN      ] test_slave_class21_esam_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (1 -> 0)
+[       OK ] test_slave_class21_esam_dar
+[ RUN      ] test_slave_class23_group_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (1 -> 0)
+[       OK ] test_slave_class23_group_dar
+[ RUN      ] test_slave_class18_file_dar
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39870: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ac0: Unref (1 -> 0)
+[       OK ] test_slave_class18_file_dar
+[ RUN      ] test_slave_object_list_does_not_overflow_pool_buffer
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (1 -> 0)
+[       OK ] test_slave_object_list_does_not_overflow_pool_buffer
+[ RUN      ] test_slave_object_list_fits_production_slave_pool
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (1 -> 0)
+[       OK ] test_slave_object_list_fits_production_slave_pool
+[ RUN      ] test_slave_list_item_reserves_frame_trailer
+[NETBUF][INFO] NetBufPool 0x7fffa7c387e0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c387e0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c387e0: Unref (1 -> 0)
+[       OK ] test_slave_list_item_reserves_frame_trailer
+[ RUN      ] test_slave_encode_failure_clears_half_frame
+[NETBUF][INFO] NetBufPool 0x7fffa7c387e0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c387e0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c387e0: Unref (1 -> 0)
+[       OK ] test_slave_encode_failure_clears_half_frame
+[ RUN      ] test_slave_set_read_only_is_denied
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ab0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ab0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38ab0: Unref (1 -> 0)
+[       OK ] test_slave_set_read_only_is_denied
+[ RUN      ] test_slave_rejects_over_cap_object_list
+[NETBUF][INFO] NetBufPool 0x7fffa7c388e0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388e0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388e0: Unref (1 -> 0)
+[       OK ] test_slave_rejects_over_cap_object_list
+[ RUN      ] test_slave_rejects_acl_method_pool_overflow
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c39ae0: Unref (1 -> 0)
+[       OK ] test_slave_rejects_acl_method_pool_overflow
+[ RUN      ] test_slave_set_4000_a2_dar_contract
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Ref (1 -> 2)
+[2026-11-30 14:22:10][WARN][NB] DCU 698 SET OI=0x4000 attr=2 被拒绝 rc=-24
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Ref (1 -> 2)
+[2026-11-30 14:22:10][WARN][NB] DCU 698 SET OI=0x4000 attr=2 被拒绝 rc=-22
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c38610: Unref (1 -> 0)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7fffa7c388a0: Unref (1 -> 0)
+[       OK ] test_slave_set_4000_a2_dar_contract
+[==========] tests: 34 test(s) run.
+[  PASSED  ] 33 test(s).
+[  FAILED  ] tests: 1 test(s), listed below:
+[  FAILED  ] test_slave_class19_devmgr_dar
+
+ 1 FAILED TEST(S)
+
+    Start 115: test_dcu_698_p4_matrix
+5/5 Test #115: test_dcu_698_p4_matrix ...........***Failed    0.01 sec
+[==========] tests: Running 17 test(s).
+[ RUN      ] test_p4_class13_control
+[2026-11-30 14:22:10][WARN][CORE] OI 8000 method 129: 参数已解码（1 项，继电器 OAD=0xF2050201），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[2026-11-30 14:22:10][WARN][CORE] OI 8000 method 130: 参数已解码（1 项，继电器 OAD=0xF2050201），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[2026-11-30 14:22:10][WARN][CORE] OI 8000 method 131: 参数已解码（1 项，继电器 OAD=0xF2050201），产品点位表没有该继电器 OAD→表地址/DO 映射，拒绝执行
+[       OK ] test_p4_class13_control
+[ RUN      ] test_p4_class18_file_transfer
+[       OK ] test_p4_class18_file_transfer
+[ RUN      ] test_p4_class18_f001_standard_frames
+[       OK ] test_p4_class18_f001_standard_frames
+[ RUN      ] test_p4_class19_a5_a6_standard_types
+[  ERROR   ] --- 255 != 5
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_p4_matrix.c:620: error: Failure!
+[  FAILED  ] test_p4_class19_a5_a6_standard_types
+[ RUN      ] test_p4_class19_device_mgmt
+[  ERROR   ] --- 0 != 5
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_p4_matrix.c:666: error: Failure!
+[  FAILED  ] test_p4_class19_device_mgmt
+[ RUN      ] test_p4_class19_m5_clears_event_storage
+[  ERROR   ] --- Memory is not equal:
+
+- [00000000] 02 04 12 00 01 12 00 00   12 00 00 12 00 00         ........ ......
++ [00000000] 02 04 12 00 00 12 00 00   12 00 00 12 00 00         ........ ......
+
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_p4_matrix.c:718: error: Failure!
+[  FAILED  ] test_p4_class19_m5_clears_event_storage
+[ RUN      ] test_p4_class19_m5_without_event_storage_dar5
+[  ERROR   ] --- 0 != 5
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_p4_matrix.c:752: error: Failure!
+[  FAILED  ] test_p4_class19_m5_without_event_storage_dar5
+[ RUN      ] test_p4_class19_m3_preserves_group_config
+[  ERROR   ] --- 2 != 16
+[   LINE   ] --- /tmp/dcu-AUDIT-04/tests/test_dcu_698_p4_matrix.c:786: error: Failure!
+[  FAILED  ] test_p4_class19_m3_preserves_group_config
+[ RUN      ] test_p4_class20_appconn_and_acl
+[       OK ] test_p4_class20_appconn_and_acl
+[ RUN      ] test_p4_class21_esam
+[       OK ] test_p4_class21_esam
+[ RUN      ] test_p4_class22_peripheral
+[       OK ] test_p4_class22_peripheral
+[ RUN      ] test_p4_class23_group
+[       OK ] test_p4_class23_group
+[ RUN      ] test_p4_class23_standard_frames
+[       OK ] test_p4_class23_standard_frames
+[ RUN      ] test_p4_class25_wireless_public
+[       OK ] test_p4_class25_wireless_public
+[ RUN      ] test_p4_class26_ethernet
+[       OK ] test_p4_class26_ethernet
+[ RUN      ] test_p4_batch7_demand_harmonic
+[       OK ] test_p4_batch7_demand_harmonic
+[ RUN      ] test_p4_class7_event_3011
+[       OK ] test_p4_class7_event_3011
+[==========] tests: 17 test(s) run.
+[  PASSED  ] 12 test(s).
+[  FAILED  ] tests: 5 test(s), listed below:
+[  FAILED  ] test_p4_class19_a5_a6_standard_types
+[  FAILED  ] test_p4_class19_device_mgmt
+[  FAILED  ] test_p4_class19_m5_clears_event_storage
+[  FAILED  ] test_p4_class19_m5_without_event_storage_dar5
+[  FAILED  ] test_p4_class19_m3_preserves_group_config
+
+ 5 FAILED TEST(S)
+
+
+0% tests passed, 5 tests failed out of 5
+
+Total Test time (real) =   5.19 sec
+
+The following tests FAILED:
+	 22 - test_dcu_698_devmgr (Failed)
+	 29 - test_dcu_698_object_model (Failed)
+	 34 - test_dcu_698_axdr (Failed)
+	112 - test_driver_dlt698 (Failed)
+	115 - test_dcu_698_p4_matrix (Failed)
+Errors while running CTest

@@ -769,9 +769,9 @@ static void test_class19_devmgr_rows_are_empty(void **state) {
     dcu_poller_t poller;
     init_model(&inv, &poller);
 
-    /* 表178：Class 19 定义 A1..A10、方法 1..6；4300 接入 A2..A5 与 M1/M3/M4/M5/M6，
-     * 4307..4309 仍无端口，空掩码回 DAR 5。 */
-    const uint8_t dm_attrs[] = {2, 3, 4, 5};
+    /* 表178：Class 19 定义 A1..A10、方法 1..6；4300 接入 A2/A3/A4/A6 与
+     * M1/M3/M4/M5/M6，A5/A7..A10 无来源回 DAR 5；4307..4309 仍无端口。 */
+    const uint8_t dm_attrs[] = {2, 3, 4, 6};
     const uint8_t dm_methods[] = {1, 3, 4, 5, 6};
     const dcu_698_object_t *dm = dcu_698_find(0x4300);
     assert_non_null(dm);
@@ -782,7 +782,9 @@ static void test_class19_devmgr_rows_are_empty(void **state) {
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 2), NULL, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 4), NULL, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 3), NULL, NULL), 0);
-    assert_int_equal(dcu_698_call(MK_OMD(0x4300, 5), NULL, NULL), 0);
+    /* setup 没有绑定事件实例：M5 无源回 DAR 5，不得空成功。 */
+    assert_int_equal(dcu_698_call(MK_OMD(0x4300, 5), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 6), NULL, NULL), 0);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 7), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
 

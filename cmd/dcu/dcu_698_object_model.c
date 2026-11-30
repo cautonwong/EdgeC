@@ -20,6 +20,8 @@
 
 #define ETH_MASK {[BYTE(1)] = BIT(1) | BIT(2) | BIT(3) | BIT(4)}
 
+static int _devmgr_clear_event_storage(void);
+
 /* F001 M7 启动、M8 写块、M9 读块、M10 软件比对（无 ESAM/软件镜像来源，如实回 DAR 5）；
  * 激活/回滚方法号不广告，未注入 DFU 端口时如实回 DAR 5。 */
 static int _file_method(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
@@ -93,14 +95,14 @@ static int _group_execute(const dcu_698_object_t *obj, uint8_t method_id, const 
 
 static int _devmgr_data_init(void *ctx) {
     (void)ctx;
+    /* 表180 M3 清空设备测量数据；Class 23 A2 是静态配置，不在这里清。 */
     dcu_698_stat_reset();
-    dcu_698_group_init();
     return 0;
 }
 
 static int _devmgr_event_init(void *ctx) {
     (void)ctx;
-    return 0;
+    return _devmgr_clear_event_storage();
 }
 
 static int _devmgr_demand_init(void *ctx) {
@@ -119,13 +121,13 @@ static int _devmgr_read(const dcu_698_object_t *obj, uint8_t attr_id, uint8_t el
                         void *out_val) {
     (void)elem_idx;
     if (!obj || obj->oi != OI_DEVICE_ELECTRIC) return EDGE_SLAVE_SRC_NOT_FOUND;
-    if (attr_id < 2 || attr_id > 5) {
+    if (attr_id == 5 || attr_id < 2 || attr_id > 6) {
         return dcu_698_class_defines_attr(obj->class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
                                                                   : EDGE_SLAVE_SRC_UNDEFINED;
     }
     if (!out_val) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     const dcu_devmgr_info_t *info = dcu_698_devmgr_get_info();
-    *(uint32_t *)out_val = (attr_id == 5) ? (uint32_t)info->protocol_count : 1u;
+    *(uint32_t *)out_val = (attr_id == 6) ? (uint32_t)info->protocol_count : 1u;
     return 0;
 }
 
@@ -422,7 +424,7 @@ static dcu_698_object_t g_objects[] = {
      .method_mask = {[BYTE(7)] = BIT(7), [BYTE(8)] = BIT(8) | BIT(9) | BIT(10)}},
     {.oi = OI_FILE_EXT, .class_id = IC_FILE_TRANSFER, .scope = DCU_OBJ_SINGLETON},
 
-    /* 4300：Class 19 电气设备管理（A2..A5，M3/M5/M6 软件初始化端口，M1/M4 诚实回 DAR 5）；
+    /* 4300：Class 19 电气设备管理（A2/A3/A4/A6，M3/M5/M6 软件初始化端口，M1/M2/M4 诚实回 DAR 5）；
      * 4307–4309：无子设备管理端口，空掩码回 DAR 5。 */
     {.oi = OI_DEVICE_ELECTRIC,
      .class_id = IC_DEVICE_MGMT,
@@ -431,7 +433,7 @@ static dcu_698_object_t g_objects[] = {
      .method = _devmgr_execute,
      .read_axdr = dcu_698_axdr_read_devmgr,
      .action_axdr = dcu_698_axdr_action_devmgr,
-     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4) | BIT(5)},
+     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4) | BIT(6)},
      .method_mask = {[BYTE(1)] = BIT(1) | BIT(3) | BIT(4) | BIT(5) | BIT(6)}},
     {.oi = OI_DEVICE_WATER, .class_id = IC_DEVICE_MGMT, .scope = DCU_OBJ_SINGLETON},
     {.oi = OI_DEVICE_GAS, .class_id = IC_DEVICE_MGMT, .scope = DCU_OBJ_SINGLETON},
@@ -666,6 +668,23 @@ static dcu_698_object_t g_objects[] = {
 };
 
 #define OBJECT_COUNT (sizeof(g_objects) / sizeof(g_objects[0]))
+
+/* 表180 M5：清空所有已绑定事件存储的数据字段。按处理器识别 3000/3005/3011，
+ * 未绑定的空行（3009/300C/3013/300B）没有可清存储；一个都没清到就回 DAR 5。 */
+static int _devmgr_clear_event_storage(void) {
+    size_t cleared = 0;
+    for (size_t i = 0; i < OBJECT_COUNT; i++) {
+        dcu_698_object_t *obj = &g_objects[i];
+        if (!obj->instance) continue;
+        if (obj->read != dcu_698_event_read &&
+            obj->read_axdr != dcu_698_event_3011_encode_axdr) {
+            continue;
+        }
+        dcu_698_event_clear((dcu_event_obj_t *)obj->instance);
+        cleared++;
+    }
+    return cleared > 0 ? 0 : EDGE_SLAVE_SRC_CLASS_MISMATCH;
+}
 
 static bool g_initialized = false;
 static router_bus_ops_t g_router_bus_ops;

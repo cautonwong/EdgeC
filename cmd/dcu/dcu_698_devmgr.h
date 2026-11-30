@@ -56,13 +56,14 @@ void dcu_698_devmgr_set_info(const dcu_devmgr_info_t *info);
 void dcu_698_devmgr_reset_info(void);
 
 /**
- * @brief 编码 Class 19 属性 A2/A3/A4/A5 为 A-XDR 字节流。
+ * @brief 编码 Class 19 属性 A2/A3/A4/A6 为 A-XDR 字节流。
  *
- * @param attr_id 属性号（2=设备描述符, 3=版本信息, 4=生产日期, 5=规约列表）
+ * @param attr_id 属性号（2=设备描述符, 3=版本信息, 4=生产日期, 6=支持规约列表）
  * @param buf     输出缓冲区
  * @param cap     缓冲区容量
  * @param out_len 输出编码字节数
- * @return 0 成功；-1 参数无效或缓冲不足；EDGE_SLAVE_SRC_UNDEFINED 未知属性
+ * @return 0 成功；-1 参数无效或缓冲不足；EDGE_SLAVE_SRC_CLASS_MISMATCH 类定义但无来源（A5）；
+ *         EDGE_SLAVE_SRC_UNDEFINED 未知属性
  */
 int dcu_698_devmgr_encode_attr(uint8_t attr_id, uint8_t *buf, size_t cap, size_t *out_len);
 

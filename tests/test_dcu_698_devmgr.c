@@ -100,13 +100,17 @@ static void test_devmgr_encode_a4_prod_date(void **state) {
     assert_int_equal(buf[7], 0);
 }
 
-static void test_devmgr_encode_a5_protocols(void **state) {
+static void test_devmgr_encode_a6_protocols(void **state) {
     (void)state;
     dcu_698_devmgr_reset_info();
 
     uint8_t buf[128];
     size_t out_len = 0;
-    assert_int_equal(dcu_698_devmgr_encode_attr(5, buf, sizeof(buf), &out_len), 0);
+    /* A5 子设备列表没有来源：DAR 5，不得返回规约数组或空数组。 */
+    assert_int_equal(dcu_698_devmgr_encode_attr(5, buf, sizeof(buf), &out_len),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(out_len, 0);
+    assert_int_equal(dcu_698_devmgr_encode_attr(6, buf, sizeof(buf), &out_len), 0);
 
     /* array(2): "DL/T698.45"(10) + "DL/T645-2007"(12) => 2 + (2+10) + (2+12) = 28 */
     assert_int_equal(out_len, 28);
@@ -134,7 +138,7 @@ static void test_devmgr_encode_cap_boundaries_and_unknown_attr(void **state) {
     /* NULL buf -> -1 */
     assert_int_equal(dcu_698_devmgr_encode_attr(2, NULL, sizeof(buf), &out_len), -1);
 
-    /* cap too small for A2/A3/A4/A5 -> -1 without out-of-bounds write */
+    /* cap too small for A2/A3/A4/A6 -> -1 without out-of-bounds write */
     uint8_t guard[64];
     memset(guard, 0xAA, sizeof(guard));
     assert_int_equal(dcu_698_devmgr_encode_attr(2, guard, 5, &out_len), -1);
@@ -146,7 +150,7 @@ static void test_devmgr_encode_cap_boundaries_and_unknown_attr(void **state) {
     assert_int_equal(dcu_698_devmgr_encode_attr(4, guard, 7, &out_len), -1);
     assert_int_equal(guard[7], 0xAA);
     memset(guard, 0xAA, sizeof(guard));
-    assert_int_equal(dcu_698_devmgr_encode_attr(5, guard, 27, &out_len), -1);
+    assert_int_equal(dcu_698_devmgr_encode_attr(6, guard, 27, &out_len), -1);
     assert_int_equal(guard[27], 0xAA);
 
     /* Unknown attr -> EDGE_SLAVE_SRC_UNDEFINED */
@@ -163,8 +167,9 @@ static void test_devmgr_methods_dispatch_and_honest_dar5(void **state) {
         .demand_init = mock_demand_init,
     };
 
-    /* M1/M4 must always return DAR 5 (EDGE_SLAVE_SRC_CLASS_MISMATCH) even when ops provided */
+    /* M1/M2/M4 must always return DAR 5 (EDGE_SLAVE_SRC_CLASS_MISMATCH) even when ops provided */
     assert_int_equal(dcu_698_devmgr_call(1, &ops, &ctx), EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_698_devmgr_call(2, &ops, &ctx), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_devmgr_call(4, &ops, &ctx), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(ctx.data_calls, 0);
     assert_int_equal(ctx.event_calls, 0);
@@ -220,7 +225,7 @@ int main(void) {
         cmocka_unit_test(test_devmgr_encode_a2_descriptor),
         cmocka_unit_test(test_devmgr_encode_a3_version_info),
         cmocka_unit_test(test_devmgr_encode_a4_prod_date),
-        cmocka_unit_test(test_devmgr_encode_a5_protocols),
+        cmocka_unit_test(test_devmgr_encode_a6_protocols),
         cmocka_unit_test(test_devmgr_encode_cap_boundaries_and_unknown_attr),
         cmocka_unit_test(test_devmgr_methods_dispatch_and_honest_dar5),
         cmocka_unit_test(test_devmgr_get_and_set_info_clamp),

@@ -16,6 +16,7 @@
 #include "dcu_698_file.h"
 #include "dcu_698_harmonic.h"
 #include "dcu_698_object_model.h"
+#include "dcu_698_stat.h"
 #include "dcu_comm_info.h"
 #include "dcu_inventory.h"
 #include "dcu_north_adapter.h"
@@ -55,6 +56,38 @@ static int teardown_model(void **state) {
     dcu_inventory_destroy(&g_inv);
     dcu_relay_map_bind(NULL);
     dcu_comm_info_reset();
+    return 0;
+}
+
+static dcu_event_obj_t g_evt_3000;
+static dcu_event_obj_t g_evt_3005;
+static dcu_event_obj_t g_evt_3011;
+
+static int setup_model_events(void **state) {
+    (void)state;
+    dcu_relay_map_bind(NULL);
+    dcu_comm_info_reset();
+    assert_int_equal(dcu_inventory_init(&g_inv), 0);
+    assert_int_equal(dcu_poller_init(&g_poller), 0);
+    memset(&g_evt_3000, 0, sizeof(g_evt_3000));
+    g_evt_3000.oi = OI_VOLTAGE_DROP;
+    g_evt_3000.report_flag = 2;
+    g_evt_3000.is_enabled = true;
+    g_evt_3000.snapshot_count = 2;
+    g_evt_3000.snapshot_oads[0] = OAD_VOLTAGE;
+    g_evt_3000.snapshot_oads[1] = OAD_ACTIVE_ENERGY;
+    memset(&g_evt_3005, 0, sizeof(g_evt_3005));
+    g_evt_3005.oi = OI_OVER_CURRENT;
+    g_evt_3005.is_enabled = true;
+    memset(&g_evt_3011, 0, sizeof(g_evt_3011));
+    g_evt_3011.oi = 0x3011;
+    g_evt_3011.is_enabled = true;
+    router_sink_ops_t sink = {0};
+    router_bus_ops_t bus = {0};
+    assert_int_equal(dcu_698_object_model_init(&g_inv, &g_poller, sink, NULL, NULL, &g_evt_3000,
+                                               &g_evt_3005, bus),
+                     0);
+    dcu_698_object_model_set_event_3011(&g_evt_3011);
     return 0;
 }
 
@@ -579,15 +612,33 @@ static void test_p4_class18_f001_standard_frames(void **state) {
     assert_int_equal(dlen, 0u);
 }
 
-static void test_p4_class19_device_mgmt(void **state) {
+static void test_p4_class19_a5_a6_standard_types(void **state) {
     (void)state;
-    for (uint8_t a = 2; a <= 5; a++) {
-        _assert_get_data(MK_OAD(0x4300, a));
-    }
+    /* 表178：A5 子设备列表 array OI（无来源 -> DAR 5，不返回空数组）；
+     * A6 支持规约列表 array visible-string。A1/A7..A10 类定义但无来源 -> DAR 5。 */
     assert_int_equal(_get_dar(MK_OAD(0x4300, 1)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
-    for (uint8_t a = 6; a <= 10; a++) {
+    assert_int_equal(_get_dar(MK_OAD(0x4300, 5)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    for (uint8_t a = 7; a <= 10; a++) {
         assert_int_equal(_get_dar(MK_OAD(0x4300, a)), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     }
+
+    static const uint8_t expected[] = {
+        0x01, 0x02, 0x0A, 0x0A, 'D', 'L', '/', 'T', '6', '9', '8', '.', '4', '5',
+        0x0A, 0x0C, 'D', 'L', '/', 'T', '6', '4', '5', '-', '2', '0', '0', '7',
+    };
+    uint8_t data[64];
+    size_t dlen = 0;
+    _get_data(MK_OAD(0x4300, 6), data, sizeof(data), &dlen);
+    assert_int_equal(dlen, sizeof(expected));
+    assert_memory_equal(data, expected, sizeof(expected));
+}
+
+static void test_p4_class19_device_mgmt(void **state) {
+    (void)state;
+    for (uint8_t a = 2; a <= 4; a++) {
+        _assert_get_data(MK_OAD(0x4300, a));
+    }
+    assert_int_equal(_get_dar(MK_OAD(0x4300, 11)), DLT698_DAR_DENIED);
 
     static const uint16_t sub_ois[] = {0x4307, 0x4308, 0x4309};
     for (size_t i = 0; i < 3; i++) {
@@ -598,6 +649,7 @@ static void test_p4_class19_device_mgmt(void **state) {
 
     const uint8_t u8_val[] = {DLT698_TAG_UNSIGNED, 0};
     assert_int_equal(_set_dar(MK_OAD(0x4300, 2), u8_val, sizeof(u8_val)), DLT698_DAR_DENIED);
+    assert_int_equal(_set_dar(MK_OAD(0x4300, 6), u8_val, sizeof(u8_val)), DLT698_DAR_DENIED);
     for (size_t i = 0; i < 3; i++) {
         assert_int_equal(_set_dar(MK_OAD(sub_ois[i], 2), u8_val, sizeof(u8_val)), DLT698_DAR_DENIED);
     }
@@ -610,8 +662,18 @@ static void test_p4_class19_device_mgmt(void **state) {
     assert_int_equal(_action_dar(MK_OMD(0x4300, 4), null_arg, sizeof(null_arg)),
                      DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_int_equal(_action_dar(MK_OMD(0x4300, 3), null_arg, sizeof(null_arg)), DLT698_DAR_SUCCESS);
-    assert_int_equal(_action_dar(MK_OMD(0x4300, 5), null_arg, sizeof(null_arg)), DLT698_DAR_SUCCESS);
+    /* setup_model 没有绑定事件实例：M5 无源回 DAR 5，不得空成功。 */
+    assert_int_equal(_action_dar(MK_OMD(0x4300, 5), null_arg, sizeof(null_arg)),
+                     DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_int_equal(_action_dar(MK_OMD(0x4300, 6), null_arg, sizeof(null_arg)), DLT698_DAR_SUCCESS);
+
+    /* M3/M5/M6 参数非 NULL -> DAR 7，且不产生副作用。 */
+    assert_int_equal(_action_dar(MK_OMD(0x4300, 3), u8_val, sizeof(u8_val)),
+                     DLT698_DAR_TYPE_MISMATCH);
+    assert_int_equal(_action_dar(MK_OMD(0x4300, 5), u8_val, sizeof(u8_val)),
+                     DLT698_DAR_TYPE_MISMATCH);
+    assert_int_equal(_action_dar(MK_OMD(0x4300, 6), u8_val, sizeof(u8_val)),
+                     DLT698_DAR_TYPE_MISMATCH);
 
     for (size_t i = 0; i < 3; i++) {
         for (uint8_t m = 1; m <= 6; m++) {
@@ -624,9 +686,108 @@ static void test_p4_class19_device_mgmt(void **state) {
         }
     }
 
+    assert_int_equal(dcu_698_call(MK_OMD(0x4300, 5), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 127), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0x4307, 130), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0x4309, 7), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
+}
+
+static void test_p4_class19_m5_clears_event_storage(void **state) {
+    (void)state;
+    assert_int_equal(dcu_698_event_append(&g_evt_3000, 1, 123, 1700000000, false), 0);
+    assert_int_equal(dcu_698_event_append(&g_evt_3005, 2, 456, 1700000000, false), 0);
+    assert_int_equal(dcu_698_event_append(&g_evt_3011, 0, 789, 1700000000, false), 0);
+
+    uint8_t data[256];
+    size_t dlen = 0;
+    _get_data(MK_OAD(0x3000, 3), data, sizeof(data), &dlen);
+    static const uint8_t one_record[] = {0x02, 0x04, 0x12, 0x00, 0x01, 0x12, 0x00, 0x00,
+                                         0x12, 0x00, 0x00, 0x12, 0x00, 0x00};
+    assert_int_equal(dlen, sizeof(one_record));
+    assert_memory_equal(data, one_record, sizeof(one_record));
+
+    const uint8_t null_arg[] = {DLT698_TAG_NULL};
+    assert_int_equal(_action_dar(MK_OMD(0x4300, 5), null_arg, sizeof(null_arg)),
+                     DLT698_DAR_SUCCESS);
+
+    static const uint8_t no_records[] = {0x02, 0x04, 0x12, 0x00, 0x00, 0x12, 0x00, 0x00,
+                                         0x12, 0x00, 0x00, 0x12, 0x00, 0x00};
+    _get_data(MK_OAD(0x3000, 3), data, sizeof(data), &dlen);
+    assert_int_equal(dlen, sizeof(no_records));
+    assert_memory_equal(data, no_records, sizeof(no_records));
+
+    _get_data(MK_OAD(0x3000, 6), data, sizeof(data), &dlen);
+    assert_int_equal(dlen, 2);
+    assert_int_equal(data[0], 0x01);
+    assert_int_equal(data[1], 0x00);
+
+    _get_data(MK_OAD(0x3005, 3), data, sizeof(data), &dlen);
+    assert_int_equal(dlen, sizeof(no_records));
+    assert_memory_equal(data, no_records, sizeof(no_records));
+
+    _get_data(MK_OAD(0x3011, 2), data, sizeof(data), &dlen);
+    assert_int_equal(dlen, 2);
+    assert_int_equal(data[0], 0x01);
+    assert_int_equal(data[1], 0x00);
+
+    /* 配置字段保留：A11 enum(2)、A12 bool(true)、A2 关联对象表不变。 */
+    _get_data(MK_OAD(0x3000, 11), data, sizeof(data), &dlen);
+    assert_int_equal(dlen, 2);
+    assert_int_equal(data[0], DLT698_TAG_ENUM);
+    assert_int_equal(data[1], 2);
+    _get_data(MK_OAD(0x3000, 12), data, sizeof(data), &dlen);
+    assert_int_equal(dlen, 2);
+    assert_int_equal(data[0], DLT698_TAG_BOOLEAN);
+    assert_int_equal(data[1], 1);
+    _get_data(MK_OAD(0x3000, 2), data, sizeof(data), &dlen);
+    assert_int_equal(dlen, 2 + 2 * 5);
+    assert_int_equal(data[0], DLT698_TAG_ARRAY);
+    assert_int_equal(data[1], 2);
+}
+
+static void test_p4_class19_m5_without_event_storage_dar5(void **state) {
+    (void)state;
+    const uint8_t null_arg[] = {DLT698_TAG_NULL};
+    assert_int_equal(_action_dar(MK_OMD(0x4300, 5), null_arg, sizeof(null_arg)),
+                     DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_int_equal(dcu_698_call(MK_OMD(0x4300, 5), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+}
+
+static void test_p4_class19_m3_preserves_group_config(void **state) {
+    (void)state;
+    /* Class 23 A2 是静态配置：2301 M3 添加一个成员。 */
+    static const uint8_t member[] = {0x02, 0x03, 0x55, 0x06, 0x05, 0x00, 0x00,
+                                     0x00, 0x00, 0x01, 0x16, 0x00, 0x16, 0x00};
+    assert_int_equal(_action_dar(MK_OMD(0x2301, 3), member, sizeof(member)),
+                     DLT698_DAR_SUCCESS);
+
+    uint8_t before[128];
+    size_t before_len = 0;
+    _get_data(MK_OAD(0x2301, 2), before, sizeof(before), &before_len);
+    assert_true(before_len > 2);
+
+    /* 统计数据先配置一条条目；M3 只清统计，不清 Class 23 成员配置。 */
+    dcu_stat_op_t op = {.method = 3, .src_oad = OAD_VOLTAGE, .period_s = 60};
+    assert_int_equal(dcu_698_call(MK_OMD(0x2100, 3), &op, NULL), 0);
+    const dcu_stat_entry_t *entries = NULL;
+    size_t entry_count = 0;
+    assert_int_equal(dcu_698_stat_get_entries(0x2100, &entries, &entry_count), 0);
+    assert_int_equal(entry_count, 1);
+
+    const uint8_t null_arg[] = {DLT698_TAG_NULL};
+    assert_int_equal(_action_dar(MK_OMD(0x4300, 3), null_arg, sizeof(null_arg)),
+                     DLT698_DAR_SUCCESS);
+
+    uint8_t after[128];
+    size_t after_len = 0;
+    _get_data(MK_OAD(0x2301, 2), after, sizeof(after), &after_len);
+    assert_int_equal(after_len, before_len);
+    assert_memory_equal(after, before, before_len);
+
+    assert_int_equal(dcu_698_stat_get_entries(0x2100, &entries, &entry_count), 0);
+    assert_int_equal(entry_count, 0);
 }
 
 static void test_p4_class20_appconn_and_acl(void **state) {
@@ -1083,7 +1244,15 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_p4_class18_file_transfer, setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class18_f001_standard_frames, setup_model,
                                         teardown_model),
+        cmocka_unit_test_setup_teardown(test_p4_class19_a5_a6_standard_types, setup_model,
+                                        teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class19_device_mgmt, setup_model, teardown_model),
+        cmocka_unit_test_setup_teardown(test_p4_class19_m5_clears_event_storage,
+                                        setup_model_events, teardown_model),
+        cmocka_unit_test_setup_teardown(test_p4_class19_m5_without_event_storage_dar5, setup_model,
+                                        teardown_model),
+        cmocka_unit_test_setup_teardown(test_p4_class19_m3_preserves_group_config, setup_model,
+                                        teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class20_appconn_and_acl, setup_model,
                                         teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class21_esam, setup_model, teardown_model),

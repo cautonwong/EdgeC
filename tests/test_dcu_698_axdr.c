@@ -678,16 +678,27 @@ static void test_product_class19_devmgr_dar(void **state) {
     uint8_t buf[EDGE_SLAVE_AXDR_MAX];
     size_t len = 0;
 
-    /* 4300 接入 A2..A5 与 M3/M5/M6 软件初始化，M1/M4 诚实回 DAR 5；4307..4309 仍全空回 DAR 5。 */
-    for (uint8_t attr = 2; attr <= 5; attr++) {
+    /* 表178：A2/A3/A4 有来源；A5 子设备列表无来源 -> DAR 5（不返回空数组）；
+     * A6 支持规约列表有来源；A1/A7..A10 类定义但无来源 -> DAR 5。 */
+    for (uint8_t attr = 2; attr <= 4; attr++) {
         len = 0;
         assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x4300, attr), buf, sizeof(buf), &len),
                          0);
         assert_true(len > 0);
     }
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x4300, 5), buf, sizeof(buf), &len),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    static const uint8_t protocols[] = {
+        0x01, 0x02, 0x0A, 0x0A, 'D', 'L', '/', 'T', '6', '9', '8', '.', '4', '5',
+        0x0A, 0x0C, 'D', 'L', '/', 'T', '6', '4', '5', '-', '2', '0', '0', '7',
+    };
+    len = 0;
+    assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x4300, 6), buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, sizeof(protocols));
+    assert_memory_equal(buf, protocols, sizeof(protocols));
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x4300, 1), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
-    for (uint8_t attr = 6; attr <= 10; attr++) {
+    for (uint8_t attr = 7; attr <= 10; attr++) {
         assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x4300, attr), buf, sizeof(buf), &len),
                          EDGE_SLAVE_SRC_CLASS_MISMATCH);
     }
@@ -703,12 +714,22 @@ static void test_product_class19_devmgr_dar(void **state) {
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4300, 3), null_arg, sizeof(null_arg)),
                      0);
+    /* 没有绑定事件实例：M5 无源回 DAR 5，不得空成功。 */
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4300, 5), null_arg, sizeof(null_arg)),
-                     0);
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4300, 6), null_arg, sizeof(null_arg)),
                      0);
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4300, 7), NULL, 0),
                      EDGE_SLAVE_SRC_UNDEFINED);
+
+    /* M3/M5/M6 只接受 NULL；非 NULL -> DAR 7。 */
+    static const uint8_t non_null[] = {DLT698_TAG_UNSIGNED, 0};
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4300, 3), non_null, sizeof(non_null)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4300, 5), non_null, sizeof(non_null)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4300, 6), non_null, sizeof(non_null)),
+                     EDGE_SLAVE_SRC_TYPE_MISMATCH);
 
     static const uint16_t ois[] = {0x4307, 0x4308, 0x4309};
     for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
@@ -746,12 +767,15 @@ static void test_product_class19_devmgr_dar(void **state) {
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x4301, 1), NULL, 0),
                      EDGE_SLAVE_SRC_NOT_FOUND);
 
-    /* SET 不伪装：A2 已暴露但只读没有写处理器 → DAR 3 (DENIED)；A6 类定义未暴露 → DAR 5；类未定义 → DAR 4。 */
+    /* SET 不伪装：A2/A6 已暴露但只读没有写处理器 → DAR 3 (DENIED)；
+     * A5 类定义未暴露 → DAR 5；类未定义 → DAR 4。 */
     static const uint8_t data[] = {DLT698_TAG_OCTET_STRING, 1, 0x00};
     assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0x4300, 2), data, sizeof(data)),
                      EDGE_SLAVE_SRC_DENIED);
-    assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0x4300, 6), data, sizeof(data)),
+    assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0x4300, 5), data, sizeof(data)),
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
+    assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0x4300, 6), data, sizeof(data)),
+                     EDGE_SLAVE_SRC_DENIED);
     assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0x4300, 11), data, sizeof(data)),
                      EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0x4301, 2), data, sizeof(data)),
