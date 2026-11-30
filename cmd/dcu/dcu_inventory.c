@@ -19,6 +19,7 @@ int dcu_inventory_init(dcu_inventory_t* inv) {
     inv->count = 0;
     inv->revision = 0;
     inv->next_slot = 0;
+    inv->terminal_slot = UINT32_MAX;
     inv->next_config_seq = 1;
     memset(inv->meters, 0, sizeof(inv->meters));
 
@@ -48,6 +49,16 @@ static int _alloc_slot(dcu_inventory_t* inv) {
         if (!used) return (int)slot;
     }
     return -1;
+}
+
+/* 绑定的终端表离开档案后，由仍存活的最小 slot 表接任；没有表则解绑。
+ * 正常运行时最小 slot 就是最早加入且仍存活的表；slot 用尽回收后按最小 slot 近似。 */
+static void _rebind_terminal(dcu_inventory_t* inv) {
+    uint32_t best = UINT32_MAX;
+    for (uint16_t i = 0; i < inv->count; i++) {
+        if (inv->meters[i].slot_id < best) best = inv->meters[i].slot_id;
+    }
+    inv->terminal_slot = best;
 }
 
 const production_meter_t* dcu_inventory_by_slot(const dcu_inventory_t* inv, uint32_t slot_id) {
@@ -169,6 +180,8 @@ int dcu_inventory_add_unit(dcu_inventory_t* inv, const dcu_archive_unit_t* unit)
     m->is_online = true;
     m->last_poll_time_s = 0;
     m->slot_id = (uint32_t)slot;
+    /* 空档案后的第一只表接任终端计量点；后续新增不移动绑定。 */
+    if (inv->terminal_slot == UINT32_MAX) inv->terminal_slot = m->slot_id;
 
     inv->count++;
     inv->revision++;
@@ -227,6 +240,7 @@ int dcu_inventory_clear(dcu_inventory_t* inv) {
     if (!inv) return -1;
     memset(inv->meters, 0, sizeof(inv->meters));
     inv->count = 0;
+    inv->terminal_slot = UINT32_MAX;
     inv->next_config_seq = 1;
     inv->revision++;
     return 0;
@@ -256,6 +270,8 @@ int dcu_inventory_remove(dcu_inventory_t* inv, const char* addr) {
         return -2;  // 没找到该表计
     }
 
+    uint32_t removed_slot = inv->meters[index].slot_id;
+
     /* 用最后一个元素覆盖删除位，保持紧凑布局。
      * 注意：**数组下标会变，但 slot_id 跟着表走**（整体 memcpy 一起搬），
      * 所以被挪动的那只表在影子表里的位置不变。 */
@@ -267,6 +283,7 @@ int dcu_inventory_remove(dcu_inventory_t* inv, const char* addr) {
     memset(&inv->meters[inv->count - 1], 0, sizeof(production_meter_t));
     inv->count--;
     inv->revision++;
+    if (removed_slot == inv->terminal_slot) _rebind_terminal(inv);
 
     return 0;
 }
@@ -350,7 +367,7 @@ int dcu_inventory_load_from_db(dcu_inventory_t* inv, const char* db_path) {
         return -2;
     }
 
-    /* 组合根可能只 memset 了节点、没调用 init：序号从 1 开始，0 保留给“未分配”。 */
+    /* 防御未初始化的容器：序号从 1 开始，0 保留给“未分配”。 */
     if (inv->next_config_seq == 0) inv->next_config_seq = 1;
 
     int loaded = 0;
@@ -412,6 +429,7 @@ int dcu_inventory_load_from_db(dcu_inventory_t* inv, const char* db_path) {
         loaded++;
     }
 
+    if (inv->terminal_slot == UINT32_MAX) _rebind_terminal(inv);
     sqlite3_finalize(stmt);
     sqlite3_close(db);
     inv->revision += inserted; // 只统计真的入库行：超出 MAX_METERS 被丢弃的不算变更

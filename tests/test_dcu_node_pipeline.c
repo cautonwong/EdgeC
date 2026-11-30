@@ -132,6 +132,9 @@ static void test_sink_path_stats_and_soe(void **state) {
     assert_non_null(node);
     dcu_698_demand_reset(-1);
     config_stat(OAD_ACTIVE_POWER_TOTAL);
+    /* 生产 sink 只轮询档案里的表；slot 0 因此在空档案上要先加入。 */
+    assert_int_equal(dcu_inventory_add(dcu_node_get_inventory(node), "10000001", "DLT698", 9600, 1),
+                     0);
 
     /* 功率样本经生产 sink：先落盘再进缝，统计计数递增。 */
     assert_int_equal(sink_feed(node, "10000001", 0, OAD_ACTIVE_POWER_TOTAL, 5.0), 0);
