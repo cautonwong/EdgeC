@@ -492,6 +492,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_sbom_links.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_links.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_links"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_links"),
+        "arg_flag": "--root",
+        "expect_bad": "libmystery.a"
+    },
+    {
         "guard_name": "check_exemptions.py",
         "script": os.path.join(SCRIPTS_DIR, "check_exemptions.py"),
         "good_target": os.path.join(REPO_ROOT, "ci", "exemptions.json"),
@@ -840,7 +848,32 @@ TEST_MATRIX = [
         "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references"),
-        "arg_flag": "--root"
+        "arg_flag": "--root",
+        "expect_bad": "文件不存在"
+    },
+    {
+        "guard_name": "check_doc_references.py (line out of range)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_out_of_range"),
+        "arg_flag": "--root",
+        "expect_bad": "超出"
+    },
+    {
+        "guard_name": "check_doc_references.py (empty line)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_empty_line"),
+        "arg_flag": "--root",
+        "expect_bad": "空行"
+    },
+    {
+        "guard_name": "check_doc_references.py (inverted range)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_range_inverted"),
+        "arg_flag": "--root",
+        "expect_bad": "倒置"
     },
     {
         "guard_name": "config_inventory.py (missing file)",

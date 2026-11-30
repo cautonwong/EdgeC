@@ -90,7 +90,7 @@
 - `cmd/dcu/dcu_698_object_model.c`、`dcu_698_axdr.c`、`dcu_698_class_*.c` 是对象模型。
 - `cmd/dcu/dcu_driver_adapter.c:83-111` 把 OAD 映射为协议 ID。
 
-`check_protocol_id_isolation.py` 只检查名字前缀与声明（`ci/scripts/check_protocol_id_isolation.py:22-46`、`:56-71`）。裸数字 ID、`DLT645_CTRL_*`（`foundation/include/dlt645_codec.h:14-19`）和 698 A-XDR 类型码（`adapters/io_drivers/src/driver_dlt698.h:12-17`）在 cmd 之外也能通过。隔离是语法级的，不是语义级的。这是 D-06。
+`check_protocol_id_isolation.py` 只检查名字前缀与声明（`ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71`）。裸数字 ID、`DLT645_CTRL_*`（`foundation/include/dlt645_codec.h:14-19`）和 698 A-XDR 类型码（`adapters/io_drivers/src/driver_dlt698.h:12-17`）在 cmd 之外也能通过。隔离是语法级的，不是语义级的。这是 D-06。
 
 ## 8. NetBuf 与内存
 
@@ -130,7 +130,7 @@
 | D-18 | DCU 控制帧绕过驱动与响应校验，提交成功即返回成功 | `cmd/dcu/dcu_node.c:726-747`；`req_raw_io.c:29-37` |
 | D-19 | `net_buf_alloc` 超时是假的；所有者审计未实现 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260` |
 | D-20 | 从站写 ACL 恒真 | `modules/edge_io/src/engines/slave_engine.c:38-42` |
-| D-06 | 协议 ID 门禁只检查名字，裸数字与类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-46`、`:56-71` |
+| D-06 | 协议 ID 门禁只检查名字，裸数字与类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71` |
 | D-21 | CRC16 有四处实现；Modbus RTU 与 TCP 解码重复；产品驱动表重复 | `modbus_codec.c:6`、`foundation/include/edge_common_types.h:28`、`modules/edge_mgmt/src/api/sniffer_ws.c:13`、`driver_radar_fmcw.c:7` |
 | D-22 | 重试与退避没有模型；`max_retries` 未使用；超时恢复窗口加倍占用总线 | `driver_manager.h:30`；`arbiter.c:181-190` |
 | D-23 | 死代码与测试专用驱动混在产品树；`protocol_bridge` 提交 `req == NULL` 必被拒绝 | `driver_hotplug.c:47`；`protocol_bridge.c:57-66`、`:94`；`master_engine.c:199-214` |

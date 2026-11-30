@@ -1,6 +1,5 @@
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,18 +23,12 @@ static void _on_north_link_event(io_handle_t *h, io_event_t evt, void *user_data
     ctx->active_stale = true;
 }
 
-/* 上一个客户端已关、但 EOF 事件/内核处理还没轮到本轮回调:accept 与 poll 是两个
- * watcher,dispatch 顺序不保证。短暂等旧 fd 的可读事件再判死活,别把「事件还没到」
- * 当成「还活着」拒绝掉新连接(客户端 close 后立刻重连会被误拒)。 */
+/* 上一个客户端是否已关:只查内核当前状态,非阻塞 peek.这里不能用带超时的 poll
+ * 等 FIN——accept 回调在事件循环里,等待会卡住其它 watcher.客户端 close 返回后
+ * FIN 已入内核,紧随其后的重连能读到 0.
+ * shortcut: close 与重连跨线程真正并发、FIN 尚未到内核时,旧连接会被误判存活
+ * 而拒绝这一路;重连方重试即可(单客户端语义不变),不为此阻塞事件循环. */
 static bool _north_peer_closed(int fd) {
-    struct pollfd pfd = {.fd = fd, .events = POLLIN};
-    int rc;
-    do {
-        rc = poll(&pfd, 1, 20);
-    } while (rc < 0 && errno == EINTR);
-    if (rc < 0) return true; /* 探测不了就不占着单客户端槽位 */
-    if (rc == 0) return false;
-
     char peek;
     ssize_t n = recv(fd, &peek, 1, MSG_PEEK | MSG_DONTWAIT);
     return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);

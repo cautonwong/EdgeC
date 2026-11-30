@@ -65,6 +65,7 @@ struct iems_app_runtime_s {
     int sigchld_active;
     uv_signal_t sigchld;
     uv_timer_t stop_timer;
+    uint64_t destroy_deadline_ms; /**< only meaningful while destroy drains children */
     uint64_t will_stop_sent;
     uint64_t will_stop_acked;
     uint64_t will_stop_expired;
@@ -585,12 +586,42 @@ const char *iems_app_runtime_app_host_path(const iems_app_runtime_t *rt) {
     return rt ? rt->app_host_path : NULL;
 }
 
+/* Destroy drain: SIGKILL the launcher children after this grace, then stop
+ * waiting at the deadline even if a killed child never becomes reapable. */
+#define APP_DESTROY_KILL_GRACE_MS 500u
+#define APP_DESTROY_DEADLINE_MS 2000u
+
+static int live_app_count(const iems_app_runtime_t *rt) {
+    int live = 0;
+    for (int i = 0; i < IEMS_APP_RUNTIME_MAX; i++) {
+        if (rt->apps[i]) live++;
+    }
+    return live;
+}
+
+/* Re-arming to the same deadline keeps UV_RUN_ONCE from blocking on a child
+ * that never signals again after the first kill. */
+static void on_destroy_kill_timer(uv_timer_t *timer) {
+    iems_app_runtime_t *rt = (iems_app_runtime_t *)timer->data;
+    for (int i = 0; i < IEMS_APP_RUNTIME_MAX; i++) {
+        app_runtime_t *app = rt->apps[i];
+        if (!app) continue;
+        if (app->launcher_pid > 0) {
+            kill(app->launcher_pid, SIGKILL);
+        } else {
+            uv_process_kill(&app->process, SIGKILL);
+        }
+    }
+    uint64_t now = uv_now(timer->loop);
+    if (now < rt->destroy_deadline_ms) {
+        uv_timer_start(timer, on_destroy_kill_timer, rt->destroy_deadline_ms - now, 0);
+    }
+}
+
 void iems_app_runtime_destroy(iems_app_runtime_t *rt) {
     if (!rt) return;
     /* Product shutdown skips the app_will_stop wait: the loop is going away. */
     iems_app_runtime_stop_all(rt);
-    uv_timer_stop(&rt->stop_timer);
-    uv_close((uv_handle_t *)&rt->stop_timer, NULL);
     for (int i = 0; i < IEMS_APP_RUNTIME_MAX; i++) {
         if (rt->restarts[i]) {
             uv_timer_stop(&rt->restarts[i]->timer);
@@ -599,26 +630,24 @@ void iems_app_runtime_destroy(iems_app_runtime_t *rt) {
         }
     }
     /* Keep the SIGCHLD watcher alive until every launcher child is reaped;
-     * closing it here would leave zombies and leak app_runtime_t. */
-    for (int attempt = 0; attempt < 200; attempt++) {
-        uv_run(rt->loop, UV_RUN_NOWAIT);
-        int running = 0;
-        for (int i = 0; i < IEMS_APP_RUNTIME_MAX; i++) {
-            if (rt->apps[i]) running = 1;
+     * closing it earlier would leave zombies and leak app_runtime_t. The stop
+     * timer carries the bounded SIGKILL deadline for an event-driven drain. */
+    if (live_app_count(rt) > 0) {
+        /* uv_now is the loop's cached clock; refresh it or a loop idle since
+         * init would arm the deadline too early. */
+        uv_update_time(rt->loop);
+        rt->destroy_deadline_ms = uv_now(rt->loop) + APP_DESTROY_DEADLINE_MS;
+        uv_timer_start(&rt->stop_timer, on_destroy_kill_timer, APP_DESTROY_KILL_GRACE_MS, 0);
+        while (live_app_count(rt) > 0 && uv_now(rt->loop) < rt->destroy_deadline_ms) {
+            uv_run(rt->loop, UV_RUN_ONCE);
         }
-        if (!running) break;
-        if (attempt == 50) {
-            for (int i = 0; i < IEMS_APP_RUNTIME_MAX; i++) {
-                if (!rt->apps[i]) continue;
-                if (rt->apps[i]->launcher_pid > 0) {
-                    kill(rt->apps[i]->launcher_pid, SIGKILL);
-                } else {
-                    uv_process_kill(&rt->apps[i]->process, SIGKILL);
-                }
-            }
+        if (live_app_count(rt) > 0) {
+            LOG_WARN(LOG_CAT_CORE, "AppHost: destroy deadline reached with %d app(s) still running",
+                     live_app_count(rt));
         }
-        usleep(10000);
     }
+    uv_timer_stop(&rt->stop_timer);
+    uv_close((uv_handle_t *)&rt->stop_timer, NULL);
     if (rt->sigchld_active) {
         uv_signal_stop(&rt->sigchld);
         uv_close((uv_handle_t *)&rt->sigchld, NULL);
