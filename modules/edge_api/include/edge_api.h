@@ -69,6 +69,24 @@ int edge_api_write_tag_ex(int bus_id, const char* protocol, uint32_t slave_id,
                           size_t point_desc_len, legacy_on_complete_cb cb, void* user_data);
 
 /**
+ * @brief 控制请求的完成回调：只有 status，没有值。
+ *
+ * status=0 当且仅当驱动校验设备应答通过；提交成功本身不产生 0。
+ */
+typedef void (*edge_control_on_complete_cb)(int status, void *user_data);
+
+/**
+ * @brief 下发一条带应答校验的控制命令（跳合闸等）。
+ *
+ * 控制只交给实现了 `req_prepare_control` 的驱动；驱动没有控制能力时请求层
+ * 直接拒绝，不降级成读/写/raw。命令以 ARBITER_PRIO_HIGH 提交，超时 2000 ms。
+ * control_desc 的生命周期由调用方保证：请求层在总线异步 setup 时才读它。
+ */
+int edge_api_control(int bus_id, const char *protocol, uint32_t slave_id,
+                     const void *control_desc, size_t control_desc_len,
+                     edge_control_on_complete_cb cb, void *user_data);
+
+/**
  * @brief Submits a raw I/O passthrough request.
  */
 int edge_api_raw_io(int bus_id, net_buf_t* tx_buf, raw_io_on_complete_cb cb);

@@ -39,10 +39,11 @@
 typedef struct {
     uint32_t di;                     /**< 数据标识（645 原生，低字节先上线） */
     uint8_t  addr_bcd[DLT645_ADDR_LEN]; /**< 表地址，低字节先 */
-    uint8_t  ctrl;                   /**< 控制码 */
+    uint8_t  ctrl;                   /**< 控制码；1CH 表示本次是控制命令 */
     uint8_t  data_len;               /**< 应答数据段字节数，由应答回填 */
     int32_t  raw;                    /**< 解码出的原始整数（未标定） */
     double   value;                  /**< 工程量；主站侧解码结果 / 从站侧待写值 */
+    dlt645_ctrl_desc_t ctrl_desc;    /**< ctrl==1CH 时的控制参数（密码/操作者/N1/截止时间） */
 } dlt645_req_t;
 
 /* --- 主站侧 --- */

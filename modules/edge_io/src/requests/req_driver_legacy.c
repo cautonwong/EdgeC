@@ -27,6 +27,7 @@ typedef struct {
      * 之间，只有采样时刻能表达“这个值是什么时候从线上读到的”。 */
     uint64_t sample_ts;
     legacy_on_complete_cb on_complete;
+    legacy_control_on_complete_cb control_cb;
     void *user_data;
     /* 完成回调必须恰好一次：引擎早退路径与 arbiter 结算都可能在同一次提交里
      * 尝试收尾，第二次必须是 no-op。 */
@@ -69,6 +70,22 @@ static int legacy_setup(edge_req_t *req, void *engine_ctx) {
         ctx->drv_ctx->device_id = ctx->slave_id;
     }
 
+    /* 控制动作只认 req_prepare_control。驱动没有控制能力就失败，不降级成读/写。 */
+    if (ctx->action == CMD_ACTION_CONTROL) {
+        if (!ctx->drv_ctx || !ctx->drv_ctx->driver ||
+            !ctx->drv_ctx->driver->req_prepare_control) {
+            return -1;
+        }
+        memset(ctx->drv_priv, 0, sizeof(ctx->drv_priv));
+        if (ctx->drv_ctx->driver->req_prepare_control(
+                ctx->drv_priv, ctx->slave_id, ctx->meta_list, ctx->meta_list_len, ctx->point_desc,
+                ctx->point_desc_len) != 0) {
+            return -1;
+        }
+        ctx->drv_priv_ready = true;
+        return 0;
+    }
+
     /* [ADR-002] request-native 驱动：把点位信息填进私有数据。
      * 之后 encode/decode 都不再碰 tag_id —— 翻译由这一层完成。 */
     if (ctx->drv_ctx && ctx->drv_ctx->driver && ctx->drv_ctx->driver->req_prepare) {
@@ -87,6 +104,9 @@ static int legacy_setup(edge_req_t *req, void *engine_ctx) {
 static int legacy_encode(edge_req_t *req, net_buf_t *buf) {
     legacy_req_ctx_t *ctx = (legacy_req_ctx_t *)req->priv_data;
     if (!ctx->drv_ctx || !ctx->drv_ctx->driver) {
+        return REQ_STATUS_ERROR;
+    }
+    if (ctx->action == CMD_ACTION_CONTROL && !ctx->drv_ctx->driver->req_encode) {
         return REQ_STATUS_ERROR;
     }
 
@@ -128,6 +148,8 @@ static int legacy_decode(edge_req_t *req, net_buf_t *buf, size_t *consumed) {
                                                    buf->b.data, buf->b.len, consumed, &value);
         if (nrc == EDGE_ERR_INCOMPLETE) return EDGE_ERR_INCOMPLETE;
         if (nrc != 0) return REQ_STATUS_ERROR;
+        /* 控制没有值：驱动返回 0 即应答校验通过，成功只由 on_finish 报告。 */
+        if (ctx->action == CMD_ACTION_CONTROL) return REQ_STATUS_DONE;
 
         memset(&ctx->result_msg, 0, sizeof(pipe_msg_t));
         /* 驱动只回原始值；标识与量纲由调用方给（ADR-002：驱动不认 tag_id、不管标定） */
@@ -173,6 +195,11 @@ static void legacy_finish(edge_req_t *req, int status) {
     legacy_req_ctx_t *ctx = (legacy_req_ctx_t *)req->priv_data;
     if (ctx->finished) return;
     ctx->finished = true;
+    if (ctx->action == CMD_ACTION_CONTROL) {
+        /* 控制只回 status，不构造 pipe_msg；0 = 设备应答已验证。 */
+        if (ctx->control_cb) ctx->control_cb(status, ctx->user_data);
+        return;
+    }
     if (ctx->on_complete) {
         ctx->on_complete(status,
                          (status == 0 && ctx->action == CMD_ACTION_READ) ? &ctx->result_msg : NULL,
@@ -232,5 +259,19 @@ edge_req_t *req_legacy_driver_create(const char *protocol, uint32_t slave_id,
     ctx->user_data = user_data;
     req->ops = &legacy_ops;
     req->priv_data = ctx;
+    return req;
+}
+
+edge_req_t *req_legacy_control_create(const char *protocol, uint32_t slave_id,
+                                      const void *meta_list, uint32_t meta_list_len,
+                                      const void *control_desc, size_t control_desc_len,
+                                      legacy_control_on_complete_cb user_cb, void *user_data) {
+    edge_req_t *req = req_legacy_driver_create(
+        protocol, slave_id, CMD_ACTION_CONTROL, 0, 0, slave_id, 1.0, 0.0, meta_list, meta_list_len,
+        control_desc, control_desc_len, NULL, NULL);
+    if (!req) return NULL;
+    legacy_req_ctx_t *ctx = (legacy_req_ctx_t *)req->priv_data;
+    ctx->control_cb = user_cb;
+    ctx->user_data = user_data;
     return req;
 }

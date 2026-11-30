@@ -6,8 +6,12 @@
 `docs/architecture/09-architecture-refactor-proposal.md:79-86`、
 `docs/architecture/04-southbound.md:71-81`。
 
-本轮范围：只写规格与红色测试，不改产品代码。DLT645 驱动目前没有控制请求/应答 API，
-本规格必须先把契约分叉摆出来（第 4 节），由 verifier 拍板后才能实现（第 8 节）。
+决策（2026-11-30）：coordinator 拍板 **Option A**。控制是显式动作，不是写重载；
+DLT645 驱动没有控制 API 的分叉按第 3 节实现。构建、ctest、ASAN 留到
+edgec-verifier 的全量电池结束后的重活轮，本轮只做 CPU-light 编辑与语法检查。
+
+本轮范围：先规格与红色测试，随后按批准实现 Option A 的代码与测试。DLT645 驱动
+原先没有控制请求/应答 API，本规格把契约分叉列在第 4 节，批准结论写在第 8 节。
 
 ## 1. 五栏
 
@@ -205,21 +209,55 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 - 不做同步阻塞等待，不在事件循环里重入。
 - 本轮不构建全仓、不跑全量 ctest。
 
-## 8. 未决分叉与需签核
+## 8. 决定与遗留分叉
 
-1. **契约选项**：选 A 还是 B。A 需要改 `foundation/include/edge_driver.h` 与
-   `foundation/include/arbiter_types.h`；B 不改驱动结构体但把控制伪装成写。本规格推荐 A。
-2. **foundation 公开契约签核**：两个头文件不在自动保护清单内，不需要 whitelist 条目，
-   但按任务要求仍需 verifier 明确同意后才实现。`dlt645_codec.h` 新增描述同样需要同意。
-3. **异步签名**：`dcu_node_execute_control` 从同步 4 参改为异步 6 参，并连带修改
-   `dcu_control_sink_t`。若 verifier 要求保留旧同步签名，需要另一个"已受理但不报告成功"
-   的契约，语义会更绕。
-4. **领域事件时机**：本规格保持 `REMOTE_TRIP` 在提交时发出，作为尝试审计。若要求事件表示
-   已验证执行，需要新增字段或改到完成回调，涉及事件消费方，另行立项。
+1. **契约选项**：已拍板 **Option A**。控制是显式动作，不是写重载。
+2. **foundation 公开契约签核**：`foundation/include/edge_driver.h`、
+   `foundation/include/arbiter_types.h`、`foundation/include/dlt645_codec.h` 都已按
+   Option A 修改。三者不在自动保护清单内，不需要 whitelist 条目；合并请求携带本次
+   契约变更与签核。
+3. **异步签名**：已按批准把 `dcu_node_execute_control` 改为 6 参异步，
+   `dcu_control_sink_t` 同步改签名；`tests/test_dcu_node.c` 的 4 参调用已更新。
+4. **领域事件时机**：`REMOTE_TRIP` 保持在提交时发出，作为尝试审计；已验证执行语义
+   属于事件消费方的后续工作。
 5. **地址表覆盖**：控制与读路径共用 `edge_api_set_protocol_meta` 的地址表。
    `dcu_driver_adapter_set_meters` 当前只取地址末 6 位；若现场使用 12 位 TSA，
    地址表本身需要单独修，不混入 D-18。
-6. **9C 严格 L=0**：本规格按标准 7.13 与本仓台架模型要求 L=0。若现场表计在 9C 带回数据域，
-   需要设备实测证据后再放宽，不能先放宽断言。
-7. **驱动不支持控制时的行为**：`req_prepare_control == NULL` 时请求层立即返回错误，
-   不排队、不降级。这是默认，不需要配置开关。
+6. **9C 严格 L=0**：已按批准保持严格；现场表计若在 9C 带回数据域，需设备实测证据后
+   再放宽。
+7. **驱动不支持控制时的行为**：`req_prepare_control == NULL` 时请求层直接失败，
+   不排队、不降级，无配置开关。
+
+## 9. 实现状态与证据（2026-11-30）
+
+已实现的契约与代码：
+
+1. `foundation/include/arbiter_types.h` 追加 `CMD_ACTION_CONTROL`。
+2. `foundation/include/edge_driver.h` 末尾追加可选 `req_prepare_control`，NULL 即拒绝。
+3. `foundation/include/dlt645_codec.h` 增加 `dlt645_ctrl_desc_t`。
+4. `modules/edge_api/include/edge_api.h` 与 `src/edge_api.c` 增加 `edge_api_control`，
+   HIGH 优先级、2000 ms 超时。
+5. `modules/edge_io/src/requests/req_driver_legacy.{h,c}` 增加控制请求分支：
+   只走 `req_prepare_control`，复用 `req_encode`/`req_decode`，完成回调只回 status。
+6. `adapters/io_drivers/src/driver_dlt645.{h,c}` 实现控制准备、1CH 组帧与 9C/DC 校验：
+   地址必须匹配，9C 必须 L=0，DC 必须 L=1 并记录错误码，CS 与 0x16 结束符都要验。
+7. `cmd/dcu/dcu_node.c` 改为构造 `dlt645_ctrl_desc_t` 并调用 `edge_api_control`；
+   删除 cmd 内的 `dlt645_build_ctrl_request`、`net_buf_alloc` 与 `edge_api_raw_io`。
+8. `cmd/dcu/dcu_router.h`、`dcu_698_class_control.c`、`tests/test_dcu_node.c` 跟进异步签名。
+9. `tests/test_dcu_control_path.c` 的红色用例在签名落地后应转绿，等待重活轮执行。
+
+守卫：`ci/mutation_guards.tsv` 新增 `DCU-D18-control-response-verified`，把 9C/DC
+判别变异成"DC 也算成功"，要求 `test_dcu_control_path` 变红。find 串在文件中恰好
+出现一次；runner 的 `--selftest` 已通过。
+
+证据：
+
+- `docs/evidence/DCU-D-18/red.log`：实现前的编译红，`dcu_node_execute_control`
+  参数数量不符。
+- `docs/evidence/DCU-D-18/compile.log`：实现后 10 个相关 C 文件的 `-fsyntax-only`
+  全部 rc=0（含全部控制 sink 消费方）。
+- `docs/evidence/DCU-D-18/mutation.log`：manifest 行解析、find 唯一性与 runner
+  `--selftest` 原始输出。
+
+未执行（重活轮）：全仓构建、`ctest -R 'test_dcu_control_path|test_dlt645_control|test_dcu_node'`、
+ASAN/UBSAN/TSAN、`run_mutation_guards.py --only DCU-D18-control-response-verified`。
