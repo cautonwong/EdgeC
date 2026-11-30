@@ -20,7 +20,7 @@ slot 0 的表同样。统计、需量、停上电与 3011/3106 从此不再更�
 
 - 空档案（init / clear / 无表）：未绑定。
 - `dcu_inventory_add_unit`：未绑定时绑定新表的 slot；已绑定时不改（正常新增不移动终端点）。
-- `dcu_inventory_load_from_db`：装载后仍未绑定时，绑定仍存活的最小 slot（正常启动即第一只装载的表）。
+- `dcu_inventory_load_from_db`：装载后按实际档案无条件重算绑定（memset 容器的残留 0 与陈旧值都不保留）；空库解绑，非空库绑定仍存活的最小 slot（正常启动即第一只装载的表）。
 - `dcu_inventory_remove` / `remove_seq`：删除的表不是绑定表时绑定不变；是绑定表时改绑到仍存活的最小 slot；没有存活表时置未绑定。
 - `update_basic` / `update_extended` / `restore_unit`：slot 与绑定都不变。
 - 最小 slot 在正常运行时就是最早加入且仍存活的表；只有 `_alloc_slot` 在 4096 个号用尽后回收空洞时，才退化为"最小 slot 近似最早"，该边界沿用既有 slot 回收规则。
@@ -45,6 +45,7 @@ slot 0 的表同样。统计、需量、停上电与 3011/3106 从此不再更�
 
 - `terminal_slot == UINT32_MAX` 或 `dcu_inventory_by_slot(inv, terminal_slot) != NULL` 恒成立。
 - 档案非空时 `terminal_slot` 必须已绑定；档案为空时未绑定。
+- `dcu_inventory_load_from_db` 返回后，绑定与档案实际内容一致：空库必为未绑定，非空库必为仍存活的最小 slot；不保留 memset 残留值或调用前的陈旧值。
 - `next_slot` 只增不减（slot 用尽回收阶段除外）；`dcu_inventory_clear` 不修改 `next_slot`；普通新增的 slot 严格递增。
 - 非终端 `device_id` 的样本不改变 `dcu_698_stat` 条目计数、`dcu_698_demand` 逻辑槽 0、停上电检测状态与 SOE 记录。
 - 零动态内存分配；`MAX_METERS` 不变；不新增全局变量或持久化字段；档案与绑定仍只由 uv 事件循环线程读写。

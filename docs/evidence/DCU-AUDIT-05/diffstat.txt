@@ -1,7 +1,16 @@
- ci/mutation_guards.tsv              |   1 +
- cmd/dcu/dcu_inventory.c             |  20 +++-
- cmd/dcu/dcu_inventory.h             |   3 +
- cmd/dcu/dcu_node.c                  |   6 +-
- docs/design/DCU_698_OBJECT_MODEL.md |   4 +-
- tests/test_dcu_node_pipeline.c      | 203 ++++++++++++++++++++++++++++++++++++
- 6 files changed, 232 insertions(+), 5 deletions(-)
+ ci/mutation_guards.tsv                  |   1 +
+ cmd/dcu/dcu_inventory.c                 |  22 +++-
+ cmd/dcu/dcu_inventory.h                 |   3 +
+ cmd/dcu/dcu_node.c                      |   6 +-
+ docs/design/DCU_698_OBJECT_MODEL.md     |   4 +-
+ docs/evidence/DCU-AUDIT-05/comments.md  |  22 ++++
+ docs/evidence/DCU-AUDIT-05/diffstat.txt |   7 ++
+ docs/evidence/DCU-AUDIT-05/mutation.log |  10 ++
+ docs/evidence/DCU-AUDIT-05/red.log      |  63 ++++++++++
+ docs/evidence/DCU-AUDIT-05/runtime.log  |  64 ++++++++++
+ docs/evidence/DCU-AUDIT-05/spec.md      |  80 +++++++++++++
+ docs/evidence/DCU-AUDIT-05/summary.md   |  78 ++++++++++++
+ docs/evidence/DCU-AUDIT-05/tests.log    | 117 ++++++++++++++++++
+ tests/test_dcu_inventory.c              |  34 ++++++
+ tests/test_dcu_node_pipeline.c          | 203 ++++++++++++++++++++++++++++++++
+ 15 files changed, 709 insertions(+), 5 deletions(-)
