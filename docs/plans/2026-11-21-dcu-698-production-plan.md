@@ -744,13 +744,15 @@ B1 到 B5 都不是标准模糊。标准把结构写清楚了，缺的是代码�
 
 ## 12. 执行状态
 
-> 最后更新：2026-11-27
+> 最后更新：2026-11-30
 > 状态枚举：未开始、进行中、待验收、已合并、阻塞、失败。
 > 一个任务只有构建、目标测试、验收证据齐全才记为已合并。合并后回填分支与 HEAD。
 
 ### 12.1 当前队列
 
 按依赖与风险排序。同一批内可并行，但一个任务的验收证据（构建、测试、守卫、`/no-comments`）不齐不合入。
+
+2026-11-30 远端审计新增 5 个 P0 和 5 个 P1，见 §12.8。处理前不要 push `main`。P0-2/P0-3/P0-4 先拍板“按标准修”还是“回退成诚实 DAR 5”。
 
 当前在飞（2026-11-23 夜间）：
 
@@ -1092,6 +1094,47 @@ main 合并：edgec-verifier 本地合并 `51afa566`，未 push；main 随后到
 feat/dcu 验收：clean Release build 0 warning；`check_build_warnings.py` 0 new；全量 `ctest -E '^app_platform_e2e$'` 342/342；`ctest -R 'dcu|dlt698'` 39/39；`run_guard_selftest.py` 105 PASS；`run_fanalyzer.py` 3 known / 0 new；目标 ASAN 70/70；目标 UBSAN 70/70；`./acceptance/run.sh dcu` 2/2 任务（3 acceptance + 23 northbound）通过。证据包含 `runtime.log`。一次 `test_dcu_runtime_health_concurrent` 超时，单独重跑两次与全量重跑均通过，记为 flake。`./test.sh` 的 venv bootstrap 因访问 `files.pythonhosted.org` 超时被阻断，改用同一 build 的直接 ctest，不影响代码门禁。TSAN、覆盖率、性能门禁与 `app_platform_e2e` 属于 CI 矩阵，需在 main 合并结果上补齐。
 
 下一批仍按 §12.1，不因本修复波改变顺序。注释审查的开放重构项见各证据 `comments.md`，作为后续 ticket。
+
+### 12.8 2026-11-30 远端改动质量审计（任务池）
+
+审计对象 `origin/main` `7b92f7ae`，基线 `8d9bc384`。完整证据 `docs/evidence/DCU-AUDIT-2026-11-30/audit.md`。本审计只读，未改产品代码。
+
+独立门禁在 `origin/main` 干净 worktree 实测：Release 0 warning、目标 56/56、全量 390/390、验收 2/2（northbound 35 passed）、守卫自检全过、抽样 6 条变异守卫红/绿、ASAN 12 个新单元二进制 114 用例通过、fanalyzer 5 known/0 new、formal strict DCU 20 行 229s 绿。绿灯只证明代码自洽，不证明标准 698.45 互通。
+
+处理前不要 push `main`。P0-2、P0-3、P0-4 先由 operator 拍板“按标准修”或“回退成诚实 DAR 5 并撤掉广告”，再派活。修复必须带标准帧级正反例和变异守卫，不能只用对象级测试证明。
+
+| ID | 严重度 | 状态 | 发现 | 落点 | 下一步 |
+| --- | --- | --- | --- | --- | --- |
+| AUDIT-01 | P0 | 待修 | REFACTOR-01 解码池跨调用回归，池索引非零时合法 60 元素数组返回 -1 | `foundation/src/protocol/dlt698_codec.c:805,826-829` | 补“先 ARRAY(5) 再 ARRAY(60)”回归，修池所有权 |
+| AUDIT-02 | P0 | 待拍板 | Class 18 F001 A3/A4 与 M7/M9/M10 不符合标准 | `cmd/dcu/dcu_698_file.c:237`、`dcu_698_axdr.c:602-615`、`dcu_698_object_model.c:421`；标准 `docs/698_parsed.md:4851,8977,8981,9002,9008` | 决定按标准修或回退成 DAR 5 |
+| AUDIT-03 | P0 | 待拍板 | Class 23 M1/M4/M5 错位，A2 总加方向丢失，A7..A10 物理量错误 | `dcu_698_object_model.c:80-92`、`dcu_698_group.h:23-29`、`dcu_698_group.c:219-234`；标准 `docs/698_parsed.md:5267-5270,5297-5303,5404-5413` | 同上；`dcu_698_group_sample` 无生产调用者也要一并决定 |
+| AUDIT-04 | P0 | 待拍板 | Class 19 4300 A5/A6 互换，M5 事件初始化假成功 | `dcu_698_devmgr.c:111`、`dcu_698_object_model.c:104,437`；标准 `docs/698_parsed.md:4957-4958,4981-4983` | 同上；M5 要么真清事件，要么回 DAR 5 |
+| AUDIT-05 | P0 | 待修 | slot 0 采样在档案清空或删 slot 0 后失效，需量/统计/停电静默停止 | `cmd/dcu/dcu_node.c:276`、`dcu_inventory.c:36-50,226-232`、`dcu_698_class_acq.c:421-425` | 保留终端计量点绑定，或清空时复位 `next_slot` |
+| AUDIT-06 | P1 | 待修 | Class 15 累加值在 INT32_MAX 饱和，约 5.7 天到顶 | `cmd/dcu/dcu_698_stat.c:117-122,150` | 改编码宽度或分周期策略，补长样本测试 |
+| AUDIT-07 | P1 | 待修 | 未采样统计写全零 date_time_s，不是表 49 的 FFFF 无效时标 | `cmd/dcu/dcu_698_stat.c:124-132`、`dcu_698_class_event.c:131-137` | 改用 `_put_invalid_stamp` 的写法 |
+| AUDIT-08 | P1 | 待补守卫 | REPORT 控制字节 0x83 修复无测试，改回 0xC3 两个测试仍绿 | `foundation/src/protocol/dlt698_codec.c:537-538`、`tests/test_dcu_698_wire_vectors.c:760`、`ci/mutation_guards.tsv:40` | 断言控制字节，补变异条目 |
+| AUDIT-09 | P1 | 待同步 | 设计文档与偏差台账仍写空掩码/DAR 5，对象数 136/131 实际 155 | `docs/design/DCU_698_OBJECT_MODEL.md:103-104,175-183`、`docs/design/DCU_698_DEVIATIONS.md:23-26`、`dcu_698_object_model.c:414-416` | 同步文档或回退代码，二选一 |
+| AUDIT-10 | P1 | 待补证据 | 28/43 新证据包只有 spec+verify；D5-01d 只有 spec；P3-10..13 无验收日志；决策日志不在树 | `docs/evidence/DCU-*`、`.audit/dcu-plan-night.tsv` | 补证据或重跑验收；决策日志入库 |
+
+P2 事项：
+
+| ID | 发现 | 落点 | 下一步 |
+| --- | --- | --- | --- |
+| AUDIT-11 | 事件序号 16 位回绕，按 4 字节 DLU 编码 | `cmd/dcu/dcu_router.h:163`、`dcu_698_class_event.c:73` | 改 32 位或写清上限，修 P3-10 的“不回绕”表述 |
+| AUDIT-12 | 全停电转单相/两相仍发 RESTORED | `cmd/dcu/dcu_698_outage_bridge.c:29-35` | 只在 NORMAL 恢复 |
+| AUDIT-13 | 销毁 node 后对象模型 3011 实例悬空 | `cmd/dcu/dcu_node.c:760-784` | destroy 时清实例 |
+| AUDIT-14 | 需量接受 2000 年前时间戳，编码时整条 A2 回 DAR 2 | `cmd/dcu/dcu_698_demand.c:83` | 拒绝不可编码时间 |
+| AUDIT-15 | 无功需量用无符号 tag 并拒绝负数，当前对象行是 DAR 5 | `cmd/dcu/dcu_698_demand.c:83,122` | 有源后改 signed tag 0x05 |
+| AUDIT-16 | `object_model_init` 不复位统计，与“可重复 init”矛盾 | `cmd/dcu/dcu_698_object_model.c:711-713` | init 调 `dcu_698_stat_reset` |
+| AUDIT-17 | 非有限值进入统计和 `llround`/`round` | `cmd/dcu/dcu_698_stat.c:54-87`、`dcu_698_harmonic.c:38-55` | 边界处 isfinite 过滤 |
+| AUDIT-18 | 通信参数两次持久化非原子，第二次失败留混合配置 | `cmd/dcu/dcu_698_comm.c:412-416` | 两段写合并或回滚 store |
+| AUDIT-19 | 统计按内部 tag 匹配，标准 OAD 配 B/C 相匹配不上 | `cmd/dcu/dcu_node.c:278`、`dcu_698_stat.c:54-60` | 补标准 OAD 到内部 tag 映射 |
+| AUDIT-20 | FORMAL-06 connect 成功路径与 FORMAL-05 非空 RCSD 路径在 CBMC 不可达 | `formal/cbmc/dlt698_encode_responses.c`、`dlt698_encode_get_record.c` | 加强 harness 或降级证明声明 |
+| AUDIT-21 | formal strict 300s 总预算随负载翻红，作者机 377s | `ci/scripts/check_formal.sh:10` | 拆 shard 或提高预算 |
+| AUDIT-22 | 协议 ID 守卫只认指定前缀名字，裸 OAD 与别名可绕过 | `ci/scripts/check_protocol_id_isolation.py:18,43-62` | 加裸 OAD 和别名反例 |
+| AUDIT-23 | P3-13 的 pytest 守卫没进 `run_guard_selftest.py` 或 CI | `tests/test_dcu_scripts_oad.py` | 登记并接入 CI |
+| AUDIT-24 | 计划 §12.1 仍写 11-23 夜间队列，与本表脱节 | 本文件 §12.1 | 下次派活时重写队列 |
+| AUDIT-25 | D6-02 向量映射表仍写修复前的 0x08 | `docs/evidence/DCU-D6-02/vector-standard-map.tsv:19` | 改为 0x88 并注明表 2 的 0x83 |
 
 ## Appendix A. 698 覆盖明细
 
