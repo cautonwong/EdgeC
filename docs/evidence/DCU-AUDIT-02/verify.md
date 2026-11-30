@@ -3,7 +3,7 @@
 - 分支：`dcu/AUDIT-02-class18`
 - 基线：`9127375d`，已 merge 最新 `feat/dcu`（main `818ac482`）到 `acba4cb4`
 - 红测试：`072ff1d3`；修复：`43ef0cdb`；证据：`1a2ead4f`
-- 状态：focused 验证完成；全量 56/56、acceptance、全量 mutation 等 iems 电池结束后补跑
+- 状态：全量验证完成
 
 ## 1. 独立预期推导
 
@@ -25,7 +25,10 @@
 | ASAN 6 目标，`detect_leaks=1` | 6/6 passed |
 | Release clean build | 833 目标，0 error、0 warning |
 | 静态门禁 | build warning、protocol ID isolation、plane isolation、stack、doc references、component boundary、alloc null、zero dynamic memory、resource discipline、public structs、caller-allocated storage 全 rc=0 |
-| 全量 56/56、acceptance、全量 mutation | 未跑，等 iems 电池结束 |
+| 全量 `ctest -j4 -E '^app_platform_e2e$'`（合并树） | 441/441 passed，70.76s |
+| acceptance 3 连 | dcu_acceptance clean 3/3，dcu_northbound clean 35/35，退出码 0 |
+| 全量 mutation | 43/43 guards sensitive，无失败 |
+| formal strict DCU | 20 行，152s，21820 属性，绿 |
 
 ## 3. 契约评审
 
@@ -36,7 +39,7 @@
 
 ## 4. 结论
 
-**FOCUSED VERIFIED**。标准 A3/A4、M7/M8/M9/M10 的 focused 正反例、驱动线级、ASAN 和变异守卫都通过。全量 56/56、acceptance 和全量 mutation 尚未跑，完成后补 `VERIFIED` 或 `NOT VERIFIED`。
+**VERIFIED**。标准 A3/A4、M7/M8/M9/M10 的 focused 正反例、驱动线级、ASAN、全量 441/441、acceptance 3 连、全量 mutation 43/43 和 formal strict 都通过。
 
 ## 5. 残余风险
 

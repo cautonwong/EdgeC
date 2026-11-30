@@ -4,11 +4,11 @@ Class 18 F001 按 DL/T 698.45 修正，缺源回 DAR 5；M9 块数据经 option 
 
 - 分支：`dcu/AUDIT-02-class18`
 - worktree：`/tmp/dcu-AUDIT-02`
-- 基线：`9127375d`，已 merge 最新 `feat/dcu`（含 main）到 `d1f8f926`
+- 基线：`9127375d`，已 merge 最新 `feat/dcu`（含 main `e27c6798`）到 `be6c2203`
 - 拍板：AUDIT-26，跟标准修，缺源回 DAR 5
 - spec：`7eee091c`；红测试：`072ff1d3`；修复：`43ef0cdb`；证据：`1a2ead4f`；
   拆分：`7f73a2d2`；预算/文档：`1e96e3ce`（当前 tip）
-- 状态：未合并、未 push；全量 ctest 441/441 已跑绿，acceptance 与 formal 待跑
+- 状态：未合并、未 push；全量 ctest 441/441、acceptance 3 连、全量 mutation 43/43、formal strict 全绿
 
 ## 缺陷与根因
 
@@ -47,7 +47,7 @@ BIT STRING/字节串辅助、`read_file`/`action_file` 与 M9 应答暂存移到
 - 变异守卫 `DCU-AUDIT-02-f001-a3-enum` 红 rc=8 / 绿 rc=0。
 - Release clean build 0 error、0 warning；build warning、protocol ID isolation、plane isolation、stack、doc references、component boundary、alloc null、zero dynamic memory、resource discipline、public structs、caller-allocated storage、SRP、composition-root budget 全 rc=0。
 - 全量 `ctest --test-dir build -j4 -E '^app_platform_e2e$'` 441/441 绿。
-- acceptance 与 formal 待跑。
+- acceptance 3 连、全量 mutation 43/43、formal strict 全绿。
 
 ## 残余
 
@@ -55,4 +55,4 @@ BIT STRING/字节串辅助、`read_file`/`action_file` 与 M9 应答暂存移到
 - F001 内存会话是进程单例，沿用既有行为。
 - 文件名保留 63 字节产品上限。
 - M4 校验、持久文件存储、DFU 激活/回滚、ESAM/软件镜像仍是非目标，回 DAR 5。
-- acceptance 与 formal 未跑。
+- acceptance 与 formal 已在最终树跑绿。
