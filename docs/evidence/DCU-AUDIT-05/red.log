@@ -1,0 +1,63 @@
+Test project /tmp/dcu-AUDIT-05/build
+    Start 26: test_dcu_node_pipeline
+1/1 Test #26: test_dcu_node_pipeline ...........***Failed    1.15 sec
+[==========] tests: Running 7 test(s).
+[ RUN      ] test_sink_path_stats_and_soe
+[2026-11-30 10:03:08][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-30 10:03:08][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+ [Metrics] Registered: Tag=12001, Name=datahub.ring.watermark
+ [Metrics] Registered: Tag=12002, Name=datahub.ring.drop_count
+ [Metrics] Registered: Tag=12003, Name=datahub.ring.read_latency
+ [Metrics] Registered: Tag=12004, Name=datahub.shadow.write_count
+[2026-11-30 10:03:08][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+[       OK ] test_sink_path_stats_and_soe
+[ RUN      ] test_feed_path_demand_window
+[2026-11-30 10:03:08][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-30 10:03:08][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-30 10:03:08][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+[       OK ] test_feed_path_demand_window
+[ RUN      ] test_non_slot0_isolation
+[2026-11-30 10:03:08][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-30 10:03:08][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-30 10:03:08][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+[       OK ] test_non_slot0_isolation
+[ RUN      ] test_monotonic_clock_civil_fallback
+[2026-11-30 10:03:08][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-30 10:03:08][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-30 10:03:08][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+[       OK ] test_monotonic_clock_civil_fallback
+[ RUN      ] test_outage_3011_event_records
+[2026-11-30 10:03:08][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-30 10:03:08][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-30 10:03:08][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+[       OK ] test_outage_3011_event_records
+[ RUN      ] test_terminal_point_survives_archive_clear
+[2026-11-30 10:03:08][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-30 10:03:08][INFO][BUS] Sealed memfd Ring created (FD: 10, Size: 2052 KB)
+[2026-11-30 10:03:09][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+[  ERROR   ] --- 2 != 17
+[   LINE   ] --- /tmp/dcu-AUDIT-05/tests/test_dcu_node_pipeline.c:470: error: Failure!
+[  FAILED  ] test_terminal_point_survives_archive_clear
+[ RUN      ] test_terminal_point_moves_when_bound_meter_deleted
+[2026-11-30 10:03:09][WARN][SCHED] datahub_capacity=1024 < DCU_SHADOW_CAPACITY=135168：产品或应用点位的影子值会被丢弃
+[2026-11-30 10:03:09][INFO][BUS] Sealed memfd Ring created (FD: 17, Size: 2052 KB)
+[2026-11-30 10:03:09][INFO][CORE] DCU Node Aggregate Root assembled successfully (Meters: 0)
+[  ERROR   ] --- 0 != 15
+[   LINE   ] --- /tmp/dcu-AUDIT-05/tests/test_dcu_node_pipeline.c:548: error: Failure!
+[  FAILED  ] test_terminal_point_moves_when_bound_meter_deleted
+[==========] tests: 7 test(s) run.
+[  PASSED  ] 5 test(s).
+[  FAILED  ] tests: 2 test(s), listed below:
+[  FAILED  ] test_terminal_point_survives_archive_clear
+[  FAILED  ] test_terminal_point_moves_when_bound_meter_deleted
+
+ 2 FAILED TEST(S)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   1.15 sec
+
+The following tests FAILED:
+	 26 - test_dcu_node_pipeline (Failed)
+Errors while running CTest
