@@ -97,7 +97,7 @@ Go sidecar `edge-api-core` 也想读 DataHub，但当前 C 与 Go 的共享内�
 | 服务型北向只应答，不主动下发 | 成立 |
 | 北向读影子，不触发南向读 | 成立，DCU 698 通过 `dcu_north_resolve_scalar`（`cmd/dcu/dcu_north_adapter.c:34`）调用 `dcu_698_value_for_oad`（`:42`）读影子 |
 | 下行控制必须过聚合根 | 部分成立；DCU 698 当前一律拒绝，IEMS 有接受路径，但写总开关默认关闭 |
-| 从站写 ACL 逐点鉴权 | 不成立，`_slave_is_write_allowed` 恒真（`modules/edge_io/src/engines/slave_engine.c:38-42`，D-20） |
+| 从站写 ACL 逐点鉴权 | 成立：引擎纯传输（D-20 已修复），逐点授权在 698 Class 20 ACL 或产品 accept 口；legacy `handle_rx` 驱动无引擎兜底（残余） |
 | SnF 不丢数据 | 只有 IEMS 成立（D-41） |
 | 文档与实现一致 | 不成立，`app-platform` 与 `cmd/*/CONTEXT.md` 多处声明未实现能力（D-38、D-42） |
 
