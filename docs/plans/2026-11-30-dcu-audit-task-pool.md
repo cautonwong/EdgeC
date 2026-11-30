@@ -2,7 +2,9 @@
 
 来源：`docs/evidence/DCU-AUDIT-2026-11-30/audit.md`、`docs/architecture/00-debt-register.md`、`docs/architecture/09-architecture-refactor-proposal.md`。
 状态：AUDIT-01、AUDIT-05 已实现待合并；AUDIT-26 已拍板；AUDIT-02/03/04 待派活；其余待派活。
-顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02/03/04 → D-62 → D-20 → D-18 → D-43 → D-56。
+顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02 → AUDIT-03 → AUDIT-04 → D-62 → D-20 → D-18 → D-43 → D-56。
+
+AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_appconn.c`，属串行冲突域，按顺序执行，不并行。若要并行，先抽一个只改对象模型/ACL 的共享接线单。
 
 决策（2026-11-30）：operator 拍板“跟标准修，缺源回 DAR 5”。AUDIT-02/03/04 按此执行；AUDIT-01 在 `dcu/AUDIT-01-decode-pool`，AUDIT-05 在 `dcu/AUDIT-05-slot0`。
 
@@ -64,7 +66,7 @@
 | 证据 | `cmd/dcu/dcu_698_object_model.c:80-92`、`cmd/dcu/dcu_698_group.h:23-29`、`cmd/dcu/dcu_698_group.c:219-234`；审计 §3 P0-3 |
 | 验收谓词 | 标准帧 M1 清空、M4 批量添加、M5 删除一个按拍板结果通过或回 DAR 5；A2 保留总加方向；A7..A10 为日月电量；`dcu_698_group_sample` 有生产调用者或撤掉广告 |
 | 非目标 | 不在本单接总加值 producer；不改 Class 23 对象行数量 |
-| 依赖 | AUDIT-26 |
+| 依赖 | AUDIT-26；AUDIT-02（共用 object_model/axdr/appconn 串行域） |
 | 来源 | `docs/architecture/00-debt-register.md` D-44；`docs/architecture/09-architecture-refactor-proposal.md` §2.4；审计 §3 P0-3 |
 
 ## AUDIT-04 Class 19 4300 标准一致性
@@ -76,7 +78,7 @@
 | 证据 | `cmd/dcu/dcu_698_devmgr.c:111`、`cmd/dcu/dcu_698_object_model.c:104,437`；审计 §3 P0-4 |
 | 验收谓词 | 标准帧 GET 4300 A5 返回子设备 OI 列表、A6 返回规约列表，或按拍板回 DAR 5；M5 真清事件存储或回 DAR 5；新增 wire 级正反例 |
 | 非目标 | 不在本单接设备身份、版本、复位或初始化来源 |
-| 依赖 | AUDIT-26 |
+| 依赖 | AUDIT-26；AUDIT-03（共用 object_model/axdr/appconn 串行域） |
 | 来源 | `docs/architecture/00-debt-register.md` D-44；`docs/architecture/09-architecture-refactor-proposal.md` §2.4；审计 §3 P0-4 |
 
 ## D-62 645 地址表随档案刷新
