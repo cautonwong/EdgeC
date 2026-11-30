@@ -2,6 +2,7 @@
 
 - 基线：`main@818ac482`
 - 分支：`plat/plat-06-open62541-trim`（worktree `/tmp/edgec-plat-06/wt`）
+- 验收基线：先合并 `main@e86abf4d`（merge commit `5545d313`，带入 PLAT-03 的 `EDGEC_PRODUCT`），全量验收在合并 tip 上执行。
 - 变更：删除 `third-party/open62541/tests` 与 `third-party/open62541/examples`；`third-party/CMakeLists.txt` 显式 FORCE OFF 上游 fuzzing/interop 选项。未动 `doc/`、`.local`、TLA jar、告警夹具。
 
 ## 1. 五栏规格（本单元）
@@ -74,14 +75,41 @@ $ python3 ci/scripts/check_sbom.py --root .
 sbom_rc=0
 ```
 
-## 5. 待办（等待 verifier CPU 信号）
+## 5. 全量验收（CPU 信号后补跑）
 
-以下全量验收尚未运行，收到 CPU 信号后补入本节并追加提交：
+分支原基于 `818ac482`（早于 PLAT-03），不含 `EDGEC_PRODUCT`；为在最终合入树上验收，先合并当前 main `e86abf4d` 得到 merge commit `5545d313`，再在合并 tip 上重跑：
 
-1. 干净 Release 全产品构建（`-DENABLE_WEB_BUILD=OFF`）。
-2. `-DEDGEC_PRODUCT=iems` 单产品构建。
-3. open62541 相关 ctest：`ctest -R 'test_uns_sparkplug_opcua'`（`tests/CMakeLists.txt:2173`）。
-4. `git status --porcelain` 确认构建不改写跟踪文件。
+```text
+$ cmake -S . -B /tmp/edgec-plat-06/build-release-merged -GNinja \
+        -DCMAKE_BUILD_TYPE=Release -DENABLE_WEB_BUILD=OFF
+-- Configuring done (1.9s)
+$ ninja -C /tmp/edgec-plat-06/build-release-merged -j4
+[1485/1485] Linking C executable tools/edgeos-backup/edgeos-backup
+release2_exit=0
+
+$ cmake -S . -B /tmp/edgec-plat-06/build-iems-merged -GNinja \
+        -DCMAKE_BUILD_TYPE=Release -DENABLE_WEB_BUILD=OFF -DEDGEC_PRODUCT=iems
+-- [Build] Single-product mode: iems (CONF_FILE=…/cmd/iems/prj.conf)
+-- Configuring done (1.8s)
+$ ninja -C /tmp/edgec-plat-06/build-iems-merged -j4
+[513/513] Linking C executable products/iems/bin/iems
+iems_build_exit=0
+```
+
+目标图（iems 单产品）：`ninja -t targets all | grep -E '^(iems|dcu|smart_box|nexus_lab|app-host|edgeos-launcher|edge-mcp-server): '` → 仅 `iems: phony`。
+
+open62541 相关 ctest（默认全量构建目录）：
+
+```text
+$ ctest -R 'test_uns_sparkplug_opcua|test_iems_config_loader' --output-on-failure
+4/4 Test #404: test_uns_sparkplug_opcua ...........   Passed
+100% tests passed, 0 tests failed out of 4
+ctest_exit=0
+```
+
+构建后 `git status --porcelain` 为空；合并 tip 上 `du -sh third-party/open62541` = 15M，`git ls-files third-party/open62541` = 381。
+
+（合入 main 前的 `51ddffb5` 也跑过一次全新 Release 全产品构建：1483/1483、exit 0；合并后结果如上。）
 
 ## 6. 残余
 
