@@ -12,7 +12,7 @@
 | 不变量 | 返回的句柄语义不变（已连通、destroy 由调用方负责）；keepalive 仍应用；产品异步路径（slots）不受影响；无生命周期/所有权变化。 |
 | 可观测输出 | `io_executor_create_tcp` 调用耗时；loop 线程上 10ms timer 的实际触发时间；hostname 的 errno；远端不可达的返回值；focused/全量 ctest。 |
 | 验收判据 | baseline create/loop 阻塞 ~1001ms；treatment create <50ms、timer <150ms；hostname errno=EINVAL；loopback 成功；focused 4/4；全量 Release 构建与 441 项 ctest 全绿。 |
-| 非目标 | 不支持 hostname（用异步端口）；不改变同步 create 支持慢/远端对端的旧行为（明确改为 fail-fast）。 |
+| 非目标 | 不支持 hostname（必须先解析为数字 IPv4；async 也不解析域名）；不改变同步 create 支持慢/远端对端的旧行为（明确改为 fail-fast）。 |
 
 ## 2. 变更（file:line）
 
@@ -80,7 +80,7 @@ ctest_exit=0
 
 ## 5. 行为与残余
 
-1. **hostname 不再支持**：`io_executor_create*` TCP 只接受数字 IPv4；域名必须用 `io_executor_tcp_connect_async`（该端口本就只接受数字 IPv4）或先解析。仓库内 `tcp://` 全部为数字 IPv4。
+1. **hostname 不再支持**：`io_executor_create*` TCP 只接受数字 IPv4；域名必须先解析为数字 IPv4，再走同步或异步端口；async 不解析域名。仓库内 `tcp://` 全部为数字 IPv4。
 2. **慢/远端对端 fail-fast**：同步 create 对未在 `poll(0)` 内完成的对端返回 NULL（`errno=EINPROGRESS`），不再等 1 秒。产品正常路径（`iems_app.c:165` → slots → `iems_tcp_link.c:144`）已走异步端口，不受影响；`iems_southbound_connect` 旧入口与外部调用方若需要远端连接，应迁移到异步端口。
 3. 探针使用 `192.0.2.1`（TEST-NET）模拟不可达；在个别网络环境下 connect 可能立即返回 `ENETUNREACH`，同样满足 <50ms/NULL 断言；若出现实际可达的 TEST-NET 监听（不应发生），handle 断言会失败。
 4. 无生命周期/所有权变化：create 仍返回“已连通”句柄或 NULL；destroy 责任不变。
