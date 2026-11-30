@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """check_sbom.py - third-party license gate and SBOM/NOTICE generator.
 
-Every external dependency in ci/dependencies.json and every component in
-ci/third-party.json must declare a license. Every directory under third-party/
-must be declared in ci/third-party.json. With --out the script also writes
-sbom.json and NOTICE for the release artifact.
+Every external dependency in ci/dependencies.json, every component in
+ci/local-components.json (prebuilt .local artifacts and system libraries
+linked by the build) and every component in ci/third-party.json must declare
+a license. Every directory under third-party/ must be declared in
+ci/third-party.json. With --out the script also writes sbom.json and NOTICE
+for the release artifact.
 """
 
 import argparse
@@ -43,6 +45,8 @@ def main():
     parser.add_argument("--root", default=".", help="Repository root")
     parser.add_argument("--dependencies", default="ci/dependencies.json",
                         help="Pinned external dependency manifest")
+    parser.add_argument("--local-components", default="ci/local-components.json",
+                        help="Prebuilt .local/system components linked by the build")
     parser.add_argument("--third-party", default="ci/third-party.json",
                         help="Vendored/submodule component manifest")
     parser.add_argument("--out", help="Directory for sbom.json and NOTICE; check only when omitted")
@@ -50,10 +54,15 @@ def main():
 
     problems = []
     deps = load_json(os.path.join(args.root, args.dependencies), problems).get("dependencies", [])
+    local_components = load_json(os.path.join(args.root, args.local_components), problems).get(
+        "components", [])
     third_party = load_json(os.path.join(args.root, args.third_party), problems).get("components", [])
     if not deps:
         problems.append(f"{args.dependencies}: no dependencies declared")
+    if not local_components:
+        problems.append(f"{args.local_components}: no components declared")
     check_components(deps, args.dependencies, problems)
+    check_components(local_components, args.local_components, problems)
     check_components(third_party, args.third_party, problems)
 
     declared = {os.path.normpath(entry.get("path", "")) for entry in third_party}
@@ -75,13 +84,29 @@ def main():
 
     components = []
     for dep in deps:
-        components.append({
+        component = {
             "name": dep["name"],
             "version": dep["version"],
             "license": dep["license"],
             "repository": dep["repository"],
             "source": "external",
-        })
+        }
+        if dep.get("artifacts"):
+            component["artifacts"] = dep["artifacts"]
+        components.append(component)
+    for entry in local_components:
+        component = {
+            "name": entry["name"],
+            "version": entry["version"],
+            "license": entry["license"],
+            "repository": entry["repository"],
+            "source": entry.get("source", "local-prefix"),
+        }
+        if entry.get("artifacts"):
+            component["artifacts"] = entry["artifacts"]
+        if entry.get("note"):
+            component["note"] = entry["note"]
+        components.append(component)
     for entry in third_party:
         component = {
             "name": entry["name"],

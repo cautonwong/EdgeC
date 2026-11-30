@@ -7,6 +7,7 @@
       "commit_sha": "4a4b49749eb403759a2a7a4cfd29c8e108149862",
       "repository": "https://github.com/DaveGamble/cJSON",
       "license": "MIT",
+      "artifacts": ["libcjson.a"],
       "verified": true
     },
     {
@@ -15,6 +16,7 @@
       "commit_sha": "d040a454d68e1ee540989f66bb6b3d95eb1dfba3",
       "repository": "https://github.com/libuv/libuv",
       "license": "MIT",
+      "artifacts": ["libuv.a"],
       "verified": true
     },
     {
@@ -23,6 +25,7 @@
       "commit_sha": "7f8b958c2794c1a5bdf3b9df7285ea658ff9025e",
       "repository": "https://github.com/HardySimpson/zlog",
       "license": "LGPL-2.1",
+      "artifacts": ["libzlog.so"],
       "verified": true
     },
     {
@@ -31,6 +34,7 @@
       "commit_sha": "e9fbdf35d1f88efcb15e5111b15112cb9547d065",
       "repository": "https://gitlab.com/cmocka/cmocka",
       "license": "Apache-2.0",
+      "artifacts": ["libcmocka.a"],
       "verified": true
     },
     {
@@ -39,6 +43,7 @@
       "commit_sha": "f1b14285848bb4ee6b60e6e73f3248354c0e6241",
       "repository": "https://github.com/eclipse-cyclonedds/cyclonedds",
       "license": "EPL-2.0",
+      "artifacts": ["libddsc.so"],
       "verified": true
     }
   ]
