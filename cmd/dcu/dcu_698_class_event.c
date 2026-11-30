@@ -265,6 +265,14 @@ int dcu_698_event_3011_encode_axdr(const dcu_698_object_t *obj, uint32_t oad, ui
     return 0;
 }
 
+void dcu_698_event_clear(dcu_event_obj_t *evt) {
+    if (!evt) return;
+    evt->record_count = 0;
+    memset(evt->records, 0, sizeof(evt->records));
+    evt->last_start_time = (dcu_event_stamp_t){0};
+    evt->last_end_time = (dcu_event_stamp_t){0};
+}
+
 int dcu_698_event_execute(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
                           void *result) {
     (void)param;
@@ -272,10 +280,7 @@ int dcu_698_event_execute(const dcu_698_object_t *obj, uint8_t method_id, const 
     if (!evt) return -1;
 
     if (method_id == 1) {
-        evt->record_count = 0;
-        memset(evt->records, 0, sizeof(evt->records));
-        evt->last_start_time = (dcu_event_stamp_t){0};
-        evt->last_end_time = (dcu_event_stamp_t){0};
+        dcu_698_event_clear(evt);
         if (result) *(int *)result = 0;
         printf("🧹 [EVENT] ACTION: 成功复位事件 %04X 的历史事件记录表。\n",
                evt->oi);

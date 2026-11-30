@@ -1270,10 +1270,20 @@ static void test_slave_class19_devmgr_dar(void** state) {
     /* ACL 广告 A1..A10 与方法 1..6（4307..4309 另加 127..129）：类定义但无来源 →
      * DAR 5；未在 ACL 先 DAR 3。 */
     static const uint8_t get_4300_a1[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x01, 0x00, 0x00};
+    static const uint8_t get_4300_a5[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x05, 0x00, 0x00};
+    static const uint8_t get_4300_a6[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x06, 0x00, 0x00};
+    static const uint8_t get_4300_a7[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x07, 0x00, 0x00};
+    static const uint8_t get_4300_a8[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x08, 0x00, 0x00};
+    static const uint8_t get_4300_a9[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x09, 0x00, 0x00};
     static const uint8_t get_4300_a10[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x0A, 0x00, 0x00};
     static const uint8_t get_4300_a11[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x0B, 0x00, 0x00};
     static const uint8_t get_4301_a2[] = {0x05, 0x01, 0x05, 0x43, 0x01, 0x02, 0x00, 0x00};
     assert_product_get_dar(get_4300_a1, sizeof(get_4300_a1), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4300_a5, sizeof(get_4300_a5), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4300_a6, sizeof(get_4300_a6), 0xFF);
+    assert_product_get_dar(get_4300_a7, sizeof(get_4300_a7), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4300_a8, sizeof(get_4300_a8), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4300_a9, sizeof(get_4300_a9), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_4300_a10, sizeof(get_4300_a10), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_4300_a11, sizeof(get_4300_a11), DLT698_DAR_DENIED);
     assert_product_get_dar(get_4301_a2, sizeof(get_4301_a2), DLT698_DAR_DENIED);
@@ -1289,7 +1299,7 @@ static void test_slave_class19_devmgr_dar(void** state) {
 
     uint8_t* payload = NULL;
     uint8_t svc = 0;
-    /* M1/M2/M4 仍回 DAR 5，M3/M5/M6 走软件初始化回 DAR 0。 */
+    /* M1/M2/M4 回 DAR 5；M3/M6 走软件初始化回 DAR 0；没有绑定事件实例时 M5 回 DAR 5。 */
     for (uint8_t method = 1; method <= 6; method++) {
         uint8_t action_4300[9] = {0x07, 0x01, 0x05, 0x43, 0x00, method, 0x00, 0x00, 0x00};
         net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1297,16 +1307,29 @@ static void test_slave_class19_devmgr_dar(void** state) {
         assert_int_equal(run_slave_apdu(action_4300, sizeof(action_4300), &src, NULL, out), 0);
         decode_payload(out, &payload, &svc);
         assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-        uint8_t want_dar = (method == 3 || method == 5 || method == 6)
+        uint8_t want_dar = (method == 3 || method == 6)
                                ? DLT698_DAR_SUCCESS
                                : DLT698_DAR_OBJECT_CLASS_MISMATCH;
         assert_int_equal(payload[4], want_dar);
         net_buf_unref(out);
     }
 
+    /* M5 参数非 NULL -> DAR 7。 */
+    static const uint8_t action_4300_m5_non_null[] = {0x07, 0x01, 0x05, 0x43, 0x00, 0x05,
+                                                      0x00, 0x11, 0x00, 0x00};
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(
+        run_slave_apdu(action_4300_m5_non_null, sizeof(action_4300_m5_non_null), &src, NULL, out),
+        0);
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_ACTION_RES);
+    assert_int_equal(payload[4], DLT698_DAR_TYPE_MISMATCH);
+    net_buf_unref(out);
+
     static const uint8_t action_4300_7[] = {0x07, 0x01, 0x05, 0x43, 0x00,
                                             0x07, 0x00, 0x00, 0x00};
-    net_buf_t* out = net_buf_alloc(&pool, 0);
+    out = net_buf_alloc(&pool, 0);
     assert_non_null(out);
     assert_int_equal(run_slave_apdu(action_4300_7, sizeof(action_4300_7), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
@@ -1346,6 +1369,16 @@ static void test_slave_class19_devmgr_dar(void** state) {
     out = net_buf_alloc(&pool, 0);
     assert_non_null(out);
     assert_int_equal(run_slave_apdu(set_4300_a2, sizeof(set_4300_a2), &src, NULL, out), 0);
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_SET_RES);
+    assert_int_equal(payload[4], DLT698_DAR_DENIED);
+
+    /* A6 已暴露但只读：SET 仍被 ACL 拒为 DAR 3。 */
+    static const uint8_t set_4300_a6[] = {0x06, 0x01, 0x05, 0x43, 0x00,
+                                          0x06, 0x00, 0x09, 0x00, 0x00};
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(run_slave_apdu(set_4300_a6, sizeof(set_4300_a6), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_SET_RES);
     assert_int_equal(payload[4], DLT698_DAR_DENIED);
@@ -1637,7 +1670,7 @@ static void test_slave_class23_group_dar(void** state) {
 
     uint8_t* payload = NULL;
     uint8_t svc = 0;
-    /* M1/M2 回 DAR 5；M3/M4 空参回 DAR 7；M5 清空回 DAR 0。 */
+    /* M1 NULL 清空回 DAR 0；M2 无产品语义回 DAR 5；M3/M4/M5 空参形状错回 DAR 7。 */
     for (uint8_t method = 1; method <= 5; method++) {
         uint8_t action_2301[9] = {0x07, 0x01, 0x05, 0x23, 0x01, method, 0x00, 0x00, 0x00};
         net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1645,10 +1678,10 @@ static void test_slave_class23_group_dar(void** state) {
         assert_int_equal(run_slave_apdu(action_2301, sizeof(action_2301), &src, NULL, out), 0);
         decode_payload(out, &payload, &svc);
         assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-        uint8_t want_dar = (method == 5)
+        uint8_t want_dar = (method == 1)
                                ? DLT698_DAR_SUCCESS
-                               : (method == 3 || method == 4) ? DLT698_DAR_TYPE_MISMATCH
-                                                              : DLT698_DAR_OBJECT_CLASS_MISMATCH;
+                               : (method == 2) ? DLT698_DAR_OBJECT_CLASS_MISMATCH
+                                               : DLT698_DAR_TYPE_MISMATCH;
         assert_int_equal(payload[4], want_dar);
         net_buf_unref(out);
     }

@@ -36,6 +36,7 @@ add_library(dcu_app_lib STATIC
     dcu_698_harmonic.c
     dcu_power_quality.c
     dcu_698_group.c
+    dcu_698_group_axdr.c
     dcu_698_comm.c
     dcu_698_report.c
     dcu_router.c

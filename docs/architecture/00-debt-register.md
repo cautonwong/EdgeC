@@ -12,10 +12,10 @@
 
 | 编号 | 问题 | 为什么先处理 |
 |---|---|---|
-| D-49 | 仓库历史仍含 PEM 私钥；工作树已清理、PEM 门禁已加 | 历史处理与发布签名轮换待 operator |
+| D-49 | 【部分完成/风险接受 2026-11-30】仓库历史仍含 PEM 私钥；工作树已清理、PEM 门禁已加 | operator 决定不做历史重写与签名轮换，接受当前状态 |
 | D-51 | 【已修 2026-11-30，IEMS 审计批 e86abf4d】IEMS 消防三级倒计时为空体，接线后会立即喷放 | interlock 仍未接产品 tick，属潜伏安全缺陷；倒计时已修 |
 | D-31 | 设备 REST 无身份，OpenAPI 多数路径只有 mock 实现 | 安全与契约同时失真，前端绿灯不代表设备可用 |
-| D-33 | 应用平台半成品，目标产品错位 | 决定后续投入方向，必须先做产品决策 |
+| D-33 | 【决策已定 2026-11-30】应用平台半成品，目标产品为 DCU 与 IEMS 双产品 | 投入方向已定（双产品）；实现（注册表事务、ABI、双产品接线）待推进 |
 | D-44 | 产品域部分未接线或演示态 | 质量证据覆盖的是产品不运行的代码 |
 | D-07 | 死目标与演示物进入交付 | 交付面与构建时间被无价值代码占用 |
 | D-05 | 测点映射三套加 `idx = tag_id` 回退 | 静默槽位冲突，数据面错误难定位 |
@@ -29,7 +29,7 @@
 |---|---|---|---|---|
 | D-01 | high | 【已修复 2026-11-30，PLAT-03 merge `3996c78e`】`EDGEC_PRODUCT` 按 `cmd/*/prj.conf` 选择产品，`CONF_FILE` 默认 `cmd/<p>/prj.conf`（显式优先），只加入选中 `cmd` 子目录 | `CMakeLists.txt:4-16`、`:68-74`、`:289-307`；commit `c2b453ac`；验证：`-DEDGEC_PRODUCT=iems/dcu` configure+build、bogus 值 configure 失败 | 残余：单产品仍编译全部共享模块/平台工具；产品模式不含测试 |
 | D-02 | medium | 【已修复 2026-11-30，PLAT-12 merge `f961547e`（code `4ae4c5c8`，evidence `25893e41`）】`build.sh` 已改用 `ENABLE_WEB_BUILD`；cmocka 的 `find_package` 移入默认测试分支（`CMakeLists.txt:307`），单产品模式不要求；CI 的 `ENABLE_UI` 已改 `ENABLE_WEB_BUILD` | `build.sh:10,16-18,38-45,49-51,63`；`CMakeLists.txt:307`；`.github/workflows/ci.yml:327`；commits `b09d5dcc`、`4ae4c5c8`；验证：默认 `./build.sh` exit 0、单产品 `CMAKE_DISABLE_FIND_PACKAGE_cmocka=ON` configure rc=0、默认同 disable rc=1、441 ctest 全绿 | 默认全产品构建仍要求 cmocka（测试需要），刻意保留；单产品/生产构建不要求 |
-| D-03 | medium | 安装规则不一致：只有 DCU 用 `install_edge_product`，IEMS 直接装二进制，SmartBox 无安装规则 | `cmd/dcu/CMakeLists.txt:131`；`cmd/iems/CMakeLists.txt:173`、`:202`；`cmd/smart_box/CMakeLists.txt` | 打包产物不一致 |
+| D-03 | medium | 安装规则不一致：只有 DCU 用 `install_edge_product`，IEMS 直接装二进制，SmartBox 无安装规则 | `cmd/dcu/CMakeLists.txt:133`；`cmd/iems/CMakeLists.txt:173`、`:202`；`cmd/smart_box/CMakeLists.txt` | 打包产物不一致 |
 | D-04 | medium | 运行路径硬编码，仓库无 systemd 单元 | `cmd/dcu/main.c:96`；`cmd/iems/iems_app_runtime.c:160`、`:171-174`；`adapters/linux_platform/src/edge_launcher_client.c:43` | 部署不可移植；监督方式只有目标态文档 |
 | D-07 | high | 死目标与演示物：`edge_algo_stream`、`edge_security_policy` 无生产链接消费者；`nexus_lab` 安装到 bin；smoke 脚本引用不存在的 `device_simulator` | `adapters/stream_algo/CMakeLists.txt`；`modules/edge_security_policy/CMakeLists.txt`；`cmd/nexus_lab/CMakeLists.txt:16`；`scripts/smoke_test.sh:6` | 构建与交付混入无消费者代码 |
 | D-08 | high | foundation 声明只用标准库，但 `edge_log` 链接 zlog、`edge_netbuf` 链接 libuv；组合根 `calloc` DataHub 却声称运行时零分配 | `foundation/CMakeLists.txt:1`、`:17-21`、`:65-69`；`modules/edge_bootstrap/src/edge_composition_root.c:112`、`:221` | 纯度与零分配声明不可信，二开裁剪困难 |
@@ -43,7 +43,7 @@
 | D-43 | high | 698 对象表、ACL、参数白名单三张表手工同步；文档计数 136/131 与 132/126 并存，代码与测试是 155/150 | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`、`:232-236`；`dcu_698_param.h:24-30`；`tests/test_dcu_698_object_model.c:109`；`tests/test_dcu_698_appconn.c:39` | 改一处漏两处；审计口径不一致 |
 | D-44 | blocker | 产品域部分未接线或演示态：DCU 线损、负荷控制、电能质量等仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、`write_enable` 默认 false 且无产品调用者、BESS 聚合未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合；SmartBox 节点从未创建；产品链接 `edge_power`、`edge_battery` 但定向扫描未发现调用（需 nm 确认） | `cmd/dcu/dcu_topology_lineloss.c`；`cmd/iems/iems_app_lifecycle.c:44-70`；`cmd/iems/iems_node.c:33`、`:576`；`cmd/iems/iems_bess_aggregate.c:109`；`cmd/smart_box/main.c:43`；`tests/test_smartbox_node.c:38` | 质量证据与真实产品行为脱节 |
 | D-45 | high | 三个组合根职责过重；`edge_bootstrap` 成第二个聚合器；产品复制链接列表 | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:389-581`；`cmd/smart_box/main.c:43-66`；`modules/edge_bootstrap/CMakeLists.txt:22-33`；`cmd/iems/CMakeLists.txt:150-172` | 产品隔离与二开 onboarding 受阻 |
-| D-48 | medium | 三产品都链接 `edge_power`、`edge_battery`；对 `edge_power_`、`edge_battery_`、`battery_thermal_`、`algo_battery_`、`vsg_controller_`、`facility_` 在 `cmd/` 定向扫描未发现调用，零调用仍需 nm 或链接图确认 | `cmd/dcu/CMakeLists.txt:83-97`；`cmd/iems/CMakeLists.txt:121-140`；`cmd/smart_box/CMakeLists.txt:25-39` | 疑似构建体积与依赖面虚增 |
+| D-48 | medium | 三产品都链接 `edge_power`、`edge_battery`；对 `edge_power_`、`edge_battery_`、`battery_thermal_`、`algo_battery_`、`vsg_controller_`、`facility_` 在 `cmd/` 定向扫描未发现调用，零调用仍需 nm 或链接图确认 | `cmd/dcu/CMakeLists.txt:85-104`；`cmd/iems/CMakeLists.txt:121-140`；`cmd/smart_box/CMakeLists.txt:25-39` | 疑似构建体积与依赖面虚增 |
 
 ## 5. 数据面
 
@@ -86,7 +86,7 @@
 |---|---|---|---|---|
 | D-31 | blocker | 设备 REST 无认证、会话、CSRF、TLS；OpenAPI 50 路径多数只有 mock 实现。设备侧有 `system/time`、`actor/set`、`io/raw` 等真实路由 | `adapters/rest_api/src/rest_server.c:879-957`；`web/openapi/core.yaml`；`web/mock-server/server.mjs` | 设备管理面裸露；前端绿灯不代表设备可用 |
 | D-32 | high | 三套响应 envelope；六个 API 面（C REST、UDS、Go edge-api、Go smart-box、mock、静态） | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` | 客户端要写多套适配 |
-| D-33 | blocker | 应用平台半成品：设计说 DCU 是 P0，代码只在 IEMS；注册表事务非原子；ABI 无协商 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` | 投入方向未定，继续建会放大返工 |
+| D-33 | blocker | 【决策已定 2026-11-30：DCU 与 IEMS 都是目标产品（operator，ADR-0012 决策 1 已修订）；实现待推进】应用平台半成品：原设计只把 DCU 定为 P0，代码只在 IEMS；注册表事务非原子；ABI 无协商 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` | 投入方向已定（双产品）；实现仍待推进，继续建仍会放大返工 |
 | D-34 | high | 两套 WASM 栈；独立 MCP 守护进程的 DataHub 无生产者 | `modules/edge_stream/src/wasm_runtime/wasm_mgr.c:170-342`；`cmd/app-host/main.c:205`；`cmd/edge_mcp_server/main.c:86-88` | 两套 ABI 与错误模型；MCP 守护进程空转 |
 | D-35 | medium | Go 网关注册无认证；`p2p`、`twin`、`webrtc`、`logger` 无命令行导入者 | `go/cmd/edge-gateway/main.go:44-53`、`:128`、`:320`；`go/internal/` | 开发件进入生产代码树 |
 | D-36 | medium | Web 依赖声明与安装版本不一致；core 缺 `tsconfig.json`（不存在）；SmartBox 绕过注册表 | `web/core/package.json:12-16`；`web/products/smart_box/src/main.ts:1-6` | 构建不可复现；产品差异失控 |
@@ -111,7 +111,7 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-49 | high | 【部分完成 2026-11-30：工作树私钥已删，PEM 门禁已加；历史清洗与发布签名轮换待 operator】仓库历史仍含测试/开发用 PEM 私钥 | 已删 `keys/edgec_signing_private.pem`（commit `287081fc`，merge `fce3fd65`）；`git ls-files keys` 现仅 `edgec_signing_public.pem`；历史提交 `cac62df7` 与远端历史仍含私钥；门禁见 D-50 | 信任链暴露风险仍取决于历史密钥是否用于发布签名；剩余动作：历史处理结论 + operator 轮换 |
+| D-49 | high | 【部分完成/风险接受 2026-11-30：工作树私钥已删，PEM 门禁已加；operator 决定不做历史重写与发布签名轮换，接受当前状态】仓库历史仍含测试/开发用 PEM 私钥 | 已删 `keys/edgec_signing_private.pem`（commit `287081fc`，merge `fce3fd65`）；`git ls-files keys` 现仅 `edgec_signing_public.pem`；历史提交 `cac62df7` 与远端历史仍含私钥；门禁见 D-50 | 信任链暴露风险仍取决于历史密钥是否用于发布签名；历史处理与轮换已由 operator 决定不做（2026-11-30，风险接受） |
 | D-50 | high | 【已修复 2026-11-30，PLAT-01 merge `fce3fd65`】明文密钥门禁已扫描 PEM 等扩展并识别私钥头 | `ci/scripts/check_plaintext_secrets.py:40`（`PEM_SUFFIXES`）、`:41`（`PEM_PRIVATE`）；`run_guard_selftest.py:1063-1068` 坏夹具 `keys/leaked_private.pem`；commit `287081fc`；验证：`python3 ci/scripts/check_plaintext_secrets.py --root .` 扫描 661 文件 rc=0 | 私钥类文件不再绕过门禁；历史密钥问题归 D-49 |
 | D-51 | high | 【已修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS 消防三级倒计时为空体，随后立即置喷放标志；interlock 目前只被测试调用，未接产品 tick | `cmd/iems/iems_fire_safety_interlock.c:36-42`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88` | 接线后会跳过疏散倒计时直接喷放 |
 | D-52 | high | 【已修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS MQTT 下行帧无应用层身份与命令幂等；现要求 token + 命令 ID，未配置 token 全拒；TLS/签名/轮换不在本单 | `cmd/iems/iems_north_adapter.c:169-238` | 任意可发布到 topic 的客户端可重放或下发写命令 |
@@ -120,7 +120,7 @@
 | D-55 | high | 【已修复 2026-11-30，PLAT-13 merge `c5a16cae`（code `d50b0b9a`，evidence `8eccc75d`）】`io_executor` 启动路径不再同步 `getaddrinfo`/`poll(...,1000)`：同步 TCP create 只接受数字 IPv4，非阻塞 connect + 单次 poll(0)，非瞬时连通 fail-fast 转异步端口 | `adapters/linux_platform/src/io_executor_linux.c:688-735`；`tests/test_io_executor.c:999-1056`；`docs/evidence/PLAT-13/verify.md`（baseline 1001.42ms → 0.29ms，timer 10.38ms） | 同步 create 对慢/远端对端和 hostname fail-fast（EINPROGRESS/EINVAL）；hostname 必须先解析为数字 IPv4，再走同步/异步端口；async 不解析域名 |
 | D-56 | low | `modules/edge_io/src` 有五个一行墓碑文件，其中四个与 `cmd/dcu` 同名；它们是 `/workspaces/...` 注释，不是模块 | `modules/edge_io/src/dcu_poller.c`、`modules/edge_io/src/dcu_dynamic_poller.c`、`modules/edge_io/src/dcu_inventory.c`、`modules/edge_io/src/dcu_router.c`、`modules/edge_io/src/dcu_storage.c`；`wc -l` 均为 1 | 死文件与绝对路径污染源码树 |
 | D-57 | medium | 9 个 DataHub 桥接适配器；另有 4 处隐藏全局状态，分布在 bridges、edge_ports 与 io_drivers | `adapters/datahub_bridges/src` 9 个 `.c`；`north_source_datahub_adapter.c:16`、`adapters/edge_ports/src/edge_port_adapters.c:84`、`adapters/io_drivers/src/driver_manager.c:53`、`adapters/io_drivers/src/modbus_tcp_driver.c:50` | 多实例隔离与数据竞争风险 |
-| D-58 | medium | 【部分完成 2026-11-30】构建越权副作用已修（PLAT-03）；open62541 `tests/`+`examples/` 已裁并合入（PLAT-06 merge `5545d313`，code `51ddffb5`，evidence `143cefcb`）；`.local` 低风险裁剪已合入（PLAT-11 merge `594f0666`）；Python bootstrap 未做；SBOM 已补到 12 组件，3 项版本漂移待 re-pin | `build.sh:38-45`（`/data/apps` 仅 `--with-wasm-apps`）；PLAT-03 merge `3996c78e`；审计报告 `/home/edge/migration/plat-05-d58-supply-chain-audit.md`；PLAT-06 merge `5545d313`（code `51ddffb5`，evidence `143cefcb`；1760 文件、29M→15M，doc/ 保留）；PLAT-11 merge `594f0666`（code `db0ebb7f`，evidence `07f0a1ae`；.local 49M→39M、tracked 1660→581，J 组 hold）、SBOM 已补到 12 组件（PLAT-07 merge `0d092f36`），cmocka/cyclonedds 已 re-pin（PLAT-09 `5b8658d5`），cjson/libuv/zlog 三项漂移待 re-pin、`requirements.txt` 15 包未锁 | 供应链仍不可完整审计；最小构建仍被 10 个顶级 `find_package` 绑死（cmocka 已移出到默认测试分支）；剩余步骤见审计报告第 8 节 |
+| D-58 | medium | 【部分完成 2026-11-30】构建越权副作用已修（PLAT-03）；open62541 `tests/`+`examples/` 已裁并合入（PLAT-06 merge `5545d313`，code `51ddffb5`，evidence `143cefcb`）；`.local` 低风险裁剪已合入（PLAT-11 merge `594f0666`）；`.local` J 组（libzlog.a/paho3c/libcurl.la）已裁并合入（PLAT-15 merge `f0e92fd6`）；Python bootstrap 已锁并带哈希（PLAT-16 merge `6157b735`）；SBOM 已补到 12 组件，3 项版本漂移待 re-pin | `build.sh:38-45`（`/data/apps` 仅 `--with-wasm-apps`）；PLAT-03 merge `3996c78e`；审计报告 `/home/edge/migration/plat-05-d58-supply-chain-audit.md`；PLAT-06 merge `5545d313`（code `51ddffb5`，evidence `143cefcb`；1760 文件、29M→15M，doc/ 保留）；PLAT-11 merge `594f0666`（code `db0ebb7f`，evidence `07f0a1ae`；.local 49M→39M、tracked 1660→581）；PLAT-15 merge `f0e92fd6`（code `fb12dd03`，evidence `a1986fd3`；J 组 6 文件删除、tracked 581→575、39M→38M）；PLAT-16 merge `6157b735`（code `cf8f40c5`，evidence `cf8f40c5`；33 锁包、`--require-hashes`、check_python_lock 正反夹具）、SBOM 已补到 12 组件（PLAT-07 merge `0d092f36`），cmocka/cyclonedds 已 re-pin（PLAT-09 `5b8658d5`），cjson/libuv/zlog 三项漂移待 re-pin、`requirements.txt` 顶层 15 包经 `requirements.lock` 全固定+sha256（PLAT-16 merge `6157b735`） | 供应链仍不可完整审计；最小构建仍被 10 个顶级 `find_package` 绑死（cmocka 已移出到默认测试分支）；剩余步骤见审计报告第 8 节 |
 | D-59 | medium | `edge_core` 至少有 7 套未接主循环的调度器；`edge_stream` 放了产品专用 WASM 代码 | `edge_edf_scheduler.c`、`edge_rms_scheduler.c`、`edge_pcp_mutex.c`、`edge_mixed_criticality.c`、`edge_swarm_offload.c`、`edge_thermal_scheduler.c`、`edge_tmr_voter.c`；`rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` | 核心包被未使用代码与产品代码污染 |
 | D-60 | high | 【部分修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite。accept 与 destroy 已修；鉴权在主循环，clean p99 0.37ms，测量后无生产改动 | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:27-34` | accept 路径卡 20 ms；teardown 延迟；每次 IPC 请求被鉴权拖慢 |
 | D-61 | medium | 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载 | `cmd/iems/iems_alarm_registry.h:78`；`rg iems_alarm_registry_load cmd/iems` 无产品调用者 | 死类型占设计面；若接线会带来大块内存 |

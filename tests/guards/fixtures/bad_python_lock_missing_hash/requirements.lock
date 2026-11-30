@@ -1,0 +1,5 @@
+libfoo==1.0.0 \
+    --hash=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    # via -r requirements.txt
+libbar==2.0.0
+    # via -r requirements.txt

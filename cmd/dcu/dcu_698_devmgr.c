@@ -108,7 +108,7 @@ static int _encode_a4_prod_date(const dcu_devmgr_info_t *info, uint8_t *buf, siz
     return 0;
 }
 
-static int _encode_a5_protocols(const dcu_devmgr_info_t *info, uint8_t *buf, size_t cap,
+static int _encode_a6_protocols(const dcu_devmgr_info_t *info, uint8_t *buf, size_t cap,
                                 size_t *off) {
     uint8_t count = info->protocol_count;
     if (count > DCU_DEVMGR_MAX_PROTOCOLS) count = DCU_DEVMGR_MAX_PROTOCOLS;
@@ -142,7 +142,10 @@ int dcu_698_devmgr_encode_attr(uint8_t attr_id, uint8_t *buf, size_t cap, size_t
             rc = _encode_a4_prod_date(info, buf, cap, &off);
             break;
         case 5:
-            rc = _encode_a5_protocols(info, buf, cap, &off);
+            /* 表178 A5 子设备列表：产品没有子设备来源，DAR 5；不返回空数组。 */
+            return EDGE_SLAVE_SRC_CLASS_MISMATCH;
+        case 6:
+            rc = _encode_a6_protocols(info, buf, cap, &off);
             break;
         default:
             return EDGE_SLAVE_SRC_UNDEFINED;
