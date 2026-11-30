@@ -11,7 +11,7 @@ void iems_fire_interlock_init(iems_fire_safety_interlock_t* fire) {
     if (!fire) return;
     memset(fire, 0, sizeof(iems_fire_safety_interlock_t));
     fire->current_stage = FIRE_STAGE_NORMAL;
-    fire->release_countdown_s = 30;  // 30s 撤离倒计时
+    fire->release_countdown_s = 30.0;  // 30s 撤离倒计时
 }
 
 int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, double h2,
@@ -33,13 +33,13 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
         fire->is_fire_damper_closed = true;
         fire->is_ventilation_fan_on = false;  // Stop fan to prevent oxygen supply
 
-        if (fire->release_countdown_s > 0) {
-            double step = (dt_s > 0.0) ? dt_s : 0.1;
-            if (fire->release_countdown_s > (uint32_t)step) {
-                // Countdown in progress
-            }
+        double step = (dt_s > 0.0) ? dt_s : 0.1;
+        if (fire->release_countdown_s > step) {
+            fire->release_countdown_s -= step;
+        } else {
+            fire->release_countdown_s = 0.0;
+            fire->is_gas_released = true;
         }
-        fire->is_gas_released = true;
     }
     // Stage 2 Check: Single Strong Confirmation (Smoke or Heavy Gas)
     else if (smoke || co > 50.0 || h2 > 500.0 || temp > 55.0 || water) {
@@ -50,6 +50,7 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
         fire->is_fire_damper_closed = true;
         fire->is_ventilation_fan_on = false;
         fire->is_gas_released = false;
+        fire->release_countdown_s = 30.0;
     }
     // Stage 1 Check: Early Warning (Trace Gas Detection)
     else if (co > 30.0 || h2 > 100.0 || temp > 45.0) {
@@ -60,6 +61,7 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
         fire->is_pcs_emergency_stop = false;
         fire->is_hv_breaker_tripped = false;
         fire->is_gas_released = false;
+        fire->release_countdown_s = 30.0;
     }
     // Normal Stage
     else {
@@ -70,7 +72,7 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
         fire->is_pcs_emergency_stop = false;
         fire->is_hv_breaker_tripped = false;
         fire->is_gas_released = false;
-        fire->release_countdown_s = 30;
+        fire->release_countdown_s = 30.0;
     }
 
     return 0;

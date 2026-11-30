@@ -492,6 +492,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_sbom_links.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_links.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_links"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_links"),
+        "arg_flag": "--root",
+        "expect_bad": "libmystery.a"
+    },
+    {
         "guard_name": "check_exemptions.py",
         "script": os.path.join(SCRIPTS_DIR, "check_exemptions.py"),
         "good_target": os.path.join(REPO_ROOT, "ci", "exemptions.json"),

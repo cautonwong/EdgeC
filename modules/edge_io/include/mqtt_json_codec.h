@@ -12,7 +12,10 @@
  *
  * ## 下行约定
  *
- * 载荷：`{"p":"<metric 名>","v":<数值>}`（键顺序无关，允许空白）
+ * 旧载荷（SmartBox/DCU 只读路径）：`{"p":"<metric 名>","v":<数值>}`（键顺序无关，
+ * 允许空白）。IEMS 控制下行必须带应用层身份与命令 ID：
+ * `{"p":"<metric 名>","v":<数值>,"id":"<命令 ID>","token":"<token>"}`，
+ * 缺 id/token 或二者为空都判错；token 是否放行由产品按配置判断。
  * 主题：由北向地址模板决定，编排层不解析
  */
 
@@ -40,6 +43,26 @@ extern "C" {
  */
 int mqtt_json_decode_downlink(const uint8_t *payload, size_t len, char *name, size_t name_sz,
                               double *value);
+
+#define MQTT_DOWNLINK_NAME_MAX 64
+#define MQTT_DOWNLINK_ID_MAX 64
+#define MQTT_DOWNLINK_TOKEN_MAX 64
+
+/** 一条带应用层身份的下行命令。id/token 只是解析结果，放行策略属于产品。 */
+typedef struct {
+    char name[MQTT_DOWNLINK_NAME_MAX];
+    double value;
+    char id[MQTT_DOWNLINK_ID_MAX];
+    char token[MQTT_DOWNLINK_TOKEN_MAX];
+} mqtt_downlink_cmd_t;
+
+/**
+ * @brief 严格解析 `{"p","v","id","token"}`：四个字段齐全，id/token 为非空字符串。
+ *
+ * 旧 `{p,v}` 帧、缺字段、空 id/token、非字符串 id/token 一律返回 <0，且不写 out。
+ * 成功时有 id/token 才写出 —— 半解析的结果比失败更难查。
+ */
+int mqtt_json_decode_downlink_cmd(const uint8_t *payload, size_t len, mqtt_downlink_cmd_t *out);
 
 #ifdef __cplusplus
 }
