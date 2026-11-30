@@ -330,30 +330,40 @@ func runHelper(t *testing.T, bin string, args ...string) string {
 // header and pipe_msg_t slot were written by C using the real header.
 func TestGoReadsCWrittenSegment(t *testing.T) {
 	helper := buildCrossLanguageHelper(t)
-	name := shmTestName(t)
-	removeShm(t, name)
-	out := runHelper(t, helper, "create", name, "8", "7", "42.5", "424242")
-	t.Logf("C create: %s", out)
+	// Capacity 0 accepts the segment's recorded capacity, which is what
+	// consumers of the real DataHub must do (IEMS creates 135168 slots).
+	for _, capacity := range []uint32{8, 4096} {
+		t.Run(fmt.Sprintf("capacity_%d", capacity), func(t *testing.T) {
+			name := shmTestName(t)
+			removeShm(t, name)
+			out := runHelper(t, helper, "create", name, fmt.Sprint(capacity), "7", "42.5", "424242")
+			t.Logf("C create: %s", out)
 
-	m, err := OpenShadowMatrix(name, 8)
-	if err != nil {
-		t.Fatalf("Go attach to C segment: %v", err)
-	}
-	defer m.Close()
+			m, err := OpenShadowMatrix(name, 0)
+			if err != nil {
+				t.Fatalf("Go attach to C segment: %v", err)
+			}
+			defer m.Close()
+			if m.header.Capacity != capacity || uint32(len(m.data)) != capacity {
+				t.Fatalf("attached capacity = header %d / data %d, want %d",
+					m.header.Capacity, len(m.data), capacity)
+			}
 
-	msg, err := m.ReadTag(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if msg.TagID != 7 || msg.DeviceID != 9 || msg.Quality != 2 || msg.Timestamp != 424242 {
-		t.Fatalf("C header fields = tag %d device %d quality %d ts %d, want 7/9/2/424242",
-			msg.TagID, msg.DeviceID, msg.Quality, msg.Timestamp)
-	}
-	if f, i := msg.Scalar(); f != 42.5 || i != -7 {
-		t.Fatalf("C payload = (%v, %v), want (42.5, -7)", f, i)
-	}
-	if m.header == nil || m.header.ABIVersion != ShmABIVersion || m.header.Generation == 0 {
-		t.Fatalf("attached header = %+v, want ABI %d with nonzero generation", m.header, ShmABIVersion)
+			msg, err := m.ReadTag(0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if msg.TagID != 7 || msg.DeviceID != 9 || msg.Quality != 2 || msg.Timestamp != 424242 {
+				t.Fatalf("C header fields = tag %d device %d quality %d ts %d, want 7/9/2/424242",
+					msg.TagID, msg.DeviceID, msg.Quality, msg.Timestamp)
+			}
+			if f, i := msg.Scalar(); f != 42.5 || i != -7 {
+				t.Fatalf("C payload = (%v, %v), want (42.5, -7)", f, i)
+			}
+			if m.header.ABIVersion != ShmABIVersion || m.header.Generation == 0 {
+				t.Fatalf("attached header = %+v, want ABI %d with nonzero generation", m.header, ShmABIVersion)
+			}
+		})
 	}
 }
 
