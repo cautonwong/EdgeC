@@ -20,12 +20,13 @@
 
 #define ETH_MASK {[BYTE(1)] = BIT(1) | BIT(2) | BIT(3) | BIT(4)}
 
-/* F001 M7 启动、M8 写块、M9 读块、M10 校验；激活/回滚方法号不广告，未注入 DFU 端口时如实回 DAR 5。 */
+/* F001 M7 启动、M8 写块、M9 读块、M10 软件比对（无 ESAM/软件镜像来源，如实回 DAR 5）；
+ * 激活/回滚方法号不广告，未注入 DFU 端口时如实回 DAR 5。 */
 static int _file_method(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
                         void *result) {
     (void)obj;
     const dcu_file_op_t *op = (const dcu_file_op_t *)param;
-    if (method_id == 10) return dcu_698_file_verify();
+    if (method_id == 10) return EDGE_SLAVE_SRC_CLASS_MISMATCH;
     if (!op) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     if (method_id == 7) return dcu_698_file_start(op->name, op->total, op->block, op->crc32);
     if (method_id == 8) return dcu_698_file_write_block(op->idx, op->data, op->len);
@@ -411,14 +412,14 @@ static dcu_698_object_t g_objects[] = {
     GROUP_ROW(OI_GROUP_LAST),
 #undef GROUP_ROW
 
-    /* F000/F001/F002：Class 18 文件传输。产品没有文件存储/DFU 激活/校验/回滚来源，
-     * 空掩码让 resolver 按类定义如实回 DAR 5；传输/校验/上传/下载方法没有处理器，
-     * 绝不接收分块、不校验、不激活、不回滚。 */
+    /* F000/F001/F002：Class 18 文件传输。F001 按表 A.11 提供 A2/A3/A4 与 M7..M10；
+     * M7/M8/M9 只操作内存会话（无持久文件存储），M10 无 ESAM/软件镜像来源回 DAR 5。
+     * F000/F002 空掩码：无来源的属性/方法由 resolver 按类定义如实回 DAR 5。 */
     {.oi = OI_FILE_FRAME, .class_id = IC_FILE_TRANSFER, .scope = DCU_OBJ_SINGLETON},
     {.oi = OI_FILE_CHUNK,
      .class_id = IC_FILE_TRANSFER,
      .scope = DCU_OBJ_SINGLETON,
-     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3)},
+     .attr_mask = {[BYTE(2)] = BIT(2) | BIT(3) | BIT(4)},
      .method = _file_method,
      .read_axdr = dcu_698_axdr_read_file,
      .action_axdr = dcu_698_axdr_action_file,

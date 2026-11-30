@@ -900,9 +900,24 @@ static int _req_slave_exchange(void *priv, void *session, const uint8_t *in, siz
 
         /* DAR 必须如实回：执行失败回 0（成功）就是"假成功"，主站会以为继电器动了。 */
         uint8_t dar = _dar_for_action_rc(rc);
+        const uint8_t *resp = NULL;
+        size_t resp_len = 0;
+        uint8_t action_resp[EDGE_SLAVE_ACTION_RESULT_MAX];
+        if (rc == 0 && src && src->action_result) {
+            size_t got = 0;
+            int result_rc =
+                src->action_result(src_ctx, omd, action_resp, sizeof(action_resp), &got);
+            if (result_rc != 0) {
+                /* 应答数据取不出来就不能回成功：按产品给的原因映射 DAR。 */
+                dar = _dar_for_action_rc(result_rc);
+            } else if (got > 0) {
+                resp = action_resp;
+                resp_len = got;
+            }
+        }
         dlt698_encode_action_response(&sa, piid, (uint16_t)(omd >> 16),
                                       (uint8_t)((omd >> 8) & 0xFF), (uint8_t)(omd & 0xFF), dar,
-                                      NULL, 0, out);
+                                      resp, resp_len, out);
         return 0;
     }
 

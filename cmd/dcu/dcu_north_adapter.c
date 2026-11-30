@@ -55,6 +55,11 @@ int dcu_north_resolve_scalar(void* ctx, uint32_t oad, const void* desc, size_t d
     return 0;
 }
 
+int dcu_north_action_result(void* ctx, uint32_t omd, uint8_t* buf, size_t cap, size_t* len) {
+    (void)ctx;
+    return dcu_698_axdr_take_action_result(omd, buf, cap, len);
+}
+
 int dcu_north_accept_action(void* ctx, uint32_t omd, const uint8_t* axdr, size_t axdr_len) {
     (void)ctx;
     uint16_t oi = (uint16_t)(omd >> 16);
@@ -115,6 +120,7 @@ void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t*
     static const edge_slave_source_ops_t src = {
         .resolve = dcu_north_resolve_scalar,
         .accept_action = dcu_north_accept_action,
+        .action_result = dcu_north_action_result,
         .resolve_axdr = dcu_north_resolve_axdr,
         .accept_axdr = dcu_north_accept_axdr,
         .object_list_oad = 0x44000200u,

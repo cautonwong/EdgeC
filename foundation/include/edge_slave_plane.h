@@ -38,6 +38,9 @@ extern "C" {
 /** Class 20 对象列表的对象数上限：产品对象表与驱动 ACL 存储共用一处，避免两处漂移。 */
 #define EDGE_SLAVE_ACL_MAX_OBJECTS 224u /* D1-21: operator 2026-11-24 removed the 60-entry cap */
 
+/** 单次 ACTION-Response 的 Data 上限；F001 M9 最大 262 B（结构 2 + 块头 3 + 256）。 */
+#define EDGE_SLAVE_ACTION_RESULT_MAX 512u
+
 /** 从站应答需要的一个点位取值 */
 typedef struct {
     double value;  /**< 工程值（已标定） */
@@ -139,6 +142,19 @@ typedef struct {
      * 失败时返回 `EDGE_SLAVE_SRC_*`，驱动据此映射 DAR（7/3/6/2）；**不许回 0**。
      */
     int (*accept_action)(void *ctx, uint32_t omd, const uint8_t *axdr, size_t axdr_len);
+
+    /**
+     * @brief 取一次 ACTION 的应答数据（可选端口）。
+     *
+     * 驱动只在 `accept_action` 返回 0 后调用一次，用于填写 ACTION-Response 的
+     * Data 字段。产品把 A-XDR 编码后的 Data 写进调用方缓冲（不含 Data OPTIONAL
+     * 标志字节）；`*len == 0` 表示本次方法没有返回数据，驱动按无 Data 编码。
+     * 返回非 0 表示产品取应答失败，驱动按失败 DAR 回，不伪装成功。
+     *
+     * 时序耦合：结果只在紧随 `accept_action` 的这一次调用内有效。未实现时为
+     * NULL，驱动按无 Data 编码；现有 `accept_action` 签名不变。
+     */
+    int (*action_result)(void *ctx, uint32_t omd, uint8_t *buf, size_t cap, size_t *len);
 
     /**
      * @brief 主动断开当前主站链路（协议定时器到期时用）。

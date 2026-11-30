@@ -115,7 +115,7 @@ static size_t _build_frame(uint8_t *out, const uint8_t *apdu, size_t apdu_len) {
 static void _exchange(const uint8_t *apdu, size_t apdu_len, uint8_t *backing, size_t backing_cap,
                       uint8_t *svc_out, uint8_t **payload_out, size_t *payload_len_out,
                       size_t *frame_len_out) {
-    uint8_t frame[256];
+    uint8_t frame[512];
     assert_true(apdu_len + 16 <= sizeof(frame));
     size_t flen = _build_frame(frame, apdu, apdu_len);
 
@@ -548,7 +548,7 @@ static void test_p4_class18_f001_standard_frames(void **state) {
     assert_int_equal(dar, DLT698_DAR_SUCCESS);
     assert_int_equal(dlen, 2u + 1u + 1u + 44u);
     assert_int_equal(data[3], 44u);
-    assert_memory_equal(data + 5, file + 256, 44u);
+    assert_memory_equal(data + 4, file + 256, 44u);
 
     /* M10 标准 structure(5) → DAR 5（无 ESAM/软件镜像来源）。 */
     uint8_t m10[32];
