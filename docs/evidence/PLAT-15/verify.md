@@ -65,16 +65,36 @@ links_rc=0
 
 `exp-build/build.ninja` 中 `libzlog.a`/`libpaho-mqtt3c.a`/`libcurl.la` 引用均为 0。
 
-## 5. 待办：全量验收（等 iems/dcu CPU 窗口）
+## 5. 全量验收（verifier 独立电池，分支 tip `fb12dd03`）
 
-1. worktree 内 `build-release`：干净 Release 全产品构建。
-2. `-DEDGEC_PRODUCT=iems` 单产品构建。
-3. 全量 ctest（排除 `app_platform_e2e`）。
-4. 构建后 `git status --porcelain` 为空。
-5. `check_sbom.py` / `check_sbom_links.py` 复跑（已在实验阶段 rc=0）。
+以下数字由 verifier 在 `/tmp/edgec-plat15`（worktree 内 `build-release`）独立执行，不是本 worktree 的运行结果：
+
+```text
+Release 全产品构建：1490/1490，exit 0
+check_build_warnings.py：rc=0（0 条债务）
+ctest --test-dir build-release -E '^app_platform_e2e$' -j4：441/441 passed, 0 failed
+run_guard_selftest.py：rc=0
+check_sbom.py：rc=0（12 组件）
+check_dependencies.py：rc=0
+check_sbom_links.py：rc=0（10 项链接集全部已声明）
+check_doc_references.py：rc=0
+构建后 git status --porcelain：空
+iems 单产品：configure Single-product mode rc=0；build 515/515，exit 0
+```
+
+链接集生成命令（在包含构建目录的仓库内）：
+
+```bash
+ninja -C build-release -t commands \
+  | grep -oE '\.local/[^ "]*/lib/[^ "]+\.(a|so(\.[0-9.]+)?)' \
+  | xargs -n1 basename | sort -u > build-release/linked-libs.txt
+python3 ci/scripts/check_sbom_links.py --root . --linked-libs build-release/linked-libs.txt
+```
+
+注意：不带 `--linked-libs` 时脚本读取 `<root>/linked-libs.txt`，仓库根没有该文件会 rc=1；上表使用生成文件。
 
 ## 6. 残余
 
 1. `PAHOMQTT_C_LIBRARY` 变为 NOTFOUND；当前无人使用同步 C 库。若未来需要，恢复 `libpaho-mqtt3c.a` 或改用 3a。
 2. `libzlog.a` 删除后仅保留 `.so`；若需要静态链接 zlog，需恢复并调整链接。
-3. 未跑全量构建/ctest；实验只覆盖 configure 与 edge_infra/mqtt_transport 链接路径。
+3. 全量构建/ctest 已由 verifier 独立电池在 `fb12dd03` 跑完（1490/1490、441/441）；本 worktree 的实验只覆盖 configure 与 edge_infra/mqtt_transport 链接路径。
