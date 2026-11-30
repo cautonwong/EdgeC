@@ -62,7 +62,7 @@
 
 ### 装配
 
-入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:389`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:16-40`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
+入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:404`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:16-40`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
 
 ### 聚合与策略
 
@@ -107,7 +107,7 @@ SOC 限制出现在四个地方：
 
 1. 节点硬编码 98/5（`cmd/iems/iems_node.c:376-380`）。
 2. BESS 聚合的可配置四点窗口（`cmd/iems/iems_bess_aggregate.c:109-195`）。
-3. 流参数 95/10（`cmd/iems/iems_app.c:171-173`、`modules/edge_stream/src/pipeline_loader.c:99-100`）。
+3. 流参数 95/10（`cmd/iems/iems_app.c:172-173`、`modules/edge_stream/src/pipeline_loader.c:99-100`）。
 4. SOC 保持策略的激活与停用（`cmd/iems/iems_strategy_host.c:87-93`）。
 
 一个不变量有四个真相源，调整一个就会与其余冲突。这属于 D-44 的核心部分。
@@ -170,7 +170,7 @@ SOC 限制出现在四个地方：
 | D-44 | 产品域部分未接线或演示态；不变量有多个真相源 | DCU 线损、负荷控制与电能质量仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、BESS 未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合；SmartBox 节点未创建 |
 | D-08 | 三套测点映射与 `idx = tag_id` 回退 | `cmd/dcu/dcu_router.c:14-37`；`iems_driver_adapter.c:425-432`；`smartbox_driver_adapter.c:82-90`；`datahub_shm.c:284-289` |
 | D-41 | SnF 只有 IEMS | `cmd/iems/iems_app.c:253-255`；`dcu_north_adapter.c:175`；`smartbox_north_adapter.c:98` |
-| D-45 | 三个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:389-581`；`cmd/smart_box/main.c:43-66` |
+| D-45 | 三个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:404-594`；`cmd/smart_box/main.c:43-66` |
 | D-51 | IEMS 消防三级倒计时为空体，接线后会立即喷放；当前未接产品 tick | `cmd/iems/iems_fire_safety_interlock.c:36-42`；`tests/test_iems_advanced_delivery.c:70` |
 | D-52 | IEMS MQTT 下行无鉴权、无幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 | D-53 | SmartBox 造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
