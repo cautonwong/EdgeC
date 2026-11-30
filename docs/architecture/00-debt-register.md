@@ -43,7 +43,7 @@
 | D-43 | high | 698 对象表、ACL、参数白名单三张表手工同步；文档计数 136/131 与 132/126 并存，代码与测试是 155/150 | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`、`:232-236`；`dcu_698_param.h:24-30`；`tests/test_dcu_698_object_model.c:109`；`tests/test_dcu_698_appconn.c:39` | 改一处漏两处；审计口径不一致 |
 | D-44 | blocker | 产品域部分未接线或演示态：DCU 线损、负荷控制、电能质量等仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、`write_enable` 默认 false 且无产品调用者、BESS 聚合未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合；SmartBox 节点从未创建；产品链接 `edge_power`、`edge_battery` 但定向扫描未发现调用（需 nm 确认） | `cmd/dcu/dcu_topology_lineloss.c`；`cmd/iems/iems_app_lifecycle.c:44-70`；`cmd/iems/iems_node.c:33`、`:576`；`cmd/iems/iems_bess_aggregate.c:109`；`cmd/smart_box/main.c:43`；`tests/test_smartbox_node.c:38` | 质量证据与真实产品行为脱节 |
 | D-45 | high | 三个组合根职责过重；`edge_bootstrap` 成第二个聚合器；产品复制链接列表 | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:389-581`；`cmd/smart_box/main.c:43-66`；`modules/edge_bootstrap/CMakeLists.txt:22-33`；`cmd/iems/CMakeLists.txt:150-172` | 产品隔离与二开 onboarding 受阻 |
-| D-48 | medium | 三产品都链接 `edge_power`、`edge_battery`；对 `edge_power_`、`edge_battery_`、`battery_thermal_`、`algo_battery_`、`vsg_controller_`、`facility_` 在 `cmd/` 定向扫描未发现调用，零调用仍需 nm 或链接图确认 | `cmd/dcu/CMakeLists.txt:85-104`；`cmd/iems/CMakeLists.txt:120-139`；`cmd/smart_box/CMakeLists.txt:25-39` | 疑似构建体积与依赖面虚增 |
+| D-48 | medium | 三产品都链接 `edge_power`、`edge_battery`；对 `edge_power_`、`edge_battery_`、`battery_thermal_`、`algo_battery_`、`vsg_controller_`、`facility_` 在 `cmd/` 定向扫描未发现调用，零调用仍需 nm 或链接图确认 | `cmd/dcu/CMakeLists.txt:85-104`；`cmd/iems/CMakeLists.txt:121-140`；`cmd/smart_box/CMakeLists.txt:25-39` | 疑似构建体积与依赖面虚增 |
 
 ## 5. 数据面
 

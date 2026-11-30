@@ -52,7 +52,12 @@ cmd/edge_mcp_server/main.c|184
 # 2026-11-29: cmd/iems/iems_app.c 593 -> 601；c17 功率包络加 8 行不可约接线（power_err 缓冲、
 #   apply 调用与 fail-closed 错误路径、PCS 包络镜像一行）；限额数学在 coordinator/envelope 模块。
 #   assemble 保持 < 200 行（SRP 门禁）。
-cmd/iems/iems_app.c|601
+# 2026-11-30: cmd/iems/iems_app.c 601 -> 620；P5-04a-1 告警目录启动接线（include、_load_startup_configs
+#   改收 cfg、一次 catalog load + 日志 + 只读 getter + 本 app 的 loaded 标志）。内存：3 MiB 字符串
+#   arena（3,145,728 B）+ sizeof(registry)=361,528 B 控制块，固定静态 BSS，无堆；真实 en_US
+#   3,499,146 B 文件经独立 4 MiB alarm source 读入（共享配置源仍 1 MiB）。
+#   P5-04b tag 映射/运行时 UNCHECKED。assemble 保持 < 200 行（SRP 门禁）。
+cmd/iems/iems_app.c|620
 cmd/iems/iems_north_listener.c|170
 # 2026-11-19: cmd/iems/iems_north_iec104.c 基线 203；IEC104 TCP 监听 + 从站 source ops 接线适配器。
 # 2026-11-22: cmd/iems/iems_north_iec104.c 203 -> 180；既有改动缩小了根，刷新基线（只降不升）。
@@ -66,7 +71,8 @@ cmd/iems/iems_southbound_adapter.c|216
 # 2026-11-19: cmd/iems/main.c 109 -> 111；stdout 行缓冲 (setvbuf _IOLBF)，裸 printf 状态行不再等下一次 flush 才落盘。
 # 2026-11-25: cmd/iems/main.c 111 -> 112；EDGE_CONFIG_DIR 在组合根读一次传入（P6-04b，空串由装配层当未设置）。
 # 2026-11-27: cmd/iems/main.c 112 -> 125；IEMS_REST_RAW_IO 只认 "1" 的解析函数与 shadow/raw 接线（P1-08a）。
-cmd/iems/main.c|125
+# 2026-11-30: cmd/iems/main.c 125 -> 126；IEMS_ALARM_LANG 在组合根读一次传入（P5-04a-1）。
+cmd/iems/main.c|126
 # 2026-11-16: 组合根忽略 SIGPIPE（+1 调用 +1 include），应用崩溃后的 IPC 写入不得打死网关。
 # 2026-11-21: DCU-D0-03 产品 stdout 行缓冲：所有产品组合根入口 setvbuf(_IOLBF)（mcp +1, nexus_lab +1, smart_box +2）。
 cmd/nexus_lab/main.c|157
