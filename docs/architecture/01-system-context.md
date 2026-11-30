@@ -44,7 +44,7 @@ Web UI 是静态资源，由产品安装到 `www/`。设备侧 HTTP 服务是手
 
 Go 代码是辅助面：
 
-- `go/cmd/edge-api-core` 读取 C DataHub 的共享内存，暴露 :8080 JSON API（`go/cmd/edge-api-core/main.go:620-628`）。
+- `go/cmd/edge-api-core` 读取 C DataHub 的共享内存，暴露 :8080 JSON API（`go/cmd/edge-api-core/main.go:623-629`）。
 - `go/cmd/smart-box-gateway` 是 SmartBox 专用网关，自带登录与 RBAC（`go/cmd/smart-box-gateway/main.go:134`、`:1191-1218`）。
 - `go/cmd/edge-gateway` 是开发态反向代理，注册接口没有认证（`go/cmd/edge-gateway/main.go:44-53`、`:128`、`:320`）。
 

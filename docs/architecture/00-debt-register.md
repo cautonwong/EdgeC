@@ -68,7 +68,7 @@
 | D-18 | high | DCU 控制帧在 `cmd` 内预拼，走 `raw_io`，回调 NULL；绕过驱动编码、缩放、元数据与响应校验 | `cmd/dcu/dcu_node.c:726-747`；`modules/edge_io/src/requests/req_raw_io.c:29-37` | 提交成功被当作执行成功 |
 | D-19 | high | `net_buf_alloc` 对正超时只等待一次就退出，无截止时间；owner 审计未实现，`reclaimed` 恒 0 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260`；`bus_orchestrator.c:197` | 池耗尽时立即失败；泄漏不可见 |
 | D-20 | blocker | 从站写 ACL 恒真 | `modules/edge_io/src/engines/slave_engine.c:38-42` | 从站层无逐点授权，写入依赖领域层兜底 |
-| D-06 | high | 协议 ID 门禁只检查名字前缀与声明；裸数字、控制码、A-XDR 类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-46`、`:56-71`；`foundation/include/dlt645_codec.h:14-19`；`adapters/io_drivers/src/driver_dlt698.h:12-17` | 协议知识回流到通用层 |
+| D-06 | high | 协议 ID 门禁只检查名字前缀与声明；裸数字、控制码、A-XDR 类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71`；`foundation/include/dlt645_codec.h:14-19`；`adapters/io_drivers/src/driver_dlt698.h:12-17` | 协议知识回流到通用层 |
 | D-21 | medium | CRC16 四处实现；Modbus RTU 与 TCP 解码重复；三套产品驱动表重复 | `modbus_codec.c:6`；`foundation/include/edge_common_types.h:28`；`modules/edge_mgmt/src/api/sniffer_ws.c:13`；`driver_radar_fmcw.c:7`；`modbus_rtu_driver.c:113-160`；`modbus_tcp_driver.c:118-160` | 修一处漏三处 |
 | D-22 | medium | 重试与退避没有模型；`max_retries` 未读；超时恢复窗口加倍占用总线 | `adapters/io_drivers/include/driver_manager.h:30`；`arbiter.c:181-190` | 弱链路吞吐低，错误恢复靠运气 |
 | D-23 | medium | 死代码与测试专用驱动混在产品树；`protocol_bridge` 提交 `req == NULL` 必被拒绝 | `driver_hotplug.c:47`；`protocol_bridge.c:57-66`、`:94`；`master_engine.c:199-214` | 阅读与维护成本 |
