@@ -1,0 +1,10 @@
+=== Mutation guards: 1 entries, build /tmp/dcu-AUDIT-05/build ===
+
+[MUTATION] DCU-AUDIT-05-terminal-slot-bind (cmd/dcu/dcu_node.c)
+  [mutate] cmd/dcu/dcu_node.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_node.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-AUDIT-05-terminal-slot-bind: red under mutation (rc=8), green after restore
+
+✅ [MUTATION_GUARDS] 1/1 guards sensitive, build refreshed

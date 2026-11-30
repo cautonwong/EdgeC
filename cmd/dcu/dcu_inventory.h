@@ -88,6 +88,9 @@ typedef struct {
     uint16_t count;
     uint32_t revision;  // 档案变更版本号：删除后又新增同数目不会变 count，靠它察觉
     uint32_t next_slot; // 下一个待分配的 slot_id（单调递增，耗尽后才回收）
+    /* 终端计量点绑定的表 slot；UINT32_MAX 表示未绑定。北向逻辑点号仍是 0：
+     * 档案清空后第一只重新加入的表、或绑定表删除后仍存活的最小 slot 表接任。 */
+    uint32_t terminal_slot;
     uint16_t next_config_seq;  // 下一个待分配的 6001 配置序号
 } dcu_inventory_t;
 
