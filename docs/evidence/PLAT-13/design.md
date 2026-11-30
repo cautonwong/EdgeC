@@ -2,7 +2,7 @@
 
 - 基线：`main@7a24cba4`
 - 分支：`plat/plat-13-io-executor`（worktree `/tmp/edgec-plat-13/wt`）
-- 状态：**仅分析/设计，未改代码**。推荐最小方案 B'（不改生命周期/所有权），待确认后实现与验收。
+- 状态：方案 B' 已实现并通过验收，结果见 `docs/evidence/PLAT-13/verify.md`。
 
 ## 1. 现状与证据
 
