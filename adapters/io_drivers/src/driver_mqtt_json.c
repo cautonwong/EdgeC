@@ -229,16 +229,23 @@ static int _read_number(_cur_t *c, double *out) {
     return 0;
 }
 
-int mqtt_json_decode_downlink(const uint8_t *payload, size_t len, char *name, size_t name_sz,
-                              double *value) {
+/* 旧/新下行共用一个解析体：require_identity 时 id/token 必填并写出。 */
+static int _decode_downlink(const uint8_t *payload, size_t len, char *name, size_t name_sz,
+                            double *value, char *id, size_t id_sz, char *token, size_t token_sz,
+                            bool require_identity) {
     if (!payload || !name || !value || name_sz == 0) return -1;
+    if (require_identity && (!id || !token || id_sz == 0 || token_sz == 0)) return -1;
 
     _cur_t c = {.p = (const char *)payload, .end = (const char *)payload + len};
 
     char tmp_name[64];
     tmp_name[0] = '\0';
     double tmp_value = 0.0;
-    bool got_name = false, got_value = false;
+    char tmp_id[64];
+    tmp_id[0] = '\0';
+    char tmp_token[64];
+    tmp_token[0] = '\0';
+    bool got_name = false, got_value = false, got_id = false, got_token = false;
 
     if (_expect(&c, '{') != 0) return -1;
 
@@ -256,6 +263,12 @@ int mqtt_json_decode_downlink(const uint8_t *payload, size_t len, char *name, si
         } else if (strcmp(key, "v") == 0) {
             if (_read_number(&c, &tmp_value) != 0) return -1;
             got_value = true;
+        } else if (id && strcmp(key, "id") == 0) {
+            if (_read_string(&c, tmp_id, sizeof(tmp_id)) != 0) return -1;
+            got_id = true;
+        } else if (token && strcmp(key, "token") == 0) {
+            if (_read_string(&c, tmp_token, sizeof(tmp_token)) != 0) return -1;
+            got_token = true;
         } else {
             /* 其它键：跳过值（只支持标量，嵌套对象直接判错） */
             _skip_ws(&c);
@@ -282,10 +295,26 @@ int mqtt_json_decode_downlink(const uint8_t *payload, size_t len, char *name, si
         return -1;
     }
 
-    /* 两个字段都齐了才写出去 —— 半解析的结果比失败更难查 */
+    /* 字段都齐了才写出去 —— 半解析的结果比失败更难查 */
     if (!got_name || !got_value) return -1;
     if (!_name_is_safe(tmp_name)) return -1;
+    if (require_identity) {
+        if (!got_id || !got_token || !tmp_id[0] || !tmp_token[0]) return -1;
+        snprintf(id, id_sz, "%s", tmp_id);
+        snprintf(token, token_sz, "%s", tmp_token);
+    }
     snprintf(name, name_sz, "%s", tmp_name);
     *value = tmp_value;
     return 0;
+}
+
+int mqtt_json_decode_downlink(const uint8_t *payload, size_t len, char *name, size_t name_sz,
+                              double *value) {
+    return _decode_downlink(payload, len, name, name_sz, value, NULL, 0, NULL, 0, false);
+}
+
+int mqtt_json_decode_downlink_cmd(const uint8_t *payload, size_t len, mqtt_downlink_cmd_t *out) {
+    if (!out) return -1;
+    return _decode_downlink(payload, len, out->name, sizeof(out->name), &out->value, out->id,
+                            sizeof(out->id), out->token, sizeof(out->token), true);
 }

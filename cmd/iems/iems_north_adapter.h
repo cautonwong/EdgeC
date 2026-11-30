@@ -2,6 +2,7 @@
 #define IEMS_NORTH_ADAPTER_H
 
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -39,23 +40,38 @@ extern "C" {
  * 失败回执：坏帧回 `ack.<tag_id>`（tag_id=0），未知点名/无唯一路由/提交失败带原
  * 点位名与 tag，ok=0；这些路径没有可登记的完成上下文，不会产生结果回执。
  *
+ * 应用层身份与幂等（IEMS-ARCH-D52）：IEMS 下行帧必须是
+ * `{"p":name,"v":value,"id":"...","token":"..."}`。token 与组合根从
+ * `IEMS_NORTH_DOWNLINK_TOKEN` 读入的 ctx->downlink_token 做常量时间比较；未配置
+ * （NULL/空）或不等即拒绝，回 `ack.0=0`，不解析点位、不提交。同一 id 在 60 s
+ * TTL 内重复投递只回 accepted、不再提交；重复帧回放首次提交的 accepted 结果。
+ * 拒绝与重复分别计入 ctx->downlink_rejected / downlink_duplicates。旧 `{p,v}` 帧
+ * 没有身份，默认拒绝；SmartBox/DCU 仍用旧解码器，不受影响。
+ *
  * PCS_CONTROL（c20）：auto 下北向/远程 8005 下行由 iems_node_apply_pcs_command
  * 以 IEMS_WRITE_DENIED_NOT_OWNER 拒绝并计数，不再进安全梯；8005 执行写只归
  * strategy sink。ControlMode/manual 落地后这里再按模式放行 manual/remote。
  *
- * 重复命令：{p,v} 帧没有命令 ID/序号，同一帧每收到一次就执行一次控制写并各回一次
- * accepted（与结果）回执；幂等由主站/上层负责（命令 ID 去重窗口见
- * NORTHBOUND_ARCHITECTURE N6-4）。
- *
- * 业务校验：除 PCS_CONTROL 外，{p,v} 下行按路由直接写点位，没有经过 accept()/聚合根
+ * 业务校验：除 PCS_CONTROL 外，下行按路由直接写点位，没有经过 accept()/聚合根
  * 方法，也没有 SOC 包络等业务校验；N6-2 的“字段 → 聚合根方法”映射仍待组合根补齐（见
  * docs/design/NORTHBOUND_ARCHITECTURE.md 的 N6-2 小节）。
  *
- * 写权限：下行当前没有写权限检查，任何能发布到该主题的客户端都能控点；鉴权矩阵
- * X-03a 另立，当前依赖 broker/网络 ACL。 */
+ * 写权限：应用层 token 只挡住没有凭证的发布者；持有 token 的客户端仍可控点。
+ * 签名/加密、broker 账号与 ACL、鉴权矩阵 X-03a 均不在本切片内。 */
 
 #define IEMS_NORTH_RESULT_SLOTS 16
 #define IEMS_NORTH_RESULT_NAME_MAX 64
+
+/* 下行命令幂等缓存：固定 64 槽、60 秒 TTL，满时淘汰最早到期项，不分配内存。 */
+#define IEMS_NORTH_CMD_CACHE_SLOTS 64
+#define IEMS_NORTH_CMD_ID_MAX 64
+#define IEMS_NORTH_CMD_TTL_US (60ULL * 1000ULL * 1000ULL)
+
+typedef struct {
+    char id[IEMS_NORTH_CMD_ID_MAX];
+    uint64_t expires_us; /* 0 = 空槽；否则为单调时钟到期时刻 */
+    bool accepted;       /* 首次提交结果，重复帧回放同一个 ack */
+} iems_north_cmd_slot_t;
 
 typedef struct iems_north_ctx_s {
     iems_node_t *node;
@@ -68,6 +84,12 @@ typedef struct iems_north_ctx_s {
     /* 控制写的路由：按 tag 反查目标设备，失败则拒绝，不再写死 bus 0 / 从站 1。 */
     int (*route_for_tag)(void *ctx, uint32_t tag_id, iems_device_route_t *route);
     void *route_ctx;
+    /* 应用层 token；组合根读 env 后填写，NULL/空 = fail-closed。初始化后只读。 */
+    const char *downlink_token;
+    /* 幂等缓存与计数只由 MQTT 下行回调线程访问（单客户端回调串行），不加锁。 */
+    iems_north_cmd_slot_t cmd_cache[IEMS_NORTH_CMD_CACHE_SLOTS];
+    uint32_t downlink_rejected;
+    uint32_t downlink_duplicates;
 } iems_north_ctx_t;
 
 /* 清空文件级在途结果槽并把 ctx->north 置 NULL。组合根在 northbound_mgr_stop 之前调用；
