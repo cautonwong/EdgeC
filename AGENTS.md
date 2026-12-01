@@ -85,6 +85,11 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 - 高频需求若必须改核心不变量或契约，先按 finding 记录并走只读白名单评审，不得顺手改。
 - 本节是判断类规则，无法由依赖图完全表达；可强制的依赖方向以现有确定性门禁为准，不在本文重复。
 
+### 存储与全量验证窗口（2026-12-01 operator）
+
+- 存储：worktree 根 `/home/power/worktrees/<name>`；build 根 `/var/tmp/edgec-build/<name>`（每 worktree 唯一，合入或验收后删除）；日志 `/home/power/worktrees/logs`。禁止在 `/home/edge` 建 scratch/worktree，禁止写 `/tmp`；`/home/edge/EdgeC` 只做正常 git 操作。
+- 全量验证改为每 6 小时窗口一次：窗口内容为 clean Release build（默认与 `-DCOVERAGE=ON` 各一次）、全量 ctest（排除 `app_platform_e2e`）、警告门、fanalyzer、`run_guard_selftest`、mutation manifest、arch/formal（`run_arch_gates.sh`）、SBOM/links、coverage、acceptance（有台架时）。窗口由 edgec-verifier 触发并串行执行（verifier 会话内 6 小时看门狗，load1<4 才启动）；窗口内其它会话避让构建。单任务只跑 focused 测试与相关守卫，不逐候选跑全量。日志写 `/home/power/worktrees/logs/full-ci/<UTC 时间戳>/`。
+
 ### 本仓库的确定性门禁（先查这些，别写文字规则）
 
 - 编译告警：`ci/scripts/check_build_warnings.py`（对 CI 等价 clean build 日志；仓库源文件任何 warning 失败）
