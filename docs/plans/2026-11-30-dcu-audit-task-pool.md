@@ -4,6 +4,8 @@
 状态（2026-12-01）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 已合并 main `e39d3494`（AUDIT 批完成）；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62 已合并 main `97f20f8e`；D-20 已合并 main `a7fcd689`；D-18 已合并 main `2ddf00af`（feat/dcu 已同步 `5663f6d9`）；D-18-tests 补轮 `5663f6d9` 已合并 main `5663f6d9`；D-43 实现 `dcu/D-43-tables-impl` `09a4fca6`（已合 main `5663f6d9`；候选待 edgec 电池）；D-56 `dcu/D-56-tombstones` `e44c2be7`（已合 main `5663f6d9`；候选待 edgec 电池）。
 顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02 → AUDIT-03 → AUDIT-04 → D-62 → D-20 → D-18 → D-43 → D-56。
 
+工作树与临时产物根（2026-12-01）：`/home/power/worktrees/`；`/tmp/dcu-*` 已迁移或删除，证据中的 `/tmp` 路径为历史。
+
 AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_appconn.c`，属串行冲突域，按顺序执行，不并行。若要并行，先抽一个只改对象模型/ACL 的共享接线单。
 
 决策（2026-11-30）：operator 拍板“跟标准修，缺源回 DAR 5”。AUDIT-02/03/04 按此执行；AUDIT-01 在 `dcu/AUDIT-01-decode-pool`，AUDIT-05 在 `dcu/AUDIT-05-slot0`。
@@ -14,7 +16,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | 修复 `dlt698_decode_data` 在线程池索引非零时拒绝合法数组 |
 | 类型 | bug |
-| 证据 | `foundation/src/protocol/dlt698_codec.c:805,826-829`；复现 `gdb -q -batch -x /tmp/audit-pool-gdb.txt ./build/tests/test_dlt698_axdr`，ARRAY(5) 后 ARRAY(60) 返回 -1；审计 §3 P0-1 |
+| 证据 | `foundation/src/protocol/dlt698_codec.c:805,826-829`；复现 `gdb -q -batch -x /home/power/worktrees/_logs/audit-pool-gdb.txt ./build/tests/test_dlt698_axdr`，ARRAY(5) 后 ARRAY(60) 返回 -1；审计 §3 P0-1 |
 | 验收谓词 | 同一线程先解 `ARRAY(5)` 再解 `ARRAY(60)` 返回 0；调用内 68 元素溢出仍返回 -1；新增正反用例和变异守卫 |
 | 非目标 | 不扩大 64 项池；不改 `dlt698_data_t` 布局；不引入动态内存 |
 | 依赖 | 无 |
