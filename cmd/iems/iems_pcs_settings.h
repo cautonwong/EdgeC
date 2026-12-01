@@ -40,8 +40,8 @@
 extern "C" {
 #endif
 
-/* ems.schema.json: 42 non-deprecated scalar keys + tou (maxItems 6). */
-#define IEMS_EMS_SETTINGS_SCALAR_KEYS 42u
+/* ems.schema.json: 41 non-deprecated scalar keys + tou (maxItems 6). */
+#define IEMS_EMS_SETTINGS_SCALAR_KEYS 41u
 #define IEMS_EMS_TOU_MAX 6u
 #define IEMS_EMS_TOU_KEYS 8u
 
@@ -133,8 +133,6 @@ typedef struct {
     /* schema 的当前读取键：转换源若已用新名，原样保留。 */
     int32_t PvMode;
     int32_t CabPower;
-    /* A1: PCS 额定（kW）；转换器由 v3 cab_power × 柜数派生。0 = 未配置。 */
-    int32_t PcsRatingKw;
     int32_t ENRPComp;
     double SetPowerFactor;
     int32_t SocKeepModeEnable;
@@ -200,24 +198,6 @@ typedef struct {
  */
 int iems_pcs_settings_load(const iems_config_source_t *source, iems_pcs_settings_t *out,
                            char *err, size_t err_size);
-
-/**
- * @brief Load both typed settings files from a config directory.
- *
- * Same contracts as iems_pcs_settings_load; the file-source construction stays
- * out of the composition root so its line budget does not grow.
- */
-int iems_pcs_settings_load_dir(const char *config_dir, iems_pcs_settings_t *out, char *err,
-                               size_t err_size);
-
-/**
- * @brief A1: the one typed PCS rating source.
- *
- * Returns PcsRatingKw (kW), or 0 when unconfigured (the node then takes its
- * single 500 kW default). A present 0 or negative value is rejected by the
- * loader, so a loaded value here is always positive.
- */
-double iems_pcs_settings_rating_kw(const iems_pcs_settings_t *settings);
 
 #ifdef __cplusplus
 }

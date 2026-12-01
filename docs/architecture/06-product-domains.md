@@ -63,17 +63,17 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 
 ### 装配
 
-入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:390`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:16-40`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
+入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:404`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:16-40`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
 
 ### 聚合与策略
 
 | 聚合或策略 | 代码 | 运行时状态 |
 |---|---|---|
-| 节点执行门 | `cmd/iems/iems_node.c:440-506` | 已接线 |
-| 看门狗降级 | `cmd/iems/iems_node.c:208-218`、`:350` | 已接线 |
-| 消防二级以上拒绝 | `cmd/iems/iems_node.c:359` | 已接线 |
+| 节点执行门 | `cmd/iems/iems_node.c:411-477` | 已接线 |
+| 看门狗降级 | `cmd/iems/iems_node.c:193-203`、`:330` | 已接线 |
+| 消防二级以上拒绝 | `cmd/iems/iems_node.c:339` | 已接线 |
 | 消防 v3 立即 trip | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:44-70` | 2026-12-01 已接产品 tick；任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器；B1 未到，功能闭环待 B1 |
-| SOC 截止（coordinator bounds） | `cmd/iems/iems_node.c:396-408` | 已接线 |
+| SOC 截止（coordinator bounds） | `cmd/iems/iems_node.c:376-388` | 已接线 |
 | 策略组固定顺序仲裁 | `cmd/iems/iems_strategy_group.c:22` | 已接线，只观察 |
 | TOU 与需量 | `cmd/iems/iems_tou_demand.c:83`、`:151` | 已接线，只观察 |
 | 防逆流 | `cmd/iems/iems_coordinator_strategies.c:116-165` | 已接线，只观察 |
@@ -87,9 +87,9 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 
 ### 控制链路是观察态
 
-策略宿主在 `cmd/iems/iems_app.c:315-346` 装配，在 `cmd/iems/iems_app_lifecycle.c:44-70` 周期运行。输出只写日志（`:68`）。策略侧没有调用 `iems_node_apply_pcs_command`。
+策略宿主在 `cmd/iems/iems_app.c:329-360` 装配，在 `cmd/iems/iems_app_lifecycle.c:44-70` 周期运行。输出只写日志（`:68`）。策略侧没有调用 `iems_node_apply_pcs_command`。
 
-写总开关 `write_enable` 默认 false（`cmd/iems/iems_node.c:33`），setter 在 `:605`，产品代码没有调用者。只有 SAFETY 类命令可以写（`:454`、`:534-548`）。
+写总开关 `write_enable` 默认 false（`cmd/iems/iems_node.c:33`），setter 在 `:576`，产品代码没有调用者。只有 SAFETY 类命令可以写（`:425`、`:505-519`）。
 
 这意味着当前 IEMS 的策略、BESS、PV、EV 代码不会真正指挥 PCS。代码与测试都在，产品运行路径没有闭合。这是 D-44。
 
@@ -100,13 +100,13 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 1. 消防已按 v3 语义接线（`cmd/iems/iems_fire_safety_interlock.c:81-102`、`cmd/iems/iems_app_lifecycle.c:44-70`，D-51）：产品 100ms timer 调 `iems_fire_interlock_tick`，任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位；trip 仅标志位、无执行器，evaluate 仍只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`）。B1 消防点表未到，输入恒不可用，功能闭环待 B1。
 2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`cmd/iems/iems_north_adapter.c:169-238`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
 3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`cmd/iems/iems_north_listener.c:30-41`、`cmd/iems/iems_app_runtime.c:621-659`、`cmd/iems/iems_app_host_ports.c:27-34`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
-4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`cmd/iems/iems_alarm_catalog.c`、`cmd/iems/iems_app.c:318`）。
+4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`cmd/iems/iems_alarm_catalog.c`、`cmd/iems/iems_app.c:332`）。
 
 ### SOC 不变量碎片化
 
 SOC 限制出现在四个地方：
 
-1. coordinator 的全局 SOC bounds，节点执行夹按它工作（`cmd/iems/iems_node.c:396-408`）；node 不再持有 98/5 字面量。
+1. coordinator 的全局 SOC bounds，节点执行夹按它工作（`cmd/iems/iems_node.c:376-388`）；node 不再持有 98/5 字面量。
 2. BESS 聚合的可配置四点窗口（`cmd/iems/iems_bess_aggregate.c:109-195`）。
 3. 流参数 95/10（`cmd/iems/iems_app.c:172-173`、`modules/edge_stream/src/pipeline_loader.c:99-100`）。
 4. SOC 保持策略的激活与停用（`cmd/iems/iems_strategy_host.c:87-93`）。
@@ -171,7 +171,7 @@ SOC 限制出现在四个地方：
 | D-44 | 产品域部分未接线或演示态；不变量有多个真相源 | DCU 线损、负荷控制与电能质量仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、BESS 未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合；SmartBox 节点未创建 |
 | D-08 | 三套测点映射与 `idx = tag_id` 回退 | `cmd/dcu/dcu_router.c:14-37`；`iems_driver_adapter.c:425-432`；`smartbox_driver_adapter.c:82-90`；`datahub_shm.c:284-289` |
 | D-41 | SnF 只有 IEMS | `cmd/iems/iems_app.c:253-255`；`dcu_north_adapter.c:175`；`smartbox_north_adapter.c:98` |
-| D-45 | 三个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:390-591`；`cmd/smart_box/main.c:43-66` |
+| D-45 | 三个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:404-594`；`cmd/smart_box/main.c:43-66` |
 | D-51 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器 | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:44-70`；`tests/test_iems_advanced_delivery.c:70`；`tests/test_iems_fire_interlock_tick.c` |
 | D-52 | IEMS MQTT 下行无鉴权、无幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 | D-53 | SmartBox 造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
