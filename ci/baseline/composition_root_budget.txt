@@ -19,7 +19,7 @@
 # 2026-11-22: cmd/dcu/dcu_north_adapter.c 201 -> 203; D1-16 接线上报端口（include + ops 一行，队列在 dcu_698_report.c）。
 # 2026-11-22: cmd/dcu/dcu_north_adapter.c 203 -> 204; D1-20a 增加 6012 分支，原始 A-XDR 交 dcu_698_accept_action_axdr 解码。
 # 2026-11-22: cmd/dcu/dcu_north_adapter.c 204 -> 205; D2-09 6002 与 6012 共用同一 A-XDR 解码入口。
-cmd/dcu/dcu_north_adapter.c|205
+cmd/dcu/dcu_north_adapter.c|203
 cmd/dcu/dcu_bus_adapter.c|43
 cmd/dcu/main.c|225
 cmd/edge_mcp_server/main.c|184
@@ -59,8 +59,8 @@ cmd/edge_mcp_server/main.c|184
 #   临时堆、峰值计入预算（常驻 BSS 无堆不等于装载路径无堆）。真实 en_US 3,499,146 B 文件经独立
 #   4 MiB alarm source 读入（共享配置源仍 1 MiB）。
 #   P5-04b tag 映射/运行时 UNCHECKED。assemble 保持 < 200 行（SRP 门禁）。
-cmd/iems/iems_app.c|620
-cmd/iems/iems_north_listener.c|170
+cmd/iems/iems_app.c|613
+cmd/iems/iems_north_listener.c|163
 # 2026-11-19: cmd/iems/iems_north_iec104.c 基线 203；IEC104 TCP 监听 + 从站 source ops 接线适配器。
 # 2026-11-22: cmd/iems/iems_north_iec104.c 203 -> 180；既有改动缩小了根，刷新基线（只降不升）。
 cmd/iems/iems_north_iec104.c|180

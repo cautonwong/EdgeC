@@ -210,6 +210,24 @@ static void test_a3_tag_and_direction_clamps(void **state) {
     fixture_down(&f);
 }
 
+/* A4: a 400 kW command inside the rating is data, not a clamp: execution and
+ * shadow receive 400 and the hardware clamp counter does not move. */
+static void test_a4_400_kw_is_not_clamped(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f, "A4b", false);
+    assert_int_equal(iems_node_set_write_enable(f.node, true), 0);
+
+    iems_pcs_command_t cmd = strategy_cmd(400.0, now_ms() - 10, 1);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_float_equal(f.exec.value, 400.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), 400.0, 0.001);
+    assert_int_equal(iems_node_get_pcs(f.node)->hardware_clamp_count, 0u);
+
+    fixture_down(&f);
+}
+
 /* A3b: NaN/Inf 拒绝；dispatcher ramp 结果生效，分摊目标和等于执行值。 */
 static void test_a3_invalid_and_ramp_split(void **state) {
     (void)state;
@@ -559,6 +577,7 @@ int main(void) {
         cmocka_unit_test(test_a0_write_disabled_by_default),
         cmocka_unit_test(test_a2_strategy_command_is_one_write),
         cmocka_unit_test(test_a3_tag_and_direction_clamps),
+        cmocka_unit_test(test_a4_400_kw_is_not_clamped),
         cmocka_unit_test(test_a3_invalid_and_ramp_split),
         cmocka_unit_test(test_a3_tag_contract_beats_rating),
         cmocka_unit_test(test_a3_sign_contract_both_directions),
