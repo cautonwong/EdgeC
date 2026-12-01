@@ -53,7 +53,7 @@ DCU 是 698.45 服务端。对象模型是表驱动：
 | REPORT-Response | `:832` |
 | 周期 `req_tick` | `:924` |
 
-ACL 是第一道门，在 `driver_dlt698.c:432-448`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:575`、`:852`、`:1136`。
+ACL 是第一道门，在 `driver_dlt698.c:432-448`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:583`、`:860`、`:1144`。
 
 事件与上报：节点持有 3000、3005、3011 事件对象、SOE 与停电桥（`cmd/dcu/dcu_node.c:43-49`）。停电桥产出 3011 与 3106（`cmd/dcu/dcu_698_outage_bridge.c:21-34`）。上报队列在 `cmd/dcu/dcu_698_report.c:77`。
 
