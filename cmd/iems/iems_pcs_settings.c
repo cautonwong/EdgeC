@@ -37,7 +37,7 @@ static const char *const k_ems_keys[] = {
     "dischargeMaxPower", "EnProtectTransf", "EnProtectReverse",
     "Adjpreriod",     "SleepMode",    "SocKeepActiveSOC",
     "SocKeepMargin",  "SocKeepChargePower", "PvMode",   "CabPower",
-    "ENRPComp",       "SetPowerFactor", "SocKeepModeEnable", "tou",
+    "PcsRatingKw",    "ENRPComp",       "SetPowerFactor", "SocKeepModeEnable", "tou",
     "ctrl_enable",    "reactive_mode",  "target_pf",    "deadband",
     "low_power_limit", "adjust_period", "reactive_delay", "hold_time",
     "PCUEnCtrl",      "MaxLoadLimit",   "ExpansionStart", "PCUPowerLimit",
@@ -138,6 +138,11 @@ static int _parse_ems_document(cJSON *root, const char *rel, iems_ems_settings_t
     EMS_INT(ENRPComp);
     EMS_INT(SocKeepModeEnable);
 #undef EMS_INT
+    /* A1: present must be a positive integer; absent leaves it 0 (unconfigured). */
+    if (iems_config_get_int_range(root, "PcsRatingKw", 0, 1, INT_MAX, rel, err, err_size,
+                                  &s.PcsRatingKw) != 0) {
+        return -1;
+    }
 #define EMS_DOUBLE(field)                                                                   \
     if (_get_double(root, #field, rel, err, err_size, &s.field) != 0) return -1
     EMS_DOUBLE(SocKeepActiveSOC);
@@ -347,5 +352,28 @@ int iems_pcs_settings_load(const iems_config_source_t *source, iems_pcs_settings
     result.lc_present = lc_ok;
     result.loaded = ems_ok && lc_ok;
     *out = result;
+    return 0;
+}
+
+double iems_pcs_settings_rating_kw(const iems_pcs_settings_t *settings) {
+    return settings ? (double)settings->ems.PcsRatingKw : 0.0;
+}
+
+int iems_pcs_settings_load_dir(const char *config_dir, iems_pcs_settings_t *out, char *err,
+                               size_t err_size) {
+    if (!config_dir) return -1;
+    iems_config_file_source_t source;
+    iems_config_file_source_init(&source, config_dir);
+    iems_config_source_t port = iems_config_file_source_port(&source);
+    return iems_pcs_settings_load(&port, out, err, err_size);
+}
+
+int iems_pcs_settings_load_dir_logged(const char *config_dir, iems_pcs_settings_t *out) {
+    char err[256];
+    if (iems_pcs_settings_load_dir(config_dir, out, err, sizeof(err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS pcs settings load failed at %s: %s; boot aborted",
+                  config_dir, err);
+        return -1;
+    }
     return 0;
 }

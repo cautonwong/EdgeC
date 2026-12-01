@@ -101,7 +101,7 @@ done
 
 ### IEMS
 
-IEMS 把装配放进 `iems_app_assemble`（`cmd/iems/main.c:90`，`cmd/iems/iems_app.c:404`）。`iems_node_create_in` 创建节点与 DataHub（`cmd/iems/iems_node.c:49`、`:65-84`），随后组装 WAL、快照、仲裁器、驱动运行时、编排器、SQLite、轮询、流引擎、北向、应用管理与 REST（`cmd/iems/iems_app.c:453-592`）。启动由 `iems_app_lifecycle.c:82` 负责。
+IEMS 把装配放进 `iems_app_assemble`（`cmd/iems/main.c:90`，`cmd/iems/iems_app.c:390`）。`iems_node_create_in` 创建节点与 DataHub（`cmd/iems/iems_node.c:49`、`:78-97`），随后组装 WAL、快照、仲裁器、驱动运行时、编排器、SQLite、轮询、流引擎、北向、应用管理与 REST（`cmd/iems/iems_app.c:446-585`）。启动由 `iems_app_lifecycle.c:82` 负责。
 
 ### SmartBox
 
