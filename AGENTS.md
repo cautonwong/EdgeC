@@ -89,6 +89,7 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 
 - 存储：worktree 根 `/home/power/worktrees/<name>`；build 根 `/tmp/edgec-build/<name>`（每 worktree 唯一，合入或验收后删除；`/tmp` 只用于该 build 根，其他 scratch 仍写 `/home/power/worktrees`）；日志 `/home/power/worktrees/logs`。禁止在 `/home/edge` 建 scratch/worktree；`/home/edge/EdgeC` 只做正常 git 操作。
 - 全量验证改为每 6 小时窗口一次：窗口内容为 clean Release build（默认与 `-DCOVERAGE=ON` 各一次）、全量 ctest（排除 `app_platform_e2e`）+ 特权 E2E（`sudo -E env PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 ctest -R '^app_platform_e2e$'`，与 ci.yml `Run Privileged E2E` 同参）、x86_64 三个 sanitizer（Release + `-DENABLE_ASAN=ON` / `-DENABLE_TSAN=ON` / `-DENABLE_UBSAN=ON`）的 configure+build+ctest（与 ci.yml 矩阵同参；TSAN 先按 ci.yml 以 `sudo sysctl -w vm.mmap_rnd_bits=28` 处理 ASLR，WSL 只读时记录环境限制，不冒充已跑）、警告门、fanalyzer、`run_guard_selftest`、mutation manifest、arch/formal（`run_arch_gates.sh`）、SBOM/links、coverage、acceptance（有台架时）。窗口由 edgec-verifier 触发并串行执行（verifier 会话内 6 小时看门狗，load1<4 才启动）；窗口内其它会话避让构建。单任务只跑 focused 测试与相关守卫，不逐候选跑全量。日志写 `/home/power/worktrees/logs/full-ci/<UTC 时间戳>/`。
+- 每次合入后立即在合并树跑：`check_doc_references.py`、`check_doc_ref_content.py`、`check_dcu_698_table_counts.py`、`check_no_edge_io_tombstones.py`、`run_guard_selftest.py`；任何一项红先修再继续，不得攒到下一批。门禁修复同样走分支 + merge，不在 `main` 直接提交。
 
 ### 本仓库的确定性门禁（先查这些，别写文字规则）
 
@@ -179,3 +180,4 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 | 协议 ID（698 OI/OAD/OMD、Modbus 寄存器、104 IOA、645 DI）只能出现在 `cmd/` 下，由 `cmd/` 调用领域方法或 infra | `ci/scripts/check_protocol_id_isolation.py`（正反夹具 + live，已登记 `run_guard_selftest.py`）；`edge_slave_source_ops_t.object_list_oad` 由 `cmd/` 注入 |
 | 698 A-XDR 读写/动作分发走 `dcu_698_object_t` 表驱动函数指针，禁止在 `dcu_698_axdr.c` 追加按 OI 硬编码的 if 链 | `cmd/dcu/dcu_698_object_model.h`（`read_axdr` / `write_axdr` / `action_axdr`） |
 | 改 codec/formal 后推 PR 前本地先跑对应 shard 的严格形式化门禁 | `./ci/scripts/check_formal.sh --strict --owner dcu` |
+| 禁止在 `--no-checkout`/稀疏 worktree 中提交：残缺 index 会记录只有 AGENTS.md 的树，合并后删全树（d6d6f0ed/c87e5943） | `ci/scripts/check_head_tree_completeness.py`（内存正反复放 + live，已登记 `run_guard_selftest.py`；`run_arch_gates.sh` 与 CI 构建前步骤调用） |
