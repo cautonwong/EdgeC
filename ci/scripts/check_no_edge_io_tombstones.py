@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""D-56: the one-line DCU tombstones under modules/edge_io/src must not return.
+
+Five files there held a `// moved to /workspaces/...` comment left behind when
+the DCU sources moved to cmd/dcu. They are not modules, no build file lists
+them, and the absolute path made the source tree non-relocatable. This guard
+fails when any path comes back, and when edge_io sources carry an absolute
+`/workspaces/` path again.
+"""
+import argparse
+import os
+import sys
+
+GUARD_NAME = "EDGE_IO_TOMBSTONE"
+SRC = os.path.join("modules", "edge_io", "src")
+TOMBSTONES = (
+    "dcu_poller.c",
+    "dcu_dynamic_poller.c",
+    "dcu_inventory.c",
+    "dcu_router.c",
+    "dcu_storage.c",
+)
+
+
+def check(root):
+    base = os.path.join(root, SRC)
+    if not os.path.isdir(base):
+        return [f"{SRC}: missing; update this guard if edge_io moved (D-56)"]
+    violations = []
+    for name in TOMBSTONES:
+        if os.path.exists(os.path.join(base, name)):
+            violations.append(f"{SRC}/{name}: tombstone file is back (D-56)")
+    for dirpath, dirs, files in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for name in sorted(files):
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, base).replace(os.sep, "/")
+            if rel in TOMBSTONES:
+                continue  # already reported above
+            try:
+                with open(path, encoding="utf-8", errors="ignore") as handle:
+                    text = handle.read()
+            except OSError:
+                continue
+            if "/workspaces/" in text:
+                shown = os.path.relpath(path, root).replace(os.sep, "/")
+                violations.append(f"{shown}: absolute /workspaces/ path in edge_io (D-56)")
+    return violations
+
+
+def main():
+    parser = argparse.ArgumentParser(description="edge_io DCU tombstone guard")
+    parser.add_argument("--root", required=True)
+    args = parser.parse_args()
+
+    violations = check(args.root)
+    if violations:
+        print(f"❌ [{GUARD_NAME}] {len(violations)} violation(s):")
+        for violation in violations:
+            print(f"  - {violation}")
+        return 1
+    print(f"✅ [{GUARD_NAME}] no DCU tombstones in modules/edge_io/src")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
