@@ -177,7 +177,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | `_put_empty_time` 在 6013 A2 任务单元写 7 个零字节 date_time_s，与表 49 无效时标不一致 |
 | 类型 | bug / 先确认语义 |
-| 证据 | `cmd/dcu/dcu_698_axdr.c:648-652`（7×0），`:662` 两处调用；AUDIT-07 残余风险 2 |
+| 证据 | `cmd/dcu/dcu_698_axdr.c:656-661`（7×0），`:670` 两处调用；AUDIT-07 残余风险 2 |
 | 验收谓词 | 先核标准对 6013 A2 时间字段“未排程”的语义；若同表 49，改用 `dcu_698_put_invalid_date_time_s` 并补红测试/守卫；若语义不同，在 spec 记录理由并保留现状 |
 | 非目标 | 不改 6013 排程语义；不扩 AUDIT-07 范围 |
 | 来源 | AUDIT-07 残余风险 2；审计 P1-2 邻域 |
