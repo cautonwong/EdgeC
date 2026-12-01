@@ -26,3 +26,16 @@ $ python3 -I ci/scripts/run_mutation_guards.py --selftest
 
 ✅ [SELFTEST] mutation runner decision logic verified
 exit=0
+
+$ python3 ci/scripts/run_mutation_guards.py --build build --only DCU-D18-control-response-verified
+=== Mutation guards: 1 entries, build /tmp/dcu-D18-control/build ===
+
+[MUTATION] DCU-D18-control-response-verified (adapters/io_drivers/src/driver_dlt645.c)
+  [mutate] adapters/io_drivers/src/driver_dlt645.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] adapters/io_drivers/src/driver_dlt645.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-D18-control-response-verified: red under mutation (rc=8), green after restore
+
+✅ [MUTATION_GUARDS] 1/1 guards sensitive, build refreshed
+exit=0

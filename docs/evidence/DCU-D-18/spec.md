@@ -7,8 +7,8 @@
 `docs/architecture/04-southbound.md:71-81`。
 
 决策（2026-11-30）：coordinator 拍板 **Option A**。控制是显式动作，不是写重载；
-DLT645 驱动没有控制 API 的分叉按第 3 节实现。构建、ctest、ASAN 留到
-edgec-verifier 的全量电池结束后的重活轮，本轮只做 CPU-light 编辑与语法检查。
+DLT645 驱动没有控制 API 的分叉按第 3 节实现。2026-12-01 重活轮已执行全仓构建、
+ctest、acceptance、ASAN 与 mutation。
 
 本轮范围：先规格与红色测试，随后按批准实现 Option A 的代码与测试。DLT645 驱动
 原先没有控制请求/应答 API，本规格把契约分叉列在第 4 节，批准结论写在第 8 节。
@@ -262,11 +262,26 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 - `docs/evidence/DCU-D-18/compile.log`：实现后 10 个相关 C 文件按项目完整告警集
   （`-Wall -Wextra -Wconversion -Wmissing-prototypes` 等）`-fsyntax-only` 全部 rc=0，
   无 warning/error。
-- `docs/evidence/DCU-D-18/mutation.log`：manifest 行解析、find 唯一性与 runner
-  `--selftest` 原始输出。
+- `docs/evidence/DCU-D-18/mutation.log`：manifest 行解析、find 唯一性、runner
+  `--selftest`，以及真实变异运行的 red/green 原始输出。
 - `docs/evidence/DCU-D-18/guards.log`：协议 ID 隔离、动态内存、strncpy 边界、分配判空、
   资源纪律（heap_calls=176 未升）、栈用量、平面隔离、组合根、组件边界九个守卫的
   live 输出，全部 rc=0。
 
-未执行（重活轮）：全仓构建、`ctest -R 'test_dcu_control_path|test_dlt645_control|test_dcu_node'`、
-ASAN/UBSAN/TSAN、`run_mutation_guards.py --only DCU-D18-control-response-verified`。
+重活轮结果（2026-12-01）：
+
+- `build.log`：`cmake --build build -j4` 1026/1026，exit 0，第一方 warning 0
+  （唯一 warning 在 third-party open62541）。
+- `focused.log`：`test_dcu_control_path`、`test_dlt645_control`、`test_dcu_node`、
+  `test_dcu_runtime_health` 4/4 通过。
+- `tests.log`：`ctest -j4 -E '^app_platform_e2e$'` 443/443 通过（新增 D-18 用例使总数
+  从 442 变 443），103.79 s。
+- `runtime.log`：`acceptance/run.sh dcu` 2/2 任务退出 0（dcu_acceptance 3 passed、
+  dcu_northbound 35 passed）。
+- `asan-build.log` / `asan.log`：`build-asan` 的 `test_dcu_control_path` 构建 exit 0，
+  `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` 直跑 4/4 通过，无 sanitizer/leak 报告。
+- `mutation.log`：`run_mutation_guards.py --build build --only
+  DCU-D18-control-response-verified` 变异后 test rc=8（红），恢复后 rc=0（绿），
+  driver 源文件按字节恢复。
+- `static.log`：build warnings、SRP、doc references、public structs、
+  caller-allocated storage、component boundary、protocol ID isolation 全部 rc=0。
