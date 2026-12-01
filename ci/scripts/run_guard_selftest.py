@@ -862,6 +862,62 @@ TEST_MATRIX = [
         "expect_bad": "SLAVE_ENGINE_WRITE_ACL"
     },
     {
+        "guard_name": "check_slave_engine_no_write_acl.py (renamed gate)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_renamed"),
+        "arg_flag": "--root",
+        "expect_bad": "_renamed_gate"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (inline gate with pointer arg)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_inline_ptr"),
+        "arg_flag": "--root",
+        "expect_bad": "_inline_gate"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (static inline gate)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_inline"),
+        "arg_flag": "--root",
+        "expect_bad": "_inline_gate2"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (K&R definition)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_knr"),
+        "arg_flag": "--root",
+        "expect_bad": "_gate_kr"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (K&R indented declaration)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_knr_indent"),
+        "arg_flag": "--root",
+        "expect_bad": "_gate_kr_i"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (K&R attribute line)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_knr_attr"),
+        "arg_flag": "--root",
+        "expect_bad": "_gate_kr_attr"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (K&R multi-line header)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_knr_multiline"),
+        "arg_flag": "--root",
+        "expect_bad": "_kr_gate"
+    },
+    {
         "guard_name": "check_iems_control_slave.py (hex literal)",
         "script": os.path.join(SCRIPTS_DIR, "check_iems_control_slave.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_iems_control_slave"),
