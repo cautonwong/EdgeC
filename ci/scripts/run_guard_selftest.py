@@ -564,6 +564,22 @@ TEST_MATRIX = [
         "expect_bad": "stale baseline entry"
     },
     {
+        "guard_name": "check_doc_ref_content.py (exempt unregistered)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_exempt_unregistered"),
+        "arg_flag": "--root",
+        "expect_bad": "not registered in"
+    },
+    {
+        "guard_name": "check_doc_ref_content.py (exempt stale)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_exempt_stale"),
+        "arg_flag": "--root",
+        "expect_bad": "stale exempt whitelist entry"
+    },
+    {
         "guard_name": "check_python_lock.py",
         "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
