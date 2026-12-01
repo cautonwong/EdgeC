@@ -45,6 +45,19 @@ typedef struct {
 } dlt645_write_desc_t;
 
 /**
+ * @brief 跳合闸/报警/保电控制描述（随 edge_api_control 的 control_desc 传入）。
+ *
+ * 控制帧没有 DI，数据域是密码 + 操作者代码 + 命令。命令类型与截止时间属于
+ * 产品策略，由调用方填；组帧（1CH、+33H、CS）留在驱动/协议层。
+ */
+typedef struct {
+    uint8_t cmd_type;         /**< N1：DLT645_CMD_TRIP / _ALLOW_CLOSE / _ALARM / ... */
+    uint8_t deadline_bcd[6];  /**< N3…N8：命令有效截止时间 ss mm hh DD MM YY（BCD） */
+    uint8_t password[4];      /**< 密码，首字节是密级（DLT645_PWD_LEVEL_PLAIN=02） */
+    uint8_t operator_code[4]; /**< 操作者代码（标准要求从站记录） */
+} dlt645_ctrl_desc_t;
+
+/**
  * @brief DLT645 纯协议内核接口 (Zero-Dependency)
  */
 

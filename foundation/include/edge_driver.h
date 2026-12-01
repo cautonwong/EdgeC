@@ -222,6 +222,20 @@ struct edge_driver_s {
      * 为 NULL 表示该协议没有会话级状态（纯无状态编解码）。
      */
     int (*req_session_reset)(void *priv);
+
+    /**
+     * @brief 可选：把控制命令参数填进私有数据（控制动作专用，追加在末尾保持既有偏移）。
+     *
+     * 只有实现本槽位的驱动才接受 CMD_ACTION_CONTROL。NULL 表示驱动没有控制能力，
+     * 请求层直接拒绝，不得降级成读/写/raw。控制帧仍由 req_encode 组、应答由
+     * req_decode 校验，驱动用自己的 priv 模式区分，不新增第二套编解码入口。
+     *
+     * @param control_desc 调用方定义的控制描述（不透明指针 + 长度）。驱动按自己
+     *                     的协议结构校验尺寸，不匹配就拒绝。
+     */
+    int (*req_prepare_control)(void *priv, uint32_t slave_id, const void *meta_list,
+                               uint32_t meta_list_len, const void *control_desc,
+                               size_t control_desc_len);
 };
 
 /**

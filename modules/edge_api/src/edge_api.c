@@ -146,6 +146,34 @@ int edge_api_write_tag(int bus_id, const char *protocol, uint32_t slave_id,
                                  user_data);
 }
 
+int edge_api_control(int bus_id, const char *protocol, uint32_t slave_id,
+                     const void *control_desc, size_t control_desc_len,
+                     edge_control_on_complete_cb cb, void *user_data) {
+    if (!g_orch) return -1;
+    if (!protocol || !control_desc || control_desc_len == 0) return -1;
+
+    const edge_api_meta_entry_t *meta = _meta_of(protocol);
+    edge_req_t *req = req_legacy_control_create(protocol, slave_id, meta ? meta->meta : NULL,
+                                                meta ? meta->count : 0, control_desc,
+                                                control_desc_len, cb, user_data);
+    if (!req) return -1;
+
+    cmd_msg_t *cmd = calloc(1, sizeof(cmd_msg_t));
+    if (!cmd) {
+        req->ops->teardown(req);
+        return -1;
+    }
+    cmd->req = req;
+    cmd->action = CMD_ACTION_CONTROL;
+    cmd->priority = ARBITER_PRIO_HIGH;
+    cmd->signature = 0x55AA;
+    cmd->timeout_ms = 2000;
+    cmd->on_cleanup = _on_api_cmd_cleanup;
+    strncpy(cmd->req_id, "CONTROL", sizeof(cmd->req_id) - 1);
+
+    return bus_orchestrator_submit_cmd(g_orch, bus_id, cmd);
+}
+
 int edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
     if (!g_orch) {
         if (tx_buf) net_buf_unref(tx_buf);

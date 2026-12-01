@@ -42,7 +42,10 @@ typedef enum {
     CMD_ACTION_WRITE,
     CMD_ACTION_RAW,
     CMD_ACTION_OTA,
-    CMD_ACTION_POLL
+    CMD_ACTION_POLL,
+    /* 带设备应答校验的控制命令（跳合闸等）。与 READ/WRITE 分开，
+     * 驱动没有控制能力时必须拒绝，不能降级成读/写/raw。 */
+    CMD_ACTION_CONTROL
 } cmd_action_t;
 
 typedef struct cmd_msg {
