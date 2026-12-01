@@ -2099,6 +2099,8 @@ def main():
     # Every guard is exercised against the live tree, including the two that used to be
     # fixture-only (`no_dynamic_memory`, `stack_usage`) - that omission is what let the
     # live violations in #410 hide (#411).
+    # check_sbom_links.py is intentionally absent: it needs a post-build linked-libs
+    # list (--linked-libs); a bare --root run would only pass by accident.
     for script_name in [
         "check_plane_isolation.py",
         "check_protocol_id_isolation.py",
@@ -2143,6 +2145,9 @@ def main():
         "check_slave_engine_no_write_acl.py",
         "check_iems_strategy_classification.py",
         "check_acceptance_wrapper_signals.py",
+        "check_sbom_artifacts.py",
+        "check_python_lock.py",
+        "check_doc_ref_content.py",
         "check_doc_references.py",
         "check_guard_path_independence.py",
     ]:

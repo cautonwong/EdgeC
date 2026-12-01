@@ -115,3 +115,30 @@ selftest_rc=0（349 条 [PASS]）
 2. 省略行号的 `path` 引用（`path:line` 之外的裸路径）本就不在本守卫处理范围，EXEMPT 行上的裸路径同样不登记。
 3. EXEMPT 行引用的目标文件可不存在（目标态/计划语义）；白名单只登记引用位置，不校验目标，这正是与内容基线的分工。
 4. `_inside_root` 的 realpath 校验允许指向仓库内部的符号链接；指向根外的 token 一律拒绝，即使被引文件在该路径可达。
+
+## 5. 追加：live 列表补入三个守卫（同日）
+
+- 背景：`run_guard_selftest.py` 的 live 列表是硬编码的；PLAT-19 合入后 main `6a11309b` 上 `check_doc_ref_content.py` 实际为红（D-28 行号漂移，见 3.3），但 live 列表没有它，selftest 仍 rc=0——红了的主干被放行。
+- 变更：live 列表（`ci/scripts/run_guard_selftest.py:2148-2150`）加入 `check_sbom_artifacts.py`、`check_python_lock.py`、`check_doc_ref_content.py`（均走既有 `--root REPO_ROOT`）。`check_sbom_links.py` 需要构建后的 `--linked-libs` 清单，不加入裸 `--root` live；列表上方 :2102 注释说明它由构建后单独步骤执行，避免假绿。
+- 自测（本树即 PLAT-20 修复后的树）：
+
+```text
+$ python3 ci/scripts/run_guard_selftest.py
+  ✅ [LIVE_PASS] check_sbom_artifacts.py
+  ✅ [LIVE_PASS] check_python_lock.py
+  ✅ [LIVE_PASS] check_doc_ref_content.py
+🎉 All architecture guards, refutation tests, and live codebase checks PASSED successfully!
+rc=0
+```
+
+- 反证：把 D-28 引用 `run_guard_selftest.py:1030-1061` 人为改成 `:1030-1060` 后复跑，selftest 被 live 守卫抓住；随后用备份恢复并校验 sha256：
+
+```text
+tamper_selftest_rc=1
+❌ [LIVE_CHECK_FAIL] check_doc_ref_content.py reported violations on repository:
+❌ [DOC_REF_CONTENT] 2 violation(s):
+  - docs/architecture/00-debt-register.md:100: `ci/scripts/run_guard_selftest.py:1060` has no baseline entry; review the line and run --update-baseline
+（恢复后）
+docs/architecture/00-debt-register.md: OK
+✅ [DOC_REF_CONTENT] 471 reference(s) match the baseline content
+```
