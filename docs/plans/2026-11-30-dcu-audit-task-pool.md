@@ -165,7 +165,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 决策 | 2026-12-01 拍板 A：15min/1h 周期聚合后再累加，wire 仍 double-long；不引入新机制（跟 iems-v3 原则） |
 | 标准 | `docs/698_parsed.md:4612-4655`（7.3.15 累加平均）：A3＝{OAD，统计周期 unsigned，统计频率 TI}；A2 累加和/平均值为 instance-specific，按 TI 采样、按周期统计，未规定逐样本和。选项 A 成立 |
 | 证据 | `cmd/dcu/dcu_698_stat.c:117-122`（`_scale_i32_x100`）、`:54-87`（每样本累加）、`dcu_node.c:278`（每轮询样本）；M3 解码 `:333-335` 现把 TI 秒当 `period_s` 且忽略统计周期倍数，周期应为 统计周期 × TI（cycles=1 时与现状一致） |
-| 验收谓词 | ≥月周期长样本旧实现饱和、A 后不饱和；周期切换、count=0、时标回退边界；wire/ACL/对象表零改动；红测试先行；focused ctest + mutation 红/绿 |
+| 验收谓词 | ≥月周期长样本旧实现饱和、A 后不饱和；周期切换、count=0、时标回退边界；红测试覆盖 cycles=1（保持现状）与 cycles>1（新语义）；若标准无明文乘法，spec 标为显式假设并在 verify.md 写明；wire/ACL/对象表零改动；focused ctest + mutation 红/绿 |
 | 非目标 | 不改 `_put_u32`/DOUBLE_LONG tag；不改 ACL/对象表；不跑全量（6h 窗口） |
 | 依赖 | AUDIT-07（同 `dcu_698_stat.c`，串行；AUDIT-07 合入后从新 main 开 worktree） |
 | 来源 | 审计 §4 P1-1；计划 §12.8 AUDIT-06；2026-12-01 拍板 |
