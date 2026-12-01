@@ -373,10 +373,17 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
         permitted_kw *= 0.5;  // 降半功率
     }
 
-    /* 4. 充放电 SOC 边界约束 */
-    if (permitted_kw < 0.0 && node->bms_cluster.sys_avg_soc_pct >= 98.0) {
+    /* 4. 充放电 SOC 边界约束：上下限只来自 coordinator 的全局 SOC bounds
+     * （c14 的唯一 setter），node 不再持有第二套硬编码阈值。读失败时
+     * fail-closed 到零，不退回硬编码。 */
+    double soc_min_pct = 0.0;
+    double soc_max_pct = 100.0;
+    if (iems_coordinator_get_soc_bounds(&node->coordinator, &soc_min_pct, &soc_max_pct) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS Dispatch: SOC bounds unavailable, failing closed");
+        permitted_kw = 0.0;
+    } else if (permitted_kw < 0.0 && node->bms_cluster.sys_avg_soc_pct >= soc_max_pct) {
         permitted_kw = 0.0;  // 充满不充
-    } else if (permitted_kw > 0.0 && node->bms_cluster.sys_avg_soc_pct <= 5.0) {
+    } else if (permitted_kw > 0.0 && node->bms_cluster.sys_avg_soc_pct <= soc_min_pct) {
         permitted_kw = 0.0;  // 放空不放
     }
 

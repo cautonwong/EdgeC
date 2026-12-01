@@ -69,11 +69,11 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 
 | 聚合或策略 | 代码 | 运行时状态 |
 |---|---|---|
-| 节点执行门 | `cmd/iems/iems_node.c:404-470` | 已接线 |
+| 节点执行门 | `cmd/iems/iems_node.c:411-477` | 已接线 |
 | 看门狗降级 | `cmd/iems/iems_node.c:193-203`、`:330` | 已接线 |
 | 消防二级以上拒绝 | `cmd/iems/iems_node.c:339` | 已接线 |
 | 消防 v3 立即 trip | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:44-70` | 2026-12-01 已接产品 tick；任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器；B1 未到，功能闭环待 B1 |
-| SOC 98% 与 5% 截止 | `cmd/iems/iems_node.c:376-380` | 已接线 |
+| SOC 截止（coordinator bounds） | `cmd/iems/iems_node.c:376-388` | 已接线 |
 | 策略组固定顺序仲裁 | `cmd/iems/iems_strategy_group.c:22` | 已接线，只观察 |
 | TOU 与需量 | `cmd/iems/iems_tou_demand.c:83`、`:151` | 已接线，只观察 |
 | 防逆流 | `cmd/iems/iems_coordinator_strategies.c:116-165` | 已接线，只观察 |
@@ -106,12 +106,12 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 
 SOC 限制出现在四个地方：
 
-1. 节点硬编码 98/5（`cmd/iems/iems_node.c:376-380`）。
+1. coordinator 的全局 SOC bounds，节点执行夹按它工作（`cmd/iems/iems_node.c:376-388`）；node 不再持有 98/5 字面量。
 2. BESS 聚合的可配置四点窗口（`cmd/iems/iems_bess_aggregate.c:109-195`）。
 3. 流参数 95/10（`cmd/iems/iems_app.c:172-173`、`modules/edge_stream/src/pipeline_loader.c:99-100`）。
 4. SOC 保持策略的激活与停用（`cmd/iems/iems_strategy_host.c:87-93`）。
 
-一个不变量有四个真相源，调整一个就会与其余冲突。这属于 D-44 的核心部分。
+一个不变量有四个真相源，调整一个就会与其余冲突。D2 已把节点执行夹收到 coordinator bounds；四点 SOC 与流参数的收敛属 D-44 的后续部分。
 
 ### 点表与北向
 

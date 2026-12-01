@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <uv.h>
 
+#include "iems_coordinator_settings.h"
 #include "iems_driver_adapter.h"
 #include "iems_node.h"
 #include "datahub_priv.h"
@@ -129,6 +130,80 @@ static void test_iems_node_soc_boundaries(void **state) {
     rc = iems_node_dispatch_power(node, -100.0, &actual_kw);
     assert_int_equal(rc, 0);
     assert_float_equal(actual_kw, -100.0, 0.001);
+}
+
+/* D2: the SOC clamp reads the coordinator bounds only. Changing the pair in
+ * either direction moves the node execution clamp, with inclusive edges. */
+static void assert_node_dispatch_at_soc(iems_node_t *node, double target_kw, double soc_pct,
+                                        double expected_kw) {
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 0.0, soc_pct, 28.0), 0);
+    double actual_kw = 0.0;
+    assert_int_equal(iems_node_dispatch_power(node, target_kw, &actual_kw), 0);
+    assert_float_equal(actual_kw, expected_kw, 0.001);
+}
+
+static void test_iems_node_soc_bounds_follow_coordinator(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_node_t *node = fix->node;
+    iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(node);
+
+    /* Default c14 pair 10/95. */
+    assert_node_dispatch_at_soc(node, -100.0, 96.0, 0.0);
+    assert_node_dispatch_at_soc(node, -100.0, 94.0, -100.0);
+    assert_node_dispatch_at_soc(node, 100.0, 9.0, 0.0);
+    assert_node_dispatch_at_soc(node, 100.0, 11.0, 100.0);
+
+    /* Config-applied pair 95/10 (the app pipeline default). */
+    iems_pcs_settings_t settings;
+    memset(&settings, 0, sizeof(settings));
+    settings.ems_present = true;
+    settings.ems.SOCmax_present = true;
+    settings.ems.SOCmax = 95;
+    settings.ems.SOCmin_present = true;
+    settings.ems.SOCmin = 10;
+    char err[128] = {0};
+    assert_int_equal(iems_coordinator_apply_soc_bounds(coord, &settings, err, sizeof(err)), 0);
+    assert_node_dispatch_at_soc(node, -100.0, 96.0, 0.0);
+    assert_node_dispatch_at_soc(node, -100.0, 94.0, -100.0);
+    assert_node_dispatch_at_soc(node, 100.0, 4.0, 0.0);
+    assert_node_dispatch_at_soc(node, 100.0, 11.0, 100.0);
+
+    /* Config-applied v3 site pair 5/95 (the WBS 96/94/4/6 cases). */
+    settings.ems.SOCmin = 5;
+    assert_int_equal(iems_coordinator_apply_soc_bounds(coord, &settings, err, sizeof(err)), 0);
+    assert_node_dispatch_at_soc(node, -100.0, 96.0, 0.0);
+    assert_node_dispatch_at_soc(node, -100.0, 94.0, -100.0);
+    assert_node_dispatch_at_soc(node, 100.0, 4.0, 0.0);
+    assert_node_dispatch_at_soc(node, 100.0, 6.0, 100.0);
+
+    /* Site pair 20/80 through the one setter: both edges are inclusive. */
+    assert_int_equal(iems_coordinator_set_soc_bounds(coord, 20.0, 80.0), 0);
+    assert_node_dispatch_at_soc(node, -100.0, 81.0, 0.0);
+    assert_node_dispatch_at_soc(node, -100.0, 80.0, 0.0);
+    assert_node_dispatch_at_soc(node, -100.0, 79.0, -100.0);
+    assert_node_dispatch_at_soc(node, 100.0, 19.0, 0.0);
+    assert_node_dispatch_at_soc(node, 100.0, 20.0, 0.0);
+    assert_node_dispatch_at_soc(node, 100.0, 21.0, 100.0);
+
+    /* Wide pair 1/99: both directions pass at the old literal edges. */
+    assert_int_equal(iems_coordinator_set_soc_bounds(coord, 1.0, 99.0), 0);
+    assert_node_dispatch_at_soc(node, -100.0, 98.0, -100.0);
+    assert_node_dispatch_at_soc(node, 100.0, 2.0, 100.0);
+}
+
+/* D2: the node file must not keep a second SOC source. */
+static void test_iems_node_no_soc_literal(void **state) {
+    (void)state;
+    FILE *src = fopen(IEMS_NODE_SOURCE, "rb");
+    assert_non_null(src);
+    static char text[65536];
+    size_t n = fread(text, 1, sizeof(text) - 1, src);
+    fclose(src);
+    assert_true(n > 0);
+    assert_true(n < sizeof(text) - 1);
+    text[n] = '\0';
+    assert_null(strstr(text, "98.0"));
+    assert_null(strstr(text, "5.0"));
 }
 
 /* 4. 验证 BMS 二级降额与三级热失控闭锁不变量 */
@@ -596,6 +671,9 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_iems_node_assembly, setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_dispatch_normal, setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_soc_boundaries, setup_node, teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_soc_bounds_follow_coordinator, setup_node,
+                                        teardown_node),
+        cmocka_unit_test(test_iems_node_no_soc_literal),
         cmocka_unit_test_setup_teardown(test_iems_node_bms_invariants, setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_fire_safety_trip, setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_control_loop_latency_watchdog, setup_node, teardown_node),
