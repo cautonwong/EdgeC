@@ -11,7 +11,7 @@ TOTAL_LIMIT=300
 PROOF_LIMIT=240
 AUX_LIMIT=60
 TLA_LIMIT=120
-OUT_DIR="${FORMAL_OUT_DIR:-$ROOT_DIR/build/formal}"
+OUT_DIR="${FORMAL_OUT_DIR:?FORMAL_OUT_DIR is required; point it at a log directory outside the repository}"
 
 STRICT=0
 OWNER=""

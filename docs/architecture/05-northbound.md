@@ -105,7 +105,7 @@ Go sidecar `edge-api-core` 也想读 DataHub，但当前 C 与 Go 的共享内�
 
 ```bash
 ctest --test-dir build -R 'dlt698|iec104|modbus|northbound|snf' --output-on-failure
-./ci/scripts/check_formal.sh --strict --owner dcu
+FORMAL_OUT_DIR=/home/power/worktrees/logs/formal-dcu ./ci/scripts/check_formal.sh --strict --owner dcu
 python3 ci/scripts/check_dcu_698_catalog.py --root .
 ```
 
