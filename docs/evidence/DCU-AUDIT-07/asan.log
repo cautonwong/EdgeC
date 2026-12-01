@@ -1,0 +1,22 @@
+== ASAN build (target test_dcu_698_stat only) ==
+[553/557] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_pipeline_adapter.c.o
+[554/557] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_heartbeat.c.o
+[555/557] Linking C static library cmd/dcu/libdcu_app_lib.a
+[556/557] Building C object tests/CMakeFiles/test_dcu_698_stat.dir/test_dcu_698_stat.c.o
+[557/557] Linking C executable tests/test_dcu_698_stat
+asan_build_rc=0
+== ASAN run: ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 ==
+[==========] tests: Running 5 test(s).
+[ RUN      ] test_stat_unconfigured_returns_empty_array
+[       OK ] test_stat_unconfigured_returns_empty_array
+[ RUN      ] test_stat_interval_avg_extremum_ingest_and_axdr
+[       OK ] test_stat_interval_avg_extremum_ingest_and_axdr
+[ RUN      ] test_stat_unsampled_invalid_stamp
+[       OK ] test_stat_unsampled_invalid_stamp
+[ RUN      ] test_stat_reset_and_delete
+[       OK ] test_stat_reset_and_delete
+[ RUN      ] test_stat_negative_and_capacity
+[       OK ] test_stat_negative_and_capacity
+[==========] tests: 5 test(s) run.
+[  PASSED  ] 5 test(s).
+asan_run_rc=0

@@ -49,7 +49,7 @@
 4. **正例不变**：新用例的有样本断言与既有 `test_stat_interval_avg_extremum_ingest_and_axdr` 的 Class 16 公历时标断言同时通过。
 5. **变异守卫**：`ci/mutation_guards.tsv` 新增 `DCU-AUDIT-07-invalid-stamp`，file=`cmd/dcu/dcu_698_axdr.c`，把 helper 中的 `0xFF` 变异为 `0x00`（find 字符串在文件内唯一），build_target=`test_dcu_698_stat`，test_cmd 用 `CMOCKA_TEST_FILTER=test_stat_unsampled_invalid_stamp` 跑 `ctest -R '^test_dcu_698_stat$'`；runner 必须报变异红 rc=8、恢复绿 rc=0，输出存 `mutation.log`。
 6. **ASAN**：仓库支持 `-DENABLE_ASAN=ON`（`CMakeLists.txt:229-236`）；该目标在 ASAN 构建下 0 报告，输出存 `asan.log`。若环境不具备则记录未跑原因。
-7. **构建**：Release、`ENABLE_WEB_BUILD=OFF`、worktree 内 `build/`；不跑全量 ctest。
+7. **构建**：Release、`ENABLE_WEB_BUILD=OFF`；build 根为 `/var/tmp/edgec-build/dcu-AUDIT-07`（本地 overlayfs，worktree 内不建 `build/`）；不跑全量 ctest。历史 `red.log` 是在旧 9p 构建根（worktree 内 `build/`）下抓取的，内容原样保留并注明旧路径，不修改历史日志。提议改 `/tmp/edgec-build`，待 main 的 AGENTS.md 更新落盘后生效；本单实际仍用 `/var/tmp`。
 8. **注释同步**：`tests/test_dcu_698_stat.c:329` 描述"7 zero bytes"的旧注释改为表49 无效值口径；不得留下描述零字节时标的文字。
 
 ## 5. 非目标（Non-Goals）
