@@ -1,1 +1,0 @@
-{"version":"1.0","dependencies":[{"name":"libfoo","artifacts":["libfoo.a"]},{"name":"versioned","artifacts":["libversioned.so"]}]}

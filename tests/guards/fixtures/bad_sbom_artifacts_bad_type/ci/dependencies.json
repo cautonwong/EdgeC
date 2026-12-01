@@ -1,4 +1,0 @@
-{"version":"1.0","dependencies":[
-  {"name":"string-artifacts","artifacts":"libfoo.a"},
-  {"name":"empty-artifact","artifacts":[""]}
-]}

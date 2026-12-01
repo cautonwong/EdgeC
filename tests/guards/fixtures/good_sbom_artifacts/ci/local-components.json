@@ -1,1 +1,0 @@
-{"version":"1.0","components":[{"name":"libbar","source":"local-prefix","artifacts":["libbar.so"]},{"name":"syslib","source":"system","artifacts":["libssl.so"]}]}
