@@ -179,7 +179,8 @@ static void test_a2_strategy_command_is_one_write(void **state) {
     fixture_down(&f);
 }
 
-/* A3a: tag 合同 ±500 与 max_pcs 夹；PCS 配置方向夹后的值写执行口和 shadow。 */
+/* A3a: tag 合同 ±500 与 max_pcs 夹；PCS 配置方向夹后的值写执行口和 shadow。
+ * A1: 8005 ingress 夹显式计数，方向夹不混入硬件计数。 */
 static void test_a3_tag_and_direction_clamps(void **state) {
     (void)state;
     fixture_t f;
@@ -193,6 +194,7 @@ static void test_a3_tag_and_direction_clamps(void **state) {
     iems_pcs_command_stats_t stats;
     assert_int_equal(iems_node_get_pcs_command_stats(f.node, &stats), 0);
     assert_float_equal(stats.last_applied_kw, 500.0, 0.001);
+    assert_int_equal(iems_node_get_pcs(f.node)->hardware_clamp_count, 1u);
 
     /* c17 residual: 配置方向 450 时 external 500 必须报 450，而不是 pre-clamp。 */
     assert_int_equal(iems_pcs_set_power_limits(iems_node_get_pcs(f.node), 500.0, 450.0), 0);
@@ -203,6 +205,7 @@ static void test_a3_tag_and_direction_clamps(void **state) {
     assert_float_equal(iems_node_get_pcs(f.node)->current_active_kw, 450.0, 0.001);
     assert_int_equal(iems_node_get_pcs_command_stats(f.node, &stats), 0);
     assert_float_equal(stats.last_applied_kw, 450.0, 0.001);
+    assert_int_equal(iems_node_get_pcs(f.node)->hardware_clamp_count, 1u);
 
     fixture_down(&f);
 }
@@ -248,17 +251,45 @@ static void test_a3_invalid_and_ramp_split(void **state) {
     fixture_down(&f);
 }
 
-/* A3c: 点表合同 ±500 先于节点硬件额定；800 kW 节点收到 600 仍只允许 500。 */
+/* A3c: 点表合同 ±500 先于节点硬件额定；A1 起 800 kW 配置在 boot 夹到 500
+ * （计数），600 kW 命令再触发一次 ingress 夹（计数），execution/shadow 均 500。 */
 static void test_a3_tag_contract_beats_rating(void **state) {
     (void)state;
     fixture_t f;
     fixture_up_rating(&f, "A3c", false, 800.0);
     assert_int_equal(iems_node_set_write_enable(f.node, true), 0);
+    assert_int_equal(iems_node_get_pcs(f.node)->hardware_clamp_count, 1u);
 
     iems_pcs_command_t cmd = strategy_cmd(600.0, now_ms() - 10, 1);
     assert_int_equal(apply(&f, &cmd), 0);
     assert_float_equal(f.exec.value, 500.0, 0.001);
     assert_float_equal(shadow_8005(f.node), 500.0, 0.001);
+    assert_int_equal(iems_node_get_pcs(f.node)->hardware_clamp_count, 2u);
+
+    fixture_down(&f);
+}
+
+/* A1 符号合同：内部正=放电、负=充电，sink 到 execution/shadow/PCS 同号不反转。
+ * v3 PcsActivePower/BATT_CHADIS_POWER_LIMIT 是正充负放；若在暴露边界映射
+ * 8005，只允许在该边界取反（本切片没有 v3 暴露点）。 */
+static void test_a3_sign_contract_both_directions(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f, "A3sign", false);
+    assert_int_equal(iems_node_set_write_enable(f.node, true), 0);
+
+    iems_pcs_command_t cmd = strategy_cmd(120.0, now_ms() - 10, 1);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_float_equal(f.exec.value, 120.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), 120.0, 0.001);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_active_kw, 120.0, 0.001);
+
+    cmd = strategy_cmd(-80.0, now_ms() - 5, 2);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_float_equal(f.exec.value, -80.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), -80.0, 0.001);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_active_kw, -80.0, 0.001);
+    printf("A1 sign: +120 discharge / -80 charge reach execution and shadow unchanged\n");
 
     fixture_down(&f);
 }
@@ -530,6 +561,7 @@ int main(void) {
         cmocka_unit_test(test_a3_tag_and_direction_clamps),
         cmocka_unit_test(test_a3_invalid_and_ramp_split),
         cmocka_unit_test(test_a3_tag_contract_beats_rating),
+        cmocka_unit_test(test_a3_sign_contract_both_directions),
         cmocka_unit_test(test_a4_shadow_keeps_8005_and_zero_exec),
         cmocka_unit_test(test_a5_stale_command_holds_last_value),
         cmocka_unit_test(test_a6_group_result_gates_write),

@@ -614,8 +614,78 @@ static void test_iems_node_power_envelope(void **state) {
     iems_node_sync_pcs_envelope(NULL);
 }
 
-/* c17 A5: with an 800 kW hardware rating a configured 800/700 pair reaches
- * the controller unchanged; no silent 500 cap remains. */
+/* A1: node 额定超过 8005 合同 max 时 boot 显式夹到 max 并计数，不拒绝启动；
+ * dispatch 对有效额定再夹一次并计数。 */
+static void test_iems_node_rating_above_8005_max_clamped(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_node_storage_t storage;
+    char shm[64];
+    snprintf(shm, sizeof(shm), "IEMS_TEST_RATING_%d", (int)getpid());
+    iems_node_config_t cfg = {
+        .product_name = "IEMS_TEST",
+        .shm_name = shm,
+        .datahub_capacity = 256,
+        .max_pcs_power_kw = 800.0,
+        .transformer_capacity_kva = 630.0,
+        .demand_limit_kw = 500.0,
+    };
+    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    assert_non_null(node);
+    iems_pcs_controller_t *pcs = iems_node_get_pcs(node);
+    assert_float_equal(pcs->hardware_max_charge_kw, 500.0, 0.001);
+    assert_float_equal(pcs->hardware_max_discharge_kw, 500.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 1u);
+    assert_node_envelope(iems_node_get_coordinator(node),
+                         (iems_power_envelope_t){630.0, 500.0, 5.0, 500.0, 500.0});
+
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 10.0, 50.0, 28.0), 0);
+    double actual_kw = 0.0;
+    assert_int_equal(iems_node_dispatch_power(node, 600.0, &actual_kw), 0);
+    assert_float_equal(actual_kw, 500.0, 0.001);
+    assert_float_equal(pcs->current_active_kw, 500.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 2u);
+    printf("A1 rating 800 -> %.1f kW clamps=%u dispatch 600 -> %.1f\n",
+           pcs->hardware_max_charge_kw, (unsigned)pcs->hardware_clamp_count, actual_kw);
+
+    iems_node_destroy(node);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
+/* A1: 未配置额定（<=0）取 v3 唯一默认 500 kW，不计数。 */
+static void test_iems_node_rating_default_500(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_node_storage_t storage;
+    char shm[64];
+    snprintf(shm, sizeof(shm), "IEMS_TEST_RATING_DEFAULT_%d", (int)getpid());
+    iems_node_config_t cfg = {
+        .product_name = "IEMS_TEST",
+        .shm_name = shm,
+        .datahub_capacity = 256,
+        .max_pcs_power_kw = 0.0,
+        .transformer_capacity_kva = 630.0,
+        .demand_limit_kw = 500.0,
+    };
+    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    assert_non_null(node);
+    iems_pcs_controller_t *pcs = iems_node_get_pcs(node);
+    assert_float_equal(pcs->hardware_max_charge_kw, 500.0, 0.001);
+    assert_float_equal(pcs->hardware_max_discharge_kw, 500.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 0u);
+    assert_node_envelope(iems_node_get_coordinator(node),
+                         (iems_power_envelope_t){630.0, 500.0, 5.0, 500.0, 500.0});
+
+    iems_node_destroy(node);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
+/* A1: 800 kW 配置不再让 hardware 额定穿过 8005 合同（boot 夹到 500）。
+ * 配置 800/700 的 PCS pair 仍在 envelope setter 显式夹并计数。 */
 static void test_iems_node_power_envelope_800kw(void **state) {
     (void)state;
     uv_loop_t loop;
@@ -636,30 +706,30 @@ static void test_iems_node_power_envelope_800kw(void **state) {
     iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(node);
     iems_pcs_controller_t *pcs = iems_node_get_pcs(node);
 
-    assert_node_envelope(coord, (iems_power_envelope_t){630.0, 500.0, 5.0, 800.0, 800.0});
-    assert_float_equal(pcs->max_charge_kw, 800.0, 0.001);
-    assert_float_equal(pcs->max_discharge_kw, 800.0, 0.001);
+    assert_node_envelope(coord, (iems_power_envelope_t){630.0, 500.0, 5.0, 500.0, 500.0});
+    assert_float_equal(pcs->max_charge_kw, 500.0, 0.001);
+    assert_float_equal(pcs->max_discharge_kw, 500.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 1u); /* boot 夹 */
 
     iems_power_envelope_t in = {800.0, 720.0, 5.0, 800.0, 700.0};
     assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
     iems_node_sync_pcs_envelope(node);
-    assert_float_equal(pcs->max_charge_kw, 800.0, 0.001);
-    assert_float_equal(pcs->max_discharge_kw, 700.0, 0.001);
-    assert_int_equal(pcs->hardware_clamp_count, 0u);
-    printf("c17 node hardware 800 allows 800/700 with no clamp\n");
+    assert_float_equal(pcs->max_charge_kw, 500.0, 0.001);
+    assert_float_equal(pcs->max_discharge_kw, 500.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 3u);
 
-    /* End to end: an 800 kW target reaches the PCS unchanged when the
-     * configured pair and the hardware rating both allow it. */
     in = (iems_power_envelope_t){800.0, 720.0, 5.0, 800.0, 800.0};
     assert_int_equal(iems_coordinator_set_power_envelope(coord, &in), 0);
     iems_node_sync_pcs_envelope(node);
+    assert_int_equal(pcs->hardware_clamp_count, 5u);
     assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 10.0, 50.0, 28.0), 0);
     double actual_kw = 0.0;
     assert_int_equal(iems_node_dispatch_power(node, 800.0, &actual_kw), 0);
-    printf("c17 node dispatch 800 -> actual %.1f pcs %.1f\n", actual_kw,
-           pcs->current_active_kw);
-    assert_float_equal(actual_kw, 800.0, 0.001);
-    assert_float_equal(pcs->current_active_kw, 800.0, 0.001);
+    printf("A1 node dispatch 800 -> actual %.1f pcs %.1f clamps=%u\n", actual_kw,
+           pcs->current_active_kw, (unsigned)pcs->hardware_clamp_count);
+    assert_float_equal(actual_kw, 500.0, 0.001);
+    assert_float_equal(pcs->current_active_kw, 500.0, 0.001);
+    assert_int_equal(pcs->hardware_clamp_count, 6u);
 
     iems_node_destroy(node);
     uv_run(&loop, UV_RUN_NOWAIT);
@@ -691,6 +761,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_iems_node_power_envelope, setup_node,
                                         teardown_node),
         cmocka_unit_test(test_iems_node_power_envelope_800kw),
+        cmocka_unit_test(test_iems_node_rating_above_8005_max_clamped),
+        cmocka_unit_test(test_iems_node_rating_default_500),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

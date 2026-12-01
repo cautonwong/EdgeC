@@ -57,7 +57,20 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     if (!node->cfg.product_name) node->cfg.product_name = "IEMS";
     if (!node->cfg.shm_name) node->cfg.shm_name = "IEMS";
     if (!node->cfg.datahub_capacity) node->cfg.datahub_capacity = 1024;
-    if (node->cfg.max_pcs_power_kw <= 0.0) node->cfg.max_pcs_power_kw = 500.0;
+    /* A1: the rating comes from the typed ems setting or this one default. */
+    bool rating_from_config = node->cfg.max_pcs_power_kw > 0.0;
+    if (!rating_from_config) node->cfg.max_pcs_power_kw = 500.0;
+    /* A1 boot invariant: the node rating may never exceed the 8005 contract. */
+    const edge_tag_meta_t *pcs_meta = iems_get_tag_meta(IEMS_TAG_PCS_CONTROL);
+    double rating_max_kw =
+        (pcs_meta && pcs_meta->max > 0.0) ? pcs_meta->max : node->cfg.max_pcs_power_kw;
+    bool rating_clamped = node->cfg.max_pcs_power_kw > rating_max_kw;
+    if (rating_clamped) {
+        LOG_WARN(LOG_CAT_CORE,
+                 "IEMS Node PCS rating %.1f kW exceeds 8005 max %.1f kW; clamped",
+                 node->cfg.max_pcs_power_kw, rating_max_kw);
+        node->cfg.max_pcs_power_kw = rating_max_kw;
+    }
     if (node->cfg.transformer_capacity_kva <= 0.0) node->cfg.transformer_capacity_kva = 630.0;
     if (node->cfg.demand_limit_kw <= 0.0) node->cfg.demand_limit_kw = 500.0;
 
@@ -86,6 +99,7 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     /* 2. 初始化核心领域子聚合 */
     iems_bms_cluster_init(&node->bms_cluster);
     iems_pcs_init(&node->pcs_ctrl, node->cfg.max_pcs_power_kw);
+    if (rating_clamped) node->pcs_ctrl.hardware_clamp_count++;
     iems_coordinator_init(&node->coordinator, node->cfg.transformer_capacity_kva,
                           node->cfg.demand_limit_kw);
     /* Start both sides from the PCS hardware rating; loaded ems keys override present directions. */
@@ -107,8 +121,9 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     /* 默认看门狗安全截止时间预算: 10000us (10ms) */
     node->wd_stats.watchdog_budget_us = 10000;
 
-    LOG_INFO(LOG_CAT_CORE, "IEMS Node Aggregate Root assembled successfully (Max Power: %.1f kW)",
-             node->cfg.max_pcs_power_kw);
+    LOG_INFO(LOG_CAT_CORE,
+             "IEMS Node Aggregate Root assembled successfully (Max Power: %.1f kW, source: %s)",
+             node->cfg.max_pcs_power_kw, rating_from_config ? "config" : "default 500");
     return node;
 }
 
@@ -233,15 +248,20 @@ static bool _iems_node_pcs_route_valid(int bus_id, uint32_t slave_id, const char
     return bus_id >= 0 && slave_id != 0 && proto != NULL && proto[0] != '\0';
 }
 
-/* 点表 8005 的量程是命令合同（-500..500 kW）。超范围在 ingress 夹，
- * 不让不可表示的值进入安全梯。 */
-static double _iems_node_clamp_pcs_tag(double p_kw) {
+/* 点表 8005 的量程是命令合同（-500..500 kW）。超范围在 ingress 显式夹并计数，
+ * 不让不可表示的值进入安全梯；量程只取点表 metadata。 */
+static double _iems_node_clamp_pcs_tag(iems_node_t *node, double p_kw) {
     const edge_tag_meta_t *meta = iems_get_tag_meta(IEMS_TAG_PCS_CONTROL);
-    double min_kw = meta ? meta->min : -500.0;
-    double max_kw = meta ? meta->max : 500.0;
-    if (p_kw < min_kw) return min_kw;
-    if (p_kw > max_kw) return max_kw;
-    return p_kw;
+    if (!meta) return p_kw;
+    double clamped_kw = p_kw;
+    if (clamped_kw < meta->min) clamped_kw = meta->min;
+    if (clamped_kw > meta->max) clamped_kw = meta->max;
+    if (clamped_kw != p_kw) {
+        node->pcs_ctrl.hardware_clamp_count++;
+        LOG_WARN(LOG_CAT_CORE, "IEMS PCS command %.1f kW outside 8005 [%.1f, %.1f] kW; clamped",
+                 p_kw, meta->min, meta->max);
+    }
+    return clamped_kw;
 }
 
 /* 镜像聚合的唯一写入口：先写 (device_id, tag_id) 槽（可选按设备做时间戳守卫），
@@ -391,10 +411,19 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
     int rc = iems_pcs_dispatcher_dispatch(&node->pcs_dispatcher, permitted_kw, 1.0);
     permitted_kw = (rc == 0) ? node->pcs_dispatcher.last_total_dispatched_kw : 0.0;
 
-    /* 站点硬件额定夹（node max_pcs_power_kw）。 */
+    /* 站点硬件额定夹（node max_pcs_power_kw），显式计数。 */
     double rating_kw = node->cfg.max_pcs_power_kw;
-    if (permitted_kw > rating_kw) permitted_kw = rating_kw;
-    if (permitted_kw < -rating_kw) permitted_kw = -rating_kw;
+    if (permitted_kw > rating_kw) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: %.1f kW exceeds PCS rating %.1f kW; clamped",
+                 permitted_kw, rating_kw);
+        permitted_kw = rating_kw;
+        node->pcs_ctrl.hardware_clamp_count++;
+    } else if (permitted_kw < -rating_kw) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: %.1f kW exceeds PCS rating %.1f kW; clamped",
+                 permitted_kw, rating_kw);
+        permitted_kw = -rating_kw;
+        node->pcs_ctrl.hardware_clamp_count++;
+    }
 
     /* 6. 执行最终指令下发并同步影子寄存器。PCS controller 还会按配置的
      * 充/放方向夹；out 与 8005 必须是最终夹后值（c17 residual）。 */
@@ -464,7 +493,7 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
         }
     }
 
-    double permitted_kw = _iems_node_clamp_pcs_tag(cmd->p_kw);
+    double permitted_kw = _iems_node_clamp_pcs_tag(node, cmd->p_kw);
     double actual_kw = 0.0;
     int dispatch_rc = iems_node_dispatch_power(node, permitted_kw, &actual_kw);
     int exec_rc = 0;
