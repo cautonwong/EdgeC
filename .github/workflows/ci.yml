@@ -65,6 +65,12 @@ jobs:
 
 
 
+      - name: Verify HEAD Tree Completeness
+        run: |
+          # Sparse/--no-checkout commits record a one-file tree (d6d6f0ed,
+          # c87e5943); fail before spending build time on a broken checkout.
+          python3 ci/scripts/check_head_tree_completeness.py --root .
+
       - name: Configure & Build
         shell: bash
         run: |
@@ -183,6 +189,7 @@ jobs:
           # run_guard_selftest exercises every guard twice: on its refutation fixture
           # (must reject) and on the live tree (must pass). Live failures compare
           # against the shrink-only ledgers in ci/baseline/ (#411).
+          python3 ci/scripts/check_head_tree_completeness.py --root .
           python3 ci/scripts/check_build_freshness.py --root . --build build
           python3 ci/scripts/check_plaintext_secrets.py --root .
           python3 ci/scripts/check_global_state_placement.py --root . --build build

@@ -8,6 +8,10 @@ BASE_REF="${2:-origin/main}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
+# First gate: a sparse/no-checkout commit records a one-file tree; refuse it
+# before any build-dependent check (incident d6d6f0ed/c87e5943, see script).
+python3 ci/scripts/check_head_tree_completeness.py --root .
+
 if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
     echo "build directory is not configured: $BUILD_DIR" >&2
     exit 2

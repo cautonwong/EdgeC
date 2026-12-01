@@ -2273,6 +2273,7 @@ def main():
         "check_python_lock.py",
         "check_doc_ref_content.py",
         "check_doc_references.py",
+        "check_head_tree_completeness.py",
         "check_no_edge_io_tombstones.py",
         "check_guard_path_independence.py",
     ]:
@@ -2324,6 +2325,18 @@ def main():
               f"rejected its own negative cases:\n{out}{err}")
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_global_state_placement.py --selftest")
+
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(SCRIPTS_DIR, "check_head_tree_completeness.py"),
+        "--root", REPO_ROOT,
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] check_head_tree_completeness.py "
+              f"rejected its own negative cases:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] check_head_tree_completeness.py --selftest")
 
     # AGENTS.md 点名的脚本必须存在：文档指向不存在的守卫时，规则等于没写。
     ledger_failures = check_live_ledgers()
