@@ -99,6 +99,14 @@ final_ctest_rc=0
   static helper `_assemble_load_pcs_settings`（`iems_app.c:392`），行为不变，
   `check_single_responsibility.py` rc=0。重放后 focused 15/15 rc=0
   （`/home/power/worktrees/logs/a1-8005-rating-reapply-ctest.log`）。
+- main 第二次合并 `8820a6c4` 后（`156422d3`），composition budget 红（`iems_app.c` 620→626）且 doc content
+  6 处失配，revert 为 `33a3ec77`。在 `33a3ec77` 上重放 A1（`b5ea4cd5`）：把 `_assemble_load_pcs_settings`
+  移出组合根，改在 `iems_pcs_settings.c` 提供 `iems_pcs_settings_load_dir_logged`，`iems_app.c` 落到 613
+  （ledger 620）；doc 引用按真实行重定向（`00-debt-register` 390-587、`02-build-and-composition` 446-585、
+  `06-product-domains` 390-587、`10-external-review-adoption` 512），
+  `check_doc_ref_content.py --update-baseline` 重生成到 464 refs。预检：SRP/budget/doc refs/content/warnings
+  rc=0，focused 15/15 rc=0（`/home/power/worktrees/logs/a1-8005-rating-final2-precheck.log`、
+  `final2-ctest4.log`、`final2-warnings.log`）。
 
 ## 6. 变异表（每条先红，`git checkout -- <file>` 恢复后重建再绿）
 
@@ -128,7 +136,8 @@ python3 ci/scripts/run_mutation_guards.py --build /tmp/edgec-build/a1-8005-ratin
 
 重放 `972dfa86` 后复跑同一命令 rc=0，5/5 red→green，日志
 `/home/power/worktrees/logs/a1-8005-rating-reapply-mutation.log`；首跑日志
-`/home/power/worktrees/logs/a1-8005-rating-registered-mutation.log`。
+`/home/power/worktrees/logs/a1-8005-rating-registered-mutation.log`。最终重放 `b5ea4cd5` 后复跑
+rc=0，5/5 red→green，日志 `/home/power/worktrees/logs/a1-8005-rating-final2-mutation2.log`。
 
 ## 7. 守卫（最终树）
 
