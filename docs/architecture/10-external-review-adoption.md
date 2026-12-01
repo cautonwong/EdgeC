@@ -38,7 +38,7 @@
 
 | 外部结论 | 实际情况 | 处理 |
 |---|---|---|
-| IEMS 北向下行“旁路聚合根，除 PCS_CONTROL 外直接写总线” | 下行经 `submit_control` 进入 `iems_control_submit`，再调用 `iems_node_write_tag`（`cmd/iems/iems_north_adapter.c:242-251`、`cmd/iems/iems_node.c:415-428`）。聚合根路径是完整的。缺的是身份鉴权与命令幂等 | 只采纳无鉴权、无幂等，不采纳“旁路聚合根” |
+| IEMS 北向下行“旁路聚合根，除 PCS_CONTROL 外直接写总线” | 下行经 `submit_control` 进入 `iems_control_submit`，再调用 `iems_node_write_tag`（`cmd/iems/iems_north_adapter.c:242-251`、`cmd/iems/iems_node.c:422-435`）。聚合根路径是完整的。缺的是身份鉴权与命令幂等 | 只采纳无鉴权、无幂等，不采纳“旁路聚合根” |
 | IEMS 点模型“仅映射 14 个短名” | 当前表有 29 个名字，16 个密集点、5 个 EMS 系统点、8 个未映射 v3 点（`cmd/iems/points/iems_point_model.c:8-51`） | 拒绝旧计数，保留本库 29/16/5/8 |
 | `datahub_t`、`datahub_router_t`、`stream_engine_t` 仍公开结构体（#413） | 头文件使用前向声明与 `*_storage_t`，完整布局在 `*_priv.h`（`modules/edge_core/include/datahub_ops.h:27`、`modules/edge_core/include/datahub_router.h:30`、`modules/edge_stream/include/stream_engine.h:103`） | 拒绝为当前债务；如仍有字段访问，属另一条 finding |
 | 告警注册表 3 MiB “常驻内存” | 类型内确实有 `char strings[3 MiB]`，但产品没有实例化或调用加载函数 | 采纳为“未接线的 3 MiB 类型”，不采纳“常驻 3 MiB” |

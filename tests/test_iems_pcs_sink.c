@@ -509,6 +509,43 @@ static void test_a11_island_pipeline_retired(void **state) {
     assert_float_equal(meta->max, 500.0, 0.001);
 }
 
+/* A12: the execution SOC clamp takes its bounds from the coordinator, so the
+ * 8005 shadow and the execution write both follow a changed bound pair. */
+static void test_a12_soc_bounds_follow_coordinator(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f, "A12", false);
+    assert_int_equal(iems_node_set_write_enable(f.node, true), 0);
+    iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(f.node);
+    assert_int_equal(iems_coordinator_set_soc_bounds(coord, 20.0, 80.0), 0);
+
+    /* SOC above the 80 ceiling: charge clamps to 0 on both write surfaces. */
+    assert_int_equal(iems_node_update_bms_rack(f.node, 1, 780.0, 0.0, 85.0, 30.0), 0);
+    iems_pcs_command_t cmd = strategy_cmd(-100.0, now_ms() - 10, 1);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_float_equal(f.exec.value, 0.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), 0.0, 0.001);
+
+    /* SOC below the 20 floor: discharge clamps to 0 on both surfaces. */
+    assert_int_equal(iems_node_update_bms_rack(f.node, 1, 620.0, 0.0, 15.0, 25.0), 0);
+    cmd = strategy_cmd(100.0, now_ms() - 5, 2);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_int_equal(f.exec.calls, 2);
+    assert_float_equal(f.exec.value, 0.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), 0.0, 0.001);
+
+    /* Inside the pair: the command passes unchanged. */
+    assert_int_equal(iems_node_update_bms_rack(f.node, 1, 780.0, 0.0, 79.0, 30.0), 0);
+    cmd = strategy_cmd(-100.0, now_ms(), 3);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_int_equal(f.exec.calls, 3);
+    assert_float_equal(f.exec.value, -100.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), -100.0, 0.001);
+
+    fixture_down(&f);
+}
+
 static void test_stats_null_guards(void **state) {
     (void)state;
     iems_pcs_command_stats_t stats;
@@ -533,6 +570,7 @@ int main(void) {
         cmocka_unit_test(test_a9_deadband_and_heartbeat),
         cmocka_unit_test(test_a10_north_rejected_strategy_still_single_writer),
         cmocka_unit_test(test_a11_island_pipeline_retired),
+        cmocka_unit_test(test_a12_soc_bounds_follow_coordinator),
         cmocka_unit_test(test_stats_null_guards),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
