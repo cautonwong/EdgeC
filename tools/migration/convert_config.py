@@ -221,6 +221,23 @@ def format_document(document):
         allow_nan=False) + "\n"
 
 
+def derive_pcs_rating(root, source):
+    """A1: PcsRatingKw = v3 cab_power (kW per cabinet) x dev_group cabinet count."""
+    cab_power = source.get("cab_power")
+    if not isinstance(cab_power, int) or isinstance(cab_power, bool) or cab_power <= 0:
+        return None
+    path = os.path.join(root, "dev_group_cfg.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        groups = config_schema.load_json(path)
+    except config_schema.SchemaError:
+        return None
+    if not isinstance(groups, list) or not groups:
+        return None
+    return cab_power * len(groups)
+
+
 def load_case(root):
     path = os.path.join(root, CASE_FILE)
     if not os.path.isfile(path):
@@ -454,6 +471,10 @@ def convert_family(family, root, schema_dir, family_map):
         except ConvertError as exc:
             errors_by_file[relative_path].append(str(exc))
             continue
+        if family == "ems":
+            rating = derive_pcs_rating(root, replaced)
+            if rating is not None:
+                converted["PcsRatingKw"] = rating
         converted = inject_version(converted, schema, version)
         converted_report = config_schema.Validator("converted", version).document(
             converted, schema)
