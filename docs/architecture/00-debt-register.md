@@ -97,7 +97,7 @@
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | D-26 | high | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】文档门禁已从单篇扩到 `docs/design/DCU_698_OBJECT_MODEL.md` 与 `docs/architecture/*.md` | `ci/scripts/check_doc_references.py:14-15`、`:76-85` | `docs/design` 其它文件与根文档仍未覆盖 |
-| D-28 | medium | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】门禁已覆盖 `docs/architecture` 并校验行号范围、空行与范围倒置；仍不校验被引行内容与省略路径的简写 | `ci/scripts/check_doc_references.py:25-53`、`:95-102`；夹具登记 `ci/scripts/run_guard_selftest.py:855-872` | 语义错配与相对简写仍可能通过 |
+| D-28 | medium | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】门禁已覆盖 `docs/architecture` 并校验行号范围、空行与范围倒置；仍不校验被引行内容与省略路径的简写 | `ci/scripts/check_doc_references.py:25-53`、`:95-102`；夹具登记 `ci/scripts/run_guard_selftest.py:966-997` | 语义错配与相对简写仍可能通过 |
 | D-29 | medium | 多个基线账本可能落后于树；live 检查只靠守卫自测 | `ci/baseline/` | 门禁可能放行已漂移状态 |
 | D-30 | medium | `build.sh:59` 的 tag 一致性检查依赖已不存在的生成物，空跑通过 | `scripts/check_tag_consistency.sh:22-83`；`build.sh:59` | 假绿 |
 | D-37 | medium | ADR 目录缺 0006，两个 0011；ADR-0008 与 ADR-0010 冲突未标 Superseded；ADR-0003 的分支策略已过时 | `docs/adr/` | 决策历史不可信 |
