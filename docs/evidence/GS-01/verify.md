@@ -153,7 +153,12 @@ $ python3 ci/scripts/check_baseline_caps.py --root .
 
 ### 4.7 全量 guard selftest
 
-（待后台运行结束后补录）
+```text
+$ python3 ci/scripts/run_guard_selftest.py
+  ✅ [LIVE_SELFTEST_PASS] check_global_state_placement.py --selftest
+🎉 All architecture guards, refutation tests, and live codebase checks PASSED successfully!
+selftest_rc=0（411 条 [PASS]/LIVE_PASS）
+```
 
 ## 5. 残余与限制
 
