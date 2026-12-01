@@ -19,7 +19,8 @@
 | --- | --- |
 | `022039dc` | 红测试 + `red.log` |
 | `95ce527c` | 修复 + configure/green/focused 日志 |
-| 证据提交（分支 tip） | mutation 行 + `mutation.log` + ASAN/守卫日志 + summary/verify |
+| `70979288` | mutation 行 + ASAN/守卫日志 + summary/verify |
+| 补交提交（分支 tip） | `mutation.log`，关闭 auditor finding `DCU-AUDIT-27-evidence` |
 
 ## 原始结果
 
