@@ -1,0 +1,71 @@
+Test project /tmp/edgec-build/dcu-AUDIT-27
+    Start 42: test_dcu_698_tasks
+1/1 Test #42: test_dcu_698_tasks ...............***Failed    0.22 sec
+[==========] tests: Running 16 test(s).
+[ RUN      ] test_add_task_changes_plan_and_persists
+[       OK ] test_add_task_changes_plan_and_persists
+[ RUN      ] test_truncated_body_returns_7_and_leaves_plan
+[       OK ] test_truncated_body_returns_7_and_leaves_plan
+[ RUN      ] test_wrong_tag_and_count_return_7
+[       OK ] test_wrong_tag_and_count_return_7
+[ RUN      ] test_period_change_reinitializes_clock
+[       OK ] test_period_change_reinitializes_clock
+[ RUN      ] test_delete_stops_task
+[       OK ] test_delete_stops_task
+[ RUN      ] test_status_update_stops_and_resumes
+[       OK ] test_status_update_stops_and_resumes
+[ RUN      ] test_a2_bytes_are_exact
+[  ERROR   ] --- Memory is not equal:
+
+- [00000000] 01 01 02 0c 11 01 54 00   00 05 16 01 11 01 1c 00   ......T. ........
++ [00000000] 01 01 02 0c 11 01 54 00   00 05 16 01 11 01 1c ff   ......T. ........
+- [00000010] 00 00 00 00 00 00 1c 00   00 00 00 00 00 00 54 00   ........ ......T.
++ [00000010] ff ff ff ff ff ff 1c ff   ff ff ff ff ff ff 54 00   ........ ......T.
+  [00000020] 00 00 11 00 16 01 12 00   00 12 00 00 02 02 16 00   ........ ........
+  [00000030] 01 00                                               ..
+
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-27/tests/test_dcu_698_tasks.c:339: error: Failure!
+[  FAILED  ] test_a2_bytes_are_exact
+[ RUN      ] test_a2_empty_time_is_table49_invalid
+[  ERROR   ] --- Memory is not equal:
+
+- [00000000] 00 00 00 00 00 00 00                                .......
++ [00000000] ff ff ff ff ff ff ff                                .......
+
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-27/tests/test_dcu_698_tasks.c:382: error: Failure!
+[  FAILED  ] test_a2_empty_time_is_table49_invalid
+[ RUN      ] test_masks_and_unknown_methods
+[       OK ] test_masks_and_unknown_methods
+[ RUN      ] test_ti_zero_is_no_trigger
+[       OK ] test_ti_zero_is_no_trigger
+[ RUN      ] test_month_ti_returns_2
+[2026-12-01 18:04:45][WARN][NB] DCU 6012: 任务 7 的 TI 单位 4（月/年）无固定秒数
+[       OK ] test_month_ti_returns_2
+[ RUN      ] test_over_capacity_returns_2
+[       OK ] test_over_capacity_returns_2
+[ RUN      ] test_task_id_zero_denied
+[2026-12-01 18:04:45][WARN][NB] DCU 6012: 任务 ID 0 是保留值（OAD 元素 0 = 最小现有 ID）
+[       OK ] test_task_id_zero_denied
+[ RUN      ] test_unsupported_field_returns_2
+[2026-12-01 18:04:45][WARN][NB] DCU 6012: 任务 7 的开始时间（时间窗口）未实现
+[       OK ] test_unsupported_field_returns_2
+[ RUN      ] test_clear_persists_across_reload
+[       OK ] test_clear_persists_across_reload
+[ RUN      ] test_reset_action_via_raw_entry
+[       OK ] test_reset_action_via_raw_entry
+[==========] tests: 16 test(s) run.
+[  PASSED  ] 14 test(s).
+[  FAILED  ] tests: 2 test(s), listed below:
+[  FAILED  ] test_a2_bytes_are_exact
+[  FAILED  ] test_a2_empty_time_is_table49_invalid
+
+ 2 FAILED TEST(S)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.23 sec
+
+The following tests FAILED:
+	 42 - test_dcu_698_tasks (Failed)
+Errors while running CTest

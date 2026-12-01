@@ -654,10 +654,7 @@ static int _put_ti(uint8_t *buf, size_t cap, size_t *off, uint8_t unit, uint16_t
 }
 
 static int _put_empty_time(uint8_t *buf, size_t cap, size_t *off) {
-    if (*off + 8 > cap) return -1;
-    buf[(*off)++] = DLT698_TAG_DATE_TIME_S;
-    for (int i = 0; i < 7; i++) buf[(*off)++] = 0;
-    return 0;
+    return dcu_698_put_invalid_date_time_s(buf, cap, off);
 }
 
 /* 6013 A2：12 字段结构，与解码顺序一一对应。 */

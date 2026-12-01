@@ -1,0 +1,592 @@
+[1/558] Generating src_generated/open62541/statuscodes.h, src_generated/open62541/statuscodes.c
+[2/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/iec_cp56time.c.o
+[3/558] Generating src_generated/open62541/nodeids.h
+[4/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/simd_cdd_codec.c.o
+[5/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/edge_tlv.c.o
+[6/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/multibus_bridge.c.o
+[7/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/edge_launcher_spec.c.o
+[8/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/edge_app_root.c.o
+[9/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/edge_wasm_imports.c.o
+[10/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/contract_registry.c.o
+[11/558] Building C object foundation/CMakeFiles/edge_foundation.dir/src/edge_thread_port.c.o
+[12/558] Linking C static library foundation/libedge_foundation.a
+[13/558] Building C object foundation/CMakeFiles/edge_log.dir/src/edge_log.c.o
+[14/558] Linking C static library foundation/libedge_log.a
+[15/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/peak_shaving.c.o
+[16/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/control_algo.c.o
+[17/558] Generating src_generated/open62541/transport_generated.c, src_generated/open62541/transport_generated.h
+[18/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/motor_algo.c.o
+[19/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/radar_algo.c.o
+[20/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/fmcw_dsp_neon.c.o
+[21/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/linalg_gsl.c.o
+[22/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/windowing.c.o
+[23/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/quat_math.c.o
+[24/558] Building C object foundation/CMakeFiles/edge_math.dir/src/math/dsp_algo.c.o
+[25/558] Linking C static library foundation/libedge_math.a
+[26/558] Building C object foundation/CMakeFiles/edge_crypto.dir/src/hal_crypto.c.o
+[27/558] Linking C static library foundation/libedge_crypto.a
+[28/558] Generating src_generated/open62541/types_generated.c, src_generated/open62541/types_generated.h
+[29/558] Building C object foundation/CMakeFiles/edge_netbuf.dir/src/net_buf.c.o
+[30/558] Linking C static library foundation/libedge_netbuf.a
+[31/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/can_codec.c.o
+[32/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/dlt645_codec.c.o
+[33/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/dlt698_codec.c.o
+[34/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/ipc_binary_flow_codec.c.o
+[35/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/ydt1363_codec.c.o
+[36/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol_converter.c.o
+[37/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/edge_uns_engine.c.o
+[38/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/modbus_codec.c.o
+[39/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/dlms_codec.c.o
+[40/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/dlms_cosem.c.o
+[41/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/dlms_gbt.c.o
+[42/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/dlms_hdlc.c.o
+[43/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/dlms_security.c.o
+[44/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/iec_asdu_codec.c.o
+[45/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/iec104_apci.c.o
+[46/558] Building C object foundation/CMakeFiles/edge_codec.dir/src/protocol/iec101_link.c.o
+[47/558] Linking C static library foundation/libedge_codec.a
+[48/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_version.c.o
+[49/558] Generating src_generated/open62541/namespace0_generated.c, src_generated/open62541/namespace0_generated.h
+INFO:__main__:Preprocessing /home/power/worktrees/dcu-AUDIT-27/third-party/open62541/tools/schema/Opc.Ua.NodeSet2.Reduced.xml
+INFO:__main__:Preprocessing /home/power/worktrees/dcu-AUDIT-27/third-party/open62541/tools/schema/Opc.Ua.NodeSet2.DiagnosticsMinimal.xml
+INFO:__main__:Preprocessing /home/power/worktrees/dcu-AUDIT-27/third-party/open62541/tools/schema/Opc.Ua.NodeSet2.EventsMinimal.xml
+INFO:__main__:Preprocessing /home/power/worktrees/dcu-AUDIT-27/third-party/open62541/tools/schema/Opc.Ua.NodeSet2.Part8_Subset.xml
+INFO:__main__:Generating Code for Backend: open62541
+INFO:__main__:NodeSet generation code successfully printed
+[50/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/shmring.c.o
+[51/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/datahub.c.o
+[52/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/ua_types.c.o
+[53/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/datahub_shm.c.o
+[54/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src_generated/open62541/types_generated.c.o
+[55/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src_generated/open62541/transport_generated.c.o
+[56/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/ua_types_encoding_binary.c.o
+[57/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/ua_types_definition.c.o
+[58/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src_generated/open62541/statuscodes.c.o
+[59/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/util/ua_types_lex.c.o
+[60/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/util/ua_encryptedsecret.c.o
+[61/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/util/ua_util.c.o
+[62/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/ua_securechannel.c.o
+[63/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_session.c.o
+[64/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_nodes.c.o
+[65/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_server.c.o
+[66/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/ua_securechannel_crypto.c.o
+[67/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_server_ns0.c.o
+[68/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_server_ns0_diagnostics.c.o
+[69/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_server_config.c.o
+[70/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_server_ns0_gds.c.o
+[71/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_server_utils.c.o
+[72/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_server_binary.c.o
+[73/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_server_async.c.o
+[74/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_subscription_datachange.c.o
+[75/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_subscription_alarms_conditions.c.o
+[76/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_subscription_event.c.o
+[77/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_subscription.c.o
+[78/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_method.c.o
+[79/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_view.c.o
+[80/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_session.c.o
+[81/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_discovery.c.o
+[82/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_attribute.c.o
+[83/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services.c.o
+[84/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_subscription.c.o
+[85/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/libc_time.c.o
+[86/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/pcg_basic.c.o
+[87/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_securechannel.c.o
+[88/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_monitoreditem.c.o
+[89/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/dtoa.c.o
+[90/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/base64.c.o
+[91/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/utf8.c.o
+[92/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/musl_inet_pton.c.o
+[93/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/ziptree.c.o
+[94/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/mp_printf.c.o
+[95/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/parse_num.c.o
+[96/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/itoa.c.o
+[97/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_services_nodemanagement.c.o
+[98/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/client/ua_client.c.o
+[99/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/client/ua_client_connect.c.o
+[100/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/client/ua_client_discovery.c.o
+[101/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/client/ua_client_highlevel.c.o
+[102/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/client/ua_client_util.c.o
+[103/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/client/ua_client_subscriptions.c.o
+[104/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/util/ua_eventfilter_parser.c.o
+[105/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/cj5.c.o
+[106/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/util/ua_eventfilter_grammar.c.o
+[107/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/ua_types_encoding_json.c.o
+[108/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/deps/yxml.c.o
+[109/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/util/ua_eventfilter_lex.c.o
+[110/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/ua_types_encoding_json_105.c.o
+[111/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/server/ua_discovery.c.o
+[112/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src/ua_types_encoding_xml.c.o
+[113/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/plugins/crypto/ua_securitypolicy_none.c.o
+[114/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/plugins/ua_log_stdout.c.o
+[115/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/plugins/ua_accesscontrol_default.c.o
+[116/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/plugins/ua_nodestore_ziptree.c.o
+[117/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/plugins/crypto/ua_certificategroup_none.c.o
+[118/558] Building C object third-party/open62541/CMakeFiles/open62541-object.dir/src_generated/open62541/namespace0_generated.c.o
+[119/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/arch/posix/clock_posix.c.o
+[120/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/arch/common/timer.c.o
+[121/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/arch/common/eventloop_common.c.o
+[122/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/plugins/ua_config_default.c.o
+[123/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/arch/posix/eventloop_posix.c.o
+[124/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/arch/posix/eventloop_posix_udp.c.o
+[125/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/arch/posix/eventloop_posix_tcp.c.o
+[126/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/arch/posix/eventloop_posix_eth.c.o
+[127/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/plugins/ua_log_syslog.c.o
+[128/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/plugins/ua_config_json.c.o
+[129/558] Building C object third-party/open62541/CMakeFiles/open62541-plugins.dir/arch/posix/eventloop_posix_interrupt.c.o
+[130/558] Linking C static library bin/libopen62541.a
+[131/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/datahub_router.c.o
+[132/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/arbiter.c.o
+[133/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_os_zephyr.c.o
+[134/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_params.c.o
+[135/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/timesync.c.o
+[136/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/shm_waitset.c.o
+[137/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/thermal_throttle.c.o
+[138/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/device_twin.c.o
+[139/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/wasm_host_bridge.c.o
+[140/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_mesh.c.o
+[141/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_metrics.c.o
+[142/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_service.c.o
+[143/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_sched_deadline.c.o
+[144/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_edf_scheduler.c.o
+[145/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_pcp_mutex.c.o
+[146/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_rms_scheduler.c.o
+[147/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_prio_booster.c.o
+[148/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_coop_guard.c.o
+[149/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_mixed_criticality.c.o
+[150/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_cpu_affinity.c.o
+[151/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_tmr_voter.c.o
+[152/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_ebpf_telemetry.c.o
+[153/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_amp_ipc.c.o
+[154/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_fd_ipc.c.o
+[155/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_awq_gptq_gemm.c.o
+[156/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_dynamic_tensor_pool.c.o
+[157/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_fast_gemm.c.o
+[158/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_graph_pruner.c.o
+[159/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_hetero_pipeline.c.o
+[160/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_pinn_evaluator.c.o
+[161/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_quant_calibrator.c.o
+[162/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_swarm_offload.c.o
+[163/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_temporal_fault_net.c.o
+[164/558] Building C object modules/edge_ai/CMakeFiles/edge_ai.dir/src/ai_slm_kv_cache.c.o
+[165/558] Linking C static library modules/edge_ai/libedge_ai.a
+[166/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_balancer.c.o
+[167/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_eis.c.o
+[168/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_fo_ecm_ekf.c.o
+[169/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_gas_early_warning.c.o
+[170/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_micro_isc.c.o
+[171/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_pulse_heating.c.o
+[172/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_soh_fusion.c.o
+[173/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_sop_dynamic_bounds.c.o
+[174/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_spatial_matrix.c.o
+[175/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_thermal_mesh.c.o
+[176/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_thermal_pinn.c.o
+[177/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/fall_detection.c.o
+[178/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/emg_dsp.c.o
+[179/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/rehab_kinematics.c.o
+[180/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/motion_wavelet.c.o
+[181/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/hrv_analyzer.c.o
+[182/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/ppg_spo2.c.o
+[183/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/bia_estimator.c.o
+[184/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/ecg_arrhythmia.c.o
+[185/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/tremor_analyzer.c.o
+[186/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/gait_balance.c.o
+[187/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/apnea_detector.c.o
+[188/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/dicom_parser.c.o
+[189/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/gait_safety.c.o
+[190/558] Building C object modules/edge_health/CMakeFiles/edge_health.dir/src/impedance_control.c.o
+[191/558] Linking C static library modules/edge_health/libedge_health.a
+[192/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/edge_vsg_engine.c.o
+[193/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/facility_coordinator.c.o
+[194/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/vsg_black_start.c.o
+[195/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/vsg_circulating.c.o
+[196/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/vsg_compute_tracking.c.o
+[197/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/vsg_control.c.o
+[198/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/vsg_frt.c.o
+[199/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/vsg_presync.c.o
+[200/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/vsg_sso.c.o
+[201/558] Building C object modules/edge_power/CMakeFiles/edge_power.dir/src/vsg_virtual_z.c.o
+[202/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_thermal_scheduler.c.o
+[203/558] Linking C static library modules/edge_power/libedge_power.a
+[204/558] Building C object modules/edge_runtime/CMakeFiles/edge_runtime.dir/src/edge_cep_engine.c.o
+[205/558] Building C object modules/edge_runtime/CMakeFiles/edge_runtime.dir/src/edge_operator_fusion.c.o
+[206/558] Building C object modules/edge_runtime/CMakeFiles/edge_runtime.dir/src/algorithm_sum.c.o
+[207/558] Building C object modules/edge_runtime/CMakeFiles/edge_runtime.dir/src/edge_wasm_nn.c.o
+[208/558] Building C object modules/edge_runtime/CMakeFiles/edge_runtime.dir/src/federated_aggregator.c.o
+[209/558] Building C object modules/edge_runtime/CMakeFiles/edge_runtime.dir/src/onnx_host_guard.c.o
+[210/558] Linking C static library modules/edge_runtime/libedge_runtime.a
+[211/558] Building C object modules/edge_infra_security/CMakeFiles/edge_infra_security.dir/src/license_engine.c.o
+[212/558] Building C object modules/edge_battery/CMakeFiles/edge_battery.dir/src/battery_strategy.c.o
+[213/558] Linking C static library modules/edge_battery/libedge_battery.a
+[214/558] Building C object modules/edge_infra_security/CMakeFiles/edge_infra_security.dir/src/edge_esam_driver.c.o
+[215/558] Building C object modules/edge_security_policy/CMakeFiles/edge_security_policy.dir/src/edge_acl.c.o
+[216/558] Linking C static library modules/edge_security_policy/libedge_security_policy.a
+[217/558] Building C object modules/edge_infra_security/CMakeFiles/edge_infra_security.dir/src/edge_sos_dscp.c.o
+[218/558] Building C object modules/edge_core/CMakeFiles/edge_core.dir/src/edge_periodic_clock.c.o
+[219/558] Linking C static library modules/edge_core/libedge_core.a
+[220/558] Building C object modules/edge_infra_security/CMakeFiles/edge_infra_security.dir/src/edge_guard_dpi.c.o
+[221/558] Linking C static library modules/edge_infra_security/libedge_infra_security.a
+[222/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stream_engine.c.o
+[223/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/pipeline_loader.c.o
+[224/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stream_dump.c.o
+[225/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/standard_stages.c.o
+[226/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/dsp_stages.c.o
+[227/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/aggregator.c.o
+[228/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stream_sql_dag.c.o
+[229/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/mpc_dispatcher.c.o
+[230/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/energy_integrator.c.o
+[231/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/edge_tensor_pipeline.c.o
+[232/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/script_loader.c.o
+[233/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_advanced_pid.c.o
+[234/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_ahrs_quaternion.c.o
+[235/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_anomaly_baseline.c.o
+[236/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_compactor.c.o
+[237/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_dsp_rms.c.o
+[238/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_ecg_anomaly.c.o
+[239/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_ekf_soc.c.o
+[240/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_foc_core.c.o
+[241/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_iir_filter.c.o
+[242/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_linear_system.c.o
+[243/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_kinematics.c.o
+[244/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_mpc_dispatcher.c.o
+[245/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_rul_prediction.c.o
+[246/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_notch_filter.c.o
+[247/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_radar_tracker.c.o
+[248/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_sensor_fusion.c.o
+[249/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_sliding_window.c.o
+[250/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_transfer_function.c.o
+[251/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_vibration_features.c.o
+[252/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_tinyml_wasm.c.o
+[253/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_vpp_logger.c.o
+[254/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_wasm.c.o
+[255/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/stage_wavelet_anomaly.c.o
+[256/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/js_engine.c.o
+[257/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/wasm_runtime/wasm_sandbox_watchdog.c.o
+[258/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/js_stage.c.o
+[259/558] Building C object adapters/stream_algo/CMakeFiles/edge_algo_stream.dir/src/edge_algo_stream_adapter.c.o
+[260/558] Linking C static library adapters/stream_algo/libedge_algo_stream.a
+[261/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/wasm_runtime/wasm_app_scheduler.c.o
+[262/558] Building C object modules/edge_stream/CMakeFiles/edge_stream.dir/src/wasm_runtime/wasm_mgr.c.o
+[263/558] Linking C static library modules/edge_stream/libedge_stream.a
+[264/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/adc_driver.c.o
+[265/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/north_driver_adapter.c.o
+[266/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_can.c.o
+[267/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_ccsds.c.o
+[268/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_cia402.c.o
+[269/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_dlms.c.o
+[270/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_hotplug.c.o
+[271/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_dlt645.c.o
+[272/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_dlt698.c.o
+[273/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_hl7_fhir.c.o
+[274/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_manager.c.o
+[275/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_iec101.c.o
+[276/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_iec104.c.o
+[277/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_mqtt_json.c.o
+[278/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_radar_fmcw.c.o
+[279/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_sparkplug_b.c.o
+[280/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/driver_ydt1363.c.o
+[281/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/modbus_rtu_driver.c.o
+[282/558] Building C object adapters/linux_platform/CMakeFiles/edge_linux_platform.dir/src/edge_tsn_engine.c.o
+[283/558] Building C object adapters/io_drivers/CMakeFiles/edge_io_drivers.dir/src/modbus_tcp_driver.c.o
+[284/558] Linking C static library adapters/io_drivers/libedge_io_drivers.a
+[285/558] Building C object adapters/linux_platform/CMakeFiles/edge_linux_platform.dir/src/edge_bsp_hal.c.o
+[286/558] Building C object modules/edge_session/CMakeFiles/edge_session.dir/src/session_manager.c.o
+[287/558] Linking C static library modules/edge_session/libedge_session.a
+[288/558] Building C object adapters/linux_platform/CMakeFiles/edge_linux_platform.dir/src/edge_launcher_client.c.o
+[289/558] Building C object adapters/linux_platform/CMakeFiles/edge_linux_platform.dir/src/io_executor_linux.c.o
+[290/558] Building C object adapters/linux_platform/CMakeFiles/edge_linux_platform.dir/src/thread_port_uv.c.o
+[291/558] Linking C static library adapters/linux_platform/libedge_linux_platform.a
+[292/558] Building C object modules/edge_north/CMakeFiles/edge_north.dir/src/northbound_mgr.c.o
+[293/558] Building C object modules/edge_north/CMakeFiles/edge_north.dir/src/north_ipc.c.o
+[294/558] Building C object modules/edge_north/CMakeFiles/edge_north.dir/src/north_result_queue.c.o
+[295/558] Building C object modules/edge_north/CMakeFiles/edge_north.dir/src/north_protocol.c.o
+[296/558] Building C object modules/edge_north/CMakeFiles/edge_north.dir/src/snf_manager.c.o
+[297/558] Linking C static library modules/edge_north/libedge_north.a
+[298/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/api/console_ws.c.o
+[299/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/api/sniffer_ws.c.o
+[300/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/auth/console_rbac.c.o
+[301/558] Building C object adapters/mqtt_transport/CMakeFiles/mqtt_transport.dir/src/mqtt_producer.c.o
+[302/558] Building C object adapters/mqtt_transport/CMakeFiles/mqtt_transport.dir/src/edge_agent.c.o
+[303/558] Linking C static library adapters/mqtt_transport/libmqtt_transport.a
+[304/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/audit/console_audit.c.o
+[305/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/app_upgrade_grants.c.o
+[306/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/edge_authz.c.o
+[307/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/app_manifest.c.o
+[308/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/app_settings.c.o
+[309/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/app_pressure.c.o
+[310/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/app_secret.c.o
+[311/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/edge_app_mgr.c.o
+[312/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/app_task.c.o
+[313/558] Building C object modules/edge_app_host/CMakeFiles/edge_app_host.dir/src/app_host_server.c.o
+[314/558] Linking C static library modules/edge_app_host/libedge_app_host.a
+[315/558] Building C object modules/edge_mcp/CMakeFiles/edge_mcp.dir/src/edge_mcp_dispatcher.c.o
+[316/558] Building C object modules/edge_mcp/CMakeFiles/edge_mcp.dir/src/edge_mcp_bus.c.o
+[317/558] Building C object modules/edge_mcp/CMakeFiles/edge_mcp.dir/src/transport/mcp_stdio.c.o
+[318/558] Building C object modules/edge_mcp/CMakeFiles/edge_mcp.dir/src/transport/mcp_ws.c.o
+[319/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/edge_eapp.c.o
+[320/558] Building C object cmd/iems/CMakeFiles/iems_vendor.dir/vendor/iems_vendor_semantics.c.o
+[321/558] Building C object modules/edge_mcp/CMakeFiles/edge_mcp.dir/src/transport/mcp_uds.c.o
+[322/558] Linking C static library modules/edge_mcp/libedge_mcp.a
+[323/558] Building C object cmd/iems/CMakeFiles/iems_vendor.dir/vendor/iems_vendor_pcs_a.c.o
+[324/558] Building C object cmd/iems/CMakeFiles/iems_vendor.dir/vendor/iems_vendor_pcs_b.c.o
+[325/558] Building C object cmd/iems/CMakeFiles/iems_vendor.dir/vendor/iems_vendor_nonpcs.c.o
+[326/558] Building C object cmd/iems/CMakeFiles/iems_points.dir/points/iems_point_model.c.o
+[327/558] Linking C static library cmd/iems/libiems_vendor.a
+[328/558] Linking C static library cmd/iems/libiems_points.a
+[329/558] Building C object modules/edge_mgmt/CMakeFiles/edge_mgmt.dir/src/point_history.c.o
+[330/558] Linking C static library modules/edge_mgmt/libedge_mgmt.a
+[331/558] Building C object adapters/edge_ports/CMakeFiles/edge_port_adapters.dir/src/edge_port_adapters.c.o
+[332/558] Linking C static library adapters/edge_ports/libedge_port_adapters.a
+[333/558] Compiling OMG IDL 4.2 files using Cyclone DDS idlc compiler...
+No default extensibility provided. For one or more of the aggregated types in the IDL the extensibility is not explicitly set. Currently the default extensibility for these types is 'final', but this may change to 'appendable' in a future release because that is the default in the DDS XTypes specification.
+No default extensibility provided. For one or more of the aggregated types in the IDL the extensibility is not explicitly set. Currently the default extensibility for these types is 'final', but this may change to 'appendable' in a future release because that is the default in the DDS XTypes specification.
+No default extensibility provided. For one or more of the aggregated types in the IDL the extensibility is not explicitly set. Currently the default extensibility for these types is 'final', but this may change to 'appendable' in a future release because that is the default in the DDS XTypes specification.
+No default extensibility provided. For one or more of the aggregated types in the IDL the extensibility is not explicitly set. Currently the default extensibility for these types is 'final', but this may change to 'appendable' in a future release because that is the default in the DDS XTypes specification.
+[334/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/storage/timeseries_compressor.c.o
+[335/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/src/edge_infra_base.c.o
+[336/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/bus_dds/dds_topology_monitor.c.o
+[337/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_hal.c.o
+[338/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/src/edge_anti_corruption.c.o
+[339/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_ascend_acl.c.o
+[340/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_rockchip_rknn.c.o
+[341/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_horizon_bpu.c.o
+[342/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/storage/edge_telemetry_store.c.o
+[343/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_nvidia_trt.c.o
+[344/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_ti_sitara.c.o
+[345/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/dma_buf_pool.c.o
+[346/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_pmu.c.o
+[347/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_self_healing.c.o
+[348/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_power_manager.c.o
+[349/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/src/edge_bus_resilience.c.o
+[350/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/npu/npu_enclave.c.o
+[351/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/src/edge_time_trust.c.o
+[352/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/storage/sqlite_storage_driver.c.o
+[353/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/src/edge_loop_drain.c.o
+[354/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/storage/sqlite_service.c.o
+[355/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/guard_port.c.o
+[356/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/bus_mqtt/datahub_mqtt.c.o
+[357/558] Building C object modules/edge_infra/CMakeFiles/edge_infra.dir/bus_dds/datahub_dds.c.o
+[358/558] Linking C static library modules/edge_infra/libedge_infra.a
+[359/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/ws_proto.c.o
+[360/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/bus_orchestrator.c.o
+[361/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/passthrough_mgr.c.o
+[362/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/protocol_bridge.c.o
+[363/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/engines/master_engine.c.o
+[364/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/engines/opcua_engine.c.o
+In file included from /home/power/worktrees/dcu-AUDIT-27/third-party/open62541/include/open62541/types.h:21,
+                 from /home/power/worktrees/dcu-AUDIT-27/third-party/open62541/include/open62541/client.h:23,
+                 from /home/power/worktrees/dcu-AUDIT-27/modules/edge_io/src/engines/opcua_engine.c:3:
+/tmp/edgec-build/dcu-AUDIT-27-asan/third-party/open62541/src_generated/open62541/config.h: In function 'UA_LOCK_ASSERT':
+/tmp/edgec-build/dcu-AUDIT-27-asan/third-party/open62541/src_generated/open62541/config.h:505:25: warning: unused parameter 'lock' [-Wunused-parameter]
+  505 | UA_LOCK_ASSERT(UA_Lock *lock) {
+      |                ~~~~~~~~~^~~~
+[365/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/engines/slave_engine.c.o
+[366/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/requests/req_driver_legacy.c.o
+[367/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/requests/req_raw_io.c.o
+[368/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/sched_engine.c.o
+[369/558] Building C object modules/edge_io/CMakeFiles/edge_io.dir/src/sched_port.c.o
+[370/558] Linking C static library modules/edge_io/libedge_io.a
+[371/558] Building C object modules/edge_api/CMakeFiles/edge_api.dir/src/edge_api.c.o
+[372/558] Linking C static library modules/edge_api/libedge_api.a
+[373/558] Building C object adapters/rest_api/CMakeFiles/edge_rest_api.dir/src/rest_system.c.o
+[374/558] Building C object adapters/rest_api/CMakeFiles/edge_rest_api.dir/src/rest_server.c.o
+[375/558] Building C object adapters/rest_api/CMakeFiles/edge_rest_api.dir/src/rest_apps_package.c.o
+[376/558] Building C object adapters/rest_api/CMakeFiles/edge_rest_api.dir/src/rest_apps_settings.c.o
+[377/558] Building C object adapters/rest_api/CMakeFiles/edge_rest_api.dir/src/web_server.c.o
+[378/558] Building C object adapters/rest_api/CMakeFiles/edge_rest_api.dir/src/rest_uds_server.c.o
+[379/558] Linking C static library adapters/rest_api/libedge_rest_api.a
+[380/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/stream_bus_datahub_adapter.c.o
+[381/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/protocol_bridge_datahub_adapter.c.o
+[382/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/radar_datahub_adapter.c.o
+[383/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/north_source_datahub_adapter.c.o
+[384/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/adc_datahub_adapter.c.o
+[385/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/js_arbiter_service_adapter.c.o
+[386/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/app_repo_sqlite.c.o
+[387/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/app_points_sqlite.c.o
+[388/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/datahub_write_adapter.c.o
+[389/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/bus_datahub_adapter.c.o
+[390/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/app_settings_sqlite.c.o
+[391/558] Building C object adapters/datahub_bridges/CMakeFiles/edge_datahub_bridges.dir/src/edge_mcp_datahub_adapter.c.o
+[392/558] Linking C static library adapters/datahub_bridges/libedge_datahub_bridges.a
+[393/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/stream_sqlite_adapter.c.o
+[394/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_authz_sqlite.c.o
+[395/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/snf_sqlite_adapter.c.o
+[396/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_secret_sqlite.c.o
+[397/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_params_sqlite_adapter.c.o
+[398/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_app_task_sqlite.c.o
+[399/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_tar.c.o
+[400/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_registry_snapshot.c.o
+[401/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_backup.c.o
+[402/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_digest.c.o
+[403/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/alarm_history_migration.c.o
+[404/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/edge_app_export.c.o
+[405/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/history_bundle.c.o
+[406/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/alarm_history_sqlite.c.o
+[407/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/snapshot_csv_adapter.c.o
+[408/558] Building C object adapters/sqlite_adapters/CMakeFiles/edge_sqlite_adapters.dir/src/persistence_mgr.c.o
+[409/558] Linking C static library adapters/sqlite_adapters/libedge_sqlite_adapters.a
+[410/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_bess_aggregate.c.o
+[411/558] Building C object modules/edge_bootstrap/CMakeFiles/edge_bootstrap.dir/src/edge_composition_root.c.o
+[412/558] Building C object modules/edge_bootstrap/CMakeFiles/edge_bootstrap.dir/src/edge_driver_runtime.c.o
+[413/558] Linking C static library modules/edge_bootstrap/libedge_bootstrap.a
+[414/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_node.c.o
+[415/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_health_monitor.c.o
+[416/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_app.c.o
+[417/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_app_lifecycle.c.o
+[418/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pcs_settings.c.o
+[419/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_app_observe.c.o
+[420/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_lc_user_cfg.c.o
+[421/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_wal_start.c.o
+[422/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_app_manager_adapter.c.o
+[423/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_app_runtime.c.o
+[424/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_app_host_ports.c.o
+[425/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pressure_adapter.c.o
+[426/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_microgrid_coordinator.c.o
+[427/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_coordinator_settings.c.o
+[428/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_north_adapter.c.o
+[429/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_execution_adapter.c.o
+[430/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_driver_adapter.c.o
+[431/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_coordinator_strategies.c.o
+[432/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_tou_demand.c.o
+[433/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_soc_keep.c.o
+[434/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_soc_strategy.c.o
+[435/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_strategy_priority.c.o
+[436/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_soc_keep_cfg.c.o
+[437/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_decision.c.o
+[438/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_strategy_priority_cfg.c.o
+[439/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_strategy_group.c.o
+[440/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_strategy_exec.c.o
+[441/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_command.c.o
+[442/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_gain.c.o
+[443/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_alloc.c.o
+[444/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_safety.c.o
+[445/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_dispatch.c.o
+[446/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_safety_loop.c.o
+[447/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_gate.c.o
+[448/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_fault.c.o
+[449/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_overshoot.c.o
+[450/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_cycle.c.o
+[451/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_core.c.o
+[452/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pf_strategy.c.o
+[453/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_overload.c.o
+[454/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_trigger.c.o
+[455/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_strategy_exec_io.c.o
+[456/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_alloc_avg.c.o
+[457/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_active.c.o
+[458/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_alloc_fcfs.c.o
+[459/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_phase.c.o
+[460/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_alloc_base.c.o
+[461/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_strategy.c.o
+[462/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_pcs_controller.c.o
+[463/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_setpoints.c.o
+[464/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_alloc_follow_need.c.o
+[465/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_bms_cluster_engine.c.o
+[466/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_run.c.o
+[467/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_hub_piles.c.o
+[468/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_alloc_plan.c.o
+[469/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_hub_step.c.o
+[470/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_strategy_host.c.o
+[471/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ev_input_port.c.o
+[472/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_strategy_samples.c.o
+[473/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_strategy_host_cfg.c.o
+[474/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_sample_filter.c.o
+[475/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_power_stable.c.o
+[476/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_bess_expansion_power.c.o
+[477/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_bess_cycle.c.o
+[478/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_bess_expansion_state.c.o
+[479/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_multi_pcs_dispatcher.c.o
+[480/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_fire_safety_interlock.c.o
+[481/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_commissioning_tool.c.o
+[482/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_alarm_state.c.o
+[483/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_alarm_catalog.c.o
+[484/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_alarm_registry.c.o
+[485/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_bmser_ipc.c.o
+[486/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_config_loader.c.o
+[487/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_task_loader.c.o
+[488/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_poll_scheduler.c.o
+[489/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_southbound_adapter.c.o
+[490/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_ui_channel.c.o
+[491/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_internal_bus_adapter.c.o
+[492/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_tcp_link.c.o
+[493/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_north_listener.c.o
+[494/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_inventory.c.o
+[495/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_poller.c.o
+[496/558] Building C object cmd/iems/CMakeFiles/iems_app_lib.dir/iems_north_iec104.c.o
+[497/558] Linking C static library cmd/iems/libiems_app_lib.a
+[498/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_bus_source.c.o
+[499/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_storage.c.o
+[500/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_report_scheme_store.c.o
+[501/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_task_store.c.o
+[502/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_scheme_store.c.o
+[503/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_rules.c.o
+[504/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_rule_store.c.o
+[505/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_object_model.c.o
+[506/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_comm_info.c.o
+[507/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_class_acq.c.o
+In file included from /usr/include/string.h:535,
+                 from /home/power/worktrees/dcu-AUDIT-27/foundation/include/pipe_msg.h:13,
+                 from /home/power/worktrees/dcu-AUDIT-27/foundation/include/edge_north_plane.h:28,
+                 from /home/power/worktrees/dcu-AUDIT-27/foundation/include/edge_driver.h:12,
+                 from /home/power/worktrees/dcu-AUDIT-27/adapters/io_drivers/include/driver_manager.h:6,
+                 from /home/power/worktrees/dcu-AUDIT-27/cmd/dcu/dcu_poller.h:214,
+                 from /home/power/worktrees/dcu-AUDIT-27/cmd/dcu/dcu_router.h:9,
+                 from /home/power/worktrees/dcu-AUDIT-27/cmd/dcu/dcu_698_object_model.h:15,
+                 from /home/power/worktrees/dcu-AUDIT-27/cmd/dcu/dcu_698_object_internal.h:7,
+                 from /home/power/worktrees/dcu-AUDIT-27/cmd/dcu/dcu_698_class_acq.c:1:
+In function 'strncpy',
+    inlined from '_execute_archive_method' at /home/power/worktrees/dcu-AUDIT-27/cmd/dcu/dcu_698_class_acq.c:399:13:
+/usr/include/x86_64-linux-gnu/bits/string_fortified.h:95:10: warning: '__builtin_strncpy' output may be truncated copying 31 bytes from a string of length 31 [-Wstringop-truncation]
+   95 |   return __builtin___strncpy_chk (__dest, __src, __len,
+      |          ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   96 |                                   __glibc_objsize (__dest));
+      |                                   ~~~~~~~~~~~~~~~~~~~~~~~~~
+[508/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_class_event.c.o
+[509/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_class_control.c.o
+[510/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_devmgr.c.o
+[511/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_file.c.o
+[512/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_axdr.c.o
+[513/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_clock_port.c.o
+[514/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_file_axdr.c.o
+[515/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_appconn.c.o
+[516/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_scheme_axdr.c.o
+[517/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_param.c.o
+[518/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_runtime_self_exit.c.o
+[519/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_var.c.o
+[520/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_record.c.o
+[521/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_freeze.c.o
+[522/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_freeze_cfg.c.o
+[523/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_power_quality.c.o
+[524/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_stat.c.o
+[525/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_demand.c.o
+[526/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_harmonic.c.o
+[527/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_group.c.o
+[528/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_group_axdr.c.o
+[529/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_comm.c.o
+[530/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_report.c.o
+[531/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_security.c.o
+[532/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_router.c.o
+[533/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_topology_lineloss.c.o
+[534/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_load_control.c.o
+[535/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_north_source.c.o
+[536/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_outage_detector.c.o
+[537/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_discovery.c.o
+[538/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_outage_bridge.c.o
+[539/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_soe_event_engine.c.o
+[540/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_horizontal_tasks.c.o
+[541/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_vertical_tasks.c.o
+[542/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_event_monitor.c.o
+[543/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_peripheral_telecontrol.c.o
+[544/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_dlt698_mgmt_engine.c.o
+[545/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_data_fusion_engine.c.o
+[546/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_app_daemon.c.o
+[547/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_topology_phase_id.c.o
+[548/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_twin_source.c.o
+[549/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_relay_map.c.o
+[550/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_driver_adapter.c.o
+[551/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_node.c.o
+[552/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_bus_adapter.c.o
+[553/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_north_adapter.c.o
+[554/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_pipeline_adapter.c.o
+[555/558] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_heartbeat.c.o
+[556/558] Linking C static library cmd/dcu/libdcu_app_lib.a
+[557/558] Building C object tests/CMakeFiles/test_dcu_698_tasks.dir/test_dcu_698_tasks.c.o
+[558/558] Linking C executable tests/test_dcu_698_tasks
