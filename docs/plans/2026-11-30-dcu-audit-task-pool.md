@@ -172,15 +172,17 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 依赖 | AUDIT-07（同 `dcu_698_stat.c`，串行；AUDIT-07 合入后从新 main 开 worktree） |
 | 来源 | 审计 §4 P1-1；计划 §12.8 AUDIT-06；2026-12-01 拍板 |
 
-## AUDIT-27 6013 任务单元空时标（待确认）
+## AUDIT-27 6013 任务单元空时标
 
 | 字段 | 内容 |
 | --- | --- |
 | 标题 | `_put_empty_time` 在 6013 A2 任务单元写 7 个零字节 date_time_s，与表 49 无效时标不一致 |
-| 类型 | bug / 先确认语义 |
-| 证据 | `cmd/dcu/dcu_698_axdr.c:656-661`（7×0），`:670` 两处调用；AUDIT-07 残余风险 2 |
-| 验收谓词 | 先核标准对 6013 A2 时间字段“未排程”的语义；若同表 49，改用 `dcu_698_put_invalid_date_time_s` 并补红测试/守卫；若语义不同，在 spec 记录理由并保留现状 |
-| 非目标 | 不改 6013 排程语义；不扩 AUDIT-07 范围 |
+| 类型 | bug（标准已确认） |
+| 标准 | 6013 属性 2 的 12 字段结构中开始/结束时间均为必选 `date_time_s`（`docs/698_parsed.md:8312-8334`、`:8326-8327`）；表 49 规定 year=FFFFH、其余=FFH 为无效（`:2213-2226`）；标准无 NULL/缺省编码，空时标只能是 `1C FF FF FF FF FF FF FF` |
+| 证据 | `cmd/dcu/dcu_698_axdr.c:656-661`（7×0），`:670` 两处调用；实际测试 `tests/test_dcu_698_tasks.c::test_a2_bytes_are_exact`（`_empty_time` :95-98）；spec `1ec9a1fe` |
+| 验收谓词 | 红测试先失败（`1c 00…` vs `1c ff…`）；修复改调 `dcu_698_put_invalid_date_time_s`；mutation `DCU-AUDIT-27-empty-time` 红 rc=8/绿；ASAN；实现等 attempt 3 窗口后 |
+| 非目标 | 不改 6013 排程语义；不扩 AUDIT-07 范围；`dcu_poller.h:154` 的 6012 全零策略不动 |
+| 依赖 | attempt 3 全量窗口结束后 |
 | 来源 | AUDIT-07 残余风险 2；审计 P1-2 邻域 |
 
 ## AUDIT-28 Class 15 报告窗轮转/复位语义（待决策）
