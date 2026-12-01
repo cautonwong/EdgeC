@@ -82,6 +82,14 @@ int dcu_698_put_date_time_s(uint64_t epoch_s, uint8_t *buf, size_t cap, size_t *
     return 0;
 }
 
+int dcu_698_put_invalid_date_time_s(uint8_t *buf, size_t cap, size_t *off) {
+    if (!buf || !off) return -1;
+    if (*off + 8 > cap) return -1;
+    buf[(*off)++] = DLT698_TAG_DATE_TIME_S;
+    for (int i = 0; i < 7; i++) buf[(*off)++] = 0xFF;
+    return 0;
+}
+
 /**
  * @brief 把 `dcu_value_t` 编成完整 A-XDR 值（含类型标签）。
  *

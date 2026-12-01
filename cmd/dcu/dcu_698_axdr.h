@@ -121,6 +121,9 @@ int dcu_698_task_monitor_encode_axdr(uint32_t oad, uint8_t *buf, size_t cap, siz
  */
 int dcu_698_put_date_time_s(uint64_t epoch_s, uint8_t *buf, size_t cap, size_t *off);
 
+/** @brief 编码表49 的非法 date_time_s：year 0xFFFF，其余字段 0xFF（tag + 7 字节全 FF）。 */
+int dcu_698_put_invalid_date_time_s(uint8_t *buf, size_t cap, size_t *off);
+
 /** @brief 解码 date_time_s / date_time（DLT698_TAG_DATE_TIME_S / DLT698_TAG_DATE_TIME），按设备本地时区经 `mktime` 返回 UNIX 整秒。
  */
 int dcu_698_date_time_s_to_epoch(const uint8_t *data, uint8_t len, uint64_t *out);
