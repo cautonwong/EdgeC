@@ -269,15 +269,6 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     }
 }
 
-/* P2-02a: ems/lc 设置从同一个 EDGE_CONFIG_DIR 读；失败信息交给启动链拒启。 */
-static int _load_pcs_settings(iems_app_t *app, const char *config_dir, char *err,
-                              size_t err_size) {
-    iems_config_file_source_t pcs_source;
-    iems_config_file_source_init(&pcs_source, config_dir);
-    iems_config_source_t pcs_port = iems_config_file_source_port(&pcs_source);
-    return iems_pcs_settings_load(&pcs_port, &app->pcs_settings, err, err_size);
-}
-
 /* P1-07a: per-LC 点位覆盖同样从 EDGE_CONFIG_DIR 读；坏文件拒启，缺失继续。 */
 static int _load_lc_user_cfgs(iems_app_t *app, const char *config_dir, char *err,
                               size_t err_size) {
@@ -298,13 +289,8 @@ static int _load_startup_configs(iems_app_t* app, const iems_app_config_t* cfg) 
                   config_err);
         return -1;
     }
-    /* P2-02a: 转换后的 ems/lc 设置；坏文件与 device/port 一样拒启。 */
-    char pcs_err[256];
-    if (_load_pcs_settings(app, config_dir, pcs_err, sizeof(pcs_err)) != 0) {
-        LOG_ERROR(LOG_CAT_CORE, "IEMS pcs settings load failed at %s: %s; boot aborted",
-                  config_dir, pcs_err);
-        return -1;
-    }
+    /* P2-02a: 转换后的 ems/lc 设置已在组合根最早阶段加载（A1 额定须在
+     * node 创建前生效）；这里只消费，不再读取第二次。 */
     char soc_err[256];
     if (iems_coordinator_apply_soc_bounds(iems_node_get_coordinator(app->node),
                                           &app->pcs_settings, soc_err, sizeof(soc_err)) != 0) {
@@ -423,11 +409,22 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     // =========================================================================
     // Phase 1: 实例化 IEMS 聚合根 (Aggregate Root)
     // =========================================================================
+    /* A1: the typed rating must be loaded before the node is created. */
+    char pcs_err[256];
+    if (cfg && cfg->config_dir && cfg->config_dir[0] &&
+        iems_pcs_settings_load_dir(cfg->config_dir, &app->pcs_settings, pcs_err,
+                                   sizeof(pcs_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS pcs settings load failed at %s: %s; boot aborted",
+                  cfg->config_dir, pcs_err);
+        iems_app_owner_release(app);
+        free(app);
+        return NULL;
+    }
     iems_node_config_t node_cfg = {
         .product_name = "IEMS",
         .shm_name = (cfg && cfg->shm_name) ? cfg->shm_name : EDGE_SHM_BUS_NAME,
         .datahub_capacity = IEMS_DATAHUB_CAPACITY,
-        .max_pcs_power_kw = 500.0,
+        .max_pcs_power_kw = iems_pcs_settings_rating_kw(&app->pcs_settings),
         .transformer_capacity_kva = 630.0,
         .demand_limit_kw = 500.0
     };

@@ -577,6 +577,8 @@ IEMS 的 `{p,v}` 下行生产链路：传输订阅 → `_on_transport_msg` →
 | destroy 顺序 | 组合根在 `northbound_mgr_stop` 之前调用 `iems_north_results_reset()`：清空在途槽并把 `ctx->north` 置 NULL；停后迟到的完成回调安全丢弃 | `iems_app_destroy`；`test_late_completion_after_reset_is_safe` |
 | 早退完成语义 | 提交返回 0（已接受）的命令，完成回调必须恰好一次：master engine 的 io/req NULL、ops missing、setup/encode 失败、tx 分配失败都先 `on_finish(status)` 再结算；请求层 `legacy_finish` 幂等兜底 | `modules/edge_io/src/engines/master_engine.c` 的 `_master_run_command`；`test_iems_noio_completion` |
 | PCS_CONTROL 归属 | c20 后 auto 模式只有一个 8005 writer：`iems_node_apply_pcs_command` 走完安全梯后写一次执行口并发布一次 shadow；北向/远程 8005 下行以 `IEMS_WRITE_DENIED_NOT_OWNER` 拒绝并计入 `by_source[OPERATOR]`，不再进安全梯 | `iems_node_apply_pcs_command`；`test_iems_pcs_sink.c` A10；`check_iems_command_egress.py` |
+| 8005 符号合同 | 内部合同正放负充：命令 sink、dispatch、PCS controller、execution 写与 8005 shadow 同一拍同号、不反转。v3 `PcsActivePower` / `BATT_CHADIS_POWER_LIMIT` 正充负放；未来把 8005 暴露到 v3 点的边界必须且只能在该边界取反一次，本切片没有 v3 暴露点 | `iems_node.c` 的 sink/dispatch；`test_iems_pcs_sink.c` A1 符号用例；`docs/evidence/P5-03e-a1-8005-rating/spec.md` |
+| PCS 额定来源 | 单一来源：`ems_cfg.json` 的 `PcsRatingKw`（转换器由 v3 `cab_power` × 柜数派生；缺键时 node 取唯一默认 500 kW）。node 创建时夹到 8005 max 并计数，不拒绝启动；8005 量程仍 -500/500 | `iems_pcs_settings.c`；`iems_node.c`；`test_iems_pcs_settings.c`；`test_iems_node.c` |
 | 失败回执 | 坏帧 `ack.0=0`；未知点名/无唯一路由/提交失败带原点位名与 tag，`ok=0`（这些路径没有完成上下文，不产生结果回执） | `tests/test_northbound_downlink_e2e.c` |
 | 重复命令 | `{p,v}` 没有命令 ID，同一帧每收到一次执行一次写并各回一次 accepted/结果；幂等由主站负责 | `test_duplicate_frame_writes_and_acks_each_time` |
 | 业务校验 | 除 PCS_CONTROL（auto 下由唯一 sink 拒绝 operator 写）外，`{p,v}` 下行按路由直接写点位，未过 `accept()`/聚合根方法，也无 SOC 包络等业务校验；N6-2 的“字段 → 聚合根方法”映射仍待组合根补齐 | 残余任务 4；N6-2 待定 |
