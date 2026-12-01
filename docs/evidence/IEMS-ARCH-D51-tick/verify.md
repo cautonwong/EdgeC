@@ -21,9 +21,9 @@ VERIFIED（focused 范围）。产品 100 ms observe timer 每拍调用一次
 B1 点表未到，`s_fire_input_tags` 全 0，live tick 按构造恒不 trip；消防功能未闭环。
 D-51 状态记为【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】。
 
-本轮只跑 focused 构建与 ctest、五项守卫、6 条手工变异和 1 条登记进
-`ci/mutation_guards.tsv` 的 `IEMS-D51-tick-trip`；全量电池、arch/formal、
-fanalyzer、live 由 verifier 复核。
+本轮只跑 focused 构建与 ctest、五项守卫、6 条手工变异、1 条登记进
+`ci/mutation_guards.tsv` 的 `IEMS-D51-tick-trip`，以及 40 s live；全量电池、
+arch/formal、fanalyzer 由 verifier 复核。
 
 ## v3 语义依据
 
@@ -182,6 +182,20 @@ $ rg -n 'release_countdown_ms|dt_clamped|IEMS_FIRE_RELEASE_DELAY_MS' cmd tests
 `[restored] build rc=0, test rc=0`；`1/1 guards sensitive`，runner rc=0。
 日志 `/tmp/d51v3-mutation-guard.log`。
 
+## live 产品二进制（PTY 顶替 RS485）
+
+`python3 /tmp/d51v3-live-run.py`，40 s，SIGINT 退出 rc=0，393 拍。
+本机无 RS485/CAN 硬件，`OMNIS_BUS_0_DEV` 指向 PTY；CAN 缺失，启动判据 1/2 started。
+日志 `/tmp/d51v3-live.log`：
+
+```
+[2026-12-01 09:20:25][WARN][CORE] [IEMS-FIRE] inputs unavailable mask=0x000fffff
+[2026-12-01 09:20:25][INFO][CORE] [IEMS-FIRE] heartbeat trip=0 valid=0x00000000 active=0x00000000
+[2026-12-01 09:20:34][INFO][CORE] [IEMS-OBSERVE] ticks=393 sample_ok=0 sample_invalid=393 ...
+```
+
+无 `trip=1` 行，符合 B1 前恒不 trip 的预期。
+
 ## 独立预期（来自规格，不来自实现输出）
 
 1. 20 位掩码 = `(1u << 20) - 1 = 0x000FFFFF`。
@@ -206,8 +220,10 @@ $ rg -n 'release_countdown_ms|dt_clamped|IEMS_FIRE_RELEASE_DELAY_MS' cmd tests
 - 最坏检测时延 4.1 s（采集 1 s + 新鲜度 3 s + tick 100 ms）在 B1 未到时没有真实输入，不成立。
 - 全量 ctest 电池、arch gates、formal、fanalyzer、guard selftest 与 mutation manifest
   的全量运行未在本单运行；本单只跑了 `IEMS-D51-tick-trip` 一条 manifest 变异。
-  live 由 verifier 复核。
-- live 未在本单启动；live 日志与现场总线状态不在本轮证据内。
+  全量由 verifier 复核。
+- live 已在本单跑 40 s、393 拍：`inputs unavailable mask=0x000fffff`，
+  `heartbeat trip=0 valid=0x00000000`，无 `trip=1`；PTY 顶替 RS485、CAN 缺失，
+  只证明失败安全与 tick 路径，不代表现场总线。
 
 ## 偏差与备注
 
