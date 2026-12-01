@@ -140,7 +140,7 @@ ctest --test-dir build --output-on-failure
 这些规则的方向正确。当前主要缺口是组合根职责过重：
 
 - 共享组合根自己 `calloc` DataHub（`modules/edge_bootstrap/src/edge_composition_root.c:112`），同时声称运行时零分配（`:221`）。
-- 产品各自复制链接列表（`cmd/iems/CMakeLists.txt:150-172`、`cmd/smart_box/CMakeLists.txt:47-67`）。
+- 产品各自复制链接列表（`cmd/iems/CMakeLists.txt:152-174`、`cmd/smart_box/CMakeLists.txt:47-67`）。
 - DCU 在 `main` 里重复 IEMS 在 assembler 里做的编排器与 API 装配。
 
 `python3 ci/scripts/component_scorecard.py --root .` 当前给出 `composition_root_lines=3681`、`getenv_calls=73`、`shared_module_links=11`。这三个数字是组合收敛阶段的基线，验收时应下降。
