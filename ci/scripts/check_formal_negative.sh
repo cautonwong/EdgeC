@@ -8,7 +8,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TLA_NEG_LIMIT=60
-OUT_DIR="${FORMAL_OUT_DIR:-$ROOT_DIR/build/formal}"
+OUT_DIR="${FORMAL_OUT_DIR:?FORMAL_OUT_DIR is required; point it at a log directory outside the repository}"
 
 STRICT=0
 if [ "${1:-}" = "--strict" ]; then

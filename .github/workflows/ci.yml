@@ -184,6 +184,8 @@ jobs:
       - name: Run Architecture & Anti-Entropy Gates (x86_64 only)
         if: matrix.config.target == 'x86_64'
         shell: bash
+        env:
+          FORMAL_OUT_DIR: ${{ github.workspace }}/build/formal
         run: |
           set -euo pipefail
           # run_guard_selftest exercises every guard twice: on its refutation fixture
@@ -278,6 +280,8 @@ jobs:
           grep -Eq 'version "17\.' "$RUNNER_TEMP/java-version.txt"
 
       - name: Run formal gates
+        env:
+          FORMAL_OUT_DIR: ${{ github.workspace }}/build/formal
         run: |
           ./ci/scripts/check_formal.sh --strict
           ./ci/scripts/check_formal_negative.sh --strict

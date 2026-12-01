@@ -103,15 +103,15 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 # 全量 CTest
 ctest --test-dir build --output-on-failure
 
-# 架构与反熵门禁
-./ci/scripts/run_arch_gates.sh build "$(git merge-base HEAD origin/main)"
+# 架构与反熵门禁（全量构建后只跑一次；FORMAL_OUT_DIR 必须指向仓库外的日志目录）
+FORMAL_OUT_DIR=/home/power/worktrees/logs/formal-arch ./ci/scripts/run_arch_gates.sh /tmp/edgec-build/<task> "$(git merge-base HEAD origin/main)"
 
 # 守卫自测
 python3 ci/scripts/run_guard_selftest.py --root . --build build
 
 # 形式化
-./ci/scripts/check_formal.sh --strict
-./ci/scripts/check_formal_negative.sh --strict
+FORMAL_OUT_DIR=/home/power/worktrees/logs/formal-run ./ci/scripts/check_formal.sh --strict
+FORMAL_OUT_DIR=/home/power/worktrees/logs/formal-run ./ci/scripts/check_formal_negative.sh --strict
 
 # 变异守卫
 python3 ci/scripts/run_mutation_guards.py --root . --selftest

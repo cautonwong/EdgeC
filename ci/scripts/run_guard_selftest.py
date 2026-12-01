@@ -1566,8 +1566,9 @@ def check_live_ledgers(matrix=None):
     return []
 
 
-def run_cmd(cmd):
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def run_cmd(cmd, env=None):
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, env=env)
     return proc.returncode, proc.stdout, proc.stderr
 
 def main():
@@ -2177,6 +2178,61 @@ def main():
                        f"pending work:\n{out_bad}\n{err_bad}")
                 print(msg)
                 failures.append(msg)
+
+    print("\n" + "=" * 80)
+    print("🧱 [ARCH_BUILD_LINK] Testing the arch runner's stray-build guard")
+    print("=" * 80)
+    total_tests += 1
+    rc, out, err = run_cmd([os.path.join(SCRIPTS_DIR, "run_arch_gates.sh"), "--selftest"])
+    if rc == 0 and "stray build dir and symlink rejected" in (out + err):
+        print("  ✅ [PASS] run_arch_gates.sh (clean tree linked; stray build dir/symlink rejected)")
+        passed_tests += 1
+    else:
+        msg = ("❌ [REFUTATION_FAIL] run_arch_gates.sh stray-build selftest failed:\n"
+               f"{out}{err}")
+        print(msg)
+        failures.append(msg)
+
+    print("\n" + "=" * 80)
+    print("🔐 [FORMAL_OUT_DIR] Testing the required formal output directory")
+    print("=" * 80)
+    no_env = {key: value for key, value in os.environ.items() if key != "FORMAL_OUT_DIR"}
+    for script_name, extra in (
+        ("check_formal.sh", ["--owner", "__guard_selftest__"]),
+        ("check_formal_negative.sh", []),
+    ):
+        total_tests += 1
+        rc, out, err = run_cmd(
+            [os.path.join(SCRIPTS_DIR, script_name), *extra], env=no_env)
+        if rc != 0 and "FORMAL_OUT_DIR is required" in (out + err):
+            print(f"  ✅ [PASS] {script_name} rejects a missing FORMAL_OUT_DIR")
+            passed_tests += 1
+        else:
+            msg = (f"❌ [REFUTATION_FAIL] {script_name} ran without FORMAL_OUT_DIR:\n"
+                   f"{out}{err}")
+            print(msg)
+            failures.append(msg)
+
+    with tempfile.TemporaryDirectory(prefix="formal-out-") as tmp:
+        build_before = os.path.exists(os.path.join(REPO_ROOT, "build"))
+        total_tests += 1
+        rc, out, err = run_cmd(
+            [os.path.join(SCRIPTS_DIR, "check_formal.sh"), "--owner", "__guard_selftest__"],
+            env=dict(os.environ, FORMAL_OUT_DIR=tmp),
+        )
+        combined = out + err
+        build_after = os.path.exists(os.path.join(REPO_ROOT, "build"))
+        if (rc != 0 and "no manifest rows" in combined
+                and "FORMAL_OUT_DIR is required" not in combined
+                and build_after == build_before):
+            print("  ✅ [PASS] check_formal.sh accepts an explicit FORMAL_OUT_DIR "
+                  "and does not create a repo build dir")
+            passed_tests += 1
+        else:
+            msg = ("❌ [REFUTATION_FAIL] check_formal.sh did not accept an explicit "
+                   f"FORMAL_OUT_DIR or touched the repo build dir:\n{combined}")
+            print(msg)
+            failures.append(msg)
 
     print("=" * 80)
     print(f"📊 Refutation Test Results: {passed_tests}/{total_tests} passed (100% sensitivity)")
