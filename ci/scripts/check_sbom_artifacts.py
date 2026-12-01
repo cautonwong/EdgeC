@@ -14,6 +14,8 @@ Rules that are deliberately explicit:
   the repository root.
 - `artifacts` must be a list of non-empty strings.
 - Artifact names containing `/` are rejected as unsafe.
+- Artifact files whose realpath (symlinks resolved) leaves the repository root
+  are rejected; internal symlinks (e.g. versioned `.so -> .so.1`) stay valid.
 """
 
 import argparse
@@ -50,15 +52,28 @@ def _base_inside_root(root, base):
         return False
 
 
+def _file_inside_root(root, path):
+    """True when the file's real target stays under `root` (symlinks resolved)."""
+    root_real = os.path.realpath(root)
+    target = os.path.realpath(path)
+    try:
+        return os.path.commonpath((root_real, target)) == root_real
+    except ValueError:
+        return False
+
+
 def _artifact_exists(root, entry, artifact):
     if "/" in artifact or artifact in ("", ".", ".."):
         return False
     base = entry.get("path")
     if base:
-        return os.path.isfile(os.path.join(root, base, artifact))
+        path = os.path.join(root, base, artifact)
+        return os.path.isfile(path) and _file_inside_root(root, path)
     for arch in PREFIXES:
         prefix = os.path.join(root, ".local", arch)
-        if not any(os.path.isfile(os.path.join(prefix, sub, artifact)) for sub in PREFIX_DIRS):
+        if not any(
+                os.path.isfile(path) and _file_inside_root(root, path)
+                for path in (os.path.join(prefix, sub, artifact) for sub in PREFIX_DIRS)):
             return False
     return True
 
