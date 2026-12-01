@@ -1077,6 +1077,22 @@ TEST_MATRIX = [
         "expect_bad": "倒置"
     },
     {
+        "guard_name": "check_no_edge_io_tombstones.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_edge_io_tombstones.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_edge_io_tombstones"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_edge_io_tombstones"),
+        "arg_flag": "--root",
+        "expect_bad": "tombstone file is back"
+    },
+    {
+        "guard_name": "check_no_edge_io_tombstones.py (absolute path)",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_edge_io_tombstones.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_edge_io_tombstones"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_edge_io_workspaces_path"),
+        "arg_flag": "--root",
+        "expect_bad": "absolute /workspaces/ path"
+    },
+    {
         "guard_name": "config_inventory.py (missing file)",
         "script": os.path.join(REPO_ROOT, "tools", "migration", "config_inventory.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_config_inventory"),
@@ -2257,6 +2273,7 @@ def main():
         "check_python_lock.py",
         "check_doc_ref_content.py",
         "check_doc_references.py",
+        "check_no_edge_io_tombstones.py",
         "check_guard_path_independence.py",
     ]:
         script_path = os.path.join(SCRIPTS_DIR, script_name)

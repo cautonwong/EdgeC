@@ -1,0 +1,31 @@
+$ rg -n 'modules/edge_io/src/dcu_' -g '!build*/**' -g '!docs/evidence/**' .
+rc=1 (1 = no match)
+
+$ rg -n '/workspaces/' modules/edge_io
+rc=1 (1 = no match)
+
+$ git ls-files modules/edge_io | rg 'dcu_'
+rc=1 (1 = no match)
+
+$ rg -n '/workspaces/' --glob '!build*/**' --glob '!docs/evidence/**' --glob '!*.patch' -l . | head -20
+./CMakeLists.txt
+./go/cmd/ui-backend/main.go
+./cmd/dcu/provision_manifest.py
+./acceptance/run.sh
+./acceptance/run_webui.sh
+./ci/scripts/check_no_edge_io_tombstones.py
+./ci/scripts/run_guard_selftest.py
+./acceptance/dcu/evidence/task-dcu-northbound-20261122T110113/task.json
+./acceptance/dcu/evidence/task-dcu-northbound-20261122T110324/task.json
+./acceptance/northbound/README.md
+./acceptance/northbound/smoke_northbound.py
+./acceptance/iems/conftest.py
+./docs/wasm_micro_app_guide.md
+./docs/architecture/10-external-review-adoption.md
+./docs/architecture/00-debt-register.md
+./docs/superpowers/specs/2026-07-19-smart-box-design.md
+./docs/superpowers/plans/2026-07-19-smart-box-implementation-plan.md
+./tests/test_smartbox_scope_double_auth.c
+./tests/test_web_metrics_matrix.c
+./docs/issues/NOVA-02.md
+(tree-wide absolute paths are pre-existing, outside edge_io; D-56 only owns edge_io)

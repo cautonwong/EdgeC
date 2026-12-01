@@ -308,7 +308,7 @@
   - 定义并文档化 ID 段：业务 1000-19999、Metrics 12000-12999、DCU/OAD 独立段（或经编译器映射）。
   - 删除 `dcu_router.c` 硬编码 OAD 双编码，改由契约映射表生成。
   - 增加段冲突检测（编译器）+ 回归测试。
-- 涉及文件: `contracts/**`、`modules/edge_io/src/dcu_router.c`、`cmd/dcu/**`、compiler。
+- 涉及文件: `contracts/**`、`cmd/dcu/dcu_router.c`、`cmd/dcu/**`、compiler。
 - 完成标准 DoD:
   - [ ] DCU 构建与 2000 表仿真通过；无硬编码 OAD。
   - [ ] 段规则写入 `contracts/README.md` 并被编译器强制。
@@ -597,7 +597,7 @@
   - 补齐 TODO：地址列表解析、指定表计更新。
   - 编译流验证：`manifest.yaml → compiler → .h/.edgec → DCU 加载`。
   - 2000 表压力 E2E 作为可选 CI 长任务（nightly）。
-- 涉及文件: `cmd/dcu/**`、`modules/edge_io/src/dcu_*.c`、契约。
+- 涉及文件: `cmd/dcu/**`、`cmd/dcu/dcu_*.c`、契约。
 - 完成标准 DoD:
   - [ ] `ctest -R dcu` 全绿；2000 表 nightly 通过；无 TODO 残留（或显式 backlog）。
 - 验证命令: `ctest -R dcu`；nightly。
