@@ -1,6 +1,6 @@
 # PLAT-21 验证证据：HEAD 树完整性守卫（防稀疏 worktree 残缺提交）
 
-- 基线：`main@bf13eb59`（2026-12-01 恢复提交）
+- 基线：`main@bf13eb59`，评审时按要求 merge `d498abd9`（merge 提交 `9de9aadf`，未 rebase；合并树 5840 路径，顶层 `cmd/modules/foundation/adapters/tests/ci/docs/contracts` 齐全）
 - 分支：`plat/plat-21-head-tree`（worktree `/home/power/worktrees/plat-21-head-tree`）
 - 结论：新增 `check_head_tree_completeness.py`；真实树 `--root .` rc=0（5797 路径）；`--selftest` 5 个内存用例全部符合预期；历史坏例 d6d6f0ed（树 1 个文件）喂入判定函数被拒；接入 selftest live/复放、`run_arch_gates.sh`、CI 构建前步骤与架构门禁步骤，`check_ci_gate_parity.py` rc=0。未建 build（纯 Python）。
 
@@ -30,6 +30,8 @@
   - `:68-72` 新增独立步骤 “Verify HEAD Tree Completeness”，在 “Configure & Build” 之前、对所有 matrix 配置执行；
   - `:192` 架构门禁步骤首行加入同一调用，与 `run_arch_gates.sh` 保持 `check_ci_gate_parity.py` 要求的逐行一致（22 arch gates）。
 - 说明：CI 两处调用刻意保留——构建前步骤负责快速失败，架构门禁步骤是 parity 比较的对象；两者都是同一个纯本地 git 调用。
+- `AGENTS.md` “规则 → 执行者”表新增一行：禁止在 `--no-checkout`/稀疏 worktree 中提交，执行者为该守卫；其余存储/窗口/合入门禁原文保持 main 版本。
+- 合并 `d498abd9` 时 `ci/baseline/doc_ref_content.tsv` 冲突按“取 main 侧后用 `--update-baseline` 重生成”处理；重生成后相对 main 侧只差 D-02 引用 `.github/workflows/ci.yml:328 → :335`（合并后 `ENABLE_WEB_BUILD` 的实际行号，哈希不变）。
 
 ## 3. 命令与原始输出
 
@@ -91,9 +93,18 @@ $ python3 ci/scripts/check_ci_gate_parity.py --root .
 parity_rc=0
 ```
 
-### 3.5 全量 guard selftest
+### 3.5 全量 guard selftest（合并后）
 
-本 worktree 三次尝试受宿主负载影响：第 1 次 351/351 反驳用例全过，随后仅 live 段因 `ci.yml` 行号漂移报红（已修，基线 465 refs）；第 2 次一个 fixture 子进程遇 `OSError: [Errno 12] Cannot allocate memory`（瞬时，单跑该夹具正常）；第 3 次在 350 条 PASS 后被外部信号终止（exit 144，无失败输出）。按 auditor 口径，窗口期不硬等，merge d498abd9 后在低负载下复跑并在此处补最终结果。
+```text
+$ python3 ci/scripts/run_guard_selftest.py
+  ✅ [LIVE_PASS] check_head_tree_completeness.py
+  ✅ [LIVE_PASS] check_no_edge_io_tombstones.py
+  ✅ [LIVE_SELFTEST_PASS] check_head_tree_completeness.py --selftest
+🎉 All architecture guards, refutation tests, and live codebase checks PASSED successfully!
+selftest_rc=0（412 条 [PASS]/LIVE_PASS）
+```
+
+合并前在本 worktree 的三次尝试受宿主负载影响（第 1 次 351/351 反驳用例全过、仅 live 段因 `ci.yml` 行号漂移报红，已修；第 2 次一个 fixture 子进程遇瞬时 `ENOMEM`；第 3 次被外部信号终止，exit 144、无失败输出）。merge `d498abd9` 后于低负载下重跑，全绿。
 
 ## 4. 残余与限制
 
