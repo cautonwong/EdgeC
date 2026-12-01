@@ -156,6 +156,20 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 依赖 | 无 |
 | 来源 | 审计 §4 P1-2；计划 §12.8 AUDIT-07 |
 
+## AUDIT-06 Class 15 累加值饱和（决策待定）
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | Class 15/平均统计的 sum 在 INT32_MAX 饱和；月周期真实和超出 4 字节 |
+| 类型 | bug / decision |
+| 证据 | `cmd/dcu/dcu_698_stat.c:117-122`（`_scale_i32_x100`）、`:54-87`（每样本累加）、`dcu_node.c:278`（每轮询样本）；审计 §4 P1-1 |
+| 事实 | 220.0 V 样本 ×100 = 22000；5 s 采样约 97611 样本（5.7 天）到 INT32_MAX；月约 518400 样本，真实和 1.14e10，double-long 与 double-long-unsigned 都放不下 |
+| 选项 | A. 按统计周期聚合后再累加（15 min/1 h），从源头降低 count，线型不变；B. 改 double-long-unsigned（仍不够月周期）；C. 换更宽类型/octet-string（改变标准线型，需主站兼容论证） |
+| 验收谓词 | 选定后：长样本测试（≥月周期）不饱和；编码值与规格一致；线型与标准/主站合同一致；新增红测试与守卫 |
+| 非目标 | 决策前不改代码或线型 |
+| 依赖 | operator/edgec 拍板 A/B/C |
+| 来源 | 审计 §4 P1-1；计划 §12.8 AUDIT-06 |
+
 ## D-33 应用平台目标（decision recorded）
 
 | 字段 | 内容 |
