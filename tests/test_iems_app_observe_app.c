@@ -546,48 +546,10 @@ static void test_c17_app_golden_envelope(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_root(&loop, "c17golden");
     assert_non_null(app);
-    /* Pmlmax*K1/100 = 800*90/100 = 720; A1: the golden's cab_power 80 x 5
-     * cabinets derives PcsRatingKw=400, so the startup PCS pair is 400/400. */
+    /* Pmlmax*K1/100 = 800*90/100 = 720; absent PCS keys keep the node's
+     * hardware-rating startup pair 500/500. */
     assert_app_power_envelope(app,
-                              (iems_power_envelope_t){800.0, 720.0, 5.0, 400.0, 400.0}, 0u);
-    iems_app_destroy(app);
-    close_loop(&loop);
-}
-
-/* A1: 额定来自 typed ems 的 PcsRatingKw，不是 app 侧 500 字面量。 */
-static void test_a1_app_rating_from_config(void **state) {
-    (void)state;
-    assert_int_equal(copy_golden_device_port(), 0);
-    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"PcsRatingKw\":420}"), 0);
-    set_app_env();
-
-    uv_loop_t loop;
-    assert_int_equal(uv_loop_init(&loop), 0);
-    iems_app_t *app = assemble_root(&loop, "a1rating");
-    assert_non_null(app);
-    iems_pcs_controller_t *pcs = iems_node_get_pcs(iems_app_get_node(app));
-    assert_float_equal(pcs->hardware_max_charge_kw, 420.0, EPS);
-    assert_float_equal(pcs->hardware_max_discharge_kw, 420.0, EPS);
-    assert_int_equal(pcs->hardware_clamp_count, 0u);
-    iems_app_destroy(app);
-    close_loop(&loop);
-}
-
-/* A1: 额定超过 8005 合同 max 时 boot 显式夹到 500 并计数，不拒绝启动。 */
-static void test_a1_app_rating_capped_at_8005_max(void **state) {
-    (void)state;
-    assert_int_equal(copy_golden_device_port(), 0);
-    assert_int_equal(write_ems("{\"schema_version\":\"1.0.0\",\"PcsRatingKw\":600}"), 0);
-    set_app_env();
-
-    uv_loop_t loop;
-    assert_int_equal(uv_loop_init(&loop), 0);
-    iems_app_t *app = assemble_root(&loop, "a1cap");
-    assert_non_null(app);
-    iems_pcs_controller_t *pcs = iems_node_get_pcs(iems_app_get_node(app));
-    assert_float_equal(pcs->hardware_max_charge_kw, 500.0, EPS);
-    assert_float_equal(pcs->hardware_max_discharge_kw, 500.0, EPS);
-    assert_int_equal(pcs->hardware_clamp_count, 1u);
+                              (iems_power_envelope_t){800.0, 720.0, 5.0, 500.0, 500.0}, 0u);
     iems_app_destroy(app);
     close_loop(&loop);
 }
@@ -725,8 +687,6 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_c14_app_explicit_zero, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c14_app_invalid_bounds_refuse_boot, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c17_app_golden_envelope, setup, teardown),
-        cmocka_unit_test_setup_teardown(test_a1_app_rating_from_config, setup, teardown),
-        cmocka_unit_test_setup_teardown(test_a1_app_rating_capped_at_8005_max, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c17_app_v3_site_config, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c17_app_absent_keeps_startup, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c17_app_configured_pcs_limits, setup, teardown),

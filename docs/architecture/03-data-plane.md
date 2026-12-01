@@ -23,7 +23,7 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 4. 产品覆盖弱符号 `contract_tag_get_meta`（`cmd/iems/iems_driver_adapter.c:593`），线性查找（`:584-590`）。
 5. 槽位由 `iems_tag_map_fn` 计算（`cmd/iems/iems_driver_adapter.c:425-432`）。
 6. 唯一性表在 `cmd/iems/points/iems_point_model.c:54-90`，每个设备 16 点、最多 64 设备。当前只有测试断言唯一性（`cmd/iems/points/iems_point_model.h:20-22`）。
-7. DataHub 在 `cmd/iems/iems_node.c:86` 注入 mapper。DCU 在 `cmd/dcu/dcu_node.c:357` 注入 `dcu_tag_map_fn`（`cmd/dcu/dcu_router.c:14-34`）。
+7. DataHub 在 `cmd/iems/iems_node.c:73` 注入 mapper。DCU 在 `cmd/dcu/dcu_node.c:357` 注入 `dcu_tag_map_fn`（`cmd/dcu/dcu_router.c:14-34`）。
 
 单位与缩放有三个来源：`edge_tag_meta_t` 的 unit/min/max（`foundation/include/contract_data_types.h:22-34`）、协议点表的 `.scaler`（同文件 `:128-261`）、旧 Go 侧 `go/pkg/tags/tags.go:180-194`。驱动只输出原始值（`adapters/io_drivers/src/driver_can.c:9-11`），调用方负责缩放（`cmd/iems/iems_driver_adapter.c:294-316`）。
 

@@ -87,10 +87,6 @@
     "CabPower": {
       "type": "integer"
     },
-    "PcsRatingKw": {
-      "type": "integer",
-      "minimum": 1
-    },
     "ENRPComp": {
       "type": "integer"
     },

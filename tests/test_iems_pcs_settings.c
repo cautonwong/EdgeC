@@ -27,7 +27,7 @@
 #error "IEMS_CONFIG_GOLDEN_DIR must point at tools/migration/golden"
 #endif
 
-_Static_assert(IEMS_EMS_SETTINGS_SCALAR_KEYS == 42, "ems schema has 42 retained scalar keys");
+_Static_assert(IEMS_EMS_SETTINGS_SCALAR_KEYS == 41, "ems schema has 41 retained scalar keys");
 _Static_assert(IEMS_LC_SETTINGS_KEYS == 24, "lc schema object branch has 24 keys");
 
 static char g_root[256];
@@ -188,9 +188,6 @@ static void test_golden_files_load_every_retained_field(void **state) {
     /* ems: schema 当前读取键不在 golden 里 → 默认 0 */
     assert_int_equal(s.ems.PvMode, 0);
     assert_int_equal(s.ems.CabPower, 0);
-    /* A1: 转换产物带 cab_power 80 × 5 柜派生出的额定 400。 */
-    assert_int_equal(s.ems.PcsRatingKw, 400);
-    assert_float_equal(iems_pcs_settings_rating_kw(&s), 400.0, 1e-9);
     assert_int_equal(s.ems.ENRPComp, 0);
     assert_float_equal(s.ems.SetPowerFactor, 0.0, 1e-9);
     assert_int_equal(s.ems.SocKeepModeEnable, 0);
@@ -849,40 +846,6 @@ static void test_assembler_refuses_corrupt_ems(void **state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
-/* A1: PcsRatingKw 是唯一 typed 额定来源；缺键返回 0（由 node 取唯一默认 500），
- * present 的 0/负数由 loader 拒绝。 */
-static void test_pcs_rating_key(void **state) {
-    (void)state;
-    char path[512];
-    snprintf(path, sizeof(path), "%s/ems_cfg.json", g_root);
-    iems_pcs_settings_t s;
-    char err[256];
-
-    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\",\"PcsRatingKw\":420}"), 0);
-    memset(&s, 0, sizeof(s));
-    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
-    assert_int_equal(s.ems.PcsRatingKw, 420);
-    assert_float_equal(iems_pcs_settings_rating_kw(&s), 420.0, 1e-9);
-
-    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\"}"), 0);
-    memset(&s, 0, sizeof(s));
-    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), 0);
-    assert_int_equal(s.ems.PcsRatingKw, 0);
-    assert_float_equal(iems_pcs_settings_rating_kw(&s), 0.0, 1e-9);
-
-    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\",\"PcsRatingKw\":0}"), 0);
-    memset(&s, 0, sizeof(s));
-    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), -1);
-    assert_non_null(strstr(err, "PcsRatingKw"));
-
-    assert_int_equal(write_text(path, "{\"schema_version\":\"1.0.0\",\"PcsRatingKw\":-5}"), 0);
-    memset(&s, 0, sizeof(s));
-    assert_int_equal(load_root(g_root, &s, err, sizeof(err)), -1);
-    assert_non_null(strstr(err, "PcsRatingKw"));
-
-    assert_float_equal(iems_pcs_settings_rating_kw(NULL), 0.0, 1e-9);
-}
-
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_golden_files_load_every_retained_field, setup,
@@ -901,7 +864,6 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_pf_ev_explicit_values_load, setup, teardown),
         cmocka_unit_test_setup_teardown(test_pf_ev_loader_strict, setup, teardown),
         cmocka_unit_test_setup_teardown(test_pf_ev_enum_ranges, setup, teardown),
-        cmocka_unit_test_setup_teardown(test_pcs_rating_key, setup, teardown),
         cmocka_unit_test_setup_teardown(test_app_getter_returns_loaded_settings, setup, teardown),
         cmocka_unit_test_setup_teardown(test_assembler_refuses_corrupt_ems, setup, teardown),
     };
