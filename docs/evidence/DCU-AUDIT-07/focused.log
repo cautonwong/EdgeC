@@ -1,0 +1,16 @@
+== test_dcu_698_p4_matrix (event path regression) ==
+Test project /var/tmp/edgec-build/dcu-AUDIT-07/build
+    Start 116: test_dcu_698_p4_matrix
+1/1 Test #116: test_dcu_698_p4_matrix ...........   Passed    0.13 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.15 sec
+P4_RC=0
+== test_dcu_698_stat with CMOCKA_TEST_FILTER=test_stat_unsampled_invalid_stamp ==
+47: [==========] tests: Running 1 test(s).
+47: [ RUN      ] test_stat_unsampled_invalid_stamp
+47: [       OK ] test_stat_unsampled_invalid_stamp
+47: [==========] tests: 1 test(s) run.
+47: [  PASSED  ] 1 test(s).
+FILTERED_CTEST_RC=0

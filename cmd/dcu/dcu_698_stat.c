@@ -125,10 +125,7 @@ static int _put_stat_ts(uint64_t ts_s, bool has_sample, uint8_t *buf, size_t cap
     if (has_sample && dcu_698_epoch_is_civil(ts_s)) {
         return dcu_698_put_date_time_s(ts_s, buf, cap, off);
     }
-    if (*off + 8 > cap) return -1;
-    buf[(*off)++] = DLT698_TAG_DATE_TIME_S;
-    for (int i = 0; i < 7; i++) buf[(*off)++] = 0;
-    return 0;
+    return dcu_698_put_invalid_date_time_s(buf, cap, off);
 }
 
 static int _encode_entry(uint8_t class_id, const dcu_stat_entry_t *e, uint8_t *buf, size_t cap,
