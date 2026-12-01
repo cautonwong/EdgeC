@@ -1,0 +1,12 @@
+$ python3 -I ci/scripts/check_dcu_698_table_counts.py --root .
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: statement count mismatch: n=136 (want 155): 表当前 {n} 行（`dcu_698_object_count()`）
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: statement count mismatch: n=136 (want 155): 对象表：**{n}** 行（`dcu_698_object_count()`）
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: statement count mismatch: n=131 (want 150), h=120 (want 139): Class 20 ACL：**{n}** 个对象（{h} 个手写行 + {p} 个 `DCU_698_PARAM_OIS` 生成行）
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: statement count mismatch: n=131 (want 150), b=6454 (want 7821), len_hi=0x83 (want 0x96): {n} 项列表当前编码 {b} 字节（A-XDR 长格式头 `0x81 {len_hi}`，
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: statement count mismatch: n=131 (want 150), b=6454 (want 7821), f=6476 (want 7843): {n} 项对象列表 {b} B 加 22 B 帧是 {f} B
+[DCU_698_TABLE_COUNTS] cmd/dcu/CONTEXT.md: statement count mismatch: n=132 (want 155): （**{n}** 行，含 {p} 个 Class 8 白名单参数 OI）
+[DCU_698_TABLE_COUNTS] cmd/dcu/CONTEXT.md: statement count mismatch: n=126 (want 150): 广告 **{n}** 个对象
+[DCU_698_TABLE_COUNTS] docs/design/DOMAIN_CONTEXT_MAP.md: statement count mismatch: n=132 (want 155), a=126 (want 150): `dcu_698_object_t`（{n} 行）、Class 20 ACL（{a} 对象）
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: still claims there is no k_objects/g_objects cross-check
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: does not reference check_dcu_698_table_counts.py
+rc=1
