@@ -157,10 +157,13 @@ int dcu_node_feed_meter_reading(dcu_node_t *node, const char *meter_addr, uint32
 /**
  * @brief 下行控制领域方法 (Inbound Command Method)
  * 执行远程拉闸/合闸等安全控制，内置五防与权限前置校验，绝不走 DataHub 穿透
+ *
+ * trip=true 跳闸(1AH)、false 合闸允许(1BH)。控制帧由 645 驱动组，标准 7.13。
+ * 返回 0 只表示前置检查通过且命令已提交，不是执行成功；done(status, user_data)
+ * 在提交成功后恰好调用一次，status=0 当且仅当设备 9C 应答校验通过。
  */
-/* trip=true 跳闸(1AH)、false 合闸允许(1BH)。下发 645 控制帧，标准 7.13。 */
 int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t control_oi,
-                             bool trip);
+                             bool trip, dcu_control_done_cb done, void *user_data);
 
 /**
  * @brief 产品点位表：继电器 OAD → 表地址 + DO 通道（OI 8000 方法 129/130/131）。

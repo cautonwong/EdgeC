@@ -11,7 +11,10 @@ ci/local-components.json. The list is generated from a configured build:
   python3 ci/scripts/check_sbom_links.py --root . --linked-libs <build>/linked-libs.txt
 
 Without --linked-libs the script reads <root>/linked-libs.txt (used by the
-guard fixtures).
+guard fixtures). The list must be non-empty and every line must be a bare
+artifact file name: lines containing `/` or `\\` are rejected. Names are
+compared by basename, so a same-named artifact declared for a different
+package also satisfies the check (basename collision residual).
 """
 
 import argparse
@@ -43,9 +46,28 @@ def main():
             for entry in _manifest_entries(os.path.join(args.root, rel), key):
                 declared.update(entry.get("artifacts", []))
         with open(linked_path, encoding="utf-8") as handle:
-            linked = {os.path.basename(line.strip()) for line in handle if line.strip()}
+            linked = set()
+            path_lines = []
+            for lineno, raw in enumerate(handle, 1):
+                line = raw.strip()
+                if not line:
+                    continue
+                if "/" in line or "\\" in line:
+                    path_lines.append(
+                        f"{linked_path}:{lineno}: expected a bare artifact name, got {line!r}")
+                    continue
+                linked.add(line)
     except (OSError, ValueError) as exc:
         print(f"❌ [SBOM_LINKS] {exc}")
+        return 1
+
+    if path_lines:
+        print(f"❌ [SBOM_LINKS] {len(path_lines)} invalid linked-library line(s):")
+        for problem in path_lines:
+            print(f"  - {problem}")
+        return 1
+    if not linked:
+        print(f"❌ [SBOM_LINKS] linked-library list is empty: {linked_path}")
         return 1
 
     undeclared = sorted(linked - declared)

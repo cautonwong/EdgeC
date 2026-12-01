@@ -500,12 +500,92 @@ TEST_MATRIX = [
         "expect_bad": "libmystery.a"
     },
     {
+        "guard_name": "check_sbom_links.py (empty list)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_links.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_links"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_links_empty"),
+        "arg_flag": "--root",
+        "expect_bad": "linked-library list is empty"
+    },
+    {
+        "guard_name": "check_sbom_links.py (path separator)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_links.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_links"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_links_path"),
+        "arg_flag": "--root",
+        "expect_bad": "bare artifact name"
+    },
+    {
         "guard_name": "check_sbom_artifacts.py",
         "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_missing"),
         "arg_flag": "--root",
         "expect_bad": "libmissing.a"
+    },
+    {
+        "guard_name": "check_sbom_artifacts.py (path escape)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_path_escape"),
+        "arg_flag": "--root",
+        "expect_bad": "repo-relative directory inside the root"
+    },
+    {
+        "guard_name": "check_sbom_artifacts.py (artifacts type)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_bad_type"),
+        "arg_flag": "--root",
+        "expect_bad": "list of non-empty strings"
+    },
+    {
+        "guard_name": "check_sbom_artifacts.py (artifact symlink)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_symlink"),
+        "arg_flag": "--root",
+        "expect_bad": "libevil.a"
+    },
+    {
+        "guard_name": "check_doc_ref_content.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_drift"),
+        "arg_flag": "--root",
+        "expect_bad": "content changed since baseline"
+    },
+    {
+        "guard_name": "check_doc_ref_content.py (missing target)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_missing"),
+        "arg_flag": "--root",
+        "expect_bad": "行号越界"
+    },
+    {
+        "guard_name": "check_doc_ref_content.py (stale baseline)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_stale"),
+        "arg_flag": "--root",
+        "expect_bad": "stale baseline entry"
+    },
+    {
+        "guard_name": "check_doc_ref_content.py (exempt unregistered)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_exempt_unregistered"),
+        "arg_flag": "--root",
+        "expect_bad": "not registered in"
+    },
+    {
+        "guard_name": "check_doc_ref_content.py (exempt stale)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_exempt_stale"),
+        "arg_flag": "--root",
+        "expect_bad": "stale exempt whitelist entry"
     },
     {
         "guard_name": "check_python_lock.py",
@@ -530,6 +610,22 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_missing_top"),
         "arg_flag": "--root",
         "expect_bad": "missing or not marked"
+    },
+    {
+        "guard_name": "check_python_lock.py (duplicate)",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_duplicate"),
+        "arg_flag": "--root",
+        "expect_bad": "duplicate locked package"
+    },
+    {
+        "guard_name": "check_python_lock.py (version)",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_version"),
+        "arg_flag": "--root",
+        "expect_bad": "invalid pinned requirement"
     },
     {
         "guard_name": "check_exemptions.py",
@@ -2011,6 +2107,8 @@ def main():
     # Every guard is exercised against the live tree, including the two that used to be
     # fixture-only (`no_dynamic_memory`, `stack_usage`) - that omission is what let the
     # live violations in #410 hide (#411).
+    # check_sbom_links.py is intentionally absent: it needs a post-build linked-libs
+    # list (--linked-libs); a bare --root run would only pass by accident.
     for script_name in [
         "check_plane_isolation.py",
         "check_protocol_id_isolation.py",
@@ -2055,6 +2153,9 @@ def main():
         "check_slave_engine_no_write_acl.py",
         "check_iems_strategy_classification.py",
         "check_acceptance_wrapper_signals.py",
+        "check_sbom_artifacts.py",
+        "check_python_lock.py",
+        "check_doc_ref_content.py",
         "check_doc_references.py",
         "check_guard_path_independence.py",
     ]:

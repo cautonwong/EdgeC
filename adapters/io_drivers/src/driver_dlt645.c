@@ -292,10 +292,85 @@ static int dlt645_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
     return 0;
 }
 
+/* 标准 7.13 定义的 6 种控制命令；未知类型不组帧，避免误动作。 */
+static bool _ctrl_cmd_known(uint8_t cmd_type) {
+    switch (cmd_type) {
+        case DLT645_CMD_TRIP:
+        case DLT645_CMD_ALLOW_CLOSE:
+        case DLT645_CMD_ALARM:
+        case DLT645_CMD_ALARM_CLEAR:
+        case DLT645_CMD_KEEP_POWER:
+        case DLT645_CMD_KEEP_CLEAR:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static int dlt645_req_prepare_control(void *priv, uint32_t slave_id, const void *meta_list,
+                                      uint32_t meta_list_len, const void *control_desc,
+                                      size_t control_desc_len) {
+    dlt645_req_t *p = (dlt645_req_t *)priv;
+    if (!p || !control_desc || control_desc_len != sizeof(dlt645_ctrl_desc_t)) return -1;
+
+    /* 控制没有广播语义：地址缺失就拒绝，绝不回落 0x99×6。 */
+    if (!meta_list || slave_id >= meta_list_len) {
+        LOG_WARN(LOG_CAT_IO, "DLT645: 控制请求缺少表地址，拒绝（不允许广播）");
+        return -1;
+    }
+
+    memset(p, 0, sizeof(*p));
+    memcpy(p->addr_bcd, ((const uint8_t (*)[DLT645_ADDR_LEN])meta_list)[slave_id],
+           DLT645_ADDR_LEN);
+    memcpy(&p->ctrl_desc, control_desc, sizeof(p->ctrl_desc));
+    if (!_ctrl_cmd_known(p->ctrl_desc.cmd_type)) {
+        LOG_WARN(LOG_CAT_IO, "DLT645: 未知控制命令类型 0x%02X", p->ctrl_desc.cmd_type);
+        return -1;
+    }
+    p->ctrl = DLT645_CTRL_TRIP_CONTROL;
+    return 0;
+}
+
+/* 控制应答（标准 7.13）：正常 9CH 无数据域；异常 DCH 一个错误码。
+ * 返回 0=已验证的成功；EDGE_ERR_INCOMPLETE=未收全；<0=失败。 */
+static int dlt645_decode_ctrl_rsp(dlt645_req_t *req, const uint8_t *buf, size_t len,
+                                  size_t *consumed) {
+    if (!req || !buf || !consumed) return -1;
+    *consumed = 0;
+
+    uint8_t mode = req->ctrl;
+    uint8_t l = 0, ctrl = 0;
+    int rc = _decode_rsp_head(req, buf, len, consumed, &l, &ctrl);
+    req->ctrl = mode; /* _decode_rsp_head 会把应答控制码写进 req，这里保留请求模式 */
+    if (rc != 0) return rc;
+
+    if (memcmp(&buf[1], req->addr_bcd, DLT645_ADDR_LEN) != 0) {
+        LOG_WARN(LOG_CAT_IO, "DLT645: 控制应答表地址不符，丢弃");
+        return -1;
+    }
+    if (buf[l + 11] != 0x16) return -1; /* _decode_rsp_head 只验 CS，不验结束符 */
+
+    if (ctrl == DLT645_CTRL_TRIP_RESPONSE) {
+        if (l != 0) return -1; /* 7.13 正常应答没有数据域 */
+        return 0;
+    }
+    if (ctrl == DLT645_CTRL_TRIP_ERROR) {
+        if (l != 1) return -1;
+        LOG_WARN(LOG_CAT_IO, "DLT645: 控制异常应答 err=0x%02X", (uint8_t)(buf[10] - 0x33));
+        return -2;
+    }
+    return -1;
+}
+
 static int dlt645_req_encode(void *priv, void *session, net_buf_t *out) {
     (void)session; /* 无会话状态：这一帧自成一体 */
     dlt645_req_t *p = (dlt645_req_t *)priv;
     if (!p) return -1;
+    if (p->ctrl == DLT645_CTRL_TRIP_CONTROL) {
+        return dlt645_build_ctrl_request(p->addr_bcd, p->ctrl_desc.cmd_type,
+                                         p->ctrl_desc.deadline_bcd, p->ctrl_desc.password,
+                                         p->ctrl_desc.operator_code, out);
+    }
     if (p->ctrl == DLT645_CTRL_WRITE) return dlt645_encode_write(p, out);
     return dlt645_encode_read(p, out);
 }
@@ -307,6 +382,11 @@ static int dlt645_req_decode(void *priv, void *session, const uint8_t *buf, size
     if (!p) return -1;
 
     int rc;
+    if (p->ctrl == DLT645_CTRL_TRIP_CONTROL) {
+        rc = dlt645_decode_ctrl_rsp(p, buf, len, consumed);
+        if (rc == 0 && out_value) *out_value = 0.0;
+        return rc;
+    }
     if (p->ctrl == DLT645_CTRL_WRITE) {
         rc = dlt645_decode_write_rsp(p, buf, len, consumed);
         if (rc == 0 && out_value) *out_value = 0.0;
@@ -359,6 +439,7 @@ const edge_driver_t dlt645_driver = {
     .ctx_size = 0, /* request-native：驱动不再需要 per-session 上下文 */
     .req_priv_size = sizeof(dlt645_req_t),
     .req_prepare = dlt645_req_prepare,
+    .req_prepare_control = dlt645_req_prepare_control,
     .req_encode = dlt645_req_encode,
     .req_decode = dlt645_req_decode,
     .req_slave_exchange = dlt645_req_slave_exchange,

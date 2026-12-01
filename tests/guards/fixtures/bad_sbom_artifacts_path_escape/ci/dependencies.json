@@ -1,0 +1,4 @@
+{"version":"1.0","dependencies":[
+  {"name":"escape","path":"../../outside","artifacts":["libescape.a"]},
+  {"name":"absolute","path":"/opt/vendor","artifacts":["libabs.a"]}
+]}

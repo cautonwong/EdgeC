@@ -22,9 +22,9 @@ int dcu_698_control_legacy_action(uint32_t slot, uint8_t action) {
         return EDGE_SLAVE_SRC_DENIED;
     }
 
-    int rc = sink(sink_ctx, m->address, (uint16_t)OI_REMOTE_CONTROL, action != 0);
+    int rc = sink(sink_ctx, m->address, (uint16_t)OI_REMOTE_CONTROL, action != 0, NULL, NULL);
     if (rc != 0) {
-        LOG_WARN(LOG_CAT_CORE, "DCU control: 聚合根拒绝/下发失败 dev=%s action=%u rc=%d",
+        LOG_WARN(LOG_CAT_CORE, "DCU control: 聚合根拒绝/提交失败 dev=%s action=%u rc=%d",
                  m->address, action, rc);
     }
     return rc;

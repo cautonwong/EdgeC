@@ -258,8 +258,10 @@ static int _node_scheme_apply(void *ctx, dcu_poller_t *poller, const dcu_scheme_
 extern int dcu_tag_map_fn(uint32_t tag_id, uint32_t device_id);
 
 /** 路由 → 聚合根的适配：签名不同，转一层（路由不持有节点指针，见端口说明）。 */
-static int _node_control_sink(void *ctx, const char *meter_addr, uint16_t control_oi, bool trip) {
-    return dcu_node_execute_control((dcu_node_t *)ctx, meter_addr, control_oi, trip);
+static int _node_control_sink(void *ctx, const char *meter_addr, uint16_t control_oi, bool trip,
+                              dcu_control_done_cb done, void *user_data) {
+    return dcu_node_execute_control((dcu_node_t *)ctx, meter_addr, control_oi, trip, done,
+                                    user_data);
 }
 
 /* 采样唯一领域缝：生产落盘路径与测试/聚合入料都只喂样本，分发集中在此。
@@ -694,7 +696,7 @@ static void _deadline_bcd(unsigned offset_sec, uint8_t out[6]) {
 }
 
 int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t control_oi,
-                             bool trip) {
+                             bool trip, dcu_control_done_cb done, void *user_data) {
     if (!node || !meter_addr) return -1;
 
     /* 1. 领域前置检查：电表是否存在且在线 */
@@ -710,7 +712,7 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
         return -3;
     }
 
-    /* 3. 广播动作事件至微服务事件总线 */
+    /* 3. 广播动作事件至微服务事件总线（尝试审计，不是执行成功证据） */
     if (node->event_handler) {
         dcu_domain_event_t evt = {
             .type = DCU_EVENT_REMOTE_TRIP,
@@ -723,39 +725,27 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
         node->event_handler(&evt, node->event_user_data);
     }
 
-    /* 4. 真正下发 645 控制帧（标准 7.13，控制码 1CH）。
-     * 这一步原来缺着：只发了个领域事件就返回 0，等于"命令派出去了但没出门"。
-     * 事件仍然发（微服务侧要记账），但**返回码以帧是否交给总线为准**。 */
-    uint8_t addr_bcd[6];
-    dlt645_u64_to_bcd_addr(strtoull(meter->address, NULL, 10), addr_bcd);
+    /* 4. 控制只交语义描述：组帧、地址与应答校验都在 645 驱动与请求层。
+     * 返回 0 是已受理，不是执行成功；done(status) 的 0 才表示设备 9C 应答通过。 */
+    dlt645_ctrl_desc_t desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.cmd_type = trip ? DLT645_CMD_TRIP : DLT645_CMD_ALLOW_CLOSE;
+    _deadline_bcd(300, desc.deadline_bcd); /* 5 分钟内有效 */
+    desc.password[0] = DLT645_PWD_LEVEL_PLAIN;
 
-    uint8_t deadline[6];
-    _deadline_bcd(300, deadline); /* 5 分钟内有效 */
-
-    const uint8_t pwd[4] = {DLT645_PWD_LEVEL_PLAIN, 0x00, 0x00, 0x00};
-    const uint8_t op[4] = {0x00, 0x00, 0x00, 0x00};
-
-    if (!node->hub) return -4;
-    net_buf_t *tx = net_buf_alloc(datahub_get_io_pool(node->hub), 0);
-    if (!tx) return -4;
-
-    uint8_t cmd = trip ? DLT645_CMD_TRIP : DLT645_CMD_ALLOW_CLOSE;
-    if (dlt645_build_ctrl_request(addr_bcd, cmd, deadline, pwd, op, tx) != 0) {
-        net_buf_unref(tx);
-        return -4;
-    }
-
-    /* edge_api_raw_io 接管 tx 的所有权（失败时它自己 unref），这里不能再动 */
-    int rc = edge_api_raw_io(meter->channel_id, tx, NULL);
+    /* 地址表按档案数组下标索引，与读路径的 meter_idx 一致。 */
+    uint32_t meter_idx = (uint32_t)(meter - node->inventory.meters);
+    int rc = edge_api_control(meter->channel_id, meter->protocol, meter_idx, &desc, sizeof(desc),
+                              done, user_data);
     if (rc != 0) {
-        LOG_ERROR(LOG_CAT_CORE, "DCU Control: 645 控制帧下发失败 meter=%s ch=%u rc=%d", meter_addr,
+        LOG_ERROR(LOG_CAT_CORE, "DCU Control: 控制请求提交失败 meter=%s ch=%u rc=%d", meter_addr,
                   (unsigned)meter->channel_id, rc);
         return -5;
     }
 
     LOG_INFO(LOG_CAT_CORE,
-             "DCU Control: 645 控制帧已下发 meter=%s ch=%u cmd=%02X(1A跳闸/1B合闸允许)", meter_addr,
-             (unsigned)meter->channel_id, cmd);
+             "DCU Control: 控制请求已提交 meter=%s ch=%u cmd=%02X(1A跳闸/1B合闸允许)，等待设备应答",
+             meter_addr, (unsigned)meter->channel_id, desc.cmd_type);
     return 0;
 }
 
