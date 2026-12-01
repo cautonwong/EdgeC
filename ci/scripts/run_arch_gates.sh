@@ -15,6 +15,7 @@ fi
 
 python3 ci/scripts/check_build_freshness.py --root . --build "$BUILD_DIR"
 python3 ci/scripts/check_plaintext_secrets.py --root .
+python3 ci/scripts/check_global_state_placement.py --root . --build "$BUILD_DIR"
 
 # check_binary_sizes.sh hardcodes <root>/build, so point it at the chosen build.
 CREATED_LINK=0

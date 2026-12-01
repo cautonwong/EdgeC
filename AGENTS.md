@@ -180,3 +180,4 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 | 协议 ID（698 OI/OAD/OMD、Modbus 寄存器、104 IOA、645 DI）只能出现在 `cmd/` 下，由 `cmd/` 调用领域方法或 infra | `ci/scripts/check_protocol_id_isolation.py`（正反夹具 + live，已登记 `run_guard_selftest.py`）；`edge_slave_source_ops_t.object_list_oad` 由 `cmd/` 注入 |
 | 698 A-XDR 读写/动作分发走 `dcu_698_object_t` 表驱动函数指针，禁止在 `dcu_698_axdr.c` 追加按 OI 硬编码的 if 链 | `cmd/dcu/dcu_698_object_model.h`（`read_axdr` / `write_axdr` / `action_axdr`） |
 | 改 codec/formal 后推 PR 前本地先跑对应 shard 的严格形式化门禁 | `./ci/scripts/check_formal.sh --strict --owner dcu` |
+| 长寿命资源由组合根分配；`modules/`、`foundation/`、`adapters/` 不得有可写全局/静态变量（段权限判定，`.data.rel.ro` 常量表放行） | `ci/scripts/check_global_state_placement.py`（`--selftest` 内存复放；`run_arch_gates.sh` 与 CI 架构门禁步骤；豁免 `ci/baseline/global_state_allowlist.tsv`，陈旧条目即红） |

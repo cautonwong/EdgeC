@@ -2312,6 +2312,19 @@ def main():
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_iems_command_egress.py --selftest")
 
+    # Build-dependent guard: live mode needs --build, so it runs from
+    # run_arch_gates.sh; its in-memory negative cases replay here.
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(SCRIPTS_DIR, "check_global_state_placement.py"),
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] check_global_state_placement.py "
+              f"rejected its own negative cases:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] check_global_state_placement.py --selftest")
+
     # AGENTS.md 点名的脚本必须存在：文档指向不存在的守卫时，规则等于没写。
     ledger_failures = check_live_ledgers()
     if ledger_failures:
