@@ -100,4 +100,35 @@ selftest_rc=0（339 条 [PASS]）
 1. `check_sbom_links.py` 仍按 basename 比对：声明给 A 包的 `libfoo.a` 也能满足 B 包同名产物；已写入脚本 docstring，跨包同名需另立规则（例如 path+name 联合键）。
 2. `check_sbom_artifacts.py` 对含 `/` 的 artifact 名仍以 `missing` 报出（既有行为），未新增单独的 unsafe 错误类型。
 3. 版本规则是语法检查（以数字开头 + 允许 `+-!._` 与字母数字），不校验 PEP 440 全语法；`beta1` 之类被拒即目标。
-4. `.local/<arch>/{lib,bin}` 目录若被符号链接指向根外，产物存在性检查不追踪 realpath 限制；本轮范围只覆盖清单 `path` 字段。
+4. 已由 P19-S1（§5）覆盖：产物文件及其路径中间目录的符号链接按 realpath 校验，必须仍位于仓库根内。
+
+## 5. 追加：P19-S1 artifact 符号链接逃逸（2026-12-01）
+
+- 基线：`main@6a11309b`；分支 `fix/p19s1-artifact-symlink`（worktree `/tmp/edgec-p19s1/wt`）。
+- 缺口：两个 arch 的 `.local/.../lib/libevil.a` 均符号链接到 `/etc/passwd`，manifest 声明 `libevil.a` 时旧实现 rc=0（`os.path.isfile` 跟随链接）。
+- 修法：新增 `_file_inside_root()`（`check_sbom_artifacts.py:55`），对 `realpath(root)` 与 `realpath(文件)` 做 commonpath；`_artifact_exists`（:71、:75）在 `isfile` 成立后再校验，不满足即视为不可用。内部版本化 symlink（`libversioned.so -> libversioned.so.1`，target 在根内）放行。
+- 夹具：
+  - 坏例 `tests/guards/fixtures/bad_sbom_artifacts_symlink/`：两个 arch 的 `libevil.a` → `/etc/passwd`；
+  - 好例 `tests/guards/fixtures/good_sbom_artifacts/`：新增 `libversioned.so -> libversioned.so.1`（两 arch，target 为根内真实文件），manifest 增加 `versioned` 条目；
+  - `run_guard_selftest.py:543` 新增正反断言（good 侧同时覆盖内部版本化 symlink）。
+- 命令与输出：
+
+```text
+$ python3 ci/scripts/check_sbom_artifacts.py --root tests/guards/fixtures/bad_sbom_artifacts_symlink
+❌ [SBOM_ARTIFACTS] 1 violation(s):
+  - evil: artifact `libevil.a` missing (expected .local/<arch>/{lib|bin}/libevil.a)
+bad_rc=1
+$ python3 ci/scripts/check_sbom_artifacts.py --root tests/guards/fixtures/good_sbom_artifacts
+✅ [SBOM_ARTIFACTS] 3 artifact(s) exist in both prefixes (1 system artifact(s) skipped).
+good_rc=0
+$ python3 ci/scripts/check_sbom_artifacts.py --root .
+✅ [SBOM_ARTIFACTS] 10 artifact(s) exist in both prefixes (2 system artifact(s) skipped).
+live_rc=0
+$ python3 ci/scripts/run_guard_selftest.py
+  ✅ [PASS] check_sbom_artifacts.py (artifact symlink) (Positive Assertion / Good Fixture passed as expected)
+  ✅ [PASS] check_sbom_artifacts.py (artifact symlink) (Refutation / Bad Fixture correctly caught and rejected)
+🎉 … PASSED successfully!
+selftest_rc=0（347 条 [PASS]）
+```
+
+- 残余：逃逸仍以既有 `missing` 文案报出（未新增独立错误类型）；白名单式内部链接只按 realpath 判定，不校验链接目标是否为同一产物版本。

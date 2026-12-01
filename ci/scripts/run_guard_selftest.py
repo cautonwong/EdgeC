@@ -540,6 +540,14 @@ TEST_MATRIX = [
         "expect_bad": "list of non-empty strings"
     },
     {
+        "guard_name": "check_sbom_artifacts.py (artifact symlink)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_symlink"),
+        "arg_flag": "--root",
+        "expect_bad": "libevil.a"
+    },
+    {
         "guard_name": "check_doc_ref_content.py",
         "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
