@@ -23,7 +23,7 @@
 static iems_app_t *g_app_owner;
 
 /* LC1..LC10 PCS.SmokeDetectStatus/TempDetectStatus 输入表。真实 tag id 由 B1 提供;
- * 全 0 时每一位都不可用, tick 保持 NORMAL (失败安全)。 */
+ * 全 0 时每一位都不可用, tick 恒不 trip (失败安全)。 */
 static const uint32_t s_fire_input_tags[IEMS_FIRE_INPUT_COUNT] = {0};
 
 static void _fire_inputs_read(iems_app_t *app, uint64_t now_ms, iems_fire_inputs_t *inputs) {
@@ -49,27 +49,22 @@ static void _fire_tick(iems_app_t *app, uint64_t now_ms) {
     iems_fire_inputs_t inputs;
     _fire_inputs_read(app, now_ms, &inputs);
 
-    const iems_fire_stage_t prev_stage = fire->current_stage;
-    const bool prev_released = fire->is_gas_released;
+    const bool prev_trip = fire->is_pcs_emergency_stop;
     const uint64_t prev_unavailable = fire->unavailable_ticks;
     if (iems_fire_interlock_tick(fire, &inputs, now_ms) != 0) return;
 
-    if (fire->current_stage != prev_stage) {
-        LOG_INFO(LOG_CAT_CORE, "[IEMS-FIRE] stage=%d->%d valid=0x%08x active=0x%08x",
-                 (int)prev_stage, (int)fire->current_stage, fire->last_valid_mask,
+    if (fire->is_pcs_emergency_stop != prev_trip) {
+        LOG_INFO(LOG_CAT_CORE, "[IEMS-FIRE] trip=%d valid=0x%08x active=0x%08x",
+                 fire->is_pcs_emergency_stop ? 1 : 0, fire->last_valid_mask,
                  fire->last_active_mask);
-    }
-    if (!prev_released && fire->is_gas_released) {
-        LOG_WARN(LOG_CAT_CORE, "[IEMS-FIRE] gas_release countdown=0");
     }
     if (fire->unavailable_ticks != prev_unavailable && fire->unavailable_ticks % 300u == 0u) {
         LOG_WARN(LOG_CAT_CORE, "[IEMS-FIRE] inputs unavailable mask=0x%08x",
                  ~fire->last_valid_mask & IEMS_FIRE_INPUT_MASK_ALL);
     }
     if (fire->tick_count % 300u == 0u) {
-        LOG_INFO(LOG_CAT_CORE,
-                 "[IEMS-FIRE] heartbeat stage=%d countdown=%.1f valid=0x%08x active=0x%08x",
-                 (int)fire->current_stage, fire->release_countdown_s, fire->last_valid_mask,
+        LOG_INFO(LOG_CAT_CORE, "[IEMS-FIRE] heartbeat trip=%d valid=0x%08x active=0x%08x",
+                 fire->is_pcs_emergency_stop ? 1 : 0, fire->last_valid_mask,
                  fire->last_active_mask);
     }
 }

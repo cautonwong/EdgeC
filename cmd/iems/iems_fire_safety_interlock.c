@@ -11,8 +11,7 @@ void iems_fire_interlock_init(iems_fire_safety_interlock_t* fire) {
     if (!fire) return;
     memset(fire, 0, sizeof(iems_fire_safety_interlock_t));
     fire->current_stage = FIRE_STAGE_NORMAL;
-    fire->release_countdown_ms = IEMS_FIRE_RELEASE_DELAY_MS;
-    fire->release_countdown_s = 30.0;  // 30s 撤离倒计时
+    fire->release_countdown_s = 30.0;  // evaluate 本地扩展的初始倒计时
 }
 
 int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, double h2,
@@ -88,7 +87,6 @@ int iems_fire_interlock_tick(iems_fire_safety_interlock_t* fire, const iems_fire
         return 0;
     }
 
-    const uint64_t prev_tick_ms = fire->last_tick_ms;
     fire->last_tick_ms = now_ms;
     fire->tick_count++;
     fire->last_valid_mask = inputs->valid_mask;
@@ -98,42 +96,8 @@ int iems_fire_interlock_tick(iems_fire_safety_interlock_t* fire, const iems_fire
         fire->unavailable_ticks++;
     }
 
-    if ((inputs->valid_mask & inputs->active_mask) != 0u) {
-        if (fire->current_stage != FIRE_STAGE_3_RELEASE) {
-            /* 进入拍只置输出与满倒计时，不递减。 */
-            fire->current_stage = FIRE_STAGE_3_RELEASE;
-            fire->is_sound_light_alarm = true;
-            fire->is_pcs_emergency_stop = true;
-            fire->is_hv_breaker_tripped = true;
-            fire->is_fire_damper_closed = true;
-            fire->is_ventilation_fan_on = false;
-            fire->is_gas_released = false;
-            fire->release_countdown_ms = IEMS_FIRE_RELEASE_DELAY_MS;
-        } else if (prev_tick_ms != 0u) {
-            uint64_t dt_ms = now_ms - prev_tick_ms;
-            if (dt_ms > 1000u) {
-                fire->dt_clamped++;
-                dt_ms = 1000u;
-            }
-            if (fire->release_countdown_ms > dt_ms) {
-                fire->release_countdown_ms -= (uint32_t)dt_ms;
-            } else if (!fire->is_gas_released) {
-                fire->release_countdown_ms = 0u;
-                fire->is_gas_released = true;
-                fire->releases++;
-            }
-        }
-    } else {
-        fire->current_stage = FIRE_STAGE_NORMAL;
-        fire->is_sound_light_alarm = false;
-        fire->is_ventilation_fan_on = false;
-        fire->is_fire_damper_closed = false;
-        fire->is_pcs_emergency_stop = false;
-        fire->is_hv_breaker_tripped = false;
-        fire->is_gas_released = false;
-        fire->release_countdown_ms = IEMS_FIRE_RELEASE_DELAY_MS;
-    }
-
-    fire->release_countdown_s = (double)fire->release_countdown_ms / 1000.0;
+    const uint32_t danger =
+        inputs->valid_mask & inputs->active_mask & IEMS_FIRE_INPUT_MASK_ALL;
+    fire->is_pcs_emergency_stop = danger != 0u;
     return 0;
 }

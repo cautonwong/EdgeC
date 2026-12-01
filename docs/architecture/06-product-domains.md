@@ -71,7 +71,7 @@
 | 节点执行门 | `cmd/iems/iems_node.c:404-470` | 已接线 |
 | 看门狗降级 | `cmd/iems/iems_node.c:193-203`、`:330` | 已接线 |
 | 消防二级以上拒绝 | `cmd/iems/iems_node.c:339` | 已接线 |
-| 消防三级倒计时与喷放 | `cmd/iems/iems_fire_safety_interlock.c:37-43`、`:82` | 倒计时 2026-11-30 已修复；tick 已接产品 timer（B1 未到，功能闭环待 B1） |
+| 消防 v3 立即 trip | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:44-70` | 2026-12-01 已接产品 tick；任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器；B1 未到，功能闭环待 B1 |
 | SOC 98% 与 5% 截止 | `cmd/iems/iems_node.c:376-380` | 已接线 |
 | 策略组固定顺序仲裁 | `cmd/iems/iems_strategy_group.c:22` | 已接线，只观察 |
 | TOU 与需量 | `cmd/iems/iems_tou_demand.c:83`、`:151` | 已接线，只观察 |
@@ -96,7 +96,7 @@
 
 除控制链路外，外部复核在当前树复核出四条：
 
-1. 消防三级倒计时已于 2026-11-30 修复（`cmd/iems/iems_fire_safety_interlock.c:37-43`、`:82`，D-51）；2026-12-01 产品 100ms timer 已接 `iems_fire_interlock_tick`，evaluate 仍只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`）。B1 消防点表未到，输入恒不可用，功能闭环待 B1。
+1. 消防已按 v3 语义接线（`cmd/iems/iems_fire_safety_interlock.c:81-102`、`cmd/iems/iems_app_lifecycle.c:44-70`，D-51）：产品 100ms timer 调 `iems_fire_interlock_tick`，任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位；trip 仅标志位、无执行器，evaluate 仍只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`）。B1 消防点表未到，输入恒不可用，功能闭环待 B1。
 2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`cmd/iems/iems_north_adapter.c:169-238`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
 3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`cmd/iems/iems_north_listener.c:30-41`、`cmd/iems/iems_app_runtime.c:621-659`、`cmd/iems/iems_app_host_ports.c:27-34`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
 4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`cmd/iems/iems_alarm_catalog.c`、`cmd/iems/iems_app.c:332`）。
@@ -171,7 +171,7 @@ SOC 限制出现在四个地方：
 | D-08 | 三套测点映射与 `idx = tag_id` 回退 | `cmd/dcu/dcu_router.c:14-37`；`iems_driver_adapter.c:425-432`；`smartbox_driver_adapter.c:82-90`；`datahub_shm.c:284-289` |
 | D-41 | SnF 只有 IEMS | `cmd/iems/iems_app.c:253-255`；`dcu_north_adapter.c:175`；`smartbox_north_adapter.c:98` |
 | D-45 | 三个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:404-594`；`cmd/smart_box/main.c:43-66` |
-| D-51 | IEMS 消防三级倒计时已修复，tick 已接产品 timer；B1 未到，功能闭环待 B1 | `cmd/iems/iems_fire_safety_interlock.c:37-43`、`:82`；`tests/test_iems_advanced_delivery.c:70`；`tests/test_iems_fire_interlock_tick.c` |
+| D-51 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器 | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:44-70`；`tests/test_iems_advanced_delivery.c:70`；`tests/test_iems_fire_interlock_tick.c` |
 | D-52 | IEMS MQTT 下行无鉴权、无幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 | D-53 | SmartBox 造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
 | D-59 | 产品专用 WASM 代码放在 `edge_stream` 公共层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |

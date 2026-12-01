@@ -17,7 +17,6 @@ extern "C" {
 
 #define IEMS_FIRE_INPUT_COUNT 20u
 #define IEMS_FIRE_INPUT_MASK_ALL ((1u << IEMS_FIRE_INPUT_COUNT) - 1u)
-#define IEMS_FIRE_RELEASE_DELAY_MS 30000u
 
 typedef enum {
     FIRE_STAGE_NORMAL = 0,
@@ -51,16 +50,13 @@ typedef struct {
     bool is_fire_damper_closed;    // 防火阀关闭 (阻止氧气进入)
     bool is_pcs_emergency_stop;    // PCS 紧急封锁停机
     bool is_hv_breaker_tripped;    // 高压箱主断路器硬联锁分断
-    bool is_gas_released;          // 灭火气体 (全氟己酮) 释放已触发
-    double release_countdown_s;  // 灭火延时倒计时 (秒, 留出人员疏散时间, 如 30s)
+    bool is_gas_released;          // 灭火气体 (全氟己酮) 释放已触发 (仅 evaluate)
+    double release_countdown_s;  // 灭火延时倒计时 (秒; 仅 evaluate)
 
     // tick 驱动快照与计数 (产品路径; evaluate 不维护)
-    uint32_t release_countdown_ms;  // tick 的整数毫秒倒计时
     uint64_t tick_count;
     uint64_t unavailable_ticks;
     uint64_t clock_regressions;
-    uint64_t dt_clamped;
-    uint64_t releases;
     uint32_t last_valid_mask;
     uint32_t last_active_mask;
     uint64_t last_tick_ms;
@@ -87,12 +83,12 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
                                  double temp, bool smoke, bool water, double dt_s);
 
 /**
- * @brief 按 v3 布尔消防输入推进联锁状态机 (100ms 周期执行)
+ * @brief 按 v3 语义推进消防联锁 (100ms 周期执行)
  *
- * 险情证据为 valid_mask & active_mask 非零。进入 Stage 3 的当拍不递减；
- * 持续险情按单调毫秒差递减，单拍最多 1s，减到 0 释放一次并锁存。
- * 无险情回到 NORMAL 并重置 30s 倒计时。缺任何 valid 位计入 unavailable_ticks。
- * now_ms <= last_tick_ms 的拍跳过并计入 clock_regressions。
+ * 险情 = valid_mask & active_mask & IEMS_FIRE_INPUT_MASK_ALL 非零。任一有效位为 true 时
+ * 同一拍置 is_pcs_emergency_stop=true；无险情时置 false。不设倒计时，不置气体释放、
+ * breaker/damper/fan 或声光报警。缺任何 valid 位计入 unavailable_ticks。
+ * now_ms <= last_tick_ms 的拍跳过并计入 clock_regressions，不改变 trip。
  *
  * @param fire 联锁控制器
  * @param inputs 20 位 valid/active 位图
