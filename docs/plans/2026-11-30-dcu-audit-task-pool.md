@@ -163,7 +163,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | Class 15 累加和在 INT32_MAX 饱和；按统计周期聚合后再累加，wire 不变 |
 | 类型 | bug |
-| 决策 | 2026-12-01 拍板：`window_s = max(cycles,1) × OI 基准单位秒数`（2110×60、2111×3600、2112×86400；2113/2114 固定 30d/365d，日历月/年留后续）；`bucket_s = min(15min, window_s)`，默认 15min（1h 仅显式配置，本单先 15min）；TI 只是采样间隔（`docs/698_parsed.md:6732-6741`、`:4582`、`:4634`）；sum=Σ桶均值，avg=桶均值之均值，count=接受样本数；打开桶实时计入。spec 按桶语义修订中 |
+| 决策 | 2026-12-01 拍板：`window_s = max(cycles,1) × OI 基准单位秒数`（2110×60、2111×3600、2112×86400；2113/2114 固定 30d/365d，日历月/年留后续）；`bucket_s = min(15min, window_s)`，默认 15min（1h 仅显式配置，本单先 15min）；TI 只是采样间隔（`docs/698_parsed.md:6732-6741`、`:4582`、`:4634`）；sum=Σ桶均值，avg=桶均值之均值，count=接受样本数；打开桶实时计入。spec `3365d98f`（待复审；2111 括号数疑 100× 笔误；无自动窗口轮转列为残余） |
 | 标准 | `docs/698_parsed.md:4612-4655`（7.3.15 累加平均）：A3＝{OAD，统计周期 unsigned，统计频率 TI}；A2 累加和/平均值为 instance-specific，按 TI 采样、按周期统计，未规定逐样本和。选项 A 成立 |
 | 证据 | `cmd/dcu/dcu_698_stat.c:117-122`（`_scale_i32_x100`）、`:54-87`（每样本累加）、`dcu_node.c:278`（每轮询样本）；M3 解码 `:333-335` 现把 TI 秒当 `period_s` 且忽略统计周期倍数，周期应为 统计周期 × TI（cycles=1 时与现状一致） |
 | 验收谓词 | ≥月周期长样本旧实现饱和、A 后不饱和；红测试覆盖 2110 cycles=15（1 桶，sum=avg=22,000）、2111 cycles=1（4 桶，sum=88,000、avg=22,000）、2110 cycles=1（打开桶实时）、2113 cycles=1（2880 桶，sum=633,600、avg=220）；桶边界、count=0、时标回退边界；avg 不得由 count 反算；wire/ACL/对象表零改动；focused ctest + mutation 红/绿 |
