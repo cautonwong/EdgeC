@@ -21,7 +21,7 @@
 |---|---|---|---|---|
 | D-49 | 重构报告 D-01、docx 安全节 | 仓库提交了测试或开发用途的 PEM 私钥 | `keys/edgec_signing_private.pem:1` 首行是 `BEGIN PRIVATE KEY`；`build.sh:21-27` 生成该密钥对；`modules/edge_stream/src/wasm_runtime/wasm_mgr.c:20` 用公钥验签；`docs/design/app-platform/03-abi-compatibility.md:266` 称其为 test key；`git ls-files keys` 与历史提交 `cac62df7`，密钥已进远端历史 | 00、02、09 缺陷前置 |
 | D-50 | 重构报告 D-01 | 明文密钥门禁漏掉 PEM 私钥 | `ci/scripts/check_plaintext_secrets.py:15-17` 自述不扫描非选定扩展；live 扫描 658 文件退出 0 | 00、08、09 |
-| D-51 | 主报告 P0-6 | IEMS 消防三级倒计时为空体，随后立即置喷放标志；interlock 目前只被测试调用，未接产品 tick | `cmd/iems/iems_fire_safety_interlock.c:36-42`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88` | 00、06、09 |
+| D-51 | 主报告 P0-6 | 【部分修复：interlock 已接产品 tick，B1 未到、功能闭环待 B1】三级倒计时 2026-11-30 已修复；产品 100ms timer 接线 tick，输入全不可用保持 NORMAL；evaluate 仍只被测试调用 | `cmd/iems/iems_fire_safety_interlock.c:37-43`、`:82`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`；`tests/test_iems_fire_interlock_tick.c` | 00、06、09 |
 | D-52 | 主报告 P0-7 | IEMS MQTT 下行帧无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` 只解析 `{p,v}` 名称与值；无 token 或命令 ID | 00、06、07、09 |
 | D-53 | 主报告 P0-8 | SmartBox BLE 用 `rand()` 造假数据，JSON 截断到 245 字节，UDS/GPIO 在主循环阻塞；NFC 写 SPI 即宣告登录成功，Modbus 外骨骼只写不读 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41`；`smartbox_peripheral_adapter.c:16-56` | 00、06、07、09 |
 | D-54 | 主报告 P0-9 | 流算子时间单位分裂；RUL 算子没有 EKF 更新，输出近似恒 100%。stage 在 `modules/edge_stream/src/`，不在 IEMS c10 observe 路径 | `modules/edge_stream/src/stage_ahrs_quaternion.c:37`、`stage_sensor_fusion.c:31`、`stage_radar_tracker.c:37` 用 `/1000.0`；`stage_ekf_soc.c:53`、`energy_integrator.c:36` 用 `/1e9`；`foundation/include/pipe_msg.h:43` 写明 ts 是纳秒；`stage_rul_prediction.c:31-40` 只有注释 | 00、03、09 |

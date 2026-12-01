@@ -22,6 +22,58 @@
 
 static iems_app_t *g_app_owner;
 
+/* LC1..LC10 PCS.SmokeDetectStatus/TempDetectStatus 输入表。真实 tag id 由 B1 提供;
+ * 全 0 时每一位都不可用, tick 保持 NORMAL (失败安全)。 */
+static const uint32_t s_fire_input_tags[IEMS_FIRE_INPUT_COUNT] = {0};
+
+static void _fire_inputs_read(iems_app_t *app, uint64_t now_ms, iems_fire_inputs_t *inputs) {
+    inputs->valid_mask = 0u;
+    inputs->active_mask = 0u;
+    for (uint32_t i = 0u; i < IEMS_FIRE_INPUT_COUNT; i++) {
+        if (s_fire_input_tags[i] == 0u) continue;
+        pipe_msg_t msg;
+        if (datahub_read_shadow(app->hub, s_fire_input_tags[i], &msg) != 0) continue;
+        if (msg.ts == 0u) continue;
+        const uint64_t ts_ms = msg.ts / 1000000ULL;
+        if (ts_ms > now_ms || now_ms - ts_ms > 3000ULL) continue;
+        inputs->valid_mask |= 1u << i;
+        if (msg.payload.val.f != 0.0) inputs->active_mask |= 1u << i;
+    }
+}
+
+static void _fire_tick(iems_app_t *app, uint64_t now_ms) {
+    if (!app->node || !app->hub) return;
+    iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(app->node);
+    if (!fire) return;
+
+    iems_fire_inputs_t inputs;
+    _fire_inputs_read(app, now_ms, &inputs);
+
+    const iems_fire_stage_t prev_stage = fire->current_stage;
+    const bool prev_released = fire->is_gas_released;
+    const uint64_t prev_unavailable = fire->unavailable_ticks;
+    if (iems_fire_interlock_tick(fire, &inputs, now_ms) != 0) return;
+
+    if (fire->current_stage != prev_stage) {
+        LOG_INFO(LOG_CAT_CORE, "[IEMS-FIRE] stage=%d->%d valid=0x%08x active=0x%08x",
+                 (int)prev_stage, (int)fire->current_stage, fire->last_valid_mask,
+                 fire->last_active_mask);
+    }
+    if (!prev_released && fire->is_gas_released) {
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-FIRE] gas_release countdown=0");
+    }
+    if (fire->unavailable_ticks != prev_unavailable && fire->unavailable_ticks % 300u == 0u) {
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-FIRE] inputs unavailable mask=0x%08x",
+                 ~fire->last_valid_mask & IEMS_FIRE_INPUT_MASK_ALL);
+    }
+    if (fire->tick_count % 300u == 0u) {
+        LOG_INFO(LOG_CAT_CORE,
+                 "[IEMS-FIRE] heartbeat stage=%d countdown=%.1f valid=0x%08x active=0x%08x",
+                 (int)fire->current_stage, fire->release_countdown_s, fire->last_valid_mask,
+                 fire->last_active_mask);
+    }
+}
+
 bool iems_app_owner_claim(iems_app_t *app) {
     if (!app || g_app_owner) return false;
     g_app_owner = app;
@@ -46,10 +98,10 @@ static void _on_observe_timer(uv_timer_t *timer) {
     if (!app || !app->observe_host) return;
     const uint64_t now_ms = (uint64_t)sched_mono_now();
     iems_observe_result_t result;
-    if (iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result) ==
-        IEMS_OBSERVE_BAD_INPUT) {
-        return;
-    }
+    const iems_observe_status_t observe_status =
+        iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result);
+    _fire_tick(app, now_ms);
+    if (observe_status == IEMS_OBSERVE_BAD_INPUT) return;
     if (!result.log_now) return;
     /* The tick carries load, not the raw battery sample; with p_ev 0 the
      * battery power is load - grid - pv, so the line keeps the ticket fields

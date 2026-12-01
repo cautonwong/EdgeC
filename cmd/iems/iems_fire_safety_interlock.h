@@ -15,6 +15,10 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 
+#define IEMS_FIRE_INPUT_COUNT 20u
+#define IEMS_FIRE_INPUT_MASK_ALL ((1u << IEMS_FIRE_INPUT_COUNT) - 1u)
+#define IEMS_FIRE_RELEASE_DELAY_MS 30000u
+
 typedef enum {
     FIRE_STAGE_NORMAL = 0,
     FIRE_STAGE_1_WARNING = 1,  // 早期气体释放 (CO > 30ppm / H2 > 100ppm) -> 声光报警 + 开启排风
@@ -22,8 +26,18 @@ typedef enum {
     FIRE_STAGE_3_RELEASE = 3  // 热失控明火确认 -> 分断高压主断路器 + 倒计时释放全氟己酮灭火剂
 } iems_fire_stage_t;
 
+/**
+ * @brief v3 语义的 20 个布尔消防输入: LC1..LC10 各一对烟感/温度
+ *
+ * valid_mask 位为 1 表示该点本次采样可用; active_mask 位为 1 表示险情。
+ */
 typedef struct {
-    // 物理环境传感器采样
+    uint32_t valid_mask;
+    uint32_t active_mask;
+} iems_fire_inputs_t;
+
+typedef struct {
+    // EdgeC 本地扩展，evaluate 专用，tick 不接线
     double co_ppm;            // 一氧化碳浓度 (ppm)
     double h2_ppm;            // 氢气浓度 (ppm)
     double cabin_temp_c;      // 储能舱环境温度 (℃)
@@ -39,6 +53,17 @@ typedef struct {
     bool is_hv_breaker_tripped;    // 高压箱主断路器硬联锁分断
     bool is_gas_released;          // 灭火气体 (全氟己酮) 释放已触发
     double release_countdown_s;  // 灭火延时倒计时 (秒, 留出人员疏散时间, 如 30s)
+
+    // tick 驱动快照与计数 (产品路径; evaluate 不维护)
+    uint32_t release_countdown_ms;  // tick 的整数毫秒倒计时
+    uint64_t tick_count;
+    uint64_t unavailable_ticks;
+    uint64_t clock_regressions;
+    uint64_t dt_clamped;
+    uint64_t releases;
+    uint32_t last_valid_mask;
+    uint32_t last_active_mask;
+    uint64_t last_tick_ms;
 } iems_fire_safety_interlock_t;
 
 /**
@@ -48,6 +73,9 @@ void iems_fire_interlock_init(iems_fire_safety_interlock_t* fire);
 
 /**
  * @brief 周期性评估气体浓度、烟感与热失控消防联锁逻辑 (100ms 周期执行)
+ *
+ * EdgeC 本地扩展，tick 不接线；产品路径不调用，仅既有测试使用。
+ *
  * @param co 一氧化碳浓度 (ppm)
  * @param h2 氢气浓度 (ppm)
  * @param temp 环境温度 (℃)
@@ -57,6 +85,22 @@ void iems_fire_interlock_init(iems_fire_safety_interlock_t* fire);
  */
 int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, double h2,
                                  double temp, bool smoke, bool water, double dt_s);
+
+/**
+ * @brief 按 v3 布尔消防输入推进联锁状态机 (100ms 周期执行)
+ *
+ * 险情证据为 valid_mask & active_mask 非零。进入 Stage 3 的当拍不递减；
+ * 持续险情按单调毫秒差递减，单拍最多 1s，减到 0 释放一次并锁存。
+ * 无险情回到 NORMAL 并重置 30s 倒计时。缺任何 valid 位计入 unavailable_ticks。
+ * now_ms <= last_tick_ms 的拍跳过并计入 clock_regressions。
+ *
+ * @param fire 联锁控制器
+ * @param inputs 20 位 valid/active 位图
+ * @param now_ms 单调毫秒时间戳; 0 视为非法
+ * @return 0 成功 (含跳过拍), -1 参数非法
+ */
+int iems_fire_interlock_tick(iems_fire_safety_interlock_t* fire, const iems_fire_inputs_t* inputs,
+                             uint64_t now_ms);
 
 #ifdef __cplusplus
 }
