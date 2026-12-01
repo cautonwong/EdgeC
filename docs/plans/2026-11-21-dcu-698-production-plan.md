@@ -1112,8 +1112,8 @@ feat/dcu 验收：clean Release build 0 warning；`check_build_warnings.py` 0 ne
 | AUDIT-03 | P0 | 已合并 main dab83845 | Class 23 M1/M4/M5 错位，A2 总加方向丢失，A7..A10 物理量错误 | `dcu_698_object_model.c:80-92`、`dcu_698_group.h:23-29`、`dcu_698_group.c:219-234`；标准 `docs/698_parsed.md:5267-5270,5297-5303,5404-5413` | 标准修，缺源 DAR 5；`dcu_698_group_sample` 无生产调用者也要一并决定 |
 | AUDIT-04 | P0 | 已合并 main e39d3494 | Class 19 4300 A5/A6 互换，M5 事件初始化假成功 | `dcu_698_devmgr.c:111`、`dcu_698_object_model.c:104,437`；标准 `docs/698_parsed.md:4957-4958,4981-4983` | 标准修，缺源 DAR 5；M5 要么真清事件，要么回 DAR 5 |
 | AUDIT-05 | P0 | 已合并 main 7a24cba4 | slot 0 采样在档案清空或删 slot 0 后失效，需量/统计/停电静默停止 | `cmd/dcu/dcu_node.c:276`、`dcu_inventory.c:36-50,226-232`、`dcu_698_class_acq.c:421-425` | 保留终端计量点绑定，或清空时复位 `next_slot` |
-| AUDIT-06 | P1 | 待修 | Class 15 累加值在 INT32_MAX 饱和，约 5.7 天到顶 | `cmd/dcu/dcu_698_stat.c:117-122,150` | 改编码宽度或分周期策略，补长样本测试 |
-| AUDIT-07 | P1 | 待修 | 未采样统计写全零 date_time_s，不是表 49 的 FFFF 无效时标 | `cmd/dcu/dcu_698_stat.c:124-132`、`dcu_698_class_event.c:131-137` | 改用 `_put_invalid_stamp` 的写法 |
+| AUDIT-06 | P1 | 已合并 main 09335b48（code 0a67298f，evidence `docs/evidence/DCU-AUDIT-06/`） | Class 15 累加值在 INT32_MAX 饱和，约 5.7 天到顶 | `cmd/dcu/dcu_698_stat.c:117-122,150` | 15min 桶 + OI 报告窗聚合；详见任务池 AUDIT-06 |
+| AUDIT-07 | P1 | 已合并 main 823cf7d3（code 830db53f，evidence `docs/evidence/DCU-AUDIT-07/`） | 未采样统计写全零 date_time_s，不是表 49 的 FFFF 无效时标 | `cmd/dcu/dcu_698_stat.c:124-132`、`dcu_698_class_event.c:131-137` | 共享 `dcu_698_put_invalid_date_time_s`，表 49 非法时标 |
 | AUDIT-08 | P1 | 待补守卫 | REPORT 控制字节 0x83 修复无测试，改回 0xC3 两个测试仍绿 | `foundation/src/protocol/dlt698_codec.c:537-538`、`tests/test_dcu_698_wire_vectors.c:760`、`ci/mutation_guards.tsv:40` | 断言控制字节，补变异条目 |
 | AUDIT-09 | P1 | 待同步 | 设计文档与偏差台账仍写空掩码/DAR 5，对象数 136/131 实际 155 | `docs/design/DCU_698_OBJECT_MODEL.md:103-104,175-183`、`docs/design/DCU_698_DEVIATIONS.md:23-26`、`dcu_698_object_model.c:414-416` | 同步文档或回退代码，二选一 |
 | AUDIT-10 | P1 | 待补证据 | 28/43 新证据包只有 spec+verify；D5-01d 只有 spec；P3-10..13 无验收日志；决策日志不在树 | `docs/evidence/DCU-*`、`.audit/dcu-plan-night.tsv` | 补证据或重跑验收；决策日志入库 |
