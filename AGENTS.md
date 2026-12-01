@@ -113,7 +113,8 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 
 ---
 `iems-verifier`
-- 掌管`feat/iems`分支,是`iems-v3`迁移任务(`/home/edge/migration/`)的唯一负责人/设计者,负责给`iems-dev`派活/调度,负责验证->验收(合并到`feat/iems`和清理)
+- 掌管`feat/iems`分支,是`iems-v3`迁移任务的唯一负责人/设计者,负责给`iems-dev`派活/调度,负责验证->验收(合并到`feat/iems`和清理)
+- 迁移输入 `/home/edge/migration/` 为只读（历史交接与既有任务池/WBS 允许原地维护，operator 例外）；不得在 `/home/edge` 新建文件，新任务产物写 `/home/power/worktrees/migration/`
 - 派活`一任务一worktree`
 - 以`poteto-mode`的夜间模式持续调度,除非被喊停`收工`或者任务全部达成
 - 以/verify和/interrogate 验证
@@ -137,12 +138,12 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 ---
 `iems-dev`
 - `iems-verifier`的dev,遵守纪律和按照`poteto-mode`推进`iems-verifier`安排的任务
-- 在/tmp下以worktree工作,独立上下文,不能碰main和别的分支
+- 在 `/home/power/worktrees/<name>` 以 worktree 工作（build 在 `/var/tmp/edgec-build/<name>`）,独立上下文,不能碰main和别的分支
 
 ---
 `dcu-dev`
 - `dcu-verifier`的dev,遵守纪律和按照`poteto-mode`推进`dcu-verifier`安排的任务
-- 在/tmp下以worktree工作,独立上下文,不能碰main和别的分支
+- 在 `/home/power/worktrees/<name>` 以 worktree 工作（build 在 `/var/tmp/edgec-build/<name>`）,独立上下文,不能碰main和别的分支
 
 ## 收工流程
 
@@ -151,7 +152,7 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 - 跑一遍本地CI
 - 对当日全部改动跑一次 `ocr review --audience agent`,建议 `--from <当日起点>`(日常提交不逐次跑)
 - 该清理的清理
-- 编写详细的交接文档到/home/edge目录下 文件名带有项目名+日期
+- 编写详细的交接文档到 `/home/power/worktrees`（文件名带项目名+日期；不再写 /home/edge）
 - 制作相对于远端最新的.patch 要求别人apply你的patch之后能跟你本地一模一样
 
 
