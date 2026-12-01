@@ -206,6 +206,67 @@ $ rg -n 'release_countdown_ms|dt_clamped|IEMS_FIRE_RELEASE_DELAY_MS' cmd tests
 6. 不可用限频与心跳都以 300 拍为周期，即 100 ms × 300 = 30 s。
 7. 无效位上的 true 不是险情；有效位 true 不被其他位缺失压制。
 
+## 终审缺陷修复：无 observe host 时 fire tick 不运行
+
+缺陷：`_assemble_observe` 在 `pcs_settings.ems_present == false` 时返回，`observe_host` 为 NULL；
+`iems_app_start` 只在 `observe_host` 非空时启动 100 ms timer；`_on_observe_timer` 首行
+`!app->observe_host` 直接返回。无 EMS/PCS 的 IEMS 部署 fire tick 从不运行。
+
+修复：
+
+- `iems_app_start` 无条件初始化并启动 100 ms timer。
+- `_on_observe_timer` 先 `_fire_tick(app, now_ms)`；`observe_host` 为空时只返回，不再跳过 fire。
+- 新增 `test_fire_tick_runs_without_observe_host`：配置目录不放 `ems_cfg.json`，装配后
+  `iems_app_get_observe(app) == NULL`，跑 loop 5 s，断言 `tick_count >= 20`（5 s 窗口留 load
+  余量；红跑用更严的 30，旧实现 tick_count=0 同样红）且
+  `is_pcs_emergency_stop == false`。既有 10 例不改，新用例进同一
+  `test_iems_fire_interlock_tick` 二进制。
+
+红（main `3e31c819`，fix 反向 stash）：
+
+```
+$ ctest --test-dir /var/tmp/d51-fix-build -R '^test_iems_fire_interlock_tick$' --output-on-failure
+[  ERROR   ] --- fire->tick_count >= 30u is not true
+[   LINE   ] --- .../tests/test_iems_fire_interlock_tick.c:321: error: Failure!
+10 passed, 1 failed; rc=8
+```
+
+日志 `/home/power/worktrees/logs/d51-tick-fix-red.log`。
+
+绿（修复后）：
+
+```
+$ ctest --test-dir /var/tmp/d51-fix-build \
+    -R '^(test_iems_fire_interlock_tick|test_iems_app_observe_app|test_iems_app_teardown)$'
+test_iems_fire_interlock_tick  Passed  5.14 sec
+test_iems_app_observe_app      Passed  2.67 sec
+test_iems_app_teardown         Passed  5.52 sec
+100% tests passed, 0 failed out of 3; rc=0
+```
+
+增量 build+ctest 91.7 s，load ~13-15。日志 `/home/power/worktrees/logs/d51-tick-fix-green.log`。
+阈值 20 复跑：`test_iems_fire_interlock_tick` 1/1 Passed 5.16 s，日志
+`/home/power/worktrees/logs/d51-fix-green2.log`。
+本次 red/green 用 `/var/tmp/d51-fix-build`；ASAN focused 用
+`/var/tmp/edgec-build/d51-tick-fix-asan`。2026-12-01 operator 中途把 build 根改为
+`/tmp/edgec-build/<name>`；实际路径照实记录，后续构建用新根，worktree/日志仍在
+`/home/power`。
+
+修复 commit `d32fa079`；merge main `bf13eb59` 后分支 tip `c7343583`，合并树
+`check_doc_references.py` 与 `check_doc_ref_content.py` rc=0。
+
+ASAN focused（`-DENABLE_ASAN=ON -DCMAKE_BUILD_TYPE=Debug`，build
+`/var/tmp/edgec-build/d51-tick-fix-asan`）：
+
+```
+test_iems_fire_interlock_tick  Passed  5.11 sec
+test_iems_app_observe_app      Passed  1.70 sec
+test_iems_app_teardown         Passed  5.21 sec
+100% tests passed, 0 failed out of 3; rc=0
+```
+
+日志 `/home/power/worktrees/logs/d51-fix-asan.log`，无 ASAN 报告。
+
 ## 残余
 
 - B1 点表未到：`s_fire_input_tags` 全 0，live 输入恒不可用，live tick 按构造恒不 trip；
@@ -224,6 +285,8 @@ $ rg -n 'release_countdown_ms|dt_clamped|IEMS_FIRE_RELEASE_DELAY_MS' cmd tests
 - live 已在本单跑 40 s、393 拍：`inputs unavailable mask=0x000fffff`，
   `heartbeat trip=0 valid=0x00000000`，无 `trip=1`；PTY 顶替 RS485、CAN 缺失，
   只证明失败安全与 tick 路径，不代表现场总线。
+- 终审修复后，无 EMS/PCS 部署也每 100 ms 跑 fire tick；该路径由
+  `test_fire_tick_runs_without_observe_host` 锁定。全量 6 小时窗口由 verifier 统一跑。
 
 ## 偏差与备注
 
@@ -231,4 +294,4 @@ $ rg -n 'release_countdown_ms|dt_clamped|IEMS_FIRE_RELEASE_DELAY_MS' cmd tests
   `cmd/iems/iems_fire_safety_interlock.c:81-102` 与
   `cmd/iems/iems_app_lifecycle.c:44-70`。代码行号移动后，
   `check_doc_ref_content.py --update-baseline` 重新登记了 4 条基线。
-- 合并后的树里，本单在 `tests/CMakeLists.txt` 新增 4 行使架构守卫注册行从 2079 移到 2083；`08-quality-and-gates.md:70` 的引用已改到 2083，基线按新行重新登记。没有为无关漂移放宽基线。
+- 合并后的树里，本单在 `tests/CMakeLists.txt` 新增 4 行使架构守卫注册行从 2079 移到 2083，后续新增 `target_compile_definitions` 两行再移到 2085；`08-quality-and-gates.md:70` 的引用已改到 2085，基线按新行重新登记。没有为无关漂移放宽基线。
