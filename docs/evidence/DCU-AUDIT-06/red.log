@@ -1,0 +1,68 @@
+Test project /tmp/edgec-build/dcu-AUDIT-06-ninja
+    Start 47: test_dcu_698_stat
+1/1 Test #47: test_dcu_698_stat ................***Failed    0.10 sec
+[==========] tests: Running 13 test(s).
+[ RUN      ] test_stat_unconfigured_returns_empty_array
+[       OK ] test_stat_unconfigured_returns_empty_array
+[ RUN      ] test_stat_interval_avg_extremum_ingest_and_axdr
+[       OK ] test_stat_interval_avg_extremum_ingest_and_axdr
+[ RUN      ] test_stat_unsampled_invalid_stamp
+[       OK ] test_stat_unsampled_invalid_stamp
+[ RUN      ] test_class15_month_bucket_sum
+[  ERROR   ] --- 5 != 2592000
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-06/tests/test_dcu_698_stat.c:425: error: Failure!
+[  FAILED  ] test_class15_month_bucket_sum
+[ RUN      ] test_class15_hour_window_buckets
+[  ERROR   ] --- 5 != 3600
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-06/tests/test_dcu_698_stat.c:446: error: Failure!
+[  FAILED  ] test_class15_hour_window_buckets
+[ RUN      ] test_class15_quarter_hour_window
+[  ERROR   ] --- 5 != 900
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-06/tests/test_dcu_698_stat.c:467: error: Failure!
+[  FAILED  ] test_class15_quarter_hour_window
+[ RUN      ] test_class15_minute_window
+[  ERROR   ] --- 5 != 60
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-06/tests/test_dcu_698_stat.c:489: error: Failure!
+[  FAILED  ] test_class15_minute_window
+[ RUN      ] test_class15_bucket_boundary
+[  ERROR   ] --- e->sum > 149.99 && e->sum < 150.01 is not true
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-06/tests/test_dcu_698_stat.c:522: error: Failure!
+[  FAILED  ] test_class15_bucket_boundary
+[ RUN      ] test_class15_timestamp_rollback
+[  ERROR   ] --- 2 != 1
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-06/tests/test_dcu_698_stat.c:560: error: Failure!
+[  FAILED  ] test_class15_timestamp_rollback
+[ RUN      ] test_class15_bucket_gap
+[  ERROR   ] --- e->sum > 14.99 && e->sum < 15.01 is not true
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-06/tests/test_dcu_698_stat.c:598: error: Failure!
+[  FAILED  ] test_class15_bucket_gap
+[ RUN      ] test_class15_count_zero_and_window_switch
+[  ERROR   ] --- 5 != 60
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-06/tests/test_dcu_698_stat.c:627: error: Failure!
+[  FAILED  ] test_class15_count_zero_and_window_switch
+[ RUN      ] test_stat_reset_and_delete
+[       OK ] test_stat_reset_and_delete
+[ RUN      ] test_stat_negative_and_capacity
+[       OK ] test_stat_negative_and_capacity
+[==========] tests: 13 test(s) run.
+[  PASSED  ] 5 test(s).
+[  FAILED  ] tests: 8 test(s), listed below:
+[  FAILED  ] test_class15_month_bucket_sum
+[  FAILED  ] test_class15_hour_window_buckets
+[  FAILED  ] test_class15_quarter_hour_window
+[  FAILED  ] test_class15_minute_window
+[  FAILED  ] test_class15_bucket_boundary
+[  FAILED  ] test_class15_timestamp_rollback
+[  FAILED  ] test_class15_bucket_gap
+[  FAILED  ] test_class15_count_zero_and_window_switch
+
+ 8 FAILED TEST(S)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.12 sec
+
+The following tests FAILED:
+	 47 - test_dcu_698_stat (Failed)
+Errors while running CTest
