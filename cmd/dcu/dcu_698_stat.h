@@ -29,8 +29,8 @@ extern "C" {
 typedef struct {
     bool active;
     uint32_t src_oad;
-    uint32_t period_s;
-    uint32_t count;
+    uint32_t period_s; /* A3 报告窗 window_s（Class 15）；其余类不使用 */
+    uint32_t count;    /* 被接受样本数（Class 15 仍是样本数，不是桶数） */
     double sum;
     double avg;
     double min;
@@ -39,12 +39,18 @@ typedef struct {
     uint64_t max_ts_s;
     uint64_t last_ts_s;
     uint64_t first_ts_s;
+    /* Class 15 桶状态：sum/avg 是 closed_sum 与打开桶均值的实时组合。 */
+    double closed_sum;
+    double open_sum;
+    uint64_t open_key;
+    uint32_t buckets;
+    uint32_t open_n;
 } dcu_stat_entry_t;
 
 typedef struct {
     uint8_t method;
     uint32_t src_oad;
-    uint32_t period_s;
+    uint32_t period_s; /* M3 解码出的 window_s */
 } dcu_stat_op_t;
 
 /** @brief 判断 OI 是否属于 Class 14/15/16（0x2100..0x2104 / 0x2110..0x2114 / 0x2120..0x2124）。 */

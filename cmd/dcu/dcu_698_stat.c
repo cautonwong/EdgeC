@@ -24,6 +24,14 @@ static int _oi_index(uint16_t oi) {
     return -1;
 }
 
+/* OI 统计周期单位（分钟/时/日/月/年），见 698_parsed 6732-6749。 */
+static uint32_t _oi_window_unit_s(uint16_t oi) {
+    static const uint32_t k_unit_s[5] = {60u, 3600u, 86400u, 2592000u, 31536000u};
+    if (_oi_index(oi) < 0) return 0;
+    uint16_t unit = (uint16_t)(oi & 0x000Fu);
+    return unit <= 4u ? k_unit_s[unit] : 0;
+}
+
 static uint8_t _oi_class(uint16_t oi) {
     if (oi >= 0x2100 && oi <= 0x2104) return IC_INTERVAL_STAT;
     if (oi >= 0x2110 && oi <= 0x2114) return IC_AVERAGE;
@@ -49,6 +57,56 @@ static void _reset_entry_metrics(dcu_stat_entry_t *e) {
     e->max_ts_s = 0;
     e->last_ts_s = 0;
     e->first_ts_s = 0;
+    e->closed_sum = 0.0;
+    e->open_sum = 0.0;
+    e->open_key = 0;
+    e->buckets = 0;
+    e->open_n = 0;
+}
+
+/* Class 15：按桶聚合，打开桶实时计入 sum/avg；时标回退的样本整体丢弃。 */
+static void _ingest_avg(dcu_stat_entry_t *e, double value, uint64_t ts_s) {
+    uint32_t bucket_s = e->period_s < 900u ? e->period_s : 900u;
+    if (bucket_s == 0) bucket_s = 1;
+    uint64_t key = ts_s / bucket_s;
+
+    if (e->open_n > 0 && key < e->open_key) return;
+
+    if (e->open_n == 0) {
+        e->open_key = key;
+        e->open_sum = value;
+        e->open_n = 1;
+    } else if (key == e->open_key) {
+        e->open_sum += value;
+        e->open_n++;
+    } else {
+        e->closed_sum += e->open_sum / (double)e->open_n;
+        e->buckets++;
+        e->open_key = key;
+        e->open_sum = value;
+        e->open_n = 1;
+    }
+
+    e->count++;
+    if (e->count == 1) {
+        e->min = value;
+        e->max = value;
+        e->min_ts_s = ts_s;
+        e->max_ts_s = ts_s;
+        e->first_ts_s = ts_s;
+    } else {
+        if (value < e->min) {
+            e->min = value;
+            e->min_ts_s = ts_s;
+        }
+        if (value > e->max) {
+            e->max = value;
+            e->max_ts_s = ts_s;
+        }
+    }
+    e->last_ts_s = ts_s;
+    e->sum = e->closed_sum + e->open_sum / (double)e->open_n;
+    e->avg = e->sum / (double)(e->buckets + 1u);
 }
 
 void dcu_698_stat_ingest(uint32_t src_oad, double value, uint64_t ts_s) {
@@ -58,6 +116,10 @@ void dcu_698_stat_ingest(uint32_t src_oad, double value, uint64_t ts_s) {
         for (uint8_t j = 0; j < st->count && j < DCU_STAT_MAX_ENTRIES; j++) {
             dcu_stat_entry_t *e = &st->entries[j];
             if (!e->active || e->src_oad != src_oad) continue;
+            if (i >= 5 && i < 10) {
+                _ingest_avg(e, value, ts_s);
+                continue;
+            }
             if (e->count == 0) {
                 e->count = 1;
                 e->sum = value;
@@ -209,29 +271,6 @@ int dcu_698_stat_encode_axdr(uint32_t oad, uint8_t *buf, size_t cap, size_t *len
     return 0;
 }
 
-static uint32_t _ti_to_seconds(uint8_t unit, uint16_t value) {
-    uint32_t mult = 1;
-    switch (unit) {
-        case 0:
-            mult = 1;
-            break;
-        case 1:
-            mult = 60;
-            break;
-        case 2:
-            mult = 3600;
-            break;
-        case 3:
-            mult = 86400;
-            break;
-        default:
-            mult = 1;
-            break;
-    }
-    uint64_t prod = (uint64_t)value * (uint64_t)mult;
-    return prod > UINT32_MAX ? UINT32_MAX : (uint32_t)prod;
-}
-
 static int _skip_data_item(axdr_cursor_t *c, int depth) {
     static const struct {
         uint8_t tag;
@@ -319,13 +358,14 @@ int dcu_698_stat_decode_op(uint16_t oi, uint8_t method, const uint8_t *axdr, siz
             uint8_t period_cycles = 0;
             if (_take_u8(&c, DLT698_TAG_UNSIGNED, &period_cycles) != 0)
                 return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-            uint8_t ti_unit = 0;
-            uint16_t ti_val = 0;
-            if (_take_ti(&c, &ti_unit, &ti_val) != 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+            if (_take_ti(&c, NULL, NULL) != 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
             if (!_time_tag_absent(c.p, c.off, c.len)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
 
-            uint32_t ti_s = _ti_to_seconds(ti_unit, ti_val);
-            out->period_s = (ti_s > 0) ? ti_s : (uint32_t)period_cycles;
+            uint32_t base_s = _oi_window_unit_s(oi);
+            if (base_s == 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+            uint32_t cycles = period_cycles > 0 ? (uint32_t)period_cycles : 1u;
+            uint64_t window_s = (uint64_t)cycles * (uint64_t)base_s;
+            out->period_s = window_s > UINT32_MAX ? UINT32_MAX : (uint32_t)window_s;
             return 0;
         }
         case 4: {
@@ -376,6 +416,10 @@ int dcu_698_stat_execute(const dcu_698_object_t *obj, uint8_t method_id, const v
         if (op->src_oad == 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
         for (uint8_t i = 0; i < st->count && i < DCU_STAT_MAX_ENTRIES; i++) {
             if (st->entries[i].active && st->entries[i].src_oad == op->src_oad) {
+                if (_oi_class(obj->oi) == IC_AVERAGE &&
+                    st->entries[i].period_s != op->period_s) {
+                    _reset_entry_metrics(&st->entries[i]);
+                }
                 st->entries[i].period_s = op->period_s;
                 return 0;
             }
