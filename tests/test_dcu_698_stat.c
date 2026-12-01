@@ -216,6 +216,39 @@ static void test_stat_interval_avg_extremum_ingest_and_axdr(void **state) {
     assert_int_equal(len, 35);
 }
 
+static void test_stat_unsampled_invalid_stamp(void **state) {
+    (void)state;
+    uint8_t p[32];
+    size_t plen = 0;
+    const uint32_t src = 0x20000200u;
+
+    plen = _encode_m3_c15_16(p, src, 1, 1, 15);
+    assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2120, 3), p, plen), 0);
+
+    /* 表49 的无效 date_time_s：年 0xFFFF，其余字段 0xFF。 */
+    static const uint8_t invalid_stamp[] = {
+        DLT698_TAG_DATE_TIME_S, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    };
+    uint8_t buf[64];
+    size_t len = 0;
+    assert_int_equal(dcu_698_stat_encode_axdr(0x21200201u, buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, 33);
+    assert_memory_equal(buf + 12, invalid_stamp, sizeof(invalid_stamp));
+    assert_memory_equal(buf + 25, invalid_stamp, sizeof(invalid_stamp));
+
+    /* 有样本时公历时标保持不变，可经 mktime 往返。 */
+    const uint64_t ts = 1700000120ULL;
+    dcu_698_stat_ingest(src, 220.5, ts);
+    assert_int_equal(dcu_698_stat_encode_axdr(0x21200201u, buf, sizeof(buf), &len), 0);
+    assert_int_equal(len, 33);
+    uint64_t decoded_max_ts = 0;
+    uint64_t decoded_min_ts = 0;
+    assert_int_equal(dcu_698_date_time_s_to_epoch(buf + 12, 8, &decoded_max_ts), 0);
+    assert_int_equal(dcu_698_date_time_s_to_epoch(buf + 25, 8, &decoded_min_ts), 0);
+    assert_int_equal((int)decoded_max_ts, (int)ts);
+    assert_int_equal((int)decoded_min_ts, (int)ts);
+}
+
 static void test_stat_reset_and_delete(void **state) {
     (void)state;
     uint8_t p[32];
@@ -326,7 +359,7 @@ static void test_stat_negative_and_capacity(void **state) {
     m3_sec[10] = 9; /* default unit */
     assert_int_equal(dcu_698_stat_decode_op(0x2110, 3, m3_sec, sizeof(m3_sec), &op), 0);
 
-    /* Non-civil timestamp (0) encodes 7 zero bytes in Class 16 */
+    /* Non-civil timestamp (0) encodes the table-49 invalid stamp in Class 16 */
     plen = _encode_m3_c15_16(p, 0x20000200u, 1, 1, 1);
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x2120, 3), p, plen), 0);
     /* Re-adding same OAD updates period_s */
@@ -353,6 +386,8 @@ int main(void) {
                                         teardown_stat),
         cmocka_unit_test_setup_teardown(test_stat_interval_avg_extremum_ingest_and_axdr,
                                         setup_stat, teardown_stat),
+        cmocka_unit_test_setup_teardown(test_stat_unsampled_invalid_stamp, setup_stat,
+                                        teardown_stat),
         cmocka_unit_test_setup_teardown(test_stat_reset_and_delete, setup_stat, teardown_stat),
         cmocka_unit_test_setup_teardown(test_stat_negative_and_capacity, setup_stat, teardown_stat),
     };
