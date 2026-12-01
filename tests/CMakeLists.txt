@@ -436,6 +436,8 @@ target_link_libraries(test_iems_advanced_delivery PRIVATE iems_app_lib)
 add_edge_test(test_iems_fire_interlock_tick test_iems_fire_interlock_tick.c)
 target_include_directories(test_iems_fire_interlock_tick PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_fire_interlock_tick PRIVATE iems_app_lib)
+target_compile_definitions(test_iems_fire_interlock_tick PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 
 add_edge_test(test_iems_bess_aggregate test_iems_bess_aggregate.c)
 target_include_directories(test_iems_bess_aggregate PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
