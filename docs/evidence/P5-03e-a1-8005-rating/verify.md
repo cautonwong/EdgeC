@@ -109,6 +109,20 @@ final_ctest_rc=0
 `/home/power/worktrees/logs/a1-8005-rating-mut{1..5}-green.log`、
 `/home/power/worktrees/logs/a1-8005-rating-mut{2..5}-restore-build.log`。
 
+### 6.1 Guardian 登记
+
+5 条已按现有 7 列格式登记到 `ci/mutation_guards.tsv`：`IEMS-A1-convert-rating-derive`、
+`IEMS-A1-app-rating-literal`、`IEMS-A1-boot-rating-clamp`、`IEMS-A1-ingress-clamp-count`、
+`IEMS-A1-exec-sign`。复跑：
+
+```sh
+python3 ci/scripts/run_mutation_guards.py --build /tmp/edgec-build/a1-8005-rating \
+  --only IEMS-A1-convert-rating-derive,IEMS-A1-app-rating-literal,IEMS-A1-boot-rating-clamp,IEMS-A1-ingress-clamp-count,IEMS-A1-exec-sign
+# rc=0; ✅ [MUTATION_GUARDS] 5/5 guards sensitive, build refreshed
+```
+
+日志 `/home/power/worktrees/logs/a1-8005-rating-registered-mutation.log`。
+
 ## 7. 守卫（最终树）
 
 | 守卫 | rc | 日志 |
