@@ -19,6 +19,7 @@ import re
 import sys
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.+!_-]*$")
 HASH_RE = re.compile(r"^--hash=sha256:[0-9a-fA-F]{64}$")
 PREFIX = "[PYTHON_LOCK]"
 
@@ -49,6 +50,7 @@ def _top_level_names(path, problems):
 
 def _parse_lock(path, problems):
     entries = []
+    seen = {}
     current = None
     in_via = False
     try:
@@ -97,11 +99,18 @@ def _parse_lock(path, problems):
                 continue
             name, rest = line.split("==", 1)
             version = rest.split(";", 1)[0].strip()
-            if not NAME_RE.match(name.strip()) or not version:
+            if not NAME_RE.match(name.strip()) or not VERSION_RE.match(version):
                 problems.append(f"{path}:{lineno}: invalid pinned requirement: {line}")
                 current = None
                 continue
-            current = {"name": _norm(name), "version": version, "hashes": 0, "via": [], "line": lineno}
+            norm = _norm(name)
+            if norm in seen:
+                problems.append(
+                    f"{path}:{lineno}: duplicate locked package `{norm}` "
+                    f"(first at line {seen[norm]})")
+            else:
+                seen[norm] = lineno
+            current = {"name": norm, "version": version, "hashes": 0, "via": [], "line": lineno}
             entries.append(current)
 
     if current is not None and current["hashes"] == 0:

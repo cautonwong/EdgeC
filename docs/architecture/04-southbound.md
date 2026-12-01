@@ -20,7 +20,7 @@
 |---|---|---|
 | ModbusRTU 与 HiCRC | `adapters/io_drivers/src/modbus_rtu_driver.c:335`、`:348` | 请求编解码、从站应答；每总线一个在途请求 |
 | ModbusTCP | `adapters/io_drivers/src/modbus_tcp_driver.c:324` | 请求编解码；驱动内校验 MBAP/TID |
-| DLT645 | `adapters/io_drivers/src/driver_dlt645.c:357` | 请求编解码 |
+| DLT645 | `adapters/io_drivers/src/driver_dlt645.c:437` | 请求编解码 |
 | DLT698 | `adapters/io_drivers/src/driver_dlt698.c:965` | 请求编解码、从站应答、`req_tick`、会话 |
 | IEC104 | `adapters/io_drivers/src/driver_iec104.c:672` | 请求编解码、APCI 会话、`req_tick` |
 | CAN | `adapters/io_drivers/src/driver_can.c:101` | 请求编解码、无状态 |

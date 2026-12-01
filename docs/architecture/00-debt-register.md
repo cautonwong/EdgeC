@@ -65,7 +65,7 @@
 |---|---|---|---|---|
 | D-18 | high | 【已修复 2026-12-01，DCU-D-18（branch `dcu/D-18-control` tip `e517b2db`，evidence `docs/evidence/DCU-D-18/`）】DCU 控制帧在 `cmd` 内预拼，走 `raw_io`，回调 NULL；现改为 `CMD_ACTION_CONTROL` + `req_prepare_control`，驱动组 1CH 并校验 9C/DC，成功只由完成回调报告；守卫 `ci/mutation_guards.tsv` 的 `DCU-D18-control-response-verified` | `cmd/dcu/dcu_node.c:698`；`modules/edge_api/src/edge_api.c:149`；`adapters/io_drivers/src/driver_dlt645.c:310`、`:336`；`tests/test_dcu_control_path.c` | 提交成功不再被当作执行成功 |
 | D-19 | high | `net_buf_alloc` 对正超时只等待一次就退出，无截止时间；owner 审计未实现，`reclaimed` 恒 0 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260`；`bus_orchestrator.c:197` | 池耗尽时立即失败；泄漏不可见 |
-| D-20 | blocker | 【已修复 2026-11-30，DCU-D-20 merge `e1038b9d`（code `ef912b11`，evidence `96f85dbb`）】从站写 ACL 恒真：`_slave_is_write_allowed` 忽略 tag、恒返回 true，且在驱动 `write_async(resp)` 之后才执行，只能事后丢消息；引擎改为纯传输，逐点授权留在 698 Class 20 ACL 与产品 accept 口（均可在组应答前拒绝）；源码守卫 `check_slave_engine_no_write_acl.py` | `modules/edge_io/src/engines/slave_engine.c:36-38`；`ci/scripts/check_slave_engine_no_write_acl.py`；`tests/test_driver_dlt698.c`；`docs/evidence/DCU-D-20/summary.md` | 残余：legacy `handle_rx` 驱动失去引擎兜底（授权需驱动/产品自担）；`resp_out` 仍在异步消息前发送 |
+| D-20 | blocker | 【已修复 2026-11-30，DCU-D-20 merge `e1038b9d`（code `ef912b11`，evidence `96f85dbb`）】从站写 ACL 恒真：`_slave_is_write_allowed` 忽略 tag、恒返回 true，且在驱动 `write_async(resp)` 之后才执行，只能事后丢消息；引擎改为纯传输，逐点授权留在 698 Class 20 ACL 与产品 accept 口（均可在组应答前拒绝）；源码守卫 `check_slave_engine_no_write_acl.py` | `modules/edge_io/src/engines/slave_engine.c`（旧 `_slave_is_write_allowed` 已删，现为 transport-only 注释）；`ci/scripts/check_slave_engine_no_write_acl.py`；`tests/test_driver_dlt698.c`；`docs/evidence/DCU-D-20/summary.md` | 残余：legacy `handle_rx` 驱动失去引擎兜底（授权需驱动/产品自担）；`resp_out` 仍在异步消息前发送 |
 | D-06 | high | 协议 ID 门禁只检查名字前缀与声明；裸数字、控制码、A-XDR 类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71`；`foundation/include/dlt645_codec.h:14-19`；`adapters/io_drivers/src/driver_dlt698.h:12-17` | 协议知识回流到通用层 |
 | D-21 | medium | CRC16 四处实现；Modbus RTU 与 TCP 解码重复；三套产品驱动表重复 | `modbus_codec.c:6`；`foundation/include/edge_common_types.h:28`；`modules/edge_mgmt/src/api/sniffer_ws.c:13`；`driver_radar_fmcw.c:7`；`modbus_rtu_driver.c:113-160`；`modbus_tcp_driver.c:118-160` | 修一处漏三处 |
 | D-22 | medium | 重试与退避没有模型；`max_retries` 未读；超时恢复窗口加倍占用总线 | `adapters/io_drivers/include/driver_manager.h:30`；`arbiter.c:181-190` | 弱链路吞吐低，错误恢复靠运气 |
@@ -97,7 +97,7 @@
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | D-26 | high | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】文档门禁已从单篇扩到 `docs/design/DCU_698_OBJECT_MODEL.md` 与 `docs/architecture/*.md` | `ci/scripts/check_doc_references.py:14-15`、`:76-85` | `docs/design` 其它文件与根文档仍未覆盖 |
-| D-28 | medium | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】门禁已覆盖 `docs/architecture` 并校验行号范围、空行与范围倒置；仍不校验被引行内容与省略路径的简写 | `ci/scripts/check_doc_references.py:25-53`、`:95-102`；夹具登记 `ci/scripts/run_guard_selftest.py:855-872` | 语义错配与相对简写仍可能通过 |
+| D-28 | medium | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】门禁已覆盖 `docs/architecture` 并校验行号范围、空行与范围倒置；仍不校验被引行内容与省略路径的简写 | `ci/scripts/check_doc_references.py:25-53`、`:95-102`；夹具登记 `ci/scripts/run_guard_selftest.py`（`check_doc_references.py` 的 4 组条目） | 语义错配与相对简写仍可能通过 |
 | D-29 | medium | 多个基线账本可能落后于树；live 检查只靠守卫自测 | `ci/baseline/` | 门禁可能放行已漂移状态 |
 | D-30 | medium | `build.sh:59` 的 tag 一致性检查依赖已不存在的生成物，空跑通过 | `scripts/check_tag_consistency.sh:22-83`；`build.sh:59` | 假绿 |
 | D-37 | medium | ADR 目录缺 0006，两个 0011；ADR-0008 与 ADR-0010 冲突未标 Superseded；ADR-0003 的分支策略已过时 | `docs/adr/` | 决策历史不可信 |
@@ -112,7 +112,7 @@
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | D-49 | high | 【部分完成/风险接受 2026-11-30：工作树私钥已删，PEM 门禁已加；operator 决定不做历史重写与发布签名轮换，接受当前状态】仓库历史仍含测试/开发用 PEM 私钥 | 已删 `keys/edgec_signing_private.pem`（commit `287081fc`，merge `fce3fd65`）；`git ls-files keys` 现仅 `edgec_signing_public.pem`；历史提交 `cac62df7` 与远端历史仍含私钥；门禁见 D-50 | 信任链暴露风险仍取决于历史密钥是否用于发布签名；历史处理与轮换已由 operator 决定不做（2026-11-30，风险接受） |
-| D-50 | high | 【已修复 2026-11-30，PLAT-01 merge `fce3fd65`】明文密钥门禁已扫描 PEM 等扩展并识别私钥头 | `ci/scripts/check_plaintext_secrets.py:40`（`PEM_SUFFIXES`）、`:41`（`PEM_PRIVATE`）；`run_guard_selftest.py:1063-1068` 坏夹具 `keys/leaked_private.pem`；commit `287081fc`；验证：`python3 ci/scripts/check_plaintext_secrets.py --root .` 扫描 661 文件 rc=0 | 私钥类文件不再绕过门禁；历史密钥问题归 D-49 |
+| D-50 | high | 【已修复 2026-11-30，PLAT-01 merge `fce3fd65`】明文密钥门禁已扫描 PEM 等扩展并识别私钥头 | `ci/scripts/check_plaintext_secrets.py:40`（`PEM_SUFFIXES`）、`:41`（`PEM_PRIVATE`）；`run_guard_selftest.py`（`check_plaintext_secrets.py` 的 PEM 条目）坏夹具 `keys/leaked_private.pem`；commit `287081fc`；验证：`python3 ci/scripts/check_plaintext_secrets.py --root .` 扫描 661 文件 rc=0 | 私钥类文件不再绕过门禁；历史密钥问题归 D-49 |
 | D-51 | high | 【已修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS 消防三级倒计时为空体，随后立即置喷放标志；interlock 目前只被测试调用，未接产品 tick | `cmd/iems/iems_fire_safety_interlock.c:36-42`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88` | 接线后会跳过疏散倒计时直接喷放 |
 | D-52 | high | 【已修复 2026-11-30，IEMS 审计批 e86abf4d】IEMS MQTT 下行帧无应用层身份与命令幂等；现要求 token + 命令 ID，未配置 token 全拒；TLS/签名/轮换不在本单 | `cmd/iems/iems_north_adapter.c:169-238` | 任意可发布到 topic 的客户端可重放或下发写命令 |
 | D-53 | high | SmartBox BLE 用 `rand()` 造假数据，JSON 截断到 245 字节，UDS 与 GPIO 在主循环阻塞；NFC 写 SPI 即宣告登录成功，Modbus 外骨骼只写不读 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41`；`smartbox_peripheral_adapter.c:16-56` | 违反 Zero-Mock；主循环卡顿；假成功 |
