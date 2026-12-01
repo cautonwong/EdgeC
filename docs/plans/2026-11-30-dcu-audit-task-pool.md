@@ -1,7 +1,7 @@
 # DCU 审计任务池（2026-11-30）
 
 来源：`docs/evidence/DCU-AUDIT-2026-11-30/audit.md`、`docs/architecture/00-debt-register.md`、`docs/architecture/09-architecture-refactor-proposal.md`。
-状态（2026-12-01）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 已合并 main `e39d3494`（AUDIT 批完成）；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62 已合并 main `97f20f8e`；D-20 已合并 main `a7fcd689`；D-18 已合并 main `2ddf00af`（feat/dcu 已同步 `5663f6d9`）；D-18-tests 补轮 `5663f6d9` 已合并 main `5663f6d9`；D-43 实现 `dcu/D-43-tables-impl` `09a4fca6`（已合 main `5663f6d9`；候选待 edgec 电池）；D-56 `dcu/D-56-tombstones` `e44c2be7`（已合 main `5663f6d9`；候选待 edgec 电池）；AUDIT-07 已实现 `dcu/AUDIT-07-invalid-stamp` `5645bb19`（focused 2/2、mutation 红 rc=8/绿、ASAN 5/5，待 edgec 合入）；AUDIT-06 拍板 A，待 AUDIT-07 合入后从新 main 开 worktree。
+状态（2026-12-01）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 已合并 main `e39d3494`（AUDIT 批完成）；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62 已合并 main `97f20f8e`；D-20 已合并 main `a7fcd689`；D-18 已合并 main `2ddf00af`（feat/dcu 已同步 `5663f6d9`）；D-18-tests 补轮 `5663f6d9` 已合并 main `5663f6d9`；D-43 已合并 main `49c7a3ca`（code `b1ec96fe`，evidence `docs/evidence/DCU-D-43/`）；D-56 已合并 main `7636222c`（code `d3aa19f2`，evidence `docs/evidence/DCU-D-56/`）；AUDIT-07 已合并 main `bc628519`（code `830db53f`/`5645bb19`，evidence `docs/evidence/DCU-AUDIT-07/`；行号重定向 `823cf7d3`，doc 两守卫 rc=0）；AUDIT-06 拍板 A（15min 桶、OI 周期定报告窗），spec 按桶语义修订中。
 顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02 → AUDIT-03 → AUDIT-04 → D-62 → D-20 → D-18 → D-43 → D-56。
 
 工作树与临时产物根（2026-12-01）：`/home/power/worktrees/`；build 目录 `/tmp/edgec-build/<worktree-name>`（overlayfs；`/tmp` 仅用于该 build 根，其他 scratch 仍写 `/home/power/worktrees`）；日志 `/home/power/worktrees/logs`；`/tmp/dcu-*` 旧 worktree 已迁移或删除，证据中的 `/tmp` 历史路径按当时记录。AUDIT-07 的既有构建在 `/var/tmp/edgec-build/dcu-AUDIT-07` 跑完，不重建；此后新构建用 `/tmp` 根。全量 CI/电池每 6 小时统一窗口跑一次，单任务只跑 focused + 相关守卫，其他会话避让。
@@ -149,6 +149,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 字段 | 内容 |
 | --- | --- |
 | 标题 | 无样本统计编码表 49 非法 date_time_s（年 FFFF、其余 FF），不再写全零 |
+| 合入 | main merge `bc628519`（code `830db53f`/`5645bb19`，evidence `docs/evidence/DCU-AUDIT-07/`；行号重定向 `823cf7d3`） |
 | 类型 | bug |
 | 证据 | `cmd/dcu/dcu_698_stat.c:124-132`；标准 `docs/698_parsed.md:2218-2220`（year=FFFFH，其余=FFH）；对照 `cmd/dcu/dcu_698_class_event.c:132-137` |
 | 验收谓词 | 无样本统计编码 `1C FF FF FF FF FF FF FF`；有样本仍编码公历时标；新增正反用例与 mutation 红/绿 |
@@ -162,10 +163,10 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | Class 15 累加和在 INT32_MAX 饱和；按统计周期聚合后再累加，wire 不变 |
 | 类型 | bug |
-| 决策 | 2026-12-01 拍板 A：周期聚合后再累加，wire 仍 double-long。评审更正：`period_s = 统计周期 × OI 基准单位秒数`（2110×60、2111×3600、2112×86400；2113/2114 日历月/年或显式 30d/365d 假设），TI 只是采样间隔（`docs/698_parsed.md:6732-6741`、`:4582`、`:4634`）；当前打开周期计入 sum/avg。spec `32a5c330` 修订中 |
+| 决策 | 2026-12-01 拍板：`window_s = max(cycles,1) × OI 基准单位秒数`（2110×60、2111×3600、2112×86400；2113/2114 固定 30d/365d，日历月/年留后续）；`bucket_s = min(15min, window_s)`，默认 15min（1h 仅显式配置，本单先 15min）；TI 只是采样间隔（`docs/698_parsed.md:6732-6741`、`:4582`、`:4634`）；sum=Σ桶均值，avg=桶均值之均值，count=接受样本数；打开桶实时计入。spec 按桶语义修订中 |
 | 标准 | `docs/698_parsed.md:4612-4655`（7.3.15 累加平均）：A3＝{OAD，统计周期 unsigned，统计频率 TI}；A2 累加和/平均值为 instance-specific，按 TI 采样、按周期统计，未规定逐样本和。选项 A 成立 |
 | 证据 | `cmd/dcu/dcu_698_stat.c:117-122`（`_scale_i32_x100`）、`:54-87`（每样本累加）、`dcu_node.c:278`（每轮询样本）；M3 解码 `:333-335` 现把 TI 秒当 `period_s` 且忽略统计周期倍数，周期应为 统计周期 × TI（cycles=1 时与现状一致） |
-| 验收谓词 | ≥月周期长样本旧实现饱和、A 后不饱和；周期边界（关闭上一周期后开新周期）、count=0、时标回退边界；打开周期实时均值计入；红测试覆盖 2110 cycles=15、2111 cycles=1、2110 cycles=1；avg 为周期均值之均值，count 为接受样本数，不得反算；wire/ACL/对象表零改动；focused ctest + mutation 红/绿 |
+| 验收谓词 | ≥月周期长样本旧实现饱和、A 后不饱和；红测试覆盖 2110 cycles=15（1 桶，sum=avg=22,000）、2111 cycles=1（4 桶，sum=88,000、avg=22,000）、2110 cycles=1（打开桶实时）、2113 cycles=1（2880 桶，sum=633,600、avg=220）；桶边界、count=0、时标回退边界；avg 不得由 count 反算；wire/ACL/对象表零改动；focused ctest + mutation 红/绿 |
 | 非目标 | 不改 `_put_u32`/DOUBLE_LONG tag；不改 ACL/对象表；不跑全量（6h 窗口） |
 | 依赖 | AUDIT-07（同 `dcu_698_stat.c`，串行；AUDIT-07 合入后从新 main 开 worktree） |
 | 来源 | 审计 §4 P1-1；计划 §12.8 AUDIT-06；2026-12-01 拍板 |
