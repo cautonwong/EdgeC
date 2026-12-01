@@ -1,0 +1,8 @@
+$ python3 ci/scripts/check_no_edge_io_tombstones.py --root .   # pre-deletion tree
+❌ [EDGE_IO_TOMBSTONE] 5 violation(s):
+  - modules/edge_io/src/dcu_poller.c: tombstone file is back (D-56)
+  - modules/edge_io/src/dcu_dynamic_poller.c: tombstone file is back (D-56)
+  - modules/edge_io/src/dcu_inventory.c: tombstone file is back (D-56)
+  - modules/edge_io/src/dcu_router.c: tombstone file is back (D-56)
+  - modules/edge_io/src/dcu_storage.c: tombstone file is back (D-56)
+rc=1

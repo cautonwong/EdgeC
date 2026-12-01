@@ -1,0 +1,138 @@
+$ cmake -S . -B build-d56 -G Ninja -DCMAKE_BUILD_TYPE=Debug -DEDGEC_PRODUCT=dcu -DENABLE_WEB_BUILD=OFF
+-- The C compiler identification is GNU 11.4.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- [Build-Opt] Enabled ccache for compilation speedup
+-- Found SQLite3: /tmp/dcu-D56-tombstones/.local/linux-x86_64/lib/libsqlite3.a
+-- Found zlog: /tmp/dcu-D56-tombstones/.local/linux-x86_64/lib/libzlog.so
+-- Found PahoMQTT: /tmp/dcu-D56-tombstones/.local/linux-x86_64/lib/libpaho-mqtt3a.a
+-- Found CURL: /tmp/dcu-D56-tombstones/.local/linux-x86_64/lib/libcurl.a
+-- Found QuickJS: /tmp/dcu-D56-tombstones/.local/linux-x86_64/lib/libquickjs.a
+-- Found OpenSSL: /usr/lib/x86_64-linux-gnu/libcrypto.so (found version "3.0.2")
+-- Found Python3: /root/.local/bin/python3.11 (found version "3.11.15") found components: Interpreter
+-- [Kconfig] Bootstrapping Python environment and dependencies...
+/root/.local/bin/python3.11: No module named defconfig
+/root/.local/bin/python3.11: No module named genconfig
+CMake Warning at CMakeLists.txt:142 (message):
+  [Kconfig] /tmp/dcu-D56-tombstones/build-d56/autoconf.h was not generated;
+  creating fallback header from config
+
+
+-- Found Git: /usr/bin/git (found version "2.56.1")
+-- open62541 Version: v1.5.10
+-- The selected architecture is: posix
+-- Test CC flag -std=c99
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -pipe
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wall
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wextra
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wpedantic
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wno-unused-parameter
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wno-cast-function-type
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wno-overlength-strings
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wc++-compat
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wno-jump-misses-init
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wformat
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wformat-security
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wformat-nonliteral
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wmissing-prototypes
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wstrict-prototypes
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wredundant-decls
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wuninitialized
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Winit-self
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wcast-qual
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wstrict-overflow
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wnested-externs
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wmultichar
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -Wundef
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -fno-strict-aliasing
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -fexceptions
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -ffunction-sections
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -fdata-sections
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Test CC flag -pthread
+-- Performing Test flag_supported
+-- Performing Test flag_supported - Success
+-- Could NOT find Sphinx (missing: SPHINX_EXECUTABLE) 
+-- Could NOT find LATEX (missing: LATEX_COMPILER) 
+-- [Build] Single-product mode: dcu (CONF_FILE=/tmp/dcu-D56-tombstones/cmd/dcu/prj.conf)
+-- [Install] Registering component: DCU
+-- Configuring done (8.0s)
+-- Generating done (0.4s)
+-- Build files have been written to: /tmp/dcu-D56-tombstones/build-d56
+rc=0
+
+$ rg -c 'dcu_(poller|dynamic_poller|inventory|router|storage)\.c' build-d56/build.ninja
+9
+rg_rc=0 (1 = absent)
+
+$ rg -n 'modules/edge_io/src/dcu_' build-d56/build.ninja
+rc=1 (1 = absent)
+
+$ rg -n 'dcu_(poller|dynamic_poller|inventory|router|storage)\.c' build-d56/build.ninja | head -12
+9515:build cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_inventory.c.o: C_COMPILER__dcu_app_lib_unscanned_Debug /tmp/dcu-D56-tombstones/cmd/dcu/dcu_inventory.c || cmake_object_order_depends_target_dcu_app_lib
+9518:  DEP_FILE = cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_inventory.c.o.d
+9528:build cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_poller.c.o: C_COMPILER__dcu_app_lib_unscanned_Debug /tmp/dcu-D56-tombstones/cmd/dcu/dcu_poller.c || cmake_object_order_depends_target_dcu_app_lib
+9531:  DEP_FILE = cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_poller.c.o.d
+9554:build cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_storage.c.o: C_COMPILER__dcu_app_lib_unscanned_Debug /tmp/dcu-D56-tombstones/cmd/dcu/dcu_storage.c || cmake_object_order_depends_target_dcu_app_lib
+9557:  DEP_FILE = cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_storage.c.o.d
+9970:build cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_router.c.o: C_COMPILER__dcu_app_lib_unscanned_Debug /tmp/dcu-D56-tombstones/cmd/dcu/dcu_router.c || cmake_object_order_depends_target_dcu_app_lib
+9973:  DEP_FILE = cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_router.c.o.d
+10303:build cmd/dcu/libdcu_app_lib.a: C_STATIC_LIBRARY_LINKER__dcu_app_lib_Debug cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_inventory.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_poller.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_bus_source.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_storage.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_task_store.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_scheme_store.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_report_scheme_store.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_rules.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_rule_store.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_object_model.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_comm_info.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_class_acq.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_class_event.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_class_control.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_devmgr.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_file.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_axdr.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_file_axdr.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_scheme_axdr.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_param.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_clock_port.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_runtime_self_exit.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_appconn.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_var.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_record.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_freeze.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_freeze_cfg.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_stat.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_demand.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_harmonic.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_power_quality.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_group.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_group_axdr.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_comm.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_report.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_router.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_north_source.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_security.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_discovery.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_event_monitor.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_topology_lineloss.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_load_control.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_outage_detector.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_outage_bridge.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_vertical_tasks.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_horizontal_tasks.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_soe_event_engine.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_peripheral_telecontrol.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_data_fusion_engine.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_dlt698_mgmt_engine.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_app_daemon.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_twin_source.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_topology_phase_id.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_driver_adapter.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_relay_map.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_node.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_north_adapter.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_bus_adapter.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_pipeline_adapter.c.o cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_heartbeat.c.o || adapters/datahub_bridges/libedge_datahub_bridges.a adapters/edge_ports/libedge_port_adapters.a adapters/io_drivers/libedge_io_drivers.a adapters/linux_platform/libedge_linux_platform.a adapters/mqtt_transport/libmqtt_transport.a adapters/sqlite_adapters/libedge_sqlite_adapters.a bin/libopen62541.a foundation/libedge_codec.a foundation/libedge_crypto.a foundation/libedge_foundation.a foundation/libedge_log.a foundation/libedge_math.a foundation/libedge_netbuf.a modules/edge_ai/libedge_ai.a modules/edge_api/libedge_api.a modules/edge_battery/libedge_battery.a modules/edge_bootstrap/libedge_bootstrap.a modules/edge_core/libedge_core.a modules/edge_health/libedge_health.a modules/edge_infra/libedge_infra.a modules/edge_infra_security/libedge_infra_security.a modules/edge_io/libedge_io.a modules/edge_mcp/libedge_mcp.a modules/edge_mgmt/libedge_mgmt.a modules/edge_north/libedge_north.a modules/edge_power/libedge_power.a modules/edge_runtime/libedge_runtime.a modules/edge_session/libedge_session.a modules/edge_stream/libedge_stream.a
+
+(matches above are cmd/dcu/..., the real product files, not modules/edge_io/src)

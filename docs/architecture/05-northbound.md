@@ -36,8 +36,8 @@ A-XDR 端口规则见 ADR-0013：缓冲由调用方提供、含类型标签、�
 
 DCU 是 698.45 服务端。对象模型是表驱动：
 
-- 对象表 `g_objects[]` 在 `cmd/dcu/dcu_698_object_model.c:144`，`OBJECT_COUNT` 在 `:672`，接口在 `:754`。当前 155 行，测试断言在 `tests/test_dcu_698_object_model.c:109`。
-- Class 20 会话 ACL 表 `k_objects[]` 在 `cmd/dcu/dcu_698_appconn.c:122`，计数在 `:232-236`，序列化在 `:274`，`0x44000200` 例外在 `:314`。当前 150 项，测试断言在 `tests/test_dcu_698_appconn.c:39`。
+- 对象表 `g_objects[]` 在 `cmd/dcu/dcu_698_object_model.c:144`，`OBJECT_COUNT` 在 `:672`，接口在 `:754`。当前 155 行，测试断言在 `tests/test_dcu_698_object_model.c:110`。
+- Class 20 会话 ACL 表 `k_objects[]` 在 `cmd/dcu/dcu_698_appconn.c:122`，计数在 `:232-236`，序列化在 `:274`，`0x44000200` 例外在 `:314`。当前 150 项，测试断言在 `tests/test_dcu_698_appconn.c:41`。
 - Class 8 参数白名单 11 个 OI，在 `cmd/dcu/dcu_698_param.h:24-30`。
 
 驱动实现的服务：
@@ -53,7 +53,7 @@ DCU 是 698.45 服务端。对象模型是表驱动：
 | REPORT-Response | `:832` |
 | 周期 `req_tick` | `:924` |
 
-ACL 是第一道门，在 `driver_dlt698.c:432-448`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:575`、`:852`、`:1136`。
+ACL 是第一道门，在 `driver_dlt698.c:432-448`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:583`、`:860`、`:1144`。
 
 事件与上报：节点持有 3000、3005、3011 事件对象、SOE 与停电桥（`cmd/dcu/dcu_node.c:43-49`）。停电桥产出 3011 与 3106（`cmd/dcu/dcu_698_outage_bridge.c:21-34`）。上报队列在 `cmd/dcu/dcu_698_report.c:77`。
 

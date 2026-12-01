@@ -48,7 +48,7 @@
 | `DistributionArea`（`dcu_node_t`） | `transformer`、`branches[16]`、`dcu_inventory_t` | 线损 = 供入 − 供出；分支拓扑与相位映射唯一 |
 | `TelecontrolUnit`（`dcu_telecontrol_manager_t`） | YX/YK/YC/YT | 遥控双确认与闭锁；遥信防抖；遥调档位范围 |
 | `OutageDetector` / `SOERecord` | 事件类型、微秒时间戳、前后快照 | 停电捕获不丢；SOE 顺序与快照一致 |
-| `DLT698 对象模型与会话 ACL` | `dcu_698_object_t`（132 行）、Class 20 ACL（126 对象）、`dcu_value_t` | 从站请求先经 Class 20 ACL（未授权 DAR 3）再经对象掩码（DAR 4/5/6）；帧解码边界与 HCS/FCS 拒绝由 `formal/manifest/dcu.tsv` CBMC 证明 |
+| `DLT698 对象模型与会话 ACL` | `dcu_698_object_t`（155 行）、Class 20 ACL（150 对象）、`dcu_value_t` | 从站请求先经 Class 20 ACL（未授权 DAR 3）再经对象掩码（DAR 4/5/6）；帧解码边界与 HCS/FCS 拒绝由 `formal/manifest/dcu.tsv` CBMC 证明 |
 
 ### SmartBox
 

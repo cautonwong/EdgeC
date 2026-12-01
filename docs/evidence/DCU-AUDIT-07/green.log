@@ -1,0 +1,17 @@
+== build (new root /var/tmp/edgec-build/dcu-AUDIT-07/build) ==
+[554/559] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_heartbeat.c.o
+[555/559] Linking C static library cmd/dcu/libdcu_app_lib.a
+[556/559] Building C object tests/CMakeFiles/test_dcu_698_stat.dir/test_dcu_698_stat.c.o
+[557/559] Building C object tests/CMakeFiles/test_dcu_698_p4_matrix.dir/test_dcu_698_p4_matrix.c.o
+[558/559] Linking C executable tests/test_dcu_698_stat
+[559/559] Linking C executable tests/test_dcu_698_p4_matrix
+BUILD_RC=0
+== ctest test_dcu_698_stat ==
+Test project /var/tmp/edgec-build/dcu-AUDIT-07/build
+    Start 47: test_dcu_698_stat
+1/1 Test #47: test_dcu_698_stat ................   Passed    0.08 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.10 sec
+CTEST_RC=0

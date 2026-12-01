@@ -210,6 +210,7 @@ target_link_libraries(test_dcu_698_schemes PRIVATE dcu_app_lib)
 
 add_edge_test(test_dcu_698_scheme_mgmt test_dcu_698_scheme_mgmt.c)
 target_include_directories(test_dcu_698_scheme_mgmt PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_include_directories(test_dcu_698_scheme_mgmt PRIVATE "${CMAKE_SOURCE_DIR}/tests/fixtures")
 target_link_libraries(test_dcu_698_scheme_mgmt PRIVATE dcu_app_lib)
 
 add_edge_test(test_dcu_698_rules test_dcu_698_rules.c)
@@ -375,6 +376,7 @@ target_include_directories(test_driver_dlt645 PRIVATE ${CMAKE_SOURCE_DIR}/module
 add_edge_test(test_driver_dlt698 test_driver_dlt698.c)
 target_include_directories(test_driver_dlt698 PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
 target_include_directories(test_driver_dlt698 PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_include_directories(test_driver_dlt698 PRIVATE "${CMAKE_SOURCE_DIR}/tests/fixtures")
 target_link_libraries(test_driver_dlt698 PRIVATE dcu_app_lib)
 
 add_edge_test(test_dlt698_appconn test_dlt698_appconn.c)
@@ -382,6 +384,7 @@ target_include_directories(test_dlt698_appconn PRIVATE ${CMAKE_SOURCE_DIR}/modul
 
 add_edge_test(test_dcu_698_appconn test_dcu_698_appconn.c)
 target_include_directories(test_dcu_698_appconn PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+target_include_directories(test_dcu_698_appconn PRIVATE "${CMAKE_SOURCE_DIR}/tests/fixtures")
 target_link_libraries(test_dcu_698_appconn PRIVATE dcu_app_lib)
 
 add_edge_test(test_dcu_698_p4_matrix test_dcu_698_p4_matrix.c)
@@ -436,6 +439,8 @@ target_link_libraries(test_iems_advanced_delivery PRIVATE iems_app_lib)
 add_edge_test(test_iems_fire_interlock_tick test_iems_fire_interlock_tick.c)
 target_include_directories(test_iems_fire_interlock_tick PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_fire_interlock_tick PRIVATE iems_app_lib)
+target_compile_definitions(test_iems_fire_interlock_tick PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 
 add_edge_test(test_iems_bess_aggregate test_iems_bess_aggregate.c)
 target_include_directories(test_iems_bess_aggregate PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")

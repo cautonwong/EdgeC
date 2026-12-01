@@ -1,0 +1,35 @@
+Test project /home/power/worktrees/dcu-AUDIT-07/build
+    Start 47: test_dcu_698_stat
+1/1 Test #47: test_dcu_698_stat ................***Failed    0.07 sec
+[==========] tests: Running 5 test(s).
+[ RUN      ] test_stat_unconfigured_returns_empty_array
+[       OK ] test_stat_unconfigured_returns_empty_array
+[ RUN      ] test_stat_interval_avg_extremum_ingest_and_axdr
+[       OK ] test_stat_interval_avg_extremum_ingest_and_axdr
+[ RUN      ] test_stat_unsampled_invalid_stamp
+[  ERROR   ] --- Memory is not equal:
+
+- [00000000] 1c 00 00 00 00 00 00 00                             ........
++ [00000000] 1c ff ff ff ff ff ff ff                             ........
+
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-07/tests/test_dcu_698_stat.c:236: error: Failure!
+[  FAILED  ] test_stat_unsampled_invalid_stamp
+[ RUN      ] test_stat_reset_and_delete
+[       OK ] test_stat_reset_and_delete
+[ RUN      ] test_stat_negative_and_capacity
+[       OK ] test_stat_negative_and_capacity
+[==========] tests: 5 test(s) run.
+[  PASSED  ] 4 test(s).
+[  FAILED  ] tests: 1 test(s), listed below:
+[  FAILED  ] test_stat_unsampled_invalid_stamp
+
+ 1 FAILED TEST(S)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.20 sec
+
+The following tests FAILED:
+	 47 - test_dcu_698_stat (Failed)
+Errors while running CTest

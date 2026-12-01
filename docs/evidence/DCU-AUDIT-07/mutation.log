@@ -1,0 +1,61 @@
+Guard: DCU-AUDIT-07-invalid-stamp (ci/mutation_guards.tsv)
+file: cmd/dcu/dcu_698_axdr.c
+build: /var/tmp/edgec-build/dcu-AUDIT-07/build
+note: run_mutation_guards.py post-check catch-up full build deferred to the 6h window per coordinator; red/green steps below mirror check_entry for this row.
+git status source dirty paths: 0
+sha256 before: 9c5daf7be57045816b9a3def4ad364619e128a5e204c98d320c809d18cc8f9a0
+== [mutate] cmd/dcu/dcu_698_axdr.c ==
+find occurrences: 1
+mutate_py_rc=0
+sha256 mutated: 4f2bbdb13248ae929ff2d5093422f66762349efac870c0ef7af5a63524b0ed92
+== [mutated] build test_dcu_698_stat ==
+[1/3] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_axdr.c.o
+[2/3] Linking C static library cmd/dcu/libdcu_app_lib.a
+[3/3] Linking C executable tests/test_dcu_698_stat
+mutated_build_rc=0
+== [mutated] test (expect rc=8) ==
+Test project /var/tmp/edgec-build/dcu-AUDIT-07/build
+    Start 47: test_dcu_698_stat
+1/1 Test #47: test_dcu_698_stat ................***Failed    0.09 sec
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_stat_unsampled_invalid_stamp
+[  ERROR   ] --- Memory is not equal:
+
+- [00000000] 1c 00 00 00 00 00 00 00                             ........
++ [00000000] 1c ff ff ff ff ff ff ff                             ........
+
+[   LINE   ] --- /home/power/worktrees/dcu-AUDIT-07/tests/test_dcu_698_stat.c:236: error: Failure!
+[  FAILED  ] test_stat_unsampled_invalid_stamp
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 0 test(s).
+[  FAILED  ] tests: 1 test(s), listed below:
+[  FAILED  ] test_stat_unsampled_invalid_stamp
+
+ 1 FAILED TEST(S)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.11 sec
+
+The following tests FAILED:
+	 47 - test_dcu_698_stat (Failed)
+Errors while running CTest
+mutated_test_rc=8
+== [restore] original bytes ==
+sha256 restored: 9c5daf7be57045816b9a3def4ad364619e128a5e204c98d320c809d18cc8f9a0
+restore_sha_match=yes
+== [restored] build test_dcu_698_stat ==
+[1/3] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_axdr.c.o
+[2/3] Linking C static library cmd/dcu/libdcu_app_lib.a
+[3/3] Linking C executable tests/test_dcu_698_stat
+restored_build_rc=0
+== [restored] test (expect rc=0) ==
+Test project /var/tmp/edgec-build/dcu-AUDIT-07/build
+    Start 47: test_dcu_698_stat
+1/1 Test #47: test_dcu_698_stat ................   Passed    0.08 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.09 sec
+restored_test_rc=0

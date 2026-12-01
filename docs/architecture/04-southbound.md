@@ -142,7 +142,7 @@ D-20 修复后：引擎不再持有写 ACL，逐点授权在 698 Class 20 ACL �
 | D-24 | 环境与阈值硬编码：`/tmp/rs485_%d.sock`、`/tmp/dcu_north_slave.sock`、GPIO sysfs、220.0/3300 | `cmd/dcu/dcu_bus_adapter.c:28`；`dcu_north_adapter.c:106`；`smartbox_hw_io_adapter.c:16-21`；`dcu_node.c:299` |
 | D-25 | 进程级单例把一进程限制为一套总线表 | `bus_orchestrator.c:26`；`master_engine.c:18` |
 | D-55 | `io_executor_linux.c` 在启动路径同步 `getaddrinfo` 并 `poll(...,1000)`；若由事件循环回调触发会阻塞整个 libuv 循环；文件 1062 行，混装 UART、TCP、UDP、HTTP、MQTT | `adapters/linux_platform/src/io_executor_linux.c:687-719`、`:790` |
-| D-56 | `modules/edge_io/src` 有五个一行墓碑文件，其中四个与 `cmd/dcu` 同名；不是可维护模块 | `modules/edge_io/src/dcu_poller.c`、`modules/edge_io/src/dcu_dynamic_poller.c`、`modules/edge_io/src/dcu_inventory.c`、`modules/edge_io/src/dcu_router.c`、`modules/edge_io/src/dcu_storage.c` |
+| D-56 | `modules/edge_io/src` 下五个一行墓碑文件已删除（已修复 2026-12-01，DCU-D-56；源码树中已不存在） | 守卫 `ci/scripts/check_no_edge_io_tombstones.py` 禁止回归；`docs/evidence/DCU-D-56/summary.md` |
 | D-57 | 9 个 DataHub 桥接适配器；4 处全局状态分布在 bridges、edge_ports 与 io_drivers | `adapters/datahub_bridges/src`；`north_source_datahub_adapter.c:16`；`adapters/edge_ports/src/edge_port_adapters.c:84`；`adapters/io_drivers/src/driver_manager.c:53`；`adapters/io_drivers/src/modbus_tcp_driver.c:50` |
 | D-62 | DCU 645 地址表只在启动填充，6000 档案增删后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142`；`cmd/dcu/dcu_bus_source.c:161-166` |
 
