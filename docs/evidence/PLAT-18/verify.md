@@ -1,8 +1,8 @@
 # PLAT-18 / D-28 验证证据：文档 `path:line` 引用内容漂移守卫
 
-- 基线：`main@a8624322`
+- 基线：`main@a8624322`（发送前合并 `main@1a5bb3e4`，见 3.4）
 - 分支：`plat/plat-18-doc-ref-content`（worktree `/tmp/edgec-plat-18/wt`）
-- 结论：新增 `check_doc_ref_content.py` 与 `ci/baseline/doc_ref_content.tsv`（473 条引用），真实树 rc=0；内容漂移/目标缺失/基线陈旧三类夹具 rc=1；selftest rc=0。未跑全量构建（CPU 轻任务）。
+- 结论：新增 `check_doc_ref_content.py` 与 `ci/baseline/doc_ref_content.tsv`（初始 473 条引用，合并 main 后 471 条），真实树 rc=0；内容漂移/目标缺失/基线陈旧三类夹具 rc=1；selftest rc=0。未跑全量构建（CPU 轻任务）。
 
 ## 1. 五栏规格
 
