@@ -21,7 +21,7 @@
   - 基线解析（:81）：3 列 TSV、sha256 校验、重复条目报错；
   - `--update-baseline`（:133、:112）：按当前引用重写排序基线；
   - 默认检查（:150-170）：目标缺失/越界、无基线条目、内容哈希不符、基线陈旧。
-- `ci/baseline/doc_ref_content.tsv`（新增，473 行）：真实树生成的 path/line/sha256。
+- `ci/baseline/doc_ref_content.tsv`（新增）：真实树生成的 path/line/sha256；初始 473 行，合并 main 后 471 行（见 3.4）。
 - `ci/scripts/run_guard_selftest.py:510-531`：新增 3 组 `check_doc_ref_content.py` 正反用例（内容漂移、目标缺失、基线陈旧）。
 - 夹具：`tests/guards/fixtures/{good_doc_ref_content,bad_doc_ref_content_drift,bad_doc_ref_content_missing,bad_doc_ref_content_stale}`。
 - `docs/architecture/00-debt-register.md:100`：D-28 行的夹具登记引用从 `run_guard_selftest.py:855-872` 机械修正为 `:966-997`（本单元插入 selftest 条目后行号漂移；旧引用已指向其它 guard，属既有陈旧）。
@@ -82,6 +82,26 @@ selftest_rc=0
 ```
 
 `git status` 提交前仅本单元文件；提交后为空。
+
+### 3.4 合并前进后的 main（1a5bb3e4）与基线刷新
+
+发送前 main 从 `a8624322` 前进到 `1a5bb3e4`（verifier 的 D-20 引用修正）；`git merge main` 后守卫按设计报出两条基线陈旧：
+
+```text
+❌ [DOC_REF_CONTENT] 2 violation(s):
+  - ci/baseline/doc_ref_content.tsv: stale baseline entry for `modules/edge_io/src/engines/slave_engine.c:36` (reference no longer exists)
+  - … `modules/edge_io/src/engines/slave_engine.c:38` (reference no longer exists)
+```
+
+核对 D-20 行：verifier 已把旧 `slave_engine.c:36/:38` 引用改为无行号的文件引用，删除是刻意修正。随后刷新基线（473 → 471 条，两条旧引用消失）：
+
+```text
+✅ [DOC_REF_CONTENT] baseline updated: 471 reference(s)
+✅ [DOC_REF_CONTENT] 471 reference(s) match the baseline content
+$ python3 ci/scripts/run_guard_selftest.py   # rc=0
+```
+
+合并后的守卫行为符合预期：先报陈旧，人工确认后 `--update-baseline`。
 
 ## 4. 残余与限制
 
