@@ -161,6 +161,54 @@ class TestConfigConvert(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("0 uncovered file(s)", proc.stdout)
 
+    def test_pcs_rating_derived_from_cab_power_and_cabinets(self):
+        """A1: PcsRatingKw = v3 cab_power x dev_group cabinet count, the one
+        rating source; absent inputs leave the runtime default (no key)."""
+        fixture = os.path.join(FIXTURES_DIR, "config_convert_rating_src")
+        proc = run([CONVERTER, "--root", fixture])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK ems_cfg.json: bytes match", proc.stdout)
+        self.assertIn("RESULT CHECK OK: 1 file(s)", proc.stdout)
+
+        def convert_with(cab_power, groups):
+            with tempfile.TemporaryDirectory() as source, \
+                    tempfile.TemporaryDirectory() as output:
+                shutil.copytree(fixture, source, dirs_exist_ok=True)
+                with open(os.path.join(source, "ems_cfg.json"), "r",
+                          encoding="utf-8") as handle:
+                    document = json.load(handle)
+                if cab_power is None:
+                    document.pop("cab_power", None)
+                else:
+                    document["cab_power"] = cab_power
+                with open(os.path.join(source, "ems_cfg.json"), "w",
+                          encoding="utf-8") as handle:
+                    json.dump(document, handle)
+                groups_path = os.path.join(source, "dev_group_cfg.json")
+                if groups is None:
+                    os.remove(groups_path)
+                else:
+                    with open(groups_path, "w", encoding="utf-8") as handle:
+                        json.dump(groups, handle)
+                proc = convert("ems", source, output)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                with open(os.path.join(output, "ems_cfg.json"), "r",
+                          encoding="utf-8") as handle:
+                    converted = json.load(handle)
+                proc = run([SCHEMA_TOOL, "--root", output,
+                            "--mode", "converted"])
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                return converted
+
+        five_cabinets = [{"group": f"Group{i}"} for i in range(1, 6)]
+        self.assertEqual(
+            convert_with(100, five_cabinets)["PcsRatingKw"], 500)
+        self.assertEqual(
+            convert_with(120, five_cabinets)["PcsRatingKw"], 600)
+        self.assertNotIn("PcsRatingKw", convert_with(0, five_cabinets))
+        self.assertNotIn("PcsRatingKw", convert_with(100, None))
+        self.assertNotIn("PcsRatingKw", convert_with(None, five_cabinets))
+
     def test_ev_phase_ems_keys_convert_to_golden(self):
         """c19: the five Pile* ems keys convert byte-exact; the pinned golden
         validates and keeps the ratio as a JSON number."""

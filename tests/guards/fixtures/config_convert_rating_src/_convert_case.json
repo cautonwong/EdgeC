@@ -1,0 +1,6 @@
+{
+  "family": "ems",
+  "mode": "check",
+  "out": "../../../../tools/migration/golden/ems_rating",
+  "description": "A1 PcsRatingKw derives from v3 cab_power x cabinet count"
+}
