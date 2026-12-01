@@ -62,6 +62,10 @@ coordinator default is 10/95, not 98/5. The reading used here is: coordinator
 defaults and normal-range behavior do not change; the 95..98 / 5..10 change is
 the recorded bug fix. Flagged for the operator.
 
+Operator 2026-12-01 approved the change: merge with the coordinator 10/95
+defaults. The old node 5/98 literal is judged inconsistent with the site
+policy; the 95..98 charge and 5..10 discharge ranges are intentionally closed.
+
 WBS inconsistency: §7 says "配置 95/10。SOC 4 禁放、6 放行". With a 10 floor,
 SOC 6 is at or below the floor and must be blocked; 6 only passes under a 5
 floor. The 95/10 test asserts the rule-derived SOC 11 passes, and the separate
