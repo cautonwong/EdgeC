@@ -146,7 +146,21 @@ rc=0   no new violations
 $ python3 ci/scripts/check_build_warnings.py \
       --log /tmp/edgec-build/d2-soc-source-green-build.log --root .
 rc=0   no new violations
+$ python3 ci/scripts/check_doc_references.py --root .
+rc=0
+$ python3 ci/scripts/check_doc_ref_content.py --root .
+rc=0   466 reference(s) match the baseline content
 ```
+
+The production and test line insertions shifted six `cmd/iems/iems_node.c`
+citations and one `tests/CMakeLists.txt` citation in `docs/architecture/`.
+The per-merge doc gates caught the drift. This branch refreshes
+`06-product-domains.md` (node gate range, SOC clamp row, SOC fragmentation
+item), `08-quality-and-gates.md` (guard registration line) and
+`10-external-review-adoption.md` (`iems_node_write_tag` range), then regenerates
+`ci/baseline/doc_ref_content.tsv` with `--update-baseline` after reviewing the
+seven replaced entries. The D2 file boundary was widened by exactly these doc
+and baseline references, required by the repository's deterministic gates.
 
 ## Mutations
 
