@@ -1,7 +1,7 @@
 # DCU 审计任务池（2026-11-30）
 
 来源：`docs/evidence/DCU-AUDIT-2026-11-30/audit.md`、`docs/architecture/00-debt-register.md`、`docs/architecture/09-architecture-refactor-proposal.md`。
-状态（2026-12-01）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 已合并 main `e39d3494`（AUDIT 批完成）；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62 已合并 main `97f20f8e`；D-20 已合并 main `a7fcd689`；D-18 已合并 main `2ddf00af`（feat/dcu 已同步 `5663f6d9`）；D-18-tests 补轮 `5663f6d9` 已合并 main `5663f6d9`；D-43 实现 `dcu/D-43-tables-impl` `09a4fca6`（已合 main `5663f6d9`；候选待 edgec 电池）；D-56 `dcu/D-56-tombstones` `e44c2be7`（已合 main `5663f6d9`；候选待 edgec 电池）。
+状态（2026-12-01）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 已合并 main `e39d3494`（AUDIT 批完成）；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62 已合并 main `97f20f8e`；D-20 已合并 main `a7fcd689`；D-18 已合并 main `2ddf00af`（feat/dcu 已同步 `5663f6d9`）；D-18-tests 补轮 `5663f6d9` 已合并 main `5663f6d9`；D-43 实现 `dcu/D-43-tables-impl` `09a4fca6`（已合 main `5663f6d9`；候选待 edgec 电池）；D-56 `dcu/D-56-tombstones` `e44c2be7`（已合 main `5663f6d9`；候选待 edgec 电池）；AUDIT-07 已实现 `dcu/AUDIT-07-invalid-stamp` `5645bb19`（focused 2/2、mutation 红 rc=8/绿、ASAN 5/5，待 edgec 合入）；AUDIT-06 拍板 A，待 AUDIT-07 合入后从新 main 开 worktree。
 顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02 → AUDIT-03 → AUDIT-04 → D-62 → D-20 → D-18 → D-43 → D-56。
 
 工作树与临时产物根（2026-12-01）：`/home/power/worktrees/`；build 目录 `/tmp/edgec-build/<worktree-name>`（overlayfs；`/tmp` 仅用于该 build 根，其他 scratch 仍写 `/home/power/worktrees`）；日志 `/home/power/worktrees/logs`；`/tmp/dcu-*` 旧 worktree 已迁移或删除，证据中的 `/tmp` 历史路径按当时记录。AUDIT-07 的既有构建在 `/var/tmp/edgec-build/dcu-AUDIT-07` 跑完，不重建；此后新构建用 `/tmp` 根。全量 CI/电池每 6 小时统一窗口跑一次，单任务只跑 focused + 相关守卫，其他会话避让。
@@ -169,6 +169,17 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 非目标 | 不改 `_put_u32`/DOUBLE_LONG tag；不改 ACL/对象表；不跑全量（6h 窗口） |
 | 依赖 | AUDIT-07（同 `dcu_698_stat.c`，串行；AUDIT-07 合入后从新 main 开 worktree） |
 | 来源 | 审计 §4 P1-1；计划 §12.8 AUDIT-06；2026-12-01 拍板 |
+
+## AUDIT-27 6013 任务单元空时标（待确认）
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | `_put_empty_time` 在 6013 A2 任务单元写 7 个零字节 date_time_s，与表 49 无效时标不一致 |
+| 类型 | bug / 先确认语义 |
+| 证据 | `cmd/dcu/dcu_698_axdr.c:648-652`（7×0），`:662` 两处调用；AUDIT-07 残余风险 2 |
+| 验收谓词 | 先核标准对 6013 A2 时间字段“未排程”的语义；若同表 49，改用 `dcu_698_put_invalid_date_time_s` 并补红测试/守卫；若语义不同，在 spec 记录理由并保留现状 |
+| 非目标 | 不改 6013 排程语义；不扩 AUDIT-07 范围 |
+| 来源 | AUDIT-07 残余风险 2；审计 P1-2 邻域 |
 
 ## D-33 应用平台目标（decision recorded）
 
