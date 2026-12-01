@@ -1,0 +1,13 @@
+[1/13] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_stat.c.o
+[2/13] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_object_model.c.o
+[3/13] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_node.c.o
+[4/13] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_axdr.c.o
+[5/13] Linking C static library cmd/dcu/libdcu_app_lib.a
+[6/13] Building C object tests/CMakeFiles/test_dcu_698_p4_matrix.dir/test_dcu_698_p4_matrix.c.o
+[7/13] Building C object tests/CMakeFiles/test_dcu_698_stat.dir/test_dcu_698_stat.c.o
+[8/13] Linking C executable tests/test_dcu_698_p4_matrix
+[9/13] Building C object tests/CMakeFiles/test_dcu_698_catalog.dir/test_dcu_698_catalog.c.o
+[10/13] Building C object tests/CMakeFiles/test_dcu_node_pipeline.dir/test_dcu_node_pipeline.c.o
+[11/13] Linking C executable tests/test_dcu_698_catalog
+[12/13] Linking C executable tests/test_dcu_node_pipeline
+[13/13] Linking C executable tests/test_dcu_698_stat
