@@ -285,3 +285,23 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
   driver 源文件按字节恢复。
 - `static.log`：build warnings、SRP、doc references、public structs、
   caller-allocated storage、component boundary、protocol ID isolation 全部 rc=0。
+
+## 10. 审计补测五栏（2026-12-01，D-18-tests 轮）
+
+审计结论：`D-18-tests NOT VERIFIED`（缺无 `req_prepare_control` 驱动的拒绝/不降级测试，
+缺错地址/错控制码/坏结束符/9C L>0 负例）、`D-18-trace NOT VERIFIED`（00:66 仍引
+branch tip）。本轮只补测试、守卫与 trace，不改生产控制路径。
+
+| 业务规则 | 不变量 | 可观测输出 | 验收判据 | 非目标 |
+| --- | --- | --- | --- | --- |
+| T1 驱动能力门控：驱动未实现 `req_prepare_control`（NULL）时，`CMD_ACTION_CONTROL` 必须以失败结算（完成回调 `status != 0`），不得降级到 `req_prepare`/`req_encode`/`encode_request`/`encode_write`/`raw_io`。 | 控制请求提交后完成回调恰好一次；能力缺失路径不产生 `status=0`；mock 驱动的 prepare/encode/decode 计数恒为 0。 | 完成回调 `status`；`g_mock_prepare_calls` / `g_mock_encode_calls` / `g_mock_decode_calls`；`g_raw_io_calls`。 | 新增 `test_control_without_prepare_control_is_rejected`：回调非 0，三个 mock 计数与 raw_io 计数均为 0。 | 不改生产代码；不为 mock 协议新增注册入口。 |
+| T2 应答负例：表地址不符的 9C、控制码 0x94（写应答冒充控制应答）、末字节非 0x16、9C 且 L=1，全部结算失败；成功只属于地址匹配、控制码 9C、L=0、CS 与 0x16 都正确的应答。 | 任一负例都不产生 `status=0`；负例的失败来自应答校验（不是 2000 ms 超时）；每个负例线上请求帧恰好一帧且 raw_io 计数为 0。 | 完成回调 `status`；`g_raw_io_calls`；PTY 侧请求帧计数与 N1=0x1A。 | 新增四个用例各回调一次且 `status != 0`，raw_io 计数 0，请求帧计数 1；既有 9C/DC/坏 CS/超时四例保持绿。 | 不改 DLT645 帧格式；不放宽 9C 严格 L=0；不覆盖其它控制码族。 |
+| T3 回归：既有 9C 成功、DC 失败、坏 CS、无应答四例的行为与断言不变。 | 成功仍只由 9C 校验通过产生；`raw_io` 始终不承载控制。 | 同既有用例。 | `test_dcu_control_path` 9 例全绿。 | 不改变既有用例期望。 |
+| T4 守卫：变异“缺 `req_prepare_control` 即拒绝”分支，使控制落入读/写路径。 | 变异只中和门控，不引入崩溃；恢复前后源文件按字节还原。 | mutation runner 的 test rc。 | `DCU-D18-control-capability-gate` 变异后能力门控用例 rc=8（红），恢复后 rc=0（绿）。 | 不新增其它 mutation 行。 |
+| T5 证据：测试与 trace 可复核。 | 证据文件记录原始命令与输出；trace 指向实际合并点。 | `docs/evidence/DCU-D-18/tests.md`；`00-debt-register.md` D-18 行。 | `tests.md` 含 focused、mutation 红/绿、ASAN（或未跑原因）；D-18 行改为 merge `2ddf00af`（code `6590afe8`，evidence `docs/evidence/DCU-D-18/`）。 | 不跑全量 ctest；不改其它债务行。 |
+
+独立预期：负例帧由 `_reply` 按 DL/T 645-2007 7.13 手工组帧（地址、控制码、L、CS、
+结束符逐项可复核），期望值来自本规格而非实现输出。能力门控用例的红由 mutation
+证明：现状门控直接拒绝，用例必须绿；变异后请求落入 mock 的 `req_prepare`/`req_encode`，
+计数断言变红。
+
