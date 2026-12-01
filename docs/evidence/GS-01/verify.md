@@ -1,6 +1,6 @@
 # GS-01 验证证据：可写全局/静态状态只能位于 cmd/
 
-- 基线：`main@d498abd9`
+- 基线：`main@d498abd9`，评审时按要求 merge `09cb2384`（merge 提交 `bd4feaa5`，合并树 5841 路径）
 - 分支：`guard/global-state-placement`（worktree `/home/power/worktrees/global-state-guard`）
 - 结论：新增 `check_global_state_placement.py`，用编译产物段权限判定 `modules/`、`foundation/`、`adapters/` 的可写全局、静态变量与 TLS；现有 79 个登记为带理由豁免，陈旧条目即红。守卫 `--selftest` rc=0；D-43 构建上 live rc=0（296 对象、163 符号、79 个已知违规）；真实 `cc` 编译对象端到端拦截（TLS、`.rodata evil`、`__g_state` 均 rc=1，`.rodata` 与 `.data.rel.ro.local` 放行，`cmd/` 与 `tests/` 放行）；LTO 对象与重复对象充数均 rc=1；删一条豁免或加一条假豁免均 rc=1；CI parity rc=0。未跑全量构建。
 
@@ -32,7 +32,7 @@
 - `ci/scripts/run_guard_selftest.py:2318-2326`：`--selftest` 复放；live 需要构建，故不进 cheap live 列表。
 - `ci/scripts/run_arch_gates.sh:18` 与 `.github/workflows/ci.yml:188`：构建后门禁，两处同步。
 - `AGENTS.md:183`：规则到执行者表新增一行。
-- `docs/architecture/00-debt-register.md:31` 与 `ci/baseline/doc_ref_content.tsv`：新增 CI 行使 D-02 引用从 `ci.yml:328` 移到 `:329`，机械修正并重生成基线，哈希不变。
+- `docs/architecture/00-debt-register.md:31` 与 `ci/baseline/doc_ref_content.tsv`：CI 行插入使 D-02 引用从 `ci.yml:328` 移到 `:336`（本单 +1 行，PLAT-21 合并 +7 行），机械修正并重生成基线，哈希不变。
 
 ## 3. 判定口径与实测
 
@@ -159,6 +159,36 @@ $ python3 ci/scripts/run_guard_selftest.py
 🎉 All architecture guards, refutation tests, and live codebase checks PASSED successfully!
 selftest_rc=0（411 条 [PASS]/LIVE_PASS）
 ```
+
+### 4.8 合并 `09cb2384` 后
+
+```text
+$ git log --oneline -1
+bd4feaa5 Merge commit '09cb2384' into guard/global-state-placement
+$ git ls-tree -r HEAD --name-only | wc -l
+5841
+$ python3 ci/scripts/check_head_tree_completeness.py --root .
+✅ [HEAD_TREE] HEAD tree has 5841 path(s); AGENTS.md and all required directories are present.
+$ python3 ci/scripts/check_ci_gate_parity.py --root .
+✅ [CI_GATE_PARITY] local runner matches CI (24 arch gates, 4 formal gates)
+$ python3 ci/scripts/check_doc_ref_content.py --root .
+✅ [DOC_REF_CONTENT] 466 reference(s) match the baseline content
+```
+
+合并后 `ENABLE_WEB_BUILD` 位于 `ci.yml:336`（PLAT-21 的 7 行加本单的 1 行）。D-02 引用与基线按实际行号 336 对齐，哈希不变。
+
+合并后按 operator 要求不重跑全量套件（太慢）。合并只做两边条目的并集，聚焦检查全部通过：
+
+```text
+$ python3 ci/scripts/check_global_state_placement.py --selftest   # rc=0
+$ python3 ci/scripts/check_head_tree_completeness.py --selftest   # rc=0
+$ python3 ci/scripts/check_head_tree_completeness.py --root .     # rc=0（5841 路径）
+$ python3 ci/scripts/check_ci_gate_parity.py --root .             # rc=0（24 arch gates）
+$ python3 ci/scripts/check_doc_references.py --root .             # rc=0
+$ python3 ci/scripts/check_doc_ref_content.py --root .            # rc=0（466 条）
+```
+
+全量套件的 411 条 PASS 来自合并前 tip `4cf10787`（4.7）。按 AGENTS.md 的合入门禁，全量 `run_guard_selftest.py` 由 verifier 在合入后的 main 上跑。
 
 ## 5. 残余与限制
 
