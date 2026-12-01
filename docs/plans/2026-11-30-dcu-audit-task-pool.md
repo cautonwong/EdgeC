@@ -4,7 +4,7 @@
 状态（2026-12-01）：AUDIT-01/02/05 已合并 main `7a24cba4`；AUDIT-26 已拍板；AUDIT-03 已合并 main `dab83845`；AUDIT-04 已合并 main `e39d3494`（AUDIT 批完成）；D-33 已拍板（DCU/IEMS 双应用平台目标，不写代码）；D-62 已合并 main `97f20f8e`；D-20 已合并 main `a7fcd689`；D-18 已合并 main `2ddf00af`（feat/dcu 已同步 `5663f6d9`）；D-18-tests 补轮 `5663f6d9` 已合并 main `5663f6d9`；D-43 实现 `dcu/D-43-tables-impl` `09a4fca6`（已合 main `5663f6d9`；候选待 edgec 电池）；D-56 `dcu/D-56-tombstones` `e44c2be7`（已合 main `5663f6d9`；候选待 edgec 电池）。
 顺序：AUDIT-01 → AUDIT-05 → AUDIT-26 → AUDIT-02 → AUDIT-03 → AUDIT-04 → D-62 → D-20 → D-18 → D-43 → D-56。
 
-工作树与临时产物根（2026-12-01）：`/home/power/worktrees/`；`/tmp/dcu-*` 已迁移或删除，证据中的 `/tmp` 路径为历史。
+工作树与临时产物根（2026-12-01）：`/home/power/worktrees/`；build 目录 `/var/tmp/edgec-build/<worktree-name>`（本地 overlayfs，不在 9p worktree 内构建）；`/tmp/dcu-*` 已迁移或删除，证据中的 `/tmp` 路径为历史。
 
 AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_appconn.c`，属串行冲突域，按顺序执行，不并行。若要并行，先抽一个只改对象模型/ACL 的共享接线单。
 
