@@ -1,0 +1,6 @@
+{
+  "version": "2.0",
+  "policy": "ZERO_EXEMPTIONS",
+  "description": "Zero-Exemptions Policy (AEP-792 / Issue #346). All architectural exemptions have been permanently abolished. Any entry in 'exemptions' will trigger strict CI failure.",
+  "exemptions": []
+}

@@ -1,0 +1,50 @@
+{
+  "version": "1.0",
+  "dependencies": [
+    {
+      "name": "cjson",
+      "version": "1.7.18",
+      "commit_sha": "4a4b49749eb403759a2a7a4cfd29c8e108149862",
+      "repository": "https://github.com/DaveGamble/cJSON",
+      "license": "MIT",
+      "artifacts": ["libcjson.a"],
+      "verified": true
+    },
+    {
+      "name": "libuv",
+      "version": "1.48.0",
+      "commit_sha": "d040a454d68e1ee540989f66bb6b3d95eb1dfba3",
+      "repository": "https://github.com/libuv/libuv",
+      "license": "MIT",
+      "artifacts": ["libuv.a"],
+      "verified": true
+    },
+    {
+      "name": "zlog",
+      "version": "1.2.16",
+      "commit_sha": "7f8b958c2794c1a5bdf3b9df7285ea658ff9025e",
+      "repository": "https://github.com/HardySimpson/zlog",
+      "license": "LGPL-2.1",
+      "artifacts": ["libzlog.so"],
+      "verified": true
+    },
+    {
+      "name": "cmocka",
+      "version": "2.0.1",
+      "commit_sha": "944dacb80f276e5816eddc6eb79ab86d48f0b3de",
+      "repository": "https://gitlab.com/cmocka/cmocka",
+      "license": "Apache-2.0",
+      "artifacts": ["libcmocka.a"],
+      "verified": true
+    },
+    {
+      "name": "cyclonedds",
+      "version": "11.0.1",
+      "commit_sha": "e54e991f75a3e67f8e628da3171122e36ea5b872",
+      "repository": "https://github.com/eclipse-cyclonedds/cyclonedds",
+      "license": "EPL-2.0",
+      "artifacts": ["libddsc.so"],
+      "verified": true
+    }
+  ]
+}

@@ -1,0 +1,573 @@
+name: EdgeOS CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "main", "develop", "feature/*" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: write
+  packages: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  # ==========================================
+  # Job 1: Build & Unit Test (Matrix with ASan/TSan)
+  # ==========================================
+  build-and-test:
+    name: Build & Test (${{ matrix.config.target }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - { target: x86_64, cc: gcc, cxx: g++, cmake_args: "-DCOVERAGE=ON", run_tests: true }
+          - { target: x86_64_asan, cc: gcc, cxx: g++, cmake_args: "-DENABLE_ASAN=ON", run_tests: true }
+          - { target: x86_64_tsan, cc: gcc, cxx: g++, cmake_args: "-DENABLE_TSAN=ON", run_tests: true }
+          - { target: x86_64_ubsan, cc: gcc, cxx: g++, cmake_args: "-DENABLE_UBSAN=ON", run_tests: true }
+          # #416: optional distributed backends compiled out must still link.
+          - { target: x86_64_trimmed, cc: gcc, cxx: g++, cmake_args: "-DCONF_FILE=${GITHUB_WORKSPACE}/ci/prj_trimmed.conf", run_tests: false }
+          - { target: arm64, cc: aarch64-linux-gnu-gcc, cxx: aarch64-linux-gnu-g++, cmake_args: "-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake", run_tests: false }
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup Go Environment
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.24'
+          cache: true
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          # mosquitto：test_mqtt_subscribe 要真跑 MQTT 集成。没有它这条用例只能跳过，
+          # 而跳过等于永远没人验（cmocka 的 group setup 返回非 0 还会被判成失败）。
+          sudo apt-get install -y cmake ninja-build clang-tidy lcov valgrind libssl-dev mosquitto
+          if [ "${{ matrix.config.target }}" == "arm64" ]; then
+            sudo dpkg --add-architecture arm64
+            echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports/ jammy main restricted universe multiverse" | sudo tee /etc/apt/sources.list.d/arm64.list
+            echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports/ jammy-updates main restricted universe multiverse" | sudo tee -a /etc/apt/sources.list.d/arm64.list
+            echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports/ jammy-security main restricted universe multiverse" | sudo tee -a /etc/apt/sources.list.d/arm64.list
+            sudo sed -i 's/^deb /deb [arch=amd64] /' /etc/apt/sources.list || true
+            if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+              sudo sed -i 's/^Architectures:.*/Architectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources || true
+            fi
+            sudo apt-get update
+            sudo apt-get install -y libssl-dev:arm64 gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+          fi
+
+
+
+      - name: Configure & Build
+        shell: bash
+        run: |
+          # pipefail keeps a failed compile from being masked by tee.
+          set -o pipefail
+          mkdir build && cd build
+          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ${{ matrix.config.cmake_args }}
+          cmake --build . -j$(nproc) 2>&1 | tee build.log
+
+      - name: Check Build Warnings (x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        run: python3 ci/scripts/check_build_warnings.py --log build/build.log --root .
+
+      - name: GCC Static Analyzer (x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        run: python3 ci/scripts/run_fanalyzer.py --build-dir build --jobs 4
+
+      - name: Relax ASLR entropy for TSAN (x86_64_tsan only)
+        if: matrix.config.target == 'x86_64_tsan'
+        run: |
+          # TSAN maps a fixed shadow layout that collides with 32-bit mmap
+          # randomization on Linux 6.6+. Runners allow sudo, so lower the
+          # entropy to the documented compatible value instead of skipping
+          # the sanitizer.
+          if [ -e /proc/sys/vm/mmap_rnd_bits ]; then sudo sysctl -w vm.mmap_rnd_bits=28; fi
+
+      - name: Run Tests (x86_64 only)
+        if: matrix.config.run_tests
+        run: |
+          export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
+          cd build && ctest --output-on-failure -E '^app_platform_e2e$'
+
+      - name: Parity Harness Gate (x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        run: |
+          cc -std=gnu11 -O2 -Wall -Wextra \
+            -o tools/migration/parity/edgec_target/edgec_modbus_target \
+            tools/migration/parity/edgec_target/edgec_modbus_target.c \
+            -Ifoundation/include -I.local/linux-x86_64/include \
+            build/foundation/libedge_codec.a build/foundation/libedge_netbuf.a \
+            .local/linux-x86_64/lib/libuv.a -lm --coverage
+          python3 tools/migration/parity/run_parity.py selftest
+
+      - name: Run Performance Gates (x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        run: |
+          # Wall-clock budgets run in their own step, with thresholds calibrated
+          # for shared runners (4x the local default). The default suite prints
+          # the numbers but does not fail on scheduler noise.
+          export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
+          cd build
+          EDGE_PERF_GATE=1 EDGE_PERF_P99_MS=20 EDGE_PERF_AVG_US=20 \
+            ctest -R '^(test_dcu_scale_benchmark|test_dds_shm_zerocopy_perf)$' --output-on-failure
+
+      - name: Run Privileged E2E (x86_64 only)
+        if: matrix.config.run_tests
+        run: |
+          export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
+          cd build
+          sudo -E env PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
+            ctest -R '^app_platform_e2e$' --output-on-failure
+
+
+      - name: Generate Code Coverage (x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        run: |
+          cd build
+          lcov --capture --directory . --output-file coverage.info --ignore-errors gcov,source
+          lcov --remove coverage.info '/usr/*' '*/tests/*' '*/third-party/*' --output-file coverage_clean.info --ignore-errors gcov,source
+          lcov --list coverage_clean.info || true
+          python3 "${{ github.workspace }}/ci/scripts/check_coverage.py" \
+            --info coverage_clean.info --root "${{ github.workspace }}"
+
+      - name: Run Go Unit Tests (x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        run: |
+          cd go && go test ./...
+
+      # 门禁即结论:红了就是不合格,不再静音。
+      # 曾经的 continue-on-error 已随 DCU/iEMS 转绿删除(PR #448)。
+      - name: Run Acceptance (test-platform)
+        if: matrix.config.target == 'x86_64'
+        timeout-minutes: 30
+        run: |
+          TP="${RUNNER_TEMP}/test-platform"
+          SHA="$(sed -n 's/^\([0-9a-f]\{7,40\}\)$/\1/p' acceptance/testplatform.sha | head -1)"
+          git clone --quiet "https://x-access-token:${{ github.token }}@github.com/cautonwong/test-platform.git" "$TP"
+          git -C "$TP" checkout --quiet "$SHA"
+          # 平台按源码布局跑：run.sh 自己会把 $TP/src 放进 PYTHONPATH，
+          # 所以**不需要** pip install 平台本身（它的后端也不支持可编辑安装）。
+          # 只补它声明为运行时依赖的两个包，再把平台路径交给 run.sh——
+          # 之前缺的就是 TESTPLATFORM，run.sh 找不到平台直接返回 4（平台错误）。
+          # 北向用例要用 paho-mqtt（平台的可选依赖组 mqtt）。只装 pytest/pyyaml 的话，
+          # iems_acceptance 的北向 3 条会因缺依赖失败，整轮判"未完成"。
+          python3 -m pip install --quiet "pytest>=8.0" "pyyaml>=6.0" "paho-mqtt>=1.6"
+          # smart_box 冒烟任务要用 Go 网关二进制。CI 上首次编译是冷的，
+          # 放在任务里编译会撞任务的启动超时（现象是 platform_error，不是产品不合格）。
+          (cd go && go build -o ../build/go-bin/smart-box-gateway ./cmd/smart-box-gateway)
+          TESTPLATFORM="$TP" ./acceptance/run.sh
+
+      # 门禁红了必须能回答"哪个产品、哪条用例、证据在哪":报告与证据都在
+      # reports/acceptance,不传上去就只能翻原始日志。
+      - name: Upload Acceptance Reports
+        if: always() && matrix.config.target == 'x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-reports
+          path: reports/acceptance
+          if-no-files-found: warn
+
+      - name: Run Architecture & Anti-Entropy Gates (x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # run_guard_selftest exercises every guard twice: on its refutation fixture
+          # (must reject) and on the live tree (must pass). Live failures compare
+          # against the shrink-only ledgers in ci/baseline/ (#411).
+          python3 ci/scripts/check_build_freshness.py --root . --build build
+          python3 ci/scripts/check_plaintext_secrets.py --root .
+          python3 ci/scripts/run_guard_selftest.py
+          python3 ci/scripts/run_mutation_guards.py --build build
+          python3 ci/scripts/check_architecture_graph.py --root . --compile-commands build/compile_commands.json
+          python3 ci/scripts/check_ci_gate_parity.py --root .
+          python3 ci/scripts/check_dcu_698_catalog.py --root .
+          python3 ci/scripts/check_protocol_id_isolation.py --root .
+          python3 ci/scripts/check_sbom.py --out build/sbom
+          python3 ci/scripts/check_component_budgets.py --root . --build build
+          python3 ci/scripts/check_resource_discipline.py --root .
+          ./ci/scripts/check_component_targets.sh build
+          ./scripts/check_no_old_src.sh
+          ./scripts/check_symbols_baseline.sh
+          STRICT_CORE_GATE=1 ./scripts/check_core_symbols.sh
+          STRICT_CORE_GATE=1 ./scripts/check_core_readonly.sh "${{ github.event.pull_request.base.sha || github.event.before }}"
+          ./scripts/check_binary_sizes.sh | tee build/size_report.txt
+          # Formal runs here non-strict so a runner without CBMC still executes
+          # the metadata guards; the dedicated formal job is strict.
+          ./ci/scripts/check_formal.sh ${FORMAL_STRICT:+--strict}
+          ./ci/scripts/check_formal_negative.sh ${FORMAL_STRICT:+--strict}
+          python3 ci/scripts/check_formal_sync.py --root .
+          python3 ci/scripts/check_formal_isolation.py --root .
+
+      - name: CI Log Diagnostics & Summary Analysis (Fast-DDS style)
+        if: always()
+        shell: bash
+        run: |
+          if [ -f build/Testing/Temporary/LastTest.log ]; then
+            python3 ci/scripts/ci_log_analyzer.py -i build/Testing/Temporary/LastTest.log -t "${{ matrix.config.target }}" > $GITHUB_STEP_SUMMARY || true
+          fi
+
+      - name: Generate Packages
+        if: matrix.config.target != 'x86_64_asan'
+        run: |
+          cd build && cpack -G TGZ && cpack -G DEB
+
+      - name: Upload Artifacts
+        if: matrix.config.target != 'x86_64_asan'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: edgeos-dist-${{ matrix.config.target }}
+          path: |
+            build/*.tar.gz
+            build/*.deb
+            build/size_report.txt
+            build/sbom/
+
+  # ==========================================
+  # Job: Formal Verification (CBMC 5.12 + TLC, PR only)
+  # ==========================================
+  formal:
+    name: Formal Verification (CBMC 5.12 + TLC 2026.11.15.002146)
+    runs-on: ubuntu-22.04
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install pinned CBMC 5.12
+        run: |
+          # The .deb hash pins the download; the gate re-hashes the installed
+          # binary so an env/PATH cbmc cannot substitute for it.
+          curl -fsSL -o "$RUNNER_TEMP/cbmc_5.12-5_amd64.deb" http://archive.ubuntu.com/ubuntu/pool/universe/c/cbmc/cbmc_5.12-5_amd64.deb
+          echo "be7e049151cacb7511ebff2003ebc5e2d0f761cf705b6773eee0837ead94155a  $RUNNER_TEMP/cbmc_5.12-5_amd64.deb" | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y "$RUNNER_TEMP/cbmc_5.12-5_amd64.deb" libuv1-dev
+
+      - name: Install pinned Java 17 for TLC
+        run: |
+          # The gate re-checks the Java major and the vendored jar hash, so a
+          # different JRE or jar on the runner cannot pass for the pin.
+          sudo apt-get update
+          sudo apt-get install -y openjdk-17-jre-headless
+          JAVA17=/usr/lib/jvm/java-17-openjdk-amd64/bin/java
+          echo "JAVA=$JAVA17" >> "$GITHUB_ENV"
+          echo "/usr/lib/jvm/java-17-openjdk-amd64/bin" >> "$GITHUB_PATH"
+          "$JAVA17" -version 2>&1 | tee "$RUNNER_TEMP/java-version.txt"
+          grep -Eq 'version "17\.' "$RUNNER_TEMP/java-version.txt"
+
+      - name: Run formal gates
+        run: |
+          ./ci/scripts/check_formal.sh --strict
+          ./ci/scripts/check_formal_negative.sh --strict
+          python3 ci/scripts/check_formal_sync.py --root .
+          python3 ci/scripts/check_formal_isolation.py --root .
+
+      - name: Upload formal logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: formal-logs
+          path: build/formal
+          if-no-files-found: warn
+
+  # ==========================================
+  # Job 2: Multi-Product Frontend E2E Matrix (Playwright)
+  # ==========================================
+  frontend-e2e:
+    name: Frontend E2E (${{ matrix.product }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [iems, dcu, smartbox]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
+
+      - name: Setup Python 3.12 for Contracts
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install System Dependencies & Playwright Browsers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+          cd web
+          npm ci || npm install
+          npx playwright install --with-deps chromium
+
+      - name: Compile Contracts & Generate Frontend Types
+        run: |
+          python3 -m pip install jinja2 pyyaml
+          mkdir -p build && cd build
+          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Debug -DENABLE_WEB_BUILD=ON
+          ninja generated_contracts || true
+
+      - name: Run Multi-Product E2E Tests (${{ matrix.product }})
+        run: |
+          cd web
+          npm run test:e2e:${{ matrix.product }}
+
+      - name: Upload Playwright Report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ matrix.product }}
+          path: web/playwright-report/
+          retention-days: 14
+
+  # ==========================================
+  # Job 2.5: WebUI Platform Acceptance (test-platform tests_web)
+  #
+  # 平台侧判据（授权语义：权限/能力/许可/CSRF/配置事务状态机）。
+  # 浏览器呈现由 frontend-e2e 覆盖，两边不重复。
+  # 之前这套用例合进了平台仓库但 CI 里没人跑 —— 等于没有结论。
+  # ==========================================
+  webui-acceptance:
+    name: WebUI Acceptance (test-platform)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Registry 生成用 tooling/cli.mjs，它依赖 js-yaml（来自 core/products 的 workspace 依赖，
+      # 靠 node_modules 提升拿到）。没装依赖时 node 直接 "Cannot find package 'js-yaml'"，
+      # 第一次跑这个作业就是这么红的。--ignore-scripts 避免顺带跑 playwright 的浏览器下载。
+      - name: Install web deps (registry tooling)
+        run: |
+          cd web
+          npm ci --ignore-scripts --no-audit --no-fund || npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Install platform runtime deps
+        run: python3 -m pip install --quiet "pytest>=8.0" "pyyaml>=6.0"
+
+      - name: Clone test-platform at pinned commit
+        run: |
+          TP="${RUNNER_TEMP}/test-platform"
+          SHA="$(sed -n 's/^\([0-9a-f]\{7,40\}\)$/\1/p' acceptance/testplatform.sha | head -1)"
+          git clone --quiet "https://x-access-token:${{ github.token }}@github.com/cautonwong/test-platform.git" "$TP"
+          git -C "$TP" checkout --quiet "$SHA"
+          echo "TESTPLATFORM=$TP" >> "$GITHUB_ENV"
+          echo "平台版本: $(git -C "$TP" rev-parse --short HEAD)（锁定 ${SHA:0:8}）"
+
+      # 红了必须能回答"哪条用例、为什么"：失败行同时变成 GitHub annotation
+      # （check-run annotations 走 API 可读，日志走 blob 存储不一定取得到）。
+      - name: Run WebUI acceptance
+        run: |
+          set +e
+          ./acceptance/run_webui.sh 2>&1 | tee webui-acceptance.log
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then
+            grep -E "^(FAILED|ERROR)|Error:|error:|缺 |找不到 " webui-acceptance.log | head -10 | while IFS= read -r line; do
+              echo "::error title=WebUI acceptance::$line"
+            done
+          fi
+          exit "$code"
+
+      - name: Upload WebUI evidence
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: webui-acceptance-evidence
+          path: |
+            reports/acceptance/webui/
+            webui-acceptance.log
+          retention-days: 14
+
+  # ==========================================
+  # Job 3: AI-Augmented Code Review & Quality Gate (Orchestrator)
+  # ==========================================
+  ai-code-review-gate:
+    name: AI Quality Gate & Orchestrator
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup System Linters & Python
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-tidy cppcheck python3-pip
+          pip3 install mcp
+          sudo ln -sf $(pwd)/scripts/ci/code_review_graph.py /usr/local/bin/code-review-graph
+
+      - name: Run Review Orchestration & Synthesize Report
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: "gemini-3.8-flash"
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          git diff --name-only origin/${{ github.base_ref || 'main' }}...HEAD > changed_files.txt || git diff --name-only HEAD~1...HEAD > changed_files.txt
+          python3 scripts/ci/code_review_graph.py build
+          PYTHONPATH=scripts/ci python3 scripts/ci/run_pure_mcp_orchestrator.py
+
+      - name: Render GitHub Step Summary
+        if: always()
+        run: |
+          if [ -f "final_report.md" ]; then
+            cat final_report.md >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Post PR Sticky Comment
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            if (!fs.existsSync('final_report.md')) return;
+            const content = fs.readFileSync('final_report.md', 'utf8');
+            const botTag = "<!-- AI_CODE_REVIEW_STICKY_BOT -->";
+            const fullBody = `${botTag}\n${content}`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body.includes(botTag));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body: fullBody
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: fullBody
+              });
+            }
+
+      - name: Quality Gate Status Enforcement
+        run: |
+          python3 -c '
+          import json, sys
+          with open("final_report.json") as f:
+              data = json.load(f)
+          p0 = data.get("summary", {}).get("P0", 0)
+          p1 = data.get("summary", {}).get("P1", 0)
+          print(f"::notice::AI 质量门禁指标: P0={p0}, P1={p1}")
+          if p0 > 0:
+              print(f"::error::质量门禁拦截：检测到 {p0} 个 P0 阻断级缺陷，禁止合并！")
+              sys.exit(1)
+          '
+
+  # ==========================================
+  # Job 4: Docker Build & Push
+  # ==========================================
+  docker-publish:
+    name: Build & Push Docker Image
+    needs: [build-and-test, frontend-e2e, ai-code-review-gate]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=sha
+
+      - name: Build and Push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile.prod
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ==========================================
+  # Job 4: GitHub Release
+  # ==========================================
+  release:
+    name: Create Release
+    needs: [build-and-test, frontend-e2e, ai-code-review-gate]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Prepare Release Assets
+        run: |
+          mkdir dist
+          find artifacts -name "*.tar.gz" -exec cp {} dist/ \;
+          find artifacts -name "*.deb" -exec cp {} dist/ \;
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,22 @@
+ ci/scripts/check_slave_engine_no_write_acl.py      |  77 ++
+ ci/scripts/run_guard_selftest.py                   |   9 +
+ docs/design/slave_plane_architecture.md            |  12 +-
+ docs/evidence/DCU-D-20/asan.log                    | 499 ++++++++++++
+ docs/evidence/DCU-D-20/build-freshness.log         |   1 +
+ docs/evidence/DCU-D-20/build-warnings.log          |   1 +
+ .../DCU-D-20/check_guard_path_independence.log     |   1 +
+ .../DCU-D-20/check_protocol_id_isolation.log       |   0
+ docs/evidence/DCU-D-20/doc-references.log          |   0
+ docs/evidence/DCU-D-20/focused.log                 |  23 +
+ docs/evidence/DCU-D-20/guard.log                   |  13 +
+ docs/evidence/DCU-D-20/guard_selftest.log          | 429 ++++++++++
+ docs/evidence/DCU-D-20/red.log                     |  14 +
+ docs/evidence/DCU-D-20/runtime.log                 |  38 +
+ docs/evidence/DCU-D-20/spec.md                     | 132 +++
+ docs/evidence/DCU-D-20/srp.log                     |   1 +
+ docs/evidence/DCU-D-20/tests.log                   | 889 +++++++++++++++++++++
+ modules/edge_io/src/engines/slave_engine.c         |  15 +-
+ .../modules/edge_io/src/engines/slave_engine.c     |  20 +
+ .../modules/edge_io/src/engines/slave_engine.c     |  15 +
+ tests/test_driver_dlt698.c                         |  42 +
+ 21 files changed, 2211 insertions(+), 20 deletions(-)

@@ -1,0 +1,23 @@
+Test project /tmp/dcu-D20-acl/build
+    Start 112: test_driver_dlt698
+1/4 Test #112: test_driver_dlt698 ...............   Passed    5.11 sec
+    Start 241: test_bus_orchestrator
+2/4 Test #241: test_bus_orchestrator ............   Passed    0.00 sec
+    Start 242: test_protocol_loopback
+3/4 Test #242: test_protocol_loopback ...........   Passed    0.00 sec
+    Start 318: test_dx_scaffolding
+4/4 Test #318: test_dx_scaffolding ..............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   5.12 sec
+
+# CMOCKA_TEST_FILTER=test_slave_set_acl_unavailable_is_denied ./build/tests/test_driver_dlt698
+[==========] tests: Running 1 test(s).
+[ RUN      ] test_slave_set_acl_unavailable_is_denied
+[NETBUF][INFO] NetBufPool 0x7ffc127b4630: Ref (1 -> 2)
+[NETBUF][INFO] NetBufPool 0x7ffc127b4630: Unref (2 -> 1)
+[NETBUF][INFO] NetBufPool 0x7ffc127b4630: Unref (1 -> 0)
+[       OK ] test_slave_set_acl_unavailable_is_denied
+[==========] tests: 1 test(s) run.
+[  PASSED  ] 1 test(s).

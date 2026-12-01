@@ -1,0 +1,6 @@
+{
+  "family": "ems",
+  "mode": "check",
+  "out": "../../../../tools/migration/golden/ems_ev_phase",
+  "description": "c19 EV phase ems keys convert to the pinned golden"
+}

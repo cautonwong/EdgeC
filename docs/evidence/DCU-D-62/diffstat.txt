@@ -1,0 +1,28 @@
+ ci/mutation_guards.tsv                             |   1 +
+ cmd/dcu/dcu_698_class_acq.c                        |  25 +-
+ docs/architecture/00-debt-register.md              |   2 +-
+ docs/architecture/06-product-domains.md            |   2 +-
+ docs/architecture/08-quality-and-gates.md          |   2 +-
+ docs/evidence/DCU-D-62/asan.log                    |  39 +
+ docs/evidence/DCU-D-62/build-freshness.log         |   1 +
+ docs/evidence/DCU-D-62/build-warnings.log          |   1 +
+ .../evidence/DCU-D-62/check_component_boundary.log |   1 +
+ docs/evidence/DCU-D-62/check_composition_root.log  |   1 +
+ docs/evidence/DCU-D-62/check_dcu_698_catalog.log   |   1 +
+ .../DCU-D-62/check_guard_path_independence.log     |   1 +
+ docs/evidence/DCU-D-62/check_plane_isolation.log   |   1 +
+ .../DCU-D-62/check_protocol_id_isolation.log       |   0
+ docs/evidence/DCU-D-62/comments.md                 |  20 +
+ docs/evidence/DCU-D-62/doc-references.log          |   0
+ docs/evidence/DCU-D-62/fanalyzer.log               |   1 +
+ docs/evidence/DCU-D-62/focused.log                 |   5 +
+ docs/evidence/DCU-D-62/mutation.log                |  10 +
+ docs/evidence/DCU-D-62/red.log                     |  15 +
+ docs/evidence/DCU-D-62/runtime.log                 |  38 +
+ docs/evidence/DCU-D-62/spec.md                     |  61 ++
+ docs/evidence/DCU-D-62/srp.log                     |   1 +
+ docs/evidence/DCU-D-62/summary.md                  |  55 ++
+ docs/evidence/DCU-D-62/tests.log                   | 887 +++++++++++++++++++++
+ tests/CMakeLists.txt                               |   2 +
+ tests/test_dcu_698_archive.c                       |  74 ++
+ 27 files changed, 1236 insertions(+), 11 deletions(-)

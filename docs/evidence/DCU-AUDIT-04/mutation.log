@@ -1,0 +1,30 @@
+=== Mutation guards: 1 entries, build /tmp/dcu-AUDIT-04/build ===
+
+[MUTATION] DCU-AUDIT-04-m3-preserves-group-config (cmd/dcu/dcu_698_object_model.c)
+  [mutate] cmd/dcu/dcu_698_object_model.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_object_model.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-AUDIT-04-m3-preserves-group-config: red under mutation (rc=8), green after restore
+
+✅ [MUTATION_GUARDS] 1/1 guards sensitive, build refreshed
+=== Mutation guards: 1 entries, build /tmp/dcu-AUDIT-04/build ===
+
+[MUTATION] DCU-AUDIT-04-m5-event-clear (cmd/dcu/dcu_698_object_model.c)
+  [mutate] cmd/dcu/dcu_698_object_model.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_object_model.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-AUDIT-04-m5-event-clear: red under mutation (rc=8), green after restore
+
+✅ [MUTATION_GUARDS] 1/1 guards sensitive, build refreshed
+=== Mutation guards: 1 entries, build /tmp/dcu-AUDIT-04/build ===
+
+[MUTATION] DCU-AUDIT-04-a5-a6-swap (cmd/dcu/dcu_698_devmgr.c)
+  [mutate] cmd/dcu/dcu_698_devmgr.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_devmgr.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-AUDIT-04-a5-a6-swap: red under mutation (rc=8), green after restore
+
+✅ [MUTATION_GUARDS] 1/1 guards sensitive, build refreshed

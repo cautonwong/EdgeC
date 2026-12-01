@@ -1,0 +1,39 @@
+=== ctest (ASAN, add_edge_test env detect_leaks=0) ===
+Test project /tmp/dcu-D62-addr/build-asan
+    Start  12: test_dlt645_control
+1/4 Test  #12: test_dlt645_control ..............   Passed    0.05 sec
+    Start  30: test_dcu_698_archive
+2/4 Test  #30: test_dcu_698_archive .............   Passed    3.68 sec
+    Start 111: test_driver_dlt645
+3/4 Test #111: test_driver_dlt645 ...............   Passed    0.02 sec
+    Start 204: test_dcu_poller
+4/4 Test #204: test_dcu_poller ..................   Passed    0.54 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   4.32 sec
+
+=== direct test_dcu_698_archive (ASAN_OPTIONS=detect_leaks=1:halt_on_error=1) ===
+[==========] tests: Running 10 test(s).
+[ RUN      ] test_add_delete_clear_round_trip
+[       OK ] test_add_delete_clear_round_trip
+[ RUN      ] test_add_batch_is_all_or_nothing
+[       OK ] test_add_batch_is_all_or_nothing
+[ RUN      ] test_update_and_delete_forms
+[       OK ] test_update_and_delete_forms
+[ RUN      ] test_645_addr_table_follows_archive_delete
+[       OK ] test_645_addr_table_follows_archive_delete
+[ RUN      ] test_add_without_persistence_is_refused
+[       OK ] test_add_without_persistence_is_refused
+[ RUN      ] test_decode_add_param_from_axdr
+[       OK ] test_decode_add_param_from_axdr
+[ RUN      ] test_load_assigns_config_seq_from_one
+[       OK ] test_load_assigns_config_seq_from_one
+[ RUN      ] test_archive_array_carries_added_unit
+[       OK ] test_archive_array_carries_added_unit
+[ RUN      ] test_update_basic_save_failure_rolls_back
+[       OK ] test_update_basic_save_failure_rolls_back
+[ RUN      ] test_update_extended_save_failure_rolls_back
+[       OK ] test_update_extended_save_failure_rolls_back
+[==========] tests: 10 test(s) run.
+[  PASSED  ] 10 test(s).

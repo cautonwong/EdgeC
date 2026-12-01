@@ -1,0 +1,12 @@
+{
+  "version": "1.0",
+  "dependencies": [
+    {
+      "name": "libfoo",
+      "version": "1.0",
+      "license": "MIT",
+      "repository": "https://example.com/libfoo",
+      "artifacts": ["libfoo.a"]
+    }
+  ]
+}

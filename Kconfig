@@ -1,0 +1,14 @@
+mainmenu "EdgeC Industrial SDK Configuration"
+
+config EDGEC_TIER
+    string "SDK Tier Level"
+    default "ENTERPRISE"
+    help
+      Basic | Professional | Enterprise. This controls the default feature set.
+
+# Source distributed Kconfigs (Zephyr style)
+source "modules/edge_core/Kconfig"
+source "modules/edge_infra/Kconfig"
+source "foundation/Kconfig"
+source "modules/edge_stream/Kconfig"
+source "modules/edge_io/Kconfig"
