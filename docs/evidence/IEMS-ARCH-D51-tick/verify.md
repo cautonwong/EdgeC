@@ -21,7 +21,8 @@ VERIFIED（focused 范围）。产品 100 ms observe timer 每拍调用一次
 B1 点表未到，`s_fire_input_tags` 全 0，live tick 按构造恒不 trip；消防功能未闭环。
 D-51 状态记为【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】。
 
-本轮只跑 focused 构建与 ctest、五项守卫和 6 条变异；全量电池、arch/formal、
+本轮只跑 focused 构建与 ctest、五项守卫、6 条手工变异和 1 条登记进
+`ci/mutation_guards.tsv` 的 `IEMS-D51-tick-trip`；全量电池、arch/formal、
 fanalyzer、live 由 verifier 复核。
 
 ## v3 语义依据
@@ -169,6 +170,18 @@ $ rg -n 'release_countdown_ms|dt_clamped|IEMS_FIRE_RELEASE_DELAY_MS' cmd tests
 | M6 要求全部 valid 才 trip | `RED rc=8` | `test_tick_valid_danger_wins_over_missing_inputs`: `fire.is_pcs_emergency_stop is not true` |
 | 恢复原实现 | `GREEN rc=0` | 无失败行；恢复构建与 ctest 日志 `/tmp/d51v3-mut-restore-{build,run}.log` |
 
+### 登记进 manifest 的变异
+
+`ci/mutation_guards.tsv` 新增 `IEMS-D51-tick-trip`，find 为
+`fire->is_pcs_emergency_stop = danger != 0u;`，replace 为
+`fire->is_pcs_emergency_stop = false;`，目标 `test_iems_fire_interlock_tick`。
+
+命令：`python3 ci/scripts/run_mutation_guards.py --build build --only IEMS-D51-tick-trip`
+
+结果：`[mutated] build rc=0, test rc=8`；`[restore] original bytes and hash verified`；
+`[restored] build rc=0, test rc=0`；`1/1 guards sensitive`，runner rc=0。
+日志 `/tmp/d51v3-mutation-guard.log`。
+
 ## 独立预期（来自规格，不来自实现输出）
 
 1. 20 位掩码 = `(1u << 20) - 1 = 0x000FFFFF`。
@@ -191,8 +204,9 @@ $ rg -n 'release_countdown_ms|dt_clamped|IEMS_FIRE_RELEASE_DELAY_MS' cmd tests
   是否要安全态锁存；当前无执行器，风险为零。
 - 传感器在火情中失效时 trip 会丢失，需现场评估。
 - 最坏检测时延 4.1 s（采集 1 s + 新鲜度 3 s + tick 100 ms）在 B1 未到时没有真实输入，不成立。
-- 全量 ctest 电池、arch gates、formal、fanalyzer、guard selftest、变异 manifest、
-  live 未在本单运行，由 verifier 在合并前复核。
+- 全量 ctest 电池、arch gates、formal、fanalyzer、guard selftest 与 mutation manifest
+  的全量运行未在本单运行；本单只跑了 `IEMS-D51-tick-trip` 一条 manifest 变异。
+  live 由 verifier 复核。
 - live 未在本单启动；live 日志与现场总线状态不在本轮证据内。
 
 ## 偏差与备注
