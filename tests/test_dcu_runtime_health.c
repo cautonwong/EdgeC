@@ -99,7 +99,10 @@ typedef struct {
     bool trip;
 } recorded_control_t;
 
-static int record_control(void *ctx, const char *meter_addr, uint16_t control_oi, bool trip) {
+static int record_control(void *ctx, const char *meter_addr, uint16_t control_oi, bool trip,
+                          dcu_control_done_cb done, void *user_data) {
+    (void)done;
+    (void)user_data;
     recorded_control_t *rec = (recorded_control_t *)ctx;
     rec->calls++;
     snprintf(rec->meter_addr, sizeof(rec->meter_addr), "%s", meter_addr);

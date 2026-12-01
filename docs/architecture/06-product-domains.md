@@ -44,13 +44,13 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 
 ### 遥测点
 
-电表档案在 SQLite（`cmd/dcu/dcu_inventory.h:104-179`）。云端 metric 名在 `cmd/dcu/dcu_698_var.c:36`。继电器 OAD 到表地址与 DO 通道的映射在 `cmd/dcu/dcu_relay_map.h:22`、`:33`，默认空，只能通过 API 或测试填充（`cmd/dcu/dcu_node.c:476`、`:495`）。
+电表档案在 SQLite（`cmd/dcu/dcu_inventory.h:104-179`）。云端 metric 名在 `cmd/dcu/dcu_698_var.c:36`。继电器 OAD 到表地址与 DO 通道的映射在 `cmd/dcu/dcu_relay_map.h:22`、`:33`，默认空，只能通过 API 或测试填充（`cmd/dcu/dcu_node.c:499`、`:505`）。
 
 ### 不变量
 
 | 不变量 | 执行位置 | 状态 |
 |---|---|---|
-| 遥控必须先在线、再查 OI 白名单、再交帧 | `cmd/dcu/dcu_node.c:694-760` | 演示路径成立 |
+| 遥控必须先在线、再查 OI 白名单、再交帧 | `cmd/dcu/dcu_node.c:698-750` | 演示路径成立 |
 | OI 8000 遥控 ACTION 不得静默成功 | `cmd/dcu/dcu_698_class_control.c:33-62` | 成立，OI 8000 全部拒绝；其他 ACTION 已接线 |
 | SOE 顺序与快照一致 | `cmd/dcu/dcu_soe_event_engine.c:15-50` | 环形缓冲成立；活动计数未按 OAD 或地址建键 |
 | 线损 = 供入减供出 | `cmd/dcu/dcu_topology_lineloss.c:88-104` | 算法成立，产品不运行 |

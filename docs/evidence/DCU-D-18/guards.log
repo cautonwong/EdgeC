@@ -1,0 +1,26 @@
+== check_protocol_id_isolation.py
+rc=0
+== check_no_dynamic_memory.py
+✅ [ZERO_DYNAMIC_MEMORY_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+rc=0
+== check_strncpy_bounds.py
+✅ [STRNCPY_BOUNDS_GUARD] No violations.
+rc=0
+== check_alloc_null.py
+✅ [ALLOC_NULL_GUARD] No violations.
+rc=0
+== check_resource_discipline.py
+✅ [RESOURCE_DISCIPLINE] clean: getenv_calls=0, heap_calls=176, thread_creations=0
+rc=0
+== check_stack_usage.py
+✅ [STACK_USAGE_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+rc=0
+== check_plane_isolation.py
+✅ [PLANE_ISOLATION_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+rc=0
+== check_composition_root.py
+✅ [COMPOSITION_ROOT_GUARD] No new violations. 0 tracked debt item(s) remain pinned.
+rc=0
+== check_component_boundary.py
+✅ [COMPONENT_BOUNDARY_GUARD] clean. Baseline owners: none
+rc=0
