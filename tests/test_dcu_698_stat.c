@@ -680,6 +680,31 @@ static void test_class15_count_zero_and_window_switch(void **state) {
     assert_int_equal(avg_x100, 0);
 }
 
+static void test_class15_window_unit_and_ti_ignored(void **state) {
+    (void)state;
+    uint8_t p[32];
+    dcu_stat_op_t op;
+    size_t len;
+
+    /* 2112 日平均：window = cycles × 86400，TI 不参与。 */
+    len = _encode_m3_c15_16(p, 0x20000200u, 2, 1, 5);
+    assert_int_equal(dcu_698_stat_decode_op(0x2112, 3, p, len, &op), 0);
+    assert_int_equal(op.period_s, 172800u);
+
+    /* 2114 年平均：window = 365d。 */
+    len = _encode_m3_c15_16(p, 0x20000200u, 1, 1, 15);
+    assert_int_equal(dcu_698_stat_decode_op(0x2114, 3, p, len, &op), 0);
+    assert_int_equal(op.period_s, 31536000u);
+
+    /* 2110：TI 从 5s 变 15min，window 仍是 1 分钟。 */
+    len = _encode_m3_c15_16(p, 0x20000200u, 1, 0, 5);
+    assert_int_equal(dcu_698_stat_decode_op(0x2110, 3, p, len, &op), 0);
+    assert_int_equal(op.period_s, 60u);
+    len = _encode_m3_c15_16(p, 0x20000200u, 1, 1, 15);
+    assert_int_equal(dcu_698_stat_decode_op(0x2110, 3, p, len, &op), 0);
+    assert_int_equal(op.period_s, 60u);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_stat_unconfigured_returns_empty_array, setup_stat,
@@ -698,6 +723,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_class15_timestamp_rollback, setup_stat, teardown_stat),
         cmocka_unit_test_setup_teardown(test_class15_bucket_gap, setup_stat, teardown_stat),
         cmocka_unit_test_setup_teardown(test_class15_count_zero_and_window_switch, setup_stat,
+                                        teardown_stat),
+        cmocka_unit_test_setup_teardown(test_class15_window_unit_and_ti_ignored, setup_stat,
                                         teardown_stat),
         cmocka_unit_test_setup_teardown(test_stat_reset_and_delete, setup_stat, teardown_stat),
         cmocka_unit_test_setup_teardown(test_stat_negative_and_capacity, setup_stat, teardown_stat),

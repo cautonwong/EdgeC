@@ -3,7 +3,7 @@
 - 分支：`dcu/AUDIT-06-stat-aggregation`
 - 合并：main `09cb2384`（PLAT-21）merge 进分支 → `0a063f70`，本证据提交在其上
 - 实现：`0a67298f`；红测试 `e0f39aaf`；mutation 行 `2e347d6a`；spec 修正 `127181e1`
-- 树：5841
+- 树：5848
 
 ## 红
 
@@ -34,3 +34,6 @@
 
 - 无自动窗口轮转（AUDIT-28）；连续不重置的饱和估算见 spec D6。
 - 既有三样本用例期望 66575/22192 保持不变。
+- O5 的 2112/2114 窗口映射与 TI 忽略已补 decode-only 用例
+  `test_class15_window_unit_and_ti_ignored`（2112 cycles=2 → 172800、2114 cycles=1 → 31536000、
+  2110 改 TI 仍 60s）。运行日志：`/home/power/worktrees/logs/dcu-AUDIT-06-decode.log`。
