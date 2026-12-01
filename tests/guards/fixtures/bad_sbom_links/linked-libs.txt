@@ -1,3 +1,0 @@
-libfoo.a
-libbar.so
-libmystery.a

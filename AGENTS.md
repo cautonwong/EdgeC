@@ -87,7 +87,7 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 
 ### 存储与全量验证窗口（2026-12-01 operator）
 
-- 存储：worktree 根 `/home/power/worktrees/<name>`；build 根 `/var/tmp/edgec-build/<name>`（每 worktree 唯一，合入或验收后删除）；日志 `/home/power/worktrees/logs`。禁止在 `/home/edge` 建 scratch/worktree，禁止写 `/tmp`；`/home/edge/EdgeC` 只做正常 git 操作。
+- 存储：worktree 根 `/home/power/worktrees/<name>`；build 根 `/tmp/edgec-build/<name>`（每 worktree 唯一，合入或验收后删除；`/tmp` 只用于该 build 根，其他 scratch 仍写 `/home/power/worktrees`）；日志 `/home/power/worktrees/logs`。禁止在 `/home/edge` 建 scratch/worktree；`/home/edge/EdgeC` 只做正常 git 操作。
 - 全量验证改为每 6 小时窗口一次：窗口内容为 clean Release build（默认与 `-DCOVERAGE=ON` 各一次）、全量 ctest（排除 `app_platform_e2e`）+ 特权 E2E（`sudo -E env PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 ctest -R '^app_platform_e2e$'`，与 ci.yml `Run Privileged E2E` 同参）、警告门、fanalyzer、`run_guard_selftest`、mutation manifest、arch/formal（`run_arch_gates.sh`）、SBOM/links、coverage、acceptance（有台架时）。窗口由 edgec-verifier 触发并串行执行（verifier 会话内 6 小时看门狗，load1<4 才启动）；窗口内其它会话避让构建。单任务只跑 focused 测试与相关守卫，不逐候选跑全量。日志写 `/home/power/worktrees/logs/full-ci/<UTC 时间戳>/`。
 
 ### 本仓库的确定性门禁（先查这些，别写文字规则）
@@ -114,7 +114,7 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 ---
 `iems-verifier`
 - 掌管`feat/iems`分支,是`iems-v3`迁移任务的唯一负责人/设计者,负责给`iems-dev`派活/调度,负责验证->验收(合并到`feat/iems`和清理)
-- 迁移输入 `/home/edge/migration/` 为只读（历史交接与既有任务池/WBS 允许原地维护，operator 例外）；不得在 `/home/edge` 新建文件，新任务产物写 `/home/power/worktrees/migration/`
+- 迁移输入 `/home/edge/migration/` 只读；现有任务池/WBS 的更新复制到 `/home/power/worktrees/migration/` 维护；不得在 `/home/edge` 新建或改写文件，新任务产物写 `/home/power/worktrees/migration/`
 - 派活`一任务一worktree`
 - 以`poteto-mode`的夜间模式持续调度,除非被喊停`收工`或者任务全部达成
 - 以/verify和/interrogate 验证
@@ -138,12 +138,12 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 ---
 `iems-dev`
 - `iems-verifier`的dev,遵守纪律和按照`poteto-mode`推进`iems-verifier`安排的任务
-- 在 `/home/power/worktrees/<name>` 以 worktree 工作（build 在 `/var/tmp/edgec-build/<name>`）,独立上下文,不能碰main和别的分支
+- 在 `/home/power/worktrees/<name>` 以 worktree 工作（build 在 `/tmp/edgec-build/<name>`）,独立上下文,不能碰main和别的分支
 
 ---
 `dcu-dev`
 - `dcu-verifier`的dev,遵守纪律和按照`poteto-mode`推进`dcu-verifier`安排的任务
-- 在 `/home/power/worktrees/<name>` 以 worktree 工作（build 在 `/var/tmp/edgec-build/<name>`）,独立上下文,不能碰main和别的分支
+- 在 `/home/power/worktrees/<name>` 以 worktree 工作（build 在 `/tmp/edgec-build/<name>`）,独立上下文,不能碰main和别的分支
 
 ## 收工流程
 

@@ -1,1 +1,0 @@
-"fixture template root\n"

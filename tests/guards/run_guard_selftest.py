@@ -1,1 +1,0 @@
-../../ci/scripts/run_guard_selftest.py

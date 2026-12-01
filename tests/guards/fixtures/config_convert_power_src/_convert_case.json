@@ -1,6 +1,0 @@
-{
-  "family": "ems",
-  "mode": "check",
-  "out": "../../../../tools/migration/golden/ems_power",
-  "description": "c17 power-envelope ems keys convert to the pinned golden"
-}

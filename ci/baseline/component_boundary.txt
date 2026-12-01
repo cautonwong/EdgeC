@@ -1,2 +1,0 @@
-# Shrink-only component owner ledger. Adding an owner is a review decision.
-# Format: <component>|<owner>
