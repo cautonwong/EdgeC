@@ -142,6 +142,18 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 依赖 | 无 |
 | 来源 | `docs/architecture/00-debt-register.md` D-56；`docs/architecture/09-architecture-refactor-proposal.md` 阶段 1 |
 
+## AUDIT-07 未采样统计无效时标
+
+| 字段 | 内容 |
+| --- | --- |
+| 标题 | 无样本统计编码表 49 非法 date_time_s（年 FFFF、其余 FF），不再写全零 |
+| 类型 | bug |
+| 证据 | `cmd/dcu/dcu_698_stat.c:124-132`；标准 `docs/698_parsed.md:2218-2220`（year=FFFFH，其余=FFH）；对照 `cmd/dcu/dcu_698_class_event.c:132-137` |
+| 验收谓词 | 无样本统计编码 `1C FF FF FF FF FF FF FF`；有样本仍编码公历时标；新增正反用例与 mutation 红/绿 |
+| 非目标 | 不改统计累加与编码宽度（AUDIT-06 另单）；不改事件时标语义 |
+| 依赖 | 无 |
+| 来源 | 审计 §4 P1-2；计划 §12.8 AUDIT-07 |
+
 ## D-33 应用平台目标（decision recorded）
 
 | 字段 | 内容 |
