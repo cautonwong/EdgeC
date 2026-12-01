@@ -540,6 +540,30 @@ TEST_MATRIX = [
         "expect_bad": "list of non-empty strings"
     },
     {
+        "guard_name": "check_doc_ref_content.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_drift"),
+        "arg_flag": "--root",
+        "expect_bad": "content changed since baseline"
+    },
+    {
+        "guard_name": "check_doc_ref_content.py (missing target)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_missing"),
+        "arg_flag": "--root",
+        "expect_bad": "行号越界"
+    },
+    {
+        "guard_name": "check_doc_ref_content.py (stale baseline)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_stale"),
+        "arg_flag": "--root",
+        "expect_bad": "stale baseline entry"
+    },
+    {
         "guard_name": "check_python_lock.py",
         "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
