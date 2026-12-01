@@ -1,0 +1,3 @@
+libfoo==beta1 \
+    --hash=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    # via -r requirements.txt
