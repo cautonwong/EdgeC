@@ -3,7 +3,7 @@
 原分支 `worktree-P5-03e-A1`（worktree `/home/power/worktrees/a1-8005-rating`）已合入并清理；本 follow-up 在 `worktree-P5-03e-A1-followup` / `/home/power/worktrees/a1-followup`。
 规格见同目录 `spec.md`（五栏，权威）。本文件的期望值来自规格与 v3 源码，不是实现输出。
 
-最终状态：最终重放 `b5ea4cd5`，已合入 main `beda5c46`（tree 5877）；focused 15/15 绿，mutation manifest 65。
+最终状态：main `b6cfce16`（核心 merge `beda5c46` / code `b5ea4cd5`；follow-up merge `a6eccd71`）；focused 15/15 绿，mutation manifest 65。
 
 ## 1. 独立预期（不从实现反推）
 
