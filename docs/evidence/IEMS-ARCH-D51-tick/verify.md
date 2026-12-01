@@ -4,7 +4,7 @@
 - 规格：`/home/edge/migration/d51-fire-interlock-tick-2026-12-01.md`
 - 裁决：operator 2026-12-01 书面裁决采用 v3 立即 trip 语义，取代 30 s 倒计时/释放版本；旧实现 tip `524a9d86` 不合并
 - 分支：`worktree-D51-tick`
-- worktree：`/tmp/iems-d51-tick/wt`
+- worktree：`/home/power/worktrees/d51-tick`（迁移自 `/tmp/iems-d51-tick/wt`；下方原始日志中的旧路径为当时输出）
 - 规格基线 main `1a5bb3e4`；本分支合并 main `2ddf00af`
 - 冻结测试：`2f7a5304`（本单未修改）
 - 实现 SHA：`f3e84f59`
