@@ -1,9 +1,9 @@
 # P5-03e-A1 验证证据：8005 合同、PCS 额定与符号
 
-分支 `worktree-P5-03e-A1`，worktree `/home/power/worktrees/a1-8005-rating`。
+原分支 `worktree-P5-03e-A1`（worktree `/home/power/worktrees/a1-8005-rating`）已合入并清理；本 follow-up 在 `worktree-P5-03e-A1-followup` / `/home/power/worktrees/a1-followup`。
 规格见同目录 `spec.md`（五栏，权威）。本文件的期望值来自规格与 v3 源码，不是实现输出。
 
-最终状态：main `dac261ca` 已合入（merge commit `ce562693`）；merge 后 focused 15/15 绿。
+最终状态：最终重放 `b5ea4cd5`，已合入 main `beda5c46`（tree 5877）；focused 15/15 绿，mutation manifest 65。
 
 ## 1. 独立预期（不从实现反推）
 
@@ -147,23 +147,20 @@ rc=0，5/5 red→green，日志 `/home/power/worktrees/logs/a1-8005-rating-final
 | `check_iems_command_egress.py --root .` | 0（9 allowed egress，无 bypass） | `/home/power/worktrees/logs/a1-8005-rating-egress-live-final.log` |
 | `check_build_warnings.py --log <green-rebuild+merged-build>` | 0（0 new violations） | `/home/power/worktrees/logs/a1-8005-rating-warnings-final-check.log` |
 | `check_doc_references.py --root .` | 0 | `/home/power/worktrees/logs/a1-8005-rating-docrefs-final.log` |
-| `check_doc_ref_content.py --root .` | 0（466 references match baseline） | `/home/power/worktrees/logs/a1-8005-rating-docrefcontent-final.log` |
-| `check_composition_root_budget.py` | 0（`cmd/iems/iems_app.c 620 -> 617`，shrink-only 提醒） | `/home/power/worktrees/logs/a1-8005-rating-comproot-budget-merged.log` |
+| `check_doc_ref_content.py --root .` | 0（464 references match baseline） | `/home/power/worktrees/logs/a1-8005-rating-docrefcontent-final.log` |
+| `check_composition_root_budget.py` | 0（`cmd/iems/iems_app.c 620 -> 613`，ledger 已收紧） | `/home/power/worktrees/logs/a1-8005-rating-comproot-budget-merged.log` |
 
 ## 8. 残余与开放决策
 
-1. **文档语义陈旧（先于本切片，未修）**：`docs/architecture/10-external-review-adoption.md:46` 的
-   `cmd/iems/iems_app.c:504` 在 `dac261ca` 指向 `return NULL;` 而不是 `stream_engine_start`（实际在
-   `:516`）；`docs/architecture/06-product-domains.md` 的 setter `:576` 在 `dac261ca` 指向
-   `iems_node_reset_watchdog_degrade`（setter 实际在其后）。本次按内容等值重定向（504→501、576→605），
-   保留原引用目标，不顺手改语义。建议 verifier 另立 docs 切片修正。
+1. **文档语义陈旧（本切片已修）**：`docs/architecture/10-external-review-adoption.md:46` 现指
+   `cmd/iems/iems_app.c:512`，即真实的 `stream_engine_start`；`docs/architecture/06-product-domains.md`
+   的 D-45 引用已改为 `cmd/iems/iems_app.c:390-587`。两者随重定向与 `--update-baseline` 一并更新。
 2. `docs/design/NORTHBOUND_ARCHITECTURE.md` 的 B-P1-1 引用 `cmd/iems/iems_app.c:276` 原指向被本切片
    删除的 `_load_pcs_settings`；已重定向到 `_setup_buses`（`:228`）。该文件不在 doc 守卫扫描范围内。
-3. handover addendum 需写入 `/home/power/worktrees/migration/iems-handover-2026-12-01.md` 的残余段；
-   该目录是另一个 worktree，本切片未写入。建议文本：
+3. handover addendum 已写入 `/home/power/worktrees/migration/iems-handover-2026-12-01.md`（§1/§4/§4.1/§7）。文本：
    `P5-03e-A1: PcsRatingKw = v3 cab_power x 柜数（100x5=500）为唯一额定来源；node boot 夹到 8005 max
    并计数；8005 ±500 与唯一 sink/shadow 发布点不变；内部正放负充、符号只在未来 v3 暴露边界反转一次。
    残余：Go catalog PCS_CONTROL 单位 W 未修（spec 非目标）；证据 docs/evidence/P5-03e-a1-8005-rating/。`
 4. Go catalog `PCS_CONTROL` 单位写 W、合同为 kW：spec 列为 out of scope。
 5. ASan、live 台架、全量 ctest、sanitizer、formal、`run_guard_selftest.py` 按 brief 留给 verifier 6h 窗口。
-6. `/tmp/edgec-build/a1-8005-rating` 保留到验收后删除；本切片未 push、未动 main。
+6. `/tmp/edgec-build/a1-8005-rating` 已随验收清理；本切片未 push。
