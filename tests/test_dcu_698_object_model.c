@@ -8,6 +8,7 @@
 #include "dcu_698_object_model.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_catalog_expected.h"
+#include "dcu_698_table_counts.h"
 #include "dcu_discovery.h"
 #include "dcu_inventory.h"
 #include "dcu_poller.h"
@@ -106,7 +107,7 @@ static void test_all_ois_resolvable_with_class_and_mask(void **state) {
     dcu_poller_t poller;
     init_model(&inv, &poller);
 
-    assert_int_equal(dcu_698_object_count(), 155);
+    assert_int_equal(dcu_698_object_count(), DCU_698_OBJECT_ROWS);
 
     for (size_t i = 0; i < sizeof(k_expected) / sizeof(k_expected[0]); i++) {
         const dcu_698_object_t *obj = dcu_698_find(k_expected[i].oi);

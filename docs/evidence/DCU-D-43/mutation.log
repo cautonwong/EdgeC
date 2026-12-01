@@ -1,0 +1,31 @@
+=== Mutation guards: 4 entries, build /tmp/dcu-D43-impl/build ===
+
+[MUTATION] DCU-D-43-extra-object (cmd/dcu/dcu_698_object_model.c)
+  [mutate] cmd/dcu/dcu_698_object_model.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_object_model.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-D-43-extra-object: red under mutation (rc=8), green after restore
+
+[MUTATION] DCU-D-43-missing-acl (cmd/dcu/dcu_698_appconn.c)
+  [mutate] cmd/dcu/dcu_698_appconn.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_appconn.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-D-43-missing-acl: red under mutation (rc=8), green after restore
+
+[MUTATION] DCU-D-43-acl-right-flip (cmd/dcu/dcu_698_appconn.c)
+  [mutate] cmd/dcu/dcu_698_appconn.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_appconn.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-D-43-acl-right-flip: red under mutation (rc=8), green after restore
+
+[MUTATION] DCU-D-43-param-oi-absent (cmd/dcu/dcu_698_param.h)
+  [mutate] cmd/dcu/dcu_698_param.h: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_param.h: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-D-43-param-oi-absent: red under mutation (rc=8), green after restore
+
+✅ [MUTATION_GUARDS] 4/4 guards sensitive, build refreshed

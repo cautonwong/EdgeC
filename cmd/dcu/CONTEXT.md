@@ -130,7 +130,7 @@ classDiagram
 | REPORT.notification / REPORT-Response | 已实现（活动连接周期轮询、单帧待确认防堆叠与超时解锁） | `adapters/io_drivers/src/driver_dlt698.c`（`dlt698_req_tick`、`DLT698_SVC_REPORT_RES`）、`cmd/dcu/dcu_698_report.c`（`dcu_698_report_next`） |
 | Class 20（`0x4400`）ACL | 已实现（`0x44000200` 对象列表为唯一权限源，未授权直接 DAR 3） | `cmd/dcu/dcu_698_appconn.c`（`dcu_698_appconn_object_list`、`dcu_698_appconn_resolve`）、`adapters/io_drivers/src/driver_dlt698.c`（`_acl_check`） |
 
-对象表在 `cmd/dcu/dcu_698_object_model.c`（**132** 行，含 11 个 Class 8 白名单参数 OI）；Class 20 ACL 在 `cmd/dcu/dcu_698_appconn.c` 广告 **126** 个对象（上限 `EDGE_SLAVE_ACL_MAX_OBJECTS = 224`，`0x4400` 作为对象表外例外特判）。类型化读取在 `cmd/dcu/dcu_698_var.c`，从站端口定义在 `foundation/include/edge_slave_plane.h`（详见 `docs/adr/0013-698-slave-axdr-port.md`、`docs/adr/0014-698-slave-record-port.md`、`docs/adr/0015-appconn-session-acl.md`、`docs/adr/0016-variable-value-shapes.md`、`docs/adr/0017-698-slave-report-port.md`）。
+对象表在 `cmd/dcu/dcu_698_object_model.c`（**155** 行，含 11 个 Class 8 白名单参数 OI）；Class 20 ACL 在 `cmd/dcu/dcu_698_appconn.c` 广告 **150** 个对象（上限 `EDGE_SLAVE_ACL_MAX_OBJECTS = 224`，`0x4400` 作为对象表外例外特判）。类型化读取在 `cmd/dcu/dcu_698_var.c`，从站端口定义在 `foundation/include/edge_slave_plane.h`（详见 `docs/adr/0013-698-slave-axdr-port.md`、`docs/adr/0014-698-slave-record-port.md`、`docs/adr/0015-appconn-session-acl.md`、`docs/adr/0016-variable-value-shapes.md`、`docs/adr/0017-698-slave-report-port.md`）。
 
 ### 4.3 CBMC 形式化证明
 
