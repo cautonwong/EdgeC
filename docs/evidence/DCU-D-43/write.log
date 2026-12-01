@@ -1,0 +1,17 @@
+# 1) 旧文档树上由声明头重写数字（R13 引用检查未通过，由下一提交的人工改写修正）
+$ python3 -I ci/scripts/check_dcu_698_table_counts.py --root . --write
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: wrote n=136 (want 155)
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: wrote n=136 (want 155)
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: wrote n=131 (want 150), h=120 (want 139)
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: wrote n=131 (want 150), b=6454 (want 7821), len_hi=0x83 (want 0x96)
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: wrote n=131 (want 150), b=6454 (want 7821), f=6476 (want 7843)
+[DCU_698_TABLE_COUNTS] cmd/dcu/CONTEXT.md: wrote n=132 (want 155)
+[DCU_698_TABLE_COUNTS] cmd/dcu/CONTEXT.md: wrote n=126 (want 150)
+[DCU_698_TABLE_COUNTS] docs/design/DOMAIN_CONTEXT_MAP.md: wrote n=132 (want 155), a=126 (want 150)
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: still claims there is no k_objects/g_objects cross-check
+[DCU_698_TABLE_COUNTS] docs/design/DCU_698_OBJECT_MODEL.md: does not reference check_dcu_698_table_counts.py
+
+# 2) 人工改写 R13 段落后重跑，幂等
+$ python3 -I ci/scripts/check_dcu_698_table_counts.py --root . --write   # after manual prose edits
+[DCU_698_TABLE_COUNTS] documents match tests/fixtures/dcu_698_table_counts.h
+rc=0
