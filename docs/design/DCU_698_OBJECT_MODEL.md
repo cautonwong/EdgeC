@@ -63,7 +63,7 @@ void *out/in)`；**不存在** `dcu_attr_read_fn` / `dcu_axdr_buf_t` 之类类�
   6012→poller、6014→poller、F100→esam、6002→discovery、3000/3005→event 对象。
 - `dcu_698_object_model_reset()` 清空实例指针；未 init 时 `dcu_698_find()` 返回 NULL。
 - 表不拥有 `instance`；实例由 `dcu_node` 聚合根持有。
-- 表当前 136 行（`dcu_698_object_count()`），与目录/OI 列表的差异在 §4.2。
+- 表当前 155 行（`dcu_698_object_count()`），与目录/OI 列表的差异在 §4.2。
 
 ### 3.3 查表与掩码
 
@@ -100,8 +100,8 @@ param 白名单与对象/ACL 行。
 
 ### 4.2 对象数与 ACL 数（当前）
 
-- 对象表：**136** 行（`dcu_698_object_count()`）。
-- Class 20 ACL：**131** 个对象（120 个手写行 + 11 个 `DCU_698_PARAM_OIS` 生成行）。
+- 对象表：**155** 行（`dcu_698_object_count()`）。
+- Class 20 ACL：**150** 个对象（139 个手写行 + 11 个 `DCU_698_PARAM_OIS` 生成行）。
 - 每 ACL 对象：12 B（属性 id 1..18，2 bit/属性压 5 B；方法号每对象最多 12 个）。
   方法号放会话级 `method_ids[1024]` 池，累计超池整单拒绝（fail closed）。
 - 每会话存储：`DRIVER_PRIV_SIZE 4096`（D1-21，原 1024）；`EDGE_SLAVE_AXDR_MAX 10240`
@@ -238,14 +238,15 @@ SET 回 DAR 3；事件处理器先看掩码再看实例，不因实例为空回 
 ### 8.5 Class 20 与 ACL 加载
 
 `dcu_698_appconn_object_list()` 编码 `array { structure { OI, { 属性[], 方法[] } } }`；
-131 项列表当前编码 6454 字节（A-XDR 长格式头 `0x81 0x83`，D1-21 测量方法；118 项时为 5806 字节、115 项时为 5551 字节），>127 项时使用
+150 项列表当前编码 7821 字节（A-XDR 长格式头 `0x81 0x96`，D1-21 测量方法；118 项时为 5806 字节、115 项时为 5551 字节），>127 项时使用
 A-XDR 长格式长度（D1-21）。
 驱动在会话建立时加载并缓存 ACL，不是每请求重查；`0x4400` 由 resolver 与驱动特判，
-不在对象表。对象列表是**手写表 + 参数宏生成行**，不是“对象表单一来源”；`OBJECT_COUNT
-<= ACL_MAX` 由静态断言守住，对象表与目录的一致性由目录测试守住。**两者不做 ACL 与
-对象表的逐项交叉校验**（没有脚本比对 k_objects 与 g_objects）。
+不在对象表。对象列表是**手写表 + 参数宏生成行**，三张表仍手写；对象与 ACL 的集合、
+Class 8 白名单与写权限由 `tests/test_dcu_698_catalog.c`、`tests/test_dcu_698_appconn.c`
+的运行时矩阵校验，计数与本文档由 `ci/scripts/check_dcu_698_table_counts.py` 对照
+`tests/fixtures/dcu_698_table_counts.h` 校验。`OBJECT_COUNT <= ACL_MAX` 由静态断言守住。
 
-从站响应不能复用采集/上报尺寸的共享池：131 项对象列表 6454 B 加 22 B 帧是 6476 B，
+从站响应不能复用采集/上报尺寸的共享池：150 项对象列表 7821 B 加 22 B 帧是 7843 B，
 超过共享池 4096 B。`bus_orchestrator_setup_slave` 因此给从站单独建
 `BUS_SLAVE_POOL_BUF_SIZE = EDGE_SLAVE_AXDR_MAX + 256` 的池（32 项，约 328 KB），
 而不是把 8192 × 4096 的共享池抬到约 85 MB；编码器（`dlt698_codec.c`）在放不下时回

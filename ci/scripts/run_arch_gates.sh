@@ -32,6 +32,7 @@ python3 ci/scripts/run_mutation_guards.py --build "$BUILD_DIR"
 python3 ci/scripts/check_architecture_graph.py --root . --compile-commands "$BUILD_DIR/compile_commands.json"
 python3 ci/scripts/check_ci_gate_parity.py --root .
 python3 ci/scripts/check_dcu_698_catalog.py --root .
+python3 ci/scripts/check_dcu_698_table_counts.py --root .
 python3 ci/scripts/check_protocol_id_isolation.py --root .
 python3 ci/scripts/check_sbom.py --out "$BUILD_DIR/sbom"
 python3 ci/scripts/check_component_budgets.py --root . --build "$BUILD_DIR"

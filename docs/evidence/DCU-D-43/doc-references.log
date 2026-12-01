@@ -1,0 +1,2 @@
+$ python3 -I ci/scripts/check_doc_references.py --root .
+rc=0

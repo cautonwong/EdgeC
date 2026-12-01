@@ -263,7 +263,7 @@
 | 3 | 存储并发不违反单连接 | `ctest -R sqlite` 与 TSAN | sanitizer 日志 |
 | 4 | 设备 REST 认证拒绝 | 新 API 测试 | 401 或 403 输出 |
 | 4 | OpenAPI 与实现一致 | 契约测试 | 差异为 0 |
-| 5 | 698 计数单一来源 | 一致性测试 | 155/150/11 由一处生成 |
+| 5 | 698 计数单一来源 | 一致性测试 | 155/150/11 由一处校验 |
 | 5 | 控制端到端有真实响应 | 台架或仿真测试 | 响应帧与 DAR |
 | 5 | 形式化与变异通过 | `./ci/scripts/check_formal.sh --strict`；`run_mutation_guards.py` | 日志 |
 | 6 | 文档与守卫可红可绿 | `run_guard_selftest.py` | 137 个以上条目通过 |

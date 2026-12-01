@@ -1,0 +1,13 @@
+$ ... --root tests/guards/fixtures/bad_edge_io_tombstones
+❌ [EDGE_IO_TOMBSTONE] 5 violation(s):
+  - modules/edge_io/src/dcu_poller.c: tombstone file is back (D-56)
+  - modules/edge_io/src/dcu_dynamic_poller.c: tombstone file is back (D-56)
+  - modules/edge_io/src/dcu_inventory.c: tombstone file is back (D-56)
+  - modules/edge_io/src/dcu_router.c: tombstone file is back (D-56)
+  - modules/edge_io/src/dcu_storage.c: tombstone file is back (D-56)
+rc=1
+
+$ ... --root tests/guards/fixtures/bad_edge_io_workspaces_path
+❌ [EDGE_IO_TOMBSTONE] 1 violation(s):
+  - modules/edge_io/src/dcu_renamed.c: absolute /workspaces/ path in edge_io (D-56)
+rc=1

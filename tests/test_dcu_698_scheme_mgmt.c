@@ -13,6 +13,7 @@
 #include "dcu_698_appconn.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_object_model.h"
+#include "dcu_698_table_counts.h"
 #include "dcu_698_record.h"
 #include "dcu_698_rules.h"
 #include "dcu_driver_adapter.h"
@@ -1323,7 +1324,7 @@ static void test_object_list_advertises_new_ois(void **state) {
     assert_int_equal(dcu_698_appconn_object_list(buf, sizeof(buf), &len), 0);
     assert_int_equal(buf[0], DLT698_TAG_ARRAY);
     assert_int_equal(buf[1], 0x81);
-    assert_int_equal(buf[2], 150);
+    assert_int_equal(buf[2], DCU_698_ACL_OBJECTS);
     static const uint8_t ev_scheme[] = {0x02, 0x02, 0x50, 0x60, 0x16};
     static const uint8_t tp_scheme[] = {0x02, 0x02, 0x50, 0x60, 0x18};
     static const uint8_t tp_result[] = {0x02, 0x02, 0x50, 0x60, 0x1A};

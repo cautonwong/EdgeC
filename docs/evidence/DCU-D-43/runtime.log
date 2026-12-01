@@ -1,0 +1,16 @@
+# 实测 DCU_698_ACL_ENCODED_BYTES：编译产品源 dcu_698_appconn.c 后运行对象列表
+$ cc -std=c11 -I cmd/dcu -I foundation/include cmd/dcu/dcu_698_appconn.c /tmp/d43-measure/measure.c -o /tmp/d43-measure/measure
+$ /tmp/d43-measure/measure
+rc=0 items=150 encoded_bytes=7821 frame_bytes=7843
+rc=0
+
+# R9：cmake 构建的 catalog 测试断言编码长度
+$ ctest --test-dir build -R '^test_dcu_698_catalog$' --output-on-failure
+Test project /tmp/dcu-D43-impl/build
+    Start 31: test_dcu_698_catalog
+1/1 Test #31: test_dcu_698_catalog .............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.01 sec
+rc=0

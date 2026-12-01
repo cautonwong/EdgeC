@@ -90,12 +90,14 @@ static uint16_t _local_minute_of_day(void) {
 
 static void _on_observe_timer(uv_timer_t *timer) {
     iems_app_t *app = (iems_app_t *)timer->data;
-    if (!app || !app->observe_host) return;
+    if (!app) return;
     const uint64_t now_ms = (uint64_t)sched_mono_now();
+    /* Fire safety runs even when no EMS config produced an observe host. */
+    _fire_tick(app, now_ms);
+    if (!app->observe_host) return;
     iems_observe_result_t result;
     const iems_observe_status_t observe_status =
         iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result);
-    _fire_tick(app, now_ms);
     if (observe_status == IEMS_OBSERVE_BAD_INPUT) return;
     if (!result.log_now) return;
     /* The tick carries load, not the raw battery sample; with p_ev 0 the
@@ -142,12 +144,10 @@ int iems_app_start(iems_app_t *app) {
 
     if (iems_node_start(app->node) != 0) return -1;
 
-    if (app->observe_host) {
-        uv_timer_init(app->loop, &app->timer_observe);
-        app->timer_observe.data = app;
-        app->observe_timer_initialized = true;
-        uv_timer_start(&app->timer_observe, _on_observe_timer, 100, 100);
-    }
+    uv_timer_init(app->loop, &app->timer_observe);
+    app->timer_observe.data = app;
+    app->observe_timer_initialized = true;
+    uv_timer_start(&app->timer_observe, _on_observe_timer, 100, 100);
 
     iems_poll_scheduler_start(&app->poll);
     iems_health_monitor_start(&app->health, app->loop, 1000);
