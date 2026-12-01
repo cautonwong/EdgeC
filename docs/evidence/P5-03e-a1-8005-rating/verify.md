@@ -94,6 +94,11 @@ final_ctest_rc=0
 - 文档行号漂移：本切片在 `iems_node.c`/`iems_app.c` 的插入使 `docs/architecture/*.md` 的 `path:line`
   引用漂移；按内容映射重定向 21 处引用，`check_doc_references.py` 与 `check_doc_ref_content.py` 均 rc=0，
   内容基线仅发生行号重命名（哈希不变，21 进 21 出）。
+- main 先合 A1（`31121b34`），因 `run_guard_selftest` 的 SRP 门红而 revert（`cef92062`）：
+  `iems_app_assemble` 达 202 行（limit 200）。在 `cef92062` 上重放 A1（`972dfa86`），把额定加载抽成
+  static helper `_assemble_load_pcs_settings`（`iems_app.c:392`），行为不变，
+  `check_single_responsibility.py` rc=0。重放后 focused 15/15 rc=0
+  （`/home/power/worktrees/logs/a1-8005-rating-reapply-ctest.log`）。
 
 ## 6. 变异表（每条先红，`git checkout -- <file>` 恢复后重建再绿）
 
@@ -121,7 +126,9 @@ python3 ci/scripts/run_mutation_guards.py --build /tmp/edgec-build/a1-8005-ratin
 # rc=0; ✅ [MUTATION_GUARDS] 5/5 guards sensitive, build refreshed
 ```
 
-日志 `/home/power/worktrees/logs/a1-8005-rating-registered-mutation.log`。
+重放 `972dfa86` 后复跑同一命令 rc=0，5/5 red→green，日志
+`/home/power/worktrees/logs/a1-8005-rating-reapply-mutation.log`；首跑日志
+`/home/power/worktrees/logs/a1-8005-rating-registered-mutation.log`。
 
 ## 7. 守卫（最终树）
 
