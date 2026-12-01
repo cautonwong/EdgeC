@@ -1,0 +1,70 @@
+=== Mutation guards: 2 entries, build /tmp/edgec-build/dcu-AUDIT-06-ninja ===
+
+[MUTATION] DCU-AUDIT-06-class15-period-aggregation (cmd/dcu/dcu_698_stat.c)
+  [mutate] cmd/dcu/dcu_698_stat.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_stat.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-AUDIT-06-class15-period-aggregation: red under mutation (rc=8), green after restore
+
+[MUTATION] DCU-AUDIT-06-period-oi-unit (cmd/dcu/dcu_698_stat.c)
+  [mutate] cmd/dcu/dcu_698_stat.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_stat.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-AUDIT-06-period-oi-unit: red under mutation (rc=8), green after restore
+
+❌ [MUTATION_GUARDS] catch-up build after restore failed (rc=124)
+34] Building C object cmd/nexus_lab/CMakeFiles/nexus_lab.dir/main.c.o
+[43/934] Linking C executable cmd/nexus_lab/nexus_lab
+[44/934] Building C object tests/CMakeFiles/test_edge_log.dir/test_edge_log.c.o
+[45/934] Linking C executable tests/test_edge_log
+[46/934] Building C object tests/CMakeFiles/test_edge_tlv.dir/test_edge_tlv.c.o
+[47/934] Building C object tests/CMakeFiles/test_edge_periodic_clock.dir/test_edge_periodic_clock.c.o
+[48/934] Building C object tests/CMakeFiles/test_shmring.dir/test_shmring.c.o
+[49/934] Linking C executable tests/test_shmring
+[50/934] Linking C executable tests/test_edge_tlv
+[51/934] Building C object tests/CMakeFiles/test_net_buf.dir/test_net_buf.c.o
+[52/934] Linking C executable tests/test_net_buf
+[53/934] Building C object tests/CMakeFiles/test_datahub_attach.dir/test_datahub_attach.c.o
+[54/934] Linking C executable tests/test_edge_periodic_clock
+[55/934] Building C object tests/CMakeFiles/test_arbiter.dir/test_arbiter.c.o
+[56/934] Linking C executable tests/test_arbiter
+[57/934] Building C object tests/CMakeFiles/test_dlt698_axdr.dir/test_dlt698_axdr.c.o
+[58/934] Linking C executable tests/test_dlt698_axdr
+[59/934] Building C object tests/CMakeFiles/test_dlt698_get_list.dir/test_dlt698_get_list.c.o
+[60/934] Building C object tests/CMakeFiles/test_datahub_multi_backend.dir/test_datahub_multi_backend.c.o
+[61/934] Linking C executable tests/test_dlt698_get_list
+[62/934] Building C object tests/CMakeFiles/test_dlt698_action.dir/test_dlt698_action.c.o
+[63/934] Linking C executable tests/test_dlt698_action
+[64/934] Building C object tests/CMakeFiles/test_dlt645_control.dir/test_dlt645_control.c.o
+[65/934] Linking C executable tests/test_dlt645_control
+[66/934] Building C object tests/CMakeFiles/test_dcu_inventory.dir/test_dcu_inventory.c.o
+[67/934] Building C object tests/CMakeFiles/test_dcu_698_schemes.dir/test_dcu_698_schemes.c.o
+[68/934] Linking C executable tests/test_dcu_inventory
+[69/934] Building C object tests/CMakeFiles/test_dcu_polling_loop.dir/test_dcu_polling_loop.c.o
+[70/934] Linking C executable tests/test_dcu_polling_loop
+[71/934] Building C object tests/CMakeFiles/test_dcu_integration.dir/test_dcu_integration.c.o
+[72/934] Linking C executable tests/test_dcu_integration
+[73/934] Building C object tests/CMakeFiles/test_dcu_router.dir/test_dcu_router.c.o
+[74/934] Linking C executable tests/test_dcu_router
+[75/934] Building C object tests/CMakeFiles/test_dcu_storage.dir/test_dcu_storage.c.o
+[76/934] Linking C executable tests/test_dcu_storage
+[77/934] Building C object tests/CMakeFiles/test_dlt698_appconn.dir/test_dlt698_appconn.c.o
+[78/934] Building C object tests/CMakeFiles/test_dlms_hdlc.dir/test_dlms_hdlc.c.o
+[79/934] Building C object tests/CMakeFiles/test_dcu_698_outage_bridge.dir/test_dcu_698_outage_bridge.c.o
+[80/934] Building C object tests/CMakeFiles/test_dcu_business_engines.dir/test_dcu_business_engines.c.o
+[81/934] Linking C executable tests/test_dcu_698_outage_bridge
+[82/934] Building C object tests/CMakeFiles/test_dcu_north_source.dir/test_dcu_north_source.c.o
+[83/934] Linking C executable tests/test_dcu_north_source
+[84/934] Building C object tests/CMakeFiles/test_dcu_advanced_modules.dir/test_dcu_advanced_modules.c.o
+[85/934] Linking C executable tests/test_dcu_advanced_modules
+[86/934] Building C object tests/CMakeFiles/test_dcu_698_tasks.dir/test_dcu_698_tasks.c.o
+[87/934] Linking C executable tests/test_dcu_business_engines
+[88/934] Building C object tests/CMakeFiles/test_dcu_698_devmgr.dir/test_dcu_698_devmgr.c.o
+[89/934] Linking C executable tests/test_dcu_698_devmgr
+[90/934] Building C object tests/CMakeFiles/test_io_executor.dir/test_io_executor.c.o
+[91/934] Building C object tests/CMakeFiles/test_dcu_phase1_delivery.dir/test_dcu_phase1_delivery.c.o
+[92/934] Linking C executable tests/test_dcu_phase1_delivery
+[93/934] Building C object tests/CMakeFiles/test_arbiter_ownership.dir/test_arbiter_ownership.c.o
+[94/934] Linking C executable tests/test_dcu_node_pipeline

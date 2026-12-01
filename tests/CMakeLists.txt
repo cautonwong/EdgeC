@@ -585,6 +585,9 @@ target_link_libraries(test_iems_sample_filter PRIVATE iems_app_lib)
 add_edge_test(test_iems_strategy_samples test_iems_strategy_samples.c)
 target_include_directories(test_iems_strategy_samples PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_strategy_samples PRIVATE iems_app_lib)
+add_edge_test(test_iems_runtime_port test_iems_runtime_port.c)
+target_include_directories(test_iems_runtime_port PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_link_libraries(test_iems_runtime_port PRIVATE iems_app_lib)
 add_edge_test(test_iems_app_observe test_iems_app_observe.c)
 target_include_directories(test_iems_app_observe PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 target_link_libraries(test_iems_app_observe PRIVATE iems_app_lib)
@@ -730,6 +733,9 @@ add_edge_test(test_northbound_lifecycle test_northbound_lifecycle.c)
 
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 add_edge_test(test_iems_node test_iems_node.c)
+# P5-03e-D2：node SOC 夹点单一来源，源文件无 98/5 字面量
+target_compile_definitions(test_iems_node PRIVATE
+    IEMS_NODE_SOURCE="${CMAKE_SOURCE_DIR}/cmd/iems/iems_node.c")
 add_edge_test(test_iems_execution_port test_iems_execution_port.c)
 # P5-03b c20：8005 单一 writer sink（来源/模式门、夹、死区、每源计数）
 add_edge_test(test_iems_pcs_sink test_iems_pcs_sink.c)
