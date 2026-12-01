@@ -201,5 +201,4 @@ $ rg -n 'release_countdown_ms|dt_clamped|IEMS_FIRE_RELEASE_DELAY_MS' cmd tests
   `cmd/iems/iems_fire_safety_interlock.c:81-102` 与
   `cmd/iems/iems_app_lifecycle.c:44-70`。代码行号移动后，
   `check_doc_ref_content.py --update-baseline` 重新登记了 4 条基线。
-- 合并后的树在本单开始前已有内容漂移（`docs/architecture/08-quality-and-gates.md:70`
-  引用的 `tests/CMakeLists.txt:2079`）；基线更新一并登记该行，未改被引用文件。
+- 合并后的树里，本单在 `tests/CMakeLists.txt` 新增 4 行使架构守卫注册行从 2079 移到 2083；`08-quality-and-gates.md:70` 的引用已改到 2083，基线按新行重新登记。没有为无关漂移放宽基线。

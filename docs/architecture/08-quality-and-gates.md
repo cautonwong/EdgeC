@@ -67,7 +67,7 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 
 ## 6. 架构与资源守卫
 
-`ci/scripts/run_guard_selftest.py` 当前注册 137 个 script 条目。每个守卫要拒绝坏夹具、通过好夹具、在真实仓库上运行，并对 `ci/baseline/` 的只减账本检查。它由 ctest `test_ci_architecture_guards` 注册（`tests/CMakeLists.txt:2079`），CI 也运行。
+`ci/scripts/run_guard_selftest.py` 当前注册 137 个 script 条目。每个守卫要拒绝坏夹具、通过好夹具、在真实仓库上运行，并对 `ci/baseline/` 的只减账本检查。它由 ctest `test_ci_architecture_guards` 注册（`tests/CMakeLists.txt:2083`），CI 也运行。
 
 守卫分组：
 
