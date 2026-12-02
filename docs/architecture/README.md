@@ -53,6 +53,7 @@
 
 ## 相关入口
 
+- 终态权威：[ENDSTATE.md](../../ENDSTATE.md)
 - 流程与门禁规则：[AGENTS.md](../../AGENTS.md)
 - 领域词汇表：[CONTEXT.md](../../CONTEXT.md)
 - 战略限界上下文：[CONTEXT-MAP.md](../../CONTEXT-MAP.md)

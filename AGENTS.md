@@ -14,6 +14,10 @@ Five canonical triage roles use their default label names. See `docs/agents/tria
 
 Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` files. See `docs/agents/domain.md`.
 
+### 终态文档
+
+`ENDSTATE.md` 是仓库根级主文档，与架构主文档 `docs/architecture/README.md` 同级：前者是终态范围、裁决、验收判据与当前距离的唯一真理，后者描述结构与实现。`AGENTS.md` 只承载协作规则，不重复终态。实现、计划、任务池、执行路线与 `ENDSTATE.md` 冲突时，以 `ENDSTATE.md` 为准；冲突按 `ENDSTATE.md` §11 回写。
+
 ## 选择流程
 
 - 全新模块、不依赖已有逻辑 → /grill-embedded → /to-spec-embedded
