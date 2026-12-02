@@ -122,9 +122,9 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 
 ### 5.2 iems-v3 对照
 
-- edgec-digger 已在 `/home/power/worktrees/iems-v3-x64`（tip `aad7393`）完成 x86_64 移植并用 test-platform 跑通单链路：`p0_04a_iems_v3_x64` rc=0、5 passed、verdict clean、devices 1/1；FC03 读 100..109、FC06 写回读、OPC UA :4840、SIGTERM 干净；证据 `x64/acceptance/reports/p0-04a-verify/`。
-- 四条件更新：1 运行体 **部分满足**（x64 可跑，非现场基线）；2 适配器 **已跑通**（test-platform task + 产品壳，合成夹具）；3 单轨迹 53/53 回放 + 双轨迹比较器自检，EdgeC 侧轨迹**未做**；4 硬件 **部分**（仅软件级故障）。
-- 下一步：edgec-digger 继续正式化 `x64/acceptance` 项目壳、输出 `INPUTS.md`、OPC UA 动态端口/历史、MQTT 可行性、DLT645/RS485 mock；迁移侧按路线 G0（INPUTS/TRACE）→ G1（ORACLE/DEC-18/DRIFT）推进；`parse_addr_map(...,1)` 入主线评审。
+- edgec-digger 已在 `/home/power/worktrees/iems-v3-x64`（tip `c23eeda`）完成 x86_64 移植并用 test-platform 跑通多设备链路：`p0_04a_iems_v3_x64` rc=0、**7 passed**、verdict clean、devices 1/1；4 个 Modbus 从站（DIDO/meter/PV/PCS）+ twin-source（230/230、5000/5000、500/500）、FC03/FC06、OPC UA `${PORT}+1`、trace 53/53；证据 `x64/acceptance/reports/checkpoint-verify/`。
+- 四条件更新：1 运行体 **部分满足**（x64 可跑，非现场基线）；2 适配器 **已跑通**（test-platform task + 产品壳，合成夹具，多设备 Modbus）；3 单轨迹 53/53 回放 + 双轨迹比较器自检，EdgeC 侧轨迹**未做**；4 硬件 **部分**（仅软件级故障）。
+- 下一步：DLT645 模板 `pos/data_len/type`（当前 v3 解码 15133≠2300，mock 未接线）、IEC104 北向探针、MQTT/CAN 阻塞记录；迁移侧按路线 G0（INPUTS/TRACE）→ G1（ORACLE/DEC-18/DRIFT）推进；`parse_addr_map(...,1)` 入主线评审。
 
 ### 5.3 CI/形式化/质量
 
@@ -222,7 +222,7 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - IEMS：acceptance 16 task/28 case；W1 A1/C1/D2 已合；G0 受阻。
 - FTU/DTU：0 产品壳/0 TERM 组件/0 acceptance。
 - 应用平台：IEMS 唯一接通；34 条 P0 无完整套件；app 点不可订阅；无 grant_generation。
-- v3：x64 tip aad7393，ems_core 可跑；test-platform `p0-04A` rc=0、5 passed、verdict clean；轨迹 53/53；合成夹具。
+- v3：x64 tip c23eeda，ems_core 可跑；test-platform `p0-04A` rc=0、7 passed、verdict clean、4 个 Modbus 从站 + twin-source；轨迹 53/53；DLT645 partial；合成夹具。
 
 ## Appendix B. 权威来源
 
