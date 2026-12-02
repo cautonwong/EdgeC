@@ -122,9 +122,9 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 
 ### 5.2 iems-v3 对照
 
-- edgec-digger 已在 `/home/power/worktrees/iems-v3-x64`（tip `e87cbf1`）完成 x86_64 移植并用 test-platform 跑通协议矩阵：`p0_04a_iems_v3_x64` **digger 自报 22 passed**（独立复验待 `/home/power/worktrees/iems-v3-deps` 重建后重跑）、verdict clean；5 个 Modbus 从站 + DLT645 读 + IEC104 + OPC UA 读/写/订阅/历史/方法 + MQTT binaryFlow 工程值 + YDT/CAN test transport + 故障注入；`coverage.json` 为 **20 PASS(synthetic)/3 BLOCKED/0 Verified**；`field_parity` 仅 codec/point-model 级 PASS（重叠 6 点零差异，完整 EdgeC 产品/命令/告警映射仍缺）；10 分钟长稳 PASS。
-- 四条件更新：1 运行体 **部分满足**（x64 可跑，非现场基线）；2 适配器 **协议矩阵已跑通**（合成夹具；YDT/CAN 是 test-only transport）；3 单轨迹 53/53 回放 + EdgeC codec/point-model 对拍，**完整 EdgeC 产品轨迹未做**；4 硬件 **部分**（仅软件级故障注入）。
-- 三个 BLOCKED：`real_inputs`（7 模板/3 north map/nodemap/EMS/VLC/alarm/日历缺失）、`opcua_encryption`（open62541 无 encryption 符号/compat stub）、`mqtt_tls`（产品不调用 `mqtt_session_set_tls`/compat no-op）；因此 0 项 Verified。下一步：完整 EdgeC iems 产品 parity、MQTT TLS 测试钩子、OPC UA encryption 重建、真实输入/台架；迁移侧按路线 G0→G1 推进。
+- edgec-digger 已在 `/home/power/worktrees/iems-v3-x64`（当前 tip `ca8c35f`，验收在 `687f0a1`；路径整理提交未改逻辑）完成 x86_64 移植并用 test-platform 跑通协议矩阵：`p0_04a_iems_v3_x64` **23 passed**（verifier 独立复跑 `batch8-verify` 同样 23 passed，645s）、verdict clean；5 个 Modbus 从站 + DLT645 读 + IEC104 + OPC UA 读写订阅历史方法 + MQTT binaryFlow 工程值 + YDT/CAN test transport + 故障注入；`coverage.json` 为 **23 PASS(synthetic)/1 BLOCKED/0 Verified**，唯一 BLOCKED 是 `real_inputs`；`field_parity` PASS，完整 EdgeC `cmd/iems` 产品静态模型 30/30 值一致（命令/告警/DIDO/PV 映射缺口已列）；MQTT TLS 与 OPC UA Basic256Sha256 加密 PASS；10 分钟长稳 PASS。
+- 四条件更新：1 运行体 **部分满足**（x64 可跑，非现场基线）；2 适配器 **协议矩阵已跑通**（合成夹具；YDT/CAN 是 test-only transport）；3 单轨迹 53/53 回放 + **完整 EdgeC 产品静态模型对拍**（30/30），命令/告警/DIDO/PV/per-device 点表仍缺；4 硬件 **部分**（仅软件级故障注入）。
+- 唯一 BLOCKED：`real_inputs`（7 模板/3 north map/nodemap/EMS/VLC/alarm/日历缺失）；因此 0 项 Verified。下一步：真实输入/台架、命令/告警/DIDO/PV 全产品对拍、真实 YDT UART/SocketCAN、broker auth/field PKI、OPC UA aggregates/bounds、24h soak；迁移侧按路线 G0→G1 推进。依赖与 EdgeC parity 构建放 `/home/power/worktrees/iems-v3-deps`、`/home/power/worktrees/edgec-iems-build`，不再放 `/tmp`。
 
 ### 5.3 CI/形式化/质量
 
@@ -222,7 +222,7 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - IEMS：acceptance 16 task/28 case；W1 A1/C1/D2 已合；G0 受阻。
 - FTU/DTU：0 产品壳/0 TERM 组件/0 acceptance。
 - 应用平台：IEMS 唯一接通；34 条 P0 无完整套件；app 点不可订阅；无 grant_generation。
-- v3：x64 tip e87cbf1，ems_core 可跑；test-platform `p0-04A` digger 自报 22 passed（独立复验待 deps 重建）、coverage 20 PASS(synthetic)/3 BLOCKED/0 Verified；5 Modbus + DLT645 读 + IEC104 + OPC UA 读/写/订阅/历史/方法 + MQTT binaryFlow + YDT/CAN test transport + 故障注入；field_parity 仅 codec 级；真实输入/加密/TLS 阻塞。
+- v3：x64 tip ca8c35f（验收 687f0a1），ems_core 可跑；test-platform `p0-04A` 23 passed（独立复验 batch8-verify 23 passed）、coverage 23 PASS(synthetic)/1 BLOCKED/0 Verified；5 Modbus + DLT645 读 + IEC104 + OPC UA 读写订阅历史方法 + MQTT binaryFlow + YDT/CAN test transport + 故障注入；完整 EdgeC 产品静态模型 30/30；MQTT TLS/OPC UA 加密 PASS；仅真实输入 BLOCKED。
 
 ## Appendix B. 权威来源
 
