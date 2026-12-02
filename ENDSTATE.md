@@ -122,9 +122,9 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 
 ### 5.2 iems-v3 对照
 
-- edgec-digger 已在 `/home/power/worktrees/iems-v3-x64`（tip `3976a2f`）完成 x86_64 移植并用 test-platform 跑通多协议链路：`p0_04a_iems_v3_x64` rc=0、**10 passed**、verdict clean、devices 1/1；5 个 Modbus 从站（DIDO/meter/PV/PCS/BMS）+ DLT645-2007 读 + IEC104 北向 probe + OPC UA 写 + 故障注入（timeout），twin-source、trace 53/53；证据 `x64/acceptance/reports/batch4-verify/`。
-- 四条件更新：1 运行体 **部分满足**（x64 可跑，非现场基线）；2 适配器 **已跑通**（test-platform task + 产品壳，合成夹具，Modbus/DLT645 读/IEC104/OPC UA 写）；3 单轨迹 53/53 回放 + 双轨迹比较器自检，EdgeC 侧轨迹**未做**；4 硬件 **部分**（仅软件级故障注入）。
-- 下一步：OPC UA 历史/订阅/方法、YDT1363 串口、MQTT/CAN 仍阻塞（产品无调用者/无解码）；真实模板/north map/nodemap/EMS/VLC/alarm/日历仍缺；迁移侧按路线 G0（INPUTS/TRACE）→ G1（ORACLE/DEC-18/DRIFT）推进；`parse_addr_map(...,1)` 入主线评审。
+- edgec-digger 已在 `/home/power/worktrees/iems-v3-x64`（tip `f9f3db6`）完成 x86_64 移植并用 test-platform 跑通多协议链路：`p0_04a_iems_v3_x64` rc=0、**13 passed**、verdict clean、devices 1/1；5 个 Modbus 从站（DIDO/meter/PV/PCS/BMS）+ DLT645-2007 读 + IEC104 北向 + OPC UA 读/写/订阅/最小历史 + MQTT 北向 GetResp + 故障注入，twin-source、trace 53/53；证据 `x64/acceptance/reports/batch5-verify/`。
+- 四条件更新：1 运行体 **部分满足**（x64 可跑，非现场基线）；2 适配器 **已跑通**（test-platform task + 产品壳，合成夹具，Modbus/DLT645 读/IEC104/OPC UA/MQTT）；3 单轨迹 53/53 回放 + 双轨迹比较器自检，EdgeC 侧轨迹**未做**；4 硬件 **部分**（仅软件级故障注入）。
+- 下一步：YDT1363（chroot 无 /dev/pts，环境阻塞）、CAN（无解码/vcan EPERM）、OPC UA 方法、MQTT binaryFlow 工程值/TLS、真实模板/north map/nodemap/EMS/VLC/alarm/日历；迁移侧按路线 G0（INPUTS/TRACE）→ G1（ORACLE/DEC-18/DRIFT）推进；`parse_addr_map(...,1)` 入主线评审。
 
 ### 5.3 CI/形式化/质量
 
@@ -222,7 +222,7 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - IEMS：acceptance 16 task/28 case；W1 A1/C1/D2 已合；G0 受阻。
 - FTU/DTU：0 产品壳/0 TERM 组件/0 acceptance。
 - 应用平台：IEMS 唯一接通；34 条 P0 无完整套件；app 点不可订阅；无 grant_generation。
-- v3：x64 tip 3976a2f，ems_core 可跑；test-platform `p0-04A` rc=0、10 passed、verdict clean、5 个 Modbus 从站 + DLT645 读 + IEC104 probe + OPC UA 写 + 故障注入；轨迹 53/53；合成夹具。
+- v3：x64 tip f9f3db6，ems_core 可跑；test-platform `p0-04A` rc=0、13 passed、verdict clean、5 Modbus + DLT645 读 + IEC104 + OPC UA 读写订阅历史 + MQTT + 故障注入；轨迹 53/53；合成夹具；YDT/CAN 阻塞。
 
 ## Appendix B. 权威来源
 
