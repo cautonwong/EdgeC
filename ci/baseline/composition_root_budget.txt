@@ -89,7 +89,8 @@ cmd/smart_box/main.c|94
 # 2026-11-23: northbound_mgr.c 690 -> 692；IPC 编排移入 north_ipc.c，根余 685 行 + 两处公开 API 转发 7 行；公开名必须留在根，故为 692 而非 690。
 # 2026-11-24: northbound_mgr.c 692 -> 691；墙钟 seam 的内联 helper 移入 northbound_mgr.h，根只留 setter。
 # 2026-11-25: northbound_mgr.c 691 -> 650；回执队列提取到 north_result_queue.c，协议注册/创建提取到 north_protocol.c（P4-03c1 复检），根只留 init/post/stop 接线。
-modules/edge_north/src/northbound_mgr.c|650
+# 2026-12-03: northbound_mgr.c 650 -> 679; uv modules moved the uv thread/loop/timer/async/mutex state into the private storage struct in northbound_mgr_priv.h; the root keeps init/post/stop wiring.
+modules/edge_north/src/northbound_mgr.c|679
 # 2026-11-10: edge_mcp_server hides tag-meta tool for metadata-less hub (+1).
 # 2026-11-10: iems_app.c 348 -> 346 after control port wiring cleanup.
 # 2026-11-11: north driver port injection in iEMS/DCU adapters (+4 each).
