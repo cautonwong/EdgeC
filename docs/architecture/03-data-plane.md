@@ -27,7 +27,7 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 
 单位与缩放有三个来源：`edge_tag_meta_t` 的 unit/min/max（`foundation/include/contract_data_types.h:22-34`）、协议点表的 `.scaler`（同文件 `:128-261`）、旧 Go 侧 `go/pkg/tags/tags.go:180-194`。驱动只输出原始值（`adapters/io_drivers/src/driver_can.c:9-11`），调用方负责缩放（`cmd/iems/iems_driver_adapter.c:294-316`）。
 
-唯一性检查目前是装饰性的。`tools/check_contract_collisions.py:31` 依赖不存在的 `contracts/schema/domains/*.yaml`；`scripts/check_tag_consistency.sh:22-73` 依赖不再生成的 `build/products/*/generated/contracts.c`。两者都空跑通过，`build.sh:59` 仍调用后者。这是 D-05 的一部分。
+唯一性检查目前是装饰性的。`tools/check_contract_collisions.py:31` 依赖不存在的 `contracts/schema/domains/*.yaml`；`scripts/check_tag_consistency.sh:22-73` 依赖不再生成的 `build/products/*/generated/contracts.c`。两者都空跑通过，`build.sh:55` 仍调用后者。这是 D-05 的一部分。
 
 应用测点走另一条分配路径。app-manager 在 SQLite 中分配块状槽位（`adapters/sqlite_adapters/src/app_points_sqlite.c:42`，释放 `:363`），产品进程计算 `app_tag = app_base + slot`（ADR-0012）。DataHub 的 `map_fn` 返回小于 0 时回退为 `idx = tag_id`（`modules/edge_core/src/datahub_shm.c:284-289`）。回退让映射错误静默变成槽位冲突，见 D-05。
 
@@ -49,7 +49,7 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 
 ### 发布与通知
 
-`datahub_publish` 先复制到环形槽，再复制到影子槽（`datahub_shm.c:273-292`）。细粒度订阅者在写线程内同步调用，受 `sub_lock` 保护，可按 tag、掩码、域、设备与死区过滤（`datahub.c:168-216`）。旧回调用合并的 `uv_async_send` 唤醒（`:218-225`）。流引擎在自己的 `uv_async` 上排空环形缓冲并回写结果（`modules/edge_stream/src/stream_engine.c:111-137`）。
+`datahub_publish` 先复制到环形槽，再复制到影子槽（`datahub_shm.c:273-292`）。细粒度订阅者在写线程内同步调用，受 `sub_lock` 保护，可按 tag、掩码、域、设备与死区过滤（`datahub.c:168-216`）。旧回调用合并的 `uv_async_send` 唤醒（`:218-225`）。流引擎在自己的 `uv_async` 上排空环形缓冲并回写结果（`modules/edge_stream/src/stream_engine.c:110-136`）。
 
 ### 后端
 
@@ -87,7 +87,7 @@ GC 每 60 秒运行。SHARDING 策略按表名字典序删除最旧的 `telemetr
 
 ### 存储转发
 
-SnF 适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:255-257`）。DCU 传 NULL，没有 SnF（`cmd/dcu/dcu_north_adapter.c:177`）。
+SnF 适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:251-253`）。DCU 传 NULL，没有 SnF（`cmd/dcu/dcu_north_adapter.c:177`）。
 
 ### 流写入
 
@@ -122,7 +122,6 @@ DCU 有独立 SQLite 栈：直接 `sqlite3_open`，自己的 schema，WAL 加 `s
 | D-16 | 可观测性指标不成立：12001 是写位置取模，不是占用率；12003 注册后从不输出 | `datahub.c:773-788`；`datahub_shm.c:187` |
 | D-17 | 契约残留与 ADR-0010 冲突：`contract_registry`、弱符号查找、`datahub_init_from_contract`、只读白名单里的过期路径 | `foundation/src/contract_registry.c:9-95`；`modules/edge_core/src/datahub.c:723-731`；`contracts/schema/core_readonly_whitelist.txt:19-24` |
 | D-54 | 流算子时间单位分裂。AHRS、Fusion、Radar 把纳秒时间戳除以 1000，EKF 与能量积分除以 `1e9`；`pipe_msg.h:43` 写明 ts 是纳秒。RUL 算子没有 EKF 预测与更新，只读初始状态并输出近似恒 100% | `stage_ahrs_quaternion.c:37`；`stage_sensor_fusion.c:31`；`stage_radar_tracker.c:37`；`stage_ekf_soc.c:53`；`energy_integrator.c:36`；`stage_rul_prediction.c:31-40` |
-| D-59 | 产品专用 WASM 代码放在公共流层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
 
 这些问题里 D-10 到 D-13 是功能缺陷，不是风格问题。修复按缺陷流程走，单独 ticket 与回归守卫；重构方案只负责消除产生它们的结构。D-54 来自外部复核，已在当前树复核，详见 [10-external-review-adoption.md](10-external-review-adoption.md)。
 

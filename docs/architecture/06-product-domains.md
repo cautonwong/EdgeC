@@ -4,7 +4,7 @@
 
 ## 1. 产品与边界
 
-两个产品各有独立可执行文件与组合根，共享 foundation、DataHub、IO、北向与流组件。它们不是一个二进制加配置，而是两个根（`CMakeLists.txt:296-297`）。
+两个产品各有独立可执行文件与组合根，共享 foundation、DataHub、IO、北向与流组件。它们不是一个二进制加配置，而是两个根（`CMakeLists.txt:293-294`）。
 
 | 产品 | 代码落点 | 运行形态 |
 |---|---|---|
@@ -62,7 +62,7 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 
 ### 装配
 
-入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:394`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:17-42`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
+入口 `cmd/iems/main.c:27`，125 行。装配在 `iems_app_assemble`（`cmd/iems/iems_app.c:390`）。节点 `iems_node_t` 是聚合根载体（`cmd/iems/iems_node.c:17-42`），持有 BMS 簇、PCS 控制、协调器、消防、PCS 分派器与看门狗。
 
 ### 聚合与策略
 
@@ -71,7 +71,7 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 | 节点执行门 | `cmd/iems/iems_node.c:446-512` | 已接线 |
 | 看门狗降级 | `cmd/iems/iems_node.c:211-221`、`:350` | 已接线 |
 | 消防二级以上拒绝 | `cmd/iems/iems_node.c:365` | 已接线 |
-| 消防 v3 立即 trip | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:46-72` | 2026-12-01 已接产品 tick；任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器；B1 未到，功能闭环待 B1 |
+| 消防 v3 立即 trip | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:45-71` | 2026-12-01 已接产品 tick；任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器；B1 未到，功能闭环待 B1 |
 | SOC 截止（coordinator bounds） | `cmd/iems/iems_node.c:402-414` | 已接线 |
 | 策略组固定顺序仲裁 | `cmd/iems/iems_strategy_group.c:22` | 已接线，只观察 |
 | TOU 与需量 | `cmd/iems/iems_tou_demand.c:83`、`:151` | 已接线，只观察 |
@@ -86,7 +86,7 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 
 ### 控制链路是观察态
 
-策略宿主在 `cmd/iems/iems_app.c:317-348` 装配，在 `cmd/iems/iems_app_lifecycle.c:46-72` 周期运行。输出只写日志（`:68`）。策略侧没有调用 `iems_node_apply_pcs_command`。
+策略宿主在 `cmd/iems/iems_app.c:313-344` 装配，在 `cmd/iems/iems_app_lifecycle.c:45-71` 周期运行。输出只写日志（`:67`）。策略侧没有调用 `iems_node_apply_pcs_command`。
 
 写总开关 `write_enable` 默认 false（`cmd/iems/iems_node.c:35`），setter 在 `:605`，产品代码没有调用者。只有 SAFETY 类命令可以写（`:454`、`:534-548`）。
 
@@ -96,10 +96,10 @@ D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_count
 
 除控制链路外，外部复核在当前树复核出四条：
 
-1. 消防已按 v3 语义接线（`cmd/iems/iems_fire_safety_interlock.c:81-102`、`cmd/iems/iems_app_lifecycle.c:46-72`，D-51）：产品 100ms timer 调 `iems_fire_interlock_tick`，任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位；trip 仅标志位、无执行器，evaluate 仍只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`）。B1 消防点表未到，输入恒不可用，功能闭环待 B1。
+1. 消防已按 v3 语义接线（`cmd/iems/iems_fire_safety_interlock.c:81-102`、`cmd/iems/iems_app_lifecycle.c:45-71`，D-51）：产品 100ms timer 调 `iems_fire_interlock_tick`，任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位；trip 仅标志位、无执行器，evaluate 仍只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`）。B1 消防点表未到，输入恒不可用，功能闭环待 B1。
 2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`cmd/iems/iems_north_adapter.c:169-238`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
 3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`cmd/iems/iems_north_listener.c:30-41`、`cmd/iems/iems_app_runtime.c:621-659`、`cmd/iems/iems_app_host_ports.c:28-35`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
-4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`cmd/iems/iems_alarm_catalog.c`、`cmd/iems/iems_app.c:320`）。
+4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`cmd/iems/iems_alarm_catalog.c`、`cmd/iems/iems_app.c:316`）。
 
 ### SOC 不变量碎片化
 
@@ -107,7 +107,7 @@ SOC 限制出现在四个地方：
 
 1. coordinator 的全局 SOC bounds，节点执行夹按它工作（`cmd/iems/iems_node.c:402-414`）；node 不再持有 98/5 字面量。
 2. BESS 聚合的可配置四点窗口（`cmd/iems/iems_bess_aggregate.c:109-195`）。
-3. 流参数 95/10（`cmd/iems/iems_app.c:174-175`、`modules/edge_stream/src/pipeline_loader.c:99-100`）。
+3. 流参数 95/10（`cmd/iems/iems_app.c:173-174`、`modules/edge_stream/src/pipeline_loader.c:99-100`）。
 4. SOC 保持策略的激活与停用（`cmd/iems/iems_strategy_host.c:87-93`）。
 
 一个不变量有四个真相源，调整一个就会与其余冲突。D2 已把节点执行夹收到 coordinator bounds；四点 SOC 与流参数的收敛属 D-44 的后续部分。
@@ -127,8 +127,7 @@ SOC 限制出现在四个地方：
 | IO 与北向 | `modules/edge_io`、`modules/edge_north` | 两产品都用 |
 | 应用管理 | `modules/edge_mgmt` | 只有 IEMS |
 | 会话 | `modules/edge_session` | 只被 `edge_io` 链接，产品不直接用 |
-| 访问策略 | `modules/edge_security_policy` | 生产无消费者 |
-| 电力与电池算法 | `modules/edge_power`、`modules/edge_battery` | 两产品都链接，零产品符号引用 |
+| 电力与电池算法 | `modules/edge_power`、`modules/edge_battery` | nm 确认零产品符号引用，W0-02 已解除产品链接 |
 
 真正共享的是 DataHub、流、IO、北向与 foundation。按产品复制的是测点与槽位映射、事件与 SOE、断路器与消防联锁、SOC 限制、点表元数据。这是"共享内核没有点模型端口"的结果。
 
@@ -150,11 +149,10 @@ SOC 限制出现在四个地方：
 | D-43 | 已修复（2026-12-01）：698 三张表仍手写，由声明头与守卫校验为同一真相 | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`；`dcu_698_param.h:24`；`tests/test_dcu_698_object_model.c:110`；`tests/test_dcu_698_appconn.c:41`；`ci/scripts/check_dcu_698_table_counts.py`；`docs/evidence/DCU-D-43/` |
 | D-44 | 产品域部分未接线或演示态；不变量有多个真相源 | DCU 线损、负荷控制与电能质量仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、BESS 未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合 |
 | D-08 | 两套测点映射与 `idx = tag_id` 回退 | `cmd/dcu/dcu_router.c:14-37`；`iems_driver_adapter.c:425-432`；`datahub_shm.c:284-289` |
-| D-41 | SnF 只有 IEMS | `cmd/iems/iems_app.c:255-257`；`dcu_north_adapter.c:175` |
-| D-45 | 两个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:394-593` |
-| D-51 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器 | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:46-72`；`tests/test_iems_advanced_delivery.c:70`；`tests/test_iems_fire_interlock_tick.c` |
+| D-41 | SnF 只有 IEMS | `cmd/iems/iems_app.c:251-253`；`dcu_north_adapter.c:175` |
+| D-45 | 两个组合根与过重 `main` | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:390-589` |
+| D-51 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器 | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:45-71`；`tests/test_iems_advanced_delivery.c:70`；`tests/test_iems_fire_interlock_tick.c` |
 | D-52 | IEMS MQTT 下行无鉴权、无幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
-| D-59 | 产品专用 WASM 代码放在 `edge_stream` 公共层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
 | D-60 | IEMS 三个阻塞或延迟点：accept poll、destroy usleep、IPC 鉴权同步 SQLite | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:28-35` |
 | D-61 | 告警注册表已接线：控制块 + 调用方 arena，启动按语言加载 | `cmd/iems/iems_alarm_registry.h:83-85`；`cmd/iems/iems_alarm_catalog.c` |
 | D-62 | DCU 645 地址表只在启动填充，档案变更后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142`；`cmd/dcu/dcu_bus_source.c:161-166` |

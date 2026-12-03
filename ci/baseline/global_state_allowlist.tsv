@@ -2,10 +2,8 @@ adapters/datahub_bridges/src/north_source_datahub_adapter.c	g_hub_notify	pre-exi
 adapters/edge_ports/src/edge_port_adapters.c	s_default_datahub_ad	pre-existing writable global; inject it from the composition root, then remove this entry
 adapters/edge_ports/src/edge_port_adapters.c	s_mock_init	pre-existing writable global; inject it from the composition root, then remove this entry
 adapters/edge_ports/src/edge_port_adapters.c	s_mock_state	pre-existing writable global; inject it from the composition root, then remove this entry
-adapters/io_drivers/src/driver_ccsds.c	ccsds_telemetry_driver	pre-existing writable global; inject it from the composition root, then remove this entry
 adapters/io_drivers/src/driver_dlt698.c	s_axdr_buf	pre-existing writable global; inject it from the composition root, then remove this entry
 adapters/io_drivers/src/driver_dlt698.c	s_piid	pre-existing writable global; inject it from the composition root, then remove this entry
-adapters/io_drivers/src/driver_hl7_fhir.c	hl7_fhir_exporter_driver	pre-existing writable global; inject it from the composition root, then remove this entry
 adapters/io_drivers/src/modbus_tcp_driver.c	s_tid	pre-existing writable global; inject it from the composition root, then remove this entry
 adapters/io_drivers/src/north_driver_adapter.c	t_frame	pre-existing writable global; inject it from the composition root, then remove this entry
 adapters/linux_platform/src/io_executor_linux.c	g_curl_ctx	pre-existing writable global; inject it from the composition root, then remove this entry
@@ -71,9 +69,3 @@ modules/edge_stream/src/pipeline_loader.c	g_custom_stage_factory_count	pre-exist
 modules/edge_stream/src/stage_dsp_rms.c	counter.0	pre-existing writable global; inject it from the composition root, then remove this entry
 modules/edge_stream/src/stream_engine.c	g_default_engine_storage	pre-existing writable global; inject it from the composition root, then remove this entry
 modules/edge_stream/src/stream_engine.c	g_stage_pool_idx	pre-existing writable global; inject it from the composition root, then remove this entry
-modules/edge_stream/src/wasm_runtime/wasm_app_scheduler.c	g_wasm_scheduler	pre-existing writable global; inject it from the composition root, then remove this entry
-modules/edge_stream/src/wasm_runtime/wasm_mgr.c	g_bus	pre-existing writable global; inject it from the composition root, then remove this entry
-modules/edge_stream/src/wasm_runtime/wasm_mgr.c	g_compat_app	pre-existing writable global; inject it from the composition root, then remove this entry
-modules/edge_stream/src/wasm_runtime/wasm_mgr.c	g_compat_mem	pre-existing writable global; inject it from the composition root, then remove this entry
-modules/edge_stream/src/wasm_runtime/wasm_mgr.c	g_wasm_inited	pre-existing writable global; inject it from the composition root, then remove this entry
-modules/edge_stream/src/wasm_runtime/wasm_mgr.c	native_symbols	pre-existing writable global; inject it from the composition root, then remove this entry
