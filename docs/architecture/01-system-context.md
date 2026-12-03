@@ -6,13 +6,12 @@
 
 EdgeC（产品名 EdgeOS）是运行在嵌入式 Linux 上的工业边缘计算平台。它面向长生命周期（10 到 15 年）的电力、储能与配电场景，把南向工业设备接入、北向主站通信、本地流计算、存储和应用托管放在一个进程或一组进程里。
 
-平台有三个已进入构建的产品：
+平台有两个已进入构建的产品：
 
 | 产品 | 角色 | 入口 |
 |---|---|---|
 | DCU | 配网智能融合终端。DL/T 698.45 从站、四遥、台区线损、停电与 SOE | `cmd/dcu/main.c:79` |
 | IEMS | 工商业储能与微电网。PCS、BMS、防逆流、峰谷套利、应用托管 | `cmd/iems/main.c:27` |
-| SmartBox | 智能配电箱与边缘网关。微断监控、漏电与温度保护 | `cmd/smart_box/main.c:18` |
 
 另外有一组辅助交付物：
 
@@ -29,7 +28,7 @@ EdgeC（产品名 EdgeOS）是运行在嵌入式 Linux 上的工业边缘计算�
 
 ## 2. 进程与部署形态
 
-当前生产形态是一个 C 产品进程。Docker 镜像的入口是 IEMS 可执行文件（`docker/Dockerfile.prod:71-72`）。DCU 和 SmartBox 走同样的单进程模型。
+当前生产形态是一个 C 产品进程。Docker 镜像的入口是 IEMS 可执行文件（`docker/Dockerfile.prod:71-72`）。DCU 走同样的单进程模型。
 
 IEMS 额外有一个应用进程模型：
 
@@ -38,15 +37,14 @@ IEMS 额外有一个应用进程模型：
 3. launcher 校验应用根目录、设置 cgroup 与 uid/gid、降权、可选 seccomp，最后 `fexecve` 进入 app-host（`cmd/edgeos-launcher/main.c:181-195`、`:249-258`、`:283`、`:527`）。
 4. app-host 通过继承的 fd 与产品进程通信（`cmd/app-host/main.c:205`、`:272-275`）。
 
-DCU 与 SmartBox 没有接入这条应用链路。
+DCU 没有接入这条应用链路。
 
 Web UI 是静态资源，由产品安装到 `www/`。设备侧 HTTP 服务是手写的 libuv HTTP/1.1（`adapters/rest_api/src/rest_server.c:1104`、`:1187`）。开发态由 Vite 启动，并代理到 Node mock-server（`web/products/dcu/vite.config.ts:30-40`）。仓库内没有 systemd 单元；`docs/design/app-platform/11-process-topology.md:32-100` 描述的 systemd 监督属于目标态。
 
 Go 代码是辅助面：
 
 - `go/cmd/edge-api-core` 读取 C DataHub 的共享内存，暴露 :8080 JSON API（`go/cmd/edge-api-core/main.go:623-629`）。
-- `go/cmd/smart-box-gateway` 是 SmartBox 专用网关，自带登录与 RBAC（`go/cmd/smart-box-gateway/main.go:134`、`:1191-1218`）。
-- `go/cmd/edge-gateway` 是开发态反向代理，注册接口没有认证（`go/cmd/edge-gateway/main.go:44-53`、`:128`、`:320`）。
+- `go/cmd/edge-gateway` 是开发态反向代理，注册接口没有认证（`go/cmd/edge-gateway/main.go:44-49`、`:124`、`:320`）。
 
 ## 3. 运行时数据流
 
@@ -114,5 +112,5 @@ flowchart LR
 ## 6. 已知边界
 
 - 本文集不覆盖硬件、BSP 与内核驱动。
-- 部署与监督方式在仓库内没有生产级实现，只有 CPack 包与 Docker 镜像（`CMakeLists.txt:290-300`）。
+- 部署与监督方式在仓库内没有生产级实现，只有 CPack 包与 Docker 镜像（`CMakeLists.txt:317-329`）。
 - 根目录 PRD 描述的方向可能没有代码。判断一个方向是否落地，以 CMake 目标、`component.meta` 和测试为准。

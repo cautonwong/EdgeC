@@ -20,7 +20,7 @@
 | [03-data-plane.md](03-data-plane.md) | 采样如何变成影子值、如何持久化、槽位与所有权归谁 |
 | [04-southbound.md](04-southbound.md) | 驱动如何注册与运行、请求如何调度、协议编解码在哪 |
 | [05-northbound.md](05-northbound.md) | 推送型与服务型北向如何分工、698/104/645/MQTT 各在哪 |
-| [06-product-domains.md](06-product-domains.md) | DCU、IEMS、SmartBox 的聚合、不变量与产品差异 |
+| [06-product-domains.md](06-product-domains.md) | DCU、IEMS 的聚合、不变量与产品差异 |
 | [07-app-platform-and-web.md](07-app-platform-and-web.md) | 应用宿主、授权、REST、MCP/AI、Web 壳如何工作 |
 | [08-quality-and-gates.md](08-quality-and-gates.md) | 测试、覆盖率、形式化、变异与架构门禁如何运行 |
 | [09-architecture-refactor-proposal.md](09-architecture-refactor-proposal.md) | 分阶段重构方案、验收谓词与回滚方式 |

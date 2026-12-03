@@ -1,6 +1,6 @@
 # EdgeOS WebUI 平台
 
-一套 Core 支撑多个产品（iEMS / DCU / SmartBox），每个产品只写自己的 **Product Pack**。
+一套 Core 支撑多个产品（iEMS / DCU），每个产品只写自己的 **Product Pack**。
 设计依据：[`docs/边缘网关_WebUI平台详细设计文档_v1.6_最终设计基线.md`](./docs/边缘网关_WebUI平台详细设计文档_v1.6_最终设计基线.md)。
 
 ## 1. 这一层解决什么问题
@@ -27,8 +27,7 @@ web/
 │     └─ modules/               # Core 通用页面（由旧 core/views 迁入，逐步下沉到 Pack）
 ├─ products/
 │  ├─ iems/  product.yaml · release-scope.yaml · openapi.extension.yaml · pages/
-│  ├─ dcu/   同上
-│  └─ smart_box/                # 仍是独立前端（未接入平台），保留原构建
+│  └─ dcu/   同上
 ├─ permissions/{catalog,role-presets}.yaml   # 权限目录与角色预置（唯一事实来源）
 ├─ schemas/*.json               # 配置 Schema：字段/风险等级/写权限/确认窗口（前后端共用）
 ├─ openapi/core.yaml            # HTTP 契约 + operation 级安全元数据（唯一事实来源）

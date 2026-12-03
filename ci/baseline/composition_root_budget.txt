@@ -1,7 +1,6 @@
 # Shrink-only composition root line ledger.
 # Format: <path>|<lines>
 # 2026-11-07: cmd/dcu/main.c 544 -> 380; north adapter extracted. Wiring adapter listed separately.
-# 2026-11-07: cmd/smart_box/main.c 637 -> 88; hardware/NFC/Modbus/BLE/north adapters extracted.
 # 2026-11-07: cmd/iems/iems_app.c 758 -> 446; poll scheduler, southbound bus and internal ADC adapters extracted.
 # 2026-11-07: cmd/dcu/main.c 380 -> 213; RS485 channels, pipelines and heartbeat extracted.
 # 2026-11-07: cmd/iems/iems_app.c 446 -> 325; UI companion channel and north slave listener extracted.
@@ -79,9 +78,8 @@ cmd/iems/iems_southbound_adapter.c|216
 # 2026-11-30: cmd/iems/main.c 125 -> 126；IEMS_ALARM_LANG 在组合根读一次传入（P5-04a-1）。
 cmd/iems/main.c|126
 # 2026-11-16: 组合根忽略 SIGPIPE（+1 调用 +1 include），应用崩溃后的 IPC 写入不得打死网关。
-# 2026-11-21: DCU-D0-03 产品 stdout 行缓冲：所有产品组合根入口 setvbuf(_IOLBF)（mcp +1, nexus_lab +1, smart_box +2）。
+# 2026-11-21: DCU-D0-03 产品 stdout 行缓冲：所有产品组合根入口 setvbuf(_IOLBF)（mcp +1, nexus_lab +1）。
 cmd/nexus_lab/main.c|157
-cmd/smart_box/main.c|94
 # 2026-11-09: core service 不再持有北向管理器；产品组合根显式 start/stop 北向 (+4 DCU, +1 IEMS)。
 # 2026-11-10: cmd/iems/iems_app.c 343 -> 347; SnF store port injection (+4).
 # 2026-11-10: north source adapter moved to bootstrap; product include adds one line (DCU 196->197, IEMS 347->348).

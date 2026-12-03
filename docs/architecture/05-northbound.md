@@ -68,15 +68,11 @@ IEMS 同时提供 Modbus 从站与 IEC104 从站：
 - UDS 监听在 `cmd/iems/iems_north_listener.c:88`。
 - 下行接受在 `cmd/iems/iems_north_adapter.c:233`、`:335`。
 
-### SmartBox 从站
-
-SmartBox 只有 MQTT 北向（`cmd/smart_box/smartbox_north_adapter.c:17`、`:93-115`）。产品源码没有 REST 或 HTTP 桥，和 `cmd/smart_box/CONTEXT.md` 的声明不一致。
-
 ## 3. 推送型北向
 
 `northbound_mgr` 在 `modules/edge_north/src/northbound_mgr.c`。协议适配在 `modules/edge_north/src/north_protocol.c:21-25`，支持 SparkplugB 与 MqttJson。MqttJson 与 SparkplugB 驱动只实现 `req_tick`（`adapters/io_drivers/src/driver_mqtt_json.c:150`、`driver_sparkplug_b.c:194`）。
 
-SnF 的送达判定是整批确认。适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:255-257`）。DCU 与 SmartBox 把 SnF 传成 NULL（`cmd/dcu/dcu_north_adapter.c:177`、`cmd/smart_box/smartbox_north_adapter.c:100`）。
+SnF 的送达判定是整批确认。适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:255-257`）。DCU 把 SnF 传成 NULL（`cmd/dcu/dcu_north_adapter.c:177`）。
 
 ## 4. 其他北向面
 

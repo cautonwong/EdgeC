@@ -25,7 +25,7 @@ launcher 是真正的隔离边界：
 3. 设置 `PDEATHSIG`、检查调用者是 root、配置 cgroup 内存与进程数、只读挂载、降权（`:464-486`）。
 4. 可选 seccomp、清理 fd、构建最小环境、`fexecve`（`:491-527`）。
 
-产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`adapters/linux_platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。只有 IEMS 使用这条链路（`cmd/iems/iems_app_runtime.c:416-466`）。DCU 与 SmartBox 没有 app-manager 或 app-host。
+产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`adapters/linux_platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。只有 IEMS 使用这条链路（`cmd/iems/iems_app_runtime.c:416-466`）。DCU 没有 app-manager 或 app-host。
 
 ## 3. 注册表、授权与包
 
@@ -81,7 +81,7 @@ Web copilot 硬编码 Ollama `http://localhost:11434` 与 MCP `ws://...:8089`（
 
 `createProductApp` 用构建期注册表组合 Pinia、路由与页面（`web/core/src/app/createProductApp.ts:20`、`:34-71`）。路由只来自注册表，守卫只做用户体验，不做授权（`web/core/src/app/router.ts:20-44`、`:46-77`）。可见性是纯函数，文件自述不是授权（`web/core/src/sdk/visibility.ts:1-10`）。
 
-DCU 使用 `web/products/dcu/product.yaml`，IEMS 使用 `web/products/iems/product.yaml`，两者都加生成的注册表，Vite 别名直接指向 core 源码，`/api` 代理到 mock（`web/products/dcu/vite.config.ts:16-40`、`web/products/dcu/product.yaml:22-30`）。SmartBox 绕过平台，直接 `createApp(App)`（`web/products/smart_box/src/main.ts:1-6`），没有产品清单或注册表，却有自己的 Playwright 工程。
+DCU 使用 `web/products/dcu/product.yaml`，IEMS 使用 `web/products/iems/product.yaml`，两者都加生成的注册表，Vite 别名直接指向 core 源码，`/api` 代理到 mock（`web/products/dcu/vite.config.ts:16-40`、`web/products/dcu/product.yaml:22-30`）。
 
 ### 状态与 SDK
 
@@ -96,7 +96,7 @@ DCU 使用 `web/products/dcu/product.yaml`，IEMS 使用 `web/products/iems/prod
 
 `web/package.json` 声明 workspace 为 `core` 加 `products/*`（`:5-8`）。`tooling/cli.mjs` 从 core manifest、产品清单与 OpenAPI 生成注册表，并检查权限、发布范围、边界与体积（`cli.mjs:48-60`、`tooling/lib/registry.mjs:35-210`）。入口预算 300 KB，分块预算 100 KB。
 
-Playwright 有四个工程：iems、ai、dcu、smartbox，启动 mock-server 与三个 Vite 服务（`web/playwright.config.ts:13-24`、`:33-54`）。mock-server 有 2231 行、60 个操作，带真实会话、CSRF、RBAC 与配置事务状态机（`server.mjs:610-620`、`:695`、`:1135-1240`、`:1444`），另有独立 watchdog 做超时回滚（`watchdog.mjs:20-60`）。
+Playwright 有三个工程：iems、ai、dcu，启动 mock-server 与两个 Vite 服务（`web/playwright.config.ts:13-24`、`:33-54`）。mock-server 有 2231 行、60 个操作，带真实会话、CSRF、RBAC 与配置事务状态机（`server.mjs:610-620`、`:695`、`:1135-1240`、`:1444`），另有独立 watchdog 做超时回滚（`watchdog.mjs:20-60`）。
 
 依赖声明与安装版本不一致：core 声明 `vue-router ^5.5.1`、`pinia ^4.1.0`、`js-yaml ^5.5.0`、`axios ^1.21.1`、TypeScript `^7.0.2`（`web/core/package.json:12-16`），实际安装是 vue-router 4.6.4、pinia 2.3.1、TypeScript 5.9.3。axios 1.21 是旧版本线。core 只有 `tsc` 脚本，没有 `tsconfig.json`（不存在），`npm run build` 很可能失败。
 
@@ -105,8 +105,7 @@ Playwright 有四个工程：iems、ai、dcu、smartbox，启动 mock-server 与
 | 服务 | 作用 | 状态 |
 |---|---|---|
 | `go/cmd/edge-api-core` | 读 C DataHub 共享内存，暴露 tag 读、批读、备份、指标 | 因 ABI 漂移读不到数据（D-10） |
-| `go/cmd/smart-box-gateway` | SmartBox 专用 API，登录加 RBAC | 产品专用 |
-| `go/cmd/edge-gateway` | 开发态反向代理与服务注册 | 注册无认证（`go/cmd/edge-gateway/main.go:44-53`、`:128`、`:320`） |
+| `go/cmd/edge-gateway` | 开发态反向代理与服务注册 | 注册无认证（`go/cmd/edge-gateway/main.go:44-49`、`:124`、`:320`） |
 | `go/cmd/edge-ops` | 设备列表与详情 | 控制面原型 |
 | `go/cmd/ui-backend` | 演示 SPA 与内存 UI 配置 | 仅 `scripts/start_mesh.sh` 使用 |
 | `go/internal/p2p`、`twin`、`webrtc`、`logger` | 无命令行导入者 | 未使用 |
@@ -116,13 +115,12 @@ Playwright 有四个工程：iems、ai、dcu、smartbox，启动 mock-server 与
 | 编号 | 问题 | 证据 |
 |---|---|---|
 | D-31 | 设备 REST 无身份；OpenAPI 多数路径只有 mock 实现，设备侧只有少数真实路由 | `rest_server.c:879-957`、`:891-893`；`web/openapi/core.yaml`；`web/mock-server/server.mjs` |
-| D-32 | 三套响应 envelope 与六个 API 面 | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` |
+| D-32 | 三套响应 envelope 与五个 API 面 | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` |
 | D-33 | 应用平台半成品；目标产品已定为 DCU 与 IEMS（2026-11-30），代码只在 IEMS；事务与 ABI 声明未实现 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` |
 | D-34 | 两套 WASM 栈；`edge_stream` 里还有产品专用 WASM 代码；独立 MCP 守护进程的 DataHub 无生产者 | `modules/edge_stream/src/wasm_runtime/wasm_mgr.c:171-343`；`rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c`；`cmd/app-host/main.c`；`cmd/edge_mcp_server/main.c:86-88` |
 | D-35 | Go 网关无认证或未使用 | `go/cmd/edge-gateway/main.go:44-53`；`go/internal/p2p` 等无导入者 |
-| D-36 | Web 依赖声明与安装不一致，core 缺 tsconfig，SmartBox 绕过注册表 | `web/core/package.json:12-16`；`web/products/smart_box/src/main.ts:1-6` |
+| D-36 | Web 依赖声明与安装不一致，core 缺 tsconfig | `web/core/package.json:12-16` |
 | D-27 | 前端 E2E 只证明 mock | `web/playwright.config.ts:13-24`；`web/mock-server/server.mjs` |
-| D-53 | SmartBox 运行时造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:54-65`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
 | D-52 | IEMS MQTT 下行无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 | D-59 | 产品专用 WASM 代码放在公共流层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
 

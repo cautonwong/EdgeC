@@ -8,7 +8,7 @@
 
 处理结果：
 
-- 采纳并补入文档 14 条，登记为 D-49 到 D-62。
+- 采纳并补入文档 13 条，登记为 D-49 到 D-62。
 - 采纳时修正口径 2 条：下行“旁路聚合根”改为“无应用层鉴权、无幂等”；3 MiB 告警类型改为“未接线”。
 - 拒绝整体方案 1 条，拒绝单条结论 4 条。
 - 待复核 1 条，不写成事实。
@@ -23,7 +23,6 @@
 | D-50 | 重构报告 D-01 | 明文密钥门禁漏掉 PEM 私钥 | `ci/scripts/check_plaintext_secrets.py:15-17` 自述不扫描非选定扩展；live 扫描 658 文件退出 0 | 00、08、09 |
 | D-51 | 主报告 P0-6 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位，不置 gas/breaker/damper/fan；trip 仅标志位、无执行器；evaluate 仍只被测试调用 | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:46-72`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`；`tests/test_iems_fire_interlock_tick.c` | 00、06、09 |
 | D-52 | 主报告 P0-7 | IEMS MQTT 下行帧无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` 只解析 `{p,v}` 名称与值；无 token 或命令 ID | 00、06、07、09 |
-| D-53 | 主报告 P0-8 | SmartBox BLE 用 `rand()` 造假数据，JSON 截断到 245 字节，UDS/GPIO 在主循环阻塞；NFC 写 SPI 即宣告登录成功，Modbus 外骨骼只写不读 | `cmd/smart_box/smartbox_ble_adapter.c:54-65`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41`；`smartbox_peripheral_adapter.c:16-56` | 00、06、07、09 |
 | D-54 | 主报告 P0-9 | 流算子时间单位分裂；RUL 算子没有 EKF 更新，输出近似恒 100%。stage 在 `modules/edge_stream/src/`，不在 IEMS c10 observe 路径 | `modules/edge_stream/src/stage_ahrs_quaternion.c:37`、`stage_sensor_fusion.c:31`、`stage_radar_tracker.c:37` 用 `/1000.0`；`stage_ekf_soc.c:53`、`energy_integrator.c:36` 用 `/1e9`；`foundation/include/pipe_msg.h:43` 写明 ts 是纳秒；`stage_rul_prediction.c:31-40` 只有注释 | 00、03、09 |
 | D-55 | 重构报告 D-03 | `io_executor_linux.c` 在启动路径同步 `getaddrinfo` 并 `poll(...,1000)`；若由事件循环回调触发会阻塞整个 libuv 循环；文件 1062 行 | `adapters/linux_platform/src/io_executor_linux.c:687-719`、`:743`、`:790`；`wc -l` 1062 | 00、04、09 |
 | D-56 | 重构报告 D-04（修正） | `modules/edge_io/src` 的五个 DCU 文件是一行墓碑注释，不是模块；其中四个与 `cmd/dcu` 同名 | `wc -l` 均为 1；内容指向 `/workspaces/...`；`cmd/dcu` 侧没有 `dcu_dynamic_poller.c` | 00、04、09 |
@@ -70,8 +69,8 @@
 - 02 补 `.local`、`build.sh` 副作用与 11 个强制依赖。
 - 03 补流计算正确性与产品 WASM 代码混入。
 - 04 补 `io_executor` 阻塞、墓碑文件与全局单例。
-- 06 补消防倒计时、下行鉴权、主循环阻塞、告警注册表未接线与 645 地址表。
-- 07 补应用层下行鉴权缺口、SmartBox 假数据与阻塞。
+- 06 补消防倒计时、下行鉴权、告警注册表未接线与 645 地址表。
+- 07 补应用层下行鉴权缺口。
 - 08 补私钥扫描缺口与符号级链接断言。
 - 09 增加“缺陷前置”与相应阶段动作。
 - 00 增加 DCU AUDIT-01..05 与 IEMS P5-03e WBS 的指针，不把任务池条目复制进债务表。
