@@ -11,7 +11,7 @@ EdgeC 有两个执行面，职责不重叠。
 | 数据流管道 | `modules/edge_stream` | 产品点位上的过滤、变换、聚合、落库、导出 | 应用安装、授权、生命周期 |
 | 应用运行时 | `cmd/app-host` + `modules/edge_app_host` | 单个 WASM 应用的加载、Host ABI 转发、隔离与配额 | 产品数据流编排、直接访问 DataHub/SQLite |
 
-不新增第三个执行面。具体来说，不实现独立的 EdgeX 风格 App Functions SDK，也不引入 `pipe_fn(ctx, in, out)` 这套并行插件 ABI。
+不新增第三个执行面。具体来说，不实现独立的 EdgeX 风格 App Functions SDK，也不引入 `pipe_fn(ctx, in, out)` 这套并行插件 ABI。（未实现）
 
 ## 2. 数据流管道
 

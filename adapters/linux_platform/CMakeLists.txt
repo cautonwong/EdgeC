@@ -1,3 +1,5 @@
+find_package(PahoMQTT REQUIRED)
+find_package(CURL REQUIRED)
 add_library(edge_linux_platform STATIC
     src/io_executor_linux.c
     src/edge_tsn_engine.c

@@ -52,13 +52,13 @@ app_secret(
   PRIMARY KEY(app_id, key)
 );
 
-app_kv(
+app_kv(（设计态）
   app_id TEXT, key TEXT, value BLOB, persist INTEGER DEFAULT 1,
   updated_at INTEGER,
   PRIMARY KEY(app_id, key)
 );
 
-app_data_meta(
+app_data_meta(（设计态）
   app_id TEXT PRIMARY KEY,
   data_version INTEGER, settings_version INTEGER,
   updated_at INTEGER
@@ -139,7 +139,7 @@ WebUI 的设置页由 schema 生成，不改前端代码。这是"装一个应�
 - 单值上限与总量配额由清单 `limits.storageKb` 约束，超限写失败并告警，不淘汰旧数据。
 - **Python venv 配额（2026-11-09 已定）**：每个 Python 应用一个独立 venv，磁盘配额 256MB（含 venv 与包缓存）；venv 不计入 `storageKb` 的 KV 配额，单独计量；超限拒绝安装/升级，不静默删旧 venv。
 - `persist` 标记决定备份与恢复：`persist=1` 进备份，`persist=0` 视为缓存，重启或恢复后可以丢。
-- **并发语义（2026-11-09 已定）**：v1 只有 `kv_get` / `kv_set` / `kv_delete`，单键写入原子；不提供 CAS、TTL、批量事务或遍历。同一应用内并发写同一键，最后写入胜出，宿主不保证读-改-写原子；需要计数器的应用自己串行化，或改用点位发布。未来只以次版本新增 `kv_cas(key, expected, new)`，不改变现有语义。
+- **并发语义（2026-11-09 已定）**：v1 只有 `kv_get` / `kv_set` / `kv_delete`，单键写入原子；不提供 CAS、TTL、批量事务或遍历。同一应用内并发写同一键，最后写入胜出，宿主不保证读-改-写原子；需要计数器的应用自己串行化，或改用点位发布。未来只以次版本新增 `kv_cas(key, expected, new)`，不改变现有语义。（设计态）
 - **v1 不向应用开放大文件。** KV 单值上限（初值 64KB）就是应用能存的最大块；`files/` 只给宿主（日志、备份临时文件）用，应用没有文件句柄。WASI 只开 clock/random，不提供文件访问。未来需要时只考虑宿主 blob API（`blob_open/read/write/seek/close`，应用命名空间 + 配额），不给 WASI preopen。
 - 时间序列不进 KV。需要历史的数据必须以点位发布，由宿主的 `app_point_history` 负责保留与降采样；键是 `(app_id, point_name, contract_version)`，不是 DataHub 槽位。
 - **写速率上限**：每个应用有每秒写次数与每秒字节数上限，以及每日写入总量上限。超限写失败并告警，不排队。理由是 eMMC 的擦写寿命，不是吞吐。批量写入由宿主合并后落盘，应用不能要求"每次写都立即 fsync"。

@@ -34,7 +34,7 @@
 
 ## 3. 旧 `env` ABI
 
-旧 ABI 是模块 `"env"` 加 `ext_datahub_read(1001, ...)`，点位是全局数字 TagID。新 ABI 是 `edgeos` 加命名点位。
+旧 ABI 是模块 `"env"` 加 `ext_datahub_read(1001, ...)`，点位是全局数字 TagID。新 ABI 是 `edgeos` 加命名点位。（旧稿）
 
 **已定拒绝（2026-11-09）。** 未声明 `abi: 1` 的模块安装即拒，错误码 `DENIED_ABI`。理由：兼容层会把 ADR-0010 刚废除的全局数字标识重新引回业务路径；仓库没有真实第三方存量；iOS 与 VS Code 都采用硬性最低版本，而不是永久兼容层。
 

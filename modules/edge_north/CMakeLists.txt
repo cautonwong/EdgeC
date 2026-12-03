@@ -1,3 +1,4 @@
+find_package(CURL REQUIRED)
 # modules/edge_north/CMakeLists.txt
 
 add_library(edge_north STATIC

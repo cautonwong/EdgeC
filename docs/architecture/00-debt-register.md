@@ -97,10 +97,10 @@
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
 | D-26 | high | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】文档门禁已从单篇扩到 `docs/design/DCU_698_OBJECT_MODEL.md` 与 `docs/architecture/*.md` | `ci/scripts/check_doc_references.py:14-15`、`:76-85` | `docs/design` 其它文件与根文档仍未覆盖 |
-| D-28 | medium | 【部分修复 2026-11-30，PLAT-04 merge `bb8f81ae`】门禁已覆盖 `docs/architecture` 并校验行号范围、空行与范围倒置；仍不校验被引行内容与省略路径的简写 | `ci/scripts/check_doc_references.py:25-53`、`:95-102`；夹具登记 `ci/scripts/run_guard_selftest.py`（`check_doc_references.py` 的 4 组条目） | 语义错配与相对简写仍可能通过 |
+| D-28 | medium | 【已修复 2026-12-03】行号 SHA256 基线改为符号+路径存在性校验；覆盖 ENDSTATE 与 ADR/架构/应用平台设计文档；行偏移不再误报 | `ci/scripts/check_doc_references.py`；夹具登记 `ci/scripts/run_guard_selftest.py`（4 组正反条目） | 语义错配与相对简写仍可能通过 |
 | D-29 | medium | 多个基线账本可能落后于树；live 检查只靠守卫自测 | `ci/baseline/` | 门禁可能放行已漂移状态 |
 | D-30 | medium | `build.sh:55` 的 tag 一致性检查依赖已不存在的生成物，空跑通过 | `scripts/check_tag_consistency.sh:22-73`；`build.sh:55` | 假绿 |
-| D-37 | medium | ADR 目录缺 0006，两个 0011；ADR-0008 与 ADR-0010 冲突未标 Superseded；ADR-0003 的分支策略已过时 | `docs/adr/` | 决策历史不可信 |
+| D-37 | medium | 【已修复 2026-12-03】ADR 目录缺 0006（已在索引注明空缺），两个 0011（DataHub 归属改 0019），0002/0008 已标 Superseded→0010，0013–0017 已标 Accepted；索引见 `docs/adr/README.md` | `docs/adr/` | 决策历史不可信 |
 | D-38 | high | 文档漂移：handbook 仍教 `contracts.h` 与 Go 契约编译器；QUALITY 说 206+ 测试；README 说 327；698 计数三套；`strategy-classification.tsv` 名字无代码 | `docs/EDGEOS_DEV_HANDBOOK.md:55`、`:155`；`QUALITY.md`；`README.md:82`；`docs/design/DCU_698_OBJECT_MODEL.md:66`（698 计数已由 D-43 收口）；`docs/design/strategy-classification.tsv:7` | 新人先学错事实 |
 | D-39 | high | 文档事实源分裂：316k 行文档，无单一架构权威；多份重构计划并存 | `docs/`；`CONSUMER_DRIVEN_REFACTOR_PLAN.md`；`docs/MODULAR_REFACTOR_PLAN.md`；`docs/plans/` | 每个计划都像真的 |
 | D-40 | medium | `modules/edge_core` 只读门禁曾冻结重构；白名单含过期路径；产品把本该共享的点模型放在 `cmd` | `AGENTS.md:66`；`contracts/schema/core_readonly_whitelist.txt`；`scripts/check_core_readonly.sh:17-31` | 共享能力落位困难 |

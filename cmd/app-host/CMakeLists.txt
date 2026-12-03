@@ -1,3 +1,4 @@
+find_package(iwasm REQUIRED)
 add_executable(app-host
     main.c
     no_exec_filter.c

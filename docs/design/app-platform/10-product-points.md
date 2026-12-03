@@ -55,7 +55,7 @@ typedef struct {
 
 理由：DCU 有 4096 只表，把设备维引进应用 ABI 会让剖面、授权、句柄、历史键全部多一维；第一版应用要的是台区级统计，聚合点足够。每表点位留给后续的 `per_device` 贡献类型，等有真实应用要“看某只表”时再开，并单独设计设备组、枚举权限与历史键。
 
-`product_point_t` 因此只描述“一个产品级点位”，不是“一个设备实例上的点位”。`native_kind` / `native_id` 指向产品内部实现（如聚合槽位或 OAD 常量），不暴露设备地址。
+`product_point_t` 因此只描述“一个产品级点位”，不是“一个设备实例上的点位”。`native_kind` / `native_id` 指向产品内部实现（如聚合槽位或 OAD 常量），不暴露设备地址。（设计态）
 
 ## 4. 应用怎么引用
 
@@ -111,7 +111,7 @@ v1 应用点位**只本地可见**（UI、其他应用、状态接口），不�
 1. 每产品 64 个静态 OAD 槽；槽位用完拒绝新映射，提示先回收，不动态扩容。
 2. **只读遥测**：北向只读，应用点位的写/控制不走北向，避免主站成为第二个授权入口。
 3. **卸载不删槽**：应用卸载后槽位标 `invalid`，主站读质量 `bad`；不删除槽位、不复用给别的应用，除非管理员显式"回收并重新映射"并写审计。
-4. **映射表**：`northbound_slot(product, slot) -> app_id, point_name, contract_version, oad, scale`，与控制库同事务写入；快照 generation 变化时北向重读。
+4. **映射表**：`northbound_slot(product, slot) -> app_id, point_name, contract_version, oad, scale`，与控制库同事务写入；快照 generation 变化时北向重读。（设计态）
 5. 这条不进入 P0；实现细节（主站点表同步、无效值编码）随 `northbound.metrics` 单独评审。
 
 ## 8. 验收

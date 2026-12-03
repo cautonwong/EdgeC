@@ -1,3 +1,4 @@
+find_package(PahoMQTT REQUIRED)
 add_library(mqtt_transport STATIC
     src/mqtt_producer.c
     src/edge_agent.c

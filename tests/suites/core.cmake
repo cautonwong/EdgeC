@@ -1,0 +1,582 @@
+# tests/suites/core.cmake (generated split of tests/CMakeLists.txt)
+
+# 1. 核心框架测试 (Framework)
+add_edge_test(test_version test_version.c)
+
+add_edge_test(test_is_enabled test_is_enabled.c)
+
+add_edge_test(test_edge_log test_edge_log.c)
+
+add_edge_test(test_net_buf test_net_buf.c)
+
+add_edge_test(test_shmring test_shmring.c)
+
+add_edge_test(test_edge_tlv test_edge_tlv.c)
+
+add_edge_test(test_arbiter test_arbiter.c)
+
+add_edge_test(test_edge_periodic_clock test_edge_periodic_clock.c)
+
+add_edge_test(test_dlt698_axdr test_dlt698_axdr.c)
+
+add_edge_test(test_dlt698_action test_dlt698_action.c)
+
+# 698 [2] NormalList：一次读多个 OAD 的字节级对照
+add_edge_test(test_dlt698_get_list test_dlt698_get_list.c)
+
+# 645 控制帧（1CH 跳合闸）：字节级对照标准 7.13，不能靠"跑通"证明
+add_edge_test(test_dlt645_control test_dlt645_control.c)
+
+
+add_edge_test(test_dlt698_conformance_suite test_dlt698_conformance_suite.c)
+
+add_edge_test(test_datahub_shadow test_datahub_shadow.c)
+
+add_edge_test(test_datahub_attach test_datahub_attach.c)
+
+add_edge_test(test_datahub_multi_backend test_datahub_multi_backend.c)
+
+add_edge_test(test_datahub_shm_legacy test_datahub_shm_legacy.c)
+
+add_edge_test(test_datahub_walfd test_datahub_walfd.c)
+
+add_edge_test(test_passthrough test_passthrough.c)
+
+add_edge_test(test_memfd_seals test_memfd_seals.c)
+
+add_edge_test(test_fuzz_datahub test_fuzz_datahub.c)
+
+add_edge_test(test_sqlite_service test_sqlite_service.c)
+
+add_edge_test(test_sqlite_app_registry test_sqlite_app_registry.c)
+
+add_edge_test(test_sqlite_migration test_sqlite_migration.c)
+
+add_edge_test(test_edge_app_mgr test_edge_app_mgr.c)
+# 插桩构建下 loop CPU 和调度抖动被放大，5ms 预算不再代表真实延迟。
+if(ENABLE_ASAN OR ENABLE_TSAN OR ENABLE_UBSAN)
+    target_compile_definitions(test_edge_app_mgr PRIVATE EDGE_SANITIZER_BUILD=1)
+endif()
+
+add_edge_test(test_app_manifest test_app_manifest.c)
+
+add_edge_test(test_app_settings test_app_settings.c)
+
+add_edge_test(test_app_pressure test_app_pressure.c)
+
+add_edge_test(test_edge_authz test_edge_authz.c)
+
+add_edge_test(test_edge_authz_sqlite test_edge_authz_sqlite.c)
+
+add_edge_test(test_app_secret test_app_secret.c)
+target_link_libraries(test_app_secret PRIVATE crypto_backend_test_support)
+
+add_edge_test(test_app_task test_app_task.c)
+
+add_edge_test(test_app_backfill test_app_backfill.c)
+
+add_edge_test(test_edge_wasm_imports test_edge_wasm_imports.c)
+
+add_edge_test(test_edge_eapp test_edge_eapp.c)
+
+add_edge_test(test_edge_backup test_edge_backup.c)
+
+add_edge_test(test_app_export test_app_export.c)
+
+add_edge_test(test_alarm_history_archive test_alarm_history_archive.c)
+
+add_edge_test(test_alarm_history_migration test_alarm_history_migration.c)
+
+add_edge_test(test_snapshot_csv test_snapshot_csv.c)
+target_link_libraries(test_snapshot_csv PRIVATE edge_sqlite_adapters)
+
+add_edge_test(test_time_trust test_time_trust.c)
+target_link_libraries(test_edge_backup PRIVATE edge_sqlite_adapters)
+target_link_libraries(test_app_export PRIVATE edge_sqlite_adapters crypto_backend_test_support)
+target_link_libraries(test_alarm_history_archive PRIVATE edge_sqlite_adapters cjson)
+target_link_libraries(test_alarm_history_migration PRIVATE edge_sqlite_adapters)
+target_link_libraries(test_edge_eapp PRIVATE OpenSSL::Crypto)
+
+add_edge_test(test_app_points test_app_points.c)
+
+add_edge_test(test_registry_snapshot test_registry_snapshot.c)
+
+add_edge_test(test_datahub_dynamic_chunk test_datahub_dynamic_chunk.c)
+
+add_edge_test(test_stream_dag test_stream_dag.c)
+
+add_edge_test(test_edge_mesh test_edge_mesh.c)
+
+add_edge_test(test_fuzz_iec104 test_fuzz_iec104.c)
+	add_edge_test(test_fuzz_dlms_dlt698 test_fuzz_dlms_dlt698.c)
+
+add_edge_test(test_dlms_codec test_dlms_codec.c)
+
+add_edge_test(test_dlms_hdlc test_dlms_hdlc.c)
+
+add_edge_test(test_dlms_security_validation test_dlms_security_validation.c)
+
+add_edge_test(test_dlms_security_iv test_dlms_security_iv.c)
+
+add_edge_test(test_dlms_set test_dlms_set.c)
+target_include_directories(test_dlms_set PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+
+
+# 3. 执行引擎测试 (Execution Plane)
+add_edge_test(test_driver_manager test_driver_manager.c)
+
+add_edge_test(test_io_executor test_io_executor.c)
+
+add_edge_test(test_master_link_lifecycle test_master_link_lifecycle.c)
+
+add_edge_test(test_arbiter_ownership test_arbiter_ownership.c)
+
+add_edge_test(test_driver_dlt645 test_driver_dlt645.c)
+# 驱动私有头在 src/ 下（不进公开 include）
+target_include_directories(test_driver_dlt645 PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+
+
+add_edge_test(test_dlt698_appconn test_dlt698_appconn.c)
+target_include_directories(test_dlt698_appconn PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+
+add_edge_test(test_driver_iec104 test_driver_iec104.c)
+
+add_edge_test(test_driver_v3 test_driver_v3.c)
+
+add_edge_test(test_modbus_v3 test_modbus_v3.c)
+
+add_edge_test(test_modbus_read_desc test_modbus_read_desc.c)
+
+add_edge_test(test_modbus_write_guard test_modbus_write_guard.c)
+
+add_edge_test(test_modbus_write_desc test_modbus_write_desc.c)
+
+add_edge_test(test_fuzz_modbus test_fuzz_modbus.c)
+
+add_edge_test(test_radar_fmcw test_radar_fmcw.c)
+
+add_edge_test(test_io_http test_io_http.c)
+target_link_libraries(test_io_http PRIVATE CURL::libcurl)
+
+
+# 4. 流处理引擎测试 (Compute Plane)
+add_edge_test(test_stream_engine test_stream_engine.c)
+
+add_edge_test(test_stream_batch_ownership test_stream_batch_ownership.c)
+
+add_edge_test(test_stage_factory_extension test_stage_factory_extension.c)
+target_link_libraries(test_stage_factory_extension PRIVATE cjson)
+
+add_edge_test(test_stream_bus_port test_stream_bus_port.c)
+
+add_edge_test(test_pipeline_loader test_pipeline_loader.c)
+
+add_edge_test(test_pipeline_hot_reload test_pipeline_hot_reload.c)
+target_include_directories(test_pipeline_hot_reload PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_stream/src)
+
+add_edge_test(test_js_engine test_js_engine.c)
+
+add_edge_test(test_sqlite_injection test_sqlite_injection.c)
+
+
+# 5. 标准算子与算法测试 (Stages & Algos)
+add_edge_test(test_linalg test_linalg.c)
+
+set(TEST_DEPS edge_runtime)
+add_edge_test(test_algorithm_sum test_algorithm_sum.c)
+
+add_edge_test(test_ekf_soc test_ekf_soc.c)
+
+add_edge_test(test_mpc_dispatcher test_mpc_dispatcher.c)
+
+add_edge_test(test_sparkplug_b test_sparkplug_b.c)
+
+add_edge_test(test_cia402 test_cia402.c)
+
+add_edge_test(test_foc_latency test_foc_latency.c)
+
+add_edge_test(test_wavelet_anomaly test_wavelet_anomaly.c)
+
+add_edge_test(test_kinematics test_kinematics.c)
+
+add_edge_test(test_dlt645_codec test_dlt645_codec.c)
+
+add_edge_test(test_ipc_binary_flow_codec test_ipc_binary_flow_codec.c)
+
+add_edge_test(test_ydt1363_codec test_ydt1363_codec.c)
+
+add_edge_test(test_driver_iec101 test_driver_iec101.c)
+
+add_edge_test(test_protocol_bridge test_protocol_bridge.c)
+
+add_edge_test(test_sensor_fusion test_sensor_fusion.c)
+
+add_edge_test(test_notch_filter test_notch_filter.c)
+
+add_edge_test(test_ecg_anomaly test_ecg_anomaly.c)
+
+add_edge_test(test_vibration_features test_vibration_features.c)
+
+add_edge_test(test_vibra_sense_rul test_vibra_sense_rul.c)
+
+add_edge_test(test_radar_tracker test_radar_tracker.c)
+
+add_edge_test(test_ahrs_quaternion test_ahrs_quaternion.c)
+
+add_edge_test(test_os_port test_os_port.c)
+
+add_edge_test(test_license_engine test_license_engine.c)
+
+add_edge_test(test_ws_binary test_ws_binary.c)
+
+add_edge_test(test_edge_guard test_edge_guard.c)
+
+add_edge_test(test_edge_params_store test_edge_params_store.c)
+
+add_edge_test(test_northbound_restart test_northbound_restart.c)
+
+add_edge_test(test_northbound_snf_online test_northbound_snf_online.c)
+
+add_edge_test(test_northbound_wall_ts test_northbound_wall_ts.c)
+
+add_edge_test(test_snf_resilience test_snf_resilience.c)
+
+add_edge_test(test_snf_delivery_confirm test_snf_delivery_confirm.c)
+
+add_edge_test(test_snf_restart test_snf_restart.c)
+
+add_edge_test(test_pid_antiwindup test_pid_antiwindup.c)
+
+add_edge_test(test_standard_stages_math test_standard_stages_math.c)
+
+add_edge_test(test_stream_engine_industrial test_stream_engine_industrial.c)
+
+add_edge_test(test_stream_engine_timeguard test_stream_engine_timeguard.c)
+
+add_edge_test(test_proc_filter_pid test_proc_filter_pid.c)
+
+
+# 6. 系统集成测试 (Integration)
+add_edge_test(test_integration test_integration.c)
+
+add_edge_test(test_sdk_full_chain test_sdk_full_chain.c)
+
+add_edge_test(test_bus_orchestrator test_bus_orchestrator.c)
+
+add_edge_test(test_protocol_loopback test_protocol_loopback.c)
+
+add_edge_test(test_omnis_integration test_omnis_integration.c)
+
+add_edge_test(test_dcu test_dcu.c)
+
+
+# ADR-0011 地址模板：模板写错时主题"看起来正常但不对"，必须可单测
+add_edge_test(test_northbound_address test_northbound_address.c)
+
+add_edge_test(test_driver_mqtt_json test_driver_mqtt_json.c)
+
+add_edge_test(test_mqtt_subscribe test_mqtt_subscribe.c)
+
+add_edge_test(test_northbound_downlink test_northbound_downlink.c)
+
+add_edge_test(test_northbound_ipc_topic test_northbound_ipc_topic.c)
+
+add_edge_test(test_northbound_ipc_dispatch test_northbound_ipc_dispatch.c)
+
+add_edge_test(test_northbound_event_driven test_northbound_event_driven.c)
+
+# P4-03c1 回执队列生命周期：start→立即 stop、并发 double-stop、驱动失败、restart
+add_edge_test(test_northbound_lifecycle test_northbound_lifecycle.c)
+
+
+add_edge_test(test_timesync test_timesync.c)
+
+add_edge_test(test_protocol_converter test_protocol_converter.c)
+
+set(TEST_DEPS edge_runtime)
+add_edge_test(test_federated_aggregator test_federated_aggregator.c)
+
+add_edge_test(test_shm_waitset test_shm_waitset.c)
+
+add_edge_test(test_thermal_throttle test_thermal_throttle.c)
+
+add_edge_test(test_device_twin test_device_twin.c)
+
+add_edge_test(test_driver_hotplug test_driver_hotplug.c)
+
+add_edge_test(test_simd_cdd_codec test_simd_cdd_codec.c)
+
+add_edge_test(test_multibus_bridge test_multibus_bridge.c)
+
+add_edge_test(test_stream_sql_dag test_stream_sql_dag.c)
+
+add_edge_test(test_wasm_host_bridge test_wasm_host_bridge.c)
+
+set(TEST_DEPS edge_runtime)
+add_edge_test(test_edge_cep_engine test_edge_cep_engine.c)
+
+add_edge_test(test_timeseries_compressor test_timeseries_compressor.c)
+
+set(TEST_DEPS edge_runtime)
+add_edge_test(test_onnx_host_guard test_onnx_host_guard.c)
+# Automated OMG IDL 4.2 compilation target for clean builds
+set(IDLC_BIN "${CMAKE_SOURCE_DIR}/.local/linux-x86_64/bin/idlc")
+set(IDL_GEN_DIR "${CMAKE_BINARY_DIR}/idl_generated")
+file(MAKE_DIRECTORY "${IDL_GEN_DIR}")
+
+set(IDL_FILES
+    "${CMAKE_SOURCE_DIR}/contracts/idl/dlt698_objects.idl"
+    "${CMAKE_SOURCE_DIR}/contracts/idl/dlms_bluebook_objects.idl"
+    "${CMAKE_SOURCE_DIR}/contracts/idl/idis_pack3_objects.idl"
+    "${CMAKE_SOURCE_DIR}/contracts/idl/dlms_cosem_objects.idl"
+)
+
+set(IDL_GEN_OUTPUTS
+    "${IDL_GEN_DIR}/dlt698_objects.h"
+    "${IDL_GEN_DIR}/dlt698_objects.c"
+    "${IDL_GEN_DIR}/dlms_bluebook_objects.h"
+    "${IDL_GEN_DIR}/dlms_bluebook_objects.c"
+    "${IDL_GEN_DIR}/idis_pack3_objects.h"
+    "${IDL_GEN_DIR}/idis_pack3_objects.c"
+    "${IDL_GEN_DIR}/dlms_cosem_objects.h"
+    "${IDL_GEN_DIR}/dlms_cosem_objects.c"
+)
+
+if(EXISTS "${IDLC_BIN}")
+    add_custom_command(
+        OUTPUT ${IDL_GEN_OUTPUTS}
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${IDL_GEN_DIR}"
+        COMMAND "${IDLC_BIN}" -o "${IDL_GEN_DIR}" "${CMAKE_SOURCE_DIR}/contracts/idl/dlt698_objects.idl"
+        COMMAND "${IDLC_BIN}" -o "${IDL_GEN_DIR}" "${CMAKE_SOURCE_DIR}/contracts/idl/dlms_bluebook_objects.idl"
+        COMMAND "${IDLC_BIN}" -o "${IDL_GEN_DIR}" "${CMAKE_SOURCE_DIR}/contracts/idl/idis_pack3_objects.idl"
+        COMMAND "${IDLC_BIN}" -o "${IDL_GEN_DIR}" "${CMAKE_SOURCE_DIR}/contracts/idl/dlms_cosem_objects.idl"
+        DEPENDS ${IDL_FILES}
+        COMMENT "Compiling OMG IDL 4.2 files using Cyclone DDS idlc compiler..."
+    )
+    add_custom_target(generate_idls DEPENDS ${IDL_GEN_OUTPUTS})
+    add_edge_test(test_idl_generated_serialization test_idl_generated_serialization.c)
+    target_include_directories(test_idl_generated_serialization PRIVATE "${IDL_GEN_DIR}")
+    add_dependencies(test_idl_generated_serialization generate_idls)
+endif()
+
+
+# AEP-201 基础设施接口抽象测试
+add_edge_test(test_infra_interfaces test_infra_interfaces.c)
+target_link_libraries(test_infra_interfaces PRIVATE edge_infra)
+
+
+# AEP-450: Eclipse Cyclone DDS IDL 强类型契约编译闭环与 C CDR 描述符生成测试 (Issue #142)
+add_executable(test_dds_idl_codec test_dds_idl_codec.c)
+target_include_directories(test_dds_idl_codec PRIVATE
+    ${CMAKE_SOURCE_DIR}/contracts/idl/generated
+    ${CMAKE_BINARY_DIR}/idl_generated
+)
+target_link_libraries(test_dds_idl_codec PRIVATE
+    cyclonedds
+    cmocka::cmocka
+    pthread dl rt m
+)
+add_test(NAME test_dds_idl_codec COMMAND test_dds_idl_codec)
+
+
+# AEP-454 DDS 现场运维观测与 edge-cli dds 诊断测试
+add_executable(test_dds_cli_diagnostics test_dds_cli_diagnostics.c)
+target_link_libraries(test_dds_cli_diagnostics PRIVATE
+    cmocka::cmocka
+    pthread dl rt m
+)
+add_test(NAME test_dds_cli_diagnostics COMMAND test_dds_cli_diagnostics)
+
+
+# AEP-720 确定性任务调度死线监控与熔断器单测
+add_edge_test(test_edge_sched_deadline test_edge_sched_deadline.c)
+
+
+# AEP-711 PREEMPT_RT 优先级反转天花板协议 (PCP) 互斥锁与审计单测
+add_edge_test(test_pcp_mutex test_pcp_mutex.c)
+
+
+# AEP-712 最早截止时间优先 (EDF) 动态硬实时调度器单测
+add_edge_test(test_edf_scheduler test_edf_scheduler.c)
+
+
+# AEP-713 单调速率 (RMS) 静态确定性周期调度器与时间预算看门狗单测
+add_edge_test(test_rms_scheduler test_rms_scheduler.c)
+
+
+# AEP-716 CPU 核心独占绑定、中断亲和性 (IRQ) 调优与内存锁定 (mlockall) 单测
+add_edge_test(test_cpu_affinity test_cpu_affinity.c)
+
+
+# AEP-718 突发工况事件优先级动态提升 (Priority Boosting) 与退火衰减单测
+add_edge_test(test_prio_booster test_prio_booster.c)
+
+
+# AEP-719 多任务协作式调度时间片超限软熔断与降级回调单测
+add_edge_test(test_coop_guard test_coop_guard.c)
+
+
+# AEP-602 工业混合关键度实时调度器 (Mixed-Criticality Dispatcher) 与 MTT 确定性保障单测
+add_edge_test(test_mixed_criticality test_mixed_criticality.c)
+
+
+# AEP-702 INT8/FP8 对称与非对称量化校准器单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_quant_calibrator test_ai_quant_calibrator.c)
+
+
+# AEP-703 边缘端 4-bit (AWQ/GPTQ) 紧凑权重量化与 GEMV 单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_awq_gptq_gemm test_ai_awq_gptq_gemm.c)
+
+
+# AEP-704 工业时序多尺度 1D-CNN + BiLSTM 故障诊断单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_temporal_fault_net test_ai_temporal_fault_net.c)
+
+
+# AEP-706 动态张量形状内存池静态预分配器单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_dynamic_tensor_pool test_ai_dynamic_tensor_pool.c)
+
+
+# AEP-707 边缘端轻量小语言模型 (SLM) KV-Cache 压缩与滑动窗口注意力单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_slm_kv_cache test_ai_slm_kv_cache.c)
+
+
+# AEP-708 神经网络计算图拓扑剪枝与死算子无死锁剔除单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_graph_pruner test_ai_graph_pruner.c)
+
+
+# AEP-705 基于 CMSIS-NN 的 ARM Cortex 极速矩阵乘法 (GEMM) 汇编优化单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_fast_gemm test_ai_fast_gemm.c)
+
+
+# AEP-611 SIL-3 级三模冗余 (TMR) 锁步容错与无扰故障转移测试 (Issue #230)
+add_edge_test(test_tmr_failover test_tmr_failover.c)
+
+
+# AEP-612 基于 eBPF 的内核微秒级调度抖动遥测与自适应实时熔断器测试 (Issue #231)
+add_edge_test(test_ebpf_telemetry test_ebpf_telemetry.c)
+
+
+# AEP-614 工业恶劣工况热感知动态功耗预算与自适应降级调度器测试 (Issue #233)
+add_edge_test(test_thermal_scheduler test_thermal_scheduler.c)
+
+
+# AEP-613 ISA-95 统一命名空间 (UNS) 与 Sparkplug B / OPC UA 镜像单测
+add_edge_test(test_uns_sparkplug_opcua test_uns_sparkplug_opcua.c)
+
+
+# AEP-609 IEEE 802.1Qbv TAS 与 IEEE 802.1AS TSN 确定性传输单测
+add_edge_test(test_tsn_engine test_tsn_engine.c)
+
+
+# AEP-605 异构多核非对称协同 (AMP/SMP) 与核间零拷贝通信单测
+add_edge_test(test_amp_ipc_ring test_amp_ipc_ring.c)
+
+
+# AEP-606 基于 DDS/TSN 的 Swarm AI 协同调度与任务卸载单测
+add_edge_test(test_swarm_ai_offloading test_swarm_ai_offloading.c)
+
+
+# AEP-604 量化算子融合与无锁模型热插拔单测
+set(TEST_DEPS edge_runtime)
+add_edge_test(test_operator_fusion test_operator_fusion.c)
+
+
+# AEP-601 Wasm-NN 共享内存零拷贝沙箱单测
+add_edge_test(test_wasm_nn_sandbox test_wasm_nn_sandbox.c)
+
+
+# AEP-603 CDD 多模态张量流水线与 DAG 拓扑单测
+add_edge_test(test_cdd_tensor_schema test_cdd_tensor_schema.c)
+
+
+
+
+# AEP-709 工业端侧物理引导神经网络 (PINN) 质量守恒惩罚项求导器单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_pinn_evaluator test_ai_pinn_evaluator.c)
+
+
+# AEP-710 异构多后端 (NPU/GPU/CPU) 算子级自动切分与流水线编排器单测
+set(TEST_DEPS edge_ai)
+add_edge_test(test_ai_hetero_pipeline test_ai_hetero_pipeline.c)
+
+
+# ARCH-GOV: 聚合根封装治理单测 (Issue #369, #370)
+add_edge_test(test_aggregate_roots_governance test_aggregate_roots_governance.c)
+
+
+add_executable(test_bus_resilience_recovery test_bus_resilience_recovery.c)
+target_include_directories(test_bus_resilience_recovery PRIVATE "${CMAKE_SOURCE_DIR}/modules/edge_infra/include")
+target_link_libraries(test_bus_resilience_recovery PRIVATE edge_infra)
+add_test(NAME test_bus_resilience_recovery COMMAND test_bus_resilience_recovery)
+
+
+add_executable(test_northbound_dual_track_snf test_northbound_dual_track_snf.c "${CMAKE_SOURCE_DIR}/services/northbound/northbound_dual_track_snf.c")
+target_include_directories(test_northbound_dual_track_snf PRIVATE "${CMAKE_SOURCE_DIR}/services/northbound")
+add_test(NAME test_northbound_dual_track_snf COMMAND test_northbound_dual_track_snf)
+
+
+add_executable(test_iec104_type_test_suite test_iec104_type_test_suite.c)
+target_link_libraries(test_iec104_type_test_suite PRIVATE edge_codec edge_core)
+add_test(NAME test_iec104_type_test_suite COMMAND test_iec104_type_test_suite)
+
+
+add_executable(test_storage_powercut_resilience test_storage_powercut_resilience.c "${CMAKE_SOURCE_DIR}/tools/fault_injector/storage_powercut_fault_injector.c")
+target_include_directories(test_storage_powercut_resilience PRIVATE "${CMAKE_SOURCE_DIR}/tools/fault_injector")
+target_link_libraries(test_storage_powercut_resilience PRIVATE SQLite::SQLite3)
+add_test(NAME test_storage_powercut_resilience COMMAND test_storage_powercut_resilience)
+
+
+add_executable(test_soak_memory_convergence test_soak_memory_convergence.c)
+target_link_libraries(test_soak_memory_convergence PRIVATE edge_core)
+add_test(NAME test_soak_memory_convergence COMMAND test_soak_memory_convergence)
+
+
+add_executable(test_sdk_conformance test_sdk_conformance.c "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c")
+target_include_directories(test_sdk_conformance PRIVATE "${CMAKE_SOURCE_DIR}/sdk/c")
+target_link_libraries(test_sdk_conformance PRIVATE cjson pthread edge_common_interface)
+add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance)
+add_test(NAME test_sdk_generated
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_sdk.py
+                 --root ${CMAKE_SOURCE_DIR} --check)
+
+foreach(t
+    test_dcu_mutex_marathon
+    test_dcu_topology_phase_id
+    test_bus_resilience_recovery
+    test_northbound_dual_track_snf
+    test_iec104_type_test_suite
+    test_storage_powercut_resilience
+    test_soak_memory_convergence
+    test_sdk_conformance
+)
+    if(NOT TARGET ${t})
+        continue()
+    endif()
+    set_tests_properties(${t} PROPERTIES TIMEOUT 180)
+    if(ENABLE_ASAN)
+        set_tests_properties(${t} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
+    endif()
+    if(ENABLE_TSAN)
+        set_tests_properties(${t} PROPERTIES ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
+    endif()
+    if(ENABLE_UBSAN)
+        set_tests_properties(${t} PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
+    endif()
+endforeach()
+
+if(ENABLE_TSAN AND TARGET test_dcu_mutex_marathon)
+    # 同上的 SQLite 内部锁序；只给 storage 多线程用例挂抑制文件。
+    set_tests_properties(test_dcu_mutex_marathon PROPERTIES ENVIRONMENT
+        "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+endif()
+
+
+add_edge_test(test_iec_cp56time test_iec_cp56time.c)

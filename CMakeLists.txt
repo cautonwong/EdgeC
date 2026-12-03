@@ -44,11 +44,10 @@ find_package(libuv REQUIRED)
 find_package(cJSON REQUIRED)
 find_package(SQLite3 REQUIRED)
 find_package(zlog REQUIRED)
-find_package(PahoMQTT REQUIRED)
-find_package(CURL REQUIRED)
-find_package(QuickJS REQUIRED)
-find_package(iwasm REQUIRED)
 find_package(OpenSSL REQUIRED)
+# Optional third-party stacks are found by the module/product that uses them
+# (PahoMQTT/CURL/QuickJS in modules, iwasm in cmd/app-host). A product that does
+# not link them must not require them at configure time.
 
 # Python3 Interpreter detection (supports system python, venv, and virtual environments)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.venv/bin/python3")
@@ -155,7 +154,7 @@ if(NOT EXISTS "${AUTOCONF_HEADER}")
             endif()
         endforeach()
     endif()
-    string(APPEND AUTOCONF_CONTENT "#ifndef CONFIG_EDGEC_TIER\n#define CONFIG_EDGEC_TIER \"ENTERPRISE\"\n#endif\n")
+    string(APPEND AUTOCONF_CONTENT "#ifndef CONFIG_EDGEC_TIER\n#define CONFIG_EDGEC_TIER \"BASIC\"\n#endif\n")
     string(APPEND AUTOCONF_CONTENT "#endif /* AUTOCONF_H */\n")
     file(WRITE "${AUTOCONF_HEADER}" "${AUTOCONF_CONTENT}")
 endif()
@@ -251,30 +250,74 @@ endif()
 # ==============================================================================
 add_subdirectory(third-party)
 add_subdirectory(foundation)
-add_subdirectory(modules/edge_core)
-add_subdirectory(modules/edge_ai)
-add_subdirectory(modules/edge_battery)
-add_subdirectory(modules/edge_power)
-add_subdirectory(modules/edge_runtime)
-add_subdirectory(modules/edge_infra_security)
-add_subdirectory(modules/edge_infra)
-add_subdirectory(modules/edge_stream)
-add_subdirectory(adapters/io_drivers)
-add_subdirectory(adapters/linux_platform)
-add_subdirectory(modules/edge_session)
-add_subdirectory(modules/edge_io)
-add_subdirectory(modules/edge_api)
-add_subdirectory(adapters/rest_api)
-add_subdirectory(modules/edge_north)
-add_subdirectory(adapters/mqtt_transport)
-add_subdirectory(modules/edge_mgmt)
-add_subdirectory(modules/edge_app_host)
-add_subdirectory(modules/edge_mcp)
-add_subdirectory(adapters/datahub_bridges)
-add_subdirectory(adapters/edge_ports)
-add_subdirectory(adapters/sqlite_adapters)
-add_subdirectory(modules/edge_bootstrap)
-add_subdirectory(adapters/mcp_industry)
+
+# True per-product closure: a single-product build adds only the module
+# directories its product link graph reaches. These lists are derived from the
+# products' target_link_libraries chains; update them when a product link edge
+# changes.
+set(_edgec_dcu_modules
+    modules/edge_core
+    modules/edge_ai
+    modules/edge_api
+    modules/edge_bootstrap
+    modules/edge_infra
+    modules/edge_infra_security
+    modules/edge_io
+    modules/edge_mcp
+    modules/edge_mgmt
+    modules/edge_north
+    modules/edge_runtime
+    modules/edge_session
+    modules/edge_stream
+    adapters/datahub_bridges
+    adapters/edge_ports
+    adapters/io_drivers
+    adapters/linux_platform
+    adapters/mqtt_transport
+    adapters/sqlite_adapters
+)
+set(_edgec_iems_modules
+    ${_edgec_dcu_modules}
+    modules/edge_app_host
+    adapters/mcp_industry
+    adapters/rest_api
+)
+
+if(EDGEC_PRODUCT STREQUAL "dcu")
+    set(_edgec_modules ${_edgec_dcu_modules})
+elseif(EDGEC_PRODUCT STREQUAL "iems")
+    set(_edgec_modules ${_edgec_iems_modules})
+else()
+    set(_edgec_modules
+        modules/edge_core
+        modules/edge_ai
+        modules/edge_battery
+        modules/edge_power
+        modules/edge_runtime
+        modules/edge_infra_security
+        modules/edge_infra
+        modules/edge_stream
+        adapters/io_drivers
+        adapters/linux_platform
+        modules/edge_session
+        modules/edge_io
+        modules/edge_api
+        adapters/rest_api
+        modules/edge_north
+        adapters/mqtt_transport
+        modules/edge_mgmt
+        modules/edge_app_host
+        modules/edge_mcp
+        adapters/datahub_bridges
+        adapters/edge_ports
+        adapters/sqlite_adapters
+        modules/edge_bootstrap
+        adapters/mcp_industry
+    )
+endif()
+foreach(_module IN LISTS _edgec_modules)
+    add_subdirectory(${_module})
+endforeach()
 
 # ==============================================================================
 # 6. Applications & Tests
@@ -283,12 +326,17 @@ include(WebBuild)
 include(EdgeInstall)
 
 if(EDGEC_PRODUCT)
-    # Single-product mode: only the selected product's cmd directory is added.
-    # Sibling products, tests and fuzz are skipped: tests/CMakeLists.txt links
-    # iems_app_lib unconditionally, so including tests would drag every product
-    # (and other products' app libraries) back into the build.
+    # Single-product mode: only the selected product, its required helpers and
+    # its own/module tests. tests/CMakeLists.txt selects the matching suite.
     message(STATUS "[Build] Single-product mode: ${EDGEC_PRODUCT} (CONF_FILE=${CONF_FILE})")
     add_subdirectory(cmd/${EDGEC_PRODUCT})
+    if(EDGEC_PRODUCT STREQUAL "iems")
+        add_subdirectory(cmd/edgeos-launcher)
+        add_subdirectory(cmd/app-host)
+    endif()
+    enable_testing()
+    find_package(cmocka REQUIRED)
+    add_subdirectory(tests)
 else()
     add_subdirectory(cmd/iems)
     add_subdirectory(cmd/dcu)
@@ -301,12 +349,12 @@ else()
     find_package(cmocka REQUIRED)
     add_subdirectory(tests)
     add_subdirectory(fuzz)
+    add_subdirectory(examples/custom_driver)
+    add_subdirectory(examples/custom_algo)
+    add_subdirectory(tools/edgeos-pack)
+    add_subdirectory(tools/appctl)
+    add_subdirectory(tools/edgeos-backup)
 endif()
-add_subdirectory(examples/custom_driver)
-add_subdirectory(examples/custom_algo)
-add_subdirectory(tools/edgeos-pack)
-add_subdirectory(tools/appctl)
-add_subdirectory(tools/edgeos-backup)
 
 # ==============================================================================
 # 7. CPack Packaging Configuration

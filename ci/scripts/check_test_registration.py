@@ -17,12 +17,19 @@ def scan(root):
     if not os.path.isdir(tests_dir):
         return [f"tests: directory not found under {root}"]
 
-    cmake_path = os.path.join(tests_dir, "CMakeLists.txt")
-    if os.path.exists(cmake_path):
-        with open(cmake_path, encoding="utf-8", errors="ignore") as handle:
-            text = handle.read()
-    else:
-        text = ""
+    # Registrations live in tests/CMakeLists.txt plus the per-product/module
+    # suite fragments it includes.
+    sources = [os.path.join(tests_dir, "CMakeLists.txt")]
+    suites_dir = os.path.join(tests_dir, "suites")
+    if os.path.isdir(suites_dir):
+        sources += sorted(
+            os.path.join(suites_dir, name) for name in os.listdir(suites_dir)
+            if name.endswith(".cmake"))
+    text = ""
+    for source in sources:
+        if os.path.exists(source):
+            with open(source, encoding="utf-8", errors="ignore") as handle:
+                text += handle.read() + "\n"
     # A commented-out add_executable does not build the test.
     text = re.sub(r"#.*", "", text)
 

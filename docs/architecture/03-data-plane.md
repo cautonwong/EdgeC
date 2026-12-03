@@ -141,5 +141,5 @@ cd go && go test ./pkg/shm/...
 - BATCH 所有权：`docs/design/BATCH_OWNERSHIP.md`
 - 单连接存储：`docs/design/SQLITE_SINGLE_CONNECTION.md`
 - ADR-0010：`docs/adr/0010-eliminate-global-contracts-and-tagid.md`
-- ADR-0011 DataHub 归属：`docs/adr/0011-datahub-ownership.md`
+- ADR-0019 DataHub 归属：`docs/adr/0019-datahub-ownership.md`
 - ADR-0012 应用点位：`docs/adr/0012-app-platform-host-model.md`

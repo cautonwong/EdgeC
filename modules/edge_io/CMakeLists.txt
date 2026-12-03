@@ -1,3 +1,4 @@
+find_package(CURL REQUIRED)
 # modules/edge_io/CMakeLists.txt
 
 file(GLOB ENGINE_SOURCES src/engines/*.c)

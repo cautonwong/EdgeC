@@ -101,7 +101,7 @@ EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.ya
 
 ### 3.4 具身机器人数据面与实时契约 (Profile B · 独立立项，目标态)
 
-- **`components/zc_bus`:** 升级既有 `memfd` 无锁环与 `CycloneDDS` 为 64B `zc_frame_desc_t` 描述符 + `DMA-BUF`/`memfd` 预分配缓冲池，跨进程严禁传裸 `void *` 指针，支持 Latest-Wins 防慢推理反压实时核。
+- **`components/zc_bus`:** 升级既有 `memfd` 无锁环与 `CycloneDDS` 为 64B `zc_frame_desc_t` 描述符 + `DMA-BUF`/`memfd` 预分配缓冲池，跨进程严禁传裸 `void *` 指针，支持 Latest-Wins 防慢推理反压实时核。（目标态）
 - **`domain/robotics_wbc`:** 纯 C11 动力学与力矩/位置/速度安全包络 + Fail-Safe 状态机 (`TRACKING -> VLA_TIMEOUT_DECEL -> DAMPING_SAFE -> BRAKE_LOCKED`)。
 - **隔离安全岛:** 独立安全 MCU 掌管双通道 STO 硬线急停 (<5 ms)，与 Linux/GPU 物理隔离。
 
@@ -126,7 +126,7 @@ EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.ya
 | ID | 裁决内容 |
 |---|---|
 | **A1** | 两套运行时家族共享纯净底座: 工业 Profile A (DCU / IEMS / 参数化共核 FTU-DTU + RT 保护协处理器，FTU 豁免应用平台) 与具身机器人 Profile B (独立立项，1-20kHz RT + 零拷贝 DMA-BUF/DDS + 安全岛 STO + ROS 2 桥，零 Go/WAMR/SQLite)。SmartBox 永久移除。 |
-| **A2** | 取消六阶段 DataHub 双写；一次受控解冻 `edge_core` 拆分为纯进程内 64B `point_store` (删 `idx=tag_id` 与 Go SHM) + 独立 `stream_ring` (编译期类型隔离 `local_batch_t`)；删除 `datahub_mqtt`/`router`/`contract_registry`。 |
+| **A2** | 取消六阶段 DataHub 双写；一次受控解冻 `edge_core` 拆分为纯进程内 64B `point_store` (删 `idx=tag_id` 与 Go SHM) + 独立 `stream_ring` (编译期类型隔离 `local_batch_t`)；删除 `datahub_mqtt`/`router`/`contract_registry`。（目标态） |
 | **A3** | `<uv.h>` 合法落位修正为: `foundation/`、全部公共头与纯 `domain/` 零 `<uv.h>` 零 `zlog`；`infra/` (原 `adapters/`) 私有 `.c` 合法允许 `<uv.h>`；禁止 `components/` 对 `libuv` 使用 `PUBLIC` 链接；不把 libuv 塞进组合根。 |
 | **A4** | 废除 C 网络 HTTP 与全部遗留 Go 网关，统一为“C 本地 UDS RPC + 单一非 root Go `edge-webd`”；产品主进程降权非 root 运行，`edgeos-launcher` 改为极小受限独立辅助服务。 |
 | **A5** | 批准 `ADR-0018`（规格是唯一期望值权威，v3 只补未规定细节，有意偏离记入 `V3-DIVERGENCES.md`）；IEMS 拆分为 `IEMS-R1`（标准站型 v3 切换，与应用平台及长尾模板解绑）与 `IEMS-R2`。 |

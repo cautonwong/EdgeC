@@ -40,6 +40,13 @@ def files(root, pattern, under):
     ]
 
 
+def test_registration_text(root):
+    """Test registrations live in tests/CMakeLists.txt and tests/suites/*.cmake."""
+    paths = [root / "tests" / "CMakeLists.txt"]
+    paths += sorted((root / "tests" / "suites").glob("*.cmake"))
+    return "\n".join(read(p) for p in paths if p.exists())
+
+
 def read(p):
     try:
         return p.read_text(encoding="utf-8", errors="ignore")
@@ -138,9 +145,9 @@ def collect(root):
             "evidence": "modules/**/*.c, cmd/**/*.c",
         },
         "test_app_lib_links": {
-            "value": len(APP_LIB_RE.findall(read(root / "tests/CMakeLists.txt"))),
+            "value": len(APP_LIB_RE.findall(test_registration_text(root))),
             "unit": "targets",
-            "evidence": "tests/CMakeLists.txt",
+            "evidence": "tests/CMakeLists.txt, tests/suites/*.cmake",
         },
         "shared_module_links": {
             "value": len(modules_linked_by_all_products(root)),

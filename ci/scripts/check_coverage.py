@@ -52,6 +52,7 @@ def main():
 
     hits = {scope: [0, 0] for scope in floors if scope != "ALL"}
     overall = [0, 0]
+    product_hits = {"cmd/dcu": [0, 0], "cmd/iems": [0, 0]}
     current = None
     with open(args.info, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -72,6 +73,11 @@ def main():
                     hits[scope][1] += 1
                     if int(count) > 0:
                         hits[scope][0] += 1
+                for product in product_hits:
+                    if rel.startswith(product.rstrip("/") + "/"):
+                        product_hits[product][1] += 1
+                        if int(count) > 0:
+                            product_hits[product][0] += 1
 
     failures = []
     print(f"{'scope':<24} {'lines':>10} {'floor':>7} {'result':>7}")
@@ -94,6 +100,14 @@ def main():
         for failure in failures:
             print(f"❌ [COVERAGE_GATE] {failure}", file=sys.stderr)
         return 1
+    # Informational, not gated: product-reachable reported from the same lcov
+    # capture so single-product suites have a visible number without a floor.
+    for product, (hit, all_lines) in sorted(product_hits.items()):
+        if all_lines:
+            print(f"[COVERAGE_GATE] product-reachable {product}: "
+                  f"{100.0 * hit / all_lines:.1f}% ({hit}/{all_lines} lines)")
+        else:
+            print(f"[COVERAGE_GATE] product-reachable {product}: no instrumented lines")
     print("✅ [COVERAGE_GATE] all scopes meet their floors")
     return 0
 

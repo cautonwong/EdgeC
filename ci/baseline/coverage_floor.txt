@@ -31,10 +31,29 @@
 # 落盘时多 200 行 0 命中，同一口径 ALL 由 80.1% 变 79.7%；保留 74.5 使两种
 # 情形都过门禁。cmd 同理保留 76.5（实测在 78.2%~80.8% 间波动）。
 #
+# 2026-12-03（W0-04）：唯一一次诚实重标定。foundation 全部 .c 库
+# （edge_foundation/edge_log/edge_math/edge_netbuf/edge_crypto/edge_codec）
+# 直接插桩，foundation 口径从 236 行头文件海市蜃楼变成真实 .c 行；37 个
+# 插桩 TU 全部产出 .gcno，ctest 时由 test_version 的 whole-archive 锚点
+# 保证 37 个 TU 都落 .gcda（此前 3 个未被任何测试链接）。
+# 测量命令（本机 CI 等价）：
+#   cmake -S . -B /tmp/edgec-build/w0-04-honest-build-and-gates-coverage \
+#         -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOVERAGE=ON -DENABLE_WEB_BUILD=OFF
+#   cmake --build ... && ctest --test-dir ... --output-on-failure -E '^app_platform_e2e$'
+#   lcov --capture --directory . --output-file coverage.info --ignore-errors gcov,source
+#   lcov --remove coverage.info '/usr/*' '*/tests/*' '*/third-party/*' \
+#        --output-file coverage_clean.info --ignore-errors gcov,source
+#   python3 ci/scripts/check_coverage.py --info coverage_clean.info --root .
+# 实测（ctest 416/416，37 个 foundation TU 全部落 .gcda）：
+#   foundation                1036/1562 = 66.3252%（原 94.4 海市蜃楼，重标定为 65.0）
+#   foundation/src/protocol   1425/1813 = 78.5990%（重标定为 78.0）
+#   ALL                       36086/44037 = 81.9447%（保留 74.5，子进程 gcda 波动）
+# 本次为消除 foundation 海市蜃楼的一次性重标定；此后下限只升不降。
+#
 # Format: <scope>|<floor percent>
 ALL|74.5
-foundation|94.4
-foundation/src/protocol|78.5
+foundation|65.0
+foundation/src/protocol|78.0
 modules/edge_core|75
 modules/edge_io|60
 modules/edge_stream|65

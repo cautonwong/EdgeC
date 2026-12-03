@@ -62,7 +62,7 @@
 **与现有 ADR 的关系。** 本提案不能静默覆盖已接受的决策。
 
 - **ADR-0010 废除全局数字 TagID**，点位由产品聚合根自治。因此应用点位不得注册新的全局 TagID；默认命名是 `app.<app-id>.<point-name>`，由产品层映射，应用宿主只经 Host ABI 与产品端口访问数据。
-- **ADR-0011 把 DataHub 归 infra**，组件只能通过端口访问。应用宿主不得直接引用 `datahub.h`。
+- **ADR-0019 把 DataHub 归 infra**，组件只能通过端口访问。应用宿主不得直接引用 `datahub.h`。
 - **ADR-0007 使用 `synchronous=NORMAL`**，掉电可能丢失最近的已提交事务，但数据库保持一致。本文后续的恢复承诺必须与此一致，不得宣称"已确认提交必保留"。
 
 **应用点位承载路径（2026-11-09 已选定）。** 原先的两条路（并入 DataHub / 留在注册表由产品 ACL 映射）都不完整：前者要改 DataHub、PipeMsg 与 Go 侧逐字节镜像；后者只解决"读产品点位"，没回答应用自己发布的值存哪。选定的是第三条：
@@ -72,7 +72,7 @@
 3. **产品进程保序。** 产品 `map_fn` 必须对 `tag_id >= app_base` 返回 `<0`，不得落到产品槽位公式。DCU 现有公式 `device_id * 32 + slot` 在 `device_id` 可达 4096 时会盖住 131072 之后的区域，必须在这个值域上显式让位。
 4. **跨进程只共享一个数：容量。** Go 侧 `edge-api-core` 硬编码 1024、`smart-box-gateway` 用 16384，而 DCU 是 `MAX_METERS × 32 = 131072`；高槽位 Go 侧现在看不到。容量常量由同一份生成常量提供给 C 与 Go，CI 校验一致；P1 再考虑放进影子段头，P0 不改布局。
 
-**与 ADR-0010/0011 的关系。** ADR-0010 没有规定 DataHub 不能承载动态值，它规定的是 DataHub 不再是全局测点字典；这里名字与生命周期在注册表，DataHub 只是出站通道，与 ADR-0010 一致。ADR-0011 要求组件不 include `datahub.h`：app-host 不碰 DataHub，只有产品进程碰，也一致。仍需一份 ADR 修订说明"应用点位是与产品静态点表并行的动态命名空间"，草案见 `app-platform/10-product-points.md`。
+**与 ADR-0010/0019 的关系。** ADR-0010 没有规定 DataHub 不能承载动态值，它规定的是 DataHub 不再是全局测点字典；这里名字与生命周期在注册表，DataHub 只是出站通道，与 ADR-0010 一致。ADR-0011 要求组件不 include `datahub.h`：app-host 不碰 DataHub，只有产品进程碰，也一致。仍需一份 ADR 修订说明"应用点位是与产品静态点表并行的动态命名空间"，草案见 `app-platform/10-product-points.md`。
 
 **跨进程的授权强制点。** app-host 不在产品进程里，`point_read` 必须跨进程。通道、身份令牌与最终授权判定见 `app-platform/11-process-topology.md`。最终判定只在产品进程，app-host 内的检查是纵深防御。
 
@@ -108,7 +108,7 @@
 
 **进程归属（2026-11-09 已选定）。** 主进程是产品进程，不是 Go 网关。`go/cmd/edge-gateway` 只在 `scripts/start_mesh.sh` 的 dev mesh 里出现，生产镜像的 ENTRYPOINT 是产品可执行文件（`docker/Dockerfile.prod:70`），且其注册接口无认证、无类型、无版本、仓库内无客户端。P0 不依赖它。后续 Go 侧收敛为一个 `edge-web`（静态 SPA + 会话认证 + 代理），不持有注册表、不判定 grant，见 11 号文档。
 
-**产品 ACL** 指产品侧的点位访问层，负责把 `app.<app-id>.<point-name>` 解析到该产品自己的点位标识与权限范围。它不是新的全局命名空间，不创建全局数字 TagID（ADR-0010），也不让应用宿主直接接触 `datahub.h`（ADR-0011）。
+**产品 ACL** 指产品侧的点位访问层，负责把 `app.<app-id>.<point-name>` 解析到该产品自己的点位标识与权限范围。它不是新的全局命名空间，不创建全局数字 TagID（ADR-0010），也不让应用宿主直接接触 `datahub.h`（ADR-0019）。
 
 ## 6. 进程与隔离模型
 

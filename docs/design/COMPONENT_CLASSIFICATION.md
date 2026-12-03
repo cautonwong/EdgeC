@@ -1,6 +1,6 @@
 # 组件分类与迁移顺序
 
-> 状态：Accepted（2026-11-07）。依据：分层组件架构提案 §16-D、ADR-0011。
+> 状态：Accepted（2026-11-07）。依据：分层组件架构提案 §16-D、ADR-0019。
 > 目录名不是规范；门禁按规则映射到现有路径。
 
 | 单元 | 分类 | 依据 | 当前状态 | 下一个动作 |
@@ -40,7 +40,7 @@
 
 **组件元数据。** `component.meta` 使用 key=value，不使用 JSON/YAML。所有 `modules/*` 和 `adapters/*` 必须提供 `component.meta`，缺失即门禁失败。
 
-**DataHub。** 组件文件禁止 include `datahub.h`；infra 文件允许持有 DataHub（ADR-0011）。
+**DataHub。** 组件文件禁止 include `datahub.h`；infra 文件允许持有 DataHub（ADR-0019）。
 
 **管理面端口。** `edge_io` 的 REST 服务器只 include `rest_control_port.h`，不 include `edge_app_mgr.h`、`stream_engine.h`；iEMS 的 `iems_app_manager_adapter` 以 app 管理器与流引擎实现该端口（app 列表/启停/安装/拓扑），组合根通过 `service_set_control_port` 注入。
 

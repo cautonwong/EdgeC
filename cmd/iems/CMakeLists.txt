@@ -1,3 +1,4 @@
+find_package(PahoMQTT REQUIRED)
 # cmd/iems/CMakeLists.txt
 
 set(PROD_NAME iems)
