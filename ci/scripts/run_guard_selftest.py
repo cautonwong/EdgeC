@@ -30,6 +30,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_public_uv_boundary.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_uv_boundary"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_uv_boundary"),
+        "arg_flag": "--root",
+        "expect_bad": "UV_BOUNDARY_VIOLATION"
+    },
+    {
         "guard_name": "check_protocol_id_isolation.py",
         "script": os.path.join(SCRIPTS_DIR, "check_protocol_id_isolation.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_protocol_id_isolation"),
@@ -2283,6 +2291,7 @@ def main():
     for script_name in [
         "check_plane_isolation.py",
         "check_protocol_id_isolation.py",
+        "check_public_uv_boundary.py",
         "check_architecture_graph.py",
         "check_app_isolation.py",
         "check_caller_allocated_storage.py",
