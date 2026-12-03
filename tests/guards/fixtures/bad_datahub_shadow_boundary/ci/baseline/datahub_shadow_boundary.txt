@@ -1,0 +1,2 @@
+# Stale fixture entry: the call was removed but the ratchet was not shrunk.
+cmd/product/removed.c|datahub_read_shadow

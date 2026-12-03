@@ -1,0 +1,26 @@
+# Shrinking ratchet: legacy direct DataHub shadow calls outside
+# modules/edge_core and adapters/datahub_bridges. Fix the code, then rerun
+# with --update-baseline; entries may only disappear.
+adapters/edge_ports/src/edge_port_adapters.c|datahub_write_shadow
+adapters/rest_api/src/rest_server.c|datahub_read_shadow
+cmd/dcu/dcu_event_monitor.c|datahub_read_shadow_device
+cmd/dcu/dcu_node.c|datahub_read_shadow_device
+cmd/dcu/dcu_north_source.c|datahub_read_shadow
+cmd/iems/iems_app_host_ports.c|datahub_read_shadow
+cmd/iems/iems_app_host_ports.c|datahub_write_shadow
+cmd/iems/iems_app_lifecycle.c|datahub_read_shadow
+cmd/iems/iems_app_observe.c|datahub_read_shadow
+cmd/iems/iems_cli.c|datahub_read_shadow
+cmd/iems/iems_cli.c|datahub_write_shadow
+cmd/iems/iems_node.c|datahub_read_shadow
+cmd/iems/iems_node.c|datahub_read_shadow_device
+cmd/iems/iems_node.c|datahub_write_shadow_idx
+cmd/iems/iems_north_adapter.c|datahub_read_shadow
+cmd/iems/iems_strategy_exec_io.c|datahub_read_shadow
+cmd/iems/ui_dashboard.c|datahub_read_shadow
+cmd/smart_box/main.c|datahub_write_shadow
+cmd/smart_box/smartbox_ble_adapter.c|datahub_write_shadow
+cmd/smart_box/smartbox_hw_io_adapter.c|datahub_read_shadow
+cmd/smart_box/smartbox_hw_io_adapter.c|datahub_write_shadow
+cmd/smart_box/smartbox_north_adapter.c|datahub_read_shadow
+cmd/smart_box/smartbox_peripheral_adapter.c|datahub_write_shadow
