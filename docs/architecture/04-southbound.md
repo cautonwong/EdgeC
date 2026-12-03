@@ -34,7 +34,7 @@
 ## 3. 注册与生命周期
 
 1. `edge_driver_runtime_init` 创建驱动管理器（`modules/edge_bootstrap/src/edge_driver_runtime.c:5`）。
-2. 产品注册驱动表：DCU `cmd/dcu/dcu_driver_adapter.c:28-40`，IEMS `cmd/iems/iems_driver_adapter.c:33-41`，SmartBox `cmd/smart_box/smartbox_driver_adapter.c:24-28`。
+2. 产品注册驱动表：DCU `cmd/dcu/dcu_driver_adapter.c:28-40`，IEMS `cmd/iems/iems_driver_adapter.c:33-41`。
 3. 驱动管理器拒绝 legacy 与 native 混用（`adapters/io_drivers/src/driver_manager.c:115-152`），提供别名查找（`:174-180`），实例上下文上限 4096 字节（`:187`）。
 4. 会话生命周期在 `modules/edge_session/src/session_manager.c:66`、`:92`、`:104`。
 
@@ -139,7 +139,7 @@ D-20 修复后：引擎不再持有写 ACL，逐点授权在 698 Class 20 ACL �
 | D-21 | CRC16 有四处实现；Modbus RTU 与 TCP 解码重复；产品驱动表重复 | `modbus_codec.c:6`、`foundation/include/edge_common_types.h:28`、`modules/edge_mgmt/src/api/sniffer_ws.c:13`、`driver_radar_fmcw.c:7` |
 | D-22 | 重试与退避没有模型；`max_retries` 未使用；超时恢复窗口加倍占用总线 | `driver_manager.h:30`；`arbiter.c:181-190` |
 | D-23 | 死代码与测试专用驱动混在产品树；`protocol_bridge` 提交 `req == NULL` 必被拒绝 | `driver_hotplug.c:47`；`protocol_bridge.c:57-66`、`:94`；`master_engine.c:199-214` |
-| D-24 | 环境与阈值硬编码：`/tmp/rs485_%d.sock`、`/tmp/dcu_north_slave.sock`、GPIO sysfs、220.0/3300 | `cmd/dcu/dcu_bus_adapter.c:28`；`dcu_north_adapter.c:106`；`smartbox_hw_io_adapter.c:16-21`；`dcu_node.c:299` |
+| D-24 | 环境与阈值硬编码：`/tmp/rs485_%d.sock`、`/tmp/dcu_north_slave.sock`、GPIO sysfs、220.0/3300 | `cmd/dcu/dcu_bus_adapter.c:28`；`dcu_north_adapter.c:106`；`dcu_node.c:299` |
 | D-25 | 进程级单例把一进程限制为一套总线表 | `bus_orchestrator.c:26`；`master_engine.c:18` |
 | D-55 | `io_executor_linux.c` 在启动路径同步 `getaddrinfo` 并 `poll(...,1000)`；若由事件循环回调触发会阻塞整个 libuv 循环；文件 1062 行，混装 UART、TCP、UDP、HTTP、MQTT | `adapters/linux_platform/src/io_executor_linux.c:687-719`、`:790` |
 | D-56 | `modules/edge_io/src` 下五个一行墓碑文件已删除（已修复 2026-12-01，DCU-D-56；源码树中已不存在） | 守卫 `ci/scripts/check_no_edge_io_tombstones.py` 禁止回归；`docs/evidence/DCU-D-56/summary.md` |

@@ -11,8 +11,8 @@
 三句话概括判断：
 
 1. **事实源分裂。** 构建默认值、文档、ADR 与产品实际行为互相矛盾。docs/ 下 1494 个受跟踪文件里只有一篇受检查；构建默认用 IEMS 配置；产品文档声明的能力在代码里不存在。
-2. **大量代码没有产品路径。** 近 20 个域文件、两套 WASM 栈、三个 Go 网关、两个存储栈，编译并通过测试，但没有产品调用。质量证据覆盖的是产品不运行的代码。
-3. **关键控制环没有全部闭合。** DCU 698 的 OI 8000 遥控 ACTION 拒绝执行；IEMS 策略只观察、写总开关默认关闭；SmartBox 域对象从未创建。文档却按生产路径描述它们。
+2. **大量代码没有产品路径。** 近 20 个域文件、两套 WASM 栈、两个 Go 网关、两个存储栈，编译并通过测试，但没有产品调用。质量证据覆盖的是产品不运行的代码。
+3. **关键控制环没有全部闭合。** DCU 698 的 OI 8000 遥控 ACTION 拒绝执行；IEMS 策略只观察、写总开关默认关闭。文档却按生产路径描述它们。
 
 所以重构的第一交付物不是新抽象，而是三件事：**单一事实源、删除不可达代码、闭合一条端到端产品路径**。外部复核的逐条采纳、修正与拒绝见 [10-external-review-adoption.md](10-external-review-adoption.md)。
 
@@ -23,10 +23,10 @@
 | 维度 | 分数 | 判断 |
 |---|---|---|
 | 依赖方向与边界 | 3/5 | 门禁齐全，`edge_core` 与端口模型成立；foundation 链接 zlog 与 libuv，`edge_bootstrap` 成第二聚合器 |
-| 组合与生命周期 | 2/5 | 三个组合根，`main` 承担域装配，产品配置不可达，零分配声明不实 |
+| 组合与生命周期 | 2/5 | 两个组合根，`main` 承担域装配，产品配置不可达，零分配声明不实 |
 | 数据所有权与寻址 | 2/5 | DataHub 归 infra 正确；Go/C ABI 已断，槽位有 `idx = tag_id` 回退，BATCH 可跨进程 |
 | 协议栈 | 4/5 | 编解码在 foundation，驱动在 adapters，协议 ID 归 cmd，CBMC 与 TLA+ 证明存在；门禁只到语法级，CRC 与 Modbus 解码重复 |
-| 产品差异 | 2/5 | 三套点模型，大量域未接线，DCU/IEMS 的控制环是演示态 |
+| 产品差异 | 2/5 | 两套点模型，大量域未接线，DCU/IEMS 的控制环是演示态 |
 | API 契约 | 2/5 | 设备 REST 无身份；OpenAPI 多数路径只有 mock 实现；三套 envelope |
 | 验证系统 | 4/5 | 约 440 个 CTest 注册、覆盖率下限、137 个守卫条目、形式化与变异；前端 E2E 只证 mock，部分证据覆盖不可达代码 |
 | 构建与部署 | 2/5 | 全量构建，产品配置不可达，安装规则不一致，无 systemd，Docker 参数无效 |
@@ -42,7 +42,7 @@
 | 文档描述系统 | 1494 个文档文件，1 篇受检；11 个漂移路径；handbook 仍教已废除的 `contracts.h` | 不成立 |
 | 一个构建服务所有产品 | `CONF_FILE` 固定 IEMS（`CMakeLists.txt:54-56`）；产品全量构建（`:271-273`） | 不成立 |
 | 应用平台与 Web API 已实现 | 设计文档自述基线；只有 IEMS 构造 app-manager；DCU 无 app 链路；OpenAPI 多数路径只有 mock | 不成立 |
-| DataHub 是单一数据面 | Go/C ABI 断裂；三套点模型；BATCH 可跨进程 | 不成立 |
+| DataHub 是单一数据面 | Go/C ABI 断裂；两套点模型；BATCH 可跨进程 | 不成立 |
 | foundation 是纯的 | `edge_log` 链接 zlog，`edge_netbuf` 链接 libuv | 不成立 |
 | 组合根只做装配 | 组合根 `calloc` DataHub；`edge_bootstrap` 链接九个模块；产品重复链接 | 不成立 |
 
@@ -62,11 +62,11 @@
 ### 2.2 一个测点模型端口
 
 - 共享层定义一个 `point_model` 端口，负责 tag、槽位、单位、缩放与元数据。
-- DCU 的 OAD 形式、IEMS 的密集形式、SmartBox 的表形式都是该端口的适配器。
+- DCU 的 OAD 形式、IEMS 的密集形式都是该端口的适配器。
 - 删除 `map_fn` 的 `idx = tag_id` 回退。映射错误必须是显式错误，不是静默槽位。
 - 应用槽位由 app-manager 单一分配，容量常量由一处生成给 C、Go 与 Web。
 
-验收指标：三套 `*_tag_map_fn` 消失或只剩适配器；`datahub_shm.c` 无回退分支；槽位冲突有负例测试。
+验收指标：两套 `*_tag_map_fn` 消失或只剩适配器；`datahub_shm.c` 无回退分支；槽位冲突有负例测试。
 
 ### 2.3 一张表一个真相
 
@@ -117,7 +117,7 @@
 
 ### 缺陷前置：止血（不计入重构批次）
 
-外部复核在当前树确认了一批安全与正确性缺陷。它们按缺陷流程单独开单，不混入重构 PR。重构开始前至少处理下面九条：
+外部复核在当前树确认了一批安全与正确性缺陷。它们按缺陷流程单独开单，不混入重构 PR。重构开始前至少处理下面八条：
 
 | 工作 | 债务 | 验收谓词 |
 |---|---|---|
@@ -125,7 +125,6 @@
 | 扩展密钥门禁到 PEM、key 与证书文件，带正反夹具 | D-50 | 新守卫对私钥夹具变红，对公钥夹具变绿 |
 | 修复消防三级倒计时：按 `dt_s` 递减，倒计时未到不得置 `is_gas_released`。当前是潜伏缺陷，接线前必须修 | D-51 | 仿真三级事件，30 秒前喷放标志必须为假，倒计时结束后才为真 |
 | 给 MQTT 下行加身份与命令幂等；聚合根路径保持现状 | D-52 | 无凭证写请求被拒；重复命令只执行一次 |
-| SmartBox 停止造假数据与主循环阻塞：BLE 返回真实来源或明确 `-ENODEV`，UDS/GPIO 改异步，JSON 不截断；NFC 读回响应后才算成功，Modbus 不解析就不宣告完成 | D-53 | 无 `rand()` 体征；事件循环最大阻塞小于 1 ms；JSON 可解析；外设无假成功 |
 | 统一 `modules/edge_stream/src` 的流算子时间单位；RUL 算子要么实现 EKF，要么删除并标未实现 | D-54 | 用纳秒时间戳的单元测试验证 dt；RUL 不再恒定输出 100% |
 | 把 `io_executor` 的同步 `getaddrinfo`/`poll(1000)` 改为异步，或至少移出事件循环回调 | D-55 | 建链路径不再阻塞事件循环；阻塞探针小于 1 ms |
 | 去掉 accept 路径的 `poll(20ms)`、destroy 路径的 `usleep(10ms)` 循环与每次 IPC 同步 SQLite 鉴权；三项分开验收 | D-60 | accept 路径阻塞探针小于 1 ms；teardown 不忙等；鉴权走异步或缓存 |
@@ -137,7 +136,7 @@
 |---|---|---|
 | ADR 索引与状态清理：补 0006 说明，重编号两个 0011，ADR-0002 标 Superseded 并指向 ADR-0010，ADR-0008 标部分 Superseded，ADR-0003 标旧稿 | D-37 | `docs/adr/README.md` |
 | 重写 `CONTEXT.md` 的核心概念：删掉"契约编译器决定设备行为"，写明领域标识属于产品、DataHub 槽位是产品注入的本地键、应用按名字访问点 | D-38、D-39 | `CONTEXT.md` |
-| `docs/edgeos-architecture.json` 与 `ROADMAP.md` 改成三产品视图，或在文首标 Superseded 并停止被 README 引用；与三产品无关的 PRD 移到 `docs/labs/` | D-38 | 文档 diff |
+| `docs/edgeos-architecture.json` 与 `ROADMAP.md` 改成两产品视图，或在文首标 Superseded 并停止被 README 引用；与两产品无关的 PRD 移到 `docs/labs/` | D-38 | 文档 diff |
 | 文档状态索引：design、plans、PRD 分"当前、旧稿、愿景"；把 20/40/60 与 v2 计划移入 `docs/plans/archive/` | D-38、D-39 | `docs/README.md` |
 | 修 11 个漂移路径与三处测试计数；handbook 删除契约编译器章节，改链接 ADR-0010 | D-38 | 文档 diff |
 | 构建事实：`CONF_FILE` 按产品选择，新增 `EDGE_PRODUCT` 选项，`build.sh` 用 `ENABLE_WEB_BUILD`，生产配置不要求 cmocka | D-01、D-02 | 构建选项与脚本 |
@@ -158,23 +157,23 @@
 | 9 个 DataHub 桥接收成写入、只读快照、订阅三个端口；删除 `g_hub_notify`、`s_default_datahub_ad`、`g_fallback_inst_slots`、`s_tid` | D-57 | 端口头与适配器 diff |
 | 移出 `.local` 与大型二进制、协议 PDF，改 LFS 或文档站；先定 vendored 离线构建策略，再删除；删除 `build.sh` 写 `/data/apps` 的副作用；Kconfig 与 CMake 只留一套默认值 | D-58 | 仓库与构建 diff |
 | 告警注册表 3 MiB 类型要么接线并做内存预算，要么删除 | D-61 | 类型删减或预算记录 |
-| 新增符号级链接断言：`nm` 证明三个产品二进制不含 CCSDS、FHIR、ECG、雷达、康复等符号 | D-58、D-59 | 新守卫与正反夹具 |
+| 新增符号级链接断言：`nm` 证明两个产品二进制不含 CCSDS、FHIR、ECG、雷达、康复等符号 | D-58、D-59 | 新守卫与正反夹具 |
 
 验收：构建目标图与二进制品清单减少；`ctest` 全绿；删除项都有提交记录；没有测试覆盖被删除的真实行为。
 
 ### 阶段 2：组合收敛（约 4 周）
 
-按 DCU、IEMS、SmartBox 顺序，一次一个产品。
+按 DCU、IEMS 顺序，一次一个产品。
 
 | 工作 | 债务 | 产物 |
 |---|---|---|
 | 产品装配契约：`product_assembly` 接口，`main` 只保留环境、装配、运行、信号 | D-45 | 每产品一个 assembly 文件 |
 | 组合根瘦身：`edge_bootstrap` 拆为装配支持与适配器；先用 nm 或链接图确认 `edge_power`、`edge_battery` 无调用，再删链接 | D-45、D-48 | CMake 依赖图与 nm 输出 |
-| 点模型端口：共享 `point_model`，三产品各一个适配器；删除三套 `map_fn` 与 `idx = tag_id` 回退 | D-05、D-08 | 新端口与适配器 |
-| 统一安装与部署参数：`install_edge_product` 覆盖三产品；删除硬编码路径；Docker 参数与 CLI 对齐 | D-03、D-04、D-09、D-24 | 安装规则与环境变量 |
+| 点模型端口：共享 `point_model`，两产品各一个适配器；删除两套 `map_fn` 与 `idx = tag_id` 回退 | D-05、D-08 | 新端口与适配器 |
+| 统一安装与部署参数：`install_edge_product` 覆盖两产品；删除硬编码路径；Docker 参数与 CLI 对齐 | D-03、D-04、D-09、D-24 | 安装规则与环境变量 |
 | 处理进程级单例：明确一进程一套总线表是约束还是限制，并在文档与 API 上固定 | D-25 | 约束记录或改造 |
 
-验收：`check_composition_root_budget.py` 数值下降；`main` 行数达标；三产品启动冒烟；`ctest` 全绿；`check_architecture_graph.py` 无新增边。
+验收：`check_composition_root_budget.py` 数值下降；`main` 行数达标；两产品启动冒烟；`ctest` 全绿；`check_architecture_graph.py` 无新增边。
 
 ### 阶段 3：数据契约（约 4 周，先修缺陷）
 
@@ -203,7 +202,7 @@
 | 若归档：删除 app-manager 产品路径，保留 launcher 与 app-host 为实验件并标"未实现" | D-33、D-34 | 文档与代码删减 |
 | 统一 envelope 与身份：设备 REST 认证、一个错误格式、OpenAPI 与实现对齐 | D-31、D-32 | API 契约测试 |
 | 管理面收口：产品进程只保留一个版本化 UDS 权威入口；设备侧只留一个静态页、会话、CSRF 与代理的 edge-web；默认 HTTPS，明文只允许显式 insecure 且绑回环；在路由对照测试通过前不删旧网关 | D-31、D-32 | 路由对照表、无会话上传与启动的拒绝用例 |
-| Web 修复：依赖锁定、axios 升级、core tsconfig、SmartBox 使用注册表、E2E 标注；运行时点表不再解释 YAML | D-36、D-27 | Web 构建与测试 |
+| Web 修复：依赖锁定、axios 升级、core tsconfig、E2E 标注；运行时点表不再解释 YAML | D-36、D-27 | Web 构建与测试 |
 
 验收：目标产品有完整 app 生命周期测试；REST 认证有拒绝用例；OpenAPI 契约测试通过；Web 构建可复现。
 
@@ -217,7 +216,7 @@
 | 控制路径闭合：DCU 698 OI 8000 遥控 ACTION 经驱动与响应校验；从站逐点 ACL 默认拒绝 | D-18、D-20 | 端到端控制测试 |
 | 协议去重：CRC 一处、Modbus 解码一处、驱动表一处；重试与退避模型 | D-21、D-22 | 协议测试与形式化更新 |
 | 协议 ID 语义门禁：检查裸数字、控制码与类型码 | D-06 | 守卫升级与夹具 |
-| SnF 覆盖：三产品都接 SnF，或明确 SnF 只属于 IEMS 并写进文档 | D-41 | 产品与文档一致 |
+| SnF 覆盖：两产品都接 SnF，或明确 SnF 只属于 IEMS 并写进文档 | D-41 | 产品与文档一致 |
 | 北向声明与实现同步：`cmd/*/CONTEXT.md` 与 `app-platform` README 按当前实现改写 | D-42 | 文档 diff |
 
 验收：698 计数只有一个来源；控制端到端测试有真实响应；ACL 拒绝负例；`check_formal.sh --strict` 与变异守卫通过。
@@ -258,7 +257,7 @@
 | 1 | 死目标与演示物从交付面消失 | `git grep` 目标名；检查安装清单 | 目标图 diff |
 | 1 | 测试仍全绿 | `ctest --test-dir build --output-on-failure` | 全绿日志 |
 | 2 | 组合根预算下降 | `python3 ci/scripts/check_composition_root_budget.py --root .` | 预算输出 |
-| 2 | 三产品启动冒烟 | `EDGE_DB_PATH=/tmp/... build/products/<p>/bin/<p>` 后正常退出 | 启动日志 |
+| 2 | 两产品启动冒烟 | `EDGE_DB_PATH=/tmp/... build/products/<p>/bin/<p>` 后正常退出 | 启动日志 |
 | 3 | 跨语言 ABI 可用 | `cd go && go test ./pkg/shm/...` | 测试输出 |
 | 3 | 存储并发不违反单连接 | `ctest -R sqlite` 与 TSAN | sanitizer 日志 |
 | 4 | 设备 REST 认证拒绝 | 新 API 测试 | 401 或 403 输出 |
@@ -312,7 +311,6 @@
 
 - DCU 698 OI 8000 遥控 ACTION：继电器映射与真实 DO 未接，建议保持 fail-closed，直到映射、DO 与响应校验齐备。4300、组与 F001 等类 ACTION 已接线，不在本条范围。
 - IEMS PCS 写：建议保持 `write_enable=false`，直到有硬件在环或仿真台架证明命令、回执与安全联锁。
-- SmartBox：域对象未创建，建议先决定它是网关壳还是保护装置。若只是网关，删除域代码与文档承诺。
 
 ## 10. 收尾标准
 

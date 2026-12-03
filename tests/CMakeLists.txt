@@ -659,7 +659,6 @@ add_edge_test(test_standard_stages_math test_standard_stages_math.c)
 add_edge_test(test_stream_engine_industrial test_stream_engine_industrial.c)
 add_edge_test(test_stream_engine_timeguard test_stream_engine_timeguard.c)
 add_edge_test(test_proc_filter_pid test_proc_filter_pid.c)
-add_edge_test(test_smart_box_hw test_smart_box_hw.c)
 
 # 6. 系统集成测试 (Integration)
 add_edge_test(test_integration test_integration.c)
@@ -968,7 +967,7 @@ add_edge_test(test_iems_health_monitor test_iems_health_monitor.c)
 
 add_edge_test(test_iems_tag_map test_iems_tag_map.c)
 
-# AEP-301 / AEP-302 契约生成式驱动注册表测试 (IEMS, DCU, SmartBox 参数化覆盖)
+# AEP-301 / AEP-302 契约生成式驱动注册表测试 (IEMS, DCU 参数化覆盖)
 add_edge_test(test_driver_registry test_driver_registry.c)
 target_include_directories(test_driver_registry PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
 
@@ -994,14 +993,6 @@ target_link_libraries(test_driver_registry_dcu PRIVATE
     pthread dl rt m
 )
 add_test(NAME test_driver_registry_dcu COMMAND test_driver_registry_dcu)
-
-add_edge_test(test_driver_registry_smart_box test_smartbox_driver_adapter.c)
-target_include_directories(test_driver_registry_smart_box PRIVATE "${CMAKE_SOURCE_DIR}/cmd/smart_box")
-target_link_libraries(test_driver_registry_smart_box PRIVATE smartbox_app_lib)
-
-add_edge_test(test_smartbox_node test_smartbox_node.c)
-target_include_directories(test_smartbox_node PRIVATE "${CMAKE_SOURCE_DIR}/cmd/smart_box")
-target_link_libraries(test_smartbox_node PRIVATE smartbox_app_lib)
 
 
 
@@ -1456,13 +1447,6 @@ target_link_libraries(test_dcu_power_quality PRIVATE
 )
 add_test(NAME test_dcu_power_quality COMMAND test_dcu_power_quality)
 
-# AEP-442 SmartBox 箱变绕组热寿命老化评估模型与电气五防智能闭锁测试
-add_edge_test(test_smartbox_interlock_thermal test_smartbox_interlock_thermal.c)
-target_include_directories(test_smartbox_interlock_thermal PRIVATE
-    ${CMAKE_SOURCE_DIR}/cmd/smart_box
-)
-target_link_libraries(test_smartbox_interlock_thermal PRIVATE smartbox_app_lib)
-
 # AEP-452 Cyclone DDS 节点动态自发现、Liveliness 监听与分布式拓扑自愈测试
 add_executable(test_dds_discovery_liveliness test_dds_discovery_liveliness.c)
 target_include_directories(test_dds_discovery_liveliness PRIVATE
@@ -1521,14 +1505,6 @@ target_link_libraries(test_web_iems_energy_flow PRIVATE
     pthread dl rt m
 )
 add_test(NAME test_web_iems_energy_flow COMMAND test_web_iems_energy_flow)
-
-# AEP-495 SmartBox 100Hz 示波器与双人复核安全沙盒测试
-add_executable(test_smartbox_scope_double_auth test_smartbox_scope_double_auth.c)
-target_link_libraries(test_smartbox_scope_double_auth PRIVATE
-    cmocka::cmocka
-    pthread dl rt m
-)
-add_test(NAME test_smartbox_scope_double_auth COMMAND test_smartbox_scope_double_auth)
 
 # AEP-496 DCU DL/T 645/698 规约抓包器与三相谐波电能质量/换相看板测试
 add_executable(test_web_dcu_power_quality test_web_dcu_power_quality.c ../cmd/dcu/dcu_power_quality.c)

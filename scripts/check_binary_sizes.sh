@@ -43,7 +43,7 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 CORE_WARN_BYTES=$((250 * 1024))
 CORE_ERROR_BYTES=$((500 * 1024))
 
-# 2. 产品二进制: IEMS / DCU / SmartBox (Warn: 5MB, Error: 8MB)
+# 2. 产品二进制: IEMS / DCU (Warn: 5MB, Error: 8MB)
 PROD_WARN_BYTES=$((5 * 1024 * 1024))
 PROD_ERROR_BYTES=$((8 * 1024 * 1024))
 
@@ -52,7 +52,6 @@ TARGETS=(
     "${BUILD_DIR}/modules/edge_core/libedge_core.a|core|1|${CORE_WARN_BYTES}|${CORE_ERROR_BYTES}"
     "${BUILD_DIR}/products/iems/bin/iems|prod|0|${PROD_WARN_BYTES}|${PROD_ERROR_BYTES}"
     "${BUILD_DIR}/products/dcu/bin/dcu|prod|0|${PROD_WARN_BYTES}|${PROD_ERROR_BYTES}"
-    "${BUILD_DIR}/products/smart_box/bin/smart_box|prod|0|${PROD_WARN_BYTES}|${PROD_ERROR_BYTES}"
 )
 
 format_size() {

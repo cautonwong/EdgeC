@@ -4,20 +4,19 @@
 
 ## 1. 构建目标与产物
 
-根 `CMakeLists.txt` 无条件加入全部产品（`CMakeLists.txt:271-273`），一次构建产生全部目标。辅助可执行文件在 `:274-277`。
+根 `CMakeLists.txt` 无条件加入全部产品（`CMakeLists.txt:296-297`），一次构建产生全部目标。辅助可执行文件在 `:298-301`。
 
 | 目标 | 产物 | 使用者 |
 |---|---|---|
 | `dcu` | `build/products/dcu/bin/dcu` | DCU |
 | `iems` | `build/products/iems/bin/iems` | IEMS |
 | `iems-cli` | `build/products/iems/bin/iems-cli` | IEMS 与 MCP CLI |
-| `smart_box` | `build/products/smart_box/bin/smart_box` | SmartBox |
 | `app-host` | `libexec/edgeos/app-host` | IEMS 应用 |
 | `edgeos-launcher` | `libexec/edgeos/edgeos-launcher` | IEMS 应用 |
 | `edge-mcp-server` | `bin/edge-mcp-server` | 独立 MCP 守护进程 |
 | `nexus_lab` | `bin/nexus_lab` | 算法演示 |
 | `appctl`、`edgeos-pack`、`edgeos-backup` | `bin/` | 运维 |
-| `web_ui_dcu`、`web_ui_iems`、`web_ui_smart_box` | `products/<p>/www` | Web UI |
+| `web_ui_dcu`、`web_ui_iems` | `products/<p>/www` | Web UI |
 
 ### 库分层
 
@@ -34,9 +33,9 @@
 
 `foundation/CMakeLists.txt:1` 声称 foundation 只用标准库。`edge_log` 已违反这条声明（链接 zlog），见 00 债务登记 D-08。
 
-`modules/` 是组件与 infra，`adapters/` 是端口实现，`cmd/` 是产品组合根。三个产品共同链接 `edge_core`、`edge_io`、`edge_north`、`edge_stream`、`edge_ai`、`edge_battery`、`edge_health`、`edge_power`、`edge_runtime`、`edge_io_drivers`、`edge_linux_platform`。`edge_bootstrap` 再链接九个运行时模块，形成第二个聚合器（`modules/edge_bootstrap/CMakeLists.txt:22-33`）。
+`modules/` 是组件与 infra，`adapters/` 是端口实现，`cmd/` 是产品组合根。两个产品共同链接 `edge_core`、`edge_io`、`edge_north`、`edge_stream`、`edge_ai`、`edge_battery`、`edge_health`、`edge_power`、`edge_runtime`、`edge_io_drivers`、`edge_linux_platform`。`edge_bootstrap` 再链接九个运行时模块，形成第二个聚合器（`modules/edge_bootstrap/CMakeLists.txt:22-33`）。
 
-产品还各自链接一份 per-product 静态库：`dcu_app_lib`（`cmd/dcu/CMakeLists.txt:6`）、`iems_app_lib`、`iems_vendor`、`iems_points`（`cmd/iems/CMakeLists.txt:6`、`:15`、`:20`）、`smartbox_app_lib`（`cmd/smart_box/CMakeLists.txt:3`）。
+产品还各自链接一份 per-product 静态库：`dcu_app_lib`（`cmd/dcu/CMakeLists.txt:6`）、`iems_app_lib`、`iems_vendor`、`iems_points`（`cmd/iems/CMakeLists.txt:6`、`:15`、`:20`）。
 
 ### 组件清单
 
@@ -88,7 +87,7 @@ done
 
 ## 2. 组合根
 
-三个产品的装配方式不同。
+两个产品的装配方式不同。
 
 ### DCU
 
@@ -103,11 +102,7 @@ done
 
 IEMS 把装配放进 `iems_app_assemble`（`cmd/iems/main.c:90`，`cmd/iems/iems_app.c:394`）。`iems_node_create_in` 创建节点与 DataHub（`cmd/iems/iems_node.c:51`、`:78-97`），随后组装 WAL、快照、仲裁器、驱动运行时、编排器、SQLite、轮询、流引擎、北向、应用管理与 REST（`cmd/iems/iems_app.c:452-591`）。启动由 `iems_app_lifecycle.c:82` 负责。
 
-### SmartBox
-
-SmartBox 直接调用共享组合根 `edge_composition_root_create_in`（`cmd/smart_box/main.c:43-44`），再挂北向、硬件 IO、WASM 调度器与外围轮询（`cmd/smart_box/main.c:52-68`）。它没有独立的节点抽象。
-
-共享组合根在 `modules/edge_bootstrap/src/edge_composition_root.c:108-229`。它注册 DataHub 后端、DMA 池、防腐层与端口适配器。DCU、IEMS、SmartBox 都经过它，但各自又补了一层装配。
+共享组合根在 `modules/edge_bootstrap/src/edge_composition_root.c:108-229`。它注册 DataHub 后端、DMA 池、防腐层与端口适配器。DCU、IEMS 都经过它，但各自又补了一层装配。
 
 ## 3. 配置
 
@@ -129,7 +124,7 @@ ctest --test-dir build --output-on-failure
 
 脚本 `./build.sh` 使用 Debug，并传入 `-DENABLE_UI=ON`；真实选项是 `ENABLE_WEB_BUILD`，默认就是 ON，所以 Web 构建并没有被脚本关掉（`build.sh:54`、`CMakeLists.txt:16`）。脚本还会编译 `rehab_companion.wasm`，并运行部分架构门禁。
 
-打包用 CPack，产物是 TGZ 与 DEB（`CMakeLists.txt:290-300`）。安装规则不统一：只有 DCU 调用 `install_edge_product`（`cmd/dcu/CMakeLists.txt:133`）；IEMS 直接安装二进制（`cmd/iems/CMakeLists.txt:173`、`:202`）；SmartBox 没有安装规则。
+打包用 CPack，产物是 TGZ 与 DEB（`CMakeLists.txt:317-329`）。安装规则不统一：只有 DCU 调用 `install_edge_product`（`cmd/dcu/CMakeLists.txt:133`）；IEMS 直接安装二进制（`cmd/iems/CMakeLists.txt:173`、`:202`）。
 
 生产部署是 Docker 镜像（`docker/Dockerfile.prod:71-72`）。仓库内没有 systemd 单元。
 
@@ -140,7 +135,7 @@ ctest --test-dir build --output-on-failure
 这些规则的方向正确。当前主要缺口是组合根职责过重：
 
 - 共享组合根自己 `calloc` DataHub（`modules/edge_bootstrap/src/edge_composition_root.c:113`），同时声称运行时零分配（`:221`）。
-- 产品各自复制链接列表（`cmd/iems/CMakeLists.txt:152-174`、`cmd/smart_box/CMakeLists.txt:47-67`）。
+- 产品各自复制链接列表（`cmd/iems/CMakeLists.txt:152-174`）。
 - DCU 在 `main` 里重复 IEMS 在 assembler 里做的编排器与 API 装配。
 
 `python3 ci/scripts/component_scorecard.py --root .` 当前给出 `composition_root_lines=3681`、`getenv_calls=73`、`shared_module_links=11`。这三个数字是组合收敛阶段的基线，验收时应下降。
@@ -150,10 +145,10 @@ ctest --test-dir build --output-on-failure
 | 问题 | 证据 | 影响 |
 |---|---|---|
 | 产品配置不可达 | `CMakeLists.txt:54-56` | 所有产品默认使用 IEMS 配置 |
-| 不能只构建一个产品 | `CMakeLists.txt:271-273` | 构建时间与二开隔离变差 |
+| 不能只构建一个产品 | `CMakeLists.txt:296-297` | 构建时间与二开隔离变差 |
 | `build.sh` 选项错误 | `build.sh:54`、`CMakeLists.txt:16` | 守护进程构建仍依赖 npm |
 | 生产配置要求 cmocka | `CMakeLists.txt:37` | 生产环境多一个测试依赖 |
-| 安装规则不一致 | `cmd/dcu/CMakeLists.txt:133`、`cmd/iems/CMakeLists.txt:173`、`cmd/smart_box/CMakeLists.txt` 末尾 | 打包产物不一致 |
+| 安装规则不一致 | `cmd/dcu/CMakeLists.txt:133`、`cmd/iems/CMakeLists.txt:173` | 打包产物不一致 |
 | 设备路径硬编码 | `cmd/dcu/main.c:96`、`cmd/iems/iems_app_runtime.c:160`、`:171-174` | 部署不可移植 |
 | 演示程序进入安装 | `cmd/nexus_lab/CMakeLists.txt:16` | 交付面混入演示物 |
 | 死目标 | `adapters/stream_algo/CMakeLists.txt`、`modules/edge_security_policy/CMakeLists.txt` | 生产无链接消费者，见 D-07 |

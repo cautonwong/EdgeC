@@ -22,7 +22,6 @@ APP_LIB_RE = re.compile(r"^[ \t]*target_link_libraries\s*\([^)]*_app_lib", re.MU
 PRODUCT_CMAKE = [
     Path("cmd/dcu/CMakeLists.txt"),
     Path("cmd/iems/CMakeLists.txt"),
-    Path("cmd/smart_box/CMakeLists.txt"),
 ]
 MODULE_NAMES = [
     "edge_bootstrap", "edge_io", "edge_core", "edge_codec",

@@ -27,7 +27,7 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 
 单位与缩放有三个来源：`edge_tag_meta_t` 的 unit/min/max（`foundation/include/contract_data_types.h:22-34`）、协议点表的 `.scaler`（同文件 `:128-261`）、旧 Go 侧 `go/pkg/tags/tags.go:180-194`。驱动只输出原始值（`adapters/io_drivers/src/driver_can.c:9-11`），调用方负责缩放（`cmd/iems/iems_driver_adapter.c:294-316`）。
 
-唯一性检查目前是装饰性的。`tools/check_contract_collisions.py:31` 依赖不存在的 `contracts/schema/domains/*.yaml`；`scripts/check_tag_consistency.sh:22-83` 依赖不再生成的 `build/products/*/generated/contracts.c`。两者都空跑通过，`build.sh:59` 仍调用后者。这是 D-05 的一部分。
+唯一性检查目前是装饰性的。`tools/check_contract_collisions.py:31` 依赖不存在的 `contracts/schema/domains/*.yaml`；`scripts/check_tag_consistency.sh:22-73` 依赖不再生成的 `build/products/*/generated/contracts.c`。两者都空跑通过，`build.sh:59` 仍调用后者。这是 D-05 的一部分。
 
 应用测点走另一条分配路径。app-manager 在 SQLite 中分配块状槽位（`adapters/sqlite_adapters/src/app_points_sqlite.c:42`，释放 `:363`），产品进程计算 `app_tag = app_base + slot`（ADR-0012）。DataHub 的 `map_fn` 返回小于 0 时回退为 `idx = tag_id`（`modules/edge_core/src/datahub_shm.c:284-289`）。回退让映射错误静默变成槽位冲突，见 D-05。
 
@@ -87,7 +87,7 @@ GC 每 60 秒运行。SHARDING 策略按表名字典序删除最旧的 `telemetr
 
 ### 存储转发
 
-SnF 适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:255-257`）。DCU 与 SmartBox 传 NULL，没有 SnF（`cmd/dcu/dcu_north_adapter.c:177`、`cmd/smart_box/smartbox_north_adapter.c:100`）。
+SnF 适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:255-257`）。DCU 传 NULL，没有 SnF（`cmd/dcu/dcu_north_adapter.c:177`）。
 
 ### 流写入
 

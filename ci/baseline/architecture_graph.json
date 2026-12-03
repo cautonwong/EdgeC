@@ -79,7 +79,7 @@
     {
       "from_layer": "cmd",
       "to_layer": "cmd",
-      "reason": "product executables link libraries defined in the same cmd/ layer (iems_app_lib, dcu_app_lib, smartbox_app_lib)."
+      "reason": "product executables link libraries defined in the same cmd/ layer (iems_app_lib, dcu_app_lib)."
     },
     {
       "from_layer": "tests",
@@ -670,10 +670,6 @@
     {
       "path": "cmd/dcu/main.c",
       "reason": "DCU product entry point."
-    },
-    {
-      "path": "cmd/smart_box/main.c",
-      "reason": "SmartBox product entry point."
     },
     {
       "path": "cmd/edge_mcp_server/main.c",

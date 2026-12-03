@@ -1339,6 +1339,14 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_plaintext_secret_stale_allowlist"),
         "arg_flag": "--root",
         "expect_bad": "STALE_ALLOWLIST cfg/clean.json"
+    },
+    {
+        "guard_name": "check_no_removed_products.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_removed_products.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_no_removed_products"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_no_removed_products"),
+        "arg_flag": "--root",
+        "expect_bad": "REMOVED_PRODUCT_REINTRODUCED"
     }
 ]
 
@@ -2316,6 +2324,7 @@ def main():
         "check_stack_usage.py",
         "check_component_boundary.py",
         "check_product_build_graph.py",
+        "check_no_removed_products.py",
         "check_component_metadata.py",
         "check_public_structs.py",
         "check_resource_discipline.py",

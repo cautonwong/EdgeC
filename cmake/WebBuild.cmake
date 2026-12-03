@@ -59,8 +59,8 @@ function(add_web_product PRODUCT_NAME WEB_SRC_DIR)
         "${WEB_SRC_DIR}/vite.config.ts"
         "${WEB_SRC_DIR}/index.html"
     )
-    # 构建清单类文件只在存在时才算依赖：smart_box 还没接入平台，没有 product.yaml，
-    # 把它写成无条件 DEPENDS 会让 ninja 直接报 "missing and no known rule to make it"。
+    # 构建清单类文件只在存在时才算依赖：产品没有 product.yaml 时不写死
+    # 无条件 DEPENDS，避免 ninja 报 "missing and no known rule to make it"。
     foreach(manifest_file product.yaml release-scope.yaml openapi.extension.yaml)
         if(EXISTS "${WEB_SRC_DIR}/${manifest_file}")
             list(APPEND WEB_DEPS "${WEB_SRC_DIR}/${manifest_file}")

@@ -46,11 +46,6 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:5175' },
       testMatch: /platform\.dcu\.spec\.ts/,
     },
-    {
-      name: 'smartbox',
-      use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:5174' },
-      testMatch: /smartbox\.spec\.ts/,
-    },
   ],
   webServer: [
     {
@@ -79,12 +74,6 @@ export default defineConfig({
     {
       command: 'EDGEOS_API_TARGET=http://127.0.0.1:8082 npm run dev --prefix products/dcu -- --port 5175 --host 127.0.0.1',
       url: 'http://127.0.0.1:5175',
-      reuseExistingServer: !process.env.CI,
-      timeout: 120_000,
-    },
-    {
-      command: 'npm run dev --prefix products/smart_box -- --port 5174 --host 127.0.0.1',
-      url: 'http://127.0.0.1:5174',
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
     },
