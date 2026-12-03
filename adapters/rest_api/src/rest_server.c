@@ -20,8 +20,8 @@
 #include "edge_log.h"
 #include "edge_params.h"
 #include "edge_service.h"
-#include "latest_value_bridge.h"
 #include "rest_control_port.h"
+#include "rest_latest_value.h"
 
 #define REST_MAX_CLIENTS REST_DEFAULT_MAX_CLIENTS
 #define REST_RX_BUF_SIZE 4096
@@ -69,6 +69,8 @@ struct rest_server_s {
     bool tearing_down;
     int pending_closes;
     rest_limits_t limits;
+    edge_latest_value_port_t latest_value;
+    bool latest_value_valid;
     char bind_addr[REST_MAX_BIND_ADDR];
     char cors_origin[REST_MAX_CORS_ORIGIN];
     rest_client_t clients[REST_MAX_CLIENTS];
@@ -148,46 +150,6 @@ static char *control_write_denied_json(const char *reason) {
     char *out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return out;
-}
-
-static char *handle_data_latest(service_t *svc, uint32_t tag_id) {
-    datahub_t *hub = service_get_datahub(svc);
-    edge_latest_value_port_t latest_value = edge_latest_value_port(hub);
-    PipeMsg msg;
-    cJSON *root = cJSON_CreateObject();
-    int rc = latest_value.read(latest_value.ctx, tag_id, &msg);
-    /* A zero-filled shadow slot reads back as tag 0: the read succeeding does
-     * not prove the requested tag was ever published. */
-    if (rc == 0 && msg.tag_id == tag_id) {
-        LOG_INFO(LOG_CAT_CORE, "[TRACE-REST] Req Tag %u -> Found in Shadow: Tag %u, Val %.2f",
-                 tag_id, msg.tag_id, msg.payload.val.f);
-        cJSON_AddNumberToObject(root, "tag_id", msg.tag_id);
-        cJSON_AddNumberToObject(
-            root, "value",
-            (msg.type == PIPEMSG_TYPE_SCALAR) ? msg.payload.val.f : (double)msg.payload.val.i);
-        cJSON_AddNumberToObject(root, "ts", (double)msg.ts);
-    } else {
-        LOG_WARN(LOG_CAT_CORE, "[TRACE-REST] Req Tag %u -> NOT FOUND in Shadow (rc=%d, slot=%u)",
-                 tag_id, rc, rc == 0 ? msg.tag_id : 0);
-        cJSON_AddStringToObject(root, "error", "not_found");
-    }
-    char *out = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    return out;
-}
-
-/* Strict tag-id parse at the HTTP boundary: atoi would fold "abc", "0" and
- * "12x" onto tag 0 and answer with an unrelated slot. */
-static bool parse_data_latest_tag(const char *text, uint32_t *out) {
-    if (!text || !*text) return false;
-    errno = 0;
-    char *end = NULL;
-    unsigned long value = strtoul(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || value == 0 || value > UINT32_MAX) {
-        return false;
-    }
-    *out = (uint32_t)value;
-    return true;
 }
 
 #include "edge_api.h"
@@ -878,8 +840,9 @@ static char *handle_system_time_set(service_t *svc, const char *body) {
     return json;
 }
 
-char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, const char *body,
-                       int *status) {
+static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *latest_value,
+                                const char *method, const char *path, const char *body,
+                                int *status) {
     // rt-alloc-ok: management-plane REST router, not an execution callback; cJSON allocates internally
     if (status) *status = 200;
     if (!svc) {
@@ -954,10 +917,22 @@ char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, con
         return handle_apps_registry_status(svc, NULL);
     if (strncmp(path, "/api/v1/data/latest/", 20) == 0) {
         uint32_t tag_id;
-        if (!parse_data_latest_tag(path + 20, &tag_id)) return strdup("{\"error\":\"not_found\"}");
-        return handle_data_latest(svc, tag_id);
+        if (!rest_parse_data_latest_tag(path + 20, &tag_id))
+            return strdup("{\"error\":\"not_found\"}");
+        return rest_handle_data_latest(latest_value, tag_id);
     }
     return strdup("{\"error\":\"not_found\"}");
+}
+
+char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, const char *body,
+                       int *status) {
+    return rest_dispatch_impl(svc, NULL, method, path, body, status);
+}
+
+char *rest_dispatch_with_port(service_t *svc, const edge_latest_value_port_t *latest_value,
+                              const char *method, const char *path, const char *body,
+                              int *status) {
+    return rest_dispatch_impl(svc, latest_value, method, path, body, status);
 }
 
 char *rest_dispatch(service_t *svc, const char *method, const char *path, const char *body) {
@@ -1180,8 +1155,10 @@ static void client_dispatch(rest_client_t *client) {
      * headers (Content-Length included) match what GET would return. */
     const char *method =
         strcmp(client->state.method, "HEAD") == 0 ? "GET" : client->state.method;
-    char *json = rest_dispatch_ex(client->server->svc, method, client->state.path,
-                                  client->body_buf ? client->body_buf : "", &status);
+    char *json = rest_dispatch_impl(
+        client->server->svc,
+        client->server->latest_value_valid ? &client->server->latest_value : NULL, method,
+        client->state.path, client->body_buf ? client->body_buf : "", &status);
     client_respond(client, status, json ? json : "{}");
     free(json);
 }
@@ -1422,7 +1399,8 @@ static int _rest_server_bind_and_listen(rest_server_t *srv, uv_loop_t *loop, ser
 
 rest_server_t *rest_server_create_in_ex(rest_server_storage_t *storage, uv_loop_t *loop,
                                         service_t *svc, int port,
-                                        const rest_limits_t *limits) {
+                                        const rest_limits_t *limits,
+                                        const edge_latest_value_port_t *latest_value) {
     if (!loop) return NULL;
     _Static_assert(sizeof(rest_server_t) <= sizeof(rest_server_storage_t), "rest_server_t exceeds storage");
     rest_server_t *srv;
@@ -1435,18 +1413,24 @@ rest_server_t *rest_server_create_in_ex(rest_server_storage_t *storage, uv_loop_
         if (!srv) return NULL;
         srv->is_allocated = true;
     }
+    if (latest_value) {
+        srv->latest_value = *latest_value;
+        srv->latest_value_valid = true;
+    }
     rest_server_apply_limits(srv, limits);
     if (_rest_server_bind_and_listen(srv, loop, svc, port) != 0) return NULL;
     rest_system_mark_start(loop);
     return srv;
 }
 
-rest_server_t *rest_server_create_in(rest_server_storage_t *storage, uv_loop_t *loop, service_t *svc, int port) {
-    return rest_server_create_in_ex(storage, loop, svc, port, NULL);
+rest_server_t *rest_server_create_in(rest_server_storage_t *storage, uv_loop_t *loop, service_t *svc,
+                                     int port, const edge_latest_value_port_t *latest_value) {
+    return rest_server_create_in_ex(storage, loop, svc, port, NULL, latest_value);
 }
 
-rest_server_t *rest_server_create(uv_loop_t *loop, service_t *svc, int port) {
-    return rest_server_create_in_ex(NULL, loop, svc, port, NULL);
+rest_server_t *rest_server_create(uv_loop_t *loop, service_t *svc, int port,
+                                  const edge_latest_value_port_t *latest_value) {
+    return rest_server_create_in_ex(NULL, loop, svc, port, NULL, latest_value);
 }
 
 int rest_server_get_bound_addr(const rest_server_t *srv, char *ip, size_t ip_len, int *port) {

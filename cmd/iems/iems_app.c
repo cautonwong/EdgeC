@@ -57,6 +57,7 @@
 #include "north_source_datahub_adapter.h"
 #include "snf_sqlite_adapter.h"
 #include "rest_server.h"
+#include "latest_value_bridge.h"
 #include "rest_uds_server.h"
 #include "sched_time.h"
 #include "sqlite_service.h"
@@ -372,7 +373,9 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
     if (cfg && cfg->rest_bind) rest_limits.bind_addr = cfg->rest_bind;
     /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
     rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
-    app->rest_server = rest_server_create_in_ex(NULL, app->loop, app->svc, rest_port, &rest_limits);
+    edge_latest_value_port_t latest_value = edge_latest_value_port(app->hub);
+    app->rest_server = rest_server_create_in_ex(NULL, app->loop, app->svc, rest_port, &rest_limits,
+                                                &latest_value);
     if (!app->rest_server) return -1;
 
     const char* ctl_sock = getenv("EDGEC_APPCTL_SOCK");

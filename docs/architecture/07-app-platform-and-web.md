@@ -39,7 +39,7 @@ app-manager 在 `modules/edge_mgmt/src/edge_app_mgr.c`：
 
 包格式 `.eapp` 用 Ed25519 签名 manifest 与 wasm，校验边界、签名与 import 白名单（`modules/edge_mgmt/src/edge_eapp.c:51`、`:105`、`:122`）。
 
-授权实现：`cmd/iems/iems_app_host_ports.c:27` 有 `authz_check`，`:111` 有读范围，`:134` 有读，`:188` 在 v1 拒绝应用点订阅，`:244` 有发布，`:264` 检查 `points.publish`。授权存储是 SQLite。声明、审批、撤销的完整工作流与审计分级在当前代码里没有证据。
+授权实现：`cmd/iems/iems_app_host_ports.c:28` 有 `authz_check`，`:111` 有读范围，`:134` 有读，`:188` 在 v1 拒绝应用点订阅，`:244` 有发布，`:264` 检查 `points.publish`。授权存储是 SQLite。声明、审批、撤销的完整工作流与审计分级在当前代码里没有证据。
 
 应用点位由 SQLite 块分配（`adapters/sqlite_adapters/src/app_points_sqlite.c:42`，释放 `:363`）。存储配额 `storage_kb` 未实现（`cmd/iems/iems_app_manager_adapter.c:548-554`）。
 
@@ -47,7 +47,7 @@ ABI 只有一个常量 `EDGE_APP_ABI_VERSION "1.0.0"`（`sdk/c/edge_app_sdk.h:18
 
 ## 4. HTTP API
 
-设备侧 HTTP 是手写 libuv HTTP/1.1（`adapters/rest_api/src/rest_server.c:1127`、`:1187`）。只接受 GET、POST、HEAD 与 Content-Length 请求体，不支持 chunked（`:1127-1172`）。路由是前缀表 `rest_dispatch_ex`（`:879-957`），覆盖 `/api/v1/apps/*`、`system/time`、`actor/set`、`io/raw`、`contracts`、`devices`、`stream`、`data/latest`。
+设备侧 HTTP 是手写 libuv HTTP/1.1（`adapters/rest_api/src/rest_server.c:1104`、`:1187`）。只接受 GET、POST、HEAD 与 Content-Length 请求体，不支持 chunked（`:1127-1172`）。路由是前缀表 `rest_dispatch_ex`（`:879-957`），覆盖 `/api/v1/apps/*`、`system/time`、`actor/set`、`io/raw`、`contracts`、`devices`、`stream`、`data/latest`。
 
 响应是临时对象：成功 `{"status":"ok"}`，失败 `{"error":"not_found"}`（`:145`、`:198`、`:357`）。没有认证、会话、CSRF、TLS、请求 ID 或幂等键。
 
@@ -69,7 +69,7 @@ OpenAPI 在 `web/openapi/core.yaml`，有 50 个路径与 57 个操作，声明 
 
 `adapters/mcp_industry` 注册四个本地计算工具：`dcu_analyze_power_quality`、`smartbox_eval_transformer_life`、`iems_optimize_tou_schedule`、`security_simulate_interlock`（`mcp_tools_registration.c:11-32`）。
 
-独立 `cmd/edge_mcp_server` 自己创建 DataHub 共享内存 `/edgeos_mcp`，容量 512，没有生产者（`cmd/edge_mcp_server/main.c:86-88`），并暴露 WS 与 HTTP :8089（`:155`）。没有产品拉起它。IEMS 改为在 CLI 内嵌分发器（`cmd/iems/iems_cli.c:57-121`）。
+独立 `cmd/edge_mcp_server` 自己创建 DataHub 共享内存 `/edgeos_mcp`，容量 512，没有生产者（`cmd/edge_mcp_server/main.c:86-88`），并暴露 WS 与 HTTP :8089（`:155`）。没有产品拉起它。IEMS 改为在 CLI 内嵌分发器（`cmd/iems/iems_cli.c:58-122`）。
 
 Web copilot 硬编码 Ollama `http://localhost:11434` 与 MCP `ws://...:8089`（`web/core/src/services/AIProviderService.ts:73-80`、`:184`），并且总在共享壳里挂载（`web/core/src/ui/AppShell.vue:190`）。
 
@@ -122,7 +122,7 @@ Playwright 有四个工程：iems、ai、dcu、smartbox，启动 mock-server 与
 | D-35 | Go 网关无认证或未使用 | `go/cmd/edge-gateway/main.go:44-53`；`go/internal/p2p` 等无导入者 |
 | D-36 | Web 依赖声明与安装不一致，core 缺 tsconfig，SmartBox 绕过注册表 | `web/core/package.json:12-16`；`web/products/smart_box/src/main.ts:1-6` |
 | D-27 | 前端 E2E 只证明 mock | `web/playwright.config.ts:13-24`；`web/mock-server/server.mjs` |
-| D-53 | SmartBox 运行时造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:53-64`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
+| D-53 | SmartBox 运行时造假数据、截断 JSON、主循环阻塞 | `cmd/smart_box/smartbox_ble_adapter.c:54-65`、`:90-99`；`smartbox_uds_ipc.c:12-48`；`smartbox_hw_io_adapter.c:29-41` |
 | D-52 | IEMS MQTT 下行无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 | D-59 | 产品专用 WASM 代码放在公共流层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
 

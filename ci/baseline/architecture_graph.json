@@ -280,6 +280,21 @@
       ]
     },
     {
+      "from_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_layer": "adapters",
+      "to_component": "datahub_bridges",
+      "reason": "Composition root includes latest_value_bridge.h and links datahub_bridges to construct the latest-value port.",
+      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
+      "sources": [
+        "plane_isolation"
+      ],
+      "kinds": [
+        "include",
+        "link"
+      ]
+    },
+    {
       "from_component": "edge_bootstrap",
       "to_component": "edge_infra",
       "reason": "edge_bootstrap includes edge_infra's dma_buf_pool.h and edge_anti_corruption.h when assembling infra.",
@@ -405,17 +420,6 @@
       "origin": "live",
       "kinds": [
         "include",
-        "link"
-      ]
-    },
-    {
-      "from_layer": "modules",
-      "from_component": "edge_bootstrap",
-      "to_layer": "adapters",
-      "to_component": "datahub_bridges",
-      "reason": "Composition root assembles the datahub bridges.",
-      "origin": "live",
-      "kinds": [
         "link"
       ]
     },

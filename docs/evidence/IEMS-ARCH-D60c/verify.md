@@ -27,7 +27,7 @@ VERIFIED（测量后不改）。`authz_check` 确实运行在主事件循环上�
 | `modules/edge_app_host/src/app_host_server.c:1020,1060` | `on_read` 循环解析帧并调用 `handle_frame` |
 | `modules/edge_app_host/src/app_host_server.c:702,710` | `handle_read` 调 `ports->read` |
 | `cmd/iems/iems_app_host_ports.c:134,142` | `host_read` 调 `authz_check` |
-| `cmd/iems/iems_app_host_ports.c:27-34` | `authz_check` 每次新建 repo/engine，再 `edge_authz_check` |
+| `cmd/iems/iems_app_host_ports.c:28-35` | `authz_check` 每次新建 repo/engine，再 `edge_authz_check` |
 | `adapters/sqlite_adapters/src/edge_authz_sqlite.c:18-107` | 每条路径执行 `app_grant`、`point_profile`、`publisher_trust` 三个同步 SELECT |
 
 `host_publish` 在 `cmd/iems/iems_app_host_ports.c:264` 调同一个 `authz_check`；`host_allow`（订阅投递前复核）在 `:163` 调同一个函数。三处都在 loop 线程。

@@ -12,7 +12,7 @@ EdgeC（产品名 EdgeOS）是运行在嵌入式 Linux 上的工业边缘计算�
 |---|---|---|
 | DCU | 配网智能融合终端。DL/T 698.45 从站、四遥、台区线损、停电与 SOE | `cmd/dcu/main.c:79` |
 | IEMS | 工商业储能与微电网。PCS、BMS、防逆流、峰谷套利、应用托管 | `cmd/iems/main.c:27` |
-| SmartBox | 智能配电箱与边缘网关。微断监控、漏电与温度保护 | `cmd/smart_box/main.c:17` |
+| SmartBox | 智能配电箱与边缘网关。微断监控、漏电与温度保护 | `cmd/smart_box/main.c:18` |
 
 另外有一组辅助交付物：
 
@@ -40,7 +40,7 @@ IEMS 额外有一个应用进程模型：
 
 DCU 与 SmartBox 没有接入这条应用链路。
 
-Web UI 是静态资源，由产品安装到 `www/`。设备侧 HTTP 服务是手写的 libuv HTTP/1.1（`adapters/rest_api/src/rest_server.c:1127`、`:1187`）。开发态由 Vite 启动，并代理到 Node mock-server（`web/products/dcu/vite.config.ts:30-40`）。仓库内没有 systemd 单元；`docs/design/app-platform/11-process-topology.md:32-100` 描述的 systemd 监督属于目标态。
+Web UI 是静态资源，由产品安装到 `www/`。设备侧 HTTP 服务是手写的 libuv HTTP/1.1（`adapters/rest_api/src/rest_server.c:1104`、`:1187`）。开发态由 Vite 启动，并代理到 Node mock-server（`web/products/dcu/vite.config.ts:30-40`）。仓库内没有 systemd 单元；`docs/design/app-platform/11-process-topology.md:32-100` 描述的 systemd 监督属于目标态。
 
 Go 代码是辅助面：
 
@@ -79,7 +79,7 @@ flowchart LR
 
 两条关键规则：
 
-1. 北向读影子，不触发南向读。DCU 698 的读路径经 `dcu_north_resolve_scalar`（`cmd/dcu/dcu_north_adapter.c:34`）调用 `dcu_698_value_for_oad`（`:42`），再到 `datahub_read_shadow_device`（`cmd/dcu/dcu_698_var.c:332`、`:121-125`）。
+1. 北向读影子，不触发南向读。DCU 698 的读路径经 `dcu_north_resolve_scalar`（`cmd/dcu/dcu_north_adapter.c:36`）调用 `dcu_698_value_for_oad`（`:42`），再到 `datahub_read_shadow_device`（`cmd/dcu/dcu_698_var.c:332`、`:121-125`）。
 2. 控制写入必须经领域聚合根。DCU 698 ACTION 经对象表方法进入控制 sink（`cmd/dcu/dcu_698_object_model.c:921`、`cmd/dcu/dcu_698_class_control.c:11`），再由产品决定如何下发。
 
 这两条规则在实现上有例外与缺口，见 00 债务登记的 D-07 与 D-18。

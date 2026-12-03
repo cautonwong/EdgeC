@@ -1497,7 +1497,7 @@ def check_live_ledgers(matrix=None):
         "boundary_ledger_under_test", "check_component_boundary.py"
     )
 
-    plane_matrix = set()
+    plane_module_matrix = set()
     for entry in matrix["allowed_component_edges"]:
         if "plane_isolation" not in entry.get("sources", []):
             continue
@@ -1506,14 +1506,16 @@ def check_live_ledgers(matrix=None):
                 f"❌ [ARCH_LEDGER] plane entry {entry['from_component']} -> "
                 f"{entry['to_component']} lost its include kind"
             )
-        plane_matrix.add(
-            (
-                entry.get("from_layer"),
-                entry.get("from_component"),
-                entry.get("to_layer"),
-                entry.get("to_component"),
-            )
+        key = (
+            entry.get("from_layer"),
+            entry.get("from_component"),
+            entry.get("to_layer"),
+            entry.get("to_component"),
         )
+        # MODULE_ALLOWED is a module-only fallback; composition edges that
+        # target adapters are declared in the matrix and enforced by the guard.
+        if entry.get("to_layer") == "modules":
+            plane_module_matrix.add(key)
     for entry in matrix["allowed_layer_edges"]:
         if entry.get("from_layer") == "modules" and entry.get("to_layer") == "adapters":
             failures.append(
@@ -1543,11 +1545,11 @@ def check_live_ledgers(matrix=None):
         for module, owners in plane.MODULE_ALLOWED.items()
         for owner in owners
     }
-    if plane_fallback != plane_matrix:
+    if plane_fallback != plane_module_matrix:
         failures.append(
             "❌ [ARCH_LEDGER] check_plane_isolation.MODULE_ALLOWED differs from the "
             f"matrix plane entries: fallback={sorted(plane_fallback)} "
-            f"matrix={sorted(plane_matrix)}"
+            f"matrix={sorted(plane_module_matrix)}"
         )
 
     components = {}
@@ -1576,7 +1578,7 @@ def check_live_ledgers(matrix=None):
         return failures
     print(
         "  ✅ [ARCH_LEDGER] fallbacks match the matrix "
-        f"({len(plane_matrix)} plane pairs, "
+        f"({len(plane_module_matrix)} module plane pairs, "
         f"{len(components)} components, {len(files)} file rules)"
     )
     return []

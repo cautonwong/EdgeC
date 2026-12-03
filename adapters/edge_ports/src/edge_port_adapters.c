@@ -5,7 +5,6 @@
 
 #include "edge_port.h"
 #include "datahub.h"
-#include "latest_value_bridge.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,7 +57,7 @@ static int datahub_adapter_read_batch(void *ctx, const uint32_t *tag_ids, double
 static int datahub_adapter_write_tag(void *ctx, uint32_t tag_id, double val, uint64_t ts_us) {
     if (!ctx) return -1;
     datahub_adapter_ctx_t *ad = (datahub_adapter_ctx_t *)ctx;
-    if (!ad->hub) return -2;
+    if (!ad->hub || !ad->latest_value.write) return -2;
 
     PipeMsg msg;
     memset(&msg, 0, sizeof(msg));
@@ -87,11 +86,12 @@ static datahub_adapter_ctx_t s_default_datahub_ad = {0};
 
 int edge_port_adapter_from_datahub(edge_reader_port_t *out_reader,
                                   edge_writer_port_t *out_writer,
-                                  datahub_t *hub) {
+                                  datahub_t *hub,
+                                  edge_latest_value_port_t latest_value) {
     if (!hub) return -1;
 
     s_default_datahub_ad.hub = hub;
-    s_default_datahub_ad.latest_value = edge_latest_value_port(hub);
+    s_default_datahub_ad.latest_value = latest_value;
 
     if (out_reader) {
         out_reader->read_tag = datahub_adapter_read_tag;

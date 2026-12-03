@@ -16,10 +16,10 @@
 
 | 文档 | 旧引用 | 新引用 | 依据 |
 | --- | --- | --- | --- |
-| `docs/architecture/03-data-plane.md:26` | `cmd/dcu/dcu_node.c:353` | `cmd/dcu/dcu_node.c:357` | `.map_fn_v2 = dcu_tag_map_fn` 注入行移动 |
-| `docs/architecture/03-data-plane.md:70` | `cmd/dcu/dcu_node.c:305-311` | `cmd/dcu/dcu_node.c:308-313` | `_node_record_telemetry` 函数整体下移 |
+| `docs/architecture/03-data-plane.md:26` | `cmd/dcu/dcu_node.c:353` | `cmd/dcu/dcu_node.c:362` | `.map_fn_v2 = dcu_tag_map_fn` 注入行移动 |
+| `docs/architecture/03-data-plane.md:70` | `cmd/dcu/dcu_node.c:305-311` | `cmd/dcu/dcu_node.c:313-318` | `_node_record_telemetry` 函数整体下移 |
 | `docs/architecture/04-southbound.md:23` | `adapters/io_drivers/src/driver_dlt645.c:357` | `adapters/io_drivers/src/driver_dlt645.c:437` | 驱动结构体移动；baseline 哈希 `43537bc4…` 前后相同，内容未变 |
-| `docs/architecture/06-product-domains.md:46` | `cmd/dcu/dcu_node.c:476`、`:495` | `cmd/dcu/dcu_node.c:499`、`:505` | `dcu_node_set_relay` / `dcu_node_find_relay` |
+| `docs/architecture/06-product-domains.md:46` | `cmd/dcu/dcu_node.c:476`、`:495` | `cmd/dcu/dcu_node.c:505`、`:505` | `dcu_node_set_relay` / `dcu_node_find_relay` |
 | `docs/architecture/06-product-domains.md:52` | `cmd/dcu/dcu_node.c:694-760` | `cmd/dcu/dcu_node.c:698-750` | `dcu_node_execute_control` 改为语义描述 + 异步回调后函数变短 |
 | `docs/architecture/08-quality-and-gates.md:70` | `tests/CMakeLists.txt:2062` | `tests/CMakeLists.txt:2079` | `test_ci_architecture_guards` 注册行随 main 与 D-18 测试插入后移 |
 

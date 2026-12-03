@@ -55,7 +55,7 @@ DCU 是 698.45 服务端。对象模型是表驱动：
 
 ACL 是第一道门，在 `driver_dlt698.c:433-449`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:583`、`:860`、`:1144`。
 
-事件与上报：节点持有 3000、3005、3011 事件对象、SOE 与停电桥（`cmd/dcu/dcu_node.c:43-49`）。停电桥产出 3011 与 3106（`cmd/dcu/dcu_698_outage_bridge.c:21-34`）。上报队列在 `cmd/dcu/dcu_698_report.c:77`。
+事件与上报：节点持有 3000、3005、3011 事件对象、SOE 与停电桥（`cmd/dcu/dcu_node.c:45-51`）。停电桥产出 3011 与 3106（`cmd/dcu/dcu_698_outage_bridge.c:21-34`）。上报队列在 `cmd/dcu/dcu_698_report.c:77`。
 
 OI 8000 遥控 ACTION 是 fail-closed。方法 129 到 131 在 `cmd/dcu/dcu_698_class_control.c:33-62` 一定拒绝：前两个方法返回 `TEMPORARY`，其余即使继电器映射命中，也因为没有真实 DO 执行返回 `CLASS_MISMATCH`。其他类 ACTION（4300、组、F001）已接线：4300 M3/M6、组 M1/M3/M4/M5 与 F001 M7/M8/M9 在标准帧测试中断言 `DAR_SUCCESS`；4300 M1/M2/M4/M5（无事件存储）与无来源类回 DAR 5。标准一致性见 AUDIT-02..04。硬件写只存在于 `DCU_DEMO_MODE` 下的心跳演示路径（`cmd/dcu/dcu_heartbeat.c:98-107`、`:131`、`:152`）。
 
@@ -63,20 +63,20 @@ OI 8000 遥控 ACTION 是 fail-closed。方法 129 到 131 在 `cmd/dcu/dcu_698_
 
 IEMS 同时提供 Modbus 从站与 IEC104 从站：
 
-- Modbus 从站接线在 `cmd/iems/iems_app.c:228-242` 与 `cmd/iems/iems_north_adapter.c:171`。
-- IEC104 在 `cmd/iems/iems_north_iec104.c:86`，操作表在 `cmd/iems/iems_north_adapter.c:332`。
+- Modbus 从站接线在 `cmd/iems/iems_app.c:230-244` 与 `cmd/iems/iems_north_adapter.c:171`。
+- IEC104 在 `cmd/iems/iems_north_iec104.c:87`，操作表在 `cmd/iems/iems_north_adapter.c:332`。
 - UDS 监听在 `cmd/iems/iems_north_listener.c:88`。
 - 下行接受在 `cmd/iems/iems_north_adapter.c:233`、`:335`。
 
 ### SmartBox 从站
 
-SmartBox 只有 MQTT 北向（`cmd/smart_box/smartbox_north_adapter.c:16`、`:93-115`）。产品源码没有 REST 或 HTTP 桥，和 `cmd/smart_box/CONTEXT.md` 的声明不一致。
+SmartBox 只有 MQTT 北向（`cmd/smart_box/smartbox_north_adapter.c:17`、`:93-115`）。产品源码没有 REST 或 HTTP 桥，和 `cmd/smart_box/CONTEXT.md` 的声明不一致。
 
 ## 3. 推送型北向
 
 `northbound_mgr` 在 `modules/edge_north/src/northbound_mgr.c`。协议适配在 `modules/edge_north/src/north_protocol.c:21-25`，支持 SparkplugB 与 MqttJson。MqttJson 与 SparkplugB 驱动只实现 `req_tick`（`adapters/io_drivers/src/driver_mqtt_json.c:150`、`driver_sparkplug_b.c:194`）。
 
-SnF 的送达判定是整批确认。适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:253-255`）。DCU 与 SmartBox 把 SnF 传成 NULL（`cmd/dcu/dcu_north_adapter.c:175`、`cmd/smart_box/smartbox_north_adapter.c:98`）。
+SnF 的送达判定是整批确认。适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:255-257`）。DCU 与 SmartBox 把 SnF 传成 NULL（`cmd/dcu/dcu_north_adapter.c:177`、`cmd/smart_box/smartbox_north_adapter.c:100`）。
 
 ## 4. 其他北向面
 
@@ -95,7 +95,7 @@ Go sidecar `edge-api-core` 也想读 DataHub，但当前 C 与 Go 的共享内�
 | 不变量 | 状态 |
 |---|---|
 | 服务型北向只应答，不主动下发 | 成立 |
-| 北向读影子，不触发南向读 | 成立，DCU 698 通过 `dcu_north_resolve_scalar`（`cmd/dcu/dcu_north_adapter.c:34`）调用 `dcu_698_value_for_oad`（`:42`）读影子 |
+| 北向读影子，不触发南向读 | 成立，DCU 698 通过 `dcu_north_resolve_scalar`（`cmd/dcu/dcu_north_adapter.c:36`）调用 `dcu_698_value_for_oad`（`:42`）读影子 |
 | 下行控制必须过聚合根 | 部分成立；DCU 698 当前一律拒绝，IEMS 有接受路径，但写总开关默认关闭 |
 | 从站写 ACL 逐点鉴权 | 成立：引擎纯传输（D-20 已修复），逐点授权在 698 Class 20 ACL 或产品 accept 口；legacy `handle_rx` 驱动无引擎兜底（残余） |
 | SnF 不丢数据 | 只有 IEMS 成立（D-41） |

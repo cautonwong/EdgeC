@@ -36,7 +36,7 @@ static void fixture_start(rest_fixture_t *f, const rest_limits_t *limits) {
     assert_non_null(f->svc);
     f->storage = malloc(sizeof(rest_server_storage_t));
     assert_non_null(f->storage);
-    f->srv = rest_server_create_in_ex(f->storage, &f->loop, f->svc, 0, limits);
+    f->srv = rest_server_create_in_ex(f->storage, &f->loop, f->svc, 0, limits, NULL);
     assert_non_null(f->srv);
     char ip[64] = {0};
     assert_int_equal(rest_server_get_bound_addr(f->srv, ip, sizeof(ip), &f->port), 0);

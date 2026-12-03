@@ -1,5 +1,6 @@
 add_library(edge_rest_api STATIC
     src/rest_server.c
+    src/rest_latest_value.c
     src/rest_system.c
     src/rest_apps_package.c
     src/rest_apps_settings.c
@@ -19,6 +20,5 @@ target_link_libraries(edge_rest_api PUBLIC
     edge_io
     edge_api
     edge_log
-    edge_datahub_bridges
 )
 target_link_libraries(edge_rest_api PRIVATE libuv::uv_a cjson)
