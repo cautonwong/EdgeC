@@ -14,6 +14,7 @@
  */
 
 #include <cmocka.h>
+#include <stdio.h>
 #include "thread_port_uv.h"
 #include <setjmp.h>
 #include <stdarg.h>
