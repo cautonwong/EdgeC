@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 typedef struct datahub_s datahub_t;
+typedef struct uv_loop_s uv_loop_t;
 
 /*
  * Adapter at the composition side. edge_stream sees only the port; this is the

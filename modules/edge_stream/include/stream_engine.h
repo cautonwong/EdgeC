@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdalign.h>
 #include <stdatomic.h>
-#include <uv.h>
+#include "edge_loop.h"
 
 #include "contract_data_types.h"
 #include "pipe_msg.h"
@@ -66,7 +66,7 @@ typedef int (*stage_load_state_fn)(pipeline_stage_t *stage, const void *buf, siz
 
 struct pipeline_stage_s {
     char name[32];
-    uv_loop_t *loop;              // Loop for scheduling async work
+    edge_loop_t *loop;              // Loop for scheduling async work
     struct pipeline_s *pipeline;  // Back-pointer to parent
     bool node_pooled;             /**< 来自静态池，加载器直接挂接，不按堆块释放 */
     stage_proc_fn process;
@@ -150,17 +150,17 @@ struct pipeline_loader_ctx_s {
 
 stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
                                          const stream_bus_port_t *bus,
-                                         uv_loop_t *loop, void *orch,
+                                         edge_loop_t *loop, void *orch,
                                          const edge_stage_factory_entry_t *registry);
 
-stream_engine_t *stream_engine_create(const stream_bus_port_t *bus, uv_loop_t *loop,
+stream_engine_t *stream_engine_create(const stream_bus_port_t *bus, edge_loop_t *loop,
                                       void *orch,
                                       const edge_stage_factory_entry_t *registry);
 
 /**
  * @brief 在指定 Loop 上创建流引擎 (用于物理隔离 L2 线程)
  */
-stream_engine_t *stream_engine_create_ex(const stream_bus_port_t *bus, uv_loop_t *loop,
+stream_engine_t *stream_engine_create_ex(const stream_bus_port_t *bus, edge_loop_t *loop,
                                          void *orch,
                                          const edge_stage_factory_entry_t *registry);
 void stream_engine_destroy(stream_engine_t *engine);
@@ -248,7 +248,7 @@ void stream_engine_resume(pipeline_t *p);
 /**
  * @brief 获取流引擎的异步通知句柄
  */
-uv_async_t *stream_engine_get_notify_handle(stream_engine_t *engine);
+edge_async_t *stream_engine_get_notify_handle(stream_engine_t *engine);
 
 /**
  * @brief [S17] 获取指定算子的健康状态

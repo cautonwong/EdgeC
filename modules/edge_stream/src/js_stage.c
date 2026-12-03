@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
 
 #include "js_engine.h"
 #include "stream_engine.h"
@@ -108,7 +109,7 @@ static stage_ret_t js_stage_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
         snprintf(work_ctx->script_path, sizeof(work_ctx->script_path), "%.*s",
                  (int)(sizeof(work_ctx->script_path) - 1), ctx->script_path);
 
-        uv_queue_work(stage->loop, &work_ctx->req, js_work_cb, js_after_work_cb);
+        uv_queue_work((uv_loop_t *)stage->loop, &work_ctx->req, js_work_cb, js_after_work_cb);
         return STAGE_ASYNC;
     }
 }

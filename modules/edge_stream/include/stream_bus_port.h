@@ -3,8 +3,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <uv.h>
 
+#include "edge_loop.h"
 #include "pipe_msg.h"
 
 #ifdef __cplusplus
@@ -23,8 +23,8 @@ typedef struct {
     int (*read_shadow)(void *ctx, uint32_t tag_id, pipe_msg_t *out);
     int (*read_ring)(void *ctx, uint64_t *seq, pipe_msg_t *out);
     uint64_t (*ring_seq)(void *ctx);
-    int (*add_listener)(void *ctx, uv_async_t *handle);
-    int (*remove_listener)(void *ctx, uv_async_t *handle);
+    int (*add_listener)(void *ctx, edge_async_t *handle);
+    int (*remove_listener)(void *ctx, edge_async_t *handle);
 } stream_bus_port_t;
 
 static inline int stream_bus_publish(const stream_bus_port_t *bus, const pipe_msg_t *msg) {
@@ -51,11 +51,11 @@ static inline uint64_t stream_bus_ring_seq(const stream_bus_port_t *bus) {
     return (bus && bus->ring_seq) ? bus->ring_seq(bus->ctx) : 0;
 }
 
-static inline int stream_bus_add_listener(const stream_bus_port_t *bus, uv_async_t *handle) {
+static inline int stream_bus_add_listener(const stream_bus_port_t *bus, edge_async_t *handle) {
     return (bus && bus->add_listener) ? bus->add_listener(bus->ctx, handle) : -1;
 }
 
-static inline int stream_bus_remove_listener(const stream_bus_port_t *bus, uv_async_t *handle) {
+static inline int stream_bus_remove_listener(const stream_bus_port_t *bus, edge_async_t *handle) {
     return (bus && bus->remove_listener) ? bus->remove_listener(bus->ctx, handle) : -1;
 }
 

@@ -461,7 +461,7 @@ static void test_raw_wasm_and_legacy_abi_rejected(void **state) {
     edge_app_mgr_set_apps_dir(mgr, TEST_APPS_DIR);
 
     stream_engine_storage_t engine_storage;
-    stream_engine_t *engine = stream_engine_create_in(&engine_storage, NULL, loop, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_in(&engine_storage, NULL, (edge_loop_t *)loop, NULL, NULL);
     assert_non_null(engine);
 
     iems_control_ctx_t control_ctx;

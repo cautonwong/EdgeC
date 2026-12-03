@@ -22,12 +22,12 @@ static uint64_t _ring_seq(void *ctx) {
     return datahub_get_ring_seq((datahub_t *)ctx);
 }
 
-static int _add_listener(void *ctx, uv_async_t *handle) {
-    return datahub_add_listener((datahub_t *)ctx, handle);
+static int _add_listener(void *ctx, edge_async_t *handle) {
+    return datahub_add_listener((datahub_t *)ctx, (uv_async_t *)handle);
 }
 
-static int _remove_listener(void *ctx, uv_async_t *handle) {
-    return datahub_remove_listener((datahub_t *)ctx, handle);
+static int _remove_listener(void *ctx, edge_async_t *handle) {
+    return datahub_remove_listener((datahub_t *)ctx, (uv_async_t *)handle);
 }
 
 stream_bus_port_t stream_bus_datahub_port(datahub_t *hub) {
@@ -47,12 +47,12 @@ stream_bus_port_t stream_bus_datahub_port(datahub_t *hub) {
 stream_engine_t *stream_engine_create_datahub(datahub_t *hub, uv_loop_t *loop, void *orch,
                                               const edge_stage_factory_entry_t *registry) {
     stream_bus_port_t bus = stream_bus_datahub_port(hub);
-    return stream_engine_create(&bus, loop, orch, registry);
+    return stream_engine_create(&bus, (edge_loop_t *)loop, orch, registry);
 }
 
 stream_engine_t *stream_engine_create_in_datahub(stream_engine_storage_t *storage, datahub_t *hub,
                                                  uv_loop_t *loop, void *orch,
                                                  const edge_stage_factory_entry_t *registry) {
     stream_bus_port_t bus = stream_bus_datahub_port(hub);
-    return stream_engine_create_in(storage, &bus, loop, orch, registry);
+    return stream_engine_create_in(storage, &bus, (edge_loop_t *)loop, orch, registry);
 }
