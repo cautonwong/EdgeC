@@ -1188,9 +1188,10 @@ static int _protocol_has_point(const char *protocol, uint32_t tag_id) {
     }
 }
 
-int iems_config_catalog_static(void *ctx, const char *protocol, iems_config_point_t *out,
-                               size_t cap) {
-    (void)ctx;
+int iems_config_catalog_static(void *ctx, uint16_t device_id, const char *protocol,
+                               const char *template_name, iems_config_point_t *out, size_t cap,
+                               char *err, size_t err_size) {
+    (void)ctx; (void)device_id; (void)template_name; (void)err; (void)err_size;
     if (!protocol || !out) return -1;
     if (_protocol_family(protocol) < 0) return -1;
 
@@ -1234,9 +1235,11 @@ static int _attach_points(iems_config_model_t *model, const iems_config_point_ca
 
         iems_config_point_t points[IEMS_CONFIG_MAX_POINTS_PER_DEVICE];
         memset(points, 0, sizeof(points));
-        int count = catalog->list_points(catalog->ctx, device->protocol, points,
-                                         IEMS_CONFIG_MAX_POINTS_PER_DEVICE);
+        int count = catalog->list_points(catalog->ctx, device->device_id, device->protocol,
+                                         device->template_name, points,
+                                         IEMS_CONFIG_MAX_POINTS_PER_DEVICE, err, err_size);
         if (count < 0) {
+            if (err && err_size && err[0]) return -1;
             return iems_config_fail(err, err_size, "POINT_CATALOG_FAILED", device->source_path,
                          device->protocol);
         }
