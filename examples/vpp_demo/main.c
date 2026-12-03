@@ -61,7 +61,8 @@ int main(int argc, char** argv) {
 
     northbound_mgr_t* north_mgr = calloc(1, sizeof(northbound_mgr_t));
     snf_store_port_t snf_store = snf_sqlite_store_port(db_service);
-    nb_source_ops_t nb_source = northbound_source_from_datahub(&hub);
+    north_source_datahub_ctx_t nb_source_ctx;
+    nb_source_ops_t nb_source = northbound_source_from_datahub(&nb_source_ctx, &hub);
     nb_transport_ops_t transport = {0};
     northbound_mgr_init_ex(north_mgr, nb_source, "vpp_demo", &snf_store, transport);
     static north_driver_adapter_storage_t north_driver_storage;

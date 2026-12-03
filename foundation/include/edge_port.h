@@ -9,6 +9,9 @@
 #ifndef EDGE_PORT_H
 #define EDGE_PORT_H
 
+#include <stdalign.h>
+#include <stddef.h>
+
 #include "edge_port_types.h"
 #include "edge_latest_value_port.h"
 
@@ -18,6 +21,11 @@ extern "C" {
 
 /* Forward declarations */
 typedef struct datahub_s datahub_t;
+
+/* Caller-allocated context for the DataHub glue adapter. */
+typedef struct {
+    alignas(max_align_t) uint8_t raw[128];
+} edge_datahub_port_storage_t;
 
 /* -------------------------------------------------------------------------- */
 /* Standard Glue Adapters (Wire Provider implementations to Consumer Ports)   */
@@ -29,7 +37,8 @@ typedef struct datahub_s datahub_t;
 int edge_port_adapter_from_datahub(edge_reader_port_t *out_reader,
                                   edge_writer_port_t *out_writer,
                                   datahub_t *hub,
-                                  edge_latest_value_port_t latest_value);
+                                  edge_latest_value_port_t latest_value,
+                                  edge_datahub_port_storage_t *storage);
 
 /**
  * @brief Wire POSIX/Host monotonic system clock to Consumer Clock Port

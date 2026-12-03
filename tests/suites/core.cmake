@@ -34,8 +34,6 @@ add_edge_test(test_datahub_shadow test_datahub_shadow.c)
 
 add_edge_test(test_datahub_attach test_datahub_attach.c)
 
-add_edge_test(test_datahub_multi_backend test_datahub_multi_backend.c)
-
 add_edge_test(test_datahub_shm_legacy test_datahub_shm_legacy.c)
 
 add_edge_test(test_datahub_walfd test_datahub_walfd.c)
@@ -100,8 +98,6 @@ target_link_libraries(test_edge_eapp PRIVATE OpenSSL::Crypto)
 add_edge_test(test_app_points test_app_points.c)
 
 add_edge_test(test_registry_snapshot test_registry_snapshot.c)
-
-add_edge_test(test_datahub_dynamic_chunk test_datahub_dynamic_chunk.c)
 
 add_edge_test(test_stream_dag test_stream_dag.c)
 
@@ -392,18 +388,6 @@ add_test(NAME test_dds_cli_diagnostics COMMAND test_dds_cli_diagnostics)
 add_edge_test(test_edge_sched_deadline test_edge_sched_deadline.c)
 
 
-# AEP-711 PREEMPT_RT 优先级反转天花板协议 (PCP) 互斥锁与审计单测
-add_edge_test(test_pcp_mutex test_pcp_mutex.c)
-
-
-# AEP-712 最早截止时间优先 (EDF) 动态硬实时调度器单测
-add_edge_test(test_edf_scheduler test_edf_scheduler.c)
-
-
-# AEP-713 单调速率 (RMS) 静态确定性周期调度器与时间预算看门狗单测
-add_edge_test(test_rms_scheduler test_rms_scheduler.c)
-
-
 # AEP-716 CPU 核心独占绑定、中断亲和性 (IRQ) 调优与内存锁定 (mlockall) 单测
 add_edge_test(test_cpu_affinity test_cpu_affinity.c)
 
@@ -414,10 +398,6 @@ add_edge_test(test_prio_booster test_prio_booster.c)
 
 # AEP-719 多任务协作式调度时间片超限软熔断与降级回调单测
 add_edge_test(test_coop_guard test_coop_guard.c)
-
-
-# AEP-602 工业混合关键度实时调度器 (Mixed-Criticality Dispatcher) 与 MTT 确定性保障单测
-add_edge_test(test_mixed_criticality test_mixed_criticality.c)
 
 
 # AEP-702 INT8/FP8 对称与非对称量化校准器单测
@@ -455,16 +435,8 @@ set(TEST_DEPS edge_ai)
 add_edge_test(test_ai_fast_gemm test_ai_fast_gemm.c)
 
 
-# AEP-611 SIL-3 级三模冗余 (TMR) 锁步容错与无扰故障转移测试 (Issue #230)
-add_edge_test(test_tmr_failover test_tmr_failover.c)
-
-
 # AEP-612 基于 eBPF 的内核微秒级调度抖动遥测与自适应实时熔断器测试 (Issue #231)
 add_edge_test(test_ebpf_telemetry test_ebpf_telemetry.c)
-
-
-# AEP-614 工业恶劣工况热感知动态功耗预算与自适应降级调度器测试 (Issue #233)
-add_edge_test(test_thermal_scheduler test_thermal_scheduler.c)
 
 
 # AEP-613 ISA-95 统一命名空间 (UNS) 与 Sparkplug B / OPC UA 镜像单测
@@ -477,10 +449,6 @@ add_edge_test(test_tsn_engine test_tsn_engine.c)
 
 # AEP-605 异构多核非对称协同 (AMP/SMP) 与核间零拷贝通信单测
 add_edge_test(test_amp_ipc_ring test_amp_ipc_ring.c)
-
-
-# AEP-606 基于 DDS/TSN 的 Swarm AI 协同调度与任务卸载单测
-add_edge_test(test_swarm_ai_offloading test_swarm_ai_offloading.c)
 
 
 # AEP-604 量化算子融合与无锁模型热插拔单测

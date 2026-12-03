@@ -37,7 +37,6 @@ ALLOWED_ROOT_PATHS = re.compile(
 ASSEMBLY_FUNCS = [
     "datahub_init",
     "datahub_init_with_config",
-    "datahub_init_from_contract",
     "datahub_init_from_fd",
     "stream_engine_create",
     "stream_engine_create_ex",

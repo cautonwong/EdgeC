@@ -56,21 +56,14 @@
 #include "edge_coop_guard.h"
 #include "edge_cpu_affinity.h"
 #include "edge_ebpf_telemetry.h"
-#include "edge_edf_scheduler.h"
 #include "edge_guard.h"
 #include "edge_linalg.h"
-#include "edge_mixed_criticality.h"
 #include "edge_operator_fusion.h"
-#include "edge_pcp_mutex.h"
 #include "edge_prio_booster.h"
-#include "edge_rms_scheduler.h"
 #include "edge_sched_deadline.h"
 #include "edge_service.h"
-#include "edge_swarm_offload.h"
 #include "edge_telemetry_store.h"
 #include "edge_tensor_pipeline.h"
-#include "edge_thermal_scheduler.h"
-#include "edge_tmr_voter.h"
 #include "edge_tsn_engine.h"
 #include "edge_uns_engine.h"
 #include "edge_vsg_engine.h"
@@ -420,95 +413,6 @@ static void test_edge_sched_deadline_caller_allocated_storage(void **state) {
     assert_int_equal(edge_sched_deadline_get_task_count(mon), 1);
 }
 
-static void test_edge_pcp_mutex_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_pcp_mutex_storage_t store;
-    memset(&store, 0x55, sizeof(store));
-
-    edge_pcp_mutex_config_t cfg = {
-        .mutex_id = 11009,
-        .name = "test_pcp_caller_storage",
-        .protocol = EDGE_PCP_PROTOCOL_PROTECT,
-        .prio_ceiling = 80,
-        .max_expected_hold_us = 10000,
-        .recursive = false,
-    };
-
-    edge_pcp_mutex_t *m = edge_pcp_mutex_create_in(&store, &cfg, NULL);
-    assert_non_null(m);
-    assert_ptr_equal(m, (void *)store.raw);
-
-    assert_int_equal(edge_pcp_mutex_lock(m), 0);
-    assert_int_equal(edge_pcp_mutex_unlock(m), 0);
-
-    edge_pcp_mutex_stats_t stats;
-    assert_int_equal(edge_pcp_mutex_get_stats(m, &stats), 0);
-    assert_int_equal(stats.total_lock_count, 1);
-    assert_int_equal(stats.mutex_id, 11009);
-
-    assert_int_equal(edge_pcp_mutex_destroy(m), 0);
-}
-
-static void test_edge_edf_scheduler_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_edf_scheduler_storage_t store;
-    memset(&store, 0x44, sizeof(store));
-
-    edge_edf_config_t cfg = {
-        .tick_resolution_us = 1000,
-        .enable_dynamic_preemption = true,
-        .drop_on_deadline_miss = true,
-    };
-
-    edge_edf_scheduler_t *sched = edge_edf_scheduler_create_in(&store, &cfg, NULL);
-    assert_non_null(sched);
-    assert_ptr_equal(sched, (void *)store.raw);
-
-    edge_edf_task_config_t t_cfg = {
-        .task_id = 77,
-        .name = "caller_edf_task",
-        .period_us = 10000,
-        .wcet_us = 2000,
-    };
-    assert_int_equal(edge_edf_scheduler_register_task(sched, &t_cfg), 0);
-    assert_true(edge_edf_scheduler_get_utilization(sched) > 0.199);
-
-    edge_edf_dispatch_result_t res;
-    assert_int_equal(edge_edf_scheduler_step(sched, 0, 1000, &res), 0);
-    assert_true(res.task_dispatched);
-    assert_int_equal(res.active_task_id, 77);
-}
-
-static void test_edge_rms_scheduler_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_rms_scheduler_storage_t store;
-    memset(&store, 0x33, sizeof(store));
-
-    edge_rms_config_t cfg = {
-        .tick_resolution_us = 1000,
-        .auto_assign_priorities = true,
-        .enable_budget_watchdog = true,
-    };
-
-    edge_rms_scheduler_t *sched = edge_rms_scheduler_create_in(&store, &cfg, NULL);
-    assert_non_null(sched);
-    assert_ptr_equal(sched, (void *)store.raw);
-
-    edge_rms_task_config_t t_cfg = {
-        .task_id = 88,
-        .name = "caller_rms_task",
-        .period_us = 10000,
-        .wcet_budget_us = 2000,
-    };
-    assert_int_equal(edge_rms_scheduler_register_task(sched, &t_cfg), 0);
-    assert_true(edge_rms_scheduler_get_utilization(sched) > 0.199);
-
-    edge_rms_dispatch_result_t res;
-    assert_int_equal(edge_rms_scheduler_step(sched, 0, 1000, &res), 0);
-    assert_true(res.task_dispatched);
-    assert_int_equal(res.active_task_id, 88);
-}
-
 static void test_edge_cpu_affinity_caller_allocated_storage(void **state) {
     (void)state;
     edge_cpu_affinity_storage_t store;
@@ -607,41 +511,6 @@ static void test_edge_coop_guard_caller_allocated_storage(void **state) {
     assert_int_equal(status.state, EDGE_COOP_STATE_HEALTHY);
 
     assert_int_equal(edge_coop_guard_destroy(guard), 0);
-}
-
-static void test_edge_mixed_crit_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_mixed_crit_storage_t store;
-    memset(&store, 0x99, sizeof(store));
-
-    edge_mixed_crit_config_t cfg = {
-        .tick_resolution_us = 1000,
-        .thermal_warning_temp_c = 70.0f,
-        .thermal_critical_temp_c = 85.0f,
-        .enable_thermal_throttling = true,
-        .l3_decimation_factor = 2,
-    };
-
-    edge_mixed_crit_dispatcher_t *disp = edge_mixed_crit_create_in(&store, &cfg, NULL);
-    assert_non_null(disp);
-    assert_ptr_equal(disp, (void *)store.raw);
-
-    edge_mixed_crit_task_config_t t_cfg = {
-        .task_id = 111,
-        .name = "caller_l1_task",
-        .level = CRITICALITY_L1_SAFETY,
-        .period_us = 10000,
-        .wcet_budget_us = 1000,
-    };
-    assert_int_equal(edge_mixed_crit_register_task(disp, &t_cfg), 0);
-
-    edge_mixed_crit_dispatch_result_t res;
-    assert_int_equal(edge_mixed_crit_step(disp, 0, &res), 0);
-    assert_true(res.task_dispatched);
-    assert_int_equal(res.active_task_id, 111);
-    assert_int_equal(res.active_level, CRITICALITY_L1_SAFETY);
-
-    assert_int_equal(edge_mixed_crit_destroy(disp), 0);
 }
 
 static void test_thermal_mesh_caller_allocated_storage(void **state) {
@@ -1099,28 +968,6 @@ static void test_ai_hetero_pipeline_caller_allocated_storage(void **state) {
     assert_ptr_equal(pipe, (void *)store.raw);
 }
 
-static void test_tmr_voter_caller_allocated_storage(void **state) {
-    (void)state;
-
-    tmr_voter_context_t voter_store;
-    memset(&voter_store, 0x77, sizeof(voter_store));
-
-    tmr_voter_config_t cfg = {.tolerance_band = 0.05f,
-                              .suspect_cycles_threshold = 3,
-                              .failover_rate_limit = 50.0f,
-                              .cycle_period_sec = 0.001f,
-                              .fail_safe_value = 0.0f};
-
-    assert_int_equal(edge_tmr_voter_init(&voter_store, &cfg), 0);
-    assert_int_equal(edge_tmr_voter_update_channel(&voter_store, 0, 100.0f, TMR_NODE_HEALTHY), 0);
-    assert_int_equal(edge_tmr_voter_update_channel(&voter_store, 1, 100.0f, TMR_NODE_HEALTHY), 0);
-    assert_int_equal(edge_tmr_voter_update_channel(&voter_store, 2, 100.0f, TMR_NODE_HEALTHY), 0);
-
-    float voted = 0.0f;
-    assert_int_equal(edge_tmr_voter_step(&voter_store, &voted), 0);
-    assert_float_equal(voted, 100.0f, 0.01f);
-}
-
 static void test_ebpf_telemetry_caller_allocated_storage(void **state) {
     (void)state;
 
@@ -1140,29 +987,6 @@ static void test_ebpf_telemetry_caller_allocated_storage(void **state) {
     ebpf_latency_stats_t stats;
     assert_int_equal(edge_ebpf_telemetry_get_stats(&ebpf_store, &stats), 0);
     assert_int_equal(stats.sample_count, 1);
-}
-
-static void test_thermal_scheduler_caller_allocated_storage(void **state) {
-    (void)state;
-
-    edge_thermal_scheduler_ctx_t thermal_store;
-    memset(&thermal_store, 0x99, sizeof(thermal_store));
-
-    thermal_scheduler_config_t cfg = {.temp_warn_threshold_c = 70.0f,
-                                      .temp_degraded_threshold_c = 85.0f,
-                                      .temp_emergency_threshold_c = 95.0f,
-                                      .thermal_resistance_r_th = 1.2f,
-                                      .thermal_capacitance_c_th = 50.0f,
-                                      .max_tdp_power_w = 35.0f,
-                                      .base_power_idle_w = 5.0f};
-
-    assert_int_equal(edge_thermal_scheduler_init(&thermal_store, &cfg), 0);
-    assert_int_equal(
-        edge_thermal_scheduler_update_sensors(&thermal_store, 50.0f, 48.0f, 28.0f, 0.1f), 0);
-
-    thermal_task_quota_t quota;
-    assert_int_equal(edge_thermal_scheduler_arbitrate(&thermal_store, &quota), 0);
-    assert_true(quota.level_a_allowed);
 }
 
 static void test_edge_uns_caller_allocated_storage(void **state) {
@@ -1206,15 +1030,6 @@ static void test_edge_vsg_caller_allocated_storage(void **state) {
         .j_inertia = 5.0f, .d_damping = 20.0f, .droop_p_f = 100.0f, .droop_q_v = 50.0f};
     assert_int_equal(edge_vsg_engine_init(&vsg, &cfg), 0);
     assert_true(vsg.is_initialized);
-}
-
-static void test_edge_swarm_caller_allocated_storage(void **state) {
-    (void)state;
-    _Static_assert(sizeof(edge_swarm_engine_t) > 0, "edge_swarm_engine_t must have static size");
-    edge_swarm_engine_t swarm;
-    memset(&swarm, 0x44, sizeof(swarm));
-    assert_int_equal(edge_swarm_engine_init(&swarm, "node-local"), 0);
-    assert_int_equal(swarm.node_count, 1);
 }
 
 static void test_edge_operator_fusion_caller_allocated_storage(void **state) {
@@ -1482,13 +1297,9 @@ int main(void) {
         cmocka_unit_test(test_battery_eis_caller_allocated_storage),
         cmocka_unit_test(test_battery_pulse_heating_caller_allocated_storage),
         cmocka_unit_test(test_edge_sched_deadline_caller_allocated_storage),
-        cmocka_unit_test(test_edge_pcp_mutex_caller_allocated_storage),
-        cmocka_unit_test(test_edge_edf_scheduler_caller_allocated_storage),
-        cmocka_unit_test(test_edge_rms_scheduler_caller_allocated_storage),
         cmocka_unit_test(test_edge_cpu_affinity_caller_allocated_storage),
         cmocka_unit_test(test_edge_prio_booster_caller_allocated_storage),
         cmocka_unit_test(test_edge_coop_guard_caller_allocated_storage),
-        cmocka_unit_test(test_edge_mixed_crit_caller_allocated_storage),
         cmocka_unit_test(test_thermal_mesh_caller_allocated_storage),
         cmocka_unit_test(test_cep_engine_caller_allocated_storage),
         cmocka_unit_test(test_dpi_engine_caller_allocated_storage),
@@ -1512,14 +1323,11 @@ int main(void) {
         cmocka_unit_test(test_ai_fast_gemm_caller_allocated_storage),
         cmocka_unit_test(test_ai_pinn_evaluator_caller_allocated_storage),
         cmocka_unit_test(test_ai_hetero_pipeline_caller_allocated_storage),
-        cmocka_unit_test(test_tmr_voter_caller_allocated_storage),
         cmocka_unit_test(test_ebpf_telemetry_caller_allocated_storage),
-        cmocka_unit_test(test_thermal_scheduler_caller_allocated_storage),
         cmocka_unit_test(test_edge_uns_caller_allocated_storage),
         cmocka_unit_test(test_edge_tsn_caller_allocated_storage),
         cmocka_unit_test(test_edge_amp_caller_allocated_storage),
         cmocka_unit_test(test_edge_vsg_caller_allocated_storage),
-        cmocka_unit_test(test_edge_swarm_caller_allocated_storage),
         cmocka_unit_test(test_edge_operator_fusion_caller_allocated_storage),
         cmocka_unit_test(test_battery_thermal_pinn_caller_allocated_storage),
         cmocka_unit_test(test_edge_wasm_nn_caller_allocated_storage),

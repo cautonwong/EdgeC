@@ -4,7 +4,6 @@
  */
 
 #include "edge_guard.h"
-#include "contract_registry.h"
 #include "edge_log.h"
 #include "edge_os_port.h"
 #include <stdlib.h>
@@ -23,6 +22,7 @@ typedef struct {
 struct dpi_engine_ctx_s {
     dpi_state_t states[MAX_DPI_TRACKED_TAGS];
     edge_mutex_t lock;
+    edge_guard_meta_lookup_fn meta_lookup;
 };
 typedef struct dpi_engine_ctx_s dpi_engine_ctx_t;
 
@@ -48,10 +48,16 @@ int dpi_engine_init(void) {
     return dpi_engine_init_in(&g_default_dpi_storage);
 }
 
+int dpi_engine_set_meta_lookup(edge_guard_meta_lookup_fn lookup) {
+    if (!g_dpi) return -1;
+    g_dpi->meta_lookup = lookup;
+    return 0;
+}
+
 dpi_result_t dpi_validate_telemetry(uint32_t tag_id, double val) {
     if (!g_dpi) return DPI_PASS;
 
-    const edge_tag_meta_t *meta = contract_tag_get_meta(tag_id);
+    const edge_tag_meta_t *meta = g_dpi->meta_lookup ? g_dpi->meta_lookup(tag_id) : NULL;
     if (!meta) return DPI_PASS;
 
     // 1. Range Check (Story 1)

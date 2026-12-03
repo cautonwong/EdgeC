@@ -2,6 +2,9 @@
 
 add_edge_test(test_dcu_inventory test_dcu_inventory.c)
 
+add_edge_test(test_dcu_shadow_capacity test_dcu_shadow_capacity.c)
+target_include_directories(test_dcu_shadow_capacity PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
+
 add_edge_test(test_dcu_polling_loop test_dcu_polling_loop.c)
 
 add_edge_test(test_dcu_storage test_dcu_storage.c)

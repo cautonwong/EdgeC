@@ -153,6 +153,7 @@ void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t*
 static northbound_mgr_t g_north;
 static north_driver_adapter_storage_t g_north_driver_storage;
 static nb_transport_ops_t g_nb_transport;
+static north_source_datahub_ctx_t g_nb_source_ctx;
 
 /**
  * @brief 装配北向（ADR-0011 族 A）。
@@ -173,7 +174,7 @@ void dcu_north_cloud_attach(datahub_t* hub) {
     snprintf(mqtt_client_id, sizeof(mqtt_client_id), "%s_%d", node_id, (int)getpid());
     /* 数据源由工厂组：read_next + 事件唤醒。手拼容易漏掉 subscribe_notify，
      * 漏了不报错，只是端到端延迟悄悄回到轮询周期。 */
-    nb_source_ops_t nb_source = northbound_source_from_datahub(hub);
+    nb_source_ops_t nb_source = northbound_source_from_datahub(&g_nb_source_ctx, hub);
     g_nb_transport = mqtt_producer_create(mqtt_url, mqtt_client_id);
     northbound_mgr_init_ex(&g_north, nb_source, "DCU", NULL, g_nb_transport);
     northbound_mgr_set_driver_port(&g_north, north_driver_adapter_init(&g_north_driver_storage));

@@ -8,7 +8,6 @@
 #include <uv.h>
 
 #include "arbiter.h"
-#include "contract_registry.h"
 #include "edge_guard.h"
 
 // Mock 契约元数据
@@ -19,8 +18,7 @@ static const edge_tag_meta_t mock_meta = {
 static const edge_tag_meta_t mock_meta_rate = {
     .id = 5002, .name = "CRITICAL_VALVE_RATE", .min = 0.0, .max = 100.0, .unit = "%"};
 
-// 模拟 contract_tag_get_meta
-const edge_tag_meta_t* contract_tag_get_meta(edge_tag_id_t id) {
+static const edge_tag_meta_t *mock_meta_lookup(uint32_t id) {
     if (id == 5001) return &mock_meta;
     if (id == 5002) return &mock_meta_rate;
     return NULL;
@@ -29,6 +27,7 @@ const edge_tag_meta_t* contract_tag_get_meta(edge_tag_id_t id) {
 static void test_dpi_range_protection(void** state) {
     (void)state;
     dpi_engine_init();
+    assert_int_equal(dpi_engine_set_meta_lookup(mock_meta_lookup), 0);
 
     // 1. 合法范围内写入 (50%)
     cmd_msg_t* cmd_ok = calloc(1, sizeof(cmd_msg_t));
@@ -46,6 +45,7 @@ static void test_dpi_range_protection(void** state) {
 static void test_dpi_rate_of_change(void** state) {
     (void)state;
     dpi_engine_init();
+    assert_int_equal(dpi_engine_set_meta_lookup(mock_meta_lookup), 0);
 
     // 第一次写入 10%
     assert_int_equal(dpi_validate_telemetry(5002, 10.0), DPI_PASS);

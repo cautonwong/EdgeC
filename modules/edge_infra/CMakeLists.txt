@@ -49,15 +49,6 @@ if(CONFIG_EDGE_INFRA_DDS AND HAVE_DDS_HEADERS)
     set(EDGE_HAVE_DDS_BACKEND ON)
 endif()
 
-# Northbound Bus: MQTT Bridge Backend (Kconfig: CONFIG_EDGE_INFRA_MQTT)
-if(CONFIG_EDGE_INFRA_MQTT)
-    find_package(PahoMQTT REQUIRED)
-    list(APPEND INFRA_SOURCES
-        bus_mqtt/datahub_mqtt.c
-    )
-    list(APPEND INFRA_PRIVATE_LIBS PahoMQTT::PahoMQTT)
-    set(EDGE_HAVE_MQTT_BACKEND ON)
-endif()
 
 # ==============================================================================
 # IDL Code Generation & Header Preparation
@@ -88,9 +79,6 @@ add_library(edge_infra STATIC
 # source list above.
 if(EDGE_HAVE_DDS_BACKEND)
     target_compile_definitions(edge_infra PUBLIC EDGE_HAVE_DDS_BACKEND=1)
-endif()
-if(EDGE_HAVE_MQTT_BACKEND)
-    target_compile_definitions(edge_infra PUBLIC EDGE_HAVE_MQTT_BACKEND=1)
 endif()
 
 target_include_directories(edge_infra PUBLIC

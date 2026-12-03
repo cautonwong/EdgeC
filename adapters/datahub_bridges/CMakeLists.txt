@@ -1,14 +1,7 @@
 add_library(edge_datahub_bridges STATIC
-    src/stream_bus_datahub_adapter.c
-    src/protocol_bridge_datahub_adapter.c
-    src/north_source_datahub_adapter.c
-    src/radar_datahub_adapter.c
-    src/adc_datahub_adapter.c
-    src/js_arbiter_service_adapter.c
-    src/bus_datahub_adapter.c
-    src/datahub_write_adapter.c
-    src/latest_value_bridge.c
-    src/edge_mcp_datahub_adapter.c
+    src/datahub_write_bridge.c
+    src/datahub_read_bridge.c
+    src/datahub_subscribe_bridge.c
 )
 
 target_include_directories(edge_datahub_bridges PUBLIC

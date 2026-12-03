@@ -248,7 +248,7 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     app->north = (northbound_mgr_t*)calloc(1, sizeof(northbound_mgr_t));
     const char* mqtt_url = (cfg && cfg->mqtt_url) ? cfg->mqtt_url : "tcp://localhost:1883";
     nb_transport_ops_t transport = mqtt_producer_create(mqtt_url, "IEMS_EDGE_NODE");
-    nb_source_ops_t nb_source = northbound_source_from_datahub(app->hub);
+    nb_source_ops_t nb_source = northbound_source_from_datahub(&app->nb_source_ctx, app->hub);
     if (app->db_service) app->snf_store = snf_sqlite_store_port(app->db_service);
     northbound_mgr_init_ex(app->north, nb_source, "IEMS_V4",
                            app->db_service ? &app->snf_store : NULL, transport);

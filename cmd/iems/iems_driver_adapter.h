@@ -123,7 +123,6 @@ extern const int g_pipeline_metadata_len;
 
 const char *edge_resolve_bus_path(int bus_id);
 int edge_tag_get_compact_index(uint32_t tag_id);
-const edge_tag_meta_t *contract_tag_get_meta(edge_tag_id_t tag_id);
 const edge_stage_factory_entry_t *edge_stage_factory_get_registry(void);
 
 /* 兼容旧式 TAG 符号与全局查找接口 */

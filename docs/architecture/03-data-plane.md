@@ -53,13 +53,13 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 
 ### 后端
 
-后端虚表在 `modules/edge_core/include/datahub_ops.h:78-143`，注册表在 `datahub.c:20-36`。路由器按 SHM、DDS、MQTT 顺序扇出，默认 `BEST_EFFORT`，至少一个后端成功就返回 0（`modules/edge_core/src/datahub_router.c:106-127`、`:162-173`）。
+后端虚表在 `modules/edge_core/include/datahub_ops.h:78-143`，注册表在 `datahub.c:20-36`。W1-02a 删除了 BEST_EFFORT 路由器（`modules/edge_core/src/datahub_router.c` 已不存在）：未注册的后端由组合根回退到 SHM 并记录显式告警。
 
 | 后端 | 当前行为 |
 |---|---|
 | SHM | 满时覆盖，写端不阻塞；drop 只在慢读者追上时计数 |
 | DDS | YC best-effort、YX reliable、YK reliable；`dds_write` 返回值被忽略（`datahub_dds.c:132-145`） |
-| MQTT | QoS1、`PERSISTENCE_NONE`、硬编码 `tcp://127.0.0.1:1883`、从不调用 connect、未连接也返回 0（`modules/edge_infra/bus_mqtt/datahub_mqtt.c:19-63`） |
+| MQTT | DataHub 后端已删除（不存在，W1-02a）；MQTT 只保留在 `modules/edge_north` 的北向传输层 |
 
 ## 4. 写入与通知路径
 
@@ -72,7 +72,7 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 5. `datahub_shm_publish` 复制消息（`datahub_shm.c:278`），环形槽复制（`shmring.c:198`），`dcu_tag_map_fn` 计算槽位（`cmd/dcu/dcu_router.c:14-34`），最后在锁与 seqlock 下写影子（`datahub.c:129-142`）。
 6. 订阅者同步分发（`datahub.c:168-216`），环形监听者由 `uv_async` 唤醒（`:221-225`）。
 7. 流引擎从自己的序号读环，运行管道，再把结果发回总线（`stream_engine.c:111-137`）。
-8. 北向经 latest-value 端口读取（`cmd/dcu/dcu_north_source.c:23-27`），适配器当前实现是 DataHub shadow（`adapters/datahub_bridges/src/latest_value_bridge.c`），`northbound_mgr` 排空并编码（`modules/edge_north/src/northbound_mgr.c:447-472`）。
+8. 北向经 latest-value 端口读取（`cmd/dcu/dcu_north_source.c:23-27`），适配器当前实现是 DataHub shadow（`adapters/datahub_bridges/src/datahub_read_bridge.c`），`northbound_mgr` 排空并编码（`modules/edge_north/src/northbound_mgr.c:447-472`）。
 9. REST 经 latest-value 端口读取，并用 `msg.tag_id == tag_id` 过滤空槽（`adapters/rest_api/src/rest_latest_value.c:12-28`）。
 
 一次发布产生三次复制：调用方消息到栈副本、环形槽、影子槽。DDS 再加一次 SDK 样本转换（`datahub_dds.c:76-82`）。MQTT 把调用方栈上的指针交给异步 Paho（`datahub_mqtt.c:49-56`），生命周期依赖 Paho 行为。
@@ -120,7 +120,7 @@ DCU 有独立 SQLite 栈：直接 `sqlite3_open`，自己的 schema，WAL 加 `s
 | D-14 | DataHub 接受 BATCH 指针进入跨进程共享内存，违反 BATCH 规则 4 | `pipe_msg.h:65-68`；`datahub_shm.c:278-291`；`docs/design/BATCH_OWNERSHIP.md:18` |
 | D-15 | 数据库 GC 可能删掉唯一的 `telemetry_YYYYMM` 表；`incremental_vacuum` 未配 `auto_vacuum`；结果被忽略；只统计主库不统计 WAL | `sqlite_service.c:63-94`、`:764-770` |
 | D-16 | 可观测性指标不成立：12001 是写位置取模，不是占用率；12003 注册后从不输出 | `datahub.c:773-788`；`datahub_shm.c:187` |
-| D-17 | 契约残留与 ADR-0010 冲突：`contract_registry`、弱符号查找、`datahub_init_from_contract`、只读白名单里的过期路径 | `foundation/src/contract_registry.c:9-95`；`modules/edge_core/src/datahub.c:723-731`；`contracts/schema/core_readonly_whitelist.txt:19-24` |
+| D-17 | 【已修复 2026-12-03，W1-02a】契约残留与 ADR-0010 冲突：`contract_registry`、弱符号查找、`datahub_init_from_contract`、只读白名单里的过期路径；注册表与入口已删除（不存在），DPI 元数据改由消费者注入 | `modules/edge_core/src/datahub.c`；`contracts/schema/core_readonly_whitelist.txt` |
 | D-54 | 流算子时间单位分裂。AHRS、Fusion、Radar 把纳秒时间戳除以 1000，EKF 与能量积分除以 `1e9`；`pipe_msg.h:43` 写明 ts 是纳秒。RUL 算子没有 EKF 预测与更新，只读初始状态并输出近似恒 100% | `stage_ahrs_quaternion.c:37`；`stage_sensor_fusion.c:31`；`stage_radar_tracker.c:37`；`stage_ekf_soc.c:53`；`energy_integrator.c:36`；`stage_rul_prediction.c:31-40` |
 
 这些问题里 D-10 到 D-13 是功能缺陷，不是风格问题。修复按缺陷流程走，单独 ticket 与回归守卫；重构方案只负责消除产生它们的结构。D-54 来自外部复核，已在当前树复核，详见 [10-external-review-adoption.md](10-external-review-adoption.md)。
