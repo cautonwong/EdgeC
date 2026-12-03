@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <uv.h>
 #include "edge_log.h"
 #include "session_manager.h"
 #include "arbiter.h"

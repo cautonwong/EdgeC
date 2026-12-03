@@ -60,13 +60,11 @@ if(GSL_FOUND)
     target_link_libraries(edge_math PRIVATE GSL::gsl GSL::gslcblas)
 endif()
 
-# edge_netbuf: shared industrial buffer pool. Kept separate from the pure
-# foundation because its mutex/cond implementation comes from libuv.
+# edge_netbuf: shared industrial buffer pool.
 add_library(edge_netbuf STATIC
     src/net_buf.c
 )
 target_include_directories(edge_netbuf PUBLIC include)
-target_link_libraries(edge_netbuf PUBLIC libuv::uv_a)
 
 # edge_crypto: consumer-owned crypto ops registry (no backend implementation).
 add_library(edge_crypto STATIC

@@ -16,6 +16,7 @@
 
 #include <string.h>
 #include <time.h>
+#include <uv.h>
 #include <MQTTAsync.h>
 
 #include "edge_driver.h"

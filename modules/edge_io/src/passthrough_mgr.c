@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <uv.h>
 #include "edge_log.h"
 #include "io_executor.h"
 #include "io_handle_priv.h"
