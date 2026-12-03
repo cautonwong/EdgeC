@@ -7,6 +7,7 @@ add_library(edge_datahub_bridges STATIC
     src/js_arbiter_service_adapter.c
     src/bus_datahub_adapter.c
     src/datahub_write_adapter.c
+    src/latest_value_bridge.c
     src/edge_mcp_datahub_adapter.c
 )
 
