@@ -37,6 +37,7 @@
 #include "iems_driver_adapter.h"
 #include "iems_north_adapter.h"
 #include "northbound_mgr.h"
+#include "northbound_mgr_priv.h"
 #include "thread_port_uv.h"
 
 #define E2E_TEMPLATE "spBv1.0/{group}/{kind}/{node}"
@@ -848,7 +849,7 @@ static void _uaf_child_run(void) {
     if (!g_uaf_cap.fn) _exit(5);
 
     /* 回调先拷贝槽并归还，然后停在回执队列锁上；此时 reset 清槽并释放 ctx。 */
-    uv_mutex_lock(&mgr.receipts.lock);
+    uv_mutex_lock(&northbound_mgr_priv(&mgr)->receipts.lock);
     uaf_capture_t cap = g_uaf_cap;
     pthread_t th;
     if (pthread_create(&th, NULL, _uaf_fire, &cap) != 0) _exit(6);
@@ -856,7 +857,7 @@ static void _uaf_child_run(void) {
 
     iems_north_results_reset(ctx);
     if (mprotect(page, ctx_bytes, PROT_NONE) != 0) _exit(7);
-    uv_mutex_unlock(&mgr.receipts.lock); /* 回调恢复：不得再碰 ctx */
+    uv_mutex_unlock(&northbound_mgr_priv(&mgr)->receipts.lock); /* 回调恢复：不得再碰 ctx */
     pthread_join(th, NULL);
 
     northbound_mgr_destroy(&mgr);
