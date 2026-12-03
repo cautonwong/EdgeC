@@ -10,7 +10,6 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdalign.h>
-typedef struct uv_loop_s uv_loop_t;
 
 #include "net_buf.h"
 
