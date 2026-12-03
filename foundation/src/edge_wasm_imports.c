@@ -20,7 +20,7 @@ typedef struct {
     size_t pos;
 } reader_t;
 
-/* Kept in sync with native_symbols in modules/edge_stream/src/wasm_runtime/wasm_mgr.c. */
+/* Legacy in-process runtime names kept for existing modules, plus the app-host ABI. */
 static const struct {
     const char *module;
     const char *name;

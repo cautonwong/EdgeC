@@ -20,7 +20,6 @@ OPENSSL = re.compile(r'#\s*include\s*[<"]openssl/')
 DEBT = {
     "modules/edge_mgmt/src/edge_eapp.c": "Ed25519/SHA-256 pending port methods",
     "adapters/sqlite_adapters/src/edge_digest.c": "SHA-256 file and stream digest pending port migration",
-    "modules/edge_stream/src/wasm_runtime/wasm_mgr.c": "RSA PKCS1v15 verify pending port method",
 }
 
 

@@ -164,14 +164,6 @@ static pipeline_stage_t *build_js_rule(cJSON *config, pipeline_loader_ctx_t *ctx
     return NULL;
 }
 
-static pipeline_stage_t *build_wasm_executor(cJSON *config, pipeline_loader_ctx_t *ctx) {
-    (void)ctx;
-    cJSON *wasm_path = cJSON_GetObjectItem(config, "module");
-    cJSON *entry = cJSON_GetObjectItem(config, "entry");
-    return stage_wasm_create(wasm_path ? wasm_path->valuestring : NULL,
-                             entry ? entry->valuestring : "on_event");
-}
-
 static pipeline_stage_t *build_reflex(cJSON *config, pipeline_loader_ctx_t *ctx) {
     cJSON *bus_id_obj = cJSON_GetObjectItem(config, "bus_id");
     cJSON *proto_obj = cJSON_GetObjectItem(config, "protocol");
@@ -209,7 +201,6 @@ static const struct {
     {"accumulate", build_accumulate},
     {"sqlite_sink", build_sqlite_sink},
     {"js_rule", build_js_rule},
-    {"wasm_executor", build_wasm_executor},
     {"reflex", build_reflex},
 };
 

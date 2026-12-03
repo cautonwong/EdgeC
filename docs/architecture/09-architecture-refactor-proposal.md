@@ -148,8 +148,8 @@
 
 | 工作 | 债务 | 产物 |
 |---|---|---|
-| 删除无生产消费者的目标与演示安装：`edge_algo_stream`、`edge_security_policy`（或明确其消费者）、`nexus_lab` 安装、smoke 脚本死路径 | D-07 | CMake 与脚本 diff |
-| 删除或修复空跑检查：`check_tag_consistency.sh`、`check_contract_collisions.py`；删除 `build.sh:59` 的假调用 | D-05、D-30 | 守卫与脚本 diff |
+| 【已完成 2026-12-03，W0-02】删除无生产消费者的目标与演示安装：`edge_algo_stream`、`edge_security_policy`、`nexus_lab`；smoke 脚本死路径仍开放 | D-07 | CMake 与脚本 diff |
+| 删除或修复空跑检查：`check_tag_consistency.sh`、`check_contract_collisions.py`；删除 `build.sh:55` 的假调用 | D-05、D-30 | 守卫与脚本 diff |
 | 把测试专用驱动与 `protocol_bridge` 移入 `tests/` 或删除；清理 `driver_hotplug` 死路径 | D-23 | 文件移动与测试更新 |
 | 决定 Go 开发件：`edge-gateway`、`ui-backend`、`p2p`、`twin`、`webrtc`、`logger` 删除或移到 `tools/dev/` | D-35 | Go 目录与构建 diff |
 | `services/northbound` 删除或并入 `edge_north` 测试 | D-07 | 文件删减 |
@@ -157,7 +157,7 @@
 | 9 个 DataHub 桥接收成写入、只读快照、订阅三个端口；删除 `g_hub_notify`、`s_default_datahub_ad`、`g_fallback_inst_slots`、`s_tid` | D-57 | 端口头与适配器 diff |
 | 移出 `.local` 与大型二进制、协议 PDF，改 LFS 或文档站；先定 vendored 离线构建策略，再删除；删除 `build.sh` 写 `/data/apps` 的副作用；Kconfig 与 CMake 只留一套默认值 | D-58 | 仓库与构建 diff |
 | 告警注册表 3 MiB 类型要么接线并做内存预算，要么删除 | D-61 | 类型删减或预算记录 |
-| 新增符号级链接断言：`nm` 证明两个产品二进制不含 CCSDS、FHIR、ECG、雷达、康复等符号 | D-58、D-59 | 新守卫与正反夹具 |
+| 【已完成 2026-12-03，W0-02】新增符号级链接断言：`nm` 证明两个产品二进制不含 CCSDS、FHIR、ECG、雷达、康复等符号（`ci/scripts/check_product_symbol_isolation.py`） | D-58、D-59 | 新守卫与正反夹具 |
 
 验收：构建目标图与二进制品清单减少；`ctest` 全绿；删除项都有提交记录；没有测试覆盖被删除的真实行为。
 
@@ -168,7 +168,7 @@
 | 工作 | 债务 | 产物 |
 |---|---|---|
 | 产品装配契约：`product_assembly` 接口，`main` 只保留环境、装配、运行、信号 | D-45 | 每产品一个 assembly 文件 |
-| 组合根瘦身：`edge_bootstrap` 拆为装配支持与适配器；先用 nm 或链接图确认 `edge_power`、`edge_battery` 无调用，再删链接 | D-45、D-48 | CMake 依赖图与 nm 输出 |
+| 【已完成 2026-12-03，W0-02】组合根瘦身：`nm` 确认 `edge_power`、`edge_battery` 无调用，产品链接已删；`edge_bootstrap` 拆分仍待推进 | D-45、D-48 | CMake 依赖图与 nm 输出 |
 | 点模型端口：共享 `point_model`，两产品各一个适配器；删除两套 `map_fn` 与 `idx = tag_id` 回退 | D-05、D-08 | 新端口与适配器 |
 | 统一安装与部署参数：`install_edge_product` 覆盖两产品；删除硬编码路径；Docker 参数与 CLI 对齐 | D-03、D-04、D-09、D-24 | 安装规则与环境变量 |
 | 处理进程级单例：明确一进程一套总线表是约束还是限制，并在文档与 API 上固定 | D-25 | 约束记录或改造 |
@@ -227,7 +227,7 @@
 |---|---|---|
 | 架构文档检查进入 CI；ADR 状态检查；计数自动生成 | D-26、D-37 | 新守卫与夹具 |
 | 文档引用语义校验落地；守卫路径独立性由 `check_guard_path_independence.py` 覆盖 | D-28、D-29 | 检查器与夹具 |
-| 密钥门禁扩展到 PEM、key 与证书；符号级链接断言进入 CI | D-50、D-58、D-59 | 守卫与正反夹具 |
+| 密钥门禁扩展到 PEM、key 与证书；【符号级链接断言已完成 2026-12-03，W0-02】进入 CI | D-50、D-58、D-59 | 守卫与正反夹具 |
 | `edge_core` 只读白名单清理：删除过期路径，明确哪些共享能力应下沉端口 | D-40 | 白名单与端口评审 |
 | 每季度架构审计：评分表、债务增减、不可达代码清单 | D-39 | 审计报告模板 |
 

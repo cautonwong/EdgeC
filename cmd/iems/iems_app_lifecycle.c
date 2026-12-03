@@ -18,7 +18,6 @@
 #include "edge_loop_drain.h"
 #include "iems_driver_adapter.h"
 #include "sched_time.h"
-#include "wasm_mgr.h"
 
 static iems_app_t *g_app_owner;
 
@@ -234,7 +233,6 @@ void iems_app_destroy(iems_app_t *app) {
     iems_internal_bus_join(&app->internal_bus);
 
     if (app->stream_eng) stream_engine_destroy(app->stream_eng);
-    wasm_mgr_cleanup();
     iems_app_manager_destroy(app->app_mgr, app->app_mgr_mem);
     /* 先清在途结果上下文并断开 ctx->north，再停北向线程：停后迟到的完成回调只能丢弃。 */
     iems_north_results_reset(&app->north_adapter);

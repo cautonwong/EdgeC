@@ -7,13 +7,8 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
-#include <sys/mman.h>
 
 #include "ai_temporal_fault_net.h"
-#include "datahub.h"
-#include "edge_algo_stream_adapter.h"
-#include "stream_bus_datahub_adapter.h"
-#include "datahub_priv.h"
 
 static void test_ai_fault_net_normal_and_transient_classification(void **state) {
     (void)state;
@@ -62,31 +57,9 @@ static void test_ai_fault_net_normal_and_transient_classification(void **state) 
     assert_true(result.transient_energy > 0.0f);
 }
 
-static void test_ai_fault_net_datahub_sync(void **state) {
-    (void)state;
-
-    uv_loop_t loop;
-    uv_loop_init(&loop);
-    datahub_t hub;
-    shm_unlink("/test_ai_fault_hub");
-    assert_int_equal(
-        datahub_init(&hub, &loop, "/test_ai_fault_hub", 32, 64, NULL, 0, NULL, NULL, NULL), 0);
-
-    ai_fault_result_t res = {.predicted_class = AI_FAULT_CLASS_SINGLE_PHASE_GROUND,
-                             .confidence_pct = 94.8f,
-                             .inference_time_us = 45.2f};
-    stream_bus_port_t bus = stream_bus_datahub_port(&hub);
-    assert_int_equal(ai_temporal_fault_net_sync_stream(&res, &bus), 0);
-
-    datahub_destroy(&hub);
-    uv_loop_close(&loop);
-    shm_unlink("/test_ai_fault_hub");
-}
-
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_ai_fault_net_normal_and_transient_classification),
-        cmocka_unit_test(test_ai_fault_net_datahub_sync),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

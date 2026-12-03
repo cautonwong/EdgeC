@@ -270,7 +270,6 @@ pipeline_stage_t *stage_periodic_freeze_create(int kind);
 pipeline_stage_t *stage_time_guard_create(void);
 pipeline_stage_t *stage_sqlite_sink_create(const stream_sqlite_port_t *db, const char *table);
 pipeline_stage_t *stage_js_rule_create(js_engine_t *engine, const char *script_path, bool is_async);
-pipeline_stage_t *stage_wasm_create(const char *wasm_path, const char *entry_func);
 pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits);
 pipeline_stage_t *stage_reflex_logic_create(stream_control_ops_t control_ops, uint32_t bus_id,
                                             const char *proto, uint32_t target_tag,
@@ -313,9 +312,7 @@ pipeline_stage_t *stage_rul_prediction_create_v2(const edge_stage_def_t *def, pi
 pipeline_stage_t *stage_sensor_fusion_create(uint32_t imu_tag, uint32_t gps_tag, uint32_t out_tag);
 pipeline_stage_t *stage_sensor_fusion_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_transfer_fn_create(const edge_stage_def_t *def);
-pipeline_stage_t *stage_tinyml_wasm_create(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx);
 pipeline_stage_t *stage_vibration_features_create(size_t window_size, uint32_t rms_tag, uint32_t kurt_tag, uint32_t skew_tag);
-pipeline_stage_t *stage_wasm_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx);
 pipeline_stage_t *stage_vpp_logger_create(const char *secret, bool production);
 pipeline_stage_t *stage_vpp_logger_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx);
 pipeline_stage_t *stage_wavelet_anomaly_create(uint32_t alarm_tag, double threshold, size_t size, uint32_t level);

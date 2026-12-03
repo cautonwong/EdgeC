@@ -134,9 +134,6 @@ target_link_libraries(iems_app_lib PUBLIC
     edge_infra
     edge_infra_security
     edge_ai
-    edge_battery
-    edge_health
-    edge_power
     edge_runtime
     edge_mgmt
     edge_app_host
@@ -158,14 +155,9 @@ target_link_libraries(iems PRIVATE
     edge_io
     edge_rest_api
     edge_north
-    -Wl,--whole-archive
-    edge_stream 
+    edge_stream
     edge_ai
-    edge_battery
-    edge_health
-    edge_power
     edge_runtime
-    -Wl,--no-whole-archive
     edge_core
     edge_codec
     SQLite::SQLite3
@@ -191,9 +183,6 @@ target_link_libraries(iems-cli PRIVATE
     edge_north
     edge_stream
     edge_ai
-    edge_battery
-    edge_health
-    edge_power
     edge_runtime
     edge_core
     edge_codec

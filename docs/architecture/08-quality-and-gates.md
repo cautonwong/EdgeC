@@ -15,7 +15,7 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 
 ## 2. 测试
 
-`tests/CMakeLists.txt` 是一个约 2300 行的单体注册文件。宏 `add_edge_test` 在 `tests/CMakeLists.txt:16`，统一链接一个大 start-group，设置 180 秒超时与 sanitizer 环境。注册文件里有 355 处 `add_edge_test` 与 85 处直接 `add_test`，静态注册约 440 个。`ci/baseline/coverage_floor.txt` 记录的是 2026-11-28 的 380/380，已经落后于当前注册数。
+`tests/CMakeLists.txt` 是一个约 2300 行的单体注册文件。宏 `add_edge_test` 在 `tests/CMakeLists.txt:15`，统一链接一个大 start-group，设置 180 秒超时与 sanitizer 环境。注册文件里有 330 处 `add_edge_test` 与 85 处直接 `add_test`，静态注册 416 个。`ci/baseline/coverage_floor.txt` 记录的是 2026-11-28 的 380/380，已经落后于当前注册数。
 
 测试分类：
 
@@ -67,7 +67,7 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 
 ## 6. 架构与资源守卫
 
-`ci/scripts/run_guard_selftest.py` 当前注册 137 个 script 条目。每个守卫要拒绝坏夹具、通过好夹具、在真实仓库上运行，并对 `ci/baseline/` 的只减账本检查。它由 ctest `test_ci_architecture_guards` 注册（`tests/CMakeLists.txt:2072`），CI 也运行。
+`ci/scripts/run_guard_selftest.py` 当前注册 137 个 script 条目。每个守卫要拒绝坏夹具、通过好夹具、在真实仓库上运行，并对 `ci/baseline/` 的只减账本检查。它由 ctest `test_ci_architecture_guards` 注册（`tests/CMakeLists.txt:1985`），CI 也运行。
 
 守卫分组：
 
@@ -92,10 +92,10 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 | D-27 | 前端 E2E 只证明 mock-server，不证明设备 HTTP | `web/mock-server/server.mjs`；`web/playwright.config.ts:13-24` |
 | D-28 | 文档引用检查有双层缺口。仓库门禁只覆盖一篇文档（`ci/scripts/check_doc_references.py:12`），且只校验路径存在与 `dcu_*` 符号存在（`:42-63`）；本次临时检查器只校验文件存在与行号边界，不校验被引行内容。多轮复核发现多处指针错位与证据表述问题 | `ci/scripts/check_doc_references.py:12`、`:42-63`；`.audit/architecture-run.tsv` 的 review 行 |
 | D-29 | 多个账本与基线可能落后于树；`run_guard_selftest.py` 的 live 检查是主要防线 | `ci/baseline/` |
-| D-30 | `build.sh:59` 调用的 tag 一致性检查依赖已不存在生成物，空跑通过 | `scripts/check_tag_consistency.sh:22-73`；`build.sh:59` |
+| D-30 | `build.sh:55` 调用的 tag 一致性检查依赖已不存在生成物，空跑通过 | `scripts/check_tag_consistency.sh:22-73`；`build.sh:55` |
 | D-50 | 明文密钥门禁不扫描 PEM 等非选定扩展；仓库私钥未被拦截 | `ci/scripts/check_plaintext_secrets.py:15-17`；live 扫描 658 文件退出 0 |
 
-下一道应补的门禁是符号级链接断言。用 `nm` 证明 DCU、IEMS 的二进制不含 CCSDS、HL7 FHIR、ECG、雷达、康复等符号。认证边界按链进去的代码算，不按目录声明算（D-58、D-59）。
+符号级链接断言已落地：`ci/scripts/check_product_symbol_isolation.py` 用 `nm` 证明 DCU、IEMS 的二进制不含 CCSDS、HL7 FHIR、ECG、康复、SmartBox、重复 WASM 运行时符号，也不含对方产品符号（W0-02；正反夹具在 `run_guard_selftest.py`）。认证边界按链进去的代码算，不按目录声明算（D-58、D-59）。
 
 ## 8. 本地命令
 

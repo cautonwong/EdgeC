@@ -192,6 +192,7 @@ jobs:
           python3 ci/scripts/check_build_freshness.py --root . --build build
           python3 ci/scripts/check_plaintext_secrets.py --root .
           python3 ci/scripts/check_global_state_placement.py --root . --build build
+          python3 ci/scripts/check_product_symbol_isolation.py --build build
           python3 ci/scripts/run_guard_selftest.py
           python3 ci/scripts/run_mutation_guards.py --build build
           python3 ci/scripts/check_architecture_graph.py --root . --compile-commands build/compile_commands.json

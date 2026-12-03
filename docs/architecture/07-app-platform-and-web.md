@@ -69,7 +69,7 @@ OpenAPI 在 `web/openapi/core.yaml`，有 50 个路径与 57 个操作，声明 
 
 `adapters/mcp_industry` 注册四个本地计算工具：`dcu_analyze_power_quality`、`smartbox_eval_transformer_life`、`iems_optimize_tou_schedule`、`security_simulate_interlock`（`mcp_tools_registration.c:11-32`）。
 
-独立 `cmd/edge_mcp_server` 自己创建 DataHub 共享内存 `/edgeos_mcp`，容量 512，没有生产者（`cmd/edge_mcp_server/main.c:86-88`），并暴露 WS 与 HTTP :8089（`:155`）。没有产品拉起它。IEMS 改为在 CLI 内嵌分发器（`cmd/iems/iems_cli.c:58-122`）。
+IEMS 在 CLI 内嵌分发器（`cmd/iems/iems_cli.c:58-122`）；独立 `edge_mcp_server` 守护进程已随 W0-02 删除。
 
 Web copilot 硬编码 Ollama `http://localhost:11434` 与 MCP `ws://...:8089`（`web/core/src/services/AIProviderService.ts:73-80`、`:184`），并且总在共享壳里挂载（`web/core/src/ui/AppShell.vue:190`）。
 
@@ -117,12 +117,11 @@ Playwright 有三个工程：iems、ai、dcu，启动 mock-server 与两个 Vite
 | D-31 | 设备 REST 无身份；OpenAPI 多数路径只有 mock 实现，设备侧只有少数真实路由 | `rest_server.c:879-957`、`:891-893`；`web/openapi/core.yaml`；`web/mock-server/server.mjs` |
 | D-32 | 三套响应 envelope 与五个 API 面 | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` |
 | D-33 | 应用平台半成品；目标产品已定为 DCU 与 IEMS（2026-11-30），代码只在 IEMS；事务与 ABI 声明未实现 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` |
-| D-34 | 两套 WASM 栈；`edge_stream` 里还有产品专用 WASM 代码；独立 MCP 守护进程的 DataHub 无生产者 | `modules/edge_stream/src/wasm_runtime/wasm_mgr.c:171-343`；`rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c`；`cmd/app-host/main.c`；`cmd/edge_mcp_server/main.c:86-88` |
+| D-34 | 【已修复 2026-12-03，W0-02】仓库只有 `cmd/app-host` 一套 WASM 运行时 | `cmd/app-host/main.c` |
 | D-35 | Go 网关无认证或未使用 | `go/cmd/edge-gateway/main.go:44-53`；`go/internal/p2p` 等无导入者 |
 | D-36 | Web 依赖声明与安装不一致，core 缺 tsconfig | `web/core/package.json:12-16` |
 | D-27 | 前端 E2E 只证明 mock | `web/playwright.config.ts:13-24`；`web/mock-server/server.mjs` |
 | D-52 | IEMS MQTT 下行无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
-| D-59 | 产品专用 WASM 代码放在公共流层 | `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c` |
 
 ## 9. 验证命令
 

@@ -672,14 +672,6 @@
       "reason": "DCU product entry point."
     },
     {
-      "path": "cmd/edge_mcp_server/main.c",
-      "reason": "MCP server product entry point."
-    },
-    {
-      "path": "cmd/nexus_lab/main.c",
-      "reason": "Nexus lab product entry point."
-    },
-    {
       "path": "cmd/dcu/dcu_north_adapter.c",
       "reason": "DCU north wiring adapter: transport/session plumbing, not a second lifecycle root."
     },

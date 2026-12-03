@@ -714,6 +714,22 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_product_symbol_isolation.py (non-domain symbol)",
+        "script": os.path.join(SCRIPTS_DIR, "check_product_symbol_isolation.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_symbol_isolation"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_symbol_isolation_ecg"),
+        "arg_flag": "--build",
+        "expect_bad": "ecg_arrhythmia_detect"
+    },
+    {
+        "guard_name": "check_product_symbol_isolation.py (cross-product symbol)",
+        "script": os.path.join(SCRIPTS_DIR, "check_product_symbol_isolation.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_symbol_isolation"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_symbol_isolation_cross"),
+        "arg_flag": "--build",
+        "expect_bad": "dcu_698_init"
+    },
+    {
         "guard_name": "check_component_metadata.py",
         "script": os.path.join(SCRIPTS_DIR, "check_component_metadata.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_component_metadata"),

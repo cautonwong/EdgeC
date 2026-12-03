@@ -25,8 +25,8 @@ PRODUCT_CMAKE = [
 ]
 MODULE_NAMES = [
     "edge_bootstrap", "edge_io", "edge_core", "edge_codec",
-    "edge_stream", "edge_infra", "edge_infra_security", "edge_security_policy",
-    "edge_ai", "edge_battery", "edge_health", "edge_power", "edge_runtime",
+    "edge_stream", "edge_infra", "edge_infra_security",
+    "edge_ai", "edge_battery", "edge_power", "edge_runtime",
 ]
 
 

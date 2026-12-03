@@ -7,7 +7,6 @@ cmd/iems/iems_app_manager_adapter.c	61
 cmd/iems/iems_app_manager_adapter.c	548
 cmd/iems/iems_app_manager_adapter.c	554
 cmd/iems/iems_app_runtime.c	160
-cmd/nexus_lab/CMakeLists.txt	16
 docs/design/app-platform/11-process-topology.md	32
 docs/design/app-platform/11-process-topology.md	100
 docs/design/app-platform/README.md	3

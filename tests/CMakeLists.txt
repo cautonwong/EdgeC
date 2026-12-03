@@ -6,7 +6,6 @@ find_package(OpenSSL REQUIRED)
 include_directories(${CMAKE_SOURCE_DIR}/modules/edge_core/src)
 include_directories(${CMAKE_SOURCE_DIR}/adapters/mcp_industry/include)
 include_directories(${CMAKE_SOURCE_DIR}/adapters/io_drivers/src)
-include_directories(${CMAKE_SOURCE_DIR}/adapters/stream_algo/include)
 include_directories(${CMAKE_SOURCE_DIR}/modules/edge_north/include)
 include_directories(${CMAKE_SOURCE_DIR}/adapters/mqtt_transport/include)
 include_directories(${CMAKE_SOURCE_DIR}/adapters/rest_api/include)
@@ -16,7 +15,7 @@ include_directories(${CMAKE_SOURCE_DIR}/adapters/datahub_bridges/include)
 macro(add_edge_test TEST_NAME)
     add_executable(${TEST_NAME} ${ARGN})
     if(NOT DEFINED TEST_DEPS)
-        set(TEST_DEPS edge_ai edge_battery edge_health edge_power edge_runtime)
+        set(TEST_DEPS edge_ai edge_battery edge_power edge_runtime)
     endif()
     target_link_libraries(${TEST_NAME} PRIVATE
         -Wl,--start-group
@@ -29,14 +28,12 @@ macro(add_edge_test TEST_NAME)
         edge_north
         mqtt_transport
         edge_stream
-        edge_security_policy
         edge_core
         edge_mgmt
         edge_bootstrap
         edge_linux_platform
         edge_codec
         ${TEST_DEPS}
-        edge_algo_stream
         iems_app_lib
         -Wl,--end-group
         edge_common_interface
@@ -87,11 +84,11 @@ add_edge_test(test_dcu_north_source test_dcu_north_source.c)
 add_edge_test(test_dcu_advanced_modules test_dcu_advanced_modules.c)
 add_edge_test(test_dcu_698_outage_bridge test_dcu_698_outage_bridge.c)
 target_include_directories(test_dcu_698_outage_bridge PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
-target_link_libraries(test_dcu_698_outage_bridge PRIVATE dcu_app_lib edge_infra edge_security_policy)
+target_link_libraries(test_dcu_698_outage_bridge PRIVATE dcu_app_lib edge_infra)
 
 add_edge_test(test_dcu_business_engines test_dcu_business_engines.c)
 target_include_directories(test_dcu_business_engines PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
-target_link_libraries(test_dcu_business_engines PRIVATE dcu_app_lib edge_infra edge_security_policy)
+target_link_libraries(test_dcu_business_engines PRIVATE dcu_app_lib edge_infra)
 
 add_edge_test(test_dcu_698_devmgr test_dcu_698_devmgr.c)
 target_include_directories(test_dcu_698_devmgr PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu")
@@ -102,7 +99,7 @@ target_include_directories(test_dcu_698_file PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dc
 target_link_libraries(test_dcu_698_file PRIVATE dcu_app_lib edge_infra edge_codec)
 
 add_edge_test(test_dcu_phase1_delivery test_dcu_phase1_delivery.c)
-target_link_libraries(test_dcu_phase1_delivery PRIVATE dcu_app_lib edge_infra edge_infra_security edge_security_policy)
+target_link_libraries(test_dcu_phase1_delivery PRIVATE dcu_app_lib edge_infra edge_infra_security)
 
 add_edge_test(test_dcu_node test_dcu_node.c)
 target_include_directories(test_dcu_node PRIVATE "${CMAKE_SOURCE_DIR}/cmd/dcu" "${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include")
@@ -414,12 +411,6 @@ add_edge_test(test_pipeline_loader test_pipeline_loader.c)
 add_edge_test(test_pipeline_hot_reload test_pipeline_hot_reload.c)
 target_include_directories(test_pipeline_hot_reload PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_stream/src)
 add_edge_test(test_js_engine test_js_engine.c)
-add_edge_test(test_wasm_stage test_wasm_stage.c)
-target_include_directories(test_wasm_stage PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_stream/src)
-add_edge_test(test_wasm_host_api test_wasm_host_api.c)
-add_edge_test(test_wasm_scheduler test_wasm_scheduler.c)
-add_edge_test(test_wasm_sandbox test_wasm_sandbox.c)
-add_edge_test(test_wasm_tensor_abi test_wasm_tensor_abi.c)
 add_edge_test(test_sqlite_injection test_sqlite_injection.c)
 
 # 5. 标准算子与算法测试 (Stages & Algos)
@@ -632,9 +623,7 @@ add_edge_test(test_ydt1363_codec test_ydt1363_codec.c)
 add_edge_test(test_driver_iec101 test_driver_iec101.c)
 add_edge_test(test_dcu_scale_benchmark test_dcu_scale_benchmark.c)
 add_edge_test(test_protocol_bridge test_protocol_bridge.c)
-add_edge_test(test_wasm_secure test_wasm_secure.c)
 add_edge_test(test_sensor_fusion test_sensor_fusion.c)
-add_edge_test(test_tinyml_overhead test_tinyml_overhead.c)
 add_edge_test(test_notch_filter test_notch_filter.c)
 add_edge_test(test_ecg_anomaly test_ecg_anomaly.c)
 add_edge_test(test_vibration_features test_vibration_features.c)
@@ -652,8 +641,6 @@ add_edge_test(test_northbound_wall_ts test_northbound_wall_ts.c)
 add_edge_test(test_snf_resilience test_snf_resilience.c)
 add_edge_test(test_snf_delivery_confirm test_snf_delivery_confirm.c)
 add_edge_test(test_snf_restart test_snf_restart.c)
-add_edge_test(test_ccsds_driver test_ccsds_driver.c)
-add_edge_test(test_hl7_fhir test_hl7_fhir.c)
 add_edge_test(test_pid_antiwindup test_pid_antiwindup.c)
 add_edge_test(test_standard_stages_math test_standard_stages_math.c)
 add_edge_test(test_stream_engine_industrial test_stream_engine_industrial.c)
@@ -674,12 +661,10 @@ target_link_libraries(test_scheduler PRIVATE
     -Wl,--start-group
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -700,12 +685,10 @@ target_link_libraries(test_northbound_mqtt PRIVATE
     -Wl,--start-group
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -776,45 +759,14 @@ target_link_options(test_dcu_scale_benchmark PRIVATE -Wl,--allow-multiple-defini
 target_link_libraries(test_dcu PRIVATE dcu_app_lib)
 target_link_libraries(test_dcu_advanced_modules PRIVATE dcu_app_lib)
 
-set(TEST_DEPS edge_health)
-add_edge_test(test_fall_detection test_fall_detection.c)
-add_edge_test(test_sos_dscp test_sos_dscp.c)
-add_edge_test(test_wasm_watchdog test_wasm_watchdog.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_emg_dsp test_emg_dsp.c)
 add_edge_test(test_timesync test_timesync.c)
 add_edge_test(test_protocol_converter test_protocol_converter.c)
-add_edge_test(test_edge_acl test_edge_acl.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_rehab_kinematics test_rehab_kinematics.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_motion_wavelet test_motion_wavelet.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_hrv_analyzer test_hrv_analyzer.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_ppg_spo2 test_ppg_spo2.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_bia_estimator test_bia_estimator.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_ecg_arrhythmia test_ecg_arrhythmia.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_tremor_analyzer test_tremor_analyzer.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_gait_balance test_gait_balance.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_apnea_detector test_apnea_detector.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_dicom_parser test_dicom_parser.c)
 set(TEST_DEPS edge_runtime)
 add_edge_test(test_federated_aggregator test_federated_aggregator.c)
 add_edge_test(test_shm_waitset test_shm_waitset.c)
 add_edge_test(test_thermal_throttle test_thermal_throttle.c)
 add_edge_test(test_device_twin test_device_twin.c)
 add_edge_test(test_driver_hotplug test_driver_hotplug.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_impedance_control test_impedance_control.c)
-set(TEST_DEPS edge_health)
-add_edge_test(test_gait_safety test_gait_safety.c)
 set(TEST_DEPS edge_power)
 add_edge_test(test_facility_coordinator test_facility_coordinator.c)
 add_edge_test(test_simd_cdd_codec test_simd_cdd_codec.c)
@@ -877,7 +829,7 @@ target_link_libraries(test_iems_control_route_e2e PRIVATE SQLite::SQLite3)
 # AEP-204 任务装载与环境安全回退定向单测
 add_edge_test(test_iems_task_loader test_iems_task_loader.c)
 target_include_directories(test_iems_task_loader PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems ${CMAKE_SOURCE_DIR}/modules/edge_stream/include)
-target_link_libraries(test_iems_task_loader PRIVATE iems_app_lib edge_stream edge_infra edge_infra_security edge_security_policy SQLite::SQLite3)
+target_link_libraries(test_iems_task_loader PRIVATE iems_app_lib edge_stream edge_infra edge_infra_security SQLite::SQLite3)
 
 # P6-04b 转换产物加载：golden 正例、负例、SQLite 路由与转换器联动
 add_edge_test(test_iems_config_loader test_iems_config_loader.c)
@@ -979,12 +931,10 @@ target_link_libraries(test_driver_registry_dcu PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     -Wl,--end-group
@@ -1003,12 +953,10 @@ target_link_libraries(test_dx_scaffolding PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1026,12 +974,10 @@ target_link_libraries(test_tag_domains_and_aliases PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1049,12 +995,10 @@ target_link_libraries(test_anti_corruption_engine PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1072,12 +1016,10 @@ target_link_libraries(test_domain_scenarios PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1095,12 +1037,10 @@ target_link_libraries(test_tag_collision_checker PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1118,12 +1058,10 @@ target_link_libraries(test_sdk_public_headers PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1145,12 +1083,10 @@ target_link_libraries(test_examples_integration PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_codec
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1170,11 +1106,9 @@ target_link_libraries(test_cli_migrate PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1192,11 +1126,9 @@ target_link_libraries(test_developer_manuals PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1214,11 +1146,9 @@ target_link_libraries(test_datahub_subscription PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1240,11 +1170,9 @@ target_link_libraries(test_telemetry_store_crash PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1262,11 +1190,9 @@ target_link_libraries(test_stream_yaml_assembly PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1288,11 +1214,9 @@ target_link_libraries(test_datahub_dds_mesh PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1336,11 +1260,9 @@ target_link_libraries(test_dds_qos_matrix PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1375,11 +1297,9 @@ target_link_libraries(test_dds_shm_zerocopy_perf PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1407,11 +1327,9 @@ target_link_libraries(test_iems_energy_strategy PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     iems_app_lib
@@ -1432,11 +1350,9 @@ target_link_libraries(test_dcu_power_quality PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     dcu_app_lib
@@ -1459,12 +1375,10 @@ target_link_libraries(test_dds_discovery_liveliness PRIVATE
     edge_infra
     edge_io
     edge_stream
-    edge_security_policy
     edge_core
     edge_datahub_bridges
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     -Wl,--end-group
@@ -2058,7 +1972,6 @@ target_link_libraries(test_composition_root PRIVATE
     edge_core
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     edge_infra
@@ -2093,14 +2006,12 @@ target_link_libraries(test_caller_allocated_storage PRIVATE
     edge_bootstrap
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
     edge_stream
     edge_core
     edge_infra
     edge_io
-    edge_security_policy
     edge_codec
     iems_app_lib
     -Wl,--end-group

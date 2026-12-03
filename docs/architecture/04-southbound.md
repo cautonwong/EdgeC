@@ -14,7 +14,7 @@
 
 ## 2. 驱动模型
 
-所有具体驱动是静态库，注册为 `const edge_driver_t` 模板（`adapters/io_drivers/CMakeLists.txt:6-26`）。没有每驱动线程。驱动调用都跑在单一 libuv 循环上，由总线引擎调度。传输层是 `io_executor`，基于 libuv poll；ADC 是例外，用阻塞 pthread。
+所有具体驱动是静态库，注册为 `const edge_driver_t` 模板（`adapters/io_drivers/CMakeLists.txt:6-24`）。没有每驱动线程。驱动调用都跑在单一 libuv 循环上，由总线引擎调度。传输层是 `io_executor`，基于 libuv poll；ADC 是例外，用阻塞 pthread。
 
 | 驱动 | 入口 | 能力 |
 |---|---|---|
@@ -27,7 +27,7 @@
 | YDT1363 | `adapters/io_drivers/src/driver_ydt1363.c:209` | 请求编解码 |
 | MQTT JSON 与 SparkplugB | `driver_mqtt_json.c:150`、`driver_sparkplug_b.c:194` | 仅 `req_tick`，北向生产者 |
 
-以下驱动只出现在测试里，不进入产品驱动注册表：IEC101（`driver_iec101.c:334`）、DLMS（`driver_dlms.c:366`）、HL7 FHIR（`driver_hl7_fhir.c:103`）、CCSDS（`driver_ccsds.c:105`）、CiA402（`driver_cia402.c:148`）。后三个缺 `const`，符号是全局的。
+以下驱动只出现在测试里，不进入产品驱动注册表：IEC101（`driver_iec101.c:334`）、DLMS（`driver_dlms.c:366`）、CiA402（`driver_cia402.c:148`）。HL7 FHIR 与 CCSDS 驱动已随 W0-02 删除。
 
 非驱动实现：雷达 FMCW 直接解析并发布（`driver_radar_fmcw.c:22`、`:27`，测试用）；ADC 用阻塞 `recvmsg` 加 `SCM_RIGHTS`（`adc_driver.c:31`，IEMS 内部总线使用，`cmd/iems/iems_internal_bus_adapter.c:24`）。
 

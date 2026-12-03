@@ -63,7 +63,7 @@ OI 8000 遥控 ACTION 是 fail-closed。方法 129 到 131 在 `cmd/dcu/dcu_698_
 
 IEMS 同时提供 Modbus 从站与 IEC104 从站：
 
-- Modbus 从站接线在 `cmd/iems/iems_app.c:230-244` 与 `cmd/iems/iems_north_adapter.c:171`。
+- Modbus 从站接线在 `cmd/iems/iems_app.c:229-243` 与 `cmd/iems/iems_north_adapter.c:171`。
 - IEC104 在 `cmd/iems/iems_north_iec104.c:87`，操作表在 `cmd/iems/iems_north_adapter.c:332`。
 - UDS 监听在 `cmd/iems/iems_north_listener.c:88`。
 - 下行接受在 `cmd/iems/iems_north_adapter.c:233`、`:335`。
@@ -72,7 +72,7 @@ IEMS 同时提供 Modbus 从站与 IEC104 从站：
 
 `northbound_mgr` 在 `modules/edge_north/src/northbound_mgr.c`。协议适配在 `modules/edge_north/src/north_protocol.c:21-25`，支持 SparkplugB 与 MqttJson。MqttJson 与 SparkplugB 驱动只实现 `req_tick`（`adapters/io_drivers/src/driver_mqtt_json.c:150`、`driver_sparkplug_b.c:194`）。
 
-SnF 的送达判定是整批确认。适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:255-257`）。DCU 把 SnF 传成 NULL（`cmd/dcu/dcu_north_adapter.c:177`）。
+SnF 的送达判定是整批确认。适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:251-253`）。DCU 把 SnF 传成 NULL（`cmd/dcu/dcu_north_adapter.c:177`）。
 
 ## 4. 其他北向面
 

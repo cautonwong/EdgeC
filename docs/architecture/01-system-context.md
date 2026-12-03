@@ -19,8 +19,6 @@ EdgeC（产品名 EdgeOS）是运行在嵌入式 Linux 上的工业边缘计算�
 |---|---|---|
 | `app-host` | 每个 WASM 应用一个 WAMR 客户进程 | `cmd/app-host/main.c:294` |
 | `edgeos-launcher` | 拉起 app-host，设置 cgroup、uid、seccomp 与只读挂载 | `cmd/edgeos-launcher/main.c:433` |
-| `edge-mcp-server` | 独立 MCP 守护进程，stdio、UDS 或 WebSocket | `cmd/edge_mcp_server/main.c:50` |
-| `nexus_lab` | 算法演示程序 | `cmd/nexus_lab/main.c:142` |
 | `appctl`、`edgeos-pack`、`edgeos-backup` | 运维工具 | `cmd/` 与 `tools/` |
 | `web_ui_<product>` | 产品的静态 Web UI | `cmake/WebBuild.cmake:41`、`:85` |
 
@@ -112,5 +110,5 @@ flowchart LR
 ## 6. 已知边界
 
 - 本文集不覆盖硬件、BSP 与内核驱动。
-- 部署与监督方式在仓库内没有生产级实现，只有 CPack 包与 Docker 镜像（`CMakeLists.txt:317-329`）。
+- 部署与监督方式在仓库内没有生产级实现，只有 CPack 包与 Docker 镜像（`CMakeLists.txt:312-324`）。
 - 根目录 PRD 描述的方向可能没有代码。判断一个方向是否落地，以 CMake 目标、`component.meta` 和测试为准。

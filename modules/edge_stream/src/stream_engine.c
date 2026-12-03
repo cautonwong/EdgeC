@@ -10,7 +10,6 @@
 #include "edge_log.h"
 #include "edge_thread_port.h"
 #include "stream_engine_priv.h"
-#include "wasm_mgr.h"
 
 // --- Stage Factory Declarations ---
 extern pipeline_stage_t *stage_filter_create(uint32_t tag_id);
@@ -402,10 +401,6 @@ stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
     uv_sem_init(&engine->start_sem, 0);
     uv_mutex_init(&engine->pipe_mutex);
 
-#if defined(CONFIG_EDGEC_WASM)
-    wasm_mgr_init(&engine->bus);
-#endif
-
     return engine;
 }
 
@@ -462,10 +457,6 @@ void stream_engine_destroy(stream_engine_t *engine) {
     }
     uv_mutex_unlock(&engine->pipe_mutex);
     uv_mutex_destroy(&engine->pipe_mutex);
-
-#if defined(CONFIG_EDGEC_WASM)
-    wasm_mgr_cleanup();
-#endif
 }
 
 pipeline_t *stream_engine_add_pipeline(stream_engine_t *engine, const char *id,

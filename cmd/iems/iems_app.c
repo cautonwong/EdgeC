@@ -62,7 +62,6 @@
 #include "sched_time.h"
 #include "sqlite_service.h"
 #include "stream_engine.h"
-#include "wasm_mgr.h"
 
 static void _on_app_fault(void* ctx, const char* app_id, int64_t status, int term_signal) {
     iems_control_app_faulted((iems_control_ctx_t*)ctx, app_id, status, term_signal);
@@ -244,11 +243,8 @@ static void _setup_buses(iems_app_t* app) {
     }
 }
 
-/* 微运行时与北向通信：WASM 总线、MQTT 管理器、取数/控制端口。 */
+/* 微运行时与北向通信：MQTT 管理器、取数/控制端口。 */
 static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
-    stream_bus_port_t wasm_bus = stream_bus_datahub_port(app->hub);
-    wasm_mgr_init(&wasm_bus);
-
     app->north = (northbound_mgr_t*)calloc(1, sizeof(northbound_mgr_t));
     const char* mqtt_url = (cfg && cfg->mqtt_url) ? cfg->mqtt_url : "tcp://localhost:1883";
     nb_transport_ops_t transport = mqtt_producer_create(mqtt_url, "IEMS_EDGE_NODE");

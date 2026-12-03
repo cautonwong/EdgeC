@@ -9,7 +9,6 @@ import sys
 
 EXEMPT = {
     "test_clock_backward.c": "stale: uses removed calendar_task_t/calendar_schedule API; does not compile",
-    "test_wasm_signature.c": "standalone CLI tool taking wasm and PEM paths, not a cmocka test",
 }
 
 
