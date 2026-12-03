@@ -4,11 +4,12 @@
 
 #include "datahub.h"
 #include "edge_log.h"
+#include "latest_value_bridge.h"
 #include "smartbox_driver_adapter.h"
 #include "smartbox_peripheral_adapter.h"
 #include "smartbox_uds_ipc.h"
 
-static datahub_t *g_hub = NULL;
+static edge_latest_value_port_t g_latest_value;
 static uv_timer_t g_nfc_timer;
 static uv_timer_t g_modbus_timer;
 
@@ -29,7 +30,7 @@ static void timer_nfc_poll_cb(uv_timer_t *handle) {
         pipe_msg_t msg;
         pipe_msg_init_scalar(&msg, TAG_BOX_VOICE_COMMAND, 3.0,
                              uv_hrtime());  // command = LogIn (3.0)
-        datahub_write_shadow(g_hub, &msg);
+        g_latest_value.write(g_latest_value.ctx, &msg);
         // 发送扫到的外设 NDEF 报文
         const char *nfc_payload =
             "{\"dev_type\":\"exoskeleton\",\"slave_id\":1,\"protocol\":\"ModbusRTU\",\"baud\":"
@@ -57,7 +58,7 @@ static void timer_modbus_poll_cb(uv_timer_t *handle) {
 }
 
 int smartbox_peripheral_start(uv_loop_t *loop, datahub_t *hub) {
-    g_hub = hub;
+    g_latest_value = edge_latest_value_port(hub);
 
     uv_timer_init(loop, &g_nfc_timer);
     uv_timer_start(&g_nfc_timer, timer_nfc_poll_cb, 0, 1000);  // 1s 轮询一次

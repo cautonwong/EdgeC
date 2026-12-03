@@ -5,6 +5,7 @@
 #include "datahub.h"
 #include "edge_composition_root.h"
 #include "edge_log.h"
+#include "latest_value_bridge.h"
 #include "smartbox_ble_adapter.h"
 #include "smartbox_driver_adapter.h"
 #include "smartbox_hw_io_adapter.h"
@@ -46,6 +47,7 @@ int main(int argc, char **argv) {
         return -1;
     }
     datahub_t *hub = edge_composition_root_get_datahub(comp_root);
+    edge_latest_value_port_t latest_value = edge_latest_value_port(hub);
 
     smartbox_north_attach(hub);
     smartbox_hw_io_start(loop, hub);
@@ -69,12 +71,12 @@ int main(int argc, char **argv) {
     pipe_msg_t msg_mode;
     pipe_msg_init_scalar(&msg_mode, TAG_BOX_CURRENT_SCENE, 1.0,
                          uv_hrtime());  // 默认场景 1.0 (老人守护场景)
-    datahub_write_shadow(hub, &msg_mode);
+    latest_value.write(latest_value.ctx, &msg_mode);
 
     pipe_msg_t msg_phx;
     pipe_msg_init_scalar(&msg_phx, TAG_BLE_SLOT_BINDING_ID, 0x0F,
                          uv_hrtime());  // 4路槽位硬件连接标记
-    datahub_write_shadow(hub, &msg_phx);
+    latest_value.write(latest_value.ctx, &msg_phx);
 
     LOG_INFO(
         LOG_CAT_CORE,

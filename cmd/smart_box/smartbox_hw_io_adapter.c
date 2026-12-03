@@ -9,6 +9,7 @@
 
 #include "datahub.h"
 #include "edge_log.h"
+#include "latest_value_bridge.h"
 #include "smartbox_driver_adapter.h"
 #include "smartbox_hw_io_adapter.h"
 #include "smartbox_uds_ipc.h"
@@ -20,7 +21,7 @@
 #define GPIO_MIC_VCC "/sys/class/gpio/gpio31/value"
 #define GPIO_SOS_EDGE "/sys/class/gpio/gpio26/value"
 
-static datahub_t *g_hub = NULL;
+static edge_latest_value_port_t g_latest_value;
 static int g_blink_phase = 0;
 static int g_wd_fd = -1;
 static uv_timer_t g_hw_timer;
@@ -133,7 +134,7 @@ static void timer_hw_poll_cb(uv_timer_t *handle) {
     if (power_valid) {
         pipe_msg_t msg_p;
         pipe_msg_init_scalar(&msg_p, TAG_SYS_POWER_SOURCE, power_src, uv_hrtime());
-        datahub_write_shadow(g_hub, &msg_p);
+        g_latest_value.write(g_latest_value.ctx, &msg_p);
     } else {
         LOG_DEBUG(LOG_CAT_CORE, "AXP209: power status unavailable; tag not published");
     }
@@ -141,7 +142,7 @@ static void timer_hw_poll_cb(uv_timer_t *handle) {
     if (soc_valid) {
         pipe_msg_t msg_soc;
         pipe_msg_init_scalar(&msg_soc, TAG_BATTERY_SOC, battery_soc, uv_hrtime());
-        datahub_write_shadow(g_hub, &msg_soc);
+        g_latest_value.write(g_latest_value.ctx, &msg_soc);
     } else {
         LOG_DEBUG(LOG_CAT_CORE, "AXP209: battery SOC unavailable; tag not published");
     }
@@ -162,7 +163,7 @@ static void timer_hw_poll_cb(uv_timer_t *handle) {
     // LED Mode 3 (Yellow/Blue constant) = Network Connected
     double led_mode = 0.0;
     pipe_msg_t led_msg;
-    if (datahub_read_shadow(g_hub, TAG_BOX_INDICATOR_LED, &led_msg) == 0 &&
+    if (g_latest_value.read(g_latest_value.ctx, TAG_BOX_INDICATOR_LED, &led_msg) == 0 &&
         led_msg.type == PIPEMSG_TYPE_SCALAR) {
         led_mode = led_msg.payload.val.f;
     }
@@ -191,7 +192,7 @@ static void timer_hw_poll_cb(uv_timer_t *handle) {
     // 3. 隐私沙盒 GPIO 物理切断
     double privacy_active = 0.0;
     pipe_msg_t priv_msg;
-    if (datahub_read_shadow(g_hub, TAG_PRIVACY_MODE_ACTIVE, &priv_msg) == 0 &&
+    if (g_latest_value.read(g_latest_value.ctx, TAG_PRIVACY_MODE_ACTIVE, &priv_msg) == 0 &&
         priv_msg.type == PIPEMSG_TYPE_SCALAR) {
         privacy_active = priv_msg.payload.val.f;
     }
@@ -207,17 +208,17 @@ static void timer_hw_poll_cb(uv_timer_t *handle) {
     int net_type = net_priority_check();
     pipe_msg_t msg_net;
     pipe_msg_init_scalar(&msg_net, TAG_NET_ACTIVE_INTERFACE, (double)(net_type - 1), uv_hrtime());
-    datahub_write_shadow(g_hub, &msg_net);
+    g_latest_value.write(g_latest_value.ctx, &msg_net);
 
     int alsa_found = alsa_usb_audio_check();
     pipe_msg_t msg_alsa;
     pipe_msg_init_scalar(&msg_alsa, TAG_ALSA_AUDIO_ROUTE, (double)(alsa_found > 0 ? 1 : 0),
                          uv_hrtime());
-    datahub_write_shadow(g_hub, &msg_alsa);
+    g_latest_value.write(g_latest_value.ctx, &msg_alsa);
 
     pipe_msg_t msg_rgb;
     pipe_msg_init_scalar(&msg_rgb, TAG_LED_RGB_STATUS, led_mode, uv_hrtime());
-    datahub_write_shadow(g_hub, &msg_rgb);
+    g_latest_value.write(g_latest_value.ctx, &msg_rgb);
 }
 
 // 物理大按钮 SOS 下沿中断处理
@@ -236,7 +237,7 @@ static void poll_sos_cb(uv_fs_event_t *handle, const char *filename, int events,
             pipe_msg_t msg;
             pipe_msg_init_scalar(&msg, TAG_BOX_VOICE_COMMAND, 2.0,
                                  uv_hrtime());  // command = SOS (2.0)
-            datahub_write_shadow(g_hub, &msg);
+            g_latest_value.write(g_latest_value.ctx, &msg);
             // 通过 UDS IPC 向 Go 后端发送二进制报警帧 (MsgType = 3)
             smartbox_uds_send(3, NULL, 0);
         }
@@ -244,7 +245,7 @@ static void poll_sos_cb(uv_fs_event_t *handle, const char *filename, int events,
 }
 
 int smartbox_hw_io_start(uv_loop_t *loop, datahub_t *hub) {
-    g_hub = hub;
+    g_latest_value = edge_latest_value_port(hub);
 
     // 初始化 GPIO 节点 (通过安全 HAL 适配，避免 shell 注入风险)
     static const char *gpio_dirs[] = {"/sys/class/gpio/gpio23",
