@@ -28,10 +28,12 @@ void web_server_set_api_handler(web_server_t* srv, web_api_handler_pt handler, v
 struct rest_server_s {
     int dummy;
 };
-rest_server_t* rest_server_create(uv_loop_t* loop, service_t* svc, int port) {
+rest_server_t* rest_server_create(uv_loop_t* loop, service_t* svc, int port,
+                                  const edge_latest_value_port_t *latest_value) {
     (void)loop;
     (void)svc;
     (void)port;
+    (void)latest_value;
     return malloc(sizeof(rest_server_t));
 }
 void rest_server_destroy(rest_server_t* srv) {

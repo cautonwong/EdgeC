@@ -25,6 +25,7 @@
 #include "edge_service.h"
 #include "edge_version.h"
 #include "rest_server.h"
+#include "latest_value_bridge.h"
 
 static const edge_tag_meta_t k_metadata[] = {
     {.id = 0x1001, .name = "U_A", .type = "float", .unit = "V", .category = "GRID"},
@@ -52,7 +53,8 @@ static void fixture_start(rest_fixture_t *f, const char *shm_name) {
     assert_non_null(f->svc);
     f->storage = malloc(sizeof(*f->storage));
     assert_non_null(f->storage);
-    f->srv = rest_server_create_in_ex(f->storage, &f->loop, f->svc, 0, NULL);
+    edge_latest_value_port_t latest_value = edge_latest_value_port(f->hub);
+    f->srv = rest_server_create_in_ex(f->storage, &f->loop, f->svc, 0, NULL, &latest_value);
     assert_non_null(f->srv);
 }
 
@@ -158,7 +160,9 @@ static void test_data_latest_rejects_invalid_and_unknown_tags(void **state) {
     };
     assert_int_equal(datahub_write_shadow(f.hub, &msg), 0);
 
-    char *resp = rest_dispatch(f.svc, "GET", "/api/v1/data/latest/4097", "");
+    edge_latest_value_port_t latest_value = edge_latest_value_port(f.hub);
+    char *resp = rest_dispatch_with_port(f.svc, &latest_value, "GET",
+                                         "/api/v1/data/latest/4097", "", NULL);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"tag_id\":4097"));
     assert_non_null(strstr(resp, "220.5"));
@@ -196,7 +200,7 @@ static void test_bind_conflict_fails_startup(void **state) {
     int port = ntohs(addr.sin_port);
     assert_true(port > 0);
 
-    rest_server_t *srv = rest_server_create_in_ex(NULL, &loop, NULL, port, NULL);
+    rest_server_t *srv = rest_server_create_in_ex(NULL, &loop, NULL, port, NULL, NULL);
     assert_null(srv);
 
     close(holder);

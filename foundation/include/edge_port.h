@@ -10,6 +10,7 @@
 #define EDGE_PORT_H
 
 #include "edge_port_types.h"
+#include "edge_latest_value_port.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,7 +28,8 @@ typedef struct datahub_s datahub_t;
  */
 int edge_port_adapter_from_datahub(edge_reader_port_t *out_reader,
                                   edge_writer_port_t *out_writer,
-                                  datahub_t *hub);
+                                  datahub_t *hub,
+                                  edge_latest_value_port_t latest_value);
 
 /**
  * @brief Wire POSIX/Host monotonic system clock to Consumer Clock Port

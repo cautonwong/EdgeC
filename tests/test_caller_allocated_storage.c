@@ -1501,7 +1501,7 @@ static void test_rest_server_caller_allocated_storage(void **state) {
     uv_loop_init(&loop);
 
     rest_server_storage_t srv_store;
-    rest_server_t *srv = rest_server_create_in(&srv_store, &loop, NULL, 18999);
+    rest_server_t *srv = rest_server_create_in(&srv_store, &loop, NULL, 18999, NULL);
     assert_non_null(srv);
 
     rest_server_destroy(srv);

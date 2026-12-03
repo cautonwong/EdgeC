@@ -281,6 +281,21 @@
     },
     {
       "from_component": "edge_bootstrap",
+      "to_component": "datahub_bridges",
+      "reason": "edge_bootstrap constructs the latest-value port from the DataHub bridge when wiring consumer ports.",
+      "sources": [
+        "plane_isolation"
+      ],
+      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
+      "from_layer": "modules",
+      "to_layer": "adapters",
+      "kinds": [
+        "include",
+        "link"
+      ]
+    },
+    {
+      "from_component": "edge_bootstrap",
       "to_component": "edge_infra",
       "reason": "edge_bootstrap includes edge_infra's dma_buf_pool.h and edge_anti_corruption.h when assembling infra.",
       "sources": [

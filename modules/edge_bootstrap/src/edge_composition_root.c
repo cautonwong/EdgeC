@@ -11,6 +11,7 @@
 #include "edge_guard.h"
 #include "edge_io_guard_port.h"
 #include "edge_loop_drain.h"
+#include "latest_value_bridge.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -201,7 +202,8 @@ static int _init_container_resources(edge_composition_container_t *container, co
     }
 
     /* 4. Wire Providers to Consumer Ports (Glue Layer) */
-    edge_port_adapter_from_datahub(&container->ports.reader, &container->ports.writer, container->hub);
+    edge_port_adapter_from_datahub(&container->ports.reader, &container->ports.writer,
+                                   container->hub, edge_latest_value_port(container->hub));
     edge_port_adapter_from_system_clock(&container->ports.clock);
     if (container->mem_pool) {
         edge_port_adapter_from_dma_pool(&container->ports.memory, container->mem_pool);

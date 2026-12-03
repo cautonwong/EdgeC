@@ -8,6 +8,7 @@
 typedef struct uv_loop_s uv_loop_t;
 
 #include "edge_service.h"
+#include "edge_latest_value_port.h"
 
 // Opaque handle
 typedef struct rest_server_s rest_server_t;
@@ -50,12 +51,14 @@ void rest_limits_default(rest_limits_t *limits);
  */
 rest_server_t *rest_server_create_in_ex(rest_server_storage_t *storage, uv_loop_t *loop,
                                         service_t *svc, int port,
-                                        const rest_limits_t *limits);
+                                        const rest_limits_t *limits,
+                                        const edge_latest_value_port_t *latest_value);
 
 /**
  * @brief Init the REST API Server in caller-allocated storage with default limits.
  */
-rest_server_t *rest_server_create_in(rest_server_storage_t *storage, uv_loop_t *loop, service_t *svc, int port);
+rest_server_t *rest_server_create_in(rest_server_storage_t *storage, uv_loop_t *loop, service_t *svc,
+                                     int port, const edge_latest_value_port_t *latest_value);
 
 /**
  * @brief Init the REST API Server (Data/Control) with default limits.
@@ -64,7 +67,8 @@ rest_server_t *rest_server_create_in(rest_server_storage_t *storage, uv_loop_t *
  * @param svc The service container (for command bridge).
  * @param port The port to listen on.
  */
-rest_server_t *rest_server_create(uv_loop_t *loop, service_t *svc, int port);
+rest_server_t *rest_server_create(uv_loop_t *loop, service_t *svc, int port,
+                                  const edge_latest_value_port_t *latest_value);
 
 void rest_server_destroy(rest_server_t *srv);
 
@@ -89,5 +93,15 @@ char *rest_dispatch(service_t *svc, const char *method, const char *path, const 
  */
 char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, const char *body,
                        int *status);
+
+/**
+ * @brief Dispatch with an explicit latest-value port.
+ *
+ * The HTTP server binds the port at creation. Direct callers that need
+ * /api/v1/data/latest supply one here; a NULL port answers not_found.
+ */
+char *rest_dispatch_with_port(service_t *svc, const edge_latest_value_port_t *latest_value,
+                              const char *method, const char *path, const char *body,
+                              int *status);
 
 #endif

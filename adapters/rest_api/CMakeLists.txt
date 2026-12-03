@@ -19,6 +19,5 @@ target_link_libraries(edge_rest_api PUBLIC
     edge_io
     edge_api
     edge_log
-    edge_datahub_bridges
 )
 target_link_libraries(edge_rest_api PRIVATE libuv::uv_a cjson)
