@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "datahub.h"
+#include "edge_latest_value_port.h"
 #include "edge_north_plane.h"
 #include "edge_slave_plane.h"
 #include "iems_node.h"
@@ -76,6 +77,7 @@ typedef struct {
 typedef struct iems_north_ctx_s {
     iems_node_t *node;
     datahub_t *hub;
+    edge_latest_value_port_t latest_value;
     /* 下行回调在传输/loop 线程读它；reset 在组合根线程置 NULL，必须原子访问。 */
     _Atomic(void *) north;
     int (*submit_control)(void *ctx, const iems_device_route_t *route, uint32_t tag_id,
@@ -103,6 +105,7 @@ const edge_slave_source_ops_t *iems_north_slave_ops(void);
  * TCP 监听与单客户端接线在 iems_north_iec104.c。 */
 typedef struct {
     datahub_t *hub;
+    edge_latest_value_port_t latest_value;
     iems_node_t *node;
     sqlite_svc_t *db;
     int north_bus_id;

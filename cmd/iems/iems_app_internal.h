@@ -10,6 +10,7 @@
 #include "datahub.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edge_driver_runtime.h"
+#include "edge_latest_value_port.h"
 #include "edge_params.h"
 #include "edge_params_sqlite_adapter.h"
 #include "iems_app.h"
@@ -45,6 +46,7 @@ struct iems_app_s {
     iems_execution_config_t exec_config;
     service_t* svc;
     datahub_t* hub;
+    edge_latest_value_port_t latest_value;
     arbiter_t* arb;
     bus_orchestrator_t* orch;
     edge_driver_runtime_t driver_runtime;

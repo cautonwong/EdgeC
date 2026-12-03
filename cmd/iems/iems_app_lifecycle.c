@@ -32,7 +32,9 @@ static void _fire_inputs_read(iems_app_t *app, uint64_t now_ms, iems_fire_inputs
     for (uint32_t i = 0u; i < IEMS_FIRE_INPUT_COUNT; i++) {
         if (s_fire_input_tags[i] == 0u) continue;
         pipe_msg_t msg;
-        if (datahub_read_shadow(app->hub, s_fire_input_tags[i], &msg) != 0) continue;
+        if (app->latest_value.read(app->latest_value.ctx, s_fire_input_tags[i], &msg) != 0) {
+            continue;
+        }
         if (msg.ts == 0u) continue;
         const uint64_t ts_ms = msg.ts / 1000000ULL;
         if (ts_ms > now_ms || now_ms - ts_ms > 3000ULL) continue;
@@ -122,7 +124,7 @@ static void _monitor_shadow_tick(uv_timer_t *handle) {
     iems_app_t *app = (iems_app_t *)handle->data;
     if (app && app->hub && datahub_shadow_ready(app->hub)) {
         pipe_msg_t msg;
-        if (datahub_read_shadow(app->hub, IEMS_TAG_VOLTAGE_PHASE_A, &msg) == 0) {
+        if (app->latest_value.read(app->latest_value.ctx, IEMS_TAG_VOLTAGE_PHASE_A, &msg) == 0) {
             printf("\033[36m[HEARTBEAT] Shadow Tag 1001 = %.2f\033[0m\n", msg.payload.val.f);
         }
     }

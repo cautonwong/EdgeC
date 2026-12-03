@@ -10,6 +10,7 @@
 #include "contract_data_types.h"
 #include "datahub.h"
 #include "edge_app_host.h"
+#include "edge_latest_value_port.h"
 #include "sqlite_service.h"
 
 #define IEMS_MAX_POINT_SUBSCRIPTIONS 32
@@ -25,6 +26,7 @@ typedef struct {
 typedef struct {
     const char *app_id;
     datahub_t *hub;
+    edge_latest_value_port_t latest_value;
     sqlite_svc_t *db;
     const edge_tag_meta_t *product_tags;
     uint32_t product_tag_count;

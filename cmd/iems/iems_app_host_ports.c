@@ -17,6 +17,7 @@
 #include "edge_log.h"
 #include "edgeos/edge_authz.h"
 #include "iems_point_model.h"
+#include "latest_value_bridge.h"
 #include "pipe_msg.h"
 
 static int fail(char *reason, size_t cap, const char *code) {
@@ -143,7 +144,8 @@ static int host_read(void *ctx, uint32_t handle, app_host_sample_t *out, char *r
 
     pipe_msg_t msg;
     memset(&msg, 0, sizeof(msg));
-    if (datahub_read_shadow(self->hub, handle, &msg) != 0 || msg.type != PIPEMSG_TYPE_SCALAR) {
+    if (self->latest_value.read(self->latest_value.ctx, handle, &msg) != 0 ||
+        msg.type != PIPEMSG_TYPE_SCALAR) {
         return fail(reason, reason_size, "stale");
     }
     memset(out, 0, sizeof(*out));
@@ -270,7 +272,7 @@ static int host_publish(void *ctx, uint32_t handle, const app_host_sample_t *sam
                                                                  : sample->number);
     pipe_msg_init_scalar(&msg, handle, value, uv_hrtime());
     msg.quality = quality_to_shadow(sample->quality);
-    if (datahub_write_shadow(self->hub, &msg) != 0) {
+    if (self->latest_value.write(self->latest_value.ctx, &msg) != 0) {
         return fail(reason, reason_size, "internal");
     }
     return 0;
@@ -299,6 +301,7 @@ static uint64_t host_now_ms(void *ctx) {
 
 void iems_app_host_ports_init(app_host_ports_t *ports, iems_app_host_ctx_t *ctx) {
     if (!ports || !ctx) return;
+    ctx->latest_value = edge_latest_value_port(ctx->hub);
     memset(ports, 0, sizeof(*ports));
     ports->ctx = ctx;
     ports->resolve = host_resolve;

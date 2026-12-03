@@ -21,8 +21,8 @@ _Static_assert((int)IEMS_WRITE_DONE_TIMEOUT == (int)NB_RESULT_STATUS_TIMEOUT,
 
 static int _peek(void *ctx_v, uint32_t tag_id, pipe_msg_t *out) {
     iems_north_ctx_t *ctx = (iems_north_ctx_t *)ctx_v;
-    if (!ctx || !ctx->hub || !out) return -1;
-    return datahub_read_shadow(ctx->hub, tag_id, out);
+    if (!ctx || !ctx->hub || !ctx->latest_value.read || !out) return -1;
+    return ctx->latest_value.read(ctx->latest_value.ctx, tag_id, out);
 }
 
 static const char *_name(void *ctx_v, uint32_t tag_id) {
@@ -268,14 +268,14 @@ static int _resolve(void *ctx_v, uint32_t point_id, const void *point_desc,
     (void)point_desc;
     (void)point_desc_len;
     iems_north_ctx_t *ctx = (iems_north_ctx_t *)ctx_v;
-    if (!ctx || !ctx->hub || !out) return -1;
+    if (!ctx || !ctx->hub || !ctx->latest_value.read || !out) return -1;
 
     uint16_t addr = MODBUS_NATIVE_ADDR(point_id);
     const modbus_map_t *map = edge_get_map_modbus(addr);
     if (!map) return -1;
 
     pipe_msg_t msg;
-    if (datahub_read_shadow(ctx->hub, map->tag_id, &msg) != 0) return -1;
+    if (ctx->latest_value.read(ctx->latest_value.ctx, map->tag_id, &msg) != 0) return -1;
 
     double eng = msg.payload.val.f;
     double sc = (map->scaler > 0.0) ? (double)map->scaler : 1.0;
@@ -344,13 +344,13 @@ static int _iec104_resolve(void *ctx_v, uint32_t point_id, const void *point_des
     (void)point_desc;
     (void)point_desc_len;
     iems_iec104_source_ctx_t *ctx = (iems_iec104_source_ctx_t *)ctx_v;
-    if (!ctx || !ctx->hub || !out) return -1;
+    if (!ctx || !ctx->hub || !ctx->latest_value.read || !out) return -1;
 
     const iec104_map_t *map = edge_get_map_iec104(IEC_NATIVE_IOA(point_id));
     if (!map) return -1;
 
     pipe_msg_t msg;
-    if (datahub_read_shadow(ctx->hub, map->tag_id, &msg) != 0) return -1;
+    if (ctx->latest_value.read(ctx->latest_value.ctx, map->tag_id, &msg) != 0) return -1;
 
     double eng = msg.payload.val.f;
     double sc = (map->scaler > 0.0f) ? (double)map->scaler : 1.0;

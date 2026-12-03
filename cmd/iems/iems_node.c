@@ -12,6 +12,7 @@
 
 #include "edge_log.h"
 #include "iems_driver_adapter.h"
+#include "latest_value_bridge.h"
 
 struct iems_node_s {
     uv_loop_t *loop;
@@ -19,6 +20,7 @@ struct iems_node_s {
     edge_composition_container_storage_t comp_storage;
     edge_composition_container_t *comp_root;
     datahub_t *hub;
+    edge_latest_value_port_t latest_value;
 
     /* 领域子聚合 (Sub-Aggregates) */
     iems_bms_cluster_engine_t bms_cluster;
@@ -95,6 +97,7 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
         return NULL;
     }
     node->hub = edge_composition_root_get_datahub(node->comp_root);
+    node->latest_value = edge_latest_value_port(node->hub);
 
     /* 2. 初始化核心领域子聚合 */
     iems_bms_cluster_init(&node->bms_cluster);
@@ -278,16 +281,19 @@ static int _iems_node_store_sample(iems_node_t *node, uint32_t device_id, uint32
         if (idx < 0) idx = (int)tag_id; /* 与 publish 的槽位回退一致 */
         if (guard_device) {
             pipe_msg_t dev_cur;
-            if (datahub_read_shadow_device(node->hub, tag_id, device_id, &dev_cur) != 0) return -1;
+            if (node->latest_value.read_device(node->latest_value.ctx, tag_id, device_id,
+                                               &dev_cur) != 0) {
+                return -1;
+            }
             if (dev_cur.ts > sample_ts) return 0;
         }
         msg.device_id = device_id;
         /* 设备槽写失败（容量/参数）要可见：不写视图，交给调用方报错。 */
-        if (datahub_write_shadow_idx(node->hub, idx, &msg) != 0) return -1;
+        if (node->latest_value.write_idx(node->latest_value.ctx, idx, &msg) != 0) return -1;
     }
 
     pipe_msg_t view_cur;
-    if (datahub_read_shadow(node->hub, tag_id, &view_cur) != 0) return -1;
+    if (node->latest_value.read(node->latest_value.ctx, tag_id, &view_cur) != 0) return -1;
     if (view_cur.ts > sample_ts) return 0; /* 视图比这笔样本新：保留视图 */
     pipe_msg_t view = msg;
     view.device_id = 0;
