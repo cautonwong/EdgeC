@@ -1,7 +1,7 @@
 # EdgeC 终态（ENDSTATE）
 
-- 版本：v1.0（2026-12-02），范围已锁定；遗留决策见 §7。
-- 基线：2026-12-02 合入本文前的本地 `main@9302c588`（tree 5877）；下列数字是当时快照。
+- 版本：v1.1（2026-12-03），范围与裁决不变；本次修订把“终态应该是什么”与“当前距离”分开表述，并补全完成定义与非目标。
+- 基线：2026-12-02 合入本文前的本地 `main@9302c588`（tree 5877）；§6 与 Appendix A 的数字是当时快照，不是终态定义。
 - 最近全量证据：2026-12-02T02:50Z 窗口，head `9302c588`：ctest/ASAN/UBSAN 445/445、mutation 65/65、arch rc=0、e2e/strict formal/SBOM/Go/coverage/acceptance 全绿；TSAN 仅 WSL 环境限制（48 条 mapping、0 race），auditor VERIFIED。
 - 文档地位：本文件是**终态范围、裁决、验收判据、当前距离**的唯一真理，与 `AGENTS.md` 同级必读。`AGENTS.md` 承载协作规则；`docs/architecture/` 描述结构与实现；两者不重复终态内容。`09-architecture-refactor-proposal.md`、DCU 生产计划、IEMS 迁移计划、distribution-terminal 草案、IEMS 执行路线、TASK-POOL 都是执行计划/领域输入/证据，冲突时一律以本文件为准；冲突需按 §11 回写 repo 文档。实现证据仍以 `docs/evidence/`、`.audit/`、test-platform 报告为准。
 - 执行路线：IEMS 见工作区 `/home/power/worktrees/migration/IEMS-V3-MIGRATION-ROUTE-2026-12-02.md`，只细化执行、不另立终态。
@@ -35,7 +35,9 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 
 ## 2. 终态分层与判据
 
-| 层 | 终态 | 单一判据 | 当前（9302c588） |
+§2 到 §5 的正文描述终态；标“当前距离”的内容只用于判断离终态多远，不是终态定义。终态以 §2.1 的完成定义收口。
+
+| 层 | 终态（完成时仓库是什么样） | 单一判据（怎么证明） | 当前距离（快照 9302c588） |
 |---|---|---|---|
 | L0 事实源 | 文档/计数/ADR/产品决策单一真相；旧稿标 Superseded | 09 §10.2/§10.5/§10.6 + D-26/28/37/38/39/40 | 阶段 0 文档侧未达成：三套测试计数、ADR 缺 0006/两个 0011、CONTEXT/CONTEXT-MAP/02/ROADMAP 旧模型、00 基线过期 |
 | L1 架构 | 一产品一组合根；main.c≤150；组合根预算 3681/73 只降不升；三套 map_fn 消失；无 `idx=tag_id`；698 计数单源；raw_io 退出控制；一个 envelope；REST 认证；`<uv.h>` 边界可执行 | 09 §2/§4/§6/§10；ARCH-UV-01 | 阶段 0 代码侧部分；阶段 1 部分；阶段 2/3 未达成；阶段 4 决策已定但实现未做；阶段 5/6 部分；实测预算 3688/75（高于 09 基线） |
@@ -47,22 +49,49 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 
 **一句话**：L0 单一事实源 → L1 架构收尾 → L2a/L2b/L3 三产品线可发布 → L4 四产品应用平台 P0 → L5 四产品范围固定。每层用“命令 + 产物 + 独立 verifier”结账。
 
+### 2.1 终态完成定义
+
+仓库到达终态，必须同时满足以下六条；缺一条只能算进行中。
+
+1. 四产品各自在目标硬件上由 test-platform 跑出 clean（0 failed / 0 invalid / 0 incomplete），验收矩阵全部 PASS；确需豁免的必须有 operator 书面记录。
+2. L0–L5 每一层的单一判据都有“命令 + 产物 + 独立 verifier”三方证据；文档中的计数由脚本生成，旧稿全部标 Superseded。
+3. 架构约束由守卫强制并在 CI 与本地 self-test 双跑：一产品一组合根、foundation 纯、端口/适配器、一个点模型、一条控制路径、一个 envelope、`<uv.h>` 边界。
+4. IEMS 完成整机切换与回滚演练，v3 不再启动；FTU/DTU 完成 HIL 与型式试验；DCU 完成 P6 与安全套件；应用平台四产品 P0 逐条通过。
+5. 仓库没有未吊销的私钥，没有未溯源的预编译二进制；SBOM、许可证、发布包、升级与回滚包齐全；构建可复现。
+6. §7 的未决 DEC 全部关闭或有 operator 书面风险接受；§9 的已知冲突全部消除或有期限的接受记录。
+
+### 2.2 非目标
+
+- SmartBox 移出终态；`cmd/dist_terminal` 草案作废。
+- west 不拆仓；组件仍按 module/component.meta 管理。
+- FTU/DTU 的 SV 为可选变体；IEC 61850 不自研，采用商用栈或商业许可。
+- HIL/EMC/型式试验不进 CI，作为发布证据。
+- 合成输入不得标 `Verified`；真实输入缺失时保持 `BLOCKED`。
+- DataHub 不做名字、授权或最新值的真相；小遥测只走产品 point store。
+- 不保留全局 Contract Compiler / TagID 旧模型。
+
+### 2.3 运维终态
+
+- 四产品都有状态行、结构化日志、健康/指标端点和看门狗；升级失败自动回滚；掉电后配置与数据可恢复。
+- 现场配置由唯一 schema 校验，非法配置在启动期拒绝并报出；配置变更可审计，运行期不静默改写已跟踪文件。
+
 ## 3. 四产品终态与验收矩阵
 
 ### 3.1 DCU
 
-- 对象/ACL：26 类全部有真实 GET/SET/ACTION/Record/Report 路径；当前对象表 155 行、ACL 150、Class8 11；目录 26 类/514 OI（513 为旧计划口径，DEC-08 冻结）。
-- 五路径：GET（单/NormalList/Record）、SET、ACTION、Record、REPORT（含 SnF）；Report 执行面当前缺（ADR-0017）。
-- 控制：129/130/131 选择-执行、真实继电器 OAD→表/DO、响应校验、fail-closed；当前 `dcu_relay_map_t` 为空，S5/S14 DAR 诚实但不闭环。
-- 生产来源：Class 5/11/12/17/18/19/21/23/25/26 每类真实 producer 或产品书面接受 DAR 5；Class 14/15/16/2 已有 sink。
+- 对象/ACL：26 类全部有真实 GET/SET/ACTION/Record/Report 路径；对象表 155 行、ACL 150、Class8 11；目录 26 类/514 OI（513 为旧计划口径，DEC-08 冻结）。
+- 五路径：GET（单/NormalList/Record）、SET、ACTION、Record、REPORT（含 SnF）。
+- 控制：129/130/131 选择-执行、真实继电器 OAD→表/DO、响应校验、fail-closed。
+- 生产来源：Class 5/11/12/17/18/19/21/23/25/26 每类真实 producer 或产品书面接受 DAR 5；Class 14/15/16/2 有 sink。
 - 验收：S1–S18 全绿；§7.7 **12 条**（D6-10 写“11 条”是笔误）逐条命令+结果；P6 `docs/evidence/DCU-P6/summary.md`；4096 表 P99；24h soak；未授权/重放/MAC/闭锁安全套件。
-- 当前准确差距：S1/S5/S10/S13/S14/S15/S18 与 Report 执行面缺；S2/S3/S4/S6/S7/S8/S9/S11/S12/S16/S17 有或部分；P6/DCU-D6-03/05/06/10 目录不存在。
+- 发布物：DCU 安装/升级/回滚包、SBOM、许可证、P6 报告与安全套件证据随版本归档。
 
 ### 3.2 IEMS
 
 - 完成谓词：每个 v3 限界上下文在 EdgeC 有实现；**规格是期望值权威，v3 轨迹只补规格未规定的细节**；录制轨迹点位/告警/命令一致；全矩阵与守卫通过；每能力 old/shadow/new 覆盖率 100%、shadow 差异 0、控制命令单执行；目标台架整机切换不启动 v3、回滚演练通过。
-- G0：P0-01..06 全验证；当前受阻于 7 模板/north map/nodemap/424 点名/台架。执行细化为 `IEMS-G0-INPUTS`（INPUTS.md + 424 点名豁免）与 `IEMS-G0-TRACE`（trace v2：input/expected 分离 + 两跑噪声 + 只增不减）。
-- G1–G5：地基、试点对拍、设备与北向、业务与平台、整机切换；当前待验证。W1（A1/C1/D2）已合，但 424 映射、BESS/微网/策略、104 多客户端/对时、OPC UA、告警 runtime 未闭环。G1 门加入 `IEMS-G2-ORACLE`（真实 v3 双跑 + 5 个种错 target 全红）与 `DEC-18`（规格权威 ADR）；G2 加入 `IEMS-G2-TRAPS`/`IEMS-G2-DRIFT`；G5 加入 `IEMS-G5-SWITCH`（覆盖率/审计/回滚）。
+- 终态：v3 退役；迁移前后的行为差异全部有规格依据或 `V3-DIVERGENCES.md` 记录。
+- G0：P0-01..06 全验证；执行细化为 `IEMS-G0-INPUTS`（INPUTS.md + 424 点名豁免）与 `IEMS-G0-TRACE`（trace v2：input/expected 分离 + 两跑噪声 + 只增不减）。
+- G1–G5：地基、试点对拍、设备与北向、业务与平台、整机切换。G1 门加入 `IEMS-G2-ORACLE`（真实 v3 双跑 + 5 个种错 target 全红）与 `DEC-18`（规格权威 ADR）；G2 加入 `IEMS-G2-TRAPS`/`IEMS-G2-DRIFT`；G5 加入 `IEMS-G5-SWITCH`（覆盖率/审计/回滚）。
 - 验收：test-platform `acceptance/iems`（16 任务/28 case）+ v3 对照（见 §5）；G0–G5 台账；整机切换 runbook。执行路线：`/home/power/worktrees/migration/IEMS-V3-MIGRATION-ROUTE-2026-12-02.md`。
 
 ### 3.3 FTU / DTU（完整产品化）
@@ -71,20 +100,20 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - 能力：四遥、SOE、104 多客户端/对时/SBO、定值区/成组切换/审计、录波（故障前后窗口）、故障检测、FA（集中执行端+就地）、重合闸、宽温/EMC/硬件 IO。
 - IEC 61850：MMS 核心（报告/控制/定值）、GOOSE 核心（联闭锁/跳闸、T0/T1、VLAN/优先级）；SV 可选变体（IEEE1588/合并单元）；商用栈或 libiec61850 商用许可 + 电科院/KEMA 一致性认证；厂商类型只在 adapters。
 - 证据：领域单测、模拟主站/模拟 IED、HIL/台架、24h/72h、故障注入、掉电、EMC/环境型式试验报告。
-- 当前：`cmd/ftu`/`cmd/dtu`、TERM-*、61850、FA、录波、HW/EMC 全部缺，约 0–5%。
+- 发布物：FTU/DTU 独立安装/升级/回滚包、SBOM、许可证、HIL 记录、型式试验报告、61850 一致性认证。
 
 ### 3.4 应用平台（四产品）
 
 - P0 34 条：核心 11–13（真实掉电/grant 事务）、17–20（ABI/import/资源/收敛）、27（逐字节隔离）；完整清单见 `05-p0-vertical-slice.md`，本文件以“每产品逐条通过”为判据。
 - 架构：产品静态剖面（`product@major`）+ ACL resolver；app-manager 注册表（名字/类型/单位/contractVersion/staleAfter/owner/slot）；app-host ABI；grant/revocation/generation；应用点只按 `(app_id, point_name, contract_version)` 建历史，不按 slot。
 - 小遥测：产品 point store 为真相；app-host 经现有 socketpair RPC；北向/UI/策略/MCP/Go 迁到产品 store；DataHub 只 bulk。
-- 当前：仅 IEMS 有 app-manager/app-host 部分链路；DCU/FTU/DTU 无；无 `product_profile_t`/`product.` resolver；app 点不可订阅；`grant_generation` 只有文档；grant 表主键与设计不一致；secret 加密未实现。
+- 验收：四产品各自的 app host 逐条通过 34 条 P0，证据按产品归档；没有产品只靠文档声明接通。
 
 ## 4. 平台架构终态
 
 ### 4.1 组合与端口
 
-- 一产品一组合根：`cmd/<product>/main.c` ≤150；组合根只装配；`product_assembly` 显式；`component_scorecard.py` 的 `composition_root_lines`/`getenv_calls` 只降不升（当前 3688/75，09 基线 3681/73）。
+- 一产品一组合根：`cmd/<product>/main.c` ≤150；组合根只装配；`product_assembly` 显式；`component_scorecard.py` 的 `composition_root_lines`/`getenv_calls` 只降不升，终态回到 09 基线 3681/73 或更低。
 - foundation 纯：不链接 zlog/libuv/数据库；端口头在 `foundation/include/`，实现全部在 adapters；opaque pointer、调用方分配、资源统一注入。
 - 一个点模型：产品静态剖面 + ACL resolver；三套 map_fn 消失或只剩薄适配器；删除 `idx=tag_id` 静默回退；app 4096 槽只是产品 store 键区。
 - 一条控制路径：`raw_io` 退出控制；控制走 `CMD_ACTION_CONTROL` + 驱动校验 + ACL；失败 fail-closed。
@@ -103,37 +132,37 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - `foundation/include`：零 `<uv.h>`、零 uv 类型。
 - `modules/*/include`、`adapters/*/include`、`sdk`：只允许前置声明 + 指针（`typedef struct uv_loop_s uv_loop_t;`），不得内嵌 uv 结构体。
 - `<uv.h>` 只允许在 `src/*.c`、`src/*_priv.h`、`adapters/*/src`、`cmd/*` 私有实现；`foundation` 纯库不链接 libuv/zlog。
-- 当前违例：`net_buf.h`、`datahub.h`、`edge_os_port.h`、`north_result_queue.h`、`northbound_mgr.h` 内嵌 uv；`edge_netbuf -> libuv`、`edge_log -> zlog`；产品私有头 DCU 9/IEMS 10/SmartBox 4 直接 include。
 - 守卫：`check_public_uv_boundary.py` 扫描公共头 + 正反夹具 + selftest；`check_component_boundary.py` 加 uv 禁止头；`nm` 断言 foundation 无 `uv_*` 未定义符号。
 
 ### 4.4 安全与数据面
 
 - #618 P0：WAMR 签名长度/字符串校验；REST 拒连栈 UAR + Release 池边界；DLMS 真 IV/IC 抗重放；ESAM SW1/SW2；License 无默认 ENT；沙箱递归只读/0600；Go 网关 AuthN/常量时间。
 - 数据面：SQLite 单写者、任意 SQL 不进主连接；WAL/seqlock/ring 正确；GC/保留期；MQTT connect/reconnect；路由显式；BATCH/REF 入口拒绝；无全局可写状态。
-- 当前：P0-3、P0-2 销毁 UAF 已修；P0-1/P0-2 剩余/P0-4/P0-5 开；D-11..D-15、D-31/D-32 开。
 
 ## 5. 验证与证据终态
 
 ### 5.1 test-platform
 
-- 唯一入口：四产品、WebUI、v3 对照、HIL/台架；`acceptance/run.sh` 按产品发现任务；pin `acceptance/testplatform.sha`；平台可修改，修改后更新 pin。
-- 平台扩展：设备/传输工厂、entry points、pytest `@case`、四档 gate（clean/failed/invalid/incomplete）；当前 gate 已实现；缺 app-platform 验收任务、FTU/DTU 任务、v3 对照、HIL。
-- DCU/IEMS 当前 acceptance：DCU 2 task/38 用例；IEMS 16 task/28 case；FTU/DTU 0；app-platform 0；WebUI 只证 mock。
+- 唯一入口：四产品、WebUI、v3 对照、HIL/台架全部由 test-platform 发现并执行；`acceptance/run.sh` 按产品发现任务；pin `acceptance/testplatform.sha`；平台修改后更新 pin。
+- 平台能力：设备/传输工厂、entry points、pytest `@case`、四档 gate（clean/failed/invalid/incomplete）、统一证据 schema 与 validator。
+- 终态任务面：DCU、IEMS、FTU、DTU、app-platform、WebUI、v3 对照、HIL 各有可执行任务；没有只靠文档或 mock 的验收。
 
 ### 5.2 iems-v3 对照
 
-- edgec-digger 已在 `/home/power/worktrees/iems-v3-x64`（tip `deb9d33`）完成 x86_64 移植并用 test-platform 跑通协议矩阵：`p0_04a_iems_v3_x64` **23 passed**（verifier 独立复跑 `batch9-verify` 同样 23 passed，650s）、verdict clean；5 个 Modbus 从站 + DLT645 读 + IEC104 + OPC UA 读写订阅历史聚合方法 + MQTT binaryFlow 工程值/mTLS + YDT/CAN test transport + 故障注入；`coverage.json` 为 **28 PASS(synthetic)/2 BLOCKED/0 Verified**，BLOCKED 为 `real_inputs` 与 `edgec_dido_alarm_parity`；完整 EdgeC `cmd/iems` 产品静态 30/30 + PV 9/9 + FC06 写回读对拍；OPC UA aggregates/bounds、MQTT mTLS、1h soak PASS；24h soak 在 **12.63h（759 采样，全部 ok）时按 operator 要求停止，24h 未完成**。
-- 四条件更新：1 运行体 **部分满足**（x64 可跑，非现场基线）；2 适配器 **协议矩阵已跑通**（合成夹具；YDT/CAN 是 test-only transport）；3 单轨迹 53/53 回放 + 完整 EdgeC 产品静态/PV/命令对拍，**DIDO/告警映射仍缺**（EdgeC 点表编译在 `iems_driver_adapter.c`，告警评估器无产品调用者）；4 硬件 **部分**（仅软件级故障注入）。
-- 两个 BLOCKED：`real_inputs`（7 模板/3 north map/nodemap/EMS/VLC/alarm/日历缺失）与 `edgec_dido_alarm_parity`（EdgeC 产品缺 DIDO 点表扩展/告警 raise 接线）；因此 0 项 Verified。下一步：EdgeC DIDO/告警产品任务、真实输入/台架、真实 YDT UART/SocketCAN、field PKI、24h soak 重跑；迁移侧按路线 G0→G1 推进。依赖与 EdgeC parity 构建放 `/home/power/worktrees/iems-v3-deps`、`/home/power/worktrees/edgec-iems-build`，不再放 `/tmp`。
+- 终态判据：真实 v3 双跑 oracle 可重复；每个能力 old/shadow/new 覆盖率 100%、shadow 差异 0、控制命令单执行；单轨迹回放逐条一致；DIDO/告警/命令与 v3 对齐；24h soak 在目标硬件完成。
+- 证据分级：合成输入只能标 `Tested (synthetic)`；真实输入到位且 SHA256 固定后才可标 `Verified`；`coverage.json` 的 BLOCKED 项必须是外部输入缺失，而不是产品未接线。
+- 依赖与 parity 构建放 `/home/power/worktrees/iems-v3-deps`、`/home/power/worktrees/edgec-iems-build`，不再放 `/tmp`。
 
 ### 5.3 CI/形式化/质量
 
 - 矩阵：Release/COVERAGE/ASAN/TSAN/UBSAN/Go/WebUI/acceptance；main 上 formal 非 strict（PR strict）；trimmed/arm64 不跑测试。
-- 形式化：CBMC dcu 20 条、iems 4 条；TLA+ 仅 Arbiter；无 app platform/registry/authz/DataHub 模型。
-- 动态：fuzz 3 个 harness 仅 seed、未进 CI；mutation 65 条；coverage floor 380/380（实际 445）；guard selftest 169 条目（08 仍写 137）。
-- 证据：`docs/evidence/<ID>/` 无统一 schema/validator；部分只有 summary；app platform P0 证据未齐；6h 窗口是操作约定，非 CI 强制。
+- 形式化：CBMC 覆盖 dcu/iems 的核心不变量；TLA+ 覆盖 Arbiter 与后续并发组件；新增核心不变量必须同时进 manifest 与负例。
+- 动态：fuzz harness 进 CI；mutation 覆盖关键不变量；coverage floor 只升不降；guard self-test 在 CI 与合并后 main 双跑。
+- 证据：`docs/evidence/<ID>/` 统一 schema + validator；每个验收项至少有 summary 与可复跑命令；6h 窗口是操作约定，最终要由 CI 或等价调度强制。
 
 ## 6. 当前距离（判断，不是工期）
+
+本节是与 §2–§5 终态对照的距离账，数字是快照，不构成终态定义。
 
 | 维度 | 当前 | 主要缺口 |
 |---|---|---|
@@ -145,6 +174,30 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 | 文档/治理 | ~20% | 计数/ADR/池/分支池/计划状态漂移 |
 
 **综合约 1/5–1/4。** 最大硬阻塞：FTU/DTU 完整产品化（61850/FA/硬件/EMC）、DataHub→产品 store 全消费者迁移、四产品 app host、v3 真实输入与对照、台架。
+
+### 6.1 分层距离（对应 §2）
+
+- L0：阶段 0 文档侧未达成：三套测试计数、ADR 缺 0006/两个 0011、CONTEXT/CONTEXT-MAP/02/ROADMAP 旧模型、00 基线过期。
+- L1：阶段 0 代码侧部分；阶段 1 部分；阶段 2/3 未达成；阶段 4 决策已定但实现未做；阶段 5/6 部分；实测预算 3688/75（高于 09 基线）。
+- L2a：P6 未开始；S1/S5/S10/S13/S14/S15/S18 与 Report 执行面缺；继电器/DO、10 类 producer、24h soak、安全套件缺。
+- L2b：0–5%：`cmd/ftu`/`cmd/dtu` 与 edge_event/fault/fa/capture/pq/acq/control/paramset/time 均不存在；无 61850/GOOSE；无台架/型式试验。
+- L3：G0 受阻（模板/台架/424）；G1–G5 未验证；W1 A1/C1/D2 已合；104 单客户端/无对时，OPC UA 缺。
+- L4：仅 IEMS 部分接通；DCU/FTU/DTU 无 app host；值仍走 DataHub shadow；无产品剖面/resolver；app 点不可订阅；grant generation 缺。
+- L5：已锁定；壳与发布物未建。
+
+### 6.2 架构与数据面距离（对应 §4）
+
+- 组合根预算 3688/75，高于 09 基线 3681/73。
+- uv 违例：`net_buf.h`、`datahub.h`、`edge_os_port.h`、`north_result_queue.h`、`northbound_mgr.h` 内嵌 uv；`edge_netbuf -> libuv`、`edge_log -> zlog`；产品私有头 DCU 9/IEMS 10/SmartBox 4 直接 include。
+- 安全：P0-3、P0-2 销毁 UAF 已修；P0-1/P0-2 剩余/P0-4/P0-5 开；D-11..D-15、D-31/D-32 开。
+- 数据面：DataHub 仍是中心；产品 store/ACL resolver 未建；shadow 消费者未迁。
+
+### 6.3 验证距离（对应 §5）
+
+- test-platform：gate 已实现；缺 app-platform 验收任务、FTU/DTU 任务、v3 对照、HIL；DCU 2 task/38 用例；IEMS 16 task/28 case；FTU/DTU 0；app-platform 0；WebUI 只证 mock。
+- v3：x64 tip `deb9d33`，ems_core 可跑；`p0-04A` 23 passed（独立复验 batch9-verify 23 passed，650s）、coverage 28 PASS(synthetic)/2 BLOCKED/0 Verified；5 Modbus + DLT645 读 + IEC104 + OPC UA 读写订阅历史聚合方法 + MQTT binaryFlow/mTLS + YDT/CAN test transport + 故障注入；完整 EdgeC 产品静态 30/30 + PV 9/9 + FC06；1h soak PASS，24h 在 12.63h/759 采样时按 operator 停止未完成；BLOCKED=real_inputs/edgec_dido_alarm_parity；0 项 Verified。
+- v3 四条件：1 运行体部分满足（x64 可跑，非现场基线）；2 适配器协议矩阵已跑通（合成夹具；YDT/CAN 是 test-only transport）；3 单轨迹 53/53 回放 + 完整 EdgeC 产品静态/PV/命令对拍，DIDO/告警映射仍缺；4 硬件部分（仅软件级故障注入）。
+- 形式化/动态：CBMC dcu 20 条、iems 4 条；TLA+ 仅 Arbiter；fuzz 3 个 harness 仅 seed、未进 CI；mutation 65 条；coverage floor 380/380（实际 445）；guard selftest 169 条目（08 仍写 137）；`docs/evidence/<ID>/` 无统一 schema/validator；部分只有 summary；app platform P0 证据未齐；6h 窗口是操作约定，非 CI 强制。
 
 ## 7. 决策日志
 
