@@ -9,7 +9,7 @@ DataHub core and its bridges deepens the migration debt.
 
 Allowed: modules/edge_core (implementation and core consumers) and
 adapters/datahub_bridges. Every other call site is pinned in
-ci/baseline/datahub_shadow_boundary.txt, a shrinking ratchet.
+ci/baseline/datahub_shadow_boundary.txt as path|symbol|count, a shrinking ratchet.
 """
 
 import argparse
@@ -29,8 +29,8 @@ BASELINE = os.path.join("ci", "baseline", "datahub_shadow_boundary.txt")
 MARKER = "DATAHUB_SHADOW_BOUNDARY"
 BASELINE_HEADER = (
     "# Shrinking ratchet: legacy direct DataHub shadow calls outside",
-    "# modules/edge_core and adapters/datahub_bridges. Fix the code, then rerun",
-    "# with --update-baseline; entries may only disappear.",
+    "# modules/edge_core and adapters/datahub_bridges, one path|symbol|count per",
+    "# slot. Fix the code, then rerun with --update-baseline; counts may only fall.",
 )
 
 
@@ -69,7 +69,7 @@ def scan(root):
 
 
 def load_baseline(path):
-    entries = set()
+    entries = {}
     problems = []
     if not os.path.exists(path):
         return entries, problems
@@ -79,10 +79,14 @@ def load_baseline(path):
             if not line or line.startswith("#"):
                 continue
             parts = line.split("|")
-            if len(parts) != 2 or not all(parts):
-                problems.append(f"{path}:{lineno}: expected <path>|<symbol>")
+            if len(parts) != 3 or not all(parts[:2]) or not parts[2].isdigit():
+                problems.append(f"{path}:{lineno}: expected <path>|<symbol>|<count>")
                 continue
-            entries.add((parts[0], parts[1]))
+            count = int(parts[2])
+            if count <= 0:
+                problems.append(f"{path}:{lineno}: count must be positive")
+                continue
+            entries[(parts[0], parts[1])] = count
     return entries, problems
 
 
@@ -90,8 +94,8 @@ def write_baseline(path, found):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write("\n".join(BASELINE_HEADER) + "\n")
-        for rel, symbol in sorted(found):
-            handle.write(f"{rel}|{symbol}\n")
+        for (rel, symbol), lines in sorted(found.items()):
+            handle.write(f"{rel}|{symbol}|{len(lines)}\n")
 
 
 def main():
@@ -108,29 +112,46 @@ def main():
 
     if args.update_baseline:
         write_baseline(baseline_path, found)
-        print(f"📝 [{MARKER}] baseline written: {len(found)} legacy call site(s)")
+        total = sum(len(lines) for lines in found.values())
+        print(f"📝 [{MARKER}] baseline written: {total} legacy call(s) in "
+              f"{len(found)} slot(s)")
         return 0
 
     known, problems = load_baseline(baseline_path)
-    for rel, symbol in sorted(key for key in found if key not in known):
-        for line in found[(rel, symbol)]:
+    for rel, symbol in sorted(found):
+        lines = found[(rel, symbol)]
+        pinned = known.get((rel, symbol))
+        if pinned is None:
+            for line in lines:
+                problems.append(
+                    f"{rel}:{line}: `{symbol}` is a direct DataHub shadow call outside "
+                    "modules/edge_core and adapters/datahub_bridges; bulk goes through "
+                    "datahub_publish")
+        elif len(lines) > pinned:
             problems.append(
-                f"{rel}:{line}: `{symbol}` is a direct DataHub shadow call outside "
-                "modules/edge_core and adapters/datahub_bridges; bulk goes through "
-                "datahub_publish")
-    for rel, symbol in sorted(known - set(found)):
-        problems.append(
-            f"{BASELINE}: stale entry `{rel}|{symbol}`; the call is gone, shrink the "
-            "ratchet with --update-baseline")
+                f"{rel}:{lines[pinned]}: `{symbol}` has {len(lines)} calls, the baseline "
+                f"pins {pinned}; new direct shadow use must go through the product "
+                "point store")
+    for (rel, symbol), pinned in sorted(known.items()):
+        lines = found.get((rel, symbol), [])
+        if not lines:
+            problems.append(
+                f"{BASELINE}: stale entry `{rel}|{symbol}`; the call is gone, shrink the "
+                "ratchet with --update-baseline")
+        elif len(lines) < pinned:
+            problems.append(
+                f"{BASELINE}: stale count for `{rel}|{symbol}`: found {len(lines)}, "
+                f"pinned {pinned}; shrink the ratchet with --update-baseline")
 
     if problems:
         print(f"❌ [{MARKER}] {len(problems)} violation(s):")
         for problem in problems:
             print(f"  - {problem}")
         return 1
+    total = sum(len(lines) for lines in found.values())
     print(
-        f"✅ [{MARKER}] clean: {len(found)} legacy call site(s) pinned outside the "
-        "allowed paths; datahub_publish is not flagged.")
+        f"✅ [{MARKER}] clean: {total} legacy call(s) in {len(found)} slot(s) pinned "
+        "outside the allowed paths; datahub_publish is not flagged.")
     return 0
 
 
