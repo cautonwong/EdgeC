@@ -101,9 +101,13 @@ typedef struct {
 } iems_config_point_t;
 
 /* Consumer-defined point directory. The default is the product's static
- * protocol tables; a template-backed implementation lands with P0-03d. */
+ * protocol tables; iems_template_catalog.h provides the template-backed
+ * implementation. list_points receives the device identity and template name
+ * so a template catalog can assign per-device tag ids and dense slots. */
 typedef struct {
-    int (*list_points)(void *ctx, const char *protocol, iems_config_point_t *out, size_t cap);
+    int (*list_points)(void *ctx, uint16_t device_id, const char *protocol,
+                       const char *template_name, iems_config_point_t *out, size_t cap,
+                       char *err, size_t err_size);
     void *ctx;
 } iems_config_point_catalog_t;
 
@@ -156,9 +160,11 @@ int iems_config_load(const iems_config_source_t *source,
 int iems_config_apply_sqlite(const iems_config_model_t *model, sqlite_svc_t *db, char *err,
                              size_t err_size);
 
-/* Default catalog: points the product already knows for a protocol. */
-int iems_config_catalog_static(void *ctx, const char *protocol, iems_config_point_t *out,
-                               size_t cap);
+/* Default catalog: points the product already knows for a protocol. Device id
+ * and template name are ignored. */
+int iems_config_catalog_static(void *ctx, uint16_t device_id, const char *protocol,
+                               const char *template_name, iems_config_point_t *out, size_t cap,
+                               char *err, size_t err_size);
 
 /**
  * @brief 组合根便捷入口：文件源 + 静态点位目录 + load + apply。

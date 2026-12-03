@@ -2369,3 +2369,8 @@ add_test(NAME app_platform_e2e COMMAND ${Python3_EXECUTABLE}
          ${CMAKE_CURRENT_SOURCE_DIR}/e2e/app_platform_e2e.py --build ${CMAKE_BINARY_DIR})
 set_tests_properties(app_platform_e2e PROPERTIES TIMEOUT 180
     ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
+
+# IEMS-EDGEC-DIDO-ALARM stage 1: template-backed point catalog, trim, fail-closed
+add_edge_test(test_iems_template_catalog test_iems_template_catalog.c)
+target_include_directories(test_iems_template_catalog PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_link_libraries(test_iems_template_catalog PRIVATE iems_app_lib SQLite::SQLite3)
