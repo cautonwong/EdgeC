@@ -19,7 +19,7 @@
 
 | 本库编号 | 外部来源 | 采纳结论 | 复核证据 | 吸收位置 |
 |---|---|---|---|---|
-| D-49 | 重构报告 D-01、docx 安全节 | 仓库提交了测试或开发用途的 PEM 私钥 | `keys/edgec_signing_private.pem:1` 首行是 `BEGIN PRIVATE KEY`；`build.sh:21-27` 生成该密钥对；`modules/edge_stream/src/wasm_runtime/wasm_mgr.c:20` 用公钥验签；`docs/design/app-platform/03-abi-compatibility.md:266` 称其为 test key；`git ls-files keys` 与历史提交 `cac62df7`，密钥已进远端历史 | 00、02、09 缺陷前置 |
+| D-49 | 重构报告 D-01、docx 安全节 | 仓库提交了测试或开发用途的 PEM 私钥 | `keys/edgec_signing_private.pem:1` 首行是 `BEGIN PRIVATE KEY`；`build.sh:21-27` 生成该密钥对；`modules/edge_stream/src/wasm_runtime/wasm_mgr.c:21` 用公钥验签；`docs/design/app-platform/03-abi-compatibility.md:266` 称其为 test key；`git ls-files keys` 与历史提交 `cac62df7`，密钥已进远端历史 | 00、02、09 缺陷前置 |
 | D-50 | 重构报告 D-01 | 明文密钥门禁漏掉 PEM 私钥 | `ci/scripts/check_plaintext_secrets.py:15-17` 自述不扫描非选定扩展；live 扫描 658 文件退出 0 | 00、08、09 |
 | D-51 | 主报告 P0-6 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位，不置 gas/breaker/damper/fan；trip 仅标志位、无执行器；evaluate 仍只被测试调用 | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:44-70`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`；`tests/test_iems_fire_interlock_tick.c` | 00、06、09 |
 | D-52 | 主报告 P0-7 | IEMS MQTT 下行帧无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` 只解析 `{p,v}` 名称与值；无 token 或命令 ID | 00、06、07、09 |

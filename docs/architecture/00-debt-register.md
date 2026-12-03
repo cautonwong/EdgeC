@@ -87,7 +87,7 @@
 | D-31 | blocker | 设备 REST 无认证、会话、CSRF、TLS；OpenAPI 50 路径多数只有 mock 实现。设备侧有 `system/time`、`actor/set`、`io/raw` 等真实路由 | `adapters/rest_api/src/rest_server.c:879-957`；`web/openapi/core.yaml`；`web/mock-server/server.mjs` | 设备管理面裸露；前端绿灯不代表设备可用 |
 | D-32 | high | 三套响应 envelope；六个 API 面（C REST、UDS、Go edge-api、Go smart-box、mock、静态） | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` | 客户端要写多套适配 |
 | D-33 | blocker | 【决策已定 2026-11-30：DCU 与 IEMS 都是目标产品（operator，ADR-0012 决策 1 已修订）；实现待推进】应用平台半成品：原设计只把 DCU 定为 P0，代码只在 IEMS；注册表事务非原子；ABI 无协商 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` | 投入方向已定（双产品）；实现仍待推进，继续建仍会放大返工 |
-| D-34 | high | 两套 WASM 栈；独立 MCP 守护进程的 DataHub 无生产者 | `modules/edge_stream/src/wasm_runtime/wasm_mgr.c:170-342`；`cmd/app-host/main.c:205`；`cmd/edge_mcp_server/main.c:86-88` | 两套 ABI 与错误模型；MCP 守护进程空转 |
+| D-34 | high | 两套 WASM 栈；独立 MCP 守护进程的 DataHub 无生产者 | `modules/edge_stream/src/wasm_runtime/wasm_mgr.c:171-343`；`cmd/app-host/main.c:205`；`cmd/edge_mcp_server/main.c:86-88` | 两套 ABI 与错误模型；MCP 守护进程空转 |
 | D-35 | medium | Go 网关注册无认证；`p2p`、`twin`、`webrtc`、`logger` 无命令行导入者 | `go/cmd/edge-gateway/main.go:44-53`、`:128`、`:320`；`go/internal/` | 开发件进入生产代码树 |
 | D-36 | medium | Web 依赖声明与安装版本不一致；core 缺 `tsconfig.json`（不存在）；SmartBox 绕过注册表 | `web/core/package.json:12-16`；`web/products/smart_box/src/main.ts:1-6` | 构建不可复现；产品差异失控 |
 | D-27 | high | 前端 E2E 只证明 mock-server | `web/playwright.config.ts:13-24`；`web/mock-server/server.mjs` | 设备侧 API 回归无覆盖 |
