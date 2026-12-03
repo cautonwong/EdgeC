@@ -16,14 +16,14 @@
 
 ## 2. app-host 与 launcher
 
-app-host 是 WAMR 客户进程。每个应用一个实例，通过继承的 socketpair 与产品进程通信（`cmd/app-host/main.c:205`、`:272-275`）。它带 no-exec seccomp（`:297-305`），默认堆与栈各 64 KB（`:310-312`），导出 `app_on_event`（`:241`）。
+app-host 是 WAMR 客户进程。每个应用一个实例，通过继承的 socketpair 与产品进程通信（`cmd/app-host/main.c:219`、`:286-289`）。它带 no-exec seccomp（`:311-314`），默认堆与栈各 64 KB（`:319-321`），导出 `app_on_event`（`:255`）。
 
 launcher 是真正的隔离边界：
 
-1. 从状态 fd 读取启动描述并校验（`cmd/edgeos-launcher/main.c:433-450`）。
-2. 解析 `/var/edgeos/apps/<app_id>/app-host`，要求 root 所有、无 suid（`:80-119`、`:458`）。
-3. 设置 `PDEATHSIG`、检查调用者是 root、配置 cgroup 内存与进程数、只读挂载、降权（`:464-486`）。
-4. 可选 seccomp、清理 fd、构建最小环境、`fexecve`（`:491-527`）。
+1. 从状态 fd 读取启动描述并校验（`cmd/edgeos-launcher/main.c:434-451`）。
+2. 解析 `/var/edgeos/apps/<app_id>/app-host`，要求 root 所有、无 suid（`:80-119`、`:459`）。
+3. 设置 `PDEATHSIG`、检查调用者是 root、配置 cgroup 内存与进程数、只读挂载、降权（`:465-487`）。
+4. 可选 seccomp、清理 fd、构建最小环境、`fexecve`（`:492-525`）。
 
 产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`adapters/linux_platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。只有 IEMS 使用这条链路（`cmd/iems/iems_app_runtime.c:416-466`）。DCU 没有 app-manager 或 app-host。
 

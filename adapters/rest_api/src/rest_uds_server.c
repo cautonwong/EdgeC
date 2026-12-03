@@ -279,7 +279,12 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
     srv->handle.data = srv;
 
     unlink(path);
+    /* bind() creates the socket inode with 0777 & ~umask. Set the mask first
+     * so the socket is never connectable by other users, not even briefly
+     * between bind and a post-bind chmod. */
+    mode_t old_umask = umask(0177);
     int rc = uv_pipe_bind(&srv->handle, path);
+    umask(old_umask);
     if (rc != 0) {
         LOG_WARN(LOG_CAT_CORE, "appctl: bind %s failed: %s", path, uv_strerror(rc));
         uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);
@@ -291,9 +296,6 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
         unlink(path);
         uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);
         return NULL;
-    }
-    if (chmod(path, 0600) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "appctl: chmod %s failed", path);
     }
     return srv;
 }

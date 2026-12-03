@@ -324,6 +324,48 @@ static void test_legacy_upload_closed_410(void **state) {
     fixture_stop(&f);
 }
 
+/* Overflowing the client table must reject the extra connection without the
+ * server touching a stack-allocated handle after the accept callback returns,
+ * and the occupied slots must keep serving requests. */
+static void test_client_limit_rejection_keeps_server_serving(void **state) {
+    (void)state;
+    rest_limits_t limits;
+    rest_limits_default(&limits);
+    limits.max_clients = REST_DEFAULT_MAX_CLIENTS;
+    rest_fixture_t f;
+    fixture_start(&f, &limits);
+
+    int fds[REST_DEFAULT_MAX_CLIENTS];
+    for (int i = 0; i < REST_DEFAULT_MAX_CLIENTS; i++) {
+        fds[i] = connect_client(&f);
+    }
+    pump_loop(&f, 100);
+
+    int overflow = connect_client(&f);
+    int closed = 0;
+    for (int waited = 0; waited < 2000; waited += 2) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        char byte;
+        ssize_t n = recv(overflow, &byte, 1, MSG_DONTWAIT);
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            closed = 1;
+            break;
+        }
+        usleep(2000);
+    }
+    assert_int_equal(closed, 1);
+    close(overflow);
+
+    const char *request = "GET /api/v1/devices HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    send_all(fds[0], request, strlen(request));
+    char resp[8192];
+    assert_true(read_response(&f, fds[0], resp, sizeof(resp), 2000) > 0);
+    assert_non_null(strstr(resp, "HTTP/1.1 200 OK"));
+
+    for (int i = 0; i < REST_DEFAULT_MAX_CLIENTS; i++) close(fds[i]);
+    fixture_stop(&f);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_default_bind_is_loopback),
@@ -335,6 +377,7 @@ int main(void) {
         cmocka_unit_test(test_method_not_allowed_405),
         cmocka_unit_test(test_head_uses_get_route_without_body),
         cmocka_unit_test(test_legacy_upload_closed_410),
+        cmocka_unit_test(test_client_limit_rejection_keeps_server_serving),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

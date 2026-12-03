@@ -681,7 +681,6 @@ def main() -> int:
 
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "EDGEC_LICENSE_KEY": "ENT-EVAL-KEY",
         "EDGE_DB_PATH": str(DB_PATH),
         "EDGE_REST_PORT": str(args.port),
         # 这三个不隔离,上一轮跑留下的 WAL 会被回放:日志里看到

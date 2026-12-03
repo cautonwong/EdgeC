@@ -34,7 +34,7 @@ int main(int argc, char* argv[]) {
 
     // 1. SDK Tiering & License Engine
     const char* lic_key = getenv("EDGEC_LICENSE_KEY");
-    if (license_engine_init(lic_key ? lic_key : "ENT-EVAL-KEY") < 0) {
+    if (license_engine_init(lic_key) < 0) {
         fprintf(stderr, "FATAL: License verification failed. Boot aborted.\n");
         return -1;
     }

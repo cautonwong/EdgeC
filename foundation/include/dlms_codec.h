@@ -88,8 +88,28 @@ int dlms_decode_variant(dlms_decoder_t *dec, dlms_variant_t *out);
 int dlms_decode_to_double(dlms_decoder_t *dec, uint8_t expected_type, double *out_val);
 
 /* --- Security APIs --- */
+
+/**
+ * Invocation-counter state for one security association. Embed one per peer
+ * session; the receiver rejects any counter that does not advance.
+ */
+typedef struct {
+    bool valid;
+    uint32_t last_ic;
+} dlms_security_replay_t;
+
+/**
+ * @brief Encrypt/authenticate an APDU with the GCM IV built from the peer's
+ *        8-byte system title followed by the big-endian invocation counter.
+ */
 int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t ic,
-                        const uint8_t *key);
-int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level, const uint8_t *key);
+                        const uint8_t *key, const uint8_t *system_title);
+
+/**
+ * @brief Decrypt/verify an APDU and enforce a strictly increasing invocation
+ *        counter. Both system_title and replay must be non-NULL.
+ */
+int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level, const uint8_t *key,
+                         const uint8_t *system_title, dlms_security_replay_t *replay);
 
 #endif

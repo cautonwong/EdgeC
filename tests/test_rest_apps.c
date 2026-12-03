@@ -11,6 +11,7 @@
 #include <uv.h>
 
 #include "app_repo_sqlite.h"
+#include "crypto_backend_test_support.h"
 #include "edge_authz_sqlite.h"
 #include "edge_secret_sqlite.h"
 #include "edge_time_trust.h"
@@ -1149,6 +1150,9 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
 }
 
 int main(void) {
+    test_crypto_register_openssl_gcm();
+    char key_path[64];
+    assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_rest_apps_api_endpoints, setup, teardown),
         cmocka_unit_test_setup_teardown(test_raw_wasm_and_legacy_abi_rejected, setup, teardown),
@@ -1162,5 +1166,7 @@ int main(void) {
         cmocka_unit_test(test_rest_apps_package_key_file),
         cmocka_unit_test_setup_teardown(test_rest_apps_contributed_points, setup, teardown),
     };
-    return cmocka_run_group_tests(tests, NULL, NULL);
+    int rc = cmocka_run_group_tests(tests, NULL, NULL);
+    unlink(key_path);
+    return rc;
 }

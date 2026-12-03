@@ -1,19 +1,23 @@
 /**
  * @file test_app_secret.c
- * @brief Limits and storage round-trip for the frozen secret contract.
+ * @brief Limits and encrypted storage round-trip for the secret contract.
  */
 
 #include <cmocka.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <sqlite3.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <uv.h>
 
+#include "crypto_backend_test_support.h"
 #include "edge_secret_sqlite.h"
 #include "edgeos/app_secret.h"
 #include "sqlite_service.h"
@@ -271,10 +275,92 @@ static void test_store_failure_maps_to_store(void **state) {
                      EDGE_SECRET_STORE);
 }
 
+/* The adapter reaches AES-256-GCM through the consumer-owned edge_crypto port;
+ * this binary registers the real OpenSSL implementation from the test support. */
+
+static char g_key_path[64];
+
+static void install_device_key(size_t len, mode_t mode) {
+    uint8_t key[32];
+    for (size_t i = 0; i < sizeof(key); i++) key[i] = (uint8_t)(0x40 + i);
+
+    snprintf(g_key_path, sizeof(g_key_path), "/tmp/edgec_devkey_%d", (int)getpid());
+    unlink(g_key_path);
+    int fd = open(g_key_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    assert_true(fd >= 0);
+    assert_int_equal(write(fd, key, len), (ssize_t)len);
+    assert_int_equal(fchmod(fd, mode), 0);
+    close(fd);
+    assert_int_equal(setenv("EDGEC_DEVICE_KEY_PATH", g_key_path, 1), 0);
+}
+
+static int file_contains(const char *path, const void *needle, size_t needle_len) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return -1;
+    assert_int_equal(fseek(file, 0, SEEK_END), 0);
+    long size = ftell(file);
+    assert_true(size >= 0);
+    rewind(file);
+    uint8_t *buffer = malloc((size_t)size > 0 ? (size_t)size : 1);
+    assert_non_null(buffer);
+    size_t got = fread(buffer, 1, (size_t)size, file);
+    fclose(file);
+
+    int found = 0;
+    if (needle_len > 0 && got >= needle_len) {
+        for (size_t i = 0; i + needle_len <= got; i++) {
+            if (memcmp(buffer + i, needle, needle_len) == 0) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    free(buffer);
+    return found;
+}
+
+static void read_secret_row(sqlite3 *db, const char *app_id, const char *name, uint8_t *ciphertext,
+                            size_t ciphertext_cap, size_t *ciphertext_len, uint8_t *nonce,
+                            size_t nonce_cap, size_t *nonce_len) {
+    sqlite3_stmt *stmt;
+    assert_int_equal(sqlite3_prepare_v2(db,
+                                        "SELECT ciphertext, nonce FROM app_secret WHERE app_id = "
+                                        "? AND name = ?;",
+                                        -1, &stmt, NULL),
+                     SQLITE_OK);
+    sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 2, name, -1, SQLITE_STATIC);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    *ciphertext_len = (size_t)sqlite3_column_bytes(stmt, 0);
+    *nonce_len = (size_t)sqlite3_column_bytes(stmt, 1);
+    assert_true(*ciphertext_len <= ciphertext_cap);
+    assert_true(*nonce_len <= nonce_cap);
+    memcpy(ciphertext, sqlite3_column_blob(stmt, 0), *ciphertext_len);
+    memcpy(nonce, sqlite3_column_blob(stmt, 1), *nonce_len);
+    sqlite3_finalize(stmt);
+}
+
+static void update_secret_blob(sqlite3 *db, const char *column, const char *app_id,
+                               const char *name, const void *data, size_t len) {
+    char sql[96];
+    snprintf(sql, sizeof(sql), "UPDATE app_secret SET %s = ? WHERE app_id = ? AND name = ?;",
+             column);
+    sqlite3_stmt *stmt;
+    assert_int_equal(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL), SQLITE_OK);
+    sqlite3_bind_blob(stmt, 1, data, (int)len, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 2, app_id, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 3, name, -1, SQLITE_STATIC);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_DONE);
+    sqlite3_finalize(stmt);
+}
+
 static void test_sqlite_roundtrip(void **state) {
     uv_loop_t *loop = (uv_loop_t *)*state;
     const char *path = "test_app_secret.db";
     unlink(path);
+    unlink("test_app_secret.db-wal");
+    unlink("test_app_secret.db-shm");
+    install_device_key(32, 0600);
 
     sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
     sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
@@ -282,17 +368,74 @@ static void test_sqlite_roundtrip(void **state) {
     edge_secret_store_t store = edge_secret_sqlite(svc);
     char reason[32];
 
-    const unsigned char value[] = {0x00, 0xff, 0x10, 0x80, 0x7f};
+    static const char secret[] = "PLAINTEXT-MARKER-0123456789abcdef";
+    const size_t secret_len = sizeof(secret) - 1;
     assert_int_equal(
-        edge_secret_set(&store, "app.demo", "cloud", value, sizeof(value), reason, sizeof(reason)),
+        edge_secret_set(&store, "app.demo", "cloud", secret, secret_len, reason, sizeof(reason)),
         EDGE_SECRET_OK);
 
-    unsigned char out[32];
+    unsigned char out[64];
     size_t len = 0;
     assert_int_equal(edge_secret_get_for_app(&store, "app.demo", "cloud", out, sizeof(out), &len),
                      EDGE_SECRET_OK);
-    assert_int_equal(len, sizeof(value));
-    assert_memory_equal(out, value, sizeof(value));
+    assert_int_equal(len, secret_len);
+    assert_memory_equal(out, secret, secret_len);
+
+    sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
+    uint8_t ciphertext[EDGE_SECRET_VALUE_MAX + 16];
+    uint8_t nonce[12];
+    size_t ciphertext_len = 0;
+    size_t nonce_len = 0;
+    read_secret_row(db, "app.demo", "cloud", ciphertext, sizeof(ciphertext), &ciphertext_len, nonce,
+                    sizeof(nonce), &nonce_len);
+    assert_int_equal(ciphertext_len, secret_len + 16); /* plaintext + GCM tag */
+    assert_int_equal(nonce_len, 12);
+    // The first ciphertext block is not the plaintext, byte for byte.
+    assert_memory_not_equal(ciphertext, secret, secret_len);
+
+    // Checkpoint WAL into the main file, then prove plaintext is absent on disk.
+    int log_frames = 0;
+    int checkpointed = 0;
+    assert_int_equal(sqlite3_wal_checkpoint_v2(db, NULL, SQLITE_CHECKPOINT_TRUNCATE, &log_frames,
+                                               &checkpointed),
+                     SQLITE_OK);
+    assert_int_equal(file_contains(path, secret, secret_len), 0);
+
+    // Flipping one ciphertext bit must fail GCM authentication.
+    ciphertext[0] ^= 0x01;
+    update_secret_blob(db, "ciphertext", "app.demo", "cloud", ciphertext, ciphertext_len);
+    assert_int_equal(edge_secret_get_for_app(&store, "app.demo", "cloud", out, sizeof(out), &len),
+                     EDGE_SECRET_STORE);
+    ciphertext[0] ^= 0x01;
+    update_secret_blob(db, "ciphertext", "app.demo", "cloud", ciphertext, ciphertext_len);
+    assert_int_equal(edge_secret_get_for_app(&store, "app.demo", "cloud", out, sizeof(out), &len),
+                     EDGE_SECRET_OK);
+
+    // Flipping one nonce bit must fail GCM authentication.
+    nonce[0] ^= 0x01;
+    update_secret_blob(db, "nonce", "app.demo", "cloud", nonce, nonce_len);
+    assert_int_equal(edge_secret_get_for_app(&store, "app.demo", "cloud", out, sizeof(out), &len),
+                     EDGE_SECRET_STORE);
+    nonce[0] ^= 0x01;
+    update_secret_blob(db, "nonce", "app.demo", "cloud", nonce, nonce_len);
+    assert_int_equal(edge_secret_get_for_app(&store, "app.demo", "cloud", out, sizeof(out), &len),
+                     EDGE_SECRET_OK);
+
+    // Moving the row to another app_id breaks the AAD binding.
+    assert_int_equal(sqlite3_exec(db,
+                                  "UPDATE app_secret SET app_id = 'app.evil' WHERE app_id = "
+                                  "'app.demo' AND name = 'cloud';",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(edge_secret_get_for_app(&store, "app.evil", "cloud", out, sizeof(out), &len),
+                     EDGE_SECRET_STORE);
+    assert_int_equal(edge_secret_get_for_app(&store, "app.demo", "cloud", out, sizeof(out), &len),
+                     EDGE_SECRET_INVALID);
+    assert_int_equal(sqlite3_exec(db,
+                                  "UPDATE app_secret SET app_id = 'app.demo' WHERE app_id = "
+                                  "'app.evil' AND name = 'cloud';",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
 
     char names[EDGE_SECRET_PER_APP_MAX][EDGE_SECRET_NAME_SIZE];
     size_t count = 0;
@@ -301,18 +444,6 @@ static void test_sqlite_roundtrip(void **state) {
     assert_int_equal(count, 1);
     assert_string_equal(names[0], "cloud");
 
-    // The table keeps the ciphertext byte for byte and has no read-back path.
-    sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    sqlite3_stmt *stmt;
-    assert_int_equal(sqlite3_prepare_v2(db,
-                                        "SELECT hex(value) FROM app_secret WHERE app_id='app.demo' "
-                                        "AND name='cloud';",
-                                        -1, &stmt, NULL),
-                     SQLITE_OK);
-    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
-    assert_string_equal((const char *)sqlite3_column_text(stmt, 0), "00FF10807F");
-    sqlite3_finalize(stmt);
-
     assert_int_equal(edge_secret_delete(&store, "app.demo", "cloud"), EDGE_SECRET_OK);
     assert_int_equal(edge_secret_list(&store, "app.demo", names, EDGE_SECRET_PER_APP_MAX, &count),
                      EDGE_SECRET_OK);
@@ -320,14 +451,62 @@ static void test_sqlite_roundtrip(void **state) {
 
     sqlite_svc_destroy(svc);
     unlink(path);
+    unlink("test_app_secret.db-wal");
+    unlink("test_app_secret.db-shm");
+}
+
+static void test_sqlite_fails_closed_on_bad_device_key(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    const char *path = "test_app_secret_key.db";
+    unlink(path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
+    sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    edge_secret_store_t store = edge_secret_sqlite(svc);
+    char reason[32];
+    const unsigned char value[] = {0x42};
+
+    unsetenv("EDGEC_DEVICE_KEY_PATH");
+    assert_int_equal(
+        edge_secret_set(&store, "app.demo", "token", value, sizeof(value), reason, sizeof(reason)),
+        EDGE_SECRET_STORE);
+    assert_string_equal(reason, "store_error");
+
+    install_device_key(32, 0644); /* group/world readable */
+    assert_int_equal(
+        edge_secret_set(&store, "app.demo", "token", value, sizeof(value), reason, sizeof(reason)),
+        EDGE_SECRET_STORE);
+
+    install_device_key(16, 0600); /* not an AES-256 key */
+    assert_int_equal(
+        edge_secret_set(&store, "app.demo", "token", value, sizeof(value), reason, sizeof(reason)),
+        EDGE_SECRET_STORE);
+
+    unlink(g_key_path); /* missing key file */
+    assert_int_equal(
+        edge_secret_set(&store, "app.demo", "token", value, sizeof(value), reason, sizeof(reason)),
+        EDGE_SECRET_STORE);
+
+    install_device_key(32, 0600);
+    assert_int_equal(
+        edge_secret_set(&store, "app.demo", "token", value, sizeof(value), reason, sizeof(reason)),
+        EDGE_SECRET_OK);
+
+    sqlite_svc_destroy(svc);
+    unlink(path);
+    unlink(g_key_path);
 }
 
 int main(void) {
+    test_crypto_register_openssl_gcm();
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_limits_upsert_and_4kb_boundary, setup, teardown),
         cmocka_unit_test_setup_teardown(test_invalid_delete_and_list, setup, teardown),
         cmocka_unit_test_setup_teardown(test_store_failure_maps_to_store, setup, teardown),
         cmocka_unit_test_setup_teardown(test_sqlite_roundtrip, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_sqlite_fails_closed_on_bad_device_key, setup,
+                                        teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

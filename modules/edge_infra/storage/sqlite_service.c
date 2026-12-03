@@ -15,8 +15,8 @@
 
 #include "edge_log.h"
 
-// 数据库架构版本 (V9: 轻量任务)
-#define EDGE_DB_SCHEMA_VERSION 18
+// 数据库架构版本 (V19: app_secret 密文落盘)
+#define EDGE_DB_SCHEMA_VERSION 19
 
 typedef struct {
     PipeMsg *buffer;
@@ -317,6 +317,12 @@ static const db_migration_t k_migrations[] = {
      "CREATE INDEX IF NOT EXISTS idx_telemetry_tag ON telemetry(tag_id);"
      "CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry(ts);"
      "CREATE INDEX IF NOT EXISTS idx_telemetry_synced ON telemetry(synced) WHERE synced = 0;"},
+    /* app_secret 只存密文：旧 value 列是明文，重建表（未发布的密钥需重新写入）。 */
+    {19, "app_secret_ciphertext",
+     "DROP TABLE IF EXISTS app_secret;"
+     "CREATE TABLE app_secret ("
+     "app_id TEXT NOT NULL, name TEXT NOT NULL, ciphertext BLOB NOT NULL, nonce BLOB NOT NULL, "
+     "PRIMARY KEY(app_id, name));"},
 };
 
 int sqlite_service_schema_version(void) {

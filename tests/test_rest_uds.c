@@ -337,6 +337,11 @@ static void test_uds_management_channel(void **state) {
     rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path);
     assert_non_null(srv);
 
+    /* The socket is created with the restrictive umask, never chmod'ed later. */
+    struct stat sock_st;
+    assert_int_equal(stat(path, &sock_st), 0);
+    assert_int_equal(sock_st.st_mode & 0777, 0600);
+
     int pipefd[2];
     assert_int_equal(pipe(pipefd), 0);
     pid_t pid = fork();

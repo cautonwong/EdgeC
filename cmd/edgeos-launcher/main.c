@@ -226,7 +226,8 @@ static int setup_mounts(const launch_spec_t *spec) {
         degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "mount propagation");
         return -1;
     }
-    if (mount(NULL, "/", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) != 0) {
+    /* MS_REC: remount every submount read-only too, not just the root mount. */
+    if (mount(NULL, "/", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_REC, NULL) != 0) {
         degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "read-only root");
         return -1;
     }
@@ -518,9 +519,6 @@ int main(int argc, char **argv) {
         exec_env[env_count++] = home;
         exec_env[env_count++] = tmpdir;
     }
-    /* The launcher could not build the isolation boundary; tell app-host so it
-     * can run without the no-exec filter instead of failing closed. */
-    if (g_degraded) exec_env[env_count++] = (char *)"EDGEC_APP_HOST_ALLOW_DEGRADED=1";
     exec_env[env_count] = NULL;
 
     if (report(status_fd, EDGEC_LAUNCH_OK) < 0) return 1;
