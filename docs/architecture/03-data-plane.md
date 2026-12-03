@@ -23,7 +23,7 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 4. 产品覆盖弱符号 `contract_tag_get_meta`（`cmd/iems/iems_driver_adapter.c:593`），线性查找（`:584-590`）。
 5. 槽位由 `iems_tag_map_fn` 计算（`cmd/iems/iems_driver_adapter.c:425-432`）。
 6. 唯一性表在 `cmd/iems/points/iems_point_model.c:54-90`，每个设备 16 点、最多 64 设备。当前只有测试断言唯一性（`cmd/iems/points/iems_point_model.h:20-22`）。
-7. DataHub 在 `cmd/iems/iems_node.c:86` 注入 mapper。DCU 在 `cmd/dcu/dcu_node.c:357` 注入 `dcu_tag_map_fn`（`cmd/dcu/dcu_router.c:14-34`）。
+7. DataHub 在 `cmd/iems/iems_node.c:88` 注入 mapper。DCU 在 `cmd/dcu/dcu_node.c:362` 注入 `dcu_tag_map_fn`（`cmd/dcu/dcu_router.c:14-34`）。
 
 单位与缩放有三个来源：`edge_tag_meta_t` 的 unit/min/max（`foundation/include/contract_data_types.h:22-34`）、协议点表的 `.scaler`（同文件 `:128-261`）、旧 Go 侧 `go/pkg/tags/tags.go:180-194`。驱动只输出原始值（`adapters/io_drivers/src/driver_can.c:9-11`），调用方负责缩放（`cmd/iems/iems_driver_adapter.c:294-316`）。
 
@@ -67,13 +67,13 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 
 1. 轮询器提交 698 读（`cmd/dcu/dcu_poller.c:641-644`）。
 2. 完成回调 `_on_read_done`（`cmd/dcu/dcu_poller.c:564-586`）。
-3. 存储 sink `_node_record_telemetry`（`cmd/dcu/dcu_node.c:308-313`）写入 `dcu_storage` 缓存（`cmd/dcu/dcu_storage.c:97-124`）。
-4. 同一采样发布到总线 `_node_publish_device`（`cmd/dcu/dcu_node.c:181-187`）。
+3. 存储 sink `_node_record_telemetry`（`cmd/dcu/dcu_node.c:313-318`）写入 `dcu_storage` 缓存（`cmd/dcu/dcu_storage.c:97-124`）。
+4. 同一采样发布到总线 `_node_publish_device`（`cmd/dcu/dcu_node.c:185-191`）。
 5. `datahub_shm_publish` 复制消息（`datahub_shm.c:278`），环形槽复制（`shmring.c:198`），`dcu_tag_map_fn` 计算槽位（`cmd/dcu/dcu_router.c:14-34`），最后在锁与 seqlock 下写影子（`datahub.c:129-142`）。
 6. 订阅者同步分发（`datahub.c:168-216`），环形监听者由 `uv_async` 唤醒（`:221-225`）。
 7. 流引擎从自己的序号读环，运行管道，再把结果发回总线（`stream_engine.c:111-137`）。
-8. 北向读影子（`cmd/dcu/dcu_north_source.c:22-26`），`northbound_mgr` 排空并编码（`modules/edge_north/src/northbound_mgr.c:442-467`）。
-9. REST 读影子，并用 `msg.tag_id == tag_id` 过滤空槽（`adapters/rest_api/src/rest_server.c:154-170`）。
+8. 北向经 latest-value 端口读取（`cmd/dcu/dcu_north_source.c:23-27`），适配器当前实现是 DataHub shadow（`adapters/datahub_bridges/src/latest_value_bridge.c`），`northbound_mgr` 排空并编码（`modules/edge_north/src/northbound_mgr.c:442-467`）。
+9. REST 经 latest-value 端口读取，并用 `msg.tag_id == tag_id` 过滤空槽（`adapters/rest_api/src/rest_latest_value.c:12-28`）。
 
 一次发布产生三次复制：调用方消息到栈副本、环形槽、影子槽。DDS 再加一次 SDK 样本转换（`datahub_dds.c:76-82`）。MQTT 把调用方栈上的指针交给异步 Paho（`datahub_mqtt.c:49-56`），生命周期依赖 Paho 行为。
 
@@ -87,7 +87,7 @@ GC 每 60 秒运行。SHARDING 策略按表名字典序删除最旧的 `telemetr
 
 ### 存储转发
 
-SnF 适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:253-255`）。DCU 与 SmartBox 传 NULL，没有 SnF（`cmd/dcu/dcu_north_adapter.c:175`、`cmd/smart_box/smartbox_north_adapter.c:98`）。
+SnF 适配器读取 `telemetry WHERE synced=0`，送达后标记（`adapters/sqlite_adapters/src/snf_sqlite_adapter.c:61-138`）。只有 IEMS 接线（`cmd/iems/iems_app.c:255-257`）。DCU 与 SmartBox 传 NULL，没有 SnF（`cmd/dcu/dcu_north_adapter.c:177`、`cmd/smart_box/smartbox_north_adapter.c:100`）。
 
 ### 流写入
 

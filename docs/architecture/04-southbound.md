@@ -58,15 +58,15 @@
 
 以 DCU 698 读为例：
 
-1. 节点定时器触发轮询（`cmd/dcu/dcu_node.c:513-514`、`:173`）。
+1. 节点定时器触发轮询（`cmd/dcu/dcu_node.c:519-520`、`:173`）。
 2. `dcu_poller_step` 推进通道链（`cmd/dcu/dcu_poller.c:678`、`:610`），每通道一个在途请求（`:620`）。
 3. `dcu_bus_source` 把 OAD 映射为协议 ID（`cmd/dcu/dcu_bus_source.c:153`、`cmd/dcu/dcu_driver_adapter.c:83`）。
 4. `edge_api_read_tag` 创建请求并提交（`modules/edge_api/src/edge_api.c:60`、`:77`、`:95`、`:99`）。
 5. 仲裁器选路，主站引擎编码发送（`modules/edge_io/src/engines/master_engine.c:199-256`）。
 6. 驱动 `req_prepare`、`req_encode`、`req_decode` 完成帧组装与解析（`modules/edge_io/src/requests/req_driver_legacy.c:48`、`:115`、`:149`）。
-7. 完成回调把采样写存储并发布到 DataHub（`cmd/dcu/dcu_poller.c:571-586`、`cmd/dcu/dcu_node.c:189-195`、`:308-313`）。
+7. 完成回调把采样写存储并发布到 DataHub（`cmd/dcu/dcu_poller.c:571-586`、`cmd/dcu/dcu_node.c:193-199`、`:308-313`）。
 
-北向读不触发南向读。从站引擎直接读影子（`modules/edge_io/src/engines/slave_engine.c:45`、`:66`，`cmd/dcu/dcu_north_adapter.c:34`、`:42`）。
+北向读不触发南向读。从站引擎直接读影子（`modules/edge_io/src/engines/slave_engine.c:45`、`:66`，`cmd/dcu/dcu_north_adapter.c:36`、`:42`）。
 
 ## 6. 控制写路径
 
@@ -75,7 +75,7 @@ DAR 2，映射命中但真实 DO 未接线回 DAR 5。
 
 1. 698 ACTION 或演示心跳进入控制方法（`cmd/dcu/dcu_698_object_model.c:920`、`cmd/dcu/dcu_698_class_control.c:10`）。
 2. 聚合根 `dcu_node_execute_control` 做在线与 OI 白名单检查，发 `REMOTE_TRIP` 尝试审计事件，
-   然后只构造 `dlt645_ctrl_desc_t` 语义描述（`cmd/dcu/dcu_node.c:698`）。
+   然后只构造 `dlt645_ctrl_desc_t` 语义描述（`cmd/dcu/dcu_node.c:704`）。
 3. `edge_api_control` 以 `CMD_ACTION_CONTROL`、HIGH 优先级、2000 ms 超时提交；请求层只接受
    实现 `req_prepare_control` 的驱动，不降级成读/写/raw（`modules/edge_api/src/edge_api.c:150`、
    `modules/edge_io/src/requests/req_driver_legacy.c:48`）。
@@ -143,7 +143,7 @@ D-20 修复后：引擎不再持有写 ACL，逐点授权在 698 Class 20 ACL �
 | D-25 | 进程级单例把一进程限制为一套总线表 | `bus_orchestrator.c:26`；`master_engine.c:18` |
 | D-55 | `io_executor_linux.c` 在启动路径同步 `getaddrinfo` 并 `poll(...,1000)`；若由事件循环回调触发会阻塞整个 libuv 循环；文件 1062 行，混装 UART、TCP、UDP、HTTP、MQTT | `adapters/linux_platform/src/io_executor_linux.c:687-719`、`:790` |
 | D-56 | `modules/edge_io/src` 下五个一行墓碑文件已删除（已修复 2026-12-01，DCU-D-56；源码树中已不存在） | 守卫 `ci/scripts/check_no_edge_io_tombstones.py` 禁止回归；`docs/evidence/DCU-D-56/summary.md` |
-| D-57 | 9 个 DataHub 桥接适配器；4 处全局状态分布在 bridges、edge_ports 与 io_drivers | `adapters/datahub_bridges/src`；`north_source_datahub_adapter.c:16`；`adapters/edge_ports/src/edge_port_adapters.c:84`；`adapters/io_drivers/src/driver_manager.c:53`；`adapters/io_drivers/src/modbus_tcp_driver.c:50` |
+| D-57 | 9 个 DataHub 桥接适配器；4 处全局状态分布在 bridges、edge_ports 与 io_drivers | `adapters/datahub_bridges/src`；`north_source_datahub_adapter.c:16`；`adapters/edge_ports/src/edge_port_adapters.c:85`；`adapters/io_drivers/src/driver_manager.c:53`；`adapters/io_drivers/src/modbus_tcp_driver.c:50` |
 | D-62 | DCU 645 地址表只在启动填充，6000 档案增删后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142`；`cmd/dcu/dcu_bus_source.c:161-166` |
 
 ## 11. 验证命令

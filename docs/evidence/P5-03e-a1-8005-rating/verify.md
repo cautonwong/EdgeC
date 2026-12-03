@@ -153,8 +153,8 @@ rc=0，5/5 red→green，日志 `/home/power/worktrees/logs/a1-8005-rating-final
 ## 8. 残余与开放决策
 
 1. **文档语义陈旧（本切片已修）**：`docs/architecture/10-external-review-adoption.md:46` 现指
-   `cmd/iems/iems_app.c:512`，即真实的 `stream_engine_start`；`docs/architecture/06-product-domains.md`
-   的 D-45 引用已改为 `cmd/iems/iems_app.c:390-587`。两者随重定向与 `--update-baseline` 一并更新。
+   `cmd/iems/iems_app.c:518`，即真实的 `stream_engine_start`；`docs/architecture/06-product-domains.md`
+   的 D-45 引用已改为 `cmd/iems/iems_app.c:394-593`。两者随重定向与 `--update-baseline` 一并更新。
 2. `docs/design/NORTHBOUND_ARCHITECTURE.md` 的 B-P1-1 引用 `cmd/iems/iems_app.c:276` 原指向被本切片
    删除的 `_load_pcs_settings`；已重定向到 `_setup_buses`（`:228`）。该文件不在 doc 守卫扫描范围内。
 3. handover addendum 已写入 `/home/power/worktrees/migration/iems-handover-2026-12-01.md`（§1/§4/§4.1/§7）。文本：

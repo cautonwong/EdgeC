@@ -56,7 +56,7 @@ arch/formal、fanalyzer 由 verifier 复核。
   `release_countdown_s`，并标注“仅 evaluate”。
 - `cmd/iems/iems_fire_safety_interlock.c:81-102`：tick 改为 v3 立即 trip；init 去掉
   已删除字段的初始化；evaluate 行为未改。
-- `cmd/iems/iems_app_lifecycle.c:44-70`：日志改为 trip / unavailable / heartbeat，
+- `cmd/iems/iems_app_lifecycle.c:46-72`：日志改为 trip / unavailable / heartbeat，
   删除 stage、gas_release、countdown 行；100 ms 单调用者与全 0 输入表、3000 ms
   新鲜度保持不变。
 - `docs/architecture/00-debt-register.md`、`06-product-domains.md`、
@@ -292,6 +292,6 @@ test_iems_app_teardown         Passed  5.21 sec
 
 - 文档引用从 evaluate 倒计时行改到 tick 实现行：
   `cmd/iems/iems_fire_safety_interlock.c:81-102` 与
-  `cmd/iems/iems_app_lifecycle.c:44-70`。代码行号移动后，
+  `cmd/iems/iems_app_lifecycle.c:46-72`。代码行号移动后，
   `check_doc_ref_content.py --update-baseline` 重新登记了 4 条基线。
 - 合并后的树里，本单在 `tests/CMakeLists.txt` 新增 4 行使架构守卫注册行从 2079 移到 2083，后续新增 `target_compile_definitions` 两行再移到 2085；`08-quality-and-gates.md:70` 的引用已改到 2085，基线按新行重新登记。没有为无关漂移放宽基线。

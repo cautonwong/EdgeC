@@ -183,7 +183,7 @@ grep -n 'dcu_north_slave_attach\|dcu_north_cloud_attach' cmd/dcu/main.c
 
 | 编号 | 问题 | 证据 | 状态 |
 |---|---|---|---|
-| B-P1-1 | 8 个驱动有从站能力；IEMS 与 DCU 已接线，其余产品未接 | `cmd/iems/iems_app.c:228`、`cmd/iems/iems_north_iec104.c:110`、`cmd/dcu/dcu_north_adapter.c:116` | ⚠️ N3 |
+| B-P1-1 | 8 个驱动有从站能力；IEMS 与 DCU 已接线，其余产品未接 | `cmd/iems/iems_app.c:230`、`cmd/iems/iems_north_iec104.c:110`、`cmd/dcu/dcu_north_adapter.c:116` | ⚠️ N3 |
 | B-P1-2 | OPC UA 是死代码（`opcua_engine_create` 无人调用） | `opcua_engine.c:68` | ❌ N5 |
 | B-P1-3 | DCU 的 698 从站已接线（曾经无从站） | `cmd/dcu/dcu_north_adapter.c:112`，见 §4.4 | ✅ N3 |
 | B-P2-1 | `enumerate` 只有部分产品实现 | — | ❌ N3 |

@@ -94,20 +94,20 @@ done
 
 `cmd/dcu/main.c` 先创建节点，再在 `main` 里补齐总线、执行器与 API：
 
-1. 创建节点 `_create_dcu_node`（`cmd/dcu/main.c:122`），进入 `dcu_node_create_in`（`cmd/dcu/dcu_node.c:327`）。
-2. `dcu_node_create_in` 内部创建 DataHub、SQLite、事件对象、轮询器、698 路由（`cmd/dcu/dcu_node.c:327-491`）。
+1. 创建节点 `_create_dcu_node`（`cmd/dcu/main.c:122`），进入 `dcu_node_create_in`（`cmd/dcu/dcu_node.c:332`）。
+2. `dcu_node_create_in` 内部创建 DataHub、SQLite、事件对象、轮询器、698 路由（`cmd/dcu/dcu_node.c:332-497`）。
 3. `main` 继续注入驱动表、总线源、仲裁器、驱动运行时、总线编排器、IO 池与 `edge_api`（`cmd/dcu/main.c:142-176`）。
 4. 启动 `dcu_node`、心跳与自退出定时器，再运行总线与 `edge_service`（`cmd/dcu/main.c:199-211`）。
 
 ### IEMS
 
-IEMS 把装配放进 `iems_app_assemble`（`cmd/iems/main.c:90`，`cmd/iems/iems_app.c:390`）。`iems_node_create_in` 创建节点与 DataHub（`cmd/iems/iems_node.c:49`、`:78-97`），随后组装 WAL、快照、仲裁器、驱动运行时、编排器、SQLite、轮询、流引擎、北向、应用管理与 REST（`cmd/iems/iems_app.c:446-585`）。启动由 `iems_app_lifecycle.c:82` 负责。
+IEMS 把装配放进 `iems_app_assemble`（`cmd/iems/main.c:90`，`cmd/iems/iems_app.c:394`）。`iems_node_create_in` 创建节点与 DataHub（`cmd/iems/iems_node.c:51`、`:78-97`），随后组装 WAL、快照、仲裁器、驱动运行时、编排器、SQLite、轮询、流引擎、北向、应用管理与 REST（`cmd/iems/iems_app.c:452-591`）。启动由 `iems_app_lifecycle.c:82` 负责。
 
 ### SmartBox
 
-SmartBox 直接调用共享组合根 `edge_composition_root_create_in`（`cmd/smart_box/main.c:42-43`），再挂北向、硬件 IO、WASM 调度器与外围轮询（`cmd/smart_box/main.c:50-66`）。它没有独立的节点抽象。
+SmartBox 直接调用共享组合根 `edge_composition_root_create_in`（`cmd/smart_box/main.c:43-44`），再挂北向、硬件 IO、WASM 调度器与外围轮询（`cmd/smart_box/main.c:52-68`）。它没有独立的节点抽象。
 
-共享组合根在 `modules/edge_bootstrap/src/edge_composition_root.c:107-227`。它注册 DataHub 后端、DMA 池、防腐层与端口适配器。DCU、IEMS、SmartBox 都经过它，但各自又补了一层装配。
+共享组合根在 `modules/edge_bootstrap/src/edge_composition_root.c:108-229`。它注册 DataHub 后端、DMA 池、防腐层与端口适配器。DCU、IEMS、SmartBox 都经过它，但各自又补了一层装配。
 
 ## 3. 配置
 
@@ -139,7 +139,7 @@ ctest --test-dir build --output-on-failure
 
 这些规则的方向正确。当前主要缺口是组合根职责过重：
 
-- 共享组合根自己 `calloc` DataHub（`modules/edge_bootstrap/src/edge_composition_root.c:112`），同时声称运行时零分配（`:221`）。
+- 共享组合根自己 `calloc` DataHub（`modules/edge_bootstrap/src/edge_composition_root.c:113`），同时声称运行时零分配（`:221`）。
 - 产品各自复制链接列表（`cmd/iems/CMakeLists.txt:152-174`、`cmd/smart_box/CMakeLists.txt:47-67`）。
 - DCU 在 `main` 里重复 IEMS 在 assembler 里做的编排器与 API 装配。
 
