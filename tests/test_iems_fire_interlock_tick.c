@@ -281,6 +281,7 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
     snprintf(ui, sizeof(ui), "%s/ui.sock", root);
     snprintf(north, sizeof(north), "%s/north.sock", root);
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
 
@@ -296,7 +297,6 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
         .shm_name = shm,
         .wal_path = wal,
         .snap_path = snap,
-        .rest_port = 19000 + (int)(getpid() % 1000),
         .ui_sock = ui,
         .north_sock = north,
         .config_dir = root,

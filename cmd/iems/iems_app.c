@@ -360,24 +360,18 @@ static int _assemble_observe(iems_app_t* app) {
     return 0;
 }
 
-/* REST API, appctl socket and the UI companion channel: the operator-facing
- * management plane. A REST bind failure aborts boot; the other two degrade. */
+/* The C product serves the management plane only over the local UDS.
+ * edge-webd owns every network-facing listener. */
 static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* cfg) {
-    int rest_port = (cfg && cfg->rest_port > 0) ? cfg->rest_port : 9091;
-    rest_limits_t rest_limits;
-    rest_limits_default(&rest_limits);
-    if (cfg && cfg->rest_bind) rest_limits.bind_addr = cfg->rest_bind;
     /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
     rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
-    app->rest_server = rest_server_create_in_ex(NULL, app->loop, app->svc, rest_port, &rest_limits,
-                                                &app->latest_value);
-    if (!app->rest_server) return -1;
 
-    const char* ctl_sock = getenv("EDGEC_APPCTL_SOCK");
-    if (!ctl_sock || !ctl_sock[0]) ctl_sock = "/tmp/edgeos_appctl.sock";
-    app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock);
+    const char* ctl_sock = getenv("EDGE_UDS_SOCK");
+    if (!ctl_sock || !ctl_sock[0]) ctl_sock = NULL;
+    app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock, "iems");
     if (!app->ctl_server) {
-        LOG_WARN(LOG_CAT_CORE, "appctl: management socket unavailable at %s", ctl_sock);
+        LOG_ERROR(LOG_CAT_CORE, "uds: management socket unavailable; boot aborted");
+        return -1;
     }
 
     const char* ui_path =
@@ -543,7 +537,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->app_mgr = iems_app_manager_create(loop, app->db_service, app->stream_eng,
                                            &app->app_mgr_mem);
     iems_control_port_init(&app->control, &app->control_ctx, app->app_mgr,
-                           app->stream_eng, app->db_service);
+                           app->stream_eng, app->db_service,
+                           iems_node_get_point_store(app->node));
     /* REST 下行写策略由组合根在这里注入；适配器只问端口。 */
     app->control_ctx.shadow_mode = app->exec_config.shadow_mode;
     app->control_ctx.rest_raw_io_enabled = cfg && cfg->rest_raw_io_enabled;

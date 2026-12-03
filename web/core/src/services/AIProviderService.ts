@@ -160,7 +160,9 @@ class AIProviderService {
   constructor(cfg: Partial<AIModelConfig> = {}) {
     this.config = reactive({ ...DEFAULT_AI_CONFIG, ...cfg });
     this.hydrateToolCache();
-    this.initMcpWsConnection();
+    // The standalone Ollama/MCP endpoints are opt-in. Without the runtime
+    // feature flag the service must not dial localhost behind the user's back.
+    if (aiCopilotEnabled()) this.initMcpWsConnection();
   }
 
   public getConfig(): AIModelConfig {
@@ -617,6 +619,13 @@ class AIProviderService {
 }
 
 // Global Singleton Instance & Reactive Composable
+export function aiCopilotEnabled(): boolean {
+  const env = (import.meta as any).env?.VITE_ENABLE_AI_COPILOT;
+  const runtime =
+    typeof window !== 'undefined' ? (window as any).__EDGEOS_FEATURES__?.aiCopilot : false;
+  return env === '1' || runtime === true;
+}
+
 export const aiProviderService = new AIProviderService();
 
 const isCopilotOpen = ref(false);

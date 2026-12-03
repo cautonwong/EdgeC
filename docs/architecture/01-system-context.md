@@ -37,12 +37,11 @@ IEMS 额外有一个应用进程模型：
 
 DCU 没有接入这条应用链路。
 
-Web UI 是静态资源，由产品安装到 `www/`。设备侧 HTTP 服务是手写的 libuv HTTP/1.1（`adapters/rest_api/src/rest_server.c:1104`、`:1187`）。开发态由 Vite 启动，并代理到 Node mock-server（`web/products/dcu/vite.config.ts:30-40`）。仓库内没有 systemd 单元；`docs/design/app-platform/11-process-topology.md:32-100` 描述的 systemd 监督属于目标态。
+Web UI 是静态资源，由唯一的 Go `edge-webd --www` 服务。产品进程只暴露本地 UDS 管理面：`adapters/rest_api/src/rest_uds_server.c` 提供 HTTP/1.1 over `AF_UNIX`，每个连接先做 `SO_PEERCRED` uid 校验，响应使用统一 JSON envelope。Go `edge-webd` 独占网络 HTTP/TLS、认证、RBAC、CSRF、静态 WebUI 与 WebSocket，并把查询/变更经 UDS 代理给产品。开发态仍可由 Vite 代理；验收 E2E 直连真实 `edge-webd` 与真实产品进程（`acceptance/run_webui.sh`）。仓库内没有 systemd 单元；`docs/design/app-platform/11-process-topology.md:32-100` 描述的 systemd 监督属于目标态。
 
-Go 代码是辅助面：
+Go 代码只有单一入口：
 
-- `go/cmd/edge-api-core` 读取 C DataHub 的共享内存，暴露 :8080 JSON API（`go/cmd/edge-api-core/main.go:623-629`）。
-- `go/cmd/edge-gateway` 是开发态反向代理，注册接口没有认证（`go/cmd/edge-gateway/main.go:44-49`、`:124`、`:320`）。
+- `go/cmd/edge-webd` 是唯一 Go 二进制：TLS/AuthN/RBAC/CSRF/静态 WebUI/WS，经 UDS 代理 C 产品；零 Go SHM（无 `go/pkg/shm`、无 `/dev/shm`）。
 
 ## 3. 运行时数据流
 

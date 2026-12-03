@@ -12,6 +12,8 @@ const STATE = path.resolve(process.cwd(), 'test-results/mock/iems-state.json');
 const PID_FILE = path.resolve(process.cwd(), 'test-results/mock/watchdog.pid');
 
 export default async function globalSetup(): Promise<void> {
+  // Real-stack runs have no mock state file and no watchdog.
+  if (process.env.EDGE_WEBUI_REAL === '1') return;
   mkdirSync(path.dirname(STATE), { recursive: true });
 
   const child = spawn(process.execPath, ['mock-server/watchdog.mjs', '--state', STATE], {

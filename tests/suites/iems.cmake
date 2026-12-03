@@ -77,9 +77,6 @@ target_include_directories(test_no_exec_filter PRIVATE ${CMAKE_SOURCE_DIR}/cmd/a
 add_edge_test(test_rest_apps test_rest_apps.c)
 target_link_libraries(test_rest_apps PRIVATE crypto_backend_test_support)
 
-add_edge_test(test_rest_limits test_rest_limits.c)
-
-add_edge_test(test_rest_boundaries test_rest_boundaries.c)
 
 add_edge_test(test_iems_business_engines test_iems_business_engines.c)
 target_include_directories(test_iems_business_engines PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
@@ -352,7 +349,6 @@ add_test(NAME test_scheduler COMMAND test_scheduler)
 add_executable(test_northbound_mqtt 
     test_northbound_mqtt.c
     mock_mqtt.c
-    mock_servers.c
 )
 target_link_libraries(test_northbound_mqtt PRIVATE 
     -Wl,--start-group

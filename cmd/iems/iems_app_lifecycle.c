@@ -226,10 +226,6 @@ void iems_app_destroy(iems_app_t *app) {
     iems_north_iec104_close(&app->north_iec104);
     rest_uds_server_stop(app->ctl_server);
     app->ctl_server = NULL;
-    if (app->rest_server) {
-        rest_server_destroy(app->rest_server);
-        app->rest_server = NULL;
-    }
     iems_tcp_link_close_all(app->wiring.link, IEMS_MAX_VBUS);
     uv_run(app->loop, UV_RUN_NOWAIT);
 

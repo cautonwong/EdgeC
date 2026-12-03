@@ -76,15 +76,21 @@ macro(add_edge_test TEST_NAME)
         ${CMAKE_SOURCE_DIR}/tests/support)
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 180)
+    # W1-03: every C test process can assemble an iems app, which now binds the
+    # local management UDS. Give each test its own writable path; a production
+    # deployment provisions /run/edgec instead.
+    set(EDGE_TEST_ENV "EDGE_UDS_SOCK=/tmp/edgec_test_${TEST_NAME}.sock")
     if(ENABLE_ASAN)
-        set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
+        list(APPEND EDGE_TEST_ENV "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
     endif()
     if(ENABLE_TSAN)
-        set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
+        list(APPEND EDGE_TEST_ENV "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
     endif()
     if(ENABLE_UBSAN)
-        set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
+        list(APPEND EDGE_TEST_ENV "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
     endif()
+    set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${EDGE_TEST_ENV}")
+    unset(EDGE_TEST_ENV)
 endmacro()
 
 # Shared AES-256-GCM backend for tests that exercise the encrypted secret store.

@@ -19,7 +19,7 @@ import UiButton from '../../ui/components/Button.vue';
 // 解析器全部塞进首屏 chunk（实测多出 ~45KB gzip），与 §6.8 的首屏预算直接冲突。
 const WebConsoleDrawer = defineAsyncComponent(() => import('../../components/console/WebConsoleDrawer.vue'));
 const AICopilotDrawer = defineAsyncComponent(() => import('../../components/ai/AICopilotDrawer.vue'));
-import { useAICopilot } from '../../services/AIProviderService';
+import { aiCopilotEnabled, useAICopilot } from '../../services/AIProviderService';
 
 const route = useRoute();
 const router = useRouter();
@@ -28,6 +28,7 @@ const session = useSessionStore();
 const capability = useCapabilityStore();
 const live = useLiveStore();
 
+const aiEnabled = aiCopilotEnabled();
 const { isCopilotOpen, toggleCopilot, openWithContext } = useAICopilot();
 const isConsoleOpen = ref(false);
 const mobileNavOpen = ref(false);
@@ -158,7 +159,7 @@ async function logout(): Promise<void> {
             {{ themeLabel }}
           </button>
           <span class="shell__live" :class="`shell__live--${live.state}`" :data-testid="'live-badge'">{{ liveLabel }}</span>
-          <UiButton variant="ghost" size="sm" data-testid="toggle-copilot" @click="openCopilotWithPageContext()">AI Copilot</UiButton>
+          <UiButton v-if="aiEnabled" variant="ghost" size="sm" data-testid="toggle-copilot" @click="openCopilotWithPageContext()">AI Copilot</UiButton>
           <UiButton
             variant="ghost"
             size="sm"
@@ -187,7 +188,7 @@ async function logout(): Promise<void> {
     </div>
 
     <WebConsoleDrawer v-model:isOpen="isConsoleOpen" />
-    <AICopilotDrawer />
+    <AICopilotDrawer v-if="aiEnabled" />
   </div>
 </template>
 

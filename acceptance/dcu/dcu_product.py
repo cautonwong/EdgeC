@@ -327,6 +327,8 @@ def main() -> int:
     ready.wait(5)
 
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "EDGEC_DATA_DIR": str(RUN_DIR)}
+    # W1-03: management plane is UDS-only; the caller may pin the socket path.
+    env["EDGE_UDS_SOCK"] = os.environ.get("EDGE_UDS_SOCK") or str(RUN_DIR / f"dcu_{args.port}.sock")
     # 台架固定 demo=1，且刻意不放进下面的转发白名单：外部 env 不能把它关掉。
     env["DCU_DEMO_MODE"] = "1"
 

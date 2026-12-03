@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+
 #include <cjson/cJSON.h>
 
 #include "app_repo_sqlite.h"
@@ -1371,12 +1372,15 @@ static const char *_control_write_denial(void *ctx_v, const char *endpoint) {
     return "write_disabled";
 }
 
+
 void iems_control_port_init(rest_control_port_t *port, iems_control_ctx_t *ctx,
-                            edge_app_mgr_t *mgr, stream_engine_t *engine, sqlite_svc_t *db) {
+                            edge_app_mgr_t *mgr, stream_engine_t *engine, sqlite_svc_t *db,
+                            point_store_t *store) {
     if (!port || !ctx) return;
     ctx->mgr = mgr;
     ctx->engine = engine;
     ctx->db = db;
+    ctx->store = store;
     ctx->app_runtime = NULL;
     ctx->shadow_mode = false;
     ctx->rest_raw_io_enabled = false;
@@ -1393,6 +1397,8 @@ void iems_control_port_init(rest_control_port_t *port, iems_control_ctx_t *ctx,
     port->ctx = ctx;
     port->control_write_denial = _control_write_denial;
     port->apps_json = _control_apps_json;
+    port->devices_json = iems_control_devices_json;
+    port->points_latest_json = iems_control_points_latest_json;
     port->time_status_json = _control_time_status_json;
     port->time_mark = _control_time_mark;
     port->start_app = _control_start_app;

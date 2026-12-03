@@ -33,9 +33,6 @@ typedef struct {
     const char *wal_path;
     const char *snap_path;
     const char *mqtt_url;
-    int rest_port;
-    // REST 管理面绑定地址;NULL = 127.0.0.1。由组合根从 EDGE_REST_BIND 读一次传进来。
-    const char *rest_bind;
     // 旧 /api/v1/apps/upload (raw wasm) 入口;默认 false,仅迁移期由
     // EDGE_REST_LEGACY_UPLOAD=1 显式开启。
     bool rest_legacy_upload;

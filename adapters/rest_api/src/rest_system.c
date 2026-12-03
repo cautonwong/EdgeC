@@ -30,6 +30,17 @@ static double _rest_uptime_sec(service_t *svc) {
                                          : 0.0;
 }
 
+char *rest_system_info(service_t *svc, const char *product) {
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "product_id", product ? product : "edgec");
+    cJSON_AddStringToObject(root, "display_name", product ? product : "EdgeC");
+    cJSON_AddStringToObject(root, "version", edge_get_version()->version_str);
+    cJSON_AddNumberToObject(root, "uptime", _rest_uptime_sec(svc));
+    char *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return out;
+}
+
 char *rest_system_health(service_t *svc) {
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "status", "ok");

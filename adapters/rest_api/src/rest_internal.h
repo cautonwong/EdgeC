@@ -21,6 +21,13 @@ void rest_system_mark_start(uv_loop_t *loop);
 /** Health route: process uptime, SDK version, and pool stats. */
 char *rest_system_health(service_t *svc);
 
+/** Product identity route: product id, display name, version and uptime. */
+char *rest_system_info(service_t *svc, const char *product);
+
+/** Dispatch the UDS route surface for one product (no envelope). */
+char *rest_dispatch_product(service_t *svc, const char *product, const char *method,
+                            const char *path, const char *body, int *status);
+
 /** Stats route: uptime proof plus DataHub, bus, and pipeline state. */
 char *rest_system_stats(service_t *svc);
 

@@ -1339,6 +1339,62 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_no_removed_products"),
         "arg_flag": "--root",
         "expect_bad": "REMOVED_PRODUCT_REINTRODUCED"
+    },
+    {
+        "guard_name": "check_management_plane.py (C TCP listener)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_tcp"),
+        "arg_flag": "--root",
+        "expect_bad": "MANAGEMENT_PLANE_TCP_LISTENER"
+    },
+    {
+        "guard_name": "check_management_plane.py (extra go command)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_cmd"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_CMD_NOT_CONSOLIDATED"
+    },
+    {
+        "guard_name": "check_management_plane.py (Go SHM)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_shm"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_SHM_REFERENCE"
+    },
+    {
+        "guard_name": "check_management_plane.py (macro alias)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_macro"),
+        "arg_flag": "--root",
+        "expect_bad": "MANAGEMENT_PLANE_TCP_LISTENER"
+    },
+    {
+        "guard_name": "check_management_plane.py (main package at go/cmd root)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_cmd_root"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_CMD_NOT_CONSOLIDATED"
+    },
+    {
+        "guard_name": "check_management_plane.py (runtime /dev/shm path)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_shm_runtime"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_SHM_REFERENCE"
+    },
+    {
+        "guard_name": "check_management_plane.py (pkg/shm subpackage)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_shm_v2"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_SHM_REFERENCE"
     }
 ]
 
@@ -2442,6 +2498,7 @@ def main():
         "check_head_tree_completeness.py",
         "check_no_edge_io_tombstones.py",
         "check_guard_path_independence.py",
+        "check_management_plane.py",
     ]:
         script_path = os.path.join(SCRIPTS_DIR, script_name)
         flag = "--file" if "dependencies" in script_name or "exemptions" in script_name else "--root"

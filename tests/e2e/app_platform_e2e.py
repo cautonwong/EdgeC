@@ -41,6 +41,10 @@ def appctl_json(appctl, sock, *args):
         raise Failure(f"appctl {' '.join(args)} returned non-json: {body or proc.stderr}")
     if proc.returncode != 0:
         raise Failure(f"appctl {' '.join(args)} failed: {body}")
+    # W1-03 canonical envelope: the CLI prints the transport wrapper, callers
+    # want the product payload.
+    if isinstance(payload, dict) and "data" in payload and "request_id" in payload:
+        return payload["data"]
     return payload
 
 
@@ -150,7 +154,7 @@ def main():
             EDGE_DB_PATH=str(root / "iems.db"),
             EDGE_SHM_NAME=shm_name,
             EDGEC_APPCTL_SOCK=str(root / "appctl.sock"),
-            EDGE_REST_PORT=str(free_port()),
+            EDGE_UDS_SOCK=str(root / "appctl.sock"),
             EDGE_APPS_DIR=str(root / "apps"),
             EDGEC_REGISTRY_DIR=str(root / "registry"),
             OMNIS_BUS_0_DEV=str(root / "vbus0.sock"),

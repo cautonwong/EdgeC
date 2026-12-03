@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "edgeos/edge_eapp.h"
+#include "point_store.h"
 #include "rest_control_port.h"
 
 typedef struct uv_loop_s uv_loop_t;
@@ -36,6 +37,7 @@ typedef struct {
     edge_app_mgr_t *mgr;
     stream_engine_t *engine;
     sqlite_svc_t *db;
+    point_store_t *store; /**< process-private latest values; NULL disables /points/latest */
     iems_app_runtime_t *app_runtime;
     iems_registry_consumer_t consumers[IEMS_REGISTRY_CONSUMERS_MAX];
     size_t consumer_count;
@@ -60,7 +62,12 @@ edge_app_mgr_t *iems_app_manager_create(uv_loop_t *loop, sqlite_svc_t *db,
                                         stream_engine_t *engine, void **storage_out);
 void iems_app_manager_destroy(edge_app_mgr_t *mgr, void *storage);
 
+/** Read-only management-plane ports implemented in iems_control_points.c. */
+char *iems_control_devices_json(void *ctx);
+char *iems_control_points_latest_json(void *ctx, const char *handles_csv);
+
 void iems_control_port_init(rest_control_port_t *port, iems_control_ctx_t *ctx,
-                            edge_app_mgr_t *mgr, stream_engine_t *engine, sqlite_svc_t *db);
+                            edge_app_mgr_t *mgr, stream_engine_t *engine, sqlite_svc_t *db,
+                            point_store_t *store);
 
 #endif /* IEMS_APP_MANAGER_ADAPTER_H */

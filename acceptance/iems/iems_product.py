@@ -688,6 +688,9 @@ def main() -> int:
         "EDGE_WAL_PATH": str(RUN_DIR / "wal.log"),
         "EDGE_SNAP_PATH": str(RUN_DIR / "snapshot.bin"),
         "EDGE_SHM_NAME": f"/iems_acceptance_{args.port}",
+        # W1-03: the product serves only a local UDS; the default path lives
+        # under RUN_DIR unless the caller pins one.
+        "EDGE_UDS_SOCK": os.environ.get("EDGE_UDS_SOCK") or str(RUN_DIR / f"iems_{args.port}.sock"),
         "OMNIS_BUS_0_DEV": bus_dev,
         # 北向从站路径：外部显式给了就用外部的（acceptance/run.sh 按任务隔离），
         # 否则用台架缺省（= RUN_DIR/north.sock，跟着 IEMS_RUN_DIR 走）。

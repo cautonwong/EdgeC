@@ -29,6 +29,7 @@ add_library(iems_app_lib STATIC
     iems_lc_user_cfg.c
     iems_wal_start.c
     iems_app_manager_adapter.c
+    iems_control_points.c
     iems_app_runtime.c
     iems_app_host_ports.c
     iems_pressure_adapter.c

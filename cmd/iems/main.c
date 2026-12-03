@@ -60,9 +60,7 @@ int main(int argc, char* argv[]) {
     if (north_sock && !north_sock[0]) north_sock = NULL;  // 空串当没设,别把空路径传下去
     const char* ui_sock = getenv("IEMS_UI_SOCK");
     if (ui_sock && !ui_sock[0]) ui_sock = NULL;
-    // EDGE_REST_BIND: 管理面绑定地址,缺省 127.0.0.1;EDGE_REST_LEGACY_UPLOAD=1 仅在迁移期重开旧上传入口
-    const char* rest_bind = getenv("EDGE_REST_BIND");
-    if (rest_bind && !rest_bind[0]) rest_bind = NULL;
+    // EDGE_REST_LEGACY_UPLOAD=1 仅在迁移期重开旧上传入口（UDS 管理面）。
     const char* rest_legacy = getenv("EDGE_REST_LEGACY_UPLOAD");
     // IEMS_REST_RAW_IO=1 显式重开 REST 原始帧写入口;默认关闭,影子模式下仍拒绝
     bool rest_raw_io_enabled = false;
@@ -81,8 +79,6 @@ int main(int argc, char* argv[]) {
         .wal_path = getenv("EDGE_WAL_PATH"),
         .snap_path = getenv("EDGE_SNAP_PATH"),
         .mqtt_url = getenv("MQTT_BROKER"),
-        .rest_port = getenv("EDGE_REST_PORT") ? atoi(getenv("EDGE_REST_PORT")) : 9091,
-        .rest_bind = rest_bind,
         .rest_legacy_upload = rest_legacy && atoi(rest_legacy) != 0,
         .north_sock = north_sock,
         .ui_sock = ui_sock,

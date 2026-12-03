@@ -76,15 +76,14 @@ SnF 的送达判定是整批确认。适配器读取 `telemetry WHERE synced=0`�
 
 ## 4. 其他北向面
 
-设备侧还有三个非协议北向面：
+设备侧只有两个非协议北向面：
 
 | 面 | 入口 | 身份 |
 |---|---|---|
-| 设备 REST | `adapters/rest_api/src/rest_server.c:879-957` | 无认证、无会话、无 CSRF |
-| UDS appctl | `adapters/rest_api/src/rest_uds_server.c:56`、`:183` | 仅 uid 白名单 |
-| 静态 Web | `adapters/rest_api/src/web_server.c:131`、`:142` | 只读 GET |
+| 产品 UDS RPC | `adapters/rest_api/src/rest_uds_server.c` | `SO_PEERCRED`：`geteuid()` + `EDGE_ALLOWED_PEER_UIDS`，读取请求体前拒绝 |
+| `edge-webd` 网络面 | `go/cmd/edge-webd` | TLS + 会话 Cookie + RBAC + CSRF；经 UDS 代理到产品 |
 
-Go sidecar `edge-api-core` 也想读 DataHub，但当前 C 与 Go 的共享内存 ABI 不一致，读不到数据（见 03 与 D-10）。Web 的 OpenAPI 多数路径由 Node mock-server 实现，不是设备实现；设备侧只有少数真实路由（见 07 与 D-31）。
+C 产品不绑定任何网络 HTTP 端口（`ci/scripts/check_management_plane.py` 强制）。`edge-webd` 是唯一网络管理面；OpenAPI 只登记真实实现的 19 个操作（`web/openapi/core.yaml`），不再把 Node mock-server 的路径宣称为设备能力。
 
 ## 5. 不变量与缺口
 

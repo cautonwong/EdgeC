@@ -110,6 +110,7 @@ static int setup(void **state) {
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
     assert_int_equal(unsetenv("OMNIS_BUS_0_DEV"), 0);
@@ -124,6 +125,7 @@ static int teardown(void **state) {
 
 static iems_app_t *assemble_app(uv_loop_t *loop, const char *tag, const char *shm,
                                 int rest_port) {
+    (void)rest_port;
     char db[300], wal[300], snap[300], ui[300], north[300];
     snprintf(db, sizeof(db), "%s/%s.db", g_root, tag);
     snprintf(wal, sizeof(wal), "%s/%s_wal.log", g_root, tag);
@@ -135,7 +137,6 @@ static iems_app_t *assemble_app(uv_loop_t *loop, const char *tag, const char *sh
         .shm_name = shm,
         .wal_path = wal,
         .snap_path = snap,
-        .rest_port = rest_port,
         .ui_sock = ui,
         .north_sock = north,
         .config_dir = g_root,
@@ -253,15 +254,16 @@ static void test_a4_boot_failure_leaves_no_handles(void **state) {
 
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
-    uv_tcp_t blocker;
-    assert_int_equal(uv_tcp_init(&loop, &blocker), 0);
-    struct sockaddr_in addr;
-    assert_int_equal(uv_ip4_addr("127.0.0.1", 19303, &addr), 0);
-    assert_int_equal(uv_tcp_bind(&blocker, (const struct sockaddr *)&addr, 0), 0);
-    assert_int_equal(uv_listen((uv_stream_t *)&blocker, 8, NULL), 0);
+
+    /* Force the management-plane bind to fail: a directory at the socket path
+     * makes unlink+bind impossible, exactly like an unwritable /run/edgec. */
+    const char *sock = getenv("EDGE_UDS_SOCK");
+    if (!sock || !sock[0]) sock = "/tmp/edgec_test_a4.sock";
+    remove(sock);
+    assert_int_equal(mkdir(sock, 0700), 0);
 
     assert_null(assemble_app(&loop, "a4", shm, 19303));
-    uv_close((uv_handle_t *)&blocker, NULL);
+    assert_int_equal(rmdir(sock), 0);
     for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
     assert_loop_closable(&loop);
 
@@ -538,7 +540,9 @@ static void test_a20_rest_client_closing_inloop_destroy(void **state) {
     iems_app_t *app = assemble_app(&loop, "a20", shm, 19321);
     assert_non_null(app);
 
-    int fd = connect_tcp_loopback(19321);
+    const char *sock = getenv("EDGE_UDS_SOCK");
+    assert_non_null(sock);
+    int fd = connect_unix_loopback(sock);
     assert_true(fd >= 0);
     run_loop_now(&loop, 5);
     const char *partial = "GET /api/v1/health HTTP/1.1\r\nHost: x\r\n";

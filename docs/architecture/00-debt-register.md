@@ -14,7 +14,7 @@
 |---|---|---|
 | D-49 | 【部分完成/风险接受 2026-11-30】仓库历史仍含 PEM 私钥；工作树已清理、PEM 门禁已加 | operator 决定不做历史重写与签名轮换，接受当前状态 |
 | D-51 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】消防三级倒计时 2026-11-30 已修；产品 100ms timer 接线 tick，任一有效险情同拍置 `is_pcs_emergency_stop`，不置 gas/breaker/damper/fan | B1 点表未到前无真实消防输入；trip 仅标志位、无执行器，现场仍依赖独立消防主机 |
-| D-31 | 设备 REST 无身份，OpenAPI 多数路径只有 mock 实现 | 安全与契约同时失真，前端绿灯不代表设备可用 |
+| D-31 | 【已修复 2026-12-04，W1-03】C 产品只暴露本地 UDS RPC，网络管理面收敛到单一 `edge-webd`；OpenAPI 只登记真实实现 | 安全与契约一致，前端 E2E 直连真实栈 |
 | D-33 | 【决策已定 2026-11-30】应用平台半成品，目标产品为 DCU 与 IEMS 双产品 | 投入方向已定（双产品）；实现（注册表事务、ABI、双产品接线）待推进 |
 | D-44 | 产品域部分未接线或演示态 | 质量证据覆盖的是产品不运行的代码 |
 | D-07 | 死目标与演示物进入交付 | 交付面与构建时间被无价值代码占用 |
@@ -84,13 +84,13 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-31 | blocker | 设备 REST 无认证、会话、CSRF、TLS；OpenAPI 50 路径多数只有 mock 实现。设备侧有 `system/time`、`actor/set`、`io/raw` 等真实路由 | `adapters/rest_api/src/rest_server.c:879-957`；`web/openapi/core.yaml`；`web/mock-server/server.mjs` | 设备管理面裸露；前端绿灯不代表设备可用 |
-| D-32 | high | 三套响应 envelope；五个 API 面（C REST、UDS、Go edge-api、mock、静态） | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` | 客户端要写多套适配 |
+| D-31 | 已修复 2026-12-04，W1-03 | 设备 REST 已删除：C 产品只暴露本地 UDS RPC（`SO_PEERCRED`），网络 HTTP/TLS/AuthN/RBAC/CSRF 全部收敛到单一 Go `edge-webd`；OpenAPI 只登记真实实现的 19 个操作 | `adapters/rest_api/src/rest_uds_server.c`；`go/cmd/edge-webd`；`web/openapi/core.yaml`；`ci/scripts/check_management_plane.py` | 设备管理面不再裸露；前端 E2E 直连真实栈 |
+| D-32 | 已修复 2026-12-04，W1-03 | 单一 canonical envelope（成功 `{data,request_id}`，错误 `{code,message,details,request_id}`）贯穿 C UDS 与 `edge-webd` | `adapters/rest_api/src/rest_uds_server.c`；`go/cmd/edge-webd/server.go`；`web/core/src/sdk/http.ts` | 客户端只写一套适配 |
 | D-33 | blocker | 【决策已定 2026-11-30：DCU 与 IEMS 都是目标产品（operator，ADR-0012 决策 1 已修订）；实现待推进】应用平台半成品：原设计只把 DCU 定为 P0，代码只在 IEMS；注册表事务非原子；ABI 无协商 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` | 投入方向已定（双产品）；实现仍待推进，继续建仍会放大返工 |
 | D-34 | high | 【已修复 2026-12-03，W0-02：删除 `edge_stream` 重复 WASM 运行时与独立 `edge_mcp_server`】`cmd/app-host` 为仓库唯一 WASM 运行时 | `cmd/app-host/main.c:219` | 单 ABI 与错误模型 |
-| D-35 | medium | Go 网关注册无认证；`p2p`、`twin`、`webrtc`、`logger` 无命令行导入者 | `go/cmd/edge-gateway/main.go:44-53`、`:128`、`:320`；`go/internal/` | 开发件进入生产代码树 |
-| D-36 | medium | Web 依赖声明与安装版本不一致；core 缺 `tsconfig.json`（不存在） | `web/core/package.json:12-16` | 构建不可复现 |
-| D-27 | high | 前端 E2E 只证明 mock-server | `web/playwright.config.ts:13-24`；`web/mock-server/server.mjs` | 设备侧 API 回归无覆盖 |
+| D-35 | 已修复 2026-12-04，W1-03 | 全部遗留 Go 命令与 `p2p`/`twin`/`webrtc`/`logger`、`pkg/shm` 已删除；`go/cmd/` 只有 `edge-webd` | `go/cmd/edge-webd`；`ci/scripts/check_management_plane.py` | 单一 Go 二进制，零 SHM |
+| D-36 | 已修复 2026-12-04，W1-03 | core 依赖范围已对齐 lockfile，补齐 `web/core/tsconfig.json`，`npm ci && npm run build` 通过 | `web/core/package.json`；`web/core/tsconfig.json`；`web/package-lock.json` | 构建可复现 |
+| D-27 | 已修复 2026-12-04，W1-03 | `acceptance/run_webui.sh` 起真实 `iems`/`dcu` + 真实 `edge-webd`，Playwright 直连真实栈；CI 验收不再启动 `web/mock-server` | `acceptance/run_webui.sh`；`web/playwright.config.ts`；`web/tests/e2e/real_stack.spec.ts` | 设备侧 API 有真实回归 |
 
 ## 9. 质量与治理
 

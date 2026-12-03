@@ -19,6 +19,19 @@ typedef struct {
     /** Malloc'd JSON array of installed apps; caller frees. */
     char *(*apps_json)(void *ctx);
 
+    /**
+     * Malloc'd JSON array of the product's real device inventory; caller frees.
+     * NULL when the product has no inventory source.
+     */
+    char *(*devices_json)(void *ctx);
+
+    /**
+     * Batch point-store read. handles_csv is a validated comma-separated list
+     * of point handles. Returns a malloc'd JSON object with an "items" array;
+     * caller frees. NULL when the product has no point store.
+     */
+    char *(*points_latest_json)(void *ctx, const char *handles_csv);
+
     /** Malloc'd JSON with the clock trust state; NULL when unavailable. */
     char *(*time_status_json)(void *ctx);
 
