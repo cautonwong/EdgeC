@@ -671,6 +671,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_datahub_shadow_boundary.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_datahub_shadow_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_datahub_shadow_boundary"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_datahub_shadow_boundary"),
+        "arg_flag": "--root",
+        "expect_bad": "DATAHUB_SHADOW_BOUNDARY"
+    },
+    {
         "guard_name": "check_open_closed_plugins.py",
         "script": os.path.join(SCRIPTS_DIR, "check_open_closed_plugins.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_open_closed"),
@@ -2292,6 +2300,7 @@ def main():
         "check_plane_isolation.py",
         "check_protocol_id_isolation.py",
         "check_public_uv_boundary.py",
+        "check_datahub_shadow_boundary.py",
         "check_architecture_graph.py",
         "check_app_isolation.py",
         "check_caller_allocated_storage.py",
