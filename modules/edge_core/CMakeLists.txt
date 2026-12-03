@@ -5,7 +5,6 @@ add_library(edge_core STATIC
     src/shmring.c
     src/datahub.c
     src/datahub_shm.c
-    src/datahub_router.c
     src/arbiter.c
     src/edge_params.c
     src/edge_os_zephyr.c
@@ -18,19 +17,12 @@ add_library(edge_core STATIC
     src/device_twin.c
     src/wasm_host_bridge.c
     src/edge_sched_deadline.c
-    src/edge_pcp_mutex.c
-    src/edge_edf_scheduler.c
-    src/edge_rms_scheduler.c
     src/edge_cpu_affinity.c
     src/edge_prio_booster.c
     src/edge_coop_guard.c
-    src/edge_mixed_criticality.c
     src/edge_fd_ipc.c
-    src/edge_tmr_voter.c
     src/edge_ebpf_telemetry.c
-    src/edge_thermal_scheduler.c
     src/edge_amp_ipc.c
-    src/edge_swarm_offload.c
     src/edge_periodic_clock.c
 )
 

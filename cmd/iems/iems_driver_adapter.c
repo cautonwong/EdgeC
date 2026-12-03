@@ -590,10 +590,6 @@ const edge_tag_meta_t *iems_get_tag_meta(uint32_t tag_id) {
     return NULL;
 }
 
-const edge_tag_meta_t *contract_tag_get_meta(edge_tag_id_t tag_id) {
-    return iems_get_tag_meta((uint32_t)tag_id);
-}
-
 int edge_tag_get_compact_index(uint32_t tag_id) {
     return iems_tag_map_fn(tag_id, 0);
 }

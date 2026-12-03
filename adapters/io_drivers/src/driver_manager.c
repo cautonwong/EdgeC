@@ -50,8 +50,6 @@ struct driver_manager_s {
 _Static_assert(sizeof(struct driver_manager_s) <= sizeof(driver_manager_storage_t),
                "driver_manager_s size exceeds driver_manager_storage_t");
 
-static driver_inst_slot_t g_fallback_inst_slots[MAX_DRIVER_INSTANCES];
-
 static edge_driver_ctx_t *_session_create(void *ctx, const char *protocol, uint32_t device_id) {
     return driver_instance_create((driver_manager_t *)ctx, protocol, device_id);
 }
@@ -203,14 +201,6 @@ edge_driver_ctx_t *driver_instance_create(driver_manager_t *mgr, const char *pro
         for (int i = 0; i < MAX_DRIVER_INSTANCES; i++) {
             if (!mgr->inst_slots[i].in_use) {
                 slot = &mgr->inst_slots[i];
-                break;
-            }
-        }
-    }
-    if (!slot) {
-        for (int i = 0; i < MAX_DRIVER_INSTANCES; i++) {
-            if (!g_fallback_inst_slots[i].in_use) {
-                slot = &g_fallback_inst_slots[i];
                 break;
             }
         }

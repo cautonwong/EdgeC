@@ -27,11 +27,6 @@ struct datahub_s {
     bool shadow_owner;
     char shadow_shm_name[256];
 
-    // --- [Dynamic Chunking & Hot Schema] ---
-    atomic_uintptr_t active_schema; /**< 原子动态契约指针 (schema_version_t*) */
-    datahub_chunk_t chunks[16];      /**< 动态分块内存映射表 */
-    uint32_t chunk_count;
-
     datahub_tag_map_cb map_fn;
     datahub_tag_map_cb_v2 map_fn_v2; // [Nexus-Pro] 支持实例感知的寻址
     datahub_wakeup_filter_cb wakeup_fn;  // [注入] 唤醒过滤器

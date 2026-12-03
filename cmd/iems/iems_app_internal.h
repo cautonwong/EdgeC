@@ -31,6 +31,7 @@
 #include "iems_strategy_host.h"
 #include "iems_ui_channel.h"
 #include "north_driver_adapter.h"
+#include "north_source_datahub_adapter.h"
 #include "northbound_mgr.h"
 #include "rest_control_port.h"
 #include "rest_server.h"
@@ -53,6 +54,7 @@ struct iems_app_s {
     snf_store_port_t snf_store;
     stream_engine_t* stream_eng;
     northbound_mgr_t* north;
+    north_source_datahub_ctx_t nb_source_ctx;
     north_driver_adapter_storage_t north_driver_storage;
     iems_north_ctx_t north_adapter;
     sqlite_svc_t* db_service;

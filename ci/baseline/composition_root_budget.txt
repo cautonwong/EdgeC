@@ -21,7 +21,9 @@
 # 2026-12-03: DataHub latest-value port wiring in composition roots (include +
 # port construction + pass-through; the bridge implementation stays in
 # adapters/datahub_bridges and does not live in the roots).
-cmd/dcu/dcu_north_adapter.c|206
+# 2026-12-03 W1-02a: dcu_north_adapter.c 206 -> 207; caller-owned ctx replaces the
+# datahub_bridges g_hub_notify global (one static line, same wiring call).
+cmd/dcu/dcu_north_adapter.c|207
 cmd/dcu/dcu_bus_adapter.c|43
 # 2026-12-03 W1-01 Decision A3: roots bind the concrete zlog sink (+5 each:
 # include, placement comment, create, bind). The sink left foundation; the root

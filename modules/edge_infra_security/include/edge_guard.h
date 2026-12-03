@@ -8,6 +8,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "contract_data_types.h"
 #include "edge_request.h"
 #include "arbiter_types.h" // Add for cmd_msg_t
 
@@ -44,6 +45,12 @@ int dpi_engine_init_in(edge_guard_dpi_storage_t *storage);
  * @brief 初始化 DPI 校验引擎 (兼容单例)
  */
 int dpi_engine_init(void);
+
+/**
+ * @brief 注入点表元数据查询 (DPI 量程/变化率检查的唯一来源)
+ */
+typedef const edge_tag_meta_t *(*edge_guard_meta_lookup_fn)(uint32_t tag_id);
+int dpi_engine_set_meta_lookup(edge_guard_meta_lookup_fn lookup);
 
 /**
  * @brief 校验写入指令 (Master 模式下发)

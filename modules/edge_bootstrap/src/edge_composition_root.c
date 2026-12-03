@@ -24,6 +24,7 @@ struct edge_composition_container {
     dma_buf_pool_t *mem_pool;
     edge_anti_corruption_engine_t *acl_engine;
     edge_consumer_ports_t ports;
+    edge_datahub_port_storage_t datahub_adapter_storage;
     edge_composition_metrics_t metrics;
     pthread_mutex_t lock;
     bool initialized;
@@ -143,15 +144,6 @@ static int _init_container_resources(edge_composition_container_t *container, co
     LOG_WARN(LOG_CAT_CORE, "DDS backend not compiled in; DATAHUB_BACKEND_DDS unavailable");
 #endif
 
-#if defined(EDGE_HAVE_MQTT_BACKEND)
-    {
-        extern const datahub_ops_t g_datahub_mqtt_ops;
-        datahub_register_backend(DATAHUB_BACKEND_MQTT, &g_datahub_mqtt_ops);
-    }
-#else
-    LOG_WARN(LOG_CAT_CORE, "MQTT backend not compiled in; DATAHUB_BACKEND_MQTT unavailable");
-#endif
-
     /* Degrade instead of failing the whole node when the requested backend is absent */
     if (backend != DATAHUB_BACKEND_SHM && !datahub_get_backend(backend)) {
         LOG_WARN(LOG_CAT_CORE, "DataHub backend %d unavailable, falling back to SHM", (int)backend);
@@ -203,7 +195,8 @@ static int _init_container_resources(edge_composition_container_t *container, co
 
     /* 4. Wire Providers to Consumer Ports (Glue Layer) */
     edge_port_adapter_from_datahub(&container->ports.reader, &container->ports.writer,
-                                   container->hub, edge_latest_value_port(container->hub));
+                                   container->hub, edge_latest_value_port(container->hub),
+                                   &container->datahub_adapter_storage);
     edge_port_adapter_from_system_clock(&container->ports.clock);
     if (container->mem_pool) {
         edge_port_adapter_from_dma_pool(&container->ports.memory, container->mem_pool);

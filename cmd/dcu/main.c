@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
     }
     dcu_node_config_t node_cfg = {.product_name = "DCU",
                                   .db_path = db_abs_path,
-                                  .datahub_capacity = 32768,
+                                  .datahub_capacity = DCU_SHADOW_CAPACITY,
                                   .poll_interval_ms = 5000,
                                   .source_ops = src_ops};
     if (_create_dcu_node(loop, &node_cfg) != 0) {

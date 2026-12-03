@@ -50,22 +50,6 @@ typedef struct {
     size_t len;
 } datahub_ref_t;
 
-typedef struct {
-    uint32_t chunk_id;
-    int fd;
-    pipe_msg_t *ptr;
-    size_t size;
-    uint32_t capacity;
-} datahub_chunk_t;
-
-typedef struct {
-    uint32_t version;
-    uint32_t chunk_count;
-    datahub_chunk_t chunks[16];
-    uint32_t *tag_to_index_map;
-    uint32_t tag_count;
-} schema_version_t;
-
 #define DATAHUB_MAX_SUBSCRIBERS 64
 #define EDGE_DEVICE_ANY 0xFFFFFFFF
 
@@ -120,16 +104,6 @@ int datahub_init_with_config(datahub_t *hub, uv_loop_t *loop, const datahub_conf
                              const edge_tag_meta_t *metadata, uint32_t metadata_len,
                              struct net_buf_pool *io_pool, datahub_tag_map_cb map_fn,
                              datahub_wakeup_filter_cb wakeup_fn);
-
-/**
- * @brief [Nexus] 从契约自动初始化 DataHub
- * @param hub DataHub 实例
- * @param loop libuv 事件循环
- * @param contract 契约句柄
- * @param io_pool IO 内存池引用
- */
-int datahub_init_from_contract(datahub_t *hub, uv_loop_t *loop, const edge_contract_t *contract,
-                               struct net_buf_pool *io_pool);
 
 int datahub_init_from_fd(datahub_t *hub, uv_loop_t *loop, int ring_fd, size_t ring_size,
                          int shadow_fd, size_t shadow_size, uint32_t compact_capacity,
@@ -235,16 +209,6 @@ int datahub_start_compaction(datahub_t *hub, uint64_t interval_ms, const char *s
  */
 int datahub_compact_now(datahub_t *hub);
 
-/**
- * @brief [V2 Evolution] 动态分配扩展 Chunk 内存物理切片
- */
-int datahub_allocate_chunk(datahub_t *hub, uint32_t additional_capacity, datahub_chunk_t *out_chunk);
-
-/**
- * @brief [V2 Evolution] 执行契约 Schema CAS 无锁热切换
- */
-int datahub_switch_schema(datahub_t *hub, schema_version_t *new_schema);
-
 // 监听器管理 (由 StreamEngine 等使用)
 int datahub_add_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx);
 int datahub_remove_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx);
@@ -270,12 +234,6 @@ uv_loop_t *datahub_get_loop(datahub_t *hub);
 
 /** @brief Install the instance-aware tag mapper after init (#413). */
 void datahub_set_tag_mapper_v2(datahub_t *hub, datahub_tag_map_cb_v2 map_fn_v2);
-
-/**
- * @brief [KubeEdge DeviceTwin Pattern] 设备影子状态对齐与冲突校验
- * @return 0=状态对齐 (In-Sync), 1=存在偏差 (State Mismatch)
- */
-int datahub_devicetwin_reconcile(datahub_t *hub, uint32_t desired_tag_id, uint32_t reported_tag_id, double tolerance);
 
 /**
  * @brief [Eclipse Zenoh-Pico Pattern] 瞬时 Tag 快照 Query-Reply 查询

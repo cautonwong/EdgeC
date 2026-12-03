@@ -180,3 +180,20 @@ modules/edge_core/include/edge_os_port.h      # ARCH-UV-01
 modules/edge_core/include/datahub.h            # W1-01 ARCH-UV-01 wakeup port
 modules/edge_core/src/datahub.c                # W1-01 ARCH-UV-01 wakeup port
 modules/edge_core/src/datahub_priv.h           # W1-01 ARCH-UV-01 wakeup port
+
+# W1-02a / D-12, D-13, D-17, D-30, D-59 (2026-12-03) - delete dead DataHub
+# backends, dead V2 APIs, contract remnants and unwired edge_core schedulers.
+# The guard matches the diff path, so deleted files still need an entry.
+modules/edge_core/include/datahub_mqtt.h           # W1-02a D-12
+modules/edge_core/include/edge_edf_scheduler.h     # W1-02a D-59
+modules/edge_core/src/edge_edf_scheduler.c         # W1-02a D-59
+modules/edge_core/include/edge_rms_scheduler.h     # W1-02a D-59
+modules/edge_core/src/edge_rms_scheduler.c         # W1-02a D-59
+modules/edge_core/include/edge_pcp_mutex.h         # W1-02a D-59
+modules/edge_core/include/edge_mixed_criticality.h # W1-02a D-59
+modules/edge_core/src/edge_mixed_criticality.c     # W1-02a D-59
+modules/edge_core/include/edge_swarm_offload.h     # W1-02a D-59
+modules/edge_core/include/edge_thermal_scheduler.h # W1-02a D-59
+modules/edge_core/src/edge_thermal_scheduler.c     # W1-02a D-59
+modules/edge_core/include/edge_tmr_voter.h         # W1-02a D-59
+modules/edge_core/src/edge_tmr_voter.c             # W1-02a D-59

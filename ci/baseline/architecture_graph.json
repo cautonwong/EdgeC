@@ -136,7 +136,7 @@
     {
       "from_component": "edge_infra",
       "to_component": "edge_core",
-      "reason": "edge_infra includes edge_core's datahub_ops.h, datahub_dds.h, datahub_mqtt.h and shmring.h to implement telemetry storage and bus backends.",
+      "reason": "edge_infra includes edge_core's datahub_ops.h, datahub_dds.h and shmring.h to implement telemetry storage and the DDS bus backend.",
       "sources": [
         "plane_isolation"
       ],
@@ -688,16 +688,12 @@
       "reason": "Northbound adapter owns its protocol driver instance; not a second product lifecycle root."
     },
     {
-      "path": "adapters/datahub_bridges/src/stream_bus_datahub_adapter.c",
-      "reason": "DataHub bridge owns the stream-engine-to-bus adapter, not a product lifecycle root."
+      "path": "adapters/datahub_bridges/src/datahub_write_bridge.c",
+      "reason": "DataHub bridge owns the stream-engine-to-bus adapter and bus convenience factories, not a product lifecycle root."
     },
     {
       "path": "modules/edge_session/src/session_manager.c",
       "reason": "Session manager owns per-device driver instances; wiring adapter for the bus."
-    },
-    {
-      "path": "adapters/datahub_bridges/src/bus_datahub_adapter.c",
-      "reason": "DataHub-backed bus convenience factory; the adapter owns the port."
     }
   ],
   "known_skips": [

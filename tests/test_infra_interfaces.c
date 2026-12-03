@@ -13,7 +13,6 @@
 #include <uv.h>
 
 #include "datahub_dds.h"
-#include "datahub_mqtt.h"
 #include "datahub_ops.h"
 #include "shmring.h"
 #include "sqlite_service.h"
@@ -437,12 +436,6 @@ static void test_datahub_bus_drivers(void) {
     assert(g_datahub_dds_ops.write_shadow != NULL);
     assert(g_datahub_dds_ops.destroy != NULL);
 
-    /* 2. MQTT Driver VTable */
-    assert(g_datahub_mqtt_ops.init != NULL);
-    assert(g_datahub_mqtt_ops.publish != NULL);
-    assert(g_datahub_mqtt_ops.read_shadow != NULL);
-    assert(g_datahub_mqtt_ops.write_shadow != NULL);
-    assert(g_datahub_mqtt_ops.destroy != NULL);
 
     /* 3. DataHub instance with DDS ops */
     datahub_t dds_hub = {0};

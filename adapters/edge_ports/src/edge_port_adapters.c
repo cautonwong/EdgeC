@@ -20,12 +20,15 @@
 /* DataHub Glue Adapter Implementation                                        */
 /* -------------------------------------------------------------------------- */
 
-typedef struct {
+typedef struct datahub_adapter_ctx_s {
     datahub_t *hub;
     edge_latest_value_port_t latest_value;
     uint64_t total_reads;
     uint64_t total_writes;
 } datahub_adapter_ctx_t;
+
+_Static_assert(sizeof(struct datahub_adapter_ctx_s) <= sizeof(edge_datahub_port_storage_t),
+               "datahub_adapter_ctx_s exceeds edge_datahub_port_storage_t");
 
 static int datahub_adapter_read_tag(void *ctx, uint32_t tag_id, double *out_val, uint64_t *out_ts_us) {
     if (!ctx || !out_val) return -1;
@@ -82,27 +85,28 @@ static int datahub_adapter_write_batch(void *ctx, const uint32_t *tag_ids, const
     return 0;
 }
 
-static datahub_adapter_ctx_t s_default_datahub_ad = {0};
-
 int edge_port_adapter_from_datahub(edge_reader_port_t *out_reader,
                                   edge_writer_port_t *out_writer,
                                   datahub_t *hub,
-                                  edge_latest_value_port_t latest_value) {
-    if (!hub) return -1;
+                                  edge_latest_value_port_t latest_value,
+                                  edge_datahub_port_storage_t *storage) {
+    if (!hub || !storage) return -1;
 
-    s_default_datahub_ad.hub = hub;
-    s_default_datahub_ad.latest_value = latest_value;
+    datahub_adapter_ctx_t *ad = (datahub_adapter_ctx_t *)storage->raw;
+    memset(ad, 0, sizeof(*ad));
+    ad->hub = hub;
+    ad->latest_value = latest_value;
 
     if (out_reader) {
         out_reader->read_tag = datahub_adapter_read_tag;
         out_reader->read_batch = datahub_adapter_read_batch;
-        out_reader->ctx = &s_default_datahub_ad;
+        out_reader->ctx = ad;
     }
 
     if (out_writer) {
         out_writer->write_tag = datahub_adapter_write_tag;
         out_writer->write_batch = datahub_adapter_write_batch;
-        out_writer->ctx = &s_default_datahub_ad;
+        out_writer->ctx = ad;
     }
 
     return 0;

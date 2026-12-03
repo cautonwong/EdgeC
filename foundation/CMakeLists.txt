@@ -6,7 +6,6 @@ add_library(edge_foundation STATIC
     src/edge_tlv.c
     src/edge_app_root.c
     src/edge_launcher_spec.c
-    src/contract_registry.c
     src/edge_wasm_imports.c
     src/edge_thread_port.c
 )

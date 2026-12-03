@@ -611,28 +611,6 @@ target_link_libraries(test_domain_scenarios PRIVATE
 add_test(NAME test_domain_scenarios COMMAND test_domain_scenarios)
 
 
-# AEP-355 跨产品 Tag 冲突查重与分域合规单测
-add_executable(test_tag_collision_checker test_tag_collision_checker.c)
-target_link_libraries(test_tag_collision_checker PRIVATE
-    -Wl,--start-group
-    edge_infra
-    edge_io
-    edge_stream
-    edge_core
-    edge_codec
-    edge_ai
-    edge_battery
-    edge_power
-    edge_runtime
-    iems_app_lib
-    -Wl,--end-group
-    edge_common_interface
-    cmocka::cmocka
-    pthread dl rt m
-)
-add_test(NAME test_tag_collision_checker COMMAND test_tag_collision_checker)
-
-
 # AEP-401 SDK 公共头文件体系单测 (include/edgeos/edgeos.h)
 add_executable(test_sdk_public_headers test_sdk_public_headers.c)
 target_link_libraries(test_sdk_public_headers PRIVATE
@@ -834,37 +812,8 @@ if(EXISTS "${IDLC_BIN}")
     add_dependencies(test_dds_idl_codec generate_idls)
     add_dependencies(test_dds_qos_matrix generate_idls)
 endif()
-
-
-# AEP-453: DDS 零拷贝共享内存 (Iceoryx/SHM) 加速与跨网络透明双轨路由测试 (Issue #145)
-add_executable(test_dds_shm_zerocopy_perf test_dds_shm_zerocopy_perf.c)
-target_include_directories(test_dds_shm_zerocopy_perf PRIVATE
-    ${CMAKE_SOURCE_DIR}/contracts/idl/generated
-    ${CMAKE_BINARY_DIR}/idl_generated
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
-)
-target_link_libraries(test_dds_shm_zerocopy_perf PRIVATE
-    -Wl,--start-group
-    edge_infra
-    edge_io
-    edge_stream
-    edge_core
-    edge_ai
-    edge_battery
-    edge_power
-    edge_runtime
-    iems_app_lib
-    -Wl,--end-group
-    edge_common_interface
-    cyclonedds
-    cmocka::cmocka
-    pthread dl rt m
-)
-add_test(NAME test_dds_shm_zerocopy_perf COMMAND test_dds_shm_zerocopy_perf)
 # 插桩构建下每次操作的开销被 instrument 放大，微秒级预算不再代表真实延迟。
 if(ENABLE_ASAN OR ENABLE_TSAN OR ENABLE_UBSAN)
-    target_compile_definitions(test_dds_shm_zerocopy_perf PRIVATE EDGE_SANITIZER_BUILD=1)
     if(TARGET test_dcu_scale_benchmark)
         target_compile_definitions(test_dcu_scale_benchmark PRIVATE EDGE_SANITIZER_BUILD=1)
     endif()
