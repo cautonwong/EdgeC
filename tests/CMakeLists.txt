@@ -52,6 +52,7 @@ macro(add_edge_test TEST_NAME)
         edge_bootstrap
         edge_linux_platform
         edge_codec
+        edge_point_store
         ${TEST_DEPS}
         iems_app_lib
         dcu_app_lib

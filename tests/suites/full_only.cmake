@@ -1,5 +1,7 @@
 # tests/suites/full_only.cmake (generated split of tests/CMakeLists.txt)
 
+add_edge_test(test_acl_resolver test_acl_resolver.c)
+
 add_edge_test(test_edge_eapp_build test_edge_eapp_build.c)
 target_link_libraries(test_edge_eapp_build PRIVATE OpenSSL::Crypto)
 add_test(NAME test_edgeos_pack_cli

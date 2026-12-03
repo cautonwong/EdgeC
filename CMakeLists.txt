@@ -266,6 +266,7 @@ set(_edgec_dcu_modules
     modules/edge_mcp
     modules/edge_mgmt
     modules/edge_north
+    modules/edge_point_store
     modules/edge_runtime
     modules/edge_session
     modules/edge_stream
@@ -308,6 +309,7 @@ else()
         modules/edge_mgmt
         modules/edge_app_host
         modules/edge_mcp
+        modules/edge_point_store
         adapters/datahub_bridges
         adapters/edge_ports
         adapters/sqlite_adapters
