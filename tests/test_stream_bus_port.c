@@ -65,14 +65,14 @@ static uint64_t fake_ring_seq(void *ctx) {
     return bus->seq;
 }
 
-static int fake_add_listener(void *ctx, uv_async_t *handle) {
+static int fake_add_listener(void *ctx, edge_async_t *handle) {
     fake_bus_t *bus = ctx;
-    bus->handle = handle;
+    bus->handle = (uv_async_t *)handle;
     bus->add_listener_count++;
     return 0;
 }
 
-static int fake_remove_listener(void *ctx, uv_async_t *handle) {
+static int fake_remove_listener(void *ctx, edge_async_t *handle) {
     fake_bus_t *bus = ctx;
     (void)handle;
     bus->remove_listener_count++;
@@ -110,7 +110,7 @@ static void test_engine_uses_only_the_port(void **state) {
     stream_bus_port_t port = make_port(&g_bus);
     stream_engine_storage_t storage;
     stream_engine_t *engine =
-        stream_engine_create_in(&storage, &port, uv_default_loop(), NULL, NULL);
+        stream_engine_create_in(&storage, &port, (edge_loop_t *)uv_default_loop(), NULL, NULL);
     assert_non_null(engine);
 
     pipeline_t *pipeline = stream_engine_add_pipeline(engine, "port_test", 42);

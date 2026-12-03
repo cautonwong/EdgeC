@@ -118,7 +118,7 @@ Playwright 有四个工程：iems、ai、dcu、smartbox，启动 mock-server 与
 | D-31 | 设备 REST 无身份；OpenAPI 多数路径只有 mock 实现，设备侧只有少数真实路由 | `rest_server.c:879-957`、`:891-893`；`web/openapi/core.yaml`；`web/mock-server/server.mjs` |
 | D-32 | 三套响应 envelope 与六个 API 面 | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` |
 | D-33 | 应用平台半成品；目标产品已定为 DCU 与 IEMS（2026-11-30），代码只在 IEMS；事务与 ABI 声明未实现 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` |
-| D-34 | 两套 WASM 栈；`edge_stream` 里还有产品专用 WASM 代码；独立 MCP 守护进程的 DataHub 无生产者 | `modules/edge_stream/src/wasm_runtime/wasm_mgr.c:170-342`；`rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c`；`cmd/app-host/main.c`；`cmd/edge_mcp_server/main.c:86-88` |
+| D-34 | 两套 WASM 栈；`edge_stream` 里还有产品专用 WASM 代码；独立 MCP 守护进程的 DataHub 无生产者 | `modules/edge_stream/src/wasm_runtime/wasm_mgr.c:171-343`；`rehab_companion.c`、`game_feedback.c`、`ota_verifier.c`、`radar_tinyml_operator.c`；`cmd/app-host/main.c`；`cmd/edge_mcp_server/main.c:86-88` |
 | D-35 | Go 网关无认证或未使用 | `go/cmd/edge-gateway/main.go:44-53`；`go/internal/p2p` 等无导入者 |
 | D-36 | Web 依赖声明与安装不一致，core 缺 tsconfig，SmartBox 绕过注册表 | `web/core/package.json:12-16`；`web/products/smart_box/src/main.ts:1-6` |
 | D-27 | 前端 E2E 只证明 mock | `web/playwright.config.ts:13-24`；`web/mock-server/server.mjs` |

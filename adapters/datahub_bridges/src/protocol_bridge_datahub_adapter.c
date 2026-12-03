@@ -6,12 +6,12 @@ static int _read_ring(void *ctx, uint64_t *seq, pipe_msg_t *out) {
     return datahub_read_ring((datahub_t *)ctx, seq, out);
 }
 
-static int _add_listener(void *ctx, uv_async_t *handle) {
-    return datahub_add_listener((datahub_t *)ctx, handle);
+static int _add_listener(void *ctx, edge_async_t *handle) {
+    return datahub_add_listener((datahub_t *)ctx, (uv_async_t *)handle);
 }
 
-static int _remove_listener(void *ctx, uv_async_t *handle) {
-    return datahub_remove_listener((datahub_t *)ctx, handle);
+static int _remove_listener(void *ctx, edge_async_t *handle) {
+    return datahub_remove_listener((datahub_t *)ctx, (uv_async_t *)handle);
 }
 
 protocol_bridge_bus_port_t protocol_bridge_datahub_port(datahub_t *hub) {

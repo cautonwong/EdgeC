@@ -689,7 +689,7 @@ static void test_a23_composition_root_drain_before_free(void **state) {
     assert_int_equal(edge_composition_root_destroy(root), 0);
     /* The hub block held the handles datahub_destroy closed. If the owner freed
      * it before their callbacks ran, this walk reads freed storage. */
-    assert_true(edge_loop_drain_closing(&loop, 64));
+    assert_true(edge_loop_drain_closing((edge_loop_t *)&loop, 64));
     assert_loop_closable(&loop);
 }
 

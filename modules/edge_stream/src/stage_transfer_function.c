@@ -5,6 +5,7 @@
 
 #include "stream_engine.h"
 #include "edge_dsp.h"
+#include <stdio.h>
 #include <stdlib.h>
 
 typedef struct {

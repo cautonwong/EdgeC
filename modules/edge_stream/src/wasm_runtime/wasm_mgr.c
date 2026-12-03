@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdbool.h>
+#include <uv.h>
 #include "edge_log.h"
 #include "edge_thread_port.h"
 #include "edge_wasm_imports.h"

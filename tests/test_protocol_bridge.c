@@ -31,7 +31,7 @@ static void test_bridge_downlink_routing(void** state) {
     bus_orchestrator_t* orch = bus_orchestrator_create_hub_default(&hub, arb, NULL, 4, 32, 512);
 
     protocol_bridge_bus_port_t bus = protocol_bridge_datahub_port(&hub);
-    protocol_bridge_t* bridge = protocol_bridge_create(loop, &bus, orch);
+    protocol_bridge_t* bridge = protocol_bridge_create((edge_loop_t *)loop, &bus, orch);
     assert_non_null(bridge);
     protocol_bridge_start(bridge);
 

@@ -3,7 +3,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
 #include <uv.h>
+
+#include "northbound_mgr.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,14 +19,6 @@ extern "C" {
 
 #define NB_RESULT_QUEUE_CAP 16
 #define NB_RECEIPT_NAME_MAX 64
-
-/* 结果回执状态。数值与 IEMS 执行端口的完成状态一致（0=OK,1=FAILED,2=TIMEOUT）；
- * 线路值（`<name>.result` 的 payload）= 1=OK / 0=FAILED / 2=TIMEOUT。 */
-typedef enum {
-    NB_RESULT_STATUS_OK = 0,
-    NB_RESULT_STATUS_FAILED = 1,
-    NB_RESULT_STATUS_TIMEOUT = 2
-} nb_result_status_t;
 
 typedef enum {
     NB_RECEIPT_ACCEPTED = 0,

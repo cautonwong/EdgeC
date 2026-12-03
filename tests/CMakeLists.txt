@@ -725,6 +725,8 @@ add_edge_test(test_mqtt_subscribe test_mqtt_subscribe.c)
 add_edge_test(test_northbound_downlink test_northbound_downlink.c)
 # P4-03c 下行端到端：传输回调 → IEMS 适配器 → 控制写/ack（含失败与重复帧）
 add_edge_test(test_northbound_downlink_e2e test_northbound_downlink_e2e.c)
+target_include_directories(test_northbound_downlink_e2e PRIVATE
+    ${CMAKE_SOURCE_DIR}/modules/edge_north/src)
 add_edge_test(test_northbound_ipc_topic test_northbound_ipc_topic.c)
 add_edge_test(test_northbound_ipc_dispatch test_northbound_ipc_dispatch.c)
 add_edge_test(test_northbound_event_driven test_northbound_event_driven.c)

@@ -1,4 +1,5 @@
 #include "northbound_mgr.h"
+#include "northbound_mgr_priv.h"
 
 #include <cjson/cJSON.h>
 #include <curl/curl.h>
@@ -366,8 +367,10 @@ static void on_data_notify_timer(uv_timer_t* handle) {
  */
 static void _nb_wake(void* user) {
     northbound_mgr_t* mgr = (northbound_mgr_t*)user;
-    if (!mgr || !mgr->loop) return;
-    uv_async_send(&mgr->data_async);
+    if (!mgr) return;
+    northbound_mgr_priv_t* p = northbound_mgr_priv(mgr);
+    if (!p->loop) return;
+    uv_async_send(&p->data_async);
 }
 
 static void _on_data_async(uv_async_t* handle) {
@@ -378,13 +381,14 @@ static void _on_data_async(uv_async_t* handle) {
 
 static void _on_req_notify(uv_async_t* handle) {
     northbound_mgr_t* mgr = (northbound_mgr_t*)handle->data;
+    northbound_mgr_priv_t* p = northbound_mgr_priv(mgr);
     struct uv__queue* q;
-    uv_mutex_lock(&mgr->req_lock);
-    while (!uv__queue_empty(&mgr->req_queue)) {
-        q = uv__queue_head(&mgr->req_queue);
+    uv_mutex_lock(&p->req_lock);
+    while (!uv__queue_empty(&p->req_queue)) {
+        q = uv__queue_head(&p->req_queue);
         nb_req_entry_t* entry = uv__queue_data(q, nb_req_entry_t, node);
         uv__queue_remove(q);
-        uv_mutex_unlock(&mgr->req_lock);
+        uv_mutex_unlock(&p->req_lock);
 
         if (entry->req->ops && entry->req->ops->setup) {
             entry->req->ops->setup(entry->req, mgr->user_data);
@@ -394,9 +398,9 @@ static void _on_req_notify(uv_async_t* handle) {
         free(entry->req);
         free(entry);
 
-        uv_mutex_lock(&mgr->req_lock);
+        uv_mutex_lock(&p->req_lock);
     }
-    uv_mutex_unlock(&mgr->req_lock);
+    uv_mutex_unlock(&p->req_lock);
 }
 
 static void on_north_stop(uv_async_t* handle) {
@@ -423,25 +427,26 @@ static void north_thread_entry(void* arg) {
         return;
     }
 
-    mgr->loop = &mgr->loop_storage;
-    uv_loop_init(mgr->loop);
+    northbound_mgr_priv_t* p = northbound_mgr_priv(mgr);
+    p->loop = &p->loop_storage;
+    uv_loop_init(p->loop);
 
     /* 兜底轮询：数据靠 data_async 唤醒，这个 timer 只负责那些"没有事件"的事
      * —— 在线状态、会话代数、下行惰性订阅、BIRTH。
      * 从 100ms 放到 500ms：端到端延迟不再由它决定，没必要那么密。 */
-    uv_timer_init(mgr->loop, &mgr->poll_timer);
-    mgr->poll_timer.data = mgr;
-    uv_timer_start(&mgr->poll_timer, on_data_notify_timer, 500, 500);
+    uv_timer_init(p->loop, &p->poll_timer);
+    p->poll_timer.data = mgr;
+    uv_timer_start(&p->poll_timer, on_data_notify_timer, 500, 500);
 
-    uv_async_init(mgr->loop, &mgr->stop_async, on_north_stop);
-    mgr->stop_async.data = mgr;
+    uv_async_init(p->loop, &p->stop_async, on_north_stop);
+    p->stop_async.data = mgr;
 
-    uv_async_init(mgr->loop, &mgr->req_async, _on_req_notify);
-    mgr->req_async.data = mgr;
+    uv_async_init(p->loop, &p->req_async, _on_req_notify);
+    p->req_async.data = mgr;
 
     /* 数据到达唤醒。source 不支持就纯轮询（行为退化成老样子，但不报错）。 */
-    uv_async_init(mgr->loop, &mgr->data_async, _on_data_async);
-    mgr->data_async.data = mgr;
+    uv_async_init(p->loop, &p->data_async, _on_data_async);
+    p->data_async.data = mgr;
     if (mgr->source.subscribe_notify) {
         if (mgr->source.subscribe_notify(mgr->source.ctx, _nb_wake, mgr) == 0) {
             LOG_INFO(LOG_CAT_NB, "Northbound: event-driven drain enabled (poll fallback 500ms)");
@@ -451,12 +456,12 @@ static void north_thread_entry(void* arg) {
     }
 
     /* 回执通道：从这一刻起其它线程可以投递；编码/发布只会发生在本 loop。 */
-    north_result_queue_attach(&mgr->receipts, mgr->loop);
+    north_result_queue_attach(&p->receipts, p->loop);
 
     // [SnF] Initialize Store-and-Forward
     if (mgr->store) {
         snf_config_t snf_cfg = {.store = mgr->store,
-                                .loop = mgr->loop,
+                                .loop = p->loop,
                                 .publish_fn = _snf_publish_wrapper,
                                 .pending_fn = _snf_pending_wrapper,
                                 .failures_fn = _snf_failures_wrapper,
@@ -468,32 +473,32 @@ static void north_thread_entry(void* arg) {
 
     /* 所有 async handle 都初始化完才发布 ready。start 后立刻 stop 时，
      * stop 看到 !ready 只置 stop_requested；线程在这里自己收尾，不碰未初始化 handle。 */
-    uv_mutex_lock(&mgr->lifecycle_lock);
+    uv_mutex_lock(&p->lifecycle_lock);
     bool skip_run = mgr->stop_requested;
     mgr->loop_ready = true;
-    uv_mutex_unlock(&mgr->lifecycle_lock);
+    uv_mutex_unlock(&p->lifecycle_lock);
 
-    if (!skip_run) uv_run(mgr->loop, UV_RUN_DEFAULT);
+    if (!skip_run) uv_run(p->loop, UV_RUN_DEFAULT);
 
     if (mgr->snf) snf_manager_destroy(mgr->snf);
 
     /* 句柄必须先关再 uv_loop_close，否则 loop 里还有活句柄，close 会返回 EBUSY
      * 且这些 handle 内存就一直挂着。关完再跑一轮让 close 回调落地。 */
-    north_result_queue_detach(&mgr->receipts); /* 丢弃未 drain 的回执，重启不重放 */
+    north_result_queue_detach(&p->receipts); /* 丢弃未 drain 的回执，重启不重放 */
 
-    uv_close((uv_handle_t*)&mgr->poll_timer, NULL);
-    uv_close((uv_handle_t*)&mgr->stop_async, NULL);
-    uv_close((uv_handle_t*)&mgr->req_async, NULL);
-    uv_close((uv_handle_t*)&mgr->data_async, NULL);
-    uv_run(mgr->loop, UV_RUN_DEFAULT);
+    uv_close((uv_handle_t*)&p->poll_timer, NULL);
+    uv_close((uv_handle_t*)&p->stop_async, NULL);
+    uv_close((uv_handle_t*)&p->req_async, NULL);
+    uv_close((uv_handle_t*)&p->data_async, NULL);
+    uv_run(p->loop, UV_RUN_DEFAULT);
 
-    if (uv_loop_close(mgr->loop) != 0) {
+    if (uv_loop_close(p->loop) != 0) {
         LOG_WARN(LOG_CAT_NB, "Northbound: loop still has live handles at shutdown");
     }
-    uv_mutex_lock(&mgr->lifecycle_lock);
+    uv_mutex_lock(&p->lifecycle_lock);
     mgr->loop_ready = false;
-    uv_mutex_unlock(&mgr->lifecycle_lock);
-    mgr->loop = NULL;
+    uv_mutex_unlock(&p->lifecycle_lock);
+    p->loop = NULL;
 }
 
 int northbound_mgr_init_ex(northbound_mgr_t* mgr, nb_source_ops_t source, const char* product_name,
@@ -512,10 +517,11 @@ int northbound_mgr_init_ex(northbound_mgr_t* mgr, nb_source_ops_t source, const 
     /* 节点身份由产品通过 northbound_mgr_set_address() 显式给：
      * 组合根读一次 env，这里不再猜。 */
 
-    uv__queue_init(&mgr->req_queue);
-    uv_mutex_init(&mgr->req_lock);
-    uv_mutex_init(&mgr->lifecycle_lock);
-    north_result_queue_init(&mgr->receipts, _publish_receipt, mgr);
+    northbound_mgr_priv_t* p = northbound_mgr_priv(mgr);
+    uv__queue_init(&p->req_queue);
+    uv_mutex_init(&p->req_lock);
+    uv_mutex_init(&p->lifecycle_lock);
+    north_result_queue_init(&p->receipts, _publish_receipt, mgr);
 
     /* 没有 publish 的传输等于没接（vpp_demo 走兼容 init），不进数组，
      * 这样 _any_connected 直接返回 false，数据老实走 SnF。 */
@@ -574,37 +580,39 @@ int northbound_mgr_render_address(northbound_mgr_t* mgr, const char* kind, const
 }
 
 int northbound_mgr_start(northbound_mgr_t* mgr) {
-    if (!mgr || mgr->loop || mgr->thread_started) return -1;
-    uv_mutex_lock(&mgr->lifecycle_lock);
+    if (!mgr || northbound_mgr_priv(mgr)->loop || mgr->thread_started) return -1;
+    northbound_mgr_priv_t* p = northbound_mgr_priv(mgr);
+    uv_mutex_lock(&p->lifecycle_lock);
     mgr->stop_claimed = false;
     mgr->stop_requested = false;
     mgr->loop_ready = false;
-    uv_mutex_unlock(&mgr->lifecycle_lock);
-    if (edge_thread_create(&mgr->thread, north_thread_entry, mgr) != 0) return -1;
+    uv_mutex_unlock(&p->lifecycle_lock);
+    if (edge_thread_create(&p->thread, north_thread_entry, mgr) != 0) return -1;
     mgr->thread_started = true;
     return 0;
 }
 
 void northbound_mgr_stop(northbound_mgr_t* mgr) {
     if (!mgr) return;
-    uv_mutex_lock(&mgr->lifecycle_lock);
+    northbound_mgr_priv_t* p = northbound_mgr_priv(mgr);
+    uv_mutex_lock(&p->lifecycle_lock);
     if (!mgr->thread_started || mgr->stop_claimed) {
-        uv_mutex_unlock(&mgr->lifecycle_lock);
+        uv_mutex_unlock(&p->lifecycle_lock);
         return; /* 并发 stop：只有认领者 join，其余立即返回 */
     }
     mgr->stop_claimed = true;
     mgr->stop_requested = true;
     bool ready = mgr->loop_ready;
-    uv_mutex_unlock(&mgr->lifecycle_lock);
+    uv_mutex_unlock(&p->lifecycle_lock);
 
-    north_result_queue_stop(&mgr->receipts);
+    north_result_queue_stop(&p->receipts);
     /* ready 之前不碰 stop_async：线程初始化完看到 stop_requested 会自己收尾。 */
-    if (ready) uv_async_send(&mgr->stop_async);
-    edge_thread_join(&mgr->thread);
+    if (ready) uv_async_send(&p->stop_async);
+    edge_thread_join(&p->thread);
 
-    uv_mutex_lock(&mgr->lifecycle_lock);
+    uv_mutex_lock(&p->lifecycle_lock);
     mgr->thread_started = false;
-    uv_mutex_unlock(&mgr->lifecycle_lock);
+    uv_mutex_unlock(&p->lifecycle_lock);
     if (mgr->nb_driver && mgr->driver_port.detach) {
         mgr->driver_port.detach(mgr->driver_port.ctx, mgr->nb_driver);
         mgr->nb_driver = NULL;
@@ -617,9 +625,10 @@ void northbound_mgr_destroy(northbound_mgr_t* mgr) {
         mgr->driver_port.detach(mgr->driver_port.ctx, mgr->nb_driver);
         mgr->nb_driver = NULL;
     }
-    north_result_queue_destroy(&mgr->receipts);
-    uv_mutex_destroy(&mgr->req_lock);
-    uv_mutex_destroy(&mgr->lifecycle_lock);
+    northbound_mgr_priv_t* p = northbound_mgr_priv(mgr);
+    north_result_queue_destroy(&p->receipts);
+    uv_mutex_destroy(&p->req_lock);
+    uv_mutex_destroy(&p->lifecycle_lock);
 }
 
 void northbound_mgr_set_rest_server(northbound_mgr_t* mgr, void* rest_srv) {
@@ -647,4 +656,24 @@ void northbound_mgr_set_ipc_port(northbound_mgr_t* mgr, north_ipc_port_t port, c
 int northbound_mgr_publish_ipc(northbound_mgr_t* mgr, const north_ipc_endpoint_t* ep,
                                north_ipc_verb_t verb, const uint8_t* payload, size_t len) {
     return north_ipc_publish(mgr, ep, verb, payload, len);
+}
+
+int northbound_mgr_publish_ack(northbound_mgr_t* mgr, uint32_t tag_id, const char* name, bool ok) {
+    return mgr ? north_result_queue_publish_accepted_now(&northbound_mgr_priv(mgr)->receipts, tag_id,
+                                                         name, ok)
+               : -1;
+}
+
+int northbound_mgr_publish_ack_async(northbound_mgr_t* mgr, uint32_t tag_id, const char* name,
+                                     bool ok) {
+    return mgr ? north_result_queue_post_accepted(&northbound_mgr_priv(mgr)->receipts, tag_id, name,
+                                                  ok)
+               : -1;
+}
+
+int northbound_mgr_publish_result_ack_async(northbound_mgr_t* mgr, uint32_t tag_id,
+                                            const char* name, int status) {
+    return mgr ? north_result_queue_post_result(&northbound_mgr_priv(mgr)->receipts, tag_id, name,
+                                                status)
+               : -1;
 }

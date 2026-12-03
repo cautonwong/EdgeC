@@ -260,7 +260,7 @@ void iems_app_destroy(iems_app_t *app) {
     /* App storage holds the timers closed above; finish their close callbacks
      * before the block goes. If they do not finish, keep the block: freeing it
      * would be a use-after-free in the pending callbacks. */
-    if (!edge_loop_drain_closing(app->loop, 64)) {
+    if (!edge_loop_drain_closing((edge_loop_t *)app->loop, 64)) {
         LOG_ERROR(LOG_CAT_CORE,
                   "IEMS destroy: close callbacks still pending; app storage kept");
         app->destroy_failed = true;

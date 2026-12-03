@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
 #include <quickjs/quickjs.h>
 
 #include "arbiter_types.h"

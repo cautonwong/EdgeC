@@ -6,14 +6,23 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
-#include <uv.h>
 
 #include "edge_request.h"
 #include "pipe_msg.h"
 #include "snf_manager.h"
 #include "north_driver_port.h"
 #include "north_ipc_port.h"
-#include "north_result_queue.h"
+
+/* 私有实现状态容量；src/northbound_mgr_priv.h 静态断言实际大小不超过它。 */
+#define NORTHBOUND_MGR_PRIV_BYTES 4096
+
+/* 结果回执状态。数值与 IEMS 执行端口的完成状态一致（0=OK,1=FAILED,2=TIMEOUT）；
+ * 线路值（`<name>.result` 的 payload）= 1=OK / 0=FAILED / 2=TIMEOUT。 */
+typedef enum {
+    NB_RESULT_STATUS_OK = 0,
+    NB_RESULT_STATUS_FAILED = 1,
+    NB_RESULT_STATUS_TIMEOUT = 2
+} nb_result_status_t;
 
 // 💡 [Golang 原则] 使用者定义传输契约
 typedef struct {
@@ -98,19 +107,10 @@ typedef uint64_t (*nb_now_us_fn)(void* ctx);
 #define NB_ADDRESS_TEMPLATE_MAX 128
 
 typedef struct {
-    uv_thread_t thread;
     /* 线程是否已创建。`stop` 靠它决定要不要 join：
      * 驱动建不起来时线程会提前 return（loop 保持 NULL），
      * 若只看 loop 就会漏掉 join，线程句柄泄漏。 */
     bool thread_started;
-    uv_loop_t* loop;
-    uv_loop_t loop_storage;  // [Issue #385] Caller-Allocated loop storage (0 malloc)
-    uv_timer_t poll_timer;
-    uv_async_t stop_async;
-    uv_async_t req_async;
-    /* 数据到达唤醒：由 source 的 subscribe_notify 触发，绕过轮询周期。
-     * 没有它时端到端延迟下限 = poll_timer 周期。 */
-    uv_async_t data_async;
 
     // 💡 [Consumer-Driven] 使用抽象数据源代替直接 shm_ring_t 依赖
     nb_source_ops_t source;
@@ -167,19 +167,15 @@ typedef struct {
     const struct edge_north_source_ops_s* north_src;
     void* north_src_ctx;
 
-    struct uv__queue req_queue;
-    uv_mutex_t req_lock;
-
-    /* accepted / result 回执统一走独立模块的线程安全队列：生产者在总线/传输
-     * 回调线程入队，编码/发布只在北向 loop 线程发生。 */
-    north_result_queue_t receipts;
-
     /* 启动/停止握手：所有 async handle 初始化完才发布 loop_ready；
      * stop 在 lifecycle_lock 内认领唯一 join 权，未 ready 时由线程自己收尾。 */
-    uv_mutex_t lifecycle_lock;
     bool loop_ready;
     bool stop_requested;
     bool stop_claimed;
+
+    /* 私有实现状态（uv 句柄、loop、锁、回执队列）。布局由
+     * src/northbound_mgr_priv.h 定义，由实现静态断言容量。 */
+    alignas(max_align_t) uint8_t priv_storage[NORTHBOUND_MGR_PRIV_BYTES];
 } northbound_mgr_t;
 
 /** 发送边界默认墙钟：epoch 微秒 (CLOCK_REALTIME)。 */
@@ -194,11 +190,6 @@ static inline uint64_t northbound_mgr_now_us(const northbound_mgr_t* mgr) {
     if (mgr && mgr->now_us_fn) return mgr->now_us_fn(mgr->now_us_ctx);
     return northbound_mgr_default_now_us();
 }
-
-typedef struct {
-    edge_req_t* req;
-    struct uv__queue node;
-} nb_req_entry_t;
 
 // 物理闭环初始化：注入 source 和一路 transport 实现
 int northbound_mgr_init_ex(northbound_mgr_t* mgr, nb_source_ops_t source, const char* product_name,
@@ -311,10 +302,8 @@ void northbound_mgr_set_rest_server(northbound_mgr_t* mgr, void* rest_srv);
  * @param name   点位名（NULL 时回执名为 `ack.<tag_id>`）
  * @return 0 已交给传输；<0 未连接或编码失败
  */
-static inline int northbound_mgr_publish_ack(northbound_mgr_t* mgr, uint32_t tag_id,
-                                             const char* name, bool ok) {
-    return mgr ? north_result_queue_publish_accepted_now(&mgr->receipts, tag_id, name, ok) : -1;
-}
+int northbound_mgr_publish_ack(northbound_mgr_t* mgr, uint32_t tag_id,
+                               const char* name, bool ok);
 
 /**
  * @brief 线程安全地投递一条 accepted 回执（任意线程可调）。
@@ -322,10 +311,8 @@ static inline int northbound_mgr_publish_ack(northbound_mgr_t* mgr, uint32_t tag
  * 只入队 + uv_async_send；北向 loop 线程 drain 后按 `<name>.ack` 编码发布。
  * @return 0 已入队；<0 未启动/已停止/队列满
  */
-static inline int northbound_mgr_publish_ack_async(northbound_mgr_t* mgr, uint32_t tag_id,
-                                                   const char* name, bool ok) {
-    return mgr ? north_result_queue_post_accepted(&mgr->receipts, tag_id, name, ok) : -1;
-}
+int northbound_mgr_publish_ack_async(northbound_mgr_t* mgr, uint32_t tag_id,
+                                     const char* name, bool ok);
 
 /**
  * @brief 线程安全地投递一条执行结果回执（任意线程可调，通常是总线/IO 线程）。
@@ -339,10 +326,8 @@ static inline int northbound_mgr_publish_ack_async(northbound_mgr_t* mgr, uint32
  * 线程边界：返回 0 只代表已交给北向 loop，不代表已发布。停止后调用一律返回 -1，
  * 且不会触碰已关闭的 async handle。
  */
-static inline int northbound_mgr_publish_result_ack_async(northbound_mgr_t* mgr, uint32_t tag_id,
-                                                          const char* name, int status) {
-    return mgr ? north_result_queue_post_result(&mgr->receipts, tag_id, name, status) : -1;
-}
+int northbound_mgr_publish_result_ack_async(northbound_mgr_t* mgr, uint32_t tag_id,
+                                            const char* name, int status);
 
 /**
  * @brief 注入现场 MQTT binaryFlow 端点端口。

@@ -229,7 +229,7 @@ int stream_engine_load_static_metadata(stream_engine_t *engine, const edge_pipel
             stages[j] = _create_stage_by_type(engine, &p_def->stages[j], ctx);
             if (stages[j]) {
                 stages[j]->pipeline = p;
-                stages[j]->loop = engine->loop;
+                stages[j]->loop = (edge_loop_t *)engine->loop;
                 if (!p->head) p->head = stages[j];
             }
         }
@@ -384,7 +384,7 @@ _Static_assert(sizeof(struct stream_engine_s) <= sizeof(stream_engine_storage_t)
 
 stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
                                          const stream_bus_port_t *bus,
-                                         uv_loop_t *loop, void *orch,
+                                         edge_loop_t *loop, void *orch,
                                          const edge_stage_factory_entry_t *registry) {
     (void)loop;
     (void)orch;
@@ -411,13 +411,13 @@ stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
 
 static stream_engine_storage_t g_default_engine_storage;
 
-stream_engine_t *stream_engine_create_ex(const stream_bus_port_t *bus, uv_loop_t *loop,
+stream_engine_t *stream_engine_create_ex(const stream_bus_port_t *bus, edge_loop_t *loop,
                                          void *orch,
                                          const edge_stage_factory_entry_t *registry) {
     return stream_engine_create_in(&g_default_engine_storage, bus, loop, orch, registry);
 }
 
-stream_engine_t *stream_engine_create(const stream_bus_port_t *bus, uv_loop_t *loop,
+stream_engine_t *stream_engine_create(const stream_bus_port_t *bus, edge_loop_t *loop,
                                       void *orch,
                                       const edge_stage_factory_entry_t *registry) {
     return stream_engine_create_ex(bus, loop, orch, registry);
@@ -428,7 +428,7 @@ void stream_engine_start(stream_engine_t *engine) {
     if (edge_thread_create(&engine->thread, _stream_engine_thread_entry, engine) != 0) return;
     uv_sem_wait(&engine->start_sem);
     if (engine->notify_inited) {
-        stream_bus_add_listener(&engine->bus, &engine->notify_handle);
+        stream_bus_add_listener(&engine->bus, (edge_async_t *)&engine->notify_handle);
     }
 }
 
@@ -436,7 +436,7 @@ void stream_engine_destroy(stream_engine_t *engine) {
     if (!engine) return;
     if (engine->thread_started) {
         if (engine->notify_inited) {
-            stream_bus_remove_listener(&engine->bus, &engine->notify_handle);
+            stream_bus_remove_listener(&engine->bus, (edge_async_t *)&engine->notify_handle);
         }
         uv_async_send(&engine->stop_async);
         edge_thread_join(&engine->thread);
@@ -553,8 +553,8 @@ void stream_engine_push(stream_engine_t *engine, pipe_msg_t *msg) {
     }
 }
 
-uv_async_t *stream_engine_get_notify_handle(stream_engine_t *engine) {
-    return engine ? &engine->notify_handle : NULL;
+edge_async_t *stream_engine_get_notify_handle(stream_engine_t *engine) {
+    return engine ? (edge_async_t *)&engine->notify_handle : NULL;
 }
 
 int dag_execute_parallel(stream_engine_t *engine, dag_graph_t *graph, pipe_msg_t *msg) {
