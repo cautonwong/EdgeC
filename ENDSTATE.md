@@ -1,6 +1,6 @@
 # EdgeC 终态（ENDSTATE）
 
-- 版本：v1.1（2026-12-03），范围与裁决不变；本次修订把“终态应该是什么”与“当前距离”分开表述，并补全完成定义与非目标。
+- 版本：v1.2（2026-12-03），范围与裁决不变；v1.1 把“终态应该是什么”与“当前距离”分开并补全完成定义与非目标；v1.2 补入各计划已锁定但漏写的判据，列出计划漂移回写项，并关闭 DEC-08。
 - 基线：2026-12-02 合入本文前的本地 `main@9302c588`（tree 5877）；§6 与 Appendix A 的数字是当时快照，不是终态定义。
 - 最近全量证据：2026-12-02T02:50Z 窗口，head `9302c588`：ctest/ASAN/UBSAN 445/445、mutation 65/65、arch rc=0、e2e/strict formal/SBOM/Go/coverage/acceptance 全绿；TSAN 仅 WSL 环境限制（48 条 mapping、0 race），auditor VERIFIED。
 - 文档地位：本文件是**终态范围、裁决、验收判据、当前距离**的唯一真理，与 `AGENTS.md` 同级必读。`AGENTS.md` 承载协作规则；`docs/architecture/` 描述结构与实现；两者不重复终态内容。`09-architecture-refactor-proposal.md`、DCU 生产计划、IEMS 迁移计划、distribution-terminal 草案、IEMS 执行路线、TASK-POOL 都是执行计划/领域输入/证据，冲突时一律以本文件为准；冲突需按 §11 回写 repo 文档。实现证据仍以 `docs/evidence/`、`.audit/`、test-platform 报告为准。
@@ -59,6 +59,7 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 4. IEMS 完成整机切换与回滚演练，v3 不再启动；FTU/DTU 完成 HIL 与型式试验；DCU 完成 P6 与安全套件；应用平台四产品 P0 逐条通过。
 5. 仓库没有未吊销的私钥，没有未溯源的预编译二进制；SBOM、许可证、发布包、升级与回滚包齐全；构建可复现。
 6. §7 的未决 DEC 全部关闭或有 operator 书面风险接受；§9 的已知冲突全部消除或有期限的接受记录。
+7. 新工程师能在 30 分钟内只构建并启动一个产品；质量门禁覆盖产品实际运行的代码；Go/C ABI 只有一个来源并有跨语言测试。
 
 ### 2.2 非目标
 
@@ -83,7 +84,7 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - 五路径：GET（单/NormalList/Record）、SET、ACTION、Record、REPORT（含 SnF）。
 - 控制：129/130/131 选择-执行、真实继电器 OAD→表/DO、响应校验、fail-closed。
 - 生产来源：Class 5/11/12/17/18/19/21/23/25/26 每类真实 producer 或产品书面接受 DAR 5；Class 14/15/16/2 有 sink。
-- 验收：S1–S18 全绿；§7.7 **12 条**（D6-10 写“11 条”是笔误）逐条命令+结果；P6 `docs/evidence/DCU-P6/summary.md`；4096 表 P99；24h soak；未授权/重放/MAC/闭锁安全套件。
+- 验收：S1–S18 全绿；§7.7 **12 条**（D6-10 写“11 条”是笔误）逐条命令+结果，含 79 行 OCR 冲突归零、A-XDR 结构路径/标量回退、从站端口 ADR 与 104/Modbus 回归、掉电/库损坏/时钟跳变证据、文档同步清单；P6 `docs/evidence/DCU-P6/summary.md`；4096 表 P99；24h soak；未授权/重放/MAC/闭锁安全套件。
 - 发布物：DCU 安装/升级/回滚包、SBOM、许可证、P6 报告与安全套件证据随版本归档。
 
 ### 3.2 IEMS
@@ -93,6 +94,7 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - G0：P0-01..06 全验证；执行细化为 `IEMS-G0-INPUTS`（INPUTS.md + 424 点名豁免）与 `IEMS-G0-TRACE`（trace v2：input/expected 分离 + 两跑噪声 + 只增不减）。
 - G1–G5：地基、试点对拍、设备与北向、业务与平台、整机切换。G1 门加入 `IEMS-G2-ORACLE`（真实 v3 双跑 + 5 个种错 target 全红）与 `DEC-18`（规格权威 ADR）；G2 加入 `IEMS-G2-TRAPS`/`IEMS-G2-DRIFT`；G5 加入 `IEMS-G5-SWITCH`（覆盖率/审计/回滚）。
 - 验收：test-platform `acceptance/iems`（16 任务/28 case）+ v3 对照（见 §5）；G0–G5 台账；整机切换 runbook。执行路线：`/home/power/worktrees/migration/IEMS-V3-MIGRATION-ROUTE-2026-12-02.md`。
+- 精度与门禁：float 按字段、int 按位精确比较；G1 有两条正控（真实双跑 + 种错 target 全红）；G5 切换有一键 kill-switch；证据用 `claim.yaml` schema 归档。
 
 ### 3.3 FTU / DTU（完整产品化）
 
@@ -100,6 +102,7 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - 能力：四遥、SOE、104 多客户端/对时/SBO、定值区/成组切换/审计、录波（故障前后窗口）、故障检测、FA（集中执行端+就地）、重合闸、宽温/EMC/硬件 IO。
 - IEC 61850：MMS 核心（报告/控制/定值）、GOOSE 核心（联闭锁/跳闸、T0/T1、VLAN/优先级）；SV 可选变体（IEEE1588/合并单元）；商用栈或 libiec61850 商用许可 + 电科院/KEMA 一致性认证；厂商类型只在 adapters。
 - 证据：领域单测、模拟主站/模拟 IED、HIL/台架、24h/72h、故障注入、掉电、EMC/环境型式试验报告。
+- 验收：四个命名 acceptance 任务全绿；部署手册在台架走通；WebUI 实时动态为必过项（缺一项不算完成）；覆盖率不低于目录下限。
 - 发布物：FTU/DTU 独立安装/升级/回滚包、SBOM、许可证、HIL 记录、型式试验报告、61850 一致性认证。
 
 ### 3.4 应用平台（四产品）
@@ -107,6 +110,8 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 - P0 34 条：核心 11–13（真实掉电/grant 事务）、17–20（ABI/import/资源/收敛）、27（逐字节隔离）；完整清单见 `05-p0-vertical-slice.md`，本文件以“每产品逐条通过”为判据。
 - 架构：产品静态剖面（`product@major`）+ ACL resolver；app-manager 注册表（名字/类型/单位/contractVersion/staleAfter/owner/slot）；app-host ABI；grant/revocation/generation；应用点只按 `(app_id, point_name, contract_version)` 建历史，不按 slot。
 - 小遥测：产品 point store 为真相；app-host 经现有 socketpair RPC；北向/UI/策略/MCP/Go 迁到产品 store；DataHub 只 bulk。
+- 不变式：运行态不进注册表；A 级合作式隔离，高风险写只走 sidecar；不引入第三执行面；v1 无设备维、app 点仅本机、北向 64 槽；P0-core→ext 不得新增功能；DCU `dcu@1` 至少含 `area.voltage.min/avg/max` 三个聚合点。
+- 切片顺序：首个垂直切片按 05 在 DCU 落地；终态判据仍是四产品逐条通过。
 - 验收：四产品各自的 app host 逐条通过 34 条 P0，证据按产品归档；没有产品只靠文档声明接通。
 
 ## 4. 平台架构终态
@@ -151,6 +156,7 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 
 - 终态判据：真实 v3 双跑 oracle 可重复；每个能力 old/shadow/new 覆盖率 100%、shadow 差异 0、控制命令单执行；单轨迹回放逐条一致；DIDO/告警/命令与 v3 对齐；24h soak 在目标硬件完成。
 - 证据分级：合成输入只能标 `Tested (synthetic)`；真实输入到位且 SHA256 固定后才可标 `Verified`；`coverage.json` 的 BLOCKED 项必须是外部输入缺失，而不是产品未接线。
+- 证据归档：每条 claim 用 `claim.yaml` 记录命令、产物路径、SHA256 与结论；没有 claim 的结论按未验证处理。
 - 依赖与 parity 构建放 `/home/power/worktrees/iems-v3-deps`、`/home/power/worktrees/edgec-iems-build`，不再放 `/tmp`。
 
 ### 5.3 CI/形式化/质量
@@ -211,8 +217,9 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 6. west 延后，不拆仓；组件仍用 module/component.meta。
 7. `<uv.h>` 边界按 §4.3；ARCH-UV-01 落实守卫。
 8. issue 必须含五栏 spec + spec 路径；spec 未补全不得 READY。
+9. OI 口径统一为目录 514（DEC-08 关闭）；DCU 计划中的 513 按 §11 回写。
 
-### 未决（需 operator/架构）
+### 7.1 未决（需 operator/架构）
 
 | ID | 问题 | 推荐 |
 |---|---|---|
@@ -221,14 +228,21 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 | DEC-05 | IEMS G0 输入 | 2026-12-04 截止；拿不到书面豁免样例，424 映射转 P1-02c |
 | DEC-06 | H3 BESS/SOC | 先只读聚合，SOC 等现场 BMS 语义 |
 | DEC-07 | AUDIT-28 | 固定窗口+计数封顶+丢最旧；写 ADR+红测试 |
-| DEC-08 | 513/514 OI | 以目录 514 为唯一口径；计划/文档统一改 514 |
-| DEC-09 | License/PEM | 删除默认 ENT-EVAL-KEY；PEM 按 D-49 风险接受并标期限 |
+| DEC-09 | License/PEM | 删除默认 ENT-EVAL-KEY；PEM 按 D-49 风险接受并标期限，到期未处理则阻断终态 |
 | DEC-13 | app-host 进程模型 | 采用当前“每应用一 app-host”（隔离强），更新 11 号文档；若要多实例再立 ADR |
-| DEC-14 | app 点订阅 | v1 允许他人 app 点只读订阅（tags.read），或明确不支持；二选一同步 03/06/ABI |
+| DEC-14 | app 点订阅 | v1 允许他人 app 点只读订阅（tags.read），或明确不支持；二选一同步 03/06/ABI。G4 的 app 点订阅门禁依赖此决策，未决前 G4 不能判 PASS |
 | DEC-15 | IEC 61850 栈/认证 | 商用栈或 libiec61850 商用许可；MMS+GOOSE；电科院/KEMA 认证；不自研 |
 | DEC-16 | FTU/DTU 型式试验清单 | 由产品认证负责人给检测项；EMC/宽温/振动/IP/介电/功耗 |
 | DEC-17 | test-platform v3 MQTT | 先走 Modbus TCP；是否放开 `access: mqtt` 按 v3 北向范围定 |
 | DEC-18 | 规格 vs v3 行为权威 | 规格是期望值唯一权威；v3 只补规格未规定的细节；有意偏离进 `V3-DIVERGENCES.md`；新增 ADR 0018 |
+
+### 7.2 领域计划未决（终态前必须关闭）
+
+- DCU §11.1：Class 12/17 方法范围、Class 21 密钥方法、Class 25/26 多模块、冻结保留期、多主/备份、5004 寻址。
+- DT §10：主站协议 IEC104 vs Q/GDW 1376.1、TTU、安全接入装置、SBO、双点遥信、最大客户端数、FA 模式。
+- TC §8：调度行为变更签核、录波源 ADC vs 驱动、波形存储、五防/操作票、对时优先级。
+- IEMS §5：OPC UA ns=1 vs ns=2、EMS 策略 wasm vs module、OTA/UI 范围、部署目标、试点切片、G0 前启动 P1。
+- 平台：upstream.*/registry.generation/action.invoke/envelope v2、contributes.pipelines、per_device contribution、WASM 中断机制、5s 恢复目标。
 
 ## 8. 依赖与外部输入
 
@@ -241,15 +255,20 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 ## 9. 已知冲突/风险
 
 1. DCU 计划 §12 “已合并/验收绿”与 `acceptance/dcu/evidence` 仅两次运行、P6 目录缺失之间存在证据落差；以任务池 PROPOSED 行为准。
-2. DCU 513/514、79 行冲突、§7.7 12 条 vs D6-10 11 条未统一。
+2. DCU 计划仍写 513 OI 与 D6-10 的 11 条；ENDSTATE 已锁 514 与 §7.7 12 条，计划按 §11 回写。
 3. ADR-0012 仍写应用点值走 DataHub slot；与 DataHub 弱化冲突，必须修订。
 4. app-host 进程模型、grant 表主键、app 点订阅、secret 加密四处设计/代码冲突。
 5. test-platform 只读 vs 允许修改：operator 已授权修改；需更新 repo 文档并管理 pin。
 6. 产品 point store 迁移牵动北向/UI/策略/MCP/Go；只改 app-platform 会打断消费面。
 7. 四产品/FTU/DTU 与 DCU/IEMS 争同一批写者；任务池按 W0–W2 串行。
 8. TSAN 在 WSL 不可用；只认 CI。
-9. `.audit` 仅 2 个文件受跟踪；DCU 审计池只在分支；任务池/00/计划需对账。
+9. `.audit` 仅 2 个文件受跟踪；DCU 审计证据与任务池已合入 main；任务池/00/计划仍需对账。
 10. v3 行为与规格冲突：纯 parity 会把 v3 缺陷固化成合同；DEC-18 未决前，G2 只能把 v3 当“未规定细节的基线”，不得当唯一 oracle。
+11. DT 计划仍写共享 `cmd/dist_terminal`、首版不做 61850/就地 FA；ENDSTATE 2026-12-02 锁定独立壳 + MMS/GOOSE + 就地 FA。DT 计划按 §11 回写。
+12. ADR-0012、00、09 仍写两产品/三产品应用平台范围；ENDSTATE 锁定四产品。ADR/00/09 按 §11 回写。
+13. 05 的 P0 切片是 DCU 单产品；ENDSTATE 终态要求四产品逐条通过。P0 首个切片保持 DCU，最终验收按四产品。
+14. DEC-13 app-host 进程模型与 11/12 不一致；决定后回写 11/05。
+15. IEMS 计划写“与旧实现一致”；ENDSTATE 以规格为期望值权威。DEC-18 关闭后回写 IEMS 计划。
 
 ## 10. 任务池与 issue
 
