@@ -38,6 +38,14 @@ TEST_MATRIX = [
         "expect_bad": "UV_BOUNDARY_VIOLATION"
     },
     {
+        "guard_name": "check_public_uv_boundary.py (modules PUBLIC libuv)",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_uv_modules"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_uv_modules"),
+        "arg_flag": "--root",
+        "expect_bad": "module links libuv as PUBLIC"
+    },
+    {
         "guard_name": "check_protocol_id_isolation.py",
         "script": os.path.join(SCRIPTS_DIR, "check_protocol_id_isolation.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_protocol_id_isolation"),
@@ -1637,6 +1645,95 @@ def main():
                 failures.append(msg)
 
     failures.extend(run_mutation_probes())
+
+    print("\n" + "=" * 80)
+    print("🧱 [UV_BOUNDARY] strict zero ledger and foundation nm symbol proof")
+    print("=" * 80)
+    uv_guard = os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py")
+    uv_good_root = os.path.join(FIXTURES_DIR, "good_public_uv_boundary")
+    uv_spec = importlib.util.spec_from_file_location("uv_boundary_under_test", uv_guard)
+    uv_module = importlib.util.module_from_spec(uv_spec)
+    uv_spec.loader.exec_module(uv_module)
+
+    with tempfile.TemporaryDirectory(prefix="uv-boundary-") as tmp:
+        # A re-pinned entry in the retired ledger must fail, even when the tree is clean.
+        strict_root = os.path.join(tmp, "strict-root")
+        os.makedirs(os.path.join(strict_root, "foundation", "include"))
+        with open(os.path.join(strict_root, "foundation", "include", "clean.h"),
+                  "w", encoding="utf-8") as handle:
+            handle.write("#ifndef CLEAN_H\n#define CLEAN_H\nint clean_value(void);\n#endif\n")
+        os.makedirs(os.path.join(strict_root, "ci", "baseline"))
+        with open(os.path.join(strict_root, "ci", "baseline",
+                               "check_public_uv_boundary.txt"), "w", encoding="utf-8") as handle:
+            handle.write("foundation/CMakeLists.txt|zlog::zlog|1\n")
+        total_tests += 1
+        rc, out, err = run_cmd([sys.executable, uv_guard, "--root", strict_root])
+        if rc != 0 and "strict zero-baseline" in (out + err):
+            print("  ✅ [PASS] check_public_uv_boundary.py rejects a re-pinned ledger entry")
+            passed_tests += 1
+        else:
+            msg = ("❌ [REFUTATION_FAIL] check_public_uv_boundary.py accepted a "
+                   f"re-pinned strict-zero ledger entry:\n{out}{err}")
+            print(msg)
+            failures.append(msg)
+
+        if not (shutil.which("cc") and shutil.which("ar") and shutil.which("nm")):
+            print("  ⚪ [SKIP] cc/ar/nm unavailable; foundation nm fixtures not built")
+        else:
+            good_source = "int fixture_good(void); int fixture_good(void) { return 0; }\n"
+            bad_uv_source = ("extern void uv_async_send(void *handle);\n"
+                             "void fixture_bad_uv(void *handle) { uv_async_send(handle); }\n")
+            bad_zlog_source = ("extern int zlog_init(const char *path);\n"
+                               "int fixture_bad_zlog(const char *path) { return zlog_init(path); }\n")
+
+            def build_foundation_tree(tag, overrides):
+                build = os.path.join(tmp, "build-" + tag)
+                for lib in uv_module.FOUNDATION_ARCHIVES:
+                    source = overrides.get(lib, good_source)
+                    stem = os.path.join(tmp, f"{tag}-{lib}")
+                    src = stem + ".c"
+                    obj = stem + ".o"
+                    with open(src, "w", encoding="utf-8") as handle:
+                        handle.write(source)
+                    rc_cc, out_cc, err_cc = run_cmd(["cc", "-c", "-o", obj, src])
+                    if rc_cc != 0:
+                        raise RuntimeError(f"fixture compile failed: {out_cc}{err_cc}")
+                    os.makedirs(os.path.join(build, "foundation"), exist_ok=True)
+                    rc_ar, out_ar, err_ar = run_cmd(
+                        ["ar", "rcs", os.path.join(build, "foundation", lib), obj])
+                    if rc_ar != 0:
+                        raise RuntimeError(f"fixture archive failed: {out_ar}{err_ar}")
+                return build
+
+            good_build = build_foundation_tree("good", {})
+            total_tests += 1
+            rc, out, err = run_cmd([sys.executable, uv_guard, "--root", uv_good_root,
+                                    "--build", good_build])
+            if rc == 0 and "nm-clean" in (out + err):
+                print("  ✅ [PASS] check_public_uv_boundary.py --build accepts clean archives")
+                passed_tests += 1
+            else:
+                msg = (f"❌ [FAIL] check_public_uv_boundary.py --build rejected clean "
+                       f"archives:\n{out}{err}")
+                print(msg)
+                failures.append(msg)
+
+            for tag, lib, source, symbol in (
+                ("bad-uv", "libedge_foundation.a", bad_uv_source, "uv_async_send"),
+                ("bad-zlog", "libedge_log.a", bad_zlog_source, "zlog_init"),
+            ):
+                bad_build = build_foundation_tree(tag, {lib: source})
+                total_tests += 1
+                rc, out, err = run_cmd([sys.executable, uv_guard, "--root", uv_good_root,
+                                        "--build", bad_build])
+                if rc != 0 and symbol in (out + err):
+                    print(f"  ✅ [PASS] check_public_uv_boundary.py --build rejects {symbol}")
+                    passed_tests += 1
+                else:
+                    msg = (f"❌ [REFUTATION_FAIL] check_public_uv_boundary.py --build did not "
+                           f"reject undefined {symbol} in {lib}:\n{out}{err}")
+                    print(msg)
+                    failures.append(msg)
 
     print("\n" + "=" * 80)
     print("🧾 [LEDGER_DECOY] A layer-decoy plane entry cannot buy a false clean ledger")

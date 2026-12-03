@@ -4,6 +4,8 @@
 #include <stdalign.h>
 #include <stddef.h>
 
+typedef struct uv_loop_s uv_loop_t;
+
 #include "datahub.h"
 
 #ifdef __cplusplus

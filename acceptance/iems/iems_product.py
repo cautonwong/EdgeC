@@ -717,9 +717,9 @@ def main() -> int:
         boot_path.unlink(missing_ok=True)  # 上一轮的结论不能留:测试会先看到它
         stderr_path = RUN_DIR / "boot.err"
         with stderr_path.open("w", encoding="utf-8") as err:
-            # 产品的日志走 stdout(edge_log_out 回落到 printf,zlog.conf 也全是
-            # >stdout),只有 main.c 那条致命行是 fprintf(stderr)。两个都收,
-            # 否则"有没有重连循环"这条证据会被丢掉。
+            # 产品的日志经 edge_log 走配置的 sink;未配 EDGEC_LOG_CONF 时回落到
+            # stderr,main.c 的致命行也是 fprintf(stderr)。两个流都收,否则
+            # "有没有重连循环"这条证据会被丢掉。
             proc = subprocess.Popen([IEMS_BIN], env=env, cwd=str(RUN_DIR),
                                     stdout=err, stderr=err)
             try:

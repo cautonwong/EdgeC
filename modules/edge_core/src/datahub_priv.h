@@ -1,6 +1,8 @@
 #ifndef DATAHUB_PRIV_H
 #define DATAHUB_PRIV_H
 
+#include <uv.h>
+
 #include "datahub.h"
 #include "datahub_shm.h"
 
@@ -35,7 +37,10 @@ struct datahub_s {
     datahub_wakeup_filter_cb wakeup_fn;  // [注入] 唤醒过滤器
 
     // --- [Batch Wakeup] 优化 ---
-    uv_async_t *listeners[16];
+    struct {
+        edge_wakeup_fn wakeup;
+        void *ctx;
+    } listeners[16];
     atomic_int listener_count;
     uv_check_t batch_check;     /**< [新增] 用于在本轮 Loop 结束前合并通知 */
     atomic_bool batch_pending;  /**< [新增] 标记是否有待处理的批次 */

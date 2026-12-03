@@ -29,3 +29,4 @@ target_link_libraries(edge_datahub_bridges PUBLIC
     edge_log
     edge_common_interface
 )
+target_link_libraries(edge_datahub_bridges PRIVATE libuv::uv_a)

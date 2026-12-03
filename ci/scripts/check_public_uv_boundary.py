@@ -1,21 +1,32 @@
 #!/usr/bin/env python3
-"""check_public_uv_boundary.py - libuv names stay out of public headers (ARCH-UV-01).
+"""check_public_uv_boundary.py - Decision A3: <uv.h> lives only in private adapters.
 
-ENDSTATE §4.3: foundation/include must contain no uv names at all; module,
-adapter and sdk public headers may only forward-declare uv_loop_t and pass it by
-pointer; <uv.h> belongs in private implementation code, which this guard does not
-scan. foundation must also not link libuv or zlog.
+ENDSTATE v2.3 Decision A3 (2026-12-03) is the authority this guard encodes:
 
-Violations print with a UV_BOUNDARY_VIOLATION marker. Existing debt is pinned in
-ci/baseline/check_public_uv_boundary.txt as <path>|<token>|<occurrence>. Line
-numbers stay out of the ledger; new entries and entries whose violation is gone
-both fail, so the ledger only shrinks.
+  * foundation/, every public header scanned here (foundation | modules |
+    adapters | sdk include trees) and pure domain code contain ZERO <uv.h> and
+    ZERO zlog. Module, adapter and sdk public headers may forward-declare
+    uv_loop_t and pass it by pointer; foundation/include may not name uv at all.
+  * Private implementation files under adapters/*/src/ (the future infra/ layer)
+    ARE the legal home for <uv.h>. This guard does not scan them, and no unit
+    may ban them: that placement is the decision, not a leak.
+  * foundation must link neither libuv nor zlog.
+  * No modules/*/CMakeLists.txt may link libuv as PUBLIC; PRIVATE is the only
+    legal visibility for a component's private libuv use.
+
+Strict zero baseline: the ARCH-UV-01 debt ledger is retired. Any violation
+fails, and a non-empty ci/baseline/check_public_uv_boundary.txt fails too, so
+pinned debt cannot come back. With --build, every foundation static archive
+must also prove through `nm -u` that it has ZERO undefined uv_* / zlog* symbol.
+
+Violations print with a UV_BOUNDARY_VIOLATION marker.
 """
 
 import argparse
 import glob
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -30,11 +41,21 @@ HEADER_GLOBS = (
     "adapters/*/include/**/*.h",
     "sdk/**/*.h",
 )
+FOUNDATION_ARCHIVES = (
+    "libedge_foundation.a",
+    "libedge_log.a",
+    "libedge_netbuf.a",
+    "libedge_codec.a",
+    "libedge_crypto.a",
+    "libedge_math.a",
+)
 INCLUDE_UV = re.compile(r'^\s*#\s*include\s*[<"]uv\.h[>"]')
 UV_TOKEN = re.compile(r"(?<![A-Za-z0-9_])uv_[A-Za-z0-9_]+")
 UV_LOOP_FORWARD = re.compile(r"\s*typedef\s+struct\s+uv_loop_s\s+uv_loop_t\s*;\s*")
 LINK_CALL = re.compile(r"(?:target_link_libraries|link_libraries)\s*\(([^)]*)\)")
 LINK_TARGET = re.compile(r"\b(?:libuv|zlog)::[A-Za-z0-9_.:+-]+")
+LIBUV_TARGET = re.compile(r"\blibuv::[A-Za-z0-9_.:+-]+")
+NM_UNDEFINED = re.compile(r"^\s*(?:[0-9a-fA-F]+\s+)?[Uw]\s+(\S+)\s*$")
 
 
 def _violation(found, rel, line, token, detail):
@@ -74,11 +95,15 @@ def _scan_header(path, rel, found):
         _violation(found, rel, lineno, token, detail)
 
 
+def _strip_cmake_comments(text):
+    # shortcut: a '#' inside a quoted CMake argument would start a comment here;
+    # revisit if a link argument ever contains one.
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
 def _scan_foundation_cmake(path, rel, found):
     with open(path, encoding="utf-8", errors="replace") as handle:
-        # shortcut: a '#' inside a quoted CMake argument would start a comment here;
-        # revisit if a link argument ever contains one.
-        text = "\n".join(line.split("#", 1)[0] for line in handle.read().splitlines())
+        text = _strip_cmake_comments(handle.read())
     for match in LINK_CALL.finditer(text):
         lineno = text.count("\n", 0, match.start()) + 1
         for target in LINK_TARGET.findall(match.group(1)):
@@ -86,9 +111,59 @@ def _scan_foundation_cmake(path, rel, found):
                        "foundation is a pure library and must not link libuv or zlog")
 
 
-def scan(root):
+def _scan_module_cmake(path, rel, found):
+    """No modules/*/CMakeLists.txt may link libuv as PUBLIC.
+
+    A call with no visibility keyword is the old CMake signature, whose
+    dependencies are PUBLIC by definition, so it is treated as PUBLIC until a
+    PRIVATE/INTERFACE keyword starts the next section.
+    """
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        text = _strip_cmake_comments(handle.read())
+    for match in LINK_CALL.finditer(text):
+        lineno = text.count("\n", 0, match.start()) + 1
+        visibility = "PUBLIC"
+        for token in match.group(1).split():
+            if token in ("PUBLIC", "PRIVATE", "INTERFACE"):
+                visibility = token
+            elif LIBUV_TARGET.fullmatch(token) and visibility == "PUBLIC":
+                _violation(found, rel, lineno, token,
+                           "module links libuv as PUBLIC; use PRIVATE")
+
+
+def _scan_foundation_archives(build_dir, found):
+    """Prove zero undefined uv_*/zlog* symbols in every foundation archive."""
+    for name in FOUNDATION_ARCHIVES:
+        rel = f"foundation/{name}"
+        path = os.path.join(build_dir, rel)
+        if not os.path.isfile(path):
+            _violation(found, rel, 0, name,
+                       "foundation archive missing under --build")
+            continue
+        try:
+            result = subprocess.run(["nm", "-u", path], capture_output=True, text=True)
+        except FileNotFoundError:
+            _violation(found, rel, 0, "nm",
+                       "nm is not available to prove the symbol boundary")
+            continue
+        if result.returncode != 0:
+            _violation(found, rel, 0, "nm",
+                       f"nm -u failed with rc {result.returncode}")
+            continue
+        for line in result.stdout.splitlines():
+            match = NM_UNDEFINED.match(line)
+            if not match:
+                continue
+            symbol = match.group(1)
+            if symbol.startswith(("uv_", "zlog")):
+                _violation(found, rel, 0, symbol,
+                           "foundation archive has an undefined libuv/zlog symbol")
+
+
+def scan(root, build_dir=None):
     raw = []
     headers = []
+    module_cmakes = []
     for pattern in HEADER_GLOBS:
         for path in glob.glob(os.path.join(root, pattern), recursive=True):
             rel = os.path.relpath(path, root).replace(os.sep, "/")
@@ -98,110 +173,66 @@ def scan(root):
                           recursive=True):
         rel = os.path.relpath(path, root).replace(os.sep, "/")
         _scan_foundation_cmake(path, rel, raw)
-    return raw, sorted(headers)
-
-
-def _fingerprinted(raw):
-    counts = {}
-    out = []
-    for rel, line, token, detail in raw:
-        key = (rel, token)
-        counts[key] = counts.get(key, 0) + 1
-        out.append({
-            "fingerprint": f"{rel}|{token}|{counts[key]}",
-            "location": f"{rel}:{line}",
-            "token": token,
-            "detail": detail,
-        })
-    return out
+    for path in glob.glob(os.path.join(root, "modules", "*", "CMakeLists.txt")):
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        module_cmakes.append(rel)
+        _scan_module_cmake(path, rel, raw)
+    if build_dir:
+        _scan_foundation_archives(build_dir, raw)
+    return raw, sorted(headers), sorted(module_cmakes)
 
 
 def _load_ledger(path):
-    if not os.path.exists(path):
-        return None
-    entries = set()
+    entries = []
     with open(path, encoding="utf-8") as handle:
-        for raw in handle:
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("|")
-            if len(parts) >= 3:
-                entries.add("|".join(parts[:3]))
+        for raw_line in handle:
+            line = raw_line.strip()
+            if line and not line.startswith("#"):
+                entries.append(line)
     return entries
-
-
-def _write_ledger(path, violations):
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    lines = [
-        "# Shrink-only ledger for check_public_uv_boundary.py (ARCH-UV-01, ENDSTATE §4.3).",
-        "# Format: <path>|<token>|<occurrence>. Line numbers stay out so unrelated edits do not churn this file.",
-        "# This file may only shrink: fix the code and regenerate with --update-baseline in the same change.",
-        "# A stale entry (violation gone) fails the guard, so fixed debt cannot stay pinned.",
-    ]
-    for key in sorted({v["fingerprint"] for v in violations}):
-        lines.append(key)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines) + "\n")
 
 
 def _print_violations(violations, header):
     print(f"❌ [{GUARD_NAME}] {header}:")
-    for violation in violations:
-        print(f"  - {violation['location']}: {MARKER}: "
-              f"{violation['detail']} [{violation['token']}]")
+    for rel, line, token, detail in violations:
+        where = f"{rel}:{line}" if line else rel
+        print(f"  - {where}: {MARKER}: {detail} [{token}]")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Enforce the public <uv.h> boundary (ARCH-UV-01)")
+        description="Enforce the Decision A3 <uv.h>/zlog boundary")
     parser.add_argument("--root", default=".", help="repository root")
-    parser.add_argument("--baseline", help=f"default: <root>/{BASELINE}")
-    parser.add_argument("--update-baseline", action="store_true",
-                        help="rewrite the ledger from the current violations")
+    parser.add_argument("--build", help="build dir for the foundation nm assertion")
     args = parser.parse_args()
 
     root = os.path.abspath(args.root)
-    baseline_path = args.baseline or os.path.join(root, BASELINE)
-    raw, headers = scan(root)
+    baseline_path = os.path.join(root, BASELINE)
+    build_dir = os.path.abspath(args.build) if args.build else None
+    raw, headers, module_cmakes = scan(root, build_dir)
+
+    if os.path.exists(baseline_path):
+        entries = _load_ledger(baseline_path)
+        if entries:
+            print(f"❌ [{GUARD_NAME}] strict zero-baseline: "
+                  f"{len(entries)} retired ledger entr"
+                  f"{'y' if len(entries) == 1 else 'ies'} still pinned:")
+            for entry in entries:
+                print(f"  - {entry}: {MARKER} retired ledger entry; delete the "
+                      "ledger instead of pinning debt")
+            return 1
+
     if not headers:
         print(f"❌ [{GUARD_NAME}] vacuous scan: no public headers under {root}")
         return 1
-    violations = _fingerprinted(raw)
 
-    if args.update_baseline:
-        _write_ledger(baseline_path, violations)
-        print(f"📝 [{GUARD_NAME}] ledger written: {baseline_path} "
-              f"({len(violations)} entries, {len(headers)} public headers)")
-        return 0
-
-    ledger = _load_ledger(baseline_path)
-    if ledger is None:
-        if not violations:
-            print(f"✅ [{GUARD_NAME}] clean: 0 violation(s) "
-                  f"({len(headers)} public headers, no baseline file)")
-            return 0
-        _print_violations(violations, "no baseline file - strict mode")
+    if raw:
+        _print_violations(raw, f"{len(raw)} violation(s)")
         return 1
 
-    found = {v["fingerprint"] for v in violations}
-    new = [v for v in violations if v["fingerprint"] not in ledger]
-    stale = sorted(ledger - found)
-    if new or stale:
-        if new:
-            _print_violations(new, f"{len(new)} new violation(s) vs ledger")
-        if stale:
-            print(f"❌ [{GUARD_NAME}] {len(stale)} stale baseline "
-                  f"entr{'y' if len(stale) == 1 else 'ies'} no longer reproduce; "
-                  "regenerate the ledger with --update-baseline:")
-            for key in stale:
-                print(f"  - {key}: {MARKER} stale baseline entry")
-        return 1
-
-    print(f"✅ [{GUARD_NAME}] clean: {len(violations)} violation(s) match the "
-          f"baseline; 0 new, 0 stale ({len(headers)} public headers)")
+    archives = f", {len(FOUNDATION_ARCHIVES)} foundation archives nm-clean" if build_dir else ""
+    print(f"✅ [{GUARD_NAME}] clean: 0 violation(s) ({len(headers)} public headers, "
+          f"{len(module_cmakes)} module CMakeLists{archives})")
     return 0
 
 

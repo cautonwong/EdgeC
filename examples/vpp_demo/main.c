@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
     uv_loop_t* loop = uv_default_loop();
-    edge_log_t* logger = edge_log_create(NULL, true);
+    edge_log_t* logger = edge_log_create();
 
     arbiter_t* arbiter = NULL;
     arbiter_init(&arbiter, loop);

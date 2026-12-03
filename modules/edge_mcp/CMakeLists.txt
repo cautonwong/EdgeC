@@ -18,6 +18,6 @@ target_include_directories(edge_mcp PUBLIC
 
 target_link_libraries(edge_mcp PUBLIC
     cjson
-    libuv::uv_a
     pthread dl rt m
 )
+target_link_libraries(edge_mcp PRIVATE libuv::uv_a)

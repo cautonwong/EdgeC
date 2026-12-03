@@ -1,5 +1,7 @@
 #include "stream_bus_datahub_adapter.h"
 
+#include <uv.h>
+
 #include "datahub.h"
 
 static int _publish(void *ctx, const pipe_msg_t *msg) {
@@ -22,12 +24,17 @@ static uint64_t _ring_seq(void *ctx) {
     return datahub_get_ring_seq((datahub_t *)ctx);
 }
 
+/* Decision A3: the opaque edge_async_t is a uv_async_t here, in private code. */
+static void _wakeup(void *ctx) {
+    uv_async_send((uv_async_t *)ctx);
+}
+
 static int _add_listener(void *ctx, edge_async_t *handle) {
-    return datahub_add_listener((datahub_t *)ctx, (uv_async_t *)handle);
+    return datahub_add_listener((datahub_t *)ctx, _wakeup, handle);
 }
 
 static int _remove_listener(void *ctx, edge_async_t *handle) {
-    return datahub_remove_listener((datahub_t *)ctx, (uv_async_t *)handle);
+    return datahub_remove_listener((datahub_t *)ctx, _wakeup, handle);
 }
 
 stream_bus_port_t stream_bus_datahub_port(datahub_t *hub) {

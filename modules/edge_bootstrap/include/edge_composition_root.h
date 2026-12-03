@@ -20,6 +20,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdalign.h>
+typedef struct uv_loop_s uv_loop_t;
 #include "edge_port.h"
 #include "datahub.h"
 

@@ -23,7 +23,10 @@
 # adapters/datahub_bridges and does not live in the roots).
 cmd/dcu/dcu_north_adapter.c|206
 cmd/dcu/dcu_bus_adapter.c|43
-cmd/dcu/main.c|225
+# 2026-12-03 W1-01 Decision A3: roots bind the concrete zlog sink (+5 each:
+# include, placement comment, create, bind). The sink left foundation; the root
+# stays the only place that names it.
+cmd/dcu/main.c|230
 # 2026-11-13: cmd/iems/iems_app.c 558 -> 559；参数服务改用调用方存储。
 # 2026-11-17: cmd/iems/iems_app.c 559 -> 560；升级恢复注入 authz store，用于 grant 快照回放。
 # 2026-11-18: cmd/iems/iems_app.c 560 -> 572；北向控制写按点位路由，注入 route_for_tag 端口。
@@ -75,7 +78,8 @@ cmd/iems/iems_southbound_adapter.c|216
 # 2026-11-25: cmd/iems/main.c 111 -> 112；EDGE_CONFIG_DIR 在组合根读一次传入（P6-04b，空串由装配层当未设置）。
 # 2026-11-27: cmd/iems/main.c 112 -> 125；IEMS_REST_RAW_IO 只认 "1" 的解析函数与 shadow/raw 接线（P1-08a）。
 # 2026-11-30: cmd/iems/main.c 125 -> 126；IEMS_ALARM_LANG 在组合根读一次传入（P5-04a-1）。
-cmd/iems/main.c|126
+# 2026-12-03 W1-01 Decision A3: composition root binds the zlog sink (+5).
+cmd/iems/main.c|131
 # 2026-11-16: 组合根忽略 SIGPIPE（+1 调用 +1 include），应用崩溃后的 IPC 写入不得打死网关。
 # 2026-11-21: DCU-D0-03 产品 stdout 行缓冲：所有产品组合根入口 setvbuf(_IOLBF)（mcp +1, nexus_lab +1）。
 # 2026-11-09: core service 不再持有北向管理器；产品组合根显式 start/stop 北向 (+4 DCU, +1 IEMS)。

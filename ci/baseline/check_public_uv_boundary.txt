@@ -1,8 +1,0 @@
-# Shrink-only ledger for check_public_uv_boundary.py (ARCH-UV-01, ENDSTATE §4.3).
-# Format: <path>|<token>|<occurrence>. Line numbers stay out so unrelated edits do not churn this file.
-# This file may only shrink: fix the code and regenerate with --update-baseline in the same change.
-# A stale entry (violation gone) fails the guard, so fixed debt cannot stay pinned.
-foundation/CMakeLists.txt|zlog::zlog|1
-modules/edge_core/include/datahub.h|uv.h|1
-modules/edge_core/include/datahub.h|uv_async_t|1
-modules/edge_core/include/datahub.h|uv_async_t|2
