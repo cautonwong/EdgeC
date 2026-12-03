@@ -51,6 +51,7 @@ endif()
 
 # Northbound Bus: MQTT Bridge Backend (Kconfig: CONFIG_EDGE_INFRA_MQTT)
 if(CONFIG_EDGE_INFRA_MQTT)
+    find_package(PahoMQTT REQUIRED)
     list(APPEND INFRA_SOURCES
         bus_mqtt/datahub_mqtt.c
     )

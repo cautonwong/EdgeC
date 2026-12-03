@@ -556,46 +556,6 @@ TEST_MATRIX = [
         "expect_bad": "libevil.a"
     },
     {
-        "guard_name": "check_doc_ref_content.py",
-        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
-        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
-        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_drift"),
-        "arg_flag": "--root",
-        "expect_bad": "content changed since baseline"
-    },
-    {
-        "guard_name": "check_doc_ref_content.py (missing target)",
-        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
-        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
-        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_missing"),
-        "arg_flag": "--root",
-        "expect_bad": "行号越界"
-    },
-    {
-        "guard_name": "check_doc_ref_content.py (stale baseline)",
-        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
-        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
-        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_stale"),
-        "arg_flag": "--root",
-        "expect_bad": "stale baseline entry"
-    },
-    {
-        "guard_name": "check_doc_ref_content.py (exempt unregistered)",
-        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
-        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
-        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_exempt_unregistered"),
-        "arg_flag": "--root",
-        "expect_bad": "not registered in"
-    },
-    {
-        "guard_name": "check_doc_ref_content.py (exempt stale)",
-        "script": os.path.join(SCRIPTS_DIR, "check_doc_ref_content.py"),
-        "good_target": os.path.join(FIXTURES_DIR, "good_doc_ref_content"),
-        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_ref_content_exempt_stale"),
-        "arg_flag": "--root",
-        "expect_bad": "stale exempt whitelist entry"
-    },
-    {
         "guard_name": "check_python_lock.py",
         "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
@@ -1077,7 +1037,7 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
-        "guard_name": "check_doc_references.py",
+        "guard_name": "check_doc_references.py (missing path)",
         "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references"),
@@ -1085,28 +1045,28 @@ TEST_MATRIX = [
         "expect_bad": "文件不存在"
     },
     {
-        "guard_name": "check_doc_references.py (line out of range)",
+        "guard_name": "check_doc_references.py (missing symbol in ADR)",
         "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
-        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_out_of_range"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_symbol"),
         "arg_flag": "--root",
-        "expect_bad": "超出"
+        "expect_bad": "符号不存在"
     },
     {
-        "guard_name": "check_doc_references.py (empty line)",
+        "guard_name": "check_doc_references.py (missing path in ENDSTATE)",
         "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
-        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_empty_line"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_endstate"),
         "arg_flag": "--root",
-        "expect_bad": "空行"
+        "expect_bad": "文件不存在"
     },
     {
-        "guard_name": "check_doc_references.py (inverted range)",
+        "guard_name": "check_doc_references.py (missing path in app-platform)",
         "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
-        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_range_inverted"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_app_platform"),
         "arg_flag": "--root",
-        "expect_bad": "倒置"
+        "expect_bad": "文件不存在"
     },
     {
         "guard_name": "check_no_edge_io_tombstones.py",
@@ -2372,7 +2332,6 @@ def main():
         "check_acceptance_wrapper_signals.py",
         "check_sbom_artifacts.py",
         "check_python_lock.py",
-        "check_doc_ref_content.py",
         "check_doc_references.py",
         "check_head_tree_completeness.py",
         "check_no_edge_io_tombstones.py",

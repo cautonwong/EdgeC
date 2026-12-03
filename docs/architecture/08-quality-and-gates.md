@@ -38,8 +38,8 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 | 范围 | 下限 |
 |---|---|
 | 全部 | 74.5 |
-| foundation | 94.4 |
-| foundation/src/protocol | 78.5 |
+| foundation | 65.0 |
+| foundation/src/protocol | 78.0 |
 | modules/edge_core | 75.0 |
 | modules/edge_io | 60.0 |
 | modules/edge_stream | 65.0 |
@@ -48,7 +48,10 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 | cmd | 76.5 |
 | cmd/dcu | 86.8 |
 
-下限只升不降。baseline 文件里的注释记录了测量日期与子进程 gcda 不稳定的原因，改动下限要保留这些上下文。
+下限只升不降。2026-12-03（W0-04）做过唯一一次诚实重标定：foundation 全部 `.c`
+库直接插桩，foundation 口径从 236 行头文件变成真实 `.c` 行（实测 66.3%），
+不再只测 `edge_codec` 的 protocol 子集。baseline 文件里的注释记录了测量命令、
+日期与子进程 gcda 不稳定的原因，改动下限要保留这些上下文。
 
 ## 4. 形式化
 

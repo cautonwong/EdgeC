@@ -22,7 +22,7 @@ EdgeOS / EdgeC 作为工业级边缘操作系统，已具备物理影子总线�
 * **应用场景**：`modules/edge_io/src/engines/opcua_engine.c` 及工业主站对接。
 * **架构方案**：
   1. 将 open62541 作为 C99 纯标准库写入依赖层（`.local/` 与 CMake 联合构建）。
-  2. 将 OPC UA VariableNode 的指针直接绑定至 DataHub `edge_lookup_tag()` 得到的物理内存偏移量，消除二次拷贝。
+  2. 将 OPC UA VariableNode 的指针直接绑定至 DataHub `edge_lookup_tag()` 得到的物理内存偏移量，消除二次拷贝。（设计态）
   3. 保持与现有 `Kconfig` 的降级隔离支持（`CONFIG_ENABLE_OPCUA`）。
 
 ### 2.2 Cap'n Proto / FlatBuffers (C/Go 内存布局显式对齐)

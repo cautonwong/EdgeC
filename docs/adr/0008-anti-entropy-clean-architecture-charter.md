@@ -1,6 +1,6 @@
 # ADR-0008: EdgeOS 15年防腐化工程架构白皮书与治理宪章 (Anti-Entropy Architecture Charter V5)
 
-- **状态**: Proposed (待 Mr. WKT 终审签署)
+- **状态**: Superseded (已由 ADR-0010 取代，2026-12-03)
 - **日期**: 2026-08-16
 - **决策者**: Mr. WKT & EdgeOS Architecture Committee
 - **修订与继承关系**: 

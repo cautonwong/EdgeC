@@ -92,8 +92,6 @@ _clean_sockets() {
   # 不清掉会让下一轮的用例连到上一轮的进程上 —— 这是已经踩过的假绿。
   pkill -f "acceptance/.*/(iems_product|dcu_product|gateway)\.py" 2>/dev/null || true
 }
-trap _clean_sockets EXIT
-_clean_sockets
 _clean_sockets
 
 echo "平台: $PLATFORM"
@@ -142,14 +140,15 @@ if [[ "${NB_E2E:-1}" == "1" ]]; then
     fi
 fi
 
-_nb_cleanup() {
+_cleanup() {
+    _clean_sockets
     if [[ -n "$NB_BROKER_PID" ]]; then
         kill "$NB_BROKER_PID" 2>/dev/null || true
         wait "$NB_BROKER_PID" 2>/dev/null || true
         NB_BROKER_PID=""
     fi
 }
-trap _nb_cleanup EXIT INT TERM
+trap _cleanup EXIT INT TERM
 
 # 整轮清空报告目录,不只是逐个产品清:gate 会把 $REPORTS 下所有产品的 summary
 # 一起算,只跑一个产品时(`run.sh dcu`)上一轮别的产品的证据会混进这次门禁。

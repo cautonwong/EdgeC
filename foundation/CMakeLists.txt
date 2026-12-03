@@ -104,8 +104,12 @@ endif()
 add_library(edge_codec STATIC ${EDGE_CODEC_SOURCES})
 target_include_directories(edge_codec PUBLIC include)
 target_link_libraries(edge_codec PUBLIC edge_foundation edge_netbuf edge_crypto)
-# edge_codec holds foundation/src/protocol. It does not link edge_common_interface,
-# so the coverage flags set there do not reach it; instrument it directly instead.
+# Foundation libraries do not link edge_common_interface, so the --coverage
+# flags set there do not reach them. Instrument every first-party foundation .c
+# library directly; otherwise lcov only sees incidental header lines and the
+# foundation floor measures a mirage (ci/baseline/coverage_floor.txt).
 if(COVERAGE OR ENABLE_COVERAGE)
-    target_compile_options(edge_codec PRIVATE --coverage)
+    foreach(_foundation_lib edge_foundation edge_log edge_math edge_netbuf edge_crypto edge_codec)
+        target_compile_options(${_foundation_lib} PRIVATE --coverage)
+    endforeach()
 endif()

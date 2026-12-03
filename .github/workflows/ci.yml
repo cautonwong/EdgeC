@@ -103,6 +103,17 @@ jobs:
           export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
           cd build && ctest --output-on-failure -E '^app_platform_e2e$'
 
+      - name: Fuzz Corpus Regression (60s budget, x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
+          # Standalone fuzzers replay their seed corpus; 3 x 20s bounds the step at 60s.
+          timeout 20s ./build/fuzz/fuzz_protocol_decoder
+          timeout 20s ./build/fuzz/fuzz_cp56time
+          timeout 20s ./build/fuzz/fuzz_simd_cdd
+
       - name: Parity Harness Gate (x86_64 only)
         if: matrix.config.target == 'x86_64'
         run: |
@@ -242,12 +253,11 @@ jobs:
             build/sbom/
 
   # ==========================================
-  # Job: Formal Verification (CBMC 5.12 + TLC, PR only)
+  # Job: Formal Verification (CBMC 5.12 + TLC, PR and push)
   # ==========================================
   formal:
     name: Formal Verification (CBMC 5.12 + TLC 2026.11.15.002146)
     runs-on: ubuntu-22.04
-    if: github.event_name == 'pull_request'
     timeout-minutes: 10
 
     steps:
@@ -328,7 +338,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build
           cd web
-          npm ci || npm install
+          npm ci
           npx playwright install --with-deps chromium
 
       - name: Compile Contracts & Generate Frontend Types
@@ -336,7 +346,6 @@ jobs:
           python3 -m pip install jinja2 pyyaml
           mkdir -p build && cd build
           cmake .. -GNinja -DCMAKE_BUILD_TYPE=Debug -DENABLE_WEB_BUILD=ON
-          ninja generated_contracts || true
 
       - name: Run Multi-Product E2E Tests (${{ matrix.product }})
         run: |
@@ -384,7 +393,7 @@ jobs:
       - name: Install web deps (registry tooling)
         run: |
           cd web
-          npm ci --ignore-scripts --no-audit --no-fund || npm install --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Install platform runtime deps
         run: python3 -m pip install --quiet "pytest>=8.0" "pyyaml>=6.0"
@@ -429,6 +438,8 @@ jobs:
   # ==========================================
   ai-code-review-gate:
     name: AI Quality Gate & Orchestrator
+    # Advisory on pull requests only: it is not a release dependency.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -512,7 +523,7 @@ jobs:
   # ==========================================
   docker-publish:
     name: Build & Push Docker Image
-    needs: [build-and-test, frontend-e2e, ai-code-review-gate]
+    needs: [build-and-test, frontend-e2e, formal]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -558,7 +569,7 @@ jobs:
   # ==========================================
   release:
     name: Create Release
-    needs: [build-and-test, frontend-e2e, ai-code-review-gate]
+    needs: [build-and-test, frontend-e2e, formal]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

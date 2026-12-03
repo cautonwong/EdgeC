@@ -47,7 +47,7 @@
 - **应用点位承载**：注册表给每个点分配槽位，产品进程计算 `app_tag = app_base + slot`；DataHub 在 `map_fn` 返回 `<0` 时回退为 `idx = tag_id`，因此值走既有影子表与 ring。除容量常量与产品 `map_fn` 的让位规则外，不改 DataHub 结构。
 - **进程间通道**：继承的 `socketpair`，每实例令牌，句柄带 `grant_generation`。
 
-**旧 `env` ABI（2026-11-09 已定）：拒绝。** 未声明 `abi: 1` 的模块安装即拒，错误码 `DENIED_ABI`，不提供兼容层。`examples/wasm/*` 用 `ext_datahub_read(1001, ...)` 加全局数字 TagID，与 ADR-0010 冲突；示例与指南标 `legacy`，P0 交付一个最小迁移示例。现场若盘出真实旧应用，再单独评审兼容层。
+**旧 `env` ABI（2026-11-09 已定）：拒绝。** 未声明 `abi: 1` 的模块安装即拒，错误码 `DENIED_ABI`，不提供兼容层。`examples/wasm/*` 用 `ext_datahub_read(1001, ...)` 加全局数字 TagID，与 ADR-0010 冲突；示例与指南标 `legacy`，P0 交付一个最小迁移示例。现场若盘出真实旧应用，再单独评审兼容层。（旧稿）
 
 除上述已定路径外，P0 对现有代码的改动只允许：产品进程启动流程增加 app-manager 初始化与 app-host 拉起；产品 `map_fn` 增加 `tag_id` 落在 `[app_base, app_base + 4096)` 的让位（产品既有 OAD 形态的 tag 可以大于 app_base，但不能落进这 4096 个值）；影子表容量常量与 Go 侧同步。其他子系统不动。
 

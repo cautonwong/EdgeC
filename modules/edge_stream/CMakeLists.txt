@@ -1,3 +1,4 @@
+find_package(QuickJS REQUIRED)
 # modules/edge_stream/CMakeLists.txt
 
 file(GLOB STAGE_SOURCES src/stage_*.c)

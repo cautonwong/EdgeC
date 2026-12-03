@@ -1,0 +1,1 @@
+add_edge_test(test_suite_good test_suite_good.c)

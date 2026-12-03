@@ -1,0 +1,32 @@
+# 架构决策记录索引 (ADR Index)
+
+本目录按编号保存已决与提案中的架构决策。状态含义：`Accepted` 已生效；
+`Proposed` 待评审；`Superseded` 已被后续 ADR 取代，正文仅作历史记录。
+
+| 编号 | 标题 | 状态 | 文件 |
+| --- | --- | --- | --- |
+| 0001 | DataHub 内建可观测性 Metrics 通道 | Accepted | `docs/adr/0001-observability-metrics-channel.md` |
+| 0002 | 语义契约编译器云端化演进 | Superseded → 0010 | `docs/adr/0002-contract-compiler-evolution.md` |
+| 0003 | Branch Merge Strategy & Quality Gates | Accepted | `docs/adr/0003-branch-merge-strategy.md` |
+| 0004 | 顶级开源技术架构集成与演进规范 | Accepted | `docs/adr/0004-open-source-architecture-integration.md` |
+| 0005 | Three-Backend Concurrent DataHub Architecture | Accepted | `docs/adr/0005-three-backend-datahub-shm-dds-mqtt.md` |
+| 0006 | （空缺） | — | 历史迁移中未创建该编号，无对应文件 |
+| 0007 | EdgeOS Storage Subsystem Hardening | Accepted | `docs/adr/0007-storage-subsystem-hardening.md` |
+| 0008 | 15 年防腐化工程架构白皮书与治理宪章 | Superseded → 0010 | `docs/adr/0008-anti-entropy-clean-architecture-charter.md` |
+| 0009 | 工业边缘 AI 推理引擎分轨选型与 WASM Tensor ABI | Accepted | `docs/adr/0009-edge-ai-inference-backends-and-tensor-abi.md` |
+| 0010 | 废除全局契约编译器与数字 TagID | Accepted | `docs/adr/0010-eliminate-global-contracts-and-tagid.md` |
+| 0011 | 北向通信分两族 | Accepted | `docs/adr/0011-northbound-two-family-model.md` |
+| 0012 | 应用平台宿主模型与点位承载 | Proposed | `docs/adr/0012-app-platform-host-model.md` |
+| 0013 | 698 从站 A-XDR 端口 | Accepted | `docs/adr/0013-698-slave-axdr-port.md` |
+| 0014 | 698 从站记录型读的取数端口 | Accepted | `docs/adr/0014-698-slave-record-port.md` |
+| 0015 | 698 应用连接会话状态与对象表 ACL | Accepted | `docs/adr/0015-appconn-session-acl.md` |
+| 0016 | 变量类的值形状与寻址 | Accepted | `docs/adr/0016-variable-value-shapes.md` |
+| 0017 | 698 从站主动上报端口 | Accepted | `docs/adr/0017-698-slave-report-port.md` |
+| 0018 | 规格是期望值的唯一权威 | Accepted | `docs/adr/0018-spec-authority-over-legacy-trace.md` |
+| 0019 | DataHub 归 infra，组件只通过端口访问 | Accepted | `docs/adr/0019-datahub-ownership.md` |
+
+## 编号历史
+
+- 0011 曾同时存在两份文件（DataHub 归属与北向两族）。2026-12-03 保留
+  `0011-northbound-two-family-model.md`，DataHub 归属改为 0019，相关引用同步更新。
+- 0006 空缺：编号在历史迁移中被跳过，没有可恢复的决策记录。
