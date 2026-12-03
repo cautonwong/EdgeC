@@ -1,11 +1,6 @@
 # Shrinking ratchet: legacy direct DataHub shadow calls outside
 # modules/edge_core and adapters/datahub_bridges, one path|symbol|count per
 # slot. Fix the code, then rerun with --update-baseline; counts may only fall.
-adapters/edge_ports/src/edge_port_adapters.c|datahub_write_shadow|1
-adapters/rest_api/src/rest_server.c|datahub_read_shadow|1
-cmd/dcu/dcu_event_monitor.c|datahub_read_shadow_device|3
-cmd/dcu/dcu_node.c|datahub_read_shadow_device|2
-cmd/dcu/dcu_north_source.c|datahub_read_shadow|1
 cmd/smart_box/main.c|datahub_write_shadow|2
 cmd/smart_box/smartbox_ble_adapter.c|datahub_write_shadow|2
 cmd/smart_box/smartbox_hw_io_adapter.c|datahub_read_shadow|2

@@ -26,6 +26,7 @@
 #include "dlt645_codec.h"
 #include "edge_api.h"
 #include "edge_log.h"
+#include "latest_value_bridge.h"
 
 struct dcu_node_s {
     uv_loop_t *loop;
@@ -33,6 +34,7 @@ struct dcu_node_s {
     edge_composition_container_storage_t comp_storage;
     edge_composition_container_t *comp_root;
     datahub_t *hub;
+    edge_latest_value_port_t latest_value;
     dcu_inventory_t inventory;
     dcu_poller_t poller;
     dcu_storage_t storage;
@@ -66,7 +68,9 @@ static int _node_freeze_read(void *ctx, uint32_t slot_id, uint32_t source_oad, d
     dcu_node_t *node = (dcu_node_t *)ctx;
     if (!node || !node->hub || !out) return -1;
     pipe_msg_t msg;
-    if (datahub_read_shadow_device(node->hub, source_oad, slot_id, &msg) != 0) return -1;
+    if (node->latest_value.read_device(node->latest_value.ctx, source_oad, slot_id, &msg) != 0) {
+        return -1;
+    }
     *out = msg.payload.val.f;
     return 0;
 }
@@ -203,7 +207,8 @@ static int _node_publish_realtime_device(void *ctx, uint32_t tag_id, uint32_t de
 static int _node_read_shadow(void *ctx, uint32_t tag_id, uint32_t device_id, void *out_msg) {
     dcu_node_t *node = (dcu_node_t *)ctx;
     if (!node || !node->hub) return -1;
-    return datahub_read_shadow_device(node->hub, tag_id, device_id, (pipe_msg_t *)out_msg);
+    return node->latest_value.read_device(node->latest_value.ctx, tag_id, device_id,
+                                          (pipe_msg_t *)out_msg);
 }
 
 static int _node_count_freezes(void *ctx, uint16_t *out_count) {
@@ -366,6 +371,7 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
     }
 
     node->hub = edge_composition_root_get_datahub(node->comp_root);
+    node->latest_value = edge_latest_value_port(node->hub);
 
     /* 2. Initialize Encapsulated Storage Sink */
     if (node->cfg.db_path && strlen(node->cfg.db_path) > 0) {

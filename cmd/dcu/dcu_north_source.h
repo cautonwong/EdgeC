@@ -15,7 +15,8 @@ extern "C" {
 /**
  * @brief 取 DCU 的北向取数端口，由组合根注入给 `northbound_mgr`。
  *
- * 上下文传 `datahub_t*`（`northbound_mgr_set_north_source(&g_north, ops, hub)`）。
+ * 上下文传 `const edge_latest_value_port_t*`
+ * （`northbound_mgr_set_north_source(&g_north, ops, &port)`）。
  *
  * 为什么归 cmd 而不是 edge_io：点位名是 DCU 的点位模型（698 OAD）的一部分，
  * 驱动不认识它。这与 ADR-0010「产品用行业原生标识」是同一条。

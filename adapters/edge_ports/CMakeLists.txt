@@ -7,4 +7,4 @@ target_include_directories(edge_port_adapters PUBLIC
     ${CMAKE_SOURCE_DIR}/foundation/include
 )
 
-target_link_libraries(edge_port_adapters PUBLIC edge_core edge_log)
+target_link_libraries(edge_port_adapters PUBLIC edge_core edge_log edge_datahub_bridges)

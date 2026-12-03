@@ -9,6 +9,7 @@
 #include "dcu_698_var.h"
 #include "dcu_inventory.h"
 #include "edge_log.h"
+#include "latest_value_bridge.h"
 
 // ==============================================================================
 // 1. 失压与过流流式监控判定算子 (stage_event_monitor) 实现
@@ -329,6 +330,7 @@ pipeline_stage_t* stage_event_logger_create(dcu_inventory_t* inv, dcu_event_obj_
 typedef struct {
     dcu_inventory_t* inv;
     datahub_t* hub;
+    edge_latest_value_port_t latest_value;
     event_sink_ops_t sink_ops;
 } freeze_stage_ctx_t;
 
@@ -349,15 +351,18 @@ static stage_ret_t _freeze_proc(pipeline_stage_t* stage, pipe_msg_t* ev) {
         pipe_msg_t shadow_msg;
 
         // 抓拍电能 (Offset 1)
-        if (datahub_read_shadow_device(ctx->hub, OAD_ACTIVE_ENERGY, slot, &shadow_msg) == 0) {
+        if (ctx->latest_value.read_device(ctx->latest_value.ctx, OAD_ACTIVE_ENERGY, slot,
+                                          &shadow_msg) == 0) {
             active_energy = shadow_msg.payload.val.f;
         }
         // 抓拍电压 (Offset 0)
-        if (datahub_read_shadow_device(ctx->hub, OAD_VOLTAGE, slot, &shadow_msg) == 0) {
+        if (ctx->latest_value.read_device(ctx->latest_value.ctx, OAD_VOLTAGE, slot,
+                                          &shadow_msg) == 0) {
             voltage = shadow_msg.payload.val.f;
         }
         // 抓拍电流 (Offset 2)
-        if (datahub_read_shadow_device(ctx->hub, OAD_CURRENT, slot, &shadow_msg) == 0) {
+        if (ctx->latest_value.read_device(ctx->latest_value.ctx, OAD_CURRENT, slot,
+                                          &shadow_msg) == 0) {
             current = shadow_msg.payload.val.f;
         }
 
@@ -393,6 +398,7 @@ pipeline_stage_t* stage_periodic_freeze_create_ex(dcu_inventory_t* inv, datahub_
 
     ctx->inv = inv;
     ctx->hub = hub;
+    ctx->latest_value = edge_latest_value_port(hub);
     ctx->sink_ops = sink_ops;
 
     strncpy(s->name, "PER_FREEZE", 31);

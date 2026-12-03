@@ -19,6 +19,7 @@
 #include "edge_log.h"
 #include "edge_slave_plane.h"
 #include "io_executor.h"
+#include "latest_value_bridge.h"
 #include "mqtt_producer.h"
 #include "north_driver_adapter.h"
 #include "north_source_datahub_adapter.h"
@@ -30,6 +31,7 @@ typedef struct {
 } dcu_north_ctx_t;
 
 static dcu_north_ctx_t g_dcu_north_ctx;
+static edge_latest_value_port_t g_dcu_north_value;
 
 int dcu_north_resolve_scalar(void* ctx, uint32_t oad, const void* desc, size_t desc_len,
                              edge_point_value_t* out) {
@@ -178,7 +180,8 @@ void dcu_north_cloud_attach(datahub_t* hub) {
     northbound_mgr_set_address(&g_north, NULL, group_id, node_id);
     /* 北向取数端口：metric 名与当前值都由产品给，驱动不反查 datahub。
      * 不注入的话驱动只能把点位编成 tag_<数字>，主站看不出是什么量。 */
-    northbound_mgr_set_north_source(&g_north, dcu_north_source_ops(), hub);
+    g_dcu_north_value = edge_latest_value_port(hub);
+    northbound_mgr_set_north_source(&g_north, dcu_north_source_ops(), &g_dcu_north_value);
     /* 协议可由部署选（E2E 用 MqttJson：载荷是 JSON，平台侧能解；
      * 现场默认仍是 Sparkplug B）。换协议时地址模板跟着换。 */
     const char* nb_proto = getenv("MQTT_PROTOCOL");
