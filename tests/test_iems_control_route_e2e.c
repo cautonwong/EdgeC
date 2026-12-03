@@ -10,6 +10,7 @@
 #include <uv.h>
 
 #include "iems_north_adapter.h"
+#include "support/node_create_test.h"
 
 typedef struct {
     int calls;
@@ -79,7 +80,7 @@ static void test_control_write_route_end_to_end(void **state) {
         .datahub_capacity = 128,
     };
     iems_node_storage_t storage;
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &node_cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &node_cfg);
     assert_non_null(node);
 
     fake_exec_t exec = {0};

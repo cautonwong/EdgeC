@@ -30,6 +30,8 @@
 #include "app_repo_sqlite.h"
 #include "app_settings_sqlite.h"
 #include "datahub_priv.h"
+#include "iems_driver_adapter.h"
+#include "support/latest_value_shim.h"
 #include "edge_app_host.h"
 #include "edge_app_mgr.h"
 #include "edge_app_sdk.h"
@@ -46,6 +48,11 @@
 #define APP_ID "ems"
 #define OTHER_APP_ID "other"
 #define APP_BASE 131072u
+
+static int _stub_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
 #define PCC_P_TAG 1001u
 #define PCC_Q_TAG 1002u
 #define PCC_PF_TAG 1003u
@@ -122,6 +129,7 @@ static char *read_text_file(const char *path) {
  * stored message belongs to this handle and carries a publish timestamp. */
 static int read_app_point(datahub_t *hub, sqlite_svc_t *db, const char *app_id, const char *name,
                           pipe_msg_t *out) {
+    (void)hub;
     app_point_row_t rows[8];
     size_t count = 0;
     char reason[160];
@@ -130,7 +138,7 @@ static int read_app_point(datahub_t *hub, sqlite_svc_t *db, const char *app_id, 
         if (strcmp(rows[i].name, name) != 0) continue;
         uint32_t handle = APP_BASE + (uint32_t)rows[i].slot;
         memset(out, 0, sizeof(*out));
-        if (datahub_read_shadow(hub, handle, out) != 0) return -1;
+        if (latest_value_test_read(hub, handle, out) != 0) return -1;
         if (out->ts == 0 || out->tag_id != handle) return -1;
         return 0;
     }
@@ -138,15 +146,16 @@ static int read_app_point(datahub_t *hub, sqlite_svc_t *db, const char *app_id, 
 }
 
 static void seed_pcc(datahub_t *hub, double p_kw, double q_kvar, double pf, double online) {
+    (void)hub;
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, PCC_P_TAG, p_kw, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(hub, &msg), 0);
     pipe_msg_init_scalar(&msg, PCC_Q_TAG, q_kvar, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(hub, &msg), 0);
     pipe_msg_init_scalar(&msg, PCC_PF_TAG, pf, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(hub, &msg), 0);
     pipe_msg_init_scalar(&msg, PCC_ONLINE_TAG, online, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(hub, &msg), 0);
 }
 
 /* The app logs through the host to stdout; capture it to assert on the
@@ -229,9 +238,11 @@ static void scenario_start(scenario_t *s, int grant_publish) {
     snprintf(s->shm_name, sizeof(s->shm_name), "iems_reactive_stub_%d", (int)getpid());
     snprintf(s->shm_path, sizeof(s->shm_path), "/edgeos_shadow_%s", s->shm_name);
     shm_unlink(s->shm_path);
-    assert_int_equal(datahub_init(s->hub, &s->loop, s->shm_name, 64, APP_BASE + 4096, NULL, 0,
-                                  NULL, NULL, NULL),
+    assert_int_equal(datahub_init(s->hub, &s->loop, s->shm_name, 64, NULL, 0, NULL),
                      0);
+    latest_value_shim_configure(_stub_port_map, NULL);
+    latest_value_shim_reset();
+    latest_value_shim_ensure();
     seed_pcc(s->hub, 220.5, 0.0, 1.0, 1.0);
 
     iems_control_port_init(&s->control, &s->control_ctx, s->mgr, NULL, s->db);
@@ -242,6 +253,8 @@ static void scenario_start(scenario_t *s, int grant_publish) {
     assert_non_null(stub_app);
     iems_app_runtime_config_t runtime_cfg = {
         .hub = s->hub,
+        .store = g_lv_shim.store,
+        .latest_value = g_lv_shim.port,
         .db = s->db,
         .tags = kProductTags,
         .tag_count = 4,
@@ -527,7 +540,7 @@ static void test_install_start_tick_stop(void **state) {
 
     /* The zero target lives on the app point; the PCC product input is untouched. */
     pipe_msg_t pcc_p;
-    assert_int_equal(datahub_read_shadow(s->hub, PCC_P_TAG, &pcc_p), 0);
+    assert_int_equal(latest_value_test_read(s->hub, PCC_P_TAG, &pcc_p), 0);
     assert_true(fabs(pcc_p.payload.val.f - 220.5) < 1e-6);
 
     /* A4: stop freezes publishing and leaves no live tick source. */
@@ -1092,13 +1105,17 @@ static void test_write_isolation(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL),
                      0);
 
+    latest_value_shim_configure(_stub_port_map, NULL);
+    latest_value_shim_reset();
+    latest_value_shim_ensure();
     iems_app_host_ctx_t ctx = {
         .app_id = APP_ID,
         .hub = hub,
+        .store = g_lv_shim.store,
+        .latest_value = g_lv_shim.port,
         .db = db,
         .product_tags = kProductTags,
         .product_tag_count = 4,

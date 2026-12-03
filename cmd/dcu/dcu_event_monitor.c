@@ -387,6 +387,7 @@ static void _freeze_cleanup(void* priv) {
 }
 
 pipeline_stage_t* stage_periodic_freeze_create_ex(dcu_inventory_t* inv, datahub_t* hub,
+                                                  const edge_latest_value_port_t* latest_value,
                                                   event_sink_ops_t sink_ops) {
     pipeline_stage_t* s = calloc(1, sizeof(pipeline_stage_t));
     if (!s) return NULL;
@@ -398,7 +399,7 @@ pipeline_stage_t* stage_periodic_freeze_create_ex(dcu_inventory_t* inv, datahub_
 
     ctx->inv = inv;
     ctx->hub = hub;
-    ctx->latest_value = edge_latest_value_port(hub);
+    ctx->latest_value = latest_value ? *latest_value : (edge_latest_value_port_t){0};
     ctx->sink_ops = sink_ops;
 
     strncpy(s->name, "PER_FREEZE", 31);

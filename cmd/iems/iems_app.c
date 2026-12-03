@@ -351,7 +351,7 @@ static int _assemble_observe(iems_app_t* app) {
     }
     const iems_sample_cfg_t sample_cfg = iems_observe_sample_cfg_default();
     if (iems_observe_init(&app->observe, app->observe_host,
-                          (iems_sample_read_port_t){iems_observe_read_shadow, app->hub},
+                          (iems_sample_read_port_t){iems_observe_read_latest, (void *)iems_node_get_latest_value_port(app->node)},
                           &sample_cfg) != IEMS_OBSERVE_OK) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS observe: init rejected the sample config; boot aborted");
         return -1;
@@ -369,9 +369,8 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
     if (cfg && cfg->rest_bind) rest_limits.bind_addr = cfg->rest_bind;
     /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
     rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
-    edge_latest_value_port_t latest_value = edge_latest_value_port(app->hub);
     app->rest_server = rest_server_create_in_ex(NULL, app->loop, app->svc, rest_port, &rest_limits,
-                                                &latest_value);
+                                                &app->latest_value);
     if (!app->rest_server) return -1;
 
     const char* ctl_sock = getenv("EDGEC_APPCTL_SOCK");
@@ -384,6 +383,38 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
     const char* ui_path =
         (cfg && cfg->ui_sock && cfg->ui_sock[0]) ? cfg->ui_sock : EDGE_UI_SOCKET_PATH;
     iems_ui_channel_start(&app->ui, app->loop, app->hub, ui_path);
+    return 0;
+}
+
+/* Phase 1: allocate the caller-owned point_store backing and assemble the
+ * aggregate root. Allocation stays in the composition root, not in
+ * iems_node_create_in (the caller-allocated guard forbids it there). */
+static int _assemble_node(iems_app_t *app, uv_loop_t *loop, const iems_app_config_t *cfg) {
+    app->wal_path = (cfg && cfg->wal_path) ? cfg->wal_path : "/tmp/edgeos_wal.log";
+    app->snap_path = (cfg && cfg->snap_path) ? cfg->snap_path : "/tmp/edgeos_snapshot.bin";
+    iems_node_config_t node_cfg = {
+        .product_name = "IEMS",
+        .shm_name = (cfg && cfg->shm_name) ? cfg->shm_name : EDGE_SHM_BUS_NAME,
+        .wal_path = app->wal_path,
+        .snap_path = app->snap_path,
+        .point_store = calloc(1, sizeof(point_store_t)),
+        .point_slots = aligned_alloc(64, (size_t)IEMS_DATAHUB_CAPACITY * sizeof(point_slot_t)),
+        .datahub_capacity = IEMS_DATAHUB_CAPACITY,
+        .max_pcs_power_kw = iems_pcs_settings_rating_kw(&app->pcs_settings),
+        .transformer_capacity_kva = 630.0,
+        .demand_limit_kw = 500.0
+    };
+    if (!node_cfg.point_store || !node_cfg.point_slots) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS Assembler: point_store backing allocation failed");
+        free(node_cfg.point_slots);
+        free(node_cfg.point_store);
+        return -1;
+    }
+    app->node = iems_node_create_in(&app->node_storage, loop, &node_cfg);
+    if (!app->node) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS Assembler: Failed to create iems_node aggregate root");
+        return -1;
+    }
     return 0;
 }
 
@@ -416,24 +447,14 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         free(app);
         return NULL;
     }
-    iems_node_config_t node_cfg = {
-        .product_name = "IEMS",
-        .shm_name = (cfg && cfg->shm_name) ? cfg->shm_name : EDGE_SHM_BUS_NAME,
-        .datahub_capacity = IEMS_DATAHUB_CAPACITY,
-        .max_pcs_power_kw = iems_pcs_settings_rating_kw(&app->pcs_settings),
-        .transformer_capacity_kva = 630.0,
-        .demand_limit_kw = 500.0
-    };
-    app->node = iems_node_create_in(&app->node_storage, loop, &node_cfg);
-    if (!app->node) {
-        LOG_ERROR(LOG_CAT_CORE, "IEMS Assembler: Failed to create iems_node aggregate root");
+    if (_assemble_node(app, loop, cfg) != 0) {
         iems_app_owner_release(app);
         free(app);
         return NULL;
     }
     loop->data = app;
     app->hub = iems_node_get_datahub(app->node);
-    app->latest_value = edge_latest_value_port(app->hub);
+    app->latest_value = *iems_node_get_latest_value_port(app->node);
     app->north_adapter.node = app->node;
     app->north_adapter.hub = app->hub;
     app->north_adapter.latest_value = app->latest_value;
@@ -443,14 +464,10 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     iems_node_set_execution_port(app->node, iems_execution_port_create(&app->exec_config));
 
     // =========================================================================
-    // Phase 2: DataHub 高可靠服务 (Metrics, WAL, Snapshots, Compaction)
+    // Phase 2: DataHub Metrics (ring only). Snapshot/WAL recovery already ran
+    // in iems_node_create_in() against the point_store.
     // =========================================================================
     datahub_start_metrics(app->hub);
-    const char* wal_path = (cfg && cfg->wal_path) ? cfg->wal_path : "/tmp/edgeos_wal.log";
-    const char* snap_path = (cfg && cfg->snap_path) ? cfg->snap_path : "/tmp/edgeos_snapshot.bin";
-    datahub_load_snapshot(app->hub, snap_path);
-    (void)iems_app_wal_start(app->hub, wal_path);
-    datahub_start_compaction(app->hub, 300000, snap_path);
 
     // =========================================================================
     // Phase 3: 南向调度总线与驱动管理器 (Bus Orchestrator & Driver Manager)
@@ -489,7 +506,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     iems_poll_scheduler_init(&app->poll, loop, app->node, app->db_service);
     app->poll_initialized = true;
     iems_health_linux_source_init(&app->health_linux);
-    iems_health_monitor_init(&app->health, app->hub,
+    iems_health_monitor_init(&app->health, app->hub, &app->latest_value,
                              iems_health_linux_source_port(&app->health_linux));
 
     /* P6-04b: 显式配置了 EDGE_CONFIG_DIR 就 fail closed: 错误路由会把控制写落到错误从站。 */
@@ -506,7 +523,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     }
 
     app->stream_eng =
-        stream_engine_create_datahub(app->hub, NULL, app->orch, edge_stage_factory_get_registry());
+        stream_engine_create_datahub_ex(app->hub, &app->latest_value, NULL, app->orch,
+                                           edge_stage_factory_get_registry());
     pipeline_loader_ctx_t loader_ctx = _iems_loader_ctx(app);
     uint32_t pipeline_count = 0;
     const edge_pipeline_def_t* pipelines = iems_get_pipelines(&pipeline_count);
@@ -535,6 +553,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     const edge_tag_meta_t* app_tags = iems_get_tag_metadata(&app_tag_count);
     iems_app_runtime_config_t runtime_cfg = {
         .hub = app->hub,
+        .store = iems_node_get_point_store(app->node),
+        .latest_value = app->latest_value,
         .db = app->db_service,
         .tags = app_tags,
         .tag_count = app_tag_count,
@@ -576,7 +596,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     /* IEC104 是 TCP 端点；路由与取值依赖 db/聚合根，故在两者就绪后接线。 */
     const char* iec_host = getenv("IEMS_IEC104_HOST");
     const char* iec_port_env = getenv("IEMS_IEC104_PORT");
-    if (iems_north_iec104_init(&app->north_iec104, loop, app->hub, app->orch, app->node,
+    if (iems_north_iec104_init(&app->north_iec104, loop, app->hub, &app->latest_value, app->orch,
+                               app->node,
                                app->db_service, iec_host ? iec_host : "0.0.0.0",
                                (iec_port_env && *iec_port_env) ? atoi(iec_port_env) : 2404) != 0)
         LOG_ERROR(LOG_CAT_CORE, "IEMS-INIT: IEC104 northbound listener unavailable");

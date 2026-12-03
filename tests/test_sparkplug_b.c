@@ -19,7 +19,7 @@ static void test_spb_encoding(void** state) {
     (void)state;
     uv_loop_t* loop = uv_default_loop();
     datahub_t hub;
-    datahub_init(&hub, loop, "test_spb", 64, 128, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, loop, "test_spb", 64, NULL, 0, NULL);
 
     driver_manager_storage_t mgr_storage = {0};
     driver_manager_t* mgr = driver_manager_create_in(&mgr_storage);
@@ -84,7 +84,7 @@ static void test_spb_session_reset_resends_birth(void** state) {
     (void)state;
     uv_loop_t* loop = uv_default_loop();
     datahub_t hub;
-    datahub_init(&hub, loop, "test_spb_birth", 64, 128, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, loop, "test_spb_birth", 64, NULL, 0, NULL);
 
     driver_manager_storage_t mgr_storage = {0};
     driver_manager_t* mgr = driver_manager_create_in(&mgr_storage);

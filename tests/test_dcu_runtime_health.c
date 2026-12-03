@@ -23,6 +23,7 @@
 #include "dcu_heartbeat.h"
 #include "dcu_inventory.h"
 #include "dcu_node.h"
+#include "support/node_create_test.h"
 #include "dcu_router.h"
 #include "dcu_storage.h"
 #include "stream_bus_datahub_adapter.h"
@@ -126,7 +127,7 @@ static dcu_node_t *create_node(uv_loop_t *loop, const char *db_path, void **mem_
     size_t size = dcu_node_storage_size(&cfg);
     void *mem = malloc(size);
     assert_non_null(mem);
-    dcu_node_t *node = dcu_node_create_in(mem, size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(mem, size, loop, &cfg);
     assert_non_null(node);
     *mem_out = mem;
     return node;
@@ -313,7 +314,8 @@ static void test_demo_freeze_trigger_uses_slot_identity(void **state) {
     assert_non_null(se);
     pipeline_t *pipeline = stream_engine_add_pipeline(se, "TEST_HEARTBEAT_FREEZE", 0);
     event_sink_ops_t sink = {.ctx = storage, .archive_freeze = _archive_freeze_to_storage};
-    pipeline_stage_t *stage = stage_periodic_freeze_create_ex(inv, hub, sink);
+    pipeline_stage_t *stage = stage_periodic_freeze_create_ex(
+        inv, hub, dcu_node_get_latest_value_port(node), sink);
     assert_non_null(stage);
     pipeline_add_stage(pipeline, stage->name, stage->process, stage->priv_state,
                        stage->cleanup_state, NULL, NULL);

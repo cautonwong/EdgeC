@@ -23,7 +23,7 @@ static void test_bus_orchestrator_dynamic_create(void** state) {
     uv_loop_init(&loop);
 
     datahub_t hub;
-    datahub_init(&hub, &loop, "test_bus", 64, 1024, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, &loop, "test_bus", 64, NULL, 0, NULL);
 
     arbiter_t* arb = NULL;
     arbiter_init(&arb, &loop);
@@ -63,7 +63,7 @@ static void test_bus_orchestrator_destroy_releases_engines_and_pools(void** stat
     assert_int_equal(uv_loop_init(&loop), 0);
 
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, &loop, "test_bus_teardown", 64, 1024, NULL, 0, NULL, NULL, NULL), 0);
+    assert_int_equal(datahub_init(&hub, &loop, "test_bus_teardown", 64, NULL, 0, NULL), 0);
 
     arbiter_t* arb = NULL;
     assert_int_equal(arbiter_init(&arb, &loop), 0);

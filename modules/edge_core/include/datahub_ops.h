@@ -43,8 +43,7 @@ typedef struct {
     datahub_backend_type_t backend_type;
     uint32_t dds_domain_id;             /**< Default 0 */
     char dds_network_interface[64];     /**< e.g. "eth0" or "lo" */
-    char shm_name[128];                 /**< e.g. "edgeos_shadow" */
-    uint32_t shadow_capacity;
+    char shm_name[128];                 /**< ring name, e.g. "edgeos_bus" */
     uint32_t ring_slots;
     char mqtt_broker_url[128];          /**< e.g. "mqtt://localhost:1883" */
     char mqtt_topic_prefix[64];
@@ -58,8 +57,6 @@ typedef datahub_backend_config_t datahub_config_t;
  */
 typedef struct {
     uint64_t total_publishes;
-    uint64_t total_shadow_writes;
-    uint64_t total_shadow_reads;
     uint64_t network_packets_tx;
     uint64_t network_packets_rx;
     uint64_t drops;
@@ -87,29 +84,9 @@ typedef struct datahub_ops_s {
     int (*publish)(datahub_t *hub, const PipeMsg *msg);
 
     /**
-     * @brief 写入影子内存/本地缓存
-     */
-    int (*write_shadow)(datahub_t *hub, const PipeMsg *msg);
-
-    /**
-     * @brief 从影子内存读取最新快照
-     */
-    int (*read_shadow)(datahub_t *hub, uint32_t tag_id, PipeMsg *out_msg);
-
-    /**
-     * @brief 从影子内存读取指定设备/实例文档快照 (2D寻址支持)
-     */
-    int (*read_shadow_device)(datahub_t *hub, uint32_t tag_id, uint32_t device_id, PipeMsg *out_msg);
-
-    /**
      * @brief 订阅总线全局数据流
      */
     int (*subscribe)(datahub_t *hub, datahub_on_data_cb cb, void *user_data);
-
-    /**
-     * @brief 按测点 ID 查询最新快照
-     */
-    int (*query_snapshot)(datahub_t *hub, uint32_t tag_id, PipeMsg *out_msg);
 
     /**
      * @brief 获取后端运行统计
@@ -125,16 +102,6 @@ typedef struct datahub_ops_s {
      * @brief 注销特定测点事件监听器 (notes 3)
      */
     int (*unregister_listener)(datahub_t *hub, uint32_t tag_id, datahub_on_data_cb cb);
-
-    /**
-     * @brief 测点 TagID 到影子矩阵索引查找 (notes 3)
-     */
-    int (*shadow_index_lookup)(datahub_t *hub, uint32_t tag_id, uint32_t *out_index);
-
-    /**
-     * @brief 获取底层共享内存矩阵基地址 (notes 3 - 仅限快车道 0 拷贝访问)
-     */
-    void *(*get_shadow_matrix_ptr)(datahub_t *hub);
 
     /**
      * @brief 销毁总线后端资源

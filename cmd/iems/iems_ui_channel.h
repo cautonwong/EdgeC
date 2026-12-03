@@ -1,6 +1,6 @@
 /**
  * @file iems_ui_channel.h
- * @brief IEMS UI 伴随通道（UDS 上把 DataHub 的 ring/shadow fd 交给 UI 进程）
+ * @brief IEMS UI 伴随通道（UDS 上把 DataHub 的 ring fd 交给 UI 进程）
  */
 
 #ifndef IEMS_UI_CHANNEL_H

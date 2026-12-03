@@ -66,9 +66,21 @@ static void on_self_exit_timeout(uv_timer_t* handle) {
 
 static int _create_dcu_node(uv_loop_t *loop, const dcu_node_config_t *cfg) {
     size_t storage_size = dcu_node_storage_size(cfg);
+    dcu_node_config_t node_cfg = *cfg;
+    node_cfg.point_store = calloc(1, sizeof(point_store_t));
+    node_cfg.point_slots = aligned_alloc(64, (size_t)DCU_SHADOW_CAPACITY * sizeof(point_slot_t));
+    if (!node_cfg.point_store || !node_cfg.point_slots) {
+        free(node_cfg.point_slots);
+        free(node_cfg.point_store);
+        return -1;
+    }
     g_dcu_node_mem = malloc(storage_size);
-    if (!g_dcu_node_mem) return -1;
-    g_dcu_node = dcu_node_create_in(g_dcu_node_mem, storage_size, loop, cfg);
+    if (!g_dcu_node_mem) {
+        free(node_cfg.point_slots);
+        free(node_cfg.point_store);
+        return -1;
+    }
+    g_dcu_node = dcu_node_create_in(g_dcu_node_mem, storage_size, loop, &node_cfg);
     if (!g_dcu_node) {
         free(g_dcu_node_mem);
         g_dcu_node_mem = NULL;
@@ -183,7 +195,7 @@ int main(int argc, char** argv) {
     dcu_bus_attach_channels(loop, hub, io_orch, driver_runtime.manager, inv);
 
     dcu_north_slave_attach(loop, hub, io_orch, g_dcu_node);
-    dcu_north_cloud_attach(hub);
+    dcu_north_cloud_attach(hub, dcu_node_get_latest_value_port(g_dcu_node));
 
     service_t* svc = service_new(loop, hub, arbiter_ctx, NULL, NULL);
     g_running_svc = svc;
@@ -196,7 +208,8 @@ int main(int argc, char** argv) {
     uv_signal_start(&sig_int, on_sig_async, SIGINT);
 
     stream_engine_t* se =
-        stream_engine_create_datahub(hub, loop, (struct bus_orchestrator_s*)io_orch, NULL);
+        stream_engine_create_datahub_ex(hub, dcu_node_get_latest_value_port(g_dcu_node), loop,
+                                           (struct bus_orchestrator_s*)io_orch, NULL);
     g_running_se = se;
     dcu_pipelines_attach(se, hub, inv, g_dcu_node, storage);
 

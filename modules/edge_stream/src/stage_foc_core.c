@@ -34,12 +34,12 @@ typedef struct {
  */
 static stage_ret_t _foc_core_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     foc_core_ctx_t *ctx = (foc_core_ctx_t *)stage->priv_state;
-    if (!ctx || ev->type != PIPEMSG_TYPE_BATCH || !ev->payload.batch.ptr ||
-        ev->payload.batch.count < 5) {
+    if (!ctx || ev->type != PIPEMSG_TYPE_BATCH || !ev->payload.batch.local ||
+        !ev->payload.batch.local->values || ev->payload.batch.local->count < 5) {
         return STAGE_ERROR;
     }
 
-    double *data = (double *)ev->payload.batch.ptr;
+    double *data = (double *)ev->payload.batch.local->values;
     double ia = data[0];
     double ib = data[1];
     double theta = data[2];
@@ -74,7 +74,7 @@ static stage_ret_t _foc_core_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     data[0] = duties[0];
     data[1] = duties[1];
     data[2] = duties[2];
-    ev->payload.batch.count = 3;
+    ev->payload.batch.local->count = 3;
 
     return STAGE_OK;
 }

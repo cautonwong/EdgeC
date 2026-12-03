@@ -83,8 +83,7 @@ static stream_bus_port_t make_port(fake_bus_t *bus) {
     stream_bus_port_t port = {
         .ctx = bus,
         .publish = fake_publish,
-        .write_shadow = fake_write_shadow,
-        .read_shadow = fake_read_shadow,
+        .latest_value = {.ctx = bus, .read = fake_read_shadow, .write = fake_write_shadow},
         .read_ring = fake_read_ring,
         .ring_seq = fake_ring_seq,
         .add_listener = fake_add_listener,

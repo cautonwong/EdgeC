@@ -2,6 +2,7 @@
 #define DCU_EVENT_MONITOR_H
 
 #include "dcu_router.h"
+#include "edge_latest_value_port.h"
 #include "stream_engine.h"
 
 // === [Consumer-Defined Interfaces] ===
@@ -34,6 +35,7 @@ pipeline_stage_t* stage_event_logger_create(dcu_inventory_t* inv, dcu_event_obj_
  * @brief 创建日冻结定期快照算子 (stage_periodic_freeze)
  */
 pipeline_stage_t* stage_periodic_freeze_create_ex(dcu_inventory_t* inv, datahub_t* hub,
+                                                  const edge_latest_value_port_t* latest_value,
                                                   event_sink_ops_t sink_ops);
 
 #endif  // DCU_EVENT_MONITOR_H

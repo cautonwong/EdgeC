@@ -529,10 +529,11 @@ void stream_engine_push(stream_engine_t *engine, pipe_msg_t *msg) {
     if (!engine || !msg) return;
     /* BATCH 所有权契约：ptr 指向本次 push 内的调用方缓冲，count 必须为正。
      * 畸形 BATCH 在边界处拒绝，别让每个 stage 各写一份防御。 */
+    local_batch_t *batch = msg->payload.batch.local;
     if (msg->type == PIPEMSG_TYPE_BATCH &&
-        (msg->payload.batch.ptr == NULL || msg->payload.batch.count <= 0)) {
+        (batch == NULL || batch->values == NULL || batch->count <= 0)) {
         LOG_ERROR(LOG_CAT_CORE, "StreamEngine: rejecting malformed BATCH (ptr=%p count=%d)",
-                  msg->payload.batch.ptr, msg->payload.batch.count);
+                  batch ? (void *)batch->values : NULL, batch ? batch->count : 0);
         return;
     }
     struct edge_queue *q;

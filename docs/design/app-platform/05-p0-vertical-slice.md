@@ -44,7 +44,7 @@
 **已定的前提（2026-11-09）：**
 
 - **主进程**是产品进程（P0 为 `dcu`），不是 Go 网关。`go/cmd/edge-gateway` 只在 dev mesh 中存在，生产镜像不启动。
-- **应用点位承载**：注册表给每个点分配槽位，产品进程计算 `app_tag = app_base + slot`；DataHub 在 `map_fn` 返回 `<0` 时回退为 `idx = tag_id`，因此值走既有影子表与 ring。除容量常量与产品 `map_fn` 的让位规则外，不改 DataHub 结构。
+- **应用点位承载（2026-12-04 W1-02c 更新）**：注册表给每个点分配槽位，`acl_resolver` 返回 `handle = app_base + slot`；产品进程直接索引进程内 `point_store` 应用区。未解析名字显式失败，不回退为 `idx = tag_id`；影子表路径不存在。
 - **进程间通道**：继承的 `socketpair`，每实例令牌，句柄带 `grant_generation`。
 
 **旧 `env` ABI（2026-11-09 已定）：拒绝。** 未声明 `abi: 1` 的模块安装即拒，错误码 `DENIED_ABI`，不提供兼容层。`examples/wasm/*` 用 `ext_datahub_read(1001, ...)` 加全局数字 TagID，与 ADR-0010 冲突；示例与指南标 `legacy`，P0 交付一个最小迁移示例。现场若盘出真实旧应用，再单独评审兼容层。（旧稿）

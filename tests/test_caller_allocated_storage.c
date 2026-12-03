@@ -53,6 +53,7 @@
 #include "edge_amp_ipc.h"
 #include "edge_cep_engine.h"
 #include "edge_composition_root.h"
+#include "support/latest_value_fixture.h"
 #include "edge_coop_guard.h"
 #include "edge_cpu_affinity.h"
 #include "edge_ebpf_telemetry.h"
@@ -227,17 +228,21 @@ static void test_mpc_dispatcher_caller_allocated_storage(void **state) {
 
 static void test_composition_root_caller_allocated_storage(void **state) {
     (void)state;
+    latest_value_fixture_t lv;
+    assert_int_equal(latest_value_fixture_init(&lv, 131072, 4096, latest_value_identity_map,
+                                               &lv),
+                     0);
 
     /* 1. Allocate Composition Root Container storage on stack (0 malloc) */
     edge_composition_container_storage_t root_store;
     memset(&root_store, 0x00, sizeof(root_store));
 
     edge_composition_config_t cfg = {.product_name = "IEMS-BESS-Container",
-                                     .datahub_capacity = 256,
                                      .memory_pool_buffer_size = 2048,
                                      .memory_pool_capacity = 4,
                                      .enable_dma_buf = true,
-                                     .enable_anti_corruption = true};
+                                     .enable_anti_corruption = true,
+                                     .latest_value = &lv.port};
 
     /* 2. In-place placement construct Single Composition Root */
     edge_composition_container_t *root = edge_composition_root_create_in(&root_store, &cfg);

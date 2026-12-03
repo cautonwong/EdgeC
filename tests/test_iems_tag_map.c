@@ -62,11 +62,11 @@ static void test_legacy_names_stay_unmapped(void **state) {
     }
 }
 
-static void test_unknown_tag_below_64_falls_back_to_tag_id(void **state) {
+static void test_unknown_tag_is_an_error(void **state) {
     (void)state;
-    assert_int_equal(iems_tag_map_fn(0, 5), 0);
-    assert_int_equal(iems_tag_map_fn(37, 5), 37);
-    assert_int_equal(iems_tag_map_fn(63, 8191), 63);
+    assert_int_equal(iems_tag_map_fn(0, 5), -1);
+    assert_int_equal(iems_tag_map_fn(37, 5), -1);
+    assert_int_equal(iems_tag_map_fn(63, 8191), -1);
     assert_int_equal(iems_tag_map_fn(64, 5), -1);
     assert_int_equal(iems_tag_map_fn(1007, 5), -1);
     assert_int_equal(iems_tag_map_fn(9999, 5), -1);
@@ -77,7 +77,7 @@ int main(void) {
         cmocka_unit_test(test_short_names_share_dense_with_point_model),
         cmocka_unit_test(test_device_8191_uses_product_slot_math),
         cmocka_unit_test(test_legacy_names_stay_unmapped),
-        cmocka_unit_test(test_unknown_tag_below_64_falls_back_to_tag_id),
+        cmocka_unit_test(test_unknown_tag_is_an_error),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

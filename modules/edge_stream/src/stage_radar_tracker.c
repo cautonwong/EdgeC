@@ -26,11 +26,12 @@ static stage_ret_t _radar_tracker_proc(pipeline_stage_t *stage, pipe_msg_t *ev) 
     
     // 期望输入是检测到的点迹 (x, y 数组对)
     if (ev->type != PIPEMSG_TYPE_BATCH) return STAGE_DROP;
-    if (ev->payload.batch.count <= 0 || !ev->payload.batch.ptr) return STAGE_ERROR;
+    if (!ev->payload.batch.local || ev->payload.batch.local->count <= 0 ||
+        !ev->payload.batch.local->values) return STAGE_ERROR;
 
-    uint32_t out_cap = (uint32_t)ev->payload.batch.count;
+    uint32_t out_cap = (uint32_t)ev->payload.batch.local->count;
     uint32_t det_count = out_cap / 2;
-    double *det_x = (double *)ev->payload.batch.ptr;
+    double *det_x = (double *)ev->payload.batch.local->values;
     double *det_y = det_x + det_count;
 
     uint64_t now = ev->ts;
@@ -49,7 +50,7 @@ static stage_ret_t _radar_tracker_proc(pipeline_stage_t *stage, pipe_msg_t *ev) 
     // 构造输出：活跃的目标
     // 输出复用输入缓冲，容量只能由 count 推断，超出部分截断
     uint32_t active_count = 0;
-    double *out_ptr = (double *)ev->payload.batch.ptr;
+    double *out_ptr = (double *)ev->payload.batch.local->values;
 
     for (int i = 0; i < MAX_TRACKS; i++) {
         if (!(ctx->tracks[i].active && ctx->tracks[i].hits >= 2)) continue;
@@ -63,7 +64,7 @@ static stage_ret_t _radar_tracker_proc(pipeline_stage_t *stage, pipe_msg_t *ev) 
         active_count++;
     }
 
-    ev->payload.batch.count = (int)(active_count * 2);
+    ev->payload.batch.local->count = (int)(active_count * 2);
     ev->tag_id = ctx->output_tag;
 
     return (active_count > 0) ? STAGE_OK : STAGE_DROP;

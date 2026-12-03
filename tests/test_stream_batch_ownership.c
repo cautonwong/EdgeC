@@ -12,6 +12,8 @@
 #include "stream_bus_port.h"
 #include "stream_engine.h"
 
+static local_batch_t s_test_batch;
+
 pipeline_stage_t *stage_compactor_create(uint32_t target_tag, uint32_t max_elements,
                                          uint32_t output_tag);
 
@@ -27,11 +29,13 @@ static stage_ret_t capture_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     capture_t *cap = (capture_t *)stage->priv_state;
     if (ev->type != PIPEMSG_TYPE_BATCH || cap->batches >= 4) return STAGE_DROP;
     int index = cap->batches;
-    cap->counts[index] = ev->payload.batch.count;
-    cap->ptrs[index] = ev->payload.batch.ptr;
-    const double *data = ev->payload.batch.ptr;
-    for (int i = 0; i < ev->payload.batch.count; i++) cap->values[cap->total + i] = data[i];
-    cap->total += ev->payload.batch.count;
+    local_batch_t *batch = ev->payload.batch.local;
+    if (!batch) return STAGE_DROP;
+    cap->counts[index] = batch->count;
+    cap->ptrs[index] = batch->values;
+    const double *data = batch->values;
+    for (int i = 0; i < batch->count; i++) cap->values[cap->total + i] = data[i];
+    cap->total += batch->count;
     cap->batches++;
     return STAGE_OK;
 }
@@ -55,8 +59,7 @@ static void test_compactor_reuses_batch_buffer(void** state) {
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, &loop, "test_batch_owner", 64, 1024, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, &loop, "test_batch_owner", 64, NULL, 0, NULL),
                      0);
     stream_engine_t *engine = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
     assert_non_null(engine);
@@ -113,8 +116,7 @@ static void test_async_batch_is_rejected(void** state) {
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, &loop, "test_batch_async", 64, 1024, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, &loop, "test_batch_async", 64, NULL, 0, NULL),
                      0);
     stream_engine_t *engine = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
     assert_non_null(engine);
@@ -129,10 +131,47 @@ static void test_async_batch_is_rejected(void** state) {
     pipe_msg_t batch = {0};
     batch.type = PIPEMSG_TYPE_BATCH;
     batch.tag_id = 6001;
-    batch.payload.batch.ptr = data;
-    batch.payload.batch.count = 4;
+    batch.payload.batch.local = &s_test_batch; s_test_batch.values = data; s_test_batch.capacity = 4096;
+    s_test_batch.count = 4;
     stream_engine_push(engine, &batch);
     stream_engine_resume(pipeline);
+
+    assert_int_equal(cap.batches, 0);
+
+    stream_engine_destroy(engine);
+    datahub_destroy(&hub);
+    while (uv_run(&loop, UV_RUN_NOWAIT)) {
+    }
+    uv_loop_close(&loop);
+}
+
+static void test_malformed_batch_is_rejected(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    datahub_t hub;
+    assert_int_equal(datahub_init(&hub, &loop, "test_batch_malformed", 64, NULL, 0, NULL), 0);
+    stream_engine_t *engine = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
+    assert_non_null(engine);
+    stream_engine_start(engine);
+
+    capture_t cap = {0};
+    pipeline_t *pipeline = stream_engine_add_pipeline(engine, "malformed", 6002);
+    assert_non_null(pipeline_add_stage(pipeline, "capture", capture_proc, &cap, NULL, NULL, NULL));
+
+    /* A zeroed BATCH has local == NULL; the boundary must reject it without
+     * dereferencing the payload. */
+    pipe_msg_t batch = {0};
+    batch.type = PIPEMSG_TYPE_BATCH;
+    batch.tag_id = 6002;
+    stream_engine_push(engine, &batch);
+
+    double data[1] = {1.0};
+    s_test_batch.values = data;
+    s_test_batch.capacity = 1;
+    s_test_batch.count = 0;
+    batch.payload.batch.local = &s_test_batch;
+    stream_engine_push(engine, &batch);
 
     assert_int_equal(cap.batches, 0);
 
@@ -148,6 +187,7 @@ int main(void) {
         cmocka_unit_test(test_compactor_reuses_batch_buffer),
         cmocka_unit_test(test_bus_rejects_batch),
         cmocka_unit_test(test_async_batch_is_rejected),
+        cmocka_unit_test(test_malformed_batch_is_rejected),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

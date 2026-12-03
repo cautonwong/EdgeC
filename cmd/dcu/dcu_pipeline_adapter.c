@@ -37,7 +37,8 @@ void dcu_pipelines_attach(stream_engine_t *se, datahub_t *hub, dcu_inventory_t *
     free(l_stage);
 
     pipeline_t *frz_pipe = stream_engine_add_pipeline(se, "FREEZE_PIPELINE", 0);
-    pipeline_stage_t *f_stage = stage_periodic_freeze_create_ex(inv, hub, event_sink);
+    pipeline_stage_t *f_stage = stage_periodic_freeze_create_ex(
+        inv, hub, dcu_node_get_latest_value_port(node), event_sink);
     pipeline_add_stage(frz_pipe, f_stage->name, f_stage->process, f_stage->priv_state,
                        f_stage->cleanup_state, NULL, NULL);
     free(f_stage);

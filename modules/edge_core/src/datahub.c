@@ -1,23 +1,16 @@
 #define _GNU_SOURCE
 #include "datahub.h"
 #include "datahub_priv.h"
-#include "datahub_shm.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#include <sys/file.h>
-#include <fcntl.h>
-#include <errno.h>
-#include <sys/stat.h>
 
 #include "edge_log.h"
 #include "edge_metrics.h"
 
 static const datahub_ops_t *s_backend_registry[8] = {
-    [DATAHUB_BACKEND_SHM] = &g_datahub_shm_ops,
+    [DATAHUB_BACKEND_SHM] = NULL,
     [DATAHUB_BACKEND_DDS] = NULL,
     [DATAHUB_BACKEND_MQTT] = NULL,
 };
@@ -45,125 +38,93 @@ _Static_assert(sizeof(struct datahub_s) <= sizeof(datahub_storage_t),
 _Static_assert(alignof(struct datahub_s) <= alignof(datahub_storage_t),
                "datahub_storage_t is under-aligned for datahub_s");
 
+/* Ring-only initialization shared by datahub_init and the SHM branch of
+ * datahub_init_with_config. No shared-memory latest-value table is created:
+ * products own the process-private point_store. */
+static int _datahub_init_ring(datahub_t *hub, const char *name, uint32_t slots) {
+    int rc = shmring_create(&hub->ring, name, slots);
+    if (rc < 0) return -1;
+
+    uv_mutex_init(&hub->sub_lock);
+    hub->sub_lock_inited = true;
+    hub->next_sub_id = 1;
+    memset(hub->subscribers, 0, sizeof(hub->subscribers));
+
+    edge_metrics_register(12001, "datahub.ring.watermark",
+                          "Ring buffer write_idx / slot_count ratio (0.0-1.0)");
+    edge_metrics_register(12002, "datahub.ring.drop_count",
+                          "Cumulative dropped message count");
+    edge_metrics_register(12003, "datahub.ring.read_latency",
+                          "Last shm_ring_read latency (ms)");
+
+    if (hub->loop) {
+        hub->legacy_async.data = hub;
+        uv_async_init(hub->loop, &hub->legacy_async, _legacy_async_cb);
+        hub->legacy_async_inited = true;
+    }
+    return 0;
+}
+
 int datahub_init(datahub_t *hub, uv_loop_t *loop, const char *name, uint32_t slots,
-                 uint32_t shadow_capacity, const edge_tag_meta_t *metadata, uint32_t metadata_len,
-                 struct net_buf_pool *io_pool, datahub_tag_map_cb map_fn,
-                 datahub_wakeup_filter_cb wakeup_fn) {
+                 const edge_tag_meta_t *metadata, uint32_t metadata_len,
+                 struct net_buf_pool *io_pool) {
     if (!hub) return -1;
     memset(hub, 0, sizeof(datahub_t));
-    hub->wal_fd = -1;
-    hub->compaction_active = 0;
     hub->loop = loop;
     hub->io_pool = io_pool;
     hub->metadata_table = metadata;
     hub->metadata_count = metadata_len;
-    hub->map_fn = map_fn;
-    hub->wakeup_fn = wakeup_fn;
+    hub->backend_type = DATAHUB_BACKEND_SHM;
 
-    datahub_config_t config;
-    memset(&config, 0, sizeof(config));
-    config.backend_type = DATAHUB_BACKEND_SHM;
-    config.ring_slots = slots;
-    config.shadow_capacity = shadow_capacity;
-    if (name) {
-        strncpy(config.shm_name, name, sizeof(config.shm_name) - 1);
-    }
-
-    hub->ops = &g_datahub_shm_ops;
-    return hub->ops->init(hub, &config);
+    if (slots == 0) slots = 1024;
+    return _datahub_init_ring(hub, (name && name[0]) ? name : "default", slots);
 }
 
 int datahub_init_with_config(datahub_t *hub, uv_loop_t *loop, const datahub_config_t *config,
                              const edge_tag_meta_t *metadata, uint32_t metadata_len,
-                             struct net_buf_pool *io_pool, datahub_tag_map_cb map_fn,
-                             datahub_wakeup_filter_cb wakeup_fn) {
+                             struct net_buf_pool *io_pool) {
     if (!hub || !config) return -1;
     memset(hub, 0, sizeof(datahub_t));
-    hub->wal_fd = -1;
-    hub->compaction_active = 0;
     hub->loop = loop;
     hub->io_pool = io_pool;
     hub->metadata_table = metadata;
     hub->metadata_count = metadata_len;
-    hub->map_fn = map_fn;
-    hub->wakeup_fn = wakeup_fn;
 
     const datahub_ops_t *backend_ops = datahub_get_backend(config->backend_type);
-    if (!backend_ops) {
-        LOG_WARN(LOG_CAT_CORE, "DataHub backend %d not registered, falling back to SHM", config->backend_type);
-        backend_ops = &g_datahub_shm_ops;
+    if (backend_ops) {
+        /* The subscription engine is backend-independent; a hub torn down
+         * through datahub_destroy must not own an uninitialized mutex. */
+        uv_mutex_init(&hub->sub_lock);
+        hub->sub_lock_inited = true;
+        hub->next_sub_id = 1;
+        hub->ops = backend_ops;
+        hub->backend_type = config->backend_type;
+        return hub->ops->init(hub, config);
     }
-    hub->ops = backend_ops;
 
-    return hub->ops->init(hub, config);
+    /* SHM is the in-process event bus: no vtable, no shadow table. */
+    hub->backend_type = DATAHUB_BACKEND_SHM;
+    uint32_t slots = config->ring_slots > 0 ? config->ring_slots : 1024;
+    const char *name = config->shm_name[0] ? config->shm_name : "default";
+    return _datahub_init_ring(hub, name, slots);
 }
 
 void datahub_destroy(datahub_t *hub) {
     if (!hub) return;
+    datahub_stop_metrics(hub);
     if (hub->ops && hub->ops->destroy) {
         hub->ops->destroy(hub);
-    } else {
-        g_datahub_shm_ops.destroy(hub);
+    }
+    shmring_destroy(&hub->ring);
+    if (hub->sub_lock_inited) uv_mutex_destroy(&hub->sub_lock);
+    if (hub->legacy_async_inited && hub->loop &&
+        !uv_is_closing((uv_handle_t *)&hub->legacy_async)) {
+        uv_close((uv_handle_t *)&hub->legacy_async, NULL);
     }
 }
 
-int datahub_write_shadow_idx(datahub_t *hub, int idx, const pipe_msg_t *msg) {
-    if (!hub || idx < 0 || idx >= (int)hub->shadow_capacity || !msg) {
-        /* 越界原来是**静默丢弃**：槽位公式算出来的 idx 超出容量时，值写不进去
-         * 也没有任何痕迹。只打一次，避免刷日志。 */
-        static bool warned = false;
-        if (hub && !warned) {
-            warned = true;
-            printf("[DataHub] shadow idx out of range: idx=%d capacity=%zu "
-                   "(槽位容量不足，写入被丢弃；检查 datahub_capacity 是否 >= 设备数×每设备槽位)\n",
-                   idx, (size_t)hub->shadow_capacity);
-        }
-        return -1;
-    }
-
-    // [ADR-0001] 计量 Shadow 写入
-    atomic_fetch_add_explicit(&hub->metrics_shadow_writes, 1, memory_order_relaxed);
-
-    uv_mutex_lock(&hub->shadow_lock);
-    if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_EX);
-    if (!hub->shadow_table) {
-        if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_UN);
-        uv_mutex_unlock(&hub->shadow_lock);
-        return -1;
-    }
-    if (hub->shadow_seq) {
-        __atomic_fetch_add(&hub->shadow_seq[0], 1, __ATOMIC_ACQ_REL);
-    }
-    hub->shadow_table[idx] = *msg;
-    if (hub->shadow_seq) {
-        __atomic_fetch_add(&hub->shadow_seq[0], 1, __ATOMIC_RELEASE);
-    }
-    
-    // 💡 [WAL] Write to Write-Ahead Log if enabled
-    if (hub->wal_fd >= 0) {
-        ssize_t written;
-        do {
-            written = write(hub->wal_fd, msg, sizeof(pipe_msg_t));
-        } while (written < 0 && errno == EINTR);
-        if (written != (ssize_t)sizeof(pipe_msg_t)) {
-            int err = (written < 0) ? errno : 0;
-            atomic_fetch_add_explicit(&hub->wal_write_failures, 1, memory_order_relaxed);
-            /* A failed write loses durability; retrying the same fd can keep
-             * hitting a broken target (EPIPE/full disk), so disable it now.
-             * The lock already held here also guards enable/disable. */
-            LOG_WARN(LOG_CAT_CORE,
-                     "DataHub WAL write failed (%zd/%zu bytes: %s); disabling WAL: %s",
-                     written, sizeof(pipe_msg_t),
-                     written < 0 ? strerror(err) : "short write",
-                     hub->wal_path[0] ? hub->wal_path : "(unnamed)");
-            close(hub->wal_fd);
-            hub->wal_fd = -1;
-        }
-    }
-    if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_UN);
-    uv_mutex_unlock(&hub->shadow_lock);
-
-    // --- [ARCH-DEEP-01] Fine-Grained Subscription Zero-Copy Dispatch ---
+/* --- [ARCH-DEEP-01] Fine-Grained Subscription Dispatch --- */
+static void _dispatch_subscribers(datahub_t *hub, const pipe_msg_t *msg) {
     uv_mutex_lock(&hub->sub_lock);
     for (int i = 0; i < DATAHUB_MAX_SUBSCRIBERS; i++) {
         if (!hub->subscribers[i].active) continue;
@@ -212,7 +173,24 @@ int datahub_write_shadow_idx(datahub_t *hub, int idx, const pipe_msg_t *msg) {
         sub->has_last_msg = true;
     }
     uv_mutex_unlock(&hub->sub_lock);
-    
+}
+
+int datahub_publish(datahub_t *hub, const pipe_msg_t *msg) {
+    if (!hub || !msg) return -1;
+    if (hub->ops && hub->ops->publish) {
+        return hub->ops->publish(hub, msg);
+    }
+
+    /* REF/BATCH carry process-local pointers; they never enter the ring. */
+    stream_event_t event;
+    if (stream_event_from_msg(&event, msg) != 0) {
+        return -1;
+    }
+    atomic_fetch_add_explicit(&hub->total_publishes, 1, memory_order_relaxed);
+    shm_ring_write(&hub->ring, &event);
+
+    _dispatch_subscribers(hub, msg);
+
     if (hub->legacy_cb) {
         uv_async_send(&hub->legacy_async);
     }
@@ -224,74 +202,13 @@ int datahub_write_shadow_idx(datahub_t *hub, int idx, const pipe_msg_t *msg) {
     return 0;
 }
 
-int datahub_publish(datahub_t *hub, const pipe_msg_t *msg) {
-    if (!hub || !msg) return -1;
-    if (hub->ops && hub->ops->publish) {
-        return hub->ops->publish(hub, msg);
-    }
-    return g_datahub_shm_ops.publish(hub, msg);
-}
-
-int datahub_write_shadow(datahub_t *hub, const pipe_msg_t *msg) {
-    if (!hub || !msg) return -1;
-    if (hub->ops && hub->ops->write_shadow) {
-        return hub->ops->write_shadow(hub, msg);
-    }
-    return g_datahub_shm_ops.write_shadow(hub, msg);
-}
-
-int datahub_read_shadow(datahub_t *hub, uint32_t tag_id, pipe_msg_t *out) {
-    if (!hub || !out) return -1;
-    if (hub->ops && hub->ops->read_shadow) {
-        return hub->ops->read_shadow(hub, tag_id, out);
-    }
-    return g_datahub_shm_ops.read_shadow(hub, tag_id, out);
-}
-
-int datahub_read_shadow_device(datahub_t *hub, uint32_t tag_id, uint32_t device_id, pipe_msg_t *out) {
-    if (!hub || !out) return -1;
-    if (hub->ops && hub->ops->read_shadow_device) {
-        return hub->ops->read_shadow_device(hub, tag_id, device_id, out);
-    }
-    if (g_datahub_shm_ops.read_shadow_device) {
-        return g_datahub_shm_ops.read_shadow_device(hub, tag_id, device_id, out);
-    }
-    return datahub_read_shadow(hub, tag_id, out);
-}
-
-int datahub_read_shadow_idx(datahub_t *hub, uint32_t idx, pipe_msg_t *out) {
-    if (!hub || !out || idx >= hub->shadow_capacity) return -1;
-    
-    uv_mutex_lock(&hub->shadow_lock);
-    if (!hub->shadow_table) {
-        uv_mutex_unlock(&hub->shadow_lock);
-        return -1;
-    }
-    if (hub->shadow_seq) {
-        for (int retry = 0; retry < 8; retry++) {
-            uint64_t before = __atomic_load_n(&hub->shadow_seq[0], __ATOMIC_ACQUIRE);
-            if (before & 1u) continue;
-            *out = hub->shadow_table[idx];
-            uint64_t after = __atomic_load_n(&hub->shadow_seq[0], __ATOMIC_ACQUIRE);
-            if (before == after) {
-                uv_mutex_unlock(&hub->shadow_lock);
-                return 0;
-            }
-        }
-        uv_mutex_unlock(&hub->shadow_lock);
-        return -1;
-    }
-    *out = hub->shadow_table[idx];
-    uv_mutex_unlock(&hub->shadow_lock);
-    return 0;
-}
-
 void datahub_subscribe(datahub_t *hub, datahub_on_data_cb cb, void *user_data) {
     if (!hub) return;
     if (hub->ops && hub->ops->subscribe) {
         hub->ops->subscribe(hub, cb, user_data);
     } else {
-        g_datahub_shm_ops.subscribe(hub, cb, user_data);
+        hub->legacy_cb = cb;
+        hub->legacy_user_data = user_data;
     }
 }
 
@@ -373,8 +290,6 @@ int datahub_unsubscribe(datahub_t *hub, int sub_id) {
     return -1; // Not found
 }
 
-
-
 void datahub_backend_bind(datahub_t *hub, datahub_backend_type_t type,
                           const datahub_ops_t *ops, void *backend_ctx) {
     if (!hub) return;
@@ -389,15 +304,12 @@ void datahub_backend_unbind(datahub_t *hub) { if (hub) hub->backend_ctx = NULL; 
 void datahub_backend_reset_counters(datahub_t *hub) {
     if (!hub) return;
     atomic_store(&hub->total_publishes, 0);
-    atomic_store(&hub->total_shadow_reads, 0);
     atomic_store(&hub->network_packets_tx, 0);
     atomic_store(&hub->network_packets_rx, 0);
-    atomic_store(&hub->metrics_shadow_writes, 0);
     atomic_store(&hub->backend_drops, 0);
 }
 
 void datahub_backend_count_publish(datahub_t *hub) { if (hub) atomic_fetch_add(&hub->total_publishes, 1); }
-void datahub_backend_count_shadow_read(datahub_t *hub) { if (hub) atomic_fetch_add(&hub->total_shadow_reads, 1); }
 void datahub_backend_count_tx(datahub_t *hub, uint64_t count) { if (hub) atomic_fetch_add(&hub->network_packets_tx, count); }
 void datahub_backend_count_rx(datahub_t *hub, uint64_t count) { if (hub) atomic_fetch_add(&hub->network_packets_rx, count); }
 void datahub_backend_count_drop(datahub_t *hub) { if (hub) atomic_fetch_add(&hub->backend_drops, 1); }
@@ -411,8 +323,6 @@ void datahub_backend_set_legacy(datahub_t *hub, datahub_on_data_cb cb, void *use
 void datahub_backend_get_stats(const datahub_t *hub, datahub_backend_stats_t *stats) {
     if (!hub || !stats) return;
     stats->total_publishes = atomic_load(&hub->total_publishes);
-    stats->total_shadow_writes = atomic_load(&hub->metrics_shadow_writes);
-    stats->total_shadow_reads = atomic_load(&hub->total_shadow_reads);
     stats->network_packets_tx = atomic_load(&hub->network_packets_tx);
     stats->network_packets_rx = atomic_load(&hub->network_packets_rx);
     stats->drops = atomic_load(&hub->backend_drops);
@@ -423,7 +333,8 @@ int datahub_get_stats(datahub_t *hub, datahub_backend_stats_t *stats) {
     if (hub->ops && hub->ops->get_stats) {
         return hub->ops->get_stats(hub, stats);
     }
-    return g_datahub_shm_ops.get_stats(hub, stats);
+    datahub_backend_get_stats(hub, stats);
+    return 0;
 }
 
 int datahub_register_ref(datahub_t *hub, uint32_t tag_id, int fd, size_t len) {
@@ -478,338 +389,30 @@ const edge_tag_meta_t *datahub_get_metadata_by_index(datahub_t *hub, uint32_t in
 
 const edge_tag_meta_t *datahub_get_metadata_by_tag(datahub_t *hub, uint32_t tag_id) {
     if (!hub) return NULL;
-    int idx = -1;
-    if (hub->map_fn_v2) {
-        idx = hub->map_fn_v2(tag_id, 0);
-    } else if (hub->map_fn) {
-        idx = hub->map_fn(tag_id);
+    for (uint32_t i = 0; i < hub->metadata_count; i++) {
+        if (hub->metadata_table[i].id == tag_id) return &hub->metadata_table[i];
     }
-    if (idx < 0) idx = (int)tag_id;
-    if (idx < 0) return NULL;
-    return datahub_get_metadata_by_index(hub, (uint32_t)idx);
-}
-
-int datahub_get_shadow_fd(datahub_t *hub) {
-    return hub ? hub->shadow_fd : -1;
-}
-
-bool datahub_shadow_ready(datahub_t *hub) {
-    return hub && hub->shadow_table != NULL && hub->shadow_capacity > 0;
+    return NULL;
 }
 
 uv_loop_t *datahub_get_loop(datahub_t *hub) {
     return hub ? hub->loop : NULL;
 }
 
-void datahub_set_tag_mapper_v2(datahub_t *hub, datahub_tag_map_cb_v2 map_fn_v2) {
-    if (!hub) return;
-    hub->map_fn_v2 = map_fn_v2;
-}
-
-int datahub_save_snapshot(datahub_t *hub, const char *path) {
-    if (!hub || !path) return -1;
-
-    uv_mutex_lock(&hub->shadow_lock);
-    if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_SH);
-    if (!hub->shadow_table || hub->shadow_capacity == 0) {
-        if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_UN);
-        uv_mutex_unlock(&hub->shadow_lock);
-        return -1;
-    }
-
-    uint32_t capacity = hub->shadow_capacity;
-    size_t bytes = capacity * sizeof(pipe_msg_t);
-    pipe_msg_t *buf = malloc(bytes);
-    if (!buf) {
-        if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_UN);
-        uv_mutex_unlock(&hub->shadow_lock);
-        return -1;
-    }
-
-    memcpy(buf, hub->shadow_table, bytes);
-    if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_UN);
-    uv_mutex_unlock(&hub->shadow_lock);
-
-    char tmp_path[512];
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
-
-    FILE *fp = fopen(tmp_path, "wb");
-    if (!fp) {
-        free(buf);
-        return -1;
-    }
-
-    size_t written = fwrite(buf, sizeof(pipe_msg_t), capacity, fp);
-    fflush(fp);
-    fsync(fileno(fp));
-    fclose(fp);
-    free(buf);
-
-    if (written != capacity) {
-        unlink(tmp_path);
-        return -1;
-    }
-
-    if (rename(tmp_path, path) != 0) {
-        unlink(tmp_path);
-        return -1;
-    }
-
-    return 0;
-}
-
-int datahub_load_snapshot(datahub_t *hub, const char *path) {
-    if (!hub || !path) return -1;
-    FILE *fp = fopen(path, "rb");
-    if (!fp) return -1;
-    uv_mutex_lock(&hub->shadow_lock);
-    if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_EX);
-    if (!hub->shadow_table) {
-        if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_UN);
-        uv_mutex_unlock(&hub->shadow_lock);
-        fclose(fp);
-        return -1;
-    }
-    size_t nread = fread(hub->shadow_table, sizeof(pipe_msg_t), hub->shadow_capacity, fp);
-    if (hub->shadow_fd >= 0) flock(hub->shadow_fd, LOCK_UN);
-    uv_mutex_unlock(&hub->shadow_lock);
-    fclose(fp);
-    return (nread == hub->shadow_capacity) ? 0 : -1;
-}
-
-int datahub_enable_wal(datahub_t *hub, const char *path) {
-    if (!hub || !path) return -1;
-    uv_mutex_lock(&hub->shadow_lock);
-    if (hub->wal_fd >= 0) {
-        close(hub->wal_fd);
-        hub->wal_fd = -1;
-    }
-    strncpy(hub->wal_path, path, sizeof(hub->wal_path) - 1);
-    hub->wal_path[sizeof(hub->wal_path) - 1] = '\0';
-    
-    // Open for append, create if not exist
-    hub->wal_fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0644);
-    if (hub->wal_fd < 0) {
-        uv_mutex_unlock(&hub->shadow_lock);
-        printf("[DataHub] Failed to open WAL file: %s\n", path);
-        return -1;
-    }
-    uv_mutex_unlock(&hub->shadow_lock);
-    printf("[DataHub] WAL enabled: %s\n", path);
-    return 0;
-}
-
-void datahub_disable_wal(datahub_t *hub) {
-    if (!hub) return;
-    uv_mutex_lock(&hub->shadow_lock);
-    if (hub->wal_fd >= 0) {
-        close(hub->wal_fd);
-        hub->wal_fd = -1;
-    }
-    hub->wal_path[0] = '\0';
-    uv_mutex_unlock(&hub->shadow_lock);
-}
-
-int datahub_replay_wal(datahub_t *hub) {
-    if (!hub || hub->wal_path[0] == '\0') return -1;
-
-    uv_mutex_lock(&hub->shadow_lock);
-    // O_RDWR: a torn tail must be truncated so the next O_APPEND write starts on
-    // a record boundary; a read-only fd cannot ftruncate.
-    int fd = open(hub->wal_path, O_RDWR);
-    if (fd < 0) {
-        int err = errno;
-        if (err == ENOENT) {
-            printf("[DataHub] No existing WAL file to replay: %s\n", hub->wal_path);
-            uv_mutex_unlock(&hub->shadow_lock);
-            return 0; // Not an error if file doesn't exist yet
-        }
-        LOG_ERROR(LOG_CAT_CORE, "DataHub WAL replay failed to open %s: %s",
-                  hub->wal_path, strerror(err));
-        uv_mutex_unlock(&hub->shadow_lock);
-        return -1;
-    }
-
-    pipe_msg_t msg;
-    int replayed_count = 0;
-    off_t valid_end = 0;
-    ssize_t nread;
-    for (;;) {
-        do {
-            nread = read(fd, &msg, sizeof(pipe_msg_t));
-        } while (nread < 0 && errno == EINTR);
-        if (nread != (ssize_t)sizeof(pipe_msg_t)) break;
-
-        int idx = -1;
-        if (hub->map_fn_v2) {
-            idx = hub->map_fn_v2(msg.tag_id, msg.device_id);
-        } else if (hub->map_fn) {
-            idx = hub->map_fn(msg.tag_id);
-        }
-        if (idx < 0) idx = (int)msg.tag_id;
-
-        if (idx >= 0 && idx < (int)hub->shadow_capacity && hub->shadow_table) {
-            hub->shadow_table[idx] = msg;
-            replayed_count++;
-        }
-        valid_end += (off_t)sizeof(pipe_msg_t);
-    }
-
-    if (nread > 0) {
-        if (ftruncate(fd, valid_end) != 0) {
-            LOG_ERROR(LOG_CAT_CORE, "DataHub WAL replay failed to truncate %s: %s",
-                      hub->wal_path, strerror(errno));
-            close(fd);
-            uv_mutex_unlock(&hub->shadow_lock);
-            return -1;
-        }
-        LOG_WARN(LOG_CAT_CORE, "DataHub WAL dropped %zd-byte torn tail, truncated to %lld",
-                 nread, (long long)valid_end);
-    } else if (nread < 0) {
-        LOG_ERROR(LOG_CAT_CORE, "DataHub WAL replay read failed for %s: %s",
-                  hub->wal_path, strerror(errno));
-        close(fd);
-        uv_mutex_unlock(&hub->shadow_lock);
-        return -1;
-    }
-
-    close(fd);
-    uv_mutex_unlock(&hub->shadow_lock);
-    printf("[DataHub] WAL replayed successfully, loaded %d events\n", replayed_count);
-    return 0;
-}
-
-int datahub_compact_now(datahub_t *hub) {
-    if (!hub || hub->snapshot_path[0] == '\0') return -1;
-    
-    // 1. Save memory table to full snapshot
-    if (datahub_save_snapshot(hub, hub->snapshot_path) != 0) {
-        printf("[DataHub] Compaction failed to save snapshot.\n");
-        return -1;
-    }
-    
-    // 2. Truncate WAL file
-    uv_mutex_lock(&hub->shadow_lock);
-    if (hub->wal_fd >= 0 && hub->wal_path[0] != '\0') {
-        close(hub->wal_fd);
-        // O_TRUNC will wipe the file, rolling it over safely since we have the snapshot
-        hub->wal_fd = open(hub->wal_path, O_WRONLY | O_TRUNC | O_CREAT, 0644);
-    }
-    uv_mutex_unlock(&hub->shadow_lock);
-    printf("[DataHub] WAL compacted and truncated.\n");
-    return 0;
-}
-
-static void _compaction_timer_cb(uv_timer_t *handle) {
-    datahub_t *hub = (datahub_t *)handle->data;
-    datahub_compact_now(hub);
-}
-
-int datahub_start_compaction(datahub_t *hub, uint64_t interval_ms, const char *snapshot_path) {
-    if (!hub || !snapshot_path || !hub->loop) return -1;
-    
-    strncpy(hub->snapshot_path, snapshot_path, sizeof(hub->snapshot_path) - 1);
-    
-    uv_timer_init(hub->loop, &hub->compaction_timer);
-    hub->compaction_timer.data = hub;
-    hub->compaction_active = 1;
-    
-    uv_timer_start(&hub->compaction_timer, _compaction_timer_cb, interval_ms, interval_ms);
-    printf("[DataHub] Compaction scheduled every %llu ms (Snapshot Path: %s)\n", 
-           (unsigned long long)interval_ms, snapshot_path);
-    return 0;
-}
-
-int datahub_init_from_fd(datahub_t *hub, uv_loop_t *loop, int ring_fd, size_t ring_size,
-                         int shadow_fd, size_t shadow_size, uint32_t compact_capacity,
-                         const edge_tag_meta_t *metadata, uint32_t metadata_len,
-                         struct net_buf_pool *io_pool, datahub_tag_map_cb map_fn,
-                         datahub_wakeup_filter_cb wakeup_fn) {
-    if (!hub) return -1;
-    memset(hub, 0, sizeof(datahub_t));
-    hub->loop = loop;
-    hub->io_pool = io_pool;
-    hub->metadata_table = metadata;
-    hub->metadata_count = metadata_len;
-    hub->map_fn = map_fn;
-    hub->wakeup_fn = wakeup_fn;
-    hub->shadow_capacity = compact_capacity;
-
-    int rc = shmring_init_from_fd(&hub->ring, ring_fd, ring_size);
-    if (rc < 0) return -1;
-
-    hub->shadow_fd = shadow_fd;
-    hub->shadow_size = shadow_size;
-    
-    if (shadow_fd >= 0) {
-        hub->shadow_table = mmap(NULL, shadow_size, PROT_READ | PROT_WRITE, MAP_SHARED, shadow_fd, 0);
-        if (hub->shadow_table == MAP_FAILED) {
-            hub->shadow_table = NULL;
-            return -1;
-        }
-    } else {
-        hub->shadow_table = calloc(compact_capacity, sizeof(pipe_msg_t));
-        if (!hub->shadow_table) return -1;
-    }
-
-    uv_mutex_init(&hub->shadow_lock);
-    hub->legacy_async.data = hub;
-    uv_async_init(loop, &hub->legacy_async, _legacy_async_cb);
-    return 0;
-}
-
-// --- [ADR-0001] DataHub Metrics Timer ---
-
-static void _metrics_timer_cb(uv_timer_t *handle) {
-    datahub_t *hub = (datahub_t *)handle->data;
-    if (!hub || !hub->ring.hdr) return;
-
-    ShmRingHeader *hdr = hub->ring.hdr;
-    uint32_t w_idx = atomic_load_explicit(&hdr->write_idx, memory_order_relaxed);
-    uint32_t slots = hdr->slot_count;
-    double watermark = (slots > 0) ? (double)(w_idx % slots) / (double)slots : 0.0;
-    double drops = (double)atomic_load_explicit(&hdr->drop_count, memory_order_relaxed);
-    double shadow_writes = (double)atomic_load_explicit(&hub->metrics_shadow_writes,
-                                                        memory_order_relaxed);
-
-    edge_metrics_report(hub, 12001, watermark, 0);
-    edge_metrics_report(hub, 12002, drops, 0);
-    edge_metrics_report(hub, 12004, shadow_writes, 0);
-}
-
-int datahub_start_metrics(datahub_t *hub) {
-    if (!hub || !hub->loop) return -1;
-    if (hub->metrics_active) return 0;
-
-    uv_timer_init(hub->loop, &hub->metrics_timer);
-    hub->metrics_timer.data = hub;
-    hub->metrics_active = 1;
-    uv_timer_start(&hub->metrics_timer, _metrics_timer_cb, 100, 100);
-    return 0;
-}
-
-void datahub_stop_metrics(datahub_t *hub) {
-    if (!hub || !hub->metrics_active) return;
-    uv_timer_stop(&hub->metrics_timer);
-    if (!uv_is_closing((uv_handle_t *)&hub->metrics_timer)) {
-        uv_close((uv_handle_t *)&hub->metrics_timer, NULL);
-    }
-    hub->metrics_active = 0;
-}
-
-int datahub_query_snapshot(datahub_t *hub, uint32_t tag_id, pipe_msg_t *out_msg) {
-    if (!hub || !out_msg) return -1;
-    return datahub_read_shadow(hub, tag_id, out_msg);
-}
-
 int datahub_read_ring(datahub_t *hub, uint64_t *inout_seq, pipe_msg_t *out_msg) {
     if (!hub || !inout_seq || !out_msg) return -1;
-    return shm_ring_read(&hub->ring, inout_seq, out_msg);
+    stream_event_t event;
+    int rc = shm_ring_read(&hub->ring, inout_seq, &event);
+    if (rc < 0) return rc;
+    stream_event_to_msg(out_msg, &event);
+    return rc;
 }
 
 int datahub_write_ring(datahub_t *hub, const pipe_msg_t *msg) {
     if (!hub || !msg) return -1;
-    shm_ring_write(&hub->ring, msg);
+    stream_event_t event;
+    if (stream_event_from_msg(&event, msg) != 0) return -1;
+    shm_ring_write(&hub->ring, &event);
     return 0;
 }
 
@@ -845,5 +448,38 @@ uint32_t datahub_get_listener_count(const datahub_t *hub) {
     return count < 0 ? 0 : (uint32_t)count;
 }
 
+// --- [ADR-0001] DataHub Metrics Timer ---
 
+static void _metrics_timer_cb(uv_timer_t *handle) {
+    datahub_t *hub = (datahub_t *)handle->data;
+    if (!hub || !hub->ring.hdr) return;
 
+    ShmRingHeader *hdr = hub->ring.hdr;
+    uint32_t w_idx = atomic_load_explicit(&hdr->write_idx, memory_order_relaxed);
+    uint32_t slots = hdr->slot_count;
+    double watermark = (slots > 0) ? (double)(w_idx % slots) / (double)slots : 0.0;
+    double drops = (double)atomic_load_explicit(&hdr->drop_count, memory_order_relaxed);
+
+    edge_metrics_report(hub, 12001, watermark, 0);
+    edge_metrics_report(hub, 12002, drops, 0);
+}
+
+int datahub_start_metrics(datahub_t *hub) {
+    if (!hub || !hub->loop) return -1;
+    if (hub->metrics_active) return 0;
+
+    uv_timer_init(hub->loop, &hub->metrics_timer);
+    hub->metrics_timer.data = hub;
+    hub->metrics_active = 1;
+    uv_timer_start(&hub->metrics_timer, _metrics_timer_cb, 100, 100);
+    return 0;
+}
+
+void datahub_stop_metrics(datahub_t *hub) {
+    if (!hub || !hub->metrics_active) return;
+    uv_timer_stop(&hub->metrics_timer);
+    if (!uv_is_closing((uv_handle_t *)&hub->metrics_timer)) {
+        uv_close((uv_handle_t *)&hub->metrics_timer, NULL);
+    }
+    hub->metrics_active = 0;
+}

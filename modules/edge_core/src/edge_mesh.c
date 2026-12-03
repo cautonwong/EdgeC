@@ -1,15 +1,16 @@
 #include "edge_mesh.h"
-#include "datahub_priv.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "edge_log.h"
 
-int edge_mesh_init(edge_mesh_t *mesh, uint32_t local_node_id, datahub_t *hub) {
-    if (!mesh || !hub) return -1;
+int edge_mesh_init(edge_mesh_t *mesh, uint32_t local_node_id,
+                   const edge_latest_value_port_t *latest_value, uint32_t handle_count) {
+    if (!mesh || !latest_value || !latest_value->read || !latest_value->write) return -1;
     memset(mesh, 0, sizeof(edge_mesh_t));
     mesh->local_node_id = local_node_id;
-    mesh->hub = hub;
+    mesh->latest_value = *latest_value;
+    mesh->handle_count = handle_count;
     mesh->next_seq = 1;
     LOG_INFO(LOG_CAT_CORE, "[Mesh] Node %u initialized mesh state", local_node_id);
     return 0;
@@ -28,14 +29,14 @@ int edge_mesh_pack_delta(edge_mesh_t *mesh, uint32_t tag_id, double val, uint64_
 }
 
 int edge_mesh_process_remote_delta(edge_mesh_t *mesh, const mesh_delta_pkt_t *pkt) {
-    if (!mesh || !pkt || pkt->magic != EDGE_MESH_MAGIC || !mesh->hub) return -1;
+    if (!mesh || !pkt || pkt->magic != EDGE_MESH_MAGIC || !mesh->latest_value.read) return -1;
 
     // 自动判定节点自身包过滤
     if (pkt->node_id == mesh->local_node_id) return 0;
 
     // CRDT / Last-Write-Wins with MTT Authority 物理时间戳对比裁决
     pipe_msg_t existing;
-    int index = datahub_read_shadow(mesh->hub, pkt->tag_id, &existing);
+    int index = mesh->latest_value.read(mesh->latest_value.ctx, pkt->tag_id, &existing);
     if (index >= 0) {
         if (existing.ts > pkt->mtt_timestamp) {
             LOG_DEBUG(LOG_CAT_CORE, "[Mesh] Drop stale delta pkt (ts=%llu < local=%llu)",
@@ -51,30 +52,27 @@ int edge_mesh_process_remote_delta(edge_mesh_t *mesh, const mesh_delta_pkt_t *pk
         .type = PIPEMSG_TYPE_SCALAR,
         .payload = {.val = {.f = pkt->value}}
     };
-    datahub_write_shadow(mesh->hub, &msg);
+    if (mesh->latest_value.write(mesh->latest_value.ctx, &msg) != 0) return -1;
     LOG_DEBUG(LOG_CAT_CORE, "[Mesh] Applied CRDT delta for tag %u = %f from Node %u",
               pkt->tag_id, pkt->value, pkt->node_id);
     return 0;
 }
 
 uint64_t edge_mesh_compute_merkle_root(edge_mesh_t *mesh) {
-    if (!mesh || !mesh->hub || !mesh->hub->shadow_table) return 0;
+    if (!mesh || !mesh->latest_value.read_idx) return 0;
 
     uint64_t hash = 14695981039346656037ULL; // FNV-1a offset basis
-    uint32_t count = mesh->hub->shadow_capacity;
-
-    for (uint32_t i = 0; i < count; i++) {
-        pipe_msg_t *msg = &mesh->hub->shadow_table[i];
-        if (msg->tag_id != 0) {
-            uint64_t val_bits;
-            memcpy(&val_bits, &msg->payload.val.f, sizeof(double));
-            hash ^= (uint64_t)msg->tag_id;
-            hash *= 1099511628211ULL;
-            hash ^= val_bits;
-            hash *= 1099511628211ULL;
-            hash ^= msg->ts;
-            hash *= 1099511628211ULL;
-        }
+    for (uint32_t i = 0; i < mesh->handle_count; i++) {
+        pipe_msg_t msg;
+        if (mesh->latest_value.read_idx(mesh->latest_value.ctx, i, &msg) != 0) continue;
+        uint64_t val_bits;
+        memcpy(&val_bits, &msg.payload.val.f, sizeof(double));
+        hash ^= (uint64_t)msg.tag_id;
+        hash *= 1099511628211ULL;
+        hash ^= val_bits;
+        hash *= 1099511628211ULL;
+        hash ^= msg.ts;
+        hash *= 1099511628211ULL;
     }
     return hash;
 }

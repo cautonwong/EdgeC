@@ -5,6 +5,7 @@
 
 #include "iems_node.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,12 @@
 #include "edge_log.h"
 #include "iems_driver_adapter.h"
 #include "latest_value_bridge.h"
+#include "point_store.h"
+
+static int _iems_node_tag_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
 
 struct iems_node_s {
     uv_loop_t *loop;
@@ -20,6 +27,9 @@ struct iems_node_s {
     edge_composition_container_storage_t comp_storage;
     edge_composition_container_t *comp_root;
     datahub_t *hub;
+    point_store_t *point_store;
+    point_slot_t *point_slots;
+    latest_value_store_ctx_t latest_ctx;
     edge_latest_value_port_t latest_value;
 
     /* 领域子聚合 (Sub-Aggregates) */
@@ -47,6 +57,8 @@ size_t iems_node_storage_size(const iems_node_config_t *cfg) {
 
 _Static_assert(sizeof(struct iems_node_s) <= sizeof(iems_node_storage_t),
                "iems_node_s exceeds iems_node_storage_t");
+
+static void _iems_wal_handler(void *ctx, uint32_t handle, const point_slot_t *slot);
 
 iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
                                  const iems_node_config_t *cfg) {
@@ -76,16 +88,67 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     if (node->cfg.transformer_capacity_kva <= 0.0) node->cfg.transformer_capacity_kva = 630.0;
     if (node->cfg.demand_limit_kw <= 0.0) node->cfg.demand_limit_kw = 500.0;
 
-    /* 1. 基础组合根装配 (Composition Root) */
+    /* 1. Process-private latest-value store: exact IEMS dense layout with the
+     * reserved 4096 app slots. */
+    if (!node->cfg.point_store || !node->cfg.point_slots) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "IEMS Node: caller must provide point_store backing (create_in does not allocate)");
+        return NULL;
+    }
+    node->point_store = node->cfg.point_store;
+    node->point_slots = node->cfg.point_slots;
+    if (point_store_init(node->point_store, node->point_slots, IEMS_APP_BASE,
+                         IEMS_APP_SLOT_TOTAL, NULL, NULL) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS Node: failed to initialize point_store");
+        free(node->point_slots);
+        free(node->point_store);
+        node->point_slots = NULL;
+        node->point_store = NULL;
+        return NULL;
+    }
+    uint32_t meta_count = 0;
+    const edge_tag_meta_t *meta = iems_get_tag_metadata(&meta_count);
+    node->latest_ctx = (latest_value_store_ctx_t){
+        .store = node->point_store,
+        .map = _iems_node_tag_map,
+        .map_ctx = NULL,
+        .product_cap = IEMS_APP_BASE,
+        .app_cap = IEMS_APP_SLOT_TOTAL,
+        .metadata = meta,
+        .metadata_count = meta_count,
+    };
+    node->latest_value = edge_latest_value_port_from_store(&node->latest_ctx);
+
+    if (node->cfg.snap_path) {
+        int snap_rc = point_store_load_snapshot(node->point_store, node->cfg.snap_path);
+        if (snap_rc == 0) {
+            LOG_INFO(LOG_CAT_CORE, "IEMS: point_store snapshot loaded: %s", node->cfg.snap_path);
+        } else if (snap_rc != -ENOENT) {
+            LOG_WARN(LOG_CAT_CORE, "IEMS: point_store snapshot rejected (%d): %s", snap_rc,
+                     node->cfg.snap_path);
+        }
+    }
+    if (node->cfg.wal_path) {
+        int wal_rc = point_store_wal_replay(node->point_store, node->cfg.wal_path);
+        if (wal_rc >= 0) {
+            printf("[DataHub] WAL replayed successfully, loaded %d events\n", wal_rc);
+        } else if (wal_rc != -ENOENT) {
+            LOG_WARN(LOG_CAT_CORE, "IEMS: point_store WAL replay rejected (%d): %s", wal_rc,
+                     node->cfg.wal_path);
+        }
+    }
+
+    if (node->cfg.wal_path) {
+        (void)point_store_subscribe(node->point_store, _iems_wal_handler, node);
+    }
+
+    /* 2. 基础组合根装配 (Composition Root)：ring + subscriptions only */
     edge_composition_config_t comp_cfg = {
         .product_name = node->cfg.product_name,
         .loop = node->loop,
         .shm_name = node->cfg.shm_name,
-        /* ring 与 shadow 是两种容量：shadow 要覆盖应用槽位，ring 只需事件缓冲。
-         * 以前按 shadow*4 推导，应用槽区一扩大就超过 SHMRING_MAX_SLOTS。 */
         .ring_capacity = 4096,
-        .datahub_capacity = node->cfg.datahub_capacity,
-        .map_fn_v2 = iems_tag_map_fn,
+        .latest_value = &node->latest_value,
         .memory_pool_buffer_size = 2048,
         .memory_pool_capacity = 64,
         .enable_dma_buf = false,
@@ -94,10 +157,13 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     node->comp_root = edge_composition_root_create_in(&node->comp_storage, &comp_cfg);
     if (!node->comp_root) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS Node: Failed to instantiate Composition Root");
+        free(node->point_slots);
+        free(node->point_store);
+        node->point_slots = NULL;
+        node->point_store = NULL;
         return NULL;
     }
     node->hub = edge_composition_root_get_datahub(node->comp_root);
-    node->latest_value = edge_latest_value_port(node->hub);
 
     /* 2. 初始化核心领域子聚合 */
     iems_bms_cluster_init(&node->bms_cluster);
@@ -135,11 +201,18 @@ void iems_node_destroy(iems_node_t *node) {
     if (node->running) {
         iems_node_stop(node);
     }
+    if (node->point_store && node->cfg.wal_path) {
+        (void)point_store_drain_dirty(node->point_store);
+    }
     if (node->comp_root) {
         edge_composition_root_destroy(node->comp_root);
         node->comp_root = NULL;
         node->hub = NULL;
     }
+    free(node->point_slots);
+    free(node->point_store);
+    node->point_slots = NULL;
+    node->point_store = NULL;
 }
 
 int iems_node_start(iems_node_t *node) {
@@ -185,6 +258,32 @@ iems_multi_pcs_dispatcher_t *iems_node_get_pcs_dispatcher(iems_node_t *node) {
 
 datahub_t *iems_node_get_datahub(iems_node_t *node) {
     return node ? node->hub : NULL;
+}
+
+static void _iems_wal_handler(void *ctx, uint32_t handle, const point_slot_t *slot) {
+    (void)slot;
+    iems_node_t *node = (iems_node_t *)ctx;
+    if (node && node->cfg.wal_path) {
+        int rc = point_store_wal_append(node->point_store, node->cfg.wal_path, handle);
+        if (rc != 0) {
+            LOG_ERROR(LOG_CAT_CORE, "IEMS: WAL append failed for %s handle %u (rc=%d)",
+                      node->cfg.wal_path, handle, rc);
+        }
+    }
+}
+
+int iems_node_wal_tick(iems_node_t *node) {
+    if (!node || !node->point_store) return -1;
+    if (!node->cfg.wal_path) return 0;
+    return point_store_drain_dirty(node->point_store);
+}
+
+point_store_t *iems_node_get_point_store(iems_node_t *node) {
+    return node ? node->point_store : NULL;
+}
+
+const edge_latest_value_port_t *iems_node_get_latest_value_port(iems_node_t *node) {
+    return node ? &node->latest_value : NULL;
 }
 
 edge_composition_container_t *iems_node_get_container(iems_node_t *node) {
@@ -243,6 +342,7 @@ static void _iems_node_publish_pcs_control(iems_node_t *node, double value) {
     if (!node->hub) return;
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, IEMS_TAG_PCS_CONTROL, value, uv_hrtime());
+    (void)node->latest_value.write(node->latest_value.ctx, &msg);
     (void)datahub_publish(node->hub, &msg);
 }
 
@@ -278,14 +378,17 @@ static int _iems_node_store_sample(iems_node_t *node, uint32_t device_id, uint32
 
     if (device_id != 0) {
         int idx = iems_tag_map_fn(tag_id, device_id);
-        if (idx < 0) idx = (int)tag_id; /* 与 publish 的槽位回退一致 */
+        /* unmapped tag: explicit error, never a slot guess; a device slot is
+         * product-region only, so it must never land in the app region. */
+        if (idx < 0 || (uint32_t)idx >= IEMS_APP_BASE) return -1;
         if (guard_device) {
             pipe_msg_t dev_cur;
+            /* An unwritten slot is not an error: this is the first sample. */
             if (node->latest_value.read_device(node->latest_value.ctx, tag_id, device_id,
-                                               &dev_cur) != 0) {
-                return -1;
+                                               &dev_cur) == 0 &&
+                dev_cur.ts > sample_ts) {
+                return 0;
             }
-            if (dev_cur.ts > sample_ts) return 0;
         }
         msg.device_id = device_id;
         /* 设备槽写失败（容量/参数）要可见：不写视图，交给调用方报错。 */
@@ -293,10 +396,13 @@ static int _iems_node_store_sample(iems_node_t *node, uint32_t device_id, uint32
     }
 
     pipe_msg_t view_cur;
-    if (node->latest_value.read(node->latest_value.ctx, tag_id, &view_cur) != 0) return -1;
-    if (view_cur.ts > sample_ts) return 0; /* 视图比这笔样本新：保留视图 */
+    if (node->latest_value.read(node->latest_value.ctx, tag_id, &view_cur) == 0 &&
+        view_cur.ts > sample_ts) {
+        return 0; /* 视图比这笔样本新：保留视图 */
+    }
     pipe_msg_t view = msg;
     view.device_id = 0;
+    if (node->latest_value.write(node->latest_value.ctx, &view) != 0) return -1;
     return datahub_publish(node->hub, &view);
 }
 
@@ -576,8 +682,10 @@ int iems_node_update_bms_rack(iems_node_t *node, uint8_t rack_id, double voltage
         if (node->hub) {
             pipe_msg_t msg;
             pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_SOC, node->bms_cluster.sys_avg_soc_pct, uv_hrtime());
+            (void)node->latest_value.write(node->latest_value.ctx, &msg);
             datahub_publish(node->hub, &msg);
             pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_POWER, node->bms_cluster.sys_total_power_kw, uv_hrtime());
+            (void)node->latest_value.write(node->latest_value.ctx, &msg);
             datahub_publish(node->hub, &msg);
         }
     }

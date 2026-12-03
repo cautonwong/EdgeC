@@ -41,12 +41,23 @@ static const iems_health_gate_t k_health_gates[IEMS_HEALTH_GATE_COUNT] = {
 };
 
 void iems_health_monitor_init(iems_health_monitor_t *mon, datahub_t *hub,
+                              const edge_latest_value_port_t *latest_value,
                               iems_health_source_t source) {
     if (!mon) return;
     memset(mon, 0, sizeof(*mon));
     mon->hub = hub;
+    mon->latest_value = latest_value ? *latest_value : (edge_latest_value_port_t){0};
     mon->source = source;
     memcpy(mon->gates, k_health_gates, sizeof(mon->gates));
+    /* Seed the implicit "not alarmed" value so a reader sees 0 before the
+     * first edge, matching the old zeroed-slot contract without a shadow. */
+    if (mon->latest_value.write) {
+        for (size_t i = 0; i < IEMS_HEALTH_GATE_COUNT; i++) {
+            pipe_msg_t msg;
+            pipe_msg_init_scalar(&msg, mon->gates[i].tag_id, 0.0, 0);
+            (void)mon->latest_value.write(mon->latest_value.ctx, &msg);
+        }
+    }
 }
 
 uint32_t iems_health_evaluate(iems_health_gate_t *gates, size_t n,
@@ -139,6 +150,10 @@ int iems_health_monitor_step(iems_health_monitor_t *mon, uint64_t now_ns) {
         pipe_msg_t msg;
         pipe_msg_init_scalar(&msg, mon->gates[i].tag_id, mon->gates[i].alarm ? 1.0 : 0.0,
                              uv_hrtime());
+        if (mon->latest_value.write) {
+            int write_rc = mon->latest_value.write(mon->latest_value.ctx, &msg);
+            if (write_rc != 0) rc = -1;
+        }
         if (datahub_publish(mon->hub, &msg) != 0) rc = -1;
     }
     return rc;

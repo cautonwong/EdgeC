@@ -13,6 +13,8 @@
 
 #include "contract_data_types.h"
 #include "datahub.h"
+#include "edge_latest_value_port.h"
+#include "point_store.h"
 #include "sqlite_service.h"
 
 typedef struct uv_loop_s uv_loop_t;
@@ -21,6 +23,8 @@ typedef struct uv_loop_s uv_loop_t;
 
 typedef struct {
     datahub_t *hub;
+    point_store_t *store;
+    edge_latest_value_port_t latest_value;
     sqlite_svc_t *db;
     const edge_tag_meta_t *tags;
     uint32_t tag_count;

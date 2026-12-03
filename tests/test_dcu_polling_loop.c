@@ -64,7 +64,7 @@ static void test_polling_simulation(void** state) {
     g_injected_sample_value = 231.45;
 
     // 1. 初始化 DataHub，作为总线载体
-    int ret = datahub_init(&g_hub, loop, "dcu_bus", 128, 0, NULL, 0, NULL, NULL, NULL);
+    int ret = datahub_init(&g_hub, loop, "dcu_bus", 128, NULL, 0, NULL);
     assert_int_equal(ret, 0);
 
     // 2. 初始化电表档案并增加 1 只表
@@ -110,7 +110,7 @@ static void test_polling_source_failure_no_fake_data(void** state) {
     received_publish_count = 0;
     last_received_val = 0.0;
 
-    int ret = datahub_init(&g_hub, loop, "dcu_bus_fail", 128, 0, NULL, 0, NULL, NULL, NULL);
+    int ret = datahub_init(&g_hub, loop, "dcu_bus_fail", 128, NULL, 0, NULL);
     assert_int_equal(ret, 0);
 
     dcu_inventory_t inv;

@@ -14,6 +14,7 @@
 
 #include "datahub.h"
 #include "datahub_priv.h"
+#include "support/latest_value_shim.h"
 
 
 /* sanitizer 自带分配器与隔离区，RSS 由它主导：ASan/TSan 下测到的增长是
@@ -49,14 +50,14 @@ static void test_soak_memory_rss_convergence(void) {
 
     uv_loop_t *loop = uv_default_loop();
     datahub_t hub;
-    int rc = datahub_init(&hub, loop, "soak_hub", 128, 10000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, loop, "soak_hub", 128, NULL, 0, NULL);
     assert(rc == 0);
 
     // Warm-up 5,000 iterations to allow initialization allocations to stabilize
     pipe_msg_t msg;
     for (int i = 0; i < 5000; i++) {
         pipe_msg_init_scalar(&msg, 1001, (double)i * 0.1, 1000 + (uint64_t)i);
-        datahub_write_shadow(&hub, &msg);
+        latest_value_test_write(&hub, &msg);
     }
 
     long baseline_rss = get_current_rss_kb();
@@ -66,11 +67,11 @@ static void test_soak_memory_rss_convergence(void) {
     for (int i = 0; i < soak_cycles; i++) {
         pipe_msg_init_scalar(&msg, 1000 + (uint32_t)(i % 50), (double)(i % 1000) * 0.5,
                              2000 + (uint64_t)i);
-        datahub_write_shadow(&hub, &msg);
+        latest_value_test_write(&hub, &msg);
 
         // Read shadow back to test bidirectional cycle
         pipe_msg_t readback;
-        datahub_read_shadow(&hub, 1000 + (uint32_t)(i % 50), &readback);
+        latest_value_test_read(&hub, 1000 + (uint32_t)(i % 50), &readback);
     }
 
     long final_rss = get_current_rss_kb();

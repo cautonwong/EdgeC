@@ -427,7 +427,10 @@ int iems_tag_map_fn(uint32_t tag_id, uint32_t device_id) {
     if (iems_point_slot(tag_id, &dense) == 0) {
         return (int)(device_id * IEMS_POINT_DENSE_PER_DEVICE + dense);
     }
-    if (tag_id < 64) return (int)tag_id;
+    if (tag_id >= IEMS_TAG_EMS_POWER && tag_id <= IEMS_TAG_EMS_SSD_HIGH) {
+        return (int)(IEMS_SYSTEM_HANDLE_BASE + (tag_id - IEMS_TAG_EMS_POWER));
+    }
+    /* An unknown tag is an explicit error: never alias it onto a dense slot. */
     return -1;
 }
 

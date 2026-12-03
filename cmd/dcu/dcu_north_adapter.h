@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <uv.h>
 
+#include "edge_latest_value_port.h"
 #include "edge_slave_plane.h"
 #include "northbound_mgr.h"
 
@@ -23,7 +24,7 @@ int dcu_north_accept_action(void *ctx, uint32_t omd, const uint8_t *axdr, size_t
 
 void dcu_north_slave_attach(uv_loop_t *loop, datahub_t *hub, bus_orchestrator_t *orch,
                             dcu_node_t *node);
-void dcu_north_cloud_attach(datahub_t *hub);
+void dcu_north_cloud_attach(datahub_t *hub, const edge_latest_value_port_t *latest_value);
 void dcu_north_stop(void);
 void dcu_north_destroy(void);
 northbound_mgr_t *dcu_north_mgr(void);

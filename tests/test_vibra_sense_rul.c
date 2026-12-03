@@ -12,6 +12,8 @@
 #include "stream_engine.h"
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
+#include "latest_value_fixture.h"
+#include "thread_port_uv.h"
 
 extern pipeline_stage_t* stage_vibration_features_create(size_t window_size, uint32_t rms_tag,
                                                          uint32_t kurt_tag, uint32_t skew_tag);
@@ -19,15 +21,20 @@ extern pipeline_stage_t* stage_rul_prediction_create(uint32_t rul_tag);
 
 typedef struct {
     datahub_t hub;
+    latest_value_fixture_t lv;
     stream_engine_t* se;
     uv_loop_t* loop;
 } test_ctx_t;
 
 static int setup(void** state) {
     test_ctx_t* ctx = calloc(1, sizeof(test_ctx_t));
+    edge_thread_port_install_uv();
     ctx->loop = uv_default_loop();
-    datahub_init(&ctx->hub, ctx->loop, "vibra_test", 128, 10000, NULL, 0, NULL, NULL, NULL);
-    ctx->se = stream_engine_create_datahub(&ctx->hub, ctx->loop, NULL, NULL);
+    datahub_init(&ctx->hub, ctx->loop, "vibra_test", 128, NULL, 0, NULL);
+    assert_int_equal(latest_value_fixture_init(&ctx->lv, 131072, 0, latest_value_identity_map,
+                                               &ctx->lv),
+                     0);
+    ctx->se = stream_engine_create_datahub_ex(&ctx->hub, &ctx->lv.port, ctx->loop, NULL, NULL);
     stream_engine_start(ctx->se);
     *state = ctx;
     return 0;
@@ -36,6 +43,7 @@ static int setup(void** state) {
 static int teardown(void** state) {
     test_ctx_t* ctx = *state;
     stream_engine_destroy(ctx->se);
+    latest_value_fixture_destroy(&ctx->lv);
     datahub_destroy(&ctx->hub);
     free(ctx);
     return 0;
@@ -78,7 +86,7 @@ static void test_simulated_wear_and_rul(void** state) {
             // Flush the main loop to process shadow updates
             uv_run(ctx->loop, UV_RUN_NOWAIT);
 
-            if (datahub_read_shadow(&ctx->hub, 3001, &rul_msg) == 0) {
+            if (latest_value_fixture_read(&ctx->lv, 3001, &rul_msg) == 0) {
                 found = 0;
                 break;
             }

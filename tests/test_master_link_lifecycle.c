@@ -125,8 +125,7 @@ static link_ctx_t *make_ctx(void) {
     assert_int_equal(uv_loop_init(&ctx->loop), 0);
     /* shortcut: io handle 关不掉(executor 没有 close API),用例跑完靠进程退出回收 */
 
-    assert_int_equal(datahub_init(&ctx->hub, &ctx->loop, "/test_master_link_lifecycle", 8, 256, NULL,
-                                  0, NULL, NULL, NULL),
+    assert_int_equal(datahub_init(&ctx->hub, &ctx->loop, "/test_master_link_lifecycle", 8, NULL, 0, NULL),
                      0);
     assert_int_equal(arbiter_init(&ctx->arb, &ctx->loop), 0);
     arbiter_resume(ctx->arb);

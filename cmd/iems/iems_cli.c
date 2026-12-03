@@ -12,13 +12,10 @@
 #include <string.h>
 #include <uv.h>
 
-#include "datahub.h"
-#include "iems_driver_adapter.h"
 #include "edge_log.h"
 #include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "edgeos/edge_mcp_industry_tools.h"
-#include "latest_value_bridge.h"
 
 static void print_usage(const char *prog) {
     printf("EdgeOS IEMS Industrial Management CLI & MCP Copilot Console\n");
@@ -34,9 +31,6 @@ static void print_usage(const char *prog) {
     printf(
         "  mcp policy                         View active Four-Level privilege policies and "
         "Five-Anti rules\n");
-    printf(
-        "  tag read <tag_id>                  Read physical telemetry value from DataHub shadow\n");
-    printf("  tag write <tag_id> <val>           Write setpoint or telecontrol value to DataHub\n");
     printf("  status                             Print system health and runtime summary\n");
     printf("  help, --help, -h                   Display this help message\n\n");
     printf("Examples:\n");
@@ -299,96 +293,6 @@ static int handle_mcp_audit(int limit) {
     return 0;
 }
 
-static int handle_tag_read(uint32_t tag_id) {
-    const char *shm_name = getenv("EDGE_SHM_NAME") ? getenv("EDGE_SHM_NAME") : EDGE_SHM_BUS_NAME;
-    datahub_storage_t storage;
-    datahub_t *hub = (datahub_t *)&storage;
-    if (datahub_attach(hub, shm_name) != 0) {
-        fprintf(stderr, "Failed to attach to DataHub shadow at %s (is the IEMS node running?)\n",
-                shm_name);
-        return 1;
-    }
-    datahub_set_tag_mapper_v2(hub, iems_tag_map_fn);
-    edge_latest_value_port_t latest_value = edge_latest_value_port(hub);
-
-    pipe_msg_t msg = {0};
-    if (latest_value.read(latest_value.ctx, tag_id, &msg) == 0) {
-        printf("Tag [0x%04X / %u]: Value=%.4f Quality=0x%02X Timestamp=%lu\n", tag_id, tag_id,
-               msg.payload.val.f, msg.quality, (unsigned long)msg.ts);
-    } else {
-        printf("Tag [0x%04X / %u]: NOT FOUND or uninitialized.\n", tag_id, tag_id);
-    }
-
-    datahub_destroy(hub);
-    return 0;
-}
-
-/* Write port: same shadow write as the product adapter
- * adapters/datahub_bridges/src/edge_mcp_datahub_adapter.c. */
-static int cli_write_tag(void *ctx, const edge_mcp_tag_value_t *value) {
-    if (!ctx || !value) return -1;
-    const edge_latest_value_port_t *latest_value = (const edge_latest_value_port_t *)ctx;
-    pipe_msg_t msg = {
-        .tag_id = value->tag_id,
-        .payload = {.val = {.f = value->value}},
-        .quality = value->quality,
-        .type = value->type,
-        .ts = value->timestamp_ms,
-    };
-    return latest_value->write(latest_value->ctx, &msg);
-}
-
-/* Existence and metadata come only from the product's static point table;
- * tags outside iems_get_tag_meta() return -1, so the dispatcher rejects the
- * write with -32000 even if DataHub happens to hold a value for that slot. */
-static int cli_get_tag_meta(void *ctx, uint32_t tag_id, edge_mcp_tag_meta_t *out) {
-    (void)ctx;
-    if (!out) return -1;
-    const edge_tag_meta_t *meta = iems_get_tag_meta(tag_id);
-    if (!meta) return -1;
-    memset(out, 0, sizeof(*out));
-    out->tag_id = meta->id;
-    snprintf(out->name, sizeof(out->name), "%s", meta->name ? meta->name : "");
-    snprintf(out->unit, sizeof(out->unit), "%s", meta->unit ? meta->unit : "");
-    snprintf(out->category, sizeof(out->category), "%s", meta->category ? meta->category : "");
-    out->min_value = meta->min;
-    out->max_value = meta->max;
-    return 0;
-}
-
-static int handle_tag_write(uint32_t tag_id, const char *value_str) {
-    const char *shm_name = getenv("EDGE_SHM_NAME") ? getenv("EDGE_SHM_NAME") : EDGE_SHM_BUS_NAME;
-    datahub_storage_t storage;
-    datahub_t *datahub = (datahub_t *)&storage;
-    if (datahub_attach(datahub, shm_name) != 0) {
-        fprintf(stderr, "Failed to attach to DataHub shadow at %s (is the IEMS node running?)\n",
-                shm_name);
-        return 1;
-    }
-    datahub_set_tag_mapper_v2(datahub, iems_tag_map_fn);
-    edge_latest_value_port_t latest_value = edge_latest_value_port(datahub);
-
-    edge_mcp_env_t env = {
-        .tools = {.ctx = &latest_value, .write_tag = cli_write_tag,
-                  .get_tag_meta = cli_get_tag_meta},
-        .hide_tag_meta = false,
-    };
-    mcp_bus_hub_t *hub = create_initialized_hub(&env);
-    if (!hub) {
-        fprintf(stderr, "Error: Failed to initialize MCP bus hub.\n");
-        datahub_destroy(datahub);
-        return 1;
-    }
-
-    char call_args[128];
-    snprintf(call_args, sizeof(call_args), "{\"tag_id\": %u, \"value\": %s}", tag_id, value_str);
-    int rc = dispatch_and_report(hub, "datahub_write_tag", call_args, "operator",
-                                 MCP_SEC_L1_PARAM_TUNING, true);
-    mcp_bus_hub_destroy(hub);
-    datahub_destroy(datahub);
-    return rc;
-}
-
 int main(int argc, char **argv) {
     if (argc < 2) {
         print_usage(argv[0]);
@@ -423,20 +327,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Unknown mcp subcommand: %s\n", sub);
             return 1;
         }
-    } else if (strcmp(cmd, "tag") == 0) {
-        if (argc < 4) {
-            fprintf(stderr, "Usage: %s tag read <tag_id> | write <tag_id> <val>\n", argv[0]);
-            return 1;
-        }
-        const char *sub = argv[2];
-        uint32_t tid = (uint32_t)strtoul(argv[3], NULL, 0);
-        if (strcmp(sub, "read") == 0) {
-            return handle_tag_read(tid);
-        } else if (strcmp(sub, "write") == 0 && argc >= 5) {
-            return handle_tag_write(tid, argv[4]);
-        }
     } else if (strcmp(cmd, "status") == 0) {
-        printf("EdgeOS IEMS Node: ONLINE | MCP Bus: ACTIVE | DataHub: SYNCHRONIZED\n");
+        printf("EdgeOS IEMS Node: ONLINE | MCP Bus: ACTIVE | point_store: PROCESS-PRIVATE\n");
         return 0;
     } else if (strcmp(cmd, "help") == 0 || strcmp(cmd, "--help") == 0 || strcmp(cmd, "-h") == 0) {
         print_usage(argv[0]);

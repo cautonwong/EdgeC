@@ -10,6 +10,7 @@
 #include "arbiter_types.h"
 #include "dlt645_codec.h"
 #include "iems_node.h"
+#include "support/node_create_test.h"
 #include "iems_driver_adapter.h"
 #include "iems_execution_adapter.h"
 
@@ -50,7 +51,7 @@ static void test_write_goes_through_injected_port(void **state) {
         .datahub_capacity = 128,
     };
     iems_node_storage_t storage;
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
 
     fake_exec_t exec = {0};
@@ -84,7 +85,7 @@ static void test_reject_and_trip_write_zero(void **state) {
         .datahub_capacity = 128,
     };
     iems_node_storage_t storage;
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
 
     fake_exec_t exec = {0};
@@ -198,7 +199,7 @@ static void test_node_passes_completion_callback_to_port(void **state) {
         .datahub_capacity = 128,
     };
     iems_node_storage_t storage;
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
 
     fake_exec_t exec = {0};

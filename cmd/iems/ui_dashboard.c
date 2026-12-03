@@ -75,14 +75,13 @@ static void draw_frame(ui_hal_t* hal, const char* title) {
     hal->hal_draw_text(hal, 19, 65, "[Q]uit", UI_COLOR_RED);
 }
 
-static void render_category_page(ui_hal_t* hal, datahub_t* hub) {
+static void render_category_page(ui_hal_t* hal, const edge_latest_value_port_t* latest_value) {
     if (g_category_count == 0) {
         draw_frame(hal, "No Data");
         return;
     }
 
     ui_category_t* current_cat = &g_categories[g_current_category_idx];
-    edge_latest_value_port_t latest_value = edge_latest_value_port(hub);
     draw_frame(hal, current_cat->name);
 
     int y_pos = 2;
@@ -99,7 +98,8 @@ static void render_category_page(ui_hal_t* hal, datahub_t* hub) {
 
         pipe_msg_t msg = {0};
         double val = 0.0;
-        if (latest_value.read(latest_value.ctx, meta->id, &msg) == 0) {
+        if (latest_value && latest_value->read &&
+            latest_value->read(latest_value->ctx, meta->id, &msg) == 0) {
             val = msg.payload.val.f;
         }
 
@@ -125,7 +125,9 @@ static void render_category_page(ui_hal_t* hal, datahub_t* hub) {
 
 static void dashboard_on_draw(ui_page_t* page, ui_service_t* service) {
     (void)page;
-    if (service->hal) render_category_page(service->hal, service->hub);
+    (void)service;
+    /* No point_store port is wired into this dashboard skeleton. */
+    if (service->hal) render_category_page(service->hal, NULL);
 }
 
 static void dashboard_on_input(ui_page_t* page, ui_service_t* service, int key) {

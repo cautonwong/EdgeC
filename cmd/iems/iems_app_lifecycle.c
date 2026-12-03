@@ -89,6 +89,16 @@ static uint16_t _local_minute_of_day(void) {
     return (uint16_t)(local.tm_hour * 60 + local.tm_min);
 }
 
+static void _on_persist_timer(uv_timer_t *timer) {
+    iems_app_t *app = (iems_app_t *)timer->data;
+    if (!app || !app->node) return;
+    (void)iems_node_wal_tick(app->node);
+    app->persist_tick_count++;
+    if (app->persist_tick_count % 300u != 0) return;
+    point_store_t *store = iems_node_get_point_store(app->node);
+    (void)iems_app_persist_compact(store, app->snap_path, app->wal_path);
+}
+
 static void _on_observe_timer(uv_timer_t *timer) {
     iems_app_t *app = (iems_app_t *)timer->data;
     if (!app) return;
@@ -119,12 +129,14 @@ static void _on_observe_timer(uv_timer_t *timer) {
              (int)result.output.group_result);
 }
 
-static void _monitor_shadow_tick(uv_timer_t *handle) {
+static void _monitor_latest_tick(uv_timer_t *handle) {
     iems_app_t *app = (iems_app_t *)handle->data;
-    if (app && app->hub && datahub_shadow_ready(app->hub)) {
+    if (app && app->hub) {
         pipe_msg_t msg;
-        if (app->latest_value.read(app->latest_value.ctx, IEMS_TAG_VOLTAGE_PHASE_A, &msg) == 0) {
-            printf("\033[36m[HEARTBEAT] Shadow Tag 1001 = %.2f\033[0m\n", msg.payload.val.f);
+        if (app->latest_value.read &&
+            app->latest_value.read(app->latest_value.ctx, IEMS_TAG_VOLTAGE_PHASE_A, &msg) == 0) {
+            printf("\033[36m[HEARTBEAT] point_store Tag 1001 = %.2f\033[0m\n",
+                   msg.payload.val.f);
         }
     }
 }
@@ -150,13 +162,18 @@ int iems_app_start(iems_app_t *app) {
     app->observe_timer_initialized = true;
     uv_timer_start(&app->timer_observe, _on_observe_timer, 100, 100);
 
+    uv_timer_init(app->loop, &app->timer_persist);
+    app->timer_persist.data = app;
+    app->persist_initialized = true;
+    uv_timer_start(&app->timer_persist, _on_persist_timer, 1000, 1000);
+
     iems_poll_scheduler_start(&app->poll);
     iems_health_monitor_start(&app->health, app->loop, 1000);
 
     uv_timer_init(app->loop, &app->timer_monitor);
     app->timer_monitor.data = app;
     app->monitor_initialized = true;
-    uv_timer_start(&app->timer_monitor, _monitor_shadow_tick, 1000, 1000);
+    uv_timer_start(&app->timer_monitor, _monitor_latest_tick, 1000, 1000);
 
     iems_internal_bus_start(&app->internal_bus, app->loop, app->hub);
 
@@ -191,6 +208,10 @@ void iems_app_destroy(iems_app_t *app) {
     if (app->observe_timer_initialized) {
         uv_timer_stop(&app->timer_observe);
         uv_close((uv_handle_t *)&app->timer_observe, NULL);
+    }
+    if (app->persist_initialized) {
+        uv_timer_stop(&app->timer_persist);
+        uv_close((uv_handle_t *)&app->timer_persist, NULL);
     }
     iems_internal_bus_stop(&app->internal_bus);
 

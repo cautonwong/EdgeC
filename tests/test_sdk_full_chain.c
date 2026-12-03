@@ -24,7 +24,7 @@ typedef struct {
 static int setup(void** state) {
     full_chain_ctx_t* ctx = calloc(1, sizeof(full_chain_ctx_t));
     uv_loop_init(&ctx->loop);
-    datahub_init(&ctx->hub, &ctx->loop, "tdd_full", 256, 1024, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&ctx->hub, &ctx->loop, "tdd_full", 256, NULL, 0, NULL);
     arbiter_init(&ctx->arb, &ctx->loop);
     ctx->engine = stream_engine_create_datahub(&ctx->hub, uv_default_loop(), NULL, NULL);
 

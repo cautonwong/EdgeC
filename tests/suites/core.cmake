@@ -30,13 +30,9 @@ add_edge_test(test_dlt645_control test_dlt645_control.c)
 
 add_edge_test(test_dlt698_conformance_suite test_dlt698_conformance_suite.c)
 
-add_edge_test(test_datahub_shadow test_datahub_shadow.c)
 
-add_edge_test(test_datahub_attach test_datahub_attach.c)
 
-add_edge_test(test_datahub_shm_legacy test_datahub_shm_legacy.c)
 
-add_edge_test(test_datahub_walfd test_datahub_walfd.c)
 
 add_edge_test(test_passthrough test_passthrough.c)
 
@@ -98,6 +94,7 @@ target_link_libraries(test_edge_eapp PRIVATE OpenSSL::Crypto)
 add_edge_test(test_app_points test_app_points.c)
 
 add_edge_test(test_point_store test_point_store.c)
+add_edge_test(test_latest_value_port test_latest_value_port.c)
 # The concurrency suite must fail on a data race; the shared default sets
 # halt_on_error=0 for single-threaded lock-order noise.
 if(ENABLE_TSAN)
@@ -511,7 +508,11 @@ add_test(NAME test_storage_powercut_resilience COMMAND test_storage_powercut_res
 
 
 add_executable(test_soak_memory_convergence test_soak_memory_convergence.c)
-target_link_libraries(test_soak_memory_convergence PRIVATE edge_core)
+target_include_directories(test_soak_memory_convergence PRIVATE
+    ${CMAKE_SOURCE_DIR}/tests/support
+    ${CMAKE_SOURCE_DIR}/modules/edge_point_store/include
+    ${CMAKE_SOURCE_DIR}/adapters/datahub_bridges/include)
+target_link_libraries(test_soak_memory_convergence PRIVATE edge_core edge_point_store edge_datahub_bridges)
 add_test(NAME test_soak_memory_convergence COMMAND test_soak_memory_convergence)
 
 

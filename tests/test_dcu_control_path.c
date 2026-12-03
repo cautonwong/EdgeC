@@ -28,6 +28,7 @@
 #include "dcu_driver_adapter.h"
 #include "dcu_inventory.h"
 #include "dcu_node.h"
+#include "support/node_create_test.h"
 #include "dcu_router.h"
 #include "dlt645_codec.h"
 #include "driver_manager.h"
@@ -282,7 +283,7 @@ static int setup(void **state) {
     size_t storage_size = dcu_node_storage_size(&cfg);
     c->node_mem = malloc(storage_size);
     assert_non_null(c->node_mem);
-    c->node = dcu_node_create_in(c->node_mem, storage_size, &c->loop, &cfg);
+    c->node = dcu_node_create_in_test(c->node_mem, storage_size, &c->loop, &cfg);
     assert_non_null(c->node);
 
     dcu_inventory_t *inv = dcu_node_get_inventory(c->node);

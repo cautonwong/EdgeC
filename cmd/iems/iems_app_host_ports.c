@@ -1,6 +1,6 @@
 /**
  * @file iems_app_host_ports.c
- * @brief Host ABI ports backed by DataHub shadow, app point slots and authz.
+ * @brief Host ABI ports backed by the point_store, acl_resolver and authz.
  */
 
 #include "iems_app_host_ports.h"
@@ -17,8 +17,12 @@
 #include "edge_log.h"
 #include "edgeos/edge_authz.h"
 #include "iems_point_model.h"
+#include "iems_driver_adapter.h"
+#include "iems_node.h"
+#include "iems_product_profile.h"
 #include "latest_value_bridge.h"
 #include "pipe_msg.h"
+#include "point_store.h"
 
 static int fail(char *reason, size_t cap, const char *code) {
     if (reason && cap) snprintf(reason, cap, "%s", code);
@@ -55,21 +59,44 @@ static const edge_tag_meta_t *product_tag_by_name(const iems_app_host_ctx_t *ctx
     return NULL;
 }
 
-/* Shadow timestamps are nanoseconds; the app ABI uses milliseconds. */
-static uint64_t shadow_ts_to_ms(uint64_t ts) {
-    /* Shadow timestamps are nanoseconds; the app ABI uses milliseconds. */
+/* point_store timestamps are nanoseconds; the app ABI uses milliseconds. */
+static uint64_t store_ts_to_ms(uint64_t ts) {
     return ts / 1000000ULL;
 }
 
-static uint8_t quality_from_shadow(uint8_t quality) {
+/* point_store: 0 good, 1 uncertain, 2 bad. */
+static uint8_t quality_from_store(uint8_t quality) {
+    if (quality == (uint8_t)EDGE_QUAL_BAD) return APP_HOST_QUALITY_BAD;
+    if (quality == (uint8_t)EDGE_QUAL_UNCERTAIN) return APP_HOST_QUALITY_UNCERTAIN;
+    return APP_HOST_QUALITY_GOOD;
+}
+
+/* PipeMsg legacy quality: 0 good, 1 bad, 2 uncertain. */
+static uint8_t quality_from_msg(uint8_t quality) {
     if (quality == 1) return APP_HOST_QUALITY_BAD;
     if (quality == 2) return APP_HOST_QUALITY_UNCERTAIN;
     return APP_HOST_QUALITY_GOOD;
 }
 
-static uint8_t quality_to_shadow(uint8_t quality) {
-    if (quality == APP_HOST_QUALITY_BAD) return 1;
-    if (quality == APP_HOST_QUALITY_UNCERTAIN) return 2;
+/* Resolver snapshot: the registry row owns the slot; type/unit are not needed
+ * by the host read path, which re-checks the grant independently. */
+static int app_point_snapshot(void *vctx, const char *app_id, const char *point_name,
+                              uint32_t *slot, uint8_t *value_type, const char **unit,
+                              uint64_t *grant_generation) {
+    iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)vctx;
+    if (!self || !app_id || !point_name || !slot) return -EINVAL;
+    char full[APP_SPEC_POINT_FULL_SIZE];
+    int n = snprintf(full, sizeof(full), "app.%s.%s", app_id, point_name);
+    if (n < 0 || (size_t)n >= sizeof(full)) return -ENOENT;
+    char owner[64] = "";
+    int found_slot = 0;
+    int found = app_points_find_full(self->db, full, owner, sizeof(owner), &found_slot);
+    if (found < 0) return -EIO;
+    if (found == 0) return -ENOENT;
+    *slot = (uint32_t)found_slot;
+    *value_type = 0;
+    *unit = NULL;
+    *grant_generation = 0;
     return 0;
 }
 
@@ -78,26 +105,40 @@ static int host_resolve(void *ctx, const char *name, uint32_t *handle, uint8_t *
     iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
     if (!self || !name) return fail(reason, reason_size, "invalid");
 
-    if (strncmp(name, "app.", 4) == 0) {
-        char owner[64] = "";
-        int slot = 0;
-        int found = app_points_find_full(self->db, name, owner, sizeof(owner), &slot);
-        if (found < 0) return fail(reason, reason_size, "internal");
-        if (found == 0) return fail(reason, reason_size, "not_found");
-        *handle = self->app_base + (uint32_t)slot;
-        *access = strcmp(owner, self->app_id) == 0 ? APP_HOST_ACCESS_PUBLISH
-                                                   : APP_HOST_ACCESS_READ;
+    /* Namespaced names are resolved by the shared ACL resolver: app names
+     * yield app_base + slot; product names yield the profile's dense handle
+     * plus native_id (the product point -> tag table is still a follow-up). */
+    int kind = acl_resolver_classify_name(name);
+    if (kind > 0) {
+        acl_resolve_request_t request = {0};
+        acl_resolved_point_t resolved;
+        int rc = acl_resolver_resolve(&self->resolver, name, &request, &resolved);
+        if (rc != 0) return fail(reason, reason_size, "not_found");
+        if (resolved.kind == ACL_RESOLVE_APP) {
+            char owner[64] = "";
+            char point_name[APP_SPEC_POINT_NAME_SIZE] = "";
+            int slot = (int)(resolved.handle - self->app_base);
+            int found = app_points_find_slot(self->db, slot, owner, sizeof(owner), point_name,
+                                             sizeof(point_name));
+            if (found < 0) return fail(reason, reason_size, "internal");
+            if (found == 0) return fail(reason, reason_size, "not_found");
+            *access = strcmp(owner, self->app_id) == 0 ? APP_HOST_ACCESS_PUBLISH
+                                                       : APP_HOST_ACCESS_READ;
+        } else {
+            *access = APP_HOST_ACCESS_READ;
+        }
+        *handle = resolved.handle;
         return 0;
     }
 
+    /* Legacy short names stay readable during the migration window. The handle
+     * is the product tag id; host_read maps it to the dense store handle. */
     const edge_tag_meta_t *tag = product_tag_by_name(self, name);
     if (tag) {
         *handle = tag->id;
         *access = APP_HOST_ACCESS_READ;
         return 0;
     }
-
-    /* 旧名只查点模型的精确表；无产品元数据的 tag 不能作为 handle。 */
     uint32_t tag_id = IEMS_POINT_TAG_NONE;
     if (iems_point_lookup_name(name, &tag_id) == 0 && product_tag_by_id(self, tag_id)) {
         *handle = tag_id;
@@ -142,17 +183,26 @@ static int host_read(void *ctx, uint32_t handle, app_host_sample_t *out, char *r
 
     if (authz_check(self, "tags.read", scope, reason, reason_size) != 0) return -1;
 
-    pipe_msg_t msg;
-    memset(&msg, 0, sizeof(msg));
-    if (self->latest_value.read(self->latest_value.ctx, handle, &msg) != 0 ||
-        msg.type != PIPEMSG_TYPE_SCALAR) {
+    uint32_t store_handle = handle;
+    if (handle < self->app_base) {
+        int dense = iems_tag_map_fn(handle, 0);
+        if (dense < 0) return fail(reason, reason_size, "stale");
+        store_handle = (uint32_t)dense;
+    }
+    if (!self->store) return fail(reason, reason_size, "internal");
+    point_slot_t slot;
+    bool stale = false;
+    if (point_store_read(self->store, store_handle, &slot, &stale) != 0 || stale) {
+        return fail(reason, reason_size, "stale");
+    }
+    if (slot.value_type != (uint8_t)EDGE_VAL_F64) {
         return fail(reason, reason_size, "stale");
     }
     memset(out, 0, sizeof(*out));
     out->kind = APP_HOST_VALUE_FLOAT;
-    out->number = msg.payload.val.f;
-    out->quality = quality_from_shadow(msg.quality);
-    out->source_ts = shadow_ts_to_ms(msg.ts);
+    out->number = slot.val.f64;
+    out->quality = quality_from_store(slot.quality);
+    out->source_ts = store_ts_to_ms(slot.source_ts_ns);
     return 0;
 }
 
@@ -174,8 +224,8 @@ static void on_point_event(datahub_t *hub, const pipe_msg_t *msg, void *user_ctx
     memset(&sample, 0, sizeof(sample));
     sample.kind = APP_HOST_VALUE_FLOAT;
     sample.number = msg->payload.val.f;
-    sample.quality = quality_from_shadow(msg->quality);
-    sample.source_ts = shadow_ts_to_ms(msg->ts);
+    sample.quality = quality_from_msg(msg->quality);
+    sample.source_ts = msg->ts / 1000000ULL;
     sub->on_event(sub->event_ctx, msg->tag_id, &sample);
 }
 
@@ -271,10 +321,15 @@ static int host_publish(void *ctx, uint32_t handle, const app_host_sample_t *sam
                                                                  ? (sample->boolean ? 1.0 : 0.0)
                                                                  : sample->number);
     pipe_msg_init_scalar(&msg, handle, value, uv_hrtime());
-    msg.quality = quality_to_shadow(sample->quality);
+    uint8_t legacy_quality = 0;
+    if (sample->quality == APP_HOST_QUALITY_BAD) legacy_quality = 1;
+    else if (sample->quality == APP_HOST_QUALITY_UNCERTAIN) legacy_quality = 2;
+    msg.quality = legacy_quality;
     if (self->latest_value.write(self->latest_value.ctx, &msg) != 0) {
         return fail(reason, reason_size, "internal");
     }
+    /* Subscribers consume the event ring; the value itself is already durable. */
+    (void)datahub_publish(self->hub, &msg);
     return 0;
 }
 
@@ -301,7 +356,8 @@ static uint64_t host_now_ms(void *ctx) {
 
 void iems_app_host_ports_init(app_host_ports_t *ports, iems_app_host_ctx_t *ctx) {
     if (!ports || !ctx) return;
-    ctx->latest_value = edge_latest_value_port(ctx->hub);
+    (void)acl_resolver_init(&ctx->resolver, &iems_product_profile_v1, 1, ctx->app_base,
+                            IEMS_APP_SLOT_TOTAL, app_point_snapshot, ctx);
     memset(ports, 0, sizeof(*ports));
     ports->ctx = ctx;
     ports->resolve = host_resolve;

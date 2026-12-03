@@ -33,10 +33,25 @@
 #include "edgeos/edge_authz.h"
 #include "iems_app_host_ports.h"
 #include "iems_driver_adapter.h"
+#include "latest_value_fixture.h"
 #include "pipe_msg.h"
 #include "sqlite_service.h"
 
 #define APP_BASE 131072u
+
+static latest_value_fixture_t s_lv;
+
+static int _iems_host_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
+
+static void _lv_begin(void) {
+    latest_value_fixture_destroy(&s_lv);
+    assert_int_equal(latest_value_fixture_init(&s_lv, APP_BASE, 4096u, _iems_host_port_map,
+                                               NULL),
+                     0);
+}
 
 static const edge_tag_meta_t kProductTags[] = {
     {.id = 1001, .name = "U_A", .type = "number", .unit = "V"},
@@ -540,13 +555,15 @@ static void test_host_quota_denies_the_33rd(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "test_host_quota_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, NULL, 0, NULL),
                      0);
 
+    _lv_begin();
     iems_app_host_ctx_t ctx = {
         .app_id = "demo",
         .hub = &hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .product_tags = kProductTags,
         .product_tag_count = 1,
@@ -602,8 +619,7 @@ static void test_two_apps_fill_hub_then_third_denied(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "test_host_two_apps_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, NULL, 0, NULL),
                      0);
 
     iems_app_host_ctx_t ctx_a = {
@@ -724,16 +740,18 @@ static void test_host_ports_end_to_end(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL),
                      0);
+    _lv_begin();
     pipe_msg_t seed;
     pipe_msg_init_scalar(&seed, 1001, 220.5, 5000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &seed), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &seed), 0);
 
     iems_app_host_ctx_t ctx = {
         .app_id = "demo",
         .hub = hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .product_tags = kProductTags,
         .product_tag_count = 1,
@@ -760,7 +778,7 @@ static void test_host_ports_end_to_end(void **state) {
 
     pipe_msg_t published;
     memset(&published, 0, sizeof(published));
-    assert_int_equal(datahub_read_shadow(hub, APP_BASE, &published), 0);
+    assert_int_equal(latest_value_fixture_read(&s_lv, APP_BASE, &published), 0);
     assert_true(published.payload.val.f == 42.25);
 
     /* Subscribe through the real port, publish through DataHub, ack the event. */
@@ -787,7 +805,8 @@ static void test_host_ports_end_to_end(void **state) {
     assert_int_equal(run_loop_until_byte(&loop, sync[0], 5000), 'S');
     pipe_msg_t change;
     pipe_msg_init_scalar(&change, 1001, 244.75, uv_hrtime());
-    assert_int_equal(datahub_write_shadow(hub, &change), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &change), 0);
+    datahub_publish(hub, &change);
     assert_int_equal(run_loop_until_byte(&loop, sync[0], 5000), 'A');
 
     /* Revoking tags.read must stop delivery and release the DataHub slot. */
@@ -795,7 +814,8 @@ static void test_host_ports_end_to_end(void **state) {
     assert_int_equal(edge_authz_revoke_grant(&store, "demo", "tags.read", 3000), EDGE_AUTHZ_OK);
     pipe_msg_t revoked;
     pipe_msg_init_scalar(&revoked, 1001, 250.0, uv_hrtime());
-    assert_int_equal(datahub_write_shadow(hub, &revoked), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &revoked), 0);
+    datahub_publish(hub, &revoked);
     assert_int_equal(run_loop_until_byte(&loop, sync[0], 5000), 'B');
     assert_int_equal(run_loop_until_byte(&loop, sync[0], 5000), 'C');
 
@@ -810,7 +830,7 @@ static void test_host_ports_end_to_end(void **state) {
 
     pipe_msg_t after;
     pipe_msg_init_scalar(&after, 1001, 250.0, uv_hrtime());
-    assert_int_equal(datahub_write_shadow(hub, &after), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &after), 0);
 
     assert_int_equal(edge_authz_revoke_grant(&store, "demo", "points.publish", 2000),
                      EDGE_AUTHZ_OK);
@@ -919,16 +939,17 @@ static void test_host_ports_old_name_resolution(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, NULL, 0, NULL),
                      0);
-    datahub_set_tag_mapper_v2(&hub, iems_tag_map_fn);
 
     uint32_t tag_count = 0;
     const edge_tag_meta_t *product_tags = iems_get_tag_metadata(&tag_count);
+    _lv_begin();
     iems_app_host_ctx_t ctx = {
         .app_id = "demo",
         .hub = &hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .product_tags = product_tags,
         .product_tag_count = tag_count,
@@ -953,7 +974,7 @@ static void test_host_ports_old_name_resolution(void **state) {
         pipe_msg_t seed;
         pipe_msg_init_scalar(&seed, health[i].tag_id, health[i].value,
                              7000000000ULL + (uint64_t)i * 1000000ULL);
-        assert_int_equal(datahub_write_shadow(&hub, &seed), 0);
+        assert_int_equal(latest_value_fixture_write(&s_lv, &seed), 0);
     }
     for (size_t i = 0; i < sizeof(health) / sizeof(health[0]); i++) {
         uint32_t handle = 0;
@@ -1074,16 +1095,18 @@ static void test_host_ports_authz_loop_measure(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "test_host_authz_measure_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, NULL, 0, NULL),
                      0);
+    _lv_begin();
     pipe_msg_t seed;
     pipe_msg_init_scalar(&seed, 1001, 220.5, 5000000000ULL);
-    assert_int_equal(datahub_write_shadow(&hub, &seed), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &seed), 0);
 
     iems_app_host_ctx_t ctx = {
         .app_id = "demo",
         .hub = &hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .product_tags = kProductTags,
         .product_tag_count = 1,

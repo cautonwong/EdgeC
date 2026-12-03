@@ -82,44 +82,28 @@ typedef struct {
 
 
 
-int datahub_init(datahub_t *hub, uv_loop_t *loop, const char *name, uint32_t slots,
-                 uint32_t shadow_capacity, const edge_tag_meta_t *metadata, uint32_t metadata_len,
-                 struct net_buf_pool *io_pool, datahub_tag_map_cb map_fn,
-                 datahub_wakeup_filter_cb wakeup_fn);
-
 /**
- * @brief Attach to an existing SHM shadow without creating or truncating it.
+ * @brief Initialize the process-private DataHub event bus.
  *
- * Read/write shadow only: no ring, no async handles, no timers. The caller owns
- * the storage behind `hub`. datahub_destroy() unmaps and closes, never unlinks.
- * Returns -1 when the segment does not exist or its size is not a whole number
- * of pipe_msg_t slots.
+ * The hub owns a sealed memfd ring of POD-only stream_event_t slots and the
+ * in-process subscription engine. Latest values are not stored here: products
+ * instantiate the caller-allocated point_store and inject its port.
  */
-int datahub_attach(datahub_t *hub, const char *name);
+int datahub_init(datahub_t *hub, uv_loop_t *loop, const char *name, uint32_t slots,
+                 const edge_tag_meta_t *metadata, uint32_t metadata_len,
+                 struct net_buf_pool *io_pool);
 
 /**
- * @brief [ADR-0005] 初始化 DataHub (配置驱动)
+ * @brief [ADR-0005] 初始化 DataHub (配置驱动, DDS backend or SHM event bus)
  */
 int datahub_init_with_config(datahub_t *hub, uv_loop_t *loop, const datahub_config_t *config,
                              const edge_tag_meta_t *metadata, uint32_t metadata_len,
-                             struct net_buf_pool *io_pool, datahub_tag_map_cb map_fn,
-                             datahub_wakeup_filter_cb wakeup_fn);
-
-int datahub_init_from_fd(datahub_t *hub, uv_loop_t *loop, int ring_fd, size_t ring_size,
-                         int shadow_fd, size_t shadow_size, uint32_t compact_capacity,
-                         const edge_tag_meta_t *metadata, uint32_t metadata_len,
-                         struct net_buf_pool *io_pool, datahub_tag_map_cb map_fn,
-                         datahub_wakeup_filter_cb wakeup_fn);
+                             struct net_buf_pool *io_pool);
 
 void datahub_destroy(datahub_t *hub);
 int datahub_publish(datahub_t *hub, const pipe_msg_t *msg);
-int datahub_write_shadow(datahub_t *hub, const pipe_msg_t *msg);
-int datahub_read_shadow(datahub_t *hub, uint32_t tag_id, pipe_msg_t *out);
-int datahub_read_shadow_device(datahub_t *hub, uint32_t tag_id, uint32_t device_id, pipe_msg_t *out);
-/* [Internal / Low-Level Adapter Only] */
-int datahub_write_shadow_idx(datahub_t *hub, int idx, const pipe_msg_t *msg);
-int datahub_read_shadow_idx(datahub_t *hub, uint32_t idx, pipe_msg_t *out);
 int datahub_register_ref(datahub_t *hub, uint32_t tag_id, int fd, size_t len);
+
 void datahub_subscribe(datahub_t *hub, datahub_on_data_cb cb, void *user_data);
 
 /**
@@ -156,7 +140,6 @@ void *datahub_backend_ctx(const datahub_t *hub);
 void datahub_backend_unbind(datahub_t *hub);
 void datahub_backend_reset_counters(datahub_t *hub);
 void datahub_backend_count_publish(datahub_t *hub);
-void datahub_backend_count_shadow_read(datahub_t *hub);
 void datahub_backend_count_tx(datahub_t *hub, uint64_t count);
 void datahub_backend_count_rx(datahub_t *hub, uint64_t count);
 void datahub_backend_count_drop(datahub_t *hub);
@@ -174,41 +157,6 @@ int datahub_start_metrics(datahub_t *hub);
  */
 void datahub_stop_metrics(datahub_t *hub);
 
-/**
- * @brief [Aetheris] 持久化快照：将影子表存入磁盘
- */
-int datahub_save_snapshot(datahub_t *hub, const char *path);
-
-/**
- * @brief [Aetheris] 加载快照：从磁盘恢复影子表状态
- */
-int datahub_load_snapshot(datahub_t *hub, const char *path);
-
-/**
- * @brief [WAL] 开启 Write-Ahead Log 持久化
- */
-int datahub_enable_wal(datahub_t *hub, const char *path);
-
-/**
- * @brief [WAL] 关闭 WAL：关闭追加 fd 并清空路径，之后的写入不再落盘
- */
-void datahub_disable_wal(datahub_t *hub);
-
-/**
- * @brief [WAL] 重放 WAL 日志，恢复影子表状态
- */
-int datahub_replay_wal(datahub_t *hub);
-
-/**
- * @brief [Compaction] 开启定时压实：定期 Dump 快照并清空 WAL
- */
-int datahub_start_compaction(datahub_t *hub, uint64_t interval_ms, const char *snapshot_path);
-
-/**
- * @brief [Compaction] 手动执行一次快照压实
- */
-int datahub_compact_now(datahub_t *hub);
-
 // 监听器管理 (由 StreamEngine 等使用)
 int datahub_add_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx);
 int datahub_remove_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx);
@@ -223,23 +171,8 @@ uint32_t datahub_get_metadata_count(datahub_t *hub);
 const edge_tag_meta_t *datahub_get_metadata_by_index(datahub_t *hub, uint32_t index);
 const edge_tag_meta_t *datahub_get_metadata_by_tag(datahub_t *hub, uint32_t tag_id);
 
-/** @brief Read-only access to the shadow table file descriptor (#413). */
-int datahub_get_shadow_fd(datahub_t *hub);
-
-/** @brief Non-zero when the shadow table is mapped and readable (#413). */
-bool datahub_shadow_ready(datahub_t *hub);
-
 /** @brief Event loop the hub was initialised with (#413). */
 uv_loop_t *datahub_get_loop(datahub_t *hub);
-
-/** @brief Install the instance-aware tag mapper after init (#413). */
-void datahub_set_tag_mapper_v2(datahub_t *hub, datahub_tag_map_cb_v2 map_fn_v2);
-
-/**
- * @brief [Eclipse Zenoh-Pico Pattern] 瞬时 Tag 快照 Query-Reply 查询
- * @return 0=成功 (Query Success), -1=Tag不存在 (Tag Not Found)
- */
-int datahub_query_snapshot(datahub_t *hub, uint32_t tag_id, pipe_msg_t *out_msg);
 
 /**
  * @brief [DDD 聚合根安全封装] 从 DataHub 环形缓冲区读取下一条消息

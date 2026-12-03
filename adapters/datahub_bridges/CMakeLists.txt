@@ -7,6 +7,7 @@ add_library(edge_datahub_bridges STATIC
 target_include_directories(edge_datahub_bridges PUBLIC
     include
     ${CMAKE_SOURCE_DIR}/modules/edge_core/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_point_store/include
     ${CMAKE_SOURCE_DIR}/modules/edge_stream/include
     ${CMAKE_SOURCE_DIR}/modules/edge_io/include
     ${CMAKE_SOURCE_DIR}/modules/edge_north/include
@@ -15,6 +16,7 @@ target_include_directories(edge_datahub_bridges PUBLIC
 
 target_link_libraries(edge_datahub_bridges PUBLIC
     edge_core
+    edge_point_store
     edge_stream
     edge_io
     edge_mcp

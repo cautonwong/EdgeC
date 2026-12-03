@@ -37,7 +37,7 @@
  * and EV tick fields keep the zeros
  * iems_samples_build writes.
  *
- * Read port. iems_observe_read_shadow is the DataHub adapter: it only reads
+ * Read port. iems_observe_read_latest is the DataHub adapter: it only reads
  * the shadow and converts msg.ts from monotonic nanoseconds to milliseconds.
  * A slot that was never written reads back with ts == 0; the adapter reports
  * that as -1 so a missing sample is never passed on as a value.
@@ -137,9 +137,9 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
                                         uint16_t minute_of_day, iems_observe_result_t *out);
 
 /**
- * @brief iems_sample_read_port_t adapter over datahub_read_shadow.
+ * @brief iems_sample_read_port_t adapter over the injected latest-value port.
  *
- * @param user   datahub_t *.
+ * @param user   const edge_latest_value_port_t *.
  * @param tag_id Point to read.
  * @param out    Filled on success: rc 0, type, tag_id, quality, ts_ms (ns ->
  *               ms) and value. On failure only out->rc is written and the
@@ -147,7 +147,7 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
  *               failure so it never claims a value.
  * @return 0 or the nonzero failure code.
  */
-int iems_observe_read_shadow(void *user, uint32_t tag_id, iems_sample_raw_t *out);
+int iems_observe_read_latest(void *user, uint32_t tag_id, iems_sample_raw_t *out);
 
 #ifdef __cplusplus
 }

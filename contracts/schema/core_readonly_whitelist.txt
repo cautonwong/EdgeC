@@ -44,7 +44,6 @@ modules/edge_core/src/datahub_router_priv.h     # PR #506 component refactor
 # 新增 datahub_backend_* 访问器，DDS/MQTT 适配器不再解引用 datahub_t。
 # 影响面：公开 ABI 去掉结构体布局；API 签名不变；聚合边界账本归零。
 modules/edge_core/include/datahub.h              # datahub opacity
-modules/edge_core/src/datahub_shm.c              # datahub opacity
 modules/edge_core/src/edge_mesh.c                # datahub opacity
 modules/edge_core/src/edge_port.c                # datahub opacity
 modules/edge_core/src/edge_service.c             # datahub opacity
@@ -135,13 +134,11 @@ foundation/include/edge_port_types.h            # public ABI types
 
 # 2026-11-11 - SHM lifecycle hardening. datahub_shm no longer truncates a live
 # segment; datahub.c adds flock around cross-process shadow reads/writes.
-modules/edge_core/src/datahub_shm.c             # SHM lifecycle hardening
 modules/edge_core/src/datahub.c                 # cross-process shadow lock
 
 # 2026-11-11 - P1-3 shared-memory header and seqlock ABI. The public header
 # defines the 32-byte versioned layout; datahub_priv.h carries the mapping and
 # owner bookkeeping needed by the implementation.
-modules/edge_core/include/datahub_shm.h         # SHM header ABI
 modules/edge_core/src/datahub_priv.h            # SHM mapping state
 
 # R-39 - 超时恢复窗口：bus_slot_t 增加 recovery_until_ns（64 条总线 × 8B），
@@ -197,3 +194,12 @@ modules/edge_core/include/edge_thermal_scheduler.h # W1-02a D-59
 modules/edge_core/src/edge_thermal_scheduler.c     # W1-02a D-59
 modules/edge_core/include/edge_tmr_voter.h         # W1-02a D-59
 modules/edge_core/src/edge_tmr_voter.c             # W1-02a D-59
+
+# 2026-12-04 W1-02c: DataHub shadow removal and point_store cutover.
+# The event vtable drops the shadow ops; the ring slot type becomes POD-only;
+# edge_mesh reads latest values through the consumer port.
+modules/edge_core/CMakeLists.txt                # W1-02c datahub_shm removal
+modules/edge_core/include/datahub_ops.h         # W1-02c shadow ops removal
+modules/edge_core/include/edge_mesh.h           # W1-02c latest-value port
+modules/edge_core/include/datahub_shm.h         # W1-02c deletion
+modules/edge_core/src/datahub_shm.c             # W1-02c deletion

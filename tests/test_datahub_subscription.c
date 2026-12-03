@@ -37,7 +37,7 @@ static void test_sub_callback(datahub_t *hub, const pipe_msg_t *msg, void *user_
 static void test_exact_tag_subscription(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "sub_exact_test", 64, 0x40000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "sub_exact_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     test_subscriber_cb_ctx_t ctx_a = {0};
@@ -53,7 +53,7 @@ static void test_exact_tag_subscription(void **state) {
     msg1.tag_id = 0x2001;
     msg1.type = PIPEMSG_TYPE_SCALAR;
     msg1.payload.val.f = 220.5;
-    datahub_write_shadow(&hub, &msg1);
+    datahub_publish(&hub, &msg1);
 
     assert_int_equal(ctx_a.call_count, 1);
     assert_int_equal(ctx_b.call_count, 0);
@@ -63,7 +63,7 @@ static void test_exact_tag_subscription(void **state) {
     msg2.tag_id = 0x2002;
     msg2.type = PIPEMSG_TYPE_SCALAR;
     msg2.payload.val.f = 50.0;
-    datahub_write_shadow(&hub, &msg2);
+    datahub_publish(&hub, &msg2);
 
     assert_int_equal(ctx_a.call_count, 1);
     assert_int_equal(ctx_b.call_count, 1);
@@ -73,7 +73,7 @@ static void test_exact_tag_subscription(void **state) {
     msg3.tag_id = 0x3000;
     msg3.type = PIPEMSG_TYPE_SCALAR;
     msg3.payload.val.f = 100.0;
-    datahub_write_shadow(&hub, &msg3);
+    datahub_publish(&hub, &msg3);
 
     assert_int_equal(ctx_a.call_count, 1);
     assert_int_equal(ctx_b.call_count, 1);
@@ -84,7 +84,7 @@ static void test_exact_tag_subscription(void **state) {
 static void test_domain_and_device_filter(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "sub_domain_test", 64, 0x40000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "sub_domain_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     test_subscriber_cb_ctx_t ctx_alarm = {0};
@@ -110,7 +110,7 @@ static void test_domain_and_device_filter(void **state) {
     msg1.device_id = 10;
     msg1.type = PIPEMSG_TYPE_SCALAR;
     msg1.payload.val.f = 1.0;
-    datahub_write_shadow(&hub, &msg1);
+    datahub_publish(&hub, &msg1);
 
     assert_int_equal(ctx_alarm.call_count, 1);
     assert_int_equal(ctx_dev42.call_count, 0);
@@ -121,7 +121,7 @@ static void test_domain_and_device_filter(void **state) {
     msg2.device_id = 42;
     msg2.type = PIPEMSG_TYPE_SCALAR;
     msg2.payload.val.f = 380.0;
-    datahub_write_shadow(&hub, &msg2);
+    datahub_publish(&hub, &msg2);
 
     assert_int_equal(ctx_alarm.call_count, 1);
     assert_int_equal(ctx_dev42.call_count, 1);
@@ -132,7 +132,7 @@ static void test_domain_and_device_filter(void **state) {
     msg3.device_id = 42;
     msg3.type = PIPEMSG_TYPE_SCALAR;
     msg3.payload.val.f = 99.0;
-    datahub_write_shadow(&hub, &msg3);
+    datahub_publish(&hub, &msg3);
 
     assert_int_equal(ctx_alarm.call_count, 2);
     assert_int_equal(ctx_dev42.call_count, 2);
@@ -143,7 +143,7 @@ static void test_domain_and_device_filter(void **state) {
 static void test_deadband_and_rbe(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "sub_deadband_test", 64, 0x40000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "sub_deadband_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     test_subscriber_cb_ctx_t ctx = {0};
@@ -163,31 +163,31 @@ static void test_deadband_and_rbe(void **state) {
 
     // 首次写入 -> 必须触发通知 (count = 1)
     msg.payload.val.f = 10.0;
-    datahub_write_shadow(&hub, &msg);
+    datahub_publish(&hub, &msg);
     assert_int_equal(ctx.call_count, 1);
 
     // 写入 10.2 (变化 0.2 < 0.5 死区) -> 必须抑制 (count = 1)
     msg.payload.val.f = 10.2;
-    datahub_write_shadow(&hub, &msg);
+    datahub_publish(&hub, &msg);
     assert_int_equal(ctx.call_count, 1);
 
     // 写入 10.4 (变化 0.4 < 0.5 死区) -> 必须抑制 (count = 1)
     msg.payload.val.f = 10.4;
-    datahub_write_shadow(&hub, &msg);
+    datahub_publish(&hub, &msg);
     assert_int_equal(ctx.call_count, 1);
 
     // 写入 10.6 (相较于上次通知值 10.0 变化 0.6 > 0.5) -> 必须触发通知 (count = 2)
     msg.payload.val.f = 10.6;
-    datahub_write_shadow(&hub, &msg);
+    datahub_publish(&hub, &msg);
     assert_int_equal(ctx.call_count, 2);
 
     // 重复写入 10.6 -> 必须抑制 (count = 2)
-    datahub_write_shadow(&hub, &msg);
+    datahub_publish(&hub, &msg);
     assert_int_equal(ctx.call_count, 2);
 
     // 写入 11.2 (变化 0.6 > 0.5) -> 必须触发通知 (count = 3)
     msg.payload.val.f = 11.2;
-    datahub_write_shadow(&hub, &msg);
+    datahub_publish(&hub, &msg);
     assert_int_equal(ctx.call_count, 3);
 
     datahub_destroy(&hub);
@@ -196,7 +196,7 @@ static void test_deadband_and_rbe(void **state) {
 static void test_unsubscribe_and_slot_reuse(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "sub_unsub_test", 64, 0x40000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "sub_unsub_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     test_subscriber_cb_ctx_t ctx = {0};
@@ -207,7 +207,7 @@ static void test_unsubscribe_and_slot_reuse(void **state) {
     msg.tag_id = 0x5000;
     msg.type = PIPEMSG_TYPE_SCALAR;
     msg.payload.val.f = 1.0;
-    datahub_write_shadow(&hub, &msg);
+    datahub_publish(&hub, &msg);
     assert_int_equal(ctx.call_count, 1);
 
     // 注销订阅
@@ -215,7 +215,7 @@ static void test_unsubscribe_and_slot_reuse(void **state) {
     assert_int_equal(rc, 0);
 
     // 再次写入，验证回调不再被触发
-    datahub_write_shadow(&hub, &msg);
+    datahub_publish(&hub, &msg);
     assert_int_equal(ctx.call_count, 1);
 
     // 再次注销相同 ID 应返回 -1
@@ -228,7 +228,7 @@ static void test_unsubscribe_and_slot_reuse(void **state) {
 static void test_subscription_dispatch_microbenchmark(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "sub_bench_test", 64, 0x40000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "sub_bench_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     test_subscriber_cb_ctx_t ctx_arr[64];
@@ -251,7 +251,7 @@ static void test_subscription_dispatch_microbenchmark(void **state) {
 
     for (int i = 0; i < iterations; i++) {
         msg.tag_id = (uint32_t)(0x1000 + (i % 64));
-        datahub_write_shadow(&hub, &msg);
+        datahub_publish(&hub, &msg);
     }
 
     clock_gettime(CLOCK_MONOTONIC, &end);

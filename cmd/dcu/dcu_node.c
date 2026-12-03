@@ -27,6 +27,12 @@
 #include "edge_api.h"
 #include "edge_log.h"
 #include "latest_value_bridge.h"
+#include "point_store.h"
+
+static int _node_tag_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return dcu_tag_map_fn(tag_id, device_id);
+}
 
 struct dcu_node_s {
     uv_loop_t *loop;
@@ -34,6 +40,9 @@ struct dcu_node_s {
     edge_composition_container_storage_t comp_storage;
     edge_composition_container_t *comp_root;
     datahub_t *hub;
+    point_store_t *point_store;
+    point_slot_t *point_slots;
+    latest_value_store_ctx_t latest_ctx;
     edge_latest_value_port_t latest_value;
     dcu_inventory_t inventory;
     dcu_poller_t poller;
@@ -187,6 +196,8 @@ static int _node_publish_device(dcu_node_t *node, uint32_t tag_id, uint32_t devi
     pipe_msg_t bus_msg;
     pipe_msg_init_scalar(&bus_msg, tag_id, val, timestamp_ns);
     bus_msg.device_id = device_id;
+    int rc = node->latest_value.write(node->latest_value.ctx, &bus_msg);
+    if (rc != 0) return rc; /* unmapped tag: explicit error, never a slot guess */
     return datahub_publish(node->hub, &bus_msg);
 }
 
@@ -340,26 +351,42 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
     node->cfg = *cfg;
     if (!node->cfg.product_name) node->cfg.product_name = "DCU";
     if (!node->cfg.poll_interval_ms) node->cfg.poll_interval_ms = 1000;
-    /* 影子表按槽位公式索引：slot = device_id * DCU_SLOTS_PER_DEVICE + tag_slot。
-     * 容量必须容得下 MAX_METERS 只表，还要容纳 app_base 之后的 4096 个应用槽位，
-     * 否则 idx 越界、写入被静默丢弃。 */
-    if (!node->cfg.datahub_capacity) {
-        node->cfg.datahub_capacity = DCU_SHADOW_CAPACITY;
-    }
+    /* The point_store uses the exact DCU dense layout: product handles
+     * [0, DCU_APP_BASE) plus the reserved 4096 app slots. */
     if (!node->cfg.ring_capacity) node->cfg.ring_capacity = 32768;
-    if (node->cfg.datahub_capacity < (size_t)DCU_SHADOW_CAPACITY) {
-        LOG_WARN(LOG_CAT_SCHED,
-                 "datahub_capacity=%zu < DCU_SHADOW_CAPACITY=%d：产品或应用点位的影子值会被丢弃",
-                 node->cfg.datahub_capacity, DCU_SHADOW_CAPACITY);
+    if (!node->cfg.point_store || !node->cfg.point_slots) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "DCU Node: caller must provide point_store backing (create_in does not allocate)");
+        return NULL;
     }
+    node->point_store = node->cfg.point_store;
+    node->point_slots = node->cfg.point_slots;
+    if (point_store_init(node->point_store, node->point_slots, DCU_APP_BASE,
+                         DCU_APP_SLOT_TOTAL, NULL, NULL) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "DCU Node: failed to initialize point_store");
+        free(node->point_slots);
+        free(node->point_store);
+        node->point_slots = NULL;
+        node->point_store = NULL;
+        return NULL;
+    }
+    node->latest_ctx = (latest_value_store_ctx_t){
+        .store = node->point_store,
+        .map = _node_tag_map,
+        .map_ctx = NULL,
+        .product_cap = DCU_APP_BASE,
+        .app_cap = DCU_APP_SLOT_TOTAL,
+        .metadata = NULL,
+        .metadata_count = 0,
+    };
+    node->latest_value = edge_latest_value_port_from_store(&node->latest_ctx);
 
-    /* 1. Assemble Foundation via Edge Composition Root */
+    /* 1. Assemble the DataHub event bus via the Composition Root */
     edge_composition_config_t comp_cfg = {.product_name = node->cfg.product_name,
                                           .loop = node->loop,
                                           .shm_name = node->cfg.product_name,
                                           .ring_capacity = node->cfg.ring_capacity,
-                                          .datahub_capacity = node->cfg.datahub_capacity,
-                                          .map_fn_v2 = dcu_tag_map_fn,
+                                          .latest_value = &node->latest_value,
                                           .memory_pool_buffer_size = 4096,
                                           .memory_pool_capacity = 16,
                                           .enable_dma_buf = false,
@@ -367,11 +394,14 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
     node->comp_root = edge_composition_root_create_in(&node->comp_storage, &comp_cfg);
     if (!node->comp_root) {
         LOG_ERROR(LOG_CAT_CORE, "DCU Node: Failed to instantiate Composition Root");
+        free(node->point_slots);
+        free(node->point_store);
+        node->point_slots = NULL;
+        node->point_store = NULL;
         return NULL;
     }
 
     node->hub = edge_composition_root_get_datahub(node->comp_root);
-    node->latest_value = edge_latest_value_port(node->hub);
 
     /* 2. Initialize Encapsulated Storage Sink */
     if (node->cfg.db_path && strlen(node->cfg.db_path) > 0) {
@@ -380,6 +410,10 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
             LOG_ERROR(LOG_CAT_CORE, "DCU Node: Failed to initialize storage at %s",
                       node->cfg.db_path);
             edge_composition_root_destroy(node->comp_root);
+            free(node->point_slots);
+            free(node->point_store);
+            node->point_slots = NULL;
+            node->point_store = NULL;
             return NULL;
         }
 
@@ -594,6 +628,14 @@ datahub_t *dcu_node_get_datahub(dcu_node_t *node) {
     return node ? node->hub : NULL;
 }
 
+point_store_t *dcu_node_get_point_store(dcu_node_t *node) {
+    return node ? node->point_store : NULL;
+}
+
+const edge_latest_value_port_t *dcu_node_get_latest_value_port(dcu_node_t *node) {
+    return node ? &node->latest_value : NULL;
+}
+
 edge_composition_container_t *dcu_node_get_container(dcu_node_t *node) {
     return node ? node->comp_root : NULL;
 }
@@ -642,6 +684,7 @@ int dcu_node_feed_meter_reading(dcu_node_t *node, const char *meter_addr, uint32
         pipe_msg_t bus_msg;
         pipe_msg_init_scalar(&bus_msg, oad, val, now_ns);
         bus_msg.device_id = dev_id;
+        if (node->latest_value.write(node->latest_value.ctx, &bus_msg) != 0) return -3;
         datahub_publish(node->hub, &bus_msg);
     }
 
@@ -776,6 +819,10 @@ void dcu_node_destroy(dcu_node_t *node) {
     dcu_storage_destroy(&node->storage);
     dcu_discovery_destroy(&node->discovery);
     edge_composition_root_destroy(node->comp_root);
+    free(node->point_slots);
+    free(node->point_store);
+    node->point_slots = NULL;
+    node->point_store = NULL;
     if (node->loop) {
         uv_run(node->loop, UV_RUN_NOWAIT);
     }

@@ -30,6 +30,7 @@
 #include "iec_asdu.h"
 #include "iems_driver_adapter.h"
 #include "iems_node.h"
+#include "support/node_create_test.h"
 #include "iems_north_iec104.h"
 #include "sqlite_service.h"
 #include "thread_port_uv.h"
@@ -88,7 +89,7 @@ static int setup(void **state) {
         .transformer_capacity_kva = 630.0,
         .demand_limit_kw = 500.0,
     };
-    f->node = iems_node_create_in(&f->node_storage, &f->loop, &node_cfg);
+    f->node = iems_node_create_in_test(&f->node_storage, &f->loop, &node_cfg);
     assert_non_null(f->node);
     f->hub = iems_node_get_datahub(f->node);
     assert_non_null(f->hub);
@@ -124,19 +125,21 @@ static int setup(void **state) {
         "INSERT INTO poll_tasks (bus_id, device_id, tag_id) VALUES (0, 1, 1003);";
     assert_int_equal(sqlite3_exec(raw, sql, NULL, NULL, NULL), SQLITE_OK);
 
-    /* 静态点表的影子值；GI 应逐点取这些值。 */
+    /* 静态点表的最新值；GI 应逐点取这些值。 */
+    const edge_latest_value_port_t *latest = iems_node_get_latest_value_port(f->node);
+    assert_non_null(latest);
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, IEMS_TAG_GRID_POWER, 1234.5, 0);
-    assert_int_equal(datahub_publish(f->hub, &msg), 0);
+    assert_int_equal(latest->write(latest->ctx, &msg), 0);
     pipe_msg_init_scalar(&msg, IEMS_TAG_VOLTAGE_PHASE_A, 231.7, 0);
-    assert_int_equal(datahub_publish(f->hub, &msg), 0);
+    assert_int_equal(latest->write(latest->ctx, &msg), 0);
     pipe_msg_init_scalar(&msg, IEMS_TAG_CURRENT_PHASE_A, 42.25, 0);
-    assert_int_equal(datahub_publish(f->hub, &msg), 0);
+    assert_int_equal(latest->write(latest->ctx, &msg), 0);
     pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_POWER, -500.5, 0);
-    assert_int_equal(datahub_publish(f->hub, &msg), 0);
+    assert_int_equal(latest->write(latest->ctx, &msg), 0);
 
     /* 契约表里有 type=IEC104 的北向条目；端口 0 让内核分配，端口从监听器读回。 */
-    assert_int_equal(iems_north_iec104_init(&f->listener, &f->loop, f->hub, f->orch, f->node, f->db,
+    assert_int_equal(iems_north_iec104_init(&f->listener, &f->loop, f->hub, latest, f->orch, f->node, f->db,
                                             "127.0.0.1", 0),
                      0);
     assert_true(f->listener.port > 0);
@@ -483,7 +486,14 @@ static void test_tcp_loopback_command_confirm(void **state) {
     uv_run(&f->loop, UV_RUN_NOWAIT);
 }
 
-/* 从站 tick 已接上：影子值变化 → 自发 ASDU（COT=3）。 */
+static void publish_latest(fixture_t *f, const pipe_msg_t *msg) {
+    const edge_latest_value_port_t *latest = iems_node_get_latest_value_port(f->node);
+    assert_non_null(latest);
+    assert_int_equal(latest->write(latest->ctx, msg), 0);
+    assert_int_equal(datahub_publish(f->hub, msg), 0);
+}
+
+/* 从站 tick 已接上：最新值变化 → 自发 ASDU（COT=3）。 */
 static void test_tcp_loopback_spontaneous_report(void **state) {
     fixture_t *f = (fixture_t *)*state;
     int fd = tcp_connect_loopback(f->listener.port);
@@ -502,9 +512,9 @@ static void test_tcp_loopback_spontaneous_report(void **state) {
      * 同一次采样只有电压成帧——死区按点生效。 */
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, IEMS_TAG_VOLTAGE_PHASE_A, 232.3, 0);
-    assert_int_equal(datahub_publish(f->hub, &msg), 0);
+    publish_latest(f, &msg);
     pipe_msg_init_scalar(&msg, IEMS_TAG_GRID_POWER, 1235.2, 0);
-    assert_int_equal(datahub_publish(f->hub, &msg), 0);
+    publish_latest(f, &msg);
 
     static const uint8_t spont_v[20] = {0x68, 0x12, 0x00, 0x00, 0x00, 0x00, 0x0D, 0x01, 0x03, 0x00,
                                         0x01, 0x00, 0x02, 0x40, 0x00, 0xCD, 0x4C, 0x68, 0x43, 0x00};
@@ -515,9 +525,9 @@ static void test_tcp_loopback_spontaneous_report(void **state) {
 
     /* 反向：电压 +0.1 在死区内；有功再 +1.1 越界。只有有功成帧。 */
     pipe_msg_init_scalar(&msg, IEMS_TAG_VOLTAGE_PHASE_A, 232.4, 0);
-    assert_int_equal(datahub_publish(f->hub, &msg), 0);
+    publish_latest(f, &msg);
     pipe_msg_init_scalar(&msg, IEMS_TAG_GRID_POWER, 1236.3, 0);
-    assert_int_equal(datahub_publish(f->hub, &msg), 0);
+    publish_latest(f, &msg);
 
     static const uint8_t spont_p[20] = {0x68, 0x12, 0x02, 0x00, 0x00, 0x00, 0x0D, 0x01, 0x03, 0x00,
                                         0x01, 0x00, 0x01, 0x40, 0x00, 0x9A, 0x89, 0x9A, 0x44, 0x00};

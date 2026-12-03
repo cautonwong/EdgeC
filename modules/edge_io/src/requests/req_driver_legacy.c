@@ -184,9 +184,9 @@ static int legacy_decode(edge_req_t *req, net_buf_t *buf, size_t *consumed) {
                                                    &msg_count, consumed);
 
     if (rc == 0 && msg_count > 0) {
-        /* shadow 按 (tag, device_id) 索引；驱动 decode 不填 device_id 的话
-         * datahub_read_shadow_device(tag, meter_idx) 只有 index 0 命得中。
-         * 调用方给的 result_device_id 原样使用；0 = tag 级视图（合法身份）。 */
+        /* 最新值按 (tag, device_id) 映射到 point_store handle；驱动 decode
+         * 不填 device_id 时，调用方给的 result_device_id 原样使用；
+         * 0 = tag 级视图（合法身份）。 */
         ctx->result_msg.device_id = ctx->result_device_id;
         if (ctx->result_msg.tag_id == ctx->tag_id) {
             return REQ_STATUS_DONE;

@@ -12,8 +12,9 @@
 #define DCU_SLOTS_PER_DEVICE 32
 
 /* 应用点位区：tag_id 落在 [DCU_APP_BASE, DCU_APP_BASE + DCU_APP_SLOT_TOTAL)
- * 时不走 device_id * SLOTS + slot 公式，map_fn 返回 -1，DataHub 以 idx = tag_id
- * 承载。产品 tag 可以大于 DCU_APP_BASE（OAD 形态），但必须避开这 4096 个值。
+ * 时不走 device_id * SLOTS + slot 公式；acl_resolver 直接返回 app_base + slot
+ * 作为 point_store handle，map_fn 对这些 handle 返回 -1。产品 tag 可以大于
+ * DCU_APP_BASE（OAD 形态），但必须避开这 4096 个值。
  * 槽位总数必须与 app_points_sqlite.h 的 APP_POINT_SLOT_TOTAL 一致。 */
 #define DCU_APP_BASE (MAX_METERS * DCU_SLOTS_PER_DEVICE)
 #define DCU_APP_SLOT_TOTAL 4096

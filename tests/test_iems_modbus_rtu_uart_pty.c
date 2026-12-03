@@ -256,7 +256,7 @@ static int setup_common(void **state, const char *protocol, bool hi_crc) {
 
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_mb_rtu_pty_%d", (int)getpid());
-    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL),
+    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, NULL, 0, NULL),
                      0);
 
     assert_int_equal(arbiter_init(&c->arb, &c->loop), 0);

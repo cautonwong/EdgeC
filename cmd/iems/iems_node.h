@@ -14,6 +14,8 @@
 
 #include "datahub.h"
 #include "edge_composition_root.h"
+#include "edge_latest_value_port.h"
+#include "point_store.h"
 #include "iems_bms_cluster_engine.h"
 #include "iems_fire_safety_interlock.h"
 #include "iems_microgrid_coordinator.h"
@@ -27,11 +29,22 @@ extern "C" {
 
 typedef struct iems_node_s iems_node_t;
 
+/* Product handles [0, IEMS_APP_BASE) are the dense point slots; the reserved
+ * 4096 app slots live in [IEMS_APP_BASE, IEMS_APP_BASE + IEMS_APP_SLOT_TOTAL). */
+#define IEMS_APP_BASE 131072u
+#define IEMS_APP_SLOT_TOTAL (16u * 256u)
+#define IEMS_DATAHUB_CAPACITY (IEMS_APP_BASE + IEMS_APP_SLOT_TOTAL)
+
 typedef struct {
     const char *product_name;          /**< 产品标识，默认 "IEMS" */
     const char *db_path;               /**< 数据库文件路径 */
     const char *shm_name;              /**< 共享内存段标识 */
-    uint32_t datahub_capacity;         /**< 影子寄存器容量 */
+    const char *wal_path;              /**< point_store WAL path (NULL = none) */
+    const char *snap_path;             /**< point_store snapshot path (NULL = none) */
+    /* Caller-allocated latest-value backing; ownership transfers to the node. */
+    point_store_t *point_store;
+    point_slot_t *point_slots;
+    uint32_t datahub_capacity;         /**< Deprecated capacity hint; store uses exact layout. */
     double max_pcs_power_kw;           /**< PCS 额定功率 (kW) */
     double transformer_capacity_kva;   /**< 变压器额定容量 (kVA) */
     double demand_limit_kw;            /**< 需量控制上限 (kW) */
@@ -76,6 +89,13 @@ iems_microgrid_coordinator_t *iems_node_get_coordinator(iems_node_t *node);
 iems_fire_safety_interlock_t *iems_node_get_fire_safety(iems_node_t *node);
 iems_multi_pcs_dispatcher_t *iems_node_get_pcs_dispatcher(iems_node_t *node);
 datahub_t *iems_node_get_datahub(iems_node_t *node);
+
+/** @brief Process-private latest-value store and its consumer port. */
+point_store_t *iems_node_get_point_store(iems_node_t *node);
+
+/** @brief Drain the point_store dirty bitmap into the injected WAL path. */
+int iems_node_wal_tick(iems_node_t *node);
+const edge_latest_value_port_t *iems_node_get_latest_value_port(iems_node_t *node);
 edge_composition_container_t *iems_node_get_container(iems_node_t *node);
 
 /* --- 核心业务领域方法 (Domain Operations) --- */

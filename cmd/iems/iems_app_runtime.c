@@ -504,6 +504,8 @@ int iems_app_runtime_start_ex(iems_app_runtime_t *rt, const char *app_id, const 
     app->ports_ctx = (iems_app_host_ctx_t){
         .app_id = app->app_id,
         .hub = rt->cfg.hub,
+        .store = rt->cfg.store,
+        .latest_value = rt->cfg.latest_value,
         .db = rt->cfg.db,
         .product_tags = rt->cfg.tags,
         .product_tag_count = rt->cfg.tag_count,

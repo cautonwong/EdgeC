@@ -52,9 +52,10 @@ static stage_ret_t _notch_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
         return STAGE_OK;
     } 
     else if (ev->type == PIPEMSG_TYPE_BATCH) {
-        double *data = (double *)ev->payload.batch.ptr;
-        if (!data || ev->payload.batch.count <= 0) return STAGE_ERROR;
-        for (int i = 0; i < ev->payload.batch.count; i++) {
+        local_batch_t *batch = ev->payload.batch.local;
+        if (!batch || !batch->values || batch->count <= 0) return STAGE_ERROR;
+        double *data = batch->values;
+        for (int i = 0; i < batch->count; i++) {
             data[i] = dsp_iir_process(ctx->iir, data[i]);
         }
         ev->tag_id = ctx->output_tag;

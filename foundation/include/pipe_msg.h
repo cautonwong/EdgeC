@@ -39,6 +39,11 @@ typedef struct {
     uint8_t _res[5];   // 💡 [Omnis Align] 严格占用 7 字节，确保 Header 总长 32 字节
 } PipeMsgAttr;
 
+/* In-process zero-copy batch payload. The type lives in edge_stream; the
+ * foundation only carries an opaque pointer. It never enters the cross-process
+ * stream ring, whose slot type is the POD-only stream_event_t. */
+typedef struct local_batch_s local_batch_t;
+
 typedef struct {
     uint64_t ts;          // 0..7  monotonic nanoseconds (uv_hrtime); stages convert to ms/s
     uint32_t tag_id;      // 8..11
@@ -56,16 +61,15 @@ typedef struct {
         } val;            // 32..47
 
         struct {
-            void *ptr;
+            uint8_t *ptr;
             int fd;
             size_t len;
-            void (*free_cb)(void *);
+            void (*free_cb)(uint8_t *);
         } ref;            // 32..63 (ptr=8, fd=4, pad=4, len=8, cb=8)
 
         struct {
-            void *ptr;
-            int count;
-        } batch;          // 32..43
+            local_batch_t *local;
+        } batch;          // 32..39 (in-process only; opaque payload type)
 
         struct {
             uint32_t event_id;
@@ -97,13 +101,13 @@ static inline void pipe_msg_init_event(PipeMsg *msg, uint32_t event_id, uint32_t
     msg->payload.event.param = param;
 }
 
-static inline void pipe_msg_init_batch(PipeMsg *msg, uint32_t tag_id, void *ptr, int count, uint64_t ts) {
+static inline void pipe_msg_init_batch(PipeMsg *msg, uint32_t tag_id, local_batch_t *local,
+                                       uint64_t ts) {
     memset(msg, 0, sizeof(PipeMsg));
     msg->ts = ts;
     msg->tag_id = tag_id;
     msg->type = PIPEMSG_TYPE_BATCH;
-    msg->payload.batch.ptr = ptr;
-    msg->payload.batch.count = count;
+    msg->payload.batch.local = local;
 }
 
 #ifdef __cplusplus

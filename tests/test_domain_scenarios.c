@@ -20,6 +20,7 @@
 #include "edge_anti_corruption.h"
 #include "shmring.h"
 #include "datahub_priv.h"
+#include "support/latest_value_shim.h"
 
 /* -------------------------------------------------------------------------- */
 /* Tag ID and Mapping Helper                                                  */
@@ -43,6 +44,12 @@ static int domain_scenario_map_fn(uint32_t tag_id) {
     return (int)(tag_id % 1024);
 }
 
+static int domain_scenario_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    (void)device_id;
+    return domain_scenario_map_fn(tag_id);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Scenario 1: DCU Topology & 16-Feeder Dynamic Line Loss Settlement          */
 /* -------------------------------------------------------------------------- */
@@ -53,8 +60,7 @@ static void test_dcu_lineloss_topology_scenario(void **state) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, &loop, "dcu_lineloss_hub", 1024, 1024, NULL, 0, NULL,
-                                  domain_scenario_map_fn, NULL),
+    assert_int_equal(datahub_init(&hub, &loop, "dcu_lineloss_hub", 1024, NULL, 0, NULL),
                      0);
 
     edge_anti_corruption_engine_t acl;
@@ -94,11 +100,11 @@ static void test_dcu_lineloss_topology_scenario(void **state) {
     assert_int_equal(
         edge_anti_corruption_translate_inbound(&acl, EDGE_PROTO_MODBUS, 0x4002, 350.0, &loss_msg),
         0);
-    assert_int_equal(datahub_write_shadow(&hub, &loss_msg), 0);
+    assert_int_equal(latest_value_test_write(&hub, &loss_msg), 0);
 
     // 5. Read back from DataHub and verify settlement status
     pipe_msg_t readback;
-    assert_int_equal(datahub_read_shadow(&hub, TAG_DCU_LINELOSS_PCT, &readback), 0);
+    assert_int_equal(latest_value_test_read(&hub, TAG_DCU_LINELOSS_PCT, &readback), 0);
     assert_float_equal(readback.payload.val.f, 3.5f, 0.01f);
 
     // Verify loss is within healthy threshold (< 7.0%)
@@ -122,19 +128,18 @@ static void test_dcu_outage_soe_3011_scenario(void **state) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, &loop, "dcu_outage_hub", 1024, 1024, NULL, 0, NULL,
-                                  domain_scenario_map_fn, NULL),
+    assert_int_equal(datahub_init(&hub, &loop, "dcu_outage_hub", 1024, NULL, 0, NULL),
                      0);
 
     // 1. Initial State: Normal 3-Phase Grid Voltage (220.0V)
     pipe_msg_t v_normal;
     pipe_msg_init_scalar(&v_normal, 1001, 220.0, 1000000);
-    assert_int_equal(datahub_write_shadow(&hub, &v_normal), 0);
+    assert_int_equal(latest_value_test_write(&hub, &v_normal), 0);
 
     // 2. Power Outage Occurrence: Voltage drops to 0V
     pipe_msg_t v_outage;
     pipe_msg_init_scalar(&v_outage, 1001, 0.0, 1000100);
-    assert_int_equal(datahub_write_shadow(&hub, &v_outage), 0);
+    assert_int_equal(latest_value_test_write(&hub, &v_outage), 0);
 
     // 3. Outage Detector triggers 0x3011 SOE Event with microsecond timestamp
     uint64_t outage_ts_us = 1000100;
@@ -143,11 +148,11 @@ static void test_dcu_outage_soe_3011_scenario(void **state) {
     pipe_msg_t outage_event_msg;
     pipe_msg_init_scalar(&outage_event_msg, TAG_DCU_OUTAGE_STATUS, (double)outage_event_code,
                          outage_ts_us);
-    assert_int_equal(datahub_write_shadow(&hub, &outage_event_msg), 0);
+    assert_int_equal(latest_value_test_write(&hub, &outage_event_msg), 0);
 
     // 4. Assert DataHub shadow state reflects active 0x3011 event
     pipe_msg_t out;
-    assert_int_equal(datahub_read_shadow(&hub, TAG_DCU_OUTAGE_STATUS, &out), 0);
+    assert_int_equal(latest_value_test_read(&hub, TAG_DCU_OUTAGE_STATUS, &out), 0);
     assert_int_equal((uint32_t)out.payload.val.f, 0x3011);
     assert_int_equal(out.ts, outage_ts_us);
 
@@ -167,8 +172,7 @@ static void test_iems_anti_reverse_flow_scenario(void **state) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, &loop, "iems_anti_rev_hub", 1024, 1024, NULL, 0, NULL,
-                                  domain_scenario_map_fn, NULL),
+    assert_int_equal(datahub_init(&hub, &loop, "iems_anti_rev_hub", 1024, NULL, 0, NULL),
                      0);
 
     edge_anti_corruption_engine_t acl;
@@ -188,7 +192,7 @@ static void test_iems_anti_reverse_flow_scenario(void **state) {
     double current_pcs_discharge_kw = 80.0;
     pipe_msg_t msg_pcs;
     pipe_msg_init_scalar(&msg_pcs, TAG_IEMS_PCS_POWER_SET, current_pcs_discharge_kw, 0);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_pcs), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_pcs), 0);
 
     // 2. PCC Grid Meter detects reverse power flow: -40.0 kW (exceeds -5.0 kW deadband)
     double pcc_export_power_kw = -40.0;
@@ -215,13 +219,13 @@ static void test_iems_anti_reverse_flow_scenario(void **state) {
     pipe_msg_t msg_flag, msg_new_power;
     pipe_msg_init_scalar(&msg_flag, TAG_IEMS_ANTI_REV_ACTIVE, 1.0, 0);
     pipe_msg_init_scalar(&msg_new_power, TAG_IEMS_PCS_POWER_SET, adjusted_pcs_power_kw, 0);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_flag), 0);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_new_power), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_flag), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_new_power), 0);
 
     // 6. Assert DataHub state
     pipe_msg_t read_flag, read_power;
-    assert_int_equal(datahub_read_shadow(&hub, TAG_IEMS_ANTI_REV_ACTIVE, &read_flag), 0);
-    assert_int_equal(datahub_read_shadow(&hub, TAG_IEMS_PCS_POWER_SET, &read_power), 0);
+    assert_int_equal(latest_value_test_read(&hub, TAG_IEMS_ANTI_REV_ACTIVE, &read_flag), 0);
+    assert_int_equal(latest_value_test_read(&hub, TAG_IEMS_PCS_POWER_SET, &read_power), 0);
     assert_float_equal(read_flag.payload.val.f, 1.0f, 0.01f);
     assert_float_equal(read_power.payload.val.f, 40.0f, 0.01f);
 
@@ -242,8 +246,7 @@ static void test_iems_tou_arbitrage_and_soc_envelope_scenario(void **state) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, &loop, "iems_tou_hub", 1024, 1024, NULL, 0, NULL,
-                                  domain_scenario_map_fn, NULL),
+    assert_int_equal(datahub_init(&hub, &loop, "iems_tou_hub", 1024, NULL, 0, NULL),
                      0);
 
     // 1. Initial State: Peak Tariff Period (1.35 RMB/kWh) & Battery SOC = 45.0%
@@ -254,7 +257,7 @@ static void test_iems_tou_arbitrage_and_soc_envelope_scenario(void **state) {
 
     pipe_msg_t msg_soc;
     pipe_msg_init_scalar(&msg_soc, TAG_IEMS_BMS_SOC, current_soc_pct, 0);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_soc), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_soc), 0);
 
     // 2. Decision: Peak Tariff + SOC in safe envelope -> Trigger Discharge Arbitrage (150.0 kW)
     bool is_peak_period = (current_tariff_rmb > 1.00);
@@ -265,13 +268,13 @@ static void test_iems_tou_arbitrage_and_soc_envelope_scenario(void **state) {
     double discharge_power_target_kw = 150.0;
     pipe_msg_t msg_setpoint;
     pipe_msg_init_scalar(&msg_setpoint, TAG_IEMS_PCS_POWER_SET, discharge_power_target_kw, 0);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_setpoint), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_setpoint), 0);
 
     // 3. Simulate battery discharging until SOC drops to safety lower bound: 14.5%
     double depleted_soc_pct = 14.5;
     pipe_msg_t msg_depleted_soc;
     pipe_msg_init_scalar(&msg_depleted_soc, TAG_IEMS_BMS_SOC, depleted_soc_pct, 0);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_depleted_soc), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_depleted_soc), 0);
 
     // 4. BMS Safety Envelope Protection Law: SOC <= 15% -> Force Shutdown Discharge (0 kW)
     if (depleted_soc_pct <= soc_min_safe_pct) {
@@ -281,11 +284,11 @@ static void test_iems_tou_arbitrage_and_soc_envelope_scenario(void **state) {
 
     pipe_msg_t msg_stopped;
     pipe_msg_init_scalar(&msg_stopped, TAG_IEMS_PCS_POWER_SET, discharge_power_target_kw, 0);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_stopped), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_stopped), 0);
 
     // 5. Read back from DataHub and verify shutdown
     pipe_msg_t read_power;
-    assert_int_equal(datahub_read_shadow(&hub, TAG_IEMS_PCS_POWER_SET, &read_power), 0);
+    assert_int_equal(latest_value_test_read(&hub, TAG_IEMS_PCS_POWER_SET, &read_power), 0);
     assert_float_equal(read_power.payload.val.f, 0.0f, 0.01f);
 
     datahub_destroy(&hub);
@@ -295,6 +298,7 @@ static void test_iems_tou_arbitrage_and_soc_envelope_scenario(void **state) {
 }
 
 int main(void) {
+    latest_value_shim_configure(domain_scenario_port_map, NULL);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_dcu_lineloss_topology_scenario),
         cmocka_unit_test(test_dcu_outage_soe_3011_scenario),

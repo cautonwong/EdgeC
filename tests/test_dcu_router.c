@@ -12,6 +12,7 @@
 #include "dcu_inventory.h"
 #include "dcu_poller.h"
 #include "dcu_router.h"
+#include "latest_value_fixture.h"
 #include "dcu_storage.h"
 #include "edge_slave_plane.h"
 #include "shmring.h"
@@ -172,38 +173,37 @@ static void test_slot_upper_bound_fits_capacity(void** state) {
                    "DCU app slots must match the registry slot total");
 }
 
-/* 应用点位不经过槽位公式：DataHub 以 idx = tag_id 写影子表，且容量覆盖最后一个槽。 */
-static void test_app_tag_shadow_fallback(void** state) {
+/* 应用点位是 dense handle：resolver 返回 app_base + slot，端口直接寻址，无回退。 */
+static int _dcu_port_map(void* ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return dcu_tag_map_fn(tag_id, device_id);
+}
+
+static void test_app_tag_uses_dense_handle(void** state) {
     (void)state;
-    uv_loop_t loop;
-    assert_int_equal(uv_loop_init(&loop), 0);
-    datahub_t *hub = calloc(1, sizeof(datahub_t));
-    assert_non_null(hub);
-    assert_int_equal(datahub_init(hub, &loop, "test_dcu_app_tags", 64, DCU_SHADOW_CAPACITY, NULL,
-                                  0, NULL, NULL, NULL),
+    latest_value_fixture_t lv;
+    assert_int_equal(latest_value_fixture_init(&lv, DCU_APP_BASE, DCU_APP_SLOT_TOTAL,
+                                               _dcu_port_map, &lv),
                      0);
-    datahub_set_tag_mapper_v2(hub, dcu_tag_map_fn);
+    int mapped = dcu_tag_map_fn(DCU_APP_BASE + 5, 0);
+    assert_int_equal(mapped, -1); /* the product map never sees app slots */
 
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, DCU_APP_BASE + 5, 12.5, uv_hrtime());
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_fixture_write(&lv, &msg), 0);
 
     pipe_msg_t out;
     memset(&out, 0, sizeof(out));
-    assert_int_equal(datahub_read_shadow(hub, DCU_APP_BASE + 5, &out), 0);
+    assert_int_equal(latest_value_fixture_read(&lv, DCU_APP_BASE + 5, &out), 0);
     assert_true(out.payload.val.f == 12.5);
-
-    datahub_destroy(hub);
-    free(hub);
-    uv_run(&loop, UV_RUN_DEFAULT);
-    uv_loop_close(&loop);
+    latest_value_fixture_destroy(&lv);
 }
 
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_dcu_router_dispatch),
         cmocka_unit_test(test_slot_upper_bound_fits_capacity),
-        cmocka_unit_test(test_app_tag_shadow_fallback),
+        cmocka_unit_test(test_app_tag_uses_dense_handle),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -14,8 +14,10 @@ static void on_ui_connect(uv_stream_t *server, int status) {
     if (uv_accept(server, (uv_stream_t *)client) == 0 && ch && ch->hub) {
         int cfd;
         uv_fileno((const uv_handle_t *)client, &cfd);
+        /* The latest-value store is process-private; the UI companion gets
+         * the event ring only and must query values through the management
+         * plane (UDS REST). */
         edge_fd_send(cfd, datahub_get_ring_fd(ch->hub));
-        edge_fd_send(cfd, datahub_get_shadow_fd(ch->hub));
     }
     uv_close((uv_handle_t *)client, (uv_close_cb)free);
 }

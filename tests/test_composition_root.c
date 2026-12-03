@@ -15,6 +15,7 @@
 
 #include "battery_fo_ecm_ekf.h"
 #include "edge_composition_root.h"
+#include "support/latest_value_fixture.h"
 #include "edge_port.h"
 #include "datahub_priv.h"
 
@@ -76,7 +77,6 @@ static void test_composition_root_lifecycle(void **state) {
     (void)state;
 
     edge_composition_config_t cfg = {.product_name = "IEMS-ESS-Container",
-                                     .datahub_capacity = 512,
                                      .memory_pool_buffer_size = 2048,
                                      .memory_pool_capacity = 8,
                                      .enable_dma_buf = true,
@@ -119,13 +119,17 @@ static int wire_dummy_consumer(void *ctx, const edge_consumer_ports_t *ports) {
 
 static void test_composition_root_dependency_injection(void **state) {
     (void)state;
+    latest_value_fixture_t lv;
+    assert_int_equal(latest_value_fixture_init(&lv, 131072, 4096, latest_value_identity_map,
+                                               &lv),
+                     0);
 
     edge_composition_config_t cfg = {.product_name = "DCU-Smart-Grid-Terminal",
-                                     .datahub_capacity = 256,
                                      .memory_pool_buffer_size = 1024,
                                      .memory_pool_capacity = 4,
                                      .enable_dma_buf = true,
-                                     .enable_anti_corruption = false};
+                                     .enable_anti_corruption = false,
+                                     .latest_value = &lv.port};
 
     edge_composition_container_t *root = NULL;
     assert_int_equal(edge_composition_root_init(&root, &cfg), 0);
@@ -153,7 +157,6 @@ static void test_composition_root_zero_allocation_memory_port(void **state) {
     (void)state;
 
     edge_composition_config_t cfg = {.product_name = "SmartBox-Gateway",
-                                     .datahub_capacity = 128,
                                      .memory_pool_buffer_size = 4096,
                                      .memory_pool_capacity = 4,
                                      .enable_dma_buf = true,

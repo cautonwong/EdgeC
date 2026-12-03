@@ -30,9 +30,13 @@ static stage_ret_t _proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
         if (ctx->element_count >= ctx->max_elements) {
             // BATCH 只在本次同步 push 内有效，复用 out_buf 不需要每批分配
             memcpy(ctx->out_buf, ctx->buffer, ctx->element_count * sizeof(double));
+            local_batch_t batch_view = {
+                .count = (int)ctx->element_count,
+                .capacity = ctx->max_elements,
+                .values = ctx->out_buf,
+            };
             pipe_msg_t batch;
-            pipe_msg_init_batch(&batch, ctx->output_tag, ctx->out_buf, (int)ctx->element_count,
-                                ev->ts);
+            pipe_msg_init_batch(&batch, ctx->output_tag, &batch_view, ev->ts);
 
             stream_engine_push(stage->pipeline->engine, &batch);
             ctx->element_count = 0;

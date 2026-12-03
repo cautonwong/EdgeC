@@ -36,7 +36,7 @@ static int teardown(void** state) {
 
 static void test_single_thread_read_write(void** state) {
     shm_ring_t* ring = (shm_ring_t*)*state;
-    PipeMsg write_msg = {0}, read_msg = {0};
+    stream_event_t write_msg = {0}, read_msg = {0};
     uint64_t seq = 0;
 
     write_msg.tag_id = 101;
@@ -58,7 +58,7 @@ static void test_multi_process_concurrency(void** state) {
         // 直接利用继承的 ring_parent 指针即可，因为 mmap 是 MAP_SHARED
 
         for (int i = 0; i < TEST_WRITE_COUNT; i++) {
-            PipeMsg msg = {0};
+            stream_event_t msg = {0};
 
             msg.payload.val.i = i;
 
@@ -74,7 +74,7 @@ static void test_multi_process_concurrency(void** state) {
     } else {
         // 父进程：Reader
 
-        PipeMsg msg;
+        stream_event_t msg;
 
         uint64_t seq = 0;
 

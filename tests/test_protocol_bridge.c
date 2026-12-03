@@ -22,7 +22,7 @@ static void test_bridge_downlink_routing(void** state) {
 
     datahub_t hub;
     // Capacity 2048
-    datahub_init(&hub, loop, "test_bridge", 64, 2048, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, loop, "test_bridge", 64, NULL, 0, NULL);
 
     arbiter_t* arb;
     arbiter_init(&arb, loop);

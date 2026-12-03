@@ -78,8 +78,7 @@ static void test_custom_stage_from_json(void** state) {
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, &loop, "test_stage_factory", 64, 1024, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, &loop, "test_stage_factory", 64, NULL, 0, NULL),
                      0);
     stream_engine_t *engine = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
     assert_non_null(engine);

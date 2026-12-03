@@ -44,8 +44,7 @@ int main(int argc, char** argv) {
     modbus_driver_register(drv_mgr);
 
     datahub_t hub;
-    datahub_init(&hub, loop, "vpp_demo", 1024, g_tag_metadata_len, g_tag_metadata,
-                 g_tag_metadata_len, NULL, edge_tag_get_compact_index, edge_router_needs_wakeup);
+    datahub_init(&hub, loop, "vpp_demo", 1024, g_tag_metadata, g_tag_metadata_len, NULL);
 
     bus_orchestrator_t* io_orch = bus_orchestrator_create_hub_default(&hub, arbiter, driver_manager_session_port_ptr(drv_mgr), 8, 32, 2048);
     hub.io_pool = bus_orchestrator_get_pool(io_orch);

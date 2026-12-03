@@ -18,6 +18,7 @@
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "datahub_priv.h"
 #include "edge_mcp_datahub_adapter.h"
+#include "support/latest_value_shim.h"
 
 static const edge_tag_meta_t k_test_metadata[] = {
     {
@@ -40,11 +41,18 @@ static const edge_tag_meta_t k_test_metadata[] = {
     },
 };
 
+static edge_mcp_tool_port_t test_point_store_tool_port(void) {
+    latest_value_shim_ensure();
+    g_lv_shim.ctx.metadata = k_test_metadata;
+    g_lv_shim.ctx.metadata_count = 2;
+    return edge_mcp_point_store_tool_port(&g_lv_shim.ctx);
+}
+
 static datahub_t *create_test_hub(uv_loop_t *loop, const char *name) {
     datahub_t *hub = (datahub_t *)calloc(1, sizeof(datahub_t));
     if (!hub) return NULL;
     shm_unlink(name);
-    if (datahub_init(hub, loop, name, 128, 65536, k_test_metadata, 2, NULL, NULL, NULL) != 0) {
+    if (datahub_init(hub, loop, name, 128, k_test_metadata, 2, NULL) != 0) {
         free(hub);
         return NULL;
     }
@@ -249,7 +257,7 @@ static void test_dispatcher_create_destroy(void) {
     datahub_t *hub = create_test_hub(loop, "/test_mcp_disp_1");
     assert(hub != NULL);
 
-    edge_mcp_env_t env = {.tools = edge_mcp_datahub_tool_port(hub),
+    edge_mcp_env_t env = {.tools = test_point_store_tool_port(),
                          .loop = loop};
 
     edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(&env);
@@ -317,9 +325,9 @@ static void test_jsonrpc_tools_list_and_call(void) {
                        .quality = 0,
                        .type = PIPEMSG_TYPE_SCALAR,
                        .ts = 1000000ULL};
-    assert(datahub_write_shadow(hub, &msg1) == 0);
+    assert(latest_value_test_write(hub, &msg1) == 0);
 
-    edge_mcp_env_t env = {.tools = edge_mcp_datahub_tool_port(hub), .loop = loop};
+    edge_mcp_env_t env = {.tools = test_point_store_tool_port(), .loop = loop};
     edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(&env);
     assert(disp != NULL);
 
@@ -374,7 +382,7 @@ static void test_jsonrpc_tools_list_and_call(void) {
 
     /* Verify DataHub value was actually updated */
     pipe_msg_t read_back = {0};
-    assert(datahub_read_shadow(hub, 4098, &read_back) == 0);
+    assert(latest_value_test_read(hub, 4098, &read_back) == 0);
     assert(read_back.payload.val.f > 49.97f && read_back.payload.val.f < 49.99f);
 
     /* 4. 演示工具已从组件移除，调用应返回 METHOD_NOT_FOUND */
@@ -437,7 +445,7 @@ static void test_direct_c_api_and_benchmark(void) {
     printf("[TEST] Testing direct C API tool invocation & latency benchmark...\n");
     uv_loop_t *loop = uv_default_loop();
     datahub_t *hub = create_test_hub(loop, "/test_mcp_disp_3");
-    edge_mcp_env_t env = {.tools = edge_mcp_datahub_tool_port(hub), .loop = loop};
+    edge_mcp_env_t env = {.tools = test_point_store_tool_port(), .loop = loop};
     edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(&env);
 
     /* Direct C call */

@@ -28,12 +28,12 @@ $$S_t = \alpha \cdot Y_t + (1 - \alpha) \cdot S_{t-1}$$
 
 int custom_soc_filter_process_datahub(custom_soc_filter_t *filter, edgeos_datahub_t *hub, uint32_t raw_tag_id, uint32_t out_tag_id) {
     edgeos_pipe_msg_t raw_msg;
-    if (datahub_read_shadow(hub, raw_tag_id, &raw_msg) != 0) return -1;
+    if (latest_value->read(latest_value->ctx, raw_tag_id, &raw_msg) != 0) return -1;
 
     float filtered_val = custom_soc_filter_step(filter, raw_msg.payload.val.f);
 
     edgeos_pipe_msg_t out_msg;
     pipe_msg_init_scalar(&out_msg, out_tag_id, filtered_val, raw_msg.header.timestamp_ms);
-    return datahub_write_shadow(hub, &out_msg);
+    return latest_value->write(latest_value->ctx, &out_msg);
 }
 ```

@@ -28,6 +28,7 @@
 
 #include "iems_driver_adapter.h"
 #include "iems_node.h"
+#include "support/node_create_test.h"
 
 #define ROUTE_BUS 0
 #define ROUTE_SLAVE 7u
@@ -77,7 +78,7 @@ static void fixture_up_rating(fixture_t *f, const char *tag, bool shadow, double
         .datahub_capacity = 256,
         .max_pcs_power_kw = max_pcs_kw,
     };
-    f->node = iems_node_create_in(&f->storage, &f->loop, &cfg);
+    f->node = iems_node_create_in_test(&f->storage, &f->loop, &cfg);
     assert_non_null(f->node);
     assert_int_equal(iems_node_start(f->node), 0);
     iems_execution_port_t port = {
@@ -118,11 +119,11 @@ static int apply(fixture_t *f, const iems_pcs_command_t *cmd) {
 }
 
 static double shadow_8005(iems_node_t *node) {
-    datahub_t *hub = iems_node_get_datahub(node);
-    assert_non_null(hub);
+    const edge_latest_value_port_t *port = iems_node_get_latest_value_port(node);
+    assert_non_null(port);
     pipe_msg_t msg;
     memset(&msg, 0, sizeof(msg));
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_PCS_CONTROL, &msg), 0);
+    assert_int_equal(port->read(port->ctx, IEMS_TAG_PCS_CONTROL, &msg), 0);
     return msg.payload.val.f;
 }
 

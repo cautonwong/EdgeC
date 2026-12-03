@@ -37,7 +37,6 @@ extern "C" {
  */
 typedef struct {
     const char *product_name;           /**< Product name (e.g. "IEMS", "DCU", "SmartBox") */
-    size_t datahub_capacity;            /**< DataHub shadow table tag capacity */
     size_t memory_pool_buffer_size;     /**< Size of each pre-allocated buffer (bytes) */
     uint32_t memory_pool_capacity;      /**< Number of pre-allocated buffers */
     bool enable_dma_buf;                /**< Enable DMA-BUF zero-copy allocation */
@@ -48,8 +47,7 @@ typedef struct {
     size_t ring_capacity;               /**< Ring buffer capacity (default: 4096) */
     const edge_tag_meta_t *tags;        /**< Contract tags metadata array */
     uint32_t tag_count;                 /**< Number of contract tags */
-    datahub_tag_map_cb map_fn;          /**< Tag to compact index mapping function */
-    datahub_tag_map_cb_v2 map_fn_v2;    /**< V2 tag mapping function */
+    const edge_latest_value_port_t *latest_value; /**< Product point_store port */
     datahub_backend_type_t backend_type;/**< DataHub backend variant (SHM, DDS, MQTT, HYBRID) */
 } edge_composition_config_t;
 

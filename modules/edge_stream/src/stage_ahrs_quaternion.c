@@ -32,13 +32,14 @@ static stage_ret_t _ahrs_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
 
     if (ev->tag_id == ctx->gyro_tag && ev->type == PIPEMSG_TYPE_BATCH) {
         // 输入三轴角速度，输出四元数覆盖同一缓冲，count 需容纳 4 个 double
-        if (!ev->payload.batch.ptr || ev->payload.batch.count < 4) return STAGE_ERROR;
+        if (!ev->payload.batch.local || !ev->payload.batch.local->values ||
+            ev->payload.batch.local->count < 4) return STAGE_ERROR;
         uint64_t now = ev->ts;
         double dt = (ctx->last_ts == 0) ? 0.01 : (double)(now - ctx->last_ts) / 1000.0;
         if (dt <= 0) dt = 0.001;
         ctx->last_ts = now;
 
-        double *gyro = (double *)ev->payload.batch.ptr;
+        double *gyro = (double *)ev->payload.batch.local->values;
         double gx = gyro[0], gy = gyro[1], gz = gyro[2];
 
         // 构造角速度四元数 dq = [0, gx*dt/2, gy*dt/2, gz*dt/2]
@@ -63,7 +64,7 @@ static stage_ret_t _ahrs_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
         gyro[1] = edge_matrix_get(ctx->q, 1, 0); // x
         gyro[2] = edge_matrix_get(ctx->q, 2, 0); // y
         gyro[3] = edge_matrix_get(ctx->q, 3, 0); // z
-        ev->payload.batch.count = 4;
+        ev->payload.batch.local->count = 4;
         
         return STAGE_OK;
     }
