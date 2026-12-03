@@ -7,13 +7,8 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
-#include <sys/mman.h>
 
 #include "ai_quant_calibrator.h"
-#include "datahub.h"
-#include "edge_algo_stream_adapter.h"
-#include "stream_bus_datahub_adapter.h"
-#include "datahub_priv.h"
 
 static void test_ai_quant_int8_symmetric_and_kl_divergence(void **state) {
     (void)state;
@@ -63,7 +58,7 @@ static void test_ai_quant_int8_symmetric_and_kl_divergence(void **state) {
     assert_true(mae < 0.25f);
 }
 
-static void test_ai_quant_fp8_encoding_and_datahub_sync(void **state) {
+static void test_ai_quant_fp8_encoding(void **state) {
     (void)state;
 
     /* Test FP8 E4M3 encoding / decoding roundtrip */
@@ -81,28 +76,12 @@ static void test_ai_quant_fp8_encoding_and_datahub_sync(void **state) {
         float recovered = ai_quant_fp8_e5m2_to_fp32(fp8);
         assert_true(fabsf(large_vals[i] - recovered) <= fabsf(large_vals[i]) * 0.25f + 0.1f);
     }
-
-    /* DataHub Sync */
-    uv_loop_t loop;
-    uv_loop_init(&loop);
-    datahub_t hub;
-    shm_unlink("/test_ai_quant_hub");
-    assert_int_equal(
-        datahub_init(&hub, &loop, "/test_ai_quant_hub", 32, 64, NULL, 0, NULL, NULL, NULL), 0);
-
-    ai_quant_params_t p = {.mse_loss = 0.0012f, .snr_db = 42.5f, .saturation_pct = 0.05f};
-    stream_bus_port_t bus = stream_bus_datahub_port(&hub);
-    assert_int_equal(ai_quant_sync_stream(&p, &bus), 0);
-
-    datahub_destroy(&hub);
-    uv_loop_close(&loop);
-    shm_unlink("/test_ai_quant_hub");
 }
 
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_ai_quant_int8_symmetric_and_kl_divergence),
-        cmocka_unit_test(test_ai_quant_fp8_encoding_and_datahub_sync),
+        cmocka_unit_test(test_ai_quant_fp8_encoding),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

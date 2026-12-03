@@ -94,9 +94,6 @@ target_link_libraries(dcu_app_lib PUBLIC
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_health
-    edge_power
     edge_runtime
     edge_infra
     SQLite::SQLite3

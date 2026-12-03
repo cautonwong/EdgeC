@@ -26,7 +26,6 @@
 #include "iems_app_observe.h"
 #include "iems_node.h"
 #include "pipe_msg.h"
-#include "wasm_mgr.h"
 
 #ifndef IEMS_CONFIG_GOLDEN_DIR
 #error "IEMS_CONFIG_GOLDEN_DIR must point at tools/migration/golden"
@@ -303,54 +302,6 @@ static void test_a5_repeat_destroy_is_a_noop(void **state) {
     assert_loop_closable(&loop2);
 }
 
-typedef struct {
-    char path[512];
-    int fd;
-    int saved_stdout;
-    int saved_stderr;
-} log_capture_t;
-
-static void capture_begin(log_capture_t *cap) {
-    snprintf(cap->path, sizeof(cap->path), "%s/capture.log", g_root);
-    cap->fd = open(cap->path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
-    assert_true(cap->fd >= 0);
-    fflush(NULL);
-    cap->saved_stdout = dup(STDOUT_FILENO);
-    cap->saved_stderr = dup(STDERR_FILENO);
-    assert_true(cap->saved_stdout >= 0);
-    assert_true(cap->saved_stderr >= 0);
-    assert_int_equal(dup2(cap->fd, STDOUT_FILENO), STDOUT_FILENO);
-    assert_int_equal(dup2(cap->fd, STDERR_FILENO), STDERR_FILENO);
-}
-
-static char *capture_end(log_capture_t *cap) {
-    fflush(NULL);
-    assert_int_equal(dup2(cap->saved_stdout, STDOUT_FILENO), STDOUT_FILENO);
-    assert_int_equal(dup2(cap->saved_stderr, STDERR_FILENO), STDERR_FILENO);
-    close(cap->saved_stdout);
-    close(cap->saved_stderr);
-    close(cap->fd);
-
-    FILE *fp = fopen(cap->path, "rb");
-    assert_non_null(fp);
-    assert_int_equal(fseek(fp, 0, SEEK_END), 0);
-    const long size = ftell(fp);
-    assert_true(size >= 0);
-    rewind(fp);
-    char *text = (char *)malloc((size_t)size + 1u);
-    assert_non_null(text);
-    assert_int_equal(fread(text, 1, (size_t)size, fp), (size_t)size);
-    text[size] = '\0';
-    fclose(fp);
-    return text;
-}
-
-static int marker_count(const char *text, const char *marker) {
-    int count = 0;
-    for (const char *p = text; (p = strstr(p, marker)) != NULL; p += strlen(marker)) count++;
-    return count;
-}
-
 static void test_a9_second_assemble_same_shm_rejected(void **state) {
     (void)state;
     char shm[64];
@@ -371,15 +322,9 @@ static void test_a9_second_assemble_same_shm_rejected(void **state) {
     const uint64_t ticks_before = obs->counters.ticks;
     assert_true(shm_name_exists(shm));
 
-    log_capture_t cap;
-    capture_begin(&cap);
     iems_app_t *b = assemble_app(&loop, "a9b", shm, 19312);
-    (void)wasm_mgr_init(NULL); /* logs init only if the rejected boot cleaned it */
-    char *observed = capture_end(&cap);
     printf("A9 second assemble (same shm) returned %s\n", b ? "APP" : "NULL");
     assert_null(b);
-    assert_int_equal(marker_count(observed, "WASM: Secure Runtime initialized"), 0);
-    free(observed);
 
     assert_true(shm_name_exists(shm));
     datahub_storage_t attached;

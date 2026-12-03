@@ -16,8 +16,6 @@ echo "🔍 Checking Git tracked files for prohibited binaries and build artifact
 # - algo/wasm/demo/demo.wasm
 # - examples/wasm/c_moving_average/moving_average.wasm
 # - examples/wasm/c_voltage_guard/voltage_guard.wasm
-# - tests/virus_divzero.wasm
-# - tests/virus_loop.wasm
 
 # Prohibited file extensions/patterns (excluding .local/ and whitelisted test fixtures)
 PROHIBITED_PATTERNS='(\.db|\.db-shm|\.db-wal|\.sqlite|\.tgz|\.tar\.gz|rehab_companion\.wasm)$'

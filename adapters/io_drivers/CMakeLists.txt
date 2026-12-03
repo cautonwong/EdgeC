@@ -7,12 +7,10 @@ add_library(edge_io_drivers STATIC
     src/adc_driver.c
     src/north_driver_adapter.c
     src/driver_can.c
-    src/driver_ccsds.c
     src/driver_cia402.c
     src/driver_dlms.c
     src/driver_dlt645.c
     src/driver_dlt698.c
-    src/driver_hl7_fhir.c
     src/driver_hotplug.c
     src/driver_manager.c
     src/driver_iec101.c

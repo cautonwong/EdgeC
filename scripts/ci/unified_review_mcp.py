@@ -214,7 +214,6 @@ def run_clang_tidy_check(files: List[str], compile_commands_dir: str = "build") 
                     "-Imodules/edge_infra/include",
                     "-Imodules/edge_ai/include",
                     "-Imodules/edge_battery/include",
-                    "-Imodules/edge_health/include",
                     "-Imodules/edge_power/include",
                     "-Imodules/edge_runtime/include",
                     "-Itests",

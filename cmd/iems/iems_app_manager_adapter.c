@@ -208,16 +208,6 @@ static task_begin_t _task_begin(iems_control_ctx_t *control, edge_app_task_kind_
     }
 }
 
-static void _reload_stage(iems_control_ctx_t *control, const app_manifest_t *manifest) {
-    if (!control || !control->engine || !manifest) return;
-    if (control->app_runtime) return; /* app-host owns execution when configured */
-    pipeline_stage_t *stage = stage_wasm_create(manifest->wasm_path, manifest->entry_func);
-    if (!stage) return;
-    stream_engine_set_pipeline_trigger(control->engine, manifest->id, manifest->trigger_tag);
-    stream_engine_replace_pipeline_stage(control->engine, manifest->id, stage);
-    free(stage);
-}
-
 /* Registry snapshots are a cache over the database; a publish failure must not
  * fail the admin operation that triggered it. */
 static void _publish_snapshot(iems_control_ctx_t *control) {
@@ -286,8 +276,6 @@ static void _iems_start_done(int rc, const char *app_id, const char *reason, voi
             free(start);
             return;
         }
-    } else {
-        _reload_stage(start->control, &manifest);
     }
 
     _publish_snapshot(start->control);

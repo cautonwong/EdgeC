@@ -63,7 +63,6 @@ PATH_RULES = [
 # ---------------------------------------------------------------------------
 MODULE_ALLOWED = {
     "edge_core": set(),
-    "edge_security_policy": set(),
     "edge_stream": set(),
     "edge_infra": {"edge_core"},
     "edge_infra_security": {"edge_core"},

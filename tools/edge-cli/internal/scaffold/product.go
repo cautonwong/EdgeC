@@ -114,10 +114,8 @@ target_link_libraries(${PROD_NAME} PRIVATE
     edge_stream
     edge_ai
     edge_battery
-    edge_health
     edge_power
     edge_runtime
-    edge_security_policy
     edge_core
     edge_codec
     contract_${PROD_NAME}

@@ -59,8 +59,6 @@ DECOUPLED_PUBLIC_HEADERS=(
     "modules/edge_infra/include/npu_power_manager.h"
     "modules/edge_infra/include/dds_topology_monitor.h"
     "modules/edge_stream/include/stream_engine.h"
-    "modules/edge_stream/include/wasm_app_scheduler.h"
-    "modules/edge_stream/include/wasm_mgr.h"
 )
 for h in "${DECOUPLED_PUBLIC_HEADERS[@]}"; do
     if [ -f "${REPO_ROOT}/${h}" ]; then
@@ -84,12 +82,10 @@ done
 # 6. 协议驱动源文件不得直接包含具体的 datahub.h (应由 driver_manager 依赖注入)
 echo "  [6/7] Checking modules/edge_io protocol driver source files..."
 PROTECTED_DRIVERS=(
-    "driver_ccsds.c"
     "driver_cia402.c"
     "driver_dlms.c"
     "driver_dlt645.c"
     "driver_dlt698.c"
-    "driver_hl7_fhir.c"
     "driver_iec101.c"
     "driver_iec104.c"
     "driver_sparkplug_b.c"

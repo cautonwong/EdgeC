@@ -49,7 +49,6 @@
 #include "datahub.h"
 #include "driver_hotplug.h"
 #include "driver_manager.h"
-#include "edge_acl.h"
 #include "edge_agent.h"
 #include "edge_amp_ipc.h"
 #include "edge_cep_engine.h"
@@ -77,7 +76,6 @@
 #include "edge_vsg_engine.h"
 #include "edge_wasm_nn.h"
 #include "iec104_apci.h"
-#include "impedance_control.h"
 #include "mpc_dispatcher.h"
 #include "npu_enclave.h"
 #include "datahub_priv.h"
@@ -694,27 +692,6 @@ static void test_cep_engine_caller_allocated_storage(void **state) {
     assert_int_equal(alert, 999);
 }
 
-static void test_impedance_controller_caller_allocated_storage(void **state) {
-    (void)state;
-    impedance_controller_storage_t store;
-    memset(&store, 0x44, sizeof(store));
-
-    impedance_params_t params = {
-        .mass = 2.0f,
-        .damping = 10.0f,
-        .stiffness = 50.0f,
-        .target_pos = 0.5f,
-        .max_torque_limit = 100.0f,
-    };
-    impedance_controller_t *ctrl = impedance_controller_create_in(&store, &params);
-    assert_non_null(ctrl);
-    assert_ptr_equal(ctrl, (void *)store.raw);
-
-    assert_float_equal(impedance_controller_get_torque(ctrl), 0.0f, 0.001f);
-    assert_int_equal(impedance_controller_step(ctrl, 0.4f, 0.0f, 0.0f, 0.001f), 0);
-    assert_true(impedance_controller_get_torque(ctrl) != 0.0f);
-}
-
 static void test_dpi_engine_caller_allocated_storage(void **state) {
     (void)state;
     edge_guard_dpi_storage_t storage;
@@ -838,23 +815,6 @@ static void test_snf_manager_caller_allocated_storage(void **state) {
     sqlite_svc_destroy(db);
     uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);
-}
-
-static void test_edge_acl_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_acl_engine_storage_t store;
-    memset(&store, 0x22, sizeof(store));
-
-    edge_acl_engine_t *acl = edge_acl_engine_create_in(&store, ACL_ACTION_DROP);
-    assert_non_null(acl);
-    assert_ptr_equal(acl, (void *)store.raw);
-
-    uint32_t ip = (uint32_t)((192U << 24) | (168U << 16) | (1U << 8) | 10U);
-    uint32_t mask = (uint32_t)((255U << 24) | (255U << 16) | (255U << 8) | 0U);
-    assert_int_equal(edge_acl_add_rule(acl, ip, mask, 443, 6, ACL_ACTION_ALLOW), 0);
-
-    assert_int_equal(edge_acl_match(acl, ip, 443, 6), ACL_ACTION_ALLOW);
-    assert_int_equal(edge_acl_match(acl, (10 << 24) | 1, 443, 6), ACL_ACTION_DROP);
 }
 
 static void test_persistence_mgr_caller_allocated_storage(void **state) {
@@ -1531,14 +1491,12 @@ int main(void) {
         cmocka_unit_test(test_edge_mixed_crit_caller_allocated_storage),
         cmocka_unit_test(test_thermal_mesh_caller_allocated_storage),
         cmocka_unit_test(test_cep_engine_caller_allocated_storage),
-        cmocka_unit_test(test_impedance_controller_caller_allocated_storage),
         cmocka_unit_test(test_dpi_engine_caller_allocated_storage),
         cmocka_unit_test(test_bus_orchestrator_caller_allocated_storage),
         cmocka_unit_test(test_driver_manager_caller_allocated_storage),
         cmocka_unit_test(test_edge_agent_caller_allocated_storage),
         cmocka_unit_test(test_protocol_bridge_caller_allocated_storage),
         cmocka_unit_test(test_snf_manager_caller_allocated_storage),
-        cmocka_unit_test(test_edge_acl_caller_allocated_storage),
         cmocka_unit_test(test_persistence_mgr_caller_allocated_storage),
         cmocka_unit_test(test_driver_hotplug_caller_allocated_storage),
         cmocka_unit_test(test_iec104_apci_caller_allocated_storage),

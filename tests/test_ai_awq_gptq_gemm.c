@@ -7,13 +7,8 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
-#include <sys/mman.h>
 
 #include "ai_awq_gptq_gemm.h"
-#include "datahub.h"
-#include "edge_algo_stream_adapter.h"
-#include "stream_bus_datahub_adapter.h"
-#include "datahub_priv.h"
 
 static void test_ai_awq_pack_and_fused_gemv(void **state) {
     (void)state;
@@ -82,32 +77,9 @@ static void test_ai_awq_pack_and_fused_gemv(void **state) {
     }
 }
 
-static void test_ai_awq_datahub_sync(void **state) {
-    (void)state;
-
-    uv_loop_t loop;
-    uv_loop_init(&loop);
-    datahub_t hub;
-    shm_unlink("/test_ai_awq_hub");
-    assert_int_equal(
-        datahub_init(&hub, &loop, "/test_ai_awq_hub", 32, 64, NULL, 0, NULL, NULL, NULL), 0);
-
-    ai_awq_metrics_t m = {.compression_ratio = 3.82f,
-                          .gflops = 45.8f,
-                          .effective_bw_gbps = 12.4f,
-                          .latency_ns = 1500};
-    stream_bus_port_t bus = stream_bus_datahub_port(&hub);
-    assert_int_equal(ai_awq_sync_stream(&m, &bus), 0);
-
-    datahub_destroy(&hub);
-    uv_loop_close(&loop);
-    shm_unlink("/test_ai_awq_hub");
-}
-
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_ai_awq_pack_and_fused_gemv),
-        cmocka_unit_test(test_ai_awq_datahub_sync),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
