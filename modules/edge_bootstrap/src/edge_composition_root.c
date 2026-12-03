@@ -289,7 +289,7 @@ int edge_composition_root_destroy(edge_composition_container_t *container) {
      * The hub holds the handles datahub_destroy just closed; keep it if their
      * callbacks have not finished, freeing it would be a use-after-free. */
     if (hub) {
-        if (edge_loop_drain_closing(loop, 64)) {
+        if (edge_loop_drain_closing((edge_loop_t *)loop, 64)) {
             free(hub);
         } else {
             LOG_ERROR(LOG_CAT_CORE,

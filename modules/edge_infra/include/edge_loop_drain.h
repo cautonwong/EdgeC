@@ -2,7 +2,8 @@
 #define EDGE_LOOP_DRAIN_H
 
 #include <stdbool.h>
-#include <uv.h>
+
+#include "edge_loop.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,7 +17,7 @@ extern "C" {
  * Returns false when max_rounds passed with handles still closing; the caller
  * must keep the storage alive in that case.
  */
-bool edge_loop_drain_closing(uv_loop_t *loop, int max_rounds);
+bool edge_loop_drain_closing(edge_loop_t *loop, int max_rounds);
 
 #ifdef __cplusplus
 }
