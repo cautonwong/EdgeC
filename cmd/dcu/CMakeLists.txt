@@ -64,6 +64,7 @@ add_library(dcu_app_lib STATIC
     dcu_bus_adapter.c
     dcu_pipeline_adapter.c
     dcu_heartbeat.c
+    dcu_product_profile.c
 )
 
 
@@ -79,6 +80,7 @@ target_include_directories(dcu_app_lib PUBLIC
     ${CMAKE_SOURCE_DIR}/adapters/mqtt_transport/include
     ${CMAKE_SOURCE_DIR}/modules/edge_stream/include
     ${CMAKE_SOURCE_DIR}/modules/edge_core/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_point_store/include
 )
 
 # 3. 自治库链接外部依赖

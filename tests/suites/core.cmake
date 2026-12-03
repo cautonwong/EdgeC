@@ -97,6 +97,14 @@ target_link_libraries(test_edge_eapp PRIVATE OpenSSL::Crypto)
 
 add_edge_test(test_app_points test_app_points.c)
 
+add_edge_test(test_point_store test_point_store.c)
+# The concurrency suite must fail on a data race; the shared default sets
+# halt_on_error=0 for single-threaded lock-order noise.
+if(ENABLE_TSAN)
+    set_tests_properties(test_point_store PROPERTIES
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:die_after_fork=0")
+endif()
+
 add_edge_test(test_registry_snapshot test_registry_snapshot.c)
 
 add_edge_test(test_stream_dag test_stream_dag.c)

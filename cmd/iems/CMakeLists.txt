@@ -98,6 +98,7 @@ add_library(iems_app_lib STATIC
     iems_ui_channel.c
     iems_north_listener.c
     iems_north_iec104.c
+    iems_product_profile.c
 )
 
 
@@ -118,6 +119,7 @@ target_include_directories(iems_app_lib PUBLIC
     ${CMAKE_SOURCE_DIR}/modules/edge_core/include
     ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
     ${CMAKE_SOURCE_DIR}/modules/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_point_store/include
 )
 
 target_link_libraries(iems_app_lib PUBLIC

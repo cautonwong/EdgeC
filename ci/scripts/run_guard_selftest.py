@@ -618,6 +618,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_point_store_purity.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_point_store_purity.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_point_store_purity"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_point_store_purity"),
+        "arg_flag": "--root",
+        "expect_bad": "DUPLICATE_RESOLVER"
+    },
+    {
         "guard_name": "check_aggregate_boundary.py",
         "script": os.path.join(SCRIPTS_DIR, "check_aggregate_boundary.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_aggregate_boundary"),
@@ -2387,6 +2395,7 @@ def main():
         "check_architecture_graph.py",
         "check_app_isolation.py",
         "check_caller_allocated_storage.py",
+        "check_point_store_purity.py",
         "check_dependencies.py",
         "check_exemptions.py",
         "check_aggregate_boundary.py",

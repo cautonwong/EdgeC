@@ -1,0 +1,71 @@
+#ifndef EDGE_POINT_STORE_H
+#define EDGE_POINT_STORE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "point_store_types.h"
+
+/* Product slots carry the static product profile; app slots are the reserved
+ * dynamic region [product_cap, product_cap + app_cap). */
+#ifndef POINT_STORE_MAX_PRODUCT_SLOTS
+#define POINT_STORE_MAX_PRODUCT_SLOTS 131072u
+#endif
+#ifndef POINT_STORE_MAX_APP_SLOTS
+#define POINT_STORE_MAX_APP_SLOTS 4096u
+#endif
+#define POINT_STORE_MAX_SLOTS (POINT_STORE_MAX_PRODUCT_SLOTS + POINT_STORE_MAX_APP_SLOTS)
+#define POINT_STORE_MAX_SUBSCRIBERS 32u
+#define POINT_STORE_READ_RETRIES 64u
+
+typedef void (*edge_wakeup_fn)(void *ctx);
+typedef void (*point_store_handler_fn)(void *ctx, uint32_t handle, const point_slot_t *slot);
+
+/* Caller-allocated. point_store_init() performs zero heap allocation; the hot
+ * path (write/read/drain) allocates nothing either. */
+typedef struct {
+    point_slot_t *slots;
+    uint32_t product_cap;
+    uint32_t app_cap;
+    uint32_t total_cap;
+    edge_wakeup_fn wakeup;
+    void *wakeup_ctx;
+    uint64_t dirty[(POINT_STORE_MAX_SLOTS + 63u) / 64u];
+    point_store_handler_fn handlers[POINT_STORE_MAX_SUBSCRIBERS];
+    void *handler_ctx[POINT_STORE_MAX_SUBSCRIBERS];
+    uint32_t handler_count;
+    uint32_t handler_lock;
+} point_store_t;
+
+/* Returns 0 or -errno. product_cap/app_cap beyond the reserved maxima are
+ * rejected with -ERANGE. */
+int point_store_init(point_store_t *st, point_slot_t *slots_buf, uint32_t product_cap,
+                     uint32_t app_cap, edge_wakeup_fn wakeup, void *wakeup_ctx);
+
+/* Lock-free seqlock commit. handle >= total_cap -> -ERANGE; a reader that was
+ * never written returns -ENOENT; an exhausted seqlock retry returns -EAGAIN.
+ * The wakeup callback runs after the commit, outside every lock. */
+int point_store_write(point_store_t *st, uint32_t handle, const point_slot_t *value);
+int point_store_read(point_store_t *st, uint32_t handle, point_slot_t *out, bool *stale);
+
+/* Pure stale predicate: stale iff stale_after_ms != 0 and
+ * now_ns - server_ts_ns > stale_after_ms * 1e6. */
+bool point_store_is_stale(const point_slot_t *slot, uint64_t now_ns);
+
+/* Dirty-bit consumers. point_store_drain_dirty() snapshots the subscriber list,
+ * releases the subscription spinlock, then invokes handlers, so a handler may
+ * subscribe, unsubscribe, write, or drain again without deadlocking. Returns
+ * the number of handles drained or -errno. */
+int point_store_subscribe(point_store_t *st, point_store_handler_fn handler, void *ctx);
+int point_store_unsubscribe(point_store_t *st, int token);
+int point_store_drain_dirty(point_store_t *st);
+
+/* Persistence of committed point_slot_t records. Snapshots are written to a
+ * temporary file, fsync'ed, then renamed. WAL frames are CRC32-framed; replay
+ * tolerates a truncated tail left by a crash and rejects a checksum mismatch. */
+int point_store_save_snapshot(point_store_t *st, const char *path);
+int point_store_load_snapshot(point_store_t *st, const char *path);
+int point_store_wal_append(point_store_t *st, const char *path, uint32_t handle);
+int point_store_wal_replay(point_store_t *st, const char *path);
+
+#endif /* EDGE_POINT_STORE_H */
