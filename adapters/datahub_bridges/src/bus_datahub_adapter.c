@@ -1,6 +1,8 @@
 #include "bus_datahub_adapter.h"
 
-static uv_loop_t *_get_loop(void *ctx) { return datahub_get_loop((datahub_t *)ctx); }
+static edge_loop_t *_get_loop(void *ctx) {
+    return (edge_loop_t *)datahub_get_loop((datahub_t *)ctx);
+}
 
 static int _publish(void *ctx, const PipeMsg *msg) {
     return datahub_publish((datahub_t *)ctx, msg);

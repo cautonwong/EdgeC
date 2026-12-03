@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <uv.h>
 
 #include "arbiter.h"
 #include "sqlite_service.h"

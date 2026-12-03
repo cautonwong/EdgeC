@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <uv.h>
 
 #include "dlt645_codec.h"
 #include "dlt698_codec.h"

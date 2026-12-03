@@ -14,7 +14,7 @@
 typedef enum { PIPE_STATE_IDLE, PIPE_STATE_RUNNING, PIPE_STATE_SUSPENDED } pipeline_state_t;
 
 struct pipeline_s {
-    struct uv__queue node;
+    struct edge_queue node;
     char id[64];
     uint32_t trigger_tag;
     uint32_t extra_triggers[MAX_EXTRA_TRIGGERS_PER_PIPE];      // [Omnis 扩展]
@@ -43,7 +43,7 @@ struct stream_engine_s {
     uv_thread_t thread;
     bool thread_started;
 
-    struct uv__queue pipelines;
+    struct edge_queue pipelines;
     int pipe_count;
 
     uv_async_t notify_handle;

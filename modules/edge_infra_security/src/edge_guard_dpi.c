@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <uv.h>
 
 #define MAX_DPI_TRACKED_TAGS 1024
 

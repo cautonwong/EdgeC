@@ -1,6 +1,7 @@
 #include "modbus_codec.h"
 #include <float.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 static const uint16_t s_modbus_crc16_table[256] = {

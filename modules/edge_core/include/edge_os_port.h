@@ -33,43 +33,55 @@ int edge_thread_join(edge_thread_t *thread);
 
 #else
 
-/* --- Linux / POSIX (libuv) Abstraction --- */
+/* --- Linux / POSIX (pthreads) Abstraction --- */
+#include <pthread.h>
 #include <stdlib.h>
-#include <uv.h>
 
 #define EDGE_MALLOC(size)       malloc(size)
 #define EDGE_CALLOC(n, size)    calloc(n, size)
 #define EDGE_FREE(ptr)          free(ptr)
 
-typedef uv_mutex_t edge_mutex_t;
-typedef uv_thread_t edge_thread_t;
+typedef pthread_mutex_t edge_mutex_t;
+
+/* The port entry returns void while pthread_create wants void *(*)(void *), so
+ * the caller-allocated handle keeps its own trampoline instead of casting. */
+typedef struct {
+    pthread_t tid;
+    void (*entry)(void *);
+    void *arg;
+} edge_thread_t;
+
+static inline void *edge_thread_start(void *thread) {
+    edge_thread_t *handle = thread;
+    handle->entry(handle->arg);
+    return NULL;
+}
 
 /* POSIX Thread Wrapper */
 static inline int edge_mutex_init(edge_mutex_t *mutex) {
-    return uv_mutex_init(mutex) == 0 ? 0 : -1;
+    return pthread_mutex_init(mutex, NULL) == 0 ? 0 : -1;
 }
 
 static inline int edge_mutex_lock(edge_mutex_t *mutex) {
-    uv_mutex_lock(mutex);
-    return 0;
+    return pthread_mutex_lock(mutex) == 0 ? 0 : -1;
 }
 
 static inline int edge_mutex_unlock(edge_mutex_t *mutex) {
-    uv_mutex_unlock(mutex);
-    return 0;
+    return pthread_mutex_unlock(mutex) == 0 ? 0 : -1;
 }
 
 static inline int edge_mutex_destroy(edge_mutex_t *mutex) {
-    uv_mutex_destroy(mutex);
-    return 0;
+    return pthread_mutex_destroy(mutex) == 0 ? 0 : -1;
 }
 
 static inline int edge_thread_create(edge_thread_t *thread, void (*entry)(void *), void *arg) {
-    return uv_thread_create(thread, entry, arg) == 0 ? 0 : -1;
+    thread->entry = entry;
+    thread->arg = arg;
+    return pthread_create(&thread->tid, NULL, edge_thread_start, thread) == 0 ? 0 : -1;
 }
 
 static inline int edge_thread_join(edge_thread_t *thread) {
-    return uv_thread_join(thread) == 0 ? 0 : -1;
+    return pthread_join(thread->tid, NULL) == 0 ? 0 : -1;
 }
 
 #endif

@@ -8,10 +8,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define NB_LOG_INFO(fmt, ...)  fprintf(stderr, "[NETBUF][INFO] " fmt "\n", ##__VA_ARGS__)
 #define NB_LOG_WARN(fmt, ...)  fprintf(stderr, "[NETBUF][WARN] " fmt "\n", ##__VA_ARGS__)
 #define NB_LOG_ERROR(fmt, ...) fprintf(stderr, "[NETBUF][ERROR] " fmt "\n", ##__VA_ARGS__)
+
+static uint64_t monotonic_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
 
 static size_t get_node_size(net_buf_pool_t *pool) {
     size_t sz = sizeof(struct net_buf);
@@ -48,8 +55,8 @@ int net_buf_pool_init(net_buf_pool_t *pool, uint16_t count, uint16_t size, uint1
     pool->storage = calloc(1, total_size);
     if (!pool->storage) return -1;
 
-    uv_mutex_init(&pool->lock);
-    uv_cond_init(&pool->cond);
+    pthread_mutex_init(&pool->lock, NULL);
+    pthread_cond_init(&pool->cond, NULL);
     return 0;
 }
 
@@ -62,8 +69,8 @@ void net_buf_pool_ref(net_buf_pool_t *pool) {
 
 static void _net_buf_pool_destroy_internal(net_buf_pool_t *pool) {
     if (!pool) return;
-    uv_mutex_destroy(&pool->lock);
-    uv_cond_destroy(&pool->cond);
+    pthread_mutex_destroy(&pool->lock);
+    pthread_cond_destroy(&pool->cond);
     if (pool->storage) {
         free(pool->storage);
         pool->storage = NULL;
@@ -98,7 +105,7 @@ net_buf_t *net_buf_pool_get(net_buf_pool_t *pool, uint16_t id) {
 
 net_buf_t *net_buf_alloc(net_buf_pool_t *pool, int64_t timeout_ms) {
     if (!pool) return NULL;
-    uv_mutex_lock(&pool->lock);
+    pthread_mutex_lock(&pool->lock);
     assert(pool->uninit_count <= pool->buf_count);
     net_buf_t *buf = NULL;
     while (true) {
@@ -118,17 +125,17 @@ net_buf_t *net_buf_alloc(net_buf_pool_t *pool, int64_t timeout_ms) {
             break;
         }
         if (timeout_ms == 0) break;
-        uv_cond_wait(&pool->cond, &pool->lock);
+        pthread_cond_wait(&pool->cond, &pool->lock);
         if (timeout_ms > 0) break;
     }
-    uv_mutex_unlock(&pool->lock);
+    pthread_mutex_unlock(&pool->lock);
 
     if (buf) {
         atomic_init(&buf->ref, 1);
         buf->next = NULL;
         buf->frags = NULL;
         buf->flags = 0;
-        buf->alloc_ts = uv_hrtime();
+        buf->alloc_ts = monotonic_ns();
         buf->last_owner = "unknown";
         
         // [Nexus] 为协议栈预留 64 字节头部空间，防止 net_buf_push 覆盖 net_buf 结构体
@@ -165,11 +172,11 @@ void net_buf_unref(net_buf_t *buf) {
     
     if (pool->destroy_cb) pool->destroy_cb(buf);
 
-    uv_mutex_lock(&pool->lock);
+    pthread_mutex_lock(&pool->lock);
     buf->next = pool->free_list;
     pool->free_list = buf;
-    uv_cond_signal(&pool->cond);
-    uv_mutex_unlock(&pool->lock);
+    pthread_cond_signal(&pool->cond);
+    pthread_mutex_unlock(&pool->lock);
     net_buf_pool_unref(pool);
 }
 
@@ -231,10 +238,10 @@ void *net_buf_append_bytes(net_buf_t *buf, const void *data, size_t len) {
 int net_buf_pool_audit(net_buf_pool_t *pool, uint64_t threshold_ms, net_buf_pool_stats_t *out_stats) {
     if (!pool) return 0;
     int reclaimed = 0;
-    uint64_t now = uv_hrtime();
+    uint64_t now = monotonic_ns();
     uint64_t threshold_ns = threshold_ms * 1000000;
 
-    uv_mutex_lock(&pool->lock);
+    pthread_mutex_lock(&pool->lock);
     if (out_stats) {
         out_stats->total_count = pool->buf_count;
         out_stats->peak_usage = pool->peak_usage;
@@ -255,6 +262,6 @@ int net_buf_pool_audit(net_buf_pool_t *pool, uint64_t threshold_ms, net_buf_pool
             out_stats->free_count++;
         }
     }
-    uv_mutex_unlock(&pool->lock);
+    pthread_mutex_unlock(&pool->lock);
     return reclaimed;
 }

@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
 #include "bus_orchestrator.h"
 #include "engines/engine_priv_internal.h"
 #include "edge_log.h"
@@ -59,7 +60,7 @@ bus_orchestrator_t *bus_orchestrator_create_in(bus_orchestrator_storage_t *stora
     ctx->bus = *bus;
     ctx->arb = arb;
     if (driver_port) ctx->drv_port = *driver_port;
-    ctx->loop = bus->get_loop(bus->ctx);
+    ctx->loop = (uv_loop_t *)bus->get_loop(bus->ctx);
     ctx->max_buses = (max_buses > ARBITER_MAX_BUSES) ? ARBITER_MAX_BUSES : max_buses;
     ctx->pool = net_buf_pool_new(pool_size, (uint16_t)buf_size, 0);
 

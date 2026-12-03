@@ -6,9 +6,16 @@
 #include "iec104_apci.h"
 
 #include <string.h>
+#include <time.h>
 
 #include "edge_common_types.h"
 #include "protocol_log.h"
+
+static uint64_t monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000;
+}
 
 struct iec104_apci_mgr {
     iec104_state_t state;
@@ -84,7 +91,7 @@ void iec104_apci_set_state(iec104_apci_mgr_t *mgr, iec104_state_t state) {
         mgr->state = state;
         /* STARTDT 成功即进入空闲计时：此后即使没发过 I 帧，20s 无活动也要
          * 主动 TESTFR，否则从站在无数据链路上永远不保活。 */
-        if (state == IEC104_STATE_CONNECTED) mgr->t3_start_ts = uv_hrtime() / 1000000;
+        if (state == IEC104_STATE_CONNECTED) mgr->t3_start_ts = monotonic_ms();
     }
 }
 
@@ -101,7 +108,7 @@ void iec104_apci_set_nr(iec104_apci_mgr_t *mgr, uint16_t nr) {
         mgr->nr = nr;
         /* 收到 I 帧就欠一个确认：t2 到期还没有回 I 帧（I 帧自带 N(R)）就补 S 帧。
          * 以前这里不置位，t2 永远是 0，S 帧从不发出。 */
-        if (mgr->t2_start_ts == 0) mgr->t2_start_ts = uv_hrtime() / 1000000;
+        if (mgr->t2_start_ts == 0) mgr->t2_start_ts = monotonic_ms();
     }
 }
 
@@ -170,7 +177,7 @@ int iec104_apci_build_s(iec104_apci_mgr_t *mgr, net_buf_t *out) {
 
     // 发送 S 帧后，重置 t2 计时；链路有活动，t3 空闲计时也从头算
     mgr->t2_start_ts = 0;
-    mgr->t3_start_ts = uv_hrtime() / 1000000;
+    mgr->t3_start_ts = monotonic_ms();
     return 0;
 }
 
@@ -179,7 +186,7 @@ void iec104_apci_handle_nr(iec104_apci_mgr_t *mgr, uint16_t nr) {
 }
 
 void iec104_apci_note_activity(iec104_apci_mgr_t *mgr) {
-    if (mgr) mgr->t3_start_ts = uv_hrtime() / 1000000;
+    if (mgr) mgr->t3_start_ts = monotonic_ms();
 }
 
 int iec104_apci_wrap_i(iec104_apci_mgr_t *mgr, net_buf_t *asdu) {
@@ -204,8 +211,8 @@ int iec104_apci_wrap_i(iec104_apci_mgr_t *mgr, net_buf_t *asdu) {
     mgr->unacked_frames[slot] = net_buf_ref(asdu);
 
     // 4. 时序与序号
-    if (mgr->t1_start_ts == 0) mgr->t1_start_ts = uv_hrtime() / 1000000;
-    mgr->t3_start_ts = uv_hrtime() / 1000000;
+    if (mgr->t1_start_ts == 0) mgr->t1_start_ts = monotonic_ms();
+    mgr->t3_start_ts = monotonic_ms();
     /* 这个 I 帧的 N(R) 已经确认了收到的 I 帧，不需要再补 S 帧 */
     mgr->t2_start_ts = 0;
     mgr->ns = (uint16_t)((mgr->ns + 1) & 0x7FFF);

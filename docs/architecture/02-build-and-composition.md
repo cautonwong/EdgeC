@@ -28,11 +28,11 @@
 | `edge_foundation` | 值类型、端口类型、TLV、契约注册表、线程端口 | 无 |
 | `edge_log` | zlog 日志实现 | zlog（`foundation/CMakeLists.txt:17-21`） |
 | `edge_math` | 矩阵、DSP、控制算法 | GSL，可选 |
-| `edge_netbuf` | `net_buf` 缓冲池 | libuv（`foundation/CMakeLists.txt:65-69`） |
+| `edge_netbuf` | `net_buf` 缓冲池 | 无 |
 | `edge_crypto` | 消费者定义的 crypto ops 注册表 | 无后端 |
 | `edge_codec` | 纯字节协议编解码器 | 无 |
 
-`foundation/CMakeLists.txt:1` 声称 foundation 只用标准库。`edge_log` 与 `edge_netbuf` 已违反这条声明，见 00 债务登记 D-08。
+`foundation/CMakeLists.txt:1` 声称 foundation 只用标准库。`edge_log` 已违反这条声明（链接 zlog），见 00 债务登记 D-08。
 
 `modules/` 是组件与 infra，`adapters/` 是端口实现，`cmd/` 是产品组合根。三个产品共同链接 `edge_core`、`edge_io`、`edge_north`、`edge_stream`、`edge_ai`、`edge_battery`、`edge_health`、`edge_power`、`edge_runtime`、`edge_io_drivers`、`edge_linux_platform`。`edge_bootstrap` 再链接九个运行时模块，形成第二个聚合器（`modules/edge_bootstrap/CMakeLists.txt:22-33`）。
 

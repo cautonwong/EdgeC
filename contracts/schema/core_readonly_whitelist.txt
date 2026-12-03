@@ -164,3 +164,9 @@ modules/edge_core/src/datahub_priv.h           # R-31 WAL crash recovery
 # `accept_action` keeps its signature. Merge request carries the architecture
 # sign-off; see docs/evidence/DCU-AUDIT-02/spec.md §6 option B.
 foundation/include/edge_slave_plane.h
+
+# ARCH-UV-01 (ENDSTATE §4.3) - the OS port must not expose uv types. The
+# edge_mutex_t/edge_thread_t names and call signatures are unchanged; Linux now
+# maps the mutex to pthread_mutex_t and the thread handle to a pthread-backed
+# caller-allocated struct.
+modules/edge_core/include/edge_os_port.h      # ARCH-UV-01

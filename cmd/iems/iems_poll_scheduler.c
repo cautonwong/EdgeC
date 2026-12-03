@@ -21,7 +21,7 @@ typedef struct {
     uint32_t interval_ms;
     uv_periodic_t scheduler;
     iems_node_t *agg_root;
-    struct uv__queue node;
+    struct edge_queue node;
 } iems_poll_task_t;
 
 static void on_poll_complete(int status, const pipe_msg_t *result, void *user_data) {
@@ -80,9 +80,9 @@ static void _on_iems_task_loaded(const iems_loaded_task_t *loaded, void *user_da
     iems_poll_scheduler_t *s = (iems_poll_scheduler_t *)user_data;
     if (!loaded || !s) return;
 
-    struct uv__queue *q;
-    uv__queue_foreach(q, &s->tasks) {
-        iems_poll_task_t *existing = uv__queue_data(q, iems_poll_task_t, node);
+    struct edge_queue *q;
+    edge_queue_foreach(q, &s->tasks) {
+        iems_poll_task_t *existing = edge_queue_data(q, iems_poll_task_t, node);
         if (existing->bus_id == loaded->bus_id && existing->slave_id == loaded->slave_id &&
             existing->device_id == loaded->device_id && existing->tag_id == loaded->tag_id)
             return;
@@ -108,7 +108,7 @@ static void _on_iems_task_loaded(const iems_loaded_task_t *loaded, void *user_da
     printf("📝 [POLL REGISTER] Tag: %u, Bus: %d, Protocol: %s, Interval: %d\n", task->tag_id,
            task->bus_id, task->protocol, task->interval_ms);
 
-    uv__queue_insert_tail(&s->tasks, &task->node);
+    edge_queue_insert_tail(&s->tasks, &task->node);
     uv_periodic_init(s->loop, &task->scheduler);
     task->scheduler.data = task;
     uv_periodic_set(&task->scheduler, 0, (double)task->interval_ms, NULL);
@@ -140,7 +140,7 @@ void iems_poll_scheduler_init(iems_poll_scheduler_t *s, uv_loop_t *loop, iems_no
     s->loop = loop;
     s->node = node;
     s->db = db;
-    uv__queue_init(&s->tasks);
+    edge_queue_init(&s->tasks);
     s->load_timer_open = false;
     s->assets_loaded = false;
 }
@@ -162,10 +162,10 @@ void iems_poll_scheduler_stop(iems_poll_scheduler_t *s) {
         s->load_timer_open = false;
     }
 
-    while (!uv__queue_empty(&s->tasks)) {
-        struct uv__queue *q = uv__queue_head(&s->tasks);
-        iems_poll_task_t *task = uv__queue_data(q, iems_poll_task_t, node);
-        uv__queue_remove(q);
+    while (!edge_queue_empty(&s->tasks)) {
+        struct edge_queue *q = edge_queue_head(&s->tasks);
+        iems_poll_task_t *task = edge_queue_data(q, iems_poll_task_t, node);
+        edge_queue_remove(q);
         uv_periodic_stop(&task->scheduler);
         uv_close((uv_handle_t *)&task->scheduler.timer, _on_task_close);
     }

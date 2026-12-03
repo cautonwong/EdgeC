@@ -28,6 +28,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+#include <uv.h>
 
 #include "driver_manager.h"
 #include "edge_driver.h"

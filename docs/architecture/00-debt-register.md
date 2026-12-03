@@ -32,7 +32,7 @@
 | D-03 | medium | 安装规则不一致：只有 DCU 用 `install_edge_product`，IEMS 直接装二进制，SmartBox 无安装规则 | `cmd/dcu/CMakeLists.txt:133`；`cmd/iems/CMakeLists.txt:173`、`:202`；`cmd/smart_box/CMakeLists.txt` | 打包产物不一致 |
 | D-04 | medium | 运行路径硬编码，仓库无 systemd 单元 | `cmd/dcu/main.c:96`；`cmd/iems/iems_app_runtime.c:160`、`:171-174`；`adapters/linux_platform/src/edge_launcher_client.c:43` | 部署不可移植；监督方式只有目标态文档 |
 | D-07 | high | 死目标与演示物：`edge_algo_stream`、`edge_security_policy` 无生产链接消费者；`nexus_lab` 安装到 bin；smoke 脚本引用不存在的 `device_simulator` | `adapters/stream_algo/CMakeLists.txt`；`modules/edge_security_policy/CMakeLists.txt`；`cmd/nexus_lab/CMakeLists.txt:16`；`scripts/smoke_test.sh:6` | 构建与交付混入无消费者代码 |
-| D-08 | high | foundation 声明只用标准库，但 `edge_log` 链接 zlog、`edge_netbuf` 链接 libuv；组合根 `calloc` DataHub 却声称运行时零分配 | `foundation/CMakeLists.txt:1`、`:17-21`、`:65-69`；`modules/edge_bootstrap/src/edge_composition_root.c:112`、`:221` | 纯度与零分配声明不可信，二开裁剪困难 |
+| D-08 | high | foundation 声明只用标准库，但 `edge_log` 链接 zlog；组合根 `calloc` DataHub 却声称运行时零分配 | `foundation/CMakeLists.txt:1`、`:17-21`；`modules/edge_bootstrap/src/edge_composition_root.c:112`、`:221` | 纯度与零分配声明不可信，二开裁剪困难 |
 | D-09 | medium | Docker 入口传 `--config`，IEMS 丢弃 argv | `docker/Dockerfile.prod:72`；`cmd/iems/main.c:32-33` | 镜像参数静默无效 |
 
 ## 4. 组合与产品
@@ -63,8 +63,8 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-18 | high | 【已修复 2026-12-01，DCU-D-18 merge `2ddf00af`（code `6590afe8`，evidence `docs/evidence/DCU-D-18/`）】DCU 控制帧在 `cmd` 内预拼，走 `raw_io`，回调 NULL；现改为 `CMD_ACTION_CONTROL` + `req_prepare_control`，驱动组 1CH 并校验 9C/DC，成功只由完成回调报告；守卫 `ci/mutation_guards.tsv` 的 `DCU-D18-control-response-verified` | `cmd/dcu/dcu_node.c:698`；`modules/edge_api/src/edge_api.c:149`；`adapters/io_drivers/src/driver_dlt645.c:310`、`:336`；`tests/test_dcu_control_path.c` | 提交成功不再被当作执行成功 |
-| D-19 | high | `net_buf_alloc` 对正超时只等待一次就退出，无截止时间；owner 审计未实现，`reclaimed` 恒 0 | `foundation/src/net_buf.c:116-123`、`:132`、`:231-260`；`bus_orchestrator.c:197` | 池耗尽时立即失败；泄漏不可见 |
+| D-18 | high | 【已修复 2026-12-01，DCU-D-18 merge `2ddf00af`（code `6590afe8`，evidence `docs/evidence/DCU-D-18/`）】DCU 控制帧在 `cmd` 内预拼，走 `raw_io`，回调 NULL；现改为 `CMD_ACTION_CONTROL` + `req_prepare_control`，驱动组 1CH 并校验 9C/DC，成功只由完成回调报告；守卫 `ci/mutation_guards.tsv` 的 `DCU-D18-control-response-verified` | `cmd/dcu/dcu_node.c:698`；`modules/edge_api/src/edge_api.c:150`；`adapters/io_drivers/src/driver_dlt645.c:310`、`:336`；`tests/test_dcu_control_path.c` | 提交成功不再被当作执行成功 |
+| D-19 | high | `net_buf_alloc` 对正超时只等待一次就退出，无截止时间；owner 审计未实现，`reclaimed` 恒 0 | `foundation/src/net_buf.c:123-130`、`:139`、`:238-267`；`bus_orchestrator.c:198` | 池耗尽时立即失败；泄漏不可见 |
 | D-20 | blocker | 【已修复 2026-11-30，DCU-D-20 merge `e1038b9d`（code `ef912b11`，evidence `96f85dbb`）】从站写 ACL 恒真：`_slave_is_write_allowed` 忽略 tag、恒返回 true，且在驱动 `write_async(resp)` 之后才执行，只能事后丢消息；引擎改为纯传输，逐点授权留在 698 Class 20 ACL 与产品 accept 口（均可在组应答前拒绝）；源码守卫 `check_slave_engine_no_write_acl.py` | `modules/edge_io/src/engines/slave_engine.c`（旧 `_slave_is_write_allowed` 已删，现为 transport-only 注释）；`ci/scripts/check_slave_engine_no_write_acl.py`；`tests/test_driver_dlt698.c`；`docs/evidence/DCU-D-20/summary.md` | 残余：legacy `handle_rx` 驱动失去引擎兜底（授权需驱动/产品自担）；`resp_out` 仍在异步消息前发送 |
 | D-06 | high | 协议 ID 门禁只检查名字前缀与声明；裸数字、控制码、A-XDR 类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71`；`foundation/include/dlt645_codec.h:14-19`；`adapters/io_drivers/src/driver_dlt698.h:12-17` | 协议知识回流到通用层 |
 | D-21 | medium | CRC16 四处实现；Modbus RTU 与 TCP 解码重复；三套产品驱动表重复 | `modbus_codec.c:6`；`foundation/include/edge_common_types.h:28`；`modules/edge_mgmt/src/api/sniffer_ws.c:13`；`driver_radar_fmcw.c:7`；`modbus_rtu_driver.c:113-160`；`modbus_tcp_driver.c:118-160` | 修一处漏三处 |
