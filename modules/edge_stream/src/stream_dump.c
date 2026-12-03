@@ -11,9 +11,9 @@ char *stream_engine_dump_json(stream_engine_t *engine) {
     cJSON_AddItemToObject(root, "pipelines", pipelines);
 
     uv_mutex_lock(&engine->pipe_mutex);
-    struct uv__queue *q;
-    uv__queue_foreach(q, &engine->pipelines) {
-        pipeline_t *p = uv__queue_data(q, pipeline_t, node);
+    struct edge_queue *q;
+    edge_queue_foreach(q, &engine->pipelines) {
+        pipeline_t *p = edge_queue_data(q, pipeline_t, node);
         cJSON *p_json = cJSON_CreateObject();
         cJSON_AddStringToObject(p_json, "id", p->id);
         cJSON_AddNumberToObject(p_json, "trigger_tag", p->trigger_tag);

@@ -552,9 +552,9 @@ char *stream_engine_export_dot(stream_engine_t *engine) {
                       "digraph StreamEngine {\n  rankdir=LR;\n  node [shape=box, style=rounded];\n");
 
     uv_mutex_lock(&engine->pipe_mutex);
-    struct uv__queue *q;
-    uv__queue_foreach(q, &engine->pipelines) {
-        pipeline_t *p = uv__queue_data(q, pipeline_t, node);
+    struct edge_queue *q;
+    edge_queue_foreach(q, &engine->pipelines) {
+        pipeline_t *p = edge_queue_data(q, pipeline_t, node);
         pos = _dot_append(buf, DOT_BUF_SIZE, pos,
                           "  \"pipe_%s\" [shape=ellipse, label=\"Pipeline: %s\\nTrigger: 0x%X\"];\n",
                           p->id, p->id, p->trigger_tag);

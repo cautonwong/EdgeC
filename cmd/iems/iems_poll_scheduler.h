@@ -22,7 +22,7 @@ typedef struct {
     uv_loop_t *loop;
     iems_node_t *node;
     sqlite_svc_t *db;
-    struct uv__queue tasks;
+    struct edge_queue tasks;
     uv_timer_t load_timer;
     bool load_timer_open;
     bool assets_loaded;

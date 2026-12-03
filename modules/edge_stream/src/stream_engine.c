@@ -118,9 +118,9 @@ static void _on_data_async(uv_async_t *handle) {
             LOG_WARN(LOG_CAT_CORE, "StreamEngine: ShmRing dropped %d messages", rc);
         }
         uv_mutex_lock(&engine->pipe_mutex);
-        struct uv__queue *q;
-        uv__queue_foreach(q, &engine->pipelines) {
-            pipeline_t *p = uv__queue_data(q, pipeline_t, node);
+        struct edge_queue *q;
+        edge_queue_foreach(q, &engine->pipelines) {
+            pipeline_t *p = edge_queue_data(q, pipeline_t, node);
             if (_is_pipeline_triggered(p, msg.tag_id)) {
                 pipe_msg_t result = msg;
                 _pipeline_process(p, &result);
@@ -293,9 +293,9 @@ int stream_engine_clear_pipeline_stages(stream_engine_t *engine, const char *pip
     if (!engine || !pipeline_id) return -1;
     uv_mutex_lock(&engine->pipe_mutex);
     pipeline_t *p = NULL;
-    struct uv__queue *q;
-    uv__queue_foreach(q, &engine->pipelines) {
-        pipeline_t *curr = uv__queue_data(q, pipeline_t, node);
+    struct edge_queue *q;
+    edge_queue_foreach(q, &engine->pipelines) {
+        pipeline_t *curr = edge_queue_data(q, pipeline_t, node);
         if (strcmp(curr->id, pipeline_id) == 0) {
             p = curr;
             break;
@@ -324,9 +324,9 @@ int stream_engine_replace_pipeline_stage(stream_engine_t *engine,
     if (!engine || !pipeline_id || !new_stage) return -1;
     uv_mutex_lock(&engine->pipe_mutex);
     pipeline_t *p = NULL;
-    struct uv__queue *q;
-    uv__queue_foreach(q, &engine->pipelines) {
-        pipeline_t *curr = uv__queue_data(q, pipeline_t, node);
+    struct edge_queue *q;
+    edge_queue_foreach(q, &engine->pipelines) {
+        pipeline_t *curr = edge_queue_data(q, pipeline_t, node);
         if (strcmp(curr->id, pipeline_id) == 0) {
             p = curr;
             break;
@@ -361,9 +361,9 @@ int stream_engine_set_pipeline_trigger(stream_engine_t *engine,
     if (!engine || !pipeline_id) return -1;
     uv_mutex_lock(&engine->pipe_mutex);
     pipeline_t *p = NULL;
-    struct uv__queue *q;
-    uv__queue_foreach(q, &engine->pipelines) {
-        pipeline_t *curr = uv__queue_data(q, pipeline_t, node);
+    struct edge_queue *q;
+    edge_queue_foreach(q, &engine->pipelines) {
+        pipeline_t *curr = edge_queue_data(q, pipeline_t, node);
         if (strcmp(curr->id, pipeline_id) == 0) {
             p = curr;
             break;
@@ -398,7 +398,7 @@ stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
 
     engine->bus_read_seq = stream_bus_ring_seq(&engine->bus);
 
-    uv__queue_init(&engine->pipelines);
+    edge_queue_init(&engine->pipelines);
     uv_sem_init(&engine->start_sem, 0);
     uv_mutex_init(&engine->pipe_mutex);
 
@@ -444,10 +444,10 @@ void stream_engine_destroy(stream_engine_t *engine) {
     }
 
     uv_mutex_lock(&engine->pipe_mutex);
-    while (!uv__queue_empty(&engine->pipelines)) {
-        struct uv__queue *q = uv__queue_head(&engine->pipelines);
-        pipeline_t *p = uv__queue_data(q, pipeline_t, node);
-        uv__queue_remove(q);
+    while (!edge_queue_empty(&engine->pipelines)) {
+        struct edge_queue *q = edge_queue_head(&engine->pipelines);
+        pipeline_t *p = edge_queue_data(q, pipeline_t, node);
+        edge_queue_remove(q);
 
         pipeline_stage_t *s = p->head;
         while (s) {
@@ -489,7 +489,7 @@ pipeline_t *stream_engine_add_pipeline(stream_engine_t *engine, const char *id,
     p->trigger_tag = trigger_tag;
     p->engine = engine;
     uv_mutex_lock(&engine->pipe_mutex);
-    uv__queue_insert_tail(&engine->pipelines, &p->node);
+    edge_queue_insert_tail(&engine->pipelines, &p->node);
     uv_mutex_unlock(&engine->pipe_mutex);
     return p;
 }
@@ -544,9 +544,9 @@ void stream_engine_push(stream_engine_t *engine, pipe_msg_t *msg) {
                   msg->payload.batch.ptr, msg->payload.batch.count);
         return;
     }
-    struct uv__queue *q;
-    uv__queue_foreach(q, &engine->pipelines) {
-        pipeline_t *p = uv__queue_data(q, pipeline_t, node);
+    struct edge_queue *q;
+    edge_queue_foreach(q, &engine->pipelines) {
+        pipeline_t *p = edge_queue_data(q, pipeline_t, node);
         if (_is_pipeline_triggered(p, msg->tag_id)) {
             _pipeline_process(p, msg);
         }
