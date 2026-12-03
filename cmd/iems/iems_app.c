@@ -46,6 +46,7 @@
 #include "iems_southbound_adapter.h"
 #include "iems_strategy_host_cfg.h"
 #include "iems_ui_channel.h"
+#include "latest_value_bridge.h"
 #include "stream_bus_datahub_adapter.h"
 #include "stream_sqlite_adapter.h"
 #include "io_executor.h"
@@ -433,8 +434,10 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     }
     loop->data = app;
     app->hub = iems_node_get_datahub(app->node);
+    app->latest_value = edge_latest_value_port(app->hub);
     app->north_adapter.node = app->node;
     app->north_adapter.hub = app->hub;
+    app->north_adapter.latest_value = app->latest_value;
     app->north_adapter.submit_control = iems_control_submit;
     app->north_adapter.submit_ctx = app->node;
     iems_north_results_reset(&app->north_adapter);

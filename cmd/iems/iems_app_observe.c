@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "latest_value_bridge.h"
 #include "pipe_msg.h"
 
 iems_sample_cfg_t iems_observe_sample_cfg_default(void) {
@@ -99,8 +100,9 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
 
 int iems_observe_read_shadow(void *user, uint32_t tag_id, iems_sample_raw_t *out) {
     if (user == NULL || out == NULL) return -1;
+    edge_latest_value_port_t latest_value = edge_latest_value_port((datahub_t *)user);
     pipe_msg_t msg;
-    const int rc = datahub_read_shadow((datahub_t *)user, tag_id, &msg);
+    const int rc = latest_value.read(latest_value.ctx, tag_id, &msg);
     if (rc != 0) {
         out->rc = rc;
         return rc;

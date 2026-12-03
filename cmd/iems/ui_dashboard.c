@@ -8,6 +8,7 @@
 #include "iems_driver_adapter.h"
 #include "edge_log.h"
 #include "edge_ui.h"
+#include "latest_value_bridge.h"
 
 #define MAX_CATEGORIES 9  // 限制为 1-9 个数字键
 #define MAX_TAGS_PER_CATEGORY 32
@@ -81,6 +82,7 @@ static void render_category_page(ui_hal_t* hal, datahub_t* hub) {
     }
 
     ui_category_t* current_cat = &g_categories[g_current_category_idx];
+    edge_latest_value_port_t latest_value = edge_latest_value_port(hub);
     draw_frame(hal, current_cat->name);
 
     int y_pos = 2;
@@ -97,7 +99,7 @@ static void render_category_page(ui_hal_t* hal, datahub_t* hub) {
 
         pipe_msg_t msg = {0};
         double val = 0.0;
-        if (datahub_read_shadow(hub, meta->id, &msg) == 0) {
+        if (latest_value.read(latest_value.ctx, meta->id, &msg) == 0) {
             val = msg.payload.val.f;
         }
 

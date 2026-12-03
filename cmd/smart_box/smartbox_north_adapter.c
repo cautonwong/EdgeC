@@ -5,6 +5,7 @@
 
 #include "edge_log.h"
 #include "edge_north_plane.h"
+#include "latest_value_bridge.h"
 #include "mqtt_json_codec.h"
 #include "mqtt_producer.h"
 #include "northbound_mgr.h"
@@ -15,6 +16,7 @@
 
 static northbound_mgr_t g_north;
 static north_driver_adapter_storage_t g_north_driver_storage;
+static edge_latest_value_port_t g_north_latest_value;
 
 /* =============================================================================
  * 北向取数端口（ADR-0011 族 A / N6-5）
@@ -24,9 +26,9 @@ static north_driver_adapter_storage_t g_north_driver_storage;
  *   值从 datahub 取、名字由产品给，驱动不认识点位模型。
  * ========================================================================== */
 static int _sb_nb_peek(void *ctx, uint32_t tag_id, pipe_msg_t *out) {
-    datahub_t *hub = (datahub_t *)ctx;
-    if (!hub || !out) return -1;
-    return datahub_read_shadow(hub, tag_id, out);
+    const edge_latest_value_port_t *latest_value = (const edge_latest_value_port_t *)ctx;
+    if (!latest_value || !latest_value->read || !out) return -1;
+    return latest_value->read(latest_value->ctx, tag_id, out);
 }
 
 static const char *_sb_nb_name(void *ctx, uint32_t tag_id) {
@@ -102,7 +104,8 @@ void smartbox_north_attach(datahub_t *hub) {
     /* 主题身份在这里读一次 env 并交给北向管理器，深层模块不再自己 getenv。 */
     northbound_mgr_set_address(&g_north, NULL, getenv("MQTT_GROUP_ID"),
                                getenv("MQTT_NODE_ID"));
-    northbound_mgr_set_north_source(&g_north, smartbox_north_source_ops(), hub);
+    g_north_latest_value = edge_latest_value_port(hub);
+    northbound_mgr_set_north_source(&g_north, smartbox_north_source_ops(), &g_north_latest_value);
     /* 协议可由部署选（E2E 用 MqttJson：载荷是 JSON，平台侧能解；
      * 现场默认仍是 Sparkplug B）。换协议时地址模板跟着换。 */
     const char *nb_proto = getenv("MQTT_PROTOCOL");

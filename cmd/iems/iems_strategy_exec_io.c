@@ -5,6 +5,7 @@
 
 #include "iems_strategy_exec_io.h"
 
+#include "latest_value_bridge.h"
 #include "pipe_msg.h"
 
 static iems_strategy_exec_io_status_t read_app_point(void *ctx, iems_app_point_handle_t source,
@@ -12,7 +13,7 @@ static iems_strategy_exec_io_status_t read_app_point(void *ctx, iems_app_point_h
     iems_strategy_exec_io_state_t *state = ctx;
     datahub_t *hub = iems_node_get_datahub(state->node);
     pipe_msg_t msg = {0};
-    if (!hub || datahub_read_shadow(hub, source.value, &msg) != 0) {
+    if (!hub || state->latest_value.read(state->latest_value.ctx, source.value, &msg) != 0) {
         return IEMS_STRATEGY_EXEC_IO_FAILED;
     }
     if (msg.type != PIPEMSG_TYPE_SCALAR || msg.tag_id != source.value || msg.quality != 0) {
@@ -39,6 +40,7 @@ iems_strategy_exec_io_t iems_strategy_exec_io_create(iems_node_t *node,
     iems_strategy_exec_io_t io = {0};
     if (!node || !storage) return io;
     storage->node = node;
+    storage->latest_value = edge_latest_value_port(iems_node_get_datahub(node));
     io.ctx = storage;
     io.read_app_point = read_app_point;
     io.write_product = write_product;

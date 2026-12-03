@@ -23,6 +23,7 @@
 #ifndef IEMS_STRATEGY_EXEC_IO_H
 #define IEMS_STRATEGY_EXEC_IO_H
 
+#include "edge_latest_value_port.h"
 #include "iems_node.h"
 #include "iems_strategy_exec.h"
 
@@ -32,6 +33,7 @@ extern "C" {
 
 typedef struct {
     iems_node_t *node; /* borrowed; not owned */
+    edge_latest_value_port_t latest_value;
 } iems_strategy_exec_io_state_t;
 
 /* Returns a port with NULL functions when node or storage is NULL. */

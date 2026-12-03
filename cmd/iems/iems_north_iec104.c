@@ -13,6 +13,7 @@
 #include "iems_driver_adapter.h"
 #include "iems_southbound_adapter.h"
 #include "io_executor.h"
+#include "latest_value_bridge.h"
 
 /* ==================== TCP 监听 ==================== */
 
@@ -92,7 +93,11 @@ int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *h
     l->orch = orch;
     l->bus_id = -1;
     l->active_fd = -1;
-    l->src = (iems_iec104_source_ctx_t){.hub = hub, .node = node, .db = db, .north_bus_id = -1};
+    l->src = (iems_iec104_source_ctx_t){.hub = hub,
+                                        .latest_value = edge_latest_value_port(hub),
+                                        .node = node,
+                                        .db = db,
+                                        .north_bus_id = -1};
 
     uint32_t conn_count = 0;
     const edge_connectivity_t *conns = iems_get_connectivity(&conn_count);

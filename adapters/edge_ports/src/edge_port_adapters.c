@@ -5,6 +5,7 @@
 
 #include "edge_port.h"
 #include "datahub.h"
+#include "latest_value_bridge.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,7 @@
 
 typedef struct {
     datahub_t *hub;
+    edge_latest_value_port_t latest_value;
     uint64_t total_reads;
     uint64_t total_writes;
 } datahub_adapter_ctx_t;
@@ -65,7 +67,7 @@ static int datahub_adapter_write_tag(void *ctx, uint32_t tag_id, double val, uin
     msg.type = PIPEMSG_TYPE_SCALAR;
     msg.payload.val.f = val;
 
-    int rc = datahub_write_shadow(ad->hub, &msg);
+    int rc = ad->latest_value.write(ad->latest_value.ctx, &msg);
     if (rc == 0) {
         ad->total_writes++;
     }
@@ -89,6 +91,7 @@ int edge_port_adapter_from_datahub(edge_reader_port_t *out_reader,
     if (!hub) return -1;
 
     s_default_datahub_ad.hub = hub;
+    s_default_datahub_ad.latest_value = edge_latest_value_port(hub);
 
     if (out_reader) {
         out_reader->read_tag = datahub_adapter_read_tag;

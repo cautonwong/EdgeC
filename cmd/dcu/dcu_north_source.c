@@ -16,14 +16,15 @@
 
 #include "datahub.h"
 #include "dcu_698_var.h"
+#include "edge_latest_value_port.h"
 #include "edge_log.h"
 #include "mqtt_json_codec.h"
 
-/** 从影子表取一条待发送消息。ctx 是 `datahub_t*`。 */
+/** 从影子表取一条待发送消息。ctx 是 `edge_latest_value_port_t*`。 */
 static int _dcu_north_peek(void *ctx, uint32_t tag_id, pipe_msg_t *out) {
-    datahub_t *hub = (datahub_t *)ctx;
-    if (!hub || !out) return -1;
-    return datahub_read_shadow(hub, tag_id, out);
+    const edge_latest_value_port_t *latest_value = (const edge_latest_value_port_t *)ctx;
+    if (!latest_value || !latest_value->read || !out) return -1;
+    return latest_value->read(latest_value->ctx, tag_id, out);
 }
 
 static const char *_dcu_north_name(void *ctx, uint32_t tag_id) {

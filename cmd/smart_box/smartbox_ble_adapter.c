@@ -4,6 +4,7 @@
 
 #include "datahub.h"
 #include "edge_log.h"
+#include "latest_value_bridge.h"
 #include "smartbox_ble_adapter.h"
 #include "smartbox_driver_adapter.h"
 #include "smartbox_uds_ipc.h"
@@ -21,7 +22,7 @@ typedef struct {
     double raw_value2;
 } ble_device_t;
 
-static datahub_t *g_hub = NULL;
+static edge_latest_value_port_t g_latest_value;
 static uv_timer_t g_ble_timer;
 
 static ble_device_t g_ble_devices[MAX_BLE_DEVICES] = {
@@ -34,7 +35,7 @@ static void ble_heartrate_cb(int raw_hr) {
     LOG_INFO(LOG_CAT_CORE, "BLE GATT: Subscribed heart rate updated: %d BPM", raw_hr);
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, TAG_RAW_HEART_RATE, (double)raw_hr, uv_hrtime());
-    datahub_write_shadow(g_hub, &msg);
+    g_latest_value.write(g_latest_value.ctx, &msg);
 
     if (raw_hr > 130) {
         LOG_WARN(LOG_CAT_CORE,
@@ -43,7 +44,7 @@ static void ble_heartrate_cb(int raw_hr) {
                  raw_hr);
         pipe_msg_t alert_msg;
         pipe_msg_init_scalar(&alert_msg, TAG_BOX_HEART_RATE_ALERT, 1.0, uv_hrtime());
-        datahub_write_shadow(g_hub, &alert_msg);
+        g_latest_value.write(g_latest_value.ctx, &alert_msg);
     }
 }
 
@@ -109,7 +110,7 @@ static void timer_ble_poll_cb(uv_timer_t *handle) {
 }
 
 int smartbox_ble_start(uv_loop_t *loop, datahub_t *hub) {
-    g_hub = hub;
+    g_latest_value = edge_latest_value_port(hub);
     uv_timer_init(loop, &g_ble_timer);
     uv_timer_start(&g_ble_timer, timer_ble_poll_cb, 0, 1000);  // 1s 轮询一次
     return 0;

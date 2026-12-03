@@ -20,6 +20,7 @@
 #include "edge_log.h"
 #include "edge_params.h"
 #include "edge_service.h"
+#include "latest_value_bridge.h"
 #include "rest_control_port.h"
 
 #define REST_MAX_CLIENTS REST_DEFAULT_MAX_CLIENTS
@@ -151,9 +152,10 @@ static char *control_write_denied_json(const char *reason) {
 
 static char *handle_data_latest(service_t *svc, uint32_t tag_id) {
     datahub_t *hub = service_get_datahub(svc);
+    edge_latest_value_port_t latest_value = edge_latest_value_port(hub);
     PipeMsg msg;
     cJSON *root = cJSON_CreateObject();
-    int rc = datahub_read_shadow(hub, tag_id, &msg);
+    int rc = latest_value.read(latest_value.ctx, tag_id, &msg);
     /* A zero-filled shadow slot reads back as tag 0: the read succeeding does
      * not prove the requested tag was ever published. */
     if (rc == 0 && msg.tag_id == tag_id) {

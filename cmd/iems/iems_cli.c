@@ -18,6 +18,7 @@
 #include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "edgeos/edge_mcp_industry_tools.h"
+#include "latest_value_bridge.h"
 
 static void print_usage(const char *prog) {
     printf("EdgeOS IEMS Industrial Management CLI & MCP Copilot Console\n");
@@ -308,9 +309,10 @@ static int handle_tag_read(uint32_t tag_id) {
         return 1;
     }
     datahub_set_tag_mapper_v2(hub, iems_tag_map_fn);
+    edge_latest_value_port_t latest_value = edge_latest_value_port(hub);
 
     pipe_msg_t msg = {0};
-    if (datahub_read_shadow(hub, tag_id, &msg) == 0) {
+    if (latest_value.read(latest_value.ctx, tag_id, &msg) == 0) {
         printf("Tag [0x%04X / %u]: Value=%.4f Quality=0x%02X Timestamp=%lu\n", tag_id, tag_id,
                msg.payload.val.f, msg.quality, (unsigned long)msg.ts);
     } else {
@@ -325,6 +327,7 @@ static int handle_tag_read(uint32_t tag_id) {
  * adapters/datahub_bridges/src/edge_mcp_datahub_adapter.c. */
 static int cli_write_tag(void *ctx, const edge_mcp_tag_value_t *value) {
     if (!ctx || !value) return -1;
+    const edge_latest_value_port_t *latest_value = (const edge_latest_value_port_t *)ctx;
     pipe_msg_t msg = {
         .tag_id = value->tag_id,
         .payload = {.val = {.f = value->value}},
@@ -332,7 +335,7 @@ static int cli_write_tag(void *ctx, const edge_mcp_tag_value_t *value) {
         .type = value->type,
         .ts = value->timestamp_ms,
     };
-    return datahub_write_shadow((datahub_t *)ctx, &msg);
+    return latest_value->write(latest_value->ctx, &msg);
 }
 
 /* Existence and metadata come only from the product's static point table;
@@ -363,9 +366,11 @@ static int handle_tag_write(uint32_t tag_id, const char *value_str) {
         return 1;
     }
     datahub_set_tag_mapper_v2(datahub, iems_tag_map_fn);
+    edge_latest_value_port_t latest_value = edge_latest_value_port(datahub);
 
     edge_mcp_env_t env = {
-        .tools = {.ctx = datahub, .write_tag = cli_write_tag, .get_tag_meta = cli_get_tag_meta},
+        .tools = {.ctx = &latest_value, .write_tag = cli_write_tag,
+                  .get_tag_meta = cli_get_tag_meta},
         .hide_tag_meta = false,
     };
     mcp_bus_hub_t *hub = create_initialized_hub(&env);
