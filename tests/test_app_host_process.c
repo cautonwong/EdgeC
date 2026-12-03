@@ -146,8 +146,6 @@ static int wait_child(uv_loop_t *loop, pid_t pid, int timeout_ms) {
 
 static void test_app_host_process(void **state) {
     (void)state;
-    /* The test container blocks seccomp; app-host fails closed without this. */
-    setenv("EDGEC_APP_HOST_ALLOW_DEGRADED", "1", 1);
     const char *app_host = getenv("EDGEC_APP_HOST_PATH");
     const char *probe = getenv("EDGEC_ABI_PROBE_WASM");
     assert_non_null(app_host);
@@ -234,7 +232,6 @@ static void test_app_host_process(void **state) {
 
 static void test_app_host_process_tick(void **state) {
     (void)state;
-    setenv("EDGEC_APP_HOST_ALLOW_DEGRADED", "1", 1);
     const char *app_host = getenv("EDGEC_APP_HOST_PATH");
     const char *probe = getenv("EDGEC_ABI_PROBE_WASM");
     assert_non_null(app_host);
@@ -290,13 +287,12 @@ static void test_app_host_process_tick(void **state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
-/* Without the degraded override, app-host must not run when the no-exec filter
+/* Without a degraded override, app-host must not run when the no-exec filter
  * cannot be installed. Where the filter is available it reaches arg parsing. */
 static void test_no_exec_filter_fails_closed(void **state) {
     (void)state;
     const char *app_host = getenv("EDGEC_APP_HOST_PATH");
     assert_non_null(app_host);
-    unsetenv("EDGEC_APP_HOST_ALLOW_DEGRADED");
 
     int fds[2];
     assert_int_equal(pipe(fds), 0);
@@ -323,11 +319,74 @@ static void test_no_exec_filter_fails_closed(void **state) {
                 strstr(buffer, "usage:") != NULL);
 }
 
+/* A guest pointer that is valid for the one byte WAMR checks for a bare `*`
+ * but not for the whole out-parameter must trap before the host writes it.
+ * The fixture assumes the app-host defaults: 64 KB module page + 64 KB heap. */
+static void expect_app_init_rejected(const char *wasm_env) {
+    const char *app_host = getenv("EDGEC_APP_HOST_PATH");
+    const char *wasm = getenv(wasm_env);
+    assert_non_null(app_host);
+    assert_non_null(wasm);
+
+    int fds[2];
+    assert_int_equal(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    int errpipe[2];
+    assert_int_equal(pipe(errpipe), 0);
+
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        close(fds[0]);
+        close(errpipe[0]);
+        dup2(errpipe[1], STDERR_FILENO);
+        char fd_text[16];
+        snprintf(fd_text, sizeof(fd_text), "%d", fds[1]);
+        char *args[] = {"app-host", "--fd",       fd_text, "--wasm",   (char *)wasm,
+                        "--heap-kb", "64",        "--stack-kb", "64",     NULL};
+        execv(app_host, args);
+        _exit(127);
+    }
+    close(fds[1]);
+    close(errpipe[1]);
+
+    int status = 0;
+    pid_t reaped = 0;
+    for (int waited = 0; waited < 5000; waited += 10) {
+        reaped = waitpid(pid, &status, WNOHANG);
+        if (reaped == pid) break;
+        usleep(10000);
+    }
+    if (reaped != pid) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        close(fds[0]);
+        close(errpipe[0]);
+        fail_msg("app-host kept running after a rejected guest pointer");
+    }
+
+    char buffer[512];
+    ssize_t n = read(errpipe[0], buffer, sizeof(buffer) - 1);
+    if (n < 0) n = 0;
+    buffer[n] = '\0';
+    close(errpipe[0]);
+    close(fds[0]);
+
+    assert_true(WIFEXITED(status));
+    assert_int_equal(WEXITSTATUS(status), 6);
+    assert_non_null(strstr(buffer, "app_init failed"));
+}
+
+static void test_oob_out_pointer_rejected(void **state) {
+    (void)state;
+    expect_app_init_rejected("EDGEC_ABI_PROBE_OOB_WASM");
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_app_host_process),
         cmocka_unit_test(test_app_host_process_tick),
         cmocka_unit_test(test_no_exec_filter_fails_closed),
+        cmocka_unit_test(test_oob_out_pointer_rejected),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

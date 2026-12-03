@@ -17,8 +17,8 @@ EdgeC（产品名 EdgeOS）是运行在嵌入式 Linux 上的工业边缘计算�
 
 | 交付物 | 作用 | 入口 |
 |---|---|---|
-| `app-host` | 每个 WASM 应用一个 WAMR 客户进程 | `cmd/app-host/main.c:294` |
-| `edgeos-launcher` | 拉起 app-host，设置 cgroup、uid、seccomp 与只读挂载 | `cmd/edgeos-launcher/main.c:433` |
+| `app-host` | 每个 WASM 应用一个 WAMR 客户进程 | `cmd/app-host/main.c:308` |
+| `edgeos-launcher` | 拉起 app-host，设置 cgroup、uid、seccomp 与只读挂载 | `cmd/edgeos-launcher/main.c:434` |
 | `appctl`、`edgeos-pack`、`edgeos-backup` | 运维工具 | `cmd/` 与 `tools/` |
 | `web_ui_<product>` | 产品的静态 Web UI | `cmake/WebBuild.cmake:41`、`:85` |
 
@@ -32,8 +32,8 @@ IEMS 额外有一个应用进程模型：
 
 1. 产品进程内的 app-manager 维护注册表与授权。
 2. 产品进程通过 `edge_launcher_spawn` 创建 socketpair，再 fork 出 launcher（`cmd/iems/iems_app_runtime.c:454`，`adapters/linux_platform/src/edge_launcher_client.c:87`）。
-3. launcher 校验应用根目录、设置 cgroup 与 uid/gid、降权、可选 seccomp，最后 `fexecve` 进入 app-host（`cmd/edgeos-launcher/main.c:181-195`、`:249-258`、`:283`、`:527`）。
-4. app-host 通过继承的 fd 与产品进程通信（`cmd/app-host/main.c:205`、`:272-275`）。
+3. launcher 校验应用根目录、设置 cgroup 与 uid/gid、降权、可选 seccomp，最后 `fexecve` 进入 app-host（`cmd/edgeos-launcher/main.c:181-195`、`:250-259`、`:284`、`:525`）。
+4. app-host 通过继承的 fd 与产品进程通信（`cmd/app-host/main.c:219`、`:286-289`）。
 
 DCU 没有接入这条应用链路。
 

@@ -232,7 +232,7 @@ static void test_migration_logic(void** state) {
     sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
 
     sqlite3* db = sqlite_svc_get_db_handle(svc);
-    assert_int_equal(get_user_version(db), 18); // 最新版本 (V18: telemetry 墙钟主键)
+    assert_int_equal(get_user_version(db), 19); // 最新版本 (V19: app_secret 密文落盘)
 
     sqlite_svc_destroy(svc);
     unlink(db_path);

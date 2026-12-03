@@ -1265,6 +1265,24 @@ static void on_timeout_tick(uv_timer_t *handle) {
     }
 }
 
+static void _on_reject_close(uv_handle_t *handle) {
+    free(handle);
+}
+
+/* The reject handle outlives on_new_connection (uv_close is asynchronous), so
+ * it cannot live on the stack. Free it only from the close callback, and close
+ * it even when uv_accept fails so the handle never leaks. */
+static void _reject_connection(uv_stream_t *server) {
+    uv_tcp_t *reject = malloc(sizeof(*reject));
+    if (!reject) return;
+    if (uv_tcp_init(server->loop, reject) != 0) {
+        free(reject);
+        return;
+    }
+    (void)uv_accept(server, (uv_stream_t *)reject);
+    uv_close((uv_handle_t *)reject, _on_reject_close);
+}
+
 static void on_new_connection(uv_stream_t *server, int status) {
     if (status < 0) return;
     rest_server_t *srv = (rest_server_t *)server->data;
@@ -1276,11 +1294,7 @@ static void on_new_connection(uv_stream_t *server, int status) {
         }
     }
     if (!client) {
-        uv_tcp_t tmp;
-        uv_tcp_init(server->loop, &tmp);
-        if (uv_accept(server, (uv_stream_t *)&tmp) == 0) {
-            uv_close((uv_handle_t *)&tmp, NULL);
-        }
+        _reject_connection(server);
         return;
     }
 

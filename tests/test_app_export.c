@@ -14,6 +14,7 @@
 
 #include "app_points_sqlite.h"
 #include "app_repo_sqlite.h"
+#include "crypto_backend_test_support.h"
 #include "edge_authz_sqlite.h"
 #include "edge_digest.h"
 #include "edge_secret_sqlite.h"
@@ -119,6 +120,9 @@ static void test_export_archive(void **state) {
     assert_int_equal(edge_authz_approve_grant(&authz, &grant, 1000), EDGE_AUTHZ_OK);
 
     edge_secret_store_t secrets = edge_secret_sqlite(db);
+    test_crypto_register_openssl_gcm();
+    char key_path[64];
+    assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);
     assert_int_equal(edge_secret_set(&secrets, "export-app", "token", "SECRET-MARKER-42", 16,
                                      reason, sizeof(reason)),
                      EDGE_SECRET_OK);
@@ -147,6 +151,7 @@ static void test_export_archive(void **state) {
     free(package);
 
     sqlite_svc_destroy(db);
+    unlink(key_path);
     uv_run(&loop, UV_RUN_DEFAULT);
     uv_loop_close(&loop);
     unlink(kDb);

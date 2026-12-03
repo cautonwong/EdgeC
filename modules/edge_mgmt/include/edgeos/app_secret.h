@@ -2,10 +2,10 @@
  * @file app_secret.h
  * @brief Frozen host/admin contract for per-app secret storage.
  *
- * Values are caller-encrypted ciphertext. This layer never sees, derives, or
- * returns plaintext; device-key encryption is outside the frozen interface.
- * The admin path can set, delete, and list names. There is no read-back, and
- * nothing here logs a value.
+ * Values cross this interface as plaintext; the persistence adapter seals them
+ * with AES-256-GCM under the device key before writing SQLite and opens them on
+ * read. The admin path can set, delete, and list names. Nothing here logs a
+ * value.
  */
 #ifndef EDGEOS_APP_SECRET_H
 #define EDGEOS_APP_SECRET_H

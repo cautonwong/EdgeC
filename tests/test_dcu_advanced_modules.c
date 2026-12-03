@@ -1,4 +1,5 @@
 #include <cmocka.h>
+#include <errno.h>
 #include <setjmp.h>
 #include <sqlite3.h>
 #include <stdarg.h>
@@ -197,34 +198,22 @@ static void test_dcu_advanced_features_dispatch(void** state) {
     uint8_t master_challenge[8] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
     uint8_t esam_response[8] = {0};
 
-    /* 鉴权是安全模块的单元能力；OI F100 方法 1 是标准复位，不是鉴权。 */
-    assert_int_equal(dcu_security_authenticate(&esam, master_challenge, esam_response), 0);
-    assert_true(esam.is_authenticated);
-    for (int i = 0; i < 8; i++) {
-        assert_int_equal(esam_response[i], (uint8_t)(master_challenge[i] ^ 0xA5 ^ (uint8_t)i));
-    }
+    /* 没有接入真实 ESAM 硬件后端：鉴权 Fail-closed，不伪造应答与会话密钥。 */
+    assert_int_equal(dcu_security_authenticate(&esam, master_challenge, esam_response), -ENOTSUP);
+    assert_false(esam.is_authenticated);
+    for (int i = 0; i < 8; i++) assert_int_equal(esam_response[i], 0);
+    for (int i = 0; i < 16; i++) assert_int_equal(esam.session_key[i], 0);
 
-    // 验证 MAC 报文防篡改签名校验
+    // 未鉴权会话没有任何 MAC 可通过。
     uint8_t test_payload[4] = {0xAA, 0xBB, 0xCC, 0xDD};
-    uint8_t correct_mac[4] = {0};
-    for (int i = 0; i < 4; i++) {
-        correct_mac[i % 4] ^= (uint8_t)(test_payload[i] ^ esam.session_key[i % 16]);
-    }
-
-    bool mac_valid = dcu_security_verify_mac(&esam, test_payload, 4, correct_mac);
-    assert_true(mac_valid);  // 正确 MAC 应验证通过
-
-    uint8_t invalid_mac[4] = {0, 0, 0, 0};
-    mac_valid = dcu_security_verify_mac(&esam, test_payload, 4, invalid_mac);
-    assert_false(mac_valid);
+    uint8_t zero_mac[4] = {0, 0, 0, 0};
+    assert_false(dcu_security_verify_mac(&esam, test_payload, 4, zero_mac));
 
     /* 698 北向不暴露软件 ESAM 会话：方法 1 按类定义回 DAR 5，不重置、不伪造。 */
     ret = dcu_router_action(((uint32_t)OI_ESAM_SECURITY << 16) | 0x0100, NULL, NULL);
     assert_int_equal(ret, EDGE_SLAVE_SRC_CLASS_MISMATCH);
-    assert_true(esam.is_authenticated);
-    uint8_t mac_still[4] = {0};
-    for (int i = 0; i < 4; i++) mac_still[i % 4] ^= (uint8_t)(test_payload[i] ^ esam.session_key[i % 16]);
-    assert_true(dcu_security_verify_mac(&esam, test_payload, 4, mac_still));
+    assert_false(esam.is_authenticated);
+    assert_false(dcu_security_verify_mac(&esam, test_payload, 4, zero_mac));
 
     // 3. F200 的 A2/A3/A4 类已定义但未广告（DAR 5）；没有真实串口重配路径，全部不对外
     uint32_t baudrate = 0;

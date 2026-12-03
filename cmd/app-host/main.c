@@ -47,10 +47,21 @@ static int error_index(const char *code) {
     return 14;
 }
 
+/* WAMR bounds-checks one byte for a bare `*` argument. Out-parameters need the
+ * full object checked before the host dereferences them; a failed validation
+ * throws a WAMR exception, so the caller just returns an error code. */
+static bool _valid_out_ptr(wasm_exec_env_t env, const void *ptr, size_t size) {
+    wasm_module_inst_t inst = wasm_runtime_get_module_inst(env);
+    if (!inst || !ptr) return false;
+    return wasm_runtime_validate_native_addr(inst, (void *)ptr, size);
+}
+
 static int abi_point_resolve(wasm_exec_env_t env, const char *name, uint32_t *handle,
                              uint32_t *access) {
-    (void)env;
     if (!g_sdk || !name || !handle || !access) return 13;
+    if (!_valid_out_ptr(env, handle, sizeof(*handle)) ||
+        !_valid_out_ptr(env, access, sizeof(*access)))
+        return 13;
     const char *access_text = NULL;
     const char *err = edge_app_point_resolve(g_sdk, name, handle, &access_text);
     if (err) return error_index(err);
@@ -60,8 +71,11 @@ static int abi_point_resolve(wasm_exec_env_t env, const char *name, uint32_t *ha
 
 static int abi_point_read(wasm_exec_env_t env, uint32_t handle, double *value, uint32_t *quality,
                           uint64_t *source_ts) {
-    (void)env;
     if (!g_sdk || !value || !quality || !source_ts) return 13;
+    if (!_valid_out_ptr(env, value, sizeof(*value)) ||
+        !_valid_out_ptr(env, quality, sizeof(*quality)) ||
+        !_valid_out_ptr(env, source_ts, sizeof(*source_ts)))
+        return 13;
     edge_app_sample_t sample;
     memset(&sample, 0, sizeof(sample));
     const char *err = edge_app_point_read(g_sdk, handle, &sample);
@@ -83,8 +97,8 @@ static int abi_point_read(wasm_exec_env_t env, uint32_t handle, double *value, u
 static int abi_point_subscribe(wasm_exec_env_t env, uint32_t handle, double deadband,
                                uint32_t min_interval_ms, uint32_t max_interval_ms,
                                uint32_t *subscription) {
-    (void)env;
     if (!g_sdk || !subscription || !g_has_event_export) return 13;
+    if (!_valid_out_ptr(env, subscription, sizeof(*subscription))) return 13;
     const char *err = edge_app_point_subscribe(g_sdk, handle, deadband, min_interval_ms,
                                                max_interval_ms, subscription);
     return err ? error_index(err) : 0;
@@ -142,13 +156,13 @@ static int abi_setting_watch(wasm_exec_env_t env) {
 }
 
 static NativeSymbol kSymbols[] = {
-    {"point_resolve", abi_point_resolve, "(***)i", NULL},
+    {"point_resolve", abi_point_resolve, "($**)i", NULL},
     {"point_read", abi_point_read, "(i***)i", NULL},
     {"point_subscribe", abi_point_subscribe, "(iFii*)i", NULL},
     {"point_publish", abi_point_publish, "(iFiI)i", NULL},
-    {"app_log", abi_log, "(i*)", NULL},
+    {"app_log", abi_log, "(i$)", NULL},
     {"app_now", abi_now, "()I", NULL},
-    {"setting_get", abi_setting_get, "(*i*i)i", NULL},
+    {"setting_get", abi_setting_get, "(*~*~)i", NULL},
     {"setting_watch", abi_setting_watch, "()i", NULL},
 };
 
@@ -295,13 +309,8 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);
     if (app_host_install_no_exec_filter() != 0) {
-        const char *allow_degraded = getenv("EDGEC_APP_HOST_ALLOW_DEGRADED");
-        if (!allow_degraded || strcmp(allow_degraded, "1") != 0) {
-            fprintf(stderr, "app-host: failed to install no-exec filter: %s\n", strerror(errno));
-            return EXIT_FAILURE;
-        }
-        fprintf(stderr, "app-host: no-exec seccomp filter unavailable (degraded): %s\n",
-                strerror(errno));
+        fprintf(stderr, "app-host: failed to install no-exec filter: %s\n", strerror(errno));
+        return EXIT_FAILURE;
     }
 
     const char *wasm_path = NULL;
