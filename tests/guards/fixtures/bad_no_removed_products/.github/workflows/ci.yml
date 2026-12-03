@@ -1,0 +1,5 @@
+jobs:
+  e2e:
+    strategy:
+      matrix:
+        product: [iems, dcu, smartbox]
