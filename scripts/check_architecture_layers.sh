@@ -106,12 +106,12 @@ for d in "${PROTECTED_DRIVERS[@]}"; do
     fi
 done
 
-# 7. modules 目录公共头文件严禁包含产品前缀 (dcu_*, iems_*, smartbox_*) 污染 (Issue #402)
+# 7. modules 目录公共头文件严禁包含产品前缀 (dcu_*, iems_*) 污染 (Issue #402)
 echo "  [7/12] Checking modules/ public headers for product namespace contamination..."
 for h in "${REPO_ROOT}"/modules/*/include/*.h; do
     [ -f "$h" ] || continue
     base=$(basename "$h")
-    if [[ "$base" =~ ^(dcu_|iems_|smartbox_) ]]; then
+    if [[ "$base" =~ ^(dcu_|iems_) ]]; then
         echo "    ❌ VIOLATION: Product-prefixed header $base found in modules public API (${h})"
         VIOLATIONS=$((VIOLATIONS + 1))
     fi

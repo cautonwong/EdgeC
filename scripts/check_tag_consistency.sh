@@ -43,19 +43,6 @@ validate_product_tags() {
     fi
 }
 
-# SmartBox: 标签覆盖校验（SmartBox C <= Go 聚合全量）
-SMARTBOX_C="${PROJECT_ROOT}/build/products/smart_box/generated/contracts.c"
-SMARTBOX_C_COUNT=$(get_c_tag_count "$SMARTBOX_C")
-if [ "$SMARTBOX_C_COUNT" -gt 0 ] && [ "$GO_COUNT" -gt 0 ]; then
-    if [ "$SMARTBOX_C_COUNT" -le "$GO_COUNT" ]; then
-        echo "  ✅ SmartBox: C=$SMARTBOX_C_COUNT (≤ Go=$GO_COUNT, 契约覆盖合规)"
-    else
-        echo "  ❌ SmartBox OVERFLOW: contracts.c has $SMARTBOX_C_COUNT > Go=$GO_COUNT"
-        ERRORS=$((ERRORS + 1))
-    fi
-    validate_product_tags "SmartBox" "$SMARTBOX_C"
-fi
-
 # IEMS: 只上报（IEMS 标签集是子集，允许少于 Go 全量）
 IEMS_C="${PROJECT_ROOT}/build/products/iems/generated/contracts.c"
 IEMS_C_COUNT=$(get_c_tag_count "$IEMS_C")

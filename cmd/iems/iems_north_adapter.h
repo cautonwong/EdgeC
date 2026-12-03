@@ -47,7 +47,7 @@ extern "C" {
  * （NULL/空）或不等即拒绝，回 `ack.0=0`，不解析点位、不提交。同一 id 在 60 s
  * TTL 内重复投递只回 accepted、不再提交；重复帧回放首次提交的 accepted 结果。
  * 拒绝与重复分别计入 ctx->downlink_rejected / downlink_duplicates。旧 `{p,v}` 帧
- * 没有身份，默认拒绝；SmartBox/DCU 仍用旧解码器，不受影响。
+ * 没有身份，默认拒绝；DCU 仍用旧解码器，不受影响。
  *
  * PCS_CONTROL（c20）：auto 下北向/远程 8005 下行由 iems_node_apply_pcs_command
  * 以 IEMS_WRITE_DENIED_NOT_OWNER 拒绝并计数，不再进安全梯；8005 执行写只归
