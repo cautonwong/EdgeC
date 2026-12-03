@@ -1,319 +1,153 @@
-# EdgeC 终态（ENDSTATE）
+# EdgeC 终态宪章 (ENDSTATE v2.3)
 
-- 版本：v1.3（2026-12-03），范围与裁决不变；v1.1 把“终态应该是什么”与“当前距离”分开并补全完成定义与非目标；v1.2 补入各计划已锁定但漏写的判据，列出计划漂移回写项，并关闭 DEC-08；v1.3 记下 uv.h 终态收紧到只允许 `cmd/`，清债放下一阶段。
-- 基线：2026-12-02 合入本文前的本地 `main@9302c588`（tree 5877）；§6 与 Appendix A 的数字是当时快照，不是终态定义。
-- 最近全量证据：2026-12-02T02:50Z 窗口，head `9302c588`：ctest/ASAN/UBSAN 445/445、mutation 65/65、arch rc=0、e2e/strict formal/SBOM/Go/coverage/acceptance 全绿；TSAN 仅 WSL 环境限制（48 条 mapping、0 race），auditor VERIFIED。
-- 文档地位：本文件是**终态范围、裁决、验收判据、当前距离**的唯一真理，与 `AGENTS.md` 同级必读。`AGENTS.md` 承载协作规则；`docs/architecture/` 描述结构与实现；两者不重复终态内容。`09-architecture-refactor-proposal.md`、DCU 生产计划、IEMS 迁移计划、distribution-terminal 草案、IEMS 执行路线、TASK-POOL 都是执行计划/领域输入/证据，冲突时一律以本文件为准；冲突需按 §11 回写 repo 文档。实现证据仍以 `docs/evidence/`、`.audit/`、test-platform 报告为准。
-- 执行路线：IEMS 见工作区 `/home/power/worktrees/migration/IEMS-V3-MIGRATION-ROUTE-2026-12-02.md`，只细化执行、不另立终态。
+- 版本: v2.3 (2026-12-03)，以静态架构宪章形式锁定终态范围、六层目录模型、七大承重墙、双运行时家族、已决架构裁决与可证伪完成判据。
+- 文档地位: 本文件是终态范围、架构裁决与完成判据的唯一仓库级真理，与 [AGENTS.md](AGENTS.md) 同级必读。[AGENTS.md](AGENTS.md) 承载协作与验证规则，[docs/architecture/README.md](docs/architecture/README.md) 描述当前实现，执行计划与证据目录不得另立终态。
+- 仓库自包含铁律: 本文件严禁引用仓外本地绝对路径，严禁手工填写易变快照数字；动态测试计数、覆盖率与债务余量由 CI 自动生成的 `status.json` 看板汇报（目标态）。
+
+## 权威终态蓝图 (可编辑 SVG)
+
+### 图 1: 静态六层架构、七大承重墙与零侵入扩展
+
+![EdgeC 终态架构蓝图 v2.3](docs/architecture/diagrams/edgec_endstate_01_architecture_blueprint_editable.svg)
+
+源文件: [edgec_endstate_01_architecture_blueprint_editable.svg](docs/architecture/diagrams/edgec_endstate_01_architecture_blueprint_editable.svg)
+
+### 图 2A: 工业能源运行时全景 (Profile A)
+
+![EdgeC 工业能源运行时全景 Profile A v2.3](docs/architecture/diagrams/edgec_endstate_02_runtime_data_security_editable.svg)
+
+源文件: [edgec_endstate_02_runtime_data_security_editable.svg](docs/architecture/diagrams/edgec_endstate_02_runtime_data_security_editable.svg)
+
+### 图 2B: 具身机器人运控与安全底座 (Profile B · 独立立项)
+
+![EdgeC 具身机器人运控与安全底座 Profile B v2.3](docs/architecture/diagrams/edgec_endstate_02b_robotics_runtime_editable.svg)
+
+源文件: [edgec_endstate_02b_robotics_runtime_editable.svg](docs/architecture/diagrams/edgec_endstate_02b_robotics_runtime_editable.svg)
+
+### 图 3: 全自动可信交付流水线与单源治理体系
+
+![EdgeC 全自动可信交付流水线与单源治理体系 v2.3](docs/architecture/diagrams/edgec_endstate_03_trusted_delivery_verification_editable.svg)
+
+源文件: [edgec_endstate_03_trusted_delivery_verification_editable.svg](docs/architecture/diagrams/edgec_endstate_03_trusted_delivery_verification_editable.svg)
+
+---
 
 ## 0. 执行摘要
 
-EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复用组件/端口架构上完成产品化，而不是继续扩展现有两个组合根：
+EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.yaml` 裁剪驱动两类严格隔离的独立运行时家族:
 
-- DCU：DL/T 698.45 从站全类全 OI 真实闭环 + 采集/控制/事件/上报/安全 + P6 发布证据。
-- IEMS：v3 全上下文迁移，G0–G5 整机切换与回滚，test-platform 对 v3 做迁移前后一致性对比。
-- FTU/DTU：独立 `cmd/ftu`/`cmd/dtu`，完整四遥/SOE/104/定值/SBO/录波/故障/FA/重合闸；IEC 61850 MMS+GOOSE 进核心，SV 可选；硬件/EMC 证据。
-- 应用平台：四产品 app host，产品静态剖面 + ACL resolver + app-manager 注册表 + ABI/RPC；小遥测走产品 point store，DataHub 只传波形/录波/大对象。
-- 架构：一产品一组合根、foundation 纯、端口/适配器、一个点模型、一条控制路径、一个 API/端口契约、`<uv.h>` 边界可执行；test-platform 是唯一验收入口；硬件/HIL 与外部型式试验算发布证据。
-- west 多仓延后，不进入本次终态；组件仍按 module/component.meta 管理。
+1. **Profile A · 工业能源监督型运行时 (10-100 ms 监督面 + 可选 RT 保护平面):**
+   - **DCU (台区智能融合终端):** 声明式单源 DL/T 698.45 对象表与 ACL、采集/控制/事件/上报/SnF、真实 ESAM 安全、应用平台必选与 P6 证据。
+   - **IEMS (工商业储能 / 微电网 / 车外超充换电站):** 分两阶段交付: `IEMS-R1` 按标准站点剖面与规格权威完成 v3 业务切换与回滚演练（与点位改造、应用平台解绑）；`IEMS-R2` 补齐完整应用平台与长尾模板。
+   - **FTU / DTU (配电自动化终端):** 共享参数化 `domain/dist_terminal` 核心与薄产品剖面（目标态），不复制两套组合根；EdgeC 负责 104 多主站、61850 MMS、定值区、SnF 与集中型 FA；硬实时保护、高频录波、1 ms 硬件 SOE、就地 FA、重合闸与 IEC 61850 GOOSE (<=3 ms) 物理隔离在独立 RT 协处理器平面，经 `rt_terminal_port_t` 交互。FTU 明确豁免应用平台，DTU 可选。
+2. **Profile B · 具身机器人运控与安全底座 (独立立项运行时，目标态):**
+   - 复用图 1 七大承重墙、`foundation/` 纯库、图 3 可信验证流水线，以及升级后的 `memfd` / `DMA-BUF` / `CycloneDDS` 零拷贝机制 (`components/zc_bus`)。
+   - 将硬实时运控核升格为一等公民: 10-20 kHz EtherCAT DC / CAN-FD 关节驱动 + 500 Hz-1 kHz `PREEMPT_RT`/RTOS 确定性运控核 (`domain/robotics_wbc`) + 独立硬件安全岛 MCU/STO (<5 ms，ISO 13849 PL d-e / SIL 2-3)。
+   - 上层原生开放 ROS 2 / C++20 / Python 桥接 VLA 算法层，明确不混入 `libuv` 监督环、标量 `point_store`、SQLite、Go `edge-webd` 或 WAMR 应用商店。
 
-**距离判断**：完整终态约完成 **1/5–1/4**。工程护栏（445 测试、65 mutation、formal 子集、6h 窗口）强；产品闭环、四产品壳、FTU/DTU 完整产品化、DataHub→产品 store 迁移、v3 对照、硬件证据是主要缺口。IEMS 的执行路线见 `IEMS-V3-MIGRATION-ROUTE-2026-12-02.md`（G0–G5 + 真实双跑/覆盖率/回滚门）。
+---
 
-## 1. 术语与范围
+## 1. 七大承重墙 (Seven Load-Bearing Walls)
 
-| 术语 | 定义 |
-|---|---|
-| 四产品 | DCU、IEMS、FTU、DTU 四个独立产品壳/发布物；SmartBox 移出终态。FTU/DTU 不共用 `cmd/dist_terminal` 壳。 |
-| L0–L5 | 事实源/架构/产品线/迁移/应用平台/产品集合六层验收；见 §2。 |
-| 产品 point store | 每产品自有的最新值表：handle、type、value、quality、source_ts、server_ts、seq、owner、stale；小遥测唯一真相，不是全局 DataHub。 |
-| ACL resolver | 产品 ACL 内的共享 C 库：把 `product.<product>.<name>` / `app.<id>.<point>` 解析为原生 handle，校验类型/单位/版本/授权；产品进程是最终强制点。 |
-| app-manager | 产品进程内模块：注册表唯一写者，负责安装/批准/启停/升级/回滚/grant/slot/snapshot/generation。 |
-| DataHub | 终态只做 bulk：ring、DDS/MQTT、进程内 REF/BATCH、显式 publish；不拥有名字/授权/最新值。 |
-| test-platform | `/home/edge/test-platform`，产品无关验收平台；pin `acceptance/testplatform.sha`，四档结论；终态唯一验收入口。 |
-| HIL/型式试验 | 硬件在环/台架证据 + 外部实验室 EMC/宽温/振动/IP/介电/功耗报告；不是 CI。 |
-| spec | 五栏：业务规则/不变量/可观测输出/验收判据/非目标；issue 与任务池强制字段。 |
+以下七条铁律由编译器、链接器与 G1 结构门禁在 CI 永久强制:
 
-## 2. 终态分层与判据
+1. **不透明聚合根:** 聚合结构体藏入 `.c`，公开 `.h` 仅暴露前置声明句柄与纯 POD 值对象；命令入口原子维护不变量，禁止贫血 Setter 与子实体指针逃逸。
+2. **全资源 User Alloc:** 内存 (Allocator/调用方缓冲)、fd、socket、设备节点、SHM、线程、定时器与子进程全由组合根 (`targets/`) 创建并注入；启动期有界分配，热路径零堆分配；`domain/` 与 `components/` 严禁私自调用 `malloc`/`open`/`socket`/`pthread_create`。
+3. **消费者定义端口:** 业务与组件端口头归属消费者自身 `include/`，`infra/` 向上 include 实现依赖反转；`foundation/` 严禁堆放业务端口，只保留极简系统原语 (`allocator`/`clock`/`log`/`crypto_ops`)。
+4. **零可变全局与零跨域串扰:** `domain/`、`components/`、`foundation/`、`infra/` 零可变全局状态，组件全可重入；`nm` 二进制符号门禁保证各产品镜像零跨域死符号。
+5. **实时与安全分级隔离:** 工业监督面 (10-100 ms)、RT 运控/保护面 (1-20 kHz / GOOSE <3 ms) 与安全岛 STO 物理隔离，绝不混跑。
+6. **按场景选型最小权限运行面:** 工业侧 C 产品主进程非 root 运行且仅暴露本地 UDS RPC，网络 HTTP/TLS/AuthN/CSRF/WebUI 独占归属单一非 root Go `edge-webd`；机器人侧走零拷贝 DMA-BUF/DDS + ROS 2 开放桥，绝不强塞工业管理面。
+7. **声明式产品配方:** `products/<p>/product.yaml` 决定单产品构建、链接与单元测试闭包（目标态）；新工程师可在 30 分钟内单产品独立构建并跑通全部单元测试。
 
-§2 到 §5 的正文描述终态；标“当前距离”的内容只用于判断离终态多远，不是终态定义。终态以 §2.1 的完成定义收口。
+---
 
-| 层 | 终态（完成时仓库是什么样） | 单一判据（怎么证明） | 当前距离（快照 9302c588） |
+## 2. 六层目录与依赖铁律 (目标态)
+
+依赖方向严格单向: `targets -> components -> domain <- infra`，全层依赖零外部依赖的 `foundation`。
+
+| 层 | 目标态落位 | 职责与变化频率 | 硬边界约束 |
 |---|---|---|---|
-| L0 事实源 | 文档/计数/ADR/产品决策单一真相；旧稿标 Superseded | 09 §10.2/§10.5/§10.6 + D-26/28/37/38/39/40 | 阶段 0 文档侧未达成：三套测试计数、ADR 缺 0006/两个 0011、CONTEXT/CONTEXT-MAP/02/ROADMAP 旧模型、00 基线过期 |
-| L1 架构 | 一产品一组合根；main.c≤150；组合根预算 3681/73 只降不升；三套 map_fn 消失；无 `idx=tag_id`；698 计数单源；raw_io 退出控制；一个 envelope；REST 认证；`<uv.h>` 边界可执行 | 09 §2/§4/§6/§10；ARCH-UV-01 | 阶段 0 代码侧部分；阶段 1 部分；阶段 2/3 未达成；阶段 4 决策已定但实现未做；阶段 5/6 部分；实测预算 3688/75（高于 09 基线） |
-| L2a DCU | 26 类、514 OI 目录、155 对象行、150 ACL、11 Class8 参数；GET/SET/ACTION/Record/Report 五路径；S1–S18；§7.7 12 条；P6 报告；P99/24h soak/安全 | DCU 计划 §7.7/§8 | P6 未开始；S1/S5/S10/S13/S14/S15/S18 与 Report 执行面缺；继电器/DO、10 类 producer、24h soak、安全套件缺 |
-| L2b FTU/DTU | 独立壳；四遥/SOE/104/定值/SBO/录波/故障/FA/重合闸；IEC 61850 MMS+GOOSE（SV 可选）；就地 FA；硬件/EMC | distribution-terminal + terminal-common-components + 本文件 | 0–5%：`cmd/ftu`/`cmd/dtu` 与 edge_event/fault/fa/capture/pq/acq/control/paramset/time 均不存在；无 61850/GOOSE；无台架/型式试验 |
-| L3 IEMS | 全 v3 上下文；424 点名映射；G0–G5；整机切换不启动 v3；回滚演练 | IEMS 迁移计划 §1/§6 | G0 受阻（模板/台架/424）；G1–G5 未验证；W1 A1/C1/D2 已合；104 单客户端/无对时，OPC UA 缺 |
-| L4 应用平台 | 四产品 app host；34 条 P0；注册表事务/Grant/ABI/沙箱/升级回滚；产品 point store + ACL resolver；HTTP 管理面收口 | app-platform 05/10/11/12；ADR-0012 | 仅 IEMS 部分接通；DCU/FTU/DTU 无 app host；值仍走 DataHub shadow；无产品剖面/resolver；app 点不可订阅；grant generation 缺 |
-| L5 产品集合 | DCU+IEMS+FTU+DTU 四独立壳；SmartBox 移出 | operator 2026-12-02 | 已锁定；壳与发布物未建 |
+| **产品清单** | `products/<p>/product.yaml`（目标态） | 纯声明式裁剪 domain / components / infra 与运行时开关 | 零业务代码 |
+| **薄组合根与高频映射** | `targets/<p>/`（目标态，`app/`、`mappings/`、`systemd/`） | 独占资源创建注入 (`main <= 100` 行)、单一 `config_load()`、协议 ID 映射表 (698 OI / 104 IOA / Modbus 寄存器)、静态 `product_profile_t` | 吸收高频产品/站点差异，保护 `domain/` 不震荡；零 `getenv()` 散落 |
+| **通用技术组件** | `components/`（目标态） | 跨产品可复用技术机制 (HOW): `acq`、`edge_io`、`northbound`、`event`/`time`/`control`/`paramset` 与按需勾选数据面 (`point_store`、`stream_ring`、`zc_bus`) | 零业务不变量、零公开 `<uv.h>`、自持技术端口头 |
+| **纯净领域核心** | `domain/`（目标态） | 低频稳定的物理与安全不变量 (WHAT): `common/`、`dcu_grid/`、`iems_ess/`、`dist_terminal/`、`app_governance/`、`robotics_wbc/` | 零 `libuv`、零 `SQLite`、零 `zlog`、零协议 ID、自持业务端口头 |
+| **基础设施实现** | `infra/`（目标态，合并原 `adapters/` 与 `edge_infra*`） | 操作系统、驱动与外部栈实现: `platform/`、`uds_rpc/`、`drivers/`、`storage/`、`crypto/`、`dds_shm/`、`rt_safety_hw/`、`ros2_bridge/` | 向上 include 消费者端口实现 DIP；**唯一允许私有 `.c` 包含 `<uv.h>` 的层** |
+| **纯净基础库** | `foundation/` | 零三方依赖纯 C11 基座: `types/error`、`net_buf`、`codec` 线缆纯字节编解码、4 个系统原语 (`allocator`/`clock`/`log`/`crypto_ops`) | `nm -u` 零 `uv_*` 与 `zlog_*`；严禁存放业务端口头 |
 
-**一句话**：L0 单一事实源 → L1 架构收尾 → L2a/L2b/L3 三产品线可发布 → L4 四产品应用平台 P0 → L5 四产品范围固定。每层用“命令 + 产物 + 独立 verifier”结账。
+---
 
-### 2.1 终态完成定义
+## 3. 核心架构契约
 
-仓库到达终态，必须同时满足以下六条；缺一条只能算进行中。
+### 3.1 工业数据面 (Profile A: 一次收敛，取消六阶段双写)
 
-1. 四产品各自在目标硬件上由 test-platform 跑出 clean（0 failed / 0 invalid / 0 incomplete），验收矩阵全部 PASS；确需豁免的必须有 operator 书面记录。
-2. L0–L5 每一层的单一判据都有“命令 + 产物 + 独立 verifier”三方证据；文档中的计数由脚本生成，旧稿全部标 Superseded。
-3. 架构约束由守卫强制并在 CI 与本地 self-test 双跑：一产品一组合根、foundation 纯、端口/适配器、一个点模型、一条控制路径、一个 envelope、`<uv.h>` 边界。
-4. IEMS 完成整机切换与回滚演练，v3 不再启动；FTU/DTU 完成 HIL 与型式试验；DCU 完成 P6 与安全套件；应用平台四产品 P0 逐条通过。
-5. 仓库没有未吊销的私钥，没有未溯源的预编译二进制；SBOM、许可证、发布包、升级与回滚包齐全；构建可复现。
-6. §7 的未决 DEC 全部关闭或有 operator 书面风险接受；§9 的已知冲突全部消除或有期限的接受记录。
-7. 新工程师能在 30 分钟内只构建并启动一个产品；质量门禁覆盖产品实际运行的代码；Go/C ABI 只有一个来源并有跨语言测试。
+- **`components/point_store`（目标态）:** 纯进程内调用方分配的 64 字节缓存行对齐 POD 最新值表（`_Static_assert(sizeof(point_slot_t) == 64)`，零指针），含 `handle`、`owner_id`、`source_ts_ns`、`server_ts_ns` (`CLOCK_MONOTONIC`)、`seq`、`stale_after_ms`、`type`/`quality`/`flags`、`value union` 与防伪共享填充。索引严格分段 (`[0, product_count)` 静态产品区 + `[app_base, app_base+4096)` 应用区)，彻底删除 `idx = tag_id` 回退与写锁内同步回调。WAL 与快照直接绑定已提交槽位。
+- **`components/stream_ring`（目标态）:** 独立事件、录波与批流环。跨进程 POD 环与进程内零拷贝批流 (`local_batch_t`) 使用不同 C 类型，编译期拒绝裸指针跨进程。
+- **`acl_resolver`（目标态）:** 共享 C 库读静态 `product_profile_t` (`product@major`) 与注册表快照，统一解析 `product.<p>.<name>` 与 `app.<id>.<point>` 为 `(handle, grant_generation)`。历史数据永按 `(app_id, point_name, contract_version)` 建键，不绑槽位。
+- **彻底删除:** 废除全局契约编译器、`contract_registry`、`datahub_mqtt`（MQTT 归属推送型北向）、`datahub_router` 静默吞错路由器，以及 Go 侧对 C 共享内存的跨语言直接映射。
 
-### 2.2 非目标
+### 3.2 管理面、权限反转与生产 Linux 运维
 
-- SmartBox 移出终态；`cmd/dist_terminal` 草案作废。
-- west 不拆仓；组件仍按 module/component.meta 管理。
-- FTU/DTU 的 SV 为可选变体；IEC 61850 不自研，采用商用栈或商业许可。
-- HIL/EMC/型式试验不进 CI，作为发布证据。
-- 合成输入不得标 `Verified`；真实输入缺失时保持 `BLOCKED`。
-- DataHub 不做名字、授权或最新值的真相；小遥测只走产品 point store。
-- 不保留全局 Contract Compiler / TagID 旧模型。
+- **单一管理面:** C 产品进程严禁直接绑定网络 HTTP/HTTPS 端口，仅暴露本地版本化 UDS RPC (`umask(0177)` 先于 `bind` + `SO_PEERCRED` 校验 UID + 唯一错误结构 `{code, message, details, request_id}`)。
+- **单一 Go `edge-webd`（目标态）:** 取代全部遗留 Go 网关与 C REST，独占 TLS 1.3、认证/RBAC、CSRF、静态 WebUI 与 WebSocket 实时推送，一切查询/变更经 UDS 代理，严禁触碰 `/dev/shm` 或 SQLite。Playwright E2E 直连真实 `edge-webd` 与产品进程。
+- **权限反转:** 产品 C 进程全部以非 root 专用用户运行在 `systemd` 沙箱下 (`NoNewPrivileges=yes`、`ProtectSystem=strict`、cgroup 限额、`Type=notify`、`WatchdogSec`、`SIGTERM` 有序刷盘)。`edgeos-launcher` 改为极小受限独立辅助服务（或 `systemd` transient unit），仅受理授权产品 UID 的已验签 `.eapp` 启动请求。
+- **编译加固与真加密:** Release 强制 `-fstack-protector-strong`、`-D_FORTIFY_SOURCE=2`、`-fPIE -pie`、`-Wl,-z,relro,-z,now`，由 CI `readelf` 门禁验真。全部加密/验签统一走 `infra/crypto` (OpenSSL/PSA + 硬件 ESAM)，消灭明文 `app_secret`、XOR 假加密、全零 DLMS IV 与子串 License 校验。
+- **两层 OTA 与时钟免疫:** OS 固件 A/B 分区回滚归属 BSP/镜像层（EdgeC 自检健康后触发标记钩子）；应用与配置位于独立数据分区，原子写入 `temp -> fsync -> rename -> dir fsync`；全部内部超时与 `app_now` 强制 `CLOCK_MONOTONIC`。
 
-### 2.3 运维终态
+### 3.3 应用平台契约 (IEMS + DCU 必选，DTU 可选，FTU 豁免)
 
-- 四产品都有状态行、结构化日志、健康/指标端点和看门狗；升级失败自动回滚；掉电后配置与数据可恢复。
-- 现场配置由唯一 schema 校验，非法配置在启动期拒绝并报出；配置变更可审计，运行期不静默改写已跟踪文件。
+- **单一 WASM 运行时:** 全仓只保留每应用一独立 OS 进程的 `cmd/app-host`（删除进程内第二套 WASM 栈），配合 `MS_REC | MS_RDONLY` 递归只读根与无降级后门的 no-exec seccomp，实现真 OS 进程隔离。
+- **单一原子事务与内存授权缓存:** 注册表、`app_points` 与 `app_grant(app_id, capability, scope)` 同处一个 `BEGIN IMMEDIATE` SQLite 事务；热路径 IPC 读/发校验内存 `grant_generation` 缓存，零同步查库。v1 明确不支持跨应用点位订阅。
+- **WIT 单源生成:** `sdk/c/edge_app_sdk.h` 由 `sdk/wit/app.v1.wit` 自动生成，CI 对比生成字节流拦截手工篡改。
 
-## 3. 四产品终态与验收矩阵
+### 3.4 具身机器人数据面与实时契约 (Profile B · 独立立项，目标态)
 
-### 3.1 DCU
+- **`components/zc_bus`:** 升级既有 `memfd` 无锁环与 `CycloneDDS` 为 64B `zc_frame_desc_t` 描述符 + `DMA-BUF`/`memfd` 预分配缓冲池，跨进程严禁传裸 `void *` 指针，支持 Latest-Wins 防慢推理反压实时核。
+- **`domain/robotics_wbc`:** 纯 C11 动力学与力矩/位置/速度安全包络 + Fail-Safe 状态机 (`TRACKING -> VLA_TIMEOUT_DECEL -> DAMPING_SAFE -> BRAKE_LOCKED`)。
+- **隔离安全岛:** 独立安全 MCU 掌管双通道 STO 硬线急停 (<5 ms)，与 Linux/GPU 物理隔离。
 
-- 对象/ACL：26 类全部有真实 GET/SET/ACTION/Record/Report 路径；对象表 155 行、ACL 150、Class8 11；目录 26 类/514 OI（513 为旧计划口径，DEC-08 冻结）。
-- 五路径：GET（单/NormalList/Record）、SET、ACTION、Record、REPORT（含 SnF）。
-- 控制：129/130/131 选择-执行、真实继电器 OAD→表/DO、响应校验、fail-closed。
-- 生产来源：Class 5/11/12/17/18/19/21/23/25/26 每类真实 producer 或产品书面接受 DAR 5；Class 14/15/16/2 有 sink。
-- 验收：S1–S18 全绿；§7.7 **12 条**（D6-10 写“11 条”是笔误）逐条命令+结果，含 79 行 OCR 冲突归零、A-XDR 结构路径/标量回退、从站端口 ADR 与 104/Modbus 回归、掉电/库损坏/时钟跳变证据、文档同步清单；P6 `docs/evidence/DCU-P6/summary.md`；4096 表 P99；24h soak；未授权/重放/MAC/闭锁安全套件。
-- 发布物：DCU 安装/升级/回滚包、SBOM、许可证、P6 报告与安全套件证据随版本归档。
+---
 
-### 3.2 IEMS
+## 4. 终态完成定义 (Definition of Done)
 
-- 完成谓词：每个 v3 限界上下文在 EdgeC 有实现；**规格是期望值权威，v3 轨迹只补规格未规定的细节**；录制轨迹点位/告警/命令一致；全矩阵与守卫通过；每能力 old/shadow/new 覆盖率 100%、shadow 差异 0、控制命令单执行；目标台架整机切换不启动 v3、回滚演练通过。
-- 终态：v3 退役；迁移前后的行为差异全部有规格依据或 `V3-DIVERGENCES.md` 记录。
-- G0：P0-01..06 全验证；执行细化为 `IEMS-G0-INPUTS`（INPUTS.md + 424 点名豁免）与 `IEMS-G0-TRACE`（trace v2：input/expected 分离 + 两跑噪声 + 只增不减）。
-- G1–G5：地基、试点对拍、设备与北向、业务与平台、整机切换。G1 门加入 `IEMS-G2-ORACLE`（真实 v3 双跑 + 5 个种错 target 全红）与 `DEC-18`（规格权威 ADR）；G2 加入 `IEMS-G2-TRAPS`/`IEMS-G2-DRIFT`；G5 加入 `IEMS-G5-SWITCH`（覆盖率/审计/回滚）。
-- 验收：test-platform `acceptance/iems`（16 任务/28 case）+ v3 对照（见 §5）；G0–G5 台账；整机切换 runbook。执行路线：`/home/power/worktrees/migration/IEMS-V3-MIGRATION-ROUTE-2026-12-02.md`。
-- 精度与门禁：float 按字段、int 按位精确比较；G1 有两条正控（真实双跑 + 种错 target 全红）；G5 切换有一键 kill-switch；证据用 `claim.yaml` schema 归档。
+仓库到达终态，必须同时满足以下七条可证伪判据:
 
-### 3.3 FTU / DTU（完整产品化）
+1. **单产品独立构建与测试:** `-DEDGEC_PRODUCT=<p>` 对每个活跃产品仅构建该产品最小闭包并跑通其单元测试；`nm` 符号门禁证明零跨域死符号，Release 二进制全部通过 PIE/RELRO/Fortify 加固检查。
+2. **七堵墙 G1 门禁全绿:** CMake `PRIVATE` 依赖隔离、`foundation/` 零 `uv`/`zlog`/业务端口、`public-structs` 不透明、`mutable-globals` 零白名单、`caller-alloc` 禁私自 `malloc/open/socket/thread`、`port-bindings` 组合根唯一绑定全部自动拦截并过正反自测。
+3. **验证金字塔诚实闭环:** 100% 第一方 `.c`（含 `foundation/`）开启覆盖率插桩并汇报产品可达覆盖率；原生 Linux CI 跑满 ASan/UBSan/TSan + 60s LibFuzzer；`formal --strict` (CBMC + TLA+ + 负例) 在 PR 与 `main` 同等强制；变异守卫覆盖安全 #618、控制回执与 ACL 拒绝。
+4. **产品验收 clean:** DCU、IEMS-R1、FTU/DTU 与应用平台 (IEMS + DCU) 各自通过 `test-platform` 验收矩阵（合成运行仅标 `Tested (synthetic)`，真机 + SHA256 方可标 `Verified`）；Playwright E2E 直连真实 `edge-webd` 与产品进程通过。
+5. **运维与供应链安全:** 零未吊销私钥入库，零未溯源预编译二进制，发布签名走外部 KMS，SBOM 与 A/B + `.eapp` 升级回滚包齐全，非 root `systemd` 单元通过安全校验。
+6. **单源文档与自动看板:** `ENDSTATE.md` 零仓外路径、零手工快照数字；`docs/adr/` 编号清晰且有索引；CI 自动产出 `status.json` 看板；`check_doc_references.py` 覆盖核心文档且用符号校验替代行号哈希。
+7. **已锁定决策无活冲突:** §5 已锁定决策与仓库代码、ADR、领域计划完全对齐，旧稿全部标 `Superseded`。
 
-- 独立壳：`cmd/ftu`、`cmd/dtu`；共享 `TERM-DOMAIN`、edge_acq/event/time/control/capture/pq/fault/fa/aux/paramset、iec104_transport。
-- 能力：四遥、SOE、104 多客户端/对时/SBO、定值区/成组切换/审计、录波（故障前后窗口）、故障检测、FA（集中执行端+就地）、重合闸、宽温/EMC/硬件 IO。
-- IEC 61850：MMS 核心（报告/控制/定值）、GOOSE 核心（联闭锁/跳闸、T0/T1、VLAN/优先级）；SV 可选变体（IEEE1588/合并单元）；商用栈或 libiec61850 商用许可 + 电科院/KEMA 一致性认证；厂商类型只在 adapters。
-- 证据：领域单测、模拟主站/模拟 IED、HIL/台架、24h/72h、故障注入、掉电、EMC/环境型式试验报告。
-- 验收：四个命名 acceptance 任务全绿；部署手册在台架走通；WebUI 实时动态为必过项（缺一项不算完成）；覆盖率不低于目录下限。
-- 发布物：FTU/DTU 独立安装/升级/回滚包、SBOM、许可证、HIL 记录、型式试验报告、61850 一致性认证。
+---
 
-### 3.4 应用平台（四产品）
+## 5. 已锁定顶层架构裁决 (2026-12-03)
 
-- P0 34 条：核心 11–13（真实掉电/grant 事务）、17–20（ABI/import/资源/收敛）、27（逐字节隔离）；完整清单见 `05-p0-vertical-slice.md`，本文件以“每产品逐条通过”为判据。
-- 架构：产品静态剖面（`product@major`）+ ACL resolver；app-manager 注册表（名字/类型/单位/contractVersion/staleAfter/owner/slot）；app-host ABI；grant/revocation/generation；应用点只按 `(app_id, point_name, contract_version)` 建历史，不按 slot。
-- 小遥测：产品 point store 为真相；app-host 经现有 socketpair RPC；北向/UI/策略/MCP/Go 迁到产品 store；DataHub 只 bulk。
-- 不变式：运行态不进注册表；A 级合作式隔离，高风险写只走 sidecar；不引入第三执行面；v1 无设备维、app 点仅本机、北向 64 槽；P0-core→ext 不得新增功能；DCU `dcu@1` 至少含 `area.voltage.min/avg/max` 三个聚合点。
-- 切片顺序：首个垂直切片按 05 在 DCU 落地；终态判据仍是四产品逐条通过。
-- 验收：四产品各自的 app host 逐条通过 34 条 P0，证据按产品归档；没有产品只靠文档声明接通。
+| ID | 裁决内容 |
+|---|---|
+| **A1** | 两套运行时家族共享纯净底座: 工业 Profile A (DCU / IEMS / 参数化共核 FTU-DTU + RT 保护协处理器，FTU 豁免应用平台) 与具身机器人 Profile B (独立立项，1-20kHz RT + 零拷贝 DMA-BUF/DDS + 安全岛 STO + ROS 2 桥，零 Go/WAMR/SQLite)。SmartBox 永久移除。 |
+| **A2** | 取消六阶段 DataHub 双写；一次受控解冻 `edge_core` 拆分为纯进程内 64B `point_store` (删 `idx=tag_id` 与 Go SHM) + 独立 `stream_ring` (编译期类型隔离 `local_batch_t`)；删除 `datahub_mqtt`/`router`/`contract_registry`。 |
+| **A3** | `<uv.h>` 合法落位修正为: `foundation/`、全部公共头与纯 `domain/` 零 `<uv.h>` 零 `zlog`；`infra/` (原 `adapters/`) 私有 `.c` 合法允许 `<uv.h>`；禁止 `components/` 对 `libuv` 使用 `PUBLIC` 链接；不把 libuv 塞进组合根。 |
+| **A4** | 废除 C 网络 HTTP 与全部遗留 Go 网关，统一为“C 本地 UDS RPC + 单一非 root Go `edge-webd`”；产品主进程降权非 root 运行，`edgeos-launcher` 改为极小受限独立辅助服务。 |
+| **A5** | 批准 `ADR-0018`（规格是唯一期望值权威，v3 只补未规定细节，有意偏离记入 `V3-DIVERGENCES.md`）；IEMS 拆分为 `IEMS-R1`（标准站型 v3 切换，与应用平台及长尾模板解绑）与 `IEMS-R2`。 |
+| **A6** | 统一六层目录 `products/`、`targets/`、`components/`、`domain/`、`infra/`、`foundation/`；业务端口归还消费者 `include/`；全量诚实插桩覆盖率（含 `foundation/`）；用符号检查取代行号 SHA256 哈希；`ENDSTATE.md` 静态自包含，指标交由 CI 生成 `status.json`。 |
+| **A7** | 应用平台采用每应用一独立 `app-host` 进程 (真 OS 隔离)，v1 明确禁止跨应用点位订阅；IEC 61850 采用商用栈许可 (`DEC-15`) 不自研；HIL/EMC/型式试验作为发布证据不进 CI。 |
 
-## 4. 平台架构终态
+---
 
-### 4.1 组合与端口
+## 6. 非目标 (Non-Goals)
 
-- 一产品一组合根：`cmd/<product>/main.c` ≤150；组合根只装配；`product_assembly` 显式；`component_scorecard.py` 的 `composition_root_lines`/`getenv_calls` 只降不升，终态回到 09 基线 3681/73 或更低。
-- foundation 纯：不链接 zlog/libuv/数据库；端口头在 `foundation/include/`，实现全部在 adapters；opaque pointer、调用方分配、资源统一注入。
-- 一个点模型：产品静态剖面 + ACL resolver；三套 map_fn 消失或只剩薄适配器；删除 `idx=tag_id` 静默回退；app 4096 槽只是产品 store 键区。
-- 一条控制路径：`raw_io` 退出控制；控制走 `CMD_ACTION_CONTROL` + 驱动校验 + ACL；失败 fail-closed。
-- 一个 API/端口契约：一个错误 envelope；设备 REST 有身份/授权/CSRF/TLS 或明确实验面；OpenAPI 与实现一致；管理面单入口（UDS 权威 + edge-web 会话/代理）；旧全局 Contract Compiler/TagID 不回归。
+- 不保留 SmartBox、医疗康复 (`edge_health`/`rehab_companion`)、航天/医疗测试驱动 (`CCSDS`/`HL7 FHIR`)、演示目标 (`nexus_lab`) 或独立无生产者 `edge_mcp_server`。
+- 不恢复全局契约编译器或全局数字 `TagID`。
+- 不在单线程 Linux `libuv` 监督环内强行实现 IEC 61850 GOOSE、4 kHz SV、1 ms 硬件 SOE 或 1 kHz 机器人全身动力学运控。
+- 不在普通开源 Linux + libuv + SQLite + Go + WAMR 运行时上宣称车规前装 ISO 26262 ASIL 合规（车外超充/换电站属工业 IEMS 主场；车内前装需独立车规工具链与认证 OS）。
+- 不允许合成测试输入标记 `Verified`；真实输入缺失时保持 `BLOCKED` 或 `Tested (synthetic)`。
+- west 多仓拆分不在本终态范围内。
 
-### 4.2 DataHub 边界与迁移
+---
 
-- 终态 DataHub：SHM ring、DDS/MQTT bulk、进程内 REF/BATCH、显式 publish；不做名字/授权/最新值/跨进程 BATCH 指针。
-- 产品 point store：每产品最新值真相；app-host 经 RPC；北向/UI/策略/MCP/Go 逐步迁入；双时间戳（source_ts/server_ts）、quality/stale、owner/generation。
-- 迁移顺序：P0 store+dual-write → P1 只读观察面（REST/UI/CLI/MCP/事件监控）→ P2 北向/策略 → P3 app-host → P4 写路径收敛 → P5 删 shadow。
-- 风险：Go/UI mmap 零拷贝、双时间戳、app 点历史按名字、授权旁路（Go batch set/SmartBox gateway 直写 shadow）、DCU capacity 32768 < 135168、BATCH/REF 未拒绝、MQTT 从不 connect。
-- 必须先提交 ADR-0012 修订，废止“应用点值由 DataHub slot 承载”；同步 10/05/APP_PLATFORM/11。
+## 7. 变更控制
 
-### 4.3 `<uv.h>` 合法落位（ARCH-UV-01）
-
-- `foundation/include`：零 `<uv.h>`、零 uv 类型。
-- `modules/*/include`、`adapters/*/include`、`sdk`：只允许前置声明 + 指针（`typedef struct uv_loop_s uv_loop_t;`），不得内嵌 uv 结构体。
-- 终态：`<uv.h>` 只允许出现在 `cmd/` 的私有实现；`modules/`、`adapters/`、`foundation/` 一律不得 include uv.h，改用不透明 loop 端口。
-- 过渡阶段（当前守卫）：`<uv.h>` 允许在 `src/*.c`、`src/*_priv.h`、`adapters/*/src`、`cmd/*` 私有实现；`foundation` 纯库不链接 libuv/zlog。清债到零后再收紧守卫，这一步放下一阶段。
-- 守卫：当前 `check_public_uv_boundary.py` 扫描公共头 + 正反夹具 + selftest，`check_component_boundary.py` 加 uv 禁止头；下一阶段把 modules/adapters 的私有 src 也纳入“只允许 cmd/”规则，并保留 `nm` 断言 foundation 无 `uv_*` 未定义符号。
-
-### 4.4 安全与数据面
-
-- #618 P0：WAMR 签名长度/字符串校验；REST 拒连栈 UAR + Release 池边界；DLMS 真 IV/IC 抗重放；ESAM SW1/SW2；License 无默认 ENT；沙箱递归只读/0600；Go 网关 AuthN/常量时间。
-- 数据面：SQLite 单写者、任意 SQL 不进主连接；WAL/seqlock/ring 正确；GC/保留期；MQTT connect/reconnect；路由显式；BATCH/REF 入口拒绝；无全局可写状态。
-
-## 5. 验证与证据终态
-
-### 5.1 test-platform
-
-- 唯一入口：四产品、WebUI、v3 对照、HIL/台架全部由 test-platform 发现并执行；`acceptance/run.sh` 按产品发现任务；pin `acceptance/testplatform.sha`；平台修改后更新 pin。
-- 平台能力：设备/传输工厂、entry points、pytest `@case`、四档 gate（clean/failed/invalid/incomplete）、统一证据 schema 与 validator。
-- 终态任务面：DCU、IEMS、FTU、DTU、app-platform、WebUI、v3 对照、HIL 各有可执行任务；没有只靠文档或 mock 的验收。
-
-### 5.2 iems-v3 对照
-
-- 终态判据：真实 v3 双跑 oracle 可重复；每个能力 old/shadow/new 覆盖率 100%、shadow 差异 0、控制命令单执行；单轨迹回放逐条一致；DIDO/告警/命令与 v3 对齐；24h soak 在目标硬件完成。
-- 证据分级：合成输入只能标 `Tested (synthetic)`；真实输入到位且 SHA256 固定后才可标 `Verified`；`coverage.json` 的 BLOCKED 项必须是外部输入缺失，而不是产品未接线。
-- 证据归档：每条 claim 用 `claim.yaml` 记录命令、产物路径、SHA256 与结论；没有 claim 的结论按未验证处理。
-- 依赖与 parity 构建放 `/home/power/worktrees/iems-v3-deps`、`/home/power/worktrees/edgec-iems-build`，不再放 `/tmp`。
-
-### 5.3 CI/形式化/质量
-
-- 矩阵：Release/COVERAGE/ASAN/TSAN/UBSAN/Go/WebUI/acceptance；main 上 formal 非 strict（PR strict）；trimmed/arm64 不跑测试。
-- 形式化：CBMC 覆盖 dcu/iems 的核心不变量；TLA+ 覆盖 Arbiter 与后续并发组件；新增核心不变量必须同时进 manifest 与负例。
-- 动态：fuzz harness 进 CI；mutation 覆盖关键不变量；coverage floor 只升不降；guard self-test 在 CI 与合并后 main 双跑。
-- 证据：`docs/evidence/<ID>/` 统一 schema + validator；每个验收项至少有 summary 与可复跑命令；6h 窗口是操作约定，最终要由 CI 或等价调度强制。
-
-## 6. 当前距离（判断，不是工期）
-
-本节是与 §2–§5 终态对照的距离账，数字是快照，不构成终态定义。
-
-| 维度 | 当前 | 主要缺口 |
-|---|---|---|
-| 产品面 | ~15–20% | DCU 结构 70/功能 50/证据 10；IEMS ~20%；FTU/DTU 0–5%；应用平台 5–10% |
-| 数据/点位 | ~15% | DataHub 仍是中心；产品 store/ACL resolver 未建；shadow 消费者未迁 |
-| 架构 L1 | ~25% | 点模型/组合根/API/foundation/uv/控制路径未收；预算 3688/75 |
-| 安全 #618 | ~25% | P0-3/P0-2 UAF 已修；其余 P0 开 |
-| test-platform/v3 | ~15–20% | v3 x64 可跑但合成；无对照/真实轨迹；四产品/HIL/型式试验缺 |
-| 文档/治理 | ~20% | 计数/ADR/池/分支池/计划状态漂移 |
-
-**综合约 1/5–1/4。** 最大硬阻塞：FTU/DTU 完整产品化（61850/FA/硬件/EMC）、DataHub→产品 store 全消费者迁移、四产品 app host、v3 真实输入与对照、台架。
-
-### 6.1 分层距离（对应 §2）
-
-- L0：阶段 0 文档侧未达成：三套测试计数、ADR 缺 0006/两个 0011、CONTEXT/CONTEXT-MAP/02/ROADMAP 旧模型、00 基线过期。
-- L1：阶段 0 代码侧部分；阶段 1 部分；阶段 2/3 未达成；阶段 4 决策已定但实现未做；阶段 5/6 部分；实测预算 3688/75（高于 09 基线）。
-- L2a：P6 未开始；S1/S5/S10/S13/S14/S15/S18 与 Report 执行面缺；继电器/DO、10 类 producer、24h soak、安全套件缺。
-- L2b：0–5%：`cmd/ftu`/`cmd/dtu` 与 edge_event/fault/fa/capture/pq/acq/control/paramset/time 均不存在；无 61850/GOOSE；无台架/型式试验。
-- L3：G0 受阻（模板/台架/424）；G1–G5 未验证；W1 A1/C1/D2 已合；104 单客户端/无对时，OPC UA 缺。
-- L4：仅 IEMS 部分接通；DCU/FTU/DTU 无 app host；值仍走 DataHub shadow；无产品剖面/resolver；app 点不可订阅；grant generation 缺。
-- L5：已锁定；壳与发布物未建。
-
-### 6.2 架构与数据面距离（对应 §4）
-
-- 组合根预算 3688/75，高于 09 基线 3681/73。
-- uv 违例：`net_buf.h`、`datahub.h`、`edge_os_port.h`、`north_result_queue.h`、`northbound_mgr.h` 内嵌 uv；`edge_netbuf -> libuv`、`edge_log -> zlog`；产品私有头 DCU 9/IEMS 10/SmartBox 4 直接 include。
-- 安全：P0-3、P0-2 销毁 UAF 已修；P0-1/P0-2 剩余/P0-4/P0-5 开；D-11..D-15、D-31/D-32 开。
-- 数据面：DataHub 仍是中心；产品 store/ACL resolver 未建；shadow 消费者未迁。
-
-### 6.3 验证距离（对应 §5）
-
-- test-platform：gate 已实现；缺 app-platform 验收任务、FTU/DTU 任务、v3 对照、HIL；DCU 2 task/38 用例；IEMS 16 task/28 case；FTU/DTU 0；app-platform 0；WebUI 只证 mock。
-- v3：x64 tip `deb9d33`，ems_core 可跑；`p0-04A` 23 passed（独立复验 batch9-verify 23 passed，650s）、coverage 28 PASS(synthetic)/2 BLOCKED/0 Verified；5 Modbus + DLT645 读 + IEC104 + OPC UA 读写订阅历史聚合方法 + MQTT binaryFlow/mTLS + YDT/CAN test transport + 故障注入；完整 EdgeC 产品静态 30/30 + PV 9/9 + FC06；1h soak PASS，24h 在 12.63h/759 采样时按 operator 停止未完成；BLOCKED=real_inputs/edgec_dido_alarm_parity；0 项 Verified。
-- v3 四条件：1 运行体部分满足（x64 可跑，非现场基线）；2 适配器协议矩阵已跑通（合成夹具；YDT/CAN 是 test-only transport）；3 单轨迹 53/53 回放 + 完整 EdgeC 产品静态/PV/命令对拍，DIDO/告警映射仍缺；4 硬件部分（仅软件级故障注入）。
-- 形式化/动态：CBMC dcu 20 条、iems 4 条；TLA+ 仅 Arbiter；fuzz 3 个 harness 仅 seed、未进 CI；mutation 65 条；coverage floor 380/380（实际 445）；guard selftest 169 条目（08 仍写 137）；`docs/evidence/<ID>/` 无统一 schema/validator；部分只有 summary；app platform P0 证据未齐；6h 窗口是操作约定，非 CI 强制。
-
-## 7. 决策日志
-
-### 已锁定（2026-12-02）
-
-1. 四产品独立壳：DCU/IEMS/FTU/DTU；`cmd/dist_terminal` 草案作废。
-2. FTU/DTU 完整产品化：MMS+GOOSE 进核心，SV 可选；就地 FA/重合闸/录波/定值/硬件 IO 进。
-3. 硬件/EMC：功能/HIL/掉电/通信异常走 test-platform+台架；EMC/环境/型式试验用外部实验室报告。
-4. DataHub 只传大数据；小遥测走产品 point store；应用平台静态剖面+ACL resolver+注册表+ABI/RPC；删除 `idx=tag_id`。
-5. test-platform 唯一验收入口，允许修改，改后更新 pin。
-6. west 延后，不拆仓；组件仍用 module/component.meta。
-7. `<uv.h>` 边界按 §4.3；ARCH-UV-01 落实守卫。
-8. issue 必须含五栏 spec + spec 路径；spec 未补全不得 READY。
-9. OI 口径统一为目录 514（DEC-08 关闭）；DCU 计划中的 513 按 §11 回写。
-
-### 7.1 未决（需 operator/架构）
-
-| ID | 问题 | 推荐 |
-|---|---|---|
-| DEC-03 | REST 生产管理面 | OpenAPI 降 mock 契约，设备 REST 标实验面；要生产管理面单独立项 |
-| DEC-04 | OI 8000 遥控 | 保持 fail-closed，排除 P6，直到继电器/DO/ACL 齐备 |
-| DEC-05 | IEMS G0 输入 | 2026-12-04 截止；拿不到书面豁免样例，424 映射转 P1-02c |
-| DEC-06 | H3 BESS/SOC | 先只读聚合，SOC 等现场 BMS 语义 |
-| DEC-07 | AUDIT-28 | 固定窗口+计数封顶+丢最旧；写 ADR+红测试 |
-| DEC-09 | License/PEM | 删除默认 ENT-EVAL-KEY；PEM 按 D-49 风险接受并标期限，到期未处理则阻断终态 |
-| DEC-13 | app-host 进程模型 | 采用当前“每应用一 app-host”（隔离强），更新 11 号文档；若要多实例再立 ADR |
-| DEC-14 | app 点订阅 | v1 允许他人 app 点只读订阅（tags.read），或明确不支持；二选一同步 03/06/ABI。G4 的 app 点订阅门禁依赖此决策，未决前 G4 不能判 PASS |
-| DEC-15 | IEC 61850 栈/认证 | 商用栈或 libiec61850 商用许可；MMS+GOOSE；电科院/KEMA 认证；不自研 |
-| DEC-16 | FTU/DTU 型式试验清单 | 由产品认证负责人给检测项；EMC/宽温/振动/IP/介电/功耗 |
-| DEC-17 | test-platform v3 MQTT | 先走 Modbus TCP；是否放开 `access: mqtt` 按 v3 北向范围定 |
-| DEC-18 | 规格 vs v3 行为权威 | 规格是期望值唯一权威；v3 只补规格未规定的细节；有意偏离进 `V3-DIVERGENCES.md`；新增 ADR 0018 |
-
-### 7.2 领域计划未决（终态前必须关闭）
-
-- DCU §11.1：Class 12/17 方法范围、Class 21 密钥方法、Class 25/26 多模块、冻结保留期、多主/备份、5004 寻址。
-- DT §10：主站协议 IEC104 vs Q/GDW 1376.1、TTU、安全接入装置、SBO、双点遥信、最大客户端数、FA 模式。
-- TC §8：调度行为变更签核、录波源 ADC vs 驱动、波形存储、五防/操作票、对时优先级。
-- IEMS §5：OPC UA ns=1 vs ns=2、EMS 策略 wasm vs module、OTA/UI 范围、部署目标、试点切片、G0 前启动 P1。
-- 平台：upstream.*/registry.generation/action.invoke/envelope v2、contributes.pipelines、per_device contribution、WASM 中断机制、5s 恢复目标。
-
-## 8. 依赖与外部输入
-
-- IEMS：7 模板、north map、nodemap、EMS device master/VLC、告警 def、424 点名、台架、真实 v3 轨迹/设备。
-- DCU：继电器 OAD→表/DO 映射、真实 DO、B1/B3 点表、实机台架、ESAM 硬件/密钥、24h soak 环境。
-- FTU/DTU：一次设备/开关参数、定值清单、FA 模式裁决、61850 CID/SCD、商用栈许可、认证实验室、EMC 检测项、硬件选型/台架。
-- 平台：Go/UI 迁移目标、跨进程性能预算、DataHub 消费者清单确认。
-- 治理：GitHub 认证（issue/projects）、ADR 回写、文档计数统一。
-
-## 9. 已知冲突/风险
-
-1. DCU 计划 §12 “已合并/验收绿”与 `acceptance/dcu/evidence` 仅两次运行、P6 目录缺失之间存在证据落差；以任务池 PROPOSED 行为准。
-2. DCU 计划仍写 513 OI 与 D6-10 的 11 条；ENDSTATE 已锁 514 与 §7.7 12 条，计划按 §11 回写。
-3. ADR-0012 仍写应用点值走 DataHub slot；与 DataHub 弱化冲突，必须修订。
-4. app-host 进程模型、grant 表主键、app 点订阅、secret 加密四处设计/代码冲突。
-5. test-platform 只读 vs 允许修改：operator 已授权修改；需更新 repo 文档并管理 pin。
-6. 产品 point store 迁移牵动北向/UI/策略/MCP/Go；只改 app-platform 会打断消费面。
-7. 四产品/FTU/DTU 与 DCU/IEMS 争同一批写者；任务池按 W0–W2 串行。
-8. TSAN 在 WSL 不可用；只认 CI。
-9. `.audit` 仅 2 个文件受跟踪；DCU 审计证据与任务池已合入 main；任务池/00/计划仍需对账。
-10. v3 行为与规格冲突：纯 parity 会把 v3 缺陷固化成合同；DEC-18 未决前，G2 只能把 v3 当“未规定细节的基线”，不得当唯一 oracle。
-11. DT 计划仍写共享 `cmd/dist_terminal`、首版不做 61850/就地 FA；ENDSTATE 2026-12-02 锁定独立壳 + MMS/GOOSE + 就地 FA。DT 计划按 §11 回写。
-12. ADR-0012、00、09 仍写两产品/三产品应用平台范围；ENDSTATE 锁定四产品。ADR/00/09 按 §11 回写。
-13. 05 的 P0 切片是 DCU 单产品；ENDSTATE 终态要求四产品逐条通过。P0 首个切片保持 DCU，最终验收按四产品。
-14. DEC-13 app-host 进程模型与 11/12 不一致；决定后回写 11/05。
-15. IEMS 计划写“与旧实现一致”；ENDSTATE 以规格为期望值权威。DEC-18 关闭后回写 IEMS 计划。
-
-## 10. 任务池与 issue
-
-- `/home/power/worktrees/migration/TASK-POOL.tsv`：157 行（141 未完成），含 FTU/DTU 产品族、ARCH-UV-01、IEMS-V3-X64-ACC、G0-INPUTS/G0-TRACE/G2-ORACLE/DEC-18/G2-DRIFT/G2-TRAPS/G5-SWITCH、spec 列。
-- `TASK-POOL.md`：字段/状态机/更新规则；spec 未补全不得 READY。
-- `issues-drafts.json`：141 个 issue 草稿，五栏 spec + spec 路径 + marker；Epic 建议：W0、W1-DCU、W1-IEMS、W1-FTU/DTU、W2、test-platform/v3。
-- Projects 是视图，issue 是工作项；PR 用 `Fixes #...` 关闭；项目字段 ID/Wave/Owner/Priority/State/Parent/Depends/Acceptance/Evidence。
-- GitHub 认证未提供，暂不创建。
-
-## 11. 变更控制
-
-1. 本文件是终态/裁决/距离的唯一真相；领域计划只能补充，不得另立终态。
-2. 任何范围/验收判据变更：先改本文件 → 更新 TASK-POOL → 同步 repo 文档（09/00/DCU 计划/IEMS 计划/ADR）→ 再派工。
-3. 每 6h 窗口/每次合并后：更新距离表与证据链接；任务池对账守卫 `check_task_pool.py --check` 必须绿。
-4. 未决决策由 operator 记录到 DEC 行；决定后标 DONE 并回写受影响文档。
-5. 本文件随仓库维护；变更走分支+merge，不直接提交 main。
-
-## Appendix A. 当前指标
-
-- 测试/门禁：ctest 445；mutation 65；guard selftest 169 条目；formal dcu 20/iems 4；coverage floor ALL 74.5、cmd/dcu 86.8；CI matrix 含 ASAN/TSAN/UBSAN/coverage/Go/WebUI/acceptance。
-- 组合根：composition_root_lines 3688、getenv_calls 75（09 基线 3681/73）。
-- DCU：对象表 155、ACL 150、Class8 11、目录 514 OI；证据目录 161。
-- IEMS：acceptance 16 task/28 case；W1 A1/C1/D2 已合；G0 受阻。
-- FTU/DTU：0 产品壳/0 TERM 组件/0 acceptance。
-- 应用平台：IEMS 唯一接通；34 条 P0 无完整套件；app 点不可订阅；无 grant_generation。
-- v3：x64 tip deb9d33，ems_core 可跑；test-platform `p0-04A` 23 passed（独立复验 batch9-verify 23 passed）、coverage 28 PASS(synthetic)/2 BLOCKED/0 Verified；5 Modbus + DLT645 读 + IEC104 + OPC UA 读写订阅历史聚合方法 + MQTT binaryFlow/mTLS + YDT/CAN test transport + 故障注入；完整 EdgeC 产品静态 30/30 + PV 9/9 + FC06；1h soak PASS，24h 在 12.63h/759 采样时按 operator 停止未完成；BLOCKED=real_inputs/edgec_dido_alarm_parity。
-
-## Appendix B. 权威来源
-
-**仓库内（随 main 维护，可被 agent 直接引用）**
-
-- 终态/裁决：本文件 `ENDSTATE.md`。
-- 架构历史：`docs/architecture/09-architecture-refactor-proposal.md`、`docs/architecture/00-debt-register.md`、`docs/architecture/08-quality-and-gates.md`。
-- DCU：`docs/plans/2026-11-21-dcu-698-production-plan.md`、`docs/design/DCU_698_*`、`docs/evidence/DCU-*`。
-- FTU/DTU：`docs/plans/2026-11-21-distribution-terminal-plan.md`、`docs/plans/2026-11-21-terminal-common-components-plan.md`。
-- 应用平台：`docs/design/app-platform/*`、`docs/adr/0012-app-platform-host-model.md`。
-- 验证：`acceptance/`、`tools/migration/parity/`、`docs/design/trace-format.md`。
-
-**工作区/外部（不入仓库；只作执行输入/证据，不构成第二真理）**
-
-- IEMS 历史计划：`/home/edge/IEMS-V3-MIGRATION-PLAN.md`；执行路线：`/home/power/worktrees/migration/IEMS-V3-MIGRATION-ROUTE-2026-12-02.md`；迁移工作区：`/home/power/worktrees/migration/iems-*`。
-- 迁移方法参考：`/home/power/worktrees/migration/rust-anything-migration-practices-2026-12-02.md`。
-- 任务池/issue 草稿：`/home/power/worktrees/migration/TASK-POOL.*`、`issues-drafts.json`（易变工作项，不入 main）。
-- test-platform：`/home/edge/test-platform`（独立仓库，按 pin 引用，不复制进本仓库）。
-- iems-v3 源码/运行体：`/home/edge/iems_v3`、`/home/power/worktrees/iems-v3-x64`。
-
-外部文件需要长期留存的结论，必须回写到本文件或上列仓库内文档；否则只算当次执行的证据。
+1. 任何范围、架构铁律或完成判据变更，必须先经分支修改本文件并合入 `main`，再同步受影响 ADR 与执行计划。
+2. 动态进度、覆盖率、测试计数与债务余量不写回本文件，统一以 CI 产出的 `status.json` 与 `docs/evidence/` 为准。
+3. 严禁直接提交 `main`；所有变更走分支、独立验收与合并后全套守卫复跑。

@@ -60,3 +60,4 @@
 - 架构决策：[docs/adr/](../adr/)
 - 深设计：[docs/design/](../design/)
 - 当前状态勘察：[docs/as-is/](../as-is/)
+- 终态蓝图 (v2.3 SVG)：[图 1 六层架构](diagrams/edgec_endstate_01_architecture_blueprint_editable.svg)、[图 2A 工业能源运行时](diagrams/edgec_endstate_02_runtime_data_security_editable.svg)、[图 2B 具身机器人运行时](diagrams/edgec_endstate_02b_robotics_runtime_editable.svg)、[图 3 可信交付](diagrams/edgec_endstate_03_trusted_delivery_verification_editable.svg)
