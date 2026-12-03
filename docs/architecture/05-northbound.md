@@ -44,16 +44,16 @@ DCU 是 698.45 服务端。对象模型是表驱动：
 
 | 服务 | 入口 |
 |---|---|
-| CONNECT | `adapters/io_drivers/src/driver_dlt698.c:449` |
-| RELEASE | `:509` |
-| SET | `:523` |
-| GET-Record | `:615` |
-| GET-Normal 与 GET-List | `:682-752` |
-| ACTION ACL | `:854` |
-| REPORT-Response | `:832` |
+| CONNECT | `adapters/io_drivers/src/driver_dlt698.c:450` |
+| RELEASE | `:510` |
+| SET | `:524` |
+| GET-Record | `:616` |
+| GET-Normal 与 GET-List | `:683-753` |
+| ACTION ACL | `:855` |
+| REPORT-Response | `:833` |
 | 周期 `req_tick` | `:924` |
 
-ACL 是第一道门，在 `driver_dlt698.c:432-448`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:583`、`:860`、`:1144`。
+ACL 是第一道门，在 `driver_dlt698.c:433-449`。对象模型分派后，类型化 A-XDR 路由在 `cmd/dcu/dcu_698_axdr.c:583`、`:860`、`:1144`。
 
 事件与上报：节点持有 3000、3005、3011 事件对象、SOE 与停电桥（`cmd/dcu/dcu_node.c:43-49`）。停电桥产出 3011 与 3106（`cmd/dcu/dcu_698_outage_bridge.c:21-34`）。上报队列在 `cmd/dcu/dcu_698_report.c:77`。
 

@@ -15,8 +15,8 @@ docs/design/app-platform/11-process-topology.md	32
 docs/design/app-platform/11-process-topology.md	100
 docs/design/app-platform/README.md	3
 docs/design/app-platform/README.md	59
-foundation/src/net_buf.c	116
 foundation/src/net_buf.c	123
+foundation/src/net_buf.c	130
 scripts/check_tag_consistency.sh	22
 scripts/check_tag_consistency.sh	83
 scripts/smoke_test.sh	6
