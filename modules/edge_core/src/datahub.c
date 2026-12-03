@@ -221,7 +221,7 @@ int datahub_write_shadow_idx(datahub_t *hub, int idx, const pipe_msg_t *msg) {
     // Notify registered listeners (e.g. StreamEngine compute thread)
     int lc = atomic_load(&hub->listener_count);
     for (int i = 0; i < lc; i++) {
-        if (hub->listeners[i]) uv_async_send(hub->listeners[i]);
+        if (hub->listeners[i].wakeup) hub->listeners[i].wakeup(hub->listeners[i].ctx);
     }
     return 0;
 }
@@ -442,24 +442,26 @@ int datahub_register_ref(datahub_t *hub, uint32_t tag_id, int fd, size_t len) {
     return idx;
 }
 
-int datahub_add_listener(datahub_t *hub, uv_async_t *async_handle) {
-    if (!hub || !async_handle) return -1;
+int datahub_add_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx) {
+    if (!hub || !wakeup) return -1;
     int idx = atomic_fetch_add(&hub->listener_count, 1);
     if (idx >= 16) {
         atomic_fetch_sub(&hub->listener_count, 1);
         return -1;
     }
-    hub->listeners[idx] = async_handle;
+    hub->listeners[idx].wakeup = wakeup;
+    hub->listeners[idx].ctx = ctx;
     return 0;
 }
 
-int datahub_remove_listener(datahub_t *hub, uv_async_t *async_handle) {
-    if (!hub || !async_handle) return -1;
+int datahub_remove_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx) {
+    if (!hub || !wakeup) return -1;
     int lc = atomic_load(&hub->listener_count);
     for (int i = 0; i < lc; i++) {
-        if (hub->listeners[i] == async_handle) {
+        if (hub->listeners[i].wakeup == wakeup && hub->listeners[i].ctx == ctx) {
             hub->listeners[i] = hub->listeners[lc - 1];
-            hub->listeners[lc - 1] = NULL;
+            hub->listeners[lc - 1].wakeup = NULL;
+            hub->listeners[lc - 1].ctx = NULL;
             atomic_fetch_sub(&hub->listener_count, 1);
             return 0;
         }

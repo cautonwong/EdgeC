@@ -26,7 +26,6 @@ target_include_directories(edge_mgmt PUBLIC
 target_link_libraries(edge_mgmt PUBLIC
     edge_common_interface
     edge_foundation
-    libuv::uv_a
 )
 
-target_link_libraries(edge_mgmt PRIVATE OpenSSL::Crypto cjson)
+target_link_libraries(edge_mgmt PRIVATE OpenSSL::Crypto cjson libuv::uv_a)

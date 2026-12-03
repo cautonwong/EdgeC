@@ -15,6 +15,7 @@
 #include <uv.h>
 
 #include "edge_license.h"
+#include "edge_log_zlog.h"
 #include "iems_app.h"
 
 static iems_app_t* g_app = NULL;
@@ -28,6 +29,10 @@ int main(int argc, char* argv[]) {
     // stdout 接管道时默认块缓冲:PHYSICS-SUCCESS 这类裸 printf 会压到下一次 flush 才落盘,读日志的用例等不到。整行写完即刷。
     setvbuf(stdout, NULL, _IOLBF, 0);
     edge_thread_port_install_uv();
+    /* Decision A3: composition root binds the concrete zlog sink; unset
+     * EDGEC_LOG_CONF keeps the built-in fallback. */
+    edge_log_t *logger = edge_log_create();
+    edge_log_zlog_bind(logger, getenv("EDGEC_LOG_CONF"), false);
     signal(SIGPIPE, SIG_IGN);  // 应用进程崩溃后写 IPC 不得打死网关
     (void)argc;
     (void)argv;

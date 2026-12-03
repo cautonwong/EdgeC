@@ -170,3 +170,13 @@ foundation/include/edge_slave_plane.h
 # maps the mutex to pthread_mutex_t and the thread handle to a pthread-backed
 # caller-allocated struct.
 modules/edge_core/include/edge_os_port.h      # ARCH-UV-01
+
+# W1-01 / Decision A3 (2026-12-03) - datahub.h public wakeup port only.
+#
+# uv_async_t* listener parameters become edge_wakeup_fn + void* ctx; <uv.h>
+# leaves the public header. datahub.c/datahub_priv.h swap the listener storage
+# to the same pair and call the callback instead of uv_async_send. No other
+# aggregate layout, address space or public function keeps a uv type.
+modules/edge_core/include/datahub.h            # W1-01 ARCH-UV-01 wakeup port
+modules/edge_core/src/datahub.c                # W1-01 ARCH-UV-01 wakeup port
+modules/edge_core/src/datahub_priv.h           # W1-01 ARCH-UV-01 wakeup port

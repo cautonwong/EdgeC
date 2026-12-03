@@ -3,7 +3,8 @@
 
 #include <stdalign.h>
 #include <stdatomic.h>
-#include <uv.h>
+
+typedef struct uv_loop_s uv_loop_t;
 
 #include "contract_data_types.h"
 #include "shmring.h"
@@ -35,6 +36,12 @@ typedef int (*datahub_tag_map_cb)(uint32_t tag_id);
  * @brief 唤醒过滤回调 (Phase 3 优化)
  */
 typedef bool (*datahub_wakeup_filter_cb)(int index);
+
+/**
+ * @brief Minimal wakeup port (Decision A3): the hub never sees an event-loop
+ *        handle; adapters bind the concrete uv_async_send in private code.
+ */
+typedef void (*edge_wakeup_fn)(void *ctx);
 
 typedef struct {
     uint32_t tag_id;
@@ -239,8 +246,8 @@ int datahub_allocate_chunk(datahub_t *hub, uint32_t additional_capacity, datahub
 int datahub_switch_schema(datahub_t *hub, schema_version_t *new_schema);
 
 // 监听器管理 (由 StreamEngine 等使用)
-int datahub_add_listener(datahub_t *hub, uv_async_t *async_handle);
-int datahub_remove_listener(datahub_t *hub, uv_async_t *async_handle);
+int datahub_add_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx);
+int datahub_remove_listener(datahub_t *hub, edge_wakeup_fn wakeup, void *ctx);
 
 uint32_t datahub_get_metadata_count(datahub_t *hub);
 

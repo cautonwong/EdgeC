@@ -12,13 +12,12 @@ add_library(edge_foundation STATIC
 )
 target_include_directories(edge_foundation PUBLIC include)
 
-# edge_log: shared zlog-backed logger. Kept as a foundation support library so
-# components can log without linking the whole edge_core runtime.
+# edge_log: pure C11 log port. The concrete backend (zlog) lives in the
+# adapters; foundation keeps zero third-party links (Decision A3).
 add_library(edge_log STATIC
     src/edge_log.c
 )
 target_include_directories(edge_log PUBLIC include)
-target_link_libraries(edge_log PUBLIC zlog::zlog)
 
 # edge_math: pure matrix/DSP/control math shared by components.
 if(NOT CMAKE_CROSSCOMPILING)

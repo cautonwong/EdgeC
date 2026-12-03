@@ -32,7 +32,7 @@
 | D-03 | medium | 安装规则不一致：只有 DCU 用 `install_edge_product`，IEMS 直接装二进制 | `cmd/dcu/CMakeLists.txt:130`；`cmd/iems/CMakeLists.txt:167`、`:193` | 打包产物不一致 |
 | D-04 | medium | 运行路径硬编码，仓库无 systemd 单元 | `cmd/dcu/main.c:96`；`cmd/iems/iems_app_runtime.c:160`、`:171-174`；`adapters/linux_platform/src/edge_launcher_client.c:43` | 部署不可移植；监督方式只有目标态文档 |
 | D-07 | high | 【部分修复 2026-12-03，W0-02：`edge_algo_stream`、`edge_security_policy`、`nexus_lab` 已删除】smoke 脚本仍引用不存在的 `device_simulator` | `scripts/smoke_test.sh:6` | smoke 脚本死路径 |
-| D-08 | high | foundation 声明只用标准库，但 `edge_log` 链接 zlog；组合根 `calloc` DataHub 却声称运行时零分配 | `foundation/CMakeLists.txt:1`、`:17-21`；`modules/edge_bootstrap/src/edge_composition_root.c:113`、`:221` | 纯度与零分配声明不可信，二开裁剪困难 |
+| D-08 | high | 【日志一半已修复 2026-12-03，W1-01：`edge_log` 已是纯 C11 sink 端口，zlog 移到 `adapters/linux_platform`】foundation 仍被声明只用标准库；组合根 `calloc` DataHub 却声称运行时零分配 | `foundation/CMakeLists.txt:1`；`modules/edge_bootstrap/src/edge_composition_root.c:113`、`:221` | 纯度与零分配声明不可信，二开裁剪困难 |
 | D-09 | medium | Docker 入口传 `--config`，IEMS 丢弃 argv | `docker/Dockerfile.prod:72`；`cmd/iems/main.c:32-33` | 镜像参数静默无效 |
 
 ## 4. 组合与产品

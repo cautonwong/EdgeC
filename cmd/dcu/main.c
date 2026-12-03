@@ -29,6 +29,7 @@
 #include "edge_driver_runtime.h"
 #include "edge_driver.h"
 #include "edge_log.h"
+#include "edge_log_zlog.h"
 #include "edge_slave_plane.h"
 #include "edge_service.h"
 #include "mqtt_producer.h"
@@ -79,6 +80,10 @@ static int _create_dcu_node(uv_loop_t *loop, const dcu_node_config_t *cfg) {
 int main(int argc, char** argv) {
     edge_thread_port_install_uv();
     setvbuf(stdout, NULL, _IOLBF, 0);
+    /* Decision A3: composition root binds the concrete zlog sink; unset
+     * EDGEC_LOG_CONF keeps the built-in fallback. */
+    edge_log_t *logger = edge_log_create();
+    edge_log_zlog_bind(logger, getenv("EDGEC_LOG_CONF"), false);
     (void)argc;
     (void)argv;
     LOG_INFO(LOG_CAT_SCHED, "🚀 Starting EdgeC DCU (Series 6xxx) - Digital Twin Marathon");

@@ -6,6 +6,7 @@ add_library(edge_linux_platform STATIC
     src/edge_bsp_hal.c
     src/edge_launcher_client.c
     src/thread_port_uv.c
+    src/edge_log_zlog.c
 )
 
 target_include_directories(edge_linux_platform PUBLIC
@@ -22,4 +23,4 @@ target_link_libraries(edge_linux_platform PUBLIC
     edge_netbuf
     edge_foundation
 )
-target_link_libraries(edge_linux_platform PRIVATE libuv::uv_a CURL::libcurl PahoMQTT::PahoMQTT)
+target_link_libraries(edge_linux_platform PRIVATE libuv::uv_a zlog::zlog CURL::libcurl PahoMQTT::PahoMQTT)
