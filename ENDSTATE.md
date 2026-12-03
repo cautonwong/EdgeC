@@ -1,6 +1,6 @@
 # EdgeC 终态（ENDSTATE）
 
-- 版本：v1.2（2026-12-03），范围与裁决不变；v1.1 把“终态应该是什么”与“当前距离”分开并补全完成定义与非目标；v1.2 补入各计划已锁定但漏写的判据，列出计划漂移回写项，并关闭 DEC-08。
+- 版本：v1.3（2026-12-03），范围与裁决不变；v1.1 把“终态应该是什么”与“当前距离”分开并补全完成定义与非目标；v1.2 补入各计划已锁定但漏写的判据，列出计划漂移回写项，并关闭 DEC-08；v1.3 记下 uv.h 终态收紧到只允许 `cmd/`，清债放下一阶段。
 - 基线：2026-12-02 合入本文前的本地 `main@9302c588`（tree 5877）；§6 与 Appendix A 的数字是当时快照，不是终态定义。
 - 最近全量证据：2026-12-02T02:50Z 窗口，head `9302c588`：ctest/ASAN/UBSAN 445/445、mutation 65/65、arch rc=0、e2e/strict formal/SBOM/Go/coverage/acceptance 全绿；TSAN 仅 WSL 环境限制（48 条 mapping、0 race），auditor VERIFIED。
 - 文档地位：本文件是**终态范围、裁决、验收判据、当前距离**的唯一真理，与 `AGENTS.md` 同级必读。`AGENTS.md` 承载协作规则；`docs/architecture/` 描述结构与实现；两者不重复终态内容。`09-architecture-refactor-proposal.md`、DCU 生产计划、IEMS 迁移计划、distribution-terminal 草案、IEMS 执行路线、TASK-POOL 都是执行计划/领域输入/证据，冲突时一律以本文件为准；冲突需按 §11 回写 repo 文档。实现证据仍以 `docs/evidence/`、`.audit/`、test-platform 报告为准。
@@ -136,8 +136,9 @@ EdgeC 的终态是四个独立产品（DCU、IEMS、FTU、DTU）在同一可复�
 
 - `foundation/include`：零 `<uv.h>`、零 uv 类型。
 - `modules/*/include`、`adapters/*/include`、`sdk`：只允许前置声明 + 指针（`typedef struct uv_loop_s uv_loop_t;`），不得内嵌 uv 结构体。
-- `<uv.h>` 只允许在 `src/*.c`、`src/*_priv.h`、`adapters/*/src`、`cmd/*` 私有实现；`foundation` 纯库不链接 libuv/zlog。
-- 守卫：`check_public_uv_boundary.py` 扫描公共头 + 正反夹具 + selftest；`check_component_boundary.py` 加 uv 禁止头；`nm` 断言 foundation 无 `uv_*` 未定义符号。
+- 终态：`<uv.h>` 只允许出现在 `cmd/` 的私有实现；`modules/`、`adapters/`、`foundation/` 一律不得 include uv.h，改用不透明 loop 端口。
+- 过渡阶段（当前守卫）：`<uv.h>` 允许在 `src/*.c`、`src/*_priv.h`、`adapters/*/src`、`cmd/*` 私有实现；`foundation` 纯库不链接 libuv/zlog。清债到零后再收紧守卫，这一步放下一阶段。
+- 守卫：当前 `check_public_uv_boundary.py` 扫描公共头 + 正反夹具 + selftest，`check_component_boundary.py` 加 uv 禁止头；下一阶段把 modules/adapters 的私有 src 也纳入“只允许 cmd/”规则，并保留 `nm` 断言 foundation 无 `uv_*` 未定义符号。
 
 ### 4.4 安全与数据面
 
