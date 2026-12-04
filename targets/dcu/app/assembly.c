@@ -38,6 +38,8 @@
 #include "config_load.h"
 
 static dcu_node_t *g_dcu_node = NULL;
+static dcu_north_snf_store_t g_dcu_snf;
+static char g_dcu_snf_path[600];
 static void *g_dcu_node_mem = NULL;
 static service_t *g_running_svc = NULL;
 void *g_running_se = NULL; /* Exported for poller */
@@ -184,7 +186,17 @@ int dcu_assembly_run(void) {
 
     dcu_bus_attach_channels(loop, hub, io_orch, driver_runtime.manager, inv);
     dcu_north_slave_attach(loop, hub, io_orch, g_dcu_node);
-    dcu_north_cloud_attach(hub, dcu_node_get_latest_value_port(g_dcu_node));
+    /* D-41：北向推送 SnF 用独立 SQLite 队列文件；打不开就诚实传 NULL，不假装有 SnF。 */
+    snprintf(g_dcu_snf_path, sizeof(g_dcu_snf_path), "%s.snf", db_resolved_path);
+    const snf_store_port_t *snf_store = NULL;
+    if (dcu_north_snf_open(loop, g_dcu_snf_path, &g_dcu_snf) == 0) {
+        snf_store = &g_dcu_snf.port;
+        LOG_INFO(LOG_CAT_NB, "DCU SnF: queue database at %s", g_dcu_snf_path);
+    } else {
+        LOG_WARN(LOG_CAT_NB, "DCU SnF: cannot open %s; northbound pushes run without store",
+                 g_dcu_snf_path);
+    }
+    dcu_north_cloud_attach(hub, dcu_node_get_latest_value_port(g_dcu_node), snf_store);
 
     service_t *svc = g_running_svc = service_new(loop, hub, arbiter_ctx, NULL, NULL);
     if (dcu_management_boot(loop, svc, g_dcu_node) != 0) {

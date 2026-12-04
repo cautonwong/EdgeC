@@ -851,13 +851,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
-        # 负例同样动态：真实声明头/参数宏/文档复制后逐个改坏，
-        # 见 main() 里的 "TABLE_COUNTS" 段。
-        "guard_name": "check_dcu_698_table_counts.py",
-        "script": os.path.join(SCRIPTS_DIR, "check_dcu_698_table_counts.py"),
-        "good_target": REPO_ROOT,
-        "bad_target": None,
-        "arg_flag": "--root"
+        # W2-02 声明式注册表：生成头必须与 YAML 逐字节一致；
+        # 动态改坏真实副本见 main() 里的 "DCU_698_REGISTRY" 段。
+        "guard_name": "check_dcu_698_registry.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_dcu_698_registry.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_dcu_698_registry"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_dcu_698_registry"),
+        "arg_flag": "--root",
+        "expect_bad": "DRIFT"
     },
     {
         "guard_name": "check_ci_gate_parity.py",
@@ -2158,36 +2159,28 @@ def main():
         print(msg)
         failures.append(msg)
 
-    # D-43 的计数守卫必须看见真实文档的漂移：复制受检文件到临时目录，逐个改坏
-    # 文档数字、参数宏、头算术、陈述，要求同一条命令分别变红。
+    # W2-02 声明式注册表：真实 YAML 与三个生成头复制后改坏任意一处，必须变红。
     print("\n" + "=" * 80)
-    print("🔢 [TABLE_COUNTS] Testing the 698 three-table count guard on a real copy")
+    print("📜 [DCU_698_REGISTRY] Testing the declarative registry drift guard on a real copy")
     print("=" * 80)
-    table_guard = os.path.join(SCRIPTS_DIR, "check_dcu_698_table_counts.py")
-    table_files = (
-        "tests/fixtures/dcu_698_table_counts.h",
-        "targets/dcu/app/dcu_698_param.h",
-        "targets/dcu/app/dcu_698_appconn.c",
-        "docs/design/DCU_698_OBJECT_MODEL.md",
-        "targets/dcu/CONTEXT.md",
-        "docs/design/DOMAIN_CONTEXT_MAP.md",
-        "docs/architecture/05-northbound.md",
-        "docs/architecture/06-product-domains.md",
+    registry_guard = os.path.join(SCRIPTS_DIR, "check_dcu_698_registry.py")
+    registry_files = (
+        "targets/dcu/mappings/dcu_698_registry.yaml",
+        "targets/dcu/generated/dcu_698_acl_gen.h",
+        "targets/dcu/generated/dcu_698_counts_gen.h",
+        "targets/dcu/generated/dcu_698_objects_gen.h",
     )
-    with tempfile.TemporaryDirectory(prefix="dcu698-table-counts-") as tmp:
-        for rel in table_files:
+    with tempfile.TemporaryDirectory(prefix="dcu698-registry-") as tmp:
+        for rel in registry_files:
             dst = os.path.join(tmp, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(os.path.join(REPO_ROOT, rel), dst)
-
-        def table_run():
-            rc, out, err = run_cmd([sys.executable, table_guard, "--root", tmp])
+        def registry_run():
+            rc, out, err = run_cmd([sys.executable, registry_guard, "--root", tmp])
             return rc, out + err
-
-        def table_reset(rel):
+        def registry_reset(rel):
             shutil.copyfile(os.path.join(REPO_ROOT, rel), os.path.join(tmp, rel))
-
-        def table_mutate(rel, old, new):
+        def registry_mutate(rel, old, new):
             path = os.path.join(tmp, rel)
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()
@@ -2196,58 +2189,48 @@ def main():
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(text.replace(old, new, 1))
             return True
-
-        def table_expect(label, rel, old, new, marker):
+        def registry_expect(label, rel, old, new, marker):
             nonlocal total_tests, passed_tests
             total_tests += 1
-            if not table_mutate(rel, old, new):
-                msg = (f"❌ [FIXTURE] check_dcu_698_table_counts.py: {label} anchor "
+            if not registry_mutate(rel, old, new):
+                msg = (f"❌ [FIXTURE] check_dcu_698_registry.py: {label} anchor "
                        f"changed shape; the corruption no longer applies")
                 print(msg)
                 failures.append(msg)
                 return
-            rc, out = table_run()
-            table_reset(rel)
+            rc, out = registry_run()
+            registry_reset(rel)
             if rc != 0 and marker in out:
-                print(f"  ✅ [PASS] check_dcu_698_table_counts.py ({label} rejected)")
+                print(f"  ✅ [PASS] check_dcu_698_registry.py ({label} rejected)")
                 passed_tests += 1
             elif rc == 0:
-                msg = (f"❌ [REFUTATION_FAIL] check_dcu_698_table_counts.py accepted "
-                       f"{label}")
+                msg = f"❌ [REFUTATION_FAIL] check_dcu_698_registry.py accepted {label}"
                 print(msg)
                 failures.append(msg)
             else:
-                msg = (f"❌ [REGRESSION] check_dcu_698_table_counts.py rejected {label} "
+                msg = (f"❌ [REGRESSION] check_dcu_698_registry.py rejected {label} "
                        f"without {marker!r}:\n{out}")
                 print(msg)
                 failures.append(msg)
-
         total_tests += 1
-        rc, out = table_run()
+        rc, out = registry_run()
         if rc == 0:
-            print("  ✅ [PASS] check_dcu_698_table_counts.py (unmodified copy accepted)")
+            print("  ✅ [PASS] check_dcu_698_registry.py (unmodified copy accepted)")
             passed_tests += 1
         else:
-            msg = (f"❌ [FAIL] check_dcu_698_table_counts.py rejected an unmodified "
+            msg = (f"❌ [FAIL] check_dcu_698_registry.py rejected an unmodified "
                    f"copy:\n{out}")
             print(msg)
             failures.append(msg)
-
-        table_expect("stale document count",
-                     "docs/design/DCU_698_OBJECT_MODEL.md",
-                     "表当前 155 行", "表当前 154 行", "count mismatch")
-        table_expect("param macro mismatch", "targets/dcu/app/dcu_698_param.h",
-                     "X(0x4001)", "/* dropped */",
-                     "DCU_698_PARAM_OIS has 10 OIs")
-        table_expect("header arithmetic drift",
-                     "tests/fixtures/dcu_698_table_counts.h",
-                     "#define DCU_698_ACL_OBJECTS 150",
-                     "#define DCU_698_ACL_OBJECTS 149", "arithmetic")
-        table_expect("missing document statement",
-                     "docs/design/DCU_698_OBJECT_MODEL.md",
-                     "对象表：**155** 行（`dcu_698_object_count()`）。", "",
-                     "appears 0 times")
-
+        registry_expect("generated counts drift",
+                        "targets/dcu/generated/dcu_698_counts_gen.h",
+                        "#define DCU_698_OBJECT_ROWS                (514u)",
+                        "#define DCU_698_OBJECT_ROWS                (513u)", "DRIFT")
+        registry_expect("generated ACL drift",
+                        "targets/dcu/generated/dcu_698_acl_gen.h",
+                        "k_dcu_698_acl_objects[150]", "k_dcu_698_acl_objects[149]", "DRIFT")
+        registry_expect("YAML OI drift", "targets/dcu/mappings/dcu_698_registry.yaml",
+                        "oi: 0x0010", "oi: 0x0011", "ERROR")
     # ---- Coverage floor gate: good info passes, low info fails ---------------
     print("\n" + "=" * 80)
     print("📈 [COVERAGE_GATE] Testing coverage floor sensitivity")
@@ -2515,7 +2498,7 @@ def main():
         "check_protocol_selection.py",
         "check_privileged_test_runs.py",
         "check_dcu_698_catalog.py",
-        "check_dcu_698_table_counts.py",
+        "check_dcu_698_registry.py",
         "check_iems_control_slave.py",
         "check_iems_command_egress.py",
         "check_iems_stdout_line_buffered.py",

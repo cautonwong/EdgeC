@@ -34,12 +34,12 @@
 
 ### 698 对象模型
 
-对象表 `g_objects[]` 在 `targets/dcu/mappings/dcu_698_object_model.c:144`，计数宏在 `:672`，公开计数在 `:754`。当前 155 行，测试断言在 `tests/test_dcu_698_object_model.c:110`。
+对象表由 `targets/dcu/mappings/dcu_698_registry.yaml` 生成到 `targets/dcu/generated/dcu_698_objects_gen.h`，运行期行在 `targets/dcu/mappings/dcu_698_object_model.c`。当前 514 行，测试断言在 `tests/test_dcu_698_object_model.c:110`。
 
-会话 ACL 表 `k_objects[]` 在 `targets/dcu/app/dcu_698_appconn.c:122`，计数在 `:232-236`，当前 150 项，测试断言在 `tests/test_dcu_698_appconn.c:41`。Class 8 参数白名单 11 个 OI（`targets/dcu/app/dcu_698_param.h:24-30`）。
+会话 ACL 表由 `targets/dcu/mappings/dcu_698_registry.yaml` 生成的 `k_dcu_698_acl_objects[]` 提供（150 项），测试断言在 `tests/test_dcu_698_appconn.c:41`。Class 8 参数白名单 11 个 OI 同样来自该 YAML。
 
-D-43 已收口：三张表仍手写，但由 `tests/fixtures/dcu_698_table_counts.h` 的声明头与
-`ci/scripts/check_dcu_698_table_counts.py` 校验为同一真相；证据见 `docs/evidence/DCU-D-43/`。
+D-43 已由 W2-02 收口：对象表/ACL/白名单不再手写，由 `hx schema` 从单一 YAML 生成，
+`ci/scripts/check_dcu_698_registry.py` 拒绝任何生成物手改；证据见 `docs/evidence/DCU-D-43/` 与 `docs/evidence/DCU-P6/`。
 
 ### 遥测点
 
@@ -146,7 +146,7 @@ SOC 限制出现在四个地方：
 
 | 编号 | 问题 | 证据 |
 |---|---|---|
-| D-43 | 已修复（2026-12-01）：698 三张表仍手写，由声明头与守卫校验为同一真相 | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`；`dcu_698_param.h:24`；`tests/test_dcu_698_object_model.c:110`；`tests/test_dcu_698_appconn.c:41`；`ci/scripts/check_dcu_698_table_counts.py`；`docs/evidence/DCU-D-43/` |
+| D-43 | 已修复（2026-12-01）：698 三张表仍手写，由声明头与守卫校验为同一真相 | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`；`dcu_698_param.h:24`；`tests/test_dcu_698_object_model.c:110`；`tests/test_dcu_698_appconn.c:41`；`ci/scripts/check_dcu_698_registry.py`（W2-02 起由声明式注册表取代计数头）；`docs/evidence/DCU-D-43/` |
 | D-44 | 产品域部分未接线或演示态；不变量有多个真相源 | DCU 线损、负荷控制与电能质量仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、BESS 未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合 |
 | D-08 | 两套测点映射与 `idx = tag_id` 回退 | `targets/dcu/app/dcu_router.c:14-37`；`iems_driver_adapter.c:425-432`；`datahub_shm.c:284-289` |
 | D-41 | SnF 只有 IEMS | `targets/iems/app/iems_app.c:251-253`；`dcu_north_adapter.c:175` |

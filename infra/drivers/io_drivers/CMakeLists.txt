@@ -22,6 +22,7 @@ add_library(edge_io_drivers STATIC
     src/driver_ydt1363.c
     src/modbus_rtu_driver.c
     src/modbus_tcp_driver.c
+    src/relay_do_port.c
 )
 
 target_include_directories(edge_io_drivers PUBLIC

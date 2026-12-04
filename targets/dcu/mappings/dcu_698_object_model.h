@@ -95,6 +95,13 @@ void dcu_698_object_model_set_control_sink(dcu_control_sink_t fn, void *ctx);
 
 /** @brief 按 OI 查表；未初始化或不存在返回 NULL。 */
 const dcu_698_object_t *dcu_698_find(uint16_t oi);
+/**
+ * @brief 只读声明式注册表行（含 NULL instance），不要求 init。
+ *
+ * 供 resolver 在聚合根尚未装配时保持既有“无实例也可编码”的路径；返回的是
+ * 生成表的只读行，不能写 instance。
+ */
+const dcu_698_object_t *dcu_698_registry_row(uint16_t oi);
 
 /** @brief 对象表行数。 */
 size_t dcu_698_object_count(void);

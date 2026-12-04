@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "datahub.h"
+#include "dcu_698_report.h"
 #include "dcu_698_var.h"
 #include "dcu_inventory.h"
 #include "edge_log.h"
@@ -191,6 +192,42 @@ static void _capture_record_snapshots(const dcu_event_obj_t* evt, uint32_t devic
     }
 }
 
+/* 把刚追加的事件记录编成 CHOICE[2] 的 A-ResultRecord：
+ * RCSD = 本对象 A2 的关联 OAD 列表（表194），一行 = 抓拍到的关联数据。
+ * 结构在 698 标准里就是"记录型对象属性"，不是第二份数据。 */
+static int _build_event_record_report(const dcu_event_obj_t* evt,
+                                      const dcu_event_record_t* rec, uint8_t* out, size_t cap,
+                                      size_t* len) {
+    if (!evt || !rec || !out || !len) return -1;
+    uint8_t n = evt->snapshot_count;
+    if (n > MAX_EVENT_SNAPSHOTS) return -1;
+    size_t off = 0;
+    if (off + 1u + (size_t)n * 5u + 2u > cap) return -1;
+    out[off++] = n;
+    for (uint8_t i = 0; i < n; i++) {
+        out[off++] = 0x00; /* CSD [0] OAD */
+        uint32_t oad = evt->snapshot_oads[i];
+        out[off++] = (uint8_t)(oad >> 24);
+        out[off++] = (uint8_t)(oad >> 16);
+        out[off++] = (uint8_t)(oad >> 8);
+        out[off++] = (uint8_t)oad;
+    }
+    out[off++] = 0x01; /* CHOICE [1] SEQUENCE OF A-RecordRow */
+    out[off++] = 1u;   /* 本次新增的一行 */
+    for (uint8_t i = 0; i < n; i++) {
+        uint8_t dlen = rec->snapshot_len[i];
+        if (dlen == 0) {
+            if (off + 1u > cap) return -1;
+            out[off++] = 0x00; /* NULL：抓拍不到就如实编 NULL */
+        } else {
+            if (off + dlen > cap) return -1;
+            memcpy(out + off, rec->snapshot[i], dlen);
+            off += dlen;
+        }
+    }
+    *len = off;
+    return 0;
+}
 static stage_ret_t _logger_proc(pipeline_stage_t* stage, pipe_msg_t* ev) {
     logger_stage_ctx_t* ctx = (logger_stage_ctx_t*)stage->priv_state;
     if (!ctx) return STAGE_DROP;
@@ -284,6 +321,17 @@ static stage_ret_t _logger_proc(pipeline_stage_t* stage, pipe_msg_t* ev) {
 
             if (evt->record_count < MAX_EVENT_RECORDS) {
                 evt->record_count++;
+            }
+            /* 上报标识决定是否主动上报：1 发生、2 恢复、3 两者。 */
+            bool want_report = is_recover ? (evt->report_flag == 2 || evt->report_flag == 3)
+                                          : (evt->report_flag == 1 || evt->report_flag == 3);
+            if (want_report) {
+                uint8_t payload[256];
+                size_t plen = 0;
+                if (_build_event_record_report(evt, new_rec, payload, sizeof(payload), &plen) == 0) {
+                    uint32_t record_oad = ((uint32_t)evt->oi << 16) | (6u << 8);
+                    (void)dcu_698_report_enqueue_record(record_oad, payload, plen);
+                }
             }
 
             /* 主动上报等 CHOICE[2] 记录型上报（D1-07）落地后再从这里入队。

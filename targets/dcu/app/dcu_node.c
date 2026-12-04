@@ -16,7 +16,10 @@
 #include "dcu_698_freeze.h"
 #include "dcu_698_freeze_cfg.h"
 #include "dcu_698_outage_bridge.h"
+#include "dcu_698_object_internal.h"
 #include "dcu_698_param.h"
+#include "dcu_698_report.h"
+#include "relay_do_port.h"
 #include "dcu_698_rules.h"
 #include "dcu_698_stat.h"
 #include "dcu_698_var.h"
@@ -55,6 +58,8 @@ struct dcu_node_s {
     bool outage_active_prev;  /* 上一电压样本是否全停电，用于取发生/恢复边沿 */
     dcu_discovery_t discovery;
     dcu_relay_map_t relay_map; /* 产品点位表：继电器 OAD → 表地址 + DO 通道 */
+    relay_do_port_t relay_do;
+    edge_relay_port_t relay_port; /* Do port injected into OI 8000; NULL execute = absent */
     dcu_outage_detector_t outage_detector;
     dcu_soe_event_engine_t soe_engine;
     dcu_698_outage_bridge_t outage_bridge;
@@ -318,6 +323,22 @@ static void _node_ingest_sample(dcu_node_t *node, uint32_t device_id, uint32_t t
     if (now_out != node->outage_active_prev) {
         dcu_698_event_append(&node->evt_3011, 0, mono_ns, epoch_s, !now_out);
         node->outage_active_prev = now_out;
+        /* 停电/恢复主动上报：把 3011 A2（表3301 事件记录数组）编成
+         * CHOICE[1] Data 入持久化队列，断链与重启后补发。 */
+        bool want_report = now_out ? (node->evt_3011.report_flag == 1 ||
+                                      node->evt_3011.report_flag == 3)
+                                   : (node->evt_3011.report_flag == 2 ||
+                                      node->evt_3011.report_flag == 3);
+        if (want_report) {
+            const dcu_698_object_t *evt_obj = dcu_698_find(0x3011);
+            uint8_t payload[384];
+            size_t plen = 0;
+            if (evt_obj && dcu_698_event_3011_encode_axdr(evt_obj, 0x30110200u, payload,
+                                                          sizeof(payload), &plen) == 0 &&
+                plen > 0) {
+                (void)dcu_698_report_enqueue_data(0x30110200u, payload, plen);
+            }
+        }
     }
 }
 
@@ -341,6 +362,19 @@ size_t dcu_node_storage_size(const dcu_node_config_t *cfg) {
     return cfg ? sizeof(struct dcu_node_s) : 0;
 }
 
+static void _node_attach_relay_do(dcu_node_t *node) {
+    const char *do_base = dcu_config_get("DCU_RELAY_DO_GPIO");
+    relay_do_backend_t do_backend;
+    if (do_base && relay_do_sysfs_backend_init(&do_backend, do_base) == 0) {
+        relay_do_port_init(&node->relay_do, &do_backend);
+        node->relay_port.ctx = &node->relay_do;
+        node->relay_port.execute = relay_do_port_execute;
+        dcu_698_control_set_do_port(&node->relay_port);
+        LOG_INFO(LOG_CAT_CORE, "DCU relay DO port attached at %s", do_base);
+    } else {
+        dcu_698_control_set_do_port(NULL);
+    }
+}
 dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *loop,
                                const dcu_node_config_t *cfg) {
     if (!storage || storage_size < sizeof(struct dcu_node_s) || !loop || !cfg) return NULL;
@@ -530,6 +564,7 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
     dcu_router_set_control_sink(_node_control_sink, node);
     /* 继电器映射默认空（storage 已清零）；点位表/测试经 dcu_node_set_relay 填充。 */
     dcu_relay_map_bind(&node->relay_map);
+    _node_attach_relay_do(node);
 
     /* 6. Setup Poller Periodic Timer */
     uv_timer_init(loop, &node->poller_timer);
@@ -813,6 +848,7 @@ void dcu_node_destroy(dcu_node_t *node) {
     if (!node) return;
     /* 表随节点存储释放，先解绑；只解自己绑的那张，避免误伤另一节点。 */
     if (dcu_relay_map_active() == &node->relay_map) dcu_relay_map_bind(NULL);
+    dcu_698_control_set_do_port(NULL);
     dcu_698_rules_detach();
     if (node->running) {
         dcu_node_stop(node);

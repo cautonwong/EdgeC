@@ -20,12 +20,7 @@
 extern "C" {
 #endif
 
-/** 产品白名单（标准 7.3.8 / A.5）；对象表与 Class 20 ACL 都从这里派生。 */
-#define DCU_698_PARAM_OIS(X) \
-    X(0x4000)                \
-    X(0x4001)                \
-    X(0x4002) X(0x4003) X(0x4004) X(0x401C) X(0x401D) X(0x401E) X(0x401F) X(0x4020) X(0x4021)
-
+/* 参数 OI 白名单由声明式注册表生成（DCU_698_PARAM_OIS）。 */
 /** 持久化端口：产品提供 SQLite 适配，模块不认识存储。 */
 typedef struct {
     void *ctx;

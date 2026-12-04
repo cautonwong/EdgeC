@@ -95,74 +95,6 @@ int dcu_698_put_invalid_date_time_s(uint8_t *buf, size_t cap, size_t *off) {
  *
  * 缓冲由调用方给；任何类型放不进 `cap` 都返回 -1，不截断。
  */
-static int _encode_axdr_value(const dcu_value_t *v, uint8_t *buf, size_t cap, size_t *len) {
-    if (!v || !buf || !len) return -1;
-
-    switch (v->type_tag) {
-        case DCU_698_TAG_DOUBLE_LONG_UNSIGNED: {
-            if (cap < 5) return -1;
-            uint32_t x = (uint32_t)v->raw;
-            buf[0] = DCU_698_TAG_DOUBLE_LONG_UNSIGNED;
-            buf[1] = (uint8_t)(x >> 24);
-            buf[2] = (uint8_t)(x >> 16);
-            buf[3] = (uint8_t)(x >> 8);
-            buf[4] = (uint8_t)x;
-            *len = 5;
-            return 0;
-        }
-        case DCU_698_TAG_LONG64_UNSIGNED: {
-            if (cap < 9) return -1;
-            uint64_t x = (uint64_t)v->raw;
-            buf[0] = DCU_698_TAG_LONG64_UNSIGNED;
-            for (int i = 1; i < 9; i++) buf[i] = (uint8_t)(x >> (8 * (8 - i)));
-            *len = 9;
-            return 0;
-        }
-        case DCU_698_TAG_LONG: {
-            if (cap < 3) return -1;
-            uint16_t x = (uint16_t)(int16_t)v->raw;
-            buf[0] = DCU_698_TAG_LONG;
-            buf[1] = (uint8_t)(x >> 8);
-            buf[2] = (uint8_t)x;
-            *len = 3;
-            return 0;
-        }
-        case DCU_698_TAG_LONG_UNSIGNED: {
-            if (cap < 3) return -1;
-            uint16_t x = (uint16_t)v->raw;
-            buf[0] = DCU_698_TAG_LONG_UNSIGNED;
-            buf[1] = (uint8_t)(x >> 8);
-            buf[2] = (uint8_t)x;
-            *len = 3;
-            return 0;
-        }
-        case DCU_698_TAG_FLOAT32: {
-            if (cap < 5) return -1;
-            float f = (float)v->value;
-            uint32_t bits = 0;
-            memcpy(&bits, &f, sizeof(bits));
-            buf[0] = DCU_698_TAG_FLOAT32;
-            buf[1] = (uint8_t)(bits >> 24);
-            buf[2] = (uint8_t)(bits >> 16);
-            buf[3] = (uint8_t)(bits >> 8);
-            buf[4] = (uint8_t)bits;
-            *len = 5;
-            return 0;
-        }
-        case DCU_698_TAG_BOOLEAN:
-        case DCU_698_TAG_ENUM:
-        case DCU_698_TAG_UNSIGNED: {
-            if (cap < 2) return -1;
-            buf[0] = v->type_tag;
-            buf[1] = (uint8_t)v->raw;
-            *len = 2;
-            return 0;
-        }
-        default:
-            return -1;
-    }
-}
-
 static int _take_date_time(axdr_cursor_t *c, uint8_t out[7]) {
     const uint8_t *p = NULL;
     if (!_take(c, 8, &p) || p[0] != DLT698_TAG_DATE_TIME_S) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
@@ -521,15 +453,6 @@ static int _accept_discovery_action(uint32_t omd, const uint8_t *axdr, size_t ax
     return EDGE_SLAVE_SRC_UNDEFINED;
 }
 
-bool dcu_698_axdr_handles_action_oi(uint16_t oi) {
-    const dcu_698_object_t *obj = dcu_698_find(oi);
-    if (obj && obj->action_axdr) return true;
-    return oi == OI_TASK_SCHEDULER || oi == OI_NORMAL_SCHEME || oi == OI_METER_DISCOVERY ||
-           oi == OI_EVENT_SCHEME || oi == OI_TRANSPARENT_SCHEME || oi == OI_REPORT_SCHEME ||
-           oi == OI_RULE_LIBRARY || (oi >= 0x5000 && oi <= 0x5007);
-}
-
-
 int dcu_698_axdr_read_stat(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
                            size_t *len) {
     (void)obj;
@@ -580,70 +503,132 @@ int dcu_698_axdr_write_comm(const dcu_698_object_t *obj, uint32_t oad, const uin
     return dcu_698_comm_decode_set(obj->oi, (uint8_t)((oad >> 8) & 0xFF), axdr, len);
 }
 
-int dcu_698_accept_action_axdr(uint32_t omd, const uint8_t *axdr, size_t axdr_len) {
-    const dcu_698_object_t *obj = NULL;
-    int rc = dcu_698_check_call(omd, &obj);
-    if (rc != 0) return rc;
-    if (obj->action_axdr) return obj->action_axdr(obj, omd, axdr, axdr_len);
-
-    uint16_t oi = (uint16_t)(omd >> 16);
+/* A.9 的 OI 8000：参数解码后走对象表方法掩码与处理器。 */
+int dcu_698_axdr_action_8000(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                             size_t len) {
+    (void)obj;
     uint8_t method = (uint8_t)((omd >> 8) & 0xFF);
-    if (oi == OI_METER_DISCOVERY) {
-        return _accept_discovery_action(omd, axdr, axdr_len);
-    }
-    if (oi == OI_TASK_SCHEDULER && method == 1) {
-        if (!axdr || axdr[0] != DLT698_TAG_NULL || !_time_tag_absent(axdr, 1, axdr_len))
+    dcu_action_param_t param = {0};
+    int rc = dcu_698_decode_action_param(method, axdr, len, &param);
+    if (rc != 0) return rc;
+    return dcu_698_call(omd, &param, NULL);
+}
+int dcu_698_axdr_action_archive(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                                size_t len) {
+    (void)obj;
+    return dcu_698_accept_archive_action(omd, axdr, len);
+}
+int dcu_698_axdr_action_discovery(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                                  size_t len) {
+    (void)obj;
+    const dcu_698_object_t *checked = NULL;
+    int rc = dcu_698_check_call(omd, &checked);
+    return rc != 0 ? rc : _accept_discovery_action(omd, axdr, len);
+}
+int dcu_698_axdr_action_task(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                             size_t len) {
+    (void)obj;
+    const dcu_698_object_t *checked = NULL;
+    int rc = dcu_698_check_call(omd, &checked);
+    if (rc != 0) return rc;
+    dcu_poller_t *poller = (dcu_poller_t *)checked->instance;
+    if (!poller) return EDGE_SLAVE_SRC_TEMPORARY;
+    uint8_t method = (uint8_t)((omd >> 8) & 0xFF);
+    if (method == 1) {
+        if (!axdr || axdr[0] != DLT698_TAG_NULL || !_time_tag_absent(axdr, 1, len))
             return EDGE_SLAVE_SRC_TYPE_MISMATCH;
         return dcu_698_call(omd, NULL, NULL);
     }
-    if (oi == OI_NORMAL_SCHEME) {
-        dcu_poller_t *poller = (dcu_poller_t *)obj->instance;
-        if (!poller) return EDGE_SLAVE_SRC_TEMPORARY;
-        rc = dcu_698_decode_scheme_op(method, axdr, axdr_len, &poller->scheme_op);
-        if (rc != 0) return rc;
-        return dcu_698_call(omd, &poller->scheme_op, NULL);
-    }
-    if (oi == OI_EVENT_SCHEME) {
-        dcu_event_scheme_op_t *op = dcu_scheme_store_event_op();
-        rc = dcu_698_decode_event_scheme_op(method, axdr, axdr_len, op);
-        if (rc != 0) return rc;
-        return dcu_698_call(omd, op, NULL);
-    }
-    if (oi == OI_TRANSPARENT_SCHEME) {
-        dcu_transparent_op_t *op = dcu_scheme_store_transparent_op();
-        rc = dcu_698_decode_transparent_op(method, axdr, axdr_len, op);
-        if (rc != 0) return rc;
-        return dcu_698_call(omd, op, NULL);
-    }
-    if (oi == OI_REPORT_SCHEME) {
-        dcu_report_op_t *op = dcu_scheme_store_report_op();
-        rc = dcu_698_decode_report_op(method, axdr, axdr_len, op);
-        if (rc != 0) return rc;
-        return dcu_698_call(omd, op, NULL);
-    }
-    if (oi == OI_RULE_LIBRARY) {
-        dcu_rule_op_t *op = dcu_698_rules_op();
-        rc = dcu_698_decode_rule_op(method, axdr, axdr_len, op);
-        if (rc != 0) return rc;
-        return dcu_698_call(omd, op, NULL);
-    }
-    if (oi >= 0x5000 && oi <= 0x5007) {
-        static dcu_freeze_op_t op;
-        rc = dcu_698_freeze_decode_op(method, axdr, axdr_len, &op);
-        if (rc != 0) return rc;
-        return dcu_698_call(omd, &op, NULL);
-    }
-    if (oi != OI_TASK_SCHEDULER) {
-        return dcu_698_call(omd, NULL, NULL);
-    }
-
-    dcu_poller_t *poller = (dcu_poller_t *)obj->instance;
-    if (!poller) return EDGE_SLAVE_SRC_TEMPORARY;
-    rc = dcu_698_decode_task_op(method, axdr, axdr_len, &poller->task_op);
+    rc = dcu_698_decode_task_op(method, axdr, len, &poller->task_op);
     if (rc != 0) return rc;
     return dcu_698_call(omd, &poller->task_op, NULL);
 }
-
+int dcu_698_axdr_action_scheme(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                               size_t len) {
+    (void)obj;
+    const dcu_698_object_t *checked = NULL;
+    int rc = dcu_698_check_call(omd, &checked);
+    if (rc != 0) return rc;
+    dcu_poller_t *poller = (dcu_poller_t *)checked->instance;
+    if (!poller) return EDGE_SLAVE_SRC_TEMPORARY;
+    rc = dcu_698_decode_scheme_op((uint8_t)((omd >> 8) & 0xFF), axdr, len, &poller->scheme_op);
+    if (rc != 0) return rc;
+    return dcu_698_call(omd, &poller->scheme_op, NULL);
+}
+int dcu_698_axdr_action_event_scheme(const dcu_698_object_t *obj, uint32_t omd,
+                                     const uint8_t *axdr, size_t len) {
+    (void)obj;
+    const dcu_698_object_t *checked = NULL;
+    int rc = dcu_698_check_call(omd, &checked);
+    if (rc != 0) return rc;
+    dcu_event_scheme_op_t *op = dcu_scheme_store_event_op();
+    rc = dcu_698_decode_event_scheme_op((uint8_t)((omd >> 8) & 0xFF), axdr, len, op);
+    if (rc != 0) return rc;
+    return dcu_698_call(omd, op, NULL);
+}
+int dcu_698_axdr_action_transparent_scheme(const dcu_698_object_t *obj, uint32_t omd,
+                                           const uint8_t *axdr, size_t len) {
+    (void)obj;
+    const dcu_698_object_t *checked = NULL;
+    int rc = dcu_698_check_call(omd, &checked);
+    if (rc != 0) return rc;
+    dcu_transparent_op_t *op = dcu_scheme_store_transparent_op();
+    rc = dcu_698_decode_transparent_op((uint8_t)((omd >> 8) & 0xFF), axdr, len, op);
+    if (rc != 0) return rc;
+    return dcu_698_call(omd, op, NULL);
+}
+int dcu_698_axdr_action_report_scheme(const dcu_698_object_t *obj, uint32_t omd,
+                                      const uint8_t *axdr, size_t len) {
+    (void)obj;
+    const dcu_698_object_t *checked = NULL;
+    int rc = dcu_698_check_call(omd, &checked);
+    if (rc != 0) return rc;
+    dcu_report_op_t *op = dcu_scheme_store_report_op();
+    rc = dcu_698_decode_report_op((uint8_t)((omd >> 8) & 0xFF), axdr, len, op);
+    if (rc != 0) return rc;
+    return dcu_698_call(omd, op, NULL);
+}
+int dcu_698_axdr_action_rule(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                             size_t len) {
+    (void)obj;
+    const dcu_698_object_t *checked = NULL;
+    int rc = dcu_698_check_call(omd, &checked);
+    if (rc != 0) return rc;
+    dcu_rule_op_t *op = dcu_698_rules_op();
+    rc = dcu_698_decode_rule_op((uint8_t)((omd >> 8) & 0xFF), axdr, len, op);
+    if (rc != 0) return rc;
+    return dcu_698_call(omd, op, NULL);
+}
+int dcu_698_axdr_action_freeze(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                               size_t len) {
+    (void)obj;
+    const dcu_698_object_t *checked = NULL;
+    int rc = dcu_698_check_call(omd, &checked);
+    if (rc != 0) return rc;
+    static dcu_freeze_op_t op;
+    rc = dcu_698_freeze_decode_op((uint8_t)((omd >> 8) & 0xFF), axdr, len, &op);
+    if (rc != 0) return rc;
+    return dcu_698_call(omd, &op, NULL);
+}
+/* 带长度的原始 ACTION 入口：对象表是唯一分派源，没有 OI if 链。 */
+int dcu_698_accept_action_axdr(uint32_t omd, const uint8_t *axdr, size_t axdr_len) {
+    uint16_t oi = (uint16_t)(omd >> 16);
+    const dcu_698_object_t *obj = dcu_698_find(oi);
+    if (!obj) obj = dcu_698_registry_row(oi);
+    if (!obj) return EDGE_SLAVE_SRC_NOT_FOUND;
+    /* 8000 的 A.9 解码自带方法范围语义（未知方法回 DAR 6），不能先过掩码门。 */
+    if (oi != OI_REMOTE_CONTROL) {
+        const dcu_698_object_t *checked = NULL;
+        int rc = dcu_698_check_call(omd, &checked);
+        if (rc != 0) return rc;
+        if (checked && checked->action_axdr) {
+            return checked->action_axdr(checked, omd, axdr, axdr_len);
+        }
+        return dcu_698_call(omd, axdr, NULL);
+    }
+    if (obj->action_axdr) return obj->action_axdr(obj, omd, axdr, axdr_len);
+    return dcu_698_call(omd, axdr, NULL);
+}
 static int _put_ti(uint8_t *buf, size_t cap, size_t *off, uint8_t unit, uint16_t value) {
     if (*off + 4 > cap) return -1;
     buf[(*off)++] = DLT698_TAG_TI;
@@ -854,139 +839,212 @@ int dcu_698_scheme_encode_axdr(const dcu_poller_t *poller, uint32_t oad, uint8_t
     return 0;
 }
 
+/* ---- GET 结构属性处理器：全部由声明式注册表按 OI 绑定 ---- */
+int dcu_698_axdr_read_param(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                            size_t cap, size_t *len) {
+    (void)obj;
+    return dcu_698_param_encode_axdr(oad, buf, cap, len);
+}
+int dcu_698_axdr_read_variable(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                               size_t cap, size_t *len) {
+    (void)obj;
+    return dcu_698_var_encode_axdr(oad, buf, cap, len);
+}
+int dcu_698_axdr_read_archive(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                              size_t cap, size_t *len) {
+    (void)obj;
+    return dcu_698_archive_encode_axdr(dcu_698_internal_inventory(), oad, buf, cap, len);
+}
+int dcu_698_axdr_read_task(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len) {
+    (void)obj;
+    const dcu_698_object_t *sched = dcu_698_find(OI_TASK_SCHEDULER);
+    dcu_poller_t *poller = sched ? (dcu_poller_t *)sched->instance : NULL;
+    if (!poller) return EDGE_SLAVE_SRC_NOT_FOUND;
+    return dcu_698_task_encode_axdr(poller, oad, buf, cap, len);
+}
+int dcu_698_axdr_read_scheme(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                             size_t *len) {
+    (void)obj;
+    const dcu_698_object_t *scheme = dcu_698_find(OI_NORMAL_SCHEME);
+    dcu_poller_t *poller = scheme ? (dcu_poller_t *)scheme->instance : NULL;
+    if (!poller) return EDGE_SLAVE_SRC_NOT_FOUND;
+    return dcu_698_scheme_encode_axdr(poller, oad, buf, cap, len);
+}
+int dcu_698_axdr_read_event_scheme(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                   size_t cap, size_t *len) {
+    (void)obj;
+    return dcu_698_event_scheme_encode_axdr(oad, buf, cap, len);
+}
+int dcu_698_axdr_read_transparent_scheme(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                         size_t cap, size_t *len) {
+    (void)obj;
+    return dcu_698_transparent_encode_axdr(oad, buf, cap, len);
+}
+int dcu_698_axdr_read_transparent_result(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                         size_t cap, size_t *len) {
+    (void)obj;
+    return dcu_698_transparent_result_encode_axdr(oad, buf, cap, len);
+}
+int dcu_698_axdr_read_report_scheme(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                    size_t cap, size_t *len) {
+    (void)obj;
+    return dcu_698_report_encode_axdr(oad, buf, cap, len);
+}
+int dcu_698_axdr_read_rule(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len) {
+    (void)obj;
+    return dcu_698_rule_encode_axdr(oad, buf, cap, len);
+}
+int dcu_698_axdr_read_task_monitor(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                   size_t cap, size_t *len) {
+    (void)obj;
+    return dcu_698_task_monitor_encode_axdr(oad, buf, cap, len);
+}
+int dcu_698_axdr_read_acq_status(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                 size_t cap, size_t *len) {
+    (void)buf;
+    (void)cap;
+    (void)len;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id == 2) return EDGE_SLAVE_SRC_TEMPORARY;
+    return dcu_698_class_defines_attr(obj->class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+                                                              : EDGE_SLAVE_SRC_UNDEFINED;
+}
+int dcu_698_axdr_read_freeze_attr3(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                   size_t cap, size_t *len) {
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id != 3) {
+        return dcu_698_class_defines_attr(IC_RECORD, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+                                                              : EDGE_SLAVE_SRC_UNDEFINED;
+    }
+    const dcu_freeze_cfg_t *cfg = dcu_698_freeze_cfg_get(obj->oi);
+    if (!cfg) return EDGE_SLAVE_SRC_TEMPORARY;
+    if (dcu_freeze_cfg_encode(cfg, buf, cap, len) != 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+    return 0;
+}
+/* 类定义可广告、产品无来源的 OI：掩码命中回 DAR 2，否则按类/实例定义回 5/4。 */
+int dcu_698_axdr_read_unavailable(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                  size_t cap, size_t *len) {
+    (void)buf;
+    (void)cap;
+    (void)len;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (dcu_mask_test(obj->attr_mask, attr_id)) return EDGE_SLAVE_SRC_TEMPORARY;
+    return dcu_698_oi_defines_attr(obj->oi, obj->class_id, attr_id)
+               ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+               : EDGE_SLAVE_SRC_UNDEFINED;
+}
+/* 8000/8001/8100..8103 的特定 DAR 语义（A.9 属性存在但无继电器输出通道）。
+ * 每个 OI 家族一个处理器，分派本身只有注册表一个来源。 */
+static int _advertised_attr_rc(uint8_t class_id, uint8_t attr_id) {
+    return dcu_698_class_defines_attr(class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
+                                                         : EDGE_SLAVE_SRC_UNDEFINED;
+}
+int dcu_698_axdr_read_8000(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len) {
+    (void)obj;
+    (void)buf;
+    (void)cap;
+    (void)len;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id == 2 || attr_id == 4 || attr_id == 5) return EDGE_SLAVE_SRC_TEMPORARY;
+    return _advertised_attr_rc(IC_CONTROL, attr_id);
+}
+int dcu_698_axdr_read_8001(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len) {
+    (void)obj;
+    (void)buf;
+    (void)cap;
+    (void)len;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id >= 2 && attr_id <= 5) return EDGE_SLAVE_SRC_TEMPORARY;
+    return _advertised_attr_rc(IC_PARAM, attr_id);
+}
+int dcu_698_axdr_read_81_param(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                               size_t *len) {
+    (void)obj;
+    (void)buf;
+    (void)cap;
+    (void)len;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id == 2) return EDGE_SLAVE_SRC_TEMPORARY;
+    return _advertised_attr_rc(IC_PARAM, attr_id);
+}
+int dcu_698_axdr_read_81_control(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                 size_t cap, size_t *len) {
+    (void)obj;
+    (void)buf;
+    (void)cap;
+    (void)len;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id == 2) return EDGE_SLAVE_SRC_TEMPORARY;
+    return _advertised_attr_rc(IC_CONTROL, attr_id);
+}
+int dcu_698_axdr_read_acq_start(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                size_t cap, size_t *len) {
+    (void)obj;
+    (void)oad;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id != 2) return _advertised_attr_rc(IC_PARAM, attr_id);
+    const dcu_698_object_t *task_obj = dcu_698_find(OI_TASK_SCHEDULER);
+    dcu_poller_t *poller = task_obj ? (dcu_poller_t *)task_obj->instance : NULL;
+    if (!poller) return EDGE_SLAVE_SRC_NOT_FOUND;
+    uint64_t epoch = dcu_poller_last_task_start_epoch(poller);
+    if (epoch == 0) return EDGE_SLAVE_SRC_TEMPORARY;
+    size_t off = 0;
+    if (dcu_698_put_date_time_s(epoch, buf, cap, &off) != 0) return EDGE_SLAVE_SRC_TEMPORARY;
+    *len = off;
+    return 0;
+}
+int dcu_698_axdr_read_acq_success(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                  size_t cap, size_t *len) {
+    (void)obj;
+    (void)oad;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id != 2) return _advertised_attr_rc(IC_PARAM, attr_id);
+    const dcu_698_object_t *task_obj = dcu_698_find(OI_TASK_SCHEDULER);
+    dcu_poller_t *poller = task_obj ? (dcu_poller_t *)task_obj->instance : NULL;
+    if (!poller) return EDGE_SLAVE_SRC_NOT_FOUND;
+    uint64_t epoch = dcu_poller_last_success_epoch(poller);
+    if (epoch == 0) return EDGE_SLAVE_SRC_TEMPORARY;
+    size_t off = 0;
+    if (dcu_698_put_date_time_s(epoch, buf, cap, &off) != 0) return EDGE_SLAVE_SRC_TEMPORARY;
+    *len = off;
+    return 0;
+}
+int dcu_698_axdr_read_acq_store(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                size_t cap, size_t *len) {
+    (void)obj;
+    (void)oad;
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    if (attr_id != 2) return _advertised_attr_rc(IC_PARAM, attr_id);
+    const dcu_698_object_t *task_obj = dcu_698_find(OI_TASK_SCHEDULER);
+    dcu_poller_t *poller = task_obj ? (dcu_poller_t *)task_obj->instance : NULL;
+    if (!poller) return EDGE_SLAVE_SRC_NOT_FOUND;
+    uint64_t epoch = dcu_poller_last_store_epoch(poller);
+    if (epoch == 0) return EDGE_SLAVE_SRC_TEMPORARY;
+    size_t off = 0;
+    if (dcu_698_put_date_time_s(epoch, buf, cap, &off) != 0) return EDGE_SLAVE_SRC_TEMPORARY;
+    *len = off;
+    return 0;
+}
+/* GET 分派：对象表（声明式注册表生成的 function pointer）是唯一来源。 */
+/* GET 分派：对象表（声明式注册表生成的 function pointer）是唯一来源。 */
 int dcu_north_resolve_axdr(void* ctx, uint32_t oad, uint8_t* buf, size_t cap, size_t* len) {
     (void)ctx;
     if (!buf || !len) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-
     /* Class 20 属性 2：对象列表是 ACL 的唯一来源（ADR-0015）。 */
     if (oad == 0x44000200u) {
         return dcu_698_appconn_object_list(buf, cap, len) == 0 ? 0 : EDGE_SLAVE_SRC_TYPE_MISMATCH;
     }
-
     uint16_t oi = (uint16_t)(oad >> 16);
     const dcu_698_object_t *obj = dcu_698_find(oi);
-    if (obj && obj->read_axdr) return obj->read_axdr(obj, oad, buf, cap, len);
-    if (oi == OI_METER_DISCOVERY) {
-        if (!obj) return EDGE_SLAVE_SRC_NOT_FOUND;
-        return dcu_698_acq_6002_encode(obj, oad, buf, cap, len);
-    }
-    if (dcu_698_var_is_oi(oi)) {
-        return dcu_698_var_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi == OI_METER_ARCHIVE || oi == OI_ARCHIVE_UNIT) {
-        return dcu_698_archive_encode_axdr(dcu_698_internal_inventory(), oad, buf, cap, len);
-    }
-    if (oi >= 0x5000 && oi <= 0x5007) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (attr_id != 3) {
-            return dcu_698_class_defines_attr(IC_RECORD, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                                 : EDGE_SLAVE_SRC_UNDEFINED;
-        }
-        const dcu_freeze_cfg_t *cfg = dcu_698_freeze_cfg_get((uint16_t)oi);
-        if (!cfg) return EDGE_SLAVE_SRC_TEMPORARY;
-        if (dcu_freeze_cfg_encode(cfg, buf, cap, len) != 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-        return 0;
-    }
-    if (oi == OI_REMOTE_CONTROL) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (attr_id == 2 || attr_id == 4 || attr_id == 5) return EDGE_SLAVE_SRC_TEMPORARY;
-        return dcu_698_class_defines_attr(IC_CONTROL, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                               : EDGE_SLAVE_SRC_UNDEFINED;
-    }
-    if (oi == OI_POWER_SAVE) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (attr_id >= 2 && attr_id <= 5) return EDGE_SLAVE_SRC_TEMPORARY;
-        return dcu_698_class_defines_attr(IC_CONTROL, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                               : EDGE_SLAVE_SRC_UNDEFINED;
-    }
-    if (oi == OI_TERMINAL_SECURITY || oi == OI_POWER_CTRL_PERIOD || oi == OI_POWER_CTRL_ALARM ||
-        oi == OI_DAILY_POWER_CTRL) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (attr_id == 2) return EDGE_SLAVE_SRC_TEMPORARY;
-        uint8_t class_id = oi == OI_DAILY_POWER_CTRL ? IC_CONTROL : IC_PARAM;
-        return dcu_698_class_defines_attr(class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                             : EDGE_SLAVE_SRC_UNDEFINED;
-    }
-    const dcu_698_object_t *per = dcu_698_find(oi);
-    if (per && per->class_id == IC_PERIPHERAL) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (dcu_mask_test(per->attr_mask, attr_id)) return EDGE_SLAVE_SRC_TEMPORARY;
-        return dcu_698_oi_defines_attr(oi, IC_PERIPHERAL, attr_id)
-                   ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                   : EDGE_SLAVE_SRC_UNDEFINED;
-    }
-    const dcu_698_object_t *event_obj = dcu_698_find(oi);
-    if (event_obj && event_obj->class_id == IC_SUB_EVENT) {
-        return dcu_698_event_encode_axdr(event_obj, oad, buf, cap, len);
-    }
-    if (dcu_698_param_is_oi(oi)) {
-        return dcu_698_param_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi == OI_NORMAL_SCHEME || oi == OI_NORMAL_SCHEME_UNIT) {
-        const dcu_698_object_t *scheme_obj = dcu_698_find(OI_NORMAL_SCHEME);
-        dcu_poller_t *poller = scheme_obj ? (dcu_poller_t *)scheme_obj->instance : NULL;
-        if (!poller) return EDGE_SLAVE_SRC_NOT_FOUND;
-        return dcu_698_scheme_encode_axdr(poller, oad, buf, cap, len);
-    }
-    if (oi == OI_EVENT_SCHEME || oi == OI_EVENT_SCHEME_UNIT) {
-        return dcu_698_event_scheme_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi == OI_TRANSPARENT_SCHEME || oi == OI_TRANSPARENT_SCHEME_UNIT) {
-        return dcu_698_transparent_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi == OI_TRANSPARENT_RESULT || oi == OI_TRANSPARENT_RESULT_UNIT) {
-        return dcu_698_transparent_result_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi == OI_REPORT_SCHEME || oi == OI_REPORT_SCHEME_UNIT) {
-        return dcu_698_report_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi == OI_RULE_LIBRARY || oi == OI_RULE) {
-        return dcu_698_rule_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi == OI_ACQ_START_TIME || oi == OI_ACQ_SUCCESS_TIME || oi == OI_ACQ_STORE_TIME) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (attr_id != 2) {
-            return dcu_698_class_defines_attr(IC_PARAM, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                                 : EDGE_SLAVE_SRC_UNDEFINED;
-        }
-        const dcu_698_object_t *task_obj = dcu_698_find(OI_TASK_SCHEDULER);
-        dcu_poller_t *poller = task_obj ? (dcu_poller_t *)task_obj->instance : NULL;
-        if (!poller) return EDGE_SLAVE_SRC_NOT_FOUND;
-        uint64_t epoch = oi == OI_ACQ_START_TIME   ? dcu_poller_last_task_start_epoch(poller)
-                         : oi == OI_ACQ_SUCCESS_TIME ? dcu_poller_last_success_epoch(poller)
-                                                     : dcu_poller_last_store_epoch(poller);
-        if (epoch == 0) return EDGE_SLAVE_SRC_TEMPORARY;
-        size_t off = 0;
-        if (dcu_698_put_date_time_s(epoch, buf, cap, &off) != 0) return EDGE_SLAVE_SRC_TEMPORARY;
-        *len = off;
-        return 0;
-    }
-    if (oi == OI_TASK_MONITOR_SET || oi == OI_TASK_MONITOR) {
-        return dcu_698_task_monitor_encode_axdr(oad, buf, cap, len);
-    }
-    if (oi == OI_ACQ_STATUS_SET || oi == OI_ACQ_STATUS) {
-        uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
-        if (attr_id != 2) {
-            uint8_t class_id = oi == OI_ACQ_STATUS_SET ? IC_COLLECTION : IC_PARAM;
-            return dcu_698_class_defines_attr(class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
-                                                                 : EDGE_SLAVE_SRC_UNDEFINED;
-        }
-        /* 缺相序检测与中继拓扑：不返回假数据。 */
-        return EDGE_SLAVE_SRC_TEMPORARY;
-    }
-    if (oi == OI_TASK_SCHEDULER || oi == OI_TASK_UNIT) {
-        const dcu_698_object_t *task_obj = dcu_698_find(OI_TASK_SCHEDULER);
-        dcu_poller_t *poller = task_obj ? (dcu_poller_t *)task_obj->instance : NULL;
-        if (!poller) return EDGE_SLAVE_SRC_NOT_FOUND;
-        return dcu_698_task_encode_axdr(poller, oad, buf, cap, len);
-    }
-
-    dcu_value_t v;
-    int rc = dcu_698_value_for_oad(oad, &v);
-    if (rc != 0) return rc;
-    return (_encode_axdr_value(&v, buf, cap, len) == 0) ? 0 : EDGE_SLAVE_SRC_TYPE_MISMATCH;
+    if (!obj) obj = dcu_698_registry_row(oi);
+    if (!obj) return EDGE_SLAVE_SRC_NOT_FOUND;
+    if (obj->read_axdr) return obj->read_axdr(obj, oad, buf, cap, len);
+    return dcu_698_axdr_read_unavailable(obj, oad, buf, cap, len);
 }
-
 /* 表 A.9：8000 的告警状态与命令状态都是 8 路继电器，一次操作最多 8 项。 */
 #define ACTION_MAX_ITEMS 8
 
@@ -1055,29 +1113,6 @@ int dcu_698_decode_action_param(uint8_t method, const uint8_t *buf, size_t len,
     return 0;
 }
 
-typedef enum { W_U8, W_BOOL } write_kind_t;
-
-static int _write_kind_for(uint16_t oi, uint8_t attr_id, write_kind_t *kind) {
-    if (!kind) return -1;
-    if (oi == OI_VOLTAGE_DROP || oi == OI_OVER_CURRENT) {
-        if (attr_id == 11) {
-            *kind = W_U8;
-            return 0;
-        }
-        if (attr_id == 12) {
-            *kind = W_BOOL;
-            return 0;
-        }
-    }
-    return -1;
-}
-
-/* 处理器回 -2 表示值不合法（如枚举越界），如实报类型不匹配而非暂时失效。 */
-static int _write_via_table(uint32_t oad, const void *value) {
-    int rc = dcu_698_write(oad, value);
-    if (rc == 0) return 0;
-    return rc == -2 ? EDGE_SLAVE_SRC_TYPE_MISMATCH : EDGE_SLAVE_SRC_TEMPORARY;
-}
 
 /* 用 codec 的 A-XDR 解码器取类型与值：标签宽度只有这一处来源。 */
 static int _decode_axdr_scalar(const uint8_t *p, size_t len, int64_t *i, double *f,
@@ -1138,6 +1173,31 @@ static int _decode_axdr_scalar(const uint8_t *p, size_t len, int64_t *i, double 
     return rc;
 }
 
+/* 3000/3005 的 SET 参数（A11 enum / A12 bool）由注册表绑定到本处理器。 */
+int dcu_698_axdr_write_event(const dcu_698_object_t *obj, uint32_t oad, const uint8_t *axdr,
+                             size_t len) {
+    uint8_t attr_id = (uint8_t)((oad >> 8) & 0xFF);
+    uint8_t elem_idx = (uint8_t)(oad & 0xFF);
+    if (attr_id != 11 && attr_id != 12) return EDGE_SLAVE_SRC_DENIED;
+    int64_t i = 0;
+    double f = 0.0;
+    bool is_float = false;
+    int rc = _decode_axdr_scalar(axdr, len, &i, &f, &is_float);
+    if (rc != 0) return rc;
+    if (attr_id == 11) {
+        if (is_float || i < 0 || i > UINT8_MAX) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+        uint8_t value = (uint8_t)i;
+        rc = obj->write(obj, attr_id, elem_idx, &value);
+    } else if (attr_id == 12) {
+        if (is_float || (i != 0 && i != 1)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
+        bool value = (i != 0);
+        rc = obj->write(obj, attr_id, elem_idx, &value);
+    } else {
+        return EDGE_SLAVE_SRC_DENIED;
+    }
+    if (rc == 0) return 0;
+    return rc == -2 ? EDGE_SLAVE_SRC_TYPE_MISMATCH : EDGE_SLAVE_SRC_TEMPORARY;
+}
 int dcu_north_accept_axdr(void *ctx, uint32_t oad, const uint8_t *axdr, size_t len) {
     (void)ctx;
     if (!axdr || len == 0) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
@@ -1151,31 +1211,7 @@ int dcu_north_accept_axdr(void *ctx, uint32_t oad, const uint8_t *axdr, size_t l
         return dcu_698_class_defines_attr(obj->class_id, attr_id) ? EDGE_SLAVE_SRC_CLASS_MISMATCH
                                                                   : EDGE_SLAVE_SRC_UNDEFINED;
     if (obj->write_axdr) return obj->write_axdr(obj, oad, axdr, len);
-    if (!obj->write) return EDGE_SLAVE_SRC_DENIED;
-
-    write_kind_t kind;
-    if (_write_kind_for(oi, attr_id, &kind) != 0) return EDGE_SLAVE_SRC_DENIED;
-
-    int64_t i = 0;
-    double f = 0.0;
-    bool is_float = false;
-    int rc = _decode_axdr_scalar(axdr, len, &i, &f, &is_float);
-    if (rc != 0) return rc;
-
-    switch (kind) {
-        case W_U8: {
-            if (is_float || i < 0 || i > UINT8_MAX) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-            uint8_t value = (uint8_t)i;
-            return _write_via_table(oad, &value);
-        }
-        case W_BOOL: {
-            if (is_float || (i != 0 && i != 1)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-            bool value = (i != 0);
-            return _write_via_table(oad, &value);
-        }
-        default:
-            return EDGE_SLAVE_SRC_TYPE_MISMATCH;
-    }
+    return EDGE_SLAVE_SRC_DENIED;
 }
 
 static int _octets_text(const dlt698_data_t *d, char *out, size_t cap) {

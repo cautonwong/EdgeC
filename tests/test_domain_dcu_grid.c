@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "dcu_outage_detector.h"
+#include "dcu_relay_control.h"
 #include "dcu_topology_lineloss.h"
 
 static void test_outage_three_phase_normal(void **state) {
@@ -44,12 +45,40 @@ static void test_topology_line_loss_nonnegative(void **state) {
     assert_true(engine.analytics.line_loss_rate_pct >= 0.0);
 }
 
+static void test_relay_control_plan_maps_methods(void** state);
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_outage_three_phase_normal),
         cmocka_unit_test(test_outage_single_phase),
         cmocka_unit_test(test_outage_full_blackout),
         cmocka_unit_test(test_topology_line_loss_nonnegative),
+        cmocka_unit_test(test_relay_control_plan_maps_methods),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
+}
+
+/* OI 8000 M129/130/131：领域只做方法语义归一，目标解析由产品点位表给。 */
+static void test_relay_control_plan_maps_methods(void** state) {
+    (void)state;
+    edge_relay_command_t cmd;
+    assert_int_equal(dcu_relay_control_plan(129, 0x20000400u, "202610180001", 5, &cmd), 0);
+    assert_int_equal(cmd.action, EDGE_RELAY_TRIP);
+    assert_int_equal(cmd.control_oi, 0x8000);
+    assert_int_equal(cmd.method, 129);
+    assert_int_equal(cmd.do_channel, 5);
+    assert_string_equal(cmd.meter_addr, "202610180001");
+    assert_int_equal(dcu_relay_control_plan(130, 0x20000400u, "202610180001", 5, &cmd), 0);
+    assert_int_equal(cmd.action, EDGE_RELAY_CLOSE);
+    assert_int_equal(dcu_relay_control_plan(131, 0x20000400u, "202610180001", 5, &cmd), 0);
+    assert_int_equal(cmd.action, EDGE_RELAY_CLOSE);
+    /* 127/128 是告警方法，产品无告警输出。 */
+    assert_int_equal(dcu_relay_control_plan(127, 0x20000400u, "202610180001", 5, &cmd),
+                     DCU_RELAY_UNSUPPORTED);
+    assert_int_equal(dcu_relay_control_plan(128, 0x20000400u, "202610180001", 5, &cmd),
+                     DCU_RELAY_UNSUPPORTED);
+    /* 未解析到目标 -> HW_GATED。 */
+    assert_int_equal(dcu_relay_control_plan(129, 0x20000400u, NULL, 5, &cmd),
+                     DCU_RELAY_HW_GATED);
+    assert_int_equal(dcu_relay_control_plan(129, 0x20000400u, "", 5, &cmd),
+                     DCU_RELAY_HW_GATED);
 }

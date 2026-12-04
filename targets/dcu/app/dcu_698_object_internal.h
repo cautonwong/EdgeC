@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "dcu_698_object_model.h"
+#include "edge_relay_port.h"
 
 /* 一帧最多带 8 个配置单元；更多时按 DAR 7 拒绝，不静默截断。 */
 #define DCU_ARCHIVE_BATCH_MAX 8
@@ -67,6 +68,8 @@ int dcu_698_event_execute(const dcu_698_object_t *obj, uint8_t method_id, const 
 
 int dcu_698_control_execute(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
                             void *result);
+/** @brief 注入真实/HIL DO 端口；NULL 表示只有映射、无执行硬件（DAR 5 fail-closed）。 */
+void dcu_698_control_set_do_port(const edge_relay_port_t *port);
 int dcu_698_freeze_execute(const dcu_698_object_t *obj, uint8_t method_id, const void *param,
                            void *result);
 

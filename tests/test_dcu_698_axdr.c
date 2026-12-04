@@ -365,8 +365,9 @@ static void test_product_class8_datetime_round_trip(void **state) {
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x4001, 3), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_UNDEFINED);
+    /* 0x4005 在目录内（Class 8），非白名单参数：类定义 A2 → DAR 5。 */
     assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0x4005, 2), one, sizeof(one)),
-                     EDGE_SLAVE_SRC_NOT_FOUND);
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
 
     static const uint8_t bad_month[] = {0x1C, 0x07, 0xE8, 0x0D, 0x06, 0x07, 0x08, 0x09};
     assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0x4000, 2), bad_month, sizeof(bad_month)),
@@ -407,8 +408,9 @@ static void test_product_class2_and_5_have_no_value_yet(void **state) {
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x200E, 2), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
 
+    /* 0x2141 在目录内（Class 14），无来源：类定义 A2 → DAR 5。 */
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2141, 2), buf, sizeof(buf), &len),
-                     EDGE_SLAVE_SRC_NOT_FOUND);
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x9999, 2), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_NOT_FOUND);
 
@@ -494,8 +496,9 @@ static void test_product_class14_15_16_stat_contract(void **state) {
                          EDGE_SLAVE_SRC_UNDEFINED);
     }
 
+    /* 0x2141 在目录内（Class 14），无来源：类定义 A2 → DAR 5。 */
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x2141, 2), buf, sizeof(buf), &len),
-                     EDGE_SLAVE_SRC_NOT_FOUND);
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x9999, 2), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_NOT_FOUND);
 }
@@ -561,8 +564,9 @@ static void test_product_class11_collection_sets_have_no_value_yet(void **state)
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x7010, 131), NULL, 0),
                      EDGE_SLAVE_SRC_UNDEFINED);
 
+    /* 0x7011 在目录内（Class 11），类定义 A2 → DAR 5。 */
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x7011, 2), buf, sizeof(buf), &len),
-                     EDGE_SLAVE_SRC_NOT_FOUND);
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0x9999, 2), buf, sizeof(buf), &len),
                      EDGE_SLAVE_SRC_NOT_FOUND);
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0x9999, 127), NULL, 0),
@@ -813,11 +817,12 @@ static void test_product_class21_esam_dar(void **state) {
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0xF100, 13), NULL, 0),
                      EDGE_SLAVE_SRC_UNDEFINED);
 
-    /* F101 是 Class 8 安全模式参数，不是 Class 21 实例；对象表无此行 → DAR 6。 */
+    /* F101 是 Class 8 安全模式参数，在 514-OI 目录内：声明式 tier 明确为
+     * NOT_APPLICABLE_DAR5，类定义 A2 → DAR 5；方法 127 未定义 → DAR 4。 */
     assert_int_equal(dcu_north_resolve_axdr(NULL, MK_OAD(0xF101, 2), buf, sizeof(buf), &len),
-                     EDGE_SLAVE_SRC_NOT_FOUND);
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_accept_action(NULL, MK_OMD(0xF101, 127), NULL, 0),
-                     EDGE_SLAVE_SRC_NOT_FOUND);
+                     EDGE_SLAVE_SRC_UNDEFINED);
 
     /* SET 不伪装：空掩码的类定义属性没有写处理器 → DAR 5；类未定义 → DAR 4。 */
     static const uint8_t data[] = {DLT698_TAG_OCTET_STRING, 1, 0x00};
@@ -825,8 +830,9 @@ static void test_product_class21_esam_dar(void **state) {
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0xF100, 16), data, sizeof(data)),
                      EDGE_SLAVE_SRC_UNDEFINED);
+    /* F101 在目录内（Class 8），非白名单参数：类定义 A2 → DAR 5。 */
     assert_int_equal(dcu_north_accept_axdr(NULL, MK_OAD(0xF101, 2), data, sizeof(data)),
-                     EDGE_SLAVE_SRC_NOT_FOUND);
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
 }
 
 static void test_product_class23_group_dar(void **state) {
