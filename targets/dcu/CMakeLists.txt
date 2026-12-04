@@ -4,67 +4,67 @@ set(PROD_NAME dcu)
 
 # 1. 声明集中器专属业务自治静态库
 add_library(dcu_app_lib STATIC
-    dcu_inventory.c
-    dcu_poller.c
-    dcu_bus_source.c
-    dcu_storage.c
-    dcu_task_store.c
-    dcu_scheme_store.c
-    dcu_report_scheme_store.c
-    dcu_698_rules.c
-    dcu_rule_store.c
-    dcu_698_object_model.c
-    dcu_comm_info.c
-    dcu_698_class_acq.c
-    dcu_698_class_event.c
-    dcu_698_class_control.c
-    dcu_698_devmgr.c
-    dcu_698_file.c
-    dcu_698_axdr.c
-    dcu_698_file_axdr.c
-    dcu_698_scheme_axdr.c
-    dcu_698_param.c
-    dcu_clock_port.c
-    dcu_runtime_self_exit.c
-    dcu_698_appconn.c
-    dcu_698_var.c
-    dcu_698_record.c
-    dcu_698_freeze.c
-    dcu_698_freeze_cfg.c
-    dcu_698_stat.c
-    dcu_698_demand.c
-    dcu_698_harmonic.c
-    dcu_power_quality.c
-    dcu_698_group.c
-    dcu_698_group_axdr.c
-    dcu_698_comm.c
-    dcu_698_report.c
-    dcu_router.c
-    dcu_north_source.c
-    dcu_security.c
-    dcu_discovery.c
-    dcu_event_monitor.c
-    dcu_topology_lineloss.c
-    dcu_load_control.c
-    dcu_outage_detector.c
-    dcu_698_outage_bridge.c
-    dcu_vertical_tasks.c
-    dcu_horizontal_tasks.c
-    dcu_soe_event_engine.c
-    dcu_peripheral_telecontrol.c
-    dcu_data_fusion_engine.c
-    dcu_dlt698_mgmt_engine.c
-    dcu_app_daemon.c
-    dcu_twin_source.c
-    dcu_topology_phase_id.c
-    dcu_driver_adapter.c
-    dcu_relay_map.c
-    dcu_node.c
-    dcu_north_adapter.c
-    dcu_bus_adapter.c
-    dcu_pipeline_adapter.c
-    dcu_heartbeat.c
-    dcu_product_profile.c
+    app/dcu_inventory.c
+    app/dcu_poller.c
+    app/dcu_bus_source.c
+    app/dcu_storage.c
+    app/dcu_task_store.c
+    app/dcu_scheme_store.c
+    app/dcu_report_scheme_store.c
+    app/dcu_698_rules.c
+    app/dcu_rule_store.c
+    mappings/dcu_698_object_model.c
+    app/dcu_comm_info.c
+    app/dcu_698_class_acq.c
+    app/dcu_698_class_event.c
+    app/dcu_698_class_control.c
+    app/dcu_698_devmgr.c
+    app/dcu_698_file.c
+    app/dcu_698_axdr.c
+    app/dcu_698_file_axdr.c
+    app/dcu_698_scheme_axdr.c
+    app/dcu_698_param.c
+    app/dcu_clock_port.c
+    app/dcu_runtime_self_exit.c
+    app/dcu_698_appconn.c
+    app/dcu_698_var.c
+    app/dcu_698_record.c
+    app/dcu_698_freeze.c
+    app/dcu_698_freeze_cfg.c
+    app/dcu_698_stat.c
+    app/dcu_698_demand.c
+    app/dcu_698_harmonic.c
+    app/dcu_power_quality.c
+    app/dcu_698_group.c
+    app/dcu_698_group_axdr.c
+    app/dcu_698_comm.c
+    app/dcu_698_report.c
+    app/dcu_router.c
+    app/dcu_north_source.c
+    app/dcu_security.c
+    app/dcu_discovery.c
+    app/dcu_event_monitor.c
+    app/dcu_topology_lineloss.c
+    app/dcu_load_control.c
+    app/dcu_outage_detector.c
+    app/dcu_698_outage_bridge.c
+    app/dcu_vertical_tasks.c
+    app/dcu_horizontal_tasks.c
+    app/dcu_soe_event_engine.c
+    app/dcu_peripheral_telecontrol.c
+    app/dcu_data_fusion_engine.c
+    app/dcu_dlt698_mgmt_engine.c
+    app/dcu_app_daemon.c
+    app/dcu_twin_source.c
+    app/dcu_topology_phase_id.c
+    app/dcu_driver_adapter.c
+    app/dcu_relay_map.c
+    app/dcu_node.c
+    app/dcu_north_adapter.c
+    app/dcu_bus_adapter.c
+    app/dcu_pipeline_adapter.c
+    app/dcu_heartbeat.c
+    mappings/dcu_product_profile.c
 )
 
 
@@ -73,6 +73,8 @@ add_library(dcu_app_lib STATIC
 # 2. 自治库头文件依赖关系 (已彻底移除 generated 契约目录)
 target_include_directories(dcu_app_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/mappings
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include
     ${CMAKE_SOURCE_DIR}/modules/edge_io/include
@@ -103,7 +105,7 @@ target_link_libraries(dcu_app_lib PUBLIC
 )
 
 # 4. 创建最终可执行应用程序
-add_executable(${PROD_NAME} main.c dcu_management.c)
+add_executable(${PROD_NAME} app/main.c app/dcu_management.c)
 
 # 输出路径标准化
 set_target_properties(${PROD_NAME} PROPERTIES 
