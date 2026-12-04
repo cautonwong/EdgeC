@@ -1,0 +1,14 @@
+# 应用平台共享验收(IEMS + DCU)。产品壳拉起对应产品并准备签名包/密钥/数据库;
+# 用例只经 appctl 与管理面 UDS 断言,不绑定设备清单。
+id: app-platform-dcu
+product: dcu
+kind: acceptance
+launch:
+  - ${PYTHON}
+  - app_platform_product.py
+  - --product
+  - dcu
+  - --port
+  - ${PORT}
+devices: configs/devices.yaml
+select: tag:app_platform

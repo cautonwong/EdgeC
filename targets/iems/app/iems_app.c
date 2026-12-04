@@ -18,6 +18,7 @@
 #include "edge_api.h"
 #include "edge_authz_sqlite.h"
 #include "edge_driver_runtime.h"
+#include "edge_crypto_openssl.h"
 #include "edge_log.h"
 #include "edge_north_plane.h"
 #include "edge_params.h"
@@ -492,8 +493,8 @@ static int _apply_site_policy(iems_app_t* app) {
 }
 
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
+    (void)edge_crypto_openssl_register();
     if (!loop) return NULL;
-
     iems_app_t* app = (iems_app_t*)calloc(1, sizeof(iems_app_t));
     if (!app) return NULL;
     /* The owner check runs before node/DataHub/orchestrator creation: a second

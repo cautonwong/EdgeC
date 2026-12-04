@@ -62,6 +62,12 @@ bool app_gov_authorized(const app_gov_grant_record_t *record, uint64_t request_g
     return record->state == APP_GOV_STATE_ENABLED && record->grant_generation == request_generation;
 }
 
+bool app_gov_storage_quota_allows(uint64_t used_kb, uint64_t add_kb, uint32_t storage_kb) {
+    if (add_kb == 0) return true;
+    if (storage_kb == 0) return false;
+    return used_kb <= (uint64_t)storage_kb && add_kb <= (uint64_t)storage_kb - used_kb;
+}
+
 bool app_gov_quota_allows(uint64_t used, uint64_t requested, uint64_t limit) {
     if (requested > limit) {
         return false;

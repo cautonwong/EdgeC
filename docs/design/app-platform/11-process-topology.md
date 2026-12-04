@@ -9,7 +9,7 @@
 | 进程 | 职责 | 与谁通信 | 身份与授权 |
 | --- | --- | --- | --- |
 | 产品进程（P0：`dcu`） | 产品 ACL、DataHub 影子值、北向、采集、**app-manager**、状态接口。**授权最终强制点** | app-host（继承 fd）、appctl（unix socket） | 持有 grant 表与 `grant_generation`，对每次调用做最终判定 |
-| app-host | 承载 N 个 WASM 实例，有界 worker 池调度 | 产品进程（一条 `socketpair`） | 每实例令牌；由产品进程 `posix_spawn` 拉起 |
+| app-host | **每个应用一个独立进程**（DEC-13），承载该应用的 WASM 实例；有界 worker 池调度 | 产品进程（每应用一条 `socketpair`） | 每实例令牌；由产品进程 `posix_spawn` 或 `edgeos-launcher` 拉起 |
 | appctl | 管理命令行（安装、批准、启停、查看） | 产品进程 | 本机管理员账号 |
 | sidecar（B 档，P0 不实现） | 承载 Go/Python 应用 | 产品进程（每应用继承一条 socketpair） | 每应用 uid；继承 fd 为主，外部拉起的例外用 `SO_PEERCRED` |
 | Edge-Ops（可选） | 车队策略下发、签名包分发 | 产品进程（北向通道） | 设备证书；v1 不远程批准 grant，只下发策略与包 |
@@ -53,7 +53,7 @@
 
 **B 档（sidecar）**：每应用独立 uid；通道与 A 档一样是继承的 `socketpair`，身份由 fd 传递与 uid 共同保证。`SO_PEERCRED` 只用于外部拉起的例外场景。这是真正的应用间安全边界。
 
-**A 档（WASM）**：所有实例共享 app-host 进程。实例令牌由产品进程发放并放在 app-host 内存里，调用时随帧发送。问题很明确：**app-host 能读到所有实例的令牌，所以一个被攻破的 app-host 可以冒充任一实例**。因此：
+**A 档（WASM）**：DEC-13 规定每个应用一个独立 app-host 进程，实例令牌由产品进程发放并放在该应用的 app-host 内存里，调用时随帧发送。同一进程内不存在其他应用的令牌，因此进程被攻破时不能冒充兄弟应用；但被攻破的 app-host 仍可冒充**本应用**的实例。因此：
 
 - A 档能防应用 bug、死循环和越界内存，不能防被攻破的运行时。
 - 产品进程仍逐次校验令牌与 grant，能挡住未授权调用；但挡不住持有合法令牌的冒充。
@@ -98,7 +98,7 @@
 ### 6.1 崩溃恢复
 
 - **产品进程崩溃**：systemd 拉起（`Restart=on-failure`，`RestartSec=1`）；app-host 因 `PR_SET_PDEATHSIG` 被杀，sidecar 随 app-host 被杀，不留孤儿。启动顺序为：打开控制库 → 重放 WAL → spawn app-host → 按 `desired_state=running` 恢复。
-- **app-host 崩溃**：产品进程读到 socketpair EOF，把所有实例标 `restarting`，按 1s/2s/4s/8s/16s/30s 退避重拉；重拉后按依赖拓扑序重新激活。5 分钟内 3 次崩溃则停止重拉，平台进 degraded 并告警，不无限重启。
+- **某个 app-host 崩溃**：产品进程只读到该应用 socketpair 的 EOF，把该应用标 `restarting`，按 1s/2s/4s/8s/16s/30s 退避重拉该应用的 app-host；其他应用的 app-host PID 与连接不受影响（DEC-13）。5 分钟内该应用 3 次崩溃则停止重拉，平台进 degraded 并告警，不无限重启，也不杀兄弟应用。
 - **激活顺序**：按 `requires.points` 的应用依赖做拓扑排序；提供者没起来时消费者进 `degraded`，不阻塞其他应用。安装时已拒绝依赖环。
 - **手动停止不被复活**：`desired_state=stopped` 后，产品进程重启和 app-host 重拉都不激活该应用；只有管理员显式 `start` 才改回 `running`。
 
@@ -134,8 +134,8 @@
 1. app-host 由产品进程 `posix_spawn` 拉起，只持有继承的 socket fd；另一个进程无法连上该通道。
 2. 帧里 `instance_token` 与实例不匹配，返回拒绝并记审计。
 3. 撤销 grant 后，已持有的句柄下一次调用返回 `DENIED_REVOKED`。
-4. `kill -9` 产品进程，app-host 因 `PDEATHSIG` 退出，不留下孤儿进程。
-5. `kill -9` app-host，产品进程清理该连接的句柄与订阅，按退避重启并重新激活。
+4. `kill -9` 产品进程，全部 app-host 因 `PDEATHSIG` 退出，不留下孤儿进程。
+5. `kill -9` 或 OOM 杀死应用 A 的 app-host：产品进程清理该连接的句柄与订阅并只重启 A；应用 B 的 app-host PID 不变、继续服务。
 6. C/C++ 应用声明 `tags.write` 且 `execution_profile: wasm`，安装被拒；写能力只允许 native sidecar。
 7. 运行态变化不推进 generation，不触发快照重发。
 8. 状态接口返回重启次数与最后故障码；注册表里没有这些字段。

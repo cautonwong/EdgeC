@@ -2,20 +2,16 @@
  * @file iems_app_manager_adapter.c
  * @brief Composition-side wiring for the IEMS app manager and its sqlite repo.
  */
-
 #include "iems_app_manager_adapter.h"
-
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-
-
 #include <cjson/cJSON.h>
-
 #include "app_repo_sqlite.h"
+#include "app_tx_sqlite.h"
 #include "app_points_sqlite.h"
 #include "app_settings_sqlite.h"
 #include "iems_app_runtime.h"
@@ -40,33 +36,26 @@
 #include "sqlite_service.h"
 #include "stream_engine.h"
 #include "config_load.h"
-
 static const char *app_device_key_path(void *ctx) {
     (void)ctx; return iems_config_get("EDGEC_DEVICE_KEY_PATH");
 }
-
-
 static void iems_app_log(void *ctx, int level, const char *message) {
     (void)ctx;
     edge_log_out(NULL, LOG_CAT_CORE, level, "%s", message);
 }
-
 static int64_t _now_ms(void);
 static int _control_upgrade_app(void *ctx, const char *manifest_json, const void *wasm,
                                 size_t wasm_len, const char *idempotency_key);
-
 edge_app_mgr_t *iems_app_manager_create(uv_loop_t *loop, sqlite_svc_t *db,
                                         stream_engine_t *engine, void **storage_out) {
     if (storage_out) *storage_out = NULL;
     if (!db) return NULL;
-
     size_t storage_size = edge_app_mgr_storage_size();
     void *storage = malloc(storage_size);
     if (!storage) {
         LOG_WARN(LOG_CAT_CORE, "AppMgr: storage allocation failed; app API disabled");
         return NULL;
     }
-
     edge_app_repo_t repo = app_repo_sqlite(db);
     edge_app_mgr_t *mgr =
         edge_app_mgr_create_with_repo_in(storage, storage_size, loop, &repo, engine);
@@ -74,7 +63,6 @@ edge_app_mgr_t *iems_app_manager_create(uv_loop_t *loop, sqlite_svc_t *db,
         free(storage);
         return NULL;
     }
-
     edge_app_logger_t logger = {.log = iems_app_log, .ctx = NULL};
     edge_app_mgr_set_logger(mgr, &logger);
     const char *apps_dir = iems_config_get("EDGE_APPS_DIR");
@@ -88,25 +76,22 @@ edge_app_mgr_t *iems_app_manager_create(uv_loop_t *loop, sqlite_svc_t *db,
     if (iems_config_get("EDGEC_TEST_CRASH_AFTER_REGISTRY_COMMIT")) {
         edge_app_mgr_set_crash_after_registry_commit(mgr, true);
     }
+    const char *tx_crash = iems_config_get("EDGEC_TEST_CRASH_BEFORE_TX_COMMIT");
+    app_tx_set_crash_before_commit(tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
     LOG_INFO(LOG_CAT_CORE, "AppMgr: Initialized with repository successfully");
-
     if (storage_out) *storage_out = storage;
     return mgr;
 }
-
 void iems_app_manager_destroy(edge_app_mgr_t *mgr, void *storage) {
     edge_app_mgr_destroy(mgr);
     free(storage);
 }
-
 static char *_control_apps_json(void *ctx) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
     if (!control || !control->mgr) return strdup("[]");
-
     const edge_app_repo_t *repo = edge_app_mgr_get_repo(control->mgr);
     app_manifest_t apps[64];
     int count = (repo && repo->list_apps) ? repo->list_apps(repo->ctx, apps, 64) : 0;
-
     cJSON *arr = cJSON_CreateArray();
     if (!arr) return strdup("[]");
     for (int i = 0; i < count; i++) {
@@ -127,12 +112,10 @@ static char *_control_apps_json(void *ctx) {
         cJSON_AddNumberToObject(item, "restart_count", apps[i].restart_count);
         cJSON_AddItemToArray(arr, item);
     }
-
     char *json = cJSON_PrintUnformatted(arr);
     cJSON_Delete(arr);
     return json;
 }
-
 typedef struct {
     iems_control_ctx_t *control;
     app_manifest_t manifest;
@@ -140,7 +123,6 @@ typedef struct {
     char task_id[EDGE_APP_TASK_ID_SIZE];
     char *settings_json; /**< canonical schema, NULL when the manifest has none */
 } iems_install_job_ctx_t;
-
 /* Returns 1 with a canonical schema, 0 when the manifest has no settings,
  * -1 when the schema cannot be normalized. */
 static int _manifest_settings_json(const char *manifest_json, char **out, char *reason,
@@ -163,13 +145,11 @@ static int _manifest_settings_json(const char *manifest_json, char **out, char *
     cJSON_Delete(root);
     return result;
 }
-
 static void _install_job_free(iems_install_job_ctx_t *job) {
     if (!job) return;
     free(job->settings_json);
     free(job);
 }
-
 /* 台账终态；无 task_id 表示该请求没有台账行。 */
 static void _finish_task(iems_control_ctx_t *control, const char *task_id,
                          edge_app_task_state_t state, const char *reason) {
@@ -185,14 +165,12 @@ static void _finish_task(iems_control_ctx_t *control, const char *task_id,
     edge_app_task_finish(&store, task_id, state, result, _now_ms());
     free(result);
 }
-
 typedef enum {
     TASK_BEGIN_RUN = 0,
     TASK_BEGIN_REPLAY_OK,
     TASK_BEGIN_REPLAY_FAIL,
     TASK_BEGIN_ERROR,
 } task_begin_t;
-
 /* 提交或重放幂等键；缺省键由适配器生成，保证每次操作都有台账行。 */
 static task_begin_t _task_begin(iems_control_ctx_t *control, edge_app_task_kind_t kind,
                                 const char *idempotency_key, edge_app_task_t *task) {
@@ -204,21 +182,18 @@ static task_begin_t _task_begin(iems_control_ctx_t *control, edge_app_task_kind_
                  (long)getpid(), ++auto_counter);
         idempotency_key = generated;
     }
-
     edge_app_task_store_t store = edge_app_task_sqlite(control->db);
     int replayed = 0;
     if (edge_app_task_submit(&store, kind, idempotency_key, _now_ms(), task, &replayed) !=
         EDGE_APP_TASK_OK)
         return TASK_BEGIN_ERROR;
     if (!replayed) return TASK_BEGIN_RUN;
-
     switch (task->state) {
     case EDGE_APP_TASK_SUCCEEDED: return TASK_BEGIN_REPLAY_OK;
     case EDGE_APP_TASK_FAILED: return TASK_BEGIN_REPLAY_FAIL;
     default: return TASK_BEGIN_REPLAY_OK; /* PENDING/RUNNING: already in progress */
     }
 }
-
 /* Registry snapshots are a cache over the database; a publish failure must not
  * fail the admin operation that triggered it. */
 static void _publish_snapshot(iems_control_ctx_t *control) {
@@ -234,13 +209,15 @@ static void _publish_snapshot(iems_control_ctx_t *control) {
     }
     LOG_INFO(LOG_CAT_CORE, "Registry: published %s", path);
 }
-
+/* The Host ABI hot path reads only this snapshot; reload it after commit. */
+static void _refresh_grants(iems_control_ctx_t *control) {
+    if (control && control->app_runtime) (void)iems_app_runtime_refresh_grants(control->app_runtime);
+}
 typedef struct {
     iems_control_ctx_t *control;
     char app_id[64];
     char task_id[EDGE_APP_TASK_ID_SIZE];
 } iems_start_ctx_t;
-
 static void _iems_start_done(int rc, const char *app_id, const char *reason, void *ctx) {
     iems_start_ctx_t *start = (iems_start_ctx_t *)ctx;
     if (rc != 0) {
@@ -251,7 +228,6 @@ static void _iems_start_done(int rc, const char *app_id, const char *reason, voi
         free(start);
         return;
     }
-
     app_manifest_t manifest;
     if (edge_app_mgr_get_app(start->control->mgr, app_id, &manifest) != 0) {
         if (start->task_id[0]) {
@@ -261,7 +237,6 @@ static void _iems_start_done(int rc, const char *app_id, const char *reason, voi
         free(start);
         return;
     }
-
     if (start->control->app_runtime) {
         app_limits_t limits;
         if (edge_app_mgr_get_limits(start->control->mgr, app_id, &limits) != 0) {
@@ -296,57 +271,22 @@ static void _iems_start_done(int rc, const char *app_id, const char *reason, voi
     free(start);
 }
 
-static void _iems_install_done(int rc, const char *app_id, const char *reason, void *ctx) {
-    iems_install_job_ctx_t *job = (iems_install_job_ctx_t *)ctx;
-    if (rc != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: async install failed for %s: %s", app_id, reason);
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED, reason);
-        _install_job_free(job);
-        return;
-    }
-
-    if (app_settings_schema_save(job->control->db, app_id, job->settings_json) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: settings schema save failed for %s", app_id);
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED,
-                     "settings schema save failed");
-        _install_job_free(job);
-        return;
-    }
-
-    char points_reason[160];
-    if (app_points_sync(job->control->db, app_id, job->spec.points, job->spec.points_count,
-                        points_reason, sizeof(points_reason)) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: point registration failed for %s: %s", app_id,
-                 points_reason);
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED, points_reason);
-        _install_job_free(job);
-        return;
-    }
-
-    if (edge_app_mgr_set_limits(job->control->mgr, app_id, &job->spec.limits) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: limits save failed for %s", app_id);
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED, "limits save failed");
-        _install_job_free(job);
-        return;
-    }
-
-    if (job->control->app_runtime) iems_app_runtime_stop_now(job->control->app_runtime, app_id);
-
+static void _start_after_install(iems_control_ctx_t *control, const char *app_id,
+                                 const char *task_id) {
+    if (control->app_runtime) iems_app_runtime_stop_now(control->app_runtime, app_id);
     iems_start_ctx_t *start = calloc(1, sizeof(*start));
     if (!start) {
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED, "out of memory");
-        _install_job_free(job);
+        if (task_id[0]) _finish_task(control, task_id, EDGE_APP_TASK_FAILED, "out of memory");
         return;
     }
-    start->control = job->control;
+    start->control = control;
     snprintf(start->app_id, sizeof(start->app_id), "%s", app_id);
-    snprintf(start->task_id, sizeof(start->task_id), "%s", job->task_id);
-    if (edge_app_mgr_start_async(job->control->mgr, app_id, _iems_start_done, start) != 0) {
+    snprintf(start->task_id, sizeof(start->task_id), "%s", task_id);
+    if (edge_app_mgr_start_async(control->mgr, app_id, _iems_start_done, start) != 0) {
         LOG_WARN(LOG_CAT_CORE, "AppMgr: async start queue failed for %s", app_id);
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED, "start queue failed");
+        if (task_id[0]) _finish_task(control, task_id, EDGE_APP_TASK_FAILED, "start queue failed");
         free(start);
     }
-    _install_job_free(job);
 }
 
 static void _iems_state_done(int rc, const char *app_id, const char *reason, void *ctx) {
@@ -380,11 +320,6 @@ static int _control_stop_app(void *ctx, const char *app_id) {
     if (control->app_runtime) iems_app_runtime_stop(control->app_runtime, app_id);
     return edge_app_mgr_stop_async(control->mgr, app_id, _iems_state_done, NULL);
 }
-
-typedef struct {
-    iems_control_ctx_t *control;
-    app_uninstall_disposition_t disposition;
-} iems_uninstall_ctx_t;
 
 /* PURGE 的私有数据层：secrets、授权、包目录。点位槽位在上面的回调里释放；
  * 历史与任务台账按保留策略留下。返回 0 表示私有数据确认清空。 */
@@ -438,27 +373,6 @@ static int _purge_private_data(iems_control_ctx_t *control, const char *app_id) 
     return rc;
 }
 
-static void _iems_uninstall_done(int rc, const char *app_id, const char *reason, void *ctx) {
-    iems_uninstall_ctx_t *job = (iems_uninstall_ctx_t *)ctx;
-    iems_control_ctx_t *control = job->control;
-    if (rc != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: uninstall failed for %s: %s", app_id, reason);
-    } else {
-        if (control->app_runtime) iems_app_runtime_stop_now(control->app_runtime, app_id);
-        app_points_release(control->db, app_id);
-        if (job->disposition == APP_UNINSTALL_PURGE ||
-            job->disposition == APP_UNINSTALL_EXPORT) {
-            if (_purge_private_data(control, app_id) != 0) {
-                LOG_ERROR(LOG_CAT_CORE,
-                          "AppMgr: purge incomplete for %s; uninstall is already committed",
-                          app_id);
-            }
-        }
-    }
-    _publish_snapshot(control);
-    free(job);
-}
-
 static int _control_uninstall_app(void *ctx, const char *app_id, const char *disposition,
                                   const char *export_path) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
@@ -485,14 +399,40 @@ static int _control_uninstall_app(void *ctx, const char *app_id, const char *dis
         }
     }
     if (control->app_runtime) iems_app_runtime_stop_now(control->app_runtime, app_id);
-    iems_uninstall_ctx_t *job = calloc(1, sizeof(*job));
-    if (!job) return -1;
-    job->control = control;
-    job->disposition = opts.disposition;
-    int rc = edge_app_mgr_uninstall_async_ex(control->mgr, app_id, &opts, _iems_uninstall_done,
-                                             job);
-    if (rc != 0) free(job);
-    return rc;
+    /* D-60: registry tombstone + point-slot release + grant rows commit in one
+     * transaction; private data (secrets/settings/package dir) is purged only
+     * after the commit so a failed uninstall leaves the app intact. */
+    int rc = app_tx_begin(control->db);
+    char reason_text[160] = "";
+    if (rc == 0 && edge_app_mgr_uninstall_ex(control->mgr, app_id, &opts) != 0) {
+        snprintf(reason_text, sizeof(reason_text), "uninstall failed");
+        rc = -1;
+    }
+    if (rc == 0 && app_points_release(control->db, app_id) != 0) {
+        snprintf(reason_text, sizeof(reason_text), "point release failed");
+        rc = -1;
+    }
+    if (rc == 0 && edge_authz_sqlite_delete_all_grants(control->db, app_id) != 0) {
+        snprintf(reason_text, sizeof(reason_text), "grant revoke failed");
+        rc = -1;
+    }
+    if (rc == 0 && app_tx_commit(control->db, reason_text, sizeof(reason_text)) != 0) rc = -1;
+    if (rc != 0) {
+        app_tx_rollback(control->db);
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: uninstall rolled back for %s: %s", app_id,
+                 reason_text[0] ? reason_text : "transaction failed");
+        return -1;
+    }
+    _refresh_grants(control);
+    if (opts.disposition == APP_UNINSTALL_PURGE ||
+        opts.disposition == APP_UNINSTALL_EXPORT) {
+        if (_purge_private_data(control, app_id) != 0) {
+            LOG_ERROR(LOG_CAT_CORE,
+                      "AppMgr: purge incomplete for %s; uninstall is already committed", app_id);
+        }
+    }
+    _publish_snapshot(control);
+    return 0;
 }
 
 static int _clock_allows_install(iems_control_ctx_t *control, char *reason, size_t cap) {
@@ -547,12 +487,10 @@ static int _control_time_mark(void *ctx, uint64_t epoch_ms, char *reason, size_t
 }
 
 static int _limits_supported(const app_limits_t *limits, char *reason, size_t cap) {
-    if (!limits) return 0;
-    if (limits->storage_kb > 0) {
-        snprintf(reason, cap, "storageKb is not supported yet");
-        return -1;
-    }
-    return 0;
+    (void)limits;
+    (void)reason;
+    (void)cap;
+    return 0; /* storageKb is persisted and enforced by app_kv_put */
 }
 
 static int _control_install_app(void *ctx, const char *manifest_json, const char *name,
@@ -594,6 +532,11 @@ static int _control_install_app(void *ctx, const char *manifest_json, const char
         _install_job_free(job);
         return -1;
     }
+    if (!app_spec_supports_product(&job->spec, "iems@1")) {
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: product profile mismatch");
+        _install_job_free(job);
+        return -1;
+    }
 
     if (edge_app_mgr_parse_manifest_json(manifest_json, &job->manifest) != 0) {
         LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: manifest has no usable id");
@@ -631,13 +574,46 @@ static int _control_install_app(void *ctx, const char *manifest_json, const char
     }
     snprintf(job->task_id, sizeof(job->task_id), "%s", task.id);
 
-    int rc = edge_app_mgr_install_async(control->mgr, &job->manifest, wasm, wasm_len,
-                                        _iems_install_done, job);
-    if (rc != 0) {
-        _finish_task(control, job->task_id, EDGE_APP_TASK_FAILED, "install queue failed");
-        _install_job_free(job);
+    /* D-60: registry + points + settings + limits commit as ONE transaction.
+     * The async worker path cannot own that transaction, so install runs on
+     * this thread; package bytes are still fsynced by edge_app_mgr first. */
+    int rc = app_tx_begin(control->db);
+    char reason_text[160] = "";
+    if (rc == 0) {
+        if (edge_app_mgr_install(control->mgr, &job->manifest, wasm, wasm_len) != 0) {
+            snprintf(reason_text, sizeof(reason_text), "install failed");
+            rc = -1;
+        }
     }
-    return rc;
+    if (rc == 0 &&
+        app_settings_schema_save(control->db, job->manifest.id, job->settings_json) != 0) {
+        snprintf(reason_text, sizeof(reason_text), "settings schema save failed");
+        rc = -1;
+    }
+    if (rc == 0 &&
+        app_points_sync(control->db, job->manifest.id, job->spec.points, job->spec.points_count,
+                        reason_text, sizeof(reason_text)) != 0) {
+        rc = -1;
+    }
+    if (rc == 0 && edge_app_mgr_set_limits(control->mgr, job->manifest.id, &job->spec.limits) != 0) {
+        snprintf(reason_text, sizeof(reason_text), "limits save failed");
+        rc = -1;
+    }
+    if (rc == 0 && app_tx_commit(control->db, reason_text, sizeof(reason_text)) != 0) rc = -1;
+    if (rc != 0) {
+        app_tx_rollback(control->db);
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: install rolled back for %s: %s", job->manifest.id,
+                 reason_text[0] ? reason_text : "transaction failed");
+        _finish_task(control, job->task_id, EDGE_APP_TASK_FAILED,
+                     reason_text[0] ? reason_text : "transaction failed");
+        _install_job_free(job);
+        return -1;
+    }
+    _refresh_grants(control);
+    _publish_snapshot(control);
+    _start_after_install(control, job->manifest.id, job->task_id);
+    _install_job_free(job);
+    return 0;
 }
 
 static int _parse_hex_key(const char *hex, uint8_t out[32]) {
@@ -847,12 +823,21 @@ static int _control_approve_grant(void *ctx, const char *app_id, const char *cap
     grant.sensitivity_max = sensitivity_max;
 
     edge_authz_store_t store = edge_authz_sqlite_store(control->db);
+    char tx_reason[128] = "";
+    if (app_tx_begin(control->db) != 0) return -1;
     edge_authz_result_t rc = edge_authz_approve_grant(&store, &grant, (uint64_t)time(NULL));
     if (rc != EDGE_AUTHZ_OK) {
+        app_tx_rollback(control->db);
         LOG_WARN(LOG_CAT_CORE, "AppMgr: grant rejected for %s/%s: %s", app_id, capability,
                  edge_authz_result_code(rc));
         return -1;
     }
+    if (app_tx_commit(control->db, tx_reason, sizeof(tx_reason)) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: grant commit failed for %s/%s: %s", app_id, capability,
+                 tx_reason);
+        return -1;
+    }
+    _refresh_grants(control);
     LOG_INFO(LOG_CAT_CORE, "AppMgr: grant approved for %s/%s by %s", app_id, capability,
              grant.granted_by);
     _publish_snapshot(control);
@@ -864,13 +849,24 @@ static int _control_revoke_grant(void *ctx, const char *app_id, const char *capa
     if (!control || !control->db || !app_id || !capability) return -1;
 
     edge_authz_store_t store = edge_authz_sqlite_store(control->db);
+    char tx_reason[128] = "";
+    if (app_tx_begin(control->db) != 0) return -1;
     edge_authz_result_t rc =
         edge_authz_revoke_grant(&store, app_id, capability, (uint64_t)time(NULL));
+    /* Idempotent: revoking an absent capability is already the desired state. */
+    if (rc == EDGE_AUTHZ_DENIED_NOT_GRANTED) rc = EDGE_AUTHZ_OK;
     if (rc != EDGE_AUTHZ_OK) {
+        app_tx_rollback(control->db);
         LOG_WARN(LOG_CAT_CORE, "AppMgr: revoke rejected for %s/%s: %s", app_id, capability,
                  edge_authz_result_code(rc));
         return -1;
     }
+    if (app_tx_commit(control->db, tx_reason, sizeof(tx_reason)) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: revoke commit failed for %s/%s: %s", app_id, capability,
+                 tx_reason);
+        return -1;
+    }
+    _refresh_grants(control);
     LOG_INFO(LOG_CAT_CORE, "AppMgr: grant revoked for %s/%s", app_id, capability);
     _publish_snapshot(control);
     return 0;
@@ -945,31 +941,6 @@ static void _iems_upgrade_done(int rc, const char *app_id, const char *reason, v
     if (rc != 0) {
         LOG_WARN(LOG_CAT_CORE, "AppMgr: async upgrade failed for %s: %s", app_id, reason);
         _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED, reason);
-        _upgrade_job_free(job);
-        return;
-    }
-
-    if (app_settings_schema_save(job->control->db, app_id, job->settings_json) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: settings schema save failed for %s", app_id);
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED,
-                     "settings schema save failed");
-        _upgrade_job_free(job);
-        return;
-    }
-
-    char points_reason[160];
-    if (app_points_sync(job->control->db, app_id, job->spec.points, job->spec.points_count,
-                        points_reason, sizeof(points_reason)) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: point registration failed for %s: %s", app_id,
-                 points_reason);
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED, points_reason);
-        _upgrade_job_free(job);
-        return;
-    }
-
-    if (edge_app_mgr_set_limits(job->control->mgr, app_id, &job->spec.limits) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: limits save failed for %s", app_id);
-        _finish_task(job->control, job->task_id, EDGE_APP_TASK_FAILED, "limits save failed");
         _upgrade_job_free(job);
         return;
     }
@@ -1054,6 +1025,10 @@ static int _control_upgrade_app(void *ctx, const char *manifest_json, const void
         LOG_WARN(LOG_CAT_CORE, "AppMgr: upgrade denied: %s", reason);
         return -1;
     }
+    if (!app_spec_supports_product(&spec, "iems@1")) {
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: upgrade denied: product profile mismatch");
+        return -1;
+    }
     app_manifest_t manifest;
     if (edge_app_mgr_parse_manifest_json(manifest_json, &manifest) != 0) {
         LOG_WARN(LOG_CAT_CORE, "AppMgr: upgrade denied: manifest has no usable id");
@@ -1119,15 +1094,40 @@ static int _control_upgrade_app(void *ctx, const char *manifest_json, const void
     snprintf(job->task_id, sizeof(job->task_id), "%s", task.id);
 
     edge_authz_store_t store = edge_authz_sqlite_store(control->db);
-    int rc = edge_app_mgr_upgrade_async(control->mgr, &manifest, capabilities, count, &store, wasm,
-                                        wasm_len, _iems_upgrade_done, job);
-    if (rc != 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: upgrade queue failed for %s: %s", manifest.id,
-                 rc == EDGE_APP_MGR_BUSY ? "busy" : "error");
-        _finish_task(control, task.id, EDGE_APP_TASK_FAILED, "upgrade queue failed");
-        _upgrade_job_free(job);
+    /* D-60: package swap + registry row + points + grant inheritance + limits
+     * commit together; any failure rolls the database back and the edge_app_mgr
+     * package-swap recovery restores the previous wasm. */
+    int rc = app_tx_begin(control->db);
+    char reason_text[160] = "";
+    if (rc == 0 &&
+        edge_app_mgr_upgrade(control->mgr, &manifest, wasm, wasm_len, capabilities, count,
+                             &store, reason_text, sizeof(reason_text)) != 0) {
+        rc = -1;
     }
-    return rc;
+    if (rc == 0 &&
+        app_settings_schema_save(control->db, manifest.id, settings_json) != 0) {
+        snprintf(reason_text, sizeof(reason_text), "settings schema save failed");
+        rc = -1;
+    }
+    if (rc == 0 &&
+        app_points_sync(control->db, manifest.id, spec.points, spec.points_count, reason_text,
+                        sizeof(reason_text)) != 0) {
+        rc = -1;
+    }
+    if (rc == 0 && edge_app_mgr_set_limits(control->mgr, manifest.id, &spec.limits) != 0) {
+        snprintf(reason_text, sizeof(reason_text), "limits save failed");
+        rc = -1;
+    }
+    if (rc == 0 && app_tx_commit(control->db, reason_text, sizeof(reason_text)) != 0) rc = -1;
+    if (rc != 0) {
+        app_tx_rollback(control->db);
+        _iems_upgrade_done(-1, manifest.id,
+                           reason_text[0] ? reason_text : "upgrade transaction failed", job);
+        return -1;
+    }
+    _refresh_grants(control);
+    _iems_upgrade_done(0, manifest.id, "", job);
+    return 0;
 }
 
 static int _control_rollback_app(void *ctx, const char *app_id) {

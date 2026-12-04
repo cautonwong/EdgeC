@@ -18,6 +18,7 @@
 #include "dcu_driver_adapter.h"
 #include "dcu_heartbeat.h"
 #include "dcu_inventory.h"
+#include "dcu_app_platform.h"
 #include "dcu_management.h"
 #include "dcu_node.h"
 #include "dcu_north_adapter.h"
@@ -28,6 +29,7 @@
 #include "dcu_twin_source.h"
 #include "edge_api.h"
 #include "edge_driver_runtime.h"
+#include "edge_crypto_openssl.h"
 #include "edge_log.h"
 #include "edge_sd_notify.h"
 #include "edge_service.h"
@@ -116,6 +118,7 @@ static int resolve_db_path(const edge_product_config_t *file_cfg, char *out, siz
 }
 
 int dcu_assembly_run(void) {
+    (void)edge_crypto_openssl_register();
     uv_loop_t *loop = uv_default_loop();
     char db_resolved_path[512];
     resolve_db_path(&g_dcu_config.file, db_resolved_path, sizeof(db_resolved_path));
@@ -199,7 +202,19 @@ int dcu_assembly_run(void) {
     dcu_north_cloud_attach(hub, dcu_node_get_latest_value_port(g_dcu_node), snf_store);
 
     service_t *svc = g_running_svc = service_new(loop, hub, arbiter_ctx, NULL, NULL);
-    if (dcu_management_boot(loop, svc, g_dcu_node) != 0) {
+    char app_reason[160] = "";
+    dcu_app_platform_t *app_platform =
+        dcu_app_platform_create(loop, db_resolved_path, g_dcu_node, app_reason,
+                                sizeof(app_reason));
+    if (!app_platform) {
+        LOG_WARN(LOG_CAT_CORE, "AppPlatform: unavailable: %s", app_reason);
+    } else if (dcu_config_get("EDGEC_APP_BOOT_RESTORE") &&
+               strcmp(dcu_config_get("EDGEC_APP_BOOT_RESTORE"), "0") == 0) {
+        /* Explicitly disabled: leave desired_state=running apps stopped. */
+    } else {
+        (void)dcu_app_platform_restore(app_platform);
+    }
+    if (dcu_management_boot(loop, svc, g_dcu_node, app_platform) != 0) {
         return -1;
     }
 
@@ -235,6 +250,7 @@ int dcu_assembly_run(void) {
     dcu_node_stop(g_dcu_node);
     dcu_storage_flush(storage);
     dcu_management_stop();
+    dcu_app_platform_destroy(app_platform);
     dcu_north_stop();
     dcu_bus_source_stop(bus_source);
     bus_source = NULL;

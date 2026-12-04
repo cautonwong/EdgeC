@@ -35,7 +35,7 @@
 两个常驻 + 一个命令行，全部最小实现。
 
 1. `app-manager`：**产品进程内的模块**，不是独立进程。单写者，负责安装、批准、启动、停止、卸载、回滚，写注册表与快照，运行调谐与状态接口。
-2. `app-host`：独立进程，由产品进程 `posix_spawn` 拉起并继承一对 `socketpair`；加载 WASM 实例，提供 Host ABI，做配额与故障处理。
+2. `app-host`：**每应用一个独立进程**（DEC-13），由产品进程 `posix_spawn` 或 `edgeos-launcher` 拉起并继承一对 `socketpair`；加载该应用的 WASM 实例，提供 Host ABI，做配额与故障处理。一个进程崩溃/OOM 只杀死该应用的 PID，兄弟应用继续运行。
 3. `appctl`：命令行，经 unix socket 调产品进程，用于安装、批准、启停、查看状态。P0 不做 WebUI。
 4. `registry-snapshot`：app-manager 内的一个函数，生成 `gen-N.json` 并原子发布，不是独立组件。
 
@@ -101,9 +101,9 @@ appctl snapshot                        # 打印当前 generation 与贡献摘要
 | 5 | 读未授权点位返回 `denied_not_granted` | 错误码与审计记录 |
 | 6 | 撤销后 200ms 内下一次读取返回 `denied_revoked` | 时间戳对比 |
 | 7 | 同版本号替换包内容后启动被拒，返回 `denied_package_mismatch` | 错误码与审计记录 |
-| 8 | 死循环触发中断，实例 `faulted`，同宿主其他实例仍在运行 | 两个实例的状态与日志 |
-| 9 | 内存超限实例失败，宿主存活 | 状态 JSON 与宿主 pid 未变 |
-| 10 | `kill -9 app-host` 后 5 秒内恢复，应用重新激活 | 时间戳与状态 JSON |
+| 8 | 死循环触发中断，该应用实例 `faulted`，其 app-host PID 被杀；另一应用的 app-host PID 存活且继续服务 | 两个应用的 PID、状态与日志 |
+| 9 | 内存超限触发 OOM，只杀死该应用的 app-host；兄弟应用 app-host 的 PID 与连接不变 | 状态 JSON 与两个 app-host PID 对比 |
+| 10 | `kill -9` 应用 A 的 app-host 后 5 秒内只恢复 A，应用 B 的 app-host PID 不变 | 时间戳、状态 JSON 与两个 PID |
 | 11 | 安装时在第 3 步与第 4 步之间**真实断电**（dm-flakey 或断电继电器，不用 `kill -9`），重启后从数据库重建快照，恢复为完整的旧代或完整的新代 | 重启前后的数据库与快照摘要对比 |
 | 12 | 补偿执行到一半真实断电，重启后重放完成 | 快照摘要与 txn 日志 |
 | 13 | 升级后回滚，贡献集合与升级前逐条相等；继承的 grant 生效，新增/扩大的 grant 在批准前不生效 | 快照 diff 与授权状态 |

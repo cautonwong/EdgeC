@@ -65,6 +65,54 @@ static int known_arch(const char *value) {
     return 0;
 }
 
+/* "<product>@<major>", e.g. dcu@1; product ids follow the app-id alphabet. */
+static int valid_product_profile(const char *value) {
+    if (!value || value[0] < 'a' || value[0] > 'z') return 0;
+    const char *at = strchr(value, '@');
+    if (!at || at == value) return 0;
+    for (const char *p = value; p < at; p++) {
+        if ((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '-') continue;
+        return 0;
+    }
+    if (!at[1]) return 0;
+    for (const char *p = at + 1; *p; p++) {
+        if (*p < '0' || *p > '9') return 0;
+    }
+    return 1;
+}
+
+static int validate_products(cJSON *products, app_spec_t *out, char *reason, size_t size) {
+    if (!products) return 0;
+    if (!cJSON_IsArray(products)) {
+        return fail(reason, size, "products must be an array of \"<product>@<major>\" strings");
+    }
+    size_t count = 0;
+    for (cJSON *item = products->child; item; item = item->next) {
+        if (!cJSON_IsString(item) || !valid_product_profile(item->valuestring)) {
+            return fail(reason, size, "products contains an invalid profile");
+        }
+        if (out) {
+            if (count >= APP_SPEC_MAX_PRODUCTS) {
+                return fail(reason, size, "products lists too many profiles");
+            }
+            snprintf(out->products[count], sizeof(out->products[count]), "%s",
+                     item->valuestring);
+        }
+        count++;
+    }
+    if (out) out->products_count = count < APP_SPEC_MAX_PRODUCTS ? count : APP_SPEC_MAX_PRODUCTS;
+    return 0;
+}
+
+bool app_spec_supports_product(const app_spec_t *spec, const char *profile) {
+    if (!spec || !profile || !profile[0]) return false;
+    if (spec->products_count == 0) return true;
+    for (size_t i = 0; i < spec->products_count; i++) {
+        if (strcmp(spec->products[i], profile) == 0) return true;
+    }
+    return false;
+}
+
 static int reject_unknown(cJSON *root, const char *const *known, int count, char *reason,
                           size_t size) {
     for (cJSON *item = root->child; item; item = item->next) {
@@ -654,6 +702,10 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
     }
     if (rc == 0) {
         rc = validate_settings(cJSON_GetObjectItemCaseSensitive(root, "settings"), reason,
+                               reason_size);
+    }
+    if (rc == 0) {
+        rc = validate_products(cJSON_GetObjectItemCaseSensitive(root, "products"), out, reason,
                                reason_size);
     }
     cJSON *resources = cJSON_GetObjectItemCaseSensitive(root, "resources");

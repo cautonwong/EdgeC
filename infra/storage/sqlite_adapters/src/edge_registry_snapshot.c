@@ -18,6 +18,7 @@
 
 #include <cjson/cJSON.h>
 
+#include "edgeos/edge_authz.h"
 #include "sqlite_service.h"
 
 static const char *state_name(int state) {
@@ -63,8 +64,8 @@ static int read_generation(sqlite3 *db, long long *out) {
 static cJSON *build_grants(sqlite3 *db, const char *app_id) {
     sqlite3_stmt *stmt;
     if (sqlite3_prepare_v2(db,
-                           "SELECT capability, scope_json, state, expires_at, revoked_at "
-                           "FROM app_grant WHERE app_id = ? ORDER BY capability;",
+                           "SELECT capability, scope, granted_at FROM app_grant "
+                           "WHERE app_id = ? ORDER BY capability, scope;",
                            -1, &stmt, NULL) != SQLITE_OK)
         return NULL;
 
@@ -74,23 +75,29 @@ static cJSON *build_grants(sqlite3 *db, const char *app_id) {
         return NULL;
     }
     sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
+    cJSON *current = NULL;
+    char current_cap[EDGE_AUTHZ_CAPABILITY_SIZE] = "";
     while (sqlite3_step(stmt) == SQLITE_ROW) {
-        cJSON *grant = cJSON_CreateObject();
-        if (!grant) continue;
         const unsigned char *capability = sqlite3_column_text(stmt, 0);
         const unsigned char *scope = sqlite3_column_text(stmt, 1);
-        cJSON_AddStringToObject(grant, "capability",
-                                capability ? (const char *)capability : "");
-        cJSON *scopes = scope ? cJSON_Parse((const char *)scope) : NULL;
-        if (scopes) {
-            cJSON_AddItemToObject(grant, "scopes", scopes);
-        } else {
-            cJSON_AddStringToObject(grant, "scope_json", scope ? (const char *)scope : "");
+        const char *cap = capability ? (const char *)capability : "";
+        if (!current || strcmp(current_cap, cap) != 0) {
+            current = cJSON_CreateObject();
+            if (!current) continue;
+            snprintf(current_cap, sizeof(current_cap), "%s", cap);
+            cJSON_AddStringToObject(current, "capability", cap);
+            cJSON_AddItemToObject(current, "scopes", cJSON_CreateArray());
+            cJSON_AddNumberToObject(current, "state", 1);
+            cJSON_AddNumberToObject(current, "revoked_at", 0);
+            cJSON_AddItemToArray(grants, current);
         }
-        cJSON_AddNumberToObject(grant, "state", sqlite3_column_int(stmt, 2));
-        cJSON_AddNumberToObject(grant, "expires_at", (double)sqlite3_column_int64(stmt, 3));
-        cJSON_AddNumberToObject(grant, "revoked_at", (double)sqlite3_column_int64(stmt, 4));
-        cJSON_AddItemToArray(grants, grant);
+        cJSON *scopes = cJSON_GetObjectItemCaseSensitive(current, "scopes");
+        if (scopes && scope) {
+            cJSON_AddItemToArray(scopes, cJSON_CreateString((const char *)scope));
+        }
+        cJSON_ReplaceItemInObjectCaseSensitive(current, "granted_at",
+                                               cJSON_CreateNumber(
+                                                   (double)sqlite3_column_int64(stmt, 2)));
     }
     sqlite3_finalize(stmt);
     return grants;

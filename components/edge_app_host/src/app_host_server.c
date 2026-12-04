@@ -76,6 +76,9 @@ struct app_host_server_s {
     size_t len;
     size_t cap;
     int closing; /* written under queue_lock by the loop thread */
+    uint8_t closed;            /* every uv close callback has run */
+    uint8_t returned;          /* create returned this server to its owner */
+    uint8_t destroy_requested; /* owner called destroy before close finished */
     uint8_t settings_watched; /* written under queue_lock by the loop thread */
     app_host_closed_cb_t on_closed;
     void *closed_ctx;
@@ -792,6 +795,49 @@ static void handle_setting_get(app_host_server_t *srv, uint64_t id, cJSON *args)
     (void)send_json(srv, srv->setting_frame);
 }
 
+static void handle_kv_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
+    cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
+    if (!cJSON_IsString(key) || !key->valuestring[0] || !srv->ports->kv_get) {
+        send_error(srv, id, srv->ports->kv_get ? "invalid" : "not_supported");
+        return;
+    }
+    char reason[APP_HOST_REASON_SIZE] = "";
+    if (srv->ports->kv_get(srv->ports->ctx, key->valuestring, srv->setting_value,
+                           sizeof(srv->setting_value), reason, sizeof(reason)) != 0) {
+        send_error(srv, id, reason);
+        return;
+    }
+    char escaped[APP_HOST_SETTING_SIZE * 2];
+    if (json_escape(srv->setting_value, escaped, sizeof(escaped)) != 0) {
+        send_error(srv, id, "too_large");
+        return;
+    }
+    snprintf(srv->setting_frame, sizeof(srv->setting_frame),
+             "{\"id\":%llu,\"ok\":true,\"result\":{\"value\":\"%s\"}}", (unsigned long long)id,
+             escaped);
+    (void)send_json(srv, srv->setting_frame);
+}
+
+static void handle_kv_set(app_host_server_t *srv, uint64_t id, cJSON *args) {
+    cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
+    cJSON *value = args ? cJSON_GetObjectItemCaseSensitive(args, "value") : NULL;
+    if (!cJSON_IsString(key) || !key->valuestring[0] || !cJSON_IsString(value) ||
+        !srv->ports->kv_set) {
+        send_error(srv, id, srv->ports->kv_set ? "invalid" : "not_supported");
+        return;
+    }
+    char reason[APP_HOST_REASON_SIZE] = "";
+    if (srv->ports->kv_set(srv->ports->ctx, key->valuestring, value->valuestring, reason,
+                           sizeof(reason)) != 0) {
+        send_error(srv, id, reason);
+        return;
+    }
+    char buffer[128];
+    snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
+             (unsigned long long)id);
+    (void)send_json(srv, buffer);
+}
+
 static void handle_setting_watch(app_host_server_t *srv, uint64_t id) {
     /* No settings port means this product has no per-app settings store. */
     if (!srv->ports->setting_get) {
@@ -948,9 +994,10 @@ static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
         handle_setting_get(srv, id, args);
     } else if (strcmp(fn->valuestring, "setting_watch") == 0) {
         handle_setting_watch(srv, id);
-    } else if (strcmp(fn->valuestring, "kv_get") == 0 ||
-               strcmp(fn->valuestring, "kv_set") == 0) {
-        send_error(srv, id, "not_supported");
+    } else if (strcmp(fn->valuestring, "kv_get") == 0) {
+        handle_kv_get(srv, id, args);
+    } else if (strcmp(fn->valuestring, "kv_set") == 0) {
+        handle_kv_set(srv, id, args);
     } else {
         send_error(srv, id, "invalid");
     }
@@ -968,12 +1015,22 @@ static void on_close(uv_handle_t *handle) {
     app_host_server_t *srv = (app_host_server_t *)handle->data;
     if (!srv) return;
     if (--srv->closes_outstanding > 0) return;
+    srv->closed = 1;
     uv_mutex_destroy(&srv->queue_lock);
     app_host_closed_cb_t on_closed = srv->on_closed;
     void *closed_ctx = srv->closed_ctx;
-    free(srv->buffer);
-    free(srv);
-    if (on_closed) on_closed(closed_ctx);
+    if (on_closed) {
+        /* The owner's close callback calls app_host_server_destroy(), which is
+         * the only place that frees a returned server. */
+        on_closed(closed_ctx);
+        return;
+    }
+    if (!srv->returned || srv->destroy_requested) {
+        free(srv->buffer);
+        free(srv);
+    }
+    /* A returned server without a callback stays allocated until its owner
+     * calls app_host_server_destroy(); two owners never free it twice. */
 }
 
 static void close_initialized_handles(app_host_server_t *srv) {
@@ -1143,6 +1200,7 @@ app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
         server_shutdown(srv);
         return NULL;
     }
+    srv->returned = 1;
     return srv;
 }
 
@@ -1151,5 +1209,12 @@ app_host_server_t *app_host_server_create(uv_loop_t *loop, int fd, const app_hos
 }
 
 void app_host_server_destroy(app_host_server_t *srv) {
+    if (!srv) return;
+    if (srv->closed) {
+        free(srv->buffer);
+        free(srv);
+        return;
+    }
+    srv->destroy_requested = 1;
     server_shutdown(srv);
 }

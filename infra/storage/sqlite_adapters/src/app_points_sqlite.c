@@ -24,6 +24,31 @@ static int exec_sql(sqlite3 *db, const char *sql) {
     return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK ? 0 : -1;
 }
 
+/* One code path for standalone calls and for the D-60 outer transaction: a
+ * standalone call opens BEGIN IMMEDIATE, a nested call uses a savepoint so the
+ * caller still owns the single transaction. */
+static int scope_begin(sqlite3 *db, int *savepoint) {
+    *savepoint = 0;
+    if (sqlite3_get_autocommit(db) != 0) {
+        return exec_sql(db, "BEGIN IMMEDIATE;");
+    }
+    *savepoint = 1;
+    return exec_sql(db, "SAVEPOINT app_points_sync;");
+}
+
+static int scope_commit(sqlite3 *db, int savepoint) {
+    return exec_sql(db, savepoint ? "RELEASE app_points_sync;" : "COMMIT;");
+}
+
+static void scope_rollback(sqlite3 *db, int savepoint) {
+    if (savepoint) {
+        (void)exec_sql(db, "ROLLBACK TO app_points_sync;");
+        (void)exec_sql(db, "RELEASE app_points_sync;");
+    } else {
+        (void)exec_sql(db, "ROLLBACK;");
+    }
+}
+
 /* Returns 1 when found, 0 when absent, -1 on error. */
 static int find_alloc(sqlite3 *db, const char *app_id, int *base_slot) {
     sqlite3_stmt *stmt;
@@ -142,7 +167,8 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
     sqlite3 *handle = handle_of(db);
     if (!handle) return fail(reason, reason_size, "database unavailable");
 
-    if (exec_sql(handle, "BEGIN IMMEDIATE;") != 0) {
+    int savepoint = 0;
+    if (scope_begin(handle, &savepoint) != 0) {
         return fail(reason, reason_size, "database busy");
     }
 
@@ -160,7 +186,7 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
             sqlite3_step(stmt);
             sqlite3_finalize(stmt);
         }
-        if (exec_sql(handle, "COMMIT;") != 0) {
+        if (scope_commit(handle, savepoint) != 0) {
             return fail(reason, reason_size, "commit failed");
         }
         return 0;
@@ -169,20 +195,20 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
     int base_slot = -1;
     int found = find_alloc(handle, app_id, &base_slot);
     if (found < 0) {
-        exec_sql(handle, "ROLLBACK;");
+        scope_rollback(handle, savepoint);
         return fail(reason, reason_size, "database error");
     }
     if (found == 0) {
         int rc = allocate_block(handle, app_id, &base_slot);
         if (rc != 0) {
-            exec_sql(handle, "ROLLBACK;");
+            scope_rollback(handle, savepoint);
             return fail(reason, reason_size,
                         rc == -2 ? "slot region exhausted" : "database error");
         }
     }
 
     if (delete_undeclared(handle, app_id, points, count) != 0) {
-        exec_sql(handle, "ROLLBACK;");
+        scope_rollback(handle, savepoint);
         return fail(reason, reason_size, "database error");
     }
 
@@ -197,7 +223,7 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
                                "SELECT slot, type, unit, contract_version FROM app_point "
                                "WHERE app_id = ?1 AND name = ?2;",
                                -1, &stmt, NULL) != SQLITE_OK) {
-            exec_sql(handle, "ROLLBACK;");
+            scope_rollback(handle, savepoint);
             return fail(reason, reason_size, "database error");
         }
         sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
@@ -213,14 +239,14 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
         }
         sqlite3_finalize(stmt);
         if (step != SQLITE_ROW && step != SQLITE_DONE) {
-            exec_sql(handle, "ROLLBACK;");
+            scope_rollback(handle, savepoint);
             return fail(reason, reason_size, "database error");
         }
 
         if (existing) {
             if (type != point->type || version != point->contract_version ||
                 strcmp(unit, point->unit) != 0) {
-                exec_sql(handle, "ROLLBACK;");
+                scope_rollback(handle, savepoint);
                 snprintf(reason, reason_size, "point contract changed: %s", point->name);
                 return -1;
             }
@@ -228,7 +254,7 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
                                    "UPDATE app_point SET retention = ?3, stale_after_ms = ?4, "
                                    "stability = ?5, source = ?6 WHERE app_id = ?1 AND name = ?2;",
                                    -1, &stmt, NULL) != SQLITE_OK) {
-                exec_sql(handle, "ROLLBACK;");
+                scope_rollback(handle, savepoint);
                 return fail(reason, reason_size, "database error");
             }
             sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
@@ -240,14 +266,14 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
             int rc = sqlite3_step(stmt);
             sqlite3_finalize(stmt);
             if (rc != SQLITE_DONE) {
-                exec_sql(handle, "ROLLBACK;");
+                scope_rollback(handle, savepoint);
                 return fail(reason, reason_size, "database error");
             }
             continue;
         }
 
         if (find_free_slot(handle, base_slot, &slot) != 0) {
-            exec_sql(handle, "ROLLBACK;");
+            scope_rollback(handle, savepoint);
             return fail(reason, reason_size, "point block exhausted");
         }
         if (sqlite3_prepare_v2(handle,
@@ -255,7 +281,7 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
                                "contract_version, retention, stale_after_ms, stability, source) "
                                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);",
                                -1, &stmt, NULL) != SQLITE_OK) {
-            exec_sql(handle, "ROLLBACK;");
+            scope_rollback(handle, savepoint);
             return fail(reason, reason_size, "database error");
         }
         sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
@@ -271,13 +297,13 @@ int app_points_sync(sqlite_svc_t *db, const char *app_id, const app_point_spec_t
         int rc = sqlite3_step(stmt);
         sqlite3_finalize(stmt);
         if (rc != SQLITE_DONE) {
-            exec_sql(handle, "ROLLBACK;");
+            scope_rollback(handle, savepoint);
             return fail(reason, reason_size, "database error");
         }
     }
 
-    if (exec_sql(handle, "COMMIT;") != 0) {
-        exec_sql(handle, "ROLLBACK;");
+    if (scope_commit(handle, savepoint) != 0) {
+        scope_rollback(handle, savepoint);
         return fail(reason, reason_size, "commit failed");
     }
     if (reason && reason_size) reason[0] = '\0';
@@ -363,7 +389,8 @@ int app_points_check(sqlite_svc_t *db, const char *app_id, const app_point_spec_
 int app_points_release(sqlite_svc_t *db, const char *app_id) {
     sqlite3 *handle = handle_of(db);
     if (!handle || !app_id) return -1;
-    if (exec_sql(handle, "BEGIN IMMEDIATE;") != 0) return -1;
+    int savepoint = 0;
+    if (scope_begin(handle, &savepoint) != 0) return -1;
     sqlite3_stmt *stmt;
     if (sqlite3_prepare_v2(handle, "DELETE FROM app_point WHERE app_id = ?1;", -1, &stmt, NULL) ==
         SQLITE_OK) {
@@ -377,7 +404,7 @@ int app_points_release(sqlite_svc_t *db, const char *app_id) {
         sqlite3_step(stmt);
         sqlite3_finalize(stmt);
     }
-    return exec_sql(handle, "COMMIT;");
+    return scope_commit(handle, savepoint);
 }
 
 int app_points_list(sqlite_svc_t *db, const char *app_id, app_point_row_t *out, size_t cap,

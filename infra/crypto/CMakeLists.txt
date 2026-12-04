@@ -6,6 +6,7 @@ set(SEC_SOURCES
     src/license_engine.c
     src/edge_esam_driver.c
     src/edge_sos_dscp.c
+    src/edge_crypto_openssl.c
 )
 
 # Compile the DPI entry points unconditionally so optional guard-port wiring
@@ -17,9 +18,11 @@ add_library(edge_infra_security STATIC
 )
 
 target_include_directories(edge_infra_security PUBLIC include)
+find_package(OpenSSL REQUIRED)
 target_link_libraries(edge_infra_security PUBLIC
     edge_core
     edge_log
     edge_foundation
     edge_common_interface
 )
+target_link_libraries(edge_infra_security PRIVATE OpenSSL::Crypto)

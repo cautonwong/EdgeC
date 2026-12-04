@@ -59,6 +59,8 @@ add_library(dcu_app_lib STATIC
     app/dcu_bus_adapter.c
     app/dcu_pipeline_adapter.c
     app/dcu_heartbeat.c
+    app/dcu_app_host_ports.c
+    app/dcu_app_platform.c
     app/config_load.c
     app/assembly.c
     mappings/dcu_product_profile.c
@@ -80,13 +82,19 @@ target_include_directories(dcu_app_lib PUBLIC
     ${CMAKE_SOURCE_DIR}/infra/drivers/mqtt_transport/include
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/components/edge_core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
     ${CMAKE_SOURCE_DIR}/components/data_plane/point_store/include
+    ${CMAKE_SOURCE_DIR}/domain/app_governance/include
+    ${CMAKE_SOURCE_DIR}/infra/core/include
+    ${CMAKE_SOURCE_DIR}/infra/storage/sqlite_adapters/include
 )
 
 # 3. 自治库链接外部依赖
 target_link_libraries(dcu_app_lib PUBLIC
     edge_domain_common
     edge_domain_dcu_grid
+    edge_domain_app_governance
     edge_bootstrap
     edge_io
     edge_io_drivers
@@ -100,6 +108,9 @@ target_link_libraries(dcu_app_lib PUBLIC
     edge_ai
     edge_runtime
     edge_infra
+    edge_infra_security
+    edge_mgmt
+    edge_app_host_runtime
     edge_sqlite_adapters
     SQLite::SQLite3
     libuv::uv_a

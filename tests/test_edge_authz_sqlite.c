@@ -1,6 +1,6 @@
 /**
  * @file test_edge_authz_sqlite.c
- * @brief Round-trip tests for the SQLite authorization repository.
+ * @brief Round-trip tests for the D-60 scope-row authorization store.
  */
 
 #include <cmocka.h>
@@ -60,9 +60,8 @@ static void test_sqlite_authz_roundtrip_and_revoke(void **state) {
     sqlite_svc_t *svc = _open(loop, path);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
     _exec(db,
-          "INSERT INTO app_grant (app_id, capability, scope_json, state, purpose, expires_at, "
-          "sensitivity_max, granted_by, granted_at, revoked_at) "
-          "VALUES ('app.demo', 'tags.read', '[\"U_A\"]', 1, 'display', 0, 3, 'admin', 100, 0);"
+          "INSERT INTO app_grant (app_id, capability, scope, granted_at) "
+          "VALUES ('app.demo', 'tags.read', 'U_A', 100);"
           "INSERT INTO point_profile VALUES ('U_A', 2);"
           "INSERT INTO publisher_trust VALUES ('app.demo', 2, 1);");
 
@@ -76,8 +75,6 @@ static void test_sqlite_authz_roundtrip_and_revoke(void **state) {
     assert_string_equal(grant.app_id, "app.demo");
     assert_string_equal(grant.scope_json, "[\"U_A\"]");
     assert_int_equal(grant.state, EDGE_GRANT_GRANTED);
-    assert_string_equal(grant.purpose, "display");
-    assert_int_equal(grant.sensitivity_max, 3);
     assert_int_equal(grant.granted_at, 100);
 
     edge_point_profile_t point;
@@ -94,9 +91,17 @@ static void test_sqlite_authz_roundtrip_and_revoke(void **state) {
     assert_int_equal(edge_authz_check(&engine, "app.demo", "tags.read", "U_B", 200),
                      EDGE_AUTHZ_DENIED_SCOPE);
 
-    _exec(db, "UPDATE app_grant SET revoked_at = 300 WHERE app_id = 'app.demo';");
+    edge_authz_store_t store = edge_authz_sqlite_store(svc);
+    uint64_t before = 0;
+    uint64_t after = 0;
+    assert_int_equal(edge_authz_sqlite_generation(svc, &before), 0);
+    assert_int_equal(edge_authz_revoke_grant(&store, "app.demo", "tags.read", 300),
+                     EDGE_AUTHZ_OK);
+    assert_int_equal(edge_authz_sqlite_generation(svc, &after), 0);
+    assert_true(after > before);
+    assert_int_equal(repo.get_grant(repo.ctx, "app.demo", "tags.read", &grant), 0);
     assert_int_equal(edge_authz_check(&engine, "app.demo", "tags.read", "U_A", 301),
-                     EDGE_AUTHZ_DENIED_REVOKED);
+                     EDGE_AUTHZ_DENIED_NOT_GRANTED);
 
     assert_int_equal(repo.get_grant(repo.ctx, "app.demo", "missing", &grant), 0);
 
@@ -151,6 +156,7 @@ static void test_sqlite_store_admin(void **state) {
     assert_int_equal(store.get_grant(store.ctx, "app.demo", "tags.read", &out), 1);
     assert_int_equal(out.state, EDGE_GRANT_GRANTED);
     assert_int_equal(out.granted_at, 100);
+    assert_string_equal(out.scope_json, "[\"U_A\",\"U_B\"]");
 
     edge_app_grant_t listed[4];
     size_t count = 0;
@@ -158,26 +164,28 @@ static void test_sqlite_store_admin(void **state) {
     assert_int_equal(count, 1);
     assert_string_equal(listed[0].capability, "tags.read");
 
-    assert_int_equal(edge_authz_revoke_grant(&store, "app.demo", "tags.read", 200),
-                     EDGE_AUTHZ_OK);
-    assert_int_equal(store.get_grant(store.ctx, "app.demo", "tags.read", &out), 1);
-    assert_int_equal(out.revoked_at, 200);
-    assert_int_equal(edge_authz_revoke_grant(&store, "app.demo", "tags.read", 300),
-                     EDGE_AUTHZ_OK);
-    assert_int_equal(store.get_grant(store.ctx, "app.demo", "tags.read", &out), 1);
-    assert_int_equal(out.revoked_at, 200);
-
+    /* Narrowing keeps the subset; new capabilities stay unpersisted pending. */
     assert_int_equal(
         edge_authz_inherit_upgrade(&store, "app.demo", "tags.read", "[\"U_A\"]", 400),
-        EDGE_AUTHZ_INHERIT_REVOKED);
+        EDGE_AUTHZ_INHERIT_NARROWED);
     assert_int_equal(store.get_grant(store.ctx, "app.demo", "tags.read", &out), 1);
-    assert_int_equal(out.revoked_at, 200);
+    assert_string_equal(out.scope_json, "[\"U_A\"]");
 
     assert_int_equal(
         edge_authz_inherit_upgrade(&store, "app.demo", "alarms.raise", "[\"power\"]", 500),
         EDGE_AUTHZ_INHERIT_AWAITING);
-    assert_int_equal(store.get_grant(store.ctx, "app.demo", "alarms.raise", &out), 1);
-    assert_int_equal(out.state, EDGE_GRANT_PENDING);
+    assert_int_equal(store.get_grant(store.ctx, "app.demo", "alarms.raise", &out), 0);
+
+    assert_int_equal(edge_authz_revoke_grant(&store, "app.demo", "tags.read", 600),
+                     EDGE_AUTHZ_OK);
+    assert_int_equal(store.get_grant(store.ctx, "app.demo", "tags.read", &out), 0);
+
+    /* A revoked capability never revives through inheritance: the row is gone,
+     * so the upgrade path starts a fresh pending request. */
+    assert_int_equal(
+        edge_authz_inherit_upgrade(&store, "app.demo", "tags.read", "[\"U_A\"]", 700),
+        EDGE_AUTHZ_INHERIT_AWAITING);
+    assert_int_equal(store.get_grant(store.ctx, "app.demo", "tags.read", &out), 0);
 
     sqlite_svc_destroy(svc);
     unlink(path);

@@ -1434,6 +1434,16 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_top_level_include"),
         "arg_flag": "--root",
         "expect_bad": "TOP_LEVEL_INCLUDE"
+    },
+    {
+        # P0 #16 / D-60 SDK generation: a manual edit to the generated C header
+        # (here the ABI version) must fail the byte-for-byte regeneration.
+        "guard_name": "check_sdk_wit.py (tampered header)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sdk_wit.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sdk_wit"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sdk_wit"),
+        "arg_flag": "--root",
+        "expect_bad": "not the WIT-derived bytes"
     }
 ]
 

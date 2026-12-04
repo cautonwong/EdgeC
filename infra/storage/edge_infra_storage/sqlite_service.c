@@ -15,8 +15,8 @@
 
 #include "edge_log.h"
 
-// 数据库架构版本 (V19: app_secret 密文落盘)
-#define EDGE_DB_SCHEMA_VERSION 19
+// 数据库架构版本 (V20: D-60 单事务注册表 + 固定 grant 模式)
+#define EDGE_DB_SCHEMA_VERSION 20
 
 typedef struct {
     PipeMsg *buffer;
@@ -419,6 +419,20 @@ static const db_migration_t k_migrations[] = {
      "CREATE TABLE app_secret ("
      "app_id TEXT NOT NULL, name TEXT NOT NULL, ciphertext BLOB NOT NULL, nonce BLOB NOT NULL, "
      "PRIMARY KEY(app_id, name));"},
+    /* D-60: grants are exact (app_id, capability, scope) rows; revoking deletes
+     * rows and bumps app_meta.grant_generation. The old state/scope_json table
+     * cannot express "one row per scope" and is replaced (pre-release schema). */
+    {20, "app_grant_scope_rows",
+     "DROP TABLE IF EXISTS app_grant;"
+     "CREATE TABLE app_grant ("
+     "app_id TEXT NOT NULL, capability TEXT NOT NULL, scope TEXT NOT NULL, "
+     "granted_at INTEGER NOT NULL, PRIMARY KEY(app_id, capability, scope));"
+     "CREATE TABLE IF NOT EXISTS app_meta ("
+     "key TEXT PRIMARY KEY, val INTEGER NOT NULL);"
+     "INSERT OR IGNORE INTO app_meta (key, val) VALUES ('grant_generation', 0);"
+     "CREATE TABLE IF NOT EXISTS app_kv ("
+     "app_id TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL, "
+     "updated_at INTEGER NOT NULL, PRIMARY KEY(app_id, key));"},
 };
 
 int sqlite_service_schema_version(void) {

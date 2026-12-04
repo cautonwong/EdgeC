@@ -1,0 +1,30 @@
+# 应用平台验收的最小台架:一台进程内模拟电网源。
+#
+# 应用平台用例本身通过 appctl/管理面断言;这台 support 设备只负责让这一轮
+# 有真实的设备装配与读数归属(test-platform 的验收任务不能是"一台设备都没验"。
+# mode: simulator 由平台自己的 vendor_ascii 模拟器应答,不需要外部进程。
+criteria_profiles: {}
+
+models:
+  app_platform_grid:
+    type: grid_simulator
+    protocol: vendor_ascii
+    capabilities: [Ua]
+    point_table:
+      Ua:
+        address: 0
+        length: 2
+        encoding: uint
+        scale: 0.1
+        unit: V
+
+devices:
+  - id: app_platform_grid_01
+    model: app_platform_grid
+    role: dut
+    access: tcp
+    mode: simulator
+    connection:
+      host: 127.0.0.1
+      port: 1
+      simulated_grid: true
