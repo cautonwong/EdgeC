@@ -84,7 +84,7 @@ sequenceDiagram
 | DCU 相关 ctest | 35 项 | `ctest -R 'dcu\|dlt698'` |
 | 全量 ctest | 338 项 | `ctest -j` |
 | 6000 断言 | 对象表行 = 空 mask；acceptance 要求 A2 DAR 5 | `test_dcu_698_object_model.c:38`；`test_dcu_northbound.py:121` |
-| DAR 规则 | 类定义未广告 → 5；未定义 → 4；对象缺失 → 6 | `foundation/include/edge_slave_plane.h:62-68`；`dcu_698_object_model.c:257-269` |
+| DAR 规则 | 类定义未广告 → 5；未定义 → 4；对象缺失 → 6 | `include/edge_slave_plane.h:62-68`；`dcu_698_object_model.c:257-269` |
 
 ## 8. 客户差异
 

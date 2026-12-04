@@ -97,7 +97,7 @@ int modbus_v3_handle_rx(edge_driver_ctx_t *ctx, net_buf_t *in, net_buf_t *resp_o
 > 第 2 节的 `handle_rx` → `read_shadow` 序列是 ADR-0002 之前的形态，保留作历史背景。
 > 现行实现是消费方定义的端口：驱动在应答时**现传** `edge_slave_source_ops_t`，
 > 端口由产品实现、组合根注入，驱动不反向读 DataHub。见
-> `foundation/include/edge_slave_plane.h` 与 ADR-0010、ADR-0011。
+> `include/edge_slave_plane.h` 与 ADR-0010、ADR-0011。
 
 `edge_slave_source_ops_t` 的字段按用途分组：
 

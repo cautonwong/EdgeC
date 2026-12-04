@@ -15,6 +15,7 @@ add_library(edge_battery STATIC
 
 target_include_directories(edge_battery PUBLIC
     include
+    ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/foundation/include
 )
 target_link_libraries(edge_battery PUBLIC edge_math)

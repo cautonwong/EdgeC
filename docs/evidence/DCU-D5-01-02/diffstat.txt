@@ -9,7 +9,7 @@
  docs/evidence/DCU-D5-01-02/runtime.log      | 34 ++++++++++++++
  docs/evidence/DCU-D5-01-02/summary.md       | 53 +++++++++++++++++++++
  docs/evidence/DCU-D5-01-02/tests.log        | 23 +++++++++
- foundation/include/edge_slave_plane.h       |  2 +-
+ include/edge_slave_plane.h       |  2 +-
  tests/test_dcu_698_appconn.c                |  2 +-
  tests/test_dcu_698_axdr.c                   | 73 ++++++++++++++++++++++-------
  tests/test_dcu_698_object_model.c           |  2 +-

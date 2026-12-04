@@ -11,7 +11,7 @@
 | --- | --- |
 | `adapters/io_drivers/src/driver_dlt698.c` | 新增 `_handle_set_request`：解 `SET_REQ`（0x06）的 OAD + A-XDR Data，优先 `accept_axdr`，NULL 才回落 `accept(double)`；回 SET-Response-Normal。 |
 | `foundation/include/dlt698_codec.h` / `.c` | 新增 `dlt698_encode_set_response`（`86 01 PIID OAD DAR 00 00`）、`DLT698_DAR_DENIED`、`DLT698_TAG_BOOLEAN`；`dlt698_decode_data` 补 BOOLEAN/LONG64/FLOAT32/FLOAT64，让 SET 的 float/bool 参数能进产品。 |
-| `foundation/include/edge_slave_plane.h` | 新增 `EDGE_SLAVE_SRC_DENIED`（→ DAR 3）。 |
+| `include/edge_slave_plane.h` | 新增 `EDGE_SLAVE_SRC_DENIED`（→ DAR 3）。 |
 | `cmd/dcu/dcu_698_axdr.c` | `dcu_north_accept_axdr` 解标量 A-XDR、按 OAD/属性校验可写与类型，调 `dcu_698_write`；只读→DENIED、未知 OAD→NOT_FOUND、类型不符→TYPE_MISMATCH。 |
 | `tests/test_dcu_698_axdr.c` | 产品写入路径 4 例；驱动 SET 5 例（合法/缺数据/错类型/只读/未知 OAD + 标量回落）。 |
 | `tests/test_dlt698_conformance_suite.c` | SET-Response-Normal 字节向量。 |

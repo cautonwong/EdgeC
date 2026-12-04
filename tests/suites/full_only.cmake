@@ -120,6 +120,7 @@ target_include_directories(test_caller_allocated_storage PRIVATE
     ${CMAKE_SOURCE_DIR}/modules/edge_core/include
     ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
     ${CMAKE_SOURCE_DIR}/modules/edge_io/include
+    ${CMAKE_SOURCE_DIR}/modules/edge_north/include
 )
 target_link_libraries(test_caller_allocated_storage PRIVATE
     -Wl,--start-group

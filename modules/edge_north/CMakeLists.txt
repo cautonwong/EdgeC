@@ -7,6 +7,7 @@ add_library(edge_north STATIC
     src/north_protocol.c
     src/north_result_queue.c
     src/snf_manager.c
+    src/edge_uns_engine.c
 )
 
 target_include_directories(edge_north PUBLIC
@@ -20,4 +21,5 @@ target_link_libraries(edge_north PUBLIC
     edge_common_interface
     edge_foundation
 )
+target_link_libraries(edge_north PUBLIC edge_core)
 target_link_libraries(edge_north PRIVATE libuv::uv_a cjson CURL::libcurl SQLite::SQLite3)

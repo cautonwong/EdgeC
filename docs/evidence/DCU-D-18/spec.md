@@ -39,8 +39,8 @@ ctest、acceptance、ASAN 与 mutation。
 4. `foundation/include/dlt645_codec.h:20-32` 已定义 1CH/9CH/DCH 控制码与命令类型，
    `:95-97` 有 `dlt645_build_ctrl_request`；仓库没有 9C/DC 应答的驱动解码。
 5. `modules/edge_api/include/edge_api.h:41-74` 只有读、写、raw 三个入口，没有控制入口；
-   `foundation/include/arbiter_types.h:40-46` 的 `cmd_action_t` 没有控制动作。
-6. `foundation/include/edge_driver.h:136-195` 的 request-native 契约只有
+   `include/arbiter_types.h:40-46` 的 `cmd_action_t` 没有控制动作。
+6. `include/edge_driver.h:136-195` 的 request-native 契约只有
    `req_prepare/req_encode/req_decode`，`req_prepare` 的 `is_write` 无法表达第三种操作。
 
 结论：D-18 不是"换个调用"就能修，DLT645 驱动确实没有控制请求/应答 API。
@@ -63,10 +63,10 @@ ctest、acceptance、ASAN 与 mutation。
 ### 3.2 新增/变更的契约面
 
 ```c
-/* foundation/include/arbiter_types.h，枚举末尾追加，既有值不变 */
+/* include/arbiter_types.h，枚举末尾追加，既有值不变 */
 CMD_ACTION_CONTROL,
 
-/* foundation/include/edge_driver.h，edge_driver_s 末尾追加一个可选槽位 */
+/* include/edge_driver.h，edge_driver_s 末尾追加一个可选槽位 */
 int (*req_prepare_control)(void *priv, uint32_t slave_id, const void *meta_list,
                            uint32_t meta_list_len, const void *control_desc,
                            size_t control_desc_len);
@@ -135,7 +135,7 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
   `driver_dlt645.c` 加控制编解码；cmd 改为语义描述 + 回调。
 - 优点：控制是显式的第三种操作，驱动不支持控制时立即失败，不会静默变成读/写；
   与现有 request-native 请求层、arbiter 超时、驱动编码边界一致。
-- 代价：改 `foundation/include/edge_driver.h` 与 `foundation/include/arbiter_types.h`。
+- 代价：改 `include/edge_driver.h` 与 `include/arbiter_types.h`。
   两者都不在 `scripts/check_core_readonly.sh` 的保护清单内，不需要
   `contracts/schema/core_readonly_whitelist.txt` 条目，但它们是公开驱动契约，
   按任务要求仍需 verifier 明确签核。
@@ -215,8 +215,8 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 ## 8. 决定与遗留分叉
 
 1. **契约选项**：已拍板 **Option A**。控制是显式动作，不是写重载。
-2. **foundation 公开契约签核**：`foundation/include/edge_driver.h`、
-   `foundation/include/arbiter_types.h`、`foundation/include/dlt645_codec.h` 都已按
+2. **foundation 公开契约签核**：`include/edge_driver.h`、
+   `include/arbiter_types.h`、`foundation/include/dlt645_codec.h` 都已按
    Option A 修改。三者不在自动保护清单内，不需要 whitelist 条目；合并请求携带本次
    契约变更与签核。
 3. **异步签名**：已按批准把 `dcu_node_execute_control` 改为 6 参异步，
@@ -235,8 +235,8 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 
 已实现的契约与代码：
 
-1. `foundation/include/arbiter_types.h` 追加 `CMD_ACTION_CONTROL`。
-2. `foundation/include/edge_driver.h` 末尾追加可选 `req_prepare_control`，NULL 即拒绝。
+1. `include/arbiter_types.h` 追加 `CMD_ACTION_CONTROL`。
+2. `include/edge_driver.h` 末尾追加可选 `req_prepare_control`，NULL 即拒绝。
 3. `foundation/include/dlt645_codec.h` 增加 `dlt645_ctrl_desc_t`。
 4. `modules/edge_api/include/edge_api.h` 与 `src/edge_api.c` 增加 `edge_api_control`，
    HIGH 优先级、2000 ms 超时。

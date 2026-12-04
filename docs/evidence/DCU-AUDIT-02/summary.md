@@ -16,7 +16,7 @@ F001 把 bitmap 编在 A3，A4 不可读；M7 要求 structure(4) 平铺字段�
 
 ## 契约变更（option B）
 
-`foundation/include/edge_slave_plane.h` 新增可选 `action_result(ctx, omd, buf, cap, len)` 和 `EDGE_SLAVE_ACTION_RESULT_MAX 512`。驱动在 `accept_action` 返回 0 后调用一次，填写 ACTION-Response 的 Data；取不出数据按失败 DAR 回。`accept_action` 签名和 106 个调用点不变。`contracts/schema/core_readonly_whitelist.txt` 已加 AUDIT-02 登记注释，架构签字随合入申请。
+`include/edge_slave_plane.h` 新增可选 `action_result(ctx, omd, buf, cap, len)` 和 `EDGE_SLAVE_ACTION_RESULT_MAX 512`。驱动在 `accept_action` 返回 0 后调用一次，填写 ACTION-Response 的 Data；取不出数据按失败 DAR 回。`accept_action` 签名和 106 个调用点不变。`contracts/schema/core_readonly_whitelist.txt` 已加 AUDIT-02 登记注释，架构签字随合入申请。
 
 ## 模块拆分（SRP）
 

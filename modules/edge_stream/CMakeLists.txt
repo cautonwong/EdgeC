@@ -15,6 +15,8 @@ set(STREAM_SOURCES
     src/stream_sql_dag.c
     src/mpc_dispatcher.c
     src/edge_tensor_pipeline.c
+    src/control_algo.c
+    src/radar_algo.c
     ${STAGE_SOURCES}
 )
 
@@ -29,5 +31,5 @@ add_library(edge_stream STATIC
 )
 
 target_include_directories(edge_stream PUBLIC include)
-target_link_libraries(edge_stream PUBLIC edge_log edge_math edge_common_interface edge_foundation)
-target_link_libraries(edge_stream PRIVATE QuickJS::QuickJS)
+target_link_libraries(edge_stream PUBLIC edge_log edge_math edge_core edge_common_interface edge_foundation)
+target_link_libraries(edge_stream PRIVATE edge_runtime QuickJS::QuickJS)

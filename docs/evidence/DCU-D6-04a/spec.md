@@ -11,7 +11,7 @@
     （完整帧另加帧头/APDU）；
   - `0x200D0900`：驱动层 DAR 3（A9 未广告），resolver 层 DAR 4。
 - 同一用例断言 ACL 会话对 `0x200D` 的 A1..A6 广告、对 A7 不广告（主站 A7 先 DAR 3）。
-- 期望 DAR 来自 `foundation/include/edge_slave_plane.h` 与 `driver_dlt698.c` 的映射表，不从实现输出反推。
+- 期望 DAR 来自 `include/edge_slave_plane.h` 与 `driver_dlt698.c` 的映射表，不从实现输出反推。
 - 不改生产代码；只新增测试。
 
 ## 2. 不变量（Invariants）

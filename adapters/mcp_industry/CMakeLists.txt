@@ -12,4 +12,6 @@ add_library(edge_mcp_industry STATIC
 )
 
 target_include_directories(edge_mcp_industry PUBLIC include)
+target_include_directories(edge_mcp_industry PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(edge_mcp_industry PUBLIC edge_mcp edge_log)
+target_link_libraries(edge_mcp_industry PRIVATE edge_runtime)

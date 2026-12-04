@@ -131,7 +131,7 @@ TTU（配变终端）不属于首版。台区监测与线损已在 `cmd/dcu` 的
 | `modules/edge_fa` | module | 核心 | `fa_control`、`fa_signal` | ROM 24 KB | 本产品（FTU/DTU） |
 | `cmd/dist_terminal` | product | 无 | 无 | 进二进制尺寸预算 | 终端产品 |
 
-直接复用：`modules/edge_io`（`bus_orchestrator_setup_slave` 与 `foundation/include/edge_slave_plane.h`）、`adapters/io_drivers` 的 Modbus 与 DLT645 驱动、`foundation/src/protocol` 的 IEC104、Modbus、DLT645 编解码、`modules/edge_north` 的 SnF、`modules/edge_core` 的 DataHub、`adapters/sqlite_adapters`、`adapters/rest_api`、`modules/edge_app_host`、`web/core`。
+直接复用：`modules/edge_io`（`bus_orchestrator_setup_slave` 与 `include/edge_slave_plane.h`）、`adapters/io_drivers` 的 Modbus 与 DLT645 驱动、`foundation/src/protocol` 的 IEC104、Modbus、DLT645 编解码、`modules/edge_north` 的 SnF、`modules/edge_core` 的 DataHub、`adapters/sqlite_adapters`、`adapters/rest_api`、`modules/edge_app_host`、`web/core`。
 
 依赖方向不变：`cmd` 依赖 `modules` 与 `adapters`，`modules` 只依赖 `foundation` 的端口头，`adapters` 实现端口。新组件必须过 `check_component_metadata`、`check_component_boundary`、`check_plane_isolation`、`check_public_structs`、`check_no_dynamic_memory`、`check_caller_allocated_storage`、SRP 1500 行，目标进 `check_component_targets.sh`。
 

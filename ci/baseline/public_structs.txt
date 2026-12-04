@@ -10,3 +10,7 @@ modules/edge_infra/include/storage_ops.h|storage_driver_s|interface
 modules/edge_mcp/include/edgeos/mcp_transport.h|mcp_transport_s|interface
 modules/edge_stream/include/stream_engine.h|pipeline_stage_s|handle
 modules/edge_stream/include/stream_engine.h|pipeline_loader_ctx_s|value
+include/edge_driver.h|edge_driver_s|interface
+include/edge_north_plane.h|edge_north_source_ops_s|interface
+include/edge_request.h|edge_req_s|handle
+modules/edge_stream/include/edge_algo_port.h|edge_algo_sink_s|interface

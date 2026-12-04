@@ -12,6 +12,7 @@ add_library(edge_ai STATIC
 
 target_include_directories(edge_ai PUBLIC
     include
+    ${CMAKE_SOURCE_DIR}/modules/edge_stream/include
     ${CMAKE_SOURCE_DIR}/foundation/include
 )
 target_link_libraries(edge_ai PUBLIC edge_math)

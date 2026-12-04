@@ -10,7 +10,7 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `foundation/include/edge_slave_plane.h` | 新增从站取数回调的失败原因码 `EDGE_SLAVE_SRC_*`；驱动据此映射 DAR，旧 `-1` 按 NOT_FOUND 兼容。 |
+| `include/edge_slave_plane.h` | 新增从站取数回调的失败原因码 `EDGE_SLAVE_SRC_*`；驱动据此映射 DAR，旧 `-1` 按 NOT_FOUND 兼容。 |
 | `foundation/include/dlt698_codec.h` / `foundation/src/protocol/dlt698_codec.c` | 新增 `dlt698_encode_get_response_dar`（`85 01 PIID OAD 00 DAR 00 00`）。 |
 | `adapters/io_drivers/src/driver_dlt698.c` | 失败原因 → DAR 映射；GET-Request-Normal 不再静默，回 DAR 应答；NormalList 逐项用同一映射。 |
 | `cmd/dcu/dcu_698_axdr.c` | 取数失败返回具体原因：对象不存在 / 类型宽度不匹配；`accept_axdr` 返回暂时失效。 |

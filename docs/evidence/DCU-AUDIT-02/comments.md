@@ -4,7 +4,7 @@
 
 ## 保留（解释 why，代码无法自证）
 
-- `foundation/include/edge_slave_plane.h` 的 `action_result` 文档注释：说明两段式时序耦合、
+- `include/edge_slave_plane.h` 的 `action_result` 文档注释：说明两段式时序耦合、
   `*len == 0` 与失败语义；这是契约的一部分，保留。
 - `driver_dlt698.c`「应答数据取不出来就不能回成功」：防空心成功的关键 why，保留。
 - `dcu_698_file_axdr.c` `_take_bit_string` 上方：BIT STRING 长度以比特计、字节数 ceil，保留。

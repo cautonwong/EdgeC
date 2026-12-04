@@ -6,7 +6,7 @@
  adapters/io_drivers/src/driver_manager.c           |  2 +-
  cmd/dcu/dcu_698_appconn.c                          | 16 +++-
  contracts/schema/core_readonly_whitelist.txt       |  5 ++
- foundation/include/edge_slave_plane.h              |  4 +-
+ include/edge_slave_plane.h              |  4 +-
  tests/test_dcu_698_appconn.c                       |  2 +-
  tests/test_dcu_698_axdr.c                          | 40 +++++++---
  tests/test_dcu_698_record.c                        |  4 +-

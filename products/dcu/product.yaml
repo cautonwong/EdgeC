@@ -1,0 +1,37 @@
+schema_version: 1
+product: dcu
+runtime_profile: industrial
+domains: [common, dcu_grid]
+# Components are consumer-owned module closures. `point_store` and
+# `stream_ring` are the product-facing names for modules/edge_point_store
+# and modules/edge_stream.
+components:
+  - point_store
+  - stream_ring
+  - edge_io
+  - edge_north
+  - edge_bootstrap
+  - edge_core
+  - edge_ai
+  - edge_api
+  - edge_infra
+  - edge_infra_security
+  - edge_mcp
+  - edge_mgmt
+  - edge_runtime
+  - edge_session
+infra:
+  - linux_platform
+  - uds_rpc
+  - io_drivers
+  - sqlite_adapters
+  - datahub_bridges
+  - edge_ports
+  - mqtt_transport
+features:
+  app_platform: false
+  rt_coprocessor: false
+  web_ui: true
+budgets:
+  main_c_max_lines: 100
+  rss_max_mib: 64

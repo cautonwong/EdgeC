@@ -22,7 +22,7 @@
  docs/evidence/DCU-D2-04/diffstat.txt        |   0
  docs/evidence/DCU-D2-04/summary.md          |  41 ++
  docs/evidence/DCU-D2-04/tests.log           |  24 +
- foundation/include/edge_slave_plane.h       |   3 +
+ include/edge_slave_plane.h       |   3 +
  tests/CMakeLists.txt                        |   4 +
  tests/test_dcu_698_appconn.c                |   2 +-
  tests/test_dcu_698_object_model.c           |   2 +-

@@ -43,7 +43,7 @@
    async 循环里的调用；保留 DPI guard、`bus.publish` 与 `net_buf_unref`。加一行边界注释。
 2. `docs/design/slave_plane_architecture.md`：§2.4 写数据流与 §4 第 2 条改为
    "引擎只做传输，逐点授权在驱动 ACL/产品 accept，拒绝必须在组应答前"。
-3. 不改 `foundation/include/edge_slave_plane.h`，不改 698 Class 20 表。
+3. 不改 `include/edge_slave_plane.h`，不改 698 Class 20 表。
 
 ## 4. 红色证据与测试映射
 
@@ -68,7 +68,7 @@ python3 ci/scripts/check_slave_engine_no_write_acl.py --root tests/guards/fixtur
 2. `ctest -R 'test_driver_dlt698|test_protocol_loopback|test_bus_orchestrator|test_dx_scaffolding'`
    全绿（构建留给全量电池，本轮不跑）。
 3. `check_doc_references.py --root .` 通过；`grep -rn "_slave_is_write_allowed"` 在仓库无命中。
-4. `git diff --stat` 不含 `foundation/include/edge_slave_plane.h`、`cmd/dcu/dcu_698_appconn.c`。
+4. `git diff --stat` 不含 `include/edge_slave_plane.h`、`cmd/dcu/dcu_698_appconn.c`。
 
 ## 6. 非目标
 
@@ -127,6 +127,6 @@ Option A 在 `edge_slave_source_ops_t` 末尾追加
 
 1. 只覆盖 legacy `handle_rx`，该路径无生产驱动（8.1）；
 2. 判定在应答之后（8.2），默认拒绝会变成"成功应答 + 丢弃"；
-3. 需要修改受保护的 `foundation/include/edge_slave_plane.h`；
+3. 需要修改受保护的 `include/edge_slave_plane.h`；
 4. DCU 698 北向是 request-native，谓词收不到它的 OAD/OMD，需要不存在的 tag→OAD 映射。
 

@@ -17,7 +17,7 @@ ADR-0011 把北向分成两族，编排不共用：
 
 ### 引擎与端口
 
-从站引擎在 `modules/edge_io/src/engines/slave_engine.c`。它把收到的帧交给驱动的 `req_slave_exchange`，驱动再通过 `edge_slave_source_ops_t` 取数或收值（`foundation/include/edge_slave_plane.h`）。
+从站引擎在 `modules/edge_io/src/engines/slave_engine.c`。它把收到的帧交给驱动的 `req_slave_exchange`，驱动再通过 `edge_slave_source_ops_t` 取数或收值（`include/edge_slave_plane.h`）。
 
 端口字段按用途分组：
 

@@ -17,6 +17,7 @@ add_library(edge_mgmt STATIC
     src/app_secret.c
     src/app_task.c
     src/point_history.c
+    src/edge_wasm_imports.c
 )
 
 target_include_directories(edge_mgmt PUBLIC

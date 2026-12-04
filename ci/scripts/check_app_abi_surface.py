@@ -19,7 +19,7 @@ WIT = "sdk/wit/app.v1.wit"
 C_SDK = "sdk/c/edge_app_sdk.h"
 HOST = "modules/edge_app_host/src/app_host_server.c"
 WASM_MAIN = "cmd/app-host/main.c"
-WHITELIST = "foundation/src/edge_wasm_imports.c"
+WHITELIST = "modules/edge_mgmt/src/edge_wasm_imports.c"
 VECTORS = "sdk/conformance/vectors.json"
 
 REQUIRED_FIELDS = ("c_sdk", "host", "wasm_symbol", "whitelist")
@@ -164,7 +164,7 @@ def check(root):
         if entry["whitelist"] != (symbol in whitelist if symbol else False):
             errors.append(
                 f"'{name}': ledger whitelist is {entry['whitelist']!r}, "
-                f"foundation/src/edge_wasm_imports.c entry for {symbol!r} is "
+                f"modules/edge_mgmt/src/edge_wasm_imports.c entry for {symbol!r} is "
                 f"{'present' if symbol in whitelist else 'absent'}"
             )
 
@@ -197,7 +197,7 @@ def check(root):
         # names (point_*, app_*) must be claimed by the ledger.
         if name.startswith(("point_", "app_")):
             errors.append(
-                f"foundation/src/edge_wasm_imports.c whitelists '{name}', which no ledger function claims"
+                f"modules/edge_mgmt/src/edge_wasm_imports.c whitelists '{name}', which no ledger function claims"
             )
     abi_imports = {name.replace("-", "_") for name in functions}
 

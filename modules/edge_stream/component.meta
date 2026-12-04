@@ -9,7 +9,7 @@ abi_stability=source-only
 foundation=>=0.1 <1
 ports_required=stream_bus
 ports_optional=
-allowed_owners=
+allowed_owners=ROOT,edge_core
 ram_bytes_max=1740800
 stack_bytes_max=0
 heap=bounded

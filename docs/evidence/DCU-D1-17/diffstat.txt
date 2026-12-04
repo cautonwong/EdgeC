@@ -12,7 +12,7 @@
  docs/evidence/DCU-D1-17/summary.md          |  64 ++++
  docs/evidence/DCU-D1-17/tests.log           |  41 +++
  foundation/include/dlt698_codec.h           |  21 ++
- foundation/include/edge_slave_plane.h       |   9 +
+ include/edge_slave_plane.h       |   9 +
  foundation/src/protocol/dlt698_codec.c      |  61 +++-
  tests/CMakeLists.txt                        |   7 +
  tests/test_dcu_698_appconn.c                |  30 ++
