@@ -30,6 +30,12 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include "stream_engine.h"
 #include "datahub_priv.h"
 
+static const char *test_device_key_path(void *ctx) {
+    (void)ctx;
+    return getenv("EDGEC_DEVICE_KEY_PATH");
+}
+
+
 #define TEST_APPS_DIR "edgeos_test_apps"
 
 static const char *valid_manifest =
@@ -1039,12 +1045,7 @@ static void test_rest_apps_uninstall_purge(void **state) {
 
     edge_secret_sqlite_storage_t secrets_storage;
     edge_secret_store_t secrets =
-        static const char *test_device_key_path(void *ctx) {
-    (void)ctx;
-    return getenv("EDGEC_DEVICE_KEY_PATH");
-}
-
-edge_secret_sqlite(db, test_device_key_path, NULL, &secrets_storage);
+        edge_secret_sqlite(db, test_device_key_path, NULL, &secrets_storage);
     char names[8][EDGE_SECRET_NAME_SIZE];
     size_t secret_count = 0;
     assert_int_equal(edge_secret_list(&secrets, "purge-app", names, 8, &secret_count),

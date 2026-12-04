@@ -28,6 +28,12 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include "edgeos/app_secret.h"
 #include "sqlite_service.h"
 
+static const char *test_device_key_path(void *ctx) {
+    (void)ctx;
+    return getenv("EDGEC_DEVICE_KEY_PATH");
+}
+
+
 typedef struct {
     char app_id[EDGE_SECRET_APP_ID_SIZE];
     char name[EDGE_SECRET_NAME_SIZE];
@@ -374,12 +380,7 @@ static void test_sqlite_roundtrip(void **state) {
     assert_non_null(svc);
     edge_secret_sqlite_storage_t store_storage;
     edge_secret_store_t store =
-        static const char *test_device_key_path(void *ctx) {
-    (void)ctx;
-    return getenv("EDGEC_DEVICE_KEY_PATH");
-}
-
-edge_secret_sqlite(svc, test_device_key_path, NULL, &store_storage);
+        edge_secret_sqlite(svc, test_device_key_path, NULL, &store_storage);
     char reason[32];
 
     static const char secret[] = "PLAINTEXT-MARKER-0123456789abcdef";
