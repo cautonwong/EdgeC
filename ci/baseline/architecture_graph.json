@@ -222,6 +222,19 @@
     {
       "from_layer": "components",
       "to_layer": "components",
+      "from_component": "edge_api",
+      "to_component": "edge_session",
+      "kinds": [
+        "include"
+      ],
+      "reason": "edge_api's public bus_orchestrator.h pulls edge_session's slave-plane port into the preprocessor closure; reviewed for W2-01b strong mode.",
+      "sources": [
+        "preprocessor_closure"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
       "from_component": "edge_io",
       "to_component": "edge_core",
       "kinds": [
@@ -947,6 +960,19 @@
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
       "sources": [
         "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "domain",
+      "from_component": "datahub_bridges",
+      "to_component": "common",
+      "kinds": [
+        "include"
+      ],
+      "reason": "point_store's public value types are pure domain common objects; the adapter pulls them through its consumer port, per the domain <- infra direction.",
+      "sources": [
+        "preprocessor_closure"
       ]
     },
     {

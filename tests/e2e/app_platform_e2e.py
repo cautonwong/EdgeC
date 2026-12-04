@@ -133,8 +133,8 @@ def main():
     iems = build / "products/iems/bin/iems"
     appctl = build / "tools/appctl/appctl"
     pack = build / "tools/edgeos-pack/edgeos-pack"
-    app_host = build / "cmd/app-host/app-host"
-    launcher = build / "cmd/edgeos-launcher/edgeos-launcher"
+    app_host = build / "targets/app-host/app-host"
+    launcher = build / "targets/edgeos-launcher/edgeos-launcher"
     probe = repo / "tests/fixtures/abi_probe.wasm"
     for path in (iems, appctl, pack, app_host, launcher, probe):
         if not path.exists():

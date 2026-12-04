@@ -18,6 +18,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 cp "$ROOT_DIR/components/data_plane/point_store/src/point_store.c" "$TMP_DIR/"
 cp "$ROOT_DIR/components/data_plane/point_store/include/"*.h "$TMP_DIR/"
+cp "$ROOT_DIR/domain/common/include/domain_common.h" "$TMP_DIR/"
 
 python3 - "$TMP_DIR/point_store.c" <<'PY'
 import sys
