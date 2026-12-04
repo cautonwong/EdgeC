@@ -54,13 +54,14 @@ static void test_plan_from_ems_a1(void **state) {
     iems_td_period_t periods[IEMS_EMS_TOU_MAX] = {0};
     size_t count = 99;
     char err[128] = "stale";
-    int rc = iems_coordinator_plan_from_ems(&ems, periods, IEMS_EMS_TOU_MAX, &count, err,
-                                            sizeof(err));
-    printf("A1 rc=%d count=%zu err='%s' p0={%u,%u,%.1f,%.1f,%.1f,%d} p1={%u,%u,%.1f,%.1f,%.1f,%d}\n",
-           rc, count, err, periods[0].start_sec, periods[0].end_sec, periods[0].target_power_kw,
-           periods[0].soc_min_pct, periods[0].soc_max_pct, (int)periods[0].price_class,
-           periods[1].start_sec, periods[1].end_sec, periods[1].target_power_kw,
-           periods[1].soc_min_pct, periods[1].soc_max_pct, (int)periods[1].price_class);
+    int rc =
+        iems_coordinator_plan_from_ems(&ems, periods, IEMS_EMS_TOU_MAX, &count, err, sizeof(err));
+    printf(
+        "A1 rc=%d count=%zu err='%s' p0={%u,%u,%.1f,%.1f,%.1f,%d} p1={%u,%u,%.1f,%.1f,%.1f,%d}\n",
+        rc, count, err, periods[0].start_sec, periods[0].end_sec, periods[0].target_power_kw,
+        periods[0].soc_min_pct, periods[0].soc_max_pct, (int)periods[0].price_class,
+        periods[1].start_sec, periods[1].end_sec, periods[1].target_power_kw,
+        periods[1].soc_min_pct, periods[1].soc_max_pct, (int)periods[1].price_class);
 
     assert_int_equal(rc, 0);
     assert_int_equal(count, 2);
@@ -95,8 +96,8 @@ static void test_plan_from_ems_a2_zero_length_and_end_of_day(void **state) {
     iems_td_period_t periods[IEMS_EMS_TOU_MAX] = {0};
     size_t count = 99;
     char err[128] = {0};
-    int rc = iems_coordinator_plan_from_ems(&ems, periods, IEMS_EMS_TOU_MAX, &count, err,
-                                            sizeof(err));
+    int rc =
+        iems_coordinator_plan_from_ems(&ems, periods, IEMS_EMS_TOU_MAX, &count, err, sizeof(err));
     printf("A2 zero-length+24:00 rc=%d count=%zu err='%s' p0={%u,%u,%.1f}\n", rc, count, err,
            periods[0].start_sec, periods[0].end_sec, periods[0].target_power_kw);
 
@@ -114,12 +115,9 @@ static void test_plan_from_ems_a2_invalid_times(void **state) {
     const struct {
         iems_ems_tou_t tou;
     } cases[] = {
-        {make_tou(24, 0, 8, 0, 50, 0, 100)},
-        {make_tou(0, 0, 24, 30, 50, 0, 100)},
-        {make_tou(0, 60, 8, 0, 50, 0, 100)},
-        {make_tou(0, 0, 8, 60, 50, 0, 100)},
-        {make_tou(0, 0, 25, 0, 50, 0, 100)},
-        {make_tou(-1, 0, 8, 0, 50, 0, 100)},
+        {make_tou(24, 0, 8, 0, 50, 0, 100)}, {make_tou(0, 0, 24, 30, 50, 0, 100)},
+        {make_tou(0, 60, 8, 0, 50, 0, 100)}, {make_tou(0, 0, 8, 60, 50, 0, 100)},
+        {make_tou(0, 0, 25, 0, 50, 0, 100)}, {make_tou(-1, 0, 8, 0, 50, 0, 100)},
         {make_tou(0, 0, -1, 0, 50, 0, 100)},
     };
 
@@ -147,12 +145,13 @@ static void test_plan_from_ems_a2_invalid_times(void **state) {
     ems.tou[1] = make_tou(24, 0, 8, 0, 50, 0, 100);
     iems_td_period_t periods[IEMS_EMS_TOU_MAX];
     for (size_t i = 0; i < IEMS_EMS_TOU_MAX; i++) {
-        periods[i] = (iems_td_period_t){.start_sec = 111u, .end_sec = 222u, .target_power_kw = 333.0};
+        periods[i] =
+            (iems_td_period_t){.start_sec = 111u, .end_sec = 222u, .target_power_kw = 333.0};
     }
     size_t count = 99;
     char err[128] = {0};
-    int rc = iems_coordinator_plan_from_ems(&ems, periods, IEMS_EMS_TOU_MAX, &count, err,
-                                            sizeof(err));
+    int rc =
+        iems_coordinator_plan_from_ems(&ems, periods, IEMS_EMS_TOU_MAX, &count, err, sizeof(err));
     printf("A2 invalid prefix rc=%d count=%zu err='%s' untouched=%u/%.1f\n", rc, count, err,
            periods[0].start_sec, periods[0].target_power_kw);
     assert_int_equal(rc, -1);
@@ -217,8 +216,7 @@ static void test_plan_from_ems_null_args(void **state) {
     assert_int_equal(iems_coordinator_plan_from_ems(&ems, NULL, 1, &count, err, sizeof(err)), -1);
     assert_int_equal(count, 0);
 
-    assert_int_equal(iems_coordinator_plan_from_ems(&ems, periods, 1, NULL, err, sizeof(err)),
-                     -1);
+    assert_int_equal(iems_coordinator_plan_from_ems(&ems, periods, 1, NULL, err, sizeof(err)), -1);
     assert_non_null(strstr(err, "count"));
 }
 
@@ -243,9 +241,8 @@ static void test_plan_from_ems_a4_global_bounds(void **state) {
 
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
-    assert_int_equal(iems_coordinator_set_soc_bounds(&coord, (double)ems.SOCmin,
-                                                     (double)ems.SOCmax),
-                     0);
+    assert_int_equal(
+        iems_coordinator_set_soc_bounds(&coord, (double)ems.SOCmin, (double)ems.SOCmax), 0);
 
     double charge_low = periods_target(&coord, 12.0, 12, 0, periods, count);
     iems_coordinator_init(&coord, 630.0, 500.0);
@@ -323,37 +320,43 @@ static void test_set_soc_bounds(void **state) {
 
     iems_microgrid_coordinator_t coord;
     iems_coordinator_init(&coord, 630.0, 500.0);
-    printf("defaults soc_min=%.1f soc_max=%.1f\n", coord.soc_min_pct, coord.soc_max_pct);
-    assert_float_equal(coord.soc_min_pct, 10.0, EPS);
-    assert_float_equal(coord.soc_max_pct, 95.0, EPS);
+    printf("defaults soc_min=%.1f soc_max=%.1f\n", coord.soc_policy.soft_min_pct,
+           coord.soc_policy.soft_max_pct);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 10.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 95.0, EPS);
 
     assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 15.0, 85.0), 0);
-    assert_float_equal(coord.soc_min_pct, 15.0, EPS);
-    assert_float_equal(coord.soc_max_pct, 85.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 15.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 85.0, EPS);
 
     assert_int_equal(iems_coordinator_set_soc_bounds(&coord, -1.0, 100.0), -1);
-    assert_float_equal(coord.soc_min_pct, 15.0, EPS);
-    assert_float_equal(coord.soc_max_pct, 85.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 15.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 85.0, EPS);
 
     assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 15.0, 15.0), -1);
-    assert_float_equal(coord.soc_min_pct, 15.0, EPS);
-    assert_float_equal(coord.soc_max_pct, 85.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 15.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 85.0, EPS);
 
     assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 20.0, 10.0), -1);
-    assert_float_equal(coord.soc_min_pct, 15.0, EPS);
-    assert_float_equal(coord.soc_max_pct, 85.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 15.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 85.0, EPS);
 
     assert_int_equal(iems_coordinator_set_soc_bounds(&coord, NAN, 85.0), -1);
-    assert_float_equal(coord.soc_min_pct, 15.0, EPS);
-    assert_float_equal(coord.soc_max_pct, 85.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 15.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 85.0, EPS);
 
     assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 15.0, INFINITY), -1);
-    assert_float_equal(coord.soc_min_pct, 15.0, EPS);
-    assert_float_equal(coord.soc_max_pct, 85.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 15.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 85.0, EPS);
 
+    /* W2-03: v3 0/100 site bands clamp to the policy soft defaults. */
     assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 0.0, 100.0), 0);
-    assert_float_equal(coord.soc_min_pct, 0.0, EPS);
-    assert_float_equal(coord.soc_max_pct, 100.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 10.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 95.0, EPS);
+
+    assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 6.0, 97.0), 0);
+    assert_float_equal(coord.soc_policy.soft_min_pct, 6.0, EPS);
+    assert_float_equal(coord.soc_policy.soft_max_pct, 97.0, EPS);
 
     assert_int_equal(iems_coordinator_set_soc_bounds(NULL, 15.0, 85.0), -1);
 }
@@ -384,9 +387,10 @@ static void test_get_soc_bounds(void **state) {
 
     assert_int_equal(iems_coordinator_set_soc_bounds(&coord, 0.0, 100.0), 0);
     assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &min, &max), 0);
-    assert_float_equal(min, 0.0, EPS);
-    assert_float_equal(max, 100.0, EPS);
-    printf("c14 getter: default 10/95, null args rejected, round-trip 20/80 and 0/100\n");
+    assert_float_equal(min, 10.0, EPS);
+    assert_float_equal(max, 95.0, EPS);
+    printf(
+        "c14 getter: default 10/95, null args rejected, round-trip 20/80 and clamp 0/100->10/95\n");
 }
 
 static iems_pcs_settings_t make_pcs_settings(bool ems_present, bool min_present, int32_t min,
@@ -415,18 +419,17 @@ static void test_apply_soc_bounds_present_directions(void **state) {
     } cases[] = {
         {true, true, 20, true, 80, 20.0, 80.0},
         {true, false, 0, false, 0, 10.0, 95.0},
-        {true, true, 5, false, 0, 5.0, 95.0},
+        {true, true, 5, false, 0, 5.0, 95.0}, /* site band may touch the hard floor */
         {true, false, 0, true, 90, 10.0, 90.0},
-        {true, true, 0, true, 100, 0.0, 100.0},  /* A5 explicit 0 is present */
-        {false, true, 1, true, 99, 10.0, 95.0},  /* ems file absent: no wiring */
+        {true, true, 0, true, 100, 10.0, 95.0}, /* v3 0/100 clamps to soft defaults */
+        {false, true, 1, true, 99, 10.0, 95.0}, /* ems file absent: no wiring */
     };
 
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         iems_microgrid_coordinator_t coord;
         iems_coordinator_init(&coord, 630.0, 500.0);
-        iems_pcs_settings_t s =
-            make_pcs_settings(cases[i].ems_present, cases[i].min_present, cases[i].min,
-                              cases[i].max_present, cases[i].max);
+        iems_pcs_settings_t s = make_pcs_settings(cases[i].ems_present, cases[i].min_present,
+                                                  cases[i].min, cases[i].max_present, cases[i].max);
         char err[128] = "stale";
         assert_int_equal(iems_coordinator_apply_soc_bounds(&coord, &s, err, sizeof(err)), 0);
         assert_string_equal(err, "");
@@ -461,17 +464,16 @@ static void test_apply_soc_bounds_rejects_invalid(void **state) {
         double before_min = 0.0;
         double before_max = 0.0;
         assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &before_min, &before_max), 0);
-        iems_pcs_settings_t s =
-            make_pcs_settings(true, cases[i].min_present, cases[i].min, cases[i].max_present,
-                              cases[i].max);
+        iems_pcs_settings_t s = make_pcs_settings(true, cases[i].min_present, cases[i].min,
+                                                  cases[i].max_present, cases[i].max);
         char err[128] = {0};
         assert_int_equal(iems_coordinator_apply_soc_bounds(&coord, &s, err, sizeof(err)), -1);
         assert_true(err[0] != '\0');
         double after_min = 0.0;
         double after_max = 0.0;
         assert_int_equal(iems_coordinator_get_soc_bounds(&coord, &after_min, &after_max), 0);
-        printf("c14 A6 reject[%zu] min=%d/%d max=%d/%d -> %s (bounds %.1f/%.1f -> %.1f/%.1f)\n",
-               i, (int)cases[i].min_present, (int)cases[i].min, (int)cases[i].max_present,
+        printf("c14 A6 reject[%zu] min=%d/%d max=%d/%d -> %s (bounds %.1f/%.1f -> %.1f/%.1f)\n", i,
+               (int)cases[i].min_present, (int)cases[i].min, (int)cases[i].max_present,
                (int)cases[i].max, err, before_min, before_max, after_min, after_max);
         assert_float_equal(after_min, before_min, EPS);
         assert_float_equal(after_max, before_max, EPS);
@@ -503,8 +505,8 @@ static void assert_envelope(const iems_microgrid_coordinator_t *coord, iems_powe
     assert_int_equal(iems_coordinator_get_power_envelope(coord, &got), 0);
     printf("c17 envelope %.1f/%.1f/%.1f/%.1f/%.1f (want %.1f/%.1f/%.1f/%.1f/%.1f)\n",
            got.transformer_kva, got.demand_limit_kw, got.anti_reverse_kw, got.pcs_charge_max_kw,
-           got.pcs_discharge_max_kw, want.transformer_kva, want.demand_limit_kw, want.anti_reverse_kw,
-           want.pcs_charge_max_kw, want.pcs_discharge_max_kw);
+           got.pcs_discharge_max_kw, want.transformer_kva, want.demand_limit_kw,
+           want.anti_reverse_kw, want.pcs_charge_max_kw, want.pcs_discharge_max_kw);
     assert_float_equal(got.transformer_kva, want.transformer_kva, EPS);
     assert_float_equal(got.demand_limit_kw, want.demand_limit_kw, EPS);
     assert_float_equal(got.anti_reverse_kw, want.anti_reverse_kw, EPS);
@@ -529,15 +531,15 @@ static void test_set_power_envelope(void **state) {
     assert_envelope(&coord, in);
 
     const iems_power_envelope_t bad[] = {
-        {0.0, 720.0, 5.0, 300.0, 400.0},     /* transformer 0 */
-        {-1.0, 720.0, 5.0, 300.0, 400.0},    /* transformer negative */
-        {800.0, -1.0, 5.0, 300.0, 400.0},    /* demand negative */
-        {800.0, 720.0, -1.0, 300.0, 400.0},  /* anti-reverse negative */
-        {800.0, 720.0, 5.0, -1.0, 400.0},    /* charge negative */
-        {800.0, 720.0, 5.0, 300.0, -1.0},    /* discharge negative */
-        {NAN, 720.0, 5.0, 300.0, 400.0},     /* transformer not finite */
-        {800.0, INFINITY, 5.0, 300.0, 400.0},/* demand not finite */
-        {800.0, 720.0, 5.0, 300.0, NAN},     /* discharge not finite */
+        {0.0, 720.0, 5.0, 300.0, 400.0},      /* transformer 0 */
+        {-1.0, 720.0, 5.0, 300.0, 400.0},     /* transformer negative */
+        {800.0, -1.0, 5.0, 300.0, 400.0},     /* demand negative */
+        {800.0, 720.0, -1.0, 300.0, 400.0},   /* anti-reverse negative */
+        {800.0, 720.0, 5.0, -1.0, 400.0},     /* charge negative */
+        {800.0, 720.0, 5.0, 300.0, -1.0},     /* discharge negative */
+        {NAN, 720.0, 5.0, 300.0, 400.0},      /* transformer not finite */
+        {800.0, INFINITY, 5.0, 300.0, 400.0}, /* demand not finite */
+        {800.0, 720.0, 5.0, 300.0, NAN},      /* discharge not finite */
     };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         printf("c17 setter reject[%zu]\n", i);
@@ -743,25 +745,24 @@ static void test_apply_power_envelope_rejects_invalid(void **state) {
         int32_t value;
         int field; /* 0 Pmlmax, 1 K1, 2 Pset, 3 MaxDemand, 4 DemandMargin, 5 charge, 6 discharge */
     } cases[] = {
-        {"Pmlmax", 0, 0},
-        {"K1 low", -1, 1},
-        {"K1 high", 101, 1},
-        {"Pset", -1, 2},
-        {"MaxDemand", -1, 3},
-        {"DemandMargin", -1, 4},
-        {"chargeMaxPower", -1, 5},
-        {"dischargeMaxPower", -1, 6},
+        {"Pmlmax", 0, 0},          {"K1 low", -1, 1},
+        {"K1 high", 101, 1},       {"Pset", -1, 2},
+        {"MaxDemand", -1, 3},      {"DemandMargin", -1, 4},
+        {"chargeMaxPower", -1, 5}, {"dischargeMaxPower", -1, 6},
     };
 
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         iems_microgrid_coordinator_t coord;
         iems_coordinator_init(&coord, 630.0, 500.0);
         iems_pcs_settings_t s = make_power_settings();
-        int32_t *values[] = {&s.ems.power.Pmlmax, &s.ems.power.K1, &s.ems.power.Pset,
-                             &s.ems.power.MaxDemand, &s.ems.power.DemandMargin,
-                             &s.ems.power.chargeMaxPower, &s.ems.power.dischargeMaxPower};
-        bool *present[] = {&s.ems.power.Pmlmax_present, &s.ems.power.K1_present,
-                           &s.ems.power.Pset_present, &s.ems.power.MaxDemand_present,
+        int32_t *values[] = {
+            &s.ems.power.Pmlmax,           &s.ems.power.K1,           &s.ems.power.Pset,
+            &s.ems.power.MaxDemand,        &s.ems.power.DemandMargin, &s.ems.power.chargeMaxPower,
+            &s.ems.power.dischargeMaxPower};
+        bool *present[] = {&s.ems.power.Pmlmax_present,
+                           &s.ems.power.K1_present,
+                           &s.ems.power.Pset_present,
+                           &s.ems.power.MaxDemand_present,
                            &s.ems.power.DemandMargin_present,
                            &s.ems.power.chargeMaxPower_present,
                            &s.ems.power.dischargeMaxPower_present};

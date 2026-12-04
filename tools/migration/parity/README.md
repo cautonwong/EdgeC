@@ -77,3 +77,41 @@ codec 零差异；篡改寄存器后首差 `t_ms=3000` 并退出 1；正确哈�
 第 2、4 例是“注入 target 差异会拦住构建”的证明，第 5-10 例是轨迹完整性门禁，第 11-22 例
 是 IEMS MQTT 主题/帧/注释门禁。
 `reports/` 与 harness 二进制是生成物。
+
+## Trace v2 (W2-03)
+
+Trace v2 splits the old embedded-oracle JSONL into three files:
+
+- `samples/iems_r1_trace_v2/input.jsonl` — one tick per line (`v=2`, `t_ms`,
+  `soc`, `enable`, `active_soc`, `margin`, `charge`, `max_charge`,
+  `strategy_type`).
+- `samples/iems_r1_trace_v2/expected.jsonl` — spec-derived expectation per
+  tick (`v=2`, `t_ms`, `active`). Never generated from a target.
+- `samples/iems_r1_trace_v2/noise.json` — `ignore_fields` and per-field
+  `tolerance` for comparison noise.
+
+Targets (built by `build_targets.sh`, outputs are gitignored):
+
+- `iems-v3-soc`: the real iems_v3 `strategy_sockeep.c` + `base/function.c`
+  translation units, copied verbatim (sha256 in `iems_v3_target/README.md`),
+  compiled natively against a symbol-only shim. The full v3 product needs the
+  missing LVT SDK; see `docs/evidence/IEMS-R1/V3-DIVERGENCES.md` D4.
+- `iems-soc-keep`: EdgeC `domain/iems_ess/src/iems_soc_keep.c` with the v3
+  threshold resolver, so the state machine is compared without the product's
+  policy-derived thresholds (D2).
+
+```sh
+tools/migration/parity/build_targets.sh
+python3 tools/migration/parity/run_parity.py replay-v2 \
+  --trace-v2 tools/migration/parity/samples/iems_r1_trace_v2 \
+  --target iems-soc-keep --report reports/parity_edgec.json
+python3 tools/migration/parity/run_parity.py replay-v2 \
+  --trace-v2 tools/migration/parity/samples/iems_r1_trace_v2 \
+  --target iems-v3-soc \
+  --explained tools/migration/parity/samples/iems_r1_trace_v2/explained-divergences.json \
+  --report reports/parity_v3.json
+```
+
+`replay-v2` exits 0 only when every divergence is listed in the `--explained`
+file; the report records `unexplained=0/1..`. The full result is in
+`docs/evidence/IEMS-R1/parity-report.md`.

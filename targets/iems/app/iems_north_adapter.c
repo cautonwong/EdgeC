@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <string.h>
 #include <time.h>
+#include <uv.h>
 
 #include "edge_log.h"
 #include "iec_asdu.h"
@@ -200,8 +201,8 @@ static int _on_downlink(void *ctx_v, const char *address, const uint8_t *payload
     int route_rc = _route_for_tag(ctx, tag_id, &route);
     if (route_rc != 0) {
         ctx->downlink_rejected++;
-        LOG_WARN(LOG_CAT_NB, "IEMS downlink on '%s': tag %u 没有唯一轮询路由 (rc=%d)，拒绝", address,
-                 tag_id, route_rc);
+        LOG_WARN(LOG_CAT_NB, "IEMS downlink on '%s': tag %u 没有唯一轮询路由 (rc=%d)，拒绝",
+                 address, tag_id, route_rc);
         (void)northbound_mgr_publish_ack_async(north, tag_id, cmd.name, false);
         return -1;
     }
@@ -253,8 +254,8 @@ static int _accept(void *ctx_v, uint32_t point_id, double value) {
     iems_device_route_t route;
     int route_rc = _route_for_tag(ctx, map->tag_id, &route);
     if (route_rc != 0) {
-        LOG_WARN(LOG_CAT_NB, "IEMS north write: tag %u 没有唯一轮询路由 (rc=%d)，拒绝",
-                 map->tag_id, route_rc);
+        LOG_WARN(LOG_CAT_NB, "IEMS north write: tag %u 没有唯一轮询路由 (rc=%d)，拒绝", map->tag_id,
+                 route_rc);
         return -1;
     }
     int rc = ctx->submit_control(ctx->submit_ctx, &route, map->tag_id, eng, NULL, NULL);
@@ -263,8 +264,8 @@ static int _accept(void *ctx_v, uint32_t point_id, double value) {
     return rc;
 }
 
-static int _resolve(void *ctx_v, uint32_t point_id, const void *point_desc,
-                    size_t point_desc_len, edge_point_value_t *out) {
+static int _resolve(void *ctx_v, uint32_t point_id, const void *point_desc, size_t point_desc_len,
+                    edge_point_value_t *out) {
     (void)point_desc;
     (void)point_desc_len;
     iems_north_ctx_t *ctx = (iems_north_ctx_t *)ctx_v;
@@ -308,8 +309,8 @@ int iems_control_route_for_tag(void *ctx, uint32_t tag_id, iems_device_route_t *
     return iems_poll_task_route((sqlite_svc_t *)ctx, tag_id, route);
 }
 
-int iems_control_submit(void *ctx, const iems_device_route_t *route, uint32_t tag_id,
-                        double value, iems_write_done_fn on_done, void *on_done_user) {
+int iems_control_submit(void *ctx, const iems_device_route_t *route, uint32_t tag_id, double value,
+                        iems_write_done_fn on_done, void *on_done_user) {
     iems_node_t *node = (iems_node_t *)ctx;
     if (!node || !route) return -1;
     int rc = iems_node_write_tag(node, route->bus_id, route->slave_id, route->device_id, tag_id,
@@ -372,8 +373,8 @@ static int _iec104_accept(void *ctx_v, uint32_t point_id, double value) {
     iems_device_route_t route;
     int rc = iems_control_route_for_tag(ctx->db, tag_id, &route);
     if (rc != 0) {
-        LOG_WARN(LOG_CAT_NB, "IEMS IEC104 write: tag %u 没有唯一轮询路由 (rc=%d)，拒绝",
-                 tag_id, rc);
+        LOG_WARN(LOG_CAT_NB, "IEMS IEC104 write: tag %u 没有唯一轮询路由 (rc=%d)，拒绝", tag_id,
+                 rc);
         return -1;
     }
     if (route.bus_id == ctx->north_bus_id) {
@@ -397,13 +398,28 @@ static int _iec104_enumerate(void *ctx_v, void (*fn)(void *ud, uint32_t point_id
     return 0;
 }
 
-/* 从站面端口：取数 / 收数 / 遍历 / 按点死区。 */
+/* W2-03: C_CS_NA_1 stamps the ACT_CON from this port, never from the driver's
+ * own clock. wall_ms is the platform wall clock; mono_ns stays for symmetry. */
+static uint64_t _iec104_clock_mono_ns(void *ctx) {
+    (void)ctx;
+    return uv_hrtime();
+}
+
+static uint64_t _iec104_clock_wall_ms(void *ctx) {
+    (void)ctx;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+/* 从站面端口：取数 / 收数 / 遍历 / 按点死区 + 时钟同步源。 */
 const edge_slave_source_ops_t *iems_north_iec104_source_ops(void) {
     static const edge_slave_source_ops_t ops = {
         .resolve = _iec104_resolve,
         .accept = _iec104_accept,
         .enumerate = _iec104_enumerate,
         .deadband = iems_iec104_deadband,
+        .clock = {.ctx = NULL, .mono_ns = _iec104_clock_mono_ns, .wall_ms = _iec104_clock_wall_ms},
     };
     return &ops;
 }

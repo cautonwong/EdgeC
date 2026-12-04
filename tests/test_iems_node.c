@@ -15,11 +15,11 @@
 #include <unistd.h>
 #include <uv.h>
 
+#include "datahub_priv.h"
 #include "iems_coordinator_settings.h"
 #include "iems_driver_adapter.h"
 #include "iems_node.h"
 #include "support/node_create_test.h"
-#include "datahub_priv.h"
 
 typedef struct {
     uv_loop_t loop;
@@ -197,10 +197,13 @@ static void test_iems_node_soc_bounds_follow_coordinator(void **state) {
     assert_node_dispatch_at_soc(node, 100.0, 20.0, 0.0);
     assert_node_dispatch_at_soc(node, 100.0, 21.0, 100.0);
 
-    /* Wide pair 1/99: both directions pass at the old literal edges. */
+    /* W2-03: a 1/99 band leaves the policy hard range and clamps to the soft
+     * defaults 10/95; both edges stay inclusive at the clamped values. */
     assert_int_equal(iems_coordinator_set_soc_bounds(coord, 1.0, 99.0), 0);
-    assert_node_dispatch_at_soc(node, -100.0, 98.0, -100.0);
-    assert_node_dispatch_at_soc(node, 100.0, 2.0, 100.0);
+    assert_node_dispatch_at_soc(node, -100.0, 96.0, 0.0);
+    assert_node_dispatch_at_soc(node, -100.0, 94.0, -100.0);
+    assert_node_dispatch_at_soc(node, 100.0, 9.0, 0.0);
+    assert_node_dispatch_at_soc(node, 100.0, 11.0, 100.0);
 }
 
 /* D2: the node file must not keep a second SOC source. */
@@ -366,27 +369,24 @@ static void test_iems_node_stale_sample_does_not_overwrite_control(void **state)
     assert_int_equal(iems_node_set_execution_port(node, port), 0);
 
     // 控制写先落 shadow,ts 是写提交时刻
-    assert_int_equal(
-        iems_node_write_tag(node, 0, 1, 0, IEMS_TAG_VOLTAGE_PHASE_A, 220.0, "ModbusRTU", NULL,
-                            NULL),
-        0);
+    assert_int_equal(iems_node_write_tag(node, 0, 1, 0, IEMS_TAG_VOLTAGE_PHASE_A, 220.0,
+                                         "ModbusRTU", NULL, NULL),
+                     0);
     pipe_msg_t after_write;
     assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &after_write), 0);
     assert_float_equal(after_write.payload.val.f, 220.0, 0.001);
     assert_true(after_write.ts > 0);
 
     // 读帧在控制写之前就已编码发出,结果现在才回来:采样更旧,必须丢弃
-    assert_int_equal(iems_node_ingest_sample(node, 0, IEMS_TAG_VOLTAGE_PHASE_A, 231.7,
-                                             after_write.ts - 1),
-                     0);
+    assert_int_equal(
+        iems_node_ingest_sample(node, 0, IEMS_TAG_VOLTAGE_PHASE_A, 231.7, after_write.ts - 1), 0);
     pipe_msg_t stale;
     assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &stale), 0);
     assert_float_equal(stale.payload.val.f, 220.0, 0.001);
 
     // 采样发生在控制写之后:新读数必须生效,守卫不能变成永久保控制值
-    assert_int_equal(iems_node_ingest_sample(node, 0, IEMS_TAG_VOLTAGE_PHASE_A, 222.0,
-                                             after_write.ts + 1),
-                     0);
+    assert_int_equal(
+        iems_node_ingest_sample(node, 0, IEMS_TAG_VOLTAGE_PHASE_A, 222.0, after_write.ts + 1), 0);
     pipe_msg_t fresh;
     assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &fresh), 0);
     assert_float_equal(fresh.payload.val.f, 222.0, 0.001);
@@ -536,8 +536,8 @@ static void test_iems_node_device_sample_emits_single_view_event(void **state) {
     assert_true(sub_id > 0);
 
     uint64_t ring_seq = datahub_get_ring_seq(hub);
-    assert_int_equal(
-        iems_node_ingest_sample(node, 2, IEMS_TAG_VOLTAGE_PHASE_A, 231.7, uv_hrtime()), 0);
+    assert_int_equal(iems_node_ingest_sample(node, 2, IEMS_TAG_VOLTAGE_PHASE_A, 231.7, uv_hrtime()),
+                     0);
 
     assert_int_equal(events.count, 1);
     assert_int_equal(events.last.device_id, 0);
@@ -585,8 +585,7 @@ static void test_iems_node_device_slot_failure_is_visible(void **state) {
  * config and the PCS pair from the hardware rating. A sync mirrors the
  * coordinator's configured PCS pair into the controller, clamping above the
  * rating with a visible counter. */
-static void assert_node_envelope(iems_microgrid_coordinator_t *coord,
-                                 iems_power_envelope_t want) {
+static void assert_node_envelope(iems_microgrid_coordinator_t *coord, iems_power_envelope_t want) {
     iems_power_envelope_t got = {0};
     assert_int_equal(iems_coordinator_get_power_envelope(coord, &got), 0);
     assert_float_equal(got.transformer_kva, want.transformer_kva, 0.001);
@@ -661,8 +660,8 @@ static void test_iems_node_rating_above_8005_max_clamped(void **state) {
     assert_float_equal(actual_kw, 500.0, 0.001);
     assert_float_equal(pcs->current_active_kw, 500.0, 0.001);
     assert_int_equal(pcs->hardware_clamp_count, 2u);
-    printf("A1 rating 800 -> %.1f kW clamps=%u dispatch 600 -> %.1f\n",
-           pcs->hardware_max_charge_kw, (unsigned)pcs->hardware_clamp_count, actual_kw);
+    printf("A1 rating 800 -> %.1f kW clamps=%u dispatch 600 -> %.1f\n", pcs->hardware_max_charge_kw,
+           (unsigned)pcs->hardware_clamp_count, actual_kw);
 
     iems_node_destroy(node);
     uv_run(&loop, UV_RUN_NOWAIT);
@@ -761,20 +760,19 @@ int main(void) {
         cmocka_unit_test(test_iems_node_no_soc_literal),
         cmocka_unit_test_setup_teardown(test_iems_node_bms_invariants, setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_fire_safety_trip, setup_node, teardown_node),
-        cmocka_unit_test_setup_teardown(test_iems_node_control_loop_latency_watchdog, setup_node, teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_control_loop_latency_watchdog, setup_node,
+                                        teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_ingest_sample, setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_stale_sample_does_not_overwrite_control,
                                         setup_node, teardown_node),
-        cmocka_unit_test_setup_teardown(test_iems_node_per_device_slots, setup_node,
-                                        teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_per_device_slots, setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_control_write_lands_in_device_slot,
                                         setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_device_sample_emits_single_view_event,
                                         setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_device_slot_failure_is_visible, setup_node,
                                         teardown_node),
-        cmocka_unit_test_setup_teardown(test_iems_node_power_envelope, setup_node,
-                                        teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_power_envelope, setup_node, teardown_node),
         cmocka_unit_test(test_iems_node_power_envelope_800kw),
         cmocka_unit_test(test_iems_node_rating_above_8005_max_clamped),
         cmocka_unit_test(test_iems_node_rating_default_500),

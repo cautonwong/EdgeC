@@ -1,4 +1,3 @@
-#include "pipeline_loader_priv.h"
 #include <cjson/cJSON.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -6,11 +5,13 @@
 #include <string.h>
 
 #include "edge_battery_types.h"
+#include "pipeline_loader_priv.h"
 #include "stream_engine_priv.h"
 
 extern pipeline_stage_t *stage_filter_create(uint32_t tag_id);
 extern pipeline_stage_t *stage_accumulate_create(void);
-extern pipeline_stage_t *stage_sqlite_sink_create(const stream_sqlite_port_t *db, const char *table);
+extern pipeline_stage_t *stage_sqlite_sink_create(const stream_sqlite_port_t *db,
+                                                  const char *table);
 extern pipeline_stage_t *stage_transform_create(double alpha, double beta);
 extern pipeline_stage_t *stage_ema_create(double alpha);
 extern pipeline_stage_t *stage_clamp_create(double min, double max);
@@ -19,10 +20,10 @@ extern pipeline_stage_t *stage_filter_range_create(double min, double max);
 extern pipeline_stage_t *stage_periodic_freeze_create(int kind);
 extern pipeline_stage_t *stage_time_guard_create(void);
 extern pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits);
-extern pipeline_stage_t *stage_reflex_logic_create(stream_control_ops_t control_ops, uint32_t bus_id,
-                                                   const char *proto, uint32_t target_tag,
-                                                   double threshold, bool greater_than,
-                                                   double action_val);
+extern pipeline_stage_t *stage_reflex_logic_create(stream_control_ops_t control_ops,
+                                                   uint32_t bus_id, const char *proto,
+                                                   uint32_t target_tag, double threshold,
+                                                   bool greater_than, double action_val);
 
 // 辅助：JSON 优先，缺失时走消费者注入的全局配置端口。
 static double get_cfg_double(cJSON *json, const char *key, pipeline_loader_ctx_t *ctx,
@@ -35,7 +36,8 @@ static double get_cfg_double(cJSON *json, const char *key, pipeline_loader_ctx_t
     return def_val;
 }
 
-int stream_engine_register_stage_factory(const char *type_name, stage_factory_create_fn factory_fn) {
+int stream_engine_register_stage_factory(const char *type_name,
+                                         stage_factory_create_fn factory_fn) {
     if (!type_name || !factory_fn) return -1;
     for (size_t i = 0; i < g_custom_stage_factory_count; i++) {
         if (strcmp(g_custom_stage_factories[i].type_name, type_name) == 0) {
@@ -90,8 +92,12 @@ static pipeline_stage_t *build_time_guard(cJSON *config, pipeline_loader_ctx_t *
 static pipeline_stage_t *build_battery_guard(cJSON *config, pipeline_loader_ctx_t *ctx) {
     battery_limit_t *limits = calloc(1, sizeof(battery_limit_t));
     if (!limits) return NULL;
-    limits->max_soc = (float)get_cfg_double(config, "max_soc", ctx, "batt_max_soc", 95.0);
-    limits->min_soc = (float)get_cfg_double(config, "min_soc", ctx, "batt_min_soc", 10.0);
+    /* W2-03: no SOC limit literals in the stream layer. The product registers
+     * batt_max_soc/batt_min_soc from its one iems_soc_policy_t; when neither
+     * the pipeline JSON nor the injected config port supplies a value, the
+     * guard fails closed (no charge above 0%, no discharge below 100%). */
+    limits->max_soc = (float)get_cfg_double(config, "max_soc", ctx, "batt_max_soc", 0.0);
+    limits->min_soc = (float)get_cfg_double(config, "min_soc", ctx, "batt_min_soc", 100.0);
     limits->max_charge_pwr =
         (float)get_cfg_double(config, "max_charge_w", ctx, "batt_max_charge", 5000.0);
     limits->max_discharge_pwr =
@@ -118,12 +124,10 @@ static pipeline_stage_t *build_ema(cJSON *config, pipeline_loader_ctx_t *ctx) {
 
 static pipeline_stage_t *build_clamp(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)ctx;
-    double min = cJSON_GetObjectItem(config, "min")
-                     ? cJSON_GetObjectItem(config, "min")->valuedouble
-                     : -1e9;
-    double max = cJSON_GetObjectItem(config, "max")
-                     ? cJSON_GetObjectItem(config, "max")->valuedouble
-                     : 1e9;
+    double min =
+        cJSON_GetObjectItem(config, "min") ? cJSON_GetObjectItem(config, "min")->valuedouble : -1e9;
+    double max =
+        cJSON_GetObjectItem(config, "max") ? cJSON_GetObjectItem(config, "max")->valuedouble : 1e9;
     return stage_clamp_create(min, max);
 }
 
@@ -220,8 +224,8 @@ static void _append_stage(pipeline_t *p, pipeline_stage_t *s) {
         pipeline_add_stage_node(p, s);
         return;
     }
-    pipeline_add_stage(p, s->name, s->process, s->priv_state, s->cleanup_state,
-                       s->priv_cfg, s->cleanup_cfg);
+    pipeline_add_stage(p, s->name, s->process, s->priv_state, s->cleanup_state, s->priv_cfg,
+                       s->cleanup_cfg);
     free(s);
 }
 
@@ -231,10 +235,16 @@ int stream_engine_load_config(stream_engine_t *engine, const char *json_path,
     if (!f) return -1;
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
-    if (len < 0) { fclose(f); return -1; }
+    if (len < 0) {
+        fclose(f);
+        return -1;
+    }
     fseek(f, 0, SEEK_SET);
     char *data = malloc((size_t)len + 1);
-    if (!data) { fclose(f); return -1; }
+    if (!data) {
+        fclose(f);
+        return -1;
+    }
     size_t got = fread(data, 1, (size_t)len, f);
     fclose(f);
     data[got] = '\0';
@@ -271,7 +281,8 @@ int stream_engine_load_config(stream_engine_t *engine, const char *json_path,
 }
 
 // --- [Topology] DAG 拓扑无环校验 (DFS / Tarjan 算法) ---
-static bool _dag_dfs_has_cycle(dag_graph_t *graph, uint32_t node_idx, bool *visited, bool *rec_stack) {
+static bool _dag_dfs_has_cycle(dag_graph_t *graph, uint32_t node_idx, bool *visited,
+                               bool *rec_stack) {
     visited[node_idx] = true;
     rec_stack[node_idx] = true;
 
@@ -285,7 +296,7 @@ static bool _dag_dfs_has_cycle(dag_graph_t *graph, uint32_t node_idx, bool *visi
         if (!visited[child_idx]) {
             if (_dag_dfs_has_cycle(graph, child_idx, visited, rec_stack)) return true;
         } else if (rec_stack[child_idx]) {
-            return true; // 发现回边 (Cycle)
+            return true;  // 发现回边 (Cycle)
         }
     }
 
@@ -303,7 +314,7 @@ int dag_validate_acyclic(dag_graph_t *graph) {
         if (!visited[i]) {
             if (_dag_dfs_has_cycle(graph, i, visited, rec_stack)) {
                 graph->is_acyclic = false;
-                return -1; // 存在环
+                return -1;  // 存在环
             }
         }
     }
@@ -385,9 +396,10 @@ int stream_engine_load_yaml_contract(stream_engine_t *engine, const char *yaml_c
                     cJSON *in_name;
                     cJSON_ArrayForEach(in_name, inputs_json) {
                         if (meta[idx].input_count < 4 && in_name->valuestring) {
-                            strncpy(meta[idx].input_names[meta[idx].input_count], in_name->valuestring, 31);
+                            strncpy(meta[idx].input_names[meta[idx].input_count],
+                                    in_name->valuestring, 31);
                             meta[idx].input_names[meta[idx].input_count]
-                                [sizeof(meta[idx].input_names[0]) - 1] = '\0';
+                                                 [sizeof(meta[idx].input_names[0]) - 1] = '\0';
                             meta[idx].input_count++;
                         }
                     }
@@ -412,7 +424,8 @@ int stream_engine_load_yaml_contract(stream_engine_t *engine, const char *yaml_c
                         if (strcmp(meta[j].name, pred_name) == 0) {
                             // j 是前驱, i 是后继 (j -> i)
                             if (graph.nodes[j].child_count < 8) {
-                                graph.nodes[j].children[graph.nodes[j].child_count++] = &graph.nodes[i];
+                                graph.nodes[j].children[graph.nodes[j].child_count++] =
+                                    &graph.nodes[i];
                                 graph.nodes[i].in_degree++;
                             }
                             break;
@@ -437,7 +450,7 @@ int stream_engine_load_yaml_contract(stream_engine_t *engine, const char *yaml_c
                     }
                 }
                 cJSON_Delete(root);
-                return -22; // -EINVAL 环路错误
+                return -22;  // -EINVAL 环路错误
             }
 
             // 自动连线 next 分支指针
@@ -533,16 +546,18 @@ char *stream_engine_export_dot(stream_engine_t *engine) {
     char *buf = malloc(DOT_BUF_SIZE);
     if (!buf) return NULL;
     size_t pos = 0;
-    pos = _dot_append(buf, DOT_BUF_SIZE, pos,
-                      "digraph StreamEngine {\n  rankdir=LR;\n  node [shape=box, style=rounded];\n");
+    pos =
+        _dot_append(buf, DOT_BUF_SIZE, pos,
+                    "digraph StreamEngine {\n  rankdir=LR;\n  node [shape=box, style=rounded];\n");
 
     uv_mutex_lock(&engine->pipe_mutex);
     struct edge_queue *q;
     edge_queue_foreach(q, &engine->pipelines) {
         pipeline_t *p = edge_queue_data(q, pipeline_t, node);
-        pos = _dot_append(buf, DOT_BUF_SIZE, pos,
-                          "  \"pipe_%s\" [shape=ellipse, label=\"Pipeline: %s\\nTrigger: 0x%X\"];\n",
-                          p->id, p->id, p->trigger_tag);
+        pos =
+            _dot_append(buf, DOT_BUF_SIZE, pos,
+                        "  \"pipe_%s\" [shape=ellipse, label=\"Pipeline: %s\\nTrigger: 0x%X\"];\n",
+                        p->id, p->id, p->trigger_tag);
         if (p->head) {
             pos = _dot_append(buf, DOT_BUF_SIZE, pos, "  \"pipe_%s\" -> \"%s\";\n", p->id,
                               p->head->name);

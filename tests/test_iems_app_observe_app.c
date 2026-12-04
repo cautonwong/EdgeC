@@ -1,6 +1,10 @@
 extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
-__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
-    (void)argc; (void)argv; (void)reason; (void)reason_size;
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason,
+                                                  unsigned long reason_size) {
+    (void)argc;
+    (void)argv;
+    (void)reason;
+    (void)reason_size;
     return 0;
 }
 
@@ -161,12 +165,13 @@ static void assert_app_power_envelope(iems_app_t *app, iems_power_envelope_t wan
     iems_pcs_controller_t *pcs = iems_node_get_pcs(node);
     iems_power_envelope_t got = {0};
     assert_int_equal(iems_coordinator_get_power_envelope(coord, &got), 0);
-    printf("c17 app envelope %.1f/%.1f/%.1f pcs %.1f/%.1f (want %.1f/%.1f/%.1f pcs %.1f/%.1f, "
-           "controller %.1f/%.1f clamps=%u)\n",
-           got.transformer_kva, got.demand_limit_kw, got.anti_reverse_kw, got.pcs_charge_max_kw,
-           got.pcs_discharge_max_kw, want.transformer_kva, want.demand_limit_kw, want.anti_reverse_kw,
-           want.pcs_charge_max_kw, want.pcs_discharge_max_kw, pcs->max_charge_kw,
-           pcs->max_discharge_kw, (unsigned)pcs->hardware_clamp_count);
+    printf(
+        "c17 app envelope %.1f/%.1f/%.1f pcs %.1f/%.1f (want %.1f/%.1f/%.1f pcs %.1f/%.1f, "
+        "controller %.1f/%.1f clamps=%u)\n",
+        got.transformer_kva, got.demand_limit_kw, got.anti_reverse_kw, got.pcs_charge_max_kw,
+        got.pcs_discharge_max_kw, want.transformer_kva, want.demand_limit_kw, want.anti_reverse_kw,
+        want.pcs_charge_max_kw, want.pcs_discharge_max_kw, pcs->max_charge_kw,
+        pcs->max_discharge_kw, (unsigned)pcs->hardware_clamp_count);
     assert_float_equal(got.transformer_kva, want.transformer_kva, EPS);
     assert_float_equal(got.demand_limit_kw, want.demand_limit_kw, EPS);
     assert_float_equal(got.anti_reverse_kw, want.anti_reverse_kw, EPS);
@@ -371,23 +376,24 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     assert_int_equal(obs->counters.ticks, obs->counters.sample_ok + obs->counters.sample_invalid);
     assert_int_equal(port->read(port->ctx, SENTINEL_TAG, &after), 0);
     assert_memory_equal(&before, &after, sizeof(before));
-    printf("A8 ticks=%llu sample_ok=%llu sample_invalid=%llu host_rejected=%llu logs=%llu; "
-           "8005 before=%.3f after=%.3f bytes_equal=%d\n",
-           (unsigned long long)obs->counters.ticks,
-           (unsigned long long)obs->counters.sample_ok,
-           (unsigned long long)obs->counters.sample_invalid,
-           (unsigned long long)obs->counters.host_rejected,
-           (unsigned long long)obs->counters.logs, before.payload.val.f, after.payload.val.f,
-           (int)(memcmp(&before, &after, sizeof(before)) == 0));
+    printf(
+        "A8 ticks=%llu sample_ok=%llu sample_invalid=%llu host_rejected=%llu logs=%llu; "
+        "8005 before=%.3f after=%.3f bytes_equal=%d\n",
+        (unsigned long long)obs->counters.ticks, (unsigned long long)obs->counters.sample_ok,
+        (unsigned long long)obs->counters.sample_invalid,
+        (unsigned long long)obs->counters.host_rejected, (unsigned long long)obs->counters.logs,
+        before.payload.val.f, after.payload.val.f,
+        (int)(memcmp(&before, &after, sizeof(before)) == 0));
 
     iems_app_destroy(app);
     for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
     walk_count_t counts = {0};
     uv_walk(&loop, inspect_handle, &counts);
     assert_int_equal(counts.active_100ms_timers, 0);
-    printf("A8 residual handles after destroy=%d (pre-existing app/subsystem), active 100ms "
-           "timers=0\n",
-           counts.residual);
+    printf(
+        "A8 residual handles after destroy=%d (pre-existing app/subsystem), active 100ms "
+        "timers=0\n",
+        counts.residual);
     close_loop(&loop);
 }
 
@@ -520,7 +526,8 @@ static void test_c14_app_explicit_zero(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_root(&loop, "c14zero");
     assert_non_null(app);
-    assert_app_soc_bounds(app, 0.0, 100.0);
+    /* W2-03: v3's 0/100 endpoints clamp to the policy soft defaults. */
+    assert_app_soc_bounds(app, 10.0, 95.0);
     iems_app_destroy(app);
     close_loop(&loop);
 }
@@ -560,8 +567,7 @@ static void test_c17_app_golden_envelope(void **state) {
     assert_non_null(app);
     /* Pmlmax*K1/100 = 800*90/100 = 720; A1: the golden's cab_power 80 x 5
      * cabinets derives PcsRatingKw=400, so the startup PCS pair is 400/400. */
-    assert_app_power_envelope(app,
-                              (iems_power_envelope_t){800.0, 720.0, 5.0, 400.0, 400.0}, 0u);
+    assert_app_power_envelope(app, (iems_power_envelope_t){800.0, 720.0, 5.0, 400.0, 400.0}, 0u);
     iems_app_destroy(app);
     close_loop(&loop);
 }
@@ -619,8 +625,7 @@ static void test_c17_app_v3_site_config(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_root(&loop, "c17site");
     assert_non_null(app);
-    assert_app_power_envelope(app,
-                              (iems_power_envelope_t){1000.0, 1000.0, 5.0, 500.0, 500.0}, 0u);
+    assert_app_power_envelope(app, (iems_power_envelope_t){1000.0, 1000.0, 5.0, 500.0, 500.0}, 0u);
     assert_app_soc_bounds(app, 5.0, 95.0);
     iems_app_destroy(app);
     close_loop(&loop);
@@ -635,8 +640,7 @@ static void test_c17_app_absent_keeps_startup(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_root(&loop, "c17absent");
     assert_non_null(app);
-    assert_app_power_envelope(app,
-                              (iems_power_envelope_t){630.0, 500.0, 5.0, 500.0, 500.0}, 0u);
+    assert_app_power_envelope(app, (iems_power_envelope_t){630.0, 500.0, 5.0, 500.0, 500.0}, 0u);
     iems_app_destroy(app);
     close_loop(&loop);
 }
@@ -654,8 +658,7 @@ static void test_c17_app_configured_pcs_limits(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_root(&loop, "c17pcs");
     assert_non_null(app);
-    assert_app_power_envelope(app,
-                              (iems_power_envelope_t){800.0, 720.0, 5.0, 300.0, 400.0}, 0u);
+    assert_app_power_envelope(app, (iems_power_envelope_t){800.0, 720.0, 5.0, 300.0, 400.0}, 0u);
     iems_app_destroy(app);
     close_loop(&loop);
 }
@@ -674,8 +677,7 @@ static void test_c17_app_above_hardware_clamps(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_root(&loop, "c17clamp");
     assert_non_null(app);
-    assert_app_power_envelope(app,
-                              (iems_power_envelope_t){630.0, 500.0, 5.0, 800.0, 700.0}, 2u);
+    assert_app_power_envelope(app, (iems_power_envelope_t){630.0, 500.0, 5.0, 800.0, 700.0}, 2u);
     iems_app_destroy(app);
     close_loop(&loop);
 }
@@ -692,8 +694,7 @@ static void test_c17_app_explicit_zero_pcs(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_root(&loop, "c17zero");
     assert_non_null(app);
-    assert_app_power_envelope(app,
-                              (iems_power_envelope_t){630.0, 500.0, 5.0, 0.0, 0.0}, 0u);
+    assert_app_power_envelope(app, (iems_power_envelope_t){630.0, 500.0, 5.0, 0.0, 0.0}, 0u);
     iems_app_destroy(app);
     close_loop(&loop);
 }
@@ -725,8 +726,7 @@ static void test_c17_app_invalid_power_refuses_boot(void **state) {
 int main(void) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test_setup_teardown(test_a8_app_assembly_zero_write_sentinel, setup,
-                                        teardown),
+        cmocka_unit_test_setup_teardown(test_a8_app_assembly_zero_write_sentinel, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a9_bad_ems_refuses_boot, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a9_host_create_failure_leaves_no_host, setup,
                                         teardown),

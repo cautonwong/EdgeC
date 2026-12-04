@@ -28,11 +28,12 @@
 #include "bus_datahub_adapter.h"
 #include "driver_manager.h"
 #include "iec_asdu.h"
+#include "iec_cp56time.h"
 #include "iems_driver_adapter.h"
 #include "iems_node.h"
-#include "support/node_create_test.h"
 #include "iems_north_iec104.h"
 #include "sqlite_service.h"
+#include "support/node_create_test.h"
 #include "thread_port_uv.h"
 
 typedef struct {
@@ -139,8 +140,8 @@ static int setup(void **state) {
     assert_int_equal(latest->write(latest->ctx, &msg), 0);
 
     /* 契约表里有 type=IEC104 的北向条目；端口 0 让内核分配，端口从监听器读回。 */
-    assert_int_equal(iems_north_iec104_init(&f->listener, &f->loop, f->hub, latest, f->orch, f->node, f->db,
-                                            "127.0.0.1", 0),
+    assert_int_equal(iems_north_iec104_init(&f->listener, &f->loop, f->hub, latest, f->orch,
+                                            f->node, f->db, "127.0.0.1", 0),
                      0);
     assert_true(f->listener.port > 0);
     assert_true(f->listener.bus_id >= 0);
@@ -314,10 +315,9 @@ static void test_tcp_loopback_iec104_session(void **state) {
                                         0x0A, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x14};
     /* v3 按类型分组：一条 ASDU 带 4 个对象（VSQ=4），顺序为点表顺序。 */
     static const uint8_t gi_data[44] = {
-        0x68, 0x2A, 0x02, 0x00, 0x02, 0x00, 0x0D, 0x04, 0x14, 0x00, 0x01, 0x00,
-        0x01, 0x40, 0x00, 0x00, 0x50, 0x9A, 0x44, 0x00, 0x02, 0x40, 0x00, 0x33,
-        0xB3, 0x67, 0x43, 0x00, 0x03, 0x40, 0x00, 0x00, 0x00, 0x29, 0x42, 0x00,
-        0x04, 0x40, 0x00, 0x00, 0x40, 0xFA, 0xC3, 0x00,
+        0x68, 0x2A, 0x02, 0x00, 0x02, 0x00, 0x0D, 0x04, 0x14, 0x00, 0x01, 0x00, 0x01, 0x40, 0x00,
+        0x00, 0x50, 0x9A, 0x44, 0x00, 0x02, 0x40, 0x00, 0x33, 0xB3, 0x67, 0x43, 0x00, 0x03, 0x40,
+        0x00, 0x00, 0x00, 0x29, 0x42, 0x00, 0x04, 0x40, 0x00, 0x00, 0x40, 0xFA, 0xC3, 0x00,
     };
     assert_memory_equal(rsp, gi_con, sizeof(gi_con));
     assert_memory_equal(rsp + 16, gi_data, sizeof(gi_data));
@@ -339,8 +339,9 @@ static void test_tcp_loopback_iec104_session(void **state) {
     static const uint8_t gi_ca2[16] = {0x68, 0x0E, 0x04, 0x00, 0x08, 0x00, 0x64, 0x01,
                                        0x06, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x14};
     static const uint8_t gi_ca2_rsp[32] = {
-        0x68, 0x0E, 0x08, 0x00, 0x06, 0x00, 0x64, 0x01, 0x07, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x14,
-        0x68, 0x0E, 0x0A, 0x00, 0x06, 0x00, 0x64, 0x01, 0x0A, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x14,
+        0x68, 0x0E, 0x08, 0x00, 0x06, 0x00, 0x64, 0x01, 0x07, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x00, 0x14, 0x68, 0x0E, 0x0A, 0x00, 0x06, 0x00,
+        0x64, 0x01, 0x0A, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x14,
     };
     send_all(fd, gi_ca2, sizeof(gi_ca2));
     got = recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(gi_ca2_rsp), 3000);
@@ -391,8 +392,9 @@ static void test_tcp_loopback_command_confirm(void **state) {
     /* v3 遥调段首地址 25089，C_SE_NC 同样未映射 → 47。 */
     static const uint8_t se_rr[20] = {0x68, 0x12, 0x04, 0x00, 0x04, 0x00, 0x32, 0x01, 0x06, 0x00,
                                       0x01, 0x00, 0x01, 0x62, 0x00, 0x00, 0x00, 0xA0, 0x41, 0x00};
-    static const uint8_t se_rr_con[20] = {0x68, 0x12, 0x04, 0x00, 0x06, 0x00, 0x32, 0x01, 0x2F, 0x00,
-                                          0x01, 0x00, 0x01, 0x62, 0x00, 0x00, 0x00, 0xA0, 0x41, 0x00};
+    static const uint8_t se_rr_con[20] = {0x68, 0x12, 0x04, 0x00, 0x06, 0x00, 0x32,
+                                          0x01, 0x2F, 0x00, 0x01, 0x00, 0x01, 0x62,
+                                          0x00, 0x00, 0x00, 0xA0, 0x41, 0x00};
     send_all(fd, se_rr, sizeof(se_rr));
     got = recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(se_rr_con), 3000);
     assert_int_equal(got, sizeof(se_rr_con));
@@ -455,8 +457,9 @@ static void test_tcp_loopback_command_confirm(void **state) {
 
     static const uint8_t se_ca2[20] = {0x68, 0x12, 0x10, 0x00, 0x10, 0x00, 0x32, 0x01, 0x06, 0x00,
                                        0x02, 0x00, 0x01, 0x40, 0x00, 0x00, 0x00, 0x48, 0x41, 0x00};
-    static const uint8_t se_ca2_con[20] = {0x68, 0x12, 0x10, 0x00, 0x12, 0x00, 0x32, 0x01, 0x2E, 0x00,
-                                           0x02, 0x00, 0x01, 0x40, 0x00, 0x00, 0x00, 0x48, 0x41, 0x00};
+    static const uint8_t se_ca2_con[20] = {0x68, 0x12, 0x10, 0x00, 0x12, 0x00, 0x32,
+                                           0x01, 0x2E, 0x00, 0x02, 0x00, 0x01, 0x40,
+                                           0x00, 0x00, 0x00, 0x48, 0x41, 0x00};
     send_all(fd, se_ca2, sizeof(se_ca2));
     got = recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(se_ca2_con), 3000);
     assert_int_equal(got, sizeof(se_ca2_con));
@@ -474,8 +477,9 @@ static void test_tcp_loopback_command_confirm(void **state) {
     /* COT 与 CA 同时不对：v3 先看 COT，回 45 而不是 46。 */
     static const uint8_t cmd_ca2_wrong_cot[16] = {0x68, 0x0E, 0x14, 0x00, 0x14, 0x00, 0x2D, 0x01,
                                                   0x03, 0x00, 0x02, 0x00, 0x01, 0x40, 0x00, 0x01};
-    static const uint8_t cmd_ca2_wrong_cot_con[16] = {0x68, 0x0E, 0x14, 0x00, 0x16, 0x00, 0x2D, 0x01,
-                                                      0x2D, 0x00, 0x02, 0x00, 0x01, 0x40, 0x00, 0x01};
+    static const uint8_t cmd_ca2_wrong_cot_con[16] = {0x68, 0x0E, 0x14, 0x00, 0x16, 0x00,
+                                                      0x2D, 0x01, 0x2D, 0x00, 0x02, 0x00,
+                                                      0x01, 0x40, 0x00, 0x01};
     send_all(fd, cmd_ca2_wrong_cot, sizeof(cmd_ca2_wrong_cot));
     got = recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(cmd_ca2_wrong_cot_con), 3000);
     assert_int_equal(got, sizeof(cmd_ca2_wrong_cot_con));
@@ -572,6 +576,93 @@ static void test_tcp_loopback_testfr_keepalive(void **state) {
     uv_run(&f->loop, UV_RUN_NOWAIT);
 }
 
+/* W2-03: two clients stay isolated. Each gets its own APCI session, so both
+ * first I frames carry N(S)=0 and a TESTFR on one link never reaches the
+ * other. Closing the first does not disturb the second. */
+static void test_two_clients_independent_apci(void **state) {
+    fixture_t *f = (fixture_t *)*state;
+    uint8_t rsp[256];
+    static const uint8_t startdt_act[6] = {0x68, 0x04, 0x07, 0x00, 0x00, 0x00};
+    static const uint8_t startdt_con[6] = {0x68, 0x04, 0x0B, 0x00, 0x00, 0x00};
+    static const uint8_t testfr_act[6] = {0x68, 0x04, 0x43, 0x00, 0x00, 0x00};
+    static const uint8_t testfr_con[6] = {0x68, 0x04, 0x83, 0x00, 0x00, 0x00};
+    static const uint8_t gi_act[16] = {0x68, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x64, 0x01,
+                                       0x06, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x14};
+
+    int fd1 = tcp_connect_loopback(f->listener.port);
+    send_all(fd1, startdt_act, sizeof(startdt_act));
+    assert_int_equal(recv_until(&f->loop, fd1, rsp, sizeof(rsp), sizeof(startdt_con), 3000), 6);
+
+    int fd2 = tcp_connect_loopback(f->listener.port);
+    send_all(fd2, startdt_act, sizeof(startdt_act));
+    assert_int_equal(recv_until(&f->loop, fd2, rsp, sizeof(rsp), sizeof(startdt_con), 3000), 6);
+
+    send_all(fd1, gi_act, sizeof(gi_act));
+    size_t got1 = recv_until(&f->loop, fd1, rsp, sizeof(rsp), GI_RESPONSE_LEN, 3000);
+    assert_int_equal(got1, GI_RESPONSE_LEN);
+    /* Server N(S) starts at 0 on this session. */
+    assert_int_equal(rsp[2], 0x00);
+    assert_int_equal(rsp[3], 0x00);
+
+    send_all(fd2, gi_act, sizeof(gi_act));
+    size_t got2 = recv_until(&f->loop, fd2, rsp, sizeof(rsp), GI_RESPONSE_LEN, 3000);
+    assert_int_equal(got2, GI_RESPONSE_LEN);
+    assert_int_equal(rsp[2], 0x00);
+    assert_int_equal(rsp[3], 0x00);
+
+    /* TESTFR on link 1 must be answered on link 1 only. */
+    send_all(fd1, testfr_act, sizeof(testfr_act));
+    assert_int_equal(recv_until(&f->loop, fd1, rsp, sizeof(rsp), sizeof(testfr_con), 3000), 6);
+    assert_memory_equal(rsp, testfr_con, sizeof(testfr_con));
+    assert_int_equal(recv_until(&f->loop, fd2, rsp, sizeof(rsp), 1, 300), 0);
+
+    /* Closing the primary session leaves the second one alive and sequenced. */
+    close(fd1);
+    uv_run(&f->loop, UV_RUN_NOWAIT);
+    send_all(fd2, testfr_act, sizeof(testfr_act));
+    assert_int_equal(recv_until(&f->loop, fd2, rsp, sizeof(rsp), sizeof(testfr_con), 3000), 6);
+    close(fd2);
+    uv_run(&f->loop, UV_RUN_NOWAIT);
+}
+
+/* W2-03: C_CS_NA_1 is accepted and ACT_CON is stamped from edge_clock_port
+ * (the system wall clock in the product), not from the request bytes. */
+static void test_clock_sync_confirms_current_time(void **state) {
+    fixture_t *f = (fixture_t *)*state;
+    uint8_t rsp[128];
+    static const uint8_t startdt_act[6] = {0x68, 0x04, 0x07, 0x00, 0x00, 0x00};
+    static const uint8_t startdt_con[6] = {0x68, 0x04, 0x0B, 0x00, 0x00, 0x00};
+    int fd = tcp_connect_loopback(f->listener.port);
+    send_all(fd, startdt_act, sizeof(startdt_act));
+    assert_int_equal(recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(startdt_con), 3000), 6);
+
+    /* C_CS_NA_1 ACT, CASDU 1, IOA 0, deliberately stale CP56Time2a. */
+    static const uint8_t clock_act[22] = {0x68, 0x14, 0x00, 0x00, 0x00, 0x00, 0x67, 0x01,
+                                          0x06, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                          0x00, 0x01, 0x01, 0x01, 0x01, 0x01};
+    send_all(fd, clock_act, sizeof(clock_act));
+    size_t got = recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(clock_act), 3000);
+    assert_int_equal(got, sizeof(clock_act));
+    assert_int_equal(rsp[0], 0x68);
+    assert_int_equal(rsp[1], 0x14);
+    assert_int_equal(rsp[6], 0x67);  /* TypeID C_CS_NA_1 */
+    assert_int_equal(rsp[8], 0x07);  /* COT ACT_CON */
+    assert_int_equal(rsp[11], 0x00); /* CA 1 */
+    assert_int_equal(rsp[12], 0x00); /* IOA 0 */
+
+    iec_cp56time_t stamped;
+    memcpy(&stamped, rsp + 15, sizeof(stamped));
+    uint64_t stamped_ms = iec_cp56time_to_ms(&stamped);
+    struct timespec now;
+    assert_int_equal(clock_gettime(CLOCK_REALTIME, &now), 0);
+    uint64_t now_ms = (uint64_t)now.tv_sec * 1000ULL + (uint64_t)now.tv_nsec / 1000000ULL;
+    uint64_t delta = stamped_ms > now_ms ? stamped_ms - now_ms : now_ms - stamped_ms;
+    assert_true(delta < 5000ULL);
+
+    close(fd);
+    uv_run(&f->loop, UV_RUN_NOWAIT);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     edge_thread_port_install_uv();
@@ -582,6 +673,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_tcp_loopback_command_confirm, setup, teardown),
         cmocka_unit_test_setup_teardown(test_tcp_loopback_spontaneous_report, setup, teardown),
         cmocka_unit_test_setup_teardown(test_tcp_loopback_testfr_keepalive, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_two_clients_independent_apci, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_clock_sync_confirms_current_time, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

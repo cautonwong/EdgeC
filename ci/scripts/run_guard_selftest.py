@@ -959,6 +959,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_iems_soc_policy.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_iems_soc_policy.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_iems_soc_policy"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_soc_policy"),
+        "arg_flag": "--root",
+        "expect_bad": "legacy SOC literal"
+    },
+    {
         "guard_name": "check_iems_stdout_line_buffered.py",
         "script": os.path.join(SCRIPTS_DIR, "check_iems_stdout_line_buffered.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_iems_stdout_line_buffer"),
@@ -2500,6 +2508,7 @@ def main():
         "check_dcu_698_catalog.py",
         "check_dcu_698_registry.py",
         "check_iems_control_slave.py",
+        "check_iems_soc_policy.py",
         "check_iems_command_egress.py",
         "check_iems_stdout_line_buffered.py",
         "check_slave_engine_no_write_acl.py",

@@ -7,8 +7,11 @@
 
 #include <math.h>
 
+#include "iems_soc_policy.h"
+
 #define SOC_KEEP_MIN_CONFIG_POWER_KW 5.0
-#define SOC_KEEP_DEFAULT_MARGIN_PCT 5.0
+#define SOC_KEEP_DEFAULT_MARGIN_PCT IEMS_SOC_KEEP_V3_DEFAULT_MARGIN_PCT
+#define SOC_KEEP_V3_DEFAULT_DEBOUNCE_MS 3000u
 #define SOC_PCT_MIN 0.0
 #define SOC_PCT_MAX 100.0
 
@@ -92,6 +95,26 @@ bool iems_soc_keep_resolve_thresholds(double active_soc_pct, double margin_pct,
     *out_active_pct = clamp_pct(active_soc_pct);
     *out_inactive_pct = clamp_pct(active_soc_pct + margin);
     return true;
+}
+
+iems_soc_keep_cfg_t iems_soc_keep_cfg_from_policy(const iems_soc_policy_t *policy, bool enable,
+                                                  double charge_power_kw,
+                                                  double max_charge_power_kw,
+                                                  uint32_t debounce_ms) {
+    iems_soc_keep_cfg_t cfg = {0};
+    if (!iems_soc_policy_valid(policy)) return cfg;
+    double active = 0.0;
+    double inactive = 0.0;
+    iems_soc_policy_keep_thresholds(policy, &active, &inactive);
+    uint32_t delay_ms = debounce_ms > 0u ? debounce_ms : SOC_KEEP_V3_DEFAULT_DEBOUNCE_MS;
+    cfg.enable = enable;
+    cfg.active_soc_pct = active;
+    cfg.inactive_soc_pct = inactive;
+    cfg.charge_power_kw = charge_power_kw;
+    cfg.max_charge_power_kw = max_charge_power_kw;
+    cfg.delay_on_ms = delay_ms;
+    cfg.delay_off_ms = delay_ms;
+    return cfg;
 }
 
 iems_soc_keep_decision_t iems_soc_keep_evaluate(const iems_soc_keep_cfg_t *cfg,

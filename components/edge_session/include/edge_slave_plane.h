@@ -32,6 +32,21 @@
 extern "C" {
 #endif
 
+/**
+ * @brief Slave-plane wall clock (same shape as foundation edge_clock_port.h).
+ *
+ * The foundation type cannot be included here: edge_core's legacy
+ * edge_port_types.h defines a different `edge_clock_port_t` in the same
+ * translation units, and a hard include conflict would break every driver.
+ * Layout and callback names match the foundation port, so a product adapter
+ * can forward to it without an ABI cast.
+ */
+typedef struct {
+    void *ctx;
+    uint64_t (*mono_ns)(void *ctx);
+    uint64_t (*wall_ms)(void *ctx);
+} edge_slave_clock_port_t;
+
 /** 单条属性的 A-XDR 上限（ADR-0013）；超过的记录型属性走 GetRecord 分页。 */
 #define EDGE_SLAVE_AXDR_MAX 10240
 
@@ -217,6 +232,15 @@ typedef struct {
 
     /** @brief 主动上报取数（ADR-0017）；`next` 为 NULL 表示不支持上报。 */
     edge_slave_report_ops_t report;
+
+    /**
+     * @brief Wall-clock port for C_CS_NA_1 clock sync (W2-03).
+     *
+     * The slave driver has no clock of its own. On a valid clock-sync command
+     * it stamps the ACT_CON with `wall_ms`; both callbacks NULL means the
+     * driver falls back to the platform clock. Never used for sequencing.
+     */
+    edge_slave_clock_port_t clock;
 } edge_slave_source_ops_t;
 
 #ifdef __cplusplus

@@ -383,6 +383,12 @@ add_edge_test(test_iems_execution_port test_iems_execution_port.c)
 # P5-03b c20：8005 单一 writer sink（来源/模式门、夹、死区、每源计数）
 add_edge_test(test_iems_pcs_sink test_iems_pcs_sink.c)
 
+# W2-03：唯一 SOC 策略（默认值/夹/充放门/keep 阈值）
+add_edge_test(test_iems_soc_policy test_iems_soc_policy.c)
+
+# W2-03：策略 -> BESS 聚合 -> 解析从站 -> 验证回执；消防 trip 无条件覆盖
+add_edge_test(test_iems_control_loop test_iems_control_loop.c)
+
 # P1-08a c1：影子模式下行硬闸（注入端口、四条控制路径、DataHub 控制值不变）
 add_edge_test(test_iems_shadow_gate test_iems_shadow_gate.c)
 # REST 下行入口注入缝：被拒请求不得进入 edge_api 的 raw IO / write_tag。

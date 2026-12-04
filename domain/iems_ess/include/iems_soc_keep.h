@@ -46,6 +46,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "iems_soc_policy.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -117,6 +119,18 @@ iems_soc_keep_state_t iems_soc_keep_state_init(void);
  * NaN/Inf, negative active, or a NULL output. */
 bool iems_soc_keep_resolve_thresholds(double active_soc_pct, double margin_pct,
                                       double *out_active_pct, double *out_inactive_pct);
+
+/**
+ * @brief W2-03: build the cfg from the one site SOC policy.
+ *
+ * active/inactive come from iems_soc_policy_keep_thresholds (keep_target and
+ * hard_max). enable/charge_power/debounce are copies of the caller's inputs;
+ * delays fall back to 3000 ms when debounce_ms is 0. The policy's soft band is
+ * validated first: an invalid policy yields an all-zero disabled cfg.
+ */
+iems_soc_keep_cfg_t iems_soc_keep_cfg_from_policy(const iems_soc_policy_t *policy, bool enable,
+                                                  double charge_power_kw,
+                                                  double max_charge_power_kw, uint32_t debounce_ms);
 
 /* Pure evaluation; next_state is the caller's to carry. DISABLED/UNSUPPORTED
  * outrank STALE and reset to INACTIVE with 0 power, because no decision is

@@ -1,68 +1,67 @@
-#include "iems_app_internal.h"
-
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <math.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <uv.h>
 
 #include "arbiter.h"
-#include "bus_orchestrator.h"
 #include "bus_datahub_adapter.h"
+#include "bus_orchestrator.h"
+#include "config_load.h"
 #include "datahub.h"
-#include "edge_north_plane.h"
-#include "edge_slave_plane.h"
 #include "driver_manager.h"
 #include "edge_api.h"
 #include "edge_authz_sqlite.h"
 #include "edge_driver_runtime.h"
 #include "edge_log.h"
-#include "edgeos/edge_app_mgr.h"
-#include "mqtt_json_codec.h"
-#include "edge_service.h"
-#include "edge_params_sqlite_adapter.h"
+#include "edge_north_plane.h"
 #include "edge_params.h"
+#include "edge_params_sqlite_adapter.h"
+#include "edge_service.h"
+#include "edge_slave_plane.h"
+#include "edgeos/edge_app_mgr.h"
+#include "iems_alarm_catalog.h"
+#include "iems_app_internal.h"
 #include "iems_app_manager_adapter.h"
 #include "iems_app_runtime.h"
-#include "iems_alarm_catalog.h"
 #include "iems_config_loader.h"
 #include "iems_coordinator_settings.h"
 #include "iems_driver_adapter.h"
 #include "iems_execution_adapter.h"
+#include "iems_health_monitor.h"
 #include "iems_internal_bus_adapter.h"
 #include "iems_north_adapter.h"
 #include "iems_north_iec104.h"
-#include "iems_task_loader.h"
-#include "config_load.h"
 #include "iems_north_listener.h"
-#include "iems_health_monitor.h"
 #include "iems_pcs_settings.h"
 #include "iems_poll_scheduler.h"
 #include "iems_pressure_adapter.h"
+#include "iems_soc_policy.h"
 #include "iems_southbound_adapter.h"
 #include "iems_strategy_host_cfg.h"
+#include "iems_task_loader.h"
 #include "iems_ui_channel.h"
-#include "latest_value_bridge.h"
-#include "stream_bus_datahub_adapter.h"
-#include "stream_sqlite_adapter.h"
 #include "io_executor.h"
+#include "latest_value_bridge.h"
 #include "modbus_codec.h"
+#include "mqtt_json_codec.h"
 #include "mqtt_producer.h"
-#include "northbound_mgr.h"
 #include "north_driver_adapter.h"
 #include "north_source_datahub_adapter.h"
-#include "snf_sqlite_adapter.h"
+#include "northbound_mgr.h"
 #include "rest_server.h"
-#include "latest_value_bridge.h"
 #include "rest_uds_server.h"
 #include "sched_time.h"
+#include "snf_sqlite_adapter.h"
 #include "sqlite_service.h"
+#include "stream_bus_datahub_adapter.h"
 #include "stream_engine.h"
+#include "stream_sqlite_adapter.h"
 
 static void _on_app_fault(void* ctx, const char* app_id, int64_t status, int term_signal) {
     iems_control_app_faulted((iems_control_ctx_t*)ctx, app_id, status, term_signal);
@@ -132,11 +131,11 @@ static void _on_reconcile_timer(uv_timer_t* timer) {
  * @brief [Domain Boundary Guard] 控制写路径强制经聚合根 (Issue #400)
  */
 static bool _iems_production_env(void) {
-    const char *env = iems_config_get("EDGE_ENV");
+    const char* env = iems_config_get("EDGE_ENV");
     return env && (strcmp(env, "production") == 0 || strcmp(env, "prod") == 0);
 }
 
-int iems_app_shadow_mode_parse(const char *raw, bool *out_shadow) {
+int iems_app_shadow_mode_parse(const char* raw, bool* out_shadow) {
     if (!out_shadow) return -1;
     if (!raw || strcmp(raw, "0") == 0) {
         *out_shadow = false;
@@ -149,14 +148,14 @@ int iems_app_shadow_mode_parse(const char *raw, bool *out_shadow) {
     return -1;
 }
 
-int iems_app_rest_raw_io_parse(const char *raw, bool *out_enabled) {
+int iems_app_rest_raw_io_parse(const char* raw, bool* out_enabled) {
     if (!out_enabled) return -1;
     *out_enabled = raw != NULL && strcmp(raw, "1") == 0;
     return 0;
 }
 
 /* 北向控制写的取数与路由都在产品侧：driver 不认识点位模型。 */
-static void _iems_north_bind(iems_north_ctx_t *adapter, void *north, sqlite_svc_t *db) {
+static void _iems_north_bind(iems_north_ctx_t* adapter, void* north, sqlite_svc_t* db) {
     atomic_store_explicit(&adapter->north, north, memory_order_release);
     adapter->route_for_tag = iems_control_route_for_tag;
     adapter->route_ctx = db;
@@ -171,18 +170,48 @@ int iems_app_connect_buses(iems_app_t* app, int* configured) {
     return rc;
 }
 
-static const edge_param_info_t k_iems_pipeline_params[] = {    {.name = "batt_max_soc", .type = PARAM_TYPE_FLOAT, .def_val.f = 95.0, .id = 0, .tag_id = 1,
-     .unit = "%", .min = 0.0, .max = 100.0, .desc = "Battery max SOC"},
-    {.name = "batt_min_soc", .type = PARAM_TYPE_FLOAT, .def_val.f = 10.0, .id = 1, .tag_id = 2,
-     .unit = "%", .min = 0.0, .max = 100.0, .desc = "Battery min SOC"},
-    {.name = "batt_max_charge", .type = PARAM_TYPE_FLOAT, .def_val.f = 5000.0, .id = 2, .tag_id = 3,
-     .unit = "W", .min = 0.0, .max = 1e9, .desc = "Battery max charge power"},
-    {.name = "batt_max_discharge", .type = PARAM_TYPE_FLOAT, .def_val.f = 5000.0, .id = 3, .tag_id = 4,
-     .unit = "W", .min = 0.0, .max = 1e9, .desc = "Battery max discharge power"},
+/* W2-03: SOC defaults come from the one policy header, never from this file. */
+static edge_param_info_t g_iems_pipeline_params[] = {
+    {.name = "batt_max_soc",
+     .type = PARAM_TYPE_FLOAT,
+     .def_val.f = IEMS_SOC_POLICY_DEFAULT_SOFT_MAX_PCT,
+     .id = 0,
+     .tag_id = 1,
+     .unit = "%",
+     .min = 0.0,
+     .max = 100.0,
+     .desc = "Battery max SOC"},
+    {.name = "batt_min_soc",
+     .type = PARAM_TYPE_FLOAT,
+     .def_val.f = IEMS_SOC_POLICY_DEFAULT_SOFT_MIN_PCT,
+     .id = 1,
+     .tag_id = 2,
+     .unit = "%",
+     .min = 0.0,
+     .max = 100.0,
+     .desc = "Battery min SOC"},
+    {.name = "batt_max_charge",
+     .type = PARAM_TYPE_FLOAT,
+     .def_val.f = 5000.0,
+     .id = 2,
+     .tag_id = 3,
+     .unit = "W",
+     .min = 0.0,
+     .max = 1e9,
+     .desc = "Battery max charge power"},
+    {.name = "batt_max_discharge",
+     .type = PARAM_TYPE_FLOAT,
+     .def_val.f = 5000.0,
+     .id = 3,
+     .tag_id = 4,
+     .unit = "W",
+     .min = 0.0,
+     .max = 1e9,
+     .desc = "Battery max discharge power"},
 };
 
-static double _iems_pipeline_config_double(void *ctx, const char *key, double def_val) {
-    return edge_param_get_float((edge_params_t *)ctx, key, def_val);
+static double _iems_pipeline_config_double(void* ctx, const char* key, double def_val) {
+    return edge_param_get_float((edge_params_t*)ctx, key, def_val);
 }
 
 static pipeline_loader_ctx_t _iems_loader_ctx(iems_app_t* app) {
@@ -191,11 +220,9 @@ static pipeline_loader_ctx_t _iems_loader_ctx(iems_app_t* app) {
         .db = stream_sqlite_port_from_sqlite(app->db_service),
         .control_ops = {.ctx = &app->control_write_ctx,
                         .submit_control = iems_control_submit_by_tag},
-        .config = {.ctx = app->pipeline_params,
-                   .get_double = _iems_pipeline_config_double},
+        .config = {.ctx = app->pipeline_params, .get_double = _iems_pipeline_config_double},
         .audit_secret = iems_config_get("VPP_AUDIT_SECRET"),
-        .production = _iems_production_env()
-    };
+        .production = _iems_production_env()};
     return ctx;
 }
 
@@ -256,7 +283,8 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     northbound_mgr_set_driver_port(app->north,
                                    north_driver_adapter_init(&app->north_driver_storage));
     /* 主题身份在这里读一次 env 并交给北向管理器，深层模块不再自己 getenv。 */
-    northbound_mgr_set_address(app->north, NULL, iems_config_get("MQTT_GROUP_ID"), iems_config_get("MQTT_NODE_ID"));
+    northbound_mgr_set_address(app->north, NULL, iems_config_get("MQTT_GROUP_ID"),
+                               iems_config_get("MQTT_NODE_ID"));
     /* 北向取数端口：metric 名与当前值由产品给，驱动不反查 datahub。 */
     _iems_north_bind(&app->north_adapter, app->north, app->db_service);
     northbound_mgr_set_north_source(app->north, iems_north_source_ops(), &app->north_adapter);
@@ -269,8 +297,7 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
 }
 
 /* P1-07a: per-LC 点位覆盖同样从 EDGE_CONFIG_DIR 读；坏文件拒启，缺失继续。 */
-static int _load_lc_user_cfgs(iems_app_t *app, const char *config_dir, char *err,
-                              size_t err_size) {
+static int _load_lc_user_cfgs(iems_app_t* app, const char* config_dir, char* err, size_t err_size) {
     iems_config_file_source_t lc_source;
     iems_config_file_source_init(&lc_source, config_dir);
     iems_config_source_t lc_port = iems_config_file_source_port(&lc_source);
@@ -291,8 +318,8 @@ static int _load_startup_configs(iems_app_t* app, const iems_app_config_t* cfg) 
     /* P2-02a: 转换后的 ems/lc 设置已在组合根最早阶段加载（A1 额定须在
      * node 创建前生效）；这里只消费，不再读取第二次。 */
     char soc_err[256];
-    if (iems_coordinator_apply_soc_bounds(iems_node_get_coordinator(app->node),
-                                          &app->pcs_settings, soc_err, sizeof(soc_err)) != 0) {
+    if (iems_coordinator_apply_soc_bounds(iems_node_get_coordinator(app->node), &app->pcs_settings,
+                                          soc_err, sizeof(soc_err)) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS soc bounds apply failed: %s; boot aborted", soc_err);
         return -1;
     }
@@ -307,21 +334,20 @@ static int _load_startup_configs(iems_app_t* app, const iems_app_config_t* cfg) 
     /* P1-07a: per-LC 点位覆盖；坏文件与 device/port 一样拒启。 */
     char lc_err[256];
     if (_load_lc_user_cfgs(app, config_dir, lc_err, sizeof(lc_err)) != 0) {
-        LOG_ERROR(LOG_CAT_CORE, "IEMS lc user cfg load failed at %s: %s; boot aborted",
-                  config_dir, lc_err);
+        LOG_ERROR(LOG_CAT_CORE, "IEMS lc user cfg load failed at %s: %s; boot aborted", config_dir,
+                  lc_err);
         return -1;
     }
     /* P5-04a-1: 站点告警定义。缺文件/坏文件/未知语言都拒启；P5-04b 的 tag
      * 映射与告警运行时不在本切片。 */
     char alarm_err[256];
-    if (iems_alarm_catalog_load(config_dir, cfg->alarm_lang, alarm_err,
-                                sizeof(alarm_err)) != 0) {
+    if (iems_alarm_catalog_load(config_dir, cfg->alarm_lang, alarm_err, sizeof(alarm_err)) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS alarm catalog load failed at %s: %s; boot aborted",
                   config_dir, alarm_err);
         return -1;
     }
-    LOG_INFO(LOG_CAT_CORE, "IEMS alarm catalog: lang=%s defs=%u",
-             iems_alarm_catalog_get()->lang, iems_alarm_catalog_get()->def_count);
+    LOG_INFO(LOG_CAT_CORE, "IEMS alarm catalog: lang=%s defs=%u", iems_alarm_catalog_get()->lang,
+             iems_alarm_catalog_get()->def_count);
     app->alarm_loaded = true;
     return 0;
 }
@@ -351,13 +377,34 @@ static int _assemble_observe(iems_app_t* app) {
         return -1;
     }
     const iems_sample_cfg_t sample_cfg = iems_observe_sample_cfg_default();
-    if (iems_observe_init(&app->observe, app->observe_host,
-                          (iems_sample_read_port_t){iems_observe_read_latest, (void *)iems_node_get_latest_value_port(app->node)},
-                          &sample_cfg) != IEMS_OBSERVE_OK) {
+    if (iems_observe_init(
+            &app->observe, app->observe_host,
+            (iems_sample_read_port_t){iems_observe_read_latest,
+                                      (void*)iems_node_get_latest_value_port(app->node)},
+            &sample_cfg) != IEMS_OBSERVE_OK) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS observe: init rejected the sample config; boot aborted");
         return -1;
     }
-    LOG_INFO(LOG_CAT_CORE, "IEMS observe: strategy host assembled (observe only)");
+    LOG_INFO(LOG_CAT_CORE, "IEMS observe: strategy host assembled");
+
+    /* W2-03: the strategy host now has a closed path: BESS aggregate -> 8005
+     * sink -> resolved slave route -> verified driver response. The write gate
+     * stays closed unless the schema-validated site config says otherwise and
+     * the watchdog/fire interlock are healthy. */
+    iems_control_loop_init(&app->control_loop, app->node, app->db_service,
+                           app->site.bess_cabinet_count, iems_node_max_pcs_power_kw(app->node));
+    (void)iems_control_loop_bind_safety_route(&app->control_loop);
+    app->bess = iems_control_loop_bess_create(&app->control_loop, &app->bess_storage, &app->site);
+    if (!app->bess) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS control loop: BESS aggregate create failed; boot aborted");
+        return -1;
+    }
+    bool gate_open = iems_control_loop_gate_open(app->node, app->site.pcs_write_enable);
+    (void)iems_node_set_write_enable(app->node, gate_open);
+    LOG_INFO(LOG_CAT_CORE,
+             "IEMS control loop: write_enable=%s (site=%s watchdog/fire healthy=%s) cabinets=%u",
+             gate_open ? "true" : "false", app->site.pcs_write_enable ? "true" : "false",
+             gate_open ? "true" : "false", (unsigned)app->site.bess_cabinet_count);
     return 0;
 }
 
@@ -369,7 +416,8 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
 
     const char* ctl_sock = iems_config_get("EDGE_UDS_SOCK");
     if (!ctl_sock || !ctl_sock[0]) ctl_sock = NULL;
-    app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock, "iems", iems_config_get("EDGE_ALLOWED_PEER_UIDS"));
+    app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock, "iems",
+                                            iems_config_get("EDGE_ALLOWED_PEER_UIDS"));
     if (!app->ctl_server) {
         LOG_ERROR(LOG_CAT_CORE, "uds: management socket unavailable; boot aborted");
         return -1;
@@ -384,7 +432,7 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
 /* Phase 1: allocate the caller-owned point_store backing and assemble the
  * aggregate root. Allocation stays in the composition root, not in
  * iems_node_create_in (the caller-allocated guard forbids it there). */
-static int _assemble_node(iems_app_t *app, uv_loop_t *loop, const iems_app_config_t *cfg) {
+static int _assemble_node(iems_app_t* app, uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->wal_path = (cfg && cfg->wal_path) ? cfg->wal_path : "/tmp/edgeos_wal.log";
     app->snap_path = (cfg && cfg->snap_path) ? cfg->snap_path : "/tmp/edgeos_snapshot.bin";
     iems_node_config_t node_cfg = {
@@ -397,8 +445,7 @@ static int _assemble_node(iems_app_t *app, uv_loop_t *loop, const iems_app_confi
         .datahub_capacity = IEMS_DATAHUB_CAPACITY,
         .max_pcs_power_kw = iems_pcs_settings_rating_kw(&app->pcs_settings),
         .transformer_capacity_kva = 630.0,
-        .demand_limit_kw = 500.0
-    };
+        .demand_limit_kw = 500.0};
     if (!node_cfg.point_store || !node_cfg.point_slots) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS Assembler: point_store backing allocation failed");
         free(node_cfg.point_slots);
@@ -408,6 +455,37 @@ static int _assemble_node(iems_app_t *app, uv_loop_t *loop, const iems_app_confi
     app->node = iems_node_create_in(&app->node_storage, loop, &node_cfg);
     if (!app->node) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS Assembler: Failed to create iems_node aggregate root");
+        return -1;
+    }
+    return 0;
+}
+
+/* W2-03: site write gate, BESS count and the one SOC policy. Absent file keeps
+ * the safe-boot defaults (writes disabled). */
+static int _load_site_config(iems_app_t* app, const iems_app_config_t* cfg) {
+    if (!cfg || !cfg->config_dir || !cfg->config_dir[0]) return 0;
+    char site_err[256];
+    if (iems_site_config_load_dir(cfg->config_dir, &app->site, site_err, sizeof(site_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS site config refused at %s: %s; boot aborted", cfg->config_dir,
+                  site_err);
+        return -1;
+    }
+    LOG_INFO(LOG_CAT_CORE,
+             "IEMS site config: write_enable=%s cabinets=%u soc(hard %.1f..%.1f soft "
+             "%.1f..%.1f keep %.1f)",
+             app->site.pcs_write_enable ? "true" : "false", (unsigned)app->site.bess_cabinet_count,
+             app->site.soc_policy.hard_min_pct, app->site.soc_policy.hard_max_pct,
+             app->site.soc_policy.soft_min_pct, app->site.soc_policy.soft_max_pct,
+             app->site.soc_policy.keep_target_pct);
+    return 0;
+}
+
+/* W2-03: the coordinator holds the one policy instance before any strategy host
+ * or stream default is built. */
+static int _apply_site_policy(iems_app_t* app) {
+    if (iems_coordinator_set_soc_policy(iems_node_get_coordinator(app->node),
+                                        &app->site.soc_policy) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS site SOC policy rejected; boot aborted");
         return -1;
     }
     return 0;
@@ -428,10 +506,10 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
 
     app->loop = loop;
     app->exec_config.shadow_mode = cfg && cfg->shadow_mode;
+    iems_site_config_default(&app->site);
     LOG_INFO(LOG_CAT_CORE, "IEMS startup: shadow mode %s (downlink control writes %s)",
              app->exec_config.shadow_mode ? "ON" : "OFF",
              app->exec_config.shadow_mode ? "DENIED" : "enabled");
-
     // =========================================================================
     // Phase 1: 实例化 IEMS 聚合根 (Aggregate Root)
     // =========================================================================
@@ -442,7 +520,12 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         free(app);
         return NULL;
     }
-    if (_assemble_node(app, loop, cfg) != 0) {
+    if (_load_site_config(app, cfg) != 0) {
+        iems_app_owner_release(app);
+        free(app);
+        return NULL;
+    }
+    if (_assemble_node(app, loop, cfg) != 0 || _apply_site_policy(app) != 0) {
         iems_app_owner_release(app);
         free(app);
         return NULL;
@@ -475,8 +558,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     }
     iems_driver_registry_init(&app->driver_runtime.registry);
 
-    app->orch = bus_orchestrator_create_hub_default(app->hub, app->arb, &app->driver_runtime.session, 256,
-                                        256, 2048);
+    app->orch = bus_orchestrator_create_hub_default(app->hub, app->arb,
+                                                    &app->driver_runtime.session, 256, 256, 2048);
     datahub_bind_io_pool(app->hub, bus_orchestrator_get_pool(app->orch));
     edge_api_init(app->orch);
 
@@ -491,11 +574,16 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->db_service = sqlite_svc_create(loop, &db_conf);
     if (app->db_service) {
         app->pipeline_param_store = edge_params_sqlite_store(app->db_service);
-        app->pipeline_params = edge_params_create_in(&app->pipeline_params_storage, &app->pipeline_param_store, NULL);
+        app->pipeline_params =
+            edge_params_create_in(&app->pipeline_params_storage, &app->pipeline_param_store, NULL);
         if (app->pipeline_params) {
-            edge_params_register_metadata(app->pipeline_params, k_iems_pipeline_params,
-                                          (int)(sizeof(k_iems_pipeline_params) /
-                                                sizeof(k_iems_pipeline_params[0])));
+            /* W2-03: the stream battery guard defaults are the site policy's
+             * soft band, not a second literal source. */
+            g_iems_pipeline_params[0].def_val.f = app->site.soc_policy.soft_max_pct;
+            g_iems_pipeline_params[1].def_val.f = app->site.soc_policy.soft_min_pct;
+            edge_params_register_metadata(
+                app->pipeline_params, g_iems_pipeline_params,
+                (int)(sizeof(g_iems_pipeline_params) / sizeof(g_iems_pipeline_params[0])));
         }
     }
     iems_poll_scheduler_init(&app->poll, loop, app->node, app->db_service);
@@ -517,13 +605,13 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         return NULL;
     }
 
-    app->stream_eng =
-        stream_engine_create_datahub_ex(app->hub, &app->latest_value, NULL, app->orch,
-                                           edge_stage_factory_get_registry());
+    app->stream_eng = stream_engine_create_datahub_ex(app->hub, &app->latest_value, NULL, app->orch,
+                                                      edge_stage_factory_get_registry());
     pipeline_loader_ctx_t loader_ctx = _iems_loader_ctx(app);
     uint32_t pipeline_count = 0;
     const edge_pipeline_def_t* pipelines = iems_get_pipelines(&pipeline_count);
-    stream_engine_load_static_metadata(app->stream_eng, pipelines, (int)pipeline_count, &loader_ctx);
+    stream_engine_load_static_metadata(app->stream_eng, pipelines, (int)pipeline_count,
+                                       &loader_ctx);
     stream_engine_start(app->stream_eng);
 
     // =========================================================================
@@ -535,11 +623,10 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     // Phase 6: 系统服务、REST API 与 UI 伴随通道
     // =========================================================================
     app->svc = service_new(loop, app->hub, app->arb, app->stream_eng, NULL);
-    app->app_mgr = iems_app_manager_create(loop, app->db_service, app->stream_eng,
-                                           &app->app_mgr_mem);
-    iems_control_port_init(&app->control, &app->control_ctx, app->app_mgr,
-                           app->stream_eng, app->db_service,
-                           iems_node_get_point_store(app->node));
+    app->app_mgr =
+        iems_app_manager_create(loop, app->db_service, app->stream_eng, &app->app_mgr_mem);
+    iems_control_port_init(&app->control, &app->control_ctx, app->app_mgr, app->stream_eng,
+                           app->db_service, iems_node_get_point_store(app->node));
     /* REST 下行写策略由组合根在这里注入；适配器只问端口。 */
     app->control_ctx.shadow_mode = app->exec_config.shadow_mode;
     app->control_ctx.rest_raw_io_enabled = cfg && cfg->rest_raw_io_enabled;
@@ -562,7 +649,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     };
     app->app_runtime = iems_app_runtime_create(loop, &runtime_cfg);
     if (!app->app_runtime) {
-        LOG_WARN(LOG_CAT_CORE, "AppHost: runtime unavailable; apps fall back to the in-process stage");
+        LOG_WARN(LOG_CAT_CORE,
+                 "AppHost: runtime unavailable; apps fall back to the in-process stage");
     }
     iems_control_set_app_runtime(&app->control_ctx, app->app_runtime);
 
@@ -593,8 +681,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     const char* iec_host = iems_config_get("IEMS_IEC104_HOST");
     const char* iec_port_env = iems_config_get("IEMS_IEC104_PORT");
     if (iems_north_iec104_init(&app->north_iec104, loop, app->hub, &app->latest_value, app->orch,
-                               app->node,
-                               app->db_service, iec_host ? iec_host : "0.0.0.0",
+                               app->node, app->db_service, iec_host ? iec_host : "0.0.0.0",
                                (iec_port_env && *iec_port_env) ? atoi(iec_port_env) : 2404) != 0)
         LOG_ERROR(LOG_CAT_CORE, "IEMS-INIT: IEC104 northbound listener unavailable");
 
@@ -615,18 +702,18 @@ iems_node_t* iems_app_get_node(iems_app_t* app) {
     return app ? app->node : NULL;
 }
 
-const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app) {
+const iems_pcs_settings_t* iems_app_get_pcs_settings(iems_app_t* app) {
     return app ? &app->pcs_settings : NULL;
 }
 
-const iems_lc_user_cfgs_t *iems_app_get_lc_user_cfgs(iems_app_t *app) {
+const iems_lc_user_cfgs_t* iems_app_get_lc_user_cfgs(iems_app_t* app) {
     return app ? &app->lc_user_cfgs : NULL;
 }
 
-const iems_alarm_registry_t *iems_app_get_alarm_registry(iems_app_t *app) {
+const iems_alarm_registry_t* iems_app_get_alarm_registry(iems_app_t* app) {
     return (app && app->alarm_loaded) ? iems_alarm_catalog_get() : NULL;
 }
 
-const iems_observe_ctx_t *iems_app_get_observe(iems_app_t *app) {
+const iems_observe_ctx_t* iems_app_get_observe(iems_app_t* app) {
     return (app && app->observe_host) ? &app->observe : NULL;
 }

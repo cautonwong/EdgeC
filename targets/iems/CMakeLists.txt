@@ -85,6 +85,8 @@ add_library(iems_app_lib STATIC
     app/iems_alarm_catalog.c
     app/iems_alarm_state.c
     app/iems_config_loader.c app/iems_template_catalog.c
+    app/iems_site_config.c
+    app/iems_control_loop.c
     app/iems_bmser_ipc.c
     app/iems_task_loader.c
     app/iems_poll_scheduler.c

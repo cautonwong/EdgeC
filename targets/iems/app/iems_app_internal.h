@@ -8,15 +8,16 @@
 #include "arbiter.h"
 #include "bus_orchestrator.h"
 #include "datahub.h"
-#include "edgeos/edge_app_mgr.h"
 #include "edge_driver_runtime.h"
 #include "edge_latest_value_port.h"
 #include "edge_params.h"
 #include "edge_params_sqlite_adapter.h"
+#include "edgeos/edge_app_mgr.h"
 #include "iems_app.h"
 #include "iems_app_manager_adapter.h"
 #include "iems_app_observe.h"
 #include "iems_app_runtime.h"
+#include "iems_control_loop.h"
 #include "iems_execution_adapter.h"
 #include "iems_health_monitor.h"
 #include "iems_internal_bus_adapter.h"
@@ -76,6 +77,14 @@ struct iems_app_s {
 
     iems_pcs_settings_t pcs_settings;
 
+    /* W2-03: schema-validated site config, one SOC policy instance and the
+     * closed BESS control loop. */
+    iems_site_config_t site;
+    iems_control_loop_ctx_t control_loop;
+    iems_bess_storage_t bess_storage;
+    iems_bess_t* bess;
+    bool fire_trip_latched; /* W2-03: fire trip is process-lifetime sticky */
+
     iems_lc_user_cfgs_t lc_user_cfgs;
 
     bool buses_attempted;
@@ -103,7 +112,7 @@ struct iems_app_s {
     const char* snap_path;
     uint32_t persist_tick_count;
     iems_strategy_host_storage_t observe_host_storage;
-    iems_strategy_host_t *observe_host;
+    iems_strategy_host_t* observe_host;
     iems_observe_ctx_t observe;
     uv_timer_t timer_observe;
 
@@ -116,7 +125,7 @@ struct iems_app_s {
 
 /* One live iems_app per process: the adapters behind the aggregate root rebind
  * process-global pointers, so a second owner would corrupt the first. */
-bool iems_app_owner_claim(iems_app_t *app);
-void iems_app_owner_release(iems_app_t *app);
+bool iems_app_owner_claim(iems_app_t* app);
+void iems_app_owner_release(iems_app_t* app);
 
 #endif /* IEMS_APP_INTERNAL_H */
