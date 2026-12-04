@@ -35,6 +35,7 @@
 #include "edge_log.h"
 #include "iec104_apci.h"
 #include "iec_asdu.h"
+#include "iec_cp56time.h"
 #include "net_buf.h"
 
 /* 自发上报的死区缓存。定长，不用动态内存——核心路径不允许 malloc。
@@ -195,9 +196,8 @@ static int iec104_consume_apci(iec104_session_t *s, const uint8_t *in, size_t in
 /* ==================== 主站：组请求 ==================== */
 
 static int iec104_req_prepare(void *priv_v, uint32_t slave_id, uint32_t point_id,
-                              const void *meta_list, uint32_t meta_list_len,
-                              const void *point_desc, size_t point_desc_len, bool is_write,
-                              double value) {
+                              const void *meta_list, uint32_t meta_list_len, const void *point_desc,
+                              size_t point_desc_len, bool is_write, double value) {
     (void)meta_list;
     (void)meta_list_len;
     (void)point_desc;
@@ -238,8 +238,7 @@ static int iec104_req_encode(void *priv_v, void *session, net_buf_t *out) {
                       &IEC_ADDR_CONF_104);
         int rc;
         if (req->type_id == IEC_TYPE_C_SC_NA_1) {
-            rc = iec_asdu_add_c_sc_na_1(out, req->ioa, req->value > 0.0, false,
-                                        &IEC_ADDR_CONF_104);
+            rc = iec_asdu_add_c_sc_na_1(out, req->ioa, req->value > 0.0, false, &IEC_ADDR_CONF_104);
         } else if (req->type_id == IEC_TYPE_C_DC_NA_1) {
             uint8_t dcs = (req->value > 0.0) ? 2 : 1; /* 1=分闸，2=合闸 */
             rc = iec_asdu_add_c_dc_na_1(out, req->ioa, dcs, false, &IEC_ADDR_CONF_104);
@@ -288,18 +287,20 @@ static int iec104_req_decode(void *priv_v, void *session, const uint8_t *buf, si
     if (type == IEC_TYPE_M_ME_NC_1) {
         float f = 0.0f;
         iec_qds_t qds;
-        if (iec_asdu_parse_m_me_nc_1(&asdu, &ioa, &f, &qds, false, false, &IEC_ADDR_CONF_104) != 0) return -1;
+        if (iec_asdu_parse_m_me_nc_1(&asdu, &ioa, &f, &qds, false, false, &IEC_ADDR_CONF_104) != 0)
+            return -1;
         val = (double)f;
     } else if (type == IEC_TYPE_M_SP_NA_1) {
         bool b = false;
         iec_qds_t qds;
-        if (iec_asdu_parse_m_sp_na_1(&asdu, &ioa, &b, &qds, false, false, &IEC_ADDR_CONF_104) != 0) return -1;
+        if (iec_asdu_parse_m_sp_na_1(&asdu, &ioa, &b, &qds, false, false, &IEC_ADDR_CONF_104) != 0)
+            return -1;
         val = b ? 1.0 : 0.0;
     } else {
         return -1; /* 其余类型本次不解，不猜 */
     }
 
-    if (ioa != req->ioa) return -1; /* 不是这次问的点，交给上层重试 */
+    if (ioa != req->ioa) return -1;  /* 不是这次问的点，交给上层重试 */
     if (out_value) *out_value = val; /* 标定归调用方 */
     return 0;
 }
@@ -340,8 +341,7 @@ static void iec104_gi_flush(iec104_gi_ctx_t *g, int idx) {
     if (!g->group[idx].asdu) return;
     /* k 窗口满（EDGE_ERR_BUSY）时不能把没封 APCI 的 ASDU 追加进去 */
     if (g->group[idx].count > 0 && iec104_apci_wrap_i(g->s->apci, g->group[idx].asdu) == 0) {
-        net_buf_simple_add_mem(&g->out->b, g->group[idx].asdu->b.data,
-                               g->group[idx].asdu->b.len);
+        net_buf_simple_add_mem(&g->out->b, g->group[idx].asdu->b.data, g->group[idx].asdu->b.len);
         g->sent++;
     }
     net_buf_unref(g->group[idx].asdu);
@@ -430,6 +430,31 @@ static int iec104_req_slave_exchange(void *priv_v, void *session, const uint8_t 
     iec_cot_t cot;
     uint16_t casdu;
     if (iec_asdu_parse_header(&asdu, &type, &sq, &count, &cot, &casdu, &IEC_ADDR_CONF_104) != 0) {
+        return 0;
+    }
+
+    if (type == IEC_TYPE_C_CS_NA_1 && cot == IEC_COT_ACT) {
+        /* W2-03: C_CS_NA_1 clock sync. v3's clockSyncHandler logs the request,
+         * replaces the time with the local (HAL) clock and returns true, so the
+         * library answers ACT_CON with the current time. The product supplies
+         * that clock through the consumer-defined edge_clock_port; a NULL port
+         * falls back to the platform clock. The CP56Time2a is the last 7 bytes
+         * of the echoed ASDU (header 6 + IOA 3 + CP56 7). */
+        if (casdu != s->casdu) {
+            iec104_echo_i(s, out, asdu_raw, asdu_len, IEC_COT_UNKNOWN_CA, false);
+            return 0;
+        }
+        if (asdu_len < 16u) return 0; /* malformed: no time to confirm */
+        if (iec104_echo_i(s, out, asdu_raw, asdu_len, IEC_COT_ACT_CON, false) != 0) return -1;
+        uint64_t wall_ms = 0;
+        if (src && src->clock.wall_ms) wall_ms = src->clock.wall_ms(src->clock.ctx);
+        iec_cp56time_t now;
+        if (wall_ms > 0) {
+            iec_cp56time_from_ms(&now, wall_ms);
+        } else {
+            iec_cp56time_now(&now);
+        }
+        if (out->b.len >= 7u) memcpy(out->b.data + out->b.len - 7u, &now, 7u);
         return 0;
     }
 
@@ -632,8 +657,8 @@ static int iec104_req_tick(void *priv_v, const edge_north_source_ops_t *north, v
     /* 4. 从站自发上报（测点变化 → SPONT）；STOPDT 后暂停，STARTDT 恢复 */
     if (iec104_apci_get_state(s->apci) == IEC104_STATE_CONNECTED && s->transfer_active &&
         !s->needs_gi && slave && slave->enumerate) {
-        iec104_spont_ctx_t c = {.s = s, .src = slave, .src_ctx = slave_ctx, .pool = pool,
-                                .out = NULL};
+        iec104_spont_ctx_t c = {
+            .s = s, .src = slave, .src_ctx = slave_ctx, .pool = pool, .out = NULL};
         slave->enumerate(slave_ctx, iec104_spont_emit, &c);
         if (c.out && c.out->b.len > 0) {
             /* I 帧自带 N(R)，S 帧不用再发；但本 tick 已到点的 t3 TESTFR 不能丢，

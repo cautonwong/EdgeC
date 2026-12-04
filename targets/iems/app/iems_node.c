@@ -4,14 +4,15 @@
  */
 
 #include "iems_node.h"
-#include "config_load.h"
 
 #include <errno.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "config_load.h"
 #include "edge_log.h"
 #include "iems_driver_adapter.h"
 #include "latest_value_bridge.h"
@@ -39,6 +40,11 @@ struct iems_node_s {
     iems_microgrid_coordinator_t coordinator;
     iems_fire_safety_interlock_t fire_safety;
     iems_multi_pcs_dispatcher_t pcs_dispatcher;
+    /* 安全停机的唯一路由：由组合根从 poll_tasks/inventory 解析后注入。
+     * 未注入 = 拒绝写，不猜 bus 0 / slave 1。 */
+    int safety_bus;
+    uint32_t safety_slave;
+    char safety_proto[16];
 
     /* 控制环路看门狗与延迟预算 (AEP-407) */
     iems_loop_watchdog_stats_t wd_stats;
@@ -48,6 +54,12 @@ struct iems_node_s {
     double last_written_kw;      /* 最近一次 accepted 命令实际写入的功率 */
     uint64_t last_written_ts_ms; /* 该次写入对应命令的决策时刻，用于死区/心跳 */
     iems_pcs_command_stats_t pcs_cmd_stats;
+    /* 完成回调可能在总线线程触发：验证结果只进原子计数。 */
+    _Atomic uint64_t verified_ok;
+    _Atomic uint64_t verified_failed;
+    _Atomic uint64_t verified_timeout;
+    _Atomic double verified_kw;
+    _Atomic uint64_t verified_ts_ms;
 
     bool running;
 };
@@ -69,6 +81,7 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     memset(node, 0, sizeof(*node));
     node->loop = loop;
     node->cfg = *cfg;
+    node->safety_bus = -1;
     if (!node->cfg.product_name) node->cfg.product_name = "IEMS";
     if (!node->cfg.shm_name) node->cfg.shm_name = "IEMS";
     if (!node->cfg.datahub_capacity) node->cfg.datahub_capacity = 1024;
@@ -81,8 +94,7 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
         (pcs_meta && pcs_meta->max > 0.0) ? pcs_meta->max : node->cfg.max_pcs_power_kw;
     bool rating_clamped = node->cfg.max_pcs_power_kw > rating_max_kw;
     if (rating_clamped) {
-        LOG_WARN(LOG_CAT_CORE,
-                 "IEMS Node PCS rating %.1f kW exceeds 8005 max %.1f kW; clamped",
+        LOG_WARN(LOG_CAT_CORE, "IEMS Node PCS rating %.1f kW exceeds 8005 max %.1f kW; clamped",
                  node->cfg.max_pcs_power_kw, rating_max_kw);
         node->cfg.max_pcs_power_kw = rating_max_kw;
     }
@@ -92,14 +104,15 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     /* 1. Process-private latest-value store: exact IEMS dense layout with the
      * reserved 4096 app slots. */
     if (!node->cfg.point_store || !node->cfg.point_slots) {
-        LOG_ERROR(LOG_CAT_CORE,
-                  "IEMS Node: caller must provide point_store backing (create_in does not allocate)");
+        LOG_ERROR(
+            LOG_CAT_CORE,
+            "IEMS Node: caller must provide point_store backing (create_in does not allocate)");
         return NULL;
     }
     node->point_store = node->cfg.point_store;
     node->point_slots = node->cfg.point_slots;
-    if (point_store_init(node->point_store, node->point_slots, IEMS_APP_BASE,
-                         IEMS_APP_SLOT_TOTAL, NULL, NULL) != 0) {
+    if (point_store_init(node->point_store, node->point_slots, IEMS_APP_BASE, IEMS_APP_SLOT_TOTAL,
+                         NULL, NULL) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS Node: failed to initialize point_store");
         free(node->point_slots);
         free(node->point_store);
@@ -147,24 +160,26 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     datahub_backend_type_t backend = DATAHUB_BACKEND_SHM;
     const char *backend_env = iems_config_get("EDGE_DATAHUB_BACKEND");
     if (backend_env) {
-        if (strcasecmp(backend_env, "hybrid") == 0) backend = DATAHUB_BACKEND_HYBRID;
-        else if (strcasecmp(backend_env, "dds") == 0) backend = DATAHUB_BACKEND_DDS;
-        else if (strcasecmp(backend_env, "mqtt") == 0) backend = DATAHUB_BACKEND_MQTT;
-        else if (strcasecmp(backend_env, "shm") == 0) backend = DATAHUB_BACKEND_SHM;
+        if (strcasecmp(backend_env, "hybrid") == 0)
+            backend = DATAHUB_BACKEND_HYBRID;
+        else if (strcasecmp(backend_env, "dds") == 0)
+            backend = DATAHUB_BACKEND_DDS;
+        else if (strcasecmp(backend_env, "mqtt") == 0)
+            backend = DATAHUB_BACKEND_MQTT;
+        else if (strcasecmp(backend_env, "shm") == 0)
+            backend = DATAHUB_BACKEND_SHM;
     }
     const char *shm_env = iems_config_get("EDGE_SHM_NAME");
-    edge_composition_config_t comp_cfg = {
-        .product_name = node->cfg.product_name,
-        .loop = node->loop,
-        .shm_name = shm_env ? shm_env : node->cfg.shm_name,
-        .backend_type = backend,
-        .ring_capacity = 4096,
-        .latest_value = &node->latest_value,
-        .memory_pool_buffer_size = 2048,
-        .memory_pool_capacity = 64,
-        .enable_dma_buf = false,
-        .enable_anti_corruption = true
-    };
+    edge_composition_config_t comp_cfg = {.product_name = node->cfg.product_name,
+                                          .loop = node->loop,
+                                          .shm_name = shm_env ? shm_env : node->cfg.shm_name,
+                                          .backend_type = backend,
+                                          .ring_capacity = 4096,
+                                          .latest_value = &node->latest_value,
+                                          .memory_pool_buffer_size = 2048,
+                                          .memory_pool_capacity = 64,
+                                          .enable_dma_buf = false,
+                                          .enable_anti_corruption = true};
     node->comp_root = edge_composition_root_create_in(&node->comp_storage, &comp_cfg);
     if (!node->comp_root) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS Node: Failed to instantiate Composition Root");
@@ -182,7 +197,8 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     if (rating_clamped) node->pcs_ctrl.hardware_clamp_count++;
     iems_coordinator_init(&node->coordinator, node->cfg.transformer_capacity_kva,
                           node->cfg.demand_limit_kw);
-    /* Start both sides from the PCS hardware rating; loaded ems keys override present directions. */
+    /* Start both sides from the PCS hardware rating; loaded ems keys override present directions.
+     */
     iems_power_envelope_t startup_env = {0};
     if (iems_coordinator_get_power_envelope(&node->coordinator, &startup_env) == 0) {
         startup_env.pcs_charge_max_kw = node->cfg.max_pcs_power_kw;
@@ -326,8 +342,11 @@ static inline void _iems_node_record_cycle(iems_node_t *node, uint64_t t_start) 
     if (node->wd_stats.watchdog_budget_us == 0 || elapsed_us > node->wd_stats.watchdog_budget_us) {
         node->wd_stats.watchdog_trips++;
         node->wd_stats.watchdog_degraded = true;
-        LOG_ERROR(LOG_CAT_CORE, "🚨 IEMS Control Loop Watchdog Tripped! Cycle %llu us > Budget %llu us (Total trips: %u)",
-                  (unsigned long long)elapsed_us, (unsigned long long)node->wd_stats.watchdog_budget_us,
+        LOG_ERROR(LOG_CAT_CORE,
+                  "🚨 IEMS Control Loop Watchdog Tripped! Cycle %llu us > Budget %llu us (Total "
+                  "trips: %u)",
+                  (unsigned long long)elapsed_us,
+                  (unsigned long long)node->wd_stats.watchdog_budget_us,
                   node->wd_stats.watchdog_trips);
     }
 }
@@ -338,10 +357,16 @@ int iems_node_set_execution_port(iems_node_t *node, iems_execution_port_t port) 
     return 0;
 }
 
-/* 安全跳闸路径没有点位路由可用，沿用 PCS 既有接线：bus 0 / 从站 1 / ModbusRTU。 */
-#define IEMS_SAFETY_PCS_BUS 0
-#define IEMS_SAFETY_PCS_SLAVE 1
-#define IEMS_SAFETY_PCS_PROTO "ModbusRTU"
+int iems_node_set_safety_route(iems_node_t *node, int bus_id, uint32_t slave_id,
+                               const char *proto) {
+    if (!node || bus_id < 0 || !proto || !proto[0]) return -1;
+    if (strlen(proto) >= sizeof(node->safety_proto)) return -1;
+    node->safety_bus = bus_id;
+    node->safety_slave = slave_id;
+    strncpy(node->safety_proto, proto, sizeof(node->safety_proto) - 1);
+    node->safety_proto[sizeof(node->safety_proto) - 1] = '\0';
+    return 0;
+}
 
 static uint64_t _iems_node_monotonic_ms(void) {
     return uv_hrtime() / 1000000ULL;
@@ -418,8 +443,8 @@ static int _iems_node_store_sample(iems_node_t *node, uint32_t device_id, uint32
 }
 
 int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32_t device_id,
-                        uint32_t tag_id, double value, const char *proto, iems_write_done_fn on_done,
-                        void *on_done_user) {
+                        uint32_t tag_id, double value, const char *proto,
+                        iems_write_done_fn on_done, void *on_done_user) {
     if (!node || !node->execution.write_tag) return -1;
     /* 影子模式在聚合根先拒绝：PCS 调度与 DataHub 控制值镜像都不得被改写。 */
     if (node->execution.shadow_mode) {
@@ -516,18 +541,20 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
         permitted_kw *= 0.5;  // 降半功率
     }
 
-    /* 4. 充放电 SOC 边界约束：上下限只来自 coordinator 的全局 SOC bounds
-     * （c14 的唯一 setter），node 不再持有第二套硬编码阈值。读失败时
-     * fail-closed 到零，不退回硬编码。 */
-    double soc_min_pct = 0.0;
-    double soc_max_pct = 100.0;
-    if (iems_coordinator_get_soc_bounds(&node->coordinator, &soc_min_pct, &soc_max_pct) != 0) {
-        LOG_ERROR(LOG_CAT_CORE, "IEMS Dispatch: SOC bounds unavailable, failing closed");
+    /* 4. 充放电 SOC 边界约束：唯一事实源是 coordinator 持有的 iems_soc_policy_t
+     * （W2-03）。hard 边界设备保护，soft 边界正常运行带；读失败时 fail-closed
+     * 到零，不退回硬编码。 */
+    iems_soc_policy_t policy;
+    if (iems_coordinator_get_soc_policy(&node->coordinator, &policy) != 0 ||
+        !iems_soc_policy_valid(&policy)) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS Dispatch: SOC policy unavailable, failing closed");
         permitted_kw = 0.0;
-    } else if (permitted_kw < 0.0 && node->bms_cluster.sys_avg_soc_pct >= soc_max_pct) {
-        permitted_kw = 0.0;  // 充满不充
-    } else if (permitted_kw > 0.0 && node->bms_cluster.sys_avg_soc_pct <= soc_min_pct) {
-        permitted_kw = 0.0;  // 放空不放
+    } else if (permitted_kw < 0.0 &&
+               !iems_soc_policy_charge_allowed(&policy, node->bms_cluster.sys_avg_soc_pct)) {
+        permitted_kw = 0.0;  // 充满不充（soft）或越过 hard 上限
+    } else if (permitted_kw > 0.0 &&
+               !iems_soc_policy_discharge_allowed(&policy, node->bms_cluster.sys_avg_soc_pct)) {
+        permitted_kw = 0.0;  // 放空不放（soft）或越过 hard 下限
     }
 
     /* 5. 多 PCS 功率分摊调度：ramp 与分摊结果是结论，不能丢回原始需求。 */
@@ -558,6 +585,25 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
     if (out_actual_kw) *out_actual_kw = actual_kw;
     _iems_node_record_cycle(node, t_start);
     return 0;
+}
+
+/* 总线线程的完成回调：只有这里能把一次 PCS 控制写标成 verified。 */
+static void _iems_pcs_write_done(void *user, iems_write_done_status_t status) {
+    iems_node_t *node = (iems_node_t *)user;
+    if (!node) return;
+    const double kw = atomic_load(&node->verified_kw);
+    const uint64_t ts_ms = uv_hrtime() / 1000000ULL;
+    if (status == IEMS_WRITE_DONE_OK) {
+        atomic_fetch_add(&node->verified_ok, 1u);
+        LOG_INFO(LOG_CAT_CORE, "[IEMS-AUDIT] kind=pcs_write_result status=verified kw=%.3f", kw);
+    } else if (status == IEMS_WRITE_DONE_TIMEOUT) {
+        atomic_fetch_add(&node->verified_timeout, 1u);
+        LOG_ERROR(LOG_CAT_CORE, "[IEMS-AUDIT] kind=pcs_write_result status=timeout kw=%.3f", kw);
+    } else {
+        atomic_fetch_add(&node->verified_failed, 1u);
+        LOG_ERROR(LOG_CAT_CORE, "[IEMS-AUDIT] kind=pcs_write_result status=failed kw=%.3f", kw);
+    }
+    atomic_store(&node->verified_ts_ms, ts_ms);
 }
 
 int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd, int bus_id,
@@ -621,8 +667,10 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
     int dispatch_rc = iems_node_dispatch_power(node, permitted_kw, &actual_kw);
     int exec_rc = 0;
     if (node->execution.write_tag) {
-        exec_rc = node->execution.write_tag(node->execution.ctx, bus_id, slave_id,
-                                            IEMS_TAG_PCS_CONTROL, actual_kw, proto, NULL, NULL);
+        atomic_store(&node->verified_kw, actual_kw);
+        exec_rc =
+            node->execution.write_tag(node->execution.ctx, bus_id, slave_id, IEMS_TAG_PCS_CONTROL,
+                                      actual_kw, proto, _iems_pcs_write_done, node);
         if (exec_rc != 0) node->pcs_cmd_stats.execution_errors++;
     }
     if (dispatch_rc < 0 && !safety) {
@@ -655,14 +703,18 @@ int iems_node_emergency_trip(iems_node_t *node, const char *reason) {
         return IEMS_WRITE_DENIED_SHADOW;
     }
     uint64_t t_start = uv_hrtime();
-    LOG_ERROR(LOG_CAT_CORE, "🚨 IEMS Emergency Trip Triggered! Reason: %s", reason ? reason : "Unknown");
+    LOG_ERROR(LOG_CAT_CORE, "🚨 IEMS Emergency Trip Triggered! Reason: %s",
+              reason ? reason : "Unknown");
     node->fire_safety.is_pcs_emergency_stop = true;
     node->fire_safety.is_hv_breaker_tripped = true;
     node->fire_safety.current_stage = FIRE_STAGE_3_RELEASE;
+    node->write_enable = false; /* close the strategy gate immediately */
     iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_FAULT);
     (void)iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
 
-    /* 安全旁路也走唯一 sink：锁存后写 0，与 strategy 命令共用一次执行写。 */
+    /* 安全旁路也走唯一 sink：锁存后写 0，与 strategy 命令共用一次执行写。
+     * 路由由组合根从 poll_tasks/inventory 解析；没有唯一路由就拒绝，
+     * 不把停止命令发到猜测的从站。 */
     iems_pcs_command_t cmd = {
         .source = IEMS_PCS_SOURCE_SAFETY,
         .seq = ++node->pcs_cmd_seq,
@@ -672,8 +724,13 @@ int iems_node_emergency_trip(iems_node_t *node, const char *reason) {
         .ttl_ms = 0,
         .group_result = IEMS_STRAT_OK,
     };
-    (void)iems_node_apply_pcs_command(node, &cmd, IEMS_SAFETY_PCS_BUS, IEMS_SAFETY_PCS_SLAVE,
-                                      IEMS_SAFETY_PCS_PROTO);
+    if (node->safety_bus < 0) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "[IEMS-AUDIT] kind=pcs_safety_stop status=no_route; refusing to guess");
+    } else {
+        (void)iems_node_apply_pcs_command(node, &cmd, node->safety_bus, node->safety_slave,
+                                          node->safety_proto);
+    }
     _iems_node_record_cycle(node, t_start);
     return 0;
 }
@@ -684,18 +741,19 @@ int iems_node_update_bms_rack(iems_node_t *node, uint8_t rack_id, double voltage
     char sn[16];
     snprintf(sn, sizeof(sn), "RACK_%u", (unsigned int)rack_id);
     double cell_v = voltage_v > 0.0 ? (voltage_v / 240.0) : 3.2;
-    int rc = iems_bms_update_rack(&node->bms_cluster, rack_id, sn,
-                                  voltage_v, current_a, soc_pct, 100.0,
-                                  cell_v + 0.01, cell_v - 0.01,
-                                  max_temp_c, max_temp_c - 2.0, 0.1, 500.0);
+    int rc = iems_bms_update_rack(&node->bms_cluster, rack_id, sn, voltage_v, current_a, soc_pct,
+                                  100.0, cell_v + 0.01, cell_v - 0.01, max_temp_c, max_temp_c - 2.0,
+                                  0.1, 500.0);
     if (rc == 0) {
         iems_bms_evaluate_cluster_safety(&node->bms_cluster);
         if (node->hub) {
             pipe_msg_t msg;
-            pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_SOC, node->bms_cluster.sys_avg_soc_pct, uv_hrtime());
+            pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_SOC, node->bms_cluster.sys_avg_soc_pct,
+                                 uv_hrtime());
             (void)node->latest_value.write(node->latest_value.ctx, &msg);
             datahub_publish(node->hub, &msg);
-            pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_POWER, node->bms_cluster.sys_total_power_kw, uv_hrtime());
+            pipe_msg_init_scalar(&msg, IEMS_TAG_BATTERY_POWER, node->bms_cluster.sys_total_power_kw,
+                                 uv_hrtime());
             (void)node->latest_value.write(node->latest_value.ctx, &msg);
             datahub_publish(node->hub, &msg);
         }
@@ -740,8 +798,21 @@ int iems_node_set_write_enable(iems_node_t *node, bool enable) {
     return 0;
 }
 
+bool iems_node_write_enabled(const iems_node_t *node) {
+    return node ? node->write_enable : false;
+}
+
+double iems_node_max_pcs_power_kw(const iems_node_t *node) {
+    return node ? node->cfg.max_pcs_power_kw : 0.0;
+}
+
 int iems_node_get_pcs_command_stats(iems_node_t *node, iems_pcs_command_stats_t *out) {
     if (!node || !out) return -1;
     *out = node->pcs_cmd_stats;
+    out->verified_ok = atomic_load(&node->verified_ok);
+    out->verified_failed = atomic_load(&node->verified_failed);
+    out->verified_timeout = atomic_load(&node->verified_timeout);
+    out->last_verified_kw = atomic_load(&node->verified_kw);
+    out->last_verified_ts_ms = atomic_load(&node->verified_ts_ms);
     return 0;
 }

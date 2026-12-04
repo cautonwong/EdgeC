@@ -324,7 +324,84 @@ class IemsMqttTarget:
         return {"ok": not mismatches, "mismatches": mismatches, "first_divergence": first}
 
 
-TARGETS = {"mock": MockTarget, "edgec-modbus": EdgecModbusTarget, "iems-mqtt": IemsMqttTarget}
+class _SocHarnessTarget:
+    """Line-protocol C target: one SOC-keep tick in, one active decision out.
+
+    Trace v2 (W2-03) drives two real x86_64 binaries: the vendored iems_v3
+    strategy_sockeep.c translation units and the EdgeC iems_soc_keep module.
+    """
+
+    name = "soc-harness"
+    binary = None
+    emits_power = True
+
+    def __init__(self):
+        if not self.binary or not self.binary.is_file():
+            raise TargetError(
+                f"{self.binary} is missing; build the trace v2 targets with "
+                "tools/migration/parity/build_targets.sh"
+            )
+        self._proc = subprocess.Popen(
+            [str(self.binary)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+        )
+
+    def apply(self, record):
+        line = (
+            f"{record['t_ms']} {record['soc']} {record['enable']} "
+            f"{record['active_soc']} {record['margin']} {record['charge']} "
+            f"{record['max_charge']} {record['strategy_type']}\n"
+        )
+        self._proc.stdin.write(line)
+        self._proc.stdin.flush()
+        reply = self._proc.stdout.readline()
+        if not reply:
+            raise TargetError(f"{self.name} harness exited mid-trace")
+        fields = reply.split()
+        if self.emits_power:
+            if len(fields) != 2:
+                raise TargetError(f"{self.name} emitted {reply!r}")
+            return [
+                {"t_ms": record["t_ms"], "active": int(fields[0]), "power_kw": float(fields[1])}
+            ]
+        if len(fields) != 1:
+            raise TargetError(f"{self.name} emitted {reply!r}")
+        return [{"t_ms": record["t_ms"], "active": int(fields[0])}]
+
+    def close(self):
+        proc = getattr(self, "_proc", None)
+        if proc is None:
+            return
+        self._proc = None
+        try:
+            proc.stdin.close()
+            proc.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            proc.kill()
+
+
+class IemsSocKeepTarget(_SocHarnessTarget):
+    name = "iems-soc-keep"
+    binary = BASE_DIR / "targets_bin" / "iems_soc_keep_target"
+
+
+class IemsV3SocTarget(_SocHarnessTarget):
+    name = "iems-v3-soc"
+    binary = BASE_DIR / "targets_bin" / "iems_v3_sockeep_harness"
+    emits_power = False
+
+
+TARGETS = {
+    "mock": MockTarget,
+    "edgec-modbus": EdgecModbusTarget,
+    "iems-mqtt": IemsMqttTarget,
+    "iems-soc-keep": IemsSocKeepTarget,
+    "iems-v3-soc": IemsV3SocTarget,
+}
 
 
 def _reject_constant(name):
@@ -613,6 +690,140 @@ def _run_cli(argv):
             return main(argv), stderr.getvalue()
     except SystemExit as exc:
         return exc.code, stderr.getvalue()
+
+
+TRACE_V2_VERSION = 2
+TRACE_V2_INPUT_FIELDS = (
+    "t_ms", "soc", "enable", "active_soc", "margin", "charge", "max_charge", "strategy_type"
+)
+
+
+def load_trace_v2(directory):
+    """Load the W2-03 trace v2 split: input.jsonl + expected.jsonl + noise.json."""
+    directory = Path(directory)
+    input_path = directory / "input.jsonl"
+    expected_path = directory / "expected.jsonl"
+    noise_path = directory / "noise.json"
+    for path in (input_path, expected_path, noise_path):
+        if not path.is_file():
+            raise TraceError(f"trace v2 is missing {path}")
+
+    def read_jsonl(path):
+        rows = []
+        with open(path, encoding="utf-8") as handle:
+            for lineno, line in enumerate(handle, 1):
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError as exc:
+                    raise TraceError(f"{path}:{lineno}: invalid JSON: {exc}") from exc
+                if not isinstance(row, dict):
+                    raise TraceError(f"{path}:{lineno}: record must be an object")
+                if row.get("v") != TRACE_V2_VERSION:
+                    raise TraceError(f"{path}:{lineno}: expected v={TRACE_V2_VERSION}")
+                rows.append(row)
+        return rows
+
+    inputs = read_jsonl(input_path)
+    expected_rows = read_jsonl(expected_path)
+    if not inputs:
+        raise TraceError(f"{input_path}: empty trace")
+    seen = set()
+    for index, row in enumerate(inputs):
+        for field in TRACE_V2_INPUT_FIELDS:
+            if field not in row:
+                raise TraceError(f"{input_path}: record {index} missing {field}")
+        key = row["t_ms"]
+        if key in seen:
+            raise TraceError(f"{input_path}: duplicate t_ms {key}")
+        seen.add(key)
+
+    expected = {}
+    for index, row in enumerate(expected_rows):
+        key = row.get("t_ms")
+        if key not in seen:
+            raise TraceError(f"{expected_path}: record {index} has unknown t_ms {key}")
+        if key in expected:
+            raise TraceError(f"{expected_path}: duplicate t_ms {key}")
+        expected[key] = row
+    missing_expected = seen - set(expected)
+    if missing_expected:
+        raise TraceError(f"{expected_path}: no expected record for t_ms {sorted(missing_expected)}")
+
+    try:
+        noise = json.loads(noise_path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise TraceError(f"{noise_path}: invalid JSON: {exc}") from exc
+    if not isinstance(noise, dict):
+        raise TraceError(f"{noise_path}: expected an object")
+    ignore = noise.get("ignore_fields", [])
+    tolerance = noise.get("tolerance", {})
+    if not isinstance(ignore, list) or not all(isinstance(item, str) for item in ignore):
+        raise TraceError(f"{noise_path}: ignore_fields must be a string array")
+    if not isinstance(tolerance, dict):
+        raise TraceError(f"{noise_path}: tolerance must be an object")
+    return inputs, expected, {"ignore_fields": set(ignore), "tolerance": tolerance}
+
+
+def _v2_explained(divergence, explained):
+    for entry in explained or []:
+        if entry.get("t_ms") == divergence["t_ms"] and entry.get("field") == divergence["field"]:
+            return entry.get("reason", "explained")
+    return None
+
+
+def run_replay_v2(directory, target, explained=None):
+    inputs, expected, noise = load_trace_v2(directory)
+    divergences = []
+    for record in inputs:
+        observed = target.apply(record)
+        got = observed[0] if observed else {}
+        want = expected[record["t_ms"]]
+        for field, want_value in want.items():
+            if field in ("v", "t_ms") or field in noise["ignore_fields"]:
+                continue
+            if field not in got:
+                divergences.append(
+                    {
+                        "t_ms": record["t_ms"],
+                        "field": field,
+                        "expected": want_value,
+                        "observed": None,
+                    }
+                )
+                continue
+            got_value = got[field]
+            tol = noise["tolerance"].get(field)
+            equal = got_value == want_value
+            if isinstance(want_value, (int, float)) and isinstance(got_value, (int, float)):
+                equal = abs(float(got_value) - float(want_value)) <= float(tol or 0.0)
+            if not equal:
+                divergences.append(
+                    {
+                        "t_ms": record["t_ms"],
+                        "field": field,
+                        "expected": want_value,
+                        "observed": got_value,
+                    }
+                )
+    for divergence in divergences:
+        divergence["explained"] = _v2_explained(divergence, explained)
+    unexplained = [item for item in divergences if not item["explained"]]
+    report = {
+        "trace_version": TRACE_V2_VERSION,
+        "trace_dir": str(directory),
+        "target": getattr(target, "name", target.__class__.__name__),
+        "expected_records": len(expected),
+        "actual_records": len(inputs),
+        "divergences": divergences,
+        "divergence_count": len(divergences),
+        "unexplained": len(unexplained),
+        "ok": not unexplained,
+    }
+    if divergences:
+        report["first_divergence"] = divergences[0]
+    return report
 
 
 class _CorruptingTarget(MockTarget):
@@ -1355,10 +1566,51 @@ def main(argv=None):
         help="expected SHA256 of the raw trace file; abort before replay if it does not match",
     )
 
+    replay_v2 = subparsers.add_parser(
+        "replay-v2", help="replay a trace v2 split (input/expected/noise) through a target"
+    )
+    replay_v2.add_argument("--trace-v2", required=True, type=Path, dest="trace_v2")
+    replay_v2.add_argument("--target", choices=sorted(TARGETS), required=True)
+    replay_v2.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    replay_v2.add_argument(
+        "--explained",
+        type=Path,
+        help="JSON list of {t_ms, field, reason} for intentional v3 divergences",
+    )
+
     args = parser.parse_args(argv)
     try:
         if args.command == "selftest":
             return _cmd_selftest()
+
+        if args.command == "replay-v2":
+            explained = None
+            if args.explained is not None:
+                try:
+                    explained = json.loads(args.explained.read_text(encoding="utf-8"))
+                except ValueError as exc:
+                    raise TraceError(f"{args.explained}: invalid JSON: {exc}") from exc
+                if not isinstance(explained, list):
+                    raise TraceError(f"{args.explained}: expected a JSON list")
+            target = TARGETS[args.target]()
+            try:
+                report = run_replay_v2(args.trace_v2, target, explained)
+            finally:
+                close = getattr(target, "close", None)
+                if close:
+                    close()
+            write_report(report, args.report)
+            print(
+                f"trace_v2={args.trace_v2} target={args.target}"
+                f" expected={report['expected_records']}"
+                f" divergences={report['divergence_count']}"
+                f" unexplained={report['unexplained']} report={args.report}"
+            )
+            if report["ok"]:
+                print("OK: trace v2 has no unexplained divergence")
+                return 0
+            print(f"DIFF: first unexplained divergence {report['first_divergence']}")
+            return 1
 
         if args.trace_sha256 is not None:
             _verify_trace_sha256(args.trace, args.trace_sha256)

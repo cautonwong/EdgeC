@@ -165,6 +165,11 @@
       "from_layer": "infra",
       "to_layer": "domain",
       "reason": "infra implements consumer-owned domain ports (relay/DO) per Dependency Inversion."
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "domain",
+      "reason": "W2-03 trace v2 parity harnesses (tools/migration/parity) link the pure domain/iems_ess SOC modules to replay v3 traces; test-only tooling, not a product dependency."
     }
   ],
   "allowed_component_edges": [

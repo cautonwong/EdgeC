@@ -20,6 +20,7 @@
 #include <stdint.h>
 
 #include "iems_bess_ports.h"
+#include "iems_soc_policy.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -96,7 +97,7 @@ typedef enum {
 #define IEMS_BESS_SITE_FAULT_WATCHDOG (1u << 4)
 
 typedef struct {
-    double min, min_back, max_back, max; /* 0<=min<min_back<=max_back<max<=100 */
+    double min, min_back, max_back, max; /* 0<=min<=min_back<=max_back<=max<=100, min<max */
 } iems_bess_soc_window_t;
 
 typedef struct {
@@ -145,8 +146,7 @@ typedef struct {
 
 /* Returns NULL on any invalid config or missing port function; never leaves a
  * half-initialized instance. The same storage may be reused after destroy. */
-iems_bess_t *iems_bess_create_in(iems_bess_storage_t *storage,
-                                 const iems_bess_config_t *cfg,
+iems_bess_t *iems_bess_create_in(iems_bess_storage_t *storage, const iems_bess_config_t *cfg,
                                  iems_bess_ports_t ports);
 
 /* Idempotent; NULL-safe; does not free caller storage. */
@@ -160,17 +160,16 @@ void iems_bess_destroy(iems_bess_t *bess);
  * without touching any port. An older request_id returns STALE_REQUEST; the
  * same id with a different value returns INVALID. On INVALID/STALE_REQUEST
  * *out is left untouched. */
-int iems_bess_request_power(iems_bess_t *bess, double requested_kw,
-                            uint64_t request_id, iems_bess_result_t *out);
+int iems_bess_request_power(iems_bess_t *bess, double requested_kw, uint64_t request_id,
+                            iems_bess_result_t *out);
 
 /* Re-collects snapshots and re-applies the last applied power command (0 when
  * none). Does not change the idempotency cache. */
 int iems_bess_tick(iems_bess_t *bess, iems_bess_result_t *out);
 
-int iems_bess_set_onoff(iems_bess_t *bess, bool on, uint64_t request_id,
-                        iems_bess_result_t *out);
-int iems_bess_set_connect(iems_bess_t *bess, bool grid_connected,
-                          uint64_t request_id, iems_bess_result_t *out);
+int iems_bess_set_onoff(iems_bess_t *bess, bool on, uint64_t request_id, iems_bess_result_t *out);
+int iems_bess_set_connect(iems_bess_t *bess, bool grid_connected, uint64_t request_id,
+                          iems_bess_result_t *out);
 
 /* Latches a site trip and pushes zero to every cabinet on the 0->1 transition.
  * Clearing the mask does not clear the latch. */
@@ -184,8 +183,16 @@ int iems_bess_reset_faults(iems_bess_t *bess, uint8_t cabinet_id);
 int iems_bess_reset_site_faults(iems_bess_t *bess);
 
 int iems_bess_set_soc_window(iems_bess_t *bess, const iems_bess_soc_window_t *w);
-int iems_bess_set_low_soc(iems_bess_t *bess, bool enable,
-                          double threshold_pct, double power_kw);
+
+/**
+ * @brief W2-03: derive the aggregate SOC window from the one site policy.
+ *
+ * hard_min -> min, soft_min -> min_back, soft_max -> max_back, hard_max -> max.
+ * Returns IEMS_BESS_INVALID when the policy is invalid or the derived window
+ * violates the ordered window contract; the stored window then stays unchanged.
+ */
+int iems_bess_apply_soc_policy(iems_bess_t *bess, const iems_soc_policy_t *policy);
+int iems_bess_set_low_soc(iems_bess_t *bess, bool enable, double threshold_pct, double power_kw);
 
 /* Copies the most recent result; returns IEMS_BESS_INVALID when there is none. */
 int iems_bess_get_last_result(const iems_bess_t *bess, iems_bess_result_t *out);

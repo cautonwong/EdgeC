@@ -17,24 +17,34 @@
 
 /* ==================== TCP 监听 ==================== */
 
-/* 链路错误只标记过期并停读：回调仍在句柄的读路径里，这里 destroy 会踩到自己。
- * 接管或 close 时再销毁；旧句柄的迟到事件按 active_io 过滤掉。 */
+/* 链路错误只标记该会话过期并停读：回调仍在句柄的读路径里，这里 destroy 会
+ * 踩到自己。槽位回收或 close 时再销毁。 */
 static void _on_client_link_event(io_handle_t *h, io_event_t evt, void *user_data) {
-    iems_north_iec104_t *l = (iems_north_iec104_t *)user_data;
-    if (!l || evt != IO_EVENT_ERROR) return;
-    if (l->active_io != h) return;
-    l->active_stale = true;
+    iems_iec104_link_t *link = (iems_iec104_link_t *)user_data;
+    if (!link || evt != IO_EVENT_ERROR) return;
+    if (link->io != h) return;
+    link->stale = true;
     io_handle_enable_read(h, false);
 }
 
 /* 驱动 t1 超时经从站端口调到这里：shutdown 让 io_executor 读路径收 EOF，
- * link_cb 随后把链路标成 stale。ctx 是监听器内嵌的 src，用来反推监听器。 */
+ * link_cb 随后把链路标成 stale。ctx 是 link 内嵌的 src（src 是首成员）。 */
 static int _iec104_close_link(void *ctx) {
     if (!ctx) return -1;
-    iems_north_iec104_t *l =
-        (iems_north_iec104_t *)((char *)ctx - offsetof(iems_north_iec104_t, src));
-    if (l->active_fd < 0) return -1;
-    return shutdown(l->active_fd, SHUT_RDWR) == 0 ? 0 : -1;
+    iems_iec104_link_t *link = (iems_iec104_link_t *)ctx;
+    if (link->fd < 0) return -1;
+    return shutdown(link->fd, SHUT_RDWR) == 0 ? 0 : -1;
+}
+
+static iems_iec104_link_t *_claim_link(iems_north_iec104_t *l) {
+    iems_iec104_link_t *stale_link = NULL;
+    for (size_t i = 0; i < IEMS_IEC104_MAX_SESSIONS; i++) {
+        iems_iec104_link_t *link = &l->links[i];
+        if (!link->bus_ready) continue;
+        if (!link->io) return link;
+        if (link->stale && !stale_link) stale_link = link;
+    }
+    return stale_link;
 }
 
 static void _on_iec104_connect(uv_stream_t *server, int status) {
@@ -50,9 +60,10 @@ static void _on_iec104_connect(uv_stream_t *server, int status) {
         return;
     }
 
-    /* 单客户端：活动链路还活着就拒绝第二路，避免覆盖引擎的 priv->io */
-    if (l->active_io && !l->active_stale) {
-        LOG_WARN(LOG_CAT_NB, "IEC104: 第二路客户端被拒绝（单客户端模式）");
+    iems_iec104_link_t *link = _claim_link(l);
+    if (!link) {
+        LOG_WARN(LOG_CAT_NB, "IEC104: all %d APCI sessions busy; client rejected",
+                 IEMS_IEC104_MAX_SESSIONS);
         uv_close((uv_handle_t *)client, (uv_close_cb)free);
         return;
     }
@@ -67,38 +78,58 @@ static void _on_iec104_connect(uv_stream_t *server, int status) {
                 io_executor_create_from_fd(server->loop, new_fd, datahub_get_io_pool(l->hub));
             if (!h) {
                 close(new_fd);
-            } else if (bus_orchestrator_attach_io(l->orch, l->bus_id, h) != 0) {
+            } else if (bus_orchestrator_attach_io(l->orch, link->bus_id, h) != 0) {
                 io_handle_destroy(h);
             } else {
-                io_handle_set_link_cb(h, _on_client_link_event, l);
-                /* 先 attach 新句柄（引擎已改指新句柄），再换 active_io，最后销毁旧的：
-                 * 反过来会留下悬垂的活动句柄 */
-                io_handle_t *old = l->active_io;
-                l->active_io = h;
-                l->active_fd = new_fd;
-                l->active_stale = false;
+                io_handle_set_link_cb(h, _on_client_link_event, link);
+                /* 先 attach 新句柄（引擎已改指新句柄），再换槽位，最后销毁旧的：
+                 * 反过来会留下悬垂的槽位句柄。attach 已复位该 bus 的 APCI 会话。 */
+                io_handle_t *old = link->io;
+                link->io = h;
+                link->fd = new_fd;
+                link->stale = false;
                 if (old) io_handle_destroy(old);
+                LOG_INFO(LOG_CAT_NB, "IEC104: client attached to isolated session bus %d",
+                         link->bus_id);
             }
         }
     }
     uv_close((uv_handle_t *)client, (uv_close_cb)free);
 }
 
+static int _setup_link(iems_north_iec104_t *l, iems_iec104_link_t *link, int bus_id,
+                       const edge_slave_source_ops_t *ops, const iems_iec104_source_ctx_t *base) {
+    if (!l || !link || bus_id < 0) return -1;
+    link->src = *base;
+    link->src.north_bus_id = bus_id;
+    link->bus_id = bus_id;
+    link->fd = -1;
+    if (bus_orchestrator_setup_slave(l->orch, bus_id, "IEC104", 1) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS-INIT: IEC104 slave bus %d setup failed", bus_id);
+        return -1;
+    }
+    edge_slave_source_ops_t link_ops = *ops;
+    link_ops.close_link = _iec104_close_link;
+    bus_orchestrator_set_slave_source(l->orch, bus_id, &link_ops, &link->src);
+    link->bus_ready = true;
+    return 0;
+}
+
 int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *hub,
-                           const edge_latest_value_port_t *latest_value,
-                           bus_orchestrator_t *orch, iems_node_t *node, sqlite_svc_t *db,
-                           const char *host, int port) {
+                           const edge_latest_value_port_t *latest_value, bus_orchestrator_t *orch,
+                           iems_node_t *node, sqlite_svc_t *db, const char *host, int port) {
     if (!l || !loop || !hub || !orch || !node) return -1;
     memset(l, 0, sizeof(*l));
     l->hub = hub;
     l->orch = orch;
     l->bus_id = -1;
-    l->active_fd = -1;
-    l->src = (iems_iec104_source_ctx_t){.hub = hub,
-                                        .latest_value = latest_value ? *latest_value : (edge_latest_value_port_t){0},
-                                        .node = node,
-                                        .db = db,
-                                        .north_bus_id = -1};
+    for (size_t i = 0; i < IEMS_IEC104_MAX_SESSIONS; i++) l->links[i].fd = -1;
+    l->src = (iems_iec104_source_ctx_t){
+        .hub = hub,
+        .latest_value = latest_value ? *latest_value : (edge_latest_value_port_t){0},
+        .node = node,
+        .db = db,
+        .north_bus_id = -1};
 
     uint32_t conn_count = 0;
     const edge_connectivity_t *conns = iems_get_connectivity(&conn_count);
@@ -113,29 +144,35 @@ int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *h
             LOG_ERROR(LOG_CAT_CORE, "IEMS-INIT: IEC104 northbound bus id %d out of range", c->id);
             return -1;
         }
-        if (bus_orchestrator_setup_slave(orch, c->id, "IEC104", 1) != 0) {
-            LOG_ERROR(LOG_CAT_CORE, "IEMS-INIT: IEC104 northbound bus %d setup failed", c->id);
-            return -1;
-        }
-        /* 基端口来自产品适配器；这里只补协议定时器需要的断链能力。
-         * session_manager_set_slave_source 按值拷贝，栈上合成即可。 */
-        edge_slave_source_ops_t ops = *iems_north_iec104_source_ops();
-        ops.close_link = _iec104_close_link;
-        bus_orchestrator_set_slave_source(orch, c->id, &ops, &l->src);
-        if (l->bus_id >= 0) {
+        if (l->bus_id < 0) {
+            if (_setup_link(l, &l->links[0], c->id, iems_north_iec104_source_ops(), &l->src) != 0) {
+                return -1;
+            }
+            l->bus_id = c->id;
+            l->src = l->links[0].src;
+        } else {
             LOG_WARN(LOG_CAT_CORE,
                      "IEMS-INIT: IEC104 northbound bus %d shares port with bus %d; "
                      "only the first one listens on TCP",
                      c->id, l->bus_id);
-            continue;
         }
-        l->bus_id = c->id;
-        l->src.north_bus_id = c->id;
     }
 
     if (l->bus_id < 0) {
         LOG_WARN(LOG_CAT_CORE, "IEMS-INIT: contract table has no IEC104 NORTHBOUND entry");
         return 0;
+    }
+
+    /* W2-03: reserve isolated buses for the concurrent sessions. A bus that
+     * cannot be registered is skipped; the primary session still works. */
+    const edge_slave_source_ops_t *ops = iems_north_iec104_source_ops();
+    for (size_t i = 1; i < IEMS_IEC104_MAX_SESSIONS; i++) {
+        int bus_id = IEMS_IEC104_AUX_BUS_BASE + (int)i - 1;
+        if (_setup_link(l, &l->links[i], bus_id, ops, &l->src) != 0) {
+            LOG_WARN(LOG_CAT_CORE,
+                     "IEMS-INIT: IEC104 concurrent session bus %d unavailable; capacity reduced",
+                     bus_id);
+        }
     }
 
     if (!host || !host[0]) host = "0.0.0.0";
@@ -164,19 +201,21 @@ int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *h
         bound.ss_family == AF_INET) {
         l->port = ntohs(((struct sockaddr_in *)&bound)->sin_port);
     }
-    LOG_INFO(LOG_CAT_CORE, "IEMS-INIT: IEC104 northbound LISTENING at %s:%d (bus %d)", host,
-             l->port, l->bus_id);
+    LOG_INFO(LOG_CAT_CORE,
+             "IEMS-INIT: IEC104 northbound LISTENING at %s:%d (bus %d, %d isolated sessions)", host,
+             l->port, l->bus_id, IEMS_IEC104_MAX_SESSIONS);
     return 0;
 }
 
 void iems_north_iec104_close(iems_north_iec104_t *l) {
     if (!l) return;
-    /* uv_run 之前销毁活动句柄；置空保证重复 close 幂等 */
-    if (l->active_io) {
-        io_handle_destroy(l->active_io);
-        l->active_io = NULL;
-        l->active_fd = -1;
-        l->active_stale = false;
+    for (size_t i = 0; i < IEMS_IEC104_MAX_SESSIONS; i++) {
+        iems_iec104_link_t *link = &l->links[i];
+        if (!link->io) continue;
+        io_handle_destroy(link->io);
+        link->io = NULL;
+        link->fd = -1;
+        link->stale = false;
     }
     if (!l->srv) return;
     if (!uv_is_closing((uv_handle_t *)l->srv)) {

@@ -84,13 +84,15 @@ D-43 已由 W2-02 收口：对象表/ACL/白名单不再手写，由 `hx schema`
 | 优先级解析器 | `targets/iems/app/iems_strategy_priority.c:48-55` | 仅测试 |
 | 告警状态、调试工具、用户配置 | `iems_alarm_state.c`、`iems_alarm_registry.c`、`iems_commissioning_tool.c`、`iems_lc_user_cfg.c` | 未接线 |
 
-### 控制链路是观察态
+### 控制链路（W2-03 已闭合，默认写关闭）
 
-策略宿主在 `targets/iems/app/iems_app.c:313-344` 装配，在 `targets/iems/app/iems_app_lifecycle.c:45-71` 周期运行。输出只写日志（`:67`）。策略侧没有调用 `iems_node_apply_pcs_command`。
+策略宿主在 `targets/iems/app/iems_app.c` 装配，在 `targets/iems/app/iems_app_lifecycle.c` 周期运行；通过的 beat 经 `iems_control_loop_apply`（`targets/iems/app/iems_control_loop.c`）进入 `iems_bess_aggregate`，其 PCS 端口按 `poll_tasks/inventory` 解析的从站路由调用 `iems_node_apply_pcs_command`（8005 唯一 sink）。控制的成功只认执行端口完成回调的 verified 计数（`iems_pcs_command_stats_t.verified_ok`），提交 rc 只表示入队。
 
-写总开关 `write_enable` 默认 false（`targets/iems/app/iems_node.c:35`），setter 在 `:605`，产品代码没有调用者。只有 SAFETY 类命令可以写（`:454`、`:534-548`）。
+写总开关 `write_enable` 默认 false（`targets/iems/app/iems_node.c`）。组合根只在 schema 校验的 `system_cfg.json`（`targets/iems/app/iems_site_config.c`）`pcs_write_enable=true` 且看门狗/消防健康时打开；每个 observe beat 重新评估（`iems_control_loop_gate_open`）。SAFETY 类命令绕过开关，但仍走同一 sink 与解析后的安全路由。
 
-这意味着当前 IEMS 的策略、BESS、PV、EV 代码不会真正指挥 PCS。代码与测试都在，产品运行路径没有闭合。这是 D-44。
+消防有效 trip 立即调用 `iems_node_emergency_trip`：锁存进程级 trip、关闭写闸、经 SAFETY 源下发 verified 0 并写 `[IEMS-AUDIT]`；策略/北向 PCS 命令无条件被拒。
+
+SOC 限制只有一个事实源 `domain/iems_ess/include/iems_soc_policy.h`；node 夹、BESS 窗口、stream 参数默认与 SOC-keep 阈值都从它派生。
 
 ### 安全与实时性缺口
 
@@ -147,7 +149,7 @@ SOC 限制出现在四个地方：
 | 编号 | 问题 | 证据 |
 |---|---|---|
 | D-43 | 已修复（2026-12-01）：698 三张表仍手写，由声明头与守卫校验为同一真相 | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`；`dcu_698_param.h:24`；`tests/test_dcu_698_object_model.c:110`；`tests/test_dcu_698_appconn.c:41`；`ci/scripts/check_dcu_698_registry.py`（W2-02 起由声明式注册表取代计数头）；`docs/evidence/DCU-D-43/` |
-| D-44 | 产品域部分未接线或演示态；不变量有多个真相源 | DCU 线损、负荷控制与电能质量仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、BESS 未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合 |
+| D-44 | IEMS 路径已由 W2-03 闭合（策略→BESS 聚合→8005 sink→解析路由→verified 回执；写闸由 schema 校验站点配置+健康门控；SOC 单一策略源）；DCU 线损、负荷控制与电能质量仍有仅测试项，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04 | `targets/iems/app/iems_control_loop.c`；`domain/iems_ess/include/iems_soc_policy.h`；`targets/iems/app/iems_site_config.c`；`docs/evidence/IEMS-R1/` |
 | D-08 | 两套测点映射与 `idx = tag_id` 回退 | `targets/dcu/app/dcu_router.c:14-37`；`iems_driver_adapter.c:425-432`；`datahub_shm.c:284-289` |
 | D-41 | SnF 只有 IEMS | `targets/iems/app/iems_app.c:251-253`；`dcu_north_adapter.c:175` |
 | D-45 | 两个组合根与过重 `main` | `targets/dcu/app/main.c:122-211`；`targets/iems/app/iems_app.c:390-589` |

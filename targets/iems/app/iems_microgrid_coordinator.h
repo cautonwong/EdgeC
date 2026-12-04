@@ -15,6 +15,7 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 
+#include "iems_soc_policy.h"
 #include "iems_strategy_group.h"
 #include "iems_tou_demand.h"
 
@@ -73,21 +74,20 @@ typedef struct {
     uint32_t demand_window_samples;
     double demand_15min_avg_kw;
 
-    // SOC 全局边界 (放电下限, 充电上限), 用 iems_coordinator_set_soc_bounds 写入
-    double soc_min_pct;
-    double soc_max_pct;
+    // W2-03: the one authoritative SOC policy (hard/soft band + keep target).
+    iems_soc_policy_t soc_policy;
 
     iems_td_state_t td_state;  // iems_td_evaluate 的跨拍状态
 
     // 输出调度指令
-    double target_pcs_power_kw;     // 建议下发 PCS 功率 (正放负充, kW)
-    double target_pcs_q_kvar;       // 建议下发 PCS 无功 (kvar), 仅 Q 位存在时写入
-    double target_pv_limit_kw;      // 建议下发光伏出力限额 (kW)
-    double target_ev_limit_kw;      // 建议下发 EV 容量限额 (kW), 仅 EV 位存在时有效
-    bool has_ev_limit;              // target_ev_limit_kw 是否为本拍 EV 位给出的值
+    double target_pcs_power_kw;  // 建议下发 PCS 功率 (正放负充, kW)
+    double target_pcs_q_kvar;    // 建议下发 PCS 无功 (kvar), 仅 Q 位存在时写入
+    double target_pv_limit_kw;   // 建议下发光伏出力限额 (kW)
+    double target_ev_limit_kw;   // 建议下发 EV 容量限额 (kW), 仅 EV 位存在时有效
+    bool has_ev_limit;           // target_ev_limit_kw 是否为本拍 EV 位给出的值
     iems_strategy_result_t last_group_result;  // 最近一次 group_step 的返回码
-    bool is_anti_reverse_active;    // 是否触发防逆流调节
-    bool is_demand_shaving_active;  // 是否触发需量削峰
+    bool is_anti_reverse_active;               // 是否触发防逆流调节
+    bool is_demand_shaving_active;             // 是否触发需量削峰
 } iems_microgrid_coordinator_t;
 
 /**
@@ -119,12 +119,12 @@ typedef struct {
     double grid_pf;
     /* 电网表视在功率 (kVA): 与 q/pf 同一电网表采样, EV 过载判断的唯一来源 */
     double grid_s_kva;
-    bool grid_online;   /* 0/1; 零值 false 是离线, 不是"未提供" */
-    bool all_online;    /* 0/1; 全部在线; 零值 false 是离线, 不是"未提供" */
+    bool grid_online;    /* 0/1; 零值 false 是离线, 不是"未提供" */
+    bool all_online;     /* 0/1; 全部在线; 零值 false 是离线, 不是"未提供" */
     bool any_pcs_online; /* 0/1; 至少一台 PCS 可用 (PF FAULT 恢复只看它) */
-    uint64_t now_ms;    /* cfg != NULL 时必须 > 0 */
-    const iems_strategy_config_t *cfg;  /* NULL -> in.cfg = NULL */
-    const iems_strategy_group_t *group; /* NULL -> 协调器两槽 */
+    uint64_t now_ms;     /* cfg != NULL 时必须 > 0 */
+    const iems_strategy_config_t* cfg;  /* NULL -> in.cfg = NULL */
+    const iems_strategy_group_t* group; /* NULL -> 协调器两槽 */
 } iems_coordinator_cycle_port_t;
 
 /* 零值端口表示离线; 起步用它再填 cfg/now/grid/group. */
@@ -177,6 +177,20 @@ int iems_coordinator_get_soc_bounds(const iems_microgrid_coordinator_t* coord, d
                                     double* max);
 
 /**
+ * @brief 写入整份 SOC 策略 (W2-03 唯一事实源)
+ * @return 0 写入; -1 当 coord/policy 为 NULL 或 iems_soc_policy_valid 拒绝, 字段不变
+ */
+int iems_coordinator_set_soc_policy(iems_microgrid_coordinator_t* coord,
+                                    const iems_soc_policy_t* policy);
+
+/**
+ * @brief 读取整份 SOC 策略
+ * @return 0 写入; -1 当 coord/out 为 NULL, 不写输出
+ */
+int iems_coordinator_get_soc_policy(const iems_microgrid_coordinator_t* coord,
+                                    iems_soc_policy_t* out);
+
+/**
  * @brief 写入站点功率包络 (唯一校验点)
  * @return 0 写入五个字段; -1 当 coord/in 为 NULL、transformer <= 0、任一值非有限或
  *         为负, 五个字段都不变
@@ -199,8 +213,7 @@ int iems_coordinator_get_power_envelope(const iems_microgrid_coordinator_t* coor
 int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord, double p_grid,
                                             double p_pv, double p_load, double p_ev,
                                             double battery_soc, uint8_t current_hour,
-                                            uint8_t current_minute,
-                                            const iems_td_period_t* periods,
+                                            uint8_t current_minute, const iems_td_period_t* periods,
                                             size_t period_count);
 
 /**
@@ -209,15 +222,17 @@ int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord,
  *
  * port == NULL 时与 iems_coordinator_evaluate_cycle_periods 完全同行为.
  * port != NULL 时: clock.ts_ms = now_ms, grid.q_kvar/s_kva/pf/online,
- * system.all_online/any_pcs_online 与 in.cfg 取自端口; consumer_ctx 恒为协调器自建的 period 表上下文.
- * port->cfg != NULL && port->now_ms == 0 返回 -1, 不写 coord、不调 group.
- * 每拍至多一次 group_step; apply_group 按位采用 P/PV/Q/EV, 旧入口忽略其返回值.
+ * system.all_online/any_pcs_online 与 in.cfg 取自端口; consumer_ctx 恒为协调器自建的 period
+ * 表上下文. port->cfg != NULL && port->now_ms == 0 返回 -1, 不写 coord、不调 group. 每拍至多一次
+ * group_step; apply_group 按位采用 P/PV/Q/EV, 旧入口忽略其返回值.
  */
-int iems_coordinator_evaluate_cycle_periods_port(
-    iems_microgrid_coordinator_t* coord, double p_grid, double p_pv, double p_load, double p_ev,
-    double battery_soc, uint8_t current_hour, uint8_t current_minute,
-    const iems_td_period_t* periods, size_t period_count,
-    const iems_coordinator_cycle_port_t* port);
+int iems_coordinator_evaluate_cycle_periods_port(iems_microgrid_coordinator_t* coord, double p_grid,
+                                                 double p_pv, double p_load, double p_ev,
+                                                 double battery_soc, uint8_t current_hour,
+                                                 uint8_t current_minute,
+                                                 const iems_td_period_t* periods,
+                                                 size_t period_count,
+                                                 const iems_coordinator_cycle_port_t* port);
 
 /**
  * @brief 重置防逆流 PID 积分与历史状态

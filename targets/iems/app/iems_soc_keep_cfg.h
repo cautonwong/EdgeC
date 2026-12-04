@@ -27,6 +27,7 @@
 #include <stdbool.h>
 
 #include "iems_pcs_settings.h"
+#include "iems_soc_policy.h"
 #include "iems_strategy_port.h"
 
 #ifdef __cplusplus
@@ -53,6 +54,19 @@ typedef enum {
  */
 iems_soc_cfg_status_t iems_soc_keep_cfg_apply(const iems_ems_settings_t *ems, bool ems_present,
                                               iems_strategy_config_t *cfg);
+
+/**
+ * @brief W2-03: map EMS enable/charge into cfg, thresholds from the site policy.
+ *
+ * A valid policy overrides the v3 SocKeepActiveSOC/SocKeepMargin pair with
+ * iems_soc_policy_keep_thresholds() so SOC-keep cannot keep a second limit
+ * source. A NULL/invalid policy falls back to the legacy resolver (v3 parity
+ * callers and fixtures).
+ */
+iems_soc_cfg_status_t iems_soc_keep_cfg_apply_policy(const iems_ems_settings_t *ems,
+                                                     bool ems_present,
+                                                     const iems_soc_policy_t *policy,
+                                                     iems_strategy_config_t *cfg);
 
 #ifdef __cplusplus
 }

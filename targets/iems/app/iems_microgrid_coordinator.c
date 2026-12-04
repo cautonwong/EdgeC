@@ -4,11 +4,12 @@
  */
 
 #include "iems_microgrid_coordinator.h"
-#include "iems_coordinator_strategies.h"
-#include "iems_tou_demand.h"
 
 #include <math.h>
 #include <string.h>
+
+#include "iems_coordinator_strategies.h"
+#include "iems_tou_demand.h"
 
 void iems_coordinator_init(iems_microgrid_coordinator_t* coord, double transformer_kva,
                            double demand_limit_kw) {
@@ -20,8 +21,8 @@ void iems_coordinator_init(iems_microgrid_coordinator_t* coord, double transform
     coord->anti_reverse_deadband_kw = 5.0;  // 5kW 安全防倒送裕度
     coord->pcs_charge_max_kw = coord->transformer_capacity_kva;
     coord->pcs_discharge_max_kw = coord->transformer_capacity_kva;
-    coord->soc_min_pct = 10.0;
-    coord->soc_max_pct = 95.0;
+    coord->soc_policy = (iems_soc_policy_t){0};
+    iems_soc_policy_default(&coord->soc_policy);
 
     // 默认 PID 参数 (针对 100ms 快速闭环)
     coord->pid_kp = 1.0;
@@ -39,16 +40,44 @@ int iems_coordinator_set_soc_bounds(iems_microgrid_coordinator_t* coord, double 
     if (!coord) return -1;
     if (!isfinite(min) || !isfinite(max)) return -1;
     if (min < 0.0 || max > 100.0 || min >= max) return -1;
-    coord->soc_min_pct = min;
-    coord->soc_max_pct = max;
+    iems_soc_policy_t next = coord->soc_policy;
+    /* v3 configs may carry 0/100 (jsonct default). An out-of-hard-band edge is
+     * clamped to the policy soft default instead of aborting boot; an in-band
+     * edge (including one that touches a hard limit) is kept. Deliberate and
+     * recorded in V3-DIVERGENCES.md. */
+    iems_soc_policy_t defaults;
+    iems_soc_policy_default(&defaults);
+    next.soft_min_pct = min < next.hard_min_pct ? defaults.soft_min_pct : min;
+    next.soft_max_pct = max > next.hard_max_pct ? defaults.soft_max_pct : max;
+    if (next.soft_min_pct >= next.soft_max_pct) return -1;
+    /* The keep target must stay inside the site band; narrow it with the band. */
+    if (next.keep_target_pct < next.soft_min_pct) next.keep_target_pct = next.soft_min_pct;
+    if (next.keep_target_pct > next.soft_max_pct) next.keep_target_pct = next.soft_max_pct;
+    /* A site band that leaves the policy's hard limits is refused whole. */
+    if (!iems_soc_policy_valid(&next)) return -1;
+    coord->soc_policy = next;
     return 0;
 }
 
 int iems_coordinator_get_soc_bounds(const iems_microgrid_coordinator_t* coord, double* min,
                                     double* max) {
     if (!coord || !min || !max) return -1;
-    *min = coord->soc_min_pct;
-    *max = coord->soc_max_pct;
+    *min = coord->soc_policy.soft_min_pct;
+    *max = coord->soc_policy.soft_max_pct;
+    return 0;
+}
+
+int iems_coordinator_set_soc_policy(iems_microgrid_coordinator_t* coord,
+                                    const iems_soc_policy_t* policy) {
+    if (!coord || !policy || !iems_soc_policy_valid(policy)) return -1;
+    coord->soc_policy = *policy;
+    return 0;
+}
+
+int iems_coordinator_get_soc_policy(const iems_microgrid_coordinator_t* coord,
+                                    iems_soc_policy_t* out) {
+    if (!coord || !out) return -1;
+    *out = coord->soc_policy;
     return 0;
 }
 
@@ -118,7 +147,8 @@ void iems_coordinator_setup_default_tou(iems_tou_planner_t* planner) {
 /* Planner slots are minute [start, end) and the sign carries the direction.
  * A non-zero start == end period would mean the whole day to the module,
  * while it never matched in minute terms, so zero-length slots are dropped. */
-static size_t planner_to_periods(const iems_tou_planner_t* planner, iems_td_period_t* periods) {
+static size_t planner_to_periods(const iems_microgrid_coordinator_t* coord,
+                                 const iems_tou_planner_t* planner, iems_td_period_t* periods) {
     size_t count = 0;
     size_t slots = planner->slot_count;
     if (slots > IEMS_MAX_SCHEDULE_SLOTS) slots = IEMS_MAX_SCHEDULE_SLOTS;
@@ -132,8 +162,8 @@ static size_t planner_to_periods(const iems_tou_planner_t* planner, iems_td_peri
         periods[count++] = (iems_td_period_t){.start_sec = start_sec,
                                               .end_sec = end_sec,
                                               .target_power_kw = slot->target_power_kw,
-                                              .soc_min_pct = 0.0,
-                                              .soc_max_pct = 100.0,
+                                              .soc_min_pct = coord->soc_policy.soft_min_pct,
+                                              .soc_max_pct = coord->soc_policy.soft_max_pct,
                                               .price_class = IEMS_TD_PRICE_NONE};
     }
     return count;
@@ -148,7 +178,7 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
     iems_td_period_t periods[IEMS_MAX_SCHEDULE_SLOTS];
     size_t period_count = 0;
     if (planner && planner->is_schedule_enabled) {
-        period_count = planner_to_periods(planner, periods);
+        period_count = planner_to_periods(coord, planner, periods);
     }
     return iems_coordinator_evaluate_cycle_periods(coord, p_grid, p_pv, p_load, p_ev, battery_soc,
                                                    current_hour, current_minute, periods,
@@ -158,19 +188,20 @@ int iems_coordinator_evaluate_cycle(iems_microgrid_coordinator_t* coord, double 
 int iems_coordinator_evaluate_cycle_periods(iems_microgrid_coordinator_t* coord, double p_grid,
                                             double p_pv, double p_load, double p_ev,
                                             double battery_soc, uint8_t current_hour,
-                                            uint8_t current_minute,
-                                            const iems_td_period_t* periods,
+                                            uint8_t current_minute, const iems_td_period_t* periods,
                                             size_t period_count) {
     return iems_coordinator_evaluate_cycle_periods_port(coord, p_grid, p_pv, p_load, p_ev,
                                                         battery_soc, current_hour, current_minute,
                                                         periods, period_count, NULL);
 }
 
-int iems_coordinator_evaluate_cycle_periods_port(
-    iems_microgrid_coordinator_t* coord, double p_grid, double p_pv, double p_load, double p_ev,
-    double battery_soc, uint8_t current_hour, uint8_t current_minute,
-    const iems_td_period_t* periods, size_t period_count,
-    const iems_coordinator_cycle_port_t* port) {
+int iems_coordinator_evaluate_cycle_periods_port(iems_microgrid_coordinator_t* coord, double p_grid,
+                                                 double p_pv, double p_load, double p_ev,
+                                                 double battery_soc, uint8_t current_hour,
+                                                 uint8_t current_minute,
+                                                 const iems_td_period_t* periods,
+                                                 size_t period_count,
+                                                 const iems_coordinator_cycle_port_t* port) {
     if (!coord) return -1;
     if (!periods && period_count > 0u) return -1;
     /* cfg without a monotonic clock would silently stamp every strategy tick
@@ -186,8 +217,7 @@ int iems_coordinator_evaluate_cycle_periods_port(
     double net_load = total_consumption - p_pv;
 
     // 滑动窗口需量更新 (与 iems_tou_demand 共用同一份纯算法)
-    iems_td_window_add(&coord->demand_window_sum, &coord->demand_window_samples, net_load,
-                       9000u);
+    iems_td_window_add(&coord->demand_window_sum, &coord->demand_window_samples, net_load, 9000u);
     coord->demand_15min_avg_kw =
         iems_td_window_average(coord->demand_window_sum, coord->demand_window_samples);
 
@@ -221,8 +251,8 @@ int iems_coordinator_evaluate_cycle_periods_port(
     in.limits.pv_max_kw = p_pv;
     in.limits.pcs_charge_max_kw = coord->pcs_charge_max_kw;
     in.limits.pcs_discharge_max_kw = coord->pcs_discharge_max_kw;
-    in.limits.soc_min_pct = coord->soc_min_pct;
-    in.limits.soc_max_pct = coord->soc_max_pct;
+    in.limits.soc_min_pct = coord->soc_policy.soft_min_pct;
+    in.limits.soc_max_pct = coord->soc_policy.soft_max_pct;
     in.cfg = port ? port->cfg : NULL;
     in.consumer_ctx = &ctx;
     in.auto_mode = true;

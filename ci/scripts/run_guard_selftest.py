@@ -959,6 +959,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_iems_soc_policy.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_iems_soc_policy.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_iems_soc_policy"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_soc_policy"),
+        "arg_flag": "--root",
+        "expect_bad": "legacy SOC literal"
+    },
+    {
         "guard_name": "check_iems_stdout_line_buffered.py",
         "script": os.path.join(SCRIPTS_DIR, "check_iems_stdout_line_buffered.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_iems_stdout_line_buffer"),
@@ -1734,6 +1742,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_plaintext_secrets.py",
     "check_sbom.py",
     "check_test_io_eintr.py",
+    "check_iems_soc_policy.py",
 ]
 
 LIVE_CHECK_EXEMPTIONS = {

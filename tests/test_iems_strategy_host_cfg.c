@@ -84,21 +84,21 @@ static void expect_zero_host_extras(const iems_strategy_host_config_t *out) {
 
 static void print_assembly(const char *tag, const iems_ems_settings_t *ems, size_t count,
                            const iems_strategy_host_config_t *out) {
-    printf("%s ems: SocKeepModeEnable=%d ActiveSOC=%f Margin=%f ChargePower=%f tou_count=%u\n",
-           tag, (int)ems->SocKeepModeEnable, ems->SocKeepActiveSOC, ems->SocKeepMargin,
+    printf("%s ems: SocKeepModeEnable=%d ActiveSOC=%f Margin=%f ChargePower=%f tou_count=%u\n", tag,
+           (int)ems->SocKeepModeEnable, ems->SocKeepActiveSOC, ems->SocKeepMargin,
            ems->SocKeepChargePower, (unsigned)ems->tou_count);
-    printf("%s out: soc_keep enable=%d active=%f inactive=%f charge=%f debounce=%u "
-           "period_count=%zu pf_enabled=%d ev_threshold=%f ev_cp_max=%f beat_ms=%u\n",
-           tag, out->cfg.u.soc_keep.enable ? 1 : 0, out->cfg.u.soc_keep.active_soc,
-           out->cfg.u.soc_keep.inactive_soc, out->cfg.u.soc_keep.charge_kw,
-           (unsigned)out->cfg.u.soc_keep.debounce_ms, out->period_count,
-           out->pf_enabled ? 1 : 0, out->ev_grid_threshold_kw, out->ev_cp_max_kw,
-           (unsigned)out->beat_ms);
+    printf(
+        "%s out: soc_keep enable=%d active=%f inactive=%f charge=%f debounce=%u "
+        "period_count=%zu pf_enabled=%d ev_threshold=%f ev_cp_max=%f beat_ms=%u\n",
+        tag, out->cfg.u.soc_keep.enable ? 1 : 0, out->cfg.u.soc_keep.active_soc,
+        out->cfg.u.soc_keep.inactive_soc, out->cfg.u.soc_keep.charge_kw,
+        (unsigned)out->cfg.u.soc_keep.debounce_ms, out->period_count, out->pf_enabled ? 1 : 0,
+        out->ev_grid_threshold_kw, out->ev_cp_max_kw, (unsigned)out->beat_ms);
     for (size_t i = 0; i < count; i++) {
         printf("%s periods[%zu]: start=%u end=%u power=%f soc=(%f,%f) price=%d\n", tag, i,
-               out->periods[i].start_sec, out->periods[i].end_sec,
-               out->periods[i].target_power_kw, out->periods[i].soc_min_pct,
-               out->periods[i].soc_max_pct, (int)out->periods[i].price_class);
+               out->periods[i].start_sec, out->periods[i].end_sec, out->periods[i].target_power_kw,
+               out->periods[i].soc_min_pct, out->periods[i].soc_max_pct,
+               (int)out->periods[i].price_class);
     }
 }
 
@@ -120,8 +120,8 @@ static void test_a1_golden(void **state) {
     size_t count = 99;
     iems_strategy_host_config_t out = prefilled_out();
 
-    iems_host_cfg_status_t status = iems_strategy_host_cfg_from_ems(
-        &coord, &ems, true, periods, IEMS_EMS_TOU_MAX, &count, &out);
+    iems_host_cfg_status_t status = iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods,
+                                                                    IEMS_EMS_TOU_MAX, &count, &out);
     print_assembly("A1", &ems, count, &out);
 
     assert_int_equal(status, IEMS_HOST_CFG_OK);
@@ -131,8 +131,10 @@ static void test_a1_golden(void **state) {
     assert_int_equal(count, 2);
 
     assert_true(out.cfg.u.soc_keep.enable);
-    assert_float_equal(out.cfg.u.soc_keep.active_soc, 20.0, EPS);
-    assert_float_equal(out.cfg.u.soc_keep.inactive_soc, 25.0, EPS);
+    /* W2-03: thresholds come from the coordinator's one SOC policy, not from
+     * the v3 SocKeepActiveSOC/Margin pair. Defaults: keep 95, hard max 98. */
+    assert_float_equal(out.cfg.u.soc_keep.active_soc, 95.0, EPS);
+    assert_float_equal(out.cfg.u.soc_keep.inactive_soc, 98.0, EPS);
     assert_float_equal(out.cfg.u.soc_keep.charge_kw, 10.0, EPS);
     assert_int_equal(out.cfg.u.soc_keep.debounce_ms, 0);
 
@@ -185,12 +187,13 @@ static void test_a3_bad_input(void **state) {
         double active, margin, charge;
         int32_t tou_min;
         bool null_ems;
+        bool expect_ok; /* W2-03: policy thresholds ignore v3 active/margin */
     } cases[] = {
-        {"soc active NaN", NAN, 5.0, 10.0, 0, false},
-        {"soc margin NaN", 20.0, NAN, 10.0, 0, false},
-        {"soc charge Inf", 20.0, 5.0, INFINITY, 0, false},
-        {"tou start minute 60", 20.0, 5.0, 10.0, 60, false},
-        {"ems NULL while present", 0.0, 0.0, 0.0, 0, true},
+        {"soc active NaN", NAN, 5.0, 10.0, 0, false, true},
+        {"soc margin NaN", 20.0, NAN, 10.0, 0, false, true},
+        {"soc charge Inf", 20.0, 5.0, INFINITY, 0, false, false},
+        {"tou start minute 60", 20.0, 5.0, 10.0, 60, false, false},
+        {"ems NULL while present", 0.0, 0.0, 0.0, 0, true, false},
     };
 
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
@@ -205,9 +208,12 @@ static void test_a3_bad_input(void **state) {
         iems_strategy_host_config_t out = prefilled_out();
         iems_strategy_host_config_t before = out;
         iems_host_cfg_status_t status = iems_strategy_host_cfg_from_ems(
-            &coord, cases[i].null_ems ? NULL : &ems, true, periods, IEMS_EMS_TOU_MAX, &count,
-            &out);
+            &coord, cases[i].null_ems ? NULL : &ems, true, periods, IEMS_EMS_TOU_MAX, &count, &out);
         printf("A3 case=%s -> status=%d\n", cases[i].name, (int)status);
+        if (cases[i].expect_ok) {
+            assert_int_equal(status, IEMS_HOST_CFG_OK);
+            continue;
+        }
         assert_int_equal(status, IEMS_HOST_CFG_BAD_INPUT);
         assert_memory_equal(&before, &out, sizeof out);
     }
@@ -217,25 +223,24 @@ static void test_a3_bad_input(void **state) {
     size_t count = 0;
     iems_strategy_host_config_t out = prefilled_out();
     iems_strategy_host_config_t before = out;
-    assert_int_equal(iems_strategy_host_cfg_from_ems(NULL, &ems, true, periods,
-                                                     IEMS_EMS_TOU_MAX, &count, &out),
-                     IEMS_HOST_CFG_BAD_INPUT);
-    assert_int_equal(iems_strategy_host_cfg_from_ems(&coord, &ems, true, NULL, IEMS_EMS_TOU_MAX,
-                                                     &count, &out),
-                     IEMS_HOST_CFG_BAD_INPUT);
+    assert_int_equal(
+        iems_strategy_host_cfg_from_ems(NULL, &ems, true, periods, IEMS_EMS_TOU_MAX, &count, &out),
+        IEMS_HOST_CFG_BAD_INPUT);
+    assert_int_equal(
+        iems_strategy_host_cfg_from_ems(&coord, &ems, true, NULL, IEMS_EMS_TOU_MAX, &count, &out),
+        IEMS_HOST_CFG_BAD_INPUT);
     assert_int_equal(
         iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods, IEMS_EMS_TOU_MAX, NULL, &out),
         IEMS_HOST_CFG_BAD_INPUT);
-    assert_int_equal(iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods,
-                                                     IEMS_EMS_TOU_MAX, &count, NULL),
+    assert_int_equal(iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods, IEMS_EMS_TOU_MAX,
+                                                     &count, NULL),
                      IEMS_HOST_CFG_BAD_INPUT);
-    assert_int_equal(
-        iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods, 0, &count, &out),
-        IEMS_HOST_CFG_BAD_INPUT);
+    assert_int_equal(iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods, 0, &count, &out),
+                     IEMS_HOST_CFG_BAD_INPUT);
     /* NULL checks outrank ABSENT: the argument contract applies either way. */
-    assert_int_equal(iems_strategy_host_cfg_from_ems(NULL, NULL, false, periods,
-                                                     IEMS_EMS_TOU_MAX, &count, &out),
-                     IEMS_HOST_CFG_BAD_INPUT);
+    assert_int_equal(
+        iems_strategy_host_cfg_from_ems(NULL, NULL, false, periods, IEMS_EMS_TOU_MAX, &count, &out),
+        IEMS_HOST_CFG_BAD_INPUT);
     printf("A3 NULL args and cap=0 -> status=BAD_INPUT, out intact\n");
     assert_memory_equal(&before, &out, sizeof out);
 }
@@ -251,8 +256,8 @@ static void test_a4_capacity(void **state) {
     iems_strategy_host_config_t before = out;
     size_t count = 9;
 
-    iems_host_cfg_status_t status = iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods, 1,
-                                                                    &count, &out);
+    iems_host_cfg_status_t status =
+        iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods, 1, &count, &out);
     printf("A4 cap=1 tou_count=2 -> status=%d\n", (int)status);
     assert_int_equal(status, IEMS_HOST_CFG_BAD_INPUT);
     assert_memory_equal(&before, &out, sizeof out);
@@ -279,14 +284,14 @@ static void test_a5_disabled(void **state) {
     iems_td_period_t periods[IEMS_EMS_TOU_MAX];
     size_t count = 0;
     iems_strategy_host_config_t out = prefilled_out();
-    iems_host_cfg_status_t status = iems_strategy_host_cfg_from_ems(
-        &coord, &ems, true, periods, IEMS_EMS_TOU_MAX, &count, &out);
+    iems_host_cfg_status_t status = iems_strategy_host_cfg_from_ems(&coord, &ems, true, periods,
+                                                                    IEMS_EMS_TOU_MAX, &count, &out);
     print_assembly("A5", &ems, count, &out);
 
     assert_int_equal(status, IEMS_HOST_CFG_OK);
     assert_false(out.cfg.u.soc_keep.enable);
-    assert_float_equal(out.cfg.u.soc_keep.active_soc, 20.0, EPS);
-    assert_float_equal(out.cfg.u.soc_keep.inactive_soc, 25.0, EPS);
+    assert_float_equal(out.cfg.u.soc_keep.active_soc, 95.0, EPS);
+    assert_float_equal(out.cfg.u.soc_keep.inactive_soc, 98.0, EPS);
     assert_float_equal(out.cfg.u.soc_keep.charge_kw, 10.0, EPS);
     assert_int_equal(out.cfg.u.soc_keep.debounce_ms, 0);
     expect_zero_host_extras(&out);
@@ -304,8 +309,7 @@ static iems_ems_pf_t explicit_pf(void) {
 }
 
 static iems_host_cfg_status_t map_present(iems_microgrid_coordinator_t *coord,
-                                          const iems_ems_settings_t *ems,
-                                          iems_td_period_t *periods,
+                                          const iems_ems_settings_t *ems, iems_td_period_t *periods,
                                           iems_strategy_host_config_t *out) {
     size_t count = 0;
     return iems_strategy_host_cfg_from_ems(coord, ems, true, periods, IEMS_EMS_TOU_MAX, &count,
@@ -342,8 +346,7 @@ static void test_a2_pf_explicit(void **state) {
         ems.pf.ctrl_enable = not_one[i];
         out = prefilled_out();
         assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
-        printf("A2 ctrl_enable=%d -> pf_enabled=%d\n", (int)not_one[i],
-               out.pf_enabled ? 1 : 0);
+        printf("A2 ctrl_enable=%d -> pf_enabled=%d\n", (int)not_one[i], out.pf_enabled ? 1 : 0);
         assert_false(out.pf_enabled);
     }
 }
@@ -360,8 +363,7 @@ static void test_a3_pf_fallbacks(void **state) {
 
     const struct {
         double in, want;
-    } targets[] = {{0.5, 0.97},   {-0.5, -0.97}, {1.2, 0.97},
-                   {-1.2, -0.97}, {0.8, 0.8},    {1.0, 1.0}};
+    } targets[] = {{0.5, 0.97}, {-0.5, -0.97}, {1.2, 0.97}, {-1.2, -0.97}, {0.8, 0.8}, {1.0, 1.0}};
     for (size_t i = 0; i < sizeof targets / sizeof targets[0]; i++) {
         ems = golden_ems();
         ems.pf = explicit_pf();
@@ -413,8 +415,7 @@ static void test_a3_pf_fallbacks(void **state) {
         ems.pf.adjust_period = cycles[i].in;
         out = prefilled_out();
         assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
-        printf("A3 adjust_period=%d -> %u\n", (int)cycles[i].in,
-               (unsigned)out.cfg.u.pf.cycle_s);
+        printf("A3 adjust_period=%d -> %u\n", (int)cycles[i].in, (unsigned)out.cfg.u.pf.cycle_s);
         assert_int_equal(out.cfg.u.pf.cycle_s, cycles[i].want);
     }
 
@@ -457,8 +458,7 @@ static void test_a3_pf_fallbacks(void **state) {
         ems.pf.reactive_mode = modes[i].in;
         out = prefilled_out();
         assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
-        printf("A3 reactive_mode=%d -> %d\n", (int)modes[i].in,
-               (int)out.cfg.u.pf.reactive_mode);
+        printf("A3 reactive_mode=%d -> %d\n", (int)modes[i].in, (int)out.cfg.u.pf.reactive_mode);
         assert_int_equal(out.cfg.u.pf.reactive_mode, modes[i].want);
     }
 }
@@ -466,8 +466,7 @@ static void test_a3_pf_fallbacks(void **state) {
 /* c19 A5: the "ev_phase stays zero" contract becomes "zero while EV is off,
  * complete phase while EV is enabled". Enabled values come from ticket rule 2;
  * the delays are the module constants, and ratio is passed through unclamped. */
-static void expect_enabled_ev_phase(const iems_ems_ev_t *ev,
-                                    const iems_ev_phase_cfg_t *phase) {
+static void expect_enabled_ev_phase(const iems_ems_ev_t *ev, const iems_ev_phase_cfg_t *phase) {
     const iems_ev_trigger_cfg_t *trigger = &phase->trigger_cfg;
     const iems_ev_active_cfg_t *active = &phase->active_cfg;
     assert_float_equal(trigger->min_limit_kw, (double)ev->PileMinPower, EPS);
@@ -518,8 +517,8 @@ static void test_a4_ev_mapping(void **state) {
     iems_strategy_host_config_t out = prefilled_out();
     assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
     printf("A4 ev: enable=%d max_load=%f overload_start=%f cp_max=%f threshold=%f\n",
-           out.cfg.u.ev.enable ? 1 : 0, out.cfg.u.ev.max_load_kw,
-           out.cfg.u.ev.overload_start_kw, out.ev_cp_max_kw, out.ev_grid_threshold_kw);
+           out.cfg.u.ev.enable ? 1 : 0, out.cfg.u.ev.max_load_kw, out.cfg.u.ev.overload_start_kw,
+           out.ev_cp_max_kw, out.ev_grid_threshold_kw);
     assert_true(out.cfg.u.ev.enable);
     assert_float_equal(out.cfg.u.ev.max_load_kw, 10.0, EPS);
     assert_float_equal(out.cfg.u.ev.overload_start_kw, 5.0, EPS);
@@ -589,8 +588,7 @@ static void test_a5_ev_host_create_guard(void **state) {
     memset(&storage, 0, sizeof storage);
     error = NULL;
     host = iems_strategy_host_create_in(&storage, &out, &error);
-    printf("A5 ev_cp_max=0 -> host=%s error=%s\n", host ? "set" : "NULL",
-           error ? error : "none");
+    printf("A5 ev_cp_max=0 -> host=%s error=%s\n", host ? "set" : "NULL", error ? error : "none");
     assert_null(host);
     assert_string_equal(error, "ev_cp_max");
 
@@ -603,8 +601,7 @@ static void test_a5_ev_host_create_guard(void **state) {
     memset(&storage, 0, sizeof storage);
     error = NULL;
     host = iems_strategy_host_create_in(&storage, &out, &error);
-    printf("A5 pf_target=NaN -> host=%s error=%s\n", host ? "set" : "NULL",
-           error ? error : "none");
+    printf("A5 pf_target=NaN -> host=%s error=%s\n", host ? "set" : "NULL", error ? error : "none");
     assert_null(host);
     assert_string_equal(error, "pf_target");
 }
@@ -634,19 +631,18 @@ static void test_a10_ev_phase_golden(void **state) {
     assert_int_equal(map_present(&coord, &ems, periods, &out), IEMS_HOST_CFG_OK);
     const iems_ev_trigger_cfg_t *trigger = &out.ev_phase.trigger_cfg;
     const iems_ev_active_cfg_t *active = &out.ev_phase.active_cfg;
-    printf("A2 phase: trigger={%.3f,%.3f,%.3f,%llu} "
-           "active={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%llu,%llu} "
-           "overload={%llu,%llu}\n",
-           trigger->min_limit_kw, trigger->max_limit_kw, trigger->ratio,
-           (unsigned long long)trigger->trigger_delay_ms, active->min_limit_kw,
-           active->max_limit_kw, active->add_threshold_kw, active->reduce_threshold_kw,
-           active->ratio, active->expansion_start_kw,
-           (unsigned long long)active->up_delay_ms,
-           (unsigned long long)active->down_delay_ms,
-           (unsigned long long)active->stable_delay_ms,
-           (unsigned long long)active->exit_delay_ms,
-           (unsigned long long)out.ev_phase.overload_enter_delay_ms,
-           (unsigned long long)out.ev_phase.overload_recover_delay_ms);
+    printf(
+        "A2 phase: trigger={%.3f,%.3f,%.3f,%llu} "
+        "active={%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%llu,%llu} "
+        "overload={%llu,%llu}\n",
+        trigger->min_limit_kw, trigger->max_limit_kw, trigger->ratio,
+        (unsigned long long)trigger->trigger_delay_ms, active->min_limit_kw, active->max_limit_kw,
+        active->add_threshold_kw, active->reduce_threshold_kw, active->ratio,
+        active->expansion_start_kw, (unsigned long long)active->up_delay_ms,
+        (unsigned long long)active->down_delay_ms, (unsigned long long)active->stable_delay_ms,
+        (unsigned long long)active->exit_delay_ms,
+        (unsigned long long)out.ev_phase.overload_enter_delay_ms,
+        (unsigned long long)out.ev_phase.overload_recover_delay_ms);
 
     assert_float_equal(trigger->min_limit_kw, 2.0, EPS);
     assert_float_equal(trigger->max_limit_kw, 10.0, EPS);
@@ -729,8 +725,8 @@ static void test_a11_ev_phase_host_ticks(void **state) {
         double p_ev_kw;
         double want_limit_kw;
     } steps[] = {
-        {1000u, 0.0, 2.0},  {1500u, 3.0, 0.0},  {3500u, 3.0, 5.0},  {3600u, 3.0, 5.0},
-        {63600u, 3.0, 8.0}, {63700u, 0.0, 8.0}, {73700u, 0.0, 2.0}, {74000u, 3.0, 0.0},
+        {1000u, 0.0, 2.0},  {1500u, 3.0, 0.0},   {3500u, 3.0, 5.0},    {3600u, 3.0, 5.0},
+        {63600u, 3.0, 8.0}, {63700u, 0.0, 8.0},  {73700u, 0.0, 2.0},   {74000u, 3.0, 0.0},
         {76000u, 3.0, 5.0}, {77000u, 18.0, 5.0}, {85000u, 18.0, 23.0},
     };
     for (size_t i = 0; i < sizeof steps / sizeof steps[0]; i++) {
@@ -777,8 +773,7 @@ static void test_a5b_ev_phase_fail_closed(void **state) {
     memset(&storage, 0, sizeof storage);
     error = NULL;
     iems_strategy_host_t *host = iems_strategy_host_create_in(&storage, &out, &error);
-    printf("A4 max=0 min=0 -> host=%s error=%s\n", host ? "set" : "NULL",
-           error ? error : "none");
+    printf("A4 max=0 min=0 -> host=%s error=%s\n", host ? "set" : "NULL", error ? error : "none");
     assert_null(host);
     assert_string_equal(error, "ev_phase");
 
@@ -789,8 +784,7 @@ static void test_a5b_ev_phase_fail_closed(void **state) {
     memset(&storage, 0, sizeof storage);
     error = NULL;
     host = iems_strategy_host_create_in(&storage, &out, &error);
-    printf("A4 max=2 min=5 -> host=%s error=%s\n", host ? "set" : "NULL",
-           error ? error : "none");
+    printf("A4 max=2 min=5 -> host=%s error=%s\n", host ? "set" : "NULL", error ? error : "none");
     assert_null(host);
     assert_string_equal(error, "ev_phase");
 
@@ -818,8 +812,7 @@ static void test_a5b_ev_phase_fail_closed(void **state) {
     memset(&storage, 0, sizeof storage);
     error = NULL;
     host = iems_strategy_host_create_in(&storage, &out, &error);
-    printf("A4 ev_cp_max=0 -> host=%s error=%s\n", host ? "set" : "NULL",
-           error ? error : "none");
+    printf("A4 ev_cp_max=0 -> host=%s error=%s\n", host ? "set" : "NULL", error ? error : "none");
     assert_null(host);
     assert_string_equal(error, "ev_cp_max");
 }
@@ -874,12 +867,6 @@ static uint32_t end_sec_of(const iems_ems_tou_t *tou) {
     return (uint32_t)tou->EnHour * 3600u + (uint32_t)tou->EnMin * 60u;
 }
 
-static double clamp_pct(double value) {
-    if (value < 0.0) return 0.0;
-    if (value > 100.0) return 100.0;
-    return value;
-}
-
 /* A6: 10k deterministic combinations. OK iff both mappers accept; every OK
  * out field and every failure's untouched out is checked against the spec. */
 static void test_a6_property_10k(void **state) {
@@ -909,19 +896,19 @@ static void test_a6_property_10k(void **state) {
         ems.tou_count = (uint32_t)(next_random() % 7u);
         for (uint32_t t = 0; t < ems.tou_count; t++) {
             uint64_t rt = next_random();
-            ems.tou[t] = make_tou(pick(st_hours, sizeof st_hours / sizeof st_hours[0], rt),
-                                  pick(st_mins, sizeof st_mins / sizeof st_mins[0], next_random()),
-                                  pick(en_hours, sizeof en_hours / sizeof en_hours[0], next_random()),
-                                  pick(en_mins, sizeof en_mins / sizeof en_mins[0], next_random()),
-                                  pick(powers, sizeof powers / sizeof powers[0], next_random()),
-                                  pick(soc_lowers, sizeof soc_lowers / sizeof soc_lowers[0],
-                                       next_random()),
-                                  pick(soc_uppers, sizeof soc_uppers / sizeof soc_uppers[0],
-                                       next_random()));
+            ems.tou[t] =
+                make_tou(pick(st_hours, sizeof st_hours / sizeof st_hours[0], rt),
+                         pick(st_mins, sizeof st_mins / sizeof st_mins[0], next_random()),
+                         pick(en_hours, sizeof en_hours / sizeof en_hours[0], next_random()),
+                         pick(en_mins, sizeof en_mins / sizeof en_mins[0], next_random()),
+                         pick(powers, sizeof powers / sizeof powers[0], next_random()),
+                         pick(soc_lowers, sizeof soc_lowers / sizeof soc_lowers[0], next_random()),
+                         pick(soc_uppers, sizeof soc_uppers / sizeof soc_uppers[0], next_random()));
         }
 
-        bool soc_ok = isfinite(ems.SocKeepActiveSOC) && isfinite(ems.SocKeepMargin) &&
-                      ems.SocKeepActiveSOC >= 0.0 && isfinite(ems.SocKeepChargePower);
+        /* W2-03: SOC thresholds are the coordinator policy, so only a
+         * non-finite charge power can still fail the SOC mapper. */
+        bool soc_ok = isfinite(ems.SocKeepChargePower);
         bool tou_ok = true;
         size_t expect_count = 0;
         for (uint32_t t = 0; t < ems.tou_count; t++) {
@@ -955,10 +942,14 @@ static void test_a6_property_10k(void **state) {
         if (out.coord != &coord || out.periods != periods) violations++;
         if (out.period_count != count || count != expect_count) violations++;
         double margin = ems.SocKeepMargin > 0.0 ? ems.SocKeepMargin : 5.0;
+        iems_soc_policy_t policy;
+        assert_int_equal(iems_coordinator_get_soc_policy(&coord, &policy), 0);
+        double expect_active = policy.keep_target_pct;
+        double expect_inactive = policy.hard_max_pct;
+        (void)margin;
         if (out.cfg.u.soc_keep.enable != (ems.SocKeepModeEnable == 1)) violations++;
-        if (out.cfg.u.soc_keep.active_soc != clamp_pct(ems.SocKeepActiveSOC)) violations++;
-        if (out.cfg.u.soc_keep.inactive_soc !=
-            clamp_pct(ems.SocKeepActiveSOC + margin)) {
+        if (out.cfg.u.soc_keep.active_soc != expect_active) violations++;
+        if (out.cfg.u.soc_keep.inactive_soc != expect_inactive) {
             violations++;
         }
         if (out.cfg.u.soc_keep.charge_kw != ems.SocKeepChargePower) violations++;
@@ -1045,10 +1036,10 @@ static void test_a9_pf_ev_property_10k(void **state) {
     init_coord(&coord);
     static const int32_t en_ctrl[] = {-2, -1, 0, 1, 2, 7};
     static const int32_t modes[] = {-3, -1, 0, 1, 2, 3, 5};
-    static const double targets[] = {0.0,   0.5,  -0.5, 0.8, -0.8, 0.97,
-                                     1.0,   -1.0, 1.2,  -1.2, NAN, INFINITY};
-    static const double deadbands[] = {0.0, 0.01, 0.02 - 1e-6, 0.02, 0.05,
-                                       0.2, 0.2 + 1e-6, 0.3, NAN, INFINITY};
+    static const double targets[] = {0.0, 0.5,  -0.5, 0.8,  -0.8, 0.97,
+                                     1.0, -1.0, 1.2,  -1.2, NAN,  INFINITY};
+    static const double deadbands[] = {0.0, 0.01,       0.02 - 1e-6, 0.02, 0.05,
+                                       0.2, 0.2 + 1e-6, 0.3,         NAN,  INFINITY};
     static const double p_mins[] = {-1.0, 0.0, 0.001, 2.5, 5.0, 100.0, NAN};
     static const int32_t cycle_pool[] = {-1, 0, 1, 2, 5, 10, 11, 100};
     static const int32_t delay_pool[] = {-1, 0, 1, 2, 60, 61, 1000};
@@ -1069,8 +1060,7 @@ static void test_a9_pf_ev_property_10k(void **state) {
         iems_ems_settings_t ems = golden_ems();
         ems.pf.ctrl_enable = pick(en_ctrl, sizeof en_ctrl / sizeof en_ctrl[0], next_random());
         ems.pf.reactive_mode = pick(modes, sizeof modes / sizeof modes[0], next_random());
-        ems.pf.target_pf =
-            pick_double(targets, sizeof targets / sizeof targets[0], next_random());
+        ems.pf.target_pf = pick_double(targets, sizeof targets / sizeof targets[0], next_random());
         ems.pf.deadband =
             pick_double(deadbands, sizeof deadbands / sizeof deadbands[0], next_random());
         ems.pf.low_power_limit =
@@ -1093,12 +1083,10 @@ static void test_a9_pf_ev_property_10k(void **state) {
             pick(pile_max_pool, sizeof pile_max_pool / sizeof pile_max_pool[0], next_random());
         ems.ev.PileAddThreshold =
             pick(pile_add_pool, sizeof pile_add_pool / sizeof pile_add_pool[0], next_random());
-        ems.ev.PileReduceThreshold =
-            pick(pile_reduce_pool, sizeof pile_reduce_pool / sizeof pile_reduce_pool[0],
-                 next_random());
-        ems.ev.PileCtrlRatio =
-            pick_double(pile_ratio_pool, sizeof pile_ratio_pool / sizeof pile_ratio_pool[0],
-                        next_random());
+        ems.ev.PileReduceThreshold = pick(
+            pile_reduce_pool, sizeof pile_reduce_pool / sizeof pile_reduce_pool[0], next_random());
+        ems.ev.PileCtrlRatio = pick_double(
+            pile_ratio_pool, sizeof pile_ratio_pool / sizeof pile_ratio_pool[0], next_random());
 
         iems_td_period_t periods[IEMS_EMS_TOU_MAX];
         memset(periods, PREFILL, sizeof periods);
@@ -1107,8 +1095,7 @@ static void test_a9_pf_ev_property_10k(void **state) {
         iems_strategy_host_config_t before = out;
         iems_host_cfg_status_t status = iems_strategy_host_cfg_from_ems(
             &coord, present ? &ems : NULL, present, periods, IEMS_EMS_TOU_MAX, &count, &out);
-        iems_host_cfg_status_t expected_status =
-            present ? IEMS_HOST_CFG_OK : IEMS_HOST_CFG_ABSENT;
+        iems_host_cfg_status_t expected_status = present ? IEMS_HOST_CFG_OK : IEMS_HOST_CFG_ABSENT;
         if (status != expected_status) {
             violations++;
             printf("A9 status case %u: got %d want %d\n", (unsigned)i, (int)status,

@@ -133,8 +133,8 @@ static void cfg_defaults(iems_bess_config_t *cfg, uint8_t count) {
         snprintf(cfg->cabinet[i].lc_no, sizeof(cfg->cabinet[i].lc_no), "LC%02u",
                  (unsigned)(i + 1u));
     }
-    cfg->soc_window = (iems_bess_soc_window_t){
-        .min = 5.0, .min_back = 10.0, .max_back = 90.0, .max = 95.0};
+    cfg->soc_window =
+        (iems_bess_soc_window_t){.min = 5.0, .min_back = 10.0, .max_back = 90.0, .max = 95.0};
     cfg->low_soc_threshold_pct = 10.0;
     cfg->low_soc_power_kw = 2.0;
     cfg->low_soc_enable = false;
@@ -152,12 +152,11 @@ static iems_bess_t *make_bess(iems_bess_storage_t *storage, const iems_bess_conf
     return iems_bess_create_in(storage, cfg, ports);
 }
 
-#define assert_close(a, b)                                                                    \
-    assert_true(fabs((a) - (b)) <=                                                           \
+#define assert_close(a, b)         \
+    assert_true(fabs((a) - (b)) <= \
                 TEST_CLOSE * fmax(1.0, fmax(fabs((double)(a)), fabs((double)(b)))))
 
-static void assert_results_same(const iems_bess_result_t *a,
-                                const iems_bess_result_t *b) {
+static void assert_results_same(const iems_bess_result_t *a, const iems_bess_result_t *b) {
     assert_int_equal(a->status, b->status);
     assert_int_equal(a->state, b->state);
     assert_int_equal(a->cabinet_count, b->cabinet_count);
@@ -177,10 +176,10 @@ static void assert_results_same(const iems_bess_result_t *a,
     }
 }
 
-#define request_ok(b, kw, id, r)                                                             \
-    do {                                                                                     \
-        int rc_ = iems_bess_request_power((b), (kw), (id), (r));                             \
-        assert_int_equal(rc_, 0);                                                            \
+#define request_ok(b, kw, id, r)                                 \
+    do {                                                         \
+        int rc_ = iems_bess_request_power((b), (kw), (id), (r)); \
+        assert_int_equal(rc_, 0);                                \
     } while (0)
 
 static void test_create_validation(void **state) {
@@ -232,9 +231,9 @@ static void test_create_validation(void **state) {
     iems_bess_soc_window_t good = cfg.soc_window;
     iems_bess_soc_window_t bad_window[6] = {
         {.min = -1.0, .min_back = 10.0, .max_back = 90.0, .max = 95.0},
-        {.min = 10.0, .min_back = 10.0, .max_back = 90.0, .max = 95.0},
+        {.min = 95.0, .min_back = 95.0, .max_back = 95.0, .max = 95.0}, /* min<max */
         {.min = 5.0, .min_back = 20.0, .max_back = 15.0, .max = 95.0},
-        {.min = 5.0, .min_back = 10.0, .max_back = 95.0, .max = 95.0},
+        {.min = 5.0, .min_back = 10.0, .max_back = 90.0, .max = 85.0},
         {.min = 5.0, .min_back = 10.0, .max_back = 90.0, .max = 101.0},
         {.min = NAN, .min_back = 10.0, .max_back = 90.0, .max = 95.0},
     };
@@ -852,7 +851,7 @@ static void test_deadband_and_heartbeat_v14(void **state) {
     request_ok(bess, 100.0, 1, &r);
     assert_int_equal(fx.submit_total, 2u);
 
-    fx.now_ns += 1000000ULL; /* 1 ms */
+    fx.now_ns += 1000000ULL;          /* 1 ms */
     request_ok(bess, 100.005, 2, &r); /* per-cabinet delta 0.0025 <= 0.01 */
     assert_close(r.allocated_kw, 100.005);
     assert_int_equal(fx.submit_total, 2u);
@@ -1140,14 +1139,14 @@ static void test_properties_10k(void **state) {
             fx.pcs[i].valid = rnd_u32(20u) != 0u;
             fx.bms[i].valid = rnd_u32(20u) != 0u;
             fx.pcs[i].onoff_acked = rnd_u32(10u) != 0u;
-            fx.pcs[i].max_charge_kw = rnd_u32(10u) == 0u ? -rnd_double(0.0, 20.0)
-                                                        : rnd_double(0.0, 250.0);
-            fx.pcs[i].max_discharge_kw = rnd_u32(10u) == 0u ? -rnd_double(0.0, 20.0)
-                                                           : rnd_double(0.0, 250.0);
-            fx.bms[i].max_charge_kw = rnd_u32(10u) == 0u ? -rnd_double(0.0, 20.0)
-                                                        : rnd_double(0.0, 250.0);
-            fx.bms[i].max_discharge_kw = rnd_u32(10u) == 0u ? -rnd_double(0.0, 20.0)
-                                                           : rnd_double(0.0, 250.0);
+            fx.pcs[i].max_charge_kw =
+                rnd_u32(10u) == 0u ? -rnd_double(0.0, 20.0) : rnd_double(0.0, 250.0);
+            fx.pcs[i].max_discharge_kw =
+                rnd_u32(10u) == 0u ? -rnd_double(0.0, 20.0) : rnd_double(0.0, 250.0);
+            fx.bms[i].max_charge_kw =
+                rnd_u32(10u) == 0u ? -rnd_double(0.0, 20.0) : rnd_double(0.0, 250.0);
+            fx.bms[i].max_discharge_kw =
+                rnd_u32(10u) == 0u ? -rnd_double(0.0, 20.0) : rnd_double(0.0, 250.0);
             fx.bms[i].soc_pct = rnd_double(0.0, 100.0);
             fx.pcs[i].fault_bits = rnd_u32(8u) == 0u ? (1u << rnd_u32(11u)) : 0u;
             fx.bms[i].fault_bits = rnd_u32(8u) == 0u ? (1u << rnd_u32(11u)) : 0u;
@@ -1182,10 +1181,10 @@ static void test_properties_10k(void **state) {
             assert_true(isfinite(cab->target_kw));
             bool zero_charge = fx.bms[i].soc_pct >= cfg.soc_window.max;
             bool zero_discharge = fx.bms[i].soc_pct <= cfg.soc_window.min;
-            double cap_c = effective_cap(fx.bms[i].max_charge_kw, fx.pcs[i].max_charge_kw,
-                                         zero_charge);
-            double cap_d = effective_cap(fx.bms[i].max_discharge_kw,
-                                         fx.pcs[i].max_discharge_kw, zero_discharge);
+            double cap_c =
+                effective_cap(fx.bms[i].max_charge_kw, fx.pcs[i].max_charge_kw, zero_charge);
+            double cap_d = effective_cap(fx.bms[i].max_discharge_kw, fx.pcs[i].max_discharge_kw,
+                                         zero_discharge);
             if (cab->target_kw > 0.0) {
                 assert_true(cab->target_kw <= cap_d + TEST_CLOSE);
             } else if (cab->target_kw < 0.0) {
@@ -1198,8 +1197,7 @@ static void test_properties_10k(void **state) {
              r1.status == IEMS_BESS_NO_ELIGIBLE) &&
             !r1.low_soc_override) {
             if (cfg.policy == IEMS_BESS_POLICY_REDISTRIBUTE) {
-                assert_close(fabs(r1.requested_kw),
-                             fabs(r1.allocated_kw) + r1.shortfall_kw);
+                assert_close(fabs(r1.requested_kw), fabs(r1.allocated_kw) + r1.shortfall_kw);
             } else {
                 double same = 0.0;
                 for (uint8_t i = 0; i < n; i++) {

@@ -13,9 +13,8 @@
 
 iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinator_t *coord,
                                                        const iems_ems_settings_t *ems,
-                                                       bool ems_present,
-                                                       iems_td_period_t *periods, size_t cap,
-                                                       size_t *period_count,
+                                                       bool ems_present, iems_td_period_t *periods,
+                                                       size_t cap, size_t *period_count,
                                                        iems_strategy_host_config_t *out) {
     if (coord == NULL || periods == NULL || period_count == NULL || out == NULL) {
         return IEMS_HOST_CFG_BAD_INPUT;
@@ -24,7 +23,11 @@ iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinato
     if (!ems_present) return IEMS_HOST_CFG_ABSENT;
 
     iems_strategy_host_config_t cfg = {0};
-    if (iems_soc_keep_cfg_apply(ems, true, &cfg.cfg) != IEMS_SOC_CFG_OK) {
+    /* W2-03: SOC-keep thresholds read the coordinator's one SOC policy. */
+    iems_soc_policy_t policy;
+    const iems_soc_policy_t *policy_ptr =
+        iems_coordinator_get_soc_policy(coord, &policy) == 0 ? &policy : NULL;
+    if (iems_soc_keep_cfg_apply_policy(ems, true, policy_ptr, &cfg.cfg) != IEMS_SOC_CFG_OK) {
         return IEMS_HOST_CFG_BAD_INPUT;
     }
 
@@ -46,9 +49,8 @@ iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinato
         target_pf = target_pf < 0.0 ? -0.97 : 0.97;
     }
     cfg.cfg.u.pf.pf_target = target_pf;
-    cfg.cfg.u.pf.deadband = (ems->pf.deadband < 0.02 - 1e-6 || ems->pf.deadband > 0.2 + 1e-6)
-                                ? 0.02
-                                : ems->pf.deadband;
+    cfg.cfg.u.pf.deadband =
+        (ems->pf.deadband < 0.02 - 1e-6 || ems->pf.deadband > 0.2 + 1e-6) ? 0.02 : ems->pf.deadband;
     cfg.cfg.u.pf.p_min_kw = ems->pf.low_power_limit > 0.0 ? ems->pf.low_power_limit : 2.5;
     cfg.cfg.u.pf.cycle_s = (ems->pf.adjust_period >= 1 && ems->pf.adjust_period <= 10)
                                ? (uint32_t)ems->pf.adjust_period
@@ -56,16 +58,14 @@ iems_host_cfg_status_t iems_strategy_host_cfg_from_ems(iems_microgrid_coordinato
     cfg.cfg.u.pf.start_delay_s = (ems->pf.reactive_delay >= 0 && ems->pf.reactive_delay <= 60)
                                      ? (uint32_t)ems->pf.reactive_delay
                                      : 2u;
-    cfg.cfg.u.pf.hold_s = (ems->pf.hold_time >= 1 && ems->pf.hold_time <= 30)
-                              ? (uint32_t)ems->pf.hold_time
-                              : 3u;
+    cfg.cfg.u.pf.hold_s =
+        (ems->pf.hold_time >= 1 && ems->pf.hold_time <= 30) ? (uint32_t)ems->pf.hold_time : 3u;
 
     cfg.cfg.u.ev.enable = (ems->ev.PCUEnCtrl == 1);
     cfg.cfg.u.ev.max_load_kw = (double)ems->ev.MaxLoadLimit;
     cfg.cfg.u.ev.overload_start_kw = (double)ems->ev.ExpansionStart;
     cfg.ev_cp_max_kw = ems->ev.PCUPowerLimit;
-    cfg.ev_grid_threshold_kw =
-        ems->ev.MaxLoadLimit > 0 ? (double)ems->ev.MaxLoadLimit : 0.0;
+    cfg.ev_grid_threshold_kw = ems->ev.MaxLoadLimit > 0 ? (double)ems->ev.MaxLoadLimit : 0.0;
 
     if (ems->ev.PCUEnCtrl == 1) {
         cfg.ev_phase.trigger_cfg = (iems_ev_trigger_cfg_t){

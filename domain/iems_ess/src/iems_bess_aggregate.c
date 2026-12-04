@@ -14,12 +14,7 @@
 /* Internal latch for repeated PCS submit failures; adapters use bits 0..30. */
 #define BESS_CMD_FAILED_BIT (1u << 31)
 
-typedef enum {
-    BESS_SOC_UNKNOWN = 0,
-    BESS_SOC_OR,
-    BESS_SOC_FULL,
-    BESS_SOC_EMPTY
-} bess_soc_state_t;
+typedef enum { BESS_SOC_UNKNOWN = 0, BESS_SOC_OR, BESS_SOC_FULL, BESS_SOC_EMPTY } bess_soc_state_t;
 
 typedef enum {
     BESS_CMD_NONE = 0,
@@ -107,9 +102,12 @@ static bool bess_lc_no_valid(const char *lc_no) {
 }
 
 static bool bess_soc_window_valid(const iems_bess_soc_window_t *w) {
-    return isfinite(w->min) && isfinite(w->min_back) && isfinite(w->max_back) &&
-           isfinite(w->max) && w->min >= 0.0 && w->min < w->min_back &&
-           w->min_back <= w->max_back && w->max_back < w->max && w->max <= 100.0;
+    /* min_back/max_back may equal a hard edge: a site band that touches the
+     * policy hard limit is valid (v3 5/95). Strict min < max keeps the window
+     * non-degenerate and the SOC state machine has a direction to recover. */
+    return isfinite(w->min) && isfinite(w->min_back) && isfinite(w->max_back) && isfinite(w->max) &&
+           w->min >= 0.0 && w->min <= w->min_back && w->min_back <= w->max_back &&
+           w->max_back <= w->max && w->min < w->max && w->max <= 100.0;
 }
 
 static bool bess_config_valid(const iems_bess_config_t *cfg) {
@@ -145,8 +143,7 @@ static bool bess_ports_valid(const iems_bess_ports_t *ports) {
            ports->bms.read_all != NULL && ports->clock.now_ns != NULL;
 }
 
-iems_bess_t *iems_bess_create_in(iems_bess_storage_t *storage,
-                                 const iems_bess_config_t *cfg,
+iems_bess_t *iems_bess_create_in(iems_bess_storage_t *storage, const iems_bess_config_t *cfg,
                                  iems_bess_ports_t ports) {
     if (!storage || !bess_config_valid(cfg) || !bess_ports_valid(&ports)) return NULL;
 
@@ -195,15 +192,13 @@ static bess_soc_state_t bess_next_soc_state(bess_soc_state_t prev, double soc,
     return BESS_SOC_OR;
 }
 
-static void bess_collect(iems_bess_t *bess, uint64_t now, uint64_t *out_epoch,
-                         bool *out_any_data) {
+static void bess_collect(iems_bess_t *bess, uint64_t now, uint64_t *out_epoch, bool *out_any_data) {
     iems_bess_bms_sample_t samples[IEMS_BESS_MAX_CABINETS];
     memset(samples, 0, sizeof(samples));
     uint8_t sample_count = 0;
     uint64_t epoch = 0;
-    iems_bess_port_status_t bms_rc =
-        bess->ports.bms.read_all(bess->ports.bms.ctx, samples,
-                                 (uint8_t)IEMS_BESS_MAX_CABINETS, &sample_count, &epoch);
+    iems_bess_port_status_t bms_rc = bess->ports.bms.read_all(
+        bess->ports.bms.ctx, samples, (uint8_t)IEMS_BESS_MAX_CABINETS, &sample_count, &epoch);
     bool snapshot_ok = bms_rc == IEMS_BESS_PORT_OK && sample_count == bess->count;
     *out_epoch = snapshot_ok ? epoch : 0;
 
@@ -251,9 +246,8 @@ static void bess_collect(iems_bess_t *bess, uint64_t now, uint64_t *out_epoch,
 }
 
 static void bess_classify_cabinet(const iems_bess_t *bess, uint8_t index,
-                                  iems_bess_cab_state_t *state,
-                                  iems_bess_reason_t *reason, bool *usable,
-                                  double *cap_charge, double *cap_discharge) {
+                                  iems_bess_cab_state_t *state, iems_bess_reason_t *reason,
+                                  bool *usable, double *cap_charge, double *cap_discharge) {
     const bess_cabinet_t *cab = &bess->cabinets[index];
     *usable = false;
     *cap_charge = 0.0;
@@ -307,17 +301,15 @@ static void bess_mark_blocked(const iems_bess_t *bess, uint8_t index, int direct
     bess_soc_state_t soc_state = bess->cabinets[index].soc_state;
     if (direction < 0) {
         *state = IEMS_BESS_CAB_BLOCKED_CHARGE;
-        *reason = soc_state == BESS_SOC_FULL ? IEMS_BESS_REASON_SOC_FULL
-                                            : IEMS_BESS_REASON_LIMIT;
+        *reason = soc_state == BESS_SOC_FULL ? IEMS_BESS_REASON_SOC_FULL : IEMS_BESS_REASON_LIMIT;
     } else {
         *state = IEMS_BESS_CAB_BLOCKED_DISCHARGE;
-        *reason = soc_state == BESS_SOC_EMPTY ? IEMS_BESS_REASON_SOC_EMPTY
-                                             : IEMS_BESS_REASON_LIMIT;
+        *reason = soc_state == BESS_SOC_EMPTY ? IEMS_BESS_REASON_SOC_EMPTY : IEMS_BESS_REASON_LIMIT;
     }
 }
 
-static double bess_water_fill(const uint8_t *idx, uint8_t n, const double *cap,
-                              double demand, double *alloc, bool *pinned) {
+static double bess_water_fill(const uint8_t *idx, uint8_t n, const double *cap, double demand,
+                              double *alloc, bool *pinned) {
     bool active[IEMS_BESS_MAX_CABINETS] = {false};
     for (uint8_t k = 0; k < n; k++) active[k] = true;
     double remaining = demand;
@@ -349,8 +341,8 @@ static double bess_water_fill(const uint8_t *idx, uint8_t n, const double *cap,
     return remaining > BESS_EPS ? remaining : 0.0;
 }
 
-static bool bess_should_submit(const iems_bess_t *bess, const bess_cabinet_t *cab,
-                               double target, uint64_t now) {
+static bool bess_should_submit(const iems_bess_t *bess, const bess_cabinet_t *cab, double target,
+                               uint64_t now) {
     if (cab->consecutive_failures > 0) {
         uint64_t timeout_ns = bess_ms_to_ns(bess->cfg.command_timeout_ms);
         if (now < cab->last_attempt_ts_ns) return false;
@@ -360,16 +352,14 @@ static bool bess_should_submit(const iems_bess_t *bess, const bess_cabinet_t *ca
     if (target == 0.0 && cab->last_submitted_kw != 0.0) return true;
     double diff = target - cab->last_submitted_kw;
     if (diff < 0.0) diff = -diff;
-    uint64_t elapsed =
-        now >= cab->last_submit_ts_ns ? now - cab->last_submit_ts_ns : 0u;
-    return diff > bess->cfg.deadband_kw ||
-           elapsed >= bess_ms_to_ns(bess->cfg.heartbeat_ms);
+    uint64_t elapsed = now >= cab->last_submit_ts_ns ? now - cab->last_submit_ts_ns : 0u;
+    return diff > bess->cfg.deadband_kw || elapsed >= bess_ms_to_ns(bess->cfg.heartbeat_ms);
 }
 
 static void bess_apply_plan(iems_bess_t *bess, uint64_t now, const double *targets,
-                            const iems_bess_cab_state_t *states,
-                            const iems_bess_reason_t *reasons, bool fault_mode,
-                            bool force_submit, bool allow_partial, iems_bess_result_t *r) {
+                            const iems_bess_cab_state_t *states, const iems_bess_reason_t *reasons,
+                            bool fault_mode, bool force_submit, bool allow_partial,
+                            iems_bess_result_t *r) {
     uint32_t seq = ++bess->command_seq;
     r->command_seq = seq;
     iems_bess_pcs_mode_t mode = IEMS_BESS_PCS_MODE_PQ;
@@ -398,8 +388,7 @@ static void bess_apply_plan(iems_bess_t *bess, uint64_t now, const double *targe
             cmd.issued_ts_ns = now;
             iems_bess_pcs_ack_t ack;
             memset(&ack, 0, sizeof(ack));
-            iems_bess_port_status_t prc =
-                bess->ports.pcs.submit(bess->ports.pcs.ctx, &cmd, &ack);
+            iems_bess_port_status_t prc = bess->ports.pcs.submit(bess->ports.pcs.ctx, &cmd, &ack);
             cab->last_attempt_ts_ns = now;
             cab->last_submit_status = prc;
             if (prc == IEMS_BESS_PORT_OK) {
@@ -431,8 +420,7 @@ static void bess_apply_plan(iems_bess_t *bess, uint64_t now, const double *targe
     if (any_failed && allow_partial) r->status = IEMS_BESS_PARTIAL;
 }
 
-static int bess_finish(iems_bess_t *bess, iems_bess_result_t *r,
-                       iems_bess_result_t *out) {
+static int bess_finish(iems_bess_t *bess, iems_bess_result_t *r, iems_bess_result_t *out) {
     r->state = bess->state;
     bess->last_result = *r;
     bess->have_result = true;
@@ -441,8 +429,7 @@ static int bess_finish(iems_bess_t *bess, iems_bess_result_t *r,
 }
 
 static void bess_fill_cabinet_defaults(iems_bess_t *bess, iems_bess_cab_state_t *states,
-                                       iems_bess_reason_t *reasons,
-                                       iems_bess_cab_state_t state,
+                                       iems_bess_reason_t *reasons, iems_bess_cab_state_t state,
                                        iems_bess_reason_t reason) {
     for (uint8_t i = 0; i < bess->count; i++) {
         states[i] = state;
@@ -478,8 +465,8 @@ static void bess_build_plan(iems_bess_t *bess, double requested_kw, bess_plan_t 
     double reserved = 0.0;
     for (uint8_t i = 0; i < bess->count; i++) {
         bool u = false;
-        bess_classify_cabinet(bess, i, &plan->states[i], &plan->reasons[i], &u,
-                              &cap_charge[i], &cap_discharge[i]);
+        bess_classify_cabinet(bess, i, &plan->states[i], &plan->reasons[i], &u, &cap_charge[i],
+                              &cap_discharge[i]);
         usable[i] = u;
         if (!u) continue;
         is_low[i] = bess->cfg.low_soc_enable &&
@@ -497,8 +484,7 @@ static void bess_build_plan(iems_bess_t *bess, double requested_kw, bess_plan_t 
     bool override = false;
     double normal_demand = requested_kw;
     if (bess->cfg.policy == IEMS_BESS_POLICY_REDISTRIBUTE && reserved > BESS_EPS) {
-        double signed_remaining =
-            requested_kw < 0.0 ? requested_kw + reserved : requested_kw;
+        double signed_remaining = requested_kw < 0.0 ? requested_kw + reserved : requested_kw;
         if (signed_remaining > BESS_EPS) {
             signed_remaining = 0.0;
             override = true;
@@ -517,16 +503,14 @@ static void bess_build_plan(iems_bess_t *bess, double requested_kw, bess_plan_t 
     bool pinned[IEMS_BESS_MAX_CABINETS] = {false};
     double shortfall = 0.0;
     bool no_eligible = false;
-    int requested_direction =
-        requested_kw < 0.0 ? -1 : (requested_kw > 0.0 ? 1 : 0);
+    int requested_direction = requested_kw < 0.0 ? -1 : (requested_kw > 0.0 ? 1 : 0);
 
     if (bess->cfg.policy == IEMS_BESS_POLICY_REDISTRIBUTE) {
         double demand = fabs(normal_demand);
         if (requested_direction != 0) {
             for (uint8_t i = 0; i < bess->count; i++) {
                 if (!usable[i] || is_low[i]) continue;
-                double cap =
-                    requested_direction < 0 ? cap_charge[i] : cap_discharge[i];
+                double cap = requested_direction < 0 ? cap_charge[i] : cap_discharge[i];
                 if (cap <= BESS_EPS) {
                     bess_mark_blocked(bess, i, requested_direction, &plan->states[i],
                                       &plan->reasons[i]);
@@ -544,13 +528,11 @@ static void bess_build_plan(iems_bess_t *bess, double requested_kw, bess_plan_t 
                 shortfall = demand;
             } else {
                 shortfall = bess_water_fill(candidates, candidate_count,
-                                            requested_direction < 0 ? cap_charge
-                                                                    : cap_discharge,
+                                            requested_direction < 0 ? cap_charge : cap_discharge,
                                             demand, alloc_mag, pinned);
                 for (uint8_t k = 0; k < candidate_count; k++) {
                     uint8_t i = candidates[k];
-                    plan->target[i] =
-                        requested_direction < 0 ? -alloc_mag[i] : alloc_mag[i];
+                    plan->target[i] = requested_direction < 0 ? -alloc_mag[i] : alloc_mag[i];
                     if (pinned[i]) plan->reasons[i] = IEMS_BESS_REASON_LIMIT;
                 }
             }
@@ -580,8 +562,7 @@ static void bess_build_plan(iems_bess_t *bess, double requested_kw, bess_plan_t 
                 double share_mag = fabs(share);
                 for (uint8_t k = 0; k < candidate_count; k++) {
                     uint8_t i = candidates[k];
-                    double cap =
-                        requested_direction < 0 ? cap_charge[i] : cap_discharge[i];
+                    double cap = requested_direction < 0 ? cap_charge[i] : cap_discharge[i];
                     bool hit_limit = cap < share_mag - BESS_EPS;
                     double magnitude = hit_limit ? cap : share_mag;
                     plan->target[i] = share < 0.0 ? -magnitude : magnitude;
@@ -630,17 +611,14 @@ static void bess_run_cycle(iems_bess_t *bess, double requested_kw, uint64_t requ
         r->status = bess_site_status(bess->site_fault_bits);
         bess_fill_cabinet_defaults(bess, states, reasons, IEMS_BESS_CAB_FAULT,
                                    IEMS_BESS_REASON_TRIPPED);
-        bess_apply_plan(bess, bess_now(bess), zero_targets, states, reasons, true, false,
-                        false, r);
+        bess_apply_plan(bess, bess_now(bess), zero_targets, states, reasons, true, false, false, r);
         bess->state = IEMS_BESS_STATE_TRIPPED;
         return;
     }
 
     if (!bess->desired_on || !bess->desired_connected) {
-        bess_fill_cabinet_defaults(bess, states, reasons, IEMS_BESS_CAB_OFF,
-                                   IEMS_BESS_REASON_OFF);
-        bess_apply_plan(bess, bess_now(bess), zero_targets, states, reasons, false, false,
-                        true, r);
+        bess_fill_cabinet_defaults(bess, states, reasons, IEMS_BESS_CAB_OFF, IEMS_BESS_REASON_OFF);
+        bess_apply_plan(bess, bess_now(bess), zero_targets, states, reasons, false, false, true, r);
         bess->state = IEMS_BESS_STATE_READY;
         return;
     }
@@ -672,8 +650,7 @@ static void bess_run_cycle(iems_bess_t *bess, double requested_kw, uint64_t requ
     }
     r->shortfall_kw = plan.shortfall;
 
-    bess_apply_plan(bess, now, plan.target, plan.states, plan.reasons, false, false, true,
-                    r);
+    bess_apply_plan(bess, now, plan.target, plan.states, plan.reasons, false, false, true, r);
 
     bool degraded = false;
     for (uint8_t i = 0; i < bess->count; i++) {
@@ -724,8 +701,8 @@ static void bess_command_store(iems_bess_t *bess, bess_cmd_kind_t kind, double v
     bess->command_result = *result;
 }
 
-int iems_bess_request_power(iems_bess_t *bess, double requested_kw,
-                            uint64_t request_id, iems_bess_result_t *out) {
+int iems_bess_request_power(iems_bess_t *bess, double requested_kw, uint64_t request_id,
+                            iems_bess_result_t *out) {
     if (!bess_handle_ok(bess) || !out) return IEMS_BESS_INVALID;
     if (!isfinite(requested_kw)) return IEMS_BESS_INVALID;
     bool cached = false;
@@ -752,8 +729,7 @@ int iems_bess_tick(iems_bess_t *bess, iems_bess_result_t *out) {
     return bess_apply_cycle(bess, requested, request_id, out);
 }
 
-int iems_bess_set_onoff(iems_bess_t *bess, bool on, uint64_t request_id,
-                        iems_bess_result_t *out) {
+int iems_bess_set_onoff(iems_bess_t *bess, bool on, uint64_t request_id, iems_bess_result_t *out) {
     if (!bess_handle_ok(bess) || !out) return IEMS_BESS_INVALID;
     double value = on ? 1.0 : 0.0;
     bool cached = false;
@@ -764,8 +740,7 @@ int iems_bess_set_onoff(iems_bess_t *bess, bool on, uint64_t request_id,
         return 0;
     }
     bess->desired_on = on;
-    rc = bess_apply_cycle(bess, bess->have_power ? bess->last_power_kw : 0.0, request_id,
-                          out);
+    rc = bess_apply_cycle(bess, bess->have_power ? bess->last_power_kw : 0.0, request_id, out);
     if (rc >= 0) bess_command_store(bess, BESS_CMD_ONOFF, value, request_id, out);
     return rc;
 }
@@ -782,8 +757,7 @@ int iems_bess_set_connect(iems_bess_t *bess, bool grid_connected, uint64_t reque
         return 0;
     }
     bess->desired_connected = grid_connected;
-    rc = bess_apply_cycle(bess, bess->have_power ? bess->last_power_kw : 0.0, request_id,
-                          out);
+    rc = bess_apply_cycle(bess, bess->have_power ? bess->last_power_kw : 0.0, request_id, out);
     if (rc >= 0) bess_command_store(bess, BESS_CMD_CONNECT, value, request_id, out);
     return rc;
 }
@@ -805,8 +779,7 @@ int iems_bess_set_site_fault(iems_bess_t *bess, uint32_t fault_bits) {
     iems_bess_reason_t reasons[IEMS_BESS_MAX_CABINETS];
     bess_fill_cabinet_defaults(bess, states, reasons, IEMS_BESS_CAB_FAULT,
                                IEMS_BESS_REASON_TRIPPED);
-    bess_apply_plan(bess, bess_now(bess), zero_targets, states, reasons, true, true, false,
-                    &r);
+    bess_apply_plan(bess, bess_now(bess), zero_targets, states, reasons, true, true, false, &r);
     bess->state = IEMS_BESS_STATE_TRIPPED;
     r.state = IEMS_BESS_STATE_TRIPPED;
     bess->last_result = r;
@@ -838,8 +811,18 @@ int iems_bess_set_soc_window(iems_bess_t *bess, const iems_bess_soc_window_t *w)
     return 0;
 }
 
-int iems_bess_set_low_soc(iems_bess_t *bess, bool enable, double threshold_pct,
-                          double power_kw) {
+int iems_bess_apply_soc_policy(iems_bess_t *bess, const iems_soc_policy_t *policy) {
+    if (!iems_soc_policy_valid(policy)) return IEMS_BESS_INVALID;
+    const iems_bess_soc_window_t window = {
+        .min = policy->hard_min_pct,
+        .min_back = policy->soft_min_pct,
+        .max_back = policy->soft_max_pct,
+        .max = policy->hard_max_pct,
+    };
+    return iems_bess_set_soc_window(bess, &window);
+}
+
+int iems_bess_set_low_soc(iems_bess_t *bess, bool enable, double threshold_pct, double power_kw) {
     if (!bess_handle_ok(bess)) return IEMS_BESS_INVALID;
     if (!isfinite(threshold_pct) || threshold_pct < 0.0 || threshold_pct > 100.0) {
         return IEMS_BESS_INVALID;

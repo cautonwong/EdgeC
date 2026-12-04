@@ -6,19 +6,18 @@
  * a live process-wide instance and releases every handle the app created.
  */
 
-#include "iems_app_internal.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "config_load.h"
 #include "edge_log.h"
 #include "edge_loop_drain.h"
+#include "iems_app_internal.h"
 #include "iems_driver_adapter.h"
 #include "sched_time.h"
-#include "config_load.h"
 
 static iems_app_t *g_app_owner;
 
@@ -54,6 +53,27 @@ static void _fire_tick(iems_app_t *app, uint64_t now_ms) {
     const bool prev_trip = fire->is_pcs_emergency_stop;
     const uint64_t prev_unavailable = fire->unavailable_ticks;
     if (iems_fire_interlock_tick(fire, &inputs, now_ms) != 0) return;
+
+    /* W2-03: a valid fire trip is latched for the process lifetime and
+     * unconditionally overrides every strategy/northbound PCS command. The
+     * mandatory stop goes through the SAFETY source of the one 8005 sink, which
+     * bypasses write_enable; its completion callback reports the verified
+     * driver response. The interlock tick recomputes the raw flag every beat,
+     * so re-assert the latch after it. */
+    if (fire->is_pcs_emergency_stop && !app->fire_trip_latched) {
+        app->fire_trip_latched = true;
+        LOG_ERROR(LOG_CAT_CORE,
+                  "[IEMS-AUDIT] kind=fire_trip valid=0x%08x active=0x%08x action=emergency_stop",
+                  fire->last_valid_mask, fire->last_active_mask);
+        (void)iems_node_emergency_trip(app->node, "fire interlock trip");
+        iems_control_loop_site_fault(app->bess, IEMS_BESS_SITE_FAULT_FIRE);
+    }
+    if (app->fire_trip_latched) {
+        fire->is_pcs_emergency_stop = true;
+        fire->is_hv_breaker_tripped = true;
+        fire->current_stage = FIRE_STAGE_3_RELEASE;
+        (void)iems_node_set_write_enable(app->node, false);
+    }
 
     if (fire->is_pcs_emergency_stop != prev_trip) {
         LOG_INFO(LOG_CAT_CORE, "[IEMS-FIRE] trip=%d valid=0x%08x active=0x%08x",
@@ -111,6 +131,17 @@ static void _on_observe_timer(uv_timer_t *timer) {
     const iems_observe_status_t observe_status =
         iems_observe_tick(&app->observe, now_ms, _local_minute_of_day(), &result);
     if (observe_status == IEMS_OBSERVE_BAD_INPUT) return;
+
+    /* W2-03 closed loop: only a fresh, accepted strategy beat may write, and
+     * only while the site gate is open. The BESS aggregate allocates per
+     * cabinet; its PCS port resolves the slave route and drives the one 8005
+     * sink. A closed gate also closes node->write_enable so any late caller is
+     * refused before the execution port. */
+    const bool gate_open = iems_control_loop_gate_open(app->node, app->site.pcs_write_enable);
+    (void)iems_node_set_write_enable(app->node, gate_open);
+    if (gate_open && observe_status == IEMS_OBSERVE_OK && app->bess) {
+        (void)iems_control_loop_apply(&app->control_loop, app->bess, &result.output);
+    }
     if (!result.log_now) return;
     /* The tick carries load, not the raw battery sample; with p_ev 0 the
      * battery power is load - grid - pv, so the line keeps the ticket fields
@@ -136,8 +167,7 @@ static void _monitor_latest_tick(uv_timer_t *handle) {
         pipe_msg_t msg;
         if (app->latest_value.read &&
             app->latest_value.read(app->latest_value.ctx, IEMS_TAG_VOLTAGE_PHASE_A, &msg) == 0) {
-            printf("\033[36m[HEARTBEAT] point_store Tag 1001 = %.2f\033[0m\n",
-                   msg.payload.val.f);
+            printf("\033[36m[HEARTBEAT] point_store Tag 1001 = %.2f\033[0m\n", msg.payload.val.f);
         }
     }
 }
@@ -268,6 +298,11 @@ void iems_app_destroy(iems_app_t *app) {
     if (app->north) free(app->north);
     if (app->db_path) free(app->db_path);
 
+    /* The BESS aggregate borrows the node ports, so it dies before the node. */
+    if (app->bess) {
+        iems_bess_destroy(app->bess);
+        app->bess = NULL;
+    }
     /* The host borrows the node's coordinator, so it dies before the node. */
     iems_strategy_host_destroy(app->observe_host);
     app->observe_host = NULL;
@@ -282,8 +317,7 @@ void iems_app_destroy(iems_app_t *app) {
      * before the block goes. If they do not finish, keep the block: freeing it
      * would be a use-after-free in the pending callbacks. */
     if (!edge_loop_drain_closing((edge_loop_t *)app->loop, 64)) {
-        LOG_ERROR(LOG_CAT_CORE,
-                  "IEMS destroy: close callbacks still pending; app storage kept");
+        LOG_ERROR(LOG_CAT_CORE, "IEMS destroy: close callbacks still pending; app storage kept");
         app->destroy_failed = true;
         return;
     }

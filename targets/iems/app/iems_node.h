@@ -15,13 +15,13 @@
 #include "datahub.h"
 #include "edge_composition_root.h"
 #include "edge_latest_value_port.h"
-#include "point_store.h"
 #include "iems_bms_cluster_engine.h"
 #include "iems_fire_safety_interlock.h"
 #include "iems_microgrid_coordinator.h"
 #include "iems_multi_pcs_dispatcher.h"
 #include "iems_pcs_controller.h"
 #include "iems_strategy_port.h"
+#include "point_store.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,18 +36,18 @@ typedef struct iems_node_s iems_node_t;
 #define IEMS_DATAHUB_CAPACITY (IEMS_APP_BASE + IEMS_APP_SLOT_TOTAL)
 
 typedef struct {
-    const char *product_name;          /**< 产品标识，默认 "IEMS" */
-    const char *db_path;               /**< 数据库文件路径 */
-    const char *shm_name;              /**< 共享内存段标识 */
-    const char *wal_path;              /**< point_store WAL path (NULL = none) */
-    const char *snap_path;             /**< point_store snapshot path (NULL = none) */
+    const char *product_name; /**< 产品标识，默认 "IEMS" */
+    const char *db_path;      /**< 数据库文件路径 */
+    const char *shm_name;     /**< 共享内存段标识 */
+    const char *wal_path;     /**< point_store WAL path (NULL = none) */
+    const char *snap_path;    /**< point_store snapshot path (NULL = none) */
     /* Caller-allocated latest-value backing; ownership transfers to the node. */
     point_store_t *point_store;
     point_slot_t *point_slots;
-    uint32_t datahub_capacity;         /**< Deprecated capacity hint; store uses exact layout. */
-    double max_pcs_power_kw;           /**< PCS 额定功率 (kW) */
-    double transformer_capacity_kva;   /**< 变压器额定容量 (kVA) */
-    double demand_limit_kw;            /**< 需量控制上限 (kW) */
+    uint32_t datahub_capacity;       /**< Deprecated capacity hint; store uses exact layout. */
+    double max_pcs_power_kw;         /**< PCS 额定功率 (kW) */
+    double transformer_capacity_kva; /**< 变压器额定容量 (kVA) */
+    double demand_limit_kw;          /**< 需量控制上限 (kW) */
 } iems_node_config_t;
 
 /**
@@ -97,6 +97,9 @@ point_store_t *iems_node_get_point_store(iems_node_t *node);
 int iems_node_wal_tick(iems_node_t *node);
 const edge_latest_value_port_t *iems_node_get_latest_value_port(iems_node_t *node);
 edge_composition_container_t *iems_node_get_container(iems_node_t *node);
+
+/** @brief The A1 clamped site PCS rating (kW) the node actually dispatches with. */
+double iems_node_max_pcs_power_kw(const iems_node_t *node);
 
 /* --- 核心业务领域方法 (Domain Operations) --- */
 
@@ -155,11 +158,11 @@ int iems_node_ingest_sample(iems_node_t *node, uint32_t device_id, uint32_t tag_
  * @brief IEMS 控制环路延迟预算与看门狗统计 (AEP-407)
  */
 typedef struct {
-    uint64_t last_cycle_us;       /**< 最近单步决策与下发总耗时 (微秒) */
-    uint64_t max_cycle_us;        /**< 历史最大决策耗时 (微秒) */
-    uint64_t watchdog_budget_us;  /**< 控制环路安全看门狗预算截止时间 (微秒，默认 10000us 即 10ms) */
-    uint32_t watchdog_trips;      /**< 超出预算触发降级/看门狗保护的次数 */
-    bool watchdog_degraded;       /**< 当前是否处于超时降级保护状态 */
+    uint64_t last_cycle_us; /**< 最近单步决策与下发总耗时 (微秒) */
+    uint64_t max_cycle_us;  /**< 历史最大决策耗时 (微秒) */
+    uint64_t watchdog_budget_us; /**< 控制环路安全看门狗预算截止时间 (微秒，默认 10000us 即 10ms) */
+    uint32_t watchdog_trips; /**< 超出预算触发降级/看门狗保护的次数 */
+    bool watchdog_degraded;  /**< 当前是否处于超时降级保护状态 */
 } iems_loop_watchdog_stats_t;
 
 /**
@@ -190,13 +193,13 @@ typedef enum {
  * 仅本产品内部 C 宏；调用方契约仍是 rc != 0（<0）即失败，无协议/线格式变化。 */
 #define IEMS_WRITE_DENIED_SHADOW (-100)
 /* c20 单一 writer 拒绝码。取独立值，调用方按 <0 失败处理。 */
-#define IEMS_WRITE_DENIED_NOT_OWNER (-101)         /* auto 下 strategy 以外的 8005 来源 */
-#define IEMS_WRITE_DENIED_WRITE_DISABLED (-102)    /* write_enable=false（本切片默认） */
-#define IEMS_WRITE_DENIED_STALE (-103)             /* 命令超过 ttl，保留上一条目标 */
-#define IEMS_WRITE_DENIED_NO_ROUTE (-104)          /* 路由不完整，不猜地址 */
-#define IEMS_WRITE_DENIED_DEADBAND (-105)          /* 死区内且未到心跳：丢弃，不写 */
-#define IEMS_WRITE_DENIED_INVALID (-106)           /* NaN/Inf 或 P 位无效 */
-#define IEMS_WRITE_DENIED_GROUP_RESULT (-107)      /* group_result != IEMS_STRAT_OK */
+#define IEMS_WRITE_DENIED_NOT_OWNER (-101)      /* auto 下 strategy 以外的 8005 来源 */
+#define IEMS_WRITE_DENIED_WRITE_DISABLED (-102) /* write_enable=false（本切片默认） */
+#define IEMS_WRITE_DENIED_STALE (-103)          /* 命令超过 ttl，保留上一条目标 */
+#define IEMS_WRITE_DENIED_NO_ROUTE (-104)       /* 路由不完整，不猜地址 */
+#define IEMS_WRITE_DENIED_DEADBAND (-105)       /* 死区内且未到心跳：丢弃，不写 */
+#define IEMS_WRITE_DENIED_INVALID (-106)        /* NaN/Inf 或 P 位无效 */
+#define IEMS_WRITE_DENIED_GROUP_RESULT (-107)   /* group_result != IEMS_STRAT_OK */
 
 /* 完成回调可能在总线/IO 线程触发，实现方必须自己保证线程安全（北向用 uv_async 回投）。
  * on_done 为 NULL 时行为与旧接口一致：只提交，不要结果。 */
@@ -275,6 +278,14 @@ typedef struct {
     uint64_t last_ts_ms;
     double last_applied_kw;
     uint64_t last_apply_ms;
+    /* W2-03: the execution port's completion callback, not the submit rc.
+     * accepted above means "submit accepted"; only these counters report that
+     * the driver response was verified (CMD_STATUS_SUCCESS) or not. */
+    uint64_t verified_ok;
+    uint64_t verified_failed;
+    uint64_t verified_timeout;
+    double last_verified_kw;
+    uint64_t last_verified_ts_ms;
 } iems_pcs_command_stats_t;
 
 /**
@@ -289,8 +300,15 @@ typedef struct {
 int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd, int bus_id,
                                 uint32_t slave_id, const char *proto);
 
-/* 执行写总开关。默认 false；c18b/c19 真实输入就绪后由组合根打开。 */
+/* 执行写总开关。默认 false；只有 schema-validated 站点配置 + 看门狗/消防健康时
+ * 组合根才打开（W2-03）。 */
 int iems_node_set_write_enable(iems_node_t *node, bool enable);
+bool iems_node_write_enabled(const iems_node_t *node);
+
+/* W2-03: the one resolved route for the mandatory safety stop. Injected by the
+ * composition root from poll_tasks/inventory; without it emergency_trip
+ * refuses to guess a slave address. */
+int iems_node_set_safety_route(iems_node_t *node, int bus_id, uint32_t slave_id, const char *proto);
 
 /* 快照每源计数与最近一次 winner。 */
 int iems_node_get_pcs_command_stats(iems_node_t *node, iems_pcs_command_stats_t *out);

@@ -7,6 +7,7 @@ add_library(edge_domain_iems_ess STATIC
     src/iems_multi_pcs_dispatcher.c
     src/iems_fire_safety_interlock.c
     src/iems_tou_demand.c
+    src/iems_soc_policy.c
     src/iems_soc_keep.c
     src/iems_soc_strategy.c
     src/iems_power_stable.c

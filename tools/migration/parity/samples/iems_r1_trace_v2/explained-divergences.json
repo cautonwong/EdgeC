@@ -1,0 +1,12 @@
+[
+  {
+    "t_ms": 17000,
+    "field": "active",
+    "reason": "disable resets immediately (iems_soc_keep.h: DISABLED outranks; W2-03 R1 spec rule 2); v3 holds the prior output through its generic 3000 ms delay-off. Registered in docs/evidence/IEMS-R1/V3-DIVERGENCES.md D1."
+  },
+  {
+    "t_ms": 26000,
+    "field": "active",
+    "reason": "unsupported strategy resets immediately (iems_soc_keep.h: UNSUPPORTED outranks; W2-03 R1 spec rule 2); v3 still runs the delay-off. Registered in docs/evidence/IEMS-R1/V3-DIVERGENCES.md D1."
+  }
+]
