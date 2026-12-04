@@ -160,6 +160,11 @@
       "from_layer": "tests",
       "to_layer": "targets",
       "reason": "tests exercise product assembly."
+    },
+    {
+      "from_layer": "domain",
+      "to_layer": "foundation",
+      "reason": "domain consumes pure foundation value/port headers (edge_relay_port.h); foundation stays the lowest layer with no upward dependency."
     }
   ],
   "allowed_component_edges": [

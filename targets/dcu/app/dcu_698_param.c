@@ -4,6 +4,7 @@
  */
 
 #include "dcu_698_param.h"
+#include "dcu_698_counts_gen.h"
 
 #include <string.h>
 #include <time.h>

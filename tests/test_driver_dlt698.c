@@ -24,7 +24,7 @@
 #include "dcu_698_axdr.h"
 #include "dcu_698_object_model.h"
 #include "dcu_698_param.h"
-#include "dcu_698_table_counts.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_inventory.h"
 #include "dcu_north_adapter.h"
 #include "dcu_poller.h"

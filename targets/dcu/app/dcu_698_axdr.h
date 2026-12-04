@@ -30,8 +30,72 @@ typedef struct {
 
 int dcu_north_resolve_axdr(void *ctx, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
 int dcu_north_accept_axdr(void *ctx, uint32_t oad, const uint8_t *axdr, size_t len);
-bool dcu_698_axdr_handles_action_oi(uint16_t oi);
 
+/* Declarative registry function-pointer handlers (targets/dcu/mappings/dcu_698_registry.yaml). */
+int dcu_698_axdr_read_param(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len);
+int dcu_698_axdr_read_variable(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                               size_t *len);
+int dcu_698_axdr_read_archive(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                              size_t *len);
+int dcu_698_axdr_read_task(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len);
+int dcu_698_axdr_read_scheme(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                             size_t *len);
+int dcu_698_axdr_read_event_scheme(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                   size_t cap, size_t *len);
+int dcu_698_axdr_read_transparent_scheme(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                         size_t cap, size_t *len);
+int dcu_698_axdr_read_transparent_result(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                         size_t cap, size_t *len);
+int dcu_698_axdr_read_report_scheme(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                    size_t cap, size_t *len);
+int dcu_698_axdr_read_rule(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len);
+int dcu_698_axdr_read_task_monitor(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                   size_t cap, size_t *len);
+int dcu_698_axdr_read_acq_status(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                                 size_t *len);
+int dcu_698_axdr_read_acq_start(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                size_t cap, size_t *len);
+int dcu_698_axdr_read_acq_success(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                  size_t cap, size_t *len);
+int dcu_698_axdr_read_acq_store(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                size_t cap, size_t *len);
+int dcu_698_axdr_read_freeze_attr3(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                   size_t cap, size_t *len);
+int dcu_698_axdr_read_unavailable(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                  size_t cap, size_t *len);
+int dcu_698_axdr_read_8000(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len);
+int dcu_698_axdr_read_8001(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap,
+                           size_t *len);
+int dcu_698_axdr_read_81_param(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                               size_t cap, size_t *len);
+int dcu_698_axdr_read_81_control(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf,
+                                 size_t cap, size_t *len);
+int dcu_698_axdr_write_event(const dcu_698_object_t *obj, uint32_t oad, const uint8_t *axdr,
+                             size_t len);
+int dcu_698_axdr_action_8000(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                             size_t len);
+int dcu_698_axdr_action_archive(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                                size_t len);
+int dcu_698_axdr_action_discovery(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                                  size_t len);
+int dcu_698_axdr_action_task(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                             size_t len);
+int dcu_698_axdr_action_scheme(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                               size_t len);
+int dcu_698_axdr_action_event_scheme(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                                     size_t len);
+int dcu_698_axdr_action_transparent_scheme(const dcu_698_object_t *obj, uint32_t omd,
+                                           const uint8_t *axdr, size_t len);
+int dcu_698_axdr_action_report_scheme(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                                      size_t len);
+int dcu_698_axdr_action_rule(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                             size_t len);
+int dcu_698_axdr_action_freeze(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr,
+                               size_t len);
 int dcu_698_axdr_read_stat(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);
 int dcu_698_axdr_action_stat(const dcu_698_object_t *obj, uint32_t omd, const uint8_t *axdr, size_t len);
 int dcu_698_axdr_read_group(const dcu_698_object_t *obj, uint32_t oad, uint8_t *buf, size_t cap, size_t *len);

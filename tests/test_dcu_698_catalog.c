@@ -10,7 +10,7 @@
 #include "dcu_698_catalog_expected.h"
 #include "dcu_698_object_internal.h"
 #include "dcu_698_object_model.h"
-#include "dcu_698_table_counts.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_discovery.h"
 #include "dcu_inventory.h"
 #include "dcu_poller.h"

@@ -8,7 +8,7 @@
 #include "dcu_698_object_model.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_catalog_expected.h"
-#include "dcu_698_table_counts.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_discovery.h"
 #include "dcu_inventory.h"
 #include "dcu_poller.h"
@@ -194,7 +194,10 @@ static void test_mask_rejects_missing_attr_and_method(void **state) {
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(OI_METER_DISCOVERY, 200), NULL, NULL),
                      EDGE_SLAVE_SRC_UNDEFINED);
-    assert_int_equal(dcu_698_call(MK_OMD(0x6003, 1), NULL, NULL), EDGE_SLAVE_SRC_NOT_FOUND);
+    /* 0x6003 在 514-OI 目录内（Class 11 集合），声明式对象表有显式 tier：
+     * 方法 1 类定义但未定义 → DAR 5；只有目录外 OI 才是 DAR 6。 */
+    assert_int_equal(dcu_698_call(MK_OMD(0x6003, 1), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
 
     dcu_discovery_destroy(&discovery);
     dcu_poller_destroy(&poller);

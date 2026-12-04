@@ -63,7 +63,7 @@ void *out/in)`；**不存在** `dcu_attr_read_fn` / `dcu_axdr_buf_t` 之类类�
   6012→poller、6014→poller、F100→esam、6002→discovery、3000/3005→event 对象。
 - `dcu_698_object_model_reset()` 清空实例指针；未 init 时 `dcu_698_find()` 返回 NULL。
 - 表不拥有 `instance`；实例由 `dcu_node` 聚合根持有。
-- 表当前 155 行（`dcu_698_object_count()`），与目录/OI 列表的差异在 §4.2。
+- 声明式注册表覆盖 514-OI 目录的全部 OI（`dcu_698_object_count()` = 514），运行期行由 `hx schema gen` 生成，见 §4.2。
 
 ### 3.3 查表与掩码
 
@@ -100,7 +100,7 @@ param 白名单与对象/ACL 行。
 
 ### 4.2 对象数与 ACL 数（当前）
 
-- 对象表：**155** 行（`dcu_698_object_count()`）。
+- 对象表：**514** 行（`dcu_698_object_count()`，目录全覆盖）。
 - Class 20 ACL：**150** 个对象（139 个手写行 + 11 个 `DCU_698_PARAM_OIS` 生成行）。
 - 每 ACL 对象：12 B（属性 id 1..18，2 bit/属性压 5 B；方法号每对象最多 12 个）。
   方法号放会话级 `method_ids[1024]` 池，累计超池整单拒绝（fail closed）。
@@ -241,10 +241,10 @@ SET 回 DAR 3；事件处理器先看掩码再看实例，不因实例为空回 
 150 项列表当前编码 7821 字节（A-XDR 长格式头 `0x81 0x96`，D1-21 测量方法；118 项时为 5806 字节、115 项时为 5551 字节），>127 项时使用
 A-XDR 长格式长度（D1-21）。
 驱动在会话建立时加载并缓存 ACL，不是每请求重查；`0x4400` 由 resolver 与驱动特判，
-不在对象表。对象列表是**手写表 + 参数宏生成行**，三张表仍手写；对象与 ACL 的集合、
+不在对象表。对象列表由**声明式注册表生成**（单一 YAML 源）；对象与 ACL 的集合、
 Class 8 白名单与写权限由 `tests/test_dcu_698_catalog.c`、`tests/test_dcu_698_appconn.c`
-的运行时矩阵校验，计数与本文档由 `ci/scripts/check_dcu_698_table_counts.py` 对照
-`tests/fixtures/dcu_698_table_counts.h` 校验。`OBJECT_COUNT <= ACL_MAX` 由静态断言守住。
+的运行时矩阵校验；对象表/ACL/白名单的生成物由 `targets/dcu/mappings/dcu_698_registry.yaml`
+经 `hx schema gen` 生成，并由 `ci/scripts/check_dcu_698_registry.py`（`--strict-stale`）锁定。`OBJECT_COUNT <= ACL_MAX` 由静态断言守住。
 
 从站响应不能复用采集/上报尺寸的共享池：150 项对象列表 7821 B 加 22 B 帧是 7843 B，
 超过共享池 4096 B。`bus_orchestrator_setup_slave` 因此给从站单独建

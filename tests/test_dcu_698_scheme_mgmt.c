@@ -19,7 +19,7 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include "dcu_698_appconn.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_object_model.h"
-#include "dcu_698_table_counts.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_698_record.h"
 #include "dcu_698_rules.h"
 #include "dcu_driver_adapter.h"

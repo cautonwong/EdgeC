@@ -1,0 +1,46 @@
+kind: edge_698_registry
+name: test_registry
+prefix: dcu_698
+schema_version: 1
+objects:
+  - oi: 0x1000
+    class_id: 1
+    name: forward_active_energy
+    scope: PER_METER
+    tier: REQUIRED_REAL
+    attr_mask: [2, 3, 4, 5]
+    method_mask: []
+    read_fn: dcu_698_var_read
+    write_fn: null
+    method_fn: null
+    read_axdr: dcu_698_axdr_read_energy
+    write_axdr: null
+    action_axdr: null
+    param_whitelist: false
+    acl:
+      exclude: false
+      attrs:
+        - { id: 2, rights: R }
+        - { id: 3, rights: R }
+      methods: []
+    doc: "Forward active energy"
+  - oi: 0x4000
+    class_id: 8
+    name: date_time
+    scope: SINGLETON
+    tier: REQUIRED_REAL
+    attr_mask: [2, 3, 4]
+    method_mask: []
+    read_fn: null
+    write_fn: null
+    method_fn: null
+    read_axdr: dcu_698_param_encode_axdr
+    write_axdr: dcu_698_param_accept_axdr
+    action_axdr: null
+    param_whitelist: true
+    acl:
+      exclude: false
+      attrs:
+        - { id: 2, rights: RW }
+      methods: []
+    doc: "Date time"

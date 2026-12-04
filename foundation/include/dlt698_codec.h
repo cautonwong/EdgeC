@@ -214,6 +214,21 @@ int dlt698_encode_get_response_list_end(const dlt698_list_stream_t *stream, net_
  */
 int dlt698_encode_report_notification(uint8_t *buf, size_t cap, uint8_t choice, uint8_t piid,
                                       const dlt698_get_item_t *items, size_t n, size_t *len);
+/** @brief 一条记录型上报项（表 96 + 表 74 的 A-ResultRecord）。 */
+typedef struct {
+    uint32_t oad;          /**< 记录型对象属性描述符 */
+    const uint8_t *record; /**< 已编码的 `RCSD | CHOICE[1] | 行数 | (A-RecordRow)*` */
+    size_t record_len;
+} dlt698_report_record_t;
+/**
+ * @brief 构造记录型 REPORT-Notification 体（表 96，CHOICE [2]）。
+ *
+ * 输出 `02 | PIID-ACD | 个数 | (OAD | RCSD | 01 | M | rows)*`；`record` 由产品按
+ * 表 74 编好，codec 只做外壳与边界检查。缓冲不足返回 -1。
+ */
+int dlt698_encode_report_record_notification(uint8_t *buf, size_t cap, uint8_t piid,
+                                             const dlt698_report_record_t *items, size_t n,
+                                             size_t *len);
 
 /**
  * @brief 把上报体封成完整帧：

@@ -52,7 +52,6 @@ add_library(dcu_app_lib STATIC
     app/dcu_dlt698_mgmt_engine.c
     app/dcu_app_daemon.c
     app/dcu_twin_source.c
-    app/dcu_topology_phase_id.c
     app/dcu_driver_adapter.c
     app/dcu_relay_map.c
     app/dcu_node.c
@@ -73,6 +72,7 @@ target_include_directories(dcu_app_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/app
     ${CMAKE_CURRENT_SOURCE_DIR}/mappings
+    ${CMAKE_CURRENT_SOURCE_DIR}/generated
     ${CMAKE_SOURCE_DIR}/targets/common/assembly/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/src
@@ -100,6 +100,7 @@ target_link_libraries(dcu_app_lib PUBLIC
     edge_ai
     edge_runtime
     edge_infra
+    edge_sqlite_adapters
     SQLite::SQLite3
     libuv::uv_a
 )
@@ -133,3 +134,4 @@ endif()
 
 # 7. 安装配置
 install_edge_product(${PROD_NAME})
+

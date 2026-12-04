@@ -327,7 +327,11 @@ target_link_libraries(test_dcu_mutex_marathon PRIVATE dcu_app_lib edge_core pthr
 add_test(NAME test_dcu_mutex_marathon COMMAND test_dcu_mutex_marathon)
 
 
-add_executable(test_dcu_topology_phase_id test_dcu_topology_phase_id.c)
-target_include_directories(test_dcu_topology_phase_id PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
-target_link_libraries(test_dcu_topology_phase_id PRIVATE dcu_app_lib m)
-add_test(NAME test_dcu_topology_phase_id COMMAND test_dcu_topology_phase_id)
+
+add_edge_test(test_dcu_snf_wiring test_dcu_snf_wiring.c)
+target_include_directories(test_dcu_snf_wiring PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
+target_link_libraries(test_dcu_snf_wiring PRIVATE dcu_app_lib edge_sqlite_adapters)
+
+add_edge_test(test_dcu_698_relay_control test_dcu_698_relay_control.c)
+target_include_directories(test_dcu_698_relay_control PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
+target_link_libraries(test_dcu_698_relay_control PRIVATE dcu_app_lib edge_domain_dcu_grid edge_io_drivers m)

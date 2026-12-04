@@ -527,6 +527,31 @@ int dlt698_encode_report_notification(uint8_t *buf, size_t cap, uint8_t choice, 
     return 0;
 }
 
+int dlt698_encode_report_record_notification(uint8_t *buf, size_t cap, uint8_t piid,
+                                             const dlt698_report_record_t *items, size_t n,
+                                             size_t *len) {
+    if (!buf || !len || (!items && n > 0) || n > DLT698_GET_LIST_MAX) return -1;
+    size_t need = 3; /* CHOICE | PIID | 个数 */
+    for (size_t i = 0; i < n; i++) {
+        if (!items[i].record || items[i].record_len == 0) return -1;
+        need += 4 + items[i].record_len;
+    }
+    if (need > cap) return -1;
+    size_t off = 0;
+    buf[off++] = DLT698_REPORT_RECORD_LIST;
+    buf[off++] = piid;
+    buf[off++] = (uint8_t)n;
+    for (size_t i = 0; i < n; i++) {
+        buf[off++] = (uint8_t)(items[i].oad >> 24);
+        buf[off++] = (uint8_t)((items[i].oad >> 16) & 0xFFu);
+        buf[off++] = (uint8_t)((items[i].oad >> 8) & 0xFFu);
+        buf[off++] = (uint8_t)(items[i].oad & 0xFFu);
+        memcpy(buf + off, items[i].record, items[i].record_len);
+        off += items[i].record_len;
+    }
+    *len = off;
+    return 0;
+}
 int dlt698_encode_report_frame(const dlt698_addr_t *sa, const uint8_t *body, size_t body_len,
                                net_buf_t *out) {
     if (!sa || !out || (!body && body_len > 0)) return -1;

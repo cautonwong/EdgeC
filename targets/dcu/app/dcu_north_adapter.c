@@ -15,6 +15,7 @@
 #include "dcu_698_report.h"
 #include "dcu_698_var.h"
 #include "dcu_node.h"
+#include "dcu_storage.h"
 #include "dcu_north_source.h"
 #include "dcu_router.h"
 #include "edge_log.h"
@@ -25,6 +26,7 @@
 #include "north_driver_adapter.h"
 #include "north_source_datahub_adapter.h"
 #include "northbound_mgr.h"
+#include "snf_sqlite_adapter.h"
 
 typedef struct {
     bus_orchestrator_t* orch;
@@ -60,21 +62,9 @@ int dcu_north_resolve_scalar(void* ctx, uint32_t oad, const void* desc, size_t d
 
 int dcu_north_accept_action(void* ctx, uint32_t omd, const uint8_t* axdr, size_t axdr_len) {
     (void)ctx;
-    uint16_t oi = (uint16_t)(omd >> 16);
-    uint8_t method = (uint8_t)((omd >> 8) & 0xFF);
-    if (oi == OI_METER_ARCHIVE) return dcu_698_accept_archive_action(omd, axdr, axdr_len);
-    if (dcu_698_axdr_handles_action_oi(oi)) return dcu_698_accept_action_axdr(omd, axdr, axdr_len);
-    if (oi != OI_REMOTE_CONTROL) return dcu_698_call(omd, axdr, NULL);
-
-    dcu_action_param_t param = {0};
-    int rc = dcu_698_decode_action_param(method, axdr, axdr_len, &param);
-    if (rc != 0) {
-        LOG_WARN(LOG_CAT_NB, "DCU north ACTION OI=8000 method=%u：参数解码失败 rc=%d", method, rc);
-        return rc;
-    }
-    return dcu_698_call(omd, &param, NULL);
+    /* 对象表（声明式注册表生成的 action_axdr）是唯一 ACTION 分派源。 */
+    return dcu_698_accept_action_axdr(omd, axdr, axdr_len);
 }
-
 static void _on_dcu_north_connect(uv_stream_t* server, int status) {
     if (status < 0) return;
     dcu_north_ctx_t* nc = (dcu_north_ctx_t*)server->data;
@@ -114,6 +104,9 @@ void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t*
     }
     if (node) {
         dcu_698_record_init(&g_record_ctx, dcu_node_get_storage(node), dcu_node_get_inventory(node));
+        /* D-41 / ADR-0017：主动上报纸条落在产品 SQLite（WAL），断链/重启不丢。 */
+        dcu_storage_t *storage = dcu_node_get_storage(node);
+        if (storage && storage->db) dcu_698_report_bind(storage->db);
     }
     static const edge_slave_source_ops_t src = {
         .resolve = dcu_north_resolve_scalar,
@@ -162,7 +155,24 @@ static north_source_datahub_ctx_t g_nb_source_ctx;
  * 抽成独立函数不是因为 main 太长不好看，而是因为 main 已经到 200 行了 ——
  * 单一职责门禁盯的正是这个：一个函数里既装南向又装北向，读的人得同时装两套上下文。
  */
-void dcu_north_cloud_attach(datahub_t* hub, const edge_latest_value_port_t* latest_value) {
+int dcu_north_snf_open(uv_loop_t *loop, const char *db_path, dcu_north_snf_store_t *out) {
+    if (!loop || !db_path || !db_path[0] || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    sqlite_config_t cfg = {.db_path = db_path, .strategy = STRATEGY_LITE};
+    out->db = sqlite_svc_create(loop, &cfg);
+    if (!out->db) return -1;
+    out->port = snf_sqlite_store_port(out->db);
+    return 0;
+}
+
+void dcu_north_snf_close(dcu_north_snf_store_t *store) {
+    if (!store) return;
+    if (store->db) sqlite_svc_destroy(store->db);
+    memset(store, 0, sizeof(*store));
+}
+
+void dcu_north_cloud_attach(datahub_t* hub, const edge_latest_value_port_t* latest_value,
+                            const snf_store_port_t *snf_store) {
     // 北向：数据不发出去，采集等于没做。传输层由 edge_io 提供，组合根只负责装配。
     // 主题身份在这里读一次 env 并交给北向管理器：MULTI-NODE 台架并发跑两台 DCU 不能撞主题。
     const char* mqtt_url = dcu_config_get("MQTT_BROKER");
@@ -177,7 +187,7 @@ void dcu_north_cloud_attach(datahub_t* hub, const edge_latest_value_port_t* late
      * 漏了不报错，只是端到端延迟悄悄回到轮询周期。 */
     nb_source_ops_t nb_source = northbound_source_from_datahub(&g_nb_source_ctx, hub);
     g_nb_transport = mqtt_producer_create(mqtt_url, mqtt_client_id);
-    northbound_mgr_init_ex(&g_north, nb_source, "DCU", NULL, g_nb_transport);
+    northbound_mgr_init_ex(&g_north, nb_source, "DCU", snf_store, g_nb_transport);
     northbound_mgr_set_driver_port(&g_north, north_driver_adapter_init(&g_north_driver_storage));
     northbound_mgr_set_address(&g_north, NULL, group_id, node_id);
     /* 北向取数端口：metric 名与当前值都由产品给，驱动不反查 datahub。
