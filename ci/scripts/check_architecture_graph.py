@@ -57,6 +57,8 @@ from collections import defaultdict, deque
 
 PRUNE_TOP_DIRS = {
     "build",
+    "build-dcu",
+    "build-iems",
     "third-party",
     "node_modules",
     "docs",

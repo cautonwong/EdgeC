@@ -499,7 +499,7 @@ def run_selftest():
         target = os.path.join(tmp, "clean_target.c")
         with open(target, "w", encoding="utf-8") as handle:
             handle.write("int clean(void) { return 0; }\n")
-        link_dir = os.path.join(tmp, "cmd", "iems")
+        link_dir = os.path.join(tmp, "targets", "iems", "app")
         os.makedirs(link_dir)
         os.symlink("../../clean_target.c", os.path.join(link_dir, "symlinked.c"))
         _sources, symlinks = read_sources(tmp, [SELFTEST_SYMLINK])

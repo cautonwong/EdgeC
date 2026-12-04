@@ -211,6 +211,7 @@
       "from_component": "edge_api",
       "to_component": "edge_core",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
@@ -305,6 +306,7 @@
       "from_component": "sqlite_adapters",
       "to_component": "core",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
@@ -370,6 +372,7 @@
       "from_component": "point_store",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -383,6 +386,7 @@
       "from_component": "stream_ring",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -396,6 +400,7 @@
       "from_component": "edge_core",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -409,6 +414,7 @@
       "from_component": "edge_io",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -422,6 +428,7 @@
       "from_component": "edge_mgmt",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -435,6 +442,7 @@
       "from_component": "edge_north",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -476,6 +484,7 @@
       "from_component": "edge_ai",
       "to_component": "FOUNDATION",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -489,6 +498,7 @@
       "from_component": "edge_api",
       "to_component": "FOUNDATION",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -530,6 +540,7 @@
       "from_component": "edge_mgmt",
       "to_component": "FOUNDATION",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -585,6 +596,7 @@
       "from_component": "edge_io",
       "to_component": "core",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -598,6 +610,7 @@
       "from_component": "edge_io",
       "to_component": "platform",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -611,6 +624,7 @@
       "from_component": "dcu_grid",
       "to_component": "common",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -624,6 +638,7 @@
       "from_component": "iems_ess",
       "to_component": "common",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -637,6 +652,7 @@
       "from_component": "examples",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -650,6 +666,7 @@
       "from_component": "fuzz",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -677,6 +694,7 @@
       "from_component": "examples",
       "to_component": "edge_ai",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -690,6 +708,7 @@
       "from_component": "examples",
       "to_component": "edge_runtime",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -743,6 +762,7 @@
       "from_component": "examples",
       "to_component": "common",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -796,6 +816,7 @@
       "from_component": "core",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -809,6 +830,7 @@
       "from_component": "crypto",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -822,6 +844,7 @@
       "from_component": "datahub_bridges",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -835,6 +858,7 @@
       "from_component": "io_drivers",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -848,6 +872,7 @@
       "from_component": "sqlite_adapters",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1042,6 +1067,7 @@
       "from_component": "mcp_industry",
       "to_component": "edge_runtime",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1055,6 +1081,7 @@
       "from_component": "platform",
       "to_component": "edge_core",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1271,6 +1298,7 @@
       "from_component": "datahub_bridges",
       "to_component": "FOUNDATION",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1298,6 +1326,7 @@
       "from_component": "edge_ports",
       "to_component": "FOUNDATION",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1433,6 +1462,7 @@
       "from_component": "common",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1446,6 +1476,7 @@
       "from_component": "dcu",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1459,6 +1490,7 @@
       "from_component": "edgeos-launcher",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1472,6 +1504,7 @@
       "from_component": "common",
       "to_component": "datahub_bridges",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1485,6 +1518,7 @@
       "from_component": "common",
       "to_component": "sqlite_adapters",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1596,6 +1630,7 @@
       "from_component": "dcu",
       "to_component": "core",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1910,6 +1945,7 @@
       "from_component": "dcu",
       "to_component": "stream_ring",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1937,6 +1973,7 @@
       "from_component": "dcu",
       "to_component": "edge_ai",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -1950,6 +1987,7 @@
       "from_component": "dcu",
       "to_component": "edge_runtime",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -2019,6 +2057,7 @@
       "from_component": "iems",
       "to_component": "stream_ring",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -2032,6 +2071,7 @@
       "from_component": "iems",
       "to_component": "edge_ai",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -2045,6 +2085,7 @@
       "from_component": "iems",
       "to_component": "edge_runtime",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -2204,6 +2245,7 @@
       "from_component": "dcu",
       "to_component": "common",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -2231,6 +2273,7 @@
       "from_component": "iems",
       "to_component": "common",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -2300,6 +2343,7 @@
       "from_component": "edgeos-launcher",
       "to_component": "FOUNDATION",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -3108,6 +3152,7 @@
       "from_component": "edge_io",
       "to_component": "edge_infra",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -3121,6 +3166,7 @@
       "from_component": "edge_infra",
       "to_component": "ROOT",
       "kinds": [
+        "include",
         "link"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
@@ -3177,6 +3223,328 @@
         "include"
       ],
       "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "stream_ring",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "stream_ring",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_infra",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_infra_security",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_stream",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_session",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_north",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_north",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_api",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_session",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_ai",
+      "to_component": "edge_stream",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_power",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_stream",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_mcp",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_infra_security",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
       "sources": [
         "plane_isolation"
       ]
