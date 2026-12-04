@@ -31,6 +31,7 @@ target_include_directories(edge_io_drivers PUBLIC
     include
     ${CMAKE_SOURCE_DIR}/components/edge_io/include
     ${CMAKE_SOURCE_DIR}/foundation/include
+    ${CMAKE_SOURCE_DIR}/domain/dcu_grid/include
 )
 target_link_libraries(edge_io_drivers PUBLIC
     edge_core
