@@ -75,7 +75,9 @@ int edge_launcher_validate_spec(const launch_spec_t *spec) {
         !valid_relative_path(spec->cgroup_path, sizeof(spec->cgroup_path))) {
         return EDGEC_LAUNCH_ERR_PATH;
     }
-    if (spec->data_dir[0] != '\0' && !valid_absolute_path(spec->data_dir, sizeof(spec->data_dir))) {
+    if (spec->data_dir[0] != '\0' &&
+        (!valid_absolute_path(spec->data_dir, sizeof(spec->data_dir)) ||
+         strcmp(spec->data_dir, "/") == 0)) {
         return EDGEC_LAUNCH_ERR_PATH;
     }
     return EDGEC_LAUNCH_OK;
@@ -139,6 +141,7 @@ const char *edge_launcher_strerror(int code) {
     case EDGEC_LAUNCH_ERR_EXEC: return "exec failed";
     case EDGEC_LAUNCH_ERR_TIMEOUT: return "launcher timed out";
     case EDGEC_LAUNCH_ERR_PROTOCOL: return "launcher protocol error";
+    case EDGEC_LAUNCH_ERR_SIGNATURE: return "app package signature rejected";
     default: return "unknown launcher error";
     }
 }

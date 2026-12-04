@@ -23,7 +23,7 @@ FORBIDDEN = re.compile(
 )
 DEGRADED_ESCAPE = re.compile(r"EDGEC_APP_HOST_ALLOW_DEGRADED")
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
-LAUNCHER_MAIN = os.path.join("cmd", "edgeos-launcher", "main.c")
+LAUNCHER_DIR = os.path.join("cmd", "edgeos-launcher")
 ROOT_MOUNT = re.compile(r'mount\s*\(\s*NULL\s*,\s*"/"\s*,[^)]*\)')
 
 
@@ -55,14 +55,19 @@ def scan(root):
             if DEGRADED_ESCAPE.search(text):
                 violations.append(f"{path}: no-exec filter escape hatch is forbidden")
 
-    launcher = os.path.join(root, LAUNCHER_MAIN)
-    if os.path.isfile(launcher):
-        with open(launcher, "r", encoding="utf-8", errors="replace") as handle:
-            stripped = COMMENTS.sub("", handle.read())
-        for match in ROOT_MOUNT.finditer(stripped):
-            call = match.group(0)
-            if "MS_RDONLY" in call and "MS_REC" not in call:
-                violations.append(f"{launcher}: read-only root remount must include MS_REC")
+    launcher_dir = os.path.join(root, LAUNCHER_DIR)
+    if os.path.isdir(launcher_dir):
+        for name in sorted(os.listdir(launcher_dir)):
+            if not name.endswith(".c"):
+                continue
+            launcher = os.path.join(launcher_dir, name)
+            with open(launcher, "r", encoding="utf-8", errors="replace") as handle:
+                stripped = COMMENTS.sub("", handle.read())
+            for match in ROOT_MOUNT.finditer(stripped):
+                call = match.group(0)
+                if "MS_RDONLY" in call and "MS_REC" not in call:
+                    violations.append(
+                        f"{launcher}: read-only root remount must include MS_REC")
     return violations
 
 

@@ -349,9 +349,17 @@ static int host_setting_get(void *ctx, const char *key, char *out, size_t cap, c
     return rc == 1 ? 0 : -1;
 }
 
+/* App timers and timeouts must survive a wall-clock jump (NTP/RTC); epoch
+ * timestamps stay on CLOCK_REALTIME at their storage boundary. */
+uint64_t iems_app_host_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
 static uint64_t host_now_ms(void *ctx) {
     (void)ctx;
-    return (uint64_t)time(NULL) * 1000ULL;
+    return iems_app_host_now_ms();
 }
 
 void iems_app_host_ports_init(app_host_ports_t *ports, iems_app_host_ctx_t *ctx) {

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <uv.h>
+#include <sys/stat.h>
 
 #include "sqlite_service.h"
 
@@ -238,6 +239,204 @@ static void test_migration_logic(void** state) {
     unlink(db_path);
 }
 
+static int shard_count(sqlite3* db) {
+    sqlite3_stmt* stmt = NULL;
+    int count = 0;
+    if (sqlite3_prepare_v2(db,
+                           "SELECT count(*) FROM sqlite_master WHERE type='table' AND "
+                           "name GLOB 'telemetry_[0-9]*';",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    if (sqlite3_step(stmt) == SQLITE_ROW) count = sqlite3_column_int(stmt, 0);
+    sqlite3_finalize(stmt);
+    return count;
+}
+
+static int table_exists(sqlite3* db, const char* name) {
+    sqlite3_stmt* stmt = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;", -1,
+                           &stmt, NULL) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_text(stmt, 1, name, -1, SQLITE_STATIC);
+    int exists = sqlite3_step(stmt) == SQLITE_ROW;
+    sqlite3_finalize(stmt);
+    return exists;
+}
+
+static void inflate_db(sqlite3* db) {
+    assert_int_equal(sqlite3_exec(db, "PRAGMA wal_autocheckpoint=0;", NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TABLE IF NOT EXISTS gc_bloat(x);"
+                                  "INSERT INTO gc_bloat VALUES(zeroblob(2097152));",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+}
+
+static uint64_t path_bytes(const char* path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? (uint64_t)st.st_size : 0;
+}
+
+/* A quota over the main DB alone passes while the WAL fills the disk. */
+static void test_gc_measures_main_db_plus_wal(void** state) {
+    uv_loop_t* loop = (uv_loop_t*)*state;
+    const char* db_path = "test_gc_wal.db";
+    const char* wal_path = "test_gc_wal.db-wal";
+    unlink(db_path);
+    unlink(wal_path);
+
+    sqlite_config_t cfg = {
+        .strategy = STRATEGY_LITE, .db_path = db_path, .max_db_size_mb = 1};
+    sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3* db = sqlite_svc_get_db_handle(svc);
+    inflate_db(db);
+
+    uint64_t main_bytes = path_bytes(db_path);
+    uint64_t total = main_bytes + path_bytes(wal_path);
+    assert_true(total > 1024u * 1024u);
+    assert_true(main_bytes < 1024u * 1024u);
+
+    assert_int_equal(sqlite3_exec(db,
+                                  "INSERT INTO telemetry(wall_ts_us, tag_id, ts, val, q) "
+                                  "VALUES(1, 1, 1, 1.0, 0);"
+                                  "INSERT INTO telemetry(wall_ts_us, tag_id, ts, val, q) "
+                                  "VALUES(2, 1, 2, 2.0, 0);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite_svc_gc_now(svc), 1);
+
+    sqlite_svc_destroy(svc);
+    unlink(db_path);
+    unlink(wal_path);
+}
+
+/* The active single shard is the last copy of history: never DROP it. */
+static void test_gc_never_drops_sole_shard(void** state) {
+    uv_loop_t* loop = (uv_loop_t*)*state;
+    const char* db_path = "test_gc_sole.db";
+    const char* wal_path = "test_gc_sole.db-wal";
+    unlink(db_path);
+    unlink(wal_path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_SHARDING,
+                           .db_path = db_path,
+                           .batch_size = 10,
+                           .flush_interval_ms = 100,
+                           .max_db_size_mb = 1};
+    sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    uint64_t now = 1704240000000ULL;
+    PipeMsg msg = {.ts = now, .tag_id = 1001, .quality = 0, .type = PIPEMSG_TYPE_SCALAR};
+    msg.payload.val.f = 1.0f;
+    assert_int_equal(sqlite_svc_insert(svc, &msg), 0);
+    assert_int_equal(sqlite_svc_flush_sync(svc), 0);
+
+    sqlite3* db = sqlite_svc_get_db_handle(svc);
+    assert_int_equal(shard_count(db), 1);
+    char sole[64];
+    sqlite3_stmt* stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(db,
+                                        "SELECT name FROM sqlite_master WHERE type='table' AND "
+                                        "name GLOB 'telemetry_[0-9]*';",
+                                        -1, &stmt, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    snprintf(sole, sizeof(sole), "%s", (const char*)sqlite3_column_text(stmt, 0));
+    sqlite3_finalize(stmt);
+
+    inflate_db(db);
+    assert_true(path_bytes(db_path) + path_bytes(wal_path) > 1024u * 1024u);
+    assert_int_equal(sqlite_svc_gc_now(svc), 0);
+    assert_int_equal(table_exists(db, sole), 1);
+
+    sqlite_svc_destroy(svc);
+    unlink(db_path);
+    unlink(wal_path);
+}
+
+static void test_gc_drops_only_oldest_non_active_shard(void** state) {
+    uv_loop_t* loop = (uv_loop_t*)*state;
+    const char* db_path = "test_gc_two.db";
+    unlink(db_path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_SHARDING,
+                           .db_path = db_path,
+                           .batch_size = 10,
+                           .flush_interval_ms = 100,
+                           .max_db_size_mb = 1};
+    sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    uint64_t now = 1704240000000ULL;
+    PipeMsg msg = {.ts = now, .tag_id = 1001, .quality = 0, .type = PIPEMSG_TYPE_SCALAR};
+    msg.payload.val.f = 1.0f;
+    assert_int_equal(sqlite_svc_insert(svc, &msg), 0);
+    assert_int_equal(sqlite_svc_flush_sync(svc), 0);
+
+    sqlite3* db = sqlite_svc_get_db_handle(svc);
+    assert_int_equal(shard_count(db), 1);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TABLE telemetry_200001(ts INTEGER, tag_id INTEGER, "
+                                  "val REAL, q INTEGER, wall_ts_us INTEGER);"
+                                  "INSERT INTO telemetry_200001 VALUES(1, 1, 1.0, 0, 1);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(shard_count(db), 2);
+    inflate_db(db);
+    assert_int_equal(sqlite_svc_gc_now(svc), 1);
+    assert_int_equal(table_exists(db, "telemetry_200001"), 0);
+    assert_int_equal(shard_count(db), 1);
+
+    sqlite_svc_destroy(svc);
+    unlink(db_path);
+}
+
+static void test_gc_auto_vacuum_enabled(void** state) {
+    uv_loop_t* loop = (uv_loop_t*)*state;
+    const char* db_path = "test_gc_vacuum.db";
+    unlink(db_path);
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3_stmt* stmt = NULL;
+    sqlite3* db = sqlite_svc_get_db_handle(svc);
+    assert_int_equal(sqlite3_prepare_v2(db, "PRAGMA auto_vacuum;", -1, &stmt, NULL), SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 2); /* INCREMENTAL */
+    sqlite3_finalize(stmt);
+    sqlite_svc_destroy(svc);
+    unlink(db_path);
+}
+
+/* Existing DBs were created before auto_vacuum; the constructor must VACUUM
+ * once so incremental_vacuum can actually reclaim GC space. */
+static void test_gc_existing_db_enables_auto_vacuum(void** state) {
+    uv_loop_t* loop = (uv_loop_t*)*state;
+    const char* db_path = "test_gc_existing.db";
+    unlink(db_path);
+    sqlite3* raw = NULL;
+    assert_int_equal(sqlite3_open(db_path, &raw), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(raw, "CREATE TABLE seed(x); INSERT INTO seed VALUES(1);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    sqlite3_close(raw);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3* db = sqlite_svc_get_db_handle(svc);
+    sqlite3_stmt* stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(db, "PRAGMA auto_vacuum;", -1, &stmt, NULL), SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 2);
+    sqlite3_finalize(stmt);
+    sqlite_svc_destroy(svc);
+    unlink(db_path);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_lifecycle_and_strategies, setup, teardown),
@@ -247,6 +446,13 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_async_exec, setup, teardown),
         cmocka_unit_test_setup_teardown(test_param_blob_persistence, setup, teardown),
         cmocka_unit_test_setup_teardown(test_migration_logic, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_gc_measures_main_db_plus_wal, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_gc_never_drops_sole_shard, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_gc_drops_only_oldest_non_active_shard, setup,
+                                        teardown),
+        cmocka_unit_test_setup_teardown(test_gc_auto_vacuum_enabled, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_gc_existing_db_enables_auto_vacuum, setup,
+                                        teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -41,4 +41,7 @@ typedef struct {
 /** Wire the host callbacks to ctx. ctx must outlive the server. */
 void iems_app_host_ports_init(app_host_ports_t *ports, iems_app_host_ctx_t *ctx);
 
+/** Monotonic milliseconds for app-visible timers and timeouts (CLOCK_MONOTONIC). */
+uint64_t iems_app_host_now_ms(void);
+
 #endif /* IEMS_APP_HOST_PORTS_H */

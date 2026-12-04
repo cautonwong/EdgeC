@@ -5,57 +5,29 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/prctl.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
+#include <sys/time.h>
+#include <sys/un.h>
 #include <unistd.h>
-
-#define LAUNCH_REPORT_MAGIC 0x454C4E43u
-#define LAUNCH_TIMEOUT_MS 5000
 
 typedef struct {
     uint32_t magic;
     int32_t error_code;
     uint32_t degraded;
     uint32_t reserved;
+    int32_t pid;
+    int32_t reserved2;
 } launch_report_t;
 
-_Static_assert(sizeof(launch_report_t) == 16, "launch report is wire-stable");
+_Static_assert(sizeof(launch_report_t) == 24, "launch report is wire-stable");
+_Static_assert(sizeof(launch_exit_t) == 16, "launch exit is wire-stable");
 
-static void report_and_exit(int fd, int error_code, uint32_t degraded) {
-    launch_report_t rep = {LAUNCH_REPORT_MAGIC, error_code, degraded, 0};
-    (void)send(fd, &rep, sizeof(rep), MSG_NOSIGNAL);
-    _exit(127);
-}
-
-static int resolve_helper(char *out, size_t out_size) {
-    const char *env = getenv("EDGEC_LAUNCHER_PATH");
-    if (env && env[0] != '\0') {
-        int n = snprintf(out, out_size, "%s", env);
-        if (n < 0 || (size_t)n >= out_size || access(out, X_OK) != 0) return EDGEC_LAUNCH_ERR_ARG;
-        return EDGEC_LAUNCH_OK;
-    }
-    const char *installed = "/usr/libexec/edgeos/edgeos-launcher";
-    if (access(installed, X_OK) == 0) {
-        int n = snprintf(out, out_size, "%s", installed);
-        return (n > 0 && (size_t)n < out_size) ? EDGEC_LAUNCH_OK : EDGEC_LAUNCH_ERR_ARG;
-    }
-    /* Build tree: the helper sits next to the product binary. */
-    char exe[512];
-    ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-    if (len <= 0) return EDGEC_LAUNCH_ERR_ARG;
-    exe[len] = '\0';
-    char *slash = strrchr(exe, '/');
-    if (!slash) return EDGEC_LAUNCH_ERR_ARG;
-    *slash = '\0';
-    int n = snprintf(out, out_size, "%s/edgeos-launcher", exe);
-    if (n < 0 || (size_t)n >= out_size || access(out, X_OK) != 0) return EDGEC_LAUNCH_ERR_ARG;
-    return EDGEC_LAUNCH_OK;
+static const char *socket_path(void) {
+    const char *path = getenv("EDGEC_LAUNCHER_SOCKET");
+    return (path && path[0]) ? path : EDGEC_LAUNCHER_SOCKET_DEFAULT;
 }
 
 static int build_wire(const launch_spec_t *spec, const char *const args[],
@@ -84,11 +56,38 @@ static int build_wire(const launch_spec_t *spec, const char *const args[],
     return EDGEC_LAUNCH_OK;
 }
 
+static int connect_service(void) {
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    const char *path = socket_path();
+    size_t len = strlen(path);
+    if (len >= sizeof(addr.sun_path)) {
+        close(fd);
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memcpy(addr.sun_path, path, len + 1);
+    socklen_t addr_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1);
+    if (connect(fd, (struct sockaddr *)&addr, addr_len) != 0) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
+    struct timeval timeout = {.tv_sec = 5, .tv_usec = 0};
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    return fd;
+}
+
 int edge_launcher_spawn(const launch_spec_t *spec, const char *const args[],
                         const char *const env[], const int inherit_fds[],
                         launch_result_t *result) {
     if (!result) return EDGEC_LAUNCH_ERR_ARG;
     memset(result, 0, sizeof(*result));
+    result->control_fd = -1;
     int rc = edge_launcher_validate_spec(spec);
     if (rc != EDGEC_LAUNCH_OK) {
         result->error_code = rc;
@@ -105,13 +104,6 @@ int edge_launcher_spawn(const launch_spec_t *spec, const char *const args[],
         }
     }
 
-    char helper[512];
-    rc = resolve_helper(helper, sizeof(helper));
-    if (rc != EDGEC_LAUNCH_OK) {
-        result->error_code = rc;
-        return rc;
-    }
-
     uint8_t wire[EDGEC_LAUNCH_WIRE_MAX];
     size_t wire_len = 0;
     rc = build_wire(spec, args, env, wire, sizeof(wire), &wire_len);
@@ -120,95 +112,91 @@ int edge_launcher_spawn(const launch_spec_t *spec, const char *const args[],
         return rc;
     }
 
-    int sv[2];
-    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) != 0) {
+    int fd = connect_service();
+    if (fd < 0) {
         result->error_code = EDGEC_LAUNCH_ERR_SYSTEM;
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
 
-    char fd_arg[16];
-    snprintf(fd_arg, sizeof(fd_arg), "%d", EDGEC_LAUNCH_STATUS_FD);
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(sv[0]);
-        close(sv[1]);
-        result->error_code = EDGEC_LAUNCH_ERR_SYSTEM;
-        return EDGEC_LAUNCH_ERR_SYSTEM;
+    struct iovec iov = {.iov_base = wire, .iov_len = wire_len};
+    union {
+        struct cmsghdr align;
+        unsigned char buf[CMSG_SPACE(EDGEC_LAUNCH_FD_MAX * sizeof(int))];
+    } control;
+    memset(&control, 0, sizeof(control));
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    if (spec->fd_count > 0) {
+        msg.msg_control = control.buf;
+        msg.msg_controllen = CMSG_SPACE(spec->fd_count * sizeof(int));
+        struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+        cmsg->cmsg_level = SOL_SOCKET;
+        cmsg->cmsg_type = SCM_RIGHTS;
+        cmsg->cmsg_len = CMSG_LEN(spec->fd_count * sizeof(int));
+        memcpy(CMSG_DATA(cmsg), inherit_fds, spec->fd_count * sizeof(int));
     }
-    if (pid == 0) {
-        close(sv[1]);
-        /* Move pass-through fds aside before the fixed 3.. mapping so a later
-         * dup2 cannot clobber a source that has not been copied yet. */
-        int tmp[EDGEC_LAUNCH_FD_MAX];
-        for (uint32_t i = 0; i < spec->fd_count; i++) {
-            tmp[i] = fcntl(inherit_fds[i], F_DUPFD_CLOEXEC, 40);
-            if (tmp[i] < 0) report_and_exit(sv[0], EDGEC_LAUNCH_ERR_SYSTEM, 0);
-        }
-        if (dup2(sv[0], EDGEC_LAUNCH_STATUS_FD) < 0) {
-            report_and_exit(sv[0], EDGEC_LAUNCH_ERR_SYSTEM, 0);
-        }
-        if (sv[0] != EDGEC_LAUNCH_STATUS_FD) close(sv[0]);
-        for (uint32_t i = 0; i < spec->fd_count; i++) {
-            if (dup2(tmp[i], EDGEC_LAUNCH_FD_BASE + (int)i) < 0) {
-                report_and_exit(EDGEC_LAUNCH_STATUS_FD, EDGEC_LAUNCH_ERR_SYSTEM, 0);
-            }
-            close(tmp[i]);
-            (void)fcntl(EDGEC_LAUNCH_FD_BASE + (int)i, F_SETFD, 0);
-        }
-        (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
-        char *child_argv[] = {helper, fd_arg, NULL};
-        execve(helper, child_argv, environ);
-        report_and_exit(EDGEC_LAUNCH_STATUS_FD, EDGEC_LAUNCH_ERR_EXEC, 0);
-    }
-
-    close(sv[0]);
-    if (send(sv[1], wire, wire_len, MSG_NOSIGNAL) != (ssize_t)wire_len) {
-        kill(pid, SIGKILL);
-        waitpid(pid, NULL, 0);
-        close(sv[1]);
+    if (sendmsg(fd, &msg, MSG_NOSIGNAL) != (ssize_t)wire_len) {
+        close(fd);
         result->error_code = EDGEC_LAUNCH_ERR_SYSTEM;
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
 
-    int err = EDGEC_LAUNCH_OK;
-    uint32_t degraded = 0;
+    launch_report_t rep;
+    ssize_t n = recv(fd, &rep, sizeof(rep), 0);
+    if (n != (ssize_t)sizeof(rep) || rep.magic != EDGEC_LAUNCH_REPORT_MAGIC) {
+        close(fd);
+        result->error_code = EDGEC_LAUNCH_ERR_PROTOCOL;
+        return EDGEC_LAUNCH_ERR_PROTOCOL;
+    }
+    result->degraded = rep.degraded;
+    result->error_code = rep.error_code;
+    if (rep.error_code != 0) {
+        close(fd);
+        result->pid = 0;
+        return rep.error_code;
+    }
+    result->pid = (pid_t)rep.pid;
+    result->control_fd = fd;
+    return EDGEC_LAUNCH_OK;
+}
+
+int edge_launcher_wait(launch_result_t *result, int timeout_ms, launch_exit_t *out) {
+    if (!result || result->control_fd < 0) return EDGEC_LAUNCH_ERR_ARG;
     for (;;) {
-        struct pollfd pfd = {.fd = sv[1], .events = POLLIN};
-        int pr = poll(&pfd, 1, LAUNCH_TIMEOUT_MS);
+        struct pollfd pfd = {.fd = result->control_fd, .events = POLLIN};
+        int pr = poll(&pfd, 1, timeout_ms);
         if (pr < 0) {
             if (errno == EINTR) continue;
-            err = EDGEC_LAUNCH_ERR_SYSTEM;
-            break;
+            return EDGEC_LAUNCH_ERR_SYSTEM;
         }
-        if (pr == 0) {
-            err = EDGEC_LAUNCH_ERR_TIMEOUT;
-            break;
+        if (pr == 0) return 1;
+        launch_exit_t notice;
+        ssize_t n = recv(result->control_fd, &notice, sizeof(notice), 0);
+        if (n == 0) {
+            /* Launcher closed without a notice: treat as exited, unknown status. */
+            if (out) memset(out, 0, sizeof(*out));
+            if (out) {
+                out->magic = EDGEC_LAUNCH_EXIT_MAGIC;
+                out->pid = result->pid;
+                out->exit_status = -1;
+            }
+            result->pid = 0;
+            return 0;
         }
-        launch_report_t rep;
-        ssize_t n = recv(sv[1], &rep, sizeof(rep), 0);
-        if (n == 0) break; /* fd closed by exec: success */
-        if (n != (ssize_t)sizeof(rep) || rep.magic != LAUNCH_REPORT_MAGIC) {
-            err = EDGEC_LAUNCH_ERR_PROTOCOL;
-            break;
+        if (n != (ssize_t)sizeof(notice) || notice.magic != EDGEC_LAUNCH_EXIT_MAGIC) {
+            return EDGEC_LAUNCH_ERR_PROTOCOL;
         }
-        degraded |= rep.degraded;
-        if (rep.error_code != 0) {
-            err = rep.error_code;
-            break;
-        }
-    }
-    close(sv[1]);
-
-    if (err != EDGEC_LAUNCH_OK) {
-        kill(pid, SIGKILL);
-        waitpid(pid, NULL, 0);
+        if (out) *out = notice;
         result->pid = 0;
-        result->error_code = err;
-        result->degraded = degraded;
-        return err;
+        return 0;
     }
-    result->pid = pid;
-    result->error_code = EDGEC_LAUNCH_OK;
-    result->degraded = degraded;
-    return EDGEC_LAUNCH_OK;
+}
+
+void edge_launcher_release(launch_result_t *result) {
+    if (!result) return;
+    if (result->control_fd >= 0) close(result->control_fd);
+    result->control_fd = -1;
+    result->pid = 0;
 }

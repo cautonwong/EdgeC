@@ -31,6 +31,8 @@
 #include "edge_driver.h"
 #include "edge_log.h"
 #include "edge_log_zlog.h"
+#include "edge_product_config.h"
+#include "edge_sd_notify.h"
 #include "edge_slave_plane.h"
 #include "edge_service.h"
 #include "mqtt_producer.h"
@@ -45,6 +47,12 @@ static void *g_dcu_node_mem = NULL;
 
 static service_t* g_running_svc = NULL;
 void* g_running_se = NULL;  // Exported for poller
+static uv_timer_t g_watchdog;
+
+static void on_watchdog(uv_timer_t* timer) {
+    (void)timer;
+    (void)edge_sd_notify_watchdog();
+}
 
 static void on_sig_async(uv_signal_t* handle, int sig) {
     (void)handle;
@@ -93,18 +101,33 @@ static int _create_dcu_node(uv_loop_t *loop, const dcu_node_config_t *cfg) {
 int main(int argc, char** argv) {
     edge_thread_port_install_uv();
     setvbuf(stdout, NULL, _IOLBF, 0);
+    /* D-09: honour --config <path> and fail closed on a bad schema. */
+    edge_product_config_t file_cfg;
+    memset(&file_cfg, 0, sizeof(file_cfg));
+    const char* config_path = NULL;
+    char config_reason[EDGE_PRODUCT_CONFIG_REASON_MAX];
+    if (edge_product_config_parse_cli(argc, argv, &config_path, config_reason,
+                                      sizeof(config_reason)) != 0) {
+        fprintf(stderr, "FATAL: %s\n", config_reason);
+        return -1;
+    }
+    if (config_path &&
+        edge_product_config_load(config_path, &file_cfg, config_reason,
+                                 sizeof(config_reason)) != 0) {
+        fprintf(stderr, "FATAL: config %s: %s\n", config_path, config_reason);
+        return -1;
+    }
     /* Decision A3: composition root binds the concrete zlog sink; unset
      * EDGEC_LOG_CONF keeps the built-in fallback. */
     edge_log_t *logger = edge_log_create();
-    edge_log_zlog_bind(logger, getenv("EDGEC_LOG_CONF"), false);
-    (void)argc;
-    (void)argv;
+    const char* log_conf = edge_product_config_or_env(file_cfg.log_conf, "EDGEC_LOG_CONF");
+    edge_log_zlog_bind(logger, log_conf, false);
     LOG_INFO(LOG_CAT_SCHED, "🚀 Starting EdgeC DCU (Series 6xxx) - Digital Twin Marathon");
 
     uv_loop_t* loop = uv_default_loop();
 
-    const char* env_db = getenv("EDGE_DB_PATH");
-    const char* env_data_dir = getenv("EDGEC_DATA_DIR");
+    const char* env_db = edge_product_config_or_env(file_cfg.db_path, "EDGE_DB_PATH");
+    const char* env_data_dir = edge_product_config_or_env(file_cfg.data_dir, "EDGEC_DATA_DIR");
     char db_resolved_path[512];
     if (env_db && strlen(env_db) > 0) {
         strncpy(db_resolved_path, env_db, sizeof(db_resolved_path) - 1);
@@ -227,7 +250,16 @@ int main(int argc, char** argv) {
         northbound_mgr_t* north = dcu_north_mgr();
         if (north) northbound_mgr_start(north);
     }
-    int ret = service_run(svc);
+    /* Full assembly is complete; only now may systemd see READY. */
+    uv_timer_init(loop, &g_watchdog);
+    uv_timer_start(&g_watchdog, on_watchdog, 5000, 5000);
+    (void)edge_sd_notify_ready();
+
+    (void)service_run(svc);
+    /* Ordered shutdown: stop south polling, flush SQLite/WAL, then close UDS. */
+    uv_timer_stop(&g_watchdog);
+    dcu_node_stop(g_dcu_node);
+    dcu_storage_flush(storage);
     dcu_management_stop();
     // 先停北向线程再拆它读的 datahub，否则 uv 线程会读已释放的 hub。
     dcu_north_stop();
@@ -241,5 +273,5 @@ int main(int argc, char** argv) {
     g_dcu_node_mem = NULL;
     dcu_north_destroy();
     edge_driver_runtime_destroy(&driver_runtime);
-    return ret;
+    return 0;
 }

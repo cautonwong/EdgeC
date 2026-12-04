@@ -42,6 +42,8 @@ add_edge_test(test_fuzz_datahub test_fuzz_datahub.c)
 
 add_edge_test(test_sqlite_service test_sqlite_service.c)
 
+add_edge_test(test_w1_04_linux test_w1_04_linux.c)
+
 add_edge_test(test_sqlite_app_registry test_sqlite_app_registry.c)
 
 add_edge_test(test_sqlite_migration test_sqlite_migration.c)

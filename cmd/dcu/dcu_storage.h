@@ -49,6 +49,11 @@ typedef struct {
     uv_timer_t flush_timer;  // 10s 闲时合并批量写入刷盘定时器
     bool timer_active;
 
+    uv_timer_t gc_timer;  // 每分钟保留期 + 容量回收
+    bool gc_timer_active;
+    uint32_t retention_days;  // 0 = keep forever
+    uint32_t quota_mb;        // 0 = no quota
+
     sqlite3_stmt* stmt_freeze;  // [Optimization] 预编译的冻结写入语句，避免 6000 次高频释放
 } dcu_storage_t;
 
@@ -58,6 +63,19 @@ typedef struct {
  * @brief 初始化 SQLite 存储服务，加载建表 SQL 并开启 WAL 寿命优化模式
  */
 int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_path);
+
+/**
+ * @brief 设置历史表保留期与主库+WAL 容量上限；0 表示不启用对应限制。
+ */
+void dcu_storage_set_retention(dcu_storage_t* storage, uint32_t retention_days, uint32_t quota_mb);
+
+/**
+ * @brief 立即执行一次保留期 + 容量回收。
+ *
+ * 只删 telemetry 历史表，永不删 dcu_telemetry_latest（最新值快照）或参数/事件表；
+ * 单表也至少保留 1 行。返回 1 有回收、0 无需回收、负值失败。
+ */
+int dcu_storage_gc(dcu_storage_t* storage);
 
 /**
  * @brief 写入实时遥测数据进入内存缓冲队列 (双缓冲 Flash 保护)

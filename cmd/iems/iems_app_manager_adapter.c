@@ -19,6 +19,7 @@
 #include "app_points_sqlite.h"
 #include "app_settings_sqlite.h"
 #include "iems_app_runtime.h"
+#include "iems_app_package_store.h"
 #include "edge_app_task_sqlite.h"
 #include "edge_authz_sqlite.h"
 #include "edge_registry_snapshot.h"
@@ -748,6 +749,7 @@ static int _control_install_package(void *ctx, const uint8_t *data, size_t len,
             store.set_publisher_trust(store.ctx, signer.id, package.trust_level,
                                       package.verified);
         }
+        iems_app_persist_verified_package(signer.id, data, len);
     }
     int rc = _control_install_app(ctx, package.manifest_json, NULL, 0, NULL, package.wasm,
                                   package.wasm_len, idempotency_key);
@@ -803,6 +805,7 @@ static int _control_upgrade_package(void *ctx, const char *app_id, const uint8_t
         edge_eapp_package_free(&package);
         return -1;
     }
+    iems_app_persist_verified_package(manifest.id, data, len);
 
     int rc = _control_upgrade_app(ctx, package.manifest_json, package.wasm, package.wasm_len,
                                   idempotency_key);

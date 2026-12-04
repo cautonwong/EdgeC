@@ -244,6 +244,17 @@ if(ENABLE_UBSAN)
     target_link_options(edge_common_interface INTERFACE -fsanitize=undefined)
 endif()
 
+# W1-04 release hardening: PIE, stack canary, fortify source, Full RELRO, NX stack.
+# RelWithDebInfo is a production build too; Debug keeps sanitizers usable.
+target_compile_options(edge_common_interface INTERFACE
+    $<$<CONFIG:Release,RelWithDebInfo>:-fstack-protector-strong>
+    $<$<CONFIG:Release,RelWithDebInfo>:-D_FORTIFY_SOURCE=2>
+    $<$<CONFIG:Release,RelWithDebInfo>:-fPIE>)
+target_link_options(edge_common_interface INTERFACE
+    $<$<CONFIG:Release,RelWithDebInfo>:-pie>
+    $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,relro,-z,now>
+    $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,noexecstack>)
+
 
 # ==============================================================================
 # 5. Modular Packages

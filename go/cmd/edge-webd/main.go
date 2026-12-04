@@ -91,12 +91,15 @@ func main() {
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	notifyStop := make(chan struct{})
+	go sdReadyLoop(notifyStop)
 	go func() {
 		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("edge-webd: serve: %v", err)
 		}
 	}()
 	<-stop
+	close(notifyStop)
 	_ = server.Close()
 }
 

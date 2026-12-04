@@ -65,7 +65,7 @@ set_property(TEST test_iems_reactive_stub_app APPEND PROPERTY
     ENVIRONMENT "EDGEC_REACTIVE_STUB_APP=$<TARGET_FILE:ems_reactive_stub_app>")
 
 add_edge_test(test_edge_launcher test_edge_launcher.c)
-target_link_libraries(test_edge_launcher PRIVATE edge_linux_platform)
+target_link_libraries(test_edge_launcher PRIVATE edge_linux_platform OpenSSL::Crypto)
 add_dependencies(test_edge_launcher edgeos-launcher)
 set_property(TEST test_edge_launcher APPEND PROPERTY
     ENVIRONMENT "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
