@@ -3597,6 +3597,130 @@
       ],
       "to_component": "dcu_grid",
       "to_layer": "domain"
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_app_host",
+      "to_component": "point_store",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_app_host",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "domain",
+      "from_component": "edge_app_host",
+      "to_component": "app_governance",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "infra",
+      "from_component": "edge_app_host",
+      "to_component": "platform",
+      "kinds": [
+        "include"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "domain",
+      "from_component": "sqlite_adapters",
+      "to_component": "app_governance",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_app_host",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "domain",
+      "from_component": "dcu",
+      "to_component": "app_governance",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "edge_infra_security",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
     }
   ],
   "forbidden_edges": [

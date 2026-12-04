@@ -17,6 +17,9 @@ add_library(edge_sqlite_adapters STATIC
     src/alarm_history_sqlite.c
     src/alarm_history_migration.c
     src/snapshot_csv_adapter.c
+    src/app_grant_cache_sqlite.c
+    src/app_quota_sqlite.c
+    src/app_tx_sqlite.c
 )
 find_package(OpenSSL REQUIRED)
 
@@ -27,6 +30,7 @@ target_include_directories(edge_sqlite_adapters PUBLIC
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
     ${CMAKE_SOURCE_DIR}/components/edge_north/include
+    ${CMAKE_SOURCE_DIR}/domain/app_governance/include
     ${CMAKE_SOURCE_DIR}/foundation/include
 )
 
@@ -42,5 +46,6 @@ target_link_libraries(edge_sqlite_adapters PUBLIC
     edge_north
     edge_log
     edge_common_interface
+    edge_domain_app_governance
 )
 target_link_libraries(edge_sqlite_adapters PRIVATE SQLite::SQLite3 cjson OpenSSL::Crypto)

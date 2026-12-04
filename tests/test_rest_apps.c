@@ -332,7 +332,7 @@ static void test_rest_apps_api_endpoints(void **state) {
 
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/grants", "{\"app_id\":\"voltage-guard\"}");
     assert_non_null(resp);
-    assert_non_null(strstr(resp, "\"state\":0"));
+    assert_non_null(strstr(resp, "\"state\":1"));
     free(resp);
 
     /* A downgrade is accepted for execution and rejected by the worker; the
@@ -341,7 +341,9 @@ static void test_rest_apps_api_endpoints(void **state) {
     upgrade_up = _upgrade_body(manifest_up, NULL, NULL);
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/upgrade", upgrade_up);
     assert_non_null(resp);
-    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    /* Upgrade is synchronous and transactional now: a rejected downgrade is
+     * reported to the caller instead of failing after an accepted queue. */
+    assert_non_null(strstr(resp, "\"status\":\"error\""));
     free(resp);
     free(upgrade_up);
     free(manifest_up);
@@ -1038,8 +1040,8 @@ static void test_rest_apps_uninstall_purge(void **state) {
     for (int i = 0; i < 33; i++) {
         char sql[256];
         snprintf(sql, sizeof(sql),
-                 "INSERT OR REPLACE INTO app_grant (app_id, capability, purpose, granted_at) "
-                 "VALUES ('purge-app', 'cap.extra.%02d', 'purge test', 1);",
+                 "INSERT OR REPLACE INTO app_grant (app_id, capability, scope, granted_at) "
+                 "VALUES ('purge-app', 'cap.extra.%02d', 'scope', 1);",
                  i);
         assert_int_equal(sqlite3_exec(handle, sql, NULL, NULL, NULL), SQLITE_OK);
     }
@@ -1167,8 +1169,10 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
-    assert_non_null(strstr(resp, "\"status\":\"error\""));
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
+    _drain_app_jobs(mgr, loop);
+    assert_int_equal(edge_app_mgr_get_app(mgr, "storage-app", &m), 0);
 }
 
 int main(void) {

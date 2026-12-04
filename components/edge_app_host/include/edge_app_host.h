@@ -101,6 +101,16 @@ typedef struct {
     int (*setting_get)(void *ctx, const char *key, char *out, size_t cap, char *reason,
                        size_t reason_size);
 
+    /**
+     * App-private KV with the manifest storage_kb quota. Both are optional;
+     * NULL returns "not_supported". Values are JSON text. kv_set returns -1
+     * with "denied_quota" when the write would exceed the app's limit.
+     */
+    int (*kv_get)(void *ctx, const char *key, char *out, size_t cap, char *reason,
+                  size_t reason_size);
+    int (*kv_set)(void *ctx, const char *key, const char *value_json, char *reason,
+                  size_t reason_size);
+
     void (*log)(void *ctx, int level, const char *message);
     uint64_t (*now_ms)(void *ctx);
     /** Per-second host-call and publish budgets; 0 = unlimited. */
@@ -112,14 +122,15 @@ typedef struct {
 
 typedef struct app_host_server_s app_host_server_t;
 
-/** Runs once the server has closed and freed itself; the ctx must outlive it. */
+/** Runs once the server has closed; the callback must call
+ * app_host_server_destroy() before dropping its pointer. ctx must outlive it. */
 typedef void (*app_host_closed_cb_t)(void *ctx);
 
 /**
  * Take ownership of fd and serve host calls on the loop. Returns NULL when
  * allocation or uv_pipe_open fails. on_closed runs after the server's pipe is
- * closed and the server is freed, so owners can drop their pointer without
- * guessing the close timing.
+ * closed; destroying the server there releases it. Without a callback the
+ * owner calls app_host_server_destroy() after the loop drains the close.
  */
 app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
                                              const app_host_ports_t *ports,
@@ -128,7 +139,8 @@ app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
 /** create_ex without a close notification. */
 app_host_server_t *app_host_server_create(uv_loop_t *loop, int fd, const app_host_ports_t *ports);
 
-/** Stop reading, close fd and free the server once the loop runs. */
+/** Stop reading, close fd and release the server. Safe after a natural close;
+ * call it exactly once. */
 void app_host_server_destroy(app_host_server_t *srv);
 
 /**

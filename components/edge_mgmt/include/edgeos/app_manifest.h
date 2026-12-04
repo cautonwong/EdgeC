@@ -1,6 +1,7 @@
 #ifndef EDGE_APP_MANIFEST_H
 #define EDGE_APP_MANIFEST_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -18,6 +19,7 @@
 #define APP_SPEC_MAX_PREVIEWS 8
 #define APP_SPEC_PREVIEW_SIZE 32
 #define APP_SPEC_MAX_POINTS 256
+#define APP_SPEC_MAX_PRODUCTS 8
 #define APP_SPEC_POINT_NAME_SIZE 64
 #define APP_SPEC_POINT_UNIT_SIZE 16
 #define APP_SPEC_POINT_FULL_SIZE 96
@@ -110,6 +112,9 @@ typedef struct {
     /** requires.points, exact point names; every entry must be covered by tags.read. */
     char requires_points[APP_SPEC_MAX_SCOPES][APP_SPEC_SCOPE_SIZE];
     size_t requires_points_count;
+    /** requires.products, e.g. "dcu@1"; empty means any product profile. */
+    char products[APP_SPEC_MAX_PRODUCTS][APP_SPEC_PROFILE_SIZE];
+    size_t products_count;
     char arch[APP_SPEC_ARCH_SIZE]; /**< any | aarch64 | x86_64 | armv7 */
     char license[APP_SPEC_LICENSE_SIZE];
     uint32_t priority; /**< resources.priority, 0..10; higher wins */
@@ -141,5 +146,8 @@ int edge_app_manifest_parse(const char *json, app_spec_t *out, char *reason, siz
 /** Parse variant that applies an explicit host policy; NULL policy uses defaults. */
 int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_policy_t *policy,
                                         app_spec_t *out, char *reason, size_t reason_size);
+
+/** True when the manifest accepts the product profile ("dcu@1"), or names none. */
+bool app_spec_supports_product(const app_spec_t *spec, const char *profile);
 
 #endif /* EDGE_APP_MANIFEST_H */

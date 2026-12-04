@@ -11,6 +11,7 @@
 #include <cjson/cJSON.h>
 #include <uv.h>
 
+#include "dcu_app_platform.h"
 #include "dcu_inventory.h"
 #include "edge_log.h"
 #include "dcu_node.h"
@@ -125,9 +126,18 @@ static rest_uds_server_t *dcu_management_start(uv_loop_t *loop, service_t *svc) 
 
 static rest_uds_server_t *g_server;
 
-int dcu_management_boot(uv_loop_t *loop, service_t *svc, dcu_node_t *node) {
+int dcu_management_boot(uv_loop_t *loop, service_t *svc, dcu_node_t *node,
+                        dcu_app_platform_t *platform) {
     static rest_control_port_t port;
     dcu_management_port_init(&port, node);
+    if (platform) {
+        /* App-platform callbacks; inventory/point-store reads stay DCU-local. */
+        char *(*devices_json)(void *) = port.devices_json;
+        char *(*points_latest_json)(void *, const char *) = port.points_latest_json;
+        dcu_app_platform_fill_port(platform, &port);
+        port.devices_json = devices_json;
+        port.points_latest_json = points_latest_json;
+    }
     service_set_control_port(svc, &port);
     g_server = dcu_management_start(loop, svc);
     if (!g_server) {

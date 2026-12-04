@@ -85,10 +85,8 @@ static void test_snapshot_generation_and_status(void **state) {
     assert_non_null(handle);
     char *err = NULL;
     assert_int_equal(sqlite3_exec(handle,
-                                  "INSERT INTO app_grant (app_id, capability, scope_json, state, "
-                                  "purpose, expires_at, sensitivity_max, granted_by, granted_at, "
-                                  "revoked_at) VALUES ('snap-app', 'tags.read', '[\"U_A\"]', 1, "
-                                  "'display', 0, 1, 'admin', 1, 0);",
+                                  "INSERT INTO app_grant (app_id, capability, scope, granted_at) "
+                                  "VALUES ('snap-app', 'tags.read', 'U_A', 1);",
                                   NULL, NULL, &err),
                      SQLITE_OK);
     sqlite3_free(err);
@@ -115,7 +113,7 @@ static void test_snapshot_generation_and_status(void **state) {
     cJSON *generation = cJSON_GetObjectItem(root, "generation");
     assert_true(cJSON_IsNumber(generation));
     int first_generation = generation->valueint;
-    assert_true(first_generation >= 3); /* app row, grant row, point row */
+    assert_true(first_generation >= 2); /* app row + point row (grants bump app_meta) */
     cJSON *apps = cJSON_GetObjectItem(root, "apps");
     assert_true(cJSON_IsArray(apps));
     cJSON *first_app = cJSON_GetArrayItem(apps, 0);

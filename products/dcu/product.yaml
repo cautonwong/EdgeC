@@ -10,6 +10,7 @@ components:
   - stream_ring
   - edge_io
   - edge_north
+  - edge_app_host
   - edge_bootstrap
   - edge_core
   - edge_ai
@@ -29,7 +30,7 @@ infra:
   - edge_ports
   - mqtt_transport
 features:
-  app_platform: false
+  app_platform: true
   rt_coprocessor: false
   web_ui: true
 budgets:

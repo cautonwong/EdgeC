@@ -79,6 +79,15 @@ add_edge_test(test_edge_backup test_edge_backup.c)
 
 add_edge_test(test_app_export test_app_export.c)
 
+# D-60: atomic registry transaction, zero-SQL hot path, storage quota.
+add_edge_test(test_app_grant_cache_zero_sql test_app_grant_cache_zero_sql.c)
+target_link_libraries(test_app_grant_cache_zero_sql PRIVATE edge_sqlite_adapters
+                      edge_app_host_runtime)
+add_edge_test(test_app_quota test_app_quota.c)
+target_link_libraries(test_app_quota PRIVATE edge_sqlite_adapters edge_domain_app_governance)
+add_edge_test(test_app_tx_crash test_app_tx_crash.c)
+target_link_libraries(test_app_tx_crash PRIVATE edge_sqlite_adapters edge_domain_app_governance)
+
 add_edge_test(test_alarm_history_archive test_alarm_history_archive.c)
 
 add_edge_test(test_alarm_history_migration test_alarm_history_migration.c)

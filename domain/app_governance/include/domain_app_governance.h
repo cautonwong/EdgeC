@@ -55,4 +55,11 @@ bool app_gov_authorized(const app_gov_grant_record_t *record, uint64_t request_g
 /** Quota rule: used + requested may not exceed limit. */
 bool app_gov_quota_allows(uint64_t used, uint64_t requested, uint64_t limit);
 
+/**
+ * Per-app storage quota in KiB. `used_kb` is the current app data usage,
+ * `add_kb` the size of the pending write; a zero limit means no KV store is
+ * configured and every non-zero write is rejected (closed by default).
+ */
+bool app_gov_storage_quota_allows(uint64_t used_kb, uint64_t add_kb, uint32_t storage_kb);
+
 #endif /* DOMAIN_APP_GOVERNANCE_H */
