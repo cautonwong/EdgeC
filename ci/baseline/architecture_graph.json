@@ -162,9 +162,9 @@
       "reason": "tests exercise product assembly."
     },
     {
-      "from_layer": "domain",
-      "to_layer": "foundation",
-      "reason": "domain consumes pure foundation value/port headers (edge_relay_port.h); foundation stays the lowest layer with no upward dependency."
+      "from_layer": "infra",
+      "to_layer": "domain",
+      "reason": "infra implements consumer-owned domain ports (relay/DO) per Dependency Inversion."
     }
   ],
   "allowed_component_edges": [
@@ -3579,6 +3579,19 @@
       "sources": [
         "plane_isolation"
       ]
+    },
+    {
+      "from_component": "io_drivers",
+      "from_layer": "infra",
+      "kinds": [
+        "include"
+      ],
+      "reason": "io_drivers implements the consumer-owned relay/DO domain port (Dependency Inversion).",
+      "sources": [
+        "plane_isolation"
+      ],
+      "to_component": "dcu_grid",
+      "to_layer": "domain"
     }
   ],
   "forbidden_edges": [

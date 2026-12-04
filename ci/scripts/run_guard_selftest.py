@@ -1671,6 +1671,95 @@ def check_live_ledgers(matrix=None):
     return []
 
 
+LIVE_CHECK_SCRIPTS = [
+    "check_plane_isolation.py",
+    "check_protocol_id_isolation.py",
+    "check_public_uv_boundary.py",
+    "check_datahub_shadow_boundary.py",
+    "check_architecture_graph.py",
+    "check_app_isolation.py",
+    "check_caller_allocated_storage.py",
+    "check_point_store_purity.py",
+    "check_dependencies.py",
+    "check_exemptions.py",
+    "check_aggregate_boundary.py",
+    "check_composition_root.py",
+    "check_open_closed_plugins.py",
+    "check_single_responsibility.py",
+    "check_no_dynamic_memory.py",
+    "check_stack_usage.py",
+    "check_component_boundary.py",
+    "check_product_build_graph.py",
+    "check_no_removed_products.py",
+    "check_component_metadata.py",
+    "check_public_structs.py",
+    "check_resource_discipline.py",
+    "check_composition_root_budget.py",
+    "check_baseline_caps.py",
+    "check_sdk_wit.py",
+    "check_net_buf_alloc_timeout.py",
+    "check_script_permissions.py",
+    "check_test_registration.py",
+    "check_app_host_no_exec.py",
+    "check_stage_registry.py",
+    "check_app_abi_surface.py",
+    "check_crypto_boundary.py",
+    "check_strncpy_bounds.py",
+    "check_ftell_checked.py",
+    "check_alloc_null.py",
+    "check_sanitizer_perf_gates.py",
+    "check_app_export_dispatch.py",
+    "check_sdk_signature.py",
+    "check_protocol_selection.py",
+    "check_privileged_test_runs.py",
+    "check_dcu_698_catalog.py",
+    "check_dcu_698_registry.py",
+    "check_iems_control_slave.py",
+    "check_iems_command_egress.py",
+    "check_iems_stdout_line_buffered.py",
+    "check_slave_engine_no_write_acl.py",
+    "check_iems_strategy_classification.py",
+    "check_acceptance_wrapper_signals.py",
+    "check_sbom_artifacts.py",
+    "check_python_lock.py",
+    "check_doc_references.py",
+    "check_head_tree_completeness.py",
+    "check_no_edge_io_tombstones.py",
+    "check_guard_path_independence.py",
+    "check_management_plane.py",
+    "check_foundation_purity.py",
+    "check_port_bindings.py",
+    "check_ci_gate_parity.py",
+    "check_formal_isolation.py",
+    "check_plaintext_secrets.py",
+    "check_sbom.py",
+    "check_test_io_eintr.py",
+]
+
+LIVE_CHECK_EXEMPTIONS = {
+    "check_acceptance_tasks.py": "root is the acceptance dir, not the repo root",
+    "check_build_warnings.py": "requires --log <compiler build log>",
+    "check_product_symbol_isolation.py": "requires --build <dir>",
+    "check_sbom_links.py": "requires --linked-libs <file>",
+    "config_inventory.py": "migration tooling; root is the migration input tree, exercised via fixtures",
+    "config_schema.py": "migration tooling; root is the migration input tree, exercised via fixtures",
+    "convert_config.py": "migration tooling; root is the migration input tree, exercised via fixtures",
+}
+
+def check_live_check_coverage(matrix, live_scripts, exemptions):
+    """Every TEST_MATRIX guard must also run against the live tree or be explicitly exempt."""
+    failures = []
+    names = {os.path.basename(entry["script"]) for entry in matrix}
+    for name in sorted(names):
+        if name in live_scripts or name in exemptions:
+            continue
+        failures.append(
+            f"{name} is in TEST_MATRIX but not in LIVE_CHECK_SCRIPTS; "
+            "add it to the live list or record an explicit exemption"
+        )
+    return failures
+
+
 def run_cmd(cmd, env=None):
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, env=env)
@@ -2456,63 +2545,7 @@ def main():
     # live violations in #410 hide (#411).
     # check_sbom_links.py is intentionally absent: it needs a post-build linked-libs
     # list (--linked-libs); a bare --root run would only pass by accident.
-    for script_name in [
-        "check_plane_isolation.py",
-        "check_protocol_id_isolation.py",
-        "check_public_uv_boundary.py",
-        "check_datahub_shadow_boundary.py",
-        "check_architecture_graph.py",
-        "check_app_isolation.py",
-        "check_caller_allocated_storage.py",
-        "check_point_store_purity.py",
-        "check_dependencies.py",
-        "check_exemptions.py",
-        "check_aggregate_boundary.py",
-        "check_composition_root.py",
-        "check_open_closed_plugins.py",
-        "check_single_responsibility.py",
-        "check_no_dynamic_memory.py",
-        "check_stack_usage.py",
-        "check_component_boundary.py",
-        "check_product_build_graph.py",
-        "check_no_removed_products.py",
-        "check_component_metadata.py",
-        "check_public_structs.py",
-        "check_resource_discipline.py",
-        "check_composition_root_budget.py",
-        "check_baseline_caps.py",
-        "check_sdk_wit.py",
-        "check_net_buf_alloc_timeout.py",
-        "check_script_permissions.py",
-        "check_test_registration.py",
-        "check_app_host_no_exec.py",
-        "check_stage_registry.py",
-        "check_app_abi_surface.py",
-        "check_crypto_boundary.py",
-        "check_strncpy_bounds.py",
-        "check_ftell_checked.py",
-        "check_alloc_null.py",
-        "check_sanitizer_perf_gates.py",
-        "check_app_export_dispatch.py",
-        "check_sdk_signature.py",
-        "check_protocol_selection.py",
-        "check_privileged_test_runs.py",
-        "check_dcu_698_catalog.py",
-        "check_dcu_698_registry.py",
-        "check_iems_control_slave.py",
-        "check_iems_command_egress.py",
-        "check_iems_stdout_line_buffered.py",
-        "check_slave_engine_no_write_acl.py",
-        "check_iems_strategy_classification.py",
-        "check_acceptance_wrapper_signals.py",
-        "check_sbom_artifacts.py",
-        "check_python_lock.py",
-        "check_doc_references.py",
-        "check_head_tree_completeness.py",
-        "check_no_edge_io_tombstones.py",
-        "check_guard_path_independence.py",
-        "check_management_plane.py",
-    ]:
+    for script_name in LIVE_CHECK_SCRIPTS:
         script_path = os.path.join(SCRIPTS_DIR, script_name)
         flag = "--file" if "dependencies" in script_name or "exemptions" in script_name else "--root"
         target = os.path.join(REPO_ROOT, "ci", f"{script_name.replace('check_', '').replace('.py', '')}.json") if flag == "--file" else REPO_ROOT
@@ -2522,6 +2555,23 @@ def main():
             return 1
         else:
             print(f"  ✅ [LIVE_PASS] {script_name}")
+
+    # Meta-check: a guard that only replays fixtures is not a gate. Prove the
+    # checker rejects an omitted live entry, then enforce it on the real matrix.
+    probe_matrix = [{"script": os.path.join(SCRIPTS_DIR, "check_plane_isolation.py")}]
+    if not check_live_check_coverage(probe_matrix, set(), {}):
+        print("❌ [LIVE_COVERAGE_META] omitted live guard was not detected")
+        return 1
+    print("  ✅ [LIVE_COVERAGE_META] omitted live guard is rejected")
+    coverage_failures = check_live_check_coverage(
+        TEST_MATRIX, set(LIVE_CHECK_SCRIPTS), LIVE_CHECK_EXEMPTIONS
+    )
+    if coverage_failures:
+        for message in coverage_failures:
+            print(f"❌ [LIVE_COVERAGE_META] {message}")
+        return 1
+    matrix_names = {os.path.basename(entry["script"]) for entry in TEST_MATRIX}
+    print(f"  ✅ [LIVE_COVERAGE_META] all {len(matrix_names)} matrix guard(s) are live or explicitly exempt")
 
     # A gate that carries its own in-memory negative cases must replay them in
     # CI too, or a regressed gate passes the live table and nobody notices.
