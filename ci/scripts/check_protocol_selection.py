@@ -42,7 +42,7 @@ def main():
     parser.add_argument("--root", default=".", help="repository root")
     args = parser.parse_args()
     root = os.path.abspath(args.root)
-    rel = os.path.join("cmd", "iems", "iems_task_loader.c")
+    rel = os.path.join("targets", "iems", "app", "iems_task_loader.c")
     path = os.path.join(root, rel)
 
     if not os.path.isfile(path):

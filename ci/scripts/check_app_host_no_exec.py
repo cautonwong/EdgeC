@@ -23,7 +23,7 @@ FORBIDDEN = re.compile(
 )
 DEGRADED_ESCAPE = re.compile(r"EDGEC_APP_HOST_ALLOW_DEGRADED")
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
-LAUNCHER_DIR = os.path.join("cmd", "edgeos-launcher")
+LAUNCHER_DIR = os.path.join("targets", "edgeos-launcher")
 ROOT_MOUNT = re.compile(r'mount\s*\(\s*NULL\s*,\s*"/"\s*,[^)]*\)')
 
 

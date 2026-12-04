@@ -1,5 +1,5 @@
-extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
-__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
     (void)argc; (void)argv; (void)reason; (void)reason_size;
     return 0;
 }
@@ -53,7 +53,7 @@ static void _on_close_cb(uv_handle_t *handle, void *arg) {
 
 static int setup(void **state) {
     setenv("EDGE_APPS_DIR", TEST_APPS_DIR, 1);
-    (void)dcu_config_load(0, NULL, NULL, 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     uv_loop_t *loop = malloc(sizeof(uv_loop_t));
     uv_loop_init(loop);
     *state = loop;
@@ -410,7 +410,7 @@ static void test_rest_apps_api_endpoints(void **state) {
 
     // 8. Registry status and snapshot publication.
     setenv("EDGEC_REGISTRY_DIR", "test_rest_registry", 1);
-    (void)dcu_config_load(0, NULL, NULL, 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     resp = rest_dispatch(svc, "GET", "/api/v1/apps/status", "");
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"generation\""));
@@ -424,7 +424,7 @@ static void test_rest_apps_api_endpoints(void **state) {
     assert_non_null(strstr(resp, "gen-"));
     free(resp);
     unsetenv("EDGEC_REGISTRY_DIR");
-    (void)dcu_config_load(0, NULL, NULL, 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(system("rm -rf test_rest_registry"), 0);
 
     // 9. Consumer heartbeats drive the convergence verdict.
@@ -876,6 +876,7 @@ static void test_rest_apps_package_key_env(void **state) {
 
     setenv("EDGEC_PACKAGE_PUBKEY",
            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 1);
     assert_string_equal(ctx.package_keys[0].publisher_id, "local");
@@ -884,7 +885,7 @@ static void test_rest_apps_package_key_env(void **state) {
     assert_int_equal(ctx.package_keys[0].public_key[31], 0x1f);
 
     unsetenv("EDGEC_PACKAGE_PUBKEY");
-    (void)dcu_config_load(0, NULL, NULL, 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 0);
 }
@@ -904,16 +905,16 @@ static void test_rest_apps_package_key_file(void **state) {
     rest_control_port_t port;
     memset(&port, 0, sizeof(port));
     unsetenv("EDGEC_PACKAGE_PUBKEY");
-    (void)dcu_config_load(0, NULL, NULL, 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     setenv("EDGEC_PACKAGE_PUBKEY_FILE", path, 1);
-    (void)dcu_config_load(0, NULL, NULL, 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 1);
     assert_int_equal(ctx.package_keys[0].public_key[0], 0x1f);
     assert_int_equal(ctx.package_keys[0].public_key[31], 0x00);
 
     unsetenv("EDGEC_PACKAGE_PUBKEY_FILE");
-    (void)dcu_config_load(0, NULL, NULL, 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unlink(path);
 }
 
@@ -1171,7 +1172,7 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
 }
 
 int main(void) {
-    (void)dcu_config_load(0, NULL, NULL, 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     test_crypto_register_openssl_gcm();
     char key_path[64];
     assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);

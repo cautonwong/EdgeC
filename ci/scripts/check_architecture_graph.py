@@ -227,7 +227,7 @@ def walk_files(root, bases, suffixes, cmake=False):
         start = os.path.join(root, base)
         if not os.path.isdir(start):
             continue
-        for dirpath, dirnames, filenames in os.walk(start):
+        for dirpath, dirnames, filenames in os.walk(start, followlinks=True):
             rel_dir = os.path.relpath(dirpath, root).replace("\\", "/")
             dirnames[:] = [d for d in dirnames if not prune_dir(rel_dir, d)]
             for name in filenames:
@@ -1585,7 +1585,7 @@ def main():
     )
     args = parser.parse_args()
 
-    ROOT = os.path.abspath(args.root)
+    ROOT = os.path.realpath(os.path.abspath(args.root))
     matrix_path = args.matrix or os.path.join(
         ROOT, "ci", "baseline", "architecture_graph.json"
     )
