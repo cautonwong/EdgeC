@@ -123,6 +123,7 @@ target_include_directories(iems_app_lib PUBLIC
 target_link_libraries(iems_app_lib PUBLIC
     edge_domain_common
     edge_domain_iems_ess
+    edge_domain_app_governance
     cjson
     edge_bootstrap
     edge_io

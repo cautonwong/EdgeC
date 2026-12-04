@@ -10,21 +10,21 @@
 #include <stdint.h>
 
 typedef enum {
-    APP_STATE_INSTALLED = 0,
-    APP_STATE_ENABLED,
-    APP_STATE_DISABLED,
-    APP_STATE_UPGRADING,
-    APP_STATE_FAILED,
-} app_state_t;
+    APP_GOV_STATE_INSTALLED = 0,
+    APP_GOV_STATE_ENABLED,
+    APP_GOV_STATE_DISABLED,
+    APP_GOV_STATE_UPGRADING,
+    APP_GOV_STATE_FAILED,
+} app_gov_state_t;
 
 typedef enum {
-    APP_ACTION_ENABLE = 0,
-    APP_ACTION_DISABLE,
-    APP_ACTION_BEGIN_UPGRADE,
-    APP_ACTION_FINISH_UPGRADE,
-    APP_ACTION_FAIL,
-    APP_ACTION_REMOVE,
-} app_action_t;
+    APP_GOV_ACTION_ENABLE = 0,
+    APP_GOV_ACTION_DISABLE,
+    APP_GOV_ACTION_BEGIN_UPGRADE,
+    APP_GOV_ACTION_FINISH_UPGRADE,
+    APP_GOV_ACTION_FAIL,
+    APP_GOV_ACTION_REMOVE,
+} app_gov_action_t;
 
 typedef enum {
     APP_GOV_OK = 0,
@@ -35,24 +35,24 @@ typedef enum {
 
 typedef struct {
     char app_id[64];
-    app_state_t state;
+    app_gov_state_t state;
     uint64_t grant_generation;
     uint32_t installed_version;
-} app_grant_record_t;
+} app_gov_grant_record_t;
 
 /** Returns true when `from -> to` is a legal registry transition. */
-bool app_registry_transition_allowed(app_state_t from, app_state_t to);
+bool app_gov_transition_allowed(app_gov_state_t from, app_gov_state_t to);
 
 /** Applies one registry action; returns APP_GOV_OK or APP_GOV_ERR_TRANSITION. */
-app_gov_status_t app_registry_apply(app_state_t *state, app_action_t action);
+app_gov_status_t app_gov_apply(app_gov_state_t *state, app_gov_action_t action);
 
 /** Bumps the generation that invalidates cached grant checks. */
-uint64_t app_grant_bump_generation(uint64_t generation);
+uint64_t app_gov_bump_generation(uint64_t generation);
 
 /** Checks a record against capability/scope authorization at a generation. */
-bool app_grant_authorized(const app_grant_record_t *record, uint64_t request_generation);
+bool app_gov_authorized(const app_gov_grant_record_t *record, uint64_t request_generation);
 
 /** Quota rule: used + requested may not exceed limit. */
-bool app_quota_allows(uint64_t used, uint64_t requested, uint64_t limit);
+bool app_gov_quota_allows(uint64_t used, uint64_t requested, uint64_t limit);
 
 #endif /* DOMAIN_APP_GOVERNANCE_H */

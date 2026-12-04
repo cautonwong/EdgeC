@@ -118,7 +118,7 @@ mock_ports_state_t s_mock_state;
 bool s_mock_init = false;
 
 /* infra/uds_rpc */
-uint8_t g_last_raw_rx[1024];
+uint8_t g_last_raw_rx[1024]; // stack-ok: composition-root-owned rx frame buffer
 size_t g_last_raw_rx_len;
 bool g_rest_legacy_upload;
 uint64_t g_rest_process_start_ms;
