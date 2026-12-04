@@ -1,7 +1,7 @@
 # Slave Plane 工业从站/对端平面架构规范 (AEP-403)
 
 > **版本**: V1.0  
-> **所属模块**: `modules/edge_io/` & `modules/edge_protocol/`  
+> **所属模块**: `components/edge_io/` & `modules/edge_protocol/`  
 > **关联 Issue**: #403
 
 ---
@@ -75,7 +75,7 @@ if (strcmp(conn->category, "NORTHBOUND") == 0) {
 ```
 
 ### 3.2 驱动层实现 `handle_rx`
-驱动实现模板需提供 `handle_rx` 回调（参见 `modules/edge_io/src/modbus_rtu_driver.c`）：
+驱动实现模板需提供 `handle_rx` 回调（参见 `components/edge_io/src/modbus_rtu_driver.c`）：
 ```c
 int modbus_v3_handle_rx(edge_driver_ctx_t *ctx, net_buf_t *in, net_buf_t *resp_out,
                         pipe_msg_t *async_msgs, int *async_count, size_t *consumed) {

@@ -21,42 +21,42 @@
 |---|---|---|---|---|
 | D-49 | 重构报告 D-01、docx 安全节 | 仓库提交了测试或开发用途的 PEM 私钥 | `keys/edgec_signing_private.pem:1` 首行是 `BEGIN PRIVATE KEY`；`build.sh:21-27` 生成该密钥对；`docs/design/app-platform/03-abi-compatibility.md:266` 称其为 test key；`git ls-files keys` 与历史提交 `cac62df7`，密钥已进远端历史 | 00、02、09 缺陷前置 |
 | D-50 | 重构报告 D-01 | 明文密钥门禁漏掉 PEM 私钥 | `ci/scripts/check_plaintext_secrets.py:15-17` 自述不扫描非选定扩展；live 扫描 658 文件退出 0 | 00、08、09 |
-| D-51 | 主报告 P0-6 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位，不置 gas/breaker/damper/fan；trip 仅标志位、无执行器；evaluate 仍只被测试调用 | `cmd/iems/iems_fire_safety_interlock.c:81-102`；`cmd/iems/iems_app_lifecycle.c:45-71`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`；`tests/test_iems_fire_interlock_tick.c` | 00、06、09 |
-| D-52 | 主报告 P0-7 | IEMS MQTT 下行帧无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` 只解析 `{p,v}` 名称与值；无 token 或命令 ID | 00、06、07、09 |
-| D-54 | 主报告 P0-9 | 流算子时间单位分裂；RUL 算子没有 EKF 更新，输出近似恒 100%。stage 在 `modules/edge_stream/src/`，不在 IEMS c10 observe 路径 | `modules/edge_stream/src/stage_ahrs_quaternion.c:37`、`stage_sensor_fusion.c:31`、`stage_radar_tracker.c:37` 用 `/1000.0`；`stage_ekf_soc.c:53`、`energy_integrator.c:36` 用 `/1e9`；`modules/edge_core/include/pipe_msg.h:43` 写明 ts 是纳秒；`stage_rul_prediction.c:31-40` 只有注释 | 00、03、09 |
-| D-55 | 重构报告 D-03 | `io_executor_linux.c` 在启动路径同步 `getaddrinfo` 并 `poll(...,1000)`；若由事件循环回调触发会阻塞整个 libuv 循环；文件 1062 行 | `adapters/linux_platform/src/io_executor_linux.c:687-719`、`:743`、`:790`；`wc -l` 1062 | 00、04、09 |
-| D-56 | 重构报告 D-04（修正） | `modules/edge_io/src` 的五个 DCU 文件是一行墓碑注释，不是模块；其中四个与 `cmd/dcu` 同名 | `wc -l` 均为 1；内容指向 `/workspaces/...`；`cmd/dcu` 侧没有 `dcu_dynamic_poller.c` | 00、04、09 |
-| D-57 | 重构报告 D-05、D-07 | 9 个 DataHub 桥接适配器；另有 4 处隐藏全局状态，分布在 bridges、edge_ports 与 io_drivers | `adapters/datahub_bridges/src` 9 个 `.c`；`north_source_datahub_adapter.c:16`；`adapters/edge_ports/src/edge_port_adapters.c:85`；`adapters/io_drivers/src/driver_manager.c:53`；`adapters/io_drivers/src/modbus_tcp_driver.c:50` | 00、04、09 |
+| D-51 | 主报告 P0-6 | 【部分修复 2026-12-01：tick 已接、v3 立即 trip、B1 未到、功能闭环待 B1】任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位，不置 gas/breaker/damper/fan；trip 仅标志位、无执行器；evaluate 仍只被测试调用 | `domain/iems_ess/src/iems_fire_safety_interlock.c:81-102`；`targets/iems/app/iems_app_lifecycle.c:45-71`；`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`；`tests/test_iems_fire_interlock_tick.c` | 00、06、09 |
+| D-52 | 主报告 P0-7 | IEMS MQTT 下行帧无应用层身份与命令幂等 | `targets/iems/app/iems_north_adapter.c:169-238` 只解析 `{p,v}` 名称与值；无 token 或命令 ID | 00、06、07、09 |
+| D-54 | 主报告 P0-9 | 流算子时间单位分裂；RUL 算子没有 EKF 更新，输出近似恒 100%。stage 在 `components/data_plane/stream_ring/src/`，不在 IEMS c10 observe 路径 | `components/data_plane/stream_ring/src/stage_ahrs_quaternion.c:37`、`stage_sensor_fusion.c:31`、`stage_radar_tracker.c:37` 用 `/1000.0`；`stage_ekf_soc.c:53`、`energy_integrator.c:36` 用 `/1e9`；`components/edge_core/include/pipe_msg.h:43` 写明 ts 是纳秒；`stage_rul_prediction.c:31-40` 只有注释 | 00、03、09 |
+| D-55 | 重构报告 D-03 | `io_executor_linux.c` 在启动路径同步 `getaddrinfo` 并 `poll(...,1000)`；若由事件循环回调触发会阻塞整个 libuv 循环；文件 1062 行 | `infra/platform/src/io_executor_linux.c:687-719`、`:743`、`:790`；`wc -l` 1062 | 00、04、09 |
+| D-56 | 重构报告 D-04（修正） | `components/edge_io/src` 的五个 DCU 文件是一行墓碑注释，不是模块；其中四个与 `targets/dcu/app` 同名 | `wc -l` 均为 1；内容指向 `/workspaces/...`；`targets/dcu/app` 侧没有 `dcu_dynamic_poller.c` | 00、04、09 |
+| D-57 | 重构报告 D-05、D-07 | 9 个 DataHub 桥接适配器；另有 4 处隐藏全局状态，分布在 bridges、edge_ports 与 io_drivers | `infra/datahub_bridges/src` 9 个 `.c`；`north_source_datahub_adapter.c:16`；`infra/edge_ports/src/edge_port_adapters.c:85`；`infra/drivers/io_drivers/src/driver_manager.c:53`；`infra/drivers/io_drivers/src/modbus_tcp_driver.c:50` | 00、04、09 |
 | D-58 | 重构报告 D-01、D-06 | `.local` 49 MB、1660 个受跟踪文件；顶层 11 个 `find_package(... REQUIRED)`，其中 10 个第三方库，另有 Python3 | `du -sh .local`；`git ls-files .local` 共 1660 个；`CMakeLists.txt:29-38`、`:46` | 00、02、09 |
 | D-59 | 重构报告 D-09、主报告 6.2 | `edge_core` 至少有 7 套未接主循环的调度器；产品专用 WASM 代码已于 W0-02 从公共流层删除 | `edge_edf_scheduler.c`、`edge_rms_scheduler.c`、`edge_pcp_mutex.c`、`edge_mixed_criticality.c`、`edge_swarm_offload.c`、`edge_thermal_scheduler.c`、`edge_tmr_voter.c` | 00、03、07、09 |
-| D-60 | 主报告 P0-5 | IEMS 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite。前两项不是同一线程路径 | `cmd/iems/iems_north_listener.c:30-41`；`cmd/iems/iems_app_runtime.c:621-659`；`cmd/iems/iems_app_host_ports.c:28-35` | 00、06、09 |
-| D-61 | 主报告 6.2 | 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载它（已修复 2026-11-30，P5-04a-1） | `cmd/iems/iems_alarm_catalog.c`；`cmd/iems/iems_app.c:316` | 00、06、09 |
-| D-62 | 主报告 P0-4（部分） | 645 地址表只在启动填充，6000 档案增删后不刷新 | `cmd/dcu/dcu_driver_adapter.c:43-71`；`cmd/dcu/main.c:142` 唯一调用者；`cmd/dcu/dcu_bus_source.c:161-166` | 00、04、06、09 |
+| D-60 | 主报告 P0-5 | IEMS 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite。前两项不是同一线程路径 | `targets/iems/app/iems_north_listener.c:30-41`；`targets/iems/app/iems_app_runtime.c:621-659`；`targets/iems/app/iems_app_host_ports.c:28-35` | 00、06、09 |
+| D-61 | 主报告 6.2 | 告警注册表类型内嵌 3 MiB 字符串区，但产品没有实例化或加载它（已修复 2026-11-30，P5-04a-1） | `targets/iems/app/iems_alarm_catalog.c`；`targets/iems/app/iems_app.c:316` | 00、06、09 |
+| D-62 | 主报告 P0-4（部分） | 645 地址表只在启动填充，6000 档案增删后不刷新 | `targets/dcu/app/dcu_driver_adapter.c:43-71`；`targets/dcu/app/main.c:142` 唯一调用者；`targets/dcu/app/dcu_bus_source.c:161-166` | 00、04、06、09 |
 
 ## 3. 采纳时修正或拒绝的外部结论
 
 | 外部结论 | 实际情况 | 处理 |
 |---|---|---|
-| IEMS 北向下行“旁路聚合根，除 PCS_CONTROL 外直接写总线” | 下行经 `submit_control` 进入 `iems_control_submit`，再调用 `iems_node_write_tag`（`cmd/iems/iems_north_adapter.c:242-251`、`cmd/iems/iems_node.c:303`）。聚合根路径是完整的。缺的是身份鉴权与命令幂等 | 只采纳无鉴权、无幂等，不采纳“旁路聚合根” |
-| IEMS 点模型“仅映射 14 个短名” | 当前表有 29 个名字，16 个密集点、5 个 EMS 系统点、8 个未映射 v3 点（`cmd/iems/points/iems_point_model.c:8-51`） | 拒绝旧计数，保留本库 29/16/5/8 |
-| `datahub_t`、`datahub_router_t`、`stream_engine_t` 仍公开结构体（#413） | 头文件使用前向声明与 `*_storage_t`，完整布局在 `*_priv.h`（`modules/edge_core/include/datahub_ops.h:27`、`modules/edge_stream/include/stream_engine.h:103`）；`datahub_router_t` 已随路由器在 W1-02a 删除，不存在 | 拒绝为当前债务；如仍有字段访问，属另一条 finding |
+| IEMS 北向下行“旁路聚合根，除 PCS_CONTROL 外直接写总线” | 下行经 `submit_control` 进入 `iems_control_submit`，再调用 `iems_node_write_tag`（`targets/iems/app/iems_north_adapter.c:242-251`、`targets/iems/app/iems_node.c:303`）。聚合根路径是完整的。缺的是身份鉴权与命令幂等 | 只采纳无鉴权、无幂等，不采纳“旁路聚合根” |
+| IEMS 点模型“仅映射 14 个短名” | 当前表有 29 个名字，16 个密集点、5 个 EMS 系统点、8 个未映射 v3 点（`targets/iems/app/points/iems_point_model.c:8-51`） | 拒绝旧计数，保留本库 29/16/5/8 |
+| `datahub_t`、`datahub_router_t`、`stream_engine_t` 仍公开结构体（#413） | 头文件使用前向声明与 `*_storage_t`，完整布局在 `*_priv.h`（`components/edge_core/include/datahub_ops.h:27`、`components/data_plane/stream_ring/include/stream_engine.h:103`）；`datahub_router_t` 已随路由器在 W1-02a 删除，不存在 | 拒绝为当前债务；如仍有字段访问，属另一条 finding |
 | 告警注册表 3 MiB “常驻内存” | 类型内确实有 `char strings[3 MiB]`，但产品没有实例化或调用加载函数 | 采纳为“未接线的 3 MiB 类型”，不采纳“常驻 3 MiB” |
-| DCU 心跳 “把异步 push 包进事务” | `stream_engine_push` 在调用线程同步执行 pipeline（`modules/edge_stream/src/stream_engine.c:528-544`）；`dcu_storage_write_freeze` 也内联执行（`cmd/dcu/dcu_storage.c:126-138`）；`begin_trans`/`commit` 覆盖这些写入（`cmd/dcu/dcu_storage.c:406-415`） | 拒绝“事务无效”；没有存储 sink worker |
-| DCU 事件监控跨线程访问档案与存储 | `stream_engine_start` 只被 IEMS 调用（`cmd/iems/iems_app.c:514`）；DCU 只 `create_datahub`（`cmd/dcu/main.c:193-196`），`stream_engine_push` 内联执行（`modules/edge_stream/src/stream_engine.c:528-544`） | 拒绝；DCU 没有 StreamEngine 线程，跨线程前提不成立 |
+| DCU 心跳 “把异步 push 包进事务” | `stream_engine_push` 在调用线程同步执行 pipeline（`components/data_plane/stream_ring/src/stream_engine.c:528-544`）；`dcu_storage_write_freeze` 也内联执行（`targets/dcu/app/dcu_storage.c:126-138`）；`begin_trans`/`commit` 覆盖这些写入（`targets/dcu/app/dcu_storage.c:406-415`） | 拒绝“事务无效”；没有存储 sink worker |
+| DCU 事件监控跨线程访问档案与存储 | `stream_engine_start` 只被 IEMS 调用（`targets/iems/app/iems_app.c:514`）；DCU 只 `create_datahub`（`targets/dcu/app/main.c:193-196`），`stream_engine_push` 内联执行（`components/data_plane/stream_ring/src/stream_engine.c:528-544`） | 拒绝；DCU 没有 StreamEngine 线程，跨线程前提不成立 |
 
 ## 4. 待复核，不写成事实
 
 | 外部结论 | 已有证据 | 为什么暂不采纳 |
 |---|---|---|
-| DCU Class 20 对通信参数只读，SET 实现被 ACL 拒 | `cmd/dcu/dcu_698_appconn.c:74-76` 全部 `rights=1`；`cmd/dcu/dcu_698_comm.c:468` 有 `decode_set` | 机械上确实被 ACL 拒；产品注释称没有 APN/ICCID 来源，可能是 fail-closed 设计，需产品确认是否为缺陷 |
+| DCU Class 20 对通信参数只读，SET 实现被 ACL 拒 | `targets/dcu/app/dcu_698_appconn.c:74-76` 全部 `rights=1`；`targets/dcu/app/dcu_698_comm.c:468` 有 `decode_set` | 机械上确实被 ACL 拒；产品注释称没有 APN/ICCID 来源，可能是 fail-closed 设计，需产品确认是否为缺陷 |
 
 ## 5. 拒绝的整体方案
 
-重构报告提出把仓库改成 `kernel/`、`runtime/`、`domains/`、`products/`、`incubator/` 五层，并把 `cmd/dcu` 的 698 实现整体下沉到 `domains/grid_698`。本库不把它作为第一步。
+重构报告提出把仓库改成 `kernel/`、`runtime/`、`domains/`、`products/`、`incubator/` 五层，并把 `targets/dcu/app` 的 698 实现整体下沉到 `domains/grid_698`。本库不把它作为第一步。
 
 理由：
 
-1. 与 `AGENTS.md` 的变化分层冲突。当前规则是能改边缘不改中心，`modules/edge_core` 与受保护头文件只读。
+1. 与 `AGENTS.md` 的变化分层冲突。当前规则是能改边缘不改中心，`components/edge_core` 与受保护头文件只读。
 2. 一次性目录重排会把迁移中的端口复制三份，破坏可回滚性。
 3. DCU 698 的 CBMC 证明、偏差文档与对象表必须同一变更更新；整体下沉会把标准符合性变成所有产品的编译依赖，正是 ADR-0010 要避免的。
 4. docx 报告自己也说“仓库拆分是目标的最后一步，不是第一步”。

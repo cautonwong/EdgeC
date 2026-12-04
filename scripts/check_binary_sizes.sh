@@ -49,7 +49,7 @@ PROD_ERROR_BYTES=$((8 * 1024 * 1024))
 
 # 检查目标配置: "文件路径|类型(core/prod)|是否必须(1/0)|Warn阈值|Error阈值"
 TARGETS=(
-    "${BUILD_DIR}/modules/edge_core/libedge_core.a|core|1|${CORE_WARN_BYTES}|${CORE_ERROR_BYTES}"
+    "${BUILD_DIR}/components/edge_core/libedge_core.a|core|1|${CORE_WARN_BYTES}|${CORE_ERROR_BYTES}"
     "${BUILD_DIR}/products/iems/bin/iems|prod|0|${PROD_WARN_BYTES}|${PROD_ERROR_BYTES}"
     "${BUILD_DIR}/products/dcu/bin/dcu|prod|0|${PROD_WARN_BYTES}|${PROD_ERROR_BYTES}"
 )

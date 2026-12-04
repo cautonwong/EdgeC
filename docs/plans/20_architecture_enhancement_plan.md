@@ -18,18 +18,18 @@
 ## 阶段一：L0/L1 契约总线与零拷贝 IPC 增强 (Phase 1)
 
 ### 步骤 1.1: 共享内存首地址无关相对指针 (Relative Pointer SHM Engine)
-- **目标**：在 `modules/edge_core/src/shmring.c` 中引入基于相对偏移量（`offset_ptr`）的无锁环形队列。
-- **改动位置**：`modules/edge_core/src/shmring.c`, `modules/edge_core/include/shmring.h`
+- **目标**：在 `components/edge_core/src/shmring.c` 中引入基于相对偏移量（`offset_ptr`）的无锁环形队列。
+- **改动位置**：`components/edge_core/src/shmring.c`, `components/edge_core/include/shmring.h`
 - **验证手段**：单元测试映射两个不同虚拟基地址，校验多进程无锁读写 50Hz 游戏姿态数据零拷贝传导。
 
 ### 步骤 1.2: Dynamic YAML Device Profile 运行期点表热加载
 - **目标**：扩展契约编译器生成动态描述符，允许在不重启 C 主例程的情况下通过 Go 网关热更新点表。
-- **改动位置**：`contracts/schema/`, `modules/edge_core/src/datahub.c`
+- **改动位置**：`contracts/schema/`, `components/edge_core/src/datahub.c`
 - **验证手段**：向 Go 网关发送新 Tag 配置文件，验证 DataHub 动态注册新 ID 无需关停例程。
 
 ### 步骤 1.3: SQLite 级联 WAL 预写日志与断网离线队列
 - **目标**：网络中断时自动将 BLE 体征数据流推入 WAL 缓存队列，恢复后按时间戳有序重放。
-- **改动位置**：`modules/edge_core/src/sqlite_service.c`
+- **改动位置**：`components/edge_core/src/sqlite_service.c`
 - **验证手段**：模拟断网 5 分钟，校验高频数据落盘率及联网后数据恢复顺序。
 
 ### 步骤 1.4: DeviceTwin 离线影子状态机 (Desired vs Reported)
@@ -42,13 +42,13 @@
 ## 阶段二：L2 边缘算力与流 DAG 处理引擎 (Phase 2)
 
 ### 步骤 2.1: 100Hz 拓扑滑动窗口算子 (Sliding Window DAG Node)
-- **目标**：在 `modules/edge_stream` 增加拓扑滑动窗口算子，实现 20ms 卡尔曼滤波与姿态抖动抑制。
-- **改动位置**：`modules/edge_stream/src/`
+- **目标**：在 `components/data_plane/stream_ring` 增加拓扑滑动窗口算子，实现 20ms 卡尔曼滤波与姿态抖动抑制。
+- **改动位置**：`components/data_plane/stream_ring/src/`
 - **验证手段**：运行 `test_stream_dag`，验证高频姿态数据的噪声消除效果。
 
 ### 步骤 2.2: WAMR 沙箱资源看门狗与自愈隔离 (Resource Quota Guard)
 - **目标**：为 WAMR `rehab_companion.wasm` 算子添加 10ms 调度超时看门狗，防止死循环阻塞主线程。
-- **改动位置**：`modules/edge_stream/src/wasm_runtime/`
+- **改动位置**：`components/data_plane/stream_ring/src/wasm_runtime/`
 - **验证手段**：在 Wasm 内部构造死循环，验证底层看门狗 10ms 内捕获并重置 Wasm 沙箱。
 
 ### 步骤 2.3: 二进制 Protobuf / FlatBuffers IPC 适配器
@@ -115,7 +115,7 @@
 
 ### 步骤 5.1: MicroTVM / ONNX 模型极简 C 代码编译与 Wasm 部署
 - **目标**：将跌倒检测与姿态预估 ONNX 模型编译为 C 算子，部署至 Wasm 算力平面。
-- **改动位置**：`modules/edge_algo/`, `modules/edge_stream/src/wasm_runtime/`
+- **改动位置**：`modules/edge_algo/`, `components/data_plane/stream_ring/src/wasm_runtime/`
 - **验证手段**：输入姿态流数据，验证跌倒判断响应耗时 < 5ms。
 
 ### 步骤 5.2: MbedTLS 硬件 KeyStore 加密芯片绑定
@@ -130,7 +130,7 @@
 
 ### 步骤 5.4: 全局自愈健康得分矩阵 (Proactive Health Score Matrix)
 - **目标**：Arbiter 定期扫描 CPU、内存、串口丢包与崩溃率，更新健康分并触发自动重启恢复。
-- **改动位置**：`modules/edge_core/src/arbiter.c`
+- **改动位置**：`components/edge_core/src/arbiter.c`
 - **验证手段**：模拟死锁，验证 Arbiter 在健康分 < 50 时自动拉起崩溃例程。
 
 ---

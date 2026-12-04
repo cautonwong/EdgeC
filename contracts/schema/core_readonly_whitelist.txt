@@ -1,6 +1,6 @@
-# Rule R-08 - modules/edge_core change approvals
+# Rule R-08 - components/edge_core change approvals
 #
-# `modules/edge_core` and `foundation/include/contract_data_types.h` are protected assets:
+# `components/edge_core` and `foundation/include/contract_data_types.h` are protected assets:
 # changes require explicit architecture sign-off. This file IS that sign-off.
 #
 # Format: one path per line, `#` starts a comment. Every entry must name the
@@ -8,15 +8,15 @@
 # a protected file without a matching entry, so an empty file means "frozen".
 #
 # NOTE(#411): before this file existed the gate had no approval path at all, which
-# made modules/edge_core a hard freeze and blocked the very refactors it protects
+# made components/edge_core a hard freeze and blocked the very refactors it protects
 # (#410 audit §6.3). Adding an entry is a review decision, not a formality: review
 # the diff for ABI and aggregate-encapsulation impact before adding one.
 
 # #413 - aggregate root encapsulation, step 1: move the two `static inline`
 # metadata accessors out of the public header, and add the accessors that let
 # callers stop dereferencing datahub_t internals.
-modules/edge_core/include/datahub.h    # #413
-modules/edge_core/src/datahub.c        # #413
+components/edge_core/include/datahub.h    # #413
+components/edge_core/src/datahub.c        # #413
 
 # ADR-002 / #415 - 删除驱动契约注入包（driver_contract_injection_t）。
 #
@@ -24,30 +24,30 @@ modules/edge_core/src/datahub.c        # #413
 # contract_model_find() 是它的查表入口，一起删。
 # 影响面：纯删除，无新增 ABI。edge_model_info_t 保留（只去掉 injection 字段），
 # 契约句柄的 models/model_count 不变，聚合封装边界不动。
-modules/edge_core/include/contract_data_types.h    # #415 ADR-002
+components/edge_core/include/contract_data_types.h    # #415 ADR-002
 foundation/include/contract_data_types.h           # 2026-11-09 L0 migration (user-directed refactor)
-modules/edge_core/include/contract_registry.h      # #415 ADR-002
-modules/edge_core/src/contract_registry.c          # #415 ADR-002
+components/edge_core/include/contract_registry.h      # #415 ADR-002
+components/edge_core/src/contract_registry.c          # #415 ADR-002
 
 # PR #506 - datahub_router 不透明化（组件化重构，调用方分配存储）。
 #
 # 结构体移入 src/datahub_router_priv.h；公开头不再暴露 datahub_router_s。
 # publish/read/destroy 的签名不变；新增策略/后端状态访问器。
 # 影响面：公开 ABI 去掉结构体布局，测试改用 datahub_router_storage_t。
-modules/edge_core/include/datahub_router.h      # PR #506 component refactor
-modules/edge_core/src/datahub_router.c          # PR #506 component refactor
-modules/edge_core/src/datahub_router_priv.h     # PR #506 component refactor
+components/edge_core/include/datahub_router.h      # PR #506 component refactor
+components/edge_core/src/datahub_router.c          # PR #506 component refactor
+components/edge_core/src/datahub_router_priv.h     # PR #506 component refactor
 
 # 2026-11-07 - datahub_s 不透明化（组件化重构，PR 待开）。
 #
 # 结构体移入 src/datahub_priv.h；公开头只保留 datahub_t 与 datahub_storage_t。
 # 新增 datahub_backend_* 访问器，DDS/MQTT 适配器不再解引用 datahub_t。
 # 影响面：公开 ABI 去掉结构体布局；API 签名不变；聚合边界账本归零。
-modules/edge_core/include/datahub.h              # datahub opacity
-modules/edge_core/src/edge_mesh.c                # datahub opacity
-modules/edge_core/src/edge_port.c                # datahub opacity
-modules/edge_core/src/edge_service.c             # datahub opacity
-modules/edge_core/src/datahub_priv.h             # datahub opacity
+components/edge_core/include/datahub.h              # datahub opacity
+components/edge_core/src/edge_mesh.c                # datahub opacity
+components/edge_core/src/edge_port.c                # datahub opacity
+components/edge_core/src/edge_service.c             # datahub opacity
+components/edge_core/src/datahub_priv.h             # datahub opacity
 
 # 2026-11-08 - 日志接口下沉到 foundation（组件化重构）。
 #
@@ -56,22 +56,22 @@ modules/edge_core/src/datahub_priv.h             # datahub opacity
 # 为了写日志而背一条「依赖 core」的边界豁免。
 # 影响面：纯移动，无 ABI 变更；消费方经 edge_common_interface 的 include
 # 路径解析，不需要逐个改 CMake。
-modules/edge_core/include/edge_log.h             # foundation log port
+components/edge_core/include/edge_log.h             # foundation log port
 
 # 2026-11-09 L0 migration (user-directed refactor): common/request/TLV are pure
 # foundation headers; the old edge_core paths are deleted in the same wave.
-modules/edge_core/include/edge_common.h      # L0 migration
-modules/edge_core/include/edge_request.h     # L0 migration
-modules/edge_core/include/edge_tlv.h         # L0 migration
-modules/edge_core/src/edge_tlv.c             # L0 migration
+components/edge_core/include/edge_common.h      # L0 migration
+components/edge_core/include/edge_request.h     # L0 migration
+components/edge_core/include/edge_tlv.h         # L0 migration
+components/edge_core/src/edge_tlv.c             # L0 migration
 foundation/include/edge_common.h             # L0 migration
 foundation/include/edge_request.h            # L0 migration
 foundation/include/edge_tlv.h                # L0 migration
 
 # 2026-11-09 L0 migration (user-directed refactor): port/arbiter/version headers.
-modules/edge_core/include/edge_port.h         # L0 migration
-modules/edge_core/include/arbiter.h           # L0 migration
-modules/edge_core/include/edge_version.h      # L0 migration
+components/edge_core/include/edge_port.h         # L0 migration
+components/edge_core/include/arbiter.h           # L0 migration
+components/edge_core/include/edge_version.h      # L0 migration
 foundation/include/edge_port.h                # L0 migration
 foundation/include/arbiter.h                  # L0 migration
 foundation/include/edge_version.h             # L0 migration
@@ -80,53 +80,53 @@ foundation/include/edge_version.h             # L0 migration
 #
 # 只改实现：删除未使用的静态函数、显式化收窄转换、snprintf 替换有截断风险的
 # strncpy、eventfd 写返回值检查。无公开头、无结构体布局、无 ABI 变更。
-modules/edge_core/src/arbiter.c               # warning cleanup
-modules/edge_core/src/edge_coop_guard.c       # warning cleanup
-modules/edge_core/src/edge_cpu_affinity.c     # warning cleanup
-modules/edge_core/src/edge_pcp_mutex.c        # warning cleanup
-modules/edge_core/src/edge_prio_booster.c     # warning cleanup
-modules/edge_core/src/edge_sched_deadline.c   # warning cleanup
-modules/edge_core/src/edge_swarm_offload.c    # warning cleanup
-modules/edge_core/src/shmring.c               # warning cleanup
+components/edge_core/src/arbiter.c               # warning cleanup
+components/edge_core/src/edge_coop_guard.c       # warning cleanup
+components/edge_core/src/edge_cpu_affinity.c     # warning cleanup
+components/edge_core/src/edge_pcp_mutex.c        # warning cleanup
+components/edge_core/src/edge_prio_booster.c     # warning cleanup
+components/edge_core/src/edge_sched_deadline.c   # warning cleanup
+components/edge_core/src/edge_swarm_offload.c    # warning cleanup
+components/edge_core/src/shmring.c               # warning cleanup
 
 # 2026-11-16 分配失败路径加固（user-directed tech-debt cleanup）。
 # edge_service 的 tunnel 建连在 malloc 失败时解引用空指针；只加 NULL 检查，
 # 无签名/布局/ABI 变更。
-modules/edge_core/src/edge_service.c          # OOM hardening
+components/edge_core/src/edge_service.c          # OOM hardening
 
 # 2026-11-09 L0 migration (user-directed refactor): contract registry table.
-modules/edge_core/include/contract_registry.h # L0 migration
-modules/edge_core/src/contract_registry.c    # L0 migration
+components/edge_core/include/contract_registry.h # L0 migration
+components/edge_core/src/contract_registry.c    # L0 migration
 foundation/include/contract_registry.h       # L0 migration
 
 # 2026-11-09 adapter relocation (user-directed refactor): port adapters belong
 # with the composition root, not the core runtime.
-modules/edge_core/src/edge_port.c             # adapter relocation
+components/edge_core/src/edge_port.c             # adapter relocation
 
 # 2026-11-09 component refactor (user-directed): L0 pure headers, logs, netbuf,
 # crypto and version moved out of edge_core; edge_service no longer owns
 # northbound. Public ABI of the moved functions is unchanged; edge_core
 # CMake now links the foundation libraries that provide them.
-modules/edge_core/CMakeLists.txt               # component refactor
-modules/edge_core/include/edge_service.h       # north lifecycle decoupling
-modules/edge_core/include/hal_crypto.h         # foundation crypto move (deleted)
-modules/edge_core/include/net_buf.h            # foundation netbuf move (deleted)
-modules/edge_core/include/shmring.h            # foundation shmring move (deleted)
-modules/edge_core/src/edge_log.c               # foundation log move (deleted)
-modules/edge_core/src/edge_version.c           # foundation version move (deleted)
-modules/edge_core/src/hal_crypto.c             # foundation crypto move (deleted)
-modules/edge_core/src/net_buf.c                # foundation netbuf move (deleted)
+components/edge_core/CMakeLists.txt               # component refactor
+components/edge_core/include/edge_service.h       # north lifecycle decoupling
+components/edge_core/include/hal_crypto.h         # foundation crypto move (deleted)
+components/edge_core/include/net_buf.h            # foundation netbuf move (deleted)
+components/edge_core/include/shmring.h            # foundation shmring move (deleted)
+components/edge_core/src/edge_log.c               # foundation log move (deleted)
+components/edge_core/src/edge_version.c           # foundation version move (deleted)
+components/edge_core/src/hal_crypto.c             # foundation crypto move (deleted)
+components/edge_core/src/net_buf.c                # foundation netbuf move (deleted)
 
 # 2026-11-10 - parameter persistence moves behind edge_params_store_t.
 # The core keeps parameter semantics and the compact cache; SQLite schema and
 # SQL stay in the bootstrap adapter. Public create() signature changes from
 # sqlite_svc_t* to the caller-owned store port.
-modules/edge_core/include/edge_params.h        # params store port
-modules/edge_core/src/edge_params.c            # params store port
+components/edge_core/include/edge_params.h        # params store port
+components/edge_core/src/edge_params.c            # params store port
 
 # 2026-11-10 - component.meta is the machine-readable inventory required by the
 # component metadata gate; adding it does not change edge_core code or ABI.
-modules/edge_core/component.meta              # component metadata
+components/edge_core/component.meta              # component metadata
 
 # 2026-11-11 - edge_port_types.h is the public ABI type split introduced by the
 # component refactor (moved out of edge_port.h). It stays under R-08 review.
@@ -134,23 +134,23 @@ foundation/include/edge_port_types.h            # public ABI types
 
 # 2026-11-11 - SHM lifecycle hardening. datahub_shm no longer truncates a live
 # segment; datahub.c adds flock around cross-process shadow reads/writes.
-modules/edge_core/src/datahub.c                 # cross-process shadow lock
+components/edge_core/src/datahub.c                 # cross-process shadow lock
 
 # 2026-11-11 - P1-3 shared-memory header and seqlock ABI. The public header
 # defines the 32-byte versioned layout; datahub_priv.h carries the mapping and
 # owner bookkeeping needed by the implementation.
-modules/edge_core/src/datahub_priv.h            # SHM mapping state
+components/edge_core/src/datahub_priv.h            # SHM mapping state
 
 # R-39 - 超时恢复窗口：bus_slot_t 增加 recovery_until_ns（64 条总线 × 8B），
 # 调用方分配的 arbiter_storage_t 随之 4608 -> 5120；公开函数签名不变。
-modules/edge_core/include/arbiter.h    # R-39
+components/edge_core/include/arbiter.h    # R-39
 
 # R-31 (WAL C2) - 进程崩溃恢复三处缺口：写失败计数与首次限频日志、回放截尾、
 # 产品启动失败明确降级。公开接口只新增 datahub_disable_wal 供组合根关闭 WAL；
 # datahub_s 是私有不透明结构，仅新增一个失败计数字段，公开结构体布局不变。
-modules/edge_core/include/datahub.h            # R-31 WAL crash recovery
-modules/edge_core/src/datahub.c                # R-31 WAL crash recovery
-modules/edge_core/src/datahub_priv.h           # R-31 WAL crash recovery
+components/edge_core/include/datahub.h            # R-31 WAL crash recovery
+components/edge_core/src/datahub.c                # R-31 WAL crash recovery
+components/edge_core/src/datahub_priv.h           # R-31 WAL crash recovery
 
 # D1-21 - operator decision 2026-11-24: raise the 698 ACL cap from 60 to
 # 224 objects (measured target set 201, 23 spare) and the AXDR scratch buffer
@@ -166,7 +166,7 @@ include/edge_slave_plane.h
 # edge_mutex_t/edge_thread_t names and call signatures are unchanged; Linux now
 # maps the mutex to pthread_mutex_t and the thread handle to a pthread-backed
 # caller-allocated struct.
-modules/edge_core/include/edge_os_port.h      # ARCH-UV-01
+components/edge_core/include/edge_os_port.h      # ARCH-UV-01
 
 # W1-01 / Decision A3 (2026-12-03) - datahub.h public wakeup port only.
 #
@@ -174,38 +174,38 @@ modules/edge_core/include/edge_os_port.h      # ARCH-UV-01
 # leaves the public header. datahub.c/datahub_priv.h swap the listener storage
 # to the same pair and call the callback instead of uv_async_send. No other
 # aggregate layout, address space or public function keeps a uv type.
-modules/edge_core/include/datahub.h            # W1-01 ARCH-UV-01 wakeup port
-modules/edge_core/src/datahub.c                # W1-01 ARCH-UV-01 wakeup port
-modules/edge_core/src/datahub_priv.h           # W1-01 ARCH-UV-01 wakeup port
+components/edge_core/include/datahub.h            # W1-01 ARCH-UV-01 wakeup port
+components/edge_core/src/datahub.c                # W1-01 ARCH-UV-01 wakeup port
+components/edge_core/src/datahub_priv.h           # W1-01 ARCH-UV-01 wakeup port
 
 # W1-02a / D-12, D-13, D-17, D-30, D-59 (2026-12-03) - delete dead DataHub
 # backends, dead V2 APIs, contract remnants and unwired edge_core schedulers.
 # The guard matches the diff path, so deleted files still need an entry.
-modules/edge_core/include/datahub_mqtt.h           # W1-02a D-12
-modules/edge_core/include/edge_edf_scheduler.h     # W1-02a D-59
-modules/edge_core/src/edge_edf_scheduler.c         # W1-02a D-59
-modules/edge_core/include/edge_rms_scheduler.h     # W1-02a D-59
-modules/edge_core/src/edge_rms_scheduler.c         # W1-02a D-59
-modules/edge_core/include/edge_pcp_mutex.h         # W1-02a D-59
-modules/edge_core/include/edge_mixed_criticality.h # W1-02a D-59
-modules/edge_core/src/edge_mixed_criticality.c     # W1-02a D-59
-modules/edge_core/include/edge_swarm_offload.h     # W1-02a D-59
-modules/edge_core/include/edge_thermal_scheduler.h # W1-02a D-59
-modules/edge_core/src/edge_thermal_scheduler.c     # W1-02a D-59
-modules/edge_core/include/edge_tmr_voter.h         # W1-02a D-59
-modules/edge_core/src/edge_tmr_voter.c             # W1-02a D-59
+components/edge_core/include/datahub_mqtt.h           # W1-02a D-12
+components/edge_core/include/edge_edf_scheduler.h     # W1-02a D-59
+components/edge_core/src/edge_edf_scheduler.c         # W1-02a D-59
+components/edge_core/include/edge_rms_scheduler.h     # W1-02a D-59
+components/edge_core/src/edge_rms_scheduler.c         # W1-02a D-59
+components/edge_core/include/edge_pcp_mutex.h         # W1-02a D-59
+components/edge_core/include/edge_mixed_criticality.h # W1-02a D-59
+components/edge_core/src/edge_mixed_criticality.c     # W1-02a D-59
+components/edge_core/include/edge_swarm_offload.h     # W1-02a D-59
+components/edge_core/include/edge_thermal_scheduler.h # W1-02a D-59
+components/edge_core/src/edge_thermal_scheduler.c     # W1-02a D-59
+components/edge_core/include/edge_tmr_voter.h         # W1-02a D-59
+components/edge_core/src/edge_tmr_voter.c             # W1-02a D-59
 
 # 2026-12-04 W1-02c: DataHub shadow removal and point_store cutover.
 # The event vtable drops the shadow ops; the ring slot type becomes POD-only;
 # edge_mesh reads latest values through the consumer port.
-modules/edge_core/CMakeLists.txt                # W1-02c datahub_shm removal
-modules/edge_core/include/datahub_ops.h         # W1-02c shadow ops removal
-modules/edge_core/include/edge_mesh.h           # W1-02c latest-value port
-modules/edge_core/include/datahub_shm.h         # W1-02c deletion
-modules/edge_core/src/datahub_shm.c             # W1-02c deletion
+components/edge_core/CMakeLists.txt                # W1-02c datahub_shm removal
+components/edge_core/include/datahub_ops.h         # W1-02c shadow ops removal
+components/edge_core/include/edge_mesh.h           # W1-02c latest-value port
+components/edge_core/include/datahub_shm.h         # W1-02c deletion
+components/edge_core/src/datahub_shm.c             # W1-02c deletion
 
 # 2026-12-04 W2-01a - foundation/include purification. Contract/IPC point-store
-# value types move to modules/edge_core/include until W2-01b relocates them to
+# value types move to components/edge_core/include until W2-01b relocates them to
 # domain/point-store; pure moves, no ABI or behaviour change.
-modules/edge_core/include/pipe_msg.h             # W2-01a port migration
-modules/edge_core/include/edge_latest_value_port.h # W2-01a port migration
+components/edge_core/include/pipe_msg.h             # W2-01a port migration
+components/edge_core/include/edge_latest_value_port.h # W2-01a port migration

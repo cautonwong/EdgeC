@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -119,12 +125,14 @@ static void test_sd_notify_abstract_socket(void **state) {
     char env[80];
     snprintf(env, sizeof(env), "@%s", name);
     assert_int_equal(setenv("NOTIFY_SOCKET", env, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     assert_int_equal(edge_sd_notify_ready(), 0);
     char buf[64] = {0};
     ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
     assert_int_equal((int)n, 7);
     assert_string_equal(buf, "READY=1");
     unsetenv("NOTIFY_SOCKET");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     close(fd);
 }
 
@@ -145,6 +153,7 @@ static void test_sd_notify_datagram(void **state) {
     socklen_t addr_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(path) + 1);
     assert_int_equal(bind(fd, (struct sockaddr *)&addr, addr_len), 0);
     assert_int_equal(setenv("NOTIFY_SOCKET", path, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 
     assert_int_equal(edge_sd_notify_ready(), 0);
     char buf[64] = {0};
@@ -159,12 +168,14 @@ static void test_sd_notify_datagram(void **state) {
     assert_string_equal(buf, "WATCHDOG=1");
 
     unsetenv("NOTIFY_SOCKET");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     assert_int_equal(edge_sd_notify_ready(), 0);
     close(fd);
     unlink(path);
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_atomic_write_replaces_and_syncs),
         cmocka_unit_test(test_config_load_and_fail_closed),

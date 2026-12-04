@@ -23,7 +23,7 @@
 | 库 | 内容 | 外部依赖 |
 |---|---|---|
 | `edge_foundation` | 值类型、端口类型、TLV、契约注册表、线程端口 | 无 |
-| `edge_log` | 纯 C11 日志 sink 端口（实现由适配器绑定） | 无；zlog sink 在 `adapters/linux_platform/src/edge_log_zlog.c` |
+| `edge_log` | 纯 C11 日志 sink 端口（实现由适配器绑定） | 无；zlog sink 在 `infra/platform/src/edge_log_zlog.c` |
 | `edge_math` | 矩阵、DSP、控制算法 | GSL，可选 |
 | `edge_netbuf` | `net_buf` 缓冲池 | 无 |
 | `edge_crypto` | 消费者定义的 crypto ops 注册表 | 无后端 |
@@ -31,16 +31,16 @@
 
 `foundation/CMakeLists.txt:1` 声称 foundation 只用标准库。D-08 的日志一半已由
 W1-01（Decision A3）关闭：`edge_log` 只保留纯 C11 sink 端口，zlog 实现移到
-`adapters/linux_platform/src/edge_log_zlog.c`，由 dcu/iems 组合根绑定。组合根
+`infra/platform/src/edge_log_zlog.c`，由 dcu/iems 组合根绑定。组合根
 `calloc` DataHub 的一半仍见 00 债务登记 D-08。
 
-`modules/` 是组件与 infra，`adapters/` 是端口实现，`cmd/` 是产品组合根。两个产品共同链接 `edge_core`、`edge_io`、`edge_north`、`edge_stream`、`edge_ai`、`edge_runtime`、`edge_io_drivers`、`edge_linux_platform`。`edge_bootstrap` 再链接九个运行时模块，形成第二个聚合器（`modules/edge_bootstrap/CMakeLists.txt:22-33`）。
+`modules/` 是组件与 infra，`adapters/` 是端口实现，`cmd/` 是产品组合根。两个产品共同链接 `edge_core`、`edge_io`、`edge_north`、`edge_stream`、`edge_ai`、`edge_runtime`、`edge_io_drivers`、`edge_linux_platform`。`edge_bootstrap` 再链接九个运行时模块，形成第二个聚合器（`targets/common/assembly/CMakeLists.txt:22-33`）。
 
-产品还各自链接一份 per-product 静态库：`dcu_app_lib`（`cmd/dcu/CMakeLists.txt:6`）、`iems_app_lib`、`iems_vendor`、`iems_points`（`cmd/iems/CMakeLists.txt:6`、`:15`、`:20`）。
+产品还各自链接一份 per-product 静态库：`dcu_app_lib`（`targets/dcu/CMakeLists.txt:6`）、`iems_app_lib`、`iems_vendor`、`iems_points`（`targets/iems/CMakeLists.txt:6`、`:15`、`:20`）。
 
 ### 组件清单
 
-`modules/*` 与 `adapters/*` 共 24 个组件，每个有 `component.meta`。当前全部是 `incubating`，样本里的 `backup_owner` 为 `unassigned`（`modules/edge_core/component.meta`）。RAM 预算是声明值，由 `check_component_budgets.py` 对构建产物核对。
+`modules/*` 与 `adapters/*` 共 24 个组件，每个有 `component.meta`。当前全部是 `incubating`，样本里的 `backup_owner` 为 `unassigned`（`components/edge_core/component.meta`）。RAM 预算是声明值，由 `check_component_budgets.py` 对构建产物核对。
 
 | 组件 | 子域 | 成熟度 | 必需端口 | RAM 预算（字节） |
 |---|---|---|---|---|
@@ -89,26 +89,26 @@ done
 
 ### DCU
 
-`cmd/dcu/main.c` 先创建节点，再在 `main` 里补齐总线、执行器与 API：
+`targets/dcu/app/main.c` 先创建节点，再在 `main` 里补齐总线、执行器与 API：
 
-1. 创建节点 `_create_dcu_node`（`cmd/dcu/main.c:122`），进入 `dcu_node_create_in`（`cmd/dcu/dcu_node.c:332`）。
-2. `dcu_node_create_in` 内部创建 DataHub、SQLite、事件对象、轮询器、698 路由（`cmd/dcu/dcu_node.c:332-497`）。
-3. `main` 继续注入驱动表、总线源、仲裁器、驱动运行时、总线编排器、IO 池与 `edge_api`（`cmd/dcu/main.c:142-176`）。
-4. 启动 `dcu_node`、心跳与自退出定时器，再运行总线与 `edge_service`（`cmd/dcu/main.c:199-211`）。
+1. 创建节点 `_create_dcu_node`（`targets/dcu/app/main.c:122`），进入 `dcu_node_create_in`（`targets/dcu/app/dcu_node.c:332`）。
+2. `dcu_node_create_in` 内部创建 DataHub、SQLite、事件对象、轮询器、698 路由（`targets/dcu/app/dcu_node.c:332-497`）。
+3. `main` 继续注入驱动表、总线源、仲裁器、驱动运行时、总线编排器、IO 池与 `edge_api`（`targets/dcu/app/main.c:142-176`）。
+4. 启动 `dcu_node`、心跳与自退出定时器，再运行总线与 `edge_service`（`targets/dcu/app/main.c:199-211`）。
 
 ### IEMS
 
-IEMS 把装配放进 `iems_app_assemble`（`cmd/iems/main.c:90`，`cmd/iems/iems_app.c:390`）。`iems_node_create_in` 创建节点与 DataHub（`cmd/iems/iems_node.c:51`、`:78-97`），随后组装 WAL、快照、仲裁器、驱动运行时、编排器、SQLite、轮询、流引擎、北向、应用管理与 REST（`cmd/iems/iems_app.c:448-587`）。启动由 `iems_app_lifecycle.c:82` 负责。
+IEMS 把装配放进 `iems_app_assemble`（`targets/iems/app/main.c:90`，`targets/iems/app/iems_app.c:390`）。`iems_node_create_in` 创建节点与 DataHub（`targets/iems/app/iems_node.c:51`、`:78-97`），随后组装 WAL、快照、仲裁器、驱动运行时、编排器、SQLite、轮询、流引擎、北向、应用管理与 REST（`targets/iems/app/iems_app.c:448-587`）。启动由 `iems_app_lifecycle.c:82` 负责。
 
-共享组合根在 `modules/edge_bootstrap/src/edge_composition_root.c:108-229`。它注册 DataHub 后端、DMA 池、防腐层与端口适配器。DCU、IEMS 都经过它，但各自又补了一层装配。
+共享组合根在 `targets/common/assembly/src/edge_composition_root.c:108-229`。它注册 DataHub 后端、DMA 池、防腐层与端口适配器。DCU、IEMS 都经过它，但各自又补了一层装配。
 
 ## 3. 配置
 
-构建配置来自 Kconfig。根 `CMakeLists.txt:54-56` 在未指定 `CONF_FILE` 时固定使用 `cmd/iems/prj.conf`。各产品目录下有自己的 `prj.conf`，但构建系统不会按产品自动选择。
+构建配置来自 Kconfig。根 `CMakeLists.txt:54-56` 在未指定 `CONF_FILE` 时固定使用 `targets/iems/prj.conf`。各产品目录下有自己的 `prj.conf`，但构建系统不会按产品自动选择。
 
-运行配置来自环境变量。IEMS 读取 `EDGE_DB_PATH`、`EDGE_SHM_NAME`、`EDGE_WAL_PATH`、`EDGE_SNAP_PATH`、`MQTT_BROKER`、`EDGE_REST_PORT`、`IEMS_NORTH_SOCK`、`IEMS_UI_SOCK`、`EDGE_CONFIG_DIR`、`IEMS_IEC104_PORT`、`EDGEC_LAUNCHER` 与 `EDGEC_APPS_ROOT`（`cmd/iems/main.c:54-87`）。DCU 读取 `EDGE_DB_PATH` 或 `EDGEC_DATA_DIR`，并可打开孪生数据源（`cmd/dcu/main.c:88-116`）。
+运行配置来自环境变量。IEMS 读取 `EDGE_DB_PATH`、`EDGE_SHM_NAME`、`EDGE_WAL_PATH`、`EDGE_SNAP_PATH`、`MQTT_BROKER`、`EDGE_REST_PORT`、`IEMS_NORTH_SOCK`、`IEMS_UI_SOCK`、`EDGE_CONFIG_DIR`、`IEMS_IEC104_PORT`、`EDGEC_LAUNCHER` 与 `EDGEC_APPS_ROOT`（`targets/iems/app/main.c:54-87`）。DCU 读取 `EDGE_DB_PATH` 或 `EDGEC_DATA_DIR`，并可打开孪生数据源（`targets/dcu/app/main.c:88-116`）。
 
-`cmd/iems/main.c:32-33` 丢弃 `argc` 与 `argv`，但 Docker 入口仍传 `--config`（`docker/Dockerfile.prod:72`）。这是当前不一致，见 D-09。
+`targets/iems/app/main.c:32-33` 丢弃 `argc` 与 `argv`，但 Docker 入口仍传 `--config`（`docker/Dockerfile.prod:72`）。这是当前不一致，见 D-09。
 
 ## 4. 构建、运行与部署
 
@@ -122,18 +122,18 @@ ctest --test-dir build --output-on-failure
 
 脚本 `./build.sh` 使用 Debug，并传入 `-DENABLE_UI=ON`；真实选项是 `ENABLE_WEB_BUILD`，默认就是 ON，所以 Web 构建并没有被脚本关掉（`build.sh:50`、`CMakeLists.txt:16`）。脚本还运行部分架构门禁。
 
-打包用 CPack，产物是 TGZ 与 DEB（`CMakeLists.txt:324`）。安装规则不统一：只有 DCU 调用 `install_edge_product`（`cmd/dcu/CMakeLists.txt:130`）；IEMS 直接安装二进制（`cmd/iems/CMakeLists.txt:167`、`:199`）。
+打包用 CPack，产物是 TGZ 与 DEB（`CMakeLists.txt:324`）。安装规则不统一：只有 DCU 调用 `install_edge_product`（`targets/dcu/CMakeLists.txt:130`）；IEMS 直接安装二进制（`targets/iems/CMakeLists.txt:167`、`:199`）。
 
 生产部署是 Docker 镜像（`docker/Dockerfile.prod:71-72`）。仓库内没有 systemd 单元。
 
 ## 5. 组合规则
 
-`check_composition_root.py` 限定只有组合根可以同时认识组件与 infra。`check_composition_root_budget.py` 对组合根增长做只减不增的预算。`check_component_boundary.py` 阻止组件直接引用 `modules/edge_core/include/datahub.h`。
+`check_composition_root.py` 限定只有组合根可以同时认识组件与 infra。`check_composition_root_budget.py` 对组合根增长做只减不增的预算。`check_component_boundary.py` 阻止组件直接引用 `components/edge_core/include/datahub.h`。
 
 这些规则的方向正确。当前主要缺口是组合根职责过重：
 
-- 共享组合根自己 `calloc` DataHub（`modules/edge_bootstrap/src/edge_composition_root.c:113`），同时声称运行时零分配（`:221`）。
-- 产品各自复制链接列表（`cmd/iems/CMakeLists.txt:149-166`）。
+- 共享组合根自己 `calloc` DataHub（`targets/common/assembly/src/edge_composition_root.c:113`），同时声称运行时零分配（`:221`）。
+- 产品各自复制链接列表（`targets/iems/CMakeLists.txt:149-166`）。
 - DCU 在 `main` 里重复 IEMS 在 assembler 里做的编排器与 API 装配。
 
 `python3 ci/scripts/component_scorecard.py --root .` 当前给出 `composition_root_lines=3681`、`getenv_calls=73`、`shared_module_links=11`。这三个数字是组合收敛阶段的基线，验收时应下降。
@@ -146,8 +146,8 @@ ctest --test-dir build --output-on-failure
 | 不能只构建一个产品 | `CMakeLists.txt:293-294` | 构建时间与二开隔离变差 |
 | `build.sh` 选项错误 | `build.sh:50`、`CMakeLists.txt:16` | 守护进程构建仍依赖 npm |
 | 生产配置要求 cmocka | `CMakeLists.txt:37` | 生产环境多一个测试依赖 |
-| 安装规则不一致 | `cmd/dcu/CMakeLists.txt:130`、`cmd/iems/CMakeLists.txt:167` | 打包产物不一致 |
-| 设备路径硬编码 | `cmd/dcu/main.c:96`、`cmd/iems/iems_app_runtime.c:160`、`:171-174` | 部署不可移植 |
+| 安装规则不一致 | `targets/dcu/CMakeLists.txt:130`、`targets/iems/CMakeLists.txt:167` | 打包产物不一致 |
+| 设备路径硬编码 | `targets/dcu/app/main.c:96`、`targets/iems/app/iems_app_runtime.c:160`、`:171-174` | 部署不可移植 |
 | 强制依赖不可裁剪 | `CMakeLists.txt:29-38`、`:46` | 11 个 `find_package(... REQUIRED)`，其中 10 个第三方库，另有 Python3；最小构建也被 QuickJS、WAMR、CURL、SQLite 等绑死 |
 | 仓库卫生与构建副作用 | `.local` 49 MB、1660 个受跟踪文件 | 供应链不可审计，见 D-58 |
 | 仓库提交签名私钥 | `keys/edgec_signing_private.pem:1`；`build.sh:21-27` 生成该密钥对 | 发布签名前必须轮换；测试密钥也不应入库，见 D-49 |

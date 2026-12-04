@@ -41,7 +41,7 @@ add_executable(test_fake_app_host fake_app_host.c)
 add_edge_test(test_iems_app_runtime test_iems_app_runtime.c)
 add_dependencies(test_iems_app_runtime test_fake_app_host)
 target_compile_definitions(test_iems_app_runtime PRIVATE
-    IEMS_APP_RUNTIME_SOURCE="${CMAKE_SOURCE_DIR}/cmd/iems/iems_app_runtime.c")
+    IEMS_APP_RUNTIME_SOURCE="${CMAKE_SOURCE_DIR}/targets/iems/app/iems_app_runtime.c")
 set_property(TEST test_iems_app_runtime APPEND PROPERTY
     ENVIRONMENT "EDGEC_APP_HOST_PATH=$<TARGET_FILE:app-host>;EDGEC_ABI_PROBE_WASM=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/abi_probe.wasm;EDGEC_FAKE_APP_HOST_PATH=$<TARGET_FILE:test_fake_app_host>")
 
@@ -49,10 +49,10 @@ set_property(TEST test_iems_app_runtime APPEND PROPERTY
 # here); it links the pure decision module the future wasm package will port.
 add_executable(ems_reactive_stub_app fixtures/ems_reactive_stub_app.c
                ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c
-               ${CMAKE_SOURCE_DIR}/cmd/iems/iems_pf_decision.c
-               ${CMAKE_SOURCE_DIR}/cmd/iems/iems_pf_safety.c)
+               ${CMAKE_SOURCE_DIR}/targets/iems/app/iems_pf_decision.c
+               ${CMAKE_SOURCE_DIR}/targets/iems/app/iems_pf_safety.c)
 target_include_directories(ems_reactive_stub_app PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c
-                             ${CMAKE_SOURCE_DIR}/cmd/iems)
+                             ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_link_libraries(ems_reactive_stub_app PRIVATE m)
 
 add_edge_test(test_iems_reactive_stub_app test_iems_reactive_stub_app.c
@@ -71,256 +71,256 @@ set_property(TEST test_edge_launcher APPEND PROPERTY
     ENVIRONMENT "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
 
 add_edge_test(test_no_exec_filter test_no_exec_filter.c
-              ${CMAKE_SOURCE_DIR}/cmd/app-host/no_exec_filter.c)
-target_include_directories(test_no_exec_filter PRIVATE ${CMAKE_SOURCE_DIR}/cmd/app-host)
+              ${CMAKE_SOURCE_DIR}/targets/app-host/no_exec_filter.c)
+target_include_directories(test_no_exec_filter PRIVATE ${CMAKE_SOURCE_DIR}/targets/app-host)
 
 add_edge_test(test_rest_apps test_rest_apps.c)
 target_link_libraries(test_rest_apps PRIVATE crypto_backend_test_support)
 
 
 add_edge_test(test_iems_business_engines test_iems_business_engines.c)
-target_include_directories(test_iems_business_engines PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_business_engines PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_business_engines PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_advanced_delivery test_iems_advanced_delivery.c)
-target_include_directories(test_iems_advanced_delivery PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_advanced_delivery PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_advanced_delivery PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_fire_interlock_tick test_iems_fire_interlock_tick.c)
-target_include_directories(test_iems_fire_interlock_tick PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_fire_interlock_tick PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_fire_interlock_tick PRIVATE iems_app_lib)
 target_compile_definitions(test_iems_fire_interlock_tick PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 
 
 add_edge_test(test_iems_bess_aggregate test_iems_bess_aggregate.c)
-target_include_directories(test_iems_bess_aggregate PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_bess_aggregate PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_bess_aggregate PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_tou_demand test_iems_tou_demand.c)
-target_include_directories(test_iems_tou_demand PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_tou_demand PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_tou_demand PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_coordinator_settings test_iems_coordinator_settings.c)
-target_include_directories(test_iems_coordinator_settings PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_coordinator_settings PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_coordinator_settings PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_soc_keep test_iems_soc_keep.c)
-target_include_directories(test_iems_soc_keep PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_soc_keep PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_soc_keep PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_soc_keep_cfg test_iems_soc_keep_cfg.c)
-target_include_directories(test_iems_soc_keep_cfg PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_soc_keep_cfg PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_soc_keep_cfg PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_soc_strategy test_iems_soc_strategy.c)
-target_include_directories(test_iems_soc_strategy PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_soc_strategy PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_soc_strategy PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_strategy_priority test_iems_strategy_priority.c)
-target_include_directories(test_iems_strategy_priority PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_strategy_priority PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_strategy_priority PRIVATE iems_app_lib)
 
 
 # P5-03d c2: typed loader (presence + lc_user_cfg/lc_cfg) to priority resolver adapter
 add_edge_test(test_iems_strategy_priority_cfg test_iems_strategy_priority_cfg.c)
-target_include_directories(test_iems_strategy_priority_cfg PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_strategy_priority_cfg PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_compile_definitions(test_iems_strategy_priority_cfg PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 target_link_libraries(test_iems_strategy_priority_cfg PRIVATE iems_app_lib SQLite::SQLite3)
 
 
 add_edge_test(test_iems_pf_decision test_iems_pf_decision.c)
-target_include_directories(test_iems_pf_decision PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_decision PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_decision PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_strategy_exec test_iems_strategy_exec.c)
-target_include_directories(test_iems_strategy_exec PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_strategy_exec PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_strategy_exec PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_strategy_exec_io test_iems_strategy_exec_io.c)
-target_include_directories(test_iems_strategy_exec_io PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_strategy_exec_io PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_strategy_exec_io PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_strategy_group test_iems_strategy_group.c)
-target_include_directories(test_iems_strategy_group PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_strategy_group PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_strategy_group PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_coordinator_strategies test_iems_coordinator_strategies.c)
-target_include_directories(test_iems_coordinator_strategies PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_coordinator_strategies PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_coordinator_strategies PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_gain test_iems_pf_gain.c)
-target_include_directories(test_iems_pf_gain PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_gain PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_gain PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_command test_iems_pf_command.c)
-target_include_directories(test_iems_pf_command PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_command PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_command PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_pf_alloc test_iems_pf_alloc.c)
-target_include_directories(test_iems_pf_alloc PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_alloc PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_alloc PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_safety test_iems_pf_safety.c)
-target_include_directories(test_iems_pf_safety PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_safety PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_safety PRIVATE iems_app_lib)
 
 
 add_edge_test(test_iems_pf_dispatch test_iems_pf_dispatch.c)
-target_include_directories(test_iems_pf_dispatch PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_dispatch PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_dispatch PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_safety_loop test_iems_pf_safety_loop.c)
-target_include_directories(test_iems_pf_safety_loop PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_safety_loop PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_safety_loop PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_fault test_iems_pf_fault.c)
-target_include_directories(test_iems_pf_fault PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_fault PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_fault PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_overshoot test_iems_pf_overshoot.c)
-target_include_directories(test_iems_pf_overshoot PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_overshoot PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_overshoot PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_gate test_iems_pf_gate.c)
-target_include_directories(test_iems_pf_gate PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_gate PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_gate PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_cycle test_iems_pf_cycle.c)
-target_include_directories(test_iems_pf_cycle PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_cycle PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_cycle PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_core test_iems_pf_core.c)
-target_include_directories(test_iems_pf_core PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_core PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_core PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_pf_strategy test_iems_pf_strategy.c)
-target_include_directories(test_iems_pf_strategy PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_pf_strategy PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_pf_strategy PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_overload test_iems_ev_overload.c)
-target_include_directories(test_iems_ev_overload PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_overload PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_overload PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_trigger test_iems_ev_trigger.c)
-target_include_directories(test_iems_ev_trigger PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_trigger PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_trigger PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_active test_iems_ev_active.c)
-target_include_directories(test_iems_ev_active PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_active PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_active PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_alloc_fcfs test_iems_ev_alloc_fcfs.c)
-target_include_directories(test_iems_ev_alloc_fcfs PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_alloc_fcfs PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_alloc_fcfs PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_alloc_avg test_iems_ev_alloc_avg.c)
-target_include_directories(test_iems_ev_alloc_avg PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_alloc_avg PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_alloc_avg PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_alloc_base test_iems_ev_alloc_base.c)
-target_include_directories(test_iems_ev_alloc_base PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_alloc_base PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_alloc_base PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_setpoints test_iems_ev_setpoints.c)
-target_include_directories(test_iems_ev_setpoints PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_setpoints PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_setpoints PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_alloc_follow_need test_iems_ev_alloc_follow_need.c)
-target_include_directories(test_iems_ev_alloc_follow_need PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_alloc_follow_need PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_alloc_follow_need PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_phase test_iems_ev_phase.c)
 
 
 add_edge_test(test_iems_ev_alloc_plan test_iems_ev_alloc_plan.c)
-target_include_directories(test_iems_ev_alloc_plan PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_alloc_plan PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_alloc_plan PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_run test_iems_ev_run.c)
-target_include_directories(test_iems_ev_run PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_run PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_run PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_hub_piles test_iems_ev_hub_piles.c)
-target_include_directories(test_iems_ev_hub_piles PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_hub_piles PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_hub_piles PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_hub_step test_iems_ev_hub_step.c)
-target_include_directories(test_iems_ev_hub_step PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_hub_step PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_hub_step PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_chain test_iems_ev_chain.c)
-target_include_directories(test_iems_ev_chain PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_chain PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_chain PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_strategy_host test_iems_strategy_host.c)
-target_include_directories(test_iems_strategy_host PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_strategy_host PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_strategy_host PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_strategy_host_cfg test_iems_strategy_host_cfg.c)
-target_include_directories(test_iems_strategy_host_cfg PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_strategy_host_cfg PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_strategy_host_cfg PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_sample_filter test_iems_sample_filter.c)
-target_include_directories(test_iems_sample_filter PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_sample_filter PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_sample_filter PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_strategy_samples test_iems_strategy_samples.c)
-target_include_directories(test_iems_strategy_samples PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_strategy_samples PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_strategy_samples PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_runtime_port test_iems_runtime_port.c)
-target_include_directories(test_iems_runtime_port PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_runtime_port PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_runtime_port PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_app_observe test_iems_app_observe.c)
-target_include_directories(test_iems_app_observe PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_app_observe PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_app_observe PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_app_observe_app test_iems_app_observe_app.c)
-target_include_directories(test_iems_app_observe_app PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_app_observe_app PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_compile_definitions(test_iems_app_observe_app PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 target_link_libraries(test_iems_app_observe_app PRIVATE iems_app_lib SQLite::SQLite3)
 
 add_edge_test(test_iems_app_teardown test_iems_app_teardown.c)
-target_include_directories(test_iems_app_teardown PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_app_teardown PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_compile_definitions(test_iems_app_teardown PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 target_link_libraries(test_iems_app_teardown PRIVATE iems_app_lib SQLite::SQLite3)
 
 add_edge_test(test_iems_power_stable test_iems_power_stable.c)
-target_include_directories(test_iems_power_stable PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_power_stable PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_power_stable PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_bess_expansion_state test_iems_bess_expansion_state.c)
-target_include_directories(test_iems_bess_expansion_state PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_bess_expansion_state PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_bess_expansion_state PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_bess_expansion_power test_iems_bess_expansion_power.c)
-target_include_directories(test_iems_bess_expansion_power PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_bess_expansion_power PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_bess_expansion_power PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_bess_cycle test_iems_bess_cycle.c)
-target_include_directories(test_iems_bess_cycle PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_bess_cycle PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_bess_cycle PRIVATE iems_app_lib)
-target_include_directories(test_iems_ev_phase PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_phase PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_phase PRIVATE iems_app_lib)
 
 add_edge_test(test_iems_ev_strategy test_iems_ev_strategy.c)
-target_include_directories(test_iems_ev_strategy PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_iems_ev_strategy PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 target_link_libraries(test_iems_ev_strategy PRIVATE iems_app_lib)
 
 
@@ -333,8 +333,6 @@ target_link_libraries(test_scheduler PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -357,8 +355,6 @@ target_link_libraries(test_northbound_mqtt PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -372,7 +368,7 @@ add_test(NAME test_northbound_mqtt COMMAND test_northbound_mqtt)
 # P4-03c 下行端到端：传输回调 → IEMS 适配器 → 控制写/ack（含失败与重复帧）
 add_edge_test(test_northbound_downlink_e2e test_northbound_downlink_e2e.c)
 target_include_directories(test_northbound_downlink_e2e PRIVATE
-    ${CMAKE_SOURCE_DIR}/modules/edge_north/src)
+    ${CMAKE_SOURCE_DIR}/components/edge_north/src)
 
 
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
@@ -380,7 +376,7 @@ add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 add_edge_test(test_iems_node test_iems_node.c)
 # P5-03e-D2：node SOC 夹点单一来源，源文件无 98/5 字面量
 target_compile_definitions(test_iems_node PRIVATE
-    IEMS_NODE_SOURCE="${CMAKE_SOURCE_DIR}/cmd/iems/iems_node.c")
+    IEMS_NODE_SOURCE="${CMAKE_SOURCE_DIR}/targets/iems/app/iems_node.c")
 
 add_edge_test(test_iems_execution_port test_iems_execution_port.c)
 
@@ -407,13 +403,13 @@ target_link_libraries(test_iems_control_route_e2e PRIVATE SQLite::SQLite3)
 
 # AEP-204 任务装载与环境安全回退定向单测
 add_edge_test(test_iems_task_loader test_iems_task_loader.c)
-target_include_directories(test_iems_task_loader PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems ${CMAKE_SOURCE_DIR}/modules/edge_stream/include)
+target_include_directories(test_iems_task_loader PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include)
 target_link_libraries(test_iems_task_loader PRIVATE iems_app_lib edge_stream edge_infra edge_infra_security SQLite::SQLite3)
 
 
 # P6-04b 转换产物加载：golden 正例、负例、SQLite 路由与转换器联动
 add_edge_test(test_iems_config_loader test_iems_config_loader.c)
-target_include_directories(test_iems_config_loader PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_include_directories(test_iems_config_loader PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_compile_definitions(test_iems_config_loader PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden"
     IEMS_CONFIG_PYTHON="${Python3_EXECUTABLE}"
@@ -423,7 +419,7 @@ target_link_libraries(test_iems_config_loader PRIVATE iems_app_lib SQLite::SQLit
 
 # P2-02a 转换后的 ems/lc 设置：golden 字段、三值 source、无半加载、app getter
 add_edge_test(test_iems_pcs_settings test_iems_pcs_settings.c)
-target_include_directories(test_iems_pcs_settings PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_include_directories(test_iems_pcs_settings PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_compile_definitions(test_iems_pcs_settings PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 target_link_libraries(test_iems_pcs_settings PRIVATE iems_app_lib SQLite::SQLite3)
@@ -431,7 +427,7 @@ target_link_libraries(test_iems_pcs_settings PRIVATE iems_app_lib SQLite::SQLite
 
 # P1-07a 转换后的 per-LC 点位覆盖：golden、三值 source、原子失败、装配拒启
 add_edge_test(test_iems_lc_user_cfg test_iems_lc_user_cfg.c)
-target_include_directories(test_iems_lc_user_cfg PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_include_directories(test_iems_lc_user_cfg PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_compile_definitions(test_iems_lc_user_cfg PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
 target_link_libraries(test_iems_lc_user_cfg PRIVATE iems_app_lib SQLite::SQLite3)
@@ -439,7 +435,7 @@ target_link_libraries(test_iems_lc_user_cfg PRIVATE iems_app_lib SQLite::SQLite3
 
 # P3-01b BMSER-BIN IPC 契约：真实文件计数、字段语义、边界拒绝
 add_edge_test(test_iems_bmser_ipc test_iems_bmser_ipc.c)
-target_include_directories(test_iems_bmser_ipc PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_include_directories(test_iems_bmser_ipc PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_compile_definitions(test_iems_bmser_ipc PRIVATE
     IEMS_BMSER_IPC_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
 
@@ -485,7 +481,7 @@ set(IEMS_ALARM_REAL_DIR "${CMAKE_SOURCE_DIR}/tests/fixtures"
     CACHE PATH "alarm_def.json directory for the P5-04a real-file test (default: in-repo fixture)")
 
 add_edge_test(test_iems_alarm_registry test_iems_alarm_registry.c)
-target_include_directories(test_iems_alarm_registry PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_include_directories(test_iems_alarm_registry PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_compile_definitions(test_iems_alarm_registry PRIVATE
     IEMS_ALARM_REAL_DIR="${IEMS_ALARM_REAL_DIR}")
 
@@ -493,7 +489,7 @@ target_compile_definitions(test_iems_alarm_registry PRIVATE
 # P5-04a-1 启动接线：按站点语言从 EDGE_CONFIG_DIR/alarminfo/<lang>/ 装载；
 # 缺文件/坏文件/未知语言拒启。真实 zh_CN 与 en_US 文件走启动路径。
 add_edge_test(test_iems_alarm_startup test_iems_alarm_startup.c)
-target_include_directories(test_iems_alarm_startup PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_include_directories(test_iems_alarm_startup PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_compile_definitions(test_iems_alarm_startup PRIVATE
     IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden"
     IEMS_ALARM_REAL_DIR="${IEMS_ALARM_REAL_DIR}")
@@ -502,7 +498,7 @@ target_link_libraries(test_iems_alarm_startup PRIVATE iems_app_lib SQLite::SQLit
 
 # P5-04a 实时告警表：raise/ack/recover/suppress 迁移、no-op、容量与映射端口
 add_edge_test(test_iems_alarm_state test_iems_alarm_state.c)
-target_include_directories(test_iems_alarm_state PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_include_directories(test_iems_alarm_state PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 
 
 # P6-02b 硬件健康阈值门控：门控表/纯求值/源端口 + 真 DataHub 点位
@@ -514,7 +510,7 @@ add_edge_test(test_iems_tag_map test_iems_tag_map.c)
 
 # AEP-301 / AEP-302 契约生成式驱动注册表测试 (IEMS, DCU 参数化覆盖)
 add_edge_test(test_driver_registry test_driver_registry.c)
-target_include_directories(test_driver_registry PRIVATE "${CMAKE_SOURCE_DIR}/cmd/iems")
+target_include_directories(test_driver_registry PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
 
 
 
@@ -529,8 +525,6 @@ target_link_libraries(test_dx_scaffolding PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -551,8 +545,6 @@ target_link_libraries(test_tag_domains_and_aliases PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -573,8 +565,6 @@ target_link_libraries(test_anti_corruption_engine PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -595,8 +585,6 @@ target_link_libraries(test_domain_scenarios PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -617,8 +605,6 @@ target_link_libraries(test_sdk_public_headers PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -640,8 +626,6 @@ target_link_libraries(test_cli_migrate PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -661,8 +645,6 @@ target_link_libraries(test_developer_manuals PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -682,8 +664,6 @@ target_link_libraries(test_datahub_subscription PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -707,8 +687,6 @@ target_link_libraries(test_telemetry_store_crash PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -728,8 +706,6 @@ target_link_libraries(test_stream_yaml_assembly PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -753,8 +729,6 @@ target_link_libraries(test_datahub_dds_mesh PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -777,8 +751,8 @@ add_executable(test_dds_qos_matrix test_dds_qos_matrix.c)
 target_include_directories(test_dds_qos_matrix PRIVATE
     ${CMAKE_SOURCE_DIR}/contracts/idl/generated
     ${CMAKE_BINARY_DIR}/idl_generated
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
+    ${CMAKE_SOURCE_DIR}/infra/core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
 )
 target_link_libraries(test_dds_qos_matrix PRIVATE
     -Wl,--start-group
@@ -787,8 +761,6 @@ target_link_libraries(test_dds_qos_matrix PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -818,9 +790,9 @@ endif()
 
 
 # AEP-440 IEMS 工商业储能需量控制、分时电价排程与 100ms 快速防逆流测试
-add_executable(test_iems_energy_strategy test_iems_energy_strategy.c ../cmd/iems/iems_microgrid_coordinator.c)
+add_executable(test_iems_energy_strategy test_iems_energy_strategy.c ../targets/iems/app/iems_microgrid_coordinator.c)
 target_include_directories(test_iems_energy_strategy PRIVATE
-    ${CMAKE_SOURCE_DIR}/cmd/iems
+    ${CMAKE_SOURCE_DIR}/targets/iems/app
 )
 target_link_libraries(test_iems_energy_strategy PRIVATE
     -Wl,--start-group
@@ -829,8 +801,6 @@ target_link_libraries(test_iems_energy_strategy PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -850,17 +820,17 @@ add_edge_test(test_iems_north_iec104 test_iems_iec104_north.c)
 # io/bus 依赖，驱动真实 accept 回调；不链接 iems_app_lib 以免同名符号冲突。
 add_executable(test_iems_north_accept_block test_iems_north_accept_block.c)
 target_include_directories(test_iems_north_accept_block PRIVATE
-    ${CMAKE_SOURCE_DIR}/cmd/iems
+    ${CMAKE_SOURCE_DIR}/targets/iems/app
     ${CMAKE_SOURCE_DIR}/foundation/include
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_api/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/src
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/src/requests
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_north/include
-    ${CMAKE_SOURCE_DIR}/adapters/io_drivers/include
+    ${CMAKE_SOURCE_DIR}/components/edge_session/include
+    ${CMAKE_SOURCE_DIR}/components/edge_api/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/src
+    ${CMAKE_SOURCE_DIR}/components/edge_io/src/requests
+    ${CMAKE_SOURCE_DIR}/infra/core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_north/include
+    ${CMAKE_SOURCE_DIR}/infra/drivers/io_drivers/include
 )
 target_link_libraries(test_iems_north_accept_block PRIVATE libuv::uv_a pthread dl rt m)
 add_test(NAME test_iems_north_accept_block COMMAND test_iems_north_accept_block)
@@ -899,5 +869,5 @@ set_tests_properties(test_iems_cli_mcp PROPERTIES TIMEOUT 60)
 
 # IEMS-EDGEC-DIDO-ALARM stage 1: template-backed point catalog, trim, fail-closed
 add_edge_test(test_iems_template_catalog test_iems_template_catalog.c)
-target_include_directories(test_iems_template_catalog PRIVATE ${CMAKE_SOURCE_DIR}/cmd/iems)
+target_include_directories(test_iems_template_catalog PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_link_libraries(test_iems_template_catalog PRIVATE iems_app_lib SQLite::SQLite3)

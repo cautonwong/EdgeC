@@ -10,7 +10,7 @@ struct edge_logger_s {
     bool has_sink;
 };
 
-static edge_log_t *g_default_logger = NULL;
+extern edge_log_t *g_default_logger;
 
 edge_log_t *edge_log_create(void) {
     edge_log_t *logger = calloc(1, sizeof(struct edge_logger_s));

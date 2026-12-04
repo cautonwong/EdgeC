@@ -1,3 +1,3 @@
 # Shrinking ratchet: legacy direct DataHub shadow calls outside
-# modules/edge_core and adapters/datahub_bridges, one path|symbol|count per
+# components/edge_core and infra/datahub_bridges, one path|symbol|count per
 # slot. Fix the code, then rerun with --update-baseline; counts may only fall.

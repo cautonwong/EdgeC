@@ -32,6 +32,8 @@
 #include "iems_pf_strategy.h"
 #include "iems_soc_strategy.h"
 
+static iems_strategy_t g_soc_strategy_storage;
+
 #define SEC(h, m) ((uint32_t)(h)*3600u + (uint32_t)(m)*60u)
 #define EPS 1e-9
 #define P_BIT ((uint32_t)IEMS_STRAT_OUT_PCS_P)
@@ -834,7 +836,7 @@ static void five_slot_init(five_slot_t *f, iems_microgrid_coordinator_t *coord,
     f->ctx.period_count = count;
     pf_golden_init(&f->pf);
     ev_golden_init(&f->ev);
-    f->group.soc_keep = iems_soc_strategy(&f->soc);
+    f->group.soc_keep = iems_soc_strategy(&f->soc, &g_soc_strategy_storage);
     f->group.economic = iems_coordinator_economic_strategy(coord);
     f->group.anti_rev = iems_coordinator_anti_rev_strategy(coord);
     f->group.pf = iems_pf_strategy(&f->pf.ctx);
@@ -1310,7 +1312,7 @@ static void test_c8_soc_debounce_forwarded(void **state) {
     iems_soc_strategy_ctx_t soc;
     memset(&soc, 0, sizeof soc);
     iems_strategy_group_t group = {
-        .soc_keep = iems_soc_strategy(&soc),
+        .soc_keep = iems_soc_strategy(&soc, &g_soc_strategy_storage),
         .economic = iems_coordinator_economic_strategy(&coord),
         .anti_rev = iems_coordinator_anti_rev_strategy(&coord),
     };

@@ -40,7 +40,7 @@ Class 20 应用连接对象（7.3.20 表181/182/183）把"可访问对象 + 每�
 
 ## 后果
 
-- DCU 的 `cmd/dcu/dcu_698_appconn.c` 提供 4400 属性 2 的字节；`dcu_north_resolve_axdr` 对 `0x44000200` 走该构造器。
+- DCU 的 `targets/dcu/app/dcu_698_appconn.c` 提供 4400 属性 2 的字节；`dcu_north_resolve_axdr` 对 `0x44000200` 走该构造器。
 - 现有北向验收（不先 CONNECT）走预连接窗口，只要对象在列表里就保持通过；不在列表里的 OAD 从此回 DAR 3，而不是"碰巧能读"。
 - 每次 CONNECT 都重新取列表；同一产品里两个会话不共享 ACL。
 - 对象列表超过 ACL 定长上限时 CONNECT 失败（255），不截断成"部分授权"。

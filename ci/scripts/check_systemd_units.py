@@ -93,13 +93,31 @@ def check_unit(path):
     return failures
 
 
+def unit_dirs(root):
+    dirs = [os.path.join(root, "deploy", "systemd")]
+    targets = os.path.join(root, "targets")
+    if os.path.isdir(targets):
+        for name in sorted(os.listdir(targets)):
+            candidate = os.path.join(targets, name, "systemd")
+            if os.path.isdir(candidate):
+                dirs.append(candidate)
+    return dirs
+
+
+def find_unit(root, name):
+    for directory in unit_dirs(root):
+        path = os.path.join(directory, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def check_root(root):
-    unit_dir = os.path.join(root, "deploy", "systemd")
     problems = []
     rc = 0
     for name in ALL_UNITS:
-        path = os.path.join(unit_dir, name)
-        if not os.path.isfile(path):
+        path = find_unit(root, name)
+        if path is None:
             problems.append(f"{name}: missing")
             continue
         failures = check_unit(path)
@@ -134,6 +152,14 @@ def selftest():
         good_root = os.path.join(tmp, "good")
         os.makedirs(os.path.join(good_root, "deploy"))
         shutil.copytree(source, os.path.join(good_root, "deploy", "systemd"))
+        targets = os.path.join(repo, "targets")
+        if os.path.isdir(targets):
+            for name in sorted(os.listdir(targets)):
+                unit_dir = os.path.join(targets, name, "systemd")
+                if os.path.isdir(unit_dir):
+                    dst = os.path.join(good_root, "targets", name, "systemd")
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copytree(unit_dir, dst)
         if check_root(good_root) != 0:
             print(f"{PREFIX} FAIL selftest: good unit tree rejected")
             return 1
@@ -141,7 +167,8 @@ def selftest():
         bad_root = os.path.join(tmp, "bad")
         os.makedirs(os.path.join(bad_root, "deploy"))
         shutil.copytree(source, os.path.join(bad_root, "deploy", "systemd"))
-        bad_unit = os.path.join(bad_root, "deploy", "systemd", "edge-dcu.service")
+        shutil.copytree(os.path.join(good_root, "targets"), os.path.join(bad_root, "targets"))
+        bad_unit = os.path.join(bad_root, "targets", "dcu", "systemd", "edge-dcu.service")
         with open(bad_unit, encoding="utf-8") as handle:
             text = handle.read()
         text = text.replace("NoNewPrivileges=yes", "NoNewPrivileges=no")

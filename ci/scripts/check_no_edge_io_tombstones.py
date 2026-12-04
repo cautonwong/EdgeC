@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""D-56: the one-line DCU tombstones under modules/edge_io/src must not return.
+"""D-56: the one-line DCU tombstones under components/edge_io/src must not return.
 
 Five files there held a `// moved to /workspaces/...` comment left behind when
-the DCU sources moved to cmd/dcu. They are not modules, no build file lists
+the DCU sources moved to targets/dcu/app. They are not modules, no build file lists
 them, and the absolute path made the source tree non-relocatable. This guard
 fails when any path comes back, and when edge_io sources carry an absolute
 `/workspaces/` path again.
@@ -12,7 +12,7 @@ import os
 import sys
 
 GUARD_NAME = "EDGE_IO_TOMBSTONE"
-SRC = os.path.join("modules", "edge_io", "src")
+SRC = os.path.join("components", "edge_io", "src")
 TOMBSTONES = (
     "dcu_poller.c",
     "dcu_dynamic_poller.c",
@@ -59,7 +59,7 @@ def main():
         for violation in violations:
             print(f"  - {violation}")
         return 1
-    print(f"✅ [{GUARD_NAME}] no DCU tombstones in modules/edge_io/src")
+    print(f"✅ [{GUARD_NAME}] no DCU tombstones in components/edge_io/src")
     return 0
 
 

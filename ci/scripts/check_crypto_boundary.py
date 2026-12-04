@@ -18,9 +18,9 @@ from c_source_scan import SHARED_PRUNE_DIRS
 ROOTS = ("modules", "foundation", "cmd", "adapters")
 OPENSSL = re.compile(r'#\s*include\s*[<"]openssl/')
 DEBT = {
-    "modules/edge_mgmt/src/edge_eapp.c": "Ed25519/SHA-256 pending port methods",
-    "adapters/sqlite_adapters/src/edge_digest.c": "SHA-256 file and stream digest pending port migration",
-    "cmd/edgeos-launcher/eapp_verify.c": "Ed25519 .eapp verification pending port methods (same debt as edge_eapp.c)",
+    "components/edge_mgmt/src/edge_eapp.c": "Ed25519/SHA-256 pending port methods",
+    "infra/storage/sqlite_adapters/src/edge_digest.c": "SHA-256 file and stream digest pending port migration",
+    "targets/edgeos-launcher/eapp_verify.c": "Ed25519 .eapp verification pending port methods (same debt as edge_eapp.c)",
 }
 
 

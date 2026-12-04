@@ -8,8 +8,8 @@ EdgeC 有两个执行面，职责不重叠。
 
 | 执行面 | 实现 | 负责 | 不负责 |
 |---|---|---|---|
-| 数据流管道 | `modules/edge_stream` | 产品点位上的过滤、变换、聚合、落库、导出 | 应用安装、授权、生命周期 |
-| 应用运行时 | `cmd/app-host` + `modules/edge_app_host` | 单个 WASM 应用的加载、Host ABI 转发、隔离与配额 | 产品数据流编排、直接访问 DataHub/SQLite |
+| 数据流管道 | `components/data_plane/stream_ring` | 产品点位上的过滤、变换、聚合、落库、导出 | 应用安装、授权、生命周期 |
+| 应用运行时 | `targets/app-host` + `components/edge_app_host` | 单个 WASM 应用的加载、Host ABI 转发、隔离与配额 | 产品数据流编排、直接访问 DataHub/SQLite |
 
 不新增第三个执行面。具体来说，不实现独立的 EdgeX 风格 App Functions SDK，也不引入 `pipe_fn(ctx, in, out)` 这套并行插件 ABI。（未实现）
 
@@ -17,7 +17,7 @@ EdgeC 有两个执行面，职责不重叠。
 
 现有能力已经覆盖管道式数据处理：
 
-- `modules/edge_stream/src/pipeline_loader.c` 按 JSON 声明装配 stage。
+- `components/data_plane/stream_ring/src/pipeline_loader.c` 按 JSON 声明装配 stage。
 - `standard_stages.c` 的 `g_standard_stages[]` 当前注册 38 个 stage，覆盖 filter、filter_range、transform、ema、clamp、peak_shave、accumulate、compactor、rbe、moving_average、sqlite_sink 等。
 - `stream_engine_register_stage_factory` 允许产品在组合根注册自定义 stage；`stage_wasm` 和 `js_stage` 已经提供受限的自定义代码入口。
 - 管道的输入是产品点位 tag，输出通过 `stream_bus_port_t` 或北向驱动离开进程。
@@ -58,8 +58,8 @@ EdgeC 有两个执行面，职责不重叠。
 
 ## 6. 边界规则
 
-- `modules/edge_stream` 不得包含应用安装、授权、进程管理相关头文件。
-- `modules/edge_app_host` 和 `cmd/app-host` 不得包含 `datahub.h`、SQLite 头文件或 `stream_engine_priv.h`。
+- `components/data_plane/stream_ring` 不得包含应用安装、授权、进程管理相关头文件。
+- `components/edge_app_host` 和 `targets/app-host` 不得包含 `datahub.h`、SQLite 头文件或 `stream_engine_priv.h`。
 - `sdk/` 只做线协议编解码和导出分发，不实现业务逻辑，不直接访问 DataHub。
 - 新增执行面必须先改本文件，再写代码。
 

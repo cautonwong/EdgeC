@@ -9,18 +9,18 @@
 但目前没有生产后端注册：
 
 - `hal_crypto_register` 的调用者只有测试里的 mock。
-- `modules/edge_stream/src/stage_vpp_logger.c` 取不到后端时把签名写成 `UNSIGNED`。
+- `components/data_plane/stream_ring/src/stage_vpp_logger.c` 取不到后端时把签名写成 `UNSIGNED`。
 - `foundation/src/protocol/dlms_security.c` 的 `dlms_security_apply` 在没有后端时直接返回 0，要求加密的路径被静默跳过；其余函数返回 -1。
 
 同时有五个文件直接包含 OpenSSL：
 
 | 文件 | 用途 | 是否走端口 |
 |---|---|---|
-| `modules/edge_mgmt/src/edge_eapp.c` | SHA-256 key id、Ed25519 签名/验签、公钥派生 | 否 |
-| `adapters/sqlite_adapters/src/edge_backup.c` | SHA-256 流式摘要 | 否 |
-| `adapters/sqlite_adapters/src/edge_digest.c` | SHA-256 文件摘要 | 否 |
-| `modules/edge_stream/src/wasm_runtime/wasm_mgr.c` | RSA PKCS1v15-SHA256 验签 | 否 |
-| `modules/edge_stream/src/stage_vpp_logger.c` | HMAC | 是，但后端未注册 |
+| `components/edge_mgmt/src/edge_eapp.c` | SHA-256 key id、Ed25519 签名/验签、公钥派生 | 否 |
+| `infra/storage/sqlite_adapters/src/edge_backup.c` | SHA-256 流式摘要 | 否 |
+| `infra/storage/sqlite_adapters/src/edge_digest.c` | SHA-256 文件摘要 | 否 |
+| `components/data_plane/stream_ring/src/wasm_runtime/wasm_mgr.c` | RSA PKCS1v15-SHA256 验签 | 否 |
+| `components/data_plane/stream_ring/src/stage_vpp_logger.c` | HMAC | 是，但后端未注册 |
 
 CMake 侧，`CMakeLists.txt:37` 顶层 `find_package(OpenSSL REQUIRED)`，`edge_stream`、`edge_mgmt`、`edge_sqlite_adapters` 分别链接 `OpenSSL::Crypto`。因此没有 OpenSSL 的平台无法裁剪，即使产品不需要签名和加密。
 
@@ -72,11 +72,11 @@ int (*rsa_pkcs1v15_sha256_verify)(const char *public_key_pem, const uint8_t *msg
 | 位置 | 现状 | 结论 |
 |---|---|---|
 | `CMakeLists.txt:37` | 顶层 `find_package(OpenSSL REQUIRED)` | 所有配置都被强制依赖 |
-| `modules/edge_stream/CMakeLists.txt` | 链接 `OpenSSL::Crypto` | 因为 `wasm_mgr.c` 和 `stage_vpp_logger.c` |
-| `modules/edge_mgmt/CMakeLists.txt` | 链接 `OpenSSL::Crypto` | 因为 `edge_eapp.c` |
-| `adapters/sqlite_adapters/CMakeLists.txt` | 链接 `OpenSSL::Crypto` | 因为 `edge_backup.c`、`edge_digest.c` |
-| `cmd/edgeos-launcher/CMakeLists.txt` | 只链接 `edge_foundation`、`edge_common_interface` | 不直接依赖 OpenSSL |
-| `cmd/app-host/CMakeLists.txt` | 只链接 `iwasm::vmlib` | 不直接依赖 OpenSSL |
+| `components/data_plane/stream_ring/CMakeLists.txt` | 链接 `OpenSSL::Crypto` | 因为 `wasm_mgr.c` 和 `stage_vpp_logger.c` |
+| `components/edge_mgmt/CMakeLists.txt` | 链接 `OpenSSL::Crypto` | 因为 `edge_eapp.c` |
+| `infra/storage/sqlite_adapters/CMakeLists.txt` | 链接 `OpenSSL::Crypto` | 因为 `edge_backup.c`、`edge_digest.c` |
+| `targets/edgeos-launcher/CMakeLists.txt` | 只链接 `edge_foundation`、`edge_common_interface` | 不直接依赖 OpenSSL |
+| `targets/app-host/CMakeLists.txt` | 只链接 `iwasm::vmlib` | 不直接依赖 OpenSSL |
 
 只把顶层 `find_package` 改成可选不会去掉任何链接，组件仍会拉 OpenSSL。真正的条件化必须等 `crypto_openssl` 适配器落地、模块改走 `hal_crypto.h` 之后再做。当前没有低风险的一行式改动。
 

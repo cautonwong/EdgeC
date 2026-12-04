@@ -13,8 +13,8 @@ import sys
 
 TAG = "[DCU_698_TABLE_COUNTS]"
 HEADER = "tests/fixtures/dcu_698_table_counts.h"
-PARAM_H = "cmd/dcu/dcu_698_param.h"
-APPCONN_C = "cmd/dcu/dcu_698_appconn.c"
+PARAM_H = "targets/dcu/app/dcu_698_param.h"
+APPCONN_C = "targets/dcu/app/dcu_698_appconn.c"
 OBJECT_MODEL_DOC = "docs/design/DCU_698_OBJECT_MODEL.md"
 
 SCALARS = (
@@ -139,9 +139,9 @@ def _statements(values):
          {"n": a, "b": b, "len_hi": written}),
         ("docs/design/DCU_698_OBJECT_MODEL.md",
          "{n} 项对象列表 {b} B 加 22 B 帧是 {f} B", {"n": a, "b": b, "f": f}),
-        ("cmd/dcu/CONTEXT.md",
+        ("targets/dcu/CONTEXT.md",
          "（**{n}** 行，含 {p} 个 Class 8 白名单参数 OI）", {"n": n, "p": p}),
-        ("cmd/dcu/CONTEXT.md", "广告 **{n}** 个对象", {"n": a}),
+        ("targets/dcu/CONTEXT.md", "广告 **{n}** 个对象", {"n": a}),
         ("docs/design/DOMAIN_CONTEXT_MAP.md",
          "`dcu_698_object_t`（{n} 行）、Class 20 ACL（{a} 对象）",
          {"n": n, "a": a}),

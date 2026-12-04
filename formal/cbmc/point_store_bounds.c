@@ -1,5 +1,5 @@
 /*
- * CBMC harness for modules/edge_point_store (point_store.c).
+ * CBMC harness for components/data_plane/point_store (point_store.c).
  *
  * main (proof mode) covers, for a concrete 2+2 capacity and a symbolic handle
  * bounded by FORMAL_MAX_LEN:
@@ -30,7 +30,7 @@
 #define POINT_STORE_MAX_APP_SLOTS 64u
 
 #ifndef POINT_STORE_SOURCE
-#define POINT_STORE_SOURCE "../../modules/edge_point_store/src/point_store.c"
+#define POINT_STORE_SOURCE "../../components/data_plane/point_store/src/point_store.c"
 #endif
 #include POINT_STORE_SOURCE
 

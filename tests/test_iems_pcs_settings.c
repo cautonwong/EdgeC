@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_iems_pcs_settings.c
  * @brief P2-02a ems/lc 设置加载：golden 正例、三值 source、fail closed、无半加载、app getter。
@@ -537,9 +543,13 @@ static void test_app_getter_returns_loaded_settings(void **state) {
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
@@ -883,6 +893,7 @@ static void test_pcs_rating_key(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_golden_files_load_every_retained_field, setup,
                                         teardown),

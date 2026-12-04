@@ -22,6 +22,12 @@
 #include "edgeos/edge_authz.h"
 #include "sqlite_service.h"
 
+static const char *test_device_key_path(void *ctx) {
+    (void)ctx;
+    return getenv("EDGEC_DEVICE_KEY_PATH");
+}
+
+
 static const char *kDb = "test_app_export.db";
 static const char *kWasmb = "test_app_export.wasm";
 static const char *kOut = "test_app_export.tar";
@@ -119,7 +125,9 @@ static void test_export_archive(void **state) {
     snprintf(grant.granted_by, sizeof(grant.granted_by), "tester");
     assert_int_equal(edge_authz_approve_grant(&authz, &grant, 1000), EDGE_AUTHZ_OK);
 
-    edge_secret_store_t secrets = edge_secret_sqlite(db);
+    edge_secret_sqlite_storage_t secrets_storage;
+    edge_secret_store_t secrets =
+        edge_secret_sqlite(db, test_device_key_path, NULL, &secrets_storage);
     test_crypto_register_openssl_gcm();
     char key_path[64];
     assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);

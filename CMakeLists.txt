@@ -86,9 +86,9 @@ set(AUTOCONF_HEADER "${CMAKE_BINARY_DIR}/autoconf.h")
 
 if(NOT CONF_FILE)
     if(EDGEC_PRODUCT)
-        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmd/${EDGEC_PRODUCT}/prj.conf")
+        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/targets/${EDGEC_PRODUCT}/prj.conf")
     else()
-        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmd/iems/prj.conf")
+        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/targets/iems/prj.conf")
     endif()
 endif()
 
@@ -219,7 +219,7 @@ endif()
 # ==============================================================================
 add_library(edge_common_interface INTERFACE)
 target_include_directories(edge_common_interface INTERFACE
-    include
+    "${CMAKE_SOURCE_DIR}/sdk/c/include"
     "${CMAKE_SOURCE_DIR}/foundation/include"
     "${CMAKE_BINARY_DIR}"
     SYSTEM "${LOCAL_ROOT}/include"
@@ -283,6 +283,18 @@ target_link_options(edge_common_interface INTERFACE
 add_subdirectory(third-party)
 add_subdirectory(foundation)
 
+# Pure domain contexts: no framework, database, zlog or infra dependencies.
+if(EDGEC_PRODUCT)
+    foreach(_domain IN LISTS EDGEC_PRODUCT_DOMAINS)
+        add_subdirectory(domain/${_domain})
+    endforeach()
+else()
+    add_subdirectory(domain/common)
+    add_subdirectory(domain/dcu_grid)
+    add_subdirectory(domain/iems_ess)
+    add_subdirectory(domain/app_governance)
+endif()
+
 # True per-product closure: a single-product build adds only the directories
 # declared by products/<p>/product.yaml (generated above). The all-product
 # build keeps the monorepo-wide target set.
@@ -290,32 +302,33 @@ if(EDGEC_PRODUCT)
     set(_edgec_modules ${EDGEC_PRODUCT_MODULE_DIRS})
 else()
     set(_edgec_modules
-        modules/edge_core
-        modules/edge_ai
-        modules/edge_battery
-        modules/edge_power
-        modules/edge_runtime
-        modules/edge_infra_security
-        modules/edge_infra
-        modules/edge_stream
-        adapters/io_drivers
-        adapters/linux_platform
-        modules/edge_session
-        modules/edge_io
-        modules/edge_api
-        adapters/rest_api
-        modules/edge_north
-        adapters/mqtt_transport
-        modules/edge_mgmt
-        modules/edge_app_host
-        modules/edge_mcp
-        modules/edge_point_store
-        adapters/datahub_bridges
-        adapters/edge_ports
-        adapters/sqlite_adapters
-        modules/edge_bootstrap
-        adapters/mcp_industry
+        components/edge_core
+        components/edge_ai
+        components/edge_runtime
+        infra/crypto
+        infra/core
+        components/data_plane/stream_ring
+        infra/drivers/io_drivers
+        infra/platform
+        components/edge_session
+        components/edge_io
+        components/edge_api
+        infra/uds_rpc
+        components/edge_north
+        infra/drivers/mqtt_transport
+        components/edge_mgmt
+        components/edge_app_host
+        components/edge_mcp
+        components/data_plane/point_store
+        infra/datahub_bridges
+        infra/edge_ports
+        infra/storage/sqlite_adapters
+        targets/common
+        infra/mcp_industry
     )
+endif()
+if(NOT "targets/common" IN_LIST _edgec_modules)
+    add_subdirectory(targets/common)
 endif()
 foreach(_module IN LISTS _edgec_modules)
     add_subdirectory(${_module})
@@ -331,19 +344,19 @@ if(EDGEC_PRODUCT)
     # Single-product mode: only the selected product, its required helpers and
     # its own/module tests. tests/CMakeLists.txt selects the matching suite.
     message(STATUS "[Build] Single-product mode: ${EDGEC_PRODUCT} (CONF_FILE=${CONF_FILE})")
-    add_subdirectory(cmd/${EDGEC_PRODUCT})
+    add_subdirectory(targets/${EDGEC_PRODUCT})
     if(EDGEC_PRODUCT STREQUAL "iems")
-        add_subdirectory(cmd/edgeos-launcher)
-        add_subdirectory(cmd/app-host)
+        add_subdirectory(targets/edgeos-launcher)
+        add_subdirectory(targets/app-host)
     endif()
     enable_testing()
     find_package(cmocka REQUIRED)
     add_subdirectory(tests)
 else()
-    add_subdirectory(cmd/iems)
-    add_subdirectory(cmd/dcu)
-    add_subdirectory(cmd/edgeos-launcher)
-    add_subdirectory(cmd/app-host)
+    add_subdirectory(targets/iems)
+    add_subdirectory(targets/dcu)
+    add_subdirectory(targets/edgeos-launcher)
+    add_subdirectory(targets/app-host)
     enable_testing()
     # cmocka is linked only by tests/ (tests/CMakeLists.txt); keep it out of the
     # top-level dependency list so -DEDGEC_PRODUCT=<p> does not require the test

@@ -10,7 +10,7 @@
 
 但代码事实表明"北向"不止这一种形态：
 
-1. **IEMS 早已用从站协议做北向**：`cmd/iems/iems_app.c:534` 有一条
+1. **IEMS 早已用从站协议做北向**：`targets/iems/app/iems_app.c:534` 有一条
    `NORTHBOUND` 类连接，实现是 `bus_orchestrator_setup_slave(..., "ModbusRTU", 1)`
    —— 让本地 SCADA 来读，而不是往云推。
 2. **8 个驱动已具备从站应答能力**：`modbus_rtu` / `modbus_tcp` / `dlt645` /

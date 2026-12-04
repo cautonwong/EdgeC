@@ -4,7 +4,7 @@ check_protocol_id_isolation.py - Protocol ID Isolation Guard
 
 Enforces that protocol point/object IDs (DL/T 698 OI/OAD/OMD, Modbus register
 addresses, IEC-104 IOA, DL/T 645 DI constants) only appear under `cmd/`, while
-`foundation/`, `modules/`, and `adapters/` remain protocol-ID agnostic.
+`foundation/`, `domain/`, `components/` and `infra/` remain protocol-ID agnostic.
 """
 
 import argparse
@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import c_source_scan
 
-SCAN_ROOTS = ("foundation", "modules", "adapters")
+SCAN_ROOTS = ("foundation", "domain", "components", "infra", "modules", "adapters")
 SOURCE_EXTS = (".c", ".h")
 
 GENERIC_FRAMING_ALLOWLIST = {
@@ -61,7 +61,7 @@ def scan_file(path, relpath):
             continue
         if PROTO_IDENT_RE.fullmatch(ident):
             violations.append(
-                f"PROTOCOL_ID_OUTSIDE_CMD: {relpath}:{lineno}: `{ident}` must live under cmd/"
+                f"PROTOCOL_ID_OUTSIDE_CMD: {relpath}:{lineno}: `{ident}` must live under targets/"
             )
     return violations
 

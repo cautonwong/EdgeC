@@ -276,7 +276,7 @@ dsp_fir_t* dsp_fir_create_in(dsp_fir_storage_t *storage, const double *taps, siz
     return f;
 }
 
-static dsp_fir_storage_t g_default_fir_storage;
+extern dsp_fir_storage_t g_default_fir_storage;
 dsp_fir_t* dsp_fir_create(const double *taps, size_t num_taps) {
     return dsp_fir_create_in(&g_default_fir_storage, taps, num_taps);
 }
@@ -320,7 +320,7 @@ dsp_iir_t* dsp_iir_create_in(dsp_iir_storage_t *storage, uint32_t order, const d
     return f;
 }
 
-static dsp_iir_storage_t g_default_iir_storage;
+extern dsp_iir_storage_t g_default_iir_storage;
 dsp_iir_t* dsp_iir_create(uint32_t order, const double *b, const double *a) {
     return dsp_iir_create_in(&g_default_iir_storage, order, b, a);
 }

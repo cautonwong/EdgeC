@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <fcntl.h>
 #include <setjmp.h>
@@ -484,6 +490,7 @@ static int setup_timezone(void **state) {
     g_had_tz = tz != NULL;
     if (g_had_tz) snprintf(g_saved_tz, sizeof(g_saved_tz), "%s", tz);
     setenv("TZ", "CST-8", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
     return 0;
 }
@@ -492,14 +499,17 @@ static int teardown_timezone(void **state) {
     (void)state;
     if (g_had_tz) {
         setenv("TZ", g_saved_tz, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     } else {
         unsetenv("TZ");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     }
     tzset();
     return 0;
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_record_all_rows_two_columns, setup, teardown),
         cmocka_unit_test_setup_teardown(test_record_range_is_half_open, setup, teardown),

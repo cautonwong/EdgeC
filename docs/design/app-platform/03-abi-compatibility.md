@@ -156,7 +156,7 @@ ABI 主版本不兼容，次版本向后兼容且只增函数。
 
 v1 的 `app_on_event` 载荷是 WIT `event` 记录 `{kind, point, payload}`，`payload` 是 JSON 字符串。点位事件在字符串里带 `{value, quality, source_ts, reason}`：`change`（越过死区）、`keepalive`（到 `max_interval_ms` 但值没变）、`quality`（质量变化，永远投递，不受死区限制）。`{type, id, mono_ms, wall_ms, payload}` 是 v2 的完整信封；`event_id` 不能放在帧顶层，因为帧的 `id` 已被 JSON-RPC 请求号占用。平台事件与点位事件共用同一条 `app_on_event` 队列（v1 已实现 `grant_changed`、`settings_changed`、`app_will_stop` 与 `tick`，`point` 为 null）。
 
-Guest 侧的导出约定（v1，非 C SDK 必须遵守）：应用导出 `app_on_event(i32 ptr, i32 len) -> i32`。宿主把 `{kind, point, payload}` 的 JSON 文本写进 guest 线性内存的 `ptr`，`len` 是字节数，不含结尾 NUL；宿主分配 `len + 1` 并写入 NUL。WAMR 2.4.3 的 `wasm_application_execute_func` 以十进制字符串传 i32 参数，宿主实现见 `cmd/app-host/main.c` 的 `child_on_event`。导出返回值不参与成功判定；宿主以执行是否 trap 为准，trap 或分配失败时由宿主补一个 internal ack。C SDK 应用通过 `edge_app_sdk_dispatch` 处理同一份 JSON 文本。
+Guest 侧的导出约定（v1，非 C SDK 必须遵守）：应用导出 `app_on_event(i32 ptr, i32 len) -> i32`。宿主把 `{kind, point, payload}` 的 JSON 文本写进 guest 线性内存的 `ptr`，`len` 是字节数，不含结尾 NUL；宿主分配 `len + 1` 并写入 NUL。WAMR 2.4.3 的 `wasm_application_execute_func` 以十进制字符串传 i32 参数，宿主实现见 `targets/app-host/main.c` 的 `child_on_event`。导出返回值不参与成功判定；宿主以执行是否 trap 为准，trap 或分配失败时由宿主补一个 internal ack。C SDK 应用通过 `edge_app_sdk_dispatch` 处理同一份 JSON 文本。
 
 ### 订阅与定时
 

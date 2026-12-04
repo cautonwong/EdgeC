@@ -22,6 +22,8 @@
 #include <string.h>
 
 #include "iems_soc_strategy.h"
+
+static iems_strategy_t g_soc_strategy_storage;
 #include "iems_strategy_group.h"
 
 #define EPS 1e-9
@@ -143,7 +145,7 @@ static void test_a0_descriptor(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     assert_non_null(s);
     assert_non_null(s->ops);
     assert_non_null(s->ops->step);
@@ -159,7 +161,7 @@ static void test_a1_steady_idle(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     iems_strategy_output_t out;
 
@@ -175,7 +177,7 @@ static void test_a2_enter_delay(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     iems_strategy_output_t out;
 
@@ -201,7 +203,7 @@ static void test_a3_exit_delay_keeps_charging(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     iems_strategy_output_t out;
 
@@ -228,7 +230,7 @@ static void test_a4_cfg_change_resets_state(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg10 = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     iems_strategy_config_t cfg12 = make_cfg((soc_settings_t){true, 20.0, 25.0, 12.0, 3000u});
     iems_strategy_output_t out;
@@ -256,7 +258,7 @@ static void test_a4_user_epoch_vs_limit_sample(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     iems_strategy_output_t out;
 
@@ -282,7 +284,7 @@ static void test_a4b_zero_max_bad_config(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     iems_strategy_output_t out;
 
@@ -310,9 +312,9 @@ static void test_a4c_singleton_descriptor(void **state) {
     iems_soc_strategy_ctx_t ctx_b;
     memset(&ctx_a, 0, sizeof ctx_a);
     memset(&ctx_b, 0, sizeof ctx_b);
-    const iems_strategy_t *sa = iems_soc_strategy(&ctx_a);
+    const iems_strategy_t *sa = iems_soc_strategy(&ctx_a, &g_soc_strategy_storage);
     assert_true(sa->self == &ctx_a);
-    const iems_strategy_t *sb = iems_soc_strategy(&ctx_b);
+    const iems_strategy_t *sb = iems_soc_strategy(&ctx_b, &g_soc_strategy_storage);
     assert_true(sa == sb);
     assert_true(sb->self == &ctx_b);
     assert_true(sa->self == &ctx_b);
@@ -334,7 +336,7 @@ static void test_a5_debounce_and_charge_mapping(void **state) {
 
     iems_soc_strategy_ctx_t ctx0;
     memset(&ctx0, 0, sizeof ctx0);
-    const iems_strategy_t *s0 = iems_soc_strategy(&ctx0);
+    const iems_strategy_t *s0 = iems_soc_strategy(&ctx0, &g_soc_strategy_storage);
     iems_strategy_config_t cfg0 = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 0u});
     assert_int_equal(tick("A5", s0, &ctx0, 1000u, 19.0, &cfg0, true, &out), IEMS_STRAT_IDLE);
     assert_int_equal(tick("A5", s0, &ctx0, 3999u, 19.0, &cfg0, true, &out), IEMS_STRAT_IDLE);
@@ -344,7 +346,7 @@ static void test_a5_debounce_and_charge_mapping(void **state) {
 
     iems_soc_strategy_ctx_t ctx500;
     memset(&ctx500, 0, sizeof ctx500);
-    const iems_strategy_t *s500 = iems_soc_strategy(&ctx500);
+    const iems_strategy_t *s500 = iems_soc_strategy(&ctx500, &g_soc_strategy_storage);
     iems_strategy_config_t cfg500 = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 500u});
     assert_int_equal(tick("A5", s500, &ctx500, 1000u, 19.0, &cfg500, true, &out), IEMS_STRAT_IDLE);
     assert_int_equal(tick("A5", s500, &ctx500, 1499u, 19.0, &cfg500, true, &out), IEMS_STRAT_IDLE);
@@ -354,7 +356,7 @@ static void test_a5_debounce_and_charge_mapping(void **state) {
 
     iems_soc_strategy_ctx_t ctx5;
     memset(&ctx5, 0, sizeof ctx5);
-    const iems_strategy_t *s5 = iems_soc_strategy(&ctx5);
+    const iems_strategy_t *s5 = iems_soc_strategy(&ctx5, &g_soc_strategy_storage);
     iems_strategy_config_t cfg5 = make_cfg((soc_settings_t){true, 20.0, 25.0, 5.0, 3000u});
     assert_int_equal(tick("A5", s5, &ctx5, 1000u, 19.0, &cfg5, true, &out), IEMS_STRAT_IDLE);
     assert_int_equal(tick("A5", s5, &ctx5, 4000u, 19.0, &cfg5, true, &out), IEMS_STRAT_OK);
@@ -362,7 +364,7 @@ static void test_a5_debounce_and_charge_mapping(void **state) {
 
     iems_soc_strategy_ctx_t ctx6;
     memset(&ctx6, 0, sizeof ctx6);
-    const iems_strategy_t *s6 = iems_soc_strategy(&ctx6);
+    const iems_strategy_t *s6 = iems_soc_strategy(&ctx6, &g_soc_strategy_storage);
     iems_strategy_config_t cfg6 = make_cfg((soc_settings_t){true, 20.0, 25.0, 6.0, 3000u});
     assert_int_equal(tick("A5", s6, &ctx6, 1000u, 19.0, &cfg6, true, &out), IEMS_STRAT_IDLE);
     assert_int_equal(tick("A5", s6, &ctx6, 4000u, 19.0, &cfg6, true, &out), IEMS_STRAT_OK);
@@ -377,7 +379,7 @@ static void test_a6_classification_and_bad_config(void **state) {
 
     iems_soc_strategy_ctx_t disabled_ctx;
     memset(&disabled_ctx, 0, sizeof disabled_ctx);
-    const iems_strategy_t *disabled_s = iems_soc_strategy(&disabled_ctx);
+    const iems_strategy_t *disabled_s = iems_soc_strategy(&disabled_ctx, &g_soc_strategy_storage);
     iems_strategy_config_t disabled_cfg =
         make_cfg((soc_settings_t){false, 20.0, 25.0, 10.0, 3000u});
     assert_int_equal(tick("A6", disabled_s, &disabled_ctx, 1000u, 19.0, &disabled_cfg, true, &out),
@@ -387,7 +389,7 @@ static void test_a6_classification_and_bad_config(void **state) {
     iems_soc_strategy_ctx_t unsupported_ctx;
     memset(&unsupported_ctx, 0, sizeof unsupported_ctx);
     unsupported_ctx.strategy_type = (iems_soc_keep_strategy_t)1;
-    const iems_strategy_t *unsupported_s = iems_soc_strategy(&unsupported_ctx);
+    const iems_strategy_t *unsupported_s = iems_soc_strategy(&unsupported_ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     assert_int_equal(tick("A6", unsupported_s, &unsupported_ctx, 1000u, 19.0, &cfg, true, &out),
                      IEMS_STRAT_IDLE);
@@ -395,14 +397,14 @@ static void test_a6_classification_and_bad_config(void **state) {
 
     iems_soc_strategy_ctx_t manual_ctx;
     memset(&manual_ctx, 0, sizeof manual_ctx);
-    const iems_strategy_t *manual_s = iems_soc_strategy(&manual_ctx);
+    const iems_strategy_t *manual_s = iems_soc_strategy(&manual_ctx, &g_soc_strategy_storage);
     assert_int_equal(tick("A6", manual_s, &manual_ctx, 1000u, 19.0, &cfg, false, &out),
                      IEMS_STRAT_IDLE);
     assert_idle(&out, 1000u);
 
     iems_soc_strategy_ctx_t bad_ctx;
     memset(&bad_ctx, 0, sizeof bad_ctx);
-    const iems_strategy_t *bad_s = iems_soc_strategy(&bad_ctx);
+    const iems_strategy_t *bad_s = iems_soc_strategy(&bad_ctx, &g_soc_strategy_storage);
     iems_strategy_config_t crossed = make_cfg((soc_settings_t){true, 30.0, 20.0, 10.0, 3000u});
     assert_int_equal(tick("A6", bad_s, &bad_ctx, 1000u, 19.0, &crossed, true, &out),
                      IEMS_STRAT_BAD_CONFIG);
@@ -438,7 +440,7 @@ static void test_a7_only_p_bit(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *s = iems_soc_strategy(&ctx);
+    const iems_strategy_t *s = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
     iems_strategy_output_t out;
 
@@ -450,7 +452,7 @@ static void test_a7_only_p_bit(void **state) {
 
     iems_soc_strategy_ctx_t idle_ctx;
     memset(&idle_ctx, 0, sizeof idle_ctx);
-    const iems_strategy_t *idle_s = iems_soc_strategy(&idle_ctx);
+    const iems_strategy_t *idle_s = iems_soc_strategy(&idle_ctx, &g_soc_strategy_storage);
     iems_strategy_input_t in = make_in(5000u, 50.0, &cfg);
     memset(&out, 0xff, sizeof out);
     assert_int_equal(idle_s->ops->step(idle_s->self, &in, &out), IEMS_STRAT_IDLE);
@@ -546,9 +548,9 @@ static void test_a8_property_10k(void **state) {
         iems_strategy_output_t out_b;
         memset(&out_a, 0, sizeof out_a);
         memset(&out_b, 0, sizeof out_b);
-        const iems_strategy_t *sa = iems_soc_strategy(&ctx_a);
+        const iems_strategy_t *sa = iems_soc_strategy(&ctx_a, &g_soc_strategy_storage);
         iems_strategy_result_t rc_a = sa->ops->step(sa->self, &in, &out_a);
-        const iems_strategy_t *sb = iems_soc_strategy(&ctx_b);
+        const iems_strategy_t *sb = iems_soc_strategy(&ctx_b, &g_soc_strategy_storage);
         iems_strategy_result_t rc_b = sb->ops->step(sb->self, &in, &out_b);
 
         assert_int_equal(rc_a, rc_b);
@@ -619,7 +621,7 @@ static void test_a11_group_integration(void **state) {
     (void)state;
     iems_soc_strategy_ctx_t ctx;
     memset(&ctx, 0, sizeof ctx);
-    const iems_strategy_t *soc = iems_soc_strategy(&ctx);
+    const iems_strategy_t *soc = iems_soc_strategy(&ctx, &g_soc_strategy_storage);
     iems_strategy_config_t cfg = make_cfg((soc_settings_t){true, 20.0, 25.0, 10.0, 3000u});
 
     fake_strategy_t eco = {0};

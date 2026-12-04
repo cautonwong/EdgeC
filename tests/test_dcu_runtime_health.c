@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_dcu_runtime_health.c
  * @brief DCU-D0-02：演示行为必须只在 DCU_DEMO_MODE=1 下启用。
@@ -174,8 +180,11 @@ static void test_production_cycle_has_no_demo_behavior(void **state) {
     char db_file[96];
     const char *db_path = unique_db_path(db_file, sizeof(db_file), "test_dcu_runtime_health_prod");
     unsetenv("DCU_DEMO_MODE");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     unsetenv("DCU_HEARTBEAT_CYCLES");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     unsetenv("DCU_CONTROL_DELAY_MS");
+    (void)dcu_config_load(0, NULL, NULL, 0);
 
     seed_inventory(db_path, 1);
     void *mem = NULL;
@@ -244,8 +253,11 @@ static void test_demo_mode_restores_bench_behavior(void **state) {
     char db_file[96];
     const char *db_path = unique_db_path(db_file, sizeof(db_file), "test_dcu_runtime_health_demo");
     setenv("DCU_DEMO_MODE", "1", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     setenv("DCU_HEARTBEAT_CYCLES", "3", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     setenv("DCU_CONTROL_DELAY_MS", "0", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 
     /* 201 块表：跳闸逻辑每 200 块触发一次，i=200 会被命中。 */
     seed_inventory(db_path, 201);
@@ -280,8 +292,11 @@ static void test_demo_mode_restores_bench_behavior(void **state) {
     unlink(db_path);
 
     unsetenv("DCU_DEMO_MODE");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     unsetenv("DCU_HEARTBEAT_CYCLES");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     unsetenv("DCU_CONTROL_DELAY_MS");
+    (void)dcu_config_load(0, NULL, NULL, 0);
 }
 
 /* 演示冻结触发必须带表的稳定 slot_id。删除 slot 0 后，末元素 slot 2 顶到下标 0，
@@ -403,6 +418,7 @@ static void test_demo_control_skips_empty_inventory(void **state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_production_cycle_has_no_demo_behavior, setup,
                                         teardown),

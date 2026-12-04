@@ -51,7 +51,7 @@ AEP-004 的 `summary.md` 声称“`rg` 扫描代码无硬编码密钥”“消�
 
 - `go/cmd/demo-algo/main.go:23` 仍有 `TEST_ONLY_demo_algo_key`；
 - `modules/edge_security/src/secure_syslog_exporter.c:44` 仍有 `DEV_ONLY_edge_guard_audit_secret`；
-- `modules/edge_stream/src/stage_vpp_logger.c:80` 仍有 `DEV_ONLY_vpp_audit_secret_key`；
+- `components/data_plane/stream_ring/src/stage_vpp_logger.c:80` 仍有 `DEV_ONLY_vpp_audit_secret_key`；
 - REST 端 `P09012F` 与 DoIP 固定 DTC 载荷仍存在。
 
 结论：**证据包不得夸大；后续所有 `summary.md` 将接受 Codex 随机抽查，发现与代码不符即视为红线违反。**

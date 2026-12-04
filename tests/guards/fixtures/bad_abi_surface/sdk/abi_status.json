@@ -54,6 +54,6 @@
   "notes": [
     "not_supported is returned by host dispatch for point_subscribe and the extra_host_json names, but it is not a member of the WIT error-code enum. Recorded here; no new error code was added to the frozen ABI.",
     "conformance_expects records the outcome of the function's primary happy-path conformance vector; error-path vectors do not change it.",
-    "wasm_symbol is the native symbol registered in cmd/app-host/main.c and whitelisted in modules/edge_mgmt/src/edge_wasm_imports.c. null means the function has no wasm import yet."
+    "wasm_symbol is the native symbol registered in cmd/app-host/main.c and whitelisted in components/edge_mgmt/src/edge_wasm_imports.c. null means the function has no wasm import yet."
   ]
 }

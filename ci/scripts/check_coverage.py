@@ -52,7 +52,7 @@ def main():
 
     hits = {scope: [0, 0] for scope in floors if scope != "ALL"}
     overall = [0, 0]
-    product_hits = {"cmd/dcu": [0, 0], "cmd/iems": [0, 0]}
+    product_hits = {"targets/dcu/app": [0, 0], "targets/iems/app": [0, 0]}
     current = None
     with open(args.info, encoding="utf-8", errors="replace") as f:
         for line in f:

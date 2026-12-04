@@ -12,8 +12,6 @@ add_edge_test(test_rest_uds test_rest_uds.c)
 set_property(TEST test_rest_uds APPEND PROPERTY
     ENVIRONMENT "EDGEC_APPCTL_PATH=$<TARGET_FILE:appctl>")
 
-set(TEST_DEPS edge_power)
-add_edge_test(test_facility_coordinator test_facility_coordinator.c)
 
 
 
@@ -30,8 +28,6 @@ target_link_libraries(test_examples_integration PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -45,9 +41,9 @@ add_test(NAME test_examples_integration COMMAND test_examples_integration)
 # AEP-452 Cyclone DDS 节点动态自发现、Liveliness 监听与分布式拓扑自愈测试
 add_executable(test_dds_discovery_liveliness test_dds_discovery_liveliness.c)
 target_include_directories(test_dds_discovery_liveliness PRIVATE
-    ${CMAKE_SOURCE_DIR}/adapters/datahub_bridges/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
+    ${CMAKE_SOURCE_DIR}/infra/datahub_bridges/include
+    ${CMAKE_SOURCE_DIR}/infra/core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
 )
 target_link_libraries(test_dds_discovery_liveliness PRIVATE
     -Wl,--start-group
@@ -57,8 +53,6 @@ target_link_libraries(test_dds_discovery_liveliness PRIVATE
     edge_core
     edge_datahub_bridges
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     -Wl,--end-group
     edge_common_interface
@@ -71,16 +65,14 @@ add_test(NAME test_dds_discovery_liveliness COMMAND test_dds_discovery_livelines
 # AEP-751 组合根 (Composition Root) 与消费者定义接口 (Consumer-Defined Ports) 测试 (Issue #336)
 add_executable(test_composition_root test_composition_root.c)
 target_include_directories(test_composition_root PRIVATE
-    ${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
+    ${CMAKE_SOURCE_DIR}/targets/common/assembly/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
+    ${CMAKE_SOURCE_DIR}/infra/core/include
 )
 target_link_libraries(test_composition_root PRIVATE
     edge_bootstrap
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     edge_infra
     cmocka::cmocka
@@ -102,32 +94,24 @@ set_tests_properties(test_config_convert PROPERTIES TIMEOUT 120)
 
 
 # AEP-723 ~ AEP-730 构网型虚拟同步发电机 (VSG) 控制算法单测
-set(TEST_DEPS edge_power)
-add_edge_test(test_vsg_golden_trace test_vsg_golden_trace.c)
-
-add_edge_test(test_vsg_control test_vsg_control.c)
 
 
 # AEP-607 VSG 构网型虚拟同步机与 FFR 快速调频单测
-set(TEST_DEPS edge_power)
-add_edge_test(test_vsg_ffr test_vsg_ffr.c)
 
 # AEP-752 调用方提供内存 (Caller-Allocated Storage) 与不透明指针物理封装架构单测 (Issue #340)
 add_executable(test_caller_allocated_storage test_caller_allocated_storage.c)
 target_include_directories(test_caller_allocated_storage PRIVATE
-    ${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_stream/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_north/include
+    ${CMAKE_SOURCE_DIR}/targets/common/assembly/include
+    ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
+    ${CMAKE_SOURCE_DIR}/infra/core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/include
+    ${CMAKE_SOURCE_DIR}/components/edge_north/include
 )
 target_link_libraries(test_caller_allocated_storage PRIVATE
     -Wl,--start-group
     edge_bootstrap
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     edge_stream
     edge_core

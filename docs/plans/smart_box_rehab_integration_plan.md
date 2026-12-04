@@ -30,7 +30,7 @@
 | **契约与电源** | AXP209 电源残量与低电量预警 | 已实现 `SYS_POWER_SOURCE` AC/Battery 判定 | **TODO-1.1**: 点表增加 `BATTERY_SOC` (ID 12013)，增加 SOC < 15% 自动报警。<br>**TODO-1.2**: 点表增加 `ABNORMAL_BEHAVIOR_ALERT` (ID 12014) 与 `REHAB_PRESCRIPTION_ID` (ID 12015)。 |
 | **蓝牙与外设** | 多外设接入、绑定管理与数据 JSON 封装 | 已实现单路 BLE 血压/心率 GATT 读取 | **TODO-1.3**: 开发 BLE 多设备并发连接管理器 (最多4路)。<br>**TODO-1.4**: 开发外设数据统一 JSON 封装与插件式数据解构器。 |
 | **处方与云同步** | WebSocket 处方下发、处方校验、依从性预警 | 已实现 SQLite3 存储与 MQTT/REST 慢车道 | **TODO-2.1**: 实现 Go 网关 WebSocket 处方双向长连接。<br>**TODO-2.2**: 实现处方比对引擎，核对非处方项目并警告误操作。<br>**TODO-2.3**: 开发依从性下降/频繁中断识别算子。 |
-| **Mesh 增量补包** | 断网 1 个月数据本地缓存，网络恢复后增量补包 | 已在 `modules/edge_core` 实现 `edge_mesh` 模块 | **TODO-2.4**: 将 DataHub Mesh (Merkle Tree) 接入盒子落盘逻辑。 |
+| **Mesh 增量补包** | 断网 1 个月数据本地缓存，网络恢复后增量补包 | 已在 `components/edge_core` 实现 `edge_mesh` 模块 | **TODO-2.4**: 将 DataHub Mesh (Merkle Tree) 接入盒子落盘逻辑。 |
 | **游戏与大屏** | HDMI 大屏渲染、JSON 实时数据桥、正向激励、双人竞技 | 已实现 Vue 3 Web 适老化 UI | **TODO-3.1**: 开发 50Hz 实时 JSON 游戏数据桥 (`Game Bridge`)。<br>**TODO-3.2**: 开发训练结束评分与语音 (TTS) / 动画正向反馈。<br>**TODO-3.3**: 开发双人同屏分屏数据竞技比对通道。 |
 | **运维与热更新** | 定时心跳、日志远程调取、素材热更新、RBAC 权限 | 已实现 Watchdog、RSA 签名、SOS Unbrick 恢复 | **TODO-4.1**: 实现 1h 定时心跳包。<br>**TODO-4.2**: 开发 `.tar.gz` 素材包解压校验静默热更新引擎。<br>**TODO-4.3**: 开发日志自动压缩与远程下载 API。<br>**TODO-4.4**: 实现普通用户/医护家属/管理员 RBAC 权限隔离。 |
 | **边缘与硬件** | 网络切换、BLE插件槽、远程镜像、RGB灯控、ALSA与OTA | 基础设施已就绪 | **TODO-5.1**: 网络优先级自动切换 (Ethernet > WiFi > 5G，支持 Static/DHCP IP)。<br>**TODO-5.2**: BLE 插件槽机制与自动单用户绑定。<br>**TODO-5.3**: 远程协助屏幕镜像与触控输入网关。<br>**TODO-5.4**: RGB LED 状态映射 (绿=正常，蓝=网络，红闪=故障)。<br>**TODO-5.5**: USB 声卡 ALSA 路由与 BLE DFU OTA 固件转发。 |

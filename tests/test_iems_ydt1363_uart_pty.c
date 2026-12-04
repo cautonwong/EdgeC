@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #define _GNU_SOURCE
 
 #include <cmocka.h>
@@ -243,13 +249,17 @@ static int setup(void **state) {
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, "YDT1363", 0), 0);
 
     assert_int_equal(setenv("OMNIS_BUS_0_DEV", slave_name, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("OMNIS_BUS_0_BAUD", "9600", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     bus_conn_state_t bus_state[IEMS_MAX_VBUS] = {BUS_STATE_DISCONNECTED};
     int configured = 0;
     iems_southbound_connect(&c->loop, &c->hub, c->orch, bus_state, &configured);
     unsetenv("OMNIS_BUS_0_DEV");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unsetenv("OMNIS_BUS_0_BAUD");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     assert_true(configured >= 1);
     assert_int_equal(bus_state[0], BUS_STATE_CONNECTED);
@@ -431,6 +441,7 @@ static int teardown(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_ydt1363_read_over_uart_pty, setup, teardown),
         cmocka_unit_test_setup_teardown(test_ydt1363_resync_after_leading_garbage, setup, teardown),

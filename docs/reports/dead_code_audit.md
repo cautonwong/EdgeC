@@ -9,13 +9,13 @@
 
 ## 1. 存活文件平移审计 (Surviving Files Relocated in AEP-101)
 
-以下 4 个存活源文件已在 AEP-101 中完整平移归入 `modules/edge_io/src/`：
-1. `src/main_loop/northbound_mgr.c` $\rightarrow$ `modules/edge_io/src/northbound_mgr.c`
-2. `src/main_loop/sched_engine.c` $\rightarrow$ `modules/edge_io/src/sched_engine.c`
-3. `src/main_loop/sched_port.c` $\rightarrow$ `modules/edge_io/src/sched_port.c`
-4. `src/platform/linux/io_executor_linux.c` $\rightarrow$ `modules/edge_io/src/io_executor_linux.c`
+以下 4 个存活源文件已在 AEP-101 中完整平移归入 `components/edge_io/src/`：
+1. `src/main_loop/northbound_mgr.c` $\rightarrow$ `components/edge_io/src/northbound_mgr.c`
+2. `src/main_loop/sched_engine.c` $\rightarrow$ `components/edge_io/src/sched_engine.c`
+3. `src/main_loop/sched_port.c` $\rightarrow$ `components/edge_io/src/sched_port.c`
+4. `src/platform/linux/io_executor_linux.c` $\rightarrow$ `components/edge_io/src/io_executor_linux.c`
 
-`modules/edge_io/CMakeLists.txt` 已在 AEP-102 中重构为模块内部相对路径引用。
+`components/edge_io/CMakeLists.txt` 已在 AEP-102 中重构为模块内部相对路径引用。
 
 ---
 
@@ -25,7 +25,7 @@
 |---|---|:---:|---|
 | `src/CMakeLists.txt` | 历史构建文件（已脱离顶层构建树） | 顶层 CMakeLists.txt 无 `add_subdirectory(src)` | 🗑️ 物理删除 |
 | `src/io_executor/README.md` | 历史文档 | 无外部链接 | 🗑️ 物理删除 |
-| `src/main_loop/dcu_inventory.c` | 历史 DCU 档案样板（已被 `cmd/dcu/` 替代） | 全局 0 引用 | 🗑️ 物理删除 |
+| `src/main_loop/dcu_inventory.c` | 历史 DCU 档案样板（已被 `targets/dcu/app/` 替代） | 全局 0 引用 | 🗑️ 物理删除 |
 | `src/main_loop/northbound_mgr.c` | 旧路径残留文件（已平移） | 已平移至 `edge_io` | 🗑️ 物理删除 |
 | `src/main_loop/policy_syncer.c` | 历史策略同步（已被 `cloud_sync_service` 替代）| 全局 0 引用 | 🗑️ 物理删除 |
 | `src/main_loop/sched_engine.c` | 旧路径残留文件（已平移） | 已平移至 `edge_io` | 🗑️ 物理删除 |

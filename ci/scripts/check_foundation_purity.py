@@ -51,6 +51,10 @@ ALLOWED = frozenset(
 def scan(root):
     include_dir = os.path.join(root, "foundation", "include")
     violations = []
+    # W2-01b: the six-layer tree has no root include/ dumping ground. Ports
+    # belong to their consumer component/domain include dirs.
+    if os.path.isdir(os.path.join(root, "include")):
+        violations.append("TOP_LEVEL_INCLUDE include/ (root port surface is forbidden)")
     for dirpath, dirnames, filenames in os.walk(include_dir):
         dirnames[:] = sorted(d for d in dirnames if d != ".git")
         for name in sorted(filenames):
@@ -73,7 +77,7 @@ def main():
         return 1
     violations = scan(root)
     if violations:
-        print("❌ [FOUNDATION_PURITY] business/component headers found in foundation/include:")
+        print("❌ [FOUNDATION_PURITY] forbidden header placement:")
         for item in violations:
             print(f"   - {item}")
         return 1

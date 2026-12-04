@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_app_secret.c
  * @brief Limits and encrypted storage round-trip for the secret contract.
@@ -21,6 +27,12 @@
 #include "edge_secret_sqlite.h"
 #include "edgeos/app_secret.h"
 #include "sqlite_service.h"
+
+static const char *test_device_key_path(void *ctx) {
+    (void)ctx;
+    return getenv("EDGEC_DEVICE_KEY_PATH");
+}
+
 
 typedef struct {
     char app_id[EDGE_SECRET_APP_ID_SIZE];
@@ -292,6 +304,7 @@ static void install_device_key(size_t len, mode_t mode) {
     assert_int_equal(fchmod(fd, mode), 0);
     close(fd);
     assert_int_equal(setenv("EDGEC_DEVICE_KEY_PATH", g_key_path, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 }
 
 static int file_contains(const char *path, const void *needle, size_t needle_len) {
@@ -365,7 +378,9 @@ static void test_sqlite_roundtrip(void **state) {
     sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
     sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
-    edge_secret_store_t store = edge_secret_sqlite(svc);
+    edge_secret_sqlite_storage_t store_storage;
+    edge_secret_store_t store =
+        edge_secret_sqlite(svc, test_device_key_path, NULL, &store_storage);
     char reason[32];
 
     static const char secret[] = "PLAINTEXT-MARKER-0123456789abcdef";
@@ -463,11 +478,14 @@ static void test_sqlite_fails_closed_on_bad_device_key(void **state) {
     sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
     sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
-    edge_secret_store_t store = edge_secret_sqlite(svc);
+    edge_secret_sqlite_storage_t store_storage;
+    edge_secret_store_t store =
+        edge_secret_sqlite(svc, test_device_key_path, NULL, &store_storage);
     char reason[32];
     const unsigned char value[] = {0x42};
 
     unsetenv("EDGEC_DEVICE_KEY_PATH");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     assert_int_equal(
         edge_secret_set(&store, "app.demo", "token", value, sizeof(value), reason, sizeof(reason)),
         EDGE_SECRET_STORE);
@@ -499,6 +517,7 @@ static void test_sqlite_fails_closed_on_bad_device_key(void **state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     test_crypto_register_openssl_gcm();
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_limits_upsert_and_4kb_boundary, setup, teardown),

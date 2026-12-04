@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_iems_fire_interlock_tick.c
  * @brief D-51 tick wiring: v3 boolean fire inputs, immediate trip, fail-safe.
@@ -281,9 +287,13 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
     snprintf(ui, sizeof(ui), "%s/ui.sock", root);
     snprintf(north, sizeof(north), "%s/north.sock", root);
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
@@ -330,6 +340,7 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_tick_rejects_null_and_zero_time),
         cmocka_unit_test(test_tick_all_inputs_unavailable_never_trips),

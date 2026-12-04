@@ -10,15 +10,15 @@ EdgeC（产品名 EdgeOS）是运行在嵌入式 Linux 上的工业边缘计算�
 
 | 产品 | 角色 | 入口 |
 |---|---|---|
-| DCU | 配网智能融合终端。DL/T 698.45 从站、四遥、台区线损、停电与 SOE | `cmd/dcu/main.c:79` |
-| IEMS | 工商业储能与微电网。PCS、BMS、防逆流、峰谷套利、应用托管 | `cmd/iems/main.c:27` |
+| DCU | 配网智能融合终端。DL/T 698.45 从站、四遥、台区线损、停电与 SOE | `targets/dcu/app/main.c:79` |
+| IEMS | 工商业储能与微电网。PCS、BMS、防逆流、峰谷套利、应用托管 | `targets/iems/app/main.c:27` |
 
 另外有一组辅助交付物：
 
 | 交付物 | 作用 | 入口 |
 |---|---|---|
-| `app-host` | 每个 WASM 应用一个 WAMR 客户进程 | `cmd/app-host/main.c:308` |
-| `edgeos-launcher` | 拉起 app-host，设置 cgroup、uid、seccomp 与只读挂载 | `cmd/edgeos-launcher/main.c:434` |
+| `app-host` | 每个 WASM 应用一个 WAMR 客户进程 | `targets/app-host/main.c:308` |
+| `edgeos-launcher` | 拉起 app-host，设置 cgroup、uid、seccomp 与只读挂载 | `targets/edgeos-launcher/main.c:434` |
 | `appctl`、`edgeos-pack`、`edgeos-backup` | 运维工具 | `cmd/` 与 `tools/` |
 | `web_ui_<product>` | 产品的静态 Web UI | `cmake/WebBuild.cmake:41`、`:85` |
 
@@ -31,13 +31,13 @@ EdgeC（产品名 EdgeOS）是运行在嵌入式 Linux 上的工业边缘计算�
 IEMS 额外有一个应用进程模型：
 
 1. 产品进程内的 app-manager 维护注册表与授权。
-2. 产品进程通过 `edge_launcher_spawn` 创建 socketpair，再 fork 出 launcher（`cmd/iems/iems_app_runtime.c:454`，`adapters/linux_platform/src/edge_launcher_client.c:87`）。
-3. launcher 校验应用根目录、设置 cgroup 与 uid/gid、降权、可选 seccomp，最后 `fexecve` 进入 app-host（`cmd/edgeos-launcher/main.c:181-195`、`:250-259`、`:284`、`:525`）。
-4. app-host 通过继承的 fd 与产品进程通信（`cmd/app-host/main.c:219`、`:286-289`）。
+2. 产品进程通过 `edge_launcher_spawn` 创建 socketpair，再 fork 出 launcher（`targets/iems/app/iems_app_runtime.c:454`，`infra/platform/src/edge_launcher_client.c:87`）。
+3. launcher 校验应用根目录、设置 cgroup 与 uid/gid、降权、可选 seccomp，最后 `fexecve` 进入 app-host（`targets/edgeos-launcher/main.c:181-195`、`:250-259`、`:284`、`:525`）。
+4. app-host 通过继承的 fd 与产品进程通信（`targets/app-host/main.c:219`、`:286-289`）。
 
 DCU 没有接入这条应用链路。
 
-Web UI 是静态资源，由唯一的 Go `edge-webd --www` 服务。产品进程只暴露本地 UDS 管理面：`adapters/rest_api/src/rest_uds_server.c` 提供 HTTP/1.1 over `AF_UNIX`，每个连接先做 `SO_PEERCRED` uid 校验，响应使用统一 JSON envelope。Go `edge-webd` 独占网络 HTTP/TLS、认证、RBAC、CSRF、静态 WebUI 与 WebSocket，并把查询/变更经 UDS 代理给产品。开发态仍可由 Vite 代理；验收 E2E 直连真实 `edge-webd` 与真实产品进程（`acceptance/run_webui.sh`）。仓库内没有 systemd 单元；`docs/design/app-platform/11-process-topology.md:32-100` 描述的 systemd 监督属于目标态。
+Web UI 是静态资源，由唯一的 Go `edge-webd --www` 服务。产品进程只暴露本地 UDS 管理面：`infra/uds_rpc/src/rest_uds_server.c` 提供 HTTP/1.1 over `AF_UNIX`，每个连接先做 `SO_PEERCRED` uid 校验，响应使用统一 JSON envelope。Go `edge-webd` 独占网络 HTTP/TLS、认证、RBAC、CSRF、静态 WebUI 与 WebSocket，并把查询/变更经 UDS 代理给产品。开发态仍可由 Vite 代理；验收 E2E 直连真实 `edge-webd` 与真实产品进程（`acceptance/run_webui.sh`）。仓库内没有 systemd 单元；`docs/design/app-platform/11-process-topology.md:32-100` 描述的 systemd 监督属于目标态。
 
 Go 代码只有单一入口：
 
@@ -63,9 +63,9 @@ flowchart LR
 
 ```text
 现场设备
-  -> 驱动（adapters/io_drivers）
-  -> 总线引擎与仲裁器（modules/edge_io、modules/edge_core）
-  -> DataHub 影子表（modules/edge_core，infra 所有）
+  -> 驱动（infra/drivers/io_drivers）
+  -> 总线引擎与仲裁器（components/edge_io、components/edge_core）
+  -> DataHub 影子表（components/edge_core，infra 所有）
   -> 北向服务型（698/104/645 从站）
   -> 北向推送型（MQTT/SparkplugB）
   -> SQLite 存储与流计算
@@ -74,8 +74,8 @@ flowchart LR
 
 两条关键规则：
 
-1. 北向读影子，不触发南向读。DCU 698 的读路径经 `dcu_north_resolve_scalar`（`cmd/dcu/dcu_north_adapter.c:36`）调用 `dcu_698_value_for_oad`（`:42`），再到 `datahub_read_shadow_device`（`cmd/dcu/dcu_698_var.c:332`、`:121-125`）。
-2. 控制写入必须经领域聚合根。DCU 698 ACTION 经对象表方法进入控制 sink（`cmd/dcu/dcu_698_object_model.c:921`、`cmd/dcu/dcu_698_class_control.c:11`），再由产品决定如何下发。
+1. 北向读影子，不触发南向读。DCU 698 的读路径经 `dcu_north_resolve_scalar`（`targets/dcu/app/dcu_north_adapter.c:36`）调用 `dcu_698_value_for_oad`（`:42`），再到 `datahub_read_shadow_device`（`targets/dcu/app/dcu_698_var.c:332`、`:121-125`）。
+2. 控制写入必须经领域聚合根。DCU 698 ACTION 经对象表方法进入控制 sink（`targets/dcu/mappings/dcu_698_object_model.c:921`、`targets/dcu/app/dcu_698_class_control.c:11`），再由产品决定如何下发。
 
 这两条规则在实现上有例外与缺口，见 00 债务登记的 D-07 与 D-18。
 
@@ -85,10 +85,10 @@ flowchart LR
 
 - 依赖方向：外层依赖内层，domain 不依赖框架、数据库和 UI。由 `check_plane_isolation.py`、`check_component_boundary.py`、`check_architecture_graph.py` 强制。
 - 限界上下文通过消费者定义的端口交互。端口头在 `foundation/include/`，实现放 `adapters/`。
-- `modules/edge_core` 与受保护 foundation 头文件只读。改动登记在 `contracts/schema/core_readonly_whitelist.txt`。
+- `components/edge_core` 与受保护 foundation 头文件只读。改动登记在 `contracts/schema/core_readonly_whitelist.txt`。
 - 协议 ID（698 OI/OAD、Modbus 寄存器、104 IOA、645 DI）只能出现在 `cmd/`。由 `check_protocol_id_isolation.py` 强制，但当前只做语法级检查，见 D-06。
 - 实时路径禁止动态内存。由 `check_no_dynamic_memory.py` 与 `check_caller_allocated_storage.py` 强制。
-- `pipe_msg_t` 是 64 字节跨进程 ABI（`modules/edge_core/include/pipe_msg.h:43`）。修改要单独评审。
+- `pipe_msg_t` 是 64 字节跨进程 ABI（`components/edge_core/include/pipe_msg.h:43`）。修改要单独评审。
 - 本进程的实时等级是监督计算机，时间尺度 10 到 100 ms。电流环、FOC 与伺服留在 PCS 和 MCU 固件。
 - 跨进程字节契约只包含 POD，指针不出进程。标量与事件是唯一跨进程承诺。
 - 测点寻址不使用全局数字 TagID。ADR-0010 已废除全局契约编译器，产品使用行业原生标识。实际数据面仍有一个数字槽位回退路径，见 D-05。

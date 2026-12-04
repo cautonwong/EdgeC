@@ -10,7 +10,7 @@
 | Issue | Ticket | 任务 | 依赖 | 估时 |
 |---|---|---|---:|
 | [#79](https://github.com/cautonwong/EdgeC/issues/79) | AEP-201 | 定义 `storage_ops_t` / `datahub_ops_t` 抽象虚表与注入点 | 无 | 1.0d |
-| [#80](https://github.com/cautonwong/EdgeC/issues/80) | AEP-202 | 迁移 `sqlite_service` → `modules/edge_infra/storage/`（保留 WAL/SnF） | AEP-201 | 2.5d |
+| [#80](https://github.com/cautonwong/EdgeC/issues/80) | AEP-202 | 迁移 `sqlite_service` → `infra/storage/edge_infra_storage/`（保留 WAL/SnF） | AEP-201 | 2.5d |
 | [#81](https://github.com/cautonwong/EdgeC/issues/81) | AEP-203 | 迁移 `datahub_dds.c` / `datahub_mqtt.c` → `edge_infra/bus_*`（保留 vendored fallback） | AEP-201 | 2.0d |
 | [#82](https://github.com/cautonwong/EdgeC/issues/82) | AEP-204 | `edge_core` 依赖白名单收窄 + `nm -u` 门禁 + dev 回退回归测试 | AEP-202/203 | 1.0d |
 | [#83](https://github.com/cautonwong/EdgeC/issues/83) | AEP-205 | 尺寸门禁脚本（Release+strip 口径，WARN/ERROR） | AEP-204 | 0.5d |
@@ -35,7 +35,7 @@
 
 | Ticket | DoD（可验证） |
 |---|---|
-| AEP-201 | `include/` 或 `modules/edge_infra/include/` 落盘 `storage_ops.h`/`datahub_ops.h`；接口评审通过；无实现混入 |
+| AEP-201 | `include/` 或 `infra/core/include/` 落盘 `storage_ops.h`/`datahub_ops.h`；接口评审通过；无实现混入 |
 | AEP-202 | sqlite_service 在 `edge_infra/storage/`；ADR-0007 专项回归绿；旧路径引用为 0 |
 | AEP-203 | dds/mqtt 后端在 `edge_infra/bus_*`；vendored fallback 保留；单元测试绿 |
 | AEP-204 | `edge_core/CMakeLists.txt` 仅保留白名单依赖；`nm -u` 无 SQLite/MQTT/DDS/cJSON；dev 回退测试绿 |

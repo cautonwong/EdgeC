@@ -30,7 +30,7 @@ async def test_mcp_connection():
             
             # Test calling a tool
             if name == "crg":
-                res = await session.call_tool("get_review_context_tool", {"changed_files": ["modules/edge_infra/npu/npu_ascend_acl.c"]})
+                res = await session.call_tool("get_review_context_tool", {"changed_files": ["infra/core/npu/npu_ascend_acl.c"]})
                 print(f"  ✅ Call get_review_context_tool success, output bytes: {len(str(res.content))}")
             elif name == "review_tools":
                 res = await session.call_tool("match_company_rules", {})

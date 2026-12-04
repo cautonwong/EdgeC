@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <math.h>
 #include <setjmp.h>
@@ -191,13 +197,17 @@ static void test_stage_vpp_logger_edge_env_guard(void **state) {
 
     // Case 1: EDGE_ENV=production without VPP_AUDIT_SECRET -> Fail-fast (returns NULL)
     setenv("EDGE_ENV", "production", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unsetenv("VPP_AUDIT_SECRET");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     pipeline_stage_t *stage_prod_missing = stage_vpp_logger_create(NULL, true);
     assert_null(stage_prod_missing);
 
     // Case 2: EDGE_ENV=development without VPP_AUDIT_SECRET -> Dev fallback (returns valid stage)
     setenv("EDGE_ENV", "development", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unsetenv("VPP_AUDIT_SECRET");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     pipeline_stage_t *stage_dev = stage_vpp_logger_create(NULL, false);
     assert_non_null(stage_dev);
     assert_string_equal(stage_dev->name, "VPP_LOGGER");
@@ -208,7 +218,9 @@ static void test_stage_vpp_logger_edge_env_guard(void **state) {
 
     // Case 3: EDGE_ENV=production with valid VPP_AUDIT_SECRET -> Success
     setenv("EDGE_ENV", "production", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     setenv("VPP_AUDIT_SECRET", "custom_prod_vpp_secret_2026", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     pipeline_stage_t *stage_prod_valid = stage_vpp_logger_create("custom_prod_vpp_secret_2026", true);
     assert_non_null(stage_prod_valid);
     assert_string_equal(stage_prod_valid->name, "VPP_LOGGER");
@@ -219,7 +231,9 @@ static void test_stage_vpp_logger_edge_env_guard(void **state) {
 
     // Clean up
     unsetenv("EDGE_ENV");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unsetenv("VPP_AUDIT_SECRET");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     sqlite_svc_destroy(svc);
     unlink(db_path);
 }
@@ -412,6 +426,7 @@ static void test_device_identity_in_tasks_and_route(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_task_loading_direct_product_code),
         cmocka_unit_test(test_stage_vpp_logger_edge_env_guard),

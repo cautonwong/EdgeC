@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from c_source_scan import strip_comments
 
 GUARD_NAME = "SLAVE_ENGINE_WRITE_ACL"
-TARGET = os.path.join("modules", "edge_io", "src", "engines", "slave_engine.c")
+TARGET = os.path.join("components", "edge_io", "src", "engines", "slave_engine.c")
 # Identifiers that carry a write-authorization decision into the engine.
 AUTH_IDENT = re.compile(
     r"\b\w*(?:is_write_allowed|write_allowed|authorize_write|can_write|"

@@ -781,7 +781,7 @@ int dlt698_encode_get_record_response_dar(const dlt698_addr_t *sa, uint8_t piid,
 #define DLT698_DECODE_MAX_DEPTH 8u
 
 /* 解码结果的容器指向本线程池；返回的树仅在下一次 dlt698_decode_data 调用前有效。 */
-static _Thread_local dlt698_data_t g_dlt698_item_pool[64];
+extern _Thread_local dlt698_data_t g_dlt698_item_pool[64];
 
 typedef struct {
     dlt698_data_t *items;

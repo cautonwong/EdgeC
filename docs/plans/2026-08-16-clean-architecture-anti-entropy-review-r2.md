@@ -65,7 +65,7 @@ const edge_driver_reg_entry_t g_edge_driver_registry[] = {
 1. **建立 `CONTEXT-MAP.md`**：DCU / IEMS / SmartBox / NexusLab 四个界限上下文 + 共享内核；
 2. **每上下文一份 `CONTEXT.md`**：只放统一语言词汇（Tag 语义、领域实体、命令/事件），不放实现细节；
 3. **领域 Tag 命名空间 = 聚合标识**：把 T-202 的 TagID 分域与 DDD 界限上下文绑定（如 `0x01xxxx` DCU、`0x02xxxx` IEMS、`0x03xxxx` SmartBox）；
-4. **ACL 层任务**：新增 `modules/edge_infra/acl/`，负责“寄存器地址 → 领域实体”映射，禁止原始地址穿透业务层；
+4. **ACL 层任务**：新增 `infra/core/acl/`，负责“寄存器地址 → 领域实体”映射，禁止原始地址穿透业务层；
 5. **场景用例**：每个上下文至少 2 个核心场景（如 DCU“表计冻结抄读”、IEMS“孤岛保护”），用于验证边界划分正确。
 
 ## 5. 尺寸门禁口径（二审新增）

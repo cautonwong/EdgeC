@@ -4,5 +4,5 @@
 # edge_stream now consumes the shared ROOT value types (arbiter/loop/port/
 # battery/peak-shaving) and edge_core's contract/IPC types directly, instead of
 # receiving them transitively from foundation.
-edge_stream|ROOT
-edge_stream|edge_core
+stream_ring|edge_core
+stream_ring|edge_runtime

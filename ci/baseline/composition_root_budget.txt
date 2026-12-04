@@ -23,7 +23,7 @@
 # 2026-11-22: cmd/dcu/dcu_north_adapter.c 204 -> 205; D2-09 6002 与 6012 共用同一 A-XDR 解码入口。
 # 2026-12-03: DataHub latest-value port wiring in composition roots (include +
 # port construction + pass-through; the bridge implementation stays in
-# adapters/datahub_bridges and does not live in the roots).
+# infra/datahub_bridges and does not live in the roots).
 # 2026-12-03 W1-02a: dcu_north_adapter.c 206 -> 207; caller-owned ctx replaces the
 # datahub_bridges g_hub_notify global (one static line, same wiring call).
 # 2026-12-04 W1-02c: latest-value port parameter (+1) replaces the DataHub
@@ -102,7 +102,7 @@ cmd/iems/main.c|163
 # 2026-11-24: northbound_mgr.c 692 -> 691；墙钟 seam 的内联 helper 移入 northbound_mgr.h，根只留 setter。
 # 2026-11-25: northbound_mgr.c 691 -> 650；回执队列提取到 north_result_queue.c，协议注册/创建提取到 north_protocol.c（P4-03c1 复检），根只留 init/post/stop 接线。
 # 2026-12-03: northbound_mgr.c 650 -> 679; uv modules moved the uv thread/loop/timer/async/mutex state into the private storage struct in northbound_mgr_priv.h; the root keeps init/post/stop wiring.
-modules/edge_north/src/northbound_mgr.c|679
+components/edge_north/src/northbound_mgr.c|679
 # 2026-11-10: edge_mcp_server hides tag-meta tool for metadata-less hub (+1).
 # 2026-11-10: iems_app.c 348 -> 346 after control port wiring cleanup.
 # 2026-11-11: north driver port injection in iEMS/DCU adapters (+4 each).

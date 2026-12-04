@@ -67,14 +67,14 @@
 - 依赖：AEP-001
 - DoD：
   - [ ] CODEOWNERS 配置生效
-  - [ ] 改动 `modules/edge_core` 的 PR 触发警告标记
+  - [ ] 改动 `components/edge_core` 的 PR 触发警告标记
   - [ ] 门禁演示截图/日志
 
 ## 7. AEP-101 平移 4 个存活文件
 
 - 标签：`ready-for-agent`、`p1`
 - 依赖：AEP-001
-- 文件：`src/main_loop/northbound_mgr.c`、`sched_engine.c`、`sched_port.c`、`src/platform/linux/io_executor_linux.c` → `modules/edge_io/src/`
+- 文件：`src/main_loop/northbound_mgr.c`、`sched_engine.c`、`sched_port.c`、`src/platform/linux/io_executor_linux.c` → `components/edge_io/src/`
 - DoD：
   - [ ] `rg 'src/main_loop|src/platform' modules/` 输出为 0
   - [ ] CTest 134 通过；`nm -g` 符号对比无缺失

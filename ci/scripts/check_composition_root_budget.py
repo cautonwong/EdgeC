@@ -1,111 +1,154 @@
 #!/usr/bin/env python3
-"""Keep composition roots from growing. Existing roots are a shrink-only baseline."""
+"""Per-target composition-root budgets (W2-01b wall 7).
+
+Replaces the aggregate composition-root line ledger with falsifiable per-target
+rules:
+
+* every targets/<p>/app/main.c is <= the product's main_c_max_lines (<= 100);
+* `getenv(` inside targets/ only appears in that target's config_load.c, inside
+  its config loader function;
+* `getenv(` in domain/, components/, foundation/ and infra/ is empty, except
+  the NOTIFY_SOCKET read in infra/platform/sd_notify.c;
+* with --build, each product binary is <= its declared binary_max_kib and the
+  product manifest declares the RSS budget.
+"""
 
 import argparse
 import json
 import os
+import re
 import sys
 
-DEFAULT_BUDGET = 500
-LISTING = os.path.join("ci", "composition_roots.txt")
-MATRIX = os.path.join("ci", "baseline", "architecture_graph.json")
-BASELINE = os.path.join("ci", "baseline", "composition_root_budget.txt")
+PREFIX = "[TARGET_BUDGETS]"
+FORBIDDEN_GETENV_ROOTS = ("domain", "components", "foundation", "infra")
+GETENV_ALLOWLIST = {os.path.join("infra", "platform", "src", "edge_sd_notify.c"): {"NOTIFY_SOCKET"}}
+DEFAULT_MAIN_MAX = 100
+DEFAULT_BINARY_MAX_KIB = 8192
+REQUIRED_BUDGETS = ("main_c_max_lines", "rss_max_mib", "binary_max_kib")
 
 
-def roots(root):
-    matrix = os.path.join(root, MATRIX)
-    if os.path.exists(matrix):
-        try:
-            with open(matrix, encoding="utf-8") as handle:
-                data = json.load(handle)
-        except (OSError, ValueError) as error:
-            raise SystemExit(f"[COMPOSITION_ROOT_BUDGET] cannot read {matrix}: {error}")
-        if not isinstance(data, dict) or not isinstance(
-            data.get("composition_roots"), list
-        ):
-            raise SystemExit(
-                f"[COMPOSITION_ROOT_BUDGET] {matrix} has no composition_roots list; "
-                "fix the matrix instead of reporting an empty budget"
-            )
-        return [
-            entry["path"] if isinstance(entry, dict) else entry
-            for entry in data["composition_roots"]
-        ]
-    path = os.path.join(root, LISTING)
-    if not os.path.exists(path):
+def product_manifests(root):
+    base = os.path.join(root, "products")
+    if not os.path.isdir(base):
         return []
     result = []
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if line and not line.startswith("#"):
-                result.append(line)
+    for name in sorted(os.listdir(base)):
+        path = os.path.join(base, name, "product.yaml")
+        if os.path.isfile(path):
+            result.append((name, path))
     return result
 
 
-def line_count(root, rel):
-    path = os.path.join(root, rel)
-    if not os.path.exists(path):
-        return 0
+def parse_budgets(path):
+    budgets = {}
+    in_budgets = False
+    for raw in open(path, encoding="utf-8", errors="ignore"):
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if line.startswith("budgets:"):
+            in_budgets = True
+            continue
+        if in_budgets:
+            if not line.startswith((" ", "\t")):
+                break
+            key, _, value = line.strip().partition(":")
+            if value.strip().isdigit():
+                budgets[key.strip()] = int(value.strip())
+    return budgets
+
+
+def line_count(path):
     with open(path, encoding="utf-8", errors="ignore") as handle:
         return len(handle.read().splitlines())
 
 
-def baseline(root):
-    path = os.path.join(root, BASELINE)
-    if not os.path.exists(path):
-        return {}
-    result = {}
-    with open(path, encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if line and not line.startswith("#"):
-                rel, count = line.split("|", 1)
-                result[rel] = int(count)
-    return result
+def getenv_violations(root):
+    problems = []
+    for base in FORBIDDEN_GETENV_ROOTS:
+        start = os.path.join(root, base)
+        if not os.path.isdir(start):
+            continue
+        for dirpath, dirnames, filenames in os.walk(start):
+            dirnames[:] = [d for d in dirnames if d not in (".git", "third_party", "tests")]
+            for name in sorted(filenames):
+                if not name.endswith((".c", ".h")):
+                    continue
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                allowed = GETENV_ALLOWLIST.get(rel)
+                for lineno, line in enumerate(
+                        open(path, encoding="utf-8", errors="ignore"), 1):
+                    if "getenv(" not in line:
+                        continue
+                    if allowed is not None and any(f'"{key}"' in line for key in allowed):
+                        continue
+                    problems.append(f"{rel}:{lineno}: getenv() outside the target config_load")
+    targets = os.path.join(root, "targets")
+    if os.path.isdir(targets):
+        for dirpath, dirnames, filenames in os.walk(targets):
+            dirnames[:] = [d for d in dirnames if d not in (".git", "tests")]
+            for name in sorted(filenames):
+                if not name.endswith((".c", ".h")):
+                    continue
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, root).replace(os.sep, "/")
+                if "getenv(" not in open(path, encoding="utf-8", errors="ignore").read():
+                    continue
+                if name != "config_load.c":
+                    problems.append(f"{rel}: getenv() must live in config_load.c")
+                    continue
+                text = open(path, encoding="utf-8", errors="ignore").read()
+                for lineno, line in enumerate(text.splitlines(), 1):
+                    if "getenv(" not in line:
+                        continue
+                    prefix = "\n".join(text.splitlines()[:lineno])
+                    if not re.search(r"\b\w*config_load\s*\(", prefix):
+                        problems.append(
+                            f"{rel}:{lineno}: getenv() outside a config_load function")
+    return problems
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check composition root line budgets.")
+    parser = argparse.ArgumentParser(description="Per-target composition-root budgets.")
     parser.add_argument("--root", default=".", help="repository root")
-    parser.add_argument("--update-baseline", action="store_true")
+    parser.add_argument("--build", help="build directory for binary-size budgets")
     args = parser.parse_args()
     root = os.path.abspath(args.root)
+    problems = getenv_violations(root)
 
-    current = {rel: line_count(root, rel) for rel in roots(root)}
-    saved = baseline(root)
+    for product, path in product_manifests(root):
+        budgets = parse_budgets(path)
+        missing = [key for key in REQUIRED_BUDGETS if key not in budgets]
+        if missing:
+            problems.append(f"products/{product}/product.yaml: missing budgets {missing}")
+        main_path = os.path.join(root, "targets", product, "app", "main.c")
+        if not os.path.isfile(main_path):
+            problems.append(f"targets/{product}/app/main.c: missing")
+            continue
+        limit = min(budgets.get("main_c_max_lines", DEFAULT_MAIN_MAX), DEFAULT_MAIN_MAX)
+        count = line_count(main_path)
+        if count > limit:
+            problems.append(f"targets/{product}/app/main.c: {count} > {limit} lines")
+        if args.build:
+            binary = os.path.join(args.build, "products", product, "bin", product)
+            if not os.path.isfile(binary):
+                problems.append(f"{binary}: missing for the binary-size budget")
+            else:
+                size_kib = (os.path.getsize(binary) + 1023) // 1024
+                cap = budgets.get("binary_max_kib", DEFAULT_BINARY_MAX_KIB)
+                if size_kib > cap:
+                    problems.append(
+                        f"{product} binary: {size_kib} KiB > {cap} KiB")
+                print(f"ℹ️  {product}: main.c {count} lines, binary {size_kib} KiB, "
+                      f"rss budget {budgets.get('rss_max_mib')} MiB")
 
-    if args.update_baseline:
-        path = os.path.join(root, BASELINE)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write("# Shrink-only composition root line ledger.\n")
-            handle.write("# Format: <path>|<lines>\n")
-            for rel in sorted(current):
-                handle.write(f"{rel}|{current[rel]}\n")
-        print(f"📝 [COMPOSITION_ROOT_BUDGET] ledger written: {path} ({len(current)} roots)")
-        return 0
-
-    violations = []
-    for rel, count in sorted(current.items()):
-        if rel in saved:
-            if count > saved[rel]:
-                violations.append(f"{rel}|grew {saved[rel]} -> {count}")
-        elif count > DEFAULT_BUDGET:
-            violations.append(f"{rel}|{count} > {DEFAULT_BUDGET} and has no baseline")
-
-    if violations:
-        print("❌ [COMPOSITION_ROOT_BUDGET] violations:")
-        for item in violations:
-            print(f"   - {item}")
+    if problems:
+        print(f"❌ {PREFIX} {len(problems)} violation(s):")
+        for problem in problems:
+            print(f"  - {problem}")
         return 1
-
-    shrunk = [f"{rel} {saved[rel]} -> {value}" for rel, value in current.items()
-              if rel in saved and value < saved[rel]]
-    if shrunk:
-        print("⚠️  [COMPOSITION_ROOT_BUDGET] roots shrank; run --update-baseline: "
-              + "; ".join(shrunk))
-    print(f"✅ [COMPOSITION_ROOT_BUDGET] clean. {len(current)} root(s).")
+    print(f"✅ {PREFIX} per-target main.c/getenv/binary budgets clean.")
     return 0
 
 

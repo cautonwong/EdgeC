@@ -4,11 +4,11 @@
 
 ## 1. 问题
 
-`pipe_msg_t` 的 batch 分支是 `local_batch_t *local`（`count`、`capacity`、`double *values`），类型定义在 `modules/edge_stream/include/stream_engine.h`，只在进程内有效。
+`pipe_msg_t` 的 batch 分支是 `local_batch_t *local`（`count`、`capacity`、`double *values`），类型定义在 `components/data_plane/stream_ring/include/stream_engine.h`，只在进程内有效。
 
 当前 `stage_compactor` 每凑满一批就 `malloc` 一个 `out_buf`，复制数据后把指针放进消息，再调用 `stream_engine_push`。管道同步执行，但没有代码释放这个缓冲。下游如果返回 `STAGE_ASYNC`，引擎会把整条消息存进 `pipeline->current_event`，指针随管道挂起，提前释放会 UAF。
 
-跨进程事件环的槽类型是 POD-only 的 `stream_event_t`（`modules/edge_core/include/shmring.h`），没有指针字段；BATCH/REF 在编译期就无法入环，`datahub_publish` 也在边界返回错误。
+跨进程事件环的槽类型是 POD-only 的 `stream_event_t`（`components/edge_core/include/shmring.h`），没有指针字段；BATCH/REF 在编译期就无法入环，`datahub_publish` 也在边界返回错误。
 
 ## 2. 规则
 

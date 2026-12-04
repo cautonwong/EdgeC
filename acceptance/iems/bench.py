@@ -3,7 +3,7 @@
 iems 与 DCU 的形状不同:iems 自己是 Modbus 主站,南向总线 0 挂
 `/tmp/vbus0.sock`(cmd/iems/iems_driver_adapter.c:265-291)。所以台架在这条
 总线上当**从站**,iems 来读;断言面是 iems 自己的 REST
-(`EDGE_REST_PORT` → modules/edge_io/src/rest_server.c:492-508)。
+(`EDGE_REST_PORT` → components/edge_io/src/rest_server.c:492-508)。
 """
 import json
 import os

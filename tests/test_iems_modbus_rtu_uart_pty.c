@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #define _GNU_SOURCE
 
 #include <cmocka.h>
@@ -280,13 +286,17 @@ static int setup_common(void **state, const char *protocol, bool hi_crc) {
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, protocol, 0), 0);
 
     assert_int_equal(setenv("OMNIS_BUS_0_DEV", slave_name, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("OMNIS_BUS_0_BAUD", "115200", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     bus_conn_state_t bus_state[IEMS_MAX_VBUS] = {BUS_STATE_DISCONNECTED};
     int configured = 0;
     iems_southbound_connect(&c->loop, &c->hub, c->orch, bus_state, &configured);
     unsetenv("OMNIS_BUS_0_DEV");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unsetenv("OMNIS_BUS_0_BAUD");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     assert_true(configured >= 1);
     assert_int_equal(bus_state[0], BUS_STATE_CONNECTED);
@@ -872,6 +882,7 @@ static void test_no_io_burst_releases_north_result_pool(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     edge_thread_port_install_uv();
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_modbus_rtu_read_over_uart_pty, setup, teardown),

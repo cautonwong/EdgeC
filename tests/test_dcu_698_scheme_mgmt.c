@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -1369,11 +1375,13 @@ static void test_object_list_advertises_new_ois(void **state) {
 static int setup_tz(void **state) {
     (void)state;
     setenv("TZ", "UTC", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
     return 0;
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_event_scheme_round_trip_and_persistence),
         cmocka_unit_test(test_event_wire_shape_is_exact),

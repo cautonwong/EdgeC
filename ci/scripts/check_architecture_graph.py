@@ -40,7 +40,7 @@ Shared surfaces (`root/ROOT`, `foundation/FOUNDATION`) are not cycle nodes.
 They are dependency surfaces by design: the public `include/` tree aggregates
 module headers and also provides headers those modules include. Their mutual
 edges are governed by the layer matrix, not by the component cycle check.
-Cycle nodes are (layer, component) pairs, so `modules/edge_io` and
+Cycle nodes are (layer, component) pairs, so `components/edge_io` and
 `adapters/edge_io` never merge, and a module named `ROOT` is not a shared
 surface. Cycles among implementation components (modules, adapters, cmd, tests,
 other) and among CMake targets are hard failures.
@@ -57,6 +57,8 @@ from collections import defaultdict, deque
 
 PRUNE_TOP_DIRS = {
     "build",
+    "build-dcu",
+    "build-iems",
     "third-party",
     "node_modules",
     "docs",
@@ -66,10 +68,11 @@ PRUNE_TOP_DIRS = {
 }
 PRUNE_REL_PREFIX = "tests/guards/fixtures"
 SHARED_SURFACE_NODES = {("root", "ROOT"), ("foundation", "FOUNDATION")}
-ADAPTER_ALIAS = {"io_drivers": "edge_io", "linux_platform": "edge_io"}
-LAYERS = {"foundation", "modules", "adapters", "root", "cmd", "tests", "other"}
-SOURCE_LAYERS = ("foundation", "modules", "adapters", "cmd", "tests", "include")
-OTHER_LAYERS = ("examples", "tools", "fuzz")
+INFRA_SUBDIRS = ("drivers", "storage")
+LAYERS = {"foundation", "domain", "components", "infra", "root", "targets", "tests", "sdk", "other", "modules", "adapters", "cmd", "include"}
+SOURCE_LAYERS = ("foundation", "domain", "components", "infra", "targets", "tests", "sdk",
+                 "modules", "adapters", "cmd", "include")
+OTHER_LAYERS = ("examples", "tools", "fuzz", "algo")
 LINK_KEYWORDS = {
     "PUBLIC",
     "PRIVATE",
@@ -87,10 +90,15 @@ BRACKET_OPEN_RE = re.compile(r"\[(=*)\[")
 MAX_CYCLE_NODES = 1000
 FIRST_PARTY_TU_PREFIXES = (
     "foundation/",
+    "domain/",
+    "components/",
+    "infra/",
+    "targets/",
+    "tests/",
+    "sdk/",
     "modules/",
     "adapters/",
     "cmd/",
-    "tests/",
     "include/",
 )
 NON_TU_PREFIXES = ("tests/guards/fixtures/", "third-party/", "build/")
@@ -161,19 +169,43 @@ def matrix_fail(message):
     raise SystemExit(f"❌ [ARCHITECTURE_GRAPH] MATRIX_SCHEMA {message}")
 
 
+def _infra_component(parts):
+    if len(parts) < 2:
+        return "infra"
+    if parts[1] in INFRA_SUBDIRS and len(parts) > 2:
+        return "edge_infra" if parts[2] == "edge_infra_storage" else parts[2]
+    return "edge_infra" if parts[1] == "core" else parts[1]
+
+
 def classify_path(rel):
     parts = rel.split("/")
     top = parts[0] if parts else ""
     if top == "foundation":
         return "foundation", "FOUNDATION"
+    # Legacy layout names remain classifiable so the guard's own refutation
+    # fixtures keep exercising the same rule families on their own trees.
     if top == "modules" and len(parts) > 1:
         return "modules", parts[1]
     if top == "adapters" and len(parts) > 1:
-        return "adapters", ADAPTER_ALIAS.get(parts[1], parts[1])
+        return "adapters", parts[1]
     if top == "cmd":
         return "cmd", "cmd"
+    if top == "include":
+        return "root", "ROOT"
+    if top == "domain" and len(parts) > 1:
+        return "domain", parts[1]
+    if top == "components" and len(parts) > 1:
+        if parts[1] == "data_plane" and len(parts) > 2:
+            return "components", parts[2]
+        return "components", parts[1]
+    if top == "infra":
+        return "infra", _infra_component(parts)
+    if top == "targets" and len(parts) > 1:
+        return "targets", parts[1]
     if top == "tests":
         return "tests", "tests"
+    if top == "sdk":
+        return "root", "ROOT"
     if top == "include":
         return "root", "ROOT"
     if rel == "CMakeLists.txt":
@@ -197,7 +229,7 @@ def walk_files(root, bases, suffixes, cmake=False):
         start = os.path.join(root, base)
         if not os.path.isdir(start):
             continue
-        for dirpath, dirnames, filenames in os.walk(start):
+        for dirpath, dirnames, filenames in os.walk(start, followlinks=True):
             rel_dir = os.path.relpath(dirpath, root).replace("\\", "/")
             dirnames[:] = [d for d in dirnames if not prune_dir(rel_dir, d)]
             for name in filenames:
@@ -834,9 +866,18 @@ def parse_cmake(root):
 
 def build_include_roots(root):
     roots = [
-        ("include", ("root", "ROOT")),
+        ("sdk/c/include", ("root", "ROOT")),
         ("foundation/include", ("foundation", "FOUNDATION")),
     ]
+    for base, layer in (("components", "components"), ("domain", "domain")):
+        directory = os.path.join(root, base)
+        if not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            rel = f"{base}/{name}/include"
+            if os.path.isdir(os.path.join(root, rel)):
+                roots.append((rel, (layer, name)))
+    # Legacy fixture trees keep using modules/adapters/include.
     for base, layer in (("modules", "modules"), ("adapters", "adapters")):
         directory = os.path.join(root, base)
         if not os.path.isdir(directory):
@@ -844,11 +885,16 @@ def build_include_roots(root):
         for name in sorted(os.listdir(directory)):
             rel = f"{base}/{name}/include"
             if os.path.isdir(os.path.join(root, rel)):
-                component = (
-                    ADAPTER_ALIAS.get(name, name) if base == "adapters" else name
-                )
-                roots.append((rel, (layer, component)))
-    return roots
+                roots.append((rel, (layer, name)))
+    infra = os.path.join(root, "infra")
+    if os.path.isdir(infra):
+        for dirpath, _dirnames, _filenames in os.walk(infra):
+            if os.path.basename(dirpath) != "include":
+                continue
+            rel = os.path.relpath(dirpath, root).replace("\\", "/")
+            layer, component = classify_path(rel)
+            roots.append((rel, (layer, component)))
+    return sorted(set(roots))
 
 
 def build_header_owners(root):
@@ -863,16 +909,28 @@ def build_header_owners(root):
 
 def own_include_roots(layer, component, source_rel):
     paths = []
-    if layer == "modules":
-        paths.append(f"modules/{component}/include")
-    elif layer == "adapters":
+    if layer == "components":
+        paths.append(f"components/{component}/include")
+    elif layer == "domain":
+        paths.append(f"domain/{component}/include")
+    elif layer == "infra":
+        parts = source_rel.split("/")
+        if len(parts) > 2 and parts[1] in INFRA_SUBDIRS:
+            paths.append(f"infra/{parts[1]}/{parts[2]}/include")
+        elif len(parts) > 1:
+            paths.append(f"infra/{parts[1]}/include")
+    elif layer == "targets":
         parts = source_rel.split("/")
         if len(parts) > 1:
-            paths.append(f"adapters/{parts[1]}/include")
-        paths.append(f"modules/{component}/include")
+            paths.append(f"targets/{parts[1]}/include")
+            paths.append(f"targets/{parts[1]}/app")
+            paths.append(f"targets/{parts[1]}/mappings")
+    elif layer in ("modules", "adapters"):
+        paths.append(f"{layer}/{component}/include")
     elif layer == "foundation":
         paths.append("foundation/include")
     elif layer == "root":
+        paths.append("sdk/c/include")
         paths.append("include")
     return [path for path in paths if os.path.isdir(os.path.join(ROOT, path))]
 
@@ -888,7 +946,8 @@ def owner_of_include(include, source_rel, layer, component, quote):
             target = classify_path(rel)
             if target[0] is not None:
                 return target
-    for prefix in ("include/", "foundation/", "modules/", "adapters/"):
+    for prefix in ("sdk/", "foundation/", "domain/", "components/", "infra/", "targets/",
+                   "modules/", "adapters/", "include/"):
         if include_path.startswith(prefix):
             return classify_path(include_path)
     for include_root in own_include_roots(layer, component, source_rel):
@@ -1276,11 +1335,11 @@ def allowed_edge(matrix, kind, src_layer, src_comp, dst_layer, dst_comp):
     for entry in matrix.get("allowed_layer_edges", []):
         if entry["from_layer"] != src_layer or entry["to_layer"] != dst_layer:
             continue
-        if src_layer == "modules" and dst_layer == "modules":
+        if src_layer in ("components", "infra") and src_layer == dst_layer:
             for pair in matrix.get("allowed_component_edges", []):
                 if (
-                    pair.get("from_layer", "modules") == "modules"
-                    and pair.get("to_layer", "modules") == "modules"
+                    pair.get("from_layer", src_layer) == src_layer
+                    and pair.get("to_layer", dst_layer) == dst_layer
                     and pair.get("from_component") == src_comp
                     and pair.get("to_component") == dst_comp
                     and kind in pair["kinds"]
@@ -1528,7 +1587,7 @@ def main():
     )
     args = parser.parse_args()
 
-    ROOT = os.path.abspath(args.root)
+    ROOT = os.path.realpath(os.path.abspath(args.root))
     matrix_path = args.matrix or os.path.join(
         ROOT, "ci", "baseline", "architecture_graph.json"
     )

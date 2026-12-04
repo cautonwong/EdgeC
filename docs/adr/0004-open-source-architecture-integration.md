@@ -19,7 +19,7 @@ EdgeOS / EdgeC 作为工业级边缘操作系统，已具备物理影子总线�
 
 ### 2.1 open62541 (C99 原生工业级 OPC UA 引擎)
 * **借鉴对象**：[open62541/open62541](https://github.com/open62541/open62541)
-* **应用场景**：`modules/edge_io/src/engines/opcua_engine.c` 及工业主站对接。
+* **应用场景**：`components/edge_io/src/engines/opcua_engine.c` 及工业主站对接。
 * **架构方案**：
   1. 将 open62541 作为 C99 纯标准库写入依赖层（`.local/` 与 CMake 联合构建）。
   2. 将 OPC UA VariableNode 的指针直接绑定至 DataHub `edge_lookup_tag()` 得到的物理内存偏移量，消除二次拷贝。（设计态）
@@ -37,7 +37,7 @@ EdgeOS / EdgeC 作为工业级边缘操作系统，已具备物理影子总线�
 * **借鉴对象**：[Cilium](https://github.com/cilium/cilium) & [Falco](https://github.com/falcosecurity/falco)
 * **应用场景**：高频网络包采样、ADC/串口硬件中断的高频数据采集。
 * **架构方案**：
-  1. 在 `modules/edge_io/src/ebpf/` 下提供内核级 `bpf_ringbuf` 采样程序。
+  1. 在 `components/edge_io/src/ebpf/` 下提供内核级 `bpf_ringbuf` 采样程序。
   2. 采用共享内存映射机制，数据从内核态直接注入 DataHub 物理矩阵，避免频繁 Syscall 上下文切换。
   3. 在内核版本低于 5.8 或 Zephyr 嵌入式环境下，平滑降级至 `libuv` 异步 IO 机制。
 

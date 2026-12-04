@@ -56,10 +56,10 @@ WebUI 现在能看快照，看不到动态。前端实时通道的代码已经�
 | 前端实时 store | 已有，topic 为 alarm/task/config-transaction/telemetry，seq 断档触发 resync | `web/core/src/app/stores/live.ts` |
 | 启动时机 | `AppShell` 挂载即 `live.start()`，注释说「已登录才建立」，代码没有判断 | `web/core/src/app/layouts/AppShell.vue:44-48` |
 | 服务端推送 | 没有。`rest_server.c` 无 WebSocket、无 `text/event-stream` | 全文件检索 |
-| 快照接口 | 有单点最新值 `/api/v1/data/latest/<tag>` | `adapters/rest_api/src/rest_server.c:921` |
-| DCU 抄表 | 轮询器与最新值表已就绪 | `cmd/dcu/dcu_poller.c`、`cmd/dcu/dcu_storage.c:51`（`dcu_telemetry_latest`） |
+| 快照接口 | 有单点最新值 `/api/v1/data/latest/<tag>` | `infra/uds_rpc/src/rest_server.c:921` |
+| DCU 抄表 | 轮询器与最新值表已就绪 | `targets/dcu/app/dcu_poller.c`、`targets/dcu/app/dcu_storage.c:51`（`dcu_telemetry_latest`） |
 | DCU 页面 | 只有电表档案页，取 `/api/v1/dcu/meters` | `web/products/dcu/pages/MetersView.vue:31` |
-| 该路由的服务端实现 | 不存在，只有 mock 有 | `web/mock-server/server.mjs:1461`；`adapters/rest_api` 无此路由 |
+| 该路由的服务端实现 | 不存在，只有 mock 有 | `web/mock-server/server.mjs:1461`；`infra/uds_rpc` 无此路由 |
 | 可视化积木 | 以热力图、拓扑、报文抓包命名的组件已有 | `web/core/src/modules/devices/ChannelTopologyHeatmap.vue`、`web/core/src/modules/dcu/PacketCapture.vue` |
 | 设计意图 | 明确弃短轮询，走 WebSocket 或 SSE | `docs/design/edgeos_web_ui_ux_masterplan.md:87` |
 
@@ -96,7 +96,7 @@ WebUI 现在能看快照，看不到动态。前端实时通道的代码已经�
 DataHub / dcu_poller ──publish──> live_feed 适配器（SSE）──> 浏览器 EventSource
         ▲                                   ▲
         │ 快照 GET /api/v1/dcu/polling/state │ 配置与限流
-   产品装配（cmd/dcu）                       组合根
+   产品装配（targets/dcu/app）                       组合根
 ```
 
 新组件 `adapters/live_feed`，端口放在 `foundation/include/live_feed_ports.h`，消费者定义：
@@ -146,7 +146,7 @@ int live_feed_publish(live_feed_t *feed, const char *topic, const char *json, si
 | 对外 Grafana 大屏与历史 | 不保留历史 | 需要 | 不需要 |
 | 定位一次慢抄表落在哪一段 | 只能看结果 | 只能看分布 | 需要时才有用 |
 
-仓库现状：ADR-0001 已批准，指标通道 API 已实现（`modules/edge_core/include/edge_metrics.h`，DataHub 已注册 12001 到 12004，见 `modules/edge_core/src/datahub_shm.c:180`），但**没有消费端**：没有任何地方读 `PIPEMSG_TYPE_METRIC`，也没有 `/metrics` 或 `/api/v1/system/metrics` 的处理器。`MetricsMatrix.vue` 只写了端点标签，没有取数逻辑。链路追踪全仓没有实现。
+仓库现状：ADR-0001 已批准，指标通道 API 已实现（`components/edge_core/include/edge_metrics.h`，DataHub 已注册 12001 到 12004，见 `components/edge_core/src/datahub_shm.c:180`），但**没有消费端**：没有任何地方读 `PIPEMSG_TYPE_METRIC`，也没有 `/metrics` 或 `/api/v1/system/metrics` 的处理器。`MetricsMatrix.vue` 只写了端点标签，没有取数逻辑。链路追踪全仓没有实现。
 
 结论：
 
@@ -313,11 +313,11 @@ int live_feed_publish(live_feed_t *feed, const char *topic, const char *json, si
 
 - `web/core/src/sdk/live.ts`、`web/core/src/app/stores/live.ts`（前端实时契约）
 - `docs/design/edgeos_web_ui_ux_masterplan.md`（§3 可视化与 §4.1 流式渲染）
-- `adapters/rest_api/src/rest_server.c`（REST 路由与限制）
-- `cmd/dcu/dcu_poller.c`、`cmd/dcu/dcu_storage.c`（抄表与最新值表）
+- `infra/uds_rpc/src/rest_server.c`（REST 路由与限制）
+- `targets/dcu/app/dcu_poller.c`、`targets/dcu/app/dcu_storage.c`（抄表与最新值表）
 - `web/products/dcu/product.yaml`、`web/products/dcu/pages/MetersView.vue`（产品前端装配）
 - `docs/adr/0001-observability-metrics-channel.md`（指标通道 ADR）
-- `modules/edge_core/include/edge_metrics.h`（指标注册与上报 API）
+- `components/edge_core/include/edge_metrics.h`（指标注册与上报 API）
 
 ## Appendix B. Prototype evidence
 

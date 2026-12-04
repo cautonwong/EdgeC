@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file crypto_backend_test_support.c
  * @brief Test-side AES-256-GCM implementation of the edge_crypto port.
@@ -68,4 +74,5 @@ int test_crypto_install_device_key(char *path, size_t cap) {
     close(fd);
     if (n != (ssize_t)sizeof(key)) return -1;
     return setenv("EDGEC_DEVICE_KEY_PATH", path, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 }

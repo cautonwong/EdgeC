@@ -15,7 +15,7 @@ import sys
 from c_source_scan import SHARED_PRUNE_DIRS
 
 COMPONENTS = {
-    "edge_stream": {"datahub.h", "datahub_router.h"},
+    "stream_ring": {"datahub.h", "datahub_router.h"},
     "edge_mgmt": {"datahub.h", "datahub_router.h"},
     "edge_mcp": {"datahub.h", "datahub_router.h"},
 }
@@ -23,10 +23,10 @@ COMPONENTS = {
 SYSTEM_HEADERS = {"autoconf.h", "wasm_export.h"}
 
 FILE_FORBIDDEN = {
-    "modules/edge_io/src/protocol_bridge.c": {"datahub.h"},
-    "modules/edge_io/include/protocol_bridge.h": {"datahub.h"},
-    "modules/edge_mcp/src/edge_mcp_dispatcher.c": {"datahub.h"},
-    "modules/edge_mcp/include/edgeos/edge_mcp_dispatcher.h": {"datahub.h"},
+    "components/edge_io/src/protocol_bridge.c": {"datahub.h"},
+    "components/edge_io/include/protocol_bridge.h": {"datahub.h"},
+    "components/edge_mcp/src/edge_mcp_dispatcher.c": {"datahub.h"},
+    "components/edge_mcp/include/edgeos/edge_mcp_dispatcher.h": {"datahub.h"},
 }
 BASELINE = os.path.join("ci", "baseline", "component_boundary.txt")
 MATRIX = os.path.join("ci", "baseline", "architecture_graph.json")
@@ -57,15 +57,22 @@ def load_rules(root):
 
 def header_owners(root):
     owners = {}
-    modules = os.path.join(root, "modules")
-    for module in os.listdir(modules) if os.path.isdir(modules) else []:
-        include = os.path.join(modules, module, "include")
-        for dirpath, dirnames, filenames in os.walk(include):
+    for base in ("modules", "components", "domain", "infra"):
+        directory = os.path.join(root, base)
+        if not os.path.isdir(directory):
+            continue
+        for dirpath, dirnames, filenames in os.walk(directory):
             dirnames[:] = [d for d in dirnames if d not in SHARED_PRUNE_DIRS]
+            if os.path.basename(dirpath) != "include":
+                continue
+            rel = os.path.relpath(dirpath, root).replace("\\", "/").split("/")
+            owner = rel[2] if len(rel) > 2 and rel[1] == "data_plane" else rel[1]
+            if rel[1] in ("drivers", "storage") and len(rel) > 2:
+                owner = "edge_infra" if rel[2] == "edge_infra_storage" else rel[2]
             for name in filenames:
                 if name.endswith(".h"):
-                    owners.setdefault(name, module)
-    shared = os.path.join(root, "include")
+                    owners.setdefault(name, owner)
+    shared = os.path.join(root, "sdk", "c", "include")
     for dirpath, dirnames, filenames in os.walk(shared):
         dirnames[:] = [d for d in dirnames if d not in SHARED_PRUNE_DIRS]
         for name in filenames:
@@ -102,8 +109,13 @@ def scan(root):
     pinned = set()
 
     for component, forbidden in components.items():
-        base = os.path.join(root, "modules", component)
-        if not os.path.isdir(base):
+        candidates = (
+            os.path.join(root, "components", component),
+            os.path.join(root, "components", "data_plane", component),
+            os.path.join(root, "modules", component),
+        )
+        base = next((path for path in candidates if os.path.isdir(path)), None)
+        if base is None:
             continue
         for dirpath, dirnames, filenames in os.walk(base):
             dirnames[:] = [d for d in dirnames if d not in ({".git", "build"} | SHARED_PRUNE_DIRS)]
@@ -120,8 +132,9 @@ def scan(root):
                     header = os.path.basename(include)
                     if header in SYSTEM_HEADERS or "/" in include:
                         continue
-                    if include.startswith("modules/"):
-                        owner = include.split("/")[1]
+                    if include.startswith(("modules/", "components/", "infra/", "domain/")):
+                        parts = include.split("/")
+                        owner = parts[2] if parts[1] == "data_plane" else parts[1]
                     else:
                         owner = owners.get(header)
                     if owner is None:

@@ -16,14 +16,14 @@ import sys
 
 from c_source_scan import SHARED_PRUNE_DIRS
 
-TARGETS = ("modules/edge_app_host", "cmd/app-host", "sdk/c")
-DEGRADED_TARGETS = ("modules/edge_app_host", "cmd/app-host", "cmd/edgeos-launcher", "sdk/c")
+TARGETS = ("components/edge_app_host", "targets/app-host", "sdk/c")
+DEGRADED_TARGETS = ("components/edge_app_host", "targets/app-host", "targets/edgeos-launcher", "sdk/c")
 FORBIDDEN = re.compile(
     r"\b(?:execv|execve|execvp|execl|execle|execlp|execveat|posix_spawn|system|popen)\s*\("
 )
 DEGRADED_ESCAPE = re.compile(r"EDGEC_APP_HOST_ALLOW_DEGRADED")
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
-LAUNCHER_DIR = os.path.join("cmd", "edgeos-launcher")
+LAUNCHER_DIR = os.path.join("targets", "edgeos-launcher")
 ROOT_MOUNT = re.compile(r'mount\s*\(\s*NULL\s*,\s*"/"\s*,[^)]*\)')
 
 

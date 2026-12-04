@@ -10,7 +10,7 @@
 ## 1. Phased Roadmap
 
 1. **Phase 1: SQLite Service Production WAL & Security PRAGMAs Hardening**:
-   - Update `modules/edge_core/src/sqlite_service.c` to enforce `PRAGMA journal_mode = WAL;`, `PRAGMA synchronous = NORMAL;`, `PRAGMA temp_store = MEMORY;`.
+   - Update `components/edge_core/src/sqlite_service.c` to enforce `PRAGMA journal_mode = WAL;`, `PRAGMA synchronous = NORMAL;`, `PRAGMA temp_store = MEMORY;`.
 2. **Phase 2: Crash-Resilient Disk-Backed WAL Buffer (`resilient_buffer.c`)**:
    - Add disk persistence file (`resilient_buffer.wal`) and header CRC32 check on initialization to recover offline telemetry after crash.
 3. **Phase 3: Zero-Copy SHM Guard Page Protection (`shmring.c`)**:
