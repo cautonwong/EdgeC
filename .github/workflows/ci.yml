@@ -369,34 +369,45 @@ jobs:
   # 之前这套用例合进了平台仓库但 CI 里没人跑 —— 等于没有结论。
   # ==========================================
   webui-acceptance:
-    name: WebUI Acceptance (test-platform)
+    name: WebUI Acceptance (real edge-webd + real products)
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
+          submodules: recursive
           fetch-depth: 0
+
+      - name: Setup Go 1.24
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.24'
+          cache-dependency-path: go/go.sum
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: 'web/package-lock.json'
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      # Registry 生成用 tooling/cli.mjs，它依赖 js-yaml（来自 core/products 的 workspace 依赖，
-      # 靠 node_modules 提升拿到）。没装依赖时 node 直接 "Cannot find package 'js-yaml'"，
-      # 第一次跑这个作业就是这么红的。--ignore-scripts 避免顺带跑 playwright 的浏览器下载。
-      - name: Install web deps (registry tooling)
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libssl-dev
+          python3 -m pip install --quiet "pyyaml>=6.0"
+
+      - name: Install web deps, build WebUI and Playwright browsers
         run: |
           cd web
-          npm ci --ignore-scripts --no-audit --no-fund
-
-      - name: Install platform runtime deps
-        run: python3 -m pip install --quiet "pytest>=8.0" "pyyaml>=6.0"
+          npm ci --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps chromium
 
       - name: Clone test-platform at pinned commit
         run: |
@@ -406,6 +417,12 @@ jobs:
           git -C "$TP" checkout --quiet "$SHA"
           echo "TESTPLATFORM=$TP" >> "$GITHUB_ENV"
           echo "平台版本: $(git -C "$TP" rev-parse --short HEAD)（锁定 ${SHA:0:8}）"
+
+      - name: Build real product binaries
+        run: |
+          mkdir build && cd build
+          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Release
+          cmake --build . --target iems dcu appctl -j"$(nproc)"
 
       # 红了必须能回答"哪条用例、为什么"：失败行同时变成 GitHub annotation
       # （check-run annotations 走 API 可读，日志走 blob 存储不一定取得到）。
@@ -431,6 +448,7 @@ jobs:
           path: |
             reports/acceptance/webui/
             webui-acceptance.log
+            web/playwright-report/
           retention-days: 14
 
   # ==========================================

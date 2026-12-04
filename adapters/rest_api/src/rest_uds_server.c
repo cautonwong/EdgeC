@@ -1,34 +1,36 @@
 /**
  * @file rest_uds_server.c
- * @brief Local management channel over a unix socket, routed through rest_dispatch_ex.
+ * @brief HTTP/1.1 management plane over AF_UNIX SOCK_STREAM, with the
+ *        canonical JSON envelope and SO_PEERCRED gating.
  */
 
 #define _GNU_SOURCE
 
 #include "rest_uds_server.h"
 
+#include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
+#include <cjson/cJSON.h>
 #include <uv.h>
 
 #include "edge_log.h"
-#include "rest_server.h"
+#include "rest_internal.h"
 
 typedef struct uds_client_s {
     uv_pipe_t handle;
     uv_write_t write;
     rest_uds_server_t *server;
     struct uds_client_s *next;
-    uint8_t *frame;
-    size_t frame_len;
-    size_t frame_cap;
-    uint8_t *out;
+    char *in;
+    size_t in_len;
+    size_t in_cap;
+    char *out;
     int responded;
     int closing;
 } uds_client_t;
@@ -36,30 +38,44 @@ typedef struct uds_client_s {
 struct rest_uds_server_s {
     uv_pipe_t handle;
     service_t *svc;
-    char path[128];
+    char product[32];
+    char path[108];
     uds_client_t *clients;
     int pending_closes;
     bool stopping;
 };
 
-static uint32_t read_u32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static void write_u32(uint8_t *p, uint32_t value) {
-    p[0] = (uint8_t)(value & 0xffu);
-    p[1] = (uint8_t)((value >> 8) & 0xffu);
-    p[2] = (uint8_t)((value >> 16) & 0xffu);
-    p[3] = (uint8_t)((value >> 24) & 0xffu);
+static int uid_in_list(uid_t uid, const char *list) {
+    if (!list) return 0;
+    while (*list) {
+        while (*list == ',' || isspace((unsigned char)*list)) list++;
+        if (!*list) break;
+        char *end = NULL;
+        long value = strtol(list, &end, 10);
+        if (end != list && value >= 0 && (uid_t)value == uid) return 1;
+        list = (end != list) ? end : list + 1;
+        while (*list && *list != ',') list++;
+    }
+    return 0;
 }
 
 static int uid_allowed(uid_t uid) {
-    if (uid == 0 || uid == geteuid()) return 1;
-    const char *extra = getenv("EDGEC_APPCTL_ALLOW_UID");
-    if (!extra || !extra[0]) return 0;
-    char *end = NULL;
-    long value = strtol(extra, &end, 10);
-    return end && *end == '\0' && value >= 0 && (uid_t)value == uid;
+    if (uid == geteuid()) return 1;
+    return uid_in_list(uid, getenv("EDGE_ALLOWED_PEER_UIDS"));
+}
+
+static const char *http_reason(int status) {
+    switch (status) {
+        case 200: return "OK";
+        case 400: return "Bad Request";
+        case 401: return "Unauthorized";
+        case 403: return "Forbidden";
+        case 404: return "Not Found";
+        case 405: return "Method Not Allowed";
+        case 413: return "Payload Too Large";
+        case 500: return "Internal Server Error";
+        default: return "OK";
+    }
 }
 
 static void on_client_close(uv_handle_t *handle) {
@@ -70,7 +86,7 @@ static void on_client_close(uv_handle_t *handle) {
         while (*slot && *slot != client) slot = &(*slot)->next;
         if (*slot == client) *slot = client->next;
     }
-    free(client->frame);
+    free(client->in);
     free(client->out);
     free(client);
     if (!srv) return;
@@ -93,22 +109,16 @@ static void client_close(uds_client_t *client) {
     uv_close((uv_handle_t *)&client->handle, on_client_close);
 }
 
-static int frame_reserve(uds_client_t *client, size_t extra) {
-    if (extra > REST_UDS_MAX_FRAME || client->frame_len > REST_UDS_MAX_FRAME - extra) return -1;
-    size_t need = client->frame_len + extra;
-    if (need <= client->frame_cap) return 0;
-    size_t cap = client->frame_cap ? client->frame_cap : 4096;
-    while (cap < need) {
-        if (cap > REST_UDS_MAX_FRAME / 2) {
-            cap = REST_UDS_MAX_FRAME;
-            break;
-        }
-        cap *= 2;
-    }
-    uint8_t *grown = realloc(client->frame, cap);
+static int input_reserve(uds_client_t *client, size_t extra) {
+    if (extra > REST_UDS_MAX_HEADER + REST_UDS_MAX_BODY) return -1;
+    size_t need = client->in_len + extra + 1;
+    if (need <= client->in_cap) return 0;
+    size_t cap = client->in_cap ? client->in_cap : 4096;
+    while (cap < need) cap *= 2;
+    char *grown = realloc(client->in, cap);
     if (!grown) return -1;
-    client->frame = grown;
-    client->frame_cap = cap;
+    client->in = grown;
+    client->in_cap = cap;
     return 0;
 }
 
@@ -117,94 +127,278 @@ static void on_write(uv_write_t *req, int status) {
     client_close((uds_client_t *)req->handle->data);
 }
 
-static void respond_error(uds_client_t *client, int status, const char *reason) {
-    char body[160];
-    int n = snprintf(body, sizeof(body), "{\"status\":\"error\",\"reason\":\"%s\"}", reason);
-    size_t body_len = n > 0 ? (size_t)n : 0;
-    client->out = malloc(12 + body_len);
+static void send_response(uds_client_t *client, int status, const char *body) {
+    if (client->responded) return;
+    client->responded = 1;
+    uv_read_stop((uv_stream_t *)&client->handle);
+
+    size_t body_len = body ? strlen(body) : 0;
+    int header_len = snprintf(NULL, 0,
+                              "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n"
+                              "Content-Length: %zu\r\nConnection: close\r\n\r\n",
+                              status, http_reason(status), body_len);
+    if (header_len < 0) {
+        client_close(client);
+        return;
+    }
+    client->out = malloc((size_t)header_len + body_len + 1);
     if (!client->out) {
         client_close(client);
         return;
     }
-    memcpy(client->out, REST_UDS_MAGIC, 4);
-    write_u32(client->out + 4, (uint32_t)status);
-    write_u32(client->out + 8, (uint32_t)body_len);
-    memcpy(client->out + 12, body, body_len);
-    client->responded = 1;
-    uv_read_stop((uv_stream_t *)&client->handle);
-    uv_buf_t buf = uv_buf_init((char *)client->out, (unsigned)(12 + body_len));
-    uv_write(&client->write, (uv_stream_t *)&client->handle, &buf, 1, on_write);
+    snprintf(client->out, (size_t)header_len + 1,
+             "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n"
+             "Content-Length: %zu\r\nConnection: close\r\n\r\n",
+             status, http_reason(status), body_len);
+    size_t header_size = (size_t)header_len;
+    if (body_len) memcpy(client->out + header_size, body, body_len);
+    client->out[header_size + body_len] = '\0';
+
+    uv_buf_t buf = uv_buf_init(client->out, (unsigned)(header_size + body_len));
+    if (uv_write(&client->write, (uv_stream_t *)&client->handle, &buf, 1, on_write) != 0) {
+        client_close(client);
+    }
 }
 
-static void handle_frame(uds_client_t *client, rest_uds_server_t *srv) {
-    if (client->frame_len < 16) return;
-    if (memcmp(client->frame, REST_UDS_MAGIC, 4) != 0) {
+/* Handler JSON errors are shaped {"status":"error","reason":"..."} or
+ * {"error":"..."}; convert them to the canonical error envelope. */
+static char *upper_snake(const char *text) {
+    char *out = malloc(96);
+    if (!out) return NULL;
+    size_t n = 0;
+    int underscore = 0;
+    for (const char *p = text; *p && n < 95; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (isalnum(c)) {
+            out[n++] = (char)toupper(c);
+            underscore = 0;
+        } else if (!underscore && n > 0) {
+            out[n++] = '_';
+            underscore = 1;
+        }
+    }
+    while (n > 0 && out[n - 1] == '_') n--;
+    out[n] = '\0';
+    return n ? out : NULL;
+}
+
+static const char *json_string(cJSON *root, const char *key) {
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(root, key);
+    return cJSON_IsString(item) && item->valuestring ? item->valuestring : NULL;
+}
+
+static int error_status_for(const char *code) {
+    if (!code) return 400;
+    if (strstr(code, "NOT_FOUND")) return 404;
+    if (strstr(code, "METHOD_NOT_ALLOWED")) return 405;
+    return 400;
+}
+
+static void handle_request(uds_client_t *client, const char *method, const char *path,
+                           const char *body, const char *request_id) {
+    int status = 200;
+    char *response = rest_dispatch_product(client->server->svc, client->server->product, method,
+                                           path, body ? body : "", &status);
+    if (!response) {
+        send_response(client, 500,
+                      "{\"code\":\"INTERNAL_ERROR\",\"message\":\"no_response\",\"details\":null}");
+        return;
+    }
+
+    cJSON *parsed = cJSON_Parse(response);
+    int envelope_status = status;
+    const char *code = NULL;
+    const char *message = NULL;
+    int is_error = 0;
+    if (parsed && cJSON_IsObject(parsed)) {
+        const char *state = json_string(parsed, "status");
+        const char *error = json_string(parsed, "error");
+        const char *code_field = json_string(parsed, "code");
+        const char *reason = json_string(parsed, "reason");
+        const char *detail = json_string(parsed, "detail");
+        if ((state && strcmp(state, "error") == 0) || error) {
+            is_error = 1;
+            code = code_field ? code_field : (reason ? reason : (error ? error : "request_failed"));
+            message = reason ? reason : (detail ? detail : (error ? error : "request failed"));
+        }
+    } else if (status >= 400) {
+        is_error = 1;
+        code = "http_error";
+        message = "request failed";
+    }
+
+    cJSON *out = cJSON_CreateObject();
+    if (!out) {
+        free(response);
+        cJSON_Delete(parsed);
         client_close(client);
         return;
     }
-    uint32_t method_len = read_u32(client->frame + 4);
-    uint32_t path_len = read_u32(client->frame + 8);
-    uint32_t body_len = read_u32(client->frame + 12);
+    cJSON_AddStringToObject(out, "request_id", request_id);
+    if (is_error) {
+        char *snake = upper_snake(code);
+        cJSON_AddStringToObject(out, "code", snake ? snake : "REQUEST_FAILED");
+        cJSON_AddStringToObject(out, "message", message ? message : "request failed");
+        cJSON_AddNullToObject(out, "details");
+        free(snake);
+        if (envelope_status < 400) envelope_status = error_status_for(code);
+    } else if (parsed) {
+        cJSON_AddItemToObject(out, "data", parsed);
+        parsed = NULL;
+    } else {
+        cJSON_AddStringToObject(out, "data", response);
+    }
+    char *envelope = cJSON_PrintUnformatted(out);
+    cJSON_Delete(out);
+    cJSON_Delete(parsed);
+    free(response);
+    send_response(client, envelope_status, envelope ? envelope : "{}");
+    free(envelope);
+}
+
+static int header_value(const char *headers, const char *name, char *out, size_t out_size) {
+    size_t name_len = strlen(name);
+    const char *line = headers;
+    while (*line) {
+        const char *eol = strstr(line, "\r\n");
+        size_t len = eol ? (size_t)(eol - line) : strlen(line);
+        if (len > name_len && strncasecmp(line, name, name_len) == 0 && line[name_len] == ':') {
+            const char *value = line + name_len + 1;
+            while (*value == ' ' || *value == '\t') value++;
+            size_t value_len = (size_t)(line + len - value);
+            while (value_len > 0 && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t')) {
+                value_len--;
+            }
+            if (value_len >= out_size) value_len = out_size - 1;
+            memcpy(out, value, value_len);
+            out[value_len] = '\0';
+            return 1;
+        }
+        if (!eol) break;
+        line = eol + 2;
+    }
+    return 0;
+}
+
+static void process_input(uds_client_t *client) {
+    if (client->responded) return;
+    if (!client->in) return;
+    char *header_end = strstr(client->in, "\r\n\r\n");
+    if (!header_end) {
+        if (client->in_len > REST_UDS_MAX_HEADER) {
+            send_response(client, 400,
+                          "{\"code\":\"HEADER_TOO_LARGE\",\"message\":\"header too large\","
+                          "\"details\":null,\"request_id\":\"\"}");
+        }
+        return;
+    }
+    size_t header_bytes = (size_t)(header_end - client->in) + 4;
+
+    char *space1 = strchr(client->in, ' ');
+    char *space2 = space1 ? strchr(space1 + 1, ' ') : NULL;
+    if (!space1 || !space2 || space2 > header_end) {
+        send_response(client, 400,
+                      "{\"code\":\"BAD_REQUEST\",\"message\":\"malformed request line\","
+                      "\"details\":null,\"request_id\":\"\"}");
+        return;
+    }
+    size_t method_len = (size_t)(space1 - client->in);
+    size_t path_len = (size_t)(space2 - space1 - 1);
     if (method_len == 0 || method_len >= REST_UDS_MAX_METHOD || path_len == 0 ||
-        path_len >= REST_UDS_MAX_PATH || body_len > REST_UDS_MAX_BODY) {
-        respond_error(client, 400, "bad_frame");
-        return;
-    }
-    size_t total = 16 + (size_t)method_len + path_len + body_len;
-    if (client->frame_len < total) return;
-    if (client->frame_len > total) {
-        respond_error(client, 400, "trailing_data");
+        path_len >= REST_UDS_MAX_PATH) {
+        send_response(client, 400,
+                      "{\"code\":\"BAD_REQUEST\",\"message\":\"invalid method or path\","
+                      "\"details\":null,\"request_id\":\"\"}");
         return;
     }
 
-    char *method = malloc((size_t)method_len + 1);
-    char *path = malloc((size_t)path_len + 1);
-    char *body = body_len ? malloc((size_t)body_len + 1) : NULL;
-    if (!method || !path || (body_len && !body)) {
-        free(method);
-        free(path);
-        free(body);
-        respond_error(client, 500, "out_of_memory");
+    size_t content_length = 0;
+    char length_text[32];
+    /* header_value scans from the start of the request; recompute cleanly below. */
+    char *request_line_end = strstr(client->in, "\r\n");
+    const char *headers = request_line_end ? request_line_end + 2 : NULL;
+    if (!headers) {
+        send_response(client, 400,
+                      "{\"code\":\"BAD_REQUEST\",\"message\":\"malformed header\","
+                      "\"details\":null,\"request_id\":\"\"}");
         return;
     }
-    const uint8_t *cursor = client->frame + 16;
-    memcpy(method, cursor, method_len);
+    char *header_copy = strndup(headers, header_bytes - (size_t)(headers - client->in));
+    if (!header_copy) {
+        client_close(client);
+        return;
+    }
+    header_copy[header_bytes - (size_t)(headers - client->in)] = '\0';
+    if (header_value(header_copy, "Content-Length", length_text, sizeof(length_text))) {
+        char *end = NULL;
+        unsigned long long parsed_len = strtoull(length_text, &end, 10);
+        if (!end || *end != '\0') {
+            free(header_copy);
+            send_response(client, 400,
+                          "{\"code\":\"BAD_REQUEST\",\"message\":\"invalid content length\","
+                          "\"details\":null,\"request_id\":\"\"}");
+            return;
+        }
+        content_length = (size_t)parsed_len;
+    }
+    char transfer[16];
+    int has_transfer = header_value(header_copy, "Transfer-Encoding", transfer, sizeof(transfer));
+    free(header_copy);
+    if (has_transfer) {
+        send_response(client, 400,
+                      "{\"code\":\"BAD_REQUEST\",\"message\":\"transfer encoding unsupported\","
+                      "\"details\":null,\"request_id\":\"\"}");
+        return;
+    }
+    if (content_length > REST_UDS_MAX_BODY) {
+        send_response(client, 413,
+                      "{\"code\":\"BODY_TOO_LARGE\",\"message\":\"body too large\","
+                      "\"details\":null,\"request_id\":\"\"}");
+        return;
+    }
+    if (client->in_len < header_bytes + content_length) return;
+
+    char method[REST_UDS_MAX_METHOD];
+    memcpy(method, client->in, method_len);
     method[method_len] = '\0';
-    cursor += method_len;
-    memcpy(path, cursor, path_len);
+    char *path = malloc(path_len + 1);
+    if (!path) {
+        client_close(client);
+        return;
+    }
+    memcpy(path, space1 + 1, path_len);
     path[path_len] = '\0';
-    cursor += path_len;
-    if (body_len) {
-        memcpy(body, cursor, body_len);
-        body[body_len] = '\0';
+
+    char *body = NULL;
+    if (content_length > 0) {
+        body = malloc(content_length + 1);
+        if (!body) {
+            free(path);
+            client_close(client);
+            return;
+        }
+        memcpy(body, client->in + header_bytes, content_length);
+        body[content_length] = '\0';
     }
 
-    int status = 200;
-    char *response = rest_dispatch_ex(srv->svc, method, path, body, &status);
-    free(method);
+    char request_id[REST_UDS_MAX_REQUEST_ID];
+    char header_id[128];
+    if (!header_value(client->in, "X-Request-Id", header_id, sizeof(header_id)) ||
+        !header_id[0]) {
+        snprintf(header_id, sizeof(header_id), "uds-%d-%llu", (int)getpid(),
+                 (unsigned long long)uv_now(uv_default_loop()));
+    }
+    size_t id_len = strlen(header_id);
+    if (id_len >= sizeof(request_id)) id_len = sizeof(request_id) - 1;
+    memcpy(request_id, header_id, id_len);
+    request_id[id_len] = '\0';
+    for (size_t i = 0; i < id_len; i++) {
+        if (!isprint((unsigned char)request_id[i])) request_id[i] = '_';
+    }
+
+    handle_request(client, method, path, body, request_id);
     free(path);
     free(body);
-    if (!response) {
-        respond_error(client, 500, "no_response");
-        return;
-    }
-
-    size_t response_len = strlen(response);
-    client->out = malloc(12 + response_len);
-    if (!client->out) {
-        free(response);
-        client_close(client);
-        return;
-    }
-    memcpy(client->out, REST_UDS_MAGIC, 4);
-    write_u32(client->out + 4, (uint32_t)status);
-    write_u32(client->out + 8, (uint32_t)response_len);
-    memcpy(client->out + 12, response, response_len);
-    free(response);
-    client->responded = 1;
-    uv_read_stop((uv_stream_t *)&client->handle);
-    uv_buf_t buf = uv_buf_init((char *)client->out, (unsigned)(12 + response_len));
-    uv_write(&client->write, (uv_stream_t *)&client->handle, &buf, 1, on_write);
 }
 
 static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
@@ -218,16 +412,18 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
         free(buf->base);
         return;
     }
-    if (frame_reserve(client, (size_t)nread) != 0) {
+    if (input_reserve(client, (size_t)nread) != 0) {
         free(buf->base);
-        respond_error(client, 413, "frame_too_large");
+        send_response(client, 413,
+                      "{\"code\":\"REQUEST_TOO_LARGE\",\"message\":\"request too large\","
+                      "\"details\":null,\"request_id\":\"\"}");
         return;
     }
-    memcpy(client->frame + client->frame_len, buf->base, (size_t)nread);
-    client->frame_len += (size_t)nread;
+    memcpy(client->in + client->in_len, buf->base, (size_t)nread);
+    client->in_len += (size_t)nread;
+    client->in[client->in_len] = '\0';
     free(buf->base);
-
-    handle_frame(client, client->server);
+    process_input(client);
 }
 
 static void on_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
@@ -257,46 +453,62 @@ static void on_connect(uv_stream_t *server, int status) {
     socklen_t cred_len = sizeof(cred);
     if (uv_fileno((const uv_handle_t *)&client->handle, &fd) != 0 || fd < 0 ||
         getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "appctl: peer credential unavailable, connection rejected");
+        LOG_WARN(LOG_CAT_CORE, "uds: peer credential unavailable, connection rejected");
         client_close(client);
         return;
     }
     if (!uid_allowed(cred.uid)) {
-        LOG_WARN(LOG_CAT_CORE, "appctl: uid %u is not allowed on %s", (unsigned)cred.uid, srv->path);
+        LOG_WARN(LOG_CAT_CORE, "uds: uid %u is not allowed on %s", (unsigned)cred.uid, srv->path);
         client_close(client);
         return;
     }
     uv_read_start((uv_stream_t *)&client->handle, on_alloc, on_read);
 }
 
-rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const char *path) {
-    if (!loop || !svc || !path || !path[0]) return NULL;
+static void resolve_path(const char *path, const char *product, char *out, size_t out_size) {
+    if (path && path[0]) {
+        snprintf(out, out_size, "%s", path);
+        return;
+    }
+    const char *env = getenv("EDGE_UDS_SOCK");
+    if (env && env[0]) {
+        snprintf(out, out_size, "%s", env);
+        return;
+    }
+    snprintf(out, out_size, "/run/edgec/%s.sock", (product && product[0]) ? product : "edgec");
+}
+
+rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const char *path,
+                                         const char *product) {
+    if (!loop || !svc) return NULL;
     rest_uds_server_t *srv = calloc(1, sizeof(*srv));
     if (!srv) return NULL;
-    snprintf(srv->path, sizeof(srv->path), "%s", path);
+    snprintf(srv->product, sizeof(srv->product), "%s", (product && product[0]) ? product : "edgec");
+    resolve_path(path, srv->product, srv->path, sizeof(srv->path));
     srv->svc = svc;
     uv_pipe_init(loop, &srv->handle, 0);
     srv->handle.data = srv;
 
-    unlink(path);
+    unlink(srv->path);
     /* bind() creates the socket inode with 0777 & ~umask. Set the mask first
      * so the socket is never connectable by other users, not even briefly
      * between bind and a post-bind chmod. */
     mode_t old_umask = umask(0177);
-    int rc = uv_pipe_bind(&srv->handle, path);
+    int rc = uv_pipe_bind(&srv->handle, srv->path);
     umask(old_umask);
     if (rc != 0) {
-        LOG_WARN(LOG_CAT_CORE, "appctl: bind %s failed: %s", path, uv_strerror(rc));
+        LOG_WARN(LOG_CAT_CORE, "uds: bind %s failed: %s", srv->path, uv_strerror(rc));
         uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);
         return NULL;
     }
     rc = uv_listen((uv_stream_t *)&srv->handle, 16, on_connect);
     if (rc != 0) {
-        LOG_WARN(LOG_CAT_CORE, "appctl: listen %s failed: %s", path, uv_strerror(rc));
-        unlink(path);
+        LOG_WARN(LOG_CAT_CORE, "uds: listen %s failed: %s", srv->path, uv_strerror(rc));
+        unlink(srv->path);
         uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);
         return NULL;
     }
+    rest_system_mark_start(loop);
     return srv;
 }
 

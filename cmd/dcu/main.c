@@ -18,6 +18,7 @@
 #include "dcu_heartbeat.h"
 #include "dcu_runtime_self_exit.h"
 #include "dcu_inventory.h"
+#include "dcu_management.h"
 #include "dcu_node.h"
 #include "dcu_north_adapter.h"
 #include "dcu_north_source.h"
@@ -197,8 +198,8 @@ int main(int argc, char** argv) {
     dcu_north_slave_attach(loop, hub, io_orch, g_dcu_node);
     dcu_north_cloud_attach(hub, dcu_node_get_latest_value_port(g_dcu_node));
 
-    service_t* svc = service_new(loop, hub, arbiter_ctx, NULL, NULL);
-    g_running_svc = svc;
+    service_t* svc = g_running_svc = service_new(loop, hub, arbiter_ctx, NULL, NULL);
+    if (dcu_management_boot(loop, svc, g_dcu_node) != 0) return -1;
 
     // [Safe Signals]
     static uv_signal_t sig_term, sig_int;
@@ -227,6 +228,7 @@ int main(int argc, char** argv) {
         if (north) northbound_mgr_start(north);
     }
     int ret = service_run(svc);
+    dcu_management_stop();
     // 先停北向线程再拆它读的 datahub，否则 uv 线程会读已释放的 hub。
     dcu_north_stop();
     dcu_bus_source_stop(bus_source); // 先停源再拆聚合根：源持有 hub/inv 指针

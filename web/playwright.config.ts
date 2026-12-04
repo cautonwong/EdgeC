@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const REAL = process.env.EDGE_WEBUI_REAL === '1';
+const IEMS_URL = process.env.EDGE_WEBUI_IEMS_URL ?? 'http://127.0.0.1:18091';
+
 /**
  * WebUI 平台 E2E。
  *
@@ -32,6 +35,13 @@ export default defineConfig({
   },
   projects: [
     {
+      // W1-03 acceptance: real edge-webd + real product process. The stack is
+      // started by acceptance/run_webui.sh; this project only points at it.
+      name: 'real-iems',
+      use: { ...devices['Desktop Chrome'], baseURL: IEMS_URL },
+      testMatch: /real_stack\.spec\.ts/,
+    },
+    {
       name: 'iems',
       use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:5173' },
       testMatch: /platform\.iems\.spec\.ts/,
@@ -47,7 +57,7 @@ export default defineConfig({
       testMatch: /platform\.dcu\.spec\.ts/,
     },
   ],
-  webServer: [
+  webServer: REAL ? [] : [
     {
       // 状态落盘 + 压短确认窗口：这样 E2E 能真的等一次"超时自动回滚"（8s），
       // 而不是只验"点了确认按钮"。状态文件每轮先清掉，避免上一轮的事务残留。

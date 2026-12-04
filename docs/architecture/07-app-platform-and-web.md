@@ -45,23 +45,19 @@ app-manager 在 `modules/edge_mgmt/src/edge_app_mgr.c`：
 
 ABI 只有一个常量 `EDGE_APP_ABI_VERSION "1.0.0"`（`sdk/c/edge_app_sdk.h:18`），没有协商或兼容矩阵。
 
-## 4. HTTP API
+## 4. 管理面 API
 
-设备侧 HTTP 是手写 libuv HTTP/1.1（`adapters/rest_api/src/rest_server.c:1104`、`:1187`）。只接受 GET、POST、HEAD 与 Content-Length 请求体，不支持 chunked（`:1127-1172`）。路由是前缀表 `rest_dispatch_ex`（`:879-957`），覆盖 `/api/v1/apps/*`、`system/time`、`actor/set`、`io/raw`、`contracts`、`devices`、`stream`、`data/latest`。
+C 产品不绑定网络 HTTP 端口。`adapters/rest_api/src/rest_uds_server.c` 在 `AF_UNIX`/`SOCK_STREAM` 上提供 HTTP/1.1：`EDGE_UDS_SOCK`（缺省 `/run/edgec/<product>.sock`）在 `umask(0177)` 下 bind，inode 恒为 `0600`；每个连接先做 `SO_PEERCRED`，只放行 `geteuid()` 与 `EDGE_ALLOWED_PEER_UIDS`，在任何请求字节被读取前拒绝未授权 uid。路由由 `rest_dispatch_product` 分派，覆盖 `system/info`、`health`、`points/latest`（进程内 point_store 批读）、`devices`（真实 inventory）、`apps` 生命周期/授权/secret，以及 `control`（经 `edge_api_control` 标记 `CMD_ACTION_CONTROL`，不回退到 `io/raw`）。
 
-响应是临时对象：成功 `{"status":"ok"}`，失败 `{"error":"not_found"}`（`:145`、`:198`、`:357`）。没有认证、会话、CSRF、TLS、请求 ID 或幂等键。
-
-`rest_uds_server.c` 复用同一分派器，只做 uid 白名单（`:56`、`:139`、`:183`）。`web_server.c` 只服务静态文件（`:131`、`:142`）。
-
-OpenAPI 在 `web/openapi/core.yaml`，有 50 个路径与 57 个操作，声明 `sessionCookie` 与 `x-auth-level`。设备侧只实现少数真实路由，例如 `system/time`、`actor/set`、`io/raw`（`rest_server.c:891-893`）；多数路径由 Node mock-server 实现（`web/mock-server/server.mjs`）。前端 E2E 验证 mock，不验证设备。
-
-至少有三套响应 envelope：
+所有路由使用同一 canonical envelope：
 
 | 面 | envelope |
 |---|---|
-| C 设备 REST | `{"status"}` 或 `{"error"}`（`rest_server.c:145`） |
-| Go edge-api-core | `{code,message,data,meta}`（`go/pkg/api/envelope.go:16-39`） |
-| Web SDK | `{code,message,details,requestId}`（`web/core/src/sdk/http.ts:74-81`） |
+| C UDS RPC | 成功 `{data, request_id}`；错误 `{code, message, details, request_id}`（`rest_uds_server.c`） |
+| Go `edge-webd` | 同一 envelope，经 UDS 代理读写（`go/cmd/edge-webd/server.go`） |
+| Web SDK | 解包成功后只把 `data` 交给页面；错误保留 `code/message/details/request_id`（`web/core/src/sdk/http.ts`） |
+
+OpenAPI 在 `web/openapi/core.yaml`，只登记 `edge-webd` 真实实现的 19 个操作（`x-anonymous-allowlist` 仅 login/system-info/health），不把 mock-server 路径宣称为设备能力。前端 E2E 由 `acceptance/run_webui.sh` 拉起真实 `iems`/`dcu` 与真实 `edge-webd`，不再使用 mock-server。
 
 ## 5. MCP 与 AI
 
@@ -71,7 +67,7 @@ OpenAPI 在 `web/openapi/core.yaml`，有 50 个路径与 57 个操作，声明 
 
 IEMS 在 CLI 内嵌分发器（`cmd/iems/iems_cli.c:58-122`）；独立 `edge_mcp_server` 守护进程已随 W0-02 删除。
 
-Web copilot 硬编码 Ollama `http://localhost:11434` 与 MCP `ws://...:8089`（`web/core/src/services/AIProviderService.ts:73-80`、`:184`），并且总在共享壳里挂载（`web/core/src/ui/AppShell.vue:190`）。
+Web copilot 的 Ollama `http://localhost:11434` 与 MCP `ws://...:8089` 默认端点只在运行时 feature flag 打开时建立连接（`aiCopilotEnabled()`：`__EDGEOS_FEATURES__.aiCopilot` 或 `VITE_ENABLE_AI_COPILOT=1`）；共享壳默认不挂载 AI 抽屉（`web/core/src/services/AIProviderService.ts`、`web/core/src/app/layouts/AppShell.vue`）。
 
 `modules/edge_ai` 是九个独立 C 内核，没有模型格式或推理运行时。`edge_runtime` 的 ONNX guard 只做 int8 缩放与调用计数（`modules/edge_runtime/src/onnx_host_guard.c:40-49`）。这些是算法原型，不是可用推理引擎。
 
@@ -96,31 +92,29 @@ DCU 使用 `web/products/dcu/product.yaml`，IEMS 使用 `web/products/iems/prod
 
 `web/package.json` 声明 workspace 为 `core` 加 `products/*`（`:5-8`）。`tooling/cli.mjs` 从 core manifest、产品清单与 OpenAPI 生成注册表，并检查权限、发布范围、边界与体积（`cli.mjs:48-60`、`tooling/lib/registry.mjs:35-210`）。入口预算 300 KB，分块预算 100 KB。
 
-Playwright 有三个工程：iems、ai、dcu，启动 mock-server 与两个 Vite 服务（`web/playwright.config.ts:13-24`、`:33-54`）。mock-server 有 2231 行、60 个操作，带真实会话、CSRF、RBAC 与配置事务状态机（`server.mjs:610-620`、`:695`、`:1135-1240`、`:1444`），另有独立 watchdog 做超时回滚（`watchdog.mjs:20-60`）。
+Playwright 有四个工程：`real-iems`（真实栈验收）、iems、ai、dcu（开发态 mock）。真实栈工程不启动 mock-server：`acceptance/run_webui.sh` 先起产品进程与 `edge-webd`，再以 `EDGE_WEBUI_REAL=1` 运行 `real_stack.spec.ts`（`web/playwright.config.ts`、`web/tests/e2e/real_stack.spec.ts`）。
 
-依赖声明与安装版本不一致：core 声明 `vue-router ^5.5.1`、`pinia ^4.1.0`、`js-yaml ^5.5.0`、`axios ^1.21.1`、TypeScript `^7.0.2`（`web/core/package.json:12-16`），实际安装是 vue-router 4.6.4、pinia 2.3.1、TypeScript 5.9.3。axios 1.21 是旧版本线。core 只有 `tsc` 脚本，没有 `tsconfig.json`（不存在），`npm run build` 很可能失败。
+`web/core/package.json` 的依赖范围已对齐 lockfile（vue-router、pinia、axios、js-yaml、typescript），补齐 `web/core/tsconfig.json`；`npm ci && npm run build` 通过并生成两份产品 `dist`。AI Copilot 的 Ollama/MCP 直连改为运行时 feature flag（`__EDGEOS_FEATURES__.aiCopilot` / `VITE_ENABLE_AI_COPILOT`），默认不挂载。
 
 ## 7. Go 服务
 
 | 服务 | 作用 | 状态 |
 |---|---|---|
-| `go/cmd/edge-api-core` | 读 C DataHub 共享内存，暴露 tag 读、批读、备份、指标 | 因 ABI 漂移读不到数据（D-10） |
-| `go/cmd/edge-gateway` | 开发态反向代理与服务注册 | 注册无认证（`go/cmd/edge-gateway/main.go:44-49`、`:124`、`:320`） |
-| `go/cmd/edge-ops` | 设备列表与详情 | 控制面原型 |
-| `go/cmd/ui-backend` | 演示 SPA 与内存 UI 配置 | 仅 `scripts/start_mesh.sh` 使用 |
-| `go/internal/p2p`、`twin`、`webrtc`、`logger` | 无命令行导入者 | 未使用 |
+| `go/cmd/edge-webd` | 唯一 Go 二进制：TLS/AuthN/RBAC/CSRF/静态 WebUI/WS，经 UDS 代理 C 产品 | 已启用；零 `go/pkg/shm`、零 `/dev/shm` |
+
+`go/cmd/` 下不再有其他命令；`edge-api-core`、`edge-gateway`、`edge-ops`、`ui-backend`、`demo-algo`、`demo_shm` 与 `go/internal/{p2p,twin,webrtc,logger}`、`go/pkg/shm` 已删除。
 
 ## 8. 问题清单
 
 | 编号 | 问题 | 证据 |
 |---|---|---|
-| D-31 | 设备 REST 无身份；OpenAPI 多数路径只有 mock 实现，设备侧只有少数真实路由 | `rest_server.c:879-957`、`:891-893`；`web/openapi/core.yaml`；`web/mock-server/server.mjs` |
-| D-32 | 三套响应 envelope 与五个 API 面 | `rest_server.c:145`；`go/pkg/api/envelope.go:16-39`；`web/core/src/sdk/http.ts:74-81` |
+| D-31 | 【已修复 2026-12-04，W1-03】C 产品 UDS-only；网络管理面统一到 `edge-webd`；OpenAPI 只登记真实路由 | `adapters/rest_api/src/rest_uds_server.c`；`go/cmd/edge-webd`；`web/openapi/core.yaml` |
+| D-32 | 【已修复 2026-12-04，W1-03】单一 canonical envelope | `rest_uds_server.c`；`go/cmd/edge-webd/server.go`；`web/core/src/sdk/http.ts` |
 | D-33 | 应用平台半成品；目标产品已定为 DCU 与 IEMS（2026-11-30），代码只在 IEMS；事务与 ABI 声明未实现 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` |
 | D-34 | 【已修复 2026-12-03，W0-02】仓库只有 `cmd/app-host` 一套 WASM 运行时 | `cmd/app-host/main.c` |
-| D-35 | Go 网关无认证或未使用 | `go/cmd/edge-gateway/main.go:44-53`；`go/internal/p2p` 等无导入者 |
-| D-36 | Web 依赖声明与安装不一致，core 缺 tsconfig | `web/core/package.json:12-16` |
-| D-27 | 前端 E2E 只证明 mock | `web/playwright.config.ts:13-24`；`web/mock-server/server.mjs` |
+| D-35 | 【已修复 2026-12-04，W1-03】遗留 Go 命令与包已删除，`go/cmd/` 只有 `edge-webd` | `go/cmd/edge-webd`；`ci/scripts/check_management_plane.py` |
+| D-36 | 【已修复 2026-12-04，W1-03】依赖对齐 lockfile；补齐 core tsconfig；`npm ci && npm run build` 通过 | `web/core/package.json`；`web/core/tsconfig.json` |
+| D-27 | 【已修复 2026-12-04，W1-03】验收 E2E 直连真实产品 + 真实 `edge-webd` | `acceptance/run_webui.sh`；`web/tests/e2e/real_stack.spec.ts` |
 | D-52 | IEMS MQTT 下行无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
 
 ## 9. 验证命令

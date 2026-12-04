@@ -537,6 +537,7 @@ static void test_app_getter_returns_loaded_settings(void **state) {
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
 
@@ -554,7 +555,6 @@ static void test_app_getter_returns_loaded_settings(void **state) {
         .shm_name = shm,
         .wal_path = wal,
         .snap_path = snap,
-        .rest_port = 19000 + (int)(getpid() % 1000),
         .ui_sock = ui,
         .north_sock = north,
         .config_dir = g_root,
@@ -840,7 +840,6 @@ static void test_assembler_refuses_corrupt_ems(void **state) {
         .shm_name = shm,
         .wal_path = wal,
         .snap_path = snap,
-        .rest_port = 19000 + (int)(getpid() % 1000),
         .config_dir = g_root,
     };
     assert_null(iems_app_assemble(&loop, &cfg));

@@ -1,4 +1,5 @@
 # Shrink-only composition root line ledger.
+# 2026-12-04: cmd/dcu/main.c 243 -> 245; W1-03 single management plane (dcu_management.c boot/stop).
 # Format: <path>|<lines>
 # 2026-11-07: cmd/dcu/main.c 544 -> 380; north adapter extracted. Wiring adapter listed separately.
 # 2026-11-07: cmd/iems/iems_app.c 758 -> 446; poll scheduler, southbound bus and internal ADC adapters extracted.
@@ -32,7 +33,7 @@ cmd/dcu/dcu_bus_adapter.c|43
 # stays the only place that names it.
 # 2026-12-04 W1-02c: point_store backing is allocated by the composition root
 # and injected into the node (caller-allocated placement constructor).
-cmd/dcu/main.c|243
+cmd/dcu/main.c|245
 # 2026-11-13: cmd/iems/iems_app.c 558 -> 559；参数服务改用调用方存储。
 # 2026-11-17: cmd/iems/iems_app.c 559 -> 560；升级恢复注入 authz store，用于 grant 快照回放。
 # 2026-11-18: cmd/iems/iems_app.c 560 -> 572；北向控制写按点位路由，注入 route_for_tag 端口。

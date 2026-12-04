@@ -19,7 +19,8 @@
     "build:all": "npm run build --prefix products/iems && npm run build --prefix products/dcu",
     "test:sdk": "node core/scripts/build-sdk-tests.mjs && node --test core/test/*.test.cjs",
     "test:e2e:dcu": "node tooling/cli.mjs registry --all && playwright test --project=dcu",
-    "mock:watchdog": "node mock-server/watchdog.mjs"
+    "mock:watchdog": "node mock-server/watchdog.mjs",
+    "build": "npm run build --prefix core && npm run build:all"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1"

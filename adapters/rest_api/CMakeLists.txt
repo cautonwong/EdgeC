@@ -5,7 +5,6 @@ add_library(edge_rest_api STATIC
     src/rest_apps_package.c
     src/rest_apps_settings.c
     src/rest_uds_server.c
-    src/web_server.c
 )
 
 target_include_directories(edge_rest_api PUBLIC

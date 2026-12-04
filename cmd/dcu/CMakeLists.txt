@@ -103,7 +103,7 @@ target_link_libraries(dcu_app_lib PUBLIC
 )
 
 # 4. 创建最终可执行应用程序
-add_executable(${PROD_NAME} main.c)
+add_executable(${PROD_NAME} main.c dcu_management.c)
 
 # 输出路径标准化
 set_target_properties(${PROD_NAME} PROPERTIES 
@@ -117,7 +117,9 @@ target_include_directories(${PROD_NAME} PRIVATE
 # 5. 链接自治库与基础运行时库
 target_link_libraries(${PROD_NAME} PRIVATE 
     dcu_app_lib
+    edge_rest_api
     edge_common_interface
+    cjson
     pthread dl rt m
 )
 

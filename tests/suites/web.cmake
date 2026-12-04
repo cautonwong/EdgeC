@@ -1,10 +1,5 @@
 # tests/suites/web.cmake (generated split of tests/CMakeLists.txt)
 
-add_edge_test(test_web_server_path test_web_server_path.c)
-
-add_edge_test(test_web_server_limits test_web_server_limits.c)
-
-
 # AEP-490 EdgeOS Web 设计系统 Tokens 与深黑主题测试
 add_executable(test_web_design_tokens test_web_design_tokens.c)
 target_link_libraries(test_web_design_tokens PRIVATE

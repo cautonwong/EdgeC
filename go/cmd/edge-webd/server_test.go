@@ -1,0 +1,445 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type testEnvelope struct {
+	Data      json.RawMessage `json:"data"`
+	Code      string          `json:"code"`
+	Message   string          `json:"message"`
+	RequestID string          `json:"request_id"`
+}
+
+func testAuthStore(t *testing.T) *authStore {
+	t.Helper()
+	hashViewer, err := hashPasswordArgon2id("Viewer-Pass-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashOperator, err := hashPasswordArgon2id("Operator-Pass-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashAdmin, err := hashPasswordArgon2id("Admin-Pass-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "auth.json")
+	payload := fmt.Sprintf(`{"users":[
+		{"username":"viewer","role":"viewer","password_hash":%q},
+		{"username":"operator","role":"operator","password_hash":%q},
+		{"username":"admin","role":"admin","password_hash":%q}]}`,
+		hashViewer, hashOperator, hashAdmin)
+	if err := os.WriteFile(path, []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := loadAuthStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+type fakeProduct struct {
+	mu        sync.Mutex
+	lastPath  string
+	lastReqID string
+}
+
+func newFakeUDS(t *testing.T, product *fakeProduct) string {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "product.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/system/info", func(w http.ResponseWriter, r *http.Request) {
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"product_id":"iems","display_name":"iEMS","version":"9.1","uptime":1.5},"request_id":"p1"}`)
+	})
+	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p2"}`)
+	})
+	mux.HandleFunc("/api/v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":[{"id":"meter_1","protocol":"DLT645"}],"request_id":"p3"}`)
+	})
+	mux.HandleFunc("/api/v1/control", func(w http.ResponseWriter, r *http.Request) {
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p4"}`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"code":"NOT_FOUND","message":"not found","details":null,"request_id":"p404"}`)
+	})
+	server := &http.Server{Handler: mux}
+	go func() { _ = server.Serve(ln) }()
+	t.Cleanup(func() { _ = server.Close() })
+	return sock
+}
+
+func newTestWebd(t *testing.T, product *fakeProduct) (*webd, *httptest.Server) {
+	t.Helper()
+	sock := newFakeUDS(t, product)
+	cfg := config{uds: sock, listen: "127.0.0.1:0", insecureLoopback: true}
+	wd, err := newWebd(cfg, testAuthStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(wd)
+	t.Cleanup(server.Close)
+	return wd, server
+}
+
+func doJSON(t *testing.T, req *http.Request) (*http.Response, testEnvelope) {
+	t.Helper()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var env testEnvelope
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("response is not JSON: %q (%v)", raw, err)
+		}
+	}
+	return resp, env
+}
+
+type loggedIn struct {
+	cookie *http.Cookie
+	csrf   string
+}
+
+func login(t *testing.T, base, username, password string) loggedIn {
+	t.Helper()
+	body := fmt.Sprintf(`{"username":%q,"password":%q}`, username, password)
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/v1/auth/login", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, env := doJSON(t, req)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login %s status %d code %s", username, resp.StatusCode, env.Code)
+	}
+	var data struct {
+		User struct {
+			CSRFToken string `json:"csrfToken"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(env.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	var cookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "edgeos_session" {
+			cookie = c
+		}
+	}
+	if cookie == nil || cookie.Value == "" {
+		t.Fatal("login did not set a session cookie")
+	}
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("cookie flags wrong: %+v", cookie)
+	}
+	return loggedIn{cookie: cookie, csrf: data.User.CSRFToken}
+}
+
+func mutation(t *testing.T, base, path, csrf, origin string, cookie *http.Cookie) (*http.Response, testEnvelope) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, base+path, strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	return doJSON(t, req)
+}
+
+func TestValidateListen(t *testing.T) {
+	cases := []struct {
+		addr     string
+		insecure bool
+		cert     string
+		key      string
+		ok       bool
+	}{
+		{":8443", false, "c", "k", true},
+		{":8080", false, "", "", false},
+		{":8080", true, "", "", false},
+		{"0.0.0.0:8080", true, "", "", false},
+		{"127.0.0.1:8080", true, "", "", true},
+		{"[::1]:8080", true, "", "", true},
+		{"127.0.0.2:8080", true, "", "", false},
+		{"localhost:8080", true, "", "", false},
+		{"not-an-address", true, "", "", false},
+	}
+	for _, c := range cases {
+		err := validateListen(c.addr, c.insecure, c.cert, c.key)
+		if (err == nil) != c.ok {
+			t.Errorf("validateListen(%q, %v) err=%v, want ok=%v", c.addr, c.insecure, err, c.ok)
+		}
+	}
+}
+
+func TestAnonymousAllowlistAndCanonicalErrors(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+
+	resp, err := http.Get(server.URL + "/api/v1/system/info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env testEnvelope
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	_ = json.Unmarshal(raw, &env)
+	if resp.StatusCode != 200 || !strings.Contains(string(env.Data), `"productId":"iems"`) {
+		t.Fatalf("system info = %d %s", resp.StatusCode, raw)
+	}
+	if env.RequestID == "" {
+		t.Fatal("anonymous system info has no request_id")
+	}
+
+	resp, env = doJSON(t, mustReq(t, http.MethodGet, server.URL+"/api/v1/devices", ""))
+	if resp.StatusCode != http.StatusUnauthorized || env.Code != "UNAUTHENTICATED" {
+		t.Fatalf("anonymous devices = %d/%s", resp.StatusCode, env.Code)
+	}
+	if env.RequestID == "" {
+		t.Fatal("error envelope has no request_id")
+	}
+}
+
+func mustReq(t *testing.T, method, url, body string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+func TestRBACAndCSRF(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	origin := server.URL
+
+	viewer := login(t, server.URL, "viewer", "Viewer-Pass-2026")
+	resp, env := mutation(t, server.URL, "/api/v1/control", "", origin, viewer.cookie)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "CSRF_FAILED" {
+		t.Fatalf("missing csrf = %d/%s", resp.StatusCode, env.Code)
+	}
+	resp, env = mutation(t, server.URL, "/api/v1/control", viewer.csrf, origin, viewer.cookie)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "PERMISSION_DENIED" {
+		t.Fatalf("viewer control = %d/%s", resp.StatusCode, env.Code)
+	}
+	resp, env = mutation(t, server.URL, "/api/v1/control", viewer.csrf, "http://evil.example", viewer.cookie)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "ORIGIN_NOT_ALLOWED" {
+		t.Fatalf("bad origin = %d/%s", resp.StatusCode, env.Code)
+	}
+
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/control", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", operator.csrf)
+	req.Header.Set("Origin", origin)
+	req.Header.Set("X-Request-Id", "client-request-42")
+	req.AddCookie(operator.cookie)
+	resp, env = doJSON(t, req)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(env.Data), `"status":"ok"`) {
+		t.Fatalf("operator control = %d %s", resp.StatusCode, env.Data)
+	}
+	if env.RequestID != "client-request-42" {
+		t.Fatalf("request id = %q, want client-request-42", env.RequestID)
+	}
+	product.mu.Lock()
+	path, seen := product.lastPath, product.lastReqID
+	product.mu.Unlock()
+	if path != "/api/v1/control" || seen != "client-request-42" {
+		t.Fatalf("product saw path=%q request_id=%q", path, seen)
+	}
+
+	resp, env = doJSON(t, mustReqWithCookie(t, http.MethodGet, server.URL+"/api/v1/devices", operator.cookie))
+	if resp.StatusCode != 200 || !strings.Contains(string(env.Data), "meter_1") {
+		t.Fatalf("devices proxy = %d %s", resp.StatusCode, env.Data)
+	}
+
+	admin := login(t, server.URL, "admin", "Admin-Pass-2026")
+	req, _ = http.NewRequest(http.MethodPut, server.URL+"/api/v1/apps/demo/grants",
+		strings.NewReader(`{"capability":"tags.read"}`))
+	req.Header.Set("X-CSRF-Token", admin.csrf)
+	req.Header.Set("Origin", origin)
+	req.AddCookie(admin.cookie)
+	resp, env = doJSON(t, req)
+	// The fake product has no grants route, so the proxy reports UDS 404;
+	// the point is that admin passed RBAC and CSRF.
+	if resp.StatusCode != http.StatusNotFound || env.Code != "NOT_FOUND" {
+		t.Fatalf("admin grants = %d/%s", resp.StatusCode, env.Code)
+	}
+
+	// Legacy appctl aliases (/api/v1/apps/grant, /secret, ...) are not part
+	// of the network route surface even for admin.
+	req, _ = http.NewRequest(http.MethodPost, server.URL+"/api/v1/apps/grant", strings.NewReader(`{}`))
+	req.Header.Set("X-CSRF-Token", admin.csrf)
+	req.Header.Set("Origin", origin)
+	req.AddCookie(admin.cookie)
+	resp, env = doJSON(t, req)
+	if resp.StatusCode != http.StatusNotFound || env.Code != "NOT_FOUND" {
+		t.Fatalf("legacy alias = %d/%s", resp.StatusCode, env.Code)
+	}
+}
+
+func mustReqWithCookie(t *testing.T, method, url string, cookie *http.Cookie) *http.Request {
+	t.Helper()
+	req := mustReq(t, method, url, "")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	return req
+}
+
+func TestLogoutRevokesAndMeRequiresSession(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+
+	req := mustReqWithCookie(t, http.MethodGet, server.URL+"/api/v1/auth/me", operator.cookie)
+	resp, env := doJSON(t, req)
+	if resp.StatusCode != 200 || !strings.Contains(string(env.Data), `"csrfToken"`) {
+		t.Fatalf("me = %d %s", resp.StatusCode, env.Data)
+	}
+
+	req, _ = http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/logout", strings.NewReader("{}"))
+	req.Header.Set("X-CSRF-Token", operator.csrf)
+	req.Header.Set("Origin", server.URL)
+	req.AddCookie(operator.cookie)
+	resp, _ = doJSON(t, req)
+	if resp.StatusCode != 200 {
+		t.Fatalf("logout = %d", resp.StatusCode)
+	}
+
+	req = mustReqWithCookie(t, http.MethodGet, server.URL+"/api/v1/auth/me", operator.cookie)
+	resp, env = doJSON(t, req)
+	if resp.StatusCode != http.StatusUnauthorized || env.Code != "UNAUTHENTICATED" {
+		t.Fatalf("me after logout = %d/%s", resp.StatusCode, env.Code)
+	}
+}
+
+func TestWebSocketRequiresSessionAndStreams(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	addr := strings.TrimPrefix(server.URL, "http://")
+
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	key := "dGhlIHNhbXBsZSBub25jZQ=="
+	request := "GET /api/v1/ws HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\n" +
+		"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + key + "\r\n" +
+		"Cookie: edgeos_session=" + operator.cookie.Value + "\r\n\r\n"
+	if _, err := conn.Write([]byte(request)); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	reader := bufio.NewReader(conn)
+	statusLine, err := reader.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101") {
+		t.Fatalf("handshake status %q err %v", statusLine, err)
+	}
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	first := make([]byte, 1)
+	if _, err := io.ReadFull(reader, first); err != nil {
+		t.Fatal(err)
+	}
+	if first[0] != 0x81 {
+		t.Fatalf("first frame opcode = 0x%x", first[0])
+	}
+	lengthByte := make([]byte, 1)
+	if _, err := io.ReadFull(reader, lengthByte); err != nil {
+		t.Fatal(err)
+	}
+	var payloadLen int
+	if lengthByte[0] < 126 {
+		payloadLen = int(lengthByte[0])
+	} else {
+		ext := make([]byte, 2)
+		if _, err := io.ReadFull(reader, ext); err != nil {
+			t.Fatal(err)
+		}
+		payloadLen = int(ext[0])<<8 | int(ext[1])
+	}
+	payload := make([]byte, payloadLen)
+	if _, err := io.ReadFull(reader, payload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"type":"telemetry"`) {
+		t.Fatalf("websocket payload = %s", payload)
+	}
+}
+
+func TestStaticServing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>ok</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wd, err := newWebd(config{uds: "/nonexistent", listen: "127.0.0.1:0", www: dir, insecureLoopback: true},
+		testAuthStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(wd)
+	defer server.Close()
+	resp, err := http.Get(server.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "ok") {
+		t.Fatalf("static = %d %s", resp.StatusCode, body)
+	}
+	resp, _ = http.Get(server.URL + "/api/v1/unknown")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unknown api = %d, want 401 before auth", resp.StatusCode)
+	}
+}

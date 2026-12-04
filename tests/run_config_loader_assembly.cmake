@@ -11,8 +11,7 @@ file(MAKE_DIRECTORY "${WORK}/bad_config" "${WORK}/db")
 string(RANDOM LENGTH 10 ALPHABET "0123456789abcdef" run_id)
 
 set(base_env
-    "EDGE_REST_PORT=19091"
-    "EDGE_REST_BIND=127.0.0.1"
+    "EDGE_UDS_SOCK=${WORK}/iems.sock"
     "EDGE_WAL_PATH=${WORK}/db/wal.log"
     "EDGE_SNAP_PATH=${WORK}/db/snapshot.bin"
 )

@@ -34,7 +34,6 @@
 #include "north_source_datahub_adapter.h"
 #include "northbound_mgr.h"
 #include "rest_control_port.h"
-#include "rest_server.h"
 #include "rest_uds_server.h"
 #include "snf_sqlite_adapter.h"
 #include "sqlite_service.h"
@@ -112,7 +111,6 @@ struct iems_app_s {
     iems_north_listener_t north_listener;
     iems_north_iec104_t north_iec104;
     rest_uds_server_t* ctl_server;
-    rest_server_t* rest_server;
     iems_app_runtime_t* app_runtime;
 };
 

@@ -2,7 +2,6 @@
 #include "rest_server.h"
 #include <uv.h>
 
-#include <arpa/inet.h>
 #include <cjson/cJSON.h>
 #include <ctype.h>
 #include <errno.h>
@@ -10,7 +9,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -18,77 +16,20 @@
 #include "contract_data_types.h"
 #include "datahub.h"
 #include "edge_log.h"
+#include "edge_api.h"
 #include "edge_params.h"
 #include "edge_service.h"
 #include "rest_control_port.h"
 #include "rest_latest_value.h"
 
-#define REST_MAX_CLIENTS REST_DEFAULT_MAX_CLIENTS
-#define REST_RX_BUF_SIZE 4096
-#define REST_TX_BUF_SIZE 65536
-#define REST_MAX_METHOD 16
-#define REST_MAX_PATH 128
-#define REST_MAX_BIND_ADDR 64
-#define REST_MAX_CORS_ORIGIN 128
-
-typedef struct {
-    char method[REST_MAX_METHOD];
-    char path[REST_MAX_PATH];
-    size_t content_length;
-    size_t header_bytes;
-    size_t body_bytes;
-    uint64_t deadline_ms;
-} rest_client_state_t;
-
-typedef struct rest_client_s {
-    uv_tcp_t tcp;
-    rest_server_t *server;
-    bool in_use;
-    bool headers_done;
-    bool responded;
-    bool close_after_write;
-    uv_write_t write_req;
-    char *dyn_tx_buf;
-    char *header_buf;
-    size_t header_len;
-    size_t header_cap;
-    char *body_buf;
-    rest_client_state_t state;
-    char rx_buf[REST_RX_BUF_SIZE];
-    char tx_buf[REST_TX_BUF_SIZE];
-} rest_client_t;
-
-struct rest_server_s {
-    uv_loop_t *loop;
-    service_t *svc;
-    int port;
-    uv_tcp_t server;
-    uv_timer_t timeout_timer;
-    bool is_allocated;
-    bool timer_init;
-    bool tearing_down;
-    int pending_closes;
-    rest_limits_t limits;
-    edge_latest_value_port_t latest_value;
-    bool latest_value_valid;
-    char bind_addr[REST_MAX_BIND_ADDR];
-    char cors_origin[REST_MAX_CORS_ORIGIN];
-    rest_client_t clients[REST_MAX_CLIENTS];
-};
-
-/* The listener, the timeout timer and every client handle live inside this
- * block, so it may only be freed by the close callback that retires the last
- * one. Counting handles, not relying on libuv's close-callback order. */
-static void _rest_server_maybe_free(rest_server_t *srv) {
-    if (srv && srv->tearing_down && srv->pending_closes == 0 && srv->is_allocated) free(srv);
-}
-
-static void _on_tracked_handle_close(uv_handle_t *handle) {
-    rest_server_t *srv = (rest_server_t *)handle->data;
-    if (!srv) return;
-    if (srv->pending_closes > 0) srv->pending_closes--;
-    _rest_server_maybe_free(srv);
-}
+/* Defined further down; the canonical path router needs them early. */
+static const char *_json_string(cJSON *root, const char *key);
+static char *handle_apps_start(service_t *svc, const char *body);
+static char *handle_apps_stop(service_t *svc, const char *body);
+static char *handle_apps_uninstall(service_t *svc, const char *body);
+static char *handle_apps_grant(service_t *svc, const char *body);
+static char *handle_apps_revoke_grant(service_t *svc, const char *body);
+static char *handle_apps_secret_set(service_t *svc, const char *body);
 
 // --- API Handlers ---
 
@@ -109,19 +50,194 @@ static char *handle_contracts_get(service_t *svc) {
     return buf;
 }
 
+static const rest_control_port_t *rest_port(service_t *svc) {
+    return (const rest_control_port_t *)service_get_control_port(svc);
+}
+
 static char *handle_devices_get(service_t *svc) {
-    (void)svc;
-    cJSON *root = cJSON_CreateArray();
-    const char *mock_ids[] = {"meter_01", "pcs_01"};
-    for (int i = 0; i < 2; i++) {
-        cJSON *dev = cJSON_CreateObject();
-        cJSON_AddStringToObject(dev, "id", mock_ids[i]);
-        cJSON_AddStringToObject(dev, "status", "online");
-        cJSON_AddItemToArray(root, dev);
+    const rest_control_port_t *port = rest_port(svc);
+    if (!port || !port->devices_json) return strdup("{\"status\":\"error\",\"reason\":\"inventory_unavailable\"}");
+    char *json = port->devices_json(port->ctx);
+    return json ? json : strdup("[]");
+}
+
+/* Batch read of the process-private point store. The composition-root adapter
+ * owns the store; the REST layer only forwards the validated handle list. */
+static char *handle_points_latest(service_t *svc, const char *query) {
+    const rest_control_port_t *port = rest_port(svc);
+    if (!port || !port->points_latest_json) {
+        return strdup("{\"status\":\"error\",\"reason\":\"point_store_unavailable\"}");
     }
-    char *out = cJSON_PrintUnformatted(root);
+    char *handles = malloc(1024);
+    if (!handles) return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
+    handles[0] = '\0';
+    if (query) {
+        const char *p = strstr(query, "handles=");
+        if (p) {
+            p += 8;
+            size_t n = 0;
+            while (p[n] && p[n] != '&' && n < 1023) {
+                char c = p[n];
+                if (!(isdigit((unsigned char)c) || c == ',')) {
+                    free(handles);
+                    return strdup("{\"status\":\"error\",\"reason\":\"invalid_handles\"}");
+                }
+                handles[n] = c;
+                n++;
+            }
+            handles[n] = '\0';
+        }
+    }
+    if (!handles[0]) {
+        free(handles);
+        return strdup("{\"status\":\"error\",\"reason\":\"missing_handles\"}");
+    }
+    char *json = port->points_latest_json(port->ctx, handles);
+    free(handles);
+    return json ? json : strdup("{\"status\":\"error\",\"reason\":\"point_store_unavailable\"}");
+}
+
+/* Control writes go through the edge_api control entry, which stamps the
+ * command as CMD_ACTION_CONTROL; /io/raw is never a fallback. */
+static char *handle_control(service_t *svc, const char *body) {
+    cJSON *root = cJSON_Parse(body);
+    if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
+    cJSON *bus_item = cJSON_GetObjectItemCaseSensitive(root, "bus_id");
+    cJSON *proto_item = cJSON_GetObjectItemCaseSensitive(root, "protocol");
+    cJSON *slave_item = cJSON_GetObjectItemCaseSensitive(root, "slave_id");
+    cJSON *desc_item = cJSON_GetObjectItemCaseSensitive(root, "control_desc_hex");
+    if (!cJSON_IsNumber(bus_item) || !cJSON_IsString(proto_item) || !cJSON_IsNumber(slave_item) ||
+        !cJSON_IsString(desc_item)) {
+        cJSON_Delete(root);
+        return strdup("{\"status\":\"error\",\"reason\":\"missing_fields\"}");
+    }
+    size_t desc_len = 0;
+    uint8_t *desc = rest_hex_decode(desc_item->valuestring, &desc_len);
+    if (!desc) {
+        cJSON_Delete(root);
+        return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
+    }
+    int rc = edge_api_control(bus_item->valueint, proto_item->valuestring,
+                              (uint32_t)slave_item->valuedouble, desc, desc_len, NULL, NULL);
+    free(desc);
     cJSON_Delete(root);
-    return out;
+    (void)svc;
+    return rc == 0 ? strdup("{\"status\":\"ok\"}")
+                   : strdup("{\"status\":\"error\",\"reason\":\"control_rejected\"}");
+}
+
+static char *rest_install_app(service_t *svc, const char *body) {
+    cJSON *root = cJSON_Parse(body);
+    if (!root) return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
+    const rest_control_port_t *port = rest_port(svc);
+    int rc = -1;
+    cJSON *package_item = cJSON_GetObjectItemCaseSensitive(root, "package_hex");
+    if (cJSON_IsString(package_item) && port && port->install_package) {
+        size_t len = 0;
+        uint8_t *package = rest_hex_decode(package_item->valuestring, &len);
+        if (!package) {
+            cJSON_Delete(root);
+            return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
+        }
+        uint8_t pubkey[32];
+        int have_pubkey = 0;
+        cJSON *key_item = cJSON_GetObjectItemCaseSensitive(root, "pubkey_hex");
+        if (cJSON_IsString(key_item)) {
+            size_t key_len = 0;
+            uint8_t *decoded = rest_hex_decode(key_item->valuestring, &key_len);
+            if (decoded && key_len == sizeof(pubkey)) {
+                memcpy(pubkey, decoded, sizeof(pubkey));
+                have_pubkey = 1;
+            }
+            free(decoded);
+        }
+        cJSON *idem_item = cJSON_GetObjectItemCaseSensitive(root, "idempotency_key");
+        rc = port->install_package(port->ctx, package, len,
+                                   cJSON_IsString(idem_item) ? idem_item->valuestring : NULL,
+                                   have_pubkey ? pubkey : NULL);
+        free(package);
+    } else if (port && port->install_app) {
+        const char *manifest = _json_string(root, "manifest");
+        const char *name = _json_string(root, "name");
+        const char *entry = _json_string(root, "entry_func");
+        const char *idem = _json_string(root, "idempotency_key");
+        cJSON *trigger = cJSON_GetObjectItemCaseSensitive(root, "trigger_tag");
+        cJSON *payload = cJSON_GetObjectItemCaseSensitive(root, "payload_hex");
+        size_t wasm_len = 0;
+        uint8_t *wasm = NULL;
+        if (cJSON_IsString(payload)) {
+            wasm = rest_hex_decode(payload->valuestring, &wasm_len);
+            if (!wasm) {
+                cJSON_Delete(root);
+                return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
+            }
+        }
+        rc = port->install_app(port->ctx, manifest, name,
+                               cJSON_IsNumber(trigger) ? (uint32_t)trigger->valueint : 0, entry,
+                               wasm, wasm_len, idem);
+        free(wasm);
+    }
+    cJSON_Delete(root);
+    return rc == 0 ? strdup("{\"status\":\"ok\"}")
+                   : strdup("{\"status\":\"error\",\"reason\":\"install_failed\"}");
+}
+
+/* Resolve /api/v1/apps/<id>/<action> into the legacy body-shaped handler. */
+static char *handle_app_path(service_t *svc, const char *method, const char *path,
+                             const char *body) {
+    const char *base = "/api/v1/apps/";
+    size_t base_len = strlen(base);
+    if (strncmp(path, base, base_len) != 0 || path[base_len] == '\0') return NULL;
+    const char *rest = path + base_len;
+    const char *slash = strchr(rest, '/');
+    if (!slash || slash == rest) return NULL;
+    char app_id[128];
+    size_t id_len = (size_t)(slash - rest);
+    if (id_len >= sizeof(app_id)) return strdup("{\"status\":\"error\",\"reason\":\"bad_request\"}");
+    memcpy(app_id, rest, id_len);
+    app_id[id_len] = '\0';
+    const char *action = slash + 1;
+
+    cJSON *root = body && body[0] ? cJSON_Parse(body) : cJSON_CreateObject();
+    if (!root || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return strdup("{\"status\":\"error\",\"reason\":\"invalid_json\"}");
+    }
+    cJSON_DeleteItemFromObjectCaseSensitive(root, "app_id");
+    cJSON_AddStringToObject(root, "app_id", app_id);
+    char *merged = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!merged) return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
+
+    char *result = NULL;
+    if (strcmp(action, "start") == 0 && strcmp(method, "POST") == 0) {
+        result = handle_apps_start(svc, merged);
+    } else if (strcmp(action, "stop") == 0 && strcmp(method, "POST") == 0) {
+        result = handle_apps_stop(svc, merged);
+    } else if (strcmp(action, "uninstall") == 0 && strcmp(method, "POST") == 0) {
+        result = handle_apps_uninstall(svc, merged);
+    } else if (strcmp(action, "grants") == 0 && strcmp(method, "PUT") == 0) {
+        result = handle_apps_grant(svc, merged);
+    } else if (strcmp(action, "grants") == 0 && strcmp(method, "DELETE") == 0) {
+        result = handle_apps_revoke_grant(svc, merged);
+    } else if (strncmp(action, "secrets/", 8) == 0 && strcmp(method, "PUT") == 0) {
+        cJSON *secret = cJSON_Parse(merged);
+        if (secret) {
+            cJSON_DeleteItemFromObjectCaseSensitive(secret, "name");
+            cJSON_AddStringToObject(secret, "name", action + 8);
+            char *with_name = cJSON_PrintUnformatted(secret);
+            cJSON_Delete(secret);
+            free(merged);
+            if (!with_name) return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
+            merged = with_name;
+        }
+        result = handle_apps_secret_set(svc, merged);
+    } else {
+        free(merged);
+        return NULL;
+    }
+    free(merged);
+    return result;
 }
 
 static bool g_rest_legacy_upload = false;
@@ -151,8 +267,6 @@ static char *control_write_denied_json(const char *reason) {
     cJSON_Delete(root);
     return out;
 }
-
-#include "edge_api.h"
 
 static char *handle_data_write(service_t *svc, const char *body) {
     const char *denied = control_write_denial(svc, "/api/v1/actor/set");
@@ -840,9 +954,14 @@ static char *handle_system_time_set(service_t *svc, const char *body) {
     return json;
 }
 
+static bool path_is(const char *path, const char *want) {
+    size_t n = strlen(want);
+    return strncmp(path, want, n) == 0 && (path[n] == '\0' || path[n] == '?');
+}
+
 static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *latest_value,
-                                const char *method, const char *path, const char *body,
-                                int *status) {
+                                const char *product, const char *method, const char *path,
+                                const char *body, int *status) {
     // rt-alloc-ok: management-plane REST router, not an execution callback; cJSON allocates internally
     if (status) *status = 200;
     if (!svc) {
@@ -853,10 +972,12 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
     body = body ? body : "";
 
     if (strcmp(method, "POST") == 0) {
+        if (path_is(path, "/api/v1/control")) return handle_control(svc, body);
+        if (path_is(path, "/api/v1/apps")) return rest_install_app(svc, body);
         if (strncmp(path, "/api/v1/system/time", 19) == 0) return handle_system_time_set(svc, body);
         if (strncmp(path, "/api/v1/actor/set", 17) == 0) return handle_data_write(svc, body);
         if (strncmp(path, "/api/v1/io/raw", 14) == 0) return handle_io_raw(svc, body);
-        if (strncmp(path, "/api/v1/apps/upload", 19) == 0) {
+        if (path_is(path, "/api/v1/apps/upload")) {
             if (!g_rest_legacy_upload) {
                 if (status) *status = 410;
                 return strdup("{\"status\":\"error\",\"reason\":\"legacy_upload_disabled\","
@@ -864,44 +985,60 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
             }
             return handle_apps_upload(svc, body);
         }
-        if (strncmp(path, "/api/v1/apps/package", 21) == 0)
+        if (path_is(path, "/api/v1/apps/package"))
             return rest_apps_package(svc, body);
-        if (strncmp(path, "/api/v1/apps/task/status", 25) == 0)
+        if (path_is(path, "/api/v1/apps/task/status"))
             return handle_apps_task_status(svc, body);
-        if (strncmp(path, "/api/v1/apps/task/finish", 25) == 0)
+        if (path_is(path, "/api/v1/apps/task/finish"))
             return handle_apps_task_finish(svc, body);
-        if (strncmp(path, "/api/v1/apps/task/purge", 24) == 0) return handle_apps_task_purge(svc);
-        if (strncmp(path, "/api/v1/apps/task", 18) == 0) return handle_apps_task_submit(svc, body);
-        if (strncmp(path, "/api/v1/apps/snapshot", 22) == 0)
+        if (path_is(path, "/api/v1/apps/task/purge")) return handle_apps_task_purge(svc);
+        if (path_is(path, "/api/v1/apps/task")) return handle_apps_task_submit(svc, body);
+        if (path_is(path, "/api/v1/apps/snapshot"))
             return handle_apps_registry_snapshot(svc);
-        if (strncmp(path, "/api/v1/apps/consumers/heartbeat", 33) == 0)
+        if (path_is(path, "/api/v1/apps/consumers/heartbeat"))
             return handle_apps_consumer_heartbeat(svc, body);
-        if (strncmp(path, "/api/v1/apps/rollback", 22) == 0)
+        if (path_is(path, "/api/v1/apps/rollback"))
             return handle_apps_rollback(svc, body);
-        if (strncmp(path, "/api/v1/apps/upgrade_package", 29) == 0)
+        if (path_is(path, "/api/v1/apps/upgrade_package"))
             return rest_apps_upgrade_package(svc, body);
-        if (strncmp(path, "/api/v1/apps/upgrade", 21) == 0) return handle_apps_upgrade(svc, body);
-        if (strncmp(path, "/api/v1/apps/settings/set", 25) == 0)
+        if (path_is(path, "/api/v1/apps/upgrade")) return handle_apps_upgrade(svc, body);
+        if (path_is(path, "/api/v1/apps/settings/set"))
             return rest_apps_settings_set(svc, body);
-        if (strncmp(path, "/api/v1/apps/secret/delete", 26) == 0)
+        if (path_is(path, "/api/v1/apps/secret/delete"))
             return handle_apps_secret_delete(svc, body);
-        if (strncmp(path, "/api/v1/apps/secret/list", 24) == 0)
+        if (path_is(path, "/api/v1/apps/secret/list"))
             return handle_apps_secret_list(svc, body);
-        if (strncmp(path, "/api/v1/apps/secret", 19) == 0)
+        if (path_is(path, "/api/v1/apps/secret"))
             return handle_apps_secret_set(svc, body);
-        if (strncmp(path, "/api/v1/apps/revoke_grant", 25) == 0)
+        if (path_is(path, "/api/v1/apps/revoke_grant"))
             return handle_apps_revoke_grant(svc, body);
-        if (strncmp(path, "/api/v1/apps/grants", 19) == 0) return handle_apps_grants(svc, body);
-        if (strncmp(path, "/api/v1/apps/grant", 18) == 0) return handle_apps_grant(svc, body);
-        if (strncmp(path, "/api/v1/apps/start", 18) == 0) return handle_apps_start(svc, body);
-        if (strncmp(path, "/api/v1/apps/stop", 17) == 0) return handle_apps_stop(svc, body);
-        if (strncmp(path, "/api/v1/apps/uninstall", 22) == 0)
+        if (path_is(path, "/api/v1/apps/grants")) return handle_apps_grants(svc, body);
+        if (path_is(path, "/api/v1/apps/grant")) return handle_apps_grant(svc, body);
+        if (path_is(path, "/api/v1/apps/start")) return handle_apps_start(svc, body);
+        if (path_is(path, "/api/v1/apps/stop")) return handle_apps_stop(svc, body);
+        if (path_is(path, "/api/v1/apps/uninstall"))
             return handle_apps_uninstall(svc, body);
-    } else if (strcmp(method, "GET") != 0) {
+        if (strncmp(path, "/api/v1/apps/", 13) == 0) {
+            char *routed = handle_app_path(svc, "POST", path, body);
+            if (routed) return routed;
+        }
+    }
+    if (strcmp(method, "PUT") == 0 || strcmp(method, "DELETE") == 0) {
+        char *routed = handle_app_path(svc, method, path, body);
+        if (routed) return routed;
+        if (status) *status = 405;
+        return strdup("{\"status\":\"error\",\"reason\":\"method_not_allowed\"}");
+    }
+    if (strcmp(method, "GET") != 0 && strcmp(method, "POST") != 0) {
         if (status) *status = 405;
         return strdup("{\"status\":\"error\",\"reason\":\"method_not_allowed\"}");
     }
 
+    if (path_is(path, "/api/v1/health")) return rest_system_health(svc);
+    if (path_is(path, "/api/v1/system/info")) return rest_system_info(svc, product);
+    if (strncmp(path, "/api/v1/points/latest", 21) == 0)
+        return handle_points_latest(svc, strchr(path, '?'));
+    if (path_is(path, "/api/v1/apps")) return handle_apps_list(svc);
     if (strncmp(path, "/api/v1/system/time", 19) == 0) return handle_system_time_get(svc);
     if (strncmp(path, "/api/v1/system/health", 21) == 0) return rest_system_health(svc);
     if (strncmp(path, "/api/v1/system/stats", 20) == 0) return rest_system_stats(svc);
@@ -910,7 +1047,7 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
     if (strncmp(path, "/api/v1/io/raw/latest", 21) == 0) return handle_io_raw_latest();
     if (strncmp(path, "/api/v1/stream/topology", 23) == 0) return handle_stream_topology(svc);
     if (strncmp(path, "/api/v1/stream/snapshot", 23) == 0) return handle_buffer_snapshot(svc);
-    if (strncmp(path, "/api/v1/apps/list", 17) == 0) return handle_apps_list(svc);
+    if (path_is(path, "/api/v1/apps/list")) return handle_apps_list(svc);
     if (strncmp(path, "/api/v1/apps/status/", 20) == 0)
         return handle_apps_registry_status(svc, path + 20);
     if (strncmp(path, "/api/v1/apps/status", 20) == 0)
@@ -926,564 +1063,20 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
 
 char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, const char *body,
                        int *status) {
-    return rest_dispatch_impl(svc, NULL, method, path, body, status);
+    return rest_dispatch_impl(svc, NULL, "edgec", method, path, body, status);
 }
 
 char *rest_dispatch_with_port(service_t *svc, const edge_latest_value_port_t *latest_value,
                               const char *method, const char *path, const char *body,
                               int *status) {
-    return rest_dispatch_impl(svc, latest_value, method, path, body, status);
+    return rest_dispatch_impl(svc, latest_value, "edgec", method, path, body, status);
 }
 
 char *rest_dispatch(service_t *svc, const char *method, const char *path, const char *body) {
     return rest_dispatch_ex(svc, method, path, body, NULL);
 }
 
-static void on_client_close(uv_handle_t *handle) {
-    rest_client_t *client = (rest_client_t *)handle->data;
-    rest_server_t *srv = client ? client->server : NULL;
-    if (client) {
-        free(client->dyn_tx_buf);
-        free(client->header_buf);
-        free(client->body_buf);
-        client->dyn_tx_buf = NULL;
-        client->header_buf = NULL;
-        client->body_buf = NULL;
-        client->in_use = false;
-        client->responded = false;
-        client->headers_done = false;
-    }
-    if (!srv) return;
-    if (srv->pending_closes > 0) srv->pending_closes--;
-    _rest_server_maybe_free(srv);
-}
-
-/* Every client close goes through here so destroy can wait for clients that
- * were already closing before it ran, not only the ones it closes itself. */
-static void rest_client_close(rest_client_t *client) {
-    if (!client || uv_is_closing((uv_handle_t *)&client->tcp)) return;
-    if (client->server) client->server->pending_closes++;
-    uv_close((uv_handle_t *)&client->tcp, on_client_close);
-}
-
-static void on_write(uv_write_t *req, int status) {
-    (void)status;
-    rest_client_t *client = (rest_client_t *)req->handle->data;
-    if (!client) return;
-    free(client->dyn_tx_buf);
-    client->dyn_tx_buf = NULL;
-    rest_client_close(client);
-}
-
-static void on_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
-    (void)suggested;
-    rest_client_t *client = (rest_client_t *)h->data;
-    if (client) {
-        buf->base = client->rx_buf;
-        buf->len = sizeof(client->rx_buf);
-    } else {
-        buf->base = NULL;
-        buf->len = 0;
-    }
-}
-
-static const char *status_reason(int status) {
-    switch (status) {
-        case 200: return "OK";
-        case 400: return "Bad Request";
-        case 405: return "Method Not Allowed";
-        case 408: return "Request Timeout";
-        case 410: return "Gone";
-        case 413: return "Payload Too Large";
-        case 431: return "Request Header Fields Too Large";
-        default: return "Error";
-    }
-}
-
-static void client_respond(rest_client_t *client, int status, const char *json) {
-    if (!client || client->responded) return;
-    client->responded = true;
-    client->state.deadline_ms = 0;
-    uv_read_stop((uv_stream_t *)&client->tcp);
-    if (!json) json = "{}";
-    size_t json_len = strlen(json);
-    const char *cors =
-        client->server->limits.allow_cors_origin ? client->server->limits.allow_cors_origin : "";
-    const char *allow = (status == 405) ? "Allow: GET, HEAD, POST\r\n" : "";
-    // 512 覆盖状态行、CORS、长度和其他固定头，余量足够。
-    size_t need = 512 + strlen(cors) + json_len;
-    char *buf;
-    if (need <= sizeof(client->tx_buf)) {
-        buf = client->tx_buf;
-        client->dyn_tx_buf = NULL;
-    } else {
-        buf = malloc(need);
-        if (!buf) {
-            rest_client_close(client);
-            return;
-        }
-        client->dyn_tx_buf = buf;
-    }
-    int n = snprintf(buf, need,
-                     "HTTP/1.1 %d %s\r\n"
-                     "Content-Type: application/json\r\n"
-                     "%s"
-                     "Content-Length: %zu\r\n"
-                     "%s%s%s"
-                     "Connection: close\r\n"
-                     "\r\n",
-                     status, status_reason(status), allow, json_len,
-                     cors[0] ? "Access-Control-Allow-Origin: " : "",
-                     cors[0] ? cors : "",
-                     cors[0] ? "\r\n" : "");
-    if (n < 0 || (size_t)n + json_len >= need) {
-        if (client->dyn_tx_buf) free(client->dyn_tx_buf);
-        client->dyn_tx_buf = NULL;
-        rest_client_close(client);
-        return;
-    }
-    size_t send_len = (size_t)n;
-    if (strcmp(client->state.method, "HEAD") != 0) {
-        memcpy(buf + n, json, json_len);
-        send_len += json_len;
-    }
-    client->close_after_write = true;
-    client->write_req.data = client;
-    uv_buf_t write_buf = uv_buf_init(buf, (unsigned int)send_len);
-    if (uv_write(&client->write_req, (uv_stream_t *)&client->tcp, &write_buf, 1, on_write) != 0) {
-        rest_client_close(client);
-    }
-}
-
-static char *find_header_end(const char *buf, size_t len) {
-    for (size_t i = 0; i + 3 < len; i++) {
-        if (buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n') {
-            return (char *)buf + i;
-        }
-    }
-    return NULL;
-}
-
-static bool parse_size_value(const char *s, size_t len, size_t *out) {
-    while (len && (*s == ' ' || *s == '\t')) {
-        s++;
-        len--;
-    }
-    while (len && (s[len - 1] == ' ' || s[len - 1] == '\t')) len--;
-    if (len == 0) return false;
-    size_t value = 0;
-    for (size_t i = 0; i < len; i++) {
-        unsigned char ch = (unsigned char)s[i];
-        if (!isdigit(ch)) return false;
-        size_t digit = (size_t)(ch - '0');
-        if (value > (SIZE_MAX - digit) / 10) return false;
-        value = value * 10 + digit;
-    }
-    *out = value;
-    return true;
-}
-
-static bool header_name_equals(const char *name, size_t len, const char *want) {
-    size_t want_len = strlen(want);
-    if (len != want_len) return false;
-    for (size_t i = 0; i < len; i++) {
-        if (tolower((unsigned char)name[i]) != tolower((unsigned char)want[i])) return false;
-    }
-    return true;
-}
-
-static bool header_name_is_token(const char *name, size_t len) {
-    if (len == 0) return false;
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)name[i];
-        if (!isalnum(c) && !strchr("!#$%&'*+-.^_`|~", c)) return false;
-    }
-    return true;
-}
-
-static int parse_request_head(rest_client_state_t *st, char *head, const rest_limits_t *limits) {
-    char *line_end = strstr(head, "\r\n");
-    char *headers = NULL;
-    if (line_end) {
-        *line_end = '\0';
-        headers = line_end + 2;
-    }
-    char version[16] = {0};
-    char extra[2] = {0};
-    int fields = sscanf(head, "%15s %127s %15s %1s", st->method, st->path, version, extra);
-    if (line_end) *line_end = '\r';
-    if (fields != 3) return 400;
-    if (strncmp(version, "HTTP/1.", 7) != 0) return 400;
-    if (st->path[0] != '/') return 400;
-    for (const char *p = st->method; *p; p++) {
-        if (!isupper((unsigned char)*p)) return 400;
-    }
-    if (strcmp(st->method, "GET") != 0 && strcmp(st->method, "POST") != 0 &&
-        strcmp(st->method, "HEAD") != 0) {
-        return 405;
-    }
-
-    bool have_content_length = false;
-    char *end = head + strlen(head);
-    char *p = headers;
-    while (p && p < end) {
-        char *eol = strstr(p, "\r\n");
-        size_t line_len = eol ? (size_t)(eol - p) : (size_t)(end - p);
-        if (line_len == 0) break;
-        char *colon = memchr(p, ':', line_len);
-        if (!colon) return 400;
-        size_t name_len = (size_t)(colon - p);
-        if (!header_name_is_token(p, name_len)) return 400;
-        if (header_name_equals(p, name_len, "content-length")) {
-            if (have_content_length) return 400;
-            if (!parse_size_value(colon + 1, line_len - name_len - 1, &st->content_length)) {
-                return 400;
-            }
-            have_content_length = true;
-        } else if (header_name_equals(p, name_len, "transfer-encoding")) {
-            return 400;  // 管理面只接受 Content-Length 定长 body
-        }
-        p = eol ? eol + 2 : end;
-    }
-    if (st->content_length > limits->max_body_bytes) return 413;
-    return 0;
-}
-
-static void client_dispatch(rest_client_t *client) {
-    int status = 200;
-    /* HEAD is GET without the response body; routing runs the GET handler so
-     * headers (Content-Length included) match what GET would return. */
-    const char *method =
-        strcmp(client->state.method, "HEAD") == 0 ? "GET" : client->state.method;
-    char *json = rest_dispatch_impl(
-        client->server->svc,
-        client->server->latest_value_valid ? &client->server->latest_value : NULL, method,
-        client->state.path, client->body_buf ? client->body_buf : "", &status);
-    client_respond(client, status, json ? json : "{}");
-    free(json);
-}
-
-static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
-    rest_client_t *client = (rest_client_t *)stream->data;
-    if (!client) return;
-    if (nread == 0) return;
-    if (nread < 0) {
-        rest_client_close(client);
-        return;
-    }
-    if (client->responded) return;
-
-    const rest_limits_t *limits = &client->server->limits;
-    const char *data = buf->base;
-    size_t len = (size_t)nread;
-
-    if (!client->headers_done) {
-        if (!client->header_buf) {
-            client->header_cap = limits->max_header_bytes + REST_RX_BUF_SIZE + 1;
-            client->header_buf = malloc(client->header_cap);
-            if (!client->header_buf) {
-                client_respond(client, 400, "{\"error\":\"out_of_memory\"}");
-                return;
-            }
-            client->header_len = 0;
-        }
-        size_t room = client->header_cap - 1 - client->header_len;
-        size_t copy_len = len < room ? len : room;
-        memcpy(client->header_buf + client->header_len, data, copy_len);
-        client->header_len += copy_len;
-        client->header_buf[client->header_len] = '\0';
-
-        char *head_end = find_header_end(client->header_buf, client->header_len);
-        if (!head_end) {
-            if (client->header_len >= limits->max_header_bytes || copy_len < len) {
-                client_respond(client, 431, "{\"error\":\"request_header_fields_too_large\"}");
-            }
-            return;
-        }
-        size_t header_bytes = (size_t)(head_end - client->header_buf) + 4;
-        if (header_bytes > limits->max_header_bytes) {
-            client_respond(client, 431, "{\"error\":\"request_header_fields_too_large\"}");
-            return;
-        }
-        client->state.header_bytes = header_bytes;
-        *head_end = '\0';
-        int parse_rc = parse_request_head(&client->state, client->header_buf, limits);
-        if (parse_rc != 0) {
-            const char *error =
-                parse_rc == 405 ? "{\"error\":\"method_not_allowed\"}" : "{\"error\":\"bad_request\"}";
-            client_respond(client, parse_rc, error);
-            return;
-        }
-        client->headers_done = true;
-
-        size_t body_avail = client->header_len - header_bytes;
-        if (body_avail > client->state.content_length) {
-            client_respond(client, 400, "{\"error\":\"bad_request\"}");
-            return;
-        }
-        if (client->state.content_length > 0) {
-            client->body_buf = malloc(client->state.content_length + 1);
-            if (!client->body_buf) {
-                client_respond(client, 400, "{\"error\":\"out_of_memory\"}");
-                return;
-            }
-            memcpy(client->body_buf, client->header_buf + header_bytes, body_avail);
-            client->state.body_bytes = body_avail;
-            client->body_buf[body_avail] = '\0';
-        }
-        free(client->header_buf);
-        client->header_buf = NULL;
-        client->header_cap = 0;
-    } else {
-        size_t remaining = client->state.content_length - client->state.body_bytes;
-        if (len > remaining) {
-            client_respond(client, 400, "{\"error\":\"bad_request\"}");
-            return;
-        }
-        if (len > 0) {
-            memcpy(client->body_buf + client->state.body_bytes, data, len);
-            client->state.body_bytes += len;
-            client->body_buf[client->state.body_bytes] = '\0';
-        }
-    }
-
-    if (client->state.body_bytes >= client->state.content_length) {
-        client_dispatch(client);
-    }
-}
-
-static void on_timeout_tick(uv_timer_t *handle) {
-    rest_server_t *srv = (rest_server_t *)handle->data;
-    if (!srv) return;
-    uint64_t now = uv_now(srv->loop);
-    for (int i = 0; i < srv->limits.max_clients; i++) {
-        rest_client_t *client = &srv->clients[i];
-        if (!client->in_use || client->responded || client->state.deadline_ms == 0) continue;
-        if (now >= client->state.deadline_ms) {
-            client_respond(client, 408, "{\"error\":\"request_timeout\"}");
-        }
-    }
-}
-
-static void _on_reject_close(uv_handle_t *handle) {
-    free(handle);
-}
-
-/* The reject handle outlives on_new_connection (uv_close is asynchronous), so
- * it cannot live on the stack. Free it only from the close callback, and close
- * it even when uv_accept fails so the handle never leaks. */
-static void _reject_connection(uv_stream_t *server) {
-    uv_tcp_t *reject = malloc(sizeof(*reject));
-    if (!reject) return;
-    if (uv_tcp_init(server->loop, reject) != 0) {
-        free(reject);
-        return;
-    }
-    (void)uv_accept(server, (uv_stream_t *)reject);
-    uv_close((uv_handle_t *)reject, _on_reject_close);
-}
-
-static void on_new_connection(uv_stream_t *server, int status) {
-    if (status < 0) return;
-    rest_server_t *srv = (rest_server_t *)server->data;
-    rest_client_t *client = NULL;
-    for (int i = 0; i < srv->limits.max_clients; i++) {
-        if (!srv->clients[i].in_use) {
-            client = &srv->clients[i];
-            break;
-        }
-    }
-    if (!client) {
-        _reject_connection(server);
-        return;
-    }
-
-    memset(client, 0, sizeof(*client));
-    client->in_use = true;
-    client->server = srv;
-    client->state.deadline_ms = uv_now(server->loop) + (uint64_t)srv->limits.read_timeout_ms;
-    uv_tcp_init(server->loop, &client->tcp);
-    client->tcp.data = client;
-    if (uv_accept(server, (uv_stream_t *)&client->tcp) == 0) {
-        uv_read_start((uv_stream_t *)&client->tcp, on_alloc, on_read);
-    } else {
-        rest_client_close(client);
-    }
-}
-
-void rest_limits_default(rest_limits_t *limits) {
-    if (!limits) return;
-    memset(limits, 0, sizeof(*limits));
-    limits->bind_addr = REST_DEFAULT_BIND_ADDR;
-    limits->max_clients = REST_DEFAULT_MAX_CLIENTS;
-    limits->max_header_bytes = REST_DEFAULT_MAX_HEADER_BYTES;
-    limits->max_body_bytes = REST_DEFAULT_MAX_BODY_BYTES;
-    limits->read_timeout_ms = REST_DEFAULT_READ_TIMEOUT_MS;
-}
-
-static void rest_server_apply_limits(rest_server_t *srv, const rest_limits_t *in) {
-    rest_limits_t defaults;
-    rest_limits_default(&defaults);
-    if (!in) in = &defaults;
-    srv->limits = *in;
-    const char *bind = (in->bind_addr && in->bind_addr[0]) ? in->bind_addr : REST_DEFAULT_BIND_ADDR;
-    snprintf(srv->bind_addr, sizeof(srv->bind_addr), "%s", bind);
-    snprintf(srv->cors_origin, sizeof(srv->cors_origin), "%s",
-             in->allow_cors_origin ? in->allow_cors_origin : "");
-    srv->limits.bind_addr = srv->bind_addr;
-    srv->limits.allow_cors_origin = srv->cors_origin;
-    if (srv->limits.max_clients <= 0) srv->limits.max_clients = REST_MAX_CLIENTS;
-    if (srv->limits.max_clients > REST_MAX_CLIENTS) srv->limits.max_clients = REST_MAX_CLIENTS;
-    if (srv->limits.max_header_bytes == 0) {
-        srv->limits.max_header_bytes = REST_DEFAULT_MAX_HEADER_BYTES;
-    }
-    if (srv->limits.max_body_bytes == 0) {
-        srv->limits.max_body_bytes = REST_DEFAULT_MAX_BODY_BYTES;
-    }
-    if (srv->limits.read_timeout_ms <= 0) {
-        srv->limits.read_timeout_ms = REST_DEFAULT_READ_TIMEOUT_MS;
-    }
-}
-
-/* Startup failure is fatal to the caller; release the loop handles here so a
- * failed create leaves nothing running behind it. */
-static void _rest_server_abort_start(rest_server_t *srv) {
-    srv->tearing_down = true;
-    srv->pending_closes = 0;
-    if (srv->timer_init) {
-        srv->pending_closes++;
-        uv_close((uv_handle_t *)&srv->timeout_timer, _on_tracked_handle_close);
-    }
-    srv->pending_closes++;
-    uv_close((uv_handle_t *)&srv->server, _on_tracked_handle_close);
-}
-
-static int _rest_server_bind_and_listen(rest_server_t *srv, uv_loop_t *loop, service_t *svc,
-                                        int port) {
-    srv->loop = loop;
-    srv->svc = svc;
-    srv->port = port;
-    uv_tcp_init(loop, &srv->server);
-    srv->server.data = srv;
-    uv_timer_init(loop, &srv->timeout_timer);
-    srv->timeout_timer.data = srv;
-    srv->timer_init = true;
-
-    struct sockaddr_in addr;
-    int rc = uv_ip4_addr(srv->limits.bind_addr, port, &addr);
-    if (rc != 0) {
-        fprintf(stderr, "[REST] Invalid bind address '%s': %s\n", srv->limits.bind_addr,
-                uv_strerror(rc));
-        _rest_server_abort_start(srv);
-        return rc;
-    }
-    rc = uv_tcp_bind(&srv->server, (const struct sockaddr *)&addr, 0);
-    if (rc != 0) {
-        fprintf(stderr, "[REST] Failed to bind %s:%d: %s\n", srv->limits.bind_addr, port,
-                uv_strerror(rc));
-        _rest_server_abort_start(srv);
-        return rc;
-    }
-    rc = uv_listen((uv_stream_t *)&srv->server, 128, on_new_connection);
-    if (rc != 0) {
-        fprintf(stderr, "[REST] Failed to listen on %s:%d: %s\n", srv->limits.bind_addr, port,
-                uv_strerror(rc));
-        _rest_server_abort_start(srv);
-        return rc;
-    }
-
-    int tick = srv->limits.read_timeout_ms / 4;
-    if (tick < 50) tick = 50;
-    if (tick > 1000) tick = 1000;
-    uv_timer_start(&srv->timeout_timer, on_timeout_tick, (uint64_t)tick, (uint64_t)tick);
-
-    char bound[64] = {0};
-    int bound_port = port;
-    struct sockaddr_storage ss;
-    int ss_len = (int)sizeof(ss);
-    if (uv_tcp_getsockname(&srv->server, (struct sockaddr *)&ss, &ss_len) == 0 &&
-        ss.ss_family == AF_INET) {
-        inet_ntop(AF_INET, &((struct sockaddr_in *)&ss)->sin_addr, bound, sizeof(bound));
-        bound_port = ntohs(((struct sockaddr_in *)&ss)->sin_port);
-    }
-    fprintf(stderr, "[REST] Server listening on %s:%d\n",
-            bound[0] ? bound : srv->limits.bind_addr, bound_port);
-    return 0;
-}
-
-rest_server_t *rest_server_create_in_ex(rest_server_storage_t *storage, uv_loop_t *loop,
-                                        service_t *svc, int port,
-                                        const rest_limits_t *limits,
-                                        const edge_latest_value_port_t *latest_value) {
-    if (!loop) return NULL;
-    _Static_assert(sizeof(rest_server_t) <= sizeof(rest_server_storage_t), "rest_server_t exceeds storage");
-    rest_server_t *srv;
-    if (storage) {
-        srv = (rest_server_t *)storage;
-        memset(srv, 0, sizeof(*srv));
-        srv->is_allocated = false;
-    } else {
-        srv = calloc(1, sizeof(rest_server_t));
-        if (!srv) return NULL;
-        srv->is_allocated = true;
-    }
-    if (latest_value) {
-        srv->latest_value = *latest_value;
-        srv->latest_value_valid = true;
-    }
-    rest_server_apply_limits(srv, limits);
-    if (_rest_server_bind_and_listen(srv, loop, svc, port) != 0) return NULL;
-    rest_system_mark_start(loop);
-    return srv;
-}
-
-rest_server_t *rest_server_create_in(rest_server_storage_t *storage, uv_loop_t *loop, service_t *svc,
-                                     int port, const edge_latest_value_port_t *latest_value) {
-    return rest_server_create_in_ex(storage, loop, svc, port, NULL, latest_value);
-}
-
-rest_server_t *rest_server_create(uv_loop_t *loop, service_t *svc, int port,
-                                  const edge_latest_value_port_t *latest_value) {
-    return rest_server_create_in_ex(NULL, loop, svc, port, NULL, latest_value);
-}
-
-int rest_server_get_bound_addr(const rest_server_t *srv, char *ip, size_t ip_len, int *port) {
-    if (!srv || !ip || ip_len == 0) return -1;
-    struct sockaddr_storage ss;
-    int ss_len = (int)sizeof(ss);
-    if (uv_tcp_getsockname((uv_tcp_t *)&srv->server, (struct sockaddr *)&ss, &ss_len) != 0) {
-        return -1;
-    }
-    char tmp[INET6_ADDRSTRLEN] = {0};
-    int bound_port = 0;
-    if (ss.ss_family == AF_INET) {
-        inet_ntop(AF_INET, &((struct sockaddr_in *)&ss)->sin_addr, tmp, sizeof(tmp));
-        bound_port = ntohs(((struct sockaddr_in *)&ss)->sin_port);
-    } else if (ss.ss_family == AF_INET6) {
-        inet_ntop(AF_INET6, &((struct sockaddr_in6 *)&ss)->sin6_addr, tmp, sizeof(tmp));
-        bound_port = ntohs(((struct sockaddr_in6 *)&ss)->sin6_port);
-    } else {
-        return -1;
-    }
-    snprintf(ip, ip_len, "%s", tmp);
-    if (port) *port = bound_port;
-    return 0;
-}
-
-void rest_server_destroy(rest_server_t *srv) {
-    if (!srv || srv->tearing_down) return;
-    srv->tearing_down = true;
-    if (!uv_is_closing((uv_handle_t *)&srv->server)) {
-        srv->pending_closes++;
-        uv_close((uv_handle_t *)&srv->server, _on_tracked_handle_close);
-    }
-    for (int i = 0; i < srv->limits.max_clients; i++) {
-        if (srv->clients[i].in_use) rest_client_close(&srv->clients[i]);
-    }
-    if (srv->timer_init && !uv_is_closing((uv_handle_t *)&srv->timeout_timer)) {
-        srv->pending_closes++;
-        uv_timer_stop(&srv->timeout_timer);
-        uv_close((uv_handle_t *)&srv->timeout_timer, _on_tracked_handle_close);
-    }
-    _rest_server_maybe_free(srv);
+char *rest_dispatch_product(service_t *svc, const char *product, const char *method,
+                            const char *path, const char *body, int *status) {
+    return rest_dispatch_impl(svc, NULL, product, method, path, body, status);
 }

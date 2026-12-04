@@ -383,7 +383,7 @@ static void test_rest_write_policy_defaults_closed(void **state) {
     (void)state;
     iems_control_ctx_t ctx = {0};
     rest_control_port_t port = {0};
-    iems_control_port_init(&port, &ctx, NULL, NULL, NULL);
+    iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_non_null(port.control_write_denial);
     assert_string_equal(port.control_write_denial(port.ctx, "/api/v1/io/raw"),
                         "write_disabled");

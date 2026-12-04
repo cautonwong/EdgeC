@@ -2,8 +2,9 @@
  * @file main.c
  * @brief appctl: local management client for the EdgeC app platform.
  *
- * Speaks the rest_uds_server frame protocol on /tmp/edgeos_appctl.sock
- * (EDGEC_APPCTL_SOCK overrides). Commands map one-to-one to REST routes.
+ * Speaks HTTP/1.1 over the product's AF_UNIX management socket
+ * (EDGE_UDS_SOCK, then EDGEC_APPCTL_SOCK, then /run/edgec/iems.sock).
+ * Commands map one-to-one to REST routes and receive the canonical envelope.
  */
 
 #include <errno.h>
@@ -12,14 +13,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
-#define CTL_MAGIC "CTL1"
 #define CTL_MAX_BODY (8u * 1024u * 1024u)
-#define CTL_DEFAULT_SOCK "/tmp/edgeos_appctl.sock"
+#define CTL_DEFAULT_SOCK "/run/edgec/iems.sock"
 #define CTL_MAX_INPUT (64u * 1024u * 1024u)
 
 typedef struct {
@@ -195,21 +196,30 @@ static int read_all(int fd, void *data, size_t len) {
     return 0;
 }
 
-static void put_u32(uint8_t *p, uint32_t value) {
-    p[0] = (uint8_t)(value & 0xffu);
-    p[1] = (uint8_t)((value >> 8) & 0xffu);
-    p[2] = (uint8_t)((value >> 16) & 0xffu);
-    p[3] = (uint8_t)((value >> 24) & 0xffu);
-}
-
-static uint32_t get_u32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 static const char *socket_path(const char *flag) {
     if (flag && flag[0]) return flag;
-    const char *env = getenv("EDGEC_APPCTL_SOCK");
+    const char *env = getenv("EDGE_UDS_SOCK");
+    if (env && env[0]) return env;
+    env = getenv("EDGEC_APPCTL_SOCK");
     return (env && env[0]) ? env : CTL_DEFAULT_SOCK;
+}
+
+/* Parse the response head for the status code and Content-Length. */
+static int parse_response_head(const char *head, size_t *body_len) {
+    int status = 0;
+    if (sscanf(head, "HTTP/%*d.%*d %d", &status) != 1) return 0;
+    *body_len = 0;
+    const char *line = strstr(head, "\r\n");
+    while (line && line[2]) {
+        line += 2;
+        if (strncasecmp(line, "Content-Length:", 15) == 0) {
+            *body_len = (size_t)strtoul(line + 15, NULL, 10);
+        }
+        const char *next = strstr(line, "\r\n");
+        if (!next) break;
+        line = next;
+    }
+    return status;
 }
 
 static int ctl_call(const char *sock, const char *method, const char *path, const char *body,
@@ -241,56 +251,80 @@ static int ctl_call(const char *sock, const char *method, const char *path, cons
         return -1;
     }
 
-    uint8_t header[16];
-    memcpy(header, CTL_MAGIC, 4);
-    put_u32(header + 4, (uint32_t)strlen(method));
-    put_u32(header + 8, (uint32_t)strlen(path));
-    put_u32(header + 12, (uint32_t)body_len);
-    int failed = write_all(fd, header, sizeof(header)) != 0 ||
-                 write_all(fd, method, strlen(method)) != 0 ||
-                 write_all(fd, path, strlen(path)) != 0 ||
-                 (body_len && write_all(fd, body, body_len) != 0);
-    if (failed) {
+    char head[512];
+    int n = snprintf(head, sizeof(head),
+                     "%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+                     "Content-Type: application/json\r\nContent-Length: %zu\r\n\r\n",
+                     method, path, body_len);
+    if (n <= 0 || (size_t)n >= sizeof(head) ||
+        write_all(fd, head, (size_t)n) != 0 ||
+        (body_len && write_all(fd, body, body_len) != 0)) {
         fprintf(stderr, "appctl: send failed: %s\n", strerror(errno));
         close(fd);
         return -1;
     }
 
-    uint8_t reply[12];
-    if (read_all(fd, reply, sizeof(reply)) != 0 || memcmp(reply, CTL_MAGIC, 4) != 0) {
+    sb_t raw = {0};
+    char chunk[512];
+    char *header_end = NULL;
+    size_t body_start = 0;
+    size_t response_len = 0;
+    int status_code = 0;
+    for (;;) {
+        ssize_t got = read(fd, chunk, sizeof(chunk));
+        if (got < 0) {
+            if (errno == EINTR) continue;
+            fprintf(stderr, "appctl: read failed: %s\n", strerror(errno));
+            free(raw.data);
+            close(fd);
+            return -1;
+        }
+        if (got == 0) break;
+        sb_add(&raw, chunk, (size_t)got);
+        if (!header_end) {
+            header_end = strstr(raw.data, "\r\n\r\n");
+            if (header_end) {
+                body_start = (size_t)(header_end - raw.data) + 4;
+                status_code = parse_response_head(raw.data, &response_len);
+                if (status_code == 0) break;
+            }
+        }
+        if (header_end && raw.len >= body_start + response_len) break;
+        if (raw.len > CTL_MAX_BODY + 4096) break;
+    }
+    close(fd);
+    if (!header_end || status_code == 0) {
         fprintf(stderr, "appctl: malformed response\n");
-        close(fd);
+        free(raw.data);
         return -1;
     }
-    uint32_t status_code = get_u32(reply + 4);
-    uint32_t response_len = get_u32(reply + 8);
     if (response_len > CTL_MAX_BODY) {
         fprintf(stderr, "appctl: response too large\n");
-        close(fd);
+        free(raw.data);
         return -1;
     }
-    char *text = malloc((size_t)response_len + 1);
-    if (!text) {
-        close(fd);
-        return -1;
-    }
-    if (response_len && read_all(fd, text, response_len) != 0) {
+    if (raw.len < body_start + response_len) {
         fprintf(stderr, "appctl: truncated response\n");
-        free(text);
-        close(fd);
+        free(raw.data);
         return -1;
     }
+    char *text = malloc(response_len + 1);
+    if (!text) {
+        free(raw.data);
+        return -1;
+    }
+    memcpy(text, raw.data + body_start, response_len);
     text[response_len] = '\0';
-    close(fd);
+    free(raw.data);
 
-    *status = (int)status_code;
+    *status = status_code;
     *response = text;
     return 0;
 }
 
 static int report(int status, char *response) {
     if (response) printf("%s\n", response);
-    int ok = status == 200 && (!response || !strstr(response, "\"status\":\"error\""));
+    int ok = status >= 200 && status < 300;
     free(response);
     return ok ? 0 : 2;
 }

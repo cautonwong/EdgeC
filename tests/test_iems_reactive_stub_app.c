@@ -245,7 +245,7 @@ static void scenario_start(scenario_t *s, int grant_publish) {
     latest_value_shim_ensure();
     seed_pcc(s->hub, 220.5, 0.0, 1.0, 1.0);
 
-    iems_control_port_init(&s->control, &s->control_ctx, s->mgr, NULL, s->db);
+    iems_control_port_init(&s->control, &s->control_ctx, s->mgr, NULL, s->db, NULL);
 
     /* Direct spawn: this container has no launcher isolation. */
     setenv("EDGEC_LAUNCHER", "0", 1);

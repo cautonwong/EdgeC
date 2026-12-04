@@ -183,7 +183,7 @@ static void test_control_start_spawns_app_host(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
 
     setenv("EDGEC_LAUNCHER", "0", 1);

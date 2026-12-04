@@ -160,7 +160,7 @@ static void test_rest_apps_api_endpoints(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
 
     // 1. Legacy upload is closed by default: 410 points the caller at the signed package endpoint.
@@ -467,7 +467,7 @@ static void test_raw_wasm_and_legacy_abi_rejected(void **state) {
 
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, engine, db);
+    iems_control_port_init(&control, &control_ctx, mgr, engine, db, NULL);
 
     const unsigned char wasm[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
     char raw_id[64];
@@ -542,7 +542,7 @@ static void test_rest_apps_secret_admin(void **state) {
 
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, NULL, NULL, db);
+    iems_control_port_init(&control, &control_ctx, NULL, NULL, db, NULL);
     service_set_control_port(svc, &control);
 
     // Set and overwrite the same name: both are writes, neither returns the value.
@@ -689,7 +689,7 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
     rest_server_set_legacy_upload(true);
 
@@ -861,7 +861,7 @@ static void test_rest_apps_package_key_env(void **state) {
 
     setenv("EDGEC_PACKAGE_PUBKEY",
            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", 1);
-    iems_control_port_init(&port, &ctx, NULL, NULL, NULL);
+    iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 1);
     assert_string_equal(ctx.package_keys[0].publisher_id, "local");
     assert_int_equal(ctx.package_keys[0].public_key[0], 0x00);
@@ -869,7 +869,7 @@ static void test_rest_apps_package_key_env(void **state) {
     assert_int_equal(ctx.package_keys[0].public_key[31], 0x1f);
 
     unsetenv("EDGEC_PACKAGE_PUBKEY");
-    iems_control_port_init(&port, &ctx, NULL, NULL, NULL);
+    iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 0);
 }
 
@@ -889,7 +889,7 @@ static void test_rest_apps_package_key_file(void **state) {
     memset(&port, 0, sizeof(port));
     unsetenv("EDGEC_PACKAGE_PUBKEY");
     setenv("EDGEC_PACKAGE_PUBKEY_FILE", path, 1);
-    iems_control_port_init(&port, &ctx, NULL, NULL, NULL);
+    iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 1);
     assert_int_equal(ctx.package_keys[0].public_key[0], 0x1f);
     assert_int_equal(ctx.package_keys[0].public_key[31], 0x00);
@@ -930,7 +930,7 @@ static void test_rest_apps_contributed_points(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
 
     const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
@@ -982,7 +982,7 @@ static void test_rest_apps_uninstall_purge(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
     rest_server_set_legacy_upload(true);
 
@@ -1105,7 +1105,7 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
     rest_server_set_legacy_upload(true);
 

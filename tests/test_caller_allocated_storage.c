@@ -80,7 +80,6 @@
 #include "persistence_mgr.h"
 #include "protocol_bridge.h"
 #include "protocol_bridge_datahub_adapter.h"
-#include "rest_server.h"
 #include "shmring.h"
 #include "snf_manager.h"
 #include "snf_sqlite_adapter.h"
@@ -1275,20 +1274,6 @@ static void test_stream_engine_caller_allocated_storage(void **state) {
     uv_loop_close(&loop);
 }
 
-static void test_rest_server_caller_allocated_storage(void **state) {
-    (void)state;
-    uv_loop_t loop;
-    uv_loop_init(&loop);
-
-    rest_server_storage_t srv_store;
-    rest_server_t *srv = rest_server_create_in(&srv_store, &loop, NULL, 18999, NULL);
-    assert_non_null(srv);
-
-    rest_server_destroy(srv);
-    uv_run(&loop, UV_RUN_NOWAIT);
-    uv_loop_close(&loop);
-}
-
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_battery_ekf_caller_allocated_storage),
@@ -1343,7 +1328,6 @@ int main(void) {
         cmocka_unit_test(test_edge_telemetry_store_caller_allocated_storage),
         cmocka_unit_test(test_sqlite_svc_caller_allocated_storage),
         cmocka_unit_test(test_stream_engine_caller_allocated_storage),
-        cmocka_unit_test(test_rest_server_caller_allocated_storage),
     };
 
     return cmocka_run_group_tests(tests, NULL, NULL);
