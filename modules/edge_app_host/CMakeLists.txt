@@ -6,4 +6,4 @@ target_include_directories(edge_app_host PUBLIC
     include
 )
 
-target_link_libraries(edge_app_host PRIVATE edge_common_interface libuv::uv_a cjson)
+target_link_libraries(edge_app_host PRIVATE libuv::uv_a cjson)
