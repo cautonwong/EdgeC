@@ -18,7 +18,7 @@ Accepted（2026-12-03，实现已合入）。
 
 约束：
 
-- `foundation/include/edge_slave_plane.h` 保持协议中立：`dlt698_get_item_t`、DAR、A-XDR 不得进入公开端口。
+- `include/edge_slave_plane.h` 保持协议中立：`dlt698_get_item_t`、DAR、A-XDR 不得进入公开端口。
 - 组件不用动态内存；生产者在自己的线程里组包，缓冲由调用方给。
 - 上报只能在**活动连接**上发出，且不得发到另一条会话。
 

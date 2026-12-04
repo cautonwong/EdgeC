@@ -11,7 +11,7 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `foundation/include/edge_slave_plane.h` | `edge_slave_source_ops_t` 末尾追加 `resolve_axdr` / `accept_axdr`；新增 `EDGE_SLAVE_AXDR_MAX`（2048）。 |
+| `include/edge_slave_plane.h` | `edge_slave_source_ops_t` 末尾追加 `resolve_axdr` / `accept_axdr`；新增 `EDGE_SLAVE_AXDR_MAX`（2048）。 |
 | `adapters/io_drivers/src/driver_dlt698.c` | GET Normal 优先 `resolve_axdr`，NULL 才回落标量；NormalList 用流式 API 逐项编码，单缓冲复用；缓冲不足失败，不截断。 |
 | `foundation/include/dlt698_codec.h` / `foundation/src/protocol/dlt698_codec.c` | 新增流式 NormalList 编码入口 `begin/item/item_dar/end`；`_frame_seal` 抽出按偏移封帧的 helper。 |
 | `cmd/dcu/dcu_698_axdr.{h,c}`（新） | 产品 A-XDR 实现：变量类经 `dcu_698_var_read_value`，6000 档案计数单独编码；`accept_axdr` 返回 -1（待 D1-14）。 |

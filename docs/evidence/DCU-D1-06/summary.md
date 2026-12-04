@@ -32,7 +32,7 @@ time-tag byte after the Data field is allowed; anything longer is a shape error.
 The driver previously collapsed every non-zero ACTION result to DAR 2, so DAR 7 was
 unreachable. `_dar_for_action_rc()` now maps port codes through the shared
 `_dar_for_source_rc()`, with DAR 2 as the ACTION default. Port contract updated in
-`foundation/include/edge_slave_plane.h`.
+`include/edge_slave_plane.h`.
 
 ## Blocker (reported, not faked)
 

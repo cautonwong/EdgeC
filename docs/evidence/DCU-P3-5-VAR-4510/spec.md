@@ -23,7 +23,7 @@
 - 当前缺陷：`dcu_698_value_for_oad()`（`cmd/dcu/dcu_698_var.c:330`）对 4510 A5 落入
   “属性已广告但没有标量描述”分支（`:343-348`），返回
   `EDGE_SLAVE_SRC_TYPE_MISMATCH`（-22 → DAR 7）。
-- DAR 映射：`foundation/include/edge_slave_plane.h:67-68`；
+- DAR 映射：`include/edge_slave_plane.h:67-68`；
   `adapters/io_drivers/src/driver_dlt698.c:247-250`。
 
 ## 1. 业务规则

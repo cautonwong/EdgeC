@@ -2,17 +2,17 @@ cmake_minimum_required(VERSION 3.16)
 project(EdgeC C)
 
 # Single-product build: empty keeps the monorepo-wide target set. Valid values
-# are exactly the products that own cmd/<product>/prj.conf.
+# are exactly the products that declare products/<product>/product.yaml.
 set(EDGEC_PRODUCT "" CACHE STRING "Build only one product (empty builds every product)")
-file(GLOB _edgec_product_prj_confs RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/cmd"
-     "${CMAKE_CURRENT_SOURCE_DIR}/cmd/*/prj.conf")
+file(GLOB _edgec_product_manifests RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/products"
+     "${CMAKE_CURRENT_SOURCE_DIR}/products/*/product.yaml")
 set(_edgec_products "")
-foreach(_prj_conf IN LISTS _edgec_product_prj_confs)
-    get_filename_component(_product "${_prj_conf}" DIRECTORY)
+foreach(_manifest IN LISTS _edgec_product_manifests)
+    get_filename_component(_product "${_manifest}" DIRECTORY)
     list(APPEND _edgec_products "${_product}")
 endforeach()
 if(EDGEC_PRODUCT AND NOT EDGEC_PRODUCT IN_LIST _edgec_products)
-    message(FATAL_ERROR "EDGEC_PRODUCT='${EDGEC_PRODUCT}' has no cmd/${EDGEC_PRODUCT}/prj.conf; valid values: ${_edgec_products}")
+    message(FATAL_ERROR "EDGEC_PRODUCT='${EDGEC_PRODUCT}' has no products/${EDGEC_PRODUCT}/product.yaml; valid values: ${_edgec_products}")
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -56,6 +56,27 @@ elseif(EXISTS "/workspaces/edgeos/EdgeC/.venv/bin/python3")
     set(Python3_EXECUTABLE "/workspaces/edgeos/EdgeC/.venv/bin/python3")
 endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+# Declarative product closure: products/<p>/product.yaml is the single source
+# of the module/adapter directories and feature flags for a single-product
+# build. The generator validates the manifest schema and emits a CMake include.
+if(EDGEC_PRODUCT)
+    set(_edgec_product_cmake "${CMAKE_BINARY_DIR}/product_${EDGEC_PRODUCT}.cmake")
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_product_cmake.py"
+                --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                --product "${EDGEC_PRODUCT}"
+                --output "${_edgec_product_cmake}"
+        RESULT_VARIABLE _edgec_product_gen_res
+        OUTPUT_VARIABLE _edgec_product_gen_out
+        ERROR_VARIABLE _edgec_product_gen_err
+    )
+    if(NOT _edgec_product_gen_res EQUAL 0)
+        message(FATAL_ERROR "[Product] product.yaml generation failed:\n${_edgec_product_gen_err}")
+    endif()
+    include("${_edgec_product_cmake}")
+    message(STATUS "[Product] ${EDGEC_PRODUCT}: ${EDGEC_PRODUCT_MODULE_DIRS}")
+endif()
 
 # ==============================================================================
 # 3. Kconfig Configuration System
@@ -262,43 +283,11 @@ target_link_options(edge_common_interface INTERFACE
 add_subdirectory(third-party)
 add_subdirectory(foundation)
 
-# True per-product closure: a single-product build adds only the module
-# directories its product link graph reaches. These lists are derived from the
-# products' target_link_libraries chains; update them when a product link edge
-# changes.
-set(_edgec_dcu_modules
-    modules/edge_core
-    modules/edge_ai
-    modules/edge_api
-    modules/edge_bootstrap
-    modules/edge_infra
-    modules/edge_infra_security
-    modules/edge_io
-    modules/edge_mcp
-    modules/edge_mgmt
-    modules/edge_north
-    modules/edge_point_store
-    modules/edge_runtime
-    modules/edge_session
-    modules/edge_stream
-    adapters/datahub_bridges
-    adapters/edge_ports
-    adapters/io_drivers
-    adapters/linux_platform
-    adapters/mqtt_transport
-    adapters/sqlite_adapters
-)
-set(_edgec_iems_modules
-    ${_edgec_dcu_modules}
-    modules/edge_app_host
-    adapters/mcp_industry
-    adapters/rest_api
-)
-
-if(EDGEC_PRODUCT STREQUAL "dcu")
-    set(_edgec_modules ${_edgec_dcu_modules})
-elseif(EDGEC_PRODUCT STREQUAL "iems")
-    set(_edgec_modules ${_edgec_iems_modules})
+# True per-product closure: a single-product build adds only the directories
+# declared by products/<p>/product.yaml (generated above). The all-product
+# build keeps the monorepo-wide target set.
+if(EDGEC_PRODUCT)
+    set(_edgec_modules ${EDGEC_PRODUCT_MODULE_DIRS})
 else()
     set(_edgec_modules
         modules/edge_core

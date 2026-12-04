@@ -42,7 +42,7 @@
 
 ## 4. 请求调度
 
-`bus_orchestrator` 提交命令到仲裁器（`modules/edge_io/src/bus_orchestrator.c:147`）。仲裁器用优先级老化与 EDF（`modules/edge_core/src/arbiter.c:281-304`），队列上限 128（`foundation/include/arbiter_types.h:21-22`）。同一总线只有一个所有者（`arbiter.c:170-205`），队列满返回 `QUEUE_FULL` 或 `RATE_LIMITED`（`:241-277`）。
+`bus_orchestrator` 提交命令到仲裁器（`modules/edge_io/src/bus_orchestrator.c:147`）。仲裁器用优先级老化与 EDF（`modules/edge_core/src/arbiter.c:281-304`），队列上限 128（`include/arbiter_types.h:21-22`）。同一总线只有一个所有者（`arbiter.c:170-205`），队列满返回 `QUEUE_FULL` 或 `RATE_LIMITED`（`:241-277`）。
 
 主站引擎负责发送：
 
@@ -158,5 +158,5 @@ python3 ci/scripts/check_net_buf_alloc_timeout.py --root .
 
 - 从站平面设计：`docs/design/slave_plane_architecture.md`
 - 698 端口 ADR：`docs/adr/0013-698-slave-axdr-port.md` 到 `0017-698-slave-report-port.md`
-- 驱动接口：`foundation/include/edge_driver.h`、`edge_driver_registry_port.h`、`edge_driver_session_port.h`
-- 仲裁器：`foundation/include/arbiter_types.h`、`modules/edge_core/src/arbiter.c`
+- 驱动接口：`include/edge_driver.h`、`edge_driver_registry_port.h`、`edge_driver_session_port.h`
+- 仲裁器：`include/arbiter_types.h`、`modules/edge_core/src/arbiter.c`

@@ -160,7 +160,7 @@ modules/edge_core/src/datahub_priv.h           # R-31 WAL crash recovery
 # F001 M9 can carry structure{块数据} in the ACTION-Response Data field;
 # `accept_action` keeps its signature. Merge request carries the architecture
 # sign-off; see docs/evidence/DCU-AUDIT-02/spec.md §6 option B.
-foundation/include/edge_slave_plane.h
+include/edge_slave_plane.h
 
 # ARCH-UV-01 (ENDSTATE §4.3) - the OS port must not expose uv types. The
 # edge_mutex_t/edge_thread_t names and call signatures are unchanged; Linux now
@@ -203,3 +203,9 @@ modules/edge_core/include/datahub_ops.h         # W1-02c shadow ops removal
 modules/edge_core/include/edge_mesh.h           # W1-02c latest-value port
 modules/edge_core/include/datahub_shm.h         # W1-02c deletion
 modules/edge_core/src/datahub_shm.c             # W1-02c deletion
+
+# 2026-12-04 W2-01a - foundation/include purification. Contract/IPC point-store
+# value types move to modules/edge_core/include until W2-01b relocates them to
+# domain/point-store; pure moves, no ABI or behaviour change.
+modules/edge_core/include/pipe_msg.h             # W2-01a port migration
+modules/edge_core/include/edge_latest_value_port.h # W2-01a port migration

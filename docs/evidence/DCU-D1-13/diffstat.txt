@@ -14,7 +14,7 @@
  docs/evidence/DCU-D1-13/summary.md      |  66 +++++
  docs/evidence/DCU-D1-13/tests.log       |  40 +++
  foundation/include/dlt698_codec.h       |  77 ++++--
- foundation/include/edge_slave_plane.h   |  25 +-
+ include/edge_slave_plane.h   |  25 +-
  foundation/src/protocol/dlt698_codec.c  | 222 +++++++++++------
  tests/CMakeLists.txt                    |   4 +
  tests/test_dcu_698_axdr.c               | 414 ++++++++++++++++++++++++++++++++

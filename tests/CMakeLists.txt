@@ -101,16 +101,18 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/CTestCustom.cmake.in ${CMAKE_BINARY_D
 set(MEMORYCHECK_SUPPRESSIONS_FILE "${CMAKE_SOURCE_DIR}/valgrind.supp" CACHE FILEPATH "Valgrind suppressions file")
 
 # Full build: every suite. Single-product: product suite + shared core tests
-# whose module libraries are in that product's closure.
+# whose module libraries are in that product's closure. The closure comes from
+# products/<p>/product.yaml (EDGEC_PRODUCT_MODULE_DIRS), so adding/removing a
+# component moves its suites with it.
 if(NOT EDGEC_PRODUCT)
     include(suites/all.cmake)
-elseif(EDGEC_PRODUCT STREQUAL "dcu")
-    include(suites/core.cmake)
-    include(suites/dcu.cmake)
-elseif(EDGEC_PRODUCT STREQUAL "iems")
+elseif("modules/edge_app_host" IN_LIST EDGEC_PRODUCT_MODULE_DIRS)
     include(suites/core.cmake)
     include(suites/iems.cmake)
     include(suites/mcp.cmake)
+else()
+    include(suites/core.cmake)
+    include(suites/dcu.cmake)
 endif()
 
 # Coverage anchor: a static archive only contributes .gcda for the members that

@@ -13,7 +13,7 @@
 
 ## Falsified contract updated (1)
 
-`foundation/include/edge_slave_plane.h` said non-zero ACTION results become DAR 2. They
+`include/edge_slave_plane.h` said non-zero ACTION results become DAR 2. They
 now map through `EDGE_SLAVE_SRC_*` (7/3/6/2); the port text was updated so it does not lie.
 
 ## Code findings fixed

@@ -91,7 +91,7 @@ Class 19 对象 `4300`（电气设备）与 `4307/4308/4309`（水/气/热设备
 3. `4307/4308/4309` 行不变。
 4. 同步注释：`cmd/dcu/dcu_698_devmgr.h:59-75` 的属性/方法说明、`cmd/dcu/dcu_698_object_model.c:428-429` 的行注释必须改成 A2..A4/A6 与 M1/M3/M4/M5/M6 的新口径，不留 A5=规约列表的旧描述。
 
-### 1.6 DAR 映射（沿用 `foundation/include/edge_slave_plane.h:64-72`）
+### 1.6 DAR 映射（沿用 `include/edge_slave_plane.h:64-72`）
 
 | 产品源返回 | 线上 DAR |
 | --- | --- |

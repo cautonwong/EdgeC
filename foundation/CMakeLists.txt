@@ -2,11 +2,8 @@
 add_library(edge_foundation STATIC
     src/iec_cp56time.c
     src/simd_cdd_codec.c
-    src/multibus_bridge.c
     src/edge_tlv.c
     src/edge_app_root.c
-    src/edge_launcher_spec.c
-    src/edge_wasm_imports.c
     src/edge_thread_port.c
 )
 target_include_directories(edge_foundation PUBLIC include)
@@ -31,11 +28,7 @@ else()
 endif()
 
 set(EDGE_MATH_SOURCES
-    src/math/control_algo.c
-    src/math/peak_shaving.c
     src/math/motor_algo.c
-    src/math/radar_algo.c
-    src/math/fmcw_dsp_neon.c
 )
 if(CONFIG_EDGEC_ALGO_LINALG)
     list(APPEND EDGE_MATH_SOURCES ${MATH_IMPL})
@@ -77,8 +70,6 @@ set(EDGE_CODEC_SOURCES
     src/protocol/dlt698_codec.c
     src/protocol/ipc_binary_flow_codec.c
     src/protocol/ydt1363_codec.c
-    src/protocol_converter.c
-    src/edge_uns_engine.c
 )
 if(CONFIG_EDGEC_PROTO_MODBUS)
     list(APPEND EDGE_CODEC_SOURCES src/protocol/modbus_codec.c)

@@ -130,7 +130,7 @@
 **事实（base `9127375d` 核验；行号是改动前的）**
 
 1. 从站端口契约 `edge_slave_source_ops_t.accept_action` 只返回 `int`
-   （`foundation/include/edge_slave_plane.h:141`），没有应答数据出参。
+   （`include/edge_slave_plane.h:141`），没有应答数据出参。
 2. 驱动收到 `accept_action` 的返回值后，只把 DAR 写入 ACTION-Response，Data 恒为 `NULL, 0`
    （`adapters/io_drivers/src/driver_dlt698.c:893-906`）。因此 M9 的块数据无法到达线上。
 3. `dcu_698_object_t.action_axdr` 也只返回 `int`
@@ -144,7 +144,7 @@
 
 **实现（option B）**
 
-1. `foundation/include/edge_slave_plane.h`：新增 `EDGE_SLAVE_ACTION_RESULT_MAX = 512` 与
+1. `include/edge_slave_plane.h`：新增 `EDGE_SLAVE_ACTION_RESULT_MAX = 512` 与
    `action_result` 可选端口；`accept_action` 不变。
 2. `adapters/io_drivers/src/driver_dlt698.c`：`accept_action` 返回 0 后调用一次
    `action_result`；`*len > 0` 时把 Data 编进 ACTION-Response，端口返回非 0 时改回失败 DAR。
@@ -152,7 +152,7 @@
    `dcu_698_axdr_take_action_result` 校验 OMD 后取走，容量不够返回 DAR 7 而不是静默丢数据。
 4. `cmd/dcu/dcu_north_adapter.c`：把 `dcu_698_axdr_action_result` 直接注册到生产
    `edge_slave_source_ops_t`（组合根不包一层，保持 205 行预算内）。
-5. `contracts/schema/core_readonly_whitelist.txt`：`foundation/include/edge_slave_plane.h`
+5. `contracts/schema/core_readonly_whitelist.txt`：`include/edge_slave_plane.h`
    条目上方加 AUDIT-02 注释（option B，签名不变）。
 
 **备选（未采用，留档）**：A 扩展现有 `accept_action` 出参（106 处测试调用要改）；

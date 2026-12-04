@@ -1395,6 +1395,22 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_shm_v2"),
         "arg_flag": "--root",
         "expect_bad": "GO_SHM_REFERENCE"
+    },
+    {
+        "guard_name": "check_foundation_purity.py (allowlist)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_purity.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_purity"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_purity_slave_plane"),
+        "arg_flag": "--root",
+        "expect_bad": "FOUNDATION_IMPURITY"
+    },
+    {
+        "guard_name": "check_foundation_purity.py (business repo port)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_purity.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_purity"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_purity_repo_port"),
+        "arg_flag": "--root",
+        "expect_bad": "dcu_repo_port.h"
     }
 ]
 

@@ -8,7 +8,7 @@
     `01 01` + `structure{05, dlu(1), date_time_s(T0), 非法时标, NULL, array(0)}`；
   - 注入恢复记录后：同一记录的结束时间变为真实 `date_time_s`；
   - `0x30110300` 与 `0x30110900`：DAR 5；`0x30110B00`：驱动层 DAR 3（未广告），resolver 层 DAR 4。
-- 期望 DAR 来自 `foundation/include/edge_slave_plane.h` 与 `driver_dlt698.c` 映射；载荷期望来自
+- 期望 DAR 来自 `include/edge_slave_plane.h` 与 `driver_dlt698.c` 映射；载荷期望来自
   `docs/698_parsed.md` 表 3301 与 3011 条目，不从实现输出反推。
 - 不改生产代码；只新增测试。
 

@@ -28,7 +28,7 @@
  docs/evidence/DCU-AUDIT-02/tests.log               |  31 +++
  docs/evidence/DCU-AUDIT-02/verify.md               |  46 +++++
  foundation/include/dlt698_codec.h                  |   1 +
- foundation/include/edge_slave_plane.h              |  16 ++
+ include/edge_slave_plane.h              |  16 ++
  tests/test_dcu_698_axdr.c                          | 172 ++++++++++++----
  tests/test_dcu_698_file.c                          |  32 ++-
  tests/test_dcu_698_object_model.c                  |  11 +-

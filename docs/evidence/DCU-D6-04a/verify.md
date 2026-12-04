@@ -2,7 +2,7 @@
 
 ## 1. 独立预期推导
 
-- **依据**：`docs/evidence/DCU-D6-04a/spec.md`、`foundation/include/edge_slave_plane.h`（DAR 映射）、`cmd/dcu/dcu_698_appconn.c`（ACL 广告）。
+- **依据**：`docs/evidence/DCU-D6-04a/spec.md`、`include/edge_slave_plane.h`（DAR 映射）、`cmd/dcu/dcu_698_appconn.c`（ACL 广告）。
 - ACL 先于 resolver：未广告的属性（如 `0x10100900`、`0x200D0900`）驱动层回 DAR 3；DAR 4 只能在 resolver 层观察到。
 - `0x10100200` 无样本数据 42 字节 `01 05` + 5 组空需量；`0x10100300` DAR 5。
 - `0x200D` A1..A6 均广告 → GET 回 DAR 5（未采样/未实现）；A7 未广告 → DAR 3。

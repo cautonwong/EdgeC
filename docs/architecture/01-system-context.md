@@ -88,7 +88,7 @@ flowchart LR
 - `modules/edge_core` 与受保护 foundation 头文件只读。改动登记在 `contracts/schema/core_readonly_whitelist.txt`。
 - 协议 ID（698 OI/OAD、Modbus 寄存器、104 IOA、645 DI）只能出现在 `cmd/`。由 `check_protocol_id_isolation.py` 强制，但当前只做语法级检查，见 D-06。
 - 实时路径禁止动态内存。由 `check_no_dynamic_memory.py` 与 `check_caller_allocated_storage.py` 强制。
-- `pipe_msg_t` 是 64 字节跨进程 ABI（`foundation/include/pipe_msg.h:43`）。修改要单独评审。
+- `pipe_msg_t` 是 64 字节跨进程 ABI（`modules/edge_core/include/pipe_msg.h:43`）。修改要单独评审。
 - 本进程的实时等级是监督计算机，时间尺度 10 到 100 ms。电流环、FOC 与伺服留在 PCS 和 MCU 固件。
 - 跨进程字节契约只包含 POD，指针不出进程。标量与事件是唯一跨进程承诺。
 - 测点寻址不使用全局数字 TagID。ADR-0010 已废除全局契约编译器，产品使用行业原生标识。实际数据面仍有一个数字槽位回退路径，见 D-05。

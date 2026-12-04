@@ -5,6 +5,7 @@ add_library(edge_linux_platform STATIC
     src/edge_tsn_engine.c
     src/edge_bsp_hal.c
     src/edge_launcher_client.c
+    src/edge_launcher_spec.c
     src/edge_sd_notify.c
     src/edge_atomic_write.c
     src/edge_product_config.c
@@ -14,6 +15,7 @@ add_library(edge_linux_platform STATIC
 
 target_include_directories(edge_linux_platform PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/modules/edge_io/include
     ${CMAKE_SOURCE_DIR}/modules/edge_io/src
     ${CMAKE_SOURCE_DIR}/modules/edge_core/include

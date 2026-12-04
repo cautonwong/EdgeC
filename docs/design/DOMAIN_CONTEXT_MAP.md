@@ -105,7 +105,7 @@ REST/快照回调承担通知，后续要加事件总线时从这里取清单。
 | `stream_bus_port_t` | `modules/edge_stream/include/stream_engine.h` | DataHub | 流引擎输入输出 |
 | `nb_source_ops_t` | `modules/edge_north/include/northbound_mgr.h` | 遥测/事件源 | 北向读取源，输出端口 |
 | `snf_store_port_t` | `modules/edge_north/include/snf_manager.h` | `SnfRecord` | SnF 持久化 |
-| `edge_slave_source_ops_t` | `foundation/include/edge_slave_plane.h` | DCU 698 从站（`dcu_north_adapter`） | 从站标量/A-XDR/ACTION/Record/Report/Class 20 ACL 统一取数收数端口（ADR-0013–0017） |
+| `edge_slave_source_ops_t` | `include/edge_slave_plane.h` | DCU 698 从站（`dcu_north_adapter`） | 从站标量/A-XDR/ACTION/Record/Report/Class 20 ACL 统一取数收数端口（ADR-0013–0017） |
 | `dcu_param_store_t` | `cmd/dcu/dcu_698_param.h` | DCU Class 8 参数 | 参数持久化端口，隔离 SQLite 存储 |
 | `dcu_clock_port_t` | `cmd/dcu/dcu_clock_port.h` | DCU 时钟对象（`0x4000` A2） | 系统时钟读写端口 |
 | `edge_driver_session_port_t` | `foundation/include` | `DeviceSession` | 驱动生命周期 |

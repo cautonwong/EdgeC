@@ -19,7 +19,7 @@
 
 - `modules/edge_core/include/datahub_shm.h:8-9`：`DATAHUB_SHM_ABI_VERSION 2u`、`DATAHUB_SHM_HEADER_SIZE 40u`。
 - 同文件 `:17-26`：头字段 4+2+2+4+4+8+8+8 = 40；`:28-29` 有 `_Static_assert(sizeof(datahub_shm_header_t) == DATAHUB_SHM_HEADER_SIZE)`。
-- `foundation/include/pipe_msg.h:78`：`_Static_assert(sizeof(PipeMsg) == 64)`。
+- `modules/edge_core/include/pipe_msg.h:78`：`_Static_assert(sizeof(PipeMsg) == 64)`。
 - `modules/edge_core/src/datahub_shm.c:75`：`total_size = data_offset + capacity * sizeof(pipe_msg_t)`；capacity=8 → 40 + 8×64 = 552 字节。
 - `modules/edge_core/src/datahub_shm.c:239-243`：attach 的完整接受条件（含 `generation == 0` 拒绝与大小等式）。
 - `cmd/iems/iems_app.h:174-177`：`IEMS_APP_BASE 131072u`、`IEMS_APP_SLOT_TOTAL (16u * 256u)`、`IEMS_DATAHUB_CAPACITY = 135168`；消费者按 1024 打开必然容量不匹配。

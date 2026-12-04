@@ -13,9 +13,11 @@ add_library(edge_power STATIC
 
 target_include_directories(edge_power PUBLIC
     include
+    ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/foundation/include
 )
 target_include_directories(edge_power PRIVATE
     src
 )
 target_link_libraries(edge_power PUBLIC edge_math)
+target_link_libraries(edge_power PRIVATE edge_runtime)

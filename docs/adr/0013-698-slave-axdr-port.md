@@ -8,7 +8,7 @@ Accepted（2026-12-03，实现已合入）。
 
 ### 问题
 
-从站面的取数端口只传标量。`foundation/include/edge_slave_plane.h:36-50` 的
+从站面的取数端口只传标量。`include/edge_slave_plane.h:36-50` 的
 `edge_point_value_t` 只有 `value`、`raw`、`width`、`type`、`quality`、`ts_ms`，
 `resolve`（`:66`）只能返回一个数。698 的 Class 7、9、10、20 属性是数组或结构，
 Class 8 的参数也是结构；用标量端口只有两个结果：截断，或者由驱动猜。
@@ -156,7 +156,7 @@ initializer；C 标准要求未指定的成员零初始化，所以把两个函�
 
 ## 影响与后续
 
-- **D1-13**：`foundation/include/edge_slave_plane.h` 追加字段；
+- **D1-13**：`include/edge_slave_plane.h` 追加字段；
   `cmd/dcu/dcu_north_adapter.c` 实现 `resolve_axdr` / `accept_axdr`，接对象表。
   出口用例：标量回落、结构属性、无动态内存。
 - **D1-14**：`driver_dlt698.c` 补 `SET_REQ`，解 A-XDR 后调 `accept_axdr`，按标准回 DAR。
@@ -169,7 +169,7 @@ initializer；C 标准要求未指定的成员零初始化，所以把两个函�
 
 ## 参考
 
-- `foundation/include/edge_slave_plane.h`
+- `include/edge_slave_plane.h`
 - `adapters/io_drivers/src/driver_dlt698.c`
 - `foundation/include/dlt698_codec.h`
 - `docs/design/DCU_698_OBJECT_MODEL.md` 4.2、4.5

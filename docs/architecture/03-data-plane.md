@@ -31,7 +31,7 @@ ADR-0010 已废除全局数字 TagID 与契约编译器。`contracts/` 只剩说
 
 ### 消息
 
-`pipe_msg_t` 是 64 字节 POD 消息，编译期断言在 `foundation/include/pipe_msg.h`。它带时间戳、tag、值、类型与负载。进程内 BATCH 负载用 `local_batch_t`（定义在 `modules/edge_stream/include/stream_engine.h`），只在 `edge_stream` 同步管线内有效；REF 负载的指针同样只在进程内有效。两者都不能进入跨进程环。
+`pipe_msg_t` 是 64 字节 POD 消息，编译期断言在 `modules/edge_core/include/pipe_msg.h`。它带时间戳、tag、值、类型与负载。进程内 BATCH 负载用 `local_batch_t`（定义在 `modules/edge_stream/include/stream_engine.h`），只在 `edge_stream` 同步管线内有效；REF 负载的指针同样只在进程内有效。两者都不能进入跨进程环。
 
 ### 事件环
 
@@ -87,7 +87,7 @@ IEMS 的最新值持久化绑定 `point_store`：启动时 `point_store_load_sna
 
 | 不变量 | 执行位置 | 当前状态 |
 |---|---|---|
-| `PipeMsg` 恰好 64 字节 | `foundation/include/pipe_msg.h` | 成立 |
+| `PipeMsg` 恰好 64 字节 | `modules/edge_core/include/pipe_msg.h` | 成立 |
 | 环槽 `stream_event_t` 恰好 64 字节且无指针 | `modules/edge_core/include/shmring.h` 静态断言 | 成立 |
 | `point_slot_t` 恰好 64 字节、64 字节对齐、零指针 | `modules/edge_point_store/include/point_store_types.h` | 成立 |
 | 未映射 tag / 未解析名字不回退 | `adapters/datahub_bridges/src/datahub_read_bridge.c`、`modules/edge_point_store/src/acl_resolver.c` | 成立 |
@@ -124,7 +124,7 @@ cd go && go test ./pkg/shm/...
 
 ## 9. 相关文档
 
-- 数据宪法与共享内存：`foundation/include/pipe_msg.h`、`modules/edge_core/include/shmring.h`
+- 数据宪法与共享内存：`modules/edge_core/include/pipe_msg.h`、`modules/edge_core/include/shmring.h`
 - 最新值表：`modules/edge_point_store/include/point_store.h`
 - BATCH 所有权：`docs/design/BATCH_OWNERSHIP.md`
 - 单连接存储：`docs/design/SQLITE_SINGLE_CONNECTION.md`

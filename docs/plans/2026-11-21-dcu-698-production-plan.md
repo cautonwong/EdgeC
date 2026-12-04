@@ -510,7 +510,7 @@ P1 分两段。P1A 是目录、对象模型与标量北向，23 人日，可立�
 | D1-10 | test | 对象表一致性测试，表里每个 OI 的类、属性位图、方法位图与目录一致 | Q | 1.5 | D1-03 | `test_dcu_698_catalog` | 目录里每个 OI 都能在表里找到，反之亦然 |
 | D1-11 | test | 北向验收扩展到 GET、SET、ACTION、Record 四类，每条判据独立 | Q | 1 | D1-06、D1-07 | `acceptance/dcu/tasks/dcu_northbound.yaml` | `./test.sh --omnis dcu` 通过，失败可归因到单条判据 |
 | D1-12 | docs | 写 ADR 与设计文档，定从站 A-XDR 端口 `resolve_axdr` 与 `accept_axdr` 的签名、缓冲上限、向后兼容与标量回落 | A | 2 | D1-02 | `docs/adr/0013-698-slave-axdr-port.md`、设计文档 4.5 节 | 评审通过，IEC104 与 Modbus 标量路径不变 |
-| D1-13 | feature | 扩展 `edge_slave_source_ops_t`，实现 `resolve_axdr` 与 `accept_axdr`，批量属性与结构属性走调用方缓冲 | C | 3 | D1-12、D1-03 | `foundation/include/edge_slave_plane.h`、`cmd/dcu/dcu_north_adapter.c` | 标量回落用例通过，结构属性用例通过，无动态内存 |
+| D1-13 | feature | 扩展 `edge_slave_source_ops_t`，实现 `resolve_axdr` 与 `accept_axdr`，批量属性与结构属性走调用方缓冲 | C | 3 | D1-12、D1-03 | `include/edge_slave_plane.h`、`cmd/dcu/dcu_north_adapter.c` | 标量回落用例通过，结构属性用例通过，无动态内存 |
 | D1-14 | feature | 698 从站补 SET-Request 分支，解 A-XDR 参数，调 `accept_axdr`，按标准回 DAR | D | 2 | D1-12 | `adapters/io_drivers/src/driver_dlt698.c` | 合法写、缺参、错类型、越权四类用例通过 |
 | D1-15 | feature | 698 编解码与从站补 GetRecord 与 RSD，支持时间范围与列选择，超长记录分页 | D | 4 | D1-12、D1-13 | `foundation/src/protocol/dlt698_codec.c`、`driver_dlt698.c` | 5004 按时间范围与列选择查询通过，空范围返回空记录 |
 | D1-16 | feature | 补 REPORT.notification 端口回调、驱动编码与产品上报源 | D | 2 | D1-12、D1-13 | `edge_slave_plane.h`、`driver_dlt698.c`、`cmd/dcu/dcu_event_monitor.c` | 主动上报用例通过，断链后 SnF 补齐 |
@@ -731,7 +731,7 @@ docs/evidence/DCU-<ID>/comments.md    # /no-comments 审查结果：删除、保
 
 | ID | 阻塞 | 证据 | 影响任务 | 解除条件 |
 | --- | --- | --- | --- | --- |
-| B1 | 从站端口 `resolve` 只返回标量，Class 7、9、10、20 的数组与结构传不出去 | `foundation/include/edge_slave_plane.h:36-50` 的 `edge_point_value_t` 只有 value、raw、width、type、quality、ts；`driver_dlt698.c:187` 的编码缓冲是 8 字节 | D1-05、D1-07、D2-02 到 D2-08、D3-02 到 D3-06、D4-05 | D1-12 出 ADR，D1-13 加 `resolve_axdr` 与 `accept_axdr` |
+| B1 | 从站端口 `resolve` 只返回标量，Class 7、9、10、20 的数组与结构传不出去 | `include/edge_slave_plane.h:36-50` 的 `edge_point_value_t` 只有 value、raw、width、type、quality、ts；`driver_dlt698.c:187` 的编码缓冲是 8 字节 | D1-05、D1-07、D2-02 到 D2-08、D3-02 到 D3-06、D4-05 | D1-12 出 ADR，D1-13 加 `resolve_axdr` 与 `accept_axdr` |
 | B2 | 698 从站不处理 SET-Request | `driver_dlt698.c:257` 只进 `GET_REQ`，`:315` 只进 `ACTION_REQ`，`:360` 直接返回 -1；`DLT698_SVC_SET_REQ` 只有常量没有分支 | D1-06 的 SET 部分、D3-06、D4-10 | D1-14 补 `SET_REQ` 分支，调 `accept_axdr` |
 | B3 | 698 编解码与从站不实现 GetRecord 与 RSD | `dlt698_codec.h:40` 注释说明 `[3]/[4] Record` 存在，但 `dlt698_decode_frame_ex` 只输出 `[1]/[2]`；驱动没有 Record 分支 | D1-07、D3-02、D3-03、D6-02 | D1-15 补 Record 编解码、RSD 解析与驱动分支 |
 | B4 | 没有 REPORT.notification 路径 | `edge_slave_source_ops_t` 没有上报回调；`dlt698_codec.h:36` 只有 `DLT698_SVC_REPORT_RES` 常量，没有编码函数 | D2-06、D3-03、D3-07 | D1-16 加端口回调、驱动编码与产品上报源 |
@@ -1237,5 +1237,5 @@ EDGE_PERF_GATE=1 ctest --output-on-failure -R 'dcu_scale_benchmark'
 - `docs/design/DOMAIN_CONTEXT_MAP.md`、`CONTEXT-MAP.md`、`cmd/dcu/CONTEXT.md`
 - `docs/plans/2026-11-21-terminal-common-components-plan.md`、`docs/plans/2026-11-21-distribution-terminal-plan.md`、`docs/plans/2026-11-21-protocol-coverage.md`
 - `docs/adr/0010-eliminate-global-contracts-and-tagid.md`、`docs/adr/0011-northbound-two-family-model.md`、`docs/adr/0007-storage-subsystem-hardening.md`
-- `cmd/dcu/`、`foundation/include/dlt698_codec.h`、`foundation/include/edge_slave_plane.h`、`adapters/io_drivers/src/driver_dlt698.c`
+- `cmd/dcu/`、`foundation/include/dlt698_codec.h`、`include/edge_slave_plane.h`、`adapters/io_drivers/src/driver_dlt698.c`
 - `tests/test_dcu_*.c`、`tests/test_dlt698_*.c`、`acceptance/dcu/`

@@ -10,6 +10,8 @@ set(IO_SOURCES
     src/passthrough_mgr.c
     src/protocol_bridge.c
     src/ws_proto.c
+    src/multibus_bridge.c
+    src/protocol_converter.c
     ${ENGINE_SOURCES}
     ${REQUEST_SOURCES}
     # 服务层与调度层代码

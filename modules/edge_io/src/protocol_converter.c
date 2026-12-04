@@ -27,7 +27,7 @@ int protocol_converter_convert(protocol_converter_t *conv,
         // Default hex string formatting
         size_t pos = 0;
         for (size_t i = 0; i < in_len && (pos + 3) < out_max_len; i++) {
-            pos += snprintf(out_buf + pos, out_max_len - pos, "%02X ", in_buf[i]);
+            pos += (size_t)snprintf(out_buf + pos, out_max_len - pos, "%02X ", in_buf[i]);
         }
         written = (int)pos;
     }

@@ -4,7 +4,7 @@ Tool: `pstack:comment-sicko` (no-comments), model opus, scope `main...3b2d1c9e`,
 
 ## Result
 
-- Files edited: `foundation/include/edge_slave_plane.h`, `foundation/include/dlt698_codec.h`,
+- Files edited: `include/edge_slave_plane.h`, `foundation/include/dlt698_codec.h`,
   `cmd/dcu/dcu_698_axdr.h`, `cmd/dcu/dcu_698_axdr.c`, `tests/test_dcu_698_axdr.c`.
 - Deleted 10 comment units (23 lines): roadmap narration, three `dlt698_list_stream_t` field
   comments, two file banners, one test banner, one section banner, and two restatements.

@@ -295,6 +295,7 @@ void control_kf_correct(control_kf_t *kf, const edge_matrix_t *H, const edge_mat
 }
 
 void control_ekf_predict(control_ekf_t *ekf, const edge_matrix_t *F, const edge_matrix_t *B, const edge_matrix_t *u) {
+    (void)B; (void)u;
     // x = f(x, u) -> 此处假设外部已更新 x，仅更新 P
     // P = F*P*F' + Q
     edge_matrix_t *FT = edge_matrix_alloc(ekf->n, ekf->n);

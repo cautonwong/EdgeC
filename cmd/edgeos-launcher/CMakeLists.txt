@@ -10,7 +10,7 @@ target_include_directories(edgeos-launcher PRIVATE
 
 find_package(OpenSSL REQUIRED)
 target_link_libraries(edgeos-launcher PRIVATE
-    edge_foundation edge_common_interface OpenSSL::Crypto)
+    edge_foundation edge_linux_platform edge_common_interface OpenSSL::Crypto)
 
 install(TARGETS edgeos-launcher
         DESTINATION libexec/edgeos
