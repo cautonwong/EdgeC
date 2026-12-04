@@ -6,7 +6,7 @@
 
 工作树与临时产物根（2026-12-01）：`/home/power/worktrees/`；build 目录 `/tmp/edgec-build/<worktree-name>`（overlayfs；`/tmp` 仅用于该 build 根，其他 scratch 仍写 `/home/power/worktrees`）；日志 `/home/power/worktrees/logs`；`/tmp/dcu-*` 旧 worktree 已迁移或删除，证据中的 `/tmp` 历史路径按当时记录。AUDIT-07 的既有构建在 `/var/tmp/edgec-build/dcu-AUDIT-07` 跑完，不重建；此后新构建用 `/tmp` 根。全量 CI/电池每 6 小时统一窗口跑一次，单任务只跑 focused + 相关守卫，其他会话避让。
 
-AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_appconn.c`，属串行冲突域，按顺序执行，不并行。若要并行，先抽一个只改对象模型/ACL 的共享接线单。
+AUDIT-02/03/04 共用 `targets/dcu/mappings/dcu_698_object_model.c`、`targets/dcu/app/dcu_698_axdr.c`、`targets/dcu/app/dcu_698_appconn.c`，属串行冲突域，按顺序执行，不并行。若要并行，先抽一个只改对象模型/ACL 的共享接线单。
 
 决策（2026-11-30）：operator 拍板“跟标准修，缺源回 DAR 5”。AUDIT-02/03/04 按此执行；AUDIT-01 在 `dcu/AUDIT-01-decode-pool`，AUDIT-05 在 `dcu/AUDIT-05-slot0`。
 
@@ -28,7 +28,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | 档案清空或删除后保留终端计量点 slot 0 绑定 |
 | 类型 | bug |
-| 证据 | `cmd/dcu/dcu_node.c:276`、`cmd/dcu/dcu_inventory.c:226-232`、`cmd/dcu/dcu_698_class_acq.c:421-425`；审计 §3 P0-5 |
+| 证据 | `targets/dcu/app/dcu_node.c:276`、`targets/dcu/app/dcu_inventory.c:226-232`、`targets/dcu/app/dcu_698_class_acq.c:421-425`；审计 §3 P0-5 |
 | 验收谓词 | 6000 M134 清档案后重新加表，采样仍进需量、统计、停电检测；删除 slot 0 不再静默停止；新增档案变更回归用例 |
 | 非目标 | 不改 `MAX_METERS`；不新增全局状态 |
 | 依赖 | 无 |
@@ -53,7 +53,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | 让 F001 的 A3/A4 与 M7/M9/M10 符合标准，或回退成诚实 DAR 5 |
 | 类型 | bug |
-| 证据 | `cmd/dcu/dcu_698_file.c:237`、`cmd/dcu/dcu_698_axdr.c:602-615`、`cmd/dcu/dcu_698_object_model.c:421`；审计 §3 P0-2 |
+| 证据 | `targets/dcu/app/dcu_698_file.c:237`、`targets/dcu/app/dcu_698_axdr.c:602-615`、`targets/dcu/mappings/dcu_698_object_model.c:421`；审计 §3 P0-2 |
 | 验收谓词 | 标准帧 GET F001 A3/A4、ACTION M7/M9/M10 按拍板结果通过或回 DAR 5；M9 不再空心成功；新增 wire 级正反例和变异守卫 |
 | 非目标 | 不实现文件存储、DFU 激活、校验或回滚来源 |
 | 依赖 | AUDIT-26 |
@@ -65,7 +65,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | 让 Class 23 的 M1/M3/M4/M5、A2 和 A7..A10 符合标准；缺源回诚实 DAR 5 |
 | 类型 | bug |
-| 证据 | `cmd/dcu/dcu_698_object_model.c:80-92`、`cmd/dcu/dcu_698_group.h:23-29`、`cmd/dcu/dcu_698_group.c:219-234`；审计 §3 P0-3；实现证据 `docs/evidence/DCU-AUDIT-03/` |
+| 证据 | `targets/dcu/mappings/dcu_698_object_model.c:80-92`、`targets/dcu/app/dcu_698_group.h:23-29`、`targets/dcu/app/dcu_698_group.c:219-234`；审计 §3 P0-3；实现证据 `docs/evidence/DCU-AUDIT-03/` |
 | 验收谓词 | 标准帧 M1 清空、M3 添加一个、M4 原子批量、M5 按 TSA 删除；A2 保留总加方向和运算符；A3..A10 保持广告但 GET 恒 DAR 5；`dcu_698_group_sample` 仅内部/测试，不接线上路径；未来有 producer 时另立总加值用例 |
 | 非目标 | 不在本单接总加值 producer；不改 Class 23 对象行数量 |
 | 残余/处置 | 组满回 DAR 2，标准 DAR 8「越界」需扩展 `edge_slave_plane.h` rc 映射；偏差 `D-AUDIT-03-1` 由后续 rc 映射扩展单复核，不在本单 |
@@ -78,7 +78,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | 修正 4300 的 A5/A6 互换和 M5 事件初始化假成功 |
 | 类型 | bug |
-| 证据 | `cmd/dcu/dcu_698_devmgr.c:111`、`cmd/dcu/dcu_698_object_model.c:104,437`；审计 §3 P0-4 |
+| 证据 | `targets/dcu/app/dcu_698_devmgr.c:111`、`targets/dcu/mappings/dcu_698_object_model.c:104,437`；审计 §3 P0-4 |
 | 验收谓词 | 标准帧 GET 4300 A5 返回子设备 OI 列表、A6 返回规约列表，或按拍板回 DAR 5；M5 真清事件存储或回 DAR 5；新增 wire 级正反例 |
 | 非目标 | 不在本单接设备身份、版本、复位或初始化来源 |
 | 依赖 | AUDIT-26；AUDIT-03（共用 object_model/axdr/appconn 串行域） |
@@ -90,7 +90,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | 档案增删后刷新 645 地址表，停止按数组下标取旧地址 |
 | 类型 | bug |
-| 证据 | `cmd/dcu/dcu_driver_adapter.c:43-71`、`cmd/dcu/main.c:142`、`cmd/dcu/dcu_bus_source.c:161-166`；00 D-62 |
+| 证据 | `targets/dcu/app/dcu_driver_adapter.c:43-71`、`targets/dcu/app/main.c:142`、`targets/dcu/app/dcu_bus_source.c:161-166`；00 D-62 |
 | 验收谓词 | 6000 档案增删后，645 请求帧地址与新表一致；新增档案变更用例，改前必红 |
 | 非目标 | 不改 645 驱动协议；不改地址格式 |
 | 依赖 | 无 |
@@ -102,7 +102,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | 从站写路径逐点鉴权，默认拒绝 |
 | 类型 | bug |
-| 证据 | `modules/edge_io/src/engines/slave_engine.c:38-42`；00 D-20 |
+| 证据 | `components/edge_io/src/engines/slave_engine.c:38-42`；00 D-20 |
 | 验收谓词 | 无写权限的点被拒；有权限的点放行；默认拒绝有负例；新增守卫或变异条目 |
 | 非目标 | 不新建认证模型；不改 698 Class 20 ACL 表 |
 | 依赖 | 无 |
@@ -114,7 +114,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | OI 8000 遥控帧走驱动编码与响应校验，不再用 raw_io 预拼 |
 | 类型 | bug |
-| 证据 | `cmd/dcu/dcu_node.c:726-747`、`modules/edge_io/src/requests/req_raw_io.c:29-37`；00 D-18 |
+| 证据 | `targets/dcu/app/dcu_node.c:726-747`、`components/edge_io/src/requests/req_raw_io.c:29-37`；00 D-18 |
 | 验收谓词 | 控制成功只在设备响应校验通过后返回；失败返回错误；端到端测试用假驱动响应；`raw_io` 不再承载控制路径 |
 | 非目标 | 不接真实继电器 DO；映射和 DO 未齐前 OI 8000 保持 fail-closed |
 | 依赖 | 无；真实 DO 另行立项 |
@@ -126,7 +126,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | --- | --- |
 | 标题 | 对象表、Class 20 ACL、Class 8 参数白名单同源生成或同源校验 |
 | 类型 | refactor |
-| 证据 | `cmd/dcu/dcu_698_object_model.c:143`、`cmd/dcu/dcu_698_appconn.c:122,232-236`、`cmd/dcu/dcu_698_param.h:24-30`；实测对象 155、ACL 150 |
+| 证据 | `targets/dcu/mappings/dcu_698_object_model.c:143`、`targets/dcu/app/dcu_698_appconn.c:122,232-236`、`targets/dcu/app/dcu_698_param.h:24-30`；实测对象 155、ACL 150 |
 | 验收谓词 | 一处生成或校验三表；对象 155、ACL 150 由同一来源产出；文档计数同源；不一致时守卫变红 |
 | 非目标 | 不改对象模型语义；不新增类 |
 | 依赖 | 无 |
@@ -136,11 +136,11 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 
 | 字段 | 内容 |
 | --- | --- |
-| 标题 | 删除 `modules/edge_io/src` 下五个一行墓碑文件 |
+| 标题 | 删除 `components/edge_io/src` 下五个一行墓碑文件 |
 | 类型 | refactor |
-| 证据 | `modules/edge_io/src/dcu_poller.c`、`dcu_dynamic_poller.c`、`dcu_inventory.c`、`dcu_router.c`、`dcu_storage.c`，`wc -l` 均为 1，内容指向 `/workspaces/...`；00 D-56 |
+| 证据 | `components/edge_io/src/dcu_poller.c`、`dcu_dynamic_poller.c`、`dcu_inventory.c`、`dcu_router.c`、`dcu_storage.c`，`wc -l` 均为 1，内容指向 `/workspaces/...`；00 D-56 |
 | 验收谓词 | 五个文件删除；构建、目标测试和守卫通过；无残留引用 |
-| 非目标 | 不移动 `cmd/dcu` 的真实文件；不改模块边界 |
+| 非目标 | 不移动 `targets/dcu/app` 的真实文件；不改模块边界 |
 | 依赖 | 无 |
 | 来源 | `docs/architecture/00-debt-register.md` D-56；`docs/architecture/09-architecture-refactor-proposal.md` 阶段 1 |
 
@@ -151,7 +151,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 标题 | 无样本统计编码表 49 非法 date_time_s（年 FFFF、其余 FF），不再写全零 |
 | 合入 | main merge `bc628519`（code `830db53f`/`5645bb19`，evidence `docs/evidence/DCU-AUDIT-07/`；行号重定向 `823cf7d3`） |
 | 类型 | bug |
-| 证据 | `cmd/dcu/dcu_698_stat.c:124-132`；标准 `docs/698_parsed.md:2218-2220`（year=FFFFH，其余=FFH）；对照 `cmd/dcu/dcu_698_class_event.c:132-137` |
+| 证据 | `targets/dcu/app/dcu_698_stat.c:124-132`；标准 `docs/698_parsed.md:2218-2220`（year=FFFFH，其余=FFH）；对照 `targets/dcu/app/dcu_698_class_event.c:132-137` |
 | 验收谓词 | 无样本统计编码 `1C FF FF FF FF FF FF FF`；有样本仍编码公历时标；新增正反用例与 mutation 红/绿 |
 | 非目标 | 不改统计累加与编码宽度（AUDIT-06 另单）；不改事件时标语义 |
 | 依赖 | 无 |
@@ -165,7 +165,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 类型 | bug |
 | 决策 | 2026-12-01 拍板：`window_s = max(cycles,1) × OI 基准单位秒数`（2110×60、2111×3600、2112×86400；2113/2114 固定 30d/365d，日历月/年留后续）；`bucket_s = min(15min, window_s)`，默认 15min（1h 仅显式配置，本单先 15min）；TI 只是采样间隔（`docs/698_parsed.md:6732-6741`、`:4582`、`:4634`）；sum=Σ桶均值，avg=桶均值之均值，count=接受样本数；打开桶实时计入。spec `3365d98f` 已批准（2111 wire 88,000/22,000 确认；无自动轮转）；实现 `dd927836`（focused 红/绿/mutation 绿、decode-only 2112/2114；ASAN 由 attempt 3 窗口覆盖） |
 | 标准 | `docs/698_parsed.md:4612-4655`（7.3.15 累加平均）：A3＝{OAD，统计周期 unsigned，统计频率 TI}；A2 累加和/平均值为 instance-specific，按 TI 采样、按周期统计，未规定逐样本和。选项 A 成立 |
-| 证据 | `cmd/dcu/dcu_698_stat.c:117-122`（`_scale_i32_x100`）、`:54-87`（每样本累加）、`dcu_node.c:278`（每轮询样本）；M3 解码 `:333-335` 现把 TI 秒当 `period_s` 且忽略统计周期倍数，周期应为 统计周期 × TI（cycles=1 时与现状一致） |
+| 证据 | `targets/dcu/app/dcu_698_stat.c:117-122`（`_scale_i32_x100`）、`:54-87`（每样本累加）、`dcu_node.c:278`（每轮询样本）；M3 解码 `:333-335` 现把 TI 秒当 `period_s` 且忽略统计周期倍数，周期应为 统计周期 × TI（cycles=1 时与现状一致） |
 | 验收谓词 | ≥月周期长样本旧实现饱和、A 后不饱和；红测试覆盖 2110 cycles=15（1 桶，sum=avg=22,000）、2111 cycles=1（4 桶，sum=88,000、avg=22,000）、2110 cycles=1（打开桶实时）、2113 cycles=1（2880 桶，sum=633,600、avg=220）；桶边界、count=0、时标回退边界；avg 不得由 count 反算；wire/ACL/对象表零改动；focused ctest + mutation 红/绿 |
 | 窗口验证 | attempt 3（2026-12-01T08:43:03Z 至 09:20:16Z，head `09335b48`，日志 `/home/power/worktrees/logs/full-ci/20261201T084303Z/`）：ASAN 444/444（`test_dcu_698_stat` #47 Passed）、UBSAN 444/444、mutation 59/59（AUDIT-06 两条红 rc=8/恢复绿，`arch.log:909-918`）、acceptance 2/2。TSAN 62/444 失败，47 处 `FATAL: ThreadSanitizer: unexpected memory mapping`，0 条 race 报告，`tsan-sysctl.log` 为 Read-only file system；按 AGENTS.md 记环境限制，不阻塞 AUDIT-06，auditor 另记 `TSAN-matrix-attempt3` INCONCLUSIVE。auditor `AUDIT-06-final` VERIFIED（supersedes `AUDIT-06-postmerge` INCONCLUSIVE，`.audit/auditor-verdicts.tsv`）。 |
 | 非目标 | 不改 `_put_u32`/DOUBLE_LONG tag；不改 ACL/对象表；不跑全量（6h 窗口） |
@@ -181,7 +181,7 @@ AUDIT-02/03/04 共用 `cmd/dcu/dcu_698_object_model.c`、`cmd/dcu/dcu_698_axdr.c
 | 合入 | main merge `94bda984`（code `95ce527c`，evidence `docs/evidence/DCU-AUDIT-27/`；红 `022039dc`、证据提交 `70979288`；merge tree 5870；合并树 focused 2/2、mutation 红→绿、五项门禁+selftest 绿；mutation runner catch-up build rc=124 属环境，20:48 窗口 mutation 65/65 通过（含本单，`arch.log:917-922`、`:973`）；补交证据合入 main `50faf09b`（merge `b0841387`，`mutation.log` 入库，finding `DCU-AUDIT-27-evidence` 关闭，tree 5871）；worktree、分支与 `/tmp/edgec-build/dcu-AUDIT-27{,-asan}` 已清理 |
 | 类型 | bug（标准已确认） |
 | 标准 | 6013 属性 2 的 12 字段结构中开始/结束时间均为必选 `date_time_s`（`docs/698_parsed.md:8312-8334`、`:8326-8327`）；表 49 规定 year=FFFFH、其余=FFH 为无效（`:2213-2226`）；标准无 NULL/缺省编码，空时标只能是 `1C FF FF FF FF FF FF FF` |
-| 证据 | `cmd/dcu/dcu_698_axdr.c:656-661`（7×0），`:670` 两处调用；实际测试 `tests/test_dcu_698_tasks.c::test_a2_bytes_are_exact`（`_empty_time` :95-98）；spec `1ec9a1fe` |
+| 证据 | `targets/dcu/app/dcu_698_axdr.c:656-661`（7×0），`:670` 两处调用；实际测试 `tests/test_dcu_698_tasks.c::test_a2_bytes_are_exact`（`_empty_time` :95-98）；spec `1ec9a1fe` |
 | 验收谓词 | 红测试先失败（`1c 00…` vs `1c ff…`）；修复改调 `dcu_698_put_invalid_date_time_s`；mutation `DCU-AUDIT-27-empty-time` 红 rc=8/绿；ASAN；实现已合入 `94bda984` |
 | 非目标 | 不改 6013 排程语义；不扩 AUDIT-07 范围；`dcu_poller.h:154` 的 6012 全零策略不动 |
 | 依赖 | 已满足（attempt 3 窗口 2026-12-01T09:20:16Z 结束） |

@@ -32,7 +32,7 @@
 | 电池 | SOC、SOH 六种方法、动态边界、均衡与热管理 | `modules/edge_battery/include/`、`tests/test_battery_*.c` |
 | 调度策略 | 削峰、时段套利、MPC 调度器 | `foundation/include/edge_peak_shaving.h`、`tests/test_mpc_dispatcher.c` |
 | 信号处理 | FFT、窗函数、RMS、雷达 FMCW、电机 | `foundation/src/math/dsp_algo.c`、`windowing.c`、`radar_algo.c`、`motor_algo.c` |
-| 领域算法 | 医疗生理信号、AI 时序故障网络 | `modules/edge_health/include/`、`modules/edge_ai/` |
+| 领域算法 | 医疗生理信号、AI 时序故障网络 | `modules/edge_health/include/`、`components/edge_ai/` |
 
 ## 3. 缺口
 

@@ -22,7 +22,7 @@
 | 调度 | 远动 RTU、AGC 与 AVC 执行侧、WAMS 子站 | 104、101 驱动具备；无调度侧领域组件 | 部分覆盖 |
 | 电力物联网 | 边缘物联代理、传感器汇聚 | 通用采集与北向可复用 | 部分覆盖 |
 
-判定依据：驱动与编解码按 `adapters/io_drivers/src` 与 `foundation/src/protocol` 的实际文件；产品能力按 `cmd/dcu`、`cmd/iems` 与计划中文档。
+判定依据：驱动与编解码按 `infra/drivers/io_drivers/src` 与 `foundation/src/protocol` 的实际文件；产品能力按 `targets/dcu/app`、`targets/iems/app` 与计划中文档。
 
 ## 3. 其他行业
 
@@ -97,5 +97,5 @@
 
 - 根目录 PRD：`GRID_CORE_PRD.md`、`IEMS_PRD.md`、`MED_CTRL_PRD.md`、`ROBOT_PRD.md`、`RADAR_EDGE_PRD.md`、`VIBRA_SENSE_PRD.md`、`AERO_EDGE_PRD.md`、`PROCESS_CTRL_PRD.md`、`IOT_HUB_PRD.md`、`AIOT_FUSION_PRD.md`、`VPP_AGENT_PRD.md`
 - `modules/edge_health/include/`（14 个算法头文件）
-- `adapters/io_drivers/src/driver_hl7_fhir.c`、`driver_ccsds.c`、`driver_radar_fmcw.c`、`driver_can.c`、`driver_cia402.c`
+- `infra/drivers/io_drivers/src/driver_hl7_fhir.c`、`driver_ccsds.c`、`driver_radar_fmcw.c`、`driver_can.c`、`driver_cia402.c`
 - `docs/plans/2026-11-21-terminal-common-components-plan.md`

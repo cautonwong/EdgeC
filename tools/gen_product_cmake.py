@@ -30,7 +30,7 @@ REQUIRED_KEYS = (
     "budgets",
 )
 FEATURE_KEYS = ("app_platform", "rt_coprocessor", "web_ui")
-BUDGET_KEYS = ("main_c_max_lines", "rss_max_mib")
+BUDGET_KEYS = ("main_c_max_lines", "rss_max_mib", "binary_max_kib")
 
 # Product-facing component names map onto the module directories that own them.
 COMPONENT_DIRS = {
@@ -38,7 +38,7 @@ COMPONENT_DIRS = {
     "stream_ring": "components/data_plane/stream_ring",
     "edge_infra": "infra/core",
     "edge_infra_security": "infra/crypto",
-    "edge_bootstrap": "targets/common/assembly",
+    "edge_bootstrap": "targets/common",
 }
 # Adapter names map onto the adapter target directories.
 INFRA_DIRS = {

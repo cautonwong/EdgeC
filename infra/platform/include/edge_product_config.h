@@ -45,8 +45,8 @@ int edge_product_config_parse_cli(int argc, char *const argv[], const char **out
 int edge_product_config_load(const char *path, edge_product_config_t *out, char *reason,
                              size_t reason_size);
 
-/** File value when non-empty, otherwise getenv(env_name) (may be NULL). */
-const char *edge_product_config_or_env(const char *value, const char *env_name);
+/** File value when non-empty, otherwise the caller-provided env value. */
+const char *edge_product_config_or(const char *value, const char *env_value);
 
 #ifdef __cplusplus
 }

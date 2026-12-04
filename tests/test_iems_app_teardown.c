@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -110,10 +116,15 @@ static int setup(void **state) {
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(unsetenv("OMNIS_BUS_0_DEV"), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     return 0;
 }
 
@@ -464,6 +475,7 @@ static void test_a18_iec104_master_connected_destroy(void **state) {
     char shm[64];
     snprintf(shm, sizeof(shm), "c13a18_%d", (int)getpid());
     assert_int_equal(setenv("IEMS_IEC104_PORT", "19501", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
     iems_app_t *app = assemble_app(&loop, "a18", shm, 19318);
@@ -579,6 +591,7 @@ static void test_a21_southbound_tcp_link_destroy(void **state) {
     assert_int_equal(bind(srv, (struct sockaddr *)&addr, sizeof(addr)), 0);
     assert_int_equal(listen(srv, 4), 0);
     assert_int_equal(setenv("OMNIS_BUS_0_DEV", "tcp://127.0.0.1:19991", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
@@ -644,6 +657,7 @@ static void test_a23_composition_root_drain_before_free(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_a1_a2_destroy_leaves_no_handles, setup, teardown),
         cmocka_unit_test_setup_teardown(test_a3_destroy_before_start, setup, teardown),

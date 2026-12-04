@@ -22,13 +22,13 @@
 
 | 层 | 协议 | 代码落点 |
 | --- | --- | --- |
-| 电力 SCADA | IEC 60870-5-101 链路层、IEC 104 主与从 | `foundation/src/protocol/iec101_link.c`、`iec104_apci.c`、`iec_asdu_codec.c`、`adapters/io_drivers/src/driver_iec101.c`、`driver_iec104.c` |
+| 电力 SCADA | IEC 60870-5-101 链路层、IEC 104 主与从 | `foundation/src/protocol/iec101_link.c`、`iec104_apci.c`、`iec_asdu_codec.c`、`infra/drivers/io_drivers/src/driver_iec101.c`、`driver_iec104.c` |
 | 电力计量 | DL/T 645、DL/T 698 应用层、DLMS 与 COSEM（HDLC、GBT、安全平面） | `foundation/src/protocol/dlt645_codec.c`、`dlt698_codec.c`、`dlms_*` |
 | 行业规约 | YD/T 1363.3 | `foundation/src/protocol/ydt1363_codec.c` |
-| 通用工业 | Modbus RTU 与 TCP，含 HiCRC 变体 | `foundation/src/protocol/modbus_codec.c`、`adapters/io_drivers/src/modbus_*` |
+| 通用工业 | Modbus RTU 与 TCP，含 HiCRC 变体 | `foundation/src/protocol/modbus_codec.c`、`infra/drivers/io_drivers/src/modbus_*` |
 | 总线与运动 | CAN、CiA402 | `foundation/src/protocol/can_codec.c`、`driver_can.c`、`driver_cia402.c` |
-| 北向 | MQTT JSON、Sparkplug B | `adapters/io_drivers/src/driver_mqtt_json.c`、`driver_sparkplug_b.c`、`adapters/mqtt_transport/` |
-| 数据面 | DDS 后端 | `modules/edge_core/include/datahub_dds.h` |
+| 北向 | MQTT JSON、Sparkplug B | `infra/drivers/io_drivers/src/driver_mqtt_json.c`、`driver_sparkplug_b.c`、`infra/drivers/mqtt_transport/` |
+| 数据面 | DDS 后端 | `components/edge_core/include/datahub_dds.h` |
 | 专用 | CCSDS、HL7 FHIR、雷达 FMCW、ADC | `driver_ccsds.c`、`driver_hl7_fhir.c`、`driver_radar_fmcw.c`、`adc_driver.c` |
 
 ## 3. 提到但未实现
@@ -61,7 +61,7 @@
 ## 5. 组件与约束
 
 - 编解码放 `foundation/src/protocol/`，纯函数、调用方分配。
-- 协议适配器放 `adapters/io_drivers/`，遵循主从双角色与 `edge_poll_policy_t`。
+- 协议适配器放 `infra/drivers/io_drivers/`，遵循主从双角色与 `edge_poll_policy_t`。
 - 驱动会话私有区上限 1024 字节（`driver_iec104.c:75` 有断言）。OPC UA 与 61850 的会话状态远超此值，必须做成独立传输组件，走 `edge_io` 的连接抽象，而不是塞进现有驱动槽。
 - 安全栈单独组件：OPC UA 的证书与通道、DNP3 的 SAv5、61850 的认证，都不能与业务编解码混在一起。
 - 协议类型不进入 `modules`。领域层只见到点值与事件。
@@ -115,6 +115,6 @@
 ## Appendix A. 参考
 
 - `foundation/src/protocol/`、`foundation/include/`
-- `adapters/io_drivers/src/`、`adapters/io_drivers/include/driver_manager.h`
+- `infra/drivers/io_drivers/src/`、`infra/drivers/io_drivers/include/driver_manager.h`
 - `docs/design/NORTHBOUND_ARCHITECTURE.md`
 - `notes.md`（北向能力现状）

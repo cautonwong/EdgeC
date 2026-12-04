@@ -113,7 +113,7 @@
   ```
 
 - [ ] **Step 3: 挂载 cmd/smart_box 子目录到 CMake 构建系统**
-  在 `CMakeLists.txt` 的 `add_subdirectory(cmd/iems)` 之前插入：
+  在 `CMakeLists.txt` 的 `add_subdirectory(targets/iems/app)` 之前插入：
   ```cmake
   add_subdirectory(cmd/smart_box)
   ```
@@ -615,7 +615,7 @@
 ### Task 4: 编写 Wasm 强实时安全判定算子 (Wasm Algorithm)
 
 **Files:**
-- Create: `modules/edge_stream/src/wasm_runtime/rehab_companion.c`
+- Create: `components/data_plane/stream_ring/src/wasm_runtime/rehab_companion.c`
 - Test: 使用本地 Clang 工具链编译生成 `.wasm` 字节码并部署。
 
 **Interfaces:**
@@ -623,7 +623,7 @@
 - Produces: 导出的 `on_tick` 判定入口点。
 
 - [ ] **Step 1: 编写 rehab_companion.c 算法源码**
-  创建 `modules/edge_stream/src/wasm_runtime/rehab_companion.c`：
+  创建 `components/data_plane/stream_ring/src/wasm_runtime/rehab_companion.c`：
   ```c
   #define IMPORT(name) __attribute__((import_module("env"), import_name(name)))
   
@@ -728,7 +728,7 @@
   clang --target=wasm32 -O2 -nostdlib \
     -Wl,--no-entry -Wl,--export-all \
     -o /data/apps/rehab_companion.wasm \
-    modules/edge_stream/src/wasm_runtime/rehab_companion.c
+    components/data_plane/stream_ring/src/wasm_runtime/rehab_companion.c
   ```
   预期结果：在 `/data/apps/` 下生成编译好的 `rehab_companion.wasm` 字节码文件，大小不超过 3KB。
 
@@ -742,7 +742,7 @@
 - [ ] **Step 4: 提交**
   ```bash
   cd /workspaces/edgeos/EdgeC
-  git add modules/edge_stream/src/wasm_runtime/rehab_companion.c
+  git add components/data_plane/stream_ring/src/wasm_runtime/rehab_companion.c
   git commit -m "feat(wasm): add rehab_companion falling algorithm C source code"
   ```
 

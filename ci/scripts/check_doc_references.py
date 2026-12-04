@@ -30,7 +30,7 @@ TARGET_DIRS = (
 )
 EXEMPT = ("目标态", "设计态", "不存在", "未实现", "计划", "旧稿", "另立", "后续")
 PATH_RE = re.compile(
-    r"(?<![\w/])((?:cmd|adapters|foundation|modules|tests|ci|scripts|acceptance|docs|go|web|"
+    r"(?<![\w/])((?:cmd|adapters|foundation|modules|targets|components|domain|infra|tests|ci|scripts|acceptance|docs|go|web|"
     r"keys|contracts|sdk|formal|tools|config|cmake|\.github)/"
     r"[A-Za-z0-9_./-]+?\.(?:tsx|tsv|ts|c|h|md|py|txt|json|cmake|yaml|yml|sh|go|toml|conf|svg))"
     r"(?::(\d+)(?:-(\d+))?)?(?![\w])")
@@ -39,8 +39,9 @@ PATH_RE = re.compile(
 SYM_RE = re.compile(r"(?<![\w.>/])([A-Za-z_][A-Za-z0-9_]*(?:_[A-Za-z0-9]+)+)\s*\(")
 TYPE_RE = re.compile(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+_t)\b")
 CODE_EXT = (".c", ".h", ".py", ".go", ".wit")
-CODE_ROOTS = ("cmd", "adapters", "foundation", "modules", "tests", "sdk",
-              "include", "services", "tools", "contracts")
+CODE_ROOTS = ("cmd", "adapters", "foundation", "modules", "targets", "components",
+              "domain", "infra", "tests", "sdk", "include", "services", "tools",
+              "contracts")
 SKIP_DIRS = {"node_modules", ".git", "third-party", "build"}
 # Build-tool commands and external library APIs are not first-party symbols.
 NON_CODE = {"find_package"}

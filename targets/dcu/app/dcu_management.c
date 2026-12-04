@@ -17,6 +17,7 @@
 #include "point_store.h"
 #include "rest_control_port.h"
 #include "rest_uds_server.h"
+#include "config_load.h"
 
 typedef struct {
     dcu_node_t *node;
@@ -117,9 +118,9 @@ static void dcu_management_port_init(void *port_ptr, dcu_node_t *node) {
 }
 
 static rest_uds_server_t *dcu_management_start(uv_loop_t *loop, service_t *svc) {
-    const char *sock = getenv("EDGE_UDS_SOCK");
+    const char *sock = dcu_config_get("EDGE_UDS_SOCK");
     if (sock && !sock[0]) sock = NULL;
-    return rest_uds_server_start(loop, svc, sock, "dcu");
+    return rest_uds_server_start(loop, svc, sock, "dcu", dcu_config_get("EDGE_ALLOWED_PEER_UIDS"));
 }
 
 static rest_uds_server_t *g_server;

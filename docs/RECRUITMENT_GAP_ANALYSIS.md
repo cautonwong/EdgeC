@@ -25,7 +25,7 @@
 通过对代码目录结构与核心实现文件的逐一审计，以下列出各技术领域缺失的具体文件与技术空白：
 
 ### 3.1 工业协议层 (edge_protocol / edge_io)
-*   **代码现状**：`modules/edge_protocol/src/` 下实现了 `modbus/`、`iec104/`、`dlt698/` 等，并在 `modules/edge_io/src/` 中配备了相应的 `modbus_tcp_driver.c` 和 `driver_iec104.c`。
+*   **代码现状**：`modules/edge_protocol/src/` 下实现了 `modbus/`、`iec104/`、`dlt698/` 等，并在 `components/edge_io/src/` 中配备了相应的 `modbus_tcp_driver.c` 和 `driver_iec104.c`。
 *   **技术空白**：
     1.  **OPC UA 协议栈缺失**：这是进入西门子工业 Edge 生态与施耐德 EcoStruxure 的“入场券”。目前没有任何 `opcua/` 相关编解码器，导致 EdgeOS 无法被传统工厂 SCADA 直接读取。
     2.  **BACnet 楼宇自动化缺失**：导致 EdgeOS 在医院、商业大楼、数据中心等暖通与能源调度（IEMS）场景无法与主流 DDC 控制器直接对接。
@@ -34,7 +34,7 @@
 ### 3.2 芯片抽象与硬实时 (edge_core / edge_algo)
 *   **代码现状**：
     1.  主运行时基于 `libuv`（事件驱动，基于 `epoll`）。这种异步模型在桌面或边缘网关上性能极佳，但不具备“硬实时确定性”（毫秒/微秒级硬中断响应）。
-    2.  `modules/edge_core/src/edge_os_zephyr.c` 只有一个非常单薄的存根（Stub），没有真正打通 Zephyr。
+    2.  `components/edge_core/src/edge_os_zephyr.c` 只有一个非常单薄的存根（Stub），没有真正打通 Zephyr。
 *   **技术空白**：
     1.  **Zephyr SOC 驱动接口不全**：按照巨头招聘要求，在 MCU 开发中，必须通过 Devicetree（DTS）和 pinctrl 节点精确分配 4 个以上的 UART、SPI、I2C 及 DMA 资源，但当前项目中无具体的 DTS Overlay 和板载驱动。
     2.  **CMSIS-DSP 对接空白**：`modules/edge_algo/src/math/` 下的矩阵乘法和信号处理采用纯 C 实现（双精度 `double`）。在没有 ARM FPU/NEON 硬件加速的 MCU 上运行，会使性能降低数十倍，根本无法跑 20kHz 的 FOC 环。

@@ -40,13 +40,13 @@ CI 入口是 `.github/workflows/ci.yml`。本地镜像入口是 `ci/scripts/run_
 | 全部 | 74.5 |
 | foundation | 65.0 |
 | foundation/src/protocol | 78.0 |
-| modules/edge_core | 75.0 |
-| modules/edge_io | 60.0 |
-| modules/edge_stream | 65.0 |
-| modules/edge_mgmt | 87.0 |
+| components/edge_core | 75.0 |
+| components/edge_io | 60.0 |
+| components/data_plane/stream_ring | 65.0 |
+| components/edge_mgmt | 87.0 |
 | adapters | 66.5 |
 | cmd | 76.5 |
-| cmd/dcu | 86.8 |
+| targets/dcu/app | 86.8 |
 
 下限只升不降。2026-12-03（W0-04）做过唯一一次诚实重标定：foundation 全部 `.c`
 库直接插桩，foundation 口径从 236 行头文件变成真实 `.c` 行（实测 66.3%），

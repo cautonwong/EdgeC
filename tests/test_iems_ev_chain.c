@@ -63,6 +63,8 @@
 #include "iems_pf_strategy.h"
 #include "iems_soc_strategy.h"
 
+static iems_strategy_t g_soc_strategy_storage;
+
 #define EPS 1e-9
 #define EV_MIN 16.0
 #define EV_MAX 500.0
@@ -471,7 +473,7 @@ static void test_a5_channels_independent(void **state) {
     iems_coordinator_init(&coord, 630.0, 500.0);
     fixture_t f;
     fixture_init(&f, &coord);
-    f.group.soc_keep = iems_soc_strategy(&f.soc);
+    f.group.soc_keep = iems_soc_strategy(&f.soc, &g_soc_strategy_storage);
     f.group.pf = iems_pf_strategy(&f.pf);
     iems_strategy_config_t cfg = chain_cfg();
     iems_coordinator_cycle_port_t port;

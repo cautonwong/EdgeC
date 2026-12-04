@@ -6,7 +6,7 @@
 
 #include "edgeos/edge_mcp_industry_tools.h"
 
-static edge_mcp_tool_def_t g_industry_tools[] = {
+static const edge_mcp_tool_def_t g_industry_tools[] = {
     {
         .name = "dcu_analyze_power_quality",
         .description = "Analyzes 3-phase voltage unbalance (GB/T 15543), 31st harmonic total distortion rate (THD), and outputs optimal phase commutation recommendations",

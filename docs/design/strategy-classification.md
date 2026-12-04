@@ -68,7 +68,7 @@ app 家族 8 个：TOU、DEMAND_FIXED、DEMAND_DYNAMIC、ANTI_REFLUX、PV_PRIORI
 
 ## 6. 键优先级（resolver 规则，本切片只实现纯函数）
 
-`cmd/iems/iems_strategy_priority.{h,c}`：
+`targets/iems/app/iems_strategy_priority.{h,c}`：
 
 - EMS：当前键 > 旧 deprecated 键 > ABSENT。
 - per-LC：`lc_user_cfg` override > `lc_cfg` base > ABSENT。

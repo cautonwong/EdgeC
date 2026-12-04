@@ -111,7 +111,7 @@
   - HMAC/审计密钥改为配置或环境变量注入；生产模式缺密钥必须 fail-fast，禁止静默降级。
   - demo-algo 的 API Key 改为环境变量，示例文档同步。
   - 增加“密钥不得硬编码”的 CI 正则扫描（与 T-405 合并）。
-- 涉及文件: `modules/edge_stream/src/stage_vpp_logger.c`、`modules/edge_security/src/secure_syslog_exporter.c`、`go/cmd/demo-algo/main.go`、配置文件。
+- 涉及文件: `components/data_plane/stream_ring/src/stage_vpp_logger.c`、`modules/edge_security/src/secure_syslog_exporter.c`、`go/cmd/demo-algo/main.go`、配置文件。
 - 完成标准 DoD:
   - [ ] `rg -n 'secret|api_key|password' modules go cmd --glob '!*.md' --glob '!*.yaml'` 不再出现业务硬编码值（测试 fixture 除外并显式标注）。
   - [ ] 配置缺失时程序启动失败并有明确错误日志。
@@ -180,7 +180,7 @@
   - 复现并定位根因（疑似 shadow 写时序/多点原子性/轮询覆盖）。
   - 增强测试日志：断言全部标签并输出每个标签实际值。
   - 修复后 `--omnis` 9/9 全绿并保持稳定（连跑 3 次）。
-- 涉及文件: `cmd/iems/matrix/test_e2e_flow.py`、`modules/edge_core/src/datahub.c`、`modules/edge_io/src/engines/master_engine.c`。
+- 涉及文件: `targets/iems/app/matrix/test_e2e_flow.py`、`components/edge_core/src/datahub.c`、`components/edge_io/src/engines/master_engine.c`。
 - 完成标准 DoD:
   - [ ] 根因写入手册/注释；测试输出每个标签断言结果。
   - [ ] `./test.sh --omnis` 连续 3 次 9/9 通过。
@@ -195,7 +195,7 @@
   - 定位保护管线未触发点（pipeline trigger、阈值、DataHub 写回、继电器驱动）。
   - 增加端到端时序日志（RMS 变化 → pipeline 触发 → 指令下发 → relay 状态）。
   - 修复后与 T-101 一起 9/9 稳定通过。
-- 涉及文件: `modules/edge_stream/src/stream_engine.c`、`modules/edge_io/src/engines/master_engine.c`、`cmd/iems/main.c`、`cmd/iems/matrix/test_high_freq.py`。
+- 涉及文件: `components/data_plane/stream_ring/src/stream_engine.c`、`components/edge_io/src/engines/master_engine.c`、`targets/iems/app/main.c`、`targets/iems/app/matrix/test_high_freq.py`。
 - 完成标准 DoD:
   - [ ] 过压→保护动作闭环日志完整；连续 3 次 omnis 全绿。
   - [ ] 新增一个针对“检测到过压但未动作”的回归断言。
@@ -211,7 +211,7 @@
   - `init_from_fd` 所有失败路径统一回滚（munmap/close/清理）。
   - `compact_now` 检查每一步返回值并记录失败计数/日志。
   - 新增单元测试：并发 replay+read；失败注入（mmap/ftruncate 返回失败）；重复 init/destroy 无泄漏（ASan）。
-- 涉及文件: `modules/edge_core/src/datahub.c`、`tests/test_datahub.c`、`tests/test_datahub_shadow.c`。
+- 涉及文件: `components/edge_core/src/datahub.c`、`tests/test_datahub.c`、`tests/test_datahub_shadow.c`。
 - 完成标准 DoD:
   - [ ] ctest 新增用例全绿；ASan 下无 leak/UAF。
   - [ ] 代码评审确认所有失败路径已回滚。
@@ -227,7 +227,7 @@
   - WAL truncate 在锁外完成，并保证“先快照后清 WAL”的崩溃一致性。
   - 增加压实期间写入延迟指标（可复用 metrics 12001-12004）。
   - 性能测试：压实过程中 10kHz 写入不阻塞。
-- 涉及文件: `modules/edge_core/src/datahub.c`、`datahub.h`、`tests/test_datahub_dynamic_chunk.c`。
+- 涉及文件: `components/edge_core/src/datahub.c`、`datahub.h`、`tests/test_datahub_dynamic_chunk.c`。
 - 完成标准 DoD:
   - [ ] 压实期间写延迟 p99 不劣化（提供基准数据）；崩溃恢复测试（kill -9 后 WAL+快照重建一致）。
   - [ ] 新测试覆盖“压实中写入”与“压实失败后 WAL 不丢”。
@@ -243,7 +243,7 @@
   - 方案 B：FIFO 延迟打开 + 重试/通知协议；需证明无丢失。
   - 无论哪种方案，C 写入后 Go watcher 必须被唤醒（E2E 测试：启动顺序 C 先、Go 后）。
   - 保留旧 API 兼容（`shmring_get_event_fd`）。
-- 涉及文件: `modules/edge_core/src/shmring.c`、`shmring.h`、`go/pkg/shm/watcher.go`、测试。
+- 涉及文件: `components/edge_core/src/shmring.c`、`shmring.h`、`go/pkg/shm/watcher.go`、测试。
 - 完成标准 DoD:
   - [ ] C 先启动、Go 后挂载的用例下事件不丢；`test_shmring` + Go watcher 测试通过。
   - [ ] 无读者时创建不失败、无 ENXIO 噪声。
@@ -258,7 +258,7 @@
   - 明确 `cmd_msg_t` 所有权：提交者/执行者/清理回调各阶段唯一归属，禁止双重 free。
   - `arbiter_destroy()` 释放全部队列与 zombie；pause 状态下可安全销毁。
   - 编写高负载压力测试（多线程 submit + 回调互斥释放 + 随机 pause/resume），ASan/TSan 全绿。
-- 涉及文件: `modules/edge_core/src/arbiter.c`、`arbiter.h`、`tests/test_arbiter.c`。
+- 涉及文件: `components/edge_core/src/arbiter.c`、`arbiter.h`、`tests/test_arbiter.c`。
 - 完成标准 DoD:
   - [ ] 压力测试 30 秒无 crash/leak（ASan）；TSan 无数据竞争。
   - [ ] destroy 后无悬挂回调；新增生命周期文档。
@@ -308,7 +308,7 @@
   - 定义并文档化 ID 段：业务 1000-19999、Metrics 12000-12999、DCU/OAD 独立段（或经编译器映射）。
   - 删除 `dcu_router.c` 硬编码 OAD 双编码，改由契约映射表生成。
   - 增加段冲突检测（编译器）+ 回归测试。
-- 涉及文件: `contracts/**`、`cmd/dcu/dcu_router.c`、`cmd/dcu/**`、compiler。
+- 涉及文件: `contracts/**`、`targets/dcu/app/dcu_router.c`、`targets/dcu/app/**`、compiler。
 - 完成标准 DoD:
   - [ ] DCU 构建与 2000 表仿真通过；无硬编码 OAD。
   - [ ] 段规则写入 `contracts/README.md` 并被编译器强制。
@@ -351,7 +351,7 @@
   - Blob 增加 schema_id/version/签名（复用 T-001 新密钥）；加载时验签。
   - 实现/验证 `pipeline_prepare/switch/reload` 原子切换；旧版本保留回滚。
   - 热切换测试：运行中替换契约，数据不中断、无泄漏。
-- 涉及文件: `tools/contract-compiler-v2/internal/backend/blob_backend.go`、`modules/edge_core/src/contract_registry.c`、`modules/edge_stream/src/pipeline_loader.c`、测试。
+- 涉及文件: `tools/contract-compiler-v2/internal/backend/blob_backend.go`、`components/edge_core/src/contract_registry.c`、`components/data_plane/stream_ring/src/pipeline_loader.c`、测试。
 - 完成标准 DoD:
   - [ ] 坏签名/坏版本 Blob 被拒绝并有审计日志；热切换用例通过（ASan）。
 - 验证命令: `ctest -R pipeline_hot_reload`；新增 blob 测试。
@@ -381,11 +381,11 @@
   - 方案 A（推荐）：用 open62541 实现真实 connect/browse/read/subscribe/write，Matrix 侧增加 OPC UA Actor；UaExpert 可读 `GRID_POWER`。
   - 方案 B（如短期无硬件/联调）：将 OPC UA 标记 EXPERIMENTAL，默认不编译，移除假连接，文档明确不支持。
   - 无论方案，禁止“假成功”状态。
-- 涉及文件: `modules/edge_io/src/engines/opcua_engine.c`、CMake、契约（protocol: OPC_UA）、Matrix。
+- 涉及文件: `components/edge_io/src/engines/opcua_engine.c`、CMake、契约（protocol: OPC_UA）、Matrix。
 - 完成标准 DoD:
   - [ ] 方案 A：E2E 测试连接/订阅/读写通过；方案 B：无 mock 代码且文档标注。
   - [ ] `test_io_http`/相关测试不依赖假连接。
-- 验证命令: 方案 A `ctest -R opcua`（新增）；方案 B `rg -n 'is_connected = true|Mocked' modules/edge_io`。
+- 验证命令: 方案 A `ctest -R opcua`（新增）；方案 B `rg -n 'is_connected = true|Mocked' components/edge_io`。
 - 审核清单: 是否引入新的假数据；真实链路是否可复现；默认构建行为是否明确。
 
 ### T-302 WASM 算子失败语义改造
@@ -396,7 +396,7 @@
   - `host_get_tag` 失败 → 设置错误/告警 Tag（如 12001 系统状态、错误码），跳过该 tick 计算，禁止使用假值。
   - `ext_log` 输出结构化错误（tag id、错误码）。
   - 新增 WASM 测试：模拟 host API 失败，断言无假值写回。
-- 涉及文件: `modules/edge_stream/src/wasm_runtime/rehab_companion.c`、`radar_tinyml_operator.c`、`wasm_mgr.c`、测试。
+- 涉及文件: `components/data_plane/stream_ring/src/wasm_runtime/rehab_companion.c`、`radar_tinyml_operator.c`、`wasm_mgr.c`、测试。
 - 完成标准 DoD:
   - [ ] 失败路径不产生业务输出；错误可见；测试覆盖。
 - 验证命令: `ctest -R wasm`；代码审查。
@@ -410,11 +410,11 @@
   - 为雷达/FOC/UDS 数据建立真实或 Matrix 仿真数据源（契约 binding + Actor），数据可溯源。
   - 启发式公式替换为规格化算法（雷达：2D FFT+CFAR 或文档化降级；FOC：SimpleFOC 闭环或取消虚假计算；UDS：真实诊断状态机）。
   - 若属实验特性：默认关闭（Kconfig/契约裁剪），显式标记 `experimental`。
-- 涉及文件: `modules/edge_stream/src/wasm_runtime/radar_tinyml_operator.c`、`contracts/schema/domains/*`、`cmd/smart_box`、测试。
+- 涉及文件: `components/data_plane/stream_ring/src/wasm_runtime/radar_tinyml_operator.c`、`contracts/schema/domains/*`、`cmd/smart_box`、测试。
 - 完成标准 DoD:
   - [ ] 每个新 Tag 均有来源（物理/仿真 Actor）且 E2E 可验证；无魔法常数公式冒充算法。
   - [ ] 实验特性默认关闭且有文档。
-- 验证命令: `./test.sh --omnis`（smart_box 剧本）；`rg -n '0\.05|\* 40' modules/edge_stream`。
+- 验证命令: `./test.sh --omnis`（smart_box 剧本）；`rg -n '0\.05|\* 40' components/data_plane/stream_ring`。
 - 审核清单: 是否把“演示”标成“完成”；数据链路是否真正打通；默认行为是否安全。
 
 ### T-304 审计密钥管理（VPP/Syslog HMAC 配置化）
@@ -583,7 +583,7 @@
 - 目标与要求:
   - 一键脚本：峰谷套利（MPC 收益对比）、过压保护（注入→RMS→relay）、谐波分析（THD）。
   - 输出预期截图/数据文件与量化对比。
-- 涉及文件: `demo/`、`cmd/iems/`、`docs/`。
+- 涉及文件: `demo/`、`targets/iems/app/`、`docs/`。
 - 完成标准 DoD:
   - [ ] 干净环境一键可跑；三场景断言通过；README 含预期输出。
 - 验证命令: `./demo/run_all.sh`。
@@ -592,12 +592,12 @@
 ### T-504 DCU 2000 表 E2E 与 OAD 编译流验收
 - Epic: DCU | Priority: P2 | Estimate: L | Depends: T-202
 - 背景: DCU 历史提交声称 2000 表闭环，但当前 `dcu_router.c` 有 TODO 且 OAD 硬编码（调查报告 §5）。
-- 问题证据: `dcu_router.c:102,107` TODO；`cmd/dcu` 测试。
+- 问题证据: `dcu_router.c:102,107` TODO；`targets/dcu/app` 测试。
 - 目标与要求:
   - 补齐 TODO：地址列表解析、指定表计更新。
   - 编译流验证：`manifest.yaml → compiler → .h/.edgec → DCU 加载`。
   - 2000 表压力 E2E 作为可选 CI 长任务（nightly）。
-- 涉及文件: `cmd/dcu/**`、`cmd/dcu/dcu_*.c`、契约。
+- 涉及文件: `targets/dcu/app/**`、`targets/dcu/app/dcu_*.c`、契约。
 - 完成标准 DoD:
   - [ ] `ctest -R dcu` 全绿；2000 表 nightly 通过；无 TODO 残留（或显式 backlog）。
 - 验证命令: `ctest -R dcu`；nightly。
@@ -625,7 +625,7 @@
   - 网关实现上传端点：鉴权、大小限制、签名验证（新密钥）、病毒扫描（可选）、版本管理。
   - UI “App Store”面板：上传/启停/回滚。
   - 热替换测试：运行中替换版本，旧版可回滚。
-- 涉及文件: `go/cmd/edge-gateway/main.go`、`modules/edge_stream/src/wasm_runtime/wasm_mgr.c`、`web/`。
+- 涉及文件: `go/cmd/edge-gateway/main.go`、`components/data_plane/stream_ring/src/wasm_runtime/wasm_mgr.c`、`web/`。
 - 完成标准 DoD:
   - [ ] 未签名/坏签名 wasm 被拒；上传→验证→热加载→回滚 E2E 通过。
 - 验证命令: `curl -F app=@virus.wasm` 应 4xx；E2E 测试。

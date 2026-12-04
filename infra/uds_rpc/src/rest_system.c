@@ -16,7 +16,7 @@
 
 /* uv_now() 是 CLOCK_MONOTONIC,Linux 上等于机器开机时长。进程运行时长必须
  * 以 REST 服务启动时刻为基准;否则换机器/重启产品都看不出区别。 */
-static uint64_t g_rest_process_start_ms;
+extern uint64_t g_rest_process_start_ms;
 
 void rest_system_mark_start(uv_loop_t *loop) {
     if (loop && g_rest_process_start_ms == 0) g_rest_process_start_ms = uv_now(loop);

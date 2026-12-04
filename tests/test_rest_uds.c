@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_rest_uds.c
  * @brief Management socket: HTTP/1.1 wire, canonical envelope, peer auth,
@@ -284,6 +290,7 @@ static int run_appctl(uv_loop_t *loop, const char *sock, char *const argv[], cha
         close(pipefd[0]);
         dup2(pipefd[1], STDOUT_FILENO);
         setenv("EDGE_UDS_SOCK", sock, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
         execv(appctl, argv);
         _exit(127);
     }
@@ -328,7 +335,7 @@ static void test_uds_management_channel(void **state) {
     control.settings_set = fake_settings_set;
     service_set_control_port(svc, &control);
 
-    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems");
+    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems", getenv("EDGE_ALLOWED_PEER_UIDS"));
     assert_non_null(srv);
 
     /* The socket is created with the restrictive umask, never chmod'ed later. */
@@ -510,6 +517,7 @@ static void test_uds_management_channel(void **state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_uds_management_channel),
     };

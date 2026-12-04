@@ -4,6 +4,7 @@
 #include <stdlib.h>
 
 #include <uv.h>
+#include "config_load.h"
 
 uint64_t dcu_runtime_self_exit_ms(const char *value) {
     if (!value || value[0] < '0' || value[0] > '9') return 0;
@@ -18,7 +19,7 @@ uint64_t dcu_runtime_self_exit_ms(const char *value) {
 static uv_timer_t g_self_exit_timer;
 
 void dcu_self_exit_start(uv_loop_t *loop, uv_timer_cb cb) {
-    uint64_t ms = dcu_runtime_self_exit_ms(getenv("DCU_SELF_EXIT_SECONDS"));
+    uint64_t ms = dcu_runtime_self_exit_ms(dcu_config_get("DCU_SELF_EXIT_SECONDS"));
     if (!loop || !cb || ms == 0) return;
     uv_timer_init(loop, &g_self_exit_timer);
     uv_timer_start(&g_self_exit_timer, cb, ms, 0);

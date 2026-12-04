@@ -29,7 +29,7 @@ struct snf_manager_s {
 _Static_assert(sizeof(struct snf_manager_s) <= sizeof(snf_manager_storage_t),
                "snf_manager_storage_t is too small for struct snf_manager_s");
 
-static snf_manager_storage_t g_default_snf_storage;
+extern snf_manager_storage_t g_default_snf_storage;
 
 typedef enum {
     SNF_CONFIRM_READY,

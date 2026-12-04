@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_iems_alarm_startup.c
  * @brief P5-04a-1: IEMS assembly loads alarminfo/<lang>/alarm_def.json from
@@ -116,9 +122,13 @@ static int setup(void **state) {
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     return 0;
 }
 
@@ -242,6 +252,7 @@ static void test_startup_loads_en_us_real_file(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_startup_loads_zh_cn_real_file, setup, teardown),
         cmocka_unit_test_setup_teardown(test_startup_loads_en_us_real_file, setup, teardown),

@@ -240,7 +240,7 @@ static char *handle_app_path(service_t *svc, const char *method, const char *pat
     return result;
 }
 
-static bool g_rest_legacy_upload = false;
+extern bool g_rest_legacy_upload;
 
 void rest_server_set_legacy_upload(bool enable) {
     g_rest_legacy_upload = enable;
@@ -301,8 +301,8 @@ static char *handle_data_write(service_t *svc, const char *body) {
     return strdup("{\"status\":\"ok\"}");
 }
 
-static uint8_t g_last_raw_rx[1024];
-static size_t g_last_raw_rx_len = 0;
+extern uint8_t g_last_raw_rx[1024];
+extern size_t g_last_raw_rx_len;
 
 static void on_raw_io_complete(int status, net_buf_t *rx_buf) {
     if (status == 0 && rx_buf) {

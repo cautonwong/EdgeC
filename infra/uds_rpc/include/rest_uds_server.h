@@ -46,7 +46,7 @@ typedef struct rest_uds_server_s rest_uds_server_t;
  * Returns NULL when the directory is missing or the bind fails.
  */
 rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const char *path,
-                                         const char *product);
+                                         const char *product, const char *allowed_uids);
 
 /** Close the listener and remove the socket path. Safe on NULL. */
 void rest_uds_server_stop(rest_uds_server_t *srv);

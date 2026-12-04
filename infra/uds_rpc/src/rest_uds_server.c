@@ -43,6 +43,7 @@ struct rest_uds_server_s {
     uds_client_t *clients;
     int pending_closes;
     bool stopping;
+    char allowed_uids[256];
 };
 
 static int uid_in_list(uid_t uid, const char *list) {
@@ -59,9 +60,9 @@ static int uid_in_list(uid_t uid, const char *list) {
     return 0;
 }
 
-static int uid_allowed(uid_t uid) {
+static int uid_allowed(const rest_uds_server_t *srv, uid_t uid) {
     if (uid == geteuid()) return 1;
-    return uid_in_list(uid, getenv("EDGE_ALLOWED_PEER_UIDS"));
+    return uid_in_list(uid, srv->allowed_uids);
 }
 
 static const char *http_reason(int status) {
@@ -457,7 +458,7 @@ static void on_connect(uv_stream_t *server, int status) {
         client_close(client);
         return;
     }
-    if (!uid_allowed(cred.uid)) {
+    if (!uid_allowed(srv, cred.uid)) {
         LOG_WARN(LOG_CAT_CORE, "uds: uid %u is not allowed on %s", (unsigned)cred.uid, srv->path);
         client_close(client);
         return;
@@ -470,20 +471,18 @@ static void resolve_path(const char *path, const char *product, char *out, size_
         snprintf(out, out_size, "%s", path);
         return;
     }
-    const char *env = getenv("EDGE_UDS_SOCK");
-    if (env && env[0]) {
-        snprintf(out, out_size, "%s", env);
-        return;
-    }
     snprintf(out, out_size, "/run/edgec/%s.sock", (product && product[0]) ? product : "edgec");
 }
 
 rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const char *path,
-                                         const char *product) {
+                                         const char *product, const char *allowed_uids) {
     if (!loop || !svc) return NULL;
     rest_uds_server_t *srv = calloc(1, sizeof(*srv));
     if (!srv) return NULL;
     snprintf(srv->product, sizeof(srv->product), "%s", (product && product[0]) ? product : "edgec");
+    if (allowed_uids) {
+        snprintf(srv->allowed_uids, sizeof(srv->allowed_uids), "%s", allowed_uids);
+    }
     resolve_path(path, srv->product, srv->path, sizeof(srv->path));
     srv->svc = svc;
     uv_pipe_init(loop, &srv->handle, 0);

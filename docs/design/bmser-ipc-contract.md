@@ -2,7 +2,7 @@
 
 > 状态：已冻结，P3-01b。数据面契约与严格解析器已落地；外部进程实现、启动接线和产品是否采用不在本文冻结范围内。
 > 来源：`/home/edge/iems_v3` commit `3b5c73ff55a532fb715104d03fbe4e09db807173`，`config/bmser_ipc_bin.json` 17,701 B，sha256 `5ff7a072a143d9eeba7ec4feea14988279a2d28654620f357478004ea1be3203`。
-> 目标基线：`feat/iems` `f304bf44`。代码落点：`cmd/iems/iems_bmser_ipc.h`、`cmd/iems/iems_bmser_ipc.c`、`tests/test_iems_bmser_ipc.c`。
+> 目标基线：`feat/iems` `f304bf44`。代码落点：`targets/iems/app/iems_bmser_ipc.h`、`targets/iems/app/iems_bmser_ipc.c`、`tests/test_iems_bmser_ipc.c`。
 > 证据标记：【静态】源码或配置直接可见；【推导】按源码逐字节推出；【未知】本机无法确定；【提案】是建议，不是既有事实。
 
 ## 1. 范围
@@ -251,4 +251,4 @@ UNCHECKED 表示本机无法从 repo 与 v3 源码导出，必须由现场证据
 2. 由 EdgeC 替换外部进程，本文同时作为对外契约。
 3. 不采用，BMS 侧走 CAN 或其他协议。
 
-在裁决前，本文与 `cmd/iems/iems_bmser_ipc.{h,c}` 只作为契约和严格解析器存在，不接入产品启动路径。
+在裁决前，本文与 `targets/iems/app/iems_bmser_ipc.{h,c}` 只作为契约和严格解析器存在，不接入产品启动路径。

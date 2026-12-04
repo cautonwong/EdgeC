@@ -23,6 +23,7 @@ struct iems_strategy_host_s {
     uint32_t beat_ms;
 
     iems_soc_strategy_ctx_t soc;
+    iems_strategy_t soc_descriptor;
     iems_pf_strategy_ctx_t pf;
     iems_ev_strategy_ctx_t ev;
 
@@ -132,7 +133,7 @@ iems_strategy_host_t *iems_strategy_host_create_in(iems_strategy_host_storage_t 
      * always true so two switches cannot mask each other. */
     host->ev.enabled = true;
 
-    host->slot_soc = iems_soc_strategy(&host->soc);
+    host->slot_soc = iems_soc_strategy(&host->soc, &host->soc_descriptor);
     host->slot_economic = iems_coordinator_economic_strategy(host->coord);
     host->slot_anti_rev = iems_coordinator_anti_rev_strategy(host->coord);
     host->slot_pf = iems_pf_strategy(&host->pf);

@@ -10,13 +10,14 @@
 
 #include "edge_atomic_write.h"
 #include "edge_log.h"
+#include "config_load.h"
 
 /* The launcher re-verifies the signed package at spawn time; keep the exact
  * bytes that passed validation next to the fixed app-host path. */
 void iems_app_persist_verified_package(const char *app_id, const void *data, size_t len) {
     if (!app_id || !app_id[0] || !data || len == 0) return;
-    const char *root = getenv("EDGEC_APPS_ROOT");
-    if (!root || !root[0]) root = getenv("EDGE_APPS_DIR");
+    const char *root = iems_config_get("EDGEC_APPS_ROOT");
+    if (!root || !root[0]) root = iems_config_get("EDGE_APPS_DIR");
     if (!root || !root[0]) root = "/var/edgeos/apps";
     char dir[512];
     int n = snprintf(dir, sizeof(dir), "%s/%s", root, app_id);

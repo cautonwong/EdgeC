@@ -1,12 +1,11 @@
 #include "edge_api.h"
+#include "edge_api_priv.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
 
-
-static bus_orchestrator_t *g_orch = NULL;
 
 void edge_api_init(bus_orchestrator_t *orch) {
     g_orch = orch;
@@ -20,18 +19,6 @@ static void _on_api_cmd_cleanup(cmd_msg_t *cmd) {
         cmd->user_data = NULL;
     }
 }
-
-/* --- 协议设备地址表登记（取代 driver_contract_injection_t.meta_list） --- */
-#define EDGE_API_META_MAX 8
-
-typedef struct {
-    char protocol[16];
-    const void *meta;
-    uint32_t count;
-} edge_api_meta_entry_t;
-
-static edge_api_meta_entry_t g_meta[EDGE_API_META_MAX];
-static uint32_t g_meta_count;
 
 void edge_api_set_protocol_meta(const char *protocol, const void *meta, uint32_t count) {
     if (!protocol) return;
@@ -62,11 +49,10 @@ int edge_api_read_tag_ex(int bus_id, const char *protocol, uint32_t slave_id,
                          double scale, const void *point_desc, size_t point_desc_len, int priority,
                          legacy_on_complete_cb cb, void *user_data) {
     if (!g_orch) {
-        static uint64_t last_no_orch = 0;
-        if (uv_now(uv_default_loop()) - last_no_orch > 1000) {
+        if (uv_now(uv_default_loop()) - g_edge_api_last_no_orch > 1000) {
             printf("[API-ERROR] reason=no-orchestrator bus=%d proto=%s\n", bus_id,
                    protocol ? protocol : "?");
-            last_no_orch = uv_now(uv_default_loop());
+            g_edge_api_last_no_orch = uv_now(uv_default_loop());
         }
         return -1;
     }
@@ -79,11 +65,10 @@ int edge_api_read_tag_ex(int bus_id, const char *protocol, uint32_t slave_id,
         0.0, meta ? meta->meta : NULL, meta ? meta->count : 0, point_desc, point_desc_len, cb,
         user_data);
     if (!req) {
-        static uint64_t last_no_req = 0;
-        if (uv_now(uv_default_loop()) - last_no_req > 1000) {
+        if (uv_now(uv_default_loop()) - g_edge_api_last_no_req > 1000) {
             printf("[API-ERROR] reason=req-create-failed bus=%d proto=%s slave=%u tag=%08x\n",
                    bus_id, protocol ? protocol : "?", slave_id, native_id);
-            last_no_req = uv_now(uv_default_loop());
+            g_edge_api_last_no_req = uv_now(uv_default_loop());
         }
         return -1;
     }
@@ -98,11 +83,10 @@ int edge_api_read_tag_ex(int bus_id, const char *protocol, uint32_t slave_id,
 
     int rc = bus_orchestrator_submit_cmd(g_orch, bus_id, cmd);
     if (rc != 0) {
-        static uint64_t last_submit_err = 0;
-        if (uv_now(uv_default_loop()) - last_submit_err > 1000) {
+        if (uv_now(uv_default_loop()) - g_edge_api_last_submit_err > 1000) {
             printf("[API-ERROR] reason=submit-failed bus=%d proto=%s tag=%08x rc=%d\n", bus_id,
                    protocol ? protocol : "?", native_id, rc);
-            last_submit_err = uv_now(uv_default_loop());
+            g_edge_api_last_submit_err = uv_now(uv_default_loop());
         }
     }
     return rc;

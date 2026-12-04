@@ -12,8 +12,8 @@
 
 #include "edge_log.h"
 // 紧凑型缓存：仅存放当前产品激活的参数
-static edge_param_value_t *g_compact_cache = NULL;
-static int g_compact_count = 0;
+extern edge_param_value_t *g_compact_cache;
+extern int g_compact_count;
 
 struct edge_params_s {
     const edge_params_store_t *store;

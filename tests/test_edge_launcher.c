@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #define _GNU_SOURCE
 
 #include <cmocka.h>
@@ -357,6 +363,7 @@ static int setup(void **state) {
     g_launcher_pid = start_launcher(g_socket, g_peers, g_cgroup_root);
     if (g_launcher_pid <= 0) return -1;
     setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 
     char denied_peers[512];
     snprintf(denied_peers, sizeof(denied_peers), "%s/denied.conf", g_tmp);
@@ -374,6 +381,7 @@ static int teardown(void **state) {
     stop_launcher(g_launcher_pid, g_socket);
     stop_launcher(g_denied_pid, g_denied_socket);
     unsetenv("EDGEC_LAUNCHER_SOCKET");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     if (g_tmp[0] != '\0') nftw(g_tmp, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
     return 0;
 }
@@ -401,7 +409,7 @@ static void test_rejects_bad_app_id(void **state) {
         launch_spec_t spec = base_spec("demo");
         snprintf(spec.app_id, sizeof(spec.app_id), "%s", bad[i]);
         launch_result_t result;
-        assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result),
+        assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result),
                          EDGEC_LAUNCH_ERR_APP_ID);
         assert_int_equal(result.error_code, EDGEC_LAUNCH_ERR_APP_ID);
         assert_int_equal(result.pid, 0);
@@ -413,10 +421,10 @@ static void test_rejects_uid_outside_pool(void **state) {
     launch_spec_t spec = base_spec("demo");
     launch_result_t result;
     spec.uid = EDGEC_LAUNCH_UID_MIN - 1;
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_UID);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_UID);
     spec = base_spec("demo");
     spec.gid = EDGEC_LAUNCH_UID_MAX + 1;
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_UID);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_UID);
 }
 
 static void test_rejects_dangerous_env(void **state) {
@@ -433,25 +441,27 @@ static void test_rejects_missing_package_and_escaped_target(void **state) {
     (void)state;
     launch_result_t result;
     launch_spec_t spec = base_spec("nopath");
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result),
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result),
                      EDGEC_LAUNCH_ERR_SIGNATURE);
 
     spec = base_spec("evil");
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
     assert_int_equal(result.pid, 0);
 
     spec = base_spec("cross");
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
 }
 
 static int switch_socket(void **state) {
     (void)state;
     return setenv("EDGEC_LAUNCHER_SOCKET", g_denied_socket, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 }
 
 static int restore_socket(void **state) {
     (void)state;
     return setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 }
 
 /* Observable 3: SO_PEERCRED UID allowlist rejects an unauthorized product. */
@@ -459,7 +469,7 @@ static void test_acl_rejects_unauthorized_uid(void **state) {
     (void)state;
     launch_spec_t spec = base_spec("probe");
     launch_result_t result;
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result),
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result),
                      EDGEC_LAUNCH_ERR_PRIVILEGE);
     assert_int_equal(result.pid, 0);
     assert_int_equal(result.control_fd, -1);
@@ -477,7 +487,7 @@ static void test_rejects_corrupted_package(void **state) {
     (void)state;
     launch_spec_t spec = base_spec("badpkg");
     launch_result_t result;
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result),
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result),
                      EDGEC_LAUNCH_ERR_SIGNATURE);
     assert_int_equal(result.pid, 0);
 }
@@ -501,7 +511,7 @@ static void test_scm_rights_fd_mapping(void **state) {
     spec.argv_count = 2;
     const int inherit_fds[] = {pipefd[0]};
     launch_result_t result;
-    assert_int_equal(edge_launcher_spawn(&spec, args, NULL, inherit_fds, &result),
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, inherit_fds, &result),
                      EDGEC_LAUNCH_OK);
     close(pipefd[0]);
     launch_exit_t notice;
@@ -531,7 +541,7 @@ static void test_sandbox_runtime_flags(void **state) {
     static const char *args[] = {"--launcher-probe", "sleep", "30"};
     spec.argv_count = 3;
     launch_result_t result;
-    assert_int_equal(edge_launcher_spawn(&spec, args, NULL, NULL, &result), EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, NULL, &result), EDGEC_LAUNCH_OK);
     assert_true(result.pid > 0);
     assert_true(result.control_fd >= 0);
 
@@ -580,9 +590,9 @@ static int run_probe(const char *mode, launch_result_t *result, uint32_t *degrad
 #if defined(__SANITIZE_ADDRESS__)
     const char *env[] = {"ASAN_OPTIONS=detect_leaks=0:halt_on_error=1"};
     spec.env_count = 1;
-    if (edge_launcher_spawn(&spec, args, env, NULL, result) != EDGEC_LAUNCH_OK) return -1;
+    if (edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, env, NULL, result) != EDGEC_LAUNCH_OK) return -1;
 #else
-    if (edge_launcher_spawn(&spec, args, NULL, NULL, result) != EDGEC_LAUNCH_OK) return -1;
+    if (edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, NULL, result) != EDGEC_LAUNCH_OK) return -1;
 #endif
     *degraded = result->degraded;
     launch_exit_t notice;
@@ -639,7 +649,7 @@ static void test_product_death_kills_app_host(void **state) {
         const char *args[] = {"60"};
         spec.argv_count = 1;
         launch_result_t result;
-        int rc = edge_launcher_spawn(&spec, args, NULL, NULL, &result);
+        int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, NULL, &result);
         int report = rc == EDGEC_LAUNCH_OK ? (int)result.pid : -1;
         ssize_t w = write(pipefd[1], &report, sizeof(report));
         (void)w;
@@ -680,19 +690,22 @@ static void test_require_isolation_fails_closed(void **state) {
     pid_t pid = start_launcher(socket, g_peers, "/proc/edgec-launcher-denied");
     assert_true(pid > 0);
     assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", socket, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 
     launch_spec_t spec = base_spec("probe");
     spec.flags = EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION;
     launch_result_t result;
-    int rc = edge_launcher_spawn(&spec, NULL, NULL, NULL, &result);
+    int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result);
     assert_int_not_equal(rc, EDGEC_LAUNCH_OK);
     assert_int_equal(result.pid, 0);
 
     assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     stop_launcher(pid, socket);
 }
 
 int main(int argc, char **argv) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     if (argc >= 3 && strcmp(argv[1], "--launcher-probe") == 0) {
         return launcher_probe(argv[2], argc >= 4 ? argv[3] : NULL);
     }

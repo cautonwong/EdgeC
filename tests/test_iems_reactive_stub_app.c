@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_iems_reactive_stub_app.c
  * @brief P2-03b: PF strategy app publish wiring over the real product Host ABI.
@@ -249,6 +255,7 @@ static void scenario_start(scenario_t *s, int grant_publish) {
 
     /* Direct spawn: this container has no launcher isolation. */
     setenv("EDGEC_LAUNCHER", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const char *stub_app = getenv("EDGEC_REACTIVE_STUB_APP");
     assert_non_null(stub_app);
     iems_app_runtime_config_t runtime_cfg = {
@@ -1164,6 +1171,7 @@ static void test_write_isolation(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     signal(SIGPIPE, SIG_IGN);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_install_start_tick_stop, setup_with_publish,

@@ -32,8 +32,8 @@
 #define SNAP_DELETING_PREFIX ".deleting-"
 #define SNAP_COPY_PREFIX ".tmp-"
 
-static uint32_t g_usage_percent;
-static int g_force_copy;
+extern uint32_t g_usage_percent;
+extern int g_force_copy;
 
 void edge_snapshot_retention_set_usage_percent(uint32_t percent) {
     g_usage_percent = percent;

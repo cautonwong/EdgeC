@@ -33,7 +33,7 @@
 
 | Ticket ID | 票据名称 | 类型 | 状态 | 决议内容与实现标准 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Ticket-1** | `[A-1] TinyML 算子引擎选型与 WASM 沙箱绑定` | Research | **Closed** | 选用 TFLite-Micro + m2cgen，交叉编译为 WASM32 模块嵌入 `modules/edge_stream/src/wasm_runtime/`。 |
+| **Ticket-1** | `[A-1] TinyML 算子引擎选型与 WASM 沙箱绑定` | Research | **Closed** | 选用 TFLite-Micro + m2cgen，交叉编译为 WASM32 模块嵌入 `components/data_plane/stream_ring/src/wasm_runtime/`。 |
 | **Ticket-2** | `[B-1] SimpleFOC 矢量控制在主从架构中的分工` | Prototype | **Closed** | 定向为 Zephyr RTOS 从节点硬件运行 10kHz PWM 电流环，RK3588 主节点通过 CAN-FD 跑 100Hz 位置/速度闭环。 |
 | **Ticket-3** | `[C-1] AUTOSAR UDS/DoIP 车载诊断网关设计` | Research | **Closed** | 实现原生 13400 DoIP 监听 + HTTP REST (`/api/v1/ecu/uds/*`) 双模诊断接口。 |
 | **Ticket-4** | `[A-2] FMCW 毫米波雷达 C-DSP 与 WASM 混合流水线` | Prototype | **In Progress** | C 驱动负责 2D-FFT 与 NEON SIMD 矩阵加速；WASM 沙箱负责手势与跌倒判定。 |

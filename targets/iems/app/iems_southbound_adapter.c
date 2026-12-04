@@ -12,6 +12,7 @@
 #include "edge_api.h"
 #include "iems_driver_adapter.h"
 #include "iems_southbound_adapter.h"
+#include "config_load.h"
 #include "io_executor.h"
 #include "io_executor_linux.h"
 
@@ -113,7 +114,7 @@ int iems_southbound_connect_in(uv_loop_t *loop, datahub_t *hub, bus_orchestrator
         {
             char env_key[32];
             snprintf(env_key, sizeof(env_key), "OMNIS_BUS_%d_DEV", bus_idx);
-            env_path = getenv(env_key);
+            env_path = iems_config_get(env_key);
         }
         const char *path = env_path ? env_path : edge_resolve_bus_path(c->id);
 
@@ -137,7 +138,7 @@ int iems_southbound_connect_in(uv_loop_t *loop, datahub_t *hub, bus_orchestrator
             uint32_t baud = 9600;
             char baud_key[32];
             snprintf(baud_key, sizeof(baud_key), "OMNIS_BUS_%d_BAUD", bus_idx);
-            const char *baud_env = getenv(baud_key);
+            const char *baud_env = iems_config_get(baud_key);
             if (baud_env && iems_southbound_parse_baud(baud_env, &baud) != 0) {
                 LOG_ERROR(LOG_CAT_CORE,
                           "Startup: southbound bus %d (%s) has invalid %s='%s' "

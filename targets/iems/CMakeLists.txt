@@ -20,6 +20,8 @@ target_include_directories(iems_points PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app/po
 
 add_library(iems_app_lib STATIC
     app/iems_node.c
+    app/config_load.c
+    app/assembly.c
     app/iems_app.c
     app/iems_app_lifecycle.c
     app/iems_app_observe.c

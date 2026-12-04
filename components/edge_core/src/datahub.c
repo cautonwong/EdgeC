@@ -9,11 +9,7 @@
 #include "edge_log.h"
 #include "edge_metrics.h"
 
-static const datahub_ops_t *s_backend_registry[8] = {
-    [DATAHUB_BACKEND_SHM] = NULL,
-    [DATAHUB_BACKEND_DDS] = NULL,
-    [DATAHUB_BACKEND_MQTT] = NULL,
-};
+extern const datahub_ops_t *s_backend_registry[8];
 
 int datahub_register_backend(datahub_backend_type_t type, const datahub_ops_t *ops) {
     if ((size_t)type >= sizeof(s_backend_registry)/sizeof(s_backend_registry[0])) return -1;

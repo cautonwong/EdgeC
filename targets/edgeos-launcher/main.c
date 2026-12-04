@@ -26,6 +26,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "config_load.h"
 
 #define WIRE_BUFFER (EDGEC_LAUNCH_WIRE_MAX + 1u)
 #define MAX_APPS 32
@@ -455,16 +456,17 @@ static void usage(const char *argv0) {
 }
 
 int main(int argc, char **argv) {
+    launcher_config_load();
     setvbuf(stdout, NULL, _IOLBF, 0);
-    const char *socket_path = getenv("EDGEC_LAUNCHER_SOCKET");
+    const char *socket_path = launcher_config_get("EDGEC_LAUNCHER_SOCKET");
     if (!socket_path || !socket_path[0]) socket_path = EDGEC_LAUNCHER_SOCKET_DEFAULT;
-    const char *peers_file = getenv("EDGEC_LAUNCHER_PEERS");
+    const char *peers_file = launcher_config_get("EDGEC_LAUNCHER_PEERS");
     if (!peers_file || !peers_file[0]) peers_file = EDGEC_LAUNCHER_PEERS_DEFAULT;
-    const char *apps_root = getenv("EDGEC_APPS_ROOT");
+    const char *apps_root = launcher_config_get("EDGEC_APPS_ROOT");
     if (apps_root && apps_root[0]) g_apps_root = apps_root;
-    const char *cgroup_root = getenv("EDGEC_CGROUP_ROOT");
+    const char *cgroup_root = launcher_config_get("EDGEC_CGROUP_ROOT");
     if (cgroup_root && cgroup_root[0]) g_cgroup_root = cgroup_root;
-    const char *pubkey = getenv("EDGEC_LAUNCHER_PUBKEY");
+    const char *pubkey = launcher_config_get("EDGEC_LAUNCHER_PUBKEY");
     if (pubkey && pubkey[0]) g_pubkey = pubkey;
 
     for (int i = 1; i < argc; i++) {

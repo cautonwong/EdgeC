@@ -7,11 +7,11 @@
 #include <errno.h>
 
 static console_audit_entry_t s_audit_entries[CONSOLE_AUDIT_MAX_ENTRIES];
-static size_t s_audit_count = 0;
-static uint64_t s_next_id = 1;
-static pthread_mutex_t s_audit_lock = PTHREAD_MUTEX_INITIALIZER;
-static bool s_audit_initialized = false;
-static char s_audit_file[256] = {0};
+extern size_t s_audit_count;
+extern uint64_t s_next_id;
+extern pthread_mutex_t s_audit_lock;
+extern bool s_audit_initialized;
+extern char s_audit_file[256];
 
 /* Standard IEEE 802.3 CRC32 Implementation */
 static uint32_t calc_crc32(const uint8_t *data, size_t length)

@@ -60,6 +60,8 @@ add_library(dcu_app_lib STATIC
     app/dcu_bus_adapter.c
     app/dcu_pipeline_adapter.c
     app/dcu_heartbeat.c
+    app/config_load.c
+    app/assembly.c
     mappings/dcu_product_profile.c
 )
 

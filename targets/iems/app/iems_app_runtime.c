@@ -20,6 +20,7 @@
 #include "edge_launcher_port.h"
 #include "edge_log.h"
 #include "iems_app_host_ports.h"
+#include "config_load.h"
 
 typedef enum {
     APP_RUNTIME_RUNNING = 0,
@@ -186,20 +187,20 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop, const iems_app_runt
     rt->cfg = *cfg;
 
     const char *path = cfg->app_host_path;
-    if (!path || !path[0]) path = getenv("EDGEC_APP_HOST_PATH");
+    if (!path || !path[0]) path = iems_config_get("EDGEC_APP_HOST_PATH");
     if (!path || !path[0]) path = "/usr/libexec/edgeos/app-host";
     snprintf(rt->app_host_path, sizeof(rt->app_host_path), "%s", path);
     if (access(rt->app_host_path, X_OK) != 0) {
         snprintf(rt->app_host_path, sizeof(rt->app_host_path), "app-host");
     }
 
-    const char *apps_root = getenv("EDGEC_APPS_ROOT");
-    if (!apps_root || !apps_root[0]) apps_root = getenv("EDGE_APPS_DIR");
+    const char *apps_root = iems_config_get("EDGEC_APPS_ROOT");
+    if (!apps_root || !apps_root[0]) apps_root = iems_config_get("EDGE_APPS_DIR");
     if (!apps_root || !apps_root[0]) apps_root = "/var/edgeos/apps";
     snprintf(rt->apps_root, sizeof(rt->apps_root), "%s", apps_root);
     setenv("EDGEC_APPS_ROOT", rt->apps_root, 1);
 
-    const char *launcher = getenv("EDGEC_LAUNCHER");
+    const char *launcher = iems_config_get("EDGEC_LAUNCHER");
     rt->use_launcher = !(launcher && strcmp(launcher, "0") == 0);
     if (rt->use_launcher) {
         rt->sigchld.data = rt;
@@ -475,7 +476,7 @@ static int start_via_launcher(iems_app_runtime_t *rt, app_runtime_t *app, int ab
     spec.uid = EDGEC_LAUNCH_UID_MIN + hash % span;
     spec.gid = spec.uid;
     spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
-    const char *require = getenv("EDGEC_LAUNCHER_REQUIRE_ISOLATION");
+    const char *require = iems_config_get("EDGEC_LAUNCHER_REQUIRE_ISOLATION");
     if (!(require && strcmp(require, "0") == 0)) {
         spec.flags |= EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION;
     }
@@ -494,7 +495,7 @@ static int start_via_launcher(iems_app_runtime_t *rt, app_runtime_t *app, int ab
     const int inherit_fds[] = {abi_fd};
 
     launch_result_t result;
-    int rc = edge_launcher_spawn(&spec, args, NULL, inherit_fds, &result);
+    int rc = edge_launcher_spawn(iems_config_get("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, inherit_fds, &result);
     if (rc != EDGEC_LAUNCH_OK) {
         LOG_WARN(LOG_CAT_CORE, "AppHost: launcher rejected %s: %d", app->app_id, rc);
         return -1;

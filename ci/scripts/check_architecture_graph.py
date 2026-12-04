@@ -67,8 +67,9 @@ PRUNE_TOP_DIRS = {
 PRUNE_REL_PREFIX = "tests/guards/fixtures"
 SHARED_SURFACE_NODES = {("root", "ROOT"), ("foundation", "FOUNDATION")}
 INFRA_SUBDIRS = ("drivers", "storage")
-LAYERS = {"foundation", "domain", "components", "infra", "root", "targets", "tests", "sdk", "other"}
-SOURCE_LAYERS = ("foundation", "domain", "components", "infra", "targets", "tests", "sdk")
+LAYERS = {"foundation", "domain", "components", "infra", "root", "targets", "tests", "sdk", "other", "modules", "adapters", "cmd", "include"}
+SOURCE_LAYERS = ("foundation", "domain", "components", "infra", "targets", "tests", "sdk",
+                 "modules", "adapters", "cmd", "include")
 OTHER_LAYERS = ("examples", "tools", "fuzz", "algo")
 LINK_KEYWORDS = {
     "PUBLIC",
@@ -93,6 +94,10 @@ FIRST_PARTY_TU_PREFIXES = (
     "targets/",
     "tests/",
     "sdk/",
+    "modules/",
+    "adapters/",
+    "cmd/",
+    "include/",
 )
 NON_TU_PREFIXES = ("tests/guards/fixtures/", "third-party/", "build/")
 
@@ -166,8 +171,8 @@ def _infra_component(parts):
     if len(parts) < 2:
         return "infra"
     if parts[1] in INFRA_SUBDIRS and len(parts) > 2:
-        return parts[2]
-    return parts[1]
+        return "edge_infra" if parts[2] == "edge_infra_storage" else parts[2]
+    return "edge_infra" if parts[1] == "core" else parts[1]
 
 
 def classify_path(rel):
@@ -175,9 +180,21 @@ def classify_path(rel):
     top = parts[0] if parts else ""
     if top == "foundation":
         return "foundation", "FOUNDATION"
+    # Legacy layout names remain classifiable so the guard's own refutation
+    # fixtures keep exercising the same rule families on their own trees.
+    if top == "modules" and len(parts) > 1:
+        return "modules", parts[1]
+    if top == "adapters" and len(parts) > 1:
+        return "adapters", parts[1]
+    if top == "cmd":
+        return "cmd", "cmd"
+    if top == "include":
+        return "root", "ROOT"
     if top == "domain" and len(parts) > 1:
         return "domain", parts[1]
     if top == "components" and len(parts) > 1:
+        if parts[1] == "data_plane" and len(parts) > 2:
+            return "components", parts[2]
         return "components", parts[1]
     if top == "infra":
         return "infra", _infra_component(parts)
@@ -858,6 +875,15 @@ def build_include_roots(root):
             rel = f"{base}/{name}/include"
             if os.path.isdir(os.path.join(root, rel)):
                 roots.append((rel, (layer, name)))
+    # Legacy fixture trees keep using modules/adapters/include.
+    for base, layer in (("modules", "modules"), ("adapters", "adapters")):
+        directory = os.path.join(root, base)
+        if not os.path.isdir(directory):
+            continue
+        for name in sorted(os.listdir(directory)):
+            rel = f"{base}/{name}/include"
+            if os.path.isdir(os.path.join(root, rel)):
+                roots.append((rel, (layer, name)))
     infra = os.path.join(root, "infra")
     if os.path.isdir(infra):
         for dirpath, _dirnames, _filenames in os.walk(infra):
@@ -897,10 +923,13 @@ def own_include_roots(layer, component, source_rel):
             paths.append(f"targets/{parts[1]}/include")
             paths.append(f"targets/{parts[1]}/app")
             paths.append(f"targets/{parts[1]}/mappings")
+    elif layer in ("modules", "adapters"):
+        paths.append(f"{layer}/{component}/include")
     elif layer == "foundation":
         paths.append("foundation/include")
     elif layer == "root":
         paths.append("sdk/c/include")
+        paths.append("include")
     return [path for path in paths if os.path.isdir(os.path.join(ROOT, path))]
 
 
@@ -915,7 +944,8 @@ def owner_of_include(include, source_rel, layer, component, quote):
             target = classify_path(rel)
             if target[0] is not None:
                 return target
-    for prefix in ("sdk/", "foundation/", "domain/", "components/", "infra/", "targets/"):
+    for prefix in ("sdk/", "foundation/", "domain/", "components/", "infra/", "targets/",
+                   "modules/", "adapters/", "include/"):
         if include_path.startswith(prefix):
             return classify_path(include_path)
     for include_root in own_include_roots(layer, component, source_rel):

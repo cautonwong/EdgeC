@@ -47,7 +47,7 @@ typedef struct {
 
 /* 事务号：协议层序号，不依赖任何全局服务。应答匹配实际只用 slave_id，
  * 这里保持单调递增只是为了抓包时好对照。 */
-static uint16_t s_tid;
+extern uint16_t s_tid;
 
 static int _decode_native(uint32_t native_id, uint16_t *addr, uint16_t *quantity) {
     *addr = (uint16_t)(native_id & 0xFFFFu);

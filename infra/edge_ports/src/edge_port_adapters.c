@@ -4,6 +4,7 @@
  */
 
 #include "edge_port.h"
+#include "edge_port_adapters_priv.h"
 #include "datahub.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -167,18 +168,6 @@ int edge_port_adapter_from_console_logger(edge_logger_port_t *out_logger) {
 /* -------------------------------------------------------------------------- */
 
 #define MOCK_TAG_TABLE_SIZE 128
-
-typedef struct {
-    double tag_values[MOCK_TAG_TABLE_SIZE];
-    bool tag_set[MOCK_TAG_TABLE_SIZE];
-    uint64_t simulated_time_us;
-    uint8_t prealloc_buffer[4096];
-    bool buffer_in_use;
-    pthread_mutex_t lock;
-} mock_ports_state_t;
-
-static mock_ports_state_t s_mock_state;
-static bool s_mock_init = false;
 
 static int mock_read_tag(void *ctx, uint32_t tag_id, double *out_val, uint64_t *out_ts_us) {
     mock_ports_state_t *st = (mock_ports_state_t *)ctx;

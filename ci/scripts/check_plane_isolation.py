@@ -36,13 +36,13 @@ import guard_baseline
 # ---------------------------------------------------------------------------
 PATH_RULES = [
     (
-        r"^components/edge_core/",
+        r"^(?:modules|components)/edge_core/",
         r'#include\s+["<](?:edge_(?:algo|ai|battery|health|power|runtime)/|edge_stream/|driver_.*\.h|cmd/|products/)',
         "CORE_UPWARD",
         "Foundation (edge_core) cannot include Compute/Execution/Product headers",
     ),
     (
-        r"^(?:components/edge_(?:ai|runtime)/|domain/iems_ess/)",
+        r"^(?:(?:modules|components)/edge_(?:ai|runtime)/|domain/iems_ess/)",
         r'#include\s+["<](?:drivers/|cmd/|driver_radar_fmcw\.h|dcu_.*\.h)',
         "ALGO_SOUTHBOUND",
         "Compute algorithm components cannot include Southbound concrete driver headers",
@@ -51,7 +51,7 @@ PATH_RULES = [
         # The drivers live in components/edge_io/src/drivers and components/edge_io/src/driver_*.c.
         # The previous pattern pointed at components/edge_io/drivers, a directory that does
         # not exist, so this rule could never match (#410 audit §6.3).
-        r"^(?:components/edge_io/(?:src/)?(?:drivers/|driver_)|infra/drivers/io_drivers/)",
+        r"^(?:(?:modules|components)/edge_io/(?:src/)?(?:drivers/|driver_)|(?:adapters/io_drivers|infra/drivers/io_drivers)/)",
         r'#include\s+["<](?:cmd/|iems_.*\.h|dcu_soe_.*\.h|smartbox_.*\.h)',
         "DRIVER_UPWARD",
         "Southbound Execution Drivers cannot depend on Application-level product headers",
@@ -106,13 +106,15 @@ def _component_of(rel):
     parts = rel.split("/")
     top = parts[0] if parts else ""
     if top in ("modules", "components", "domain") and len(parts) > 1:
+        if top == "components" and parts[1] == "data_plane" and len(parts) > 2:
+            return parts[2]
         return parts[1]
     if top == "adapters" and len(parts) > 1:
         return "edge_io" if parts[1] in {"io_drivers", "linux_platform"} else parts[1]
     if top == "infra" and len(parts) > 1:
         if parts[1] in ("drivers", "storage") and len(parts) > 2:
-            return parts[2]
-        return parts[1]
+            return "edge_infra" if parts[2] == "edge_infra_storage" else parts[2]
+        return "edge_infra" if parts[1] == "core" else parts[1]
     return None
 
 
@@ -154,9 +156,7 @@ def _load_module_allowed(root):
 
 
 def _module_of(rel_path):
-    if rel_path.startswith(("modules/", "components/", "domain/")):
-        return rel_path.split("/")[1]
-    if rel_path.startswith("infra/"):
+    if rel_path.startswith(("modules/", "components/", "domain/", "infra/")):
         return _component_of(rel_path)
     return None
 

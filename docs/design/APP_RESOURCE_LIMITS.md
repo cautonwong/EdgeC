@@ -2,7 +2,7 @@
 
 日期：2026-11-14
 状态：阶段一和阶段二已实现（heap/pids/cpu 贯通，calls/publish 在 Host ABI 限流，storage 明确拒绝），阶段三待排
-相关代码：`modules/edge_mgmt/src/app_manifest.c`、`cmd/iems/iems_app_manager_adapter.c`、`cmd/iems/iems_app_runtime.c`、`cmd/edgeos-launcher/main.c`
+相关代码：`components/edge_mgmt/src/app_manifest.c`、`targets/iems/app/iems_app_manager_adapter.c`、`targets/iems/app/iems_app_runtime.c`、`targets/edgeos-launcher/main.c`
 
 ## 1. 问题
 

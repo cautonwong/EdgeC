@@ -115,13 +115,16 @@ static iems_strategy_result_t soc_step(void *self, const iems_strategy_input_t *
 
 static const iems_strategy_ops_t SOC_KEEP_OPS = {.step = soc_step};
 
-const iems_strategy_t *iems_soc_strategy(iems_soc_strategy_ctx_t *ctx) {
-    static iems_strategy_t strategy = {
+const iems_strategy_t *iems_soc_strategy(iems_soc_strategy_ctx_t *ctx,
+                                         iems_strategy_t *storage) {
+    if (!storage) return NULL;
+    iems_strategy_t *strategy = storage;
+    *strategy = (iems_strategy_t){
         .ops = &SOC_KEEP_OPS,
         .kind = IEMS_STRAT_SOC_KEEP,
         .role = IEMS_STRAT_ROLE_OVERRIDE,
         .period_ms = SOC_STRATEGY_PERIOD_MS,
     };
-    strategy.self = ctx;
-    return &strategy;
+    strategy->self = ctx;
+    return strategy;
 }

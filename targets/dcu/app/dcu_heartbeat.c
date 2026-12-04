@@ -11,12 +11,13 @@
 #include "dcu_inventory.h"
 #include "dcu_storage.h"
 #include "edge_log.h"
+#include "config_load.h"
 
 /* 生产路径只保留真实职责：刷盘 + 心跳日志。
  * 冻结管线、随机跳闸、周期自退、遥控测试都是台架演示行为，
  * 只有 DCU_DEMO_MODE=1 时才启用。 */
 static bool _env_enabled(const char *name) {
-    const char *v = getenv(name);
+    const char *v = dcu_config_get(name);
     return v && v[0] && strcmp(v, "0") != 0;
 }
 
@@ -136,7 +137,7 @@ void dcu_heartbeat_start(dcu_heartbeat_t *hb, uv_loop_t *loop, dcu_node_t *node,
          * 不能跟一个 3 秒窗口赛跑 —— 那样的用例会"有时绿有时红"，且红的时候像产品坏了。
          * `DCU_HEARTBEAT_CYCLES=0` 表示一直跑，由平台收尾。 */
         hb->max_cycles = 3;
-        const char *env_cycles = getenv("DCU_HEARTBEAT_CYCLES");
+        const char *env_cycles = dcu_config_get("DCU_HEARTBEAT_CYCLES");
         if (env_cycles && env_cycles[0]) hb->max_cycles = atoi(env_cycles);
     }
 
@@ -154,7 +155,7 @@ void dcu_heartbeat_start(dcu_heartbeat_t *hb, uv_loop_t *loop, dcu_node_t *node,
          * 让"抄表 → 遥控"这条链在一次运行里就能被验到；
          * `DCU_CONTROL_DELAY_MS` 可覆盖（0 = 立刻触发，验收里用它把窗口压掉）。 */
         uint64_t ctrl_delay_ms = 2000;
-        const char *env_ctrl = getenv("DCU_CONTROL_DELAY_MS");
+        const char *env_ctrl = dcu_config_get("DCU_CONTROL_DELAY_MS");
         if (env_ctrl && env_ctrl[0]) {
             unsigned long v = strtoul(env_ctrl, NULL, 10);
             ctrl_delay_ms = (uint64_t)v;

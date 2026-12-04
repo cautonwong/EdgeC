@@ -116,17 +116,10 @@ static int _init_container_resources(edge_composition_container_t *container, co
         return -3;
     }
 
-    const char *env_shm = getenv("EDGE_SHM_NAME");
-    const char *p_name = cfg->shm_name ? cfg->shm_name : (env_shm ? env_shm : (cfg->product_name ? cfg->product_name : "edgeos_bus"));
+    const char *p_name = cfg->shm_name ? cfg->shm_name
+                                       : (cfg->product_name ? cfg->product_name : "edgeos_bus");
     uint32_t ring_cap = cfg->ring_capacity ? (uint32_t)cfg->ring_capacity : 4096;
     datahub_backend_type_t backend = cfg->backend_type;
-    const char *env_b = getenv("EDGE_DATAHUB_BACKEND");
-    if (env_b) {
-        if (strcasecmp(env_b, "hybrid") == 0) backend = DATAHUB_BACKEND_HYBRID;
-        else if (strcasecmp(env_b, "dds") == 0) backend = DATAHUB_BACKEND_DDS;
-        else if (strcasecmp(env_b, "mqtt") == 0) backend = DATAHUB_BACKEND_MQTT;
-        else if (strcasecmp(env_b, "shm") == 0) backend = DATAHUB_BACKEND_SHM;
-    }
 
     /* Register available infra backends into the DataHub registry.
      * Guarded on EDGE_HAVE_*_BACKEND, which edge_infra/CMakeLists.txt derives from the

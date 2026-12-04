@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import c_source_scan
 
-SCAN_ROOTS = ("foundation", "domain", "components", "infra")
+SCAN_ROOTS = ("foundation", "domain", "components", "infra", "modules", "adapters")
 SOURCE_EXTS = (".c", ".h")
 
 GENERIC_FRAMING_ALLOWLIST = {

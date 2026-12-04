@@ -1,4 +1,5 @@
 #include "dcu_north_adapter.h"
+#include "config_load.h"
 
 #include <fcntl.h>
 #include <stdlib.h>
@@ -104,7 +105,7 @@ static dcu_698_record_ctx_t g_record_ctx;
 
 void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t* orch,
                             dcu_node_t* node) {
-    const char* path = getenv("DCU_NORTH_SOCK");
+    const char* path = dcu_config_get("DCU_NORTH_SOCK");
     if (!path || !path[0]) path = "/tmp/dcu_north_slave.sock";
 
     if (bus_orchestrator_setup_slave(orch, DCU_NORTH_BUS, "DLT698", 1) != 0) {
@@ -164,11 +165,11 @@ static north_source_datahub_ctx_t g_nb_source_ctx;
 void dcu_north_cloud_attach(datahub_t* hub, const edge_latest_value_port_t* latest_value) {
     // 北向：数据不发出去，采集等于没做。传输层由 edge_io 提供，组合根只负责装配。
     // 主题身份在这里读一次 env 并交给北向管理器：MULTI-NODE 台架并发跑两台 DCU 不能撞主题。
-    const char* mqtt_url = getenv("MQTT_BROKER");
+    const char* mqtt_url = dcu_config_get("MQTT_BROKER");
     if (!mqtt_url || !*mqtt_url) mqtt_url = "tcp://127.0.0.1:1883";
-    const char* group_id = getenv("MQTT_GROUP_ID");
+    const char* group_id = dcu_config_get("MQTT_GROUP_ID");
     if (!group_id || !*group_id) group_id = "EdgeOS";
-    const char* node_id = getenv("MQTT_NODE_ID");
+    const char* node_id = dcu_config_get("MQTT_NODE_ID");
     if (!node_id || !*node_id) node_id = "DCU_Node_A";
     char mqtt_client_id[80];
     snprintf(mqtt_client_id, sizeof(mqtt_client_id), "%s_%d", node_id, (int)getpid());
@@ -186,7 +187,7 @@ void dcu_north_cloud_attach(datahub_t* hub, const edge_latest_value_port_t* late
     northbound_mgr_set_north_source(&g_north, dcu_north_source_ops(), &g_dcu_north_value);
     /* 协议可由部署选（E2E 用 MqttJson：载荷是 JSON，平台侧能解；
      * 现场默认仍是 Sparkplug B）。换协议时地址模板跟着换。 */
-    const char* nb_proto = getenv("MQTT_PROTOCOL");
+    const char* nb_proto = dcu_config_get("MQTT_PROTOCOL");
     if (nb_proto && *nb_proto && northbound_mgr_set_protocol(&g_north, nb_proto) != 0) {
         LOG_WARN(LOG_CAT_NB, "Northbound: unknown protocol '%s', keeping default", nb_proto);
     }

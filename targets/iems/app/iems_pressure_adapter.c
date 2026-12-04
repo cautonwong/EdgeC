@@ -11,6 +11,7 @@
 
 #include "edge_log.h"
 #include "edgeos/edge_app_mgr.h"
+#include "config_load.h"
 
 static int _read_level(void *ctx, pressure_level_t *out) {
     iems_pressure_ctx_t *pressure = (iems_pressure_ctx_t *)ctx;
@@ -114,7 +115,7 @@ void iems_pressure_init(app_pressure_t *pressure, app_pressure_port_t *port,
 
     app_pressure_policy_t policy;
     edge_pressure_policy_init(&policy);
-    const char *flag = getenv("EDGEC_PRESSURE_RECLAIM");
+    const char *flag = iems_config_get("EDGEC_PRESSURE_RECLAIM");
     policy.reclaim_enabled = flag && strcmp(flag, "1") == 0;
 
     port->ctx = ctx;

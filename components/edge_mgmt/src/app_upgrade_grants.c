@@ -7,7 +7,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#define GRANT_SNAPSHOT_MAX (64 * 1024)
 
 static void set_reason(char *reason, size_t reason_cap, const char *text) {
     if (reason && reason_cap) snprintf(reason, reason_cap, "%s", text);
@@ -192,7 +191,7 @@ int app_upgrade_grants_restore(const edge_authz_store_t *grants, const char *app
 
 /* Recovery runs once at startup and is single-threaded; a static buffer keeps
  * the snapshot reader out of the module heap ratchet. */
-static char snapshot_text[GRANT_SNAPSHOT_MAX];
+extern char snapshot_text[GRANT_SNAPSHOT_MAX];
 
 static char *read_text_file(const char *path) {
     FILE *f = fopen(path, "rb");

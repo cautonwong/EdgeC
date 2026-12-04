@@ -28,6 +28,7 @@
 #include "edge_log.h"
 #include "latest_value_bridge.h"
 #include "point_store.h"
+#include "config_load.h"
 
 static int _node_tag_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
     (void)ctx;
@@ -87,7 +88,7 @@ static int _node_freeze_read(void *ctx, uint32_t slot_id, uint32_t source_oad, d
 /* 演示/测试时钟 seam：控制文件存在才启用虚拟时钟（基准 epoch_ms + 单调流逝），
  * 生产未设时走系统时钟。文件删除即退回演示探针，避免台架被 1 秒冻结压垮。 */
 static bool _node_freeze_clock_path(char *out, size_t cap) {
-    const char *dir = getenv("EDGEC_DATA_DIR");
+    const char *dir = dcu_config_get("EDGEC_DATA_DIR");
     if (!dir || !*dir) return false;
     int n = snprintf(out, cap, "%s/freeze_clock.txt", dir);
     return n > 0 && (size_t)n < cap;
@@ -130,7 +131,7 @@ static void _node_freeze_write_align(uint64_t boundary, uint64_t delta_ms) {
 static void _dcu_node_freeze_timer_cb(uv_timer_t *handle) {
     dcu_node_t *node = (dcu_node_t *)handle->data;
     if (!node || !node->running) return;
-    if (!node->freeze_test_clock && getenv("DCU_DEMO_MODE")) {
+    if (!node->freeze_test_clock && dcu_config_get("DCU_DEMO_MODE")) {
         uint64_t base = 0;
         if (!_node_freeze_read_base(&base)) {
             uv_timer_start(handle, _dcu_node_freeze_timer_cb, 500, 0);
@@ -382,9 +383,19 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
     node->latest_value = edge_latest_value_port_from_store(&node->latest_ctx);
 
     /* 1. Assemble the DataHub event bus via the Composition Root */
+    datahub_backend_type_t backend = DATAHUB_BACKEND_SHM;
+    const char *backend_env = dcu_config_get("EDGE_DATAHUB_BACKEND");
+    if (backend_env) {
+        if (strcasecmp(backend_env, "hybrid") == 0) backend = DATAHUB_BACKEND_HYBRID;
+        else if (strcasecmp(backend_env, "dds") == 0) backend = DATAHUB_BACKEND_DDS;
+        else if (strcasecmp(backend_env, "mqtt") == 0) backend = DATAHUB_BACKEND_MQTT;
+        else if (strcasecmp(backend_env, "shm") == 0) backend = DATAHUB_BACKEND_SHM;
+    }
+    const char *shm_env = dcu_config_get("EDGE_SHM_NAME");
     edge_composition_config_t comp_cfg = {.product_name = node->cfg.product_name,
                                           .loop = node->loop,
-                                          .shm_name = node->cfg.product_name,
+                                          .shm_name = shm_env ? shm_env : node->cfg.product_name,
+                                          .backend_type = backend,
                                           .ring_capacity = node->cfg.ring_capacity,
                                           .latest_value = &node->latest_value,
                                           .memory_pool_buffer_size = 4096,

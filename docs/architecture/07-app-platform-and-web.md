@@ -16,20 +16,20 @@
 
 ## 2. app-host 与 launcher
 
-app-host 是 WAMR 客户进程。每个应用一个实例，通过继承的 socketpair 与产品进程通信（`cmd/app-host/main.c:219`、`:286-289`）。它带 no-exec seccomp（`:311-314`），默认堆与栈各 64 KB（`:319-321`），导出 `app_on_event`（`:255`）。
+app-host 是 WAMR 客户进程。每个应用一个实例，通过继承的 socketpair 与产品进程通信（`targets/app-host/main.c:219`、`:286-289`）。它带 no-exec seccomp（`:311-314`），默认堆与栈各 64 KB（`:319-321`），导出 `app_on_event`（`:255`）。
 
 launcher 是真正的隔离边界：
 
-1. 从状态 fd 读取启动描述并校验（`cmd/edgeos-launcher/main.c:434-451`）。
+1. 从状态 fd 读取启动描述并校验（`targets/edgeos-launcher/main.c:434-451`）。
 2. 解析 `/var/edgeos/apps/<app_id>/app-host`，要求 root 所有、无 suid（`:80-119`、`:459`）。
 3. 设置 `PDEATHSIG`、检查调用者是 root、配置 cgroup 内存与进程数、只读挂载、降权（`:465-487`）。
 4. 可选 seccomp、清理 fd、构建最小环境、`fexecve`（`:492-525`）。
 
-产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`adapters/linux_platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。只有 IEMS 使用这条链路（`cmd/iems/iems_app_runtime.c:416-466`）。DCU 没有 app-manager 或 app-host。
+产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`infra/platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。只有 IEMS 使用这条链路（`targets/iems/app/iems_app_runtime.c:416-466`）。DCU 没有 app-manager 或 app-host。
 
 ## 3. 注册表、授权与包
 
-app-manager 在 `modules/edge_mgmt/src/edge_app_mgr.c`：
+app-manager 在 `components/edge_mgmt/src/edge_app_mgr.c`：
 
 - 安装先写 `.new` 与 pending 标记，再保存一条记录（`:298`、`:364`）。
 - 启动只改状态（`:388`），真正执行由 IEMS 运行时完成。
@@ -37,17 +37,17 @@ app-manager 在 `modules/edge_mgmt/src/edge_app_mgr.c`：
 
 设计文档要求单写者用 `BEGIN IMMEDIATE` 事务（`docs/design/app-platform/01-registry-transaction.md:13`）。实现里 `app_repo_sqlite.c:50`、`:90`、`:107` 是单条语句，没有 `BEGIN` 或 `COMMIT`。一致性靠补偿标记与恢复，不是原子事务。
 
-包格式 `.eapp` 用 Ed25519 签名 manifest 与 wasm，校验边界、签名与 import 白名单（`modules/edge_mgmt/src/edge_eapp.c:51`、`:105`、`:122`）。
+包格式 `.eapp` 用 Ed25519 签名 manifest 与 wasm，校验边界、签名与 import 白名单（`components/edge_mgmt/src/edge_eapp.c:51`、`:105`、`:122`）。
 
-授权实现：`cmd/iems/iems_app_host_ports.c:28` 有 `authz_check`，`:111` 有读范围，`:134` 有读，`:188` 在 v1 拒绝应用点订阅，`:244` 有发布，`:264` 检查 `points.publish`。授权存储是 SQLite。声明、审批、撤销的完整工作流与审计分级在当前代码里没有证据。
+授权实现：`targets/iems/app/iems_app_host_ports.c:28` 有 `authz_check`，`:111` 有读范围，`:134` 有读，`:188` 在 v1 拒绝应用点订阅，`:244` 有发布，`:264` 检查 `points.publish`。授权存储是 SQLite。声明、审批、撤销的完整工作流与审计分级在当前代码里没有证据。
 
-应用点位由 SQLite 块分配（`adapters/sqlite_adapters/src/app_points_sqlite.c:42`，释放 `:363`）。存储配额 `storage_kb` 未实现（`cmd/iems/iems_app_manager_adapter.c:548-554`）。
+应用点位由 SQLite 块分配（`infra/storage/sqlite_adapters/src/app_points_sqlite.c:42`，释放 `:363`）。存储配额 `storage_kb` 未实现（`targets/iems/app/iems_app_manager_adapter.c:548-554`）。
 
 ABI 只有一个常量 `EDGE_APP_ABI_VERSION "1.0.0"`（`sdk/c/edge_app_sdk.h:18`），没有协商或兼容矩阵。
 
 ## 4. 管理面 API
 
-C 产品不绑定网络 HTTP 端口。`adapters/rest_api/src/rest_uds_server.c` 在 `AF_UNIX`/`SOCK_STREAM` 上提供 HTTP/1.1：`EDGE_UDS_SOCK`（缺省 `/run/edgec/<product>.sock`）在 `umask(0177)` 下 bind，inode 恒为 `0600`；每个连接先做 `SO_PEERCRED`，只放行 `geteuid()` 与 `EDGE_ALLOWED_PEER_UIDS`，在任何请求字节被读取前拒绝未授权 uid。路由由 `rest_dispatch_product` 分派，覆盖 `system/info`、`health`、`points/latest`（进程内 point_store 批读）、`devices`（真实 inventory）、`apps` 生命周期/授权/secret，以及 `control`（经 `edge_api_control` 标记 `CMD_ACTION_CONTROL`，不回退到 `io/raw`）。
+C 产品不绑定网络 HTTP 端口。`infra/uds_rpc/src/rest_uds_server.c` 在 `AF_UNIX`/`SOCK_STREAM` 上提供 HTTP/1.1：`EDGE_UDS_SOCK`（缺省 `/run/edgec/<product>.sock`）在 `umask(0177)` 下 bind，inode 恒为 `0600`；每个连接先做 `SO_PEERCRED`，只放行 `geteuid()` 与 `EDGE_ALLOWED_PEER_UIDS`，在任何请求字节被读取前拒绝未授权 uid。路由由 `rest_dispatch_product` 分派，覆盖 `system/info`、`health`、`points/latest`（进程内 point_store 批读）、`devices`（真实 inventory）、`apps` 生命周期/授权/secret，以及 `control`（经 `edge_api_control` 标记 `CMD_ACTION_CONTROL`，不回退到 `io/raw`）。
 
 所有路由使用同一 canonical envelope：
 
@@ -61,15 +61,15 @@ OpenAPI 在 `web/openapi/core.yaml`，只登记 `edge-webd` 真实实现的 19 �
 
 ## 5. MCP 与 AI
 
-`modules/edge_mcp` 是 JSON-RPC 2.0 分发器，支持 `initialize`、`tools/list`、`tools/call`、`ping`（`modules/edge_mcp/src/edge_mcp_dispatcher.c:402`、`:420`、`:426`、`:482`）。内置四个 DataHub 工具：`read_tags`、`write_tag`、`get_tag_meta`、`scan_abnormal`（`:28`、`:73`、`:130`、`:163`）。总线支持动态注册与审计（`edge_mcp_bus.c:81`、`:128`、`:224`、`:356`）。传输是手写 libuv 的 stdio、UDS 与 WebSocket（`modules/edge_mcp/src/transport/mcp_ws.c:19-115`）。
+`components/edge_mcp` 是 JSON-RPC 2.0 分发器，支持 `initialize`、`tools/list`、`tools/call`、`ping`（`components/edge_mcp/src/edge_mcp_dispatcher.c:402`、`:420`、`:426`、`:482`）。内置四个 DataHub 工具：`read_tags`、`write_tag`、`get_tag_meta`、`scan_abnormal`（`:28`、`:73`、`:130`、`:163`）。总线支持动态注册与审计（`edge_mcp_bus.c:81`、`:128`、`:224`、`:356`）。传输是手写 libuv 的 stdio、UDS 与 WebSocket（`components/edge_mcp/src/transport/mcp_ws.c:19-115`）。
 
-`adapters/mcp_industry` 注册四个本地计算工具：`dcu_analyze_power_quality`、`smartbox_eval_transformer_life`、`iems_optimize_tou_schedule`、`security_simulate_interlock`（`mcp_tools_registration.c:11-32`）。
+`infra/mcp_industry` 注册四个本地计算工具：`dcu_analyze_power_quality`、`smartbox_eval_transformer_life`、`iems_optimize_tou_schedule`、`security_simulate_interlock`（`mcp_tools_registration.c:11-32`）。
 
-IEMS 在 CLI 内嵌分发器（`cmd/iems/iems_cli.c:58-122`）；独立 `edge_mcp_server` 守护进程已随 W0-02 删除。
+IEMS 在 CLI 内嵌分发器（`targets/iems/app/iems_cli.c:58-122`）；独立 `edge_mcp_server` 守护进程已随 W0-02 删除。
 
 Web copilot 的 Ollama `http://localhost:11434` 与 MCP `ws://...:8089` 默认端点只在运行时 feature flag 打开时建立连接（`aiCopilotEnabled()`：`__EDGEOS_FEATURES__.aiCopilot` 或 `VITE_ENABLE_AI_COPILOT=1`）；共享壳默认不挂载 AI 抽屉（`web/core/src/services/AIProviderService.ts`、`web/core/src/app/layouts/AppShell.vue`）。
 
-`modules/edge_ai` 是九个独立 C 内核，没有模型格式或推理运行时。`edge_runtime` 的 ONNX guard 只做 int8 缩放与调用计数（`modules/edge_runtime/src/onnx_host_guard.c:40-49`）。这些是算法原型，不是可用推理引擎。
+`components/edge_ai` 是九个独立 C 内核，没有模型格式或推理运行时。`edge_runtime` 的 ONNX guard 只做 int8 缩放与调用计数（`components/edge_runtime/src/onnx_host_guard.c:40-49`）。这些是算法原型，不是可用推理引擎。
 
 ## 6. Web
 
@@ -108,14 +108,14 @@ Playwright 有四个工程：`real-iems`（真实栈验收）、iems、ai、dcu�
 
 | 编号 | 问题 | 证据 |
 |---|---|---|
-| D-31 | 【已修复 2026-12-04，W1-03】C 产品 UDS-only；网络管理面统一到 `edge-webd`；OpenAPI 只登记真实路由 | `adapters/rest_api/src/rest_uds_server.c`；`go/cmd/edge-webd`；`web/openapi/core.yaml` |
+| D-31 | 【已修复 2026-12-04，W1-03】C 产品 UDS-only；网络管理面统一到 `edge-webd`；OpenAPI 只登记真实路由 | `infra/uds_rpc/src/rest_uds_server.c`；`go/cmd/edge-webd`；`web/openapi/core.yaml` |
 | D-32 | 【已修复 2026-12-04，W1-03】单一 canonical envelope | `rest_uds_server.c`；`go/cmd/edge-webd/server.go`；`web/core/src/sdk/http.ts` |
-| D-33 | 应用平台半成品；目标产品已定为 DCU 与 IEMS（2026-11-30），代码只在 IEMS；事务与 ABI 声明未实现 | `docs/design/app-platform/README.md:3`、`:26`；`cmd/iems/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` |
-| D-34 | 【已修复 2026-12-03，W0-02】仓库只有 `cmd/app-host` 一套 WASM 运行时 | `cmd/app-host/main.c` |
+| D-33 | 应用平台半成品；目标产品已定为 DCU 与 IEMS（2026-11-30），代码只在 IEMS；事务与 ABI 声明未实现 | `docs/design/app-platform/README.md:3`、`:26`；`targets/iems/app/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` |
+| D-34 | 【已修复 2026-12-03，W0-02】仓库只有 `targets/app-host` 一套 WASM 运行时 | `targets/app-host/main.c` |
 | D-35 | 【已修复 2026-12-04，W1-03】遗留 Go 命令与包已删除，`go/cmd/` 只有 `edge-webd` | `go/cmd/edge-webd`；`ci/scripts/check_management_plane.py` |
 | D-36 | 【已修复 2026-12-04，W1-03】依赖对齐 lockfile；补齐 core tsconfig；`npm ci && npm run build` 通过 | `web/core/package.json`；`web/core/tsconfig.json` |
 | D-27 | 【已修复 2026-12-04，W1-03】验收 E2E 直连真实产品 + 真实 `edge-webd` | `acceptance/run_webui.sh`；`web/tests/e2e/real_stack.spec.ts` |
-| D-52 | IEMS MQTT 下行无应用层身份与命令幂等 | `cmd/iems/iems_north_adapter.c:169-238` |
+| D-52 | IEMS MQTT 下行无应用层身份与命令幂等 | `targets/iems/app/iems_north_adapter.c:169-238` |
 
 ## 9. 验证命令
 

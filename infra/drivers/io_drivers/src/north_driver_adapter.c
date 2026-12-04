@@ -20,7 +20,7 @@ typedef struct {
 } north_driver_adapter_ctx_t;
 
 /* The Paho PUBACK path and the northbound loop can encode concurrently. */
-static _Thread_local uint8_t t_frame[NORTH_DRIVER_FRAME_BYTES];
+extern _Thread_local uint8_t t_frame[NORTH_DRIVER_FRAME_BYTES];
 
 _Static_assert(sizeof(north_driver_adapter_ctx_t) <= NORTH_DRIVER_ADAPTER_STORAGE_BYTES,
                "north driver adapter storage is too small");

@@ -164,7 +164,7 @@ int edge_product_config_load(const char *path, edge_product_config_t *out, char 
     return 0;
 }
 
-const char *edge_product_config_or_env(const char *value, const char *env_name) {
+const char *edge_product_config_or(const char *value, const char *env_value) {
     if (value && value[0]) return value;
-    return env_name ? getenv(env_name) : NULL;
+    return env_value;
 }

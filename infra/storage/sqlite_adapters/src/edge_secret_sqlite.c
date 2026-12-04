@@ -28,11 +28,15 @@
 #define SECRET_TAG_LEN 16
 
 static sqlite3 *_db(void *ctx) {
-    return (sqlite3 *)sqlite_svc_get_db_handle((sqlite_svc_t *)ctx);
+    const edge_secret_sqlite_storage_t *storage = ctx;
+    return (sqlite3 *)sqlite_svc_get_db_handle(storage->db);
 }
 
-static int _device_key(uint8_t key[SECRET_KEY_LEN]) {
-    const char *path = getenv("EDGEC_DEVICE_KEY_PATH");
+static int _device_key(void *ctx, uint8_t key[SECRET_KEY_LEN]) {
+    const edge_secret_sqlite_storage_t *storage = ctx;
+    const char *path = storage->get_device_key_path ? storage->get_device_key_path(
+                                                          storage->device_key_path_ctx)
+                                                    : NULL;
     if (!path || !path[0]) return -1;
 
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -125,7 +129,7 @@ static int _get(void *ctx, const char *app_id, const char *name, void *out, size
     if (!db || !app_id || !name) return -1;
 
     uint8_t key_data[SECRET_KEY_LEN];
-    if (_device_key(key_data) != 0) return -1;
+    if (_device_key(ctx, key_data) != 0) return -1;
     const crypto_ops_t *crypto = hal_crypto_get_ops();
     if (!crypto || !crypto->aes_gcm_process) return -1;
 
@@ -168,7 +172,7 @@ static int _put(void *ctx, const char *app_id, const char *name, const void *val
     if (!db || !app_id || !name || !value || len == 0) return -1;
 
     uint8_t key_data[SECRET_KEY_LEN];
-    if (_device_key(key_data) != 0) return -1;
+    if (_device_key(ctx, key_data) != 0) return -1;
     const crypto_ops_t *crypto = hal_crypto_get_ops();
     if (!crypto || !crypto->aes_gcm_process) return -1;
 
@@ -267,9 +271,16 @@ static int _count(void *ctx, const char *app_id, size_t *count) {
     return rc == SQLITE_ROW ? 0 : -1;
 }
 
-edge_secret_store_t edge_secret_sqlite(sqlite_svc_t *db) {
+edge_secret_store_t edge_secret_sqlite(sqlite_svc_t *db,
+                                       edge_secret_key_path_fn get_device_key_path,
+                                       void *device_key_path_ctx,
+                                       edge_secret_sqlite_storage_t *storage) {
+    memset(storage, 0, sizeof(*storage));
+    storage->db = db;
+    storage->get_device_key_path = get_device_key_path;
+    storage->device_key_path_ctx = device_key_path_ctx;
     edge_secret_store_t store = {
-        .ctx = db,
+        .ctx = storage,
         .get = _get,
         .put = _put,
         .remove = _remove,

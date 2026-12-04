@@ -4,6 +4,7 @@
  */
 
 #include "edge_guard.h"
+#include "edge_guard_dpi_priv.h"
 #include "edge_log.h"
 #include "edge_os_port.h"
 #include <stdlib.h>
@@ -11,26 +12,8 @@
 #include <math.h>
 #include <uv.h>
 
-#define MAX_DPI_TRACKED_TAGS 1024
-
-typedef struct {
-    uint32_t tag_id;
-    double last_value;
-    uint64_t last_ts;
-} dpi_state_t;
-
-struct dpi_engine_ctx_s {
-    dpi_state_t states[MAX_DPI_TRACKED_TAGS];
-    edge_mutex_t lock;
-    edge_guard_meta_lookup_fn meta_lookup;
-};
-typedef struct dpi_engine_ctx_s dpi_engine_ctx_t;
-
 _Static_assert(sizeof(struct dpi_engine_ctx_s) <= sizeof(edge_guard_dpi_storage_t),
                "dpi_engine_ctx_s size exceeds edge_guard_dpi_storage_t");
-
-static edge_guard_dpi_storage_t g_default_dpi_storage;
-static dpi_engine_ctx_t *g_dpi = NULL;
 
 int dpi_engine_init_in(edge_guard_dpi_storage_t *storage) {
     if (!storage) return -1;

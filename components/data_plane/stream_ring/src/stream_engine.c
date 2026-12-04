@@ -153,7 +153,7 @@ static void _safe_close(uv_handle_t *handle, void *arg) {
 
 #define MAX_STREAM_STAGES 512
 static pipeline_stage_t g_stage_pool[MAX_STREAM_STAGES];
-static uint32_t g_stage_pool_idx = 0;
+extern uint32_t g_stage_pool_idx;
 
 pipeline_stage_t *stream_stage_alloc_node(void) {
     uint32_t idx = (g_stage_pool_idx++) % MAX_STREAM_STAGES;
@@ -404,7 +404,7 @@ stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
     return engine;
 }
 
-static stream_engine_storage_t g_default_engine_storage;
+extern stream_engine_storage_t g_default_engine_storage;
 
 stream_engine_t *stream_engine_create_ex(const stream_bus_port_t *bus, edge_loop_t *loop,
                                          void *orch,

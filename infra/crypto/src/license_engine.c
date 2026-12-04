@@ -11,8 +11,8 @@
 #define SEC_LOG_WARN(fmt, ...)  fprintf(stderr, "[SEC][WARN] " fmt "\n", ##__VA_ARGS__)
 #define SEC_LOG_ERROR(fmt, ...) fprintf(stderr, "[SEC][ERROR] " fmt "\n", ##__VA_ARGS__)
 
-static bool g_license_active = false;
-static edgec_tier_t g_runtime_tier = TIER_BASIC;
+extern bool g_license_active;
+extern edgec_tier_t g_runtime_tier;
 
 int license_engine_init(const char *license_key) {
     SEC_LOG_INFO("Licensing Engine: Booting...");

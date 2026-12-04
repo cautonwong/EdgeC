@@ -72,7 +72,8 @@ typedef struct {
 /* Returns the module-static descriptor (kind SOC_KEEP, role OVERRIDE,
  * period 500 ms) with self = ctx. Call once per configuration; the ctx must be
  * zero-initialised by the caller before the first tick. */
-const iems_strategy_t *iems_soc_strategy(iems_soc_strategy_ctx_t *ctx);
+const iems_strategy_t *iems_soc_strategy(iems_soc_strategy_ctx_t *ctx,
+                                         iems_strategy_t *storage);
 
 #ifdef __cplusplus
 }

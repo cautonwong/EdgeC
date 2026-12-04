@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <setjmp.h>
 #include <stdalign.h>
@@ -100,6 +106,7 @@ static int setup_event(void **state) {
     g_had_tz = tz != NULL;
     if (g_had_tz) snprintf(g_saved_tz, sizeof(g_saved_tz), "%s", tz);
     setenv("TZ", "CST-8", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
     return setup_model(state);
 }
@@ -108,8 +115,10 @@ static int teardown_event(void **state) {
     int rc = teardown_model(state);
     if (g_had_tz) {
         setenv("TZ", g_saved_tz, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     } else {
         unsetenv("TZ");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     }
     tzset();
     return rc;
@@ -1239,6 +1248,7 @@ static void test_p4_class7_event_3011(void **state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_p4_class13_control, setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_p4_class18_file_transfer, setup_model, teardown_model),

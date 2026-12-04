@@ -75,7 +75,7 @@ static void test_manual_sdk_headers_available(void **state) {
     get_repo_root(root, sizeof(root));
 
     char path[2048];
-    snprintf(path, sizeof(path), "%s/include/edgeos/edgeos.h", root);
+    snprintf(path, sizeof(path), "%s/sdk/c/include/edgeos/edgeos.h", root);
     assert_true(file_exists_and_contains(path, "edgeos_sdk_init"));
 
     snprintf(path, sizeof(path), "%s/sdk/c/include/edgeos/datahub.h", root);

@@ -23,7 +23,7 @@ L1/L2 是一体两面：驱动被迫用 TagID 和 DI 互相顶替，因为**它�
 ### 2.1 请求私有数据：把"点位"变成一等公民
 
 ```c
-/* modules/edge_io/src/driver_dlt645.h（驱动私有，不进公开头） */
+/* components/edge_io/src/driver_dlt645.h（驱动私有，不进公开头） */
 typedef struct {
     uint32_t di;            /* 数据标识，645 原生标识，来自点位模型 */
     uint8_t  addr_bcd[6];   /* 表地址（低字节先），来自设备配置 */
@@ -105,7 +105,7 @@ static int dlt645_req_decode(edge_req_t *req, net_buf_t *in, size_t *consumed) {
 |---|---|---|
 | 收字节流、切帧、会话状态、超时 | 执行面（edge_io） | `bus_orchestrator.c` / `session_manager.c` |
 | `decode_slave_req()`：字节 → `{di, addr}` | 协议层（纯 codec） | `driver_dlt645.c` |
-| **`di` → 当前值** | **消费者定义的端口**（声明在 edge_io，实现在 cmd） | 声明：`modules/edge_io/include/edge_slave_plane.h`；实现：`cmd/<product>/` |
+| **`di` → 当前值** | **消费者定义的端口**（声明在 edge_io，实现在 cmd） | 声明：`components/edge_io/include/edge_slave_plane.h`；实现：`cmd/<product>/` |
 | `encode_slave_rsp()`：值 → 字节 | 协议层（纯 codec） | `driver_dlt645.c` |
 | 端口的实现与注入 | 组合根 | `cmd/<product>/main.c` → `bus_orchestrator_setup_slave(..., source_ops, source_ctx)` |
 
@@ -115,7 +115,7 @@ static int dlt645_req_decode(edge_req_t *req, net_buf_t *in, size_t *consumed) {
 **实现方 = cmd**：只有产品认识自己的点位模型。组合根把两者接上。
 
 ```c
-/* modules/edge_io/include/edge_slave_plane.h —— 由消费方（edge_io）定义 */
+/* components/edge_io/include/edge_slave_plane.h —— 由消费方（edge_io）定义 */
 typedef struct {
     double   value;    /* 工程值 */
     uint8_t  quality;  /* 质量码，645 不用但 104 从站需要 */
@@ -184,7 +184,7 @@ poller → encode_request(tag_ids) → [di = tag_ids[0]] → 报文
 
 ## 5. 迁移期规则（必须同时落地，否则 S3 永远做不完）
 
-1. **门禁新增一条**：`modules/edge_io/src/driver_*.c` 不得引用 `ctx->lookup_by_key` / `ctx->lookup_by_tag` / `edge_driver_read_shadow` / `ctx->meta_list`。
+1. **门禁新增一条**：`components/edge_io/src/driver_*.c` 不得引用 `ctx->lookup_by_key` / `ctx->lookup_by_tag` / `edge_driver_read_shadow` / `ctx->meta_list`。
    - 645 迁移完成后，把这 4 个名字加进黑名单；存量驱动挂 `ci/baseline/` 台账（沿用上游 #411 的棘轮机制），只减不增。
 2. **注册期互斥校验**：`driver_manager_register()` 发现同时实现 legacy 与 request 槽位时直接失败。
 3. 645 迁移后，legacy 槽位全部置 `NULL`，作为"样板驱动"。

@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #define _GNU_SOURCE
 
 #include <cmocka.h>
@@ -52,6 +58,7 @@ static int setup_timezone(void **state) {
     g_had_tz = tz != NULL;
     if (g_had_tz) snprintf(g_saved_tz, sizeof(g_saved_tz), "%s", tz);
     setenv("TZ", "CST-8", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
     return 0;
 }
@@ -60,8 +67,10 @@ static int teardown_timezone(void **state) {
     (void)state;
     if (g_had_tz) {
         setenv("TZ", g_saved_tz, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     } else {
         unsetenv("TZ");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     }
     tzset();
     return 0;
@@ -2889,6 +2898,7 @@ static void test_driver_get_unadvertised_and_undefined_dar(void **state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_driver_get_unadvertised_and_undefined_dar),
         cmocka_unit_test(test_product_variable_axdr_types),

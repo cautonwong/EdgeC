@@ -16,6 +16,7 @@
 #include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "edgeos/edge_mcp_industry_tools.h"
+#include "config_load.h"
 
 static void print_usage(const char *prog) {
     printf("EdgeOS IEMS Industrial Management CLI & MCP Copilot Console\n");
@@ -154,7 +155,7 @@ static int result_reports_success(const cJSON *resp_obj, int *out_code) {
 static int dispatch_and_report(mcp_bus_hub_t *hub, const char *tool_name, const char *args_json,
                                const char *operator_id, mcp_security_level_t sec_level,
                                bool require_success) {
-    const char *env_token = getenv("EDGEOS_SUPERVISOR_TOKEN");
+    const char *env_token = iems_config_get("EDGEOS_SUPERVISOR_TOKEN");
     mcp_security_context_t sec_ctx = {.client_id = "iems-cli",
                                       .operator_id = operator_id ? operator_id : "cli_operator",
                                       .supervisor_token = env_token ? env_token : "",
@@ -294,6 +295,7 @@ static int handle_mcp_audit(int limit) {
 }
 
 int main(int argc, char **argv) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     if (argc < 2) {
         print_usage(argv[0]);
         return 0;

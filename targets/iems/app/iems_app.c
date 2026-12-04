@@ -38,6 +38,7 @@
 #include "iems_north_adapter.h"
 #include "iems_north_iec104.h"
 #include "iems_task_loader.h"
+#include "config_load.h"
 #include "iems_north_listener.h"
 #include "iems_health_monitor.h"
 #include "iems_pcs_settings.h"
@@ -98,7 +99,7 @@ static int _reconcile_app_stop(void* ctx, const char* app_id) {
  * consumes it; it never talks to NTP itself. */
 static void _poll_time_sync(iems_app_t* app) {
     if (!app || !app->control.time_mark) return;
-    const char* path = getenv("EDGEC_TIME_SYNC_FILE");
+    const char* path = iems_config_get("EDGEC_TIME_SYNC_FILE");
     if (!path || !path[0]) path = "/run/edgeos/time_sync";
     FILE* f = fopen(path, "r");
     if (!f) return;
@@ -131,7 +132,7 @@ static void _on_reconcile_timer(uv_timer_t* timer) {
  * @brief [Domain Boundary Guard] 控制写路径强制经聚合根 (Issue #400)
  */
 static bool _iems_production_env(void) {
-    const char *env = getenv("EDGE_ENV");
+    const char *env = iems_config_get("EDGE_ENV");
     return env && (strcmp(env, "production") == 0 || strcmp(env, "prod") == 0);
 }
 
@@ -192,7 +193,7 @@ static pipeline_loader_ctx_t _iems_loader_ctx(iems_app_t* app) {
                         .submit_control = iems_control_submit_by_tag},
         .config = {.ctx = app->pipeline_params,
                    .get_double = _iems_pipeline_config_double},
-        .audit_secret = getenv("VPP_AUDIT_SECRET"),
+        .audit_secret = iems_config_get("VPP_AUDIT_SECRET"),
         .production = _iems_production_env()
     };
     return ctx;
@@ -255,13 +256,13 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     northbound_mgr_set_driver_port(app->north,
                                    north_driver_adapter_init(&app->north_driver_storage));
     /* 主题身份在这里读一次 env 并交给北向管理器，深层模块不再自己 getenv。 */
-    northbound_mgr_set_address(app->north, NULL, getenv("MQTT_GROUP_ID"), getenv("MQTT_NODE_ID"));
+    northbound_mgr_set_address(app->north, NULL, iems_config_get("MQTT_GROUP_ID"), iems_config_get("MQTT_NODE_ID"));
     /* 北向取数端口：metric 名与当前值由产品给，驱动不反查 datahub。 */
     _iems_north_bind(&app->north_adapter, app->north, app->db_service);
     northbound_mgr_set_north_source(app->north, iems_north_source_ops(), &app->north_adapter);
     /* 协议可由部署选（E2E 用 MqttJson：载荷是 JSON，平台侧能解；
      * 现场默认仍是 Sparkplug B）。换协议时地址模板跟着换。 */
-    const char* nb_proto = getenv("MQTT_PROTOCOL");
+    const char* nb_proto = iems_config_get("MQTT_PROTOCOL");
     if (nb_proto && *nb_proto && northbound_mgr_set_protocol(app->north, nb_proto) != 0) {
         LOG_WARN(LOG_CAT_NB, "Northbound: unknown protocol '%s', keeping default", nb_proto);
     }
@@ -366,9 +367,9 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
     /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
     rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
 
-    const char* ctl_sock = getenv("EDGE_UDS_SOCK");
+    const char* ctl_sock = iems_config_get("EDGE_UDS_SOCK");
     if (!ctl_sock || !ctl_sock[0]) ctl_sock = NULL;
-    app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock, "iems");
+    app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock, "iems", iems_config_get("EDGE_ALLOWED_PEER_UIDS"));
     if (!app->ctl_server) {
         LOG_ERROR(LOG_CAT_CORE, "uds: management socket unavailable; boot aborted");
         return -1;
@@ -575,7 +576,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     uv_timer_init(loop, &app->timer_reconcile);
     app->timer_reconcile.data = app;
     uint64_t reconcile_ms = 30000;
-    const char* reconcile_env = getenv("EDGEC_RECONCILE_INTERVAL_MS");
+    const char* reconcile_env = iems_config_get("EDGEC_RECONCILE_INTERVAL_MS");
     if (reconcile_env && reconcile_env[0]) {
         unsigned long value = strtoul(reconcile_env, NULL, 10);
         if (value >= 100) reconcile_ms = value;
@@ -589,8 +590,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     }
 
     /* IEC104 是 TCP 端点；路由与取值依赖 db/聚合根，故在两者就绪后接线。 */
-    const char* iec_host = getenv("IEMS_IEC104_HOST");
-    const char* iec_port_env = getenv("IEMS_IEC104_PORT");
+    const char* iec_host = iems_config_get("IEMS_IEC104_HOST");
+    const char* iec_port_env = iems_config_get("IEMS_IEC104_PORT");
     if (iems_north_iec104_init(&app->north_iec104, loop, app->hub, &app->latest_value, app->orch,
                                app->node,
                                app->db_service, iec_host ? iec_host : "0.0.0.0",

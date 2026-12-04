@@ -8,6 +8,8 @@
 #include <unistd.h>
 
 #include "stream_engine.h"
+extern int g_dsp_stage_current_fd;
+extern void *g_dsp_stage_map_ptr;
 
 typedef struct {
     uint32_t target_tag;
@@ -66,16 +68,14 @@ stage_ret_t dsp_rms_proc(pipeline_stage_t *s, pipe_msg_t *ev) {    if (!ev->payl
 }
 
 stage_ret_t dma_source_proc(pipeline_stage_t *s, pipe_msg_t *ev) {    (void)s;
-    static int current_fd = -1;
-    static void *map_ptr = NULL;
-    if (ev->payload.ref.fd > 0 && ev->payload.ref.fd != current_fd) {
-        if (map_ptr) munmap(map_ptr, 4096);
-        map_ptr = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, ev->payload.ref.fd, 0);
-        current_fd = ev->payload.ref.fd;
+    if (ev->payload.ref.fd > 0 && ev->payload.ref.fd != g_dsp_stage_current_fd) {
+        if (g_dsp_stage_map_ptr) munmap(g_dsp_stage_map_ptr, 4096);
+        g_dsp_stage_map_ptr = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, ev->payload.ref.fd, 0);
+        g_dsp_stage_current_fd = ev->payload.ref.fd;
     }
-    if (map_ptr) {
+    if (g_dsp_stage_map_ptr) {
         ev->type = PIPEMSG_TYPE_REF;
-        ev->payload.ref.ptr = map_ptr;
+        ev->payload.ref.ptr = g_dsp_stage_map_ptr;
         ev->payload.ref.len = 1600;
         return STAGE_OK;
     }

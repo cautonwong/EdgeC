@@ -33,6 +33,9 @@ HOTPATH_NAME = re.compile(
 )
 CONSTRUCTOR_NAME = re.compile(r"\b(\w+_(?:create|init|new|alloc|load|open|ctor)\w*)\s*\(")
 ALLOC_CALL = re.compile(r"\b(?:malloc|calloc|realloc|valloc|aligned_alloc|strdup|strndup)\s*\(")
+# W2-01b wall: domain/ and components/ may not open files/sockets or create
+# threads directly; resources are composed by the target and injected.
+DIRECT_RESOURCE_CALL = re.compile(r"\b(open|openat|socket|pthread_create)\s*\(")
 RT_ALLOC_OK = re.compile(r"^\s*//\s*rt-alloc-ok:\s*\S")
 
 from c_source_scan import SHARED_PRUNE_DIRS, skip_subtree
@@ -111,6 +114,20 @@ def check_file(file_path, repo_root):
                     "detail": f"{name}() calls {alloc.group(0)}() on the execution path",
                     "fingerprint": guard_baseline.fingerprint(rel_path, "RT_ALLOC", name),
                     "issue": "#412",
+                }
+            )
+    if rel_path.startswith(("domain/", "components/")):
+        for call in DIRECT_RESOURCE_CALL.finditer(stripped):
+            line_no = stripped.count("\n", 0, call.start()) + 1
+            violations.append(
+                {
+                    "file": rel_path,
+                    "location": f"{rel_path}:{line_no}",
+                    "rule_id": "DIRECT_RESOURCE",
+                    "detail": f"direct {call.group(1)}() in {rel_path}; inject the resource from targets/",
+                    "fingerprint": guard_baseline.fingerprint(
+                        rel_path, "DIRECT_RESOURCE", call.group(1)),
+                    "issue": "W2-01b",
                 }
             )
     return violations

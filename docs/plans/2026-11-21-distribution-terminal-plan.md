@@ -27,7 +27,7 @@
 
 约 60% 的能力已在仓库里：IEC104 编解码与主从双角色驱动、从站平面、驱动框架、DataHub、SnF、SQLite、App 平台。缺的是四个可复用组件和一个薄产品壳：
 
-- `adapters/iec104_transport`：IEC104 从站，从 `cmd/iems` 下沉。
+- `adapters/iec104_transport`：IEC104 从站，从 `targets/iems/app` 下沉。
 - `modules/edge_event`：有界事件缓冲（SOE）与持久化端口。
 - `modules/edge_fault`：故障检测与故障记录。
 - `modules/edge_fa`：馈线自动化状态机。
@@ -62,7 +62,7 @@
 
 ### 2.3 TTU
 
-TTU（配变终端）不属于首版。台区监测与线损已在 `cmd/dcu` 的上下文里（`CONTEXT-MAP.md` §2.2）。配网终端后续可复用 `edge_event`、`edge_fault` 与点表框架，但聚合模型不同，单独立项。
+TTU（配变终端）不属于首版。台区监测与线损已在 `targets/dcu/app` 的上下文里（`CONTEXT-MAP.md` §2.2）。配网终端后续可复用 `edge_event`、`edge_fault` 与点表框架，但聚合模型不同，单独立项。
 
 ## 3. 领域模型（DDD）
 
@@ -73,11 +73,11 @@ TTU（配变终端）不属于首版。台区监测与线损已在 `cmd/dcu` 的
 | 上下文 | 类型 | 代码落点 | 本产品的关系 |
 | --- | --- | --- | --- |
 | 配电自动化终端（新） | core | `cmd/dist_terminal`、`modules/edge_fault`、`modules/edge_fa` | 本产品主场 |
-| 四遥测控（DCU 已有） | core | `cmd/dcu` | 共享术语与不变量：遥控双确认、遥信防抖 |
-| 遥测与总线 | supporting（共享内核） | `modules/edge_core`、`modules/edge_io` | 经端口访问，不 include 内部头 |
-| 北向与 SnF | supporting | `modules/edge_north`、`adapters/iec104_transport` | Customer-Supplier，本产品是下游 |
-| 访问控制 | supporting | `modules/edge_mgmt`、`modules/edge_security_policy` | 遥控授权与审计 |
-| 应用平台 | supporting | `modules/edge_app_host` | 可选分析应用 |
+| 四遥测控（DCU 已有） | core | `targets/dcu/app` | 共享术语与不变量：遥控双确认、遥信防抖 |
+| 遥测与总线 | supporting（共享内核） | `components/edge_core`、`components/edge_io` | 经端口访问，不 include 内部头 |
+| 北向与 SnF | supporting | `components/edge_north`、`adapters/iec104_transport` | Customer-Supplier，本产品是下游 |
+| 访问控制 | supporting | `components/edge_mgmt`、`modules/edge_security_policy` | 遥控授权与审计 |
+| 应用平台 | supporting | `components/edge_app_host` | 可选分析应用 |
 
 集成方式：南向驱动是 Upstream，经 ACL 把驱动报文翻成领域点值；北向是本产品对主站的 Customer-Supplier，点号到 IOA 的翻译只发生在适配器内，协议类型（COT、ASDU、TypeID）不进入领域层。
 
@@ -131,13 +131,13 @@ TTU（配变终端）不属于首版。台区监测与线损已在 `cmd/dcu` 的
 | `modules/edge_fa` | module | 核心 | `fa_control`、`fa_signal` | ROM 24 KB | 本产品（FTU/DTU） |
 | `cmd/dist_terminal` | product | 无 | 无 | 进二进制尺寸预算 | 终端产品 |
 
-直接复用：`modules/edge_io`（`bus_orchestrator_setup_slave` 与 `include/edge_slave_plane.h`）、`adapters/io_drivers` 的 Modbus 与 DLT645 驱动、`foundation/src/protocol` 的 IEC104、Modbus、DLT645 编解码、`modules/edge_north` 的 SnF、`modules/edge_core` 的 DataHub、`adapters/sqlite_adapters`、`adapters/rest_api`、`modules/edge_app_host`、`web/core`。
+直接复用：`components/edge_io`（`bus_orchestrator_setup_slave` 与 `include/edge_slave_plane.h`）、`infra/drivers/io_drivers` 的 Modbus 与 DLT645 驱动、`foundation/src/protocol` 的 IEC104、Modbus、DLT645 编解码、`components/edge_north` 的 SnF、`components/edge_core` 的 DataHub、`infra/storage/sqlite_adapters`、`infra/uds_rpc`、`components/edge_app_host`、`web/core`。
 
 依赖方向不变：`cmd` 依赖 `modules` 与 `adapters`，`modules` 只依赖 `foundation` 的端口头，`adapters` 实现端口。新组件必须过 `check_component_metadata`、`check_component_boundary`、`check_plane_isolation`、`check_public_structs`、`check_no_dynamic_memory`、`check_caller_allocated_storage`、SRP 1500 行，目标进 `check_component_targets.sh`。
 
 ### 4.1 组件要点
 
-`adapters/iec104_transport` 管 TCP 监听、连接生命周期、APCI 状态、总召唤、时钟同步、遥控选择与执行；点号翻译走 `iec104_server_ports` 回调。迁移路径是先让 `cmd/iems` 改用它，用例全绿后删除 `cmd/iems/iems_north_iec104.[ch]`。多客户端首版支持 2 路（主站加联调），APCI 状态按连接隔离。
+`adapters/iec104_transport` 管 TCP 监听、连接生命周期、APCI 状态、总召唤、时钟同步、遥控选择与执行；点号翻译走 `iec104_server_ports` 回调。迁移路径是先让 `targets/iems/app` 改用它，用例全绿后删除 `targets/iems/app/iems_north_iec104.[ch]`。多客户端首版支持 2 路（主站加联调），APCI 状态按连接隔离。
 
 `modules/edge_event` 是有界环形缓冲，记录 `{seq, ts, point, old, new, quality, source}`，溢出计数单独暴露。时间通过端口注入，测试用假时钟。
 
@@ -151,10 +151,10 @@ TTU（配变终端）不属于首版。台区监测与线损已在 `cmd/dcu` 的
 
 计划要正面处理，均按当前树核对：
 
-- `cmd/iems/iems_north_iec104.c:52` 是产品本地实现且单客户端，主站与联调工具不能同时连。
+- `targets/iems/app/iems_north_iec104.c:52` 是产品本地实现且单客户端，主站与联调工具不能同时连。
 - 104 无时钟同步：`foundation/include/iec_asdu.h:46` 只有 `IEC_TYPE_C_CS_NA_1` 枚举，没有处理分支。
-- REST 控制写写死总线 0 与 ModbusRTU：`adapters/rest_api/src/rest_server.c:180-191`。
-- 驱动会话私有区上限 1024 字节：`adapters/io_drivers/src/driver_iec104.c:75` 有断言。
+- REST 控制写写死总线 0 与 ModbusRTU：`infra/uds_rpc/src/rest_server.c:180-191`。
+- 驱动会话私有区上限 1024 字节：`infra/drivers/io_drivers/src/driver_iec104.c:75` 有断言。
 - WASM 应用默认经 `edgeos-launcher` 启动，launcher 要求调用方 uid 0。
 - `CONTEXT-MAP.md` §4.1 仍写「TagID 唯一真理源是 contracts」，与 ADR-0010（已接受，废除全局契约与 TagID）冲突。以 ADR-0010 为准，文档需在 M0 一并修正。
 
@@ -200,7 +200,7 @@ TTU（配变终端）不属于首版。台区监测与线损已在 `cmd/dcu` 的
 | --- | --- | --- | --- | --- | --- | --- |
 | DRT-M1-01 | `iec104_server_ports` 端口头 | A | 2 | M0-01 | `foundation/include/iec104_server_ports.h` | 端口评审，无协议类型泄漏 |
 | DRT-M1-02 | `adapters/iec104_transport` 组件 | C | 8 | 01 | 组件与 `component.meta` | 两路客户端用例；边界与预算门禁绿 |
-| DRT-M1-03 | iEMS 迁移并删除本地实现 | C | 4 | 02 | `cmd/iems` 改用适配器 | iEMS 全量用例绿，`iems_north_iec104.[ch]` 删除 |
+| DRT-M1-03 | iEMS 迁移并删除本地实现 | C | 4 | 02 | `targets/iems/app` 改用适配器 | iEMS 全量用例绿，`iems_north_iec104.[ch]` 删除 |
 | DRT-M1-04 | 时钟同步与时间端口 | D | 3 | 02 | `C_CS_NA_1` 处理加 SNTP 主备 | 模拟主站对时用例 |
 | DRT-M1-05 | 产品壳与装配 | C | 5 | 01 | `cmd/dist_terminal` 骨架 | 起停、配置加载、优雅退出用例 |
 | DRT-M1-06 | 点模型与 FTU/DTU 点表模板 | C+Q | 4 | M0-02、05 | 点定义、映射到 IOA | 点表加载与翻译单测 |
@@ -338,7 +338,7 @@ flowchart LR
 
 技术风险：
 
-- `cmd/dcu` 点模型是 OAD 原生，照抄会把 DLT698 对象模型带进来。本方案采用产品本地数字点号。
+- `targets/dcu/app` 点模型是 OAD 原生，照抄会把 DLT698 对象模型带进来。本方案采用产品本地数字点号。
 - 驱动会话私有区 1024 字节，新增协议驱动状态要算清楚。
 - 104 单客户端限制阻塞联调，M1 必须解决。
 - WASM 应用需要 root 启动 product，部署与联调文档要写清。
@@ -359,7 +359,7 @@ flowchart LR
 - `docs/adr/0010-eliminate-global-contracts-and-tagid.md`（废除全局契约与 TagID）
 - `docs/design/DOMAIN_CONTEXT_MAP.md`、`CONTEXT-MAP.md`（上下文与聚合清单）
 - `docs/design/app-platform/03-abi-compatibility.md`、`08-events.md`（应用平台）
-- `cmd/dcu/CONTEXT.md`、`cmd/iems/CONTEXT.md`（现有产品上下文）
+- `targets/dcu/app/CONTEXT.md`、`targets/iems/app/CONTEXT.md`（现有产品上下文）
 - `GRID_CORE_PRD.md`（一核多角色的产品设想）
 
 ## Appendix B. Prototype evidence

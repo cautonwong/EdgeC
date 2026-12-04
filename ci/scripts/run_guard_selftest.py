@@ -727,14 +727,12 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
-        "guard_name": "check_composition_root_budget.py (matrix without composition_roots)",
+        "guard_name": "check_composition_root_budget.py (getenv outside config_load)",
         "script": os.path.join(SCRIPTS_DIR, "check_composition_root_budget.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_budget"),
-        "bad_target": os.path.join(
-            FIXTURES_DIR, "bad_arch_graph_schema_composition_roots"
-        ),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_budget_getenv"),
         "arg_flag": "--root",
-        "expect_bad": "composition_roots"
+        "expect_bad": "getenv() outside"
     },
     {
         "guard_name": "check_net_buf_alloc_timeout.py",
@@ -1411,6 +1409,22 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_purity_repo_port"),
         "arg_flag": "--root",
         "expect_bad": "dcu_repo_port.h"
+    },
+    {
+        "guard_name": "check_port_bindings.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_port_bindings.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_port_bindings"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_port_bindings"),
+        "arg_flag": "--root",
+        "expect_bad": "business port in a non-consumer surface"
+    },
+    {
+        "guard_name": "check_foundation_purity.py (no top-level include)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_purity.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_purity"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_top_level_include"),
+        "arg_flag": "--root",
+        "expect_bad": "TOP_LEVEL_INCLUDE"
     }
 ]
 
@@ -2155,7 +2169,7 @@ def main():
         "targets/dcu/app/dcu_698_param.h",
         "targets/dcu/app/dcu_698_appconn.c",
         "docs/design/DCU_698_OBJECT_MODEL.md",
-        "targets/dcu/app/CONTEXT.md",
+        "targets/dcu/CONTEXT.md",
         "docs/design/DOMAIN_CONTEXT_MAP.md",
         "docs/architecture/05-northbound.md",
         "docs/architecture/06-product-domains.md",

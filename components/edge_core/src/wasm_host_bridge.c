@@ -1,12 +1,6 @@
 #include "wasm_host_bridge.h"
+#include "wasm_host_bridge_priv.h"
 #include <string.h>
-
-/* Mock DataHub storage table for host bridge validation */
-static struct {
-    uint16_t tag_id;
-    double val;
-} g_wasm_datahub_table[32];
-static uint32_t g_table_cnt = 0;
 
 void wasm_bridge_init_ctx(wasm_sandbox_ctx_t *ctx, uint32_t module_id, uint32_t perm_mask) {
     if (!ctx) return;

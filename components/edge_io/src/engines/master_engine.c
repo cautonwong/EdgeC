@@ -15,7 +15,7 @@
  * arbiter 的执行器回调只给 bus_id,而引擎是每总线一个实例,靠这张表把 bus_id
  * 翻译回引擎。只在 attach/detach 里增删,uv 单线程,不需要额外锁。
  */
-static master_priv_t *g_engine_by_bus[ARBITER_MAX_BUSES];
+extern master_priv_t *g_engine_by_bus[ARBITER_MAX_BUSES];
 
 /**
  * @brief arbiter 自己结算了这条命令(到期扫描),引擎借此清状态并让驱动收尾

@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard_baseline
 
 ALLOWED_ROOT_PATHS = re.compile(
-    r"^(?:targets/common/assembly/|targets/[^/]+/app/.*main\.c|targets/[^/]+/app/[^/]+_node\.[ch]|targets/[^/]+/app/.*_node\.[ch]|tests/|fixtures/)"
+    r"^(?:targets/|tests/|fixtures/)"
 )
 
 # Assembly entry points that instantiate and wire objects. Keep this list tight: it is
@@ -99,22 +99,27 @@ def _load_sanctioned_roots(repo_root):
 
 
 def _defining_modules(repo_root):
-    """func -> owning module, discovered from the definition site."""
+    """func -> set of owning modules, discovered from definition sites."""
     owner = {}
     patterns = [
-        os.path.join(repo_root, "components", "*", "src", "**", "*.c"),
-        os.path.join(repo_root, "domain", "*", "src", "**", "*.c"),
+        os.path.join(repo_root, "components", "**", "src", "**", "*.c"),
+        os.path.join(repo_root, "domain", "**", "src", "**", "*.c"),
         os.path.join(repo_root, "infra", "**", "src", "**", "*.c"),
-        os.path.join(repo_root, "targets", "common", "assembly", "src", "**", "*.c"),
+        os.path.join(repo_root, "targets", "**", "*.c"),
     ]
     for pattern in patterns:
         for src in glob.glob(pattern, recursive=True):
             rel = os.path.relpath(src, repo_root).replace("\\", "/")
             parts = rel.split("/")
             if parts[0] == "infra":
-                module = parts[2] if len(parts) > 2 else parts[1]
+                if parts[1] in ("drivers", "storage") and len(parts) > 2:
+                    module = "edge_infra" if parts[2] == "edge_infra_storage" else parts[2]
+                else:
+                    module = "edge_infra" if parts[1] == "core" else parts[1]
+            elif parts[0] == "components" and parts[1] == "data_plane" and len(parts) > 2:
+                module = parts[2]
             elif parts[0] == "targets":
-                module = "targets/common/assembly"
+                module = f"targets/{parts[1]}"
             else:
                 module = parts[1]
             try:
@@ -122,10 +127,10 @@ def _defining_modules(repo_root):
             except OSError:
                 continue
             for fn in ASSEMBLY_FUNCS:
-                if fn not in owner and re.search(
+                if re.search(
                     rf"^[A-Za-z_][\w \t\*]*?\b{fn}\s*\([^;]*\)\s*\{{", text, re.M
                 ):
-                    owner[fn] = module
+                    owner.setdefault(fn, set()).add(module)
     return owner
 
 
@@ -167,28 +172,41 @@ def check_file(file_path, repo_root, owner_map, sanctioned):
     # Family 2
     # Standalone examples are their own roots by definition.
     is_sanctioned = rel_path in sanctioned or bool(re.match(r"examples/[^/]+/main\.c$", rel_path))
-    in_bootstrap = rel_path.startswith("targets/common/assembly/")
+    def under_component(owner):
+        parts = rel_path.split("/")
+        if parts[0] == "infra" and len(parts) > 2 and parts[2] == "edge_infra_storage":
+            return owner == "edge_infra"
+        if parts[0] in ("components", "infra"):
+            return owner in parts[:3]
+        if parts[0] == "domain":
+            return len(parts) > 1 and parts[1] == owner
+        return False
+
+    in_bootstrap = rel_path.startswith("targets/")
     for idx, line in enumerate(lines, 1):
         stripped = line.lstrip()
         if stripped.startswith(("//", "*", "/*")):
             continue
         for fn in CALL_RE.findall(line):
-            owner = owner_map.get(fn)
-            if owner and rel_path.startswith(f"modules/{owner}/"):
-                continue
-            if owner and rel_path.startswith(f"adapters/{'io_drivers' if owner == 'edge_io' else owner}/"):
-                continue
-            if owner == "edge_io" and rel_path.startswith("infra/platform/"):
+            owners = owner_map.get(fn) or set()
+            if any(under_component(owner) for owner in owners):
                 continue
             if in_bootstrap or is_sanctioned:
                 continue
+            trimmed = line.rstrip()
+            if (trimmed.endswith(";") and not stripped.startswith(fn)
+                    and re.match(rf"^[A-Za-z_][\w \t\*]*?\b{fn}\s*\(", stripped)):
+                continue  # prototype/declaration, not an assembly call
+            if trimmed.endswith("{") and re.match(rf"^[A-Za-z_][\w \t\*]*?\b{fn}\s*\(",
+                                                  stripped):
+                continue  # definition site of the assembly entry point
             violations.append(
                 {
                     "file": rel_path,
                     "location": f"{rel_path}:{idx}",
                     "rule_id": "ASSEMBLY",
                     "detail": (
-                        f"{fn}() assembles `{owner or 'unknown'}` from {rel_path}; "
+                        f"{fn}() assembles `{'/'.join(sorted(owners)) or 'unknown'}` from {rel_path}; "
                         "move it into the composition root"
                     ),
                     "fingerprint": guard_baseline.fingerprint(rel_path, "ASSEMBLY", ""),

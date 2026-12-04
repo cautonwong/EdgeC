@@ -34,7 +34,7 @@ struct protocol_bridge_s {
 _Static_assert(sizeof(struct protocol_bridge_s) <= sizeof(protocol_bridge_storage_t),
                "protocol_bridge_storage_t is too small for struct protocol_bridge_s");
 
-static protocol_bridge_storage_t g_default_bridge_storage;
+extern protocol_bridge_storage_t g_default_bridge_storage;
 
 static void _bridge_cmd_cleanup(struct cmd_msg *cmd) {
     (void)cmd;

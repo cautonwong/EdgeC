@@ -24,7 +24,7 @@
 | 5b | `get_tag_name` | 同上 | ✅ 已删（S6：sparkplug_b 改走北向端口 `name()`，名字经 `point_desc` 传入） |
 | 6 | `meta_list` / `meta_list_len`（ctx 上的） | 改由 `edge_api_set_protocol_meta()` 承载，请求层在 `req_prepare` 时交给驱动 | ✅ ctx 字段已删，登记已接上（`dcu_driver_adapter_set_meters`） |
 | 7 | `driver_manager.c` 的 `__attribute__((weak)) edge_model_find` 兜底 | 隐藏单例的根源，两个产品同时链接会互相覆盖 | ✅ 已删 |
-| 8 | `cmd/dcu` 与 `cmd/iems` 里的 `edge_model_find` 强实现 | 弱符号的对偶，一起删 | ✅ 已删 |
+| 8 | `targets/dcu/app` 与 `targets/iems/app` 里的 `edge_model_find` 强实现 | 弱符号的对偶，一起删 | ✅ 已删 |
 | 9 | `build/*/generated/contracts.c/.h` 里的引用 | 生成物，跟着模板一起改 | ✅ 已无引用 |
 
 **删完之后的实际形状**：`bus_orchestrator_setup_master/slave(bus, proto, device_id)` 不再收注入包；
@@ -67,7 +67,7 @@ grep -rn 'edge_model_find' --include='*.c' --include='*.h' modules cmd
 
 ## 2. 现状：注册表 ≠ 驱动目录
 
-`modules/edge_io/src/` 下有 13 个 `driver_*.c`，但**三个产品实际注册的只有 6 个**：
+`components/edge_io/src/` 下有 13 个 `driver_*.c`，但**三个产品实际注册的只有 6 个**：
 
 | 驱动 | DCU | IEMS | SmartBox | 注入依赖 | legacy 槽位 | 状态 |
 |---|:--:|:--:|:--:|--:|--:|---|
@@ -142,7 +142,7 @@ edge_driver_publish(ctx, &am);                           // ③ 写回（写请�
 从站面需要的是设计文档 §3.1 里那个端口，目前**还没实现**：
 
 ```c
-/* modules/edge_io/include/edge_slave_plane.h —— 由消费方（edge_io）定义 */
+/* components/edge_io/include/edge_slave_plane.h —— 由消费方（edge_io）定义 */
 typedef struct { double value; uint8_t quality; uint64_t ts_ms; } edge_point_value_t;
 typedef struct {
     int (*resolve)(void *ctx, uint32_t point_id, edge_point_value_t *out); /* 取当前值 */
@@ -349,7 +349,7 @@ hl7 读的是 `PIPEMSG_TYPE_EVENT`（`payload.event.param`）——
 **正确做法**：另开一个端口，只给北向生产者用。
 
 ```c
-/* modules/edge_io/include/edge_slave_plane.h —— 与从站端口并列 */
+/* components/edge_io/include/edge_slave_plane.h —— 与从站端口并列 */
 typedef struct {
     /* 看本节点某个 tag 的当前状态。用 pipe_msg_t 而不是标量，
      * 因为北向要发的可能是 BATCH / EVENT / 标量，形状由消费方决定。 */
@@ -543,7 +543,7 @@ value），`decode_response` 补 SET-Response 分支（result≠0 判失败，�
 `device_id`**：
 
 ```c
-/* cmd/dcu/dcu_router.c */
+/* targets/dcu/app/dcu_router.c */
 slot = device_id * DCU_SLOTS_PER_DEVICE + tag_slot(tag_id);   /* SLOTS_PER_DEVICE = 32 */
 ```
 

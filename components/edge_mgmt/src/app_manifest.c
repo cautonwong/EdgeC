@@ -286,10 +286,10 @@ static int validate_contributes(cJSON *contributes, const char *app_id, app_poin
         return fail(reason, size, "contributes.telemetry.points must be an array");
     }
 
-    static const char *types[] = {"number", "integer", "boolean", "text"};
-    static const char *retentions[] = {"latest", "latest+history"};
-    static const char *stabilities[] = {"stable", "experimental"};
-    static const char *sources[] = {"measured", "derived"};
+    static const char *const types[] = {"number", "integer", "boolean", "text"};
+    static const char *const retentions[] = {"latest", "latest+history"};
+    static const char *const stabilities[] = {"stable", "experimental"};
+    static const char *const sources[] = {"measured", "derived"};
     const char *point_keys[] = {"name",     "type",          "unit",      "contractVersion",
                                 "retention", "staleAfterMs", "stability", "source"};
 

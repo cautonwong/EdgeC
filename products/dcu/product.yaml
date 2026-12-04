@@ -35,3 +35,4 @@ features:
 budgets:
   main_c_max_lines: 100
   rss_max_mib: 64
+  binary_max_kib: 4096

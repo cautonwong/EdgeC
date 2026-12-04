@@ -323,9 +323,12 @@ else()
         infra/datahub_bridges
         infra/edge_ports
         infra/storage/sqlite_adapters
-        targets/common/assembly
+        targets/common
         infra/mcp_industry
     )
+endif()
+if(NOT "targets/common" IN_LIST _edgec_modules)
+    add_subdirectory(targets/common)
 endif()
 foreach(_module IN LISTS _edgec_modules)
     add_subdirectory(${_module})

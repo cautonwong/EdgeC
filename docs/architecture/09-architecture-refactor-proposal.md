@@ -125,7 +125,7 @@
 | 扩展密钥门禁到 PEM、key 与证书文件，带正反夹具 | D-50 | 新守卫对私钥夹具变红，对公钥夹具变绿 |
 | 修复消防三级倒计时：按 `dt_s` 递减，倒计时未到不得置 `is_gas_released`。当前是潜伏缺陷，接线前必须修 | D-51 | 仿真三级事件，30 秒前喷放标志必须为假，倒计时结束后才为真 |
 | 给 MQTT 下行加身份与命令幂等；聚合根路径保持现状 | D-52 | 无凭证写请求被拒；重复命令只执行一次 |
-| 统一 `modules/edge_stream/src` 的流算子时间单位；RUL 算子要么实现 EKF，要么删除并标未实现 | D-54 | 用纳秒时间戳的单元测试验证 dt；RUL 不再恒定输出 100% |
+| 统一 `components/data_plane/stream_ring/src` 的流算子时间单位；RUL 算子要么实现 EKF，要么删除并标未实现 | D-54 | 用纳秒时间戳的单元测试验证 dt；RUL 不再恒定输出 100% |
 | 把 `io_executor` 的同步 `getaddrinfo`/`poll(1000)` 改为异步，或至少移出事件循环回调 | D-55 | 建链路径不再阻塞事件循环；阻塞探针小于 1 ms |
 | 去掉 accept 路径的 `poll(20ms)`、destroy 路径的 `usleep(10ms)` 循环与每次 IPC 同步 SQLite 鉴权；三项分开验收 | D-60 | accept 路径阻塞探针小于 1 ms；teardown 不忙等；鉴权走异步或缓存 |
 | 645 地址表随档案增删刷新，或改为按稳定 slot 查档案，不再按数组下标 | D-62 | 6000 档案增删后控制与轮询仍发往正确地址 |
@@ -153,7 +153,7 @@
 | 把测试专用驱动与 `protocol_bridge` 移入 `tests/` 或删除；清理 `driver_hotplug` 死路径 | D-23 | 文件移动与测试更新 |
 | 决定 Go 开发件：`edge-gateway`、`ui-backend`、`p2p`、`twin`、`webrtc`、`logger` 删除或移到 `tools/dev/` | D-35 | Go 目录与构建 diff |
 | `services/northbound` 删除或并入 `edge_north` 测试 | D-07 | 文件删减 |
-| 删除 `modules/edge_io/src` 下五个一行墓碑文件；其中四个与 `cmd/dcu` 同名，但不当作双胞胎模块 | D-56 | 文件删减与测试更新 |
+| 删除 `components/edge_io/src` 下五个一行墓碑文件；其中四个与 `targets/dcu/app` 同名，但不当作双胞胎模块 | D-56 | 文件删减与测试更新 |
 | 9 个 DataHub 桥接收成写入、只读快照、订阅三个端口；删除 `g_hub_notify`、`s_default_datahub_ad`、`g_fallback_inst_slots`、`s_tid` | D-57 | 端口头与适配器 diff |
 | 移出 `.local` 与大型二进制、协议 PDF，改 LFS 或文档站；先定 vendored 离线构建策略，再删除；删除 `build.sh` 写 `/data/apps` 的副作用；Kconfig 与 CMake 只留一套默认值 | D-58 | 仓库与构建 diff |
 | 告警注册表 3 MiB 类型要么接线并做内存预算，要么删除 | D-61 | 类型删减或预算记录 |

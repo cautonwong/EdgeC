@@ -26,7 +26,7 @@
 3. **DataHub 角色归位**：
    - DataHub 降级为各产品的 Outbound 通道（提供 SHM Ring、SeqLock 高频缓存与 DDS 跨节点发布），不再充当全局测点字典。
 4. **单点概念验证（PoC）**：
-   - 率先在 `cmd/dcu` 落地验证，断开 `edge_add_contract` 依赖，重构寻址映射并验证全部测试绿灯。
+   - 率先在 `targets/dcu/app` 落地验证，断开 `edge_add_contract` 依赖，重构寻址映射并验证全部测试绿灯。
 
 ## 详细架构设计
 详细技术解剖、代码审计证据链与演进方案见：

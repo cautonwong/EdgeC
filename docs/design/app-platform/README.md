@@ -47,8 +47,8 @@
 - **ADR-0010** 废除全局数字 TagID，点表由产品静态 C 结构体维护。应用点位不得注册全局 TagID，命名 `app.<app-id>.<point-name>`，与产品静态点表是两个命名空间；解析在 infra，产品只提供静态剖面。这需要一份 ADR 修订，草案见 [10 产品点位剖面](10-product-points.md)。
 - **ADR-0011** 把 DataHub 归 infra，组件只能通过端口访问。应用宿主不得直接引用 `datahub.h`。
 - **ADR-0007** 使用 `synchronous=NORMAL`。掉电可能丢失最近的已提交事务，但数据库一致；本组文档不承诺"已确认提交必保留"。
-- `modules/edge_mgmt` 已有应用清单与状态机，本组文档扩展它，不替换。
-- `modules/edge_io` 的北向端口不改，读取注册表快照。
+- `components/edge_mgmt` 已有应用清单与状态机，本组文档扩展它，不替换。
+- `components/edge_io` 的北向端口不改，读取注册表快照。
 - `go/cmd/edge-gateway` 的 `ui_configs` 联邦是本组注册表的雏形，需要加类型、版本、事务。
 - `web/core` 的权限目录与角色预置是授权模型的落点。
 

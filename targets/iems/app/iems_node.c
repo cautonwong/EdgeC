@@ -4,6 +4,7 @@
  */
 
 #include "iems_node.h"
+#include "config_load.h"
 
 #include <errno.h>
 #include <math.h>
@@ -143,10 +144,20 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     }
 
     /* 2. 基础组合根装配 (Composition Root)：ring + subscriptions only */
+    datahub_backend_type_t backend = DATAHUB_BACKEND_SHM;
+    const char *backend_env = iems_config_get("EDGE_DATAHUB_BACKEND");
+    if (backend_env) {
+        if (strcasecmp(backend_env, "hybrid") == 0) backend = DATAHUB_BACKEND_HYBRID;
+        else if (strcasecmp(backend_env, "dds") == 0) backend = DATAHUB_BACKEND_DDS;
+        else if (strcasecmp(backend_env, "mqtt") == 0) backend = DATAHUB_BACKEND_MQTT;
+        else if (strcasecmp(backend_env, "shm") == 0) backend = DATAHUB_BACKEND_SHM;
+    }
+    const char *shm_env = iems_config_get("EDGE_SHM_NAME");
     edge_composition_config_t comp_cfg = {
         .product_name = node->cfg.product_name,
         .loop = node->loop,
-        .shm_name = node->cfg.shm_name,
+        .shm_name = shm_env ? shm_env : node->cfg.shm_name,
+        .backend_type = backend,
         .ring_capacity = 4096,
         .latest_value = &node->latest_value,
         .memory_pool_buffer_size = 2048,

@@ -20,7 +20,7 @@ import re
 import sys
 
 PREFIX = "[POINT_STORE_PURITY]"
-MODULE = os.path.join("modules", "edge_point_store")
+MODULE = os.path.join("components", "data_plane", "point_store")
 PRUNE_DIRS = {
     ".git",
     ".local",

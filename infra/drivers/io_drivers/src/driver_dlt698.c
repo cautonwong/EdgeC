@@ -31,7 +31,7 @@
 
 /* A-XDR 编码缓冲：单线程事件循环，一问一答串行复用；不进栈、不引入动态内存。
  * 同一线程并行处理多路 698 从站时，需改为调用方/池缓冲（ADR-0013 §3）。 */
-static _Thread_local uint8_t s_axdr_buf[EDGE_SLAVE_AXDR_MAX];
+extern _Thread_local uint8_t s_axdr_buf[EDGE_SLAVE_AXDR_MAX];
 
 /* 逐字节提升到 uint32_t 再移位：0xF2 高字节左移 24 位在 int 里是 UB。 */
 static uint32_t _read_be32(const uint8_t *p) {
@@ -51,7 +51,7 @@ typedef struct {
 } dlt698_req_t;
 
 /* PIID 是协议层序号，不依赖任何全局服务 */
-static uint8_t s_piid;
+extern uint8_t s_piid;
 
 static void _fill_sa(dlt698_req_t *p, uint32_t slave_id) {
     memset(p->sa_addr, 0, sizeof(p->sa_addr));

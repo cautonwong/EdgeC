@@ -1,20 +1,9 @@
 #include "edge_metrics.h"
+#include "edge_metrics_priv.h"
 #include "shmring.h"
 #include <string.h>
 #include <stdio.h>
 #include <uv.h>
-
-#define MAX_METRICS 128
-
-typedef struct {
-    uint32_t tag_id;
-    char name[64];
-    char desc[128];
-    bool registered;
-} metric_entry_t;
-
-static metric_entry_t g_metrics[MAX_METRICS];
-static uint32_t g_metric_count = 0;
 
 int edge_metrics_register(uint32_t tag_id, const char *name, const char *description) {
     if (tag_id < EDGE_METRIC_TAG_BASE || tag_id > EDGE_METRIC_TAG_MAX) return -1;

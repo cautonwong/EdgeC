@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_iems_app_runtime.c
  * @brief Product path: control.start_app spawns app-host, probe publishes, stop reaps.
@@ -187,8 +193,10 @@ static void test_control_start_spawns_app_host(void **state) {
     service_set_control_port(svc, &control);
 
     setenv("EDGEC_LAUNCHER", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     /* Direct spawn is the explicit degraded path in this container. */
     setenv("EDGEC_APP_HOST_ALLOW_DEGRADED", "1", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     iems_app_runtime_config_t runtime_cfg = {
         .hub = hub,
         .store = s_lv.store,
@@ -254,6 +262,7 @@ static void test_control_start_spawns_app_host(void **state) {
 
     /* A crashing app-host is isolated, then restarted up to the cap. */
     setenv("EDGEC_APP_RESTART_DELAY_MS", "20", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     uint64_t fault_sent = stop_sent;
     assert_int_equal(control.start_app(control.ctx, "demo"), 0);
     for (int i = 0; i < 3000 && edge_app_mgr_is_busy(mgr); i++) { uv_run(&loop, UV_RUN_NOWAIT); usleep(1000); }
@@ -373,6 +382,7 @@ static void test_stop_deadline_ignores_ack(void **state) {
                      0);
 
     setenv("EDGEC_LAUNCHER", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     _lv_begin();
     iems_app_runtime_config_t runtime_cfg = {
         .hub = hub,
@@ -452,6 +462,7 @@ static iems_app_runtime_t *destroy_fixture(uv_loop_t *loop, const char *fake_hos
                      0);
 
     setenv("EDGEC_LAUNCHER", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     _lv_begin();
     iems_app_runtime_config_t runtime_cfg = {
         .hub = *hub_out,
@@ -516,6 +527,7 @@ static void test_destroy_reaps_exited_child(void **state) {
     const char *fake_host = getenv("EDGEC_FAKE_APP_HOST_PATH");
     assert_non_null(fake_host);
     unsetenv("EDGEC_FAKE_IGNORE_SIGTERM");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     uv_loop_t loop;
     sqlite_svc_t *db = NULL;
@@ -544,6 +556,7 @@ static void test_destroy_sigkills_term_ignorer(void **state) {
     const char *fake_host = getenv("EDGEC_FAKE_APP_HOST_PATH");
     assert_non_null(fake_host);
     setenv("EDGEC_FAKE_IGNORE_SIGTERM", "1", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     uv_loop_t loop;
     sqlite_svc_t *db = NULL;
@@ -562,6 +575,7 @@ static void test_destroy_sigkills_term_ignorer(void **state) {
     uint64_t elapsed_ms = (uv_hrtime() - started_ns) / 1000000ULL;
     uint64_t cpu_ms = cpu_ms_now() - cpu_before_ms;
     unsetenv("EDGEC_FAKE_IGNORE_SIGTERM");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     fprintf(stderr, "destroy SIGTERM-ignorer duration: %llu ms, cpu %llu ms\n",
             (unsigned long long)elapsed_ms, (unsigned long long)cpu_ms);
     assert_reaped(pid);
@@ -595,6 +609,7 @@ static void test_destroy_source_has_no_sleep(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     /* 应用崩溃后 IPC 对端已关闭，写入不能把测试进程打死。 */
     signal(SIGPIPE, SIG_IGN);
     const struct CMUnitTest tests[] = {

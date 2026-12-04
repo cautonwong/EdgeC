@@ -39,7 +39,7 @@
 | R-05 | 禁止硬编码密钥/口令/TagID | FATAL | `rg` 扫描 + 审查 |
 | R-06 | 禁止削弱测试或门禁（删测试、放宽阈值、跳过 CI、注释失败用例） | FATAL | CI 配置 diff 审查 |
 | R-07 | 禁止在 CI 红时合并；CI 红超 48h 必须上报 | FATAL | CI 状态 + 台账 |
-| R-08 | 禁止修改 `modules/edge_core` 白名单外文件；核心修改双人评审，豁免必须留痕 | HIGH | CODEOWNERS + 审查记录 |
+| R-08 | 禁止修改 `components/edge_core` 白名单外文件；核心修改双人评审，豁免必须留痕 | HIGH | CODEOWNERS + 审查记录 |
 | R-09 | 单个提交必须对应单个 Ticket，禁止大杂烩提交（默认 ≤500 行，例外注明） | HIGH | `git show --stat` |
 | R-10 | 禁止 `git push --force` 到共享分支（历史重写需 Mr. WKT 批准） | HIGH | reflog/推送日志 |
 | R-11 | 禁止把“只改测试不改产品”当作完成（历史教训 T-101/T-102） | HIGH | 审查：测试必须能复现产品行为 |

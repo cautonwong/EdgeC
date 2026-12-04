@@ -1,5 +1,6 @@
 add_executable(edgeos-launcher
     main.c
+    config_load.c
     sandbox.c
     wire.c
     eapp_verify.c

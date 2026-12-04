@@ -4,6 +4,7 @@
  */
 
 #include "iems_driver_adapter.h"
+#include "config_load.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -500,7 +501,7 @@ const edge_connectivity_t *iems_get_connectivity(uint32_t *count) {
 const char *edge_resolve_bus_path(int bus_id) {
     char env_name[64];
     snprintf(env_name, sizeof(env_name), "OMNIS_BUS_%d_DEV", bus_id);
-    const char *env_val = getenv(env_name);
+    const char *env_val = iems_config_get(env_name);
     if (env_val) return env_val;
     for (int i = 0; i < g_connectivity_configs_len; i++) {
         if (g_connectivity_configs[i].id == bus_id) {

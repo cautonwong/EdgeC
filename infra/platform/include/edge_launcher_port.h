@@ -121,7 +121,8 @@ typedef struct {
  * failure with result->error_code set. On success the caller owns
  * result->control_fd and must eventually call edge_launcher_release().
  */
-int edge_launcher_spawn(const launch_spec_t *spec,
+int edge_launcher_spawn(const char *socket_path,
+                        const launch_spec_t *spec,
                         const char *const args[],
                         const char *const env[],
                         const int inherit_fds[],

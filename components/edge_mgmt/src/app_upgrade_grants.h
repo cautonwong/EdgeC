@@ -7,6 +7,8 @@
 #include "edgeos/edge_app_mgr.h"
 #include "edgeos/edge_authz.h"
 
+#define GRANT_SNAPSHOT_MAX (64 * 1024)
+
 /* Grant sidecars of an interrupted upgrade. The snapshot is written after the
  * package swap and before the registry commit; the done marker is written by
  * the grant block. Recovery replays the snapshot when the done marker is

@@ -22,17 +22,10 @@
 #include "edge_log.h"
 #include "io_executor.h"
 #include "io_executor_linux.h"
+#include "io_executor_linux_priv.h"
 #include "io_handle_priv.h"
 
 /* --- 0. Libcurl Multi-Socket 集成 --- */
-
-typedef struct {
-    CURLM* multi;
-    uv_timer_t timer;
-    uv_loop_t* loop;
-} curl_multi_ctx_t;
-
-static curl_multi_ctx_t* g_curl_ctx = NULL;
 
 typedef struct {
     uv_poll_t poll_handle;

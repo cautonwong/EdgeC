@@ -26,7 +26,7 @@ struct bus_orchestrator_s {
 };
 
 // 【实事求是】全局编排器实例，用于解决 C 语言异步回调中的对象找回难题
-static bus_orchestrator_t *g_active_orch = NULL;
+extern bus_orchestrator_t *g_active_orch;
 
 // 【绝对安全】回调包装器：确保 self 指针正确传入驱动引擎
 /* 签名必须与 cmd_msg_t.on_start 一致（void (*)(cmd_msg_t *)）。
@@ -48,7 +48,7 @@ static void _engine_on_start_wrapper(cmd_msg_t *cmd) {
 _Static_assert(sizeof(struct bus_orchestrator_s) <= sizeof(bus_orchestrator_storage_t),
                "bus_orchestrator_s size exceeds bus_orchestrator_storage_t");
 
-static bus_orchestrator_storage_t g_default_orch_storage;
+extern bus_orchestrator_storage_t g_default_orch_storage;
 
 bus_orchestrator_t *bus_orchestrator_create_in(bus_orchestrator_storage_t *storage,
                                                const edge_bus_datahub_port_t *bus, arbiter_t *arb,

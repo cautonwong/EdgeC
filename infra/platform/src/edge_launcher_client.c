@@ -25,9 +25,8 @@ typedef struct {
 _Static_assert(sizeof(launch_report_t) == 24, "launch report is wire-stable");
 _Static_assert(sizeof(launch_exit_t) == 16, "launch exit is wire-stable");
 
-static const char *socket_path(void) {
-    const char *path = getenv("EDGEC_LAUNCHER_SOCKET");
-    return (path && path[0]) ? path : EDGEC_LAUNCHER_SOCKET_DEFAULT;
+static const char *socket_path(const char *configured) {
+    return (configured && configured[0]) ? configured : EDGEC_LAUNCHER_SOCKET_DEFAULT;
 }
 
 static int build_wire(const launch_spec_t *spec, const char *const args[],
@@ -56,13 +55,13 @@ static int build_wire(const launch_spec_t *spec, const char *const args[],
     return EDGEC_LAUNCH_OK;
 }
 
-static int connect_service(void) {
+static int connect_service(const char *configured) {
     int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    const char *path = socket_path();
+    const char *path = socket_path(configured);
     size_t len = strlen(path);
     if (len >= sizeof(addr.sun_path)) {
         close(fd);
@@ -82,9 +81,9 @@ static int connect_service(void) {
     return fd;
 }
 
-int edge_launcher_spawn(const launch_spec_t *spec, const char *const args[],
-                        const char *const env[], const int inherit_fds[],
-                        launch_result_t *result) {
+int edge_launcher_spawn(const char *socket_path_config, const launch_spec_t *spec,
+                        const char *const args[], const char *const env[],
+                        const int inherit_fds[], launch_result_t *result) {
     if (!result) return EDGEC_LAUNCH_ERR_ARG;
     memset(result, 0, sizeof(*result));
     result->control_fd = -1;
@@ -112,7 +111,7 @@ int edge_launcher_spawn(const launch_spec_t *spec, const char *const args[],
         return rc;
     }
 
-    int fd = connect_service();
+    int fd = connect_service(socket_path_config);
     if (fd < 0) {
         result->error_code = EDGEC_LAUNCH_ERR_SYSTEM;
         return EDGEC_LAUNCH_ERR_SYSTEM;

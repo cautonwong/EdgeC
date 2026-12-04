@@ -24,6 +24,9 @@
 #include "edge_authz_sqlite.h"
 #include "edge_registry_snapshot.h"
 #include "edge_secret_sqlite.h"
+#include "app_repo_port.h"
+#include "app_authz_port.h"
+#include "app_secret_port.h"
 #include "edge_log.h"
 #include "edgeos/app_manifest.h"
 #include "edgeos/app_secret.h"
@@ -36,6 +39,13 @@
 #include "edgeos/edge_eapp.h"
 #include "sqlite_service.h"
 #include "stream_engine.h"
+#include "config_load.h"
+
+static const char *app_device_key_path(void *ctx) {
+    (void)ctx;
+    return iems_config_get("EDGEC_DEVICE_KEY_PATH");
+}
+
 
 static void iems_app_log(void *ctx, int level, const char *message) {
     (void)ctx;
@@ -68,15 +78,15 @@ edge_app_mgr_t *iems_app_manager_create(uv_loop_t *loop, sqlite_svc_t *db,
 
     edge_app_logger_t logger = {.log = iems_app_log, .ctx = NULL};
     edge_app_mgr_set_logger(mgr, &logger);
-    const char *apps_dir = getenv("EDGE_APPS_DIR");
+    const char *apps_dir = iems_config_get("EDGE_APPS_DIR");
     if (apps_dir && apps_dir[0]) edge_app_mgr_set_apps_dir(mgr, apps_dir);
-    if (getenv("EDGEC_TEST_CRASH_AFTER_PACKAGE_WRITE")) {
+    if (iems_config_get("EDGEC_TEST_CRASH_AFTER_PACKAGE_WRITE")) {
         edge_app_mgr_set_crash_after_package_write(mgr, true);
     }
-    if (getenv("EDGEC_TEST_CRASH_AFTER_UPGRADE_SWAP")) {
+    if (iems_config_get("EDGEC_TEST_CRASH_AFTER_UPGRADE_SWAP")) {
         edge_app_mgr_set_crash_after_upgrade_swap(mgr, true);
     }
-    if (getenv("EDGEC_TEST_CRASH_AFTER_REGISTRY_COMMIT")) {
+    if (iems_config_get("EDGEC_TEST_CRASH_AFTER_REGISTRY_COMMIT")) {
         edge_app_mgr_set_crash_after_registry_commit(mgr, true);
     }
     LOG_INFO(LOG_CAT_CORE, "AppMgr: Initialized with repository successfully");
@@ -214,7 +224,7 @@ static task_begin_t _task_begin(iems_control_ctx_t *control, edge_app_task_kind_
  * fail the admin operation that triggered it. */
 static void _publish_snapshot(iems_control_ctx_t *control) {
     if (!control || !control->db) return;
-    const char *dir = getenv("EDGEC_REGISTRY_DIR");
+    const char *dir = iems_config_get("EDGEC_REGISTRY_DIR");
     if (!dir || !dir[0]) dir = "/run/edgeos/registry";
     char path[512];
     char reason[160];
@@ -381,7 +391,9 @@ typedef struct {
  * 历史与任务台账按保留策略留下。返回 0 表示私有数据确认清空。 */
 static int _purge_private_data(iems_control_ctx_t *control, const char *app_id) {
     int rc = 0;
-    edge_secret_store_t secrets = edge_secret_sqlite(control->db);
+    edge_secret_sqlite_storage_t secrets_storage;
+    edge_secret_store_t secrets =
+        edge_secret_sqlite(control->db, app_device_key_path, NULL, &secrets_storage);
     char names[64][EDGE_SECRET_NAME_SIZE];
     size_t count = 0;
     if (edge_secret_list(&secrets, app_id, names, 64, &count) != EDGE_SECRET_OK) {
@@ -414,7 +426,7 @@ static int _purge_private_data(iems_control_ctx_t *control, const char *app_id) 
         }
     }
 
-    const char *apps_dir = getenv("EDGE_APPS_DIR");
+    const char *apps_dir = iems_config_get("EDGE_APPS_DIR");
     if (!apps_dir || !apps_dir[0]) apps_dir = "/var/edgeos/apps";
     char path[512];
     snprintf(path, sizeof(path), "%s/%s/app-host", apps_dir, app_id);
@@ -656,7 +668,7 @@ static void _keyring_add(iems_control_ctx_t *ctx, const char *publisher,
  * EDGEC_PACKAGE_PUBKEY or _FILE entry stays supported for one-publisher units. */
 static void _load_package_keyring(iems_control_ctx_t *ctx) {
     ctx->package_key_count = 0;
-    const char *ring = getenv("EDGEC_PACKAGE_KEYRING_FILE");
+    const char *ring = iems_config_get("EDGEC_PACKAGE_KEYRING_FILE");
     if (ring && ring[0]) {
         FILE *f = fopen(ring, "r");
         if (f) {
@@ -680,13 +692,13 @@ static void _load_package_keyring(iems_control_ctx_t *ctx) {
         if (ctx->package_key_count > 0) return;
     }
 
-    const char *hex = getenv("EDGEC_PACKAGE_PUBKEY");
+    const char *hex = iems_config_get("EDGEC_PACKAGE_PUBKEY");
     if (hex && hex[0]) {
         uint8_t key[EDGE_EAPP_PUBLIC_KEY_LEN];
         if (_parse_hex_key(hex, key) == 0) _keyring_add(ctx, "local", key, 1, true);
         return;
     }
-    const char *path = getenv("EDGEC_PACKAGE_PUBKEY_FILE");
+    const char *path = iems_config_get("EDGEC_PACKAGE_PUBKEY_FILE");
     if (!path || !path[0]) return;
 
     FILE *f = fopen(path, "rb");
@@ -1136,7 +1148,9 @@ static int _control_secret_set(void *ctx, const char *app_id, const char *name,
                                size_t reason_size) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
     if (!control || !control->db) return -1;
-    edge_secret_store_t store = edge_secret_sqlite(control->db);
+    edge_secret_sqlite_storage_t store_storage;
+    edge_secret_store_t store =
+        edge_secret_sqlite(control->db, app_device_key_path, NULL, &store_storage);
     edge_secret_result_t rc =
         edge_secret_set(&store, app_id, name, value, len, reason, reason_size);
     return rc == EDGE_SECRET_OK ? 0 : -1;
@@ -1145,7 +1159,9 @@ static int _control_secret_set(void *ctx, const char *app_id, const char *name,
 static int _control_secret_delete(void *ctx, const char *app_id, const char *name) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
     if (!control || !control->db) return -1;
-    edge_secret_store_t store = edge_secret_sqlite(control->db);
+    edge_secret_sqlite_storage_t store_storage;
+    edge_secret_store_t store =
+        edge_secret_sqlite(control->db, app_device_key_path, NULL, &store_storage);
     return edge_secret_delete(&store, app_id, name) == EDGE_SECRET_OK ? 0 : -1;
 }
 
@@ -1153,7 +1169,9 @@ static char *_control_secret_list(void *ctx, const char *app_id) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
     if (!control || !control->db || !app_id) return strdup("[]");
 
-    edge_secret_store_t store = edge_secret_sqlite(control->db);
+    edge_secret_sqlite_storage_t store_storage;
+    edge_secret_store_t store =
+        edge_secret_sqlite(control->db, app_device_key_path, NULL, &store_storage);
     char names[EDGE_SECRET_PER_APP_MAX][EDGE_SECRET_NAME_SIZE];
     size_t count = 0;
     if (edge_secret_list(&store, app_id, names, EDGE_SECRET_PER_APP_MAX, &count) !=
@@ -1340,7 +1358,7 @@ static char *_control_registry_snapshot(void *ctx) {
     iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
     if (!control || !control->db) return NULL;
 
-    const char *dir = getenv("EDGEC_REGISTRY_DIR");
+    const char *dir = iems_config_get("EDGEC_REGISTRY_DIR");
     if (!dir || !dir[0]) dir = "/run/edgeos/registry";
     char path[512];
     char reason[160];
@@ -1447,7 +1465,7 @@ void iems_control_app_faulted(iems_control_ctx_t *ctx, const char *app_id, int64
         manifest.restart_count <= IEMS_APP_RESTART_CAP) {
         static const uint32_t k_delays_ms[IEMS_APP_RESTART_CAP] = {1000, 2000, 4000, 8000, 16000};
         uint32_t base = 1000;
-        const char *env = getenv("EDGEC_APP_RESTART_DELAY_MS");
+        const char *env = iems_config_get("EDGEC_APP_RESTART_DELAY_MS");
         if (env && env[0]) base = (uint32_t)strtoul(env, NULL, 10);
         uint32_t index = manifest.restart_count ? manifest.restart_count - 1u : 0u;
         if (index >= IEMS_APP_RESTART_CAP) index = IEMS_APP_RESTART_CAP - 1u;

@@ -41,6 +41,8 @@ HEADER_GLOBS = (
     "domain/**/include/**/*.h",
     "infra/**/include/**/*.h",
     "sdk/**/*.h",
+    "modules/*/include/**/*.h",
+    "adapters/*/include/**/*.h",
 )
 FOUNDATION_ARCHIVES = (
     "libedge_foundation.a",
@@ -175,6 +177,7 @@ def scan(root, build_dir=None):
         rel = os.path.relpath(path, root).replace(os.sep, "/")
         _scan_foundation_cmake(path, rel, raw)
     cmake_globs = (
+        os.path.join(root, "modules", "*", "CMakeLists.txt"),
         os.path.join(root, "components", "*", "CMakeLists.txt"),
         os.path.join(root, "infra", "**", "CMakeLists.txt"),
         os.path.join(root, "domain", "**", "CMakeLists.txt"),

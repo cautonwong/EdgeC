@@ -99,7 +99,7 @@ static void on_heartbeat_timer(uv_timer_t *handle) {
 _Static_assert(sizeof(struct edge_agent_s) <= sizeof(edge_agent_storage_t),
                "edge_agent_storage_t is too small for struct edge_agent_s");
 
-static edge_agent_storage_t g_default_agent_storage;
+extern edge_agent_storage_t g_default_agent_storage;
 
 edge_agent_t *edge_agent_create_in(edge_agent_storage_t *storage, edge_agent_config_t cfg) {
     if (!storage) return NULL;

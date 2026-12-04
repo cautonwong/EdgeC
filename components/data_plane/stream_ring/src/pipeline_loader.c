@@ -1,3 +1,4 @@
+#include "pipeline_loader_priv.h"
 #include <cjson/cJSON.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -33,13 +34,6 @@ static double get_cfg_double(cJSON *json, const char *key, pipeline_loader_ctx_t
     }
     return def_val;
 }
-
-#define MAX_CUSTOM_STAGE_FACTORIES 32
-static struct {
-    char type_name[32];
-    stage_factory_create_fn factory_fn;
-} g_custom_stage_factories[MAX_CUSTOM_STAGE_FACTORIES];
-static size_t g_custom_stage_factory_count = 0;
 
 int stream_engine_register_stage_factory(const char *type_name, stage_factory_create_fn factory_fn) {
     if (!type_name || !factory_fn) return -1;
