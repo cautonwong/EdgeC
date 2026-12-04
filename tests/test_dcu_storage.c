@@ -4,7 +4,10 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 #include <uv.h>
 
 #include "dcu_router.h"
@@ -96,10 +99,113 @@ static void test_storage_freeze_rsd_query(void** state) {
     dcu_storage_destroy(&storage);
 }
 
+static int count_rows(sqlite3* db, const char* sql) {
+    sqlite3_stmt* stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    int rows = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1;
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+/* Retention removes old history; the latest-value snapshot is never touched. */
+static void test_storage_gc_retention(void** state) {
+    (void)state;
+    uv_loop_t* loop = uv_default_loop();
+    dcu_storage_t storage;
+    const char* path = "test_dcu_storage_retention.db";
+    unlink(path);
+    assert_int_equal(dcu_storage_init(&storage, loop, path), 0);
+
+    sqlite3_exec(storage.db,
+                 "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                 "VALUES(1,1,1.0,1,0),(2,2,2.0,1,0);"
+                 "INSERT INTO dcu_telemetry_latest(meter_address,oad,value,updated_at) "
+                 "VALUES('meter',1,9.0,1);",
+                 NULL, NULL, NULL);
+
+    dcu_storage_set_retention(&storage, 1, 0);
+    assert_int_equal(dcu_storage_gc(&storage), 1);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry WHERE timestamp < 100;"),
+                     0);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
+
+    dcu_storage_destroy(&storage);
+    unlink(path);
+}
+
+/* Quota GC trims history but keeps at least one row and the latest snapshot. */
+static uint64_t dcu_file_bytes(const char* path);
+
+static void test_storage_gc_quota_keeps_last_row(void** state) {
+    (void)state;
+    uv_loop_t* loop = uv_default_loop();
+    dcu_storage_t storage;
+    const char* path = "test_dcu_storage_quota.db";
+    unlink(path);
+    assert_int_equal(dcu_storage_init(&storage, loop, path), 0);
+    assert_int_equal(sqlite3_exec(storage.db,
+                                  "INSERT INTO dcu_telemetry_latest(meter_address,oad,value,"
+                                  "updated_at) VALUES('meter',1,9.0,1);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_exec(storage.db,
+                                  "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM "
+                                  "cnt WHERE x<60000) "
+                                  "INSERT INTO telemetry(timestamp,tag_id,value,device_id,quality) "
+                                  "SELECT x,1,1.0,1,0 FROM cnt;",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+
+    uint64_t before = dcu_file_bytes(path) + dcu_file_bytes("test_dcu_storage_quota.db-wal");
+    dcu_storage_set_retention(&storage, 0, 1);
+    assert_int_equal(dcu_storage_gc(&storage), 1);
+    uint64_t after = dcu_file_bytes(path) + dcu_file_bytes("test_dcu_storage_quota.db-wal");
+    assert_true(after < before);
+    int rows = count_rows(storage.db, "SELECT count(*) FROM telemetry;");
+    assert_true(rows >= 1);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
+
+    dcu_storage_destroy(&storage);
+    unlink(path);
+    unlink("test_dcu_storage_quota.db-wal");
+}
+
+static uint64_t dcu_file_bytes(const char* path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? (uint64_t)st.st_size : 0;
+}
+
+/* Existing DBs created before the pragma must be VACUUMed once. */
+static void test_storage_existing_db_enables_auto_vacuum(void** state) {
+    (void)state;
+    uv_loop_t* loop = uv_default_loop();
+    dcu_storage_t storage;
+    const char* path = "test_dcu_storage_existing.db";
+    unlink(path);
+    sqlite3* raw = NULL;
+    assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(raw, "CREATE TABLE seed(x); INSERT INTO seed VALUES(1);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    sqlite3_close(raw);
+    assert_int_equal(dcu_storage_init(&storage, loop, path), 0);
+    sqlite3_stmt* stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(storage.db, "PRAGMA auto_vacuum;", -1, &stmt, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 2);
+    sqlite3_finalize(stmt);
+    dcu_storage_destroy(&storage);
+    unlink(path);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_storage_buffering),
         cmocka_unit_test(test_storage_freeze_rsd_query),
+        cmocka_unit_test(test_storage_gc_retention),
+        cmocka_unit_test(test_storage_gc_quota_keeps_last_row),
+        cmocka_unit_test(test_storage_existing_db_enables_auto_vacuum),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -1,0 +1,33 @@
+[Unit]
+Description=EdgeC DCU data concentrator
+Documentation=file:///usr/share/doc/edgec/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=edge-dcu
+Group=edgec
+SupplementaryGroups=dialout edgec
+ExecStart=/usr/bin/dcu --config /etc/edgec/dcu.json
+Environment=EDGEC_DATA_DIR=/var/lib/edgec
+StateDirectory=edgec
+StateDirectoryMode=0775
+RuntimeDirectory=edgec
+RuntimeDirectoryMode=0775
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/var/lib/edgec
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=512M
+CPUQuota=80%
+LimitNOFILE=4096
+WatchdogSec=15s
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

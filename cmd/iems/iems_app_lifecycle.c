@@ -190,6 +190,11 @@ void iems_app_destroy(iems_app_t *app) {
 
     if (app->poll_initialized) iems_poll_scheduler_stop(&app->poll);
     iems_health_monitor_stop(&app->health);
+    /* Ordered shutdown: polling stopped, so flush the pending batch and WAL
+     * before the management UDS below stops accepting new work. */
+    if (app->db_service && sqlite_svc_flush_sync(app->db_service) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS destroy: SQLite flush failed; close still proceeds");
+    }
 
     // timer_monitor 的 uv_init 在 iems_app_start 里;
     // 启动前就调用 destroy 时(组合根在 connect 失败后退场)不能 uv_close 未初始化的 handle。

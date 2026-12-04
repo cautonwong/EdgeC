@@ -56,45 +56,141 @@ struct sqlite_svc_s {
 // --- 存储空间审计 (Task 8) ---
 #include <sys/stat.h>
 
-static void _on_storage_gc(uv_timer_t *handle) {
-    sqlite_svc_t *svc = (sqlite_svc_t *)handle->data;
-    if (svc->config.max_db_size_mb == 0) return;
-
-    struct stat st;
-    if (stat(svc->config.db_path, &st) == 0) {
-        uint64_t size_mb = (uint64_t)st.st_size / (1024 * 1024);
-        if (size_mb > svc->config.max_db_size_mb) {
-            LOG_WARN(LOG_CAT_CORE, "DB: Size %lu MB exceeds limit %u MB. Triggering GC...",
-                     (unsigned long)size_mb, svc->config.max_db_size_mb);
-
-            if (svc->config.strategy == STRATEGY_SHARDING) {
-                // [AET-2.2] 分表策略：删除最旧的一张表 (telemetry_YYYYMM)
-                sqlite3_stmt *stmt;
-                const char *sql =
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE "
-                    "'telemetry_%%' ORDER BY name ASC LIMIT 1;";
-                if (sqlite3_prepare_v2(svc->db, sql, -1, &stmt, NULL) == SQLITE_OK) {
-                    if (sqlite3_step(stmt) == SQLITE_ROW) {
-                        const char *old_table = (const char *)sqlite3_column_text(stmt, 0);
-                        char drop_sql[128];
-                        snprintf(drop_sql, sizeof(drop_sql), "DROP TABLE %s;", old_table);
-                        sqlite3_exec(svc->db, drop_sql, NULL, NULL, NULL);
-                        LOG_INFO(LOG_CAT_CORE, "DB GC: Dropped oldest shard %s", old_table);
-                    }
-                    sqlite3_finalize(stmt);
-                }
-            } else {
-                // 简单策略：删除最早的 10% 数据
-                sqlite3_exec(
-                    svc->db,
-                    "DELETE FROM telemetry WHERE ts < (SELECT MIN(ts) + (MAX(ts)-MIN(ts))/10 "
-                    "FROM telemetry);",
-                    NULL, NULL, NULL);
-            }
-            // 释放空间
-            sqlite3_exec(svc->db, "PRAGMA incremental_vacuum;", NULL, NULL, NULL);
-        }
+/* Setting the pragma on an existing DB changes nothing without a one-time
+ * VACUUM; without this, GC deletes rows but never reclaims the file. */
+static void _ensure_auto_vacuum(sqlite3 *db) {
+    if (sqlite3_exec(db, "PRAGMA auto_vacuum=INCREMENTAL;", NULL, NULL, NULL) != SQLITE_OK) {
+        LOG_WARN(LOG_CAT_CORE, "DB: cannot set auto_vacuum: %s", sqlite3_errmsg(db));
+        return;
     }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, "PRAGMA auto_vacuum;", -1, &stmt, NULL) != SQLITE_OK) return;
+    int mode = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1;
+    sqlite3_finalize(stmt);
+    if (mode == 2) return;
+    if (sqlite3_exec(db, "VACUUM;", NULL, NULL, NULL) == SQLITE_OK) {
+        LOG_INFO(LOG_CAT_CORE, "DB: enabled incremental auto_vacuum (one-time VACUUM)");
+    } else {
+        LOG_WARN(LOG_CAT_CORE, "DB: auto_vacuum VACUUM failed: %s", sqlite3_errmsg(db));
+    }
+}
+
+static uint64_t _file_bytes(const char *path) {
+    struct stat st;
+    return path && stat(path, &st) == 0 ? (uint64_t)st.st_size : 0;
+}
+
+/* Quota covers the main DB and the WAL sidecar: a WAL that never checkpoints
+ * is exactly how the old check missed a full disk. */
+static uint64_t _db_total_bytes(const char *db_path) {
+    size_t len = strlen(db_path);
+    char *wal = malloc(len + 5);
+    if (!wal) return _file_bytes(db_path);
+    snprintf(wal, len + 5, "%s-wal", db_path);
+    uint64_t total = _file_bytes(db_path) + _file_bytes(wal);
+    free(wal);
+    return total;
+}
+
+static int _drop_oldest_shard(sqlite_svc_t *svc) {
+    sqlite3_stmt *stmt = NULL;
+    const char *sql =
+        "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'telemetry_[0-9]*' "
+        "ORDER BY name ASC;";
+    int rc = sqlite3_prepare_v2(svc->db, sql, -1, &stmt, NULL);
+    if (rc != SQLITE_OK) {
+        LOG_ERROR(LOG_CAT_CORE, "DB GC: shard list failed: %s", sqlite3_errmsg(svc->db));
+        return -1;
+    }
+    char names[256][64];
+    size_t count = 0;
+    while (sqlite3_step(stmt) == SQLITE_ROW && count < 256) {
+        const char *name = (const char *)sqlite3_column_text(stmt, 0);
+        if (!name) continue;
+        snprintf(names[count], sizeof(names[count]), "%s", name);
+        count++;
+    }
+    sqlite3_finalize(stmt);
+    if (count <= 1) {
+        LOG_WARN(LOG_CAT_CORE, "DB GC: refusing to drop the sole telemetry shard (%.2f MiB)",
+                 (double)_db_total_bytes(svc->config.db_path) / (1024.0 * 1024.0));
+        return 0;
+    }
+    const char *victim = NULL;
+    for (size_t i = 0; i < count; i++) {
+        if (svc->current_shard[0] && strcmp(names[i], svc->current_shard) == 0) continue;
+        victim = names[i];
+        break;
+    }
+    if (!victim) return 0;
+    char *drop_sql = sqlite3_mprintf("DROP TABLE \"%w\";", victim);
+    if (!drop_sql) return -1;
+    rc = sqlite3_exec(svc->db, drop_sql, NULL, NULL, NULL);
+    sqlite3_free(drop_sql);
+    if (rc != SQLITE_OK) {
+        LOG_ERROR(LOG_CAT_CORE, "DB GC: drop %s failed: %s", victim, sqlite3_errmsg(svc->db));
+        return -1;
+    }
+    LOG_INFO(LOG_CAT_CORE, "DB GC: dropped oldest shard %s", victim);
+    return 1;
+}
+
+static int _trim_telemetry_10pct(sqlite_svc_t *svc) {
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2(svc->db, "SELECT count(*) FROM telemetry;", -1, &stmt, NULL);
+    if (rc != SQLITE_OK) return -1;
+    sqlite3_int64 rows = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) rows = sqlite3_column_int64(stmt, 0);
+    sqlite3_finalize(stmt);
+    if (rows <= 1) return 0;
+    sqlite3_int64 batch = rows / 10;
+    if (batch < 1) batch = 1;
+    /* telemetry is WITHOUT ROWID: address the declared primary key. */
+    const char *sql = "DELETE FROM telemetry WHERE (wall_ts_us, tag_id) IN "
+                      "(SELECT wall_ts_us, tag_id FROM telemetry ORDER BY wall_ts_us ASC "
+                      "LIMIT ?);";
+    rc = sqlite3_prepare_v2(svc->db, sql, -1, &stmt, NULL);
+    if (rc != SQLITE_OK) return -1;
+    sqlite3_bind_int64(stmt, 1, batch);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        LOG_ERROR(LOG_CAT_CORE, "DB GC: telemetry trim failed: %s", sqlite3_errmsg(svc->db));
+        return -1;
+    }
+    LOG_INFO(LOG_CAT_CORE, "DB GC: trimmed %lld oldest telemetry row(s)",
+             (long long)batch);
+    return 1;
+}
+
+int sqlite_svc_gc_now(sqlite_svc_t *svc) {
+    if (!svc || !svc->db || !svc->config.db_path || svc->config.max_db_size_mb == 0) return 0;
+    uint64_t limit = (uint64_t)svc->config.max_db_size_mb * 1024ULL * 1024ULL;
+    uint64_t total = _db_total_bytes(svc->config.db_path);
+    if (total <= limit) return 0;
+
+    LOG_WARN(LOG_CAT_CORE, "DB: %.2f MiB (DB+WAL) exceeds limit %u MB; running GC",
+             (double)total / (1024.0 * 1024.0), svc->config.max_db_size_mb);
+    int cleaned = 0;
+    if (svc->config.strategy == STRATEGY_SHARDING) {
+        cleaned = _drop_oldest_shard(svc);
+    } else {
+        cleaned = _trim_telemetry_10pct(svc);
+    }
+    if (cleaned < 0) return -1;
+    /* Flush the WAL first; without this the main file never shrinks and the
+     * quota only sees the sidecar. */
+    (void)sqlite3_exec(svc->db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
+    int rc = sqlite3_exec(svc->db, "PRAGMA incremental_vacuum;", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) {
+        LOG_ERROR(LOG_CAT_CORE, "DB GC: incremental_vacuum failed: %s", sqlite3_errmsg(svc->db));
+        return -1;
+    }
+    return cleaned;
+}
+
+static void _on_storage_gc(uv_timer_t *handle) {
+    (void)sqlite_svc_gc_now((sqlite_svc_t *)handle->data);
 }
 
 // --- 1. 内部工具 ---
@@ -768,6 +864,7 @@ sqlite_svc_t *sqlite_svc_create_in(sqlite_svc_storage_t *storage, uv_loop_t *loo
         return NULL;
     }
     sqlite3_busy_timeout(svc->db, 5000);
+    _ensure_auto_vacuum(svc->db);
     if (_migrate_schema(svc) != 0) {
         sqlite3_close(svc->db);
         svc->db = NULL;
@@ -831,6 +928,7 @@ sqlite_svc_t *sqlite_svc_create_ex(uv_loop_t *loop, sqlite_config_t *cfg, int *o
         return NULL;
     }
     sqlite3_busy_timeout(svc->db, 5000);
+    _ensure_auto_vacuum(svc->db);
     int migrate_rc = _migrate_schema(svc);
     if (migrate_rc != 0) {
         sqlite3_close(svc->db);

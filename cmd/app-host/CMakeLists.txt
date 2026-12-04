@@ -6,7 +6,7 @@ add_executable(app-host
 )
 
 target_include_directories(app-host PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
-target_link_libraries(app-host PRIVATE iwasm::vmlib)
+target_link_libraries(app-host PRIVATE iwasm::vmlib edge_common_interface)
 
 install(TARGETS app-host
         DESTINATION libexec/edgeos

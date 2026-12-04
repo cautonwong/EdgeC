@@ -1194,8 +1194,20 @@ static void test_host_ports_authz_loop_measure(void **state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
+static void test_host_now_ms_is_monotonic_not_wall_clock(void **state) {
+    (void)state;
+    uint64_t first = iems_app_host_now_ms();
+    usleep(2000);
+    uint64_t second = iems_app_host_now_ms();
+    assert_true(second >= first);
+    /* Independent expectation: CLOCK_MONOTONIC is uptime, far below the
+     * 2001-09-09 epoch-ms value. A time(NULL)*1000 regression lands above it. */
+    assert_true(first < 1000000000000ULL);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_host_now_ms_is_monotonic_not_wall_clock),
         cmocka_unit_test(test_host_quota_denies_the_33rd),
         cmocka_unit_test(test_two_apps_fill_hub_then_third_denied),
         cmocka_unit_test(test_host_ports_old_name_resolution),

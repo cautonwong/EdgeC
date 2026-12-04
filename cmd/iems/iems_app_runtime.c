@@ -5,6 +5,7 @@
 
 #include "iems_app_runtime.h"
 
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,7 @@ typedef struct {
     char wasm_path[256];
     uv_process_t process;
     pid_t launcher_pid;
+    int launcher_ctl; /**< launcher control fd; close to terminate the app */
     app_host_server_t *server;
     iems_app_host_ctx_t ports_ctx;
     app_host_ports_t ports;
@@ -65,6 +67,8 @@ struct iems_app_runtime_s {
     int sigchld_active;
     uv_signal_t sigchld;
     uv_timer_t stop_timer;
+    uv_timer_t launcher_watch;
+    int launcher_watch_active;
     uint64_t destroy_deadline_ms; /**< only meaningful while destroy drains children */
     uint64_t will_stop_sent;
     uint64_t will_stop_acked;
@@ -120,14 +124,33 @@ static void finish_app(iems_app_runtime_t *rt, app_runtime_t *app, int64_t exit_
     }
 }
 
+static void on_launcher_watch(uv_timer_t *timer) {
+    iems_app_runtime_t *rt = (iems_app_runtime_t *)timer->data;
+    if (!rt) return;
+    for (int i = 0; i < IEMS_APP_RUNTIME_MAX; i++) {
+        app_runtime_t *app = rt->apps[i];
+        if (!app || app->launcher_ctl < 0) continue;
+        launch_result_t result = {.pid = app->launcher_pid, .control_fd = app->launcher_ctl};
+        launch_exit_t notice;
+        int rc = edge_launcher_wait(&result, 0, &notice);
+        if (rc == 1) continue;
+        int64_t exit_status = rc == 0 ? notice.exit_status : -1;
+        int term_signal = rc == 0 ? notice.term_signal : 0;
+        edge_launcher_release(&result);
+        app->launcher_ctl = -1;
+        app->launcher_pid = 0;
+        finish_app(rt, app, exit_status, term_signal, 0);
+    }
+}
+
 static void on_process_exit(uv_process_t *process, int64_t exit_status, int term_signal) {
     app_runtime_t *app = (app_runtime_t *)process->data;
     finish_app(app->owner, app, exit_status, term_signal, 1);
 }
 
-/* A launcher-spawned app-host is a fork of this process, not a libuv handle.
- * libuv may reap it first while dispatching its own children; ECHILD means the
- * app is gone too and no exit status is left to read. */
+/* A launcher-spawned app-host is a child of the launcher service, not of this
+ * process. The launcher sends SIGCHLD to us when it has reaped the child and
+ * posted the exit notice on the control fd; waitpid would only say ECHILD. */
 static void on_sigchld(uv_signal_t *handle, int signum) {
     (void)signum;
     iems_app_runtime_t *rt = (iems_app_runtime_t *)handle->data;
@@ -135,15 +158,21 @@ static void on_sigchld(uv_signal_t *handle, int signum) {
     for (int i = 0; i < IEMS_APP_RUNTIME_MAX; i++) {
         app_runtime_t *app = rt->apps[i];
         if (!app || app->launcher_pid <= 0) continue;
-        int status = 0;
-        pid_t got = waitpid(app->launcher_pid, &status, WNOHANG);
-        if (got == 0) continue;
-        int64_t exit_status = 0;
-        int term_signal = 0;
-        if (got == app->launcher_pid) {
-            if (WIFEXITED(status)) exit_status = WEXITSTATUS(status);
-            if (WIFSIGNALED(status)) term_signal = WTERMSIG(status);
+        if (app->launcher_ctl < 0) {
+            /* Launcher path without a control fd: fall back to ownership check. */
+            if (kill(app->launcher_pid, 0) == 0 || errno != ESRCH) continue;
+            app->launcher_pid = 0;
+            finish_app(rt, app, -1, 0, 0);
+            continue;
         }
+        launch_result_t result = {.pid = app->launcher_pid, .control_fd = app->launcher_ctl};
+        launch_exit_t notice;
+        int rc = edge_launcher_wait(&result, 0, &notice);
+        if (rc == 1) continue;
+        int64_t exit_status = rc == 0 ? notice.exit_status : -1;
+        int term_signal = rc == 0 ? notice.term_signal : 0;
+        edge_launcher_release(&result);
+        app->launcher_ctl = -1;
         app->launcher_pid = 0;
         finish_app(rt, app, exit_status, term_signal, 0);
     }
@@ -181,6 +210,13 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop, const iems_app_runt
             return NULL;
         }
         rt->sigchld_active = 1;
+        /* A killed/restarted launcher sends no SIGCHLD; the control fd EOF is
+         * the only death signal, so poll it from the main loop. */
+        if (uv_timer_init(loop, &rt->launcher_watch) == 0) {
+            rt->launcher_watch.data = rt;
+            uv_timer_start(&rt->launcher_watch, on_launcher_watch, 2000, 2000);
+            rt->launcher_watch_active = 1;
+        }
     }
     if (uv_timer_init(loop, &rt->stop_timer) != 0) {
         free(rt);
@@ -193,7 +229,13 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop, const iems_app_runt
 static void stop_terminate(app_runtime_t *app) {
     if (app->state == APP_RUNTIME_STOPPED) return;
     app->state = APP_RUNTIME_STOPPED;
-    if (app->launcher_pid > 0) {
+    if (app->launcher_ctl >= 0) {
+        /* Closing the lifetime token makes the launcher SIGTERM/SIGKILL it;
+         * the product cannot signal an app running under another UID. */
+        launch_result_t result = {.pid = app->launcher_pid, .control_fd = app->launcher_ctl};
+        edge_launcher_release(&result);
+        app->launcher_ctl = -1;
+    } else if (app->launcher_pid > 0) {
         kill(app->launcher_pid, SIGTERM);
     } else {
         uv_process_kill(&app->process, SIGTERM);
@@ -462,6 +504,7 @@ static int start_via_launcher(iems_app_runtime_t *rt, app_runtime_t *app, int ab
                  app->app_id);
     }
     app->launcher_pid = (pid_t)result.pid;
+    app->launcher_ctl = result.control_fd;
     return 0;
 }
 
@@ -499,6 +542,7 @@ int iems_app_runtime_start_ex(iems_app_runtime_t *rt, const char *app_id, const 
         return -1;
     }
     app->owner = rt;
+    app->launcher_ctl = -1;
     snprintf(app->app_id, sizeof(app->app_id), "%s", app_id);
     snprintf(app->wasm_path, sizeof(app->wasm_path), "%s", wasm_path);
     app->ports_ctx = (iems_app_host_ctx_t){
@@ -608,7 +652,12 @@ static void on_destroy_kill_timer(uv_timer_t *timer) {
     for (int i = 0; i < IEMS_APP_RUNTIME_MAX; i++) {
         app_runtime_t *app = rt->apps[i];
         if (!app) continue;
-        if (app->launcher_pid > 0) {
+        if (app->launcher_ctl >= 0) {
+            launch_result_t result = {.pid = app->launcher_pid,
+                                      .control_fd = app->launcher_ctl};
+            edge_launcher_release(&result);
+            app->launcher_ctl = -1;
+        } else if (app->launcher_pid > 0) {
             kill(app->launcher_pid, SIGKILL);
         } else {
             uv_process_kill(&app->process, SIGKILL);
@@ -650,6 +699,11 @@ void iems_app_runtime_destroy(iems_app_runtime_t *rt) {
     }
     uv_timer_stop(&rt->stop_timer);
     uv_close((uv_handle_t *)&rt->stop_timer, NULL);
+    if (rt->launcher_watch_active) {
+        uv_timer_stop(&rt->launcher_watch);
+        uv_close((uv_handle_t *)&rt->launcher_watch, NULL);
+        rt->launcher_watch_active = 0;
+    }
     if (rt->sigchld_active) {
         uv_signal_stop(&rt->sigchld);
         uv_close((uv_handle_t *)&rt->sigchld, NULL);

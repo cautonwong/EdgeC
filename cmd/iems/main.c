@@ -10,32 +10,62 @@
 #include <curl/curl.h>
 #include "thread_port_uv.h"
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <uv.h>
 
 #include "edge_license.h"
 #include "edge_log_zlog.h"
+#include "edge_product_config.h"
+#include "edge_sd_notify.h"
 #include "iems_app.h"
 
 static iems_app_t* g_app = NULL;
+static uv_timer_t g_watchdog;
 
 static void on_signal_exit(uv_signal_t* handle, int signum) {
     (void)signum;
+    fprintf(stderr, "IEMS: received termination signal, stopping event loop\n");
     uv_stop(handle->loop);
+}
+
+/* Watchdog ticks from the main loop. A background thread would prove the
+ * wrong thread alive. */
+static void on_watchdog(uv_timer_t* timer) {
+    (void)timer;
+    (void)edge_sd_notify_watchdog();
 }
 
 int main(int argc, char* argv[]) {
     // stdout 接管道时默认块缓冲:PHYSICS-SUCCESS 这类裸 printf 会压到下一次 flush 才落盘,读日志的用例等不到。整行写完即刷。
     setvbuf(stdout, NULL, _IOLBF, 0);
     edge_thread_port_install_uv();
+
+    /* D-09: honour --config <path> and fail closed on a bad schema. */
+    edge_product_config_t file_cfg;
+    memset(&file_cfg, 0, sizeof(file_cfg));
+    const char* config_path = NULL;
+    char config_reason[EDGE_PRODUCT_CONFIG_REASON_MAX];
+    if (edge_product_config_parse_cli(argc, argv, &config_path, config_reason,
+                                      sizeof(config_reason)) != 0) {
+        fprintf(stderr, "FATAL: %s\n", config_reason);
+        return -1;
+    }
+    if (config_path &&
+        edge_product_config_load(config_path, &file_cfg, config_reason,
+                                 sizeof(config_reason)) != 0) {
+        fprintf(stderr, "FATAL: config %s: %s\n", config_path, config_reason);
+        return -1;
+    }
+
     /* Decision A3: composition root binds the concrete zlog sink; unset
      * EDGEC_LOG_CONF keeps the built-in fallback. */
     edge_log_t *logger = edge_log_create();
-    edge_log_zlog_bind(logger, getenv("EDGEC_LOG_CONF"), false);
+    const char* log_conf = edge_product_config_or_env(file_cfg.log_conf, "EDGEC_LOG_CONF");
+    edge_log_zlog_bind(logger, log_conf, false);
     signal(SIGPIPE, SIG_IGN);  // 应用进程崩溃后写 IPC 不得打死网关
-    (void)argc;
-    (void)argv;
 
     // 1. SDK Tiering & License Engine
     const char* lic_key = getenv("EDGEC_LICENSE_KEY");
@@ -56,9 +86,9 @@ int main(int argc, char* argv[]) {
 
     // 3. 配置组装与 Assembler 装配
     // socket 路径也在这里读一次,往下当参数传(深层模块不许 getenv)
-    const char* north_sock = getenv("IEMS_NORTH_SOCK");
+    const char* north_sock = edge_product_config_or_env(file_cfg.north_sock, "IEMS_NORTH_SOCK");
     if (north_sock && !north_sock[0]) north_sock = NULL;  // 空串当没设,别把空路径传下去
-    const char* ui_sock = getenv("IEMS_UI_SOCK");
+    const char* ui_sock = edge_product_config_or_env(file_cfg.ui_sock, "IEMS_UI_SOCK");
     if (ui_sock && !ui_sock[0]) ui_sock = NULL;
     // EDGE_REST_LEGACY_UPLOAD=1 仅在迁移期重开旧上传入口（UDS 管理面）。
     const char* rest_legacy = getenv("EDGE_REST_LEGACY_UPLOAD");
@@ -74,16 +104,16 @@ int main(int argc, char* argv[]) {
         return -1;
     }
     iems_app_config_t cfg = {
-        .db_path = getenv("EDGE_DB_PATH"),
-        .shm_name = getenv("EDGE_SHM_NAME"),
-        .wal_path = getenv("EDGE_WAL_PATH"),
-        .snap_path = getenv("EDGE_SNAP_PATH"),
-        .mqtt_url = getenv("MQTT_BROKER"),
+        .db_path = edge_product_config_or_env(file_cfg.db_path, "EDGE_DB_PATH"),
+        .shm_name = edge_product_config_or_env(file_cfg.shm_name, "EDGE_SHM_NAME"),
+        .wal_path = edge_product_config_or_env(file_cfg.wal_path, "EDGE_WAL_PATH"),
+        .snap_path = edge_product_config_or_env(file_cfg.snap_path, "EDGE_SNAP_PATH"),
+        .mqtt_url = edge_product_config_or_env(file_cfg.mqtt_broker, "MQTT_BROKER"),
         .rest_legacy_upload = rest_legacy && atoi(rest_legacy) != 0,
         .north_sock = north_sock,
         .ui_sock = ui_sock,
-        .config_dir = getenv("EDGE_CONFIG_DIR"),
-        .alarm_lang = getenv("IEMS_ALARM_LANG"),
+        .config_dir = edge_product_config_or_env(file_cfg.config_dir, "EDGE_CONFIG_DIR"),
+        .alarm_lang = edge_product_config_or_env(file_cfg.alarm_lang, "IEMS_ALARM_LANG"),
         .shadow_mode = shadow_mode,
         .rest_raw_io_enabled = rest_raw_io_enabled
     };
@@ -117,10 +147,16 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    // 6. 运行事件循环
+    // 6. 组装完成才进入 READY;看门狗由主循环定时器喂
+    uv_timer_init(loop, &g_watchdog);
+    uv_timer_start(&g_watchdog, on_watchdog, 5000, 5000);
+    (void)edge_sd_notify_ready();
+
+    // 7. 运行事件循环
     iems_app_run(g_app);
 
-    // 7. 安全释放与清理
+    // 8. 有序关闭:停南向轮询 -> 刷 SQLite/WAL -> 关 UDS -> 退出 0
+    uv_timer_stop(&g_watchdog);
     iems_app_destroy(g_app);
     curl_global_cleanup();
     return 0;

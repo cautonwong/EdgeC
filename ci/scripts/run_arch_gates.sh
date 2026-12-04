@@ -83,6 +83,8 @@ if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
 fi
 
 python3 ci/scripts/check_build_freshness.py --root . --build "$BUILD_DIR"
+python3 ci/scripts/check_binary_hardening.py --build "$BUILD_DIR"
+python3 ci/scripts/check_systemd_units.py --root .
 python3 ci/scripts/check_plaintext_secrets.py --root .
 python3 ci/scripts/check_global_state_placement.py --root . --build "$BUILD_DIR"
 python3 ci/scripts/check_product_symbol_isolation.py --build "$BUILD_DIR"

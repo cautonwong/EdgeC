@@ -3,24 +3,24 @@
 
 /**
  * @file edge_launcher_port.h
- * @brief Privileged launcher port (T7): fixed app_id -> app-host path, sandbox
- *        setup in a short-lived helper, no supervisor.
+ * @brief Client protocol for the privileged edgeos-launcher service (W1-04).
  *
- * The caller (product process) never passes an executable path. The helper
- * derives `<EDGEC_APPS_ROOT>/<app_id>/app-host` (default apps root
- * /var/edgeos/apps) and re-validates it before exec. The helper checks the
- * socketpair peer's uid with SO_PEERCRED and only serves a root product process
- * (the product is the TCB; a setuid helper is still refused to non-root
- * callers). It applies setgid/setuid, no_new_privs, cgroup v2 limits, a
- * read-only root mount namespace, and an optional seccomp allowlist. It exits
- * into app-host with the same pid, so the product process remains the parent
- * and no supervisor exists.
+ * The launcher is a standalone root service on /run/edgeos/launcher.sock
+ * (mode 0660, group edge-launcher). A non-root product connects, is checked
+ * against an explicit UID allowlist with SO_PEERCRED, and sends a launch_spec_t
+ * plus up to EDGEC_LAUNCH_FD_MAX inherited fds over SCM_RIGHTS. The launcher
+ * verifies the installed .eapp signature, opens the fixed app-host path (root
+ * owned, no setuid), applies cgroup v2 + mount namespace + UID drop + seccomp,
+ * and fexecve()s app-host. The connection stays open as the app's lifetime
+ * token; closing it makes the launcher terminate the app.
  *
- * Environment (trusted, set by the product process):
- *   EDGEC_LAUNCHER_PATH  helper binary; default /usr/libexec/edgeos/edgeos-launcher
- *   EDGEC_APPS_ROOT      app package root; default /var/edgeos/apps
- *   EDGEC_CGROUP_ROOT    cgroup v2 root; default /sys/fs/cgroup
- *   EDGEC_LAUNCHER_REQUIRE_ISOLATION  0 disables fail-closed isolation; tests/dev only
+ * The daemon is configured by flags (systemd unit), not by the client:
+ *   --socket <path>       default /run/edgeos/launcher.sock
+ *   --peers-file <path>   default /etc/edgeos/launcher-peers.conf
+ *   --allowed-uid <uid>   repeatable, merged with the peers file
+ *   --pubkey <path>       default /etc/edgeos/launcher-ed25519.pub
+ *   --apps-root <path>    default /var/edgeos/apps
+ *   --cgroup-root <path>  default /sys/fs/cgroup
  */
 
 #include <stddef.h>
@@ -38,10 +38,16 @@ extern "C" {
 #define EDGEC_LAUNCH_ARG_BYTES_MAX 4096u
 #define EDGEC_LAUNCH_WIRE_MAX 65536u
 #define EDGEC_LAUNCH_FD_BASE 3
-#define EDGEC_LAUNCH_STATUS_FD 31
 
 #define EDGEC_LAUNCH_UID_MIN 20000u
 #define EDGEC_LAUNCH_UID_MAX 29999u
+
+#define EDGEC_LAUNCHER_SOCKET_DEFAULT "/run/edgeos/launcher.sock"
+#define EDGEC_LAUNCHER_PEERS_DEFAULT "/etc/edgeos/launcher-peers.conf"
+#define EDGEC_LAUNCHER_PUBKEY_DEFAULT "/etc/edgeos/launcher-ed25519.pub"
+
+#define EDGEC_LAUNCH_REPORT_MAGIC 0x454C4E43u
+#define EDGEC_LAUNCH_EXIT_MAGIC 0x454C4558u
 
 /** Negative codes; 0 is success. */
 typedef enum {
@@ -54,7 +60,8 @@ typedef enum {
     EDGEC_LAUNCH_ERR_SYSTEM = -6,
     EDGEC_LAUNCH_ERR_EXEC = -7,
     EDGEC_LAUNCH_ERR_TIMEOUT = -8,
-    EDGEC_LAUNCH_ERR_PROTOCOL = -9
+    EDGEC_LAUNCH_ERR_PROTOCOL = -9,
+    EDGEC_LAUNCH_ERR_SIGNATURE = -10
 } edge_launch_error_t;
 
 /** Bits reported when the target platform cannot honor a hardening step. */
@@ -72,11 +79,8 @@ typedef enum {
 } edge_launch_seccomp_t;
 
 /**
- * Launch request. Wire-stable: the client and helper exchange this struct
+ * Launch request. Wire-stable: the client and service exchange this struct
  * verbatim, so fields keep fixed widths and no pointers are stored here.
- * argv_count/env_count/fd_count describe arrays passed to
- * edge_launcher_spawn(): arguments (without argv[0]), "NAME=value" env entries,
- * and file descriptors to map to 3..3+fd_count-1 in app-host.
  */
 typedef struct {
     char app_id[EDGEC_LAUNCH_APP_ID_MAX];
@@ -91,20 +95,31 @@ typedef struct {
     uint32_t pids_max;
     uint32_t cpu_ms_per_sec; /**< 0 = no CPU quota */
     uint64_t mem_max_bytes;
-    uint32_t flags; /**< reserved, must be 0 */
+    uint32_t flags; /**< EDGEC_LAUNCH_FLAG_* */
     uint32_t reserved;
 } launch_spec_t;
 
+/** Spawn acknowledgement; control_fd stays open for the app's lifetime. */
 typedef struct {
     pid_t pid; /**< app-host pid; 0 on failure */
     int32_t error_code;
     uint32_t degraded; /**< EDGEC_LAUNCH_DEGRADED_* bits actually applied */
+    int control_fd;    /**< -1 on failure; close with edge_launcher_release() */
 } launch_result_t;
 
+/** Exit notice the launcher sends on the control fd before closing it. */
+typedef struct {
+    uint32_t magic; /**< EDGEC_LAUNCH_EXIT_MAGIC */
+    int32_t pid;
+    int32_t exit_status; /**< WEXITSTATUS, or -1 when the app died by signal */
+    int32_t term_signal; /**< WTERMSIG, or 0 */
+} launch_exit_t;
+
 /**
- * Spawn app-host through the privileged helper.
- * Returns 0 and fills result->pid on success; returns a negative
- * edge_launch_error_t on failure and fills result->error_code.
+ * Spawn app-host through the launcher service.
+ * Returns 0 and fills result on success; a negative edge_launch_error_t on
+ * failure with result->error_code set. On success the caller owns
+ * result->control_fd and must eventually call edge_launcher_release().
  */
 int edge_launcher_spawn(const launch_spec_t *spec,
                         const char *const args[],
@@ -112,7 +127,17 @@ int edge_launcher_spawn(const launch_spec_t *spec,
                         const int inherit_fds[],
                         launch_result_t *result);
 
-/** Pure validation of spec fields, shared by client and helper. */
+/**
+ * Wait up to timeout_ms for the app to exit. Returns 0 when an exit notice was
+ * consumed, 1 on timeout (still running), negative on protocol/IO error.
+ * The control fd is left open; release it with edge_launcher_release().
+ */
+int edge_launcher_wait(launch_result_t *result, int timeout_ms, launch_exit_t *out);
+
+/** Close the control fd. The launcher terminates the app when this happens. */
+void edge_launcher_release(launch_result_t *result);
+
+/** Pure validation of spec fields, shared by client and service. */
 int edge_launcher_validate_spec(const launch_spec_t *spec);
 
 /** Reject env entries that would load code into app-host (LD_*, PYTHON*, ...). */

@@ -1,0 +1,33 @@
+[Unit]
+Description=EdgeC IEMS energy management gateway
+Documentation=file:///usr/share/doc/edgec/README.md
+After=network-online.target edgeos-launcher.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=edge-iems
+Group=edgec
+SupplementaryGroups=dialout edge-launcher edgec
+ExecStart=/usr/bin/iems --config /etc/edgec/iems.json
+Environment=EDGEC_DATA_DIR=/var/lib/edgec
+StateDirectory=edgec
+StateDirectoryMode=0775
+RuntimeDirectory=edgec
+RuntimeDirectoryMode=0775
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/var/lib/edgec /var/edgeos/apps
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=768M
+CPUQuota=100%
+LimitNOFILE=4096
+WatchdogSec=15s
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

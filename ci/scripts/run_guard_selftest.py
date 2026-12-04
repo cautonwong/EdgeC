@@ -2561,6 +2561,18 @@ def main():
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_head_tree_completeness.py --selftest")
 
+    for selftest_script in ("check_binary_hardening.py", "check_systemd_units.py"):
+        rc, out, err = run_cmd([
+            sys.executable,
+            os.path.join(SCRIPTS_DIR, selftest_script),
+            "--selftest",
+        ])
+        if rc != 0:
+            print(f"❌ [LIVE_SELFTEST_FAIL] {selftest_script} rejected its own fixtures:\n"
+                  f"{out}{err}")
+            return 1
+        print(f"  ✅ [LIVE_SELFTEST_PASS] {selftest_script} --selftest")
+
     # AGENTS.md 点名的脚本必须存在：文档指向不存在的守卫时，规则等于没写。
     ledger_failures = check_live_ledgers()
     if ledger_failures:

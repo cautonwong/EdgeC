@@ -1,6 +1,8 @@
 # Shrink-only composition root line ledger.
 # 2026-12-04: cmd/dcu/main.c 243 -> 245; W1-03 single management plane (dcu_management.c boot/stop).
 # Format: <path>|<lines>
+# 2026-12-04: cmd/dcu/main.c 245 -> 277; W1-04 --config schema, sd_notify READY/WATCHDOG, ordered SIGTERM shutdown.
+# 2026-12-04: cmd/iems/main.c 131 -> 163; same W1-04 composition-root lifecycle wiring.
 # 2026-11-07: cmd/dcu/main.c 544 -> 380; north adapter extracted. Wiring adapter listed separately.
 # 2026-11-07: cmd/iems/iems_app.c 758 -> 446; poll scheduler, southbound bus and internal ADC adapters extracted.
 # 2026-11-07: cmd/dcu/main.c 380 -> 213; RS485 channels, pipelines and heartbeat extracted.
@@ -33,7 +35,7 @@ cmd/dcu/dcu_bus_adapter.c|43
 # stays the only place that names it.
 # 2026-12-04 W1-02c: point_store backing is allocated by the composition root
 # and injected into the node (caller-allocated placement constructor).
-cmd/dcu/main.c|245
+cmd/dcu/main.c|277
 # 2026-11-13: cmd/iems/iems_app.c 558 -> 559；参数服务改用调用方存储。
 # 2026-11-17: cmd/iems/iems_app.c 559 -> 560；升级恢复注入 authz store，用于 grant 快照回放。
 # 2026-11-18: cmd/iems/iems_app.c 560 -> 572；北向控制写按点位路由，注入 route_for_tag 端口。
@@ -72,7 +74,7 @@ cmd/dcu/main.c|245
 #   P5-04b tag 映射/运行时 UNCHECKED。assemble 保持 < 200 行（SRP 门禁）。
 # 2026-12-04 W1-02c: point_store backing allocation + _assemble_node helper;
 # latest-value port replaces the DataHub shadow in north/REST/stream wiring.
-cmd/iems/iems_app.c|636
+cmd/iems/iems_app.c|631
 cmd/iems/iems_north_listener.c|163
 # 2026-11-19: cmd/iems/iems_north_iec104.c 基线 203；IEC104 TCP 监听 + 从站 source ops 接线适配器。
 # 2026-11-22: cmd/iems/iems_north_iec104.c 203 -> 180；既有改动缩小了根，刷新基线（只降不升）。
@@ -89,7 +91,7 @@ cmd/iems/iems_southbound_adapter.c|216
 # 2026-11-27: cmd/iems/main.c 112 -> 125；IEMS_REST_RAW_IO 只认 "1" 的解析函数与 shadow/raw 接线（P1-08a）。
 # 2026-11-30: cmd/iems/main.c 125 -> 126；IEMS_ALARM_LANG 在组合根读一次传入（P5-04a-1）。
 # 2026-12-03 W1-01 Decision A3: composition root binds the zlog sink (+5).
-cmd/iems/main.c|131
+cmd/iems/main.c|163
 # 2026-11-16: 组合根忽略 SIGPIPE（+1 调用 +1 include），应用崩溃后的 IPC 写入不得打死网关。
 # 2026-11-21: DCU-D0-03 产品 stdout 行缓冲：所有产品组合根入口 setvbuf(_IOLBF)（mcp +1, nexus_lab +1）。
 # 2026-11-09: core service 不再持有北向管理器；产品组合根显式 start/stop 北向 (+4 DCU, +1 IEMS)。
@@ -140,4 +142,4 @@ modules/edge_north/src/northbound_mgr.c|679
 # 2026-11-19: cmd/iems/iems_app_manager_adapter.c 1470 -> 1474；未知 app_id 在排队前拒绝 (-ENOENT)，REST 报 not_found。
 # 2026-11-27: cmd/iems/iems_app_manager_adapter.c 1471 -> 1486；REST 写策略 control_write_denial 端口
 #   由组合根注入（P1-08a）。
-cmd/iems/iems_app_manager_adapter.c|1486
+cmd/iems/iems_app_manager_adapter.c|1483

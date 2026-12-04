@@ -161,6 +161,7 @@ def main():
             OMNIS_BUS_1_DEV=str(root / "vbus1.sock"),
             EDGEC_APP_HOST_PATH=str(app_host),
             EDGEC_LAUNCHER_PATH=str(launcher),
+            EDGEC_LAUNCHER="0",
             EDGEC_LAUNCHER_REQUIRE_ISOLATION="0",
             EDGEC_APPS_ROOT=str(root / "apps"),
             EDGEC_PACKAGE_KEYRING_FILE=str(root / "keyring"),

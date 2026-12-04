@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #include "edge_log.h"
@@ -20,6 +21,154 @@ static void _flush_timer_cb(uv_timer_t* timer) {
     }
 }
 
+/* Setting the pragma on an existing DB changes nothing without a one-time
+ * VACUUM; without this, GC deletes rows but never reclaims the file. */
+static void _ensure_auto_vacuum(sqlite3* db) {
+    if (sqlite3_exec(db, "PRAGMA auto_vacuum = INCREMENTAL;", NULL, NULL, NULL) != SQLITE_OK) {
+        LOG_WARN(LOG_CAT_SCHED, "DCU storage: cannot set auto_vacuum: %s", sqlite3_errmsg(db));
+        return;
+    }
+    sqlite3_stmt* stmt = NULL;
+    if (sqlite3_prepare_v2(db, "PRAGMA auto_vacuum;", -1, &stmt, NULL) != SQLITE_OK) return;
+    int mode = sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_int(stmt, 0) : -1;
+    sqlite3_finalize(stmt);
+    if (mode == 2) return;
+    if (sqlite3_exec(db, "VACUUM;", NULL, NULL, NULL) == SQLITE_OK) {
+        LOG_INFO(LOG_CAT_SCHED, "DCU storage: enabled incremental auto_vacuum (one-time VACUUM)");
+    } else {
+        LOG_WARN(LOG_CAT_SCHED, "DCU storage: auto_vacuum VACUUM failed: %s",
+                 sqlite3_errmsg(db));
+    }
+}
+
+static uint64_t _file_bytes(const char* path) {
+    struct stat st;
+    return path && stat(path, &st) == 0 ? (uint64_t)st.st_size : 0;
+}
+
+/* Quota is DB + WAL: an hourly checkpoint that never happens must not hide a
+ * full data partition. */
+static uint64_t _db_total_bytes(const char* db_path) {
+    size_t len = strlen(db_path);
+    char* wal = malloc(len + 5);
+    if (!wal) return _file_bytes(db_path);
+    snprintf(wal, len + 5, "%s-wal", db_path);
+    uint64_t total = _file_bytes(db_path) + _file_bytes(wal);
+    free(wal);
+    return total;
+}
+
+static int _delete_oldest_telemetry(dcu_storage_t* storage, int limit) {
+    sqlite3_stmt* count_stmt = NULL;
+    if (sqlite3_prepare_v2(storage->db, "SELECT count(*) FROM telemetry;", -1, &count_stmt, NULL) !=
+        SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_int64 rows = 0;
+    if (sqlite3_step(count_stmt) == SQLITE_ROW) rows = sqlite3_column_int64(count_stmt, 0);
+    sqlite3_finalize(count_stmt);
+    if (rows <= 1) return 0; /* the last row is the surviving history shard */
+    if ((sqlite3_int64)limit > rows - 1) limit = (int)(rows - 1);
+
+    sqlite3_stmt* stmt = NULL;
+    const char* sql = "DELETE FROM telemetry WHERE rowid IN "
+                      "(SELECT rowid FROM telemetry ORDER BY timestamp ASC LIMIT ?);";
+    if (sqlite3_prepare_v2(storage->db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_int(stmt, 1, limit);
+    int rc = sqlite3_step(stmt);
+    int changed = sqlite3_changes(storage->db);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? changed : -1;
+}
+
+int dcu_storage_gc(dcu_storage_t* storage) {
+    if (!storage || !storage->db) return -1;
+    (void)dcu_storage_flush(storage);
+    /* Move committed WAL pages into the main DB before measuring/deleting, or
+     * the quota sees only the WAL and vacuum cannot reclaim the main file. */
+    (void)sqlite3_exec(storage->db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
+    int cleaned = 0;
+    const char* db_path = sqlite3_db_filename(storage->db, "main");
+
+    if (storage->retention_days > 0) {
+        sqlite3_stmt* stmt = NULL;
+        const char* sql = "DELETE FROM telemetry WHERE timestamp < ?;";
+        if (sqlite3_prepare_v2(storage->db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+        sqlite3_int64 cutoff =
+            (sqlite3_int64)time(NULL) - (sqlite3_int64)storage->retention_days * 86400;
+        sqlite3_bind_int64(stmt, 1, cutoff);
+        int rc = sqlite3_step(stmt);
+        int changed = sqlite3_changes(storage->db);
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE) return -1;
+        if (changed > 0) {
+            cleaned = 1;
+            LOG_INFO(LOG_CAT_SCHED, "DCU storage GC: retention removed %d row(s)", changed);
+        }
+    }
+
+    if (storage->quota_mb > 0 && db_path && db_path[0]) {
+        uint64_t limit = (uint64_t)storage->quota_mb * 1024ULL * 1024ULL;
+        uint64_t last_total = 0;
+        int stagnant = 0;
+        int vacuum_tried = 0;
+        for (int round = 0; round < 64; round++) {
+            uint64_t total = _db_total_bytes(db_path);
+            if (total <= limit) break;
+            /* Do not delete the whole history when the file refuses to shrink.
+             * incremental_vacuum only truncates trailing free pages, so compact
+             * once before giving up. */
+            if (last_total != 0 && total >= last_total) {
+                if (++stagnant >= 2) {
+                    if (!vacuum_tried) {
+                        vacuum_tried = 1;
+                        if (sqlite3_exec(storage->db, "VACUUM;", NULL, NULL, NULL) ==
+                            SQLITE_OK) {
+                            uint64_t compacted = _db_total_bytes(db_path);
+                            if (compacted < total) {
+                                last_total = compacted;
+                                stagnant = 0;
+                                continue;
+                            }
+                        }
+                    }
+                    LOG_WARN(LOG_CAT_SCHED,
+                             "DCU storage GC: quota unreclaimable at %llu bytes; keep remaining history",
+                             (unsigned long long)total);
+                    break;
+                }
+            } else {
+                stagnant = 0;
+            }
+            last_total = total;
+            int deleted = _delete_oldest_telemetry(storage, 1000);
+            if (deleted < 0) return -1;
+            if (deleted == 0) break; /* table empty: nothing more this GC may remove */
+            cleaned = 1;
+            (void)sqlite3_exec(storage->db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
+            if (sqlite3_exec(storage->db, "PRAGMA incremental_vacuum;", NULL, NULL, NULL) !=
+                SQLITE_OK) {
+                LOG_WARN(LOG_CAT_SCHED, "DCU storage GC: incremental_vacuum failed: %s",
+                         sqlite3_errmsg(storage->db));
+                break;
+            }
+        }
+    }
+    return cleaned;
+}
+
+static void _gc_timer_cb(uv_timer_t* timer) {
+    dcu_storage_t* storage = (dcu_storage_t*)timer->data;
+    if (storage) (void)dcu_storage_gc(storage);
+}
+
+void dcu_storage_set_retention(dcu_storage_t* storage, uint32_t retention_days,
+                               uint32_t quota_mb) {
+    if (!storage) return;
+    storage->retention_days = retention_days;
+    storage->quota_mb = quota_mb;
+}
+
 /**
  * @brief 初始化 SQLite 数据库与事务合并存储服务 (单线程模型 - 绝无死锁)
  *
@@ -33,6 +182,9 @@ int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_pat
     storage->loop = loop;
     storage->cache_count = 0;
     memset(storage->cache, 0, sizeof(storage->cache));
+    storage->gc_timer_active = false;
+    storage->retention_days = 30;
+    storage->quota_mb = 1024;
     uv_mutex_init(&storage->lock);
 
     // 1. 直接打开 SQLite
@@ -44,7 +196,8 @@ int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_pat
     // 开启 5 秒繁忙重试窗口
     sqlite3_busy_timeout(storage->db, 5000);
 
-    // 3. 【生产级寿命保护】开启 WAL 日志模式
+    // 3. auto_vacuum 必须先于 WAL 与建表；已有库由一次性 VACUUM 生效
+    _ensure_auto_vacuum(storage->db);
     sqlite3_exec(storage->db, "PRAGMA journal_mode = WAL;", NULL, NULL, NULL);
     sqlite3_exec(storage->db, "PRAGMA synchronous = NORMAL;", NULL, NULL, NULL);
 
@@ -84,6 +237,11 @@ int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_pat
     storage->flush_timer.data = storage;
     uv_timer_start(&storage->flush_timer, _flush_timer_cb, 10000, 10000);
     storage->timer_active = true;
+
+    uv_timer_init(loop, &storage->gc_timer);
+    storage->gc_timer.data = storage;
+    uv_timer_start(&storage->gc_timer, _gc_timer_cb, 60000, 60000);
+    storage->gc_timer_active = true;
 
     // [Optimization] 预编译冻结语句
     const char* freeze_sql =
@@ -428,6 +586,13 @@ void dcu_storage_destroy(dcu_storage_t* storage) {
             uv_close((uv_handle_t*)&storage->flush_timer, NULL);
         }
         storage->timer_active = false;
+    }
+    if (storage->gc_timer_active) {
+        uv_timer_stop(&storage->gc_timer);
+        if (!uv_is_closing((uv_handle_t*)&storage->gc_timer)) {
+            uv_close((uv_handle_t*)&storage->gc_timer, NULL);
+        }
+        storage->gc_timer_active = false;
     }
     dcu_storage_flush(storage);
     uv_mutex_destroy(&storage->lock);
