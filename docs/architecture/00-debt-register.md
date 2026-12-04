@@ -18,7 +18,7 @@
 | D-33 | 【决策已定 2026-11-30】应用平台半成品，目标产品为 DCU 与 IEMS 双产品 | 投入方向已定（双产品）；实现（注册表事务、ABI、双产品接线）待推进 |
 | D-44 | 产品域部分未接线或演示态 | 质量证据覆盖的是产品不运行的代码 |
 | D-07 | 死目标与演示物进入交付 | 交付面与构建时间被无价值代码占用 |
-| D-05 | 测点映射两套加 `idx = tag_id` 回退 | 静默槽位冲突，数据面错误难定位 |
+| D-05 | 【已修复 2026-12-04，W1-02c】测点映射统一到进程内 point_store；未映射 tag 显式失败，回退路径不存在 | 映射错误不再变成静默槽位冲突 |
 | D-18 | 【已修 2026-12-01】DCU 控制帧绕过驱动与响应校验 | 控制走 `CMD_ACTION_CONTROL` + `req_prepare_control`；9C/DC 校验在 645 驱动；`raw_io` 退出控制路径 |
 | D-20 | 【已修 2026-11-30】从站写 ACL 恒真 | 引擎改为纯传输；逐点授权在 698 Class 20 ACL/产品 accept 口 |
 | D-38 | 文档与代码多处计数和路径漂移 | 每个新人都先学到错的事实 |
@@ -39,7 +39,7 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-05 | high | 两套测点映射（OAD 哈希、密集）；`map_fn` 回退 `idx = tag_id`；单位与缩放三处来源；tag 唯一性检查空跑（两个空跑脚本已在 W1-02a 删除，不存在） | `cmd/dcu/dcu_router.c:14-37`；`cmd/iems/iems_driver_adapter.c:425-432`；`datahub_shm.c:284-289`；`tools/check_contract_collisions.py:31`；`scripts/check_tag_consistency.sh:22-73` | 槽位冲突静默；量纲错误难发现 |
+| D-05 | high | 【已修复 2026-12-04，W1-02c】两套测点映射仍存在（产品各有 `map_fn`），但都映射到进程内 point_store，未映射显式返回 -ENOENT；单位与缩放三处来源仍在；两个空跑脚本已在 W1-02a 删除（不存在） | `cmd/dcu/dcu_router.c:14-37`；`cmd/iems/iems_driver_adapter.c:425-432`；`adapters/datahub_bridges/src/datahub_read_bridge.c`；`tools/check_contract_collisions.py`（不存在）；`scripts/check_tag_consistency.sh`（不存在） | 量纲错误仍难发现；槽位冲突静默已消除 |
 | D-43 | high | 【已修复 2026-12-01，DCU-D-43 merge `49c7a3ca`（code `d5e4fe11`，evidence `docs/evidence/DCU-D-43/`）】698 对象表、ACL、参数白名单三张表仍手写，但由 `tests/fixtures/dcu_698_table_counts.h` 声明头与 `ci/scripts/check_dcu_698_table_counts.py` 校验为同一真相（155/150/11） | `dcu_698_object_model.c:144`；`dcu_698_appconn.c:122`、`:232-236`；`dcu_698_param.h:24-30`；`tests/test_dcu_698_object_model.c:110`；`tests/test_dcu_698_appconn.c:41`；`docs/evidence/DCU-D-43/` | 改一处漏两处；审计口径不一致 |
 | D-44 | blocker | 产品域部分未接线或演示态：DCU 线损、负荷控制、电能质量等仅测试，4300、组与 F001 ACTION 已接线但标准一致性见 AUDIT-02..04；IEMS 策略只观察、`write_enable` 默认 false 且无产品调用者、BESS 聚合未接入、SOC 四处，observe-only 与 `write_enable=false` 是刻意 staging，缺陷是路径未闭合；W0-02 用 nm 确认产品二进制零 `edge_power`/`edge_battery` 符号并解除链接 | `cmd/dcu/dcu_topology_lineloss.c`；`cmd/iems/iems_app_lifecycle.c:45-71`；`cmd/iems/iems_node.c:35`、`:605`；`cmd/iems/iems_bess_aggregate.c:109` | 质量证据与真实产品行为脱节 |
 | D-45 | high | 两个组合根职责过重；`edge_bootstrap` 成第二个聚合器；产品复制链接列表 | `cmd/dcu/main.c:122-211`；`cmd/iems/iems_app.c:390-589`；`modules/edge_bootstrap/CMakeLists.txt:22-33`；`cmd/iems/CMakeLists.txt:149-166` | 产品隔离与二开 onboarding 受阻 |
@@ -49,13 +49,13 @@
 
 | 编号 | 严重度 | 问题 | 证据 | 影响 |
 |---|---|---|---|---|
-| D-10 | blocker | 【已修复 2026-11-30，PLAT-02 merge `b4ef3f63`】Go 读端对齐 C 写端 ABI 2：头 40 字节、generation 非零、段大小 `40+capacity*64`；`Attach` 按 `datahub_attach` 条件校验，坏头不回退 legacy；消费者容量改读段内值 | `go/pkg/shm/shm.go:15-16`、`:19-30`、`:85-160`；`modules/edge_core/include/datahub_shm.h:8-9`、`:17-29`；`datahub_shm.c:239-243`；commit `da00bdf8`（容量 `0e8d416d`）；验证：`cd go && go test -count=1 ./...`、真实 C 头文件跨语言正反例 | 残余：helper 未链接 libedge_core；长连接消费者需在段重建后重开 |
+| D-10 | blocker | 【已过时 2026-12-04，W1-02c】C 侧 POSIX 影子段已删除（`datahub_shm.h` 不存在），Go 对 C 共享内存的直接映射不再是值路径；W1-03 收口 Go 侧 `go/pkg/shm` | `go/pkg/shm/shm.go`；`modules/edge_core/src/datahub.c` | 跨语言 ABI 风险随影子表一起退出值路径 |
 | D-11 | high | 流写入经 worker 在主连接执行 SQL，可能加入主线程事务或忙等 5 秒；与单连接不变量文档冲突 | `sqlite_service.c:1133-1136`、`:1146-1162`；`standard_stages.c:209-235`；`app_points_sqlite.c:145`；`docs/design/SQLITE_SINGLE_CONNECTION.md:67-71` | 事件循环抖动；事务污染 |
 | D-12 | high | 【已修复 2026-12-03，W1-02a】MQTT DataHub 后端从未 connect，硬编码 broker，发送失败返回 0，绑定类型为 HYBRID；后端源码已删除，MQTT 只保留在 `modules/edge_north` | `modules/edge_infra/bus_mqtt/datahub_mqtt.c`（已删除，不存在） | 云端链路静默失败 |
 | D-13 | high | 【已修复 2026-12-03，W1-02a】BEST_EFFORT 路由器把多后端成功掩盖成一个 0；路由器已删除（不存在），未注册的后端回退 SHM 并由组合根记录一条显式告警 | `modules/edge_core/src/datahub_router.c`（已删除，不存在） | DDS 与 MQTT 故障被隐藏 |
-| D-14 | high | DataHub 未阻止 BATCH 指针进入跨进程共享内存 | `foundation/include/pipe_msg.h:65-68`；`datahub_shm.c:278-291`；`docs/design/BATCH_OWNERSHIP.md:18` | 跨进程无效指针，潜在 UAF |
+| D-14 | high | 【已修复 2026-12-04，W1-02c】跨进程环槽改为 POD-only `stream_event_t`，REF/BATCH 在编译期无法入环；`local_batch_t` 只在进程内管线使用 | `modules/edge_core/include/shmring.h`；`modules/edge_stream/include/stream_engine.h`；`docs/design/BATCH_OWNERSHIP.md:18` | 跨进程无效指针/潜在 UAF 已消除 |
 | D-15 | high | DB GC 可能删掉唯一分片表；`incremental_vacuum` 未配 `auto_vacuum`；结果被忽略；只统计主库不统计 WAL；DCU 无保留期 | `sqlite_service.c:63-94`、`:764-770`；`cmd/dcu/dcu_storage.c` | 数据被误删或磁盘失控 |
-| D-16 | medium | 指标 12001 是写位置取模，不是占用率；12003 注册后不输出；drop 统计不全 | `datahub.c:773-788`；`datahub_shm.c:187` | 运行观测失真 |
+| D-16 | medium | 【部分修复 2026-12-04，W1-02c】影子写指标 12004 随影子表删除；12001 仍是写位置取模、12003 注册后不输出、drop 统计不全 | `modules/edge_core/src/datahub.c` | 运行观测仍部分失真 |
 | D-17 | high | 【已修复 2026-12-03，W1-02a】契约残留与 ADR-0010 冲突：运行时注册表、弱符号查找、`datahub_init_from_contract`、白名单过期路径；注册表与入口已删除（不存在），DPI 元数据改由消费者注入查询 | `foundation/src/contract_registry.c`（已删除，不存在）；`contracts/schema/core_readonly_whitelist.txt` | 两套寻址模型并存 |
 | D-46 | medium | 订阅者在写线程持 `sub_lock` 同步执行；回调内订阅或退订会自死锁；慢回调反压所有写者 | `datahub.c:168-216`、`:304-316`、`:362-376` | 延迟尖峰与死锁风险 |
 

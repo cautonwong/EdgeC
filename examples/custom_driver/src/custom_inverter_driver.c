@@ -63,27 +63,28 @@ const edgeos_driver_t custom_inverter_driver = {
     .on_tick = (int (*)(edge_driver_ctx_t *, net_buf_t **))custom_inverter_on_tick,
 };
 
-int custom_inverter_simulate_poll(edgeos_driver_ctx_t *ctx, edgeos_datahub_t *hub) {
-    if (!ctx || !ctx->priv || !hub) return -1;
+int custom_inverter_simulate_poll(edgeos_driver_ctx_t *ctx,
+                                  const edge_latest_value_port_t *latest_value) {
+    if (!ctx || !ctx->priv || !latest_value || !latest_value->write) return -1;
     custom_inverter_priv_t *priv = (custom_inverter_priv_t *)ctx->priv;
     if (!priv->is_online) return -1;
 
     // Simulate physical inverter reading and DataHub shadow bus writeback
     edgeos_pipe_msg_t msg_u;
     pipe_msg_init_scalar(&msg_u, 1001, (double)priv->current_data.voltage_ac, 1000);
-    datahub_write_shadow(hub, &msg_u);
+    latest_value->write(latest_value->ctx, &msg_u);
 
     edgeos_pipe_msg_t msg_i;
     pipe_msg_init_scalar(&msg_i, 1002, (double)priv->current_data.current_ac, 1000);
-    datahub_write_shadow(hub, &msg_i);
+    latest_value->write(latest_value->ctx, &msg_i);
 
     edgeos_pipe_msg_t msg_p;
     pipe_msg_init_scalar(&msg_p, 1003, (double)priv->current_data.active_power_w, 1000);
-    datahub_write_shadow(hub, &msg_p);
+    latest_value->write(latest_value->ctx, &msg_p);
 
     edgeos_pipe_msg_t msg_f;
     pipe_msg_init_scalar(&msg_f, 1004, (double)priv->current_data.grid_freq_hz, 1000);
-    datahub_write_shadow(hub, &msg_f);
+    latest_value->write(latest_value->ctx, &msg_f);
 
     return 0;
 }

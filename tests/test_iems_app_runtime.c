@@ -27,11 +27,25 @@
 #include "edgeos/edge_authz.h"
 #include "iems_app_manager_adapter.h"
 #include "iems_app_runtime.h"
+#include "iems_driver_adapter.h"
+#include "latest_value_fixture.h"
 #include "pipe_msg.h"
 #include "rest_control_port.h"
 #include "sqlite_service.h"
 
 #define APP_BASE 131072u
+
+static latest_value_fixture_t s_lv;
+
+static int _runtime_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
+
+static void _lv_begin(void) {
+    latest_value_fixture_destroy(&s_lv);
+    assert_int_equal(latest_value_fixture_init(&s_lv, APP_BASE, 4096u, _runtime_port_map, NULL), 0);
+}
 
 #ifndef IEMS_APP_RUNTIME_SOURCE
 #error "IEMS_APP_RUNTIME_SOURCE must point at cmd/iems/iems_app_runtime.c"
@@ -74,11 +88,12 @@ static void grant(sqlite_svc_t *db, const char *capability, const char *scope_js
 }
 
 static int wait_for_publish(uv_loop_t *loop, datahub_t *hub, int timeout_ms, double expected) {
+    (void)hub;
     for (int waited = 0; waited < timeout_ms; waited += 10) {
         uv_run(loop, UV_RUN_NOWAIT);
         pipe_msg_t msg;
         memset(&msg, 0, sizeof(msg));
-        if (datahub_read_shadow(hub, APP_BASE, &msg) == 0 &&
+        if (latest_value_fixture_read(&s_lv, APP_BASE, &msg) == 0 &&
             fabs(msg.payload.val.f - expected) < 1e-6) {
             return 0;
         }
@@ -151,12 +166,12 @@ static void test_control_start_spawns_app_host(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL),
                      0);
+    _lv_begin();
     pipe_msg_t seed;
     pipe_msg_init_scalar(&seed, 1001, 220.5, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &seed), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &seed), 0);
 
     size_t mgr_size = edge_app_mgr_storage_size();
     void *mgr_mem = malloc(mgr_size);
@@ -176,6 +191,8 @@ static void test_control_start_spawns_app_host(void **state) {
     setenv("EDGEC_APP_HOST_ALLOW_DEGRADED", "1", 1);
     iems_app_runtime_config_t runtime_cfg = {
         .hub = hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .tags = kTags,
         .tag_count = 1,
@@ -352,13 +369,15 @@ static void test_stop_deadline_ignores_ack(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL),
                      0);
 
     setenv("EDGEC_LAUNCHER", "0", 1);
+    _lv_begin();
     iems_app_runtime_config_t runtime_cfg = {
         .hub = hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .tags = kTags,
         .tag_count = 1,
@@ -429,13 +448,15 @@ static iems_app_runtime_t *destroy_fixture(uv_loop_t *loop, const char *fake_hos
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(*hub_out, loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL,
-                                  NULL, NULL),
+    assert_int_equal(datahub_init(*hub_out, loop, shm_name, 64, NULL, 0, NULL),
                      0);
 
     setenv("EDGEC_LAUNCHER", "0", 1);
+    _lv_begin();
     iems_app_runtime_config_t runtime_cfg = {
         .hub = *hub_out,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = *db_out,
         .tags = kTags,
         .tag_count = 1,

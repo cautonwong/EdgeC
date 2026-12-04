@@ -7,6 +7,7 @@
 #define EXAMPLES_CUSTOM_SOC_FILTER_H
 
 #include <edgeos/edgeos.h>
+#include "edge_latest_value_port.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -33,8 +34,9 @@ float custom_soc_filter_step(custom_soc_filter_t *filter, float raw_soc);
 /**
  * @brief 从 DataHub 影子总线读取原始测点，执行滤波并写回目标测点
  */
-int custom_soc_filter_process_datahub(custom_soc_filter_t *filter, edgeos_datahub_t *hub,
-                                      uint32_t raw_tag_id, uint32_t out_tag_id);
+int custom_soc_filter_process_latest(custom_soc_filter_t *filter,
+                                    const edge_latest_value_port_t *latest_value,
+                                    uint32_t raw_tag_id, uint32_t out_tag_id);
 
 #ifdef __cplusplus
 }

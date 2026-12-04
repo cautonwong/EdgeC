@@ -9,6 +9,8 @@
 
 #include "stream_engine.h"
 
+static local_batch_t s_test_batch;
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -74,12 +76,12 @@ static void test_notch_filter_rejects_bad_batch(void** state) {
     pipe_msg_t ev = {0};
     ev.type = PIPEMSG_TYPE_BATCH;
     double data[4] = {0};
-    ev.payload.batch.ptr = data;
-    ev.payload.batch.count = -1;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = data; s_test_batch.capacity = 4096;
+    s_test_batch.count = -1;
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 
-    ev.payload.batch.ptr = NULL;
-    ev.payload.batch.count = 2;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = NULL; s_test_batch.capacity = 4096;
+    s_test_batch.count = 2;
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);

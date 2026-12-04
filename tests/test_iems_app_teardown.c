@@ -320,16 +320,13 @@ static void test_a9_second_assemble_same_shm_rejected(void **state) {
     const iems_observe_ctx_t *obs = iems_app_get_observe(a);
     assert_non_null(obs);
     const uint64_t ticks_before = obs->counters.ticks;
-    assert_true(shm_name_exists(shm));
+    assert_false(shm_name_exists(shm)); /* no POSIX shadow segment exists */
 
     iems_app_t *b = assemble_app(&loop, "a9b", shm, 19312);
     printf("A9 second assemble (same shm) returned %s\n", b ? "APP" : "NULL");
     assert_null(b);
 
-    assert_true(shm_name_exists(shm));
-    datahub_storage_t attached;
-    memset(&attached, 0, sizeof(attached));
-    assert_int_equal(datahub_attach((datahub_t *)&attached, shm), 0);
+    assert_false(shm_name_exists(shm)); /* no POSIX shadow segment exists */
 
     run_loop_for(&loop, 1300);
     printf("A9 live app ticks before=%llu after=%llu\n", (unsigned long long)ticks_before,
@@ -592,8 +589,10 @@ static void test_a21_southbound_tcp_link_destroy(void **state) {
     assert_loop_closable(&loop);
 }
 
-static void test_a22_node_create_failure_releases_owner(void **state) {
+static void test_a22_stale_shadow_segment_is_ignored(void **state) {
     (void)state;
+    /* W1-02c: latest values live in the process-private point_store; a stale
+     * /edgeos_shadow_* segment from an older build must not block startup. */
     char bad[96], good[64], path[300];
     snprintf(bad, sizeof(bad), "c13a22bad_%d", (int)getpid());
     snprintf(good, sizeof(good), "c13a22good_%d", (int)getpid());
@@ -601,14 +600,17 @@ static void test_a22_node_create_failure_releases_owner(void **state) {
     shm_unlink(path);
     int fd = shm_open(path, O_RDWR | O_CREAT, 0666);
     assert_true(fd >= 0);
-    assert_int_equal(ftruncate(fd, 1), 0); /* wrong layout size: node create fails */
+    assert_int_equal(ftruncate(fd, 1), 0);
     close(fd);
 
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
-    assert_null(assemble_app(&loop, "a22bad", bad, 19323));
+    iems_app_t *bad_app = assemble_app(&loop, "a22bad", bad, 19323);
+    printf("A22 stale-shadow assemble: %s\n", bad_app ? "APP" : "NULL");
+    assert_non_null(bad_app);
+    iems_app_destroy(bad_app);
+
     iems_app_t *app = assemble_app(&loop, "a22", good, 19324);
-    printf("A22 reassemble after node-create failure: %s\n", app ? "APP" : "NULL");
     assert_non_null(app);
     iems_app_destroy(app);
     shm_unlink(path);
@@ -623,7 +625,6 @@ static void test_a23_composition_root_drain_before_free(void **state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     edge_composition_config_t cfg = {
         .product_name = "c13a23",
-        .datahub_capacity = 64,
         .loop = &loop,
         .shm_name = shm,
         .ring_capacity = 64,
@@ -657,7 +658,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_a20_rest_client_closing_inloop_destroy, setup,
                                         teardown),
         cmocka_unit_test_setup_teardown(test_a21_southbound_tcp_link_destroy, setup, teardown),
-        cmocka_unit_test_setup_teardown(test_a22_node_create_failure_releases_owner, setup,
+        cmocka_unit_test_setup_teardown(test_a22_stale_shadow_segment_is_ignored, setup,
                                         teardown),
         cmocka_unit_test_setup_teardown(test_a23_composition_root_drain_before_free, setup,
                                         teardown),

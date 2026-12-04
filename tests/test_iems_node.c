@@ -4,6 +4,7 @@
  */
 
 #include <cmocka.h>
+#include <errno.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -17,6 +18,7 @@
 #include "iems_coordinator_settings.h"
 #include "iems_driver_adapter.h"
 #include "iems_node.h"
+#include "support/node_create_test.h"
 #include "datahub_priv.h"
 
 typedef struct {
@@ -27,6 +29,15 @@ typedef struct {
 
 // 每个测试进程用独立 shm,避开上一轮残留的镜像内容
 static char g_shm_name[64];
+
+static iems_node_t *g_node_for_reads;
+
+static int _read_tag(datahub_t *hub, uint32_t tag_id, pipe_msg_t *out) {
+    (void)hub;
+    const edge_latest_value_port_t *port = iems_node_get_latest_value_port(g_node_for_reads);
+    if (!port || !port->read) return -1;
+    return port->read(port->ctx, tag_id, out);
+}
 
 static int setup_node(void **state) {
     test_fixture_t *fix = calloc(1, sizeof(test_fixture_t));
@@ -42,11 +53,12 @@ static int setup_node(void **state) {
         .demand_limit_kw = 500.0,
     };
 
-    fix->node = iems_node_create_in(&fix->storage, &fix->loop, &cfg);
+    fix->node = iems_node_create_in_test(&fix->storage, &fix->loop, &cfg);
     assert_non_null(fix->node);
 
     int rc = iems_node_start(fix->node);
     assert_int_equal(rc, 0);
+    g_node_for_reads = fix->node;
 
     *state = fix;
     return 0;
@@ -96,7 +108,7 @@ static void test_iems_node_dispatch_normal(void **state) {
     // 检查 DataHub 影子寄存器
     datahub_t *hub = iems_node_get_datahub(node);
     pipe_msg_t shadow_msg;
-    rc = datahub_read_shadow(hub, IEMS_TAG_PCS_CONTROL, &shadow_msg);
+    rc = _read_tag(hub, IEMS_TAG_PCS_CONTROL, &shadow_msg);
     assert_int_equal(rc, 0);
     assert_float_equal(shadow_msg.payload.val.f, 200.0, 0.001);
 }
@@ -248,7 +260,7 @@ static void test_iems_node_fire_safety_trip(void **state) {
     // 验证 DataHub PCS 状态归零
     datahub_t *hub = iems_node_get_datahub(node);
     pipe_msg_t msg;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_PCS_CONTROL, &msg), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_PCS_CONTROL, &msg), 0);
     assert_float_equal(msg.payload.val.f, 0.0, 0.001);
 }
 
@@ -324,16 +336,15 @@ static void test_iems_node_ingest_sample(void **state) {
     datahub_t *hub = iems_node_get_datahub(node);
     assert_non_null(hub);
 
-    // 未采集过的 tag:ts 还是 0（/tmp/edgec-worktree-iems/cmd/iems/iems_node.h 里写的不变量）
+    // An unwritten slot is -ENOENT; a fabricated zero sample is never returned.
     pipe_msg_t before;
-    assert_int_equal(datahub_read_shadow(hub, 42, &before), 0);
-    assert_int_equal(before.ts, 0);
+    assert_int_not_equal(_read_tag(hub, 42, &before), 0);
 
     assert_int_equal(iems_node_ingest_sample(node, 0, IEMS_TAG_VOLTAGE_PHASE_A, 231.7, uv_hrtime()),
                      0);
 
     pipe_msg_t out;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &out), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &out), 0);
     assert_int_equal(out.tag_id, IEMS_TAG_VOLTAGE_PHASE_A);
     assert_true(out.ts > 0);
     assert_float_equal(out.payload.val.f, 231.7, 0.001);
@@ -360,7 +371,7 @@ static void test_iems_node_stale_sample_does_not_overwrite_control(void **state)
                             NULL),
         0);
     pipe_msg_t after_write;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &after_write), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &after_write), 0);
     assert_float_equal(after_write.payload.val.f, 220.0, 0.001);
     assert_true(after_write.ts > 0);
 
@@ -369,7 +380,7 @@ static void test_iems_node_stale_sample_does_not_overwrite_control(void **state)
                                              after_write.ts - 1),
                      0);
     pipe_msg_t stale;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &stale), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &stale), 0);
     assert_float_equal(stale.payload.val.f, 220.0, 0.001);
 
     // 采样发生在控制写之后:新读数必须生效,守卫不能变成永久保控制值
@@ -377,14 +388,17 @@ static void test_iems_node_stale_sample_does_not_overwrite_control(void **state)
                                              after_write.ts + 1),
                      0);
     pipe_msg_t fresh;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &fresh), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &fresh), 0);
     assert_float_equal(fresh.payload.val.f, 222.0, 0.001);
 }
 
 static pipe_msg_t _read_device_shadow(datahub_t *hub, uint32_t tag_id, uint32_t device_id) {
+    (void)hub;
     pipe_msg_t msg;
     memset(&msg, 0, sizeof(msg));
-    assert_int_equal(datahub_read_shadow_device(hub, tag_id, device_id, &msg), 0);
+    const edge_latest_value_port_t *port = iems_node_get_latest_value_port(g_node_for_reads);
+    assert_non_null(port);
+    assert_int_equal(port->read_device(port->ctx, tag_id, device_id, &msg), 0);
     return msg;
 }
 
@@ -412,7 +426,7 @@ static void test_iems_node_per_device_slots(void **state) {
     assert_float_equal(dev5.payload.val.f, 55.5, 0.001);
 
     pipe_msg_t view;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
     assert_int_equal(view.device_id, 0);
     assert_float_equal(view.payload.val.f, 55.5, 0.001);
 
@@ -420,7 +434,7 @@ static void test_iems_node_per_device_slots(void **state) {
     assert_int_equal(iems_node_ingest_sample(node, 1, IEMS_TAG_BATTERY_SOC, 9.9, t1 - 1), 0);
     dev1 = _read_device_shadow(hub, IEMS_TAG_BATTERY_SOC, 1);
     assert_float_equal(dev1.payload.val.f, 11.1, 0.001);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
     assert_float_equal(view.payload.val.f, 55.5, 0.001);
 
     /* 设备 1 的新采样仍早于视图（设备 5 的 t2）：设备槽要更新，视图保持更晚者。
@@ -428,14 +442,14 @@ static void test_iems_node_per_device_slots(void **state) {
     assert_int_equal(iems_node_ingest_sample(node, 1, IEMS_TAG_BATTERY_SOC, 33.3, mid), 0);
     dev1 = _read_device_shadow(hub, IEMS_TAG_BATTERY_SOC, 1);
     assert_float_equal(dev1.payload.val.f, 33.3, 0.001);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
     assert_float_equal(view.payload.val.f, 55.5, 0.001);
 
     /* 更晚的采样同时更新设备槽与视图 */
     assert_int_equal(iems_node_ingest_sample(node, 1, IEMS_TAG_BATTERY_SOC, 22.2, t3), 0);
     dev1 = _read_device_shadow(hub, IEMS_TAG_BATTERY_SOC, 1);
     assert_float_equal(dev1.payload.val.f, 22.2, 0.001);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
     assert_float_equal(view.payload.val.f, 22.2, 0.001);
 }
 
@@ -457,7 +471,7 @@ static void test_iems_node_control_write_lands_in_device_slot(void **state) {
     assert_int_equal(dev1.device_id, 1);
     assert_float_equal(dev1.payload.val.f, 220.0, 0.001);
     pipe_msg_t view;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &view), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &view), 0);
     assert_float_equal(view.payload.val.f, 220.0, 0.001);
     const uint64_t write_ts = dev1.ts;
 
@@ -466,7 +480,7 @@ static void test_iems_node_control_write_lands_in_device_slot(void **state) {
         iems_node_ingest_sample(node, 1, IEMS_TAG_VOLTAGE_PHASE_A, 111.0, write_ts - 1), 0);
     dev1 = _read_device_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, 1);
     assert_float_equal(dev1.payload.val.f, 220.0, 0.001);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &view), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &view), 0);
     assert_float_equal(view.payload.val.f, 220.0, 0.001);
 
     /* 另一台设备的新采样只改自己和视图，控制写落的设备槽不动 */
@@ -477,7 +491,7 @@ static void test_iems_node_control_write_lands_in_device_slot(void **state) {
     assert_float_equal(dev5.payload.val.f, 555.0, 0.001);
     dev1 = _read_device_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, 1);
     assert_float_equal(dev1.payload.val.f, 220.0, 0.001);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &view), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &view), 0);
     assert_float_equal(view.payload.val.f, 555.0, 0.001);
 
     /* 设备 1 自己的新采样（仍早于视图）只更新设备槽：守卫按设备，不按视图 */
@@ -485,7 +499,7 @@ static void test_iems_node_control_write_lands_in_device_slot(void **state) {
         iems_node_ingest_sample(node, 1, IEMS_TAG_VOLTAGE_PHASE_A, 222.0, write_ts + 50), 0);
     dev1 = _read_device_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, 1);
     assert_float_equal(dev1.payload.val.f, 222.0, 0.001);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &view), 0);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_VOLTAGE_PHASE_A, &view), 0);
     assert_float_equal(view.payload.val.f, 555.0, 0.001);
 }
 
@@ -553,13 +567,14 @@ static void test_iems_node_device_slot_failure_is_visible(void **state) {
     datahub_t *hub = iems_node_get_datahub(node);
     assert_non_null(hub);
 
-    pipe_msg_t view;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
+    pipe_msg_t view = {0};
+    assert_int_equal(_read_tag(hub, IEMS_TAG_BATTERY_SOC, &view), -ENOENT);
     assert_int_equal(view.ts, 0);
 
-    /* capacity 256：device 20 的槽 20*16+dense 越界，写失败可见，视图不写 */
-    assert_int_equal(iems_node_ingest_sample(node, 20, IEMS_TAG_BATTERY_SOC, 1.5, 1000), -1);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_BATTERY_SOC, &view), 0);
+    /* 设备槽只允许落在产品区：device 8192 的槽 8192*16+dense 进入应用区，
+     * 写失败可见，视图不写。 */
+    assert_int_equal(iems_node_ingest_sample(node, 8192, IEMS_TAG_BATTERY_SOC, 1.5, 1000), -1);
+    assert_int_equal(_read_tag(hub, IEMS_TAG_BATTERY_SOC, &view), -ENOENT);
     assert_int_equal(view.ts, 0);
 
     assert_int_equal(iems_node_ingest_sample(NULL, 1, IEMS_TAG_BATTERY_SOC, 1.0, 1), -1);
@@ -631,7 +646,7 @@ static void test_iems_node_rating_above_8005_max_clamped(void **state) {
         .transformer_capacity_kva = 630.0,
         .demand_limit_kw = 500.0,
     };
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
     iems_pcs_controller_t *pcs = iems_node_get_pcs(node);
     assert_float_equal(pcs->hardware_max_charge_kw, 500.0, 0.001);
@@ -670,7 +685,7 @@ static void test_iems_node_rating_default_500(void **state) {
         .transformer_capacity_kva = 630.0,
         .demand_limit_kw = 500.0,
     };
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
     iems_pcs_controller_t *pcs = iems_node_get_pcs(node);
     assert_float_equal(pcs->hardware_max_charge_kw, 500.0, 0.001);
@@ -701,7 +716,7 @@ static void test_iems_node_power_envelope_800kw(void **state) {
         .transformer_capacity_kva = 630.0,
         .demand_limit_kw = 500.0,
     };
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
     iems_microgrid_coordinator_t *coord = iems_node_get_coordinator(node);
     iems_pcs_controller_t *pcs = iems_node_get_pcs(node);

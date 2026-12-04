@@ -21,6 +21,7 @@
 #include "dcu_698_outage_bridge.h"
 #include "dcu_698_stat.h"
 #include "dcu_node.h"
+#include "support/node_create_test.h"
 #include "dcu_poller.h"
 #include "dcu_router.h"
 #include "dcu_soe_event_engine.h"
@@ -57,7 +58,7 @@ static dcu_node_t *make_node(uv_loop_t *loop, const char *db_path, void **node_m
                              .poll_interval_ms = 100};
     size_t size = dcu_node_storage_size(&cfg);
     *node_mem = malloc(size);
-    return dcu_node_create_in(*node_mem, size, loop, &cfg);
+    return dcu_node_create_in_test(*node_mem, size, loop, &cfg);
 }
 
 /* 生产 sink 路径：与 poller 回调同一函数指针与 ctx。 */

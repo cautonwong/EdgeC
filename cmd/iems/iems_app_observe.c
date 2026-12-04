@@ -98,11 +98,12 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
     return IEMS_OBSERVE_OK;
 }
 
-int iems_observe_read_shadow(void *user, uint32_t tag_id, iems_sample_raw_t *out) {
+int iems_observe_read_latest(void *user, uint32_t tag_id, iems_sample_raw_t *out) {
     if (user == NULL || out == NULL) return -1;
-    edge_latest_value_port_t latest_value = edge_latest_value_port((datahub_t *)user);
+    const edge_latest_value_port_t *latest_value = (const edge_latest_value_port_t *)user;
+    if (!latest_value || !latest_value->read) return -1;
     pipe_msg_t msg;
-    const int rc = latest_value.read(latest_value.ctx, tag_id, &msg);
+    const int rc = latest_value->read(latest_value->ctx, tag_id, &msg);
     if (rc != 0) {
         out->rc = rc;
         return rc;

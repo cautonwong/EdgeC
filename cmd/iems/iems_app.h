@@ -83,15 +83,19 @@ int iems_app_shadow_mode_parse(const char *raw, bool *out_shadow);
 int iems_app_rest_raw_io_parse(const char *raw, bool *out_enabled);
 
 /**
- * @brief 启动 WAL：打开并回放；任一步失败时记录错误并关闭 WAL（明确降级）
+ * @brief Replay the point_store WAL. A missing file is not an error.
  *
- * 只关闭持久化能力，不中断产品启动。
- *
- * @param hub DataHub 实例
- * @param wal_path WAL 文件路径
- * @return 0 WAL 已启用，-1 已降级为无 WAL
+ * @param store Process-private point store
+ * @param wal_path WAL file path
+ * @return 0 on success (or no WAL), -1 on a rejected replay
  */
-int iems_app_wal_start(datahub_t *hub, const char *wal_path);
+int iems_app_wal_start(point_store_t *store, const char *wal_path);
+
+/**
+ * @brief Save a point_store snapshot and truncate the WAL (compaction).
+ */
+int iems_app_persist_compact(point_store_t *store, const char *snapshot_path,
+                             const char *wal_path);
 
 /**
  * @brief 装配 IEMS 应用程序各个组件 (聚合根、总线编排器、流计算引擎、北向服务)
@@ -185,9 +189,6 @@ const iems_observe_ctx_t *iems_app_get_observe(iems_app_t *app);
 
 /* DataHub 影子布局：产品 tag 在 app_base 以下，应用点位在其上；容量必须覆盖
  * 全部应用槽位，否则 host_publish 会被影子越界检查丢弃。 */
-#define IEMS_APP_BASE 131072u
-#define IEMS_APP_SLOT_TOTAL (16u * 256u)
-#define IEMS_DATAHUB_CAPACITY (IEMS_APP_BASE + IEMS_APP_SLOT_TOTAL)
 
 #ifdef __cplusplus
 }

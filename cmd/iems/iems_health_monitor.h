@@ -16,6 +16,7 @@
 #include <uv.h>
 
 #include "datahub.h"
+#include "edge_latest_value_port.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -70,6 +71,7 @@ typedef struct {
 /* 采样与门控的运行时外壳：1s 定时器读源、求值、只在变化时 publish。 */
 typedef struct {
     datahub_t *hub;
+    edge_latest_value_port_t latest_value;
     iems_health_source_t source;
     iems_health_gate_t gates[IEMS_HEALTH_GATE_COUNT];
     uv_timer_t timer;
@@ -78,6 +80,7 @@ typedef struct {
 
 /** 装配门控表（静态定义）与源；运行时状态清零。 */
 void iems_health_monitor_init(iems_health_monitor_t *mon, datahub_t *hub,
+                              const edge_latest_value_port_t *latest_value,
                               iems_health_source_t source);
 
 /** 启动 1s 周期定时器；重复调用无副作用。 */

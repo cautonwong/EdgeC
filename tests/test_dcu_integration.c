@@ -26,7 +26,7 @@ static void test_dcu_full_pipeline_integration(void** state) {
 
     // 2. 初始化 DataHub 影子寄存器
     datahub_t hub;
-    ret = datahub_init(&hub, loop, "dcu_integration_bus", 128, 0, NULL, 0, NULL, NULL, NULL);
+    ret = datahub_init(&hub, loop, "dcu_integration_bus", 128, NULL, 0, NULL);
     assert_int_equal(ret, 0);
 
     dcu_inventory_t test_inventory;

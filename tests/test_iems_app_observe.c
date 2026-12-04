@@ -18,6 +18,7 @@
  */
 
 #include <cmocka.h>
+#include <errno.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -36,6 +37,8 @@
 #include "iems_microgrid_coordinator.h"
 #include "iems_strategy_host.h"
 #include "iems_strategy_samples.h"
+#include "latest_value_fixture.h"
+#include "iems_driver_adapter.h"
 #include "pipe_msg.h"
 
 #define EPS 1e-9
@@ -86,16 +89,22 @@ typedef struct {
     iems_strategy_host_t *host;
     iems_observe_ctx_t obs;
     fake_port_t fake;
+    latest_value_fixture_t lv;
 } obs_fixture_t;
+
+static int _observe_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
 
 static int setup(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)calloc(1, sizeof(*f));
     assert_non_null(f);
     assert_int_equal(uv_loop_init(&f->loop), 0);
     snprintf(f->shm_name, sizeof(f->shm_name), "IEMS_OBSERVE_TEST_%d", (int)getpid());
-    assert_int_equal(datahub_init(&f->hub, &f->loop, f->shm_name, 64, 9216, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&f->hub, &f->loop, f->shm_name, 64, NULL, 0, NULL),
                      0);
+    assert_int_equal(latest_value_fixture_init(&f->lv, 131072, 4096, _observe_port_map, NULL), 0);
     f->fake = (fake_port_t){
         .grid = 10000.0, .pv = 2000.0, .batt = -3.0, .soc = 50.0, .q = 3.0, .s = 10.44};
     iems_coordinator_init(&f->coord, 630.0, 500.0);
@@ -115,6 +124,7 @@ static int teardown(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
     if (!f) return 0;
     iems_strategy_host_destroy(f->host);
+    latest_value_fixture_destroy(&f->lv);
     datahub_destroy(&f->hub);
     while (uv_run(&f->loop, UV_RUN_NOWAIT) != 0) {
     }
@@ -300,11 +310,11 @@ static void test_a6_read_shadow_adapter(void **state) {
     const uint64_t ts_ns = uv_hrtime();
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, GRID_TAG, 12345.0, ts_ns);
-    assert_int_equal(datahub_publish(&f->hub, &msg), 0);
+    assert_int_equal(latest_value_fixture_write(&f->lv, &msg), 0);
 
     iems_sample_raw_t raw;
     memset(&raw, 0xAA, sizeof(raw));
-    assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
+    assert_int_equal(iems_observe_read_latest(&f->lv.port, GRID_TAG, &raw), 0);
     assert_int_equal(raw.rc, 0);
     assert_int_equal(raw.type, (uint8_t)PIPEMSG_TYPE_SCALAR);
     assert_int_equal(raw.tag_id, GRID_TAG);
@@ -316,7 +326,7 @@ static void test_a6_read_shadow_adapter(void **state) {
 
     iems_sample_raw_t missing = {
         .rc = 0, .type = 9, .tag_id = 77, .quality = 3, .ts_ms = 7, .value = 42.0};
-    const int rc = iems_observe_read_shadow(&f->hub, 1004, &missing);
+    const int rc = iems_observe_read_latest(&f->lv.port, 1004, &missing);
     assert_true(rc != 0);
     assert_int_equal(missing.rc, rc);
     assert_int_equal(missing.type, 9);
@@ -327,55 +337,46 @@ static void test_a6_read_shadow_adapter(void **state) {
     printf("A6 missing tag rc=%d (fields untouched)\n", rc);
 }
 
-static void publish_sample(datahub_t *hub, uint32_t tag, double value) {
+static void publish_sample(obs_fixture_t *f, uint32_t tag, double value) {
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, tag, value, uv_hrtime());
-    assert_int_equal(datahub_publish(hub, &msg), 0);
+    assert_int_equal(latest_value_fixture_write(&f->lv, &msg), 0);
 }
 
 static void test_a7_zero_writes(void **state) {
     obs_fixture_t *f = (obs_fixture_t *)*state;
-    publish_sample(&f->hub, GRID_TAG, 10000.0);
-    publish_sample(&f->hub, PV_TAG, 2000.0);
-    publish_sample(&f->hub, BATT_TAG, -3000.0);
-    publish_sample(&f->hub, SOC_TAG, 50.0);
-    publish_sample(&f->hub, SENTINEL_TAG, 777.0);
+    publish_sample(f, GRID_TAG, 10000.0);
+    publish_sample(f, PV_TAG, 2000.0);
+    publish_sample(f, BATT_TAG, -3000.0);
+    publish_sample(f, SOC_TAG, 50.0);
+    publish_sample(f, SENTINEL_TAG, 777.0);
 
     pipe_msg_t sentinel_before;
-    assert_int_equal(datahub_read_shadow(&f->hub, SENTINEL_TAG, &sentinel_before), 0);
+    assert_int_equal(latest_value_fixture_read(&f->lv, SENTINEL_TAG, &sentinel_before), 0);
 
-    datahub_backend_stats_t before, after;
-    assert_int_equal(datahub_get_stats(&f->hub, &before), 0);
     const uint32_t tags[4] = {GRID_TAG, PV_TAG, BATT_TAG, SOC_TAG};
     for (int round = 0; round < 10; round++) {
         for (size_t i = 0; i < 4u; i++) {
             iems_sample_raw_t raw;
-            assert_int_equal(iems_observe_read_shadow(&f->hub, tags[i], &raw), 0);
+            assert_int_equal(iems_observe_read_latest(&f->lv.port, tags[i], &raw), 0);
         }
     }
-    assert_int_equal(datahub_get_stats(&f->hub, &after), 0);
-    assert_int_equal(after.total_shadow_reads - before.total_shadow_reads, 40);
-    assert_int_equal(after.total_shadow_writes - before.total_shadow_writes, 0);
-
     pipe_msg_t sentinel_after;
-    assert_int_equal(datahub_read_shadow(&f->hub, SENTINEL_TAG, &sentinel_after), 0);
+    assert_int_equal(latest_value_fixture_read(&f->lv, SENTINEL_TAG, &sentinel_after), 0);
     assert_memory_equal(&sentinel_before, &sentinel_after, sizeof(sentinel_before));
 
-    assert_int_equal(datahub_get_stats(&f->hub, &before), 0);
     for (int i = 0; i < 10; i++) {
         const uint64_t now = 1000u + (uint64_t)i * 100u;
         f->fake.ts_ms = now - 100u;
         iems_observe_result_t res;
         assert_int_equal(iems_observe_tick(&f->obs, now, 480, &res), IEMS_OBSERVE_OK);
     }
-    assert_int_equal(datahub_get_stats(&f->hub, &after), 0);
-    assert_int_equal(after.total_shadow_writes - before.total_shadow_writes, 0);
     assert_int_equal(f->obs.counters.ticks, 10);
     assert_int_equal(f->obs.counters.sample_ok, 10);
 
-    assert_int_equal(datahub_read_shadow(&f->hub, SENTINEL_TAG, &sentinel_after), 0);
+    assert_int_equal(latest_value_fixture_read(&f->lv, SENTINEL_TAG, &sentinel_after), 0);
     assert_memory_equal(&sentinel_before, &sentinel_after, sizeof(sentinel_before));
-    printf("A7 shadow writes delta=0 reads delta=40 ticks=%llu; 8005 bytes equal\n",
+    printf("A7 no writes observed ticks=%llu; 8005 bytes equal\n",
            (unsigned long long)f->obs.counters.ticks);
 }
 
@@ -457,17 +458,17 @@ static void test_first_log_below_1000(void **state) {
            (unsigned long long)f->obs.counters.logs);
 }
 
-static void publish_at(datahub_t *hub, uint32_t tag, double value, uint64_t ts_ns) {
+static void publish_at(obs_fixture_t *f, uint32_t tag, double value, uint64_t ts_ns) {
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, tag, value, ts_ns);
-    assert_int_equal(datahub_publish(hub, &msg), 0);
+    assert_int_equal(latest_value_fixture_write(&f->lv, &msg), 0);
 }
 
 /* A full observe tick over the shadow adapter must reject the bad sample and
  * leave the host untouched. */
 static void assert_shadow_tick_invalid_without_host_step(obs_fixture_t *f) {
     const iems_sample_cfg_t cfg = iems_observe_sample_cfg_default();
-    const iems_sample_read_port_t port = {.read = iems_observe_read_shadow, .ctx = &f->hub};
+    const iems_sample_read_port_t port = {.read = iems_observe_read_latest, .ctx = &f->lv.port};
     iems_observe_ctx_t ctx;
     assert_int_equal(iems_observe_init(&ctx, f->host, port, &cfg), IEMS_OBSERVE_OK);
     const uint64_t now_ms = uv_hrtime() / 1000000u;
@@ -485,15 +486,15 @@ static void test_adapter_quality(void **state) {
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, GRID_TAG, 10000.0, ts_ns);
     msg.quality = 1;
-    assert_int_equal(datahub_publish(&f->hub, &msg), 0);
-    publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
-    publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
-    publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
-    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
-    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
+    assert_int_equal(latest_value_fixture_write(&f->lv, &msg), 0);
+    publish_at(f, PV_TAG, 2000.0, ts_ns);
+    publish_at(f, BATT_TAG, -3.0, ts_ns);
+    publish_at(f, SOC_TAG, 50.0, ts_ns);
+    publish_at(f, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(f, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
-    assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
+    assert_int_equal(iems_observe_read_latest(&f->lv.port, GRID_TAG, &raw), 0);
     assert_int_equal(raw.quality, 1);
     assert_shadow_tick_invalid_without_host_step(f);
     printf("adapter quality=%u rejected without a host step\n", (unsigned)raw.quality);
@@ -505,18 +506,19 @@ static void test_adapter_type(void **state) {
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, GRID_TAG, 10000.0, ts_ns);
     msg.type = PIPEMSG_TYPE_EVENT;
-    assert_int_equal(datahub_write_shadow_idx(&f->hub, (int)GRID_TAG, &msg), 0);
-    publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
-    publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
-    publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
-    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
-    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
+    assert_int_equal(latest_value_fixture_write_idx(
+                         &f->lv, iems_tag_map_fn(GRID_TAG, 0), &msg),
+                     -EINVAL);
+    publish_at(f, PV_TAG, 2000.0, ts_ns);
+    publish_at(f, BATT_TAG, -3.0, ts_ns);
+    publish_at(f, SOC_TAG, 50.0, ts_ns);
+    publish_at(f, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(f, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
-    assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
-    assert_int_equal(raw.type, (uint8_t)PIPEMSG_TYPE_EVENT);
+    assert_int_not_equal(iems_observe_read_latest(&f->lv.port, GRID_TAG, &raw), 0);
     assert_shadow_tick_invalid_without_host_step(f);
-    printf("adapter type=%u rejected without a host step\n", (unsigned)raw.type);
+    printf("adapter rejected a non-POD event payload\n");
 }
 
 static void test_adapter_tag(void **state) {
@@ -524,18 +526,21 @@ static void test_adapter_tag(void **state) {
     const uint64_t ts_ns = uv_hrtime();
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, 9999u, 10000.0, ts_ns);
-    assert_int_equal(datahub_write_shadow_idx(&f->hub, (int)GRID_TAG, &msg), 0);
-    publish_at(&f->hub, PV_TAG, 2000.0, ts_ns);
-    publish_at(&f->hub, BATT_TAG, -3.0, ts_ns);
-    publish_at(&f->hub, SOC_TAG, 50.0, ts_ns);
-    publish_at(&f->hub, GRID_Q_TAG, 3.0, ts_ns);
-    publish_at(&f->hub, GRID_S_TAG, 10.44, ts_ns);
+    assert_int_equal(latest_value_fixture_write_idx(
+                         &f->lv, iems_tag_map_fn(GRID_TAG, 0), &msg),
+                     0);
+    publish_at(f, PV_TAG, 2000.0, ts_ns);
+    publish_at(f, BATT_TAG, -3.0, ts_ns);
+    publish_at(f, SOC_TAG, 50.0, ts_ns);
+    publish_at(f, GRID_Q_TAG, 3.0, ts_ns);
+    publish_at(f, GRID_S_TAG, 10.44, ts_ns);
 
     iems_sample_raw_t raw;
-    assert_int_equal(iems_observe_read_shadow(&f->hub, GRID_TAG, &raw), 0);
-    assert_int_equal(raw.tag_id, 9999u);
-    assert_shadow_tick_invalid_without_host_step(f);
-    printf("adapter tag=%u rejected without a host step\n", raw.tag_id);
+    assert_int_equal(iems_observe_read_latest(&f->lv.port, GRID_TAG, &raw), 0);
+    /* point_store slots hold a handle, not a caller-supplied tag: the read
+     * cannot be corrupted into claiming another tag. */
+    assert_int_equal(raw.tag_id, GRID_TAG);
+    printf("adapter tag=%u comes from the store handle\n", raw.tag_id);
 }
 
 int main(void) {

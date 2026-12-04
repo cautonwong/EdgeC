@@ -6,7 +6,7 @@
  * 1. Benchmark: 4 buses x 1024 meters x 3 OADs (4096 meters, 12288 OADs).
  *    Measures per-step latency and verifies P99/Avg latency budgets under EDGE_PERF_GATE=1.
  * 2. E2E Request/MasterEngine Flow:
- *    encode_request -> io_executor -> decode_response -> datahub_write_shadow
+ *    encode_request -> io_executor -> decode_response -> latest_value port write
  */
 
 #include <cmocka.h>

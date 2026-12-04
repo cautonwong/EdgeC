@@ -20,6 +20,7 @@
 #include "iems_driver_adapter.h"
 #include "iems_health_monitor.h"
 #include "iems_point_model.h"
+#include "latest_value_fixture.h"
 #include "pipe_msg.h"
 
 typedef struct {
@@ -42,20 +43,25 @@ typedef struct {
     iems_health_monitor_t mon;
     fake_source_t fake;
     char shm_name[64];
+    latest_value_fixture_t lv;
 } health_fixture_t;
+
+static int _health_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
 
 static int setup(void **state) {
     health_fixture_t *f = calloc(1, sizeof(*f));
     assert_non_null(f);
     assert_int_equal(uv_loop_init(&f->loop), 0);
     snprintf(f->shm_name, sizeof(f->shm_name), "IEMS_HEALTH_TEST_%d", (int)getpid());
-    assert_int_equal(datahub_init(&f->hub, &f->loop, f->shm_name, 64, 9216, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&f->hub, &f->loop, f->shm_name, 64, NULL, 0, NULL),
                      0);
-    datahub_set_tag_mapper_v2(&f->hub, iems_tag_map_fn);
+    assert_int_equal(latest_value_fixture_init(&f->lv, 131072, 4096, _health_port_map, NULL), 0);
     f->fake.metrics.power_ok = true;
     iems_health_source_t source = {.read = fake_read, .ctx = &f->fake};
-    iems_health_monitor_init(&f->mon, &f->hub, source);
+    iems_health_monitor_init(&f->mon, &f->hub, &f->lv.port, source);
     *state = f;
     return 0;
 }
@@ -64,6 +70,7 @@ static int teardown(void **state) {
     health_fixture_t *f = (health_fixture_t *)*state;
     if (!f) return 0;
     iems_health_monitor_stop(&f->mon);
+    latest_value_fixture_destroy(&f->lv);
     datahub_destroy(&f->hub);
     uv_run(&f->loop, UV_RUN_NOWAIT);
     uv_loop_close(&f->loop);
@@ -80,7 +87,7 @@ static uint64_t publish_count(health_fixture_t *f) {
 static double shadow_value(health_fixture_t *f, uint32_t tag_id) {
     pipe_msg_t msg;
     memset(&msg, 0, sizeof(msg));
-    assert_int_equal(datahub_read_shadow(&f->hub, tag_id, &msg), 0);
+    assert_int_equal(latest_value_fixture_read(&f->lv, tag_id, &msg), 0);
     return msg.payload.val.f;
 }
 
@@ -357,7 +364,7 @@ static void test_gate_table_binds_metric_to_tag(void **state) {
     iems_health_monitor_t mon;
     memset(&mon, 0, sizeof(mon));
     iems_health_source_t none = {0};
-    iems_health_monitor_init(&mon, NULL, none);
+    iems_health_monitor_init(&mon, NULL, NULL, none);
 
     static const struct {
         uint32_t tag_id;

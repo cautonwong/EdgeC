@@ -42,7 +42,7 @@ static void test_uart_bus_attaches_pty(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_sb_uart_pty_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL), 0);
+    assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, NULL, 0, NULL), 0);
 
     bus_orchestrator_t *orch = bus_orchestrator_create_hub_default(&hub, NULL, NULL, 2, 8, 256);
     assert_non_null(orch);
@@ -111,7 +111,7 @@ static void test_uart_bus_rejects_invalid_baud(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_sb_uart_baud_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL), 0);
+    assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, NULL, 0, NULL), 0);
 
     bus_orchestrator_t *orch = bus_orchestrator_create_hub_default(&hub, NULL, NULL, 2, 8, 256);
     assert_non_null(orch);

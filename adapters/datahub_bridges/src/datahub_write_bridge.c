@@ -1,13 +1,12 @@
 /*
- * DataHub write-side port adapters: everything that publishes into or writes
- * the hub shadow. Stateless by construction: the hub pointer is the port ctx.
+ * DataHub bus adapters: event/ring transport plus the injected latest-value
+ * point_store port. Stateless by construction: the hub or port pointer is ctx.
  */
 
 #include "adc_datahub_adapter.h"
 #include "bus_datahub_adapter.h"
 #include "datahub_write_adapter.h"
 #include "js_arbiter_service_adapter.h"
-#include "radar_datahub_adapter.h"
 #include "stream_bus_datahub_adapter.h"
 
 #include <uv.h>
@@ -28,21 +27,17 @@ adc_bus_port_t adc_datahub_port(datahub_t *hub) {
     return port;
 }
 
-static int _radar_write_shadow(void *ctx, const pipe_msg_t *msg) {
-    return datahub_write_shadow((datahub_t *)ctx, msg);
-}
-
-radar_bus_port_t radar_datahub_port(datahub_t *hub) {
-    radar_bus_port_t port = {.ctx = hub, .write_shadow = _radar_write_shadow};
-    return port;
-}
-
 static int _write_port_write_shadow(void *ctx, const PipeMsg *msg) {
-    return datahub_write_shadow((datahub_t *)ctx, msg);
+    const edge_latest_value_port_t *latest_value = (const edge_latest_value_port_t *)ctx;
+    if (!latest_value || !latest_value->write) return -1;
+    return latest_value->write(latest_value->ctx, msg);
 }
 
-edge_datahub_write_port_t edge_datahub_write_port(datahub_t *hub) {
-    edge_datahub_write_port_t port = {.ctx = hub, .write_shadow = _write_port_write_shadow};
+edge_datahub_write_port_t edge_datahub_write_port(const edge_latest_value_port_t *latest_value) {
+    edge_datahub_write_port_t port = {
+        .ctx = (void *)latest_value,
+        .write_shadow = _write_port_write_shadow,
+    };
     return port;
 }
 
@@ -83,14 +78,6 @@ static int _stream_publish(void *ctx, const pipe_msg_t *msg) {
     return datahub_publish((datahub_t *)ctx, msg);
 }
 
-static int _stream_write_shadow(void *ctx, const pipe_msg_t *msg) {
-    return datahub_write_shadow((datahub_t *)ctx, msg);
-}
-
-static int _stream_read_shadow(void *ctx, uint32_t tag_id, pipe_msg_t *out) {
-    return datahub_read_shadow((datahub_t *)ctx, tag_id, out);
-}
-
 static int _stream_read_ring(void *ctx, uint64_t *seq, pipe_msg_t *out) {
     return datahub_read_ring((datahub_t *)ctx, seq, out);
 }
@@ -112,30 +99,47 @@ static int _stream_remove_listener(void *ctx, edge_async_t *handle) {
     return datahub_remove_listener((datahub_t *)ctx, _stream_wakeup, handle);
 }
 
-stream_bus_port_t stream_bus_datahub_port(datahub_t *hub) {
+static stream_bus_port_t _stream_bus_port(datahub_t *hub,
+                                          const edge_latest_value_port_t *latest_value) {
     stream_bus_port_t port = {
         .ctx = hub,
         .publish = _stream_publish,
-        .write_shadow = _stream_write_shadow,
-        .read_shadow = _stream_read_shadow,
         .read_ring = _stream_read_ring,
         .ring_seq = _stream_ring_seq,
         .add_listener = _stream_add_listener,
         .remove_listener = _stream_remove_listener,
     };
+    if (latest_value) port.latest_value = *latest_value;
     return port;
+}
+
+stream_bus_port_t stream_bus_datahub_port(datahub_t *hub) {
+    return _stream_bus_port(hub, NULL);
+}
+
+stream_bus_port_t stream_bus_datahub_port_ex(datahub_t *hub,
+                                             const edge_latest_value_port_t *latest_value) {
+    return _stream_bus_port(hub, latest_value);
 }
 
 stream_engine_t *stream_engine_create_datahub(datahub_t *hub, uv_loop_t *loop, void *orch,
                                               const edge_stage_factory_entry_t *registry) {
-    stream_bus_port_t bus = stream_bus_datahub_port(hub);
+    stream_bus_port_t bus = _stream_bus_port(hub, NULL);
+    return stream_engine_create(&bus, (edge_loop_t *)loop, orch, registry);
+}
+
+stream_engine_t *stream_engine_create_datahub_ex(datahub_t *hub,
+                                                 const edge_latest_value_port_t *latest_value,
+                                                 uv_loop_t *loop, void *orch,
+                                                 const edge_stage_factory_entry_t *registry) {
+    stream_bus_port_t bus = _stream_bus_port(hub, latest_value);
     return stream_engine_create(&bus, (edge_loop_t *)loop, orch, registry);
 }
 
 stream_engine_t *stream_engine_create_in_datahub(stream_engine_storage_t *storage, datahub_t *hub,
                                                  uv_loop_t *loop, void *orch,
                                                  const edge_stage_factory_entry_t *registry) {
-    stream_bus_port_t bus = stream_bus_datahub_port(hub);
+    stream_bus_port_t bus = _stream_bus_port(hub, NULL);
     return stream_engine_create_in(storage, &bus, (edge_loop_t *)loop, orch, registry);
 }
 

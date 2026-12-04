@@ -33,8 +33,9 @@ static stage_ret_t _fusion_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     ctx->last_ts = now;
 
     if (ev->tag_id == ctx->imu_tag && ev->type == PIPEMSG_TYPE_BATCH) {
-        if (!ev->payload.batch.ptr || ev->payload.batch.count < 1) return STAGE_ERROR;
-        double *data = (double *)ev->payload.batch.ptr;
+        if (!ev->payload.batch.local || !ev->payload.batch.local->values ||
+            ev->payload.batch.local->count < 1) return STAGE_ERROR;
+        double *data = (double *)ev->payload.batch.local->values;
         double acc = data[0];
         
         // 1. 手动更新状态 x (f(x, u))
@@ -53,8 +54,9 @@ static stage_ret_t _fusion_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     } 
     else if (ev->tag_id == ctx->gps_tag && ev->type == PIPEMSG_TYPE_BATCH) {
         // 输出 [位置, 速度] 覆盖输入缓冲，count 需容纳 2 个 double
-        if (!ev->payload.batch.ptr || ev->payload.batch.count < 2) return STAGE_ERROR;
-        double *data = (double *)ev->payload.batch.ptr;
+        if (!ev->payload.batch.local || !ev->payload.batch.local->values ||
+            ev->payload.batch.local->count < 2) return STAGE_ERROR;
+        double *data = (double *)ev->payload.batch.local->values;
         edge_matrix_set(ctx->z, 0, 0, data[0]); // Observed Pos
         
         // 3. 计算残差并校正
@@ -69,7 +71,7 @@ static stage_ret_t _fusion_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
         ev->tag_id = ctx->output_tag;
         data[0] = edge_matrix_get(ctx->ekf.x, 0, 0); // Fused Pos
         data[1] = edge_matrix_get(ctx->ekf.x, 1, 0); // Fused Vel
-        ev->payload.batch.count = 2;
+        ev->payload.batch.local->count = 2;
         return STAGE_OK;
     }
 

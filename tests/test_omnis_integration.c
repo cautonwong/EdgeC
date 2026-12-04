@@ -65,8 +65,7 @@ static int setup(void** state) {
     uv_loop_init(&ctx->loop);
 
     net_buf_pool_init(&ctx->pool, 32, 256, 0, NULL, NULL);
-    datahub_init(&ctx->hub, &ctx->loop, "omnis_bus", 64, 1024, mock_metadata, 2, &ctx->pool, NULL,
-                 NULL);
+    datahub_init(&ctx->hub, &ctx->loop, "omnis_bus", 64, mock_metadata, 2, &ctx->pool);
     arbiter_init(&ctx->arb, &ctx->loop);
     ctx->orch = bus_orchestrator_create_hub_default(&ctx->hub, ctx->arb, NULL, 8, 16, 256);
     ctx->engine = stream_engine_create_datahub(&ctx->hub, uv_default_loop(), NULL, NULL);

@@ -72,7 +72,8 @@ macro(add_edge_test TEST_NAME)
     unset(TEST_DEPS)
     target_include_directories(${TEST_NAME} PRIVATE
         ${CMAKE_SOURCE_DIR}/modules/edge_core/src
-        ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+        ${CMAKE_SOURCE_DIR}/modules/edge_io/src
+        ${CMAKE_SOURCE_DIR}/tests/support)
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 180)
     if(ENABLE_ASAN)

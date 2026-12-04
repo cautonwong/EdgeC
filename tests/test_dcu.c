@@ -17,7 +17,7 @@ static int setup(void** state) {
     uv_loop_t* loop = uv_default_loop();
     ctx->hub = calloc(1, sizeof(datahub_t));
     // 适配新签名
-    datahub_init(ctx->hub, loop, "dcu_test", 128, 1024, NULL, 0, NULL, NULL, NULL);
+    datahub_init(ctx->hub, loop, "dcu_test", 128, NULL, 0, NULL);
     *state = ctx;
     return 0;
 }

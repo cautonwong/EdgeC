@@ -18,6 +18,7 @@
 
 #include "bus_orchestrator.h"
 #include "datahub.h"
+#include "edge_latest_value_port.h"
 #include "iems_node.h"
 #include "iems_north_adapter.h"
 #include "sqlite_service.h"
@@ -49,6 +50,7 @@ typedef struct {
  * @return 0 成功（含契约表无 IEC104 条目）；<0 参数非法或绑定失败
  */
 int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *hub,
+                           const edge_latest_value_port_t *latest_value,
                            bus_orchestrator_t *orch, iems_node_t *node, sqlite_svc_t *db,
                            const char *host, int port);
 

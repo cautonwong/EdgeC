@@ -24,6 +24,7 @@
 #include "net_buf.h"
 #include "shmring.h"
 #include "datahub_priv.h"
+#include "support/latest_value_shim.h"
 
 /* -------------------------------------------------------------------------- */
 /* 1. Simulated 2nd-Party Custom BESS Driver Implementation                   */
@@ -217,7 +218,7 @@ static void test_dx_datahub_telemetry_integration(void **state) {
     uv_loop_t loop;
     uv_loop_init(&loop);
     datahub_t hub;
-    int dh_rc = datahub_init(&hub, &loop, "dx_shm_hub", 1024, 1024, NULL, 0, NULL, NULL, NULL);
+    int dh_rc = datahub_init(&hub, &loop, "dx_shm_hub", 1024, NULL, 0, NULL);
     assert_int_equal(dh_rc, 0);
 
     driver_manager_storage_t mgr_storage = {0};
@@ -249,16 +250,16 @@ static void test_dx_datahub_telemetry_integration(void **state) {
 
     // 3. Dispatch decoded points into DataHub shadow table
     for (int i = 0; i < msg_count; i++) {
-        int w_rc = datahub_write_shadow(&hub, &msgs[i]);
+        int w_rc = latest_value_test_write(&hub, &msgs[i]);
         assert_int_equal(w_rc, 0);
     }
 
     // 4. Read back and verify physical truth in DataHub shadow table
     pipe_msg_t read_msg1, read_msg2;
-    assert_int_equal(datahub_read_shadow(&hub, 1001, &read_msg1), 0);
+    assert_int_equal(latest_value_test_read(&hub, 1001, &read_msg1), 0);
     assert_float_equal(read_msg1.payload.val.f, 230.0, 0.001);
 
-    assert_int_equal(datahub_read_shadow(&hub, 1003, &read_msg2), 0);
+    assert_int_equal(latest_value_test_read(&hub, 1003, &read_msg2), 0);
     assert_float_equal(read_msg2.payload.val.f, 5000.0, 0.001);
 
     // 5. Clean up

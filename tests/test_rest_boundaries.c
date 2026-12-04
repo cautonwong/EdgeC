@@ -22,6 +22,7 @@
 #include "arbiter.h"
 #include "datahub.h"
 #include "datahub_priv.h"
+#include "support/latest_value_shim.h"
 #include "edge_service.h"
 #include "edge_version.h"
 #include "rest_server.h"
@@ -47,13 +48,14 @@ static void fixture_start(rest_fixture_t *f, const char *shm_name) {
     assert_non_null(f->hub);
     shm_unlink(shm_name);
     assert_int_equal(
-        datahub_init(f->hub, &f->loop, shm_name, 128, 65536, k_metadata, 1, NULL, NULL, NULL), 0);
+        datahub_init(f->hub, &f->loop, shm_name, 128, k_metadata, 1, NULL), 0);
     assert_int_equal(arbiter_init(&f->arb, &f->loop), 0);
     f->svc = service_new(&f->loop, f->hub, f->arb, NULL, NULL);
     assert_non_null(f->svc);
     f->storage = malloc(sizeof(*f->storage));
     assert_non_null(f->storage);
-    edge_latest_value_port_t latest_value = edge_latest_value_port(f->hub);
+    latest_value_shim_ensure();
+    edge_latest_value_port_t latest_value = g_lv_shim.port;
     f->srv = rest_server_create_in_ex(f->storage, &f->loop, f->svc, 0, NULL, &latest_value);
     assert_non_null(f->srv);
 }
@@ -158,9 +160,10 @@ static void test_data_latest_rejects_invalid_and_unknown_tags(void **state) {
         .type = PIPEMSG_TYPE_SCALAR,
         .ts = 1720000000000ULL,
     };
-    assert_int_equal(datahub_write_shadow(f.hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(f.hub, &msg), 0);
 
-    edge_latest_value_port_t latest_value = edge_latest_value_port(f.hub);
+    latest_value_shim_ensure();
+    edge_latest_value_port_t latest_value = g_lv_shim.port;
     char *resp = rest_dispatch_with_port(f.svc, &latest_value, "GET",
                                          "/api/v1/data/latest/4097", "", NULL);
     assert_non_null(resp);

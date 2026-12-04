@@ -185,43 +185,10 @@ static int dds_publish_impl(datahub_t *hub, const pipe_msg_t *msg) {
     return datahub_dds_publish_yc(hub, msg);
 }
 
-static int dds_write_shadow_impl(datahub_t *hub, const pipe_msg_t *msg) {
-    return dds_publish_impl(hub, msg);
-}
-
-static int dds_read_shadow_impl(datahub_t *hub, uint32_t tag_id, pipe_msg_t *out_msg) {
-    if (!hub || !out_msg) return -1;
-    datahub_backend_count_shadow_read(hub);
-
-    dds_backend_ctx_t *ctx = (dds_backend_ctx_t *)datahub_backend_ctx(hub);
-    if (!ctx || !ctx->is_initialized || ctx->reader_yc <= 0) {
-        return -38; /* -ENOTSUP */
-    }
-
-    dlt698_Dlt698AttributeData sample;
-    void *samples[1] = { &sample };
-    dds_sample_info_t infos[1];
-    int nread = dds_take(ctx->reader_yc, samples, infos, 1, 1);
-    if (nread > 0 && infos[0].valid_data) {
-        memset(out_msg, 0, sizeof(pipe_msg_t));
-        out_msg->tag_id = sample.oad ? sample.oad : tag_id;
-        out_msg->payload.val.f = (float)sample.double_val;
-        out_msg->ts = (uint64_t)sample.timestamp_ms * 1000;
-        out_msg->type = PIPEMSG_TYPE_SCALAR;
-        return 0;
-    }
-
-    return -2; /* -ENOENT */
-}
-
 static int dds_subscribe_impl(datahub_t *hub, datahub_on_data_cb cb, void *user_data) {
     if (!hub) return -1;
     datahub_backend_set_legacy(hub, cb, user_data);
     return 0;
-}
-
-static int dds_query_snapshot_impl(datahub_t *hub, uint32_t tag_id, pipe_msg_t *out_msg) {
-    return dds_read_shadow_impl(hub, tag_id, out_msg);
 }
 
 static int dds_get_stats_impl(datahub_t *hub, datahub_backend_stats_t *stats) {
@@ -245,10 +212,7 @@ static void dds_destroy_impl(datahub_t *hub) {
 const datahub_ops_t g_datahub_dds_ops = {
     .init = dds_init_impl,
     .publish = dds_publish_impl,
-    .write_shadow = dds_write_shadow_impl,
-    .read_shadow = dds_read_shadow_impl,
     .subscribe = dds_subscribe_impl,
-    .query_snapshot = dds_query_snapshot_impl,
     .get_stats = dds_get_stats_impl,
     .destroy = dds_destroy_impl
 };

@@ -35,7 +35,7 @@ static void test_datahub_aggregate_root(void) {
     uv_loop_init(&loop);
 
     datahub_t hub;
-    int rc = datahub_init(&hub, &loop, "test_hub_agg", 256, 0, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, &loop, "test_hub_agg", 256, NULL, 0, NULL);
     assert(rc == 0);
 
     // 1. Verify get_ring_fd
@@ -79,7 +79,7 @@ static void test_stream_engine_aggregate_root(void) {
     uv_loop_init(&loop);
 
     datahub_t hub;
-    datahub_init(&hub, &loop, "test_se_hub", 256, 0, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, &loop, "test_se_hub", 256, NULL, 0, NULL);
 
     stream_engine_storage_t engine_storage;
     stream_engine_t *engine = stream_engine_create_in_datahub(&engine_storage, &hub, &loop, NULL, NULL);

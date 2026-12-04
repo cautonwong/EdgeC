@@ -23,12 +23,16 @@
 # adapters/datahub_bridges and does not live in the roots).
 # 2026-12-03 W1-02a: dcu_north_adapter.c 206 -> 207; caller-owned ctx replaces the
 # datahub_bridges g_hub_notify global (one static line, same wiring call).
-cmd/dcu/dcu_north_adapter.c|207
+# 2026-12-04 W1-02c: latest-value port parameter (+1) replaces the DataHub
+# shadow carrier; values now come from the process point_store.
+cmd/dcu/dcu_north_adapter.c|208
 cmd/dcu/dcu_bus_adapter.c|43
 # 2026-12-03 W1-01 Decision A3: roots bind the concrete zlog sink (+5 each:
 # include, placement comment, create, bind). The sink left foundation; the root
 # stays the only place that names it.
-cmd/dcu/main.c|230
+# 2026-12-04 W1-02c: point_store backing is allocated by the composition root
+# and injected into the node (caller-allocated placement constructor).
+cmd/dcu/main.c|243
 # 2026-11-13: cmd/iems/iems_app.c 558 -> 559；参数服务改用调用方存储。
 # 2026-11-17: cmd/iems/iems_app.c 559 -> 560；升级恢复注入 authz store，用于 grant 快照回放。
 # 2026-11-18: cmd/iems/iems_app.c 560 -> 572；北向控制写按点位路由，注入 route_for_tag 端口。
@@ -65,11 +69,14 @@ cmd/dcu/main.c|230
 #   临时堆、峰值计入预算（常驻 BSS 无堆不等于装载路径无堆）。真实 en_US 3,499,146 B 文件经独立
 #   4 MiB alarm source 读入（共享配置源仍 1 MiB）。
 #   P5-04b tag 映射/运行时 UNCHECKED。assemble 保持 < 200 行（SRP 门禁）。
-cmd/iems/iems_app.c|619
+# 2026-12-04 W1-02c: point_store backing allocation + _assemble_node helper;
+# latest-value port replaces the DataHub shadow in north/REST/stream wiring.
+cmd/iems/iems_app.c|636
 cmd/iems/iems_north_listener.c|163
 # 2026-11-19: cmd/iems/iems_north_iec104.c 基线 203；IEC104 TCP 监听 + 从站 source ops 接线适配器。
 # 2026-11-22: cmd/iems/iems_north_iec104.c 203 -> 180；既有改动缩小了根，刷新基线（只降不升）。
-cmd/iems/iems_north_iec104.c|185
+# 2026-12-04 W1-02c: latest-value port parameter (+1) replaces the shadow.
+cmd/iems/iems_north_iec104.c|186
 # 2026-11-18: cmd/iems/iems_southbound_adapter.c 133 -> 178；南向按 conn->type 选 UART，CAN 真设备明确未实现，UDS 路径保留。
 # 2026-11-18: cmd/iems/iems_southbound_adapter.c 178 -> 199；Modbus TCP 设备走 tcp://host:port，连不上仍计入缺失摘要。
 # 2026-11-19: cmd/iems/iems_southbound_adapter.c 199 -> 218；BAUD 环境变量严格解析，非法/未支持速率拒绝整条总线并日志。

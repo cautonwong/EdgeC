@@ -161,7 +161,7 @@ static north_source_datahub_ctx_t g_nb_source_ctx;
  * 抽成独立函数不是因为 main 太长不好看，而是因为 main 已经到 200 行了 ——
  * 单一职责门禁盯的正是这个：一个函数里既装南向又装北向，读的人得同时装两套上下文。
  */
-void dcu_north_cloud_attach(datahub_t* hub) {
+void dcu_north_cloud_attach(datahub_t* hub, const edge_latest_value_port_t* latest_value) {
     // 北向：数据不发出去，采集等于没做。传输层由 edge_io 提供，组合根只负责装配。
     // 主题身份在这里读一次 env 并交给北向管理器：MULTI-NODE 台架并发跑两台 DCU 不能撞主题。
     const char* mqtt_url = getenv("MQTT_BROKER");
@@ -181,7 +181,8 @@ void dcu_north_cloud_attach(datahub_t* hub) {
     northbound_mgr_set_address(&g_north, NULL, group_id, node_id);
     /* 北向取数端口：metric 名与当前值都由产品给，驱动不反查 datahub。
      * 不注入的话驱动只能把点位编成 tag_<数字>，主站看不出是什么量。 */
-    g_dcu_north_value = edge_latest_value_port(hub);
+    if (latest_value) g_dcu_north_value = *latest_value;
+    else g_dcu_north_value = (edge_latest_value_port_t){0};
     northbound_mgr_set_north_source(&g_north, dcu_north_source_ops(), &g_dcu_north_value);
     /* 协议可由部署选（E2E 用 MqttJson：载荷是 JSON，平台侧能解；
      * 现场默认仍是 Sparkplug B）。换协议时地址模板跟着换。 */

@@ -68,7 +68,7 @@
 **应用点位承载路径（2026-11-09 已选定）。** 原先的两条路（并入 DataHub / 留在注册表由产品 ACL 映射）都不完整：前者要改 DataHub、PipeMsg 与 Go 侧逐字节镜像；后者只解决"读产品点位"，没回答应用自己发布的值存哪。选定的是第三条：
 
 1. **注册表拥有名字与编号。** `app.<app-id>.<point-name>` 是公共身份，注册表给每个点分配一个相对槽位。
-2. **DataHub 承载值。** 产品进程计算 `app_tag = app_base + slot`；`datahub_shm_publish` 在 `map_fn` 返回 `<0` 时已经回退为 `idx = tag_id`（`modules/edge_core/src/datahub_shm.c:159-179`），WAL 重放同规则（`datahub.c:570-585`）。因此除容量常量与一条保序规则外，DataHub、`PipeMsg` 64 字节契约、Go SHM 镜像都不改。
+2. **point_store 承载值（2026-12-04 W1-02c 更新）。** 共享 `acl_resolver` 把应用点位名解析为 `handle = app_base + slot`，产品进程直接索引进程内 64 字节 `point_store` 应用区；未解析的名字返回显式错误，不回退为 `idx = tag_id`。最新值路径不再经过 DataHub 影子表。
 3. **产品进程保序。** 产品 `map_fn` 必须对 `tag_id >= app_base` 返回 `<0`，不得落到产品槽位公式。DCU 现有公式 `device_id * 32 + slot` 在 `device_id` 可达 4096 时会盖住 131072 之后的区域，必须在这个值域上显式让位。
 4. **跨进程只共享一个数：容量。** Go 侧 `edge-api-core` 硬编码 1024、`smart-box-gateway` 用 16384，而 DCU 是 `MAX_METERS × 32 = 131072`；高槽位 Go 侧现在看不到。容量常量由同一份生成常量提供给 C 与 Go，CI 校验一致；P1 再考虑放进影子段头，P0 不改布局。
 
@@ -159,7 +159,7 @@ P0 固定关闭只读自动授权，所有 P0 grant 都经 `appctl` 显式批准
 
 ## 8. 贡献注册表不是普通配置表
 
-注册表影响应用贡献声明、权限目录、UI 路由、北向映射和历史数据。它负责应用命名空间内的点位身份与生命周期；产品 ACL、DataHub 端口和其他子系统按 generation 消费快照。应用点位承载路径已选定：注册表拥有名字与槽位，DataHub 以 `map_fn <0 → idx = tag_id` 回退承载值，见第 5 节与 10 号文档。
+注册表影响应用贡献声明、权限目录、UI 路由、北向映射和历史数据。它负责应用命名空间内的点位身份与生命周期；产品 ACL、`acl_resolver` 和其他子系统按 generation 消费快照。应用点位承载路径已选定：注册表拥有名字与槽位，`acl_resolver` 返回 `app_base + slot`，值由进程内 `point_store` 承载，见第 5 节与 10 号文档。
 
 给出一个可实现的模型，并明确它的边界。
 

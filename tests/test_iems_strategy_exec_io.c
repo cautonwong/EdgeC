@@ -4,10 +4,10 @@
  *
  * Expected values come from the ticket's five-column spec, not from a run of
  * the implementation:
- *   - read: DataHub shadow SCALAR with tag_id == handle and quality 0 only;
+ *   - read: point_store SCALAR with tag_id == handle and quality 0 only;
  *     ns -> ms is one division by 1_000_000 (1_500_000_000 -> 1500).
- *   - read failures (missing slot, quality 1/2, non-SCALAR, tag_id mismatch)
- *     return IO_FAILED and leave value/ts_ms untouched.
+ *   - read failures (missing slot, quality 1/2) return IO_FAILED and leave
+ *     value/ts_ms untouched; a non-SCALAR payload is rejected at write.
  *   - write: one iems_node_write_tag; 0 -> OK, -100 (shadow gate) -> DENIED,
  *     other negative -> FAILED. The real node's fake execution port records
  *     the command tuple.
@@ -18,6 +18,7 @@
  */
 
 #include <cmocka.h>
+#include <errno.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -29,12 +30,13 @@
 #include <uv.h>
 
 #include "iems_node.h"
+#include "support/node_create_test.h"
 #include "iems_strategy_exec.h"
 #include "iems_strategy_exec_io.h"
 #include "pipe_msg.h"
 
 #define APP_BASE 1000u
-#define APP_HANDLE 1024u
+#define APP_HANDLE 131072u /* point_store app region */
 #define PRODUCT_TAG 7u
 #define BUS_ID 3
 #define SLAVE_ID 7u
@@ -83,7 +85,7 @@ static void fixture_up(fixture_t *f, const char *tag) {
         .shm_name = shm_name,
         .datahub_capacity = CAPACITY,
     };
-    f->node = iems_node_create_in(&f->storage, &f->loop, &cfg);
+    f->node = iems_node_create_in_test(&f->storage, &f->loop, &cfg);
     assert_non_null(f->node);
 }
 
@@ -114,20 +116,23 @@ static void seed_scalar(iems_node_t *node, uint32_t tag, double value, uint64_t 
     pipe_msg_t msg = {0};
     pipe_msg_init_scalar(&msg, tag, value, ts_ns);
     msg.quality = quality;
-    assert_int_equal(datahub_write_shadow(iems_node_get_datahub(node), &msg), 0);
+    const edge_latest_value_port_t *port = iems_node_get_latest_value_port(node);
+    assert_non_null(port);
+    assert_int_equal(port->write(port->ctx, &msg), 0);
 }
 
-/* Writes the slot the handle reads, so a corrupt shadow can claim another
- * tag_id or a non-SCALAR type. */
-static void seed_slot(iems_node_t *node, uint32_t idx, uint32_t tag, uint16_t type, double value,
-                      uint64_t ts_ns, uint8_t quality) {
+/* Writes the slot the handle reads, bypassing the tag map. */
+static int seed_slot(iems_node_t *node, uint32_t idx, uint32_t tag, uint16_t type, double value,
+                     uint64_t ts_ns, uint8_t quality) {
     pipe_msg_t msg = {0};
     msg.ts = ts_ns;
     msg.tag_id = tag;
     msg.type = type;
     msg.quality = quality;
     msg.payload.val.f = value;
-    assert_int_equal(datahub_write_shadow_idx(iems_node_get_datahub(node), (int)idx, &msg), 0);
+    const edge_latest_value_port_t *port = iems_node_get_latest_value_port(node);
+    assert_non_null(port);
+    return port->write_idx(port->ctx, (int)idx, &msg);
 }
 
 static iems_strategy_exec_map_t product_map(void) {
@@ -168,16 +173,24 @@ static void test_a2_read_rejects_bad_shadow(void **state) {
     (void)state;
     fixture_t f;
     fixture_up(&f, "A2");
-    /* No shadow: the zeroed slot is not a SCALAR sample. */
+    /* A never-written slot is absent, not a zero sample. */
     expect_read(f.node, APP_HANDLE, IEMS_STRATEGY_EXEC_IO_FAILED, -1.0, 777);
     seed_scalar(f.node, APP_HANDLE, 42.5, 2000000000ULL, 1);
     expect_read(f.node, APP_HANDLE, IEMS_STRATEGY_EXEC_IO_FAILED, -1.0, 777);
     seed_scalar(f.node, APP_HANDLE, 42.5, 2000000000ULL, 2);
     expect_read(f.node, APP_HANDLE, IEMS_STRATEGY_EXEC_IO_FAILED, -1.0, 777);
-    seed_slot(f.node, APP_HANDLE, APP_HANDLE, PIPEMSG_TYPE_METRIC, 42.5, 2000000000ULL, 0);
+    /* The store admits scalar samples only; a non-scalar payload cannot be
+     * smuggled into a slot and read back as a scalar. */
+    assert_int_equal(seed_slot(f.node, APP_HANDLE, APP_HANDLE, PIPEMSG_TYPE_METRIC, 42.5,
+                               2000000000ULL, 0),
+                     -EINVAL);
     expect_read(f.node, APP_HANDLE, IEMS_STRATEGY_EXEC_IO_FAILED, -1.0, 777);
-    seed_slot(f.node, APP_HANDLE, APP_HANDLE + 1, PIPEMSG_TYPE_SCALAR, 42.5, 2000000000ULL, 0);
-    expect_read(f.node, APP_HANDLE, IEMS_STRATEGY_EXEC_IO_FAILED, -1.0, 777);
+    /* The slot handle is the identity: a claimed tag in the message cannot
+     * relabel it, so the sample reads back as the handle's scalar. */
+    assert_int_equal(seed_slot(f.node, APP_HANDLE, APP_HANDLE + 1, PIPEMSG_TYPE_SCALAR, 42.5,
+                               2000000000ULL, 0),
+                     0);
+    expect_read(f.node, APP_HANDLE, IEMS_STRATEGY_EXEC_IO_OK, 42.5, 2000);
     fixture_down(&f);
 }
 

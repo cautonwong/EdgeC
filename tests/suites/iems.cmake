@@ -900,11 +900,6 @@ add_test(NAME test_iems_cli_mcp
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_iems_cli_mcp.sh $<TARGET_FILE:iems-cli>)
 set_tests_properties(test_iems_cli_mcp PROPERTIES TIMEOUT 60)
 
-add_edge_test(test_iems_cli_write test_iems_cli_write.c)
-add_dependencies(test_iems_cli_write iems-cli)
-set_property(TEST test_iems_cli_write APPEND PROPERTY
-    ENVIRONMENT "IEMS_CLI=$<TARGET_FILE:iems-cli>")
-
 
 # IEMS-EDGEC-DIDO-ALARM stage 1: template-backed point catalog, trim, fail-closed
 add_edge_test(test_iems_template_catalog test_iems_template_catalog.c)

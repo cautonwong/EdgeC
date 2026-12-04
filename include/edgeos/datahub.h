@@ -1,6 +1,6 @@
 /**
  * @file datahub.h
- * @brief EdgeOS Public SDK DataHub Shadow Bus & RingBuffer Interface
+ * @brief EdgeOS Public SDK DataHub event bus & ring interface
  */
 
 #ifndef EDGEOS_SDK_DATAHUB_H

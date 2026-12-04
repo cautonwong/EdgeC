@@ -9,6 +9,8 @@
 
 #include "stream_engine.h"
 
+static local_batch_t s_test_batch;
+
 // Forward declaration
 pipeline_stage_t* stage_sensor_fusion_create(uint32_t imu_tag, uint32_t gps_tag, uint32_t out_tag);
 
@@ -43,8 +45,8 @@ static void test_sensor_fusion_imu_gps(void** state) {
     for (int i = 1; i <= 10; i++) {
         ev.type = PIPEMSG_TYPE_BATCH;
         ev.tag_id = 100;  // IMU
-        ev.payload.batch.count = 1;
-        ev.payload.batch.ptr = vec_data;
+        s_test_batch.count = 1;
+        ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
         vec_data[0] = 1.0;  // 1 m/s^2
         ev.ts = (uint64_t)(i * 100);
 
@@ -54,8 +56,8 @@ static void test_sensor_fusion_imu_gps(void** state) {
     // 2. Push GPS: Observed Pos = 0.55m
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 200;  // GPS
-    ev.payload.batch.count = 2;
-    ev.payload.batch.ptr = vec_data;
+    s_test_batch.count = 2;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
     vec_data[0] = 0.55;
     ev.ts = 1000;
 
@@ -79,7 +81,7 @@ static void test_sensor_fusion_imu_gps(void** state) {
 
     // Trigger correction with mock GPS to read state
     ev.tag_id = 200;
-    ev.payload.batch.count = 2;
+    s_test_batch.count = 2;
     vec_data[0] = 2.0;
     stage->process(stage, &ev);
 
@@ -99,14 +101,14 @@ static void test_sensor_fusion_rejects_bad_batch(void** state) {
     ev.type = PIPEMSG_TYPE_BATCH;
 
     ev.tag_id = 100;
-    ev.payload.batch.ptr = NULL;
-    ev.payload.batch.count = 1;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = NULL; s_test_batch.capacity = 4096;
+    s_test_batch.count = 1;
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 
     // 输出 [位置, 速度] 需要 2 个 double 的容量
     ev.tag_id = 200;
-    ev.payload.batch.ptr = vec_data;
-    ev.payload.batch.count = 1;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
+    s_test_batch.count = 1;
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 }
 

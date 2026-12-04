@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "edge_latest_value_port.h"
 #include "edge_loop.h"
 #include "pipe_msg.h"
 
@@ -12,15 +13,15 @@ extern "C" {
 #endif
 
 /*
- * The stream engine's outbound view of the data bus. The component reads and
- * publishes pipe messages; it does not know whether the bus is shared memory,
- * DDS, or a test double.
+ * The stream engine's outbound view of the data plane. Latest values go through
+ * the injected point_store port; events and asynchronous results go through the
+ * POD-only stream ring. The component does not know which concrete bus carries
+ * either one.
  */
 typedef struct {
     void *ctx;
     int (*publish)(void *ctx, const pipe_msg_t *msg);
-    int (*write_shadow)(void *ctx, const pipe_msg_t *msg);
-    int (*read_shadow)(void *ctx, uint32_t tag_id, pipe_msg_t *out);
+    edge_latest_value_port_t latest_value;
     int (*read_ring)(void *ctx, uint64_t *seq, pipe_msg_t *out);
     uint64_t (*ring_seq)(void *ctx);
     int (*add_listener)(void *ctx, edge_async_t *handle);
@@ -28,18 +29,27 @@ typedef struct {
 } stream_bus_port_t;
 
 static inline int stream_bus_publish(const stream_bus_port_t *bus, const pipe_msg_t *msg) {
-    if (msg && msg->type == PIPEMSG_TYPE_BATCH) return -1; /* BATCH 只在进程内同步有效 */
-    return (bus && bus->publish) ? bus->publish(bus->ctx, msg) : -1;
+    if (msg && (msg->type == PIPEMSG_TYPE_BATCH || msg->type == PIPEMSG_TYPE_REF)) {
+        return -1; /* in-process payloads never cross the ring */
+    }
+    int rc = 0;
+    /* Only scalar samples are latest values; events/metrics ride the ring. */
+    if (bus && bus->latest_value.write && msg && msg->type == PIPEMSG_TYPE_SCALAR) {
+        rc = bus->latest_value.write(bus->latest_value.ctx, msg);
+    }
+    if (bus && bus->publish) {
+        int ring_rc = bus->publish(bus->ctx, msg);
+        if (rc == 0) rc = ring_rc;
+    } else if (!bus) {
+        return -1;
+    }
+    return rc;
 }
 
-static inline int stream_bus_write_shadow(const stream_bus_port_t *bus, const pipe_msg_t *msg) {
-    if (msg && msg->type == PIPEMSG_TYPE_BATCH) return -1; /* BATCH 只在进程内同步有效 */
-    return (bus && bus->write_shadow) ? bus->write_shadow(bus->ctx, msg) : -1;
-}
-
-static inline int stream_bus_read_shadow(const stream_bus_port_t *bus, uint32_t tag_id,
+static inline int stream_bus_read_latest(const stream_bus_port_t *bus, uint32_t tag_id,
                                          pipe_msg_t *out) {
-    return (bus && bus->read_shadow) ? bus->read_shadow(bus->ctx, tag_id, out) : -1;
+    if (!bus || !bus->latest_value.read) return -1;
+    return bus->latest_value.read(bus->latest_value.ctx, tag_id, out);
 }
 
 static inline int stream_bus_read_ring(const stream_bus_port_t *bus, uint64_t *seq,

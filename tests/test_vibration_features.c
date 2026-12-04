@@ -12,6 +12,7 @@
 #include "stream_engine.h"
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
+#include "latest_value_fixture.h"
 
 // Forward declaration
 pipeline_stage_t* stage_vibration_features_create(size_t window_size, uint32_t rms_tag,
@@ -21,9 +22,11 @@ static void test_vibration_features_logic(void** state) {
     (void)state;
     uv_loop_t* loop = uv_default_loop();
     datahub_t hub;
-    datahub_init(&hub, loop, "feat_test", 64, 10000, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, loop, "feat_test", 64, NULL, 0, NULL);
+    latest_value_fixture_t lv;
+    assert_int_equal(latest_value_fixture_init(&lv, 131072, 0, latest_value_identity_map, &lv), 0);
 
-    stream_engine_t* se = stream_engine_create_datahub(&hub, loop, NULL, NULL);
+    stream_engine_t* se = stream_engine_create_datahub_ex(&hub, &lv.port, loop, NULL, NULL);
     stream_engine_start(se);
 
     // Create stage: 128 sample window
@@ -52,7 +55,7 @@ static void test_vibration_features_logic(void** state) {
     pipe_msg_t m_rms;
     int found = -1;
     for (int retry = 0; retry < 50; retry++) {
-        if (datahub_read_shadow(&hub, 2001, &m_rms) == 0) {
+        if (latest_value_fixture_read(&lv, 2001, &m_rms) == 0) {
             found = 0;
             break;
         }
@@ -65,6 +68,7 @@ static void test_vibration_features_logic(void** state) {
 
     // Cleanup
     stream_engine_destroy(se);
+    latest_value_fixture_destroy(&lv);
     datahub_destroy(&hub);
 }
 

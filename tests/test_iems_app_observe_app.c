@@ -310,9 +310,11 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
 
     datahub_t *hub = iems_node_get_datahub(iems_app_get_node(app));
     assert_non_null(hub);
+    const edge_latest_value_port_t *port = iems_node_get_latest_value_port(iems_app_get_node(app));
+    assert_non_null(port);
     pipe_msg_t sentinel;
     pipe_msg_init_scalar(&sentinel, SENTINEL_TAG, 321.5, uv_hrtime());
-    assert_int_equal(datahub_publish(hub, &sentinel), 0);
+    assert_int_equal(port->write(port->ctx, &sentinel), 0);
     /* The golden buses are not connected in this test, so seed the six
      * samples the beat reads; uv_hrtime and sched_mono_now share one clock. */
     const uint32_t tags[6] = {1003u, 8001u, 4003u, 4001u, 1005u, 1006u};
@@ -320,10 +322,10 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     for (size_t i = 0; i < 6u; i++) {
         pipe_msg_t sample;
         pipe_msg_init_scalar(&sample, tags[i], values[i], uv_hrtime());
-        assert_int_equal(datahub_publish(hub, &sample), 0);
+        assert_int_equal(port->write(port->ctx, &sample), 0);
     }
     pipe_msg_t before, after;
-    assert_int_equal(datahub_read_shadow(hub, SENTINEL_TAG, &before), 0);
+    assert_int_equal(port->read(port->ctx, SENTINEL_TAG, &before), 0);
 
     int configured = 0;
     assert_true(iems_app_connect_buses(app, &configured) >= 0);
@@ -357,7 +359,7 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     assert_true(obs->counters.sample_ok >= 1);
     assert_int_equal(obs->counters.host_rejected, 0);
     assert_int_equal(obs->counters.ticks, obs->counters.sample_ok + obs->counters.sample_invalid);
-    assert_int_equal(datahub_read_shadow(hub, SENTINEL_TAG, &after), 0);
+    assert_int_equal(port->read(port->ctx, SENTINEL_TAG, &after), 0);
     assert_memory_equal(&before, &after, sizeof(before));
     printf("A8 ticks=%llu sample_ok=%llu sample_invalid=%llu host_rejected=%llu logs=%llu; "
            "8005 before=%.3f after=%.3f bytes_equal=%d\n",

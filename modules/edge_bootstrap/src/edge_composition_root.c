@@ -11,7 +11,6 @@
 #include "edge_guard.h"
 #include "edge_io_guard_port.h"
 #include "edge_loop_drain.h"
-#include "latest_value_bridge.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,7 +109,7 @@ static int _init_container_resources(edge_composition_container_t *container, co
     container->config = *cfg;
     pthread_mutex_init(&container->lock, NULL);
 
-    /* 1. Allocate & Initialize Foundation: DataHub shadow memory bus */
+    /* 1. Allocate & initialize the DataHub event bus (ring + subscriptions) */
     container->hub = (datahub_t *)calloc(1, sizeof(datahub_storage_t));
     if (!container->hub) {
         pthread_mutex_destroy(&container->lock);
@@ -120,7 +119,6 @@ static int _init_container_resources(edge_composition_container_t *container, co
     const char *env_shm = getenv("EDGE_SHM_NAME");
     const char *p_name = cfg->shm_name ? cfg->shm_name : (env_shm ? env_shm : (cfg->product_name ? cfg->product_name : "edgeos_bus"));
     uint32_t ring_cap = cfg->ring_capacity ? (uint32_t)cfg->ring_capacity : 4096;
-    uint32_t shadow_cap = cfg->datahub_capacity ? (uint32_t)cfg->datahub_capacity : 1024;
     datahub_backend_type_t backend = cfg->backend_type;
     const char *env_b = getenv("EDGE_DATAHUB_BACKEND");
     if (env_b) {
@@ -154,15 +152,14 @@ static int _init_container_resources(edge_composition_container_t *container, co
     if (backend != DATAHUB_BACKEND_SHM) {
         datahub_config_t hub_conf = {
             .backend_type = backend,
-            .ring_slots = ring_cap,
-            .shadow_capacity = shadow_cap
+            .ring_slots = ring_cap
         };
         strncpy(hub_conf.shm_name, p_name, sizeof(hub_conf.shm_name) - 1);
         rc = datahub_init_with_config(container->hub, cfg->loop, &hub_conf,
-                                      cfg->tags, cfg->tag_count, NULL, cfg->map_fn, NULL);
+                                      cfg->tags, cfg->tag_count, NULL);
     } else {
-        rc = datahub_init(container->hub, cfg->loop, p_name, ring_cap, shadow_cap,
-                          cfg->tags, cfg->tag_count, NULL, cfg->map_fn, NULL);
+        rc = datahub_init(container->hub, cfg->loop, p_name, ring_cap,
+                          cfg->tags, cfg->tag_count, NULL);
     }
     if (rc != 0) {
         free(container->hub);
@@ -170,10 +167,6 @@ static int _init_container_resources(edge_composition_container_t *container, co
         pthread_mutex_destroy(&container->lock);
         return -4;
     }
-    if (cfg->map_fn_v2) {
-        datahub_set_tag_mapper_v2(container->hub, cfg->map_fn_v2);
-    }
-
     /* 2. Pre-allocate Memory Pool for Zero-Copy execution */
     if (cfg->enable_dma_buf) {
         dma_buf_pool_config_t pool_cfg = {
@@ -194,8 +187,10 @@ static int _init_container_resources(edge_composition_container_t *container, co
     }
 
     /* 4. Wire Providers to Consumer Ports (Glue Layer) */
+    edge_latest_value_port_t latest_value =
+        cfg->latest_value ? *cfg->latest_value : (edge_latest_value_port_t){0};
     edge_port_adapter_from_datahub(&container->ports.reader, &container->ports.writer,
-                                   container->hub, edge_latest_value_port(container->hub),
+                                   container->hub, latest_value,
                                    &container->datahub_adapter_storage);
     edge_port_adapter_from_system_clock(&container->ports.clock);
     if (container->mem_pool) {

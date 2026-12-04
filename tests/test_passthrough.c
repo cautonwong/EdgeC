@@ -71,7 +71,7 @@ static void _fixture_ensure(void) {
     g_fx.hub = calloc(1, sizeof(datahub_t));
     assert_non_null(g_fx.hub);
     assert_int_equal(
-        datahub_init(g_fx.hub, g_fx.loop, "passthrough_bus", 64, 64, NULL, 0, NULL, NULL, NULL), 0);
+        datahub_init(g_fx.hub, g_fx.loop, "passthrough_bus", 64, NULL, 0, NULL), 0);
     memset(&g_fx.drv_mgr_storage, 0, sizeof(g_fx.drv_mgr_storage));
     arbiter_init(&g_fx.arb, g_fx.loop);
     arbiter_resume(g_fx.arb);

@@ -43,7 +43,7 @@ static JSValue js_bus_read(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     js_engine_t *engine = JS_GetContextOpaque(ctx);
 
     pipe_msg_t msg;
-    if (stream_bus_read_shadow(&engine->bus, tag_id, &msg) == 0) {
+    if (stream_bus_read_latest(&engine->bus, tag_id, &msg) == 0) {
         return JS_NewFloat64(ctx, msg.payload.val.f);
     }
     return JS_NULL;

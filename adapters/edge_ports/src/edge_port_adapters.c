@@ -33,11 +33,11 @@ _Static_assert(sizeof(struct datahub_adapter_ctx_s) <= sizeof(edge_datahub_port_
 static int datahub_adapter_read_tag(void *ctx, uint32_t tag_id, double *out_val, uint64_t *out_ts_us) {
     if (!ctx || !out_val) return -1;
     datahub_adapter_ctx_t *ad = (datahub_adapter_ctx_t *)ctx;
-    if (!ad->hub) return -2;
+    if (!ad->latest_value.read) return -2;
 
     PipeMsg msg;
     memset(&msg, 0, sizeof(msg));
-    int rc = datahub_query_snapshot(ad->hub, tag_id, &msg);
+    int rc = ad->latest_value.read(ad->latest_value.ctx, tag_id, &msg);
     if (rc != 0) return rc;
 
     *out_val = msg.payload.val.f;
@@ -184,8 +184,8 @@ static int mock_read_tag(void *ctx, uint32_t tag_id, double *out_val, uint64_t *
     mock_ports_state_t *st = (mock_ports_state_t *)ctx;
     if (!st || !out_val) return -1;
 
-    uint32_t idx = tag_id % MOCK_TAG_TABLE_SIZE;
-    *out_val = st->tag_values[idx];
+    uint32_t table_slot = tag_id % MOCK_TAG_TABLE_SIZE;
+    *out_val = st->tag_values[table_slot];
     if (out_ts_us) *out_ts_us = st->simulated_time_us;
     return 0;
 }
@@ -202,9 +202,9 @@ static int mock_write_tag(void *ctx, uint32_t tag_id, double val, uint64_t ts_us
     mock_ports_state_t *st = (mock_ports_state_t *)ctx;
     if (!st) return -1;
 
-    uint32_t idx = tag_id % MOCK_TAG_TABLE_SIZE;
-    st->tag_values[idx] = val;
-    st->tag_set[idx] = true;
+    uint32_t table_slot = tag_id % MOCK_TAG_TABLE_SIZE;
+    st->tag_values[table_slot] = val;
+    st->tag_set[table_slot] = true;
     if (ts_us > 0) st->simulated_time_us = ts_us;
     return 0;
 }

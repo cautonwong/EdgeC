@@ -43,8 +43,10 @@ static void persistence_tick(uv_timer_t *t) {
     persistence_mgr_t *mgr = (persistence_mgr_t *)t->data;
     if (!mgr || !mgr->ring || !mgr->writer) return;
 
-    PipeMsg msg;
-    while (shm_ring_read(mgr->ring, &mgr->last_seq, &msg) == 0) {
+    stream_event_t event;
+    while (shm_ring_read(mgr->ring, &mgr->last_seq, &event) == 0) {
+        PipeMsg msg;
+        stream_event_to_msg(&msg, &event);
         sqlite_svc_insert(mgr->writer, &msg);
     }
 }

@@ -18,7 +18,7 @@ static void test_memfd_sealing_logic(void** state) {
     uv_loop_init(&loop);
     datahub_t hub;
     // 适配新签名
-    int ret = datahub_init(&hub, &loop, "test_seal", 64, 100, NULL, 0, NULL, NULL, NULL);
+    int ret = datahub_init(&hub, &loop, "test_seal", 64, NULL, 0, NULL);
     assert_int_equal(ret, 0);
 
     int ring_fd = shmring_get_fd(&hub.ring);

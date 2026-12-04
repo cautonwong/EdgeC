@@ -40,7 +40,7 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
         return -1;
     }
 
-    size_t size = sizeof(ShmRingHeader) + (size_t)slots * sizeof(PipeMsg);
+    size_t size = sizeof(ShmRingHeader) + (size_t)slots * sizeof(stream_event_t);
     size = (size + 4095) & ~4095UL;
 
 #ifdef __ZEPHYR__
@@ -50,7 +50,7 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
         return -1;
     }
     ring->fd = -1;
-    ring->slots = (PipeMsg *)((uint8_t *)ring->hdr + sizeof(ShmRingHeader));
+    ring->slots = (stream_event_t *)((uint8_t *)ring->hdr + sizeof(ShmRingHeader));
     ring->map_size = size;
     LOG_INFO(LOG_CAT_BUS, "Zephyr Static Ring created (Size: %zu Bytes)", size);
 #else
@@ -81,7 +81,7 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
 
     ring->fd = fd;
     ring->hdr = (ShmRingHeader *)ptr;
-    ring->slots = (PipeMsg *)((uint8_t *)ptr + sizeof(ShmRingHeader));
+    ring->slots = (stream_event_t *)((uint8_t *)ptr + sizeof(ShmRingHeader));
     ring->map_size = size;
     LOG_INFO(LOG_CAT_BUS, "Sealed memfd Ring created (FD: %d, Size: %zu KB)", fd, size / 1024);
 #endif
@@ -137,7 +137,7 @@ int shmring_init_from_fd(shm_ring_t *ring, int fd, size_t size) {
 
     ring->fd = fd;
     ring->hdr = (ShmRingHeader *)ptr;
-    ring->slots = (PipeMsg *)((uint8_t *)ptr + sizeof(ShmRingHeader));
+    ring->slots = (stream_event_t *)((uint8_t *)ptr + sizeof(ShmRingHeader));
     ring->map_size = size;
     ring->name[0] = '\0';
 
@@ -187,7 +187,7 @@ int shmring_destroy(shm_ring_t *ring) {
     return 0;
 }
 
-void shm_ring_write(shm_ring_t *ring, const PipeMsg *msg) {
+void shm_ring_write(shm_ring_t *ring, const stream_event_t *msg) {
     if (!ring || !ring->hdr || !msg) return;
 
     // 10kHz 优化：使用原子操作预占索引
@@ -210,7 +210,7 @@ void shm_ring_write(shm_ring_t *ring, const PipeMsg *msg) {
     }
 }
 
-int shm_ring_read(shm_ring_t *ring, uint64_t *last_seq, PipeMsg *out) {
+int shm_ring_read(shm_ring_t *ring, uint64_t *last_seq, stream_event_t *out) {
     if (!ring || !ring->hdr || !out) return -1;
 
     uint64_t head = (uint64_t)atomic_load_explicit(&ring->hdr->seq, memory_order_acquire);

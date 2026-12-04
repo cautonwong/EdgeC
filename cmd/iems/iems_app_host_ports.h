@@ -1,16 +1,18 @@
 /**
  * @file iems_app_host_ports.h
- * @brief app_host_ports_t implementation over the iEMS DataHub, registry and authz.
+ * @brief app_host_ports_t over the point_store, acl_resolver, registry and authz.
  */
 #ifndef IEMS_APP_HOST_PORTS_H
 #define IEMS_APP_HOST_PORTS_H
 
 #include <stdint.h>
 
+#include "acl_resolver.h"
 #include "contract_data_types.h"
 #include "datahub.h"
 #include "edge_app_host.h"
 #include "edge_latest_value_port.h"
+#include "point_store.h"
 #include "sqlite_service.h"
 
 #define IEMS_MAX_POINT_SUBSCRIPTIONS 32
@@ -26,7 +28,9 @@ typedef struct {
 typedef struct {
     const char *app_id;
     datahub_t *hub;
+    point_store_t *store;
     edge_latest_value_port_t latest_value;
+    acl_resolver_t resolver;
     sqlite_svc_t *db;
     const edge_tag_meta_t *product_tags;
     uint32_t product_tag_count;

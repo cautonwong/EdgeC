@@ -20,11 +20,14 @@ static void test_fuzz_read_write(void** state) {
     srand(seed);
     uint64_t last_seq = 0;
     uint32_t reads = 0;
-    PipeMsg w_msg, r_msg;
+    pipe_msg_t w_msg;
+    stream_event_t r_msg;
 
     for (int i = 0; i < FUZZ_ITERATIONS; i++) {
         pipe_msg_init_scalar(&w_msg, (uint32_t)i, (double)i, (uint64_t)(i + 1));
-        shm_ring_write(&ring, &w_msg);
+        stream_event_t event;
+        stream_event_from_msg(&event, &w_msg);
+        shm_ring_write(&ring, &event);
 
         if (rand() % 2 == 0) {
             uint64_t seq = last_seq;

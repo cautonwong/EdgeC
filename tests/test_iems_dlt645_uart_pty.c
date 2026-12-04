@@ -244,7 +244,7 @@ static int setup(void **state) {
 
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_dlt645_pty_%d", (int)getpid());
-    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL),
+    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, NULL, 0, NULL),
                      0);
 
     assert_int_equal(arbiter_init(&c->arb, &c->loop), 0);

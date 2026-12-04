@@ -44,6 +44,9 @@ extern "C" {
 #define IEMS_TAG_PCS_CONTROL         8005
 
 /* 系统级硬件健康点（device 0；无设备槽，DataHub 回退 idx=tag_id） */
+/* System-level health tags get eight reserved dense handles just below
+ * the app region; they are explicit product handles, not a tag-id fallback. */
+#define IEMS_SYSTEM_HANDLE_BASE     131064u
 #define IEMS_TAG_EMS_POWER           9001
 #define IEMS_TAG_EMS_CPU_HIGH        9002
 #define IEMS_TAG_EMS_MEM_HIGH        9003

@@ -10,6 +10,8 @@
 #include "edge_linalg.h"
 #include "stream_engine.h"
 
+static local_batch_t s_test_batch;
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -44,7 +46,7 @@ static void test_ahrs_quaternion_gimbal_lock_free(void** state) {
     pipe_msg_t ev = {0};
     double vec_data[4];
     ev.type = PIPEMSG_TYPE_BATCH;
-    ev.payload.batch.ptr = vec_data;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
 
     uint64_t current_ts = 0;
     int steps = 100;
@@ -53,7 +55,7 @@ static void test_ahrs_quaternion_gimbal_lock_free(void** state) {
     double gx = (M_PI / 2.0);
     for (int i = 0; i < steps; i++) {
         ev.tag_id = 100;  // Reset tag ID
-        ev.payload.batch.count = 4;
+        s_test_batch.count = 4;
         vec_data[0] = gx;
         vec_data[1] = 0.0;
         vec_data[2] = 0.0;
@@ -79,7 +81,7 @@ static void test_ahrs_quaternion_gimbal_lock_free(void** state) {
     double gy = (M_PI / 2.0);
     for (int i = 0; i < steps; i++) {
         ev.tag_id = 100;  // Reset tag ID
-        ev.payload.batch.count = 4;
+        s_test_batch.count = 4;
         vec_data[0] = 0.0;
         vec_data[1] = gy;
         vec_data[2] = 0.0;
@@ -114,14 +116,14 @@ static void test_ahrs_quaternion_rejects_bad_batch(void** state) {
     double vec_data[4] = {0};
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 100;
-    ev.payload.batch.ptr = vec_data;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = vec_data; s_test_batch.capacity = 4096;
 
     // 输出四元数需要 4 个 double 的容量
-    ev.payload.batch.count = 3;
+    s_test_batch.count = 3;
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 
-    ev.payload.batch.count = 4;
-    ev.payload.batch.ptr = NULL;
+    s_test_batch.count = 4;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = NULL; s_test_batch.capacity = 4096;
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 }
 

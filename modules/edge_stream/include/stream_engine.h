@@ -19,6 +19,16 @@ extern "C" {
 typedef struct js_engine_s js_engine_t;
 typedef struct battery_limit_s battery_limit_t;
 
+/* In-process zero-copy batch payload. Only edge_stream pipeline stages read or
+ * write it; the cross-process ring carries stream_event_t, which has no pointer
+ * field. The type is named here (not in foundation) so a batch pointer cannot
+ * be mistaken for a ring payload. */
+typedef struct local_batch_s {
+    int count;          /* <0 is malformed; stages reject it */
+    uint32_t capacity;
+    double *values;
+} local_batch_t;
+
 typedef struct {
     uint64_t (*get_monotonic_ms)(void);
     uint64_t (*get_calendar_ms)(void);

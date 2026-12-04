@@ -68,8 +68,8 @@ dpi_result_t dpi_validate_telemetry(uint32_t tag_id, double val) {
 
     // 2. Rate of Change Check (Story 2 - Detect Logic Bombs)
     edge_mutex_lock(&g_dpi->lock);
-    uint32_t idx = tag_id % MAX_DPI_TRACKED_TAGS;
-    dpi_state_t *st = &g_dpi->states[idx];
+    uint32_t state_slot = tag_id % MAX_DPI_TRACKED_TAGS;
+    dpi_state_t *st = &g_dpi->states[state_slot];
     
     if (st->tag_id == tag_id && st->last_ts != 0) {
         uint64_t now = uv_hrtime() / 1000000;

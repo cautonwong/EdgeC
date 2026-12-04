@@ -24,12 +24,12 @@ typedef struct {
  */
 static stage_ret_t _kinematics_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     kinematics_st_t *ctx = (kinematics_st_t *)stage->priv_state;
-    if (!ctx || ev->type != PIPEMSG_TYPE_BATCH || !ev->payload.batch.ptr ||
-        ev->payload.batch.count < 4) {
+    if (!ctx || ev->type != PIPEMSG_TYPE_BATCH || !ev->payload.batch.local ||
+        !ev->payload.batch.local->values || ev->payload.batch.local->count < 4) {
         return STAGE_ERROR;
     }
 
-    double *data = (double *)ev->payload.batch.ptr;
+    double *data = (double *)ev->payload.batch.local->values;
     double x = data[0];
     double y = data[1];
     double z = data[2];
@@ -67,7 +67,7 @@ static stage_ret_t _kinematics_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
     data[1] = q2 * 180.0 / M_PI;
     data[2] = q3;
     data[3] = q4 * 180.0 / M_PI;
-    ev->payload.batch.count = 4;
+    ev->payload.batch.local->count = 4;
 
     return STAGE_OK;
 }

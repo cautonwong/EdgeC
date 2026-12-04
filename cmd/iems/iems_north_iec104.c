@@ -85,6 +85,7 @@ static void _on_iec104_connect(uv_stream_t *server, int status) {
 }
 
 int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *hub,
+                           const edge_latest_value_port_t *latest_value,
                            bus_orchestrator_t *orch, iems_node_t *node, sqlite_svc_t *db,
                            const char *host, int port) {
     if (!l || !loop || !hub || !orch || !node) return -1;
@@ -94,7 +95,7 @@ int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *h
     l->bus_id = -1;
     l->active_fd = -1;
     l->src = (iems_iec104_source_ctx_t){.hub = hub,
-                                        .latest_value = edge_latest_value_port(hub),
+                                        .latest_value = latest_value ? *latest_value : (edge_latest_value_port_t){0},
                                         .node = node,
                                         .db = db,
                                         .north_bus_id = -1};

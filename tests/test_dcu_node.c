@@ -17,6 +17,7 @@
 #include "dcu_698_object_model.h"
 #include "dcu_inventory.h"
 #include "dcu_node.h"
+#include "support/node_create_test.h"
 #include "dcu_relay_map.h"
 #include "edge_slave_plane.h"
 
@@ -58,7 +59,7 @@ static void test_dcu_node_lifecycle(void **state) {
 
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     assert_non_null(dcu_node_get_inventory(node));
@@ -112,7 +113,7 @@ static void test_dcu_node_domain_methods_and_events(void **state) {
 
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     /* 1. 注册档案电表 */
@@ -194,7 +195,7 @@ static void test_dcu_node_set_source_ops_is_used(void **state) {
                              .poll_interval_ms = 100};
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     dcu_inventory_add(dcu_node_get_inventory(node), "SRC_0001", "dlt698", 9600, 1);
@@ -242,7 +243,7 @@ static void test_dcu_node_record_reading_uses_slot_id(void **state) {
                              .poll_interval_ms = 100};
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     dcu_inventory_t *inv = dcu_node_get_inventory(node);
@@ -292,7 +293,7 @@ static void test_relay_map_resolution_keeps_execution_rejected(void **state) {
                              .poll_interval_ms = 100};
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     dcu_action_param_t param = {.count = 1, .relay_oad = 0x20000400u};

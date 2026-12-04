@@ -13,6 +13,7 @@
 #include "edge_driver.h"
 #include "edge_slave_plane.h"
 #include "datahub_priv.h"
+#include "latest_value_fixture.h"
 
 /* [ADR-002] 两个端口都由测试实现——驱动不再 read_shadow、不再产生 pipe_msg_t。
  * 点位标识是 COB-ID（0x180/0x280 收，0x200/0x300 发），不是 tag_id。 */
@@ -28,8 +29,11 @@ static int _test_accept(void* ctx, uint32_t point_id, double value) {
     return 0;
 }
 
+static latest_value_fixture_t s_lv;
+
 static int _test_peek(void* ctx, uint32_t tag_id, pipe_msg_t* out) {
-    return datahub_read_shadow((datahub_t*)ctx, tag_id, out);
+    (void)ctx;
+    return latest_value_fixture_read(&s_lv, tag_id, out);
 }
 
 // Forward declaration
@@ -54,7 +58,10 @@ static void test_cia402_pdo_flow(void** state) {
     uv_loop_t* loop = uv_default_loop();
     datahub_t hub;
     // Capacity 8192 to support tags 6001-6004
-    datahub_init(&hub, loop, "test_cia", 64, 8192, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, loop, "test_cia", 64, NULL, 0, NULL);
+    assert_int_equal(latest_value_fixture_init(&s_lv, 131072, 0, latest_value_identity_map,
+                                               &s_lv),
+                     0);
 
     driver_manager_storage_t mgr_storage = {0};
     driver_manager_t* mgr = driver_manager_create_in(&mgr_storage);
@@ -88,6 +95,7 @@ static void test_cia402_pdo_flow(void** state) {
     // 2. Simulate DataHub update for Target Position (RPDO2 = 0x300 + node)
     pipe_msg_t pos_msg;
     pipe_msg_init_scalar(&pos_msg, 0x305, 123456.0, uv_hrtime());
+    assert_int_equal(latest_value_fixture_write(&s_lv, &pos_msg), 0);
     datahub_publish(&hub, &pos_msg);
 
     // Process many turns to ensure sync
@@ -115,6 +123,7 @@ static void test_cia402_pdo_flow(void** state) {
     net_buf_pool_unref(ctx->pool);
     driver_instance_destroy(ctx, "CiA402");
     driver_manager_destroy(mgr);
+    latest_value_fixture_destroy(&s_lv);
     datahub_destroy(&hub);
 }
 

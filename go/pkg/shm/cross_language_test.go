@@ -275,6 +275,11 @@ func buildCrossLanguageHelper(t *testing.T) string {
 		t.Skip("cc not available")
 	}
 	root := repoRoot(t)
+	// W1-02c deleted the C POSIX SHM shadow; the C-side ABI this helper checks
+	// no longer exists. W1-03 retires go/pkg/shm.
+	if _, err := os.Stat(filepath.Join(root, "modules", "edge_core", "include", "datahub_shm.h")); err != nil {
+		t.Skip("C SHM shadow header removed by W1-02c; go/pkg/shm retires in W1-03")
+	}
 	uvHeaders, err := filepath.Glob(filepath.Join(root, ".local", "linux-*", "include", "uv.h"))
 	if err != nil || len(uvHeaders) == 0 {
 		t.Skip("libuv headers not found under .local/linux-*/include")

@@ -4,11 +4,10 @@
 #include <uv.h>
 
 #include "datahub.h"
-#include "datahub_shm.h"
 
 struct datahub_s {
     datahub_backend_type_t backend_type;
-    const datahub_ops_t *ops;  /**< Active VTable implementation */
+    const datahub_ops_t *ops;  /**< Active VTable implementation (DDS backend) */
     void *backend_ctx;         /**< Backend-specific private context pointer */
 
     uv_loop_t *loop;
@@ -17,19 +16,6 @@ struct datahub_s {
 
     const edge_tag_meta_t *metadata_table;
     uint32_t metadata_count;
-
-    pipe_msg_t *shadow_table;
-    uint64_t *shadow_seq;
-    datahub_shm_header_t *shadow_header;
-    int shadow_fd;
-    size_t shadow_size;
-    uint32_t shadow_capacity;
-    bool shadow_owner;
-    char shadow_shm_name[256];
-
-    datahub_tag_map_cb map_fn;
-    datahub_tag_map_cb_v2 map_fn_v2; // [Nexus-Pro] 支持实例感知的寻址
-    datahub_wakeup_filter_cb wakeup_fn;  // [注入] 唤醒过滤器
 
     // --- [Batch Wakeup] 优化 ---
     struct {
@@ -47,31 +33,19 @@ struct datahub_s {
     void *legacy_user_data;
     uv_async_t legacy_async;
 
-    uv_mutex_t shadow_lock;
-
-    // --- [WAL] Write-Ahead Log ---
-    int wal_fd;
-    char wal_path[256];
-    atomic_uint_fast64_t wal_write_failures;
-    
-    // --- [Compaction] Snapshot Compaction ---
-    uv_timer_t compaction_timer;
-    char snapshot_path[256];
-    int compaction_active;
-
     // --- [ADR-0001] Metrics ---
-    atomic_uint_fast64_t metrics_shadow_writes;
     uv_timer_t metrics_timer;
     int metrics_active;
 
     // --- [ARCH-DEEP-01] Fine-Grained Subscription Engine ---
     datahub_subscriber_entry_t subscribers[DATAHUB_MAX_SUBSCRIBERS];
     uv_mutex_t sub_lock;
+    bool sub_lock_inited;      /**< Only initialized hubs may destroy it. */
+    bool legacy_async_inited;  /**< Only the ring path creates the async handle. */
     int next_sub_id;
 
     // --- [ADR-0005] Backend Stats Counters ---
     atomic_uint_fast64_t total_publishes;
-    atomic_uint_fast64_t total_shadow_reads;
     atomic_uint_fast64_t network_packets_tx;
     atomic_uint_fast64_t network_packets_rx;
     atomic_uint_fast64_t backend_drops;

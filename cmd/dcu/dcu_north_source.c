@@ -3,7 +3,7 @@
  * @brief DCU 北向取数端口的实现（ADR-0011 族 A / N2-3）
  *
  * 北向驱动只做 payload 编码，两样东西必须由产品给：
- *   1. **值**——`peek(tag_id)`，从 datahub 影子表取（产品读自己的点位模型是合法的）
+ *   1. **值**——`peek(tag_id)`，从进程内 point_store 取（产品读自己的点位模型是合法的）
  *   2. **名字**——`name(tag_id)`，metric 名。驱动不认识 698 OAD，也不该去反查元数据
  *
  * 这两条就是 ADR-002 删掉的 `read_shadow` / `get_tag_name` 的正确替代：
@@ -20,7 +20,7 @@
 #include "edge_log.h"
 #include "mqtt_json_codec.h"
 
-/** 从影子表取一条待发送消息。ctx 是 `edge_latest_value_port_t*`。 */
+/** 从进程内 point_store 取一条待发送消息。ctx 是 `edge_latest_value_port_t*`。 */
 static int _dcu_north_peek(void *ctx, uint32_t tag_id, pipe_msg_t *out) {
     const edge_latest_value_port_t *latest_value = (const edge_latest_value_port_t *)ctx;
     if (!latest_value || !latest_value->read || !out) return -1;

@@ -4,7 +4,6 @@ add_library(edge_core STATIC
     src/edge_version.c
     src/shmring.c
     src/datahub.c
-    src/datahub_shm.c
     src/arbiter.c
     src/edge_params.c
     src/edge_os_zephyr.c

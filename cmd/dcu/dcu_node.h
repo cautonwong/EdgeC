@@ -23,6 +23,8 @@
 #include "dcu_soe_event_engine.h"
 #include "dcu_storage.h"
 #include "edge_composition_root.h"
+#include "edge_latest_value_port.h"
+#include "point_store.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,12 +35,15 @@ typedef struct dcu_node_s dcu_node_t;
 typedef struct {
     const char *product_name;       /**< Product identifier, default "DCU" */
     const char *db_path;            /**< Path to SQLite digital twin database */
-    /* 影子槽位数。必须 >= MAX_METERS * DCU_SLOTS_PER_DEVICE，否则高位表的
-     * 写入会越界被丢弃。默认按这个乘积推导（4096 * 32 = 131072）。 */
+    /* Deprecated capacity hint. The point_store is always sized to the exact
+     * DCU dense layout, DCU_APP_BASE + DCU_APP_SLOT_TOTAL. */
     size_t datahub_capacity;
     /* SHM 环形队列容量（消息条数）。与影子槽位是两回事：队列只要几千条就够，
      * 早先两者共用一个值，把影子容量压到 32768 只够 1024 只表。 */
     size_t ring_capacity;
+    /* Caller-allocated latest-value backing; ownership transfers to the node. */
+    point_store_t *point_store;
+    point_slot_t *point_slots;
     uint32_t poll_interval_ms;      /**< Poller timer period in ms (default 1000) */
     poller_source_ops_t source_ops; /**< Injected physical/twin meter data source adapter */
 } dcu_node_config_t;
@@ -103,9 +108,13 @@ dcu_poller_t *dcu_node_get_poller(dcu_node_t *node);
 dcu_storage_t *dcu_node_get_storage(dcu_node_t *node);
 
 /**
- * @brief Access encapsulated DataHub
+ * @brief Access encapsulated DataHub event bus (no latest-value table)
  */
 datahub_t *dcu_node_get_datahub(dcu_node_t *node);
+
+/** @brief Process-private latest-value store and its consumer port. */
+point_store_t *dcu_node_get_point_store(dcu_node_t *node);
+const edge_latest_value_port_t *dcu_node_get_latest_value_port(dcu_node_t *node);
 
 /**
  * @brief Access Composition Root Container

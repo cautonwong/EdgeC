@@ -34,6 +34,7 @@
 #include "iems_driver_adapter.h"
 #include "iems_execution_adapter.h"
 #include "iems_node.h"
+#include "support/node_create_test.h"
 #include "iems_north_adapter.h"
 #include "net_buf.h"
 #include "rest_control_port.h"
@@ -107,7 +108,7 @@ static int setup(void **state) {
         .shm_name = f->shm_name,
         .datahub_capacity = 256,
     };
-    f->node = iems_node_create_in(&f->storage, &f->loop, &cfg);
+    f->node = iems_node_create_in_test(&f->storage, &f->loop, &cfg);
     assert_non_null(f->node);
     *state = f;
     return 0;
@@ -149,6 +150,8 @@ static sqlite_svc_t *open_route_db(const char *path) {
 static void test_shadow_denies_all_control_paths(void **state) {
     fixture_t *f = (fixture_t *)*state;
     datahub_t *hub = iems_node_get_datahub(f->node);
+    const edge_latest_value_port_t *lv = iems_node_get_latest_value_port(f->node);
+    assert_non_null(lv);
     assert_non_null(hub);
 
     /* 控制值镜像先有已知值；影子下任何路径都不得改写它。 */
@@ -189,15 +192,15 @@ static void test_shadow_denies_all_control_paths(void **state) {
     assert_int_equal(bus.tag_id, 0);
 
     pipe_msg_t msg;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_GRID_POWER, &msg), 0);
+    assert_int_equal(lv->read(lv->ctx, IEMS_TAG_GRID_POWER, &msg), 0);
     assert_float_equal(msg.payload.val.f, 123.4, 0.001);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_PCS_CONTROL, &msg), 0);
+    assert_int_equal(lv->read(lv->ctx, IEMS_TAG_PCS_CONTROL, &msg), 0);
     assert_float_equal(msg.payload.val.f, 55.0, 0.001);
 
     /* 影子只挡下行写：采样/读路径照常更新镜像。 */
     assert_int_equal(iems_node_ingest_sample(f->node, 0, IEMS_TAG_VOLTAGE_PHASE_A, 230.5, 2000),
                      0);
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_VOLTAGE_PHASE_A, &msg), 0);
+    assert_int_equal(lv->read(lv->ctx, IEMS_TAG_VOLTAGE_PHASE_A, &msg), 0);
     assert_float_equal(msg.payload.val.f, 230.5, 0.001);
 }
 
@@ -310,8 +313,7 @@ static int rest_setup(void **state) {
     snprintf(shm_name, sizeof(shm_name), "/iems_shadow_rest_test_%d", (int)getpid());
     shm_unlink(shm_name);
     assert_int_equal(net_buf_pool_init(&f->pool, 4, 512, 0, NULL, NULL), 0);
-    assert_int_equal(datahub_init(f->hub, &f->loop, shm_name, 128, 65536, k_rest_meta, 1,
-                                  &f->pool, NULL, NULL),
+    assert_int_equal(datahub_init(f->hub, &f->loop, shm_name, 128, k_rest_meta, 1, &f->pool),
                      0);
     assert_int_equal(arbiter_init(&f->arb, &f->loop), 0);
     f->svc = service_new(&f->loop, f->hub, f->arb, NULL, NULL);
@@ -404,6 +406,8 @@ static void test_rest_write_policy_defaults_closed(void **state) {
 static void test_shadow_dispatch_power_early_exit(void **state) {
     fixture_t *f = (fixture_t *)*state;
     datahub_t *hub = iems_node_get_datahub(f->node);
+    const edge_latest_value_port_t *lv = iems_node_get_latest_value_port(f->node);
+    assert_non_null(lv);
     assert_non_null(hub);
     assert_int_equal(iems_node_ingest_sample(f->node, 0, IEMS_TAG_PCS_CONTROL, 55.0, 1000), 0);
 
@@ -418,7 +422,7 @@ static void test_shadow_dispatch_power_early_exit(void **state) {
     assert_int_equal(bus.calls, 0);
 
     pipe_msg_t msg;
-    assert_int_equal(datahub_read_shadow(hub, IEMS_TAG_PCS_CONTROL, &msg), 0);
+    assert_int_equal(lv->read(lv->ctx, IEMS_TAG_PCS_CONTROL, &msg), 0);
     assert_float_equal(msg.payload.val.f, 55.0, 0.001);
 }
 
