@@ -43,7 +43,7 @@
 5. This file (all 12 criteria above).
 6. `python3 ci/scripts/run_guard_selftest.py` → rc 0, all architecture/refutation/live checks pass,
    including the new `check_dcu_698_registry.py` positive copy + three tamper refutations
-   (`guard-selftest-3.log`).
+   (`guard-selftest-final-head2.log`).
 
 ## Hardware-gated items (not Verified)
 
