@@ -26,7 +26,8 @@ import sys
 
 MIN_FILES = 5000  # review before lowering: main had 5797 paths at the 2026-12-01 recovery
 REQUIRED_FILES = ("AGENTS.md",)
-REQUIRED_DIRS = ("cmd", "modules", "foundation", "adapters", "tests", "ci", "docs", "contracts")
+REQUIRED_DIRS = ("targets", "components", "domain", "infra", "foundation", "tests", "ci",
+                  "docs", "contracts")
 PREFIX = "[HEAD_TREE]"
 
 
@@ -61,7 +62,7 @@ def _selftest():
     for index in range(MIN_FILES - 1):
         good.append(f"{REQUIRED_DIRS[index % len(REQUIRED_DIRS)]}/f{index}.c")
 
-    others = tuple(name for name in REQUIRED_DIRS if name != "modules")
+    others = tuple(name for name in REQUIRED_DIRS if name != "components")
     no_modules = ["AGENTS.md"]
     for index in range(MIN_FILES):
         no_modules.append(f"{others[index % len(others)]}/f{index}.c")
@@ -69,7 +70,7 @@ def _selftest():
     cases = (
         ("complete tree", good, True),
         ("only AGENTS.md (d6d6f0ed shape)", ["AGENTS.md"], False),
-        ("required directory missing (modules/)", no_modules, False),
+        ("required directory missing (components/)", no_modules, False),
         ("single unknown path", ["README.md"], False),
         ("4999 paths", good[:-1], False),
     )

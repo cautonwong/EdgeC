@@ -42,8 +42,7 @@
 #include "config_load.h"
 
 static const char *app_device_key_path(void *ctx) {
-    (void)ctx;
-    return iems_config_get("EDGEC_DEVICE_KEY_PATH");
+    (void)ctx; return iems_config_get("EDGEC_DEVICE_KEY_PATH");
 }
 
 
