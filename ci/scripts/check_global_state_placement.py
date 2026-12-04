@@ -25,7 +25,7 @@ import re
 import subprocess
 import sys
 
-SKIP_SOURCE_PREFIXES = ("cmd/", "tests/", "third-party/", ".local/", "build/")
+SKIP_SOURCE_PREFIXES = ("targets/", "tests/", "third-party/", ".local/", "build/")
 COMPILER_SYMBOL_PREFIXES = ("__gcov", "__asan", "__tsan", "__ubsan",
                             "__llvm", "__gnu_lto", "__sanitizer")
 LTO_SECTION_PREFIXES = (".gnu.lto", ".llvmbc", ".llvm.lto")
@@ -229,10 +229,10 @@ def _selftest():
     check("writable .rodata-like, TLS and __-prefixed globals are flagged; "
           "RELRO and gcov pass", got == expected)
     check("cmd/, tests/ and third-party/ sources are not checked",
-          not _checked_source("cmd/dcu/main.c")
+          not _checked_source("targets/dcu/app/main.c")
           and not _checked_source("tests/test_x.c")
           and not _checked_source("third-party/ua_types.c")
-          and _checked_source("modules/edge_core/src/datahub.c"))
+          and _checked_source("components/edge_core/src/datahub.c"))
     check("vacuity: no objects or no symbols fails, a full scan passes",
           _vacuity(0, 0) and _vacuity(10, 100)
           and not _vacuity(MIN_OBJECTS, 100))

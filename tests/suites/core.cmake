@@ -122,7 +122,7 @@ add_edge_test(test_dlms_security_validation test_dlms_security_validation.c)
 add_edge_test(test_dlms_security_iv test_dlms_security_iv.c)
 
 add_edge_test(test_dlms_set test_dlms_set.c)
-target_include_directories(test_dlms_set PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+target_include_directories(test_dlms_set PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
 
 
 # 3. 执行引擎测试 (Execution Plane)
@@ -136,11 +136,11 @@ add_edge_test(test_arbiter_ownership test_arbiter_ownership.c)
 
 add_edge_test(test_driver_dlt645 test_driver_dlt645.c)
 # 驱动私有头在 src/ 下（不进公开 include）
-target_include_directories(test_driver_dlt645 PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+target_include_directories(test_driver_dlt645 PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
 
 
 add_edge_test(test_dlt698_appconn test_dlt698_appconn.c)
-target_include_directories(test_dlt698_appconn PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+target_include_directories(test_dlt698_appconn PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
 
 add_edge_test(test_driver_iec104 test_driver_iec104.c)
 
@@ -175,7 +175,7 @@ add_edge_test(test_stream_bus_port test_stream_bus_port.c)
 add_edge_test(test_pipeline_loader test_pipeline_loader.c)
 
 add_edge_test(test_pipeline_hot_reload test_pipeline_hot_reload.c)
-target_include_directories(test_pipeline_hot_reload PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_stream/src)
+target_include_directories(test_pipeline_hot_reload PRIVATE ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/src)
 
 add_edge_test(test_js_engine test_js_engine.c)
 
@@ -488,7 +488,7 @@ add_edge_test(test_aggregate_roots_governance test_aggregate_roots_governance.c)
 
 
 add_executable(test_bus_resilience_recovery test_bus_resilience_recovery.c)
-target_include_directories(test_bus_resilience_recovery PRIVATE "${CMAKE_SOURCE_DIR}/modules/edge_infra/include")
+target_include_directories(test_bus_resilience_recovery PRIVATE "${CMAKE_SOURCE_DIR}/infra/core/include")
 target_link_libraries(test_bus_resilience_recovery PRIVATE edge_infra)
 add_test(NAME test_bus_resilience_recovery COMMAND test_bus_resilience_recovery)
 
@@ -512,8 +512,8 @@ add_test(NAME test_storage_powercut_resilience COMMAND test_storage_powercut_res
 add_executable(test_soak_memory_convergence test_soak_memory_convergence.c)
 target_include_directories(test_soak_memory_convergence PRIVATE
     ${CMAKE_SOURCE_DIR}/tests/support
-    ${CMAKE_SOURCE_DIR}/modules/edge_point_store/include
-    ${CMAKE_SOURCE_DIR}/adapters/datahub_bridges/include)
+    ${CMAKE_SOURCE_DIR}/components/data_plane/point_store/include
+    ${CMAKE_SOURCE_DIR}/infra/datahub_bridges/include)
 target_link_libraries(test_soak_memory_convergence PRIVATE edge_core edge_point_store edge_datahub_bridges)
 add_test(NAME test_soak_memory_convergence COMMAND test_soak_memory_convergence)
 
@@ -559,3 +559,25 @@ endif()
 
 
 add_edge_test(test_iec_cp56time test_iec_cp56time.c)
+
+# Pure domain contexts: link only the domain library (no infra/uv/sqlite).
+if(TARGET edge_domain_common)
+    add_executable(test_domain_common test_domain_common.c)
+    target_link_libraries(test_domain_common PRIVATE edge_domain_common cmocka::cmocka)
+    add_test(NAME test_domain_common COMMAND test_domain_common)
+endif()
+if(TARGET edge_domain_dcu_grid)
+    add_executable(test_domain_dcu_grid test_domain_dcu_grid.c)
+    target_link_libraries(test_domain_dcu_grid PRIVATE edge_domain_dcu_grid cmocka::cmocka m)
+    add_test(NAME test_domain_dcu_grid COMMAND test_domain_dcu_grid)
+endif()
+if(TARGET edge_domain_iems_ess)
+    add_executable(test_domain_iems_ess test_domain_iems_ess.c)
+    target_link_libraries(test_domain_iems_ess PRIVATE edge_domain_iems_ess cmocka::cmocka m)
+    add_test(NAME test_domain_iems_ess COMMAND test_domain_iems_ess)
+endif()
+if(TARGET edge_domain_app_governance)
+    add_executable(test_domain_app_governance test_domain_app_governance.c)
+    target_link_libraries(test_domain_app_governance PRIVATE edge_domain_app_governance cmocka::cmocka)
+    add_test(NAME test_domain_app_governance COMMAND test_domain_app_governance)
+endif()

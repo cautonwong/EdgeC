@@ -54,7 +54,7 @@
     {
       "from_layer": "root",
       "to_layer": "adapters",
-      "reason": "include/edgeos/driver.h exposes the driver registration port owned by adapters/io_drivers (edge_io)."
+      "reason": "include/edgeos/driver.h exposes the driver registration port owned by infra/drivers/io_drivers (edge_io)."
     },
     {
       "from_layer": "cmd",
@@ -416,7 +416,7 @@
       "from_component": "edge_bootstrap",
       "to_layer": "adapters",
       "to_component": "edge_io",
-      "reason": "Composition root assembles the io_drivers adapter (link) and includes driver_manager.h from adapters/io_drivers/include (include).",
+      "reason": "Composition root assembles the io_drivers adapter (link) and includes driver_manager.h from infra/drivers/io_drivers/include (include).",
       "origin": "live",
       "kinds": [
         "include",
@@ -450,7 +450,7 @@
       "from_component": "edge_io",
       "to_layer": "adapters",
       "to_component": "edge_io",
-      "reason": "modules/edge_io links edge_linux_platform, its platform executor. Same component name, different layer; recorded layer inversion.",
+      "reason": "components/edge_io links edge_linux_platform, its platform executor. Same component name, different layer; recorded layer inversion.",
       "origin": "live",
       "kinds": [
         "link"
@@ -699,8 +699,8 @@
     },
     {
       "files": [
-        "modules/edge_io/src/protocol_bridge.c",
-        "modules/edge_io/include/protocol_bridge.h"
+        "components/edge_io/src/protocol_bridge.c",
+        "components/edge_io/include/protocol_bridge.h"
       ],
       "header": "datahub.h",
       "reason": "Direct datahub.h include in these edge_io files is forbidden; they reach DataHub through the port.",
@@ -710,8 +710,8 @@
     },
     {
       "files": [
-        "modules/edge_mcp/src/edge_mcp_dispatcher.c",
-        "modules/edge_mcp/include/edgeos/edge_mcp_dispatcher.h"
+        "components/edge_mcp/src/edge_mcp_dispatcher.c",
+        "components/edge_mcp/include/edgeos/edge_mcp_dispatcher.h"
       ],
       "header": "datahub.h",
       "reason": "Direct datahub.h include in these edge_mcp files is forbidden; edge_mcp reaches DataHub through edge_mcp_bus.",
@@ -758,15 +758,15 @@
       "reason": "App manager wiring adapter: builds the sqlite repo adapter and the manager."
     },
     {
-      "path": "modules/edge_north/src/northbound_mgr.c",
+      "path": "components/edge_north/src/northbound_mgr.c",
       "reason": "Northbound adapter owns its protocol driver instance; not a second product lifecycle root."
     },
     {
-      "path": "adapters/datahub_bridges/src/datahub_write_bridge.c",
+      "path": "infra/datahub_bridges/src/datahub_write_bridge.c",
       "reason": "DataHub bridge owns the stream-engine-to-bus adapter and bus convenience factories, not a product lifecycle root."
     },
     {
-      "path": "modules/edge_session/src/session_manager.c",
+      "path": "components/edge_session/src/session_manager.c",
       "reason": "Session manager owns per-device driver instances; wiring adapter for the bus."
     }
   ],
@@ -779,7 +779,7 @@
     },
     {
       "kind": "include-ambiguous",
-      "file": "modules/edge_bootstrap/src/edge_composition_root.c",
+      "file": "targets/common/assembly/src/edge_composition_root.c",
       "detail": "datahub_ops.h: edge_core/edge_infra",
       "reason": "datahub_ops.h exists in both edge_core and edge_infra; edge_bootstrap's PUBLIC include order lists edge_core before edge_infra, but the parser does not model transitive include order."
     },

@@ -20,7 +20,6 @@ target_include_directories(iems_points PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/app/po
 
 add_library(iems_app_lib STATIC
     app/iems_node.c
-    app/iems_bess_aggregate.c
     app/iems_app.c
     app/iems_app_lifecycle.c
     app/iems_app_observe.c
@@ -40,10 +39,7 @@ add_library(iems_app_lib STATIC
     app/iems_microgrid_coordinator.c
     app/iems_coordinator_settings.c
     app/iems_coordinator_strategies.c
-    app/iems_tou_demand.c
-    app/iems_soc_keep.c
     app/iems_soc_keep_cfg.c
-    app/iems_soc_strategy.c
     app/iems_strategy_priority.c
     app/iems_strategy_priority_cfg.c
     app/iems_strategy_group.c
@@ -67,10 +63,10 @@ add_library(iems_app_lib STATIC
     app/iems_ev_active.c
     app/iems_ev_alloc_fcfs.c
     app/iems_ev_alloc_avg.c
-    app/iems_ev_alloc_base.c    app/iems_ev_phase.c    app/iems_pcs_controller.c
+    app/iems_ev_alloc_base.c    app/iems_ev_phase.c
     app/iems_ev_strategy.c
     app/iems_ev_setpoints.c
-    app/iems_ev_alloc_follow_need.c    app/iems_bms_cluster_engine.c
+    app/iems_ev_alloc_follow_need.c
     app/iems_ev_alloc_plan.c
     app/iems_ev_run.c
     app/iems_ev_hub_piles.c
@@ -80,12 +76,8 @@ add_library(iems_app_lib STATIC
     app/iems_strategy_samples.c
     app/iems_ev_input_port.c
     app/iems_sample_filter.c
-    app/iems_power_stable.c
-    app/iems_bess_expansion_state.c
     app/iems_bess_expansion_power.c
     app/iems_bess_cycle.c
-    app/iems_multi_pcs_dispatcher.c
-    app/iems_fire_safety_interlock.c
     app/iems_commissioning_tool.c
     app/iems_alarm_registry.c
     app/iems_alarm_catalog.c
@@ -112,21 +104,23 @@ target_include_directories(iems_app_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/app
     ${CMAKE_CURRENT_SOURCE_DIR}/mappings
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include
-    ${CMAKE_SOURCE_DIR}/adapters/mcp_industry/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/include
-    ${CMAKE_SOURCE_DIR}/adapters/rest_api/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_north/include
-    ${CMAKE_SOURCE_DIR}/adapters/mqtt_transport/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_stream/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_mgmt/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_point_store/include
+    ${CMAKE_SOURCE_DIR}/targets/common/assembly/include
+    ${CMAKE_SOURCE_DIR}/infra/mcp_industry/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/src
+    ${CMAKE_SOURCE_DIR}/infra/uds_rpc/include
+    ${CMAKE_SOURCE_DIR}/components/edge_north/include
+    ${CMAKE_SOURCE_DIR}/infra/drivers/mqtt_transport/include
+    ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
+    ${CMAKE_SOURCE_DIR}/infra/core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/components/data_plane/point_store/include
 )
 
 target_link_libraries(iems_app_lib PUBLIC
+    edge_domain_common
+    edge_domain_iems_ess
     cjson
     edge_bootstrap
     edge_io

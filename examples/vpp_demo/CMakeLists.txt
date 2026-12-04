@@ -19,7 +19,7 @@ set_target_properties(${PROD_NAME} PROPERTIES
 )
 
 # 4. 链接依赖
-target_include_directories(${PROD_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_north/include ${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include)
+target_include_directories(${PROD_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_north/include ${CMAKE_SOURCE_DIR}/targets/common/assembly/include)
 
 target_link_libraries(${PROD_NAME} PRIVATE 
     edge_north

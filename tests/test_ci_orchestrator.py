@@ -51,7 +51,7 @@ class TestCIOrchestratorDeep(unittest.TestCase):
         crg = CodeReviewGraph(root_dir=".", db_path=self.db_path)
         crg.build(verbose=False)
 
-        blast = crg.query_review_context(["modules/edge_infra/npu/npu_ascend_acl.c"])
+        blast = crg.query_review_context(["infra/core/npu/npu_ascend_acl.c"])
         self.assertIn("risk_score", blast)
         self.assertIn("impacted_modules", blast)
         self.assertIn("edge_infra", blast["impacted_modules"])

@@ -13,7 +13,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "battery_fo_ecm_ekf.h"
 #include "edge_composition_root.h"
 #include "support/latest_value_fixture.h"
 #include "edge_port.h"
@@ -43,34 +42,13 @@ static void test_consumer_ports_mock_isolation(void **state) {
     assert_int_equal(mock_ports.writer.write_tag(mock_ports.writer.ctx, tag_temp, 25.0, 1000000ULL),
                      0);  // 25C
 
-    /* Initialize battery EKF algorithm with Caller-Allocated Storage */
-    fo_ecm_ekf_storage_t ekf_store;
-    fo_ecm_params_t params = {.alpha = 0.75,
-                              .r0 = 0.005,
-                              .rp = 0.008,
-                              .c_alpha = 1200.0,
-                              .capacity_ah = 100.0,
-                              .coulombic_eff = 0.998,
-                              .temp_coeff_r0 = 0.002,
-                              .temp_ref_c = 25.0};
-    fo_ecm_ekf_t *ekf = fo_ecm_ekf_create_in(&ekf_store, &params, 0.80, 25.0, 1.0);
-    assert_non_null(ekf);
-
-    fo_ecm_port_binding_t binding = {.tag_current_a = tag_cur,
-                                     .tag_voltage_v = tag_volt,
-                                     .tag_temp_c = tag_temp,
-                                     .tag_soc_est = tag_soc,
-                                     .tag_ocv_est = tag_ocv};
-
-    /* Execute algorithm driven entirely via Consumer-Defined Ports */
-    assert_true(fo_ecm_ekf_step_ports(ekf, &mock_ports.reader, &mock_ports.writer,
-                                      &mock_ports.clock, &binding, 1.0));
-
-    /* Verify output written back to port */
-    double estimated_soc = 0.0;
-    assert_int_equal(
-        mock_ports.reader.read_tag(mock_ports.reader.ctx, tag_soc, &estimated_soc, NULL), 0);
-    assert_true(estimated_soc > 0.0 && estimated_soc <= 1.0);
+    /* Ports written by one side are read back through the consumer contract. */
+    double current = 0.0;
+    double voltage = 0.0;
+    assert_int_equal(mock_ports.reader.read_tag(mock_ports.reader.ctx, tag_cur, &current, NULL), 0);
+    assert_int_equal(mock_ports.reader.read_tag(mock_ports.reader.ctx, tag_volt, &voltage, NULL), 0);
+    assert_float_equal(current, -10.0, 0.001);
+    assert_float_equal(voltage, 3.28, 0.001);
 }
 
 static void test_composition_root_lifecycle(void **state) {

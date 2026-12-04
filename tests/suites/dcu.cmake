@@ -42,12 +42,12 @@ target_link_libraries(test_dcu_phase1_delivery PRIVATE dcu_app_lib edge_infra ed
 
 
 add_edge_test(test_dcu_node test_dcu_node.c)
-target_include_directories(test_dcu_node PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app" "${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include")
+target_include_directories(test_dcu_node PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app" "${CMAKE_SOURCE_DIR}/targets/common/assembly/include")
 target_link_libraries(test_dcu_node PRIVATE dcu_app_lib edge_bootstrap)
 
 
 add_edge_test(test_dcu_node_pipeline test_dcu_node_pipeline.c)
-target_include_directories(test_dcu_node_pipeline PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app" "${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include")
+target_include_directories(test_dcu_node_pipeline PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app" "${CMAKE_SOURCE_DIR}/targets/common/assembly/include")
 target_link_libraries(test_dcu_node_pipeline PRIVATE dcu_app_lib edge_bootstrap)
 
 
@@ -205,7 +205,7 @@ target_include_directories(test_dcu_heartbeat_stop PRIVATE "${CMAKE_SOURCE_DIR}/
 target_link_libraries(test_dcu_heartbeat_stop PRIVATE dcu_app_lib)
 
 add_edge_test(test_driver_dlt698 test_driver_dlt698.c)
-target_include_directories(test_driver_dlt698 PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+target_include_directories(test_driver_dlt698 PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
 target_include_directories(test_driver_dlt698 PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
 target_include_directories(test_driver_dlt698 PRIVATE "${CMAKE_SOURCE_DIR}/tests/fixtures")
 target_link_libraries(test_driver_dlt698 PRIVATE dcu_app_lib)
@@ -243,7 +243,7 @@ target_link_options(test_dcu_poller PRIVATE -Wl,--wrap=edge_api_read_tag
 target_link_libraries(test_driver_iec101 PRIVATE edge_io edge_codec)
 
 # DL/T 645 纯 codec（ADR-002 S1）：只依赖 edge_io，不依赖任何产品
-target_include_directories(test_dlt645_codec PRIVATE ${CMAKE_SOURCE_DIR}/modules/edge_io/src)
+target_include_directories(test_dlt645_codec PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
 target_link_libraries(test_dlt645_codec PRIVATE edge_io)
 target_link_libraries(test_dcu_scale_benchmark PRIVATE dcu_app_lib)
 # 本用例自带 edge_model_find 测试替身（生产端已是强定义），让测试 .o 的定义优先。
@@ -263,8 +263,6 @@ target_link_libraries(test_driver_registry_dcu PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     -Wl,--end-group
     edge_common_interface
@@ -275,7 +273,7 @@ add_test(NAME test_driver_registry_dcu COMMAND test_driver_registry_dcu)
 
 
 # AEP-441 DCU 配网台区三相不平衡换相决策与 31 次谐波/暂态电能质量分析测试
-add_executable(test_dcu_power_quality test_dcu_power_quality.c ../targets/dcu/app/dcu_power_quality.c)
+add_executable(test_dcu_power_quality test_dcu_power_quality.c)
 target_include_directories(test_dcu_power_quality PRIVATE
     ${CMAKE_SOURCE_DIR}/targets/dcu/app
 )
@@ -286,10 +284,9 @@ target_link_libraries(test_dcu_power_quality PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     dcu_app_lib
+    edge_domain_dcu_grid
     -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
@@ -299,11 +296,12 @@ add_test(NAME test_dcu_power_quality COMMAND test_dcu_power_quality)
 
 
 # AEP-496 DCU DL/T 645/698 规约抓包器与三相谐波电能质量/换相看板测试
-add_executable(test_web_dcu_power_quality test_web_dcu_power_quality.c ../targets/dcu/app/dcu_power_quality.c)
+add_executable(test_web_dcu_power_quality test_web_dcu_power_quality.c)
 target_include_directories(test_web_dcu_power_quality PRIVATE
     ${CMAKE_SOURCE_DIR}/targets/dcu/app
 )
 target_link_libraries(test_web_dcu_power_quality PRIVATE
+    edge_domain_dcu_grid
     cmocka::cmocka
     pthread dl rt m
 )

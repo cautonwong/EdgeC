@@ -42,18 +42,18 @@ check_archive_symbols() {
 
 echo "🔍 [ARCH-GATE] Checking edge_io and edge_north exported symbols..."
 
-check_archive_symbols "${BUILD_DIR}/modules/edge_io/libedge_io.a" "libedge_io.a" \
+check_archive_symbols "${BUILD_DIR}/components/edge_io/libedge_io.a" "libedge_io.a" \
     "bus_orchestrator_create"
-check_archive_symbols "${BUILD_DIR}/modules/edge_api/libedge_api.a" "libedge_api.a" \
+check_archive_symbols "${BUILD_DIR}/components/edge_api/libedge_api.a" "libedge_api.a" \
     "edge_api_init"
 
-check_archive_symbols "${BUILD_DIR}/adapters/linux_platform/libedge_linux_platform.a" \
+check_archive_symbols "${BUILD_DIR}/infra/platform/libedge_linux_platform.a" \
     "libedge_linux_platform.a" \
     "io_executor_create" \
     "io_executor_cleanup" \
     "io_executor_http_request"
 
-check_archive_symbols "${BUILD_DIR}/modules/edge_north/libedge_north.a" "libedge_north.a" \
+check_archive_symbols "${BUILD_DIR}/components/edge_north/libedge_north.a" "libedge_north.a" \
     "northbound_mgr_init_ex" \
     "northbound_mgr_start" \
     "northbound_mgr_stop" \

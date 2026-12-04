@@ -25,10 +25,10 @@ func CreateProduct(opts ProductOptions) error {
 		baseDir = "."
 	}
 
-	cmdDir := filepath.Join(baseDir, "cmd", prodName)
+	cmdDir := filepath.Join(baseDir, "targets", prodName)
 	contractsDir := filepath.Join(baseDir, "contracts", "products")
 
-	if err := os.MkdirAll(cmdDir, 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(cmdDir, "app"), 0755); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", cmdDir, err)
 	}
 	if err := os.MkdirAll(contractsDir, 0755); err != nil {
@@ -65,7 +65,7 @@ tags:
 		return fmt.Errorf("failed to write %s: %w", prodYamlPath, err)
 	}
 
-	// 2. cmd/<name>/manifest.yaml
+	// 2. targets/<name>/manifest.yaml
 	manifestPath := filepath.Join(cmdDir, "manifest.yaml")
 	manifestContent := fmt.Sprintf(`# Local feature manifest for %s
 features:
@@ -76,7 +76,7 @@ features:
 		return fmt.Errorf("failed to write %s: %w", manifestPath, err)
 	}
 
-	// 3. cmd/<name>/prj.conf (Kconfig Options)
+	// 3. targets/<name>/prj.conf (Kconfig Options)
 	prjConfPath := filepath.Join(cmdDir, "prj.conf")
 	prjConfContent := fmt.Sprintf(`# EdgeOS Product Kconfig Options: %s
 CONFIG_EDGEC_TIER="ENTERPRISE"
@@ -88,7 +88,7 @@ CONFIG_EDGE_INFRA_SQLITE=y
 		return fmt.Errorf("failed to write %s: %w", prjConfPath, err)
 	}
 
-	// 4. cmd/<name>/CMakeLists.txt
+	// 4. targets/<name>/CMakeLists.txt
 	cmakePath := filepath.Join(cmdDir, "CMakeLists.txt")
 	cmakeContent := fmt.Sprintf(`# EdgeOS Product CMake Configuration: %s
 set(PROD_NAME %s)
@@ -101,7 +101,7 @@ edge_add_contract(
 )
 
 # 2. 声明主产品可执行文件
-add_executable(${PROD_NAME} main.c)
+add_executable(${PROD_NAME} app/main.c)
 set_target_properties(${PROD_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/products/${PROD_NAME}/bin"
 )
@@ -113,8 +113,6 @@ target_link_libraries(${PROD_NAME} PRIVATE
     edge_io
     edge_stream
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     edge_core
     edge_codec
@@ -128,8 +126,8 @@ target_link_libraries(${PROD_NAME} PRIVATE
 		return fmt.Errorf("failed to write %s: %w", cmakePath, err)
 	}
 
-	// 5. cmd/<name>/main.c (Clean Architecture with Public SDK <edgeos/edgeos.h>)
-	mainPath := filepath.Join(cmdDir, "main.c")
+	// 5. targets/<name>/app/main.c (Clean Architecture with Public SDK <edgeos/edgeos.h>)
+	mainPath := filepath.Join(cmdDir, "app", "main.c")
 	mainContent := fmt.Sprintf(`/**
  * @file main.c
  * @brief %s Product Main Entry (Clean Architecture / Contract-Driven)
@@ -213,7 +211,7 @@ int main(int argc, char* argv[]) {
 		return fmt.Errorf("failed to write %s: %w", mainPath, err)
 	}
 
-	// 6. cmd/<name>/README.md
+	// 6. targets/<name>/README.md
 	readmePath := filepath.Join(cmdDir, "README.md")
 	readmeContent := fmt.Sprintf(`# EdgeOS Product: %s
 

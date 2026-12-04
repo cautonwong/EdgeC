@@ -17,7 +17,7 @@
 
 #include <uv.h>
 
-#include "../cmd/iems/iems_north_listener.c"
+#include "../targets/iems/app/iems_north_listener.c"
 
 /* 假 io 句柄：只托管 dup 的 fd，避免测试泄漏 fd。 */
 struct io_handle_s {

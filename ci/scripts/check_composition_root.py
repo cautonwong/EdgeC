@@ -4,13 +4,13 @@ check_composition_root.py - Composition Root Exclusivity & Assembly Layer Guard 
 
 Two rule families:
 
-1. PSEUDO_ROOT (legacy). Only `modules/edge_bootstrap/`, product entry points and tests
+1. PSEUDO_ROOT (legacy). Only `targets/common/assembly/`, product entry points and tests
    may include `edge_composition_root.h` or drive its lifecycle. Kept because the
    refutation fixture asserts exactly this.
 
 2. ASSEMBLY. Object assembly must happen in one place. The guard knows which module
    *defines* each assembly entry point and fails any call site that is neither the
-   defining module, `modules/edge_bootstrap/`, nor a sanctioned product composition
+   defining module, `targets/common/assembly/`, nor a sanctioned product composition
    root listed in `ci/baseline/architecture_graph.json`.
 
    The previous version only looked for the literal string `edge_composition_root_init`,
@@ -29,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard_baseline
 
 ALLOWED_ROOT_PATHS = re.compile(
-    r"^(?:modules/edge_bootstrap/|cmd/.*/main\.c|cmd/[^/]+/[^/]+_node\.[ch]|tests/|fixtures/)"
+    r"^(?:targets/common/assembly/|targets/[^/]+/app/.*main\.c|targets/[^/]+/app/[^/]+_node\.[ch]|targets/[^/]+/app/.*_node\.[ch]|tests/|fixtures/)"
 )
 
 # Assembly entry points that instantiate and wire objects. Keep this list tight: it is
@@ -102,16 +102,21 @@ def _defining_modules(repo_root):
     """func -> owning module, discovered from the definition site."""
     owner = {}
     patterns = [
-        os.path.join(repo_root, "modules", "*", "src", "**", "*.c"),
-        os.path.join(repo_root, "adapters", "*", "src", "**", "*.c"),
+        os.path.join(repo_root, "components", "*", "src", "**", "*.c"),
+        os.path.join(repo_root, "domain", "*", "src", "**", "*.c"),
+        os.path.join(repo_root, "infra", "**", "src", "**", "*.c"),
+        os.path.join(repo_root, "targets", "common", "assembly", "src", "**", "*.c"),
     ]
-    adapter_owners = {"io_drivers": "edge_io", "linux_platform": "edge_io"}
     for pattern in patterns:
         for src in glob.glob(pattern, recursive=True):
             rel = os.path.relpath(src, repo_root).replace("\\", "/")
-            module = rel.split("/")[1]
-            if rel.startswith("adapters/"):
-                module = adapter_owners.get(module, f"adapters/{module}")
+            parts = rel.split("/")
+            if parts[0] == "infra":
+                module = parts[2] if len(parts) > 2 else parts[1]
+            elif parts[0] == "targets":
+                module = "targets/common/assembly"
+            else:
+                module = parts[1]
             try:
                 text = open(src, "r", encoding="utf-8", errors="ignore").read()
             except OSError:
@@ -162,7 +167,7 @@ def check_file(file_path, repo_root, owner_map, sanctioned):
     # Family 2
     # Standalone examples are their own roots by definition.
     is_sanctioned = rel_path in sanctioned or bool(re.match(r"examples/[^/]+/main\.c$", rel_path))
-    in_bootstrap = rel_path.startswith("modules/edge_bootstrap/")
+    in_bootstrap = rel_path.startswith("targets/common/assembly/")
     for idx, line in enumerate(lines, 1):
         stripped = line.lstrip()
         if stripped.startswith(("//", "*", "/*")):
@@ -173,7 +178,7 @@ def check_file(file_path, repo_root, owner_map, sanctioned):
                 continue
             if owner and rel_path.startswith(f"adapters/{'io_drivers' if owner == 'edge_io' else owner}/"):
                 continue
-            if owner == "edge_io" and rel_path.startswith("adapters/linux_platform/"):
+            if owner == "edge_io" and rel_path.startswith("infra/platform/"):
                 continue
             if in_bootstrap or is_sanctioned:
                 continue

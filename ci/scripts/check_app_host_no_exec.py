@@ -16,8 +16,8 @@ import sys
 
 from c_source_scan import SHARED_PRUNE_DIRS
 
-TARGETS = ("modules/edge_app_host", "cmd/app-host", "sdk/c")
-DEGRADED_TARGETS = ("modules/edge_app_host", "cmd/app-host", "cmd/edgeos-launcher", "sdk/c")
+TARGETS = ("components/edge_app_host", "targets/app-host", "sdk/c")
+DEGRADED_TARGETS = ("components/edge_app_host", "targets/app-host", "targets/edgeos-launcher", "sdk/c")
 FORBIDDEN = re.compile(
     r"\b(?:execv|execve|execvp|execl|execle|execlp|execveat|posix_spawn|system|popen)\s*\("
 )

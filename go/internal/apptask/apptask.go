@@ -1,7 +1,7 @@
 // Package apptask records install, upgrade, and backup operations in the
 // control database's app_task ledger. Times are epoch milliseconds, keys replay
 // for 24 hours, and terminal rows never change again, matching
-// modules/edge_mgmt/src/app_task.c.
+// components/edge_mgmt/src/app_task.c.
 package apptask
 
 import (

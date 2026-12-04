@@ -32,9 +32,8 @@ add_library(dcu_app_lib STATIC
     app/dcu_698_freeze.c
     app/dcu_698_freeze_cfg.c
     app/dcu_698_stat.c
-    app/dcu_698_demand.c
     app/dcu_698_harmonic.c
-    app/dcu_power_quality.c
+    app/dcu_698_demand.c
     app/dcu_698_group.c
     app/dcu_698_group_axdr.c
     app/dcu_698_comm.c
@@ -44,9 +43,6 @@ add_library(dcu_app_lib STATIC
     app/dcu_security.c
     app/dcu_discovery.c
     app/dcu_event_monitor.c
-    app/dcu_topology_lineloss.c
-    app/dcu_load_control.c
-    app/dcu_outage_detector.c
     app/dcu_698_outage_bridge.c
     app/dcu_vertical_tasks.c
     app/dcu_horizontal_tasks.c
@@ -75,18 +71,20 @@ target_include_directories(dcu_app_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/app
     ${CMAKE_CURRENT_SOURCE_DIR}/mappings
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_bootstrap/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_north/include
-    ${CMAKE_SOURCE_DIR}/adapters/mqtt_transport/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_stream/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_point_store/include
+    ${CMAKE_SOURCE_DIR}/targets/common/assembly/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/src
+    ${CMAKE_SOURCE_DIR}/components/edge_north/include
+    ${CMAKE_SOURCE_DIR}/infra/drivers/mqtt_transport/include
+    ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
+    ${CMAKE_SOURCE_DIR}/components/data_plane/point_store/include
 )
 
 # 3. 自治库链接外部依赖
 target_link_libraries(dcu_app_lib PUBLIC
+    edge_domain_common
+    edge_domain_dcu_grid
     edge_bootstrap
     edge_io
     edge_io_drivers
@@ -113,7 +111,6 @@ set_target_properties(${PROD_NAME} PROPERTIES
 )
 
 target_include_directories(${PROD_NAME} PRIVATE 
-    ${CMAKE_SOURCE_DIR}/include
 )
 
 # 5. 链接自治库与基础运行时库

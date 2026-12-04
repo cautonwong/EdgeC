@@ -10,7 +10,7 @@ Two rule families:
    sync with renamed fields (`->lock` vs the real `->shadow_lock`, #410 audit §6.3).
    The rule is scoped to files that include the declaring header, which keeps
    same-named-but-unrelated structs (e.g. the MCP bus hub) out of the results. The
-   previous version whitelisted all of `modules/edge_mcp/` instead.
+   previous version whitelisted all of `components/edge_mcp/` instead.
 
 2. OPAQUE_ROOT - an aggregate root must not have its layout published in a public
    header. An aggregate root is detected structurally: a `struct X { ... }` living in
@@ -33,20 +33,20 @@ LEGACY_FIELD_RULES = [
     (
         "datahub_t",
         re.compile(r"\b(?:hub|datahub)\s*->\s*(?:ring|listeners|io_pool|lock|topic_tree)\b"),
-        re.compile(r"^(?:modules/edge_core/src/datahub[^/]*\.c|tests/guards/fixtures/)"),
+        re.compile(r"^(?:components/edge_core/src/datahub[^/]*\.c|tests/guards/fixtures/)"),
         "Direct dereference of datahub_t internal fields is forbidden outside edge_core/src/datahub*.c",
     ),
     (
         "stream_engine_t",
         re.compile(r"\b(?:engine|stream_engine)\s*->\s*(?:stages|pipelines|ring_buf|loop)\b"),
-        re.compile(r"^(?:modules/edge_stream/src/|tests/guards/fixtures/)"),
+        re.compile(r"^(?:components/data_plane/stream_ring/src/|tests/guards/fixtures/)"),
         "Direct dereference of stream_engine_t internal fields is forbidden outside edge_stream",
     ),
     (
         "dcu_node_t",
         re.compile(r"\b(?:node|dcu_node)\s*->\s*(?:inventory|poller|router|storage|root)\b"),
-        re.compile(r"^(?:cmd/dcu/dcu_node.*\.c|tests/guards/fixtures/)"),
-        "Direct dereference of dcu_node_t internal fields is forbidden outside cmd/dcu/dcu_node.c",
+        re.compile(r"^(?:targets/dcu/app/dcu_node.*\.c|tests/guards/fixtures/)"),
+        "Direct dereference of dcu_node_t internal fields is forbidden outside targets/dcu/app/dcu_node.c",
     ),
 ]
 
@@ -57,7 +57,7 @@ WRITE_PATH_RULES = [
     (
         "EDGE_API_WRITE",
         re.compile(r"\bedge_api_write_tag\s*\("),
-        {"cmd/iems/iems_execution_adapter.c"},
+        {"targets/iems/app/iems_execution_adapter.c"},
         "cmd/ may only call edge_api_write_tag from the IEMS execution adapter",
     ),
 ]

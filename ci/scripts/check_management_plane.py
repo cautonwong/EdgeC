@@ -2,7 +2,7 @@
 """check_management_plane.py - single management plane guard (W1-03).
 
 Rules enforced:
-  1. No C file under adapters/rest_api/ may create or bind a TCP socket for
+  1. No C file under infra/uds_rpc/ may create or bind a TCP socket for
      HTTP serving (uv_tcp_init / uv_tcp_bind). The C product's management
      plane is HTTP/1.1 over AF_UNIX only.
   2. go/cmd/ contains exactly one command: edge-webd.

@@ -37,8 +37,9 @@ GUARD_NAME = "UV_BOUNDARY"
 BASELINE = os.path.join("ci", "baseline", "check_public_uv_boundary.txt")
 HEADER_GLOBS = (
     "foundation/include/**/*.h",
-    "modules/*/include/**/*.h",
-    "adapters/*/include/**/*.h",
+    "components/**/include/**/*.h",
+    "domain/**/include/**/*.h",
+    "infra/**/include/**/*.h",
     "sdk/**/*.h",
 )
 FOUNDATION_ARCHIVES = (
@@ -173,10 +174,16 @@ def scan(root, build_dir=None):
                           recursive=True):
         rel = os.path.relpath(path, root).replace(os.sep, "/")
         _scan_foundation_cmake(path, rel, raw)
-    for path in glob.glob(os.path.join(root, "modules", "*", "CMakeLists.txt")):
-        rel = os.path.relpath(path, root).replace(os.sep, "/")
-        module_cmakes.append(rel)
-        _scan_module_cmake(path, rel, raw)
+    cmake_globs = (
+        os.path.join(root, "components", "*", "CMakeLists.txt"),
+        os.path.join(root, "infra", "**", "CMakeLists.txt"),
+        os.path.join(root, "domain", "**", "CMakeLists.txt"),
+    )
+    for pattern in cmake_globs:
+        for path in glob.glob(pattern, recursive=True):
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            module_cmakes.append(rel)
+            _scan_module_cmake(path, rel, raw)
     if build_dir:
         _scan_foundation_archives(build_dir, raw)
     return raw, sorted(headers), sorted(module_cmakes)

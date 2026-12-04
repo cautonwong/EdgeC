@@ -36,18 +36,18 @@ from c_source_scan import strip_comments
 # path -> {symbol: allowed occurrence count}. Adding a reference means editing
 # this table on purpose, with a review record in the ticket.
 ALLOWED_COUNTS = {
-    "modules/edge_api/src/edge_api.c": {
+    "components/edge_api/src/edge_api.c": {
         # Definition plus the legacy wrapper's internal delegation.
         "edge_api_write_tag_ex": 2,
         "edge_api_write_tag": 1,
         "edge_api_raw_io": 1,
     },
-    "cmd/iems/iems_execution_adapter.c": {"edge_api_write_tag_ex": 1},
-    "adapters/rest_api/src/rest_server.c": {
+    "targets/iems/app/iems_execution_adapter.c": {"edge_api_write_tag_ex": 1},
+    "infra/uds_rpc/src/rest_server.c": {
         "edge_api_write_tag": 1,
         "edge_api_raw_io": 1,
     },
-    "cmd/dcu/dcu_node.c": {"edge_api_raw_io": 1},
+    "targets/dcu/app/dcu_node.c": {"edge_api_raw_io": 1},
 }
 
 SYMBOLS = ("edge_api_raw_io", "edge_api_write_tag", "edge_api_write_tag_ex")
@@ -79,7 +79,7 @@ PUBLISH_8005_RE = re.compile(r"\bpipe_msg_init_scalar\s*\([^;]*\bIEMS_TAG_PCS_CO
 PCS_TAG_ARGS = ("IEMS_TAG_PCS_CONTROL", "8005")
 SINK_FUNC = "iems_node_apply_pcs_command"
 PUBLISH_HELPER = "_iems_node_publish_pcs_control"
-NODE_FILE = "cmd/iems/iems_node.c"
+NODE_FILE = "targets/iems/app/iems_node.c"
 
 
 def fold_continuations(text):
@@ -303,7 +303,7 @@ def print_rules():
 
 # Round-2 positives: the definition file and extern prototypes are not calls.
 SELFTEST_BASELINE = {
-    "modules/edge_api/src/edge_api.c": (
+    "components/edge_api/src/edge_api.c": (
         '__attribute__((visibility("default"))) int edge_api_write_tag_ex(int bus_id) {\n'
         "    return bus_id;\n"
         "}\n"
@@ -316,12 +316,12 @@ SELFTEST_BASELINE = {
         "    return bus_id;\n"
         "}\n"
     ),
-    "cmd/iems/iems_execution_adapter.c": (
+    "targets/iems/app/iems_execution_adapter.c": (
         "void execute_write(void) {\n"
         '    edge_api_write_tag_ex(0, "ModbusRTU");\n'
         "}\n"
     ),
-    "adapters/rest_api/src/rest_server.c": (
+    "infra/uds_rpc/src/rest_server.c": (
         "void rest_write(void) {\n"
         '    edge_api_write_tag(0, "ModbusRTU");\n'
         "}\n"
@@ -330,21 +330,21 @@ SELFTEST_BASELINE = {
         "    edge_api_raw_io(0);\n"
         "}\n"
     ),
-    "cmd/dcu/dcu_node.c": (
+    "targets/dcu/app/dcu_node.c": (
         "void dcu_raw(void) {\n"
         "    edge_api_raw_io(0);\n"
         "}\n"
     ),
-    "cmd/iems/notes.c": (
+    "targets/iems/app/notes.c": (
         "/* edge_api_write_tag(0); */\n"
         'const char *note = "edge_api_raw_io(0);";\n'
     ),
-    "cmd/iems/externs.c": (
+    "targets/iems/app/externs.c": (
         "extern int edge_api_write_tag_ex(int bus_id);\n"
         "extern int edge_api_raw_io(int bus_id);\n"
         "extern int edge_api_write_tag(int bus_id);\n"
     ),
-    "cmd/iems/iems_node.c": (
+    "targets/iems/app/iems_node.c": (
         "static void _iems_node_publish_pcs_control(void *node) {\n"
         "    pipe_msg_init_scalar(node, IEMS_TAG_PCS_CONTROL, 0.0, 0);\n"
         "}\n"
@@ -360,16 +360,16 @@ SELFTEST_BASELINE = {
 }
 
 SELFTEST_EXPECTED_PASSES = [
-    ("execution.write_tag", "cmd/iems/iems_node.c", 6),
-    ("edge_api_raw_io", "adapters/rest_api/src/rest_server.c", 6),
-    ("edge_api_raw_io", "cmd/dcu/dcu_node.c", 2),
-    ("edge_api_raw_io", "modules/edge_api/src/edge_api.c", 9),
-    ("edge_api_write_tag", "adapters/rest_api/src/rest_server.c", 2),
-    ("edge_api_write_tag", "modules/edge_api/src/edge_api.c", 5),
-    ("edge_api_write_tag_ex", "cmd/iems/iems_execution_adapter.c", 2),
-    ("edge_api_write_tag_ex", "modules/edge_api/src/edge_api.c", 1),
-    ("edge_api_write_tag_ex", "modules/edge_api/src/edge_api.c", 6),
-    ("IEMS_TAG_PCS_CONTROL", "cmd/iems/iems_node.c", 2),
+    ("execution.write_tag", "targets/iems/app/iems_node.c", 6),
+    ("edge_api_raw_io", "infra/uds_rpc/src/rest_server.c", 6),
+    ("edge_api_raw_io", "targets/dcu/app/dcu_node.c", 2),
+    ("edge_api_raw_io", "components/edge_api/src/edge_api.c", 9),
+    ("edge_api_write_tag", "infra/uds_rpc/src/rest_server.c", 2),
+    ("edge_api_write_tag", "components/edge_api/src/edge_api.c", 5),
+    ("edge_api_write_tag_ex", "targets/iems/app/iems_execution_adapter.c", 2),
+    ("edge_api_write_tag_ex", "components/edge_api/src/edge_api.c", 1),
+    ("edge_api_write_tag_ex", "components/edge_api/src/edge_api.c", 6),
+    ("IEMS_TAG_PCS_CONTROL", "targets/iems/app/iems_node.c", 2),
 ]
 
 # Each case overlays SELFTEST_BASELINE and must be rejected (rc=1) with every
@@ -378,44 +378,44 @@ SELFTEST_CASES = [
     (
         "if0_fake_definition",
         {
-            "cmd/iems/blind.c": (
+            "targets/iems/app/blind.c": (
                 "#if 0\n"
                 "int edge_api_write_tag_ex(int bus_id) { return bus_id; }\n"
                 "#endif\n"
                 "int blind_call(void) { return edge_api_write_tag_ex(0); }\n"
             )
         },
-        ["FAIL edge_api_write_tag_ex cmd/iems/blind.c:4"],
+        ["FAIL edge_api_write_tag_ex targets/iems/app/blind.c:4"],
     ),
     (
         "macro_and_function_pointer",
         {
-            "cmd/iems/alias.c": (
+            "targets/iems/app/alias.c": (
                 "#define WRITE_TAG edge_api_write_tag\n"
                 "static int (*const egress_fn)(int) = edge_api_raw_io;\n"
             )
         },
         [
-            "FAIL edge_api_write_tag cmd/iems/alias.c:1",
-            "FAIL edge_api_raw_io cmd/iems/alias.c:2",
+            "FAIL edge_api_write_tag targets/iems/app/alias.c:1",
+            "FAIL edge_api_raw_io targets/iems/app/alias.c:2",
         ],
     ),
     (
         "line_continuation",
         {
-            "cmd/iems/continued.c": (
+            "targets/iems/app/continued.c": (
                 "void continued(void) {\n"
                 "    edge_api_write_\\\n"
                 "tag(0);\n"
                 "}\n"
             )
         },
-        ["FAIL edge_api_write_tag cmd/iems/continued.c:2"],
+        ["FAIL edge_api_write_tag targets/iems/app/continued.c:2"],
     ),
     (
         "second_call_in_whitelisted_file",
         {
-            "cmd/iems/iems_execution_adapter.c": (
+            "targets/iems/app/iems_execution_adapter.c": (
                 "void execute_write(void) {\n"
                 '    edge_api_write_tag_ex(0, "ModbusRTU");\n'
                 "}\n"
@@ -424,46 +424,46 @@ SELFTEST_CASES = [
                 "}\n"
             )
         },
-        ["FAIL edge_api_write_tag_ex cmd/iems/iems_execution_adapter.c:5"],
+        ["FAIL edge_api_write_tag_ex targets/iems/app/iems_execution_adapter.c:5"],
     ),
     (
         "asm_string",
         {
-            "cmd/iems/asm_escape.c": (
+            "targets/iems/app/asm_escape.c": (
                 "void asm_call(void) {\n"
                 '    __asm__ volatile("call edge_api_raw_io");\n'
                 "}\n"
             )
         },
-        ["FAIL edge_api_raw_io cmd/iems/asm_escape.c:2"],
+        ["FAIL edge_api_raw_io targets/iems/app/asm_escape.c:2"],
     ),
     (
         # P5-03b c20: the 8005 sink is the only execution.write_tag caller.
         "execution_port_outside_sink",
         {
-            "cmd/iems/rogue.c": (
+            "targets/iems/app/rogue.c": (
                 "void rogue(struct iems_node_s *node) {\n"
                 "    node->execution.write_tag(0, 1, 2, 8005, 1.0, \"ModbusRTU\", NULL, NULL);\n"
                 "}\n"
             )
         },
-        ["FAIL execution.write_tag cmd/iems/rogue.c:2"],
+        ["FAIL execution.write_tag targets/iems/app/rogue.c:2"],
     ),
     (
         # P5-03b c20: the 8005 DataHub publish has one publisher function.
         "pcs_publish_outside_helper",
         {
-            "cmd/iems/publisher.c": (
+            "targets/iems/app/publisher.c": (
                 "void publish(void *msg) {\n"
                 "    pipe_msg_init_scalar(msg, IEMS_TAG_PCS_CONTROL, 1.0, 0);\n"
                 "}\n"
             )
         },
-        ["FAIL IEMS_TAG_PCS_CONTROL cmd/iems/publisher.c:2"],
+        ["FAIL IEMS_TAG_PCS_CONTROL targets/iems/app/publisher.c:2"],
     ),
 ]
 
-SELFTEST_SYMLINK = "cmd/iems/symlinked.c"
+SELFTEST_SYMLINK = "targets/iems/app/symlinked.c"
 
 
 def run_selftest():

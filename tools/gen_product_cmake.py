@@ -34,15 +34,22 @@ BUDGET_KEYS = ("main_c_max_lines", "rss_max_mib")
 
 # Product-facing component names map onto the module directories that own them.
 COMPONENT_DIRS = {
-    "point_store": "modules/edge_point_store",
-    "stream_ring": "modules/edge_stream",
+    "point_store": "components/data_plane/point_store",
+    "stream_ring": "components/data_plane/stream_ring",
+    "edge_infra": "infra/core",
+    "edge_infra_security": "infra/crypto",
+    "edge_bootstrap": "targets/common/assembly",
 }
 # Adapter names map onto the adapter target directories.
 INFRA_DIRS = {
-    "linux_platform": "adapters/linux_platform",
-    "uds_rpc": "adapters/rest_api",
-    "io_drivers": "adapters/io_drivers",
-    "sqlite_adapters": "adapters/sqlite_adapters",
+    "linux_platform": "infra/platform",
+    "uds_rpc": "infra/uds_rpc",
+    "io_drivers": "infra/drivers/io_drivers",
+    "sqlite_adapters": "infra/storage/sqlite_adapters",
+    "mqtt_transport": "infra/drivers/mqtt_transport",
+    "mcp_industry": "infra/mcp_industry",
+    "datahub_bridges": "infra/datahub_bridges",
+    "edge_ports": "infra/edge_ports",
 }
 
 
@@ -117,14 +124,14 @@ def load_yaml(path, handle):
 
 
 def module_dir(root, name):
-    rel = COMPONENT_DIRS.get(name, f"modules/{name}")
+    rel = COMPONENT_DIRS.get(name, f"components/{name}")
     if not os.path.isdir(os.path.join(root, rel)):
         fail(f"component '{name}' has no directory {rel}")
     return rel
 
 
 def infra_dir(root, name):
-    rel = INFRA_DIRS.get(name, f"adapters/{name}")
+    rel = INFRA_DIRS.get(name, f"infra/{name}")
     if not os.path.isdir(os.path.join(root, rel)):
         fail(f"infra '{name}' has no directory {rel}")
     return rel

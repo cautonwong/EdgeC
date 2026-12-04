@@ -120,7 +120,7 @@ record() { # owner artifact mode status count seconds
         >> "$OUT_DIR/$1/run-manifest.tsv"
 }
 
-INCLUDE_ARGS=(-I"$ROOT_DIR/foundation/include" -I"$ROOT_DIR/modules/edge_point_store/include")
+INCLUDE_ARGS=(-I"$ROOT_DIR/foundation/include" -I"$ROOT_DIR/components/data_plane/point_store/include")
 for dep_include in "$ROOT_DIR/.local/linux-x86_64/include" "$ROOT_DIR/.local/linux-aarch64/include"; do
     [ -d "$dep_include" ] && INCLUDE_ARGS+=(-I"$dep_include")
 done

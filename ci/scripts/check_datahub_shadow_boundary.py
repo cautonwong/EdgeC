@@ -7,8 +7,8 @@ and their ``_device``/``_idx`` variants) is the legacy latest-value carrier; the
 product point store is the truth. A new direct shadow read or write outside the
 DataHub core and its bridges deepens the migration debt.
 
-Allowed: modules/edge_core (implementation and core consumers) and
-adapters/datahub_bridges. Every other call site is pinned in
+Allowed: components/edge_core (implementation and core consumers) and
+infra/datahub_bridges. Every other call site is pinned in
 ci/baseline/datahub_shadow_boundary.txt as path|symbol|count, a shrinking ratchet.
 """
 
@@ -22,14 +22,14 @@ import c_source_scan
 
 SCAN_DIRS = ("cmd", "modules", "adapters", "foundation", "sdk")
 SOURCE_EXTS = (".c", ".h")
-ALLOWED_PREFIXES = ("modules/edge_core/", "adapters/datahub_bridges/")
+ALLOWED_PREFIXES = ("components/edge_core/", "infra/datahub_bridges/")
 SKIP_DIRS = {"tests", "examples", "third-party", "build", ".git", "docs", "web", "go"}
 SHADOW_CALL = re.compile(r"\b(datahub_(?:read|write)_shadow(?:_device|_idx)?)\s*\(")
 BASELINE = os.path.join("ci", "baseline", "datahub_shadow_boundary.txt")
 MARKER = "DATAHUB_SHADOW_BOUNDARY"
 BASELINE_HEADER = (
     "# Shrinking ratchet: legacy direct DataHub shadow calls outside",
-    "# modules/edge_core and adapters/datahub_bridges, one path|symbol|count per",
+    "# components/edge_core and infra/datahub_bridges, one path|symbol|count per",
     "# slot. Fix the code, then rerun with --update-baseline; counts may only fall.",
 )
 
@@ -100,8 +100,8 @@ def write_baseline(path, found):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Direct DataHub shadow calls belong to modules/edge_core "
-                    "and adapters/datahub_bridges")
+        description="Direct DataHub shadow calls belong to components/edge_core "
+                    "and infra/datahub_bridges")
     parser.add_argument("--root", default=".", help="repository root")
     parser.add_argument("--update-baseline", action="store_true",
                         help="rewrite the shrinking ratchet from the current tree")
@@ -125,7 +125,7 @@ def main():
             for line in lines:
                 problems.append(
                     f"{rel}:{line}: `{symbol}` is a direct DataHub shadow call outside "
-                    "modules/edge_core and adapters/datahub_bridges; bulk goes through "
+                    "components/edge_core and infra/datahub_bridges; bulk goes through "
                     "datahub_publish")
         elif len(lines) > pinned:
             problems.append(

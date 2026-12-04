@@ -1043,7 +1043,7 @@ TEST_MATRIX = [
         "good_target": os.path.join(FIXTURES_DIR, "good_iems_command_egress"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_command_egress"),
         "arg_flag": "--root",
-        "expect_bad": "FAIL edge_api_write_tag_ex adapters/rest_api/src/new_endpoint.c:2"
+        "expect_bad": "FAIL edge_api_write_tag_ex infra/uds_rpc/src/new_endpoint.c:2"
     },
     {
         "guard_name": "check_acceptance_wrapper_signals.py",
@@ -2152,10 +2152,10 @@ def main():
     table_guard = os.path.join(SCRIPTS_DIR, "check_dcu_698_table_counts.py")
     table_files = (
         "tests/fixtures/dcu_698_table_counts.h",
-        "cmd/dcu/dcu_698_param.h",
-        "cmd/dcu/dcu_698_appconn.c",
+        "targets/dcu/app/dcu_698_param.h",
+        "targets/dcu/app/dcu_698_appconn.c",
         "docs/design/DCU_698_OBJECT_MODEL.md",
-        "cmd/dcu/CONTEXT.md",
+        "targets/dcu/app/CONTEXT.md",
         "docs/design/DOMAIN_CONTEXT_MAP.md",
         "docs/architecture/05-northbound.md",
         "docs/architecture/06-product-domains.md",
@@ -2222,7 +2222,7 @@ def main():
         table_expect("stale document count",
                      "docs/design/DCU_698_OBJECT_MODEL.md",
                      "表当前 155 行", "表当前 154 行", "count mismatch")
-        table_expect("param macro mismatch", "cmd/dcu/dcu_698_param.h",
+        table_expect("param macro mismatch", "targets/dcu/app/dcu_698_param.h",
                      "X(0x4001)", "/* dropped */",
                      "DCU_698_PARAM_OIS has 10 OIs")
         table_expect("header arithmetic drift",

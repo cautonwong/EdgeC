@@ -23,10 +23,10 @@ COMPONENTS = {
 SYSTEM_HEADERS = {"autoconf.h", "wasm_export.h"}
 
 FILE_FORBIDDEN = {
-    "modules/edge_io/src/protocol_bridge.c": {"datahub.h"},
-    "modules/edge_io/include/protocol_bridge.h": {"datahub.h"},
-    "modules/edge_mcp/src/edge_mcp_dispatcher.c": {"datahub.h"},
-    "modules/edge_mcp/include/edgeos/edge_mcp_dispatcher.h": {"datahub.h"},
+    "components/edge_io/src/protocol_bridge.c": {"datahub.h"},
+    "components/edge_io/include/protocol_bridge.h": {"datahub.h"},
+    "components/edge_mcp/src/edge_mcp_dispatcher.c": {"datahub.h"},
+    "components/edge_mcp/include/edgeos/edge_mcp_dispatcher.h": {"datahub.h"},
 }
 BASELINE = os.path.join("ci", "baseline", "component_boundary.txt")
 MATRIX = os.path.join("ci", "baseline", "architecture_graph.json")

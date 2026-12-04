@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-/* Minimal stand-in for modules/edge_core/include/datahub.h so the guard can
+/* Minimal stand-in for components/edge_core/include/datahub.h so the guard can
  * parse a real aggregate layout instead of a hand-written field list. */
 typedef struct datahub_s {
     uint32_t slot_count;

@@ -3,10 +3,10 @@
 
 Enforces the W1-02b invariants that compile flags cannot express:
 
-* modules/edge_point_store does not use libuv, zlog, SQLite3, /dev/shm, or heap
+* components/data_plane/point_store does not use libuv, zlog, SQLite3, /dev/shm, or heap
   allocation;
-* modules/edge_point_store has no mutable file-scope globals;
-* only modules/edge_point_store implements acl_resolver_* functions (cmd/
+* components/data_plane/point_store has no mutable file-scope globals;
+* only components/data_plane/point_store implements acl_resolver_* functions (cmd/
   product profiles stay data-only);
 * no YAML/JSON runtime point table is referenced from the module.
 
@@ -36,10 +36,10 @@ PRUNE_DIRS = {
     "fixtures",
 }
 FORBIDDEN = (
-    ("uv.h", "FORBIDDEN_DEPENDENCY", "modules/edge_point_store must not use libuv"),
-    ("zlog", "FORBIDDEN_DEPENDENCY", "modules/edge_point_store must not use zlog"),
-    ("sqlite3", "FORBIDDEN_DEPENDENCY", "modules/edge_point_store must not use SQLite3"),
-    ("/dev/shm", "FORBIDDEN_DEPENDENCY", "modules/edge_point_store must not use /dev/shm"),
+    ("uv.h", "FORBIDDEN_DEPENDENCY", "components/data_plane/point_store must not use libuv"),
+    ("zlog", "FORBIDDEN_DEPENDENCY", "components/data_plane/point_store must not use zlog"),
+    ("sqlite3", "FORBIDDEN_DEPENDENCY", "components/data_plane/point_store must not use SQLite3"),
+    ("/dev/shm", "FORBIDDEN_DEPENDENCY", "components/data_plane/point_store must not use /dev/shm"),
 )
 ALLOC_RE = re.compile(r"\b(?:malloc|calloc|realloc|strdup|strndup|aligned_alloc)\s*\(")
 TABLE_RE = re.compile(r"\b(?:yaml|json)\b", re.IGNORECASE)
@@ -124,7 +124,7 @@ def scan_duplicate_resolver(root):
                 line = text.count("\n", 0, match.start()) + 1
                 violations.append(
                     f"{rel}:{line}|DUPLICATE_RESOLVER|"
-                    f"{match.group(1)} must live only in modules/edge_point_store"
+                    f"{match.group(1)} must live only in components/data_plane/point_store"
                 )
     return violations
 

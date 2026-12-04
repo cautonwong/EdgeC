@@ -6,35 +6,33 @@ find_package(OpenSSL REQUIRED)
 # transitively through edge_io/edge_north.
 find_package(CURL REQUIRED)
 
-include_directories(${CMAKE_SOURCE_DIR}/modules/edge_core/src)
-include_directories(${CMAKE_SOURCE_DIR}/adapters/io_drivers/src)
-include_directories(${CMAKE_SOURCE_DIR}/modules/edge_north/include)
-include_directories(${CMAKE_SOURCE_DIR}/adapters/mqtt_transport/include)
-include_directories(${CMAKE_SOURCE_DIR}/adapters/datahub_bridges/include)
+include_directories(${CMAKE_SOURCE_DIR}/components/edge_core/src)
+include_directories(${CMAKE_SOURCE_DIR}/domain/common/include)
+include_directories(${CMAKE_SOURCE_DIR}/domain/dcu_grid/include)
+include_directories(${CMAKE_SOURCE_DIR}/domain/iems_ess/include)
+include_directories(${CMAKE_SOURCE_DIR}/domain/app_governance/include)
+include_directories(${CMAKE_SOURCE_DIR}/infra/drivers/io_drivers/src)
+include_directories(${CMAKE_SOURCE_DIR}/components/edge_north/include)
+include_directories(${CMAKE_SOURCE_DIR}/infra/drivers/mqtt_transport/include)
+include_directories(${CMAKE_SOURCE_DIR}/infra/datahub_bridges/include)
 if(TARGET edge_mcp_industry)
-    include_directories(${CMAKE_SOURCE_DIR}/adapters/mcp_industry/include)
+    include_directories(${CMAKE_SOURCE_DIR}/infra/mcp_industry/include)
 endif()
 if(TARGET edge_rest_api)
-    include_directories(${CMAKE_SOURCE_DIR}/adapters/rest_api/include)
+    include_directories(${CMAKE_SOURCE_DIR}/infra/uds_rpc/include)
 endif()
 
 # Tests written against the full product set may cite module libraries outside a
 # single-product closure. Substitute an empty interface target so the link
 # follows the declared closure; a test that truly uses the missing symbols still
 # fails at link time.
-if(NOT TARGET edge_battery)
-    add_library(edge_battery INTERFACE)
-endif()
-if(NOT TARGET edge_power)
-    add_library(edge_power INTERFACE)
-endif()
 
 # 统一测试构建宏。单产品构建只链接该产品闭包里已定义的 target；没有的
 # target（兄弟产品库、未纳入闭包的模块）跳过，测试源码若真依赖它会在链接期红。
 macro(add_edge_test TEST_NAME)
     add_executable(${TEST_NAME} ${ARGN})
     if(NOT DEFINED TEST_DEPS)
-        set(TEST_DEPS edge_ai edge_battery edge_power edge_runtime)
+        set(TEST_DEPS edge_ai edge_runtime)
     endif()
     set(EDGE_TEST_GROUP "")
     foreach(dep
@@ -71,8 +69,8 @@ macro(add_edge_test TEST_NAME)
     )
     unset(TEST_DEPS)
     target_include_directories(${TEST_NAME} PRIVATE
-        ${CMAKE_SOURCE_DIR}/modules/edge_core/src
-        ${CMAKE_SOURCE_DIR}/modules/edge_io/src
+        ${CMAKE_SOURCE_DIR}/components/edge_core/src
+        ${CMAKE_SOURCE_DIR}/components/edge_io/src
         ${CMAKE_SOURCE_DIR}/tests/support)
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 180)
@@ -106,7 +104,7 @@ set(MEMORYCHECK_SUPPRESSIONS_FILE "${CMAKE_SOURCE_DIR}/valgrind.supp" CACHE FILE
 # component moves its suites with it.
 if(NOT EDGEC_PRODUCT)
     include(suites/all.cmake)
-elseif("modules/edge_app_host" IN_LIST EDGEC_PRODUCT_MODULE_DIRS)
+elseif("components/edge_app_host" IN_LIST EDGEC_PRODUCT_MODULE_DIRS)
     include(suites/core.cmake)
     include(suites/iems.cmake)
     include(suites/mcp.cmake)

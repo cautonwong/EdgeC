@@ -333,8 +333,6 @@ target_link_libraries(test_scheduler PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -357,8 +355,6 @@ target_link_libraries(test_northbound_mqtt PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -372,7 +368,7 @@ add_test(NAME test_northbound_mqtt COMMAND test_northbound_mqtt)
 # P4-03c 下行端到端：传输回调 → IEMS 适配器 → 控制写/ack（含失败与重复帧）
 add_edge_test(test_northbound_downlink_e2e test_northbound_downlink_e2e.c)
 target_include_directories(test_northbound_downlink_e2e PRIVATE
-    ${CMAKE_SOURCE_DIR}/modules/edge_north/src)
+    ${CMAKE_SOURCE_DIR}/components/edge_north/src)
 
 
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
@@ -407,7 +403,7 @@ target_link_libraries(test_iems_control_route_e2e PRIVATE SQLite::SQLite3)
 
 # AEP-204 任务装载与环境安全回退定向单测
 add_edge_test(test_iems_task_loader test_iems_task_loader.c)
-target_include_directories(test_iems_task_loader PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app ${CMAKE_SOURCE_DIR}/modules/edge_stream/include)
+target_include_directories(test_iems_task_loader PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include)
 target_link_libraries(test_iems_task_loader PRIVATE iems_app_lib edge_stream edge_infra edge_infra_security SQLite::SQLite3)
 
 
@@ -529,8 +525,6 @@ target_link_libraries(test_dx_scaffolding PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -551,8 +545,6 @@ target_link_libraries(test_tag_domains_and_aliases PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -573,8 +565,6 @@ target_link_libraries(test_anti_corruption_engine PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -595,8 +585,6 @@ target_link_libraries(test_domain_scenarios PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -617,8 +605,6 @@ target_link_libraries(test_sdk_public_headers PRIVATE
     edge_core
     edge_codec
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -640,8 +626,6 @@ target_link_libraries(test_cli_migrate PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -661,8 +645,6 @@ target_link_libraries(test_developer_manuals PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -682,8 +664,6 @@ target_link_libraries(test_datahub_subscription PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -707,8 +687,6 @@ target_link_libraries(test_telemetry_store_crash PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -728,8 +706,6 @@ target_link_libraries(test_stream_yaml_assembly PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -753,8 +729,6 @@ target_link_libraries(test_datahub_dds_mesh PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -777,8 +751,8 @@ add_executable(test_dds_qos_matrix test_dds_qos_matrix.c)
 target_include_directories(test_dds_qos_matrix PRIVATE
     ${CMAKE_SOURCE_DIR}/contracts/idl/generated
     ${CMAKE_BINARY_DIR}/idl_generated
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
+    ${CMAKE_SOURCE_DIR}/infra/core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
 )
 target_link_libraries(test_dds_qos_matrix PRIVATE
     -Wl,--start-group
@@ -787,8 +761,6 @@ target_link_libraries(test_dds_qos_matrix PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -829,8 +801,6 @@ target_link_libraries(test_iems_energy_strategy PRIVATE
     edge_stream
     edge_core
     edge_ai
-    edge_battery
-    edge_power
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -852,15 +822,15 @@ add_executable(test_iems_north_accept_block test_iems_north_accept_block.c)
 target_include_directories(test_iems_north_accept_block PRIVATE
     ${CMAKE_SOURCE_DIR}/targets/iems/app
     ${CMAKE_SOURCE_DIR}/foundation/include
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_api/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_core/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/src
-    ${CMAKE_SOURCE_DIR}/modules/edge_io/src/requests
-    ${CMAKE_SOURCE_DIR}/modules/edge_infra/include
-    ${CMAKE_SOURCE_DIR}/modules/edge_north/include
-    ${CMAKE_SOURCE_DIR}/adapters/io_drivers/include
+    ${CMAKE_SOURCE_DIR}/components/edge_session/include
+    ${CMAKE_SOURCE_DIR}/components/edge_api/include
+    ${CMAKE_SOURCE_DIR}/components/edge_core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/include
+    ${CMAKE_SOURCE_DIR}/components/edge_io/src
+    ${CMAKE_SOURCE_DIR}/components/edge_io/src/requests
+    ${CMAKE_SOURCE_DIR}/infra/core/include
+    ${CMAKE_SOURCE_DIR}/components/edge_north/include
+    ${CMAKE_SOURCE_DIR}/infra/drivers/io_drivers/include
 )
 target_link_libraries(test_iems_north_accept_block PRIVATE libuv::uv_a pthread dl rt m)
 add_test(NAME test_iems_north_accept_block COMMAND test_iems_north_accept_block)

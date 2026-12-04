@@ -54,10 +54,10 @@
 ALL|74.5
 foundation|65.0
 foundation/src/protocol|78.0
-modules/edge_core|75
-modules/edge_io|60
-modules/edge_stream|65
-modules/edge_mgmt|87.0
-adapters|66.5
-cmd|76.5
-cmd/dcu|86.8
+components/edge_core|75
+components/edge_io|60
+components/data_plane/stream_ring|65
+components/edge_mgmt|87.0
+infra|66.5
+targets|76.5
+targets/dcu|86.8

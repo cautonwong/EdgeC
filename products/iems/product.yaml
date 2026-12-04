@@ -1,7 +1,7 @@
 schema_version: 1
 product: iems
 runtime_profile: industrial
-domains: [common, iems_ess]
+domains: [common, iems_ess, app_governance]
 # IEMS adds the app platform host and its MCP industry tool pack to the
 # shared industrial closure.
 components:

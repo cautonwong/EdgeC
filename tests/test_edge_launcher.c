@@ -301,7 +301,7 @@ static int setup(void **state) {
         if (!slash) return -1;
         *slash = '\0';
         snprintf(g_launcher_path, sizeof(g_launcher_path),
-                 "%s/../cmd/edgeos-launcher/edgeos-launcher", exe);
+                 "%s/../targets/edgeos-launcher/edgeos-launcher", exe);
     }
     if (access(g_launcher_path, X_OK) != 0) {
         fprintf(stderr, "launcher helper not found: %s\n", g_launcher_path);

@@ -20,8 +20,8 @@ STRUCT_RE = re.compile(r"^[ \t]*struct\s+[A-Za-z_][A-Za-z0-9_]*\s*\{", re.MULTIL
 APP_LIB_RE = re.compile(r"^[ \t]*target_link_libraries\s*\([^)]*_app_lib", re.MULTILINE)
 
 PRODUCT_CMAKE = [
-    Path("cmd/dcu/CMakeLists.txt"),
-    Path("cmd/iems/CMakeLists.txt"),
+    Path("targets/dcu/app/CMakeLists.txt"),
+    Path("targets/iems/app/CMakeLists.txt"),
 ]
 MODULE_NAMES = [
     "edge_bootstrap", "edge_io", "edge_core", "edge_codec",

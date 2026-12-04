@@ -35,7 +35,7 @@ const (
 	// include/edgeos/version.h. EDGE_PLATFORM_VERSION overrides it at runtime.
 	DefaultPlatformVersion = "5.0.0"
 	// DefaultSchemaVersion mirrors EDGE_DB_SCHEMA_VERSION in
-	// modules/edge_infra/storage/sqlite_service.c. EDGE_SCHEMA_VERSION
+	// infra/storage/edge_infra_storage/sqlite_service.c. EDGE_SCHEMA_VERSION
 	// overrides it at runtime; it gates restores onto an empty device where
 	// no live database exists to read user_version from.
 	DefaultSchemaVersion = 11
