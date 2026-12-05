@@ -437,6 +437,10 @@ static void test_product_class2_remaining_max_demand_is_honest(void **state) {
     static const uint16_t ois[] = {0x1020, 0x1021, 0x1022, 0x1023, 0x1030, 0x1031,
                                    0x1032, 0x1033, 0x1040, 0x1041, 0x1042, 0x1043};
     for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
+        /* 行数组与 OI 索引数组按下标平行：缺行会静默错位，先钉住行身份。 */
+        const dcu_698_object_t *row = dcu_698_find(ois[i]);
+        assert_non_null(row);
+        assert_int_equal(row->oi, ois[i]);
         for (uint8_t attr = 1; attr <= 3; attr++) {
             assert_int_equal(
                 dcu_north_resolve_axdr(NULL, MK_OAD(ois[i], attr), buf, sizeof(buf), &len),
