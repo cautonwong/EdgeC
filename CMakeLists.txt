@@ -303,7 +303,6 @@ if(EDGEC_PRODUCT)
 else()
     set(_edgec_modules
         components/edge_core
-        components/edge_ai
         components/edge_runtime
         infra/crypto
         infra/core

@@ -27,7 +27,6 @@ target_link_libraries(${PROD_NAME} PRIVATE
     edge_main_loop
     edge_stream_engine
     edge_main_loop
-    edge_ai
     edge_battery
     edge_power
     edge_runtime

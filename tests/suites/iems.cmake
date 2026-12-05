@@ -332,7 +332,6 @@ target_link_libraries(test_scheduler PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -354,7 +353,6 @@ target_link_libraries(test_northbound_mqtt PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -530,7 +528,6 @@ target_link_libraries(test_dx_scaffolding PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -550,7 +547,6 @@ target_link_libraries(test_tag_domains_and_aliases PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -570,7 +566,6 @@ target_link_libraries(test_anti_corruption_engine PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -590,7 +585,6 @@ target_link_libraries(test_domain_scenarios PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -610,7 +604,6 @@ target_link_libraries(test_sdk_public_headers PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -631,7 +624,6 @@ target_link_libraries(test_cli_migrate PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -650,7 +642,6 @@ target_link_libraries(test_developer_manuals PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -669,7 +660,6 @@ target_link_libraries(test_datahub_subscription PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -692,7 +682,6 @@ target_link_libraries(test_telemetry_store_crash PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -711,7 +700,6 @@ target_link_libraries(test_stream_yaml_assembly PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -734,7 +722,6 @@ target_link_libraries(test_datahub_dds_mesh PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -766,7 +753,6 @@ target_link_libraries(test_dds_qos_matrix PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -806,7 +792,6 @@ target_link_libraries(test_iems_energy_strategy PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group

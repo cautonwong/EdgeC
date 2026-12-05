@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Keep OpenSSL behind the crypto port.
 
-The port is foundation/hal_crypto.h. Until the OpenSSL adapter lands, the
-files that still include <openssl/*> are listed as debt; any new direct user
-fails the guard. A missing production backend registration is reported as a
-warning because the adapter is a separate task.
+The port is foundation/hal_crypto.h; infra/crypto implements it. Any new direct
+<openssl/*> user in the guarded layers fails the guard. The composition roots
+under targets/ must register the production backend; a missing registration is
+reported as a warning because the adapter is a separate task.
 """
 
 import argparse
@@ -15,13 +15,9 @@ import sys
 
 from c_source_scan import SHARED_PRUNE_DIRS
 
-ROOTS = ("modules", "foundation", "cmd", "adapters")
+ROOTS = ("modules", "foundation", "adapters")
 OPENSSL = re.compile(r'#\s*include\s*[<"]openssl/')
-DEBT = {
-    "components/edge_mgmt/src/edge_eapp.c": "Ed25519/SHA-256 pending port methods",
-    "infra/storage/sqlite_adapters/src/edge_digest.c": "SHA-256 file and stream digest pending port migration",
-    "targets/edgeos-launcher/eapp_verify.c": "Ed25519 .eapp verification pending port methods (same debt as edge_eapp.c)",
-}
+DEBT = {}
 
 
 def scan(root):
@@ -41,9 +37,12 @@ def scan(root):
                     if OPENSSL.search(handle.read()):
                         direct[rel] = True
     registered = False
-    for path in glob.glob(os.path.join(root, "cmd", "**", "*.c"), recursive=True):
+    for path in glob.glob(os.path.join(root, "targets", "**", "*.c"), recursive=True):
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            if "hal_crypto_register(" in handle.read():
+            text = handle.read()
+            # The composition root registers the adapter, whose implementation
+            # calls hal_crypto_register() one layer down.
+            if "hal_crypto_register(" in text or "edge_crypto_openssl_register(" in text:
                 registered = True
                 break
     return sorted(direct), registered
@@ -73,7 +72,7 @@ def main():
         for rel in stale:
             print(f"  {rel}")
     if not registered:
-        print("[CRYPTO_BOUNDARY] warning: no production hal_crypto_register() call in cmd/")
+        print("[CRYPTO_BOUNDARY] warning: no production hal_crypto_register() call in targets/")
     print(f"[CRYPTO_BOUNDARY] clean: {len(direct)} known direct user(s), "
           f"{len(DEBT) - len(stale)} debt item(s) pinned.")
     return 0

@@ -176,9 +176,6 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
                                           .backend_type = backend,
                                           .ring_capacity = 4096,
                                           .latest_value = &node->latest_value,
-                                          .memory_pool_buffer_size = 2048,
-                                          .memory_pool_capacity = 64,
-                                          .enable_dma_buf = false,
                                           .enable_anti_corruption = true};
     node->comp_root = edge_composition_root_create_in(&node->comp_storage, &comp_cfg);
     if (!node->comp_root) {
@@ -295,6 +292,9 @@ static void _iems_wal_handler(void *ctx, uint32_t handle, const point_slot_t *sl
         if (rc != 0) {
             LOG_ERROR(LOG_CAT_CORE, "IEMS: WAL append failed for %s handle %u (rc=%d)",
                       node->cfg.wal_path, handle, rc);
+            /* drain already cleared the dirty bit; re-queue so the next tick
+             * retries instead of silently dropping the update. */
+            point_store_mark_dirty(node->point_store, handle);
         }
     }
 }

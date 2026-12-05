@@ -27,7 +27,6 @@ target_link_libraries(test_examples_integration PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     iems_app_lib
     -Wl,--end-group
@@ -52,7 +51,6 @@ target_link_libraries(test_dds_discovery_liveliness PRIVATE
     edge_stream
     edge_core
     edge_datahub_bridges
-    edge_ai
     edge_runtime
     -Wl,--end-group
     edge_common_interface
@@ -72,7 +70,6 @@ target_include_directories(test_composition_root PRIVATE
 target_link_libraries(test_composition_root PRIVATE
     edge_bootstrap
     edge_core
-    edge_ai
     edge_runtime
     edge_infra
     cmocka::cmocka
@@ -111,7 +108,6 @@ target_include_directories(test_caller_allocated_storage PRIVATE
 target_link_libraries(test_caller_allocated_storage PRIVATE
     -Wl,--start-group
     edge_bootstrap
-    edge_ai
     edge_runtime
     edge_stream
     edge_core

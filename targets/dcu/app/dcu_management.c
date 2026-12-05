@@ -20,13 +20,15 @@
 #include "rest_uds_server.h"
 #include "config_load.h"
 
-typedef struct {
-    dcu_node_t *node;
-} dcu_mgmt_ctx_t;
+/* The REST control port has one ctx shared by every handler. When the app
+ * platform fills the port it replaces that ctx with its own object, so the
+ * DCU-local readers must take their node from module state, not from ctx
+ * (otherwise /api/v1/devices casts the platform pointer to dcu_mgmt_ctx_t). */
+static dcu_node_t *g_mgmt_node;
 
 static char *dcu_devices_json(void *ctx) {
-    dcu_mgmt_ctx_t *self = (dcu_mgmt_ctx_t *)ctx;
-    dcu_inventory_t *inv = self && self->node ? dcu_node_get_inventory(self->node) : NULL;
+    (void)ctx;
+    dcu_inventory_t *inv = g_mgmt_node ? dcu_node_get_inventory(g_mgmt_node) : NULL;
     cJSON *array = cJSON_CreateArray();
     if (!array) return NULL;
     if (inv) {
@@ -47,8 +49,8 @@ static char *dcu_devices_json(void *ctx) {
 }
 
 static char *dcu_points_latest_json(void *ctx, const char *handles_csv) {
-    dcu_mgmt_ctx_t *self = (dcu_mgmt_ctx_t *)ctx;
-    point_store_t *store = self && self->node ? dcu_node_get_point_store(self->node) : NULL;
+    (void)ctx;
+    point_store_t *store = g_mgmt_node ? dcu_node_get_point_store(g_mgmt_node) : NULL;
     if (!store || !handles_csv) return NULL;
     cJSON *root = cJSON_CreateObject();
     if (!root) return NULL;
@@ -109,10 +111,8 @@ static char *dcu_apps_json(void *ctx) {
 
 static void dcu_management_port_init(void *port_ptr, dcu_node_t *node) {
     rest_control_port_t *port = (rest_control_port_t *)port_ptr;
-    static dcu_mgmt_ctx_t ctx;
-    ctx.node = node;
+    g_mgmt_node = node;
     memset(port, 0, sizeof(*port));
-    port->ctx = &ctx;
     port->apps_json = dcu_apps_json;
     port->devices_json = dcu_devices_json;
     port->points_latest_json = dcu_points_latest_json;

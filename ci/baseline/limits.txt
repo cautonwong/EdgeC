@@ -12,9 +12,9 @@ AGGREGATE_BOUNDARY_GUARD=0
 COMPOSITION_ROOT_GUARD=0
 OCP_PLUGIN_GUARD=0
 # W2-01b: direct open()/socket()/pthread_create() legacy sites pinned below.
-# 6 distinct fingerprints across point_store snapshot IO, edge_ai model load,
-# edge_core cpu-affinity, shmring fifo, edge_mgmt grant/mgr directory opens.
+# 5 distinct fingerprints across point_store snapshot IO, edge_core cpu-affinity,
+# shmring fifo, edge_mgmt grant/mgr directory opens.
 # The rule is new-code-enforced; inverting these to injected ports is follow-up.
-ZERO_DYNAMIC_MEMORY_GUARD=6
+ZERO_DYNAMIC_MEMORY_GUARD=5
 STACK_USAGE_GUARD=0
 BUILD_WARNING_GUARD=1

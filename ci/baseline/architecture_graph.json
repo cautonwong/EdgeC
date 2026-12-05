@@ -287,19 +287,6 @@
     {
       "from_layer": "components",
       "to_layer": "components",
-      "from_component": "edge_ai",
-      "to_component": "stream_ring",
-      "kinds": [
-        "include"
-      ],
-      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "components",
-      "to_layer": "components",
       "from_component": "edge_north",
       "to_component": "edge_session",
       "kinds": [
@@ -504,20 +491,6 @@
     {
       "from_layer": "components",
       "to_layer": "foundation",
-      "from_component": "edge_ai",
-      "to_component": "FOUNDATION",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "components",
-      "to_layer": "foundation",
       "from_component": "edge_api",
       "to_component": "FOUNDATION",
       "kinds": [
@@ -702,20 +675,6 @@
       "to_layer": "components",
       "from_component": "examples",
       "to_component": "edge_north",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "other",
-      "to_layer": "components",
-      "from_component": "examples",
-      "to_component": "edge_ai",
       "kinds": [
         "include",
         "link"
@@ -2007,20 +1966,6 @@
       "from_layer": "targets",
       "to_layer": "components",
       "from_component": "dcu",
-      "to_component": "edge_ai",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "targets",
-      "to_layer": "components",
-      "from_component": "dcu",
       "to_component": "edge_runtime",
       "kinds": [
         "include",
@@ -2092,20 +2037,6 @@
       "to_layer": "components",
       "from_component": "iems",
       "to_component": "stream_ring",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "targets",
-      "to_layer": "components",
-      "from_component": "iems",
-      "to_component": "edge_ai",
       "kinds": [
         "include",
         "link"
@@ -2621,20 +2552,6 @@
       "to_layer": "components",
       "from_component": "tests",
       "to_component": "stream_ring",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "tests",
-      "to_layer": "components",
-      "from_component": "tests",
-      "to_component": "edge_ai",
       "kinds": [
         "include",
         "link"
@@ -3448,20 +3365,6 @@
     {
       "from_layer": "modules",
       "to_layer": "modules",
-      "from_component": "edge_ai",
-      "to_component": "edge_stream",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "modules",
-      "to_layer": "modules",
       "from_component": "edge_power",
       "to_component": "edge_runtime",
       "kinds": [
@@ -4148,7 +4051,7 @@
     {
       "kind": "include-ambiguous",
       "file": "infra/core/include/datahub_ops.h",
-      "detail": "datahub_ops.h: edge_ai/edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session",
+      "detail": "datahub_ops.h: edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
     {

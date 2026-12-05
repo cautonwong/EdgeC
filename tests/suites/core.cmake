@@ -416,39 +416,11 @@ add_edge_test(test_prio_booster test_prio_booster.c)
 add_edge_test(test_coop_guard test_coop_guard.c)
 
 
-# AEP-702 INT8/FP8 对称与非对称量化校准器单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_quant_calibrator test_ai_quant_calibrator.c)
 
 
-# AEP-703 边缘端 4-bit (AWQ/GPTQ) 紧凑权重量化与 GEMV 单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_awq_gptq_gemm test_ai_awq_gptq_gemm.c)
 
 
-# AEP-704 工业时序多尺度 1D-CNN + BiLSTM 故障诊断单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_temporal_fault_net test_ai_temporal_fault_net.c)
 
-
-# AEP-706 动态张量形状内存池静态预分配器单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_dynamic_tensor_pool test_ai_dynamic_tensor_pool.c)
-
-
-# AEP-707 边缘端轻量小语言模型 (SLM) KV-Cache 压缩与滑动窗口注意力单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_slm_kv_cache test_ai_slm_kv_cache.c)
-
-
-# AEP-708 神经网络计算图拓扑剪枝与死算子无死锁剔除单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_graph_pruner test_ai_graph_pruner.c)
-
-
-# AEP-705 基于 CMSIS-NN 的 ARM Cortex 极速矩阵乘法 (GEMM) 汇编优化单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_fast_gemm test_ai_fast_gemm.c)
 
 
 # AEP-612 基于 eBPF 的内核微秒级调度抖动遥测与自适应实时熔断器测试 (Issue #231)
@@ -482,14 +454,6 @@ add_edge_test(test_cdd_tensor_schema test_cdd_tensor_schema.c)
 
 
 
-# AEP-709 工业端侧物理引导神经网络 (PINN) 质量守恒惩罚项求导器单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_pinn_evaluator test_ai_pinn_evaluator.c)
-
-
-# AEP-710 异构多后端 (NPU/GPU/CPU) 算子级自动切分与流水线编排器单测
-set(TEST_DEPS edge_ai)
-add_edge_test(test_ai_hetero_pipeline test_ai_hetero_pipeline.c)
 
 
 # ARCH-GOV: 聚合根封装治理单测 (Issue #369, #370)

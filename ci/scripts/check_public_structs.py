@@ -39,6 +39,15 @@ def main():
     args = parser.parse_args()
     root = os.path.abspath(args.root)
     known = load_baseline(root)
+    stale = sorted(
+        {rel for rel, _name in known if not os.path.isfile(os.path.join(root, rel))}
+    )
+    if stale:
+        print("❌ [PUBLIC_STRUCTS] STALE_BASELINE: entries reference missing files:")
+        for rel in stale:
+            print(f"   - {rel}")
+        print("   Remove or re-point the entry in ci/baseline/public_structs.txt.")
+        return 1
     found = []
     for rel, path in public_headers(root):
         with open(path, encoding="utf-8", errors="ignore") as handle:

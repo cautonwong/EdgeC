@@ -791,6 +791,16 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        # The negative fixture's baseline names a file that does not exist, so
+        # a deleted header in public_structs.txt fails CI instead of lingering.
+        "guard_name": "check_public_structs.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_structs.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_structs"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_structs"),
+        "arg_flag": "--root",
+        "expect_bad": "STALE_BASELINE"
+    },
+    {
         # Takes a captured build log instead of a source tree; the CI build step
         # tees it to build/build.log and runs this guard right after the build.
         "guard_name": "check_build_warnings.py",

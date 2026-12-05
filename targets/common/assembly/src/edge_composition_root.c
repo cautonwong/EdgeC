@@ -5,7 +5,6 @@
 
 #include "edge_composition_root.h"
 #include "datahub_ops.h"
-#include "dma_buf_pool.h"
 #include "edge_anti_corruption.h"
 #include "edge_log.h"
 #include "edge_guard.h"
@@ -20,7 +19,6 @@
 struct edge_composition_container {
     edge_composition_config_t config;
     datahub_t *hub;
-    dma_buf_pool_t *mem_pool;
     edge_anti_corruption_engine_t *acl_engine;
     edge_consumer_ports_t ports;
     edge_datahub_port_storage_t datahub_adapter_storage;
@@ -39,61 +37,8 @@ _Static_assert(_Alignof(struct edge_composition_container) <= _Alignof(edge_comp
                "edge_composition_container_storage_t alignment mismatch for struct edge_composition_container");
 
 /* -------------------------------------------------------------------------- */
-/* DMA-BUF Memory Pool Glue Adapter Implementation                            */
+/* Guard Telemetry Adapter                                                     */
 /* -------------------------------------------------------------------------- */
-
-typedef struct {
-    dma_buf_pool_t *pool;
-    uint64_t total_acquires;
-    uint64_t total_releases;
-} dma_adapter_ctx_t;
-
-static int dma_adapter_acquire(void *ctx, size_t size, void **out_ptr, int *out_fd) {
-    if (!ctx || !out_ptr) return -1;
-    (void)size;
-    dma_adapter_ctx_t *ad = (dma_adapter_ctx_t *)ctx;
-    if (!ad->pool) return -2;
-
-    dma_buf_desc_t *desc = NULL;
-    int rc = dma_buf_pool_acquire(ad->pool, &desc);
-    if (rc != 0 || !desc) return rc ? rc : -3;
-
-    *out_ptr = desc->vaddr;
-    if (out_fd) *out_fd = desc->fd;
-    ad->total_acquires++;
-    return 0;
-}
-
-static int dma_adapter_release(void *ctx, void *ptr) {
-    if (!ctx || !ptr) return -1;
-    dma_adapter_ctx_t *ad = (dma_adapter_ctx_t *)ctx;
-    if (!ad->pool) return -2;
-
-    /* Search matching buffer descriptor by virtual address */
-    dma_buf_desc_t temp_desc;
-    memset(&temp_desc, 0, sizeof(temp_desc));
-    temp_desc.vaddr = ptr;
-    temp_desc.is_in_use = true;
-    temp_desc.ref_count = 1;
-
-    int rc = dma_buf_unref(ad->pool, &temp_desc);
-    if (rc == 0) {
-        ad->total_releases++;
-    }
-    return rc;
-}
-
-static dma_adapter_ctx_t s_default_dma_ad = {0};
-
-int edge_port_adapter_from_dma_pool(edge_memory_port_t *out_mem, dma_buf_pool_t *pool) {
-    if (!out_mem || !pool) return -1;
-    s_default_dma_ad.pool = pool;
-    out_mem->acquire_buffer = dma_adapter_acquire;
-    out_mem->release_buffer = dma_adapter_release;
-    out_mem->ctx = &s_default_dma_ad;
-    return 0;
-}
-
 
 static int _dpi_guard_telemetry(void *ctx, uint32_t tag_id, double value) {
     (void)ctx;
@@ -160,18 +105,7 @@ static int _init_container_resources(edge_composition_container_t *container, co
         pthread_mutex_destroy(&container->lock);
         return -4;
     }
-    /* 2. Pre-allocate Memory Pool for Zero-Copy execution */
-    if (cfg->enable_dma_buf) {
-        dma_buf_pool_config_t pool_cfg = {
-            .buffer_size = cfg->memory_pool_buffer_size ? cfg->memory_pool_buffer_size : 4096,
-            .pool_capacity = cfg->memory_pool_capacity ? cfg->memory_pool_capacity : 16,
-            .enable_auto_flush = true,
-            .alignment = 64
-        };
-        dma_buf_pool_init(&container->mem_pool, &pool_cfg);
-    }
-
-    /* 3. Initialize Anti-Corruption Engine */
+    /* 2. Initialize Anti-Corruption Engine */
     if (cfg->enable_anti_corruption) {
         container->acl_engine = (edge_anti_corruption_engine_t *)calloc(1, sizeof(edge_anti_corruption_engine_t));
         if (container->acl_engine) {
@@ -186,9 +120,6 @@ static int _init_container_resources(edge_composition_container_t *container, co
                                    container->hub, latest_value,
                                    &container->datahub_adapter_storage);
     edge_port_adapter_from_system_clock(&container->ports.clock);
-    if (container->mem_pool) {
-        edge_port_adapter_from_dma_pool(&container->ports.memory, container->mem_pool);
-    }
     edge_port_adapter_from_console_logger(&container->ports.logger);
 
     /* 5. Initialize container metrics */
@@ -249,11 +180,6 @@ int edge_composition_root_destroy(edge_composition_container_t *container) {
         edge_anti_corruption_destroy(container->acl_engine);
         free(container->acl_engine);
         container->acl_engine = NULL;
-    }
-
-    if (container->mem_pool) {
-        dma_buf_pool_destroy(container->mem_pool);
-        container->mem_pool = NULL;
     }
 
     datahub_t *hub = container->hub;

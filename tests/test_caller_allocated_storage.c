@@ -26,15 +26,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "ai_awq_gptq_gemm.h"
-#include "ai_dynamic_tensor_pool.h"
-#include "ai_fast_gemm.h"
-#include "ai_graph_pruner.h"
-#include "ai_hetero_pipeline.h"
-#include "ai_pinn_evaluator.h"
-#include "ai_quant_calibrator.h"
-#include "ai_slm_kv_cache.h"
-#include "ai_temporal_fault_net.h"
 #include "bus_orchestrator.h"
 #include "bus_datahub_adapter.h"
 #include "datahub.h"
@@ -61,12 +52,8 @@
 #include "edge_wasm_nn.h"
 #include "iec104_apci.h"
 #include "mpc_dispatcher.h"
-#include "npu_enclave.h"
 #include "datahub_priv.h"
 #include "stream_bus_datahub_adapter.h"
-#include "npu_hal.h"
-#include "npu_pmu.h"
-#include "npu_power_manager.h"
 #include "persistence_mgr.h"
 #include "protocol_bridge.h"
 #include "protocol_bridge_datahub_adapter.h"
@@ -138,9 +125,6 @@ static void test_composition_root_caller_allocated_storage(void **state) {
     memset(&root_store, 0x00, sizeof(root_store));
 
     edge_composition_config_t cfg = {.product_name = "IEMS-BESS-Container",
-                                     .memory_pool_buffer_size = 2048,
-                                     .memory_pool_capacity = 4,
-                                     .enable_dma_buf = true,
                                      .enable_anti_corruption = true,
                                      .latest_value = &lv.port};
 
@@ -534,200 +518,6 @@ static void test_iec104_apci_caller_allocated_storage(void **state) {
     net_buf_pool_destroy(&pool);
 }
 
-static void test_npu_pmu_caller_allocated_storage(void **state) {
-    (void)state;
-
-    npu_pmu_storage_t pmu_store;
-    memset(&pmu_store, 0xCC, sizeof(pmu_store));
-
-    npu_pmu_config_t cfg = {.peak_macs_per_cycle = 512,
-                            .core_clock_ghz = 1.0f,
-                            .jitter_threshold_sigma = 3.0f,
-                            .enable_ring_buffer = true};
-
-    npu_pmu_t *pmu = npu_pmu_create_in(&pmu_store, &cfg);
-    assert_non_null(pmu);
-    assert_ptr_equal(pmu, (void *)pmu_store.raw);
-
-    uint64_t tok = npu_pmu_op_begin(pmu, 1, NPU_OP_CONV2D, "layer1", 1000ULL, 1024);
-    assert_true(tok > 0);
-
-    npu_pmu_record_t rec;
-    assert_int_equal(npu_pmu_op_end(pmu, tok, 100, 5, 50, 2, &rec), 0);
-    assert_int_equal(rec.op_id, 1);
-}
-
-static void test_npu_enclave_caller_allocated_storage(void **state) {
-    (void)state;
-
-    npu_enclave_storage_t enc_store;
-    memset(&enc_store, 0xDD, sizeof(enc_store));
-
-    npu_enclave_config_t cfg = {.enforce_signature_check = false,
-                                .enforce_integrity_sha256 = true,
-                                .zeroize_on_unload = true};
-
-    npu_enclave_t *enclave = npu_enclave_create_in(&enc_store, &cfg);
-    assert_non_null(enclave);
-    assert_ptr_equal(enclave, (void *)enc_store.raw);
-
-    npu_enclave_auth_status_t status;
-    uint32_t tamper = 0;
-    assert_int_equal(npu_enclave_get_status(enclave, &status, NULL, &tamper), 0);
-    assert_int_equal(status, NPU_ENCLAVE_AUTH_UNINITIALIZED);
-}
-
-static void test_npu_power_mgr_caller_allocated_storage(void **state) {
-    (void)state;
-
-    npu_power_mgr_storage_t pwr_store;
-    memset(&pwr_store, 0xEE, sizeof(pwr_store));
-
-    npu_power_config_t cfg = {.governor = NPU_DVFS_ONDEMAND,
-                              .idle_gate_timeout_ms = 5,
-                              .standby_timeout_ms = 50,
-                              .deep_sleep_timeout_ms = 500,
-                              .thermal_warning_temp_c = 75.0f,
-                              .thermal_critical_temp_c = 85.0f,
-                              .max_freq_mhz = 1000,
-                              .min_freq_mhz = 300};
-
-    npu_power_mgr_t *mgr = npu_power_mgr_create_in(&pwr_store, &cfg);
-    assert_non_null(mgr);
-    assert_ptr_equal(mgr, (void *)pwr_store.raw);
-
-    npu_power_metrics_t metrics;
-    assert_int_equal(npu_power_mgr_get_metrics(mgr, &metrics), 0);
-    assert_int_equal(metrics.current_state, NPU_PWR_ACTIVE);
-}
-
-static void test_ai_quant_calib_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_quant_calib_storage_t store;
-    memset(&store, 0x11, sizeof(store));
-
-    ai_quant_config_t cfg = {.scheme = AI_QUANT_SCHEME_INT8_SYMMETRIC,
-                             .method = AI_QUANT_CALIB_MINMAX};
-
-    ai_quant_calibrator_t *calib = ai_quant_calibrator_create_in(&store, &cfg);
-    assert_non_null(calib);
-    assert_ptr_equal(calib, (void *)store.raw);
-
-    float samples[16] = {1.0f, -2.0f, 3.0f, -4.0f};
-    assert_int_equal(ai_quant_calibrator_collect_sample(calib, samples, 4), 0);
-
-    ai_quant_params_t p;
-    assert_int_equal(ai_quant_calibrator_compute_params(calib, &p), 0);
-    assert_true(p.scale > 0.0f);
-}
-
-static void test_ai_awq_gptq_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_awq_gptq_storage_t store;
-    memset(&store, 0x22, sizeof(store));
-
-    ai_awq_gptq_engine_t *engine = ai_awq_gptq_create_in(&store);
-    assert_non_null(engine);
-    assert_ptr_equal(engine, (void *)store.raw);
-}
-
-static void test_ai_temporal_fault_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_temporal_fault_storage_t store;
-    memset(&store, 0x33, sizeof(store));
-
-    ai_fault_net_config_t cfg = {
-        .classification_threshold = 75.0f, .enable_bilstm = true, .cell_state_clip = 10.0f};
-
-    ai_temporal_fault_net_t *net = ai_temporal_fault_net_create_in(&store, &cfg);
-    assert_non_null(net);
-    assert_ptr_equal(net, (void *)store.raw);
-}
-
-static void test_ai_dyn_pool_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_dyn_pool_storage_t store;
-    memset(&store, 0x44, sizeof(store));
-
-    ai_dyn_pool_t *pool = ai_dyn_pool_create_in(&store, 32768);
-    assert_non_null(pool);
-    assert_ptr_equal(pool, (void *)store.raw);
-}
-
-static void test_ai_slm_kv_cache_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_slm_kv_cache_storage_t store;
-    memset(&store, 0x55, sizeof(store));
-
-    ai_slm_kv_config_t cfg = {.num_layers = 2,
-                              .num_heads = 4,
-                              .num_kv_heads = 2,
-                              .head_dim = 16,
-                              .sliding_window_size = 32,
-                              .rope_theta_base = 10000.0f};
-
-    ai_slm_kv_cache_t *cache = ai_slm_kv_cache_create_in(&store, &cfg);
-    assert_non_null(cache);
-    assert_ptr_equal(cache, (void *)store.raw);
-}
-
-static void test_ai_graph_pruner_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_graph_pruner_storage_t store;
-    memset(&store, 0x66, sizeof(store));
-
-    ai_graph_pruner_t *pruner = ai_graph_pruner_create_in(&store);
-    assert_non_null(pruner);
-    assert_ptr_equal(pruner, (void *)store.raw);
-}
-
-static void test_ai_fast_gemm_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_fast_gemm_storage_t store;
-    memset(&store, 0x77, sizeof(store));
-
-    ai_gemm_config_t cfg = {.m = 2,
-                            .k = 2,
-                            .n = 2,
-                            .precision = AI_GEMM_PRECISION_INT8,
-                            .activation = AI_GEMM_ACT_NONE};
-
-    ai_fast_gemm_t *gemm = ai_fast_gemm_create_in(&store, &cfg);
-    assert_non_null(gemm);
-    assert_ptr_equal(gemm, (void *)store.raw);
-}
-
-static void test_ai_pinn_evaluator_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_pinn_evaluator_storage_t store;
-    memset(&store, 0x88, sizeof(store));
-
-    ai_pinn_config_t cfg = {.lambda_mass = 1.0f, .lambda_energy = 1.0f, .lambda_circuit = 1.0f};
-
-    ai_pinn_evaluator_t *pinn = ai_pinn_evaluator_create_in(&store, &cfg);
-    assert_non_null(pinn);
-    assert_ptr_equal(pinn, (void *)store.raw);
-}
-
-static void test_ai_hetero_pipeline_caller_allocated_storage(void **state) {
-    (void)state;
-
-    ai_hetero_pipeline_storage_t store;
-    memset(&store, 0x99, sizeof(store));
-
-    ai_hetero_pipeline_t *pipe = ai_hetero_pipeline_create_in(&store);
-    assert_non_null(pipe);
-    assert_ptr_equal(pipe, (void *)store.raw);
-}
-
 static void test_ebpf_telemetry_caller_allocated_storage(void **state) {
     (void)state;
 
@@ -883,31 +673,6 @@ static void test_edge_service_caller_allocated_storage(void **state) {
     uv_loop_close(&loop);
 }
 
-static void test_npu_device_caller_allocated_storage(void **state) {
-    (void)state;
-    npu_backend_storage_t backend_store;
-    npu_device_t dev;
-
-    assert_int_equal(npu_device_create_in(&dev, NPU_BACKEND_ASCEND_ACL, &backend_store), 0);
-    assert_ptr_equal(dev.priv_data, &backend_store);
-    assert_false(dev.is_priv_allocated);
-
-    npu_device_config_t cfg = {.device_id = 0,
-                               .backend = NPU_BACKEND_ASCEND_ACL,
-                               .max_workspace_mb = 64,
-                               .enable_zero_copy = true,
-                               .max_temp_throttle_c = 80.0f};
-    assert_int_equal(npu_device_init(&dev, &cfg), 0);
-    assert_true(dev.initialized);
-
-    npu_metrics_t metrics;
-    assert_int_equal(npu_get_telemetry_metrics(&dev, &metrics), 0);
-    assert_int_equal(metrics.device_status, NPU_STATUS_READY);
-
-    assert_int_equal(npu_device_deinit(&dev), 0);
-    assert_false(dev.initialized);
-}
-
 static void test_edge_telemetry_store_caller_allocated_storage(void **state) {
     (void)state;
     edge_telemetry_store_storage_t store_mem;
@@ -1023,18 +788,6 @@ int main(void) {
         cmocka_unit_test(test_persistence_mgr_caller_allocated_storage),
         cmocka_unit_test(test_driver_hotplug_caller_allocated_storage),
         cmocka_unit_test(test_iec104_apci_caller_allocated_storage),
-        cmocka_unit_test(test_npu_pmu_caller_allocated_storage),
-        cmocka_unit_test(test_npu_enclave_caller_allocated_storage),
-        cmocka_unit_test(test_npu_power_mgr_caller_allocated_storage),
-        cmocka_unit_test(test_ai_quant_calib_caller_allocated_storage),
-        cmocka_unit_test(test_ai_awq_gptq_caller_allocated_storage),
-        cmocka_unit_test(test_ai_temporal_fault_caller_allocated_storage),
-        cmocka_unit_test(test_ai_dyn_pool_caller_allocated_storage),
-        cmocka_unit_test(test_ai_slm_kv_cache_caller_allocated_storage),
-        cmocka_unit_test(test_ai_graph_pruner_caller_allocated_storage),
-        cmocka_unit_test(test_ai_fast_gemm_caller_allocated_storage),
-        cmocka_unit_test(test_ai_pinn_evaluator_caller_allocated_storage),
-        cmocka_unit_test(test_ai_hetero_pipeline_caller_allocated_storage),
         cmocka_unit_test(test_ebpf_telemetry_caller_allocated_storage),
         cmocka_unit_test(test_edge_uns_caller_allocated_storage),
         cmocka_unit_test(test_edge_tsn_caller_allocated_storage),
@@ -1044,7 +797,6 @@ int main(void) {
         cmocka_unit_test(test_edge_tensor_pipeline_caller_allocated_storage),
         cmocka_unit_test(test_edge_matrix_caller_allocated_storage),
         cmocka_unit_test(test_edge_service_caller_allocated_storage),
-        cmocka_unit_test(test_npu_device_caller_allocated_storage),
         cmocka_unit_test(test_edge_telemetry_store_caller_allocated_storage),
         cmocka_unit_test(test_sqlite_svc_caller_allocated_storage),
         cmocka_unit_test(test_stream_engine_caller_allocated_storage),

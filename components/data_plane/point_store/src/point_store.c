@@ -12,7 +12,7 @@
 #define PS_EMPTY_HANDLE UINT32_MAX
 #define PS_SNAPSHOT_MAGIC 0x50534e41u /* "PSNA" */
 #define PS_WAL_MAGIC 0x5053574cu      /* "PSWL" */
-#define PS_FORMAT_VERSION 1u
+#define PS_FORMAT_VERSION 2u
 
 typedef struct {
     uint32_t magic;
@@ -21,15 +21,18 @@ typedef struct {
     uint32_t product_cap;
     uint32_t app_cap;
     uint32_t total_cap;
+    uint32_t _pad;
+    uint64_t epoch;
 } ps_snapshot_header_t;
 
 typedef struct {
     uint32_t magic;
     uint32_t size;
+    uint64_t epoch;
 } ps_wal_header_t;
 
-_Static_assert(sizeof(ps_snapshot_header_t) == 20, "snapshot header layout");
-_Static_assert(sizeof(ps_wal_header_t) == 8, "wal header layout");
+_Static_assert(sizeof(ps_snapshot_header_t) == 32, "snapshot header layout");
+_Static_assert(sizeof(ps_wal_header_t) == 16, "wal header layout");
 _Static_assert(sizeof(point_slot_t) == 64, "slot record size");
 
 /* Single-threaded CBMC cannot model __atomic_*; POINT_STORE_FORMAL swaps them
@@ -355,6 +358,13 @@ int point_store_drain_dirty(point_store_t *st) {
     return drained;
 }
 
+void point_store_mark_dirty(point_store_t *st, uint32_t handle) {
+    if (st == NULL || handle >= st->total_cap) {
+        return;
+    }
+    ps_mark_dirty(st, handle);
+}
+
 static uint32_t ps_crc32(const uint8_t *data, size_t len) {
     uint32_t crc = 0xFFFFFFFFu;
 
@@ -365,6 +375,16 @@ static uint32_t ps_crc32(const uint8_t *data, size_t len) {
         }
     }
     return ~crc;
+}
+
+/* The frame CRC covers the epoch and the record so neither can be edited
+ * without detection (a stale frame must not become a fresh one). */
+static uint32_t ps_wal_frame_crc(const ps_wal_header_t *header, const point_slot_t *record) {
+    uint8_t covered[sizeof(header->epoch) + sizeof(point_slot_t)];
+
+    memcpy(covered, &header->epoch, sizeof(header->epoch));
+    memcpy(covered + sizeof(header->epoch), record, sizeof(*record));
+    return ps_crc32(covered, sizeof(covered));
 }
 
 static int ps_write_all(int fd, const void *buf, size_t len) {
@@ -440,6 +460,7 @@ int point_store_save_snapshot(point_store_t *st, const char *path) {
         .product_cap = st->product_cap,
         .app_cap = st->app_cap,
         .total_cap = st->total_cap,
+        .epoch = st->persist_epoch + 1u,
     };
     int rc = ps_write_all(fd, &header, sizeof(header));
 
@@ -466,7 +487,11 @@ int point_store_save_snapshot(point_store_t *st, const char *path) {
     if (rc == 0 && rename(tmp_path, path) != 0) {
         rc = -errno;
     }
-    if (rc != 0) {
+    if (rc == 0) {
+        /* Only a durable snapshot advances the generation; WAL frames below it
+         * are now stale and replay skips them. */
+        st->persist_epoch = header.epoch;
+    } else {
         unlink(tmp_path);
     }
     return rc;
@@ -554,6 +579,11 @@ int point_store_load_snapshot(point_store_t *st, const char *path) {
             }
         }
     }
+    if (rc == 0) {
+        /* Restored only after the full snapshot validated; wal_replay uses it
+         * to discard pre-snapshot frames left by a crash before truncation. */
+        st->persist_epoch = header.epoch;
+    }
     close(fd);
     if (rc == 0 && loaded_any && st->wakeup != NULL) {
         st->wakeup(st->wakeup_ctx);
@@ -581,8 +611,9 @@ int point_store_wal_append(point_store_t *st, const char *path, uint32_t handle)
     ps_wal_header_t header = {
         .magic = PS_WAL_MAGIC,
         .size = (uint32_t)sizeof(point_slot_t),
+        .epoch = st->persist_epoch,
     };
-    uint32_t crc = ps_crc32((const uint8_t *)&record, sizeof(record));
+    uint32_t crc = ps_wal_frame_crc(&header, &record);
 
     memcpy(frame, &header, sizeof(header));
     memcpy(frame + sizeof(header), &record, sizeof(record));
@@ -654,9 +685,15 @@ int point_store_wal_replay(point_store_t *st, const char *path) {
             rc = read_rc;
             break;
         }
-        if (stored_crc != ps_crc32((const uint8_t *)&record, sizeof(record))) {
+        if (stored_crc != ps_wal_frame_crc(&header, &record)) {
             rc = -EINVAL;
             break;
+        }
+        if (header.epoch < st->persist_epoch) {
+            /* Frame predates the loaded snapshot: it was left behind by a crash
+             * between snapshot rename and WAL truncation. Applying it would
+             * overwrite a newer snapshot value. */
+            continue;
         }
         if (record.handle >= st->total_cap ||
             (record.flags & EDGE_POINT_FLAG_VALID) == 0 ||

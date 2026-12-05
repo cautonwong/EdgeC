@@ -432,9 +432,6 @@ dcu_node_t *dcu_node_create_in(void *storage, size_t storage_size, uv_loop_t *lo
                                           .backend_type = backend,
                                           .ring_capacity = node->cfg.ring_capacity,
                                           .latest_value = &node->latest_value,
-                                          .memory_pool_buffer_size = 4096,
-                                          .memory_pool_capacity = 16,
-                                          .enable_dma_buf = false,
                                           .enable_anti_corruption = true};
     node->comp_root = edge_composition_root_create_in(&node->comp_storage, &comp_cfg);
     if (!node->comp_root) {
