@@ -2,19 +2,14 @@
 """Check public structs against the audited baseline."""
 
 import argparse
-import glob
 import os
 import re
 import sys
 
+from c_source_scan import iter_public_headers, require_nonempty
+
 STRUCT = re.compile(r"^[ \t]*struct\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", re.MULTILINE)
 BASELINE = os.path.join("ci", "baseline", "public_structs.txt")
-
-
-def public_headers(root):
-    for pattern in ("modules/*/include/**/*.h", "include/**/*.h"):
-        for path in glob.glob(os.path.join(root, pattern), recursive=True):
-            yield os.path.relpath(path, root).replace(os.sep, "/"), path
 
 
 def load_baseline(root):
@@ -48,8 +43,9 @@ def main():
             print(f"   - {rel}")
         print("   Remove or re-point the entry in ci/baseline/public_structs.txt.")
         return 1
+    headers = require_nonempty("PUBLIC_STRUCTS", iter_public_headers(root))
     found = []
-    for rel, path in public_headers(root):
+    for rel, path in headers:
         with open(path, encoding="utf-8", errors="ignore") as handle:
             text = handle.read()
         for match in STRUCT.finditer(text):

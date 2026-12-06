@@ -20,6 +20,7 @@
 
 #include "edgeos/app_manifest.h"
 #include "edgeos/edge_eapp.h"
+#include "edge_crypto_openssl.h"
 
 #define PACK_MAX_INPUT (64u * 1024u * 1024u)
 
@@ -306,6 +307,7 @@ static int cmd_verify(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    if (edge_crypto_openssl_register() != 0) return 1;
     if (argc < 2) return usage();
     if (strcmp(argv[1], "keygen") == 0) return cmd_keygen(argc, argv);
     if (strcmp(argv[1], "build") == 0) return cmd_build(argc, argv);

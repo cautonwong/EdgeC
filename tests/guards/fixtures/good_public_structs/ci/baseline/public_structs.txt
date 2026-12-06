@@ -1,2 +1,2 @@
 # Public struct audit baseline. Format: path|name|class
-modules/demo/include/demo.h|demo_s|interface
+components/demo/include/demo.h|demo_s|interface

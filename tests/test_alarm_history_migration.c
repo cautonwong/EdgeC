@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "alarm_history_sqlite.h"
+#include "edge_crypto_openssl.h"
 #include "edge_digest.h"
 
 static const char *kSrc = "test_alarm_migration_src.db";
@@ -403,6 +404,7 @@ static void test_count_mismatch_rejected(void **state) {
 }
 
 int main(void) {
+    assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_first_migration),
         cmocka_unit_test(test_rerun_zero_new),

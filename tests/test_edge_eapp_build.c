@@ -12,6 +12,8 @@
 
 #include "edgeos/edge_eapp.h"
 
+#include "edge_crypto_openssl.h"
+
 static const char *kManifest =
     "{\"abi\":1,\"id\":\"demo-app\",\"version\":\"2.1.0\",\"language\":\"c\","
     "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
@@ -158,6 +160,7 @@ static void test_build_bad_args(void **state) {
 }
 
 int main(void) {
+    assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_build_round_trip),
         cmocka_unit_test(test_build_is_deterministic),

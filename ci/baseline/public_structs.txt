@@ -1,6 +1,13 @@
 # Public struct audit baseline. Format: path|name|class
 # Classes: value, interface, handle, legacy. See docs/design/PUBLIC_STRUCT_AUDIT.md.
+foundation/include/net_buf.h|net_buf_simple|value
+foundation/include/net_buf.h|net_buf|value
+foundation/include/queue.h|edge_queue|value
 infra/storage/edge_infra_storage/include/storage_ops.h|storage_driver_s|interface
-components/edge_mcp/include/edgeos/mcp_transport.h|mcp_transport_s|interface
+components/edge_core/include/edge_request.h|edge_req_s|handle
 components/data_plane/stream_ring/include/stream_engine.h|pipeline_stage_s|handle
 components/data_plane/stream_ring/include/stream_engine.h|pipeline_loader_ctx_s|value
+components/edge_io/include/bus_engine.h|bus_engine_s|interface
+components/edge_mcp/include/edgeos/mcp_transport.h|mcp_transport_s|interface
+components/edge_session/include/edge_driver.h|edge_driver_s|interface
+components/edge_session/include/edge_north_plane.h|edge_north_source_ops_s|interface

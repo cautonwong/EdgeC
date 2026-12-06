@@ -6,11 +6,68 @@ violation. Comments become spaces, newlines stay, and string/char literals are
 kept so `"http://..."` does not open a comment.
 """
 
+import glob
 import os
 
 
 # Harnesses under formal/ use CBMC-only intrinsics and are not product source.
 SHARED_PRUNE_DIRS = {"formal"}
+
+# The canonical six-layer layout (ENDSTATE v2.3 §2). Guards must derive their
+# scan surface here instead of hardcoding pre-W2-01b roots (cmd/, modules/,
+# adapters/, include/), which survived the layout move and silently scanned
+# nothing.
+SIX_LAYER_ROOTS = ("products", "targets", "components", "domain", "infra", "foundation")
+
+# products/ and targets/ are composition roots and own resource creation, so
+# source-shape rules scan the four reusable layers only.
+NON_TARGET_LAYERS = ("components", "domain", "infra", "foundation")
+
+# Public contract headers of the four reusable layers.
+PUBLIC_HEADER_GLOBS = (
+    "foundation/include/**/*.h",
+    "components/**/include/**/*.h",
+    "domain/**/include/**/*.h",
+    "infra/**/include/**/*.h",
+)
+
+# Composition-root entry points (main <= 100 lines per ENDSTATE v2.3 §2).
+PRODUCT_MAIN_GLOB = "targets/**/main.c"
+
+
+def iter_layer_files(root, layers=NON_TARGET_LAYERS, suffixes=(".c", ".h")):
+    """Yield (repo-relative path, absolute path) for source files under `layers`."""
+    for layer in layers:
+        base = os.path.join(root, layer)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = [d for d in dirnames if d not in SHARED_PRUNE_DIRS]
+            for name in sorted(filenames):
+                if not name.endswith(suffixes):
+                    continue
+                path = os.path.join(dirpath, name)
+                yield os.path.relpath(path, root).replace(os.sep, "/"), path
+
+
+def iter_public_headers(root):
+    """Yield (repo-relative path, absolute path) for public contract headers."""
+    for pattern in PUBLIC_HEADER_GLOBS:
+        for path in sorted(glob.glob(os.path.join(root, pattern), recursive=True)):
+            yield os.path.relpath(path, root).replace(os.sep, "/"), path
+
+
+def require_nonempty(label, items):
+    """Return `items`, or fail the guard when its scan surface is empty.
+
+    A guard that matches no files passes vacuously (the post-W2-01b failure
+    mode); fail closed instead so a layout move cannot silence a rule.
+    """
+    items = list(items)
+    if items:
+        return items
+    print(f"❌ [{label}] scan surface is empty; the guard would pass vacuously.")
+    raise SystemExit(1)
 
 
 def rel_scan_parts(path, target_dir):

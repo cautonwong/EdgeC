@@ -5,13 +5,13 @@
 
 #include "edgeos/edge_eapp.h"
 
-#include <openssl/evp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "edge_wasm_imports.h"
 #include "edgeos/app_manifest.h"
+#include "hal_crypto.h"
 
 static uint32_t read_u32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -19,9 +19,10 @@ static uint32_t read_u32(const uint8_t *p) {
 
 static int key_id_from_public(const uint8_t public_key[EDGE_EAPP_PUBLIC_KEY_LEN],
                               uint8_t key_id[EDGE_EAPP_KEY_ID_LEN]) {
-    unsigned int len = 0;
-    return EVP_Digest(public_key, EDGE_EAPP_PUBLIC_KEY_LEN, key_id, &len, EVP_sha256(), NULL) == 1 &&
-                   len == EDGE_EAPP_KEY_ID_LEN
+    const crypto_ops_t *ops = hal_crypto_get_ops();
+    if (!ops || !ops->hash_calculate) return -1;
+    return ops->hash_calculate(CRYPTO_HASH_SHA256, public_key, EDGE_EAPP_PUBLIC_KEY_LEN, key_id) ==
+                   0
                ? 0
                : -1;
 }
@@ -33,19 +34,10 @@ static int fail(char *reason, size_t reason_size, const char *text) {
 
 static int verify_ed25519(const uint8_t public_key[EDGE_EAPP_PUBLIC_KEY_LEN], const uint8_t *message,
                           size_t message_len, const uint8_t signature[EDGE_EAPP_SIGNATURE_LEN]) {
-    EVP_PKEY *key =
-        EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, public_key, EDGE_EAPP_PUBLIC_KEY_LEN);
-    if (!key) return -1;
-
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    int ok = 0;
-    if (ctx && EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, key) == 1 &&
-        EVP_DigestVerify(ctx, signature, EDGE_EAPP_SIGNATURE_LEN, message, message_len) == 1) {
-        ok = 1;
-    }
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(key);
-    return ok ? 0 : -1;
+    const crypto_ops_t *ops = hal_crypto_get_ops();
+    if (!ops || !ops->ed25519_verify) return -1;
+    crypto_key_t key = {.raw_data = public_key, .len = EDGE_EAPP_PUBLIC_KEY_LEN};
+    return ops->ed25519_verify(&key, message, message_len, signature);
 }
 
 int edge_eapp_validate(const void *data, size_t len, const edge_eapp_key_t *keys,
@@ -155,21 +147,10 @@ static void write_u32(uint8_t *p, uint32_t value) {
 
 static int sign_ed25519(const uint8_t private_key[EDGE_EAPP_PUBLIC_KEY_LEN], const uint8_t *message,
                         size_t message_len, uint8_t signature[EDGE_EAPP_SIGNATURE_LEN]) {
-    EVP_PKEY *key =
-        EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, private_key, EDGE_EAPP_PUBLIC_KEY_LEN);
-    if (!key) return -1;
-
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    size_t signature_len = EDGE_EAPP_SIGNATURE_LEN;
-    int ok = 0;
-    if (ctx && EVP_DigestSignInit(ctx, NULL, NULL, NULL, key) == 1 &&
-        EVP_DigestSign(ctx, signature, &signature_len, message, message_len) == 1 &&
-        signature_len == EDGE_EAPP_SIGNATURE_LEN) {
-        ok = 1;
-    }
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(key);
-    return ok ? 0 : -1;
+    const crypto_ops_t *ops = hal_crypto_get_ops();
+    if (!ops || !ops->ed25519_sign) return -1;
+    crypto_key_t key = {.raw_data = private_key, .len = EDGE_EAPP_PUBLIC_KEY_LEN};
+    return ops->ed25519_sign(&key, message, message_len, signature);
 }
 
 int edge_eapp_build(const char *manifest_json, const void *wasm, size_t wasm_len,
@@ -204,13 +185,10 @@ int edge_eapp_build(const char *manifest_json, const void *wasm, size_t wasm_len
     uint8_t *package = malloc(total);
     if (!package) return fail(reason, reason_size, "out_of_memory");
 
-    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, private_key,
-                                                 EDGE_EAPP_PUBLIC_KEY_LEN);
+    const crypto_ops_t *ops = hal_crypto_get_ops();
     uint8_t public_key[EDGE_EAPP_PUBLIC_KEY_LEN];
-    size_t public_len = sizeof(public_key);
-    int derived = key && EVP_PKEY_get_raw_public_key(key, public_key, &public_len) == 1 &&
-                  public_len == sizeof(public_key);
-    EVP_PKEY_free(key);
+    crypto_key_t key = {.raw_data = private_key, .len = EDGE_EAPP_PUBLIC_KEY_LEN};
+    int derived = ops && ops->ed25519_public_key && ops->ed25519_public_key(&key, public_key) == 0;
     uint8_t key_id[EDGE_EAPP_KEY_ID_LEN];
     if (!derived || key_id_from_public(public_key, key_id) != 0) {
         free(package);

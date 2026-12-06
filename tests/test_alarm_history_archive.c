@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include "alarm_history_sqlite.h"
+#include "edge_crypto_openssl.h"
 #include "edge_digest.h"
 #include "edge_tar.h"
 #include "history_bundle.h"
@@ -915,6 +916,7 @@ static void test_disk_full_partial_write(void **state) {
 }
 
 int main(void) {
+    assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_schema_idempotent),
         cmocka_unit_test(test_append_recover_query),

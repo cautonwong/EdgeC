@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Keep OpenSSL behind the crypto port.
 
-The port is foundation/hal_crypto.h; infra/crypto implements it. Any new direct
-<openssl/*> user in the guarded layers fails the guard. The composition roots
-under targets/ must register the production backend; a missing registration is
-reported as a warning because the adapter is a separate task.
+The port is foundation/hal_crypto.h; infra/crypto implements it and is the one
+place allowed to include <openssl/*>. Any direct OpenSSL user in the other
+non-target layers fails the guard. The composition roots under targets/ must
+register the production backend; a missing registration is reported as a
+warning because the adapter is a separate task.
 """
 
 import argparse
@@ -13,29 +14,25 @@ import os
 import re
 import sys
 
-from c_source_scan import SHARED_PRUNE_DIRS
+from c_source_scan import NON_TARGET_LAYERS, iter_layer_files, require_nonempty
 
-ROOTS = ("modules", "foundation", "adapters")
 OPENSSL = re.compile(r'#\s*include\s*[<"]openssl/')
+# The port implementation lives one layer down from the consumer-owned contract.
+PORT_IMPL_PREFIX = "infra/crypto/"
 DEBT = {}
 
 
 def scan(root):
+    sources = require_nonempty(
+        "CRYPTO_BOUNDARY", iter_layer_files(root, NON_TARGET_LAYERS)
+    )
     direct = {}
-    for base_name in ROOTS:
-        base = os.path.join(root, base_name)
-        if not os.path.isdir(base):
+    for rel, path in sources:
+        if rel.startswith(PORT_IMPL_PREFIX):
             continue
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d not in SHARED_PRUNE_DIRS]
-            for name in filenames:
-                if not name.endswith((".c", ".h")):
-                    continue
-                path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, root).replace(os.sep, "/")
-                with open(path, "r", encoding="utf-8", errors="replace") as handle:
-                    if OPENSSL.search(handle.read()):
-                        direct[rel] = True
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            if OPENSSL.search(handle.read()):
+                direct[rel] = True
     registered = False
     for path in glob.glob(os.path.join(root, "targets", "**", "*.c"), recursive=True):
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
