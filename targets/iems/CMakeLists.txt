@@ -156,12 +156,17 @@ set(IEMS_MODBUS_YAML ${CMAKE_CURRENT_SOURCE_DIR}/mappings/iems_modbus_mapping.ya
 set(IEMS_MODBUS_GEN ${CMAKE_CURRENT_SOURCE_DIR}/generated)
 set(IEMS_MODBUS_HX ${CMAKE_SOURCE_DIR}/.local/linux-x86_64/bin/hx)
 if(EXISTS ${IEMS_MODBUS_HX} AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
-    add_custom_target(iems_modbus_mapping_check
+    set(IEMS_MODBUS_STAMP ${CMAKE_BINARY_DIR}/iems_modbus_mapping.stamp)
+    add_custom_command(
+        OUTPUT ${IEMS_MODBUS_STAMP}
         COMMAND ${IEMS_MODBUS_HX} schema validate ${IEMS_MODBUS_YAML}
         COMMAND ${IEMS_MODBUS_HX} schema verify ${IEMS_MODBUS_YAML} -o ${IEMS_MODBUS_GEN}
                 --strict-stale
+        COMMAND ${CMAKE_COMMAND} -E touch ${IEMS_MODBUS_STAMP}
+        DEPENDS ${IEMS_MODBUS_YAML} ${IEMS_MODBUS_GEN}/iems_modbus_mapping_gen.h
         COMMENT "Verify iems_modbus_mapping.yaml against the generated .rodata header"
         VERBATIM)
+    add_custom_target(iems_modbus_mapping_check DEPENDS ${IEMS_MODBUS_STAMP})
     add_dependencies(iems_app_lib iems_modbus_mapping_check)
 endif()
 
