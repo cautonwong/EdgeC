@@ -29,9 +29,9 @@ void app_tx_rollback(sqlite_svc_t *db);
 /** Bump app_meta.grant_generation inside the current transaction. */
 int app_tx_bump_grant_generation(sqlite_svc_t *db, uint64_t *out);
 
-/** Arm/disarm the crash-before-COMMIT seam (target config_load or tests only). */
-void app_tx_set_crash_before_commit(bool enabled);
-/** True when the crash-injection seam is armed. */
-bool app_tx_crash_injected(void);
+/** Arm/disarm the crash-before-COMMIT seam on this service (target config_load
+ * or tests only). The flag lives in the sqlite service object the composition
+ * root owns, never in a writable global. */
+void app_tx_set_crash_before_commit(sqlite_svc_t *db, bool enabled);
 
 #endif /* APP_TX_SQLITE_H */

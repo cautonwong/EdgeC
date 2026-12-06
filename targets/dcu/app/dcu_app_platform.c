@@ -743,7 +743,8 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
         edge_app_mgr_set_crash_after_upgrade_swap(platform->mgr, true);
     }
     tx_crash = dcu_config_get("EDGEC_TEST_CRASH_BEFORE_TX_COMMIT");
-    app_tx_set_crash_before_commit(tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
+    app_tx_set_crash_before_commit(platform->db,
+                                   tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
 
     platform->grants_mem = calloc(1, app_grant_cache_storage_size());
     if (!platform->grants_mem) goto fail;

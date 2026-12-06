@@ -77,7 +77,7 @@ edge_app_mgr_t *iems_app_manager_create(uv_loop_t *loop, sqlite_svc_t *db,
         edge_app_mgr_set_crash_after_registry_commit(mgr, true);
     }
     const char *tx_crash = iems_config_get("EDGEC_TEST_CRASH_BEFORE_TX_COMMIT");
-    app_tx_set_crash_before_commit(tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
+    app_tx_set_crash_before_commit(db, tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
     LOG_INFO(LOG_CAT_CORE, "AppMgr: Initialized with repository successfully");
     if (storage_out) *storage_out = storage;
     return mgr;

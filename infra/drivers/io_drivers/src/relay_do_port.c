@@ -18,18 +18,12 @@ int relay_do_port_execute(void *ctx, const edge_relay_command_t *cmd) {
     return port->backend.set_do(port->backend.ctx, cmd->meter_addr, cmd->do_channel, on);
 }
 
-typedef struct {
-    char base[256];
-} relay_do_sysfs_ctx_t;
-
-static relay_do_sysfs_ctx_t g_sysfs_ctx;
-
 static int _sysfs_set_do(void *ctx, const char *meter_addr, uint8_t channel, bool on) {
     (void)meter_addr; /* 本地 DO 用通道号寻址；表地址只用于审计。 */
-    relay_do_sysfs_ctx_t *c = (relay_do_sysfs_ctx_t *)ctx;
-    if (!c || channel > 63) return -1;
+    const char *base = (const char *)ctx; /* 调用方拥有的 base 字符串，存活期同端口。 */
+    if (!base || channel > 63) return -1;
     char path[320];
-    if (snprintf(path, sizeof(path), "%s/relay%u/value", c->base, (unsigned)channel) >=
+    if (snprintf(path, sizeof(path), "%s/relay%u/value", base, (unsigned)channel) >=
         (int)sizeof(path)) {
         return -1;
     }
@@ -50,11 +44,10 @@ static int _sysfs_set_do(void *ctx, const char *meter_addr, uint8_t channel, boo
 }
 
 int relay_do_sysfs_backend_init(relay_do_backend_t *out, const char *base) {
-    if (!out || !base || !base[0] || strlen(base) >= sizeof(g_sysfs_ctx.base)) return -1;
+    if (!out || !base || !base[0]) return -1;
     struct stat st;
     if (stat(base, &st) != 0 || !S_ISDIR(st.st_mode)) return -1;
-    memcpy(g_sysfs_ctx.base, base, strlen(base) + 1);
-    out->ctx = &g_sysfs_ctx;
+    out->ctx = (void *)base;
     out->set_do = _sysfs_set_do;
     return 0;
 }

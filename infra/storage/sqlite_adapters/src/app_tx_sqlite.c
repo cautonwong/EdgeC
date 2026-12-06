@@ -6,8 +6,6 @@
 
 #include "sqlite_service.h"
 
-static bool s_crash_before_commit;
-
 static sqlite3 *_db(sqlite_svc_t *svc) {
     return svc ? (sqlite3 *)sqlite_svc_get_db_handle(svc) : NULL;
 }
@@ -21,7 +19,7 @@ int app_tx_begin(sqlite_svc_t *db) {
 int app_tx_commit(sqlite_svc_t *db, char *reason, size_t reason_size) {
     sqlite3 *handle = _db(db);
     if (!handle) return -1;
-    if (app_tx_crash_injected()) {
+    if (sqlite_svc_crash_before_commit(db)) {
         /* Crash after every write and before COMMIT: SQLite rolls the whole
          * transaction back on the next open. */
         (void)raise(SIGKILL);
@@ -61,9 +59,6 @@ int app_tx_bump_grant_generation(sqlite_svc_t *db, uint64_t *out) {
     return rc == SQLITE_ROW ? 0 : -1;
 }
 
-void app_tx_set_crash_before_commit(bool enabled) {
-    s_crash_before_commit = enabled;
-}
-bool app_tx_crash_injected(void) {
-    return s_crash_before_commit;
+void app_tx_set_crash_before_commit(sqlite_svc_t *db, bool enabled) {
+    sqlite_svc_set_crash_before_commit(db, enabled);
 }
