@@ -54,6 +54,10 @@ if(ENABLE_ASAN OR ENABLE_TSAN OR ENABLE_UBSAN)
     target_compile_definitions(test_edge_app_mgr PRIVATE EDGE_SANITIZER_BUILD=1)
 endif()
 
+add_edge_test(test_app_upgrade_grants test_app_upgrade_grants.c)
+target_include_directories(test_app_upgrade_grants PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/src)
+
 add_edge_test(test_app_manifest test_app_manifest.c)
 
 add_edge_test(test_app_settings test_app_settings.c)
