@@ -19,6 +19,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "app_repo_sqlite.h"
 #include "crypto_backend_test_support.h"
 #include "edge_authz_sqlite.h"
+#include "edge_crypto_openssl.h"
 #include "edge_secret_sqlite.h"
 #include "edge_time_trust.h"
 #include "app_points_sqlite.h"
@@ -1178,6 +1179,8 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
 int main(void) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     test_crypto_register_openssl_gcm();
+    /* The export disposition hashes the app payload through the crypto port. */
+    assert_int_equal(edge_crypto_openssl_register(), 0);
     char key_path[64];
     assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);
     const struct CMUnitTest tests[] = {

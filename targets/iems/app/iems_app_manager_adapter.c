@@ -1392,11 +1392,11 @@ static const char *_control_write_denial(void *ctx_v, const char *endpoint) {
     return "write_disabled";
 }
 
-
 void iems_control_port_init(rest_control_port_t *port, iems_control_ctx_t *ctx,
                             edge_app_mgr_t *mgr, stream_engine_t *engine, sqlite_svc_t *db,
                             point_store_t *store) {
     if (!port || !ctx) return;
+    memset(port, 0, sizeof(*port));
     ctx->mgr = mgr;
     ctx->engine = engine;
     ctx->db = db;
