@@ -85,7 +85,7 @@ components/edge_core/src/edge_coop_guard.c       # warning cleanup
 components/edge_core/src/edge_cpu_affinity.c     # warning cleanup
 components/edge_core/include/device_twin.h       # W2-06 ghost excision (zero consumers)
 components/edge_core/include/edge_amp_ipc.h      # W2-06 ghost excision (zero consumers)
-components/edge_core/include/edge_event_fifo.h   # W2-06 event-fifo port moved out of edge_core
+components/edge_core/include/edge_event_fifo.h   # W2-07 deleted; entry kept for the deletion diff
 components/edge_core/src/device_twin.c           # W2-06 ghost excision (zero consumers)
 components/edge_core/src/edge_amp_ipc.c          # W2-06 ghost excision (zero consumers)
 components/edge_core/src/edge_pcp_mutex.c        # warning cleanup

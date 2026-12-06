@@ -11,10 +11,9 @@ PLANE_ISOLATION_GUARD=0
 AGGREGATE_BOUNDARY_GUARD=0
 COMPOSITION_ROOT_GUARD=0
 OCP_PLUGIN_GUARD=0
-# W2-01b: direct open()/socket()/pthread_create() legacy sites pinned below.
-# 5 distinct fingerprints across point_store snapshot IO, edge_core cpu-affinity,
-# shmring fifo, edge_mgmt grant/mgr directory opens.
-# The rule is new-code-enforced; inverting these to injected ports is follow-up.
+# Zero-debt: no direct open()/socket()/pthread_create() sites remain outside the
+# composition root. W2-06 moved the five former fingerprints to infra/ ports
+# (point_store persistence, CPU affinity, shmring eventfd, edge_mgmt fs-sync).
 ZERO_DYNAMIC_MEMORY_GUARD=0
 STACK_USAGE_GUARD=0
 BUILD_WARNING_GUARD=0

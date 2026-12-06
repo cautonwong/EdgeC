@@ -1,0 +1,123 @@
+# IEMS Modbus-family point mapping: the single declarative source for the ten
+# real Modbus points (was s_modbus_points[] in iems_driver_adapter.c).
+# hx schema gen emits targets/iems/generated/iems_modbus_mapping_gen.h; the
+# driver looks points up through the generated .rodata table.
+# Extra keys (dense_idx/unit/min/max) are hx-tolerated metadata cross-checked
+# against the point model / tag metadata / product profile by
+# ci/scripts/check_iems_point_mapping.py.
+kind: edge_point_mapping
+name: iems_modbus_map
+prefix: iems_modbus
+protocol: modbus
+schema_version: 1
+points:
+  - handle: 1001
+    name: VOLTAGE_PHASE_A
+    value_type: F64
+    access: RO
+    scale: 0.1
+    dense_idx: 0
+    unit: V
+    min: 0.0
+    max: 500.0
+    address: { unit_id: 1, fc: 3, addr: 0, reg_type: U16, count: 1 }
+    doc: "A-phase voltage"
+  - handle: 1003
+    name: GRID_POWER
+    value_type: F64
+    access: RO
+    scale: 1.0
+    dense_idx: 2
+    unit: W
+    min: 0.0
+    max: 50000.0
+    address: { unit_id: 1, fc: 3, addr: 12, reg_type: U32, count: 2 }
+    doc: "Grid active power"
+  - handle: 1004
+    name: GRID_FREQUENCY
+    value_type: F64
+    access: RO
+    scale: 0.01
+    dense_idx: 3
+    unit: Hz
+    min: 45.0
+    max: 65.0
+    address: { unit_id: 1, fc: 3, addr: 52, reg_type: U16, count: 1 }
+    doc: "Grid frequency"
+  - handle: 4001
+    name: BATTERY_SOC
+    value_type: F64
+    access: RO
+    scale: 1.0
+    dense_idx: 7
+    unit: "%"
+    min: 0.0
+    max: 100.0
+    address: { unit_id: 1, fc: 3, addr: 261, reg_type: U16, count: 1 }
+    doc: "Battery state of charge"
+  - handle: 4003
+    name: BATTERY_POWER
+    value_type: F64
+    access: RO
+    scale: 0.01
+    dense_idx: 9
+    unit: kW
+    min: -500.0
+    max: 500.0
+    address: { unit_id: 1, fc: 3, addr: 15, reg_type: I16, count: 1 }
+    doc: "Battery power"
+  - handle: 8001
+    name: SOLAR_POWER
+    value_type: F64
+    access: RO
+    scale: 1.0
+    dense_idx: 10
+    unit: W
+    min: 0.0
+    max: 50000.0
+    address: { unit_id: 1, fc: 3, addr: 255, reg_type: U16, count: 1 }
+    doc: "Solar power"
+  - handle: 8003
+    name: SOLAR_VOLTS
+    value_type: F64
+    access: RO
+    scale: 0.1
+    dense_idx: 11
+    unit: V
+    min: 0.0
+    max: 1000.0
+    address: { unit_id: 1, fc: 3, addr: 256, reg_type: U16, count: 1 }
+    doc: "Solar voltage"
+  - handle: 8004
+    name: SOLAR_RELAY
+    value_type: BOOL
+    access: RO
+    scale: 1.0
+    dense_idx: 12
+    unit: ""
+    min: 0.0
+    max: 1.0
+    address: { unit_id: 1, fc: 3, addr: 258, reg_type: U16, count: 1 }
+    doc: "Solar relay state"
+  - handle: 1005
+    name: GRID_REACTIVE_POWER
+    value_type: I64
+    access: RO
+    scale: 0.1
+    dense_idx: 14
+    unit: kvar
+    min: -3276.8
+    max: 3276.7
+    address: { unit_id: 1, fc: 4, addr: 30315, reg_type: I16, count: 1 }
+    doc: "Grid reactive power (signed input register)"
+  - handle: 1006
+    name: GRID_APPARENT_POWER
+    value_type: U64
+    access: RO
+    scale: 0.1
+    dense_idx: 15
+    unit: kVA
+    min: 0.0
+    max: 3276.7
+    address: { unit_id: 1, fc: 4, addr: 30319, reg_type: U16, count: 1 }
+    doc: "Grid apparent power (input register)"

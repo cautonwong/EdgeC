@@ -13,8 +13,10 @@ from pathlib import Path
 
 from c_source_scan import SIX_LAYER_ROOTS, iter_layer_files, require_nonempty, skip_subtree
 
-# The module layer: composition roots own environment parsing and heap policy.
-MODULE_LAYERS = tuple(layer for layer in SIX_LAYER_ROOTS if layer == "components")
+# The reusable layers: composition roots own environment parsing and heap policy.
+MODULE_LAYERS = tuple(
+    layer for layer in SIX_LAYER_ROOTS if layer in ("foundation", "domain", "components")
+)
 HEAP = re.compile(r"\b(malloc|calloc|realloc|strdup)\s*\(")
 THREAD = re.compile(r"\b(uv_thread_create|pthread_create)\s*\(")
 GETENV = re.compile(r"\bgetenv\s*\(")

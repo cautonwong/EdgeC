@@ -16,6 +16,7 @@
 #include "contract_data_types.h"
 #include "edge_log.h"
 #include "iec_asdu.h"
+#include "iems_modbus_mapping_gen.h"
 #include "iems_point_model.h"
 #include "modbus_codec.h"
 
@@ -107,26 +108,42 @@ int iems_driver_protocol_from_config(const char *token, char out[16]) {
 }
 
 /* ==============================================================================
- * 2. Modbus RTU 静态测点映射表
- * ============================================================================== */
-static const modbus_map_t s_modbus_points[] = {
-    {.key = 0,   .tag_id = IEMS_TAG_VOLTAGE_PHASE_A,   .dense_idx = 0,  .scaler = 0.1f,  .length = 1, .access = 0x01},
-    {.key = 12,  .tag_id = IEMS_TAG_GRID_POWER,        .dense_idx = 2,  .scaler = 1.0f,  .length = 2, .access = 0x01},
-    {.key = 15,  .tag_id = IEMS_TAG_BATTERY_POWER,     .dense_idx = 9,  .scaler = 0.01f, .length = 1, .access = 0x01},
-    {.key = 52,  .tag_id = IEMS_TAG_GRID_FREQUENCY,    .dense_idx = 3,  .scaler = 0.01f, .length = 1, .access = 0x01},
-    {.key = 255, .tag_id = IEMS_TAG_SOLAR_POWER,       .dense_idx = 10, .scaler = 1.0f,  .length = 1, .access = 0x01},
-    {.key = 256, .tag_id = IEMS_TAG_SOLAR_VOLTS,       .dense_idx = 11, .scaler = 0.1f,  .length = 1, .access = 0x01},
-    {.key = 258, .tag_id = IEMS_TAG_SOLAR_RELAY,       .dense_idx = 12, .scaler = 1.0f,  .length = 1, .access = 0x01},
-    {.key = 261, .tag_id = IEMS_TAG_BATTERY_SOC,       .dense_idx = 7,  .scaler = 1.0f,  .length = 1, .access = 0x01},
-    /* v3 config/tag_addr_map.json GRID_METER: ReactivePower 30315, ApparentPower 30319,
-     * int/AB/coefficient 10 -> scaler 0.1 kvar/kVA. */
-    {.key = 30315, .tag_id = IEMS_TAG_GRID_REACTIVE_POWER, .dense_idx = 14, .scaler = 0.1f, .length = 1, .access = 0x01, .read_fc = 0x04, .signed_value = true},
-    {.key = 30319, .tag_id = IEMS_TAG_GRID_APPARENT_POWER, .dense_idx = 15, .scaler = 0.1f, .length = 1, .access = 0x01, .read_fc = 0x04, .signed_value = false},
-};
-static const size_t s_modbus_points_count = sizeof(s_modbus_points) / sizeof(s_modbus_points[0]);
+ * 2. Modbus 测点映射：由声明式 YAML 生成的 .rodata 表驱动
+ * ==============================================================================
+ * `targets/iems/mappings/iems_modbus_mapping.yaml` 是唯一来源；hx 生成
+ * iems_modbus_mapping_gen.h。这里把生成表投影成驱动消费的 modbus_map_t 视图，
+ * 不再有手写点表。dense 槽位归 iems_point_model（本视图构建时从它取），
+ * 视图只在首次查找时构建一次（IEMS 运行时单线程）。 */
+static modbus_map_t s_modbus_points[IEMS_MODBUS_POINT_COUNT];
+static bool s_modbus_view_ready;
+
+static void _modbus_view_init(void) {
+    if (s_modbus_view_ready) return;
+    for (size_t i = 0; i < IEMS_MODBUS_POINT_COUNT; i++) {
+        const edge_point_map_entry_t *entry = &k_iems_modbus_entries[i];
+        uint32_t slot = 0;
+        uint16_t dense = 0;
+        /* proto_key = (unit_id << 24) | (fc << 16) | addr (hx schema spec §3.3). */
+        uint8_t fc = (uint8_t)((entry->proto_key >> 16) & 0xFFu);
+        if (iems_point_slot((uint32_t)entry->handle, &slot) == 0) dense = (uint16_t)slot;
+        s_modbus_points[i] = (modbus_map_t){
+            .key = entry->proto_key & 0xFFFFu,
+            .tag_id = (edge_tag_id_t)entry->handle,
+            .dense_idx = dense,
+            .scaler = (float)entry->scale,
+            .length = (uint16_t)entry->aux_param,
+            .access = 0x01u,
+            /* 0 = 默认 FC3；4 = 输入寄存器。 */
+            .read_fc = (fc == MODBUS_FC_READ_INPUT_REGS) ? MODBUS_FC_READ_INPUT_REGS : 0u,
+            .signed_value = entry->value_type == EDGE_VAL_I64,
+        };
+    }
+    s_modbus_view_ready = true;
+}
 
 const void *iems_lookup_modbus_by_key(uint64_t key) {
-    for (size_t i = 0; i < s_modbus_points_count; i++) {
+    _modbus_view_init();
+    for (size_t i = 0; i < IEMS_MODBUS_POINT_COUNT; i++) {
         if (s_modbus_points[i].key == key) {
             return &s_modbus_points[i];
         }
@@ -135,7 +152,8 @@ const void *iems_lookup_modbus_by_key(uint64_t key) {
 }
 
 const void *iems_lookup_modbus_by_tag(uint32_t tag_id) {
-    for (size_t i = 0; i < s_modbus_points_count; i++) {
+    _modbus_view_init();
+    for (size_t i = 0; i < IEMS_MODBUS_POINT_COUNT; i++) {
         if (s_modbus_points[i].tag_id == tag_id) {
             return &s_modbus_points[i];
         }
@@ -358,7 +376,7 @@ static int iems_protocol_is_modbus(const char *protocol) {
 
 size_t iems_get_protocol_tag_count(const char *protocol) {
     if (!protocol) return 0;
-    if (iems_protocol_is_modbus(protocol)) return s_modbus_points_count;
+    if (iems_protocol_is_modbus(protocol)) return IEMS_MODBUS_POINT_COUNT;
     if (strcasecmp(protocol, "IEC104") == 0) return s_iec104_points_count;
     if (strcasecmp(protocol, "CAN") == 0) return s_can_points_count;
     if (strcasecmp(protocol, "DLT645") == 0) return s_dlt645_points_count;
@@ -368,7 +386,8 @@ size_t iems_get_protocol_tag_count(const char *protocol) {
 int iems_get_protocol_tag(const char *protocol, size_t index, uint32_t *tag_id) {
     if (!protocol || !tag_id) return -1;
     if (iems_protocol_is_modbus(protocol)) {
-        if (index >= s_modbus_points_count) return -1;
+        _modbus_view_init();
+        if (index >= IEMS_MODBUS_POINT_COUNT) return -1;
         *tag_id = s_modbus_points[index].tag_id;
         return 0;
     }
