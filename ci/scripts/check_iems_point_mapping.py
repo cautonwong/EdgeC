@@ -56,13 +56,70 @@ def read(path):
         return handle.read()
 
 
+def _scalar(value):
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    try:
+        return int(value)
+    except ValueError:
+        pass
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    return value
+
+
+def _parse_points_minimal(text):
+    """Fallback reader for this schema's simple YAML (no PyYAML on all Pythons).
+
+    Handles the flat shape the file uses: `points:` then `- key: value` maps
+    with scalar values; inline `address: { ... }` is kept as a string and not
+    needed by the cross-checks. A tampered name/value still parses, so the
+    refutations exercise the real checks.
+    """
+    points = []
+    current = None
+    in_points = False
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped == "points:":
+            in_points = True
+            continue
+        if not in_points:
+            continue
+        if stripped.startswith("- "):
+            if current is not None:
+                points.append(current)
+            current = {}
+            key, sep, value = stripped[2:].partition(":")
+            if sep:
+                current[key.strip()] = _scalar(value)
+            continue
+        if current is None:
+            continue
+        key, sep, value = stripped.partition(":")
+        if sep:
+            current[key.strip()] = _scalar(value)
+    if current is not None:
+        points.append(current)
+    return points
+
+
 def load_yaml_points(path):
+    text = read(path)
     try:
         import yaml
     except ImportError:
-        print(f"{TAG} PyYAML is required to cross-check the YAML")
-        raise SystemExit(1)
-    doc = yaml.safe_load(read(path))
+        points = _parse_points_minimal(text)
+        if not points:
+            raise SystemExit(f"{TAG} {path}: cannot parse points (no PyYAML)")
+        return points
+    doc = yaml.safe_load(text)
     if not isinstance(doc, dict) or doc.get("kind") != "edge_point_mapping":
         raise SystemExit(f"{TAG} {path}: not an edge_point_mapping schema")
     return doc.get("points", [])
