@@ -19,11 +19,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import c_source_scan
+from c_source_scan import SIX_LAYER_ROOTS, iter_layer_files, require_nonempty, skip_subtree
 
-SCAN_DIRS = ("cmd", "modules", "adapters", "foundation", "sdk")
+# The six-layer tree plus the published SDK headers.
+SCAN_LAYERS = SIX_LAYER_ROOTS + ("sdk",)
 SOURCE_EXTS = (".c", ".h")
 ALLOWED_PREFIXES = ("components/edge_core/", "infra/datahub_bridges/")
-SKIP_DIRS = {"tests", "examples", "third-party", "build", ".git", "docs", "web", "go"}
 SHADOW_CALL = re.compile(r"\b(datahub_(?:read|write)_shadow(?:_device|_idx)?)\s*\(")
 BASELINE = os.path.join("ci", "baseline", "datahub_shadow_boundary.txt")
 MARKER = "DATAHUB_SHADOW_BOUNDARY"
@@ -44,27 +45,19 @@ def scan_file(path):
 def scan(root):
     root = os.path.abspath(root)
     found = {}
-    for sub in SCAN_DIRS:
-        base = os.path.join(root, sub)
-        if not os.path.isdir(base):
+    sources = require_nonempty(
+        MARKER,
+        (
+            (rel, path)
+            for rel, path in iter_layer_files(root, SCAN_LAYERS, SOURCE_EXTS)
+            if not skip_subtree(path, root)
+        ),
+    )
+    for rel, full in sources:
+        if rel.startswith(ALLOWED_PREFIXES):
             continue
-        for cur_root, dirs, files in os.walk(base):
-            dirs[:] = sorted(
-                d for d in dirs
-                if d not in SKIP_DIRS and d not in c_source_scan.SHARED_PRUNE_DIRS
-            )
-            if c_source_scan.skip_subtree(cur_root, root):
-                dirs[:] = []
-                continue
-            for name in sorted(files):
-                if not name.endswith(SOURCE_EXTS):
-                    continue
-                full = os.path.join(cur_root, name)
-                rel = os.path.relpath(full, root).replace(os.sep, "/")
-                if rel.startswith(ALLOWED_PREFIXES):
-                    continue
-                for symbol, line in scan_file(full):
-                    found.setdefault((rel, symbol), []).append(line)
+        for symbol, line in scan_file(full):
+            found.setdefault((rel, symbol), []).append(line)
     return found
 
 

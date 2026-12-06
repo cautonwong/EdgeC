@@ -6,7 +6,7 @@
 判成「重连没发生」。根因修复是 main 入口的 setvbuf；台架的 stdbuf 只是
 掩盖，必须禁止回潮。
 
-D0-03 起不再只扫 iEMS：`cmd/*/main.c` 每个产品入口都必须是行缓冲，
+D0-03 起不再只扫 iEMS：`targets/**/main.c` 每个产品入口都必须是行缓冲，
 `acceptance/*/*_product.py` 都不得出现 stdbuf。
 """
 import argparse
@@ -14,6 +14,8 @@ import glob
 import os
 import re
 import sys
+
+from c_source_scan import PRODUCT_MAIN_GLOB, require_nonempty
 
 _SETVBUF_LINE_BUFFERED = r"setvbuf\s*\(\s*stdout\s*,\s*NULL\s*,\s*_IOLBF\s*,\s*0\s*\)"
 
@@ -32,7 +34,11 @@ def main():
     args = parser.parse_args()
 
     errors = []
-    for path in sorted(glob.glob(os.path.join(args.root, "cmd", "*", "main.c"))):
+    mains = require_nonempty(
+        "STDOUT_LINE_BUFFERED",
+        sorted(glob.glob(os.path.join(args.root, PRODUCT_MAIN_GLOB), recursive=True)),
+    )
+    for path in mains:
         rel = os.path.relpath(path, args.root)
         if not re.search(_SETVBUF_LINE_BUFFERED, _read(path)):
             errors.append(f"{rel} 缺少 setvbuf(stdout, NULL, _IOLBF, 0)")

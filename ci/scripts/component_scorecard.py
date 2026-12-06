@@ -11,7 +11,21 @@ import re
 import sys
 from pathlib import Path
 
-SKIP_DIRS = {".git", "build", "third-party", "node_modules", "docs", "web", "go", "acceptance"}
+from c_source_scan import (
+    NON_TARGET_LAYERS,
+    SIX_LAYER_ROOTS,
+    iter_layer_files,
+    iter_public_headers,
+    skip_subtree,
+)
+
+# The component layer replaced the old module tree; targets/ are the roots.
+COMPONENT_LAYERS = tuple(
+    layer for layer in NON_TARGET_LAYERS if layer == "components"
+)
+COMPOSITION_LAYERS = tuple(
+    layer for layer in SIX_LAYER_ROOTS if layer == "targets"
+)
 
 HEAP_RE = re.compile(r"\b(malloc|calloc|realloc|strdup)\s*\(")
 THREAD_RE = re.compile(r"\b(uv_thread_create|pthread_create)\s*\(")
@@ -30,13 +44,12 @@ MODULE_NAMES = [
 ]
 
 
-def files(root, pattern, under):
-    base = root / under
-    if not base.exists():
-        return []
+def layer_files(root, layers, suffixes):
+    base = str(root)
     return [
-        p for p in base.rglob(pattern)
-        if not any(part in SKIP_DIRS for part in p.relative_to(root).parts)
+        Path(path)
+        for _rel, path in iter_layer_files(base, layers, suffixes)
+        if not skip_subtree(path, base)
     ]
 
 
@@ -63,12 +76,7 @@ def count_files_containing(paths, needle):
 
 
 def include_headers(root):
-    module_headers = [
-        p for p in files(root, "*.h", "modules")
-        if "include" in p.relative_to(root).parts
-    ]
-    return (module_headers + files(root, "*.h", "include")
-            + files(root, "*.h", "foundation/include"))
+    return [Path(path) for _rel, path in iter_public_headers(str(root))]
 
 
 def lines_in(p):
@@ -101,7 +109,7 @@ def composition_root_lines(root):
             for line in read(listing).splitlines()
             if line.strip() and not line.startswith("#")
         ]
-    return sum(lines_in(root / path) for path in paths if path.startswith("cmd/"))
+    return sum(lines_in(root / path) for path in paths if path.startswith("targets/"))
 
 
 def modules_linked_by_all_products(root):
@@ -114,35 +122,39 @@ def modules_linked_by_all_products(root):
 
 
 def collect(root):
-    c_files = files(root, "*.c", "modules")
-    h_files = files(root, "*.h", "modules")
+    c_files = layer_files(root, COMPONENT_LAYERS, (".c",))
+    h_files = layer_files(root, COMPONENT_LAYERS, (".h",))
     public_headers = include_headers(root)
 
     metrics = {
         "datahub_files": {
             "value": count_files_containing(c_files + h_files, "datahub"),
             "unit": "files",
-            "evidence": "modules/**/*.{c,h}",
+            "evidence": "components/**/*.{c,h}",
         },
         "public_structs": {
             "value": count_matches(public_headers, STRUCT_RE),
             "unit": "structs",
-            "evidence": "modules/*/include/**/*.h, include/**/*.h",
+            "evidence": "components/**/include/**/*.h, domain/**/include/**/*.h, "
+                        "infra/**/include/**/*.h, foundation/include/**/*.h",
         },
         "heap_calls": {
             "value": count_matches(c_files, HEAP_RE),
             "unit": "calls",
-            "evidence": "modules/**/*.c",
+            "evidence": "components/**/*.c",
         },
         "thread_creations": {
             "value": count_matches(c_files, THREAD_RE),
             "unit": "calls",
-            "evidence": "modules/**/*.c",
+            "evidence": "components/**/*.c",
         },
         "getenv_calls": {
-            "value": count_matches(c_files + files(root, "*.c", "cmd"), GETENV_RE),
+            "value": count_matches(
+                c_files + layer_files(root, COMPOSITION_LAYERS, (".c",)),
+                GETENV_RE,
+            ),
             "unit": "calls",
-            "evidence": "modules/**/*.c, cmd/**/*.c",
+            "evidence": "components/**/*.c, targets/**/*.c",
         },
         "test_app_lib_links": {
             "value": len(APP_LIB_RE.findall(test_registration_text(root))),

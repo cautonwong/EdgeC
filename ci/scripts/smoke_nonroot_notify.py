@@ -25,9 +25,13 @@ import sys
 import tempfile
 import time
 
+from c_source_scan import SIX_LAYER_ROOTS
+
+# Product binaries land in <build>/products/<product>/bin/<product>.
+PRODUCT_LAYER = next(layer for layer in SIX_LAYER_ROOTS if layer == "products")
 PRODUCTS = {
-    "iems": os.path.join("cmd", "iems", "iems"),
-    "dcu": os.path.join("cmd", "dcu", "dcu"),
+    "iems": os.path.join(PRODUCT_LAYER, "iems", "bin", "iems"),
+    "dcu": os.path.join(PRODUCT_LAYER, "dcu", "bin", "dcu"),
 }
 NOBODY = "65534:65534"
 

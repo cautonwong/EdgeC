@@ -25,7 +25,10 @@ BASE_REF="${BASE_REF:-origin/main}"
 JOBS="${JOBS:-$(nproc)}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 LOG_DIR="${LOG_DIR:-/tmp/edgec-real-linux-$STAMP}"
-mkdir -p "$LOG_DIR"
+# Builds stay out of the checkout: an in-tree build dir is a stray the source
+# guards reject and leaves the worktree dirty.
+BUILD_ROOT="${BUILD_ROOT:-/tmp/edgec-build/real-linux-$STAMP}"
+mkdir -p "$LOG_DIR" "$BUILD_ROOT"
 
 if grep -qi microsoft /proc/version 2>/dev/null; then
     echo "refusing WSL: run this window on a real Linux host (TSan/mount-ns are WSL-blocked)" >&2
@@ -67,7 +70,7 @@ run_step() { # $1 = label, rest = command
 }
 
 note "WINDOW start $(date -u +%FT%TZ) head=$(git rev-parse HEAD) base=$BASE_REF jobs=$JOBS"
-note "LAYOUT: builds at $ROOT_DIR/build-real-linux-{cov,asan,ubsan,tsan} (CI-relative ../../ source paths)"
+note "LAYOUT: builds at $BUILD_ROOT/{cov,asan,ubsan,tsan} (out-of-tree; source stays clean)"
 
 # TSAN needs the documented ASLR entropy; Ubuntu runners allow sudo.
 if [ -e /proc/sys/vm/mmap_rnd_bits ]; then
@@ -94,7 +97,7 @@ declare -A TEST_ENV=(
     [tsan]="TSAN_OPTIONS=halt_on_error=1"
 )
 for cfg in cov asan ubsan tsan; do
-    b="$ROOT_DIR/build-real-linux-$cfg"
+    b="$BUILD_ROOT/$cfg"
     rm -rf "$b"
     run_step "${cfg}_configure" cmake -S "$ROOT_DIR" -B "$b" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ${CMAKE_ARGS[$cfg]}
@@ -114,8 +117,13 @@ python3 ci/scripts/check_build_warnings.py --log "$LOG_DIR/cov_build.log" --root
     >"$LOG_DIR/build_warnings.log" 2>&1
 mark build_warnings $?
 
+# GCC static analyzer: the ledger must stay empty (ci.yml x86_64 step).
+python3 ci/scripts/run_fanalyzer.py --build "$BUILD_ROOT/cov" --jobs "$JOBS" \
+    >"$LOG_DIR/fanalyzer.log" 2>&1
+mark fanalyzer $?
+
 # Coverage capture + six-layer floor.
-COV="$ROOT_DIR/build-real-linux-cov"
+COV="$BUILD_ROOT/cov"
 lcov --capture --directory "$COV" --output-file "$COV/coverage.info" \
     --ignore-errors gcov,source >"$LOG_DIR/lcov_capture.log" 2>&1
 mark lcov_capture $?
