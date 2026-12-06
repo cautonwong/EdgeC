@@ -542,6 +542,71 @@ static void test_point_store_wal_epoch_crash_window(void **state) {
     rmdir(dir);
 }
 
+typedef struct {
+    const char *wal_path;
+    int attempts;
+    int successes;
+} wal_retry_ctx_t;
+
+/* Mirrors the IEMS drain handler: a failed WAL append re-queues the handle so
+ * the next drain retries instead of silently dropping the update. */
+static void wal_retry_handler(void *ctx_v, uint32_t handle, const point_slot_t *slot) {
+    (void)slot;
+    wal_retry_ctx_t *ctx = (wal_retry_ctx_t *)ctx_v;
+
+    ctx->attempts++;
+    if (ctx->attempts == 1) {
+        assert_int_not_equal(point_store_wal_append(&g_store, "/nonexistent-edgec/wal", handle), 0);
+        point_store_mark_dirty(&g_store, handle);
+    } else {
+        assert_int_equal(point_store_wal_append(&g_store, ctx->wal_path, handle), 0);
+        ctx->successes++;
+    }
+}
+
+static void test_wal_append_failure_requeues_dirty(void **state) {
+    (void)state;
+    char dir[] = "/tmp/edge_point_store_retry_XXXXXX";
+    char wal[512];
+
+    assert_non_null(mkdtemp(dir));
+    snprintf(wal, sizeof(wal), "%s/wal.bin", dir);
+
+    wal_retry_ctx_t ctx = {.wal_path = wal, .attempts = 0, .successes = 0};
+    int token = point_store_subscribe(&g_store, wal_retry_handler, &ctx);
+    assert_true(token >= 0);
+
+    point_slot_t value;
+    make_value(&value, 77.0);
+    assert_int_equal(point_store_write(&g_store, 5, &value), 0);
+
+    /* First drain: the append fails and the handler re-queues the handle. */
+    assert_int_equal(point_store_drain_dirty(&g_store), 1);
+    assert_int_equal(ctx.attempts, 1);
+    assert_int_equal(ctx.successes, 0);
+
+    /* Second drain: the retried append succeeds. */
+    assert_int_equal(point_store_drain_dirty(&g_store), 1);
+    assert_int_equal(ctx.attempts, 2);
+    assert_int_equal(ctx.successes, 1);
+
+    /* The retried frame reached the WAL and replays cleanly. */
+    point_store_t replayed;
+    point_slot_t replayed_slots[TEST_TOTAL];
+    assert_int_equal(point_store_init(&replayed, replayed_slots, TEST_PRODUCT_CAP, TEST_APP_CAP,
+                                      NULL, NULL),
+                     0);
+    assert_int_equal(point_store_wal_replay(&replayed, wal), 1);
+    point_slot_t out;
+    bool stale = false;
+    assert_int_equal(point_store_read(&replayed, 5, &out, &stale), 0);
+    assert_true(out.val.f64 == 77.0);
+
+    point_store_unsubscribe(&g_store, token);
+    unlink(wal);
+    rmdir(dir);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup(test_layout, setup_store),
@@ -556,6 +621,7 @@ int main(void) {
         cmocka_unit_test_setup(test_snapshot_roundtrip_and_corruption, setup_store),
         cmocka_unit_test_setup(test_wal_replay_and_torn_tail, setup_store),
         cmocka_unit_test_setup(test_point_store_wal_epoch_crash_window, setup_store),
+        cmocka_unit_test_setup(test_wal_append_failure_requeues_dirty, setup_store),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

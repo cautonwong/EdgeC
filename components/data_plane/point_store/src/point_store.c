@@ -460,7 +460,7 @@ int point_store_save_snapshot(point_store_t *st, const char *path) {
         .product_cap = st->product_cap,
         .app_cap = st->app_cap,
         .total_cap = st->total_cap,
-        .epoch = st->persist_epoch + 1u,
+        .epoch = PS_ATOMIC_LOAD_RELAXED(&st->persist_epoch) + 1u,
     };
     int rc = ps_write_all(fd, &header, sizeof(header));
 
@@ -490,7 +490,7 @@ int point_store_save_snapshot(point_store_t *st, const char *path) {
     if (rc == 0) {
         /* Only a durable snapshot advances the generation; WAL frames below it
          * are now stale and replay skips them. */
-        st->persist_epoch = header.epoch;
+        PS_ATOMIC_STORE_RELEASE(&st->persist_epoch, header.epoch);
     } else {
         unlink(tmp_path);
     }
@@ -582,7 +582,7 @@ int point_store_load_snapshot(point_store_t *st, const char *path) {
     if (rc == 0) {
         /* Restored only after the full snapshot validated; wal_replay uses it
          * to discard pre-snapshot frames left by a crash before truncation. */
-        st->persist_epoch = header.epoch;
+        PS_ATOMIC_STORE_RELEASE(&st->persist_epoch, header.epoch);
     }
     close(fd);
     if (rc == 0 && loaded_any && st->wakeup != NULL) {
@@ -611,7 +611,7 @@ int point_store_wal_append(point_store_t *st, const char *path, uint32_t handle)
     ps_wal_header_t header = {
         .magic = PS_WAL_MAGIC,
         .size = (uint32_t)sizeof(point_slot_t),
-        .epoch = st->persist_epoch,
+        .epoch = PS_ATOMIC_LOAD_RELAXED(&st->persist_epoch),
     };
     uint32_t crc = ps_wal_frame_crc(&header, &record);
 
@@ -689,7 +689,7 @@ int point_store_wal_replay(point_store_t *st, const char *path) {
             rc = -EINVAL;
             break;
         }
-        if (header.epoch < st->persist_epoch) {
+        if (header.epoch < PS_ATOMIC_LOAD(&st->persist_epoch)) {
             /* Frame predates the loaded snapshot: it was left behind by a crash
              * between snapshot rename and WAL truncation. Applying it would
              * overwrite a newer snapshot value. */

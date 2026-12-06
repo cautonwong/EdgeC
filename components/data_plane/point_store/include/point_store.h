@@ -36,7 +36,8 @@ typedef struct {
     uint32_t handler_count;
     uint32_t handler_lock;
     /* Monotonic persistence generation: WAL frames older than this snapshot
-     * epoch are skipped on replay. */
+     * epoch are skipped on replay. Snapshot saves and WAL appends may run on
+     * different threads, so access it through the PS_ATOMIC_* macros. */
     uint64_t persist_epoch;
 } point_store_t;
 
