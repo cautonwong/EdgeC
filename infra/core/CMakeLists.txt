@@ -7,6 +7,8 @@ set(INFRA_SOURCES
     src/edge_anti_corruption.c
     ../storage/edge_infra_storage/edge_telemetry_store.c
     ../storage/edge_infra_storage/timeseries_compressor.c
+    ../storage/edge_infra_storage/point_store_persist.c
+    ../storage/edge_infra_storage/edge_fs_sync.c
     ../dds_shm/bus_dds/dds_topology_monitor.c
     src/edge_bus_resilience.c
     src/edge_loop_drain.c
@@ -75,9 +77,11 @@ target_include_directories(edge_infra PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../storage/edge_infra_storage/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../dds_shm/bus_dds/include
     ${CMAKE_SOURCE_DIR}/components/edge_core/include
+    ${CMAKE_SOURCE_DIR}/components/data_plane/point_store/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
     ${IDL_GEN_DIR}
     ${CMAKE_SOURCE_DIR}/contracts/idl/generated
 )
 
 target_link_libraries(edge_infra PUBLIC ${INFRA_PUBLIC_LIBS})
-target_link_libraries(edge_infra PRIVATE ${INFRA_PRIVATE_LIBS})
+target_link_libraries(edge_infra PRIVATE ${INFRA_PRIVATE_LIBS} edge_point_store)

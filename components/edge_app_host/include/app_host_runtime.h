@@ -15,6 +15,7 @@
 
 #include "app_grant_cache.h"
 #include "app_host_product_ports.h"
+#include "edge_launcher_port.h"
 
 typedef struct uv_loop_s uv_loop_t;
 
@@ -26,6 +27,8 @@ typedef struct {
     const char *app_host_path; /**< app-host binary; product decides the default */
     const char *apps_root;     /**< per-app package root, also the launcher target root */
     const char *launcher_socket; /**< NULL lets the launcher client use its default */
+    /** Launcher client implementation; required when use_launcher is set. */
+    const edge_launcher_client_ops_t *launcher_ops;
     int use_launcher;            /**< 0 spawns app-host directly (degraded; tests only) */
     int require_isolation;       /**< fail closed when the sandbox degrades */
     /** Unexpected app-host exit. Called on the loop before the runtime forgets the app. */

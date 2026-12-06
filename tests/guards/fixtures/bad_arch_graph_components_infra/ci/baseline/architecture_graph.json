@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "description": "Refutation fixture: a component consumes infra by include and link.",
+  "allowed_layer_edges": [
+    {"from_layer": "components", "to_layer": "components", "reason": "fixture"},
+    {"from_layer": "infra", "to_layer": "infra", "reason": "fixture"}
+  ],
+  "allowed_component_edges": [],
+  "forbidden_edges": [
+    {"from_layer": "components", "to_layer": "infra", "reason": "components may not depend on infra"}
+  ],
+  "forbidden_headers": [],
+  "composition_roots": [],
+  "known_skips": []
+}

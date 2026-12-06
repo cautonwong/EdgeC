@@ -1,8 +1,3 @@
-# Shrink-only component owner ledger. Adding an owner is a review decision.
-# Format: <component>|<owner>
-# 2026-12-04 W2-01a: business/component ports moved out of foundation/include.
-# edge_stream now consumes the shared ROOT value types (arbiter/loop/port/
-# battery/peak-shaving) and edge_core's contract/IPC types directly, instead of
-# receiving them transitively from foundation.
-stream_ring|edge_core
-stream_ring|edge_runtime
+# Shrink-only component owner ledger. The authoritative allowance now lives
+# in ci/baseline/architecture_graph.json (allowed_component_edges); this
+# ledger is empty.

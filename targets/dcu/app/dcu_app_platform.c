@@ -25,6 +25,7 @@
 #include "dcu_app_host_ports.h"
 #include "dcu_node.h"
 #include "dcu_router.h"
+#include "edge_launcher_client.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edge_authz_sqlite.h"
 #include "edgeos/edge_eapp.h"
@@ -713,6 +714,13 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
     snprintf(platform->registry_dir, sizeof(platform->registry_dir), "%s",
              config_or("EDGEC_REGISTRY_DIR", "/run/edgeos/registry"));
 
+    size_t storage_size;
+    edge_app_repo_t repo;
+    app_host_runtime_config_t runtime_cfg;
+    const char *tx_crash;
+    const char *launcher;
+    const char *require;
+
     sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
     platform->db = sqlite_svc_create(loop, &cfg);
     if (!platform->db) {
@@ -720,10 +728,10 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
         goto fail;
     }
 
-    size_t storage_size = edge_app_mgr_storage_size();
+    storage_size = edge_app_mgr_storage_size();
     platform->mgr_mem = malloc(storage_size);
     if (!platform->mgr_mem) goto fail;
-    edge_app_repo_t repo = app_repo_sqlite(platform->db);
+    repo = app_repo_sqlite(platform->db);
     platform->mgr =
         edge_app_mgr_create_with_repo_in(platform->mgr_mem, storage_size, loop, &repo, NULL);
     if (!platform->mgr) goto fail;
@@ -734,7 +742,7 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
     if (dcu_config_get("EDGEC_TEST_CRASH_AFTER_UPGRADE_SWAP")) {
         edge_app_mgr_set_crash_after_upgrade_swap(platform->mgr, true);
     }
-    const char *tx_crash = dcu_config_get("EDGEC_TEST_CRASH_BEFORE_TX_COMMIT");
+    tx_crash = dcu_config_get("EDGEC_TEST_CRASH_BEFORE_TX_COMMIT");
     app_tx_set_crash_before_commit(tx_crash && tx_crash[0] && strcmp(tx_crash, "0") != 0);
 
     platform->grants_mem = calloc(1, app_grant_cache_storage_size());
@@ -753,14 +761,15 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
     };
     dcu_app_host_product_init(&platform->host);
 
-    const char *launcher = dcu_config_get("EDGEC_LAUNCHER");
-    const char *require = dcu_config_get("EDGEC_LAUNCHER_REQUIRE_ISOLATION");
-    app_host_runtime_config_t runtime_cfg = {
+    launcher = dcu_config_get("EDGEC_LAUNCHER");
+    require = dcu_config_get("EDGEC_LAUNCHER_REQUIRE_ISOLATION");
+    runtime_cfg = (app_host_runtime_config_t){
         .product = &platform->host.product,
         .grants = platform->grants,
         .app_host_path = config_or("EDGEC_APP_HOST_PATH", "/usr/libexec/edgeos/app-host"),
         .apps_root = platform->apps_dir,
         .launcher_socket = dcu_config_get("EDGEC_LAUNCHER_SOCKET"),
+        .launcher_ops = &edge_launcher_client_ops,
         .use_launcher = !(launcher && strcmp(launcher, "0") == 0),
         .require_isolation = !(require && strcmp(require, "0") == 0),
         .on_fault = on_app_fault,

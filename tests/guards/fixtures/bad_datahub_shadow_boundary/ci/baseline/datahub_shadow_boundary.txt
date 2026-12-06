@@ -1,5 +1,5 @@
 # Stale fixture entry: the call was removed but the ratchet was not shrunk.
-cmd/product/removed.c|datahub_read_shadow|1
+targets/product/removed.c|datahub_read_shadow|1
 # Count fixtures: one slot grew, one shrank.
-cmd/product/pinned.c|datahub_read_shadow|1
-cmd/product/shrunk.c|datahub_read_shadow|2
+targets/product/pinned.c|datahub_read_shadow|1
+targets/product/shrunk.c|datahub_read_shadow|2

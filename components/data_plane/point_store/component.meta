@@ -1,4 +1,4 @@
-name=edge_point_store
+name=point_store
 version=0.1.0
 maturity=incubating
 owner=@cautonwong

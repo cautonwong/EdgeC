@@ -29,6 +29,10 @@ static int fail(char *reason, size_t cap, const char *code) {
 
 static int iems_tag_map(void *ctx, uint32_t tag_id, uint32_t *dense) {
     (void)ctx;
+    uint32_t product_tag = 0;
+    if (iems_product_native_tag((uint16_t)IEMS_NATIVE_KIND_REGISTER, tag_id, &product_tag) == 0) {
+        tag_id = product_tag;
+    }
     int mapped = iems_tag_map_fn(tag_id, 0);
     if (mapped < 0) return -1;
     *dense = (uint32_t)mapped;
@@ -43,6 +47,7 @@ static int iems_tag_id_by_name(void *ctx, const char *name, uint32_t *id) {
 typedef struct {
     app_host_event_cb_t on_event;
     void *event_ctx;
+    uint32_t handle; /**< handle the app resolved; product points map back from their tag */
 } iems_sub_bridge_t;
 
 static void on_point_event(datahub_t *hub, const pipe_msg_t *msg, void *user_ctx) {
@@ -58,14 +63,7 @@ static void on_point_event(datahub_t *hub, const pipe_msg_t *msg, void *user_ctx
                          : (msg->quality == 2 ? APP_HOST_QUALITY_UNCERTAIN
                                               : APP_HOST_QUALITY_GOOD);
     sample.source_ts = msg->ts / 1000000ULL;
-    bridge->on_event(bridge->event_ctx, msg->tag_id, &sample);
-}
-
-static iems_sub_bridge_t *find_bridge(iems_app_host_ctx_t *ctx, int32_t sub_id) {
-    for (size_t i = 0; i < IEMS_MAX_POINT_SUBSCRIPTIONS; i++) {
-        if (ctx->bridge_ids[i] == sub_id) return (iems_sub_bridge_t *)ctx->bridge_ptrs[i];
-    }
-    return NULL;
+    bridge->on_event(bridge->event_ctx, bridge->handle, &sample);
 }
 
 static int iems_subscribe(void *ctx_v, uint32_t handle, app_host_event_cb_t on_event,
@@ -88,9 +86,16 @@ static int iems_subscribe(void *ctx_v, uint32_t handle, app_host_event_cb_t on_e
     if (!bridge) return fail(reason, reason_size, "denied_quota");
     bridge->on_event = on_event;
     bridge->event_ctx = event_ctx;
+    bridge->handle = handle;
+
+    uint32_t subscription_tag = handle;
+    uint32_t product_tag = 0;
+    if (iems_product_native_tag((uint16_t)IEMS_NATIVE_KIND_REGISTER, handle, &product_tag) == 0) {
+        subscription_tag = product_tag;
+    }
 
     datahub_sub_filter_t filter = {
-        .tag_id = handle,
+        .tag_id = subscription_tag,
         .tag_mask = 0,
         .domain_mask = 0,
         .device_id = 0,
@@ -206,6 +211,23 @@ void iems_app_host_product_init(iems_app_host_ctx_t *ctx) {
         if (!ctx->product_tags[i].name) continue;
         ctx->tag_array[ctx->tag_count].id = ctx->product_tags[i].id;
         ctx->tag_array[ctx->tag_count].name = ctx->product_tags[i].name;
+        ctx->tag_count++;
+    }
+    /* Profile points are addressed in app manifests by their full product
+     * name; the tag id is the profile native id the resolver returns. */
+    static const struct {
+        uint32_t id;
+        const char *name;
+    } kProductTags[] = {
+        {40001u, "product.iems.area.voltage.avg"},
+        {40002u, "product.iems.area.power.avg"},
+        {40003u, "product.iems.bms.soc.avg"},
+    };
+    for (size_t i = 0; i < sizeof(kProductTags) / sizeof(kProductTags[0]) &&
+                       ctx->tag_count < APP_HOST_MAX_TAGS;
+         i++) {
+        ctx->tag_array[ctx->tag_count].id = kProductTags[i].id;
+        ctx->tag_array[ctx->tag_count].name = kProductTags[i].name;
         ctx->tag_count++;
     }
     ctx->product = (app_host_product_ports_t){

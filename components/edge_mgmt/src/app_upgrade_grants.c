@@ -1,5 +1,7 @@
 #include "app_upgrade_grants.h"
 
+#include "edge_fs_sync.h"
+
 #include <cjson/cJSON.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -10,33 +12,6 @@
 
 static void set_reason(char *reason, size_t reason_cap, const char *text) {
     if (reason && reason_cap) snprintf(reason, reason_cap, "%s", text);
-}
-
-static int write_file_sync(const char *path, const void *data, size_t len) {
-    FILE *f = fopen(path, "wb");
-    if (!f) return -1;
-    size_t written = fwrite(data, 1, len, f);
-    int rc = fflush(f);
-    if (rc == 0) rc = fsync(fileno(f));
-    if (fclose(f) != 0) rc = -1;
-    return (written == len && rc == 0) ? 0 : -1;
-}
-
-static void fsync_parent(const char *path) {
-    char dir[512];
-    int n = snprintf(dir, sizeof(dir), "%s", path);
-    if (n < 0 || (size_t)n >= sizeof(dir)) return;
-    char *slash = strrchr(dir, '/');
-    if (slash) {
-        *slash = '\0';
-    } else {
-        snprintf(dir, sizeof(dir), ".");
-    }
-    int fd = open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd >= 0) {
-        (void)fsync(fd);
-        close(fd);
-    }
 }
 
 static void json_read_string(const cJSON *o, const char *key, char *out, size_t cap) {
@@ -72,7 +47,7 @@ void app_upgrade_markers_remove(const char *target) {
     unlink(pending);
     unlink(grants);
     unlink(done);
-    fsync_parent(pending);
+    edge_fs_fsync_parent(pending);
 }
 
 static cJSON *grant_json(const edge_app_grant_t *g) {
@@ -149,14 +124,14 @@ int app_upgrade_grants_write_snapshot(const char *target,
     }
     char path[288];
     app_upgrade_grants_path(target, path, sizeof(path));
-    int rc = write_file_sync(path, json, strlen(json));
+    int rc = edge_fs_write_file_sync(path, json, strlen(json));
     free(json);
     if (rc != 0) {
         unlink(path);
         set_reason(reason, reason_cap, "grant snapshot write failed");
         return -1;
     }
-    fsync_parent(path);
+    edge_fs_fsync_parent(path);
     return 0;
 }
 
@@ -164,11 +139,11 @@ int app_upgrade_grants_write_done(const char *target) {
     static const char body[] = "grants=done\n";
     char path[296];
     app_upgrade_grants_done_path(target, path, sizeof(path));
-    if (write_file_sync(path, body, sizeof(body) - 1) != 0) {
+    if (edge_fs_write_file_sync(path, body, sizeof(body) - 1) != 0) {
         unlink(path);
         return -1;
     }
-    fsync_parent(path);
+    edge_fs_fsync_parent(path);
     return 0;
 }
 

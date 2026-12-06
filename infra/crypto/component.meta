@@ -1,4 +1,4 @@
-name=edge_infra_security
+name=crypto
 version=0.1.0
 maturity=incubating
 owner=@cautonwong

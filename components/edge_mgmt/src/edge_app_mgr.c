@@ -18,10 +18,9 @@
 #include <cjson/cJSON.h>
 #include <stdarg.h>
 #include "edge_wasm_imports.h"
+#include "edge_fs_sync.h"
 #include <uv.h>
 
-static int _write_file_sync(const char *path, const void *data, size_t len);
-static void _fsync_parent(const char *path);
 static int _write_pending(const char *target, const char *new_version, char *reason,
                           size_t reason_cap);
 static void _remove_pending(const char *target);
@@ -326,7 +325,7 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
     if (wasm_data && wasm_len > 0) {
         char new_path[264];
         snprintf(new_path, sizeof(new_path), "%s.new", m.wasm_path);
-        if (_write_file_sync(new_path, wasm_data, wasm_len) != 0) {
+        if (edge_fs_write_file_sync(new_path, wasm_data, wasm_len) != 0) {
             if (strncmp(m.wasm_path, "/var/edgeos/apps", 16) == 0) {
                 snprintf(m.wasm_path, sizeof(m.wasm_path), "/tmp/edgeos/apps/%s/app.wasm", m.id);
                 snprintf(dir_path, sizeof(dir_path), "%s", m.wasm_path);
@@ -337,7 +336,7 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
                 }
                 snprintf(new_path, sizeof(new_path), "%s.new", m.wasm_path);
             }
-            if (_write_file_sync(new_path, wasm_data, wasm_len) != 0) {
+            if (edge_fs_write_file_sync(new_path, wasm_data, wasm_len) != 0) {
                 unlink(new_path);
                 if (reason) snprintf(reason, reason_cap, "wasm write failed: %.120s", m.wasm_path);
                 return -1;
@@ -353,7 +352,7 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
             if (reason) snprintf(reason, reason_cap, "wasm rename failed: %.120s", m.wasm_path);
             return -1;
         }
-        _fsync_parent(m.wasm_path);
+        edge_fs_fsync_parent(m.wasm_path);
     }
 
     /* Crash-injection point for the install consistency test: the package is
@@ -430,33 +429,6 @@ static int _version_compare(const char *oldv, const char *newv) {
     return 0;
 }
 
-static int _write_file_sync(const char *path, const void *data, size_t len) {
-    FILE *f = fopen(path, "wb");
-    if (!f) return -1;
-    size_t written = fwrite(data, 1, len, f);
-    int rc = fflush(f);
-    if (rc == 0) rc = fsync(fileno(f));
-    if (fclose(f) != 0) rc = -1;
-    return (written == len && rc == 0) ? 0 : -1;
-}
-
-static void _fsync_parent(const char *path) {
-    char dir[512];
-    int n = snprintf(dir, sizeof(dir), "%s", path);
-    if (n < 0 || (size_t)n >= sizeof(dir)) return;
-    char *slash = strrchr(dir, '/');
-    if (slash) {
-        *slash = '\0';
-    } else {
-        snprintf(dir, sizeof(dir), ".");
-    }
-    int fd = open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd >= 0) {
-        (void)fsync(fd);
-        close(fd);
-    }
-}
-
 /* 换包和 Registry 提交之间的崩溃标记。写在换包之前并 fsync，提交后删除；
  * 恢复时按 Registry 版本决定保留新包还是回滚旧包。 */
 static void _pending_path(const char *target, char *out, size_t cap) {
@@ -475,19 +447,19 @@ static int _write_pending(const char *target, const char *new_version, char *rea
         _set_reason(reason, reason_cap, "version too large for pending marker");
         return -1;
     }
-    if (_write_file_sync(pending, body, (size_t)n) != 0) {
+    if (edge_fs_write_file_sync(pending, body, (size_t)n) != 0) {
         unlink(pending);
         _set_reason(reason, reason_cap, "pending marker write failed");
         return -1;
     }
-    _fsync_parent(pending);
+    edge_fs_fsync_parent(pending);
     return 0;
 }
 
 static void _remove_pending(const char *target) {
     char pending[272];
     _pending_path(target, pending, sizeof(pending));
-    if (unlink(pending) == 0) _fsync_parent(pending);
+    if (unlink(pending) == 0) edge_fs_fsync_parent(pending);
 }
 
 static int _read_pending_version(const char *pending, char *out, size_t cap) {
@@ -523,7 +495,7 @@ static bool _restore_package(const char *wasm_path) {
 static int _swap_package(const char *target, const char *new_path, const char *prev_path,
                          const void *wasm_data, size_t wasm_len,
                          char *reason, size_t reason_cap) {
-    if (_write_file_sync(new_path, wasm_data, wasm_len) != 0) {
+    if (edge_fs_write_file_sync(new_path, wasm_data, wasm_len) != 0) {
         unlink(new_path);
         _set_reason(reason, reason_cap, "package write failed");
         return -1;
@@ -543,7 +515,7 @@ static int _swap_package(const char *target, const char *new_path, const char *p
         _set_reason(reason, reason_cap, "package swap failed");
         return -1;
     }
-    _fsync_parent(target);
+    edge_fs_fsync_parent(target);
     return 0;
 }
 

@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -16,6 +17,20 @@ typedef struct {
     int fd;
     adc_bus_port_t bus;
 } adc_thread_ctx_t;
+
+/* ADC 样本在采集线程内直接交给 DSP：算 RMS 后把 2002 标量发布到 DataHub。
+ * 无 fd / 裸指针跨 stream ring，也不需要 dsp_processor REF 管道。 */
+static int _iems_adc_samples(void *ctx, uint32_t tag_id, const float *data, size_t count) {
+    datahub_t *hub = (datahub_t *)ctx;
+    if (!hub || tag_id != IEMS_TAG_ADC_RAW_DATA || !data || count == 0) return -1;
+    double sum_sq = 0.0;
+    for (size_t i = 0; i < count; i++) {
+        sum_sq += (double)data[i] * (double)data[i];
+    }
+    pipe_msg_t out;
+    pipe_msg_init_scalar(&out, IEMS_TAG_ADC_VOLTAGE_RMS, sqrt(sum_sq / (double)count), uv_hrtime());
+    return datahub_publish(hub, &out);
+}
 
 volatile bool g_adc_running = false;
 
@@ -49,6 +64,7 @@ static void _try_connect_internal_buses(uv_timer_t *handle) {
                 adc_thread_ctx_t *ctx = malloc(sizeof(adc_thread_ctx_t));
                 ctx->fd = fd;
                 ctx->bus = adc_datahub_port(ibus->hub);
+                ctx->bus.samples = _iems_adc_samples;
                 g_adc_running = true;
                 uv_thread_create(&ibus->tid, _adc_thread_entry, ctx);
                 ibus->thread_started = true;

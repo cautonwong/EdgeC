@@ -1,8 +1,4 @@
 # Shrink-only violation ledger (#411). Regenerate with --update-baseline.
 # Format: <path>|<RULE_ID>|<scope>[|<owning-issue>]
-# This file may only shrink. Removing an entry is done by fixing the code.
-components/data_plane/point_store/src/point_store.c|DIRECT_RESOURCE|open|W2-01b
-components/edge_core/src/edge_cpu_affinity.c|DIRECT_RESOURCE|open|W2-01b
-components/edge_core/src/shmring.c|DIRECT_RESOURCE|open|W2-01b
-components/edge_mgmt/src/app_upgrade_grants.c|DIRECT_RESOURCE|open|W2-01b
-components/edge_mgmt/src/edge_app_mgr.c|DIRECT_RESOURCE|open|W2-01b
+# The five W2-01b direct open() sites moved to infra (point_store persistence,
+# CPU affinity, event FIFO, fs-sync helpers); the ledger is empty.
