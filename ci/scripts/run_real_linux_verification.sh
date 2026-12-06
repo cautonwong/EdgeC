@@ -33,6 +33,19 @@ if grep -qi microsoft /proc/version 2>/dev/null; then
 fi
 
 cd "$ROOT_DIR" || exit 2
+# ci.yml exports the vendored libs before every test step; without this the
+# tests and the privileged sudo step (which expands $LD_LIBRARY_PATH under
+# `set -u`) fail on a real host.
+case "$(uname -m)" in
+    x86_64) LOCAL_LIB="$ROOT_DIR/.local/linux-x86_64/lib" ;;
+    aarch64) LOCAL_LIB="$ROOT_DIR/.local/linux-aarch64/lib" ;;
+    *) LOCAL_LIB="" ;;
+esac
+if [ -n "$LOCAL_LIB" ] && [ -d "$LOCAL_LIB" ]; then
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$LOCAL_LIB"
+else
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+fi
 SUMMARY="$LOG_DIR/summary.txt"
 : >"$SUMMARY"
 FAIL=0
@@ -59,7 +72,7 @@ note "LAYOUT: builds at $ROOT_DIR/build-real-linux-{cov,asan,ubsan,tsan} (CI-rel
 # TSAN needs the documented ASLR entropy; Ubuntu runners allow sudo.
 if [ -e /proc/sys/vm/mmap_rnd_bits ]; then
     if ! sudo -n sysctl -w vm.mmap_rnd_bits=28 >"$LOG_DIR/tsan-sysctl.log" 2>&1; then
-        sudo -n sysctl -w vm.mmap_rnd_bits=28 >>"$LOG_DIR/tsan-sysctl.log" 2>&1
+        sudo sysctl -w vm.mmap_rnd_bits=28 >>"$LOG_DIR/tsan-sysctl.log" 2>&1
     fi
     mark tsan_sysctl $?
     note "tsan_mmap_rnd_bits=$(cat /proc/sys/vm/mmap_rnd_bits 2>/dev/null || echo unknown)"
@@ -135,9 +148,11 @@ fi
 FORMAL_STRICT=1 BASE_REF="$BASE_REF" FORMAL_OUT_DIR="$LOG_DIR/formal-arch" \
     ./ci/scripts/run_arch_gates.sh "$COV" "$BASE_REF" >"$LOG_DIR/arch_gates.log" 2>&1
 mark arch_gates $?
-./ci/scripts/check_formal.sh --strict >"$LOG_DIR/formal_strict.log" 2>&1
+FORMAL_OUT_DIR="$LOG_DIR/formal" ./ci/scripts/check_formal.sh --strict \
+    >"$LOG_DIR/formal_strict.log" 2>&1
 mark formal_strict $?
-./ci/scripts/check_formal_negative.sh --strict >"$LOG_DIR/formal_negative.log" 2>&1
+FORMAL_OUT_DIR="$LOG_DIR/formal-negative" ./ci/scripts/check_formal_negative.sh --strict \
+    >"$LOG_DIR/formal_negative.log" 2>&1
 mark formal_negative $?
 python3 ci/scripts/run_guard_selftest.py >"$LOG_DIR/guard_selftest.log" 2>&1
 mark guard_selftest $?
