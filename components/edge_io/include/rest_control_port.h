@@ -16,6 +16,14 @@
 typedef struct {
     void *ctx;
 
+    /**
+     * Owner for devices_json/points_latest_json, whose inventory or point
+     * store may outlive or have a different owner than the app platform.
+     * NULL falls back to ctx, so a product with a single context object
+     * (IEMS) needs no second owner.
+     */
+    void *inventory_ctx;
+
     /** Malloc'd JSON array of installed apps; caller frees. */
     char *(*apps_json)(void *ctx);
 
