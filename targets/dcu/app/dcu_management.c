@@ -20,13 +20,9 @@
 #include "rest_uds_server.h"
 #include "config_load.h"
 
-typedef struct {
-    dcu_node_t *node;
-} dcu_mgmt_ctx_t;
-
 static char *dcu_devices_json(void *ctx) {
-    dcu_mgmt_ctx_t *self = (dcu_mgmt_ctx_t *)ctx;
-    dcu_inventory_t *inv = self && self->node ? dcu_node_get_inventory(self->node) : NULL;
+    dcu_node_t *node = (dcu_node_t *)ctx;
+    dcu_inventory_t *inv = node ? dcu_node_get_inventory(node) : NULL;
     cJSON *array = cJSON_CreateArray();
     if (!array) return NULL;
     if (inv) {
@@ -47,8 +43,8 @@ static char *dcu_devices_json(void *ctx) {
 }
 
 static char *dcu_points_latest_json(void *ctx, const char *handles_csv) {
-    dcu_mgmt_ctx_t *self = (dcu_mgmt_ctx_t *)ctx;
-    point_store_t *store = self && self->node ? dcu_node_get_point_store(self->node) : NULL;
+    dcu_node_t *node = (dcu_node_t *)ctx;
+    point_store_t *store = node ? dcu_node_get_point_store(node) : NULL;
     if (!store || !handles_csv) return NULL;
     cJSON *root = cJSON_CreateObject();
     if (!root) return NULL;
@@ -109,10 +105,10 @@ static char *dcu_apps_json(void *ctx) {
 
 static void dcu_management_port_init(void *port_ptr, dcu_node_t *node) {
     rest_control_port_t *port = (rest_control_port_t *)port_ptr;
-    static dcu_mgmt_ctx_t ctx;
-    ctx.node = node;
     memset(port, 0, sizeof(*port));
-    port->ctx = &ctx;
+    /* Inventory and point-store readers get their own owner; the app platform
+     * later sets ctx to itself and must not clobber this slot. */
+    port->inventory_ctx = node;
     port->apps_json = dcu_apps_json;
     port->devices_json = dcu_devices_json;
     port->points_latest_json = dcu_points_latest_json;
@@ -131,12 +127,8 @@ int dcu_management_boot(uv_loop_t *loop, service_t *svc, dcu_node_t *node,
     static rest_control_port_t port;
     dcu_management_port_init(&port, node);
     if (platform) {
-        /* App-platform callbacks; inventory/point-store reads stay DCU-local. */
-        char *(*devices_json)(void *) = port.devices_json;
-        char *(*points_latest_json)(void *, const char *) = port.points_latest_json;
+        /* App-platform callbacks; inventory/point-store reads keep inventory_ctx. */
         dcu_app_platform_fill_port(platform, &port);
-        port.devices_json = devices_json;
-        port.points_latest_json = points_latest_json;
     }
     service_set_control_port(svc, &port);
     g_server = dcu_management_start(loop, svc);

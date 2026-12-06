@@ -1,6 +1,6 @@
 add_executable(edgeos-pack main.c)
 
-target_link_libraries(edgeos-pack PRIVATE edge_mgmt OpenSSL::Crypto)
+target_link_libraries(edgeos-pack PRIVATE edge_mgmt edge_infra_security OpenSSL::Crypto)
 
 install(TARGETS edgeos-pack
         DESTINATION bin

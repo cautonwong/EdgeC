@@ -12,6 +12,8 @@
 
 #include "edgeos/edge_eapp.h"
 
+#include "edge_crypto_openssl.h"
+
 static const char *kManifest =
     "{\"abi\":1,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
     "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
@@ -217,6 +219,19 @@ static void test_truncated_signature(void **state) {
     assert_string_equal(reason, "truncated");
 }
 
+static void test_truncated_prefix(void **state) {
+    (void)state;
+    uint8_t pub[32];
+    uint8_t prefix[EDGE_EAPP_MAGIC_LEN + EDGE_EAPP_KEY_ID_LEN];
+    public_key_from_seed(kSeedA, pub);
+    memset(prefix, 0, sizeof(prefix));
+
+    edge_eapp_package_t out;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    assert_int_equal(validate_with(prefix, sizeof(prefix), pub, &out, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "truncated");
+}
+
 static void test_bad_signature_len(void **state) {
     (void)state;
     uint8_t pub[32];
@@ -335,6 +350,7 @@ static void test_bad_args(void **state) {
 }
 
 int main(void) {
+    assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_valid_package),
         cmocka_unit_test(test_tampered_wasm),
@@ -342,6 +358,7 @@ int main(void) {
         cmocka_unit_test(test_swapped_key_id_is_a_bad_signature),
         cmocka_unit_test(test_bad_magic),
         cmocka_unit_test(test_truncated_signature),
+        cmocka_unit_test(test_truncated_prefix),
         cmocka_unit_test(test_bad_signature_len),
         cmocka_unit_test(test_trailing_data),
         cmocka_unit_test(test_manifest_too_large),

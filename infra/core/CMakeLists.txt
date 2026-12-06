@@ -8,17 +8,6 @@ set(INFRA_SOURCES
     ../storage/edge_infra_storage/edge_telemetry_store.c
     ../storage/edge_infra_storage/timeseries_compressor.c
     ../dds_shm/bus_dds/dds_topology_monitor.c
-    npu/npu_hal.c
-    npu/npu_ascend_acl.c
-    npu/npu_rockchip_rknn.c
-    npu/npu_horizon_bpu.c
-    npu/npu_nvidia_trt.c
-    npu/npu_ti_sitara.c
-    npu/dma_buf_pool.c
-    npu/npu_self_healing.c
-    npu/npu_pmu.c
-    npu/npu_enclave.c
-    npu/npu_power_manager.c
     src/edge_bus_resilience.c
     src/edge_loop_drain.c
 )

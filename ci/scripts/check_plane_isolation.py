@@ -77,7 +77,6 @@ MODULE_ALLOWED = {
     "edge_north": {"edge_io", "edge_core"},
     "edge_api": {"edge_io"},
     "edge_session": {"edge_io"},
-    "edge_ai": {"edge_stream"},
     "edge_power": {"edge_runtime"},
     "edge_mcp": set(),
     "edge_bootstrap": {"edge_core", "edge_infra", "edge_infra_security", "edge_stream", "edge_io", "edge_mcp", "edge_mgmt", "edge_north"},

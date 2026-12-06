@@ -55,9 +55,6 @@ static void test_composition_root_lifecycle(void **state) {
     (void)state;
 
     edge_composition_config_t cfg = {.product_name = "IEMS-ESS-Container",
-                                     .memory_pool_buffer_size = 2048,
-                                     .memory_pool_capacity = 8,
-                                     .enable_dma_buf = true,
                                      .enable_anti_corruption = true};
 
     edge_composition_container_t *root = NULL;
@@ -72,7 +69,6 @@ static void test_composition_root_lifecycle(void **state) {
     assert_non_null(ports.reader.read_tag);
     assert_non_null(ports.writer.write_tag);
     assert_non_null(ports.clock.now_us);
-    assert_non_null(ports.memory.acquire_buffer);
     assert_non_null(ports.logger.log_msg);
 
     edge_composition_metrics_t metrics;
@@ -103,9 +99,6 @@ static void test_composition_root_dependency_injection(void **state) {
                      0);
 
     edge_composition_config_t cfg = {.product_name = "DCU-Smart-Grid-Terminal",
-                                     .memory_pool_buffer_size = 1024,
-                                     .memory_pool_capacity = 4,
-                                     .enable_dma_buf = true,
                                      .enable_anti_corruption = false,
                                      .latest_value = &lv.port};
 
@@ -135,9 +128,6 @@ static void test_composition_root_zero_allocation_memory_port(void **state) {
     (void)state;
 
     edge_composition_config_t cfg = {.product_name = "SmartBox-Gateway",
-                                     .memory_pool_buffer_size = 4096,
-                                     .memory_pool_capacity = 4,
-                                     .enable_dma_buf = true,
                                      .enable_anti_corruption = false};
 
     edge_composition_container_t *root = NULL;
@@ -146,16 +136,11 @@ static void test_composition_root_zero_allocation_memory_port(void **state) {
     edge_consumer_ports_t ports;
     assert_int_equal(edge_composition_root_get_ports(root, &ports), 0);
 
-    void *buf_ptr = NULL;
-    int buf_fd = -1;
-    assert_int_equal(ports.memory.acquire_buffer(ports.memory.ctx, 4096, &buf_ptr, &buf_fd), 0);
-    assert_non_null(buf_ptr);
+    /* The DMA-BUF pool was excised with the NPU/AI ghosts; callers must observe
+     * the memory port as absent rather than a dangling adapter. */
+    assert_null(ports.memory.acquire_buffer);
+    assert_null(ports.memory.release_buffer);
 
-    /* Write data without dynamic malloc */
-    memset(buf_ptr, 0x5A, 4096);
-    assert_int_equal(((uint8_t *)buf_ptr)[0], 0x5A);
-
-    assert_int_equal(ports.memory.release_buffer(ports.memory.ctx, buf_ptr), 0);
     assert_int_equal(edge_composition_root_destroy(root), 0);
 }
 

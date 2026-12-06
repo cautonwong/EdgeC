@@ -472,6 +472,141 @@ static void test_wal_replay_and_torn_tail(void **state) {
     rmdir(dir);
 }
 
+static void test_point_store_wal_epoch_crash_window(void **state) {
+    (void)state;
+    char dir[] = "/tmp/edge_point_store_epoch_XXXXXX";
+    char snap[512];
+    char wal[512];
+    char bad[512];
+
+    assert_non_null(mkdtemp(dir));
+    snprintf(snap, sizeof(snap), "%s/snapshot.bin", dir);
+    snprintf(wal, sizeof(wal), "%s/wal.bin", dir);
+    snprintf(bad, sizeof(bad), "%s/wal.bad", dir);
+
+    point_slot_t value;
+    point_slot_t out;
+    bool stale = false;
+
+    /* (1) Snapshot epoch 1 must win over the pre-snapshot epoch-0 WAL frame.
+     * The WAL is deliberately NOT truncated: this is the crash window. */
+    make_value(&value, 10.0);
+    assert_int_equal(point_store_write(&g_store, 0, &value), 0);
+    assert_int_equal(point_store_wal_append(&g_store, wal, 0), 0); /* epoch 0 */
+    make_value(&value, 20.0);
+    assert_int_equal(point_store_write(&g_store, 0, &value), 0);
+    assert_int_equal(point_store_save_snapshot(&g_store, snap), 0); /* epoch 1 */
+
+    point_store_t recovered;
+    point_slot_t recovered_slots[TEST_TOTAL];
+    assert_int_equal(point_store_init(&recovered, recovered_slots, TEST_PRODUCT_CAP, TEST_APP_CAP,
+                                      NULL, NULL),
+                     0);
+    assert_int_equal(point_store_load_snapshot(&recovered, snap), 0);
+    assert_int_equal(point_store_wal_replay(&recovered, wal), 0); /* stale frame skipped */
+    assert_int_equal(point_store_read(&recovered, 0, &out, &stale), 0);
+    assert_true(out.val.f64 == 20.0);
+
+    /* (2) A frame appended after the snapshot (epoch 1) must still apply. */
+    make_value(&value, 30.0);
+    assert_int_equal(point_store_write(&g_store, 0, &value), 0);
+    assert_int_equal(point_store_wal_append(&g_store, wal, 0), 0); /* epoch 1 */
+
+    point_store_t recovered2;
+    point_slot_t recovered2_slots[TEST_TOTAL];
+    assert_int_equal(point_store_init(&recovered2, recovered2_slots, TEST_PRODUCT_CAP,
+                                      TEST_APP_CAP, NULL, NULL),
+                     0);
+    assert_int_equal(point_store_load_snapshot(&recovered2, snap), 0);
+    assert_int_equal(point_store_wal_replay(&recovered2, wal), 1);
+    assert_int_equal(point_store_read(&recovered2, 0, &out, &stale), 0);
+    assert_true(out.val.f64 == 30.0);
+
+    /* (3) CRC covers the epoch: flipping an epoch byte is a checksum mismatch. */
+    uint8_t file_buf[4096];
+    ssize_t file_len = read_file(wal, file_buf, sizeof(file_buf));
+    assert_true(file_len > 16); /* one 16-byte WAL header */
+    file_buf[8] ^= 0xFFu; /* first frame's epoch, little-endian byte 0 */
+    assert_int_equal(write_file(bad, file_buf, (size_t)file_len), 0);
+
+    point_store_t bad_store;
+    point_slot_t bad_slots[TEST_TOTAL];
+    assert_int_equal(point_store_init(&bad_store, bad_slots, TEST_PRODUCT_CAP, TEST_APP_CAP, NULL,
+                                      NULL),
+                     0);
+    assert_int_equal(point_store_wal_replay(&bad_store, bad), -EINVAL);
+
+    unlink(snap);
+    unlink(wal);
+    unlink(bad);
+    rmdir(dir);
+}
+
+typedef struct {
+    const char *wal_path;
+    int attempts;
+    int successes;
+} wal_retry_ctx_t;
+
+/* Mirrors the IEMS drain handler: a failed WAL append re-queues the handle so
+ * the next drain retries instead of silently dropping the update. */
+static void wal_retry_handler(void *ctx_v, uint32_t handle, const point_slot_t *slot) {
+    (void)slot;
+    wal_retry_ctx_t *ctx = (wal_retry_ctx_t *)ctx_v;
+
+    ctx->attempts++;
+    if (ctx->attempts == 1) {
+        assert_int_not_equal(point_store_wal_append(&g_store, "/nonexistent-edgec/wal", handle), 0);
+        point_store_mark_dirty(&g_store, handle);
+    } else {
+        assert_int_equal(point_store_wal_append(&g_store, ctx->wal_path, handle), 0);
+        ctx->successes++;
+    }
+}
+
+static void test_wal_append_failure_requeues_dirty(void **state) {
+    (void)state;
+    char dir[] = "/tmp/edge_point_store_retry_XXXXXX";
+    char wal[512];
+
+    assert_non_null(mkdtemp(dir));
+    snprintf(wal, sizeof(wal), "%s/wal.bin", dir);
+
+    wal_retry_ctx_t ctx = {.wal_path = wal, .attempts = 0, .successes = 0};
+    int token = point_store_subscribe(&g_store, wal_retry_handler, &ctx);
+    assert_true(token >= 0);
+
+    point_slot_t value;
+    make_value(&value, 77.0);
+    assert_int_equal(point_store_write(&g_store, 5, &value), 0);
+
+    /* First drain: the append fails and the handler re-queues the handle. */
+    assert_int_equal(point_store_drain_dirty(&g_store), 1);
+    assert_int_equal(ctx.attempts, 1);
+    assert_int_equal(ctx.successes, 0);
+
+    /* Second drain: the retried append succeeds. */
+    assert_int_equal(point_store_drain_dirty(&g_store), 1);
+    assert_int_equal(ctx.attempts, 2);
+    assert_int_equal(ctx.successes, 1);
+
+    /* The retried frame reached the WAL and replays cleanly. */
+    point_store_t replayed;
+    point_slot_t replayed_slots[TEST_TOTAL];
+    assert_int_equal(point_store_init(&replayed, replayed_slots, TEST_PRODUCT_CAP, TEST_APP_CAP,
+                                      NULL, NULL),
+                     0);
+    assert_int_equal(point_store_wal_replay(&replayed, wal), 1);
+    point_slot_t out;
+    bool stale = false;
+    assert_int_equal(point_store_read(&replayed, 5, &out, &stale), 0);
+    assert_true(out.val.f64 == 77.0);
+
+    point_store_unsubscribe(&g_store, token);
+    unlink(wal);
+    rmdir(dir);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup(test_layout, setup_store),
@@ -485,6 +620,8 @@ int main(void) {
         cmocka_unit_test_setup(test_reentrant_subscribe, setup_store),
         cmocka_unit_test_setup(test_snapshot_roundtrip_and_corruption, setup_store),
         cmocka_unit_test_setup(test_wal_replay_and_torn_tail, setup_store),
+        cmocka_unit_test_setup(test_point_store_wal_epoch_crash_window, setup_store),
+        cmocka_unit_test_setup(test_wal_append_failure_requeues_dirty, setup_store),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -12,6 +12,7 @@
 #include <uv.h>
 
 #include "app_repo_sqlite.h"
+#include "edge_crypto_openssl.h"
 #include "edgeos/edge_backup.h"
 #include "sqlite_service.h"
 
@@ -120,6 +121,7 @@ static void test_backup_round_trip(void **state) {
 }
 
 int main(void) {
+    assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_backup_round_trip),
     };

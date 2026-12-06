@@ -2,8 +2,8 @@
 
 iems 与 DCU 的形状不同:iems 自己是 Modbus 主站,南向总线 0 挂
 `/tmp/vbus0.sock`(cmd/iems/iems_driver_adapter.c:265-291)。所以台架在这条
-总线上当**从站**,iems 来读;断言面是 iems 自己的 REST
-(`EDGE_REST_PORT` → components/edge_io/src/rest_server.c:492-508)。
+总线上当**从站**,iems 来读;断言面是产品管理 UDS 前面的真实 edge-webd
+(`EDGE_UDS_SOCK` + `--listen 127.0.0.1:${PORT}`,canonical `{"data":...}` 信封)。
 """
 import json
 import os
@@ -89,16 +89,88 @@ def bus_seen() -> dict:
         return {"requests": 0, "first_request_hex": None}
 
 
-def rest(port: int, path: str, timeout: float = 3.0) -> dict:
-    import urllib.error
+# edge-webd 会话：按端口登录一次，后续请求带 session cookie；写请求再加 CSRF。
+# 产品只认本地 UDS，测试面是 edge-webd 的 HTTP 契约（canonical envelope {"data":...}）。
+_HTTP = {}
+
+
+def _login(port: int):
+    import http.cookiejar
+    import json
     import urllib.request
 
-    url = f"http://127.0.0.1:{port}{path}"
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    payload = json.dumps(
+        {"username": "operator", "password": "Operator-Pass-2026"}
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/v1/auth/login",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with opener.open(request, timeout=5.0) as response:
+        body = json.loads(response.read().decode("utf-8") or "{}")
+    csrf = ((body.get("data") or {}).get("user") or {}).get("csrfToken") or ""
+    if not csrf:
+        raise OSError("edge-webd login returned no CSRF token")
+    _HTTP[port] = (opener, csrf)
+    return _HTTP[port]
+
+
+def _get(port: int, path: str, timeout: float, auth: bool):
+    import json
+    import urllib.request
+
+    opener, csrf = _login(port) if auth else (
+        urllib.request.build_opener(), "")
+    headers = {"Accept": "application/json"}
+    if csrf:
+        headers["X-CSRF-Token"] = csrf
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        headers=headers,
+        method="GET",
+    )
+    with opener.open(request, timeout=timeout) as response:
+        body = json.loads(response.read().decode("utf-8") or "{}")
+    # canonical envelope: errors normally raise HTTPError, success is {"data": ...}
+    return body.get("data", body) if isinstance(body, dict) else body
+
+
+# 产品 point_store 的 handle 是 dense 槽位,不是 tag_id
+# (targets/iems/app/points/iems_point_model.c: tag 1001..1004 -> dense 0..3)。
+# 旧 /api/v1/data/latest/<tag> 由产品自己做这层映射；webd 只暴露批量点位接口，
+# 所以测试客户端保留同一映射，断言仍按 tag_id 表述。
+def _handle_of(tag: str) -> int:
+    dense = {"1001": "0", "1002": "1", "1003": "2", "1004": "3"}
+    return int(dense.get(tag, tag))
+
+
+def rest(port: int, path: str, timeout: float = 3.0) -> dict:
+    import urllib.error
+
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8") or "{}")
+        if path.startswith("/api/v1/data/latest/"):
+            tag = path.rsplit("/", 1)[1]
+            data = _get(port, f"/api/v1/points/latest?handles={_handle_of(tag)}", timeout, True)
+            items = (data or {}).get("items") or []
+            if not items or not items[0].get("found"):
+                return {"error": "not_found"}
+            item = items[0]
+            # 旧观察面是 {tag_id,value,ts}; 值/时间戳来自真实 point_store 槽位。
+            return {
+                "tag_id": int(tag),
+                "value": item.get("value"),
+                "ts": item.get("server_ts_ns"),
+            }
+        if path.startswith("/api/v1/system/health"):
+            return _get(port, "/api/v1/health", timeout, False)
+        return _get(port, path, timeout, True)
     except urllib.error.HTTPError as exc:
-        return {"http_status": exc.code, "body": exc.read().decode("utf-8", "replace")}
+        body = exc.read().decode("utf-8", "replace")
+        return {"http_status": exc.code, "body": body}
     except OSError as exc:  # URLError/超时/ConnectionReset 都是它的子类
         # ConnectionReset(产品刚起、监听还没完全就绪)也要能重试,不能炸穿等待循环
         return {"error": str(exc)}

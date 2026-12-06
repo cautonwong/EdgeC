@@ -262,7 +262,6 @@ target_link_libraries(test_driver_registry_dcu PRIVATE
     edge_stream
     edge_core
     edge_codec
-    edge_ai
     edge_runtime
     -Wl,--end-group
     edge_common_interface
@@ -283,7 +282,6 @@ target_link_libraries(test_dcu_power_quality PRIVATE
     edge_io
     edge_stream
     edge_core
-    edge_ai
     edge_runtime
     dcu_app_lib
     edge_domain_dcu_grid

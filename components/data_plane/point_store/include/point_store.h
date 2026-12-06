@@ -35,6 +35,10 @@ typedef struct {
     void *handler_ctx[POINT_STORE_MAX_SUBSCRIBERS];
     uint32_t handler_count;
     uint32_t handler_lock;
+    /* Monotonic persistence generation: WAL frames older than this snapshot
+     * epoch are skipped on replay. Snapshot saves and WAL appends may run on
+     * different threads, so access it through the PS_ATOMIC_* macros. */
+    uint64_t persist_epoch;
 } point_store_t;
 
 /* Returns 0 or -errno. product_cap/app_cap beyond the reserved maxima are
@@ -59,10 +63,16 @@ bool point_store_is_stale(const point_slot_t *slot, uint64_t now_ns);
 int point_store_subscribe(point_store_t *st, point_store_handler_fn handler, void *ctx);
 int point_store_unsubscribe(point_store_t *st, int token);
 int point_store_drain_dirty(point_store_t *st);
+/* Re-queue a handle for the next drain (e.g. after a failed WAL append). */
+void point_store_mark_dirty(point_store_t *st, uint32_t handle);
 
 /* Persistence of committed point_slot_t records. Snapshots are written to a
- * temporary file, fsync'ed, then renamed. WAL frames are CRC32-framed; replay
- * tolerates a truncated tail left by a crash and rejects a checksum mismatch. */
+ * temporary file, fsync'ed, then renamed and carry a monotonic epoch; WAL
+ * frames carry the epoch they were appended under. Frame CRC32 covers both the
+ * epoch and the record. Replay tolerates a truncated tail left by a crash,
+ * rejects a checksum mismatch, and skips valid frames older than the loaded
+ * snapshot epoch so a crash between snapshot and WAL truncate cannot overwrite
+ * a newer snapshot value. */
 int point_store_save_snapshot(point_store_t *st, const char *path);
 int point_store_load_snapshot(point_store_t *st, const char *path);
 int point_store_wal_append(point_store_t *st, const char *path, uint32_t handle);

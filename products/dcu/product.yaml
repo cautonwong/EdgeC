@@ -13,7 +13,6 @@ components:
   - edge_app_host
   - edge_bootstrap
   - edge_core
-  - edge_ai
   - edge_api
   - edge_infra
   - edge_infra_security

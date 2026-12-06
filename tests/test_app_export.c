@@ -16,6 +16,7 @@
 #include "app_repo_sqlite.h"
 #include "crypto_backend_test_support.h"
 #include "edge_authz_sqlite.h"
+#include "edge_crypto_openssl.h"
 #include "edge_digest.h"
 #include "edge_secret_sqlite.h"
 #include "edgeos/edge_app_export.h"
@@ -129,7 +130,8 @@ static void test_export_archive(void **state) {
     edge_secret_store_t secrets =
         edge_secret_sqlite(db, test_device_key_path, NULL, &secrets_storage);
     test_crypto_register_openssl_gcm();
-    char key_path[64];
+    /* The archive hashes its members through the crypto port. */
+    assert_int_equal(edge_crypto_openssl_register(), 0);    char key_path[64];
     assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);
     assert_int_equal(edge_secret_set(&secrets, "export-app", "token", "SECRET-MARKER-42", 16,
                                      reason, sizeof(reason)),

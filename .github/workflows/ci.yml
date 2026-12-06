@@ -13,6 +13,10 @@ permissions:
   pull-requests: write
   issues: write
 
+# The complete non-WSL real-Linux window (coverage + ASan + strict UBSan +
+# TSan + privileged launcher + arch/formal/guard gates) runs as one command:
+#   ./ci/scripts/run_real_linux_verification.sh
+
 jobs:
   # ==========================================
   # Job 1: Build & Unit Test (Matrix with ASan/TSan)

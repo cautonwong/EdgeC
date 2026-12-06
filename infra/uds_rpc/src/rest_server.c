@@ -57,7 +57,7 @@ static const rest_control_port_t *rest_port(service_t *svc) {
 static char *handle_devices_get(service_t *svc) {
     const rest_control_port_t *port = rest_port(svc);
     if (!port || !port->devices_json) return strdup("{\"status\":\"error\",\"reason\":\"inventory_unavailable\"}");
-    char *json = port->devices_json(port->ctx);
+    char *json = port->devices_json(port->inventory_ctx ? port->inventory_ctx : port->ctx);
     return json ? json : strdup("[]");
 }
 
@@ -92,7 +92,8 @@ static char *handle_points_latest(service_t *svc, const char *query) {
         free(handles);
         return strdup("{\"status\":\"error\",\"reason\":\"missing_handles\"}");
     }
-    char *json = port->points_latest_json(port->ctx, handles);
+    char *json = port->points_latest_json(port->inventory_ctx ? port->inventory_ctx : port->ctx,
+                                          handles);
     free(handles);
     return json ? json : strdup("{\"status\":\"error\",\"reason\":\"point_store_unavailable\"}");
 }

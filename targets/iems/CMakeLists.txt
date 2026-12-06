@@ -139,7 +139,6 @@ target_link_libraries(iems_app_lib PUBLIC
     edge_stream
     edge_infra
     edge_infra_security
-    edge_ai
     edge_runtime
     edge_mgmt
     edge_app_host_runtime
@@ -163,7 +162,6 @@ target_link_libraries(iems PRIVATE
     edge_rest_api
     edge_north
     edge_stream
-    edge_ai
     edge_runtime
     edge_core
     edge_codec
@@ -189,7 +187,6 @@ target_link_libraries(iems-cli PRIVATE
     edge_rest_api
     edge_north
     edge_stream
-    edge_ai
     edge_runtime
     edge_core
     edge_codec

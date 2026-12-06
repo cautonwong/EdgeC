@@ -33,7 +33,7 @@ endif()
 macro(add_edge_test TEST_NAME)
     add_executable(${TEST_NAME} ${ARGN})
     if(NOT DEFINED TEST_DEPS)
-        set(TEST_DEPS edge_ai edge_runtime)
+        set(TEST_DEPS edge_runtime)
     endif()
     set(EDGE_TEST_GROUP "")
     foreach(dep

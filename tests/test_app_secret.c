@@ -287,6 +287,47 @@ static void test_store_failure_maps_to_store(void **state) {
                      EDGE_SECRET_STORE);
 }
 
+static int _mem_put_fail(void *ctx, const char *app_id, const char *name, const void *value,
+                         size_t len) {
+    (void)ctx;
+    (void)app_id;
+    (void)name;
+    (void)value;
+    (void)len;
+    return -1;
+}
+
+/* Result-code mapping is part of the frozen contract and every enum arm plus
+ * the two distinct EDGE_SECRET_INVALID/EDGE_SECRET_STORE fail paths (missing
+ * port; get/count succeed but put fails) must be exercised. */
+static void test_secret_result_codes_and_put_failure(void **state) {
+    (void)state;
+    assert_string_equal(edge_secret_result_code(EDGE_SECRET_OK), "ok");
+    assert_string_equal(edge_secret_result_code(EDGE_SECRET_INVALID), "invalid");
+    assert_string_equal(edge_secret_result_code(EDGE_SECRET_TOO_LARGE), "too_large");
+    assert_string_equal(edge_secret_result_code(EDGE_SECRET_LIMIT), "limit");
+    assert_string_equal(edge_secret_result_code(EDGE_SECRET_STORE), "store_error");
+    assert_string_equal(edge_secret_result_code((edge_secret_result_t)99), "store_error");
+
+    char reason[32];
+    const unsigned char value[] = {0x42};
+    /* Missing port -> EDGE_SECRET_INVALID path. */
+    assert_int_equal(
+        edge_secret_set(NULL, "app.demo", "token", value, sizeof(value), reason, sizeof(reason)),
+        EDGE_SECRET_INVALID);
+    assert_string_equal(reason, "invalid");
+
+    /* get (not found) and count succeed; put fails -> EDGE_SECRET_STORE path. */
+    mem_store_t mem = {0};
+    edge_secret_store_t store = _mem_port(&mem);
+    store.put = _mem_put_fail;
+    assert_int_equal(
+        edge_secret_set(&store, "app.demo", "token", value, sizeof(value), reason, sizeof(reason)),
+        EDGE_SECRET_STORE);
+    assert_string_equal(reason, "store_error");
+    assert_int_equal(mem.count, 0);
+}
+
 /* The adapter reaches AES-256-GCM through the consumer-owned edge_crypto port;
  * this binary registers the real OpenSSL implementation from the test support. */
 
@@ -523,6 +564,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_limits_upsert_and_4kb_boundary, setup, teardown),
         cmocka_unit_test_setup_teardown(test_invalid_delete_and_list, setup, teardown),
         cmocka_unit_test_setup_teardown(test_store_failure_maps_to_store, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_secret_result_codes_and_put_failure, setup, teardown),
         cmocka_unit_test_setup_teardown(test_sqlite_roundtrip, setup, teardown),
         cmocka_unit_test_setup_teardown(test_sqlite_fails_closed_on_bad_device_key, setup,
                                         teardown),
