@@ -159,6 +159,25 @@ def _wait_log_replay(after_offset: int) -> int:
     pytest.fail(f"崩溃重启后 {BOOT_WAIT_S:.0f}s 内没有 WAL 回放行{_diag()}")
 
 
+def _wait_wal_durable(timeout: float = BOOT_WAIT_S) -> None:
+    """SIGKILL 之前必须至少有一帧已落盘,否则回放断言没有前提。
+
+    persist tick 每 1000ms 才 drain 一次;首个读数可能早于第一次 drain,
+    在 WAL 仍为空时注入崩溃,重启后没有可回放的帧 —— 那是台架时序,
+    不是产品结论。等到字节数 > 0 再崩溃,断言本身不变。
+    """
+    path = RUN_DIR / "wal.log"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if path.stat().st_size > 0:
+                return
+        except OSError:
+            pass
+        time.sleep(0.1)
+    pytest.fail(f"崩溃前 {timeout:.0f}s 内 WAL 没有落盘,无法验证回放{_diag()}")
+
+
 def _wait_bus_reads(after: int) -> None:
     deadline = time.time() + BOOT_WAIT_S
     while time.time() < deadline:
@@ -252,6 +271,7 @@ def test_crash_restart_replays_wal_and_resumes(northbound_probe, meter):
     reads_before = len(bus_seen().get("reads") or [])
     log_offset = (RUN_DIR / "iems.log").stat().st_size
     post_crash_seen = len(northbound_probe.messages)
+    _wait_wal_durable()
 
     (RUN_DIR / "crash.request").write_text('{"reason": "acceptance"}', encoding="utf-8")
     crash = _wait_restart(0)
