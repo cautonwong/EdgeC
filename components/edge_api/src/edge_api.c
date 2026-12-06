@@ -74,6 +74,10 @@ int edge_api_read_tag_ex(int bus_id, const char *protocol, uint32_t slave_id,
     }
 
     cmd_msg_t *cmd = calloc(1, sizeof(cmd_msg_t));
+    if (!cmd) {
+        if (req->ops && req->ops->teardown) req->ops->teardown(req);
+        return -1;
+    }
     cmd->req = req;
     cmd->priority = (uint8_t)priority;
     cmd->signature = 0x55AA;
@@ -114,6 +118,10 @@ int edge_api_write_tag_ex(int bus_id, const char *protocol, uint32_t slave_id,
     if (!req) return -1;
 
     cmd_msg_t *cmd = calloc(1, sizeof(cmd_msg_t));
+    if (!cmd) {
+        if (req->ops && req->ops->teardown) req->ops->teardown(req);
+        return -1;
+    }
     cmd->req = req;
     cmd->priority = ARBITER_PRIO_HIGH;
     cmd->signature = 0x55AA;
@@ -170,6 +178,10 @@ int edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
     if (!req) return -1;
 
     cmd_msg_t *cmd = calloc(1, sizeof(cmd_msg_t));
+    if (!cmd) {
+        if (req->ops && req->ops->teardown) req->ops->teardown(req);
+        return -1;
+    }
     cmd->req = req;
     cmd->action = CMD_ACTION_RAW;
     cmd->priority = ARBITER_PRIO_HIGH;  // Raw IO usually needs fast path

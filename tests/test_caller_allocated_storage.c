@@ -32,8 +32,6 @@
 #include "driver_hotplug.h"
 #include "driver_manager.h"
 #include "edge_agent.h"
-#include "edge_amp_ipc.h"
-#include "edge_cep_engine.h"
 #include "edge_composition_root.h"
 #include "support/latest_value_fixture.h"
 #include "edge_coop_guard.h"
@@ -41,7 +39,6 @@
 #include "edge_ebpf_telemetry.h"
 #include "edge_guard.h"
 #include "edge_linalg.h"
-#include "edge_operator_fusion.h"
 #include "edge_prio_booster.h"
 #include "edge_sched_deadline.h"
 #include "edge_service.h"
@@ -49,7 +46,6 @@
 #include "edge_tensor_pipeline.h"
 #include "edge_tsn_engine.h"
 #include "edge_uns_engine.h"
-#include "edge_wasm_nn.h"
 #include "iec104_apci.h"
 #include "mpc_dispatcher.h"
 #include "datahub_priv.h"
@@ -282,28 +278,6 @@ static void test_edge_coop_guard_caller_allocated_storage(void **state) {
     assert_int_equal(edge_coop_guard_destroy(guard), 0);
 }
 
-static void test_cep_engine_caller_allocated_storage(void **state) {
-    (void)state;
-    cep_engine_storage_t store;
-    memset(&store, 0x55, sizeof(store));
-
-    cep_engine_t *engine = cep_engine_create_in(&store);
-    assert_non_null(engine);
-    assert_ptr_equal(engine, (void *)store.raw);
-
-    assert_int_equal(cep_engine_add_rule(engine, 101, 1, 50.0, 2, 80.0, 5000, 999), 0);
-
-    cep_event_t ev1 = {.tag_id = 1, .val = 55.0, .timestamp_ms = 1000};
-    uint16_t alert = 0;
-    bool trig = false;
-    assert_int_equal(cep_engine_feed_event(engine, &ev1, &alert, &trig), 0);
-    assert_false(trig);
-
-    cep_event_t ev2 = {.tag_id = 2, .val = 85.0, .timestamp_ms = 2000};
-    assert_int_equal(cep_engine_feed_event(engine, &ev2, &alert, &trig), 0);
-    assert_true(trig);
-    assert_int_equal(alert, 999);
-}
 
 static void test_dpi_engine_caller_allocated_storage(void **state) {
     (void)state;
@@ -562,36 +536,8 @@ static void test_edge_tsn_caller_allocated_storage(void **state) {
     assert_true(tsn_engine.is_active);
 }
 
-static void test_edge_amp_caller_allocated_storage(void **state) {
-    (void)state;
-    _Static_assert(sizeof(edge_amp_ipc_t) > 0, "edge_amp_ipc_t must have static size");
-    edge_amp_ipc_t amp_ipc;
-    memset(&amp_ipc, 0x33, sizeof(amp_ipc));
-    assert_int_equal(edge_amp_ipc_init(&amp_ipc, NULL, 0), 0);
-    assert_int_equal(amp_ipc.remote_core_state, AMP_CORE_STATE_RUNNING);
-}
 
-static void test_edge_operator_fusion_caller_allocated_storage(void **state) {
-    (void)state;
-    _Static_assert(sizeof(edge_model_manager_t) > 0, "edge_model_manager_t must have static size");
-    edge_model_manager_t mgr;
-    memset(&mgr, 0x33, sizeof(mgr));
-    uint8_t w[32] = {1, 2, 3};
-    assert_int_equal(edge_model_mgr_init(&mgr, 101, w, sizeof(w)), 0);
-    edge_ai_model_t *m = edge_model_acquire_active(&mgr);
-    assert_non_null(m);
-    edge_model_release(m);
-}
 
-static void test_edge_wasm_nn_caller_allocated_storage(void **state) {
-    (void)state;
-    _Static_assert(sizeof(edge_wasm_nn_sandbox_t) > 0,
-                   "edge_wasm_nn_sandbox_t must have static size");
-    edge_wasm_nn_sandbox_t sandbox;
-    memset(&sandbox, 0x44, sizeof(sandbox));
-    assert_int_equal(edge_wasm_nn_sandbox_init(&sandbox, 1001, 50000), 0);
-    assert_true(sandbox.is_active);
-}
 
 static void test_edge_tensor_pipeline_caller_allocated_storage(void **state) {
     (void)state;
@@ -778,7 +724,6 @@ int main(void) {
         cmocka_unit_test(test_edge_cpu_affinity_caller_allocated_storage),
         cmocka_unit_test(test_edge_prio_booster_caller_allocated_storage),
         cmocka_unit_test(test_edge_coop_guard_caller_allocated_storage),
-        cmocka_unit_test(test_cep_engine_caller_allocated_storage),
         cmocka_unit_test(test_dpi_engine_caller_allocated_storage),
         cmocka_unit_test(test_bus_orchestrator_caller_allocated_storage),
         cmocka_unit_test(test_driver_manager_caller_allocated_storage),
@@ -791,9 +736,6 @@ int main(void) {
         cmocka_unit_test(test_ebpf_telemetry_caller_allocated_storage),
         cmocka_unit_test(test_edge_uns_caller_allocated_storage),
         cmocka_unit_test(test_edge_tsn_caller_allocated_storage),
-        cmocka_unit_test(test_edge_amp_caller_allocated_storage),
-        cmocka_unit_test(test_edge_operator_fusion_caller_allocated_storage),
-        cmocka_unit_test(test_edge_wasm_nn_caller_allocated_storage),
         cmocka_unit_test(test_edge_tensor_pipeline_caller_allocated_storage),
         cmocka_unit_test(test_edge_matrix_caller_allocated_storage),
         cmocka_unit_test(test_edge_service_caller_allocated_storage),

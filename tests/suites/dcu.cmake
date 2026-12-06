@@ -240,11 +240,11 @@ target_link_libraries(test_dcu_poller PRIVATE dcu_app_lib)
 target_link_options(test_dcu_poller PRIVATE -Wl,--wrap=edge_api_read_tag
                                              -Wl,--wrap=dcu_698_rules_retry_with_spare)
 # IEC101 request-native 契约测试：只依赖 edge_io + edge_codec
-target_link_libraries(test_driver_iec101 PRIVATE edge_io edge_codec)
+target_link_libraries(test_driver_iec101 PRIVATE -Wl,--start-group edge_io edge_codec edge_linux_platform -Wl,--end-group)
 
 # DL/T 645 纯 codec（ADR-002 S1）：只依赖 edge_io，不依赖任何产品
 target_include_directories(test_dlt645_codec PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
-target_link_libraries(test_dlt645_codec PRIVATE edge_io)
+target_link_libraries(test_dlt645_codec PRIVATE -Wl,--start-group edge_io edge_linux_platform -Wl,--end-group)
 target_link_libraries(test_dcu_scale_benchmark PRIVATE dcu_app_lib)
 # 本用例自带 edge_model_find 测试替身（生产端已是强定义），让测试 .o 的定义优先。
 target_link_options(test_dcu_scale_benchmark PRIVATE -Wl,--allow-multiple-definition)
@@ -254,8 +254,7 @@ target_link_libraries(test_dcu_advanced_modules PRIVATE dcu_app_lib)
 
 add_executable(test_driver_registry_dcu test_dcu_driver_adapter.c)
 target_include_directories(test_driver_registry_dcu PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
-target_link_libraries(test_driver_registry_dcu PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_driver_registry_dcu PRIVATE -Wl,--start-group
     dcu_app_lib
     edge_infra
     edge_io
@@ -263,11 +262,10 @@ target_link_libraries(test_driver_registry_dcu PRIVATE
     edge_core
     edge_codec
     edge_runtime
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_driver_registry_dcu COMMAND test_driver_registry_dcu)
 
 
@@ -276,8 +274,7 @@ add_executable(test_dcu_power_quality test_dcu_power_quality.c)
 target_include_directories(test_dcu_power_quality PRIVATE
     ${CMAKE_SOURCE_DIR}/targets/dcu/app
 )
-target_link_libraries(test_dcu_power_quality PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_dcu_power_quality PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
@@ -285,11 +282,10 @@ target_link_libraries(test_dcu_power_quality PRIVATE
     edge_runtime
     dcu_app_lib
     edge_domain_dcu_grid
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_dcu_power_quality COMMAND test_dcu_power_quality)
 
 
@@ -321,7 +317,7 @@ add_test(NAME test_web_event_stream COMMAND test_web_event_stream)
 # 阶段 2：电网物联高韧性与型式试验实战战役测试套件
 add_executable(test_dcu_mutex_marathon test_dcu_mutex_marathon.c)
 target_include_directories(test_dcu_mutex_marathon PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
-target_link_libraries(test_dcu_mutex_marathon PRIVATE dcu_app_lib edge_core pthread)
+target_link_libraries(test_dcu_mutex_marathon PRIVATE -Wl,--start-group dcu_app_lib edge_core pthread edge_linux_platform -Wl,--end-group)
 add_test(NAME test_dcu_mutex_marathon COMMAND test_dcu_mutex_marathon)
 
 
@@ -332,4 +328,4 @@ target_link_libraries(test_dcu_snf_wiring PRIVATE dcu_app_lib edge_sqlite_adapte
 
 add_edge_test(test_dcu_698_relay_control test_dcu_698_relay_control.c)
 target_include_directories(test_dcu_698_relay_control PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
-target_link_libraries(test_dcu_698_relay_control PRIVATE dcu_app_lib edge_domain_dcu_grid edge_io_drivers m)
+target_link_libraries(test_dcu_698_relay_control PRIVATE -Wl,--start-group dcu_app_lib edge_domain_dcu_grid edge_io_drivers m edge_linux_platform -Wl,--end-group)

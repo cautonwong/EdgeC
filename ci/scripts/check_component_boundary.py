@@ -36,7 +36,7 @@ INCLUDE_RE = re.compile(r'^[ \t]*#\s*include\s+"([^"]+)"', re.MULTILINE)
 def load_rules(root):
     path = os.path.join(root, MATRIX)
     if not os.path.exists(path):
-        return COMPONENTS, FILE_FORBIDDEN
+        return COMPONENTS, FILE_FORBIDDEN, set()
     try:
         with open(path, encoding="utf-8") as handle:
             matrix = json.load(handle)
@@ -52,7 +52,14 @@ def load_rules(root):
                 file_forbidden.setdefault(path, set()).add(entry["header"])
         elif "component" in entry:
             components.setdefault(entry["component"], set()).add(entry["header"])
-    return components, file_forbidden
+    # Reviewed peer allowances live in the authoritative matrix, not a second
+    # hand-maintained ledger; the matrix guard validates the same entries.
+    matrix_allowed = set()
+    for entry in matrix.get("allowed_component_edges", []):
+        if entry.get("from_layer") in ("components", "modules") and entry.get(
+                "to_layer") in ("components", "modules"):
+            matrix_allowed.add((entry.get("from_component"), entry.get("to_component")))
+    return components, file_forbidden, matrix_allowed
 
 
 def header_owners(root):
@@ -104,7 +111,7 @@ def load_baseline(root):
 def scan(root):
     owners = header_owners(root)
     allowed = load_baseline(root)
-    components, file_forbidden = load_rules(root)
+    components, file_forbidden, matrix_allowed = load_rules(root)
     violations = []
     pinned = set()
 
@@ -143,7 +150,7 @@ def scan(root):
                         continue
                     elif header in forbidden:
                         violations.append(f"{rel}|{include}|FORBIDDEN")
-                    elif (component, owner) in allowed:
+                    elif (component, owner) in allowed or (component, owner) in matrix_allowed:
                         pinned.add((component, owner))
                     else:
                         violations.append(f"{rel}|{include}|OWNER:{owner}")

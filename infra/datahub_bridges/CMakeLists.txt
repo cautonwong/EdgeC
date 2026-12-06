@@ -11,6 +11,7 @@ target_include_directories(edge_datahub_bridges PUBLIC
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/include
     ${CMAKE_SOURCE_DIR}/components/edge_north/include
+    ${CMAKE_SOURCE_DIR}/infra/core/include
     ${CMAKE_SOURCE_DIR}/foundation/include
 )
 

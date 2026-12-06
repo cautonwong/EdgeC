@@ -26,6 +26,7 @@ int relay_do_port_execute(void *ctx, const edge_relay_command_t *cmd);
 /**
  * @brief sysfs GPIO 后端：`<base>/relay<channel>/value`，写后立即回读校验。
  * 目录不存在返回 -1（调用方据此不注入端口，保持 HW_GATED fail-closed）。
+ * `base` 由调用方拥有，存活期必须不短于端口（后端直接持有该指针）。
  */
 int relay_do_sysfs_backend_init(relay_do_backend_t *out, const char *base);
 #ifdef __cplusplus

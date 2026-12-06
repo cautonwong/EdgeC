@@ -779,7 +779,8 @@ static void handle_log(app_host_server_t *srv, uint64_t id, cJSON *args) {
 
 static void handle_setting_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
-    if (!cJSON_IsString(key) || !key->valuestring[0] || !srv->ports->setting_get) {
+    if (!key || !cJSON_IsString(key) || !key->valuestring || !key->valuestring[0] ||
+        !srv->ports->setting_get) {
         send_error(srv, id, "invalid");
         return;
     }
@@ -797,7 +798,8 @@ static void handle_setting_get(app_host_server_t *srv, uint64_t id, cJSON *args)
 
 static void handle_kv_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *key = args ? cJSON_GetObjectItemCaseSensitive(args, "key") : NULL;
-    if (!cJSON_IsString(key) || !key->valuestring[0] || !srv->ports->kv_get) {
+    if (!key || !cJSON_IsString(key) || !key->valuestring || !key->valuestring[0] ||
+        !srv->ports->kv_get) {
         send_error(srv, id, srv->ports->kv_get ? "invalid" : "not_supported");
         return;
     }
@@ -812,9 +814,20 @@ static void handle_kv_get(app_host_server_t *srv, uint64_t id, cJSON *args) {
         send_error(srv, id, "too_large");
         return;
     }
-    snprintf(srv->setting_frame, sizeof(srv->setting_frame),
-             "{\"id\":%llu,\"ok\":true,\"result\":{\"value\":\"%s\"}}", (unsigned long long)id,
-             escaped);
+    char prefix[64];
+    int prefix_len = snprintf(prefix, sizeof(prefix),
+                              "{\"id\":%llu,\"ok\":true,\"result\":{\"value\":\"",
+                              (unsigned long long)id);
+    const char suffix[] = "\"}}";
+    size_t escaped_len = strlen(escaped);
+    size_t total = (prefix_len < 0 ? 0 : (size_t)prefix_len) + escaped_len + sizeof(suffix);
+    if (prefix_len < 0 || total > sizeof(srv->setting_frame)) {
+        send_error(srv, id, "too_large");
+        return;
+    }
+    memcpy(srv->setting_frame, prefix, (size_t)prefix_len);
+    memcpy(srv->setting_frame + prefix_len, escaped, escaped_len);
+    memcpy(srv->setting_frame + prefix_len + escaped_len, suffix, sizeof(suffix));
     (void)send_json(srv, srv->setting_frame);
 }
 

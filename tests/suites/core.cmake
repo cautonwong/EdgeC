@@ -54,6 +54,10 @@ if(ENABLE_ASAN OR ENABLE_TSAN OR ENABLE_UBSAN)
     target_compile_definitions(test_edge_app_mgr PRIVATE EDGE_SANITIZER_BUILD=1)
 endif()
 
+add_edge_test(test_app_upgrade_grants test_app_upgrade_grants.c)
+target_include_directories(test_app_upgrade_grants PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/src)
+
 add_edge_test(test_app_manifest test_app_manifest.c)
 
 add_edge_test(test_app_settings test_app_settings.c)
@@ -306,13 +310,9 @@ add_edge_test(test_timesync test_timesync.c)
 add_edge_test(test_protocol_converter test_protocol_converter.c)
 
 set(TEST_DEPS edge_runtime)
-add_edge_test(test_federated_aggregator test_federated_aggregator.c)
-
 add_edge_test(test_shm_waitset test_shm_waitset.c)
 
 add_edge_test(test_thermal_throttle test_thermal_throttle.c)
-
-add_edge_test(test_device_twin test_device_twin.c)
 
 add_edge_test(test_driver_hotplug test_driver_hotplug.c)
 
@@ -325,12 +325,9 @@ add_edge_test(test_stream_sql_dag test_stream_sql_dag.c)
 add_edge_test(test_wasm_host_bridge test_wasm_host_bridge.c)
 
 set(TEST_DEPS edge_runtime)
-add_edge_test(test_edge_cep_engine test_edge_cep_engine.c)
-
 add_edge_test(test_timeseries_compressor test_timeseries_compressor.c)
 
 set(TEST_DEPS edge_runtime)
-add_edge_test(test_onnx_host_guard test_onnx_host_guard.c)
 # Automated OMG IDL 4.2 compilation target for clean builds
 set(IDLC_BIN "${CMAKE_SOURCE_DIR}/.local/linux-x86_64/bin/idlc")
 set(IDL_GEN_DIR "${CMAKE_BINARY_DIR}/idl_generated")
@@ -436,17 +433,11 @@ add_edge_test(test_tsn_engine test_tsn_engine.c)
 
 
 # AEP-605 异构多核非对称协同 (AMP/SMP) 与核间零拷贝通信单测
-add_edge_test(test_amp_ipc_ring test_amp_ipc_ring.c)
-
 
 # AEP-604 量化算子融合与无锁模型热插拔单测
 set(TEST_DEPS edge_runtime)
-add_edge_test(test_operator_fusion test_operator_fusion.c)
-
 
 # AEP-601 Wasm-NN 共享内存零拷贝沙箱单测
-add_edge_test(test_wasm_nn_sandbox test_wasm_nn_sandbox.c)
-
 
 # AEP-603 CDD 多模态张量流水线与 DAG 拓扑单测
 add_edge_test(test_cdd_tensor_schema test_cdd_tensor_schema.c)
@@ -472,7 +463,7 @@ add_test(NAME test_northbound_dual_track_snf COMMAND test_northbound_dual_track_
 
 
 add_executable(test_iec104_type_test_suite test_iec104_type_test_suite.c)
-target_link_libraries(test_iec104_type_test_suite PRIVATE edge_codec edge_core)
+target_link_libraries(test_iec104_type_test_suite PRIVATE -Wl,--start-group edge_codec edge_core edge_linux_platform -Wl,--end-group)
 add_test(NAME test_iec104_type_test_suite COMMAND test_iec104_type_test_suite)
 
 
@@ -487,7 +478,7 @@ target_include_directories(test_soak_memory_convergence PRIVATE
     ${CMAKE_SOURCE_DIR}/tests/support
     ${CMAKE_SOURCE_DIR}/components/data_plane/point_store/include
     ${CMAKE_SOURCE_DIR}/infra/datahub_bridges/include)
-target_link_libraries(test_soak_memory_convergence PRIVATE edge_core edge_point_store edge_datahub_bridges)
+target_link_libraries(test_soak_memory_convergence PRIVATE edge_core edge_point_store edge_datahub_bridges edge_linux_platform)
 add_test(NAME test_soak_memory_convergence COMMAND test_soak_memory_convergence)
 
 

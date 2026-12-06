@@ -69,7 +69,7 @@ IEMS 在 CLI 内嵌分发器（`targets/iems/app/iems_cli.c:58-122`）；独立 
 
 Web copilot 的 Ollama `http://localhost:11434` 与 MCP `ws://...:8089` 默认端点只在运行时 feature flag 打开时建立连接（`aiCopilotEnabled()`：`__EDGEOS_FEATURES__.aiCopilot` 或 `VITE_ENABLE_AI_COPILOT=1`）；共享壳默认不挂载 AI 抽屉（`web/core/src/services/AIProviderService.ts`、`web/core/src/app/layouts/AppShell.vue`）。
 
-`components/edge_ai` 是九个独立 C 内核，没有模型格式或推理运行时。`edge_runtime` 的 ONNX guard 只做 int8 缩放与调用计数（`components/edge_runtime/src/onnx_host_guard.c:40-49`）。这些是算法原型，不是可用推理引擎。
+`components/edge_ai`（W2-05）与 `edge_runtime` 的 ONNX/联邦/算子融合/CEP WASM-NN 原型（W2-06，无产品消费者）已删除；`edge_runtime` 现在只保留 `peak_shaving` 与 `algorithm_sum` 两个被数据面消费的纯算法。仓库不再宣称内置推理运行时。
 
 ## 6. Web
 

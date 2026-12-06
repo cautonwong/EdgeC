@@ -105,6 +105,12 @@ static int host_resolve(void *ctx_v, const char *name, uint32_t *handle, uint8_t
             *access = strcmp(owner, ctx->app_id) == 0 ? APP_HOST_ACCESS_PUBLISH
                                                       : APP_HOST_ACCESS_READ;
         } else {
+            /* Product points enter the product read path under their native
+             * identifier (the handle the product's tag_map understands), not
+             * the profile's dense index. */
+            if (resolved.native_id != 0) {
+                resolved.handle = resolved.native_id;
+            }
             *access = APP_HOST_ACCESS_READ;
         }
         *handle = resolved.handle;

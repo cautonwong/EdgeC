@@ -55,6 +55,10 @@ static void send_raw(ws_client_t *client, const char *data, size_t len) {
     memcpy(buf.base, data, len);
 
     uv_write_t *req = (uv_write_t *)malloc(sizeof(uv_write_t));
+    if (!req) {
+        free(buf.base);
+        return;
+    }
     req->data = buf.base;
     uv_write(req, (uv_stream_t *)&client->handle, &buf, 1, (uv_write_cb)free);
 }

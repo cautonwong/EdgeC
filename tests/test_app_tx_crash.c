@@ -113,7 +113,7 @@ int main(void) {
         if (app_tx_begin(svc) != 0) _exit(4);
         if (mutate(svc, "demo", 0) != 0) _exit(5);
         if (app_tx_bump_grant_generation(svc, NULL) != 0) _exit(6);
-        app_tx_set_crash_before_commit(true);
+        app_tx_set_crash_before_commit(svc, true);
         (void)app_tx_commit(svc, NULL, 0); /* never returns */
         _exit(7);
     }

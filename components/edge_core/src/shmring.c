@@ -15,6 +15,7 @@
 #include <uv.h>
 
 #include "edge_log.h"
+#include "edge_event_fifo.h"
 
 // 兼容旧内核的 memfd 定义
 #ifndef MFD_CLOEXEC
@@ -100,25 +101,10 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
     atomic_store_explicit(&ring->hdr->total_writes, 0, memory_order_relaxed);
 
     // 6. [ADR-0001] 创建 FIFO 用于跨进程 O(1) 唤醒（Go watcher 通过 epoll 等待）
-    {
-        char fifo_path[384];
-        int n = snprintf(fifo_path, sizeof(fifo_path), "/tmp/edgeos_ev_%s", name ? name : "default");
-        if (n > 0 && n < (int)sizeof(fifo_path)) {
-            unlink(fifo_path);
-            if (mkfifo(fifo_path, 0666) == 0) {
-                // 使用 O_RDWR 模式，避免无读者时 O_WRONLY|O_NONBLOCK 报 ENXIO 失败
-                ring->event_fd = open(fifo_path, O_RDWR | O_NONBLOCK);
-                if (ring->event_fd < 0) {
-                    LOG_WARN(LOG_CAT_BUS, "FIFO open failed: %s", strerror(errno));
-                    unlink(fifo_path);
-                }
-            } else {
-                LOG_WARN(LOG_CAT_BUS, "FIFO create failed: %s", strerror(errno));
-                ring->event_fd = -1;
-            }
-        } else {
-            ring->event_fd = -1;
-        }
+    // POSIX FIFO 的创建/打开在 infra/platform（消费者端口 edge_event_fifo.h）。
+    ring->event_fd = edge_event_fifo_open(name ? name : "default");
+    if (ring->event_fd < 0) {
+        LOG_WARN(LOG_CAT_BUS, "FIFO open failed: %s", strerror(errno));
     }
 
     return 0;

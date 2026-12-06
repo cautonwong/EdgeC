@@ -202,25 +202,28 @@ static int uds_start(mcp_transport_t *trans) {
     /* Remove existing stale socket file if present before binding */
     unlink(priv->socket_path);
 
-    priv->server_pipe = (uv_pipe_t *)malloc(sizeof(uv_pipe_t));
-    if (!priv->server_pipe) return -1;
+    uv_pipe_t *pipe = (uv_pipe_t *)malloc(sizeof(uv_pipe_t));
+    if (!pipe) return -1;
 
-    uv_pipe_init(trans->loop, priv->server_pipe, 0);
-    priv->server_pipe->data = trans;
+    uv_pipe_init(trans->loop, pipe, 0);
+    pipe->data = trans;
+    priv->server_pipe = pipe;
 
-    int rc = uv_pipe_bind(priv->server_pipe, priv->socket_path);
+    int rc = uv_pipe_bind(pipe, priv->socket_path);
     if (rc != 0) {
-        free(priv->server_pipe);
+        /* An initialized uv handle is closed, never free()d: uv_close owns
+         * the memory until its callback releases it. */
         priv->server_pipe = NULL;
+        uv_close((uv_handle_t *)pipe, on_server_close);
         return rc;
     }
 
-    rc = uv_listen((uv_stream_t *)priv->server_pipe, 128, on_new_connection);
+    rc = uv_listen((uv_stream_t *)pipe, 128, on_new_connection);
     if (rc == 0) {
         priv->is_running = true;
     } else {
-        free(priv->server_pipe);
         priv->server_pipe = NULL;
+        uv_close((uv_handle_t *)pipe, on_server_close);
     }
     return rc;
 }

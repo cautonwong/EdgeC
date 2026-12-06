@@ -155,11 +155,11 @@ static void on_launcher_watch(uv_timer_t *timer) {
         if (!app || app->launcher_ctl < 0) continue;
         launch_result_t result = {.pid = app->launcher_pid, .control_fd = app->launcher_ctl};
         launch_exit_t notice;
-        int rc = edge_launcher_wait(&result, 0, &notice);
+        int rc = rt->cfg.launcher_ops->wait(&result, 0, &notice);
         if (rc == 1) continue;
         int64_t exit_status = rc == 0 ? notice.exit_status : -1;
         int term_signal = rc == 0 ? notice.term_signal : 0;
-        edge_launcher_release(&result);
+        rt->cfg.launcher_ops->release(&result);
         app->launcher_ctl = -1;
         app->launcher_pid = 0;
         finish_app(rt, app, exit_status, term_signal, 0);
@@ -190,11 +190,11 @@ static void on_sigchld(uv_signal_t *handle, int signum) {
         }
         launch_result_t result = {.pid = app->launcher_pid, .control_fd = app->launcher_ctl};
         launch_exit_t notice;
-        int rc = edge_launcher_wait(&result, 0, &notice);
+        int rc = rt->cfg.launcher_ops->wait(&result, 0, &notice);
         if (rc == 1) continue;
         int64_t exit_status = rc == 0 ? notice.exit_status : -1;
         int term_signal = rc == 0 ? notice.term_signal : 0;
-        edge_launcher_release(&result);
+        rt->cfg.launcher_ops->release(&result);
         app->launcher_ctl = -1;
         app->launcher_pid = 0;
         finish_app(rt, app, exit_status, term_signal, 0);
@@ -222,6 +222,11 @@ app_host_runtime_t *app_host_runtime_create(uv_loop_t *loop, const app_host_runt
 
     rt->use_launcher = cfg->use_launcher;
     if (rt->use_launcher) {
+        if (!cfg->launcher_ops) {
+            app_host_log("error", "launcher client ops not injected; refusing to run without the launcher");
+            free(rt);
+            return NULL;
+        }
         rt->sigchld.data = rt;
         if (uv_signal_init(loop, &rt->sigchld) != 0 ||
             uv_signal_start(&rt->sigchld, on_sigchld, SIGCHLD) != 0) {
@@ -253,7 +258,7 @@ static void stop_terminate(app_runtime_t *app) {
         /* Closing the lifetime token makes the launcher SIGTERM/SIGKILL it;
          * the product cannot signal an app running under another UID. */
         launch_result_t result = {.pid = app->launcher_pid, .control_fd = app->launcher_ctl};
-        edge_launcher_release(&result);
+        app->owner->cfg.launcher_ops->release(&result);
         app->launcher_ctl = -1;
     } else if (app->launcher_pid > 0) {
         kill(app->launcher_pid, SIGTERM);
@@ -511,7 +516,8 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     const int inherit_fds[] = {abi_fd};
 
     launch_result_t result;
-    int rc = edge_launcher_spawn(rt->cfg.launcher_socket, &spec, args, NULL, inherit_fds, &result);
+    int rc = rt->cfg.launcher_ops->spawn(rt->cfg.launcher_socket, &spec, args, NULL, inherit_fds,
+                                         &result);
     if (rc != EDGEC_LAUNCH_OK) {
         app_host_log("warn", "AppHost: launcher rejected %s: %d", app->app_id, rc);
         return -1;
@@ -667,7 +673,7 @@ static void on_destroy_kill_timer(uv_timer_t *timer) {
         if (app->launcher_ctl >= 0) {
             launch_result_t result = {.pid = app->launcher_pid,
                                       .control_fd = app->launcher_ctl};
-            edge_launcher_release(&result);
+            rt->cfg.launcher_ops->release(&result);
             app->launcher_ctl = -1;
         } else if (app->launcher_pid > 0) {
             kill(app->launcher_pid, SIGKILL);

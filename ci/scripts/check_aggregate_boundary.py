@@ -14,8 +14,9 @@ Two rule families:
 
 2. OPAQUE_ROOT - an aggregate root must not have its layout published in a public
    header. An aggregate root is detected structurally: a `struct X { ... }` living in
-   `modules/<m>/include/**` whose module also defines `X*_create_in(` or `*_destroy(`.
-   No hardcoded type list, so newly added aggregates are covered automatically.
+   a reusable layer's `<component>/include/**` whose component also defines
+   `X*_create_in(` or `*_destroy(`, so newly added aggregates are covered without a
+   hardcoded type list.
 """
 
 import sys
@@ -51,14 +52,14 @@ LEGACY_FIELD_RULES = [
 ]
 
 # Product control writes must enter through the aggregate root's execution port.
-# The IEMS composition root wires exactly one implementation; anything else in cmd/
-# would bypass fire/BMS/SOC/watchdog arbitration.
+# The IEMS composition root wires exactly one implementation; anything else in
+# targets/ would bypass fire/BMS/SOC/watchdog arbitration.
 WRITE_PATH_RULES = [
     (
         "EDGE_API_WRITE",
         re.compile(r"\bedge_api_write_tag\s*\("),
         {"targets/iems/app/iems_execution_adapter.c"},
-        "cmd/ may only call edge_api_write_tag from the IEMS execution adapter",
+        "targets/ may only call edge_api_write_tag from the IEMS execution adapter",
     ),
 ]
 
@@ -69,7 +70,12 @@ TRANSPARENT_VALUE_TYPES = {"net_buf", "net_buf_simple"}
 
 
 
-from c_source_scan import SHARED_PRUNE_DIRS, skip_subtree
+from c_source_scan import (
+    SHARED_PRUNE_DIRS,
+    iter_public_headers,
+    require_nonempty,
+    skip_subtree,
+)
 
 PRUNE_DIRS = {
     ".git",
@@ -107,49 +113,49 @@ def _struct_fields(body):
 
 
 def _scan_public_structs(repo_root):
-    """-> list of dicts: header, rel_header, module, struct, fields, is_aggregate"""
+    """-> list of dicts: header, rel_header, base, struct, fields, is_aggregate"""
     out = []
-    patterns = [
-        os.path.join(repo_root, "modules", "*", "include", "**", "*.h"),
-        os.path.join(repo_root, "include", "**", "*.h"),
-    ]
-    for pattern in patterns:
-        for header in glob.glob(pattern, recursive=True):
-            rel = os.path.relpath(header, repo_root).replace("\\", "/")
-            module = rel.split("/")[1] if rel.startswith("modules/") else "ROOT"
-            try:
-                src = open(header, "r", encoding="utf-8", errors="ignore").read()
-            except OSError:
-                continue
-            for m in STRUCT_DEF_RE.finditer(src):
-                start = m.end()
-                depth, i = 1, start
-                while i < len(src) and depth:
-                    if src[i] == "{":
-                        depth += 1
-                    elif src[i] == "}":
-                        depth -= 1
-                    i += 1
-                fields = _struct_fields(src[start:i])
-                if fields:
-                    out.append(
-                        {
-                            "header": header,
-                            "rel_header": rel,
-                            "module": module,
-                            "struct": m.group(1),
-                            "fields": fields,
-                            "raw": src[start:i],
-                            "is_aggregate": False,
-                        }
-                    )
+    headers = require_nonempty("AGGREGATE_BOUNDARY_GUARD", iter_public_headers(repo_root))
+    for rel, header in headers:
+        parts = rel.split("/")
+        try:
+            include_at = parts.index("include")
+        except ValueError:
+            continue
+        base = "/".join(parts[:include_at])
+        try:
+            src = open(header, "r", encoding="utf-8", errors="ignore").read()
+        except OSError:
+            continue
+        for m in STRUCT_DEF_RE.finditer(src):
+            start = m.end()
+            depth, i = 1, start
+            while i < len(src) and depth:
+                if src[i] == "{":
+                    depth += 1
+                elif src[i] == "}":
+                    depth -= 1
+                i += 1
+            fields = _struct_fields(src[start:i])
+            if fields:
+                out.append(
+                    {
+                        "header": header,
+                        "rel_header": rel,
+                        "base": base,
+                        "struct": m.group(1),
+                        "fields": fields,
+                        "raw": src[start:i],
+                        "is_aggregate": False,
+                    }
+                )
     return out
 
 
-def _is_aggregate_root(repo_root, module, struct_name):
-    """True when module also ships a placement ctor / destructor for this type."""
+def _is_aggregate_root(repo_root, base, struct_name):
+    """True when the owning component also ships a placement ctor / destructor."""
     stem = struct_name[:-2] if struct_name.endswith("_s") else struct_name
-    srcs = glob.glob(os.path.join(repo_root, "modules", module, "src", "**", "*.c"), recursive=True)
+    srcs = glob.glob(os.path.join(repo_root, base, "src", "**", "*.c"), recursive=True)
     ctor = re.compile(rf"\b\w*{re.escape(stem)}\w*_create_in\s*\(")
     dtor = re.compile(rf"\b\w*{re.escape(stem)}\w*_destroy\s*\(")
     for src in srcs:
@@ -215,11 +221,9 @@ def check_directory(target_dir):
 
     # --- Family 2: OPAQUE_ROOT -------------------------------------------------
     for cand in public_structs:
-        if cand["module"] == "ROOT":
-            continue
         if cand["struct"] in TRANSPARENT_VALUE_TYPES:
             continue
-        if _is_aggregate_root(target_dir, cand["module"], cand["struct"]):
+        if _is_aggregate_root(target_dir, cand["base"], cand["struct"]):
             cand["is_aggregate"] = True
             violations.append(
                 {
@@ -280,7 +284,7 @@ def check_directory(target_dir):
                             )
 
             # Product write-path rule: applies to real code and fixtures.
-            if rel.startswith("cmd/"):
+            if rel.startswith("targets/"):
                 for rule_id, pattern, allowed, msg in WRITE_PATH_RULES:
                     if rel in allowed:
                         continue
@@ -311,7 +315,7 @@ def check_directory(target_dir):
             file_text = "".join(lines)
             local_types = _local_pointer_types(file_text)
             for cand in aggregates:
-                if rel.startswith(f"modules/{cand['module']}/src/"):
+                if rel.startswith(f"{cand['base']}/src/"):
                     continue
                 aliases = _aliases_for(cand)
                 names = {

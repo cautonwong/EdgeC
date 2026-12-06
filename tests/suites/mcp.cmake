@@ -11,8 +11,7 @@ target_include_directories(test_mcp_dispatcher PRIVATE
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/infra/core/include
 )
-target_link_libraries(test_mcp_dispatcher PRIVATE
-    edge_mcp
+target_link_libraries(test_mcp_dispatcher PRIVATE -Wl,--start-group edge_mcp
     edge_core
     edge_io
     edge_stream
@@ -20,8 +19,7 @@ target_link_libraries(test_mcp_dispatcher PRIVATE
     cjson
     libuv::uv_a
     pthread dl rt m
-    edge_bootstrap
-)
+    edge_bootstrap edge_linux_platform -Wl,--end-group)
 add_test(NAME test_mcp_dispatcher COMMAND test_mcp_dispatcher)
 
 
@@ -33,16 +31,14 @@ target_include_directories(test_mcp_server_protocol PRIVATE
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/infra/core/include
 )
-target_link_libraries(test_mcp_server_protocol PRIVATE
-    edge_mcp
+target_link_libraries(test_mcp_server_protocol PRIVATE -Wl,--start-group edge_mcp
     edge_core
     edge_io
     edge_stream
     edge_infra
     cjson
     libuv::uv_a
-    pthread dl rt m
-)
+    pthread dl rt m edge_linux_platform -Wl,--end-group)
 add_test(NAME test_mcp_server_protocol COMMAND test_mcp_server_protocol)
 
 
@@ -56,8 +52,7 @@ target_include_directories(test_mcp_uds PRIVATE
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/infra/core/include
 )
-target_link_libraries(test_mcp_uds PRIVATE
-    edge_mcp
+target_link_libraries(test_mcp_uds PRIVATE -Wl,--start-group edge_mcp
     edge_mcp_industry
     edge_bootstrap
     edge_core
@@ -66,8 +61,7 @@ target_link_libraries(test_mcp_uds PRIVATE
     edge_infra
     cjson
     libuv::uv_a
-    pthread dl rt m
-)
+    pthread dl rt m edge_linux_platform -Wl,--end-group)
 add_test(NAME test_mcp_uds COMMAND test_mcp_uds)
 
 
@@ -81,8 +75,7 @@ target_include_directories(test_mcp_industry_tools PRIVATE
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/infra/core/include
 )
-target_link_libraries(test_mcp_industry_tools PRIVATE
-    edge_mcp
+target_link_libraries(test_mcp_industry_tools PRIVATE -Wl,--start-group edge_mcp
     edge_mcp_industry
     edge_bootstrap
     edge_core
@@ -92,8 +85,7 @@ target_link_libraries(test_mcp_industry_tools PRIVATE
     cjson
     libuv::uv_a
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m edge_linux_platform -Wl,--end-group)
 add_test(NAME test_mcp_industry_tools COMMAND test_mcp_industry_tools)
 
 
@@ -106,8 +98,7 @@ target_include_directories(test_mcp_bus_security PRIVATE
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/infra/core/include
 )
-target_link_libraries(test_mcp_bus_security PRIVATE
-    edge_mcp
+target_link_libraries(test_mcp_bus_security PRIVATE -Wl,--start-group edge_mcp
     edge_core
     edge_io
     edge_stream
@@ -115,8 +106,7 @@ target_link_libraries(test_mcp_bus_security PRIVATE
     cjson
     libuv::uv_a
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m edge_linux_platform -Wl,--end-group)
 add_test(NAME test_mcp_bus_security COMMAND test_mcp_bus_security)
 
 
@@ -130,8 +120,7 @@ target_include_directories(test_mcp_microservices_integration PRIVATE
     ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include
     ${CMAKE_SOURCE_DIR}/infra/core/include
 )
-target_link_libraries(test_mcp_microservices_integration PRIVATE
-    edge_mcp
+target_link_libraries(test_mcp_microservices_integration PRIVATE -Wl,--start-group edge_mcp
     edge_mcp_industry
     edge_bootstrap
     edge_core
@@ -141,6 +130,5 @@ target_link_libraries(test_mcp_microservices_integration PRIVATE
     cjson
     libuv::uv_a
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m edge_linux_platform -Wl,--end-group)
 add_test(NAME test_mcp_microservices_integration COMMAND test_mcp_microservices_integration)

@@ -127,12 +127,18 @@ target_include_directories(${PROD_NAME} PRIVATE
 )
 
 # 5. 链接自治库与基础运行时库
-target_link_libraries(${PROD_NAME} PRIVATE 
+target_link_libraries(${PROD_NAME} PRIVATE
+    -Wl,--start-group
     dcu_app_lib
     edge_rest_api
+    edge_infra
+    edge_mgmt
+    edge_linux_platform
+    edge_core
     edge_common_interface
     cjson
     pthread dl rt m
+    -Wl,--end-group
 )
 
 # 6. WebUI（Core + DCU Pack）：Registry 在 npm build 里生成，产物落到

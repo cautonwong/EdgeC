@@ -101,15 +101,22 @@ void adc_driver_handle_connection(int sock_fd, const adc_bus_port_t *bus) {
                 ctx.fds[buf_idx] = received_fd;
                 ctx.ptrs[buf_idx] =
                     mmap(NULL, ctx.block_size * 4, PROT_READ, MAP_SHARED, received_fd, 0);
-                // 注册到 DataHub
-                adc_bus_register_ref(bus, header_msg.tag_id, received_fd, ctx.block_size * 4);
             } else {
                 // 已经映射过，直接关闭重复的 FD 避免资源耗尽。
                 // 注意：在 Linux SCM_RIGHTS 中，每次 recvmsg 都会产生一个新的 FD 指向相同文件。
                 close(received_fd);
             }
 
-            // 修正 PipeMsg 负载，指向本地映射的指针
+            // 进程内直递：产品在自己的线程里消费样本块（例如 DSP RMS），
+            // 不把 fd / 裸指针塞进 stream ring。
+            if (ctx.ptrs[buf_idx] != NULL &&
+                adc_bus_samples(bus, header_msg.tag_id, (const float *)ctx.ptrs[buf_idx],
+                                ctx.block_size) == 0) {
+                continue;
+            }
+
+            // REF 回退路径：把 FD 注册到 DataHub，指针只在本进程内解释。
+            adc_bus_register_ref(bus, header_msg.tag_id, ctx.fds[buf_idx], ctx.block_size * 4);
             header_msg.type = PIPEMSG_TYPE_REF;
             header_msg.payload.ref.ptr = ctx.ptrs[buf_idx];
             header_msg.payload.ref.len = ctx.block_size;

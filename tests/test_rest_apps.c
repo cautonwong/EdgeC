@@ -1176,6 +1176,66 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     assert_int_equal(edge_app_mgr_get_app(mgr, "storage-app", &m), 0);
 }
 
+/* rest_control_port_t.inventory_ctx is the owner for inventory/telemetry
+ * readers; it must win over ctx and fall back to ctx when NULL. */
+static void *g_last_devices_ctx;
+static void *g_last_points_ctx;
+
+static char *inventory_probe_devices(void *ctx) {
+    g_last_devices_ctx = ctx;
+    return strdup("[]");
+}
+
+static char *inventory_probe_points(void *ctx, const char *handles_csv) {
+    (void)handles_csv;
+    g_last_points_ctx = ctx;
+    return strdup("{\"items\":[]}");
+}
+
+static void test_inventory_ctx_precedence(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+
+    int fallback_ctx = 1;
+    int inventory_ctx = 2;
+    rest_control_port_t control;
+    memset(&control, 0, sizeof(control));
+    control.ctx = &fallback_ctx;
+    control.inventory_ctx = &inventory_ctx;
+    control.devices_json = inventory_probe_devices;
+    control.points_latest_json = inventory_probe_points;
+    service_set_control_port(svc, &control);
+
+    g_last_devices_ctx = NULL;
+    g_last_points_ctx = NULL;
+    char *resp = rest_dispatch(svc, "GET", "/api/v1/devices", "");
+    assert_non_null(resp);
+    free(resp);
+    assert_ptr_equal(g_last_devices_ctx, &inventory_ctx);
+    resp = rest_dispatch(svc, "GET", "/api/v1/points/latest?handles=1", "");
+    assert_non_null(resp);
+    free(resp);
+    assert_ptr_equal(g_last_points_ctx, &inventory_ctx);
+
+    control.inventory_ctx = NULL;
+    g_last_devices_ctx = NULL;
+    g_last_points_ctx = NULL;
+    resp = rest_dispatch(svc, "GET", "/api/v1/devices", "");
+    assert_non_null(resp);
+    free(resp);
+    assert_ptr_equal(g_last_devices_ctx, &fallback_ctx);
+    resp = rest_dispatch(svc, "GET", "/api/v1/points/latest?handles=1", "");
+    assert_non_null(resp);
+    free(resp);
+    assert_ptr_equal(g_last_points_ctx, &fallback_ctx);
+
+    service_delete(svc);
+    free(hub);
+}
+
 int main(void) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     test_crypto_register_openssl_gcm();
@@ -1195,6 +1255,7 @@ int main(void) {
                                         teardown),
         cmocka_unit_test(test_rest_apps_package_key_file),
         cmocka_unit_test_setup_teardown(test_rest_apps_contributed_points, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_inventory_ctx_precedence, setup, teardown),
     };
     int rc = cmocka_run_group_tests(tests, NULL, NULL);
     unlink(key_path);

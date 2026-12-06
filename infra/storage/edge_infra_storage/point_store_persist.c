@@ -1,0 +1,389 @@
+/**
+ * @file point_store_persist.c
+ * @brief Snapshot/WAL persistence for the point store (OS file IO lives here).
+ *
+ * The component owns the store and the public contract (point_store.h); this
+ * adapter owns the on-disk format and the POSIX file IO, so components never
+ * open() files. Replay restores records through point_store_restore_slot() and
+ * reads/advances the generation through point_store_persist_epoch().
+ */
+
+#include "point_store.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define PS_EMPTY_HANDLE UINT32_MAX
+#define PS_SNAPSHOT_MAGIC 0x50534e41u /* "PSNA" */
+#define PS_WAL_MAGIC 0x5053574cu      /* "PSWL" */
+#define PS_FORMAT_VERSION 2u
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t record_size;
+    uint32_t product_cap;
+    uint32_t app_cap;
+    uint32_t total_cap;
+    uint32_t _pad;
+    uint64_t epoch;
+} ps_snapshot_header_t;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t size;
+    uint64_t epoch;
+} ps_wal_header_t;
+
+_Static_assert(sizeof(ps_snapshot_header_t) == 32, "snapshot header layout");
+_Static_assert(sizeof(ps_wal_header_t) == 16, "wal header layout");
+_Static_assert(sizeof(point_slot_t) == 64, "slot record size");
+
+static uint32_t ps_crc32(const uint8_t *data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFu;
+
+    for (size_t i = 0; i < len; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (uint32_t)-(int32_t)(crc & 1u));
+        }
+    }
+    return ~crc;
+}
+
+/* The frame CRC covers the epoch and the record so neither can be edited
+ * without detection (a stale frame must not become a fresh one). */
+static uint32_t ps_wal_frame_crc(const ps_wal_header_t *header, const point_slot_t *record) {
+    uint8_t covered[sizeof(header->epoch) + sizeof(point_slot_t)];
+
+    memcpy(covered, &header->epoch, sizeof(header->epoch));
+    memcpy(covered + sizeof(header->epoch), record, sizeof(*record));
+    return ps_crc32(covered, sizeof(covered));
+}
+
+static int ps_write_all(int fd, const void *buf, size_t len) {
+    const uint8_t *cursor = buf;
+
+    while (len > 0) {
+        ssize_t written = write(fd, cursor, len);
+
+        if (written < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -errno;
+        }
+        if (written == 0) {
+            return -EIO;
+        }
+        cursor += (size_t)written;
+        len -= (size_t)written;
+    }
+    return 0;
+}
+
+/* 0 = full read, 1 = EOF before any byte, 2 = truncated after a partial read. */
+static int ps_read_exact(int fd, void *buf, size_t len) {
+    uint8_t *cursor = buf;
+    size_t got = 0;
+
+    while (got < len) {
+        ssize_t n = read(fd, cursor + got, len - got);
+
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -errno;
+        }
+        if (n == 0) {
+            return got == 0 ? 1 : 2;
+        }
+        got += (size_t)n;
+    }
+    return 0;
+}
+
+static void ps_empty_record(point_slot_t *record) {
+    memset(record, 0, sizeof(*record));
+    record->handle = PS_EMPTY_HANDLE;
+}
+
+int point_store_save_snapshot(point_store_t *st, const char *path) {
+    if (st == NULL || path == NULL) {
+        return -EINVAL;
+    }
+
+    char tmp_path[PATH_MAX];
+    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", path, (long)getpid());
+
+    if (n < 0 || (size_t)n >= sizeof(tmp_path)) {
+        return -ENAMETOOLONG;
+    }
+
+    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+
+    if (fd < 0) {
+        return -errno;
+    }
+
+    ps_snapshot_header_t header = {
+        .magic = PS_SNAPSHOT_MAGIC,
+        .version = PS_FORMAT_VERSION,
+        .record_size = (uint16_t)sizeof(point_slot_t),
+        .product_cap = st->product_cap,
+        .app_cap = st->app_cap,
+        .total_cap = st->total_cap,
+        .epoch = point_store_persist_epoch(st) + 1u,
+    };
+    int rc = ps_write_all(fd, &header, sizeof(header));
+
+    for (uint32_t i = 0; rc == 0 && i < st->total_cap; i++) {
+        point_slot_t record;
+        bool stale;
+
+        int read_rc = point_store_read(st, i, &record, &stale);
+
+        if (read_rc == -ENOENT) {
+            ps_empty_record(&record);
+        } else if (read_rc != 0) {
+            rc = read_rc;
+            break;
+        }
+        rc = ps_write_all(fd, &record, sizeof(record));
+    }
+    if (rc == 0 && fsync(fd) != 0) {
+        rc = -errno;
+    }
+    if (close(fd) != 0 && rc == 0) {
+        rc = -errno;
+    }
+    if (rc == 0 && rename(tmp_path, path) != 0) {
+        rc = -errno;
+    }
+    if (rc == 0) {
+        /* Only a durable snapshot advances the generation; WAL frames below it
+         * are now stale and replay skips them. */
+        point_store_set_persist_epoch(st, header.epoch);
+    } else {
+        unlink(tmp_path);
+    }
+    return rc;
+}
+
+static int ps_validate_snapshot_record(const point_slot_t *record, uint32_t index) {
+    if ((record->flags & EDGE_POINT_FLAG_VALID) == 0) {
+        return 0;
+    }
+    if (record->handle != index) {
+        return -EINVAL;
+    }
+    return 0;
+}
+
+int point_store_load_snapshot(point_store_t *st, const char *path) {
+    if (st == NULL || path == NULL) {
+        return -EINVAL;
+    }
+
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+    if (fd < 0) {
+        return -errno;
+    }
+
+    struct stat stbuf;
+    ps_snapshot_header_t header;
+    int rc = 0;
+
+    if (fstat(fd, &stbuf) != 0) {
+        rc = -errno;
+    }
+    size_t expected_size = sizeof(header) + (size_t)st->total_cap * sizeof(point_slot_t);
+
+    if (rc == 0 && (uint64_t)stbuf.st_size != (uint64_t)expected_size) {
+        rc = -EINVAL;
+    }
+    if (rc == 0 && ps_read_exact(fd, &header, sizeof(header)) != 0) {
+        rc = -EINVAL;
+    }
+    if (rc == 0 && (header.magic != PS_SNAPSHOT_MAGIC ||
+                    header.version != PS_FORMAT_VERSION ||
+                    header.record_size != (uint16_t)sizeof(point_slot_t) ||
+                    header.product_cap != st->product_cap || header.app_cap != st->app_cap ||
+                    header.total_cap != st->total_cap)) {
+        rc = -EINVAL;
+    }
+    for (uint32_t i = 0; rc == 0 && i < st->total_cap; i++) {
+        point_slot_t record;
+
+        if (ps_read_exact(fd, &record, sizeof(record)) != 0 ||
+            ps_validate_snapshot_record(&record, i) != 0) {
+            rc = -EINVAL;
+        }
+    }
+    if (rc == 0 && lseek(fd, 0, SEEK_SET) < 0) {
+        rc = -errno;
+    }
+    if (rc == 0 && ps_read_exact(fd, &header, sizeof(header)) != 0) {
+        rc = -EINVAL;
+    }
+
+    uint32_t words = (st->total_cap + 63u) / 64u;
+    bool loaded_any = false;
+
+    for (uint32_t w = 0; rc == 0 && w < words; w++) {
+        __atomic_store_n(&st->dirty[w], 0ULL, __ATOMIC_RELAXED);
+    }
+    for (uint32_t i = 0; rc == 0 && i < st->total_cap; i++) {
+        point_slot_t record;
+
+        if (ps_read_exact(fd, &record, sizeof(record)) != 0) {
+            rc = -EINVAL;
+            break;
+        }
+        rc = point_store_restore_slot(st, i, (record.flags & EDGE_POINT_FLAG_VALID) ? &record
+                                                                                     : NULL);
+        if (rc == 0 && (record.flags & EDGE_POINT_FLAG_VALID)) {
+            loaded_any = true;
+        }
+    }
+    if (rc == 0) {
+        /* Restored only after the full snapshot validated; wal_replay uses it
+         * to discard pre-snapshot frames left by a crash before truncation. */
+        point_store_set_persist_epoch(st, header.epoch);
+    }
+    close(fd);
+    if (rc == 0 && loaded_any && st->wakeup != NULL) {
+        st->wakeup(st->wakeup_ctx);
+    }
+    return rc;
+}
+
+int point_store_wal_append(point_store_t *st, const char *path, uint32_t handle) {
+    if (st == NULL || path == NULL) {
+        return -EINVAL;
+    }
+    if (handle >= st->total_cap) {
+        return -ERANGE;
+    }
+
+    point_slot_t record;
+    bool stale;
+    int rc = point_store_read(st, handle, &record, &stale);
+
+    if (rc != 0) {
+        return rc;
+    }
+
+    uint8_t frame[sizeof(ps_wal_header_t) + sizeof(point_slot_t) + sizeof(uint32_t)];
+    ps_wal_header_t header = {
+        .magic = PS_WAL_MAGIC,
+        .size = (uint32_t)sizeof(point_slot_t),
+        .epoch = point_store_persist_epoch(st),
+    };
+    uint32_t crc = ps_wal_frame_crc(&header, &record);
+
+    memcpy(frame, &header, sizeof(header));
+    memcpy(frame + sizeof(header), &record, sizeof(record));
+    memcpy(frame + sizeof(header) + sizeof(record), &crc, sizeof(crc));
+
+    /* shortcut: WAL append assumes a serialized writer; O_APPEND keeps each
+     * frame's offset atomic but callers must not interleave concurrent frames. */
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+
+    if (fd < 0) {
+        return -errno;
+    }
+    rc = ps_write_all(fd, frame, sizeof(frame));
+    if (rc == 0 && fsync(fd) != 0) {
+        rc = -errno;
+    }
+    if (close(fd) != 0 && rc == 0) {
+        rc = -errno;
+    }
+    return rc;
+}
+
+int point_store_wal_replay(point_store_t *st, const char *path) {
+    if (st == NULL || path == NULL) {
+        return -EINVAL;
+    }
+
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+
+    if (fd < 0) {
+        return -errno;
+    }
+
+    int applied = 0;
+    int rc = 0;
+
+    for (;;) {
+        ps_wal_header_t header;
+        int read_rc = ps_read_exact(fd, &header, sizeof(header));
+
+        if (read_rc == 1 || read_rc == 2) {
+            break; /* clean EOF or a frame torn by a crash */
+        }
+        if (read_rc != 0) {
+            rc = read_rc;
+            break;
+        }
+        if (header.magic != PS_WAL_MAGIC || header.size != (uint32_t)sizeof(point_slot_t)) {
+            rc = -EINVAL;
+            break;
+        }
+
+        point_slot_t record;
+        uint32_t stored_crc;
+
+        read_rc = ps_read_exact(fd, &record, sizeof(record));
+        if (read_rc == 1 || read_rc == 2) {
+            break;
+        }
+        if (read_rc != 0) {
+            rc = read_rc;
+            break;
+        }
+        read_rc = ps_read_exact(fd, &stored_crc, sizeof(stored_crc));
+        if (read_rc == 1 || read_rc == 2) {
+            break;
+        }
+        if (read_rc != 0) {
+            rc = read_rc;
+            break;
+        }
+        if (stored_crc != ps_wal_frame_crc(&header, &record)) {
+            rc = -EINVAL;
+            break;
+        }
+        if (header.epoch < point_store_persist_epoch(st)) {
+            /* Frame predates the loaded snapshot: it was left behind by a crash
+             * between snapshot rename and WAL truncation. Applying it would
+             * overwrite a newer snapshot value. */
+            continue;
+        }
+        if (record.handle >= st->total_cap ||
+            (record.flags & EDGE_POINT_FLAG_VALID) == 0) {
+            rc = -EINVAL;
+            break;
+        }
+        rc = point_store_restore_slot(st, record.handle, &record);
+        if (rc != 0) {
+            break;
+        }
+        applied++;
+    }
+    close(fd);
+    if (rc == 0 && applied > 0 && st->wakeup != NULL) {
+        st->wakeup(st->wakeup_ctx);
+    }
+    return rc == 0 ? applied : rc;
+}

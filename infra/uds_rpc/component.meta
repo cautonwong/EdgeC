@@ -1,4 +1,4 @@
-name=rest_api
+name=uds_rpc
 version=0.1.0
 maturity=incubating
 owner=@cautonwong

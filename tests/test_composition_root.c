@@ -32,8 +32,6 @@ static void test_consumer_ports_mock_isolation(void **state) {
     uint32_t tag_cur = 101;
     uint32_t tag_volt = 102;
     uint32_t tag_temp = 103;
-    uint32_t tag_soc = 104;
-    uint32_t tag_ocv = 105;
 
     assert_int_equal(mock_ports.writer.write_tag(mock_ports.writer.ctx, tag_cur, -10.0, 1000000ULL),
                      0);  // 10A discharge

@@ -78,4 +78,15 @@ int point_store_load_snapshot(point_store_t *st, const char *path);
 int point_store_wal_append(point_store_t *st, const char *path, uint32_t handle);
 int point_store_wal_replay(point_store_t *st, const char *path);
 
+/* Persistence-adapter support (the file IO lives in infra/storage). The
+ * component owns the generation word; the adapter reads and advances it here
+ * so the atomic access rules stay in one place. */
+uint64_t point_store_persist_epoch(const point_store_t *st);
+void point_store_set_persist_epoch(point_store_t *st, uint64_t epoch);
+
+/* Restore one persisted record verbatim: NULL clears the slot (empty snapshot
+ * record), otherwise commits record->server_ts_ns/flags and marks it dirty.
+ * Returns 0, -ERANGE for a bad handle, or -EINVAL for an invalid record. */
+int point_store_restore_slot(point_store_t *st, uint32_t handle, const point_slot_t *record);
+
 #endif /* EDGE_POINT_STORE_H */

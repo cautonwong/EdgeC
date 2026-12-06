@@ -326,19 +326,17 @@ target_link_libraries(test_iems_ev_strategy PRIVATE iems_app_lib)
 
 # 特殊用例: test_scheduler (Mock Time)
 add_executable(test_scheduler test_scheduler.c mock_time.c)
-target_link_libraries(test_scheduler PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_scheduler PRIVATE -Wl,--start-group
     edge_io
     edge_stream
     edge_core
     edge_codec
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_scheduler COMMAND test_scheduler)
 
 
@@ -347,19 +345,17 @@ add_executable(test_northbound_mqtt
     test_northbound_mqtt.c
     mock_mqtt.c
 )
-target_link_libraries(test_northbound_mqtt PRIVATE 
-    -Wl,--start-group
+target_link_libraries(test_northbound_mqtt PRIVATE -Wl,--start-group
     edge_io
     edge_stream
     edge_core
     edge_codec
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 target_link_options(test_northbound_mqtt PRIVATE "-Wl,--allow-multiple-definition")
 add_test(NAME test_northbound_mqtt COMMAND test_northbound_mqtt)
 
@@ -408,7 +404,7 @@ target_link_libraries(test_iems_control_route_e2e PRIVATE SQLite::SQLite3)
 # AEP-204 任务装载与环境安全回退定向单测
 add_edge_test(test_iems_task_loader test_iems_task_loader.c)
 target_include_directories(test_iems_task_loader PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app ${CMAKE_SOURCE_DIR}/components/data_plane/stream_ring/include)
-target_link_libraries(test_iems_task_loader PRIVATE iems_app_lib edge_stream edge_infra edge_infra_security SQLite::SQLite3)
+target_link_libraries(test_iems_task_loader PRIVATE -Wl,--start-group iems_app_lib edge_stream edge_infra edge_infra_security SQLite::SQLite3 edge_linux_platform -Wl,--end-group)
 
 
 # P6-04b 转换产物加载：golden 正例、负例、SQLite 路由与转换器联动
@@ -521,8 +517,7 @@ target_include_directories(test_driver_registry PRIVATE "${CMAKE_SOURCE_DIR}/tar
 
 # AEP-304 DX 自动化集成测试（二开驱动声明即调度）
 add_executable(test_dx_scaffolding test_dx_scaffolding.c)
-target_link_libraries(test_dx_scaffolding PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_dx_scaffolding PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
@@ -530,18 +525,16 @@ target_link_libraries(test_dx_scaffolding PRIVATE
     edge_codec
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_dx_scaffolding COMMAND test_dx_scaffolding)
 
 
 # AEP-352 TagID 兼容分域与别名映射单测
 add_executable(test_tag_domains_and_aliases test_tag_domains_and_aliases.c)
-target_link_libraries(test_tag_domains_and_aliases PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_tag_domains_and_aliases PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
@@ -549,18 +542,16 @@ target_link_libraries(test_tag_domains_and_aliases PRIVATE
     edge_codec
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_tag_domains_and_aliases COMMAND test_tag_domains_and_aliases)
 
 
 # AEP-353 ACL 防腐层单测 (Anti-Corruption Layer)
 add_executable(test_anti_corruption_engine test_anti_corruption_engine.c)
-target_link_libraries(test_anti_corruption_engine PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_anti_corruption_engine PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
@@ -568,18 +559,16 @@ target_link_libraries(test_anti_corruption_engine PRIVATE
     edge_codec
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_anti_corruption_engine COMMAND test_anti_corruption_engine)
 
 
 # AEP-354 核心业务场景集成测试 (DCU LineLoss/Outage 3011, IEMS Anti-Reverse/TOU Arbitrage)
 add_executable(test_domain_scenarios test_domain_scenarios.c)
-target_link_libraries(test_domain_scenarios PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_domain_scenarios PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
@@ -587,18 +576,16 @@ target_link_libraries(test_domain_scenarios PRIVATE
     edge_codec
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_domain_scenarios COMMAND test_domain_scenarios)
 
 
 # AEP-401 SDK 公共头文件体系单测 (include/edgeos/edgeos.h)
 add_executable(test_sdk_public_headers test_sdk_public_headers.c)
-target_link_libraries(test_sdk_public_headers PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_sdk_public_headers PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
@@ -606,11 +593,10 @@ target_link_libraries(test_sdk_public_headers PRIVATE
     edge_codec
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_sdk_public_headers COMMAND test_sdk_public_headers)
 
 
@@ -618,55 +604,49 @@ add_test(NAME test_sdk_public_headers COMMAND test_sdk_public_headers)
 
 # AEP-405 edge-cli migrate 跨版本迁移向导集成测试
 add_executable(test_cli_migrate test_cli_migrate.c)
-target_link_libraries(test_cli_migrate PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_cli_migrate PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_cli_migrate COMMAND test_cli_migrate)
 
 
 # AEP-406 二开工程师手册物理一致性自动化测试
 add_executable(test_developer_manuals test_developer_manuals.c)
-target_link_libraries(test_developer_manuals PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_developer_manuals PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_developer_manuals COMMAND test_developer_manuals)
 
 
 # ARCH-DEEP-01 DataHub 细粒度事件订阅与过滤分发引擎测试与基准
 add_executable(test_datahub_subscription test_datahub_subscription.c)
-target_link_libraries(test_datahub_subscription PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_datahub_subscription PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_datahub_subscription COMMAND test_datahub_subscription)
 
 
@@ -676,37 +656,33 @@ add_test(NAME test_datahub_subscription COMMAND test_datahub_subscription)
 
 # ARCH-DEEP-03 时序存储、WAL 崩溃一致性与 SnF 统一仓储测试
 add_executable(test_telemetry_store_crash test_telemetry_store_crash.c)
-target_link_libraries(test_telemetry_store_crash PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_telemetry_store_crash PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_telemetry_store_crash COMMAND test_telemetry_store_crash)
 
 
 # ARCH-DEEP-04 流计算 DAG 管道声明式自装配引擎测试
 add_executable(test_stream_yaml_assembly test_stream_yaml_assembly.c)
-target_link_libraries(test_stream_yaml_assembly PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_stream_yaml_assembly PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_stream_yaml_assembly COMMAND test_stream_yaml_assembly)
 
 # ARCH-DDS-01 Cyclone DDS 工业级能力深化与分布式网状通信测试
@@ -716,20 +692,18 @@ add_executable(test_datahub_dds_mesh test_datahub_dds_mesh.c)
 target_include_directories(test_datahub_dds_mesh PRIVATE
     ${CMAKE_BINARY_DIR}/idl_generated
 )
-target_link_libraries(test_datahub_dds_mesh PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_datahub_dds_mesh PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cyclonedds
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_datahub_dds_mesh COMMAND test_datahub_dds_mesh)
 # race 在 third-party/cyclonedds 的 socket 层，不在本仓库代码里；关掉 TSAN 的
 # race 判定，避免第三方实现让本仓库的门禁变红。
@@ -747,20 +721,18 @@ target_include_directories(test_dds_qos_matrix PRIVATE
     ${CMAKE_SOURCE_DIR}/infra/core/include
     ${CMAKE_SOURCE_DIR}/components/edge_core/include
 )
-target_link_libraries(test_dds_qos_matrix PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_dds_qos_matrix PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cyclonedds
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_dds_qos_matrix COMMAND test_dds_qos_matrix)
 
 # These targets include the generated IDL headers. Without the dependency,
@@ -786,19 +758,17 @@ add_executable(test_iems_energy_strategy test_iems_energy_strategy.c ../targets/
 target_include_directories(test_iems_energy_strategy PRIVATE
     ${CMAKE_SOURCE_DIR}/targets/iems/app
 )
-target_link_libraries(test_iems_energy_strategy PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_iems_energy_strategy PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_iems_energy_strategy COMMAND test_iems_energy_strategy)
 
 
@@ -862,3 +832,14 @@ set_tests_properties(test_iems_cli_mcp PROPERTIES TIMEOUT 60)
 add_edge_test(test_iems_template_catalog test_iems_template_catalog.c)
 target_include_directories(test_iems_template_catalog PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_link_libraries(test_iems_template_catalog PRIVATE iems_app_lib SQLite::SQLite3)
+
+# W2-06: product.<p>.<name> profile -> native id -> tag translation.
+add_executable(test_iems_product_profile test_iems_product_profile.c
+    ${CMAKE_SOURCE_DIR}/targets/iems/mappings/iems_product_profile.c)
+target_include_directories(test_iems_product_profile PRIVATE
+    ${CMAKE_SOURCE_DIR}/targets/iems/mappings
+    ${CMAKE_SOURCE_DIR}/components/data_plane/point_store/include
+    ${CMAKE_SOURCE_DIR}/foundation/include)
+target_link_libraries(test_iems_product_profile PRIVATE edge_point_store cmocka::cmocka)
+add_test(NAME test_iems_product_profile COMMAND test_iems_product_profile)
+set_tests_properties(test_iems_product_profile PROPERTIES TIMEOUT 60)

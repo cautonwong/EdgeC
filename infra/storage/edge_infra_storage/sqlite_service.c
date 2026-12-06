@@ -51,6 +51,7 @@ struct sqlite_svc_s {
     bool are_buffers_allocated;
     uint8_t *batch_block; /**< SERIES/SHARDING 的 PipeMsg+墙钟合并分配块 */
     char current_shard[64];
+    bool crash_before_commit; /**< 测试注入：COMMIT 前自杀，验证事务整体回滚 */
 };
 
 // --- 存储空间审计 (Task 8) ---
@@ -1281,6 +1282,12 @@ int sqlite_svc_exec(sqlite_svc_t *svc, const char *sql, sqlite_exec_cb cb, void 
 }
 void *sqlite_svc_get_db_handle(sqlite_svc_t *svc) {
     return svc ? svc->db : NULL;
+}
+void sqlite_svc_set_crash_before_commit(sqlite_svc_t *svc, bool enabled) {
+    if (svc) svc->crash_before_commit = enabled;
+}
+bool sqlite_svc_crash_before_commit(const sqlite_svc_t *svc) {
+    return svc ? svc->crash_before_commit : false;
 }
 
 

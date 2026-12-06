@@ -78,6 +78,16 @@ TEST_MATRIX = [
         "expect_bad": "UNDECLARED_EDGE"
     },
     {
+        # W2-06: the components -> infra allowance is deleted from the live
+        # matrix; this fixture proves a new include or link edge fails.
+        "guard_name": "check_architecture_graph.py (components -> infra)",
+        "script": os.path.join(SCRIPTS_DIR, "check_architecture_graph.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_arch_graph"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_arch_graph_components_infra"),
+        "arg_flag": "--root",
+        "expect_bad": "UNDECLARED_EDGE"
+    },
+    {
         "guard_name": "check_architecture_graph.py (unregistered skip)",
         "script": os.path.join(SCRIPTS_DIR, "check_architecture_graph.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_arch_graph"),
@@ -1775,6 +1785,192 @@ LIVE_CHECK_EXEMPTIONS = {
     "convert_config.py": "migration tooling; root is the migration input tree, exercised via fixtures",
 }
 
+# A live guard that reads no first-party file is proving nothing. These scripts
+# gate data, workflows, docs or an external tool instead of scanning source, so
+# a zero source scan is expected and recorded here rather than left implicit.
+SCAN_SURFACE_EXEMPTIONS = {
+    "check_baseline_caps.py": "reads ci/baseline caps, not source",
+    "check_ci_gate_parity.py": "compares CI workflow files",
+    "check_dcu_698_catalog.py": "delegates the doc comparison to scripts/extract_dcu_698_catalog.py",
+    "check_dcu_698_registry.py": "delegates schema verification to the external hx compiler",
+    "check_dependencies.py": "reads the dependency manifest named by --file",
+    "check_exemptions.py": "reads the exemption ledger named by --file",
+    "check_head_tree_completeness.py": "inspects the git tree, not source files",
+    "check_iems_strategy_classification.py": "compares docs/design/strategy-classification.{md,tsv}",
+    "check_no_removed_products.py": "reads the product manifest and CI workflow",
+    "check_privileged_test_runs.py": "reads .github/workflows",
+    "check_python_lock.py": "reads requirements.txt and requirements.lock",
+    "check_sanitizer_perf_gates.py": "reads a sanitizer build log and CMake flags",
+    "check_sbom.py": "reads third-party manifests and SBOM policy",
+    "check_sbom_artifacts.py": "reads build artifacts listed in the SBOM manifest",
+    "check_script_permissions.py": "checks file modes of scripts and workflows",
+}
+
+# Runs a guard under an audit hook and records every path it opens or lists.
+# The guard keeps its own argv and __main__ semantics; only the entry point
+# moves, so a zero-file run cannot hide behind the wrapper.
+SCAN_TRACE_BOOTSTRAP = r'''
+import json
+import os
+import runpy
+import sys
+
+_trace_path = os.environ["EDGE_GUARD_SCAN_TRACE"]
+_seen = set()
+
+
+def _record(event, args):
+    if event not in ("open", "os.listdir", "os.scandir") or not args:
+        return
+    try:
+        path = os.fspath(args[0])
+    except TypeError:
+        return
+    if isinstance(path, bytes):
+        path = path.decode("utf-8", "surrogateescape")
+    absolute = os.path.abspath(path)
+    if absolute != _trace_path:
+        _seen.add(absolute)
+
+
+sys.addaudithook(_record)
+_script = sys.argv[1]
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(os.path.abspath(_script)))
+_code = 0
+try:
+    runpy.run_path(_script, run_name="__main__")
+except SystemExit as exc:
+    if isinstance(exc.code, int):
+        _code = exc.code
+    elif exc.code is not None:
+        sys.stderr.write(str(exc.code) + "\n")
+        _code = 1
+finally:
+    with open(_trace_path, "w", encoding="utf-8") as handle:
+        json.dump(sorted(_seen), handle)
+sys.exit(_code)
+'''
+
+
+def first_party_scan_roots():
+    """The six layers plus the other first-party source trees guards legitimately scan."""
+    if SCRIPTS_DIR not in sys.path:
+        sys.path.insert(0, SCRIPTS_DIR)
+    from c_source_scan import SIX_LAYER_ROOTS
+
+    return SIX_LAYER_ROOTS + (
+        "sdk", "go", "acceptance", "tests", "examples", "fuzz", "formal", "contracts",
+    )
+
+
+def read_scan_trace(path):
+    if not os.path.exists(path):
+        return set()
+    with open(path, encoding="utf-8") as handle:
+        return set(json.load(handle))
+
+
+def first_party_scan_count(scanned, repo_root):
+    prefixes = tuple(
+        os.path.join(repo_root, root) + os.sep for root in first_party_scan_roots()
+    )
+    return len({path for path in scanned if path.startswith(prefixes)})
+
+
+def check_live_scan_surface(scanned_by_script, exemptions=None, repo_root=REPO_ROOT):
+    """Reject a live guard whose real tree scan reads zero first-party files."""
+    exemptions = SCAN_SURFACE_EXEMPTIONS if exemptions is None else exemptions
+    if not scanned_by_script:
+        return ["[SCAN_SURFACE] no live guard scan traces were collected"]
+    failures = []
+    checked = 0
+    for script_name in sorted(scanned_by_script):
+        if script_name in exemptions:
+            continue
+        checked += 1
+        count = first_party_scan_count(scanned_by_script[script_name], repo_root)
+        if count == 0:
+            failures.append(
+                f"❌ [SCAN_SURFACE] {script_name} read no first-party file under the "
+                "six layers, SDK, Go, acceptance or test trees; it would pass "
+                "vacuously. Migrate its scan root or record an explicit exemption."
+            )
+    if not failures:
+        print(
+            f"  ✅ [SCAN_SURFACE] {checked} live guard(s) read first-party files; "
+            f"{len(exemptions)} explicit exemption(s)"
+        )
+    return failures
+
+
+def run_scan_surface_selftest():
+    """Prove the checker rejects a dead pre-six-layer root and accepts a live layer."""
+    dead_source = (
+        "import os\n"
+        "import sys\n"
+        "root = sys.argv[2]\n"
+        "for _dirpath, _dirnames, _filenames in os.walk(os.path.join(root, 'modules')):\n"
+        "    pass\n"
+        "sys.exit(0)\n"
+    )
+    live_source = (
+        "import os\n"
+        "import sys\n"
+        "root = sys.argv[2]\n"
+        "for dirpath, _dirnames, filenames in os.walk(os.path.join(root, 'components')):\n"
+        "    for name in filenames:\n"
+        "        if name.endswith('.c'):\n"
+        "            open(os.path.join(dirpath, name), encoding='utf-8').read()\n"
+        "sys.exit(0)\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="guard-scan-meta-") as tmp:
+        bootstrap = os.path.join(tmp, "bootstrap.py")
+        with open(bootstrap, "w", encoding="utf-8") as handle:
+            handle.write(SCAN_TRACE_BOOTSTRAP)
+        fixture = os.path.join(tmp, "fixture")
+        os.makedirs(os.path.join(fixture, "components", "demo", "src"))
+        with open(
+            os.path.join(fixture, "components", "demo", "src", "demo.c"),
+            "w", encoding="utf-8",
+        ) as handle:
+            handle.write("int demo(void) { return 0; }\n")
+        traces = {}
+        for label, source in (("dead", dead_source), ("live", live_source)):
+            script = os.path.join(tmp, f"{label}_root_guard.py")
+            with open(script, "w", encoding="utf-8") as handle:
+                handle.write(source)
+            trace_path = os.path.join(tmp, f"{label}.json")
+            rc, out, err = run_cmd(
+                [sys.executable, bootstrap, script, "--root", fixture],
+                env=dict(os.environ, EDGE_GUARD_SCAN_TRACE=trace_path),
+            )
+            if rc != 0:
+                print(
+                    f"❌ [SCAN_SURFACE_META] synthetic {label} guard failed to run:\n"
+                    f"{out}{err}"
+                )
+                return 1
+            traces[f"{label}_root_guard.py"] = read_scan_trace(trace_path)
+
+        dead_failures = check_live_scan_surface(
+            {"dead_root_guard.py": traces["dead_root_guard.py"]}, {}, fixture
+        )
+        if not dead_failures:
+            print("❌ [SCAN_SURFACE_META] a dead modules/ scan root was accepted")
+            return 1
+        live_failures = check_live_scan_surface(
+            {"live_root_guard.py": traces["live_root_guard.py"]}, {}, fixture
+        )
+        if live_failures:
+            for message in live_failures:
+                print(message)
+            print("❌ [SCAN_SURFACE_META] a live components/ scan root was rejected")
+            return 1
+    print("  ✅ [SCAN_SURFACE_META] dead pre-six-layer root rejected; live six-layer scan accepted")
+    return 0
+
+
 def check_live_check_coverage(matrix, live_scripts, exemptions):
     """Every TEST_MATRIX guard must also run against the live tree or be explicitly exempt."""
     failures = []
@@ -2574,16 +2770,36 @@ def main():
     # live violations in #410 hide (#411).
     # check_sbom_links.py is intentionally absent: it needs a post-build linked-libs
     # list (--linked-libs); a bare --root run would only pass by accident.
-    for script_name in LIVE_CHECK_SCRIPTS:
-        script_path = os.path.join(SCRIPTS_DIR, script_name)
-        flag = "--file" if "dependencies" in script_name or "exemptions" in script_name else "--root"
-        target = os.path.join(REPO_ROOT, "ci", f"{script_name.replace('check_', '').replace('.py', '')}.json") if flag == "--file" else REPO_ROOT
-        rc, out, err = run_cmd([sys.executable, script_path, flag, target])
-        if rc != 0:
-            print(f"❌ [LIVE_CHECK_FAIL] {script_name} reported violations on repository:\n{out}")
+    # Each guard runs through SCAN_TRACE_BOOTSTRAP so the meta-check below can prove
+    # it actually opened first-party files instead of scanning a dead root.
+    guard_scans = {}
+    with tempfile.TemporaryDirectory(prefix="guard-scan-") as scan_tmp:
+        bootstrap = os.path.join(scan_tmp, "scan_bootstrap.py")
+        with open(bootstrap, "w", encoding="utf-8") as handle:
+            handle.write(SCAN_TRACE_BOOTSTRAP)
+        for script_name in LIVE_CHECK_SCRIPTS:
+            script_path = os.path.join(SCRIPTS_DIR, script_name)
+            flag = "--file" if "dependencies" in script_name or "exemptions" in script_name else "--root"
+            target = os.path.join(REPO_ROOT, "ci", f"{script_name.replace('check_', '').replace('.py', '')}.json") if flag == "--file" else REPO_ROOT
+            trace_path = os.path.join(scan_tmp, script_name + ".json")
+            rc, out, err = run_cmd(
+                [sys.executable, bootstrap, script_path, flag, target],
+                env=dict(os.environ, EDGE_GUARD_SCAN_TRACE=trace_path),
+            )
+            if rc != 0:
+                print(f"❌ [LIVE_CHECK_FAIL] {script_name} reported violations on repository:\n{out}")
+                return 1
+            else:
+                print(f"  ✅ [LIVE_PASS] {script_name}")
+            guard_scans[script_name] = read_scan_trace(trace_path)
+
+        scan_failures = check_live_scan_surface(guard_scans)
+        if scan_failures:
+            for message in scan_failures:
+                print(message)
             return 1
-        else:
-            print(f"  ✅ [LIVE_PASS] {script_name}")
+        if run_scan_surface_selftest() != 0:
+            return 1
 
     # Meta-check: a guard that only replays fixtures is not a gate. Prove the
     # checker rejects an omitted live entry, then enforce it on the real matrix.

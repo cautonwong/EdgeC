@@ -23,11 +23,6 @@
     },
     {
       "from_layer": "components",
-      "to_layer": "infra",
-      "reason": "legacy OS-facing ports (thread port, datahub infra) are still linked directly; inversion tracked as residual."
-    },
-    {
-      "from_layer": "components",
       "to_layer": "root",
       "reason": "components expose/consume public SDK facade headers."
     },
@@ -577,34 +572,6 @@
       "to_layer": "foundation",
       "from_component": "edge_session",
       "to_component": "FOUNDATION",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "components",
-      "to_layer": "infra",
-      "from_component": "edge_io",
-      "to_component": "core",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
-      "from_layer": "components",
-      "to_layer": "infra",
-      "from_component": "edge_io",
-      "to_component": "platform",
       "kinds": [
         "include",
         "link"
@@ -3100,20 +3067,6 @@
       ]
     },
     {
-      "from_layer": "components",
-      "to_layer": "infra",
-      "from_component": "edge_io",
-      "to_component": "edge_infra",
-      "kinds": [
-        "include",
-        "link"
-      ],
-      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
       "from_layer": "infra",
       "to_layer": "root",
       "from_component": "edge_infra",
@@ -3543,19 +3496,6 @@
       ]
     },
     {
-      "from_layer": "components",
-      "to_layer": "infra",
-      "from_component": "edge_app_host",
-      "to_component": "platform",
-      "kinds": [
-        "include"
-      ],
-      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
-      "sources": [
-        "plane_isolation"
-      ]
-    },
-    {
       "from_layer": "infra",
       "to_layer": "domain",
       "from_component": "sqlite_adapters",
@@ -3621,6 +3561,45 @@
         "link"
       ],
       "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "platform",
+      "to_component": "edge_app_host",
+      "kinds": [
+        "include"
+      ],
+      "reason": "infra implements the consumer-owned launcher port; the contract header lives with its consumer (W2-06).",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "edge_infra",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include"
+      ],
+      "reason": "infra implements the consumer-owned durability port (edge_fs_sync.h); W2-06.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "edge_infra",
+      "to_component": "point_store",
+      "kinds": [
+        "include"
+      ],
+      "reason": "infra implements the snapshot/WAL persistence adapter against the point_store contract; W2-06.",
       "sources": [
         "plane_isolation"
       ]

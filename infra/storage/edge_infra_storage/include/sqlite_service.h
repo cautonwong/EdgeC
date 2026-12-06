@@ -2,6 +2,7 @@
 #define SQLITE_SERVICE_H
 
 #include <stdalign.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 typedef struct uv_loop_s uv_loop_t;
@@ -166,6 +167,15 @@ int sqlite_svc_get_param(sqlite_svc_t *svc, const char *product, uint32_t tag_id
  * @brief 获取原始 SQLite 句柄 (用于高级配置加载)
  */
 void *sqlite_svc_get_db_handle(sqlite_svc_t *svc);
+
+/**
+ * @brief Arm/disarm the crash-before-COMMIT test seam on this service
+ * instance (target config_load and crash tests only).
+ */
+void sqlite_svc_set_crash_before_commit(sqlite_svc_t *svc, bool enabled);
+
+/** @brief True when the crash-injection seam is armed on this service. */
+bool sqlite_svc_crash_before_commit(const sqlite_svc_t *svc);
 
 #ifdef __cplusplus
 }

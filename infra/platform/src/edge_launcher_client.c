@@ -199,3 +199,9 @@ void edge_launcher_release(launch_result_t *result) {
     result->control_fd = -1;
     result->pid = 0;
 }
+
+const edge_launcher_client_ops_t edge_launcher_client_ops = {
+    .spawn = edge_launcher_spawn,
+    .wait = edge_launcher_wait,
+    .release = edge_launcher_release,
+};

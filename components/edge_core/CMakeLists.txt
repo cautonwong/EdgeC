@@ -13,15 +13,12 @@ add_library(edge_core STATIC
     src/timesync.c
     src/shm_waitset.c
     src/thermal_throttle.c
-    src/device_twin.c
     src/wasm_host_bridge.c
     src/edge_sched_deadline.c
-    src/edge_cpu_affinity.c
     src/edge_prio_booster.c
     src/edge_coop_guard.c
     src/edge_fd_ipc.c
     src/edge_ebpf_telemetry.c
-    src/edge_amp_ipc.c
     src/edge_periodic_clock.c
 )
 

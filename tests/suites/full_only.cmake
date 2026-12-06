@@ -18,8 +18,7 @@ set_property(TEST test_rest_uds APPEND PROPERTY
 
 # AEP-403 二开驱动与算法范例集成单测
 add_executable(test_examples_integration test_examples_integration.c)
-target_link_libraries(test_examples_integration PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_examples_integration PRIVATE -Wl,--start-group
     custom_inverter_driver
     custom_soc_filter
     edge_infra
@@ -29,11 +28,10 @@ target_link_libraries(test_examples_integration PRIVATE
     edge_codec
     edge_runtime
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_examples_integration COMMAND test_examples_integration)
 
 
@@ -44,19 +42,17 @@ target_include_directories(test_dds_discovery_liveliness PRIVATE
     ${CMAKE_SOURCE_DIR}/infra/core/include
     ${CMAKE_SOURCE_DIR}/components/edge_core/include
 )
-target_link_libraries(test_dds_discovery_liveliness PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_dds_discovery_liveliness PRIVATE -Wl,--start-group
     edge_infra
     edge_io
     edge_stream
     edge_core
     edge_datahub_bridges
     edge_runtime
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     edge_common_interface
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_dds_discovery_liveliness COMMAND test_dds_discovery_liveliness)
 
 
@@ -67,14 +63,12 @@ target_include_directories(test_composition_root PRIVATE
     ${CMAKE_SOURCE_DIR}/components/edge_core/include
     ${CMAKE_SOURCE_DIR}/infra/core/include
 )
-target_link_libraries(test_composition_root PRIVATE
-    edge_bootstrap
+target_link_libraries(test_composition_root PRIVATE -Wl,--start-group edge_bootstrap
     edge_core
     edge_runtime
     edge_infra
     cmocka::cmocka
-    pthread dl rt m
-)
+    pthread dl rt m edge_linux_platform -Wl,--end-group)
 add_test(NAME test_composition_root COMMAND test_composition_root)
 
 # AEP-792 架构质量守卫与反驳测试 (Testing the Gates) (Issue #337)
@@ -105,8 +99,7 @@ target_include_directories(test_caller_allocated_storage PRIVATE
     ${CMAKE_SOURCE_DIR}/components/edge_io/include
     ${CMAKE_SOURCE_DIR}/components/edge_north/include
 )
-target_link_libraries(test_caller_allocated_storage PRIVATE
-    -Wl,--start-group
+target_link_libraries(test_caller_allocated_storage PRIVATE -Wl,--start-group
     edge_bootstrap
     edge_runtime
     edge_stream
@@ -115,11 +108,10 @@ target_link_libraries(test_caller_allocated_storage PRIVATE
     edge_io
     edge_codec
     iems_app_lib
-    -Wl,--end-group
+    edge_linux_platform -Wl,--end-group
     cmocka::cmocka
     libuv::uv_a
-    pthread dl rt m
-)
+    pthread dl rt m)
 add_test(NAME test_caller_allocated_storage COMMAND test_caller_allocated_storage)
 # 单线程用例：sqlite 内部两把互斥锁在同一线程交替获取，TSAN 报的锁序反转
 # 构不成死锁（没有第二个线程），与其它单线程用例一样关掉该判定。

@@ -15,6 +15,6 @@ OCP_PLUGIN_GUARD=0
 # 5 distinct fingerprints across point_store snapshot IO, edge_core cpu-affinity,
 # shmring fifo, edge_mgmt grant/mgr directory opens.
 # The rule is new-code-enforced; inverting these to injected ports is follow-up.
-ZERO_DYNAMIC_MEMORY_GUARD=5
+ZERO_DYNAMIC_MEMORY_GUARD=0
 STACK_USAGE_GUARD=0
-BUILD_WARNING_GUARD=1
+BUILD_WARNING_GUARD=0

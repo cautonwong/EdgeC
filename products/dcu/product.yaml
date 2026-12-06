@@ -14,13 +14,13 @@ components:
   - edge_bootstrap
   - edge_core
   - edge_api
-  - edge_infra
-  - edge_infra_security
   - edge_mcp
   - edge_mgmt
   - edge_runtime
   - edge_session
 infra:
+  - core
+  - crypto
   - linux_platform
   - uds_rpc
   - io_drivers

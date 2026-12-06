@@ -158,6 +158,7 @@ target_link_libraries(iems PRIVATE
     edge_bootstrap
     edge_infra
     edge_infra_security
+    edge_mgmt
     edge_io
     edge_rest_api
     edge_north
@@ -182,6 +183,7 @@ target_link_libraries(iems-cli PRIVATE
     edge_mcp
     edge_mcp_industry
     edge_infra
+    edge_mgmt
     edge_infra_security
     edge_io
     edge_rest_api

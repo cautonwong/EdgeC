@@ -14,6 +14,7 @@
 
 #include "app_grant_cache_sqlite.h"
 #include "config_load.h"
+#include "edge_launcher_client.h"
 
 struct iems_app_runtime_s {
     app_host_runtime_t *inner;
@@ -66,6 +67,7 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
                                                         "/usr/libexec/edgeos/app-host"),
         .apps_root = config_or("EDGEC_APPS_ROOT", config_or("EDGE_APPS_DIR", "/var/edgeos/apps")),
         .launcher_socket = iems_config_get("EDGEC_LAUNCHER_SOCKET"),
+        .launcher_ops = &edge_launcher_client_ops,
         .use_launcher = !(launcher && strcmp(launcher, "0") == 0),
         .require_isolation = !(require && strcmp(require, "0") == 0),
         .on_fault = cfg->on_fault,

@@ -102,10 +102,12 @@ set(MEMORYCHECK_SUPPRESSIONS_FILE "${CMAKE_SOURCE_DIR}/valgrind.supp" CACHE FILE
 # Full build: every suite. Single-product: product suite + shared core tests
 # whose module libraries are in that product's closure. The closure comes from
 # products/<p>/product.yaml (EDGEC_PRODUCT_MODULE_DIRS), so adding/removing a
-# component moves its suites with it.
+# component moves its suites with it. The product suite is chosen by the
+# product name: DCU and IEMS now share edge_app_host/edge_mcp, so a component
+# probe cannot tell the products apart (it pulled the IEMS suite into DCU).
 if(NOT EDGEC_PRODUCT)
     include(suites/all.cmake)
-elseif("components/edge_app_host" IN_LIST EDGEC_PRODUCT_MODULE_DIRS)
+elseif(EDGEC_PRODUCT STREQUAL "iems")
     include(suites/core.cmake)
     include(suites/iems.cmake)
     include(suites/mcp.cmake)

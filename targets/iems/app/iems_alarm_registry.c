@@ -73,6 +73,7 @@ static int _get_array(cJSON *object, const char *key, const char *path, char *er
 /** Copy one string into the caller-owned arena; the registry points at it afterwards. */
 static int _arena_put(iems_alarm_registry_t *reg, const char *value, const char *path, char *err,
                       size_t err_size, const char **out) {
+    if (!value) return iems_config_fail(err, err_size, "MISSING_REQUIRED", path, NULL);
     size_t len = strlen(value) + 1;
     size_t used = reg->arena_used;
     if (len > reg->arena_cap - used) {
@@ -274,6 +275,10 @@ int iems_alarm_registry_load(const iems_config_source_t *source, iems_alarm_regi
     }
 
     if (_get_string(root, "lang", true, true, IEMS_ALARM_FILE, err, err_size, &lang) != 0) {
+        goto done;
+    }
+    if (!lang) {
+        iems_config_fail(err, err_size, "MISSING_REQUIRED", IEMS_ALARM_FILE ".lang", NULL);
         goto done;
     }
     if (strlen(lang) >= sizeof(out->lang)) {
