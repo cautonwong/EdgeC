@@ -1752,6 +1752,8 @@ LIVE_CHECK_SCRIPTS = [
     "check_privileged_test_runs.py",
     "check_dcu_698_catalog.py",
     "check_dcu_698_registry.py",
+    "check_iems_point_mapping.py",
+    "check_backward_compat.py",
     "check_iems_control_slave.py",
     "check_iems_command_egress.py",
     "check_iems_stdout_line_buffered.py",
@@ -2571,6 +2573,119 @@ def main():
             msg = f"❌ [FAIL] check_coverage.py misjudged {label} fixture (rc={rc}):\n{out}\n{err}"
             print(msg)
             failures.append(msg)
+
+    # ---- Backward compatibility: good fixture passes, bad fixture fails ------
+    print("\n" + "=" * 80)
+    print("🧬 [BACKWARD_COMPAT] Testing the single-root/frozen-contract guard")
+    print("=" * 80)
+    compat_guard = os.path.join(SCRIPTS_DIR, "check_backward_compat.py")
+    for label, fixture, expect_rc in (("good", "good_backward_compat", 0),
+                                      ("bad", "bad_backward_compat", 1)):
+        total_tests += 1
+        rc, out, err = run_cmd([
+            sys.executable, compat_guard, "--root", os.path.join(FIXTURES_DIR, fixture),
+        ])
+        if (expect_rc == 0 and rc == 0) or (expect_rc != 0 and rc != 0):
+            print(f"  ✅ [PASS] check_backward_compat.py ({label} fixture, rc={rc})")
+            passed_tests += 1
+        else:
+            msg = (f"❌ [FAIL] check_backward_compat.py misjudged {label} "
+                   f"fixture (rc={rc}):\n{out}\n{err}")
+            print(msg)
+            failures.append(msg)
+
+    # W2-07 IEMS 点表单源：YAML/生成头/三张产品表任意一处改坏必须变红。
+    print("\n" + "=" * 80)
+    print("📜 [IEMS_POINT_MAPPING] Testing the single-source point-map guard on a real copy")
+    print("=" * 80)
+    pointmap_guard = os.path.join(SCRIPTS_DIR, "check_iems_point_mapping.py")
+    pointmap_files = (
+        "targets/iems/mappings/iems_modbus_mapping.yaml",
+        "targets/iems/generated/iems_modbus_mapping_gen.h",
+        "targets/iems/app/points/iems_point_model.c",
+        "targets/iems/app/iems_driver_adapter.c",
+        "targets/iems/mappings/iems_product_profile.c",
+    )
+    with tempfile.TemporaryDirectory(prefix="iems-pointmap-") as tmp:
+        for rel in pointmap_files:
+            dst = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(REPO_ROOT, rel), dst)
+        def pointmap_run():
+            rc, out, err = run_cmd([sys.executable, pointmap_guard, "--root", tmp])
+            return rc, out + err
+        def pointmap_reset(rel):
+            shutil.copyfile(os.path.join(REPO_ROOT, rel), os.path.join(tmp, rel))
+        def pointmap_expect(label, rel, old, new, marker):
+            nonlocal total_tests, passed_tests
+            total_tests += 1
+            path = os.path.join(tmp, rel)
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            if text.count(old) != 1:
+                msg = (f"❌ [FIXTURE] check_iems_point_mapping.py: {label} anchor "
+                       f"changed shape; the corruption no longer applies")
+                print(msg)
+                failures.append(msg)
+                return
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text.replace(old, new, 1))
+            rc, out = pointmap_run()
+            pointmap_reset(rel)
+            if rc == 0:
+                msg = f"❌ [REFUTATION_FAIL] check_iems_point_mapping.py accepted {label}"
+                print(msg)
+                failures.append(msg)
+            elif marker not in out:
+                msg = (f"❌ [REGRESSION] check_iems_point_mapping.py rejected {label} "
+                       f"without {marker!r}:\n{out}")
+                print(msg)
+                failures.append(msg)
+            else:
+                print(f"  ✅ [MUTATION] {label}: deletion silences {marker} (rc={rc})")
+                passed_tests += 1
+        pointmap_expect("YAML name drift",
+                        "targets/iems/mappings/iems_modbus_mapping.yaml",
+                        "name: VOLTAGE_PHASE_A", "name: VOLTAGE_PHASE_Z", "DRIFT")
+        pointmap_expect("generated header drift",
+                        "targets/iems/generated/iems_modbus_mapping_gen.h",
+                        ", 1001u, 1u,", ", 1002u, 1u,", "DRIFT")
+        pointmap_expect("point model dense drift",
+                        "targets/iems/app/points/iems_point_model.c",
+                        '.name = "VOLTAGE_PHASE_A", .tag_id = 1001, .dense_idx = 0',
+                        '.name = "VOLTAGE_PHASE_A", .tag_id = 1001, .dense_idx = 1', "XCHECK")
+        pointmap_expect("tag metadata name drift",
+                        "targets/iems/app/iems_driver_adapter.c",
+                        '.id = 1001, .name = "VOLTAGE_PHASE_A"',
+                        '.id = 1001, .name = "VOLTAGE_PHASE_Z"', "XCHECK")
+        pointmap_expect("product profile tag translation drift",
+                        "targets/iems/mappings/iems_product_profile.c",
+                        "*tag_id = 1001u;", "*tag_id = 9999u;", "XCHECK")
+        total_tests += 1
+        rc, out = pointmap_run()
+        if rc == 0:
+            print("  ✅ [PASS] check_iems_point_mapping.py (unmodified copy accepted)")
+            passed_tests += 1
+        else:
+            msg = (f"❌ [FAIL] check_iems_point_mapping.py rejected an unmodified "
+                   f"copy:\n{out}")
+            print(msg)
+            failures.append(msg)
+
+    # ---- Scaffold: every extension template passes the guards ---------------
+    print("\n" + "=" * 80)
+    print("🧰 [SCAFFOLD] Testing the one-command secondary-dev scaffold")
+    print("=" * 80)
+    scaffold = os.path.join(REPO_ROOT, "tools", "scaffold.py")
+    total_tests += 1
+    rc, out, err = run_cmd([sys.executable, scaffold, "--selftest"])
+    if rc == 0:
+        print("  ✅ [PASS] tools/scaffold.py --selftest")
+        passed_tests += 1
+    else:
+        msg = f"❌ [FAIL] tools/scaffold.py --selftest (rc={rc}):\n{out}\n{err}"
+        print(msg)
+        failures.append(msg)
 
     # ---- fanalyzer scope: vendored/generated diagnostics are not ours --------
     print("\n" + "=" * 80)

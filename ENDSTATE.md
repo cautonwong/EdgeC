@@ -116,7 +116,7 @@ EdgeC 的终态是一套纯净 C11 六层工程底座，按声明式 `product.ya
 3. **验证金字塔诚实闭环:** 100% 第一方 `.c`（含 `foundation/`）开启覆盖率插桩并汇报产品可达覆盖率；原生 Linux CI 跑满 ASan/UBSan/TSan + 60s LibFuzzer；`formal --strict` (CBMC + TLA+ + 负例) 在 PR 与 `main` 同等强制；变异守卫覆盖安全 #618、控制回执与 ACL 拒绝。
 4. **产品验收 clean:** DCU、IEMS-R1、FTU/DTU 与应用平台 (IEMS + DCU) 各自通过 `test-platform` 验收矩阵（合成运行仅标 `Tested (synthetic)`，真机 + SHA256 方可标 `Verified`）；Playwright E2E 直连真实 `edge-webd` 与产品进程通过。
 5. **运维与供应链安全:** 零未吊销私钥入库，零未溯源预编译二进制，发布签名走外部 KMS，SBOM 与 A/B + `.eapp` 升级回滚包齐全，非 root `systemd` 单元通过安全校验。
-6. **单源文档与自动看板:** `ENDSTATE.md` 零仓外路径、零手工快照数字；`docs/adr/` 编号清晰且有索引；CI 自动产出 `status.json` 看板；`check_doc_references.py` 覆盖核心文档且用符号校验替代行号哈希。
+6. **单源文档与自动看板:** `ENDSTATE.md` 零仓外路径、零手工快照数字；`docs/adr/` 编号清晰且有索引；CI 自动产出 `status.json` 看板；`check_doc_references.py` 覆盖核心文档且用符号校验替代行号哈希。二次开发与向后兼容规范见 [docs/architecture/SECONDARY-DEV.md](docs/architecture/SECONDARY-DEV.md)。
 7. **已锁定决策无活冲突:** §5 已锁定决策与仓库代码、ADR、领域计划完全对齐，旧稿全部标 `Superseded`。
 
 ---
