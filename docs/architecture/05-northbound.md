@@ -64,7 +64,7 @@ OI 8000 遥控 ACTION 是 fail-closed。方法 129 到 131 在 `targets/dcu/app/
 IEMS 同时提供 Modbus 从站与 IEC104 从站：
 
 - Modbus 从站接线在 `targets/iems/app/iems_app.c:229-243` 与 `targets/iems/app/iems_north_adapter.c:171`。
-- IEC104 在 `targets/iems/app/iems_north_iec104.c:87`，操作表在 `targets/iems/app/iems_north_adapter.c:332`。
+- IEC104 在 `targets/iems/app/iems_north_transport.c:183`（`infra/iec104_transport` 接线），操作表在 `targets/iems/app/iems_north_adapter.c:332`。
 - UDS 监听在 `targets/iems/app/iems_north_listener.c:88`。
 - 下行接受在 `targets/iems/app/iems_north_adapter.c:233`、`:335`。
 
