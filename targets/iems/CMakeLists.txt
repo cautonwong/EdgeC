@@ -30,6 +30,7 @@ add_library(iems_app_lib STATIC
     app/iems_lc_user_cfg.c
     app/iems_wal_start.c
     app/iems_app_manager_adapter.c
+    app/iems_apps_json.c
     app/iems_app_package_store.c
     app/iems_control_points.c
     app/iems_app_runtime.c
