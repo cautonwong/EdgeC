@@ -177,6 +177,14 @@ if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
     set_property(TEST test_sidecar_guardrail APPEND PROPERTY ENVIRONMENT "${_sidecar_env}")
 endif()
 
+# C-tier guardrail: one shared host process hosting two apps, plus the measured
+# shared fault domain. Python-only runner; the example builds its QuickJS host.
+if(Python3_EXECUTABLE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME test_shared_tier
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/examples/shared-tier/run_demo.py)
+    set_tests_properties(test_shared_tier PROPERTIES LABELS "app_platform")
+endif()
+
 add_edge_test(test_stream_dag test_stream_dag.c)
 
 add_edge_test(test_edge_mesh test_edge_mesh.c)
