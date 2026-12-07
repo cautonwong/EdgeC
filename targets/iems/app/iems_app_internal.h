@@ -23,7 +23,7 @@
 #include "iems_internal_bus_adapter.h"
 #include "iems_lc_user_cfg.h"
 #include "iems_north_adapter.h"
-#include "iems_north_iec104.h"
+#include "iems_north_transport.h"
 #include "iems_north_listener.h"
 #include "iems_pcs_settings.h"
 #include "iems_poll_scheduler.h"

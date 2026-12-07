@@ -27,6 +27,14 @@ DEFAULT_BINARY_MAX_KIB = 8192
 REQUIRED_BUDGETS = ("main_c_max_lines", "rss_max_mib", "binary_max_kib")
 
 
+# W3-01: FTU and DTU share one unified composition root and one source file; the
+# binary keeps the product-facing edge-<p> name.
+UNIFIED_TARGETS = {
+    "ftu": ("dist_terminal", "edge-ftu"),
+    "dtu": ("dist_terminal", "edge-dtu"),
+}
+
+
 def product_manifests(root):
     base = os.path.join(root, "products")
     if not os.path.isdir(base):
@@ -122,16 +130,17 @@ def main():
         missing = [key for key in REQUIRED_BUDGETS if key not in budgets]
         if missing:
             problems.append(f"products/{product}/product.yaml: missing budgets {missing}")
-        main_path = os.path.join(root, "targets", product, "app", "main.c")
+        target_dir, binary_name = UNIFIED_TARGETS.get(product, (product, product))
+        main_path = os.path.join(root, "targets", target_dir, "app", "main.c")
         if not os.path.isfile(main_path):
-            problems.append(f"targets/{product}/app/main.c: missing")
+            problems.append(f"targets/{target_dir}/app/main.c: missing")
             continue
         limit = min(budgets.get("main_c_max_lines", DEFAULT_MAIN_MAX), DEFAULT_MAIN_MAX)
         count = line_count(main_path)
         if count > limit:
-            problems.append(f"targets/{product}/app/main.c: {count} > {limit} lines")
+            problems.append(f"targets/{target_dir}/app/main.c: {count} > {limit} lines")
         if args.build:
-            binary = os.path.join(args.build, "products", product, "bin", product)
+            binary = os.path.join(args.build, "products", product, "bin", binary_name)
             if not os.path.isfile(binary):
                 problems.append(f"{binary}: missing for the binary-size budget")
             else:

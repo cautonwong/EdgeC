@@ -12,7 +12,19 @@ import os
 import subprocess
 import sys
 
-PRODUCTS = ("dcu", "iems")
+PRODUCTS = ("dcu", "iems", "ftu", "dtu")
+# The unified FTU/DTU binaries must not pull the App Platform or either
+# industrial product's symbols (W3-01 invariant).
+UNIFIED_TERMINAL_PREFIXES = (
+    "dcu_698_",
+    "dcu_node_",
+    "iems_node_",
+    "iems_app_",
+    "iwasm_",
+    "wasm_mgr_",
+    "wasm_scheduler_",
+    "app_host_",
+)
 FORBIDDEN = (
     "ecg_",
     "dicom_",
@@ -26,12 +38,15 @@ FORBIDDEN = (
 CROSS_PRODUCT = {
     "iems": ("dcu_698_", "dcu_node_"),
     "dcu": ("iems_node_", "iems_app_"),
+    "ftu": UNIFIED_TERMINAL_PREFIXES,
+    "dtu": UNIFIED_TERMINAL_PREFIXES,
 }
 PREFIX = "PRODUCT_SYMBOL_ISOLATION"
 
 
 def binary_path(build, product):
-    return os.path.join(build, "products", product, "bin", product)
+    name = f"edge-{product}" if product in ("ftu", "dtu") else product
+    return os.path.join(build, "products", product, "bin", name)
 
 
 def nm_output(path):

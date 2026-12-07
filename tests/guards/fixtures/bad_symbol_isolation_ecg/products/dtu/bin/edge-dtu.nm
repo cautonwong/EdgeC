@@ -1,0 +1,4 @@
+0000000000401000 T main
+0000000000401100 T dist_terminal_init
+0000000000401200 T edge_sbo_select
+                 U printf

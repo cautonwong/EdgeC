@@ -85,7 +85,9 @@ set(DOTCONFIG_FILE "${CMAKE_BINARY_DIR}/.config")
 set(AUTOCONF_HEADER "${CMAKE_BINARY_DIR}/autoconf.h")
 
 if(NOT CONF_FILE)
-    if(EDGEC_PRODUCT)
+    if(EDGEC_PRODUCT STREQUAL "ftu" OR EDGEC_PRODUCT STREQUAL "dtu")
+        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/targets/dist_terminal/prj.conf")
+    elseif(EDGEC_PRODUCT)
         set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/targets/${EDGEC_PRODUCT}/prj.conf")
     else()
         set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/targets/iems/prj.conf")
@@ -293,6 +295,7 @@ else()
     add_subdirectory(domain/dcu_grid)
     add_subdirectory(domain/iems_ess)
     add_subdirectory(domain/app_governance)
+    add_subdirectory(domain/dist_terminal)
 endif()
 
 # True per-product closure: a single-product build adds only the directories
@@ -324,10 +327,21 @@ else()
         infra/storage/sqlite_adapters
         targets/common
         infra/mcp_industry
+        components/acq
+        components/event
+        components/time
+        components/control
+        components/paramset
+        infra/rt_coprocessor
+        infra/iec104_transport
     )
 endif()
-if(NOT "targets/common" IN_LIST _edgec_modules)
-    add_subdirectory(targets/common)
+# The unified FTU/DTU closure is self-contained; the shared assembly package
+# carries DCU/IEMS composition roots and their module include graph.
+if(NOT (DEFINED EDGEC_PRODUCT AND (EDGEC_PRODUCT STREQUAL "ftu" OR EDGEC_PRODUCT STREQUAL "dtu")))
+    if(NOT "targets/common" IN_LIST _edgec_modules)
+        add_subdirectory(targets/common)
+    endif()
 endif()
 foreach(_module IN LISTS _edgec_modules)
     add_subdirectory(${_module})
@@ -343,7 +357,11 @@ if(EDGEC_PRODUCT)
     # Single-product mode: only the selected product, its required helpers and
     # its own/module tests. tests/CMakeLists.txt selects the matching suite.
     message(STATUS "[Build] Single-product mode: ${EDGEC_PRODUCT} (CONF_FILE=${CONF_FILE})")
-    add_subdirectory(targets/${EDGEC_PRODUCT})
+    if(EDGEC_PRODUCT STREQUAL "ftu" OR EDGEC_PRODUCT STREQUAL "dtu")
+        add_subdirectory(targets/dist_terminal)
+    else()
+        add_subdirectory(targets/${EDGEC_PRODUCT})
+    endif()
     if(EDGEC_PRODUCT STREQUAL "iems")
         add_subdirectory(targets/edgeos-launcher)
         add_subdirectory(targets/app-host)
@@ -354,6 +372,7 @@ if(EDGEC_PRODUCT)
 else()
     add_subdirectory(targets/iems)
     add_subdirectory(targets/dcu)
+    add_subdirectory(targets/dist_terminal)
     add_subdirectory(targets/edgeos-launcher)
     add_subdirectory(targets/app-host)
     enable_testing()

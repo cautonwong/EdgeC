@@ -1,0 +1,13 @@
+# DTU 验收任务:产品壳拉起真实 edge-dtu 自检,用例经平台模拟台架验通路。
+id: dist-terminal-dtu
+product: dtu
+kind: acceptance
+launch:
+  - ${PYTHON}
+  - dist_terminal_product.py
+  - --product
+  - dtu
+  - --port
+  - ${PORT}
+devices: configs/devices.yaml
+select: tag:dist_terminal

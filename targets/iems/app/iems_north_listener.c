@@ -91,7 +91,7 @@ void iems_north_listener_start(iems_north_listener_t *l, uv_loop_t *loop, datahu
     for (uint32_t i = 0; i < conn_count; i++) {
         const edge_connectivity_t *c = &conns[i];
         if (strcmp(c->category, "NORTHBOUND") != 0 || c->id < 0 || c->id >= IEMS_MAX_VBUS) continue;
-        /* IEC104 是 TCP 端点，由 iems_north_iec104 接线；这里只管 UDS。 */
+        /* IEC104 是 TCP 端点，由 iems_north_transport 接线；这里只管 UDS。 */
         if (c->type && strcmp(c->type, "IEC104") == 0) continue;
 
         // first_sock 只覆盖第一条 NORTHBOUND(单总线是常态);其余条目用契约表
