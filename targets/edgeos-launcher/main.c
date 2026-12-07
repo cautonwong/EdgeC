@@ -199,9 +199,9 @@ static void enforce_deadlines(void) {
     }
 }
 
-static int spawn_child(const launch_spec_t *spec, int target_fd, const char *args[],
-                       const char *env[], const int received[], int *out_pid,
-                       uint32_t *out_degraded) {
+static int spawn_child(const launch_spec_t *spec, int target_fd, const char *argv0,
+                       int target_is_script, const char *args[], const char *env[],
+                       const int received[], int *out_pid, uint32_t *out_degraded) {
     int pipefd[2];
     if (pipe2(pipefd, O_CLOEXEC) != 0) {
         for (uint32_t i = 0; i < spec->fd_count; i++) close(received[i]);
@@ -228,8 +228,9 @@ static int spawn_child(const launch_spec_t *spec, int target_fd, const char *arg
         (void)sigaction(SIGINT, &dfl, NULL);
         uint32_t degraded = 0;
         launcher_child_result_t result;
-        result.error = launcher_child_sandbox(spec, g_cgroup_root, target_fd, args, env, received,
-                                              pipefd[1], pipefd[1], &degraded);
+        result.error = launcher_child_sandbox(spec, g_cgroup_root, target_fd, argv0,
+                                              target_is_script, args, env, received, pipefd[1],
+                                              pipefd[1], &degraded);
         result.degraded = degraded;
         ssize_t wrote = write(pipefd[1], &result, sizeof(result));
         (void)wrote;
@@ -357,7 +358,11 @@ static void handle_client(int fd) {
     }
 
     char reason[200];
-    if (launcher_verify_eapp(g_apps_root, spec.app_id, g_pubkey, reason, sizeof(reason)) != 0) {
+    char profile[16];
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    if (launcher_read_eapp(g_apps_root, spec.app_id, g_pubkey, profile, sizeof(profile), &payload,
+                           &payload_len, reason, sizeof(reason)) != 0) {
         fprintf(stderr, "edgeos-launcher: refused %s: %s\n", spec.app_id, reason);
         for (size_t i = 0; i < received_count; i++) close(received[i]);
         (void)report(fd, EDGEC_LAUNCH_ERR_SIGNATURE, 0, 0);
@@ -367,7 +372,16 @@ static void handle_client(int fd) {
 
     char target[PATH_MAX];
     int target_fd = -1;
-    rc = launcher_resolve_target(g_apps_root, &spec, target, sizeof(target), &target_fd);
+    int sidecar = strcmp(profile, "sidecar") == 0;
+    int target_is_script = 0;
+    if (sidecar) {
+        target_is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
+        rc = launcher_materialize_sidecar(g_apps_root, spec.app_id, payload, payload_len, target,
+                                          sizeof(target), &target_fd, reason, sizeof(reason));
+    } else {
+        rc = launcher_resolve_target(g_apps_root, &spec, target, sizeof(target), &target_fd);
+    }
+    free(payload);
     app_slot_t *slot = rc == EDGEC_LAUNCH_OK ? free_slot() : NULL;
     if (rc != EDGEC_LAUNCH_OK || !slot) {
         if (target_fd >= 0) close(target_fd);
@@ -376,11 +390,15 @@ static void handle_client(int fd) {
         close(fd);
         return;
     }
+    if (sidecar) {
+        fprintf(stderr, "edgeos-launcher: sidecar %s target %s\n", spec.app_id, target);
+    }
 
     pid_t pid = 0;
     uint32_t degraded = 0;
-    rc = spawn_child(&spec, target_fd, (const char **)args, (const char **)env, received, &pid,
-                     &degraded);
+    const char *argv0 = sidecar ? spec.app_id : "app-host";
+    rc = spawn_child(&spec, target_fd, argv0, target_is_script, (const char **)args,
+                     (const char **)env, received, &pid, &degraded);
     close(target_fd);
     if (rc != EDGEC_LAUNCH_OK) {
         (void)report(fd, rc, degraded, 0);

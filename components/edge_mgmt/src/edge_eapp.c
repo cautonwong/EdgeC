@@ -5,6 +5,7 @@
 
 #include "edgeos/edge_eapp.h"
 
+#include <cjson/cJSON.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,37 @@ static int verify_ed25519(const uint8_t public_key[EDGE_EAPP_PUBLIC_KEY_LEN], co
     crypto_key_t key = {.raw_data = public_key, .len = EDGE_EAPP_PUBLIC_KEY_LEN};
     return ops->ed25519_verify(&key, message, message_len, signature);
 }
+
+int edge_app_payload_validate(const char *execution_profile, const void *payload,
+                              size_t payload_len, char *reason, size_t reason_size) {
+    if (execution_profile && strcmp(execution_profile, "shared") == 0) {
+        return fail(reason, reason_size, "execution_profile shared is not supported");
+    }
+    if (!execution_profile || strcmp(execution_profile, "sidecar") != 0) {
+        return edge_wasm_imports_validate(payload, payload_len, reason, reason_size);
+    }
+    const uint8_t *bytes = (const uint8_t *)payload;
+    if (!bytes || payload_len == 0) return fail(reason, reason_size, "payload is empty");
+    if (payload_len >= 4 && memcmp(bytes, "\x7f" "ELF", 4) == 0) return 0;
+    if (payload_len >= 2 && bytes[0] == '#' && bytes[1] == '!') return 0;
+    return fail(reason, reason_size, "payload is not an executable entry");
+}
+
+/* Read only the profile field; the full manifest schema was validated before. */
+static int manifest_execution_profile(const char *json, char *out, size_t cap) {
+    cJSON *root = cJSON_Parse(json);
+    if (!root) return -1;
+    cJSON *profile = cJSON_GetObjectItemCaseSensitive(root, "execution_profile");
+    int rc = -1;
+    if (cJSON_IsString(profile) && profile->valuestring && profile->valuestring[0] &&
+        strlen(profile->valuestring) < cap) {
+        snprintf(out, cap, "%s", profile->valuestring);
+        rc = 0;
+    }
+    cJSON_Delete(root);
+    return rc;
+}
+
 
 int edge_eapp_validate(const void *data, size_t len, const edge_eapp_key_t *keys,
                        size_t key_count, edge_eapp_package_t *out, char *reason,
@@ -111,8 +143,14 @@ int edge_eapp_validate(const void *data, size_t len, const edge_eapp_key_t *keys
         return -1;
     }
 
-    if (edge_wasm_imports_validate(wasm, wasm_len, detail, sizeof(detail)) != 0) {
-        if (reason && reason_size) snprintf(reason, reason_size, "wasm: %s", detail);
+    char profile[APP_SPEC_PROFILE_SIZE];
+    if (manifest_execution_profile(out->manifest_json, profile, sizeof(profile)) != 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "manifest: invalid profile");
+        edge_eapp_package_free(out);
+        return -1;
+    }
+    if (edge_app_payload_validate(profile, wasm, wasm_len, detail, sizeof(detail)) != 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "%s: %s", profile, detail);
         edge_eapp_package_free(out);
         return -1;
     }
@@ -177,8 +215,13 @@ int edge_eapp_build(const char *manifest_json, const void *wasm, size_t wasm_len
         if (reason && reason_size) snprintf(reason, reason_size, "manifest: %s", detail);
         return -1;
     }
-    if (edge_wasm_imports_validate(wasm, wasm_len, detail, sizeof(detail)) != 0) {
-        if (reason && reason_size) snprintf(reason, reason_size, "wasm: %s", detail);
+    char profile[APP_SPEC_PROFILE_SIZE];
+    if (manifest_execution_profile(manifest_json, profile, sizeof(profile)) != 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "manifest: invalid profile");
+        return -1;
+    }
+    if (edge_app_payload_validate(profile, wasm, wasm_len, detail, sizeof(detail)) != 0) {
+        if (reason && reason_size) snprintf(reason, reason_size, "%s: %s", profile, detail);
         return -1;
     }
 

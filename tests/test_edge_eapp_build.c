@@ -22,6 +22,13 @@ static const char *kManifest =
 
 static const uint8_t kWasm[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
 
+static const char *kSidecarManifest =
+    "{\"abi\":1,\"id\":\"sidecar-app\",\"version\":\"1.0.0\",\"language\":\"go\","
+    "\"execution_profile\":\"sidecar\",\"entry\":\"app\","
+    "\"limits\":{\"heapKb\":64}}";
+
+static const uint8_t kElfPayload[] = {0x7f, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00};
+
 static const uint8_t kSeed[32] = {
     9,  8,  7,  6,  5,  4,  3,  2,  1,  0,  11, 12, 13, 14, 15, 16,
     17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
@@ -148,6 +155,44 @@ static void test_build_rejects_oversize_manifest(void **state) {
     free(manifest);
 }
 
+static void test_build_sidecar_round_trip(void **state) {
+    (void)state;
+    void *package = NULL;
+    size_t package_len = 0;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    assert_int_equal(edge_eapp_build(kSidecarManifest, kElfPayload, sizeof(kElfPayload), kSeed,
+                                     &package, &package_len, reason, sizeof(reason)),
+                     0);
+    uint8_t pub[32];
+    derive_public(kSeed, pub);
+    edge_eapp_key_t ring;
+    memset(&ring, 0, sizeof(ring));
+    snprintf(ring.publisher_id, sizeof(ring.publisher_id), "test");
+    memcpy(ring.public_key, pub, sizeof(pub));
+    edge_eapp_package_t verified;
+    assert_int_equal(
+        edge_eapp_validate(package, package_len, &ring, 1, &verified, reason, sizeof(reason)), 0);
+    assert_int_equal(verified.wasm_len, sizeof(kElfPayload));
+    assert_memory_equal(verified.wasm, kElfPayload, sizeof(kElfPayload));
+    edge_eapp_package_free(&verified);
+    free(package);
+}
+
+static void test_build_rejects_non_executable_sidecar(void **state) {
+    (void)state;
+    static const uint8_t plain[] = "plain payload";
+    void *package = NULL;
+    size_t package_len = 0;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    assert_int_equal(edge_eapp_build(kSidecarManifest, plain, sizeof(plain) - 1, kSeed, &package,
+                                     &package_len, reason, sizeof(reason)),
+                     -1);
+    assert_null(package);
+    assert_int_equal(strncmp(reason, "sidecar: payload is not an executable entry",
+                             strlen("sidecar: payload is not an executable entry")),
+                     0);
+}
+
 static void test_build_bad_args(void **state) {
     (void)state;
     void *package = NULL;
@@ -166,6 +211,8 @@ int main(void) {
         cmocka_unit_test(test_build_is_deterministic),
         cmocka_unit_test(test_build_rejects_invalid_manifest),
         cmocka_unit_test(test_build_rejects_denied_import),
+        cmocka_unit_test(test_build_sidecar_round_trip),
+        cmocka_unit_test(test_build_rejects_non_executable_sidecar),
         cmocka_unit_test(test_build_rejects_oversize_manifest),
         cmocka_unit_test(test_build_bad_args),
     };

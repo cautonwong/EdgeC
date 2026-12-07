@@ -18,6 +18,7 @@
 #include <cjson/cJSON.h>
 #include <stdarg.h>
 #include "edge_wasm_imports.h"
+#include "edgeos/edge_eapp.h"
 #include "edge_fs_sync.h"
 #include <uv.h>
 
@@ -179,6 +180,12 @@ int edge_app_mgr_parse_manifest_json(const char *json_str, app_manifest_t *out_m
         out_manifest->fault_policy = FAULT_POLICY_AUTO_RESTART;
     }
 
+    item = cJSON_GetObjectItem(root, "execution_profile");
+    snprintf(out_manifest->execution_profile, sizeof(out_manifest->execution_profile), "%s",
+             (cJSON_IsString(item) && item->valuestring && item->valuestring[0])
+                 ? item->valuestring
+                 : "wasm");
+
     item = cJSON_GetObjectItem(root, "heap_limit_kb");
     if (item) out_manifest->heap_limit_kb = (uint32_t)item->valueint;
     else out_manifest->heap_limit_kb = 256;
@@ -232,6 +239,8 @@ int edge_app_mgr_construct_default_manifest(const char *filename_or_id, app_mani
     snprintf(out_manifest->author, sizeof(out_manifest->author), "EdgeOS Auto");
     out_manifest->trigger_tag = 1001;
     snprintf(out_manifest->entry_func, sizeof(out_manifest->entry_func), "on_event");
+    snprintf(out_manifest->execution_profile, sizeof(out_manifest->execution_profile), "%s",
+             "wasm");
     out_manifest->fault_policy = FAULT_POLICY_AUTO_RESTART;
     out_manifest->heap_limit_kb = 256;
     out_manifest->timeout_ms = 100;
@@ -298,6 +307,13 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
                          const void *wasm_data, size_t wasm_len,
                          char *reason, size_t reason_cap) {
     app_manifest_t m = *manifest;
+    if (!m.execution_profile[0]) {
+        snprintf(m.execution_profile, sizeof(m.execution_profile), "%s", "wasm");
+    }
+    if (strcmp(m.execution_profile, "shared") == 0) {
+        if (reason) snprintf(reason, reason_cap, "execution_profile shared is not supported");
+        return -1;
+    }
     if (m.wasm_path[0] == '\0') {
         if (_default_wasm_path(mgr->apps_dir, m.id, m.wasm_path, sizeof(m.wasm_path)) != 0) {
             if (reason) snprintf(reason, reason_cap, "wasm path too long");
@@ -306,12 +322,15 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
     }
 
     if (wasm_data && wasm_len > 0) {
-        char import_reason[EDGE_WASM_IMPORT_REASON_SIZE];
-        if (edge_wasm_imports_validate(wasm_data, wasm_len, import_reason,
-                                       sizeof(import_reason)) != 0) {
-            if (reason) snprintf(reason, reason_cap, "%s", import_reason);
+        char payload_reason[EDGE_WASM_IMPORT_REASON_SIZE];
+        if (edge_app_payload_validate(m.execution_profile, wasm_data, wasm_len, payload_reason,
+                                      sizeof(payload_reason)) != 0) {
+            if (reason) snprintf(reason, reason_cap, "%s", payload_reason);
             return -1;
         }
+    } else if (strcmp(m.execution_profile, "sidecar") == 0) {
+        if (reason) snprintf(reason, reason_cap, "payload is empty");
+        return -1;
     }
 
     char dir_path[256];
@@ -352,6 +371,7 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
             if (reason) snprintf(reason, reason_cap, "wasm rename failed: %.120s", m.wasm_path);
             return -1;
         }
+        if (strcmp(m.execution_profile, "sidecar") == 0) (void)chmod(m.wasm_path, 0755);
         edge_fs_fsync_parent(m.wasm_path);
     }
 
@@ -528,6 +548,7 @@ static char *_manifest_to_json(const app_manifest_t *m) {
     cJSON_AddStringToObject(o, "version", m->version);
     cJSON_AddStringToObject(o, "author", m->author);
     cJSON_AddStringToObject(o, "wasm_path", m->wasm_path);
+    cJSON_AddStringToObject(o, "execution_profile", m->execution_profile);
     cJSON_AddNumberToObject(o, "trigger_tag", (double)m->trigger_tag);
     cJSON_AddStringToObject(o, "entry_func", m->entry_func);
     cJSON_AddNumberToObject(o, "fault_policy", (double)m->fault_policy);
@@ -572,6 +593,11 @@ static int _manifest_from_json(const char *json, app_manifest_t *m) {
     _json_read_string(o, "version", m->version, sizeof(m->version));
     _json_read_string(o, "author", m->author, sizeof(m->author));
     _json_read_string(o, "wasm_path", m->wasm_path, sizeof(m->wasm_path));
+    _json_read_string(o, "execution_profile", m->execution_profile,
+                      sizeof(m->execution_profile));
+    if (!m->execution_profile[0]) {
+        snprintf(m->execution_profile, sizeof(m->execution_profile), "%s", "wasm");
+    }
     _json_read_string(o, "entry_func", m->entry_func, sizeof(m->entry_func));
     _json_read_string(o, "prev_version", m->prev_version, sizeof(m->prev_version));
     _json_read_string(o, "prev_manifest_json", m->prev_manifest_json,
@@ -626,6 +652,12 @@ static int _upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
     _set_reason(reason, reason_cap, "");
     if (!mgr || !manifest || !manifest->id[0]) {
         _set_reason(reason, reason_cap, "invalid manifest");
+        return -1;
+    }
+    const char *profile =
+        manifest->execution_profile[0] ? manifest->execution_profile : "wasm";
+    if (strcmp(profile, "shared") == 0) {
+        _set_reason(reason, reason_cap, "execution_profile shared is not supported");
         return -1;
     }
 
@@ -687,12 +719,15 @@ static int _upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
 
     bool has_package = wasm_data && wasm_len > 0;
     if (has_package) {
-        char import_reason[EDGE_WASM_IMPORT_REASON_SIZE];
-        if (edge_wasm_imports_validate(wasm_data, wasm_len, import_reason,
-                                       sizeof(import_reason)) != 0) {
-            _set_reason(reason, reason_cap, import_reason);
+        char payload_reason[EDGE_WASM_IMPORT_REASON_SIZE];
+        if (edge_app_payload_validate(profile, wasm_data, wasm_len, payload_reason,
+                                      sizeof(payload_reason)) != 0) {
+            _set_reason(reason, reason_cap, payload_reason);
             return -1;
         }
+    } else if (strcmp(profile, "sidecar") == 0) {
+        _set_reason(reason, reason_cap, "payload is empty");
+        return -1;
     }
 
     /* 快照里的 prev_* 置空：rollback 恢复后本就会清空，嵌套会让 4096 字段逐次溢出。 */
@@ -729,6 +764,7 @@ static int _upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
             free(old_json);
             return -1;
         }
+        if (strcmp(profile, "sidecar") == 0) (void)chmod(target_path, 0755);
         /* Crash-injection point: the new package is in place, the registry row
          * still holds the old version. Only tests set this env var. */
         if (mgr->crash_after_upgrade_swap) _exit(71);
@@ -748,6 +784,7 @@ static int _upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
     snprintf(updated.name, sizeof(updated.name), "%s", manifest->name);
     snprintf(updated.author, sizeof(updated.author), "%s", manifest->author);
     snprintf(updated.entry_func, sizeof(updated.entry_func), "%s", manifest->entry_func);
+    snprintf(updated.execution_profile, sizeof(updated.execution_profile), "%s", profile);
     updated.trigger_tag = manifest->trigger_tag;
     updated.fault_policy = manifest->fault_policy;
     updated.heap_limit_kb = manifest->heap_limit_kb;

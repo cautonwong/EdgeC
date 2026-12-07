@@ -76,7 +76,8 @@ typedef struct app_manifest_s {
     char name[128];           /**< 应用显示名称 */
     char version[32];         /**< 语义化版本 (e.g. "1.0.0") */
     char author[64];          /**< 开发者或组织 */
-    char wasm_path[256];      /**< 磁盘物理 .wasm 文件存储路径 */
+    char wasm_path[256];      /**< 磁盘物理 .wasm 文件存储路径；sidecar 档为入口文件路径 */
+    char execution_profile[16]; /**< wasm | sidecar | shared；空串按 wasm（旧记录） */
     uint32_t trigger_tag;     /**< 绑定的 DataHub 触发点位 ID */
     char entry_func[64];      /**< 导出的算法入口函数名 (e.g. "on_event") */
     fault_policy_t fault_policy; /**< 故障处理策略 */

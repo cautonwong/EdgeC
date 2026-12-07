@@ -10,13 +10,15 @@
  *   manifest_len      u32
  *   manifest JSON     manifest_len bytes, UTF-8, no NUL
  *   wasm_len          u32
- *   wasm module       wasm_len bytes
+ *   payload           wasm_len bytes (wasm module or sidecar entry)
  *   signature_len     u32, must be 64
  *   signature         64 bytes, Ed25519 over every preceding byte
  *
- * The signature covers the header, both lengths and both payloads, so a
- * manifest or wasm swap always requires re-signing. Verification uses pure
- * Ed25519 (OpenSSL EVP_PKEY_ED25519); callers never pre-hash.
+ * The signature covers the header, both lengths and the payload, so a
+ * manifest or payload swap always requires re-signing. Verification uses pure
+ * Ed25519 (OpenSSL EVP_PKEY_ED25519); callers never pre-hash. The payload is a
+ * wasm module for `execution_profile: wasm` and a single-file executable entry
+ * for `execution_profile: sidecar`.
  */
 #ifndef EDGE_EAPP_H
 #define EDGE_EAPP_H
@@ -53,7 +55,7 @@ typedef struct {
 typedef struct {
     char *manifest_json; /**< NUL-terminated copy of the manifest */
     size_t manifest_len;
-    uint8_t *wasm; /**< copy of the wasm module */
+    uint8_t *wasm; /**< copy of the payload (wasm module or sidecar entry) */
     size_t wasm_len;
     char publisher_id[EDGE_EAPP_PUBLISHER_SIZE]; /**< matched keyring entry */
     uint8_t signer_key[EDGE_EAPP_PUBLIC_KEY_LEN];
@@ -104,6 +106,16 @@ void edge_eapp_package_free(edge_eapp_package_t *pkg);
 int edge_eapp_build(const char *manifest_json, const void *wasm, size_t wasm_len,
                     const uint8_t private_key[EDGE_EAPP_PUBLIC_KEY_LEN], void **out,
                     size_t *out_len, char *reason, size_t reason_size);
+
+/**
+ * Validate the package payload for a manifest execution profile.
+ *
+ * `wasm` keeps the wasm import whitelist. `sidecar` skips it and requires a
+ * non-empty single-file executable entry: an ELF image or a `#!` script.
+ * Returns 0 or -1 with a reason (no profile prefix).
+ */
+int edge_app_payload_validate(const char *execution_profile, const void *payload,
+                              size_t payload_len, char *reason, size_t reason_size);
 
 #ifdef __cplusplus
 }

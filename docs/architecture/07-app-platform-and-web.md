@@ -1,25 +1,25 @@
 # 07 应用平台与 Web
 
-状态：2026-12-07，基线 `main@e1b9617e`。本文描述当前实现。应用平台设计文档自述为设计基线，其中过时段落以本文为准。
+状态：2026-12-07，基线 `main@d4405c7a`。本文描述当前实现。应用平台设计文档自述为设计基线，其中过时段落以本文为准。
 
 ## 1. 应用平台模型
 
 当前实现：
 
-- 产品进程内的 app-manager 持有注册表与授权。每个运行应用对应一个独立 `app-host` 进程，进程内链接 WAMR。
-- 启动由产品向 `edgeos-launcher` 发 `launch_spec_t`；launcher 校验 `.eapp`、设置沙箱并 `fexecve`。
-- `app-host` 通过继承的 socketpair 与产品通信。应用数据与控制全部经产品中转，`app-host` 不直连 `edge-webd`。
+- 产品进程内的 app-manager 持有注册表与授权。wasm 应用对应一个独立 `app-host` 进程，进程内链接 WAMR；sidecar 应用对应一个独立原生进程。
+- 启动由产品向 `edgeos-launcher` 发 `launch_spec_t`；launcher 校验 `.eapp`、设置沙箱并 `fexecve` 执行 app-host（wasm）或签名 payload（sidecar）。
+- `app-host` / sidecar 通过继承的 socketpair 与产品通信。应用数据与控制全部经产品中转，应用不直连 `edge-webd`。
 - 应用点位是注册表名字加产品槽位；授权按调用逐次判定，带 `grant_generation`。
 - ABI 冻结在 `sdk/wit/app.v1.wit`。manifest 的 `abi` 必须为 1。
 
-`docs/design/app-platform/` 描述设计基线。其中“两个常驻进程加一个 CLI”、`SOCK_SEQPACKET` 与实例令牌等段落与 `main@e1b9617e` 的代码不一致，以本文与 01 为准。
+`docs/design/app-platform/` 描述设计基线。其中“两个常驻进程加一个 CLI”、`SOCK_SEQPACKET` 与实例令牌等段落与 `main@d4405c7a` 的代码不一致，以本文与 01 为准。
 
 ### 执行档位状态
 
 | 档位 | 状态 | 证据 |
 | --- | --- | --- |
 | A `wasm` | 已实现 | `targets/app-host/main.c` 链接 WAMR；产品经 launcher 拉起 |
-| B `sidecar` | 执行侧演示已实现；产品接入未实现 | `examples/sidecar/run_demo.py` 跑通 Go / Python / QuickJS 三个常驻应用、fd 3 帧协议、hello、tick、host 调用与优雅退出；launcher/app-manager 接入待做 |
+| B `sidecar` | 已实现 | `.eapp` payload 为单文件入口；app-manager 保存 `execution_profile`；`app_host_runtime_start_ex` 按档位启动；launcher 校验签名包、解出 root 属主 payload 并校验哈希后 fexecve；`tests/test_sidecar_guardrail.c` 覆盖 Go/Python/QuickJS 与 launcher |
 | C `shared` | 未实现 | 设计见 `docs/design/app-platform/04-isolation-and-faults.md` |
 
 细节、运行命令与“证明了什么、没证明什么”见 [12-sidecar-profiles.md](12-sidecar-profiles.md)。
@@ -31,9 +31,10 @@ app-host 是 WAMR 客户进程。每个应用一个实例，通过继承的 sock
 launcher 是真正的隔离边界：
 
 1. 从状态 fd 读取启动描述并校验（`targets/edgeos-launcher/main.c:434-451`）。
-2. 解析 `/var/edgeos/apps/<app_id>/app-host`，要求 root 所有、无 suid（`:80-119`、`:459`）。
-3. 设置 `PDEATHSIG`，按 `SO_PEERCRED` UID 白名单校验调用者，配置 cgroup 内存与进程数、只读挂载、降权（`:465-487`）。
-4. 可选 seccomp、清理 fd、构建最小环境、`fexecve`（`:492-525`）。
+2. 校验 `<apps_root>/<app_id>/package.eapp` 的 Ed25519 签名，并从签名 manifest 读取 `execution_profile`；wasm 档解析固定的 `app-host`，sidecar 档把签名 payload 解到 root 属主的 `app.payload`、校验 SHA-256 后执行该 payload（`targets/edgeos-launcher/eapp_verify.c`）。
+3. 要求执行对象 root 所有、无 suid、路径经 `realpath` 包含在 apps root 内（`targets/edgeos-launcher/sandbox.c:63-98`）。
+4. 设置 `PDEATHSIG`，按 `SO_PEERCRED` UID 白名单校验调用者，配置 cgroup 内存与进程数、只读挂载、降权（`targets/edgeos-launcher/main.c:465-487`）。
+5. 可选 seccomp、清理 fd、构建最小环境、`fexecve`（`targets/edgeos-launcher/sandbox.c:296-362`）。
 
 产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`infra/platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。IEMS 与 DCU 都装配这条链路；DCU 的 unit 与打包缺口见 01。
 
@@ -49,7 +50,7 @@ app-manager 在 `components/edge_mgmt/src/edge_app_mgr.c`：
 
 设计文档要求单写者用 `BEGIN IMMEDIATE` 事务（`docs/design/app-platform/01-registry-transaction.md:13`）。实现里 `app_repo_sqlite.c:50`、`:90`、`:107` 是单条语句，没有 `BEGIN` 或 `COMMIT`。一致性靠补偿标记与恢复，不是原子事务。
 
-包格式 `.eapp` 用 Ed25519 签名 manifest 与 wasm，校验边界、签名与 import 白名单（`components/edge_mgmt/src/edge_eapp.c:51`、`:105`、`:122`）。
+包格式 `.eapp` v1 用 Ed25519 签名 manifest 与 payload，校验边界与签名（`components/edge_mgmt/src/edge_eapp.c:51`、`:105`、`:122`）。payload 的语义由 manifest `execution_profile` 决定：`wasm` 走 wasm import 白名单；`sidecar` 跳过该白名单，要求 payload 非空且是可执行单文件入口（ELF magic 或 `#!`）。签名始终覆盖 manifest 与 payload；`shared` 档在安装与启动处拒绝。
 
 授权实现：`targets/iems/app/iems_app_host_ports.c:28` 有 `authz_check`，`:111` 有读范围，`:134` 有读，`:188` 在 v1 拒绝应用点订阅，`:244` 有发布，`:264` 检查 `points.publish`。授权存储是 SQLite。审批与撤销已有实现：`go/cmd/edge-webd/server.go:378-383` 暴露 `PUT/DELETE /api/v1/apps/<id>/grants`，产品经 control port 的 `approve_grant`/`revoke_grant` 写入 SQLite 并刷新 `app_grant_cache`（`targets/iems/app/iems_app_manager_adapter.c:809-870`）。过期未实现：grant 查询不读 `expires_at`，`denied_expired` 不会产生。
 
@@ -133,7 +134,7 @@ Playwright 有四个工程：`real-iems`（真实栈验收）、iems、ai、dcu�
 
 ```bash
 # C 设备 API 与 app host
-ctest --test-dir build -R 'rest_|app_host|app_mgr|eapp' --output-on-failure
+ctest --test-dir build -R 'rest_|app_host|app_mgr|eapp|sidecar_guardrail' --output-on-failure
 
 # Web
 cd web && npm run build && npm run test:e2e

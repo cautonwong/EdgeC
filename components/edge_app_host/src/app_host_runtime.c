@@ -76,6 +76,7 @@ typedef struct {
     uint32_t calls_per_sec;
     uint32_t publish_per_sec;
     uint32_t tick_ms;
+    app_execution_profile_t profile;
 } restart_timer_t;
 
 struct app_host_runtime_s {
@@ -96,6 +97,41 @@ struct app_host_runtime_s {
     app_runtime_t *apps[APP_HOST_RUNTIME_MAX];
     restart_timer_t *restarts[APP_HOST_RUNTIME_MAX];
 };
+
+/* Sidecar handshake: the product sends hello before the entry starts. It is a
+ * raw pre-loop write to the parent socket end, so no event id can collide; the
+ * entry's ack is consumed by the ABI server as an unknown no-fn frame. */
+static int send_sidecar_hello(int fd, const char *app_id) {
+    uint8_t token[16];
+    if (uv_random(NULL, NULL, token, sizeof(token), 0, NULL) != 0) {
+        uint64_t seed = uv_hrtime() ^ ((uint64_t)getpid() << 32);
+        memcpy(token, &seed, sizeof(seed));
+        memset(token + sizeof(seed), 0, sizeof(token) - sizeof(seed));
+    }
+    char hex[33];
+    for (size_t i = 0; i < sizeof(token); i++) {
+        snprintf(hex + i * 2, 3, "%02x", token[i]);
+    }
+    char body[256];
+    int n = snprintf(body, sizeof(body),
+                     "{\"id\":0,\"fn\":\"hello\",\"args\":{\"instance_token\":\"%s\","
+                     "\"abi\":\"%s\",\"app_id\":\"%s\"}}",
+                     hex, "1.0.0", app_id);
+    if (n <= 0 || (size_t)n >= sizeof(body)) return -1;
+    uint8_t frame[4 + sizeof(body)];
+    frame[0] = (uint8_t)((uint32_t)n >> 24);
+    frame[1] = (uint8_t)((uint32_t)n >> 16);
+    frame[2] = (uint8_t)((uint32_t)n >> 8);
+    frame[3] = (uint8_t)n;
+    memcpy(frame + 4, body, (size_t)n);
+    size_t sent = 0;
+    while (sent < (size_t)n + 4) {
+        ssize_t w = write(fd, frame + sent, (size_t)n + 4 - sent);
+        if (w <= 0) return -1;
+        sent += (size_t)w;
+    }
+    return 0;
+}
 
 static app_runtime_t *find_app(app_host_runtime_t *rt, const char *app_id) {
     if (!rt || !app_id) return NULL;
@@ -389,7 +425,8 @@ static void on_restart_timer(uv_timer_t *timer) {
     int rc = app_host_runtime_start_ex(rt, restart->app_id, restart->wasm_path, restart->heap_kb,
                                        restart->stack_kb, restart->pids_max,
                                        restart->cpu_ms_per_sec, restart->calls_per_sec,
-                                       restart->publish_per_sec, restart->tick_ms);
+                                       restart->publish_per_sec, restart->tick_ms,
+                                       restart->profile);
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
         if (rt->restarts[i] == restart) rt->restarts[i] = NULL;
     }
@@ -403,14 +440,15 @@ int app_host_runtime_restart_later(app_host_runtime_t *rt, const char *app_id,
                                    const char *wasm_path, uint32_t delay_ms, uint32_t heap_kb,
                                    uint32_t stack_kb) {
     return app_host_runtime_restart_later_ex(rt, app_id, wasm_path, delay_ms, heap_kb, stack_kb,
-                                             0, 0, 0, 0, 0);
+                                             0, 0, 0, 0, 0, APP_EXECUTION_PROFILE_WASM);
 }
 
 int app_host_runtime_restart_later_ex(app_host_runtime_t *rt, const char *app_id,
                                       const char *wasm_path, uint32_t delay_ms, uint32_t heap_kb,
                                       uint32_t stack_kb, uint32_t pids_max,
                                       uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
-                                      uint32_t publish_per_sec, uint32_t tick_ms) {
+                                      uint32_t publish_per_sec, uint32_t tick_ms,
+                                      app_execution_profile_t profile) {
     if (!rt || !app_id || !wasm_path) return -1;
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
         if (rt->restarts[i] && strcmp(rt->restarts[i]->app_id, app_id) == 0) return 0;
@@ -436,6 +474,7 @@ int app_host_runtime_restart_later_ex(app_host_runtime_t *rt, const char *app_id
     restart->calls_per_sec = calls_per_sec;
     restart->publish_per_sec = publish_per_sec;
     restart->tick_ms = tick_ms;
+    restart->profile = profile;
     uv_timer_init(rt->loop, &restart->timer);
     restart->timer.data = restart;
     rt->restarts[slot] = restart;
@@ -482,8 +521,8 @@ static int ensure_launcher_target(app_host_runtime_t *rt, app_runtime_t *app) {
 
 static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int abi_fd,
                               uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
-                              uint32_t cpu_ms_per_sec) {
-    if (ensure_launcher_target(rt, app) != 0) {
+                              uint32_t cpu_ms_per_sec, app_execution_profile_t profile) {
+    if (profile == APP_EXECUTION_PROFILE_WASM && ensure_launcher_target(rt, app) != 0) {
         app_host_log("warn", "AppHost: launcher target unavailable for %s", app->app_id);
         return -1;
     }
@@ -506,13 +545,27 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     spec.mem_max_bytes = (uint64_t)(heap_kb ? heap_kb : 64) * 1024ULL + (64ULL << 20);
     spec.fd_count = 1;
 
-    char heap_text[16];
-    char stack_text[16];
-    snprintf(heap_text, sizeof(heap_text), "%u", heap_kb ? heap_kb : 64);
-    snprintf(stack_text, sizeof(stack_text), "%u", stack_kb ? stack_kb : 64);
-    const char *args[] = {"--fd",       "3",          "--wasm",   app->wasm_path,
-                          "--heap-kb",  heap_text,   "--stack-kb", stack_text};
-    spec.argv_count = 8;
+    const char *args[8];
+    if (profile == APP_EXECUTION_PROFILE_SIDECAR) {
+        /* The launcher execs the signed package payload; only the fd travels. */
+        args[0] = "--fd";
+        args[1] = "3";
+        spec.argv_count = 2;
+    } else {
+        char heap_text[16];
+        char stack_text[16];
+        snprintf(heap_text, sizeof(heap_text), "%u", heap_kb ? heap_kb : 64);
+        snprintf(stack_text, sizeof(stack_text), "%u", stack_kb ? stack_kb : 64);
+        args[0] = "--fd";
+        args[1] = "3";
+        args[2] = "--wasm";
+        args[3] = app->wasm_path;
+        args[4] = "--heap-kb";
+        args[5] = heap_text;
+        args[6] = "--stack-kb";
+        args[7] = stack_text;
+        spec.argv_count = 8;
+    }
     const int inherit_fds[] = {abi_fd};
 
     launch_result_t result;
@@ -533,14 +586,19 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
 
 int app_host_runtime_start(app_host_runtime_t *rt, const char *app_id, const char *wasm_path,
                            uint32_t heap_kb, uint32_t stack_kb) {
-    return app_host_runtime_start_ex(rt, app_id, wasm_path, heap_kb, stack_kb, 0, 0, 0, 0, 0);
+    return app_host_runtime_start_ex(rt, app_id, wasm_path, heap_kb, stack_kb, 0, 0, 0, 0, 0,
+                                     APP_EXECUTION_PROFILE_WASM);
 }
 
 int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const char *wasm_path,
                               uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
                               uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
-                              uint32_t publish_per_sec, uint32_t tick_ms) {
+                              uint32_t publish_per_sec, uint32_t tick_ms,
+                              app_execution_profile_t profile) {
     if (!rt || !app_id || !app_id[0] || !wasm_path || !wasm_path[0]) return -1;
+    if (profile != APP_EXECUTION_PROFILE_WASM && profile != APP_EXECUTION_PROFILE_SIDECAR) {
+        return -1;
+    }
     if (find_app(rt, app_id)) return 0;
 
     int slot = -1;
@@ -590,11 +648,53 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
      * explicitly via --close-fd, so EOF arrives on stop either way. */
     fcntl(fds[0], F_SETFD, FD_CLOEXEC);
 
+    if (profile == APP_EXECUTION_PROFILE_SIDECAR && send_sidecar_hello(fds[0], app_id) != 0) {
+        close(fds[1]);
+        app->process_closed = 1;
+        destroy_server(app);
+        maybe_free_app(app);
+        return -1;
+    }
+
     if (rt->use_launcher) {
         int rc = start_via_launcher(rt, app, fds[1], heap_kb, stack_kb, pids_max,
-                                    cpu_ms_per_sec);
+                                    cpu_ms_per_sec, profile);
         close(fds[1]);
         if (rc != 0) {
+            app->process_closed = 1;
+            destroy_server(app);
+            maybe_free_app(app);
+            return -1;
+        }
+        rt->apps[slot] = app;
+        return 0;
+    }
+
+    if (profile == APP_EXECUTION_PROFILE_SIDECAR) {
+        char *args[] = {"sidecar", "--fd", "3", NULL};
+        uv_stdio_container_t stdio[4];
+        memset(stdio, 0, sizeof(stdio));
+        stdio[0].flags = UV_IGNORE;
+        stdio[1].flags = UV_IGNORE;
+        stdio[2].flags = UV_INHERIT_FD;
+        stdio[2].data.fd = STDERR_FILENO;
+        stdio[3].flags = UV_INHERIT_FD;
+        stdio[3].data.fd = fds[1];
+
+        uv_process_options_t options;
+        memset(&options, 0, sizeof(options));
+        options.exit_cb = on_process_exit;
+        options.file = app->wasm_path;
+        options.args = args;
+        options.stdio = stdio;
+        options.stdio_count = 4;
+
+        app->process.data = app;
+        int rc = uv_spawn(rt->loop, &app->process, &options);
+        close(fds[1]);
+        if (rc != 0) {
+            app_host_log("warn", "AppHost: spawn sidecar %s failed: %s", app->wasm_path,
+                     uv_strerror(rc));
             app->process_closed = 1;
             destroy_server(app);
             maybe_free_app(app);
