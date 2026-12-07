@@ -1,18 +1,18 @@
 # 07 应用平台与 Web
 
-状态：2026-11-30，基线 `main@ef387aa1`。本文描述当前实现。应用平台文档自述为设计基线，未实现部分按行标记。
+状态：2026-12-07，基线 `main@e1b9617e`。本文描述当前实现。应用平台设计文档自述为设计基线，其中过时段落以本文为准。
 
 ## 1. 应用平台模型
 
-设计文档在 `docs/design/app-platform/`。它定义：
+当前实现：
 
-- 产品进程是监督者，app-manager 在产品进程内，app-host 是独立进程（`docs/design/app-platform/README.md:26-31`）。
-- 进程拓扑是两个常驻进程加一个 CLI（`11-process-topology.md:14`）。
-- 应用点位是注册表名字加 DataHub 槽位（`README.md` 与 ADR-0012）。
-- 授权按调用逐次判定，宿主暴露的 ABI 只含 point、log、now 等能力（`02-authorization.md:26`）。
-- ABI 与 SDK 版本独立演进，主版本不兼容（`03-abi-compatibility.md:17`、`:77`）。
+- 产品进程内的 app-manager 持有注册表与授权。每个运行应用对应一个独立 `app-host` 进程，进程内链接 WAMR。
+- 启动由产品向 `edgeos-launcher` 发 `launch_spec_t`；launcher 校验 `.eapp`、设置沙箱并 `fexecve`。
+- `app-host` 通过继承的 socketpair 与产品通信。应用数据与控制全部经产品中转，`app-host` 不直连 `edge-webd`。
+- 应用点位是注册表名字加产品槽位；授权按调用逐次判定，带 `grant_generation`。
+- ABI 冻结在 `sdk/wit/app.v1.wit`。manifest 的 `abi` 必须为 1。
 
-`docs/design/app-platform/README.md:3` 明确写着这是设计基线，不是已实现状态。
+`docs/design/app-platform/` 描述设计基线。其中“两个常驻进程加一个 CLI”、`SOCK_SEQPACKET` 与实例令牌等段落与 `main@e1b9617e` 的代码不一致，以本文与 01 为准。
 
 ## 2. app-host 与 launcher
 
@@ -22,24 +22,26 @@ launcher 是真正的隔离边界：
 
 1. 从状态 fd 读取启动描述并校验（`targets/edgeos-launcher/main.c:434-451`）。
 2. 解析 `/var/edgeos/apps/<app_id>/app-host`，要求 root 所有、无 suid（`:80-119`、`:459`）。
-3. 设置 `PDEATHSIG`、检查调用者是 root、配置 cgroup 内存与进程数、只读挂载、降权（`:465-487`）。
+3. 设置 `PDEATHSIG`，按 `SO_PEERCRED` UID 白名单校验调用者，配置 cgroup 内存与进程数、只读挂载、降权（`:465-487`）。
 4. 可选 seccomp、清理 fd、构建最小环境、`fexecve`（`:492-525`）。
 
-产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`infra/platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。只有 IEMS 使用这条链路（`targets/iems/app/iems_app_runtime.c:416-466`）。DCU 没有 app-manager 或 app-host。
+产品侧由 `edge_launcher_spawn` 创建 socketpair、fork 并交接状态 fd（`infra/platform/src/edge_launcher_client.c:87`、`:124`、`:131`、`:147`、`:158`）。IEMS 与 DCU 都装配这条链路；DCU 的 unit 与打包缺口见 01。
+
+产品与 `app-host` 之间是 `socketpair(AF_UNIX, SOCK_STREAM)`，`app-host` 继承 fd 3。帧为 4 字节大端长度加 UTF-8 JSON，单帧上限 1 MiB（`components/edge_app_host/src/app_host_runtime.c:556`、`sdk/c/edge_app_sdk.c:66-82`）。没有共享内存或 eventfd。每个产品最多 8 个 `app-host`（`components/edge_app_host/include/app_host_runtime.h:22`）。WAMR 是链接进 `app-host` 的库，不是独立进程。
 
 ## 3. 注册表、授权与包
 
 app-manager 在 `components/edge_mgmt/src/edge_app_mgr.c`：
 
 - 安装先写 `.new` 与 pending 标记，再保存一条记录（`:298`、`:364`）。
-- 启动只改状态（`:388`），真正执行由 IEMS 运行时完成。
+- 启动只改状态（`:388`），真正执行由产品运行时完成（IEMS 与 DCU）。
 - 升级带授权快照（`:650`），支持崩溃注入（`:806`），卸载写墓碑（`:1010`）。
 
 设计文档要求单写者用 `BEGIN IMMEDIATE` 事务（`docs/design/app-platform/01-registry-transaction.md:13`）。实现里 `app_repo_sqlite.c:50`、`:90`、`:107` 是单条语句，没有 `BEGIN` 或 `COMMIT`。一致性靠补偿标记与恢复，不是原子事务。
 
 包格式 `.eapp` 用 Ed25519 签名 manifest 与 wasm，校验边界、签名与 import 白名单（`components/edge_mgmt/src/edge_eapp.c:51`、`:105`、`:122`）。
 
-授权实现：`targets/iems/app/iems_app_host_ports.c:28` 有 `authz_check`，`:111` 有读范围，`:134` 有读，`:188` 在 v1 拒绝应用点订阅，`:244` 有发布，`:264` 检查 `points.publish`。授权存储是 SQLite。声明、审批、撤销的完整工作流与审计分级在当前代码里没有证据。
+授权实现：`targets/iems/app/iems_app_host_ports.c:28` 有 `authz_check`，`:111` 有读范围，`:134` 有读，`:188` 在 v1 拒绝应用点订阅，`:244` 有发布，`:264` 检查 `points.publish`。授权存储是 SQLite。审批与撤销已有实现：`go/cmd/edge-webd/server.go:378-383` 暴露 `PUT/DELETE /api/v1/apps/<id>/grants`，产品经 control port 的 `approve_grant`/`revoke_grant` 写入 SQLite 并刷新 `app_grant_cache`（`targets/iems/app/iems_app_manager_adapter.c:809-870`）。过期未实现：grant 查询不读 `expires_at`，`denied_expired` 不会产生。
 
 应用点位由 SQLite 块分配（`infra/storage/sqlite_adapters/src/app_points_sqlite.c:42`，释放 `:363`）。存储配额 `storage_kb` 未实现（`targets/iems/app/iems_app_manager_adapter.c:548-554`）。
 
@@ -110,7 +112,7 @@ Playwright 有四个工程：`real-iems`（真实栈验收）、iems、ai、dcu�
 |---|---|---|
 | D-31 | 【已修复 2026-12-04，W1-03】C 产品 UDS-only；网络管理面统一到 `edge-webd`；OpenAPI 只登记真实路由 | `infra/uds_rpc/src/rest_uds_server.c`；`go/cmd/edge-webd`；`web/openapi/core.yaml` |
 | D-32 | 【已修复 2026-12-04，W1-03】单一 canonical envelope | `rest_uds_server.c`；`go/cmd/edge-webd/server.go`；`web/core/src/sdk/http.ts` |
-| D-33 | 应用平台半成品；目标产品已定为 DCU 与 IEMS（2026-11-30），代码只在 IEMS；事务与 ABI 声明未实现 | `docs/design/app-platform/README.md:3`、`:26`；`targets/iems/app/iems_app_manager_adapter.c:61`；`app_repo_sqlite.c:50-107`；`sdk/c/edge_app_sdk.h:18` |
+| D-33 | 应用平台在 IEMS 与 DCU 均装配。剩余缺口：DCU 的 unit 与打包、IEMS 的 root 属主前置、grant 过期未实现，见 01 与本节 | `targets/iems/app/iems_app_manager_adapter.c:61`；`targets/dcu/app/dcu_app_platform.c`；`sdk/c/edge_app_sdk.h:18` |
 | D-34 | 【已修复 2026-12-03，W0-02】仓库只有 `targets/app-host` 一套 WASM 运行时 | `targets/app-host/main.c` |
 | D-35 | 【已修复 2026-12-04，W1-03】遗留 Go 命令与包已删除，`go/cmd/` 只有 `edge-webd` | `go/cmd/edge-webd`；`ci/scripts/check_management_plane.py` |
 | D-36 | 【已修复 2026-12-04，W1-03】依赖对齐 lockfile；补齐 core tsconfig；`npm ci && npm run build` 通过 | `web/core/package.json`；`web/core/tsconfig.json` |
