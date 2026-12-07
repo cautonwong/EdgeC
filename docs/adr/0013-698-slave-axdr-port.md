@@ -121,7 +121,7 @@ IEC104、Modbus 等驱动不解释这些码，仍只把非 0 当失败。
 
 | 位置 | 行为 | 结论 |
 | --- | --- | --- |
-| `targets/iems/app/iems_north_iec104.c:116` | `edge_slave_source_ops_t ops = *iems_north_iec104_source_ops();` 后补 `ops.close_link` | 整结构拷贝，新字段随之复制，安全 |
+| `targets/iems/app/iems_north_transport.c:111` | `edge_slave_source_ops_t link_ops = *ops;` 后补 `link_ops.close_link` | 整结构拷贝，新字段随之复制，安全 |
 | `components/edge_session/src/session_manager.c:26` `slave_src` | 运行期 `*ops` 赋值（`:59`）或 `memset(0)` | 安全 |
 | `components/edge_io/src/engines/slave_engine.c:150` | 只接收并转传指针 | 安全 |
 | `components/edge_io/src/bus_orchestrator.c:122` | 只接收并转传指针 | 安全 |
