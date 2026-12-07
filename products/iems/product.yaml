@@ -28,6 +28,7 @@ infra:
   - edge_ports
   - mqtt_transport
   - mcp_industry
+  - iec104_transport
 features:
   app_platform: true
   rt_coprocessor: false
