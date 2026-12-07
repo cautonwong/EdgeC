@@ -1,104 +1,113 @@
 # 01 系统上下文
 
-状态：2026-11-30，基线 `main@ef387aa1`。本文描述当前实现。目标态内容按行标记。
+状态：2026-12-07，基线 `main@e1b9617e`。本文描述当前实现。目标态内容按行标记。
 
-## 1. 系统定位
+## 1. 系统定位与产品
+EdgeC（产品名 EdgeOS）运行在嵌入式 Linux 上，面向电力、储能与配电场景。它负责南向设备接入、北向主站通信、本地数据面、存储与应用托管。
+每个产品由 `products/<p>/product.yaml` 声明依赖闭包，`-DEDGEC_PRODUCT=<p>` 只构建该闭包。
 
-EdgeC（产品名 EdgeOS）是运行在嵌入式 Linux 上的工业边缘计算平台。它面向长生命周期（10 到 15 年）的电力、储能与配电场景，把南向工业设备接入、北向主站通信、本地流计算、存储和应用托管放在一个进程或一组进程里。
-
-平台有两个已进入构建的产品：
-
-| 产品 | 角色 | 入口 |
-|---|---|---|
-| DCU | 配网智能融合终端。DL/T 698.45 从站、四遥、台区线损、停电与 SOE | `targets/dcu/app/main.c:79` |
-| IEMS | 工商业储能与微电网。PCS、BMS、防逆流、峰谷套利、应用托管 | `targets/iems/app/main.c:27` |
-
-另外有一组辅助交付物：
+| 产品 | 角色 | 入口 | 运行时形态 |
+|---|---|---|---|
+| DCU | 配网智能融合终端。DL/T 698.45 从站、四遥、线损、停电与 SOE | `targets/dcu/app/main.c:11` | 非 root 常驻进程；可选应用平台 |
+| IEMS | 工商业储能与微电网。PCS、BMS、防逆流、峰谷套利 | `targets/iems/app/main.c:16` | 非 root 常驻进程；可选应用平台 |
+| FTU | 馈线终端。IEC 104 多主站、定值区、SOE | `targets/dist_terminal/app/main.c:75` | 单二进制；当前非 selftest 路径打印 `[DIST-READY]` 后退出 |
+| DTU | 站所终端。多间隔、多开关、辅助 IO | `targets/dist_terminal/app/main.c:75` | 与 FTU 同二进制，角色由 `EDGEC_DIST_ROLE` 选择 |
+辅助交付物：
 
 | 交付物 | 作用 | 入口 |
 |---|---|---|
-| `app-host` | 每个 WASM 应用一个 WAMR 客户进程 | `targets/app-host/main.c:308` |
-| `edgeos-launcher` | 拉起 app-host，设置 cgroup、uid、seccomp 与只读挂载 | `targets/edgeos-launcher/main.c:434` |
-| `appctl`、`edgeos-pack`、`edgeos-backup` | 运维工具 | `cmd/` 与 `tools/` |
-| `web_ui_<product>` | 产品的静态 Web UI | `cmake/WebBuild.cmake:41`、`:85` |
-
-根目录还有 15 个 `*_PRD.md`，覆盖机器人、雷达、医疗、HMI 等方向。它们目前是产品愿景，不是已交付产品；架构文档只在 06 中区分已落地与未落地。
+| `app-host` | 每个 WASM 应用一个独立进程，进程内链接 WAMR | `targets/app-host/main.c:308` |
+| `edgeos-launcher` | 唯一特权服务：校验 `.eapp`、沙箱、拉起并监督 app-host | `targets/edgeos-launcher/main.c:458` |
+| `edge-webd` | 唯一 Go 二进制：TLS、认证、RBAC、CSRF、静态 WebUI、WS | `go/cmd/edge-webd` |
+| `appctl`、`edgeos-pack`、`edgeos-backup` | 运维工具 | `tools/appctl`、`tools/edgeos-pack`、`tools/edgeos-backup` |
+| 静态 WebUI | 产品前端资源 | `cmake/WebBuild.cmake` |
 
 ## 2. 进程与部署形态
+部署由 systemd 拉起。产品进程不拉起 `edge-webd`，也不拉起 `edgeos-launcher`。
 
-当前生产形态是一个 C 产品进程。Docker 镜像的入口是 IEMS 可执行文件（`docker/Dockerfile.prod:71-72`）。DCU 走同样的单进程模型。
+| 单元 | 用户 | 作用 |
+|---|---|---|
+| `edgeos-launcher.service` | root，组 `edge-launcher` | 常驻特权服务，监听 `/run/edgeos/launcher.sock` |
+| `edge-iems.service` | `edge-iems`，附加组 `edge-launcher` | IEMS 产品进程，监听 `/run/edgec/iems.sock` |
+| `edge-dcu.service` | `edge-dcu` | DCU 产品进程，监听 `/run/edgec/dcu.sock` |
+| `edge-webd@<product>.service` | `edge-web` | 每个产品一个 Web 网关实例 |
 
-IEMS 额外有一个应用进程模型：
+| 部署 | 常驻进程 | 按需进程 | 稳态进程数 |
+|---|---|---|---|
+| IEMS | `iems`、`edgeos-launcher`、`edge-webd@iems` | 每个运行应用一个 `app-host` | 3 + N |
+| DCU | `dcu`、`edgeos-launcher`、`edge-webd@dcu` | 每个运行应用一个 `app-host` | 3 + N |
+| FTU/DTU | 无 | `edge-ftu` / `edge-dtu` 自检后退出 | 1（短命） |
 
-1. 产品进程内的 app-manager 维护注册表与授权。
-2. 产品进程通过 `edge_launcher_spawn` 创建 socketpair，再 fork 出 launcher（`targets/iems/app/iems_app_runtime.c:454`，`infra/platform/src/edge_launcher_client.c:87`）。
-3. launcher 校验应用根目录、设置 cgroup 与 uid/gid、降权、可选 seccomp，最后 `fexecve` 进入 app-host（`targets/edgeos-launcher/main.c:181-195`、`:250-259`、`:284`、`:525`）。
-4. app-host 通过继承的 fd 与产品进程通信（`targets/app-host/main.c:219`、`:286-289`）。
-
-DCU 没有接入这条应用链路。
-
-Web UI 是静态资源，由唯一的 Go `edge-webd --www` 服务。产品进程只暴露本地 UDS 管理面：`infra/uds_rpc/src/rest_uds_server.c` 提供 HTTP/1.1 over `AF_UNIX`，每个连接先做 `SO_PEERCRED` uid 校验，响应使用统一 JSON envelope。Go `edge-webd` 独占网络 HTTP/TLS、认证、RBAC、CSRF、静态 WebUI 与 WebSocket，并把查询/变更经 UDS 代理给产品。开发态仍可由 Vite 代理；验收 E2E 直连真实 `edge-webd` 与真实产品进程（`acceptance/run_webui.sh`）。仓库内没有 systemd 单元；`docs/design/app-platform/11-process-topology.md:32-100` 描述的 systemd 监督属于目标态。
-
-Go 代码只有单一入口：
-
-- `go/cmd/edge-webd` 是唯一 Go 二进制：TLS/AuthN/RBAC/CSRF/静态 WebUI/WS，经 UDS 代理 C 产品；零 Go SHM（无 `go/pkg/shm`、无 `/dev/shm`）。
-
-## 3. 运行时数据流
-
-整体数据流是南向采集、影子缓存、多路消费。
-
-```mermaid
-flowchart LR
-    DEV[现场设备] --> DRV[驱动与总线引擎]
-    DRV --> HUB[DataHub 影子表]
-    HUB --> SVC["服务型北向 698 / 104 / 645 / Modbus"]
-    HUB --> PUSH["推送型北向 MQTT / SparkplugB"]
-    HUB --> STORE[SQLite 存储]
-    HUB --> API[REST / Web / Go sidecar]
-    ROOT[产品组合根] -.装配.-> DRV
-    ROOT -.装配.-> HUB
-    ROOT -.装配.-> SVC
-    ROOT -.装配.-> PUSH
-```
+`app-host` 最多 8 个（`components/edge_app_host/include/app_host_runtime.h:22`）。`edgeos-launcher` 最多托管 32 个应用（`targets/edgeos-launcher/main.c:32`）。
 
 ```text
-现场设备
-  -> 驱动（infra/drivers/io_drivers）
-  -> 总线引擎与仲裁器（components/edge_io、components/edge_core）
-  -> DataHub 影子表（components/edge_core，infra 所有）
-  -> 北向服务型（698/104/645 从站）
-  -> 北向推送型（MQTT/SparkplugB）
-  -> SQLite 存储与流计算
-  -> Web REST、Go sidecar
+systemd (root)
+ ├─ edgeos-launcher.service        root, 常驻   /run/edgeos/launcher.sock
+ ├─ edge-iems / edge-dcu            非 root, 常驻  /run/edgec/<product>.sock (UDS HTTP)
+ │    └─ 启动请求 ──SEQPACKET + SCM_RIGHTS──> launcher
+ │                                   └─ fork/exec ──> app-host ×N（进程内链接 WAMR）
+ └─ edge-webd@<product>             非 root, 常驻  TCP/TLS
+浏览器 ──TLS──> edge-webd ──HTTP/1.1 over UDS──> 产品
+app-host <──fd 3: 4B 大端长度 + JSON──> 产品
+app-host 与 edge-webd 无直连；所有跨域数据经产品中转。
 ```
 
-两条关键规则：
+通信契约：
 
-1. 北向读影子，不触发南向读。DCU 698 的读路径经 `dcu_north_resolve_scalar`（`targets/dcu/app/dcu_north_adapter.c:36`）调用 `dcu_698_value_for_oad`（`:42`），再到 `datahub_read_shadow_device`（`targets/dcu/app/dcu_698_var.c:332`、`:121-125`）。
-2. 控制写入必须经领域聚合根。DCU 698 ACTION 经对象表方法进入控制 sink（`targets/dcu/mappings/dcu_698_object_model.c:921`、`targets/dcu/app/dcu_698_class_control.c:11`），再由产品决定如何下发。
+| 通信边 | 通道 | 关键细节 |
+|---|---|---|
+| 产品 → launcher | `AF_UNIX SOCK_SEQPACKET` + `SCM_RIGHTS` | 入 `launch_spec_t`，出 `launch_report_t`；请求携带 socketpair 子端 |
+| 产品 ↔ app-host | `socketpair(AF_UNIX, SOCK_STREAM)` | app-host 继承 fd 3；4 字节大端长度 + JSON；单帧上限 1 MiB；无共享内存 |
+| edge-webd → 产品 | HTTP/1.1 over `AF_UNIX SOCK_STREAM` | `/run/edgec/<product>.sock` 或 `EDGE_UDS_SOCK`；一连接一请求；标准 envelope |
+| 浏览器 → edge-webd | HTTPS/TLS | 唯一网络入口；认证、RBAC、CSRF 在 edge-webd |
+| app-host → edge-webd | 无 | 应用数据与控制全部经产品中转 |
 
-这两条规则在实现上有例外与缺口，见 00 债务登记的 D-07 与 D-18。
+生命周期：
+
+- 启动：产品 app-manager 生成启动描述；launcher 校验 `.eapp` 签名与路径，设置 cgroup、只读挂载、专属 UID 与 seccomp，`fexecve` 进入 `app-host`。
+- 停止：产品发 `app_will_stop`，等 2 秒 ack，关闭控制 fd；launcher 发 SIGTERM，2 秒后 SIGKILL。
+- 异常退出：launcher 报 `launch_exit` 并给产品 SIGCHLD。IEMS 按 1/2/4/8/16 秒退避重试，最多 5 次；DCU 固定 100 ms。
+- launcher 退出：产品轮询控制 fd，读到 EOF 即认定应用退出。
+- WAMR 不是独立进程。`app-host` 链接 `iwasm::vmlib`，每个应用一个进程，应用代码不进入产品进程。
+
+### 已知部署缺口
+以下按 `main@e1b9617e` 的代码与 unit 文件核对，属于当前实现缺口，不是目标态。
+- DCU 单元未加入 `edge-launcher` 组，也没有 `After=edgeos-launcher`；launcher 套接字为 `0660 root:edge-launcher`，`edge-dcu` 无法连接。
+- DCU 安装只验包，不保存 `<apps>/<app_id>/package.eapp`；launcher 每次 spawn 重新验包，会因包缺失失败。
+- 单产品 DCU 构建不包含 launcher 与 app-host；默认 `use_launcher=true`，按当前打包拉不起应用。
+- IEMS 的 launcher 要求 `<apps>/<id>/app-host` 归 root，产品以非 root 创建该目录，仓库内没有 chown 步骤。
+- `edge-webd@.service` 传 `/run/edgec/%i-ctl.sock`，产品默认 `/run/edgec/<product>.sock`，需要外部 `EDGE_UDS_SOCK` 对齐；unit 未传 `--www`，静态 UI 不由该 unit 提供。
+- FTU/DTU 的 `edge-ftu`/`edge-dtu` 当前不是常驻守护；验收由 `acceptance/dist_terminal/dist_terminal_product.py` 维持监听。
+
+## 3. 运行时数据流
+```text
+现场设备 -> infra/drivers（io_drivers 等）-> 总线引擎与仲裁（components/edge_io）
+        -> point_store（最新值真相，进程内）与 stream_ring（批量、事件、录波）
+        -> 北向服务型（698/104/645/Modbus）与推送型（MQTT/Sparkplug）
+        -> SQLite 单写者存储
+        -> edge-webd 经产品 UDS 提供的 REST 视图
+```
+两条规则：
+1. 北向读 `point_store` 的最新值，不触发南向读。
+2. 控制写入经领域聚合根裁决，再交给驱动执行。
+数据面、南向与北向的细节见 03、04、05。
 
 ## 4. 架构约束
-
-这些约束来自 `AGENTS.md`、ADR 和门禁脚本，是理解全部子系统前提：
-
-- 依赖方向：外层依赖内层，domain 不依赖框架、数据库和 UI。由 `check_plane_isolation.py`、`check_component_boundary.py`、`check_architecture_graph.py` 强制。
-- 限界上下文通过消费者定义的端口交互。端口头在 `foundation/include/`，实现放 `adapters/`。
-- `components/edge_core` 与受保护 foundation 头文件只读。改动登记在 `contracts/schema/core_readonly_whitelist.txt`。
-- 协议 ID（698 OI/OAD、Modbus 寄存器、104 IOA、645 DI）只能出现在 `cmd/`。由 `check_protocol_id_isolation.py` 强制，但当前只做语法级检查，见 D-06。
-- 实时路径禁止动态内存。由 `check_no_dynamic_memory.py` 与 `check_caller_allocated_storage.py` 强制。
-- `pipe_msg_t` 是 64 字节跨进程 ABI（`components/edge_core/include/pipe_msg.h:43`）。修改要单独评审。
-- 本进程的实时等级是监督计算机，时间尺度 10 到 100 ms。电流环、FOC 与伺服留在 PCS 和 MCU 固件。
-- 跨进程字节契约只包含 POD，指针不出进程。标量与事件是唯一跨进程承诺。
-- 测点寻址不使用全局数字 TagID。ADR-0010 已废除全局契约编译器，产品使用行业原生标识。实际数据面仍有一个数字槽位回退路径，见 D-05。
+这些约束由门禁脚本强制，是理解子系统的前提：
+- 依赖方向：外层依赖内层；`domain/` 不依赖框架、数据库和 UI。由 `ci/scripts/check_plane_isolation.py`、`ci/scripts/check_component_boundary.py`、`ci/scripts/check_architecture_graph.py` 强制。
+- 组件端口头归消费者自身的 `include/`；实现放 `infra/` 并依赖反转。
+- `components/edge_core` 与受保护的 foundation 头文件只读；改动登记在 `contracts/schema/core_readonly_whitelist.txt`。
+- 协议 ID（698 OI/OAD、Modbus 寄存器、104 IOA、645 DI）只能出现在 `targets/` 下，由 `ci/scripts/check_protocol_id_isolation.py` 强制。
+- 实时路径禁止动态内存，由 `ci/scripts/check_no_dynamic_memory.py` 与 `ci/scripts/check_caller_allocated_storage.py` 强制。
+- 跨进程字节契约只含 POD，指针不出进程。`pipe_msg_t` 是 64 字节消息值类型（`components/edge_core/include/pipe_msg.h`）。
+- Linux 侧是监督实时级别（10 到 100 ms）。高频采样、1 ms SOE 与保护跳闸在独立 RT 协处理器平面，经 `rt_terminal_port_t` 交互。
+- 测点寻址使用行业原生标识，不使用全局数字 TagID（ADR-0010）。
 
 ## 5. 关键入口
-
 | 主题 | 从这里开始 |
 |---|---|
 | 构建目标与产品启动 | 02 构建与组合 |
-| DataHub、槽位、存储 | 03 数据面 |
+| 数据面、槽位、存储 | 03 数据面 |
 | 驱动、仲裁、编解码 | 04 南向 |
 | 698/104/645/MQTT 北向 | 05 北向 |
 | 产品聚合与差异 | 06 产品域 |
@@ -107,7 +116,7 @@ flowchart LR
 | 结构债务与重构 | 00 债务登记，09 重构方案 |
 
 ## 6. 已知边界
-
 - 本文集不覆盖硬件、BSP 与内核驱动。
-- 部署与监督方式在仓库内没有生产级实现，只有 CPack 包与 Docker 镜像（`CMakeLists.txt:312-324`）。
-- 根目录 PRD 描述的方向可能没有代码。判断一个方向是否落地，以 CMake 目标、`component.meta` 和测试为准。
+- FTU/DTU 的硬实时协处理器在仓库内只有模拟器（`infra/rt_coprocessor`）；真实 MCU/DSP/FPGA 链接与录波文件打包不在本仓库验证。
+- 合成测试只能标记 `Tested (synthetic)`。真机与型式试验证据不在 CI 内。
+- 现场 systemd 安装、`/etc/edgeos/launcher-peers.conf` 与密钥材料不在仓库内，本文只描述代码与 unit 文件的事实。

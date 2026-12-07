@@ -1,6 +1,6 @@
 # EdgeC 架构文档
 
-状态：Proposed（评审中），2026-11-30，基线 `main@ef387aa1`。本文集描述当前实现。目标态内容按行标记，见"状态标记"。
+状态：2026-12-07，基线 `main@e1b9617e`。本文集描述当前实现；01 与 07 已按该基线校对，其余章节按各自状态行。目标态内容按行标记，见"状态标记"。
 
 ## 先读哪一篇
 
@@ -9,6 +9,49 @@
 - 协议与驱动开发者：03 数据面，04 南向，05 北向。
 - 前端与应用平台开发者：07 应用平台与 Web。
 - 质量与发布负责人：08 质量门禁。
+
+## 运行时架构速览
+系统由 systemd 拉起一组进程。产品进程不拉起 `edge-webd`，也不拉起 `edgeos-launcher`。
+
+| 部署 | 常驻进程 | 按需进程 | 稳态进程数 |
+|---|---|---|---|
+| IEMS | `iems`、`edgeos-launcher`、`edge-webd@iems` | 每个运行应用一个 `app-host` | 3 + N |
+| DCU | `dcu`、`edgeos-launcher`、`edge-webd@dcu` | 每个运行应用一个 `app-host` | 3 + N |
+| FTU/DTU | 无 | `edge-ftu` / `edge-dtu` 自检后退出 | 1（短命） |
+
+`app-host` 最多 8 个（`components/edge_app_host/include/app_host_runtime.h:22`）。`edgeos-launcher` 最多托管 32 个应用（`targets/edgeos-launcher/main.c:32`）。
+
+```text
+systemd (root)
+ ├─ edgeos-launcher.service        root, 常驻   /run/edgeos/launcher.sock
+ ├─ edge-iems / edge-dcu            非 root, 常驻  /run/edgec/<product>.sock (UDS HTTP)
+ │    └─ 启动请求 ──SEQPACKET + SCM_RIGHTS──> launcher
+ │                                   └─ fork/exec ──> app-host ×N（进程内链接 WAMR）
+ └─ edge-webd@<product>             非 root, 常驻  TCP/TLS
+浏览器 ──TLS──> edge-webd ──HTTP/1.1 over UDS──> 产品
+app-host <──fd 3: 4B 大端长度 + JSON──> 产品
+app-host 与 edge-webd 无直连；所有跨域数据经产品中转。
+```
+
+| 通信边 | 通道 | 关键细节 |
+|---|---|---|
+| 产品 → launcher | `AF_UNIX SOCK_SEQPACKET` + `SCM_RIGHTS` | `/run/edgeos/launcher.sock`；入 `launch_spec_t`，出 `launch_report_t`；请求携带 socketpair 子端 |
+| 产品 ↔ app-host | `socketpair(AF_UNIX, SOCK_STREAM)` | app-host 继承 fd 3；4 字节大端长度 + JSON；单帧上限 1 MiB；无共享内存 |
+| edge-webd → 产品 | HTTP/1.1 over `AF_UNIX SOCK_STREAM` | `/run/edgec/<product>.sock` 或 `EDGE_UDS_SOCK`；一连接一请求；标准 envelope |
+| 浏览器 → edge-webd | HTTPS/TLS | 唯一网络入口；认证、RBAC、CSRF 在 edge-webd |
+| app-host → edge-webd | 无 | 应用数据与控制全部经产品中转 |
+
+- 启动：产品 app-manager 生成启动描述；launcher 校验 `.eapp` 签名与路径，设置 cgroup、只读挂载、专属 UID 与 seccomp，`fexecve` 进入 `app-host`。
+- 停止：产品发 `app_will_stop`，等 2 秒 ack，关闭控制 fd；launcher 发 SIGTERM，2 秒后 SIGKILL。
+- 异常退出：launcher 报 `launch_exit` 并给产品 SIGCHLD。IEMS 按 1/2/4/8/16 秒退避重试，最多 5 次；DCU 固定 100 ms。
+- launcher 退出：产品轮询控制 fd，读到 EOF 即认定应用退出。
+- WAMR 不是独立进程。`app-host` 链接 `iwasm::vmlib`，每个应用一个进程，应用代码不进入产品进程。
+
+当前实现有三个部署缺口，详见 01 的"已知部署缺口"：
+
+- DCU 单元未加入 `edge-launcher` 组，也没有 `After=edgeos-launcher`；安装只验包不保存 `package.eapp`；单产品 DCU 构建不含 launcher 与 app-host。
+- IEMS 的 launcher 要求 `<apps>/<id>/app-host` 归 root，产品以非 root 创建该目录，仓库内没有 chown 步骤。
+- `edge-webd@.service` 传 `/run/edgec/%i-ctl.sock`，产品默认 `/run/edgec/<product>.sock`，需要外部 `EDGE_UDS_SOCK` 对齐。
 
 ## 文档地图
 
