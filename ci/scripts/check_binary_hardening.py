@@ -21,7 +21,12 @@ import subprocess
 import sys
 import tempfile
 
-PRODUCTS = ("dcu", "iems", "app-host", "edgeos-launcher")
+PRODUCTS = ("dcu", "iems", "app-host", "edgeos-launcher", "ftu", "dtu")
+
+
+def _binary_name(product):
+    # The unified FTU/DTU composition root keeps the product-facing edge-<p> name.
+    return f"edge-{product}" if product in ("ftu", "dtu") else product
 PREFIX = "[BINARY_HARDENING]"
 
 
@@ -34,20 +39,21 @@ def find_binaries(build):
     found = {}
     search_roots = [build, os.path.join(build, "products")]
     for product in PRODUCTS:
+        name = _binary_name(product)
         candidates = [
-            os.path.join(build, "cmd", product, product),
-            os.path.join(build, "products", product, "bin", product),
+            os.path.join(build, "cmd", product, name),
+            os.path.join(build, "products", product, "bin", name),
         ]
         candidates += [
-            os.path.join(root, product)
+            os.path.join(root, name)
             for root in search_roots
-            if os.path.isfile(os.path.join(root, product))
+            if os.path.isfile(os.path.join(root, name))
         ]
         path = next((p for p in candidates if os.path.isfile(p)), None)
         if path is None:
             for dirpath, dirnames, filenames in os.walk(build):
-                if product in filenames:
-                    path = os.path.join(dirpath, product)
+                if name in filenames:
+                    path = os.path.join(dirpath, name)
                     break
         if path is not None:
             found[product] = os.path.abspath(path)

@@ -1,4 +1,4 @@
-#include "iems_north_iec104.h"
+#include "iems_north_transport.h"
 
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -15,7 +15,7 @@
 #include "io_executor.h"
 #include "latest_value_bridge.h"
 
-/* ==================== TCP 监听 ==================== */
+/* ==================== 产品侧会话接线（infra 传输层回调） ==================== */
 
 /* 链路错误只标记该会话过期并停读：回调仍在句柄的读路径里，这里 destroy 会
  * 踩到自己。槽位回收或 close 时再销毁。 */
@@ -47,54 +47,53 @@ static iems_iec104_link_t *_claim_link(iems_north_iec104_t *l) {
     return stale_link;
 }
 
-static void _on_iec104_connect(uv_stream_t *server, int status) {
-    if (status < 0) return;
-    iems_north_iec104_t *l = (iems_north_iec104_t *)server->data;
-    if (!l) return;
-
-    uv_tcp_t *client = malloc(sizeof(uv_tcp_t));
-    if (!client) return;
-    uv_tcp_init(server->loop, client);
-    if (uv_accept(server, (uv_stream_t *)client) != 0) {
-        uv_close((uv_handle_t *)client, (uv_close_cb)free);
-        return;
-    }
-
+/* infra/iec104_transport 的 attach 回调：为已 accept 的 fd 认领隔离会话槽位。 */
+static int _attach_client(void *ctx, int client_fd) {
+    iems_north_iec104_t *l = (iems_north_iec104_t *)ctx;
+    if (!l || client_fd < 0) return -1;
     iems_iec104_link_t *link = _claim_link(l);
     if (!link) {
         LOG_WARN(LOG_CAT_NB, "IEC104: all %d APCI sessions busy; client rejected",
                  IEMS_IEC104_MAX_SESSIONS);
-        uv_close((uv_handle_t *)client, (uv_close_cb)free);
-        return;
+        return -1;
     }
+    int new_fd = dup(client_fd);
+    if (new_fd < 0) return -1;
+    int flags = fcntl(new_fd, F_GETFL, 0);
+    if (flags >= 0) fcntl(new_fd, F_SETFL, flags | O_NONBLOCK);
+    io_handle_t *h = io_executor_create_from_fd(l->loop, new_fd,
+                                                datahub_get_io_pool(l->hub));
+    if (!h) {
+        close(new_fd);
+        return -1;
+    }
+    if (bus_orchestrator_attach_io(l->orch, link->bus_id, h) != 0) {
+        io_handle_destroy(h);
+        return -1;
+    }
+    io_handle_set_link_cb(h, _on_client_link_event, link);
+    /* 先 attach 新句柄（引擎已改指新句柄），再换槽位，最后销毁旧的：
+     * 反过来会留下悬垂的槽位句柄。attach 已复位该 bus 的 APCI 会话。 */
+    io_handle_t *old = link->io;
+    link->io = h;
+    link->fd = new_fd;
+    link->stale = false;
+    if (old) io_handle_destroy(old);
+    LOG_INFO(LOG_CAT_NB, "IEC104: client attached to isolated session bus %d", link->bus_id);
+    return 0;
+}
 
-    int fd = -1;
-    if (uv_fileno((const uv_handle_t *)client, &fd) == 0 && fd >= 0) {
-        int new_fd = dup(fd);
-        if (new_fd >= 0) {
-            int flags = fcntl(new_fd, F_GETFL, 0);
-            if (flags >= 0) fcntl(new_fd, F_SETFL, flags | O_NONBLOCK);
-            io_handle_t *h =
-                io_executor_create_from_fd(server->loop, new_fd, datahub_get_io_pool(l->hub));
-            if (!h) {
-                close(new_fd);
-            } else if (bus_orchestrator_attach_io(l->orch, link->bus_id, h) != 0) {
-                io_handle_destroy(h);
-            } else {
-                io_handle_set_link_cb(h, _on_client_link_event, link);
-                /* 先 attach 新句柄（引擎已改指新句柄），再换槽位，最后销毁旧的：
-                 * 反过来会留下悬垂的槽位句柄。attach 已复位该 bus 的 APCI 会话。 */
-                io_handle_t *old = link->io;
-                link->io = h;
-                link->fd = new_fd;
-                link->stale = false;
-                if (old) io_handle_destroy(old);
-                LOG_INFO(LOG_CAT_NB, "IEC104: client attached to isolated session bus %d",
-                         link->bus_id);
-            }
-        }
+static void _release_sessions(void *ctx) {
+    iems_north_iec104_t *l = (iems_north_iec104_t *)ctx;
+    if (!l) return;
+    for (size_t i = 0; i < IEMS_IEC104_MAX_SESSIONS; i++) {
+        iems_iec104_link_t *link = &l->links[i];
+        if (!link->io) continue;
+        io_handle_destroy(link->io);
+        link->io = NULL;
+        link->fd = -1;
+        link->stale = false;
     }
-    uv_close((uv_handle_t *)client, (uv_close_cb)free);
 }
 
 static int _setup_link(iems_north_iec104_t *l, iems_iec104_link_t *link, int bus_id,
@@ -175,32 +174,17 @@ int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *h
         }
     }
 
-    if (!host || !host[0]) host = "0.0.0.0";
-    if (port < 0) port = 2404;
-
-    l->srv = calloc(1, sizeof(uv_tcp_t));
-    if (!l->srv) return -1;
-    uv_tcp_init(loop, l->srv);
-    l->srv->data = l;
-
-    struct sockaddr_in addr;
-    int rc = uv_ip4_addr(host, port, &addr);
-    if (rc == 0) rc = uv_tcp_bind(l->srv, (const struct sockaddr *)&addr, 0);
-    if (rc == 0) rc = uv_listen((uv_stream_t *)l->srv, 128, _on_iec104_connect);
-    if (rc != 0) {
-        LOG_ERROR(LOG_CAT_CORE, "IEMS-INIT: IEC104 listen on %s:%d failed: %s", host, port,
-                  uv_strerror(rc));
-        uv_close((uv_handle_t *)l->srv, (uv_close_cb)free);
-        l->srv = NULL;
-        return -1;
-    }
-
-    struct sockaddr_storage bound;
-    int bound_len = sizeof(bound);
-    if (uv_tcp_getsockname(l->srv, (struct sockaddr *)&bound, &bound_len) == 0 &&
-        bound.ss_family == AF_INET) {
-        l->port = ntohs(((struct sockaddr_in *)&bound)->sin_port);
-    }
+    iec104_transport_backend_t backend = {
+        .ctx = l,
+        .attach_client = _attach_client,
+        .release_all = _release_sessions,
+    };
+    l->loop = loop;
+    l->transport = iec104_transport_init_in(l->transport_storage, sizeof(l->transport_storage),
+                                           &backend);
+    if (!l->transport) return -1;
+    if (iec104_transport_start(l->transport, loop, host, port) != 0) return -1;
+    l->port = iec104_transport_port(l->transport);
     LOG_INFO(LOG_CAT_CORE,
              "IEMS-INIT: IEC104 northbound LISTENING at %s:%d (bus %d, %d isolated sessions)", host,
              l->port, l->bus_id, IEMS_IEC104_MAX_SESSIONS);
@@ -208,18 +192,6 @@ int iems_north_iec104_init(iems_north_iec104_t *l, uv_loop_t *loop, datahub_t *h
 }
 
 void iems_north_iec104_close(iems_north_iec104_t *l) {
-    if (!l) return;
-    for (size_t i = 0; i < IEMS_IEC104_MAX_SESSIONS; i++) {
-        iems_iec104_link_t *link = &l->links[i];
-        if (!link->io) continue;
-        io_handle_destroy(link->io);
-        link->io = NULL;
-        link->fd = -1;
-        link->stale = false;
-    }
-    if (!l->srv) return;
-    if (!uv_is_closing((uv_handle_t *)l->srv)) {
-        uv_close((uv_handle_t *)l->srv, (uv_close_cb)free);
-    }
-    l->srv = NULL;
+    if (!l || !l->transport) return;
+    iec104_transport_stop(l->transport);
 }

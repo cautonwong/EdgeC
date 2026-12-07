@@ -95,7 +95,7 @@ add_library(iems_app_lib STATIC
     app/iems_internal_bus_adapter.c
     app/iems_ui_channel.c
     app/iems_north_listener.c
-    app/iems_north_iec104.c
+    app/iems_north_transport.c
     mappings/iems_product_profile.c
 )
 
@@ -135,6 +135,7 @@ target_link_libraries(iems_app_lib PUBLIC
     edge_rest_api
     edge_north
     mqtt_transport
+    edge_iec104_transport
     edge_core
     edge_codec
     edge_stream

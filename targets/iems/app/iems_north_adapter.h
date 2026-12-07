@@ -102,7 +102,7 @@ const edge_north_source_ops_t *iems_north_source_ops(void);
 const edge_slave_source_ops_t *iems_north_slave_ops(void);
 
 /* IEC104 从站面的产品侧 ctx：取数走 datahub 影子，控制写走聚合根。
- * TCP 监听与单客户端接线在 iems_north_iec104.c。 */
+ * TCP 监听在 infra/iec104_transport，产品接线在 iems_north_transport.c。 */
 typedef struct {
     datahub_t *hub;
     edge_latest_value_port_t latest_value;

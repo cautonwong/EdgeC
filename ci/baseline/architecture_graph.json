@@ -169,6 +169,19 @@
   ],
   "allowed_component_edges": [
     {
+      "from_layer": "infra",
+      "to_layer": "domain",
+      "from_component": "rt_coprocessor",
+      "to_component": "dist_terminal",
+      "kinds": [
+        "include"
+      ],
+      "reason": "rt_coprocessor implements the consumer-owned rt_terminal_port_t defined by domain/dist_terminal.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
       "from_layer": "components",
       "to_layer": "components",
       "from_component": "stream_ring",
@@ -3860,6 +3873,18 @@
   ],
   "known_skips": [
     {
+      "kind": "cmake-template-target",
+      "file": "targets/dist_terminal/CMakeLists.txt",
+      "detail": "edge-${_role}",
+      "reason": "One unified target loop builds both FTU and DTU binaries; the per-role name is resolved by the EDGEC_PRODUCT loop, not by the static parser."
+    },
+    {
+      "kind": "cmake-template-link",
+      "file": "targets/dist_terminal/CMakeLists.txt",
+      "detail": "edge-${_role}",
+      "reason": "Same per-role loop as cmake-template-target; the strong-mode compile-commands gate resolves the real link edges."
+    },
+    {
       "kind": "include-ambiguous",
       "file": "components/data_plane/stream_ring/src/aggregator.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
@@ -4030,7 +4055,7 @@
     {
       "kind": "include-ambiguous",
       "file": "infra/core/include/datahub_ops.h",
-      "detail": "datahub_ops.h: edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session",
+      "detail": "datahub_ops.h: acq/control/edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session/event/paramset/time",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
     {
