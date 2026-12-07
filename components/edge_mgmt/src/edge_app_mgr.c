@@ -645,6 +645,33 @@ static int _upgrade_marker_path(const app_manifest_t *old, const char *apps_dir,
 }
 
 /* 文件换包、旧行快照与仓储提交；同步 API 与 worker 线程共用。 */
+static int _upgrade_profile(const app_manifest_t *manifest, const char **profile, char *reason,
+                            size_t reason_cap) {
+    const char *value = manifest->execution_profile[0] ? manifest->execution_profile : "wasm";
+    if (strcmp(value, "shared") == 0) {
+        _set_reason(reason, reason_cap, "execution_profile shared is not supported");
+        return -1;
+    }
+    *profile = value;
+    return 0;
+}
+
+static int _validate_upgrade_payload(const char *profile, const void *wasm_data, size_t wasm_len,
+                                     bool has_package, char *reason, size_t reason_cap) {
+    if (has_package) {
+        char payload_reason[EDGE_WASM_IMPORT_REASON_SIZE];
+        if (edge_app_payload_validate(profile, wasm_data, wasm_len, payload_reason,
+                                      sizeof(payload_reason)) != 0) {
+            _set_reason(reason, reason_cap, payload_reason);
+            return -1;
+        }
+    } else if (strcmp(profile, "sidecar") == 0) {
+        _set_reason(reason, reason_cap, "payload is empty");
+        return -1;
+    }
+    return 0;
+}
+
 static int _upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
                          const void *wasm_data, size_t wasm_len,
                          const app_capability_scope_t *capabilities, size_t capability_count,
@@ -654,10 +681,8 @@ static int _upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
         _set_reason(reason, reason_cap, "invalid manifest");
         return -1;
     }
-    const char *profile =
-        manifest->execution_profile[0] ? manifest->execution_profile : "wasm";
-    if (strcmp(profile, "shared") == 0) {
-        _set_reason(reason, reason_cap, "execution_profile shared is not supported");
+    const char *profile = NULL;
+    if (_upgrade_profile(manifest, &profile, reason, reason_cap) != 0) {
         return -1;
     }
 
@@ -718,15 +743,8 @@ static int _upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
     }
 
     bool has_package = wasm_data && wasm_len > 0;
-    if (has_package) {
-        char payload_reason[EDGE_WASM_IMPORT_REASON_SIZE];
-        if (edge_app_payload_validate(profile, wasm_data, wasm_len, payload_reason,
-                                      sizeof(payload_reason)) != 0) {
-            _set_reason(reason, reason_cap, payload_reason);
-            return -1;
-        }
-    } else if (strcmp(profile, "sidecar") == 0) {
-        _set_reason(reason, reason_cap, "payload is empty");
+    if (_validate_upgrade_payload(profile, wasm_data, wasm_len, has_package, reason,
+                                  reason_cap) != 0) {
         return -1;
     }
 

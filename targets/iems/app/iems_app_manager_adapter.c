@@ -15,6 +15,8 @@
 #include "app_points_sqlite.h"
 #include "app_settings_sqlite.h"
 #include "iems_app_runtime.h"
+#include "iems_app_profile.h"
+#include "iems_apps_json.h"
 #include "iems_app_package_store.h"
 #include "edge_app_task_sqlite.h"
 #include "edge_authz_sqlite.h"
@@ -92,30 +94,8 @@ static char *_control_apps_json(void *ctx) {
     const edge_app_repo_t *repo = edge_app_mgr_get_repo(control->mgr);
     app_manifest_t apps[64];
     int count = (repo && repo->list_apps) ? repo->list_apps(repo->ctx, apps, 64) : 0;
-    cJSON *arr = cJSON_CreateArray();
-    if (!arr) return strdup("[]");
-    for (int i = 0; i < count; i++) {
-        cJSON *item = cJSON_CreateObject();
-        if (!item) continue;
-        cJSON_AddStringToObject(item, "id", apps[i].id);
-        cJSON_AddStringToObject(item, "name", apps[i].name);
-        cJSON_AddStringToObject(item, "version", apps[i].version);
-        cJSON_AddStringToObject(item, "author", apps[i].author);
-        cJSON_AddStringToObject(item, "wasm_path", apps[i].wasm_path);
-        cJSON_AddStringToObject(item, "execution_profile", apps[i].execution_profile);
-        cJSON_AddNumberToObject(item, "trigger_tag", apps[i].trigger_tag);
-        cJSON_AddStringToObject(item, "entry_func", apps[i].entry_func);
-        cJSON_AddStringToObject(
-            item, "fault_policy",
-            apps[i].fault_policy == FAULT_POLICY_ISOLATE_AND_ALARM ? "isolate_and_alarm"
-                                                                  : "auto_restart");
-        cJSON_AddNumberToObject(item, "state", apps[i].state);
-        cJSON_AddNumberToObject(item, "restart_count", apps[i].restart_count);
-        cJSON_AddItemToArray(arr, item);
-    }
-    char *json = cJSON_PrintUnformatted(arr);
-    cJSON_Delete(arr);
-    return json;
+    char *json = iems_apps_json(apps, count);
+    return json ? json : strdup("[]");
 }
 typedef struct {
     iems_control_ctx_t *control;
@@ -211,12 +191,6 @@ static void _publish_snapshot(iems_control_ctx_t *control) {
     LOG_INFO(LOG_CAT_CORE, "Registry: published %s", path);
 }
 /* The Host ABI hot path reads only this snapshot; reload it after commit. */
-/* The runtime only implements wasm and sidecar; shared stays unsupported. */
-static app_execution_profile_t _execution_profile_of(const app_manifest_t *m) {
-    return (m && strcmp(m->execution_profile, "sidecar") == 0)
-               ? APP_EXECUTION_PROFILE_SIDECAR
-               : APP_EXECUTION_PROFILE_WASM;
-}
 static void _refresh_grants(iems_control_ctx_t *control) {
     if (control && control->app_runtime) (void)iems_app_runtime_refresh_grants(control->app_runtime);
 }
@@ -259,7 +233,7 @@ static void _iems_start_done(int rc, const char *app_id, const char *reason, voi
         if (iems_app_runtime_start_ex(start->control->app_runtime, app_id, manifest.wasm_path,
                                       heap_kb, 64, limits.pids_max, limits.cpu_ms_per_sec,
                                       limits.calls_per_sec, limits.publish_per_sec,
-                                      manifest.tick_ms, _execution_profile_of(&manifest)) != 0) {
+                                      manifest.tick_ms, iems_app_profile_of(&manifest)) != 0) {
             LOG_WARN(LOG_CAT_CORE, "AppHost: start failed for %s", app_id);
             edge_app_mgr_stop(start->control->mgr, app_id);
             if (start->task_id[0]) {
@@ -536,11 +510,6 @@ static int _control_install_app(void *ctx, const char *manifest_json, const char
     }
     if (_limits_supported(&job->spec.limits, reason, sizeof(reason)) != 0) {
         LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: %s", reason);
-        _install_job_free(job);
-        return -1;
-    }
-    if (strcmp(job->spec.execution_profile, "shared") == 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: install denied: shared profile is not implemented");
         _install_job_free(job);
         return -1;
     }
@@ -1037,10 +1006,6 @@ static int _control_upgrade_app(void *ctx, const char *manifest_json, const void
         LOG_WARN(LOG_CAT_CORE, "AppMgr: upgrade denied: %s", reason);
         return -1;
     }
-    if (strcmp(spec.execution_profile, "shared") == 0) {
-        LOG_WARN(LOG_CAT_CORE, "AppMgr: upgrade denied: shared profile is not implemented");
-        return -1;
-    }
     if (!app_spec_supports_product(&spec, "iems@1")) {
         LOG_WARN(LOG_CAT_CORE, "AppMgr: upgrade denied: product profile mismatch");
         return -1;
@@ -1497,7 +1462,7 @@ void iems_control_app_faulted(iems_control_ctx_t *ctx, const char *app_id, int64
                                               heap_kb, 64, limits.pids_max,
                                               limits.cpu_ms_per_sec, limits.calls_per_sec,
                                               limits.publish_per_sec, manifest.tick_ms,
-                                              _execution_profile_of(&manifest)) == 0) {
+                                              iems_app_profile_of(&manifest)) == 0) {
             LOG_INFO(LOG_CAT_CORE, "AppHost: restarting %s in %u ms (attempt %d)", app_id, delay,
                      manifest.restart_count);
         } else {
