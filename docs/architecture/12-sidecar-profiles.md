@@ -132,6 +132,8 @@ python3 ci/scripts/check_doc_references.py --root .
 python3 -c 'import xml.etree.ElementTree as ET; ET.parse("docs/architecture/diagrams/edgec_sidecar_profiles_editable.svg")'
 ```
 
+本演示尚未接入 ctest。命令里的 QuickJS 库路径按 x86_64 写出（`.local/linux-x86_64`）；aarch64 主机需要换成 `.local/linux-aarch64`。
+
 演示的通过条件是：三个进程同时存活并各自完成 `hello`、3 个 tick 与优雅退出，退出码全为 0；任一应用失败时脚本退出非 0。
 
 ## 7. 本演示证明了什么、没证明什么
@@ -150,6 +152,7 @@ python3 -c 'import xml.etree.ElementTree as ET; ET.parse("docs/architecture/diag
 - 心跳失联判定、重启退避、故障注入、崩溃恢复与资源耗尽行为。
 - 跨运行时一致性矩阵的完整填充、性能与延迟预算；C 档 shared 未实现。
 - QuickJS 沙箱强度；本演示没有内存、栈或执行时间限制。
+- CI 覆盖：本演示只按本文命令手工验证，未接入 ctest 或 CI 工作流。
 
 ## 8. 代码落点
 
