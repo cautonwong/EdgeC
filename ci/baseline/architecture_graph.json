@@ -3835,7 +3835,7 @@
       "reason": "North slave wiring adapter: attaches accepted UDS clients to the existing orchestrator."
     },
     {
-      "path": "targets/iems/app/iems_north_iec104.c",
+      "path": "targets/iems/app/iems_north_transport.c",
       "reason": "IEC104 north wiring adapter: attaches accepted TCP clients to the existing orchestrator."
     },
     {
