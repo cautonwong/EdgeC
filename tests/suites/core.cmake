@@ -119,7 +119,7 @@ endif()
 
 add_edge_test(test_registry_snapshot test_registry_snapshot.c)
 
-# Sidecar formal profile guardrail: wasm (A) and native sidecar (B) through the
+# Sidecar execution-profile guardrail: wasm (A) and native sidecar (B) through the
 # real app-host/runtime/ABI server, plus the launcher payload check when present.
 if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
    TARGET edge_sqlite_adapters)
