@@ -1,4 +1,11 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
+#include <errno.h>
 #include <setjmp.h>
 #include <sqlite3.h>
 #include <stdarg.h>
@@ -13,6 +20,7 @@
 
 #include "datahub.h"
 #include "datahub_priv.h"
+#include "latest_value_fixture.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_var.h"
 #include "dcu_discovery.h"
@@ -37,6 +45,7 @@ static int setup_timezone(void** state) {
     g_had_tz = tz != NULL;
     if (g_had_tz) snprintf(g_saved_tz, sizeof(g_saved_tz), "%s", tz);
     setenv("TZ", "CST-8", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
     return 0;
 }
@@ -45,8 +54,10 @@ static int teardown_timezone(void** state) {
     (void)state;
     if (g_had_tz) {
         setenv("TZ", g_saved_tz, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     } else {
         unsetenv("TZ");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     }
     tzset();
     return 0;
@@ -94,8 +105,33 @@ static int _mock_count_freezes(void* ctx, uint16_t* out_count) {
     return dcu_storage_count_freezes((dcu_storage_t*)ctx, out_count);
 }
 
+static latest_value_fixture_t s_lv;
+static int s_lv_active = 0;
+
+static int _test_dcu_map(void* ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return dcu_tag_map_fn(tag_id, device_id);
+}
+
+static void _fixture_begin(void) {
+    if (!s_lv_active) {
+        assert_int_equal(latest_value_fixture_init(&s_lv, DCU_APP_BASE, DCU_APP_SLOT_TOTAL,
+                                                   _test_dcu_map, NULL),
+                         0);
+        s_lv_active = 1;
+    }
+}
+
+static void _fixture_end(void) {
+    if (s_lv_active) {
+        latest_value_fixture_destroy(&s_lv);
+        s_lv_active = 0;
+    }
+}
+
 static int _mock_read_shadow(void* ctx, uint32_t tag_id, uint32_t device_id, void* out_msg) {
-    return datahub_read_shadow_device((datahub_t*)ctx, tag_id, device_id, (pipe_msg_t*)out_msg);
+    (void)ctx;
+    return latest_value_fixture_read_device(&s_lv, tag_id, device_id, (pipe_msg_t*)out_msg);
 }
 
 static int _mock_publish_realtime(void* ctx, uint32_t tag_id, uint32_t meter_idx, double val,
@@ -142,8 +178,8 @@ static void test_dcu_advanced_features_dispatch(void** state) {
     assert_int_equal(ret, 0);
 
     datahub_t hub;
-    datahub_init(&hub, loop, "dcu_test_bus", 1024, 1024, NULL, 0, NULL, NULL, NULL);
-    hub.map_fn_v2 = dcu_tag_map_fn;
+    datahub_init(&hub, loop, "dcu_test_bus", 1024, NULL, 0, NULL);
+    _fixture_begin();
 
     dcu_esam_t esam;
     dcu_security_init(&esam);
@@ -181,10 +217,10 @@ static void test_dcu_advanced_features_dispatch(void** state) {
                                      .record_telemetry = (void*)dcu_storage_write_telemetry,
                                      .count_freezes = _mock_count_freezes};
 
-    router_bus_ops_t router_bus = {.ctx = &hub,
+    router_bus_ops_t router_bus = {
                                    .msg_size = sizeof(pipe_msg_t),
                                    .publish_realtime = _mock_publish_realtime,
-                                   .read_shadow = _mock_read_shadow};
+                                   .read_shadow = _mock_read_shadow, .ctx = &s_lv};
 
     // 2. 初始化核心对象字典契约路由器
     ret = dcu_router_init_ex(&test_inv, &poller, router_sink, &esam, &discovery, &evt_3000,
@@ -197,34 +233,22 @@ static void test_dcu_advanced_features_dispatch(void** state) {
     uint8_t master_challenge[8] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
     uint8_t esam_response[8] = {0};
 
-    /* 鉴权是安全模块的单元能力；OI F100 方法 1 是标准复位，不是鉴权。 */
-    assert_int_equal(dcu_security_authenticate(&esam, master_challenge, esam_response), 0);
-    assert_true(esam.is_authenticated);
-    for (int i = 0; i < 8; i++) {
-        assert_int_equal(esam_response[i], (uint8_t)(master_challenge[i] ^ 0xA5 ^ (uint8_t)i));
-    }
+    /* 没有接入真实 ESAM 硬件后端：鉴权 Fail-closed，不伪造应答与会话密钥。 */
+    assert_int_equal(dcu_security_authenticate(&esam, master_challenge, esam_response), -ENOTSUP);
+    assert_false(esam.is_authenticated);
+    for (int i = 0; i < 8; i++) assert_int_equal(esam_response[i], 0);
+    for (int i = 0; i < 16; i++) assert_int_equal(esam.session_key[i], 0);
 
-    // 验证 MAC 报文防篡改签名校验
+    // 未鉴权会话没有任何 MAC 可通过。
     uint8_t test_payload[4] = {0xAA, 0xBB, 0xCC, 0xDD};
-    uint8_t correct_mac[4] = {0};
-    for (int i = 0; i < 4; i++) {
-        correct_mac[i % 4] ^= (uint8_t)(test_payload[i] ^ esam.session_key[i % 16]);
-    }
-
-    bool mac_valid = dcu_security_verify_mac(&esam, test_payload, 4, correct_mac);
-    assert_true(mac_valid);  // 正确 MAC 应验证通过
-
-    uint8_t invalid_mac[4] = {0, 0, 0, 0};
-    mac_valid = dcu_security_verify_mac(&esam, test_payload, 4, invalid_mac);
-    assert_false(mac_valid);
+    uint8_t zero_mac[4] = {0, 0, 0, 0};
+    assert_false(dcu_security_verify_mac(&esam, test_payload, 4, zero_mac));
 
     /* 698 北向不暴露软件 ESAM 会话：方法 1 按类定义回 DAR 5，不重置、不伪造。 */
     ret = dcu_router_action(((uint32_t)OI_ESAM_SECURITY << 16) | 0x0100, NULL, NULL);
     assert_int_equal(ret, EDGE_SLAVE_SRC_CLASS_MISMATCH);
-    assert_true(esam.is_authenticated);
-    uint8_t mac_still[4] = {0};
-    for (int i = 0; i < 4; i++) mac_still[i % 4] ^= (uint8_t)(test_payload[i] ^ esam.session_key[i % 16]);
-    assert_true(dcu_security_verify_mac(&esam, test_payload, 4, mac_still));
+    assert_false(esam.is_authenticated);
+    assert_false(dcu_security_verify_mac(&esam, test_payload, 4, zero_mac));
 
     // 3. F200 的 A2/A3/A4 类已定义但未广告（DAR 5）；没有真实串口重配路径，全部不对外
     uint32_t baudrate = 0;
@@ -388,7 +412,8 @@ static void test_dcu_advanced_features_dispatch(void** state) {
     // ==============================================================================
     pipeline_t* freeze_pipeline =
         stream_engine_add_pipeline(stream_engine, "TEST_FREEZE_PIPELINE", 0);
-    pipeline_stage_t* freeze_stage = stage_periodic_freeze_create_ex(&test_inv, &hub, event_sink);
+    pipeline_stage_t* freeze_stage = stage_periodic_freeze_create_ex(
+        &test_inv, &hub, &s_lv.port, event_sink);
     pipeline_add_stage(freeze_pipeline, freeze_stage->name, freeze_stage->process,
                        freeze_stage->priv_state, freeze_stage->cleanup_state, NULL, NULL);
     free(freeze_stage);
@@ -399,7 +424,7 @@ static void test_dcu_advanced_features_dispatch(void** state) {
     energy_msg.tag_id = OAD_ACTIVE_ENERGY;
     energy_msg.type = PIPEMSG_TYPE_SCALAR;
     energy_msg.payload.val.f = 12543.21f;
-    datahub_publish(&hub, &energy_msg);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &energy_msg), 0);
 
     // 模拟时钟触发 OAD_DAILY_FREEZE 定期日冻结事件信号
     pipe_msg_t trigger_msg;
@@ -437,6 +462,7 @@ static void test_dcu_advanced_features_dispatch(void** state) {
     // 7. 回收与干净释放
     // ==============================================================================
     stream_engine_destroy(stream_engine);
+    _fixture_end();
     datahub_destroy(&hub);
 
     dcu_discovery_destroy(&discovery);
@@ -476,8 +502,8 @@ static void test_event_and_freeze_keep_slot_identity_after_archive_shift(void** 
     assert_int_equal(dcu_storage_init(&storage, &loop, ":memory:"), 0);
 
     datahub_t hub;
-    datahub_init(&hub, &loop, "dcu_test_slot_identity", 1024, 1024, NULL, 0, NULL, NULL, NULL);
-    hub.map_fn_v2 = dcu_tag_map_fn;
+    datahub_init(&hub, &loop, "dcu_test_slot_identity", 1024, NULL, 0, NULL);
+    _fixture_begin();
 
     dcu_poller_t poller;
     dcu_poller_init(&poller);
@@ -503,10 +529,10 @@ static void test_event_and_freeze_keep_slot_identity_after_archive_shift(void** 
     router_sink_ops_t router_sink = {.ctx = &storage,
                                      .record_telemetry = (void*)dcu_storage_write_telemetry,
                                      .count_freezes = _mock_count_freezes};
-    router_bus_ops_t router_bus = {.ctx = &hub,
+    router_bus_ops_t router_bus = {
                                    .msg_size = sizeof(pipe_msg_t),
                                    .publish_realtime = _mock_publish_realtime,
-                                   .read_shadow = _mock_read_shadow};
+                                   .read_shadow = _mock_read_shadow, .ctx = &s_lv};
     assert_int_equal(dcu_router_init_ex(&inv, &poller, router_sink, NULL, &discovery, &evt_3000,
                                         &evt_3005, router_bus),
                      0);
@@ -540,9 +566,11 @@ static void test_event_and_freeze_keep_slot_identity_after_archive_shift(void** 
         v.type = PIPEMSG_TYPE_SCALAR;
         v.device_id = 0;
         v.payload.val.f = volts_a[i];
+        assert_int_equal(latest_value_fixture_write(&s_lv, &v), 0);
         datahub_publish(&hub, &v);
         v.device_id = 3;
         v.payload.val.f = volts_d[i];
+        assert_int_equal(latest_value_fixture_write(&s_lv, &v), 0);
         datahub_publish(&hub, &v);
     }
     pipe_msg_t msg;
@@ -592,7 +620,7 @@ static void test_event_and_freeze_keep_slot_identity_after_archive_shift(void** 
     assert_int_equal(e_end, 0);
 
     pipeline_t* frz_pipeline = stream_engine_add_pipeline(se, "TEST_SLOT_FRZ", 0);
-    pipeline_stage_t* f_stage = stage_periodic_freeze_create_ex(&inv, &hub, event_sink);
+    pipeline_stage_t* f_stage = stage_periodic_freeze_create_ex(&inv, &hub, &s_lv.port, event_sink);
     pipeline_add_stage(frz_pipeline, f_stage->name, f_stage->process, f_stage->priv_state,
                        f_stage->cleanup_state, NULL, NULL);
     free(f_stage);
@@ -603,6 +631,7 @@ static void test_event_and_freeze_keep_slot_identity_after_archive_shift(void** 
     energy.type = PIPEMSG_TYPE_SCALAR;
     energy.device_id = 3;
     energy.payload.val.f = 12.5f;
+    assert_int_equal(latest_value_fixture_write(&s_lv, &energy), 0);
     datahub_publish(&hub, &energy);
 
     pipe_msg_t trig;
@@ -640,6 +669,7 @@ static void test_event_and_freeze_keep_slot_identity_after_archive_shift(void** 
     assert_int_equal(row_count, 0);
 
     stream_engine_destroy(se);
+    _fixture_end();
     datahub_destroy(&hub);
     dcu_discovery_destroy(&discovery);
     dcu_router_destroy();
@@ -663,8 +693,8 @@ static void test_event_recovery_start_time_is_per_slot(void** state) {
     assert_int_equal(dcu_storage_init(&storage, &loop, ":memory:"), 0);
 
     datahub_t hub;
-    datahub_init(&hub, &loop, "dcu_test_event_slot_start", 1024, 1024, NULL, 0, NULL, NULL, NULL);
-    hub.map_fn_v2 = dcu_tag_map_fn;
+    datahub_init(&hub, &loop, "dcu_test_event_slot_start", 1024, NULL, 0, NULL);
+    _fixture_begin();
 
     dcu_poller_t poller;
     dcu_poller_init(&poller);
@@ -687,10 +717,10 @@ static void test_event_recovery_start_time_is_per_slot(void** state) {
     router_sink_ops_t router_sink = {.ctx = &storage,
                                      .record_telemetry = (void*)dcu_storage_write_telemetry,
                                      .count_freezes = _mock_count_freezes};
-    router_bus_ops_t router_bus = {.ctx = &hub,
+    router_bus_ops_t router_bus = {
                                    .msg_size = sizeof(pipe_msg_t),
                                    .publish_realtime = _mock_publish_realtime,
-                                   .read_shadow = _mock_read_shadow};
+                                   .read_shadow = _mock_read_shadow, .ctx = &s_lv};
     assert_int_equal(dcu_router_init_ex(&inv, &poller, router_sink, NULL, &discovery, &evt_3000,
                                         &evt_3005, router_bus),
                      0);
@@ -842,6 +872,7 @@ static void test_event_recovery_start_time_is_per_slot(void** state) {
     assert_int_equal(evt_3000.last_end_time.mono_ns, 20000 * sec);
 
     stream_engine_destroy(se);
+    _fixture_end();
     datahub_destroy(&hub);
     dcu_discovery_destroy(&discovery);
     dcu_router_destroy();
@@ -1071,6 +1102,7 @@ static void test_event_record_index_monotonic_after_eviction(void** state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_dcu_advanced_features_dispatch),
         cmocka_unit_test(test_event_and_freeze_keep_slot_identity_after_archive_shift),

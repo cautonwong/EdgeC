@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 
 #include <cmocka.h>
 #include <setjmp.h>
@@ -1167,8 +1173,10 @@ static void test_wire_harmonic_sampled_axdr(void **state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     /* date_time_s 编码依赖 localtime_r；固定 UTC 让 56 字节向量在任何主机时区下可复现。 */
     setenv("TZ", "UTC", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
 
     const struct CMUnitTest tests[] = {

@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_dcu_runtime_health.c
  * @brief DCU-D0-02：演示行为必须只在 DCU_DEMO_MODE=1 下启用。
@@ -23,6 +29,7 @@
 #include "dcu_heartbeat.h"
 #include "dcu_inventory.h"
 #include "dcu_node.h"
+#include "support/node_create_test.h"
 #include "dcu_router.h"
 #include "dcu_storage.h"
 #include "stream_bus_datahub_adapter.h"
@@ -99,7 +106,10 @@ typedef struct {
     bool trip;
 } recorded_control_t;
 
-static int record_control(void *ctx, const char *meter_addr, uint16_t control_oi, bool trip) {
+static int record_control(void *ctx, const char *meter_addr, uint16_t control_oi, bool trip,
+                          dcu_control_done_cb done, void *user_data) {
+    (void)done;
+    (void)user_data;
     recorded_control_t *rec = (recorded_control_t *)ctx;
     rec->calls++;
     snprintf(rec->meter_addr, sizeof(rec->meter_addr), "%s", meter_addr);
@@ -123,7 +133,7 @@ static dcu_node_t *create_node(uv_loop_t *loop, const char *db_path, void **mem_
     size_t size = dcu_node_storage_size(&cfg);
     void *mem = malloc(size);
     assert_non_null(mem);
-    dcu_node_t *node = dcu_node_create_in(mem, size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(mem, size, loop, &cfg);
     assert_non_null(node);
     *mem_out = mem;
     return node;
@@ -170,8 +180,11 @@ static void test_production_cycle_has_no_demo_behavior(void **state) {
     char db_file[96];
     const char *db_path = unique_db_path(db_file, sizeof(db_file), "test_dcu_runtime_health_prod");
     unsetenv("DCU_DEMO_MODE");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     unsetenv("DCU_HEARTBEAT_CYCLES");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     unsetenv("DCU_CONTROL_DELAY_MS");
+    (void)dcu_config_load(0, NULL, NULL, 0);
 
     seed_inventory(db_path, 1);
     void *mem = NULL;
@@ -240,8 +253,11 @@ static void test_demo_mode_restores_bench_behavior(void **state) {
     char db_file[96];
     const char *db_path = unique_db_path(db_file, sizeof(db_file), "test_dcu_runtime_health_demo");
     setenv("DCU_DEMO_MODE", "1", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     setenv("DCU_HEARTBEAT_CYCLES", "3", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     setenv("DCU_CONTROL_DELAY_MS", "0", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 
     /* 201 块表：跳闸逻辑每 200 块触发一次，i=200 会被命中。 */
     seed_inventory(db_path, 201);
@@ -276,8 +292,11 @@ static void test_demo_mode_restores_bench_behavior(void **state) {
     unlink(db_path);
 
     unsetenv("DCU_DEMO_MODE");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     unsetenv("DCU_HEARTBEAT_CYCLES");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     unsetenv("DCU_CONTROL_DELAY_MS");
+    (void)dcu_config_load(0, NULL, NULL, 0);
 }
 
 /* 演示冻结触发必须带表的稳定 slot_id。删除 slot 0 后，末元素 slot 2 顶到下标 0，
@@ -310,7 +329,8 @@ static void test_demo_freeze_trigger_uses_slot_identity(void **state) {
     assert_non_null(se);
     pipeline_t *pipeline = stream_engine_add_pipeline(se, "TEST_HEARTBEAT_FREEZE", 0);
     event_sink_ops_t sink = {.ctx = storage, .archive_freeze = _archive_freeze_to_storage};
-    pipeline_stage_t *stage = stage_periodic_freeze_create_ex(inv, hub, sink);
+    pipeline_stage_t *stage = stage_periodic_freeze_create_ex(
+        inv, hub, dcu_node_get_latest_value_port(node), sink);
     assert_non_null(stage);
     pipeline_add_stage(pipeline, stage->name, stage->process, stage->priv_state,
                        stage->cleanup_state, NULL, NULL);
@@ -398,6 +418,7 @@ static void test_demo_control_skips_empty_inventory(void **state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_production_cycle_has_no_demo_behavior, setup,
                                         teardown),

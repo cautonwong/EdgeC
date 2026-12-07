@@ -9,6 +9,8 @@
 
 #include "stream_engine.h"
 
+static local_batch_t s_test_batch;
+
 // Forward declaration
 pipeline_stage_t* stage_foc_core_create(uint32_t output_tag, double v_dc, double dt, double kp_i,
                                         double ki_i);
@@ -23,9 +25,9 @@ static void test_foc_latency_benchmark(void** state) {
     pipe_msg_t ev = {0};
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 7000;
-    ev.payload.batch.count = 5;
+    s_test_batch.count = 5;
     double input_data[5] = {1.5, -0.5, 0.785, 0.0, 2.0};  // Ia, Ib, Theta, Id_ref, Iq_ref
-    ev.payload.batch.ptr = input_data;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = input_data; s_test_batch.capacity = 4096;
 
     const int iterations = 10000;
     uint64_t start = uv_hrtime();
@@ -59,8 +61,8 @@ static void test_foc_rejects_null_batch(void** state) {
     pipe_msg_t ev = {0};
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 7000;
-    ev.payload.batch.count = 5;
-    ev.payload.batch.ptr = NULL;
+    s_test_batch.count = 5;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = NULL; s_test_batch.capacity = 4096;
 
     assert_int_equal(foc->process(foc, &ev), STAGE_ERROR);
 

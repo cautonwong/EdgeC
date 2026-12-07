@@ -92,12 +92,13 @@ static void _ti(body_t *b, uint8_t unit, uint16_t value) {
     _u8(b, (uint8_t)value);
 }
 
-static void _empty_time(body_t *b) {
+static void _date_time_s_bytes(body_t *b, uint8_t value) {
     _u8(b, DLT698_TAG_DATE_TIME_S);
-    for (int i = 0; i < 7; i++) _u8(b, 0);
+    for (int i = 0; i < 7; i++) _u8(b, value);
 }
 
-static void _unit(body_t *b, uint8_t id, uint8_t unit, uint16_t value, uint8_t period_type) {
+static void _unit(body_t *b, uint8_t id, uint8_t unit, uint16_t value, uint8_t period_type,
+                  uint8_t stamp) {
     _u8(b, DLT698_TAG_STRUCTURE);
     _u8(b, 12);
     _u8(b, DLT698_TAG_UNSIGNED);
@@ -107,8 +108,8 @@ static void _unit(body_t *b, uint8_t id, uint8_t unit, uint16_t value, uint8_t p
     _u8(b, 1); /* scheme type normal */
     _u8(b, DLT698_TAG_UNSIGNED);
     _u8(b, 1); /* scheme 1 */
-    _empty_time(b);
-    _empty_time(b);
+    _date_time_s_bytes(b, stamp);
+    _date_time_s_bytes(b, stamp);
     _ti(b, 0, 0);
     _u8(b, DLT698_TAG_UNSIGNED);
     _u8(b, 0); /* priority */
@@ -135,7 +136,7 @@ static int _add_one(task_bench_t *bench, uint8_t id, uint8_t unit, uint16_t valu
     (void)bench;
     body_t body = {0};
     _add_begin(&body, 1);
-    _unit(&body, id, unit, value, period_type);
+    _unit(&body, id, unit, value, period_type, 0);
     return dcu_698_accept_action_axdr(MK_OMD(OI_TASK_SCHEDULER, 127), body.b, body.n);
 }
 
@@ -195,7 +196,7 @@ static void test_truncated_body_returns_7_and_leaves_plan(void **state) {
 
     body_t body = {0};
     _add_begin(&body, 1);
-    _unit(&body, 7, 1, 2, 0);
+    _unit(&body, 7, 1, 2, 0, 0);
     size_t cut = body.n - 3; /* 切在 TI/字段中间 */
     assert_int_equal(
         dcu_698_accept_action_axdr(MK_OMD(OI_TASK_SCHEDULER, 127), body.b, cut),
@@ -212,7 +213,7 @@ static void test_wrong_tag_and_count_return_7(void **state) {
 
     body_t body = {0};
     _add_begin(&body, 1);
-    _unit(&body, 7, 0, 60, 0);
+    _unit(&body, 7, 0, 60, 0, 0);
 
     body_t wrong_tag = body;
     wrong_tag.b[2] = DLT698_TAG_ARRAY; /* 单元应是 structure */
@@ -313,7 +314,7 @@ static void test_status_update_stops_and_resumes(void **state) {
 static void _encode_expected_unit(uint8_t *out, size_t *n, uint8_t id, uint8_t unit,
                                   uint16_t value, uint8_t period_type) {
     body_t b = {0};
-    _unit(&b, id, unit, value, period_type);
+    _unit(&b, id, unit, value, period_type, 0xFF);
     memcpy(out, b.b, b.n);
     *n = b.n;
 }
@@ -359,6 +360,29 @@ static void test_a2_bytes_are_exact(void **state) {
     assert_int_equal(
         dcu_north_resolve_axdr(NULL, MK_OAD(OI_TASK_UNIT, 2) | 9, buf, sizeof(buf), &len),
         EDGE_SLAVE_SRC_NOT_FOUND);
+
+    _bench_free(&bench);
+}
+
+static void test_a2_empty_time_is_table49_invalid(void **state) {
+    (void)state;
+    task_bench_t bench;
+    assert_int_equal(_bench_init(&bench), 0);
+
+    uint8_t buf[EDGE_SLAVE_AXDR_MAX];
+    size_t len = 0;
+    assert_int_equal(
+        dcu_north_resolve_axdr(NULL, MK_OAD(OI_TASK_UNIT, 2), buf, sizeof(buf), &len), 0);
+
+    const uint8_t invalid[7] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    int stamps = 0;
+    for (size_t i = 0; i + 7 < len; i++) {
+        if (buf[i] != DLT698_TAG_DATE_TIME_S) continue;
+        stamps++;
+        assert_memory_equal(&buf[i + 1], invalid, sizeof(invalid));
+        i += 7;
+    }
+    assert_int_equal(stamps, 2);
 
     _bench_free(&bench);
 }
@@ -421,7 +445,7 @@ static void test_over_capacity_returns_2(void **state) {
 
     body_t body = {0};
     _add_begin(&body, 17);
-    for (uint8_t i = 1; i <= 17; i++) _unit(&body, (uint8_t)(i + 10), 0, 60, 0);
+    for (uint8_t i = 1; i <= 17; i++) _unit(&body, (uint8_t)(i + 10), 0, 60, 0, 0);
     assert_int_equal(dcu_698_accept_action_axdr(MK_OMD(OI_TASK_SCHEDULER, 127), body.b, body.n),
                      EDGE_SLAVE_SRC_TEMPORARY);
     assert_null(dcu_poller_task_find(&bench.poller, 11));
@@ -444,7 +468,7 @@ static void test_unsupported_field_returns_2(void **state) {
 
     body_t body = {0};
     _add_begin(&body, 1);
-    _unit(&body, 7, 0, 60, 0);
+    _unit(&body, 7, 0, 60, 0, 0);
     body.b[15] = 1; /* 第一个 date_time_s 的 year 高字节 */
     assert_int_equal(dcu_698_accept_action_axdr(MK_OMD(OI_TASK_SCHEDULER, 127), body.b, body.n),
                      EDGE_SLAVE_SRC_TEMPORARY);
@@ -510,6 +534,7 @@ int main(void) {
         cmocka_unit_test(test_delete_stops_task),
         cmocka_unit_test(test_status_update_stops_and_resumes),
         cmocka_unit_test(test_a2_bytes_are_exact),
+        cmocka_unit_test(test_a2_empty_time_is_table49_invalid),
         cmocka_unit_test(test_masks_and_unknown_methods),
         cmocka_unit_test(test_ti_zero_is_no_trigger),
         cmocka_unit_test(test_month_ti_returns_2),

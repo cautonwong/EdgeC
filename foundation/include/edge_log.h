@@ -26,14 +26,34 @@ typedef enum {
 typedef struct edge_logger_s edge_log_t;
 
 /**
+ * @brief Consumer-owned log sink (Decision A3: foundation owns no zlog backend).
+ *
+ * The concrete sink (zlog, journald, file) lives in an adapter and is bound at
+ * the composition root. write() receives the formatted message without a
+ * trailing newline; destroy() is optional and runs from edge_log_destroy().
+ */
+typedef void (*edge_log_write_fn)(void *ctx, edge_log_cat_t cat, int level, const char *message);
+
+typedef struct {
+    edge_log_write_fn write;
+    void *ctx;
+    void (*destroy)(void *ctx);
+} edge_log_sink_t;
+
+/**
  * @brief 创建日志对象实例 (解耦全局状态)
  */
-edge_log_t *edge_log_create(const char *conf_path, bool console_only);
+edge_log_t *edge_log_create(void);
 
 /**
  * @brief 销毁日志对象
  */
 void edge_log_destroy(edge_log_t *logger);
+
+/**
+ * @brief 绑定消费者提供的输出端；未绑定 sink 的 logger 回落 stderr。
+ */
+void edge_log_set_sink(edge_log_t *logger, const edge_log_sink_t *sink);
 
 /**
  * @brief 实例化的日志输出接口

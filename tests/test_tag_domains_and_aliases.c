@@ -17,6 +17,7 @@
 #include "datahub.h"
 #include "shmring.h"
 #include "datahub_priv.h"
+#include "support/latest_value_shim.h"
 
 /* -------------------------------------------------------------------------- */
 /* Domain Boundary Definitions                                                */
@@ -158,6 +159,12 @@ static int domain_tag_map_fn(uint32_t tag_id) {
     return (int)(tag_id % 1024);
 }
 
+static int domain_tag_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    (void)device_id;
+    return domain_tag_map_fn(tag_id);
+}
+
 static void test_datahub_partitioned_tag_telemetry(void **state) {
     (void)state;
 
@@ -165,42 +172,41 @@ static void test_datahub_partitioned_tag_telemetry(void **state) {
     uv_loop_init(&loop);
     datahub_t hub;
     // Initialize DataHub with domain tag mapping function
-    int rc = datahub_init(&hub, &loop, "domain_alias_hub", 1024, 1024, NULL, 0, NULL,
-                          domain_tag_map_fn, NULL);
+    int rc = datahub_init(&hub, &loop, "domain_alias_hub", 1024, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     // 1. Core domain tag write/read
     pipe_msg_t msg_core;
     pipe_msg_init_scalar(&msg_core, 1001, 220.5, 1000);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_core), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_core), 0);
 
     // 2. DCU domain tag write/read (0x010002 LineLoss)
     pipe_msg_t msg_dcu;
     pipe_msg_init_scalar(&msg_dcu, 65538, 3.42, 1000);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_dcu), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_dcu), 0);
 
     // 3. IEMS domain tag write/read (0x020003 BMS Cell Volt)
     pipe_msg_t msg_iems;
     pipe_msg_init_scalar(&msg_iems, 131075, 3.652, 1000);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_iems), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_iems), 0);
 
     // 4. SmartBox domain tag write/read (0x030001 Leakage Current)
     pipe_msg_t msg_box;
     pipe_msg_init_scalar(&msg_box, 196609, 14.8, 1000);
-    assert_int_equal(datahub_write_shadow(&hub, &msg_box), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg_box), 0);
 
     // Read back and assert physical truth
     pipe_msg_t out;
-    assert_int_equal(datahub_read_shadow(&hub, 1001, &out), 0);
+    assert_int_equal(latest_value_test_read(&hub, 1001, &out), 0);
     assert_float_equal(out.payload.val.f, 220.5, 0.001);
 
-    assert_int_equal(datahub_read_shadow(&hub, 65538, &out), 0);
+    assert_int_equal(latest_value_test_read(&hub, 65538, &out), 0);
     assert_float_equal(out.payload.val.f, 3.42, 0.001);
 
-    assert_int_equal(datahub_read_shadow(&hub, 131075, &out), 0);
+    assert_int_equal(latest_value_test_read(&hub, 131075, &out), 0);
     assert_float_equal(out.payload.val.f, 3.652, 0.001);
 
-    assert_int_equal(datahub_read_shadow(&hub, 196609, &out), 0);
+    assert_int_equal(latest_value_test_read(&hub, 196609, &out), 0);
     assert_float_equal(out.payload.val.f, 14.8, 0.001);
 
     // Clean up
@@ -211,6 +217,7 @@ static void test_datahub_partitioned_tag_telemetry(void **state) {
 }
 
 int main(void) {
+    latest_value_shim_configure(domain_tag_port_map, NULL);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_tag_domain_partitioning),
         cmocka_unit_test(test_legacy_alias_resolution),

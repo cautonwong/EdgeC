@@ -75,16 +75,16 @@ static void test_manual_sdk_headers_available(void **state) {
     get_repo_root(root, sizeof(root));
 
     char path[2048];
-    snprintf(path, sizeof(path), "%s/include/edgeos/edgeos.h", root);
+    snprintf(path, sizeof(path), "%s/sdk/c/include/edgeos/edgeos.h", root);
     assert_true(file_exists_and_contains(path, "edgeos_sdk_init"));
 
-    snprintf(path, sizeof(path), "%s/include/edgeos/datahub.h", root);
+    snprintf(path, sizeof(path), "%s/sdk/c/include/edgeos/datahub.h", root);
     assert_true(file_exists_and_contains(path, "edgeos_datahub_t"));
 
-    snprintf(path, sizeof(path), "%s/include/edgeos/driver.h", root);
+    snprintf(path, sizeof(path), "%s/sdk/c/include/edgeos/driver.h", root);
     assert_true(file_exists_and_contains(path, "edgeos_driver_t"));
 
-    snprintf(path, sizeof(path), "%s/include/edgeos/anti_corruption.h", root);
+    snprintf(path, sizeof(path), "%s/sdk/c/include/edgeos/anti_corruption.h", root);
     assert_true(file_exists_and_contains(path, "edgeos_acl_entry_t"));
 }
 
@@ -106,7 +106,7 @@ static void test_quickstart_scaffold_flow(void **state) {
     snprintf(path, sizeof(path), "%s/contracts/products/%s.yaml", root, MANUAL_TEST_PROD);
     assert_true(file_exists_and_contains(path, "product: \"manual_quickstart_bess\""));
 
-    snprintf(path, sizeof(path), "%s/cmd/%s/main.c", root, MANUAL_TEST_PROD);
+    snprintf(path, sizeof(path), "%s/targets/%s/app/main.c", root, MANUAL_TEST_PROD);
     assert_true(file_exists_and_contains(path, "<edgeos/edgeos.h>"));
 
     // Run contract linter as instructed in quickstart
@@ -118,7 +118,7 @@ static void test_quickstart_scaffold_flow(void **state) {
     assert_int_equal(rc, 0);
 
     // Clean up created sample product files
-    snprintf(cmd, sizeof(cmd), "rm -rf %s/cmd/%s %s/contracts/products/%s.yaml", root,
+    snprintf(cmd, sizeof(cmd), "rm -rf %s/targets/%s %s/contracts/products/%s.yaml", root,
              MANUAL_TEST_PROD, root, MANUAL_TEST_PROD);
     rc = system(cmd);
     (void)rc;

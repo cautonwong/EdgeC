@@ -6,7 +6,7 @@
  docs/evidence/DCU-D1-15b/summary.md     |  71 +++++++++
  docs/evidence/DCU-D1-15b/tests.log      |  64 +++++++++
  foundation/include/dlt698_codec.h       |  14 +-
- foundation/include/edge_slave_plane.h   |  16 +++
+ include/edge_slave_plane.h   |  16 +++
  foundation/src/protocol/dlt698_codec.c  |  24 +++-
  tests/test_dlt698_conformance_suite.c   |  36 ++++-
  tests/test_driver_dlt698.c              | 247 ++++++++++++++++++++++++++++++++

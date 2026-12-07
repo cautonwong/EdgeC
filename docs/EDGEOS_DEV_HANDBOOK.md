@@ -213,7 +213,7 @@ int main(int argc, char **argv) {
 如果你需要对接一种新的“高精温度采集模块”，你需要扩展 `bus_engine_t` 通道驱动，并在 `edge_io` 中完成注册。
 
 #### Step 1: 声明新的设备通信驱动结构体与接口
-在 `modules/edge_io/src/drivers/` 下新建 `my_temp_driver.c`：
+在 `components/edge_io/src/drivers/` 下新建 `my_temp_driver.c`：
 ```c
 #include "bus_engine.h"
 #include "net_buf.h"
@@ -281,7 +281,7 @@ int my_temp_driver_register(driver_manager_t *mgr) {
 
 #### Step 1: 在 `standard_stages.c` 中定义算子处理核心逻辑
 ```c
-// modules/edge_stream/src/standard_stages.c
+// components/data_plane/stream_ring/src/standard_stages.c
 
 typedef struct {
     double alpha;     // 滤波系数 (0 ~ 1.0)
@@ -385,7 +385,7 @@ EdgeC 提供了一套极度强大的**离线仿真演习基座 (Matrix Plane)**�
 ```
 
 ### 6.1 如何编写 YAML 演习场景描述
-场景用来描述自动化演习中的物理参数注入步骤。在 `cmd/iems/scenarios/fault_test.yaml` 中新增：
+场景用来描述自动化演习中的物理参数注入步骤。在 `targets/iems/app/scenarios/fault_test.yaml` 中新增：
 ```yaml
 name: "过压继电器保护跳闸场景"
 steps:
@@ -402,7 +402,7 @@ steps:
 ```
 
 ### 6.2 如何编写 Pytest 集成测试用例
-在 `cmd/iems/matrix/` 目录下添加你的 Python 测试用例 `test_my_control.py`：
+在 `targets/iems/app/matrix/` 目录下添加你的 Python 测试用例 `test_my_control.py`：
 ```python
 import time
 import pytest

@@ -53,6 +53,7 @@ static void test_sqlite_app_registry_crud(void **state) {
     snprintf(manifest_in.author, sizeof(manifest_in.author), "EdgeOS Team");
     snprintf(manifest_in.wasm_path, sizeof(manifest_in.wasm_path),
              "/var/edgeos/apps/voltage_guard/app.wasm");
+    snprintf(manifest_in.execution_profile, sizeof(manifest_in.execution_profile), "sidecar");
     manifest_in.trigger_tag = 1001;
     snprintf(manifest_in.entry_func, sizeof(manifest_in.entry_func), "on_event");
     manifest_in.fault_policy = FAULT_POLICY_AUTO_RESTART;
@@ -75,6 +76,7 @@ static void test_sqlite_app_registry_crud(void **state) {
     assert_string_equal(manifest_out.version, "1.0.0");
     assert_string_equal(manifest_out.author, "EdgeOS Team");
     assert_string_equal(manifest_out.wasm_path, "/var/edgeos/apps/voltage_guard/app.wasm");
+    assert_string_equal(manifest_out.execution_profile, "sidecar");
     assert_int_equal(manifest_out.trigger_tag, 1001);
     assert_string_equal(manifest_out.entry_func, "on_event");
     assert_int_equal(manifest_out.fault_policy, FAULT_POLICY_AUTO_RESTART);

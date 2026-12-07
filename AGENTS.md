@@ -14,6 +14,10 @@ Five canonical triage roles use their default label names. See `docs/agents/tria
 
 Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` files. See `docs/agents/domain.md`.
 
+### 终态文档
+
+`ENDSTATE.md` 是仓库根级主文档，与架构主文档 `docs/architecture/README.md` 同级：前者是终态范围、裁决、验收判据与当前距离的唯一真理，后者描述结构与实现。`AGENTS.md` 只承载协作规则，不重复终态。实现、计划、任务池、执行路线与 `ENDSTATE.md` 冲突时，以 `ENDSTATE.md` 为准；冲突按 `ENDSTATE.md` §11 回写。
+
 ## 选择流程
 
 - 全新模块、不依赖已有逻辑 → /grill-embedded → /to-spec-embedded
@@ -85,6 +89,12 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 - 高频需求若必须改核心不变量或契约，先按 finding 记录并走只读白名单评审，不得顺手改。
 - 本节是判断类规则，无法由依赖图完全表达；可强制的依赖方向以现有确定性门禁为准，不在本文重复。
 
+### 存储与全量验证窗口（2026-12-01 operator）
+
+- 存储：worktree 根 `/home/power/worktrees/<name>`；build 根 `/tmp/edgec-build/<name>`（每 worktree 唯一，合入或验收后删除；`/tmp` 只用于该 build 根，其他 scratch 仍写 `/home/power/worktrees`）；日志 `/home/power/worktrees/logs`。禁止在 `/home/edge` 建 scratch/worktree；`/home/edge/EdgeC` 只做正常 git 操作。
+- 全量验证改为每 6 小时窗口一次：窗口内容为 clean Release build（默认与 `-DCOVERAGE=ON` 各一次）、全量 ctest（排除 `app_platform_e2e`）+ 特权 E2E（`sudo -E env PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 ctest -R '^app_platform_e2e$'`，与 ci.yml `Run Privileged E2E` 同参）、x86_64 三个 sanitizer（Release + `-DENABLE_ASAN=ON` / `-DENABLE_TSAN=ON` / `-DENABLE_UBSAN=ON`）的 configure+build+ctest（与 ci.yml 矩阵同参；TSAN 先按 ci.yml 以 `sudo sysctl -w vm.mmap_rnd_bits=28` 处理 ASLR，WSL 只读时记录环境限制，不冒充已跑）、警告门、fanalyzer、`run_guard_selftest`、mutation manifest、arch/formal（`run_arch_gates.sh`）、SBOM/links、coverage、acceptance（有台架时）。窗口由 edgec-verifier 触发并串行执行（verifier 会话内 6 小时看门狗，load1<4 才启动）；窗口内其它会话避让构建。单任务只跑 focused 测试与相关守卫，不逐候选跑全量。日志写 `/home/power/worktrees/logs/full-ci/<UTC 时间戳>/`。
+- 每次合入后立即在合并树跑：`check_doc_references.py`、`check_dcu_698_registry.py`、`check_no_edge_io_tombstones.py`、`run_guard_selftest.py`；任何一项红先修再继续，不得攒到下一批。门禁修复同样走分支 + merge，不在 `main` 直接提交。
+
 ### 本仓库的确定性门禁（先查这些，别写文字规则）
 
 - 编译告警：`ci/scripts/check_build_warnings.py`（对 CI 等价 clean build 日志；仓库源文件任何 warning 失败）
@@ -108,7 +118,8 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 
 ---
 `iems-verifier`
-- 掌管`feat/iems`分支,是`iems-v3`迁移任务(`/home/edge/migration/`)的唯一负责人/设计者,负责给`iems-dev`派活/调度,负责验证->验收(合并到`feat/iems`和清理)
+- 掌管`feat/iems`分支,是`iems-v3`迁移任务的唯一负责人/设计者,负责给`iems-dev`派活/调度,负责验证->验收(合并到`feat/iems`和清理)
+- 迁移输入 `/home/edge/migration/` 只读；现有任务池/WBS 的更新复制到 `/home/power/worktrees/migration/` 维护；不得在 `/home/edge` 新建或改写文件，新任务产物写 `/home/power/worktrees/migration/`
 - 派活`一任务一worktree`
 - 以`poteto-mode`的夜间模式持续调度,除非被喊停`收工`或者任务全部达成
 - 以/verify和/interrogate 验证
@@ -132,12 +143,12 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 ---
 `iems-dev`
 - `iems-verifier`的dev,遵守纪律和按照`poteto-mode`推进`iems-verifier`安排的任务
-- 在/tmp下以worktree工作,独立上下文,不能碰main和别的分支
+- 在 `/home/power/worktrees/<name>` 以 worktree 工作（build 在 `/tmp/edgec-build/<name>`）,独立上下文,不能碰main和别的分支
 
 ---
 `dcu-dev`
 - `dcu-verifier`的dev,遵守纪律和按照`poteto-mode`推进`dcu-verifier`安排的任务
-- 在/tmp下以worktree工作,独立上下文,不能碰main和别的分支
+- 在 `/home/power/worktrees/<name>` 以 worktree 工作（build 在 `/tmp/edgec-build/<name>`）,独立上下文,不能碰main和别的分支
 
 ## 收工流程
 
@@ -146,7 +157,7 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 - 跑一遍本地CI
 - 对当日全部改动跑一次 `ocr review --audience agent`,建议 `--from <当日起点>`(日常提交不逐次跑)
 - 该清理的清理
-- 编写详细的交接文档到/home/edge目录下 文件名带有项目名+日期
+- 编写详细的交接文档到 `/home/power/worktrees`（文件名带项目名+日期；不再写 /home/edge）
 - 制作相对于远端最新的.patch 要求别人apply你的patch之后能跟你本地一模一样
 
 
@@ -173,3 +184,5 @@ Multi-context: `CONTEXT-MAP.md` at the root points to per-context `CONTEXT.md` f
 | 协议 ID（698 OI/OAD/OMD、Modbus 寄存器、104 IOA、645 DI）只能出现在 `cmd/` 下，由 `cmd/` 调用领域方法或 infra | `ci/scripts/check_protocol_id_isolation.py`（正反夹具 + live，已登记 `run_guard_selftest.py`）；`edge_slave_source_ops_t.object_list_oad` 由 `cmd/` 注入 |
 | 698 A-XDR 读写/动作分发走 `dcu_698_object_t` 表驱动函数指针，禁止在 `dcu_698_axdr.c` 追加按 OI 硬编码的 if 链 | `cmd/dcu/dcu_698_object_model.h`（`read_axdr` / `write_axdr` / `action_axdr`） |
 | 改 codec/formal 后推 PR 前本地先跑对应 shard 的严格形式化门禁 | `./ci/scripts/check_formal.sh --strict --owner dcu` |
+| 长寿命资源由组合根分配；`modules/`、`foundation/`、`adapters/` 不得有可写全局/静态变量（段权限判定，`.data.rel.ro` 常量表放行） | `ci/scripts/check_global_state_placement.py`（`--selftest` 内存复放；`run_arch_gates.sh` 与 CI 架构门禁步骤；豁免 `ci/baseline/global_state_allowlist.tsv`，陈旧条目即红） |
+| 禁止在 `--no-checkout`/稀疏 worktree 中提交：残缺 index 会记录只有 AGENTS.md 的树，合并后删全树（d6d6f0ed/c87e5943） | `ci/scripts/check_head_tree_completeness.py`（内存正反复放 + live，已登记 `run_guard_selftest.py`；`run_arch_gates.sh` 与 CI 构建前步骤调用） |

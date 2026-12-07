@@ -13,7 +13,6 @@
 #include <uv.h>
 
 #include "datahub_dds.h"
-#include "datahub_mqtt.h"
 #include "datahub_ops.h"
 #include "shmring.h"
 #include "sqlite_service.h"
@@ -433,16 +432,8 @@ static void test_datahub_bus_drivers(void) {
     /* 1. DDS Driver VTable */
     assert(g_datahub_dds_ops.init != NULL);
     assert(g_datahub_dds_ops.publish != NULL);
-    assert(g_datahub_dds_ops.read_shadow != NULL);
-    assert(g_datahub_dds_ops.write_shadow != NULL);
     assert(g_datahub_dds_ops.destroy != NULL);
 
-    /* 2. MQTT Driver VTable */
-    assert(g_datahub_mqtt_ops.init != NULL);
-    assert(g_datahub_mqtt_ops.publish != NULL);
-    assert(g_datahub_mqtt_ops.read_shadow != NULL);
-    assert(g_datahub_mqtt_ops.write_shadow != NULL);
-    assert(g_datahub_mqtt_ops.destroy != NULL);
 
     /* 3. DataHub instance with DDS ops */
     datahub_t dds_hub = {0};
@@ -453,7 +444,6 @@ static void test_datahub_bus_drivers(void) {
 
     PipeMsg msg = {.tag_id = 9999, .ts = 5000};
     assert(dds_hub.ops->publish(&dds_hub, &msg) == 0);
-    assert(dds_hub.ops->write_shadow(&dds_hub, &msg) == 0);
 
     dds_hub.ops->destroy(&dds_hub);
 

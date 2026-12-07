@@ -33,7 +33,7 @@
 
 ## 2. 与仓库现状的 3 处冲突（开工前必须修正）
 
-1. **路径错误**：主计划 Task 3.1 写“在 `include/edge_driver.h` 实现 `EDGE_DRIVER_REGISTER`”，但该头文件实际在 `modules/edge_io/include/edge_driver.h`（`include/` 下不存在）。
+1. **路径错误**：主计划 Task 3.1 写“在 `include/edge_driver.h` 实现 `EDGE_DRIVER_REGISTER`”，但该头文件实际在 `components/edge_io/include/edge_driver.h`（`include/` 下不存在）。
 2. **旧 src 树性质未说清**：`src/CMakeLists.txt` 仍定义 `edge_sdk`，但顶层 CMake 已不再 `add_subdirectory(src)`——它已是死代码；Phase 1 不是“清理双重源码树”，而是“删除死树 + 迁移 4 个仍被引用的文件”（`northbound_mgr.c`、`sched_engine.c`、`sched_port.c`、`io_executor_linux.c`）。
 3. **基线漂移**：工作区未提交内容包含 DCU 12 个新模块、IEMS 7 个新模块、`edge_bsp_hal`、SunSpec 绑定等约 25 个文件；计划声称的 134/134 + 10/10 基线“现在”并不存在一个冻结快照。
 
@@ -52,14 +52,14 @@
 | AEP-003 | 修复 CI 参数：`-DENABLE_COVERAGE=ON` → `-DCOVERAGE=ON`；确认 ASan/TSan 矩阵真实生效 | AEP-002 | CI 覆盖 job 产出 gcda；ASan job 跑完 134 | 0.5d |
 | AEP-004 | R3 未闭合项收口：T-002 剩余（HMAC 外置、DataHub 回写、去硬编码 DTC、补 Go 测试） | 无 | `go test` 新增用例全绿；`rg` 无硬编码密钥 | 1d |
 | AEP-005 | 把 R1~R4 评审意见登记为 backlog（映射既有 T-xxx） | 无 | 单一登记表 | 0.5d |
-| AEP-006 | 建立“核心目录只读”CI 门禁原型（CODEOWNERS + 路径检查） | AEP-001 | 改动 `modules/edge_core` 的 PR 被标记 | 0.5d |
+| AEP-006 | 建立“核心目录只读”CI 门禁原型（CODEOWNERS + 路径检查） | AEP-001 | 改动 `components/edge_core` 的 PR 被标记 | 0.5d |
 
 ### Phase 1：双重源码树清理（P1，3-5 人天）
 
 | ID | 任务 | 依赖 | DoD（可验证） | 估时 |
 |---|---|---|---:|
-| AEP-101 | 迁移 4 个被引用文件到 `modules/edge_io/src/`（含 include 修正） | AEP-001 | `rg 'src/main_loop|src/platform'` 无命中；构建绿 | 1d |
-| AEP-102 | 清理 `modules/edge_io/CMakeLists.txt` 跨目录引用 | AEP-101 | 无 `${CMAKE_SOURCE_DIR}/src`；CTest 134 | 0.5d |
+| AEP-101 | 迁移 4 个被引用文件到 `components/edge_io/src/`（含 include 修正） | AEP-001 | `rg 'src/main_loop|src/platform'` 无命中；构建绿 | 1d |
+| AEP-102 | 清理 `components/edge_io/CMakeLists.txt` 跨目录引用 | AEP-101 | 无 `${CMAKE_SOURCE_DIR}/src`；CTest 134 | 0.5d |
 | AEP-103 | 核查 `src/` 其余文件是否死代码（core/stream_engine/main_loop 等） | AEP-101 | 引用分析报告 | 0.5d |
 | AEP-104 | 删除死树 `src/`（含 `src/CMakeLists.txt`） | AEP-103 | 删除后 build+ctest+omnis 全绿 | 0.5d |
 | AEP-105 | 加回归门禁：`rg` 路径检查 + `nm -g` 关键符号清单对比 | AEP-104 | CI job 存在且失败即阻断 | 0.5d |
@@ -69,7 +69,7 @@
 | ID | 任务 | 依赖 | DoD（可验证） | 估时 |
 |---|---|---|---:|
 | AEP-201 | 定义 `storage_ops_t`、`datahub_ops_t` 与注入点（main.c/init） | AEP-105 | 头文件 + 接口评审记录 | 1d |
-| AEP-202 | 迁移 `sqlite_service` 到 `modules/edge_infra/storage/`（保留 WAL/SnF 语义） | AEP-201 | ADR-0007 专项回归绿 | 2-3d |
+| AEP-202 | 迁移 `sqlite_service` 到 `infra/storage/edge_infra_storage/`（保留 WAL/SnF 语义） | AEP-201 | ADR-0007 专项回归绿 | 2-3d |
 | AEP-203 | 迁移 `datahub_dds.c`/`datahub_mqtt.c` 到 `edge_infra/bus_*`（保留 vendored fallback） | AEP-201 | 构建绿；DDS/MQTT 测试绿 | 2d |
 | AEP-204 | `edge_core` 依赖白名单落地（仅 libuv + 必要日志） | AEP-202/203 | `nm -u` 门禁通过 | 1d |
 | AEP-205 | 尺寸门禁：定义口径并加 CI（WARN/ERROR 两档） | AEP-204 | CI artifact 含尺寸报告 | 0.5d |

@@ -2,7 +2,7 @@
 
 iems 的硬事实(都核过源码):
   1. cmd/iems/main.c:19-20  `(void)argc; (void)argv;`   —— 不认命令行参数
-  2. cmd/iems/main.c:44-53  EDGE_DB_PATH / EDGE_REST_PORT / EDGE_WAL_PATH …
+  2. cmd/iems/main.c:44-53  EDGE_DB_PATH / EDGE_UDS_SOCK / EDGE_WAL_PATH …
                             —— 配置只能走 env
   3. cmd/iems/iems_app.c:253-300  启动后每 500ms 去 connect 总线 socket
                             —— 从站必须先起
@@ -13,7 +13,7 @@ iems 的硬事实(都核过源码):
 所以壳做四件事,顺序不能换:
   ① provision 一份 sqlite(matrix_meta / inventory / poll_tasks)
   ② 在 /tmp/vbus0.sock 当 Modbus RTU 从站,把收到的请求记进 bus.json
-  ③ listen 127.0.0.1:${PORT},再由 EDGE_REST_PORT 让 iems 的 REST 落在这个端口
+  ③ 起真实 edge-webd,把 iems 的本地管理 UDS 发布到 127.0.0.1:${PORT}
   ④ exec iems,它死了壳不退(退出码落 iems_exit.json)
 
 用法: python iems_product.py --port 23456
@@ -35,6 +35,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tty
@@ -576,6 +577,48 @@ def _free_port() -> int:
         s.close()
 
 
+def _edge_webd_bin() -> str:
+    """真实 edge-webd：显式指定优先，否则现场构建到本次运行目录（go build 有缓存）。"""
+    explicit = os.environ.get("EDGE_WEBD_BIN")
+    if explicit:
+        return explicit
+    import shutil
+
+    if shutil.which("go") is None:
+        raise SystemExit("缺 go：无法构建 edge-webd（或设置 EDGE_WEBD_BIN）")
+    root = Path(__file__).resolve().parents[2]
+    out = RUN_DIR / "edge-webd"
+    if not out.is_file() or not os.access(out, os.X_OK):
+        subprocess.run(["go", "build", "-o", str(out), "./cmd/edge-webd"],
+                       cwd=str(root / "go"), check=True)
+    return str(out)
+
+
+def _start_edge_webd(uds_sock: str, port: int) -> subprocess.Popen:
+    """把产品的管理 UDS 发布成平台探针/用例可访问的本地 HTTP（真实鉴权链）。"""
+    import shutil
+
+    seed = Path(__file__).resolve().parents[1] / "edge-webd-auth.json"
+    auth_store = RUN_DIR / "auth.json"
+    shutil.copyfile(seed, auth_store)
+    log = (RUN_DIR / "edge-webd.log").open("ab", buffering=0)
+    proc = subprocess.Popen(
+        [_edge_webd_bin(), "--uds", uds_sock, "--listen", f"127.0.0.1:{port}",
+         "--insecure-loopback", "--auth-store", str(auth_store)],
+        stdout=log, stderr=log)
+    deadline = time.time() + 15.0
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise SystemExit(
+                f"edge-webd 退出 rc={proc.returncode}（见 {RUN_DIR / 'edge-webd.log'}）")
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return proc
+        except OSError:
+            time.sleep(0.1)
+    raise SystemExit(f"edge-webd 15s 内未监听 127.0.0.1:{port}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, required=True)
@@ -669,9 +712,7 @@ def main() -> int:
             threading.Thread(target=_uart_bus, args=(uart_master,), daemon=True).start()
         threading.Thread(target=_north_bridge, daemon=True).start()
         time.sleep(0.3)
-    # 这个端口不自己占:iems 的 REST 直接绑 EDGE_REST_PORT,平台的就绪探针
-    # connect 到的是 iems 自己。壳再起一个假监听会把端口抢走,REST 绑不上,
-    # 探针连到的是壳然后被 reset —— 表现为「产品起来了但 REST 全崩」。
+    # ${PORT} 由真实 edge-webd 监听；iems 自己只服务本地管理 UDS。
     (RUN_DIR / "port.txt").write_text(str(args.port), encoding="utf-8")
     # 北向 IEC104 是产品自己起的 TCP 监听(契约表 bus 11):端口由环境变量给,
     # 产品不认 0 = 内核分配。壳先要一个空闲端口并落文件,用例与产品读同一个值;
@@ -679,16 +720,23 @@ def main() -> int:
     iec104_port = _free_port()
     (RUN_DIR / "iec104_port.txt").write_text(str(iec104_port), encoding="utf-8")
 
+    # Go 的 unix dial 对 sun_path[108] 是硬限制（108 字节即 EINVAL）。
+    # 深 worktree 下 RUN_DIR 里的 UDS 路径会顶到 108，所以缺省放短名 /tmp；
+    # 显式 EDGE_UDS_SOCK（run_webui.sh 用）原样保留。
+    uds_sock = os.environ.get("EDGE_UDS_SOCK") or (
+        f"{tempfile.gettempdir()}/edgec-iems-{os.getpid()}-{args.port}.sock")
+
     env = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "EDGEC_LICENSE_KEY": "ENT-EVAL-KEY",
         "EDGE_DB_PATH": str(DB_PATH),
-        "EDGE_REST_PORT": str(args.port),
         # 这三个不隔离,上一轮跑留下的 WAL 会被回放:日志里看到
         # "WAL replayed 26753 events",心跳显示的是上一轮的陈旧值。
         "EDGE_WAL_PATH": str(RUN_DIR / "wal.log"),
         "EDGE_SNAP_PATH": str(RUN_DIR / "snapshot.bin"),
         "EDGE_SHM_NAME": f"/iems_acceptance_{args.port}",
+        # W1-03: the product serves only a local UDS; /tmp keeps the Go dial
+        # under the 108-byte sun_path limit even in deep worktrees.
+        "EDGE_UDS_SOCK": uds_sock,
         "OMNIS_BUS_0_DEV": bus_dev,
         # 北向从站路径：外部显式给了就用外部的（acceptance/run.sh 按任务隔离），
         # 否则用台架缺省（= RUN_DIR/north.sock，跟着 IEMS_RUN_DIR 走）。
@@ -709,18 +757,16 @@ def main() -> int:
         env["OMNIS_BUS_0_BAUD"] = "9600"
     if args.expect_boot_fail:
         # 启动闸门:壳自己占住 ${PORT},否则平台的就绪探针会先超时,把
-        # 「产品启动失败」记成「平台起不来产品」。同时把 iems 的 REST 挪到
-        # 隔壁端口 —— 让它撞上"地址已被占用"会让它卡在那儿不退,测的就不是
-        # 南向启动闸门了(实测:它会留在半死状态,20 秒不退出)。
+        # 「产品启动失败」记成「平台起不来产品」。产品只连南向总线、不再绑
+        # TCP 端口,所以端口占用只影响探针,不会改变启动失败的原因。
         _hold_port(args.port)
-        env["EDGE_REST_PORT"] = str(args.port + 1)
         boot_path = RUN_DIR / "boot.json"
         boot_path.unlink(missing_ok=True)  # 上一轮的结论不能留:测试会先看到它
         stderr_path = RUN_DIR / "boot.err"
         with stderr_path.open("w", encoding="utf-8") as err:
-            # 产品的日志走 stdout(edge_log_out 回落到 printf,zlog.conf 也全是
-            # >stdout),只有 main.c 那条致命行是 fprintf(stderr)。两个都收,
-            # 否则"有没有重连循环"这条证据会被丢掉。
+            # 产品的日志经 edge_log 走配置的 sink;未配 EDGEC_LOG_CONF 时回落到
+            # stderr,main.c 的致命行也是 fprintf(stderr)。两个流都收,否则
+            # "有没有重连循环"这条证据会被丢掉。
             proc = subprocess.Popen([IEMS_BIN], env=env, cwd=str(RUN_DIR),
                                     stdout=err, stderr=err)
             try:
@@ -766,7 +812,17 @@ def main() -> int:
     _dump_json(restarts_path, restarts)
     restart_req.unlink(missing_ok=True)
     crash_req.unlink(missing_ok=True)
-    state = {"proc": None}
+    state = {"proc": None, "webd": None}
+
+    def _stop_webd() -> None:
+        webd = state.get("webd")
+        if webd is not None and webd.poll() is None:
+            webd.terminate()
+            try:
+                webd.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                webd.kill()
+                webd.wait()
 
     def _start_product() -> subprocess.Popen:
         if args.record_startup:
@@ -790,8 +846,8 @@ def main() -> int:
         state["proc"] = proc
         return proc
 
-    # 平台杀的是壳,不是 iems。不转发信号就会留孤儿:iems 继续占着 REST 端口和
-    # /tmp/vbus0.sock,下一个任务可能连到它 —— 那时"通过"的是上一个进程(实测踩过)。
+    # 平台杀的是壳,不是 iems。不转发信号就会留孤儿:iems 继续占着端口和
+    # 总线 socket,下一个任务可能连到它 —— 那时"通过"的是上一个进程(实测踩过)。
     def _forward(signum, _frame):
         # 先给产品机会走它自己的 SIGTERM 收尾(刷 DB/WAL、拆 socket),
         # 3 秒还不走才强杀 —— 直接 kill 等于把"优雅退出"这段路径从没验过。
@@ -803,10 +859,14 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+        _stop_webd()
         raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGTERM, _forward)
     signal.signal(signal.SIGINT, _forward)
+
+    # 真实 edge-webd：平台探针与用例只认 ${PORT}；产品管理面仍是本地 UDS。
+    state["webd"] = _start_edge_webd(env["EDGE_UDS_SOCK"], args.port)
 
     # 重启由用例经 RUN_DIR/restart.request(优雅 SIGTERM)或 crash.request(SIGKILL)
     # 请求:同一 env 再起一次,进程号与退出码落 restarts.json。SIGKILL 没有收尾,
@@ -850,7 +910,9 @@ def main() -> int:
         if proc is not None and proc.poll() is None:
             proc.kill()
             proc.wait()
+        _stop_webd()
         raise
+    _stop_webd()
     (RUN_DIR / "iems_exit.json").write_text(json.dumps({"code": code}), encoding="utf-8")
     # iems 是常驻服务:它自己退出了就等于失败。壳必须跟着退,把退出码交给平台
     # —— 壳若留着自己活,平台会记成 platform_killed,崩了的进程反而没有结论。

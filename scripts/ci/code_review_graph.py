@@ -330,7 +330,7 @@ def main():
     else:
         crg = CodeReviewGraph()
         crg.build(verbose=True)
-        sample = ["modules/edge_infra/npu/npu_ascend_acl.c"]
+        sample = ["infra/core/npu/npu_ascend_acl.c"]
         ctx = crg.query_review_context(sample)
         print("Sample Review Context:", json.dumps(ctx, indent=2, ensure_ascii=False))
 

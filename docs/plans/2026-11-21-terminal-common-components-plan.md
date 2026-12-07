@@ -45,26 +45,26 @@
 
 | 能力 | 落点 | 证据 |
 | --- | --- | --- |
-| 主从双角色引擎 | `modules/edge_io/src/engines/master_engine.c`、`slave_engine.c`、`bus_orchestrator.c` | `setup_master`、`setup_slave`、`add_slave_protocol` |
-| IO 抽象 | `modules/edge_io/include/io_executor.h` | UART、UDS、TCP、UDP、HTTP、MQTT |
-| 轮询策略 | `adapters/io_drivers/include/driver_manager.h` | 周期、超时、重试、优先级、断路器 |
-| 工业协议驱动 | `adapters/io_drivers/src/` | Modbus RTU/TCP、IEC101、IEC104（主从双角色）、DLT645、DLT698、DLMS、CAN、MQTT JSON、Sparkplug B |
-| 数据面 | `modules/edge_core/include/datahub.h` | 发布、影子读写、订阅、WAL、快照 |
-| 断点续传 | `modules/edge_north/include/snf_manager.h` | 至少一次投递 |
-| 高频采样入口 | `adapters/io_drivers/src/adc_driver.c` | 多缓冲 mmap 读取 |
-| 信号处理积木 | `modules/edge_stream/src/stage_dsp_rms.c` 等 | RMS 与 DSP 阶段 |
+| 主从双角色引擎 | `components/edge_io/src/engines/master_engine.c`、`slave_engine.c`、`bus_orchestrator.c` | `setup_master`、`setup_slave`、`add_slave_protocol` |
+| IO 抽象 | `components/edge_io/include/io_executor.h` | UART、UDS、TCP、UDP、HTTP、MQTT |
+| 轮询策略 | `infra/drivers/io_drivers/include/driver_manager.h` | 周期、超时、重试、优先级、断路器 |
+| 工业协议驱动 | `infra/drivers/io_drivers/src/` | Modbus RTU/TCP、IEC101、IEC104（主从双角色）、DLT645、DLT698、DLMS、CAN、MQTT JSON、Sparkplug B |
+| 数据面 | `components/edge_core/include/datahub.h` | 发布、影子读写、订阅、WAL、快照 |
+| 断点续传 | `components/edge_north/include/snf_manager.h` | 至少一次投递 |
+| 高频采样入口 | `infra/drivers/io_drivers/src/adc_driver.c` | 多缓冲 mmap 读取 |
+| 信号处理积木 | `components/data_plane/stream_ring/src/stage_dsp_rms.c` 等 | RMS 与 DSP 阶段 |
 
 ### 3.2 缺口，按影响排序
 
 | 缺口 | 现状 | 为什么现有的结构补不上 |
 | --- | --- | --- |
-| 采集调度重复 | `cmd/dcu/dcu_poller.c` 与 `cmd/iems/iems_poll_scheduler.c` 各写一套 | 两套调度各自演进，第三个产品会写第三套。调度是公共能力，不该按产品复制 |
+| 采集调度重复 | `targets/dcu/app/dcu_poller.c` 与 `targets/iems/app/iems_poll_scheduler.c` 各写一套 | 两套调度各自演进，第三个产品会写第三套。调度是公共能力，不该按产品复制 |
 | 事件级时标与 SOE | 轮询读到的值写影子，只有「读到时刻」 | 状态变位的真实时刻在边缘，轮询周期内的先后会丢失；SOE 需要变位触发与硬件或驱动层时标 |
 | 控制语义 | 控制走产品适配器，104 驱动的选择与执行分支存在但未统一 | 选择执行、闭锁、操作票、双确认分散在产品里，新终端要重写一遍 |
 | 对时 | IEC104 只有 `C_CS_NA_1` 枚举；无 SNTP | 无对时的 SOE 没有意义 |
 | 高采样与触发录波 | 有 ADC 读取与 DSP 阶段，没有触发的采样窗口与录波存储 | 现有链路是持续处理，不是「故障前 N 周波、故障后 M 周波」的环形捕获 |
 | 电能质量 | 无谐波、闪变、暂降聚合 | 依赖上一项的采样窗口，单靠轮询拿不到 |
-| 多主站 | `cmd/iems/iems_north_iec104.c:52` 单客户端 | 主站与联调工具不能同时在线，备份通道更不可能 |
+| 多主站 | `targets/iems/app/iems_north_iec104.c:52` 单客户端 | 主站与联调工具不能同时在线，备份通道更不可能 |
 | 辅控 IO | 可用 Modbus 接，但没有去抖、事件化与环境量聚合 | 门禁、水浸这类信号要的是事件不是轮询值 |
 | 定值区 | 参数在 `edge_core` 与 `edge_mgmt` 各自存 | 保护定值要成组切换与审计，现有参数模型没有组的概念 |
 
@@ -201,5 +201,5 @@ flowchart TD
 - `docs/design/slave_plane_architecture.md`
 - `docs/design/NORTHBOUND_ARCHITECTURE.md`
 - `docs/plans/2026-11-21-distribution-terminal-plan.md`
-- `adapters/io_drivers/include/driver_manager.h`、`modules/edge_io/include/bus_orchestrator.h`
-- `cmd/dcu/dcu_poller.c`、`cmd/iems/iems_poll_scheduler.c`（待迁移的两套调度）
+- `infra/drivers/io_drivers/include/driver_manager.h`、`components/edge_io/include/bus_orchestrator.h`
+- `targets/dcu/app/dcu_poller.c`、`targets/iems/app/iems_poll_scheduler.c`（待迁移的两套调度）

@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
     uv_loop_t* loop = uv_default_loop();
-    edge_log_t* logger = edge_log_create(NULL, true);
+    edge_log_t* logger = edge_log_create();
 
     arbiter_t* arbiter = NULL;
     arbiter_init(&arbiter, loop);
@@ -44,8 +44,7 @@ int main(int argc, char** argv) {
     modbus_driver_register(drv_mgr);
 
     datahub_t hub;
-    datahub_init(&hub, loop, "vpp_demo", 1024, g_tag_metadata_len, g_tag_metadata,
-                 g_tag_metadata_len, NULL, edge_tag_get_compact_index, edge_router_needs_wakeup);
+    datahub_init(&hub, loop, "vpp_demo", 1024, g_tag_metadata, g_tag_metadata_len, NULL);
 
     bus_orchestrator_t* io_orch = bus_orchestrator_create_hub_default(&hub, arbiter, driver_manager_session_port_ptr(drv_mgr), 8, 32, 2048);
     hub.io_pool = bus_orchestrator_get_pool(io_orch);
@@ -61,7 +60,8 @@ int main(int argc, char** argv) {
 
     northbound_mgr_t* north_mgr = calloc(1, sizeof(northbound_mgr_t));
     snf_store_port_t snf_store = snf_sqlite_store_port(db_service);
-    nb_source_ops_t nb_source = northbound_source_from_datahub(&hub);
+    north_source_datahub_ctx_t nb_source_ctx;
+    nb_source_ops_t nb_source = northbound_source_from_datahub(&nb_source_ctx, &hub);
     nb_transport_ops_t transport = {0};
     northbound_mgr_init_ex(north_mgr, nb_source, "vpp_demo", &snf_store, transport);
     static north_driver_adapter_storage_t north_driver_storage;

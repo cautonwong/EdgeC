@@ -3,51 +3,33 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <time.h>
-#include "zlog.h"
 
 struct edge_logger_s {
-    bool console_only;
-    char conf_path[256];
-    zlog_category_t *zc;
-    bool zlog_active;
+    edge_log_sink_t sink;
+    bool has_sink;
 };
 
-static edge_log_t *g_default_logger = NULL;
+extern edge_log_t *g_default_logger;
 
-edge_log_t *edge_log_create(const char *conf_path, bool console_only) {
+edge_log_t *edge_log_create(void) {
     edge_log_t *logger = calloc(1, sizeof(struct edge_logger_s));
     if (!logger) return NULL;
-    
-    logger->console_only = console_only;
-    if (conf_path) {
-        strncpy(logger->conf_path, conf_path, 255);
-        logger->conf_path[sizeof(logger->conf_path) - 1] = '\0';
-    }
-    
-    if (!console_only && conf_path && conf_path[0] != '\0') {
-        int rc = zlog_init(conf_path);
-        if (rc == 0) {
-            logger->zc = zlog_get_category("edgec");
-            if (logger->zc) {
-                logger->zlog_active = true;
-            }
-        }
-    }
-    
     if (!g_default_logger) g_default_logger = logger;
     return logger;
 }
 
 void edge_log_destroy(edge_log_t *logger) {
     if (!logger) return;
-    if (logger->zlog_active) {
-        zlog_fini();
-        logger->zlog_active = false;
-    }
+    if (logger->has_sink && logger->sink.destroy) logger->sink.destroy(logger->sink.ctx);
     if (logger == g_default_logger) g_default_logger = NULL;
     free(logger);
+}
+
+void edge_log_set_sink(edge_log_t *logger, const edge_log_sink_t *sink) {
+    if (!logger || !sink || !sink->write) return;
+    logger->sink = *sink;
+    logger->has_sink = true;
 }
 
 void edge_log_out(edge_log_t *logger, edge_log_cat_t cat, int level, const char *fmt, ...) {
@@ -58,23 +40,18 @@ void edge_log_out(edge_log_t *logger, edge_log_cat_t cat, int level, const char 
     char line[512];
     va_list args;
 
-    if (l && l->zlog_active && l->zc) {
-        int zlog_level = ZLOG_LEVEL_INFO;
-        switch (level) {
-            case 0: zlog_level = ZLOG_LEVEL_DEBUG; break;
-            case 1: zlog_level = ZLOG_LEVEL_INFO; break;
-            case 2: zlog_level = ZLOG_LEVEL_NOTICE; break;
-            case 3: zlog_level = ZLOG_LEVEL_WARN; break;
-            case 4: zlog_level = ZLOG_LEVEL_ERROR; break;
-            default: zlog_level = ZLOG_LEVEL_FATAL; break;
-        }
+    if (l && l->has_sink) {
         va_start(args, fmt);
         vsnprintf(line, sizeof(line), fmt, args);
         va_end(args);
-        zlog(l->zc, __FILE__, sizeof(__FILE__) - 1, __func__, sizeof(__func__) - 1, __LINE__,
-             zlog_level, "%s", line);
+        l->sink.write(l->sink.ctx, cat, level, line);
         return;
     }
+
+    /* An explicit logger without a sink falls back to stderr. The legacy
+     * no-logger path stays on stdout so existing log consumers keep their
+     * stream (Decision A3 moved the backend, not the default destination). */
+    FILE *stream = l ? stderr : stdout;
 
     /* 三条 printf 之间会被别的线程 fprintf(stderr)（NETBUF 日志）插进来，
      * shell 把 stdout/stderr 并到同一个管道时，启动汇总行会被劈成两半。
@@ -98,8 +75,8 @@ void edge_log_out(edge_log_t *logger, edge_log_cat_t cat, int level, const char 
     }
     if (used < sizeof(line) - 1) line[used++] = '\n';
     line[used] = '\0';
-    fwrite(line, 1, used, stdout);
-    fflush(stdout);
+    fwrite(line, 1, used, stream);
+    fflush(stream);
 }
 
 #ifndef __has_feature
@@ -117,4 +94,3 @@ __attribute__((visibility("default"), used)) const char *__tsan_default_options(
     return "halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0";
 }
 #endif
-

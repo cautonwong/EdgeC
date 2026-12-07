@@ -1,0 +1,7 @@
+Test project /tmp/edgec-build/dcu-AUDIT-27-asan
+    Start 42: test_dcu_698_tasks
+1/1 Test #42: test_dcu_698_tasks ...............   Passed    0.29 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.30 sec

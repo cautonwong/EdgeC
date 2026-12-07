@@ -6,11 +6,11 @@
 ## 上下文
 
 系统当前对"北向"只有一个实现：`northbound_mgr` 里的 **MQTT + Sparkplug B**，
-协议名与 topic 规则都硬编码在管理器里（`northbound_mgr.c:251`、`_nb_topic()`）。
+协议名与 topic 规则都硬编码在管理器里（`northbound_mgr.c:251`、`_nb_topic()`）。（旧稿）
 
 但代码事实表明"北向"不止这一种形态：
 
-1. **IEMS 早已用从站协议做北向**：`cmd/iems/iems_app.c:534` 有一条
+1. **IEMS 早已用从站协议做北向**：`targets/iems/app/iems_app.c:534` 有一条
    `NORTHBOUND` 类连接，实现是 `bus_orchestrator_setup_slave(..., "ModbusRTU", 1)`
    —— 让本地 SCADA 来读，而不是往云推。
 2. **8 个驱动已具备从站应答能力**：`modbus_rtu` / `modbus_tcp` / `dlt645` /
@@ -55,7 +55,7 @@ OPC UA Server 没有 topic，它的地址是 NodeId。
 
 | 方案 | 内容 | 为什么否 |
 |---|---|---|
-| B | 新定义 `nb_protocol_ops_t`（`topic_for`/`encode`/`decode`），南向北向彻底分离 | 与 ADR-002 已落地的 `req_*` 四件套形成两套 codec 抽象，同一份编解码要写两遍 |
+| B | 新定义 `nb_protocol_ops_t`（`topic_for`/`encode`/`decode`），南向北向彻底分离 | 与 ADR-002 已落地的 `req_*` 四件套形成两套 codec 抽象，同一份编解码要写两遍 |（设计态）
 | C′ | 给 `edge_driver_t` 加 `req_topic`，topic 归驱动 | OPC UA 没有 topic；驱动会被迫拼假 topic，且 topic 前缀是部署配置不是协议知识 |
 | D | 把族 B 塞进 `nb_transport_ops_t`（从站也走 publish） | IEC104/Modbus 从站是"应答"不是"发布"，模型错位；且现有 `req_slave_exchange` 已能用 |
 | E | SnF 逐条序号确认（publish 带出 seq，DB 加列） | 语义最精确，但要改 `publish` 签名 + `telemetry` 表结构；第一期用整批确认即可满足"不丢" |

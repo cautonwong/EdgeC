@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <sqlite3.h>
 #include <setjmp.h>
@@ -143,6 +149,7 @@ static void test_freeze_boundaries(void **state) {
 static void test_freeze_hour_boundary_uses_local_time(void **state) {
     (void)state;
     setenv("TZ", "Asia/Kolkata", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
     freeze_bench_t b;
     assert_int_equal(_bench_init(&b), 0);
@@ -159,6 +166,7 @@ static void test_freeze_hour_boundary_uses_local_time(void **state) {
     assert_int_equal(_rows_at(&b, 0x50040200, midnight), 2); /* 本地零点 */
     _bench_free(&b);
     setenv("TZ", "UTC", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
 }
 
@@ -620,11 +628,13 @@ static void test_freeze_method_dar_shapes(void **state) {
 static int setup_tz(void **state) {
     (void)state;
     setenv("TZ", "UTC", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
     return 0;
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_freeze_boundaries),
         cmocka_unit_test(test_freeze_hour_boundary_uses_local_time),

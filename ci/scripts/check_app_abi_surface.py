@@ -17,9 +17,9 @@ import sys
 LEDGER = "sdk/abi_status.json"
 WIT = "sdk/wit/app.v1.wit"
 C_SDK = "sdk/c/edge_app_sdk.h"
-HOST = "modules/edge_app_host/src/app_host_server.c"
-WASM_MAIN = "cmd/app-host/main.c"
-WHITELIST = "foundation/src/edge_wasm_imports.c"
+HOST = "components/edge_app_host/src/app_host_server.c"
+WASM_MAIN = "targets/app-host/main.c"
+WHITELIST = "components/edge_mgmt/src/edge_wasm_imports.c"
 VECTORS = "sdk/conformance/vectors.json"
 
 REQUIRED_FIELDS = ("c_sdk", "host", "wasm_symbol", "whitelist")
@@ -152,7 +152,7 @@ def check(root):
 
         status = host.get(name.replace("-", "_"))
         if status is None:
-            errors.append(f"'{name}': modules/edge_app_host/src/app_host_server.c has no dispatch branch")
+            errors.append(f"'{name}': components/edge_app_host/src/app_host_server.c has no dispatch branch")
         elif entry["host"] != status:
             errors.append(f"'{name}': ledger host is {entry['host']!r}, dispatch is {status!r}")
 
@@ -160,11 +160,11 @@ def check(root):
         if symbol is not None:
             claimed_symbols.add(symbol)
         if symbol is not None and symbol not in wasm_symbols:
-            errors.append(f"'{name}': ledger wasm_symbol is {symbol!r}, but cmd/app-host/main.c does not register it")
+            errors.append(f"'{name}': ledger wasm_symbol is {symbol!r}, but targets/app-host/main.c does not register it")
         if entry["whitelist"] != (symbol in whitelist if symbol else False):
             errors.append(
                 f"'{name}': ledger whitelist is {entry['whitelist']!r}, "
-                f"foundation/src/edge_wasm_imports.c entry for {symbol!r} is "
+                f"components/edge_mgmt/src/edge_wasm_imports.c entry for {symbol!r} is "
                 f"{'present' if symbol in whitelist else 'absent'}"
             )
 
@@ -191,13 +191,13 @@ def check(root):
     claimed_symbols |= {name for name, status in extra.items() if status == "implemented"}
 
     for symbol in sorted(wasm_symbols - claimed_symbols):
-        errors.append(f"cmd/app-host/main.c registers '{symbol}', which no ledger function claims")
+        errors.append(f"targets/app-host/main.c registers '{symbol}', which no ledger function claims")
     for name in sorted(whitelist - claimed_symbols):
         # The whitelist also serves legacy host_*/ext_* imports; only app ABI
         # names (point_*, app_*) must be claimed by the ledger.
         if name.startswith(("point_", "app_")):
             errors.append(
-                f"foundation/src/edge_wasm_imports.c whitelists '{name}', which no ledger function claims"
+                f"components/edge_mgmt/src/edge_wasm_imports.c whitelists '{name}', which no ledger function claims"
             )
     abi_imports = {name.replace("-", "_") for name in functions}
 

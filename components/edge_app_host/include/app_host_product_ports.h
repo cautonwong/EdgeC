@@ -1,0 +1,91 @@
+/**
+ * @file app_host_product_ports.h
+ * @brief Product-independent Host ABI v1 ports for one app instance.
+ *
+ * App point resolution, slot lookup and grant checks run entirely on the
+ * in-memory grant snapshot loaded by the composition root after each commit;
+ * point_read/point_publish never touch SQLite. Product-specific pieces (the
+ * static product profile, point_store mapping, event bus and settings/KV) are
+ * injected through callbacks, so IEMS and DCU share this one implementation.
+ */
+#ifndef APP_HOST_PRODUCT_PORTS_H
+#define APP_HOST_PRODUCT_PORTS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "acl_resolver.h"
+#include "app_grant_cache.h"
+#include "edge_app_host.h"
+#include "edgeos/app_manifest.h"
+#include "point_store.h"
+
+#define APP_HOST_MAX_TAGS 512
+#define APP_HOST_MAX_RESOLVED 256
+#define APP_HOST_MAX_SUBSCRIPTIONS 32
+#define APP_HOST_APP_SLOT_TOTAL 4096u
+
+typedef struct {
+    uint32_t id;
+    const char *name;
+} app_host_tag_t;
+
+typedef struct app_host_product_ports {
+    void *ctx; /**< product instance (datahub, settings DB, ...) */
+    const product_profile_t *profile;
+    uint32_t app_base;
+    const app_host_tag_t *tags;
+    size_t tag_count;
+    point_store_t *store; /**< product point store; app points live at app_base+slot */
+
+    /** Product tag id -> point_store dense handle. Returns 0 or -1. */
+    int (*tag_map)(void *ctx, uint32_t tag_id, uint32_t *dense);
+    /** Resolve a legacy exact tag name to its id. Returns 0 or -1. */
+    int (*tag_id_by_name)(void *ctx, const char *name, uint32_t *id);
+    /** Subscribe to a product point; returns an opaque token > 0. */
+    int (*subscribe)(void *ctx, uint32_t handle, app_host_event_cb_t on_event, void *event_ctx,
+                     int32_t *out_sub_id, char *reason, size_t reason_size);
+    int (*unsubscribe)(void *ctx, int32_t sub_id);
+    /** Publish one sample on a product point. */
+    int (*publish)(void *ctx, uint32_t handle, const app_host_sample_t *sample, char *reason,
+                   size_t reason_size);
+    /** Read one setting of the calling app as JSON text. */
+    int (*setting_get)(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
+                       char *reason, size_t reason_size);
+    /** App-private KV with storage_kb quota; values are opaque bytes as text. */
+    int (*kv_get)(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
+                  char *reason, size_t reason_size);
+    int (*kv_set)(void *ctx, const char *app_id, const char *key, const char *value, char *reason,
+                  size_t reason_size);
+    void (*log)(void *ctx, const char *app_id, int level, const char *message);
+    uint64_t (*now_ms)(void *ctx);
+} app_host_product_ports_t;
+
+typedef struct {
+    int32_t sub_id;
+    app_host_event_cb_t on_event;
+    void *event_ctx;
+} app_host_point_sub_t;
+
+typedef struct {
+    uint32_t handle;
+    uint64_t generation;
+    uint8_t used;
+} app_host_resolved_t;
+
+typedef struct {
+    const char *app_id;
+    const app_host_product_ports_t *product;
+    app_grant_cache_t *grants;
+    acl_resolver_t resolver;
+    app_host_point_sub_t subscriptions[APP_HOST_MAX_SUBSCRIPTIONS];
+    app_host_resolved_t resolved[APP_HOST_MAX_RESOLVED];
+} app_host_product_ctx_t;
+
+/** Wire the Host ABI callbacks. ctx must outlive the server. */
+void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t *ctx);
+
+/** CLOCK_MONOTONIC milliseconds; apps must not see wall-clock jumps. */
+uint64_t app_host_product_now_ms(void);
+
+#endif /* APP_HOST_PRODUCT_PORTS_H */

@@ -78,7 +78,7 @@ static int stub_submit_control(void *ctx, int bus_id, uint32_t tag_id, double va
 static void test_declarative_dag_assembly_and_execution(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "stream_dag_test", 64, 0x10000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "stream_dag_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
@@ -130,7 +130,7 @@ static void test_declarative_dag_assembly_and_execution(void **state) {
 static void test_dag_cycle_detection_rejected(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "stream_cycle_test", 64, 0x10000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "stream_cycle_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
@@ -165,7 +165,7 @@ static void test_custom_stage_factory_registration(void **state) {
     (void)state;
     datahub_t hub;
     int rc =
-        datahub_init(&hub, NULL, "stream_factory_test", 64, 0x10000, NULL, 0, NULL, NULL, NULL);
+        datahub_init(&hub, NULL, "stream_factory_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
@@ -210,7 +210,7 @@ static void test_custom_stage_factory_registration(void **state) {
 static void test_builtin_stage_types_load(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "stream_builtin_types", 64, 0x10000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "stream_builtin_types", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
@@ -265,7 +265,7 @@ static void test_builtin_stage_types_load(void **state) {
 static void test_context_dependent_stage_types_skip_without_ports(void **state) {
     (void)state;
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "stream_builtin_skip", 64, 0x10000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "stream_builtin_skip", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);

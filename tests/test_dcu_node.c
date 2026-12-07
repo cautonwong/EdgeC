@@ -17,6 +17,7 @@
 #include "dcu_698_object_model.h"
 #include "dcu_inventory.h"
 #include "dcu_node.h"
+#include "support/node_create_test.h"
 #include "dcu_relay_map.h"
 #include "edge_slave_plane.h"
 
@@ -58,7 +59,7 @@ static void test_dcu_node_lifecycle(void **state) {
 
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     assert_non_null(dcu_node_get_inventory(node));
@@ -112,7 +113,7 @@ static void test_dcu_node_domain_methods_and_events(void **state) {
 
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     /* 1. 注册档案电表 */
@@ -147,20 +148,18 @@ static void test_dcu_node_domain_methods_and_events(void **state) {
     assert_int_equal(ev_ctx.last_event.type, DCU_EVENT_VOLTAGE_DROP);
     assert_true(ev_ctx.last_event.is_alarm_active);
 
-    /* 6. 下行遥控动作 -> 派发 REMOTE_TRIP 事件，并且**真的去下发 645 控制帧**。
+    /* 6. 下行遥控动作 -> 派发 REMOTE_TRIP 事件，并提交控制请求。
      *
-     * 本测试没有总线（没调 edge_api_init），所以帧一定发不出去，返回 -5。
-     * 这正是要的语义：事件记了账 ≠ 命令出了门。以前这里断言 0，而实现只发事件、
-     * 什么都不下发 —— 那是最典型的"假成功"。 */
-    rc = dcu_node_execute_control(node, "202610180001", OI_REMOTE_CONTROL, true);
-    /* 本测试没装配总线：-4 = 拿不到发送缓冲，-5 = 总线拒绝。两者都表示"没下发"，
-     * 关键是**不能是 0** —— 0 会让上层以为命令出了门。 */
+     * 本测试没有总线（没调 edge_api_init），所以提交一定失败，返回 -5。
+     * 0 只表示"已受理"，执行结果只由完成回调报告；本用例不传回调。
+     * 关键是**不能是 0**，否则上层会把"提交成功"当成"命令出了门"。 */
+    rc = dcu_node_execute_control(node, "202610180001", OI_REMOTE_CONTROL, true, NULL, NULL);
     assert_true(rc < 0);
     assert_int_equal(ev_ctx.event_count, 3);
     assert_int_equal(ev_ctx.last_event.type, DCU_EVENT_REMOTE_TRIP);
 
     /* 7. 测试非法未授权控制指令 -> 拒绝（连事件都不该发） */
-    rc = dcu_node_execute_control(node, "202610180001", 0x1234, true);
+    rc = dcu_node_execute_control(node, "202610180001", 0x1234, true, NULL, NULL);
     assert_int_equal(rc, -3);
     assert_int_equal(ev_ctx.event_count, 3);
 
@@ -196,7 +195,7 @@ static void test_dcu_node_set_source_ops_is_used(void **state) {
                              .poll_interval_ms = 100};
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     dcu_inventory_add(dcu_node_get_inventory(node), "SRC_0001", "dlt698", 9600, 1);
@@ -244,7 +243,7 @@ static void test_dcu_node_record_reading_uses_slot_id(void **state) {
                              .poll_interval_ms = 100};
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     dcu_inventory_t *inv = dcu_node_get_inventory(node);
@@ -294,7 +293,7 @@ static void test_relay_map_resolution_keeps_execution_rejected(void **state) {
                              .poll_interval_ms = 100};
     size_t node_storage_size = dcu_node_storage_size(&cfg);
     void *node_mem = malloc(node_storage_size);
-    dcu_node_t *node = dcu_node_create_in(node_mem, node_storage_size, loop, &cfg);
+    dcu_node_t *node = dcu_node_create_in_test(node_mem, node_storage_size, loop, &cfg);
     assert_non_null(node);
 
     dcu_action_param_t param = {.count = 1, .relay_oad = 0x20000400u};

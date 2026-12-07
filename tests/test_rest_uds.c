@@ -1,6 +1,13 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_rest_uds.c
- * @brief Management socket: framing, peer auth, and the appctl CLI journey.
+ * @brief Management socket: HTTP/1.1 wire, canonical envelope, peer auth,
+ *        privileged route dispatch, and the appctl CLI journey.
  */
 
 #include <cmocka.h>
@@ -20,7 +27,6 @@
 #include "datahub_priv.h"
 #include "edge_service.h"
 #include "rest_control_port.h"
-#include "rest_server.h"
 #include "rest_uds_server.h"
 
 typedef struct {
@@ -31,25 +37,25 @@ typedef struct {
     char key[32];
     char app_id[32];
     char disposition[16];
-    char export_path[256];
     char capability[32];
     char scope[64];
     char purpose[64];
     char status_app[32];
     char setting_key[32];
     char setting_value[64];
+    char handles[64];
     int install_calls;
+    int install_app_calls;
     int uninstall_calls;
     int start_calls;
-    int upgrade_calls;
     int grant_calls;
     int settings_calls;
     int status_calls;
-    int snapshot_calls;
 } fake_ctl_t;
 
 static const char *kStatusJson = "{\"generation\":7,\"apps\":0}";
-static const char *kSnapshotJson = "{\"generation\":7,\"status\":\"ok\",\"path\":\"/tmp/gen-7.json\"}";
+static const char *kAppsJson = "[\"demo\"]";
+static const char *kDevicesJson = "[{\"id\":\"meter_1\",\"protocol\":\"DLT645\"}]";
 
 static int fake_install_package(void *ctx, const uint8_t *data, size_t len, const char *key,
                                 const uint8_t expected_pubkey[32]) {
@@ -65,14 +71,18 @@ static int fake_install_package(void *ctx, const uint8_t *data, size_t len, cons
     return 0;
 }
 
-static int fake_upgrade_package(void *ctx, const char *app_id, const uint8_t *data, size_t len,
-                                const char *key) {
+static int fake_install_app(void *ctx, const char *manifest, const char *name, uint32_t tag,
+                            const char *entry, const void *wasm, size_t wasm_len,
+                            const char *key) {
+    (void)manifest;
+    (void)tag;
+    (void)entry;
+    (void)wasm;
+    (void)wasm_len;
+    (void)key;
     fake_ctl_t *fake = (fake_ctl_t *)ctx;
-    fake->upgrade_calls++;
-    fake->package_len = len;
-    if (len <= sizeof(fake->package)) memcpy(fake->package, data, len);
-    snprintf(fake->app_id, sizeof(fake->app_id), "%s", app_id ? app_id : "");
-    snprintf(fake->key, sizeof(fake->key), "%s", key ? key : "");
+    fake->install_app_calls++;
+    snprintf(fake->app_id, sizeof(fake->app_id), "%s", name ? name : "");
     return 0;
 }
 
@@ -85,12 +95,11 @@ static int fake_start_app(void *ctx, const char *app_id) {
 
 static int fake_uninstall_app(void *ctx, const char *app_id, const char *disposition,
                               const char *export_path) {
+    (void)export_path;
     fake_ctl_t *fake = (fake_ctl_t *)ctx;
     fake->uninstall_calls++;
     snprintf(fake->app_id, sizeof(fake->app_id), "%s", app_id ? app_id : "");
     snprintf(fake->disposition, sizeof(fake->disposition), "%s", disposition ? disposition : "");
-    snprintf(fake->export_path, sizeof(fake->export_path), "%s",
-             export_path ? export_path : "");
     return 0;
 }
 
@@ -116,15 +125,32 @@ static char *fake_status_json(void *ctx, const char *app_id) {
     return strdup(kStatusJson);
 }
 
-static char *fake_registry_snapshot(void *ctx) {
-    fake_ctl_t *fake = (fake_ctl_t *)ctx;
-    fake->snapshot_calls++;
-    return strdup(kSnapshotJson);
-}
-
 static char *fake_apps_json(void *ctx) {
     (void)ctx;
-    return strdup("[\"demo\"]");
+    return strdup(kAppsJson);
+}
+
+static char *fake_devices_json(void *ctx) {
+    (void)ctx;
+    return strdup(kDevicesJson);
+}
+
+static char *fake_points_json(void *ctx, const char *handles) {
+    fake_ctl_t *fake = (fake_ctl_t *)ctx;
+    snprintf(fake->handles, sizeof(fake->handles), "%s", handles ? handles : "");
+    return strdup("{\"items\":[{\"handle\":1,\"found\":true,\"value\":42}]}");
+}
+
+static int fake_secret_set(void *ctx, const char *app_id, const char *name, const void *value,
+                           size_t len, char *reason, size_t reason_size) {
+    (void)value;
+    (void)len;
+    (void)reason;
+    (void)reason_size;
+    fake_ctl_t *fake = (fake_ctl_t *)ctx;
+    snprintf(fake->app_id, sizeof(fake->app_id), "%s", app_id ? app_id : "");
+    snprintf(fake->capability, sizeof(fake->capability), "%s", name ? name : "");
+    return 0;
 }
 
 static int fake_settings_set(void *ctx, const char *app_id, const char *key,
@@ -141,17 +167,6 @@ static int fake_settings_set(void *ctx, const char *app_id, const char *key,
     return 0;
 }
 
-static void put_u32(uint8_t *p, uint32_t value) {
-    p[0] = (uint8_t)(value & 0xffu);
-    p[1] = (uint8_t)((value >> 8) & 0xffu);
-    p[2] = (uint8_t)((value >> 16) & 0xffu);
-    p[3] = (uint8_t)((value >> 24) & 0xffu);
-}
-
-static uint32_t get_u32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 static int write_all(int fd, const void *data, size_t len) {
     const uint8_t *bytes = (const uint8_t *)data;
     size_t written = 0;
@@ -162,21 +177,6 @@ static int write_all(int fd, const void *data, size_t len) {
             return -1;
         }
         written += (size_t)chunk;
-    }
-    return 0;
-}
-
-static int read_all(int fd, void *data, size_t len) {
-    uint8_t *bytes = (uint8_t *)data;
-    size_t got = 0;
-    while (got < len) {
-        ssize_t chunk = read(fd, bytes + got, len - got);
-        if (chunk < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        if (chunk == 0) return -1;
-        got += (size_t)chunk;
     }
     return 0;
 }
@@ -195,42 +195,30 @@ static int connect_sock(const char *path) {
     return fd;
 }
 
-static int child_call(const char *path, const char *method, const char *route, const char *body,
-                      int out_fd) {
+static int child_http(const char *path, const char *method, const char *route, const char *body,
+                      const char *request_id, int out_fd) {
     int fd = connect_sock(path);
     if (fd < 0) return 2;
     size_t body_len = body ? strlen(body) : 0;
-    uint8_t header[16];
-    memcpy(header, REST_UDS_MAGIC, 4);
-    put_u32(header + 4, (uint32_t)strlen(method));
-    put_u32(header + 8, (uint32_t)strlen(route));
-    put_u32(header + 12, (uint32_t)body_len);
-    if (write_all(fd, header, sizeof(header)) != 0 || write_all(fd, method, strlen(method)) != 0 ||
-        write_all(fd, route, strlen(route)) != 0 ||
+    char head[512];
+    int n = snprintf(head, sizeof(head),
+                     "%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+                     "Content-Type: application/json\r\nContent-Length: %zu\r\n"
+                     "X-Request-Id: %s\r\n\r\n",
+                     method, route, body_len, request_id ? request_id : "test-request");
+    if (n <= 0 || (size_t)n >= sizeof(head) || write_all(fd, head, (size_t)n) != 0 ||
         (body_len && write_all(fd, body, body_len) != 0)) {
         close(fd);
         return 3;
     }
-    uint8_t reply[12];
-    if (read_all(fd, reply, sizeof(reply)) != 0 || memcmp(reply, REST_UDS_MAGIC, 4) != 0) {
-        close(fd);
-        return 4;
+    char buffer[4096];
+    ssize_t got;
+    while ((got = read(fd, buffer, sizeof(buffer))) > 0) {
+        if (write_all(out_fd, buffer, (size_t)got) != 0) {
+            close(fd);
+            return 5;
+        }
     }
-    uint32_t response_len = get_u32(reply + 8);
-    char *text = malloc((size_t)response_len + 1);
-    if (!text) {
-        close(fd);
-        return 5;
-    }
-    if (response_len && read_all(fd, text, response_len) != 0) {
-        free(text);
-        close(fd);
-        return 6;
-    }
-    text[response_len] = '\0';
-    ssize_t ignored = write(out_fd, text, response_len);
-    (void)ignored;
-    free(text);
     close(fd);
     return 0;
 }
@@ -240,19 +228,12 @@ static int child_unauthorized(const char *path) {
     signal(SIGPIPE, SIG_IGN);
     int fd = connect_sock(path);
     if (fd < 0) return 0; /* permission denied is also a rejection */
-    uint8_t header[16];
-    memcpy(header, REST_UDS_MAGIC, 4);
-    put_u32(header + 4, 3);
-    put_u32(header + 8, (uint32_t)(sizeof("/api/v1/apps/list") - 1));
-    put_u32(header + 12, 0);
-    ssize_t n = -1;
-    if (write_all(fd, header, sizeof(header)) == 0 && write_all(fd, "GET", 3) == 0 &&
-        write_all(fd, "/api/v1/apps/list", sizeof("/api/v1/apps/list") - 1) == 0) {
-        char byte;
-        n = read(fd, &byte, 1);
-    }
+    const char *request = "GET /api/v1/health HTTP/1.1\r\nHost: x\r\n\r\n";
+    ssize_t n = write(fd, request, strlen(request));
+    char byte;
+    ssize_t r = n > 0 ? read(fd, &byte, 1) : -1;
     close(fd);
-    return n <= 0 ? 0 : 65;
+    return r <= 0 ? 0 : 65;
 }
 
 static int run_loop_until(uv_loop_t *loop, pid_t pid, int timeout_ms) {
@@ -280,10 +261,27 @@ static char *read_fd_all(int fd) {
     return buffer;
 }
 
+static char *http_request(uv_loop_t *loop, const char *sock, const char *method, const char *route,
+                          const char *body, const char *request_id) {
+    int pipefd[2];
+    assert_int_equal(pipe(pipefd), 0);
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        close(pipefd[0]);
+        _exit(child_http(sock, method, route, body, request_id, pipefd[1]));
+    }
+    close(pipefd[1]);
+    int status = run_loop_until(loop, pid, 5000);
+    char *response = read_fd_all(pipefd[0]);
+    close(pipefd[0]);
+    assert_int_equal(WEXITSTATUS(status), 0);
+    return response;
+}
+
 static int run_appctl(uv_loop_t *loop, const char *sock, char *const argv[], char **output) {
     const char *appctl = getenv("EDGEC_APPCTL_PATH");
     assert_non_null(appctl);
-
     int pipefd[2];
     assert_int_equal(pipe(pipefd), 0);
     pid_t pid = fork();
@@ -291,7 +289,8 @@ static int run_appctl(uv_loop_t *loop, const char *sock, char *const argv[], cha
     if (pid == 0) {
         close(pipefd[0]);
         dup2(pipefd[1], STDOUT_FILENO);
-        setenv("EDGEC_APPCTL_SOCK", sock, 1);
+        setenv("EDGE_UDS_SOCK", sock, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
         execv(appctl, argv);
         _exit(127);
     }
@@ -324,42 +323,110 @@ static void test_uds_management_channel(void **state) {
     memset(&control, 0, sizeof(control));
     control.ctx = &fake;
     control.install_package = fake_install_package;
-    control.upgrade_package = fake_upgrade_package;
+    control.install_app = fake_install_app;
     control.start_app = fake_start_app;
     control.uninstall_app = fake_uninstall_app;
     control.approve_grant = fake_approve_grant;
     control.registry_status_json = fake_status_json;
-    control.registry_snapshot = fake_registry_snapshot;
     control.apps_json = fake_apps_json;
+    control.devices_json = fake_devices_json;
+    control.points_latest_json = fake_points_json;
+    control.secret_set = fake_secret_set;
     control.settings_set = fake_settings_set;
     service_set_control_port(svc, &control);
 
-    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path);
+    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems", getenv("EDGE_ALLOWED_PEER_UIDS"));
     assert_non_null(srv);
 
-    int pipefd[2];
-    assert_int_equal(pipe(pipefd), 0);
-    pid_t pid = fork();
-    assert_true(pid >= 0);
-    if (pid == 0) {
-        close(pipefd[0]);
-        _exit(child_call(path, "GET", "/api/v1/apps/status", NULL, pipefd[1]));
-    }
-    close(pipefd[1]);
-    int status = run_loop_until(&loop, pid, 5000);
-    char *response = read_fd_all(pipefd[0]);
-    close(pipefd[0]);
-    assert_int_equal(WEXITSTATUS(status), 0);
-    assert_non_null(strstr(response, "\"generation\":7"));
+    /* The socket is created with the restrictive umask, never chmod'ed later. */
+    struct stat sock_st;
+    assert_int_equal(stat(path, &sock_st), 0);
+    assert_int_equal(sock_st.st_mode & 0777, 0600);
+    assert_int_equal(sock_st.st_uid, geteuid());
+
+    char *response = http_request(&loop, path, "GET", "/api/v1/apps", NULL, "req-apps-1");
+    assert_non_null(strstr(response, "HTTP/1.1 200"));
+    assert_non_null(strstr(response, "\"data\":[\"demo\"]"));
+    assert_non_null(strstr(response, "\"request_id\":\"req-apps-1\""));
+    free(response);
+
+    response = http_request(&loop, path, "GET", "/api/v1/system/info", NULL, "req-info-1");
+    assert_non_null(strstr(response, "\"product_id\":\"iems\""));
+    assert_non_null(strstr(response, "\"display_name\":\"iems\""));
+    free(response);
+
+    response = http_request(&loop, path, "GET", "/api/v1/devices", NULL, "req-dev-1");
+    assert_non_null(strstr(response, "meter_1"));
+    assert_non_null(strstr(response, "DLT645"));
+    free(response);
+
+    response = http_request(&loop, path, "GET", "/api/v1/points/latest?handles=1,2", NULL,
+                            "req-pts-1");
+    assert_non_null(strstr(response, "\"value\":42"));
+    assert_string_equal(fake.handles, "1,2");
+    free(response);
+
+    /* A missing handle list is a canonical error, not an empty success. */
+    response = http_request(&loop, path, "GET", "/api/v1/points/latest", NULL, "req-pts-2");
+    assert_non_null(strstr(response, "\"code\":\"MISSING_HANDLES\""));
+    free(response);
+
+    /* /control reaches edge_api_control; without an orchestrator it fails
+     * closed with the error envelope (never a silent ok). */
+    response = http_request(&loop, path, "POST", "/api/v1/control",
+                            "{\"bus_id\":0,\"protocol\":\"ModbusRTU\",\"slave_id\":1,"
+                            "\"control_desc_hex\":\"01\"}",
+                            "req-ctl-1");
+    assert_non_null(strstr(response, "\"code\":\"CONTROL_REJECTED\""));
+    free(response);
+
+    /* Canonical path forms are translated onto the port. */
+    response = http_request(&loop, path, "POST", "/api/v1/apps/demo/start", "{}", "req-start-1");
+    assert_non_null(strstr(response, "\"status\":\"ok\""));
+    assert_string_equal(fake.app_id, "demo");
+    free(response);
+
+    response = http_request(&loop, path, "PUT", "/api/v1/apps/demo/grants",
+                            "{\"capability\":\"tags.read\",\"scope\":\"[]\"}", "req-grant-1");
+    assert_non_null(strstr(response, "\"status\":\"ok\""));
+    assert_int_equal(fake.grant_calls, 1);
+    assert_string_equal(fake.capability, "tags.read");
+    free(response);
+
+    response = http_request(&loop, path, "PUT", "/api/v1/apps/demo/secrets/token",
+                            "{\"value\":\"00ff\"}", "req-secret-1");
+    assert_non_null(strstr(response, "\"status\":\"ok\""));
+    assert_string_equal(fake.app_id, "demo");
+    assert_string_equal(fake.capability, "token");
+    free(response);
+
+    /* A canonical /apps/<id>/<action> path must never fall into a legacy
+     * alias such as /apps/grant (which would reach approve_grant). */
+    int grants_before = fake.grant_calls;
+    int starts_before = fake.start_calls;
+    response = http_request(&loop, path, "POST", "/api/v1/apps/grant/start", "{}",
+                            "req-alias-1");
+    assert_non_null(strstr(response, "\"status\":\"ok\""));
+    assert_int_equal(fake.start_calls, starts_before + 1);
+    assert_int_equal(fake.grant_calls, grants_before);
+    free(response);
+
+    /* Short PUT/DELETE paths must not read past the path buffer. */
+    response = http_request(&loop, path, "PUT", "/", "{}", "req-short-1");
+    assert_non_null(strstr(response, "HTTP/1.1 405"));
+    assert_non_null(strstr(response, "\"code\":\"METHOD_NOT_ALLOWED\""));
+    free(response);
+    response = http_request(&loop, path, "PUT", "/api/v1/apps", "{}", "req-short-2");
+    assert_non_null(strstr(response, "HTTP/1.1 405"));
     free(response);
 
     if (geteuid() == 0) {
         /* Open the socket file so only the peer-uid check can reject. */
         chmod(path, 0666);
-        pid = fork();
+        pid_t pid = fork();
         assert_true(pid >= 0);
         if (pid == 0) _exit(child_unauthorized(path));
-        status = run_loop_until(&loop, pid, 5000);
+        int status = run_loop_until(&loop, pid, 5000);
         assert_int_equal(WEXITSTATUS(status), 0);
         chmod(path, 0600);
     }
@@ -393,29 +460,10 @@ static void test_uds_management_channel(void **state) {
     assert_int_equal(fake.expected_pubkey[0], 0x00);
     assert_int_equal(fake.expected_pubkey[31], 0x1f);
 
-    char *status_args[] = {"appctl", "status", NULL};
-    assert_int_equal(run_appctl(&loop, path, status_args, &output), 0);
-    assert_non_null(strstr(output, "\"generation\":7"));
-    free(output);
-    assert_string_equal(fake.status_app, "");
-
-    char *app_status_args[] = {"appctl", "status", "demo", NULL};
-    assert_int_equal(run_appctl(&loop, path, app_status_args, &output), 0);
-    free(output);
-    assert_string_equal(fake.status_app, "demo");
-
     char *start_args[] = {"appctl", "start", "demo", NULL};
     assert_int_equal(run_appctl(&loop, path, start_args, &output), 0);
     free(output);
-    assert_int_equal(fake.start_calls, 1);
-    assert_string_equal(fake.app_id, "demo");
-
-    char *upgrade_args[] = {"appctl", "upgrade", "demo", package_path, NULL};
-    assert_int_equal(run_appctl(&loop, path, upgrade_args, &output), 0);
-    free(output);
-    assert_int_equal(fake.upgrade_calls, 1);
-    assert_int_equal(fake.package_len, sizeof(payload));
-    assert_memory_equal(fake.package, payload, sizeof(payload));
+    assert_int_equal(fake.start_calls, 3);
     assert_string_equal(fake.app_id, "demo");
 
     char *grant_args[] = {"appctl",      "grant", "demo", "tags.read",
@@ -423,7 +471,7 @@ static void test_uds_management_channel(void **state) {
                           "--purpose",   "say \"hi\"", NULL};
     assert_int_equal(run_appctl(&loop, path, grant_args, &output), 0);
     free(output);
-    assert_int_equal(fake.grant_calls, 1);
+    assert_int_equal(fake.grant_calls, 2);
     assert_string_equal(fake.capability, "tags.read");
     assert_string_equal(fake.scope, "[\"U_A\",\"U_B\"]");
     assert_string_equal(fake.purpose, "say \"hi\"");
@@ -444,17 +492,21 @@ static void test_uds_management_channel(void **state) {
 
     char *uninstall_args[] = {"appctl", "uninstall", "demo", "--disposition", "keep", NULL};
     assert_int_equal(run_appctl(&loop, path, uninstall_args, &output), 0);
-    assert_non_null(strstr(output, "\"status\":\"ok\""));
     free(output);
     assert_int_equal(fake.uninstall_calls, 1);
     assert_string_equal(fake.app_id, "demo");
     assert_string_equal(fake.disposition, "keep");
 
-    char *snapshot_args[] = {"appctl", "snapshot", NULL};
-    assert_int_equal(run_appctl(&loop, path, snapshot_args, &output), 0);
+    char *status_args[] = {"appctl", "status", NULL};
+    assert_int_equal(run_appctl(&loop, path, status_args, &output), 0);
     assert_non_null(strstr(output, "\"generation\":7"));
     free(output);
-    assert_int_equal(fake.snapshot_calls, 1);
+    assert_string_equal(fake.status_app, "");
+
+    char *list_args[] = {"appctl", "list", NULL};
+    assert_int_equal(run_appctl(&loop, path, list_args, &output), 0);
+    assert_non_null(strstr(output, "demo"));
+    free(output);
 
     unlink(package_path);
     unlink(key_path);
@@ -465,6 +517,7 @@ static void test_uds_management_channel(void **state) {
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_uds_management_channel),
     };

@@ -11,7 +11,7 @@ TOTAL_LIMIT=300
 PROOF_LIMIT=240
 AUX_LIMIT=60
 TLA_LIMIT=120
-OUT_DIR="${FORMAL_OUT_DIR:-$ROOT_DIR/build/formal}"
+OUT_DIR="${FORMAL_OUT_DIR:?FORMAL_OUT_DIR is required; point it at a log directory outside the repository}"
 
 STRICT=0
 OWNER=""
@@ -120,7 +120,8 @@ record() { # owner artifact mode status count seconds
         >> "$OUT_DIR/$1/run-manifest.tsv"
 }
 
-INCLUDE_ARGS=(-I"$ROOT_DIR/foundation/include")
+INCLUDE_ARGS=(-I"$ROOT_DIR/foundation/include" -I"$ROOT_DIR/domain/common/include"
+              -I"$ROOT_DIR/components/data_plane/point_store/include")
 for dep_include in "$ROOT_DIR/.local/linux-x86_64/include" "$ROOT_DIR/.local/linux-aarch64/include"; do
     [ -d "$dep_include" ] && INCLUDE_ARGS+=(-I"$dep_include")
 done

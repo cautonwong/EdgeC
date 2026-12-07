@@ -41,7 +41,7 @@ A-XDR 数组长格式：对象数 >127 时编码 `0x01 | 0x80|nbytes | 大端长
 
 ## 3. 受保护头登记
 
-`foundation/include/edge_slave_plane.h` 改动已登记 `contracts/schema/core_readonly_whitelist.txt`：
+`include/edge_slave_plane.h` 改动已登记 `contracts/schema/core_readonly_whitelist.txt`：
 条目写明 operator 2026-11-24 决策与 D1-21。（该头不在 `check_core_readonly.sh` 的
 受保护清单内，登记是仓库规则要求，脚本不会因此报错。）
 

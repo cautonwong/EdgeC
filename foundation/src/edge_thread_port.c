@@ -2,7 +2,7 @@
 
 #include <stddef.h>
 
-static edge_thread_port_t g_thread_port;
+extern edge_thread_port_t g_thread_port;
 
 int edge_thread_port_install(const edge_thread_port_t *port) {
     if (!port || !port->create || !port->join) return -1;

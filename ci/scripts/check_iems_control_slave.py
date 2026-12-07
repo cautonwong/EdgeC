@@ -23,7 +23,12 @@ def strip_comments(text):
 
 def scan(root):
     problems = []
-    for path in sorted(glob.glob(os.path.join(root, "cmd", "iems", "*.c"))):
+    # W2-03: the six-layer layout moved the product from cmd/iems to
+    # targets/iems; scan both so a stale checkout and the live tree are covered.
+    paths = []
+    for pattern in ("cmd/iems/*.c", "targets/iems/app/*.c"):
+        paths.extend(glob.glob(os.path.join(root, pattern)))
+    for path in sorted(paths):
         with open(path, encoding="utf-8", errors="replace") as handle:
             text = strip_comments(handle.read())
         for match in CALL_RE.finditer(text):

@@ -1,0 +1,63 @@
+=== Mutation guards: 1 entries, build /tmp/edgec-build/dcu-AUDIT-27 ===
+
+[MUTATION] DCU-AUDIT-27-empty-time (cmd/dcu/dcu_698_axdr.c)
+  [mutate] cmd/dcu/dcu_698_axdr.c: 1 occurrence replaced
+  [mutated] build rc=0, test rc=8
+  [restore] cmd/dcu/dcu_698_axdr.c: original bytes and hash verified
+  [restored] build rc=0, test rc=0
+✅ [MUTATION] DCU-AUDIT-27-empty-time: red under mutation (rc=8), green after restore
+
+❌ [MUTATION_GUARDS] catch-up build after restore failed (rc=124)
+rchive
+[107/938] Linking C executable tests/test_dcu_698_axdr
+[108/938] Building C object tests/CMakeFiles/test_dcu_698_freeze.dir/test_dcu_698_freeze.c.o
+[109/938] Building C object tests/CMakeFiles/test_dcu_698_var.dir/test_dcu_698_var.c.o
+[110/938] Linking C executable tests/test_dcu_698_var
+[111/938] Building C object tests/CMakeFiles/test_dcu_698_catalog.dir/test_dcu_698_catalog.c.o
+[112/938] Linking C executable tests/test_dcu_698_catalog
+[113/938] Building C object tests/CMakeFiles/test_dcu_698_report.dir/test_dcu_698_report.c.o
+[114/938] Linking C executable tests/test_dcu_698_report
+[115/938] Building C object tests/CMakeFiles/test_dcu_698_harmonic.dir/test_dcu_698_harmonic.c.o
+[116/938] Linking C executable tests/test_dcu_698_harmonic
+[117/938] Building C object tests/CMakeFiles/test_dcu_698_param.dir/test_dcu_698_param.c.o
+[118/938] Linking C executable tests/test_dcu_698_param
+[119/938] Building C object tests/CMakeFiles/test_dcu_698_wire_vectors.dir/test_dcu_698_wire_vectors.c.o
+[120/938] Linking C executable tests/test_dcu_698_wire_vectors
+[121/938] Building C object tests/CMakeFiles/test_time_trust.dir/test_time_trust.c.o
+[122/938] Building C object tests/CMakeFiles/test_dcu_698_record.dir/test_dcu_698_record.c.o
+[123/938] Linking C executable tests/test_dcu_698_record
+[124/938] Building C object tests/CMakeFiles/test_dcu_698_value_table.dir/test_dcu_698_value_table.c.o
+[125/938] Linking C executable tests/test_dcu_698_value_table
+[126/938] Building C object tests/CMakeFiles/test_rest_uds.dir/test_rest_uds.c.o
+[127/938] Linking C executable tests/test_rest_uds
+[128/938] Building C object tests/CMakeFiles/test_dcu_698_class22.dir/test_dcu_698_class22.c.o
+[129/938] Linking C executable tests/test_dcu_698_class22
+[130/938] Building C object tests/CMakeFiles/test_dcu_698_scheme_mgmt.dir/test_dcu_698_scheme_mgmt.c.o
+[131/938] Linking C executable tests/test_dcu_698_scheme_mgmt
+[132/938] Linking C executable tests/test_dcu_698_freeze
+[133/938] Building C object tests/CMakeFiles/test_dcu_698_rules.dir/test_dcu_698_rules.c.o
+[134/938] Linking C executable tests/test_dcu_698_rules
+[135/938] Building C object tests/CMakeFiles/test_web_server_limits.dir/test_web_server_limits.c.o
+[136/938] Building C object tests/CMakeFiles/test_dcu_698_schemes.dir/test_dcu_698_schemes.c.o
+[137/938] Building C object tests/CMakeFiles/test_app_host_server.dir/test_app_host_server.c.o
+[138/938] Building C object tests/CMakeFiles/test_dcu_698_stat.dir/test_dcu_698_stat.c.o
+[139/938] Linking C executable tests/test_dcu_698_schemes
+[140/938] Linking C executable tests/test_dcu_698_stat
+[141/938] Linking C executable tests/test_driver_iec104
+[142/938] Building C object tests/CMakeFiles/test_dcu_runtime_self_exit.dir/test_dcu_runtime_self_exit.c.o
+[143/938] Linking C executable tests/test_dcu_runtime_self_exit
+[144/938] Building C object tests/CMakeFiles/test_dcu_698_demand.dir/test_dcu_698_demand.c.o
+[145/938] Building C object tests/CMakeFiles/test_dcu_698_group.dir/test_dcu_698_group.c.o
+[146/938] Linking C executable tests/test_dcu_698_demand
+[147/938] Linking C executable tests/test_dcu_698_group
+[148/938] Building C object tests/CMakeFiles/test_dcu_698_comm.dir/test_dcu_698_comm.c.o
+[149/938] Linking C executable tests/test_dcu_698_comm
+[150/938] Building C object tests/CMakeFiles/test_dlt698_conformance_suite.dir/test_dlt698_conformance_suite.c.o
+[151/938] Linking C executable tests/test_dlt698_conformance_suite
+[152/938] Building C object tests/CMakeFiles/test_dcu_heartbeat_stop.dir/test_dcu_heartbeat_stop.c.o
+[153/938] Linking C executable tests/test_dcu_heartbeat_stop
+[154/938] Building C object tests/CMakeFiles/test_modbus_read_desc.dir/test_modbus_read_desc.c.o
+[155/938] Building C object tests/CMakeFiles/test_datahub_shadow.dir/test_datahub_shadow.c.o
+[156/938] Linking C executable tests/test_datahub_shadow
+[157/938] Building C object tests/CMakeFiles/test_datahub.dir/test_datahub.c.o
+[158/938] Linking C executable tests/test_datahub

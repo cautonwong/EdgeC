@@ -10,6 +10,8 @@
 #include "dcu_698_appconn.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_object_model.h"
+#include "dcu_698_param.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_north_adapter.h"
 #include "dcu_router.h"
 #include "dcu_inventory.h"
@@ -36,7 +38,7 @@ static void test_object_list_shape_and_capacity(void **state) {
     assert_true(len > 0 && len <= EDGE_SLAVE_AXDR_MAX);
     assert_int_equal(buf[0], 0x01); /* array */
     assert_int_equal(buf[1], 0x81); /* A-XDR 长格式 1 字节长度 */
-    assert_int_equal(buf[2], 150);
+    assert_int_equal(buf[2], DCU_698_ACL_OBJECTS);
     assert_int_equal(buf[3], 0x02); /* structure */
     assert_int_equal(buf[4], 0x02);
 
@@ -120,6 +122,86 @@ static int _acl_rights_for(uint16_t oi, acl_rights_t *out) {
     }
     return off == len ? 0 : -1;
 }
+
+#define X(oi) (uint16_t)(oi),
+static const uint16_t k_param_ois[] = {DCU_698_PARAM_OIS(X)};
+#undef X
+#define PARAM_OI_COUNT (sizeof(k_param_ois) / sizeof(k_param_ois[0]))
+
+#define EX(oi) (uint16_t)(oi),
+static const uint16_t k_acl_excluded_ois[] = {DCU_698_ACL_EXCLUDED_OIS(EX)};
+#undef EX
+#define ACL_EXCLUDED_COUNT (sizeof(k_acl_excluded_ois) / sizeof(k_acl_excluded_ois[0]))
+
+static bool _oi_in(const uint16_t *ois, size_t count, uint16_t oi) {
+    for (size_t i = 0; i < count; i++) {
+        if (ois[i] == oi) return true;
+    }
+    return false;
+}
+
+/* R7：写权限只能来自声明的能力。参数 OI 的写权限由下一个测试逐项覆盖。 */
+static void test_acl_write_grants_are_declared(void **state) {
+    (void)state;
+    const size_t objects = dcu_698_object_count();
+    for (size_t i = 0; i < objects; i++) {
+        const dcu_698_object_t *obj = dcu_698_object_at(i);
+        if (dcu_698_param_is_oi(obj->oi)) continue;
+        acl_rights_t acl;
+        assert_int_equal(_acl_rights_for(obj->oi, &acl), 0);
+        if (_oi_in(k_acl_excluded_ois, ACL_EXCLUDED_COUNT, obj->oi)) {
+            assert_false(acl.found);
+            continue;
+        }
+        assert_true(acl.found);
+        for (unsigned id = 0; id < ACL_MAX_RIGHTS; id++) {
+            if (acl.method_seen[id]) assert_int_equal(acl.method_rights[id], 1);
+            if (!acl.seen[id]) continue;
+            assert_true(acl.rights[id] == 1 || acl.rights[id] == 3);
+            bool declared_write =
+                ((obj->oi == 0x3000 || obj->oi == 0x3005) &&
+                 (id == 8 || id == 9 || id == 11 || id == 12)) ||
+                (obj->oi == 0xF200 && id == 4);
+            assert_int_equal(acl.rights[id], declared_write ? 3 : 1);
+        }
+    }
+}
+
+/* R4/R5/R6：白名单唯一驱动对象行、ACL 行与参数模块的能力。 */
+static void test_param_whitelist_matches_object_and_acl(void **state) {
+    (void)state;
+    assert_int_equal(PARAM_OI_COUNT, DCU_698_PARAM_OIS_COUNT);
+    for (size_t i = 0; i < PARAM_OI_COUNT; i++) {
+        uint16_t oi = k_param_ois[i];
+        for (size_t j = i + 1; j < PARAM_OI_COUNT; j++) {
+            assert_int_not_equal(oi, k_param_ois[j]);
+        }
+        assert_true(dcu_698_param_is_oi(oi));
+        assert_true(dcu_698_param_has_attr(oi, 2));
+        assert_int_equal(dcu_698_param_has_attr(oi, 3), oi == 0x4000);
+        assert_int_equal(dcu_698_param_has_attr(oi, 4), oi == 0x4000);
+
+        const dcu_698_object_t *obj = dcu_698_find(oi);
+        assert_non_null(obj);
+        assert_int_equal(obj->class_id, IC_PARAM);
+        for (unsigned id = 0; id <= 255; id++) {
+            assert_int_equal(dcu_mask_test(obj->attr_mask, (uint8_t)id), id == 2);
+            assert_false(dcu_mask_test(obj->method_mask, (uint8_t)id));
+        }
+
+        /* 4000 的 ACL 为 A2/A3/A4，其余参数 OI 仅 A2，全部可写、无方法。 */
+        acl_rights_t acl;
+        assert_int_equal(_acl_rights_for(oi, &acl), 0);
+        assert_true(acl.found);
+        for (unsigned id = 0; id < ACL_MAX_RIGHTS; id++) {
+            bool want = id == 2 || (oi == 0x4000 && (id == 3 || id == 4));
+            assert_int_equal(acl.seen[id], want);
+            if (want) assert_int_equal(acl.rights[id], 3);
+            assert_false(acl.method_seen[id]);
+        }
+    }
+}
+
 static int _object_list(void *ctx, uint32_t oad, uint8_t *buf, size_t cap, size_t *len) {
     (void)ctx;
     (void)oad;
@@ -689,6 +771,9 @@ int main(void) {
                                         setup_model, teardown_model),
         cmocka_unit_test_setup_teardown(test_event_set_dar_by_attribute, setup_model,
                                         teardown_model),
+        cmocka_unit_test(test_acl_write_grants_are_declared),
+        cmocka_unit_test_setup_teardown(test_param_whitelist_matches_object_and_acl,
+                                        setup_model, teardown_model),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

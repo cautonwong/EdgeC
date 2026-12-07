@@ -1,0 +1,5 @@
+[1/5] Building C object cmd/dcu/CMakeFiles/dcu_app_lib.dir/dcu_698_axdr.c.o
+[2/5] Linking C static library cmd/dcu/libdcu_app_lib.a
+[3/5] Linking C executable tests/test_dcu_698_tasks
+[4/5] Building C object tests/CMakeFiles/test_dcu_698_axdr.dir/test_dcu_698_axdr.c.o
+[5/5] Linking C executable tests/test_dcu_698_axdr

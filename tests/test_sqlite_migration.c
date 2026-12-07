@@ -95,12 +95,12 @@ static void test_v3_upgrade_preserves_edge_settings(void **state) {
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
 
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 18);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM edge_settings;"), 2);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_grant;"), 0);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_task;"), 0);
-    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 18);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 21);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('app_registry') "
                                  "WHERE name IN ('prev_version','prev_manifest_json',"
@@ -137,7 +137,7 @@ static void test_v4_upgrade_preserves_app_registry(void **state) {
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
 
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 18);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 1);
     assert_int_equal(_scalar_int(db, "SELECT trigger_tag FROM app_registry WHERE id='demo';"), 42);
     assert_int_equal(_scalar_int(db, "SELECT tick_ms FROM app_registry WHERE id='demo';"), 0);
@@ -162,7 +162,7 @@ static void test_too_new_schema_rejected(void **state) {
     _exec(raw,
           "CREATE TABLE canary (v INT);"
           "INSERT INTO canary VALUES (7);"
-          "PRAGMA user_version=19;");
+          "PRAGMA user_version=22;");
     sqlite3_close(raw);
 
     sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
@@ -173,7 +173,7 @@ static void test_too_new_schema_rejected(void **state) {
     assert_null(sqlite_svc_create(loop, &cfg));
 
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 19);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(raw, "SELECT v FROM canary;"), 7);
     assert_int_equal(_scalar_int(raw,
                                  "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
@@ -193,7 +193,7 @@ static void test_checksum_mismatch_rejected(void **state) {
     sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 18);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 21);
     sqlite_svc_destroy(svc);
 
     sqlite3 *raw = NULL;
@@ -207,7 +207,7 @@ static void test_checksum_mismatch_rejected(void **state) {
     assert_int_equal(err, -1);
 
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 18);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
     sqlite3_close(raw);
     unlink(path);
 }
@@ -239,7 +239,7 @@ static void test_v16_upgrade_adds_app_settings(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 18);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
     assert_int_equal(
         _scalar_int(db,
                     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN "
@@ -274,7 +274,7 @@ static void test_v17_upgrade_rebuilds_telemetry_wall_key(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 18);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM telemetry;"), 0);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('telemetry') "
@@ -362,9 +362,9 @@ static void test_concurrent_migration_preserves_committed_row(void **state) {
     assert_int_equal(WEXITSTATUS(status), 0);
 
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 18);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
     assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM telemetry WHERE tag_id = 0x77;"), 1);
-    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 18);
+    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 21);
     sqlite3_close(raw);
     unlink(path);
     unlink(ready);
@@ -400,8 +400,8 @@ static void test_concurrent_fresh_open_both_succeed(void **state) {
 
     sqlite3 *raw = NULL;
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 18);
-    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 18);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 21);
     sqlite3_close(raw);
     unlink(path);
 }
@@ -429,7 +429,7 @@ static void test_v17_shard_upgrade_rebuilds_and_writes(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 18);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('telemetry_197001') "
                                  "WHERE name='wall_ts_us';"),

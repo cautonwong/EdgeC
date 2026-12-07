@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <setjmp.h>
 #include <sqlite3.h>
@@ -319,10 +325,12 @@ static void test_default_manifest_wasm_path(void **state) {
 
     /* 路径解析归管理器：清单构造只做纯数据，不读环境也不猜安装目录。 */
     setenv("EDGE_APPS_DIR", "/opt/edgeos/apps", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     assert_int_equal(edge_app_mgr_construct_default_manifest("demo.wasm", &m), 0);
     assert_string_equal(m.wasm_path, "");
 
     unsetenv("EDGE_APPS_DIR");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     assert_int_equal(edge_app_mgr_construct_default_manifest("demo.wasm", &m), 0);
     assert_string_equal(m.wasm_path, "");
 }
@@ -1158,6 +1166,7 @@ static void test_upgrade_crash_recover_grants(void **state);
 static void test_upgrade_crash_recover_grants_metadata_only(void **state);
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_manifest_parse_and_default),
         cmocka_unit_test(test_default_manifest_wasm_path),

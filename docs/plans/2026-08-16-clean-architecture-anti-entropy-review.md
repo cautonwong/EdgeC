@@ -29,7 +29,7 @@
 2. **与 ADR-0005 的关系未交代**：ADR-0005 刚把 SHM/DDS/MQTT 三后端放进 `edge_core`；ADR-0008 又要求全部下沉 `edge_infra`。两者不是冲突，而是“先落地后收敛”，但必须写明 **ADR-0008 修订 ADR-0005 的部署位置**，否则后续实现会互相打架。
 3. **与 ADR-0007（存储加固）的关系未交代**：SQLite/WAL/SnF 迁移到 `edge_infra` 时，0007 的崩溃一致性、WAL 默认值、缓冲韧性必须原样保留并补回归证据。
 4. **“核心只读”与当前 monorepo 事实冲突**：`cmd/`、`modules/`、`src/` 都在同一仓库，二开产品也在树内。宪章没说明这些现有产品是“保留为参考产品”还是“逐步迁出”。必须二选一并写清楚。
-5. **无证据断言**：宪章第 1 条说 `main.c`/`init.c` 有“上百个 #ifdef”，但当前 `cmd/iems/main.c` 等未发现该形态。建议改为“未来多产品必然出现”的风险推演，而不是把现状描述成事实。
+5. **无证据断言**：宪章第 1 条说 `main.c`/`init.c` 有“上百个 #ifdef”，但当前 `targets/iems/app/main.c` 等未发现该形态。建议改为“未来多产品必然出现”的风险推演，而不是把现状描述成事实。
 
 ## 2. 现状断言核实（实测）
 
@@ -37,7 +37,7 @@
 |---|---|---|
 | CTest 134/134 基线 | `ctest -N` = 134（含 IDL 序列化测试） | ✅ 属实 |
 | Matrix 10/10 基线 | 2026-08-15 实测 10/10（48s） | ✅ 属实（但需在基线冻结后复跑） |
-| `edge_core` 静态链接 SQLite/PahoMQTT/CycloneDDS/zlog/cJSON | `modules/edge_core/CMakeLists.txt` 确认 | ✅ 属实 |
+| `edge_core` 静态链接 SQLite/PahoMQTT/CycloneDDS/zlog/cJSON | `components/edge_core/CMakeLists.txt` 确认 | ✅ 属实 |
 | 双重源码树（`src/` 与 `modules/` 并存、`edge_io` 跨目录引用） | `edge_io/CMakeLists.txt` 引用 `src/main_loop/*`、`src/platform/linux/*` | ✅ 属实 |
 | CycloneDDS 子模块断链（R3 P0-1） | d7001ce 已改为 vendored 库优先 + 删除 gitlink | ✅ 已修复 |
 | IDL 生成未接入 CMake（R3 P0-2） | d7001ce 已在 `tests/CMakeLists.txt` 增加 idlc custom target | ✅ 已修复 |

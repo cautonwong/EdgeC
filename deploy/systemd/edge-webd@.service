@@ -1,0 +1,32 @@
+[Unit]
+Description=EdgeC web gateway for %i
+Documentation=file:///usr/share/doc/edgec/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=edge-web
+Group=edgec
+EnvironmentFile=-/etc/edgec/edge-webd-%i.env
+ExecStart=/usr/bin/edge-webd --uds /run/edgec/%i-ctl.sock --auth-store /var/lib/edgec/webd/%i-auth.json --listen ${EDGE_WEB_LISTEN} --tls-cert ${EDGE_WEB_TLS_CERT} --tls-key ${EDGE_WEB_TLS_KEY}
+StateDirectory=edgec
+StateDirectoryMode=0775
+RuntimeDirectory=edgec
+RuntimeDirectoryMode=0775
+RuntimeDirectoryPreserve=yes
+ReadWritePaths=/var/lib/edgec
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=256M
+CPUQuota=50%
+LimitNOFILE=4096
+WatchdogSec=15s
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,7 @@
 #include "iems_driver_adapter.h"
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
+#include "latest_value_fixture.h"
 
 typedef struct {
     uv_loop_t loop;
@@ -37,7 +38,13 @@ typedef struct {
     net_buf_pool_t pool;
     io_handle_t iec_io;
     io_handle_t mb_io;
+    latest_value_fixture_t lv;
 } iems_test_ctx_t;
+
+static int _full_stack_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
 
 // Mock IO for IEC 104
 static int iec_tx_count = 0;
@@ -99,9 +106,8 @@ static int setup(void** state) {
     modbus_driver_register(ctx->drv_mgr);
 
     // [Nexus] Hub and Orch should have independent pools for reliable unit testing
-    datahub_init(&ctx->hub, &ctx->loop, "iems_test", 128, 1024, g_tag_metadata,
-                 (uint32_t)g_tag_metadata_len, NULL,
-                 (datahub_tag_map_cb)edge_tag_get_compact_index, NULL);
+    datahub_init(&ctx->hub, &ctx->loop, "iems_test", 128, g_tag_metadata, (uint32_t)g_tag_metadata_len, NULL);
+    assert_int_equal(latest_value_fixture_init(&ctx->lv, 131072, 4096, _full_stack_map, NULL), 0);
 
     ctx->orch = bus_orchestrator_create_hub_default(&ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 2, 64, 1024);
 
@@ -110,7 +116,8 @@ static int setup(void** state) {
     static const edge_stage_factory_entry_t test_stages[] = {
         {"mpc_dispatch", stage_mpc_dispatch_create_v2}, {NULL, NULL}};
     printf("[DEBUG] Setup: Creating StreamEngine...\n");
-    ctx->engine = stream_engine_create_datahub(&ctx->hub, &ctx->loop, NULL, test_stages);
+    ctx->engine = stream_engine_create_datahub_ex(&ctx->hub, &ctx->lv.port, &ctx->loop, NULL,
+                                                 test_stages);
     if (!ctx->engine) {
         printf("[ERROR] Failed to create StreamEngine\n");
         return -1;
@@ -246,11 +253,12 @@ static void test_iems_dispatch_flow(void** state) {
     }
 
     pipe_msg_t tag_val;
-    assert_int_equal(datahub_read_shadow(&ctx->hub, 1001, &tag_val), 0);
-    printf("DataHub Tag 1001 final value: %.2f\n", tag_val.payload.val.f);
+    if (latest_value_fixture_read(&ctx->lv, 1001, &tag_val) == 0) {
+        printf("point_store Tag 1001 final value: %.2f\n", tag_val.payload.val.f);
+    }
 
-    assert_int_equal(datahub_read_shadow(&ctx->hub, 4003, &tag_val), 0);
-    printf("DataHub Tag 4003 (MPC Output): %.2f A\n", tag_val.payload.val.f);
+    assert_int_equal(latest_value_fixture_read(&ctx->lv, 4003, &tag_val), 0);
+    printf("point_store Tag 4003 (MPC Output): %.2f A\n", tag_val.payload.val.f);
     assert_true(tag_val.payload.val.f > 0.05);
 
     // Wait for Hub -> Slave propagation

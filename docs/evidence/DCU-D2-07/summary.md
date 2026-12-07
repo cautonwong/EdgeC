@@ -56,7 +56,7 @@
 | 601F | 8 参数 | A2 只读 | — |
 
 - 对象模型 45 → 47；ACL 44 → 46。
-- `EDGE_SLAVE_ACL_MAX_OBJECTS` 44u → 46u（`foundation/include/edge_slave_plane.h`，驱动 ACL 数组共用此宏）。该头**不在** `scripts/check_core_readonly.sh` 的受保护清单（清单只列 `modules/edge_core/` 与 `contract_data_types.h` 等 8 个头），无需白名单登记；需在证据里记录这一核对。
+- `EDGE_SLAVE_ACL_MAX_OBJECTS` 44u → 46u（`include/edge_slave_plane.h`，驱动 ACL 数组共用此宏）。该头**不在** `scripts/check_core_readonly.sh` 的受保护清单（清单只列 `modules/edge_core/` 与 `contract_data_types.h` 等 8 个头），无需白名单登记；需在证据里记录这一核对。
 - D2-08 的六个状态 OI 再各自提升，不在本单预支。
 
 ## 5. 三张表的迁移路径
@@ -86,7 +86,7 @@
 | `cmd/dcu/dcu_698_class_acq.c` / `dcu_north_adapter.c` | 601E 处理器与北向路由 |
 | `cmd/dcu/dcu_node.c` | 规则 init/attach 组合根接线 |
 | `cmd/dcu/dcu_bus_source.c` | 645 备用 DI 一次重试 |
-| `foundation/include/edge_slave_plane.h` | cap 44→46 |
+| `include/edge_slave_plane.h` | cap 44→46 |
 | `tests/` | 新 `test_dcu_698_rules.c`；扩展 scheme_mgmt / driver_adapter / object/appconn/driver 计数；验收 601E/601F 一例 |
 
 不改 `adapters/io_drivers`、`modules/edge_core`、ADR、公共组件；不新增调度。
@@ -138,7 +138,7 @@ verifier 决定（2026-11-23）：1) 601F elem=601E 数组位置、越界 DAR 6�
 - 投影唯一来源：`dcu_rule_store_projected_count/oad` 以标准行（协议 1/2/5）JOIN 该 tag 的 698 行（协议 3、主用），按 `protocol_id`（= 主站可见 CSD OAD）升序；601E 数组与 601F elem 用同一投影。`dcu_rule_unit_t.csd` 携带外部 CSD，编码写 CSD；`unit_load` 仍按内部 tag 取行。elem 越界回 DAR 6。698/Modbus 内部行不在线缆上现形。相别行内部 tag（如 0x20000300）与 CSD（0x20000201）不同，CSD 只从 698 行取。
 - 127 语义：解码出的 CSD 先经 698 行反查到内部 tag（映射不到，包括影子 tag、未实现 OAD，DAR 2），再做种子覆盖检查；ROAD CSD DAR 2；重复 protocol_id（其他 OAD 已占用或同批重复）DAR 3；三块全空 DAR 7；2007 块有内容但主用 DI 为空 DAR 7；DI 数组 >1 元素 DAR 2；1997/Trans 接受并存储，执行面不实现（仅管理面）。scale/length 沿用该 OAD 的 645 主用行（种子或已配置），备用/1997 继承主用。
 - 128 同样先把 CSD 映射到内部 tag（映射不到 DAR 2；映射到但无标准行 DAR 6）；128/129 只删协议 1/2/5 的行，698/Modbus 内部行保留。127/128/129 提交后载入临时快照、成功才替换；失败不改快照。
-- 对象 45→47、ACL 44→46、`EDGE_SLAVE_ACL_MAX_OBJECTS` 44u→46u（`foundation/include/edge_slave_plane.h`，不在 `check_core_readonly.sh` 受保护清单）。
+- 对象 45→47、ACL 44→46、`EDGE_SLAVE_ACL_MAX_OBJECTS` 44u→46u（`include/edge_slave_plane.h`，不在 `check_core_readonly.sh` 受保护清单）。
 - 编解码在 `dcu_698_scheme_axdr.c`（现 821 行），分派在 `dcu_698_axdr.c`，601E 处理器在 `dcu_698_class_acq.c`，store apply/query 在 `dcu_rule_store.c`（469 行）；`dcu_scheme_store.c` 保持 1398 行。
 - `dcu_rule` 增加 `frame BLOB` 列；切片 1 的库通过 `PRAGMA table_info` 检查 + `ALTER TABLE` 补列，保留现场规则。
 - 评审修复（verifier 复现）：原实现把内部影子 tag 当 CSD，标准主站发 0x20000201 会被拒、发 0x20000300 反被接受。现按上述 698 行映射修正；投影按外部 CSD 排序，601E 编码与 601F elem 都输出外部 CSD。

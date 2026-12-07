@@ -6,7 +6,7 @@
 - 对象列表字节：`test_slave_object_list_fits_production_slave_pool` 的精确帧长断言；
   红色构建实际 5828 B（断言 5828 != 6014 失败），绿色构建 6014 B 通过。
 - 方法号总数：静态表 `k_objects` 的 n_methods 求和（107 手写行 + 11 参数行）。
-- 上限常数取自 `foundation/include/edge_slave_plane.h`、
+- 上限常数取自 `include/edge_slave_plane.h`、
   `modules/edge_io/include/bus_orchestrator.h`、`adapters/io_drivers/src/driver_manager.c`。
 
 ## 会话与私有区

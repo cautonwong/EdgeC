@@ -30,6 +30,22 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_public_uv_boundary.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_uv_boundary"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_uv_boundary"),
+        "arg_flag": "--root",
+        "expect_bad": "UV_BOUNDARY_VIOLATION"
+    },
+    {
+        "guard_name": "check_public_uv_boundary.py (modules PUBLIC libuv)",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_uv_modules"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_uv_modules"),
+        "arg_flag": "--root",
+        "expect_bad": "module links libuv as PUBLIC"
+    },
+    {
         "guard_name": "check_protocol_id_isolation.py",
         "script": os.path.join(SCRIPTS_DIR, "check_protocol_id_isolation.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_protocol_id_isolation"),
@@ -58,6 +74,16 @@ TEST_MATRIX = [
         "script": os.path.join(SCRIPTS_DIR, "check_architecture_graph.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_arch_graph"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_arch_graph_layer"),
+        "arg_flag": "--root",
+        "expect_bad": "UNDECLARED_EDGE"
+    },
+    {
+        # W2-06: the components -> infra allowance is deleted from the live
+        # matrix; this fixture proves a new include or link edge fails.
+        "guard_name": "check_architecture_graph.py (components -> infra)",
+        "script": os.path.join(SCRIPTS_DIR, "check_architecture_graph.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_arch_graph"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_arch_graph_components_infra"),
         "arg_flag": "--root",
         "expect_bad": "UNDECLARED_EDGE"
     },
@@ -492,6 +518,102 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_sbom_links.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_links.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_links"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_links"),
+        "arg_flag": "--root",
+        "expect_bad": "libmystery.a"
+    },
+    {
+        "guard_name": "check_sbom_links.py (empty list)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_links.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_links"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_links_empty"),
+        "arg_flag": "--root",
+        "expect_bad": "linked-library list is empty"
+    },
+    {
+        "guard_name": "check_sbom_links.py (path separator)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_links.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_links"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_links_path"),
+        "arg_flag": "--root",
+        "expect_bad": "bare artifact name"
+    },
+    {
+        "guard_name": "check_sbom_artifacts.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_missing"),
+        "arg_flag": "--root",
+        "expect_bad": "libmissing.a"
+    },
+    {
+        "guard_name": "check_sbom_artifacts.py (path escape)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_path_escape"),
+        "arg_flag": "--root",
+        "expect_bad": "repo-relative directory inside the root"
+    },
+    {
+        "guard_name": "check_sbom_artifacts.py (artifacts type)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_bad_type"),
+        "arg_flag": "--root",
+        "expect_bad": "list of non-empty strings"
+    },
+    {
+        "guard_name": "check_sbom_artifacts.py (artifact symlink)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sbom_artifacts.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sbom_artifacts"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sbom_artifacts_symlink"),
+        "arg_flag": "--root",
+        "expect_bad": "libevil.a"
+    },
+    {
+        "guard_name": "check_python_lock.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_missing_hash"),
+        "arg_flag": "--root",
+        "expect_bad": "has no --hash"
+    },
+    {
+        "guard_name": "check_python_lock.py (unpinned)",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_unpinned"),
+        "arg_flag": "--root",
+        "expect_bad": "not pinned to ==version"
+    },
+    {
+        "guard_name": "check_python_lock.py (missing top-level)",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_missing_top"),
+        "arg_flag": "--root",
+        "expect_bad": "missing or not marked"
+    },
+    {
+        "guard_name": "check_python_lock.py (duplicate)",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_duplicate"),
+        "arg_flag": "--root",
+        "expect_bad": "duplicate locked package"
+    },
+    {
+        "guard_name": "check_python_lock.py (version)",
+        "script": os.path.join(SCRIPTS_DIR, "check_python_lock.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_python_lock"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_python_lock_version"),
+        "arg_flag": "--root",
+        "expect_bad": "invalid pinned requirement"
+    },
+    {
         "guard_name": "check_exemptions.py",
         "script": os.path.join(SCRIPTS_DIR, "check_exemptions.py"),
         "good_target": os.path.join(REPO_ROOT, "ci", "exemptions.json"),
@@ -504,6 +626,14 @@ TEST_MATRIX = [
         "good_target": os.path.join(FIXTURES_DIR, "good_caller_storage"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_caller_storage"),
         "arg_flag": "--root"
+    },
+    {
+        "guard_name": "check_point_store_purity.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_point_store_purity.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_point_store_purity"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_point_store_purity"),
+        "arg_flag": "--root",
+        "expect_bad": "DUPLICATE_RESOLVER"
     },
     {
         "guard_name": "check_aggregate_boundary.py",
@@ -525,6 +655,14 @@ TEST_MATRIX = [
         "good_target": os.path.join(FIXTURES_DIR, "good_guard_path_independence"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_guard_path_independence"),
         "arg_flag": "--root"
+    },
+    {
+        "guard_name": "check_datahub_shadow_boundary.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_datahub_shadow_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_datahub_shadow_boundary"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_datahub_shadow_boundary"),
+        "arg_flag": "--root",
+        "expect_bad": "DATAHUB_SHADOW_BOUNDARY"
     },
     {
         "guard_name": "check_open_closed_plugins.py",
@@ -562,6 +700,22 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_product_symbol_isolation.py (non-domain symbol)",
+        "script": os.path.join(SCRIPTS_DIR, "check_product_symbol_isolation.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_symbol_isolation"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_symbol_isolation_ecg"),
+        "arg_flag": "--build",
+        "expect_bad": "ecg_arrhythmia_detect"
+    },
+    {
+        "guard_name": "check_product_symbol_isolation.py (cross-product symbol)",
+        "script": os.path.join(SCRIPTS_DIR, "check_product_symbol_isolation.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_symbol_isolation"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_symbol_isolation_cross"),
+        "arg_flag": "--build",
+        "expect_bad": "dcu_698_init"
+    },
+    {
         "guard_name": "check_component_metadata.py",
         "script": os.path.join(SCRIPTS_DIR, "check_component_metadata.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_component_metadata"),
@@ -583,14 +737,12 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
-        "guard_name": "check_composition_root_budget.py (matrix without composition_roots)",
+        "guard_name": "check_composition_root_budget.py (getenv outside config_load)",
         "script": os.path.join(SCRIPTS_DIR, "check_composition_root_budget.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_budget"),
-        "bad_target": os.path.join(
-            FIXTURES_DIR, "bad_arch_graph_schema_composition_roots"
-        ),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_budget_getenv"),
         "arg_flag": "--root",
-        "expect_bad": "composition_roots"
+        "expect_bad": "getenv() outside"
     },
     {
         "guard_name": "check_net_buf_alloc_timeout.py",
@@ -647,6 +799,16 @@ TEST_MATRIX = [
         "good_target": os.path.join(FIXTURES_DIR, "good_crypto_boundary"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_crypto_boundary"),
         "arg_flag": "--root"
+    },
+    {
+        # The negative fixture's baseline names a file that does not exist, so
+        # a deleted header in public_structs.txt fails CI instead of lingering.
+        "guard_name": "check_public_structs.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_structs.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_structs"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_structs"),
+        "arg_flag": "--root",
+        "expect_bad": "STALE_BASELINE"
     },
     {
         # Takes a captured build log instead of a source tree; the CI build step
@@ -707,6 +869,16 @@ TEST_MATRIX = [
         "good_target": REPO_ROOT,
         "bad_target": None,
         "arg_flag": "--root"
+    },
+    {
+        # W2-02 声明式注册表：生成头必须与 YAML 逐字节一致；
+        # 动态改坏真实副本见 main() 里的 "DCU_698_REGISTRY" 段。
+        "guard_name": "check_dcu_698_registry.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_dcu_698_registry.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_dcu_698_registry"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_dcu_698_registry"),
+        "arg_flag": "--root",
+        "expect_bad": "DRIFT"
     },
     {
         "guard_name": "check_ci_gate_parity.py",
@@ -807,11 +979,83 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_iems_soc_policy.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_iems_soc_policy.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_iems_soc_policy"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_soc_policy"),
+        "arg_flag": "--root",
+        "expect_bad": "legacy SOC literal"
+    },
+    {
         "guard_name": "check_iems_stdout_line_buffered.py",
         "script": os.path.join(SCRIPTS_DIR, "check_iems_stdout_line_buffered.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_iems_stdout_line_buffer"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_stdout_line_buffer"),
         "arg_flag": "--root"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl"),
+        "arg_flag": "--root",
+        "expect_bad": "SLAVE_ENGINE_WRITE_ACL"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (renamed gate)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_renamed"),
+        "arg_flag": "--root",
+        "expect_bad": "_renamed_gate"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (inline gate with pointer arg)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_inline_ptr"),
+        "arg_flag": "--root",
+        "expect_bad": "_inline_gate"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (static inline gate)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_inline"),
+        "arg_flag": "--root",
+        "expect_bad": "_inline_gate2"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (K&R definition)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_knr"),
+        "arg_flag": "--root",
+        "expect_bad": "_gate_kr"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (K&R indented declaration)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_knr_indent"),
+        "arg_flag": "--root",
+        "expect_bad": "_gate_kr_i"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (K&R attribute line)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_knr_attr"),
+        "arg_flag": "--root",
+        "expect_bad": "_gate_kr_attr"
+    },
+    {
+        "guard_name": "check_slave_engine_no_write_acl.py (K&R multi-line header)",
+        "script": os.path.join(SCRIPTS_DIR, "check_slave_engine_no_write_acl.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_slave_engine_no_write_acl"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_slave_engine_no_write_acl_knr_multiline"),
+        "arg_flag": "--root",
+        "expect_bad": "_kr_gate"
     },
     {
         "guard_name": "check_iems_control_slave.py (hex literal)",
@@ -826,7 +1070,7 @@ TEST_MATRIX = [
         "good_target": os.path.join(FIXTURES_DIR, "good_iems_command_egress"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_command_egress"),
         "arg_flag": "--root",
-        "expect_bad": "FAIL edge_api_write_tag_ex adapters/rest_api/src/new_endpoint.c:2"
+        "expect_bad": "FAIL edge_api_write_tag_ex infra/uds_rpc/src/new_endpoint.c:2"
     },
     {
         "guard_name": "check_acceptance_wrapper_signals.py",
@@ -836,11 +1080,52 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
-        "guard_name": "check_doc_references.py",
+        "guard_name": "check_doc_references.py (missing path)",
         "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
         "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references"),
-        "arg_flag": "--root"
+        "arg_flag": "--root",
+        "expect_bad": "文件不存在"
+    },
+    {
+        "guard_name": "check_doc_references.py (missing symbol in ADR)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_symbol"),
+        "arg_flag": "--root",
+        "expect_bad": "符号不存在"
+    },
+    {
+        "guard_name": "check_doc_references.py (missing path in ENDSTATE)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_endstate"),
+        "arg_flag": "--root",
+        "expect_bad": "文件不存在"
+    },
+    {
+        "guard_name": "check_doc_references.py (missing path in app-platform)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_app_platform"),
+        "arg_flag": "--root",
+        "expect_bad": "文件不存在"
+    },
+    {
+        "guard_name": "check_no_edge_io_tombstones.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_edge_io_tombstones.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_edge_io_tombstones"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_edge_io_tombstones"),
+        "arg_flag": "--root",
+        "expect_bad": "tombstone file is back"
+    },
+    {
+        "guard_name": "check_no_edge_io_tombstones.py (absolute path)",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_edge_io_tombstones.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_edge_io_tombstones"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_edge_io_workspaces_path"),
+        "arg_flag": "--root",
+        "expect_bad": "absolute /workspaces/ path"
     },
     {
         "guard_name": "config_inventory.py (missing file)",
@@ -1035,6 +1320,14 @@ TEST_MATRIX = [
         "expect_bad": "cfg/app.json:2 key=password"
     },
     {
+        "guard_name": "check_plaintext_secrets.py (pem private key)",
+        "script": os.path.join(SCRIPTS_DIR, "check_plaintext_secrets.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_plaintext_secrets"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_plaintext_secret_pem"),
+        "arg_flag": "--root",
+        "expect_bad": "keys/leaked_private.pem:1"
+    },
+    {
         "guard_name": "check_plaintext_secrets.py (yaml plaintext)",
         "script": os.path.join(SCRIPTS_DIR, "check_plaintext_secrets.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_plaintext_secrets"),
@@ -1065,6 +1358,112 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_plaintext_secret_stale_allowlist"),
         "arg_flag": "--root",
         "expect_bad": "STALE_ALLOWLIST cfg/clean.json"
+    },
+    {
+        "guard_name": "check_no_removed_products.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_removed_products.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_no_removed_products"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_no_removed_products"),
+        "arg_flag": "--root",
+        "expect_bad": "REMOVED_PRODUCT_REINTRODUCED"
+    },
+    {
+        "guard_name": "check_management_plane.py (C TCP listener)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_tcp"),
+        "arg_flag": "--root",
+        "expect_bad": "MANAGEMENT_PLANE_TCP_LISTENER"
+    },
+    {
+        "guard_name": "check_management_plane.py (extra go command)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_cmd"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_CMD_NOT_CONSOLIDATED"
+    },
+    {
+        "guard_name": "check_management_plane.py (Go SHM)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_shm"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_SHM_REFERENCE"
+    },
+    {
+        "guard_name": "check_management_plane.py (macro alias)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_macro"),
+        "arg_flag": "--root",
+        "expect_bad": "MANAGEMENT_PLANE_TCP_LISTENER"
+    },
+    {
+        "guard_name": "check_management_plane.py (main package at go/cmd root)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_cmd_root"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_CMD_NOT_CONSOLIDATED"
+    },
+    {
+        "guard_name": "check_management_plane.py (runtime /dev/shm path)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_shm_runtime"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_SHM_REFERENCE"
+    },
+    {
+        "guard_name": "check_management_plane.py (pkg/shm subpackage)",
+        "script": os.path.join(SCRIPTS_DIR, "check_management_plane.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_management_plane"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_management_plane_shm_v2"),
+        "arg_flag": "--root",
+        "expect_bad": "GO_SHM_REFERENCE"
+    },
+    {
+        "guard_name": "check_foundation_purity.py (allowlist)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_purity.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_purity"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_purity_slave_plane"),
+        "arg_flag": "--root",
+        "expect_bad": "FOUNDATION_IMPURITY"
+    },
+    {
+        "guard_name": "check_foundation_purity.py (business repo port)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_purity.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_purity"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_purity_repo_port"),
+        "arg_flag": "--root",
+        "expect_bad": "dcu_repo_port.h"
+    },
+    {
+        "guard_name": "check_port_bindings.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_port_bindings.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_port_bindings"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_port_bindings"),
+        "arg_flag": "--root",
+        "expect_bad": "business port in a non-consumer surface"
+    },
+    {
+        "guard_name": "check_foundation_purity.py (no top-level include)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_purity.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_purity"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_top_level_include"),
+        "arg_flag": "--root",
+        "expect_bad": "TOP_LEVEL_INCLUDE"
+    },
+    {
+        # P0 #16 / D-60 SDK generation: a manual edit to the generated C header
+        # (here the ABI version) must fail the byte-for-byte regeneration.
+        "guard_name": "check_sdk_wit.py (tampered header)",
+        "script": os.path.join(SCRIPTS_DIR, "check_sdk_wit.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_sdk_wit"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_sdk_wit"),
+        "arg_flag": "--root",
+        "expect_bad": "not the WIT-derived bytes"
     }
 ]
 
@@ -1223,7 +1622,7 @@ def check_live_ledgers(matrix=None):
         "boundary_ledger_under_test", "check_component_boundary.py"
     )
 
-    plane_matrix = set()
+    plane_module_matrix = set()
     for entry in matrix["allowed_component_edges"]:
         if "plane_isolation" not in entry.get("sources", []):
             continue
@@ -1232,14 +1631,16 @@ def check_live_ledgers(matrix=None):
                 f"❌ [ARCH_LEDGER] plane entry {entry['from_component']} -> "
                 f"{entry['to_component']} lost its include kind"
             )
-        plane_matrix.add(
-            (
-                entry.get("from_layer"),
-                entry.get("from_component"),
-                entry.get("to_layer"),
-                entry.get("to_component"),
-            )
+        key = (
+            entry.get("from_layer"),
+            entry.get("from_component"),
+            entry.get("to_layer"),
+            entry.get("to_component"),
         )
+        # MODULE_ALLOWED is a module-only fallback; composition edges that
+        # target adapters are declared in the matrix and enforced by the guard.
+        if entry.get("to_layer") == "modules":
+            plane_module_matrix.add(key)
     for entry in matrix["allowed_layer_edges"]:
         if entry.get("from_layer") == "modules" and entry.get("to_layer") == "adapters":
             failures.append(
@@ -1269,11 +1670,11 @@ def check_live_ledgers(matrix=None):
         for module, owners in plane.MODULE_ALLOWED.items()
         for owner in owners
     }
-    if plane_fallback != plane_matrix:
+    if plane_fallback != plane_module_matrix:
         failures.append(
             "❌ [ARCH_LEDGER] check_plane_isolation.MODULE_ALLOWED differs from the "
             f"matrix plane entries: fallback={sorted(plane_fallback)} "
-            f"matrix={sorted(plane_matrix)}"
+            f"matrix={sorted(plane_module_matrix)}"
         )
 
     components = {}
@@ -1302,14 +1703,293 @@ def check_live_ledgers(matrix=None):
         return failures
     print(
         "  ✅ [ARCH_LEDGER] fallbacks match the matrix "
-        f"({len(plane_matrix)} plane pairs, "
+        f"({len(plane_module_matrix)} module plane pairs, "
         f"{len(components)} components, {len(files)} file rules)"
     )
     return []
 
 
-def run_cmd(cmd):
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+LIVE_CHECK_SCRIPTS = [
+    "check_plane_isolation.py",
+    "check_protocol_id_isolation.py",
+    "check_public_uv_boundary.py",
+    "check_datahub_shadow_boundary.py",
+    "check_architecture_graph.py",
+    "check_app_isolation.py",
+    "check_caller_allocated_storage.py",
+    "check_point_store_purity.py",
+    "check_dependencies.py",
+    "check_exemptions.py",
+    "check_aggregate_boundary.py",
+    "check_composition_root.py",
+    "check_open_closed_plugins.py",
+    "check_single_responsibility.py",
+    "check_no_dynamic_memory.py",
+    "check_stack_usage.py",
+    "check_component_boundary.py",
+    "check_product_build_graph.py",
+    "check_no_removed_products.py",
+    "check_component_metadata.py",
+    "check_public_structs.py",
+    "check_resource_discipline.py",
+    "check_composition_root_budget.py",
+    "check_baseline_caps.py",
+    "check_sdk_wit.py",
+    "check_net_buf_alloc_timeout.py",
+    "check_script_permissions.py",
+    "check_test_registration.py",
+    "check_app_host_no_exec.py",
+    "check_stage_registry.py",
+    "check_app_abi_surface.py",
+    "check_crypto_boundary.py",
+    "check_strncpy_bounds.py",
+    "check_ftell_checked.py",
+    "check_alloc_null.py",
+    "check_sanitizer_perf_gates.py",
+    "check_app_export_dispatch.py",
+    "check_sdk_signature.py",
+    "check_protocol_selection.py",
+    "check_privileged_test_runs.py",
+    "check_dcu_698_catalog.py",
+    "check_dcu_698_registry.py",
+    "check_iems_point_mapping.py",
+    "check_backward_compat.py",
+    "check_iems_control_slave.py",
+    "check_iems_command_egress.py",
+    "check_iems_stdout_line_buffered.py",
+    "check_slave_engine_no_write_acl.py",
+    "check_iems_strategy_classification.py",
+    "check_acceptance_wrapper_signals.py",
+    "check_sbom_artifacts.py",
+    "check_python_lock.py",
+    "check_doc_references.py",
+    "check_head_tree_completeness.py",
+    "check_no_edge_io_tombstones.py",
+    "check_guard_path_independence.py",
+    "check_management_plane.py",
+    "check_foundation_purity.py",
+    "check_port_bindings.py",
+    "check_ci_gate_parity.py",
+    "check_formal_isolation.py",
+    "check_plaintext_secrets.py",
+    "check_sbom.py",
+    "check_test_io_eintr.py",
+    "check_iems_soc_policy.py",
+]
+
+LIVE_CHECK_EXEMPTIONS = {
+    "check_acceptance_tasks.py": "root is the acceptance dir, not the repo root",
+    "check_build_warnings.py": "requires --log <compiler build log>",
+    "check_product_symbol_isolation.py": "requires --build <dir>",
+    "check_sbom_links.py": "requires --linked-libs <file>",
+    "config_inventory.py": "migration tooling; root is the migration input tree, exercised via fixtures",
+    "config_schema.py": "migration tooling; root is the migration input tree, exercised via fixtures",
+    "convert_config.py": "migration tooling; root is the migration input tree, exercised via fixtures",
+}
+
+# A live guard that reads no first-party file is proving nothing. These scripts
+# gate data, workflows, docs or an external tool instead of scanning source, so
+# a zero source scan is expected and recorded here rather than left implicit.
+SCAN_SURFACE_EXEMPTIONS = {
+    "check_baseline_caps.py": "reads ci/baseline caps, not source",
+    "check_ci_gate_parity.py": "compares CI workflow files",
+    "check_dcu_698_catalog.py": "delegates the doc comparison to scripts/extract_dcu_698_catalog.py",
+    "check_dcu_698_registry.py": "delegates schema verification to the external hx compiler",
+    "check_dependencies.py": "reads the dependency manifest named by --file",
+    "check_exemptions.py": "reads the exemption ledger named by --file",
+    "check_head_tree_completeness.py": "inspects the git tree, not source files",
+    "check_iems_strategy_classification.py": "compares docs/design/strategy-classification.{md,tsv}",
+    "check_no_removed_products.py": "reads the product manifest and CI workflow",
+    "check_privileged_test_runs.py": "reads .github/workflows",
+    "check_python_lock.py": "reads requirements.txt and requirements.lock",
+    "check_sanitizer_perf_gates.py": "reads a sanitizer build log and CMake flags",
+    "check_sbom.py": "reads third-party manifests and SBOM policy",
+    "check_sbom_artifacts.py": "reads build artifacts listed in the SBOM manifest",
+    "check_script_permissions.py": "checks file modes of scripts and workflows",
+}
+
+# Runs a guard under an audit hook and records every path it opens or lists.
+# The guard keeps its own argv and __main__ semantics; only the entry point
+# moves, so a zero-file run cannot hide behind the wrapper.
+SCAN_TRACE_BOOTSTRAP = r'''
+import json
+import os
+import runpy
+import sys
+
+_trace_path = os.environ["EDGE_GUARD_SCAN_TRACE"]
+_seen = set()
+
+
+def _record(event, args):
+    if event not in ("open", "os.listdir", "os.scandir") or not args:
+        return
+    try:
+        path = os.fspath(args[0])
+    except TypeError:
+        return
+    if isinstance(path, bytes):
+        path = path.decode("utf-8", "surrogateescape")
+    absolute = os.path.abspath(path)
+    if absolute != _trace_path:
+        _seen.add(absolute)
+
+
+sys.addaudithook(_record)
+_script = sys.argv[1]
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(os.path.abspath(_script)))
+_code = 0
+try:
+    runpy.run_path(_script, run_name="__main__")
+except SystemExit as exc:
+    if isinstance(exc.code, int):
+        _code = exc.code
+    elif exc.code is not None:
+        sys.stderr.write(str(exc.code) + "\n")
+        _code = 1
+finally:
+    with open(_trace_path, "w", encoding="utf-8") as handle:
+        json.dump(sorted(_seen), handle)
+sys.exit(_code)
+'''
+
+
+def first_party_scan_roots():
+    """The six layers plus the other first-party source trees guards legitimately scan."""
+    if SCRIPTS_DIR not in sys.path:
+        sys.path.insert(0, SCRIPTS_DIR)
+    from c_source_scan import SIX_LAYER_ROOTS
+
+    return SIX_LAYER_ROOTS + (
+        "sdk", "go", "acceptance", "tests", "examples", "fuzz", "formal", "contracts",
+    )
+
+
+def read_scan_trace(path):
+    if not os.path.exists(path):
+        return set()
+    with open(path, encoding="utf-8") as handle:
+        return set(json.load(handle))
+
+
+def first_party_scan_count(scanned, repo_root):
+    prefixes = tuple(
+        os.path.join(repo_root, root) + os.sep for root in first_party_scan_roots()
+    )
+    return len({path for path in scanned if path.startswith(prefixes)})
+
+
+def check_live_scan_surface(scanned_by_script, exemptions=None, repo_root=REPO_ROOT):
+    """Reject a live guard whose real tree scan reads zero first-party files."""
+    exemptions = SCAN_SURFACE_EXEMPTIONS if exemptions is None else exemptions
+    if not scanned_by_script:
+        return ["[SCAN_SURFACE] no live guard scan traces were collected"]
+    failures = []
+    checked = 0
+    for script_name in sorted(scanned_by_script):
+        if script_name in exemptions:
+            continue
+        checked += 1
+        count = first_party_scan_count(scanned_by_script[script_name], repo_root)
+        if count == 0:
+            failures.append(
+                f"❌ [SCAN_SURFACE] {script_name} read no first-party file under the "
+                "six layers, SDK, Go, acceptance or test trees; it would pass "
+                "vacuously. Migrate its scan root or record an explicit exemption."
+            )
+    if not failures:
+        print(
+            f"  ✅ [SCAN_SURFACE] {checked} live guard(s) read first-party files; "
+            f"{len(exemptions)} explicit exemption(s)"
+        )
+    return failures
+
+
+def run_scan_surface_selftest():
+    """Prove the checker rejects a dead pre-six-layer root and accepts a live layer."""
+    dead_source = (
+        "import os\n"
+        "import sys\n"
+        "root = sys.argv[2]\n"
+        "for _dirpath, _dirnames, _filenames in os.walk(os.path.join(root, 'modules')):\n"
+        "    pass\n"
+        "sys.exit(0)\n"
+    )
+    live_source = (
+        "import os\n"
+        "import sys\n"
+        "root = sys.argv[2]\n"
+        "for dirpath, _dirnames, filenames in os.walk(os.path.join(root, 'components')):\n"
+        "    for name in filenames:\n"
+        "        if name.endswith('.c'):\n"
+        "            open(os.path.join(dirpath, name), encoding='utf-8').read()\n"
+        "sys.exit(0)\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="guard-scan-meta-") as tmp:
+        bootstrap = os.path.join(tmp, "bootstrap.py")
+        with open(bootstrap, "w", encoding="utf-8") as handle:
+            handle.write(SCAN_TRACE_BOOTSTRAP)
+        fixture = os.path.join(tmp, "fixture")
+        os.makedirs(os.path.join(fixture, "components", "demo", "src"))
+        with open(
+            os.path.join(fixture, "components", "demo", "src", "demo.c"),
+            "w", encoding="utf-8",
+        ) as handle:
+            handle.write("int demo(void) { return 0; }\n")
+        traces = {}
+        for label, source in (("dead", dead_source), ("live", live_source)):
+            script = os.path.join(tmp, f"{label}_root_guard.py")
+            with open(script, "w", encoding="utf-8") as handle:
+                handle.write(source)
+            trace_path = os.path.join(tmp, f"{label}.json")
+            rc, out, err = run_cmd(
+                [sys.executable, bootstrap, script, "--root", fixture],
+                env=dict(os.environ, EDGE_GUARD_SCAN_TRACE=trace_path),
+            )
+            if rc != 0:
+                print(
+                    f"❌ [SCAN_SURFACE_META] synthetic {label} guard failed to run:\n"
+                    f"{out}{err}"
+                )
+                return 1
+            traces[f"{label}_root_guard.py"] = read_scan_trace(trace_path)
+
+        dead_failures = check_live_scan_surface(
+            {"dead_root_guard.py": traces["dead_root_guard.py"]}, {}, fixture
+        )
+        if not dead_failures:
+            print("❌ [SCAN_SURFACE_META] a dead modules/ scan root was accepted")
+            return 1
+        live_failures = check_live_scan_surface(
+            {"live_root_guard.py": traces["live_root_guard.py"]}, {}, fixture
+        )
+        if live_failures:
+            for message in live_failures:
+                print(message)
+            print("❌ [SCAN_SURFACE_META] a live components/ scan root was rejected")
+            return 1
+    print("  ✅ [SCAN_SURFACE_META] dead pre-six-layer root rejected; live six-layer scan accepted")
+    return 0
+
+
+def check_live_check_coverage(matrix, live_scripts, exemptions):
+    """Every TEST_MATRIX guard must also run against the live tree or be explicitly exempt."""
+    failures = []
+    names = {os.path.basename(entry["script"]) for entry in matrix}
+    for name in sorted(names):
+        if name in live_scripts or name in exemptions:
+            continue
+        failures.append(
+            f"{name} is in TEST_MATRIX but not in LIVE_CHECK_SCRIPTS; "
+            "add it to the live list or record an explicit exemption"
+        )
+    return failures
+
+
+def run_cmd(cmd, env=None):
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, env=env)
     return proc.returncode, proc.stdout, proc.stderr
 
 def main():
@@ -1376,6 +2056,95 @@ def main():
                 failures.append(msg)
 
     failures.extend(run_mutation_probes())
+
+    print("\n" + "=" * 80)
+    print("🧱 [UV_BOUNDARY] strict zero ledger and foundation nm symbol proof")
+    print("=" * 80)
+    uv_guard = os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py")
+    uv_good_root = os.path.join(FIXTURES_DIR, "good_public_uv_boundary")
+    uv_spec = importlib.util.spec_from_file_location("uv_boundary_under_test", uv_guard)
+    uv_module = importlib.util.module_from_spec(uv_spec)
+    uv_spec.loader.exec_module(uv_module)
+
+    with tempfile.TemporaryDirectory(prefix="uv-boundary-") as tmp:
+        # A re-pinned entry in the retired ledger must fail, even when the tree is clean.
+        strict_root = os.path.join(tmp, "strict-root")
+        os.makedirs(os.path.join(strict_root, "foundation", "include"))
+        with open(os.path.join(strict_root, "foundation", "include", "clean.h"),
+                  "w", encoding="utf-8") as handle:
+            handle.write("#ifndef CLEAN_H\n#define CLEAN_H\nint clean_value(void);\n#endif\n")
+        os.makedirs(os.path.join(strict_root, "ci", "baseline"))
+        with open(os.path.join(strict_root, "ci", "baseline",
+                               "check_public_uv_boundary.txt"), "w", encoding="utf-8") as handle:
+            handle.write("foundation/CMakeLists.txt|zlog::zlog|1\n")
+        total_tests += 1
+        rc, out, err = run_cmd([sys.executable, uv_guard, "--root", strict_root])
+        if rc != 0 and "strict zero-baseline" in (out + err):
+            print("  ✅ [PASS] check_public_uv_boundary.py rejects a re-pinned ledger entry")
+            passed_tests += 1
+        else:
+            msg = ("❌ [REFUTATION_FAIL] check_public_uv_boundary.py accepted a "
+                   f"re-pinned strict-zero ledger entry:\n{out}{err}")
+            print(msg)
+            failures.append(msg)
+
+        if not (shutil.which("cc") and shutil.which("ar") and shutil.which("nm")):
+            print("  ⚪ [SKIP] cc/ar/nm unavailable; foundation nm fixtures not built")
+        else:
+            good_source = "int fixture_good(void); int fixture_good(void) { return 0; }\n"
+            bad_uv_source = ("extern void uv_async_send(void *handle);\n"
+                             "void fixture_bad_uv(void *handle) { uv_async_send(handle); }\n")
+            bad_zlog_source = ("extern int zlog_init(const char *path);\n"
+                               "int fixture_bad_zlog(const char *path) { return zlog_init(path); }\n")
+
+            def build_foundation_tree(tag, overrides):
+                build = os.path.join(tmp, "build-" + tag)
+                for lib in uv_module.FOUNDATION_ARCHIVES:
+                    source = overrides.get(lib, good_source)
+                    stem = os.path.join(tmp, f"{tag}-{lib}")
+                    src = stem + ".c"
+                    obj = stem + ".o"
+                    with open(src, "w", encoding="utf-8") as handle:
+                        handle.write(source)
+                    rc_cc, out_cc, err_cc = run_cmd(["cc", "-c", "-o", obj, src])
+                    if rc_cc != 0:
+                        raise RuntimeError(f"fixture compile failed: {out_cc}{err_cc}")
+                    os.makedirs(os.path.join(build, "foundation"), exist_ok=True)
+                    rc_ar, out_ar, err_ar = run_cmd(
+                        ["ar", "rcs", os.path.join(build, "foundation", lib), obj])
+                    if rc_ar != 0:
+                        raise RuntimeError(f"fixture archive failed: {out_ar}{err_ar}")
+                return build
+
+            good_build = build_foundation_tree("good", {})
+            total_tests += 1
+            rc, out, err = run_cmd([sys.executable, uv_guard, "--root", uv_good_root,
+                                    "--build", good_build])
+            if rc == 0 and "nm-clean" in (out + err):
+                print("  ✅ [PASS] check_public_uv_boundary.py --build accepts clean archives")
+                passed_tests += 1
+            else:
+                msg = (f"❌ [FAIL] check_public_uv_boundary.py --build rejected clean "
+                       f"archives:\n{out}{err}")
+                print(msg)
+                failures.append(msg)
+
+            for tag, lib, source, symbol in (
+                ("bad-uv", "libedge_foundation.a", bad_uv_source, "uv_async_send"),
+                ("bad-zlog", "libedge_log.a", bad_zlog_source, "zlog_init"),
+            ):
+                bad_build = build_foundation_tree(tag, {lib: source})
+                total_tests += 1
+                rc, out, err = run_cmd([sys.executable, uv_guard, "--root", uv_good_root,
+                                        "--build", bad_build])
+                if rc != 0 and symbol in (out + err):
+                    print(f"  ✅ [PASS] check_public_uv_boundary.py --build rejects {symbol}")
+                    passed_tests += 1
+                else:
+                    msg = (f"❌ [REFUTATION_FAIL] check_public_uv_boundary.py --build did not "
+                           f"reject undefined {symbol} in {lib}:\n{out}{err}")
+                    print(msg)
+                    failures.append(msg)
 
     print("\n" + "=" * 80)
     print("🧾 [LEDGER_DECOY] A layer-decoy plane entry cannot buy a false clean ledger")
@@ -1706,6 +2475,78 @@ def main():
         print(msg)
         failures.append(msg)
 
+    # W2-02 声明式注册表：真实 YAML 与三个生成头复制后改坏任意一处，必须变红。
+    print("\n" + "=" * 80)
+    print("📜 [DCU_698_REGISTRY] Testing the declarative registry drift guard on a real copy")
+    print("=" * 80)
+    registry_guard = os.path.join(SCRIPTS_DIR, "check_dcu_698_registry.py")
+    registry_files = (
+        "targets/dcu/mappings/dcu_698_registry.yaml",
+        "targets/dcu/generated/dcu_698_acl_gen.h",
+        "targets/dcu/generated/dcu_698_counts_gen.h",
+        "targets/dcu/generated/dcu_698_objects_gen.h",
+    )
+    with tempfile.TemporaryDirectory(prefix="dcu698-registry-") as tmp:
+        for rel in registry_files:
+            dst = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(REPO_ROOT, rel), dst)
+        def registry_run():
+            rc, out, err = run_cmd([sys.executable, registry_guard, "--root", tmp])
+            return rc, out + err
+        def registry_reset(rel):
+            shutil.copyfile(os.path.join(REPO_ROOT, rel), os.path.join(tmp, rel))
+        def registry_mutate(rel, old, new):
+            path = os.path.join(tmp, rel)
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            if text.count(old) != 1:
+                return False
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text.replace(old, new, 1))
+            return True
+        def registry_expect(label, rel, old, new, marker):
+            nonlocal total_tests, passed_tests
+            total_tests += 1
+            if not registry_mutate(rel, old, new):
+                msg = (f"❌ [FIXTURE] check_dcu_698_registry.py: {label} anchor "
+                       f"changed shape; the corruption no longer applies")
+                print(msg)
+                failures.append(msg)
+                return
+            rc, out = registry_run()
+            registry_reset(rel)
+            if rc != 0 and marker in out:
+                print(f"  ✅ [PASS] check_dcu_698_registry.py ({label} rejected)")
+                passed_tests += 1
+            elif rc == 0:
+                msg = f"❌ [REFUTATION_FAIL] check_dcu_698_registry.py accepted {label}"
+                print(msg)
+                failures.append(msg)
+            else:
+                msg = (f"❌ [REGRESSION] check_dcu_698_registry.py rejected {label} "
+                       f"without {marker!r}:\n{out}")
+                print(msg)
+                failures.append(msg)
+        total_tests += 1
+        rc, out = registry_run()
+        if rc == 0:
+            print("  ✅ [PASS] check_dcu_698_registry.py (unmodified copy accepted)")
+            passed_tests += 1
+        else:
+            msg = (f"❌ [FAIL] check_dcu_698_registry.py rejected an unmodified "
+                   f"copy:\n{out}")
+            print(msg)
+            failures.append(msg)
+        registry_expect("generated counts drift",
+                        "targets/dcu/generated/dcu_698_counts_gen.h",
+                        "#define DCU_698_OBJECT_ROWS                (514u)",
+                        "#define DCU_698_OBJECT_ROWS                (513u)", "DRIFT")
+        registry_expect("generated ACL drift",
+                        "targets/dcu/generated/dcu_698_acl_gen.h",
+                        "k_dcu_698_acl_objects[150]", "k_dcu_698_acl_objects[149]", "DRIFT")
+        registry_expect("YAML OI drift", "targets/dcu/mappings/dcu_698_registry.yaml",
+                        "oi: 0x0010", "oi: 0x0011", "ERROR")
     # ---- Coverage floor gate: good info passes, low info fails ---------------
     print("\n" + "=" * 80)
     print("📈 [COVERAGE_GATE] Testing coverage floor sensitivity")
@@ -1732,6 +2573,119 @@ def main():
             msg = f"❌ [FAIL] check_coverage.py misjudged {label} fixture (rc={rc}):\n{out}\n{err}"
             print(msg)
             failures.append(msg)
+
+    # ---- Backward compatibility: good fixture passes, bad fixture fails ------
+    print("\n" + "=" * 80)
+    print("🧬 [BACKWARD_COMPAT] Testing the single-root/frozen-contract guard")
+    print("=" * 80)
+    compat_guard = os.path.join(SCRIPTS_DIR, "check_backward_compat.py")
+    for label, fixture, expect_rc in (("good", "good_backward_compat", 0),
+                                      ("bad", "bad_backward_compat", 1)):
+        total_tests += 1
+        rc, out, err = run_cmd([
+            sys.executable, compat_guard, "--root", os.path.join(FIXTURES_DIR, fixture),
+        ])
+        if (expect_rc == 0 and rc == 0) or (expect_rc != 0 and rc != 0):
+            print(f"  ✅ [PASS] check_backward_compat.py ({label} fixture, rc={rc})")
+            passed_tests += 1
+        else:
+            msg = (f"❌ [FAIL] check_backward_compat.py misjudged {label} "
+                   f"fixture (rc={rc}):\n{out}\n{err}")
+            print(msg)
+            failures.append(msg)
+
+    # W2-07 IEMS 点表单源：YAML/生成头/三张产品表任意一处改坏必须变红。
+    print("\n" + "=" * 80)
+    print("📜 [IEMS_POINT_MAPPING] Testing the single-source point-map guard on a real copy")
+    print("=" * 80)
+    pointmap_guard = os.path.join(SCRIPTS_DIR, "check_iems_point_mapping.py")
+    pointmap_files = (
+        "targets/iems/mappings/iems_modbus_mapping.yaml",
+        "targets/iems/generated/iems_modbus_mapping_gen.h",
+        "targets/iems/app/points/iems_point_model.c",
+        "targets/iems/app/iems_driver_adapter.c",
+        "targets/iems/mappings/iems_product_profile.c",
+    )
+    with tempfile.TemporaryDirectory(prefix="iems-pointmap-") as tmp:
+        for rel in pointmap_files:
+            dst = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(REPO_ROOT, rel), dst)
+        def pointmap_run():
+            rc, out, err = run_cmd([sys.executable, pointmap_guard, "--root", tmp])
+            return rc, out + err
+        def pointmap_reset(rel):
+            shutil.copyfile(os.path.join(REPO_ROOT, rel), os.path.join(tmp, rel))
+        def pointmap_expect(label, rel, old, new, marker):
+            nonlocal total_tests, passed_tests
+            total_tests += 1
+            path = os.path.join(tmp, rel)
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            if text.count(old) != 1:
+                msg = (f"❌ [FIXTURE] check_iems_point_mapping.py: {label} anchor "
+                       f"changed shape; the corruption no longer applies")
+                print(msg)
+                failures.append(msg)
+                return
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text.replace(old, new, 1))
+            rc, out = pointmap_run()
+            pointmap_reset(rel)
+            if rc == 0:
+                msg = f"❌ [REFUTATION_FAIL] check_iems_point_mapping.py accepted {label}"
+                print(msg)
+                failures.append(msg)
+            elif marker not in out:
+                msg = (f"❌ [REGRESSION] check_iems_point_mapping.py rejected {label} "
+                       f"without {marker!r}:\n{out}")
+                print(msg)
+                failures.append(msg)
+            else:
+                print(f"  ✅ [MUTATION] {label}: deletion silences {marker} (rc={rc})")
+                passed_tests += 1
+        pointmap_expect("YAML name drift",
+                        "targets/iems/mappings/iems_modbus_mapping.yaml",
+                        "name: VOLTAGE_PHASE_A", "name: VOLTAGE_PHASE_Z", "DRIFT")
+        pointmap_expect("generated header drift",
+                        "targets/iems/generated/iems_modbus_mapping_gen.h",
+                        ", 1001u, 1u,", ", 1002u, 1u,", "DRIFT")
+        pointmap_expect("point model dense drift",
+                        "targets/iems/app/points/iems_point_model.c",
+                        '.name = "VOLTAGE_PHASE_A", .tag_id = 1001, .dense_idx = 0',
+                        '.name = "VOLTAGE_PHASE_A", .tag_id = 1001, .dense_idx = 1', "XCHECK")
+        pointmap_expect("tag metadata name drift",
+                        "targets/iems/app/iems_driver_adapter.c",
+                        '.id = 1001, .name = "VOLTAGE_PHASE_A"',
+                        '.id = 1001, .name = "VOLTAGE_PHASE_Z"', "XCHECK")
+        pointmap_expect("product profile tag translation drift",
+                        "targets/iems/mappings/iems_product_profile.c",
+                        "*tag_id = 1001u;", "*tag_id = 9999u;", "XCHECK")
+        total_tests += 1
+        rc, out = pointmap_run()
+        if rc == 0:
+            print("  ✅ [PASS] check_iems_point_mapping.py (unmodified copy accepted)")
+            passed_tests += 1
+        else:
+            msg = (f"❌ [FAIL] check_iems_point_mapping.py rejected an unmodified "
+                   f"copy:\n{out}")
+            print(msg)
+            failures.append(msg)
+
+    # ---- Scaffold: every extension template passes the guards ---------------
+    print("\n" + "=" * 80)
+    print("🧰 [SCAFFOLD] Testing the one-command secondary-dev scaffold")
+    print("=" * 80)
+    scaffold = os.path.join(REPO_ROOT, "tools", "scaffold.py")
+    total_tests += 1
+    rc, out, err = run_cmd([sys.executable, scaffold, "--selftest"])
+    if rc == 0:
+        print("  ✅ [PASS] tools/scaffold.py --selftest")
+        passed_tests += 1
+    else:
+        msg = f"❌ [FAIL] tools/scaffold.py --selftest (rc={rc}):\n{out}\n{err}"
+        print(msg)
+        failures.append(msg)
 
     # ---- fanalyzer scope: vendored/generated diagnostics are not ours --------
     print("\n" + "=" * 80)
@@ -1830,6 +2784,61 @@ def main():
                 print(msg)
                 failures.append(msg)
 
+    print("\n" + "=" * 80)
+    print("🧱 [ARCH_BUILD_LINK] Testing the arch runner's stray-build guard")
+    print("=" * 80)
+    total_tests += 1
+    rc, out, err = run_cmd([os.path.join(SCRIPTS_DIR, "run_arch_gates.sh"), "--selftest"])
+    if rc == 0 and "stray build dir and symlink rejected" in (out + err):
+        print("  ✅ [PASS] run_arch_gates.sh (clean tree linked; stray build dir/symlink rejected)")
+        passed_tests += 1
+    else:
+        msg = ("❌ [REFUTATION_FAIL] run_arch_gates.sh stray-build selftest failed:\n"
+               f"{out}{err}")
+        print(msg)
+        failures.append(msg)
+
+    print("\n" + "=" * 80)
+    print("🔐 [FORMAL_OUT_DIR] Testing the required formal output directory")
+    print("=" * 80)
+    no_env = {key: value for key, value in os.environ.items() if key != "FORMAL_OUT_DIR"}
+    for script_name, extra in (
+        ("check_formal.sh", ["--owner", "__guard_selftest__"]),
+        ("check_formal_negative.sh", []),
+    ):
+        total_tests += 1
+        rc, out, err = run_cmd(
+            [os.path.join(SCRIPTS_DIR, script_name), *extra], env=no_env)
+        if rc != 0 and "FORMAL_OUT_DIR is required" in (out + err):
+            print(f"  ✅ [PASS] {script_name} rejects a missing FORMAL_OUT_DIR")
+            passed_tests += 1
+        else:
+            msg = (f"❌ [REFUTATION_FAIL] {script_name} ran without FORMAL_OUT_DIR:\n"
+                   f"{out}{err}")
+            print(msg)
+            failures.append(msg)
+
+    with tempfile.TemporaryDirectory(prefix="formal-out-") as tmp:
+        build_before = os.path.exists(os.path.join(REPO_ROOT, "build"))
+        total_tests += 1
+        rc, out, err = run_cmd(
+            [os.path.join(SCRIPTS_DIR, "check_formal.sh"), "--owner", "__guard_selftest__"],
+            env=dict(os.environ, FORMAL_OUT_DIR=tmp),
+        )
+        combined = out + err
+        build_after = os.path.exists(os.path.join(REPO_ROOT, "build"))
+        if (rc != 0 and "no manifest rows" in combined
+                and "FORMAL_OUT_DIR is required" not in combined
+                and build_after == build_before):
+            print("  ✅ [PASS] check_formal.sh accepts an explicit FORMAL_OUT_DIR "
+                  "and does not create a repo build dir")
+            passed_tests += 1
+        else:
+            msg = ("❌ [REFUTATION_FAIL] check_formal.sh did not accept an explicit "
+                   f"FORMAL_OUT_DIR or touched the repo build dir:\n{combined}")
+            print(msg)
+            failures.append(msg)
+
     print("=" * 80)
     print(f"📊 Refutation Test Results: {passed_tests}/{total_tests} passed (100% sensitivity)")
     print("=" * 80)
@@ -1874,61 +2883,55 @@ def main():
     # Every guard is exercised against the live tree, including the two that used to be
     # fixture-only (`no_dynamic_memory`, `stack_usage`) - that omission is what let the
     # live violations in #410 hide (#411).
-    for script_name in [
-        "check_plane_isolation.py",
-        "check_protocol_id_isolation.py",
-        "check_architecture_graph.py",
-        "check_app_isolation.py",
-        "check_caller_allocated_storage.py",
-        "check_dependencies.py",
-        "check_exemptions.py",
-        "check_aggregate_boundary.py",
-        "check_composition_root.py",
-        "check_open_closed_plugins.py",
-        "check_single_responsibility.py",
-        "check_no_dynamic_memory.py",
-        "check_stack_usage.py",
-        "check_component_boundary.py",
-        "check_product_build_graph.py",
-        "check_component_metadata.py",
-        "check_public_structs.py",
-        "check_resource_discipline.py",
-        "check_composition_root_budget.py",
-        "check_baseline_caps.py",
-        "check_sdk_wit.py",
-        "check_net_buf_alloc_timeout.py",
-        "check_script_permissions.py",
-        "check_test_registration.py",
-        "check_app_host_no_exec.py",
-        "check_stage_registry.py",
-        "check_app_abi_surface.py",
-        "check_crypto_boundary.py",
-        "check_strncpy_bounds.py",
-        "check_ftell_checked.py",
-        "check_alloc_null.py",
-        "check_sanitizer_perf_gates.py",
-        "check_app_export_dispatch.py",
-        "check_sdk_signature.py",
-        "check_protocol_selection.py",
-        "check_privileged_test_runs.py",
-        "check_dcu_698_catalog.py",
-        "check_iems_control_slave.py",
-        "check_iems_command_egress.py",
-        "check_iems_stdout_line_buffered.py",
-        "check_iems_strategy_classification.py",
-        "check_acceptance_wrapper_signals.py",
-        "check_doc_references.py",
-        "check_guard_path_independence.py",
-    ]:
-        script_path = os.path.join(SCRIPTS_DIR, script_name)
-        flag = "--file" if "dependencies" in script_name or "exemptions" in script_name else "--root"
-        target = os.path.join(REPO_ROOT, "ci", f"{script_name.replace('check_', '').replace('.py', '')}.json") if flag == "--file" else REPO_ROOT
-        rc, out, err = run_cmd([sys.executable, script_path, flag, target])
-        if rc != 0:
-            print(f"❌ [LIVE_CHECK_FAIL] {script_name} reported violations on repository:\n{out}")
+    # check_sbom_links.py is intentionally absent: it needs a post-build linked-libs
+    # list (--linked-libs); a bare --root run would only pass by accident.
+    # Each guard runs through SCAN_TRACE_BOOTSTRAP so the meta-check below can prove
+    # it actually opened first-party files instead of scanning a dead root.
+    guard_scans = {}
+    with tempfile.TemporaryDirectory(prefix="guard-scan-") as scan_tmp:
+        bootstrap = os.path.join(scan_tmp, "scan_bootstrap.py")
+        with open(bootstrap, "w", encoding="utf-8") as handle:
+            handle.write(SCAN_TRACE_BOOTSTRAP)
+        for script_name in LIVE_CHECK_SCRIPTS:
+            script_path = os.path.join(SCRIPTS_DIR, script_name)
+            flag = "--file" if "dependencies" in script_name or "exemptions" in script_name else "--root"
+            target = os.path.join(REPO_ROOT, "ci", f"{script_name.replace('check_', '').replace('.py', '')}.json") if flag == "--file" else REPO_ROOT
+            trace_path = os.path.join(scan_tmp, script_name + ".json")
+            rc, out, err = run_cmd(
+                [sys.executable, bootstrap, script_path, flag, target],
+                env=dict(os.environ, EDGE_GUARD_SCAN_TRACE=trace_path),
+            )
+            if rc != 0:
+                print(f"❌ [LIVE_CHECK_FAIL] {script_name} reported violations on repository:\n{out}")
+                return 1
+            else:
+                print(f"  ✅ [LIVE_PASS] {script_name}")
+            guard_scans[script_name] = read_scan_trace(trace_path)
+
+        scan_failures = check_live_scan_surface(guard_scans)
+        if scan_failures:
+            for message in scan_failures:
+                print(message)
             return 1
-        else:
-            print(f"  ✅ [LIVE_PASS] {script_name}")
+        if run_scan_surface_selftest() != 0:
+            return 1
+
+    # Meta-check: a guard that only replays fixtures is not a gate. Prove the
+    # checker rejects an omitted live entry, then enforce it on the real matrix.
+    probe_matrix = [{"script": os.path.join(SCRIPTS_DIR, "check_plane_isolation.py")}]
+    if not check_live_check_coverage(probe_matrix, set(), {}):
+        print("❌ [LIVE_COVERAGE_META] omitted live guard was not detected")
+        return 1
+    print("  ✅ [LIVE_COVERAGE_META] omitted live guard is rejected")
+    coverage_failures = check_live_check_coverage(
+        TEST_MATRIX, set(LIVE_CHECK_SCRIPTS), LIVE_CHECK_EXEMPTIONS
+    )
+    if coverage_failures:
+        for message in coverage_failures:
+            print(f"❌ [LIVE_COVERAGE_META] {message}")
+        return 1
+    matrix_names = {os.path.basename(entry["script"]) for entry in TEST_MATRIX}
+    print(f"  ✅ [LIVE_COVERAGE_META] all {len(matrix_names)} matrix guard(s) are live or explicitly exempt")
 
     # A gate that carries its own in-memory negative cases must replay them in
     # CI too, or a regressed gate passes the live table and nobody notices.
@@ -1955,6 +2958,43 @@ def main():
               f"rejected its own negative cases:\n{out}{err}")
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_iems_command_egress.py --selftest")
+
+    # Build-dependent guard: live mode needs --build, so it runs from
+    # run_arch_gates.sh; its in-memory negative cases replay here.
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(SCRIPTS_DIR, "check_global_state_placement.py"),
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] check_global_state_placement.py "
+              f"rejected its own negative cases:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] check_global_state_placement.py --selftest")
+
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(SCRIPTS_DIR, "check_head_tree_completeness.py"),
+        "--root", REPO_ROOT,
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] check_head_tree_completeness.py "
+              f"rejected its own negative cases:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] check_head_tree_completeness.py --selftest")
+
+    for selftest_script in ("check_binary_hardening.py", "check_systemd_units.py"):
+        rc, out, err = run_cmd([
+            sys.executable,
+            os.path.join(SCRIPTS_DIR, selftest_script),
+            "--selftest",
+        ])
+        if rc != 0:
+            print(f"❌ [LIVE_SELFTEST_FAIL] {selftest_script} rejected its own fixtures:\n"
+                  f"{out}{err}")
+            return 1
+        print(f"  ✅ [LIVE_SELFTEST_PASS] {selftest_script} --selftest")
 
     # AGENTS.md 点名的脚本必须存在：文档指向不存在的守卫时，规则等于没写。
     ledger_failures = check_live_ledgers()

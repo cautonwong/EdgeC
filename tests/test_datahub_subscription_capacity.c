@@ -33,13 +33,13 @@ static int publish(datahub_t *hub, uint32_t tag) {
     msg.device_id = 0;
     msg.type = PIPEMSG_TYPE_SCALAR;
     msg.payload.val.f = (double)tag;
-    return datahub_write_shadow(hub, &msg);
+    return datahub_publish(hub, &msg);
 }
 
 static void init_hub(datahub_t *hub, const char *prefix) {
     char name[64];
     snprintf(name, sizeof(name), "%s_%d", prefix, (int)getpid());
-    assert_int_equal(datahub_init(hub, NULL, name, 64, 1024, NULL, 0, NULL, NULL, NULL), 0);
+    assert_int_equal(datahub_init(hub, NULL, name, 64, NULL, 0, NULL), 0);
 }
 
 /* 按 tag 顺序注册，返回成功数；失败的下标记录负返回码，便于断言首个失败点。 */
@@ -63,7 +63,7 @@ static void test_subscription_capacity_is_64_per_hub(void **state) {
     char name[64];
     snprintf(name, sizeof(name), "test_sub_capacity_%d", (int)getpid());
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, NULL, name, 64, 1024, NULL, 0, NULL, NULL, NULL), 0);
+    assert_int_equal(datahub_init(&hub, NULL, name, 64, NULL, 0, NULL), 0);
 
     cb_ctx_t ctx[DATAHUB_MAX_SUBSCRIBERS];
     memset(ctx, 0, sizeof(ctx));
@@ -97,7 +97,7 @@ static void test_two_apps_share_the_same_64_slots(void **state) {
     char name[64];
     snprintf(name, sizeof(name), "test_sub_two_apps_%d", (int)getpid());
     datahub_t hub;
-    assert_int_equal(datahub_init(&hub, NULL, name, 64, 1024, NULL, 0, NULL, NULL, NULL), 0);
+    assert_int_equal(datahub_init(&hub, NULL, name, 64, NULL, 0, NULL), 0);
 
     cb_ctx_t app_a[40];
     cb_ctx_t app_b[40];

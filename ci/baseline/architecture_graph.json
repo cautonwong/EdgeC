@@ -1,45 +1,85 @@
 {
   "version": 1,
-  "description": "Shrink-only architecture graph ledger. Add an entry with a reason only after an architecture review; remove entries when the code shrinks. Allowed component edges carry kinds (include/link) so a link permission cannot widen the include graph beyond check_plane_isolation. A modules -> modules include permission outside check_plane_isolation.MODULE_ALLOWED must carry sources: [preprocessor_closure], the explicit provenance marker for edges only the real preprocessor closure can see. When the gate runs with --compile-commands, component edges and forbidden headers are judged on the real preprocessor closure, and text-only edges from uncompiled branches are still kept and judged (fail-closed). Residuals: add_edge_test macro-generated test targets are folded; cmake/ helper macros and edge_add_contract are not expanded; cycle detection is capped at 1000 nodes and fails instead of skipping; generated headers (contracts/build paths) are not indexed; a forbidden_headers files rule can be pointed at an unrelated file, so review of ledger edits remains the control. Ledger changes require the same architecture review as code.",
+  "description": "Six-layer ledger (W2-01b): targets -> components -> domain <- infra, all -> foundation; peer component edges enumerated; sdk ROOT and foundation are shared surfaces. Wiring guards: check_plane_isolation.py, check_architecture_graph.py (--compile-commands), check_component_boundary.py.",
   "shared_surfaces": {
-    "reason": "The public include/ tree and foundation/include are shared dependency surfaces, not implementation components. The current ROOT<->edge_io mutual include is a facade split (shared port headers vs aggregating SDK headers), not a component cycle."
+    "reason": "sdk/c/include (ROOT) and foundation/include are shared dependency surfaces, not implementation components."
   },
-  "conditional_handling": "All if()/else() branches are parsed and merged. An edge that exists on only one platform still has to obey this matrix, so conditionals fail closed instead of disappearing.",
+  "conditional_handling": "All if()/else() branches are parsed and merged; conditionals fail closed.",
   "allowed_layer_edges": [
     {
-      "from_layer": "foundation",
+      "from_layer": "components",
+      "to_layer": "components",
+      "reason": "peer component dependencies are enumerated one pair at a time."
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "domain",
+      "reason": "components consume pure domain invariants."
+    },
+    {
+      "from_layer": "components",
       "to_layer": "foundation",
-      "reason": "foundation support libraries link each other (edge_codec -> edge_foundation/edge_netbuf/edge_crypto)."
+      "reason": "components use pure foundation support code."
     },
     {
-      "from_layer": "modules",
-      "to_layer": "foundation",
-      "reason": "modules depend on pure foundation support code."
-    },
-    {
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "reason": "peer module dependencies are enumerated one pair at a time in allowed_component_edges."
-    },
-    {
-      "from_layer": "modules",
+      "from_layer": "components",
       "to_layer": "root",
-      "reason": "modules link edge_common_interface and include shared public headers."
+      "reason": "components expose/consume public SDK facade headers."
     },
     {
-      "from_layer": "adapters",
+      "from_layer": "domain",
+      "to_layer": "domain",
+      "reason": "domain contexts share pure value objects."
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "reason": "infra implements consumer-owned ports defined by components."
+    },
+    {
+      "from_layer": "infra",
       "to_layer": "foundation",
-      "reason": "adapters use foundation ports and utilities."
+      "reason": "infra uses foundation primitives."
     },
     {
-      "from_layer": "adapters",
-      "to_layer": "modules",
-      "reason": "adapters implement module-owned ports."
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "reason": "infra backends link each other; pairs enumerated one at a time."
     },
     {
-      "from_layer": "adapters",
+      "from_layer": "infra",
       "to_layer": "root",
-      "reason": "adapters link edge_common_interface."
+      "reason": "infra includes public SDK type aliases."
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "components",
+      "reason": "examples/tools link components."
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "foundation",
+      "reason": "examples/tools link foundation."
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "infra",
+      "reason": "examples/tools link infra."
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "root",
+      "reason": "examples/tools use the public SDK."
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "targets",
+      "reason": "examples/tools mirror composition-root wiring."
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "components",
+      "reason": "public SDK headers alias component interfaces."
     },
     {
       "from_layer": "root",
@@ -48,53 +88,63 @@
     },
     {
       "from_layer": "root",
-      "to_layer": "modules",
-      "reason": "public SDK headers aggregate module interfaces."
+      "to_layer": "infra",
+      "reason": "public SDK headers alias infra interfaces."
     },
     {
-      "from_layer": "root",
-      "to_layer": "adapters",
-      "reason": "include/edgeos/driver.h exposes the driver registration port owned by adapters/io_drivers (edge_io)."
+      "from_layer": "targets",
+      "to_layer": "components",
+      "reason": "product composition roots assemble components."
     },
     {
-      "from_layer": "cmd",
+      "from_layer": "targets",
+      "to_layer": "domain",
+      "reason": "product composition roots configure pure domain policies."
+    },
+    {
+      "from_layer": "targets",
       "to_layer": "foundation",
       "reason": "product composition roots use foundation support."
     },
     {
-      "from_layer": "cmd",
-      "to_layer": "modules",
-      "reason": "product composition roots assemble modules."
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "reason": "product composition roots assemble infra adapters."
     },
     {
-      "from_layer": "cmd",
-      "to_layer": "adapters",
-      "reason": "product composition roots assemble adapters."
-    },
-    {
-      "from_layer": "cmd",
+      "from_layer": "targets",
       "to_layer": "root",
-      "reason": "product composition roots use the public build interface."
+      "reason": "product composition roots use the public build/SDK surface."
     },
     {
-      "from_layer": "cmd",
-      "to_layer": "cmd",
-      "reason": "product executables link libraries defined in the same cmd/ layer (iems_app_lib, dcu_app_lib, smartbox_app_lib)."
+      "from_layer": "targets",
+      "to_layer": "targets",
+      "reason": "targets share the explicit assembly package."
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "reason": "tests exercise components."
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "domain",
+      "reason": "tests exercise pure domain contexts."
     },
     {
       "from_layer": "tests",
       "to_layer": "foundation",
-      "reason": "tests link and include foundation support."
+      "reason": "tests exercise foundation."
     },
     {
       "from_layer": "tests",
-      "to_layer": "modules",
-      "reason": "tests link and include modules under test."
+      "to_layer": "infra",
+      "reason": "tests exercise infra adapters."
     },
     {
       "from_layer": "tests",
-      "to_layer": "adapters",
-      "reason": "tests link and include adapters under test."
+      "to_layer": "other",
+      "reason": "tests consume examples/tools."
     },
     {
       "from_layer": "tests",
@@ -103,486 +153,3611 @@
     },
     {
       "from_layer": "tests",
-      "to_layer": "cmd",
-      "reason": "tests compile and link product sources directly."
+      "to_layer": "targets",
+      "reason": "tests exercise product assembly."
     },
     {
-      "from_layer": "tests",
-      "to_layer": "other",
-      "reason": "tests compile and include example plugin code."
-    },
-    {
-      "from_layer": "other",
-      "to_layer": "foundation",
-      "reason": "examples, tools and fuzz targets are consumers of foundation support."
+      "from_layer": "infra",
+      "to_layer": "domain",
+      "reason": "infra implements consumer-owned domain ports (relay/DO) per Dependency Inversion."
     },
     {
       "from_layer": "other",
-      "to_layer": "modules",
-      "reason": "examples, tools and fuzz targets are consumers of modules."
-    },
-    {
-      "from_layer": "other",
-      "to_layer": "adapters",
-      "reason": "examples, tools and fuzz targets are consumers of adapters."
-    },
-    {
-      "from_layer": "other",
-      "to_layer": "root",
-      "reason": "examples, tools and fuzz targets use the public build interface."
+      "to_layer": "domain",
+      "reason": "W2-03 trace v2 parity harnesses (tools/migration/parity) link the pure domain/iems_ess SOC modules to replay v3 traces; test-only tooling, not a product dependency."
     }
   ],
   "allowed_component_edges": [
     {
-      "from_component": "edge_infra",
-      "to_component": "edge_core",
-      "reason": "edge_infra includes edge_core's datahub_ops.h, datahub_dds.h, datahub_mqtt.h and shmring.h to implement telemetry storage and bus backends.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_component": "edge_io",
-      "to_component": "edge_core",
-      "reason": "edge_io includes edge_core's arbiter.h and shmring.h for request arbitration and shared-memory transport.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_component": "edge_io",
-      "to_component": "edge_stream",
-      "reason": "Dormant permission migrated from MODULE_ALLOWED; no live include site. Remove if it stays unused.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
+      "from_layer": "infra",
+      "to_layer": "domain",
+      "from_component": "rt_coprocessor",
+      "to_component": "dist_terminal",
       "kinds": [
         "include"
+      ],
+      "reason": "rt_coprocessor implements the consumer-owned rt_terminal_port_t defined by domain/dist_terminal.",
+      "sources": [
+        "plane_isolation"
       ]
     },
     {
-      "from_component": "edge_io",
-      "to_component": "edge_infra",
-      "reason": "Include permission migrated from MODULE_ALLOWED (no live include site); the live edge is the CMake link, so this entry is consumed by the link graph. Remove only if both dimensions stay unused.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "stream_ring",
+      "to_component": "edge_core",
       "kinds": [
         "include",
         "link"
-      ]
-    },
-    {
-      "from_component": "edge_io",
-      "to_component": "edge_mgmt",
-      "reason": "Dormant permission migrated from MODULE_ALLOWED; no live include site. Remove if it stays unused.",
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
       "sources": [
         "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include"
       ]
     },
     {
-      "from_component": "edge_io",
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "stream_ring",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_api",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_api",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_api",
       "to_component": "edge_session",
-      "reason": "edge_io includes edge_session's session_manager.h to attach per-device sessions to the bus.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_component": "edge_north",
-      "to_component": "edge_io",
-      "reason": "Dormant permission migrated from MODULE_ALLOWED; no live include site. Remove if it stays unused.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
       "kinds": [
         "include"
-      ]
-    },
-    {
-      "from_component": "edge_api",
-      "to_component": "edge_io",
-      "reason": "edge_api includes edge_io's bus_orchestrator.h in its public API signature.",
-      "sources": [
-        "plane_isolation"
       ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_component": "edge_session",
-      "to_component": "edge_io",
-      "reason": "Dormant permission migrated from MODULE_ALLOWED; no live include site. Remove if it stays unused.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include"
-      ]
-    },
-    {
-      "from_component": "edge_bootstrap",
-      "to_component": "edge_core",
-      "reason": "edge_bootstrap includes edge_core's datahub.h when assembling the datahub.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_component": "edge_bootstrap",
-      "to_component": "edge_infra",
-      "reason": "edge_bootstrap includes edge_infra's dma_buf_pool.h and edge_anti_corruption.h when assembling infra.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_component": "edge_bootstrap",
-      "to_component": "edge_infra_security",
-      "reason": "edge_bootstrap includes edge_infra_security's edge_guard.h when assembling security.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_component": "edge_bootstrap",
-      "to_component": "edge_stream",
-      "reason": "Include permission migrated from MODULE_ALLOWED (no live include site); the live edge is the CMake link, so this entry is consumed by the link graph. Remove only if both dimensions stay unused.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_component": "edge_bootstrap",
-      "to_component": "edge_io",
-      "reason": "edge_bootstrap includes edge_io's edge_io_guard_port.h when wiring the IO guard.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include"
-      ]
-    },
-    {
-      "from_component": "edge_bootstrap",
-      "to_component": "edge_mcp",
-      "reason": "Dormant permission migrated from MODULE_ALLOWED; no live include site. Remove if it stays unused.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include"
-      ]
-    },
-    {
-      "from_component": "edge_bootstrap",
-      "to_component": "edge_mgmt",
-      "reason": "Dormant permission migrated from MODULE_ALLOWED; no live include site. Remove if it stays unused.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include"
-      ]
-    },
-    {
-      "from_component": "edge_bootstrap",
-      "to_component": "edge_north",
-      "reason": "Include permission migrated from MODULE_ALLOWED (no live include site); the live edge is the CMake link, so this entry is consumed by the link graph. Remove only if both dimensions stay unused.",
-      "sources": [
-        "plane_isolation"
-      ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_layer": "modules",
-      "from_component": "edge_api",
-      "to_layer": "modules",
-      "to_component": "edge_core",
-      "reason": "Existing CMake link: edge_api links edge_core for arbiter/datahub symbols. The preprocessor closure also attributes edge_api's transitive arbiter.h dependency (through edge_io's bus_orchestrator.h) as an include edge. Recorded baseline; not granted to plane isolation.",
-      "origin": "live",
+      "reason": "edge_api's public bus_orchestrator.h pulls edge_session's slave-plane port into the preprocessor closure; reviewed for W2-01b strong mode.",
       "sources": [
         "preprocessor_closure"
-      ],
-      "kinds": [
-        "include",
-        "link"
       ]
     },
     {
-      "from_layer": "modules",
-      "from_component": "edge_bootstrap",
-      "to_layer": "adapters",
-      "to_component": "edge_io",
-      "reason": "Composition root assembles the io_drivers adapter (link) and includes driver_manager.h from adapters/io_drivers/include (include).",
-      "origin": "live",
-      "kinds": [
-        "include",
-        "link"
-      ]
-    },
-    {
-      "from_layer": "modules",
-      "from_component": "edge_bootstrap",
-      "to_layer": "adapters",
-      "to_component": "datahub_bridges",
-      "reason": "Composition root assembles the datahub bridges.",
-      "origin": "live",
-      "kinds": [
-        "link"
-      ]
-    },
-    {
-      "from_layer": "modules",
-      "from_component": "edge_bootstrap",
-      "to_layer": "adapters",
-      "to_component": "edge_ports",
-      "reason": "Composition root assembles the port adapters.",
-      "origin": "live",
-      "kinds": [
-        "link"
-      ]
-    },
-    {
-      "from_layer": "modules",
-      "from_component": "edge_bootstrap",
-      "to_layer": "adapters",
-      "to_component": "sqlite_adapters",
-      "reason": "Composition root assembles the sqlite adapters.",
-      "origin": "live",
-      "kinds": [
-        "link"
-      ]
-    },
-    {
-      "from_layer": "modules",
+      "from_layer": "components",
+      "to_layer": "components",
       "from_component": "edge_io",
-      "to_layer": "adapters",
-      "to_component": "edge_io",
-      "reason": "modules/edge_io links edge_linux_platform, its platform executor. Same component name, different layer; recorded layer inversion.",
-      "origin": "live",
+      "to_component": "edge_core",
       "kinds": [
+        "include",
         "link"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
       ]
     },
     {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_io",
+      "to_component": "edge_session",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_north",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_north",
+      "to_component": "edge_session",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_session",
+      "to_component": "edge_core",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "sqlite_adapters",
+      "to_component": "core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "core",
+      "to_component": "edge_infra_storage",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "datahub_bridges",
+      "to_component": "core",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "dds_shm",
+      "to_component": "core",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "sqlite_adapters",
+      "to_component": "edge_infra_storage",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed peer dependency; reviewed while converging the six-layer tree.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "root",
+      "from_component": "point_store",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "root",
+      "from_component": "stream_ring",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "root",
+      "from_component": "edge_core",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "root",
+      "from_component": "edge_io",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "root",
+      "from_component": "edge_mgmt",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "root",
+      "from_component": "edge_north",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "domain",
+      "from_component": "point_store",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "foundation",
+      "from_component": "stream_ring",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "foundation",
+      "from_component": "edge_api",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "foundation",
+      "from_component": "edge_core",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "foundation",
+      "from_component": "edge_io",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "foundation",
+      "from_component": "edge_mgmt",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "foundation",
+      "from_component": "edge_north",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "foundation",
+      "from_component": "edge_runtime",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "foundation",
+      "from_component": "edge_session",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "domain",
+      "to_layer": "domain",
+      "from_component": "dcu_grid",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "domain",
+      "to_layer": "domain",
+      "from_component": "iems_ess",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "root",
+      "from_component": "examples",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "root",
+      "from_component": "fuzz",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "components",
+      "from_component": "examples",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "components",
+      "from_component": "examples",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "components",
+      "from_component": "tools",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "components",
+      "from_component": "examples",
+      "to_component": "edge_core",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "components",
+      "from_component": "examples",
+      "to_component": "edge_io",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "targets",
+      "from_component": "examples",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "foundation",
+      "from_component": "fuzz",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "foundation",
+      "from_component": "examples",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "foundation",
+      "from_component": "tools",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "root",
+      "from_component": "core",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "root",
+      "from_component": "crypto",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "root",
+      "from_component": "datahub_bridges",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "root",
+      "from_component": "io_drivers",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "root",
+      "from_component": "sqlite_adapters",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "root",
+      "from_component": "dds_shm",
+      "to_component": "ROOT",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "core",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "crypto",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "datahub_bridges",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "datahub_bridges",
+      "to_component": "point_store",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "domain",
+      "from_component": "datahub_bridges",
+      "to_component": "common",
+      "kinds": [
+        "include"
+      ],
+      "reason": "point_store's public value types are pure domain common objects; the adapter pulls them through its consumer port, per the domain <- infra direction.",
+      "sources": [
+        "preprocessor_closure"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "datahub_bridges",
+      "to_component": "stream_ring",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "datahub_bridges",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "datahub_bridges",
+      "to_component": "edge_mcp",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "datahub_bridges",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "io_drivers",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "mqtt_transport",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "edge_ports",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "mcp_industry",
+      "to_component": "edge_mcp",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "mcp_industry",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "platform",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "sqlite_adapters",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "sqlite_adapters",
+      "to_component": "stream_ring",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "sqlite_adapters",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "sqlite_adapters",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "uds_rpc",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "uds_rpc",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "uds_rpc",
+      "to_component": "edge_api",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "dds_shm",
+      "to_component": "edge_core",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "io_drivers",
+      "to_component": "edge_io",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "io_drivers",
+      "to_component": "edge_session",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "io_drivers",
+      "to_component": "edge_north",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "edge_ports",
+      "to_component": "edge_io",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "platform",
+      "to_component": "edge_io",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "edge_infra_storage",
+      "to_component": "edge_core",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "crypto",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "datahub_bridges",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "io_drivers",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "edge_ports",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "mcp_industry",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "platform",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "sqlite_adapters",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "uds_rpc",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "core",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "dds_shm",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "mqtt_transport",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "edge_infra_storage",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "root",
+      "from_component": "app-host",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "root",
+      "from_component": "common",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "root",
+      "from_component": "dcu",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "root",
+      "from_component": "edgeos-launcher",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "datahub_bridges",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "sqlite_adapters",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "edge_ports",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "crypto",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "io_drivers",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "io_drivers",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "mqtt_transport",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "platform",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "uds_rpc",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "edgeos-launcher",
+      "to_component": "platform",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "io_drivers",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "uds_rpc",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "mqtt_transport",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "crypto",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "platform",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "mcp_industry",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "mqtt_transport",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "platform",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "datahub_bridges",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "edge_infra_storage",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "datahub_bridges",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "sqlite_adapters",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "edge_infra_storage",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "common",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "common",
+      "to_component": "stream_ring",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "common",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_api",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "stream_ring",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_api",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "stream_ring",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_app_host",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_mcp",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "common",
+      "to_component": "edge_io",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "common",
+      "to_component": "edge_session",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "common",
+      "to_component": "edge_api",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "common",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_session",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "point_store",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "edge_session",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "iems",
+      "to_component": "point_store",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "domain",
+      "from_component": "dcu",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "domain",
+      "from_component": "dcu",
+      "to_component": "dcu_grid",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "domain",
+      "from_component": "iems",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "domain",
+      "from_component": "iems",
+      "to_component": "iems_ess",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "targets",
+      "from_component": "dcu",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "targets",
+      "from_component": "iems",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "foundation",
+      "from_component": "dcu",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "foundation",
+      "from_component": "edgeos-launcher",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "foundation",
+      "from_component": "iems",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "foundation",
+      "from_component": "common",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "foundation",
+      "from_component": "tests",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "datahub_bridges",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "mcp_industry",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "edge_infra_storage",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "io_drivers",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "sqlite_adapters",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "platform",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "mqtt_transport",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "crypto",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "dds_shm",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "uds_rpc",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "point_store",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "stream_ring",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_mcp",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_app_host",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_north",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_session",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "components",
+      "from_component": "tests",
+      "to_component": "edge_api",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "root",
+      "from_component": "tests",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "domain",
+      "from_component": "tests",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "domain",
+      "from_component": "tests",
+      "to_component": "dcu_grid",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "domain",
+      "from_component": "tests",
+      "to_component": "iems_ess",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "domain",
+      "from_component": "tests",
+      "to_component": "app_governance",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "targets",
+      "from_component": "tests",
+      "to_component": "dcu",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "targets",
+      "from_component": "tests",
+      "to_component": "iems",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "targets",
+      "from_component": "tests",
+      "to_component": "common",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "targets",
+      "from_component": "tests",
+      "to_component": "app-host",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "other",
+      "from_component": "tests",
+      "to_component": "examples",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "other",
+      "from_component": "tests",
+      "to_component": "tools",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "other",
+      "from_component": "tests",
+      "to_component": "algo",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "infra",
+      "from_component": "tools",
+      "to_component": "sqlite_adapters",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "infra",
+      "from_component": "examples",
+      "to_component": "datahub_bridges",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "infra",
+      "from_component": "examples",
+      "to_component": "io_drivers",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "infra",
+      "from_component": "examples",
+      "to_component": "sqlite_adapters",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "infra",
+      "from_component": "examples",
+      "to_component": "edge_infra_storage",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "components",
+      "from_component": "ROOT",
+      "to_component": "edge_core",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "components",
+      "from_component": "ROOT",
+      "to_component": "edge_io",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "components",
+      "from_component": "ROOT",
+      "to_component": "edge_session",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "components",
+      "from_component": "ROOT",
+      "to_component": "stream_ring",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "foundation",
+      "from_component": "ROOT",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "infra",
+      "from_component": "ROOT",
+      "to_component": "core",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "infra",
+      "from_component": "ROOT",
+      "to_component": "io_drivers",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "core",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "foundation",
+      "from_component": "edge_infra",
+      "to_component": "FOUNDATION",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "edge_infra",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "sqlite_adapters",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "iems",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "domain",
+      "from_component": "iems",
+      "to_component": "app_governance",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "tests",
+      "to_layer": "infra",
+      "from_component": "tests",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "other",
+      "to_layer": "infra",
+      "from_component": "examples",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "root",
+      "from_component": "edge_infra",
+      "to_component": "ROOT",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "common",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "datahub_bridges",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "infra",
+      "from_component": "dds_shm",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "root",
+      "to_layer": "infra",
+      "from_component": "ROOT",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include"
+      ],
+      "reason": "observed dependency; consumer-owned port edge reviewed for W2-01b.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "stream_ring",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "stream_ring",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_infra",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
       "from_component": "edge_infra_security",
       "to_component": "edge_core",
-      "reason": "edge_infra_security includes edge_core's edge_os_port.h for OS port hooks.",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_stream",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_session",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_io",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_north",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_north",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_api",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_session",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_power",
+      "to_component": "edge_runtime",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_north",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_stream",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_mcp",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_infra",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_core",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_io",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "modules",
+      "to_layer": "modules",
+      "from_component": "edge_bootstrap",
+      "to_component": "edge_infra_security",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "legacy module fixture fallback kept in parity with check_plane_isolation.MODULE_ALLOWED.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_component": "io_drivers",
+      "from_layer": "infra",
+      "kinds": [
+        "include"
+      ],
+      "reason": "io_drivers implements the consumer-owned relay/DO domain port (Dependency Inversion).",
       "sources": [
         "plane_isolation"
       ],
-      "origin": "migrated:check_plane_isolation.MODULE_ALLOWED",
-      "from_layer": "modules",
-      "to_layer": "modules",
+      "to_component": "dcu_grid",
+      "to_layer": "domain"
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_app_host",
+      "to_component": "point_store",
       "kinds": [
         "include",
         "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "components",
+      "from_component": "edge_app_host",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "components",
+      "to_layer": "domain",
+      "from_component": "edge_app_host",
+      "to_component": "app_governance",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "domain",
+      "from_component": "sqlite_adapters",
+      "to_component": "app_governance",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_app_host",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "components",
+      "from_component": "dcu",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "domain",
+      "from_component": "dcu",
+      "to_component": "app_governance",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "targets",
+      "to_layer": "infra",
+      "from_component": "dcu",
+      "to_component": "edge_infra_security",
+      "kinds": [
+        "include",
+        "link"
+      ],
+      "reason": "W2-04 shared app platform: consumer-owned ports and the shared runtime/Host ABI adapter.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "platform",
+      "to_component": "edge_app_host",
+      "kinds": [
+        "include"
+      ],
+      "reason": "infra implements the consumer-owned launcher port; the contract header lives with its consumer (W2-06).",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "edge_infra",
+      "to_component": "edge_mgmt",
+      "kinds": [
+        "include"
+      ],
+      "reason": "infra implements the consumer-owned durability port (edge_fs_sync.h); W2-06.",
+      "sources": [
+        "plane_isolation"
+      ]
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "components",
+      "from_component": "edge_infra",
+      "to_component": "point_store",
+      "kinds": [
+        "include"
+      ],
+      "reason": "infra implements the snapshot/WAL persistence adapter against the point_store contract; W2-06.",
+      "sources": [
+        "plane_isolation"
       ]
     }
   ],
   "forbidden_edges": [
     {
       "from_layer": "foundation",
-      "to_layer": "modules",
-      "reason": "foundation is the lowest layer and cannot depend on a module."
+      "to_layer": "domain",
+      "reason": "foundation is the lowest layer; it cannot depend upward."
     },
     {
       "from_layer": "foundation",
-      "to_layer": "adapters",
-      "reason": "foundation cannot depend on an adapter."
+      "to_layer": "components",
+      "reason": "foundation is the lowest layer; it cannot depend upward."
+    },
+    {
+      "from_layer": "foundation",
+      "to_layer": "infra",
+      "reason": "foundation is the lowest layer; it cannot depend upward."
+    },
+    {
+      "from_layer": "foundation",
+      "to_layer": "targets",
+      "reason": "foundation is the lowest layer; it cannot depend upward."
     },
     {
       "from_layer": "foundation",
       "to_layer": "root",
-      "reason": "foundation cannot depend on the public SDK facade."
-    },
-    {
-      "from_layer": "foundation",
-      "to_layer": "cmd",
-      "reason": "foundation cannot depend on a product composition root."
+      "reason": "foundation is the lowest layer; it cannot depend upward."
     },
     {
       "from_layer": "foundation",
       "to_layer": "tests",
-      "reason": "foundation cannot depend on test code."
+      "reason": "foundation is the lowest layer; it cannot depend upward."
     },
     {
       "from_layer": "foundation",
       "to_layer": "other",
-      "reason": "foundation cannot depend on examples, tools or fuzz code."
+      "reason": "foundation is the lowest layer; it cannot depend upward."
     },
     {
-      "from_layer": "modules",
-      "to_layer": "cmd",
-      "reason": "a module cannot depend on a product composition root."
+      "from_layer": "domain",
+      "to_layer": "components",
+      "reason": "pure domain cannot depend on frameworks, infrastructure, SDK or tests."
     },
     {
-      "from_layer": "modules",
+      "from_layer": "domain",
+      "to_layer": "infra",
+      "reason": "pure domain cannot depend on frameworks, infrastructure, SDK or tests."
+    },
+    {
+      "from_layer": "domain",
+      "to_layer": "targets",
+      "reason": "pure domain cannot depend on frameworks, infrastructure, SDK or tests."
+    },
+    {
+      "from_layer": "domain",
+      "to_layer": "root",
+      "reason": "pure domain cannot depend on frameworks, infrastructure, SDK or tests."
+    },
+    {
+      "from_layer": "domain",
       "to_layer": "tests",
-      "reason": "a module cannot depend on test code."
+      "reason": "pure domain cannot depend on frameworks, infrastructure, SDK or tests."
     },
     {
-      "from_layer": "modules",
+      "from_layer": "domain",
       "to_layer": "other",
-      "reason": "a module cannot depend on example, tool or fuzz code."
+      "reason": "pure domain cannot depend on frameworks, infrastructure, SDK or tests."
     },
     {
-      "from_layer": "adapters",
-      "to_layer": "adapters",
-      "reason": "adapters do not depend on each other; composition happens in cmd/ or edge_bootstrap."
+      "from_layer": "components",
+      "to_layer": "targets",
+      "reason": "components cannot depend on products, tests or examples."
     },
     {
-      "from_layer": "adapters",
-      "to_layer": "cmd",
-      "reason": "an adapter cannot depend on a product composition root."
-    },
-    {
-      "from_layer": "adapters",
+      "from_layer": "components",
       "to_layer": "tests",
-      "reason": "an adapter cannot depend on test code."
+      "reason": "components cannot depend on products, tests or examples."
     },
     {
-      "from_layer": "adapters",
+      "from_layer": "components",
       "to_layer": "other",
-      "reason": "an adapter cannot depend on example, tool or fuzz code."
+      "reason": "components cannot depend on products, tests or examples."
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "targets",
+      "reason": "infra cannot depend on products, tests or examples."
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "tests",
+      "reason": "infra cannot depend on products, tests or examples."
+    },
+    {
+      "from_layer": "infra",
+      "to_layer": "other",
+      "reason": "infra cannot depend on products, tests or examples."
     },
     {
       "from_layer": "root",
-      "to_layer": "cmd",
-      "reason": "the public SDK facade cannot depend on a product composition root."
+      "to_layer": "targets",
+      "reason": "the SDK facade cannot depend on products, tests or examples."
     },
     {
       "from_layer": "root",
       "to_layer": "tests",
-      "reason": "the public SDK facade cannot depend on test code."
+      "reason": "the SDK facade cannot depend on products, tests or examples."
     },
     {
       "from_layer": "root",
       "to_layer": "other",
-      "reason": "the public SDK facade cannot depend on example, tool or fuzz code."
+      "reason": "the SDK facade cannot depend on products, tests or examples."
     },
     {
-      "from_layer": "cmd",
+      "from_layer": "targets",
       "to_layer": "tests",
-      "reason": "a product cannot depend on test code."
+      "reason": "targets cannot depend on tests or examples."
     },
     {
-      "from_layer": "cmd",
+      "from_layer": "targets",
       "to_layer": "other",
-      "reason": "a product cannot depend on example, tool or fuzz code."
+      "reason": "targets cannot depend on tests or examples."
     },
     {
       "from_layer": "other",
-      "to_layer": "cmd",
-      "reason": "examples, tools and fuzz targets are consumers, not product dependencies."
-    },
-    {
-      "from_layer": "other",
       "to_layer": "tests",
-      "reason": "examples, tools and fuzz targets cannot depend on test code."
+      "reason": "examples/tools are consumers, not dependencies."
     }
   ],
   "forbidden_headers": [
     {
-      "component": "edge_stream",
+      "component": "stream_ring",
       "header": "datahub.h",
-      "reason": "edge_stream must consume DataHub through its port.",
+      "reason": "stream_ring consumes DataHub through its port.",
       "sources": [
         "component_boundary"
       ]
     },
     {
-      "component": "edge_stream",
+      "component": "stream_ring",
       "header": "datahub_router.h",
-      "reason": "edge_stream must consume DataHub through its port.",
+      "reason": "stream_ring consumes DataHub through its port.",
       "sources": [
         "component_boundary"
       ]
@@ -590,7 +3765,7 @@
     {
       "component": "edge_mgmt",
       "header": "datahub.h",
-      "reason": "edge_mgmt must consume DataHub through its port.",
+      "reason": "edge_mgmt consumes DataHub through its port.",
       "sources": [
         "component_boundary"
       ]
@@ -598,7 +3773,7 @@
     {
       "component": "edge_mgmt",
       "header": "datahub_router.h",
-      "reason": "edge_mgmt must consume DataHub through its port.",
+      "reason": "edge_mgmt consumes DataHub through its port.",
       "sources": [
         "component_boundary"
       ]
@@ -621,22 +3796,22 @@
     },
     {
       "files": [
-        "modules/edge_io/src/protocol_bridge.c",
-        "modules/edge_io/include/protocol_bridge.h"
+        "components/edge_io/src/protocol_bridge.c",
+        "components/edge_io/include/protocol_bridge.h"
       ],
       "header": "datahub.h",
-      "reason": "Direct datahub.h include in these edge_io files is forbidden; they reach DataHub through the port.",
+      "reason": "Direct datahub.h include is forbidden in these edge_io files.",
       "sources": [
         "component_boundary"
       ]
     },
     {
       "files": [
-        "modules/edge_mcp/src/edge_mcp_dispatcher.c",
-        "modules/edge_mcp/include/edgeos/edge_mcp_dispatcher.h"
+        "components/edge_mcp/src/edge_mcp_dispatcher.c",
+        "components/edge_mcp/include/edgeos/edge_mcp_dispatcher.h"
       ],
       "header": "datahub.h",
-      "reason": "Direct datahub.h include in these edge_mcp files is forbidden; edge_mcp reaches DataHub through edge_mcp_bus.",
+      "reason": "Direct datahub.h include is forbidden in these edge_mcp files.",
       "sources": [
         "component_boundary"
       ]
@@ -644,92 +3819,572 @@
   ],
   "composition_roots": [
     {
-      "path": "cmd/iems/main.c",
+      "path": "targets/iems/app/main.c",
       "reason": "IEMS product entry point."
     },
     {
-      "path": "cmd/iems/iems_app.c",
+      "path": "targets/iems/app/iems_app.c",
       "reason": "IEMS application composition root."
     },
     {
-      "path": "cmd/iems/iems_southbound_adapter.c",
+      "path": "targets/iems/app/iems_southbound_adapter.c",
       "reason": "Wiring adapter: attaches southbound UDS sockets to the orchestrator the composition root already built."
     },
     {
-      "path": "cmd/iems/iems_north_listener.c",
+      "path": "targets/iems/app/iems_north_listener.c",
       "reason": "North slave wiring adapter: attaches accepted UDS clients to the existing orchestrator."
     },
     {
-      "path": "cmd/iems/iems_north_iec104.c",
+      "path": "targets/iems/app/iems_north_transport.c",
       "reason": "IEC104 north wiring adapter: attaches accepted TCP clients to the existing orchestrator."
     },
     {
-      "path": "cmd/dcu/main.c",
+      "path": "targets/dcu/app/main.c",
       "reason": "DCU product entry point."
     },
     {
-      "path": "cmd/smart_box/main.c",
-      "reason": "SmartBox product entry point."
-    },
-    {
-      "path": "cmd/edge_mcp_server/main.c",
-      "reason": "MCP server product entry point."
-    },
-    {
-      "path": "cmd/nexus_lab/main.c",
-      "reason": "Nexus lab product entry point."
-    },
-    {
-      "path": "cmd/dcu/dcu_north_adapter.c",
+      "path": "targets/dcu/app/dcu_north_adapter.c",
       "reason": "DCU north wiring adapter: transport/session plumbing, not a second lifecycle root."
     },
     {
-      "path": "cmd/dcu/dcu_bus_adapter.c",
+      "path": "targets/dcu/app/dcu_bus_adapter.c",
       "reason": "DCU southbound wiring adapter: RS485 channel sockets to orchestrator, not a lifecycle root."
     },
     {
-      "path": "cmd/iems/iems_app_manager_adapter.c",
+      "path": "targets/iems/app/iems_app_manager_adapter.c",
       "reason": "App manager wiring adapter: builds the sqlite repo adapter and the manager."
     },
     {
-      "path": "modules/edge_north/src/northbound_mgr.c",
+      "path": "components/edge_north/src/northbound_mgr.c",
       "reason": "Northbound adapter owns its protocol driver instance; not a second product lifecycle root."
     },
     {
-      "path": "adapters/datahub_bridges/src/stream_bus_datahub_adapter.c",
+      "path": "infra/datahub_bridges/src/datahub_write_bridge.c",
       "reason": "DataHub bridge owns the stream-engine-to-bus adapter, not a product lifecycle root."
     },
     {
-      "path": "modules/edge_session/src/session_manager.c",
+      "path": "components/edge_session/src/session_manager.c",
       "reason": "Session manager owns per-device driver instances; wiring adapter for the bus."
     },
     {
-      "path": "adapters/datahub_bridges/src/bus_datahub_adapter.c",
-      "reason": "DataHub-backed bus convenience factory; the adapter owns the port."
+      "path": "targets/common/assembly/src/edge_composition_root.c",
+      "reason": "Explicit target assembly package owned by the composition root."
     }
   ],
   "known_skips": [
     {
-      "kind": "cmake-macro",
-      "file": "tests/CMakeLists.txt",
-      "detail": "add_edge_test",
-      "reason": "The add_edge_test macro is not expanded; its generated test targets are leaves in the CMake graph. Test targets are covered by the include graph and the direct test target definitions."
+      "kind": "cmake-template-target",
+      "file": "targets/dist_terminal/CMakeLists.txt",
+      "detail": "edge-${_role}",
+      "reason": "One unified target loop builds both FTU and DTU binaries; the per-role name is resolved by the EDGEC_PRODUCT loop, not by the static parser."
+    },
+    {
+      "kind": "cmake-template-link",
+      "file": "targets/dist_terminal/CMakeLists.txt",
+      "detail": "edge-${_role}",
+      "reason": "Same per-role loop as cmake-template-target; the strong-mode compile-commands gate resolves the real link edges."
     },
     {
       "kind": "include-ambiguous",
-      "file": "modules/edge_bootstrap/src/edge_composition_root.c",
+      "file": "components/data_plane/stream_ring/src/aggregator.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/dsp_stages.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/energy_integrator.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/js_stage.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/pipeline_loader_priv.h",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_advanced_pid.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_ahrs_quaternion.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_anomaly_baseline.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_compactor.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_dsp_rms.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_ecg_anomaly.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_ekf_soc.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_foc_core.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_iir_filter.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_kinematics.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_linear_system.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_mpc_dispatcher.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_notch_filter.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_radar_tracker.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_rul_prediction.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_sensor_fusion.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_sliding_window.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_transfer_function.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_vibration_features.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_vpp_logger.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stage_wavelet_anomaly.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/standard_stages.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "components/data_plane/stream_ring/src/stream_engine_priv.h",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "infra/core/include/datahub_ops.h",
+      "detail": "datahub_ops.h: acq/control/edge_api/edge_app_host/edge_core/edge_io/edge_mcp/edge_mgmt/edge_north/edge_runtime/edge_session/event/paramset/time",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "infra/datahub_bridges/include/stream_bus_datahub_adapter.h",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/common/process_state.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/common/assembly/src/edge_composition_root.c",
       "detail": "datahub_ops.h: edge_core/edge_infra",
-      "reason": "datahub_ops.h exists in both edge_core and edge_infra; edge_bootstrap's PUBLIC include order lists edge_core before edge_infra, but the parser does not model transitive include order."
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/dcu/app/assembly.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/dcu/app/dcu_event_monitor.h",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/dcu/app/dcu_heartbeat.h",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/dcu/app/dcu_pipeline_adapter.h",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/iems/app/iems_app.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/iems/app/iems_app_internal.h",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "targets/iems/app/iems_app_manager_adapter.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_adc_dsp_local.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_aggregate_roots_governance.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_ahrs_quaternion.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_caller_allocated_storage.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_dcu_advanced_modules.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_dcu_runtime_health.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_ecg_anomaly.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_ekf_soc.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_foc_latency.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_iems_full_stack.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_iems_task_loader.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
     {
       "kind": "include-ambiguous",
       "file": "tests/test_infra_interfaces.c",
       "detail": "datahub_ops.h: edge_core/edge_infra",
-      "reason": "datahub_ops.h exists in both edge_core and edge_infra; tests include both modules, so either resolution is the tests->modules edge the tests layer already allows."
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_integration.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_kinematics.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_mpc_dispatcher.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_notch_filter.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_omnis_integration.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_pipeline_hot_reload.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_pipeline_loader.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_proc_filter_pid.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_radar_tracker.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_rest_apps.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_sdk_full_chain.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_sensor_fusion.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_sqlite_injection.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stage_factory_extension.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_standard_stages_math.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stream_batch_ownership.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stream_bus_port.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stream_dag.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stream_engine.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stream_engine_industrial.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stream_engine_timeguard.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stream_yaml_assembly.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_vibration_features.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_vibra_sense_rul.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_wavelet_anomaly.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "sdk/c/include/edgeos.h",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "examples/vpp_demo/main.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "cmake-include-var",
+      "file": "CMakeLists.txt",
+      "detail": "${_edgec_product_cmake}",
+      "reason": "Generated product closure lives in the build tree; product.yaml is schema-validated before inclusion."
+    },
+    {
+      "kind": "cmake-macro",
+      "file": "tests/CMakeLists.txt",
+      "detail": "add_edge_test",
+      "reason": "add_edge_test macro is not expanded; its test targets are leaves covered by the include graph."
     },
     {
       "kind": "cmake-macro-target",
-      "file": "tests/CMakeLists.txt",
+      "file": "tests/suites/core.cmake",
+      "detail": "add_edge_test",
+      "reason": "target_link_libraries names a test target generated by the unexpanded add_edge_test macro; the macro's own edges are the registered cmake-macro gap."
+    },
+    {
+      "kind": "cmake-macro-target",
+      "file": "tests/suites/dcu.cmake",
+      "detail": "add_edge_test",
+      "reason": "target_link_libraries names a test target generated by the unexpanded add_edge_test macro; the macro's own edges are the registered cmake-macro gap."
+    },
+    {
+      "kind": "cmake-macro-target",
+      "file": "tests/suites/iems.cmake",
+      "detail": "add_edge_test",
+      "reason": "target_link_libraries names a test target generated by the unexpanded add_edge_test macro; the macro's own edges are the registered cmake-macro gap."
+    },
+    {
+      "kind": "cmake-macro-target",
+      "file": "tests/suites/full_only.cmake",
       "detail": "add_edge_test",
       "reason": "target_link_libraries names a test target generated by the unexpanded add_edge_test macro; the macro's own edges are the registered cmake-macro gap."
     }

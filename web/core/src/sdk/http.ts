@@ -76,11 +76,16 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       code: payload?.code ?? `http_${response.status}`,
       message: payload?.message ?? response.statusText ?? '请求失败',
       details: payload?.details,
-      requestId: payload?.requestId ?? requestId,
+      requestId: payload?.request_id ?? payload?.requestId ?? requestId,
     };
     throw new ApiRequestError(response.status, error);
   }
 
+  // Canonical success envelope: {"data": ..., "request_id": "..."}. Callers
+  // see the payload, not the transport wrapper.
+  if (payload && typeof payload === 'object' && 'data' in payload && 'request_id' in payload) {
+    return payload.data as T;
+  }
   return payload as T;
 }
 

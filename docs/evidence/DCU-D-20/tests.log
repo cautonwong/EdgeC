@@ -1,0 +1,889 @@
+Test project /tmp/dcu-D20-acl/build
+        Start 116: test_driver_iec104
+        Start  94: test_iems_reactive_stub_app
+        Start 428: test_iems_north_iec104
+        Start 382: test_ci_architecture_guards
+  1/442 Test #382: test_ci_architecture_guards ..........   Passed   22.79 sec
+        Start  88: test_app_host_server
+  2/442 Test #428: test_iems_north_iec104 ...............   Passed   27.19 sec
+        Start  16: test_dcu_integration
+  3/442 Test  #88: test_app_host_server .................   Passed   12.49 sec
+        Start 251: test_northbound_downlink_e2e
+  4/442 Test  #16: test_dcu_integration .................   Passed   10.01 sec
+        Start 229: test_snf_delivery_confirm
+  5/442 Test #251: test_northbound_downlink_e2e .........   Passed    9.14 sec
+        Start 249: test_mqtt_subscribe
+  6/442 Test #229: test_snf_delivery_confirm ............   Passed    8.41 sec
+        Start  59: test_passthrough
+  7/442 Test  #94: test_iems_reactive_stub_app ..........   Passed   47.86 sec
+        Start 253: test_northbound_ipc_dispatch
+  8/442 Test #116: test_driver_iec104 ...................   Passed   52.23 sec
+        Start 226: test_northbound_snf_online
+  9/442 Test #249: test_mqtt_subscribe ..................   Passed    8.45 sec
+        Start 227: test_northbound_wall_ts
+ 10/442 Test  #59: test_passthrough .....................   Passed    7.90 sec
+        Start 191: test_iems_app_teardown
+ 11/442 Test #253: test_northbound_ipc_dispatch .........   Passed    7.63 sec
+        Start  85: test_web_server_path
+ 12/442 Test #191: test_iems_app_teardown ...............   Passed    4.46 sec
+        Start  28: test_dcu_runtime_health_concurrent
+ 13/442 Test #226: test_northbound_snf_online ...........   Passed    6.50 sec
+        Start 383: test_config_convert
+ 14/442 Test #227: test_northbound_wall_ts ..............   Passed    6.04 sec
+        Start 209: test_dcu_scale_benchmark
+ 15/442 Test  #85: test_web_server_path .................   Passed    4.08 sec
+        Start  93: test_iems_app_runtime
+ 16/442 Test #209: test_dcu_scale_benchmark .............   Passed    4.11 sec
+        Start 422: test_storage_powercut_resilience
+ 17/442 Test  #93: test_iems_app_runtime ................   Passed    3.45 sec
+        Start 432: test_iems_modbus_rtu_uart_pty
+ 18/442 Test  #28: test_dcu_runtime_health_concurrent ...   Passed    5.26 sec
+        Start  86: test_web_server_limits
+ 19/442 Test #383: test_config_convert ..................   Passed    5.16 sec
+        Start  91: test_iems_app_host_ports
+ 20/442 Test #432: test_iems_modbus_rtu_uart_pty ........   Passed    2.06 sec
+        Start 112: test_driver_dlt698
+ 21/442 Test  #86: test_web_server_limits ...............   Passed    2.04 sec
+        Start 109: test_master_link_lifecycle
+ 22/442 Test  #91: test_iems_app_host_ports .............   Passed    1.79 sec
+        Start  27: test_dcu_runtime_health
+ 23/442 Test #422: test_storage_powercut_resilience .....   Passed    3.31 sec
+        Start 127: test_rest_boundaries
+ 24/442 Test  #27: test_dcu_runtime_health ..............   Passed    0.96 sec
+        Start 140: test_sqlite_injection
+ 25/442 Test #109: test_master_link_lifecycle ...........   Passed    1.62 sec
+        Start 434: test_iems_tcp_link
+ 26/442 Test #127: test_rest_boundaries .................   Passed    1.11 sec
+        Start 230: test_snf_restart
+ 27/442 Test #434: test_iems_tcp_link ...................   Passed    0.73 sec
+        Start 190: test_iems_app_observe_app
+ 28/442 Test #140: test_sqlite_injection ................   Passed    1.08 sec
+        Start  89: test_oom_injection
+ 29/442 Test #230: test_snf_restart .....................   Passed    0.72 sec
+        Start  65: test_edge_app_mgr
+ 30/442 Test #190: test_iems_app_observe_app ............   Passed    0.74 sec
+        Start  64: test_sqlite_migration
+ 31/442 Test  #89: test_oom_injection ...................   Passed    0.66 sec
+        Start 254: test_northbound_event_driven
+ 32/442 Test  #65: test_edge_app_mgr ....................   Passed    0.64 sec
+        Start 250: test_northbound_downlink
+ 33/442 Test #254: test_northbound_event_driven .........   Passed    0.52 sec
+        Start 124: test_io_http
+ 34/442 Test  #64: test_sqlite_migration ................   Passed    0.56 sec
+        Start 299: test_iems_config_loader
+ 35/442 Test #250: test_northbound_downlink .............   Passed    0.51 sec
+        Start  30: test_dcu_698_archive
+ 36/442 Test #124: test_io_http .........................   Passed    0.48 sec
+        Start 417: test_dcu_mutex_marathon
+ 37/442 Test #299: test_iems_config_loader ..............   Passed    0.48 sec
+        Start   7: test_arbiter
+ 38/442 Test  #30: test_dcu_698_archive .................   Passed    0.41 sec
+        Start 338: test_dds_cli_diagnostics
+ 39/442 Test #417: test_dcu_mutex_marathon ..............   Passed    0.45 sec
+        Start  78: test_alarm_history_archive
+ 40/442 Test   #7: test_arbiter .........................   Passed    0.45 sec
+        Start  92: test_app_host_process
+ 41/442 Test #338: test_dds_cli_diagnostics .............   Passed    0.21 sec
+        Start  84: test_rest_uds
+ 42/442 Test  #78: test_alarm_history_archive ...........   Passed    0.35 sec
+        Start  53: test_datahub
+ 43/442 Test #112: test_driver_dlt698 ...................   Passed    5.11 sec
+        Start 256: test_iems_full_stack
+ 44/442 Test  #92: test_app_host_process ................   Passed    0.36 sec
+        Start  79: test_alarm_history_migration
+ 45/442 Test  #84: test_rest_uds ........................   Passed    0.36 sec
+        Start 108: test_io_executor
+ 46/442 Test  #79: test_alarm_history_migration .........   Passed    0.22 sec
+        Start  43: test_dcu_698_scheme_mgmt
+ 47/442 Test #256: test_iems_full_stack .................   Passed    0.31 sec
+        Start 125: test_rest_apps
+ 48/442 Test  #53: test_datahub .........................   Passed    0.33 sec
+        Start  41: test_dcu_698_tasks
+ 49/442 Test #108: test_io_executor .....................   Passed    0.32 sec
+        Start 225: test_northbound_restart
+ 50/442 Test  #43: test_dcu_698_scheme_mgmt .............   Passed    0.31 sec
+        Start 310: test_iems_alarm_startup
+ 51/442 Test  #41: test_dcu_698_tasks ...................   Passed    0.24 sec
+        Start 255: test_northbound_lifecycle
+ 52/442 Test #225: test_northbound_restart ..............   Passed    0.20 sec
+        Start  42: test_dcu_698_schemes
+ 53/442 Test #125: test_rest_apps .......................   Passed    0.35 sec
+        Start 228: test_snf_resilience
+ 54/442 Test #255: test_northbound_lifecycle ............   Passed    0.19 sec
+        Start 137: test_wasm_scheduler
+ 55/442 Test #310: test_iems_alarm_startup ..............   Passed    0.21 sec
+        Start 126: test_rest_limits
+ 56/442 Test  #42: test_dcu_698_schemes .................   Passed    0.17 sec
+        Start  45: test_dcu_698_freeze
+ 57/442 Test #228: test_snf_resilience ..................   Passed    0.17 sec
+        Start  38: test_dcu_698_record
+ 58/442 Test  #45: test_dcu_698_freeze ..................   Passed    0.13 sec
+        Start  26: test_dcu_node_pipeline
+ 59/442 Test #126: test_rest_limits .....................   Passed    0.16 sec
+        Start 433: test_iems_modbus_tcp_loopback
+ 60/442 Test #137: test_wasm_scheduler ..................   Passed    0.17 sec
+        Start  62: test_sqlite_service
+ 61/442 Test  #38: test_dcu_698_record ..................   Passed    0.15 sec
+        Start  90: test_sdk_real_host_conformance
+ 62/442 Test #433: test_iems_modbus_tcp_loopback ........   Passed    0.14 sec
+        Start  44: test_dcu_698_rules
+ 63/442 Test  #62: test_sqlite_service ..................   Passed    0.17 sec
+        Start 301: test_iems_lc_user_cfg
+ 64/442 Test  #90: test_sdk_real_host_conformance .......   Passed    0.12 sec
+        Start 431: test_iems_southbound_uart_pty
+ 65/442 Test  #26: test_dcu_node_pipeline ...............   Passed    0.24 sec
+        Start  25: test_dcu_node
+ 66/442 Test  #44: test_dcu_698_rules ...................   Passed    0.14 sec
+        Start 131: test_stream_bus_port
+ 67/442 Test #431: test_iems_southbound_uart_pty ........   Passed    0.11 sec
+        Start  87: test_app_points
+ 68/442 Test #301: test_iems_lc_user_cfg ................   Passed    0.16 sec
+        Start  80: test_snapshot_csv
+ 69/442 Test #131: test_stream_bus_port .................   Passed    0.11 sec
+        Start 309: test_iems_alarm_registry
+ 70/442 Test  #25: test_dcu_node ........................   Passed    0.19 sec
+        Start  67: test_app_settings
+ 71/442 Test  #80: test_snapshot_csv ....................   Passed    0.10 sec
+        Start 168: test_iems_pf_cycle
+ 72/442 Test #309: test_iems_alarm_registry .............   Passed    0.08 sec
+        Start 303: test_iems_config_loader_linked
+ 73/442 Test #168: test_iems_pf_cycle ...................   Passed    0.08 sec
+        Start 300: test_iems_pcs_settings
+ 74/442 Test #303: test_iems_config_loader_linked .......   Passed    0.07 sec
+        Start  13: test_dcu_inventory
+ 75/442 Test  #87: test_app_points ......................   Passed    0.24 sec
+        Start 304: test_iems_config_loader_assembly
+ 76/442 Test  #67: test_app_settings ....................   Passed    0.20 sec
+        Start 423: test_soak_memory_convergence
+ 77/442 Test #300: test_iems_pcs_settings ...............   Passed    0.10 sec
+        Start 118: test_modbus_v3
+ 78/442 Test #304: test_iems_config_loader_assembly .....   Passed    0.10 sec
+        Start 138: test_wasm_sandbox
+ 79/442 Test #423: test_soak_memory_convergence .........   Passed    0.07 sec
+        Start 210: test_protocol_bridge
+ 80/442 Test #118: test_modbus_v3 .......................   Passed    0.06 sec
+        Start 243: test_omnis_integration
+ 81/442 Test  #13: test_dcu_inventory ...................   Passed    0.16 sec
+        Start 204: test_dcu_poller
+ 82/442 Test #138: test_wasm_sandbox ....................   Passed    0.06 sec
+        Start 327: test_datahub_subscription
+ 83/442 Test #210: test_protocol_bridge .................   Passed    0.06 sec
+        Start 298: test_iems_task_loader
+ 84/442 Test #243: test_omnis_integration ...............   Passed    0.06 sec
+        Start 146: test_iems_bess_aggregate
+ 85/442 Test #204: test_dcu_poller ......................   Passed    0.05 sec
+        Start 355: test_mcp_uds
+ 86/442 Test #327: test_datahub_subscription ............   Passed    0.05 sec
+        Start  96: test_edge_launcher
+ 87/442 Test #355: test_mcp_uds .........................   Passed    0.04 sec
+        Start 322: test_tag_collision_checker
+ 88/442 Test #146: test_iems_bess_aggregate .............   Passed    0.05 sec
+        Start 176: test_iems_ev_alloc_base
+ 89/442 Test #298: test_iems_task_loader ................   Passed    0.07 sec
+        Start  70: test_edge_authz_sqlite
+ 90/442 Test  #96: test_edge_launcher ...................   Passed    0.05 sec
+        Start 384: test_caller_allocated_storage
+ 91/442 Test #322: test_tag_collision_checker ...........   Passed    0.04 sec
+        Start 260: test_iems_shadow_gate
+ 92/442 Test #176: test_iems_ev_alloc_base ..............   Passed    0.04 sec
+        Start 377: test_npu_self_healing
+ 93/442 Test #384: test_caller_allocated_storage ........   Passed    0.04 sec
+        Start 361: test_battery_eis
+ 94/442 Test #260: test_iems_shadow_gate ................   Passed    0.03 sec
+        Start  72: test_app_task
+ 95/442 Test #377: test_npu_self_healing ................   Passed    0.03 sec
+        Start  76: test_edge_backup
+ 96/442 Test  #70: test_edge_authz_sqlite ...............   Passed    0.07 sec
+        Start  83: test_edgeos_pack_cli
+ 97/442 Test #361: test_battery_eis .....................   Passed    0.03 sec
+        Start 296: test_infra_interfaces
+ 98/442 Test  #72: test_app_task ........................   Passed    0.04 sec
+        Start 425: test_sdk_generated
+ 99/442 Test  #83: test_edgeos_pack_cli .................   Passed    0.04 sec
+        Start 181: test_iems_ev_run
+100/442 Test #425: test_sdk_generated ...................   Passed    0.03 sec
+        Start  95: test_registry_snapshot
+101/442 Test  #76: test_edge_backup .....................   Passed    0.06 sec
+        Start 330: test_datahub_dds_mesh
+102/442 Test #296: test_infra_interfaces ................   Passed    0.07 sec
+103/442 Test #181: test_iems_ev_run .....................   Passed    0.03 sec
+        Start 110: test_arbiter_ownership
+        Start  77: test_app_export
+104/442 Test #330: test_datahub_dds_mesh ................   Passed    0.02 sec
+        Start 175: test_iems_ev_alloc_avg
+105/442 Test  #95: test_registry_snapshot ...............   Passed    0.03 sec
+        Start  63: test_sqlite_app_registry
+106/442 Test #110: test_arbiter_ownership ...............   Passed    0.02 sec
+        Start 325: test_cli_migrate
+107/442 Test #175: test_iems_ev_alloc_avg ...............   Passed    0.02 sec
+        Start  81: test_time_trust
+108/442 Test  #77: test_app_export ......................   Passed    0.03 sec
+        Start 297: test_iems_control_route_e2e
+109/442 Test #325: test_cli_migrate .....................   Passed    0.01 sec
+        Start 180: test_iems_ev_alloc_plan
+110/442 Test  #63: test_sqlite_app_registry .............   Passed    0.03 sec
+        Start 174: test_iems_ev_alloc_fcfs
+111/442 Test #180: test_iems_ev_alloc_plan ..............   Passed    0.02 sec
+        Start 182: test_iems_ev_hub_piles
+112/442 Test #174: test_iems_ev_alloc_fcfs ..............   Passed    0.02 sec
+        Start  37: test_dcu_698_param
+113/442 Test #297: test_iems_control_route_e2e ..........   Passed    0.04 sec
+        Start  61: test_fuzz_datahub
+114/442 Test #182: test_iems_ev_hub_piles ...............   Passed    0.02 sec
+        Start 329: test_stream_yaml_assembly
+115/442 Test  #81: test_time_trust ......................   Passed    0.06 sec
+        Start 388: test_pcp_mutex
+116/442 Test  #37: test_dcu_698_param ...................   Passed    0.03 sec
+        Start 378: test_npu_pmu
+117/442 Test #329: test_stream_yaml_assembly ............   Passed    0.02 sec
+        Start  51: test_dcu_heartbeat_stop
+118/442 Test  #61: test_fuzz_datahub ....................   Passed    0.02 sec
+        Start 332: test_dds_qos_matrix
+119/442 Test #388: test_pcp_mutex .......................   Passed    0.02 sec
+        Start  56: test_datahub_multi_backend
+120/442 Test #378: test_npu_pmu .........................   Passed    0.01 sec
+        Start  71: test_app_secret
+121/442 Test  #51: test_dcu_heartbeat_stop ..............   Passed    0.01 sec
+        Start 333: test_dds_shm_zerocopy_perf
+122/442 Test #332: test_dds_qos_matrix ..................   Passed    0.02 sec
+        Start 178: test_iems_ev_alloc_follow_need
+123/442 Test  #56: test_datahub_multi_backend ...........   Passed    0.01 sec
+        Start 192: test_iems_power_stable
+124/442 Test #333: test_dds_shm_zerocopy_perf ...........   Passed    0.01 sec
+        Start 167: test_iems_pf_gate
+125/442 Test #178: test_iems_ev_alloc_follow_need .......   Passed    0.01 sec
+        Start  34: test_dcu_698_axdr
+126/442 Test #192: test_iems_power_stable ...............   Passed    0.01 sec
+        Start 337: test_dds_discovery_liveliness
+127/442 Test  #71: test_app_secret ......................   Passed    0.03 sec
+        Start 223: test_edge_guard
+128/442 Test  #34: test_dcu_698_axdr ....................   Passed    0.02 sec
+        Start 171: test_iems_ev_overload
+129/442 Test #167: test_iems_pf_gate ....................   Passed    0.02 sec
+130/442 Test #337: test_dds_discovery_liveliness ........   Passed    0.01 sec
+        Start 187: test_iems_sample_filter
+        Start 331: test_dds_idl_codec
+131/442 Test #223: test_edge_guard ......................   Passed    0.01 sec
+        Start 353: test_mcp_dispatcher
+132/442 Test #331: test_dds_idl_codec ...................   Passed    0.01 sec
+        Start 328: test_telemetry_store_crash
+133/442 Test #187: test_iems_sample_filter ..............   Passed    0.01 sec
+        Start 193: test_iems_bess_expansion_state
+134/442 Test #171: test_iems_ev_overload ................   Passed    0.02 sec
+        Start 360: test_battery_spatial_matrix
+135/442 Test #353: test_mcp_dispatcher ..................   Passed    0.01 sec
+136/442 Test #193: test_iems_bess_expansion_state .......   Passed    0.01 sec
+        Start 224: test_edge_params_store
+        Start  19: test_dcu_advanced_modules
+137/442 Test #360: test_battery_spatial_matrix ..........   Passed    0.01 sec
+        Start 115: test_dcu_698_p4_matrix
+138/442 Test #328: test_telemetry_store_crash ...........   Passed    0.02 sec
+139/442 Test #224: test_edge_params_store ...............   Passed    0.01 sec
+        Start 183: test_iems_ev_hub_step
+        Start 235: test_stream_engine_industrial
+140/442 Test  #19: test_dcu_advanced_modules ............   Passed    0.01 sec
+        Start 438: test_iems_cli_mcp
+141/442 Test #115: test_dcu_698_p4_matrix ...............   Passed    0.01 sec
+        Start 326: test_developer_manuals
+142/442 Test #235: test_stream_engine_industrial ........   Passed    0.00 sec
+        Start 139: test_wasm_tensor_abi
+143/442 Test #183: test_iems_ev_hub_step ................   Passed    0.01 sec
+        Start  17: test_dcu_router
+144/442 Test #438: test_iems_cli_mcp ....................   Passed    0.01 sec
+145/442 Test #326: test_developer_manuals ...............   Passed    0.01 sec
+        Start 435: test_iems_dlt645_uart_pty
+        Start 177: test_iems_ev_setpoints
+146/442 Test #139: test_wasm_tensor_abi .................   Passed    0.01 sec
+        Start 217: test_vibra_sense_rul
+147/442 Test  #17: test_dcu_router ......................   Passed    0.01 sec
+        Start 136: test_wasm_host_api
+148/442 Test #435: test_iems_dlt645_uart_pty ............   Passed    0.01 sec
+149/442 Test #177: test_iems_ev_setpoints ...............   Passed    0.01 sec
+150/442 Test #217: test_vibra_sense_rul .................   Passed    0.01 sec
+        Start 189: test_iems_app_observe
+        Start 161: test_iems_pf_alloc
+        Start 211: test_wasm_secure
+151/442 Test #136: test_wasm_host_api ...................   Passed    0.01 sec
+        Start 135: test_wasm_stage
+152/442 Test #189: test_iems_app_observe ................   Passed    0.01 sec
+        Start 257: test_iems_node
+153/442 Test #161: test_iems_pf_alloc ...................   Passed    0.01 sec
+        Start 122: test_fuzz_modbus
+154/442 Test #211: test_wasm_secure .....................   Passed    0.01 sec
+155/442 Test #257: test_iems_node .......................   Passed    0.00 sec
+        Start 114: test_dcu_698_appconn
+        Start 436: test_iems_ydt1363_uart_pty
+156/442 Test #135: test_wasm_stage ......................   Passed    0.01 sec
+157/442 Test #122: test_fuzz_modbus .....................   Passed    0.01 sec
+        Start 102: test_fuzz_dlms_dlt698
+        Start 130: test_stage_factory_extension
+158/442 Test #114: test_dcu_698_appconn .................   Passed    0.01 sec
+        Start 169: test_iems_pf_core
+159/442 Test #436: test_iems_ydt1363_uart_pty ...........   Passed    0.01 sec
+160/442 Test #102: test_fuzz_dlms_dlt698 ................   Passed    0.01 sec
+        Start 132: test_pipeline_loader
+        Start 239: test_integration
+161/442 Test #130: test_stage_factory_extension .........   Passed    0.01 sec
+162/442 Test #169: test_iems_pf_core ....................   Passed    0.01 sec
+        Start 236: test_stream_engine_timeguard
+        Start 213: test_tinyml_overhead
+163/442 Test #132: test_pipeline_loader .................   Passed    0.01 sec
+164/442 Test #239: test_integration .....................   Passed    0.01 sec
+165/442 Test #236: test_stream_engine_timeguard .........   Passed    0.01 sec
+        Start 216: test_vibration_features
+        Start 129: test_stream_batch_ownership
+        Start 416: test_aggregate_roots_governance
+166/442 Test #213: test_tinyml_overhead .................   Passed    0.01 sec
+        Start 197: test_ekf_soc
+167/442 Test #216: test_vibration_features ..............   Passed    0.01 sec
+        Start 439: test_iems_cli_write
+168/442 Test #129: test_stream_batch_ownership ..........   Passed    0.01 sec
+169/442 Test #416: test_aggregate_roots_governance ......   Passed    0.01 sec
+170/442 Test #197: test_ekf_soc .........................   Passed    0.01 sec
+        Start 128: test_stream_engine
+        Start 240: test_sdk_full_chain
+        Start 133: test_pipeline_hot_reload
+171/442 Test #439: test_iems_cli_write ..................   Passed    0.01 sec
+172/442 Test #128: test_stream_engine ...................   Passed    0.01 sec
+        Start 262: test_adc_dsp_local
+        Start 395: test_ai_quant_calibrator
+173/442 Test #240: test_sdk_full_chain ..................   Passed    0.01 sec
+174/442 Test #133: test_pipeline_hot_reload .............   Passed    0.01 sec
+        Start  75: test_edge_eapp
+        Start 163: test_iems_pf_dispatch
+175/442 Test #262: test_adc_dsp_local ...................   Passed    0.01 sec
+176/442 Test #395: test_ai_quant_calibrator .............   Passed    0.01 sec
+        Start  36: test_dcu_698_wire_vectors
+        Start 186: test_iems_strategy_host_cfg
+177/442 Test  #75: test_edge_eapp .......................   Passed    0.01 sec
+178/442 Test #163: test_iems_pf_dispatch ................   Passed    0.01 sec
+179/442 Test  #36: test_dcu_698_wire_vectors ............   Passed    0.00 sec
+        Start 196: test_iems_ev_strategy
+        Start  14: test_dcu_polling_loop
+        Start  21: test_dcu_business_engines
+180/442 Test #186: test_iems_strategy_host_cfg ..........   Passed    0.01 sec
+        Start   5: test_shmring
+181/442 Test #196: test_iems_ev_strategy ................   Passed    0.00 sec
+182/442 Test  #14: test_dcu_polling_loop ................   Passed    0.00 sec
+        Start  29: test_dcu_698_object_model
+        Start 194: test_iems_bess_expansion_power
+183/442 Test  #21: test_dcu_business_engines ............   Passed    0.01 sec
+184/442 Test   #5: test_shmring .........................   Passed    0.01 sec
+185/442 Test  #29: test_dcu_698_object_model ............   Passed    0.00 sec
+186/442 Test #194: test_iems_bess_expansion_power .......   Passed    0.00 sec
+        Start 424: test_sdk_conformance
+        Start 195: test_iems_bess_cycle
+        Start  82: test_edge_eapp_build
+        Start 312: test_iems_health_monitor
+187/442 Test #424: test_sdk_conformance .................   Passed    0.00 sec
+188/442 Test #195: test_iems_bess_cycle .................   Passed    0.00 sec
+189/442 Test  #82: test_edge_eapp_build .................   Passed    0.00 sec
+        Start 141: test_linalg
+        Start 142: test_algorithm_sum
+        Start 156: test_iems_strategy_exec_io
+190/442 Test #312: test_iems_health_monitor .............   Passed    0.00 sec
+191/442 Test #141: test_linalg ..........................   Passed    0.00 sec
+        Start  46: test_dcu_698_stat
+        Start 188: test_iems_strategy_samples
+192/442 Test #142: test_algorithm_sum ...................   Passed    0.00 sec
+193/442 Test #156: test_iems_strategy_exec_io ...........   Passed    0.00 sec
+        Start 157: test_iems_strategy_group
+        Start 302: test_iems_bmser_ipc
+194/442 Test  #46: test_dcu_698_stat ....................   Passed    0.00 sec
+195/442 Test #188: test_iems_strategy_samples ...........   Passed    0.00 sec
+        Start 259: test_iems_pcs_sink
+        Start 231: test_ccsds_driver
+196/442 Test #157: test_iems_strategy_group .............   Passed    0.00 sec
+197/442 Test #302: test_iems_bmser_ipc ..................   Passed    0.00 sec
+        Start  39: test_dcu_698_value_table
+        Start 153: test_iems_strategy_priority_cfg
+198/442 Test #259: test_iems_pcs_sink ...................   Passed    0.01 sec
+199/442 Test #231: test_ccsds_driver ....................   Passed    0.01 sec
+200/442 Test  #39: test_dcu_698_value_table .............   Passed    0.01 sec
+        Start 345: test_web_log_terminal
+        Start 170: test_iems_pf_strategy
+        Start   2: test_is_enabled
+201/442 Test #153: test_iems_strategy_priority_cfg ......   Passed    0.01 sec
+202/442 Test #345: test_web_log_terminal ................   Passed    0.00 sec
+203/442 Test   #2: test_is_enabled ......................   Passed    0.00 sec
+        Start  58: test_datahub_walfd
+        Start  31: test_dcu_698_catalog
+        Start 154: test_iems_pf_decision
+204/442 Test #170: test_iems_pf_strategy ................   Passed    0.01 sec
+205/442 Test  #58: test_datahub_walfd ...................   Passed    0.01 sec
+        Start  35: test_dcu_698_harmonic
+        Start   4: test_net_buf
+206/442 Test  #31: test_dcu_698_catalog .................   Passed    0.01 sec
+207/442 Test #154: test_iems_pf_decision ................   Passed    0.00 sec
+        Start 381: test_composition_root
+        Start 202: test_wavelet_anomaly
+208/442 Test   #4: test_net_buf .........................   Passed    0.00 sec
+209/442 Test  #35: test_dcu_698_harmonic ................   Passed    0.00 sec
+        Start  32: test_dcu_698_var
+        Start  15: test_dcu_storage
+210/442 Test #381: test_composition_root ................   Passed    0.01 sec
+211/442 Test #202: test_wavelet_anomaly .................   Passed    0.01 sec
+212/442 Test  #32: test_dcu_698_var .....................   Passed    0.01 sec
+        Start 339: test_web_design_tokens
+        Start 317: test_smartbox_node
+        Start 179: test_iems_ev_phase
+213/442 Test  #15: test_dcu_storage .....................   Passed    0.01 sec
+214/442 Test #339: test_web_design_tokens ...............   Passed    0.01 sec
+        Start 347: test_web_channel_topology
+        Start 357: test_mcp_industry_tools
+215/442 Test #317: test_smartbox_node ...................   Passed    0.01 sec
+216/442 Test #179: test_iems_ev_phase ...................   Passed    0.01 sec
+217/442 Test #347: test_web_channel_topology ............   Passed    0.00 sec
+        Start 280: test_federated_aggregator
+        Start 258: test_iems_execution_port
+        Start  99: test_stream_dag
+218/442 Test #357: test_mcp_industry_tools ..............   Passed    0.00 sec
+219/442 Test #280: test_federated_aggregator ............   Passed    0.00 sec
+        Start 198: test_mpc_dispatcher
+        Start  40: test_dcu_698_class22
+220/442 Test #258: test_iems_execution_port .............   Passed    0.00 sec
+221/442 Test  #99: test_stream_dag ......................   Passed    0.00 sec
+222/442 Test #198: test_mpc_dispatcher ..................   Passed    0.00 sec
+        Start 313: test_iems_tag_map
+        Start   1: test_version
+        Start 314: test_driver_registry
+223/442 Test  #40: test_dcu_698_class22 .................   Passed    0.01 sec
+224/442 Test #313: test_iems_tag_map ....................   Passed    0.01 sec
+225/442 Test   #1: test_version .........................   Passed    0.00 sec
+        Start 160: test_iems_pf_command
+        Start 335: test_dcu_power_quality
+        Start  55: test_datahub_attach
+226/442 Test #314: test_driver_registry .................   Passed    0.01 sec
+227/442 Test #160: test_iems_pf_command .................   Passed    0.01 sec
+228/442 Test #335: test_dcu_power_quality ...............   Passed    0.01 sec
+229/442 Test  #55: test_datahub_attach ..................   Passed    0.00 sec
+        Start 370: test_npu_ascend_acl
+        Start 275: test_ecg_arrhythmia
+        Start 340: test_web_data_curves
+        Start 134: test_js_engine
+230/442 Test #370: test_npu_ascend_acl ..................   Passed    0.01 sec
+231/442 Test #275: test_ecg_arrhythmia ..................   Passed    0.01 sec
+232/442 Test #340: test_web_data_curves .................   Passed    0.00 sec
+        Start 396: test_ai_awq_gptq_gemm
+        Start 323: test_sdk_public_headers
+        Start 351: test_web_protocol_sniffer
+233/442 Test #134: test_js_engine .......................   Passed    0.01 sec
+234/442 Test #396: test_ai_awq_gptq_gemm ................   Passed    0.00 sec
+235/442 Test #323: test_sdk_public_headers ..............   Passed    0.00 sec
+236/442 Test #351: test_web_protocol_sniffer ............   Passed    0.00 sec
+        Start  47: test_dcu_698_demand
+        Start 336: test_smartbox_interlock_thermal
+        Start 429: test_iems_north_accept_block
+        Start 201: test_foc_latency
+237/442 Test  #47: test_dcu_698_demand ..................   Passed    0.01 sec
+238/442 Test #336: test_smartbox_interlock_thermal ......   Passed    0.01 sec
+239/442 Test #429: test_iems_north_accept_block .........   Passed    0.01 sec
+240/442 Test #201: test_foc_latency .....................   Passed    0.00 sec
+        Start 234: test_standard_stages_math
+        Start 366: test_battery_thermal_mesh
+        Start 397: test_ai_temporal_fault_net
+        Start 200: test_cia402
+241/442 Test #234: test_standard_stages_math ............   Passed    0.01 sec
+242/442 Test #366: test_battery_thermal_mesh ............   Passed    0.01 sec
+        Start 155: test_iems_strategy_exec
+        Start 199: test_sparkplug_b
+243/442 Test #397: test_ai_temporal_fault_net ...........   Passed    0.01 sec
+244/442 Test #200: test_cia402 ..........................   Passed    0.01 sec
+        Start 368: test_mcp_bus_security
+        Start   6: test_edge_tlv
+245/442 Test #155: test_iems_strategy_exec ..............   Passed    0.00 sec
+246/442 Test #199: test_sparkplug_b .....................   Passed    0.00 sec
+        Start 369: test_mcp_microservices_integration
+        Start 232: test_hl7_fhir
+247/442 Test #368: test_mcp_bus_security ................   Passed    0.00 sec
+248/442 Test   #6: test_edge_tlv ........................   Passed    0.00 sec
+        Start 348: test_web_app_store
+        Start 215: test_ecg_anomaly
+249/442 Test #369: test_mcp_microservices_integration ...   Passed    0.00 sec
+250/442 Test #232: test_hl7_fhir ........................   Passed    0.00 sec
+251/442 Test #348: test_web_app_store ...................   Passed    0.00 sec
+        Start 356: test_web_ai_copilot
+        Start 379: test_npu_enclave
+        Start 150: test_iems_soc_keep_cfg
+252/442 Test #215: test_ecg_anomaly .....................   Passed    0.00 sec
+253/442 Test #356: test_web_ai_copilot ..................   Passed    0.00 sec
+254/442 Test #379: test_npu_enclave .....................   Passed    0.00 sec
+        Start   3: test_edge_log
+        Start 244: test_dcu
+        Start 321: test_domain_scenarios
+255/442 Test #150: test_iems_soc_keep_cfg ...............   Passed    0.00 sec
+256/442 Test   #3: test_edge_log ........................   Passed    0.00 sec
+257/442 Test #244: test_dcu .............................   Passed    0.00 sec
+        Start 151: test_iems_soc_strategy
+        Start 437: test_datahub_subscription_capacity
+        Start 359: test_battery_micro_isc
+258/442 Test #321: test_domain_scenarios ................   Passed    0.00 sec
+259/442 Test #151: test_iems_soc_strategy ...............   Passed    0.00 sec
+        Start 261: test_iems_noio_completion
+        Start 354: test_mcp_server_protocol
+260/442 Test #437: test_datahub_subscription_capacity ...   Passed    0.00 sec
+261/442 Test #359: test_battery_micro_isc ...............   Passed    0.00 sec
+        Start 164: test_iems_pf_safety_loop
+        Start 203: test_kinematics
+262/442 Test #261: test_iems_noio_completion ............   Passed    0.00 sec
+263/442 Test #354: test_mcp_server_protocol .............   Passed    0.00 sec
+        Start 238: test_smart_box_hw
+        Start 421: test_iec104_type_test_suite
+264/442 Test #164: test_iems_pf_safety_loop .............   Passed    0.00 sec
+265/442 Test #203: test_kinematics ......................   Passed    0.00 sec
+        Start 117: test_driver_v3
+        Start  73: test_app_backfill
+266/442 Test #238: test_smart_box_hw ....................   Passed    0.00 sec
+267/442 Test #421: test_iec104_type_test_suite ..........   Passed    0.00 sec
+268/442 Test #117: test_driver_v3 .......................   Passed    0.00 sec
+        Start 380: test_npu_power_manager
+        Start 305: test_iems_vendor_semantics
+        Start 362: test_battery_soh_fusion
+269/442 Test  #73: test_app_backfill ....................   Passed    0.00 sec
+270/442 Test #380: test_npu_power_manager ...............   Passed    0.00 sec
+271/442 Test #305: test_iems_vendor_semantics ...........   Passed    0.00 sec
+272/442 Test #362: test_battery_soh_fusion ..............   Passed    0.00 sec
+        Start 173: test_iems_ev_active
+        Start  12: test_dlt645_control
+        Start 418: test_dcu_topology_phase_id
+        Start 172: test_iems_ev_trigger
+273/442 Test #173: test_iems_ev_active ..................   Passed    0.01 sec
+274/442 Test  #12: test_dlt645_control ..................   Passed    0.01 sec
+275/442 Test #418: test_dcu_topology_phase_id ...........   Passed    0.00 sec
+        Start  11: test_dlt698_get_list
+        Start 119: test_modbus_read_desc
+        Start  10: test_dlt698_action
+276/442 Test #172: test_iems_ev_trigger .................   Passed    0.00 sec
+277/442 Test  #11: test_dlt698_get_list .................   Passed    0.00 sec
+278/442 Test #119: test_modbus_read_desc ................   Passed    0.00 sec
+        Start  66: test_app_manifest
+        Start 346: test_web_metrics_matrix
+        Start   9: test_dlt698_axdr
+279/442 Test  #10: test_dlt698_action ...................   Passed    0.00 sec
+280/442 Test  #66: test_app_manifest ....................   Passed    0.00 sec
+281/442 Test #346: test_web_metrics_matrix ..............   Passed    0.00 sec
+        Start 205: test_dlt645_codec
+        Start 430: test_iems_southbound_transport
+        Start 410: test_operator_fusion
+282/442 Test   #9: test_dlt698_axdr .....................   Passed    0.00 sec
+283/442 Test #205: test_dlt645_codec ....................   Passed    0.00 sec
+284/442 Test #430: test_iems_southbound_transport .......   Passed    0.00 sec
+        Start 311: test_iems_alarm_state
+        Start 145: test_iems_advanced_delivery
+        Start  48: test_dcu_698_group
+285/442 Test #410: test_operator_fusion .................   Passed    0.00 sec
+286/442 Test #311: test_iems_alarm_state ................   Passed    0.00 sec
+287/442 Test #145: test_iems_advanced_delivery ..........   Passed    0.00 sec
+        Start  54: test_datahub_shadow
+        Start 252: test_northbound_ipc_topic
+        Start 341: test_web_iems_energy_flow
+288/442 Test  #48: test_dcu_698_group ...................   Passed    0.00 sec
+289/442 Test  #54: test_datahub_shadow ..................   Passed    0.00 sec
+290/442 Test #252: test_northbound_ipc_topic ............   Passed    0.00 sec
+        Start 212: test_sensor_fusion
+        Start 123: test_radar_fmcw
+        Start 214: test_notch_filter
+291/442 Test #341: test_web_iems_energy_flow ............   Passed    0.00 sec
+292/442 Test #212: test_sensor_fusion ...................   Passed    0.00 sec
+293/442 Test #123: test_radar_fmcw ......................   Passed    0.00 sec
+        Start 237: test_proc_filter_pid
+        Start 206: test_ipc_binary_flow_codec
+        Start  60: test_memfd_seals
+294/442 Test #214: test_notch_filter ....................   Passed    0.00 sec
+295/442 Test #237: test_proc_filter_pid .................   Passed    0.00 sec
+296/442 Test #206: test_ipc_binary_flow_codec ...........   Passed    0.00 sec
+        Start 100: test_edge_mesh
+        Start 218: test_radar_tracker
+        Start  20: test_dcu_698_outage_bridge
+297/442 Test  #60: test_memfd_seals .....................   Passed    0.00 sec
+298/442 Test #100: test_edge_mesh .......................   Passed    0.00 sec
+299/442 Test #218: test_radar_tracker ...................   Passed    0.00 sec
+        Start  57: test_datahub_shm_legacy
+        Start 185: test_iems_strategy_host
+        Start 162: test_iems_pf_safety
+300/442 Test  #20: test_dcu_698_outage_bridge ...........   Passed    0.00 sec
+301/442 Test  #57: test_datahub_shm_legacy ..............   Passed    0.00 sec
+302/442 Test #185: test_iems_strategy_host ..............   Passed    0.00 sec
+        Start 391: test_cpu_affinity
+        Start 426: test_iec_cp56time
+        Start  18: test_dcu_north_source
+303/442 Test #162: test_iems_pf_safety ..................   Passed    0.00 sec
+304/442 Test #391: test_cpu_affinity ....................   Passed    0.00 sec
+305/442 Test #426: test_iec_cp56time ....................   Passed    0.00 sec
+        Start 324: test_examples_integration
+        Start 233: test_pid_antiwindup
+        Start 148: test_iems_coordinator_settings
+306/442 Test  #18: test_dcu_north_source ................   Passed    0.00 sec
+307/442 Test #324: test_examples_integration ............   Passed    0.00 sec
+308/442 Test #233: test_pid_antiwindup ..................   Passed    0.00 sec
+        Start 274: test_bia_estimator
+        Start 285: test_impedance_control
+        Start 319: test_tag_domains_and_aliases
+309/442 Test #148: test_iems_coordinator_settings .......   Passed    0.01 sec
+310/442 Test #274: test_bia_estimator ...................   Passed    0.00 sec
+311/442 Test #285: test_impedance_control ...............   Passed    0.00 sec
+312/442 Test #319: test_tag_domains_and_aliases .........   Passed    0.00 sec
+        Start 184: test_iems_ev_chain
+        Start 350: test_web_cli_bridge
+        Start 159: test_iems_pf_gain
+        Start 207: test_ydt1363_codec
+313/442 Test #184: test_iems_ev_chain ...................   Passed    0.00 sec
+314/442 Test #350: test_web_cli_bridge ..................   Passed    0.00 sec
+315/442 Test #159: test_iems_pf_gain ....................   Passed    0.00 sec
+        Start 246: test_northbound_mqtt
+        Start 158: test_iems_coordinator_strategies
+        Start 219: test_ahrs_quaternion
+316/442 Test #207: test_ydt1363_codec ...................   Passed    0.00 sec
+317/442 Test #246: test_northbound_mqtt .................   Passed    0.00 sec
+318/442 Test #158: test_iems_coordinator_strategies .....   Passed    0.00 sec
+        Start 315: test_driver_registry_dcu
+        Start 166: test_iems_pf_overshoot
+        Start 334: test_iems_energy_strategy
+319/442 Test #219: test_ahrs_quaternion .................   Passed    0.00 sec
+320/442 Test #315: test_driver_registry_dcu .............   Passed    0.00 sec
+        Start 371: test_npu_rockchip_rknn
+        Start 222: test_ws_binary
+321/442 Test #166: test_iems_pf_overshoot ...............   Passed    0.00 sec
+322/442 Test #334: test_iems_energy_strategy ............   Passed    0.00 sec
+323/442 Test #371: test_npu_rockchip_rknn ...............   Passed    0.00 sec
+        Start  52: test_dlt698_conformance_suite
+        Start 386: test_vsg_control
+        Start 420: test_northbound_dual_track_snf
+324/442 Test #222: test_ws_binary .......................   Passed    0.00 sec
+325/442 Test  #52: test_dlt698_conformance_suite ........   Passed    0.00 sec
+326/442 Test #386: test_vsg_control .....................   Passed    0.00 sec
+327/442 Test #420: test_northbound_dual_track_snf .......   Passed    0.00 sec
+        Start 419: test_bus_resilience_recovery
+        Start 107: test_driver_manager
+        Start 358: test_battery_fo_ecm_ekf
+        Start 316: test_driver_registry_smart_box
+328/442 Test #419: test_bus_resilience_recovery .........   Passed    0.00 sec
+329/442 Test #107: test_driver_manager ..................   Passed    0.00 sec
+330/442 Test #358: test_battery_fo_ecm_ekf ..............   Passed    0.00 sec
+        Start 105: test_dlms_security_validation
+        Start 248: test_driver_mqtt_json
+        Start 343: test_web_dcu_power_quality
+331/442 Test #316: test_driver_registry_smart_box .......   Passed    0.00 sec
+332/442 Test #105: test_dlms_security_validation ........   Passed    0.00 sec
+333/442 Test #248: test_driver_mqtt_json ................   Passed    0.00 sec
+        Start  97: test_no_exec_filter
+        Start  98: test_datahub_dynamic_chunk
+        Start 152: test_iems_strategy_priority
+334/442 Test #343: test_web_dcu_power_quality ...........   Passed    0.00 sec
+335/442 Test  #97: test_no_exec_filter ..................   Passed    0.00 sec
+336/442 Test  #98: test_datahub_dynamic_chunk ...........   Passed    0.00 sec
+337/442 Test #152: test_iems_strategy_priority ..........   Passed    0.00 sec
+        Start 106: test_dlms_set
+        Start  33: test_dcu_698_report
+        Start 389: test_edf_scheduler
+        Start 349: test_web_console_drawer
+338/442 Test #106: test_dlms_set ........................   Passed    0.00 sec
+339/442 Test  #33: test_dcu_698_report ..................   Passed    0.00 sec
+340/442 Test #389: test_edf_scheduler ...................   Passed    0.00 sec
+        Start 279: test_dicom_parser
+        Start 427: test_iems_connectivity
+        Start 147: test_iems_tou_demand
+341/442 Test #349: test_web_console_drawer ..............   Passed    0.00 sec
+342/442 Test #279: test_dicom_parser ....................   Passed    0.00 sec
+343/442 Test #427: test_iems_connectivity ...............   Passed    0.00 sec
+        Start 352: test_web_console_rbac_audit
+        Start 113: test_dlt698_appconn
+        Start 307: test_iems_tag_catalog
+344/442 Test #147: test_iems_tou_demand .................   Passed    0.00 sec
+345/442 Test #352: test_web_console_rbac_audit ..........   Passed    0.00 sec
+346/442 Test #113: test_dlt698_appconn ..................   Passed    0.00 sec
+        Start 120: test_modbus_write_guard
+        Start 165: test_iems_pf_fault
+        Start 294: test_onnx_host_guard
+347/442 Test #307: test_iems_tag_catalog ................   Passed    0.00 sec
+348/442 Test #120: test_modbus_write_guard ..............   Passed    0.00 sec
+349/442 Test #165: test_iems_pf_fault ...................   Passed    0.00 sec
+        Start 149: test_iems_soc_keep
+        Start  68: test_app_pressure
+        Start  23: test_dcu_698_file
+350/442 Test #294: test_onnx_host_guard .................   Passed    0.01 sec
+351/442 Test #149: test_iems_soc_keep ...................   Passed    0.00 sec
+352/442 Test  #68: test_app_pressure ....................   Passed    0.00 sec
+        Start 220: test_os_port
+        Start 286: test_gait_safety
+        Start 263: test_fall_detection
+353/442 Test  #23: test_dcu_698_file ....................   Passed    0.00 sec
+354/442 Test #220: test_os_port .........................   Passed    0.00 sec
+355/442 Test #286: test_gait_safety .....................   Passed    0.00 sec
+        Start 111: test_driver_dlt645
+        Start 103: test_dlms_codec
+        Start 121: test_modbus_write_desc
+356/442 Test #263: test_fall_detection ..................   Passed    0.00 sec
+357/442 Test #111: test_driver_dlt645 ...................   Passed    0.00 sec
+358/442 Test #103: test_dlms_codec ......................   Passed    0.00 sec
+        Start 385: test_vsg_golden_trace
+        Start  69: test_edge_authz
+        Start 208: test_driver_iec101
+359/442 Test #121: test_modbus_write_desc ...............   Passed    0.00 sec
+360/442 Test #385: test_vsg_golden_trace ................   Passed    0.00 sec
+361/442 Test  #69: test_edge_authz ......................   Passed    0.00 sec
+        Start 411: test_battery_thermal_pinn
+        Start 399: test_ai_slm_kv_cache
+        Start  22: test_dcu_698_devmgr
+362/442 Test #208: test_driver_iec101 ...................   Passed    0.00 sec
+363/442 Test #411: test_battery_thermal_pinn ............   Passed    0.00 sec
+364/442 Test #399: test_ai_slm_kv_cache .................   Passed    0.00 sec
+        Start 367: test_battery_sop_dynamic_bounds
+        Start 308: test_iems_protocol_routes
+        Start 273: test_ppg_spo2
+365/442 Test  #22: test_dcu_698_devmgr ..................   Passed    0.00 sec
+366/442 Test #367: test_battery_sop_dynamic_bounds ......   Passed    0.00 sec
+367/442 Test #308: test_iems_protocol_routes ............   Passed    0.00 sec
+        Start 272: test_hrv_analyzer
+        Start 245: test_scheduler
+        Start 342: test_smartbox_scope_double_auth
+368/442 Test #273: test_ppg_spo2 ........................   Passed    0.00 sec
+369/442 Test #272: test_hrv_analyzer ....................   Passed    0.00 sec
+370/442 Test #245: test_scheduler .......................   Passed    0.00 sec
+        Start 373: test_npu_nvidia_trt
+        Start 221: test_license_engine
+        Start 376: test_npu_hal
+371/442 Test #342: test_smartbox_scope_double_auth ......   Passed    0.00 sec
+372/442 Test #373: test_npu_nvidia_trt ..................   Passed    0.00 sec
+373/442 Test #221: test_license_engine ..................   Passed    0.00 sec
+        Start 276: test_tremor_analyzer
+        Start 365: test_battery_pulse_heating
+        Start 293: test_timeseries_compressor
+374/442 Test #376: test_npu_hal .........................   Passed    0.00 sec
+375/442 Test #276: test_tremor_analyzer .................   Passed    0.00 sec
+376/442 Test #365: test_battery_pulse_heating ...........   Passed    0.00 sec
+        Start 278: test_apnea_detector
+        Start 344: test_web_event_stream
+        Start 372: test_npu_horizon_bpu
+377/442 Test #293: test_timeseries_compressor ...........   Passed    0.00 sec
+378/442 Test #278: test_apnea_detector ..................   Passed    0.00 sec
+379/442 Test #344: test_web_event_stream ................   Passed    0.00 sec
+        Start 247: test_northbound_address
+        Start 101: test_fuzz_iec104
+        Start 290: test_stream_sql_dag
+380/442 Test #372: test_npu_horizon_bpu .................   Passed    0.00 sec
+381/442 Test #247: test_northbound_address ..............   Passed    0.00 sec
+382/442 Test #101: test_fuzz_iec104 .....................   Passed    0.00 sec
+        Start 144: test_iems_business_engines
+        Start 306: test_iems_point_model
+        Start 390: test_rms_scheduler
+383/442 Test #290: test_stream_sql_dag ..................   Passed    0.00 sec
+384/442 Test #144: test_iems_business_engines ...........   Passed    0.00 sec
+385/442 Test #306: test_iems_point_model ................   Passed    0.00 sec
+        Start 277: test_gait_balance
+        Start 295: test_idl_generated_serialization
+        Start 264: test_sos_dscp
+386/442 Test #390: test_rms_scheduler ...................   Passed    0.00 sec
+387/442 Test #277: test_gait_balance ....................   Passed    0.00 sec
+388/442 Test #295: test_idl_generated_serialization .....   Passed    0.00 sec
+        Start 374: test_npu_ti_sitara
+        Start 412: test_wasm_nn_sandbox
+        Start 363: test_battery_balancer
+389/442 Test #264: test_sos_dscp ........................   Passed    0.00 sec
+390/442 Test #374: test_npu_ti_sitara ...................   Passed    0.00 sec
+391/442 Test #412: test_wasm_nn_sandbox .................   Passed    0.00 sec
+        Start 266: test_emg_dsp
+        Start 404: test_thermal_scheduler
+        Start 288: test_simd_cdd_codec
+392/442 Test #363: test_battery_balancer ................   Passed    0.00 sec
+393/442 Test #266: test_emg_dsp .........................   Passed    0.00 sec
+394/442 Test #404: test_thermal_scheduler ...............   Passed    0.00 sec
+        Start 405: test_uns_sparkplug_opcua
+        Start 398: test_ai_dynamic_tensor_pool
+        Start 320: test_anti_corruption_engine
+395/442 Test #288: test_simd_cdd_codec ..................   Passed    0.00 sec
+396/442 Test #405: test_uns_sparkplug_opcua .............   Passed    0.00 sec
+397/442 Test #398: test_ai_dynamic_tensor_pool ..........   Passed    0.00 sec
+        Start 291: test_wasm_host_bridge
+        Start 143: test_battery_algo
+        Start  49: test_dcu_698_comm
+398/442 Test #320: test_anti_corruption_engine ..........   Passed    0.00 sec
+399/442 Test #291: test_wasm_host_bridge ................   Passed    0.00 sec
+400/442 Test #143: test_battery_algo ....................   Passed    0.00 sec
+        Start 287: test_facility_coordinator
+        Start 387: test_edge_sched_deadline
+        Start 281: test_shm_waitset
+401/442 Test  #49: test_dcu_698_comm ....................   Passed    0.00 sec
+402/442 Test #287: test_facility_coordinator ............   Passed    0.00 sec
+403/442 Test #387: test_edge_sched_deadline .............   Passed    0.00 sec
+        Start  24: test_dcu_phase1_delivery
+        Start 393: test_coop_guard
+        Start 440: test_fuzz_protocol_seed
+404/442 Test #281: test_shm_waitset .....................   Passed    0.00 sec
+405/442 Test  #24: test_dcu_phase1_delivery .............   Passed    0.00 sec
+406/442 Test #393: test_coop_guard ......................   Passed    0.00 sec
+        Start 104: test_dlms_hdlc
+        Start   8: test_edge_periodic_clock
+        Start 401: test_ai_fast_gemm
+407/442 Test #440: test_fuzz_protocol_seed ..............   Passed    0.00 sec
+408/442 Test #104: test_dlms_hdlc .......................   Passed    0.00 sec
+409/442 Test   #8: test_edge_periodic_clock .............   Passed    0.00 sec
+        Start 271: test_motion_wavelet
+        Start 284: test_driver_hotplug
+        Start 265: test_wasm_watchdog
+410/442 Test #401: test_ai_fast_gemm ....................   Passed    0.00 sec
+411/442 Test #271: test_motion_wavelet ..................   Passed    0.00 sec
+412/442 Test #284: test_driver_hotplug ..................   Passed    0.00 sec
+413/442 Test #265: test_wasm_watchdog ...................   Passed    0.00 sec
+        Start 283: test_device_twin
+        Start 364: test_battery_gas_early_warning
+        Start 270: test_rehab_kinematics
+        Start 414: test_ai_pinn_evaluator
+414/442 Test #283: test_device_twin .....................   Passed    0.00 sec
+415/442 Test #364: test_battery_gas_early_warning .......   Passed    0.00 sec
+416/442 Test #270: test_rehab_kinematics ................   Passed    0.00 sec
+        Start 400: test_ai_graph_pruner
+        Start 409: test_swarm_ai_offloading
+        Start 375: test_dma_buf_pool
+417/442 Test #414: test_ai_pinn_evaluator ...............   Passed    0.00 sec
+418/442 Test #400: test_ai_graph_pruner .................   Passed    0.00 sec
+419/442 Test #409: test_swarm_ai_offloading .............   Passed    0.00 sec
+        Start 402: test_tmr_failover
+        Start 282: test_thermal_throttle
+        Start  74: test_edge_wasm_imports
+420/442 Test #375: test_dma_buf_pool ....................   Passed    0.00 sec
+421/442 Test #402: test_tmr_failover ....................   Passed    0.00 sec
+422/442 Test #282: test_thermal_throttle ................   Passed    0.00 sec
+        Start 403: test_ebpf_telemetry
+        Start 441: test_fuzz_cp56time_seed
+        Start 292: test_edge_cep_engine
+423/442 Test  #74: test_edge_wasm_imports ...............   Passed    0.00 sec
+424/442 Test #403: test_ebpf_telemetry ..................   Passed    0.00 sec
+425/442 Test #441: test_fuzz_cp56time_seed ..............   Passed    0.00 sec
+        Start 392: test_prio_booster
+        Start 394: test_mixed_criticality
+        Start 413: test_cdd_tensor_schema
+426/442 Test #292: test_edge_cep_engine .................   Passed    0.00 sec
+427/442 Test #392: test_prio_booster ....................   Passed    0.00 sec
+428/442 Test #394: test_mixed_criticality ...............   Passed    0.00 sec
+        Start  50: test_dcu_runtime_self_exit
+        Start 415: test_ai_hetero_pipeline
+        Start 267: test_timesync
+429/442 Test #413: test_cdd_tensor_schema ...............   Passed    0.00 sec
+430/442 Test  #50: test_dcu_runtime_self_exit ...........   Passed    0.00 sec
+431/442 Test #415: test_ai_hetero_pipeline ..............   Passed    0.00 sec
+        Start 268: test_protocol_converter
+        Start 289: test_multibus_bridge
+        Start 406: test_tsn_engine
+432/442 Test #267: test_timesync ........................   Passed    0.00 sec
+433/442 Test #268: test_protocol_converter ..............   Passed    0.00 sec
+434/442 Test #289: test_multibus_bridge .................   Passed    0.00 sec
+        Start 408: test_vsg_ffr
+        Start 407: test_amp_ipc_ring
+        Start 269: test_edge_acl
+435/442 Test #406: test_tsn_engine ......................   Passed    0.00 sec
+436/442 Test #408: test_vsg_ffr .........................   Passed    0.00 sec
+437/442 Test #407: test_amp_ipc_ring ....................   Passed    0.00 sec
+        Start 442: test_fuzz_simd_cdd_seed
+        Start 241: test_bus_orchestrator
+        Start 242: test_protocol_loopback
+438/442 Test #269: test_edge_acl ........................   Passed    0.00 sec
+439/442 Test #442: test_fuzz_simd_cdd_seed ..............   Passed    0.00 sec
+        Start 318: test_dx_scaffolding
+440/442 Test #241: test_bus_orchestrator ................   Passed    0.00 sec
+441/442 Test #242: test_protocol_loopback ...............   Passed    0.00 sec
+442/442 Test #318: test_dx_scaffolding ..................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 442
+
+Total Test time (real) =  72.60 sec

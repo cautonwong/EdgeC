@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # EdgeOS Anti-Entropy Gate: Check Core Undefined Symbols (nm -u)
-# Ensures modules/edge_core does not depend on forbidden 3rd-party engines (sqlite3, paho, dds)
+# Ensures components/edge_core does not depend on forbidden 3rd-party engines (sqlite3, paho, dds)
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build"
-CORE_LIB="${BUILD_DIR}/modules/edge_core/libedge_core.a"
+CORE_LIB="${BUILD_DIR}/components/edge_core/libedge_core.a"
 
 echo "🔍 [ARCH-GATE] Checking libedge_core.a undefined symbols (nm -u)..."
 

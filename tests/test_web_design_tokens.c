@@ -80,10 +80,6 @@ static void test_tailwind_preset_bridge(void **state) {
     read_file_content("web/products/iems/tailwind.config.cjs", iems_cfg, sizeof(iems_cfg));
     assert_non_null(strstr(iems_cfg, "tailwind.preset.cjs"));
 
-    char box_cfg[4096];
-    read_file_content("web/products/smart_box/tailwind.config.cjs", box_cfg, sizeof(box_cfg));
-    assert_non_null(strstr(box_cfg, "tailwind.preset.cjs"));
-
     char dcu_cfg[4096];
     read_file_content("web/products/dcu/tailwind.config.cjs", dcu_cfg, sizeof(dcu_cfg));
     assert_non_null(strstr(dcu_cfg, "tailwind.preset.cjs"));
@@ -97,12 +93,6 @@ static void test_html_theme_entrypoints(void **state) {
     assert_null(strstr(iems_html, "fonts.gstatic.com"));
     assert_non_null(strstr(iems_html, "dataset.theme"));
     assert_non_null(strstr(iems_html, "edgeos.theme"));
-
-    char box_html[4096];
-    read_file_content("web/products/smart_box/index.html", box_html, sizeof(box_html));
-    assert_null(strstr(box_html, "fonts.googleapis.com"));
-    assert_null(strstr(box_html, "class=\"dark\""));
-    assert_non_null(strstr(box_html, "data-theme=\"dark\""));
 }
 
 int main(void) {

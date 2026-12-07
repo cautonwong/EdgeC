@@ -52,13 +52,13 @@ app_secret(
   PRIMARY KEY(app_id, key)
 );
 
-app_kv(
+app_kv(（设计态）
   app_id TEXT, key TEXT, value BLOB, persist INTEGER DEFAULT 1,
   updated_at INTEGER,
   PRIMARY KEY(app_id, key)
 );
 
-app_data_meta(
+app_data_meta(（设计态）
   app_id TEXT PRIMARY KEY,
   data_version INTEGER, settings_version INTEGER,
   updated_at INTEGER
@@ -139,7 +139,7 @@ WebUI 的设置页由 schema 生成，不改前端代码。这是"装一个应�
 - 单值上限与总量配额由清单 `limits.storageKb` 约束，超限写失败并告警，不淘汰旧数据。
 - **Python venv 配额（2026-11-09 已定）**：每个 Python 应用一个独立 venv，磁盘配额 256MB（含 venv 与包缓存）；venv 不计入 `storageKb` 的 KV 配额，单独计量；超限拒绝安装/升级，不静默删旧 venv。
 - `persist` 标记决定备份与恢复：`persist=1` 进备份，`persist=0` 视为缓存，重启或恢复后可以丢。
-- **并发语义（2026-11-09 已定）**：v1 只有 `kv_get` / `kv_set` / `kv_delete`，单键写入原子；不提供 CAS、TTL、批量事务或遍历。同一应用内并发写同一键，最后写入胜出，宿主不保证读-改-写原子；需要计数器的应用自己串行化，或改用点位发布。未来只以次版本新增 `kv_cas(key, expected, new)`，不改变现有语义。
+- **并发语义（2026-11-09 已定）**：v1 只有 `kv_get` / `kv_set` / `kv_delete`，单键写入原子；不提供 CAS、TTL、批量事务或遍历。同一应用内并发写同一键，最后写入胜出，宿主不保证读-改-写原子；需要计数器的应用自己串行化，或改用点位发布。未来只以次版本新增 `kv_cas(key, expected, new)`，不改变现有语义。（设计态）
 - **v1 不向应用开放大文件。** KV 单值上限（初值 64KB）就是应用能存的最大块；`files/` 只给宿主（日志、备份临时文件）用，应用没有文件句柄。WASI 只开 clock/random，不提供文件访问。未来需要时只考虑宿主 blob API（`blob_open/read/write/seek/close`，应用命名空间 + 配额），不给 WASI preopen。
 - 时间序列不进 KV。需要历史的数据必须以点位发布，由宿主的 `app_point_history` 负责保留与降采样；键是 `(app_id, point_name, contract_version)`，不是 DataHub 槽位。
 - **写速率上限**：每个应用有每秒写次数与每秒字节数上限，以及每日写入总量上限。超限写失败并告警，不排队。理由是 eMMC 的擦写寿命，不是吞吐。批量写入由宿主合并后落盘，应用不能要求"每次写都立即 fsync"。
@@ -217,7 +217,7 @@ requires:
 
 这是本节的核心问题。答案分四种情况，都不需要改发布方。
 
-1. **当前值**。应用点位发布后由 DataHub 承载：注册表分配槽位，产品进程计算 `app_tag`，`map_fn` 返回 `<0` 时 DataHub 回退为 `idx = tag_id`。新应用安装并授权后订阅，立刻拿到当前值，不需要等下一次发布。产品点位仍走产品自己的影子表与端口。
+1. **当前值**。应用点位发布后由进程内 `point_store` 承载：注册表分配槽位，`acl_resolver` 返回 `handle = app_base + slot`。新应用安装并授权后直接读该 handle，不需要等下一次发布。产品点位也走同一个 `point_store`，经 latest-value 端口读取。
 2. **历史值**。发布方声明了 `retention: latest+history`，消费方又获批历史权限，才能回填。否则只能从现在开始积累。
 3. **发布方还没装**。允许安装，应用以 `degraded` 状态启动，读取返回 `unavailable`，页面上明确显示"等待上游应用"。发布方装上并开始发布后，平台投递 `upstream.available`，消费方自动转为正常，不需要重启。安装顺序不构成依赖。事件语义见 08 号文档。
 4. **发布方没有发布这个点位**。消费方拿不到，这是封装，不是缺陷。解决办法是发布方发一个新版本把点位暴露出来，这是正常的应用更新，不是"装 B 要改 A"。
@@ -232,6 +232,7 @@ requires:
 - 读对方的 KV 或配置文件：绕过授权与封装。
 - 共享内存直连：绕过类型与权限检查。
 - 应用间写操作、共享状态与直接 RPC：v1 禁止；只读点位依赖允许，但必须显式声明 `requires.points`、显式授权，深度 ≤4 且禁环，见 §7。
+- **A7 / DEC-14（2026-12-04）**：v1 的 `point_subscribe` 对跨应用点位一律返回 `denied_scope`；跨应用只允许 `point_read` 当前值（仍需 `tags.read`）。订阅能力等 per-app OS 隔离与事件预算评审后再开。
 
 ## 8. 安装一个应用到底改了哪些行
 

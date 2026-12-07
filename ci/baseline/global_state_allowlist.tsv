@@ -1,0 +1,4 @@
+# Writable globals outside the composition root: allowlist is empty.
+# Long-lived state is defined in targets/common/process_state.c; any new
+# writable global in components/domain/infra/foundation must be fixed, not
+# pinned here.

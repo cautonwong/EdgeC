@@ -37,7 +37,7 @@ FIELDS = (
     "function",
     "assertions",
 )
-OWNERS = {"iems", "dcu"}
+OWNERS = {"iems", "dcu", "dist_terminal"}
 MODES = {"proof", "cover", "function", "tla"}
 CBMC_MODES = {"proof", "cover", "function"}
 CBMC_TOOL_MARKER = "CBMC 5.12"

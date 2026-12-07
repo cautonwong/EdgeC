@@ -16,7 +16,7 @@ static void test_engine_basic_flow(void** state) {
     uv_loop_init(&loop);
     datahub_t hub;
     // 适配新签名
-    datahub_init(&hub, &loop, "test_bus", 64, 1024, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, &loop, "test_bus", 64, NULL, 0, NULL);
 
     stream_engine_t* engine = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
     stream_engine_start(engine);

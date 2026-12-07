@@ -17,7 +17,8 @@ typedef enum {
     CRYPTO_CAP_SHA = 1 << 5,
     CRYPTO_CAP_CERT = 1 << 6,    // 证书解析与管理
     CRYPTO_CAP_HW_KEY = 1 << 7,  // 支持硬件隔离密钥
-    CRYPTO_CAP_HMAC = 1 << 8     // 支持 HMAC
+    CRYPTO_CAP_HMAC = 1 << 8,    // 支持 HMAC
+    CRYPTO_CAP_ED25519 = 1 << 9  // 支持 Ed25519 签名/验签
 } crypto_cap_t;
 
 /**
@@ -81,6 +82,9 @@ typedef struct crypto_ops_s {
 
     /**
      * @brief 流式摘要接口 (针对大块数据)
+     *
+     * hash_init 分配上下文；hash_finish 写摘要并释放该上下文。hash_finish
+     * 返回后 ctx 不能再被使用。
      */
     void *(*hash_init)(crypto_hash_algo_t algo);
     int (*hash_update)(void *ctx, const uint8_t *input, size_t ilen);
@@ -107,6 +111,23 @@ typedef struct crypto_ops_s {
      */
     int (*ecdh_compute_shared)(const crypto_key_t *priv_key, const uint8_t *peer_pub,
                                uint8_t *shared_secret);
+
+    /**
+     * @brief Ed25519 签名 (私钥 32 字节, 签名 64 字节, 不做预哈希)
+     */
+    int (*ed25519_sign)(const crypto_key_t *priv_key, const uint8_t *message,
+                        size_t message_len, uint8_t signature[64]);
+
+    /**
+     * @brief Ed25519 验签 (公钥 32 字节, 签名 64 字节)
+     */
+    int (*ed25519_verify)(const crypto_key_t *pub_key, const uint8_t *message,
+                          size_t message_len, const uint8_t signature[64]);
+
+    /**
+     * @brief 从 32 字节 Ed25519 私钥推导 32 字节公钥
+     */
+    int (*ed25519_public_key)(const crypto_key_t *priv_key, uint8_t public_key[32]);
 
     /**
      * @brief 证书解析与验证 (X.509)

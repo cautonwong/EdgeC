@@ -1,0 +1,179 @@
+/**
+ * @file iems_app_runtime.c
+ * @brief IEMS composition shim for the shared app_host_runtime.
+ *
+ * All supervision, spawning and Host ABI server lifecycle lives in
+ * components/edge_app_host; this file only supplies IEMS configuration and the
+ * IEMS product backends, so DCU can share the same implementation.
+ */
+
+#include "iems_app_runtime.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "app_grant_cache_sqlite.h"
+#include "config_load.h"
+#include "edge_launcher_client.h"
+
+struct iems_app_runtime_s {
+    app_host_runtime_t *inner;
+    iems_app_host_ctx_t host;
+    app_grant_cache_t *owned_grants;
+};
+
+static const char *config_or(const char *name, const char *fallback) {
+    const char *value = iems_config_get(name);
+    return (value && value[0]) ? value : fallback;
+}
+
+iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
+                                            const iems_app_runtime_config_t *cfg) {
+    if (!loop || !cfg) return NULL;
+    iems_app_runtime_t *rt = calloc(1, sizeof(*rt));
+    if (!rt) return NULL;
+
+    rt->host = (iems_app_host_ctx_t){
+        .hub = cfg->hub,
+        .store = cfg->store,
+        .latest_value = cfg->latest_value,
+        .db = cfg->db,
+        .product_tags = cfg->tags,
+        .product_tag_count = cfg->tag_count,
+        .app_base = cfg->app_base,
+    };
+    if (cfg->grants) {
+        rt->host.grants = cfg->grants;
+    } else {
+        rt->owned_grants = calloc(1, app_grant_cache_storage_size());
+        if (!rt->owned_grants ||
+            !app_grant_cache_init_in(rt->owned_grants, app_grant_cache_storage_size())) {
+            free(rt->owned_grants);
+            free(rt);
+            return NULL;
+        }
+        rt->host.grants = rt->owned_grants;
+    }
+    iems_app_host_product_init(&rt->host);
+    if (rt->host.db) (void)iems_app_host_ports_refresh(&rt->host);
+
+    const char *launcher = iems_config_get("EDGEC_LAUNCHER");
+    const char *require = iems_config_get("EDGEC_LAUNCHER_REQUIRE_ISOLATION");
+    app_host_runtime_config_t shared = {
+        .product = &rt->host.product,
+        .grants = rt->host.grants,
+        .app_host_path = cfg->app_host_path ? cfg->app_host_path
+                                            : config_or("EDGEC_APP_HOST_PATH",
+                                                        "/usr/libexec/edgeos/app-host"),
+        .apps_root = config_or("EDGEC_APPS_ROOT", config_or("EDGE_APPS_DIR", "/var/edgeos/apps")),
+        .launcher_socket = iems_config_get("EDGEC_LAUNCHER_SOCKET"),
+        .launcher_ops = &edge_launcher_client_ops,
+        .use_launcher = !(launcher && strcmp(launcher, "0") == 0),
+        .require_isolation = !(require && strcmp(require, "0") == 0),
+        .on_fault = cfg->on_fault,
+        .on_fault_ctx = cfg->on_fault_ctx,
+        .on_restarted = cfg->on_restarted,
+        .on_restarted_ctx = cfg->on_restarted_ctx,
+    };
+    rt->inner = app_host_runtime_create(loop, &shared);
+    if (!rt->inner) {
+        free(rt->owned_grants);
+        free(rt);
+        return NULL;
+    }
+    return rt;
+}
+
+void iems_app_runtime_destroy(iems_app_runtime_t *rt) {
+    if (!rt) return;
+    app_host_runtime_destroy(rt->inner);
+    free(rt->owned_grants);
+    free(rt);
+}
+
+int iems_app_runtime_start(iems_app_runtime_t *rt, const char *app_id, const char *wasm_path,
+                           uint32_t heap_kb, uint32_t stack_kb) {
+    return rt ? app_host_runtime_start(rt->inner, app_id, wasm_path, heap_kb, stack_kb) : -1;
+}
+
+int iems_app_runtime_start_ex(iems_app_runtime_t *rt, const char *app_id, const char *wasm_path,
+                              uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
+                              uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
+                              uint32_t publish_per_sec, uint32_t tick_ms,
+                              app_execution_profile_t profile) {
+    return rt ? app_host_runtime_start_ex(rt->inner, app_id, wasm_path, heap_kb, stack_kb,
+                                          pids_max, cpu_ms_per_sec, calls_per_sec,
+                                          publish_per_sec, tick_ms, profile)
+              : -1;
+}
+
+void iems_app_runtime_stop(iems_app_runtime_t *rt, const char *app_id) {
+    if (rt) app_host_runtime_stop(rt->inner, app_id);
+}
+
+void iems_app_runtime_stop_now(iems_app_runtime_t *rt, const char *app_id) {
+    if (rt) app_host_runtime_stop_now(rt->inner, app_id);
+}
+
+void iems_app_runtime_stop_all(iems_app_runtime_t *rt) {
+    if (rt) app_host_runtime_stop_all(rt->inner);
+}
+
+int iems_app_runtime_is_running(iems_app_runtime_t *rt, const char *app_id) {
+    return rt ? app_host_runtime_is_running(rt->inner, app_id) : 0;
+}
+
+void iems_app_runtime_stop_counters(const iems_app_runtime_t *rt, uint64_t *sent,
+                                    uint64_t *acked, uint64_t *expired) {
+    if (rt) app_host_runtime_stop_counters(rt->inner, sent, acked, expired);
+}
+
+int iems_app_runtime_pid(iems_app_runtime_t *rt, const char *app_id) {
+    return rt ? app_host_runtime_pid(rt->inner, app_id) : -1;
+}
+
+const char *iems_app_runtime_app_host_path(const iems_app_runtime_t *rt) {
+    return rt ? app_host_runtime_app_host_path(rt->inner) : NULL;
+}
+
+int iems_app_runtime_restart_later(iems_app_runtime_t *rt, const char *app_id,
+                                   const char *wasm_path, uint32_t delay_ms, uint32_t heap_kb,
+                                   uint32_t stack_kb) {
+    return rt ? app_host_runtime_restart_later(rt->inner, app_id, wasm_path, delay_ms, heap_kb,
+                                               stack_kb)
+              : -1;
+}
+
+int iems_app_runtime_restart_later_ex(iems_app_runtime_t *rt, const char *app_id,
+                                      const char *wasm_path, uint32_t delay_ms, uint32_t heap_kb,
+                                      uint32_t stack_kb, uint32_t pids_max,
+                                      uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
+                                      uint32_t publish_per_sec, uint32_t tick_ms,
+                                      app_execution_profile_t profile) {
+    return rt ? app_host_runtime_restart_later_ex(rt->inner, app_id, wasm_path, delay_ms, heap_kb,
+                                                  stack_kb, pids_max, cpu_ms_per_sec,
+                                                  calls_per_sec, publish_per_sec, tick_ms, profile)
+              : -1;
+}
+
+int iems_app_runtime_tick_counters(iems_app_runtime_t *rt, const char *app_id,
+                                   uint64_t *enqueued, uint64_t *skipped) {
+    return rt ? app_host_runtime_tick_counters(rt->inner, app_id, enqueued, skipped) : -1;
+}
+
+int iems_app_runtime_notify_settings_changed(iems_app_runtime_t *rt, const char *app_id,
+                                             const char *key) {
+    return rt ? app_host_runtime_notify_settings_changed(rt->inner, app_id, key) : -1;
+}
+
+int iems_app_runtime_refresh_grants(iems_app_runtime_t *rt) {
+    return rt ? iems_app_host_ports_refresh(&rt->host) : -1;
+}
+
+const app_host_product_ports_t *iems_app_runtime_product(const iems_app_runtime_t *rt) {
+    return rt ? &rt->host.product : NULL;
+}
+
+iems_app_host_ctx_t *iems_app_runtime_host_ctx(iems_app_runtime_t *rt) {
+    return rt ? &rt->host : NULL;
+}

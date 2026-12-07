@@ -122,6 +122,26 @@
     },
     "total_power": {
       "type": "integer"
+    },
+    "pcs_write_enable": {
+      "type": "boolean"
+    },
+    "bess_cabinet_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20
+    },
+    "soc_policy": {
+      "type": "object",
+      "properties": {
+        "hard_min_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "hard_max_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "soft_min_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "soft_max_pct": {"type": "number", "minimum": 0, "maximum": 100},
+        "keep_target_pct": {"type": "number", "minimum": 0, "maximum": 100}
+      },
+      "required": ["hard_min_pct", "hard_max_pct", "soft_min_pct", "soft_max_pct", "keep_target_pct"],
+      "additionalProperties": false
     }
   },
   "additionalProperties": false,

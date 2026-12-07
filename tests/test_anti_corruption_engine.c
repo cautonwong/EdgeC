@@ -61,7 +61,7 @@ static const edge_anti_corruption_entry_t g_test_acl_table[] = {
      .offset = 0.0,
      .data_type = EDGE_ACL_TYPE_FLOAT},
     {.tag_id = 196609,  // 0x030001
-     .domain_name = "smart_box_panel",
+     .domain_name = "dcu_panel",
      .entity_prop = "breaker.residual_current_ma",
      .proto = EDGE_PROTO_MODBUS,
      .raw_address = 0x6001,
@@ -142,7 +142,7 @@ static void test_acl_inbound_translation(void **state) {
     assert_int_equal(msg.tag_id, 131074);
     assert_float_equal(msg.payload.val.f, 5000.0f, 0.001f);
 
-    // 5. SmartBox Residual Current: raw 148 * 0.1 -> 14.8 mA
+    // 5. Residual Current: raw 148 * 0.1 -> 14.8 mA
     rc = edge_anti_corruption_translate_inbound(&acl, EDGE_PROTO_MODBUS, 0x6001, 148.0, &msg);
     assert_int_equal(rc, 0);
     assert_int_equal(msg.tag_id, 196609);

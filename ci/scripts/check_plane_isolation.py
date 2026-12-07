@@ -36,22 +36,22 @@ import guard_baseline
 # ---------------------------------------------------------------------------
 PATH_RULES = [
     (
-        r"^modules/edge_core/",
+        r"^(?:modules|components)/edge_core/",
         r'#include\s+["<](?:edge_(?:algo|ai|battery|health|power|runtime)/|edge_stream/|driver_.*\.h|cmd/|products/)',
         "CORE_UPWARD",
         "Foundation (edge_core) cannot include Compute/Execution/Product headers",
     ),
     (
-        r"^modules/edge_(?:ai|battery|health|power|runtime)/",
+        r"^(?:(?:modules|components)/edge_(?:ai|runtime)/|domain/iems_ess/)",
         r'#include\s+["<](?:drivers/|cmd/|driver_radar_fmcw\.h|dcu_.*\.h)',
         "ALGO_SOUTHBOUND",
         "Compute algorithm components cannot include Southbound concrete driver headers",
     ),
     (
-        # The drivers live in modules/edge_io/src/drivers and modules/edge_io/src/driver_*.c.
-        # The previous pattern pointed at modules/edge_io/drivers, a directory that does
+        # The drivers live in components/edge_io/src/drivers and components/edge_io/src/driver_*.c.
+        # The previous pattern pointed at components/edge_io/drivers, a directory that does
         # not exist, so this rule could never match (#410 audit §6.3).
-        r"^(?:modules/edge_io/(?:src/)?(?:drivers/|driver_)|adapters/io_drivers/)",
+        r"^(?:(?:modules|components)/edge_io/(?:src/)?(?:drivers/|driver_)|(?:adapters/io_drivers|infra/drivers/io_drivers)/)",
         r'#include\s+["<](?:cmd/|iems_.*\.h|dcu_soe_.*\.h|smartbox_.*\.h)',
         "DRIVER_UPWARD",
         "Southbound Execution Drivers cannot depend on Application-level product headers",
@@ -63,8 +63,7 @@ PATH_RULES = [
 # ---------------------------------------------------------------------------
 MODULE_ALLOWED = {
     "edge_core": set(),
-    "edge_security_policy": set(),
-    "edge_stream": set(),
+    "stream_ring": {"edge_core", "edge_runtime"},
     "edge_infra": {"edge_core"},
     "edge_infra_security": {"edge_core"},
     "edge_mgmt": set(),
@@ -75,9 +74,10 @@ MODULE_ALLOWED = {
         "edge_mgmt",
         "edge_session",
     },
-    "edge_north": {"edge_io"},
+    "edge_north": {"edge_io", "edge_core"},
     "edge_api": {"edge_io"},
     "edge_session": {"edge_io"},
+    "edge_power": {"edge_runtime"},
     "edge_mcp": set(),
     "edge_bootstrap": {"edge_core", "edge_infra", "edge_infra_security", "edge_stream", "edge_io", "edge_mcp", "edge_mgmt", "edge_north"},
 }
@@ -101,20 +101,37 @@ PRUNE_DIRS = {
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
 
 
+def _component_of(rel):
+    parts = rel.split("/")
+    top = parts[0] if parts else ""
+    if top in ("modules", "components", "domain") and len(parts) > 1:
+        if top == "components" and parts[1] == "data_plane" and len(parts) > 2:
+            return parts[2]
+        return parts[1]
+    if top == "adapters" and len(parts) > 1:
+        return "edge_io" if parts[1] in {"io_drivers", "linux_platform"} else parts[1]
+    if top == "infra" and len(parts) > 1:
+        if parts[1] in ("drivers", "storage") and len(parts) > 2:
+            return "edge_infra" if parts[2] == "edge_infra_storage" else parts[2]
+        return "edge_infra" if parts[1] == "core" else parts[1]
+    return None
+
+
 def _build_owner_map(repo_root):
-    """basename -> set(owner_module | 'ROOT')"""
+    """basename -> set(owner component | 'ROOT')"""
     owner = {}
-    for h in glob.glob(os.path.join(repo_root, "modules", "*", "include", "**", "*.h"), recursive=True):
-        rel = os.path.relpath(h, repo_root).replace("\\", "/")
-        mod = rel.split("/")[1]
-        owner.setdefault(os.path.basename(h), set()).add(mod)
-    for h in glob.glob(os.path.join(repo_root, "adapters", "*", "include", "**", "*.h"), recursive=True):
-        rel = os.path.relpath(h, repo_root).replace("\\", "/")
-        adapter = rel.split("/")[1]
-        owner_name = "edge_io" if adapter in {"io_drivers", "linux_platform"} else adapter
-        owner.setdefault(os.path.basename(h), set()).add(owner_name)
-    for h in glob.glob(os.path.join(repo_root, "include", "**", "*.h"), recursive=True):
-        owner.setdefault(os.path.basename(h), set()).add("ROOT")
+    for base in ("modules", "components", "domain", "adapters", "infra"):
+        directory = os.path.join(repo_root, base)
+        if not os.path.isdir(directory):
+            continue
+        for h in glob.glob(os.path.join(directory, "**", "include", "**", "*.h"), recursive=True):
+            rel = os.path.relpath(h, repo_root).replace("\\", "/")
+            comp = _component_of(rel)
+            if comp:
+                owner.setdefault(os.path.basename(h), set()).add(comp)
+    for base in ("include", os.path.join("sdk", "c", "include")):
+        for h in glob.glob(os.path.join(repo_root, base, "**", "*.h"), recursive=True):
+            owner.setdefault(os.path.basename(h), set()).add("ROOT")
     return owner
 
 
@@ -138,8 +155,8 @@ def _load_module_allowed(root):
 
 
 def _module_of(rel_path):
-    if rel_path.startswith("modules/"):
-        return rel_path.split("/")[1]
+    if rel_path.startswith(("modules/", "components/", "domain/", "infra/")):
+        return _component_of(rel_path)
     return None
 
 

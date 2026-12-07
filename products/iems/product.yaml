@@ -1,0 +1,39 @@
+schema_version: 1
+product: iems
+runtime_profile: industrial
+domains: [common, iems_ess, app_governance]
+# IEMS adds the app platform host and its MCP industry tool pack to the
+# shared industrial closure.
+components:
+  - point_store
+  - stream_ring
+  - edge_io
+  - edge_north
+  - edge_app_host
+  - edge_bootstrap
+  - edge_core
+  - edge_api
+  - edge_mcp
+  - edge_mgmt
+  - edge_runtime
+  - edge_session
+infra:
+  - core
+  - crypto
+  - linux_platform
+  - uds_rpc
+  - io_drivers
+  - sqlite_adapters
+  - datahub_bridges
+  - edge_ports
+  - mqtt_transport
+  - mcp_industry
+  - iec104_transport
+features:
+  app_platform: true
+  rt_coprocessor: false
+  web_ui: true
+budgets:
+  main_c_max_lines: 100
+  rss_max_mib: 64
+  binary_max_kib: 4096

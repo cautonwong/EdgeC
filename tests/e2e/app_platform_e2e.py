@@ -21,6 +21,7 @@ from pathlib import Path
 
 RESTART_CAP = 5
 APP_ID = "abi-probe"
+LAUNCHER_PID = None
 
 
 class Failure(RuntimeError):
@@ -41,6 +42,10 @@ def appctl_json(appctl, sock, *args):
         raise Failure(f"appctl {' '.join(args)} returned non-json: {body or proc.stderr}")
     if proc.returncode != 0:
         raise Failure(f"appctl {' '.join(args)} failed: {body}")
+    # W1-03 canonical envelope: the CLI prints the transport wrapper, callers
+    # want the product payload.
+    if isinstance(payload, dict) and "data" in payload and "request_id" in payload:
+        return payload["data"]
     return payload
 
 
@@ -71,18 +76,27 @@ def app_host_uid(pid):
 
 
 def app_host_children(iems_pid):
-    try:
-        children = Path(f"/proc/{iems_pid}/task/{iems_pid}/children").read_text().split()
-    except FileNotFoundError:
-        return []
+    """app-host PIDs under the product *or* the launcher service.
+
+    The real launcher path spawns app-host as a child of edgeos-launcher, so
+    searching only the product's children would report "no app" on a healthy
+    system.
+    """
     pids = []
-    for child in children:
+    for parent in (iems_pid, LAUNCHER_PID):
+        if not parent:
+            continue
         try:
-            cmdline = Path(f"/proc/{child}/cmdline").read_bytes().replace(b"\0", b" ")
+            children = Path(f"/proc/{parent}/task/{parent}/children").read_text().split()
         except OSError:
             continue
-        if b"app-host" in cmdline:
-            pids.append(int(child))
+        for child in children:
+            try:
+                cmdline = Path(f"/proc/{child}/cmdline").read_bytes().replace(b"\0", b" ")
+            except OSError:
+                continue
+            if b"app-host" in cmdline:
+                pids.append(int(child))
     return pids
 
 
@@ -129,8 +143,8 @@ def main():
     iems = build / "products/iems/bin/iems"
     appctl = build / "tools/appctl/appctl"
     pack = build / "tools/edgeos-pack/edgeos-pack"
-    app_host = build / "cmd/app-host/app-host"
-    launcher = build / "cmd/edgeos-launcher/edgeos-launcher"
+    app_host = build / "targets/app-host/app-host"
+    launcher = build / "targets/edgeos-launcher/edgeos-launcher"
     probe = repo / "tests/fixtures/abi_probe.wasm"
     for path in (iems, appctl, pack, app_host, launcher, probe):
         if not path.exists():
@@ -150,13 +164,13 @@ def main():
             EDGE_DB_PATH=str(root / "iems.db"),
             EDGE_SHM_NAME=shm_name,
             EDGEC_APPCTL_SOCK=str(root / "appctl.sock"),
-            EDGE_REST_PORT=str(free_port()),
+            EDGE_UDS_SOCK=str(root / "appctl.sock"),
             EDGE_APPS_DIR=str(root / "apps"),
             EDGEC_REGISTRY_DIR=str(root / "registry"),
             OMNIS_BUS_0_DEV=str(root / "vbus0.sock"),
             OMNIS_BUS_1_DEV=str(root / "vbus1.sock"),
             EDGEC_APP_HOST_PATH=str(app_host),
-            EDGEC_LAUNCHER_PATH=str(launcher),
+            EDGEC_LAUNCHER_SOCKET=str(root / "launcher.sock"),
             EDGEC_LAUNCHER_REQUIRE_ISOLATION="0",
             EDGEC_APPS_ROOT=str(root / "apps"),
             EDGEC_PACKAGE_KEYRING_FILE=str(root / "keyring"),
@@ -304,6 +318,20 @@ def main():
             capture_output=True,
             text=True,
         )
+
+        # The real edgeos-launcher is the sandbox path under test: app-host is
+        # its child, runs as the sandbox uid and keeps no_new_privs/caps=0.
+        global LAUNCHER_PID
+        launcher_sock = root / "launcher.sock"
+        launcher_log = open(root / "launcher.log", "ab", buffering=0)
+        launcher_proc = subprocess.Popen(
+            [str(launcher), "--socket", str(launcher_sock),
+             "--pubkey", str(root / "keys/edgec-eapp.pub"),
+             "--apps-root", str(root / "apps"),
+             "--allowed-uid", str(os.geteuid())],
+            stdout=launcher_log, stderr=subprocess.STDOUT)
+        LAUNCHER_PID = launcher_proc.pid
+        wait_for(lambda: launcher_sock.exists(), 10, "launcher socket")
 
         bus = BusSockets([root / "vbus0.sock", root / "vbus1.sock"])
         # Crash-consistency: the product dies after the package write and
@@ -535,6 +563,11 @@ def main():
     finally:
         if proc is not None:
             stop_iems(proc)
+        if LAUNCHER_PID:
+            try:
+                os.kill(LAUNCHER_PID, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
         if bus is not None:
             bus.close()
         log.close()

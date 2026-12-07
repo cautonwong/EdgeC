@@ -11,8 +11,8 @@ import os
 import re
 import sys
 
-REGISTRY = "modules/edge_stream/src/standard_stages.c"
-STAGE_DIR = "modules/edge_stream/src"
+REGISTRY = "components/data_plane/stream_ring/src/standard_stages.c"
+STAGE_DIR = "components/data_plane/stream_ring/src"
 STAGE_GLOB = "stage_*.c"
 
 # Compiled into edge_stream but deliberately absent from the registry.

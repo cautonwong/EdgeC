@@ -12,7 +12,7 @@
 
 ## 阶段一：SQLite 注册表与数据持久化 (Phase 1: DB & Storage)
 
-- [x] **Task 1.1**: 在 `modules/edge_core/include/edge_app_mgr.h` 中定义应用元数据 `app_manifest_t` 与状态枚举
+- [x] **Task 1.1**: 在 `components/edge_core/include/edge_app_mgr.h` 中定义应用元数据 `app_manifest_t` 与状态枚举
 - [x] **Task 1.2**: 在 `sqlite_service.h` 与 `sqlite_service.c` 中添加 `app_registry` 表建表与 CRUD 持久化 API
 - [x] **Task 1.3**: 编写并执行 SQLite 应用注册表 C 单元测试 `tests/test_sqlite_app_registry.c`
 
@@ -35,7 +35,7 @@
 
 ## 阶段四：REST API & 网关接口接入 (Phase 4: REST API & Mesh)
 
-- [x] **Task 4.1**: 重构 `modules/edge_io/src/rest_server.c` 中的 `/api/v1/apps/upload` 接口，接入应用管理器
+- [x] **Task 4.1**: 重构 `components/edge_io/src/rest_server.c` 中的 `/api/v1/apps/upload` 接口，接入应用管理器
 - [x] **Task 4.2**: 在 `rest_server.c` 中新增 `/api/v1/apps/list`、`/api/v1/apps/start`、`/api/v1/apps/stop` 控制接口
 
 ---

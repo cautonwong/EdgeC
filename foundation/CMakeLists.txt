@@ -2,23 +2,18 @@
 add_library(edge_foundation STATIC
     src/iec_cp56time.c
     src/simd_cdd_codec.c
-    src/multibus_bridge.c
     src/edge_tlv.c
     src/edge_app_root.c
-    src/edge_launcher_spec.c
-    src/contract_registry.c
-    src/edge_wasm_imports.c
     src/edge_thread_port.c
 )
 target_include_directories(edge_foundation PUBLIC include)
 
-# edge_log: shared zlog-backed logger. Kept as a foundation support library so
-# components can log without linking the whole edge_core runtime.
+# edge_log: pure C11 log port. The concrete backend (zlog) lives in the
+# adapters; foundation keeps zero third-party links (Decision A3).
 add_library(edge_log STATIC
     src/edge_log.c
 )
 target_include_directories(edge_log PUBLIC include)
-target_link_libraries(edge_log PUBLIC zlog::zlog)
 
 # edge_math: pure matrix/DSP/control math shared by components.
 if(NOT CMAKE_CROSSCOMPILING)
@@ -33,11 +28,7 @@ else()
 endif()
 
 set(EDGE_MATH_SOURCES
-    src/math/control_algo.c
-    src/math/peak_shaving.c
     src/math/motor_algo.c
-    src/math/radar_algo.c
-    src/math/fmcw_dsp_neon.c
 )
 if(CONFIG_EDGEC_ALGO_LINALG)
     list(APPEND EDGE_MATH_SOURCES ${MATH_IMPL})
@@ -60,13 +51,11 @@ if(GSL_FOUND)
     target_link_libraries(edge_math PRIVATE GSL::gsl GSL::gslcblas)
 endif()
 
-# edge_netbuf: shared industrial buffer pool. Kept separate from the pure
-# foundation because its mutex/cond implementation comes from libuv.
+# edge_netbuf: shared industrial buffer pool.
 add_library(edge_netbuf STATIC
     src/net_buf.c
 )
 target_include_directories(edge_netbuf PUBLIC include)
-target_link_libraries(edge_netbuf PUBLIC libuv::uv_a)
 
 # edge_crypto: consumer-owned crypto ops registry (no backend implementation).
 add_library(edge_crypto STATIC
@@ -81,8 +70,6 @@ set(EDGE_CODEC_SOURCES
     src/protocol/dlt698_codec.c
     src/protocol/ipc_binary_flow_codec.c
     src/protocol/ydt1363_codec.c
-    src/protocol_converter.c
-    src/edge_uns_engine.c
 )
 if(CONFIG_EDGEC_PROTO_MODBUS)
     list(APPEND EDGE_CODEC_SOURCES src/protocol/modbus_codec.c)
@@ -106,8 +93,12 @@ endif()
 add_library(edge_codec STATIC ${EDGE_CODEC_SOURCES})
 target_include_directories(edge_codec PUBLIC include)
 target_link_libraries(edge_codec PUBLIC edge_foundation edge_netbuf edge_crypto)
-# edge_codec holds foundation/src/protocol. It does not link edge_common_interface,
-# so the coverage flags set there do not reach it; instrument it directly instead.
+# Foundation libraries do not link edge_common_interface, so the --coverage
+# flags set there do not reach them. Instrument every first-party foundation .c
+# library directly; otherwise lcov only sees incidental header lines and the
+# foundation floor measures a mirage (ci/baseline/coverage_floor.txt).
 if(COVERAGE OR ENABLE_COVERAGE)
-    target_compile_options(edge_codec PRIVATE --coverage)
+    foreach(_foundation_lib edge_foundation edge_log edge_math edge_netbuf edge_crypto edge_codec)
+        target_compile_options(${_foundation_lib} PRIVATE --coverage)
+    endforeach()
 endif()

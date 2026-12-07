@@ -178,7 +178,9 @@ static void test_object_model_scalar_type_tags(void **state) {
     assert_int_equal(dcu_698_value_for_oad(MK_OAD(OI_METER_DISCOVERY, 2), &v6002),
                      EDGE_SLAVE_SRC_TYPE_MISMATCH);
     dcu_value_t v6003;
-    assert_int_equal(dcu_698_value_for_oad(MK_OAD(0x6003, 2), &v6003), EDGE_SLAVE_SRC_NOT_FOUND);
+    /* 0x6003 在目录内，声明式注册表给出显式 tier；类定义 A2 → DAR 5。 */
+    assert_int_equal(dcu_698_value_for_oad(MK_OAD(0x6003, 2), &v6003),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     /* 6002 A5 由表 A.7 定义但未暴露 -> DAR 5。 */
     dcu_value_t v6002a5;
     assert_int_equal(dcu_698_value_for_oad(MK_OAD(OI_METER_DISCOVERY, 5), &v6002a5),

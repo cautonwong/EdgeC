@@ -1,0 +1,73 @@
+/**
+ * @file iems_control_loop.h
+ * @brief W2-03: closed strategy -> BESS aggregate -> PCS command loop.
+ *
+ * The strategy host decides a site power target; the BESS aggregate validates
+ * the SOC window and splits it per cabinet; its PCS submit port is this
+ * module's adapter, which resolves the cabinet's slave route from
+ * poll_tasks/inventory and issues iems_node_apply_pcs_command (the one 8005
+ * sink). The execution port's completion callback is the only source of a
+ * "verified" result.
+ *
+ * Gate: the write path is open only when the schema-validated site config set
+ * pcs_write_enable AND the loop watchdog is not degraded AND the fire
+ * interlock is not tripped. Default is closed.
+ */
+
+#ifndef IEMS_CONTROL_LOOP_H
+#define IEMS_CONTROL_LOOP_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "iems_bess_aggregate.h"
+#include "iems_node.h"
+#include "iems_site_config.h"
+#include "iems_strategy_host.h"
+#include "iems_task_loader.h"
+#include "sqlite_service.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    iems_node_t *node;
+    sqlite_svc_t *db;
+    uint64_t next_request_id;
+    uint8_t cabinet_count;
+    double cabinet_rating_kw;
+    bool route_cached;
+    iems_device_route_t route;
+    uint64_t last_clock_ns; /* last now_ns the aggregate asked for */
+} iems_control_loop_ctx_t;
+
+void iems_control_loop_init(iems_control_loop_ctx_t *ctx, iems_node_t *node, sqlite_svc_t *db,
+                            uint8_t cabinet_count, double site_rating_kw);
+
+/* true only when site_write_enable, watchdog healthy and fire not tripped. */
+bool iems_control_loop_gate_open(const iems_node_t *node, bool site_write_enable);
+
+/* Resolve the one PCS control route and store it as the mandatory safety route.
+ * Returns 0 on success; -1 means no unique route (safety stop will refuse). */
+int iems_control_loop_bind_safety_route(iems_control_loop_ctx_t *ctx);
+
+/* Build the BESS aggregate with the site policy window and this module's ports.
+ * Returns NULL on invalid config/ports. */
+iems_bess_t *iems_control_loop_bess_create(iems_control_loop_ctx_t *ctx,
+                                           iems_bess_storage_t *storage,
+                                           const iems_site_config_t *site);
+
+/* Apply one strategy beat. Returns 0 when the aggregate accepted and its PCS
+ * ports submitted; <0 when the gate is closed or the request was rejected. */
+int iems_control_loop_apply(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
+                            const iems_strategy_host_output_t *out);
+
+/* Feed a fire/site fault bit mask into the aggregate (latches its trip). */
+void iems_control_loop_site_fault(iems_bess_t *bess, uint32_t fault_bits);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* IEMS_CONTROL_LOOP_H */

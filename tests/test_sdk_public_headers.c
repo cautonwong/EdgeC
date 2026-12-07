@@ -18,14 +18,11 @@
 // STRICT: Secondary Developer Application ONLY includes public SDK entry point
 #include <edgeos/edgeos.h>
 #include "datahub_priv.h"
+#include "support/latest_value_shim.h"
 
 /* -------------------------------------------------------------------------- */
 /* Helper Functions                                                           */
 /* -------------------------------------------------------------------------- */
-
-static int sdk_test_map_fn(uint32_t tag_id) {
-    return (int)(tag_id % 512);
-}
 
 /* -------------------------------------------------------------------------- */
 /* CMocka Tests                                                               */
@@ -53,16 +50,16 @@ static void test_sdk_datahub_usage(void **state) {
 
     edgeos_datahub_t hub;
     int rc =
-        datahub_init(&hub, &loop, "sdk_test_hub", 512, 512, NULL, 0, NULL, sdk_test_map_fn, NULL);
+        datahub_init(&hub, &loop, "sdk_test_hub", 512, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     // Test DataHub shadow write and read using SDK types
     edgeos_pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, 1001, 220.5, 1000);
-    assert_int_equal(datahub_write_shadow(&hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(&hub, &msg), 0);
 
     edgeos_pipe_msg_t out;
-    assert_int_equal(datahub_read_shadow(&hub, 1001, &out), 0);
+    assert_int_equal(latest_value_test_read(&hub, 1001, &out), 0);
     assert_float_equal(out.payload.val.f, 220.5f, 0.001f);
 
     datahub_destroy(&hub);

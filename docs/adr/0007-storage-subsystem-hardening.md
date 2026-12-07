@@ -25,7 +25,7 @@ We adopt a 4-pillar Storage Hardening Specification:
 1. **SQLite WAL & Synchronous Configuration (`sqlite_service.c`)**:
    - Enforce `PRAGMA journal_mode = WAL;`, `PRAGMA synchronous = NORMAL;`, `PRAGMA temp_store = MEMORY;`, and `PRAGMA wal_autocheckpoint = 1000;` on all database initializations.
 2. **Disk-Backed Crash-Resilient Buffer (`resilient_buffer.c`)**:
-   - Upgrade `resilient_buffer_t` to persist ringbuffer records to a binary WAL file (`resilient_buffer.wal`) with header magic (`0x52425546` / `"RBUF"`) and CRC32 integrity verification upon startup.
+   - Upgrade `resilient_buffer_t` to persist ringbuffer records to a binary WAL file (`resilient_buffer.wal`) with header magic (`0x52425546` / `"RBUF"`) and CRC32 integrity verification upon startup.（设计态）
 3. **Zero-Copy Memory Guard Pages (`shmring.c`)**:
    - Allocate an extra page aligned boundary and apply `mprotect(PROT_NONE)` at the tail of the mapped `memfd` shared memory region to trap out-of-bounds pointer writes instantly.
 4. **Enhanced Gorilla + RLE Time-Series Compression (`timeseries_compressor.c`)**:

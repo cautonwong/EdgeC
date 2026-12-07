@@ -8,9 +8,9 @@
 
 | 现有物 | 位置 | 与新平台的关系 |
 | --- | --- | --- |
-| 进程内 WAMR 运行时 | `modules/edge_stream/src/wasm_runtime` | 新平台要求应用跑在 app-host，不在产品进程 |
+| 进程内 WAMR 运行时 | `components/data_plane/stream_ring/src/wasm_runtime` | 新平台要求应用跑在 app-host，不在产品进程 |
 | 旧 `env` ABI 与示例 | `docs/wasm_micro_app_guide.md`、`examples/wasm/*` | 全局数字 TagID，与 ADR-0010 冲突 |
-| QuickJS 脚本引擎 | `modules/edge_stream/src/js_engine.c`、`js_stage.c` | 新平台计划用 QuickJS，不能另起一套 |
+| QuickJS 脚本引擎 | `components/data_plane/stream_ring/src/js_engine.c`、`js_stage.c` | 新平台计划用 QuickJS，不能另起一套 |
 | 应用清单与已装应用 | `edge_app_mgr` 与 `app_registry` 表 | 字段与状态机需要扩展和转换 |
 | 应用商店静态目录 | `web/core/src/modules/apps/catalog.ts`（PR #512） | 安装状态写 localStorage，应改为消费注册表 |
 
@@ -34,7 +34,7 @@
 
 ## 3. 旧 `env` ABI
 
-旧 ABI 是模块 `"env"` 加 `ext_datahub_read(1001, ...)`，点位是全局数字 TagID。新 ABI 是 `edgeos` 加命名点位。
+旧 ABI 是模块 `"env"` 加 `ext_datahub_read(1001, ...)`，点位是全局数字 TagID。新 ABI 是 `edgeos` 加命名点位。（旧稿）
 
 **已定拒绝（2026-11-09）。** 未声明 `abi: 1` 的模块安装即拒，错误码 `DENIED_ABI`。理由：兼容层会把 ADR-0010 刚废除的全局数字标识重新引回业务路径；仓库没有真实第三方存量；iOS 与 VS Code 都采用硬性最低版本，而不是永久兼容层。
 

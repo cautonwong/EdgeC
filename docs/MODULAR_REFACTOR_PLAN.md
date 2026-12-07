@@ -134,10 +134,10 @@ void iec104_codec_register(void);
 为了保证系统始终可编译、可测试，我们必须采取“渐进式重构法”。
 
 ### Phase 1: 建立隔离区与底座搬迁
-1.  在 `EdgeC` 下创建 `modules/edge_core/src` 和 `modules/edge_core/include`。
+1.  在 `EdgeC` 下创建 `components/edge_core/src` 和 `components/edge_core/include`。
 2.  将现有的 `net_buf.c/h`, `datahub.c/h`, `arbiter.c/h`, `shmring.c/h` 移动进去。
-3.  编写 `modules/edge_core/CMakeLists.txt`。
-4.  在根目录 `CMakeLists.txt` 中使用 `add_subdirectory(modules/edge_core)`。
+3.  编写 `components/edge_core/CMakeLists.txt`。
+4.  在根目录 `CMakeLists.txt` 中使用 `add_subdirectory(components/edge_core)`。
 5.  修改所有其他文件的 `#include` 路径，**编译并运行所有测试**。确保底座稳固。
 
 ### Phase 2: 剥离算法与安全模块 (无依赖的纯逻辑模块)
@@ -153,8 +153,8 @@ void iec104_codec_register(void);
 4.  如果有协议代码直接操作了 `DataHub`，**强行斩断**。协议只负责生成和解析 `NetBuf`，由调用者（IO 调度器）去把数据丢进 `DataHub`。
 
 ### Phase 4: 整合 I/O 与流水线
-1.  创建 `modules/edge_io` (依赖 Core 和 Protocol)，迁入 `bus_orchestrator` 和 `driver_manager`。
-2.  创建 `modules/edge_stream` (依赖 Core, Algo)，迁入所有的 `stage_*.c` 算子和 `stream_engine` 核心逻辑。
+1.  创建 `components/edge_io` (依赖 Core 和 Protocol)，迁入 `bus_orchestrator` 和 `driver_manager`。
+2.  创建 `components/data_plane/stream_ring` (依赖 Core, Algo)，迁入所有的 `stage_*.c` 算子和 `stream_engine` 核心逻辑。
 3.  清理根目录的 `include/`，只保留最终给用户 App (如 `iems`, `dcu`) 用的 `edge_api.h` 等全局总集头文件。
 
 ### Phase 5: Kconfig 细粒度分包 (Local Kconfig)

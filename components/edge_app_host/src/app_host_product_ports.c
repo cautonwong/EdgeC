@@ -1,0 +1,375 @@
+/**
+ * @file app_host_product_ports.c
+ * @brief Shared product-independent Host ABI v1 ports (IEMS + DCU).
+ *
+ * Hot path rule: point_read/point_publish/allow resolve owner, name and grant
+ * from the in-memory app_grant_cache only. No SQLite call is made here.
+ */
+
+#include "app_host_product_ports.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "point_store.h"
+
+static int fail(char *reason, size_t cap, const char *code) {
+    if (reason && cap) snprintf(reason, cap, "%s", code);
+    return -1;
+}
+
+static const app_host_tag_t *product_tag_by_id(const app_host_product_ports_t *product,
+                                               uint32_t id) {
+    if (!product || !product->tags) return NULL;
+    for (size_t i = 0; i < product->tag_count; i++) {
+        if (product->tags[i].id == id) return &product->tags[i];
+    }
+    return NULL;
+}
+
+static const app_host_tag_t *product_tag_by_name(const app_host_product_ports_t *product,
+                                                 const char *name) {
+    if (!product || !product->tags || !name) return NULL;
+    for (size_t i = 0; i < product->tag_count; i++) {
+        if (product->tags[i].name && strcmp(product->tags[i].name, name) == 0) {
+            return &product->tags[i];
+        }
+    }
+    return NULL;
+}
+
+static void record_resolved(app_host_product_ctx_t *ctx, uint32_t handle) {
+    uint64_t generation = app_grant_cache_generation(ctx->grants);
+    for (size_t i = 0; i < APP_HOST_MAX_RESOLVED; i++) {
+        if (ctx->resolved[i].used && ctx->resolved[i].handle == handle) {
+            ctx->resolved[i].generation = generation;
+            return;
+        }
+    }
+    for (size_t i = 0; i < APP_HOST_MAX_RESOLVED; i++) {
+        if (!ctx->resolved[i].used) {
+            ctx->resolved[i].used = 1;
+            ctx->resolved[i].handle = handle;
+            ctx->resolved[i].generation = generation;
+            return;
+        }
+    }
+}
+
+static uint64_t resolved_generation(const app_host_product_ctx_t *ctx, uint32_t handle) {
+    for (size_t i = 0; i < APP_HOST_MAX_RESOLVED; i++) {
+        if (ctx->resolved[i].used && ctx->resolved[i].handle == handle) {
+            return ctx->resolved[i].generation;
+        }
+    }
+    return app_grant_cache_generation(ctx->grants);
+}
+
+static int authz_check(app_host_product_ctx_t *ctx, const char *capability, const char *scope,
+                       uint64_t generation, char *reason, size_t cap) {
+    app_grant_cache_result_t result =
+        app_grant_cache_check(ctx->grants, ctx->app_id, capability, scope, generation);
+    switch (result) {
+        case APP_GRANT_CACHE_OK: return 0;
+        case APP_GRANT_CACHE_DENIED_SCOPE: return fail(reason, cap, "denied_scope");
+        case APP_GRANT_CACHE_REVOKED: return fail(reason, cap, "denied_revoked");
+        case APP_GRANT_CACHE_NOT_GRANTED:
+        default: return fail(reason, cap, "denied_not_granted");
+    }
+}
+
+static int host_resolve(void *ctx_v, const char *name, uint32_t *handle, uint8_t *access,
+                        char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !name || !handle || !access) {
+        return fail(reason, reason_size, "invalid");
+    }
+    const app_host_product_ports_t *product = ctx->product;
+
+    int kind = acl_resolver_classify_name(name);
+    if (kind > 0) {
+        acl_resolve_request_t request = {0};
+        acl_resolved_point_t resolved;
+        int rc = acl_resolver_resolve(&ctx->resolver, name, &request, &resolved);
+        if (rc != 0) return fail(reason, reason_size, "not_found");
+        if (resolved.kind == ACL_RESOLVE_APP) {
+            char owner[APP_GRANT_CACHE_APP_ID_SIZE] = "";
+            char point_name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
+            uint32_t slot = resolved.handle - product->app_base;
+            if (!app_grant_cache_point_slot(ctx->grants, slot, owner, sizeof(owner), point_name,
+                                            sizeof(point_name))) {
+                return fail(reason, reason_size, "not_found");
+            }
+            *access = strcmp(owner, ctx->app_id) == 0 ? APP_HOST_ACCESS_PUBLISH
+                                                      : APP_HOST_ACCESS_READ;
+        } else {
+            /* Product points enter the product read path under their native
+             * identifier (the handle the product's tag_map understands), not
+             * the profile's dense index. */
+            if (resolved.native_id != 0) {
+                resolved.handle = resolved.native_id;
+            }
+            *access = APP_HOST_ACCESS_READ;
+        }
+        *handle = resolved.handle;
+        record_resolved(ctx, *handle);
+        return 0;
+    }
+
+    const app_host_tag_t *tag = product_tag_by_name(product, name);
+    if (tag) {
+        *handle = tag->id;
+        *access = APP_HOST_ACCESS_READ;
+        record_resolved(ctx, *handle);
+        return 0;
+    }
+    uint32_t id = 0;
+    if (product->tag_id_by_name && product->tag_id_by_name(product->ctx, name, &id) == 0 &&
+        product_tag_by_id(product, id)) {
+        *handle = id;
+        *access = APP_HOST_ACCESS_READ;
+        record_resolved(ctx, *handle);
+        return 0;
+    }
+    return fail(reason, reason_size, "not_found");
+}
+
+/* Scope for a readable handle; app points owned by the caller are write-only. */
+static int read_scope(app_host_product_ctx_t *ctx, uint32_t handle, char *scope, size_t cap,
+                      char *reason, size_t reason_size) {
+    const app_host_product_ports_t *product = ctx->product;
+    if (handle >= product->app_base) {
+        char owner[APP_GRANT_CACHE_APP_ID_SIZE] = "";
+        char name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
+        uint32_t slot = handle - product->app_base;
+        if (!app_grant_cache_point_slot(ctx->grants, slot, owner, sizeof(owner), name,
+                                        sizeof(name))) {
+            return fail(reason, reason_size, "not_found");
+        }
+        if (strcmp(owner, ctx->app_id) == 0) return fail(reason, reason_size, "denied_scope");
+        int n = snprintf(scope, cap, "app.%s.%s", owner, name);
+        if (n < 0 || (size_t)n >= cap) return fail(reason, reason_size, "scope_too_long");
+        return 0;
+    }
+    const app_host_tag_t *tag = product_tag_by_id(product, handle);
+    if (!tag || !tag->name) return fail(reason, reason_size, "not_found");
+    snprintf(scope, cap, "%s", tag->name);
+    return 0;
+}
+
+static int host_read(void *ctx_v, uint32_t handle, app_host_sample_t *out, char *reason,
+                     size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->store || !out) {
+        return fail(reason, reason_size, "internal");
+    }
+    const app_host_product_ports_t *product = ctx->product;
+
+    char scope[APP_SPEC_POINT_FULL_SIZE];
+    if (read_scope(ctx, handle, scope, sizeof(scope), reason, reason_size) != 0) return -1;
+    if (authz_check(ctx, "tags.read", scope, resolved_generation(ctx, handle), reason,
+                    reason_size) != 0) {
+        return -1;
+    }
+
+    uint32_t dense = handle;
+    if (handle < product->app_base) {
+        if (!product->tag_map || product->tag_map(product->ctx, handle, &dense) != 0) {
+            return fail(reason, reason_size, "stale");
+        }
+    }
+    point_slot_t slot;
+    bool stale = false;
+    if (point_store_read(product->store, dense, &slot, &stale) != 0 || stale) {
+        return fail(reason, reason_size, "stale");
+    }
+    if (slot.value_type != (uint8_t)EDGE_VAL_F64) {
+        return fail(reason, reason_size, "stale");
+    }
+    memset(out, 0, sizeof(*out));
+    out->kind = APP_HOST_VALUE_FLOAT;
+    out->number = slot.val.f64;
+    out->quality = slot.quality == (uint8_t)EDGE_QUAL_BAD
+                       ? APP_HOST_QUALITY_BAD
+                       : (slot.quality == (uint8_t)EDGE_QUAL_UNCERTAIN ? APP_HOST_QUALITY_UNCERTAIN
+                                                                      : APP_HOST_QUALITY_GOOD);
+    out->source_ts = slot.source_ts_ns / 1000000ULL;
+    return 0;
+}
+
+static int host_allow(void *ctx_v, uint32_t handle, char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product) return fail(reason, reason_size, "internal");
+    char scope[APP_SPEC_POINT_FULL_SIZE];
+    if (read_scope(ctx, handle, scope, sizeof(scope), reason, reason_size) != 0) return -1;
+    return authz_check(ctx, "tags.read", scope, resolved_generation(ctx, handle), reason,
+                       reason_size);
+}
+
+static int host_subscribe(void *ctx_v, uint32_t handle, app_host_event_cb_t on_event,
+                          void *event_ctx, int32_t *out_sub_id, char *reason,
+                          size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !on_event || !out_sub_id) {
+        return fail(reason, reason_size, "internal");
+    }
+    const app_host_product_ports_t *product = ctx->product;
+    if (handle == 0) return fail(reason, reason_size, "invalid");
+    /* A7 / DEC-14: v1 rejects cross-app point subscription; only product
+     * points are subscribable. App points use the write handle. */
+    if (handle >= product->app_base) return fail(reason, reason_size, "denied_scope");
+    const app_host_tag_t *tag = product_tag_by_id(product, handle);
+    if (!tag || !tag->name || !product->subscribe) return fail(reason, reason_size, "not_found");
+
+    char scope[APP_SPEC_POINT_FULL_SIZE];
+    snprintf(scope, sizeof(scope), "%s", tag->name);
+    if (authz_check(ctx, "tags.read", scope, resolved_generation(ctx, handle), reason,
+                    reason_size) != 0) {
+        return -1;
+    }
+
+    app_host_point_sub_t *record = NULL;
+    for (size_t i = 0; i < APP_HOST_MAX_SUBSCRIPTIONS; i++) {
+        if (ctx->subscriptions[i].sub_id == 0) {
+            record = &ctx->subscriptions[i];
+            break;
+        }
+    }
+    if (!record) return fail(reason, reason_size, "denied_quota");
+    record->on_event = on_event;
+    record->event_ctx = event_ctx;
+    int32_t sub_id = 0;
+    if (product->subscribe(product->ctx, handle, on_event, event_ctx, &sub_id, reason,
+                           reason_size) != 0) {
+        record->on_event = NULL;
+        record->event_ctx = NULL;
+        return -1;
+    }
+    record->sub_id = sub_id;
+    *out_sub_id = sub_id;
+    return 0;
+}
+
+static int host_unsubscribe(void *ctx_v, int32_t sub_id) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->unsubscribe || sub_id <= 0) return -1;
+    for (size_t i = 0; i < APP_HOST_MAX_SUBSCRIPTIONS; i++) {
+        app_host_point_sub_t *record = &ctx->subscriptions[i];
+        if (record->sub_id != sub_id) continue;
+        int rc = ctx->product->unsubscribe(ctx->product->ctx, sub_id);
+        memset(record, 0, sizeof(*record));
+        return rc == 0 ? 0 : -1;
+    }
+    return -1;
+}
+
+static int host_publish(void *ctx_v, uint32_t handle, const app_host_sample_t *sample,
+                        char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->publish || !sample) {
+        return fail(reason, reason_size, "internal");
+    }
+    const app_host_product_ports_t *product = ctx->product;
+    if (sample->kind == APP_HOST_VALUE_TEXT) return fail(reason, reason_size, "invalid");
+    if (handle < product->app_base) return fail(reason, reason_size, "denied_scope");
+
+    char owner[APP_GRANT_CACHE_APP_ID_SIZE] = "";
+    char name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
+    uint32_t slot = handle - product->app_base;
+    if (!app_grant_cache_point_slot(ctx->grants, slot, owner, sizeof(owner), name,
+                                    sizeof(name))) {
+        return fail(reason, reason_size, "not_found");
+    }
+    if (strcmp(owner, ctx->app_id) != 0) return fail(reason, reason_size, "denied_scope");
+
+    char scope[APP_SPEC_POINT_FULL_SIZE];
+    int n = snprintf(scope, sizeof(scope), "app.%s.%s", owner, name);
+    if (n < 0 || (size_t)n >= sizeof(scope)) return fail(reason, reason_size, "scope_too_long");
+    if (authz_check(ctx, "points.publish", scope, resolved_generation(ctx, handle), reason,
+                    reason_size) != 0) {
+        return -1;
+    }
+    return product->publish(product->ctx, handle, sample, reason, reason_size);
+}
+
+static int host_setting_get(void *ctx_v, const char *key, char *out, size_t cap, char *reason,
+                            size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->setting_get) {
+        return fail(reason, reason_size, "internal");
+    }
+    return ctx->product->setting_get(ctx->product->ctx, ctx->app_id, key, out, cap, reason,
+                                     reason_size);
+}
+
+static int host_kv_get(void *ctx_v, const char *key, char *out, size_t cap, char *reason,
+                       size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->kv_get) {
+        return fail(reason, reason_size, "not_supported");
+    }
+    return ctx->product->kv_get(ctx->product->ctx, ctx->app_id, key, out, cap, reason,
+                                reason_size);
+}
+
+static int host_kv_set(void *ctx_v, const char *key, const char *value, char *reason,
+                       size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->kv_set) {
+        return fail(reason, reason_size, "not_supported");
+    }
+    return ctx->product->kv_set(ctx->product->ctx, ctx->app_id, key, value, reason, reason_size);
+}
+
+static void host_log(void *ctx_v, int level, const char *message) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (ctx && ctx->product && ctx->product->log) {
+        ctx->product->log(ctx->product->ctx, ctx->app_id, level, message);
+    }
+}
+
+static uint64_t host_now_ms(void *ctx_v) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (ctx && ctx->product && ctx->product->now_ms) return ctx->product->now_ms(ctx->product->ctx);
+    return app_host_product_now_ms();
+}
+
+uint64_t app_host_product_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+static int app_point_snapshot(void *vctx, const char *app_id, const char *point_name,
+                              uint32_t *slot, uint8_t *value_type, const char **unit,
+                              uint64_t *grant_generation) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)vctx;
+    if (!ctx || !app_id || !point_name || !slot) return -ENOENT;
+    uint32_t found = 0;
+    if (!app_grant_cache_find_point(ctx->grants, app_id, point_name, &found)) return -ENOENT;
+    *slot = found;
+    if (value_type) *value_type = 0;
+    if (unit) *unit = NULL;
+    if (grant_generation) *grant_generation = app_grant_cache_generation(ctx->grants);
+    return 0;
+}
+
+void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t *ctx) {
+    if (!ports || !ctx || !ctx->product) return;
+    (void)acl_resolver_init(&ctx->resolver, ctx->product->profile, 1, ctx->product->app_base,
+                            APP_HOST_APP_SLOT_TOTAL, app_point_snapshot, ctx);    memset(ports, 0, sizeof(*ports));
+    ports->ctx = ctx;
+    ports->resolve = host_resolve;
+    ports->read = host_read;
+    ports->publish = host_publish;
+    ports->allow = host_allow;
+    ports->subscribe = host_subscribe;
+    ports->unsubscribe = host_unsubscribe;
+    ports->setting_get = host_setting_get;
+    ports->kv_get = host_kv_get;
+    ports->kv_set = host_kv_set;
+    ports->log = host_log;
+    ports->now_ms = host_now_ms;
+}

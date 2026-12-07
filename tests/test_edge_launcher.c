@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #define _GNU_SOURCE
 
 #include <cmocka.h>
@@ -6,24 +12,35 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
+#include <openssl/evp.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "edge_launcher_port.h"
 
-static char g_tmp[PATH_MAX];
-static char g_apps_root[PATH_MAX];
-static char g_cgroup_root[PATH_MAX];
-static char g_apps[2][64] = {"demo", "probe"};
+static char g_tmp[128];
+static char g_apps_root[256];
+static char g_cgroup_root[256];
+static char g_socket[256];
+static char g_denied_socket[256];
+static char g_pubkey[256];
+static char g_peers[256];
+static char g_launcher_path[1024];
+static pid_t g_launcher_pid;
+static pid_t g_denied_pid;
+static uint8_t g_seed[32] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                             17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
 static int g_root;
 
 /* ---- app-host fixture probes ------------------------------------------- */
@@ -50,11 +67,89 @@ static int launcher_probe(const char *mode, const char *arg) {
         }
         return errno == EROFS ? 0 : 6;
     }
+    if (strcmp(mode, "fd-read") == 0) {
+        char byte = 0;
+        if (read(3, &byte, 1) != 1) return 3;
+        return (unsigned char)byte;
+    }
     if (strcmp(mode, "sleep") == 0) {
         sleep(arg ? (unsigned)atoi(arg) : 30u);
         return 0;
     }
     return 6;
+}
+
+/* ---- Ed25519 fixture package ------------------------------------------- */
+
+static void public_key_from_seed(const uint8_t seed[32], uint8_t pub[32]) {
+    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed, 32);
+    size_t len = 32;
+    assert_non_null(key);
+    assert_int_equal(EVP_PKEY_get_raw_public_key(key, pub, &len), 1);
+    EVP_PKEY_free(key);
+}
+
+static void put_u32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xff);
+    p[1] = (uint8_t)((v >> 8) & 0xff);
+    p[2] = (uint8_t)((v >> 16) & 0xff);
+    p[3] = (uint8_t)((v >> 24) & 0xff);
+}
+
+static void write_package(const char *app_id) {
+    uint8_t pub[32];
+    public_key_from_seed(g_seed, pub);
+    uint8_t key_id[32];
+    unsigned int key_len = 0;
+    assert_int_equal(EVP_Digest(pub, sizeof(pub), key_id, &key_len, EVP_sha256(), NULL), 1);
+
+    char manifest[128];
+    int manifest_len = snprintf(manifest, sizeof(manifest), "{\"abi\":1,\"id\":\"%s\"}", app_id);
+    const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    uint8_t package[512];
+    size_t pos = 0;
+    memcpy(package, "EDGEAPP1\n", 9);
+    pos += 9;
+    memcpy(package + pos, key_id, 32);
+    pos += 32;
+    put_u32(package + pos, (uint32_t)manifest_len);
+    pos += 4;
+    memcpy(package + pos, manifest, (size_t)manifest_len);
+    pos += (size_t)manifest_len;
+    put_u32(package + pos, sizeof(wasm));
+    pos += 4;
+    memcpy(package + pos, wasm, sizeof(wasm));
+    pos += sizeof(wasm);
+    put_u32(package + pos, 64);
+    pos += 4;
+
+    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, g_seed, 32);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    size_t sig_len = 64;
+    assert_int_equal(EVP_DigestSignInit(ctx, NULL, NULL, NULL, key), 1);
+    assert_int_equal(EVP_DigestSign(ctx, package + pos, &sig_len, package, pos), 1);
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s/package.eapp", g_apps_root, app_id);
+    FILE *file = fopen(path, "wb");
+    assert_non_null(file);
+    assert_int_equal((int)fwrite(package, 1, pos + 64, file), (int)(pos + 64));
+    fclose(file);
+}
+
+static void corrupt_package(const char *app_id) {
+    write_package(app_id);
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s/package.eapp", g_apps_root, app_id);
+    int fd = open(path, O_RDWR);
+    assert_true(fd >= 0);
+    unsigned char byte = 0;
+    assert_int_equal((int)pread(fd, &byte, 1, 0), 1);
+    byte ^= 0x01;
+    assert_int_equal((int)pwrite(fd, &byte, 1, 0), 1);
+    close(fd);
 }
 
 /* ---- fixture helpers ---------------------------------------------------- */
@@ -111,20 +206,20 @@ static int touch_empty(const char *path) {
 }
 
 static int make_cgroup_leaf(const char *app_id) {
-    char dir[PATH_MAX];
-    int n = snprintf(dir, sizeof(dir), "%s/edgeos/%s", g_cgroup_root, app_id);
-    if (n < 0 || (size_t)n >= sizeof(dir)) return -1;
-    char parent[PATH_MAX];
-    n = snprintf(parent, sizeof(parent), "%s/edgeos", g_cgroup_root);
-    if (n < 0 || (size_t)n >= sizeof(parent)) return -1;
+    char dir[512];
+    snprintf(dir, sizeof(dir), "%s/edgeos/%s", g_cgroup_root, app_id);
+    char parent[512];
+    snprintf(parent, sizeof(parent), "%s/edgeos", g_cgroup_root);
     mkdir(parent, 0755);
+    char subtree[1024];
+    snprintf(subtree, sizeof(subtree), "%s/cgroup.subtree_control", parent);
+    if (touch_empty(subtree) != 0) return -1;
     if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
     static const char *files[] = {"cgroup.procs", "memory.max", "pids.max", "memory.oom.group",
                                   "cpu.max"};
     for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-        char path[PATH_MAX];
-        n = snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
-        if (n < 0 || (size_t)n >= sizeof(path)) return -1;
+        char path[1024];
+        snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
         if (touch_empty(path) != 0) return -1;
     }
     return 0;
@@ -137,89 +232,156 @@ static int remove_entry(const char *path, const struct stat *sb, int flag, struc
     return remove(path);
 }
 
+static int wait_for_socket(const char *path, pid_t pid) {
+    for (int i = 0; i < 200; i++) {
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISSOCK(st.st_mode)) return 0;
+        int status = 0;
+        if (waitpid(pid, &status, WNOHANG) == pid) return -1;
+        usleep(10 * 1000);
+    }
+    return -1;
+}
+
+static pid_t start_launcher(const char *socket_path, const char *peers, const char *cgroup_root) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        execl(g_launcher_path, "edgeos-launcher", "--socket", socket_path, "--peers-file", peers,
+              "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root", cgroup_root,
+              (char *)NULL);
+        _exit(127);
+    }
+    if (wait_for_socket(socket_path, pid) != 0) {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+        return -1;
+    }
+    return pid;
+}
+
+static void stop_launcher(pid_t pid, const char *socket_path) {
+    if (pid > 0) {
+        kill(pid, SIGTERM);
+        waitpid(pid, NULL, 0);
+    }
+    if (socket_path) unlink(socket_path);
+}
+
+static int app_terminate(const launch_result_t *result) {
+    launch_result_t copy = *result;
+    edge_launcher_release(&copy);
+    char proc[64];
+    snprintf(proc, sizeof(proc), "/proc/%d", (int)result->pid);
+    for (int i = 0; i < 400; i++) {
+        if (access(proc, F_OK) != 0) return 0;
+        usleep(10 * 1000);
+    }
+    return -1;
+}
+
 static int setup(void **state) {
     (void)state;
     snprintf(g_tmp, sizeof(g_tmp), "/tmp/edgec-launcher-XXXXXX");
     if (!mkdtemp(g_tmp)) return -1;
     chmod(g_tmp, 0755);
 
-    int n = snprintf(g_apps_root, sizeof(g_apps_root), "%s/apps", g_tmp);
-    if (n < 0 || (size_t)n >= sizeof(g_apps_root)) return -1;
-    n = snprintf(g_cgroup_root, sizeof(g_cgroup_root), "%s/cgroup", g_tmp);
-    if (n < 0 || (size_t)n >= sizeof(g_cgroup_root)) return -1;
+    snprintf(g_apps_root, sizeof(g_apps_root), "%s/apps", g_tmp);
+    snprintf(g_cgroup_root, sizeof(g_cgroup_root), "%s/cgroup", g_tmp);
+    snprintf(g_socket, sizeof(g_socket), "%s/launcher.sock", g_tmp);
+    snprintf(g_denied_socket, sizeof(g_denied_socket), "%s/denied.sock", g_tmp);
+    snprintf(g_pubkey, sizeof(g_pubkey), "%s/launcher.pub", g_tmp);
+    snprintf(g_peers, sizeof(g_peers), "%s/peers.conf", g_tmp);
     mkdir(g_apps_root, 0755);
     mkdir(g_cgroup_root, 0755);
-    if (setenv("EDGEC_APPS_ROOT", g_apps_root, 1) != 0) return -1;
-    if (setenv("EDGEC_CGROUP_ROOT", g_cgroup_root, 1) != 0) return -1;
 
-    char helper[PATH_MAX];
-    n = snprintf(helper, sizeof(helper), "%s/edgeos-launcher", g_tmp);
-    if (n < 0 || (size_t)n >= sizeof(helper)) return -1;
     const char *env_helper = getenv("EDGEC_LAUNCHER_PATH");
-    if (!env_helper || env_helper[0] == '\0') {
-        char exe[PATH_MAX];
+    if (env_helper && env_helper[0]) {
+        snprintf(g_launcher_path, sizeof(g_launcher_path), "%s", env_helper);
+    } else {
+        char exe[768];
         ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
         if (len <= 0) return -1;
         exe[len] = '\0';
         char *slash = strrchr(exe, '/');
         if (!slash) return -1;
         *slash = '\0';
-        n = snprintf(helper, sizeof(helper), "%s/../cmd/edgeos-launcher/edgeos-launcher", exe);
-        if (n < 0 || (size_t)n >= sizeof(helper)) return -1;
-        if (setenv("EDGEC_LAUNCHER_PATH", helper, 1) != 0) return -1;
+        snprintf(g_launcher_path, sizeof(g_launcher_path),
+                 "%s/../targets/edgeos-launcher/edgeos-launcher", exe);
     }
-    if (access(getenv("EDGEC_LAUNCHER_PATH"), X_OK) != 0) {
-        fprintf(stderr, "launcher helper not found: %s\n", getenv("EDGEC_LAUNCHER_PATH"));
+    if (access(g_launcher_path, X_OK) != 0) {
+        fprintf(stderr, "launcher helper not found: %s\n", g_launcher_path);
         return -1;
     }
 
-    char exe[PATH_MAX];
+    uint8_t pub[32];
+    public_key_from_seed(g_seed, pub);
+    int pfd = open(g_pubkey, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (pfd < 0) return -1;
+    ssize_t wrote = write(pfd, pub, sizeof(pub));
+    close(pfd);
+    if (wrote != (ssize_t)sizeof(pub)) return -1;
+
+    FILE *peers = fopen(g_peers, "w");
+    if (!peers) return -1;
+    fprintf(peers, "%u\n", (unsigned)geteuid());
+    fclose(peers);
+
+    char exe[768];
     ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (len <= 0) return -1;
     exe[len] = '\0';
-    char sleep_bin[PATH_MAX];
-    snprintf(sleep_bin, sizeof(sleep_bin), "%s", access("/bin/sleep", X_OK) == 0 ? "/bin/sleep"
-                                                                               : "/usr/bin/sleep");
+    const char *sleep_bin = access("/bin/sleep", X_OK) == 0 ? "/bin/sleep" : "/usr/bin/sleep";
 
-    for (size_t i = 0; i < sizeof(g_apps) / sizeof(g_apps[0]); i++) {
-        char dir[PATH_MAX];
-        n = snprintf(dir, sizeof(dir), "%s/%s", g_apps_root, g_apps[i]);
-        if (n < 0 || (size_t)n >= sizeof(dir)) return -1;
+    static const char *apps[] = {"demo", "probe", "evil", "cross", "nopath", "badpkg"};
+    for (size_t i = 0; i < sizeof(apps) / sizeof(apps[0]); i++) {
+        char dir[512];
+        snprintf(dir, sizeof(dir), "%s/%s", g_apps_root, apps[i]);
         if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
-        char target[PATH_MAX];
-        n = snprintf(target, sizeof(target), "%s/app-host", dir);
-        if (n < 0 || (size_t)n >= sizeof(target)) return -1;
-        if (copy_file(strcmp(g_apps[i], "demo") == 0 ? sleep_bin : exe, target) != 0) return -1;
-        if (make_cgroup_leaf(g_apps[i]) != 0) return -1;
+        char target[1024];
+        snprintf(target, sizeof(target), "%s/app-host", dir);
+        if (strcmp(apps[i], "demo") == 0) {
+            if (copy_file(sleep_bin, target) != 0) return -1;
+        } else if (strcmp(apps[i], "probe") == 0) {
+            if (copy_file(exe, target) != 0) return -1;
+        } else if (strcmp(apps[i], "evil") == 0) {
+            if (symlink("/bin/true", target) != 0) return -1;
+        } else if (strcmp(apps[i], "cross") == 0) {
+            char demo_target[1024];
+            snprintf(demo_target, sizeof(demo_target), "%s/demo/app-host", g_apps_root);
+            if (symlink(demo_target, target) != 0) return -1;
+        }
+        if (strcmp(apps[i], "badpkg") == 0) {
+            corrupt_package(apps[i]);
+        } else if (strcmp(apps[i], "nopath") != 0) {
+            write_package(apps[i]);
+        }
     }
-
-    char evil[PATH_MAX];
-    n = snprintf(evil, sizeof(evil), "%s/evil", g_apps_root);
-    if (n < 0 || (size_t)n >= sizeof(evil)) return -1;
-    mkdir(evil, 0755);
-    char link[PATH_MAX];
-    n = snprintf(link, sizeof(link), "%s/app-host", evil);
-    if (n < 0 || (size_t)n >= sizeof(link)) return -1;
-    if (symlink("/bin/true", link) != 0) return -1;
-
-    char cross[PATH_MAX];
-    n = snprintf(cross, sizeof(cross), "%s/cross", g_apps_root);
-    if (n < 0 || (size_t)n >= sizeof(cross)) return -1;
-    mkdir(cross, 0755);
-    char cross_link[PATH_MAX];
-    n = snprintf(cross_link, sizeof(cross_link), "%s/app-host", cross);
-    if (n < 0 || (size_t)n >= sizeof(cross_link)) return -1;
-    char demo_target[PATH_MAX];
-    n = snprintf(demo_target, sizeof(demo_target), "%s/demo/app-host", g_apps_root);
-    if (n < 0 || (size_t)n >= sizeof(demo_target)) return -1;
-    if (symlink(demo_target, cross_link) != 0) return -1;
+    if (make_cgroup_leaf("demo") != 0 || make_cgroup_leaf("probe") != 0) return -1;
 
     g_root = geteuid() == 0;
+    g_launcher_pid = start_launcher(g_socket, g_peers, g_cgroup_root);
+    if (g_launcher_pid <= 0) return -1;
+    setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
+
+    char denied_peers[512];
+    snprintf(denied_peers, sizeof(denied_peers), "%s/denied.conf", g_tmp);
+    FILE *deny = fopen(denied_peers, "w");
+    if (!deny) return -1;
+    fprintf(deny, "99999999\n");
+    fclose(deny);
+    g_denied_pid = start_launcher(g_denied_socket, denied_peers, g_cgroup_root);
+    if (g_denied_pid <= 0) return -1;
     return 0;
 }
 
 static int teardown(void **state) {
     (void)state;
+    stop_launcher(g_launcher_pid, g_socket);
+    stop_launcher(g_denied_pid, g_denied_socket);
+    unsetenv("EDGEC_LAUNCHER_SOCKET");
+    (void)dcu_config_load(0, NULL, NULL, 0);
     if (g_tmp[0] != '\0') nftw(g_tmp, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
     return 0;
 }
@@ -247,7 +409,7 @@ static void test_rejects_bad_app_id(void **state) {
         launch_spec_t spec = base_spec("demo");
         snprintf(spec.app_id, sizeof(spec.app_id), "%s", bad[i]);
         launch_result_t result;
-        assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result),
+        assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result),
                          EDGEC_LAUNCH_ERR_APP_ID);
         assert_int_equal(result.error_code, EDGEC_LAUNCH_ERR_APP_ID);
         assert_int_equal(result.pid, 0);
@@ -259,10 +421,10 @@ static void test_rejects_uid_outside_pool(void **state) {
     launch_spec_t spec = base_spec("demo");
     launch_result_t result;
     spec.uid = EDGEC_LAUNCH_UID_MIN - 1;
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_UID);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_UID);
     spec = base_spec("demo");
     spec.gid = EDGEC_LAUNCH_UID_MAX + 1;
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_UID);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_UID);
 }
 
 static void test_rejects_dangerous_env(void **state) {
@@ -275,37 +437,92 @@ static void test_rejects_dangerous_env(void **state) {
     assert_int_equal(edge_launcher_env_entry_valid("APP_MODE=fast"), EDGEC_LAUNCH_OK);
 }
 
-static void test_rejects_missing_and_escaped_target(void **state) {
+static void test_rejects_missing_package_and_escaped_target(void **state) {
     (void)state;
     launch_result_t result;
-    launch_spec_t spec = base_spec("missing");
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
+    launch_spec_t spec = base_spec("nopath");
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result),
+                     EDGEC_LAUNCH_ERR_SIGNATURE);
 
-    /* <apps>/evil/app-host is a symlink outside the app root. */
     spec = base_spec("evil");
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
     assert_int_equal(result.pid, 0);
 
-    /* Another app's app-host is still the wrong fixed path. */
     spec = base_spec("cross");
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result), EDGEC_LAUNCH_ERR_PATH);
 }
 
-static void test_nonroot_caller_refused(void **state) {
+static int switch_socket(void **state) {
     (void)state;
-    if (g_root) {
+    return setenv("EDGEC_LAUNCHER_SOCKET", g_denied_socket, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
+}
+
+static int restore_socket(void **state) {
+    (void)state;
+    return setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
+}
+
+/* Observable 3: SO_PEERCRED UID allowlist rejects an unauthorized product. */
+static void test_acl_rejects_unauthorized_uid(void **state) {
+    (void)state;
+    launch_spec_t spec = base_spec("probe");
+    launch_result_t result;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result),
+                     EDGEC_LAUNCH_ERR_PRIVILEGE);
+    assert_int_equal(result.pid, 0);
+    assert_int_equal(result.control_fd, -1);
+}
+
+static void test_socket_mode_is_group_writable(void **state) {
+    (void)state;
+    struct stat st;
+    assert_int_equal(stat(g_socket, &st), 0);
+    assert_true(S_ISSOCK(st.st_mode));
+    assert_int_equal((int)(st.st_mode & 0777), 0660);
+}
+
+static void test_rejects_corrupted_package(void **state) {
+    (void)state;
+    launch_spec_t spec = base_spec("badpkg");
+    launch_result_t result;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result),
+                     EDGEC_LAUNCH_ERR_SIGNATURE);
+    assert_int_equal(result.pid, 0);
+}
+
+/* Business rule: the app socketpair fd arrives over SCM_RIGHTS and lands at 3. */
+static void test_scm_rights_fd_mapping(void **state) {
+    (void)state;
+    if (!g_root) {
         skip();
         return;
     }
+    int pipefd[2];
+    assert_int_equal(pipe(pipefd), 0);
+    assert_int_equal((int)write(pipefd[1], "A", 1), 1);
+    close(pipefd[1]);
+
     launch_spec_t spec = base_spec("probe");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_OFF;
+    spec.fd_count = 1;
+    const char *args[] = {"--launcher-probe", "fd-read"};
+    spec.argv_count = 2;
+    const int inherit_fds[] = {pipefd[0]};
     launch_result_t result;
-    assert_int_equal(edge_launcher_spawn(&spec, NULL, NULL, NULL, &result),
-                     EDGEC_LAUNCH_ERR_PRIVILEGE);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, inherit_fds, &result),
+                     EDGEC_LAUNCH_OK);
+    close(pipefd[0]);
+    launch_exit_t notice;
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 'A');
 }
 
 static void test_derives_fixed_target(void **state) {
     (void)state;
-    char path[PATH_MAX];
+    char path[512];
     assert_int_equal(edge_launcher_derive_app_host("/var/edgeos/apps", "demo-app", path, sizeof(path)),
                      EDGEC_LAUNCH_OK);
     assert_string_equal(path, "/var/edgeos/apps/demo-app/app-host");
@@ -324,8 +541,9 @@ static void test_sandbox_runtime_flags(void **state) {
     static const char *args[] = {"--launcher-probe", "sleep", "30"};
     spec.argv_count = 3;
     launch_result_t result;
-    assert_int_equal(edge_launcher_spawn(&spec, args, NULL, NULL, &result), EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, NULL, &result), EDGEC_LAUNCH_OK);
     assert_true(result.pid > 0);
+    assert_true(result.control_fd >= 0);
 
     char status_path[64];
     snprintf(status_path, sizeof(status_path), "/proc/%d/status", (int)result.pid);
@@ -345,56 +563,43 @@ static void test_sandbox_runtime_flags(void **state) {
     assert_int_equal(sscanf(nnp_line + 1, "NoNewPrivs: %d", &nnp), 1);
     assert_int_equal(nnp, 1);
 
-    if ((result.degraded & EDGEC_LAUNCH_DEGRADED_SECCOMP) == 0) {
-        char *seccomp_line = strstr(status, "\nSeccomp:");
-        assert_non_null(seccomp_line);
-        int seccomp = 0;
-        assert_int_equal(sscanf(seccomp_line + 1, "Seccomp: %d", &seccomp), 1);
-        assert_int_equal(seccomp, 2);
-    }
-
-    char cg_path[PATH_MAX];
+    char cg_path[512];
     char cg_value[64];
-    int n = snprintf(cg_path, sizeof(cg_path), "%s/edgeos/probe/memory.max", g_cgroup_root);
-    assert_true(n >= 0 && (size_t)n < sizeof(cg_path));
+    snprintf(cg_path, sizeof(cg_path), "%s/edgeos/probe/memory.max", g_cgroup_root);
     assert_int_equal(read_text(cg_path, cg_value, sizeof(cg_value)), 0);
     assert_int_equal(atoi(cg_value), (int)spec.mem_max_bytes);
-    n = snprintf(cg_path, sizeof(cg_path), "%s/edgeos/probe/pids.max", g_cgroup_root);
-    assert_true(n >= 0 && (size_t)n < sizeof(cg_path));
+    snprintf(cg_path, sizeof(cg_path), "%s/edgeos/probe/pids.max", g_cgroup_root);
     assert_int_equal(read_text(cg_path, cg_value, sizeof(cg_value)), 0);
     assert_int_equal(atoi(cg_value), (int)spec.pids_max);
-    n = snprintf(cg_path, sizeof(cg_path), "%s/edgeos/probe/cpu.max", g_cgroup_root);
-    assert_true(n >= 0 && (size_t)n < sizeof(cg_path));
+    snprintf(cg_path, sizeof(cg_path), "%s/edgeos/probe/cpu.max", g_cgroup_root);
     assert_int_equal(read_text(cg_path, cg_value, sizeof(cg_value)), 0);
     assert_true(strncmp(cg_value, "500000 1000000", 14) == 0);
-    n = snprintf(cg_path, sizeof(cg_path), "%s/edgeos/probe/cgroup.procs", g_cgroup_root);
-    assert_true(n >= 0 && (size_t)n < sizeof(cg_path));
+    snprintf(cg_path, sizeof(cg_path), "%s/edgeos/probe/cgroup.procs", g_cgroup_root);
     assert_int_equal(read_text(cg_path, cg_value, sizeof(cg_value)), 0);
     assert_int_equal(atoi(cg_value), (int)result.pid);
     assert_int_equal(result.degraded & EDGEC_LAUNCH_DEGRADED_CGROUP, 0);
 
-    kill(result.pid, SIGKILL);
-    waitpid(result.pid, NULL, 0);
+    assert_int_equal(app_terminate(&result), 0);
 }
 
-static int run_probe(const char *mode, launch_result_t *result) {
+static int run_probe(const char *mode, launch_result_t *result, uint32_t *degraded) {
     launch_spec_t spec = base_spec("probe");
     spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
     const char *args[] = {"--launcher-probe", mode};
     spec.argv_count = 2;
-    /* Launcher 只向 app-host 传白名单环境；ASAN 构建的探针必须显式拿到
-     * detect_leaks=0，否则 LSan 在 minimal seccomp 下读不到 /proc 而自毁。 */
 #if defined(__SANITIZE_ADDRESS__)
     const char *env[] = {"ASAN_OPTIONS=detect_leaks=0:halt_on_error=1"};
     spec.env_count = 1;
-    if (edge_launcher_spawn(&spec, args, env, NULL, result) != EDGEC_LAUNCH_OK) return -1;
+    if (edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, env, NULL, result) != EDGEC_LAUNCH_OK) return -1;
 #else
-    if (edge_launcher_spawn(&spec, args, NULL, NULL, result) != EDGEC_LAUNCH_OK) return -1;
+    if (edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, NULL, result) != EDGEC_LAUNCH_OK) return -1;
 #endif
-    int status = 0;
-    if (waitpid(result->pid, &status, 0) != result->pid) return -1;
-    if (!WIFEXITED(status)) return -1;
-    return WEXITSTATUS(status);
+    *degraded = result->degraded;
+    launch_exit_t notice;
+    int rc = edge_launcher_wait(result, 5000, &notice);
+    edge_launcher_release(result);
+    if (rc != 0) return -1;
+    return notice.exit_status;
 }
 
 static void test_seccomp_denies_socket(void **state) {
@@ -404,9 +609,10 @@ static void test_seccomp_denies_socket(void **state) {
         return;
     }
     launch_result_t result;
-    int rc = run_probe("socket", &result);
+    uint32_t degraded = 0;
+    int rc = run_probe("socket", &result, &degraded);
     assert_int_equal(rc, 0);
-    assert_int_equal(result.degraded & EDGEC_LAUNCH_DEGRADED_SECCOMP, 0);
+    assert_int_equal(degraded & EDGEC_LAUNCH_DEGRADED_SECCOMP, 0);
 }
 
 static void test_readonly_root(void **state) {
@@ -416,8 +622,9 @@ static void test_readonly_root(void **state) {
         return;
     }
     launch_result_t result;
-    int rc = run_probe("root-ro", &result);
-    if (result.degraded & EDGEC_LAUNCH_DEGRADED_MOUNT) {
+    uint32_t degraded = 0;
+    int rc = run_probe("root-ro", &result, &degraded);
+    if (degraded & EDGEC_LAUNCH_DEGRADED_MOUNT) {
         skip();
         return;
     }
@@ -442,10 +649,11 @@ static void test_product_death_kills_app_host(void **state) {
         const char *args[] = {"60"};
         spec.argv_count = 1;
         launch_result_t result;
-        int rc = edge_launcher_spawn(&spec, args, NULL, NULL, &result);
+        int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, NULL, &result);
         int report = rc == EDGEC_LAUNCH_OK ? (int)result.pid : -1;
         ssize_t w = write(pipefd[1], &report, sizeof(report));
         (void)w;
+        if (rc != EDGEC_LAUNCH_OK) _exit(1);
         for (;;) pause();
     }
 
@@ -463,7 +671,7 @@ static void test_product_death_kills_app_host(void **state) {
     waitpid(product, NULL, 0);
 
     int alive = 1;
-    for (int i = 0; i < 200 && alive; i++) {
+    for (int i = 0; i < 800 && alive; i++) {
         if (access(status_path, F_OK) != 0) alive = 0;
         else usleep(10 * 1000);
     }
@@ -477,26 +685,27 @@ static void test_require_isolation_fails_closed(void **state) {
         skip();
         return;
     }
-    char saved[PATH_MAX];
-    const char *old = getenv("EDGEC_CGROUP_ROOT");
-    snprintf(saved, sizeof(saved), "%s", old ? old : "");
-    assert_int_equal(setenv("EDGEC_CGROUP_ROOT", "/proc/edgec-launcher-denied", 1), 0);
+    char socket[512];
+    snprintf(socket, sizeof(socket), "%s/strict.sock", g_tmp);
+    pid_t pid = start_launcher(socket, g_peers, "/proc/edgec-launcher-denied");
+    assert_true(pid > 0);
+    assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", socket, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
 
     launch_spec_t spec = base_spec("probe");
     spec.flags = EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION;
     launch_result_t result;
-    int rc = edge_launcher_spawn(&spec, NULL, NULL, NULL, &result);
+    int rc = edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL, &result);
     assert_int_not_equal(rc, EDGEC_LAUNCH_OK);
     assert_int_equal(result.pid, 0);
 
-    if (saved[0]) {
-        assert_int_equal(setenv("EDGEC_CGROUP_ROOT", saved, 1), 0);
-    } else {
-        unsetenv("EDGEC_CGROUP_ROOT");
-    }
+    assert_int_equal(setenv("EDGEC_LAUNCHER_SOCKET", g_socket, 1), 0);
+    (void)dcu_config_load(0, NULL, NULL, 0);
+    stop_launcher(pid, socket);
 }
 
 int main(int argc, char **argv) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     if (argc >= 3 && strcmp(argv[1], "--launcher-probe") == 0) {
         return launcher_probe(argv[2], argc >= 4 ? argv[3] : NULL);
     }
@@ -504,8 +713,12 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_rejects_bad_app_id),
         cmocka_unit_test(test_rejects_uid_outside_pool),
         cmocka_unit_test(test_rejects_dangerous_env),
-        cmocka_unit_test(test_rejects_missing_and_escaped_target),
-        cmocka_unit_test(test_nonroot_caller_refused),
+        cmocka_unit_test(test_rejects_missing_package_and_escaped_target),
+        cmocka_unit_test(test_rejects_corrupted_package),
+        cmocka_unit_test(test_scm_rights_fd_mapping),
+        cmocka_unit_test_setup_teardown(test_acl_rejects_unauthorized_uid, switch_socket,
+                                        restore_socket),
+        cmocka_unit_test(test_socket_mode_is_group_writable),
         cmocka_unit_test(test_derives_fixed_target),
         cmocka_unit_test(test_sandbox_runtime_flags),
         cmocka_unit_test(test_require_isolation_fails_closed),

@@ -1,9 +1,16 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_iems_app_runtime.c
  * @brief Product path: control.start_app spawns app-host, probe publishes, stop reaps.
  */
 
 #include <cmocka.h>
+#include <errno.h>
 #include <math.h>
 #include <signal.h>
 #include <sqlite3.h>
@@ -12,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #include <uv.h>
 
@@ -25,11 +33,29 @@
 #include "edgeos/edge_authz.h"
 #include "iems_app_manager_adapter.h"
 #include "iems_app_runtime.h"
+#include "iems_driver_adapter.h"
+#include "latest_value_fixture.h"
 #include "pipe_msg.h"
 #include "rest_control_port.h"
 #include "sqlite_service.h"
 
 #define APP_BASE 131072u
+
+static latest_value_fixture_t s_lv;
+
+static int _runtime_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
+
+static void _lv_begin(void) {
+    latest_value_fixture_destroy(&s_lv);
+    assert_int_equal(latest_value_fixture_init(&s_lv, APP_BASE, 4096u, _runtime_port_map, NULL), 0);
+}
+
+#ifndef IEMS_APP_RUNTIME_SOURCE
+#error "IEMS_APP_RUNTIME_SOURCE must point at cmd/iems/iems_app_runtime.c"
+#endif
 
 static const edge_tag_meta_t kTags[] = {
     {.id = 1001, .name = "U_A", .type = "number", .unit = "V"},
@@ -68,11 +94,12 @@ static void grant(sqlite_svc_t *db, const char *capability, const char *scope_js
 }
 
 static int wait_for_publish(uv_loop_t *loop, datahub_t *hub, int timeout_ms, double expected) {
+    (void)hub;
     for (int waited = 0; waited < timeout_ms; waited += 10) {
         uv_run(loop, UV_RUN_NOWAIT);
         pipe_msg_t msg;
         memset(&msg, 0, sizeof(msg));
-        if (datahub_read_shadow(hub, APP_BASE, &msg) == 0 &&
+        if (latest_value_fixture_read(&s_lv, APP_BASE, &msg) == 0 &&
             fabs(msg.payload.val.f - expected) < 1e-6) {
             return 0;
         }
@@ -145,12 +172,12 @@ static void test_control_start_spawns_app_host(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL),
                      0);
+    _lv_begin();
     pipe_msg_t seed;
     pipe_msg_init_scalar(&seed, 1001, 220.5, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &seed), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &seed), 0);
 
     size_t mgr_size = edge_app_mgr_storage_size();
     void *mgr_mem = malloc(mgr_size);
@@ -162,14 +189,18 @@ static void test_control_start_spawns_app_host(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
 
     setenv("EDGEC_LAUNCHER", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     /* Direct spawn is the explicit degraded path in this container. */
     setenv("EDGEC_APP_HOST_ALLOW_DEGRADED", "1", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     iems_app_runtime_config_t runtime_cfg = {
         .hub = hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .tags = kTags,
         .tag_count = 1,
@@ -231,6 +262,7 @@ static void test_control_start_spawns_app_host(void **state) {
 
     /* A crashing app-host is isolated, then restarted up to the cap. */
     setenv("EDGEC_APP_RESTART_DELAY_MS", "20", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     uint64_t fault_sent = stop_sent;
     assert_int_equal(control.start_app(control.ctx, "demo"), 0);
     for (int i = 0; i < 3000 && edge_app_mgr_is_busy(mgr); i++) { uv_run(&loop, UV_RUN_NOWAIT); usleep(1000); }
@@ -346,13 +378,16 @@ static void test_stop_deadline_ignores_ack(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL),
                      0);
 
     setenv("EDGEC_LAUNCHER", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    _lv_begin();
     iems_app_runtime_config_t runtime_cfg = {
         .hub = hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .tags = kTags,
         .tag_count = 1,
@@ -398,12 +433,191 @@ static void test_stop_deadline_ignores_ack(void **state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
+static uint64_t cpu_ms_now(void) {
+    struct timespec ts;
+    assert_int_equal(clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts), 0);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+/* Minimal runtime for the destroy cases: loop, sqlite and datahub are all
+ * create() asks for; fake_app_host stands in for app-host. */
+static iems_app_runtime_t *destroy_fixture(uv_loop_t *loop, const char *fake_host, const char *tag,
+                                           sqlite_svc_t **db_out, datahub_t **hub_out,
+                                           char *db_path, size_t db_path_size) {
+    assert_int_equal(uv_loop_init(loop), 0);
+    snprintf(db_path, db_path_size, "test_iems_app_destroy_%s_%d.db", tag, (int)getpid());
+    unlink(db_path);
+    sqlite_config_t sqlite_cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    *db_out = sqlite_svc_create(loop, &sqlite_cfg);
+    assert_non_null(*db_out);
+
+    *hub_out = calloc(1, sizeof(datahub_t));
+    assert_non_null(*hub_out);
+    char shm_name[64];
+    snprintf(shm_name, sizeof(shm_name), "test_app_destroy_%s_%d", tag, (int)getpid());
+    char shm_path[96];
+    snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
+    shm_unlink(shm_path);
+    assert_int_equal(datahub_init(*hub_out, loop, shm_name, 64, NULL, 0, NULL),
+                     0);
+
+    setenv("EDGEC_LAUNCHER", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    _lv_begin();
+    iems_app_runtime_config_t runtime_cfg = {
+        .hub = *hub_out,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
+        .db = *db_out,
+        .tags = kTags,
+        .tag_count = 1,
+        .app_base = APP_BASE,
+        .app_host_path = fake_host,
+    };
+    iems_app_runtime_t *runtime = iems_app_runtime_create(loop, &runtime_cfg);
+    assert_non_null(runtime);
+    return runtime;
+}
+
+static void destroy_fixture_close(uv_loop_t *loop, sqlite_svc_t *db, datahub_t *hub,
+                                  const char *db_path) {
+    sqlite_svc_destroy(db);
+    datahub_destroy(hub);
+    free(hub);
+    unlink(db_path);
+    uv_walk(loop, close_handle, NULL);
+    for (int i = 0; i < 100; i++) uv_run(loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(loop), 0);
+}
+
+static void assert_reaped(pid_t pid) {
+    errno = 0;
+    assert_int_equal(kill(pid, 0), -1);
+    assert_int_equal(errno, ESRCH);
+}
+
+/* The child must have installed SIG_IGN before destroy SIGTERMs it; otherwise
+ * the default action kills it and the kill-grace path is never exercised. */
+static void wait_for_sigterm_ignored(pid_t pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/status", (int)pid);
+    for (int attempt = 0; attempt < 500; attempt++) {
+        FILE *file = fopen(path, "r");
+        assert_non_null(file);
+        char line[256];
+        unsigned long mask = 0;
+        int found = 0;
+        while (fgets(line, sizeof(line), file)) {
+            if (sscanf(line, "SigIgn: %lx", &mask) == 1) {
+                found = 1;
+                break;
+            }
+        }
+        fclose(file);
+        if (found && (mask & (1UL << (SIGTERM - 1)))) return;
+        usleep(1000);
+    }
+    fail_msg("child %d never ignored SIGTERM", (int)pid);
+}
+
+/* The drain wakes on the exit event: a SIGTERM-exiting child is reaped well
+ * before the SIGKILL grace, so a fixed sleep would only add latency. */
+static void test_destroy_reaps_exited_child(void **state) {
+    (void)state;
+    const char *fake_host = getenv("EDGEC_FAKE_APP_HOST_PATH");
+    assert_non_null(fake_host);
+    unsetenv("EDGEC_FAKE_IGNORE_SIGTERM");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+
+    uv_loop_t loop;
+    sqlite_svc_t *db = NULL;
+    datahub_t *hub = NULL;
+    char db_path[96];
+    iems_app_runtime_t *runtime =
+        destroy_fixture(&loop, fake_host, "reap", &db, &hub, db_path, sizeof(db_path));
+    assert_int_equal(iems_app_runtime_start(runtime, "demo", "/nonexistent.wasm", 64, 64), 0);
+    pid_t pid = (pid_t)iems_app_runtime_pid(runtime, "demo");
+    assert_true(pid > 0);
+
+    uint64_t started_ms = uv_hrtime() / 1000000ULL;
+    iems_app_runtime_destroy(runtime);
+    uint64_t elapsed_ms = uv_hrtime() / 1000000ULL - started_ms;
+    fprintf(stderr, "destroy prompt-exit duration: %llu ms\n", (unsigned long long)elapsed_ms);
+    assert_reaped(pid);
+    assert_true(elapsed_ms < 400); /* SIGTERM sufficed: no kill-grace wait */
+
+    destroy_fixture_close(&loop, db, hub, db_path);
+}
+
+/* A child that ignores SIGTERM is killed at the grace deadline and still
+ * reaped; the wait blocks in the loop, so it costs no CPU. */
+static void test_destroy_sigkills_term_ignorer(void **state) {
+    (void)state;
+    const char *fake_host = getenv("EDGEC_FAKE_APP_HOST_PATH");
+    assert_non_null(fake_host);
+    setenv("EDGEC_FAKE_IGNORE_SIGTERM", "1", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+
+    uv_loop_t loop;
+    sqlite_svc_t *db = NULL;
+    datahub_t *hub = NULL;
+    char db_path[96];
+    iems_app_runtime_t *runtime =
+        destroy_fixture(&loop, fake_host, "sigkill", &db, &hub, db_path, sizeof(db_path));
+    assert_int_equal(iems_app_runtime_start(runtime, "demo", "/nonexistent.wasm", 64, 64), 0);
+    pid_t pid = (pid_t)iems_app_runtime_pid(runtime, "demo");
+    assert_true(pid > 0);
+    wait_for_sigterm_ignored(pid);
+
+    uint64_t started_ns = uv_hrtime();
+    uint64_t cpu_before_ms = cpu_ms_now();
+    iems_app_runtime_destroy(runtime);
+    uint64_t elapsed_ms = (uv_hrtime() - started_ns) / 1000000ULL;
+    uint64_t cpu_ms = cpu_ms_now() - cpu_before_ms;
+    unsetenv("EDGEC_FAKE_IGNORE_SIGTERM");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    fprintf(stderr, "destroy SIGTERM-ignorer duration: %llu ms, cpu %llu ms\n",
+            (unsigned long long)elapsed_ms, (unsigned long long)cpu_ms);
+    assert_reaped(pid);
+    assert_true(elapsed_ms >= 400);  /* SIGKILL only after the kill grace */
+    assert_true(elapsed_ms <= 2500); /* the drain deadline bounds the wait */
+    assert_true(cpu_ms < 100);       /* event-driven, not a spin */
+
+    destroy_fixture_close(&loop, db, hub, db_path);
+}
+
+/* D-60b invariant: the destroy body has no fixed sleep. A source check is the
+ * deterministic regression catch; wall-clock timing cannot see a 10 ms sleep. */
+static void test_destroy_source_has_no_sleep(void **state) {
+    (void)state;
+    static char source[131072];
+    FILE *file = fopen(IEMS_APP_RUNTIME_SOURCE, "rb");
+    assert_non_null(file);
+    size_t n = fread(source, 1, sizeof(source) - 1, file);
+    fclose(file);
+    assert_true(n > 0);
+    source[n] = '\0';
+
+    char *start = strstr(source, "void iems_app_runtime_destroy(");
+    assert_non_null(start);
+    char *end = strstr(start, "\n}\n");
+    assert_non_null(end);
+    *end = '\0';
+    char *sleep = strstr(start, "sleep(");
+    if (sleep) fprintf(stderr, "destroy body still sleeps: %.40s\n", sleep);
+    assert_null(sleep);
+}
+
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     /* 应用崩溃后 IPC 对端已关闭，写入不能把测试进程打死。 */
     signal(SIGPIPE, SIG_IGN);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_control_start_spawns_app_host),
         cmocka_unit_test(test_stop_deadline_ignores_ack),
+        cmocka_unit_test(test_destroy_reaps_exited_child),
+        cmocka_unit_test(test_destroy_sigkills_term_ignorer),
+        cmocka_unit_test(test_destroy_source_has_no_sleep),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

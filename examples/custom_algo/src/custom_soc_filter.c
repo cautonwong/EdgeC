@@ -34,12 +34,13 @@ float custom_soc_filter_step(custom_soc_filter_t *filter, float raw_soc) {
     return filter->filtered_soc;
 }
 
-int custom_soc_filter_process_datahub(custom_soc_filter_t *filter, edgeos_datahub_t *hub,
-                                      uint32_t raw_tag_id, uint32_t out_tag_id) {
-    if (!filter || !hub) return -1;
+int custom_soc_filter_process_latest(custom_soc_filter_t *filter,
+                                    const edge_latest_value_port_t *latest_value,
+                                    uint32_t raw_tag_id, uint32_t out_tag_id) {
+    if (!filter || !latest_value || !latest_value->read) return -1;
 
     edgeos_pipe_msg_t raw_msg;
-    int rc = datahub_read_shadow(hub, raw_tag_id, &raw_msg);
+    int rc = latest_value->read(latest_value->ctx, raw_tag_id, &raw_msg);
     if (rc != 0) {
         return -1;  // Tag not yet available
     }
@@ -49,5 +50,5 @@ int custom_soc_filter_process_datahub(custom_soc_filter_t *filter, edgeos_datahu
 
     edgeos_pipe_msg_t out_msg;
     pipe_msg_init_scalar(&out_msg, out_tag_id, (double)filtered_val, raw_msg.ts);
-    return datahub_write_shadow(hub, &out_msg);
+    return latest_value->write(latest_value->ctx, &out_msg);
 }

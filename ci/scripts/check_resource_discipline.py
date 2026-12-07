@@ -11,7 +11,12 @@ import re
 import sys
 from pathlib import Path
 
-SKIP = {".git", "build", "third-party", "node_modules", "docs", "web", "go", "acceptance"}
+from c_source_scan import SIX_LAYER_ROOTS, iter_layer_files, require_nonempty, skip_subtree
+
+# The reusable layers: composition roots own environment parsing and heap policy.
+MODULE_LAYERS = tuple(
+    layer for layer in SIX_LAYER_ROOTS if layer in ("foundation", "domain", "components")
+)
 HEAP = re.compile(r"\b(malloc|calloc|realloc|strdup)\s*\(")
 THREAD = re.compile(r"\b(uv_thread_create|pthread_create)\s*\(")
 GETENV = re.compile(r"\bgetenv\s*\(")
@@ -19,9 +24,16 @@ BASELINE = Path("ci/baseline/resource_discipline.txt")
 
 
 def module_c_files(root):
-    for path in (root / "modules").rglob("*.c"):
-        if not any(part in SKIP for part in path.relative_to(root).parts):
-            yield path
+    root = str(root)
+    files = require_nonempty(
+        "RESOURCE_DISCIPLINE",
+        (
+            Path(path)
+            for _rel, path in iter_layer_files(root, MODULE_LAYERS, (".c",))
+            if not skip_subtree(path, root)
+        ),
+    )
+    return files
 
 
 def count(pattern, paths):

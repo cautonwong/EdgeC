@@ -2,7 +2,7 @@
 
 ## 状态
 
-Proposed（2026-11-22，待架构评审）。
+Accepted（2026-12-03，实现已合入）。
 
 ## 上下文
 
@@ -18,7 +18,7 @@ Proposed（2026-11-22，待架构评审）。
 
 约束：
 
-- `foundation/include/edge_slave_plane.h` 保持协议中立：`dlt698_get_item_t`、DAR、A-XDR 不得进入公开端口。
+- `include/edge_slave_plane.h` 保持协议中立：`dlt698_get_item_t`、DAR、A-XDR 不得进入公开端口。
 - 组件不用动态内存；生产者在自己的线程里组包，缓冲由调用方给。
 - 上报只能在**活动连接**上发出，且不得发到另一条会话。
 
@@ -85,6 +85,6 @@ struct edge_slave_source_ops_s {
 - `edge_slave_source_ops_t` 末尾多一个子结构；既有字段顺序不变，产品用指定初始化器，编译不受影响。
 - 连接/断开时多了 `on_init` 的清理；其他从站驱动未实现 `on_init`，行为不变。
 - 主站侧需要按标准对上报回 `REPORT-Response`；不回则驱动停在 pending，后续事件在本期内不会上报（已知限制，见 §3）。
-- 组件新增 `cmd/dcu/dcu_698_report.c`（线程安全的固定环形队列 + `next`）。上报端口与既有取数端口在
+- 组件新增 `targets/dcu/app/dcu_698_report.c`（线程安全的固定环形队列 + `next`）。上报端口与既有取数端口在
   `dcu_north_slave_attach` 里一次性装配进同一个 `edge_slave_source_ops_t`，不改动组合根（`main.c`）的
   行数预算。

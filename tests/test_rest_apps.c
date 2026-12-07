@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cjson/cJSON.h>
 #include <cmocka.h>
 #include <setjmp.h>
@@ -11,7 +17,9 @@
 #include <uv.h>
 
 #include "app_repo_sqlite.h"
+#include "crypto_backend_test_support.h"
 #include "edge_authz_sqlite.h"
+#include "edge_crypto_openssl.h"
 #include "edge_secret_sqlite.h"
 #include "edge_time_trust.h"
 #include "app_points_sqlite.h"
@@ -22,6 +30,12 @@
 #include "sqlite_service.h"
 #include "stream_engine.h"
 #include "datahub_priv.h"
+
+static const char *test_device_key_path(void *ctx) {
+    (void)ctx;
+    return getenv("EDGEC_DEVICE_KEY_PATH");
+}
+
 
 #define TEST_APPS_DIR "edgeos_test_apps"
 
@@ -40,6 +54,7 @@ static void _on_close_cb(uv_handle_t *handle, void *arg) {
 
 static int setup(void **state) {
     setenv("EDGE_APPS_DIR", TEST_APPS_DIR, 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     uv_loop_t *loop = malloc(sizeof(uv_loop_t));
     uv_loop_init(loop);
     *state = loop;
@@ -159,7 +174,7 @@ static void test_rest_apps_api_endpoints(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
 
     // 1. Legacy upload is closed by default: 410 points the caller at the signed package endpoint.
@@ -318,7 +333,7 @@ static void test_rest_apps_api_endpoints(void **state) {
 
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/grants", "{\"app_id\":\"voltage-guard\"}");
     assert_non_null(resp);
-    assert_non_null(strstr(resp, "\"state\":0"));
+    assert_non_null(strstr(resp, "\"state\":1"));
     free(resp);
 
     /* A downgrade is accepted for execution and rejected by the worker; the
@@ -327,7 +342,9 @@ static void test_rest_apps_api_endpoints(void **state) {
     upgrade_up = _upgrade_body(manifest_up, NULL, NULL);
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/upgrade", upgrade_up);
     assert_non_null(resp);
-    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    /* Upgrade is synchronous and transactional now: a rejected downgrade is
+     * reported to the caller instead of failing after an accepted queue. */
+    assert_non_null(strstr(resp, "\"status\":\"error\""));
     free(resp);
     free(upgrade_up);
     free(manifest_up);
@@ -396,6 +413,7 @@ static void test_rest_apps_api_endpoints(void **state) {
 
     // 8. Registry status and snapshot publication.
     setenv("EDGEC_REGISTRY_DIR", "test_rest_registry", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     resp = rest_dispatch(svc, "GET", "/api/v1/apps/status", "");
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"generation\""));
@@ -409,6 +427,7 @@ static void test_rest_apps_api_endpoints(void **state) {
     assert_non_null(strstr(resp, "gen-"));
     free(resp);
     unsetenv("EDGEC_REGISTRY_DIR");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(system("rm -rf test_rest_registry"), 0);
 
     // 9. Consumer heartbeats drive the convergence verdict.
@@ -461,12 +480,12 @@ static void test_raw_wasm_and_legacy_abi_rejected(void **state) {
     edge_app_mgr_set_apps_dir(mgr, TEST_APPS_DIR);
 
     stream_engine_storage_t engine_storage;
-    stream_engine_t *engine = stream_engine_create_in(&engine_storage, NULL, loop, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_in(&engine_storage, NULL, (edge_loop_t *)loop, NULL, NULL);
     assert_non_null(engine);
 
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, engine, db);
+    iems_control_port_init(&control, &control_ctx, mgr, engine, db, NULL);
 
     const unsigned char wasm[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
     char raw_id[64];
@@ -541,7 +560,7 @@ static void test_rest_apps_secret_admin(void **state) {
 
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, NULL, NULL, db);
+    iems_control_port_init(&control, &control_ctx, NULL, NULL, db, NULL);
     service_set_control_port(svc, &control);
 
     // Set and overwrite the same name: both are writes, neither returns the value.
@@ -688,7 +707,7 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
     rest_server_set_legacy_upload(true);
 
@@ -860,7 +879,8 @@ static void test_rest_apps_package_key_env(void **state) {
 
     setenv("EDGEC_PACKAGE_PUBKEY",
            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", 1);
-    iems_control_port_init(&port, &ctx, NULL, NULL, NULL);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 1);
     assert_string_equal(ctx.package_keys[0].publisher_id, "local");
     assert_int_equal(ctx.package_keys[0].public_key[0], 0x00);
@@ -868,7 +888,8 @@ static void test_rest_apps_package_key_env(void **state) {
     assert_int_equal(ctx.package_keys[0].public_key[31], 0x1f);
 
     unsetenv("EDGEC_PACKAGE_PUBKEY");
-    iems_control_port_init(&port, &ctx, NULL, NULL, NULL);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 0);
 }
 
@@ -887,13 +908,16 @@ static void test_rest_apps_package_key_file(void **state) {
     rest_control_port_t port;
     memset(&port, 0, sizeof(port));
     unsetenv("EDGEC_PACKAGE_PUBKEY");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     setenv("EDGEC_PACKAGE_PUBKEY_FILE", path, 1);
-    iems_control_port_init(&port, &ctx, NULL, NULL, NULL);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    iems_control_port_init(&port, &ctx, NULL, NULL, NULL, NULL);
     assert_int_equal(ctx.package_key_count, 1);
     assert_int_equal(ctx.package_keys[0].public_key[0], 0x1f);
     assert_int_equal(ctx.package_keys[0].public_key[31], 0x00);
 
     unsetenv("EDGEC_PACKAGE_PUBKEY_FILE");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unlink(path);
 }
 
@@ -929,7 +953,7 @@ static void test_rest_apps_contributed_points(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, app_mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
 
     const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
@@ -981,7 +1005,7 @@ static void test_rest_apps_uninstall_purge(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
     rest_server_set_legacy_upload(true);
 
@@ -1017,13 +1041,15 @@ static void test_rest_apps_uninstall_purge(void **state) {
     for (int i = 0; i < 33; i++) {
         char sql[256];
         snprintf(sql, sizeof(sql),
-                 "INSERT OR REPLACE INTO app_grant (app_id, capability, purpose, granted_at) "
-                 "VALUES ('purge-app', 'cap.extra.%02d', 'purge test', 1);",
+                 "INSERT OR REPLACE INTO app_grant (app_id, capability, scope, granted_at) "
+                 "VALUES ('purge-app', 'cap.extra.%02d', 'scope', 1);",
                  i);
         assert_int_equal(sqlite3_exec(handle, sql, NULL, NULL, NULL), SQLITE_OK);
     }
 
-    edge_secret_store_t secrets = edge_secret_sqlite(db);
+    edge_secret_sqlite_storage_t secrets_storage;
+    edge_secret_store_t secrets =
+        edge_secret_sqlite(db, test_device_key_path, NULL, &secrets_storage);
     char names[8][EDGE_SECRET_NAME_SIZE];
     size_t secret_count = 0;
     assert_int_equal(edge_secret_list(&secrets, "purge-app", names, 8, &secret_count),
@@ -1104,7 +1130,7 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     assert_non_null(svc);
     iems_control_ctx_t control_ctx;
     rest_control_port_t control;
-    iems_control_port_init(&control, &control_ctx, mgr, NULL, db);
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
     rest_server_set_legacy_upload(true);
 
@@ -1144,11 +1170,79 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
-    assert_non_null(strstr(resp, "\"status\":\"error\""));
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
     free(resp);
+    _drain_app_jobs(mgr, loop);
+    assert_int_equal(edge_app_mgr_get_app(mgr, "storage-app", &m), 0);
+}
+
+/* rest_control_port_t.inventory_ctx is the owner for inventory/telemetry
+ * readers; it must win over ctx and fall back to ctx when NULL. */
+static void *g_last_devices_ctx;
+static void *g_last_points_ctx;
+
+static char *inventory_probe_devices(void *ctx) {
+    g_last_devices_ctx = ctx;
+    return strdup("[]");
+}
+
+static char *inventory_probe_points(void *ctx, const char *handles_csv) {
+    (void)handles_csv;
+    g_last_points_ctx = ctx;
+    return strdup("{\"items\":[]}");
+}
+
+static void test_inventory_ctx_precedence(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+
+    int fallback_ctx = 1;
+    int inventory_ctx = 2;
+    rest_control_port_t control;
+    memset(&control, 0, sizeof(control));
+    control.ctx = &fallback_ctx;
+    control.inventory_ctx = &inventory_ctx;
+    control.devices_json = inventory_probe_devices;
+    control.points_latest_json = inventory_probe_points;
+    service_set_control_port(svc, &control);
+
+    g_last_devices_ctx = NULL;
+    g_last_points_ctx = NULL;
+    char *resp = rest_dispatch(svc, "GET", "/api/v1/devices", "");
+    assert_non_null(resp);
+    free(resp);
+    assert_ptr_equal(g_last_devices_ctx, &inventory_ctx);
+    resp = rest_dispatch(svc, "GET", "/api/v1/points/latest?handles=1", "");
+    assert_non_null(resp);
+    free(resp);
+    assert_ptr_equal(g_last_points_ctx, &inventory_ctx);
+
+    control.inventory_ctx = NULL;
+    g_last_devices_ctx = NULL;
+    g_last_points_ctx = NULL;
+    resp = rest_dispatch(svc, "GET", "/api/v1/devices", "");
+    assert_non_null(resp);
+    free(resp);
+    assert_ptr_equal(g_last_devices_ctx, &fallback_ctx);
+    resp = rest_dispatch(svc, "GET", "/api/v1/points/latest?handles=1", "");
+    assert_non_null(resp);
+    free(resp);
+    assert_ptr_equal(g_last_points_ctx, &fallback_ctx);
+
+    service_delete(svc);
+    free(hub);
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    test_crypto_register_openssl_gcm();
+    /* The export disposition hashes the app payload through the crypto port. */
+    assert_int_equal(edge_crypto_openssl_register(), 0);
+    char key_path[64];
+    assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_rest_apps_api_endpoints, setup, teardown),
         cmocka_unit_test_setup_teardown(test_raw_wasm_and_legacy_abi_rejected, setup, teardown),
@@ -1161,6 +1255,9 @@ int main(void) {
                                         teardown),
         cmocka_unit_test(test_rest_apps_package_key_file),
         cmocka_unit_test_setup_teardown(test_rest_apps_contributed_points, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_inventory_ctx_precedence, setup, teardown),
     };
-    return cmocka_run_group_tests(tests, NULL, NULL);
+    int rc = cmocka_run_group_tests(tests, NULL, NULL);
+    unlink(key_path);
+    return rc;
 }

@@ -10,6 +10,7 @@
 #include "dcu_698_catalog_expected.h"
 #include "dcu_698_object_internal.h"
 #include "dcu_698_object_model.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_discovery.h"
 #include "dcu_inventory.h"
 #include "dcu_poller.h"
@@ -71,7 +72,7 @@ static void init_model(dcu_inventory_t *inv, dcu_poller_t *poller) {
 
 static void test_every_table_oi_is_in_the_catalog(void **state) {
     (void)state;
-    assert_int_equal(dcu_698_object_count(), 155);
+    assert_int_equal(dcu_698_object_count(), DCU_698_OBJECT_ROWS);
     for (size_t i = 0; i < dcu_698_object_count(); i++) {
         const dcu_698_object_t *obj = dcu_698_object_at(i);
         assert_non_null(obj);
@@ -190,9 +191,9 @@ static void test_appconn_acl_matches_object_model_and_catalog(void **state) {
     size_t off = 0;
     assert_int_equal(read_u8(buf, len, &off), 0x01); /* array */
     size_t obj_count = read_axdr_len(buf, len, &off);
-    assert_int_equal(obj_count, 150);
+    assert_int_equal(obj_count, DCU_698_ACL_OBJECTS);
 
-    uint16_t seen_ois[150];
+    uint16_t seen_ois[DCU_698_ACL_OBJECTS];
     for (size_t i = 0; i < obj_count; i++) {
         assert_int_equal(read_u8(buf, len, &off), 0x02); /* structure(2) */
         assert_int_equal(read_u8(buf, len, &off), 0x02);
@@ -253,6 +254,85 @@ static void test_appconn_acl_matches_object_model_and_catalog(void **state) {
         }
     }
     assert_int_equal(off, len);
+    dcu_698_object_model_reset();
+}
+
+#define X(oi) (uint16_t)(oi),
+static const uint16_t k_acl_excluded_ois[] = {DCU_698_ACL_EXCLUDED_OIS(X)};
+#undef X
+#define ACL_EXCLUDED_COUNT (sizeof(k_acl_excluded_ois) / sizeof(k_acl_excluded_ois[0]))
+
+/* 表182 的 OI 序列；属性/方法结构各 6 字节，跳过前先核对边界。 */
+static size_t decode_acl_ois(uint8_t *buf, size_t cap, uint16_t *ois, size_t max_ois,
+                             size_t *out_len) {
+    size_t len = 0;
+    assert_int_equal(dcu_698_appconn_object_list(buf, cap, &len), 0);
+    size_t off = 0;
+    assert_int_equal(read_u8(buf, len, &off), 0x01); /* array */
+    size_t count = read_axdr_len(buf, len, &off);
+    assert_true(count <= max_ois);
+    for (size_t i = 0; i < count; i++) {
+        assert_int_equal(read_u8(buf, len, &off), 0x02); /* structure(2) */
+        assert_int_equal(read_u8(buf, len, &off), 0x02);
+        assert_int_equal(read_u8(buf, len, &off), 0x50); /* OI */
+        uint8_t hi = read_u8(buf, len, &off);
+        ois[i] = (uint16_t)(((uint16_t)hi << 8) | read_u8(buf, len, &off));
+        assert_int_equal(read_u8(buf, len, &off), 0x02); /* { 属性[], 方法[] } */
+        assert_int_equal(read_u8(buf, len, &off), 0x02);
+        assert_int_equal(read_u8(buf, len, &off), 0x01); /* attrs array */
+        size_t n_attrs = read_axdr_len(buf, len, &off);
+        assert_true(off + n_attrs * 6 <= len);
+        off += n_attrs * 6;
+        assert_int_equal(read_u8(buf, len, &off), 0x01); /* methods array */
+        size_t n_methods = read_axdr_len(buf, len, &off);
+        assert_true(off + n_methods * 6 <= len);
+        off += n_methods * 6;
+    }
+    assert_int_equal(off, len);
+    *out_len = len;
+    return count;
+}
+
+static void test_object_and_acl_sets_match_declared_exclusions(void **state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    init_model(&inv, &poller);
+
+    assert_int_equal(dcu_698_object_count(), DCU_698_OBJECT_ROWS);
+    assert_int_equal(DCU_698_OBJECT_ROWS, DCU_698_ACL_OBJECTS + ACL_EXCLUDED_COUNT);
+
+    uint8_t buf[16384];
+    uint16_t acl_ois[DCU_698_ACL_OBJECTS];
+    size_t acl_len = 0;
+    size_t acl_count = decode_acl_ois(buf, sizeof(buf), acl_ois, DCU_698_ACL_OBJECTS, &acl_len);
+    assert_int_equal(acl_count, DCU_698_ACL_OBJECTS);
+    assert_int_equal(acl_len, DCU_698_ACL_ENCODED_BYTES);
+
+    /* 每个排除 OI 在对象表里，且不出现于 ACL。 */
+    for (size_t e = 0; e < ACL_EXCLUDED_COUNT; e++) {
+        assert_non_null(dcu_698_find(k_acl_excluded_ois[e]));
+        for (size_t i = 0; i < acl_count; i++) {
+            assert_int_not_equal(acl_ois[i], k_acl_excluded_ois[e]);
+        }
+    }
+
+    /* ACL 不得出现对象表外的 OI；对象表减去 ACL 必须恰好等于排除集。 */
+    size_t missing = 0;
+    for (size_t i = 0; i < acl_count; i++) assert_non_null(dcu_698_find(acl_ois[i]));
+    for (size_t i = 0; i < dcu_698_object_count(); i++) {
+        const dcu_698_object_t *obj = dcu_698_object_at(i);
+        bool in_acl = false;
+        for (size_t j = 0; j < acl_count && !in_acl; j++) in_acl = acl_ois[j] == obj->oi;
+        if (in_acl) continue;
+        missing++;
+        bool declared = false;
+        for (size_t e = 0; e < ACL_EXCLUDED_COUNT && !declared; e++) {
+            declared = k_acl_excluded_ois[e] == obj->oi;
+        }
+        assert_true(declared);
+    }
+    assert_int_equal(missing, ACL_EXCLUDED_COUNT);
     dcu_698_object_model_reset();
 }
 
@@ -372,6 +452,7 @@ int main(void) {
         cmocka_unit_test(test_class_attr_limit_matches_catalog),
         cmocka_unit_test(test_class_method_limit_matches_catalog),
         cmocka_unit_test(test_appconn_acl_matches_object_model_and_catalog),
+        cmocka_unit_test(test_object_and_acl_sets_match_declared_exclusions),
         cmocka_unit_test(test_negative_unregistered_oi_returns_not_found),
         cmocka_unit_test(test_negative_out_of_class_attr_returns_undefined),
         cmocka_unit_test(test_negative_out_of_class_method_returns_undefined),

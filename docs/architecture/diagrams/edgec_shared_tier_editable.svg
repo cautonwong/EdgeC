@@ -1,0 +1,118 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" font-family="'JetBrains Mono', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', monospace">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB" /></marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" /></marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626" /></marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED" /></marker>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B" /></marker>
+</defs>
+<rect x="0" y="0" width="1440" height="900" fill="#F4F7FB" stroke="none" />
+<g id="header">
+  <text x="32" y="50" font-size="27" font-weight="800" fill="#0F172A" text-anchor="start">EdgeC 执行档位 C · shared 共享宿主与故障域 (v0.1)</text>
+  <text x="32" y="77" font-size="13.5" font-weight="400" fill="#475569" text-anchor="start">一个进程承载两个 QuickJS 应用 · 共享 runtime/堆 · 一个 PID · 故障连坐 · 演示已实测 · 产品接入未实现</text>
+  <rect x="1120" y="30" width="288" height="28" rx="6" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1" />
+  <text x="1264" y="49" font-size="11" font-weight="700" fill="#1E3A8A" text-anchor="middle">2026-12-07 · feat/shared-tier</text>
+  <line x1="32" y1="94" x2="1408" y2="94" stroke="#CBD5E1" stroke-width="2" />
+</g>
+<g id="panel-shared">
+  <rect x="32" y="110" width="900" height="750" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <rect x="52" y="126" width="330" height="24" rx="4" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1" />
+  <text x="217" y="143" font-size="11.5" font-weight="700" fill="#1E3A8A" text-anchor="middle">面板 1 · C 档 shared：一个进程两个应用</text>
+  <text x="52" y="172" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">演示实测：一个 PID、两个应用、共享 QuickJS runtime；任一应用故障带走全部</text>
+
+  <rect x="52" y="190" width="860" height="64" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5" />
+  <rect x="52" y="190" width="5" height="64" rx="2" fill="#2563EB" />
+  <text x="68" y="214" font-size="12" font-weight="800" fill="#1E3A8A" text-anchor="start">产品进程 / 演示脚本（父端）</text>
+  <text x="68" y="236" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">两个 socketpair 父端 · 发 hello / tick / app_will_stop · 同步应答 log / now · 断言 1 PID</text>
+
+  <line x1="150" y1="254" x2="150" y2="428" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-blue)" />
+  <line x1="810" y1="254" x2="810" y2="428" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-blue)" />
+  <text x="158" y="276" font-size="9.6" font-weight="700" fill="#1D4ED8" text-anchor="start">fd 3 · app_a</text>
+  <text x="818" y="276" font-size="9.6" font-weight="700" fill="#1D4ED8" text-anchor="start">fd 4 · app_b</text>
+
+  <rect x="52" y="310" width="860" height="460" rx="12" fill="#FFF7F7" stroke="#DC2626" stroke-width="2" stroke-dasharray="8 5" />
+  <rect x="360" y="298" width="440" height="24" rx="4" fill="#FEF2F2" stroke="#DC2626" stroke-width="1" />
+  <text x="580" y="314" font-size="11.5" font-weight="700" fill="#991B1B" text-anchor="middle">共享宿主进程 · PID 19774 · 1 个 OS 进程 / 1 条线程</text>
+
+  <rect x="72" y="370" width="820" height="330" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="4 3" />
+  <text x="290" y="676" font-size="10.2" font-weight="700" fill="#334155" text-anchor="start">一个 JSRuntime + 共享堆（QuickJS）· 两个 JSContext 共享同一运行时</text>
+
+  <rect x="100" y="430" width="340" height="210" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6" />
+  <rect x="100" y="430" width="5" height="210" rx="2" fill="#2563EB" />
+  <text x="118" y="456" font-size="13" font-weight="800" fill="#1E3A8A" text-anchor="start">应用 A · app_a.js</text>
+  <text x="118" y="482" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">JSContext #1 · fd 3 通道</text>
+  <text x="118" y="502" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">只读 · 无定时任务</text>
+  <text x="118" y="522" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">每 tick: 心跳 log + now</text>
+  <text x="118" y="542" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">收到 kind=fault → throw</text>
+  <rect x="118" y="558" width="120" height="22" rx="4" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1" />
+  <text x="178" y="573" font-size="9.5" font-weight="700" fill="#991B1B" text-anchor="middle">故障注入点</text>
+
+  <rect x="540" y="430" width="340" height="210" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.6" />
+  <rect x="540" y="430" width="5" height="210" rx="2" fill="#059669" />
+  <text x="558" y="456" font-size="13" font-weight="800" fill="#065F46" text-anchor="start">应用 B · app_b.js</text>
+  <text x="558" y="482" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">JSContext #2 · fd 4 通道</text>
+  <text x="558" y="502" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">只读 · 无定时任务</text>
+  <text x="558" y="522" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">每 tick: 心跳 log + now</text>
+  <text x="558" y="542" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">无故障注入分支</text>
+  <rect x="558" y="558" width="164" height="22" rx="4" fill="#ECFDF5" stroke="#34D399" stroke-width="1" />
+  <text x="640" y="573" font-size="9.5" font-weight="700" fill="#065F46" text-anchor="middle">始终健康 → 随进程死</text>
+
+  <line x1="270" y1="640" x2="270" y2="702" stroke="#DC2626" stroke-width="1.8" marker-end="url(#arr-red)" />
+  <rect x="100" y="706" width="340" height="40" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3" />
+  <text x="270" y="731" font-size="10.5" font-weight="700" fill="#991B1B" text-anchor="middle">kind=fault → throw → 整个进程 exit(3)</text>
+  <text x="470" y="722" font-size="10" font-weight="700" fill="#991B1B" text-anchor="start">共享故障域：A 抛异常 → 整个进程退出</text>
+  <text x="470" y="744" font-size="10" font-weight="700" fill="#991B1B" text-anchor="start">→ A、B 两条通道同时关闭（B 未收到故障事件）</text>
+
+  <rect x="52" y="782" width="860" height="68" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2" />
+  <text x="68" y="804" font-size="11" font-weight="800" fill="#0F172A" text-anchor="start">本切片证明 / 未实现</text>
+  <text x="68" y="824" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">已证明: 1 PID 承载 2 应用 · fd 3+4 双通道 · hello + 3 tick + 优雅退出 · 故障连坐（0.1ms 同时断开）</text>
+  <text x="68" y="844" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">未实现: 产品 launcher/app-manager 接入 · 清单准入与管理员确认 · 每应用内存/CPU 隔离 · ctest 接入</text>
+</g>
+<g id="panel-compare">
+  <rect x="952" y="110" width="456" height="750" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <rect x="972" y="126" width="300" height="24" rx="4" fill="#D1FAE5" stroke="#34D399" stroke-width="1" />
+  <text x="1122" y="143" font-size="11.5" font-weight="700" fill="#065F46" text-anchor="middle">面板 2 · 对比 A/B：每应用一个进程</text>
+  <text x="972" y="172" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">A/B 有进程边界；C 只有进程内的 fd 通道</text>
+
+  <rect x="972" y="190" width="416" height="56" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.4" />
+  <text x="988" y="214" font-size="11.5" font-weight="800" fill="#1E3A8A" text-anchor="start">产品进程 / 演示脚本（父端）</text>
+  <text x="988" y="234" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">每个应用一条 fd · 独立故障域 · 崩溃只影响自身</text>
+
+  <rect x="972" y="266" width="416" height="200" rx="8" fill="#FAF5FF" stroke="#A78BFA" stroke-width="1.4" />
+  <text x="988" y="292" font-size="11.5" font-weight="800" fill="#5B21B6" text-anchor="start">A · wasm：每应用一个 app-host 进程</text>
+  <rect x="992" y="306" width="180" height="96" rx="6" fill="#FFFFFF" stroke="#A78BFA" stroke-width="1.3" />
+  <text x="1082" y="330" font-size="11" font-weight="800" fill="#5B21B6" text-anchor="middle">app-host #1</text>
+  <text x="1082" y="350" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">应用 A · WAMR</text>
+  <text x="1082" y="368" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">trap 只停本实例</text>
+  <text x="1082" y="386" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">宿主崩溃只带走自己</text>
+  <rect x="1190" y="306" width="180" height="96" rx="6" fill="#FFFFFF" stroke="#A78BFA" stroke-width="1.3" />
+  <text x="1280" y="330" font-size="11" font-weight="800" fill="#5B21B6" text-anchor="middle">app-host #2</text>
+  <text x="1280" y="350" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">应用 B · WAMR</text>
+  <text x="1280" y="368" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">trap 只停本实例</text>
+  <text x="1280" y="386" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">宿主崩溃只带走自己</text>
+  <text x="988" y="424" font-size="9.5" font-weight="400" fill="#6D28D9" text-anchor="start">故障域：每个 app-host 独立；一个应用崩溃不波及另一个</text>
+
+  <rect x="972" y="486" width="416" height="200" rx="8" fill="#ECFDF5" stroke="#34D399" stroke-width="1.4" />
+  <text x="988" y="512" font-size="11.5" font-weight="800" fill="#065F46" text-anchor="start">B · sidecar：每应用一个 OS 进程</text>
+  <rect x="992" y="526" width="180" height="96" rx="6" fill="#FFFFFF" stroke="#34D399" stroke-width="1.3" />
+  <text x="1082" y="550" font-size="11" font-weight="800" fill="#065F46" text-anchor="middle">sidecar #1</text>
+  <text x="1082" y="570" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">应用 A · Go/Python/C</text>
+  <text x="1082" y="588" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">cgroup 限内存 / CPU</text>
+  <text x="1082" y="606" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">崩溃只影响自己</text>
+  <rect x="1190" y="526" width="180" height="96" rx="6" fill="#FFFFFF" stroke="#34D399" stroke-width="1.3" />
+  <text x="1280" y="550" font-size="11" font-weight="800" fill="#065F46" text-anchor="middle">sidecar #2</text>
+  <text x="1280" y="570" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">应用 B · Go/Python/C</text>
+  <text x="1280" y="588" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">cgroup 限内存 / CPU</text>
+  <text x="1280" y="606" font-size="9.4" font-weight="400" fill="#334155" text-anchor="middle">崩溃只影响自己</text>
+  <text x="988" y="644" font-size="9.5" font-weight="400" fill="#047857" text-anchor="start">故障域：每进程独立；可用 cgroup v2 限内存与 CPU</text>
+
+  <rect x="972" y="706" width="416" height="120" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6" />
+  <text x="988" y="732" font-size="11.5" font-weight="800" fill="#991B1B" text-anchor="start">C · shared：一个进程承载全部（本演示）</text>
+  <text x="988" y="754" font-size="9.8" font-weight="400" fill="#7F1D1D" text-anchor="start">故障域：整个进程就是一个故障域</text>
+  <text x="988" y="774" font-size="9.8" font-weight="400" fill="#7F1D1D" text-anchor="start">任一应用抛异常 / abort → 全部应用同时退出</text>
+  <text x="988" y="794" font-size="9.8" font-weight="400" fill="#7F1D1D" text-anchor="start">均摊内存与启动成本；无故障隔离、无安全隔离</text>
+  <text x="988" y="814" font-size="9.8" font-weight="400" fill="#7F1D1D" text-anchor="start">准入：只读、低价值、无定时任务 + 管理员确认</text>
+</g>
+<text x="32" y="888" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">图 13 · EdgeC shared tier (profile C) · 细节: docs/architecture/13-shared-tier.md · 演示: examples/shared-tier/run_demo.py · 实测: 1 PID / 2 应用 / 故障连坐</text>
+</svg>

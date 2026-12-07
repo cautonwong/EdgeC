@@ -1,7 +1,7 @@
 # DCU 698 OAD 状态矩阵与修复队列
 
 > 日期：2026-11-22　状态：只读审计，未改代码
-> 范围：`cmd/dcu/dcu_698_object_model.c` 的 `g_objects[]`（17 行）、`dcu_698_var.{c,h}`、`dcu_north_adapter.c`、`dcu_698_axdr.c`、`dcu_storage.{h,c}`、`dcu_node.c`、`dcu_poller.*`、`dcu_security.*`（本仓库没有 `dcu_esam.*`）、`dcu_discovery.*`
+> 范围：`targets/dcu/mappings/dcu_698_object_model.c` 的 `g_objects[]`（17 行）、`dcu_698_var.{c,h}`、`dcu_north_adapter.c`、`dcu_698_axdr.c`、`dcu_storage.{h,c}`、`dcu_node.c`、`dcu_poller.*`、`dcu_security.*`（本仓库没有 `dcu_esam.*`）、`dcu_discovery.*`
 > 标准：`docs/698_parsed.md` 7.3、7.4、附录 A（A.1/A.3/A.4/A.6/A.7/A.9/A.12/A.13）
 > 设计：`docs/design/DCU_698_OBJECT_MODEL.md`
 
@@ -21,7 +21,7 @@
 三个系统性结论：
 
 1. **没有任何一位是 standard-correct 的。** 变量类全部返回未换算的工程值；对象类大量属性号照搬 Class 7 编号；结构/数组属性在北向 A-XDR 通道上不可达。
-2. **每表寻址没有实现。** `dcu_698_var_read_value()` 固定用 `device_id=0` 读影子（`cmd/dcu/dcu_698_var.c:53`），`dcu_698_var_read()` 忽略 `elem_idx`（同文件 186 行），`dcu_698_value_for_oad()` 完全不看 OAD 低字节。所有 `DCU_OBJ_PER_METER` 行实际都读 0 号表。
+2. **每表寻址没有实现。** `dcu_698_var_read_value()` 固定用 `device_id=0` 读影子（`targets/dcu/app/dcu_698_var.c:53`），`dcu_698_var_read()` 忽略 `elem_idx`（同文件 186 行），`dcu_698_value_for_oad()` 完全不看 OAD 低字节。所有 `DCU_OBJ_PER_METER` 行实际都读 0 号表。
 3. **F100 仍挂成 NULL；6002 已装配（D2-09）。** `dcu_node_create_in()` 把 `esam` 传 NULL，F100 的读写和方法因此返回 `-1`；6002 搜表对象由 `dcu_node_create_in()` 持有并传入；产品没有下行扫描驱动，方法 127 诚实回 DAR 2。6003 不再是独立对象。
 
 ## 2. 状态口径
@@ -108,10 +108,10 @@
 
 ```c
 out->value = msg.payload.val.f;
-out->raw = (int64_t)msg.payload.val.f;   /* cmd/dcu/dcu_698_var.c:57-60 */
+out->raw = (int64_t)msg.payload.val.f;   /* targets/dcu/app/dcu_698_var.c:57-60 */
 ```
 
-影子里的值已经是 `线上整数 × scaler`（`dcu_node_record_reading()` 在 `cmd/dcu/dcu_node.c:237-243` 完成换算），所以：
+影子里的值已经是 `线上整数 × scaler`（`dcu_node_record_reading()` 在 `targets/dcu/app/dcu_node.c:237-243` 完成换算），所以：
 - 0010 属性 2 标准要求 `kWh×100` 的整数；当前返回 `kWh` 整数，差 100 倍。
 - 0010 属性 4 标准要求 `kWh×10000`；当前仍返回 `kWh` 整数，差 10000 倍，且与属性 2 同值，不是高精度。
 - 测试 `test_energy_attr2_and_attr4_type_tags` 断言两者 `value` 相等，等于把错误固化。
@@ -125,7 +125,7 @@ out->raw = (int64_t)msg.payload.val.f;   /* cmd/dcu/dcu_698_var.c:57-60 */
 - 200A 功率因数：`long`，scale −3
 - 200F 频率：`long-unsigned`，Hz，scale −2
 
-代码的 `k_vars`（`cmd/dcu/dcu_698_var.c:22-30`）把 2000/2001/2004 全设成 `float32`，把 200A/200F 的类型设对但没做 ×1000 / ×100 换算。因此：
+代码的 `k_vars`（`targets/dcu/app/dcu_698_var.c:22-30`）把 2000/2001/2004 全设成 `float32`，把 200A/200F 的类型设对但没做 ×1000 / ×100 换算。因此：
 - 200A 读 0.95 时 `raw=0`，主站收到 `long 0`。
 - 200F 读 50.01 时 `raw=50`，主站收到 50 而不是 5001。
 - 2000/2001/2004 的 A-XDR 第一个字节是 0x17（float32），不是标准要求的整数标签。
@@ -147,7 +147,7 @@ out->raw = (int64_t)msg.payload.val.f;   /* cmd/dcu/dcu_698_var.c:57-60 */
 - 1–5：Class 10 的通用方法号（1 复位、2 执行、3 清空记录表；4/5 Class 10 未定义）。
 - 127/128：附录 A.7 的 6000 Add/AddBatch。
 
-实际实现（`cmd/dcu/dcu_698_object_model.c:188-232`）：
+实际实现（`targets/dcu/mappings/dcu_698_object_model.c:188-232`）：
 - 1 = Add、4 = Delete、5 = Clear，是产品自定义语义，不是 Class 10 语义。
 - 127 = Add（对），128 = Delete（标准是 AddBatch，错）。
 - 129–134 完全没进 mask。
@@ -163,7 +163,7 @@ out->raw = (int64_t)msg.payload.val.f;   /* cmd/dcu/dcu_698_var.c:57-60 */
 ### 4.5 5004：把“条数”冒充“冻结表”
 
 - 标准 A.6 / 7.3.9：属性 2 是冻结记录数组，每条含冻结序号、冻结时间、各关联对象数据。
-- `_oi_5004_read()` 调用 `count_freezes` 只返回 `uint16_t` 条数（`cmd/dcu/dcu_698_object_model.c:266-281`）。
+- `_oi_5004_read()` 调用 `count_freezes` 只返回 `uint16_t` 条数（`targets/dcu/mappings/dcu_698_object_model.c:266-281`）。
 - 方法 3/4/5/7/8 全部 `-4`，没有触发冻结、没有 RSD/GetRecord。
 - 因此北向 698 的 GET 5004 A2 会收到一个 `long-unsigned` 条数，而不是数组。test_dcu_advanced_modules 里的 3 条冻结记录只能通过本地 `dcu_storage_query_freeze()` 验证，北向读不到。
 
@@ -178,14 +178,14 @@ out->raw = (int64_t)msg.payload.val.f;   /* cmd/dcu/dcu_698_var.c:57-60 */
 
 - 标准 Class 21 方法 1 是“复位”；代码把方法 1 实现成 `dcu_security_authenticate()`。
 - `dcu_security_authenticate()` 是 XOR 模拟（`param_in[i] ^ 0xA5 ^ i`），不是国密/ESAM 真实运算；却把 `is_authenticated` 置 true 并返回 0。这会让“已鉴权”变成可伪造状态。
-- 生产 `dcu_node_create_in()` 传 `esam=NULL`（`cmd/dcu/dcu_node.c:178`），`_oi_f100_execute()` 第一个判断 `!esam` 就返回 `-1`。所以 F100 在生产中不可用；测试 `test_dcu_advanced_modules` 自己 `dcu_security_init()` 后才走通模拟路径。
+- 生产 `dcu_node_create_in()` 传 `esam=NULL`（`targets/dcu/app/dcu_node.c:178`），`_oi_f100_execute()` 第一个判断 `!esam` 就返回 `-1`。所以 F100 在生产中不可用；测试 `test_dcu_advanced_modules` 自己 `dcu_security_init()` 后才走通模拟路径。
 - Class 21 的属性 2–15 和方法 2–12 全部未暴露。
 
 ### 4.8 F200：属性 2/3 是把配置参数塞进了设备列表/数量
 
 - 标准 A.13：F200 属性 2 是只读 `array 端口`（每项含端口描述符、COMDCB、端口功能）；Class 22 属性 3 是设备对象数量；属性 4 才是配置参数；方法 127 是配置端口。
 - 代码：属性 2 = 波特率 `uint32`，属性 3 = 校验位 `uint8`，并且都可写。
-- 写入只改文件作用域 `g_f200_channel_cfg`（`cmd/dcu/dcu_698_object_model.c:349-384`），不落盘，也不调用任何串口重配置。主站 SET 成功，波特率实际不变。
+- 写入只改文件作用域 `g_f200_channel_cfg`（`targets/dcu/mappings/dcu_698_object_model.c:349-384`），不落盘，也不调用任何串口重配置。主站 SET 成功，波特率实际不变。
 - 没有暴露方法 127，也没有属性 4。
 
 ### 4.9 6002 / 6003：搜表（D2-09 已按标准重做）

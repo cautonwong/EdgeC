@@ -9,6 +9,8 @@
 
 #include "stream_engine.h"
 
+static local_batch_t s_test_batch;
+
 // Forward declaration
 pipeline_stage_t* stage_kinematics_create(uint32_t output_tag, double l1, double l2);
 
@@ -22,9 +24,9 @@ static void test_kinematics_ik_scara(void** state) {
     pipe_msg_t ev = {0};
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 1001;
-    ev.payload.batch.count = 4;
+    s_test_batch.count = 4;
     double input_data[4] = {0.7, 0.0, 0.1, 0.0};  // X, Y, Z, Yaw
-    ev.payload.batch.ptr = input_data;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = input_data; s_test_batch.capacity = 4096;
 
     // 1. Fully extended (0.4 + 0.3 = 0.7)
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
@@ -42,7 +44,7 @@ static void test_kinematics_ik_scara(void** state) {
     input_data[1] = 0.3;
     input_data[2] = 0.2;
     input_data[3] = 0.0;
-    ev.payload.batch.count = 4;
+    s_test_batch.count = 4;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
 
@@ -70,8 +72,8 @@ static void test_kinematics_rejects_null_batch(void** state) {
     pipe_msg_t ev = {0};
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 1001;
-    ev.payload.batch.count = 4;
-    ev.payload.batch.ptr = NULL;
+    s_test_batch.count = 4;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = NULL; s_test_batch.capacity = 4096;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 

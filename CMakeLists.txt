@@ -1,6 +1,20 @@
 cmake_minimum_required(VERSION 3.16)
 project(EdgeC C)
 
+# Single-product build: empty keeps the monorepo-wide target set. Valid values
+# are exactly the products that declare products/<product>/product.yaml.
+set(EDGEC_PRODUCT "" CACHE STRING "Build only one product (empty builds every product)")
+file(GLOB _edgec_product_manifests RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/products"
+     "${CMAKE_CURRENT_SOURCE_DIR}/products/*/product.yaml")
+set(_edgec_products "")
+foreach(_manifest IN LISTS _edgec_product_manifests)
+    get_filename_component(_product "${_manifest}" DIRECTORY)
+    list(APPEND _edgec_products "${_product}")
+endforeach()
+if(EDGEC_PRODUCT AND NOT EDGEC_PRODUCT IN_LIST _edgec_products)
+    message(FATAL_ERROR "EDGEC_PRODUCT='${EDGEC_PRODUCT}' has no products/${EDGEC_PRODUCT}/product.yaml; valid values: ${_edgec_products}")
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -30,12 +44,10 @@ find_package(libuv REQUIRED)
 find_package(cJSON REQUIRED)
 find_package(SQLite3 REQUIRED)
 find_package(zlog REQUIRED)
-find_package(PahoMQTT REQUIRED)
-find_package(CURL REQUIRED)
-find_package(QuickJS REQUIRED)
-find_package(iwasm REQUIRED)
-find_package(cmocka REQUIRED)
 find_package(OpenSSL REQUIRED)
+# Optional third-party stacks are found by the module/product that uses them
+# (PahoMQTT/CURL/QuickJS in modules, iwasm in cmd/app-host). A product that does
+# not link them must not require them at configure time.
 
 # Python3 Interpreter detection (supports system python, venv, and virtual environments)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.venv/bin/python3")
@@ -45,6 +57,27 @@ elseif(EXISTS "/workspaces/edgeos/EdgeC/.venv/bin/python3")
 endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+# Declarative product closure: products/<p>/product.yaml is the single source
+# of the module/adapter directories and feature flags for a single-product
+# build. The generator validates the manifest schema and emits a CMake include.
+if(EDGEC_PRODUCT)
+    set(_edgec_product_cmake "${CMAKE_BINARY_DIR}/product_${EDGEC_PRODUCT}.cmake")
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_product_cmake.py"
+                --root "${CMAKE_CURRENT_SOURCE_DIR}"
+                --product "${EDGEC_PRODUCT}"
+                --output "${_edgec_product_cmake}"
+        RESULT_VARIABLE _edgec_product_gen_res
+        OUTPUT_VARIABLE _edgec_product_gen_out
+        ERROR_VARIABLE _edgec_product_gen_err
+    )
+    if(NOT _edgec_product_gen_res EQUAL 0)
+        message(FATAL_ERROR "[Product] product.yaml generation failed:\n${_edgec_product_gen_err}")
+    endif()
+    include("${_edgec_product_cmake}")
+    message(STATUS "[Product] ${EDGEC_PRODUCT}: ${EDGEC_PRODUCT_MODULE_DIRS}")
+endif()
+
 # ==============================================================================
 # 3. Kconfig Configuration System
 # ==============================================================================
@@ -52,7 +85,13 @@ set(DOTCONFIG_FILE "${CMAKE_BINARY_DIR}/.config")
 set(AUTOCONF_HEADER "${CMAKE_BINARY_DIR}/autoconf.h")
 
 if(NOT CONF_FILE)
-    set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmd/iems/prj.conf")
+    if(EDGEC_PRODUCT STREQUAL "ftu" OR EDGEC_PRODUCT STREQUAL "dtu")
+        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/targets/dist_terminal/prj.conf")
+    elseif(EDGEC_PRODUCT)
+        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/targets/${EDGEC_PRODUCT}/prj.conf")
+    else()
+        set(CONF_FILE "${CMAKE_CURRENT_SOURCE_DIR}/targets/iems/prj.conf")
+    endif()
 endif()
 
 find_program(DEFCONFIG_BIN defconfig HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.venv/bin")
@@ -138,7 +177,7 @@ if(NOT EXISTS "${AUTOCONF_HEADER}")
             endif()
         endforeach()
     endif()
-    string(APPEND AUTOCONF_CONTENT "#ifndef CONFIG_EDGEC_TIER\n#define CONFIG_EDGEC_TIER \"ENTERPRISE\"\n#endif\n")
+    string(APPEND AUTOCONF_CONTENT "#ifndef CONFIG_EDGEC_TIER\n#define CONFIG_EDGEC_TIER \"BASIC\"\n#endif\n")
     string(APPEND AUTOCONF_CONTENT "#endif /* AUTOCONF_H */\n")
     file(WRITE "${AUTOCONF_HEADER}" "${AUTOCONF_CONTENT}")
 endif()
@@ -182,7 +221,7 @@ endif()
 # ==============================================================================
 add_library(edge_common_interface INTERFACE)
 target_include_directories(edge_common_interface INTERFACE
-    include
+    "${CMAKE_SOURCE_DIR}/sdk/c/include"
     "${CMAKE_SOURCE_DIR}/foundation/include"
     "${CMAKE_BINARY_DIR}"
     SYSTEM "${LOCAL_ROOT}/include"
@@ -228,39 +267,85 @@ if(ENABLE_UBSAN)
     target_link_options(edge_common_interface INTERFACE -fsanitize=undefined)
 endif()
 
+# W1-04 release hardening: PIE, stack canary, fortify source, Full RELRO, NX stack.
+# RelWithDebInfo is a production build too; Debug keeps sanitizers usable.
+target_compile_options(edge_common_interface INTERFACE
+    $<$<CONFIG:Release,RelWithDebInfo>:-fstack-protector-strong>
+    $<$<CONFIG:Release,RelWithDebInfo>:-D_FORTIFY_SOURCE=2>
+    $<$<CONFIG:Release,RelWithDebInfo>:-fPIE>)
+target_link_options(edge_common_interface INTERFACE
+    $<$<CONFIG:Release,RelWithDebInfo>:-pie>
+    $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,relro,-z,now>
+    $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,noexecstack>)
+
 
 # ==============================================================================
 # 5. Modular Packages
 # ==============================================================================
 add_subdirectory(third-party)
 add_subdirectory(foundation)
-add_subdirectory(modules/edge_core)
-add_subdirectory(modules/edge_ai)
-add_subdirectory(modules/edge_battery)
-add_subdirectory(modules/edge_health)
-add_subdirectory(modules/edge_power)
-add_subdirectory(modules/edge_runtime)
-add_subdirectory(modules/edge_infra_security)
-add_subdirectory(modules/edge_infra)
-add_subdirectory(modules/edge_security_policy)
-add_subdirectory(modules/edge_stream)
-add_subdirectory(adapters/stream_algo)
-add_subdirectory(adapters/io_drivers)
-add_subdirectory(adapters/linux_platform)
-add_subdirectory(modules/edge_session)
-add_subdirectory(modules/edge_io)
-add_subdirectory(modules/edge_api)
-add_subdirectory(adapters/rest_api)
-add_subdirectory(modules/edge_north)
-add_subdirectory(adapters/mqtt_transport)
-add_subdirectory(modules/edge_mgmt)
-add_subdirectory(modules/edge_app_host)
-add_subdirectory(modules/edge_mcp)
-add_subdirectory(adapters/datahub_bridges)
-add_subdirectory(adapters/edge_ports)
-add_subdirectory(adapters/sqlite_adapters)
-add_subdirectory(modules/edge_bootstrap)
-add_subdirectory(adapters/mcp_industry)
+
+# Pure domain contexts: no framework, database, zlog or infra dependencies.
+if(EDGEC_PRODUCT)
+    foreach(_domain IN LISTS EDGEC_PRODUCT_DOMAINS)
+        add_subdirectory(domain/${_domain})
+    endforeach()
+else()
+    add_subdirectory(domain/common)
+    add_subdirectory(domain/dcu_grid)
+    add_subdirectory(domain/iems_ess)
+    add_subdirectory(domain/app_governance)
+    add_subdirectory(domain/dist_terminal)
+endif()
+
+# True per-product closure: a single-product build adds only the directories
+# declared by products/<p>/product.yaml (generated above). The all-product
+# build keeps the monorepo-wide target set.
+if(EDGEC_PRODUCT)
+    set(_edgec_modules ${EDGEC_PRODUCT_MODULE_DIRS})
+else()
+    set(_edgec_modules
+        components/edge_core
+        components/edge_runtime
+        infra/crypto
+        infra/core
+        components/data_plane/stream_ring
+        infra/drivers/io_drivers
+        infra/platform
+        components/edge_session
+        components/edge_io
+        components/edge_api
+        infra/uds_rpc
+        components/edge_north
+        infra/drivers/mqtt_transport
+        components/edge_mgmt
+        components/edge_app_host
+        components/edge_mcp
+        components/data_plane/point_store
+        infra/datahub_bridges
+        infra/edge_ports
+        infra/storage/sqlite_adapters
+        targets/common
+        infra/mcp_industry
+        components/acq
+        components/event
+        components/time
+        components/control
+        components/paramset
+        infra/rt_coprocessor
+        infra/iec104_transport
+    )
+endif()
+# The unified FTU/DTU closure is self-contained; the shared assembly package
+# carries DCU/IEMS composition roots and their module include graph.
+if(NOT (DEFINED EDGEC_PRODUCT AND (EDGEC_PRODUCT STREQUAL "ftu" OR EDGEC_PRODUCT STREQUAL "dtu")))
+    if(NOT "targets/common" IN_LIST _edgec_modules)
+        add_subdirectory(targets/common)
+    endif()
+endif()
+foreach(_module IN LISTS _edgec_modules)
+    add_subdirectory(${_module})
+endforeach()
 
 # ==============================================================================
 # 6. Applications & Tests
@@ -268,21 +353,41 @@ add_subdirectory(adapters/mcp_industry)
 include(WebBuild)
 include(EdgeInstall)
 
-add_subdirectory(cmd/smart_box)
-add_subdirectory(cmd/iems)
-add_subdirectory(cmd/dcu)
-add_subdirectory(cmd/edgeos-launcher)
-add_subdirectory(cmd/app-host)
-add_subdirectory(cmd/edge_mcp_server)
-add_subdirectory(cmd/nexus_lab)
-add_subdirectory(examples/custom_driver)
-add_subdirectory(examples/custom_algo)
-add_subdirectory(tools/edgeos-pack)
-add_subdirectory(tools/appctl)
-add_subdirectory(tools/edgeos-backup)
-enable_testing()
-add_subdirectory(tests)
-add_subdirectory(fuzz)
+if(EDGEC_PRODUCT)
+    # Single-product mode: only the selected product, its required helpers and
+    # its own/module tests. tests/CMakeLists.txt selects the matching suite.
+    message(STATUS "[Build] Single-product mode: ${EDGEC_PRODUCT} (CONF_FILE=${CONF_FILE})")
+    if(EDGEC_PRODUCT STREQUAL "ftu" OR EDGEC_PRODUCT STREQUAL "dtu")
+        add_subdirectory(targets/dist_terminal)
+    else()
+        add_subdirectory(targets/${EDGEC_PRODUCT})
+    endif()
+    if(EDGEC_PRODUCT STREQUAL "iems")
+        add_subdirectory(targets/edgeos-launcher)
+        add_subdirectory(targets/app-host)
+    endif()
+    enable_testing()
+    find_package(cmocka REQUIRED)
+    add_subdirectory(tests)
+else()
+    add_subdirectory(targets/iems)
+    add_subdirectory(targets/dcu)
+    add_subdirectory(targets/dist_terminal)
+    add_subdirectory(targets/edgeos-launcher)
+    add_subdirectory(targets/app-host)
+    enable_testing()
+    # cmocka is linked only by tests/ (tests/CMakeLists.txt); keep it out of the
+    # top-level dependency list so -DEDGEC_PRODUCT=<p> does not require the test
+    # framework, while the default all-product build still does.
+    find_package(cmocka REQUIRED)
+    add_subdirectory(tests)
+    add_subdirectory(fuzz)
+    add_subdirectory(examples/custom_driver)
+    add_subdirectory(examples/custom_algo)
+    add_subdirectory(tools/edgeos-pack)
+    add_subdirectory(tools/appctl)
+    add_subdirectory(tools/edgeos-backup)
+endif()
 
 # ==============================================================================
 # 7. CPack Packaging Configuration

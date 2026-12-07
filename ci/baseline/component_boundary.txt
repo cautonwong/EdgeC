@@ -1,2 +1,3 @@
-# Shrink-only component owner ledger. Adding an owner is a review decision.
-# Format: <component>|<owner>
+# Shrink-only component owner ledger. The authoritative allowance now lives
+# in ci/baseline/architecture_graph.json (allowed_component_edges); this
+# ledger is empty.

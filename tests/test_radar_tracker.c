@@ -10,6 +10,8 @@
 #include "radar_algo.h"
 #include "stream_engine.h"
 
+static local_batch_t s_test_batch;
+
 // Forward declaration
 pipeline_stage_t* stage_radar_tracker_create(uint32_t output_tag);
 
@@ -24,8 +26,8 @@ static void test_radar_tracker_basic(void** state) {
     double detections[4];  // 2 targets: (x1, y1), (x2, y2)
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 1001;
-    ev.payload.batch.ptr = detections;
-    ev.payload.batch.count = 4;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = detections; s_test_batch.capacity = 4096;
+    s_test_batch.count = 4;
 
     // Frame 1: 2 detections
     detections[0] = 10.0;
@@ -43,12 +45,12 @@ static void test_radar_tracker_basic(void** state) {
     detections[2] = -5.5;
     detections[3] = -10.5;
     ev.ts = 1100;
-    ev.payload.batch.count = 4;
+    s_test_batch.count = 4;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
-    assert_int_equal(ev.payload.batch.count, 4);  // 2 targets * 2
+    assert_int_equal(s_test_batch.count, 4);  // 2 targets * 2
 
-    double* out = (double*)ev.payload.batch.ptr;
+    double* out = (double*)s_test_batch.values;
     printf("Target 1: x=%.2f, y=%.2f\n", out[0], out[1]);
     printf("Target 2: x=%.2f, y=%.2f\n", out[2], out[3]);
 
@@ -75,8 +77,8 @@ static void test_radar_tracker_rejects_oversized_frame(void** state) {
     pipe_msg_t ev = {0};
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 1001;
-    ev.payload.batch.ptr = detections;
-    ev.payload.batch.count = 2 * 257;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = detections; s_test_batch.capacity = 4096;
+    s_test_batch.count = 2 * 257;
     ev.ts = 1000;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_DROP);
@@ -95,13 +97,13 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
     pipe_msg_t ev = {0};
     ev.type = PIPEMSG_TYPE_BATCH;
     ev.tag_id = 1001;
-    ev.payload.batch.ptr = detections;
-    ev.payload.batch.count = 4;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = detections; s_test_batch.capacity = 4096;
+    s_test_batch.count = 4;
 
     ev.ts = 1000;
     stage->process(stage, &ev);
     ev.ts = 1100;
-    ev.payload.batch.count = 4;  // 第一帧输出 0 个目标，重置输入长度
+    s_test_batch.count = 4;  // 第一帧输出 0 个目标，重置输入长度
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
 
     // 单检测帧的缓冲只有 2 个 double，输出必须截断而不是越界写入
@@ -109,16 +111,16 @@ static void test_radar_tracker_clamps_output_to_buffer(void** state) {
         double data[2];
         double canary;
     } small = {{12.0, 22.0}, 12345.0};
-    ev.payload.batch.ptr = small.data;
-    ev.payload.batch.count = 2;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = small.data; s_test_batch.capacity = 4096;
+    s_test_batch.count = 2;
     ev.ts = 1200;
 
     assert_int_equal(stage->process(stage, &ev), STAGE_OK);
-    assert_int_equal(ev.payload.batch.count, 2);
+    assert_int_equal(s_test_batch.count, 2);
     assert_true(small.canary == 12345.0);
 
-    ev.payload.batch.ptr = NULL;
-    ev.payload.batch.count = 2;
+    ev.payload.batch.local = &s_test_batch; s_test_batch.values = NULL; s_test_batch.capacity = 4096;
+    s_test_batch.count = 2;
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);

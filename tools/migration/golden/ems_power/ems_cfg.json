@@ -1,0 +1,12 @@
+{
+  "DemandMargin": 30,
+  "EnProtectReverse": 1,
+  "EnProtectTransf": 2,
+  "K1": 100,
+  "MaxDemand": 700,
+  "Pmlmax": 1000,
+  "Pset": 5,
+  "chargeMaxPower": 300,
+  "dischargeMaxPower": 400,
+  "schema_version": "1.0.0"
+}

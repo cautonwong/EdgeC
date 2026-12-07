@@ -1,0 +1,358 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
+/**
+ * @file test_iems_fire_interlock_tick.c
+ * @brief D-51 tick wiring: v3 boolean fire inputs, immediate trip, fail-safe.
+ */
+
+#include <cmocka.h>
+#include <dirent.h>
+#include <errno.h>
+#include <setjmp.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <uv.h>
+
+#include "iems_app.h"
+#include "iems_fire_safety_interlock.h"
+#include "iems_node.h"
+
+#define STEP_MS 100u
+
+static void tick_masks(iems_fire_safety_interlock_t *fire, uint64_t *now_ms, uint32_t valid,
+                       uint32_t active) {
+    iems_fire_inputs_t in = {.valid_mask = valid, .active_mask = active};
+    *now_ms += STEP_MS;
+    assert_int_equal(iems_fire_interlock_tick(fire, &in, *now_ms), 0);
+}
+
+static void test_tick_rejects_null_and_zero_time(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_inputs_t in = {.valid_mask = IEMS_FIRE_INPUT_MASK_ALL, .active_mask = 0};
+    iems_fire_interlock_init(&fire);
+
+    assert_int_equal(iems_fire_interlock_tick(NULL, &in, 100), -1);
+    assert_int_equal(iems_fire_interlock_tick(&fire, NULL, 100), -1);
+    assert_int_equal(iems_fire_interlock_tick(&fire, &in, 0), -1);
+    assert_int_equal(fire.tick_count, 0u);
+}
+
+static void test_tick_all_inputs_unavailable_never_trips(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    for (int i = 0; i < 400; i++) {
+        tick_masks(&fire, &now, 0, 0);
+        assert_false(fire.is_pcs_emergency_stop);
+        assert_false(fire.is_gas_released);
+    }
+    assert_int_equal(fire.tick_count, 400u);
+    assert_int_equal(fire.unavailable_ticks, 400u);
+}
+
+static void test_tick_stale_active_bits_cannot_trip(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    /* A stale true reading is not evidence: the valid bit is clear. */
+    for (int i = 0; i < 400; i++) {
+        tick_masks(&fire, &now, 0, IEMS_FIRE_INPUT_MASK_ALL);
+        assert_false(fire.is_pcs_emergency_stop);
+        assert_false(fire.is_gas_released);
+    }
+    assert_int_equal(fire.unavailable_ticks, 400u);
+}
+
+static void test_tick_all_valid_false_no_trip(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    for (int i = 0; i < 400; i++) {
+        tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 0);
+        assert_false(fire.is_pcs_emergency_stop);
+        assert_false(fire.is_gas_released);
+    }
+    assert_int_equal(fire.unavailable_ticks, 0u);
+}
+
+static void test_tick_any_valid_danger_trips_same_tick(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    /* LC10 temp, the highest input bit, is enough on its own. */
+    tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 1u << 19);
+    assert_true(fire.is_pcs_emergency_stop);
+    assert_false(fire.is_gas_released);
+    assert_false(fire.is_hv_breaker_tripped);
+    assert_false(fire.is_fire_damper_closed);
+    assert_false(fire.is_ventilation_fan_on);
+    assert_false(fire.is_sound_light_alarm);
+    assert_int_equal(fire.unavailable_ticks, 0u);
+}
+
+static void test_tick_danger_gone_resets_trip(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 1u);
+    assert_true(fire.is_pcs_emergency_stop);
+
+    tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 0);
+    assert_false(fire.is_pcs_emergency_stop);
+    assert_false(fire.is_gas_released);
+}
+
+static void test_tick_never_sets_gas_released(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    for (int i = 0; i < 400; i++) {
+        tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 1u);
+        assert_true(fire.is_pcs_emergency_stop);
+        assert_false(fire.is_gas_released);
+        assert_false(fire.is_hv_breaker_tripped);
+        assert_false(fire.is_fire_damper_closed);
+        assert_false(fire.is_ventilation_fan_on);
+        assert_false(fire.is_sound_light_alarm);
+    }
+}
+
+static void test_tick_clock_regression_skips_without_trip_change(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 0);
+    const uint64_t last = now;
+
+    /* A regression carrying danger must not be evaluated. */
+    iems_fire_inputs_t danger = {.valid_mask = IEMS_FIRE_INPUT_MASK_ALL,
+                                 .active_mask = IEMS_FIRE_INPUT_MASK_ALL};
+    assert_int_equal(iems_fire_interlock_tick(&fire, &danger, last), 0);
+    assert_false(fire.is_pcs_emergency_stop);
+    assert_int_equal(fire.clock_regressions, 1u);
+
+    tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 1u);
+    assert_true(fire.is_pcs_emergency_stop);
+
+    /* A regression while tripped leaves the trip unchanged. */
+    const uint64_t tripped_at = now;
+    assert_int_equal(iems_fire_interlock_tick(&fire, &danger, tripped_at - STEP_MS), 0);
+    assert_true(fire.is_pcs_emergency_stop);
+    assert_int_equal(fire.clock_regressions, 2u);
+
+    tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 0);
+    assert_false(fire.is_pcs_emergency_stop);
+}
+
+static void test_tick_valid_danger_wins_over_missing_inputs(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    tick_masks(&fire, &now, 0x1u, 0x1u);
+    assert_true(fire.is_pcs_emergency_stop);
+    assert_int_equal(fire.unavailable_ticks, 1u);
+
+    tick_masks(&fire, &now, 0, 0);
+    assert_false(fire.is_pcs_emergency_stop);
+    assert_int_equal(fire.unavailable_ticks, 2u);
+}
+
+static void test_tick_unavailable_resets_trip(void **state) {
+    (void)state;
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    uint64_t now = 0;
+
+    tick_masks(&fire, &now, IEMS_FIRE_INPUT_MASK_ALL, 1u);
+    assert_true(fire.is_pcs_emergency_stop);
+
+    tick_masks(&fire, &now, 0, IEMS_FIRE_INPUT_MASK_ALL);
+    assert_false(fire.is_pcs_emergency_stop);
+    assert_int_equal(fire.unavailable_ticks, 1u);
+}
+
+static void remove_tree(const char *path) {
+    DIR *dir = opendir(path);
+    if (!dir) {
+        unlink(path);
+        return;
+    }
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        char child[512];
+        snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+        struct stat st;
+        if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
+            remove_tree(child);
+        } else {
+            unlink(child);
+        }
+    }
+    closedir(dir);
+    rmdir(path);
+}
+
+static int write_text_file(const char *path, const char *text) {
+    FILE *out = fopen(path, "wb");
+    if (!out) return -1;
+    const size_t len = strlen(text);
+    const int rc = fwrite(text, 1, len, out) == len ? 0 : -1;
+    fclose(out);
+    return rc;
+}
+
+static int copy_file(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    if (!in) return -1;
+    FILE *out = fopen(dst, "wb");
+    if (!out) {
+        fclose(in);
+        return -1;
+    }
+    char buf[4096];
+    size_t n;
+    int rc = 0;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            rc = -1;
+            break;
+        }
+    }
+    fclose(in);
+    fclose(out);
+    return rc;
+}
+
+static void close_handle(uv_handle_t *handle, void *arg) {
+    (void)arg;
+    if (!uv_is_closing(handle)) uv_close(handle, NULL);
+}
+
+static void stop_loop_cb(uv_timer_t *timer) {
+    uv_stop(timer->loop);
+}
+
+/* No EMS/PCS config means observe_host is NULL; the fire tick must still run. */
+static void test_fire_tick_runs_without_observe_host(void **state) {
+    (void)state;
+    char root[] = "/tmp/iems_fire_noems_XXXXXX";
+    assert_non_null(mkdtemp(root));
+    char path[512];
+    snprintf(path, sizeof(path), "%s/alarminfo", root);
+    assert_int_equal(mkdir(path, 0755), 0);
+    snprintf(path, sizeof(path), "%s/alarminfo/zh_CN", root);
+    assert_int_equal(mkdir(path, 0755), 0);
+    snprintf(path, sizeof(path), "%s/alarminfo/zh_CN/alarm_def.json", root);
+    assert_int_equal(write_text_file(path, "{\"lang\":\"zh_CN\",\"vendor_models\":[]}"), 0);
+    snprintf(path, sizeof(path), "%s/device_config.json", root);
+    assert_int_equal(copy_file(IEMS_CONFIG_GOLDEN_DIR "/device/device_config.json", path), 0);
+    snprintf(path, sizeof(path), "%s/port_config.json", root);
+    assert_int_equal(copy_file(IEMS_CONFIG_GOLDEN_DIR "/port/port_config.json", path), 0);
+    snprintf(path, sizeof(path), "%s/lc", root);
+    assert_int_equal(mkdir(path, 0755), 0);
+    snprintf(path, sizeof(path), "%s/lc/lc_cfg.json", root);
+    assert_int_equal(copy_file(IEMS_CONFIG_GOLDEN_DIR "/lc/lc/lc_cfg.json", path), 0);
+
+    char appctl[512], ui[512], north[512];
+    snprintf(appctl, sizeof(appctl), "%s/appctl.sock", root);
+    snprintf(ui, sizeof(ui), "%s/ui.sock", root);
+    snprintf(north, sizeof(north), "%s/north.sock", root);
+    assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    char db[512], wal[512], snap[512], shm[64];
+    snprintf(db, sizeof(db), "%s/iems.db", root);
+    snprintf(wal, sizeof(wal), "%s/wal.log", root);
+    snprintf(snap, sizeof(snap), "%s/snap.bin", root);
+    snprintf(shm, sizeof(shm), "IEMS_FIRE_NOEMS_%d", (int)getpid());
+    iems_app_config_t cfg = {
+        .db_path = db,
+        .shm_name = shm,
+        .wal_path = wal,
+        .snap_path = snap,
+        .ui_sock = ui,
+        .north_sock = north,
+        .config_dir = root,
+    };
+    iems_app_t *app = iems_app_assemble(&loop, &cfg);
+    assert_non_null(app);
+    assert_null(iems_app_get_observe(app));
+
+    int configured = 0;
+    assert_true(iems_app_connect_buses(app, &configured) >= 0);
+    assert_int_equal(iems_app_start(app), 0);
+
+    uv_timer_t stop;
+    assert_int_equal(uv_timer_init(&loop, &stop), 0);
+    assert_int_equal(uv_timer_start(&stop, stop_loop_cb, 5000, 0), 0);
+    uv_run(&loop, UV_RUN_DEFAULT);
+    uv_close((uv_handle_t *)&stop, NULL);
+    uv_run(&loop, UV_RUN_NOWAIT);
+
+    iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(iems_app_get_node(app));
+    assert_non_null(fire);
+    assert_true(fire->tick_count >= 20u);
+    assert_false(fire->is_pcs_emergency_stop);
+
+    iems_app_destroy(app);
+    for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
+    uv_walk(&loop, close_handle, NULL);
+    for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    remove_tree(root);
+}
+
+int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_tick_rejects_null_and_zero_time),
+        cmocka_unit_test(test_tick_all_inputs_unavailable_never_trips),
+        cmocka_unit_test(test_tick_stale_active_bits_cannot_trip),
+        cmocka_unit_test(test_tick_all_valid_false_no_trip),
+        cmocka_unit_test(test_tick_any_valid_danger_trips_same_tick),
+        cmocka_unit_test(test_tick_danger_gone_resets_trip),
+        cmocka_unit_test(test_tick_never_sets_gas_released),
+        cmocka_unit_test(test_tick_clock_regression_skips_without_trip_change),
+        cmocka_unit_test(test_tick_valid_danger_wins_over_missing_inputs),
+        cmocka_unit_test(test_tick_unavailable_resets_trip),
+        cmocka_unit_test(test_fire_tick_runs_without_observe_host),
+    };
+    return cmocka_run_group_tests(tests, NULL, NULL);
+}

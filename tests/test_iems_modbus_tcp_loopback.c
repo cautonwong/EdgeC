@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #define _GNU_SOURCE
 
 #include <cmocka.h>
@@ -376,7 +382,7 @@ static int setup_common(void **state, const char *protocol, bool rtu_frames) {
 
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_mb_tcp_loop_%d", (int)getpid());
-    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL),
+    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, NULL, 0, NULL),
                      0);
 
     assert_int_equal(arbiter_init(&c->arb, &c->loop), 0);
@@ -400,6 +406,7 @@ static int setup_common(void **state, const char *protocol, bool rtu_frames) {
     char dev[64];
     snprintf(dev, sizeof(dev), "tcp://127.0.0.1:%u", (unsigned)ntohs(addr.sin_port));
     assert_int_equal(setenv("OMNIS_BUS_0_DEV", dev, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     int configured = 0;
     assert_int_equal(uv_timer_init(&c->loop, &c->watchdog), 0);
@@ -409,6 +416,7 @@ static int setup_common(void **state, const char *protocol, bool rtu_frames) {
     iems_southbound_connect_in(&c->loop, &c->hub, c->orch, c->wiring.state, c->wiring.link,
                                &link_cfg, &configured);
     unsetenv("OMNIS_BUS_0_DEV");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     assert_true(configured >= 1);
     assert_int_equal(uv_timer_start(&c->watchdog, _on_watchdog, 3000, 0), 0);
@@ -938,6 +946,7 @@ static void test_io_uart_partial_write_finishes(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     signal(SIGPIPE, SIG_IGN);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_io_tcp_eof_reports_once),

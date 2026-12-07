@@ -26,7 +26,7 @@ static void test_end_to_end_flow(void** state) {
     test_ctx_t ctx;
     ctx.loop = uv_default_loop();
 
-    datahub_init(&ctx.data_hub, ctx.loop, "test_integ", 128, 1024, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&ctx.data_hub, ctx.loop, "test_integ", 128, NULL, 0, NULL);
     arbiter_init(&ctx.arbiter, ctx.loop);
     ctx.stream_engine = stream_engine_create_datahub(&ctx.data_hub, uv_default_loop(), NULL, NULL);
 

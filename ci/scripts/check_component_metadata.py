@@ -6,6 +6,18 @@ import os
 import re
 import sys
 
+from c_source_scan import (
+    NON_TARGET_LAYERS,
+    SHARED_PRUNE_DIRS,
+    require_nonempty,
+    skip_subtree,
+)
+
+# component.meta is required of the component and adapter layers.
+COMPONENT_LAYERS = tuple(
+    layer for layer in NON_TARGET_LAYERS if layer in ("components", "infra")
+)
+
 REQUIRED = [
     "name", "version", "maturity", "owner", "subdomain", "language", "abi_stability",
     "foundation", "ports_required", "allowed_owners", "ram_bytes_max",
@@ -101,24 +113,55 @@ def validate(path, root):
     return problems
 
 
+def component_dirs(root):
+    """Directories that declare a component: a component.meta or an add_library."""
+    units = set()
+    for layer in COMPONENT_LAYERS:
+        base = os.path.join(root, layer)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if not d.startswith(".") and d not in SHARED_PRUNE_DIRS
+            )
+            if skip_subtree(dirpath, root):
+                dirnames[:] = []
+                continue
+            if "component.meta" in filenames:
+                units.add(dirpath)
+                continue
+            cmake = os.path.join(dirpath, "CMakeLists.txt")
+            if not os.path.exists(cmake):
+                continue
+            with open(cmake, encoding="utf-8", errors="replace") as handle:
+                if re.search(r"\badd_library\s*\(", handle.read()):
+                    units.add(dirpath)
+    return units
+
+
 def main():
     parser = argparse.ArgumentParser(description="Validate component.meta files.")
     parser.add_argument("--root", default=".", help="repository root")
     args = parser.parse_args()
     root = os.path.abspath(args.root)
 
-    problems = []
     is_fixture = os.path.basename(root).startswith(("good_", "bad_"))
-    for unit_kind in ("modules", "adapters"):
-        units = os.path.join(root, unit_kind)
-        for module in sorted(os.listdir(units)) if os.path.isdir(units) else []:
-            path = os.path.join(units, module, "component.meta")
-            if not os.path.exists(path):
-                if not is_fixture:
-                    problems.append(f"{unit_kind}/{module}|missing component.meta")
-                continue
-            for problem in validate(path, root):
-                problems.append(f"{unit_kind}/{module}/component.meta|{problem}")
+    units = require_nonempty("COMPONENT_METADATA_GUARD", sorted(component_dirs(root)))
+    require_nonempty(
+        "COMPONENT_METADATA_GUARD",
+        [unit for unit in units if os.path.exists(os.path.join(unit, "component.meta"))],
+    )
+    problems = []
+    for unit in units:
+        rel = os.path.relpath(unit, root).replace(os.sep, "/")
+        path = os.path.join(unit, "component.meta")
+        if not os.path.exists(path):
+            if not is_fixture:
+                problems.append(f"{rel}|missing component.meta")
+            continue
+        for problem in validate(path, root):
+            problems.append(f"{rel}/component.meta|{problem}")
 
     if problems:
         print("❌ [COMPONENT_METADATA_GUARD] violations:")

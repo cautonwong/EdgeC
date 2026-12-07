@@ -25,7 +25,7 @@
 
 1. **目标产品是 DCU**，首个应用是第一方只读的电压越限/暂降统计应用。`dcu` 是 ADR-0010 的 PoC，698 OAD 给产品剖面提供真实内容。
 2. **主进程是产品进程（C 的 `dcu`），不是 Go 网关。** `go/cmd/edge-gateway` 只在 dev mesh 出现，生产镜像 ENTRYPOINT 是产品可执行文件；它无认证、无类型/版本、仓库内无客户端。
-3. **应用点位走"注册表名字 + DataHub 槽位"**：注册表分配槽位，产品进程计算 `app_tag = app_base + slot`，DataHub 用 `map_fn < 0 → idx = tag_id` 的既有回退承载值。除容量常量与产品 `map_fn` 让位外，不改 DataHub。
+3. **应用点位走"注册表名字 + point_store handle"（W1-02c 后）**：注册表分配槽位，`acl_resolver` 返回 `handle = app_base + slot`，产品进程直接索引进程内 `point_store` 应用区；未解析名字显式失败，不回退为 `idx = tag_id`。
 4. **进程拓扑是 2 个常驻 + 1 个命令行**：app-manager 并入产品进程；app-host 独立并由产品进程拉起；不单独写 supervisor。
 5. **授权身份以本机账号为准**，Edge-Ops 只做策略下发；现有 `console_rbac`/`console_audit` 是桩（双人复核接受任意 6 位数字和四个硬编码口令），不能复用，只能沿用角色名。
 6. **界面注入用固定通用路由 + 注册表数据**，不动态加载应用前端代码；核心权限仍走构建期 `permissions/catalog.yaml`，应用权限点来自注册表快照，合并为 `permission_source`。应用历史按 `(app_id, point_name, contract_version)` 存独立历史表，不按 DataHub 槽位。
@@ -47,8 +47,8 @@
 - **ADR-0010** 废除全局数字 TagID，点表由产品静态 C 结构体维护。应用点位不得注册全局 TagID，命名 `app.<app-id>.<point-name>`，与产品静态点表是两个命名空间；解析在 infra，产品只提供静态剖面。这需要一份 ADR 修订，草案见 [10 产品点位剖面](10-product-points.md)。
 - **ADR-0011** 把 DataHub 归 infra，组件只能通过端口访问。应用宿主不得直接引用 `datahub.h`。
 - **ADR-0007** 使用 `synchronous=NORMAL`。掉电可能丢失最近的已提交事务，但数据库一致；本组文档不承诺"已确认提交必保留"。
-- `modules/edge_mgmt` 已有应用清单与状态机，本组文档扩展它，不替换。
-- `modules/edge_io` 的北向端口不改，读取注册表快照。
+- `components/edge_mgmt` 已有应用清单与状态机，本组文档扩展它，不替换。
+- `components/edge_io` 的北向端口不改，读取注册表快照。
 - `go/cmd/edge-gateway` 的 `ui_configs` 联邦是本组注册表的雏形，需要加类型、版本、事务。
 - `web/core` 的权限目录与角色预置是授权模型的落点。
 

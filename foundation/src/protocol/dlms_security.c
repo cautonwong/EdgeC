@@ -36,32 +36,41 @@ typedef struct {
 #define DLMS_SEC_ENC_AUTH DLMS_SECURITY_AUTHENTICATION_ENCRYPTION
 
 /* --- 核心逻辑：IV 构造 --- */
-static void _dlms_make_iv(const uint8_t *st, uint32_t ic, uint8_t *iv) {
-    if (!st) return;
+/* DLMS Green Book: IV = system title (8) || invocation counter (4, big-endian). */
+static int _dlms_make_iv(const uint8_t *st, uint32_t ic, uint8_t *iv) {
+    if (!st || !iv) return -1;
     memcpy(iv, st, 8);
     iv[8] = (uint8_t)(ic >> 24);
     iv[9] = (uint8_t)(ic >> 16);
     iv[10] = (uint8_t)(ic >> 8);
     iv[11] = (uint8_t)(ic & 0xFF);
+    for (size_t i = 0; i < DLMS_GCM_IV_LEN; i++) {
+        if (iv[i] != 0) return 0;
+    }
+    return -1; /* An all-zero IV is never a legitimate DLMS IV. */
 }
 
-static int _dlms_validate_and_update_ic(uint32_t received_ic, uint32_t *stored_ic) {
-    if (stored_ic && received_ic <= *stored_ic) {
-        return -1;
-    }
-    if (stored_ic) *stored_ic = received_ic;
+static int _dlms_validate_and_update_ic(uint32_t received_ic,
+                                        dlms_security_replay_t *state) {
+    if (!state) return -1;
+    if (state->valid && received_ic <= state->last_ic) return -1;
+    state->last_ic = received_ic;
+    state->valid = true;
     return 0;
 }
 
 /* --- 适配旧接口的实现 --- */
 
 int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t ic,
-                        const uint8_t *key_data) {
+                        const uint8_t *key_data, const uint8_t *system_title) {
     const crypto_ops_t *crypto = hal_crypto_get_ops();
     if (!crypto || level == DLMS_SEC_NONE) return 0;
 
     struct net_buf_simple *b = &apdu->b;
     size_t plain_len = b->len;
+
+    uint8_t iv[DLMS_GCM_IV_LEN] = {0};
+    if (_dlms_make_iv(system_title, ic, iv) != 0) return -1;
 
     // 1. 构造 AAD 元数据: [SCB] [IC]
     uint8_t scb = (uint8_t)(0x10 | (level & 0x0F));  // Default suite 0
@@ -71,10 +80,6 @@ int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t i
     head[2] = (uint8_t)(ic >> 16);
     head[3] = (uint8_t)(ic >> 8);
     head[4] = (uint8_t)(ic & 0xFF);
-
-    uint8_t iv[DLMS_GCM_IV_LEN] = {0};
-    // 这里因为旧接口没传 system title，先用全 0 占位
-    _dlms_make_iv(NULL, ic, iv);
 
     uint8_t tag[DLMS_GCM_TAG_LEN];
     crypto_key_t key = {.is_hardware = false, .raw_data = key_data, .len = 16};
@@ -96,9 +101,13 @@ int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t i
 }
 
 int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level,
-                         const uint8_t *key_data) {
+                         const uint8_t *key_data, const uint8_t *system_title,
+                         dlms_security_replay_t *replay) {
     const crypto_ops_t *crypto = hal_crypto_get_ops();
     if (!crypto) return -1;
+    /* Fail closed: without a real system title there is no valid IV, and
+     * without replay state a replayed counter cannot be detected. */
+    if (!system_title || !replay) return -1;
     struct net_buf_simple *b = &apdu->b;
 
     if (b->len < 1) return -1;
@@ -114,7 +123,9 @@ int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level,
     if (out_level) *out_level = level;
 
     uint8_t iv[DLMS_GCM_IV_LEN] = {0};
-    _dlms_make_iv(NULL, received_ic, iv);
+    if (_dlms_make_iv(system_title, received_ic, iv) != 0) return -1;
+    /* Reject a replayed or stale invocation counter before decrypting. */
+    if (_dlms_validate_and_update_ic(received_ic, replay) != 0) return -1;
 
     crypto_key_t key = {.raw_data = key_data, .len = 16};
 

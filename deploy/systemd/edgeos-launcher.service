@@ -1,0 +1,27 @@
+[Unit]
+Description=EdgeC app-host privileged launcher
+Documentation=file:///usr/share/doc/edgec/README.md
+After=network.target
+
+[Service]
+Type=notify
+User=root
+Group=edge-launcher
+ExecStart=/usr/libexec/edgeos/edgeos-launcher --socket /run/edgeos/launcher.sock --peers-file /etc/edgeos/launcher-peers.conf --pubkey /etc/edgeos/launcher-ed25519.pub
+RuntimeDirectory=edgeos
+RuntimeDirectoryMode=0750
+ReadWritePaths=/var/edgeos/apps
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=128M
+CPUQuota=25%
+LimitNOFILE=4096
+WatchdogSec=15s
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

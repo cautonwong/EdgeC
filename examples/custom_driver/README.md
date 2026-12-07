@@ -46,5 +46,5 @@ const edgeos_driver_t custom_inverter_driver = {
 ```c
 edgeos_pipe_msg_t msg;
 pipe_msg_init_scalar(&msg, 1001, voltage, timestamp_ms);
-datahub_write_shadow(hub, &msg);
+latest_value->write(latest_value->ctx, &msg);
 ```

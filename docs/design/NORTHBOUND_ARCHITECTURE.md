@@ -59,7 +59,7 @@
 | Open Automation IoT Gateway | MQTT / **Azure IoT Hub / AWS IoT / Kafka** | —（另有 Data Route 做系统间桥接） | 产品页 |
 | ThingsBoard | MQTT + Sparkplug B | OPC UA / Modbus（网关侧） | Sparkplug API 文档 |
 | Ignition（Inductive） | MQTT + Sparkplug B | **OPC UA Server** 为核心 | ICC 议题："Ignition with MQTT/Sparkplug" |
-| 电力配网终端（DCU/FTU/TTU） | — | **DL/T 698.45**（本项目 DCU 实际需求）、IEC 60870-5-104 | 项目内 `cmd/dcu/prd.md`、`CONTEXT.md` |
+| 电力配网终端（DCU/FTU/TTU） | — | **DL/T 698.45**（本项目 DCU 实际需求）、IEC 60870-5-104 | 项目内 `targets/dcu/app/prd.md`、`CONTEXT.md` |
 
 > 表里前五行是公开产品资料，最后一行来自本项目文档。
 > **未标注出处的判断不写进表**——上一版有几条是我的印象，已删除。
@@ -147,21 +147,21 @@ OPC UA              : ns=2;s={node}.{point}
 
 ```bash
 # 族 A：北向管理器是否写死协议
-grep -n 'sparkplug_b_driver_register\|"SparkplugB"' modules/edge_io/src/northbound_mgr.c
-grep -n '_nb_topic' modules/edge_io/src/northbound_mgr.c
+grep -n 'sparkplug_b_driver_register\|"SparkplugB"' components/edge_io/src/northbound_mgr.c
+grep -n '_nb_topic' components/edge_io/src/northbound_mgr.c
 
 # 族 A：北向源端口有没有被注入（预期：只有读，没有写）
 grep -rn 'north_src' --include=*.c --include=*.h modules/ cmd/
 
 # 族 B：哪些驱动有从站应答能力
-grep -ln 'req_slave_exchange' modules/edge_io/src/*.c
+grep -ln 'req_slave_exchange' components/edge_io/src/*.c
 
 # 族 B：哪些产品真的接了从站
 grep -rn 'setup_slave' --include=*.c cmd/
 
 # DCU：698 从站接在哪（预期：dcu_north_adapter.c）
-grep -rn 'setup_slave' --include=*.c cmd/dcu/
-grep -n 'dcu_north_slave_attach\|dcu_north_cloud_attach' cmd/dcu/main.c
+grep -rn 'setup_slave' --include=*.c targets/dcu/app/
+grep -n 'dcu_north_slave_attach\|dcu_north_cloud_attach' targets/dcu/app/main.c
 ```
 
 ### 4.2 族 A 缺口
@@ -183,14 +183,14 @@ grep -n 'dcu_north_slave_attach\|dcu_north_cloud_attach' cmd/dcu/main.c
 
 | 编号 | 问题 | 证据 | 状态 |
 |---|---|---|---|
-| B-P1-1 | 8 个驱动有从站能力；IEMS 与 DCU 已接线，其余产品未接 | `cmd/iems/iems_app.c:276`、`cmd/iems/iems_north_iec104.c:110`、`cmd/dcu/dcu_north_adapter.c:116` | ⚠️ N3 |
+| B-P1-1 | 8 个驱动有从站能力；IEMS 与 DCU 已接线，其余产品未接 | `targets/iems/app/iems_app.c:230`、`targets/iems/app/iems_north_transport.c:167`、`targets/dcu/app/dcu_north_adapter.c:116` | ⚠️ N3 |
 | B-P1-2 | OPC UA 是死代码（`opcua_engine_create` 无人调用） | `opcua_engine.c:68` | ❌ N5 |
-| B-P1-3 | DCU 的 698 从站已接线（曾经无从站） | `cmd/dcu/dcu_north_adapter.c:112`，见 §4.4 | ✅ N3 |
+| B-P1-3 | DCU 的 698 从站已接线（曾经无从站） | `targets/dcu/app/dcu_north_adapter.c:112`，见 §4.4 | ✅ N3 |
 | B-P2-1 | `enumerate` 只有部分产品实现 | — | ❌ N3 |
 
 ### 4.4 DCU 北向 = DL/T 698.45：需求 vs 现状
 
-**需求**（`cmd/dcu/prd.md`、`cmd/dcu/CONTEXT.md`、`docs/698_OAD_LOGICAL_RELATION.md`）：
+**需求**（`targets/dcu/app/prd.md`、`targets/dcu/app/CONTEXT.md`、`docs/698_OAD_LOGICAL_RELATION.md`）：
 DCU 是国网/南网台区配电智能融合终端（TTU），北向对**配网主站**走 698.45，
 DCU 是**服务端**。
 
@@ -208,21 +208,21 @@ F200-209）/ 实时数据 / 采集调度（6000·6012·6014）/ 冻结（5000-50
 
 **现状**（按代码核对）：
 
-北向有两条独立通道，都在 `cmd/dcu/main.c:179-180` 装配：
+北向有两条独立通道，都在 `targets/dcu/app/main.c:179-180` 装配：
 
 | 通道 | 实现 | 说明 |
 |---|---|---|
-| 698 从站（主站召测与遥控） | `cmd/dcu/dcu_north_adapter.c:112` `dcu_north_slave_attach` | UDS 监听 `DCU_NORTH_SOCK`，缺省 `/tmp/dcu_north_slave.sock`；`bus_orchestrator_setup_slave(orch, DCU_NORTH_BUS, "DLT698", 1)` |
-| MQTT 云北向（族 A） | `cmd/dcu/dcu_north_adapter.c:157` `dcu_north_cloud_attach` | `northbound_mgr` 加 `dcu_north_source.c` 的取数端口 |
+| 698 从站（主站召测与遥控） | `targets/dcu/app/dcu_north_adapter.c:112` `dcu_north_slave_attach` | UDS 监听 `DCU_NORTH_SOCK`，缺省 `/tmp/dcu_north_slave.sock`；`bus_orchestrator_setup_slave(orch, DCU_NORTH_BUS, "DLT698", 1)` |
+| MQTT 云北向（族 A） | `targets/dcu/app/dcu_north_adapter.c:157` `dcu_north_cloud_attach` | `northbound_mgr` 加 `dcu_north_source.c` 的取数端口 |
 
 698 服务覆盖：
 
 | 服务 | 现状 | 依据 |
 |---|---|---|
 | 帧校验 | HCS 与 FCS 都校验 | `foundation/src/protocol/dlt698_codec.c:230-236`（D0-05a） |
-| GET-Request-Normal | 已实现：按 OAD 取数并编码应答 | `adapters/io_drivers/src/driver_dlt698.c:295` |
+| GET-Request-Normal | 已实现：按 OAD 取数并编码应答 | `infra/drivers/io_drivers/src/driver_dlt698.c:295` |
 | GET-Request-NormalList | 已实现：逐项回结果，读不到回 DAR=6，编码失败回 DAR=7 | 同文件 `:261` |
-| ACTION | 驱动分支已实现；产品解 A.9 参数（127/128 NULL，129/130/131 `array<structure>`），形状错回 DAR=7；127/128 无告警输出、129/130/131 无继电器映射，均回 DAR=2 | `:315`；`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_north_adapter.c` |
+| ACTION | 驱动分支已实现；产品解 A.9 参数（127/128 NULL，129/130/131 `array<structure>`），形状错回 DAR=7；127/128 无告警输出、129/130/131 无继电器映射，均回 DAR=2 | `:315`；`targets/dcu/app/dcu_698_axdr.c`、`targets/dcu/app/dcu_north_adapter.c` |
 | SET-Request | 未实现 | 驱动无 SET 分支（D1-14） |
 | GET-Record 与 RSD | 未实现 | D1-15 |
 | REPORT.notification | 未实现 | D1-16 |
@@ -230,8 +230,8 @@ F200-209）/ 实时数据 / 采集调度（6000·6012·6014）/ 冻结（5000-50
 
 对象与类型：
 
-- 对象表在 `cmd/dcu/dcu_698_object_model.{h,c}`，17 个 OI；`cmd/dcu/dcu_router.c` 只剩查表门面（`dcu_router_get_attr` 转 `dcu_698_read`）（D1-03）。
-- 变量类（Class 1/3/4/6）的类型化读取在 `cmd/dcu/dcu_698_var.{h,c}`，首批支持 OI 0010、0020、2000、2001、2004、200A、200F（D1-04）。
+- 对象表在 `targets/dcu/app/dcu_698_object_model.{h,c}`，17 个 OI；`targets/dcu/app/dcu_router.c` 只剩查表门面（`dcu_router_get_attr` 转 `dcu_698_read`）（D1-03）。
+- 变量类（Class 1/3/4/6）的类型化读取在 `targets/dcu/app/dcu_698_var.{h,c}`，首批支持 OI 0010、0020、2000、2001、2004、200A、200F（D1-04）。
 - 从站的 A-XDR 端口定义在 `docs/adr/0013-698-slave-axdr-port.md`（D1-12/D1-13）。
 
 已知限制：
@@ -340,7 +340,7 @@ DCU 侧 698 从站已接（GET 通、ACTION 回 DAR=2）。
 
 ### 4.9 DCU 698 从站（族 B）与仍未做的 ACTION 参数
 
-**已接上**：`cmd/dcu/main.c` 的 `_northbound_slave_attach()` 建 698 从站引擎、
+**已接上**：`targets/dcu/app/main.c` 的 `_northbound_slave_attach()` 建 698 从站引擎、
 绑 `DCU_NORTH_SOCK`（缺省 `/tmp/dcu_north_slave.sock`）、accept 后 attach_io。
 点位由产品给：`_dcu_nb_resolve()` 按 OI 决定 A-XDR 类型标签
 （2000/2001/2004 → float32，6000 → long-unsigned），驱动只负责编码。
@@ -426,8 +426,8 @@ DCU 侧 698 从站已接（GET 通、ACTION 回 DAR=2）。
 |---|---|
 | 新头文件 | `foundation/include/edge_north_plane.h`（从 `edge_slave_plane.h` 拆出） |
 | 注入 API | `include/northbound_mgr.h` + `northbound_mgr.c` |
-| DCU 端口 | `cmd/dcu/dcu_north_source.{c,h}`（新文件），`main.c` 注入 |
-| IEMS 端口 | `cmd/iems/iems_app.c`，复用 `iems_get_tag_meta()` 取名字 |
+| DCU 端口 | `targets/dcu/app/dcu_north_source.{c,h}`（新文件），`main.c` 注入 |
+| IEMS 端口 | `targets/iems/app/iems_app.c`，复用 `iems_get_tag_meta()` 取名字 |
 | 空壳修复 | `session_manager.c`：`north_src_set` 标志 |
 
 ### N3 族 B 接线（不写新协议，只配置化）
@@ -567,24 +567,27 @@ IEMS 的 `{p,v}` 下行生产链路：传输订阅 → `_on_transport_msg` →
 
 | 事项 | 现状 | 证据 |
 |---|---|---|
-| accepted 回执 | `<name>.ack`：提交到执行端口后经回执队列异步发，1=已接受 / 0=被拒；只表示“已交给总线”，不是设备执行结果 | `cmd/iems/iems_north_adapter.c` 的 `_on_downlink`；`test_valid_frame_submits_once_and_acks_accepted` |
+| accepted 回执 | `<name>.ack`：提交到执行端口后经回执队列异步发，1=已接受 / 0=被拒；只表示“已交给总线”，不是设备执行结果 | `targets/iems/app/iems_north_adapter.c` 的 `_on_downlink`；`test_valid_frame_submits_once_and_acks_accepted` |
 | 结果回执 | `<name>.result`（同 NDATA 主题；名字为空回落 `result.<tag>`）：1=成功、0=失败、2=超时。`CMD_STATUS_SUCCESS→1`、`CMD_STATUS_TIMEOUT→2`、其余非零→0 | `north_result_queue.c` 的 `_format`；`iems_exec_map_write_status`；`test_result_ack_success/failure/timeout` |
 | 编码线程纪律 | accepted 与 result 都只入队 + `uv_async_send`；编码/发布只在北向 loop 线程。fake transport 记录发布线程并断言不是注入线程；把 accepted 改回回调线程直发时用例变红（Sparkplug seq 的跨线程丢失更新因此不可达） | `north_result_queue.c` 的 `_on_async`；`rig_snapshot_off_thread`；e2e 用例 |
 | 生命周期 | 所有 async handle 初始化完才发布 `loop_ready`；start 后立刻 stop 由线程自己看到 `stop_requested` 收尾；并发 stop 只有认领者 join 一次；驱动建不起来时 stop 仍能返回 | `northbound_mgr.c` 的 `northbound_mgr_start/stop`；`test_northbound_lifecycle` |
-| 回执队列 | `north_result_queue.c` 独立模块：定长 16 + mutex + uv_async；detach 丢弃未 drain 条目（restart 不重放）；队列满丢弃并告警（accepted/result 同语义） | `modules/edge_north/src/north_result_queue.c`；`test_northbound_lifecycle` 的 restart 用例 |
+| 回执队列 | `north_result_queue.c` 独立模块：定长 16 + mutex + uv_async；detach 丢弃未 drain 条目（restart 不重放）；队列满丢弃并告警（accepted/result 同语义） | `components/edge_north/src/north_result_queue.c`；`test_northbound_lifecycle` 的 restart 用例 |
 | 结果上下文池 | 文件级定长 16 槽（进程级，单 IEMS 实例假设），独立互斥锁；回调锁内拷贝 (tag, name, mgr)、归还槽后才投递；池满时该命令仍发 accepted，只丢结果回执并记 WARN | `iems_north_adapter.c` 的 `g_result_slots`；`test_result_pool_full_drops_result_only` |
 | reset 与在途回调 | reset 与回调共用槽锁：reset 返回后迟到的回调只看到失效槽，不再解引用 ctx；重叠用例在回调停于队列锁时 reset + mprotect ctx，必须干净退出 | `test_reset_races_inflight_callback_safely` |
 | destroy 顺序 | 组合根在 `northbound_mgr_stop` 之前调用 `iems_north_results_reset()`：清空在途槽并把 `ctx->north` 置 NULL；停后迟到的完成回调安全丢弃 | `iems_app_destroy`；`test_late_completion_after_reset_is_safe` |
-| 早退完成语义 | 提交返回 0（已接受）的命令，完成回调必须恰好一次：master engine 的 io/req NULL、ops missing、setup/encode 失败、tx 分配失败都先 `on_finish(status)` 再结算；请求层 `legacy_finish` 幂等兜底 | `modules/edge_io/src/engines/master_engine.c` 的 `_master_run_command`；`test_iems_noio_completion` |
-| PCS_CONTROL 残余 | 结果回执只覆盖最终这一路 `execution.write_tag`；`iems_node_dispatch_power` 内部的多路 PCS 分摊未聚合，accepted 语义仍有效 | `iems_node_write_tag` 注释；残余任务 1 |
+| 早退完成语义 | 提交返回 0（已接受）的命令，完成回调必须恰好一次：master engine 的 io/req NULL、ops missing、setup/encode 失败、tx 分配失败都先 `on_finish(status)` 再结算；请求层 `legacy_finish` 幂等兜底 | `components/edge_io/src/engines/master_engine.c` 的 `_master_run_command`；`test_iems_noio_completion` |
+| PCS_CONTROL 归属 | c20 后 auto 模式只有一个 8005 writer：`iems_node_apply_pcs_command` 走完安全梯后写一次执行口并发布一次 shadow；北向/远程 8005 下行以 `IEMS_WRITE_DENIED_NOT_OWNER` 拒绝并计入 `by_source[OPERATOR]`，不再进安全梯 | `iems_node_apply_pcs_command`；`test_iems_pcs_sink.c` A10；`check_iems_command_egress.py` |
+| 8005 符号合同 | 内部合同正放负充：命令 sink、dispatch、PCS controller、execution 写与 8005 shadow 同一拍同号、不反转。v3 `PcsActivePower` / `BATT_CHADIS_POWER_LIMIT` 正充负放；未来把 8005 暴露到 v3 点的边界必须且只能在该边界取反一次，本切片没有 v3 暴露点 | `iems_node.c` 的 sink/dispatch；`test_iems_pcs_sink.c` A1 符号用例；`docs/evidence/P5-03e-a1-8005-rating/spec.md` |
+| PCS 额定来源 | 单一来源：`ems_cfg.json` 的 `PcsRatingKw`（转换器由 v3 `cab_power` × 柜数派生；缺键时 node 取唯一默认 500 kW）。node 创建时夹到 8005 max 并计数，不拒绝启动；8005 量程仍 -500/500 | `iems_pcs_settings.c`；`iems_node.c`；`test_iems_pcs_settings.c`；`test_iems_node.c` |
 | 失败回执 | 坏帧 `ack.0=0`；未知点名/无唯一路由/提交失败带原点位名与 tag，`ok=0`（这些路径没有完成上下文，不产生结果回执） | `tests/test_northbound_downlink_e2e.c` |
 | 重复命令 | `{p,v}` 没有命令 ID，同一帧每收到一次执行一次写并各回一次 accepted/结果；幂等由主站负责 | `test_duplicate_frame_writes_and_acks_each_time` |
-| 业务校验 | 除 PCS_CONTROL（走 `iems_node_dispatch_power` 的安全/功率分配）外，`{p,v}` 下行按路由直接写点位，未过 `accept()`/聚合根方法，也无 SOC 包络等业务校验；N6-2 的“字段 → 聚合根方法”映射仍待组合根补齐 | 残余任务 4；N6-2 待定 |
+| 业务校验 | 除 PCS_CONTROL（auto 下由唯一 sink 拒绝 operator 写）外，`{p,v}` 下行按路由直接写点位，未过 `accept()`/聚合根方法，也无 SOC 包络等业务校验；N6-2 的“字段 → 聚合根方法”映射仍待组合根补齐 | 残余任务 4；N6-2 待定 |
 | 写权限 | 下行无写权限检查，任何能发布到该主题的客户端都能控点 | 残余任务 3；当前依赖 broker/网络 ACL |
 
 残余任务（按依赖顺序）：
-1. PCS_CONTROL 多路结果聚合：`iems_node_dispatch_power` 目前只产生最终一路执行写，
-   结果回执不聚合内部多路分摊（未来按“命令序号 + 聚合”另立任务）；accepted 语义仍有效。
+1. PCS_CONTROL 多路结果聚合：`iems_node_dispatch_power` 仍是聚合级单路执行写，
+   每台 PCS 的分摊结果未分别下发/聚合回执（未来按“命令序号 + 聚合”另立任务）；
+   c20 只保证一次 accepted beat 至多一次 8005 执行写。
 2. 命令 ID 去重窗口（N6-4）。
 3. 下行鉴权矩阵（X-03a）。
 4. 聚合根/SOC 包络与业务校验（N6-2 的“字段 → 聚合根方法”映射）：当前 `{p,v}` 下行

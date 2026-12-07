@@ -1,3 +1,9 @@
+extern int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #include <cmocka.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -13,6 +19,7 @@
 #include "dcu_698_appconn.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_object_model.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_698_record.h"
 #include "dcu_698_rules.h"
 #include "dcu_driver_adapter.h"
@@ -1323,7 +1330,7 @@ static void test_object_list_advertises_new_ois(void **state) {
     assert_int_equal(dcu_698_appconn_object_list(buf, sizeof(buf), &len), 0);
     assert_int_equal(buf[0], DLT698_TAG_ARRAY);
     assert_int_equal(buf[1], 0x81);
-    assert_int_equal(buf[2], 150);
+    assert_int_equal(buf[2], DCU_698_ACL_OBJECTS);
     static const uint8_t ev_scheme[] = {0x02, 0x02, 0x50, 0x60, 0x16};
     static const uint8_t tp_scheme[] = {0x02, 0x02, 0x50, 0x60, 0x18};
     static const uint8_t tp_result[] = {0x02, 0x02, 0x50, 0x60, 0x1A};
@@ -1368,11 +1375,13 @@ static void test_object_list_advertises_new_ois(void **state) {
 static int setup_tz(void **state) {
     (void)state;
     setenv("TZ", "UTC", 1);
+    (void)dcu_config_load(0, NULL, NULL, 0);
     tzset();
     return 0;
 }
 
 int main(void) {
+    (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_event_scheme_round_trip_and_persistence),
         cmocka_unit_test(test_event_wire_shape_is_exact),

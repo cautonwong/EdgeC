@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-HEADER = REPO_ROOT / "cmd" / "dcu" / "dcu_router.h"
+HEADER = REPO_ROOT / "targets" / "dcu" / "app" / "dcu_router.h"
 CATALOG = REPO_ROOT / "docs" / "design" / "DCU_698_OI_CATALOG.json"
 OAD_DEFINE = re.compile(r"^#define\s+(OAD_[A-Z0-9_]+)\s+(0x[0-9A-Fa-f]+)", re.MULTILINE)
 

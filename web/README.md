@@ -1,6 +1,6 @@
 # EdgeOS WebUI 平台
 
-一套 Core 支撑多个产品（iEMS / DCU / SmartBox），每个产品只写自己的 **Product Pack**。
+一套 Core 支撑多个产品（iEMS / DCU），每个产品只写自己的 **Product Pack**。
 设计依据：[`docs/边缘网关_WebUI平台详细设计文档_v1.6_最终设计基线.md`](./docs/边缘网关_WebUI平台详细设计文档_v1.6_最终设计基线.md)。
 
 ## 1. 这一层解决什么问题
@@ -27,15 +27,16 @@ web/
 │     └─ modules/               # Core 通用页面（由旧 core/views 迁入，逐步下沉到 Pack）
 ├─ products/
 │  ├─ iems/  product.yaml · release-scope.yaml · openapi.extension.yaml · pages/
-│  ├─ dcu/   同上
-│  └─ smart_box/                # 仍是独立前端（未接入平台），保留原构建
+│  └─ dcu/   同上
 ├─ permissions/{catalog,role-presets}.yaml   # 权限目录与角色预置（唯一事实来源）
 ├─ schemas/*.json               # 配置 Schema：字段/风险等级/写权限/确认窗口（前后端共用）
 ├─ openapi/core.yaml            # HTTP 契约 + operation 级安全元数据（唯一事实来源）
 ├─ tooling/                     # 构建期：manifest 校验 / Registry 生成 / 边界 / 对比度 / 体积
-├─ mock-server/                 # webd 的行为替身：真实做授权、会话、事务状态机
-└─ tests/e2e/                   # Playwright（legacy/ 为迁移期历史用例，已排除）
+└─ tests/e2e/                   # Playwright 真实栈（legacy/ 为迁移期历史用例，已排除）
 ```
+
+运行时不是 mock：`edge-webd`（Go，`go/cmd/edge-webd`）是唯一的 HTTP/TLS/AuthN/RBAC/CSRF
+入口，经产品管理 UDS 与真实 `iems`/`dcu` 进程通信。
 
 依赖方向（`tooling boundaries` 强制，违反即构建失败）：
 
@@ -92,18 +93,8 @@ Core 永不 import products
 
 ## 4.1 独立 watchdog（§6.4）
 
-确认窗口的承诺是"超时一定回滚"。回滚不能依赖浏览器，也不能依赖 API 进程——所以有一个独立进程：
-
-```bash
-# 台架：让 mock-server 落盘，watchdog 读同一个文件
-EDGEOS_MOCK_STATE=/tmp/edgeos-state.json npm run mock:iems
-npm run mock:watchdog -- --state /tmp/edgeos-state.json
-```
-
-- 事务状态**一变就立刻落盘**（create/apply/confirm/rollback），不靠定时器；
-  "apply 后马上被 kill"正是最容易丢窗口的场景。
-- watchdog 只看 deadline：到点恢复 apply 前的快照、标记 `ROLLED_BACK`、产生 `major` 告警。
-- 默认不落盘（`EDGEOS_MOCK_STATE` 未设置时纯内存），避免 E2E 之间互相污染。
+确认窗口的承诺是"超时一定回滚"，回滚由产品侧/`edge-webd` 的事务状态机负责，不依赖浏览器。
+真实验收入口 `./acceptance/run_webui.sh` 拉起真实产品进程 + `edge-webd`，验证的就是这条链路。
 
 ## 5.0 概览与遥测（§8.1）
 
@@ -129,16 +120,15 @@ npm run mock:watchdog -- --state /tmp/edgeos-state.json
   权限从 Registry 的目录里逐条勾选，**必须是具体 ID**，且不能超过自己的权限（`grant_escalation`）。
 - 台架账号：`opsadmin / OpsAdmin-Pass-2026`（管理员，用于用户管理；`admin` 专门留给首登改密流程）。
 
-## 5.9 平台侧验收（tests_web）
+## 5.9 平台侧验收
 
-浏览器上的呈现由本仓库的 Playwright 用例覆盖；**服务端授权语义**（权限/能力/许可/CSRF/
-配置事务状态机）由 test-platform 的 `tests_web` 判定。一条命令跑完：
+一条命令跑真实栈（`edge-webd` + 真实 `iems`/`dcu` 进程 + 真实 Playwright）：
 
 ```bash
-./acceptance/run_webui.sh          # 生成 Registry → 起 mock-server → 跑 tests_web → 归档证据
+./acceptance/run_webui.sh          # 生成 Registry → 起真实产品/edge-webd → 跑 real_stack.spec.ts
 ```
 
-CI 里是独立作业 `WebUI Acceptance (test-platform)`，平台按 `acceptance/testplatform.sha` 锁定版本。
+CI 里是独立作业，平台按 `acceptance/testplatform.sha` 锁定版本。
 
 ## 6. 常用命令
 
@@ -155,15 +145,14 @@ node tooling/cli.mjs size --product iems
 # 单测（不需要浏览器）
 npm run test:unit                 # tooling 用例 + core/sdk 纯逻辑（tsc 编译后跑 node:test）
 
-# 本地跑起来
-node mock-server/server.mjs --product iems --port 8081
-npm run dev --prefix products/iems        # http://127.0.0.1:5173，/api 代理到 8081
+# 本地跑起来（开发服务器把 /api 指向真实 edge-webd 的 --listen 地址）
+npm run dev --prefix products/iems        # http://127.0.0.1:5173
 
-# E2E（真实浏览器 + mock-server）
-npm run test:e2e
+# 真实栈 E2E（真实浏览器 + edge-webd + 真实产品进程，见 acceptance/run_webui.sh）
+./acceptance/run_webui.sh
 ```
 
-种子账号（mock-server，仅用于台架）：
+种子账号（`acceptance/edge-webd-auth.json`，仅用于台架）：
 
 | 账号 | 口令 | 用途 |
 | --- | --- | --- |
@@ -183,8 +172,8 @@ npm run test:e2e
 
 如实列出，避免"看着像做完"：
 
-- **webd 本体**（Go/C++ 常驻服务、TLS、IPC、审计持久化、任务执行器）未实现；
-  `mock-server` 只覆盖 HTTP 语义与授权判定，不能当作设备验证。
+- **webd 本体**：`go/cmd/edge-webd` 已实现并作为唯一入口（TLS/AuthN/RBAC/CSRF/静态 WebUI/WS），
+  经产品管理 UDS 与真实产品进程通信；不再有 mock-server。
 - **配置事务的独立 watchdog**（跨重启恢复、kill -9 演练）未实现；当前只有状态机、deadline 与回滚。
   另外"刷新页面恢复未确认事务"目前按当前用户查列表实现，不是设备侧推送。
 - **WebSocket** 已接事务/任务/告警/遥测四类推送源；仍没有"断线期间的事件回放"

@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #define _GNU_SOURCE
 
 #include <cmocka.h>
@@ -42,7 +48,7 @@ static void test_uart_bus_attaches_pty(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_sb_uart_pty_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL), 0);
+    assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, NULL, 0, NULL), 0);
 
     bus_orchestrator_t *orch = bus_orchestrator_create_hub_default(&hub, NULL, NULL, 2, 8, 256);
     assert_non_null(orch);
@@ -50,7 +56,9 @@ static void test_uart_bus_attaches_pty(void **state) {
     datahub_bind_io_pool(&hub, bus_orchestrator_get_pool(orch));
 
     assert_int_equal(setenv("OMNIS_BUS_0_DEV", slave_name, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("OMNIS_BUS_0_BAUD", "115200", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     bus_conn_state_t bus_state[IEMS_MAX_VBUS] = {BUS_STATE_DISCONNECTED};
     int configured = 0;
@@ -71,7 +79,9 @@ static void test_uart_bus_attaches_pty(void **state) {
     assert_ptr_equal(bus_orchestrator_get_io(orch, 0), h);
 
     unsetenv("OMNIS_BUS_0_DEV");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unsetenv("OMNIS_BUS_0_BAUD");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     close(master);
 
     /* orchestrator 不拥有 IO 生命周期，先自己关，再销毁编排器 */
@@ -111,30 +121,35 @@ static void test_uart_bus_rejects_invalid_baud(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_sb_uart_baud_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL), 0);
+    assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, NULL, 0, NULL), 0);
 
     bus_orchestrator_t *orch = bus_orchestrator_create_hub_default(&hub, NULL, NULL, 2, 8, 256);
     assert_non_null(orch);
     datahub_bind_io_pool(&hub, bus_orchestrator_get_pool(orch));
 
     assert_int_equal(setenv("OMNIS_BUS_0_DEV", slave_name, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     bus_conn_state_t bus_state[IEMS_MAX_VBUS] = {BUS_STATE_DISCONNECTED};
     int configured = 0;
 
     assert_int_equal(setenv("OMNIS_BUS_0_BAUD", "9600abc", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     iems_southbound_connect(&loop, &hub, orch, bus_state, &configured);
     assert_true(configured >= 1);
     assert_int_equal(bus_state[0], BUS_STATE_DISCONNECTED);
     assert_null(bus_orchestrator_get_io(orch, 0));
 
     assert_int_equal(setenv("OMNIS_BUS_0_BAUD", "1234", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     iems_southbound_connect(&loop, &hub, orch, bus_state, &configured);
     assert_int_equal(bus_state[0], BUS_STATE_DISCONNECTED);
     assert_null(bus_orchestrator_get_io(orch, 0));
 
     unsetenv("OMNIS_BUS_0_DEV");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unsetenv("OMNIS_BUS_0_BAUD");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     close(master);
 
     net_buf_pool_t *pool = bus_orchestrator_get_pool(orch);
@@ -148,6 +163,7 @@ static void test_uart_bus_rejects_invalid_baud(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_uart_bus_attaches_pty),
         cmocka_unit_test(test_uart_bus_rejects_invalid_baud),

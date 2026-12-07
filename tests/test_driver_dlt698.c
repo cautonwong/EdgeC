@@ -24,6 +24,7 @@
 #include "dcu_698_axdr.h"
 #include "dcu_698_object_model.h"
 #include "dcu_698_param.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_inventory.h"
 #include "dcu_north_adapter.h"
 #include "dcu_poller.h"
@@ -878,7 +879,7 @@ static void test_slave_accepts_product_object_list_42(void** state) {
     size_t list_len = 0;
     assert_int_equal(dcu_698_appconn_object_list(list, sizeof(list), &list_len), 0);
     assert_int_equal(list[1], 0x81);
-    assert_int_equal(list[2], 150);
+    assert_int_equal(list[2], DCU_698_ACL_OBJECTS);
 
     static const dcu_clock_port_t clock = {.now = slave_clock_now, .set = slave_clock_set};
     dcu_698_param_set_clock(&clock);
@@ -1270,10 +1271,20 @@ static void test_slave_class19_devmgr_dar(void** state) {
     /* ACL 广告 A1..A10 与方法 1..6（4307..4309 另加 127..129）：类定义但无来源 →
      * DAR 5；未在 ACL 先 DAR 3。 */
     static const uint8_t get_4300_a1[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x01, 0x00, 0x00};
+    static const uint8_t get_4300_a5[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x05, 0x00, 0x00};
+    static const uint8_t get_4300_a6[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x06, 0x00, 0x00};
+    static const uint8_t get_4300_a7[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x07, 0x00, 0x00};
+    static const uint8_t get_4300_a8[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x08, 0x00, 0x00};
+    static const uint8_t get_4300_a9[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x09, 0x00, 0x00};
     static const uint8_t get_4300_a10[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x0A, 0x00, 0x00};
     static const uint8_t get_4300_a11[] = {0x05, 0x01, 0x05, 0x43, 0x00, 0x0B, 0x00, 0x00};
     static const uint8_t get_4301_a2[] = {0x05, 0x01, 0x05, 0x43, 0x01, 0x02, 0x00, 0x00};
     assert_product_get_dar(get_4300_a1, sizeof(get_4300_a1), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4300_a5, sizeof(get_4300_a5), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4300_a6, sizeof(get_4300_a6), 0xFF);
+    assert_product_get_dar(get_4300_a7, sizeof(get_4300_a7), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4300_a8, sizeof(get_4300_a8), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    assert_product_get_dar(get_4300_a9, sizeof(get_4300_a9), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_4300_a10, sizeof(get_4300_a10), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_4300_a11, sizeof(get_4300_a11), DLT698_DAR_DENIED);
     assert_product_get_dar(get_4301_a2, sizeof(get_4301_a2), DLT698_DAR_DENIED);
@@ -1289,7 +1300,7 @@ static void test_slave_class19_devmgr_dar(void** state) {
 
     uint8_t* payload = NULL;
     uint8_t svc = 0;
-    /* M1/M2/M4 仍回 DAR 5，M3/M5/M6 走软件初始化回 DAR 0。 */
+    /* M1/M2/M4 回 DAR 5；M3/M6 走软件初始化回 DAR 0；没有绑定事件实例时 M5 回 DAR 5。 */
     for (uint8_t method = 1; method <= 6; method++) {
         uint8_t action_4300[9] = {0x07, 0x01, 0x05, 0x43, 0x00, method, 0x00, 0x00, 0x00};
         net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1297,16 +1308,29 @@ static void test_slave_class19_devmgr_dar(void** state) {
         assert_int_equal(run_slave_apdu(action_4300, sizeof(action_4300), &src, NULL, out), 0);
         decode_payload(out, &payload, &svc);
         assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-        uint8_t want_dar = (method == 3 || method == 5 || method == 6)
+        uint8_t want_dar = (method == 3 || method == 6)
                                ? DLT698_DAR_SUCCESS
                                : DLT698_DAR_OBJECT_CLASS_MISMATCH;
         assert_int_equal(payload[4], want_dar);
         net_buf_unref(out);
     }
 
+    /* M5 参数非 NULL -> DAR 7。 */
+    static const uint8_t action_4300_m5_non_null[] = {0x07, 0x01, 0x05, 0x43, 0x00, 0x05,
+                                                      0x00, 0x11, 0x00, 0x00};
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(
+        run_slave_apdu(action_4300_m5_non_null, sizeof(action_4300_m5_non_null), &src, NULL, out),
+        0);
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_ACTION_RES);
+    assert_int_equal(payload[4], DLT698_DAR_TYPE_MISMATCH);
+    net_buf_unref(out);
+
     static const uint8_t action_4300_7[] = {0x07, 0x01, 0x05, 0x43, 0x00,
                                             0x07, 0x00, 0x00, 0x00};
-    net_buf_t* out = net_buf_alloc(&pool, 0);
+    out = net_buf_alloc(&pool, 0);
     assert_non_null(out);
     assert_int_equal(run_slave_apdu(action_4300_7, sizeof(action_4300_7), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
@@ -1349,6 +1373,17 @@ static void test_slave_class19_devmgr_dar(void** state) {
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_SET_RES);
     assert_int_equal(payload[4], DLT698_DAR_DENIED);
+    net_buf_unref(out);
+
+    /* A6 已暴露但只读：SET 仍被 ACL 拒为 DAR 3。 */
+    static const uint8_t set_4300_a6[] = {0x06, 0x01, 0x05, 0x43, 0x00,
+                                          0x06, 0x00, 0x09, 0x00, 0x00};
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(run_slave_apdu(set_4300_a6, sizeof(set_4300_a6), &src, NULL, out), 0);
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_SET_RES);
+    assert_int_equal(payload[4], DLT698_DAR_DENIED);
 
     net_buf_unref(out);
     net_buf_pool_destroy(&pool);
@@ -1388,7 +1423,7 @@ static void test_slave_object_list_does_not_overflow_pool_buffer(void** state) {
     net_buf_pool_destroy(&pool);
 }
 
-/* 生产从站池尺寸下，150 项对象列表必须完整装入，且缓冲末尾之后不被触碰。 */
+/* 生产从站池尺寸下，完整对象列表必须装入，且缓冲末尾之后不被触碰。 */
 static void test_slave_object_list_fits_production_slave_pool(void** state) {
     (void)state;
     net_buf_pool_t pool;
@@ -1416,7 +1451,7 @@ static void test_slave_object_list_fits_production_slave_pool(void** state) {
     assert_int_equal(payload[4], 0x01); /* A-Result Data */
     assert_int_equal(payload[5], 0x01); /* array */
     assert_int_equal(payload[6], 0x81); /* A-XDR 长格式 1 字节长度 */
-    assert_int_equal(payload[7], 150);  /* 对象列表项数 */
+    assert_int_equal(payload[7], DCU_698_ACL_OBJECTS);  /* 对象列表项数 */
 
     net_buf_unref(out);
     net_buf_pool_destroy(&pool);
@@ -1637,7 +1672,7 @@ static void test_slave_class23_group_dar(void** state) {
 
     uint8_t* payload = NULL;
     uint8_t svc = 0;
-    /* M1/M2 回 DAR 5；M3/M4 空参回 DAR 7；M5 清空回 DAR 0。 */
+    /* M1 NULL 清空回 DAR 0；M2 无产品语义回 DAR 5；M3/M4/M5 空参形状错回 DAR 7。 */
     for (uint8_t method = 1; method <= 5; method++) {
         uint8_t action_2301[9] = {0x07, 0x01, 0x05, 0x23, 0x01, method, 0x00, 0x00, 0x00};
         net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1645,10 +1680,10 @@ static void test_slave_class23_group_dar(void** state) {
         assert_int_equal(run_slave_apdu(action_2301, sizeof(action_2301), &src, NULL, out), 0);
         decode_payload(out, &payload, &svc);
         assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-        uint8_t want_dar = (method == 5)
+        uint8_t want_dar = (method == 1)
                                ? DLT698_DAR_SUCCESS
-                               : (method == 3 || method == 4) ? DLT698_DAR_TYPE_MISMATCH
-                                                              : DLT698_DAR_OBJECT_CLASS_MISMATCH;
+                               : (method == 2) ? DLT698_DAR_OBJECT_CLASS_MISMATCH
+                                               : DLT698_DAR_TYPE_MISMATCH;
         assert_int_equal(payload[4], want_dar);
         net_buf_unref(out);
     }
@@ -1712,7 +1747,8 @@ static void test_slave_class18_file_dar(void** state) {
     assert_product_get_dar(get_f000_a1, sizeof(get_f000_a1), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_f000_a5, sizeof(get_f000_a5), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_f000_a6, sizeof(get_f000_a6), DLT698_DAR_DENIED);
-    assert_product_get_dar(get_f001_a4, sizeof(get_f001_a4), DLT698_DAR_OBJECT_CLASS_MISMATCH);
+    /* F001 A4 是传输块状态字（有来源）；F002 A4 仍无来源 → DAR 5。 */
+    assert_product_get_dar(get_f001_a4, sizeof(get_f001_a4), 0xFF);
     assert_product_get_dar(get_f001_a5, sizeof(get_f001_a5), DLT698_DAR_DENIED);
     assert_product_get_dar(get_f002_a4, sizeof(get_f002_a4), DLT698_DAR_OBJECT_CLASS_MISMATCH);
     assert_product_get_dar(get_f003_a2, sizeof(get_f003_a2), DLT698_DAR_DENIED);
@@ -1740,8 +1776,8 @@ static void test_slave_class18_file_dar(void** state) {
         net_buf_unref(out);
     }
 
-    /* F001 的 OI 方法 9/10 已计入 resolver 定义并进 ACL：ACTION 回 DAR 5；
-     * F000/F002 没有 9/10，ACL 先回 DAR 3。 */
+    /* F001 的 OI 方法 9/10 已计入 resolver 定义并进 ACL：NULL 参数不是标准结构 →
+     * DAR 7；F000/F002 没有 9/10，ACL 先回 DAR 3。 */
     static const uint8_t action_f001_9[] = {0x07, 0x01, 0x05, 0xF0, 0x01,
                                             0x09, 0x00, 0x00, 0x00};
     net_buf_t* out = net_buf_alloc(&pool, 0);
@@ -1759,7 +1795,7 @@ static void test_slave_class18_file_dar(void** state) {
     assert_int_equal(run_slave_apdu(action_f001_10, sizeof(action_f001_10), &src, NULL, out), 0);
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_ACTION_RES);
-    assert_int_equal(payload[4], DLT698_DAR_OBJECT_NOT_FOUND);
+    assert_int_equal(payload[4], DLT698_DAR_TYPE_MISMATCH);
     net_buf_unref(out);
 
     static const uint8_t action_f000_9[] = {0x07, 0x01, 0x05, 0xF0, 0x00,
@@ -1820,6 +1856,46 @@ static void test_slave_set_read_only_is_denied(void** state) {
     decode_payload(out, &payload, &svc);
     assert_int_equal(svc, DLT698_SVC_SET_RES);
     assert_int_equal(payload[4], DLT698_DAR_DENIED);
+
+    net_buf_unref(out);
+    net_buf_pool_destroy(&pool);
+}
+
+static int g_acl_absent_accept_calls;
+
+static int acl_absent_accept(void* ctx, uint32_t oad, const uint8_t* axdr, size_t len) {
+    (void)ctx;
+    (void)oad;
+    (void)axdr;
+    (void)len;
+    g_acl_absent_accept_calls++;
+    return 0;
+}
+
+/* ACL 不可用（产品没给对象列表端口）时 SET 必须默认拒绝，且不能到达产品 accept。
+ * 用可写参数点 0x4000 A2 作被测点：拒绝来自 ACL 缺失，不是属性只读。 */
+static void test_slave_set_acl_unavailable_is_denied(void** state) {
+    (void)state;
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+
+    g_acl_absent_accept_calls = 0;
+    edge_slave_source_ops_t src;
+    memset(&src, 0, sizeof(src));
+    src.accept_axdr = acl_absent_accept;
+
+    static const uint8_t set_4000_a2[] = {0x06, 0x01, 0x05, 0x40, 0x00, 0x02, 0x00,
+                                          0x1C, 0x07, 0xE9, 0x01, 0x02, 0x03, 0x04, 0x05, 0x00};
+    assert_int_equal(run_slave_apdu(set_4000_a2, sizeof(set_4000_a2), &src, NULL, out), 0);
+
+    uint8_t* payload = NULL;
+    uint8_t svc = 0;
+    decode_payload(out, &payload, &svc);
+    assert_int_equal(svc, DLT698_SVC_SET_RES);
+    assert_int_equal(payload[4], DLT698_DAR_DENIED);
+    assert_int_equal(g_acl_absent_accept_calls, 0);
 
     net_buf_unref(out);
     net_buf_pool_destroy(&pool);
@@ -2102,6 +2178,7 @@ int main(void) {
         cmocka_unit_test(test_slave_list_item_reserves_frame_trailer),
         cmocka_unit_test(test_slave_encode_failure_clears_half_frame),
         cmocka_unit_test(test_slave_set_read_only_is_denied),
+        cmocka_unit_test(test_slave_set_acl_unavailable_is_denied),
         cmocka_unit_test(test_slave_rejects_over_cap_object_list),
         cmocka_unit_test(test_slave_rejects_acl_method_pool_overflow),
         cmocka_unit_test(test_slave_set_4000_a2_dar_contract),

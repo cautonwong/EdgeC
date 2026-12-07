@@ -1,0 +1,31 @@
+#ifndef EDGEOS_LAUNCHER_SANDBOX_H
+#define EDGEOS_LAUNCHER_SANDBOX_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "edge_launcher_port.h"
+
+/** Child-to-daemon pipe record: one fixed-size message per spawn. */
+typedef struct {
+    int32_t error;
+    uint32_t degraded;
+} launcher_child_result_t;
+
+/** mkdir -p for the socket dir and cgroup leaf paths. */
+int launcher_mkdir_p(const char *path);
+
+/** Resolve and validate <apps_root>/<app_id>/app-host (root owned, no suid). */
+int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, char *out,
+                            size_t out_size, int *out_fd);
+
+/**
+ * Child side after fork: map inherited fds, apply cgroup/mount/uid/seccomp,
+ * then fexecve(). Returns only on failure; *degraded carries applied-bit gaps.
+ */
+int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
+                           const char *argv0, int target_is_script, const char *args[],
+                           const char *env[], const int received[], int keep_fd, int result_fd,
+                           uint32_t *degraded);
+
+#endif

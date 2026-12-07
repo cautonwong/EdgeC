@@ -1,4 +1,4 @@
-# DL/T 698.45 集中器（`cmd/dcu`）生产化设计与实施计划
+# DL/T 698.45 集中器（`targets/dcu/app`）生产化设计与实施计划
 
 > 日期：2026-11-21　状态：执行中（operator 授权先行 P0；评审门保留）
 > 读者：产品、架构、C 开发、协议与驱动、验证
@@ -17,7 +17,7 @@
 
 ## 1. 结论
 
-`cmd/dcu` 不是空壳。它有 29 个 C 源文件、28 个头文件、18 个 DCU 单元测试文件和两套产品验收任务，覆盖档案、轮询、SQLite 缓冲写、DataHub 影子、698 对象路由、南向驱动适配、部分事件与业务算法。问题不在“没有代码”，而在“代码已经够多，但生产路径还混着演示行为，698 对象模型只覆盖一小块，北向只能读四个 OI”。
+`targets/dcu/app` 不是空壳。它有 29 个 C 源文件、28 个头文件、18 个 DCU 单元测试文件和两套产品验收任务，覆盖档案、轮询、SQLite 缓冲写、DataHub 影子、698 对象路由、南向驱动适配、部分事件与业务算法。问题不在“没有代码”，而在“代码已经够多，但生产路径还混着演示行为，698 对象模型只覆盖一小块，北向只能读四个 OI”。
 
 本计划把 698 对象模型做全。26 个接口类全部进入范围，513 个 OI 全部进入目录，按阶段实现，不留“后续再看”的黑洞。实现顺序按业务价值与依赖排，不按类号排。
 
@@ -45,9 +45,9 @@ DCU 是台区配电智能融合终端，对下通过 RS485、载波或微功率�
 
 ### 2.2 本计划的范围
 
-- `cmd/dcu` 的生产行为、698 对象模型、北向服务路径、冻结与事件、控制与安全。
+- `targets/dcu/app` 的生产行为、698 对象模型、北向服务路径、冻结与事件、控制与安全。
 - 26 个接口类的属性、方法与 OI 覆盖。
-- `cmd/dcu` 的单元测试、验收任务、证据与文档。
+- `targets/dcu/app` 的单元测试、验收任务、证据与文档。
 - 与 `modules/edge_acq`、`modules/edge_event`、`modules/edge_time`、`modules/edge_control` 的端口对接。组件本身由公共组件计划负责。
 
 ### 2.3 范围边界
@@ -68,20 +68,20 @@ DCU 是台区配电智能融合终端，对下通过 RS485、载波或微功率�
 
 | 文件 | 职责 | 现状 |
 | --- | --- | --- |
-| `cmd/dcu/main.c` | 组合根与 libuv 装配 | 可运行，stdout 用 `_IONBF`，配置只走环境变量 |
-| `cmd/dcu/dcu_node.{h,c}` | 聚合根，持有档案、轮询、存储、事件对象 | 451 行，装配完整 |
-| `cmd/dcu/dcu_inventory.{h,c}` | 档案增删查、通道协议、DB 加载 | 有测试 `test_dcu_inventory` |
-| `cmd/dcu/dcu_poller.{h,c}` | 通道级串行链、限流、熔断、任务与方案 | 有 8 个测试 |
-| `cmd/dcu/dcu_storage.{h,c}` | SQLite WAL、缓存合并、冻结查询 | 有测试 `test_dcu_storage` |
-| `cmd/dcu/dcu_router.{h,c}` | 698 对象字典与属性读写 | 664 行，注册 12 个 OI |
-| `cmd/dcu/dcu_north_adapter.c` | 698 从站装配与产品取数端口 | 只解析 4 个 OI，ACTION 恒失败 |
-| `cmd/dcu/dcu_north_source.c` | 推送型北向的 metric 名与值 | 只覆盖 16 个实时 OAD |
-| `cmd/dcu/dcu_driver_adapter.{h,c}` | OAD 与 DLT645、698、Modbus 的映射与量纲 | 三套硬编码点表 |
-| `cmd/dcu/dcu_event_monitor.c` | 事件检测与冻结管线 | 3000 与 3005 两个事件 |
-| `cmd/dcu/dcu_soe_event_engine.c` | SOE 环形缓冲 | 有测试 |
-| `cmd/dcu/dcu_outage_detector.c` | 停电捕获与 last gasp | 有测试 |
-| `cmd/dcu/dcu_dlt698_mgmt_engine.c` | DFU、费率、会话鉴权 | 有测试 |
-| `cmd/dcu/dcu_heartbeat.c` | 周期刷盘与演示触发 | 混入演示行为 |
+| `targets/dcu/app/main.c` | 组合根与 libuv 装配 | 可运行，stdout 用 `_IONBF`，配置只走环境变量 |
+| `targets/dcu/app/dcu_node.{h,c}` | 聚合根，持有档案、轮询、存储、事件对象 | 451 行，装配完整 |
+| `targets/dcu/app/dcu_inventory.{h,c}` | 档案增删查、通道协议、DB 加载 | 有测试 `test_dcu_inventory` |
+| `targets/dcu/app/dcu_poller.{h,c}` | 通道级串行链、限流、熔断、任务与方案 | 有 8 个测试 |
+| `targets/dcu/app/dcu_storage.{h,c}` | SQLite WAL、缓存合并、冻结查询 | 有测试 `test_dcu_storage` |
+| `targets/dcu/app/dcu_router.{h,c}` | 698 对象字典与属性读写 | 664 行，注册 12 个 OI |
+| `targets/dcu/app/dcu_north_adapter.c` | 698 从站装配与产品取数端口 | 只解析 4 个 OI，ACTION 恒失败 |
+| `targets/dcu/app/dcu_north_source.c` | 推送型北向的 metric 名与值 | 只覆盖 16 个实时 OAD |
+| `targets/dcu/app/dcu_driver_adapter.{h,c}` | OAD 与 DLT645、698、Modbus 的映射与量纲 | 三套硬编码点表 |
+| `targets/dcu/app/dcu_event_monitor.c` | 事件检测与冻结管线 | 3000 与 3005 两个事件 |
+| `targets/dcu/app/dcu_soe_event_engine.c` | SOE 环形缓冲 | 有测试 |
+| `domain/dcu_grid/src/dcu_outage_detector.c` | 停电捕获与 last gasp | 有测试 |
+| `targets/dcu/app/dcu_dlt698_mgmt_engine.c` | DFU、费率、会话鉴权 | 有测试 |
+| `targets/dcu/app/dcu_heartbeat.c` | 周期刷盘与演示触发 | 混入演示行为 |
 
 测试证据：`tests/CMakeLists.txt` 注册了 18 个 DCU 测试文件，包括 `test_dcu_poller`、`test_dcu_router`、`test_dcu_storage`、`test_dcu_node`、`test_dcu_business_engines`、`test_dcu_phase1_delivery`、`test_dcu_scale_benchmark` 与 `test_dlt698_conformance_suite`。验收证据：`acceptance/dcu/tasks/dcu_acceptance.yaml` 验南向采集，`acceptance/dcu/tasks/dcu_northbound.yaml` 验北向从站。
 
@@ -89,16 +89,16 @@ DCU 是台区配电智能融合终端，对下通过 RS485、载波或微功率�
 
 | 编号 | 问题 | 证据 |
 | --- | --- | --- |
-| D-01 | 生产路径每 5 秒触发一次日冻结，每 200 块表随机拉合闸一次，默认跑 3 个周期后自杀 | `cmd/dcu/dcu_heartbeat.c:20`、`:43`、`:50`、`:71`、`:97`、`:109` |
-| D-02 | 北向取数只支持 OI 2000、2001、2004、6000，其余 OI 一律不应答 | `cmd/dcu/dcu_north_adapter.c:41`、`:48`、`:56` |
-| D-03 | 北向 ACTION 对所有 OMD 返回失败，主站看到 DAR=2 | `cmd/dcu/dcu_north_adapter.c:74` |
-| D-04 | 对象字典只有 12 个 OI，Class 10 只有 6000、6012、6002、6003 | `cmd/dcu/dcu_router.c:512` 到 `:610` |
-| D-05 | Class 9 只有 5004 只读，没有 5000 到 5011，也没有冻结方法 | `cmd/dcu/dcu_router.c:217` |
-| D-06 | 产品 stdout 用 `_IONBF`，仓库规则要求 `_IOLBF`，且守卫只扫 iEMS | `cmd/dcu/main.c:80`、`ci/scripts/check_iems_stdout_line_buffered.py` |
-| D-07 | `cmd/dcu/README.md` 仍写 4 文件架构，实际是 29 个 C 文件 | `cmd/dcu/README.md` 第 5 节 |
+| D-01 | 生产路径每 5 秒触发一次日冻结，每 200 块表随机拉合闸一次，默认跑 3 个周期后自杀 | `targets/dcu/app/dcu_heartbeat.c:20`、`:43`、`:50`、`:71`、`:97`、`:109` |
+| D-02 | 北向取数只支持 OI 2000、2001、2004、6000，其余 OI 一律不应答 | `targets/dcu/app/dcu_north_adapter.c:41`、`:48`、`:56` |
+| D-03 | 北向 ACTION 对所有 OMD 返回失败，主站看到 DAR=2 | `targets/dcu/app/dcu_north_adapter.c:74` |
+| D-04 | 对象字典只有 12 个 OI，Class 10 只有 6000、6012、6002、6003 | `targets/dcu/app/dcu_router.c:512` 到 `:610` |
+| D-05 | Class 9 只有 5004 只读，没有 5000 到 5011，也没有冻结方法 | `targets/dcu/app/dcu_router.c:217` |
+| D-06 | 产品 stdout 用 `_IONBF`，仓库规则要求 `_IOLBF`，且守卫只扫 iEMS | `targets/dcu/app/main.c:80`、`ci/scripts/check_iems_stdout_line_buffered.py` |
+| D-07 | `targets/dcu/app/README.md` 仍写 4 文件架构，实际是 29 个 C 文件 | `targets/dcu/app/README.md` 第 5 节 |
 | D-08 | `docs/design/NORTHBOUND_ARCHITECTURE.md` 4.4 节仍写“DCU 无北向从站、OI 8000 返回 -4”，与当前代码不一致 | `docs/design/NORTHBOUND_ARCHITECTURE.md` 4.4 |
 | D-09 | 所谓 698 一致性套件只断言常量，不解析真实帧 | `tests/test_dlt698_conformance_suite.c` |
-| D-10 | 采集规则按协议写死三套点表，没有 601E/601F 的动态规则 | `cmd/dcu/dcu_driver_adapter.c` 第 2 到 4 节 |
+| D-10 | 采集规则按协议写死三套点表，没有 601E/601F 的动态规则 | `targets/dcu/app/dcu_driver_adapter.c` 第 2 到 4 节 |
 | D-11 | 验收只覆盖南向抄读与少量北向读，不覆盖写、动作、记录、上报、冻结、事件与重启 | `acceptance/dcu/` |
 | D-12 | `docs/698_parsed.md` 有 79 行 OI 的 IC 列与范围推断不一致。这是 OCR 列错位，标准本身明确 | `docs/design/DCU_698_OI_CATALOG.md` 首部 |
 
@@ -112,9 +112,9 @@ DCU 是台区配电智能融合终端，对下通过 RS485、载波或微功率�
 
 | 原则 | 本计划怎么遵守 |
 | --- | --- |
-| 依赖方向是 `cmd` 依赖 `modules` 与 `adapters`，`modules` 只依赖 `foundation` 的端口头 | DCU 只做装配与产品领域。调度、事件、时间、控制不写进 `cmd/dcu` |
-| DataHub 归 infra，组件不得 include `datahub.h` | 现有 `cmd/dcu` 是组合根，可以持有 DataHub。新组件一律走端口 |
-| 编解码器是 `foundation/src/protocol/` 的纯函数，驱动在 `adapters/io_drivers/` | 698 帧编解码继续在 foundation。产品只做 OAD 与业务映射 |
+| 依赖方向是 `cmd` 依赖 `modules` 与 `adapters`，`modules` 只依赖 `foundation` 的端口头 | DCU 只做装配与产品领域。调度、事件、时间、控制不写进 `targets/dcu/app` |
+| DataHub 归 infra，组件不得 include `datahub.h` | 现有 `targets/dcu/app` 是组合根，可以持有 DataHub。新组件一律走端口 |
+| 编解码器是 `foundation/src/protocol/` 的纯函数，驱动在 `infra/drivers/io_drivers/` | 698 帧编解码继续在 foundation。产品只做 OAD 与业务映射 |
 | 同一协议族的量纲与帧规则只能有一处来源 | D2-07 把三套点表收敛成一张 601F 规则表，并加 DLT645 与 DLT698 对拍测试 |
 | 构建期静态表，运行期只读 | 698 对象表、点表、规则表都是 `const` 静态数组，由目录生成或代码生成产出 |
 | 组件不用动态内存，调用方分配存储 | 新对象表与端口实现全部用静态数组或调用方提供的缓冲 |
@@ -241,25 +241,25 @@ typedef struct {
 
 目标是在现有文件基础上按类组新增文件，单文件不超过 600 行：
 
-- `cmd/dcu/dcu_698_object_model.{h,c}`，静态对象表与查表。
-- `cmd/dcu/dcu_698_var.c`，Class 1 到 6。
-- `cmd/dcu/dcu_698_event.c`，Class 7 与 24。
-- `cmd/dcu/dcu_698_param.c`，Class 8。
-- `cmd/dcu/dcu_698_freeze.c`，Class 9。
-- `cmd/dcu/dcu_698_acq.c`，Class 10。
-- `cmd/dcu/dcu_698_set.c`，Class 11。
-- `cmd/dcu/dcu_698_pulse.c`，Class 12。
-- `cmd/dcu/dcu_698_control.c`，Class 13。
-- `cmd/dcu/dcu_698_stat.c`，Class 14 到 16。
-- `cmd/dcu/dcu_698_display.c`，Class 17。
-- `cmd/dcu/dcu_698_file.c`，Class 18。
-- `cmd/dcu/dcu_698_devmgr.c`，Class 19。
-- `cmd/dcu/dcu_698_appconn.c`，Class 20。
-- `cmd/dcu/dcu_698_esam.c`，Class 21。
-- `cmd/dcu/dcu_698_io.c`，Class 22。
-- `cmd/dcu/dcu_698_group.c`，Class 23。
-- `cmd/dcu/dcu_698_comm.c`，Class 25 与 26。
-- `cmd/dcu/dcu_698_rules.{h,c}`，601F 规则表与 OAD 换算。
+- `targets/dcu/app/dcu_698_object_model.{h,c}`，静态对象表与查表。
+- `targets/dcu/app/dcu_698_var.c`，Class 1 到 6。
+- `targets/dcu/app/dcu_698_event.c`，Class 7 与 24。
+- `targets/dcu/app/dcu_698_param.c`，Class 8。
+- `targets/dcu/app/dcu_698_freeze.c`，Class 9。
+- `targets/dcu/app/dcu_698_acq.c`，Class 10。
+- `targets/dcu/app/dcu_698_set.c`，Class 11。
+- `targets/dcu/app/dcu_698_pulse.c`，Class 12。
+- `targets/dcu/app/dcu_698_control.c`，Class 13。
+- `targets/dcu/app/dcu_698_stat.c`，Class 14 到 16。
+- `targets/dcu/app/dcu_698_display.c`，Class 17。
+- `targets/dcu/app/dcu_698_file.c`，Class 18。
+- `targets/dcu/app/dcu_698_devmgr.c`，Class 19。
+- `targets/dcu/app/dcu_698_appconn.c`，Class 20。
+- `targets/dcu/app/dcu_698_esam.c`，Class 21。
+- `targets/dcu/app/dcu_698_io.c`，Class 22。
+- `targets/dcu/app/dcu_698_group.c`，Class 23。
+- `targets/dcu/app/dcu_698_comm.c`，Class 25 与 26。
+- `targets/dcu/app/dcu_698_rules.{h,c}`，601F 规则表与 OAD 换算。
 
 其余文件保持职责，逐步瘦身：
 
@@ -483,14 +483,14 @@ P1 分两段。P1A 是目录、对象模型与标量北向，23 人日，可立�
 
 | ID | 类型 | 任务 | 角色 | 人日 | 依赖 | 交付物 | 出口证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| D0-01 | docs | 重写 `cmd/dcu/README.md`，目录与函数原型改为链接到设计文档与 `CONTEXT.md`，保留 698 业务背景 | A | 1 | 无 | README 与代码一致 | 文档评审通过，目录清单与 `CMakeLists.txt` 逐项对上 |
+| D0-01 | docs | 重写 `targets/dcu/app/README.md`，目录与函数原型改为链接到设计文档与 `CONTEXT.md`，保留 698 业务背景 | A | 1 | 无 | README 与代码一致 | 文档评审通过，目录清单与 `CMakeLists.txt` 逐项对上 |
 | D0-02 | defect | 把演示行为移出生产路径。冻结、随机跳闸、自动退出只在 `DCU_DEMO_MODE=1` 下启用。默认持续运行 | C | 1.5 | 无 | `dcu_heartbeat.c` 改动与新测试 | `test_dcu_runtime_health` 证明默认 3 个周期不冻结、不跳闸、不退出 |
-| D0-03 | defect | `cmd/dcu/main.c` 改 `_IOLBF`。把 stdout 守卫从只扫 iEMS 扩到全部产品，并在 `run_guard_selftest.py` 登记正反夹具 | C | 0.5 | 无 | 守卫脚本与夹具 | 故意改回 `_IONBF` 时守卫变红，改回后变绿 |
+| D0-03 | defect | `targets/dcu/app/main.c` 改 `_IOLBF`。把 stdout 守卫从只扫 iEMS 扩到全部产品，并在 `run_guard_selftest.py` 登记正反夹具 | C | 0.5 | 无 | 守卫脚本与夹具 | 故意改回 `_IONBF` 时守卫变红，改回后变绿 |
 | D0-04 | test | 记录基线：构建、`ctest -R dcu` 与 `ctest -R dlt698`、ASAN、UBSAN、`./test.sh --omnis dcu`、覆盖率 | Q | 1 | 无 | `docs/evidence/DCU-P0/` | 日志与 SHA 齐全，失败项逐条登记 |
 | D0-05 | test | 用真实帧向量替换 `test_dlt698_conformance_suite.c` 的常量断言，向量从 `docs/698.pdf` 摘 | D | 1 | 无 | 新帧向量测试 | 每条向量有 PDF 页码与附录 H 表号，正反例都跑 |
 | D0-05a | defect | 698 解码补 HCS 校验（5.1.5）；把 `test_reject_bad_hcs` 从 skip 改为断言 -1 | D | 1 | D0-05 | codec 修复与测试 | 坏 HCS 被拒；21 例 20 通过，仅剩 Record/RSD skip |
 | D0-05b | defect | 对齐 DAR 4/5/6/7：适配器区分 OI 未定义、属性/方法不支持、实例不存在、类型不匹配 | D | 1 | D0-05 | driver/adapter 修复与测试 | 4/5/6/7 各一例，不再是统一 6 |
-| D0-06 | docs | 更新 `docs/design/NORTHBOUND_ARCHITECTURE.md` 4.4 节与 `cmd/dcu/CONTEXT.md` 的状态，标注已实现与未实现 | A | 0.5 | D0-01 | 文档状态与代码一致 | 评审通过，文中每条结论有代码或测试引用 |
+| D0-06 | docs | 更新 `docs/design/NORTHBOUND_ARCHITECTURE.md` 4.4 节与 `targets/dcu/app/CONTEXT.md` 的状态，标注已实现与未实现 | A | 0.5 | D0-01 | 文档状态与代码一致 | 评审通过，文中每条结论有代码或测试引用 |
 | D0-07 | test | 把目录生成加入 CI，`--check` 失败即红；生成物进 `docs/design/` | C | 1 | D1-00 | CI 步骤 | 故意改一句原文后 `--check` 变红 |
 
 ### P1 目录、对象模型、北向四类请求与协议栈缺口（39 人日，第 1 到 8 周，P1A 可立即开工，P1B 依赖 D1-12）
@@ -510,15 +510,15 @@ P1 分两段。P1A 是目录、对象模型与标量北向，23 人日，可立�
 | D1-10 | test | 对象表一致性测试，表里每个 OI 的类、属性位图、方法位图与目录一致 | Q | 1.5 | D1-03 | `test_dcu_698_catalog` | 目录里每个 OI 都能在表里找到，反之亦然 |
 | D1-11 | test | 北向验收扩展到 GET、SET、ACTION、Record 四类，每条判据独立 | Q | 1 | D1-06、D1-07 | `acceptance/dcu/tasks/dcu_northbound.yaml` | `./test.sh --omnis dcu` 通过，失败可归因到单条判据 |
 | D1-12 | docs | 写 ADR 与设计文档，定从站 A-XDR 端口 `resolve_axdr` 与 `accept_axdr` 的签名、缓冲上限、向后兼容与标量回落 | A | 2 | D1-02 | `docs/adr/0013-698-slave-axdr-port.md`、设计文档 4.5 节 | 评审通过，IEC104 与 Modbus 标量路径不变 |
-| D1-13 | feature | 扩展 `edge_slave_source_ops_t`，实现 `resolve_axdr` 与 `accept_axdr`，批量属性与结构属性走调用方缓冲 | C | 3 | D1-12、D1-03 | `foundation/include/edge_slave_plane.h`、`cmd/dcu/dcu_north_adapter.c` | 标量回落用例通过，结构属性用例通过，无动态内存 |
-| D1-14 | feature | 698 从站补 SET-Request 分支，解 A-XDR 参数，调 `accept_axdr`，按标准回 DAR | D | 2 | D1-12 | `adapters/io_drivers/src/driver_dlt698.c` | 合法写、缺参、错类型、越权四类用例通过 |
+| D1-13 | feature | 扩展 `edge_slave_source_ops_t`，实现 `resolve_axdr` 与 `accept_axdr`，批量属性与结构属性走调用方缓冲 | C | 3 | D1-12、D1-03 | `include/edge_slave_plane.h`、`targets/dcu/app/dcu_north_adapter.c` | 标量回落用例通过，结构属性用例通过，无动态内存 |
+| D1-14 | feature | 698 从站补 SET-Request 分支，解 A-XDR 参数，调 `accept_axdr`，按标准回 DAR | D | 2 | D1-12 | `infra/drivers/io_drivers/src/driver_dlt698.c` | 合法写、缺参、错类型、越权四类用例通过 |
 | D1-15 | feature | 698 编解码与从站补 GetRecord 与 RSD，支持时间范围与列选择，超长记录分页 | D | 4 | D1-12、D1-13 | `foundation/src/protocol/dlt698_codec.c`、`driver_dlt698.c` | 5004 按时间范围与列选择查询通过，空范围返回空记录 |
-| D1-16 | feature | 补 REPORT.notification 端口回调、驱动编码与产品上报源 | D | 2 | D1-12、D1-13 | `edge_slave_plane.h`、`driver_dlt698.c`、`cmd/dcu/dcu_event_monitor.c` | 主动上报用例通过，断链后 SnF 补齐 |
-| D1-17 | feature | 从站交换补跨帧会话状态与 Class 20 对象列表查询，支持应用连接与 ACL | D | 3 | D1-12 | `driver_dlt698.c`、`cmd/dcu/dcu_north_adapter.c` | 未授权 OAD 返回 DAR=3，授权后成功 |
+| D1-16 | feature | 补 REPORT.notification 端口回调、驱动编码与产品上报源 | D | 2 | D1-12、D1-13 | `edge_slave_plane.h`、`driver_dlt698.c`、`targets/dcu/app/dcu_event_monitor.c` | 主动上报用例通过，断链后 SnF 补齐 |
+| D1-17 | feature | 从站交换补跨帧会话状态与 Class 20 对象列表查询，支持应用连接与 ACL | D | 3 | D1-12 | `driver_dlt698.c`、`targets/dcu/app/dcu_north_adapter.c` | 未授权 OAD 返回 DAR=3，授权后成功 |
 
 ### P2 Class 10 采集监控与调度迁移（20 人日，第 9 到 11 周；2026-11-22 起改为 DCU 内先行）
 
-前提（2026-11-22 用户拍板）：`COM-C1-01` 尚未合并，为交付速度，本阶段改为在 `cmd/dcu` 内经消费者定义端口先实现，复用现有 `dcu_poller`、`dcu_storage`、`dcu_inventory`；`edge_acq` 合并后再迁移，迁移任务登记在 §12.6。禁止把 DCU 私有接口暴露给其他产品。
+前提（2026-11-22 用户拍板）：`COM-C1-01` 尚未合并，为交付速度，本阶段改为在 `targets/dcu/app` 内经消费者定义端口先实现，复用现有 `dcu_poller`、`dcu_storage`、`dcu_inventory`；`edge_acq` 合并后再迁移，迁移任务登记在 §12.6。禁止把 DCU 私有接口暴露给其他产品。
 
 | ID | 类型 | 任务 | 角色 | 人日 | 依赖 | 交付物 | 出口证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -534,7 +534,7 @@ P1 分两段。P1A 是目录、对象模型与标量北向，23 人日，可立�
 
 ### P3 Class 9、7、24、8 与时间、上报（18 人日，第 12 到 14 周；2026-11-22 起改为 DCU 内先行）
 
-前提（2026-11-22 用户拍板）：`edge_time` 与 `edge_event` 未合并，本阶段改为在 `cmd/dcu` 内经现有 `dcu_event_monitor`、`dcu_storage` 与端口先实现；两个组件合并后迁移，迁移任务登记在 §12.6。
+前提（2026-11-22 用户拍板）：`edge_time` 与 `edge_event` 未合并，本阶段改为在 `targets/dcu/app` 内经现有 `dcu_event_monitor`、`dcu_storage` 与端口先实现；两个组件合并后迁移，迁移任务登记在 §12.6。
 
 | ID | 类型 | 任务 | 角色 | 人日 | 依赖 | 交付物 | 出口证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -549,7 +549,7 @@ P1 分两段。P1A 是目录、对象模型与标量北向，23 人日，可立�
 
 ### P4 Class 13、23、19、20、21、18、22、25、26（24 人日，第 15 到 18 周；2026-11-22 起控制类改为 DCU 内先行）
 
-前提（2026-11-22 用户拍板）：`edge_control` 未合并，控制类任务改为在 `cmd/dcu` 内经 `dcu_node` 聚合根与现有控制端口先实现，`edge_control` 合并后迁移，迁移任务登记在 §12.6；其余任务按 D1 完成后可开工。
+前提（2026-11-22 用户拍板）：`edge_control` 未合并，控制类任务改为在 `targets/dcu/app` 内经 `dcu_node` 聚合根与现有控制端口先实现，`edge_control` 合并后迁移，迁移任务登记在 §12.6；其余任务按 D1 完成后可开工。
 
 | ID | 类型 | 任务 | 角色 | 人日 | 依赖 | 交付物 | 出口证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -575,7 +575,7 @@ P1 分两段。P1A 是目录、对象模型与标量北向，23 人日，可立�
 | D5-04 | feature | Class 12 脉冲计量，属性只读，方法返回 DAR=5 | C | 1 | D1-03 | `dcu_698_pulse.c` | GET 2401，方法 DAR=5 |
 | D5-05 | feature | Class 14、15、16 统计、平均、极值只读属性 | C | 2 | D1-04 | `dcu_698_stat.c` | GET 2100、2110、2120 |
 | D5-06 | feature | Class 17 显示只读配置，方法返回 DAR=5 | C | 1 | D1-03 | `dcu_698_display.c` | GET F300，方法 DAR=5 |
-| D5-07 | docs | 更新 `CONTEXT-MAP.md`、`DOMAIN_CONTEXT_MAP.md`、`cmd/dcu/CONTEXT.md`、`PUBLIC_STRUCT_AUDIT.md` 与本文状态 | A | 0.5 | P1 到 P5 | 文档同步 | 评审通过，文档与代码一致 |
+| D5-07 | docs | 更新 `CONTEXT-MAP.md`、`DOMAIN_CONTEXT_MAP.md`、`targets/dcu/app/CONTEXT.md`、`PUBLIC_STRUCT_AUDIT.md` 与本文状态 | A | 0.5 | P1 到 P5 | 文档同步 | 评审通过，文档与代码一致 |
 
 ### P6 产品化验证与验收（22.5 人日，第 5 到 20 周，与 P1B 到 P5 并行）
 
@@ -665,7 +665,7 @@ docs/evidence/DCU-<ID>/comments.md    # /no-comments 审查结果：删除、保
 
 1. 依赖任务未合并，或依赖的公共组件不存在。
 2. 698 报文语义在 `docs/698.pdf` 找不到依据。
-3. 需要改 `modules/edge_core` 或受保护的 foundation 头，且不在白名单。
+3. 需要改 `components/edge_core` 或受保护的 foundation 头，且不在白名单。
 4. 需要放宽测试、跳过门禁、删除失败用例。
 5. 需要改公共组件、ADR 或跨产品契约。
 6. 验收证据无法复现，或只能在特定机器上通过。
@@ -731,7 +731,7 @@ docs/evidence/DCU-<ID>/comments.md    # /no-comments 审查结果：删除、保
 
 | ID | 阻塞 | 证据 | 影响任务 | 解除条件 |
 | --- | --- | --- | --- | --- |
-| B1 | 从站端口 `resolve` 只返回标量，Class 7、9、10、20 的数组与结构传不出去 | `foundation/include/edge_slave_plane.h:36-50` 的 `edge_point_value_t` 只有 value、raw、width、type、quality、ts；`driver_dlt698.c:187` 的编码缓冲是 8 字节 | D1-05、D1-07、D2-02 到 D2-08、D3-02 到 D3-06、D4-05 | D1-12 出 ADR，D1-13 加 `resolve_axdr` 与 `accept_axdr` |
+| B1 | 从站端口 `resolve` 只返回标量，Class 7、9、10、20 的数组与结构传不出去 | `include/edge_slave_plane.h:36-50` 的 `edge_point_value_t` 只有 value、raw、width、type、quality、ts；`driver_dlt698.c:187` 的编码缓冲是 8 字节 | D1-05、D1-07、D2-02 到 D2-08、D3-02 到 D3-06、D4-05 | D1-12 出 ADR，D1-13 加 `resolve_axdr` 与 `accept_axdr` |
 | B2 | 698 从站不处理 SET-Request | `driver_dlt698.c:257` 只进 `GET_REQ`，`:315` 只进 `ACTION_REQ`，`:360` 直接返回 -1；`DLT698_SVC_SET_REQ` 只有常量没有分支 | D1-06 的 SET 部分、D3-06、D4-10 | D1-14 补 `SET_REQ` 分支，调 `accept_axdr` |
 | B3 | 698 编解码与从站不实现 GetRecord 与 RSD | `dlt698_codec.h:40` 注释说明 `[3]/[4] Record` 存在，但 `dlt698_decode_frame_ex` 只输出 `[1]/[2]`；驱动没有 Record 分支 | D1-07、D3-02、D3-03、D6-02 | D1-15 补 Record 编解码、RSD 解析与驱动分支 |
 | B4 | 没有 REPORT.notification 路径 | `edge_slave_source_ops_t` 没有上报回调；`dlt698_codec.h:36` 只有 `DLT698_SVC_REPORT_RES` 常量，没有编码函数 | D2-06、D3-03、D3-07 | D1-16 加端口回调、驱动编码与产品上报源 |
@@ -744,7 +744,7 @@ B1 到 B5 都不是标准模糊。标准把结构写清楚了，缺的是代码�
 
 ## 12. 执行状态
 
-> 最后更新：2026-11-27
+> 最后更新：2026-11-30
 > 状态枚举：未开始、进行中、待验收、已合并、阻塞、失败。
 > 一个任务只有构建、目标测试、验收证据齐全才记为已合并。合并后回填分支与 HEAD。
 
@@ -752,11 +752,13 @@ B1 到 B5 都不是标准模糊。标准把结构写清楚了，缺的是代码�
 
 按依赖与风险排序。同一批内可并行，但一个任务的验收证据（构建、测试、守卫、`/no-comments`）不齐不合入。
 
+2026-11-30 远端审计新增 5 个 P0 和 5 个 P1，见 §12.8。处理前不要 push `main`。P0-2/P0-3/P0-4 先拍板“按标准修”还是“回退成诚实 DAR 5”。
+
 当前在飞（2026-11-23 夜间）：
 
 D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06 是 601C/601D 管理平面；执行/SnF 停 ADR-0017，归 D2-06b/D3-05b。D2-06-r 是行为不变重构：上报方案 store 自持静态存储并由 `dcu_scheme_store_init` 显式绑定，事务助手收敛到内部头单一来源。D2-07 三片已全部合并 `feat/dcu`；片 1 把三张静态点表逐值迁入 `dcu_rule` 表，快照内嵌 `dcu_node`；片 2 的 601E/601F 管理面按主站 698 CSD OAD 寻址，相别行的内部影子 tag 不外露；片 3 的 645 备用 DI 回退由台架按 DI 失败用例验证，连续 3 次验收通过。D2-08 已合并（6034/6035 任务监控真实；6032/6033 因相序/中继无来源 DAR 2，另立）。夜间队列 D2-05a-r、D2-06、D2-07、D2-08 全部合并；D3-02 已合并（Class 9 对象/ACL/Record、调度器/记录、ms 边界对齐、测试时钟跨零点验收；属性 3 的周期/深度配置归 D3-03）；D3-03 切片 1 已合并（属性 3 配置、方法 3/4/5/7/8、GetRecord 列随配置变化；D3-03b 缺口见 §12.5）。D3-03b 已合并（每 OAD 独立周期、方法 3 延时、深度裁剪、上限拒绝与截断诊断；§12.5 已收口）。本轮 feat/dcu 已由 edgec-verifier 合入 main（`bf42d8d2`，main tip `7f227146`），feat/dcu 已 ff 到 `7f227146`；按 operator 指示（2026-11-24）恢复夜间模式，自 `7f227146` 继续派活。D0-13 已合并：产品自退定时器改为选择加入、验收壳转发平台信号回收子进程、拆除前停心跳定时器（详见 §12.2）。D4-02a（Class 13 只读与 DAR 诚实）与 D0-14（验收首读等待）已合并；D3-08（Class 9/7/24/8 测试矩阵）与 D1-21（ACL 上限移除：224/4096/10240）已合并。Class 13 控制执行待真实继电器/功控来源（§12.5）。另合入 `dcu/correct-guards`（/correct 流程）：已实现态文档引用守卫、`-Werror=implicit-*`、AGENTS 规则；守卫在工作树路径含 `guards` 时有子串误报，已记 §12.5。D1-02 设计文档经五轮独立评审批准（§12.2）。D3-01 用现有时间端口并记质量缺口；D3-05b 仍受 ADR-0017 阻塞。D2-05a 的 ACTION Data 参数与 A2 Data 结构按标准 H.5.4 用 `5C choice`。RSD Selector5 的裸 choice 是另一种协议 SEQUENCE 上下文，产品未实现，另立任务。D2-05 拆成 D2-05a 管理平面与 D2-05b 执行，D2-05b 等 D3-02/D3-05b 与 raw I/O 扩展；事件上送归 D3-02/D3-05b。dcu-dev 实现，dcu-verifier 验证并合入 `feat/dcu`；main 合并由 operator 指示后向 edgec-verifier 提请求（本轮已获指示）。`feat/dcu` 基于 main `51afa566`，PR #578 的后置缺陷修复已进 main；main 其后由其他会话推进到 `076d7ebf`，与本队列无关。
 
-下一批（按 §12.6 迁移登记，先在 `cmd/dcu` 内实现，公共组件到位后迁走）：
+下一批（按 §12.6 迁移登记，先在 `targets/dcu/app` 内实现，公共组件到位后迁走）：
 
 1. D2-05 事件采集方案与透明方案（6016 到 601B）、D2-06 上报方案（601C/601D）、D2-07 规则表（601E/601F）、D2-08 采集状态与任务监控（6032 到 6035、6040 到 6042）。
 2. D3-02 事件记录来源、D3-05b 事件上报接线（依赖 D1-16 队列为空的前置）。
@@ -765,7 +767,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 5. P6：覆盖率、性能、长稳、安全与实机台架排期。
 6. D1-09、D1-02 架构评审签字、D1-12 ADR 状态、10 个非 DCU 固定 `/tmp` 测试路径。
 
-队列调整理由：B1 到 B5 已由 D1-12 到 D1-17 解除；B6 不再阻塞，因为 P2 到 P5 的产品逻辑先在 `cmd/dcu` 内按端口实现，迁移登记见 §12.6。这样并行度取决于类族边界，而不是公共组件的排期。
+队列调整理由：B1 到 B5 已由 D1-12 到 D1-17 解除；B6 不再阻塞，因为 P2 到 P5 的产品逻辑先在 `targets/dcu/app` 内按端口实现，迁移登记见 §12.6。这样并行度取决于类族边界，而不是公共组件的排期。
 
 ### 12.2 任务状态
 
@@ -869,7 +871,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | D6-08a | 已合并 | `dcu/D6-08a-tsan-lock` | `6509c68f` | `docs/evidence/DCU-D6-08a/` | 合并提交 `6509c68f`；SQLite 内部锁序对三个 storage 用例定向抑制，第一方 pthread 锁序 A/B 仍会报；TSAN 目标 32/32、0 行 |
 | D2 到 D5 | 阻塞 | - | - | - | 依赖 COM 组件，见 11.3 B6 |
 | D6-08 | 已完成 | `main` | `6509c68f` | `docs/evidence/DCU-D6-08/` | ASAN 334/334、UBSAN 334/334（0 runtime error）、TSAN 334/334（0 行）、fanalyzer 3 known 0 new |
-| D6-09 | 已合并 feat/dcu | `dcu/D6-09-coverage-floor` | `cfcfdd6d`（merge `acc14dd8`；protocol 缺口由 D6-09b 收口） | `docs/evidence/DCU-D6-09/` | Release/COVERAGE 构建 + ctest 380/380 + lcov 实测 `cmd/dcu` 6112/7039=86.8305%，新增下限 86.8（不高于实测）；`cmd` 拆分后 78.2% 仍高于 76.5%，无既有下限降低；`foundation/src/protocol` 无插桩（foundation 静态库未链接 `edge_common_interface`，0 个 `.gcno`），无法设下限，另立 D6-09b |
+| D6-09 | 已合并 feat/dcu | `dcu/D6-09-coverage-floor` | `cfcfdd6d`（merge `acc14dd8`；protocol 缺口由 D6-09b 收口） | `docs/evidence/DCU-D6-09/` | Release/COVERAGE 构建 + ctest 380/380 + lcov 实测 `targets/dcu/app` 6112/7039=86.8305%，新增下限 86.8（不高于实测）；`cmd` 拆分后 78.2% 仍高于 76.5%，无既有下限降低；`foundation/src/protocol` 无插桩（foundation 静态库未链接 `edge_common_interface`，0 个 `.gcno`），无法设下限，另立 D6-09b |
 | D6-09b | 已合并 feat/dcu | `dcu/D6-09b-foundation-coverage` | `a755e60d`（merge `1ed708e1`） | `docs/evidence/DCU-D6-09b/` | `-DCOVERAGE=ON` 下仅给 `edge_codec` 加 `--coverage`；protocol 1353/1722=78.5714%（下限 78.5）、foundation 223/236=94.4915%（87→94.4）；ALL/cmd 因 launcher gcda 不稳定保旧下限；非覆盖率构建不变；x86_64 CI 的 parity harness 手写链接补 `--coverage` |
 | DCU-D6-01b | 已合并 feat/dcu | `dcu/D6-01b-instance-attr-max` | `13338ddf`（merge `31a39e95`） | `docs/evidence/DCU-D6-01b/` | `k_oi_max_attr` 补 4000(A3/A4)、8001(A3..A5)；变量类 fallback 按类定义分 DAR 5/4，未知 OI 仍 DAR 6；新增变异守卫 `DCU-D6-01b-instance-attr-max`；规格订正 4000 A3 的观测走标量通道（值通道由参数模块实现，不降级） |
 | DCU-FORMAL-04 | 已合并 feat/dcu | `dcu/FORMAL-04-get-list-proof` | `1873e661`（merge `82239c41`） | `docs/evidence/DCU-FORMAL-04/` | GET-NormalList 编码 CBMC：3383 属性 0 失败、cover SATISFIED、负向脚本红/绿（由 `check_formal_negative.sh --strict` 在 formal job 执行，不重复登记 mutation_guards）；界 24 只覆盖 n=1 成功路径，多条目成功另立 gap |
@@ -979,7 +981,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | 2026-11-26 | 夜间批次收尾（12 单元及同批） | 已合并 main（经 `656731ab`） | `.audit/dcu-plan-night.tsv` 的 `batch-accepted` 行 | edgec-verifier 验收：Release 373/373、验收 11/11（19/19 任务，COVERAGE=ON）、守卫 287/287、mutation 15/15、formal 1073 属性/84083 状态；最终 tip ASAN 4 目标绿、无报告；UBSAN/trimmed/arm64 未跑（operator 提前停止） |
 | 2026-11-27 | 谱系切换 | 已同步 | `origin/main` `8d9bc384`；进口提交 `a253c4db` | 本地 main 由 reflog 记录 reset 到 origin/main；DCU 路径与新 main 内容一致，全树仅 19 个非 DCU 文件不同；旧本地历史保留在 `backup/local-main-656731ab`；feat/dcu 已重建到 `8d9bc384`（旧 tip 归档在 `archive/feat-dcu-656731ab`）并已 ff 到 main；后续任务从最新 feat/dcu 开 worktree，不复用旧构建缓存；新 main 本地复验（edgec-verifier 报告）：构建警告 0、ctest 373/373、formal 1073/84083、守卫 287/287、验收 11/11、fanalyzer 5 known/0 new |
 | 2026-11-27 | P3-4 | 已合并 feat/dcu | `docs/evidence/DCU-P3-4-EVENT-START/` | 红 `2001000000000 != 1001000000000`→绿 45/45；验收 3 连绿（2/2，35 passed，22.93/22.92/22.75s）；变异守卫 2 条红/绿；ASAN 5/5；对抗评审两轮无功能性 finding，补 archive/eviction 守卫；合并树 ctest 373/373、fanalyzer 5 known/0 new |
-| 2026-11-27 | P3-7 | 已合并 feat/dcu | `docs/evidence/DCU-P3-7-DATE-TIME-TAG/` | codec 对象 sha256 `eaa6b7c4…` 前后一致；`cmd/dcu` 标签路径无裸 0x19/0x1C；45/45；验收 3 连绿（2/2，35 passed，22.66/22.69/22.58s） |
+| 2026-11-27 | P3-7 | 已合并 feat/dcu | `docs/evidence/DCU-P3-7-DATE-TIME-TAG/` | codec 对象 sha256 `eaa6b7c4…` 前后一致；`targets/dcu/app` 标签路径无裸 0x19/0x1C；45/45；验收 3 连绿（2/2，35 passed，22.66/22.69/22.58s） |
 | 2026-11-27 | P3-9 | 已合并 feat/dcu | `docs/evidence/DCU-P3-9-HEARTBEAT-DEMO-SLOT/` | 首版 acceptance 3/3 红（trip 帧缺失）已打回；重做后红 `0 != 1`→绿 45/45；验收 3 连绿（2/2，35 passed，22.74/17.85/17.97s）；变异守卫红/绿 |
 | 2026-11-27 | P3-8 | 已合并 feat/dcu | `docs/evidence/DCU-P3-8-CATALOG-GAPS/` | 红（旧码）三条断言退 1；绿 5/5、source_window 6/6、--check 0、catalog matches；生成物 sha256 前后一致；变异守卫红 rc=1/绿 rc=0；guard selftest 注册通过；工具单不改产品代码 |
 | 2026-11-27 | P3-1 | 已合并 feat/dcu | `docs/evidence/DCU-P3-1-ACL-CAP/` | 红 5 个用例（四类 DAR `3 != 5`、对象列表 `5828 != 6014`）→绿 45/45；验收 3 连绿（2/2，35 passed，22.42/27.83/21.63s）；变异守卫 4 条（含池界）红/绿；对抗评审 1 finding（假绿测试）已修；OBJECT_MODEL/DEVIATIONS 同步 |
@@ -994,7 +996,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | 2026-11-27 | D4-02b | 已合并 feat/dcu | `docs/evidence/DCU-D4-02b/` | 合并 `63bfc8a5`；A.9 8 个控制/参数 OI 只读进入 Class 20 ACL（126 对象 / 6150 B）；GET 诚实回 DAR 2、SET 回 DAR 3；变异守卫 `DCU-D4-02b-class13-acl` 红(rc=8)/绿(rc=0) |
 | 2026-11-27 | FORMAL-01 | 已合并 feat/dcu | `docs/evidence/DCU-FORMAL-01/` | 合并 `461a0ee0`；建立 `formal/manifest/dcu.tsv` + `formal/cbmc/dlt698_decode.c`（2740 属性 0 失败、`cover` 满足、`fcs_reject` 通过）+ 负向变异脚本 `dlt698_guard_mutation.sh` 捕获越界 |
 | 2026-11-27 | D3-08b | 已合并 feat/dcu | `docs/evidence/DCU-D3-08b/` | 合并 `4fe8beba`；注册 4 个真 Class 7 (`IC_EVENT`) 对象（`3009`/`300C`/`3011`/`3013`）空掩码骨架与只读 Class 20 ACL（130 对象触发两字节长格式 `0x81 0x82`、6435 B）；GET 诚实回 DAR 5、SET 回 DAR 3；变异守卫红/绿 |
-| 2026-11-27 | D5-07 | 已合并 feat/dcu | `docs/evidence/DCU-D5-07/` | 合并 `9887fceb`；同步 `cmd/dcu/CONTEXT.md`、`CONTEXT-MAP.md`、`DOMAIN_CONTEXT_MAP.md`、`PUBLIC_STRUCT_AUDIT.md` 至当前代码事实；`check_doc_references.py` 与 `run_guard_selftest.py` 全绿 |
+| 2026-11-27 | D5-07 | 已合并 feat/dcu | `docs/evidence/DCU-D5-07/` | 合并 `9887fceb`；同步 `targets/dcu/app/CONTEXT.md`、`CONTEXT-MAP.md`、`DOMAIN_CONTEXT_MAP.md`、`PUBLIC_STRUCT_AUDIT.md` 至当前代码事实；`check_doc_references.py` 与 `run_guard_selftest.py` 全绿 |
 | 2026-11-27 | FORMAL-02 | 已合并 feat/dcu | `docs/evidence/DCU-FORMAL-02/` | 合并 `797f03a6`；扩展 `formal/manifest/dcu.tsv`，为 `dlt698_decode_get_record_request` 增 CBMC 边界证明（2734 属性 0 失败、`cover` 满足、`selector_reject` 通过）+ 负向变异脚本捕获 `_read_be32` 越界 |
 | 2026-11-28 | D4-11 | 已合并 feat/dcu | `docs/evidence/DCU-D4-11/` | 新增 `tests/test_dcu_698_p4_matrix.c`，覆盖 P4 9 个接口类（13/18/19/20/21/22/23/25/26）各至少 4 项断言；合并树 ctest 381/381、warning 0 |
 | 2026-11-28 | D6-01 | 已合并 feat/dcu | `docs/evidence/DCU-D6-01/` | 扩展 `tests/test_dcu_698_catalog.c` 为 26 类目录与 ACL 一致性矩阵（135 对象 + 130 ACL 对象零悬空 + 类外 DAR 4/未注册 DAR 6）；合并树 ctest 381/381；登记 2 条基线观察 |
@@ -1004,8 +1006,8 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 
 | 工作树 | 分支 | 负责人 | 任务 | 文件边界 |
 | --- | --- | --- | --- | --- |
-| `/tmp/dcu-dev-worktree` | `dcu/D1-14-set` | dcu-dev | D1-14 SET-Request | `driver_dlt698.c`、`foundation/src/protocol/`、`cmd/dcu/dcu_698_axdr.c`、`tests/` |
-| `/tmp/dcu-baseline-worktree` | `dcu/D1-10-catalog-consistency` | edgec-dev-0 | D1-10 目录一致性测试 | `scripts/extract_dcu_698_catalog.py`、`cmd/dcu/dcu_698_object_model.*`、`tests/` |
+| `/tmp/dcu-dev-worktree` | `dcu/D1-14-set` | dcu-dev | D1-14 SET-Request | `driver_dlt698.c`、`foundation/src/protocol/`、`targets/dcu/app/dcu_698_axdr.c`、`tests/` |
+| `/tmp/dcu-baseline-worktree` | `dcu/D1-10-catalog-consistency` | edgec-dev-0 | D1-10 目录一致性测试 | `scripts/extract_dcu_698_catalog.py`、`targets/dcu/app/dcu_698_object_model.*`、`tests/` |
 | `/tmp/dcu-docs-worktree` | detached | - | 空闲，D0-07 已完成 | - |
 
 并行只跨文件边界。`driver_dlt698.c`、`dcu_698_object_model.c`、`dcu_router.c` 是串行冲突域，同一时刻只允许一个工作树改。
@@ -1016,7 +1018,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | --- | --- | --- | --- |
 | F200 属性语义 | 产品把 attr2 当波特率（uint32）、attr3 当校验位（uint8）；目录 Class 22 里 attr2 是设备对象列表（array）、attr3 是数量（unsigned） | 主站按标准读 F200 会拿到类型不符的值；D1-14 的合法写用例沿用了现有产品口径 | 产品点位表拍板后另立 defect；D1-10 只断言位号范围，不判定语义 |
 | 3000/3005 属性号 | `class_id` 已改 24，属性位在 D1-18b 中按 Class 24 重排 | 主站按 Class 24 读会落到未定义属性；位号范围检查发现不了 | D1-18b 收口 |
-| codec 魔数标签 | 已收口（2026-11-26 CLEANUP-CODEC；2026-11-27 P3-7）：新增 `DLT698_TAG_DATE_TIME = 25`，`foundation/src/protocol/dlt698_codec.c`、`cmd/dcu/dcu_698_axdr.c`、`cmd/dcu/dcu_698_class_event.c` 的 date_time/date_time_s 标签字面量全部换常量；codec 对象 sha256 前后一致 `eaa6b7c4…` | 可读性，易与新标签漂移 | 已完成；证据 `docs/evidence/DCU-P3-7-DATE-TIME-TAG/`；已合并 feat/dcu（merge `4ce21c74`） |
+| codec 魔数标签 | 已收口（2026-11-26 CLEANUP-CODEC；2026-11-27 P3-7）：新增 `DLT698_TAG_DATE_TIME = 25`，`foundation/src/protocol/dlt698_codec.c`、`targets/dcu/app/dcu_698_axdr.c`、`targets/dcu/app/dcu_698_class_event.c` 的 date_time/date_time_s 标签字面量全部换常量；codec 对象 sha256 前后一致 `eaa6b7c4…` | 可读性，易与新标签漂移 | 已完成；证据 `docs/evidence/DCU-P3-7-DATE-TIME-TAG/`；已合并 feat/dcu（merge `4ce21c74`） |
 | A.7 方法上限按类聚合 | D1-10A + P3-8 生成器按真实 7.3 集合校验；2026-11-27 P3-9 运行时也用真实集合（Class 7/24 无 3、Class 9 无 6），未定义方法 resolver DAR 4、ACL 先 DAR 3 | 生成器/检查器与运行时方法集合均已收口 | 证据 `docs/evidence/DCU-P3-8-CATALOG-GAPS/`、`docs/evidence/DCU-P3-9-RUNTIME-METHODS/`；已合并 feat/dcu（merge `21c84480`） |
 | 生成器行窗口 | 已修（2026-11-26，D1-10B）：`appendix_a_window` 按 `附 录 A`/`附 录 B` 标题定位附录 A，再按 `表A.1`..`表A.14`（除数据格式表 A.10）标题及“对象名称”表头校验；行号整体平移后解析结果不变，标题缺失或重复时生成器报错退出 | 原缺口已消除：不再静默丢行 | 证据 `docs/evidence/DCU-D1-10B/`；已合并 feat/dcu（merge `8127a473`） |
 | test-platform 解析器 | `testplatform.protocol.dlt698.parse_get_response_list` 遇到逐项 DAR 抛错、拒绝 count 0；`get_request_list` 仍拒绝空列表 | 验收只能直读 APDU，平台侧无法表达合法空列表与混合结果 | 外部 pinned 仓库更新；本仓不改 |
@@ -1025,7 +1027,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 | D2-05 执行路径 | 6016 到 601B 的管理平面可做，但事件上送依赖 D3-02/D3-05b 的事件记录与上报接线；透明转发依赖 raw I/O 的等待/比对与 ADR-0017 REPORT CHOICE[2]；6013 任务当前拒绝 scheme types 2-5 | D2-05 的“事件上送与透明转发各一例”无法在管理平面任务内完成 | 拆成 D2-05a（管理平面、ACL、GET/ACTION、持久化、DAR 诚实，夜间先做）与 D2-05b（执行，等 D3-02/D3-05b 与 raw I/O）；事件上送仍归 D3-02/D3-05b |
 | MS 编码上下文 | ACTION Data 参数与 A2 Data 结构（6014/6015/6016 到 601B）按 H.5.4 编成 `5C choice`；RSD Selector5 的 MS 是协议 SEQUENCE 字段，标准示例（`docs/698_parsed.md` 1825-1833、10311-10317）为裸 choice，产品未实现 Selector5 | 两种上下文不可混用；把 ACTION Data 的 `5C` 当缺陷会破坏 H.5.4 标准帧 | 保持 ACTION Data 的 `5C`；日后实现 RSD Selector5 时另写 typed codec，不共用 `_decode_ms` |
 | D2-06 执行面 | 601C/601D 管理平面可做；SnF/重试/CHOICE[2] 记录上报与生产来源依赖 ADR-0017 与 D3-05b | 验收“主站断开恢复、按序补齐”无法在管理平面完成 | D2-06a 管理平面已做；D2-06b/D3-05b 承接；D2-06-r 显式 storage 与事务助手；ACL cap 由 D2-07/D2-08 提升 |
-| D2-07 本机 TSAN | 内核 `vm.mmap_rnd_bits=32` 且 `/proc/sys` 只读，TSAN 启动报 unexpected memory mapping；备用 DI 重试的线程证据来自 `uv_default_loop()` 与 `cmd/dcu` 无 pthread 的代码核对 | 重试路径缺本机 TSAN 运行时证据 | CI matrix 的 TSAN 补；`docs/evidence/DCU-D2-07/summary.md` 已记录 |
+| D2-07 本机 TSAN | 内核 `vm.mmap_rnd_bits=32` 且 `/proc/sys` 只读，TSAN 启动报 unexpected memory mapping；备用 DI 重试的线程证据来自 `uv_default_loop()` 与 `targets/dcu/app` 无 pthread 的代码核对 | 重试路径缺本机 TSAN 运行时证据 | CI matrix 的 TSAN 补；`docs/evidence/DCU-D2-07/summary.md` 已记录 |
 | D2-08 采集状态字段 | 6032/6033 缺相序检测器与中继拓扑，整项回 DAR 2；6034/6035 已实现任务执行状态与按任务收发计数 | 采集失败次数与状态集本单不可读；D2-08 验收改用 6035 成功数与任务状态 | 相序检测与中继拓扑另立任务 |
 | D2-08 档案变更计数 | 执行中档案增删按新执行重开，success/sent/recv 清零；重开前在途读的响应仍给新执行记一次 recv，recv 可暂时大于 sent | 档案变更瞬间收发计数不完全配对；状态与成功数不受影响 | 档案变更少见；如需严格配对，给在途读加执行代际并在 note_rx 过滤 |
 | D3-02 冻结字段 | 表 A.6 只列 OI；Class 9 属性 3 是 `array structure {冻结周期, 关联 OAD, 存储深度}`（`698_parsed.md` 4190–4215），prd 正确；计划原写的 ACTION 8010 与“曲线冻结”无标准依据；DLT698 驱动会话上限 `DRIVER_PRIV_SIZE` 1024 字节（ACL 对象 16 字节，60 项约 1000 字节，65 项必炸） | D3-02 用标准默认节奏（周期=1）作占位；主站可配周期/深度是 D3-03；手动触发走方法 3（D3-03）；5008/5009/500A/500B/5011 无切换触发源且不进 ACL/Class 20 列表（GET A2 实测 DAR 5）；结算日默认每月 1 日 00:00 结算上月（标准为每次月结算动作，产品结算日参数未实现） | D3-03 实现属性 3 后调度器改为消费配置；切换类如需发布仍需触发源；ACL 会话上限已由 D1-21 提升（224/4096/10240），不再是阻塞；结算日可配另立参数任务 |
@@ -1067,7 +1069,7 @@ D2-05a、D2-05a-r、D2-06、D2-06-r 与 D2-07 片 1 已合并 `feat/dcu`。D2-06
 
 ### 12.6 COM 迁移登记（2026-11-22 解阻塞后）
 
-用户拍板：P2 到 P5 先在 `cmd/dcu` 内实现，不等 COM 组件。以下迁移在对应组件合并后执行，迁移完成前 DCU 私有实现是唯一实现，不得复制到其他产品。
+用户拍板：P2 到 P5 先在 `targets/dcu/app` 内实现，不等 COM 组件。以下迁移在对应组件合并后执行，迁移完成前 DCU 私有实现是唯一实现，不得复制到其他产品。
 
 | 现在（DCU 内） | 迁移到 | 迁移判据 |
 | --- | --- | --- |
@@ -1093,6 +1095,49 @@ feat/dcu 验收：clean Release build 0 warning；`check_build_warnings.py` 0 ne
 
 下一批仍按 §12.1，不因本修复波改变顺序。注释审查的开放重构项见各证据 `comments.md`，作为后续 ticket。
 
+### 12.8 2026-11-30 远端改动质量审计（任务池）
+
+审计对象 `origin/main` `7b92f7ae`，基线 `8d9bc384`。完整证据 `docs/evidence/DCU-AUDIT-2026-11-30/audit.md`。本审计只读，未改产品代码。
+
+独立门禁在 `origin/main` 干净 worktree 实测：Release 0 warning、目标 56/56、全量 390/390、验收 2/2（northbound 35 passed）、守卫自检全过、抽样 6 条变异守卫红/绿、ASAN 12 个新单元二进制 114 用例通过、fanalyzer 5 known/0 new、formal strict DCU 20 行 229s 绿。绿灯只证明代码自洽，不证明标准 698.45 互通。
+
+处理前不要 push `main`。2026-11-30 operator 已拍板：Class 18/19/23 跟标准修，缺源回 DAR 5；AUDIT-02/03/04 按此执行。修复必须带标准帧级正反例和变异守卫，不能只用对象级测试证明。
+
+一项一单明细见 `docs/plans/2026-11-30-dcu-audit-task-pool.md`。顺序：AUDIT-01 → AUDIT-05 → AUDIT-26（拍板）→ AUDIT-02 → AUDIT-03 → AUDIT-04 → D-62 → D-20 → D-18 → D-43 → D-56。AUDIT-02/03/04 共用 `dcu_698_object_model.c`、`dcu_698_axdr.c`、`dcu_698_appconn.c`，按串行冲突域执行，不并行。
+
+| ID | 严重度 | 状态 | 发现 | 落点 | 下一步 |
+| --- | --- | --- | --- | --- | --- |
+| AUDIT-01 | P0 | 已合并 main 7a24cba4 | REFACTOR-01 解码池跨调用回归，池索引非零时合法 60 元素数组返回 -1 | `foundation/src/protocol/dlt698_codec.c:805,826-829` | 补“先 ARRAY(5) 再 ARRAY(60)”回归，修池所有权 |
+| AUDIT-02 | P0 | 已合并 main 7a24cba4 | Class 18 F001 A3/A4 与 M7/M9/M10 不符合标准 | `targets/dcu/app/dcu_698_file.c:237`、`dcu_698_axdr.c:602-615`、`dcu_698_object_model.c:421`；标准 `docs/698_parsed.md:4851,8977,8981,9002,9008` | 标准修，缺源 DAR 5；先补标准帧级用例 |
+| AUDIT-03 | P0 | 已合并 main dab83845 | Class 23 M1/M4/M5 错位，A2 总加方向丢失，A7..A10 物理量错误 | `dcu_698_object_model.c:80-92`、`dcu_698_group.h:23-29`、`dcu_698_group.c:219-234`；标准 `docs/698_parsed.md:5267-5270,5297-5303,5404-5413` | 标准修，缺源 DAR 5；`dcu_698_group_sample` 无生产调用者也要一并决定 |
+| AUDIT-04 | P0 | 已合并 main e39d3494 | Class 19 4300 A5/A6 互换，M5 事件初始化假成功 | `dcu_698_devmgr.c:111`、`dcu_698_object_model.c:104,437`；标准 `docs/698_parsed.md:4957-4958,4981-4983` | 标准修，缺源 DAR 5；M5 要么真清事件，要么回 DAR 5 |
+| AUDIT-05 | P0 | 已合并 main 7a24cba4 | slot 0 采样在档案清空或删 slot 0 后失效，需量/统计/停电静默停止 | `targets/dcu/app/dcu_node.c:276`、`dcu_inventory.c:36-50,226-232`、`dcu_698_class_acq.c:421-425` | 保留终端计量点绑定，或清空时复位 `next_slot` |
+| AUDIT-06 | P1 | 已合并 main 09335b48（code 0a67298f，evidence `docs/evidence/DCU-AUDIT-06/`） | Class 15 累加值在 INT32_MAX 饱和，约 5.7 天到顶 | `targets/dcu/app/dcu_698_stat.c:117-122,150` | 15min 桶 + OI 报告窗聚合；详见任务池 AUDIT-06 |
+| AUDIT-07 | P1 | 已合并 main 823cf7d3（code 830db53f，evidence `docs/evidence/DCU-AUDIT-07/`） | 未采样统计写全零 date_time_s，不是表 49 的 FFFF 无效时标 | `targets/dcu/app/dcu_698_stat.c:124-132`、`dcu_698_class_event.c:131-137` | 共享 `dcu_698_put_invalid_date_time_s`，表 49 非法时标 |
+| AUDIT-08 | P1 | 待补守卫 | REPORT 控制字节 0x83 修复无测试，改回 0xC3 两个测试仍绿 | `foundation/src/protocol/dlt698_codec.c:537-538`、`tests/test_dcu_698_wire_vectors.c:760`、`ci/mutation_guards.tsv:40` | 断言控制字节，补变异条目 |
+| AUDIT-09 | P1 | 待同步 | 设计文档与偏差台账仍写空掩码/DAR 5，对象数 136/131 实际 155 | `docs/design/DCU_698_OBJECT_MODEL.md:103-104,175-183`、`docs/design/DCU_698_DEVIATIONS.md:23-26`、`dcu_698_object_model.c:414-416` | 同步文档或回退代码，二选一 |
+| AUDIT-10 | P1 | 待补证据 | 28/43 新证据包只有 spec+verify；D5-01d 只有 spec；P3-10..13 无验收日志；决策日志不在树 | `docs/evidence/DCU-*`、`.audit/dcu-plan-night.tsv` | 补证据或重跑验收；决策日志入库 |
+
+P2 事项：
+
+| ID | 发现 | 落点 | 下一步 |
+| --- | --- | --- | --- |
+| AUDIT-11 | 事件序号 16 位回绕，按 4 字节 DLU 编码 | `targets/dcu/app/dcu_router.h:163`、`dcu_698_class_event.c:73` | 改 32 位或写清上限，修 P3-10 的“不回绕”表述 |
+| AUDIT-12 | 全停电转单相/两相仍发 RESTORED | `targets/dcu/app/dcu_698_outage_bridge.c:29-35` | 只在 NORMAL 恢复 |
+| AUDIT-13 | 销毁 node 后对象模型 3011 实例悬空 | `targets/dcu/app/dcu_node.c:760-784` | destroy 时清实例 |
+| AUDIT-14 | 需量接受 2000 年前时间戳，编码时整条 A2 回 DAR 2 | `targets/dcu/app/dcu_698_demand.c:83` | 拒绝不可编码时间 |
+| AUDIT-15 | 无功需量用无符号 tag 并拒绝负数，当前对象行是 DAR 5 | `targets/dcu/app/dcu_698_demand.c:83,122` | 有源后改 signed tag 0x05 |
+| AUDIT-16 | `object_model_init` 不复位统计，与“可重复 init”矛盾 | `targets/dcu/mappings/dcu_698_object_model.c:711-713` | init 调 `dcu_698_stat_reset` |
+| AUDIT-17 | 非有限值进入统计和 `llround`/`round` | `targets/dcu/app/dcu_698_stat.c:54-87`、`dcu_698_harmonic.c:38-55` | 边界处 isfinite 过滤 |
+| AUDIT-18 | 通信参数两次持久化非原子，第二次失败留混合配置 | `targets/dcu/app/dcu_698_comm.c:412-416` | 两段写合并或回滚 store |
+| AUDIT-19 | 统计按内部 tag 匹配，标准 OAD 配 B/C 相匹配不上 | `targets/dcu/app/dcu_node.c:278`、`dcu_698_stat.c:54-60` | 补标准 OAD 到内部 tag 映射 |
+| AUDIT-20 | FORMAL-06 connect 成功路径与 FORMAL-05 非空 RCSD 路径在 CBMC 不可达 | `formal/cbmc/dlt698_encode_responses.c`、`dlt698_encode_get_record.c` | 加强 harness 或降级证明声明 |
+| AUDIT-21 | formal strict 300s 总预算随负载翻红，作者机 377s | `ci/scripts/check_formal.sh:10` | 拆 shard 或提高预算 |
+| AUDIT-22 | 协议 ID 守卫只认指定前缀名字，裸 OAD 与别名可绕过 | `ci/scripts/check_protocol_id_isolation.py:18,43-62` | 加裸 OAD 和别名反例 |
+| AUDIT-23 | P3-13 的 pytest 守卫没进 `run_guard_selftest.py` 或 CI | `tests/test_dcu_scripts_oad.py` | 登记并接入 CI |
+| AUDIT-24 | 计划 §12.1 仍写 11-23 夜间队列，与本表脱节 | 本文件 §12.1 | 下次派活时重写队列 |
+| AUDIT-25 | D6-02 向量映射表仍写修复前的 0x08 | `docs/evidence/DCU-D6-02/vector-standard-map.tsv:19` | 改为 0x88 并注明表 2 的 0x83 |
+
 ## Appendix A. 698 覆盖明细
 
 完整属性、方法与 OI 清单见 `docs/design/DCU_698_OI_CATALOG.md`。本计划的覆盖矩阵见第 6 节。两者不一致时，以目录为准，并开 D1-01 的核对任务。
@@ -1110,36 +1155,36 @@ python3 -I scripts/extract_dcu_698_catalog.py --check
 
 | 文件 | 目标职责 |
 | --- | --- |
-| `cmd/dcu/main.c` | 只做组合根与生命周期 |
-| `cmd/dcu/dcu_node.{h,c}` | 聚合根，持有档案、轮询、存储、事件 |
-| `cmd/dcu/dcu_698_object_model.{h,c}` | 静态对象表与查表，新增 |
-| `cmd/dcu/dcu_698_var.c` | Class 1 到 6 |
-| `cmd/dcu/dcu_698_event.c` | Class 7 与 24 |
-| `cmd/dcu/dcu_698_param.c` | Class 8 |
-| `cmd/dcu/dcu_698_freeze.c` | Class 9 |
-| `cmd/dcu/dcu_698_acq.c` | Class 10 |
-| `cmd/dcu/dcu_698_set.c` | Class 11 |
-| `cmd/dcu/dcu_698_pulse.c` | Class 12 |
-| `cmd/dcu/dcu_698_control.c` | Class 13 |
-| `cmd/dcu/dcu_698_stat.c` | Class 14 到 16 |
-| `cmd/dcu/dcu_698_display.c` | Class 17 |
-| `cmd/dcu/dcu_698_file.c` | Class 18 |
-| `cmd/dcu/dcu_698_devmgr.c` | Class 19 |
-| `cmd/dcu/dcu_698_appconn.c` | Class 20 |
-| `cmd/dcu/dcu_698_esam.c` | Class 21 |
-| `cmd/dcu/dcu_698_io.c` | Class 22 |
-| `cmd/dcu/dcu_698_group.c` | Class 23 |
-| `cmd/dcu/dcu_698_comm.c` | Class 25 与 26 |
-| `cmd/dcu/dcu_698_rules.{h,c}` | 601F 规则表与 OAD 换算，新增 |
-| `cmd/dcu/dcu_router.{h,c}` | 查表门面，保持现有调用方兼容 |
-| `cmd/dcu/dcu_north_adapter.c` | 从站端口适配，表驱动 |
-| `cmd/dcu/dcu_north_source.c` | 推送族名字与取值，名字从对象表派生 |
-| `cmd/dcu/dcu_inventory.{h,c}` | 档案仓储 |
-| `cmd/dcu/dcu_poller.{h,c}` | 采集执行，P2 后由 `edge_acq` 承担调度 |
-| `cmd/dcu/dcu_storage.{h,c}` | SQLite 与冻结查询 |
-| `cmd/dcu/dcu_event_monitor.c` | 事件检测，P3 后写 `edge_event` |
-| `cmd/dcu/dcu_runtime_health.{h,c}` | 刷盘与自检，D0-02 后替换 heartbeat 的演示职责 |
-| `cmd/dcu/dcu_driver_adapter.{h,c}` | 协议元数据登记，点表迁到规则表 |
+| `targets/dcu/app/main.c` | 只做组合根与生命周期 |
+| `targets/dcu/app/dcu_node.{h,c}` | 聚合根，持有档案、轮询、存储、事件 |
+| `targets/dcu/app/dcu_698_object_model.{h,c}` | 静态对象表与查表，新增 |
+| `targets/dcu/app/dcu_698_var.c` | Class 1 到 6 |
+| `targets/dcu/app/dcu_698_event.c` | Class 7 与 24 |
+| `targets/dcu/app/dcu_698_param.c` | Class 8 |
+| `targets/dcu/app/dcu_698_freeze.c` | Class 9 |
+| `targets/dcu/app/dcu_698_acq.c` | Class 10 |
+| `targets/dcu/app/dcu_698_set.c` | Class 11 |
+| `targets/dcu/app/dcu_698_pulse.c` | Class 12 |
+| `targets/dcu/app/dcu_698_control.c` | Class 13 |
+| `targets/dcu/app/dcu_698_stat.c` | Class 14 到 16 |
+| `targets/dcu/app/dcu_698_display.c` | Class 17 |
+| `targets/dcu/app/dcu_698_file.c` | Class 18 |
+| `targets/dcu/app/dcu_698_devmgr.c` | Class 19 |
+| `targets/dcu/app/dcu_698_appconn.c` | Class 20 |
+| `targets/dcu/app/dcu_698_esam.c` | Class 21 |
+| `targets/dcu/app/dcu_698_io.c` | Class 22 |
+| `targets/dcu/app/dcu_698_group.c` | Class 23 |
+| `targets/dcu/app/dcu_698_comm.c` | Class 25 与 26 |
+| `targets/dcu/app/dcu_698_rules.{h,c}` | 601F 规则表与 OAD 换算，新增 |
+| `targets/dcu/app/dcu_router.{h,c}` | 查表门面，保持现有调用方兼容 |
+| `targets/dcu/app/dcu_north_adapter.c` | 从站端口适配，表驱动 |
+| `targets/dcu/app/dcu_north_source.c` | 推送族名字与取值，名字从对象表派生 |
+| `targets/dcu/app/dcu_inventory.{h,c}` | 档案仓储 |
+| `targets/dcu/app/dcu_poller.{h,c}` | 采集执行，P2 后由 `edge_acq` 承担调度 |
+| `targets/dcu/app/dcu_storage.{h,c}` | SQLite 与冻结查询 |
+| `targets/dcu/app/dcu_event_monitor.c` | 事件检测，P3 后写 `edge_event` |
+| `targets/dcu/app/dcu_runtime_health.{h,c}` | 刷盘与自检，D0-02 后替换 heartbeat 的演示职责 |
+| `targets/dcu/app/dcu_driver_adapter.{h,c}` | 协议元数据登记，点表迁到规则表 |
 
 ## Appendix C. 验证命令
 
@@ -1189,8 +1234,8 @@ EDGE_PERF_GATE=1 ctest --output-on-failure -R 'dcu_scale_benchmark'
 - `docs/698_parsed.md`、`docs/698_CLASS_STUDY.md`、`docs/698_OAD_LOGICAL_RELATION.md`、`docs/698_OAD_STUDY_NOTES.md`
 - `docs/design/DCU_698_OBJECT_MODEL.md`、`docs/design/DCU_698_OI_CATALOG.md`、`scripts/extract_dcu_698_catalog.py`
 - `docs/design/NORTHBOUND_ARCHITECTURE.md`、`docs/design/slave_plane_architecture.md`
-- `docs/design/DOMAIN_CONTEXT_MAP.md`、`CONTEXT-MAP.md`、`cmd/dcu/CONTEXT.md`
+- `docs/design/DOMAIN_CONTEXT_MAP.md`、`CONTEXT-MAP.md`、`targets/dcu/app/CONTEXT.md`
 - `docs/plans/2026-11-21-terminal-common-components-plan.md`、`docs/plans/2026-11-21-distribution-terminal-plan.md`、`docs/plans/2026-11-21-protocol-coverage.md`
 - `docs/adr/0010-eliminate-global-contracts-and-tagid.md`、`docs/adr/0011-northbound-two-family-model.md`、`docs/adr/0007-storage-subsystem-hardening.md`
-- `cmd/dcu/`、`foundation/include/dlt698_codec.h`、`foundation/include/edge_slave_plane.h`、`adapters/io_drivers/src/driver_dlt698.c`
+- `targets/dcu/app/`、`foundation/include/dlt698_codec.h`、`include/edge_slave_plane.h`、`infra/drivers/io_drivers/src/driver_dlt698.c`
 - `tests/test_dcu_*.c`、`tests/test_dlt698_*.c`、`acceptance/dcu/`

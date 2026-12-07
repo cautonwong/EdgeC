@@ -1,6 +1,6 @@
 # EdgeOS / EdgeC
 
-EdgeC 是面向工业边缘设备的 C11 运行时。一个产品进程把现场总线采集、数据通道、计算管线、北向上送和管理接口装配在一起。仓库里有三个产品（IEMS、DCU、SmartBox）、一个可选的 WASM 应用宿主、Vue 前端和跨语言 SDK。
+EdgeC 是面向工业边缘设备的 C11 运行时。一个产品进程把现场总线采集、数据通道、计算管线、北向上送和管理接口装配在一起。仓库里有两个产品（IEMS、DCU）、一个可选的 WASM 应用宿主、Vue 前端和跨语言 SDK。
 
 仓库里的代码能说明实现边界，不能说明交付状态。功能是否可用以 `acceptance/` 的验收结果为准。
 
@@ -60,7 +60,7 @@ flowchart TD
 
 | 路径 | 用途 |
 | --- | --- |
-| `cmd/` | 产品与程序入口：`iems`、`dcu`、`smart_box`、`app-host`、`edgeos-launcher` 等 |
+| `cmd/` | 产品与程序入口：`iems`、`dcu`、`app-host`、`edgeos-launcher` 等 |
 | `modules/` | 18 个可复用运行时模块，例如 `edge_core`、`edge_io`、`edge_stream`、`edge_north`、`edge_app_host` |
 | `adapters/` | 9 个适配层：平台、驱动、SQLite、REST、MQTT、MCP、流算法等 |
 | `foundation/` | 基础类型、算法、协议编解码与缓冲池，不含 IO 与全局状态 |
@@ -86,7 +86,7 @@ ctest --test-dir build --output-on-failure
 python3 ci/scripts/run_guard_selftest.py
 ```
 
-产品二进制落在 `build/products/<product>/`。`./test.sh` 是已配置 `build/` 的 C 单元测试入口。产品验收由独立的 `test-platform` 按 `acceptance/testplatform.sha` 固定版本驱动，当前 19 个任务分布在 `dcu`、`iems`、`smart_box` 三个产品下：
+产品二进制落在 `build/products/<product>/`。`./test.sh` 是已配置 `build/` 的 C 单元测试入口。产品验收由独立的 `test-platform` 按 `acceptance/testplatform.sha` 固定版本驱动，当前 18 个任务分布在 `dcu`、`iems` 两个产品下：
 
 ```bash
 ./test.sh

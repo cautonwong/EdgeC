@@ -1,0 +1,243 @@
+/**
+ * @file iems_control_loop.c
+ * @brief W2-03: strategy -> BESS aggregate -> PCS command closed loop.
+ */
+
+#include "iems_control_loop.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <uv.h>
+
+#include "edge_log.h"
+#include "iems_driver_adapter.h"
+
+static uint64_t _loop_now_ns(void *ctx_v) {
+    iems_control_loop_ctx_t *ctx = (iems_control_loop_ctx_t *)ctx_v;
+    const uint64_t now = uv_hrtime();
+    if (ctx) ctx->last_clock_ns = now;
+    return now;
+}
+
+static int _resolve_route(iems_control_loop_ctx_t *ctx, iems_device_route_t *out) {
+    if (!ctx || !out) return -1;
+    if (ctx->route_cached) {
+        *out = ctx->route;
+        return 0;
+    }
+    if (!ctx->db) return -1;
+    iems_device_route_t route;
+    if (iems_poll_task_route(ctx->db, IEMS_TAG_PCS_CONTROL, &route) != 0) return -1;
+    if (route.bus_id < 0 || route.slave_id == 0 || route.protocol[0] == '\0') return -1;
+    ctx->route = route;
+    ctx->route_cached = true;
+    *out = route;
+    return 0;
+}
+
+/* BMS port: one dense sample per cabinet; a missing/offline rack is invalid. */
+static iems_bess_port_status_t _bms_read_all(void *ctx_v, iems_bess_bms_sample_t *samples,
+                                             uint8_t capacity, uint8_t *out_count,
+                                             uint64_t *out_epoch) {
+    iems_control_loop_ctx_t *ctx = (iems_control_loop_ctx_t *)ctx_v;
+    if (!ctx || !ctx->node || !samples || !out_count || !out_epoch) {
+        return IEMS_BESS_PORT_REJECTED;
+    }
+    iems_bms_cluster_engine_t *bms = iems_node_get_bms(ctx->node);
+    if (!bms) return IEMS_BESS_PORT_NO_DATA;
+
+    uint8_t count = ctx->cabinet_count;
+    if (count > capacity) count = capacity;
+    /* The aggregate took `now` before calling this port; stamping the sample
+     * with a later hrtime() would look like a future sample and be rejected as
+     * stale. Reuse the clock reading the aggregate just made. */
+    const uint64_t now_ns = ctx->last_clock_ns ? ctx->last_clock_ns : uv_hrtime();
+    const double per_cabinet_kw =
+        ctx->cabinet_count > 0 ? ctx->cabinet_rating_kw / (double)ctx->cabinet_count : 0.0;
+    for (uint8_t i = 0; i < count; i++) {
+        iems_bess_bms_sample_t *sample = &samples[i];
+        memset(sample, 0, sizeof(*sample));
+        sample->sample_ts_ns = now_ns;
+        if (i + 1u > IEMS_MAX_BMS_RACKS) continue;
+        const iems_bms_rack_t *rack = &bms->racks[i];
+        if (!rack->is_online) continue;
+        sample->online = true;
+        sample->valid = isfinite(rack->soc_pct);
+        sample->soc_pct = rack->soc_pct;
+        sample->max_charge_kw = per_cabinet_kw;
+        sample->max_discharge_kw = per_cabinet_kw;
+        if (rack->alarm_level >= BMS_ALARM_LEVEL_3 || bms->is_emergency_trip) {
+            sample->fault_bits |= 1u;
+        }
+    }
+    *out_count = count;
+    *out_epoch = now_ns;
+    return IEMS_BESS_PORT_OK;
+}
+
+/* PCS port: every cabinet setpoint goes through the one 8005 sink, with the
+ * slave address resolved from poll_tasks/inventory (never a literal). */
+static iems_bess_port_status_t _pcs_submit(void *ctx_v, const iems_bess_pcs_command_t *cmd,
+                                           iems_bess_pcs_ack_t *ack) {
+    iems_control_loop_ctx_t *ctx = (iems_control_loop_ctx_t *)ctx_v;
+    if (!ctx || !ctx->node || !cmd) return IEMS_BESS_PORT_REJECTED;
+    iems_device_route_t route;
+    if (_resolve_route(ctx, &route) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-CTRL] no unique route for tag %u; cabinet %u command refused",
+                 IEMS_TAG_PCS_CONTROL, (unsigned)cmd->cabinet_id);
+        return IEMS_BESS_PORT_REJECTED;
+    }
+    iems_pcs_command_t pcs = {
+        .source = IEMS_PCS_SOURCE_STRATEGY,
+        .seq = cmd->command_seq,
+        .ts_ms = uv_hrtime() / 1000000ULL,
+        .p_kw = cmd->active_power_kw,
+        .valid_mask = IEMS_PCS_COMMAND_VALID_P,
+        .ttl_ms = 0,
+        .group_result = IEMS_STRAT_OK,
+    };
+    int rc =
+        iems_node_apply_pcs_command(ctx->node, &pcs, route.bus_id, route.slave_id, route.protocol);
+    if (rc == 0) {
+        if (ack) {
+            ack->status = IEMS_BESS_PORT_OK;
+            ack->accepted_ts_ns = uv_hrtime();
+        }
+        return IEMS_BESS_PORT_OK;
+    }
+    LOG_WARN(LOG_CAT_CORE, "[IEMS-CTRL] cabinet %u command rejected rc=%d",
+             (unsigned)cmd->cabinet_id, rc);
+    return IEMS_BESS_PORT_REJECTED;
+}
+
+static iems_bess_port_status_t _pcs_read_status(void *ctx_v, uint8_t cabinet_id,
+                                                iems_bess_pcs_status_t *out) {
+    iems_control_loop_ctx_t *ctx = (iems_control_loop_ctx_t *)ctx_v;
+    if (!ctx || !ctx->node || !out) return IEMS_BESS_PORT_REJECTED;
+    if (cabinet_id == 0 || cabinet_id > ctx->cabinet_count) return IEMS_BESS_PORT_NO_DATA;
+
+    iems_pcs_command_stats_t stats;
+    if (iems_node_get_pcs_command_stats(ctx->node, &stats) != 0) return IEMS_BESS_PORT_NO_DATA;
+    memset(out, 0, sizeof(*out));
+    out->online = true;
+    out->onoff_acked = true;
+    out->valid = true;
+    /* Report the last value whose driver response was verified; a submit that
+     * timed out/failed never becomes "measured". */
+    out->measured_active_kw = stats.last_verified_kw;
+    out->max_charge_kw = ctx->cabinet_rating_kw;
+    out->max_discharge_kw = ctx->cabinet_rating_kw;
+    out->sample_ts_ns = ctx->last_clock_ns ? ctx->last_clock_ns : uv_hrtime();
+    return IEMS_BESS_PORT_OK;
+}
+
+void iems_control_loop_init(iems_control_loop_ctx_t *ctx, iems_node_t *node, sqlite_svc_t *db,
+                            uint8_t cabinet_count, double site_rating_kw) {
+    if (!ctx) return;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->node = node;
+    ctx->db = db;
+    ctx->cabinet_count = cabinet_count > 0 ? cabinet_count : 1;
+    ctx->cabinet_rating_kw = site_rating_kw > 0.0 ? site_rating_kw : 0.0;
+}
+
+bool iems_control_loop_gate_open(const iems_node_t *node, bool site_write_enable) {
+    if (!node || !site_write_enable) return false;
+    iems_loop_watchdog_stats_t wd;
+    if (iems_node_get_watchdog_stats((iems_node_t *)node, &wd) != 0 || wd.watchdog_degraded) {
+        return false;
+    }
+    iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety((iems_node_t *)node);
+    if (!fire) return false;
+    if (fire->is_pcs_emergency_stop || fire->is_hv_breaker_tripped ||
+        fire->current_stage >= FIRE_STAGE_2_ALARM) {
+        return false;
+    }
+    return true;
+}
+
+int iems_control_loop_bind_safety_route(iems_control_loop_ctx_t *ctx) {
+    if (!ctx || !ctx->node || !ctx->db) return -1;
+    iems_device_route_t route;
+    if (iems_poll_task_route(ctx->db, IEMS_TAG_PCS_CONTROL, &route) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "[IEMS-CTRL] no unique route for tag %u; safety stop will refuse",
+                  IEMS_TAG_PCS_CONTROL);
+        return -1;
+    }
+    if (route.bus_id < 0 || route.slave_id == 0 || route.protocol[0] == '\0') return -1;
+    ctx->route = route;
+    ctx->route_cached = true;
+    return iems_node_set_safety_route(ctx->node, route.bus_id, route.slave_id, route.protocol);
+}
+
+iems_bess_t *iems_control_loop_bess_create(iems_control_loop_ctx_t *ctx,
+                                           iems_bess_storage_t *storage,
+                                           const iems_site_config_t *site) {
+    if (!ctx || !storage || !site) return NULL;
+    uint8_t count = site->bess_cabinet_count;
+    if (count == 0) count = 1;
+    if (count > IEMS_BESS_MAX_CABINETS) count = IEMS_BESS_MAX_CABINETS;
+
+    iems_bess_config_t cfg = {0};
+    cfg.cabinet_count = count;
+    for (uint8_t i = 0; i < count; i++) {
+        snprintf(cfg.cabinet[i].lc_no, sizeof(cfg.cabinet[i].lc_no), "LC%u", (unsigned)(i + 1));
+    }
+    cfg.soc_window = (iems_bess_soc_window_t){
+        .min = site->soc_policy.hard_min_pct,
+        .min_back = site->soc_policy.soft_min_pct,
+        .max_back = site->soc_policy.soft_max_pct,
+        .max = site->soc_policy.hard_max_pct,
+    };
+    cfg.low_soc_enable = false;
+    cfg.low_soc_threshold_pct = 0.0;
+    cfg.low_soc_power_kw = 0.0;
+    cfg.heartbeat_ms = 1000.0;
+    cfg.deadband_kw = 0.0;
+    cfg.bms_stale_ms = 3000.0;
+    cfg.command_timeout_ms = 2000.0;
+    cfg.command_fail_limit = 3;
+    cfg.policy = IEMS_BESS_POLICY_REDISTRIBUTE;
+
+    iems_bess_ports_t ports = {
+        .pcs = {.ctx = ctx, .submit = _pcs_submit, .read_status = _pcs_read_status},
+        .bms = {.ctx = ctx, .read_all = _bms_read_all},
+        .clock = {.ctx = ctx, .now_ns = _loop_now_ns},
+    };
+    iems_bess_t *bess = iems_bess_create_in(storage, &cfg, ports);
+    if (bess && iems_bess_apply_soc_policy(bess, &site->soc_policy) != 0) {
+        iems_bess_destroy(bess);
+        return NULL;
+    }
+    return bess;
+}
+
+int iems_control_loop_apply(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
+                            const iems_strategy_host_output_t *out) {
+    if (!ctx || !bess || !out) return -1;
+    /* The gate is re-checked here so a direct caller cannot bypass the fire /
+     * watchdog interlock between observe beats. */
+    if (!iems_node_write_enabled(ctx->node) || !iems_control_loop_gate_open(ctx->node, true)) {
+        return IEMS_WRITE_DENIED_WRITE_DISABLED;
+    }
+    if (out->group_result != IEMS_STRAT_OK) return -2;
+    if (!isfinite(out->pcs_p_kw)) return -3;
+    const uint64_t request_id = ++ctx->next_request_id;
+    iems_bess_result_t result;
+    int rc = iems_bess_request_power(bess, out->pcs_p_kw, request_id, &result);
+    if (rc < 0) {
+        LOG_WARN(LOG_CAT_CORE, "[IEMS-CTRL] BESS request %.3f kW refused rc=%d", out->pcs_p_kw, rc);
+        return rc;
+    }
+    if (result.status == IEMS_BESS_SHORTFALL || result.status == IEMS_BESS_PARTIAL) {
+        LOG_WARN(LOG_CAT_CORE,
+                 "[IEMS-CTRL] BESS partial: requested=%.3f allocated=%.3f shortfall=%.3f",
+                 result.requested_kw, result.allocated_kw, result.shortfall_kw);
+    }
+    return 0;
+}
+
+void iems_control_loop_site_fault(iems_bess_t *bess, uint32_t fault_bits) {
+    if (bess) (void)iems_bess_set_site_fault(bess, fault_bits);
+}

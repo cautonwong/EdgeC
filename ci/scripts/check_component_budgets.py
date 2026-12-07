@@ -8,6 +8,12 @@ import re
 import subprocess
 import sys
 
+from c_source_scan import NON_TARGET_LAYERS, require_nonempty
+
+# component.meta is declared by the component and adapter layers.
+COMPONENT_LAYERS = tuple(
+    layer for layer in NON_TARGET_LAYERS if layer in ("components", "infra")
+)
 META = re.compile(r"^([A-Za-z0-9_]+)=(.*)$")
 TARGET = re.compile(r"add_library\(\s*([A-Za-z0-9_]+)")
 
@@ -31,20 +37,40 @@ def component_target(component_dir):
     return match.group(1) if match else None
 
 
+# The composition root injects its process-state object into every archive via
+# edge_common_interface; that RAM is the root's budget, not the component's.
+COMPOSITION_STATE_MEMBER = "process_state.c.o"
+
+
 def archive_sizes(archive):
     output = subprocess.check_output(["size", "-t", archive], text=True)
-    for line in reversed(output.splitlines()):
+    total = 0
+    seen_member = False
+    for line in output.splitlines()[1:]:
         parts = line.split()
-        if len(parts) >= 4 and parts[-1] == "(TOTALS)":
-            data, bss = (int(parts[1]), int(parts[2]))
-            return data + bss
-    raise RuntimeError(f"size output has no TOTALS for {archive}")
+        if not parts:
+            continue
+        if "(TOTALS)" in line:
+            break
+        if len(parts) >= 6 and parts[0].isdigit():
+            seen_member = True
+            if COMPOSITION_STATE_MEMBER in line:
+                continue
+            total += int(parts[1]) + int(parts[2])
+    if not seen_member:
+        raise RuntimeError(f"size output has no members for {archive}")
+    return total
 
 
 def components(root):
-    for kind in ("modules", "adapters"):
-        for meta_path in sorted(glob.glob(os.path.join(root, kind, "*", "component.meta"))):
-            yield kind, meta_path
+    metas = []
+    for layer in COMPONENT_LAYERS:
+        metas.extend(
+            glob.glob(os.path.join(root, layer, "**", "component.meta"), recursive=True)
+        )
+    for meta_path in require_nonempty("COMPONENT_BUDGET", sorted(metas)):
+        rel = os.path.relpath(os.path.dirname(meta_path), root).replace(os.sep, "/")
+        yield rel, meta_path
 
 
 def main():
@@ -55,25 +81,24 @@ def main():
     root = os.path.abspath(args.root)
     build = os.path.abspath(args.build)
     problems = []
-    for kind, meta_path in components(root):
+    for rel, meta_path in components(root):
         component_dir = os.path.dirname(meta_path)
-        name = os.path.basename(component_dir)
         meta = load_meta(meta_path)
         ram_max = int(meta.get("ram_bytes_max", "0"))
         if ram_max <= 0:
-            problems.append(f"{kind}/{name}: no RAM budget declared")
+            problems.append(f"{rel}: no RAM budget declared")
             continue
         target = component_target(component_dir)
         if not target:
-            problems.append(f"{kind}/{name}: no add_library target")
+            problems.append(f"{rel}: no add_library target")
             continue
-        archive = os.path.join(build, kind, name, f"lib{target}.a")
+        archive = os.path.join(build, rel, f"lib{target}.a")
         if not os.path.exists(archive):
-            problems.append(f"{kind}/{name}: archive missing at {archive}")
+            problems.append(f"{rel}: archive missing at {archive}")
             continue
         ram = archive_sizes(archive)
         if ram > ram_max:
-            problems.append(f"{kind}/{name}: RAM {ram} > {ram_max}")
+            problems.append(f"{rel}: RAM {ram} > {ram_max}")
     if problems:
         print("❌ [COMPONENT_BUDGET] violations:")
         for problem in problems:

@@ -19,10 +19,11 @@ import sys
 
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
-guard = "    if (need > cap) return -1;\n"
+guard = "    if (need > cap) return -1;\n\n    size_t off = 0;"
+replace = "\n    size_t off = 0;"
 if text.count(guard) != 1:
     sys.exit(f"guard occurrence count is {text.count(guard)}, expected 1")
-open(path, "w", encoding="utf-8").write(text.replace(guard, "", 1))
+open(path, "w", encoding="utf-8").write(text.replace(guard, replace, 1))
 PY
 
 INCLUDES=(-I"$ROOT_DIR/foundation/include")

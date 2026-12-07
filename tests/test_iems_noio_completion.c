@@ -56,7 +56,7 @@ static int setup(void **state) {
 
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_noio_done_%d", (int)getpid());
-    assert_int_equal(datahub_init(&f->hub, &f->loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL),
+    assert_int_equal(datahub_init(&f->hub, &f->loop, shm_name, 16, NULL, 0, NULL),
                      0);
     assert_int_equal(arbiter_init(&f->arb, &f->loop), 0);
     arbiter_resume(f->arb);

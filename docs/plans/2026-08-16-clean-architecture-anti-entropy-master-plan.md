@@ -30,7 +30,7 @@
 |  1. 旧 `src/` 目录性质   • 顶层 CMake 已不再 `add_subdirectory(src)`，`src/`  • Phase 1 是“删除死树 + 平移 4 个 |
 |                            大部分代码已是死代码，仅 4 个文件被 `edge_io` 引用。 仍被引用的存活文件”。           |
 |                                                                                                               |
-|  2. 头文件真实路径       • `edge_driver.h` 真实位置在 `modules/edge_io/include/`• 修正所有文档路径引用，杜绝路径悬空。|
+|  2. 头文件真实路径       • `edge_driver.h` 真实位置在 `components/edge_io/include/`• 修正所有文档路径引用，杜绝路径悬空。|
 |                            并非顶层 `include/`。                                                              |
 |                                                                                                               |
 |  3. 基线漂移风险         • 工作区当前存在 DCU 12 个、IEMS 7 个新交付模块等约    • 必须执行 Phase 0（AEP-001~003） |
@@ -99,14 +99,14 @@ graph TD
 | `AEP-003` | **修复 CI 覆盖率参数**：将 `-DENABLE_COVERAGE=ON` 改为 `-DCOVERAGE=ON`，确认 ASan/TSan 矩阵 | `AEP-002` | CI 覆盖率产出 gcda，ASan job 跑完 134 项 | 0.5d |
 | `AEP-004` | **R3 未闭合项收口**：T-002 剩余（HMAC 外置、DataHub 回写、去硬编码 DTC） | 无 | `go test` 新增用例全绿，`rg` 扫描无硬编码密钥 | 1.0d |
 | `AEP-005` | **评审意见双向映射**：建立 R1~R5 评审意见与 AEP/T-xxx 历史工单映射表 | 无 | `docs/plans/TICKET_MAPPING.md` 落盘 | 0.5d |
-| `AEP-006` | **核心目录只读门禁原型**：配置 CODEOWNERS 与 PR 路径检查规则 | `AEP-001` | 改动 `modules/edge_core` 的 PR 触发警告标记 | 0.5d |
+| `AEP-006` | **核心目录只读门禁原型**：配置 CODEOWNERS 与 PR 路径检查规则 | `AEP-001` | 改动 `components/edge_core` 的 PR 触发警告标记 | 0.5d |
 
 ---
 
 ### 4.1 Phase 1：双重源码树清理 (P1，3~5 人天)
 | 工单 ID | 任务内容 | 前置依赖 | 机械化验收门禁 (DoD) | 估时 |
 |:---|:---|:---|:---|:---:|
-| `AEP-101` | **平移存活文件**：将 `northbound_mgr.c`、`sched_engine.c`、`sched_port.c`、`io_executor_linux.c` 平移至 `modules/edge_io/src/` | `AEP-001` | `rg 'src/main_loop\|src/platform' modules/` 输出为 0 | 1.0d |
+| `AEP-101` | **平移存活文件**：将 `northbound_mgr.c`、`sched_engine.c`、`sched_port.c`、`io_executor_linux.c` 平移至 `components/edge_io/src/` | `AEP-001` | `rg 'src/main_loop\|src/platform' modules/` 输出为 0 | 1.0d |
 | `AEP-102` | **重构 edge_io CMake**：移除所有 `${CMAKE_SOURCE_DIR}/src/...` 路径 | `AEP-101` | `edge_io/CMakeLists.txt` 无跨目录路径；CTest 134 保持通过 | 0.5d |
 | `AEP-103` | **死代码审计报告**：确认 `src/` 其余文件（旧 core/stream_engine 等）无外部引用 | `AEP-101` | 输出 `docs/reports/dead_code_audit.md` | 0.5d |
 | `AEP-104` | **安全物理删除旧 src/**：删除根目录 `src/`（含 `src/CMakeLists.txt`） | `AEP-103` | 删除后全量构建通过，CTest 134 + Omnis 10 保持 100% 通过 | 0.5d |
@@ -118,9 +118,9 @@ graph TD
 | 工单 ID | 任务内容 | 前置依赖 | 机械化验收门禁 (DoD) | 估时 |
 |:---|:---|:---|:---|:---:|
 | `AEP-201` | **定义存储/总线抽象虚表**：定义 `storage_ops_t`、`datahub_ops_t` 纯抽象接口与依赖注入点 | `AEP-105` | `include/storage_ops.h` 落盘，接口评审通过 | 1.0d |
-| `AEP-202` | **实现迁移 storage 模块**：迁移 `sqlite_service` 到 `modules/edge_infra/storage/`（保留 WAL/SnF 语义） | `AEP-201` | ADR-0007 专项测试 100% 变绿 | 2.5d |
-| `AEP-203` | **实现迁移 bus 模块**：迁移 `datahub_dds.c`、`datahub_mqtt.c` 到 `modules/edge_infra/bus_*` | `AEP-201` | DDS 与 MQTT 单元测试 100% 通过 | 2.0d |
-| `AEP-204` | **内核依赖白名单收窄**：`modules/edge_core/CMakeLists.txt` 移除 SQLite3/MQTT/DDS/cJSON 链接 | `AEP-202/203` | `scripts/check_core_symbols.sh` 校验 `nm -u` 无数据库/网络库符号 | 1.0d |
+| `AEP-202` | **实现迁移 storage 模块**：迁移 `sqlite_service` 到 `infra/storage/edge_infra_storage/`（保留 WAL/SnF 语义） | `AEP-201` | ADR-0007 专项测试 100% 变绿 | 2.5d |
+| `AEP-203` | **实现迁移 bus 模块**：迁移 `datahub_dds.c`、`datahub_mqtt.c` 到 `infra/core/bus_*` | `AEP-201` | DDS 与 MQTT 单元测试 100% 通过 | 2.0d |
+| `AEP-204` | **内核依赖白名单收窄**：`components/edge_core/CMakeLists.txt` 移除 SQLite3/MQTT/DDS/cJSON 链接 | `AEP-202/203` | `scripts/check_core_symbols.sh` 校验 `nm -u` 无数据库/网络库符号 | 1.0d |
 | `AEP-205` | **尺寸门禁脚本落地**：定义 `Release + strip` 测量口径，CI 增加尺寸报告与阈值告警 | `AEP-204` | CI 生成库尺寸 artifact，超出阈值告警 | 0.5d |
 | `AEP-206` | **清理 35 个 SQLite 调用点**：重定向 35 个 C/H 文件的 include 路径与 CMake 链接 | `AEP-202` | 全局搜索 `sqlite_service.h` 无遗留旧包含路径 | 1.0d |
 | `AEP-207` | **Kconfig 重排**：产品按需配置 `CONFIG_EDGE_INFRA_SQLITE` / `DDS` / `MQTT` | `AEP-204` | iems、dcu、smart_box 三种产品配置均可独立编译通过 | 1.0d |
@@ -144,7 +144,7 @@ graph TD
 |:---|:---|:---|:---|:---:|
 | `AEP-351` | **建立 CONTEXT-MAP 与领域词汇**：编写根目录 `CONTEXT-MAP.md` 与 DCU/IEMS/SmartBox 各域 `CONTEXT.md` | 无 | 四大上下文统一语言词汇表落盘 | 1.0d |
 | `AEP-352` | **TagID 兼容分域与别名映射**：新域走 `0x01xxxx` 分域，存量 Tag 建立 `legacy_aliases.yaml` 零破坏映射 | `AEP-351` | 编译器校验通过，存量数据库与通信零回归 | 1.0d |
-| `AEP-353` | **ACL 防腐层模块落地**：在 `modules/edge_infra/acl/` 中实现规约寄存器到领域实体的双向映射 | `AEP-352` | 单元测试验证原始物理寄存器地址不穿透业务层 | 1.5d |
+| `AEP-353` | **ACL 防腐层模块落地**：在 `infra/core/acl/` 中实现规约寄存器到领域实体的双向映射 | `AEP-352` | 单元测试验证原始物理寄存器地址不穿透业务层 | 1.5d |
 | `AEP-354` | **核心业务场景用例固化**：为 DCU（冻结抄读）与 IEMS（防逆流孤岛）固化 DDD 场景测试 | `AEP-351` | Matrix 仿真用例全绿 | 1.0d |
 | `AEP-355` | **跨产品同名 Tag 冲突查重**：在 validator 中加入全局契约查重引擎 | `AEP-352` | 注入冲突 YAML 触发编译器报错 | 0.5d |
 
@@ -180,7 +180,7 @@ graph TD
 | `AEP-513` | **需求追踪矩阵 (RTM) 工具**：建立需求 $\rightarrow$ 架构 $\rightarrow$ 测试 $\rightarrow$ 证据链双向追溯表 | `AEP-512` | 认证类产品 RTM 报告生成 | 1.0d |
 | `AEP-514` | **性能基线与资源预算门禁**：建立 DataHub 延迟、Ring 吞吐、内存峰值自动化性能回归 CI | `AEP-105` | 性能基准报告与阈值告警生效 | 1.0d |
 | `AEP-515` | **二开上游贡献与同步规范**：输出 Fork $\rightarrow$ Upstream PR 规范与 SDK 更新推送机制 | `AEP-405` | 规范文档发布 | 0.5d |
-| `AEP-516` | **MISRA C:2012 静态扫描试点**：在 `modules/edge_core` 试点启用 MISRA 静态合规扫描 | `AEP-204` | 试点模块扫描报告无致命违规 | 1.0d |
+| `AEP-516` | **MISRA C:2012 静态扫描试点**：在 `components/edge_core` 试点启用 MISRA 静态合规扫描 | `AEP-204` | 试点模块扫描报告无致命违规 | 1.0d |
 
 ---
 

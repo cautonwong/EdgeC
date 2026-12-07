@@ -1,0 +1,13 @@
+# FTU 验收任务:产品壳拉起真实 edge-ftu 自检,用例经平台模拟台架验通路。
+id: dist-terminal-ftu
+product: ftu
+kind: acceptance
+launch:
+  - ${PYTHON}
+  - dist_terminal_product.py
+  - --product
+  - ftu
+  - --port
+  - ${PORT}
+devices: configs/devices.yaml
+select: tag:dist_terminal

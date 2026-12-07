@@ -9,7 +9,7 @@
 
 ## 1. 范围与方法
 
-**本次勘察**：北向推送族（`northbound_mgr` + 传输 + SnF）、北向服务族（`bus_orchestrator` 从站 + `session_manager` + `req_slave_exchange`）、南向驱动与编解码（`modules/edge_protocol` + `modules/edge_io` 驱动/请求层/仲裁器）、三个产品（DCU / IEMS / SmartBox）的组合根、适配层与配置、相关测试与门禁。
+**本次勘察**：北向推送族（`northbound_mgr` + 传输 + SnF）、北向服务族（`bus_orchestrator` 从站 + `session_manager` + `req_slave_exchange`）、南向驱动与编解码（`modules/edge_protocol` + `components/edge_io` 驱动/请求层/仲裁器）、三个产品（DCU / IEMS / SmartBox）的组合根、适配层与配置、相关测试与门禁。
 
 **未勘察**：Matrix 场景引擎、`edge_algo`、Web UI / REST 管理面、MCP、存储子系统内部、NPU、WASM、DDS 后端细节。凡与上述链路无关的结论不写入本文。
 
@@ -36,7 +36,7 @@ flowchart LR
             IEMS["IEMS: iems_app / iems_driver_adapter"]
             BOX["SmartBox: main.c 定时轮询"]
         end
-        subgraph IO["modules/edge_io"]
+        subgraph IO["components/edge_io"]
             ORCH["bus_orchestrator + engines"]
             REQ["session_manager / 请求层 edge_api"]
             DM["driver_manager"]
@@ -47,7 +47,7 @@ flowchart LR
         subgraph PROTO["modules/edge_protocol"]
             CODEC["纯 codec: Modbus / 645 / 698 / IEC101/104 / DLMS / CAN / Sparkplug / JSON"]
         end
-        subgraph CORE["modules/edge_core / edge_infra"]
+        subgraph CORE["components/edge_core / edge_infra"]
             HUB["DataHub 影子表 + Ring"]
             ARB["arbiter 每总线队列"]
             INFRA["MQTT / DDS 后端"]
@@ -79,7 +79,7 @@ flowchart LR
 
 ### 2.2 依赖方向
 
-- `modules/edge_protocol` 只允许依赖 `edge_core`；`modules/edge_io` 允许依赖 `core/algo/protocol/stream/security/infra/mgmt`（门禁 `ci/scripts/check_plane_isolation.py:62-81`，已验证）。
+- `modules/edge_protocol` 只允许依赖 `edge_core`；`components/edge_io` 允许依赖 `core/algo/protocol/stream/security/infra/mgmt`（门禁 `ci/scripts/check_plane_isolation.py:62-81`，已验证）。
 - `cmd/<product>` 可以 include 协议 codec 头并直接使用 DataHub；`modules/` 内的驱动不得 include `cmd/` 或 `datahub.h`（`scripts/check_architecture_layers.sh:84-107`，已验证）。
 - 北向取数与从站取数均通过消费方定义的端口注入：`edge_north_source_ops_t`（`foundation/include/edge_north_plane.h`）、`edge_slave_source_ops_t`（`edge_slave_plane.h`），实现在 `cmd/`。
 
@@ -87,9 +87,9 @@ flowchart LR
 
 | 项 | 现状 | 证据 | 置信度 |
 |---|---|---|---|
-| `northbound_mgr` 仍直连 DataHub | 头文件 include `shmring.h`，并提供兼容入口 `northbound_source_from_datahub()` | `include/northbound_mgr.h:9,150-160`；`modules/edge_io/src/northbound_mgr.c` | 已验证 |
+| `northbound_mgr` 仍直连 DataHub | 头文件 include `shmring.h`，并提供兼容入口 `northbound_source_from_datahub()` | `include/northbound_mgr.h:9,150-160`；`components/edge_io/src/northbound_mgr.c` | 已验证 |
 | 引擎/管理面直接用 DataHub | `session_manager` / `slave_engine` / `northbound_mgr` 等仍在 `modules/` 内调用 `datahub_*`；ADR-002 §5.1 已声明"下一个议题" | `docs/design/ADR002_MIGRATION_PLAN.md:589-618` | 已验证（文档自述） |
-| 雷达驱动绕过驱动接口 | `driver_radar_fmcw.c` 直接 `datahub_write_shadow`，全仓无生产调用 | `modules/edge_io/src/driver_radar_fmcw.c:54-62` | 已验证 |
+| 雷达驱动绕过驱动接口 | `driver_radar_fmcw.c` 直接 `datahub_write_shadow`，全仓无生产调用 | `components/edge_io/src/driver_radar_fmcw.c:54-62` | 已验证 |
 | CONTEXT-MAP 与 ADR-0010 冲突 | `CONTEXT-MAP.md` 仍写"全局唯一 TagID / 契约查表"，而 ADR-0010 与 README 已废除全局契约与 TagID | `CONTEXT-MAP.md:93-103`；`README.md:26-28` | 已验证 |
 | 从站平面设计文档已过期 | 文档仍写 `driver_contract_injection_t` + `edge_driver_read_shadow`，两者已被 ADR-002 删除 | `docs/design/slave_plane_architecture.md:74-93` | 已验证 |
 
@@ -99,11 +99,11 @@ flowchart LR
 
 | 上下文 | 优先级 / 线程 | 触发方式 | 证据 | 置信度 |
 |---|---|---|---|---|
-| 产品主循环 | 进程主线程，`uv_run` | 定时器回调：DCU 5 s 轮询、IEMS 每任务 `uv_periodic`、SmartBox 0.5–1 s 定时器 | `cmd/dcu/main.c:360-371`；`cmd/iems/iems_app.c:337-398`；`cmd/smart_box/main.c:568-597` | 已验证 |
+| 产品主循环 | 进程主线程，`uv_run` | 定时器回调：DCU 5 s 轮询、IEMS 每任务 `uv_periodic`、SmartBox 0.5–1 s 定时器 | `targets/dcu/app/main.c:360-371`；`targets/iems/app/iems_app.c:337-398`；`cmd/smart_box/main.c:568-597` | 已验证 |
 | 北向推送线程 | 独立 `uv_thread` + 私有 `uv_loop` | 500 ms 兜底轮询 + `uv_async` 数据唤醒；SnF 5 s 定时器共用该 loop | `northbound_mgr.c:487-553,504-506,693-698`；`snf_manager.c:34-139` | 已验证 |
 | Paho MQTT 回调线程 | 第三方库内部线程 | 连接/断连/消息到达回调；`on_downlink` 在此线程执行 | `mqtt_producer.c:109-127`；`northbound_mgr.c:247-262` | 已验证（线程归属）；线程安全为推断 |
 | 从站应答 | 总线 IO 回调内同步执行 | 收到帧 → `session_manager_handle_rx` 遍历会话 → `req_slave_exchange` | `slave_engine.c:42-90`；`session_manager.c:119-148` | 已验证 |
-| 主站调度 | 每总线 arbiter 队列（max 128，老化 50 ms，EDF） | `edge_api_*` 提交 → `master_engine` setup/encode/超时/异步写 | `modules/edge_core/src/arbiter.c:37-68,260-328`；`engines/master_engine.c:185-228` | 已验证 |
+| 主站调度 | 每总线 arbiter 队列（max 128，老化 50 ms，EDF） | `edge_api_*` 提交 → `master_engine` setup/encode/超时/异步写 | `components/edge_core/src/arbiter.c:37-68,260-328`；`engines/master_engine.c:185-228` | 已验证 |
 | 测试 | 宿主机 x86_64 CTest | 单元测试；无板级 / HIL 框架 | `tests/CMakeLists.txt`；`.github/workflows/ci.yml:27-30` | 已验证（静态） |
 
 **关键结论**：南向主站请求是异步的（提交后回调）；从站应答与北向下行回调分别在 IO 回调线程和 Paho 线程同步执行，**不经过产品主循环**（推断：产品聚合根与回调之间没有显式加锁）。
@@ -115,7 +115,7 @@ flowchart LR
 | 数据 | 写者 | 读者 | 一致性手段 | 是否违反设计规则 | 证据 |
 |---|---|---|---|---|---|
 | DataHub 影子表 | 产品聚合根 / 轮询回调 | 北向 `resolve` / `peek`、从站 `resolve`、UI | SeqLock 快照 | 否（产品侧写入） | `iems_app.c:260-274`；`dcu_router.c`；`datahub.h` |
-| 产品静态点表（DCU/IEMS/SmartBox） | 编译期只读 | 产品适配层、北向 name/scale | 无（只读） | 否 | `cmd/dcu/dcu_driver_adapter.c:43-135`；`cmd/iems/iems_driver_adapter.c:47-229`；`cmd/smart_box/smartbox_driver_adapter.c:46-78` |
+| 产品静态点表（DCU/IEMS/SmartBox） | 编译期只读 | 产品适配层、北向 name/scale | 无（只读） | 否 | `targets/dcu/app/dcu_driver_adapter.c:43-135`；`targets/iems/app/iems_driver_adapter.c:47-229`；`cmd/smart_box/smartbox_driver_adapter.c:46-78` |
 | `northbound_mgr` 状态（订阅、传输、epoch、下行） | 北向线程；**Paho 回调线程也写下行路径** | 同上 | 无锁（推断） | **是**：同一聚合状态有两个所有者 | `northbound_mgr.c:247-262`；`mqtt_producer.c:109-127` |
 | SnF SQLite（`telemetry.synced`） | 北向线程 | 北向线程 | 单线程 + 整批确认 | 否 | `snf_manager.c:98-136` |
 | 驱动实例 ctx（≤1024 B） | `driver_manager` 创建 | 驱动 | 每实例固定槽、初始化清零 | 否 | `driver_manager.c:13-18,201-215` |
@@ -128,7 +128,7 @@ flowchart LR
 
 | 资源 | 使用者 | 分配者（组合根 / 模块自取） | 证据 | 置信度 |
 |---|---|---|---|---|
-| 主 `uv_loop` + 定时器 | 全部产品 | 组合根（栈上或静态） | `cmd/*/main.c`；`cmd/iems/iems_app.c` | 已验证 |
+| 主 `uv_loop` + 定时器 | 全部产品 | 组合根（栈上或静态） | `cmd/*/main.c`；`targets/iems/app/iems_app.c` | 已验证 |
 | 北向线程 / loop / timers | `northbound_mgr` | 调用方提供 loop 存储，模块内 `uv_thread_create` | `northbound_mgr.c:513-523`；`include/northbound_mgr.h:86` | 已验证 |
 | MQTT 连接 / 内部线程 | `mqtt_producer` | 模块内创建（Paho） | `mqtt_producer.c:244` | 已验证 |
 | UDS / 串口 / TCP 通道 | `bus_orchestrator` / `io_executor_linux` + 产品连接表 | 产品静态连接表；IEMS 另有 `OMNIS_BUS_<id>_DEV` 环境变量覆盖 | `iems_driver_adapter.c:254-313`；`bus_orchestrator.c` | 已验证 |
@@ -173,8 +173,8 @@ sequenceDiagram
     P->>H: 写影子
 ```
 
-- DCU：`dcu_bus_source._submit` 将 OAD 经 `dcu_driver_adapter_oad_to_proto()` 翻成协议原生 id，量纲也由 `dcu_driver_adapter_scale()` 在产品侧乘（`cmd/dcu/dcu_bus_source.c:136-176`，已验证）。
-- IEMS：`uv_periodic` 每点提交，`edge_api_read_tag_ex` 带 `ARBITER_PRIO_LOW`，回调交 `iems_node_ingest_sample()`（`cmd/iems/iems_app.c:337-398`，已验证）。
+- DCU：`dcu_bus_source._submit` 将 OAD 经 `dcu_driver_adapter_oad_to_proto()` 翻成协议原生 id，量纲也由 `dcu_driver_adapter_scale()` 在产品侧乘（`targets/dcu/app/dcu_bus_source.c:136-176`，已验证）。
+- IEMS：`uv_periodic` 每点提交，`edge_api_read_tag_ex` 带 `ARBITER_PRIO_LOW`，回调交 `iems_node_ingest_sample()`（`targets/iems/app/iems_app.c:337-398`，已验证）。
 - 驱动只做 codec，不知道点位表；这是 ADR-002 已落地的部分（`docs/design/ADR002_MIGRATION_PLAN.md:87-90`，已验证）。
 
 **SmartBox 例外（重要）**：`timer_modbus_poll_cb` 直接 `open("/dev/ttyYS1")` 写死帧 `01 03 00 00 00 02 C4 0B`，然后把常量 `85.0` 写入影子表——**不走 driver_manager / bus_orchestrator，也不解析应答**（`cmd/smart_box/main.c:382-395`，已验证）。`main.c` 也没有调用 `smartbox_driver_registry_init`，不使用 `smartbox_node`；注册表与静态点表只被适配层符号和测试引用（`smartbox_driver_adapter.c:154-159`，已验证）。NFC/BLE 轮询同样是模拟路径（`main.c:357,489`，已验证）。
@@ -202,7 +202,7 @@ sequenceDiagram
 
 - 地址由编排层按模板渲染，每路传输一份；协议注册表含 `SparkplugB` / `MqttJson`（`northbound_mgr.c:437-442,609-617`，已验证）。
 - 多传输数组存在（上限 4），但**无任何产品调用 `add_transport`**（`grep cmd/` 仅有 `set_north_source`，已验证）。
-- SnF 只有 IEMS 接线；DCU 与 SmartBox 传 `db=NULL`（`cmd/dcu/main.c:316`；`cmd/smart_box/main.c:535`，已验证）。
+- SnF 只有 IEMS 接线；DCU 与 SmartBox 传 `db=NULL`（`targets/dcu/app/main.c:316`；`cmd/smart_box/main.c:535`，已验证）。
 - 已知缺陷：`req_prepare` 没有时间戳形参，SnF 回放时驱动用编码时刻的 `uv_hrtime()`，历史时间被改写（`northbound_mgr.c:167-175`；`driver_sparkplug_b.c:181`，已验证）。
 
 ### 6.3 北向服务（族 B）
@@ -226,7 +226,7 @@ sequenceDiagram
     SM-->>O: 写出
 ```
 
-- 实际接线的只有两条：IEMS 的 ModbusRTU 从站（总线 10，UDS `/tmp/iems_north_slave.sock`）与 DCU 的 DLT698 从站（`iems_app.c:683-687`；`cmd/dcu/main.c:262-270`，已验证）。
+- 实际接线的只有两条：IEMS 的 ModbusRTU 从站（总线 10，UDS `/tmp/iems_north_slave.sock`）与 DCU 的 DLT698 从站（`iems_app.c:683-687`；`targets/dcu/app/main.c:262-270`，已验证）。
 - 8 个驱动实现 `req_slave_exchange`：ModbusRTU/TCP、DLT645、DLT698、IEC101、IEC104、DLMS、CiA402；其中 CiA402 只消费 TPDO、不应答；IEC101 缺 `req_priv_size`，若经 `driver_manager_register` 会返回 -5——但全仓无 `iec101_driver_register` 调用、产品注册表也不含 IEC101，故这是**潜伏缺陷**（`driver_iec101.c:334-344`；`driver_manager.c:116-126`，已验证）。
 - 从站地址过滤失效：`session_manager` 把每帧清零的 scratch 当 `priv` 传入（且实参顺序是 scratch→priv、`ctx->priv`→session），而 `slave_id`/SA 在 `req_prepare` 里写入、从站交换从不调用 `req_prepare`，于是过滤恒放行——IEMS Modbus 从站与 DCU 698 从站会应答任意地址（`session_manager.c:133-134`；`modbus_rtu_driver.c:54,174`；`driver_dlt698.c:91,206`，已验证）。
 - 从站写 ACL 恒真（`slave_engine.c:36-40`，已验证）；从站引擎的写命令无条件返回 IO 错误（`slave_engine.c:124-127`，已验证）。
@@ -271,7 +271,7 @@ sequenceDiagram
 | 板级 / HIL | 仓库内未找到 | 已验证（静态）；待验证（是否存在外部流水线） |
 | 北向验收 | `acceptance/northbound/smoke_northbound.py`（BIRTH + 指标名）；IEMS 6 条、DCU 3 条正式用例由 `NB_E2E` 门控 | `acceptance/northbound/smoke_northbound.py:108-111`；`acceptance/iems/tests/test_iems_northbound.py`；`acceptance/dcu/tests/test_dcu_northbound.py` |
 | 架构门禁 | 15 道，当前通过；债务 27 条（平面 5 / 聚合 5 / 组件 5 / OCP 1 / 内存 6 / 栈 5） | `scripts/check_architecture_layers.sh`；`ci/baseline/limits.txt:14-19`（仓库文档自述，已验证） |
-| 构建形态 | 一棵构建树；顶层无条件构建 `cmd/smart_box`、`cmd/iems`、`cmd/dcu`（以及 `edge_mcp_server`、`nexus_lab`）；`CONF_FILE` 缺省 `cmd/iems/prj.conf` | `CMakeLists.txt:52-54,241-245`（已验证） |
+| 构建形态 | 一棵构建树；顶层无条件构建 `cmd/smart_box`、`targets/iems/app`、`targets/dcu/app`（以及 `edge_mcp_server`、`nexus_lab`）；`CONF_FILE` 缺省 `targets/iems/prj.conf` | `CMakeLists.txt:52-54,241-245`（已验证） |
 | 三个 `prj.conf` | DCU 与 IEMS 逐字节相同；SmartBox 仅首行注释不同 | `diff`（已验证） |
 | 尺寸门禁 | `scripts/check_binary_sizes.sh` 阈值存在；`ci/size-budget.json` 的 `edge_io` 预算无脚本读取 | 静态（待验证实际数值） |
 
@@ -354,7 +354,7 @@ sequenceDiagram
 | C-02 | `northbound_mgr` 与 DataHub 的兼容耦合（`northbound_source_from_datahub`、`shmring.h`） | `include/northbound_mgr.h:9,150-160` | R1 打开测试接缝 → R2 |
 | C-03 | 下行线程与协议：Paho 线程直接调用产品 `on_downlink`；只认 JSON | `mqtt_producer.c:109-127`；`northbound_mgr.c:247-262`；产品解码点 | R1/R2，需先定线程模型 |
 | C-04 | IEMS 非 PCS 下行绕过聚合根 | `iems_app.c:285-299` | R2（安全相关，优先） |
-| C-05 | SnF 覆盖与时间戳 | `cmd/dcu/main.c:316`；`smart_box/main.c:535`；`northbound_mgr.c:167-175` | 功能补全 + 签名变更（`req_prepare` 加 ts） |
+| C-05 | SnF 覆盖与时间戳 | `targets/dcu/app/main.c:316`；`smart_box/main.c:535`；`northbound_mgr.c:167-175` | 功能补全 + 签名变更（`req_prepare` 加 ts） |
 | C-06 | 三个产品各自维护静态点表与全局符号（`g_tag_metadata`、`contract_tag_get_meta`、`edge_driver_registry_init`） | `iems_driver_adapter.c:370-400`；`smartbox_driver_adapter.c:129-159` | R2：抽只读视图或保留产品隔离，需评审 |
 | C-07 | 构建期配置基本不生效（三份 `prj.conf` 相同、manifest 不解析） | `CMakeLists.txt:52-54,241-243`；`diff prj.conf` | R2/R3，属产品排期 |
 | C-08 | 死代码：OPC UA 引擎、`protocol_bridge`、`protocol_converter`、`edge_uns_engine`、`multibus_bridge`、`simd_cdd_codec`、`northbound_mgr_submit_req` / `set_rest_server` | 各文件及 grep 证据见 §2/§3；`ADR002_MIGRATION_PLAN.md:335-404` | R2（删除）或先确认外部加载 |

@@ -24,6 +24,7 @@ Modes:
 import argparse
 import fnmatch
 import json
+import math
 import os
 import re
 import sys
@@ -37,6 +38,10 @@ SECRET_REF = re.compile(r"^\$secret:[A-Za-z0-9_.-]+$")
 ENV_REF = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 HOST_PORT_REF = re.compile(r"^[A-Za-z0-9_.-]+:\d+$")
 TYPE_NAMES = ("object", "array", "string", "integer", "number", "boolean", "null")
+# The C loader reads integers into int32; a larger JSON integer would convert
+# into an artifact the loader rejects, so the schema boundary caps it here.
+INT32_MIN = -(2 ** 31)
+INT32_MAX = 2 ** 31 - 1
 SCHEMA_KEYWORDS = {
     "$schema", "$id", "$comment", "title", "description",
     "type", "required", "properties", "additionalProperties", "enum",
@@ -78,11 +83,23 @@ def index_path(path, index):
 def is_integer(value):
     if isinstance(value, bool):
         return False
-    return isinstance(value, int) or (isinstance(value, float) and value.is_integer())
+    if isinstance(value, int):
+        return INT32_MIN <= value <= INT32_MAX
+    return (isinstance(value, float)
+            and math.isfinite(value)
+            and value.is_integer()
+            and INT32_MIN <= value <= INT32_MAX)
 
 
 def is_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+    return isinstance(value, float) and math.isfinite(value)
 
 
 def type_ok(value, name):
@@ -109,9 +126,9 @@ def json_type_name(value):
     if isinstance(value, bool):
         return "boolean"
     if isinstance(value, int):
-        return "integer"
+        return "integer" if is_integer(value) else "integer outside int32"
     if isinstance(value, float):
-        return "number"
+        return "number" if math.isfinite(value) else "non-finite number"
     if isinstance(value, str):
         return "string"
     if isinstance(value, list):

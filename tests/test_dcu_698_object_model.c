@@ -8,6 +8,7 @@
 #include "dcu_698_object_model.h"
 #include "dcu_698_axdr.h"
 #include "dcu_698_catalog_expected.h"
+#include "dcu_698_counts_gen.h"
 #include "dcu_discovery.h"
 #include "dcu_inventory.h"
 #include "dcu_poller.h"
@@ -106,7 +107,7 @@ static void test_all_ois_resolvable_with_class_and_mask(void **state) {
     dcu_poller_t poller;
     init_model(&inv, &poller);
 
-    assert_int_equal(dcu_698_object_count(), 155);
+    assert_int_equal(dcu_698_object_count(), DCU_698_OBJECT_ROWS);
 
     for (size_t i = 0; i < sizeof(k_expected) / sizeof(k_expected[0]); i++) {
         const dcu_698_object_t *obj = dcu_698_find(k_expected[i].oi);
@@ -193,7 +194,10 @@ static void test_mask_rejects_missing_attr_and_method(void **state) {
                      EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(OI_METER_DISCOVERY, 200), NULL, NULL),
                      EDGE_SLAVE_SRC_UNDEFINED);
-    assert_int_equal(dcu_698_call(MK_OMD(0x6003, 1), NULL, NULL), EDGE_SLAVE_SRC_NOT_FOUND);
+    /* 0x6003 在 514-OI 目录内（Class 11 集合），声明式对象表有显式 tier：
+     * 方法 1 类定义但未定义 → DAR 5；只有目录外 OI 才是 DAR 6。 */
+    assert_int_equal(dcu_698_call(MK_OMD(0x6003, 1), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
 
     dcu_discovery_destroy(&discovery);
     dcu_poller_destroy(&poller);
@@ -769,9 +773,9 @@ static void test_class19_devmgr_rows_are_empty(void **state) {
     dcu_poller_t poller;
     init_model(&inv, &poller);
 
-    /* 表178：Class 19 定义 A1..A10、方法 1..6；4300 接入 A2..A5 与 M1/M3/M4/M5/M6，
-     * 4307..4309 仍无端口，空掩码回 DAR 5。 */
-    const uint8_t dm_attrs[] = {2, 3, 4, 5};
+    /* 表178：Class 19 定义 A1..A10、方法 1..6；4300 接入 A2/A3/A4/A6 与
+     * M1/M3/M4/M5/M6，A5/A7..A10 无来源回 DAR 5；4307..4309 仍无端口。 */
+    const uint8_t dm_attrs[] = {2, 3, 4, 6};
     const uint8_t dm_methods[] = {1, 3, 4, 5, 6};
     const dcu_698_object_t *dm = dcu_698_find(0x4300);
     assert_non_null(dm);
@@ -782,7 +786,9 @@ static void test_class19_devmgr_rows_are_empty(void **state) {
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 2), NULL, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 4), NULL, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 3), NULL, NULL), 0);
-    assert_int_equal(dcu_698_call(MK_OMD(0x4300, 5), NULL, NULL), 0);
+    /* setup 没有绑定事件实例：M5 无源回 DAR 5，不得空成功。 */
+    assert_int_equal(dcu_698_call(MK_OMD(0x4300, 5), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 6), NULL, NULL), 0);
     assert_int_equal(dcu_698_call(MK_OMD(0x4300, 7), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
 
@@ -813,24 +819,24 @@ static void test_class19_devmgr_rows_are_empty(void **state) {
     dcu_inventory_destroy(&inv);
 }
 
-static void test_class23_group_rows_are_empty(void **state) {
+static void test_class23_group_rows_contract(void **state) {
     (void)state;
     dcu_inventory_t inv;
     dcu_poller_t poller;
     init_model(&inv, &poller);
 
-    /* 表190：Class 23 定义 A1..A18、方法 1..5；2301..2308 接入 A2..A10 与 M3/M4/M5。 */
+    /* 表190：Class 23 定义 A1..A18、方法 1..5；2301..2308 接入 A2..A10 与 M1/M3/M4/M5。 */
     const uint8_t grp_attrs[] = {2, 3, 4, 5, 6, 7, 8, 9, 10};
-    const uint8_t grp_methods[] = {3, 4, 5};
+    const uint8_t grp_methods[] = {1, 3, 4, 5};
     for (uint16_t oi = 0x2301; oi <= 0x2308; oi++) {
         const dcu_698_object_t *obj = dcu_698_find(oi);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, 23);
         assert_mask_matches(obj->attr_mask, grp_attrs, 9);
-        assert_mask_matches(obj->method_mask, grp_methods, 3);
-        assert_int_equal(dcu_698_call(MK_OMD(oi, 1), NULL, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
+        assert_mask_matches(obj->method_mask, grp_methods, 4);
+        assert_int_equal(dcu_698_call(MK_OMD(oi, 1), NULL, NULL), 0);
         assert_int_equal(dcu_698_call(MK_OMD(oi, 2), NULL, NULL), EDGE_SLAVE_SRC_CLASS_MISMATCH);
-        assert_int_equal(dcu_698_call(MK_OMD(oi, 5), NULL, NULL), 0);
+        assert_int_equal(dcu_698_call(MK_OMD(oi, 5), NULL, NULL), EDGE_SLAVE_SRC_TYPE_MISMATCH);
         assert_int_equal(dcu_698_call(MK_OMD(oi, 6), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     }
 
@@ -845,16 +851,16 @@ static void test_class18_file_rows_are_empty(void **state) {
     init_model(&inv, &poller);
 
     /* 表175/表A.11：Class 18 定义 A1..A3、方法 1..8；F000 另有 A4/A5，
-     * F001/F002 另有 A4，F001 另有方法 9/10。产品没有文件传输/DFU 来源。 */
+     * F001/F002 另有 A4，F001 另有方法 9/10。F001 的 A2/A3/A4 有内存会话来源。 */
     static const uint16_t ois[] = {0xF000, 0xF001, 0xF002};
     for (size_t i = 0; i < sizeof(ois) / sizeof(ois[0]); i++) {
         const dcu_698_object_t *obj = dcu_698_find(ois[i]);
         assert_non_null(obj);
         assert_int_equal(obj->class_id, 18);
-        static const uint8_t k_chunk_attr[] = {2, 3};
+        static const uint8_t k_chunk_attr[] = {2, 3, 4};
         static const uint8_t k_chunk_meth[] = {7, 8, 9, 10};
         if (ois[i] == 0xF001) {
-            assert_mask_matches(obj->attr_mask, k_chunk_attr, 2);
+            assert_mask_matches(obj->attr_mask, k_chunk_attr, 3);
             assert_mask_matches(obj->method_mask, k_chunk_meth, 4);
         } else {
             assert_mask_matches(obj->attr_mask, NULL, 0);
@@ -866,12 +872,13 @@ static void test_class18_file_rows_are_empty(void **state) {
                              EDGE_SLAVE_SRC_CLASS_MISMATCH);
         }
     }
-    /* F001 M7/M8/M9 无参数 → DAR 7；M10 无会话 → 未找到。 */
+    /* 直接对象层调用跳过 A-XDR 解码：M7/M8/M9 无参数 → DAR 7；M10 无来源 → DAR 5。 */
     for (uint8_t method = 7; method <= 9; method++) {
         assert_int_equal(dcu_698_call(MK_OMD(0xF001, method), NULL, NULL),
                          EDGE_SLAVE_SRC_TYPE_MISMATCH);
     }
-    assert_int_equal(dcu_698_call(MK_OMD(0xF001, 10), NULL, NULL), EDGE_SLAVE_SRC_NOT_FOUND);
+    assert_int_equal(dcu_698_call(MK_OMD(0xF001, 10), NULL, NULL),
+                     EDGE_SLAVE_SRC_CLASS_MISMATCH);
     assert_int_equal(dcu_698_call(MK_OMD(0xF001, 11), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF000, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
     assert_int_equal(dcu_698_call(MK_OMD(0xF002, 9), NULL, NULL), EDGE_SLAVE_SRC_UNDEFINED);
@@ -964,7 +971,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_class12_pulse_row_is_empty, setup, teardown),
         cmocka_unit_test_setup_teardown(test_class25_26_comm_rows, setup, teardown),
         cmocka_unit_test_setup_teardown(test_class19_devmgr_rows_are_empty, setup, teardown),
-        cmocka_unit_test_setup_teardown(test_class23_group_rows_are_empty, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_class23_group_rows_contract, setup, teardown),
         cmocka_unit_test_setup_teardown(test_class18_file_rows_are_empty, setup, teardown),
         cmocka_unit_test_setup_teardown(test_class7_event_rows_are_empty, setup, teardown),
         cmocka_unit_test_setup_teardown(test_reset_returns_to_uninitialized, setup, teardown),

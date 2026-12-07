@@ -352,7 +352,7 @@ static int _setup_common(void **state, bool with_listener, bool with_link) {
 
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_tcp_link_%d", (int)getpid());
-    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL),
+    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, NULL, 0, NULL),
                      0);
 
     assert_int_equal(arbiter_init(&c->arb, &c->loop), 0);

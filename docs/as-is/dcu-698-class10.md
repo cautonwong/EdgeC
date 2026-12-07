@@ -29,24 +29,24 @@ flowchart LR
     POLLER --> INV
 ```
 
-依赖方向正常（`cmd/dcu` 内消费者定义端口 + 现有模块）；无 `edge_acq`、无第二套调度。
+依赖方向正常（`targets/dcu/app` 内消费者定义端口 + 现有模块）；无 `edge_acq`、无第二套调度。
 
 ## 3. 执行上下文
 
 | 上下文 | 路径 | 触发 | 证据 | 置信度 |
 | --- | --- | --- | --- | --- |
-| 北向 ACTION | `dcu_north_accept_action` → `dcu_698_call` | 主站帧 | `cmd/dcu/dcu_north_adapter.c:60` | 已验证 |
-| 北向 GET | `dcu_north_resolve_axdr` → `dcu_698_value_for_oad` | 主站帧 | `cmd/dcu/dcu_698_var.c` | 已验证 |
-| 北向 SET | `dcu_north_accept_axdr` | 主站帧 | `cmd/dcu/dcu_698_axdr.c:266` | 已验证 |
-| 档案装载 | `dcu_node` → `dcu_inventory_load_from_db` | 启动 | `cmd/dcu/dcu_node.c:138` | 已验证 |
+| 北向 ACTION | `dcu_north_accept_action` → `dcu_698_call` | 主站帧 | `targets/dcu/app/dcu_north_adapter.c:60` | 已验证 |
+| 北向 GET | `dcu_north_resolve_axdr` → `dcu_698_value_for_oad` | 主站帧 | `targets/dcu/app/dcu_698_var.c` | 已验证 |
+| 北向 SET | `dcu_north_accept_axdr` | 主站帧 | `targets/dcu/app/dcu_698_axdr.c:266` | 已验证 |
+| 档案装载 | `dcu_node` → `dcu_inventory_load_from_db` | 启动 | `targets/dcu/app/dcu_node.c:138` | 已验证 |
 
 ## 4. 共享数据与实际所有者
 
 | 数据 | 写者 | 读者 | 一致性 | 违规? | 证据 |
 | --- | --- | --- | --- | --- | --- |
-| `dcu_inventory_t.meters/count/revision` | 循环线程（装载、6000 方法） | poller、快照 | 单线程 + `revision` | 否 | `cmd/dcu/dcu_inventory.h:43-57` |
-| `meter_inventory` 表 | **只有装载读取，无写入路径** | `dcu_inventory_load_from_db` | 无 | 档案增删不落库 | `cmd/dcu/dcu_inventory.c:171-246` |
-| `dcu_storage_t.db` | storage 自身 | 事务/冻结/事件 | 单连接 + 事务 | 否 | `cmd/dcu/dcu_storage.h:41,98-99` |
+| `dcu_inventory_t.meters/count/revision` | 循环线程（装载、6000 方法） | poller、快照 | 单线程 + `revision` | 否 | `targets/dcu/app/dcu_inventory.h:43-57` |
+| `meter_inventory` 表 | **只有装载读取，无写入路径** | `dcu_inventory_load_from_db` | 无 | 档案增删不落库 | `targets/dcu/app/dcu_inventory.c:171-246` |
+| `dcu_storage_t.db` | storage 自身 | 事务/冻结/事件 | 单连接 + 事务 | 否 | `targets/dcu/app/dcu_storage.h:41,98-99` |
 
 ## 5. 资源清单
 
@@ -71,7 +71,7 @@ sequenceDiagram
     O-->>M: GET/SET/ACTION 全部 DAR 5/4
 ```
 
-- 6000 对象：`{.oi=6000, .class_id=IC_ACQUISITION(10), .scope=SHARED}`，无 handler（`cmd/dcu/dcu_698_object_model.c:11-13`）。
+- 6000 对象：`{.oi=6000, .class_id=IC_ACQUISITION(10), .scope=SHARED}`，无 handler（`targets/dcu/mappings/dcu_698_object_model.c:11-13`）。
 - 6001 对象：不存在（对象表 12 项，`dcu_698_object_model.c`）。
 - 6000 A2 是只读数组（`采集档案配置单元`），当前 GET 回 DAR 5；验收明确断言这一点（`acceptance/dcu/tests/test_dcu_northbound.py:121-131`）。
 - SET 通道只支持标量，标量种类在 `_write_kind_for` 里逐个列举（`dcu_698_axdr.c:178`）。
@@ -84,7 +84,7 @@ sequenceDiagram
 | DCU 相关 ctest | 35 项 | `ctest -R 'dcu\|dlt698'` |
 | 全量 ctest | 338 项 | `ctest -j` |
 | 6000 断言 | 对象表行 = 空 mask；acceptance 要求 A2 DAR 5 | `test_dcu_698_object_model.c:38`；`test_dcu_northbound.py:121` |
-| DAR 规则 | 类定义未广告 → 5；未定义 → 4；对象缺失 → 6 | `foundation/include/edge_slave_plane.h:62-68`；`dcu_698_object_model.c:257-269` |
+| DAR 规则 | 类定义未广告 → 5；未定义 → 4；对象缺失 → 6 | `include/edge_slave_plane.h:62-68`；`dcu_698_object_model.c:257-269` |
 
 ## 8. 客户差异
 

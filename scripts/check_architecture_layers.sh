@@ -34,13 +34,13 @@ fi
 # 3. 核心领域与调度公开头文件不得包含 <uv.h>
 echo "  [3/7] Checking core public contracts for transitive <uv.h> contamination..."
 PROTECTED_HEADERS=(
-    "modules/edge_core/include/arbiter.h"
-    "modules/edge_core/include/edge_service.h"
-    "modules/edge_mgmt/include/edgeos/edge_app_mgr.h"
-    "modules/edge_io/include/driver_manager.h"
-    "modules/edge_io/include/edge_agent.h"
-    "modules/edge_infra/include/sqlite_service.h"
-    "modules/edge_infra/include/edge_telemetry_store.h"
+    "components/edge_core/include/arbiter.h"
+    "components/edge_core/include/edge_service.h"
+    "components/edge_mgmt/include/edgeos/edge_app_mgr.h"
+    "components/edge_io/include/driver_manager.h"
+    "components/edge_io/include/edge_agent.h"
+    "infra/core/include/sqlite_service.h"
+    "infra/core/include/edge_telemetry_store.h"
 )
 for h in "${PROTECTED_HEADERS[@]}"; do
     if [ -f "${REPO_ROOT}/${h}" ]; then
@@ -54,13 +54,11 @@ done
 # 4. 基础设施与流引擎/Wasm公开头文件不得包含 concrete datahub.h (应使用前向声明或端口抽象)
 echo "  [4/7] Checking infra and stream public headers for concrete datahub.h..."
 DECOUPLED_PUBLIC_HEADERS=(
-    "modules/edge_infra/include/npu_enclave.h"
-    "modules/edge_infra/include/npu_pmu.h"
-    "modules/edge_infra/include/npu_power_manager.h"
-    "modules/edge_infra/include/dds_topology_monitor.h"
-    "modules/edge_stream/include/stream_engine.h"
-    "modules/edge_stream/include/wasm_app_scheduler.h"
-    "modules/edge_stream/include/wasm_mgr.h"
+    "infra/core/include/npu_enclave.h"
+    "infra/core/include/npu_pmu.h"
+    "infra/core/include/npu_power_manager.h"
+    "infra/core/include/dds_topology_monitor.h"
+    "components/data_plane/stream_ring/include/stream_engine.h"
 )
 for h in "${DECOUPLED_PUBLIC_HEADERS[@]}"; do
     if [ -f "${REPO_ROOT}/${h}" ]; then
@@ -82,14 +80,12 @@ for f in "${REPO_ROOT}"/modules/edge_{ai,battery,health,power,runtime}/src/*.c; 
 done
 
 # 6. 协议驱动源文件不得直接包含具体的 datahub.h (应由 driver_manager 依赖注入)
-echo "  [6/7] Checking modules/edge_io protocol driver source files..."
+echo "  [6/7] Checking components/edge_io protocol driver source files..."
 PROTECTED_DRIVERS=(
-    "driver_ccsds.c"
     "driver_cia402.c"
     "driver_dlms.c"
     "driver_dlt645.c"
     "driver_dlt698.c"
-    "driver_hl7_fhir.c"
     "driver_iec101.c"
     "driver_iec104.c"
     "driver_sparkplug_b.c"
@@ -97,7 +93,7 @@ PROTECTED_DRIVERS=(
     "modbus_tcp_driver.c"
 )
 for d in "${PROTECTED_DRIVERS[@]}"; do
-    df="${REPO_ROOT}/modules/edge_io/src/${d}"
+    df="${REPO_ROOT}/components/edge_io/src/${d}"
     if [ -f "$df" ]; then
         if grep -E '^[[:space:]]*#[[:space:]]*include[[:space:]]+["<]datahub\.h[">]' "$df" >/dev/null 2>&1; then
             echo "    ❌ VIOLATION: Protocol driver ${d} directly includes datahub.h (must use edge_driver consumer ports)"
@@ -106,12 +102,12 @@ for d in "${PROTECTED_DRIVERS[@]}"; do
     fi
 done
 
-# 7. modules 目录公共头文件严禁包含产品前缀 (dcu_*, iems_*, smartbox_*) 污染 (Issue #402)
+# 7. modules 目录公共头文件严禁包含产品前缀 (dcu_*, iems_*) 污染 (Issue #402)
 echo "  [7/12] Checking modules/ public headers for product namespace contamination..."
 for h in "${REPO_ROOT}"/modules/*/include/*.h; do
     [ -f "$h" ] || continue
     base=$(basename "$h")
-    if [[ "$base" =~ ^(dcu_|iems_|smartbox_) ]]; then
+    if [[ "$base" =~ ^(dcu_|iems_) ]]; then
         echo "    ❌ VIOLATION: Product-prefixed header $base found in modules public API (${h})"
         VIOLATIONS=$((VIOLATIONS + 1))
     fi
@@ -164,8 +160,8 @@ fi
 #     这条门禁是 ADR-002 的锁：删掉的东西不能再被下一个提交悄悄加回来。
 echo "  [14/15] Checking protocol drivers stay pure codec (ADR-002)..."
 DRV_OFFENDERS=$(grep -rn -E 'lookup_by_key|lookup_by_tag|edge_driver_read_shadow|driver_contract_injection_t|edge_model_find' \
-    "${REPO_ROOT}"/modules/edge_io/src/driver_*.c \
-    "${REPO_ROOT}"/modules/edge_io/src/modbus_*_driver.c 2>/dev/null \
+    "${REPO_ROOT}"/components/edge_io/src/driver_*.c \
+    "${REPO_ROOT}"/components/edge_io/src/modbus_*_driver.c 2>/dev/null \
     | grep -v -E '(^|:)[0-9]+:[[:space:]]*(\*|/\*|//)' || true)
 if [ -n "$DRV_OFFENDERS" ]; then
     echo "    ❌ VIOLATION: protocol driver reaches back into the consumer side (ADR-002):"
@@ -177,7 +173,7 @@ fi
 #     地址由模板渲染（_render_address），协议由注册表（NB_PROTOCOLS）选。
 #     两条都不许再退回"问驱动要 topic""把协议名写死"。
 echo "  [15/15] Checking northbound orchestration stays protocol-agnostic (ADR-0011)..."
-NB_MGR="${REPO_ROOT}/modules/edge_io/src/northbound_mgr.c"
+NB_MGR="${REPO_ROOT}/components/edge_io/src/northbound_mgr.c"
 NB_OFFENDERS=""
 if [ -f "$NB_MGR" ]; then
     # 15a. 地址不能问驱动要（那等于把 topic 规则塞回驱动）

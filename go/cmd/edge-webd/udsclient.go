@@ -1,0 +1,159 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// udsClient speaks HTTP/1.1 to the C product over its management socket.
+// One request per connection is enough; the C server answers Connection: close.
+type udsClient struct {
+	path string
+	http *http.Client
+}
+
+func newUDSClient(path string) *udsClient {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", path)
+		},
+		MaxIdleConns:    4,
+		IdleConnTimeout: 30 * time.Second,
+	}
+	return &udsClient{path: path, http: &http.Client{Transport: transport, Timeout: 10 * time.Second}}
+}
+
+type udsEnvelope struct {
+	Data      json.RawMessage `json:"data"`
+	Code      string          `json:"code"`
+	Message   string          `json:"message"`
+	Details   json.RawMessage `json:"details"`
+	RequestID string          `json:"request_id"`
+}
+
+// do returns the C product's HTTP status and decoded envelope. The request
+// path keeps its query string so batch reads reach the product unchanged.
+func (c *udsClient) do(ctx context.Context, method, path string, body []byte, requestID string) (int, *udsEnvelope, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://unix"+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if requestID != "" {
+		req.Header.Set("X-Request-Id", requestID)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return 0, nil, err
+	}
+	var env udsEnvelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return resp.StatusCode, nil, fmt.Errorf("uds response is not an envelope: %w", err)
+	}
+	return resp.StatusCode, &env, nil
+}
+
+// proxy passthrough keeps the product's data/code and replaces the request id.
+func (w *webd) proxy(wr http.ResponseWriter, r *http.Request, path string, body []byte) {
+	reqID := requestID(r)
+	status, env, err := w.uds.do(r.Context(), r.Method, path, body, reqID)
+	if err != nil {
+		writeError(wr, r, http.StatusBadGateway, "UDS_UNAVAILABLE", err.Error())
+		return
+	}
+	if env == nil {
+		writeError(wr, r, http.StatusBadGateway, "UDS_BAD_RESPONSE", "empty management response")
+		return
+	}
+	if status >= 200 && status < 300 && env.Code == "" {
+		var data interface{}
+		if len(env.Data) > 0 {
+			if err := json.Unmarshal(env.Data, &data); err != nil {
+				writeError(wr, r, http.StatusBadGateway, "UDS_BAD_RESPONSE", "invalid data")
+				return
+			}
+		}
+		writeOK(wr, r, data)
+		return
+	}
+	code := strings.ToUpper(env.Code)
+	if code == "" {
+		code = "UDS_ERROR"
+	}
+	message := env.Message
+	if message == "" {
+		message = "management request failed"
+	}
+	if status < 400 || status > 599 {
+		status = http.StatusBadRequest
+	}
+	writeError(wr, r, status, code, message)
+}
+
+func (w *webd) proxyHealth(wr http.ResponseWriter, r *http.Request) {
+	w.proxy(wr, r, "/api/v1/health", nil)
+}
+
+func (w *webd) proxyPoints(wr http.ResponseWriter, r *http.Request) {
+	w.proxy(wr, r, "/api/v1/points/latest?"+r.URL.RawQuery, nil)
+}
+
+func (w *webd) proxyDevices(wr http.ResponseWriter, r *http.Request) {
+	w.proxy(wr, r, "/api/v1/devices", nil)
+}
+
+func (w *webd) proxyApps(wr http.ResponseWriter, r *http.Request) {
+	body, err := readBody(r)
+	if err != nil {
+		writeError(wr, r, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		return
+	}
+	w.proxy(wr, r, r.URL.Path, body)
+}
+
+func (w *webd) proxyAppAction(wr http.ResponseWriter, r *http.Request) {
+	body, err := readBody(r)
+	if err != nil {
+		writeError(wr, r, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		return
+	}
+	w.proxy(wr, r, r.URL.Path, body)
+}
+
+func (w *webd) proxyControl(wr http.ResponseWriter, r *http.Request) {
+	body, err := readBody(r)
+	if err != nil {
+		writeError(wr, r, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		return
+	}
+	if w.uds.path == "" {
+		writeError(wr, r, http.StatusBadGateway, "UDS_UNAVAILABLE", "no management socket")
+		return
+	}
+	w.proxy(wr, r, "/api/v1/control", body)
+}
+
+func readBody(r *http.Request) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	if err != nil {
+		return nil, errors.New("body read failed")
+	}
+	return raw, nil
+}

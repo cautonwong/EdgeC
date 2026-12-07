@@ -47,13 +47,13 @@ YAML 集中声明 ──> contract-compiler ──> 全局 contracts.h (数千�
 
 ### 2.1 基础模块层 (`modules/`) 的真实纯洁度
 整个 `modules/` 目录（基础框架、核心总线、存储、驱动）**没有任何一个文件包含了 `#include "contracts.h"`**：
-- **核心数据总线 (`modules/edge_core/datahub`)**：
+- **核心数据总线 (`components/edge_core/datahub`)**：
   - 查看 `datahub.h`，DataHub 内部只认一个标量 `uint32_t tag_id` 和一个应用层注入的回调指针：
     ```c
     typedef int (*datahub_tag_map_cb_v2)(uint32_t tag_id, uint32_t device_id);
     ```
   - **DataHub 源码压根没有 `contracts.h`，它根本不在乎这个数字是全局 TagID、还是电力的 698 OAD，亦或是本地 Channel ID**！槽位寻址完全由应用注入的映射函数决定。
-- **南向驱动框架 (`modules/edge_io/edge_driver`)**：
+- **南向驱动框架 (`components/edge_io/edge_driver`)**：
   - `edge_driver_ctx_t` 采用标准的依赖注入接口：
     ```c
     const void *(*lookup_by_key)(uint64_t key);
@@ -64,7 +64,7 @@ YAML 集中声明 ──> contract-compiler ──> 全局 contracts.h (数千�
   - `modbus_codec.c`、`dlt645_codec.c` 等编解码器为纯 C 算法，100% 零依赖，与契约编译器无任何关联。
 
 ### 2.2 DCU 业务层的原生领域事实
-- 查看 `cmd/dcu/dcu_storage.c`，底层的 SQLite 表结构原生定义为：
+- 查看 `targets/dcu/app/dcu_storage.c`，底层的 SQLite 表结构原生定义为：
   ```sql
   CREATE TABLE IF NOT EXISTS dcu_telemetry_latest (
       meter_address TEXT, 
@@ -74,11 +74,11 @@ YAML 集中声明 ──> contract-compiler ──> 全局 contracts.h (数千�
       PRIMARY KEY (meter_address, oad)
   );
   ```
-- `cmd/dcu/dcu_storage.c` 的存储写入接口签名直接是：
+- `targets/dcu/app/dcu_storage.c` 的存储写入接口签名直接是：
   ```c
   int dcu_storage_write_telemetry(..., uint32_t oad, double value);
   ```
-- `cmd/dcu/dcu_node.c` 中虽然写了 `#include "contracts.h"`，但在整个 242 行源码中，**没有使用任何一个来自 `contracts.h` 的宏定义**，纯属死代码！
+- `targets/dcu/app/dcu_node.c` 中虽然写了 `#include "contracts.h"`，但在整个 242 行源码中，**没有使用任何一个来自 `contracts.h` 的宏定义**，纯属死代码！
 
 ### 2.3 外部工程与下游依赖排查
 - **Web 前端 (`web/`)**：消费的是北向通过 WebSocket/REST 返回的 JSON 指标名。
@@ -146,12 +146,12 @@ YAML 集中声明 ──> contract-compiler ──> 全局 contracts.h (数千�
 
 | 文件路径 | 现存问题 | 改造方案 |
 | :--- | :--- | :--- |
-| `cmd/dcu/CMakeLists.txt` | 调用 `edge_add_contract` 并强制依赖 `contract_dcu` | **彻底移除** `edge_add_contract` 与 `contract_dcu` 依赖，解绑 Go 编译器。 |
-| `cmd/dcu/dcu_node.c` | 包含无用的 `#include "contracts.h"` | 直接删除该引用。 |
-| `cmd/dcu/dcu_router.h` | 包含 `#include "contracts.h"` | 删除该引用，直接使用已有的 698 标准 OAD 宏。 |
-| `cmd/dcu/dcu_router.c` | 通过 `edge_lookup_dlt698` 把 OAD 翻成 1001，再通过 1001 映射槽位 | 改造 `dcu_tag_map_fn` 为直接按 OAD 分发，性能提升为 O(1)。 |
-| `cmd/dcu/dcu_driver_adapter.c` (新增) | 驱动点表此前依赖编译器生成的全局注册表 | 本地声明静态常量点表并提供 `dcu_driver_registry_init` 与注入回调。 |
-| `cmd/dcu/main.c` | 调用 `contract_register` 与 `contract_model_find` | 改为调用本地 `dcu_driver_adapter` 接口，解耦全局单例。 |
+| `targets/dcu/CMakeLists.txt` | 调用 `edge_add_contract` 并强制依赖 `contract_dcu` | **彻底移除** `edge_add_contract` 与 `contract_dcu` 依赖，解绑 Go 编译器。 |
+| `targets/dcu/app/dcu_node.c` | 包含无用的 `#include "contracts.h"` | 直接删除该引用。 |
+| `targets/dcu/app/dcu_router.h` | 包含 `#include "contracts.h"` | 删除该引用，直接使用已有的 698 标准 OAD 宏。 |
+| `targets/dcu/app/dcu_router.c` | 通过 `edge_lookup_dlt698` 把 OAD 翻成 1001，再通过 1001 映射槽位 | 改造 `dcu_tag_map_fn` 为直接按 OAD 分发，性能提升为 O(1)。 |
+| `targets/dcu/app/dcu_driver_adapter.c` (新增) | 驱动点表此前依赖编译器生成的全局注册表 | 本地声明静态常量点表并提供 `dcu_driver_registry_init` 与注入回调。 |
+| `targets/dcu/app/main.c` | 调用 `contract_register` 与 `contract_model_find` | 改为调用本地 `dcu_driver_adapter` 接口，解耦全局单例。 |
 | `tests/CMakeLists.txt` | `test_dcu_power_quality` 等误连 `contract_dcu` | 清除无效链接，确保测试全绿。 |
 
 ### 4.2 映射函数对比

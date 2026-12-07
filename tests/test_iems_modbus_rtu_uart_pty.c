@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 #define _GNU_SOURCE
 
 #include <cmocka.h>
@@ -256,7 +262,7 @@ static int setup_common(void **state, const char *protocol, bool hi_crc) {
 
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "iems_mb_rtu_pty_%d", (int)getpid());
-    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, 32, NULL, 0, NULL, NULL, NULL),
+    assert_int_equal(datahub_init(&c->hub, &c->loop, shm_name, 16, NULL, 0, NULL),
                      0);
 
     assert_int_equal(arbiter_init(&c->arb, &c->loop), 0);
@@ -280,13 +286,17 @@ static int setup_common(void **state, const char *protocol, bool hi_crc) {
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, protocol, 0), 0);
 
     assert_int_equal(setenv("OMNIS_BUS_0_DEV", slave_name, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("OMNIS_BUS_0_BAUD", "115200", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     bus_conn_state_t bus_state[IEMS_MAX_VBUS] = {BUS_STATE_DISCONNECTED};
     int configured = 0;
     iems_southbound_connect(&c->loop, &c->hub, c->orch, bus_state, &configured);
     unsetenv("OMNIS_BUS_0_DEV");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     unsetenv("OMNIS_BUS_0_BAUD");
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 
     assert_true(configured >= 1);
     assert_int_equal(bus_state[0], BUS_STATE_CONNECTED);
@@ -608,6 +618,7 @@ static iems_north_ctx_t g_north_ctx;
 static int g_north_bus_id;
 static uint32_t g_north_slave_id;
 static bool g_north_started;
+static unsigned g_north_cmd_seq;
 
 static int _north_publish(void *ctx, const char *topic, const uint8_t *payload, size_t len) {
     (void)topic;
@@ -689,6 +700,8 @@ static void _north_setup(void) {
     g_north_ctx.north = &g_north_mgr;
     g_north_ctx.submit_control = _north_submit;
     g_north_ctx.route_for_tag = _north_route;
+    g_north_ctx.downlink_token = "pty-token";
+    g_north_cmd_seq = 0;
     northbound_mgr_set_north_source(&g_north_mgr, iems_north_source_ops(), &g_north_ctx);
 
     assert_int_equal(northbound_mgr_start(&g_north_mgr), 0);
@@ -725,7 +738,13 @@ static void _north_teardown(void) {
 }
 
 static void _north_inject(void) {
-    const char *frame = "{\"p\":\"VOLTAGE_PHASE_A\",\"v\":220.1}";
+    /* 每次注入一个新命令 ID：本用例要的是连续多条独立下行，不是重复帧。 */
+    char frame[160];
+    int n = snprintf(frame, sizeof(frame),
+                     "{\"p\":\"VOLTAGE_PHASE_A\",\"v\":220.1,\"id\":\"pty-%u\","
+                     "\"token\":\"pty-token\"}",
+                     ++g_north_cmd_seq);
+    assert_true(n > 0 && (size_t)n < sizeof(frame));
     assert_int_equal(iems_north_source_ops()->on_downlink(&g_north_ctx, "spBv1.0/G/NCMD/N1",
                                                           (const uint8_t *)frame, strlen(frame)),
                      0);
@@ -863,6 +882,7 @@ static void test_no_io_burst_releases_north_result_pool(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     edge_thread_port_install_uv();
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_modbus_rtu_read_over_uart_pty, setup, teardown),

@@ -39,6 +39,7 @@ static const char *const k_reasons[] = {
     "NONE",        "BAD_CONFIG",   "DISABLED",     "NO_OUTPUT",   "METER_OFFLINE",
     "PF_OUT_OF_RANGE", "BAD_MEASUREMENT", "LOW_POWER", "IN_BAND",   "WAITING_START",
     "RUNNING",     "ENABLED",      "FAULT_HOLD",   "FAULT_RECOVERED",
+    "OVER_COMPENSATED", "WAITING_SETTLE", "OVERSHOOT_STANDBY",
 };
 
 static const char *reason_name(iems_pf_reason_t reason) {

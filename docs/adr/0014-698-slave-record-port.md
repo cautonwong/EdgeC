@@ -2,7 +2,7 @@
 
 ## 状态
 
-Proposed（2026-11-22，待架构评审）。
+Accepted（2026-12-03，实现已合入）。
 
 ## 上下文
 
@@ -15,7 +15,7 @@ D1-15a 已把 GetRecord/RSD 的编解码放进 `foundation/src/protocol/dlt698_c
 
 约束：
 
-- `foundation/include/edge_slave_plane.h` 保持协议中立：`dlt698_record_sel_t` 与 DAR 不得进入公开端口。
+- `include/edge_slave_plane.h` 保持协议中立：`dlt698_record_sel_t` 与 DAR 不得进入公开端口。
 - 组件不用动态内存，缓冲由调用方给。
 - 单帧记录条数是一字节，上限 255 行。
 

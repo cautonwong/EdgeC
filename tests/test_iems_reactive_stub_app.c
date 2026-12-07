@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_iems_reactive_stub_app.c
  * @brief P2-03b: PF strategy app publish wiring over the real product Host ABI.
@@ -30,6 +36,8 @@
 #include "app_repo_sqlite.h"
 #include "app_settings_sqlite.h"
 #include "datahub_priv.h"
+#include "iems_driver_adapter.h"
+#include "support/latest_value_shim.h"
 #include "edge_app_host.h"
 #include "edge_app_mgr.h"
 #include "edge_app_sdk.h"
@@ -46,6 +54,11 @@
 #define APP_ID "ems"
 #define OTHER_APP_ID "other"
 #define APP_BASE 131072u
+
+static int _stub_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
 #define PCC_P_TAG 1001u
 #define PCC_Q_TAG 1002u
 #define PCC_PF_TAG 1003u
@@ -122,6 +135,7 @@ static char *read_text_file(const char *path) {
  * stored message belongs to this handle and carries a publish timestamp. */
 static int read_app_point(datahub_t *hub, sqlite_svc_t *db, const char *app_id, const char *name,
                           pipe_msg_t *out) {
+    (void)hub;
     app_point_row_t rows[8];
     size_t count = 0;
     char reason[160];
@@ -130,7 +144,7 @@ static int read_app_point(datahub_t *hub, sqlite_svc_t *db, const char *app_id, 
         if (strcmp(rows[i].name, name) != 0) continue;
         uint32_t handle = APP_BASE + (uint32_t)rows[i].slot;
         memset(out, 0, sizeof(*out));
-        if (datahub_read_shadow(hub, handle, out) != 0) return -1;
+        if (latest_value_test_read(hub, handle, out) != 0) return -1;
         if (out->ts == 0 || out->tag_id != handle) return -1;
         return 0;
     }
@@ -138,15 +152,16 @@ static int read_app_point(datahub_t *hub, sqlite_svc_t *db, const char *app_id, 
 }
 
 static void seed_pcc(datahub_t *hub, double p_kw, double q_kvar, double pf, double online) {
+    (void)hub;
     pipe_msg_t msg;
     pipe_msg_init_scalar(&msg, PCC_P_TAG, p_kw, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(hub, &msg), 0);
     pipe_msg_init_scalar(&msg, PCC_Q_TAG, q_kvar, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(hub, &msg), 0);
     pipe_msg_init_scalar(&msg, PCC_PF_TAG, pf, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(hub, &msg), 0);
     pipe_msg_init_scalar(&msg, PCC_ONLINE_TAG, online, 1720000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &msg), 0);
+    assert_int_equal(latest_value_test_write(hub, &msg), 0);
 }
 
 /* The app logs through the host to stdout; capture it to assert on the
@@ -229,19 +244,24 @@ static void scenario_start(scenario_t *s, int grant_publish) {
     snprintf(s->shm_name, sizeof(s->shm_name), "iems_reactive_stub_%d", (int)getpid());
     snprintf(s->shm_path, sizeof(s->shm_path), "/edgeos_shadow_%s", s->shm_name);
     shm_unlink(s->shm_path);
-    assert_int_equal(datahub_init(s->hub, &s->loop, s->shm_name, 64, APP_BASE + 4096, NULL, 0,
-                                  NULL, NULL, NULL),
+    assert_int_equal(datahub_init(s->hub, &s->loop, s->shm_name, 64, NULL, 0, NULL),
                      0);
+    latest_value_shim_configure(_stub_port_map, NULL);
+    latest_value_shim_reset();
+    latest_value_shim_ensure();
     seed_pcc(s->hub, 220.5, 0.0, 1.0, 1.0);
 
-    iems_control_port_init(&s->control, &s->control_ctx, s->mgr, NULL, s->db);
+    iems_control_port_init(&s->control, &s->control_ctx, s->mgr, NULL, s->db, NULL);
 
     /* Direct spawn: this container has no launcher isolation. */
     setenv("EDGEC_LAUNCHER", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const char *stub_app = getenv("EDGEC_REACTIVE_STUB_APP");
     assert_non_null(stub_app);
     iems_app_runtime_config_t runtime_cfg = {
         .hub = s->hub,
+        .store = g_lv_shim.store,
+        .latest_value = g_lv_shim.port,
         .db = s->db,
         .tags = kProductTags,
         .tag_count = 4,
@@ -527,7 +547,7 @@ static void test_install_start_tick_stop(void **state) {
 
     /* The zero target lives on the app point; the PCC product input is untouched. */
     pipe_msg_t pcc_p;
-    assert_int_equal(datahub_read_shadow(s->hub, PCC_P_TAG, &pcc_p), 0);
+    assert_int_equal(latest_value_test_read(s->hub, PCC_P_TAG, &pcc_p), 0);
     assert_true(fabs(pcc_p.payload.val.f - 220.5) < 1e-6);
 
     /* A4: stop freezes publishing and leaves no live tick source. */
@@ -631,10 +651,11 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_int_equal((int)llround(running_state.payload.val.f), 2);
     assert_true(fabs(running_q.payload.val.f - 32.56841051788632) < 1e-3);
 
-    /* A2 hold: back inside the band, v3 keeps the PCS on its last command
+    /* A2 hold: back inside the band and NOT over-compensated (|pf| 0.9654 <=
+     * target 0.95 + deadband 0.02), v3 keeps the PCS on its last command
      * (strategy_pf_ctrl.c:669-673). The app must publish that held value,
      * not 0. */
-    seed_pcc(s->hub, 100.0, 10.0, 0.99, 1.0);
+    seed_pcc(s->hub, 100.0, 27.0, 0.9654, 1.0);
     point_value_probe_t in_band_probe = {
         .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 1.0, .tolerance = 0.5};
     drain_until(&s->loop, point_value_ready, &in_band_probe, 15000);
@@ -642,8 +663,31 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &in_band_q), 0);
     assert_true(fabs(in_band_q.payload.val.f - 32.56841051788632) < 1e-3);
 
-    /* A2 waiting hold: out of band again starts the start delay, and the app
-     * keeps publishing the held Q until it elapses. */
+    /* A2 over-compensated: in band (|Q| 10 <= qt 32.868) but |pf| 0.99 >
+     * |target| 0.95 + deadband 0.02 = 0.97, so STANDBY enters RUNNING with
+     * q_target = clip(10, +/-32.568) = 10.0 and reports OVER_COMPENSATED
+     * instead of holding. */
+    seed_pcc(s->hub, 100.0, 10.0, 0.99, 1.0);
+    point_value_probe_t over_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 2.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &over_probe, 15000);
+    pipe_msg_t over_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &over_q), 0);
+    assert_true(fabs(over_q.payload.val.f - 10.0) < 1e-3);
+
+    /* Back in band and not over-compensated: RUNNING -> STANDBY holds the
+     * over-compensated command, so the waiting vector starts from STANDBY. */
+    seed_pcc(s->hub, 100.0, 27.0, 0.9654, 1.0);
+    point_value_probe_t rehold_probe = {
+        .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 1.0, .tolerance = 0.5};
+    drain_until(&s->loop, point_value_ready, &rehold_probe, 15000);
+    pipe_msg_t rehold_q;
+    assert_int_equal(read_app_point(s->hub, s->db, APP_ID, "q_target_kvar", &rehold_q), 0);
+    assert_true(fabs(rehold_q.payload.val.f - 10.0) < 1e-3);
+
+    /* A2 waiting hold: out of band again starts the start delay from STANDBY,
+     * and the app keeps publishing the held Q (the over-compensated 10.0)
+     * until it elapses. */
     seed_pcc(s->hub, 100.0, 60.0, 0.9, 1.0);
     point_value_probe_t waiting_probe = {
         .hub = s->hub, .db = s->db, .name = "strategy_state", .want = 2.0, .tolerance = 0.5};
@@ -674,7 +718,8 @@ static void test_pf_golden_and_state_sequence(void **state) {
     assert_non_null(strstr(logs, "reason=WAITING_START"));
     assert_non_null(strstr(logs, "state=2 q_target=32.568 reason=RUNNING"));
     assert_non_null(strstr(logs, "state=1 q_target=32.568 reason=IN_BAND"));
-    assert_non_null(strstr(logs, "state=1 q_target=32.568 reason=WAITING_START"));
+    assert_non_null(strstr(logs, "state=2 q_target=10.000 reason=OVER_COMPENSATED"));
+    assert_non_null(strstr(logs, "state=1 q_target=10.000 reason=WAITING_START"));
     assert_non_null(strstr(logs, "online=0 state=3 q_target=0.000 reason=METER_OFFLINE"));
     assert_non_null(strstr(logs, "state=1 q_target=0.000 reason=FAULT_RECOVERED"));
     free(logs);
@@ -1067,13 +1112,17 @@ static void test_write_isolation(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL),
                      0);
 
+    latest_value_shim_configure(_stub_port_map, NULL);
+    latest_value_shim_reset();
+    latest_value_shim_ensure();
     iems_app_host_ctx_t ctx = {
         .app_id = APP_ID,
         .hub = hub,
+        .store = g_lv_shim.store,
+        .latest_value = g_lv_shim.port,
         .db = db,
         .product_tags = kProductTags,
         .product_tag_count = 4,
@@ -1122,6 +1171,7 @@ static void test_write_isolation(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     signal(SIGPIPE, SIG_IGN);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_install_start_tick_stop, setup_with_publish,

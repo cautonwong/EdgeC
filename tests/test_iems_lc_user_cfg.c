@@ -1,3 +1,9 @@
+extern int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size);
+__attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *reason, unsigned long reason_size) {
+    (void)argc; (void)argv; (void)reason; (void)reason_size;
+    return 0;
+}
+
 /**
  * @file test_iems_lc_user_cfg.c
  * @brief P1-07a: per-LC typed lc_user_cfg.json loading. Golden values, the
@@ -135,7 +141,14 @@ static int setup(void **state) {
     char lc[512];
     snprintf(lc, sizeof(lc), "%s/lc_devs", g_root);
     if (mkdir(g_root, 0755) != 0 || mkdir(lc, 0755) != 0) return -1;
-    return 0;
+    /* P5-04a-1: assembly also requires alarminfo/<lang>/alarm_def.json. */
+    char alarminfo[512];
+    snprintf(alarminfo, sizeof(alarminfo), "%s/alarminfo", g_root);
+    if (mkdir(alarminfo, 0755) != 0 && errno != EEXIST) return -1;
+    snprintf(alarminfo, sizeof(alarminfo), "%s/alarminfo/zh_CN", g_root);
+    if (mkdir(alarminfo, 0755) != 0 && errno != EEXIST) return -1;
+    snprintf(alarminfo, sizeof(alarminfo), "%s/alarminfo/zh_CN/alarm_def.json", g_root);
+    return write_text(alarminfo, "{\"lang\":\"zh_CN\",\"vendor_models\":[]}");
 }
 
 static int teardown(void **state) {
@@ -405,8 +418,13 @@ static void set_app_env(void) {
     char appctl[300];
     snprintf(appctl, sizeof(appctl), "%s/appctl.sock", g_root);
     assert_int_equal(setenv("EDGEC_APPCTL_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+    assert_int_equal(setenv("EDGE_UDS_SOCK", appctl, 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_HOST", "127.0.0.1", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     assert_int_equal(setenv("IEMS_IEC104_PORT", "0", 1), 0);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
 }
 
 static iems_app_t *assemble_root(uv_loop_t *loop, const char *db_name) {
@@ -422,7 +440,6 @@ static iems_app_t *assemble_root(uv_loop_t *loop, const char *db_name) {
         .shm_name = shm,
         .wal_path = wal,
         .snap_path = snap,
-        .rest_port = 19000 + (int)(getpid() % 1000),
         .ui_sock = ui,
         .north_sock = north,
         .config_dir = g_root,
@@ -516,6 +533,7 @@ static void test_assembler_refuses_bad_lc_user_cfg(void **state) {
 }
 
 int main(void) {
+    (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_golden_lcs_load_typed_entries, setup, teardown),
         cmocka_unit_test_setup_teardown(test_missing_value_defaults_to_zero, setup, teardown),

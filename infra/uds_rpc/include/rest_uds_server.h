@@ -1,0 +1,54 @@
+/**
+ * @file rest_uds_server.h
+ * @brief Local management channel: HTTP/1.1 over AF_UNIX SOCK_STREAM.
+ *
+ * The C product never binds a network HTTP socket. edge-webd and appctl speak
+ * ordinary HTTP/1.1 over this unix socket and receive the canonical JSON
+ * envelope:
+ *
+ *   success  {"data": <payload>, "request_id": "<id>"}
+ *   error    {"code": "<UPPER_SNAKE>", "message": "<msg>", "details": null,
+ *             "request_id": "<id>"}
+ *
+ * One request per connection; the response carries `Connection: close`.
+ * The socket path is EDGE_UDS_SOCK when the caller passes an empty path, or
+ * /run/edgec/<product>.sock otherwise. It is bound under umask(0177), so the
+ * inode is mode 0600 for its whole life.
+ *
+ * Every accepted connection is checked with SO_PEERCRED before any request
+ * byte is read. Allowed uids are geteuid() plus the comma-separated
+ * EDGE_ALLOWED_PEER_UIDS list. Anything else is closed immediately.
+ */
+#ifndef REST_UDS_SERVER_H
+#define REST_UDS_SERVER_H
+
+#include <stddef.h>
+
+#include "edge_service.h"
+
+typedef struct uv_loop_s uv_loop_t;
+
+#define REST_UDS_MAX_HEADER 8192u
+#define REST_UDS_MAX_BODY (8u * 1024u * 1024u)
+#define REST_UDS_MAX_METHOD 16u
+#define REST_UDS_MAX_PATH 512u
+#define REST_UDS_MAX_REQUEST_ID 64u
+
+typedef struct rest_uds_server_s rest_uds_server_t;
+
+/**
+ * @brief Create and listen on the management socket.
+ *
+ * @param path Explicit socket path, or NULL/empty to use EDGE_UDS_SOCK and
+ *             then /run/edgec/<product>.sock.
+ * @param product Product id used for the default path and /system/info.
+ *
+ * Returns NULL when the directory is missing or the bind fails.
+ */
+rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const char *path,
+                                         const char *product, const char *allowed_uids);
+
+/** Close the listener and remove the socket path. Safe on NULL. */
+void rest_uds_server_stop(rest_uds_server_t *srv);
+
+#endif /* REST_UDS_SERVER_H */

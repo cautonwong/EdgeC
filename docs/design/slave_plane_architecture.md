@@ -1,7 +1,7 @@
 # Slave Plane 工业从站/对端平面架构规范 (AEP-403)
 
 > **版本**: V1.0  
-> **所属模块**: `modules/edge_io/` & `modules/edge_protocol/`  
+> **所属模块**: `components/edge_io/` & `modules/edge_protocol/`  
 > **关联 Issue**: #403
 
 ---
@@ -51,15 +51,11 @@ sequenceDiagram
     Drv-->>SE: 打包响应帧放入 resp_out
     SE-->>Client: 异步回写总线 (write_async)
 
-    Note over Client,Drv: 运行时被动写数据流 (Write Handling & ACL Protection)
+    Note over Client,Drv: 运行时被动写数据流 (Write Handling; 鉴权在驱动/产品)
     Client->>SE: 发送写寄存器请求帧 (FC 06/16 或遥控 C_SC_NA_1)
     SE->>Drv: handle_rx(...) 生成 async_msgs
-    SE->>SE: _slave_is_write_allowed(tag_id) 检查 ACL 权限
-    alt ACL 拒绝 (如只读点或未授权控制点)
-        SE->>SE: 阻断写入，丢弃变更并记录审计告警
-    else ACL 通过
-        SE->>Hub: datahub_publish(hub, &async_msgs)
-    end
+    Note over Drv,CR: 逐点写授权必须在组应答前完成：698 Class 20 ACL 或产品 accept 返回拒绝；引擎只发布驱动已接受的写
+    SE->>Hub: datahub_publish(hub, &async_msgs)
 ```
 
 ---
@@ -79,7 +75,7 @@ if (strcmp(conn->category, "NORTHBOUND") == 0) {
 ```
 
 ### 3.2 驱动层实现 `handle_rx`
-驱动实现模板需提供 `handle_rx` 回调（参见 `modules/edge_io/src/modbus_rtu_driver.c`）：
+驱动实现模板需提供 `handle_rx` 回调（参见 `components/edge_io/src/modbus_rtu_driver.c`）：
 ```c
 int modbus_v3_handle_rx(edge_driver_ctx_t *ctx, net_buf_t *in, net_buf_t *resp_out,
                         pipe_msg_t *async_msgs, int *async_count, size_t *consumed) {
@@ -101,7 +97,7 @@ int modbus_v3_handle_rx(edge_driver_ctx_t *ctx, net_buf_t *in, net_buf_t *resp_o
 > 第 2 节的 `handle_rx` → `read_shadow` 序列是 ADR-0002 之前的形态，保留作历史背景。
 > 现行实现是消费方定义的端口：驱动在应答时**现传** `edge_slave_source_ops_t`，
 > 端口由产品实现、组合根注入，驱动不反向读 DataHub。见
-> `foundation/include/edge_slave_plane.h` 与 ADR-0010、ADR-0011。
+> `include/edge_slave_plane.h` 与 ADR-0010、ADR-0011。
 
 `edge_slave_source_ops_t` 的字段按用途分组：
 
@@ -131,5 +127,5 @@ int modbus_v3_handle_rx(edge_driver_ctx_t *ctx, net_buf_t *in, net_buf_t *resp_o
 
 根据 ADR-0010 与《整洁架构守卫规范》：
 1. **点表级读写权限隔离**：测点元数据明确区分 `READ_ONLY` 与 `READ_WRITE`；
-2. **禁止旁路控制下发**：外部上位机通过 Slave 下发的遥控、有功设定值等写操作，不得直接改写底层寄存器，必须经由 `_slave_is_write_allowed` ACL 鉴权，或通过事件总线流入领域聚合根（如 `iems_node_dispatch_power`）；
+2. **禁止旁路控制下发**：外部上位机通过 Slave 下发的遥控、有功设定值等写操作，不得直接改写底层寄存器。逐点授权在组应答前完成：698 走 Class 20 ACL，其它协议走产品 `accept*` 端口（返回非 0 由驱动回异常/DAR）；`slave_engine` 只做传输，不持有写 ACL（D-20）。
 3. **Edge-Guard 深度报文检测 (DPI)**：在 `slave_engine.c` 中，所有写操作必须通过 `dpi_validate_telemetry` 进行数值上下限、突变斜率检查，防止逻辑炸弹攻击。

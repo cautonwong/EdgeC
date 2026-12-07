@@ -7,6 +7,7 @@
 #define EXAMPLES_CUSTOM_INVERTER_DRIVER_H
 
 #include <edgeos/edgeos.h>
+#include "edge_latest_value_port.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -30,7 +31,8 @@ extern const edgeos_driver_t custom_inverter_driver;
 /**
  * @brief Simulate receiving a hardware Modbus frame and publishing to DataHub
  */
-int custom_inverter_simulate_poll(edgeos_driver_ctx_t *ctx, edgeos_datahub_t *hub);
+int custom_inverter_simulate_poll(edgeos_driver_ctx_t *ctx,
+                                  const edge_latest_value_port_t *latest_value);
 
 #ifdef __cplusplus
 }

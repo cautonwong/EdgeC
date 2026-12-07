@@ -3,9 +3,13 @@
  * @brief Host ports over real DataHub, app point slots and SQLite authz.
  */
 
+#define _GNU_SOURCE
+
 #include <cjson/cJSON.h>
 #include <cmocka.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sqlite3.h>
@@ -13,8 +17,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include <uv.h>
 
@@ -27,10 +33,25 @@
 #include "edgeos/edge_authz.h"
 #include "iems_app_host_ports.h"
 #include "iems_driver_adapter.h"
+#include "latest_value_fixture.h"
 #include "pipe_msg.h"
 #include "sqlite_service.h"
 
 #define APP_BASE 131072u
+
+static latest_value_fixture_t s_lv;
+
+static int _iems_host_port_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
+
+static void _lv_begin(void) {
+    latest_value_fixture_destroy(&s_lv);
+    assert_int_equal(latest_value_fixture_init(&s_lv, APP_BASE, 4096u, _iems_host_port_map,
+                                               NULL),
+                     0);
+}
 
 static const edge_tag_meta_t kProductTags[] = {
     {.id = 1001, .name = "U_A", .type = "number", .unit = "V"},
@@ -120,13 +141,18 @@ static void child_phase_two(int fd) {
 
     edge_app_sample_t sample;
     memset(&sample, 0, sizeof(sample));
+    /* Resolved after the revoke: the capability is simply not granted. The
+     * stale-handle denied_revoked path is covered by the pre-revoke handle in
+     * test_app_grant_cache_zero_sql. */
     err = edge_app_point_read(sdk, 1001, &sample);
-    if (!err || strcmp(err, "denied_revoked") != 0) _exit(22);
+    if (!err || strcmp(err, "denied_not_granted") != 0) _exit(22);
 
     edge_app_sample_t publish;
     memset(&publish, 0, sizeof(publish));
     publish.value.kind = EDGE_APP_VALUE_FLOAT;
     publish.value.number = 1.0;
+    /* The handle was resolved before the revoke by phase one, so it is stale:
+     * publishing it reports the revocation, not "never granted". */
     err = edge_app_point_publish(sdk, APP_BASE, &publish);
     if (!err || strcmp(err, "denied_revoked") != 0) _exit(23);
 
@@ -319,6 +345,197 @@ static void hub_event(datahub_t *hub, const pipe_msg_t *msg, void *user_ctx) {
     (void)user_ctx;
 }
 
+/* Authz loop-block probe: real app-host IPC frames on the loop, a vtable wrapper
+ * times the port call inside the read callback, and a direct engine loop times
+ * the same SQLite check without the pipe/cJSON overhead. A sample whose thread
+ * was preempted (involuntary context switch) is reported apart because the wall
+ * time then measures the scheduler, not the call. */
+#define MEASURE_WARMUP 100
+#define MEASURE_READS 1000
+#define MEASURE_AUTHZ_ITERS 2000
+#define MEASURE_MAX_SAMPLES MEASURE_AUTHZ_ITERS
+
+typedef struct {
+    uint64_t wall_ns;
+    uint64_t cpu_ns;
+    int preempted;
+} timing_sample_t;
+
+typedef struct {
+    const app_host_ports_t *inner;
+    iems_app_host_ctx_t *inner_ctx;
+    pthread_t loop_thread;
+    timing_sample_t samples[MEASURE_READS];
+    int count;
+} read_probe_t;
+
+static int compare_u64(const void *lhs, const void *rhs) {
+    uint64_t a = *(const uint64_t *)lhs;
+    uint64_t b = *(const uint64_t *)rhs;
+    return (a > b) - (a < b);
+}
+
+static uint64_t percentile_sorted(const uint64_t *sorted, int count, int pct) {
+    long idx = ((long)count * pct + 99) / 100 - 1;
+    if (idx < 0) idx = 0;
+    if (idx >= count) idx = count - 1;
+    return sorted[idx];
+}
+
+static uint64_t thread_cpu_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static uint64_t print_timing_stats(const char *label, timing_sample_t *samples, int count) {
+    uint64_t wall[MEASURE_MAX_SAMPLES];
+    uint64_t cpu[MEASURE_MAX_SAMPLES];
+    uint64_t clean[MEASURE_MAX_SAMPLES];
+    int preempted = 0;
+    int clean_count = 0;
+    for (int i = 0; i < count; i++) {
+        wall[i] = samples[i].wall_ns;
+        cpu[i] = samples[i].cpu_ns;
+        if (samples[i].preempted) {
+            preempted++;
+        } else {
+            clean[clean_count++] = samples[i].wall_ns;
+        }
+    }
+    qsort(wall, (size_t)count, sizeof(wall[0]), compare_u64);
+    qsort(clean, (size_t)clean_count, sizeof(clean[0]), compare_u64);
+    qsort(cpu, (size_t)count, sizeof(cpu[0]), compare_u64);
+    uint64_t clean_p99 =
+        clean_count > 0 ? percentile_sorted(clean, clean_count, 99) : UINT64_MAX;
+    printf("MEASURE %-24s n=%d preempted=%d wall p50=%.4f p99=%.4f max=%.4f ms; "
+           "cpu p50=%.4f p99=%.4f max=%.4f ms; clean p99=%.4f ms\n",
+           label, count, preempted, (double)percentile_sorted(wall, count, 50) / 1e6,
+           (double)percentile_sorted(wall, count, 99) / 1e6, (double)wall[count - 1] / 1e6,
+           (double)percentile_sorted(cpu, count, 50) / 1e6,
+           (double)percentile_sorted(cpu, count, 99) / 1e6, (double)cpu[count - 1] / 1e6,
+           (double)clean_p99 / 1e6);
+    return clean_p99;
+}
+
+static int preempted_since(const struct rusage *before) {
+    struct rusage after;
+    getrusage(RUSAGE_THREAD, &after);
+    return after.ru_nivcsw != before->ru_nivcsw;
+}
+
+static int probe_read(void *ctx, uint32_t handle, app_host_sample_t *out, char *reason,
+                      size_t reason_size) {
+    read_probe_t *probe = (read_probe_t *)ctx;
+    struct rusage usage_before;
+    getrusage(RUSAGE_THREAD, &usage_before);
+    uint64_t cpu_start = thread_cpu_ns();
+    uint64_t start = uv_hrtime();
+    int rc = probe->inner->read(probe->inner_ctx, handle, out, reason, reason_size);
+    uint64_t elapsed = uv_hrtime() - start;
+    uint64_t cpu = thread_cpu_ns() - cpu_start;
+    int preempted = preempted_since(&usage_before);
+    if (probe->count < MEASURE_READS) {
+        timing_sample_t *sample = &probe->samples[probe->count];
+        sample->wall_ns = elapsed;
+        sample->cpu_ns = cpu;
+        sample->preempted = preempted;
+    }
+    probe->count++;
+    assert_true(pthread_equal(pthread_self(), probe->loop_thread));
+    return rc;
+}
+
+static int write_full(int fd, uv_loop_t *loop, const void *data, size_t len) {
+    const uint8_t *bytes = (const uint8_t *)data;
+    size_t written = 0;
+    uint64_t deadline = uv_hrtime() + 2000000000ULL;
+    while (written < len) {
+        ssize_t n = write(fd, bytes + written, len - written);
+        if (n > 0) {
+            written += (size_t)n;
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
+            uv_run(loop, UV_RUN_NOWAIT);
+            if (uv_hrtime() > deadline) return -1;
+            continue;
+        }
+        return -1;
+    }
+    return 0;
+}
+
+static int read_full(int fd, uv_loop_t *loop, void *data, size_t len) {
+    uint8_t *bytes = (uint8_t *)data;
+    size_t received = 0;
+    uint64_t deadline = uv_hrtime() + 2000000000ULL;
+    while (received < len) {
+        ssize_t n = read(fd, bytes + received, len - received);
+        if (n > 0) {
+            received += (size_t)n;
+            continue;
+        }
+        if (n == 0) return -1;
+        if (errno != EAGAIN && errno != EINTR) return -1;
+        uv_run(loop, UV_RUN_NOWAIT);
+        if (uv_hrtime() > deadline) return -1;
+    }
+    return 0;
+}
+
+static int write_frame(int fd, uv_loop_t *loop, const char *json) {
+    size_t len = strlen(json);
+    uint8_t frame[256];
+    if (len + 4 > sizeof(frame)) return -1;
+    frame[0] = (uint8_t)(len >> 24);
+    frame[1] = (uint8_t)(len >> 16);
+    frame[2] = (uint8_t)(len >> 8);
+    frame[3] = (uint8_t)len;
+    memcpy(frame + 4, json, len);
+    return write_full(fd, loop, frame, len + 4);
+}
+
+static int read_frame(int fd, uv_loop_t *loop, char *out, size_t cap) {
+    uint8_t header[4];
+    if (read_full(fd, loop, header, sizeof(header)) != 0) return -1;
+    size_t len = ((size_t)header[0] << 24) | ((size_t)header[1] << 16) |
+                 ((size_t)header[2] << 8) | (size_t)header[3];
+    if (len >= cap) return -1;
+    if (read_full(fd, loop, out, len) != 0) return -1;
+    out[len] = '\0';
+    return 0;
+}
+
+static int request_point_read(int fd, uv_loop_t *loop, char *response, size_t cap, int id) {
+    char request[128];
+    int len = snprintf(request, sizeof(request),
+                       "{\"id\":%d,\"fn\":\"point_read\",\"args\":{\"handle\":1001}}", id);
+    assert_true(len > 0 && (size_t)len < sizeof(request));
+    if (write_frame(fd, loop, request) != 0) return -1;
+    return read_frame(fd, loop, response, cap);
+}
+
+static void measure_authz_check(sqlite_svc_t *db, const char *app_id, timing_sample_t *out,
+                                int count) {
+    edge_authz_repo_t repo = edge_authz_sqlite(db);
+    edge_authz_engine_t engine;
+    edge_authz_engine_init(&engine, &repo);
+    edge_authz_engine_set_enforcement(&engine, true);
+    for (int i = 0; i < count; i++) {
+        struct rusage usage_before;
+        getrusage(RUSAGE_THREAD, &usage_before);
+        uint64_t cpu_start = thread_cpu_ns();
+        uint64_t start = uv_hrtime();
+        edge_authz_result_t result =
+            edge_authz_check(&engine, app_id, "tags.read", "U_A", (uint64_t)time(NULL));
+        out[i].wall_ns = uv_hrtime() - start;
+        out[i].cpu_ns = thread_cpu_ns() - cpu_start;
+        out[i].preempted = preempted_since(&usage_before);
+        assert_int_equal(result, EDGE_AUTHZ_OK);
+    }
+}
+
 static void test_host_quota_denies_the_33rd(void **state) {
     (void)state;
     uv_loop_t loop;
@@ -343,13 +560,15 @@ static void test_host_quota_denies_the_33rd(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "test_host_quota_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, NULL, 0, NULL),
                      0);
 
+    _lv_begin();
     iems_app_host_ctx_t ctx = {
         .app_id = "demo",
         .hub = &hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .product_tags = kProductTags,
         .product_tag_count = 1,
@@ -361,14 +580,14 @@ static void test_host_quota_denies_the_33rd(void **state) {
     int32_t ids[32];
     char reason[160];
     for (int i = 0; i < 32; i++) {
-        assert_int_equal(ports.subscribe(&ctx, 1001, port_event, &ctx, &ids[i], reason,
+        assert_int_equal(ports.subscribe(ports.ctx, 1001, port_event, &ctx, &ids[i], reason,
                                          sizeof(reason)),
                          0);
         assert_true(ids[i] > 0);
     }
     int32_t denied = 0;
     assert_int_equal(
-        ports.subscribe(&ctx, 1001, port_event, &ctx, &denied, reason, sizeof(reason)), -1);
+        ports.subscribe(ports.ctx, 1001, port_event, &ctx, &denied, reason, sizeof(reason)), -1);
     assert_string_equal(reason, "denied_quota");
     assert_int_equal(denied, 0);
 
@@ -376,7 +595,7 @@ static void test_host_quota_denies_the_33rd(void **state) {
     assert_true(extra > 0);
     assert_int_equal(datahub_unsubscribe(&hub, extra), 0);
 
-    for (int i = 0; i < 32; i++) assert_int_equal(ports.unsubscribe(&ctx, ids[i]), 0);
+    for (int i = 0; i < 32; i++) assert_int_equal(ports.unsubscribe(ports.ctx, ids[i]), 0);
     for (int i = 0; i < DATAHUB_MAX_SUBSCRIBERS; i++) assert_false(hub.subscribers[i].active);
 
     datahub_destroy(&hub);
@@ -405,8 +624,7 @@ static void test_two_apps_fill_hub_then_third_denied(void **state) {
     datahub_t hub;
     char shm_name[64];
     snprintf(shm_name, sizeof(shm_name), "test_host_two_apps_%d", (int)getpid());
-    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, NULL, 0, NULL),
                      0);
 
     iems_app_host_ctx_t ctx_a = {
@@ -431,13 +649,13 @@ static void test_two_apps_fill_hub_then_third_denied(void **state) {
     int32_t ids_a[IEMS_MAX_POINT_SUBSCRIPTIONS];
     int32_t ids_b[IEMS_MAX_POINT_SUBSCRIPTIONS];
     for (int i = 0; i < IEMS_MAX_POINT_SUBSCRIPTIONS; i++) {
-        assert_int_equal(ports_a.subscribe(&ctx_a, 1001, port_event, &ctx_a, &ids_a[i], reason,
+        assert_int_equal(ports_a.subscribe(ports_a.ctx, 1001, port_event, &ctx_a, &ids_a[i], reason,
                                            sizeof(reason)),
                          0);
         assert_true(ids_a[i] > 0);
     }
     for (int i = 0; i < IEMS_MAX_POINT_SUBSCRIPTIONS; i++) {
-        assert_int_equal(ports_b.subscribe(&ctx_b, 1001, port_event, &ctx_b, &ids_b[i], reason,
+        assert_int_equal(ports_b.subscribe(ports_b.ctx, 1001, port_event, &ctx_b, &ids_b[i], reason,
                                            sizeof(reason)),
                          0);
         assert_true(ids_b[i] > 0);
@@ -451,24 +669,24 @@ static void test_two_apps_fill_hub_then_third_denied(void **state) {
     /* 第三个应用：第一次订阅即被拒，原因是 hub 满而不是它自己的 32 槽满。 */
     int32_t denied = 0;
     assert_int_equal(
-        ports_c.subscribe(&ctx_c, 1001, port_event, &ctx_c, &denied, reason, sizeof(reason)), -1);
+        ports_c.subscribe(ports_c.ctx, 1001, port_event, &ctx_c, &denied, reason, sizeof(reason)), -1);
     assert_string_equal(reason, "denied_quota");
     assert_int_equal(denied, 0);
     for (uint32_t i = 0; i < IEMS_MAX_POINT_SUBSCRIPTIONS; i++) {
-        assert_int_equal(ctx_c.subscriptions[i].sub_id, 0);
+        assert_int_equal(ctx_c.shared.subscriptions[i].sub_id, 0);
     }
 
     for (int i = 0; i < IEMS_MAX_POINT_SUBSCRIPTIONS; i++) {
-        assert_int_equal(ports_a.unsubscribe(&ctx_a, ids_a[i]), 0);
-        assert_int_equal(ports_b.unsubscribe(&ctx_b, ids_b[i]), 0);
+        assert_int_equal(ports_a.unsubscribe(ports_a.ctx, ids_a[i]), 0);
+        assert_int_equal(ports_b.unsubscribe(ports_b.ctx, ids_b[i]), 0);
     }
     for (int i = 0; i < DATAHUB_MAX_SUBSCRIBERS; i++) assert_false(hub.subscribers[i].active);
 
     int32_t sub_c = 0;
     assert_int_equal(
-        ports_c.subscribe(&ctx_c, 1001, port_event, &ctx_c, &sub_c, reason, sizeof(reason)), 0);
+        ports_c.subscribe(ports_c.ctx, 1001, port_event, &ctx_c, &sub_c, reason, sizeof(reason)), 0);
     assert_true(sub_c > 0);
-    assert_int_equal(ports_c.unsubscribe(&ctx_c, sub_c), 0);
+    assert_int_equal(ports_c.unsubscribe(ports_c.ctx, sub_c), 0);
 
     datahub_destroy(&hub);
     sqlite_svc_destroy(db);
@@ -527,16 +745,18 @@ static void test_host_ports_end_to_end(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL),
                      0);
+    _lv_begin();
     pipe_msg_t seed;
     pipe_msg_init_scalar(&seed, 1001, 220.5, 5000000000ULL);
-    assert_int_equal(datahub_write_shadow(hub, &seed), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &seed), 0);
 
     iems_app_host_ctx_t ctx = {
         .app_id = "demo",
         .hub = hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .product_tags = kProductTags,
         .product_tag_count = 1,
@@ -563,7 +783,7 @@ static void test_host_ports_end_to_end(void **state) {
 
     pipe_msg_t published;
     memset(&published, 0, sizeof(published));
-    assert_int_equal(datahub_read_shadow(hub, APP_BASE, &published), 0);
+    assert_int_equal(latest_value_fixture_read(&s_lv, APP_BASE, &published), 0);
     assert_true(published.payload.val.f == 42.25);
 
     /* Subscribe through the real port, publish through DataHub, ack the event. */
@@ -590,15 +810,19 @@ static void test_host_ports_end_to_end(void **state) {
     assert_int_equal(run_loop_until_byte(&loop, sync[0], 5000), 'S');
     pipe_msg_t change;
     pipe_msg_init_scalar(&change, 1001, 244.75, uv_hrtime());
-    assert_int_equal(datahub_write_shadow(hub, &change), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &change), 0);
+    datahub_publish(hub, &change);
     assert_int_equal(run_loop_until_byte(&loop, sync[0], 5000), 'A');
 
     /* Revoking tags.read must stop delivery and release the DataHub slot. */
     edge_authz_store_t store = edge_authz_sqlite_store(db);
     assert_int_equal(edge_authz_revoke_grant(&store, "demo", "tags.read", 3000), EDGE_AUTHZ_OK);
+    assert_int_equal(iems_app_host_ports_refresh(&ctx), 0);
+    assert_int_equal(iems_app_host_ports_refresh(&ctx), 0);
     pipe_msg_t revoked;
     pipe_msg_init_scalar(&revoked, 1001, 250.0, uv_hrtime());
-    assert_int_equal(datahub_write_shadow(hub, &revoked), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &revoked), 0);
+    datahub_publish(hub, &revoked);
     assert_int_equal(run_loop_until_byte(&loop, sync[0], 5000), 'B');
     assert_int_equal(run_loop_until_byte(&loop, sync[0], 5000), 'C');
 
@@ -613,10 +837,11 @@ static void test_host_ports_end_to_end(void **state) {
 
     pipe_msg_t after;
     pipe_msg_init_scalar(&after, 1001, 250.0, uv_hrtime());
-    assert_int_equal(datahub_write_shadow(hub, &after), 0);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &after), 0);
 
     assert_int_equal(edge_authz_revoke_grant(&store, "demo", "points.publish", 2000),
                      EDGE_AUTHZ_OK);
+    assert_int_equal(iems_app_host_ports_refresh(&ctx), 0);
 
     assert_int_equal(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
     app_host_server_t *server2 = app_host_server_create(&loop, fds[0], &ports);
@@ -722,16 +947,17 @@ static void test_host_ports_old_name_resolution(void **state) {
     char shm_path[96];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
     shm_unlink(shm_path);
-    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, APP_BASE + 4096, NULL, 0, NULL, NULL,
-                                  NULL),
+    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, NULL, 0, NULL),
                      0);
-    datahub_set_tag_mapper_v2(&hub, iems_tag_map_fn);
 
     uint32_t tag_count = 0;
     const edge_tag_meta_t *product_tags = iems_get_tag_metadata(&tag_count);
+    _lv_begin();
     iems_app_host_ctx_t ctx = {
         .app_id = "demo",
         .hub = &hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
         .db = db,
         .product_tags = product_tags,
         .product_tag_count = tag_count,
@@ -756,12 +982,12 @@ static void test_host_ports_old_name_resolution(void **state) {
         pipe_msg_t seed;
         pipe_msg_init_scalar(&seed, health[i].tag_id, health[i].value,
                              7000000000ULL + (uint64_t)i * 1000000ULL);
-        assert_int_equal(datahub_write_shadow(&hub, &seed), 0);
+        assert_int_equal(latest_value_fixture_write(&s_lv, &seed), 0);
     }
     for (size_t i = 0; i < sizeof(health) / sizeof(health[0]); i++) {
         uint32_t handle = 0;
         uint8_t access = 0;
-        assert_int_equal(ports.resolve(&ctx, health[i].name, &handle, &access, reason,
+        assert_int_equal(ports.resolve(ports.ctx, health[i].name, &handle, &access, reason,
                                        sizeof(reason)),
                          0);
         assert_int_equal(handle, health[i].tag_id);
@@ -769,7 +995,7 @@ static void test_host_ports_old_name_resolution(void **state) {
 
         app_host_sample_t sample;
         memset(&sample, 0, sizeof(sample));
-        assert_int_equal(ports.read(&ctx, handle, &sample, reason, sizeof(reason)), 0);
+        assert_int_equal(ports.read(ports.ctx, handle, &sample, reason, sizeof(reason)), 0);
         assert_float_equal(sample.number, health[i].value, 0.0);
         assert_int_equal(sample.quality, APP_HOST_QUALITY_GOOD);
         assert_int_equal(sample.source_ts, 7000ULL + i);
@@ -789,7 +1015,7 @@ static void test_host_ports_old_name_resolution(void **state) {
     for (size_t i = 0; i < sizeof(short_names) / sizeof(short_names[0]); i++) {
         uint32_t handle = 0;
         uint8_t access = 0;
-        assert_int_equal(ports.resolve(&ctx, short_names[i].name, &handle, &access, reason,
+        assert_int_equal(ports.resolve(ports.ctx, short_names[i].name, &handle, &access, reason,
                                        sizeof(reason)),
                          0);
         assert_int_equal(handle, short_names[i].tag_id);
@@ -801,7 +1027,7 @@ static void test_host_ports_old_name_resolution(void **state) {
     memset(&publish, 0, sizeof(publish));
     publish.kind = APP_HOST_VALUE_FLOAT;
     publish.number = 1.0;
-    assert_int_equal(ports.publish(&ctx, IEMS_TAG_EMS_POWER, &publish, reason, sizeof(reason)), -1);
+    assert_int_equal(ports.publish(ports.ctx, IEMS_TAG_EMS_POWER, &publish, reason, sizeof(reason)), -1);
     assert_string_equal(reason, "denied_scope");
 
     /* 8 条未映射旧名、未知名与大小写/空格/点号变体都 not_found，且不写输出。 */
@@ -815,7 +1041,7 @@ static void test_host_ports_old_name_resolution(void **state) {
     for (size_t i = 0; i < sizeof(not_found) / sizeof(not_found[0]); i++) {
         uint32_t handle = 0xDEADBEEFu;
         uint8_t access = 0xFF;
-        assert_int_equal(ports.resolve(&ctx, not_found[i], &handle, &access, reason,
+        assert_int_equal(ports.resolve(ports.ctx, not_found[i], &handle, &access, reason,
                                        sizeof(reason)),
                          -1);
         assert_string_equal(reason, "not_found");
@@ -828,10 +1054,13 @@ static void test_host_ports_old_name_resolution(void **state) {
     iems_app_host_ctx_t limited = ctx;
     limited.product_tags = kUnrelatedTag;
     limited.product_tag_count = 1;
+    limited.grants = NULL; /* do not share the first ctx's cache pointer */
+    app_host_ports_t limited_ports;
+    iems_app_host_ports_init(&limited_ports, &limited);
     uint32_t handle = 0xDEADBEEFu;
     uint8_t access = 0xFF;
-    assert_int_equal(ports.resolve(&limited, "VOLTAGE_PHASE_A", &handle, &access, reason,
-                                   sizeof(reason)),
+    assert_int_equal(limited_ports.resolve(limited_ports.ctx, "VOLTAGE_PHASE_A", &handle, &access,
+                                           reason, sizeof(reason)),
                      -1);
     assert_string_equal(reason, "not_found");
     assert_int_equal(handle, 0xDEADBEEFu);
@@ -843,12 +1072,169 @@ static void test_host_ports_old_name_resolution(void **state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
+static void test_host_ports_authz_loop_measure(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+
+    const char *db_path = "test_iems_app_host_ports_authz_measure.db";
+    unlink(db_path);
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t *db = sqlite_svc_create(&loop, &cfg);
+    assert_non_null(db);
+    sqlite3 *raw = (sqlite3 *)sqlite_svc_get_db_handle(db);
+    /* Rows in all three authz tables make the check run its full three SELECTs. */
+    assert_int_equal(sqlite3_exec(raw,
+                                  "INSERT INTO app_registry(id, version, state) "
+                                  "VALUES('demo','1.0.0',1);"
+                                  "INSERT INTO point_profile(scope, sensitivity) VALUES('U_A', 0);"
+                                  "INSERT INTO publisher_trust(publisher_id, trust_level, verified) "
+                                  "VALUES('demo', 2, 1);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    grant(db, "tags.read", "[\"U_A\"]");
+    grant(db, "points.publish", "[\"app.demo.value\"]");
+
+    app_point_spec_t point;
+    memset(&point, 0, sizeof(point));
+    snprintf(point.name, sizeof(point.name), "value");
+    point.type = APP_POINT_NUMBER;
+    point.contract_version = 1;
+    char reason[160];
+    assert_int_equal(app_points_sync(db, "demo", &point, 1, reason, sizeof(reason)), 0);
+
+    datahub_t hub;
+    char shm_name[64];
+    snprintf(shm_name, sizeof(shm_name), "test_host_authz_measure_%d", (int)getpid());
+    assert_int_equal(datahub_init(&hub, NULL, shm_name, 64, NULL, 0, NULL),
+                     0);
+    _lv_begin();
+    pipe_msg_t seed;
+    pipe_msg_init_scalar(&seed, 1001, 220.5, 5000000000ULL);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &seed), 0);
+
+    iems_app_host_ctx_t ctx = {
+        .app_id = "demo",
+        .hub = &hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
+        .db = db,
+        .product_tags = kProductTags,
+        .product_tag_count = 1,
+        .app_base = APP_BASE,
+    };
+    app_host_ports_t ports;
+    iems_app_host_ports_init(&ports, &ctx);
+
+    read_probe_t probe = {
+        .inner = &ports,
+        .inner_ctx = ports.ctx,
+        .loop_thread = pthread_self(),
+    };
+    app_host_ports_t probe_ports = ports;
+    probe_ports.ctx = &probe;
+    probe_ports.read = probe_read;
+
+    int fds[2];
+    assert_int_equal(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    int flags = fcntl(fds[1], F_GETFL, 0);
+    assert_true(flags >= 0);
+    assert_int_equal(fcntl(fds[1], F_SETFL, flags | O_NONBLOCK), 0);
+    app_host_server_t *server = app_host_server_create(&loop, fds[0], &probe_ports);
+    assert_non_null(server);
+
+    char response[1024];
+    for (int i = 0; i < MEASURE_WARMUP; i++) {
+        assert_int_equal(request_point_read(fds[1], &loop, response, sizeof(response), i + 1), 0);
+        assert_non_null(strstr(response, "\"ok\":true"));
+    }
+
+    probe.count = 0;
+    for (int i = 0; i < MEASURE_READS; i++) {
+        assert_int_equal(
+            request_point_read(fds[1], &loop, response, sizeof(response), MEASURE_WARMUP + i + 1),
+            0);
+        assert_non_null(strstr(response, "\"ok\":true"));
+        assert_non_null(strstr(response, "220.5"));
+    }
+    assert_int_equal(probe.count, MEASURE_READS);
+
+    app_host_server_destroy(server);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    close(fds[1]);
+
+    timing_sample_t authz[MEASURE_AUTHZ_ITERS];
+    measure_authz_check(db, "demo", authz, MEASURE_AUTHZ_ITERS);
+
+    uint64_t port_clean_p99 =
+        print_timing_stats("port read (IPC callback)", probe.samples, MEASURE_READS);
+    print_timing_stats("authz_check (3 SELECTs)", authz, MEASURE_AUTHZ_ITERS);
+    printf("MEASURE port read ran on loop thread: %d/%d calls\n", probe.count, MEASURE_READS);
+    assert_true(port_clean_p99 < 1000000ULL);
+
+    edge_authz_store_t store = edge_authz_sqlite_store(db);
+    app_host_sample_t sample;
+    memset(&sample, 0, sizeof(sample));
+    assert_int_equal(edge_authz_revoke_grant(&store, "demo", "tags.read", 3000), EDGE_AUTHZ_OK);
+    assert_int_equal(iems_app_host_ports_refresh(&ctx), 0);
+    assert_int_equal(iems_app_host_ports_refresh(&ctx), 0);
+    reason[0] = '\0';
+    assert_int_equal(ports.read(ports.ctx, 1001, &sample, reason, sizeof(reason)), -1);
+    printf("MEASURE denied read after revoke: %s\n", reason);
+    /* This handle was never resolved, so it carries no older generation; the
+     * stale-handle denied_revoked path is proven in
+     * test_app_grant_cache_zero_sql (resolve -> revoke -> read). */
+    assert_string_equal(reason, "denied_not_granted");
+
+    app_host_product_ctx_t stranger = {
+        .app_id = "stranger",
+        .product = &ctx.product,
+        .grants = ctx.grants,
+    };
+    reason[0] = '\0';
+    assert_int_equal(ports.read(&stranger, 1001, &sample, reason, sizeof(reason)), -1);
+    printf("MEASURE denied read without grant: %s\n", reason);
+    assert_string_equal(reason, "denied_not_granted");
+
+    assert_int_equal(edge_authz_revoke_grant(&store, "demo", "points.publish", 3000),
+                     EDGE_AUTHZ_OK);
+    assert_int_equal(iems_app_host_ports_refresh(&ctx), 0);
+    app_host_sample_t publish;
+    memset(&publish, 0, sizeof(publish));
+    publish.kind = APP_HOST_VALUE_FLOAT;
+    publish.number = 1.0;
+    reason[0] = '\0';
+    assert_int_equal(ports.publish(ports.ctx, APP_BASE, &publish, reason, sizeof(reason)), -1);
+    printf("MEASURE denied publish after revoke: %s\n", reason);
+    /* APP_BASE was never resolved in this test, so its handle carries the
+     * current generation; revocation is a plain not-granted here. */
+    assert_string_equal(reason, "denied_not_granted");
+
+    datahub_destroy(&hub);
+    sqlite_svc_destroy(db);
+    unlink(db_path);
+    assert_int_equal(uv_loop_close(&loop), 0);
+}
+
+static void test_host_now_ms_is_monotonic_not_wall_clock(void **state) {
+    (void)state;
+    uint64_t first = iems_app_host_now_ms();
+    usleep(2000);
+    uint64_t second = iems_app_host_now_ms();
+    assert_true(second >= first);
+    /* Independent expectation: CLOCK_MONOTONIC is uptime, far below the
+     * 2001-09-09 epoch-ms value. A time(NULL)*1000 regression lands above it. */
+    assert_true(first < 1000000000000ULL);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_host_now_ms_is_monotonic_not_wall_clock),
         cmocka_unit_test(test_host_quota_denies_the_33rd),
         cmocka_unit_test(test_two_apps_fill_hub_then_third_denied),
         cmocka_unit_test(test_host_ports_old_name_resolution),
         cmocka_unit_test(test_host_ports_end_to_end),
+        cmocka_unit_test(test_host_ports_authz_loop_measure),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

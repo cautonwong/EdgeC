@@ -13,7 +13,7 @@ static void test_mqtt_push_logic(void** state) {
     uv_loop_t* loop = uv_default_loop();
     datahub_t hub;
     // 适配新签名
-    datahub_init(&hub, loop, "test_mqtt", 128, 1024, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, loop, "test_mqtt", 128, NULL, 0, NULL);
 
     datahub_destroy(&hub);
 }

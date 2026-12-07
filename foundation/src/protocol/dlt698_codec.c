@@ -527,6 +527,31 @@ int dlt698_encode_report_notification(uint8_t *buf, size_t cap, uint8_t choice, 
     return 0;
 }
 
+int dlt698_encode_report_record_notification(uint8_t *buf, size_t cap, uint8_t piid,
+                                             const dlt698_report_record_t *items, size_t n,
+                                             size_t *len) {
+    if (!buf || !len || (!items && n > 0) || n > DLT698_GET_LIST_MAX) return -1;
+    size_t need = 3; /* CHOICE | PIID | 个数 */
+    for (size_t i = 0; i < n; i++) {
+        if (!items[i].record || items[i].record_len == 0) return -1;
+        need += 4 + items[i].record_len;
+    }
+    if (need > cap) return -1;
+    size_t off = 0;
+    buf[off++] = DLT698_REPORT_RECORD_LIST;
+    buf[off++] = piid;
+    buf[off++] = (uint8_t)n;
+    for (size_t i = 0; i < n; i++) {
+        buf[off++] = (uint8_t)(items[i].oad >> 24);
+        buf[off++] = (uint8_t)((items[i].oad >> 16) & 0xFFu);
+        buf[off++] = (uint8_t)((items[i].oad >> 8) & 0xFFu);
+        buf[off++] = (uint8_t)(items[i].oad & 0xFFu);
+        memcpy(buf + off, items[i].record, items[i].record_len);
+        off += items[i].record_len;
+    }
+    *len = off;
+    return 0;
+}
 int dlt698_encode_report_frame(const dlt698_addr_t *sa, const uint8_t *body, size_t body_len,
                                net_buf_t *out) {
     if (!sa || !out || (!body && body_len > 0)) return -1;
@@ -780,8 +805,8 @@ int dlt698_encode_get_record_response_dar(const dlt698_addr_t *sa, uint8_t piid,
  */
 #define DLT698_DECODE_MAX_DEPTH 8u
 
-static _Thread_local dlt698_data_t g_dlt698_item_pool[64];
-static _Thread_local size_t g_dlt698_pool_idx = 0;
+/* 解码结果的容器指向本线程池；返回的树仅在下一次 dlt698_decode_data 调用前有效。 */
+extern _Thread_local dlt698_data_t g_dlt698_item_pool[64];
 
 typedef struct {
     dlt698_data_t *items;
@@ -802,8 +827,7 @@ int dlt698_decode_data(const uint8_t *buf, uint16_t len, uint16_t *offset, dlt69
 
     dlt698_decode_frame_t stack[DLT698_DECODE_MAX_DEPTH];
     uint8_t depth = 0;
-    size_t call_pool_start = g_dlt698_pool_idx;
-    int pool_wrapped = 0;
+    size_t pool_idx = 0;
     dlt698_data_t *cur = res;
 
     for (;;) {
@@ -823,17 +847,9 @@ int dlt698_decode_data(const uint8_t *buf, uint16_t len, uint16_t *offset, dlt69
                 if (count > 64) return -1;
                 cur->val.container.count = count;
                 if (count > 0) {
-                    if (!pool_wrapped) {
-                        if (g_dlt698_pool_idx + count > 64) {
-                            if (count > call_pool_start) return -1;
-                            pool_wrapped = 1;
-                            g_dlt698_pool_idx = 0;
-                        }
-                    } else {
-                        if (g_dlt698_pool_idx + count > call_pool_start) return -1;
-                    }
-                    cur->val.container.items = &g_dlt698_item_pool[g_dlt698_pool_idx];
-                    g_dlt698_pool_idx += count;
+                    if (pool_idx + count > 64) return -1;
+                    cur->val.container.items = &g_dlt698_item_pool[pool_idx];
+                    pool_idx += count;
                     stack[depth].items = cur->val.container.items;
                     stack[depth].count = count;
                     stack[depth].idx = 0;

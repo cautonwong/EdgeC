@@ -9,9 +9,10 @@
 
 #include "arbiter_types.h"
 #include "dlt645_codec.h"
-#include "iems_node.h"
 #include "iems_driver_adapter.h"
 #include "iems_execution_adapter.h"
+#include "iems_node.h"
+#include "support/node_create_test.h"
 
 typedef struct {
     int calls;
@@ -50,7 +51,7 @@ static void test_write_goes_through_injected_port(void **state) {
         .datahub_capacity = 128,
     };
     iems_node_storage_t storage;
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
 
     fake_exec_t exec = {0};
@@ -84,7 +85,7 @@ static void test_reject_and_trip_write_zero(void **state) {
         .datahub_capacity = 128,
     };
     iems_node_storage_t storage;
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
 
     fake_exec_t exec = {0};
@@ -92,20 +93,20 @@ static void test_reject_and_trip_write_zero(void **state) {
                          node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
                      0);
 
+    assert_int_equal(iems_node_set_safety_route(node, 3, 7, "ModbusRTU"), 0);
     assert_int_equal(iems_node_emergency_trip(node, "test trip"), 0);
     assert_int_equal(exec.calls, 1);
-    assert_int_equal(exec.bus_id, 0);
-    assert_int_equal(exec.slave_id, 1); /* 安全跳闸沿用 PCS 既有接线 */
+    assert_int_equal(exec.bus_id, 3);
+    assert_int_equal(exec.slave_id, 7); /* W2-03: resolved route, never a guess */
     assert_int_equal(exec.tag_id, IEMS_TAG_PCS_CONTROL);
     assert_true(exec.value == 0.0);
 
     exec.calls = 0;
-    int rc = iems_node_write_tag(node, 0, 1, 0, IEMS_TAG_PCS_CONTROL, 100.0, "ModbusRTU", NULL,
-                                 NULL);
-    assert_int_equal(rc, -2); /* fire interlock */
-    assert_int_equal(exec.calls, 1);
-    assert_int_equal(exec.tag_id, IEMS_TAG_PCS_CONTROL);
-    assert_true(exec.value == 0.0);
+    int rc =
+        iems_node_write_tag(node, 0, 1, 0, IEMS_TAG_PCS_CONTROL, 100.0, "ModbusRTU", NULL, NULL);
+    /* c20: auto 下 operator/远程 8005 下行被唯一 sink 拒绝并计数，不再进安全梯下发 0。 */
+    assert_int_equal(rc, IEMS_WRITE_DENIED_NOT_OWNER);
+    assert_int_equal(exec.calls, 0);
 
     iems_node_destroy(node);
     uv_run(&loop, UV_RUN_NOWAIT);
@@ -137,9 +138,8 @@ static void test_write_translation_carries_reg_count(void **state) {
     assert_int_equal((int)(native >> 16), 1);
     assert_true(raw == 55.0);
 
-    assert_int_equal(iems_exec_translate_write("ModbusRTU", 999999u, 7.0, &native, &raw, &desc,
-                                               &desc_len),
-                     0);
+    assert_int_equal(
+        iems_exec_translate_write("ModbusRTU", 999999u, 7.0, &native, &raw, &desc, &desc_len), 0);
     assert_int_equal(native, 999999u);
     assert_true(raw == 7.0);
 
@@ -199,7 +199,7 @@ static void test_node_passes_completion_callback_to_port(void **state) {
         .datahub_capacity = 128,
     };
     iems_node_storage_t storage;
-    iems_node_t *node = iems_node_create_in(&storage, &loop, &cfg);
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
     assert_non_null(node);
 
     fake_exec_t exec = {0};

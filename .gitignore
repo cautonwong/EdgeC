@@ -56,7 +56,6 @@ go/edge-*
 go/ui-backend
 go/demo-algo
 go/demo_shm
-go/smart-box-gateway
 go/cmd/*/*
 !go/cmd/*/*.go
 examples/go_shm_writer/go_shm_writer
@@ -97,3 +96,6 @@ changed_files.txt
 # Local agent/skill metadata, not part of the product
 .agent/
 .claude/
+
+# Local signing keys, never commit
+keys/*_private.pem

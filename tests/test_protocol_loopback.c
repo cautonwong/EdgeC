@@ -11,6 +11,7 @@
 #include "bus_datahub_adapter.h"
 #include "datahub.h"
 #include "datahub_priv.h"
+#include "support/latest_value_shim.h"
 #include "driver_manager.h"
 #include "edge_api.h"
 #include "edge_driver.h"
@@ -38,9 +39,10 @@ typedef struct {
 } loopback_ctx_t;
 
 static void on_data_received(datahub_t* hub, void* user_data) {
+    (void)hub;
     loopback_ctx_t* ctx = (loopback_ctx_t*)user_data;
     pipe_msg_t msg;
-    if (datahub_read_shadow(hub, 1001, &msg) == 0) {
+    if (latest_value_test_read(hub, 1001, &msg) == 0) {
         ctx->received_count++;
         uv_stop(&ctx->loop);
     }
@@ -56,6 +58,7 @@ static void on_read_done(int status, const pipe_msg_t* result, void* user_data) 
     }
     ctx->result_tag = result->tag_id;
     ctx->result_value = result->payload.val.f;
+    latest_value_test_write(&ctx->hub, result);
     datahub_publish(&ctx->hub, result);
 }
 
@@ -84,8 +87,7 @@ static int setup(void** state) {
     assert_non_null(ctx);
     assert_int_equal(uv_loop_init(&ctx->loop), 0);
 
-    assert_int_equal(datahub_init(&ctx->hub, &ctx->loop, "/test_loopback", 64, 1024, NULL, 0, NULL,
-                                  NULL, NULL),
+    assert_int_equal(datahub_init(&ctx->hub, &ctx->loop, "/test_loopback", 64, NULL, 0, NULL),
                      0);
     datahub_subscribe(&ctx->hub, on_data_received, ctx);
 

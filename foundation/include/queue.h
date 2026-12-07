@@ -18,35 +18,40 @@
 
 #include <stddef.h>
 
-#define uv__queue_data(pointer, type, field) ((type*)((char*)(pointer)-offsetof(type, field)))
+struct edge_queue {
+    struct edge_queue* next;
+    struct edge_queue* prev;
+};
 
-#define uv__queue_foreach(q, h) for ((q) = (h)->next; (q) != (h); (q) = (q)->next)
+#define edge_queue_data(pointer, type, field) ((type*)((char*)(pointer)-offsetof(type, field)))
 
-static inline void uv__queue_init(struct uv__queue* q) {
+#define edge_queue_foreach(q, h) for ((q) = (h)->next; (q) != (h); (q) = (q)->next)
+
+static inline void edge_queue_init(struct edge_queue* q) {
     q->next = q;
     q->prev = q;
 }
 
-static inline int uv__queue_empty(const struct uv__queue* q) {
+static inline int edge_queue_empty(const struct edge_queue* q) {
     return q == q->next;
 }
 
-static inline struct uv__queue* uv__queue_head(const struct uv__queue* q) {
+static inline struct edge_queue* edge_queue_head(const struct edge_queue* q) {
     return q->next;
 }
 
-static inline struct uv__queue* uv__queue_next(const struct uv__queue* q) {
+static inline struct edge_queue* edge_queue_next(const struct edge_queue* q) {
     return q->next;
 }
 
-static inline void uv__queue_add(struct uv__queue* h, struct uv__queue* n) {
+static inline void edge_queue_add(struct edge_queue* h, struct edge_queue* n) {
     h->prev->next = n->next;
     n->next->prev = h->prev;
     h->prev = n->prev;
     h->prev->next = h;
 }
 
-static inline void uv__queue_split(struct uv__queue* h, struct uv__queue* q, struct uv__queue* n) {
+static inline void edge_queue_split(struct edge_queue* h, struct edge_queue* q, struct edge_queue* n) {
     n->prev = h->prev;
     n->prev->next = n;
     n->next = q;
@@ -55,28 +60,28 @@ static inline void uv__queue_split(struct uv__queue* h, struct uv__queue* q, str
     q->prev = n;
 }
 
-static inline void uv__queue_move(struct uv__queue* h, struct uv__queue* n) {
-    if (uv__queue_empty(h))
-        uv__queue_init(n);
+static inline void edge_queue_move(struct edge_queue* h, struct edge_queue* n) {
+    if (edge_queue_empty(h))
+        edge_queue_init(n);
     else
-        uv__queue_split(h, h->next, n);
+        edge_queue_split(h, h->next, n);
 }
 
-static inline void uv__queue_insert_head(struct uv__queue* h, struct uv__queue* q) {
+static inline void edge_queue_insert_head(struct edge_queue* h, struct edge_queue* q) {
     q->next = h->next;
     q->prev = h;
     q->next->prev = q;
     h->next = q;
 }
 
-static inline void uv__queue_insert_tail(struct uv__queue* h, struct uv__queue* q) {
+static inline void edge_queue_insert_tail(struct edge_queue* h, struct edge_queue* q) {
     q->next = h;
     q->prev = h->prev;
     q->prev->next = q;
     h->prev = q;
 }
 
-static inline void uv__queue_remove(struct uv__queue* q) {
+static inline void edge_queue_remove(struct edge_queue* q) {
     q->prev->next = q->next;
     q->next->prev = q->prev;
 }

@@ -1,6 +1,6 @@
 # ADR-0008: EdgeOS 15年防腐化工程架构白皮书与治理宪章 (Anti-Entropy Architecture Charter V5)
 
-- **状态**: Proposed (待 Mr. WKT 终审签署)
+- **状态**: Superseded (已由 ADR-0010 取代，2026-12-03)
 - **日期**: 2026-08-16
 - **决策者**: Mr. WKT & EdgeOS Architecture Committee
 - **修订与继承关系**: 
@@ -98,7 +98,7 @@ graph TD
 ### 宪章第 2 条：纯净内核白名单与定性/定量双重门禁 (Pure Core Whitelist & Gating)
 - **定性约束（铁律）**：`edge_core` **零网络、零外部数据库、零文件系统重依赖**。
   - 允许白名单：基础 C 标准库 + `libuv`（事件驱动底座） + `zlog`（审计日志基座）；
-  - 基础设施下沉：`SQLite3`、`PahoMQTT`、`CycloneDDS`、`cJSON` 全部下沉至 `modules/edge_infra/`。
+  - 基础设施下沉：`SQLite3`、`PahoMQTT`、`CycloneDDS`、`cJSON` 全部下沉至 `infra/core/`。
 - **定量门禁（长期硬约束）**：
   - 口径：`Release + -ffunction-sections -fdata-sections + --gc-sections + strip`；
   - 静态库尺寸门禁：`WARN > 120KB`，`ERROR > 150KB`。
@@ -106,7 +106,7 @@ graph TD
 
 ### 宪章第 3 条：树内参考样板与树外二开物理隔离 (In-Tree Golden vs Out-of-Tree Custom)
 - **定位明确**：
-  - `cmd/iems` 与 `cmd/dcu` 作为 **“树内参考样板产品 (In-Tree Golden Products)”** 保留在主仓库，用于核心 CI 回归、134/134 CTest 验证与 10/10 Matrix 端到端物理仿真。
+  - `targets/iems/app` 与 `targets/dcu/app` 作为 **“树内参考样板产品 (In-Tree Golden Products)”** 保留在主仓库，用于核心 CI 回归、134/134 CTest 验证与 10/10 Matrix 端到端物理仿真。
   - 外部二次开发团队的产品（如 `custom_bess_v2`）**强制采用 Out-of-Tree 独立代码仓库**，通过 `find_package(EdgeOS REQUIRED)` 引用 SDK 预编译产物，严禁修改 EdgeOS 源码树。
 - **二开便利性验收标准**：**新工程师从 git clone 到跑通 Hello-World 样例工程 $\le 30\text{分钟}$**。
 
@@ -124,7 +124,7 @@ graph TD
 - **TagID 兼容与分域策略**：
   - 新增 Tag 严格走分域命名空间（`0x01xxxx` DCU, `0x02xxxx` IEMS, `0x03xxxx` SmartBox）；
   - 存量 Tag（1001/2001/12001）保留在 `legacy_aliases.yaml` 中，确保现有数据库与通信协议**零破坏平滑过渡**。
-- **防腐层 (ACL)**：在 `modules/edge_infra/acl/` 中建立规约寄存器到领域实体的防腐映射，禁止原始寄存器物理地址穿透至业务算法决策层。
+- **防腐层 (ACL)**：在 `infra/core/acl/` 中建立规约寄存器到领域实体的防腐映射，禁止原始寄存器物理地址穿透至业务算法决策层。
 
 ### 宪章第 6 条：行业合规、认证基线与需求追溯 (Compliance & Traceability)
 为满足 10~15 年生命周期中医疗器械与电力入网硬性认证要求：

@@ -2,7 +2,7 @@
 
 ## 1. 独立预期推导
 
-- **标准与规格依据**：`docs/evidence/DCU-D5-01c/spec.md`、`foundation/include/edge_slave_plane.h`、`foundation/include/dlt698_codec.h`。
+- **标准与规格依据**：`docs/evidence/DCU-D5-01c/spec.md`、`include/edge_slave_plane.h`、`foundation/include/dlt698_codec.h`。
 - **独立期望值（不看实现推导）**：
   - A-XDR 无样本：`01 05` + 5 × `02 02 06 00 00 00 00 00` → 长度 42 字节；时标为 NULL（`00`），不伪造。
   - 15 个连续分钟样本 1.2345 kW（费率 0）：总需量 1.2345 × 10000 = 12345 = `0x00003039`；15 分钟窗口在最后一个分钟完成，时标为真实 `date_time_s`（tag `0x1C` + 7 字节）。

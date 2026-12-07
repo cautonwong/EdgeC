@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Mirror the x86_64 architecture gate step from .github/workflows/ci.yml.
-# Usage: ci/scripts/run_arch_gates.sh [build-dir] [base-ref]
+# Usage: ci/scripts/run_arch_gates.sh [--selftest | build-dir [base-ref]]
+#
+# One shot per build: a build directory that already ran these gates can leave
+# the Web UI phony targets pending (ninja keeps reporting "Building Web UI for
+# iems/dcu"), so BUILD_FRESHNESS rejects a second run. Rebuild the build
+# directory before running the arch gates again.
 set -euo pipefail
 
 BUILD_DIR="${1:-build}"
@@ -8,22 +13,89 @@ BASE_REF="${2:-origin/main}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 
+# check_binary_sizes.sh hardcodes <root>/build, so this runner links it to the
+# chosen build. Accept nothing that already exists: a real in-repo build dir is
+# a stray (its hardcoded consumers fail later with a missing library), and a
+# symlink we did not create this run belongs to someone else's build.
+create_build_link() { # $1 = build directory target
+    if [ -e build ] || [ -L build ]; then
+        echo "stray build dir in repo" >&2
+        return 1
+    fi
+    ln -s "$1" build
+}
+
+run_build_link_selftest() {
+    local err
+    SELFTEST_TMP="$(mktemp -d)"
+    trap 'rm -rf "$SELFTEST_TMP"' EXIT
+    mkdir "$SELFTEST_TMP/target"
+
+    if ! ( cd "$SELFTEST_TMP" && create_build_link "$SELFTEST_TMP/target" ); then
+        echo "selftest: clean tree was rejected" >&2
+        return 1
+    fi
+    if [ ! -L "$SELFTEST_TMP/build" ] || [ "$(readlink "$SELFTEST_TMP/build")" != "$SELFTEST_TMP/target" ]; then
+        echo "selftest: clean tree was not linked to the build dir" >&2
+        return 1
+    fi
+    rm "$SELFTEST_TMP/build"
+
+    mkdir "$SELFTEST_TMP/build"
+    if ( cd "$SELFTEST_TMP" && create_build_link "$SELFTEST_TMP/target" ) 2>"$SELFTEST_TMP/err"; then
+        echo "selftest: stray build dir was accepted" >&2
+        return 1
+    fi
+    if ! grep -q "stray build dir in repo" "$SELFTEST_TMP/err"; then
+        echo "selftest: stray build dir failed without the expected message" >&2
+        return 1
+    fi
+    rmdir "$SELFTEST_TMP/build"
+
+    ln -s "$SELFTEST_TMP/missing" "$SELFTEST_TMP/build"
+    if ( cd "$SELFTEST_TMP" && create_build_link "$SELFTEST_TMP/target" ) 2>"$SELFTEST_TMP/err"; then
+        echo "selftest: stray build symlink was accepted" >&2
+        return 1
+    fi
+    if ! grep -q "stray build dir in repo" "$SELFTEST_TMP/err"; then
+        echo "selftest: stray build symlink failed without the expected message" >&2
+        return 1
+    fi
+    echo "✅ [ARCH_SELFTEST] clean tree linked; stray build dir and symlink rejected"
+}
+
+if [ "${1:-}" = "--selftest" ]; then
+    run_build_link_selftest
+    exit $?
+fi
+
+: "${FORMAL_OUT_DIR:?FORMAL_OUT_DIR is required; point it at a log directory outside the repository}"
+
+echo "note: arch gates run once per build; rebuild before rerunning (Web UI phony targets stay pending on a used build)" >&2
+
+# First gate: a sparse/no-checkout commit records a one-file tree; refuse it
+# before any build-dependent check (incident d6d6f0ed/c87e5943, see script).
+python3 ci/scripts/check_head_tree_completeness.py --root .
+
 if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
     echo "build directory is not configured: $BUILD_DIR" >&2
     exit 2
 fi
 
 python3 ci/scripts/check_build_freshness.py --root . --build "$BUILD_DIR"
+python3 ci/scripts/check_binary_hardening.py --build "$BUILD_DIR"
+python3 ci/scripts/check_systemd_units.py --root .
+python3 ci/scripts/check_foundation_purity.py --root .
+python3 ci/scripts/check_port_bindings.py --root .
+python3 ci/scripts/check_management_plane.py --root .
 python3 ci/scripts/check_plaintext_secrets.py --root .
+python3 ci/scripts/check_global_state_placement.py --root . --build "$BUILD_DIR"
+python3 ci/scripts/check_product_symbol_isolation.py --build "$BUILD_DIR"
 
 # check_binary_sizes.sh hardcodes <root>/build, so point it at the chosen build.
-CREATED_LINK=0
-if [ ! -e build ]; then
-    ln -s "$BUILD_DIR" build
-    CREATED_LINK=1
-fi
+create_build_link "$BUILD_DIR"
 cleanup() {
-    if [ "$CREATED_LINK" -eq 1 ]; then rm -f build; fi
+    rm -f build
 }
 trap cleanup EXIT
 
@@ -32,6 +104,9 @@ python3 ci/scripts/run_mutation_guards.py --build "$BUILD_DIR"
 python3 ci/scripts/check_architecture_graph.py --root . --compile-commands "$BUILD_DIR/compile_commands.json"
 python3 ci/scripts/check_ci_gate_parity.py --root .
 python3 ci/scripts/check_dcu_698_catalog.py --root .
+python3 ci/scripts/check_dcu_698_registry.py --root .
+python3 ci/scripts/check_iems_point_mapping.py --root .
+python3 ci/scripts/check_backward_compat.py --root .
 python3 ci/scripts/check_protocol_id_isolation.py --root .
 python3 ci/scripts/check_sbom.py --out "$BUILD_DIR/sbom"
 python3 ci/scripts/check_component_budgets.py --root . --build "$BUILD_DIR"

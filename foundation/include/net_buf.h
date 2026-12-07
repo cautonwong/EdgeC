@@ -8,12 +8,12 @@
 
 #include <assert.h>
 #include <endian.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#include <uv.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,8 +64,8 @@ typedef struct net_buf net_buf_t;
  * @brief 缓冲区内存池
  */
 typedef struct net_buf_pool {
-    uv_mutex_t lock;
-    uv_cond_t cond;
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
     net_buf_t *free_list;
     uint16_t buf_count;
     uint16_t buf_size;

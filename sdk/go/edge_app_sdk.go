@@ -54,6 +54,8 @@ func (c *Client) Dispatch(request map[string]any) map[string]any {
 	id := request["id"]
 	fn, _ := request["fn"].(string)
 	switch fn {
+	case "hello":
+		return map[string]any{"id": id, "ok": true, "result": map[string]any{"abi": ABIVersion}}
 	case "app_init":
 		if c.exports.Init != nil {
 			c.exports.Init()

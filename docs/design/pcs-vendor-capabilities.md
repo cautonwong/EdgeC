@@ -5,8 +5,8 @@
 ## 1. 范围与证据
 
 - v3 参考实现（只读）：`/home/edge/iems_v3/src/adapter/pcs/feilton_pcs.c`、`xiankong_pcs.c`。
-- EdgeC 适配器：`cmd/iems/vendor/iems_vendor_pcs_a.c` 的 `feilton_ops`（177-256）、`cmd/iems/vendor/iems_vendor_pcs_b.c` 的 `xiankong_ops`（192-278）。
-- 框架：`cmd/iems/vendor/iems_vendor_semantics.c` 的 `read_tag`/`write_tag`/`read_int`/`write_int`/`read_int_as_double` 与扩展派发；公共接口 `cmd/iems/vendor/iems_vendor_semantics.h` 未改。
+- EdgeC 适配器：`targets/iems/app/vendor/iems_vendor_pcs_a.c` 的 `feilton_ops`（177-256）、`targets/iems/app/vendor/iems_vendor_pcs_b.c` 的 `xiankong_ops`（192-278）。
+- 框架：`targets/iems/app/vendor/iems_vendor_semantics.c` 的 `read_tag`/`write_tag`/`read_int`/`write_int`/`read_int_as_double` 与扩展派发；公共接口 `targets/iems/app/vendor/iems_vendor_semantics.h` 未改。
 - 行为钉在 `tests/test_iems_vendor_semantics.c` 的 `test_feilton_vendor`、`test_xiankong_vendor`。
 - v3 的 `dev_get_dev_tag_int` 读失败返回 0（`src/cc_lc_com/collector-api.c:459-463,474-479`），而 EdgeC 的 `read_int` 读失败返回 -1（`iems_vendor_semantics.c:18-25`）。这个差异是所有“缺失 tag”行为的来源，属有意更严格，见 §4。
 - v3 枚举 `PE_ADP_OFF=0`、`PE_ADP_ON=1`、`PE_ADP_STANDBY=2`（`src/adapter/adapter_define.h:10-12`），与 EdgeC `IEMS_VENDOR_OFF/ON/STANDBY` 数值一致。

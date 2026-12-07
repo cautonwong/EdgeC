@@ -18,6 +18,7 @@
 #include "dds_topology_monitor.h"
 #include "datahub_write_adapter.h"
 #include "datahub_priv.h"
+#include "support/latest_value_shim.h"
 
 static void test_multi_node_dynamic_discovery(void **state) {
     (void)state;
@@ -86,11 +87,11 @@ static void test_datahub_shadow_automatic_invalidation(void **state) {
     (void)state;
 
     datahub_t hub;
-    int rc = datahub_init(&hub, NULL, "dds_liveliness_hub", 64, 0x40000, NULL, 0, NULL, NULL, NULL);
+    int rc = datahub_init(&hub, NULL, "dds_liveliness_hub", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
     dds_topology_monitor_t mon;
-    edge_datahub_write_port_t port = edge_datahub_write_port(&hub);
+    edge_datahub_write_port_t port = (latest_value_shim_ensure(), edge_datahub_write_port(&g_lv_shim.port));
     rc = dds_topology_monitor_init(&mon, &port, 1000);  // 1000ms 租约
     assert_int_equal(rc, 0);
 
@@ -105,10 +106,10 @@ static void test_datahub_shadow_automatic_invalidation(void **state) {
                             .type = PIPEMSG_TYPE_SCALAR,
                             .quality = 0x00,
                             .payload.val.f = 220.0};
-    datahub_write_shadow(&hub, &valid_msg);
+    latest_value_test_write(&hub, &valid_msg);
 
     pipe_msg_t check_msg = {0};
-    rc = datahub_read_shadow(&hub, target_tag, &check_msg);
+    rc = latest_value_test_read(&hub, target_tag, &check_msg);
     assert_int_equal(rc, 0);
     assert_int_equal(check_msg.quality, 0x00);
 
@@ -118,7 +119,7 @@ static void test_datahub_shadow_automatic_invalidation(void **state) {
     assert_int_equal(rc, 0);
     assert_false(dds_topology_monitor_is_node_online(&mon, 10));
 
-    rc = datahub_read_shadow(&hub, target_tag, &check_msg);
+    rc = latest_value_test_read(&hub, target_tag, &check_msg);
     assert_int_equal(rc, 0);
     assert_int_equal(check_msg.quality, 0x02);  // 0x02 为 QUALITY_INVALID
 

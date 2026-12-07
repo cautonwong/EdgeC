@@ -14,7 +14,7 @@ static void test_js_eval_basic(void** state) {
     uv_loop_t* loop = uv_default_loop();
     datahub_t hub;
     // 适配新签名
-    datahub_init(&hub, loop, "test_js", 64, 1024, NULL, 0, NULL, NULL, NULL);
+    datahub_init(&hub, loop, "test_js", 64, NULL, 0, NULL);
 
     size_t engine_size = js_engine_storage_size();
     void *engine_mem = malloc(engine_size);

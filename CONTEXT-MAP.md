@@ -8,7 +8,7 @@
 
 ## 1. 全局架构战略全景 (Strategic Overview)
 
-EdgeOS 是一个面向高确定性、高并发、长生命周期（10~15年）的工业边缘计算与能源物联网操作系统。为防范跨业务线领域模型腐化（Anti-Corruption），系统划分为四大核心限界上下文（Bounded Contexts），并严格定义各上下文之间的协作与集成模式。
+EdgeOS 是一个面向高确定性、高并发、长生命周期（10~15年）的工业边缘计算与能源物联网操作系统。为防范跨业务线领域模型腐化（Anti-Corruption），系统划分为三大核心限界上下文（Bounded Contexts），并严格定义各上下文之间的协作与集成模式。
 
 ```mermaid
 graph TD
@@ -25,10 +25,6 @@ graph TD
         IEMS["IEMS Context<br/>(工商业储能 / PCS / BMS / 防逆流 / 峰谷套利 / MPC)"]
     end
 
-    subgraph "Smart Gateway Context (SmartBox)"
-        SmartBox["SmartBox Context<br/>(智能配电箱 / 微断监控 / 遥测感知 / RESTful Web)"]
-    end
-
     subgraph "Northbound Management"
         Cloud["Northbound Cloud / SCADA<br/>(国网主站 / MQTT / IEC104 / RESTful API)"]
     end
@@ -36,15 +32,12 @@ graph TD
     %% Relationships
     DCU -->|Shared Runtime / PipeMsg| DataHub
     IEMS -->|Shared Runtime / PipeMsg| DataHub
-    SmartBox -->|Shared Runtime / PipeMsg| DataHub
 
     EdgeIO -->|Upstream / ACL| DCU
     EdgeIO -->|Upstream / ACL| IEMS
-    EdgeIO -->|Upstream / ACL| SmartBox
 
     DCU -->|Customer-Supplier| Cloud
     IEMS -->|Customer-Supplier| Cloud
-    SmartBox -->|Customer-Supplier| Cloud
 ```
 
 ---
@@ -58,7 +51,7 @@ graph TD
   - 维护各测点影子内存表 (`shadow_table`) 与 Sequence Lock 无锁读写机制；
   - 提供多后端路由（SHM 单机零拷贝、CycloneDDS 分布式发布订阅、MQTT 云端桥接）；
   - 承载全局契约运行时（TagID 哈希寻址、量纲换算、动态分块 Hot-Schema）。
-- **上下游关系**: 所有产品域（DCU / IEMS / SmartBox）对 DataHub 均为 **Shared Runtime (共享运行时)** 关系；组件只通过端口访问，不直接引用 DataHub（ADR-0011）。
+- **上下游关系**: 所有产品域（DCU / IEMS）对 DataHub 均为 **Shared Runtime (共享运行时)** 关系；组件只通过端口访问，不直接引用 DataHub（ADR-0011）。
 
 ### 2.2 配电智能融合终端上下文 (DCU Context)
 - **业务定位**: 国家电网 / 南方电网低压配电网台区智能化核心节点（能源控制器 / TTU）。
@@ -76,13 +69,6 @@ graph TD
   - **变流器协调与并离网聚合 (PCSCluster & GridCoupling)**: PQ 恒功率、VF 孤岛黑启动、VSG 虚拟同步机与下垂控制；
   - **微电网能量调度聚合 (EnergySchedule & MPC)**: 防逆流（Zero Export）、动态峰谷套利（TOU Arbitrage）、需量削峰控制。
 - **详见**: [cmd/iems/CONTEXT.md](cmd/iems/CONTEXT.md)
-
-### 2.4 智能配电箱与边缘网关上下文 (SmartBox Context)
-- **业务定位**: 建筑用电、智慧园区、微断路器集中监控与边缘网关。
-- **核心聚合**:
-  - **微断感知与电气火灾聚合 (SmartPanel & CircuitBreaker)**: 漏电电流、线缆温度、过载保护；
-  - **多协议接入与管理聚合 (GatewayChannel & RestBridge)**: Modbus/DLT645 转换、RESTful API 矩阵与反向代理。
-- **详见**: [cmd/smart_box/CONTEXT.md](cmd/smart_box/CONTEXT.md)
 
 ---
 

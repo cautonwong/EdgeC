@@ -31,7 +31,7 @@ fi
 
 # 2. 确保核心产品中零 contracts.h 污染
 echo "  [2/3] Checking core products for forbidden contracts.h contamination..."
-PRODUCTS=("cmd/dcu" "cmd/iems" "cmd/smart_box")
+PRODUCTS=("cmd/dcu" "cmd/iems")
 for p in "${PRODUCTS[@]}"; do
     if [ -d "${ROOT_DIR}/${p}" ]; then
         if grep -rn --include="*.c" --include="*.h" '#include.*"contracts\.h"' "${ROOT_DIR}/${p}" >/dev/null 2>&1; then

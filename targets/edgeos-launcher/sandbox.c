@@ -1,0 +1,366 @@
+#define _GNU_SOURCE
+
+#include "sandbox.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <limits.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sched.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+_Static_assert(sizeof(launcher_child_result_t) == 8, "child result is pipe-stable");
+
+static uint32_t g_degraded;
+
+static void degrade(uint32_t bit, const char *step) {
+    g_degraded |= bit;
+    fprintf(stderr, "edgeos-launcher: degraded %s: %s\n", step, strerror(errno));
+}
+
+static int write_text(const char *dir, const char *file, const char *text) {
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "%s/%s", dir, file);
+    if (n < 0 || (size_t)n >= sizeof(path)) return -1;
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    size_t len = strlen(text);
+    ssize_t wrote = write(fd, text, len);
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return wrote == (ssize_t)len ? 0 : -1;
+}
+
+int launcher_mkdir_p(const char *path) {
+    char tmp[PATH_MAX];
+    int n = snprintf(tmp, sizeof(tmp), "%s", path);
+    if (n < 0 || (size_t)n >= sizeof(tmp)) return -1;
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = '\0';
+        if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+        *p = '/';
+    }
+    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+    return 0;
+}
+
+int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, char *out,
+                            size_t out_size, int *out_fd) {
+    char root_real[PATH_MAX];
+    if (!realpath(apps_root, root_real)) return EDGEC_LAUNCH_ERR_PATH;
+    char target[PATH_MAX];
+    if (edge_launcher_derive_app_host(root_real, spec->app_id, target, sizeof(target)) !=
+        EDGEC_LAUNCH_OK) {
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
+    char real[PATH_MAX];
+    if (!realpath(target, real)) return EDGEC_LAUNCH_ERR_PATH;
+    char expected[PATH_MAX];
+    int n = snprintf(expected, sizeof(expected), "%s/%s/app-host", root_real, spec->app_id);
+    if (n < 0 || (size_t)n >= sizeof(expected) || strcmp(real, expected) != 0) {
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
+    int fd = open(real, O_PATH | O_CLOEXEC);
+    if (fd < 0) return EDGEC_LAUNCH_ERR_PATH;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
+        (st.st_mode & (S_ISUID | S_ISGID))) {
+        close(fd);
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
+    /* Keep the executable fd out of the 3..fd_count mapping range. */
+    int high = fcntl(fd, F_DUPFD_CLOEXEC, 256);
+    close(fd);
+    if (high < 0) return EDGEC_LAUNCH_ERR_PATH;
+    n = snprintf(out, out_size, "%s", real);
+    if (n < 0 || (size_t)n >= out_size) {
+        close(high);
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
+    *out_fd = high;
+    return EDGEC_LAUNCH_OK;
+}
+
+/* cgroup v2 limits; a platform without them is degraded unless isolation is required. */
+static int setup_cgroup(const launch_spec_t *spec, const char *cgroup_root) {
+    char leaf[EDGEC_LAUNCH_PATH_MAX];
+    if (spec->cgroup_path[0] != '\0') {
+        memcpy(leaf, spec->cgroup_path, sizeof(leaf));
+    } else {
+        int n = snprintf(leaf, sizeof(leaf), "edgeos/%s", spec->app_id);
+        if (n < 0 || (size_t)n >= sizeof(leaf)) {
+            errno = ENAMETOOLONG;
+            degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup path");
+            return -1;
+        }
+    }
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "%s/%s", cgroup_root, leaf);
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        errno = ENAMETOOLONG;
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup path");
+        return -1;
+    }
+    if (launcher_mkdir_p(path) != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup mkdir");
+        return -1;
+    }
+    /* Controllers only expose memory.max/pids.max/cpu.max in a child when the
+     * parent's subtree_control enables them; a fresh "edgeos" cgroup has none. */
+    char parent[PATH_MAX];
+    snprintf(parent, sizeof(parent), "%s", path);
+    char *parent_slash = strrchr(parent, '/');
+    if (parent_slash) *parent_slash = '\0';
+    if (write_text(parent, "cgroup.subtree_control", "+memory +pids +cpu\n") != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup.subtree_control");
+        return -1;
+    }
+    char value[32];
+    snprintf(value, sizeof(value), "%llu\n", (unsigned long long)spec->mem_max_bytes);
+    if (write_text(path, "memory.max", value) != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "memory.max");
+        return -1;
+    }
+    snprintf(value, sizeof(value), "%u\n", spec->pids_max);
+    if (write_text(path, "pids.max", value) != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "pids.max");
+        return -1;
+    }
+    if (spec->cpu_ms_per_sec > 0) {
+        unsigned long long quota = (unsigned long long)spec->cpu_ms_per_sec * 1000ULL;
+        snprintf(value, sizeof(value), "%llu 1000000\n", quota);
+        if (write_text(path, "cpu.max", value) != 0) {
+            degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cpu.max");
+            return -1;
+        }
+    }
+    if (write_text(path, "memory.oom.group", "1\n") != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "memory.oom.group");
+        return -1;
+    }
+    snprintf(value, sizeof(value), "%d\n", (int)getpid());
+    if (write_text(path, "cgroup.procs", value) != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_CGROUP, "cgroup.procs");
+        return -1;
+    }
+    return 0;
+}
+
+/* Read-only root plus a writable data dir, inside a private mount namespace. */
+static int setup_mounts(const launch_spec_t *spec) {
+    struct stat st;
+    if (spec->data_dir[0] != '\0') {
+        if (stat(spec->data_dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+            errno = ENOENT;
+            degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "data dir");
+            return -1;
+        }
+    }
+    if (unshare(CLONE_NEWNS) != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "mount namespace");
+        return -1;
+    }
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "mount propagation");
+        return -1;
+    }
+    /* Recursive read-only root. mount(MS_REMOUNT|MS_REC) only changes the root
+     * mount, so use mount_setattr(AT_RECURSIVE) on kernels that have it and keep
+     * the old single-mount remount only as a fallback. */
+#ifndef MOUNT_ATTR_RDONLY
+#define MOUNT_ATTR_RDONLY 0x1
+#endif
+#ifndef AT_RECURSIVE
+#define AT_RECURSIVE 0x8000
+#endif
+#ifndef __NR_mount_setattr
+#define __NR_mount_setattr 442
+#endif
+    struct {
+        uint64_t attr_set;
+        uint64_t attr_clr;
+        uint64_t propagation;
+        uint64_t userns_fd;
+    } attr = {.attr_set = MOUNT_ATTR_RDONLY, .attr_clr = 0, .propagation = 0, .userns_fd = 0};
+    long ms = syscall(__NR_mount_setattr, AT_FDCWD, "/", AT_RECURSIVE, &attr, sizeof(attr));
+    if (ms != 0) {
+        if (errno != ENOSYS) {
+            degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "read-only root");
+            return -1;
+        }
+        /* Old kernels: MS_REC only keeps the token the static guard audits. */
+        if (mount(NULL, "/", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_REC, NULL) != 0) {
+            degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "read-only root");
+            return -1;
+        }
+    }
+    if (spec->data_dir[0] != '\0') {
+        if (mount(spec->data_dir, spec->data_dir, NULL, MS_BIND, NULL) != 0) {
+            degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "data bind");
+            return -1;
+        }
+        if (mount(NULL, spec->data_dir, NULL, MS_BIND | MS_REMOUNT, NULL) != 0) {
+            degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "data read-write");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int drop_privileges(const launch_spec_t *spec) {
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return EDGEC_LAUNCH_ERR_SYSTEM;
+    if (geteuid() != 0) {
+        if (spec->uid != (uint32_t)geteuid() || spec->gid != (uint32_t)getegid()) {
+            return EDGEC_LAUNCH_ERR_PRIVILEGE;
+        }
+        return EDGEC_LAUNCH_OK;
+    }
+    if (setgroups(0, NULL) != 0) return EDGEC_LAUNCH_ERR_SYSTEM;
+    if (setgid((gid_t)spec->gid) != 0 || setuid((uid_t)spec->uid) != 0) {
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (getuid() != (uid_t)spec->uid || geteuid() != (uid_t)spec->uid ||
+        getgid() != (gid_t)spec->gid || getegid() != (gid_t)spec->gid) {
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    return EDGEC_LAUNCH_OK;
+}
+
+#if defined(__x86_64__)
+#define EDGE_AUDIT_ARCH AUDIT_ARCH_X86_64
+#elif defined(__aarch64__)
+#define EDGE_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#endif
+
+#define ALLOW_SYS(nr)                                                                  \
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)(nr), 0, 1),                         \
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+#include "seccomp_allowlist.h"
+
+/* app-host locks exec down itself after startup; here only fexecve needs it. */
+static int install_seccomp_minimal(void) {
+#ifdef EDGE_AUDIT_ARCH
+    static const struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)EDGE_AUDIT_ARCH, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
+        /* clone: reject namespace-creating flags so the mount sandbox cannot be undone. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_clone, 0, 4),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, args[0])),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
+                 (uint32_t)(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWPID |
+                            CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+        EDGE_SECCOMP_ALLOWLIST,
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+    };
+    struct sock_fprog prog = {
+        .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+        .filter = (struct sock_filter *)(uintptr_t)filter,
+    };
+    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
+#else
+    errno = ENOSYS;
+    return -1;
+#endif
+}
+
+static void close_unneeded_fds(int target_fd, uint32_t fd_count, int keep_fd) {
+    long max_fd = sysconf(_SC_OPEN_MAX);
+    if (max_fd < 0 || max_fd > 65536) max_fd = 65536;
+    for (int fd = 3; fd < (int)max_fd; fd++) {
+        if (fd == target_fd || fd == keep_fd) continue;
+        if (fd >= EDGEC_LAUNCH_FD_BASE && fd < EDGEC_LAUNCH_FD_BASE + (int)fd_count) continue;
+        close(fd);
+    }
+}
+
+int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
+                           const char *argv0, int target_is_script, const char *args[],
+                           const char *env[], const int received[], int keep_fd, int result_fd,
+                           uint32_t *degraded) {
+    int require = (spec->flags & EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION) != 0;
+    g_degraded = 0;
+    for (uint32_t i = 0; i < spec->fd_count; i++) {
+        int want = EDGEC_LAUNCH_FD_BASE + (int)i;
+        if (received[i] != want && dup2(received[i], want) < 0) {
+            *degraded = g_degraded;
+            return EDGEC_LAUNCH_ERR_SYSTEM;
+        }
+        (void)fcntl(want, F_SETFD, 0);
+    }
+    if (setup_cgroup(spec, cgroup_root) != 0 && require) {
+        *degraded = g_degraded;
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (setup_mounts(spec) != 0 && require) {
+        *degraded = g_degraded;
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    int rc = drop_privileges(spec);
+    if (rc != EDGEC_LAUNCH_OK) {
+        *degraded = g_degraded;
+        return rc;
+    }
+    /* setuid() clears PDEATHSIG; the daemon remains the supervisor. */
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
+        *degraded = g_degraded;
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (spec->seccomp_profile == EDGEC_LAUNCH_SECCOMP_MINIMAL &&
+        install_seccomp_minimal() != 0) {
+        degrade(EDGEC_LAUNCH_DEGRADED_SECCOMP, "seccomp");
+        if (require) {
+            *degraded = g_degraded;
+            return EDGEC_LAUNCH_ERR_SYSTEM;
+        }
+    }
+    close_unneeded_fds(target_fd, spec->fd_count, keep_fd);
+    /* binfmt_script reopens /dev/fd/<target_fd>; execveat(AT_EMPTY_PATH) keeps
+     * the script fd only when it survives the interpreter exec. */
+    if (target_is_script) (void)fcntl(target_fd, F_SETFD, 0);
+
+    char *exec_argv[EDGEC_LAUNCH_ARG_MAX + 2];
+    exec_argv[0] = (char *)(argv0 && argv0[0] ? argv0 : "app-host");
+    for (uint32_t i = 0; i < spec->argv_count; i++) exec_argv[i + 1] = (char *)args[i];
+    exec_argv[spec->argv_count + 1] = NULL;
+    char *exec_env[EDGEC_LAUNCH_ARG_MAX + 5];
+    uint32_t env_count = 0;
+    for (uint32_t i = 0; i < spec->env_count; i++) exec_env[env_count++] = (char *)env[i];
+    exec_env[env_count++] = (char *)"PATH=/usr/bin:/bin";
+    char home[EDGEC_LAUNCH_PATH_MAX + 8];
+    char tmpdir[EDGEC_LAUNCH_PATH_MAX + 8];
+    if (spec->data_dir[0] != '\0') {
+        snprintf(home, sizeof(home), "HOME=%s", spec->data_dir);
+        snprintf(tmpdir, sizeof(tmpdir), "TMPDIR=%s", spec->data_dir);
+        exec_env[env_count++] = home;
+        exec_env[env_count++] = tmpdir;
+    }
+    exec_env[env_count] = NULL;
+    /* Report success before the exec closes the CLOEXEC pipe; the parent's
+     * read then returns a full record instead of EOF. */
+    launcher_child_result_t ok = {EDGEC_LAUNCH_OK, g_degraded};
+    ssize_t wrote = write(result_fd, &ok, sizeof(ok));
+    (void)wrote;
+    fexecve(target_fd, exec_argv, exec_env);
+    *degraded = g_degraded;
+    return EDGEC_LAUNCH_ERR_EXEC;
+}

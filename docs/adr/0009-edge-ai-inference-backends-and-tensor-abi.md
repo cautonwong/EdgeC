@@ -35,15 +35,15 @@
 
 ```c
 // 1. 张量内存管理 (Caller / Host Allocated inside WASM Module Heap)
-int wasm_app_tensor_alloc(wasm_app_t *app, uint32_t size_bytes, uint32_t *out_wasm_ptr);
-int wasm_app_tensor_free(wasm_app_t *app, uint32_t wasm_ptr);
+int wasm_app_tensor_alloc(wasm_app_t *app, uint32_t size_bytes, uint32_t *out_wasm_ptr);（目标态）
+int wasm_app_tensor_free(wasm_app_t *app, uint32_t wasm_ptr);（目标态）
 
 // 2. 双向零拷贝/批量内存同步
-int wasm_app_tensor_write(wasm_app_t *app, uint32_t wasm_ptr, const void *src, uint32_t size_bytes);
-int wasm_app_tensor_read(wasm_app_t *app, uint32_t wasm_ptr, void *dst, uint32_t size_bytes);
+int wasm_app_tensor_write(wasm_app_t *app, uint32_t wasm_ptr, const void *src, uint32_t size_bytes);（目标态）
+int wasm_app_tensor_read(wasm_app_t *app, uint32_t wasm_ptr, void *dst, uint32_t size_bytes);（目标态）
 
 // 3. 多参模型推理执行器
-int wasm_app_exec_args(wasm_app_t *app, const char *func_name, uint32_t argc, uint32_t argv[]);
+int wasm_app_exec_args(wasm_app_t *app, const char *func_name, uint32_t argc, uint32_t argv[]);（目标态）
 ```
 
 ### 决策 3：端到端滑动窗口与流计算装配闭环 (`stage_tinyml_wasm.c`)
@@ -63,7 +63,7 @@ int wasm_app_exec_args(wasm_app_t *app, const char *func_name, uint32_t argc, ui
 
 ## 交付与验收基准 (DoD & Verification)
 
-1. **失败测试先行**：提供 `tests/test_wasm_tensor_abi.c` 验证张量内存分配、多参数传递及矩阵乘推导；
+1. **失败测试先行**：提供 `tests/test_wasm_tensor_abi.c` 验证张量内存分配、多参数传递及矩阵乘推导；（目标态）
 2. **消除代码伪注释**：彻底删除 `stage_tinyml_wasm.c` 中“窗口未推入”的简化说明，代之以真实 Tensor ABI 写入与读取；
 3. **架构防腐**：算法公共头文件不污染核心层，Tier 边界清晰；
 4. 全量 `./build.sh`、`./test.sh` 与 Omnis 仿真 100% 变绿通过。

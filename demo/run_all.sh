@@ -27,8 +27,6 @@ ctest --test-dir build --output-on-failure -R "test_version|test_shmring|test_da
 echo -n "  Go 编译: "
 cd go && go build ./cmd/... 2>&1 && echo -e "${G}PASS${NC}" || echo -e "${R}FAIL${NC}"
 cd ..
-echo -n "  Tag 校验: "
-bash scripts/check_tag_consistency.sh 2>&1 | tail -1 | grep -q "PASSED" && echo -e "${G}PASS${NC}" || echo -e "${R}FAIL${NC}"
 echo -n "  契约 Blob: "
 ls -lh build/products/iems/generated/IEMS_Controller_V5.edgec 2>/dev/null && echo -e "${G}OK${NC}" || echo -e "${R}MISSING${NC}"
 echo ""

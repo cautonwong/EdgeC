@@ -21,8 +21,7 @@ Multi-context repo (presence of `CONTEXT-MAP.md` at the root):
 ├── docs/adr/                          ← system-wide decisions
 └── cmd/
     ├── dcu/CONTEXT.md
-    ├── iems/CONTEXT.md
-    └── smart_box/CONTEXT.md
+    └── iems/CONTEXT.md
 ```
 
 ## Use the glossary's vocabulary

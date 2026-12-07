@@ -31,15 +31,11 @@ if [ "$1" == "make-keys" ]; then
     exit 0
 fi
 
-echo "=== [0/3] Compiling and Deploying Wasm AI Operator ==="
-clang --target=wasm32 -O3 -nostdlib -Wl,--no-entry -Wl,--export-all -Wl,--allow-undefined -o rehab_companion.wasm modules/edge_stream/src/wasm_runtime/rehab_companion.c
-mkdir -p /data/apps
-cp rehab_companion.wasm /data/apps/
-
 echo "=== [1/3] Building Native (x86_64) ==="
 
-# 代码格式化
-"$PROJECT_ROOT/scripts/format.sh"
+# 格式化是显式的开发操作（scripts/format.sh），不是构建步骤：
+# clang-format 版本差异会改写已跟踪文件，让构建后的 git status 变脏。
+# 构建不得改写已跟踪文件（见 AGENTS.md 的规则→执行者表）。
 
 mkdir -p build
 cd build
@@ -51,12 +47,9 @@ if command -v ninja >/dev/null 2>&1; then
 fi
 
 if [ ! -f "CMakeCache.txt" ] || [ "$FORCE_CONF" = true ]; then
-    cmake .. $GENERATOR -DCMAKE_BUILD_TYPE=Debug -DENABLE_UI=ON
+    cmake .. $GENERATOR -DCMAKE_BUILD_TYPE=Debug -DENABLE_WEB_BUILD=ON
 fi
 cmake --build . -j$(nproc)
-
-# [ADR-0001] 编译期点表一致性校验
-"$PROJECT_ROOT/scripts/check_tag_consistency.sh" "$PROJECT_ROOT"
 
 # [Clean Architecture] 架构防腐与层级隔离门禁
 "$PROJECT_ROOT/scripts/check_architecture_layers.sh"

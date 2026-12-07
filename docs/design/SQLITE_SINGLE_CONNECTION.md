@@ -9,8 +9,8 @@
 
 已确认的可达路径：
 
-- 刷新 worker：`modules/edge_infra/storage/sqlite_service.c:380` 的 `_flush_batch_internal` 在 `_worker_flush_cb` 里对共享连接执行 `BEGIN IMMEDIATE` / `COMMIT`。
-- loop 线程：`adapters/sqlite_adapters/src/app_points_sqlite.c:145` 的 `app_points_sync` 在安装 after_work 里对同一连接执行 `BEGIN IMMEDIATE`。
+- 刷新 worker：`infra/storage/edge_infra_storage/sqlite_service.c:380` 的 `_flush_batch_internal` 在 `_worker_flush_cb` 里对共享连接执行 `BEGIN IMMEDIATE` / `COMMIT`。
+- loop 线程：`infra/storage/sqlite_adapters/src/app_points_sqlite.c:145` 的 `app_points_sync` 在安装 after_work 里对同一连接执行 `BEGIN IMMEDIATE`。
 - 两者可以同时发生。刷新的 `BEGIN` 成功时，`app_points_sync` 的 `BEGIN` 返回 busy，安装失败；反过来，app 点位的写入会加入刷新事务，刷新异常时一起回滚。
 
 管理器的安装、升级、启停 worker 只做单条 `save_app` / `save_limits` / `delete_limits`，不开事务。`edge_app_mgr.c:1082-1085` 在 after_work 回调前清空 `job_active`，而下一个任务只能从 loop 线程提交，所以 manager worker 不会与 `app_points_sync` 重叠。

@@ -2,18 +2,18 @@
 
 ## 状态
 
-Proposed（2026-11-21，待架构评审）。
+Accepted（2026-12-03，实现已合入）。
 
 ## 上下文
 
 ### 问题
 
-从站面的取数端口只传标量。`foundation/include/edge_slave_plane.h:36-50` 的
+从站面的取数端口只传标量。`include/edge_slave_plane.h:36-50` 的
 `edge_point_value_t` 只有 `value`、`raw`、`width`、`type`、`quality`、`ts_ms`，
 `resolve`（`:66`）只能返回一个数。698 的 Class 7、9、10、20 属性是数组或结构，
 Class 8 的参数也是结构；用标量端口只有两个结果：截断，或者由驱动猜。
 
-同一处还有第二个缺口。`adapters/io_drivers/src/driver_dlt698.c` 的从站交换：
+同一处还有第二个缺口。`infra/drivers/io_drivers/src/driver_dlt698.c` 的从站交换：
 
 - `:223` 写明 `(void)session; /* 无跨帧状态 */`；
 - 只处理 `DLT698_SVC_GET_REQ`（`:257`）与 `DLT698_SVC_ACTION_REQ`（`:315`），
@@ -113,18 +113,18 @@ IEC104、Modbus 等驱动不解释这些码，仍只把非 0 当失败。
 | `tests/test_iems_full_stack.c:198` `s_iec_src` | designated | 安全 |
 | `tests/test_iems_full_stack.c:205` `s_mb_src` | designated | 安全 |
 | `tests/test_cia402.c:78` `s_slave` | designated `.resolve` / `.accept` | 安全 |
-| `cmd/dcu/dcu_north_adapter.c:120` `src` | designated `.resolve` / `.accept_action` | 安全 |
-| `cmd/iems/iems_north_adapter.c:138` `ops` | designated `.resolve` / `.accept` | 安全 |
-| `cmd/iems/iems_north_adapter.c:240` `ops` | designated `.resolve` / `.accept` / `.enumerate` / `.deadband` | 安全 |
+| `targets/dcu/app/dcu_north_adapter.c:120` `src` | designated `.resolve` / `.accept_action` | 安全 |
+| `targets/iems/app/iems_north_adapter.c:138` `ops` | designated `.resolve` / `.accept` | 安全 |
+| `targets/iems/app/iems_north_adapter.c:240` `ops` | designated `.resolve` / `.accept` / `.enumerate` / `.deadband` | 安全 |
 
 非初始化、只做拷贝或转传的位置：
 
 | 位置 | 行为 | 结论 |
 | --- | --- | --- |
-| `cmd/iems/iems_north_iec104.c:116` | `edge_slave_source_ops_t ops = *iems_north_iec104_source_ops();` 后补 `ops.close_link` | 整结构拷贝，新字段随之复制，安全 |
-| `modules/edge_session/src/session_manager.c:26` `slave_src` | 运行期 `*ops` 赋值（`:59`）或 `memset(0)` | 安全 |
-| `modules/edge_io/src/engines/slave_engine.c:150` | 只接收并转传指针 | 安全 |
-| `modules/edge_io/src/bus_orchestrator.c:122` | 只接收并转传指针 | 安全 |
+| `targets/iems/app/iems_north_transport.c:111` | `edge_slave_source_ops_t link_ops = *ops;` 后补 `link_ops.close_link` | 整结构拷贝，新字段随之复制，安全 |
+| `components/edge_session/src/session_manager.c:26` `slave_src` | 运行期 `*ops` 赋值（`:59`）或 `memset(0)` | 安全 |
+| `components/edge_io/src/engines/slave_engine.c:150` | 只接收并转传指针 | 安全 |
+| `components/edge_io/src/bus_orchestrator.c:122` | 只接收并转传指针 | 安全 |
 | `tests/test_iems_iec104_north.c:177` | 取现有 ops 指针 | 安全 |
 | `include/bus_engine.h:33` | 仅函数指针签名 | 安全 |
 
@@ -156,8 +156,8 @@ initializer；C 标准要求未指定的成员零初始化，所以把两个函�
 
 ## 影响与后续
 
-- **D1-13**：`foundation/include/edge_slave_plane.h` 追加字段；
-  `cmd/dcu/dcu_north_adapter.c` 实现 `resolve_axdr` / `accept_axdr`，接对象表。
+- **D1-13**：`include/edge_slave_plane.h` 追加字段；
+  `targets/dcu/app/dcu_north_adapter.c` 实现 `resolve_axdr` / `accept_axdr`，接对象表。
   出口用例：标量回落、结构属性、无动态内存。
 - **D1-14**：`driver_dlt698.c` 补 `SET_REQ`，解 A-XDR 后调 `accept_axdr`，按标准回 DAR。
 - **D1-15**：编解码与驱动补 GetRecord、RSD 与分页；超 2048 的记录走这条路径。
@@ -169,8 +169,8 @@ initializer；C 标准要求未指定的成员零初始化，所以把两个函�
 
 ## 参考
 
-- `foundation/include/edge_slave_plane.h`
-- `adapters/io_drivers/src/driver_dlt698.c`
+- `include/edge_slave_plane.h`
+- `infra/drivers/io_drivers/src/driver_dlt698.c`
 - `foundation/include/dlt698_codec.h`
 - `docs/design/DCU_698_OBJECT_MODEL.md` 4.2、4.5
 - `docs/design/slave_plane_architecture.md`
