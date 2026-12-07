@@ -1,62 +1,124 @@
 #!/usr/bin/env python3
-"""EdgeC Python sidecar demo app (profile B).
+"""EdgeC Python sidecar entry (profile B).
 
-Reads app host ABI v1 frames from the inherited socket fd, answers hello and
-keeps running until app_will_stop.
+Single-file executable entry: reads ABI v1 frames from fd 3, answers hello,
+runs tick callbacks with sync host calls, and exits on app_will_stop.
 """
 
-import argparse
+import json
 import socket
+import struct
 import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "sdk" / "python"))
-from edge_app_sdk import AppSdk, read_frame, write_frame  # noqa: E402
+MAX_FRAME = 1024 * 1024
+
+
+def read_exact(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise EOFError
+        data.extend(chunk)
+    return bytes(data)
+
+
+def read_frame(sock):
+    (size,) = struct.unpack(">I", read_exact(sock, 4))
+    if size > MAX_FRAME:
+        raise ValueError("frame too large")
+    return json.loads(read_exact(sock, size))
+
+
+def write_frame(sock, message):
+    body = json.dumps(message, separators=(",", ":")).encode()
+    if len(body) > MAX_FRAME:
+        raise ValueError("frame too large")
+    sock.sendall(struct.pack(">I", len(body)) + body)
+
+
+class Host:
+    def __init__(self, sock):
+        self.sock = sock
+        self.next_id = 1
+
+    def call(self, fn, args):
+        request_id = self.next_id
+        self.next_id += 1
+        write_frame(self.sock, {"id": request_id, "fn": fn, "args": args})
+        while True:
+            response = read_frame(self.sock)
+            if response.get("id") == request_id:
+                return response.get("result", {})
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--fd", type=int, default=3, help="inherited host socket fd")
-    args = parser.parse_args()
-
-    sock = socket.socket(fileno=args.fd)
-    sdk = AppSdk(sock)
-    state = {"ticks": 0, "stopping": False}
-
-    def on_event(event):
-        kind = event.get("kind")
-        if kind == "tick":
-            state["ticks"] += 1
-            if state["ticks"] == 1:
-                handle, access = sdk.point_resolve("voltage")
-                value, quality, _ = sdk.point_read(handle)
-                sdk.log(
-                    "info",
-                    "python resolve handle=%d access=%s read=%s quality=%s"
-                    % (handle, access, value, quality),
-                )
-            now = sdk.now()
-            sdk.log("info", "python heartbeat tick=%d now_ms=%d" % (state["ticks"], now))
-        elif kind == "app_will_stop":
-            sdk.log("info", "python stopping")
-            state["stopping"] = True
-
-    sdk.set_exports(on_event=on_event)
+    fd = 3
+    args = sys.argv[1:]
+    for i, arg in enumerate(args):
+        if arg == "--fd" and i + 1 < len(args):
+            fd = int(args[i + 1])
+    sock = socket.socket(fileno=fd)
+    host = Host(sock)
+    ticks = 0
 
     while True:
-        request = read_frame(sock)
+        try:
+            request = read_frame(sock)
+        except EOFError:
+            break
         fn = request.get("fn")
         if fn == "hello":
-            write_frame(sock, sdk.dispatch(request))
-        elif fn == "app_on_event":
-            sdk.dispatch(request)
-            write_frame(sock, {"id": request.get("id")})
-            if state["stopping"]:
-                break
-        else:
-            write_frame(sock, sdk.dispatch(request))
+            write_frame(
+                sock,
+                {
+                    "id": request.get("id"),
+                    "ok": True,
+                    "result": {"abi": "1.0.0"},
+                },
+            )
+            continue
+        if fn != "app_on_event":
+            write_frame(sock, {"id": request.get("id"), "ok": False, "code": "not_supported"})
+            continue
+        event = request.get("args") or {}
+        kind = event.get("kind")
+        stopping = False
+        if kind == "tick":
+            ticks += 1
+            if ticks == 1:
+                resolved = host.call("point_resolve", {"name": "voltage"})
+                sample = host.call("point_read", {"handle": resolved.get("handle", 0)})
+                value = sample.get("value", {})
+                host.call(
+                    "log",
+                    {
+                        "level": "info",
+                        "message": "python resolve handle=%s access=%s value=%s"
+                        % (
+                            resolved.get("handle"),
+                            resolved.get("access"),
+                            value.get("float", value),
+                        ),
+                    },
+                )
+            now = host.call("now", {})
+            host.call(
+                "log",
+                {
+                    "level": "info",
+                    "message": "python heartbeat tick=%d now_ms=%d"
+                    % (ticks, now.get("now_ms", 0)),
+                },
+            )
+        elif kind == "app_will_stop":
+            host.call("log", {"level": "info", "message": "python stopping"})
+            stopping = True
+        write_frame(sock, {"id": request.get("id")})
+        if stopping:
+            break
 
-    sdk.close()
+    sock.close()
     return 0
 
 

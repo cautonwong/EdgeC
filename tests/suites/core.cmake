@@ -119,6 +119,72 @@ endif()
 
 add_edge_test(test_registry_snapshot test_registry_snapshot.c)
 
+# Sidecar formal profile guardrail: wasm (A) and native sidecar (B) through the
+# real app-host/runtime/ABI server, plus the launcher payload check when present.
+if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
+   TARGET edge_sqlite_adapters)
+    set(_sidecar_env
+        "EDGEC_APP_HOST_PATH=$<TARGET_FILE:app-host>"
+        "EDGEC_ABI_PROBE_WASM=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/abi_probe.wasm"
+        "EDGEC_SIDECAR_PYTHON_ENTRY=${CMAKE_SOURCE_DIR}/examples/sidecar/python/app.py")
+
+    find_program(GO_EXECUTABLE go)
+    if(GO_EXECUTABLE)
+        file(GLOB_RECURSE _sidecar_go_src
+             ${CMAKE_SOURCE_DIR}/examples/sidecar/go/*.go
+             ${CMAKE_SOURCE_DIR}/sdk/go/*.go)
+        set(_sidecar_go_bin ${CMAKE_CURRENT_BINARY_DIR}/sidecar_entry_go.bin)
+        add_custom_command(OUTPUT ${_sidecar_go_bin}
+            COMMAND ${CMAKE_COMMAND} -E env CGO_ENABLED=0 ${GO_EXECUTABLE} build
+                    -mod=readonly -trimpath -buildvcs=false -o ${_sidecar_go_bin} .
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/examples/sidecar/go
+            DEPENDS ${_sidecar_go_src}
+                    ${CMAKE_SOURCE_DIR}/examples/sidecar/go/go.mod
+            COMMENT "Building the Go sidecar guardrail entry")
+        add_custom_target(sidecar_entry_go DEPENDS ${_sidecar_go_bin})
+        list(APPEND _sidecar_env "EDGEC_SIDECAR_GO_ENTRY=${_sidecar_go_bin}")
+    endif()
+
+    find_package(QuickJS QUIET)
+    if(QuickJS_FOUND)
+        add_executable(sidecar_entry_quickjs
+                       ${CMAKE_SOURCE_DIR}/examples/sidecar/quickjs/host.c)
+        target_link_libraries(sidecar_entry_quickjs PRIVATE QuickJS::QuickJS)
+        find_path(QUICKJS_BUNDLE_INCLUDE quickjs/quickjs.h HINTS ${LOCAL_ROOT}
+                  PATH_SUFFIXES include)
+        if(QUICKJS_BUNDLE_INCLUDE)
+            target_include_directories(sidecar_entry_quickjs SYSTEM PRIVATE
+                                       ${QUICKJS_BUNDLE_INCLUDE})
+        endif()
+        list(APPEND _sidecar_env
+             "EDGEC_SIDECAR_QUICKJS_ENTRY=$<TARGET_FILE:sidecar_entry_quickjs>")
+    endif()
+
+    add_edge_test(test_sidecar_guardrail test_sidecar_guardrail.c)
+    target_link_libraries(test_sidecar_guardrail PRIVATE edge_app_host_runtime
+                          edge_sqlite_adapters OpenSSL::Crypto)
+    add_dependencies(test_sidecar_guardrail app-host)
+    if(TARGET sidecar_entry_go)
+        add_dependencies(test_sidecar_guardrail sidecar_entry_go)
+    endif()
+    if(TARGET sidecar_entry_quickjs)
+        add_dependencies(test_sidecar_guardrail sidecar_entry_quickjs)
+    endif()
+    if(TARGET edgeos-launcher)
+        add_dependencies(test_sidecar_guardrail edgeos-launcher)
+        list(APPEND _sidecar_env "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
+    endif()
+    set_property(TEST test_sidecar_guardrail APPEND PROPERTY ENVIRONMENT "${_sidecar_env}")
+endif()
+
+# C-tier guardrail: one shared host process hosting two apps, plus the measured
+# shared fault domain. Python-only runner; the example builds its QuickJS host.
+if(Python3_EXECUTABLE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME test_shared_tier
+             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/examples/shared-tier/run_demo.py)
+    set_tests_properties(test_shared_tier PROPERTIES LABELS "app_platform")
+endif()
+
 add_edge_test(test_stream_dag test_stream_dag.c)
 
 add_edge_test(test_edge_mesh test_edge_mesh.c)

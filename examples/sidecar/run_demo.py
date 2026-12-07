@@ -301,8 +301,7 @@ def run(verbose):
          "cmd": [sys.executable, str(ROOT / "examples/sidecar/python/app.py"),
                  "--fd", "3"]},
         {"id": "demo-quickjs", "language": "QuickJS", "profile": "B sidecar",
-         "cmd": [str(bins["quickjs"]), "--fd", "3",
-                 "--script", str(ROOT / "examples/sidecar/quickjs/app.js")]},
+         "cmd": [str(bins["quickjs"]), "--fd", "3"]},
     ]
 
     try:

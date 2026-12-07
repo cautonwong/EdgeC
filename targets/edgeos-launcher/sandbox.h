@@ -24,7 +24,8 @@ int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, ch
  * then fexecve(). Returns only on failure; *degraded carries applied-bit gaps.
  */
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
-                           const char *args[], const char *env[], const int received[],
-                           int keep_fd, int result_fd, uint32_t *degraded);
+                           const char *argv0, int target_is_script, const char *args[],
+                           const char *env[], const int received[], int keep_fd, int result_fd,
+                           uint32_t *degraded);
 
 #endif

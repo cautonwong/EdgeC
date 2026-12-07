@@ -16,7 +16,7 @@
 #include "edge_log.h"
 
 // 数据库架构版本 (V20: D-60 单事务注册表 + 固定 grant 模式)
-#define EDGE_DB_SCHEMA_VERSION 20
+#define EDGE_DB_SCHEMA_VERSION 21
 
 typedef struct {
     PipeMsg *buffer;
@@ -434,6 +434,8 @@ static const db_migration_t k_migrations[] = {
      "CREATE TABLE IF NOT EXISTS app_kv ("
      "app_id TEXT NOT NULL, key TEXT NOT NULL, value BLOB NOT NULL, "
      "updated_at INTEGER NOT NULL, PRIMARY KEY(app_id, key));"},
+    {21, "app_execution_profile",
+     "ALTER TABLE app_registry ADD COLUMN execution_profile TEXT NOT NULL DEFAULT 'wasm';"},
 };
 
 int sqlite_service_schema_version(void) {

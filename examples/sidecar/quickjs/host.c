@@ -1,10 +1,10 @@
 /*
- * QuickJS sidecar demo host (profile B).
+ * QuickJS sidecar entry (profile B).
  *
- * Speaks the EdgeC app host ABI v1 on the inherited socket fd: 4-byte
- * big-endian length prefix plus UTF-8 JSON. Loads app.js and dispatches
- * app_on_event(event); the script sees edgeos.log, edgeos.now and
- * edgeos.point_read.
+ * Single-file executable: the app script is embedded below. Speaks the EdgeC
+ * app host ABI v1 on the inherited socket fd: 4-byte big-endian length prefix
+ * plus UTF-8 JSON. Dispatches app_on_event(event); the script sees edgeos.log,
+ * edgeos.now and edgeos.point_read.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -16,6 +16,23 @@
 
 #define MAX_FRAME (1024u * 1024u)
 #define ABI_VERSION "1.0.0"
+
+/* Single-file entry: the app script is part of the binary, not a package file. */
+static const char kAppJs[] =
+    "var tickCount = 0;\n"
+    "function app_on_event(event) {\n"
+    "  if (event.kind === 'tick') {\n"
+    "    tickCount += 1;\n"
+    "    if (tickCount === 1) {\n"
+    "      var value = edgeos.point_read(7);\n"
+    "      edgeos.log('info', 'quickjs point_read handle=7 value=' + value);\n"
+    "    }\n"
+    "    var now = edgeos.now();\n"
+    "    edgeos.log('info', 'quickjs heartbeat tick=' + tickCount + ' now_ms=' + now);\n"
+    "  } else if (event.kind === 'app_will_stop') {\n"
+    "    edgeos.log('info', 'quickjs stopping');\n"
+    "  }\n"
+    "}\n";
 
 static int g_fd = 3;
 static int g_next_id = 1;
@@ -225,39 +242,11 @@ static void dump_exception(JSContext *ctx) {
     JS_FreeValue(ctx, exception);
 }
 
-static char *read_script(const char *path) {
-    FILE *file = fopen(path, "rb");
-    if (file == NULL) {
-        return NULL;
-    }
-    char *code = malloc(MAX_FRAME + 1);
-    if (code == NULL) {
-        fclose(file);
-        return NULL;
-    }
-    size_t size = fread(code, 1, MAX_FRAME, file);
-    int extra = fgetc(file);
-    fclose(file);
-    if (extra != EOF) {
-        free(code);
-        return NULL;
-    }
-    code[size] = '\0';
-    return code;
-}
-
 int main(int argc, char **argv) {
-    const char *script = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--fd") == 0 && i + 1 < argc) {
             g_fd = atoi(argv[++i]);
-        } else if (strcmp(argv[i], "--script") == 0 && i + 1 < argc) {
-            script = argv[++i];
         }
-    }
-    if (script == NULL) {
-        fprintf(stderr, "usage: quickjs-host --fd 3 --script app.js\n");
-        return 2;
     }
     g_frame = malloc(MAX_FRAME + 1);
     g_request = malloc(MAX_FRAME + 1);
@@ -295,13 +284,8 @@ int main(int argc, char **argv) {
     JS_SetPropertyStr(context, global, "edgeos", edgeos);
     JS_FreeValue(context, global);
 
-    char *code = read_script(script);
-    if (code == NULL) {
-        fprintf(stderr, "quickjs-host: cannot read %s\n", script);
-        return 1;
-    }
-    JSValue evaluated = JS_Eval(context, code, strlen(code), script, JS_EVAL_TYPE_GLOBAL);
-    free(code);
+    const char *code = kAppJs;
+    JSValue evaluated = JS_Eval(context, code, strlen(code), "app.js", JS_EVAL_TYPE_GLOBAL);
     if (JS_IsException(evaluated)) {
         dump_exception(context);
         return 1;

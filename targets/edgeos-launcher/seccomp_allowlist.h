@@ -26,13 +26,20 @@
 #ifndef __NR_fadvise64
 #define __NR_fadvise64 0x7ffffff8u
 #endif
+#ifndef __NR_readlink
+#define __NR_readlink 0x7ffffff7u
+#endif
+#ifndef __NR_readlinkat
+#define __NR_readlinkat 0x7ffffff6u
+#endif
 
 /*
- * Allowlist for app-host after the launcher's fexecve. socket/mount/ptrace/
- * bpf/keyctl are absent, so they return EPERM. clone is allowed without
+ * Allowlist for app-host/sidecar after the launcher's fexecve. socket/mount/
+ * ptrace/bpf/keyctl are absent, so they return EPERM. clone is allowed without
  * namespace flags; execve/execveat are needed for the in-flight fexecve and
- * app-host installs its own no-exec filter after startup.
- * One entry expands to ALLOW_SYS(nr); the caller defines that macro.
+ * app-host installs its own no-exec filter after startup. readlink/getsock*
+ * are read-only introspection needed by interpreter and Go runtimes. One entry
+ * expands to ALLOW_SYS(nr); the caller defines that macro.
  */
 #define EDGE_SECCOMP_ALLOWLIST                                                           \
     ALLOW_SYS(__NR_read), ALLOW_SYS(__NR_write), ALLOW_SYS(__NR_readv),                  \
@@ -67,6 +74,7 @@
         ALLOW_SYS(__NR_poll), ALLOW_SYS(__NR_sendto), ALLOW_SYS(__NR_recvfrom),          \
         ALLOW_SYS(__NR_sendmsg), ALLOW_SYS(__NR_recvmsg), ALLOW_SYS(__NR_arch_prctl), ALLOW_SYS(__NR_prctl),    \
         ALLOW_SYS(__NR_open), ALLOW_SYS(__NR_access), ALLOW_SYS(__NR_faccessat2),        \
-        ALLOW_SYS(__NR_openat2)
+        ALLOW_SYS(__NR_openat2), ALLOW_SYS(__NR_readlink), ALLOW_SYS(__NR_readlinkat),  \
+        ALLOW_SYS(__NR_getsockname), ALLOW_SYS(__NR_getpeername), ALLOW_SYS(__NR_getsockopt)
 
 #endif

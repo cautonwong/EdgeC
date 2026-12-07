@@ -233,7 +233,7 @@ static void test_migration_logic(void** state) {
     sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
 
     sqlite3* db = sqlite_svc_get_db_handle(svc);
-    assert_int_equal(get_user_version(db), 20); // 最新版本 (V20: D-60 grant 行 + app_meta)
+    assert_int_equal(get_user_version(db), 21); // 最新版本 (V21: execution_profile)
 
     sqlite_svc_destroy(svc);
     unlink(db_path);

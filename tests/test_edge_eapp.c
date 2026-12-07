@@ -22,6 +22,13 @@ static const char *kManifest =
 
 static const uint8_t kWasm[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
 
+static const char *kSidecarManifest =
+    "{\"abi\":1,\"id\":\"sidecar-app\",\"version\":\"1.0.0\",\"language\":\"python\","
+    "\"execution_profile\":\"sidecar\",\"entry\":\"app\","
+    "\"limits\":{\"heapKb\":64}}";
+
+static const uint8_t kScriptPayload[] = "#!/usr/bin/env python3\nprint('sidecar')\n";
+
 static const uint8_t kSeedA[32] = {
     1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
     17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
@@ -340,6 +347,38 @@ static void test_denied_import_signed(void **state) {
                      0);
 }
 
+static void test_valid_sidecar_package(void **state) {
+    (void)state;
+    uint8_t pub[32];
+    uint8_t package[2048];
+    public_key_from_seed(kSeedA, pub);
+    size_t len = build_package(kSidecarManifest, kScriptPayload, sizeof(kScriptPayload) - 1,
+                               kSeedA, package);
+
+    edge_eapp_package_t out;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    assert_int_equal(validate_with(package, len, pub, &out, reason, sizeof(reason)), 0);
+    assert_int_equal(out.wasm_len, sizeof(kScriptPayload) - 1);
+    assert_memory_equal(out.wasm, kScriptPayload, sizeof(kScriptPayload) - 1);
+    edge_eapp_package_free(&out);
+}
+
+static void test_sidecar_payload_must_be_executable(void **state) {
+    (void)state;
+    static const uint8_t plain[] = "not an executable";
+    uint8_t pub[32];
+    uint8_t package[2048];
+    public_key_from_seed(kSeedA, pub);
+    size_t len = build_package(kSidecarManifest, plain, sizeof(plain) - 1, kSeedA, package);
+
+    edge_eapp_package_t out;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    assert_int_equal(validate_with(package, len, pub, &out, reason, sizeof(reason)), -1);
+    assert_int_equal(strncmp(reason, "sidecar: payload is not an executable entry",
+                             strlen("sidecar: payload is not an executable entry")),
+                     0);
+}
+
 static void test_bad_args(void **state) {
     (void)state;
     uint8_t pub[32] = {0};
@@ -366,6 +405,8 @@ int main(void) {
         cmocka_unit_test(test_package_too_large),
         cmocka_unit_test(test_invalid_manifest_signed),
         cmocka_unit_test(test_denied_import_signed),
+        cmocka_unit_test(test_valid_sidecar_package),
+        cmocka_unit_test(test_sidecar_payload_must_be_executable),
         cmocka_unit_test(test_bad_args),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

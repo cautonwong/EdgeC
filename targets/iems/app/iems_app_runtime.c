@@ -99,10 +99,11 @@ int iems_app_runtime_start(iems_app_runtime_t *rt, const char *app_id, const cha
 int iems_app_runtime_start_ex(iems_app_runtime_t *rt, const char *app_id, const char *wasm_path,
                               uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
                               uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
-                              uint32_t publish_per_sec, uint32_t tick_ms) {
+                              uint32_t publish_per_sec, uint32_t tick_ms,
+                              app_execution_profile_t profile) {
     return rt ? app_host_runtime_start_ex(rt->inner, app_id, wasm_path, heap_kb, stack_kb,
                                           pids_max, cpu_ms_per_sec, calls_per_sec,
-                                          publish_per_sec, tick_ms)
+                                          publish_per_sec, tick_ms, profile)
               : -1;
 }
 
@@ -147,10 +148,11 @@ int iems_app_runtime_restart_later_ex(iems_app_runtime_t *rt, const char *app_id
                                       const char *wasm_path, uint32_t delay_ms, uint32_t heap_kb,
                                       uint32_t stack_kb, uint32_t pids_max,
                                       uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
-                                      uint32_t publish_per_sec, uint32_t tick_ms) {
+                                      uint32_t publish_per_sec, uint32_t tick_ms,
+                                      app_execution_profile_t profile) {
     return rt ? app_host_runtime_restart_later_ex(rt->inner, app_id, wasm_path, delay_ms, heap_kb,
                                                   stack_kb, pids_max, cpu_ms_per_sec,
-                                                  calls_per_sec, publish_per_sec, tick_ms)
+                                                  calls_per_sec, publish_per_sec, tick_ms, profile)
               : -1;
 }
 

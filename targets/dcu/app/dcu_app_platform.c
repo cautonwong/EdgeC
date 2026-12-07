@@ -167,6 +167,12 @@ static int refresh_grants(dcu_app_platform_t *platform) {
     return app_grant_cache_sqlite_load(platform->db, platform->grants);
 }
 
+static app_execution_profile_t execution_profile_of(const app_manifest_t *m) {
+    return (m && strcmp(m->execution_profile, "sidecar") == 0)
+               ? APP_EXECUTION_PROFILE_SIDECAR
+               : APP_EXECUTION_PROFILE_WASM;
+}
+
 static int start_app(dcu_app_platform_t *platform, const char *app_id) {
     app_manifest_t manifest;
     if (edge_app_mgr_get_app(platform->mgr, app_id, &manifest) != 0) return -ENOENT;
@@ -180,7 +186,8 @@ static int start_app(dcu_app_platform_t *platform, const char *app_id) {
         if (app_host_runtime_start_ex(platform->runtime, app_id, manifest.wasm_path, heap_kb, 64,
                                       limits.pids_max, limits.cpu_ms_per_sec,
                                       limits.calls_per_sec, limits.publish_per_sec,
-                                      manifest.tick_ms) != 0) {
+                                      manifest.tick_ms,
+                                      execution_profile_of(&manifest)) != 0) {
             LOG_WARN(LOG_CAT_CORE, "AppPlatform: app-host start failed for %s", app_id);
             return -1;
         }
@@ -346,6 +353,7 @@ static char *port_apps_json(void *ctx) {
         if (!item) continue;
         cJSON_AddStringToObject(item, "id", apps[i].id);
         cJSON_AddStringToObject(item, "version", apps[i].version);
+        cJSON_AddStringToObject(item, "execution_profile", apps[i].execution_profile);
         cJSON_AddNumberToObject(item, "state", apps[i].state);
         cJSON_AddNumberToObject(item, "restart_count", apps[i].restart_count);
         cJSON_AddBoolToObject(item, "desired_state", apps[i].desired_state);
@@ -688,7 +696,7 @@ static void on_app_fault(void *ctx, const char *app_id, int64_t status, int term
     (void)app_host_runtime_restart_later_ex(platform->runtime, app_id, manifest.wasm_path, 100,
                                             heap_kb, 64, limits.pids_max, limits.cpu_ms_per_sec,
                                             limits.calls_per_sec, limits.publish_per_sec,
-                                            manifest.tick_ms);
+                                            manifest.tick_ms, execution_profile_of(&manifest));
 }
 
 static void on_app_restarted(void *ctx, const char *app_id) {

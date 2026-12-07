@@ -1,4 +1,4 @@
-// Command go-sidecar is the Go sidecar demo app.
+// Command go-sidecar is the Go sidecar entry (profile B).
 //
 // It speaks the EdgeC app host ABI v1 over the inherited socket fd: a 4-byte
 // big-endian length prefix followed by UTF-8 JSON.

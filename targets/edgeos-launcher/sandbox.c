@@ -294,8 +294,9 @@ static void close_unneeded_fds(int target_fd, uint32_t fd_count, int keep_fd) {
 }
 
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
-                           const char *args[], const char *env[], const int received[],
-                           int keep_fd, int result_fd, uint32_t *degraded) {
+                           const char *argv0, int target_is_script, const char *args[],
+                           const char *env[], const int received[], int keep_fd, int result_fd,
+                           uint32_t *degraded) {
     int require = (spec->flags & EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION) != 0;
     g_degraded = 0;
     for (uint32_t i = 0; i < spec->fd_count; i++) {
@@ -333,9 +334,12 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
         }
     }
     close_unneeded_fds(target_fd, spec->fd_count, keep_fd);
+    /* binfmt_script reopens /dev/fd/<target_fd>; execveat(AT_EMPTY_PATH) keeps
+     * the script fd only when it survives the interpreter exec. */
+    if (target_is_script) (void)fcntl(target_fd, F_SETFD, 0);
 
     char *exec_argv[EDGEC_LAUNCH_ARG_MAX + 2];
-    exec_argv[0] = (char *)"app-host";
+    exec_argv[0] = (char *)(argv0 && argv0[0] ? argv0 : "app-host");
     for (uint32_t i = 0; i < spec->argv_count; i++) exec_argv[i + 1] = (char *)args[i];
     exec_argv[spec->argv_count + 1] = NULL;
     char *exec_env[EDGEC_LAUNCH_ARG_MAX + 5];

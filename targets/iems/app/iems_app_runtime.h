@@ -51,7 +51,8 @@ int iems_app_runtime_start(iems_app_runtime_t *rt, const char *app_id, const cha
 int iems_app_runtime_start_ex(iems_app_runtime_t *rt, const char *app_id, const char *wasm_path,
                               uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
                               uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
-                              uint32_t publish_per_sec, uint32_t tick_ms);
+                              uint32_t publish_per_sec, uint32_t tick_ms,
+                              app_execution_profile_t profile);
 
 void iems_app_runtime_stop(iems_app_runtime_t *rt, const char *app_id);
 void iems_app_runtime_stop_now(iems_app_runtime_t *rt, const char *app_id);
@@ -71,7 +72,8 @@ int iems_app_runtime_restart_later_ex(iems_app_runtime_t *rt, const char *app_id
                                       const char *wasm_path, uint32_t delay_ms, uint32_t heap_kb,
                                       uint32_t stack_kb, uint32_t pids_max,
                                       uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
-                                      uint32_t publish_per_sec, uint32_t tick_ms);
+                                      uint32_t publish_per_sec, uint32_t tick_ms,
+                                      app_execution_profile_t profile);
 
 int iems_app_runtime_tick_counters(iems_app_runtime_t *rt, const char *app_id,
                                    uint64_t *enqueued, uint64_t *skipped);

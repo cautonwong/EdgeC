@@ -21,6 +21,12 @@ typedef struct uv_loop_s uv_loop_t;
 
 #define APP_HOST_RUNTIME_MAX 8
 
+/** Manifest execution profile; the product maps its manifest string here. */
+typedef enum {
+    APP_EXECUTION_PROFILE_WASM = 0,
+    APP_EXECUTION_PROFILE_SIDECAR = 1,
+} app_execution_profile_t;
+
 typedef struct {
     const app_host_product_ports_t *product;
     app_grant_cache_t *grants;
@@ -53,11 +59,13 @@ void app_host_runtime_destroy(app_host_runtime_t *rt);
 
 int app_host_runtime_start(app_host_runtime_t *rt, const char *app_id, const char *wasm_path,
                            uint32_t heap_kb, uint32_t stack_kb);
-/** Start with the manifest resource limits. 0 disables a limit; tick_ms 0 disables ticks. */
+/** Start with the manifest resource limits. 0 disables a limit; tick_ms 0 disables ticks.
+ * Sidecar ignores heap/stack and spawns the entry at wasm_path with `--fd 3`. */
 int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const char *wasm_path,
                               uint32_t heap_kb, uint32_t stack_kb, uint32_t pids_max,
                               uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
-                              uint32_t publish_per_sec, uint32_t tick_ms);
+                              uint32_t publish_per_sec, uint32_t tick_ms,
+                              app_execution_profile_t profile);
 
 /**
  * Operator stop: queue app_will_stop {"reason":"operator","deadline_ms":N},
@@ -88,7 +96,8 @@ int app_host_runtime_restart_later_ex(app_host_runtime_t *rt, const char *app_id
                                       const char *wasm_path, uint32_t delay_ms, uint32_t heap_kb,
                                       uint32_t stack_kb, uint32_t pids_max,
                                       uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
-                                      uint32_t publish_per_sec, uint32_t tick_ms);
+                                      uint32_t publish_per_sec, uint32_t tick_ms,
+                                      app_execution_profile_t profile);
 
 /** Tick events queued and periods skipped; counters are 0 when absent. */
 int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,
