@@ -14,6 +14,16 @@
 
 `docs/design/app-platform/` 描述设计基线。其中“两个常驻进程加一个 CLI”、`SOCK_SEQPACKET` 与实例令牌等段落与 `main@e1b9617e` 的代码不一致，以本文与 01 为准。
 
+### 执行档位状态
+
+| 档位 | 状态 | 证据 |
+| --- | --- | --- |
+| A `wasm` | 已实现 | `targets/app-host/main.c` 链接 WAMR；产品经 launcher 拉起 |
+| B `sidecar` | 执行侧演示已实现；产品接入未实现 | `examples/sidecar/run_demo.py` 跑通 Go / Python / QuickJS 三个常驻应用、fd 3 帧协议、hello、tick、host 调用与优雅退出；launcher/app-manager 接入待做 |
+| C `shared` | 未实现 | 设计见 `docs/design/app-platform/04-isolation-and-faults.md` |
+
+细节、运行命令与“证明了什么、没证明什么”见 [12-sidecar-profiles.md](12-sidecar-profiles.md)。
+
 ## 2. app-host 与 launcher
 
 app-host 是 WAMR 客户进程。每个应用一个实例，通过继承的 socketpair 与产品进程通信（`targets/app-host/main.c:219`、`:286-289`）。它带 no-exec seccomp（`:311-314`），默认堆与栈各 64 KB（`:319-321`），导出 `app_on_event`（`:255`）。

@@ -83,6 +83,8 @@ class AppSdk:
         request_id = request.get("id", 0)
         fn = request.get("fn")
         args = request.get("args") or {}
+        if fn == "hello":
+            return {"id": request_id, "ok": True, "result": {"abi": ABI_VERSION}}
         handler = self._exports.get(fn)
         if handler is None:
             return {"id": request_id, "ok": False, "code": "not_found"}

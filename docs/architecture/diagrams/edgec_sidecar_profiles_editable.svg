@@ -1,0 +1,203 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1020" viewBox="0 0 1920 1020" font-family="'JetBrains Mono', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', monospace">
+<defs>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB" /></marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" /></marker>
+  <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0D9488" /></marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED" /></marker>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B" /></marker>
+</defs>
+<rect x="0" y="0" width="1920" height="1020" fill="#F4F7FB" stroke="none" />
+<g id="header">
+  <text x="32" y="50" font-size="27" font-weight="800" fill="#0F172A" text-anchor="start">EdgeC Sidecar 执行档位与端态演示 (Profile B · v0.1)</text>
+  <text x="32" y="77" font-size="13.5" font-weight="400" fill="#475569" text-anchor="start">A wasm 已实现 · B sidecar 执行侧演示已实现 · C shared 未实现 · 产品 launcher/app-manager 接入未实现</text>
+  <rect x="1576" y="30" width="312" height="28" rx="6" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1" />
+  <text x="1732" y="49" font-size="11" font-weight="700" fill="#1E3A8A" text-anchor="middle">2026-12-07 · feat/sidecar-profiles</text>
+  <line x1="32" y1="94" x2="1888" y2="94" stroke="#CBD5E1" stroke-width="2" />
+</g>
+<g id="panel-overall">
+  <rect x="32" y="110" width="900" height="880" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <rect x="52" y="126" width="286" height="24" rx="4" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1" />
+  <text x="195" y="143" font-size="11.5" font-weight="700" fill="#1E3A8A" text-anchor="middle">面板 1 · 整体架构与三档执行模型</text>
+  <text x="52" y="172" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">产品进程不加载应用代码；A 与 B 每应用一个 OS 进程，C 为进程内多应用</text>
+
+  <rect x="52" y="190" width="740" height="40" rx="8" fill="#0F172A" stroke="#0F172A" stroke-width="1" />
+  <text x="422" y="215" font-size="12.5" font-weight="700" fill="#F8FAFC" text-anchor="middle">systemd (root) · 拉起 launcher、产品进程与 edge-webd</text>
+  <line x1="167" y1="230" x2="167" y2="256" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-slate)" />
+  <line x1="470" y1="230" x2="470" y2="256" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-slate)" />
+  <line x1="776" y1="230" x2="776" y2="256" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-slate)" />
+
+  <rect x="52" y="258" width="230" height="120" rx="8" fill="#FAF5FF" stroke="#7C3AED" stroke-width="1.5" />
+  <rect x="52" y="258" width="5" height="120" rx="2" fill="#7C3AED" />
+  <text x="66" y="282" font-size="12" font-weight="800" fill="#5B21B6" text-anchor="start">edgeos-launcher (root)</text>
+  <text x="66" y="302" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">systemd 常驻 · 唯一特权边界</text>
+  <text x="66" y="318" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">校验 .eapp · cgroup · 降权 uid</text>
+  <text x="66" y="334" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">可选 seccomp · fexecve</text>
+  <text x="66" y="350" font-size="9.8" font-weight="700" fill="#6D28D9" text-anchor="start">SEQPACKET + SCM_RIGHTS</text>
+
+  <rect x="330" y="258" width="280" height="120" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5" />
+  <rect x="330" y="258" width="5" height="120" rx="2" fill="#2563EB" />
+  <text x="344" y="282" font-size="12" font-weight="800" fill="#1E3A8A" text-anchor="start">产品进程 iems / dcu</text>
+  <text x="344" y="302" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">非 root · 不加载应用代码</text>
+  <text x="344" y="318" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">app-manager: 注册表 / 授权</text>
+  <text x="344" y="334" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">Host ABI 唯一数据入口</text>
+  <text x="344" y="350" font-size="9.8" font-weight="700" fill="#1D4ED8" text-anchor="start">产品 ↔ 应用: fd 3 socketpair</text>
+
+  <rect x="640" y="258" width="272" height="120" rx="8" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.5" />
+  <rect x="640" y="258" width="5" height="120" rx="2" fill="#0D9488" />
+  <text x="654" y="282" font-size="12" font-weight="800" fill="#115E59" text-anchor="start">edge-webd@&lt;product&gt;</text>
+  <text x="654" y="302" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">非 root · TCP/TLS 唯一网络入口</text>
+  <text x="654" y="318" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">HTTP/1.1 over UDS → 产品</text>
+  <text x="654" y="334" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">认证 / RBAC / CSRF 在 webd</text>
+  <text x="654" y="350" font-size="9.8" font-weight="700" fill="#0F766E" text-anchor="start">不直连 app-host / sidecar</text>
+
+  <line x1="282" y1="318" x2="328" y2="318" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-slate)" />
+  <text x="305" y="311" font-size="8.8" font-weight="700" fill="#475569" text-anchor="middle">launch</text>
+  <line x1="610" y1="318" x2="638" y2="318" stroke="#0D9488" stroke-width="1.6" marker-end="url(#arr-teal)" />
+  <text x="624" y="311" font-size="8.8" font-weight="700" fill="#0F766E" text-anchor="middle">UDS</text>
+
+  <rect x="800" y="190" width="112" height="48" rx="7" fill="#FFFFFF" stroke="#64748B" stroke-width="1.2" />
+  <text x="856" y="211" font-size="10.5" font-weight="700" fill="#0F172A" text-anchor="middle">浏览器</text>
+  <text x="856" y="228" font-size="9.2" font-weight="400" fill="#475569" text-anchor="middle">HTTPS / TLS</text>
+  <line x1="856" y1="238" x2="856" y2="256" stroke="#64748B" stroke-width="1.6" marker-end="url(#arr-slate)" />
+  <text x="866" y="252" font-size="8.5" font-weight="700" fill="#475569" text-anchor="start">TLS</text>
+
+  <line x1="470" y1="378" x2="470" y2="400" stroke="#0D9488" stroke-width="1.8" />
+  <line x1="470" y1="400" x2="312" y2="400" stroke="#0D9488" stroke-width="1.8" />
+  <line x1="312" y1="400" x2="312" y2="781" stroke="#0D9488" stroke-width="1.8" />
+  <line x1="312" y1="493" x2="328" y2="493" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arr-teal)" />
+  <line x1="312" y1="641" x2="328" y2="641" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arr-teal)" />
+  <line x1="312" y1="781" x2="328" y2="781" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arr-teal)" />
+  <text x="322" y="418" font-size="9.4" font-weight="700" fill="#0F766E" text-anchor="start">fd 3 socketpair</text>
+  <text x="322" y="432" font-size="9.2" font-weight="400" fill="#0F766E" text-anchor="start">4B 大端长度 + JSON · 单帧 ≤ 1 MiB</text>
+
+  <rect x="330" y="450" width="280" height="86" rx="8" fill="#FAF5FF" stroke="#A78BFA" stroke-width="1.5" />
+  <rect x="330" y="450" width="5" height="86" rx="2" fill="#7C3AED" />
+  <text x="344" y="473" font-size="11.5" font-weight="800" fill="#5B21B6" text-anchor="start">A · app-host ×N (WAMR)</text>
+  <text x="344" y="492" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">已实现 · 每应用一个 OS 进程</text>
+  <text x="344" y="508" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">进程内 wasm 实例内存隔离</text>
+  <text x="344" y="524" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">trap 只停实例；宿主崩溃风险残留</text>
+
+  <rect x="330" y="566" width="280" height="150" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.6" />
+  <rect x="330" y="566" width="5" height="150" rx="2" fill="#059669" />
+  <text x="344" y="589" font-size="11.5" font-weight="800" fill="#065F46" text-anchor="start">B · sidecar ×N</text>
+  <text x="344" y="608" font-size="9.8" font-weight="700" fill="#047857" text-anchor="start">执行侧演示已实现 · 每应用一个 OS 进程</text>
+  <rect x="342" y="618" width="80" height="74" rx="6" fill="#FFFFFF" stroke="#34D399" stroke-width="1.2" />
+  <text x="382" y="642" font-size="12" font-weight="800" fill="#065F46" text-anchor="middle">Go</text>
+  <text x="382" y="660" font-size="9.2" font-weight="400" fill="#334155" text-anchor="middle">常驻</text>
+  <text x="382" y="678" font-size="9.2" font-weight="400" fill="#334155" text-anchor="middle">--fd 3</text>
+  <rect x="430" y="618" width="80" height="74" rx="6" fill="#FFFFFF" stroke="#34D399" stroke-width="1.2" />
+  <text x="470" y="642" font-size="12" font-weight="800" fill="#065F46" text-anchor="middle">Python</text>
+  <text x="470" y="660" font-size="9.2" font-weight="400" fill="#334155" text-anchor="middle">常驻</text>
+  <text x="470" y="678" font-size="9.2" font-weight="400" fill="#334155" text-anchor="middle">--fd 3</text>
+  <rect x="518" y="618" width="80" height="74" rx="6" fill="#FFFFFF" stroke="#34D399" stroke-width="1.2" />
+  <text x="558" y="642" font-size="12" font-weight="800" fill="#065F46" text-anchor="middle">QuickJS</text>
+  <text x="558" y="660" font-size="9.2" font-weight="400" fill="#334155" text-anchor="middle">C 宿主</text>
+  <text x="558" y="678" font-size="9.2" font-weight="400" fill="#334155" text-anchor="middle">--fd 3</text>
+  <text x="344" y="706" font-size="9.2" font-weight="400" fill="#047857" text-anchor="start">产品内接入未实现</text>
+
+  <rect x="330" y="746" width="280" height="70" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4" stroke-dasharray="6 4" />
+  <rect x="330" y="746" width="5" height="70" rx="2" fill="#64748B" />
+  <text x="344" y="769" font-size="11.5" font-weight="800" fill="#475569" text-anchor="start">C · shared（未实现）</text>
+  <text x="344" y="788" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">进程内多应用 · 均摊内存</text>
+  <text x="344" y="804" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">基本没有故障隔离</text>
+
+  <rect x="640" y="430" width="272" height="200" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
+  <text x="654" y="453" font-size="11.5" font-weight="800" fill="#0F172A" text-anchor="start">通信边</text>
+  <text x="654" y="474" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">launcher → 产品</text>
+  <text x="654" y="489" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">  SEQPACKET + SCM_RIGHTS</text>
+  <text x="654" y="509" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">产品 ↔ app-host / sidecar</text>
+  <text x="654" y="524" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">  fd 3 socketpair</text>
+  <text x="654" y="539" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">  4B 大端长度 + UTF-8 JSON</text>
+  <text x="654" y="554" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">  单帧 ≤ 1 MiB</text>
+  <text x="654" y="574" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">浏览器 → edge-webd: TLS</text>
+  <text x="654" y="589" font-size="9.6" font-weight="400" fill="#334155" text-anchor="start">edge-webd → 产品: UDS HTTP</text>
+  <text x="654" y="609" font-size="9.6" font-weight="700" fill="#0F766E" text-anchor="start">应用宿主不直连 edge-webd</text>
+
+  <rect x="640" y="650" width="272" height="166" rx="8" fill="#0F172A" stroke="#0F172A" stroke-width="1" />
+  <text x="654" y="674" font-size="11.5" font-weight="800" fill="#F8FAFC" text-anchor="start">三档状态</text>
+  <text x="654" y="697" font-size="10.4" font-weight="700" fill="#A7F3D0" text-anchor="start">A wasm: 已实现</text>
+  <text x="654" y="718" font-size="10.4" font-weight="700" fill="#6EE7B7" text-anchor="start">B sidecar: 执行侧演示已实现</text>
+  <text x="654" y="739" font-size="10.4" font-weight="700" fill="#CBD5E1" text-anchor="start">C shared: 未实现</text>
+  <text x="654" y="763" font-size="9.3" font-weight="400" fill="#94A3B8" text-anchor="start">产品接入、每应用 uid/cgroup/</text>
+  <text x="654" y="778" font-size="9.3" font-weight="400" fill="#94A3B8" text-anchor="start">seccomp、心跳监督均为目标态</text>
+  <text x="654" y="799" font-size="9.3" font-weight="700" fill="#FCD34D" text-anchor="start">绿色 = 本演示已覆盖的执行侧</text>
+
+  <rect x="52" y="840" width="860" height="96" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2" />
+  <text x="68" y="864" font-size="11.5" font-weight="800" fill="#0F172A" text-anchor="start">本切片证明 / 未实现</text>
+  <text x="68" y="885" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">已证明: 三语言常驻、fd 3 framing、hello、tick、host 调用、app_will_stop 优雅退出</text>
+  <text x="68" y="903" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">未实现: 产品 launcher/app-manager 接入、.eapp 原生入口、uid/cgroup/seccomp、心跳与重启</text>
+  <text x="68" y="921" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">C shared 仅设计；QuickJS 宿主当前不是安全沙箱（无内存 / 栈 / 时间上限）</text>
+</g>
+<g id="panel-local">
+  <rect x="952" y="110" width="936" height="880" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+  <rect x="972" y="126" width="300" height="24" rx="4" fill="#D1FAE5" stroke="#34D399" stroke-width="1" />
+  <text x="1122" y="143" font-size="11.5" font-weight="700" fill="#065F46" text-anchor="middle">面板 2 · 局部协议与生命周期</text>
+  <text x="972" y="172" font-size="11.2" font-weight="400" fill="#475569" text-anchor="start">socketpair(AF_UNIX, SOCK_STREAM) · 子进程继承 fd 3 · 4B 大端长度 + UTF-8 JSON · 单帧 ≤ 1 MiB</text>
+
+  <rect x="980" y="195" width="330" height="110" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6" />
+  <rect x="980" y="195" width="5" height="110" rx="2" fill="#2563EB" />
+  <text x="996" y="219" font-size="12" font-weight="800" fill="#1E3A8A" text-anchor="start">产品侧宿主</text>
+  <text x="996" y="239" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">演示: examples/sidecar/run_demo.py</text>
+  <text x="996" y="255" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">持有父端 socket，发 hello / tick</text>
+  <text x="996" y="271" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">应答 log / now / point_read / point_resolve</text>
+  <text x="996" y="287" font-size="9.8" font-weight="700" fill="#1D4ED8" text-anchor="start">校验 ack 与 exit 0</text>
+
+  <rect x="1430" y="195" width="330" height="110" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.6" />
+  <rect x="1430" y="195" width="5" height="110" rx="2" fill="#059669" />
+  <text x="1446" y="219" font-size="12" font-weight="800" fill="#065F46" text-anchor="start">sidecar 应用进程</text>
+  <text x="1446" y="239" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">Go / Python / C + QuickJS</text>
+  <text x="1446" y="255" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">只使用继承的 fd 3，不感知父端</text>
+  <text x="1446" y="271" font-size="9.8" font-weight="400" fill="#334155" text-anchor="start">SDK dispatch: hello / app_on_event</text>
+  <text x="1446" y="287" font-size="9.8" font-weight="700" fill="#047857" text-anchor="start">app_will_stop → ack → exit 0</text>
+
+  <line x1="1310" y1="235" x2="1428" y2="235" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)" />
+  <line x1="1430" y1="265" x2="1312" y2="265" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)" />
+  <text x="1370" y="228" font-size="9" font-weight="700" fill="#1D4ED8" text-anchor="middle">request</text>
+  <text x="1370" y="282" font-size="9" font-weight="700" fill="#047857" text-anchor="middle">response</text>
+  <text x="1370" y="320" font-size="9" font-weight="700" fill="#0F766E" text-anchor="middle">socketpair · 4B len + JSON</text>
+
+  <rect x="980" y="355" width="880" height="520" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" />
+  <text x="998" y="379" font-size="11.5" font-weight="800" fill="#0F172A" text-anchor="start">消息时序（一次 hello → 3 个 tick → 停止）</text>
+  <rect x="1020" y="392" width="120" height="26" rx="4" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1" />
+  <text x="1080" y="410" font-size="10.5" font-weight="700" fill="#1E3A8A" text-anchor="middle">宿主</text>
+  <rect x="1700" y="392" width="120" height="26" rx="4" fill="#D1FAE5" stroke="#34D399" stroke-width="1" />
+  <text x="1760" y="410" font-size="10.5" font-weight="700" fill="#065F46" text-anchor="middle">应用</text>
+  <line x1="1080" y1="418" x2="1080" y2="850" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="5 4" />
+  <line x1="1760" y1="418" x2="1760" y2="850" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="5 4" />
+
+  <line x1="1082" y1="445" x2="1758" y2="445" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)" />
+  <text x="1420" y="438" font-size="9.6" font-weight="700" fill="#1D4ED8" text-anchor="middle">hello  {id:1, args:{instance_token, abi, app_id}}</text>
+  <line x1="1758" y1="476" x2="1082" y2="476" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)" />
+  <text x="1420" y="469" font-size="9.6" font-weight="700" fill="#047857" text-anchor="middle">hello_ack  {id:1, ok:true, result:{abi:"1.0.0"}}</text>
+
+  <line x1="1082" y1="516" x2="1758" y2="516" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)" />
+  <text x="1420" y="509" font-size="9.6" font-weight="700" fill="#1D4ED8" text-anchor="middle">app_on_event  {kind:"tick", now_ms}  每 0.5s</text>
+  <line x1="1758" y1="550" x2="1082" y2="550" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)" />
+  <text x="1420" y="543" font-size="9.6" font-weight="700" fill="#047857" text-anchor="middle">log / now / point_read / point_resolve（同步请求）</text>
+  <line x1="1082" y1="580" x2="1758" y2="580" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)" />
+  <text x="1420" y="573" font-size="9.6" font-weight="700" fill="#1D4ED8" text-anchor="middle">result  {now_ms} / {value:{float:220.5}, quality:"good"} / {handle:7}</text>
+  <line x1="1758" y1="614" x2="1082" y2="614" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)" />
+  <text x="1420" y="607" font-size="9.6" font-weight="700" fill="#047857" text-anchor="middle">ack  {id:N}</text>
+  <text x="1420" y="648" font-size="9.4" font-weight="400" fill="#475569" text-anchor="middle">tick 循环 ×3；首 tick 额外 point_resolve / point_read，之后每 tick now + log</text>
+
+  <line x1="1082" y1="690" x2="1758" y2="690" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)" />
+  <text x="1420" y="683" font-size="9.6" font-weight="700" fill="#1D4ED8" text-anchor="middle">app_on_event  {kind:"app_will_stop"}</text>
+  <line x1="1758" y1="724" x2="1082" y2="724" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)" />
+  <text x="1420" y="717" font-size="9.6" font-weight="700" fill="#047857" text-anchor="middle">log "...stopping" → ack {id:N} → close(fd 3) → exit 0</text>
+  <line x1="1082" y1="766" x2="1758" y2="766" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)" />
+  <text x="1420" y="759" font-size="9.6" font-weight="700" fill="#1D4ED8" text-anchor="middle">等 ack 与进程退出；5s 超时 → SIGTERM → SIGKILL</text>
+  <circle cx="1760" cy="795" r="5" fill="#059669" />
+  <text x="1772" y="799" font-size="9.4" font-weight="700" fill="#047857" text-anchor="start">exit 0</text>
+
+  <rect x="1000" y="806" width="840" height="56" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" />
+  <text x="1016" y="827" font-size="9.4" font-weight="700" fill="#334155" text-anchor="start">帧: 4 字节大端长度 | UTF-8 JSON | 单帧 ≤ 1 MiB | id 关联请求与响应 | 事件 ack 可只含 id</text>
+  <text x="1016" y="846" font-size="9.4" font-weight="400" fill="#475569" text-anchor="start">hello 令牌 32 hex 只存内存，不打印；宿主与应用的请求 id 各自从 1 递增</text>
+
+  <rect x="980" y="888" width="880" height="72" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.4" />
+  <text x="996" y="911" font-size="11.2" font-weight="800" fill="#92400E" text-anchor="start">目标态隔离（本演示未实现）</text>
+  <text x="996" y="931" font-size="9.4" font-weight="400" fill="#78350F" text-anchor="start">每应用 uid/gid 20000–29999 · cgroup v2 memory.high/max + cpu.max + pids.max · seccomp 白名单</text>
+  <text x="996" y="949" font-size="9.4" font-weight="400" fill="#78350F" text-anchor="start">SO_PEERCRED 校验 · 只读根 + tmpfs home · 心跳 2s / 3 次失联 · 重启退避 1/2/4/8/16s</text>
+</g>
+<text x="32" y="1008" font-size="10" font-weight="400" fill="#64748B" text-anchor="start">图 12 · EdgeC sidecar profiles · 细节: docs/architecture/12-sidecar-profiles.md · 演示: examples/sidecar/run_demo.py</text>
+</svg>
