@@ -169,11 +169,16 @@ static JSValue js_log(JSContext *ctx, JSValueConst this_val, int argc,
     const char *level = JS_ToCString(ctx, argv[0]);
     const char *message = JS_ToCString(ctx, argv[1]);
     if (level != NULL && message != NULL) {
-        char escaped[2048];
-        char args[2304];
-        json_escape(message, escaped, sizeof escaped);
-        snprintf(args, sizeof args, "{\"level\":\"info\",\"message\":\"%s\"}", escaped);
-        (void)call_host("log", args);
+        /* Heap-backed: the host stack budget is 512 bytes. */
+        char *escaped = malloc(2048);
+        char *args = malloc(2304);
+        if (escaped != NULL && args != NULL) {
+            json_escape(message, escaped, 2048);
+            snprintf(args, 2304, "{\"level\":\"info\",\"message\":\"%s\"}", escaped);
+            (void)call_host("log", args);
+        }
+        free(args);
+        free(escaped);
     }
     if (message != NULL) {
         JS_FreeCString(ctx, message);
