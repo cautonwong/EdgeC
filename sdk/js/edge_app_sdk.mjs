@@ -103,6 +103,8 @@ export class AppSdk {
   async dispatch(request) {
     const { id = 0, fn, args = {} } = request;
     switch (fn) {
+      case "hello":
+        return { id, ok: true, result: { abi: ABI_VERSION } };
       case "app_init":
         this.exports.init?.();
         break;

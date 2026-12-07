@@ -68,6 +68,7 @@ app-host 与 edge-webd 无直连；所有跨域数据经产品中转。
 | [08-quality-and-gates.md](08-quality-and-gates.md) | 测试、覆盖率、形式化、变异与架构门禁如何运行 |
 | [09-architecture-refactor-proposal.md](09-architecture-refactor-proposal.md) | 分阶段重构方案、验收谓词与回滚方式 |
 | [10-external-review-adoption.md](10-external-review-adoption.md) | 外部复核报告的逐条采纳、修正、拒绝与待复核记录 |
+| [12-sidecar-profiles.md](12-sidecar-profiles.md) | A/B/C 三档执行模型、sidecar 帧协议与生命周期、端态演示证明了什么 |
 | [SECONDARY-DEV.md](SECONDARY-DEV.md) | 单根二次开发规范：新增 eapp/domain/target/protocol/设备点表的极简路径与向后兼容守卫 |
 
 ## 事实源与优先级
