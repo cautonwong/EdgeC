@@ -642,9 +642,12 @@ void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c) {
             c->outstanding++;
             for (int t = 0; t < poller->task_count; t++) {
                 dcu_task_monitor_t* m = &poller->tasks[t].monitor;
-                if ((mask & (1u << t)) && m->status == 1 && m->outstanding < UINT32_MAX) {
-                    m->outstanding++;
-                }
+                if (!(mask & (1u << t)) || m->status != 1) continue;
+                /* A pending item loaded before this task's execution was
+                 * reopened belongs to the old generation; its callback is
+                 * ignored, so it must not enter the new execution's count. */
+                if (m->exec_gen > c->visit_exec_seq) continue;
+                if (m->outstanding < UINT32_MAX) m->outstanding++;
             }
             int rc = poller->source_ops.submit
                          ? poller->source_ops.submit(poller->source_ops.ctx, c->meter_idx, tag,
@@ -656,6 +659,7 @@ void _dcu_chain_pump(dcu_poller_t* poller, dcu_chain_t* c) {
                 for (int t = 0; t < poller->task_count; t++) {
                     dcu_task_monitor_t* m = &poller->tasks[t].monitor;
                     if (!(mask & (1u << t)) || m->status != DCU_EXEC_ACTIVE) continue;
+                    if (m->exec_gen > c->visit_exec_seq) continue;
                     if (m->outstanding > 0) m->outstanding--;
                     _task_maybe_complete(poller, t);
                 }

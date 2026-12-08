@@ -940,8 +940,11 @@ static void test_reopen_ignores_stale_task_outstanding(void** state) {
     assert_true(m->exec_gen > old_gen);
     assert_int_equal(m->outstanding, 1); /* 旧代 2 项已被作废 */
 
-    /* 旧代 ch0 回调：不得递减新代计数；pump 为 ch0 发出新代读后为 2。 */
+    /* 旧代 ch0 回调不得递减新代计数（旧回调只结算旧代）。 */
     g_pending_cb[0](g_pending_ud[0], 0, 220.0);
+    assert_int_equal(m->outstanding, 1);
+    /* 下一步的 pump 为 ch0 发出新代读。 */
+    assert_int_equal(dcu_poller_step(&poller, &inv, 0), 0);
     assert_int_equal(m->outstanding, 2);
 
     int next = 1;
