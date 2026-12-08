@@ -227,7 +227,7 @@ static int child_http(const char *path, const char *method, const char *route, c
 static int child_http_body_header(const char *path, int out_fd) {
     int fd = connect_sock(path);
     if (fd < 0) return 2;
-    const char *body = "{\"note\":\"X-Request-Id: body-spoof\"}";
+    const char *body = "X-Request-Id: body-spoof";
     char head[512];
     int n = snprintf(head, sizeof(head),
                      "GET /api/v1/apps HTTP/1.1\r\nHost: localhost\r\n"
