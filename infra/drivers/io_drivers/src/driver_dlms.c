@@ -271,9 +271,16 @@ static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *i
             return -1;
         }
         dlms_security_level_t clevel = DLMS_SEC_NONE;
-        int rrc = dlms_security_remove(apdu_in, &clevel, priv->sec.ek, priv->sec.peer_sys_title,
-                                       &priv->rx_replay);
-        if (rrc != 0 || clevel < DLMS_SEC_AUTHENTICATED || apdu_in->b.len < 1) {
+        int rrc = dlms_security_remove(apdu_in, &clevel, priv->sec.ek, priv->sec.key_len,
+                                       priv->sec.peer_sys_title, &priv->rx_replay);
+        if (rrc != 0 || apdu_in->b.len < 1) {
+            net_buf_unref(apdu_in);
+            return -1;
+        }
+        /* A frame may not negotiate below the session's security level; a
+         * cleartext authenticated frame is not acceptable after -encrypted. */
+        if (secure ? clevel < priv->cosem.security_level
+                   : clevel < DLMS_SEC_AUTHENTICATED) {
             net_buf_unref(apdu_in);
             return -1;
         }
@@ -334,13 +341,21 @@ static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *i
 
     if (apdu_out->b.len > 0) {
         if (priv->cosem.security_level >= DLMS_SEC_AUTHENTICATED) {
-            int arc = dlms_security_apply(apdu_out, priv->cosem.security_level, ++priv->tx_ic,
-                                          priv->sec.ek, priv->sec.local_sys_title);
-            if (!priv->sec.provisioned || arc != 0) {
+            if (!priv->sec.provisioned || priv->tx_ic == UINT32_MAX) {
                 net_buf_unref(apdu_in);
                 net_buf_unref(apdu_out);
                 return -1;
             }
+            uint32_t next_ic = priv->tx_ic + 1;
+            int arc = dlms_security_apply(apdu_out, priv->cosem.security_level, next_ic,
+                                          priv->sec.ek, priv->sec.key_len,
+                                          priv->sec.local_sys_title);
+            if (arc != 0) {
+                net_buf_unref(apdu_in);
+                net_buf_unref(apdu_out);
+                return -1;
+            }
+            priv->tx_ic = next_ic;
         }
         dlms_hdlc_send_iframe(&priv->hdlc, apdu_out, out);
     }

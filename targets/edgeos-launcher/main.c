@@ -454,22 +454,46 @@ static int open_listen_socket(const char *path) {
     int bind_rc = bind(fd, (struct sockaddr *)&addr,
                        (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1));
     umask(old_umask);
-    if (bind_rc != 0 || chmod(tmp, 0660) != 0) {
+    if (bind_rc != 0) {
         int saved = errno;
         close(fd);
         unlink(tmp);
         errno = saved;
         return -1;
     }
+    /* The temp socket is still 0600. Change ownership first, then grant the
+     * group access, so the file is never group-accessible under the wrong
+     * owner. A privileged launcher fails closed if the group cannot be set. */
     struct group *group = getgrnam("edge-launcher");
-    if (group && geteuid() == 0) {
-        (void)chown(tmp, 0, group->gr_gid);
+    if (geteuid() == 0) {
+        if (!group || chown(tmp, 0, group->gr_gid) != 0) {
+            int saved = errno;
+            close(fd);
+            unlink(tmp);
+            errno = saved;
+            return -1;
+        }
     }
-    if (rename(tmp, path) != 0 || listen(fd, 16) != 0) {
+    if (chmod(tmp, 0660) != 0) {
         int saved = errno;
         close(fd);
         unlink(tmp);
-        unlink(path);
+        errno = saved;
+        return -1;
+    }
+    /* Listen before publishing the path; a client must never see a socket
+     * that is bound but not accepting. */
+    if (listen(fd, 16) != 0) {
+        int saved = errno;
+        close(fd);
+        unlink(tmp);
+        errno = saved;
+        return -1;
+    }
+    if (rename(tmp, path) != 0) {
+        int saved = errno;
+        close(fd);
+        unlink(tmp);
         errno = saved;
         return -1;
     }

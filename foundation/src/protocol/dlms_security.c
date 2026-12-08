@@ -65,13 +65,15 @@ static void _dlms_commit_ic(uint32_t received_ic, dlms_security_replay_t *state)
 /* --- 适配旧接口的实现 --- */
 
 int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t ic,
-                        const uint8_t *key_data, const uint8_t *system_title) {
+                        const uint8_t *key_data, size_t key_len, const uint8_t *system_title) {
     const crypto_ops_t *crypto = hal_crypto_get_ops();
     if (level == DLMS_SEC_NONE) return 0;
-    if (!crypto || !key_data) return -1;
+    if (!crypto || !key_data || (key_len != 16 && key_len != 32)) return -1;
+    if (level != DLMS_SEC_AUTHENTICATED && level != DLMS_SEC_AUTHENTICATED_ENCRYPTED) return -1;
 
     struct net_buf_simple *b = &apdu->b;
     size_t plain_len = b->len;
+    if (net_buf_simple_headroom(b) < 6 || net_buf_simple_tailroom(b) < DLMS_GCM_TAG_LEN) return -1;
 
     uint8_t iv[DLMS_GCM_IV_LEN] = {0};
     if (_dlms_make_iv(system_title, ic, iv) != 0) return -1;
@@ -86,7 +88,7 @@ int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t i
     head[4] = (uint8_t)(ic & 0xFF);
 
     uint8_t tag[DLMS_GCM_TAG_LEN];
-    crypto_key_t key = {.is_hardware = false, .raw_data = key_data, .len = 16};
+    crypto_key_t key = {.is_hardware = false, .raw_data = key_data, .len = key_len};
 
     if (level == DLMS_SEC_AUTHENTICATED) {
         int rc = crypto->aes_gcm_process(&key, iv, DLMS_GCM_IV_LEN, head, 5 + plain_len, NULL, 0,
@@ -97,9 +99,7 @@ int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t i
         int rc = crypto->aes_gcm_process(&key, iv, DLMS_GCM_IV_LEN, head, 5, b->data + 5, plain_len,
                                          tag, DLMS_GCM_TAG_LEN, true);
         if (rc != 0) return -1;
-        if (level == DLMS_SEC_AUTHENTICATED_ENCRYPTED) {
-            net_buf_simple_add_mem(b, tag, DLMS_GCM_TAG_LEN);
-        }
+        net_buf_simple_add_mem(b, tag, DLMS_GCM_TAG_LEN);
     }
 
     net_buf_simple_push_u8(b, 0x21);
@@ -107,10 +107,10 @@ int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t i
 }
 
 int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level,
-                         const uint8_t *key_data, const uint8_t *system_title,
+                         const uint8_t *key_data, size_t key_len, const uint8_t *system_title,
                          dlms_security_replay_t *replay) {
     const crypto_ops_t *crypto = hal_crypto_get_ops();
-    if (!crypto) return -1;
+    if (!crypto || !key_data || (key_len != 16 && key_len != 32)) return -1;
     /* Fail closed: without a real system title there is no valid IV, and
      * without replay state a replayed counter cannot be detected. */
     if (!system_title || !replay) return -1;
@@ -129,6 +129,7 @@ int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level,
     uint32_t received_ic = net_buf_simple_pull_be32(b);
 
     dlms_security_level_t level = (dlms_security_level_t)(scb & 0x0F);
+    if (level != DLMS_SEC_AUTHENTICATED && level != DLMS_SEC_AUTHENTICATED_ENCRYPTED) return -1;
     if (out_level) *out_level = level;
 
     uint8_t iv[DLMS_GCM_IV_LEN] = {0};
@@ -138,7 +139,7 @@ int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level,
      * counter permanently poisons the session. */
     if (_dlms_check_ic(received_ic, replay) != 0) return -1;
 
-    crypto_key_t key = {.raw_data = key_data, .len = 16};
+    crypto_key_t key = {.raw_data = key_data, .len = key_len};
 
     if (level == DLMS_SEC_AUTHENTICATED) {
         if (b->len < DLMS_GCM_TAG_LEN) return -1;
@@ -149,14 +150,13 @@ int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level,
         if (rc != 0) return -1;
         b->len -= DLMS_GCM_TAG_LEN;
     } else {
-        size_t tag_len = (level == DLMS_SEC_AUTHENTICATED_ENCRYPTED) ? DLMS_GCM_TAG_LEN : 0;
-        if (b->len < tag_len) return -1;
-        uint8_t *rx_tag = tag_len ? (b->data + (b->len - tag_len)) : NULL;
-
+        if (b->len < DLMS_GCM_TAG_LEN) return -1;
+        uint8_t *rx_tag = b->data + (b->len - DLMS_GCM_TAG_LEN);
         int rc = crypto->aes_gcm_process(&key, iv, DLMS_GCM_IV_LEN, head_ptr, 5, b->data,
-                                         b->len - tag_len, rx_tag, tag_len, false);
+                                         b->len - DLMS_GCM_TAG_LEN, rx_tag, DLMS_GCM_TAG_LEN,
+                                         false);
         if (rc != 0) return -1;
-        b->len -= (uint16_t)tag_len;
+        b->len -= DLMS_GCM_TAG_LEN;
     }
     _dlms_commit_ic(received_ic, replay);
     return 0;

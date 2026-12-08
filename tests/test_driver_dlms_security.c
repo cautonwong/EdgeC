@@ -71,6 +71,7 @@ static int feed(edge_driver_ctx_t *ctx, net_buf_t *wire, net_buf_t *out, size_t 
 
 static net_buf_t *make_aarq(void) {
     dlms_cosem_ctx_t cctx;
+    memset(&cctx, 0, sizeof(cctx));
     dlms_cosem_reset(&cctx);
     cctx.security_level = DLMS_SEC_AUTHENTICATED_ENCRYPTED;
     net_buf_t *apdu = net_buf_alloc(g_pool, 0);
@@ -81,6 +82,7 @@ static net_buf_t *make_aarq(void) {
 
 static net_buf_t *make_get(void) {
     dlms_cosem_ctx_t cctx;
+    memset(&cctx, 0, sizeof(cctx));
     dlms_cosem_reset(&cctx);
     cctx.state = COSEM_STATE_ASSOCIATED;
     net_buf_t *apdu = net_buf_alloc(g_pool, 0);
@@ -92,7 +94,7 @@ static net_buf_t *make_get(void) {
 static net_buf_t *encrypt_get(uint32_t ic) {
     net_buf_t *apdu = make_get();
     assert_int_equal(
-        dlms_security_apply(apdu, DLMS_SEC_AUTHENTICATED_ENCRYPTED, ic, k_key, k_client_title), 0);
+        dlms_security_apply(apdu, DLMS_SEC_AUTHENTICATED_ENCRYPTED, ic, k_key, sizeof(k_key), k_client_title), 0);
     return apdu;
 }
 
@@ -138,10 +140,22 @@ static void test_driver_dlms_security_flow(void **state) {
     assert_non_null(resp_apdu);
     dlms_security_replay_t creplay = {0};
     dlms_security_level_t clevel = DLMS_SEC_NONE;
-    assert_int_equal(dlms_security_remove(resp_apdu, &clevel, k_key, k_server_title, &creplay), 0);
+    assert_int_equal(dlms_security_remove(resp_apdu, &clevel, k_key, sizeof(k_key), k_server_title, &creplay), 0);
     assert_true(resp_apdu->b.len > 0);
     assert_int_equal(resp_apdu->b.data[0], DLMS_SERVICE_GET_RESPONSE);
     net_buf_unref(resp_apdu);
+    net_buf_unref(out);
+
+    /* A ciphered level-1 frame must not downgrade a level-3 session. */
+    net_buf_t *downgrade = make_get();
+    assert_int_equal(dlms_security_apply(downgrade, DLMS_SEC_AUTHENTICATED, 2, k_key,
+                                         sizeof(k_key), k_client_title),
+                     0);
+    wire = frame(downgrade);
+    out = net_buf_alloc(g_pool, 0);
+    assert_int_equal(feed(g_ctx, wire, out, &consumed), -1);
+    net_buf_unref(wire);
+    net_buf_unref(downgrade);
     net_buf_unref(out);
 
     /* Replaying the same invocation counter must be rejected. */
@@ -163,7 +177,7 @@ static void test_driver_dlms_security_flow(void **state) {
     net_buf_unref(forged);
     net_buf_unref(out);
 
-    net_buf_t *fresh = encrypt_get(2);
+    net_buf_t *fresh = encrypt_get(3);
     wire = frame(fresh);
     out = net_buf_alloc(g_pool, 0);
     assert_int_equal(feed(g_ctx, wire, out, &consumed), 0);
