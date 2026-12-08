@@ -224,6 +224,33 @@ static int child_http(const char *path, const char *method, const char *route, c
     return 0;
 }
 
+static int child_http_body_header(const char *path, int out_fd) {
+    int fd = connect_sock(path);
+    if (fd < 0) return 2;
+    const char *body = "{\"note\":\"X-Request-Id: body-spoof\"}";
+    char head[512];
+    int n = snprintf(head, sizeof(head),
+                     "GET /api/v1/apps HTTP/1.1\r\nHost: localhost\r\n"
+                     "Connection: close\r\nContent-Type: application/json\r\n"
+                     "Content-Length: %zu\r\n\r\n",
+                     strlen(body));
+    if (n <= 0 || (size_t)n >= sizeof(head) || write_all(fd, head, (size_t)n) != 0 ||
+        write_all(fd, body, strlen(body)) != 0) {
+        close(fd);
+        return 3;
+    }
+    char buffer[4096];
+    ssize_t got;
+    while ((got = read(fd, buffer, sizeof(buffer))) > 0) {
+        if (write_all(out_fd, buffer, (size_t)got) != 0) {
+            close(fd);
+            return 5;
+        }
+    }
+    close(fd);
+    return 0;
+}
+
 static int child_unauthorized(const char *path) {
     if (setgid(65534) != 0 || setuid(65534) != 0) return 77;
     signal(SIGPIPE, SIG_IGN);
@@ -271,6 +298,23 @@ static char *http_request(uv_loop_t *loop, const char *sock, const char *method,
     if (pid == 0) {
         close(pipefd[0]);
         _exit(child_http(sock, method, route, body, request_id, pipefd[1]));
+    }
+    close(pipefd[1]);
+    int status = run_loop_until(loop, pid, 5000);
+    char *response = read_fd_all(pipefd[0]);
+    close(pipefd[0]);
+    assert_int_equal(WEXITSTATUS(status), 0);
+    return response;
+}
+
+static char *http_request_body_header(uv_loop_t *loop, const char *sock) {
+    int pipefd[2];
+    assert_int_equal(pipe(pipefd), 0);
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        close(pipefd[0]);
+        _exit(child_http_body_header(sock, pipefd[1]));
     }
     close(pipefd[1]);
     int status = run_loop_until(loop, pid, 5000);
@@ -354,6 +398,12 @@ static void test_uds_management_channel(void **state) {
     assert_non_null(strstr(response, "HTTP/1.1 200"));
     assert_non_null(strstr(response, "\"data\":[\"demo\"]"));
     assert_non_null(strstr(response, "\"request_id\":\"req-apps-1\""));
+    free(response);
+
+    /* A body that mentions X-Request-Id must not spoof the request id. */
+    response = http_request_body_header(&loop, path);
+    assert_non_null(strstr(response, "\"request_id\":\"uds-"));
+    assert_null(strstr(response, "body-spoof"));
     free(response);
 
     response = http_request(&loop, path, "GET", "/api/v1/system/info", NULL, "req-info-1");

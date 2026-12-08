@@ -15,6 +15,10 @@
 #include "edge_log.h"
 extern uint64_t g_edge_service_last_seq;
 
+static void free_uv_handle(uv_handle_t *handle) {
+    free(handle);
+}
+
 static uv_loop_t *_hub_port_get_loop(void *ctx) { return datahub_get_loop((datahub_t *)ctx); }
 
 static int _hub_port_read_ring(void *ctx, uint64_t *inout_seq, pipe_msg_t *out_msg) {
@@ -125,10 +129,10 @@ void service_delete(service_t *svc) {
 
     // [所有权变更]：只清理 Service 自身创建的资源，不触碰注入的组件
     if (svc->ipc_pipe && !uv_is_closing((uv_handle_t *)svc->ipc_pipe)) {
-        uv_close((uv_handle_t *)svc->ipc_pipe, (uv_close_cb)free);
+        uv_close((uv_handle_t *)svc->ipc_pipe, free_uv_handle);
     }
     if (svc->tunnel_server && !uv_is_closing((uv_handle_t *)svc->tunnel_server)) {
-        uv_close((uv_handle_t *)svc->tunnel_server, (uv_close_cb)free);
+        uv_close((uv_handle_t *)svc->tunnel_server, free_uv_handle);
     }
     if (svc->contract_path) free(svc->contract_path);
     if (svc->last_discovery_report) free(svc->last_discovery_report);
@@ -211,7 +215,7 @@ static void _on_tunnel_read(uv_stream_t *client, ssize_t nread, const uv_buf_t *
     }
     if (nread < 0) {
         if (!uv_is_closing((uv_handle_t *)client)) {
-            uv_close((uv_handle_t *)client, (uv_close_cb)free);
+            uv_close((uv_handle_t *)client, free_uv_handle);
         }
     }
     if (buf->base) free(buf->base);
@@ -227,7 +231,7 @@ static void _on_new_tunnel_conn(uv_stream_t *server, int status) {
     if (uv_accept(server, (uv_stream_t *)client) == 0) {
         uv_read_start((uv_stream_t *)client, _on_tunnel_alloc, _on_tunnel_read);
     } else {
-        uv_close((uv_handle_t *)client, (uv_close_cb)free);
+        uv_close((uv_handle_t *)client, free_uv_handle);
     }
 }
 
