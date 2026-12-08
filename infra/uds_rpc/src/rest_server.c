@@ -35,9 +35,12 @@ static char *handle_apps_secret_set(service_t *svc, const char *body);
 
 static char *handle_contracts_get(service_t *svc) {
     const char *path = service_get_contract_path(svc);
-    if (!path || access(path, F_OK) != 0) return strdup("{\"error\":\"not_found\"}");
+    if (!path) return strdup("{\"error\":\"not_found\"}");
     FILE *f = fopen(path, "r");
-    if (!f) return strdup("{\"error\":\"read_failed\"}");
+    if (!f) {
+        return strdup(errno == ENOENT ? "{\"error\":\"not_found\"}"
+                                      : "{\"error\":\"read_failed\"}");
+    }
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     if (len < 0) { fclose(f); return strdup("{\"error\":\"read_failed\"}"); }

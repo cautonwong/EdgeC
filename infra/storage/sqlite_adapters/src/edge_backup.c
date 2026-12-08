@@ -298,13 +298,11 @@ int edge_backup_restore(const char *bundle_path, const char *db_path, char *reas
         return fail(reason, reason_size, "database extract failed");
     }
     bool moved_old = false;
-    if (access(db_path, F_OK) == 0) {
-        unlink(previous);
-        if (rename(db_path, previous) != 0) {
-            unlink(tmp);
-            return fail(reason, reason_size, "cannot move the current database aside");
-        }
+    if (rename(db_path, previous) == 0) {
         moved_old = true;
+    } else if (errno != ENOENT) {
+        unlink(tmp);
+        return fail(reason, reason_size, "cannot move the current database aside");
     }
     if (rename(tmp, db_path) != 0) {
         unlink(tmp);

@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /**
  * @file edge_app_mgr.c
  * @brief EdgeOS WASM 应用管理器实现
@@ -12,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <linux/fs.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -506,8 +508,8 @@ static int _read_pending_version(const char *pending, char *out, size_t cap) {
 static bool _restore_package(const char *wasm_path) {
     char prev[264];
     snprintf(prev, sizeof(prev), "%s.prev", wasm_path);
-    if (access(prev, F_OK) != 0) return true;
-    return rename(prev, wasm_path) == 0;
+    if (rename(prev, wasm_path) == 0) return true;
+    return errno == ENOENT;
 }
 
 /* Atomically replace target with wasm_data, keeping the old file at prev_path.
@@ -531,7 +533,10 @@ static int _swap_package(const char *target, const char *new_path, const char *p
     }
     if (rename(new_path, target) != 0) {
         unlink(new_path);
-        if (moved_old && access(target, F_OK) != 0) rename(prev_path, target);
+        if (moved_old) {
+            /* Put the old package back only if no target appeared meanwhile. */
+            (void)renameat2(AT_FDCWD, prev_path, AT_FDCWD, target, RENAME_NOREPLACE);
+        }
         _set_reason(reason, reason_cap, "package swap failed");
         return -1;
     }
@@ -1426,13 +1431,15 @@ int edge_app_mgr_recover_packages(edge_app_mgr_t *mgr, const edge_authz_store_t 
         char side[264];
         snprintf(side, sizeof(side), "%s.new", apps[i].wasm_path);
         unlink(side);
-        if (access(apps[i].wasm_path, F_OK) == 0) continue;
         if (pending_committed) {
-            app_log(mgr, 4, "AppMgr: committed upgrade has no package at %s", apps[i].wasm_path);
+            if (access(apps[i].wasm_path, F_OK) != 0) {
+                app_log(mgr, 4, "AppMgr: committed upgrade has no package at %s",
+                        apps[i].wasm_path);
+            }
             continue;
         }
         snprintf(side, sizeof(side), "%s.prev", apps[i].wasm_path);
-        if (access(side, F_OK) == 0 && rename(side, apps[i].wasm_path) == 0) {
+        if (renameat2(AT_FDCWD, side, AT_FDCWD, apps[i].wasm_path, RENAME_NOREPLACE) == 0) {
             app_log(mgr, 2, "AppMgr: recovered package %s after an interrupted upgrade",
                     apps[i].wasm_path);
             recovered++;
