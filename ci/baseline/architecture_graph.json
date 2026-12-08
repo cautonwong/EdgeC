@@ -3946,12 +3946,6 @@
     },
     {
       "kind": "include-ambiguous",
-      "file": "components/data_plane/stream_ring/src/stage_ecg_anomaly.c",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
-      "kind": "include-ambiguous",
       "file": "components/data_plane/stream_ring/src/stage_ekf_soc.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
@@ -4151,12 +4145,6 @@
     {
       "kind": "include-ambiguous",
       "file": "tests/test_dcu_runtime_health.c",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
-      "kind": "include-ambiguous",
-      "file": "tests/test_ecg_anomaly.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
