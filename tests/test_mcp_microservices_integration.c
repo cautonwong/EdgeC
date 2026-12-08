@@ -48,8 +48,8 @@ static void test_mcp_microservices_registration_and_aggregation(void **state) {
     /* IEMS 储能工具 */
     assert_non_null(strstr(resp, "iems_optimize_tou_schedule"));
 
-    /* SmartBox 配电工具 */
-    assert_non_null(strstr(resp, "smartbox_eval_transformer_life"));
+    /* 配网变压器工具 */
+    assert_non_null(strstr(resp, "transformer_eval_thermal_life"));
     assert_non_null(strstr(resp, "security_simulate_interlock"));
 
     /* DCU 采集工具 */
@@ -58,7 +58,7 @@ static void test_mcp_microservices_registration_and_aggregation(void **state) {
 
     assert_null(strstr(resp, "ess_emergency_stop"));
     assert_null(strstr(resp, "iems_get_battery_status"));
-    assert_null(strstr(resp, "smartbox_get_topology"));
+    assert_null(strstr(resp, "legacy_get_topology"));
 
     free(resp);
     mcp_bus_hub_destroy(hub);
@@ -91,11 +91,11 @@ static void test_mcp_microservices_cascade_execution(void **state) {
     assert_non_null(hub);
     assert_int_equal(edge_mcp_register_all_microservices(hub, NULL), 0);
 
-    /* 1. 调用 SmartBox 变压器热点寿命评估 */
+    /* 1. 调用变压器热点寿命评估 */
     char *resp1 = edge_mcp_dispatch_json(
         mcp_bus_get_dispatcher(hub),
         "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"tools/call\",\"params\":{"
-        "\"name\":\"smartbox_eval_transformer_life\","
+        "\"name\":\"transformer_eval_thermal_life\","
         "\"arguments\":{\"load_ratio\":1.15,\"ambient_temp_c\":35.0,\"current_top_oil_c\":78.0}}}");
     assert_non_null(resp1);
     assert_non_null(strstr(resp1, "hotspot_temp_c"));
@@ -207,14 +207,14 @@ static void test_mcp_microservices_dynamic_unmount(void **state) {
     int ret = mcp_bus_unregister_provider(hub, "dcu_service");
     assert_int_equal(ret, 0);
 
-    /* 查询 tools/list：DCU 工具已自动下架，IEMS 和 SmartBox 依然正常 */
+    /* 查询 tools/list：DCU 工具已自动下架，IEMS 和变压器工具依然正常 */
     char *resp = edge_mcp_dispatch_json(
         mcp_bus_get_dispatcher(hub), "{\"jsonrpc\":\"2.0\",\"id\":301,\"method\":\"tools/list\"}");
     assert_non_null(resp);
     assert_null(strstr(resp, "dcu_analyze_power_quality"));
     assert_null(strstr(resp, "tag_batch_read_scaled"));
     assert_non_null(strstr(resp, "iems_optimize_tou_schedule"));
-    assert_non_null(strstr(resp, "smartbox_eval_transformer_life"));
+    assert_non_null(strstr(resp, "transformer_eval_thermal_life"));
     free(resp);
 
     /* 再次调用 DCU 工具应返回 METHOD_NOT_FOUND (-32601) */

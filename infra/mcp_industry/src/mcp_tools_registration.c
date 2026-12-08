@@ -14,10 +14,10 @@ static const edge_mcp_tool_def_t g_industry_tools[] = {
         .handler = handle_dcu_analyze_power_quality
     },
     {
-        .name = "smartbox_eval_transformer_life",
+        .name = "transformer_eval_thermal_life",
         .description = "Evaluates distribution transformer winding hot-spot temperature rise, insulation aging acceleration factor (FAA), and estimated remaining operational lifespan based on IEEE C57.91",
         .input_schema_json = "{\"type\":\"object\",\"properties\":{\"load_ratio\":{\"type\":\"number\"},\"ambient_temp_c\":{\"type\":\"number\"},\"current_top_oil_c\":{\"type\":\"number\"}},\"required\":[\"load_ratio\",\"ambient_temp_c\",\"current_top_oil_c\"]}",
-        .handler = handle_smartbox_eval_transformer_life
+        .handler = handle_transformer_eval_thermal_life
     },
     {
         .name = "iems_optimize_tou_schedule",

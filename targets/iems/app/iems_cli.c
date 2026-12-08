@@ -41,7 +41,7 @@ static void print_usage(const char *prog) {
         "\"phase_c_v\": 205.0}'\n",
         prog);
     printf(
-        "  %s mcp call smartbox_eval_transformer_life '{\"load_ratio\": 1.15, \"ambient_temp_c\": "
+        "  %s mcp call transformer_eval_thermal_life '{\"load_ratio\": 1.15, \"ambient_temp_c\": "
         "35.0, \"current_top_oil_c\": 78.0}'\n",
         prog);
     printf(

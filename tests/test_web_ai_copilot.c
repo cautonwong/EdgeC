@@ -56,7 +56,7 @@ static void test_ai_provider_service_structure(void **state) {
     assert_null(strstr(content, "datahub_get_tag_meta"));
     assert_non_null(strstr(content, "datahub_scan_abnormal"));
     assert_non_null(strstr(content, "dcu_analyze_power_quality"));
-    assert_non_null(strstr(content, "smartbox_eval_transformer_life"));
+    assert_non_null(strstr(content, "transformer_eval_thermal_life"));
     assert_non_null(strstr(content, "iems_optimize_tou_schedule"));
     assert_non_null(strstr(content, "security_simulate_interlock"));
 
@@ -69,7 +69,7 @@ static void test_ai_provider_service_structure(void **state) {
     // Removed demo tools must not reappear.
     assert_null(strstr(content, "ess_emergency_stop"));
     assert_null(strstr(content, "iems_get_battery_status"));
-    assert_null(strstr(content, "smartbox_get_topology"));
+    assert_null(strstr(content, "transformer_get_topology"));
     assert_null(strstr(content, "io_list_channels"));
     assert_null(strstr(content, "pipeline_get_dag_status"));
     assert_null(strstr(content, "dds_list_discovered_nodes"));

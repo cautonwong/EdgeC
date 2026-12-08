@@ -2,7 +2,7 @@
  * @file edge_composition_root.h
  * @brief EdgeOS Single Composition Root & Dependency Injection Framework (AEP-751 / AEP-752 / Issue #336 & #340)
  *
- * Provides a standardized Composition Root for EdgeOS products (DCU, IEMS, SmartBox),
+ * Provides a standardized Composition Root for EdgeOS products (DCU, IEMS),
  * ensuring that object instantiation, memory pooling, and port injection are centralized
  * in one place, eliminating global service locators and hidden singletons.
  *
@@ -36,7 +36,7 @@ extern "C" {
  * @brief Configuration for initializing the Composition Root Container
  */
 typedef struct {
-    const char *product_name;           /**< Product name (e.g. "IEMS", "DCU", "SmartBox") */
+    const char *product_name;           /**< Product name (e.g. "IEMS", "DCU") */
     bool enable_anti_corruption;        /**< Initialize Anti-Corruption Layer */
     /* DataHub specific options */
     uv_loop_t *loop;                    /**< Event loop for DataHub async/timers */

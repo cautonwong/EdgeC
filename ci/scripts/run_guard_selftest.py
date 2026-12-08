@@ -716,6 +716,23 @@ TEST_MATRIX = [
         "expect_bad": "dcu_698_init"
     },
     {
+        "guard_name": "check_product_symbol_isolation.py (embedded domain token)",
+        "script": os.path.join(SCRIPTS_DIR, "check_product_symbol_isolation.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_symbol_isolation"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_symbol_isolation_smartbox"),
+        "arg_flag": "--build",
+        "expect_bad": "handle_smartbox_eval_transformer_life"
+    },
+    {
+        "guard_name": "check_product_symbol_isolation.py (iems-cli product)",
+        "script": os.path.join(SCRIPTS_DIR, "check_product_symbol_isolation.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_symbol_isolation"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_symbol_isolation_iems_cli"),
+        "arg_flag": "--build",
+        "extra_args": ["--product", "iems-cli"],
+        "expect_bad": "stage_ecg_anomaly_create"
+    },
+    {
         "guard_name": "check_component_metadata.py",
         "script": os.path.join(SCRIPTS_DIR, "check_component_metadata.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_component_metadata"),
@@ -1112,6 +1129,22 @@ TEST_MATRIX = [
         "expect_bad": "文件不存在"
     },
     {
+        "guard_name": "check_doc_references.py (comment-only symbol)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_comment_symbol"),
+        "arg_flag": "--root",
+        "expect_bad": "符号不存在"
+    },
+    {
+        "guard_name": "check_doc_references.py (missing products path)",
+        "script": os.path.join(SCRIPTS_DIR, "check_doc_references.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_doc_references"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_doc_references_products"),
+        "arg_flag": "--root",
+        "expect_bad": "文件不存在"
+    },
+    {
         "guard_name": "check_no_edge_io_tombstones.py",
         "script": os.path.join(SCRIPTS_DIR, "check_no_edge_io_tombstones.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_edge_io_tombstones"),
@@ -1366,6 +1399,30 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_no_removed_products"),
         "arg_flag": "--root",
         "expect_bad": "REMOVED_PRODUCT_REINTRODUCED"
+    },
+    {
+        "guard_name": "check_no_removed_products.py (products/ tree)",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_removed_products.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_no_removed_products"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_no_removed_products_tree"),
+        "arg_flag": "--root",
+        "expect_bad": "products/smart_box|path reintroduced"
+    },
+    {
+        "guard_name": "check_no_removed_products.py (targets/ tree)",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_removed_products.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_no_removed_products"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_no_removed_products_targets"),
+        "arg_flag": "--root",
+        "expect_bad": "targets/smart_box|path reintroduced"
+    },
+    {
+        "guard_name": "check_no_removed_products.py (lockfile)",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_removed_products.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_no_removed_products"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_no_removed_products_lock"),
+        "arg_flag": "--root",
+        "expect_bad": "web/package-lock.json:"
     },
     {
         "guard_name": "check_management_plane.py (C TCP listener)",
@@ -2008,7 +2065,8 @@ def main():
 
         # 1. Test Good Case (Must Pass)
         total_tests += 1
-        good_cmd = [sys.executable, script, arg_flag, item["good_target"]]
+        good_cmd = [sys.executable, script, arg_flag, item["good_target"],
+                    *item.get("extra_args", [])]
         rc, out, err = run_cmd(good_cmd)
         if rc == 0:
             print(f"  ✅ [PASS] {guard_name} (Positive Assertion / Good Fixture passed as expected)")
@@ -2021,7 +2079,8 @@ def main():
         # 2. Test Bad Case (Must Reject / Refutation)
         if item["bad_target"]:
             total_tests += 1
-            bad_cmd = [sys.executable, script, arg_flag, item["bad_target"]]
+            bad_cmd = [sys.executable, script, arg_flag, item["bad_target"],
+                       *item.get("extra_args", [])]
             rc_bad, out_bad, err_bad = run_cmd(bad_cmd)
             if rc_bad != 0:
                 expected = item.get("expect_bad")
@@ -2553,13 +2612,21 @@ def main():
     print("=" * 80)
     coverage_script = os.path.join(SCRIPTS_DIR, "check_coverage.py")
     coverage_baseline = os.path.join(FIXTURES_DIR, "coverage_floor.txt")
-    for label, hit, total, expect_rc in (("good", 9, 10, 0), ("bad", 5, 10, 1)):
+    for label, sources, expect_rc in (
+        ("good", [(os.path.join(REPO_ROOT, "ci", "coverage_fixture", "a.c"), 9, 10)], 0),
+        ("bad", [(os.path.join(REPO_ROOT, "ci", "coverage_fixture", "a.c"), 5, 10)], 1),
+        ("tests-excluded", [
+            (os.path.join(REPO_ROOT, "tests", "fake_test.c"), 10, 10),
+            (os.path.join(REPO_ROOT, "foundation", "src", "real.c"), 0, 10),
+        ], 1),
+    ):
         fd, info_path = tempfile.mkstemp(suffix=".info")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(f"SF:{os.path.join(REPO_ROOT, 'ci', 'coverage_fixture', 'a.c')}\n")
-            for i in range(total):
-                f.write(f"DA:{i + 1},{1 if i < hit else 0}\n")
-            f.write("end_of_record\n")
+            for path, hit, total in sources:
+                f.write(f"SF:{path}\n")
+                for i in range(total):
+                    f.write(f"DA:{i + 1},{1 if i < hit else 0}\n")
+                f.write("end_of_record\n")
         total_tests += 1
         rc, out, err = run_cmd([
             sys.executable, coverage_script, "--info", info_path,

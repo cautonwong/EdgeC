@@ -109,7 +109,7 @@ export const INDUSTRIAL_MCP_TOOLS: McpToolDefinition[] = [
     parameters: { type: 'object', properties: { phase_a_v: { type: 'number' }, phase_b_v: { type: 'number' }, phase_c_v: { type: 'number' }, current_thd: { type: 'number' } }, required: ['phase_a_v', 'phase_b_v', 'phase_c_v'] },
   },
   {
-    name: 'smartbox_eval_transformer_life',
+    name: 'transformer_eval_thermal_life',
     domain: 'Transformer',
     description: 'Evaluate transformer hot-spot temperature, insulation aging factor and remaining lifespan.',
     parameters: { type: 'object', properties: { load_ratio: { type: 'number' }, ambient_temp_c: { type: 'number' }, current_top_oil_c: { type: 'number' } }, required: ['load_ratio', 'ambient_temp_c', 'current_top_oil_c'] },
@@ -257,7 +257,7 @@ class AIProviderService {
     if (known && known.domain) return known.domain;
     if (name.startsWith('datahub_')) return 'DataHub';
     if (name.startsWith('dcu_')) return 'Power Quality';
-    if (name.startsWith('smartbox_')) return 'Transformer';
+    if (name.startsWith('transformer_')) return 'Transformer';
     if (name.startsWith('iems_')) return 'Energy';
     if (name.startsWith('security_')) return 'Safety';
     return 'MCP';
@@ -484,7 +484,7 @@ class AIProviderService {
     if (wantsTransformer) {
       if (hasNumber(extra.load_ratio) && hasNumber(extra.ambient_temp_c) && hasNumber(extra.current_top_oil_c)) {
         toolsToCall.push({
-          name: 'smartbox_eval_transformer_life',
+          name: 'transformer_eval_thermal_life',
           args: { load_ratio: extra.load_ratio, ambient_temp_c: extra.ambient_temp_c, current_top_oil_c: extra.current_top_oil_c },
         });
       } else if (!wantsTagRead) {

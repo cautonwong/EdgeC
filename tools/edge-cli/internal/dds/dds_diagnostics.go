@@ -71,7 +71,7 @@ func GetSampleParticipants() []ParticipantInfo {
 		},
 		{
 			ID:            4,
-			Name:          "SmartBox_Bay_Monitor",
+			Name:          "Grid_Bay_Monitor",
 			Partition:     "Bay/Substation",
 			IsOnline:      true,
 			LastHeartbeat: "300ms ago",

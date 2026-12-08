@@ -694,7 +694,6 @@ pipeline_stage_t *stage_sensor_fusion_create_v2(const edge_stage_def_t *def, pip
 
 #if defined(CONFIG_EDGEC_ALGO_DSP)
 pipeline_stage_t *stage_notch_filter_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
-pipeline_stage_t *stage_ecg_anomaly_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 #endif
 
 #if defined(CONFIG_EDGEC_ALGO_AHRS)
@@ -723,7 +722,6 @@ static const edge_stage_factory_entry_t g_standard_stages[] = {
 #endif
 #if defined(CONFIG_EDGEC_ALGO_DSP)
     {"notch_filter", stage_notch_filter_create_v2},
-    {"ecg_anomaly", stage_ecg_anomaly_create_v2},
 #endif
 #if defined(CONFIG_EDGEC_ALGO_AHRS)
     {"ahrs_quaternion", stage_ahrs_quaternion_create_v2},

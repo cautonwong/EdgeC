@@ -27,7 +27,7 @@ static void test_multi_node_dynamic_discovery(void **state) {
     int rc = dds_topology_monitor_init(&mon, NULL, 2000);
     assert_int_equal(rc, 0);
 
-    // 并发注册 10 个分布式现场节点 (PCS, BMS, DCU, SmartBox)
+    // 并发注册 10 个分布式现场节点 (PCS, BMS, DCU, Gateway)
     for (uint32_t i = 1; i <= 10; i++) {
         char name[32];
         snprintf(name, sizeof(name), "EdgeNode_%u", i);

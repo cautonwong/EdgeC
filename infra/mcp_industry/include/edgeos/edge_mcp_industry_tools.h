@@ -5,7 +5,7 @@
  *
  * Exposes specialized industrial domain algorithms as standard MCP tools:
  * 1. DCU Power Quality & Phase Commutation (GB/T 15543, Harmonics up to 31st)
- * 2. SmartBox Transformer Thermal Hot-spot & Life Aging (IEEE C57.91 / IEC 60076-7)
+ * 2. Transformer Thermal Hot-spot & Life Aging (IEEE C57.91 / IEC 60076-7)
  * 3. IEMS Photovoltaic + ESS TOU Arbitrage Scheduler (24h Peak-Valley Arbitrage)
  * 4. Electrical Five-Anti Safety Interlocking Simulator (DL/T 687 Rules Engine)
  */
@@ -30,10 +30,10 @@ int handle_dcu_analyze_power_quality(edge_mcp_dispatcher_t *disp,
                                      size_t err_len);
 
 /**
- * @brief Handler for 'smartbox_eval_transformer_life'
+ * @brief Handler for 'transformer_eval_thermal_life'
  * Computes hot-spot temperature rise, aging factor FAA, and remaining lifespan.
  */
-int handle_smartbox_eval_transformer_life(edge_mcp_dispatcher_t *disp,
+int handle_transformer_eval_thermal_life(edge_mcp_dispatcher_t *disp,
                                          const cJSON *params,
                                          cJSON **out_result,
                                          char *err_msg,
@@ -85,9 +85,9 @@ struct mcp_bus_hub_s;
 int edge_mcp_register_iems_provider(struct mcp_bus_hub_s *hub, const edge_mcp_env_t *env);
 
 /**
- * @brief Register SmartBox transformer microservice provider into the shared MCP bus hub
+ * @brief Register transformer microservice provider into the shared MCP bus hub
  */
-int edge_mcp_register_smartbox_provider(struct mcp_bus_hub_s *hub, const edge_mcp_env_t *env);
+int edge_mcp_register_transformer_provider(struct mcp_bus_hub_s *hub, const edge_mcp_env_t *env);
 
 /**
  * @brief Register DCU metering microservice provider into the shared MCP bus hub
@@ -95,7 +95,7 @@ int edge_mcp_register_smartbox_provider(struct mcp_bus_hub_s *hub, const edge_mc
 int edge_mcp_register_dcu_provider(struct mcp_bus_hub_s *hub, const edge_mcp_env_t *env);
 
 /**
- * @brief Register all 3 microservices (iems, smartbox, dcu) into the shared MCP bus hub
+ * @brief Register all 3 microservices (iems, transformer, dcu) into the shared MCP bus hub
  */
 int edge_mcp_register_all_microservices(struct mcp_bus_hub_s *hub, const edge_mcp_env_t *env);
 
