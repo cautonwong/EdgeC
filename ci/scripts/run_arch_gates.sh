@@ -90,6 +90,7 @@ python3 ci/scripts/check_port_bindings.py --root .
 python3 ci/scripts/check_management_plane.py --root .
 python3 ci/scripts/check_plaintext_secrets.py --root .
 python3 ci/scripts/check_global_state_placement.py --root . --build "$BUILD_DIR"
+python3 ci/scripts/check_uds_bind_security.py --root .
 python3 ci/scripts/check_product_symbol_isolation.py --build "$BUILD_DIR"
 
 # check_binary_sizes.sh hardcodes <root>/build, so point it at the chosen build.

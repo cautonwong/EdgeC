@@ -13,6 +13,7 @@
 
 #include "edgeos/mcp_transport.h"
 #include "edgeos/edge_mcp_dispatcher.h"
+#include "edge_uds_security.h"
 
 #define MAX_UDS_CLIENTS 32
 #define UDS_RECV_BUF_SIZE 65536
@@ -188,6 +189,11 @@ static void on_new_connection(uv_stream_t *server, int status) {
     client->pipe->data = client;
 
     if (uv_accept(server, (uv_stream_t *)client->pipe) == 0) {
+        if (!edge_uds_peer_allowed((uv_stream_t *)client->pipe, geteuid(), NULL)) {
+            client->closing = true;
+            uv_close((uv_handle_t *)client->pipe, on_client_close);
+            return;
+        }
         uv_read_start((uv_stream_t *)client->pipe, uds_alloc_cb, uds_read_cb);
     } else {
         client->closing = true;
@@ -199,9 +205,7 @@ static int uds_start(mcp_transport_t *trans) {
     uds_server_priv_t *priv = (uds_server_priv_t *)trans->priv;
     if (priv->is_running) return 0;
 
-    /* Remove existing stale socket file if present before binding */
-    unlink(priv->socket_path);
-
+    /* Bind privately: no global umask, no window on the public path. */
     uv_pipe_t *pipe = (uv_pipe_t *)malloc(sizeof(uv_pipe_t));
     if (!pipe) return -1;
 
@@ -209,7 +213,7 @@ static int uds_start(mcp_transport_t *trans) {
     pipe->data = trans;
     priv->server_pipe = pipe;
 
-    int rc = uv_pipe_bind(pipe, priv->socket_path);
+    int rc = edge_uds_bind(pipe, priv->socket_path);
     if (rc != 0) {
         /* An initialized uv handle is closed, never free()d: uv_close owns
          * the memory until its callback releases it. */

@@ -9,6 +9,7 @@
 #include "driver_manager.h"
 #include "edge_api.h"
 #include "edge_log.h"
+#include "edge_uds_security.h"
 #include "iems_driver_adapter.h"
 #include "iems_north_listener.h"
 #include "io_executor.h"
@@ -40,7 +41,8 @@ static void _on_north_connect(uv_stream_t *server, int status) {
     uv_pipe_t *client = malloc(sizeof(uv_pipe_t));
     if (!client) return;
     uv_pipe_init(server->loop, client, 0);
-    if (uv_accept(server, (uv_stream_t *)client) == 0 && ctx && ctx->orch) {
+    if (uv_accept(server, (uv_stream_t *)client) == 0 && ctx && ctx->orch &&
+        edge_uds_peer_allowed((uv_stream_t *)client, geteuid(), NULL)) {
         if (ctx->active_io && !ctx->active_stale && _north_peer_closed(ctx->active_fd)) {
             io_handle_enable_read(ctx->active_io, false);
             ctx->active_stale = true;
@@ -122,9 +124,7 @@ void iems_north_listener_start(iems_north_listener_t *l, uv_loop_t *loop, datahu
 
         uv_pipe_t *srv = (uv_pipe_t *)malloc(sizeof(uv_pipe_t));
         uv_pipe_init(loop, srv, 0);
-        unlink(path);
-
-        int bind_rc = uv_pipe_bind(srv, path);
+        int bind_rc = edge_uds_bind(srv, path);
         int listen_rc = (bind_rc == 0) ? uv_listen((uv_stream_t *)srv, 128, _on_north_connect)
                                        : bind_rc;
         if (bind_rc == 0 && listen_rc == 0) {

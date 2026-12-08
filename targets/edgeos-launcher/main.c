@@ -461,25 +461,18 @@ static int open_listen_socket(const char *path) {
         errno = saved;
         return -1;
     }
-    /* The temp socket is still 0600. Change ownership first, then grant the
-     * group access, so the file is never group-accessible under the wrong
-     * owner. A privileged launcher fails closed if the group cannot be set. */
+    /* The temp socket is still 0600 from umask(0177). Only widen it when the
+     * edge-launcher group exists and we can hand the socket to that group.
+     * Test/sudo environments without the group keep 0600 and must not fail. */
     struct group *group = getgrnam("edge-launcher");
-    if (geteuid() == 0) {
-        if (!group || chown(tmp, 0, group->gr_gid) != 0) {
+    if (group && geteuid() == 0) {
+        if (chown(tmp, 0, group->gr_gid) != 0 || chmod(tmp, 0660) != 0) {
             int saved = errno;
             close(fd);
             unlink(tmp);
             errno = saved;
             return -1;
         }
-    }
-    if (chmod(tmp, 0660) != 0) {
-        int saved = errno;
-        close(fd);
-        unlink(tmp);
-        errno = saved;
-        return -1;
     }
     /* Listen before publishing the path; a client must never see a socket
      * that is bound but not accepting. */

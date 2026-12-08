@@ -13,6 +13,7 @@ target_include_directories(edge_rest_api PUBLIC
     ${CMAKE_SOURCE_DIR}/components/edge_io/include
     ${CMAKE_SOURCE_DIR}/foundation/include
 )
+target_include_directories(edge_rest_api PRIVATE ${CMAKE_SOURCE_DIR}/infra/platform/include)
 
 target_link_libraries(edge_rest_api PUBLIC
     edge_core
@@ -20,4 +21,4 @@ target_link_libraries(edge_rest_api PUBLIC
     edge_api
     edge_log
 )
-target_link_libraries(edge_rest_api PRIVATE libuv::uv_a cjson)
+target_link_libraries(edge_rest_api PRIVATE libuv::uv_a cjson edge_linux_platform)

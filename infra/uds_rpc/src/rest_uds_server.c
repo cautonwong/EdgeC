@@ -20,6 +20,7 @@
 #include <uv.h>
 
 #include "edge_log.h"
+#include "edge_uds_security.h"
 #include "rest_internal.h"
 
 typedef struct uds_client_s {
@@ -488,13 +489,7 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
     uv_pipe_init(loop, &srv->handle, 0);
     srv->handle.data = srv;
 
-    unlink(srv->path);
-    /* bind() creates the socket inode with 0777 & ~umask. Set the mask first
-     * so the socket is never connectable by other users, not even briefly
-     * between bind and a post-bind chmod. */
-    mode_t old_umask = umask(0177);
-    int rc = uv_pipe_bind(&srv->handle, srv->path);
-    umask(old_umask);
+    int rc = edge_uds_bind(&srv->handle, srv->path);
     if (rc != 0) {
         LOG_WARN(LOG_CAT_CORE, "uds: bind %s failed: %s", srv->path, uv_strerror(rc));
         uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);

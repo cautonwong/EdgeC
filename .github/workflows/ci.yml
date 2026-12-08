@@ -218,6 +218,7 @@ jobs:
           python3 ci/scripts/check_management_plane.py --root .
           python3 ci/scripts/check_plaintext_secrets.py --root .
           python3 ci/scripts/check_global_state_placement.py --root . --build build
+          python3 ci/scripts/check_uds_bind_security.py --root .
           python3 ci/scripts/check_product_symbol_isolation.py --build build
           python3 ci/scripts/run_guard_selftest.py
           python3 ci/scripts/run_mutation_guards.py --build build
