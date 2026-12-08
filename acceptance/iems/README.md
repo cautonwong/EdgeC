@@ -27,10 +27,10 @@ EDGEC_BUILD_DIR=<构建目录> TESTPLATFORM=<test-platform> PYTHON=<venv>/bin/py
 | 任务 | 用例 | 验什么 |
 | --- | --- | --- |
 | `iems_acceptance` | `I_00_00_01_000001..4` | REST 健康检查、周期轮询、电压落到实时接口、北向镜像等于台架值 |
-| `iems_acceptance` | `I_00_00_03_000001..6` | MQTT 北向:节点身份、点位名、读数、下行执行、失败回执 |
+| `iems_acceptance` | `I_00_00_03_000001..6` | MQTT 北向:节点身份、点位名、读数、下行执行、失败回执;下行帧带 `id` 与 `IEMS_NORTH_DOWNLINK_TOKEN`(IEMS-ARCH-D52) |
 | `iems_acceptance` | `I_00_00_03_000007..8` | 北向 UDS 生命周期:5 次连接/断开后产品 fd 不涨(±1);第一路保持时第二路被拒且第一路仍能读镜像电压 |
 | `iems_acceptance`, `iems_control_route` | `I_00_00_04_000001` | 控制写按 poll_tasks/inventory 路由到 unit 3、不写 unit 1、无路由的写回 Modbus 异常 |
-| `iems_acceptance`(经 `tag:验收`), `iems_iec104` | `I_00_00_05_000001` | IEC104 北向端到端:STARTDT/STOPDT/TESTFR 逐字节 ACT→CON、第二路客户端被拒且第一路存活、断开后新主站接管、总召 ACT_CON→数据→ACT_TERM(IOA 16386 = 台架电压)、负 ACT_CON(QOI/CA)、命令 COT 47 且无南向写、畸形 APCI 不崩、自发上报 COT=3 |
+| `iems_acceptance`(经 `tag:验收`), `iems_iec104` | `I_00_00_05_000001` | IEC104 北向端到端:STARTDT/STOPDT/TESTFR 逐字节 ACT→CON、第二路接入独立 APCI 会话且第一路存活(W2-03 D7)、断开后新主站接管、总召 ACT_CON→数据→ACT_TERM(IOA 16386 = 台架电压)、负 ACT_CON(QOI/CA)、命令 COT 47 且无南向写、畸形 APCI 不崩、自发上报 COT=3 |
 | `iems_transport_uart` | `I_00_00_06_000001` | 真实 UART 形态:产品按 `/dev/pts/N` + `OMNIS_BUS_0_BAUD=9600` 打开总线,PTY 上周期轮询、REST 电压 = 231.7V、北向写 220.0V 变成南向 FC06 地址 0 值 2200,写完还原;应答按两段写,逼出主站的帧重组 |
 | `iems_transport_tcp` | `I_00_00_06_000002` | `tcp://127.0.0.1:<port>` 传输:同一组判据压在 TCP 流上,线上必须是 RTU 帧(不是 MBAP),应答同样拆两段写 |
 | `iems_transport_mbap` | `I_00_00_06_000003` | Modbus TCP 帧:`inventory.protocol=ModbusTCP`,台架只按 7 字节 MBAP 头收发(协议号 0、长度字段自洽),同一组采集/写判据;启动日志必须出现 `Bus 0 CONNECTED via TCP`。读值量纲与 RTU 共用同一张点表(`raw×scaler`),台架 2317 还原为 231.7V |
@@ -62,7 +62,7 @@ UDS 壳,直接收集会在错误的传输上断言。产品壳把本次传输档
 
 ## IEC104 北向的验收面
 
-产品在契约表 bus 11 上自己起 IEC104 TCP 从站(`cmd/iems/iems_app.c` 调
+产品在契约表 bus 11 上自己起 IEC104 TCP 从站(`targets/iems/app/iems_app.c` 调
 `iems_north_iec104_init`),端口由 `IEMS_IEC104_PORT` 给。产品壳
 `iems_product.py` 启动前挑一个空闲端口写进 `RUN_DIR/iec104_port.txt`,用例与
 产品读的是同一个值;写死 2404 在并行任务或残留进程下会撞端口。

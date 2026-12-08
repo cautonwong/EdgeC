@@ -7,8 +7,8 @@
 
 1. **链路层**:STARTDT / STOPDT / TESTFR 的 ACT → CON;STOPDT 之后 TESTFR 保活
    与 STARTDT 重激活都要逐字节对上。
-2. **单客户端**:第二路 TCP 连上后由对端关闭,第一路不受影响;第一路断开后新
-   客户端能接管(产品只在链路错误后才允许覆盖活动 io)。
+2. **多客户端**:第二路 TCP 接入独立 APCI 会话,第一路不受影响;第一路断开后新
+   客户端能接管(每路会话独立复位,关闭一路不清另一路)。
 3. **总召**:ACT_CON → 数据(IOA 16386 = 台架 231.7V)→ ACT_TERM。
    这条把「台架 → 南向采集 → datahub → IEC104 编码」整条链串起来。
 4. **否定面**:不支持的 QOI 回负 ACT_CON 且无数据/无 ACT_TERM;CA 不匹配回
@@ -23,7 +23,7 @@
 
 剩余缺口:
   - 正的 C_SC 路径还没有可验的控制点:产品控制点表只有哨兵行
-    (cmd/iems/iems_driver_adapter.c 的 s_iec104_controls),IOA 24577 必然回 47。
+    (targets/iems/app/iems_driver_adapter.c 的 s_iec104_controls),IOA 24577 必然回 47。
     表入库后这条用例要把"拒绝"改成"回 COT 7 + 南向写落到唯一从站"。
   - 平台门禁拿不到设备级结论:test-platform 没有 IEC104 驱动且只读,自定义
     客户端也不产生平台设备证据。任务按 smoke 跑,失败会单列但不算设备准入。
@@ -132,15 +132,20 @@ def _connect_iec104_takeover(timeout: float = 10.0):
 
 
 def _wait_product_line(evidence, needle: str, timeout: float = 3.0) -> bool:
-    """产品 stdout 由任务执行器落到证据目录的 product.out(行缓冲,写完即见)。"""
-    path = evidence.directory / "product.out"
+    """产品输出由任务执行器落到证据目录的 product.out / product.err。
+
+    zlog 的默认配置写 stdout，但 acceptance 的产品壳未注入 EDGEC_LOG_CONF 时
+    zlog 会回落到 stderr；只读 product.out 会把真实告警判成“没打日志”。
+    """
+    paths = [evidence.directory / "product.out", evidence.directory / "product.err"]
     deadline = time.time() + timeout
     while time.time() < deadline:
-        try:
-            if needle in path.read_text(encoding="utf-8", errors="ignore"):
-                return True
-        except FileNotFoundError:
-            pass
+        for path in paths:
+            try:
+                if needle in path.read_text(encoding="utf-8", errors="ignore"):
+                    return True
+            except FileNotFoundError:
+                pass
         time.sleep(0.1)
     return False
 
@@ -232,23 +237,25 @@ def test_iec104_northbound_end_to_end(evidence_session):
             f"STOPDT 后 STARTDT ACT 的应答是 {frame.raw.hex()},期望 {STARTDT_CON.hex()}"
         )
 
-        # ---- 1c. 单客户端：第二路被对端关闭，第一路仍答 TESTFR ----
+        # ---- 1c. 多客户端：第二路接入独立 APCI 会话，第一路不受影响 ----
         second = _connect_iec104()
         try:
-            assert second.wait_peer_close(timeout=5.0), (
-                "第二路客户端没有被对端关闭 —— 单客户端模式会覆盖第一路的 io,"
-                "两路主站的应答会互相接走"
+            second.send_u(STARTDT_ACT)
+            second_frame = second.recv_frame(timeout=5.0)
+            assert second_frame.kind == "U" and second_frame.raw == STARTDT_CON, (
+                f"第二路 STARTDT ACT 的应答是 {second_frame.raw.hex()},"
+                f"期望 {STARTDT_CON.hex()} —— 多客户端模式必须为第二路建立独立会话"
             )
-            assert _wait_product_line(evidence_session, "第二路客户端被拒绝"), (
-                "第二路被拒时产品没有打 WARN(product.out 里找不到 "
-                "'第二路客户端被拒绝')"
+            assert _wait_product_line(evidence_session, "client attached to isolated session"), (
+                "第二路接入时产品没有记录独立会话(product.out/err 里找不到 "
+                "'client attached to isolated session')"
             )
         finally:
             second.close()
         client.send_u(TESTFR_ACT)
         frame = client.recv_frame(timeout=5.0)
         assert frame.kind == "U" and frame.raw == TESTFR_CON, (
-            f"第二路被拒后第一路 TESTFR 失效: {frame.raw.hex()}"
+            f"第二路接入后第一路 TESTFR 失效: {frame.raw.hex()}"
         )
 
         # ---- 2. 总召 QOI=20：ACT_CON → 数据 → ACT_TERM ----
