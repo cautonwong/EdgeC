@@ -5,8 +5,9 @@
  * @file config_load.h
  * @brief The IEMS target's single runtime configuration loader.
  *
- * Every environment read of this target happens inside iems_target_config_load();
- * the rest of the target and all injected infra ask iems_config_get().
+ * Every environment read of this target goes through iems_config_get(). It
+ * reads the process environment directly, so no fixed-size snapshot can drop
+ * variables when the environment is large.
  */
 
 #include <stddef.h>

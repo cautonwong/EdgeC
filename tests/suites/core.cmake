@@ -581,13 +581,6 @@ foreach(t
     endif()
 endforeach()
 
-if(ENABLE_TSAN AND TARGET test_dcu_mutex_marathon)
-    # 同上的 SQLite 内部锁序；只给 storage 多线程用例挂抑制文件。
-    set_tests_properties(test_dcu_mutex_marathon PROPERTIES ENVIRONMENT
-        "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
-endif()
-
-
 add_edge_test(test_iec_cp56time test_iec_cp56time.c)
 
 # Pure domain contexts: link only the domain library (no infra/uv/sqlite).

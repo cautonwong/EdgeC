@@ -416,6 +416,11 @@ target_compile_definitions(test_iems_config_loader PRIVATE
     IEMS_CONFIG_SCHEMA_TOOL="${CMAKE_SOURCE_DIR}/tools/migration/config_schema.py")
 target_link_libraries(test_iems_config_loader PRIVATE iems_app_lib SQLite::SQLite3)
 
+# Guard: iems_config_get must read past the old 128-entry env snapshot cap.
+add_edge_test(test_iems_config_env_limit test_iems_config_env_limit.c)
+target_include_directories(test_iems_config_env_limit PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_config_env_limit PRIVATE iems_app_lib)
+
 
 # P2-02a 转换后的 ems/lc 设置：golden 字段、三值 source、无半加载、app getter
 add_edge_test(test_iems_pcs_settings test_iems_pcs_settings.c)
