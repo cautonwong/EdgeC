@@ -265,7 +265,7 @@ static int header_value(const char *headers, const char *name, char *out, size_t
         size_t len = eol ? (size_t)(eol - line) : strlen(line);
         if (len > name_len && strncasecmp(line, name, name_len) == 0 && line[name_len] == ':') {
             const char *value = line + name_len + 1;
-            while (*value == ' ' || *value == '\t') value++;
+            value += strspn(value, " \t");
             size_t value_len = (size_t)(line + len - value);
             while (value_len > 0 && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t')) {
                 value_len--;

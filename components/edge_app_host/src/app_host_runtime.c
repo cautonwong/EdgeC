@@ -546,14 +546,15 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     spec.fd_count = 1;
 
     const char *args[8];
+    /* Keep the formatted numbers alive until the launcher spawn returns. */
+    char heap_text[16];
+    char stack_text[16];
     if (profile == APP_EXECUTION_PROFILE_SIDECAR) {
         /* The launcher execs the signed package payload; only the fd travels. */
         args[0] = "--fd";
         args[1] = "3";
         spec.argv_count = 2;
     } else {
-        char heap_text[16];
-        char stack_text[16];
         snprintf(heap_text, sizeof(heap_text), "%u", heap_kb ? heap_kb : 64);
         snprintf(stack_text, sizeof(stack_text), "%u", stack_kb ? stack_kb : 64);
         args[0] = "--fd";
