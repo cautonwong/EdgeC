@@ -460,7 +460,8 @@ target_link_libraries(test_dds_cli_diagnostics PRIVATE
     cmocka::cmocka
     pthread dl rt m
 )
-add_test(NAME test_dds_cli_diagnostics COMMAND test_dds_cli_diagnostics)
+add_test(NAME test_dds_cli_diagnostics COMMAND test_dds_cli_diagnostics
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
 # AEP-720 确定性任务调度死线监控与熔断器单测
@@ -551,7 +552,8 @@ add_test(NAME test_soak_memory_convergence COMMAND test_soak_memory_convergence)
 add_executable(test_sdk_conformance test_sdk_conformance.c "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c")
 target_include_directories(test_sdk_conformance PRIVATE "${CMAKE_SOURCE_DIR}/sdk/c")
 target_link_libraries(test_sdk_conformance PRIVATE cjson pthread edge_common_interface)
-add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance)
+add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME test_sdk_generated
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_sdk.py
                  --root ${CMAKE_SOURCE_DIR} --check)

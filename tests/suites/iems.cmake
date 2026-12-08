@@ -615,7 +615,8 @@ target_link_libraries(test_cli_migrate PRIVATE -Wl,--start-group
     edge_common_interface
     cmocka::cmocka
     pthread dl rt m)
-add_test(NAME test_cli_migrate COMMAND test_cli_migrate)
+add_test(NAME test_cli_migrate COMMAND test_cli_migrate
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
 # AEP-406 二开工程师手册物理一致性自动化测试
@@ -631,7 +632,8 @@ target_link_libraries(test_developer_manuals PRIVATE -Wl,--start-group
     edge_common_interface
     cmocka::cmocka
     pthread dl rt m)
-add_test(NAME test_developer_manuals COMMAND test_developer_manuals)
+add_test(NAME test_developer_manuals COMMAND test_developer_manuals
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
 # ARCH-DEEP-01 DataHub 细粒度事件订阅与过滤分发引擎测试与基准
