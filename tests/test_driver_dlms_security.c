@@ -82,6 +82,7 @@ static net_buf_t *make_aarq(void) {
 static net_buf_t *make_get(void) {
     dlms_cosem_ctx_t cctx;
     dlms_cosem_reset(&cctx);
+    cctx.state = COSEM_STATE_ASSOCIATED;
     net_buf_t *apdu = net_buf_alloc(g_pool, 0);
     assert_non_null(apdu);
     assert_int_equal(dlms_cosem_build_get_request(&cctx, 1, "1.1.1.1.1.1", 2, NULL, apdu), 0);
@@ -128,6 +129,7 @@ static void test_driver_dlms_security_flow(void **state) {
     net_buf_unref(secure_get);
 
     dlms_hdlc_manager_t rh;
+    memset(&rh, 0, sizeof(rh));
     dlms_hdlc_reset(&rh);
     rh.client_addr = 0x01;
     rh.server_addr = 0x03;
@@ -153,6 +155,7 @@ static void test_driver_dlms_security_flow(void **state) {
 
     /* A forged high counter must not poison the next valid frame. */
     net_buf_t *forged = encrypt_get(0xFFFFFFFFu);
+    forged->b.data[forged->b.len - 1] ^= 0xFF;
     wire = frame(forged);
     out = net_buf_alloc(g_pool, 0);
     assert_int_equal(feed(g_ctx, wire, out, &consumed), -1);

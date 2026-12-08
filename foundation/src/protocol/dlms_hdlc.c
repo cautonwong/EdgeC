@@ -173,7 +173,9 @@ int dlms_hdlc_depacketize(dlms_hdlc_manager_t *mgr, struct net_buf_simple *in, n
     uint16_t hcs_rx = (uint16_t)(f[h_l] | (f[h_l + 1] << 8));
     if (edge_crc16_ccitt(f, (size_t)h_l) != hcs_rx) return -2;
 
-    size_t p_len = (size_t)f_len - (size_t)h_l - 4;
+    /* frame_len counts format+addr+ctrl+HCS+payload; payload starts after
+     * h_l + HCS (2 bytes), and frame_len excludes the trailing FCS/flags. */
+    size_t p_len = (size_t)f_len - (size_t)h_l - 2;
     if (p_len > 0) {
         if (!mgr->reassembly_buf) mgr->reassembly_buf = net_buf_alloc(pool, 0);
         if (!mgr->reassembly_buf) return -1;
