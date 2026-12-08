@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Check declared component RAM budgets against built archives."""
+"""Check declared component RAM budgets against built archives.
+
+--selftest replays synthetic nm output; it needs no build and proves both that
+coverage instrumentation is excluded and that real writable symbols are still
+counted.
+"""
 
 import argparse
 import glob
@@ -42,14 +47,11 @@ def component_target(component_dir):
 COMPOSITION_STATE_MEMBER = "process_state.c.o"
 
 
-def archive_sizes(archive):
+def archive_sizes_from_nm(output):
     # Sum writable data and bss symbols, not the coverage instrumentation that
     # -DCOVERAGE=ON injects into every translation unit. size(1) only reports
     # section totals, so a coverage build would charge __gcov* counters to the
     # component's RAM budget.
-    output = subprocess.check_output(
-        ["nm", "-S", "-A", "--defined-only", archive], text=True
-    )
     total = 0
     for line in output.splitlines():
         parts = line.split()
@@ -71,6 +73,29 @@ def archive_sizes(archive):
     return total
 
 
+def archive_sizes(archive):
+    output = subprocess.check_output(
+        ["nm", "-S", "-A", "--defined-only", archive], text=True
+    )
+    return archive_sizes_from_nm(output)
+
+
+def selftest():
+    synthetic = "\n".join([
+        "libfake.a:fake.c.o:0000000000000000 0000000000000100 B __gcov0.fake",
+        "libfake.a:fake.c.o:0000000000000100 0000000000001000 D __gcov.fake",
+        "libfake.a:process_state.c.o:0000000000001100 0000000000002000 B state",
+        "libfake.a:fake.c.o:0000000000003100 0000000000000040 R constant",
+        "libfake.a:fake.c.o:0000000000003140 0000000000000800 D live_data",
+    ])
+    got = archive_sizes_from_nm(synthetic)
+    if got != 0x800:
+        print(f"❌ [COMPONENT_BUDGET] selftest expected 2048 bytes, got {got}")
+        return 1
+    print("✅ [COMPONENT_BUDGET] selftest passed.")
+    return 0
+
+
 def components(root):
     metas = []
     for layer in COMPONENT_LAYERS:
@@ -86,7 +111,10 @@ def main():
     parser = argparse.ArgumentParser(description="Check component RAM budgets.")
     parser.add_argument("--root", default=".", help="repository root")
     parser.add_argument("--build", default="build", help="build directory")
+    parser.add_argument("--selftest", action="store_true")
     args = parser.parse_args()
+    if args.selftest:
+        return selftest()
     root = os.path.abspath(args.root)
     build = os.path.abspath(args.build)
     problems = []
