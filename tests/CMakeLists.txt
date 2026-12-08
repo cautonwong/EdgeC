@@ -73,8 +73,7 @@ macro(add_edge_test TEST_NAME)
         ${CMAKE_SOURCE_DIR}/components/edge_core/src
         ${CMAKE_SOURCE_DIR}/components/edge_io/src
         ${CMAKE_SOURCE_DIR}/tests/support)
-    add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME}
-             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 180)
     # W1-03: every C test process can assemble an iems app, which now binds the
     # local management UDS. Give each test its own writable path; a production
