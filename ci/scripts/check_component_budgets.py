@@ -43,22 +43,31 @@ COMPOSITION_STATE_MEMBER = "process_state.c.o"
 
 
 def archive_sizes(archive):
-    output = subprocess.check_output(["size", "-t", archive], text=True)
+    # Sum writable data and bss symbols, not the coverage instrumentation that
+    # -DCOVERAGE=ON injects into every translation unit. size(1) only reports
+    # section totals, so a coverage build would charge __gcov* counters to the
+    # component's RAM budget.
+    output = subprocess.check_output(
+        ["nm", "-S", "-A", "--defined-only", archive], text=True
+    )
     total = 0
-    seen_member = False
-    for line in output.splitlines()[1:]:
+    for line in output.splitlines():
         parts = line.split()
-        if not parts:
+        if len(parts) < 4:
             continue
-        if "(TOTALS)" in line:
-            break
-        if len(parts) >= 6 and parts[0].isdigit():
-            seen_member = True
-            if COMPOSITION_STATE_MEMBER in line:
-                continue
-            total += int(parts[1]) + int(parts[2])
-    if not seen_member:
-        raise RuntimeError(f"size output has no members for {archive}")
+        member = parts[0].split(":")[-2]
+        if member.endswith(COMPOSITION_STATE_MEMBER):
+            continue
+        try:
+            size = int(parts[1], 16)
+        except ValueError:
+            continue
+        kind = parts[2]
+        name = parts[3]
+        if "gcov" in name:
+            continue
+        if kind in ("B", "b", "D", "d", "C"):
+            total += size
     return total
 
 
