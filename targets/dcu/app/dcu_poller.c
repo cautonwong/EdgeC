@@ -235,6 +235,10 @@ static void _task_reopen(dcu_poller_t* poller, int t, const dcu_inventory_t* inv
     m->success_meters = 0;
     m->sent_packets = 0;
     m->recv_packets = 0;
+    /* Reads submitted by the old execution are invalidated here. Their
+     * callbacks are ignored by the exec_gen check in _on_read_done, so the
+     * new execution must not inherit their outstanding count. */
+    m->outstanding = 0;
     m->exec_gen = ++poller->exec_seq;
     m->start_epoch_s = _wall_now_s();
     m->end_epoch_s = 0;
@@ -595,6 +599,10 @@ static void _on_read_done(void* ud, int status, double value) {
     for (int t = 0; t < poller->task_count; t++) {
         dcu_task_monitor_t* m = &poller->tasks[t].monitor;
         if (!(r->task_mask & (1u << t)) || m->status != DCU_EXEC_ACTIVE) continue;
+        /* The read was submitted before this task's execution was reopened:
+         * it belongs to the old generation and must not decrement the new
+         * execution's in-flight count (reopen already reset it). */
+        if (m->exec_gen > r->exec_seq) continue;
         if (m->outstanding > 0) m->outstanding--;
     }
     /* 完成判据由 pump 的 finish_visit / 步末统一评估：不能在还有 pending 项时结算。 */
