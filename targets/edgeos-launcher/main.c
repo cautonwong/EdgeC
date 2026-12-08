@@ -425,35 +425,53 @@ static int open_listen_socket(const char *path) {
         }
     }
     struct stat st;
-    if (lstat(path, &st) == 0) {
-        if (!S_ISSOCK(st.st_mode)) {
-            log_msg("refusing to unlink non-socket path", path);
-            return -1;
-        }
-        unlink(path);
+    if (lstat(path, &st) == 0 && !S_ISSOCK(st.st_mode)) {
+        log_msg("refusing to replace non-socket path", path);
+        return -1;
     }
     int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return -1;
+    char tmp[PATH_MAX];
+    int tn = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
+    if (tn < 0 || (size_t)tn >= sizeof(tmp)) {
+        close(fd);
+        return -1;
+    }
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    size_t len = strlen(path);
+    size_t len = strlen(tmp);
     if (len >= sizeof(addr.sun_path)) {
         close(fd);
         return -1;
     }
-    memcpy(addr.sun_path, path, len + 1);
-    if (bind(fd, (struct sockaddr *)&addr,
-             (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1)) != 0 ||
-        chmod(path, 0660) != 0 || listen(fd, 16) != 0) {
+    memcpy(addr.sun_path, tmp, len + 1);
+    unlink(tmp);
+    /* Bind to a private temporary name with a restrictive umask, then rename
+     * over the public path. The socket is never briefly world-accessible and
+     * there is no lstat->unlink->bind race on the public name. */
+    mode_t old_umask = umask(0177);
+    int bind_rc = bind(fd, (struct sockaddr *)&addr,
+                       (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1));
+    umask(old_umask);
+    if (bind_rc != 0 || chmod(tmp, 0660) != 0) {
         int saved = errno;
         close(fd);
+        unlink(tmp);
         errno = saved;
         return -1;
     }
     struct group *group = getgrnam("edge-launcher");
-    if (group && geteuid() == 0 && chown(path, 0, group->gr_gid) != 0) {
-        log_msg("cannot chown launcher socket to root:edge-launcher", strerror(errno));
+    if (group && geteuid() == 0) {
+        (void)chown(tmp, 0, group->gr_gid);
+    }
+    if (rename(tmp, path) != 0 || listen(fd, 16) != 0) {
+        int saved = errno;
+        close(fd);
+        unlink(tmp);
+        unlink(path);
+        errno = saved;
+        return -1;
     }
     return fd;
 }

@@ -26,6 +26,7 @@
 #include "dlms_cosem.h"
 #include "dlms_hdlc.h"
 #include "driver_dlms.h"
+#include "driver_dlms_security.h"
 #include "driver_manager.h"
 #include "edge_driver.h"
 #include "edge_log.h"
@@ -45,6 +46,9 @@ typedef struct {
     dlms_cosem_ctx_t cosem;
     dlms_session_state_t session_state;
     uint64_t last_step_ts;
+    dlms_security_cfg_t sec;
+    dlms_security_replay_t rx_replay;
+    uint32_t tx_ic;
 } dlms_session_t;
 
 /* 请求级 scratch（req_priv_size）：只放"这一帧要读/写哪个点" */
@@ -66,6 +70,28 @@ static int dlms_on_init(edge_driver_ctx_t *ctx) {
     dlms_hdlc_reset(&priv->hdlc);
     dlms_cosem_reset(&priv->cosem);
     priv->session_state = DLMS_SESSION_IDLE;
+    return 0;
+}
+
+int dlms_driver_set_security(edge_driver_ctx_t *ctx, const dlms_security_cfg_t *cfg) {
+    if (!ctx || !ctx->priv || !cfg) return -1;
+    if (cfg->key_len != 16 && cfg->key_len != 32) return -1;
+    bool local_nonzero = false, peer_nonzero = false;
+    for (size_t i = 0; i < 8; i++) {
+        local_nonzero |= cfg->local_sys_title[i] != 0;
+        peer_nonzero |= cfg->peer_sys_title[i] != 0;
+    }
+    if (!local_nonzero || !peer_nonzero) return -1;
+
+    dlms_session_t *priv = (dlms_session_t *)ctx->priv;
+    memset(&priv->sec, 0, sizeof(priv->sec));
+    memcpy(priv->sec.ek, cfg->ek, cfg->key_len);
+    priv->sec.key_len = cfg->key_len;
+    memcpy(priv->sec.local_sys_title, cfg->local_sys_title, 8);
+    memcpy(priv->sec.peer_sys_title, cfg->peer_sys_title, 8);
+    priv->sec.provisioned = true;
+    memset(&priv->rx_replay, 0, sizeof(priv->rx_replay));
+    priv->tx_ic = 0;
     return 0;
 }
 
@@ -238,6 +264,25 @@ static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *i
     *consumed = nb.len;
 
     uint8_t tag = apdu_in->b.data[0];
+    bool secure = priv->cosem.security_level >= DLMS_SEC_AUTHENTICATED;
+    if (tag == 0x21 || tag == 0x28) {
+        if (!priv->sec.provisioned) {
+            net_buf_unref(apdu_in);
+            return -1;
+        }
+        dlms_security_level_t clevel = DLMS_SEC_NONE;
+        if (dlms_security_remove(apdu_in, &clevel, priv->sec.ek, priv->sec.peer_sys_title,
+                                 &priv->rx_replay) != 0 ||
+            clevel < DLMS_SEC_AUTHENTICATED || apdu_in->b.len < 1) {
+            net_buf_unref(apdu_in);
+            return -1;
+        }
+        tag = apdu_in->b.data[0];
+    } else if (secure) {
+        /* A secure association must never accept a plaintext APDU. */
+        net_buf_unref(apdu_in);
+        return -1;
+    }
     net_buf_t *apdu_out = net_buf_alloc(out->pool, 0);
     if (!apdu_out) {
         net_buf_unref(apdu_in);
@@ -288,6 +333,15 @@ static int dlms_req_slave_exchange(void *priv_v, void *session, const uint8_t *i
     }
 
     if (apdu_out->b.len > 0) {
+        if (priv->cosem.security_level >= DLMS_SEC_AUTHENTICATED) {
+            if (!priv->sec.provisioned ||
+                dlms_security_apply(apdu_out, priv->cosem.security_level, ++priv->tx_ic,
+                                    priv->sec.ek, priv->sec.local_sys_title) != 0) {
+                net_buf_unref(apdu_in);
+                net_buf_unref(apdu_out);
+                return -1;
+            }
+        }
         dlms_hdlc_send_iframe(&priv->hdlc, apdu_out, out);
     }
 

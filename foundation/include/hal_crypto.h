@@ -72,7 +72,7 @@ typedef struct crypto_ops_s {
      */
     int (*aes_gcm_process)(const crypto_key_t *key, const uint8_t *iv, size_t iv_len,
                            const uint8_t *aad, size_t aad_len, uint8_t *payload, size_t payload_len,
-                           uint8_t *tag, bool encrypt);
+                           uint8_t *tag, size_t tag_len, bool encrypt);
 
     /**
      * @brief 摘要计算 (全量模式)

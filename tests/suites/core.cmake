@@ -199,6 +199,7 @@ add_edge_test(test_dlms_hdlc test_dlms_hdlc.c)
 add_edge_test(test_dlms_security_validation test_dlms_security_validation.c)
 
 add_edge_test(test_dlms_security_iv test_dlms_security_iv.c)
+target_link_libraries(test_dlms_security_iv PRIVATE crypto_backend_test_support)
 
 add_edge_test(test_dlms_set test_dlms_set.c)
 target_include_directories(test_dlms_set PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
