@@ -1,6 +1,7 @@
 #include "point_store.h"
 
 #include <errno.h>
+#include <sched.h>
 #include <string.h>
 #include <time.h>
 
@@ -37,6 +38,23 @@ static inline uint64_t ps_formal_exchange_u64(uint64_t *ptr, uint64_t value) {
                                 __ATOMIC_RELAXED)
 #define PS_ATOMIC_CLEAR(ptr) __atomic_store_n((ptr), 0u, __ATOMIC_RELEASE)
 #endif
+
+#ifdef POINT_STORE_FORMAL
+#define PS_FENCE_RELEASE() ((void)0)
+#define PS_FENCE_ACQUIRE() ((void)0)
+#define PS_ATOMIC_ADD(ptr, value) (*(ptr) += (value))
+#define PS_ATOMIC_SUB(ptr, value) (*(ptr) -= (value))
+#else
+#define PS_FENCE_RELEASE() __atomic_thread_fence(__ATOMIC_RELEASE)
+#define PS_FENCE_ACQUIRE() __atomic_thread_fence(__ATOMIC_ACQUIRE)
+#define PS_ATOMIC_ADD(ptr, value) __atomic_add_fetch((ptr), (value), __ATOMIC_ACQ_REL)
+#define PS_ATOMIC_SUB(ptr, value) __atomic_sub_fetch((ptr), (value), __ATOMIC_RELEASE)
+#endif
+
+/* Number of drains this thread currently has on the stack. unsubscribe uses
+ * it to wait for other threads' drains without deadlocking a handler that
+ * unsubscribes itself. */
+static _Thread_local uint32_t ps_drain_depth;
 
 #ifndef POINT_STORE_NOW_NS
 static uint64_t ps_system_now_ns(void) {
@@ -90,6 +108,10 @@ static int ps_commit(point_store_t *st, uint32_t handle, const point_slot_t *val
             return -EAGAIN;
         }
     }
+
+    /* Publish the odd sequence before the payload stores; the release store of
+     * the even sequence publishes the payload to readers. */
+    PS_FENCE_RELEASE();
 
     if (value != NULL) {
         PS_ATOMIC_STORE_RELAXED(&slot->handle, handle);
@@ -195,7 +217,10 @@ int point_store_read(point_store_t *st, uint32_t handle, point_slot_t *out, bool
         tmp.quality = PS_ATOMIC_LOAD_RELAXED(&slot->quality);
         tmp.flags = PS_ATOMIC_LOAD_RELAXED(&slot->flags);
         tmp.val.u64 = PS_ATOMIC_LOAD_RELAXED(&slot->val.u64);
-        uint64_t seq2 = PS_ATOMIC_LOAD(&slot->seq);
+        /* Order the payload loads before the second sequence load; otherwise
+         * a relaxed load could be hoisted past seq2 on a weakly ordered CPU. */
+        PS_FENCE_ACQUIRE();
+        uint64_t seq2 = PS_ATOMIC_LOAD_RELAXED(&slot->seq);
 
         if (seq1 != seq2 || (seq2 & 1u) != 0) {
             continue;
@@ -272,6 +297,7 @@ int point_store_unsubscribe(point_store_t *st, int token) {
 
     uint32_t index = (uint32_t)token - 1u;
     int rc = 0;
+    bool removed = false;
 
     ps_lock_subscribers(st);
     if (st->handlers[index] == NULL) {
@@ -280,8 +306,19 @@ int point_store_unsubscribe(point_store_t *st, int token) {
         st->handlers[index] = NULL;
         st->handler_ctx[index] = NULL;
         st->handler_count--;
+        removed = true;
     }
     ps_unlock_subscribers(st);
+
+    /* Wait for other threads' drains to finish. This thread's own active
+     * drains are excluded (ps_drain_depth): a handler may unsubscribe itself,
+     * and the drain re-reads the table before every invocation, so it will not
+     * call the removed handler again. */
+    if (removed) {
+        while (PS_ATOMIC_LOAD(&st->drain_active) > ps_drain_depth) {
+            sched_yield();
+        }
+    }
     return rc;
 }
 
@@ -290,13 +327,8 @@ int point_store_drain_dirty(point_store_t *st) {
         return -EINVAL;
     }
 
-    point_store_handler_fn handlers[POINT_STORE_MAX_SUBSCRIBERS];
-    void *contexts[POINT_STORE_MAX_SUBSCRIBERS];
-
-    ps_lock_subscribers(st);
-    memcpy(handlers, st->handlers, sizeof(handlers));
-    memcpy(contexts, st->handler_ctx, sizeof(contexts));
-    ps_unlock_subscribers(st);
+    ps_drain_depth++;
+    PS_ATOMIC_ADD(&st->drain_active, 1u);
 
     uint32_t words = (st->total_cap + 63u) / 64u;
     int drained = 0;
@@ -316,18 +348,35 @@ int point_store_drain_dirty(point_store_t *st) {
 
             point_slot_t slot;
             bool stale;
+            int rc = point_store_read(st, handle, &slot, &stale);
 
-            if (point_store_read(st, handle, &slot, &stale) != 0) {
+            if (rc == -EAGAIN) {
+                /* A writer held the seqlock for the whole retry window. Keep
+                 * the notification instead of silently dropping the update. */
+                ps_mark_dirty(st, handle);
+                continue;
+            }
+            if (rc != 0) {
                 continue;
             }
             for (uint32_t h = 0; h < POINT_STORE_MAX_SUBSCRIBERS; h++) {
-                if (handlers[h] != NULL) {
-                    handlers[h](contexts[h], handle, &slot);
+                /* Re-read the table per invocation: a handler may unsubscribe
+                 * itself, and its context must not be used again afterwards. */
+                ps_lock_subscribers(st);
+                point_store_handler_fn handler = st->handlers[h];
+                void *ctx = st->handler_ctx[h];
+                ps_unlock_subscribers(st);
+
+                if (handler != NULL) {
+                    handler(ctx, handle, &slot);
                 }
             }
             drained++;
         }
     }
+
+    PS_ATOMIC_SUB(&st->drain_active, 1u);
+    ps_drain_depth--;
     return drained;
 }
 
