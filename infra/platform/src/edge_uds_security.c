@@ -9,8 +9,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-int edge_uds_bind(uv_pipe_t *pipe, const char *path) {
+int edge_uds_bind(uv_pipe_t *pipe, const char *path, mode_t mode) {
     if (!pipe || !path || !path[0]) return -1;
+    if (mode != 0600 && mode != 0660) return -1;
 
     char tmpdir[512];
     char tmpsock[512];
@@ -26,7 +27,7 @@ int edge_uds_bind(uv_pipe_t *pipe, const char *path) {
         rmdir(tmpdir);
         return rc;
     }
-    if (chmod(tmpsock, 0660) != 0 || rename(tmpsock, path) != 0) {
+    if (chmod(tmpsock, mode) != 0 || rename(tmpsock, path) != 0) {
         int saved = errno;
         unlink(tmpsock);
         rmdir(tmpdir);

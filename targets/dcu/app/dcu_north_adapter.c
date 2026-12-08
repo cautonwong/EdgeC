@@ -131,7 +131,7 @@ void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t*
     static uv_pipe_t srv;
     uv_pipe_init(loop, &srv, 0);
     srv.data = &g_dcu_north_ctx;
-    int bind_rc = edge_uds_bind(&srv, path);
+    int bind_rc = edge_uds_bind(&srv, path, 0660);
     int listen_rc =
         (bind_rc == 0) ? uv_listen((uv_stream_t*)&srv, 16, _on_dcu_north_connect) : bind_rc;
     if (bind_rc == 0 && listen_rc == 0) {

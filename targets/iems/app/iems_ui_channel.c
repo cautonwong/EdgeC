@@ -32,7 +32,7 @@ void iems_ui_channel_start(iems_ui_channel_t *ch, uv_loop_t *loop, datahub_t *hu
     ch->srv = (uv_pipe_t *)malloc(sizeof(uv_pipe_t));
     uv_pipe_init(loop, ch->srv, 0);
     ch->srv->data = ch;
-    int bind_rc = edge_uds_bind(ch->srv, path);
+    int bind_rc = edge_uds_bind(ch->srv, path, 0660);
     int listen_rc = (bind_rc == 0) ? uv_listen((uv_stream_t *)ch->srv, 128, on_ui_connect) : 0;
     if (bind_rc == 0 && listen_rc == 0) {
         printf("\033[32m[IEMS-INIT] UI Companion Socket listening at %s\033[0m\n", path);

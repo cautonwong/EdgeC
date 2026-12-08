@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -307,6 +308,13 @@ int main(void) {
     assert(rc == 0);
     printf("  --> Server started and bound to %s\n", TEST_UDS_PATH);
     assert(access(TEST_UDS_PATH, F_OK) == 0);
+
+    /* Shared helper binds in a private dir and renames with the final mode:
+     * 0660 (group access, never world), owned by this process. */
+    struct stat sock_st;
+    assert(stat(TEST_UDS_PATH, &sock_st) == 0);
+    assert((sock_st.st_mode & 0777) == 0660);
+    assert(sock_st.st_uid == geteuid());
 
     uv_async_t stop_async;
     uv_async_init(&loop, &stop_async, on_stop_async);

@@ -124,7 +124,7 @@ void iems_north_listener_start(iems_north_listener_t *l, uv_loop_t *loop, datahu
 
         uv_pipe_t *srv = (uv_pipe_t *)malloc(sizeof(uv_pipe_t));
         uv_pipe_init(loop, srv, 0);
-        int bind_rc = edge_uds_bind(srv, path);
+        int bind_rc = edge_uds_bind(srv, path, 0660);
         int listen_rc = (bind_rc == 0) ? uv_listen((uv_stream_t *)srv, 128, _on_north_connect)
                                        : bind_rc;
         if (bind_rc == 0 && listen_rc == 0) {

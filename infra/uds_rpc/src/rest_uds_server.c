@@ -489,7 +489,7 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
     uv_pipe_init(loop, &srv->handle, 0);
     srv->handle.data = srv;
 
-    int rc = edge_uds_bind(&srv->handle, srv->path);
+    int rc = edge_uds_bind(&srv->handle, srv->path, 0600);
     if (rc != 0) {
         LOG_WARN(LOG_CAT_CORE, "uds: bind %s failed: %s", srv->path, uv_strerror(rc));
         uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);

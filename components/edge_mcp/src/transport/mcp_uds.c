@@ -213,7 +213,7 @@ static int uds_start(mcp_transport_t *trans) {
     pipe->data = trans;
     priv->server_pipe = pipe;
 
-    int rc = edge_uds_bind(pipe, priv->socket_path);
+    int rc = edge_uds_bind(pipe, priv->socket_path, 0660);
     if (rc != 0) {
         /* An initialized uv handle is closed, never free()d: uv_close owns
          * the memory until its callback releases it. */
