@@ -185,10 +185,13 @@ static JSValue js_log(JSContext *ctx, JSValueConst this_val, int argc,
     if (argc < 2) {
         return JS_UNDEFINED;
     }
+    host_ctx_t *host = JS_GetContextOpaque(ctx);
+    if (host == NULL) {
+        return JS_UNDEFINED;
+    }
     const char *level = JS_ToCString(ctx, argv[0]);
     const char *message = JS_ToCString(ctx, argv[1]);
     if (level != NULL && message != NULL) {
-        host_ctx_t *host = JS_GetContextOpaque(ctx);
         /* Heap-backed: the host stack budget is 512 bytes. */
         char *escaped = malloc(2048);
         char *args = malloc(2304);
@@ -215,6 +218,9 @@ static JSValue js_now(JSContext *ctx, JSValueConst this_val, int argc,
     (void)argc;
     (void)argv;
     host_ctx_t *host = JS_GetContextOpaque(ctx);
+    if (host == NULL) {
+        return JS_ThrowInternalError(ctx, "missing host context");
+    }
     if (call_host(host, "now", "{}") != 0) {
         return JS_ThrowInternalError(ctx, "now failed");
     }
@@ -231,6 +237,9 @@ static JSValue js_point_read(JSContext *ctx, JSValueConst this_val, int argc,
     char args[64];
     snprintf(args, sizeof args, "{\"handle\":%d}", handle);
     host_ctx_t *host = JS_GetContextOpaque(ctx);
+    if (host == NULL) {
+        return JS_ThrowInternalError(ctx, "missing host context");
+    }
     if (call_host(host, "point_read", args) != 0) {
         return JS_ThrowInternalError(ctx, "point_read failed");
     }
