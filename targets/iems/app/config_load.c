@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define IEMS_ENV_MAX 128
+#define IEMS_ENV_MAX 512
 #define IEMS_ENV_KEY_MAX 64
 #define IEMS_ENV_VALUE_MAX 256
 

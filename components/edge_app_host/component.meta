@@ -10,7 +10,7 @@ foundation=>=0.1 <1
 ports_required=app_host_ports
 ports_optional=
 allowed_owners=
-ram_bytes_max=1024
+ram_bytes_max=10240
 stack_bytes_max=0
 heap=none
 lts=false

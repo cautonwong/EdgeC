@@ -114,21 +114,9 @@ static int _disabled_dds_publish(datahub_t *hub, const PipeMsg *msg) {
     return -ENOSYS;
 }
 
-static int _disabled_dds_write_shadow(datahub_t *hub, const PipeMsg *msg) {
-    (void)hub; (void)msg;
-    return -ENOSYS;
-}
-
-static int _disabled_dds_read_shadow(datahub_t *hub, uint32_t tag_id, PipeMsg *out_msg) {
-    (void)hub; (void)tag_id; (void)out_msg;
-    return -ENOSYS;
-}
-
 const datahub_ops_t g_datahub_dds_ops = {
     .init = _disabled_dds_init,
     .publish = _disabled_dds_publish,
-    .write_shadow = _disabled_dds_write_shadow,
-    .read_shadow = _disabled_dds_read_shadow,
 };
 
 int datahub_dds_init(datahub_t *hub, const datahub_config_t *config) {

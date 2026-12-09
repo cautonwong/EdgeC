@@ -13,6 +13,7 @@
 #define MAX_DRIVERS 32
 #define MAX_POLL_TARGETS 32
 #define MAX_DRIVER_INSTANCES 32
+#define MAX_STATELESS_INSTANCES 128
 #define DRIVER_PRIV_SIZE 4096
 #define MAX_POLL_TAGS 64
 #define MAX_DISPATCH_MSGS 64
@@ -25,6 +26,13 @@ typedef struct {
     alignas(max_align_t) uint8_t priv[DRIVER_PRIV_SIZE];
     bool in_use;
 } driver_inst_slot_t;
+
+/* 无会话状态（ctx_size == 0，如 DLT645/Modbus）的 request-native 驱动不需要 4KB priv：
+ * 单独池化，避免 40+ 只表把 32 个有状态会话槽打满。 */
+typedef struct {
+    edge_driver_ctx_t ctx;
+    bool in_use;
+} driver_stateless_slot_t;
 
 /* 结构体整体也必须满足 max_align_t，否则 priv 只是"相对结构体对齐"，
  * 而结构体本身可能落在任意地址（calloc 保证的是 max_align_t，这里双保险）。 */
@@ -42,6 +50,7 @@ struct driver_manager_s {
     edge_orchestrator_cfg_t cfg;
     net_buf_pool_t *fallback_pool;
     driver_inst_slot_t inst_slots[MAX_DRIVER_INSTANCES];
+    driver_stateless_slot_t stateless_slots[MAX_STATELESS_INSTANCES];
     uv_mutex_t lock;
     bool lock_init;
     bool is_static;
@@ -196,6 +205,29 @@ edge_driver_ctx_t *driver_instance_create(driver_manager_t *mgr, const char *pro
         return NULL;
     }
 
+    if (tmpl->ctx_size == 0) {
+        driver_stateless_slot_t *slot = NULL;
+        if (mgr) {
+            for (int i = 0; i < MAX_STATELESS_INSTANCES; i++) {
+                if (!mgr->stateless_slots[i].in_use) {
+                    slot = &mgr->stateless_slots[i];
+                    break;
+                }
+            }
+        }
+        if (!slot) return NULL;
+
+        memset(slot, 0, sizeof(*slot));
+        slot->in_use = true;
+        slot->ctx.driver = tmpl;
+        slot->ctx.device_id = device_id;
+        if (mgr && mgr->cfg.hub) {
+            slot->ctx.user_data = mgr->cfg.hub;
+        }
+        if (tmpl->on_init) tmpl->on_init(&slot->ctx);
+        return &slot->ctx;
+    }
+
     driver_inst_slot_t *slot = NULL;
     if (mgr) {
         for (int i = 0; i < MAX_DRIVER_INSTANCES; i++) {
@@ -215,17 +247,15 @@ edge_driver_ctx_t *driver_instance_create(driver_manager_t *mgr, const char *pro
     if (mgr && mgr->cfg.hub) {
         slot->ctx.user_data = mgr->cfg.hub;
     }
-    if (tmpl->ctx_size > 0) {
-        if (tmpl->ctx_size > DRIVER_PRIV_SIZE) {
-            /* 静默失败最难查：表现为"会话建不出来"，日志里什么都没有 */
-            LOG_ERROR(LOG_CAT_IO, "Driver %s: ctx_size %zu exceeds DRIVER_PRIV_SIZE (%d)",
-                      tmpl->name ? tmpl->name : "?", tmpl->ctx_size, DRIVER_PRIV_SIZE);
-            slot->in_use = false;
-            return NULL;
-        }
-        slot->ctx.priv = slot->priv;
-        memset(slot->priv, 0, DRIVER_PRIV_SIZE);
+    if (tmpl->ctx_size > DRIVER_PRIV_SIZE) {
+        /* 静默失败最难查：表现为"会话建不出来"，日志里什么都没有 */
+        LOG_ERROR(LOG_CAT_IO, "Driver %s: ctx_size %zu exceeds DRIVER_PRIV_SIZE (%d)",
+                  tmpl->name ? tmpl->name : "?", tmpl->ctx_size, DRIVER_PRIV_SIZE);
+        slot->in_use = false;
+        return NULL;
     }
+    slot->ctx.priv = slot->priv;
+    memset(slot->priv, 0, DRIVER_PRIV_SIZE);
     if (tmpl->on_init) tmpl->on_init(&slot->ctx);
 
     return &slot->ctx;
@@ -235,8 +265,13 @@ void driver_instance_destroy(edge_driver_ctx_t *ctx, const char *protocol) {
     (void)protocol;
     if (!ctx) return;
     if (ctx->driver && ctx->driver->on_cleanup) ctx->driver->on_cleanup(ctx);
-    driver_inst_slot_t *slot = (driver_inst_slot_t *)ctx;
-    slot->in_use = false;
+    if (ctx->driver && ctx->driver->ctx_size == 0) {
+        driver_stateless_slot_t *slot = (driver_stateless_slot_t *)ctx;
+        slot->in_use = false;
+    } else {
+        driver_inst_slot_t *slot = (driver_inst_slot_t *)ctx;
+        slot->in_use = false;
+    }
     ctx->priv = NULL;
 }
 
