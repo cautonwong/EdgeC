@@ -30,7 +30,7 @@ TARGET_DIRS = (
 )
 EXEMPT = ("目标态", "设计态", "不存在", "未实现", "计划", "旧稿", "另立", "后续")
 PATH_RE = re.compile(
-    r"(?<![\w/])((?:cmd|adapters|foundation|modules|targets|components|domain|infra|tests|ci|scripts|acceptance|docs|go|web|"
+    r"(?<![\w/])((?:cmd|adapters|foundation|modules|targets|products|components|domain|infra|tests|ci|scripts|acceptance|docs|go|web|"
     r"keys|contracts|sdk|formal|tools|config|cmake|\.github)/"
     r"[A-Za-z0-9_./-]+?\.(?:tsx|tsv|ts|c|h|md|py|txt|json|cmake|yaml|yml|sh|go|toml|conf|svg))"
     r"(?::(\d+)(?:-(\d+))?)?(?![\w])")
@@ -39,12 +39,17 @@ PATH_RE = re.compile(
 SYM_RE = re.compile(r"(?<![\w.>/])([A-Za-z_][A-Za-z0-9_]*(?:_[A-Za-z0-9]+)+)\s*\(")
 TYPE_RE = re.compile(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+_t)\b")
 CODE_EXT = (".c", ".h", ".py", ".go", ".wit")
-CODE_ROOTS = ("cmd", "adapters", "foundation", "modules", "targets", "components",
-              "domain", "infra", "tests", "sdk", "include", "services", "tools",
+CODE_ROOTS = ("cmd", "adapters", "foundation", "modules", "targets", "products",
+              "components", "domain", "infra", "sdk", "include", "services", "tools",
               "contracts")
 SKIP_DIRS = {"node_modules", ".git", "third-party", "build"}
-# Build-tool commands and external library APIs are not first-party symbols.
-NON_CODE = {"find_package"}
+# Build-tool commands and non-code identifiers that docs spell with call
+# syntax (SQL schema names, the guest-side ABI export, demo app labels) are
+# not first-party C symbols; everything else must exist in real code.
+NON_CODE = {
+    "find_package", "app_grant", "dcu_freeze_attr3", "app_settings",
+    "app_secret", "app_on_event", "app_a", "app_b",
+}
 EXTERNAL_PREFIXES = ("JS_", "uv_", "zlog_", "sqlite3_", "cJSON_", "SSL_", "EVP_",
                      "pthread_", "mqtt_")
 
@@ -57,6 +62,18 @@ def _read(path):
         return ""
 
 
+def _strip_noncode(text, suffix):
+    """Remove comments and string/char literals so only real code tokens remain."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", " ", text)
+    if suffix == ".py":
+        text = re.sub(r"#[^\n]*", " ", text)
+    text = re.sub(r'"(?:\\.|[^"\\])*"', '""', text, flags=re.S)
+    text = re.sub(r"'(?:\\.|[^'\\])*'", "''", text, flags=re.S)
+    text = re.sub(r"`[^`]*`", "``", text, flags=re.S)
+    return text
+
+
 def _symbols(root):
     found = set()
     for base in CODE_ROOTS:
@@ -64,9 +81,10 @@ def _symbols(root):
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
             for name in files:
                 if name.endswith(CODE_EXT):
+                    suffix = os.path.splitext(name)[1]
                     found.update(re.findall(
                         r"\b[A-Za-z_][A-Za-z0-9_]*\b",
-                        _read(os.path.join(dirpath, name))))
+                        _strip_noncode(_read(os.path.join(dirpath, name)), suffix)))
     return found
 
 

@@ -103,7 +103,7 @@ static void test_mcp_tool_power_quality_critical_commutation(void **state) {
     edge_mcp_dispatcher_destroy(disp);
 }
 
-/* 2. Test SmartBox Transformer Thermal & Life Evaluation Tool */
+/* 2. Test Transformer Thermal & Life Evaluation Tool */
 static void test_mcp_tool_transformer_life_normal(void **state) {
     (void)state;
     edge_mcp_dispatcher_t *disp = create_industry_dispatcher();
@@ -112,7 +112,7 @@ static void test_mcp_tool_transformer_life_normal(void **state) {
     const char *params =
         "{\"load_ratio\": 0.65, \"ambient_temp_c\": 25.0, \"current_top_oil_c\": 52.0}";
     char *result_json = NULL;
-    int rc = edge_mcp_call_tool(disp, "smartbox_eval_transformer_life", params, &result_json);
+    int rc = edge_mcp_call_tool(disp, "transformer_eval_thermal_life", params, &result_json);
     assert_int_equal(rc, 0);
     assert_non_null(result_json);
 
@@ -147,7 +147,7 @@ static void test_mcp_tool_transformer_life_overload_critical(void **state) {
     const char *params =
         "{\"load_ratio\": 1.25, \"ambient_temp_c\": 42.0, \"current_top_oil_c\": 88.0}";
     char *result_json = NULL;
-    int rc = edge_mcp_call_tool(disp, "smartbox_eval_transformer_life", params, &result_json);
+    int rc = edge_mcp_call_tool(disp, "transformer_eval_thermal_life", params, &result_json);
     assert_int_equal(rc, 0);
     assert_non_null(result_json);
 
@@ -360,7 +360,7 @@ static void test_mcp_tool_transformer_life_nan_defense(void **state) {
                                                                                           // invalid
     char *result_json = NULL;
     int rc =
-        edge_mcp_call_tool(disp, "smartbox_eval_transformer_life", nan_params_oil, &result_json);
+        edge_mcp_call_tool(disp, "transformer_eval_thermal_life", nan_params_oil, &result_json);
     /* 校验返回非 0 错误码或者不返回 NORMAL 状态 */
     if (rc == 0 && result_json != NULL) {
         cJSON *res = cJSON_Parse(result_json);
@@ -376,7 +376,7 @@ static void test_mcp_tool_transformer_life_nan_defense(void **state) {
     /* 6.2 负数负载率或非法数值校验 */
     const char *neg_params =
         "{\"load_ratio\": -0.5, \"ambient_temp_c\": 25.0, \"current_top_oil_c\": 50.0}";
-    rc = edge_mcp_call_tool(disp, "smartbox_eval_transformer_life", neg_params, &result_json);
+    rc = edge_mcp_call_tool(disp, "transformer_eval_thermal_life", neg_params, &result_json);
     assert_int_not_equal(rc, 0);
 
     edge_mcp_dispatcher_destroy(disp);

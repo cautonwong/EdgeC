@@ -61,7 +61,8 @@ def main():
                 current = os.path.abspath(path)
             elif line.startswith("DA:") and current:
                 rel = os.path.relpath(current, root)
-                if rel.startswith("..") or "/tests/" in rel or "/third-party/" in rel:
+                if (rel.startswith(("..", "tests/", "third-party/"))
+                        or "/tests/" in rel or "/third-party/" in rel):
                     continue
                 _, count = line[3:].strip().split(",", 1)
                 scope = scope_of(rel, floors)

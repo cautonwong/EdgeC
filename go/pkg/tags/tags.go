@@ -96,7 +96,6 @@ const (
 	BOX_VOICE_COMMAND = 12010
 	BOX_USER_COINS = 12011
 	BOX_CURRENT_SCENE = 12012
-	SMARTBOX_BATTERY_SOC = 12013
 	ABNORMAL_BEHAVIOR_ALERT = 12014
 	REHAB_PRESCRIPTION_ID = 12015
 	NET_ACTIVE_INTERFACE = 12016
@@ -278,7 +277,6 @@ var Metadata = map[uint32]TagMetadata{
 	12010: {ID: 12010, Name: "BOX_VOICE_COMMAND", DataType: "int", Unit: ""},
 	12011: {ID: 12011, Name: "BOX_USER_COINS", DataType: "int", Unit: ""},
 	12012: {ID: 12012, Name: "BOX_CURRENT_SCENE", DataType: "int", Unit: ""},
-	12013: {ID: 12013, Name: "SMARTBOX_BATTERY_SOC", DataType: "float", Unit: "%"},
 	12014: {ID: 12014, Name: "ABNORMAL_BEHAVIOR_ALERT", DataType: "int", Unit: ""},
 	12015: {ID: 12015, Name: "REHAB_PRESCRIPTION_ID", DataType: "int", Unit: ""},
 	12016: {ID: 12016, Name: "NET_ACTIVE_INTERFACE", DataType: "int", Unit: ""},

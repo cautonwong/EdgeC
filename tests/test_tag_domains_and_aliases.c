@@ -27,7 +27,6 @@ typedef enum {
     TAG_DOMAIN_CORE_STANDARD = 0,
     TAG_DOMAIN_DCU = 1,
     TAG_DOMAIN_IEMS = 2,
-    TAG_DOMAIN_SMART_BOX = 3,
     TAG_DOMAIN_NPU = 4,
     TAG_DOMAIN_UNKNOWN = -1
 } tag_domain_t;
@@ -41,8 +40,6 @@ static tag_domain_t get_tag_domain(uint32_t tag_id) {
             return TAG_DOMAIN_DCU;
         case 0x02:
             return TAG_DOMAIN_IEMS;
-        case 0x03:
-            return TAG_DOMAIN_SMART_BOX;
         case 0x04:
             return TAG_DOMAIN_NPU;
         default:
@@ -68,7 +65,6 @@ static const tag_alias_entry_t g_test_aliases[] = {
     {"TAG_ESS_SOC", 11001, "ESS_SOC", TAG_DOMAIN_CORE_STANDARD},
     {"DCU_FEEDER_LOSS", 65538, "DCU_LINELOSS_PCT", TAG_DOMAIN_DCU},
     {"BESS_MAX_CELL_V", 131075, "IEMS_BMS_MAX_CELL_VOLT", TAG_DOMAIN_IEMS},
-    {"PANEL_LEAKAGE_MA", 196609, "SMARTBOX_RESIDUAL_CURRENT_MA", TAG_DOMAIN_SMART_BOX},
 };
 static const size_t g_test_aliases_count = sizeof(g_test_aliases) / sizeof(g_test_aliases[0]);
 
@@ -105,17 +101,13 @@ static void test_tag_domain_partitioning(void **state) {
     assert_int_equal(get_tag_domain(0x020003), TAG_DOMAIN_IEMS);
     assert_int_equal(get_tag_domain(0x02FFFF), TAG_DOMAIN_IEMS);
 
-    // SmartBox domain (0x03xxxx)
-    assert_int_equal(get_tag_domain(0x030001), TAG_DOMAIN_SMART_BOX);
-    assert_int_equal(get_tag_domain(0x030002), TAG_DOMAIN_SMART_BOX);
-    assert_int_equal(get_tag_domain(0x03FFFF), TAG_DOMAIN_SMART_BOX);
-
     // NPU domain (0x04xxxx)
     assert_int_equal(get_tag_domain(0x040001), TAG_DOMAIN_NPU);
     assert_int_equal(get_tag_domain(0x040002), TAG_DOMAIN_NPU);
     assert_int_equal(get_tag_domain(0x04FFFF), TAG_DOMAIN_NPU);
 
-    // Unassigned domain (0x05xxxx and above)
+    // Unassigned domain (0x03xxxx removed product, 0x05xxxx and above)
+    assert_int_equal(get_tag_domain(0x030001), TAG_DOMAIN_UNKNOWN);
     assert_int_equal(get_tag_domain(0x050001), TAG_DOMAIN_UNKNOWN);
 }
 
@@ -143,14 +135,7 @@ static void test_legacy_alias_resolution(void **state) {
     assert_string_equal(entry->canonical_name, "IEMS_BMS_MAX_CELL_VOLT");
     assert_int_equal(entry->domain, TAG_DOMAIN_IEMS);
 
-    // 4. Resolve SmartBox leakage current alias
-    entry = lookup_alias("PANEL_LEAKAGE_MA");
-    assert_non_null(entry);
-    assert_int_equal(entry->canonical_id, 0x030001);
-    assert_string_equal(entry->canonical_name, "SMARTBOX_RESIDUAL_CURRENT_MA");
-    assert_int_equal(entry->domain, TAG_DOMAIN_SMART_BOX);
-
-    // 5. Non-existent alias
+    // 4. Non-existent alias
     assert_null(lookup_alias("NON_EXISTENT_ALIAS"));
 }
 
@@ -190,11 +175,6 @@ static void test_datahub_partitioned_tag_telemetry(void **state) {
     pipe_msg_init_scalar(&msg_iems, 131075, 3.652, 1000);
     assert_int_equal(latest_value_test_write(&hub, &msg_iems), 0);
 
-    // 4. SmartBox domain tag write/read (0x030001 Leakage Current)
-    pipe_msg_t msg_box;
-    pipe_msg_init_scalar(&msg_box, 196609, 14.8, 1000);
-    assert_int_equal(latest_value_test_write(&hub, &msg_box), 0);
-
     // Read back and assert physical truth
     pipe_msg_t out;
     assert_int_equal(latest_value_test_read(&hub, 1001, &out), 0);
@@ -205,9 +185,6 @@ static void test_datahub_partitioned_tag_telemetry(void **state) {
 
     assert_int_equal(latest_value_test_read(&hub, 131075, &out), 0);
     assert_float_equal(out.payload.val.f, 3.652, 0.001);
-
-    assert_int_equal(latest_value_test_read(&hub, 196609, &out), 0);
-    assert_float_equal(out.payload.val.f, 14.8, 0.001);
 
     // Clean up
     datahub_destroy(&hub);

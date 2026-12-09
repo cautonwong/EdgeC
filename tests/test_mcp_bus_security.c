@@ -70,18 +70,18 @@ static void test_mcp_bus_dynamic_provider_registration(void **state) {
     assert_non_null(hub);
 
     mcp_provider_desc_t provider = {
-        .provider_id = "smartbox_service",
+        .provider_id = "transformer_service",
         .pid = 12345,
         .security_domain = "grid_distribution",
         .tool_count = 2,
         .client_fd = 10,
-        .tools = {{.name = "smartbox_eval_transformer_life",
+        .tools = {{.name = "transformer_eval_thermal_life",
                    .description = "Evaluates transformer thermal life",
                    .input_schema_json = "{\"type\":\"object\"}",
                    .security_level = MCP_SEC_L0_SAFE_READ,
                    .interlock_rule = MCP_INTERLOCK_RULE_NONE,
                    .local_handler = mock_transformer_tool_handler},
-                  {.name = "smartbox_trip_breaker",
+                  {.name = "transformer_trip_breaker",
                    .description = "Trip 10kV breaker",
                    .input_schema_json = "{\"type\":\"object\"}",
                    .security_level = MCP_SEC_L2_CRITICAL_ACTION,
@@ -98,8 +98,8 @@ static void test_mcp_bus_dynamic_provider_registration(void **state) {
     assert_int_equal(p_count, 1);
     assert_non_null(providers_json);
     char *p_str = cJSON_PrintUnformatted(providers_json);
-    assert_non_null(strstr(p_str, "smartbox_service"));
-    assert_non_null(strstr(p_str, "smartbox_eval_transformer_life"));
+    assert_non_null(strstr(p_str, "transformer_service"));
+    assert_non_null(strstr(p_str, "transformer_eval_thermal_life"));
     free(p_str);
     cJSON_Delete(providers_json);
 
@@ -110,14 +110,14 @@ static void test_mcp_bus_dynamic_provider_registration(void **state) {
     char *call_resp = mcp_bus_dispatch_with_security(
         hub,
         "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/"
-        "call\",\"params\":{\"name\":\"smartbox_eval_transformer_life\",\"arguments\":{}}}",
+        "call\",\"params\":{\"name\":\"transformer_eval_thermal_life\",\"arguments\":{}}}",
         &sec_ctx);
     assert_non_null(call_resp);
     assert_non_null(strstr(call_resp, "hotspot_temp_c"));
     free(call_resp);
 
     /* 注销 Provider */
-    ret = mcp_bus_unregister_provider(hub, "smartbox_service");
+    ret = mcp_bus_unregister_provider(hub, "transformer_service");
     assert_int_equal(ret, 0);
 
     p_count = mcp_bus_get_providers_json(hub, &providers_json);

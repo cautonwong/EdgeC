@@ -297,7 +297,7 @@ const dialogRef = ref<HTMLElement | null>(null);
 const quickPrompts: { label: string; prompt: string; tool: string; args: Record<string, any> }[] = [
   { label: '⚡ 全站异常扫描', prompt: '请对全站测点执行异常巡检扫描 (datahub_scan_abnormal)，并报告异常测点与原因。', tool: 'datahub_scan_abnormal', args: {} },
   { label: '🔋 储能峰谷策略', prompt: '请按示例参数评估储能峰谷套利与充放电策略 (iems_optimize_tou_schedule)。示例：SOC 62%。', tool: 'iems_optimize_tou_schedule', args: { soc_pct: 62 } },
-  { label: '🌡️ 变压器寿命评估', prompt: '请按示例参数评估变压器热寿命 (smartbox_eval_transformer_life)。示例：负荷率 0.75，环境温度 25°C，顶层油温 55°C。', tool: 'smartbox_eval_transformer_life', args: { load_ratio: 0.75, ambient_temp_c: 25, current_top_oil_c: 55 } },
+  { label: '🌡️ 变压器寿命评估', prompt: '请按示例参数评估变压器热寿命 (transformer_eval_thermal_life)。示例：负荷率 0.75，环境温度 25°C，顶层油温 55°C。', tool: 'transformer_eval_thermal_life', args: { load_ratio: 0.75, ambient_temp_c: 25, current_top_oil_c: 55 } },
   { label: '🛡️ 五防操作校验', prompt: '请校验断路器示例操作是否违反电气五防规则 (security_simulate_interlock)。示例：B1 从 CLOSE 到 OPEN。', tool: 'security_simulate_interlock', args: { breaker_id: 'B1', target_state: 'OPEN' } },
   { label: '🔌 三相电能质量', prompt: '请按示例参数评估三相不平衡与换相建议 (dcu_analyze_power_quality)。示例：A 相 220.5 V，B 相 219.8 V，C 相 221.2 V，THD 3.5%。', tool: 'dcu_analyze_power_quality', args: { phase_a_v: 220.5, phase_b_v: 219.8, phase_c_v: 221.2, current_thd: 3.5 } },
 ];

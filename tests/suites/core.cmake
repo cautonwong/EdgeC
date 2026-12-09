@@ -295,8 +295,6 @@ add_edge_test(test_sensor_fusion test_sensor_fusion.c)
 
 add_edge_test(test_notch_filter test_notch_filter.c)
 
-add_edge_test(test_ecg_anomaly test_ecg_anomaly.c)
-
 add_edge_test(test_vibration_features test_vibration_features.c)
 
 add_edge_test(test_vibra_sense_rul test_vibra_sense_rul.c)

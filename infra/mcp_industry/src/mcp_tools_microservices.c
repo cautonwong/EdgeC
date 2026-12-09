@@ -137,12 +137,12 @@ int edge_mcp_register_iems_provider(mcp_bus_hub_t *hub, const edge_mcp_env_t *en
     return mcp_bus_register_provider(hub, &desc);
 }
 
-int edge_mcp_register_smartbox_provider(mcp_bus_hub_t *hub, const edge_mcp_env_t *env) {
+int edge_mcp_register_transformer_provider(mcp_bus_hub_t *hub, const edge_mcp_env_t *env) {
     (void)env;
     if (!hub) return -1;
 
     mcp_provider_desc_t desc = {
-        .provider_id = "smartbox_service",
+        .provider_id = "transformer_service",
         .pid = 20102,
         .security_domain = "grid_distribution",
         .tool_count = 2,
@@ -150,12 +150,12 @@ int edge_mcp_register_smartbox_provider(mcp_bus_hub_t *hub, const edge_mcp_env_t
         .registered_at_ns = (uint64_t)uv_hrtime(),
         .tools = {
             {
-                .name = "smartbox_eval_transformer_life",
+                .name = "transformer_eval_thermal_life",
                 .description = "Evaluates distribution transformer winding hot-spot temperature rise and aging factor (IEEE C57.91)",
                 .input_schema_json = "{\"type\":\"object\",\"properties\":{\"load_ratio\":{\"type\":\"number\"},\"ambient_temp_c\":{\"type\":\"number\"},\"current_top_oil_c\":{\"type\":\"number\"}},\"required\":[\"load_ratio\",\"ambient_temp_c\",\"current_top_oil_c\"]}",
                 .security_level = MCP_SEC_L0_SAFE_READ,
                 .interlock_rule = MCP_INTERLOCK_RULE_NONE,
-                .local_handler = handle_smartbox_eval_transformer_life
+                .local_handler = handle_transformer_eval_thermal_life
             },
             {
                 .name = "security_simulate_interlock",
@@ -209,7 +209,7 @@ int edge_mcp_register_all_microservices(mcp_bus_hub_t *hub, const edge_mcp_env_t
     if (!hub) return -1;
     int rc;
     if ((rc = edge_mcp_register_iems_provider(hub, env)) != 0) return rc;
-    if ((rc = edge_mcp_register_smartbox_provider(hub, env)) != 0) return rc;
+    if ((rc = edge_mcp_register_transformer_provider(hub, env)) != 0) return rc;
     if ((rc = edge_mcp_register_dcu_provider(hub, env)) != 0) return rc;
     return 0;
 }

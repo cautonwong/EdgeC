@@ -49,7 +49,7 @@ static void test_event_stream_hub_component_structure(void **state) {
     assert_non_null(strstr(content, "filterAck"));
     assert_non_null(strstr(content, "searchQuery"));
     assert_non_null(strstr(content, "IEMS_EMS"));
-    assert_non_null(strstr(content, "SMARTBOX_SAFETY"));
+    assert_non_null(strstr(content, "GRID_SAFETY"));
     assert_non_null(strstr(content, "DCU_CHANNEL"));
     assert_non_null(strstr(content, "DDS_TOPOLOGY"));
 

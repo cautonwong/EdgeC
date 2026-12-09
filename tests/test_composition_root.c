@@ -125,7 +125,7 @@ static void test_composition_root_dependency_injection(void **state) {
 static void test_composition_root_zero_allocation_memory_port(void **state) {
     (void)state;
 
-    edge_composition_config_t cfg = {.product_name = "SmartBox-Gateway",
+    edge_composition_config_t cfg = {.product_name = "Demo-Gateway",
                                      .enable_anti_corruption = false};
 
     edge_composition_container_t *root = NULL;
