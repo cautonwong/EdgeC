@@ -144,40 +144,27 @@ static int send_sidecar_hello(int fd, const char *app_id) {
 }
 
 /* Build a spawn envp that carries EDGEC_APPS_ROOT without touching the
- * process-wide environment (setenv is not thread safe). */
+ * process-wide environment (setenv is not thread safe). The caller provides
+ * bounded stack storage so the hot spawn path adds no heap calls. */
 extern char **environ;
 
-static char **spawn_env_with_apps_root(const char *apps_root) {
+#define SPAWN_ENV_MAX 128u
+
+static bool build_spawn_env(const char *apps_root, char *entry, size_t entry_size,
+                            char *env[], size_t env_cap) {
     size_t count = 0;
     while (environ && environ[count]) count++;
-    char **env = calloc(count + 2, sizeof(*env));
-    if (!env) return NULL;
+    if (count + 1u > env_cap) return false;
+    int n = snprintf(entry, entry_size, "EDGEC_APPS_ROOT=%s", apps_root);
+    if (n <= 0 || (size_t)n >= entry_size) return false;
     size_t out = 0;
     for (size_t i = 0; i < count; i++) {
         if (strncmp(environ[i], "EDGEC_APPS_ROOT=", 16) == 0) continue;
         env[out++] = environ[i];
     }
-    size_t len = strlen("EDGEC_APPS_ROOT=") + strlen(apps_root) + 1;
-    char *entry = malloc(len);
-    if (!entry) {
-        free(env);
-        return NULL;
-    }
-    snprintf(entry, len, "EDGEC_APPS_ROOT=%s", apps_root);
     env[out++] = entry;
     env[out] = NULL;
-    return env;
-}
-
-static void free_spawn_env(char **env) {
-    if (!env) return;
-    for (size_t i = 0; env[i]; i++) {
-        if (strncmp(env[i], "EDGEC_APPS_ROOT=", 16) == 0) {
-            free(env[i]);
-            break;
-        }
-    }
-    free(env);
+    return true;
 }
 
 static app_runtime_t *find_app(app_host_runtime_t *rt, const char *app_id) {    if (!rt || !app_id) return NULL;
@@ -777,8 +764,10 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
         options.args = args;
         options.stdio = stdio;
         options.stdio_count = 4;
-        char **spawn_env = spawn_env_with_apps_root(rt->apps_root);
-        if (!spawn_env) {
+        char env_entry[320];
+        char *spawn_env[SPAWN_ENV_MAX];
+        if (!build_spawn_env(rt->apps_root, env_entry, sizeof(env_entry), spawn_env,
+                             SPAWN_ENV_MAX)) {
             close(fds[1]);
             app->process_closed = 1;
             destroy_server(app);
@@ -789,7 +778,6 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
 
         app->process.data = app;
         int rc = uv_spawn(rt->loop, &app->process, &options);
-        free_spawn_env(spawn_env);
         close(fds[1]);
         if (rc != 0) {
             app_host_log("warn", "AppHost: spawn sidecar %s failed: %s", app->wasm_path,
@@ -829,8 +817,10 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
     options.args = args;
     options.stdio = stdio;
     options.stdio_count = 3;
-    char **spawn_env = spawn_env_with_apps_root(rt->apps_root);
-    if (!spawn_env) {
+    char env_entry[320];
+    char *spawn_env[SPAWN_ENV_MAX];
+    if (!build_spawn_env(rt->apps_root, env_entry, sizeof(env_entry), spawn_env,
+                         SPAWN_ENV_MAX)) {
         close(fds[1]);
         app->process_closed = 1;
         destroy_server(app);
@@ -841,7 +831,6 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
 
     app->process.data = app;
     int rc = uv_spawn(rt->loop, &app->process, &options);
-    free_spawn_env(spawn_env);
     close(fds[1]);
     if (rc != 0) {
         app_host_log("warn", "AppHost: spawn %s failed: %s", rt->app_host_path,
