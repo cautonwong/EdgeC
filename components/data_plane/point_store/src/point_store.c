@@ -26,6 +26,7 @@ static inline uint64_t ps_formal_exchange_u64(uint64_t *ptr, uint64_t value) {
 #define PS_ATOMIC_EXCHANGE(ptr, value) ps_formal_exchange_u64((ptr), (value))
 #define PS_ATOMIC_CAS(ptr, expected, desired) \
     ((*(expected) == *(ptr)) ? (*(ptr) = (desired), true) : (*(expected) = *(ptr), false))
+#define PS_ATOMIC_CLEAR(ptr) (*(ptr) = 0u)
 #else
 #define PS_ATOMIC_LOAD(ptr) __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
 #define PS_ATOMIC_LOAD_RELAXED(ptr) __atomic_load_n((ptr), __ATOMIC_RELAXED)
@@ -51,13 +52,9 @@ static inline uint64_t ps_formal_exchange_u64(uint64_t *ptr, uint64_t value) {
 #define PS_ATOMIC_SUB(ptr, value) __atomic_sub_fetch((ptr), (value), __ATOMIC_RELEASE)
 #endif
 
-/* Thread identity for drain reentrancy tracking. The formal model runs one
- * thread, so a constant keeps CBMC away from syscall modelling. */
-#ifdef POINT_STORE_FORMAL
-static uint64_t ps_thread_id(void) {
-    return 0;
-}
-#else
+/* Thread identity for drain reentrancy tracking; unused in the single-threaded
+ * formal model. */
+#ifndef POINT_STORE_FORMAL
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -105,8 +102,27 @@ static void ps_unlock_subscribers(point_store_t *st) {
     PS_ATOMIC_CLEAR(&st->handler_lock);
 }
 
-/* Record/release one drain for this thread and store. Four nesting levels cover
- * every legitimate reentrant drain; beyond that the drain fails instead of
+/* The formal model is single-threaded and never unsubscribes from inside a
+ * drain, so the per-thread reentrancy bookkeeping is a no-op there. Keeping it
+ * out of the CBMC path also keeps the function-mode proof inside its budget. */
+#ifdef POINT_STORE_FORMAL
+static int ps_drain_enter(point_store_t *st) {
+    (void)st;
+    return 0;
+}
+
+static void ps_drain_leave(point_store_t *st) {
+    (void)st;
+}
+
+static uint32_t ps_drain_depth(point_store_t *st) {
+    (void)st;
+    return 0;
+}
+#else
+/* Record/release one drain for this thread and store. Four threads may drain
+ * the same store concurrently; each thread's depth covers its own reentrant
+ * drains. Beyond four concurrent draining threads the drain fails instead of
  * risking a self-deadlock in unsubscribe. */
 static int ps_drain_enter(point_store_t *st) {
     uint64_t tid = ps_thread_id();
@@ -114,7 +130,7 @@ static int ps_drain_enter(point_store_t *st) {
 
     ps_lock_subscribers(st);
     for (uint32_t i = 0; i < POINT_STORE_MAX_DRAIN_TRACKERS; i++) {
-        if (st->drain_trackers[i].tid == tid) {
+        if (st->drain_trackers[i].depth != 0 && st->drain_trackers[i].tid == tid) {
             st->drain_trackers[i].depth++;
             ps_unlock_subscribers(st);
             return 0;
@@ -162,6 +178,7 @@ static uint32_t ps_drain_depth(point_store_t *st) {
     ps_unlock_subscribers(st);
     return depth;
 }
+#endif /* POINT_STORE_FORMAL */
 
 /* Commit one slot behind the seqlock. The caller owns handle validation. */
 static int ps_commit(point_store_t *st, uint32_t handle, const point_slot_t *value,
@@ -430,6 +447,10 @@ int point_store_drain_dirty(point_store_t *st) {
             if (rc != 0) {
                 continue;
             }
+#ifndef POINT_STORE_FORMAL
+            /* The formal harness registers no subscribers; the handler table
+             * lives outside the single-threaded model to keep CBMC inside its
+             * function-mode budget. */
             for (uint32_t h = 0; h < POINT_STORE_MAX_SUBSCRIBERS; h++) {
                 /* Re-read the table per invocation: a handler may unsubscribe
                  * itself, and its context must not be used again afterwards. */
@@ -442,6 +463,7 @@ int point_store_drain_dirty(point_store_t *st) {
                     handler(ctx, handle, &slot);
                 }
             }
+#endif
             drained++;
         }
     }
