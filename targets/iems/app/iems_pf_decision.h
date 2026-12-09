@@ -197,6 +197,7 @@ iems_pf_target_t iems_pf_target_calculate(const iems_pf_cfg_t *cfg, const iems_p
 
 typedef struct {
     iems_pf_status_t state;
+    uint32_t reserved;
     /* 0 = not timing; otherwise the deviation start time + 1, so a start at
      * now_ms == 0 stays distinguishable from "not timing". At
      * now_ms == UINT64_MAX it saturates instead of wrapping to 0; the delay
