@@ -5,6 +5,7 @@
  */
 
 #include <cmocka.h>
+#include <errno.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -104,6 +105,59 @@ static void test_iems_fire_safety_3_stages(void** state) {
     assert_true(fabs(fire.release_countdown_s) < 1e-9);
 }
 
+static void test_iems_fire_safety_non_finite_fails_safe(void** state) {
+    (void)state;
+
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, NAN, 10.0, 25.0, false, false, 0.1), 0);
+    assert_true(fire.current_stage >= FIRE_STAGE_2_ALARM);
+    assert_true(fire.is_pcs_emergency_stop);
+    assert_true(fire.is_fire_damper_closed);
+    assert_false(fire.is_ventilation_fan_on);
+    assert_false(fire.is_gas_released);
+
+    /* A later zero reading must not downgrade the latched trip. */
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 0.0, 0.0, 0.0, false, false, 0.1), 0);
+    assert_true(fire.is_pcs_emergency_stop);
+
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, INFINITY, 10.0, 25.0, false, false, 0.1), 0);
+    assert_int_equal(fire.current_stage, FIRE_STAGE_2_ALARM);
+    assert_true(fire.is_pcs_emergency_stop);
+}
+
+static void test_iems_fire_safety_latches_release_and_reset(void** state) {
+    (void)state;
+
+    iems_fire_safety_interlock_t fire;
+    iems_fire_interlock_init(&fire);
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 120.0, 100.0, 60.0, true, false, 30.0), 0);
+    assert_true(fire.is_gas_released);
+
+    /* Burned-out sensors: zero/NaN cannot clear stage 3, breaker, estop or gas. */
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 0.0, 0.0, 0.0, false, false, 0.1), 0);
+    assert_int_equal(fire.current_stage, FIRE_STAGE_3_RELEASE);
+    assert_true(fire.is_hv_breaker_tripped);
+    assert_true(fire.is_pcs_emergency_stop);
+    assert_true(fire.is_gas_released);
+
+    assert_int_equal(iems_fire_interlock_reset(&fire), 0);
+    assert_int_equal(fire.current_stage, FIRE_STAGE_NORMAL);
+    assert_false(fire.is_hv_breaker_tripped);
+    assert_false(fire.is_pcs_emergency_stop);
+    assert_false(fire.is_gas_released);
+
+    /* Reset is refused while the last reading is dangerous. */
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 60.0, 10.0, 30.0, true, false, 0.1), 0);
+    assert_true(fire.is_pcs_emergency_stop);
+    assert_int_equal(iems_fire_interlock_reset(&fire), -EBUSY);
+    assert_true(fire.is_pcs_emergency_stop);
+    assert_int_equal(iems_fire_interlock_evaluate(&fire, 0.0, 0.0, 0.0, false, false, 0.1), 0);
+    assert_int_equal(fire.current_stage, FIRE_STAGE_NORMAL);
+    assert_int_equal(iems_fire_interlock_reset(&fire), 0);
+}
+
 static void test_iems_fire_safety_release_countdown(void** state) {
     (void)state;
 
@@ -174,6 +228,8 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_multi_pcs_load_sharing),
         cmocka_unit_test(test_iems_fire_safety_3_stages),
+        cmocka_unit_test(test_iems_fire_safety_non_finite_fails_safe),
+        cmocka_unit_test(test_iems_fire_safety_latches_release_and_reset),
         cmocka_unit_test(test_iems_fire_safety_release_countdown),
         cmocka_unit_test(test_iems_site_commissioning_preflight),
     };

@@ -5,6 +5,8 @@
 
 #include "iems_fire_safety_interlock.h"
 
+#include <errno.h>
+#include <math.h>
 #include <string.h>
 
 void iems_fire_interlock_init(iems_fire_safety_interlock_t* fire) {
@@ -23,6 +25,26 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
     fire->cabin_temp_c = temp;
     fire->is_smoke_detected = smoke;
     fire->is_water_immersion = water;
+
+    const bool latched_estop = fire->is_pcs_emergency_stop;
+    const bool latched_breaker = fire->is_hv_breaker_tripped;
+    const bool latched_gas = fire->is_gas_released;
+
+    /* Non-finite sensor data is not "safe": fail safe at alarm stage 2 and
+     * never let a NaN/Inf reading downgrade a latched release. */
+    if (!isfinite(co) || !isfinite(h2) || !isfinite(temp) || !isfinite(dt_s)) {
+        if (fire->current_stage != FIRE_STAGE_3_RELEASE) {
+            fire->current_stage = FIRE_STAGE_2_ALARM;
+        }
+        fire->is_sound_light_alarm = true;
+        fire->is_pcs_emergency_stop = true;
+        fire->is_fire_damper_closed = true;
+        fire->is_ventilation_fan_on = false;
+        fire->is_hv_breaker_tripped = latched_breaker;
+        fire->is_gas_released = latched_gas;
+        if (!latched_gas) fire->release_countdown_s = 30.0;
+        return 0;
+    }
 
     // Stage 3 Check: Dual Confirmation (Gas + Smoke or Extreme Temperature)
     if ((co > 100.0 && smoke) || (h2 > 800.0 && smoke) || temp > 70.0) {
@@ -46,10 +68,8 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
         fire->current_stage = FIRE_STAGE_2_ALARM;
         fire->is_sound_light_alarm = true;
         fire->is_pcs_emergency_stop = true;
-        fire->is_hv_breaker_tripped = false;
         fire->is_fire_damper_closed = true;
         fire->is_ventilation_fan_on = false;
-        fire->is_gas_released = false;
         fire->release_countdown_s = 30.0;
     }
     // Stage 1 Check: Early Warning (Trace Gas Detection)
@@ -58,9 +78,6 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
         fire->is_sound_light_alarm = true;
         fire->is_ventilation_fan_on = true;  // Turn on fan to dilute combustible gas
         fire->is_fire_damper_closed = false;
-        fire->is_pcs_emergency_stop = false;
-        fire->is_hv_breaker_tripped = false;
-        fire->is_gas_released = false;
         fire->release_countdown_s = 30.0;
     }
     // Normal Stage
@@ -69,12 +86,43 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
         fire->is_sound_light_alarm = false;
         fire->is_ventilation_fan_on = false;
         fire->is_fire_damper_closed = false;
-        fire->is_pcs_emergency_stop = false;
-        fire->is_hv_breaker_tripped = false;
-        fire->is_gas_released = false;
         fire->release_countdown_s = 30.0;
     }
 
+    /* Once tripped, the shutdown outputs and gas release stay latched until an
+     * explicit reset from a safe reading. */
+    if (latched_gas) {
+        fire->current_stage = FIRE_STAGE_3_RELEASE;
+        fire->is_sound_light_alarm = true;
+        fire->is_fire_damper_closed = true;
+        fire->is_ventilation_fan_on = false;
+    }
+    fire->is_pcs_emergency_stop = fire->is_pcs_emergency_stop || latched_estop;
+    fire->is_hv_breaker_tripped = fire->is_hv_breaker_tripped || latched_breaker;
+    fire->is_gas_released = fire->is_gas_released || latched_gas;
+
+    return 0;
+}
+
+int iems_fire_interlock_reset(iems_fire_safety_interlock_t* fire) {
+    if (!fire) return -1;
+
+    const bool safe = isfinite(fire->co_ppm) && isfinite(fire->h2_ppm) &&
+                      isfinite(fire->cabin_temp_c) && fire->co_ppm <= 30.0 &&
+                      fire->h2_ppm <= 100.0 && fire->cabin_temp_c <= 45.0 &&
+                      !fire->is_smoke_detected && !fire->is_water_immersion;
+    if (!safe) {
+        return -EBUSY;
+    }
+
+    fire->current_stage = FIRE_STAGE_NORMAL;
+    fire->is_sound_light_alarm = false;
+    fire->is_ventilation_fan_on = false;
+    fire->is_fire_damper_closed = false;
+    fire->is_pcs_emergency_stop = false;
+    fire->is_hv_breaker_tripped = false;
+    fire->is_gas_released = false;
+    fire->release_countdown_s = 30.0;
     return 0;
 }
 
@@ -96,8 +144,14 @@ int iems_fire_interlock_tick(iems_fire_safety_interlock_t* fire, const iems_fire
         fire->unavailable_ticks++;
     }
 
-    const uint32_t danger =
-        inputs->valid_mask & inputs->active_mask & IEMS_FIRE_INPUT_MASK_ALL;
-    fire->is_pcs_emergency_stop = danger != 0u;
+    const uint32_t valid = inputs->valid_mask & IEMS_FIRE_INPUT_MASK_ALL;
+    const uint32_t danger = valid & inputs->active_mask & IEMS_FIRE_INPUT_MASK_ALL;
+    if (danger != 0u) {
+        fire->is_pcs_emergency_stop = true;
+    } else if (valid == IEMS_FIRE_INPUT_MASK_ALL) {
+        /* Only a confirmed all-valid, all-clear sample clears the trip. */
+        fire->is_pcs_emergency_stop = false;
+    }
+    /* Otherwise sensor loss keeps the tripped state latched (fail safe). */
     return 0;
 }
