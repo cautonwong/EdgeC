@@ -51,10 +51,20 @@ static inline uint64_t ps_formal_exchange_u64(uint64_t *ptr, uint64_t value) {
 #define PS_ATOMIC_SUB(ptr, value) __atomic_sub_fetch((ptr), (value), __ATOMIC_RELEASE)
 #endif
 
-/* Number of drains this thread currently has on the stack. unsubscribe uses
- * it to wait for other threads' drains without deadlocking a handler that
- * unsubscribes itself. */
-static _Thread_local uint32_t ps_drain_depth;
+/* Thread identity for drain reentrancy tracking. The formal model runs one
+ * thread, so a constant keeps CBMC away from syscall modelling. */
+#ifdef POINT_STORE_FORMAL
+static uint64_t ps_thread_id(void) {
+    return 0;
+}
+#else
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static uint64_t ps_thread_id(void) {
+    return (uint64_t)(unsigned long)syscall(SYS_gettid);
+}
+#endif
 
 #ifndef POINT_STORE_NOW_NS
 static uint64_t ps_system_now_ns(void) {
@@ -93,6 +103,64 @@ static void ps_lock_subscribers(point_store_t *st) {
 
 static void ps_unlock_subscribers(point_store_t *st) {
     PS_ATOMIC_CLEAR(&st->handler_lock);
+}
+
+/* Record/release one drain for this thread and store. Four nesting levels cover
+ * every legitimate reentrant drain; beyond that the drain fails instead of
+ * risking a self-deadlock in unsubscribe. */
+static int ps_drain_enter(point_store_t *st) {
+    uint64_t tid = ps_thread_id();
+    int free_slot = -1;
+
+    ps_lock_subscribers(st);
+    for (uint32_t i = 0; i < POINT_STORE_MAX_DRAIN_TRACKERS; i++) {
+        if (st->drain_trackers[i].tid == tid) {
+            st->drain_trackers[i].depth++;
+            ps_unlock_subscribers(st);
+            return 0;
+        }
+        if (free_slot < 0 && st->drain_trackers[i].depth == 0) {
+            free_slot = (int)i;
+        }
+    }
+    if (free_slot < 0) {
+        ps_unlock_subscribers(st);
+        return -EOVERFLOW;
+    }
+    st->drain_trackers[free_slot].tid = tid;
+    st->drain_trackers[free_slot].depth = 1;
+    ps_unlock_subscribers(st);
+    return 0;
+}
+
+static void ps_drain_leave(point_store_t *st) {
+    uint64_t tid = ps_thread_id();
+
+    ps_lock_subscribers(st);
+    for (uint32_t i = 0; i < POINT_STORE_MAX_DRAIN_TRACKERS; i++) {
+        if (st->drain_trackers[i].depth != 0 && st->drain_trackers[i].tid == tid) {
+            if (--st->drain_trackers[i].depth == 0) {
+                st->drain_trackers[i].tid = 0;
+            }
+            break;
+        }
+    }
+    ps_unlock_subscribers(st);
+}
+
+static uint32_t ps_drain_depth(point_store_t *st) {
+    uint64_t tid = ps_thread_id();
+    uint32_t depth = 0;
+
+    ps_lock_subscribers(st);
+    for (uint32_t i = 0; i < POINT_STORE_MAX_DRAIN_TRACKERS; i++) {
+        if (st->drain_trackers[i].depth != 0 && st->drain_trackers[i].tid == tid) {
+            depth = st->drain_trackers[i].depth;
+            break;
+        }
+    }
+    ps_unlock_subscribers(st);
+    return depth;
 }
 
 /* Commit one slot behind the seqlock. The caller owns handle validation. */
@@ -311,11 +379,11 @@ int point_store_unsubscribe(point_store_t *st, int token) {
     ps_unlock_subscribers(st);
 
     /* Wait for other threads' drains to finish. This thread's own active
-     * drains are excluded (ps_drain_depth): a handler may unsubscribe itself,
+     * drains are excluded (ps_drain_depth(st)): a handler may unsubscribe itself,
      * and the drain re-reads the table before every invocation, so it will not
      * call the removed handler again. */
     if (removed) {
-        while (PS_ATOMIC_LOAD(&st->drain_active) > ps_drain_depth) {
+        while (PS_ATOMIC_LOAD(&st->drain_active) > ps_drain_depth(st)) {
             sched_yield();
         }
     }
@@ -327,7 +395,10 @@ int point_store_drain_dirty(point_store_t *st) {
         return -EINVAL;
     }
 
-    ps_drain_depth++;
+    int enter_rc = ps_drain_enter(st);
+    if (enter_rc != 0) {
+        return enter_rc;
+    }
     PS_ATOMIC_ADD(&st->drain_active, 1u);
 
     uint32_t words = (st->total_cap + 63u) / 64u;
@@ -376,7 +447,7 @@ int point_store_drain_dirty(point_store_t *st) {
     }
 
     PS_ATOMIC_SUB(&st->drain_active, 1u);
-    ps_drain_depth--;
+    ps_drain_leave(st);
     return drained;
 }
 

@@ -16,6 +16,7 @@
 #endif
 #define POINT_STORE_MAX_SLOTS (POINT_STORE_MAX_PRODUCT_SLOTS + POINT_STORE_MAX_APP_SLOTS)
 #define POINT_STORE_MAX_SUBSCRIBERS 32u
+#define POINT_STORE_MAX_DRAIN_TRACKERS 4u
 #define POINT_STORE_READ_RETRIES 64u
 
 typedef void (*edge_wakeup_fn)(void *ctx);
@@ -39,6 +40,12 @@ typedef struct {
      * a handler before clearing it, so a handler context cannot be freed
      * while another drain is still calling it. */
     uint32_t drain_active;
+    /* Per-thread drain reentrancy, so unsubscribe excludes its own drain
+     * without a process-wide thread-local. Guarded by handler_lock. */
+    struct {
+        uint64_t tid;
+        uint32_t depth;
+    } drain_trackers[POINT_STORE_MAX_DRAIN_TRACKERS];
     /* Monotonic persistence generation: WAL frames older than this snapshot
      * epoch are skipped on replay. Snapshot saves and WAL appends may run on
      * different threads, so access it through the PS_ATOMIC_* macros. */
