@@ -1009,7 +1009,10 @@ static void test_io_tcp_create_does_not_block_loop(void** state) {
     assert_non_null(pool);
 
     startup_probe_t *probe = malloc(sizeof(*probe));
-    assert_non_null(probe);
+    if (!probe) {
+        fail_msg("startup probe allocation failed");
+        return;
+    }
     memset(probe, 0, sizeof(*probe));
     assert_int_equal(uv_timer_init(&loop, &probe->timer), 0);
     probe->timer.data = probe;
