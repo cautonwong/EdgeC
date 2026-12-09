@@ -1,0 +1,8 @@
+components/data_plane/stream_ring/src/pipeline_loader_priv.h
+components/edge_api/src/edge_api_priv.h
+components/edge_core/src/edge_metrics_priv.h
+components/edge_io/src/engines/engine_priv_internal.h
+components/edge_mgmt/src/app_upgrade_grants.h
+infra/crypto/src/edge_guard_dpi_priv.h
+infra/edge_ports/src/edge_port_adapters_priv.h
+infra/platform/src/io_executor_linux_priv.h

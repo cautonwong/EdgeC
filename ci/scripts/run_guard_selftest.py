@@ -804,6 +804,13 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_foundation_standalone.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_standalone.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_standalone"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_standalone"),
+        "arg_flag": "--root"
+    },
+    {
         "guard_name": "check_stage_registry.py",
         "script": os.path.join(SCRIPTS_DIR, "check_stage_registry.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_stage_registry"),
@@ -1778,6 +1785,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_protocol_id_isolation.py",
     "check_public_uv_boundary.py",
     "check_uv_stack_close.py",
+    "check_foundation_standalone.py",
     "check_datahub_shadow_boundary.py",
     "check_architecture_graph.py",
     "check_app_isolation.py",
