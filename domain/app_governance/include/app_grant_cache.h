@@ -55,13 +55,15 @@ size_t app_grant_cache_storage_size(void);
 app_grant_cache_t *app_grant_cache_init_in(void *storage, size_t storage_size);
 
 /**
- * Replace the whole snapshot (writer side, runs after commit). Entries beyond
- * the fixed capacity are truncated; callers keep the registry bounded so this
- * cannot silently lose an active app in practice.
+ * Replace the whole snapshot (writer side, runs after commit). The snapshot is
+ * double-buffered: readers copy from the active buffer without taking a lock,
+ * while the writer fills the inactive one. Returns -EINVAL on NULL cache or
+ * NULL row arrays with a non-zero count, and -ENOSPC when a count exceeds the
+ * fixed capacity; on any error the previous snapshot stays intact.
  */
-void app_grant_cache_set(app_grant_cache_t *cache, const app_grant_cache_grant_t *grants,
-                         size_t grant_count, const app_grant_cache_point_t *points,
-                         size_t point_count, uint64_t generation);
+int app_grant_cache_set(app_grant_cache_t *cache, const app_grant_cache_grant_t *grants,
+                        size_t grant_count, const app_grant_cache_point_t *points,
+                        size_t point_count, uint64_t generation);
 
 uint64_t app_grant_cache_generation(const app_grant_cache_t *cache);
 
