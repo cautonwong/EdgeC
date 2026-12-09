@@ -12,6 +12,7 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 
 #include <cmocka.h>
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -572,10 +573,67 @@ static void test_uds_management_channel(void **state) {
     free(hub);
 }
 
+static void test_uds_rejects_excess_connections(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+
+    char path[] = "/tmp/edgeos_ctl_XXXXXX";
+    int fd = mkstemp(path);
+    assert_true(fd >= 0);
+    close(fd);
+    unlink(path);
+
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    service_t *svc = service_new(&loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems", NULL);
+    assert_non_null(srv);
+
+    enum { EXTRA = 8 };
+    int clients[REST_UDS_MAX_CLIENTS + EXTRA];
+    const int total = (int)(REST_UDS_MAX_CLIENTS + EXTRA);
+    for (int i = 0; i < total; i++) {
+        clients[i] = socket(AF_UNIX, SOCK_STREAM, 0);
+        assert_true(clients[i] >= 0);
+        struct sockaddr_un addr = {.sun_family = AF_UNIX};
+        snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+        assert_int_equal(connect(clients[i], (struct sockaddr *)&addr, sizeof(addr)), 0);
+        for (int tick = 0; tick < 8; tick++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+    }
+
+    /* Every excess connection was accepted and closed by the server. Without
+     * the reject handle the pending connection stays readable and libuv spins. */
+    int rejected = 0;
+    for (int i = (int)REST_UDS_MAX_CLIENTS; i < total; i++) {
+        struct pollfd pfd = {.fd = clients[i], .events = POLLIN};
+        if (poll(&pfd, 1, 500) > 0 && (pfd.revents & (POLLIN | POLLHUP)) != 0) {
+            char byte;
+            if (recv(clients[i], &byte, sizeof(byte), MSG_DONTWAIT) == 0) {
+                rejected++;
+            }
+        }
+    }
+    assert_int_equal(rejected, EXTRA);
+
+    for (int i = 0; i < total; i++) {
+        close(clients[i]);
+    }
+    rest_uds_server_stop(srv);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    free(hub);
+}
+
 int main(void) {
     (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_uds_management_channel),
+        cmocka_unit_test(test_uds_rejects_excess_connections),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

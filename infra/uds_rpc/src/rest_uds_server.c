@@ -448,10 +448,27 @@ static void on_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
     buf->len = buf->base ? 65536 : 0;
 }
 
+static void on_reject_close(uv_handle_t *handle) {
+    free(handle);
+}
+
+/* Accept a connection only to close it. Returning without accept leaves the
+ * pending connection readable, and libuv re-arms epoll at 100% CPU. */
+static void reject_connection(uv_stream_t *server) {
+    uv_pipe_t *reject = calloc(1, sizeof(*reject));
+    if (!reject) return;
+    uv_pipe_init(server->loop, reject, 0);
+    (void)uv_accept(server, (uv_stream_t *)reject);
+    uv_close((uv_handle_t *)reject, on_reject_close);
+}
+
 static void on_connect(uv_stream_t *server, int status) {
     if (status < 0) return;
     rest_uds_server_t *srv = (rest_uds_server_t *)server->data;
-    if (srv->client_count >= REST_UDS_MAX_CLIENTS) return;
+    if (srv->client_count >= REST_UDS_MAX_CLIENTS) {
+        reject_connection(server);
+        return;
+    }
     uds_client_t *client = calloc(1, sizeof(*client));
     if (!client) return;
     client->server = srv;
