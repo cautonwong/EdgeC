@@ -89,3 +89,30 @@ func TestSessionSignVerifyTamperAndRevoke(t *testing.T) {
 		t.Fatalf("expired token err = %v, want errSessionExpired", err)
 	}
 }
+
+func TestSessionCheckAndRevokeSweep(t *testing.T) {
+	m, err := newSessionManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _, err := m.issue("viewer", "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.check(s); err != nil {
+		t.Fatalf("fresh session rejected: %v", err)
+	}
+	m.mu.Lock()
+	m.revoked["stale"] = time.Now().Add(-time.Minute).Unix()
+	m.mu.Unlock()
+	m.revoke(s)
+	if err := m.check(s); err != errSessionRevoked {
+		t.Fatalf("revoked session err = %v, want errSessionRevoked", err)
+	}
+	m.mu.Lock()
+	_, stale := m.revoked["stale"]
+	m.mu.Unlock()
+	if stale {
+		t.Fatal("revoke did not sweep the expired entry")
+	}
+}
