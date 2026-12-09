@@ -279,6 +279,10 @@ static void *client_test_thread(void *arg) {
     return NULL;
 }
 
+static void on_stack_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void on_stop_async(uv_async_t *handle) {
     uv_stop(handle->loop);
 }
@@ -321,14 +325,16 @@ int main(void) {
     assert((sock_st.st_mode & 0777) == 0660);
     assert(sock_st.st_uid == geteuid());
 
-    uv_async_t stop_async;
-    uv_async_init(&loop, &stop_async, on_stop_async);
+    uv_async_t *stop_async = malloc(sizeof(*stop_async));
+    uv_timer_t *timeout_timer = malloc(sizeof(*timeout_timer));
+    assert(stop_async != NULL);
+    assert(timeout_timer != NULL);
+    uv_async_init(&loop, stop_async, on_stop_async);
 
-    uv_timer_t timeout_timer;
-    uv_timer_init(&loop, &timeout_timer);
-    uv_timer_start(&timeout_timer, on_timeout, 10000, 0);
+    uv_timer_init(&loop, timeout_timer);
+    uv_timer_start(timeout_timer, on_timeout, 10000, 0);
 
-    test_runner_ctx_t runner_ctx = {.stop_async = &stop_async, .status = -1};
+    test_runner_ctx_t runner_ctx = {.stop_async = stop_async, .status = -1};
 
     pthread_t th;
     assert(pthread_create(&th, NULL, client_test_thread, &runner_ctx) == 0);
@@ -343,9 +349,9 @@ int main(void) {
     uds_trans->destroy(uds_trans);
     edge_mcp_dispatcher_destroy(disp);
 
-    uv_timer_stop(&timeout_timer);
-    uv_close((uv_handle_t *)&timeout_timer, NULL);
-    uv_close((uv_handle_t *)&stop_async, NULL);
+    uv_timer_stop(timeout_timer);
+    uv_close((uv_handle_t *)timeout_timer, on_stack_handle_close);
+    uv_close((uv_handle_t *)stop_async, on_stack_handle_close);
 
     while (uv_run(&loop, UV_RUN_NOWAIT))
         ;

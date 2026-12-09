@@ -16,23 +16,28 @@ struct iec104_transport_s {
     iec104_transport_backend_t backend;
 };
 
+static void _on_client_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void _on_connect(uv_stream_t *server, int status) {
     if (status < 0) return;
     iec104_transport_t *transport = (iec104_transport_t *)server->data;
     if (!transport) return;
 
-    /* The client handle lives on the stack only until the accept completes;
-     * the fd is duplicated by the backend, so no handle needs to outlive it. */
-    uv_tcp_t client;
-    uv_tcp_init(server->loop, &client);
-    if (uv_accept(server, (uv_stream_t *)&client) == 0) {
+    /* The fd is duplicated by the backend; the heap handle only carries the
+     * accepted socket until it is closed by the loop. */
+    uv_tcp_t *client = calloc(1, sizeof(*client));
+    if (!client) return;
+    uv_tcp_init(server->loop, client);
+    if (uv_accept(server, (uv_stream_t *)client) == 0) {
         int fd = -1;
-        if (uv_fileno((const uv_handle_t *)&client, &fd) == 0 && fd >= 0 &&
+        if (uv_fileno((const uv_handle_t *)client, &fd) == 0 && fd >= 0 &&
             transport->backend.attach_client) {
             (void)transport->backend.attach_client(transport->backend.ctx, fd);
         }
     }
-    uv_close((uv_handle_t *)&client, NULL);
+    uv_close((uv_handle_t *)client, _on_client_close);
 }
 
 size_t iec104_transport_storage_size(void) {

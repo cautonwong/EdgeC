@@ -230,16 +230,22 @@ static void close_loop(uv_loop_t *loop) {
     assert_int_equal(uv_loop_close(loop), 0);
 }
 
+static void on_stop_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void on_stop_timer(uv_timer_t *timer) {
+
     uv_stop(timer->loop);
 }
 
 static void run_loop_for(uv_loop_t *loop, uint64_t ms) {
-    uv_timer_t stop;
-    assert_int_equal(uv_timer_init(loop, &stop), 0);
-    assert_int_equal(uv_timer_start(&stop, on_stop_timer, ms, 0), 0);
+    uv_timer_t *stop = malloc(sizeof(*stop));
+    assert_non_null(stop);
+    assert_int_equal(uv_timer_init(loop, stop), 0);
+    assert_int_equal(uv_timer_start(stop, on_stop_timer, ms, 0), 0);
     uv_run(loop, UV_RUN_DEFAULT);
-    uv_close((uv_handle_t *)&stop, NULL);
+    uv_close((uv_handle_t *)stop, on_stop_handle_close);
     uv_run(loop, UV_RUN_NOWAIT);
 }
 

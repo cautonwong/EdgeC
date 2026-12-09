@@ -800,6 +800,10 @@ static void _on_eof_event(io_handle_t *h, io_event_t evt, void *payload, void *u
     if (evt == IO_EVENT_ERROR) c->errors++;
 }
 
+static void on_stack_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void _on_eof_stop(uv_timer_t *handle) { uv_stop(handle->loop); }
 
 static void test_io_tcp_eof_reports_once(void **state) {
@@ -835,12 +839,13 @@ static void test_io_tcp_eof_reports_once(void **state) {
 
     close(peer_fd);
 
-    uv_timer_t stop;
-    assert_int_equal(uv_timer_init(&loop, &stop), 0);
-    assert_int_equal(uv_timer_start(&stop, _on_eof_stop, 100, 0), 0);
+    uv_timer_t *stop = malloc(sizeof(*stop));
+    assert_non_null(stop);
+    assert_int_equal(uv_timer_init(&loop, stop), 0);
+    assert_int_equal(uv_timer_start(stop, _on_eof_stop, 100, 0), 0);
     uv_run(&loop, UV_RUN_DEFAULT);
-    uv_timer_stop(&stop);
-    uv_close((uv_handle_t *)&stop, NULL);
+    uv_timer_stop(stop);
+    uv_close((uv_handle_t *)stop, on_stack_handle_close);
 
     h->ops->destroy(h);
     uv_run(&loop, UV_RUN_DEFAULT);
@@ -918,20 +923,23 @@ static void test_io_uart_partial_write_finishes(void **state) {
     assert_int_equal(h->ops->write_async(h, tx), 0);
     net_buf_unref(tx);
 
-    uv_timer_t drain, watchdog;
-    assert_int_equal(uv_timer_init(&loop, &drain), 0);
-    drain.data = &c;
-    assert_int_equal(uv_timer_start(&drain, _on_partial_drain, 1, 1), 0);
-    assert_int_equal(uv_timer_init(&loop, &watchdog), 0);
-    watchdog.data = &c;
-    assert_int_equal(uv_timer_start(&watchdog, _on_partial_timeout, 3000, 0), 0);
+    uv_timer_t *drain = malloc(sizeof(*drain));
+    uv_timer_t *watchdog = malloc(sizeof(*watchdog));
+    assert_non_null(drain);
+    assert_non_null(watchdog);
+    assert_int_equal(uv_timer_init(&loop, drain), 0);
+    drain->data = &c;
+    assert_int_equal(uv_timer_start(drain, _on_partial_drain, 1, 1), 0);
+    assert_int_equal(uv_timer_init(&loop, watchdog), 0);
+    watchdog->data = &c;
+    assert_int_equal(uv_timer_start(watchdog, _on_partial_timeout, 3000, 0), 0);
 
     uv_run(&loop, UV_RUN_DEFAULT);
 
-    uv_timer_stop(&drain);
-    uv_timer_stop(&watchdog);
-    uv_close((uv_handle_t *)&drain, NULL);
-    uv_close((uv_handle_t *)&watchdog, NULL);
+    uv_timer_stop(drain);
+    uv_timer_stop(watchdog);
+    uv_close((uv_handle_t *)drain, on_stack_handle_close);
+    uv_close((uv_handle_t *)watchdog, on_stack_handle_close);
     h->ops->destroy(h);
     uv_run(&loop, UV_RUN_DEFAULT);
     close(master_fd);

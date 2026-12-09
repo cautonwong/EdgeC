@@ -99,16 +99,21 @@ static void _on_read(uv_stream_t *client, ssize_t nread, const uv_buf_t *buf) {
     if (buf->base) free(buf->base);
 }
 
+static void _on_reject_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void _on_new_connection(uv_stream_t *server, int status) {
     if (status < 0) return;
     passthrough_server_t *srv = (passthrough_server_t *)server->data;
     
     if (srv->session_active) {
-        // Refuse multiple sessions
-        uv_tcp_t tmp;
-        uv_tcp_init(srv->mgr->loop, &tmp);
-        uv_accept(server, (uv_stream_t *)&tmp);
-        uv_close((uv_handle_t *)&tmp, NULL);
+        // Refuse multiple sessions: accept into a heap handle and close it.
+        uv_tcp_t *tmp = calloc(1, sizeof(*tmp));
+        if (!tmp) return;
+        uv_tcp_init(srv->mgr->loop, tmp);
+        (void)uv_accept(server, (uv_stream_t *)tmp);
+        uv_close((uv_handle_t *)tmp, _on_reject_close);
         return;
     }
 

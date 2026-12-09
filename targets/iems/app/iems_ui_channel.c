@@ -7,6 +7,10 @@
 #include "edge_uds_security.h"
 #include "iems_ui_channel.h"
 
+static void on_ui_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void on_ui_connect(uv_stream_t *server, int status) {
     if (status < 0) return;
     iems_ui_channel_t *ch = (iems_ui_channel_t *)server->data;
@@ -21,7 +25,7 @@ static void on_ui_connect(uv_stream_t *server, int status) {
          * plane (UDS REST). */
         edge_fd_send(cfd, datahub_get_ring_fd(ch->hub));
     }
-    uv_close((uv_handle_t *)client, (uv_close_cb)free);
+    uv_close((uv_handle_t *)client, on_ui_handle_close);
 }
 
 void iems_ui_channel_start(iems_ui_channel_t *ch, uv_loop_t *loop, datahub_t *hub,
@@ -46,12 +50,12 @@ void iems_ui_channel_start(iems_ui_channel_t *ch, uv_loop_t *loop, datahub_t *hu
         LOG_ERROR(LOG_CAT_CORE, "IEMS-INIT: UI listen FAILED: %s", uv_strerror(listen_rc));
         unlink(path);  // bind 成功、listen 失败会留下没人听的 socket 文件
     }
-    uv_close((uv_handle_t *)ch->srv, (uv_close_cb)free);
+    uv_close((uv_handle_t *)ch->srv, on_ui_handle_close);
     ch->srv = NULL;
 }
 
 void iems_ui_channel_close(iems_ui_channel_t *ch) {
     if (!ch || !ch->srv) return;
-    uv_close((uv_handle_t *)ch->srv, (uv_close_cb)free);
+    uv_close((uv_handle_t *)ch->srv, on_ui_handle_close);
     ch->srv = NULL;
 }

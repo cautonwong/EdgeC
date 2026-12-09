@@ -29,6 +29,11 @@
 #include "northbound_mgr.h"
 #include "snf_sqlite_adapter.h"
 
+static void on_dcu_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
+
 typedef struct {
     bus_orchestrator_t* orch;
     datahub_t* hub;
@@ -90,7 +95,7 @@ static void _on_dcu_north_connect(uv_stream_t* server, int status) {
             }
         }
     }
-    uv_close((uv_handle_t*)client, (uv_close_cb)free);
+    uv_close((uv_handle_t*)client, on_dcu_handle_close);
 }
 
 static dcu_698_record_ctx_t g_record_ctx;
