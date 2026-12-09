@@ -45,7 +45,7 @@ jobs:
       - name: Setup Go Environment
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24'
+          go-version: '1.25'
           cache: true
 
       - name: Install System Dependencies
@@ -339,10 +339,10 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Setup Go 1.24
+      - name: Setup Go 1.25
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24'
+          go-version: '1.25'
           cache-dependency-path: go/go.sum
 
       - name: Setup Node.js 20
