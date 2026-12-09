@@ -150,6 +150,16 @@ def _ncmd_topic() -> str:
     return f"edge/{_node_id()}/NCMD"
 
 
+def _downlink_token() -> str:
+    return os.environ.get("IEMS_NORTH_DOWNLINK_TOKEN", "edgec-acceptance-downlink-token")
+
+
+def _ncmd_payload(point: str, value: float, cmd_id: str) -> bytes:
+    return (
+        f'{{"p":"{point}","v":{value},"id":"{cmd_id}","token":"{_downlink_token()}"}}'
+    ).encode()
+
+
 def _wait_ack(probe, name: str, timeout: float = 15.0) -> float:
     """等 `<name>.ack` 这条回执，返回它的值（1 成功 / 0 失败）。"""
     key = f"{name}.ack"
@@ -182,7 +192,9 @@ def test_mqtt_downlink_executes_and_acks(northbound_probe, northbound_publisher)
 
     try:
         northbound_publisher.publish(
-            _ncmd_topic(), b'{"p":"VOLTAGE_PHASE_A","v":210.0}', qos=1
+            _ncmd_topic(),
+            _ncmd_payload("VOLTAGE_PHASE_A", target_v, "accept-set-voltage-1"),
+            qos=1,
         )
         ack = _wait_ack(northbound_probe, "VOLTAGE_PHASE_A")
         assert ack == 1.0, (
@@ -198,7 +210,9 @@ def test_mqtt_downlink_executes_and_acks(northbound_probe, northbound_publisher)
     finally:
         # 还原台架读数，别把 210V 留给别的用例
         northbound_publisher.publish(
-            _ncmd_topic(), f'{{"p":"VOLTAGE_PHASE_A","v":{VOLTAGE}}}'.encode(), qos=1
+            _ncmd_topic(),
+            _ncmd_payload("VOLTAGE_PHASE_A", VOLTAGE, "accept-restore-voltage-2"),
+            qos=1,
         )
         _wait_ack(northbound_probe, "VOLTAGE_PHASE_A")
 
@@ -212,7 +226,9 @@ def test_unknown_point_gets_failure_ack(northbound_probe, northbound_publisher):
     排查方向直接错一半。
     """
     northbound_publisher.publish(
-        _ncmd_topic(), b'{"p":"NO_SUCH_POINT","v":1}', qos=1
+        _ncmd_topic(),
+        _ncmd_payload("NO_SUCH_POINT", 1, "accept-unknown-point-3"),
+        qos=1,
     )
     ack = _wait_ack(northbound_probe, "NO_SUCH_POINT")
     assert ack == 0.0, f"不存在的点位回了成功回执（{ack}）—— 主站会以为真写下去了"

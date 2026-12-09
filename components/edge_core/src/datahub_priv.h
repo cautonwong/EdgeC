@@ -29,8 +29,8 @@ struct datahub_s {
     datahub_ref_t refs[32];  // [新增] 引用注册表，支持32个并发大块数据流
     atomic_int ref_count;    // [优化] 改为原子类型
 
-    datahub_on_data_cb legacy_cb;
-    void *legacy_user_data;
+    _Atomic(datahub_on_data_cb) legacy_cb;
+    _Atomic(void *) legacy_user_data;
     uv_async_t legacy_async;
 
     // --- [ADR-0001] Metrics ---

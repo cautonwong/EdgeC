@@ -136,8 +136,8 @@ def _collect(root, build, problems):
             skipped += 1
             continue
         rel = declared if _checked_source(declared) else real
-        # CMake's Ninja generator (3.22) omits "output"; recover the object
-        # path from the compile command's -o argument.
+        # CMake's Ninja generator (3.22) omits "output", while newer CMake emits
+        # a path relative to "directory". Resolve both forms against directory/build.
         obj = entry.get("output")
         if not obj:
             parts = shlex.split(entry.get("command", ""))
@@ -148,8 +148,8 @@ def _collect(root, build, problems):
                 if part.startswith("-o") and len(part) > 2:
                     obj = part[2:]
                     break
-            if obj and not os.path.isabs(obj):
-                obj = os.path.join(entry.get("directory", ""), obj)
+        if obj and not os.path.isabs(obj):
+            obj = os.path.join(entry.get("directory") or build, obj)
         if not obj or not os.path.isfile(obj):
             problems.append(f"missing object for `{rel}`: {obj}")
             continue

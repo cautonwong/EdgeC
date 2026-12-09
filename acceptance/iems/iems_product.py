@@ -747,6 +747,10 @@ def main() -> int:
         # broker 地址由用例侧给（端口随机）：env 是白名单字典，
         # 写死就等于用例永远连不上它自己起的那个 broker。
         "MQTT_BROKER": os.environ.get("MQTT_BROKER", "tcp://127.0.0.1:1883"),
+        # 下行鉴权 fail-closed：产品要求显式 token，验收台架给默认测试 token。
+        "IEMS_NORTH_DOWNLINK_TOKEN": os.environ.get(
+            "IEMS_NORTH_DOWNLINK_TOKEN", "edgec-acceptance-downlink-token"
+        ),
     }
     # 主题身份也由用例侧给：台架并发跑多个产品时不能撞主题。
     for _k in ("MQTT_NODE_ID", "MQTT_GROUP_ID", "MQTT_PROTOCOL"):

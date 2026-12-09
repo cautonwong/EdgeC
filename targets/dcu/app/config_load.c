@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define DCU_ENV_MAX 128
+#define DCU_ENV_MAX 512
 #define DCU_ENV_KEY_MAX 64
 #define DCU_ENV_VALUE_MAX 256
 
