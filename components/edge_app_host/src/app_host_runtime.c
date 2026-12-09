@@ -35,6 +35,7 @@ typedef enum {
     APP_RUNTIME_RUNNING = 0,
     APP_RUNTIME_STOPPING, /**< app_will_stop queued; waiting for ack, exit or deadline */
     APP_RUNTIME_STOPPED,  /**< termination path taken; the exit callback still owns removal */
+    APP_RUNTIME_STARTING, /**< sidecar spawned; waiting for the verified hello ack */
 } app_runtime_state_t;
 
 typedef struct {
@@ -94,9 +95,17 @@ struct app_host_runtime_s {
     uint64_t will_stop_sent;
     uint64_t will_stop_acked;
     uint64_t will_stop_expired;
+    unsigned unwind_closes; /**< handles still closing before a failed create frees rt */
     app_runtime_t *apps[APP_HOST_RUNTIME_MAX];
     restart_timer_t *restarts[APP_HOST_RUNTIME_MAX];
 };
+
+static void on_hello_acked(void *ctx) {
+    app_runtime_t *app = (app_runtime_t *)ctx;
+    if (app && app->state == APP_RUNTIME_STARTING) {
+        app->state = APP_RUNTIME_RUNNING;
+    }
+}
 
 /* Sidecar handshake: the product sends hello before the entry starts. It is a
  * raw pre-loop write to the parent socket end, so no event id can collide; the
@@ -104,9 +113,9 @@ struct app_host_runtime_s {
 static int send_sidecar_hello(int fd, const char *app_id) {
     uint8_t token[16];
     if (uv_random(NULL, NULL, token, sizeof(token), 0, NULL) != 0) {
-        uint64_t seed = uv_hrtime() ^ ((uint64_t)getpid() << 32);
-        memcpy(token, &seed, sizeof(seed));
-        memset(token + sizeof(seed), 0, sizeof(token) - sizeof(seed));
+        /* A predictable instance token would let another process forge the
+         * handshake; refuse to start instead of falling back. */
+        return -1;
     }
     char hex[33];
     for (size_t i = 0; i < sizeof(token); i++) {
@@ -127,14 +136,51 @@ static int send_sidecar_hello(int fd, const char *app_id) {
     size_t sent = 0;
     while (sent < (size_t)n + 4) {
         ssize_t w = write(fd, frame + sent, (size_t)n + 4 - sent);
+        if (w < 0 && errno == EINTR) continue;
         if (w <= 0) return -1;
         sent += (size_t)w;
     }
     return 0;
 }
 
-static app_runtime_t *find_app(app_host_runtime_t *rt, const char *app_id) {
-    if (!rt || !app_id) return NULL;
+/* Build a spawn envp that carries EDGEC_APPS_ROOT without touching the
+ * process-wide environment (setenv is not thread safe). */
+extern char **environ;
+
+static char **spawn_env_with_apps_root(const char *apps_root) {
+    size_t count = 0;
+    while (environ && environ[count]) count++;
+    char **env = calloc(count + 2, sizeof(*env));
+    if (!env) return NULL;
+    size_t out = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (strncmp(environ[i], "EDGEC_APPS_ROOT=", 16) == 0) continue;
+        env[out++] = environ[i];
+    }
+    size_t len = strlen("EDGEC_APPS_ROOT=") + strlen(apps_root) + 1;
+    char *entry = malloc(len);
+    if (!entry) {
+        free(env);
+        return NULL;
+    }
+    snprintf(entry, len, "EDGEC_APPS_ROOT=%s", apps_root);
+    env[out++] = entry;
+    env[out] = NULL;
+    return env;
+}
+
+static void free_spawn_env(char **env) {
+    if (!env) return;
+    for (size_t i = 0; env[i]; i++) {
+        if (strncmp(env[i], "EDGEC_APPS_ROOT=", 16) == 0) {
+            free(env[i]);
+            break;
+        }
+    }
+    free(env);
+}
+
+static app_runtime_t *find_app(app_host_runtime_t *rt, const char *app_id) {    if (!rt || !app_id) return NULL;
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
         if (rt->apps[i] && strcmp(rt->apps[i]->app_id, app_id) == 0) return rt->apps[i];
     }
@@ -237,6 +283,33 @@ static void on_sigchld(uv_signal_t *handle, int signum) {
     }
 }
 
+static void on_unwind_close(uv_handle_t *handle) {
+    app_host_runtime_t *rt = (app_host_runtime_t *)handle->data;
+    if (rt && rt->unwind_closes > 0 && --rt->unwind_closes == 0) {
+        free(rt);
+    }
+}
+
+static void unwind_close_handle(app_host_runtime_t *rt, uv_handle_t *handle) {
+    handle->data = rt;
+    rt->unwind_closes++;
+    uv_close(handle, on_unwind_close);
+}
+
+/* A failed create must not leave live libuv handles pointing at freed memory;
+ * close every initialized handle and let the last close callback free rt. */
+static void unwind_create(app_host_runtime_t *rt, bool stop_timer_ready, bool sigchld_ready,
+                          bool watch_ready) {
+    if (!stop_timer_ready && !sigchld_ready && !watch_ready) {
+        free(rt);
+        return;
+    }
+    rt->unwind_closes = 0;
+    if (watch_ready) unwind_close_handle(rt, (uv_handle_t *)&rt->launcher_watch);
+    if (sigchld_ready) unwind_close_handle(rt, (uv_handle_t *)&rt->sigchld);
+    if (stop_timer_ready) unwind_close_handle(rt, (uv_handle_t *)&rt->stop_timer);
+}
+
 app_host_runtime_t *app_host_runtime_create(uv_loop_t *loop, const app_host_runtime_config_t *cfg) {
     if (!loop || !cfg || !cfg->product) return NULL;
     app_host_runtime_t *rt = calloc(1, sizeof(*rt));
@@ -245,29 +318,45 @@ app_host_runtime_t *app_host_runtime_create(uv_loop_t *loop, const app_host_runt
     rt->cfg = *cfg;
 
     const char *path = cfg->app_host_path;
-    if (!path || !path[0]) path = "/usr/libexec/edgeos/app-host";
-    snprintf(rt->app_host_path, sizeof(rt->app_host_path), "%s", path);
-    if (access(rt->app_host_path, X_OK) != 0) {
-        snprintf(rt->app_host_path, sizeof(rt->app_host_path), "app-host");
+    if (!path || path[0] != '/' ||
+        snprintf(rt->app_host_path, sizeof(rt->app_host_path), "%s", path) >=
+            (int)sizeof(rt->app_host_path) ||
+        access(rt->app_host_path, X_OK) != 0) {
+        /* No bare-name / PATH fallback: an app-host that cannot be resolved
+         * exactly is a startup failure, not a reason to run unconfined. */
+        app_host_log("error", "app_host_path is missing, not absolute, or not executable");
+        free(rt);
+        return NULL;
     }
 
     const char *apps_root = cfg->apps_root;
     if (!apps_root || !apps_root[0]) apps_root = "/var/edgeos/apps";
     snprintf(rt->apps_root, sizeof(rt->apps_root), "%s", apps_root);
-    setenv("EDGEC_APPS_ROOT", rt->apps_root, 1);
+
+    /* Initialize the stop timer before any handle that would need unwinding:
+     * a failure here can free the runtime without leaving live handles. */
+    if (uv_timer_init(loop, &rt->stop_timer) != 0) {
+        free(rt);
+        return NULL;
+    }
+    rt->stop_timer.data = rt;
 
     rt->use_launcher = cfg->use_launcher;
     if (rt->use_launcher) {
         if (!cfg->launcher_ops) {
             app_host_log("error", "launcher client ops not injected; refusing to run without the launcher");
-            free(rt);
+            unwind_create(rt, true, false, false);
             return NULL;
         }
         rt->sigchld.data = rt;
-        if (uv_signal_init(loop, &rt->sigchld) != 0 ||
-            uv_signal_start(&rt->sigchld, on_sigchld, SIGCHLD) != 0) {
+        if (uv_signal_init(loop, &rt->sigchld) != 0) {
             app_host_log("error", "SIGCHLD watcher unavailable; refusing to run without the launcher");
-            free(rt);
+            unwind_create(rt, true, false, false);
+            return NULL;
+        }
+        if (uv_signal_start(&rt->sigchld, on_sigchld, SIGCHLD) != 0) {
+            app_host_log("error", "SIGCHLD watcher unavailable; refusing to run without the launcher");
+            unwind_create(rt, true, true, false);
             return NULL;
         }
         rt->sigchld_active = 1;
@@ -279,11 +368,6 @@ app_host_runtime_t *app_host_runtime_create(uv_loop_t *loop, const app_host_runt
             rt->launcher_watch_active = 1;
         }
     }
-    if (uv_timer_init(loop, &rt->stop_timer) != 0) {
-        free(rt);
-        return NULL;
-    }
-    rt->stop_timer.data = rt;
     return rt;
 }
 
@@ -649,12 +733,16 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
      * explicitly via --close-fd, so EOF arrives on stop either way. */
     fcntl(fds[0], F_SETFD, FD_CLOEXEC);
 
-    if (profile == APP_EXECUTION_PROFILE_SIDECAR && send_sidecar_hello(fds[0], app_id) != 0) {
-        close(fds[1]);
-        app->process_closed = 1;
-        destroy_server(app);
-        maybe_free_app(app);
-        return -1;
+    if (profile == APP_EXECUTION_PROFILE_SIDECAR) {
+        app->state = APP_RUNTIME_STARTING;
+        app_host_server_expect_hello_ack(app->server, on_hello_acked, app);
+        if (send_sidecar_hello(fds[0], app_id) != 0) {
+            close(fds[1]);
+            app->process_closed = 1;
+            destroy_server(app);
+            maybe_free_app(app);
+            return -1;
+        }
     }
 
     if (rt->use_launcher) {
@@ -689,9 +777,19 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
         options.args = args;
         options.stdio = stdio;
         options.stdio_count = 4;
+        char **spawn_env = spawn_env_with_apps_root(rt->apps_root);
+        if (!spawn_env) {
+            close(fds[1]);
+            app->process_closed = 1;
+            destroy_server(app);
+            maybe_free_app(app);
+            return -1;
+        }
+        options.env = spawn_env;
 
         app->process.data = app;
         int rc = uv_spawn(rt->loop, &app->process, &options);
+        free_spawn_env(spawn_env);
         close(fds[1]);
         if (rc != 0) {
             app_host_log("warn", "AppHost: spawn sidecar %s failed: %s", app->wasm_path,
@@ -731,9 +829,19 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
     options.args = args;
     options.stdio = stdio;
     options.stdio_count = 3;
+    char **spawn_env = spawn_env_with_apps_root(rt->apps_root);
+    if (!spawn_env) {
+        close(fds[1]);
+        app->process_closed = 1;
+        destroy_server(app);
+        maybe_free_app(app);
+        return -1;
+    }
+    options.env = spawn_env;
 
     app->process.data = app;
     int rc = uv_spawn(rt->loop, &app->process, &options);
+    free_spawn_env(spawn_env);
     close(fds[1]);
     if (rc != 0) {
         app_host_log("warn", "AppHost: spawn %s failed: %s", rt->app_host_path,

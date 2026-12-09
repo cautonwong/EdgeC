@@ -153,6 +153,15 @@ void app_host_server_set_event_ack_cb(app_host_server_t *srv, app_host_event_ack
                                       void *ctx);
 
 /**
+ * Require the sidecar hello ack ({id:0,ok:true,result:{abi:"1.0.0"}}) before the
+ * app is considered running. cb runs once, on the loop thread, when a valid ack
+ * arrives; a missing or malformed ack never invokes it.
+ */
+typedef void (*app_host_hello_ack_cb_t)(void *ctx);
+void app_host_server_expect_hello_ack(app_host_server_t *srv, app_host_hello_ack_cb_t cb,
+                                      void *ctx);
+
+/**
  * Queue one platform event (kind plus a JSON text payload) for the app. The
  * queue is mutex-protected, so any thread may call this; delivery itself stays
  * on the loop thread and waits for the previous event's ack, like point

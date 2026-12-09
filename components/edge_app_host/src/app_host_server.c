@@ -98,6 +98,10 @@ struct app_host_server_s {
     char pending_kind[APP_HOST_EVENT_KIND_SIZE]; /* platform kind in flight, "" for point */
     app_host_event_ack_cb_t event_ack_cb;
     void *event_ack_ctx;
+    app_host_hello_ack_cb_t hello_ack_cb;
+    void *hello_ack_ctx;
+    uint8_t hello_expected; /* sidecar must ack the token-bearing hello before RUNNING */
+    uint8_t hello_acked;
     uint32_t tick_ms;
     uint64_t ticks_enqueued;
     uint64_t ticks_skipped;
@@ -417,6 +421,15 @@ void app_host_server_set_event_ack_cb(app_host_server_t *srv, app_host_event_ack
     if (!srv) return;
     srv->event_ack_cb = cb;
     srv->event_ack_ctx = ctx;
+}
+
+void app_host_server_expect_hello_ack(app_host_server_t *srv, app_host_hello_ack_cb_t cb,
+                                      void *ctx) {
+    if (!srv) return;
+    srv->hello_ack_cb = cb;
+    srv->hello_ack_ctx = ctx;
+    srv->hello_expected = 1;
+    srv->hello_acked = 0;
 }
 
 static int tick_queued(app_host_server_t *srv) {
@@ -971,6 +984,20 @@ static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
     cJSON *fn = cJSON_GetObjectItemCaseSensitive(root, "fn");
     cJSON *args = cJSON_GetObjectItemCaseSensitive(root, "args");
     if (!cJSON_IsString(fn)) {
+        /* The id-0 no-fn frame is the sidecar hello ack; it must carry the ABI
+         * version before the runtime treats the app as running. */
+        if (srv->hello_expected && !srv->hello_acked && id == 0) {
+            cJSON *ok = cJSON_GetObjectItemCaseSensitive(root, "ok");
+            cJSON *result = cJSON_GetObjectItemCaseSensitive(root, "result");
+            cJSON *abi = cJSON_GetObjectItemCaseSensitive(result, "abi");
+            if (cJSON_IsTrue(ok) && cJSON_IsString(abi) &&
+                strcmp(abi->valuestring, "1.0.0") == 0) {
+                srv->hello_acked = 1;
+                if (srv->hello_ack_cb) srv->hello_ack_cb(srv->hello_ack_ctx);
+            }
+            cJSON_Delete(root);
+            return;
+        }
         /* A no-fn frame is the event ack when the id matches. Anything else is
          * ignored: answering a stray id would desynchronize the app's calls. */
         if (srv->pending_event_id != 0 && id == srv->pending_event_id) {

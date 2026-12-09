@@ -157,7 +157,7 @@ static void plant_grants(void) {
     app_grant_cache_point_t points[] = {
         {.app_id = APP_ID, .name = "value", .slot = 0},
     };
-    app_grant_cache_set(g_grants, grants, 3, points, 1, 1);
+    assert_int_equal(app_grant_cache_set(g_grants, grants, 3, points, 1, 1), 0);
 }
 
 static void reset_observations(void) {
@@ -488,7 +488,23 @@ static void test_sidecar_go_guardrail(void **state) {
 
 static void test_sidecar_python_guardrail(void **state) {
     (void)state;
-    run_sidecar_direct(getenv("EDGEC_SIDECAR_PYTHON_ENTRY"), "python");
+    const char *python_entry = getenv("EDGEC_SIDECAR_PYTHON_ENTRY");
+    if (!python_entry || access(python_entry, R_OK) != 0) skip();
+
+    uint8_t *payload = NULL;
+    size_t payload_len = 0;
+    assert_int_equal(read_file(python_entry, &payload, &payload_len), 0);
+    char manifest[384];
+    sidecar_manifest_json(manifest, sizeof(manifest), APP_ID, "python");
+    void *package = NULL;
+    size_t package_len = 0;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    /* Sidecar packages are ELF only now; a shebang entry must be refused. */
+    assert_int_not_equal(edge_eapp_build(manifest, payload, payload_len, kSeed, &package,
+                                         &package_len, reason, sizeof(reason)),
+                         0);
+    assert_non_null(strstr(reason, "ELF"));
+    free(payload);
 }
 
 static void test_sidecar_quickjs_guardrail(void **state) {
@@ -549,8 +565,8 @@ static int launcher_teardown(void **state) {
 static void test_sidecar_launcher_guardrail(void **state) {
     (void)state;
     if (geteuid() != 0) skip();
-    const char *python_entry = getenv("EDGEC_SIDECAR_PYTHON_ENTRY");
-    if (!python_entry || access(python_entry, R_OK) != 0 ||
+    const char *sidecar_entry = getenv("EDGEC_SIDECAR_GO_ENTRY");
+    if (!sidecar_entry || access(sidecar_entry, R_OK) != 0 ||
         !getenv("EDGEC_LAUNCHER_PATH")) {
         skip();
     }
@@ -594,9 +610,9 @@ static void test_sidecar_launcher_guardrail(void **state) {
 
     uint8_t *payload = NULL;
     size_t payload_len = 0;
-    assert_int_equal(read_file(python_entry, &payload, &payload_len), 0);
+    assert_int_equal(read_file(sidecar_entry, &payload, &payload_len), 0);
     char manifest_json[384];
-    sidecar_manifest_json(manifest_json, sizeof(manifest_json), APP_ID, "python");
+    sidecar_manifest_json(manifest_json, sizeof(manifest_json), APP_ID, "go");
     edge_eapp_package_t verified;
     validate_package(manifest_json, payload, payload_len, &verified);
 
