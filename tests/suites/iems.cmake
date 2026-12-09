@@ -786,8 +786,10 @@ add_edge_test(test_iems_north_iec104 test_iems_iec104_north.c)
 
 # IEMS-ARCH-D60a：accept 路径阻塞探针。测试 TU 直接包含实现文件并用桩替换
 # io/bus 依赖，驱动真实 accept 回调；不链接 iems_app_lib 以免同名符号冲突。
-add_executable(test_iems_north_accept_block test_iems_north_accept_block.c)
+add_executable(test_iems_north_accept_block test_iems_north_accept_block.c
+    ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_uds_security.c)
 target_include_directories(test_iems_north_accept_block PRIVATE
+    ${CMAKE_SOURCE_DIR}/infra/platform/include
     ${CMAKE_SOURCE_DIR}/targets/iems/app
     ${CMAKE_SOURCE_DIR}/foundation/include
     ${CMAKE_SOURCE_DIR}/components/edge_session/include

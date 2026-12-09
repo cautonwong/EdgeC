@@ -30,6 +30,7 @@ typedef struct {
     uv_pipe_t *server_pipe;
     char socket_path[256];
     uds_client_t clients[MAX_UDS_CLIENTS];
+    const mcp_uds_guard_ops_t *ops;
     bool is_running;
 } uds_server_priv_t;
 
@@ -188,6 +189,11 @@ static void on_new_connection(uv_stream_t *server, int status) {
     client->pipe->data = client;
 
     if (uv_accept(server, (uv_stream_t *)client->pipe) == 0) {
+        if (!priv->ops->peer_allowed((uv_stream_t *)client->pipe, geteuid(), NULL)) {
+            client->closing = true;
+            uv_close((uv_handle_t *)client->pipe, on_client_close);
+            return;
+        }
         uv_read_start((uv_stream_t *)client->pipe, uds_alloc_cb, uds_read_cb);
     } else {
         client->closing = true;
@@ -199,9 +205,7 @@ static int uds_start(mcp_transport_t *trans) {
     uds_server_priv_t *priv = (uds_server_priv_t *)trans->priv;
     if (priv->is_running) return 0;
 
-    /* Remove existing stale socket file if present before binding */
-    unlink(priv->socket_path);
-
+    /* Bind privately: no global umask, no window on the public path. */
     uv_pipe_t *pipe = (uv_pipe_t *)malloc(sizeof(uv_pipe_t));
     if (!pipe) return -1;
 
@@ -209,7 +213,7 @@ static int uds_start(mcp_transport_t *trans) {
     pipe->data = trans;
     priv->server_pipe = pipe;
 
-    int rc = uv_pipe_bind(pipe, priv->socket_path);
+    int rc = priv->ops->bind_pipe(pipe, priv->socket_path, 0660);
     if (rc != 0) {
         /* An initialized uv handle is closed, never free()d: uv_close owns
          * the memory until its callback releases it. */
@@ -268,8 +272,12 @@ static void uds_destroy(mcp_transport_t *trans) {
 
 mcp_transport_t *mcp_transport_uds_create(uv_loop_t *loop,
                                          edge_mcp_dispatcher_t *disp,
-                                         const char *socket_path) {
-    if (!loop || !disp || !socket_path || strlen(socket_path) == 0) return NULL;
+                                         const char *socket_path,
+                                         const mcp_uds_guard_ops_t *ops) {
+    if (!loop || !disp || !socket_path || strlen(socket_path) == 0 || !ops ||
+        !ops->bind_pipe || !ops->peer_allowed) {
+        return NULL;
+    }
     mcp_transport_t *trans = (mcp_transport_t *)calloc(1, sizeof(mcp_transport_t));
     if (!trans) return NULL;
 
@@ -280,6 +288,7 @@ mcp_transport_t *mcp_transport_uds_create(uv_loop_t *loop,
     }
 
     strncpy(priv->socket_path, socket_path, sizeof(priv->socket_path) - 1);
+    priv->ops = ops;
 
     trans->disp = disp;
     trans->loop = loop;

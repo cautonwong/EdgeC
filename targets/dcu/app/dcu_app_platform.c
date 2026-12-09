@@ -26,6 +26,7 @@
 #include "dcu_node.h"
 #include "dcu_router.h"
 #include "edge_launcher_client.h"
+#include "edge_launcher_env.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edge_authz_sqlite.h"
 #include "edgeos/edge_eapp.h"
@@ -770,8 +771,10 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
     };
     dcu_app_host_product_init(&platform->host);
 
-    launcher = dcu_config_get("EDGEC_LAUNCHER");
-    require = dcu_config_get("EDGEC_LAUNCHER_REQUIRE_ISOLATION");
+    launcher = edge_launcher_env_bypass_allowed() ? dcu_config_get("EDGEC_LAUNCHER") : NULL;
+    require = edge_launcher_env_bypass_allowed()
+                  ? dcu_config_get("EDGEC_LAUNCHER_REQUIRE_ISOLATION")
+                  : NULL;
     runtime_cfg = (app_host_runtime_config_t){
         .product = &platform->host.product,
         .grants = platform->grants,

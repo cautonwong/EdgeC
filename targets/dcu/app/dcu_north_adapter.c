@@ -20,6 +20,7 @@
 #include "dcu_router.h"
 #include "edge_log.h"
 #include "edge_slave_plane.h"
+#include "edge_uds_security.h"
 #include "io_executor.h"
 #include "latest_value_bridge.h"
 #include "mqtt_producer.h"
@@ -71,7 +72,8 @@ static void _on_dcu_north_connect(uv_stream_t* server, int status) {
     uv_pipe_t* client = malloc(sizeof(uv_pipe_t));
     if (!client) return;
     uv_pipe_init(server->loop, client, 0);
-    if (uv_accept(server, (uv_stream_t*)client) == 0 && nc && nc->orch && nc->hub) {
+    if (uv_accept(server, (uv_stream_t*)client) == 0 && nc && nc->orch && nc->hub &&
+        edge_uds_peer_allowed((uv_stream_t*)client, geteuid(), NULL)) {
         int fd = -1;
         uv_fileno((const uv_handle_t*)client, &fd);
         int new_fd = (fd >= 0) ? dup(fd) : -1;
@@ -129,8 +131,7 @@ void dcu_north_slave_attach(uv_loop_t* loop, datahub_t* hub, bus_orchestrator_t*
     static uv_pipe_t srv;
     uv_pipe_init(loop, &srv, 0);
     srv.data = &g_dcu_north_ctx;
-    unlink(path);
-    int bind_rc = uv_pipe_bind(&srv, path);
+    int bind_rc = edge_uds_bind(&srv, path, 0660);
     int listen_rc =
         (bind_rc == 0) ? uv_listen((uv_stream_t*)&srv, 16, _on_dcu_north_connect) : bind_rc;
     if (bind_rc == 0 && listen_rc == 0) {

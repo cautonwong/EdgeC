@@ -94,7 +94,7 @@ static int _seal(const crypto_ops_t *crypto, const crypto_key_t *key, const uint
                  uint8_t tag[SECRET_TAG_LEN]) {
     memcpy(sealed, value, len);
     int rc = crypto->aes_gcm_process(key, nonce, SECRET_NONCE_LEN, aad, aad_len, sealed, len, tag,
-                                     true);
+                                     SECRET_TAG_LEN, true);
     return rc == 0 ? 0 : -1;
 }
 
@@ -112,7 +112,7 @@ static int _open_secret(const crypto_ops_t *crypto, const crypto_key_t *key, con
     memcpy(tag, ciphertext + plain_len, SECRET_TAG_LEN);
 
     int rc = crypto->aes_gcm_process(key, nonce, SECRET_NONCE_LEN, aad, aad_len, plain, plain_len,
-                                     tag, false);
+                                     tag, SECRET_TAG_LEN, false);
     if (rc != 0) {
         free(plain);
         return -1;

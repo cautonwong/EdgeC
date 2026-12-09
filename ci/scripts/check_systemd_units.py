@@ -58,6 +58,8 @@ def check_unit(path):
     for key, expected in REQUIRED_ALL.items():
         if values.get(key) != expected:
             failures.append(f"{key}={values.get(key, '<missing>')} (expected {expected})")
+    if "--allow-sidecar-experimental" in values.get("ExecStart", ""):
+        failures.append("ExecStart enables the experimental sidecar profile")
     for key, expected in REQUIRED_PRODUCT.items():
         if name in PRODUCT_UNITS:
             paths = values.get(key, "").split()
@@ -178,7 +180,24 @@ def selftest():
         if check_root(bad_root) == 0:
             print(f"{PREFIX} FAIL selftest: weakened unit tree accepted")
             return 1
-        print(f"{PREFIX} selftest PASS: hardened units accepted; weakened unit rejected")
+
+        sidecar_root = os.path.join(tmp, "sidecar")
+        os.makedirs(os.path.join(sidecar_root, "deploy"))
+        shutil.copytree(source, os.path.join(sidecar_root, "deploy", "systemd"))
+        shutil.copytree(os.path.join(good_root, "targets"),
+                        os.path.join(sidecar_root, "targets"))
+        sidecar_unit = os.path.join(sidecar_root, "targets", "dcu", "systemd",
+                                    "edge-dcu.service")
+        with open(sidecar_unit, encoding="utf-8") as handle:
+            text = handle.read()
+        text = text.replace("ExecStart=", "ExecStart=--allow-sidecar-experimental ", 1)
+        with open(sidecar_unit, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        if check_root(sidecar_root) == 0:
+            print(f"{PREFIX} FAIL selftest: sidecar experimental unit accepted")
+            return 1
+        print(f"{PREFIX} selftest PASS: hardened units accepted; weakened unit rejected; "
+              "experimental sidecar unit rejected")
     return 0
 
 

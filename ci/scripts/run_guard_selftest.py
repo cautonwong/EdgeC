@@ -1796,6 +1796,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_script_permissions.py",
     "check_test_registration.py",
     "check_app_host_no_exec.py",
+    "check_uds_bind_security.py",
     "check_stage_registry.py",
     "check_app_abi_surface.py",
     "check_crypto_boundary.py",
@@ -3051,6 +3052,18 @@ def main():
               f"rejected its own negative cases:\n{out}{err}")
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_component_budgets.py --selftest")
+
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(SCRIPTS_DIR, "check_uds_bind_security.py"),
+        "--root", REPO_ROOT,
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] check_uds_bind_security.py "
+              f"rejected its own negative cases:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] check_uds_bind_security.py --selftest")
 
     rc, out, err = run_cmd([
         sys.executable,

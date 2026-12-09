@@ -103,13 +103,14 @@ typedef struct {
  *        8-byte system title followed by the big-endian invocation counter.
  */
 int dlms_security_apply(net_buf_t *apdu, dlms_security_level_t level, uint32_t ic,
-                        const uint8_t *key, const uint8_t *system_title);
+                        const uint8_t *key, size_t key_len, const uint8_t *system_title);
 
 /**
  * @brief Decrypt/verify an APDU and enforce a strictly increasing invocation
  *        counter. Both system_title and replay must be non-NULL.
  */
 int dlms_security_remove(net_buf_t *apdu, dlms_security_level_t *out_level, const uint8_t *key,
-                         const uint8_t *system_title, dlms_security_replay_t *replay);
+                         size_t key_len, const uint8_t *system_title,
+                         dlms_security_replay_t *replay);
 
 #endif

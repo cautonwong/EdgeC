@@ -44,26 +44,8 @@ struct rest_uds_server_s {
     int pending_closes;
     bool stopping;
     char allowed_uids[256];
+    const rest_uds_guard_ops_t *ops;
 };
-
-static int uid_in_list(uid_t uid, const char *list) {
-    if (!list) return 0;
-    while (*list) {
-        while (*list == ',' || isspace((unsigned char)*list)) list++;
-        if (!*list) break;
-        char *end = NULL;
-        long value = strtol(list, &end, 10);
-        if (end != list && value >= 0 && (uid_t)value == uid) return 1;
-        list = (end != list) ? end : list + 1;
-        while (*list && *list != ',') list++;
-    }
-    return 0;
-}
-
-static int uid_allowed(const rest_uds_server_t *srv, uid_t uid) {
-    if (uid == geteuid()) return 1;
-    return uid_in_list(uid, srv->allowed_uids);
-}
 
 static const char *http_reason(int status) {
     switch (status) {
@@ -449,17 +431,8 @@ static void on_connect(uv_stream_t *server, int status) {
         return;
     }
 
-    int fd = -1;
-    struct ucred cred;
-    socklen_t cred_len = sizeof(cred);
-    if (uv_fileno((const uv_handle_t *)&client->handle, &fd) != 0 || fd < 0 ||
-        getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0) {
-        LOG_WARN(LOG_CAT_CORE, "uds: peer credential unavailable, connection rejected");
-        client_close(client);
-        return;
-    }
-    if (!uid_allowed(srv, cred.uid)) {
-        LOG_WARN(LOG_CAT_CORE, "uds: uid %u is not allowed on %s", (unsigned)cred.uid, srv->path);
+    if (!srv->ops->peer_allowed((uv_stream_t *)&client->handle, geteuid(), srv->allowed_uids)) {
+        LOG_WARN(LOG_CAT_CORE, "uds: peer is not allowed on %s", srv->path);
         client_close(client);
         return;
     }
@@ -475,10 +448,12 @@ static void resolve_path(const char *path, const char *product, char *out, size_
 }
 
 rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const char *path,
-                                         const char *product, const char *allowed_uids) {
-    if (!loop || !svc) return NULL;
+                                         const char *product, const char *allowed_uids,
+                                         const rest_uds_guard_ops_t *ops) {
+    if (!loop || !svc || !ops || !ops->bind_pipe || !ops->peer_allowed) return NULL;
     rest_uds_server_t *srv = calloc(1, sizeof(*srv));
     if (!srv) return NULL;
+    srv->ops = ops;
     snprintf(srv->product, sizeof(srv->product), "%s", (product && product[0]) ? product : "edgec");
     if (allowed_uids) {
         snprintf(srv->allowed_uids, sizeof(srv->allowed_uids), "%s", allowed_uids);
@@ -488,13 +463,7 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
     uv_pipe_init(loop, &srv->handle, 0);
     srv->handle.data = srv;
 
-    unlink(srv->path);
-    /* bind() creates the socket inode with 0777 & ~umask. Set the mask first
-     * so the socket is never connectable by other users, not even briefly
-     * between bind and a post-bind chmod. */
-    mode_t old_umask = umask(0177);
-    int rc = uv_pipe_bind(&srv->handle, srv->path);
-    umask(old_umask);
+    int rc = srv->ops->bind_pipe(&srv->handle, srv->path, 0600);
     if (rc != 0) {
         LOG_WARN(LOG_CAT_CORE, "uds: bind %s failed: %s", srv->path, uv_strerror(rc));
         uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);

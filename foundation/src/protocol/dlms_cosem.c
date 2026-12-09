@@ -24,8 +24,9 @@ int dlms_cosem_build_aarq(dlms_cosem_ctx_t *ctx, net_buf_t *out) {
     net_buf_simple_add_u8(enc.buf, (uint8_t)DLMS_SERVICE_AARQ);
     
     // [Aetheris] 构造符合 BlueBook 标准的 AARQ
-    // 应用上下文: LN without ciphering
-    uint8_t app_ctx[] = {0x60, 0x85, 0x74, 0x05, 0x08, 0x01, 0x01};
+    // 应用上下文: LN，security byte 由协商等级决定（0x01 无保护 / 0x02 认证加密）
+    uint8_t app_ctx[] = {0x60, 0x85, 0x74, 0x05, 0x08, 0x01,
+                         ctx->security_level >= DLMS_SEC_AUTHENTICATED ? 0x02 : 0x01};
     dlms_encode_octet_string(&enc, app_ctx, sizeof(app_ctx));
     
     // User Information: xDLMS InitiatRequest

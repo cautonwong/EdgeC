@@ -4,6 +4,7 @@
 
 #include "edge_log.h"
 #include "edge_slave_plane.h"
+#include "edge_uds_security.h"
 #include "iems_ui_channel.h"
 
 static void on_ui_connect(uv_stream_t *server, int status) {
@@ -11,7 +12,8 @@ static void on_ui_connect(uv_stream_t *server, int status) {
     iems_ui_channel_t *ch = (iems_ui_channel_t *)server->data;
     uv_pipe_t *client = malloc(sizeof(uv_pipe_t));
     uv_pipe_init(server->loop, client, 0);
-    if (uv_accept(server, (uv_stream_t *)client) == 0 && ch && ch->hub) {
+    if (uv_accept(server, (uv_stream_t *)client) == 0 && ch && ch->hub &&
+        edge_uds_peer_allowed((uv_stream_t *)client, geteuid(), NULL)) {
         int cfd;
         uv_fileno((const uv_handle_t *)client, &cfd);
         /* The latest-value store is process-private; the UI companion gets
@@ -30,8 +32,7 @@ void iems_ui_channel_start(iems_ui_channel_t *ch, uv_loop_t *loop, datahub_t *hu
     ch->srv = (uv_pipe_t *)malloc(sizeof(uv_pipe_t));
     uv_pipe_init(loop, ch->srv, 0);
     ch->srv->data = ch;
-    unlink(path);
-    int bind_rc = uv_pipe_bind(ch->srv, path);
+    int bind_rc = edge_uds_bind(ch->srv, path, 0660);
     int listen_rc = (bind_rc == 0) ? uv_listen((uv_stream_t *)ch->srv, 128, on_ui_connect) : 0;
     if (bind_rc == 0 && listen_rc == 0) {
         printf("\033[32m[IEMS-INIT] UI Companion Socket listening at %s\033[0m\n", path);
