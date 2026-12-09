@@ -215,7 +215,9 @@ static void test_resubscribe_after_broker_restart(void** state) {
     }
     assert_int_equal(_wait_connected(&t, 15000), 0);
 
-    usleep(300000); /* 重订在同一回调链上；给 SUBACK 一点时间 */
+    /* connected=true is published only after the resubscribe is handed to
+     * Paho, and the broker processes this connection's frames in order, so no
+     * fixed sleep is needed before publishing. */
     g_hits = 0;
     const char* topic = "ipc/E4B853F333/env/ems/emsctrl/Set/binaryFlow";
     assert_int_equal(t.publish(t.ctx, topic, (const uint8_t*)"x", 1), 0);
