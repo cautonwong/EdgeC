@@ -247,5 +247,106 @@ static void dump_exception(JSContext *ctx) {
         fprintf(stderr, "quickjs-host: JS exception: %s\n", text);
         JS_FreeCString(ctx, text);
     }
-    JS_FreeValue(context_unused_fix_check, exception);
+    JS_FreeValue(ctx, exception);
+}
+
+int main(int argc, char **argv) {
+    host_state_t st = {
+        .fd = 3,
+        .next_id = 1,
+        .frame = NULL,
+        .request = NULL,
+        .response = NULL,
+    };
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--fd") == 0 && i + 1 < argc) {
+            st.fd = atoi(argv[++i]);
+        }
+    }
+    st.frame = malloc(MAX_FRAME + 1);
+    st.request = malloc(MAX_FRAME + 1);
+    st.response = malloc(MAX_FRAME + 1);
+    if (st.frame == NULL || st.request == NULL || st.response == NULL) {
+        return 1;
+    }
+
+    if (read_frame(st.fd, st.frame) < 0) {
+        fprintf(stderr, "quickjs-host: missing hello\n");
+        return 1;
+    }
+    int hello_id = (int)json_ll(st.frame, "id");
+    char ack[128];
+    snprintf(ack, sizeof ack,
+             "{\"id\":%d,\"ok\":true,\"result\":{\"abi\":\"%s\"}}",
+             hello_id, ABI_VERSION);
+    if (write_frame(st.fd, ack) != 0) {
+        return 1;
+    }
+
+    JSRuntime *runtime = JS_NewRuntime();
+    JSContext *context = JS_NewContext(runtime);
+    if (context == NULL) {
+        return 1;
+    }
+    JS_SetContextOpaque(context, &st);
+    JSValue global = JS_GetGlobalObject(context);
+    JSValue edgeos = JS_NewObject(context);
+    JS_SetPropertyStr(context, edgeos, "log",
+                      JS_NewCFunction(context, js_log, "log", 2));
+    JS_SetPropertyStr(context, edgeos, "now",
+                      JS_NewCFunction(context, js_now, "now", 0));
+    JS_SetPropertyStr(context, edgeos, "point_read",
+                      JS_NewCFunction(context, js_point_read, "point_read", 1));
+    JS_SetPropertyStr(context, global, "edgeos", edgeos);
+    JS_FreeValue(context, global);
+
+    const char *code = kAppJs;
+    JSValue evaluated = JS_Eval(context, code, strlen(code), "app.js", JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(evaluated)) {
+        dump_exception(context);
+        return 1;
+    }
+    JS_FreeValue(context, evaluated);
+
+    for (;;) {
+        if (read_frame(st.fd, st.frame) < 0) {
+            break;
+        }
+        int id = (int)json_ll(st.frame, "id");
+        char kind[32];
+        json_str(st.frame, "kind", kind, sizeof kind);
+
+        JSValue event = JS_NewObject(context);
+        JS_SetPropertyStr(context, event, "kind", JS_NewString(context, kind));
+        JS_SetPropertyStr(context, event, "now_ms",
+                          JS_NewInt64(context, json_ll(st.frame, "now_ms")));
+        JSValue global_obj = JS_GetGlobalObject(context);
+        JSValue on_event = JS_GetPropertyStr(context, global_obj, "app_on_event");
+        JS_FreeValue(context, global_obj);
+        if (!JS_IsFunction(context, on_event)) {
+            fprintf(stderr, "quickjs-host: app_on_event is not a function\n");
+            return 1;
+        }
+        JSValue result = JS_Call(context, on_event, JS_UNDEFINED, 1, &event);
+        JS_FreeValue(context, on_event);
+        JS_FreeValue(context, event);
+        if (JS_IsException(result)) {
+            dump_exception(context);
+            return 1;
+        }
+        JS_FreeValue(context, result);
+
+        char ack_event[64];
+        snprintf(ack_event, sizeof ack_event, "{\"id\":%d}", id);
+        if (write_frame(st.fd, ack_event) != 0) {
+            return 1;
+        }
+        if (strcmp(kind, "app_will_stop") == 0) {
+            break;
+        }
+    }
+
+    JS_FreeContext(context);
+    JS_FreeRuntime(runtime);
+    return 0;
 }
