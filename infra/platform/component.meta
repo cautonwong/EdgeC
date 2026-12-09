@@ -10,7 +10,7 @@ foundation=>=0.1 <1
 ports_required=
 ports_optional=
 allowed_owners=
-ram_bytes_max=15360
+ram_bytes_max=20480
 stack_bytes_max=0
 heap=bounded
 lts=false
