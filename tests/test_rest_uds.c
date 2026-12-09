@@ -588,7 +588,11 @@ static void test_uds_rejects_excess_connections(void **state) {
     assert_non_null(hub);
     service_t *svc = service_new(&loop, hub, (arbiter_t *)0x1234, NULL, NULL);
     assert_non_null(svc);
-    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems", NULL);
+    static const rest_uds_guard_ops_t k_ops = {
+        .bind_pipe = edge_uds_bind,
+        .peer_allowed = edge_uds_peer_allowed,
+    };
+    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems", NULL, &k_ops);
     assert_non_null(srv);
 
     enum { EXTRA = 8 };
