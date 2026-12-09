@@ -451,9 +451,9 @@ static void _metrics_timer_cb(uv_timer_t *handle) {
     if (!hub || !hub->ring.hdr) return;
 
     ShmRingHeader *hdr = hub->ring.hdr;
-    uint32_t w_idx = atomic_load_explicit(&hdr->write_idx, memory_order_relaxed);
+    uint64_t w_idx = atomic_load_explicit(&hdr->write_idx, memory_order_relaxed);
     uint32_t slots = hdr->slot_count;
-    double watermark = (slots > 0) ? (double)(w_idx % slots) / (double)slots : 0.0;
+    double watermark = (slots > 0) ? (double)(w_idx & (uint64_t)(slots - 1u)) / (double)slots : 0.0;
     double drops = (double)atomic_load_explicit(&hdr->drop_count, memory_order_relaxed);
 
     edge_metrics_report(hub, 12001, watermark, 0);

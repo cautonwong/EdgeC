@@ -35,12 +35,31 @@
 
 #include "edge_os_port.h"
 
+/* Positions are 64-bit; the slot index is a mask, so the count must be a power
+ * of two and stay stable across the uint64 wrap. */
+static bool shmring_valid_slots(uint32_t slots) {
+    return slots > 0 && slots <= SHMRING_MAX_SLOTS && (slots & (slots - 1u)) == 0;
+}
+
+static size_t shmring_span(uint32_t slots) {
+    return sizeof(ShmRingHeader) + (size_t)slots * sizeof(atomic_uint_fast64_t) +
+           (size_t)slots * sizeof(stream_event_t);
+}
+
+static void shmring_bind(shm_ring_t *ring, void *base, uint32_t slots) {
+    uint8_t *cursor = (uint8_t *)base + sizeof(ShmRingHeader);
+    ring->hdr = (ShmRingHeader *)base;
+    ring->slot_seq = (atomic_uint_fast64_t *)cursor;
+    cursor += (size_t)slots * sizeof(atomic_uint_fast64_t);
+    ring->slots = (stream_event_t *)cursor;
+}
+
 int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
-    if (!ring || slots == 0 || slots > SHMRING_MAX_SLOTS) {
+    if (!ring || !shmring_valid_slots(slots)) {
         return -1;
     }
 
-    size_t size = sizeof(ShmRingHeader) + (size_t)slots * sizeof(stream_event_t);
+    size_t size = shmring_span(slots);
     size = (size + 4095) & ~4095UL;
 
 #ifdef __ZEPHYR__
@@ -50,7 +69,8 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
         return -1;
     }
     ring->fd = -1;
-    ring->slots = (stream_event_t *)((uint8_t *)ring->hdr + sizeof(ShmRingHeader));
+    ring->hdr->slot_count = slots;
+    shmring_bind(ring, ring->hdr, slots);
     ring->map_size = size;
     LOG_INFO(LOG_CAT_BUS, "Zephyr Static Ring created (Size: %zu Bytes)", size);
 #else
@@ -80,14 +100,14 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
     }
 
     ring->fd = fd;
-    ring->hdr = (ShmRingHeader *)ptr;
-    ring->slots = (stream_event_t *)((uint8_t *)ptr + sizeof(ShmRingHeader));
+    shmring_bind(ring, ptr, slots);
     ring->map_size = size;
     LOG_INFO(LOG_CAT_BUS, "Sealed memfd Ring created (FD: %d, Size: %zu KB)", fd, size / 1024);
 #endif
 
     if (name) {
         strncpy(ring->name, name, sizeof(ring->name) - 1);
+        ring->name[sizeof(ring->name) - 1] = '\0';
     } else {
         ring->name[0] = '\0';
     }
@@ -95,9 +115,14 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
     // 5. 初始化元数据
     ring->hdr->magic = SHMRING_MAGIC;
     ring->hdr->slot_count = slots;
+    ring->hdr->layout_version = 3;
     atomic_store_explicit(&ring->hdr->seq, 0, memory_order_relaxed);
     atomic_store_explicit(&ring->hdr->write_idx, 0, memory_order_relaxed);
+    atomic_store_explicit(&ring->hdr->drop_count, 0, memory_order_relaxed);
     atomic_store_explicit(&ring->hdr->total_writes, 0, memory_order_relaxed);
+    for (uint32_t i = 0; i < slots; i++) {
+        atomic_store_explicit(&ring->slot_seq[i], 0, memory_order_relaxed);
+    }
 
     // 6. [ADR-0001] eventfd 用于跨进程 O(1) 唤醒（Go watcher 通过 epoll 等待）
     ring->event_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -109,7 +134,7 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
 }
 
 int shmring_init_from_fd(shm_ring_t *ring, int fd, size_t size) {
-    if (!ring || fd < 0 || size == 0) {
+    if (!ring || fd < 0 || size < sizeof(ShmRingHeader)) {
         return -1;
     }
 
@@ -119,17 +144,21 @@ int shmring_init_from_fd(shm_ring_t *ring, int fd, size_t size) {
         return -1;
     }
 
-    ring->fd = fd;
-    ring->hdr = (ShmRingHeader *)ptr;
-    ring->slots = (stream_event_t *)((uint8_t *)ptr + sizeof(ShmRingHeader));
-    ring->map_size = size;
-    ring->name[0] = '\0';
-
-    if (ring->hdr->magic != SHMRING_MAGIC) {
-        LOG_ERROR(LOG_CAT_BUS, "ShmRing magic mismatch from FD: 0x%X", ring->hdr->magic);
+    ShmRingHeader *hdr = (ShmRingHeader *)ptr;
+    if (hdr->magic != SHMRING_MAGIC || hdr->layout_version != 3 ||
+        !shmring_valid_slots(hdr->slot_count) ||
+        size < shmring_span(hdr->slot_count)) {
+        LOG_ERROR(LOG_CAT_BUS, "ShmRing header rejected from FD: magic=0x%X slots=%u version=%u",
+                  hdr->magic, hdr->slot_count, hdr->layout_version);
         munmap(ptr, size);
         return -1;
     }
+
+    uint32_t slots = hdr->slot_count;
+    ring->fd = fd;
+    shmring_bind(ring, ptr, slots);
+    ring->map_size = size;
+    ring->name[0] = '\0';
 
     return 0;
 }
@@ -174,16 +203,26 @@ int shmring_destroy(shm_ring_t *ring) {
 void shm_ring_write(shm_ring_t *ring, const stream_event_t *msg) {
     if (!ring || !ring->hdr || !msg) return;
 
-    // 10kHz 优化：使用原子操作预占索引
-    uint32_t idx = atomic_fetch_add_explicit(&ring->hdr->write_idx, 1, memory_order_relaxed) %
-                   ring->hdr->slot_count;
+    uint32_t count = ring->hdr->slot_count;
+    if (count == 0 || (count & (count - 1u)) != 0) return;
 
-    // 物理写入 (DMA 友好型内存)
+    /* Reserve a global position first; the slot seqlock then decides whether
+     * this position still owns its slot. A stalled producer whose slot was
+     * reclaimed drops the write instead of corrupting the newer one. */
+    uint64_t pos = atomic_fetch_add_explicit(&ring->hdr->write_idx, 1, memory_order_relaxed);
+    uint32_t idx = (uint32_t)(pos & (uint64_t)(count - 1u));
+    uint64_t previous = (pos >= count) ? (pos - count) * 2u + 2u : 0u;
+    uint64_t writing = pos * 2u + 1u;
+    if (!atomic_compare_exchange_strong_explicit(&ring->slot_seq[idx], &previous, writing,
+                                                 memory_order_acq_rel, memory_order_relaxed)) {
+        atomic_fetch_add_explicit(&ring->hdr->drop_count, 1u, memory_order_relaxed);
+        return;
+    }
+
     ring->slots[idx] = *msg;
-
-    // 屏障确保存储可见性
-    atomic_fetch_add_explicit(&ring->hdr->seq, 1, memory_order_release);
-    atomic_fetch_add_explicit(&ring->hdr->total_writes, 1, memory_order_relaxed);
+    atomic_store_explicit(&ring->slot_seq[idx], pos * 2u + 2u, memory_order_release);
+    atomic_fetch_add_explicit(&ring->hdr->seq, 1u, memory_order_release);
+    atomic_fetch_add_explicit(&ring->hdr->total_writes, 1u, memory_order_relaxed);
 
     // [ADR-0001] 信号 eventfd 唤醒等待者（Go watcher 等）
     if (ring->event_fd >= 0) {
@@ -194,24 +233,51 @@ void shm_ring_write(shm_ring_t *ring, const stream_event_t *msg) {
     }
 }
 
+/* A slot is stable when its seqlock carries 2*position+2; 2*position+1 marks a
+ * write in flight. A reader that sees a newer tag skips the overwritten range
+ * instead of copying a torn slot. */
 int shm_ring_read(shm_ring_t *ring, uint64_t *last_seq, stream_event_t *out) {
-    if (!ring || !ring->hdr || !out) return -1;
+    if (!ring || !ring->hdr || !last_seq || !out) return -1;
 
-    uint64_t head = (uint64_t)atomic_load_explicit(&ring->hdr->seq, memory_order_acquire);
-    if (head <= *last_seq) return -1;
-
+    uint32_t count = ring->hdr->slot_count;
+    if (count == 0 || (count & (count - 1u)) != 0) return -1;
+    uint64_t mask = (uint64_t)(count - 1u);
     int dropped = 0;
-    // 自动追赶逻辑
-    if (head > *last_seq + ring->hdr->slot_count) {
-        uint64_t drops = head - (*last_seq + ring->hdr->slot_count);
-        atomic_fetch_add_explicit(&ring->hdr->drop_count, (uint32_t)drops, memory_order_relaxed);
-        *last_seq = head - ring->hdr->slot_count;
-        dropped = (int)drops;
+
+    for (unsigned attempt = 0; attempt < 8; attempt++) {
+        uint64_t head = atomic_load_explicit(&ring->hdr->seq, memory_order_acquire);
+        if (head <= *last_seq) {
+            return -1;
+        }
+
+        uint64_t pos = *last_seq;
+        uint32_t idx = (uint32_t)(pos & mask);
+        uint64_t want = pos * 2u + 2u;
+        uint64_t tag = atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire);
+
+        if (tag == want) {
+            *out = ring->slots[idx];
+            if (atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire) == want) {
+                (*last_seq)++;
+                return dropped;
+            }
+            tag = atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire);
+        }
+
+        if (tag <= want) {
+            /* The reserved position has not published yet (or the write was
+             * dropped); let the caller retry after more commits. */
+            return -1;
+        }
+
+        uint64_t newer = (tag & 1u) ? (tag >> 1) : (tag >> 1) - 1u;
+        if (newer <= pos) {
+            return -1;
+        }
+        atomic_fetch_add_explicit(&ring->hdr->drop_count, (uint32_t)(newer - pos),
+                                  memory_order_relaxed);
+        dropped += (int)(newer - pos);
+        *last_seq = newer;
     }
-
-    uint32_t idx = (uint32_t)((*last_seq) % ring->hdr->slot_count);
-    *out = ring->slots[idx];
-    (*last_seq)++;
-
-    return dropped;
+    return -1;
 }
