@@ -12,7 +12,7 @@ import re
 import sys
 
 RAW_BIND = re.compile(r"\buv_pipe_bind\s*\(|\bbind\s*\([^\n]*AF_UNIX")
-PEER = re.compile(r"edge_uds_peer_|SO_PEERCRED")
+PEER = re.compile(r"edge_uds_peer_|SO_PEERCRED|->peer_allowed\s*\(")
 HELPER = "infra/platform/src/edge_uds_security.c"
 SERVERS = (
     "infra/uds_rpc/src/rest_uds_server.c",
@@ -45,6 +45,12 @@ def scan_text(rel, text):
     return problems
 
 
+def scan_server_text(rel, text):
+    if PEER.search(text):
+        return []
+    return [f"{rel}: no SO_PEERCRED / edge_uds_peer_ check"]
+
+
 def scan(root):
     problems = []
     for rel, path in _iter_files(root):
@@ -59,20 +65,33 @@ def scan(root):
         if not os.path.exists(path):
             continue
         text = open(path, encoding="utf-8", errors="ignore").read()
-        if not PEER.search(text):
-            problems.append(f"{rel}: no SO_PEERCRED / edge_uds_peer_ check")
+        problems.extend(scan_server_text(rel, text))
     return problems
 
 
 def selftest():
-    cases = [
+    bind_cases = [
         ("infra/platform/src/edge_uds_security.c", "uv_pipe_bind(p, path);", []),
         ("server.c", "int rc = edge_uds_bind(pipe, path);\nedge_uds_peer_allowed(c, uid, 0);", []),
         ("server.c", "uv_pipe_bind(pipe, path);", ["raw UDS bind"]),
         ("server.c", "bind(fd, (struct sockaddr *)&a, sizeof(a) /* AF_UNIX */);", ["raw UDS bind"]),
     ]
-    for rel, text, expect in cases:
+    for rel, text, expect in bind_cases:
         got = scan_text(rel, text)
+        if bool(got) != bool(expect):
+            print(f"❌ [UDS_BIND] selftest mismatch for {rel}: {got}")
+            return 1
+    peer_cases = [
+        ("components/edge_mcp/src/transport/mcp_uds.c",
+         "int rc = priv->ops->bind_pipe(pipe, path, 0660);\nif (!priv->ops->peer_allowed(c, uid, 0)) return;",
+         []),
+        ("components/edge_mcp/src/transport/mcp_uds.c",
+         "int rc = priv->ops->bind_pipe(pipe, path, 0660);",
+         ["no SO_PEERCRED"]),
+        ("server.c", "edge_uds_peer_uid(c, &uid);", []),
+    ]
+    for rel, text, expect in peer_cases:
+        got = scan_server_text(rel, text)
         if bool(got) != bool(expect):
             print(f"❌ [UDS_BIND] selftest mismatch for {rel}: {got}")
             return 1

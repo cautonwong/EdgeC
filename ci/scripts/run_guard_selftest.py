@@ -1796,6 +1796,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_script_permissions.py",
     "check_test_registration.py",
     "check_app_host_no_exec.py",
+    "check_uds_bind_security.py",
     "check_stage_registry.py",
     "check_app_abi_surface.py",
     "check_crypto_boundary.py",
