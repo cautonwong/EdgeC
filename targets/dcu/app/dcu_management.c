@@ -18,6 +18,7 @@
 #include "point_store.h"
 #include "rest_control_port.h"
 #include "rest_uds_server.h"
+#include "edge_uds_security.h"
 #include "config_load.h"
 
 static char *dcu_devices_json(void *ctx) {
@@ -114,10 +115,16 @@ static void dcu_management_port_init(void *port_ptr, dcu_node_t *node) {
     port->points_latest_json = dcu_points_latest_json;
 }
 
+static const rest_uds_guard_ops_t k_rest_uds_guard_ops = {
+    .bind_pipe = edge_uds_bind,
+    .peer_allowed = edge_uds_peer_allowed,
+};
+
 static rest_uds_server_t *dcu_management_start(uv_loop_t *loop, service_t *svc) {
     const char *sock = dcu_config_get("EDGE_UDS_SOCK");
     if (sock && !sock[0]) sock = NULL;
-    return rest_uds_server_start(loop, svc, sock, "dcu", dcu_config_get("EDGE_ALLOWED_PEER_UIDS"));
+    return rest_uds_server_start(loop, svc, sock, "dcu", dcu_config_get("EDGE_ALLOWED_PEER_UIDS"),
+                                 &k_rest_uds_guard_ops);
 }
 
 static rest_uds_server_t *g_server;

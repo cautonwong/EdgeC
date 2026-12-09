@@ -26,6 +26,7 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 
 #include "datahub_priv.h"
 #include "edge_service.h"
+#include "edge_uds_security.h"
 #include "rest_control_port.h"
 #include "rest_uds_server.h"
 
@@ -335,7 +336,12 @@ static void test_uds_management_channel(void **state) {
     control.settings_set = fake_settings_set;
     service_set_control_port(svc, &control);
 
-    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems", getenv("EDGE_ALLOWED_PEER_UIDS"));
+    static const rest_uds_guard_ops_t k_ops = {
+        .bind_pipe = edge_uds_bind,
+        .peer_allowed = edge_uds_peer_allowed,
+    };
+    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems",
+                                                   getenv("EDGE_ALLOWED_PEER_UIDS"), &k_ops);
     assert_non_null(srv);
 
     /* The socket is created with the restrictive umask, never chmod'ed later. */

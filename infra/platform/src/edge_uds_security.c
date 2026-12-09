@@ -8,19 +8,26 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <uv.h>
 
-int edge_uds_bind(uv_pipe_t *pipe, const char *path, mode_t mode) {
+int edge_uds_bind(void *pipe_handle, const char *path, mode_t mode) {
+    uv_pipe_t *pipe = (uv_pipe_t *)pipe_handle;
     if (!pipe || !path || !path[0]) return -1;
     if (mode != 0600 && mode != 0660) return -1;
 
     char tmpdir[512];
     char tmpsock[512];
-    int n = snprintf(tmpdir, sizeof(tmpdir), "%s.d.%ld", path, (long)getpid());
+    int n = snprintf(tmpdir, sizeof(tmpdir), "%s.d.XXXXXX", path);
     if (n < 0 || (size_t)n >= sizeof(tmpdir)) return -1;
-    n = snprintf(tmpsock, sizeof(tmpsock), "%s/sock", tmpdir);
-    if (n < 0 || (size_t)n >= sizeof(tmpsock)) return -1;
 
-    if (mkdir(tmpdir, 0700) != 0 && errno != EEXIST) return -1;
+    /* mkdtemp guarantees a fresh owner-0700 directory, so a pre-created
+     * '<path>.d.<pid>' in a world-writable parent cannot be reused. */
+    if (!mkdtemp(tmpdir)) return -1;
+    n = snprintf(tmpsock, sizeof(tmpsock), "%s/sock", tmpdir);
+    if (n < 0 || (size_t)n >= sizeof(tmpsock)) {
+        rmdir(tmpdir);
+        return -1;
+    }
     unlink(tmpsock);
     int rc = uv_pipe_bind(pipe, tmpsock);
     if (rc != 0) {
@@ -38,7 +45,8 @@ int edge_uds_bind(uv_pipe_t *pipe, const char *path, mode_t mode) {
     return 0;
 }
 
-bool edge_uds_peer_uid(uv_stream_t *client, uid_t *uid) {
+bool edge_uds_peer_uid(void *client_handle, uid_t *uid) {
+    uv_stream_t *client = (uv_stream_t *)client_handle;
     if (!client || !uid) return false;
     int fd = -1;
     if (uv_fileno((const uv_handle_t *)client, &fd) != 0 || fd < 0) return false;
@@ -63,7 +71,7 @@ static bool uid_in_list(uid_t uid, const char *list) {
     return false;
 }
 
-bool edge_uds_peer_allowed(uv_stream_t *client, uid_t owner, const char *allowed_uids) {
+bool edge_uds_peer_allowed(void *client, uid_t owner, const char *allowed_uids) {
     uid_t peer = 0;
     if (!edge_uds_peer_uid(client, &peer)) return false;
     return peer == owner || uid_in_list(peer, allowed_uids);

@@ -24,6 +24,7 @@
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "edgeos/edge_mcp_industry_tools.h"
 #include "edgeos/mcp_transport.h"
+#include "edge_uds_security.h"
 
 #define TEST_UDS_PATH "/tmp/test_edge_mcp_bus.sock"
 
@@ -301,7 +302,11 @@ int main(void) {
     assert(disp != NULL);
     assert(edge_mcp_register_industry_tools(disp) == 0);
 
-    mcp_transport_t *uds_trans = mcp_transport_uds_create(&loop, disp, TEST_UDS_PATH);
+    static const mcp_uds_guard_ops_t k_ops = {
+        .bind_pipe = edge_uds_bind,
+        .peer_allowed = edge_uds_peer_allowed,
+    };
+    mcp_transport_t *uds_trans = mcp_transport_uds_create(&loop, disp, TEST_UDS_PATH, &k_ops);
     assert(uds_trans != NULL);
 
     int rc = uds_trans->start(uds_trans);

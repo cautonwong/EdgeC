@@ -57,6 +57,7 @@
 #include "northbound_mgr.h"
 #include "rest_server.h"
 #include "rest_uds_server.h"
+#include "edge_uds_security.h"
 #include "sched_time.h"
 #include "snf_sqlite_adapter.h"
 #include "sqlite_service.h"
@@ -411,6 +412,11 @@ static int _assemble_observe(iems_app_t* app) {
 
 /* The C product serves the management plane only over the local UDS.
  * edge-webd owns every network-facing listener. */
+static const rest_uds_guard_ops_t k_rest_uds_guard_ops = {
+    .bind_pipe = edge_uds_bind,
+    .peer_allowed = edge_uds_peer_allowed,
+};
+
 static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* cfg) {
     /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
     rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
@@ -418,7 +424,8 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
     const char* ctl_sock = iems_config_get("EDGE_UDS_SOCK");
     if (!ctl_sock || !ctl_sock[0]) ctl_sock = NULL;
     app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock, "iems",
-                                            iems_config_get("EDGE_ALLOWED_PEER_UIDS"));
+                                            iems_config_get("EDGE_ALLOWED_PEER_UIDS"),
+                                            &k_rest_uds_guard_ops);
     if (!app->ctl_server) {
         LOG_ERROR(LOG_CAT_CORE, "uds: management socket unavailable; boot aborted");
         return -1;
