@@ -28,6 +28,7 @@ static const char *kSidecarManifest =
     "\"limits\":{\"heapKb\":64}}";
 
 static const uint8_t kScriptPayload[] = "#!/usr/bin/env python3\nprint('sidecar')\n";
+static const uint8_t kElfPayload[] = {0x7f, 'E', 'L', 'F', 2, 1, 1, 0};
 
 static const uint8_t kSeedA[32] = {
     1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
@@ -352,14 +353,14 @@ static void test_valid_sidecar_package(void **state) {
     uint8_t pub[32];
     uint8_t package[2048];
     public_key_from_seed(kSeedA, pub);
-    size_t len = build_package(kSidecarManifest, kScriptPayload, sizeof(kScriptPayload) - 1,
+    size_t len = build_package(kSidecarManifest, kElfPayload, sizeof(kElfPayload),
                                kSeedA, package);
 
     edge_eapp_package_t out;
     char reason[EDGE_EAPP_REASON_SIZE];
     assert_int_equal(validate_with(package, len, pub, &out, reason, sizeof(reason)), 0);
-    assert_int_equal(out.wasm_len, sizeof(kScriptPayload) - 1);
-    assert_memory_equal(out.wasm, kScriptPayload, sizeof(kScriptPayload) - 1);
+    assert_int_equal(out.wasm_len, sizeof(kElfPayload));
+    assert_memory_equal(out.wasm, kElfPayload, sizeof(kElfPayload));
     edge_eapp_package_free(&out);
 }
 
@@ -374,8 +375,8 @@ static void test_sidecar_payload_must_be_executable(void **state) {
     edge_eapp_package_t out;
     char reason[EDGE_EAPP_REASON_SIZE];
     assert_int_equal(validate_with(package, len, pub, &out, reason, sizeof(reason)), -1);
-    assert_int_equal(strncmp(reason, "sidecar: payload is not an executable entry",
-                             strlen("sidecar: payload is not an executable entry")),
+    assert_int_equal(strncmp(reason, "sidecar: payload is not an ELF executable",
+                             strlen("sidecar: payload is not an ELF executable")),
                      0);
 }
 
