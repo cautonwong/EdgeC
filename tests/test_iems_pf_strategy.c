@@ -28,6 +28,46 @@
 #define OUT_Q_SENTINEL 888.0
 #define MAX_UNITS 2
 
+/* Byte determinism is a semantic check, so ignore compiler padding. GCC 11+
+ * provides __builtin_clear_padding; other compilers keep the raw memcmp. */
+#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ >= 11)
+#define TEST_CLEAR_PADDING(ptr) __builtin_clear_padding(ptr)
+#else
+#define TEST_CLEAR_PADDING(ptr) ((void)(ptr))
+#endif
+
+static int state_bytes_eq(const iems_pf_core_state_t *a, const iems_pf_core_state_t *b) {
+    iems_pf_core_state_t ca = *a, cb = *b;
+    TEST_CLEAR_PADDING(&ca);
+    TEST_CLEAR_PADDING(&cb);
+    return memcmp(&ca, &cb, sizeof ca) == 0;
+}
+
+static int output_bytes_eq(const iems_strategy_output_t *a, const iems_strategy_output_t *b) {
+    iems_strategy_output_t ca = *a, cb = *b;
+    TEST_CLEAR_PADDING(&ca);
+    TEST_CLEAR_PADDING(&cb);
+    return memcmp(&ca, &cb, sizeof ca) == 0;
+}
+
+static int ctx_bytes_eq(const iems_pf_strategy_ctx_t *a, const iems_pf_strategy_ctx_t *b) {
+    iems_pf_strategy_ctx_t ca = *a, cb = *b;
+    TEST_CLEAR_PADDING(&ca);
+    TEST_CLEAR_PADDING(&cb);
+    return memcmp(&ca, &cb, sizeof ca) == 0;
+}
+
+static int out_array_bytes_eq(const iems_pf_alloc_out_t *a, const iems_pf_alloc_out_t *b,
+                              size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        iems_pf_alloc_out_t ca = a[i], cb = b[i];
+        TEST_CLEAR_PADDING(&ca);
+        TEST_CLEAR_PADDING(&cb);
+        if (memcmp(&ca, &cb, sizeof ca) != 0) return 0;
+    }
+    return 1;
+}
+
 typedef struct {
     iems_pf_strategy_ctx_t ctx;
     iems_pf_alloc_unit_t units[MAX_UNITS];
@@ -555,7 +595,7 @@ static void test_a2_pacing(void **state) {
         assert_true(fabs(out.setpoints.pcs_q_kvar - 7.0) < NEAR);
         assert_string_equal(out.reason, "pf:hold");
         assert_true(out.setpoints.ts_ms == t);
-        assert_int_equal(memcmp(&f.ctx.core, &core_before, sizeof core_before), 0);
+        assert_true(state_bytes_eq(&f.ctx.core, &core_before));
         assert_true(f.ctx.last_step_ms == 0);
         assert_false(dispatched(&f));
     }
@@ -607,7 +647,7 @@ static void test_a2_pacing(void **state) {
     assert_int_equal(rc, IEMS_STRAT_OK);
     assert_string_equal(out.reason, "pf:hold");
     assert_true(f.ctx.last_step_ms == 1000);
-    assert_int_equal(memcmp(&f.ctx.core, &rollback_before, sizeof rollback_before), 0);
+    assert_true(state_bytes_eq(&f.ctx.core, &rollback_before));
 
     /* cycle_s 0 -> 1 and 11 -> 1: t=1000 advances with the fallback. */
     fix_init(&f);
@@ -1363,7 +1403,7 @@ static void test_a8_property_10k(void **state) {
                     if (violations < 5) printf("    tick %d: hold output mismatch\n", i);
                     violations++;
                 }
-                if (memcmp(&post.core, &pre.core, sizeof pre.core) != 0 ||
+                if (!state_bytes_eq(&post.core, &pre.core) ||
                     post.last_step_ms != pre.last_step_ms) {
                     if (violations < 5) printf("    tick %d: hold touched core/pacing\n", i);
                     violations++;
@@ -1375,9 +1415,8 @@ static void test_a8_property_10k(void **state) {
         f.ctx = pre;
         iems_strategy_output_t out2;
         iems_strategy_result_t rc2 = step_once(&f, &out2);
-        if (rc2 != rc || memcmp(&out, &out2, sizeof out) != 0 ||
-            memcmp(&f.ctx, &post, sizeof post) != 0 ||
-            memcmp(f.out, out_after, sizeof out_after) != 0) {
+        if (rc2 != rc || !output_bytes_eq(&out, &out2) || !ctx_bytes_eq(&f.ctx, &post) ||
+            !out_array_bytes_eq(f.out, out_after, MAX_UNITS)) {
             if (violations < 5) printf("    tick %d: replay differs\n", i);
             violations++;
         }
