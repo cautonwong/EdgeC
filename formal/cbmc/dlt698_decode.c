@@ -27,6 +27,9 @@ int main(void) {
         __CPROVER_assert((size_t)(payload_out - buf) + payload_len < len - 2,
                          "dlt698_decode: payload before trailing FCS and 0x16");
     }
+    if (len >= 12u && (buf[2] & 0xC0u) != 0u) {
+        __CPROVER_assert(rc == -2, "dlt698_decode: reserved L bits rejected");
+    }
     __CPROVER_cover(rc == 0);
     return 0;
 }
@@ -61,5 +64,13 @@ int fcs_reject(void) {
     frame[13] ^= 1u;
     int fcs_rc = dlt698_decode_frame_ex(&in, &sa, &svc, &choice, &piid, &payload_out, &payload_len);
     __CPROVER_assert(fcs_rc < 0, "dlt698_decode: corrupted FCS rejected");
+    frame[13] ^= 1u;
+
+    /* Bits 14-15 of L are reserved; a frame that sets them must be refused. */
+    frame[2] |= 0x80u;
+    int reserved_rc =
+        dlt698_decode_frame_ex(&in, &sa, &svc, &choice, &piid, &payload_out, &payload_len);
+    __CPROVER_assert(reserved_rc == -2, "dlt698_decode: reserved L bits rejected");
+    frame[2] &= 0x7Fu;
     return 0;
 }
