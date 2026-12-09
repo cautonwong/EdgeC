@@ -905,6 +905,63 @@ static void test_reopen_resnapshots_and_ignores_stale_callbacks(void** state) {
     assert_true(poller.tasks[0].monitor.success_meters <= poller.tasks[0].monitor.total_meters);
 }
 
+/* 重开执行：旧代在途读不得占用新代 outstanding，也不得在新代回调前递减它。
+ * 旧代计数若残留，成功执行会提前完成（status=2/end!=None/success<total）。 */
+static void test_reopen_ignores_stale_task_outstanding(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_poller_t poller;
+    dcu_inventory_init(&inv);
+    dcu_poller_init(&poller);
+
+    assert_int_equal(dcu_inventory_add(&inv, "86000010", "dlt698", 9600, 0), 0);
+    assert_int_equal(dcu_inventory_add(&inv, "86000011", "dlt698", 9600, 1), 0);
+    uint32_t csds[1] = {OAD_VOLTAGE};
+    assert_int_equal(dcu_poller_add_scheme(&poller, 1, 0, csds, 1), 0);
+    assert_int_equal(dcu_poller_add_task(&poller, 1, 0, 1), 0);
+
+    poller_sink_ops_t sink;
+    memset(&sink, 0, sizeof(sink));
+    assert_int_equal(dcu_poller_start(&poller, _src(), _bus(), sink), 0);
+
+    _trace_reset();
+    g_async_mode = 1;
+    dcu_poller_step(&poller, &inv, 0);
+    assert_int_equal(g_pending_n, 2); /* ch0 + ch1 各一项在途 */
+    assert_int_equal(poller.tasks[0].monitor.outstanding, 2);
+    uint32_t old_gen = poller.tasks[0].monitor.exec_gen;
+
+    /* 新表加入 → 档案 revision 变化，重开执行并快照 3 张表。ch0/ch1 旧读仍在
+     * 途，只有 ch2 能立刻发出新代读。 */
+    assert_int_equal(dcu_inventory_add(&inv, "86000012", "dlt698", 9600, 2), 0);
+    dcu_poller_step(&poller, &inv, 0);
+    dcu_task_monitor_t* m = &poller.tasks[0].monitor;
+    assert_int_equal(m->total_meters, 3);
+    assert_true(m->exec_gen > old_gen);
+    assert_int_equal(m->outstanding, 1); /* 旧代 2 项已被作废 */
+
+    /* 旧代 ch0 回调不得递减新代计数（旧回调只结算旧代）。 */
+    g_pending_cb[0](g_pending_ud[0], 0, 220.0);
+    assert_int_equal(m->outstanding, 1);
+    /* 下一步的 pump 为 ch0 发出新代读。 */
+    assert_int_equal(dcu_poller_step(&poller, &inv, 0), 0);
+    assert_int_equal(m->outstanding, 2);
+
+    int next = 1;
+    for (int iter = 0; iter < 256 && m->status != DCU_EXEC_DONE; iter++) {
+        if (next < g_pending_n) {
+            poller_read_done_cb cb = g_pending_cb[next];
+            void* ud = g_pending_ud[next];
+            next++;
+            cb(ud, 0, 220.0);
+        } else {
+            dcu_poller_step(&poller, &inv, 0);
+        }
+    }
+    assert_int_equal(m->status, DCU_EXEC_DONE);
+    assert_int_equal(m->success_meters, 3);
+}
+
 /* task_mask 变化：重开快照，target 清空时 success<=total 仍成立。 */
 static void test_mask_change_reopens_execution(void** state) {
     (void)state;
@@ -1852,6 +1909,7 @@ int main(void) {
         cmocka_unit_test(test_breaker_cooldown_half_open),
         cmocka_unit_test(test_breaker_cooldown_probe_failure_rearms),
         cmocka_unit_test(test_reopen_resnapshots_and_ignores_stale_callbacks),
+        cmocka_unit_test(test_reopen_ignores_stale_task_outstanding),
         cmocka_unit_test(test_mask_change_reopens_execution),
         cmocka_unit_test(test_overlapping_tasks_settle_on_shared_visit),
         cmocka_unit_test(test_reset_circuit_breaker_closes),
