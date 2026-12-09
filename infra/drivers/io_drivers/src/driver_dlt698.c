@@ -166,7 +166,7 @@ static int dlt698_req_decode(void *priv, void *session, const uint8_t *buf, size
 
     uint16_t offset = 4;
     dlt698_data_t res;
-    if (dlt698_decode_data(payload, (uint16_t)payload_len, &offset, &res) != 0) return -1;
+    if (dlt698_decode_data(payload, (uint16_t)payload_len, &offset, &res, (dlt698_data_t[64]){0}, 64) != 0) return -1;
 
     double val = 0.0;
     switch (res.tag) {
@@ -537,7 +537,7 @@ static int _handle_set_request(const dlt698_addr_t *sa, uint8_t piid, const uint
         dlt698_data_t d;
         memset(&d, 0, sizeof(d));
         uint16_t off = 0;
-        if (dlt698_decode_data(payload + 4, (uint16_t)(payload_len - 4), &off, &d) == 0) {
+        if (dlt698_decode_data(payload + 4, (uint16_t)(payload_len - 4), &off, &d, (dlt698_data_t[64]){0}, 64) == 0) {
             double value = 0.0;
             bool scalar = false;
             switch (d.tag) {
@@ -864,7 +864,7 @@ static int _req_slave_exchange(void *priv, void *session, const uint8_t *in, siz
             dlt698_data_t d;
             memset(&d, 0, sizeof(d));
             uint16_t off = 0;
-            if (dlt698_decode_data(payload + 4, (uint16_t)(payload_len - 4), &off, &d) == 0) {
+            if (dlt698_decode_data(payload + 4, (uint16_t)(payload_len - 4), &off, &d, (dlt698_data_t[64]){0}, 64) == 0) {
                 switch (d.tag) {
                     case DLT698_TAG_INTEGER:
                         param = (double)d.val.i8;

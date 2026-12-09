@@ -42,11 +42,6 @@
 #include "components/edge_mgmt/src/app_upgrade_grants.h"
 
 /* foundation */
-edge_log_t *g_default_logger = NULL;
-edge_thread_port_t g_thread_port;
-const crypto_ops_t *s_active_crypto_ops = NULL;
-dsp_fir_storage_t g_default_fir_storage;
-dsp_iir_storage_t g_default_iir_storage;
 _Thread_local dlt698_data_t g_dlt698_item_pool[64];
 
 /* components/edge_api */

@@ -444,9 +444,10 @@ typedef struct dlt698_data_s {
 /**
  * @brief 通用 A-XDR 迭代解码器
  *
- * 容器元素来自线程局部 64 槽池；返回的树仅在下次 dlt698_decode_data 调用前有效。
+ * 容器元素来自调用方提供的 item_pool；返回的树仅在该池有效期内有效。
  */
-int dlt698_decode_data(const uint8_t *buf, uint16_t len, uint16_t *offset, dlt698_data_t *res);
+int dlt698_decode_data(const uint8_t *buf, uint16_t len, uint16_t *offset, dlt698_data_t *res,
+                       dlt698_data_t *item_pool, uint16_t item_pool_count);
 void dlt698_free_data(dlt698_data_t *data);
 
 int dlt698_encode_long_unsigned(uint8_t *buf, uint16_t len, uint16_t *offset, uint16_t val);

@@ -108,22 +108,22 @@ static void test_decode_rejects_truncated_tags(void** state) {
     // 数组标签后缺少元素数量
     uint8_t arr[] = {DLT698_TAG_ARRAY};
     offset = 0;
-    assert_int_equal(dlt698_decode_data(arr, sizeof(arr), &offset, &res), -1);
+    assert_int_equal(dlt698_decode_data(arr, sizeof(arr), &offset, &res, (dlt698_data_t[64]){0}, 64), -1);
 
     // 整数标签后缺少实际值
     uint8_t i8[] = {DLT698_TAG_INTEGER};
     offset = 0;
-    assert_int_equal(dlt698_decode_data(i8, sizeof(i8), &offset, &res), -1);
+    assert_int_equal(dlt698_decode_data(i8, sizeof(i8), &offset, &res, (dlt698_data_t[64]){0}, 64), -1);
 
     // 可见字符串长度域声明 3 字节，但只给了 1 字节
     uint8_t str[] = {DLT698_TAG_VISIBLE_STRING, 3, 'a'};
     offset = 0;
-    assert_int_equal(dlt698_decode_data(str, sizeof(str), &offset, &res), -1);
+    assert_int_equal(dlt698_decode_data(str, sizeof(str), &offset, &res, (dlt698_data_t[64]){0}, 64), -1);
 
     // 元素数量超过 64 个静态槽
     uint8_t big[] = {DLT698_TAG_ARRAY, 65};
     offset = 0;
-    assert_int_equal(dlt698_decode_data(big, sizeof(big), &offset, &res), -1);
+    assert_int_equal(dlt698_decode_data(big, sizeof(big), &offset, &res, (dlt698_data_t[64]){0}, 64), -1);
 }
 
 static void test_decode_truncates_long_string(void** state) {
@@ -135,7 +135,7 @@ static void test_decode_truncates_long_string(void** state) {
 
     dlt698_data_t res;
     uint16_t offset = 0;
-    assert_int_equal(dlt698_decode_data(raw, sizeof(raw), &offset, &res), 0);
+    assert_int_equal(dlt698_decode_data(raw, sizeof(raw), &offset, &res, (dlt698_data_t[64]){0}, 64), 0);
     assert_int_equal(res.val.str.len, MAX_DLT698_STRING_LEN - 1);
     assert_int_equal(res.val.str.buf[res.val.str.len], '\0');
     assert_int_equal(offset, 2 + 100);
@@ -154,7 +154,7 @@ static void test_decode_nested_within_max_depth(void** state) {
     };
     dlt698_data_t res;
     uint16_t offset = 0;
-    assert_int_equal(dlt698_decode_data(mixed, sizeof(mixed), &offset, &res), 0);
+    assert_int_equal(dlt698_decode_data(mixed, sizeof(mixed), &offset, &res, (dlt698_data_t[64]){0}, 64), 0);
     assert_int_equal(offset, sizeof(mixed));
     assert_int_equal(res.tag, DLT698_TAG_ARRAY);
     assert_int_equal(res.val.container.count, 2);
@@ -176,7 +176,7 @@ static void test_decode_nested_within_max_depth(void** state) {
     depth8[17] = 42;
 
     offset = 0;
-    assert_int_equal(dlt698_decode_data(depth8, sizeof(depth8), &offset, &res), 0);
+    assert_int_equal(dlt698_decode_data(depth8, sizeof(depth8), &offset, &res, (dlt698_data_t[64]){0}, 64), 0);
     assert_int_equal(offset, sizeof(depth8));
     const dlt698_data_t* cur = &res;
     for (int i = 0; i < 8; i++) {
@@ -202,7 +202,7 @@ static void test_decode_rejects_excessive_depth(void** state) {
     depth9[19] = 42;
 
     offset = 0;
-    assert_int_equal(dlt698_decode_data(depth9, sizeof(depth9), &offset, &res), -1);
+    assert_int_equal(dlt698_decode_data(depth9, sizeof(depth9), &offset, &res, (dlt698_data_t[64]){0}, 64), -1);
 
     /* 8 nested containers wrapping an empty container at level 9 */
     uint8_t depth9_empty[9 * 2];
@@ -214,7 +214,7 @@ static void test_decode_rejects_excessive_depth(void** state) {
     depth9_empty[17] = 0;
 
     offset = 0;
-    assert_int_equal(dlt698_decode_data(depth9_empty, sizeof(depth9_empty), &offset, &res), -1);
+    assert_int_equal(dlt698_decode_data(depth9_empty, sizeof(depth9_empty), &offset, &res, (dlt698_data_t[64]){0}, 64), -1);
 }
 
 static void test_decode_rejects_pool_overflow_mid_decode(void** state) {
@@ -234,7 +234,7 @@ static void test_decode_rejects_pool_overflow_mid_decode(void** state) {
 
     dlt698_data_t res;
     uint16_t offset = 0;
-    assert_int_equal(dlt698_decode_data(buf, (uint16_t)pos, &offset, &res), -1);
+    assert_int_equal(dlt698_decode_data(buf, (uint16_t)pos, &offset, &res, (dlt698_data_t[64]){0}, 64), -1);
 }
 
 static void test_decode_accepts_large_array_after_small_array(void** state) {
@@ -252,11 +252,11 @@ static void test_decode_accepts_large_array_after_small_array(void** state) {
 
     dlt698_data_t res;
     uint16_t offset = 0;
-    assert_int_equal(dlt698_decode_data(first, sizeof(first), &offset, &res), 0);
+    assert_int_equal(dlt698_decode_data(first, sizeof(first), &offset, &res, (dlt698_data_t[64]){0}, 64), 0);
     assert_int_equal(offset, sizeof(first));
 
     offset = 0;
-    assert_int_equal(dlt698_decode_data(second, sizeof(second), &offset, &res), 0);
+    assert_int_equal(dlt698_decode_data(second, sizeof(second), &offset, &res, (dlt698_data_t[64]){0}, 64), 0);
     assert_int_equal(offset, sizeof(second));
     assert_int_equal(res.tag, DLT698_TAG_ARRAY);
     assert_int_equal(res.val.container.count, 60);

@@ -219,7 +219,7 @@ int dcu_698_freeze_decode_op(uint8_t method, const uint8_t *axdr, size_t len, dc
     dlt698_data_t d;
     memset(&d, 0, sizeof(d));
     uint16_t off = 0;
-    if (dlt698_decode_data(axdr, (uint16_t)len, &off, &d) != 0)
+    if (dlt698_decode_data(axdr, (uint16_t)len, &off, &d, (dlt698_data_t[64]){0}, 64) != 0)
         return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     if (!(off == len || (len - off == 1 && axdr[off] == DLT698_NO_TIME_TAG)))
         return EDGE_SLAVE_SRC_TYPE_MISMATCH;

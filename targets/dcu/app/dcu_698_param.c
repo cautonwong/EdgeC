@@ -288,7 +288,7 @@ static int _decode_value(dcu_param_t *next, const uint8_t *axdr, size_t len) {
     uint16_t off = 0;
     dlt698_data_t d;
     memset(&d, 0, sizeof(d));
-    if (dlt698_decode_data(axdr, (uint16_t)len, &off, &d) != 0 || (size_t)off != len) {
+    if (dlt698_decode_data(axdr, (uint16_t)len, &off, &d, (dlt698_data_t[64]){0}, 64) != 0 || (size_t)off != len) {
         return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     }
 
