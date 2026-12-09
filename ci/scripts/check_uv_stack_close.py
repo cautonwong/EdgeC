@@ -49,7 +49,9 @@ def scan(root):
             text = open(path, encoding="utf-8", errors="ignore").read()
         except OSError:
             continue
-        rel = os.path.relpath(path, root)
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        if rel.startswith("tests/guards/fixtures/"):
+            continue
         for problem in scan_text(text):
             problems.append(f"{rel}: {problem}")
     return problems
