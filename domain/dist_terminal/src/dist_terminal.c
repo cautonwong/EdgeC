@@ -17,6 +17,7 @@ size_t dist_terminal_storage_size(void) {
 dist_terminal_t *dist_terminal_init_in(void *storage, size_t storage_size,
                                       const dist_terminal_config_t *cfg) {
     if (!storage || storage_size < sizeof(dist_terminal_t) || !cfg) return NULL;
+    if (cfg->role != DIST_ROLE_FTU && cfg->role != DIST_ROLE_DTU) return NULL;
     if (cfg->role == DIST_ROLE_FTU && cfg->max_switches != 1u) return NULL;
     if (cfg->max_switches == 0u || cfg->max_switches > DIST_TERMINAL_MAX_SWITCHES) return NULL;
     if (cfg->max_bays > DIST_TERMINAL_MAX_BAYS) return NULL;
