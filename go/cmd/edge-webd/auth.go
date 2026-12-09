@@ -258,12 +258,7 @@ func (m *sessionManager) verify(token string) (*session, error) {
 	}
 	now := time.Now().Unix()
 	if now-m.lastSweep > 60 {
-		for nonce, until := range m.revoked {
-			if until < now {
-				delete(m.revoked, nonce)
-			}
-		}
-		m.lastSweep = now
+		m.sweepLocked()
 	}
 	return s, nil
 }
@@ -272,4 +267,29 @@ func (m *sessionManager) revoke(s *session) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.revoked[s.Nonce] = s.Expires.Unix()
+	m.sweepLocked()
+}
+
+func (m *sessionManager) sweepLocked() {
+	now := time.Now().Unix()
+	for nonce, until := range m.revoked {
+		if until < now {
+			delete(m.revoked, nonce)
+		}
+	}
+	m.lastSweep = now
+}
+
+// check re-validates an already-verified session without re-parsing its token.
+// WebSocket streams call it on every tick so expiry and revocation end them.
+func (m *sessionManager) check(s *session) error {
+	if s == nil || time.Now().After(s.Expires) {
+		return errSessionExpired
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, revoked := m.revoked[s.Nonce]; revoked {
+		return errSessionRevoked
+	}
+	return nil
 }

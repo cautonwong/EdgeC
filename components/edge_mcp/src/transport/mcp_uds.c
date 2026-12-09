@@ -17,6 +17,10 @@
 #define MAX_UDS_CLIENTS 32
 #define UDS_RECV_BUF_SIZE 65536
 
+static void free_uv_handle(uv_handle_t *handle) {
+    free(handle);
+}
+
 typedef struct uds_client_s {
     uv_pipe_t *pipe;
     mcp_transport_t *trans;
@@ -171,7 +175,7 @@ static void on_new_connection(uv_stream_t *server, int status) {
         if (reject_pipe) {
             uv_pipe_init(trans->loop, reject_pipe, 0);
             (void)uv_accept(server, (uv_stream_t *)reject_pipe);
-            uv_close((uv_handle_t *)reject_pipe, (uv_close_cb)free);
+            uv_close((uv_handle_t *)reject_pipe, free_uv_handle);
         }
         return;
     }

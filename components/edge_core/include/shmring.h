@@ -10,7 +10,7 @@
 #include "edge_common.h"
 #include "pipe_msg.h"
 
-#define SHMRING_MAGIC 0x53484D52
+#define SHMRING_MAGIC 0x53484D33u /* layout v3: per-slot seqlock + 64-bit positions */
 #define CACHELINE_SIZE 64
 #define SHMRING_MAX_SLOTS 65536
 
@@ -29,12 +29,14 @@ typedef enum {
 typedef struct {
     uint32_t magic;
     uint32_t slot_count;
-    atomic_uint seq;
-    atomic_uint write_idx;
+    atomic_uint_fast64_t seq;        /* committed writes, best effort for early-out */
+    atomic_uint_fast64_t write_idx;  /* next reservation position */
     atomic_uint drop_count;
     atomic_uint_fast64_t total_writes;
-    uint8_t _pad[CACHELINE_SIZE - 32];
+    uint32_t layout_version;
+    uint8_t _pad[CACHELINE_SIZE - 44];
 } ShmRingHeader;
+_Static_assert(sizeof(ShmRingHeader) == CACHELINE_SIZE, "ShmRingHeader must stay one cache line");
 
 /* The cross-process ring slot type. It mirrors the scalar/event part of PipeMsg
  * and deliberately has no pointer field, so a REF or BATCH payload cannot be
@@ -105,6 +107,7 @@ static inline void stream_event_to_msg(PipeMsg *msg, const stream_event_t *event
 
 typedef struct {
     ShmRingHeader *hdr;
+    atomic_uint_fast64_t *slot_seq; /* one seqlock word per slot, after the header */
     stream_event_t *slots;
     size_t map_size;
     int fd;

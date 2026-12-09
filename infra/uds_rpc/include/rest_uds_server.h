@@ -43,6 +43,8 @@ typedef struct rest_uds_guard_ops_s {
 #define REST_UDS_MAX_METHOD 16u
 #define REST_UDS_MAX_PATH 512u
 #define REST_UDS_MAX_REQUEST_ID 64u
+#define REST_UDS_MAX_CLIENTS 64u
+#define REST_UDS_IDLE_TIMEOUT_MS 30000u
 
 typedef struct rest_uds_server_s rest_uds_server_t;
 

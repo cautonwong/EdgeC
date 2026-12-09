@@ -16,6 +16,7 @@
 #endif
 #define POINT_STORE_MAX_SLOTS (POINT_STORE_MAX_PRODUCT_SLOTS + POINT_STORE_MAX_APP_SLOTS)
 #define POINT_STORE_MAX_SUBSCRIBERS 32u
+#define POINT_STORE_MAX_DRAIN_TRACKERS 4u
 #define POINT_STORE_READ_RETRIES 64u
 
 typedef void (*edge_wakeup_fn)(void *ctx);
@@ -35,6 +36,16 @@ typedef struct {
     void *handler_ctx[POINT_STORE_MAX_SUBSCRIBERS];
     uint32_t handler_count;
     uint32_t handler_lock;
+    /* Active drain callers (atomic). unsubscribe waits for drains that copied
+     * a handler before clearing it, so a handler context cannot be freed
+     * while another drain is still calling it. */
+    uint32_t drain_active;
+    /* Per-thread drain reentrancy, so unsubscribe excludes its own drain
+     * without a process-wide thread-local. Guarded by handler_lock. */
+    struct {
+        uint64_t tid;
+        uint32_t depth;
+    } drain_trackers[POINT_STORE_MAX_DRAIN_TRACKERS];
     /* Monotonic persistence generation: WAL frames older than this snapshot
      * epoch are skipped on replay. Snapshot saves and WAL appends may run on
      * different threads, so access it through the PS_ATOMIC_* macros. */
@@ -56,10 +67,12 @@ int point_store_read(point_store_t *st, uint32_t handle, point_slot_t *out, bool
  * now_ns - server_ts_ns > stale_after_ms * 1e6. */
 bool point_store_is_stale(const point_slot_t *slot, uint64_t now_ns);
 
-/* Dirty-bit consumers. point_store_drain_dirty() snapshots the subscriber list,
- * releases the subscription spinlock, then invokes handlers, so a handler may
- * subscribe, unsubscribe, write, or drain again without deadlocking. Returns
- * the number of handles drained or -errno. */
+/* Dirty-bit consumers. point_store_drain_dirty() re-reads the subscriber
+ * table before each invocation and holds no lock during the callback, so a
+ * handler may subscribe, unsubscribe, write, or drain again without
+ * deadlocking. unsubscribe waits for other threads' in-flight drains, so the
+ * handler context may be freed once it returns. Returns the number of handles
+ * drained or -errno. */
 int point_store_subscribe(point_store_t *st, point_store_handler_fn handler, void *ctx);
 int point_store_unsubscribe(point_store_t *st, int token);
 int point_store_drain_dirty(point_store_t *st);

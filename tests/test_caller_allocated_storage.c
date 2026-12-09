@@ -34,13 +34,9 @@
 #include "edge_agent.h"
 #include "edge_composition_root.h"
 #include "support/latest_value_fixture.h"
-#include "edge_coop_guard.h"
 #include "edge_cpu_affinity.h"
-#include "edge_ebpf_telemetry.h"
 #include "edge_guard.h"
 #include "edge_linalg.h"
-#include "edge_prio_booster.h"
-#include "edge_sched_deadline.h"
 #include "edge_service.h"
 #include "edge_telemetry_store.h"
 #include "edge_tensor_pipeline.h"
@@ -156,28 +152,6 @@ static void test_composition_root_caller_allocated_storage(void **state) {
     assert_int_equal(edge_composition_root_destroy(root), 0);
 }
 
-static void test_edge_sched_deadline_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_sched_deadline_storage_t store;
-    memset(&store, 0x77, sizeof(store));
-
-    edge_sched_deadline_monitor_t *mon = edge_sched_deadline_create_in(&store, NULL);
-    assert_non_null(mon);
-    assert_ptr_equal(mon, (void *)store.raw);
-
-    assert_int_equal(edge_sched_deadline_get_task_count(mon), 0);
-
-    edge_sched_task_config_t cfg = {.task_id = 99,
-                                    .name = "caller_storage_task",
-                                    .period_us = 10000,
-                                    .deadline_us = 2000,
-                                    .max_allowed_jitter_us = 500,
-                                    .max_consecutive_overruns = 3,
-                                    .fallback_action = EDGE_SCHED_ACTION_SAFE_FALLBACK};
-    assert_int_equal(edge_sched_deadline_register_task(mon, &cfg), 0);
-    assert_int_equal(edge_sched_deadline_get_task_count(mon), 1);
-}
-
 static void test_edge_cpu_affinity_caller_allocated_storage(void **state) {
     (void)state;
     edge_cpu_affinity_storage_t store;
@@ -206,76 +180,6 @@ static void test_edge_cpu_affinity_caller_allocated_storage(void **state) {
     assert_int_equal(stats.rt_core_mask, 0x02);
 
     assert_int_equal(edge_cpu_affinity_destroy(aff), 0);
-}
-
-static void test_edge_prio_booster_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_prio_booster_storage_t store;
-    memset(&store, 0x77, sizeof(store));
-
-    edge_prio_booster_config_t cfg = {
-        .tick_resolution_us = 1000,
-        .default_boost_hold_us = 50000,
-        .max_boosted_prio = 99,
-        .anneal_curve = EDGE_ANNEAL_STEP,
-    };
-
-    edge_prio_booster_t *booster = edge_prio_booster_create_in(&store, &cfg, NULL);
-    assert_non_null(booster);
-    assert_ptr_equal(booster, (void *)store.raw);
-
-    edge_boost_task_config_t t_cfg = {
-        .task_id = 99,
-        .name = "caller_booster_task",
-        .base_priority = 25,
-        .thread_handle = (pthread_t)0,
-    };
-    assert_int_equal(edge_prio_booster_register_task(booster, &t_cfg), 0);
-
-    assert_int_equal(edge_prio_booster_trigger_boost(booster, 99, 99, 10000, "trip"), 0);
-
-    int prio = 0;
-    assert_int_equal(edge_prio_booster_get_task_priority(booster, 99, &prio), 0);
-    assert_int_equal(prio, 99);
-
-    assert_int_equal(edge_prio_booster_destroy(booster), 0);
-}
-
-static void test_edge_coop_guard_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_coop_guard_storage_t store;
-    memset(&store, 0x88, sizeof(store));
-
-    edge_coop_guard_config_t cfg = {
-        .default_budget_us = 10000,
-        .default_degrade_threshold = 3,
-        .default_trip_threshold = 5,
-        .default_cooldown_us = 50000,
-    };
-
-    edge_coop_guard_t *guard = edge_coop_guard_create_in(&store, &cfg, NULL);
-    assert_non_null(guard);
-    assert_ptr_equal(guard, (void *)store.raw);
-
-    edge_coop_task_config_t t_cfg = {
-        .task_id = 777,
-        .name = "caller_coop_task",
-        .timeslice_budget_us = 10000,
-        .max_consecutive_overruns_to_degrade = 2,
-        .max_consecutive_overruns_to_trip = 4,
-        .recovery_cooldown_us = 50000,
-    };
-    assert_int_equal(edge_coop_guard_register_task(guard, &t_cfg), 0);
-
-    assert_true(edge_coop_guard_can_execute(guard, 777, 1000000ULL));
-    assert_int_equal(edge_coop_guard_enter_slice(guard, 777, 1000000ULL), 0);
-    assert_int_equal(edge_coop_guard_exit_slice(guard, 777, 1005000ULL), 0);
-
-    edge_coop_task_status_t status;
-    assert_int_equal(edge_coop_guard_get_task_status(guard, 777, &status), 0);
-    assert_int_equal(status.state, EDGE_COOP_STATE_HEALTHY);
-
-    assert_int_equal(edge_coop_guard_destroy(guard), 0);
 }
 
 
@@ -492,27 +396,6 @@ static void test_iec104_apci_caller_allocated_storage(void **state) {
     net_buf_pool_destroy(&pool);
 }
 
-static void test_ebpf_telemetry_caller_allocated_storage(void **state) {
-    (void)state;
-
-    edge_ebpf_telemetry_ctx_t ebpf_store;
-    memset(&ebpf_store, 0x88, sizeof(ebpf_store));
-
-    ebpf_telemetry_config_t cfg = {.jitter_warn_us = 20,
-                                   .jitter_trip_us = 50,
-                                   .hardirq_trip_us = 100,
-                                   .consecutive_spike_threshold = 3,
-                                   .recovery_healthy_cycles = 5,
-                                   .target_task_pid = 4321};
-
-    assert_int_equal(edge_ebpf_telemetry_init(&ebpf_store, &cfg), 0);
-    assert_int_equal(edge_ebpf_telemetry_record_event(&ebpf_store, 10, 5), 0);
-
-    ebpf_latency_stats_t stats;
-    assert_int_equal(edge_ebpf_telemetry_get_stats(&ebpf_store, &stats), 0);
-    assert_int_equal(stats.sample_count, 1);
-}
-
 static void test_edge_uns_caller_allocated_storage(void **state) {
     (void)state;
     _Static_assert(sizeof(edge_uns_engine_t) > 0, "edge_uns_engine_t must have static size");
@@ -720,10 +603,7 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_mpc_dispatcher_caller_allocated_storage),
         cmocka_unit_test(test_composition_root_caller_allocated_storage),
-        cmocka_unit_test(test_edge_sched_deadline_caller_allocated_storage),
         cmocka_unit_test(test_edge_cpu_affinity_caller_allocated_storage),
-        cmocka_unit_test(test_edge_prio_booster_caller_allocated_storage),
-        cmocka_unit_test(test_edge_coop_guard_caller_allocated_storage),
         cmocka_unit_test(test_dpi_engine_caller_allocated_storage),
         cmocka_unit_test(test_bus_orchestrator_caller_allocated_storage),
         cmocka_unit_test(test_driver_manager_caller_allocated_storage),
@@ -733,7 +613,6 @@ int main(void) {
         cmocka_unit_test(test_persistence_mgr_caller_allocated_storage),
         cmocka_unit_test(test_driver_hotplug_caller_allocated_storage),
         cmocka_unit_test(test_iec104_apci_caller_allocated_storage),
-        cmocka_unit_test(test_ebpf_telemetry_caller_allocated_storage),
         cmocka_unit_test(test_edge_uns_caller_allocated_storage),
         cmocka_unit_test(test_edge_tsn_caller_allocated_storage),
         cmocka_unit_test(test_edge_tensor_pipeline_caller_allocated_storage),

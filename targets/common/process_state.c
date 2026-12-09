@@ -35,7 +35,6 @@
 #include "components/edge_api/src/edge_api_priv.h"
 #include "components/edge_io/src/engines/engine_priv_internal.h"
 #include "components/edge_core/src/edge_metrics_priv.h"
-#include "components/edge_core/src/wasm_host_bridge_priv.h"
 #include "components/data_plane/stream_ring/src/pipeline_loader_priv.h"
 #include "infra/crypto/src/edge_guard_dpi_priv.h"
 #include "infra/platform/src/io_executor_linux_priv.h"
@@ -65,8 +64,6 @@ uint32_t g_metric_count;
 edge_param_value_t *g_compact_cache = NULL;
 int g_compact_count;
 uint64_t g_edge_service_last_seq;
-wasm_host_table_entry_t g_wasm_datahub_table[32];
-uint32_t g_table_cnt;
 
 /* components/edge_io */
 bus_orchestrator_t *g_active_orch = NULL;

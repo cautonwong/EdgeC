@@ -33,14 +33,18 @@ typedef struct uds_client_s {
     char *out;
     int responded;
     int closing;
+    uint64_t last_active_ms;
 } uds_client_t;
 
 struct rest_uds_server_s {
     uv_pipe_t handle;
+    uv_timer_t idle;
     service_t *svc;
     char product[32];
     char path[108];
     uds_client_t *clients;
+    uint32_t client_count;
+    int idle_started;
     int pending_closes;
     bool stopping;
     char allowed_uids[256];
@@ -68,6 +72,7 @@ static void on_client_close(uv_handle_t *handle) {
         uds_client_t **slot = &srv->clients;
         while (*slot && *slot != client) slot = &(*slot)->next;
         if (*slot == client) *slot = client->next;
+        if (srv->client_count > 0) srv->client_count--;
     }
     free(client->in);
     free(client->out);
@@ -84,6 +89,10 @@ static void on_server_close(uv_handle_t *handle) {
     if (srv->pending_closes == 0) free(srv);
 }
 
+static void on_server_free(uv_handle_t *handle) {
+    free((rest_uds_server_t *)handle->data);
+}
+
 static void client_close(uds_client_t *client) {
     if (!client || client->closing) return;
     client->closing = 1;
@@ -92,8 +101,20 @@ static void client_close(uds_client_t *client) {
     uv_close((uv_handle_t *)&client->handle, on_client_close);
 }
 
+static void on_idle_tick(uv_timer_t *timer) {
+    rest_uds_server_t *srv = (rest_uds_server_t *)timer->data;
+    if (!srv || srv->stopping) return;
+    uint64_t now = uv_now(timer->loop);
+    for (uds_client_t *client = srv->clients; client; client = client->next) {
+        if (!client->closing && now - client->last_active_ms > REST_UDS_IDLE_TIMEOUT_MS) {
+            client_close(client);
+        }
+    }
+}
+
 static int input_reserve(uds_client_t *client, size_t extra) {
-    if (extra > REST_UDS_MAX_HEADER + REST_UDS_MAX_BODY) return -1;
+    const size_t max = REST_UDS_MAX_HEADER + REST_UDS_MAX_BODY;
+    if (extra > max || client->in_len > max - extra) return -1;
     size_t need = client->in_len + extra + 1;
     if (need <= client->in_cap) return 0;
     size_t cap = client->in_cap ? client->in_cap : 4096;
@@ -161,8 +182,12 @@ static char *upper_snake(const char *text) {
         }
     }
     while (n > 0 && out[n - 1] == '_') n--;
+    if (n == 0) {
+        free(out);
+        return NULL;
+    }
     out[n] = '\0';
-    return n ? out : NULL;
+    return out;
 }
 
 static const char *json_string(cJSON *root, const char *key) {
@@ -326,6 +351,11 @@ static void process_input(uds_client_t *client) {
     }
     char transfer[16];
     int has_transfer = header_value(header_copy, "Transfer-Encoding", transfer, sizeof(transfer));
+    /* Parse the request id from the header block only; scanning the whole
+     * buffer would pick up a body that mentions X-Request-Id. */
+    char request_id_header[128] = {0};
+    int has_request_id =
+        header_value(header_copy, "X-Request-Id", request_id_header, sizeof(request_id_header));
     free(header_copy);
     if (has_transfer) {
         send_response(client, 400,
@@ -366,10 +396,11 @@ static void process_input(uds_client_t *client) {
 
     char request_id[REST_UDS_MAX_REQUEST_ID];
     char header_id[128];
-    if (!header_value(client->in, "X-Request-Id", header_id, sizeof(header_id)) ||
-        !header_id[0]) {
+    if (!has_request_id || !request_id_header[0]) {
         snprintf(header_id, sizeof(header_id), "uds-%d-%llu", (int)getpid(),
                  (unsigned long long)uv_now(uv_default_loop()));
+    } else {
+        snprintf(header_id, sizeof(header_id), "%s", request_id_header);
     }
     size_t id_len = strlen(header_id);
     if (id_len >= sizeof(request_id)) id_len = sizeof(request_id) - 1;
@@ -386,6 +417,7 @@ static void process_input(uds_client_t *client) {
 
 static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     uds_client_t *client = (uds_client_t *)stream->data;
+    if (client) client->last_active_ms = uv_now(stream->loop);
     if (nread < 0) {
         free(buf->base);
         client_close(client);
@@ -416,14 +448,34 @@ static void on_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
     buf->len = buf->base ? 65536 : 0;
 }
 
+static void on_reject_close(uv_handle_t *handle) {
+    free(handle);
+}
+
+/* Accept a connection only to close it. Returning without accept leaves the
+ * pending connection readable, and libuv re-arms epoll at 100% CPU. */
+static void reject_connection(uv_stream_t *server) {
+    uv_pipe_t *reject = calloc(1, sizeof(*reject));
+    if (!reject) return;
+    uv_pipe_init(server->loop, reject, 0);
+    (void)uv_accept(server, (uv_stream_t *)reject);
+    uv_close((uv_handle_t *)reject, on_reject_close);
+}
+
 static void on_connect(uv_stream_t *server, int status) {
     if (status < 0) return;
     rest_uds_server_t *srv = (rest_uds_server_t *)server->data;
+    if (srv->client_count >= REST_UDS_MAX_CLIENTS) {
+        reject_connection(server);
+        return;
+    }
     uds_client_t *client = calloc(1, sizeof(*client));
     if (!client) return;
     client->server = srv;
+    client->last_active_ms = uv_now(server->loop);
     client->next = srv->clients;
     srv->clients = client;
+    srv->client_count++;
     client->handle.data = client;
     uv_pipe_init(server->loop, &client->handle, 0);
     if (uv_accept(server, (uv_stream_t *)&client->handle) != 0) {
@@ -466,16 +518,20 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
     int rc = srv->ops->bind_pipe(&srv->handle, srv->path, 0600);
     if (rc != 0) {
         LOG_WARN(LOG_CAT_CORE, "uds: bind %s failed: %s", srv->path, uv_strerror(rc));
-        uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);
+        uv_close((uv_handle_t *)&srv->handle, on_server_free);
         return NULL;
     }
     rc = uv_listen((uv_stream_t *)&srv->handle, 16, on_connect);
     if (rc != 0) {
         LOG_WARN(LOG_CAT_CORE, "uds: listen %s failed: %s", srv->path, uv_strerror(rc));
         unlink(srv->path);
-        uv_close((uv_handle_t *)&srv->handle, (uv_close_cb)free);
+        uv_close((uv_handle_t *)&srv->handle, on_server_free);
         return NULL;
     }
+    uv_timer_init(loop, &srv->idle);
+    srv->idle.data = srv;
+    uv_timer_start(&srv->idle, on_idle_tick, 1000, 1000);
+    srv->idle_started = 1;
     rest_system_mark_start(loop);
     return srv;
 }
@@ -488,5 +544,10 @@ void rest_uds_server_stop(rest_uds_server_t *srv) {
     unlink(srv->path);
     srv->pending_closes++;
     uv_close((uv_handle_t *)&srv->handle, on_server_close);
+    if (srv->idle_started) {
+        uv_timer_stop(&srv->idle);
+        srv->pending_closes++;
+        uv_close((uv_handle_t *)&srv->idle, on_server_close);
+    }
     for (uds_client_t *client = srv->clients; client; client = client->next) client_close(client);
 }

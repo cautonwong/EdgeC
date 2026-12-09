@@ -214,3 +214,24 @@ components/edge_core/src/datahub_shm.c             # W1-02c deletion
 # domain/point-store; pure moves, no ABI or behaviour change.
 components/edge_core/include/pipe_msg.h             # W2-01a port migration
 components/edge_core/include/edge_latest_value_port.h # W2-01a port migration
+
+# 2026-12-09 POLISH-W1 W1-F02/W1-F05 (planner online directive): shmring
+# seqlock + bounds, and deletion of the seven unwired schedulers.
+components/edge_core/CMakeLists.txt              # W1-F05 dead scheduler removal
+components/edge_core/include/shmring.h           # W1-F02 layout v3
+components/edge_core/src/datahub.c               # W1-F02 64-bit position stats
+components/edge_core/src/shmring.c               # W1-F02 seqlock + bounds
+components/edge_core/src/edge_os_zephyr.c        # W1-F05 deleted
+components/edge_core/src/thermal_throttle.c      # W1-F05 deleted
+components/edge_core/src/wasm_host_bridge.c      # W1-F05 deleted
+components/edge_core/src/wasm_host_bridge_priv.h # W1-F05 deleted
+components/edge_core/src/edge_sched_deadline.c   # W1-F05 deleted
+components/edge_core/src/edge_prio_booster.c     # W1-F05 deleted
+components/edge_core/src/edge_coop_guard.c       # W1-F05 deleted
+components/edge_core/src/edge_ebpf_telemetry.c   # W1-F05 deleted
+components/edge_core/include/thermal_throttle.h  # W1-F05 deleted
+components/edge_core/include/wasm_host_bridge.h  # W1-F05 deleted
+components/edge_core/include/edge_sched_deadline.h # W1-F05 deleted
+components/edge_core/include/edge_prio_booster.h # W1-F05 deleted
+components/edge_core/include/edge_coop_guard.h   # W1-F05 deleted
+components/edge_core/include/edge_ebpf_telemetry.h # W1-F05 deleted

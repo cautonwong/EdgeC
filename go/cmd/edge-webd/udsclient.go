@@ -13,6 +13,13 @@ import (
 	"time"
 )
 
+const (
+	maxRequestBody     = 8 << 20
+	maxProductResponse = 16 << 20
+)
+
+var errBodyTooLarge = errors.New("request body exceeds 8 MiB")
+
 // udsClient speaks HTTP/1.1 to the C product over its management socket.
 // One request per connection is enough; the C server answers Connection: close.
 type udsClient struct {
@@ -56,9 +63,12 @@ func (c *udsClient) do(ctx context.Context, method, path string, body []byte, re
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxProductResponse+1))
 	if err != nil {
 		return 0, nil, err
+	}
+	if len(raw) > maxProductResponse {
+		return resp.StatusCode, nil, errors.New("uds response exceeds 16 MiB")
 	}
 	var env udsEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
@@ -119,7 +129,7 @@ func (w *webd) proxyDevices(wr http.ResponseWriter, r *http.Request) {
 func (w *webd) proxyApps(wr http.ResponseWriter, r *http.Request) {
 	body, err := readBody(r)
 	if err != nil {
-		writeError(wr, r, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		writeBodyError(wr, r, err)
 		return
 	}
 	w.proxy(wr, r, r.URL.Path, body)
@@ -128,7 +138,7 @@ func (w *webd) proxyApps(wr http.ResponseWriter, r *http.Request) {
 func (w *webd) proxyAppAction(wr http.ResponseWriter, r *http.Request) {
 	body, err := readBody(r)
 	if err != nil {
-		writeError(wr, r, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		writeBodyError(wr, r, err)
 		return
 	}
 	w.proxy(wr, r, r.URL.Path, body)
@@ -137,7 +147,7 @@ func (w *webd) proxyAppAction(wr http.ResponseWriter, r *http.Request) {
 func (w *webd) proxyControl(wr http.ResponseWriter, r *http.Request) {
 	body, err := readBody(r)
 	if err != nil {
-		writeError(wr, r, http.StatusBadRequest, "INVALID_BODY", err.Error())
+		writeBodyError(wr, r, err)
 		return
 	}
 	if w.uds.path == "" {
@@ -151,9 +161,20 @@ func readBody(r *http.Request) ([]byte, error) {
 	if r.Body == nil {
 		return nil, nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxRequestBody+1))
 	if err != nil {
 		return nil, errors.New("body read failed")
 	}
+	if len(raw) > maxRequestBody {
+		return nil, errBodyTooLarge
+	}
 	return raw, nil
+}
+
+func writeBodyError(wr http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, errBodyTooLarge) {
+		writeError(wr, r, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", err.Error())
+		return
+	}
+	writeError(wr, r, http.StatusBadRequest, "INVALID_BODY", err.Error())
 }

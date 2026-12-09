@@ -380,7 +380,6 @@ add_edge_test(test_protocol_converter test_protocol_converter.c)
 set(TEST_DEPS edge_runtime)
 add_edge_test(test_shm_waitset test_shm_waitset.c)
 
-add_edge_test(test_thermal_throttle test_thermal_throttle.c)
 
 add_edge_test(test_driver_hotplug test_driver_hotplug.c)
 
@@ -390,7 +389,6 @@ add_edge_test(test_multibus_bridge test_multibus_bridge.c)
 
 add_edge_test(test_stream_sql_dag test_stream_sql_dag.c)
 
-add_edge_test(test_wasm_host_bridge test_wasm_host_bridge.c)
 
 set(TEST_DEPS edge_runtime)
 add_edge_test(test_timeseries_compressor test_timeseries_compressor.c)
@@ -467,7 +465,6 @@ add_test(NAME test_dds_cli_diagnostics COMMAND test_dds_cli_diagnostics
 
 
 # AEP-720 确定性任务调度死线监控与熔断器单测
-add_edge_test(test_edge_sched_deadline test_edge_sched_deadline.c)
 
 
 # AEP-716 CPU 核心独占绑定、中断亲和性 (IRQ) 调优与内存锁定 (mlockall) 单测
@@ -475,11 +472,9 @@ add_edge_test(test_cpu_affinity test_cpu_affinity.c)
 
 
 # AEP-718 突发工况事件优先级动态提升 (Priority Boosting) 与退火衰减单测
-add_edge_test(test_prio_booster test_prio_booster.c)
 
 
 # AEP-719 多任务协作式调度时间片超限软熔断与降级回调单测
-add_edge_test(test_coop_guard test_coop_guard.c)
 
 
 
@@ -490,7 +485,6 @@ add_edge_test(test_coop_guard test_coop_guard.c)
 
 
 # AEP-612 基于 eBPF 的内核微秒级调度抖动遥测与自适应实时熔断器测试 (Issue #231)
-add_edge_test(test_ebpf_telemetry test_ebpf_telemetry.c)
 
 
 # AEP-613 ISA-95 统一命名空间 (UNS) 与 Sparkplug B / OPC UA 镜像单测

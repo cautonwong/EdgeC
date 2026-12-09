@@ -607,6 +607,68 @@ static void test_wal_append_failure_requeues_dirty(void **state) {
     rmdir(dir);
 }
 
+static void test_dirty_eagain_requeues(void **state) {
+    (void)state;
+    point_slot_t value;
+    handler_state_t hs = {.expected_handle = 1};
+
+    make_value(&value, 3.0);
+    assert_int_equal(point_store_write(&g_store, 1, &value), 0);
+    point_store_mark_dirty(&g_store, 1);
+
+    /* A writer stuck on the odd sequence makes every read retry fail. */
+    __atomic_store_n(&g_store.slots[1].seq, 1ull, __ATOMIC_RELAXED);
+    int token = point_store_subscribe(&g_store, record_handler, &hs);
+    assert_true(token > 0);
+
+    assert_int_equal(point_store_drain_dirty(&g_store), 0);
+    assert_int_equal(hs.calls, 0);
+    assert_true((__atomic_load_n(&g_store.dirty[0], __ATOMIC_RELAXED) & (1ull << 1)) != 0);
+
+    /* Release the seqlock; the retained dirty bit must deliver the update. */
+    __atomic_store_n(&g_store.slots[1].seq, 2ull, __ATOMIC_RELEASE);
+    assert_int_equal(point_store_drain_dirty(&g_store), 1);
+    assert_int_equal(hs.calls, 1);
+    assert_int_equal(point_store_unsubscribe(&g_store, token), 0);
+}
+
+typedef struct {
+    point_store_t *store;
+    int token;
+    int calls;
+} self_unsub_state_t;
+
+static void self_unsub_handler(void *ctx, uint32_t handle, const point_slot_t *slot) {
+    (void)handle;
+    (void)slot;
+    self_unsub_state_t *s = ctx;
+
+    s->calls++;
+    if (s->calls == 1) {
+        assert_int_equal(point_store_unsubscribe(s->store, s->token), 0);
+        s->token = -1;
+    }
+}
+
+static void test_unsubscribe_from_handler(void **state) {
+    (void)state;
+    point_slot_t value;
+    self_unsub_state_t s = {.store = &g_store, .token = 0, .calls = 0};
+
+    s.token = point_store_subscribe(&g_store, self_unsub_handler, &s);
+    assert_true(s.token > 0);
+
+    make_value(&value, 5.0);
+    assert_int_equal(point_store_write(&g_store, 0, &value), 0);
+    assert_int_equal(point_store_write(&g_store, 1, &value), 0);
+
+    /* Two dirty handles, but the handler unsubscribes on the first call: the
+     * second handle must not invoke it again (its context may be gone). */
+    assert_int_equal(point_store_drain_dirty(&g_store), 2);
+    assert_int_equal(s.calls, 1);
+    assert_int_equal(point_store_drain_dirty(&g_store), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup(test_layout, setup_store),
@@ -622,6 +684,8 @@ int main(void) {
         cmocka_unit_test_setup(test_wal_replay_and_torn_tail, setup_store),
         cmocka_unit_test_setup(test_point_store_wal_epoch_crash_window, setup_store),
         cmocka_unit_test_setup(test_wal_append_failure_requeues_dirty, setup_store),
+        cmocka_unit_test_setup(test_dirty_eagain_requeues, setup_store),
+        cmocka_unit_test_setup(test_unsubscribe_from_handler, setup_store),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
