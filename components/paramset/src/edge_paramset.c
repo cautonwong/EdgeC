@@ -24,31 +24,35 @@ edge_paramset_t *edge_paramset_init_in(void *storage, size_t storage_size,
     return ps;
 }
 
-static void audit_entry(edge_paramset_t *ps, uint16_t new_group, const char *operator_id,
-                        uint64_t mono_ts_ms, int result) {
+static int audit_entry(edge_paramset_t *ps, uint16_t old_group, uint16_t new_group,
+                       const char *operator_id, uint64_t mono_ts_ms, int result) {
     edge_paramset_audit_t entry = {
-        .old_group = ps->active_group,
+        .old_group = old_group,
         .new_group = new_group,
         .mono_ts_ms = mono_ts_ms,
         .result = result,
     };
     snprintf(entry.operator_id, sizeof(entry.operator_id), "%s",
              operator_id ? operator_id : "");
-    (void)ps->audit.record(ps->audit.ctx, &entry);
+    return ps->audit.record(ps->audit.ctx, &entry) == 0 ? 0 : -1;
 }
 
 int edge_paramset_activate(edge_paramset_t *ps, uint16_t group_id, uint32_t expected_crc32,
                            uint32_t crc32, const char *operator_id, uint64_t mono_ts_ms) {
     if (!ps) return -1;
-    int result = 0;
+    const uint16_t old_group = ps->active_group;
     if (expected_crc32 != crc32) {
-        result = -1;
-    } else {
-        ps->active_group = group_id;
-        ps->has_active = true;
+        (void)audit_entry(ps, old_group, group_id, operator_id, mono_ts_ms, -1);
+        return -1;
     }
-    audit_entry(ps, group_id, operator_id, mono_ts_ms, result);
-    return result;
+    /* The audit record is part of the commit: if it cannot be written, the
+     * active group does not change. */
+    if (audit_entry(ps, old_group, group_id, operator_id, mono_ts_ms, 0) != 0) {
+        return -1;
+    }
+    ps->active_group = group_id;
+    ps->has_active = true;
+    return 0;
 }
 
 uint16_t edge_paramset_active_group(const edge_paramset_t *ps) {
