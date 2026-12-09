@@ -518,7 +518,7 @@ static pid_t start_launcher(const char *socket_path, const char *apps_root, cons
     if (pid == 0) {
         execl(launcher, "edgeos-launcher", "--socket", socket_path, "--peers-file", peers,
               "--pubkey", pubkey, "--apps-root", apps_root, "--cgroup-root", cgroup_root,
-              (char *)NULL);
+              "--allow-sidecar-experimental", (char *)NULL);
         _exit(127);
     }
     if (wait_for_socket(socket_path, pid) != 0) {

@@ -63,6 +63,7 @@ static size_t g_allowed_count;
 static const char *g_apps_root = "/var/edgeos/apps";
 static const char *g_cgroup_root = "/sys/fs/cgroup";
 static const char *g_pubkey = EDGEC_LAUNCHER_PUBKEY_DEFAULT;
+static int g_allow_sidecar_experimental;
 static volatile sig_atomic_t g_terminate;
 
 static uint64_t mono_ms(void) {
@@ -373,6 +374,16 @@ static void handle_client(int fd) {
     char target[PATH_MAX];
     int target_fd = -1;
     int sidecar = strcmp(profile, "sidecar") == 0;
+    if (sidecar && !g_allow_sidecar_experimental) {
+        /* Tier B stays unchartered: no-exec after the launcher exec is not
+         * enforceable with the current seccomp filter, so fail closed unless
+         * an operator explicitly starts the launcher in experimental mode. */
+        log_msg("refusing sidecar profile without --allow-sidecar-experimental", spec.app_id);
+        for (size_t i = 0; i < received_count; i++) close(received[i]);
+        (void)report(fd, EDGEC_LAUNCH_ERR_PRIVILEGE, 0, 0);
+        close(fd);
+        return;
+    }
     int target_is_script = 0;
     if (sidecar) {
         target_is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
@@ -504,7 +515,8 @@ static int setup_signals(void) {
 static void usage(const char *argv0) {
     fprintf(stderr,
             "usage: %s [--socket PATH] [--peers-file PATH] [--allowed-uid UID]... "
-            "[--pubkey PATH] [--apps-root PATH] [--cgroup-root PATH]\n",
+            "[--pubkey PATH] [--apps-root PATH] [--cgroup-root PATH] "
+            "[--allow-sidecar-experimental]\n",
             argv0);
 }
 
@@ -544,6 +556,8 @@ int main(int argc, char **argv) {
                 log_msg("bad --allowed-uid value", argv[i]);
                 return 2;
             }
+        } else if (strcmp(arg, "--allow-sidecar-experimental") == 0) {
+            g_allow_sidecar_experimental = 1;
         } else {
             usage(argv[0]);
             return 2;
