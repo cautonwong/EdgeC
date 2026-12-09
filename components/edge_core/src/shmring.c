@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <stdio.h>
 #include <sys/eventfd.h>
 #include <stdlib.h>
@@ -138,6 +139,13 @@ int shmring_init_from_fd(shm_ring_t *ring, int fd, size_t size) {
         return -1;
     }
 
+    struct stat backing;
+    if (fstat(fd, &backing) != 0 || backing.st_size < 0 ||
+        (uint64_t)backing.st_size < (uint64_t)size) {
+        LOG_ERROR(LOG_CAT_BUS, "ShmRing FD backing store is smaller than the requested mapping");
+        return -1;
+    }
+
     void *ptr = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (ptr == MAP_FAILED) {
         LOG_ERROR(LOG_CAT_BUS, "mmap from FD failed: %s", strerror(errno));
@@ -156,6 +164,7 @@ int shmring_init_from_fd(shm_ring_t *ring, int fd, size_t size) {
 
     uint32_t slots = hdr->slot_count;
     ring->fd = fd;
+    ring->event_fd = -1;
     shmring_bind(ring, ptr, slots);
     ring->map_size = size;
     ring->name[0] = '\0';
@@ -211,17 +220,45 @@ void shm_ring_write(shm_ring_t *ring, const stream_event_t *msg) {
      * reclaimed drops the write instead of corrupting the newer one. */
     uint64_t pos = atomic_fetch_add_explicit(&ring->hdr->write_idx, 1, memory_order_relaxed);
     uint32_t idx = (uint32_t)(pos & (uint64_t)(count - 1u));
-    uint64_t previous = (pos >= count) ? (pos - count) * 2u + 2u : 0u;
     uint64_t writing = pos * 2u + 1u;
-    if (!atomic_compare_exchange_strong_explicit(&ring->slot_seq[idx], &previous, writing,
-                                                 memory_order_acq_rel, memory_order_relaxed)) {
+    uint64_t current = atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire);
+    bool claimed = false;
+    for (unsigned spin = 0; spin < 64; spin++) {
+        if (current >= writing) {
+            /* A newer reservation already owns this slot. */
+            break;
+        }
+        if ((current & 1u) == 0) {
+            if (atomic_compare_exchange_weak_explicit(&ring->slot_seq[idx], &current, writing,
+                                                      memory_order_acq_rel,
+                                                      memory_order_relaxed)) {
+                claimed = true;
+                break;
+            }
+            continue;
+        }
+        /* Another producer is mid-publish on this slot; give it a brief
+         * window before dropping this write. */
+        sched_yield();
+        current = atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire);
+    }
+    if (!claimed) {
         atomic_fetch_add_explicit(&ring->hdr->drop_count, 1u, memory_order_relaxed);
         return;
     }
 
+    atomic_thread_fence(memory_order_release);
     ring->slots[idx] = *msg;
     atomic_store_explicit(&ring->slot_seq[idx], pos * 2u + 2u, memory_order_release);
-    atomic_fetch_add_explicit(&ring->hdr->seq, 1u, memory_order_release);
+    /* seq is a high-water mark of published positions, not a commit count:
+     * out-of-order producers must never push it past the newest position. */
+    uint64_t want_seq = pos + 1u;
+    uint64_t seen = atomic_load_explicit(&ring->hdr->seq, memory_order_relaxed);
+    while (seen < want_seq &&
+           !atomic_compare_exchange_weak_explicit(&ring->hdr->seq, &seen, want_seq,
+                                                  memory_order_release,
+                                                  memory_order_relaxed)) {
+    }
     atomic_fetch_add_explicit(&ring->hdr->total_writes, 1u, memory_order_relaxed);
 
     // [ADR-0001] 信号 eventfd 唤醒等待者（Go watcher 等）
@@ -257,7 +294,8 @@ int shm_ring_read(shm_ring_t *ring, uint64_t *last_seq, stream_event_t *out) {
 
         if (tag == want) {
             *out = ring->slots[idx];
-            if (atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire) == want) {
+            atomic_thread_fence(memory_order_acquire);
+            if (atomic_load_explicit(&ring->slot_seq[idx], memory_order_relaxed) == want) {
                 (*last_seq)++;
                 return dropped;
             }

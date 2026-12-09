@@ -1,4 +1,5 @@
 #include <cmocka.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -115,10 +116,83 @@ static void test_init_from_fd_validates_header(void** state) {
     assert_int_not_equal(shmring_init_from_fd(&attached, shmring_get_fd(ring),
                                               sizeof(ShmRingHeader)),
                          0);
+    int dupfd = dup(shmring_get_fd(ring));
+    assert_true(dupfd >= 0);
     memset(&attached, 0, sizeof(attached));
-    assert_int_equal(shmring_init_from_fd(&attached, shmring_get_fd(ring), ring->map_size), 0);
+    assert_int_equal(shmring_init_from_fd(&attached, dupfd, ring->map_size), 0);
     assert_int_equal(attached.hdr->slot_count, ring->hdr->slot_count);
-    munmap(attached.hdr, attached.map_size);
+    assert_int_equal(attached.event_fd, -1);
+    shmring_close(&attached);
+}
+
+static void test_init_from_fd_keeps_stdin_open(void** state) {
+    shm_ring_t* ring = (shm_ring_t*)*state;
+    int dupfd = dup(shmring_get_fd(ring));
+    assert_true(dupfd >= 0);
+    shm_ring_t attached;
+    memset(&attached, 0xff, sizeof(attached));
+    assert_int_equal(shmring_init_from_fd(&attached, dupfd, ring->map_size), 0);
+    assert_int_equal(attached.event_fd, -1);
+    int before = fcntl(STDIN_FILENO, F_GETFD);
+    shmring_close(&attached);
+    assert_int_equal(fcntl(STDIN_FILENO, F_GETFD), before);
+}
+
+static void test_init_from_fd_rejects_short_backing(void** state) {
+    (void)state;
+    char path[] = "/tmp/edgec-short-ring-XXXXXX";
+    int fd = mkstemp(path);
+    assert_true(fd >= 0);
+    unlink(path);
+    assert_int_equal(ftruncate(fd, 128), 0);
+    shm_ring_t attached;
+    memset(&attached, 0, sizeof(attached));
+    assert_int_not_equal(shmring_init_from_fd(&attached, fd, 4096), 0);
+    assert_int_equal(close(fd), 0);
+}
+
+static void test_stalled_writer_recovers(void** state) {
+    (void)state;
+    shm_ring_t ring;
+    assert_int_equal(shmring_create(&ring, "stall", 4), 0);
+
+    /* Reserve position 0 and mark it in flight: a producer stalled inside its
+     * write window. */
+    uint64_t pos0 = atomic_fetch_add_explicit(&ring.hdr->write_idx, 1, memory_order_relaxed);
+    assert_int_equal(pos0, 0);
+    atomic_store_explicit(&ring.slot_seq[0], 1, memory_order_release);
+
+    stream_event_t msg = {0};
+    for (int i = 1; i <= 4; i++) {
+        msg.payload.val.i = i;
+        shm_ring_write(&ring, &msg);
+    }
+
+    /* Finish the stalled producer, then prove later writes reclaim slot 0. */
+    memset(&ring.slots[0], 0, sizeof(ring.slots[0]));
+    atomic_store_explicit(&ring.slot_seq[0], 2, memory_order_release);
+    uint64_t drops_before = atomic_load_explicit(&ring.hdr->drop_count, memory_order_relaxed);
+    for (int i = 5; i <= 24; i++) {
+        msg.payload.val.i = i;
+        shm_ring_write(&ring, &msg);
+    }
+    assert_int_equal(atomic_load_explicit(&ring.hdr->drop_count, memory_order_relaxed),
+                     drops_before);
+    assert_int_equal(atomic_load_explicit(&ring.hdr->seq, memory_order_relaxed), 25u);
+
+    /* The high-water mark lets the reader drain the newest four values. */
+    uint64_t seq = 21;
+    stream_event_t out = {0};
+    int seen = 0;
+    int last = 20;
+    while (shm_ring_read(&ring, &seq, &out) >= 0) {
+        assert_true((int)out.payload.val.i > last);
+        last = (int)out.payload.val.i;
+        seen++;
+    }
+    assert_int_equal(seen, 4);
+    assert_int_equal(last, 24);
+    shmring_destroy(&ring);
 }
 
 static void test_name_is_nul_terminated(void** state) {
@@ -201,6 +275,9 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_multi_process_concurrency, setup, teardown),
         cmocka_unit_test_setup_teardown(test_rejects_invalid_slot_counts, setup, teardown),
         cmocka_unit_test_setup_teardown(test_init_from_fd_validates_header, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_init_from_fd_keeps_stdin_open, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_init_from_fd_rejects_short_backing, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_stalled_writer_recovers, setup, teardown),
         cmocka_unit_test_setup_teardown(test_name_is_nul_terminated, setup, teardown),
         cmocka_unit_test_setup_teardown(test_wraparound_small_ring, setup, teardown),
         cmocka_unit_test_setup_teardown(test_multi_producer_positions, setup, teardown),
