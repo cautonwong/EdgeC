@@ -15,6 +15,7 @@
 #include "app_grant_cache_sqlite.h"
 #include "config_load.h"
 #include "edge_launcher_client.h"
+#include "edge_launcher_env.h"
 
 struct iems_app_runtime_s {
     app_host_runtime_t *inner;
@@ -57,8 +58,9 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
     iems_app_host_product_init(&rt->host);
     if (rt->host.db) (void)iems_app_host_ports_refresh(&rt->host);
 
-    const char *launcher = iems_config_get("EDGEC_LAUNCHER");
-    const char *require = iems_config_get("EDGEC_LAUNCHER_REQUIRE_ISOLATION");
+    const bool allow_env_bypass = edge_launcher_env_bypass_allowed();
+    const char *launcher = allow_env_bypass ? iems_config_get("EDGEC_LAUNCHER") : NULL;
+    const char *require = allow_env_bypass ? iems_config_get("EDGEC_LAUNCHER_REQUIRE_ISOLATION") : NULL;
     app_host_runtime_config_t shared = {
         .product = &rt->host.product,
         .grants = rt->host.grants,

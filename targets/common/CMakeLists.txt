@@ -1,5 +1,16 @@
 add_subdirectory(assembly)
 
+# Weak launcher env-bypass gate: production returns false; unit tests link the
+# strong override from tests/support. The explicit option exists only for
+# unprivileged acceptance builds.
+add_library(edge_launcher_env OBJECT launcher_bypass.c)
+target_include_directories(edge_launcher_env PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(EDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS)
+    target_compile_definitions(edge_launcher_env PRIVATE EDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS)
+endif()
+target_sources(edge_common_interface INTERFACE $<TARGET_OBJECTS:edge_launcher_env>)
+
 # Composition-root-owned process state: definitions for the singletons that
 # used to hide inside components/infra/foundation libraries.
 add_library(edge_composition_state OBJECT process_state.c)

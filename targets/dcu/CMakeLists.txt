@@ -76,6 +76,7 @@ target_include_directories(dcu_app_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/mappings
     ${CMAKE_CURRENT_SOURCE_DIR}/generated
     ${CMAKE_SOURCE_DIR}/targets/common/assembly/include
+    ${CMAKE_SOURCE_DIR}/targets/common/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/include
     ${CMAKE_SOURCE_DIR}/components/edge_io/src
     ${CMAKE_SOURCE_DIR}/components/edge_north/include
