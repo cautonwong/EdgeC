@@ -1,13 +1,15 @@
 #include "app_grant_cache.h"
 
 #include <errno.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
-/* Double-buffered snapshot: readers never take a lock. A writer fills the
- * inactive buffer, publishes it with active, then closes the seqlock. */
+/* Double-buffered snapshot: readers never take a lock. A reader pins the
+ * active buffer with a per-buffer count; the writer refills only a buffer
+ * whose count has drained, then publishes it by flipping active. */
 typedef struct {
     uint64_t generation;
     size_t grant_count;
@@ -17,8 +19,8 @@ typedef struct {
 } grant_snapshot_t;
 
 struct app_grant_cache {
-    atomic_uint seq;
     atomic_uint active;
+    atomic_uint readers[2];
     atomic_flag writer_lock;
     grant_snapshot_t snapshots[2];
 };
@@ -42,6 +44,9 @@ app_grant_cache_t *app_grant_cache_init_in(void *storage, size_t storage_size) {
     if (!storage || storage_size < sizeof(struct app_grant_cache)) return NULL;
     app_grant_cache_t *cache = (app_grant_cache_t *)storage;
     memset(cache, 0, sizeof(*cache));
+    atomic_init(&cache->active, 0u);
+    atomic_init(&cache->readers[0], 0u);
+    atomic_init(&cache->readers[1], 0u);
     atomic_flag_clear(&cache->writer_lock);
     return cache;
 }
@@ -57,56 +62,58 @@ int app_grant_cache_set(app_grant_cache_t *cache, const app_grant_cache_grant_t 
     }
 
     writer_lock(cache);
-    unsigned seq = atomic_load_explicit(&cache->seq, memory_order_relaxed);
-    atomic_store_explicit(&cache->seq, seq + 1u, memory_order_release);
-    unsigned current = atomic_load_explicit(&cache->active, memory_order_relaxed);
-    grant_snapshot_t *next = &cache->snapshots[current ^ 1u];
+    unsigned current = atomic_load_explicit(&cache->active, memory_order_relaxed) & 1u;
+    unsigned next_idx = current ^ 1u;
+    /* Never refill a buffer a reader may still be reading. Once active flips
+     * away from a buffer, its readers drain and the writer may reuse it. */
+    while (atomic_load_explicit(&cache->readers[next_idx], memory_order_acquire) != 0u) {
+        sched_yield();
+    }
+    grant_snapshot_t *next = &cache->snapshots[next_idx];
     next->grant_count = grant_count;
     next->point_count = point_count;
     next->generation = generation;
     if (grant_count > 0) memcpy(next->grants, grants, grant_count * sizeof(next->grants[0]));
     if (point_count > 0) memcpy(next->points, points, point_count * sizeof(next->points[0]));
-    atomic_store_explicit(&cache->active, current ^ 1u, memory_order_release);
-    atomic_store_explicit(&cache->seq, seq + 2u, memory_order_release);
+    atomic_store_explicit(&cache->active, next_idx, memory_order_release);
     writer_unlock(cache);
     return 0;
 }
 
-/* Bounded seqlock read: copy the pointer to the active snapshot, then verify
- * no write happened while the caller used it. */
-static const grant_snapshot_t *snapshot_acquire(const app_grant_cache_t *cache,
-                                                unsigned *seq_out) {
-    for (unsigned attempt = 0; attempt < 4; attempt++) {
-        unsigned seq = atomic_load_explicit(&cache->seq, memory_order_acquire);
-        if ((seq & 1u) != 0u) continue;
-        unsigned active = atomic_load_explicit(&cache->active, memory_order_acquire) & 1u;
-        *seq_out = seq;
-        return &cache->snapshots[active];
+/* Pin the active snapshot: count the reader, then re-check that the buffer is
+ * still the active one. The writer only refills a buffer after its count hits
+ * zero, so a pinned buffer cannot be mutated under the reader. */
+static unsigned snapshot_acquire(const app_grant_cache_t *cache) {
+    app_grant_cache_t *mutable_cache = (app_grant_cache_t *)cache;
+    for (;;) {
+        unsigned idx = atomic_load_explicit(&mutable_cache->active, memory_order_acquire) & 1u;
+        atomic_fetch_add_explicit(&mutable_cache->readers[idx], 1u, memory_order_acq_rel);
+        if ((atomic_load_explicit(&mutable_cache->active, memory_order_acquire) & 1u) == idx) {
+            return idx;
+        }
+        atomic_fetch_sub_explicit(&mutable_cache->readers[idx], 1u, memory_order_release);
     }
-    return NULL;
 }
 
-static bool snapshot_still_valid(const app_grant_cache_t *cache, unsigned seq) {
-    atomic_thread_fence(memory_order_acquire);
-    return atomic_load_explicit(&cache->seq, memory_order_acquire) == seq;
+static void snapshot_release(const app_grant_cache_t *cache, unsigned idx) {
+    app_grant_cache_t *mutable_cache = (app_grant_cache_t *)cache;
+    atomic_fetch_sub_explicit(&mutable_cache->readers[idx], 1u, memory_order_release);
 }
 
 uint64_t app_grant_cache_generation(const app_grant_cache_t *cache) {
     if (!cache) return 0;
-    unsigned seq = 0;
-    const grant_snapshot_t *snap = snapshot_acquire(cache, &seq);
-    if (!snap) return 0;
-    uint64_t generation = snap->generation;
-    return snapshot_still_valid(cache, seq) ? generation : 0;
+    unsigned idx = snapshot_acquire(cache);
+    uint64_t generation = cache->snapshots[idx].generation;
+    snapshot_release(cache, idx);
+    return generation;
 }
 
 app_grant_cache_result_t app_grant_cache_check(const app_grant_cache_t *cache,
                                                const char *app_id, const char *capability,
                                                const char *scope, uint64_t request_generation) {
     if (!cache || !app_id || !capability || !scope) return APP_GRANT_CACHE_NOT_GRANTED;
-    unsigned seq = 0;
-    const grant_snapshot_t *snap = snapshot_acquire(cache, &seq);
-    if (!snap) return APP_GRANT_CACHE_NOT_GRANTED;
+    unsigned idx = snapshot_acquire(cache);
+    const grant_snapshot_t *snap = &cache->snapshots[idx];
 
     app_grant_cache_result_t result = APP_GRANT_CACHE_NOT_GRANTED;
     for (size_t i = 0; i < snap->grant_count; i++) {
@@ -125,15 +132,15 @@ app_grant_cache_result_t app_grant_cache_check(const app_grant_cache_t *cache,
     if (result != APP_GRANT_CACHE_OK && request_generation != snap->generation) {
         result = APP_GRANT_CACHE_REVOKED;
     }
-    return snapshot_still_valid(cache, seq) ? result : APP_GRANT_CACHE_NOT_GRANTED;
+    snapshot_release(cache, idx);
+    return result;
 }
 
 int app_grant_cache_point_slot(const app_grant_cache_t *cache, uint32_t slot, char *app_id,
                                size_t app_id_size, char *name, size_t name_size) {
     if (!cache) return 0;
-    unsigned seq = 0;
-    const grant_snapshot_t *snap = snapshot_acquire(cache, &seq);
-    if (!snap) return 0;
+    unsigned idx = snapshot_acquire(cache);
+    const grant_snapshot_t *snap = &cache->snapshots[idx];
     int found = 0;
     for (size_t i = 0; i < snap->point_count; i++) {
         if (snap->points[i].slot != slot) continue;
@@ -146,15 +153,15 @@ int app_grant_cache_point_slot(const app_grant_cache_t *cache, uint32_t slot, ch
         found = 1;
         break;
     }
-    return snapshot_still_valid(cache, seq) ? found : 0;
+    snapshot_release(cache, idx);
+    return found;
 }
 
 int app_grant_cache_find_point(const app_grant_cache_t *cache, const char *app_id,
                                const char *name, uint32_t *slot) {
     if (!cache || !app_id || !name || !slot) return 0;
-    unsigned seq = 0;
-    const grant_snapshot_t *snap = snapshot_acquire(cache, &seq);
-    if (!snap) return 0;
+    unsigned idx = snapshot_acquire(cache);
+    const grant_snapshot_t *snap = &cache->snapshots[idx];
     int found = 0;
     for (size_t i = 0; i < snap->point_count; i++) {
         if (strcmp(snap->points[i].app_id, app_id) != 0) continue;
@@ -163,5 +170,6 @@ int app_grant_cache_find_point(const app_grant_cache_t *cache, const char *app_i
         found = 1;
         break;
     }
-    return snapshot_still_valid(cache, seq) ? found : 0;
+    snapshot_release(cache, idx);
+    return found;
 }

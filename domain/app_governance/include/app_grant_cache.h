@@ -12,9 +12,10 @@
  * makes stale handles fail with APP_GRANT_CACHE_REVOKED immediately.
  *
  * Callers allocate the cache with app_grant_cache_storage_size(); the module
- * owns no heap and no OS resources. A C11 spin lock protects the snapshot, so
- * reader threads (Host ABI server loop and publisher callbacks) may call in
- * concurrently with a single writer.
+ * owns no heap and no OS resources. Two snapshot buffers plus per-buffer
+ * atomic reader counts let reader threads (Host ABI server loop and publisher
+ * callbacks) read concurrently with a single writer: a reader pins the active
+ * buffer, and the writer refills only a buffer whose readers have drained.
  */
 
 #include <stddef.h>
