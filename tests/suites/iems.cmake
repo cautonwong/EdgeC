@@ -440,6 +440,11 @@ target_compile_definitions(test_iems_config_loader PRIVATE
     IEMS_CONFIG_SCHEMA_TOOL="${CMAKE_SOURCE_DIR}/tools/migration/config_schema.py")
 target_link_libraries(test_iems_config_loader PRIVATE iems_app_lib SQLite::SQLite3)
 
+# Guard: iems_config_get must read past the old 128-entry env snapshot cap.
+add_edge_test(test_iems_config_env_limit test_iems_config_env_limit.c)
+target_include_directories(test_iems_config_env_limit PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_config_env_limit PRIVATE iems_app_lib)
+
 
 # P2-02a 转换后的 ems/lc 设置：golden 字段、三值 source、无半加载、app getter
 add_edge_test(test_iems_pcs_settings test_iems_pcs_settings.c)
@@ -639,7 +644,8 @@ target_link_libraries(test_cli_migrate PRIVATE -Wl,--start-group
     edge_common_interface
     cmocka::cmocka
     pthread dl rt m)
-add_test(NAME test_cli_migrate COMMAND test_cli_migrate)
+add_test(NAME test_cli_migrate COMMAND test_cli_migrate
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
 # AEP-406 二开工程师手册物理一致性自动化测试
@@ -655,7 +661,8 @@ target_link_libraries(test_developer_manuals PRIVATE -Wl,--start-group
     edge_common_interface
     cmocka::cmocka
     pthread dl rt m)
-add_test(NAME test_developer_manuals COMMAND test_developer_manuals)
+add_test(NAME test_developer_manuals COMMAND test_developer_manuals
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
 # ARCH-DEEP-01 DataHub 细粒度事件订阅与过滤分发引擎测试与基准
@@ -802,8 +809,10 @@ add_edge_test(test_iems_north_iec104 test_iems_iec104_north.c)
 
 # IEMS-ARCH-D60a：accept 路径阻塞探针。测试 TU 直接包含实现文件并用桩替换
 # io/bus 依赖，驱动真实 accept 回调；不链接 iems_app_lib 以免同名符号冲突。
-add_executable(test_iems_north_accept_block test_iems_north_accept_block.c)
+add_executable(test_iems_north_accept_block test_iems_north_accept_block.c
+    ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_uds_security.c)
 target_include_directories(test_iems_north_accept_block PRIVATE
+    ${CMAKE_SOURCE_DIR}/infra/platform/include
     ${CMAKE_SOURCE_DIR}/targets/iems/app
     ${CMAKE_SOURCE_DIR}/foundation/include
     ${CMAKE_SOURCE_DIR}/components/edge_session/include
