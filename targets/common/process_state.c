@@ -18,7 +18,6 @@
 #include "edge_thread_port.h"
 #include "hal_crypto.h"
 #include "edge_dsp.h"
-#include "dlt698_codec.h"
 #include "contract_data_types.h"
 #include "arbiter.h"
 #include "edge_license.h"
@@ -42,7 +41,6 @@
 #include "components/edge_mgmt/src/app_upgrade_grants.h"
 
 /* foundation */
-_Thread_local dlt698_data_t g_dlt698_item_pool[64];
 
 /* components/edge_api */
 bus_orchestrator_t *g_orch = NULL;
