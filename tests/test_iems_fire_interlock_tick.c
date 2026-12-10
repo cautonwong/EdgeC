@@ -180,12 +180,13 @@ static void test_tick_valid_danger_wins_over_missing_inputs(void **state) {
     assert_true(fire.is_pcs_emergency_stop);
     assert_int_equal(fire.unavailable_ticks, 1u);
 
+    /* Sensor loss after the trip must not clear it (fail safe). */
     tick_masks(&fire, &now, 0, 0);
-    assert_false(fire.is_pcs_emergency_stop);
+    assert_true(fire.is_pcs_emergency_stop);
     assert_int_equal(fire.unavailable_ticks, 2u);
 }
 
-static void test_tick_unavailable_resets_trip(void **state) {
+static void test_tick_unavailable_keeps_trip_latched(void **state) {
     (void)state;
     iems_fire_safety_interlock_t fire;
     iems_fire_interlock_init(&fire);
@@ -195,8 +196,9 @@ static void test_tick_unavailable_resets_trip(void **state) {
     assert_true(fire.is_pcs_emergency_stop);
 
     tick_masks(&fire, &now, 0, IEMS_FIRE_INPUT_MASK_ALL);
-    assert_false(fire.is_pcs_emergency_stop);
+    assert_true(fire.is_pcs_emergency_stop);
     assert_int_equal(fire.unavailable_ticks, 1u);
+
 }
 
 static void remove_tree(const char *path) {
@@ -356,7 +358,7 @@ int main(void) {
         cmocka_unit_test(test_tick_never_sets_gas_released),
         cmocka_unit_test(test_tick_clock_regression_skips_without_trip_change),
         cmocka_unit_test(test_tick_valid_danger_wins_over_missing_inputs),
-        cmocka_unit_test(test_tick_unavailable_resets_trip),
+        cmocka_unit_test(test_tick_unavailable_keeps_trip_latched),
         cmocka_unit_test(test_fire_tick_runs_without_observe_host),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

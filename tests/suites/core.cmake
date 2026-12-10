@@ -21,6 +21,9 @@ add_edge_test(test_dlt698_axdr test_dlt698_axdr.c)
 
 add_edge_test(test_dlt698_action test_dlt698_action.c)
 
+# W2-F02: encode bounds (sa->len, short net_buf) and reserved L bits
+add_edge_test(test_dlt698_codec_bounds test_dlt698_codec_bounds.c)
+
 # 698 [2] NormalList：一次读多个 OAD 的字节级对照
 add_edge_test(test_dlt698_get_list test_dlt698_get_list.c)
 
@@ -599,6 +602,6 @@ if(TARGET edge_domain_iems_ess)
 endif()
 if(TARGET edge_domain_app_governance)
     add_executable(test_domain_app_governance test_domain_app_governance.c)
-    target_link_libraries(test_domain_app_governance PRIVATE edge_domain_app_governance cmocka::cmocka)
+    target_link_libraries(test_domain_app_governance PRIVATE edge_domain_app_governance cmocka::cmocka pthread)
     add_test(NAME test_domain_app_governance COMMAND test_domain_app_governance)
 endif()

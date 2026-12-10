@@ -12,9 +12,10 @@
  * makes stale handles fail with APP_GRANT_CACHE_REVOKED immediately.
  *
  * Callers allocate the cache with app_grant_cache_storage_size(); the module
- * owns no heap and no OS resources. A C11 spin lock protects the snapshot, so
- * reader threads (Host ABI server loop and publisher callbacks) may call in
- * concurrently with a single writer.
+ * owns no heap and no OS resources. Two snapshot buffers plus per-buffer
+ * atomic reader counts let reader threads (Host ABI server loop and publisher
+ * callbacks) read concurrently with a single writer: a reader pins the active
+ * buffer, and the writer refills only a buffer whose readers have drained.
  */
 
 #include <stddef.h>
@@ -55,13 +56,15 @@ size_t app_grant_cache_storage_size(void);
 app_grant_cache_t *app_grant_cache_init_in(void *storage, size_t storage_size);
 
 /**
- * Replace the whole snapshot (writer side, runs after commit). Entries beyond
- * the fixed capacity are truncated; callers keep the registry bounded so this
- * cannot silently lose an active app in practice.
+ * Replace the whole snapshot (writer side, runs after commit). The snapshot is
+ * double-buffered: readers copy from the active buffer without taking a lock,
+ * while the writer fills the inactive one. Returns -EINVAL on NULL cache or
+ * NULL row arrays with a non-zero count, and -ENOSPC when a count exceeds the
+ * fixed capacity; on any error the previous snapshot stays intact.
  */
-void app_grant_cache_set(app_grant_cache_t *cache, const app_grant_cache_grant_t *grants,
-                         size_t grant_count, const app_grant_cache_point_t *points,
-                         size_t point_count, uint64_t generation);
+int app_grant_cache_set(app_grant_cache_t *cache, const app_grant_cache_grant_t *grants,
+                        size_t grant_count, const app_grant_cache_point_t *points,
+                        size_t point_count, uint64_t generation);
 
 uint64_t app_grant_cache_generation(const app_grant_cache_t *cache);
 

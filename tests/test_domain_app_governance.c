@@ -1,4 +1,6 @@
 #include <cmocka.h>
+#include <errno.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -77,7 +79,7 @@ static void test_cache_allows_scope_and_detects_revoke(void **state) {
     snprintf(points[0].name, sizeof(points[0].name), "value");
     points[0].slot = 7;
 
-    app_grant_cache_set(cache, rows, 2, points, 1, 10);
+    assert_int_equal(app_grant_cache_set(cache, rows, 2, points, 1, 10), 0);
     assert_int_equal(app_grant_cache_generation(cache), 10);
     assert_int_equal(app_grant_cache_check(cache, "demo", "tags.read", "U_A", 10),
                      APP_GRANT_CACHE_OK);
@@ -103,13 +105,102 @@ static void test_cache_allows_scope_and_detects_revoke(void **state) {
     assert_int_equal(app_grant_cache_find_point(cache, "demo", "missing", &slot), 0);
 
     /* Revoke: the grant disappears and the generation advances. */
-    app_grant_cache_set(cache, rows, 1, points, 1, 11);
+    assert_int_equal(app_grant_cache_set(cache, rows, 1, points, 1, 11), 0);
     /* Same generation: the scope was simply never granted. */
     assert_int_equal(app_grant_cache_check(cache, "demo", "tags.read", "U_B", 11),
                      APP_GRANT_CACHE_DENIED_SCOPE);
     /* Handle resolved before the revoke: denied_revoked. */
     assert_int_equal(app_grant_cache_check(cache, "demo", "tags.read", "U_B", 10),
                      APP_GRANT_CACHE_REVOKED);
+    free(cache);
+}
+
+static void test_cache_rejects_overflow_without_truncating(void **state) {
+    (void)state;
+    app_grant_cache_t *cache = app_grant_cache_init_in(malloc(app_grant_cache_storage_size()),
+                                                       app_grant_cache_storage_size());
+    assert_non_null(cache);
+    app_grant_cache_grant_t row = grant("demo", "tags.read", "U_A");
+    app_grant_cache_point_t point;
+    memset(&point, 0, sizeof(point));
+    snprintf(point.app_id, sizeof(point.app_id), "demo");
+    snprintf(point.name, sizeof(point.name), "value");
+    assert_int_equal(app_grant_cache_set(cache, &row, 1, &point, 1, 10), 0);
+
+    assert_int_equal(app_grant_cache_set(cache, NULL, 1, NULL, 0, 11), -EINVAL);
+    assert_int_equal(app_grant_cache_set(cache, &row, APP_GRANT_CACHE_MAX_GRANTS + 1,
+                                         &point, 1, 11),
+                     -ENOSPC);
+    assert_int_equal(app_grant_cache_set(cache, &row, 1, &point,
+                                         APP_GRANT_CACHE_MAX_POINTS + 1, 11),
+                     -ENOSPC);
+    /* The rejected writes left the previous snapshot and generation intact. */
+    assert_int_equal(app_grant_cache_generation(cache), 10);
+    assert_int_equal(app_grant_cache_check(cache, "demo", "tags.read", "U_A", 10),
+                     APP_GRANT_CACHE_OK);
+    free(cache);
+}
+
+typedef struct {
+    app_grant_cache_t *cache;
+    int iterations;
+    long failures;
+} cache_stress_arg_t;
+
+static void *cache_reader_thread(void *arg) {
+    cache_stress_arg_t *ctx = (cache_stress_arg_t *)arg;
+    for (int i = 0; i < ctx->iterations; i++) {
+        if (app_grant_cache_generation(ctx->cache) == 0) ctx->failures++;
+        if (app_grant_cache_check(ctx->cache, "demo", "tags.read", "U_A", 1) !=
+            APP_GRANT_CACHE_OK) {
+            ctx->failures++;
+        }
+    }
+    return NULL;
+}
+
+static void *cache_writer_thread(void *arg) {
+    cache_stress_arg_t *ctx = (cache_stress_arg_t *)arg;
+    app_grant_cache_grant_t row = grant("demo", "tags.read", "U_A");
+    for (int i = 0; i < ctx->iterations; i++) {
+        if (app_grant_cache_set(ctx->cache, &row, 1, NULL, 0, (uint64_t)i + 2u) != 0) {
+            ctx->failures++;
+        }
+    }
+    return NULL;
+}
+
+/* Continuous writes keep the same grant: no reader may see a spurious denial
+ * or a zero generation, and no reader may observe a buffer being refilled. */
+static void test_cache_concurrent_readers_never_miss(void **state) {
+    (void)state;
+    app_grant_cache_t *cache = app_grant_cache_init_in(malloc(app_grant_cache_storage_size()),
+                                                       app_grant_cache_storage_size());
+    assert_non_null(cache);
+    app_grant_cache_grant_t row = grant("demo", "tags.read", "U_A");
+    assert_int_equal(app_grant_cache_set(cache, &row, 1, NULL, 0, 1), 0);
+
+    enum { READER_COUNT = 2, READ_ITERATIONS = 100000, WRITE_ITERATIONS = 20000 };
+    cache_stress_arg_t reader_args[READER_COUNT];
+    cache_stress_arg_t writer_arg = {.cache = cache, .iterations = WRITE_ITERATIONS};
+    pthread_t readers[READER_COUNT];
+    pthread_t writer;
+    for (int i = 0; i < READER_COUNT; i++) {
+        reader_args[i] = (cache_stress_arg_t){.cache = cache, .iterations = READ_ITERATIONS};
+        assert_int_equal(pthread_create(&readers[i], NULL, cache_reader_thread, &reader_args[i]),
+                         0);
+    }
+    assert_int_equal(pthread_create(&writer, NULL, cache_writer_thread, &writer_arg), 0);
+
+    assert_int_equal(pthread_join(writer, NULL), 0);
+    for (int i = 0; i < READER_COUNT; i++) {
+        assert_int_equal(pthread_join(readers[i], NULL), 0);
+        assert_int_equal(reader_args[i].failures, 0);
+    }
+    assert_int_equal(writer_arg.failures, 0);
+    assert_int_equal(app_grant_cache_generation(cache), WRITE_ITERATIONS + 1);
+    assert_int_equal(app_grant_cache_check(cache, "demo", "tags.read", "U_A", 1),
+                     APP_GRANT_CACHE_OK);
     free(cache);
 }
 
@@ -120,6 +211,8 @@ int main(void) {
         cmocka_unit_test(test_grant_generation_invalidates_cache),
         cmocka_unit_test(test_quota_rule),
         cmocka_unit_test(test_cache_allows_scope_and_detects_revoke),
+        cmocka_unit_test(test_cache_rejects_overflow_without_truncating),
+        cmocka_unit_test(test_cache_concurrent_readers_never_miss),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

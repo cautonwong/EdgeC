@@ -100,8 +100,13 @@ static size_t _frame_overhead(const dlt698_addr_t *sa) {
 }
 
 /* 放不下就拒绝：net_buf 的 assert 在 NDEBUG 下不存在，不能当防线。 */
+static bool _valid_sa(const dlt698_addr_t *sa) {
+    return sa != NULL && sa->len >= 1u && sa->len <= sizeof(sa->addr);
+}
+
 static bool _fits(struct net_buf_simple *b, const dlt698_addr_t *sa, size_t apdu_fixed,
                   size_t dlen) {
+    if (!_valid_sa(sa)) return false;
     size_t room = net_buf_simple_tailroom(b);
     return dlen <= room && apdu_fixed + dlen + _frame_overhead(sa) <= room;
 }
@@ -111,6 +116,8 @@ int dlt698_encode_set_request(const dlt698_addr_t *sa, uint8_t piid, uint32_t oa
     if (!sa || !out || (dlen > 0 && !data)) return -1;
 
     struct net_buf_simple *b = &out->b;
+    /* APDU fixed part: svc|choice|piid|OAD|time-tag. */
+    if (!_fits(b, sa, 8u, dlen)) return -1;
     uint8_t *len_ptr = NULL;
     uint8_t *hcs_ptr = NULL;
     uint8_t *start = _frame_begin(b, sa, 0x43, &len_ptr, &hcs_ptr);
@@ -135,6 +142,7 @@ int dlt698_encode_set_request(const dlt698_addr_t *sa, uint8_t piid, uint32_t oa
 int dlt698_encode_get_request(const dlt698_addr_t *sa, uint8_t piid, uint32_t oad, net_buf_t *out) {
     if (!sa || !out) return -1;
     struct net_buf_simple *b = &out->b;
+    if (!_fits(b, sa, 8u, 0u)) return -1;
     uint8_t *len_ptr = NULL;
     uint8_t *hcs_ptr = NULL;
     uint8_t *start = _frame_begin(b, sa, 0x43, &len_ptr, &hcs_ptr);
@@ -280,6 +288,7 @@ int dlt698_encode_action_request(const dlt698_addr_t *sa, uint8_t piid, uint16_t
     if (method == 0) return -1; /* 标准 6.3.3.12：方法标识取值 1…255 */
 
     struct net_buf_simple *b = &out->b;
+    if (!_fits(b, sa, 8u, dlen)) return -1;
     uint8_t *len_ptr = NULL;
     uint8_t *hcs_ptr = NULL;
     uint8_t *start = _frame_begin(b, sa, 0x43, &len_ptr, &hcs_ptr);
@@ -345,6 +354,8 @@ int dlt698_decode_frame_ex(struct net_buf_simple *in, dlt698_addr_t *sa, uint8_t
     if (in->data[0] != DLT698_HEAD) return -2;
 
     uint16_t l_field = (uint16_t)(in->data[1] | (in->data[2] << 8));
+    /* DL/T 698.45: bits 14-15 of L are reserved and must be zero. */
+    if ((l_field & 0xC000u) != 0u) return -2;
     size_t frame_len = (size_t)(l_field + 1);
     if (in->len < frame_len + 1) return 1;
     if (in->data[frame_len] != DLT698_END) return -2;
@@ -352,6 +363,7 @@ int dlt698_decode_frame_ex(struct net_buf_simple *in, dlt698_addr_t *sa, uint8_t
     // SA Decode：先确认帧内确实有 SA、CA、HCS 和至少 3 字节 APDU
     uint8_t sa_cfg = in->data[4];
     uint8_t sa_len = (uint8_t)((sa_cfg & 0x0F) + 1);
+    if (sa_len == 0u || sa_len > sizeof(sa->addr)) return 2;
     if (frame_len < (size_t)(13 + sa_len)) return 1;
 
     /* 先校帧头，再校整帧：只校 FCS 时，"帧头被改、FCS 按改后的字节重算"
@@ -734,6 +746,7 @@ int dlt698_encode_get_record_response_begin(dlt698_record_stream_t *stream, cons
                                             size_t n, size_t record_count, net_buf_t *out) {
     if (!stream || !sa || !out || n > DLT698_RCSD_MAX || (n > 0 && !rcsd) || record_count > 0xFF)
         return -1;
+    if (!_valid_sa(sa)) return -1;
 
     struct net_buf_simple *b = &out->b;
     stream->start_len = b->len;
@@ -776,6 +789,7 @@ int dlt698_encode_get_record_response_dar(const dlt698_addr_t *sa, uint8_t piid,
                                           const dlt698_csd_t *rcsd, size_t n, uint8_t dar,
                                           net_buf_t *out) {
     if (!sa || !out || n > DLT698_RCSD_MAX || (n > 0 && !rcsd)) return -1;
+    if (!_valid_sa(sa)) return -1;
     struct net_buf_simple *b = &out->b;
     if (net_buf_simple_tailroom(b) < _get_record_prefix_len(sa, rcsd, n) + 7) return -1;
     uint8_t *len_ptr = NULL;

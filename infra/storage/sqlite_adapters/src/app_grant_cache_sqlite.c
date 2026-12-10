@@ -1,5 +1,6 @@
 #include "app_grant_cache_sqlite.h"
 
+#include <errno.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,7 +41,8 @@ int app_grant_cache_sqlite_load(sqlite_svc_t *db, app_grant_cache_t *cache) {
         grant_count++;
     }
     sqlite3_finalize(stmt);
-    if (rc != SQLITE_DONE && rc != SQLITE_ROW) return -1;
+    if (rc == SQLITE_ROW) return -ENOSPC; /* more rows than the fixed capacity */
+    if (rc != SQLITE_DONE) return -1;
 
     if (sqlite3_prepare_v2(handle,
                            "SELECT p.app_id, p.name, p.slot FROM app_point p "
@@ -58,8 +60,11 @@ int app_grant_cache_sqlite_load(sqlite_svc_t *db, app_grant_cache_t *cache) {
         point_count++;
     }
     sqlite3_finalize(stmt);
-    if (rc != SQLITE_DONE && rc != SQLITE_ROW) return -1;
+    if (rc == SQLITE_ROW) return -ENOSPC; /* more rows than the fixed capacity */
+    if (rc != SQLITE_DONE) return -1;
 
-    app_grant_cache_set(cache, grants, grant_count, points, point_count, generation);
+    if (app_grant_cache_set(cache, grants, grant_count, points, point_count, generation) != 0) {
+        return -1;
+    }
     return 0;
 }
