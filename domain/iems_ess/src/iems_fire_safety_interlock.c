@@ -97,6 +97,18 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
         fire->is_fire_damper_closed = true;
         fire->is_ventilation_fan_on = false;
     }
+    /* A latched emergency stop keeps at least a Stage 2 alarm (sound/light on,
+     * damper closed, fan off) even when every sensor later reads zero. Without
+     * this, a burned-out sensor would reopen the damper while the PCS is still
+     * locked out. */
+    if (latched_estop && fire->current_stage < FIRE_STAGE_2_ALARM) {
+        fire->current_stage = FIRE_STAGE_2_ALARM;
+    }
+    if (latched_estop) {
+        fire->is_sound_light_alarm = true;
+        fire->is_fire_damper_closed = true;
+        fire->is_ventilation_fan_on = false;
+    }
     fire->is_pcs_emergency_stop = fire->is_pcs_emergency_stop || latched_estop;
     fire->is_hv_breaker_tripped = fire->is_hv_breaker_tripped || latched_breaker;
     fire->is_gas_released = fire->is_gas_released || latched_gas;
@@ -106,6 +118,17 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
 
 int iems_fire_interlock_reset(iems_fire_safety_interlock_t* fire) {
     if (!fire) return -1;
+
+    /* A tick trip stays latched while any valid sensor still reports danger or
+     * while the sensor set is incomplete: clearing it then would fail open. */
+    const bool tick_trip_active =
+        (fire->last_valid_mask & fire->last_active_mask & IEMS_FIRE_INPUT_MASK_ALL) != 0u;
+    const bool tick_sensors_offline =
+        fire->last_tick_ms != 0u &&
+        (fire->last_valid_mask & IEMS_FIRE_INPUT_MASK_ALL) != IEMS_FIRE_INPUT_MASK_ALL;
+    if (tick_trip_active || tick_sensors_offline) {
+        return -EBUSY;
+    }
 
     const bool safe = isfinite(fire->co_ppm) && isfinite(fire->h2_ppm) &&
                       isfinite(fire->cabin_temp_c) && fire->co_ppm <= 30.0 &&
