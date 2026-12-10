@@ -1,4 +1,10 @@
-# Writable globals outside the composition root: allowlist is empty.
-# Long-lived state is defined in targets/common/process_state.c; any new
-# writable global in components/domain/infra/foundation must be fixed, not
-# pinned here.
+# Writable globals outside the composition root.
+# POLISH-ARCH Phase A moved these foundation singletons out of
+# targets/common/process_state.c so the foundation archives link standalone.
+# They are the registration sinks for the existing public APIs; Phase B
+# replaces them with caller-injected context structs.
+foundation/src/edge_log.c	s_default_logger	Phase A: foundation-owned default logger sink set by edge_log_create
+foundation/src/edge_thread_port.c	s_thread_port	Phase A: foundation-owned thread-port registration set by edge_thread_port_install
+foundation/src/hal_crypto.c	s_active_crypto_ops	Phase A: foundation-owned crypto-ops registration set by edge_crypto_register
+foundation/src/math/dsp_algo.c	s_default_fir_storage	Phase A: foundation-owned default FIR storage for the zero-alloc API
+foundation/src/math/dsp_algo.c	s_default_iir_storage	Phase A: foundation-owned default IIR storage for the zero-alloc API

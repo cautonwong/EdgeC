@@ -819,9 +819,6 @@ int dlt698_encode_get_record_response_dar(const dlt698_addr_t *sa, uint8_t piid,
  */
 #define DLT698_DECODE_MAX_DEPTH 8u
 
-/* 解码结果的容器指向本线程池；返回的树仅在下一次 dlt698_decode_data 调用前有效。 */
-extern _Thread_local dlt698_data_t g_dlt698_item_pool[64];
-
 typedef struct {
     dlt698_data_t *items;
     uint8_t count;
@@ -836,8 +833,9 @@ void dlt698_free_data(dlt698_data_t *data) {
 /**
  * @brief 通用 A-XDR 迭代解码器实现 (显式有界栈)
  */
-int dlt698_decode_data(const uint8_t *buf, uint16_t len, uint16_t *offset, dlt698_data_t *res) {
-    if (!buf || !offset || !res) return -1;
+int dlt698_decode_data(const uint8_t *buf, uint16_t len, uint16_t *offset, dlt698_data_t *res,
+                       dlt698_data_t *item_pool, uint16_t item_pool_count) {
+    if (!buf || !offset || !res || !item_pool || item_pool_count == 0u) return -1;
 
     dlt698_decode_frame_t stack[DLT698_DECODE_MAX_DEPTH];
     uint8_t depth = 0;
@@ -861,8 +859,8 @@ int dlt698_decode_data(const uint8_t *buf, uint16_t len, uint16_t *offset, dlt69
                 if (count > 64) return -1;
                 cur->val.container.count = count;
                 if (count > 0) {
-                    if (pool_idx + count > 64) return -1;
-                    cur->val.container.items = &g_dlt698_item_pool[pool_idx];
+                    if (count > item_pool_count || pool_idx + count > item_pool_count) return -1;
+                    cur->val.container.items = &item_pool[pool_idx];
                     pool_idx += count;
                     stack[depth].items = cur->val.container.items;
                     stack[depth].count = count;
