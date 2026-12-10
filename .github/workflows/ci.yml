@@ -163,7 +163,6 @@ jobs:
         shell: bash
         env:
           CCACHE_MAXSIZE: 1G
-          CCACHE_BASEDIR: ${{ github.workspace }}
           CCACHE_SLOPPINESS: time_macros
         run: |
           # pipefail keeps a failed compile from being masked by tee.
@@ -482,7 +481,6 @@ jobs:
       - name: Build real product binaries
         env:
           CCACHE_MAXSIZE: 1G
-          CCACHE_BASEDIR: ${{ github.workspace }}
         run: |
           export CCACHE_DIR="$HOME/.cache/ccache"
           mkdir -p "$CCACHE_DIR"
