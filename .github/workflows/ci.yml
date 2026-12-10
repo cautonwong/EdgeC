@@ -119,7 +119,8 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Setup Go Environment
+      - name: Setup Go Environment (full tier)
+        if: needs.ci-plan.outputs.is_full == 'true'
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
@@ -260,8 +261,8 @@ jobs:
           python3 "${{ github.workspace }}/ci/scripts/check_coverage.py" \
             --info coverage_clean.info --root "${{ github.workspace }}"
 
-      - name: Run Go Unit Tests (x86_64 only)
-        if: matrix.config.target == 'x86_64'
+      - name: Run Go Unit Tests (x86_64 full tier)
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         run: |
           cd go && go test ./...
 
@@ -291,6 +292,7 @@ jobs:
         run: |
           git diff --name-only origin/${{ github.base_ref || 'main' }}...HEAD > "${RUNNER_TEMP}/pr_changed_files.txt" || true
           echo "EDGEC_MUTATION_CHANGED_FILES=${RUNNER_TEMP}/pr_changed_files.txt" >> "$GITHUB_ENV"
+          echo "EDGEC_GUARD_CHANGED_FILES=${RUNNER_TEMP}/pr_changed_files.txt" >> "$GITHUB_ENV"
           echo "FORMAL_SKIP_TLC=1" >> "$GITHUB_ENV"
 
       - name: Run Architecture & Anti-Entropy Gates (x86_64 only)
@@ -363,6 +365,25 @@ jobs:
             build/*.deb
             build/size_report.txt
             build/sbom/
+
+  # ==========================================
+  # Job 1.5: Go Unit Tests (parallel on fast PR)
+  # ==========================================
+  go-tests:
+    name: Go Unit Tests
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.is_full != 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Go Environment
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+          cache: true
+          cache-dependency-path: go/go.sum
+      - name: Run Go Unit Tests
+        run: cd go && go test ./...
 
   # ==========================================
   # Job 2: Formal Verification (Path-triggered on PR; always on full/nightly)

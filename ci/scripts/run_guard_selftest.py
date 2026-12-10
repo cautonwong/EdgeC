@@ -2079,896 +2079,909 @@ def main():
     print("🚀 [REFUTATION_TESTING] Running Architecture Guard Refutation Self-Tests (Testing the Gates)")
     print("=" * 80)
 
-    total_tests = 0
-    passed_tests = 0
-    failures = []
+    skip_fixtures = False
+    changed_file_list = os.environ.get("EDGEC_GUARD_CHANGED_FILES", "").strip()
+    if changed_file_list and os.path.isfile(changed_file_list):
+        with open(changed_file_list, encoding="utf-8") as handle:
+            changed = {line.strip() for line in handle if line.strip()}
+        if not any(
+            p.startswith(("ci/", "scripts/", "tools/scaffold.py"))
+            for p in changed
+        ):
+            skip_fixtures = True
+            print("⚡ [REFUTATION_TESTING] Skipped guard fixture selftests (no ci/ or scripts/ changes); running all live guards...")
 
-    for item in TEST_MATRIX:
-        guard_name = item["guard_name"]
-        script = item["script"]
-        arg_flag = item["arg_flag"]
+    if not skip_fixtures:
+        total_tests = 0
+        passed_tests = 0
+        failures = []
 
-        # 1. Test Good Case (Must Pass)
-        total_tests += 1
-        good_cmd = [sys.executable, script, arg_flag, item["good_target"],
-                    *item.get("extra_args", [])]
-        rc, out, err = run_cmd(good_cmd)
-        if rc == 0:
-            print(f"  ✅ [PASS] {guard_name} (Positive Assertion / Good Fixture passed as expected)")
-            passed_tests += 1
-        else:
-            msg = f"❌ [FAIL] {guard_name} falsely rejected good fixture:\n{out}\n{err}"
-            print(msg)
-            failures.append(msg)
+        for item in TEST_MATRIX:
+            guard_name = item["guard_name"]
+            script = item["script"]
+            arg_flag = item["arg_flag"]
 
-        # 2. Test Bad Case (Must Reject / Refutation)
-        if item["bad_target"]:
+            # 1. Test Good Case (Must Pass)
             total_tests += 1
-            bad_cmd = [sys.executable, script, arg_flag, item["bad_target"],
-                       *item.get("extra_args", [])]
-            rc_bad, out_bad, err_bad = run_cmd(bad_cmd)
-            if rc_bad != 0:
-                expected = item.get("expect_bad")
-                if expected and expected not in (out_bad + err_bad):
-                    msg = (
-                        f"❌ [REGRESSION] {guard_name} rejected the fixture but did not "
-                        f"report the expected reason {expected!r}; a deleted rule would "
-                        "still look red for an unrelated reason.\n"
-                        f"{out_bad}\n{err_bad}"
-                    )
-                    print(msg)
-                    failures.append(msg)
-                    continue
-                # #411: a passing "bad fixture" only proves the guard rejects *something*.
-                # For the caller-storage guard we also require the one-line-body
-                # regression fixture to be named, because that specific bypass used to
-                # slip through while the fixture still failed for another reason.
-                if guard_name == "check_caller_allocated_storage.py":
-                    if "oneline_entity_create_in" not in (out_bad + err_bad):
+            good_cmd = [sys.executable, script, arg_flag, item["good_target"],
+                        *item.get("extra_args", [])]
+            rc, out, err = run_cmd(good_cmd)
+            if rc == 0:
+                print(f"  ✅ [PASS] {guard_name} (Positive Assertion / Good Fixture passed as expected)")
+                passed_tests += 1
+            else:
+                msg = f"❌ [FAIL] {guard_name} falsely rejected good fixture:\n{out}\n{err}"
+                print(msg)
+                failures.append(msg)
+
+            # 2. Test Bad Case (Must Reject / Refutation)
+            if item["bad_target"]:
+                total_tests += 1
+                bad_cmd = [sys.executable, script, arg_flag, item["bad_target"],
+                           *item.get("extra_args", [])]
+                rc_bad, out_bad, err_bad = run_cmd(bad_cmd)
+                if rc_bad != 0:
+                    expected = item.get("expect_bad")
+                    if expected and expected not in (out_bad + err_bad):
                         msg = (
-                            f"❌ [REGRESSION] {guard_name} no longer reports the one-line "
-                            "placement constructor (oneline_entity_create_in)."
+                            f"❌ [REGRESSION] {guard_name} rejected the fixture but did not "
+                            f"report the expected reason {expected!r}; a deleted rule would "
+                            "still look red for an unrelated reason.\n"
+                            f"{out_bad}\n{err_bad}"
                         )
                         print(msg)
                         failures.append(msg)
                         continue
-                print(f"  ✅ [PASS] {guard_name} (Refutation / Bad Fixture correctly caught and rejected)")
-                passed_tests += 1
-            else:
-                msg = f"❌ [REFUTATION_FAIL] {guard_name} failed to catch violation in bad fixture!"
-                print(msg)
-                failures.append(msg)
+                    # #411: a passing "bad fixture" only proves the guard rejects *something*.
+                    # For the caller-storage guard we also require the one-line-body
+                    # regression fixture to be named, because that specific bypass used to
+                    # slip through while the fixture still failed for another reason.
+                    if guard_name == "check_caller_allocated_storage.py":
+                        if "oneline_entity_create_in" not in (out_bad + err_bad):
+                            msg = (
+                                f"❌ [REGRESSION] {guard_name} no longer reports the one-line "
+                                "placement constructor (oneline_entity_create_in)."
+                            )
+                            print(msg)
+                            failures.append(msg)
+                            continue
+                    print(f"  ✅ [PASS] {guard_name} (Refutation / Bad Fixture correctly caught and rejected)")
+                    passed_tests += 1
+                else:
+                    msg = f"❌ [REFUTATION_FAIL] {guard_name} failed to catch violation in bad fixture!"
+                    print(msg)
+                    failures.append(msg)
 
-    failures.extend(run_mutation_probes())
+        failures.extend(run_mutation_probes())
 
-    print("\n" + "=" * 80)
-    print("🧱 [UV_BOUNDARY] strict zero ledger and foundation nm symbol proof")
-    print("=" * 80)
-    uv_guard = os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py")
-    uv_good_root = os.path.join(FIXTURES_DIR, "good_public_uv_boundary")
-    uv_spec = importlib.util.spec_from_file_location("uv_boundary_under_test", uv_guard)
-    uv_module = importlib.util.module_from_spec(uv_spec)
-    uv_spec.loader.exec_module(uv_module)
+        print("\n" + "=" * 80)
+        print("🧱 [UV_BOUNDARY] strict zero ledger and foundation nm symbol proof")
+        print("=" * 80)
+        uv_guard = os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py")
+        uv_good_root = os.path.join(FIXTURES_DIR, "good_public_uv_boundary")
+        uv_spec = importlib.util.spec_from_file_location("uv_boundary_under_test", uv_guard)
+        uv_module = importlib.util.module_from_spec(uv_spec)
+        uv_spec.loader.exec_module(uv_module)
 
-    with tempfile.TemporaryDirectory(prefix="uv-boundary-") as tmp:
-        # A re-pinned entry in the retired ledger must fail, even when the tree is clean.
-        strict_root = os.path.join(tmp, "strict-root")
-        os.makedirs(os.path.join(strict_root, "foundation", "include"))
-        with open(os.path.join(strict_root, "foundation", "include", "clean.h"),
-                  "w", encoding="utf-8") as handle:
-            handle.write("#ifndef CLEAN_H\n#define CLEAN_H\nint clean_value(void);\n#endif\n")
-        os.makedirs(os.path.join(strict_root, "ci", "baseline"))
-        with open(os.path.join(strict_root, "ci", "baseline",
-                               "check_public_uv_boundary.txt"), "w", encoding="utf-8") as handle:
-            handle.write("foundation/CMakeLists.txt|zlog::zlog|1\n")
-        total_tests += 1
-        rc, out, err = run_cmd([sys.executable, uv_guard, "--root", strict_root])
-        if rc != 0 and "strict zero-baseline" in (out + err):
-            print("  ✅ [PASS] check_public_uv_boundary.py rejects a re-pinned ledger entry")
-            passed_tests += 1
-        else:
-            msg = ("❌ [REFUTATION_FAIL] check_public_uv_boundary.py accepted a "
-                   f"re-pinned strict-zero ledger entry:\n{out}{err}")
-            print(msg)
-            failures.append(msg)
-
-        if not (shutil.which("cc") and shutil.which("ar") and shutil.which("nm")):
-            print("  ⚪ [SKIP] cc/ar/nm unavailable; foundation nm fixtures not built")
-        else:
-            good_source = "int fixture_good(void); int fixture_good(void) { return 0; }\n"
-            bad_uv_source = ("extern void uv_async_send(void *handle);\n"
-                             "void fixture_bad_uv(void *handle) { uv_async_send(handle); }\n")
-            bad_zlog_source = ("extern int zlog_init(const char *path);\n"
-                               "int fixture_bad_zlog(const char *path) { return zlog_init(path); }\n")
-
-            def build_foundation_tree(tag, overrides):
-                build = os.path.join(tmp, "build-" + tag)
-                for lib in uv_module.FOUNDATION_ARCHIVES:
-                    source = overrides.get(lib, good_source)
-                    stem = os.path.join(tmp, f"{tag}-{lib}")
-                    src = stem + ".c"
-                    obj = stem + ".o"
-                    with open(src, "w", encoding="utf-8") as handle:
-                        handle.write(source)
-                    rc_cc, out_cc, err_cc = run_cmd(["cc", "-c", "-o", obj, src])
-                    if rc_cc != 0:
-                        raise RuntimeError(f"fixture compile failed: {out_cc}{err_cc}")
-                    os.makedirs(os.path.join(build, "foundation"), exist_ok=True)
-                    rc_ar, out_ar, err_ar = run_cmd(
-                        ["ar", "rcs", os.path.join(build, "foundation", lib), obj])
-                    if rc_ar != 0:
-                        raise RuntimeError(f"fixture archive failed: {out_ar}{err_ar}")
-                return build
-
-            good_build = build_foundation_tree("good", {})
+        with tempfile.TemporaryDirectory(prefix="uv-boundary-") as tmp:
+            # A re-pinned entry in the retired ledger must fail, even when the tree is clean.
+            strict_root = os.path.join(tmp, "strict-root")
+            os.makedirs(os.path.join(strict_root, "foundation", "include"))
+            with open(os.path.join(strict_root, "foundation", "include", "clean.h"),
+                      "w", encoding="utf-8") as handle:
+                handle.write("#ifndef CLEAN_H\n#define CLEAN_H\nint clean_value(void);\n#endif\n")
+            os.makedirs(os.path.join(strict_root, "ci", "baseline"))
+            with open(os.path.join(strict_root, "ci", "baseline",
+                                   "check_public_uv_boundary.txt"), "w", encoding="utf-8") as handle:
+                handle.write("foundation/CMakeLists.txt|zlog::zlog|1\n")
             total_tests += 1
-            rc, out, err = run_cmd([sys.executable, uv_guard, "--root", uv_good_root,
-                                    "--build", good_build])
-            if rc == 0 and "nm-clean" in (out + err):
-                print("  ✅ [PASS] check_public_uv_boundary.py --build accepts clean archives")
+            rc, out, err = run_cmd([sys.executable, uv_guard, "--root", strict_root])
+            if rc != 0 and "strict zero-baseline" in (out + err):
+                print("  ✅ [PASS] check_public_uv_boundary.py rejects a re-pinned ledger entry")
                 passed_tests += 1
             else:
-                msg = (f"❌ [FAIL] check_public_uv_boundary.py --build rejected clean "
-                       f"archives:\n{out}{err}")
+                msg = ("❌ [REFUTATION_FAIL] check_public_uv_boundary.py accepted a "
+                       f"re-pinned strict-zero ledger entry:\n{out}{err}")
                 print(msg)
                 failures.append(msg)
 
-            for tag, lib, source, symbol in (
-                ("bad-uv", "libedge_foundation.a", bad_uv_source, "uv_async_send"),
-                ("bad-zlog", "libedge_log.a", bad_zlog_source, "zlog_init"),
-            ):
-                bad_build = build_foundation_tree(tag, {lib: source})
+            if not (shutil.which("cc") and shutil.which("ar") and shutil.which("nm")):
+                print("  ⚪ [SKIP] cc/ar/nm unavailable; foundation nm fixtures not built")
+            else:
+                good_source = "int fixture_good(void); int fixture_good(void) { return 0; }\n"
+                bad_uv_source = ("extern void uv_async_send(void *handle);\n"
+                                 "void fixture_bad_uv(void *handle) { uv_async_send(handle); }\n")
+                bad_zlog_source = ("extern int zlog_init(const char *path);\n"
+                                   "int fixture_bad_zlog(const char *path) { return zlog_init(path); }\n")
+
+                def build_foundation_tree(tag, overrides):
+                    build = os.path.join(tmp, "build-" + tag)
+                    for lib in uv_module.FOUNDATION_ARCHIVES:
+                        source = overrides.get(lib, good_source)
+                        stem = os.path.join(tmp, f"{tag}-{lib}")
+                        src = stem + ".c"
+                        obj = stem + ".o"
+                        with open(src, "w", encoding="utf-8") as handle:
+                            handle.write(source)
+                        rc_cc, out_cc, err_cc = run_cmd(["cc", "-c", "-o", obj, src])
+                        if rc_cc != 0:
+                            raise RuntimeError(f"fixture compile failed: {out_cc}{err_cc}")
+                        os.makedirs(os.path.join(build, "foundation"), exist_ok=True)
+                        rc_ar, out_ar, err_ar = run_cmd(
+                            ["ar", "rcs", os.path.join(build, "foundation", lib), obj])
+                        if rc_ar != 0:
+                            raise RuntimeError(f"fixture archive failed: {out_ar}{err_ar}")
+                    return build
+
+                good_build = build_foundation_tree("good", {})
                 total_tests += 1
                 rc, out, err = run_cmd([sys.executable, uv_guard, "--root", uv_good_root,
-                                        "--build", bad_build])
-                if rc != 0 and symbol in (out + err):
-                    print(f"  ✅ [PASS] check_public_uv_boundary.py --build rejects {symbol}")
+                                        "--build", good_build])
+                if rc == 0 and "nm-clean" in (out + err):
+                    print("  ✅ [PASS] check_public_uv_boundary.py --build accepts clean archives")
                     passed_tests += 1
                 else:
-                    msg = (f"❌ [REFUTATION_FAIL] check_public_uv_boundary.py --build did not "
-                           f"reject undefined {symbol} in {lib}:\n{out}{err}")
+                    msg = (f"❌ [FAIL] check_public_uv_boundary.py --build rejected clean "
+                           f"archives:\n{out}{err}")
                     print(msg)
                     failures.append(msg)
 
-    print("\n" + "=" * 80)
-    print("🧾 [LEDGER_DECOY] A layer-decoy plane entry cannot buy a false clean ledger")
-    print("=" * 80)
-    with open(
-        os.path.join(REPO_ROOT, "ci", "baseline", "architecture_graph.json"),
-        encoding="utf-8",
-    ) as handle:
-        decoy_matrix = json.load(handle)
-    decoy_matrix["allowed_component_edges"].append(
-        {
-            "from_layer": "adapters",
-            "from_component": "edge_io",
-            "to_layer": "modules",
-            "to_component": "edge_core",
-            "kinds": ["include"],
-            "sources": ["plane_isolation"],
-            "reason": "selftest decoy: same component names, different layer",
-        }
-    )
-    total_tests += 1
-    decoy_failures = check_live_ledgers(decoy_matrix)
-    if decoy_failures and any("differs" in failure for failure in decoy_failures):
-        print("  ✅ [PASS] layer-qualified plane comparison rejects the adapters decoy")
-        passed_tests += 1
-    else:
-        msg = ("❌ [REFUTATION_FAIL] a decoy plane entry with the same component names "
-               f"but a different layer was accepted: {decoy_failures}")
-        print(msg)
-        failures.append(msg)
+                for tag, lib, source, symbol in (
+                    ("bad-uv", "libedge_foundation.a", bad_uv_source, "uv_async_send"),
+                    ("bad-zlog", "libedge_log.a", bad_zlog_source, "zlog_init"),
+                ):
+                    bad_build = build_foundation_tree(tag, {lib: source})
+                    total_tests += 1
+                    rc, out, err = run_cmd([sys.executable, uv_guard, "--root", uv_good_root,
+                                            "--build", bad_build])
+                    if rc != 0 and symbol in (out + err):
+                        print(f"  ✅ [PASS] check_public_uv_boundary.py --build rejects {symbol}")
+                        passed_tests += 1
+                    else:
+                        msg = (f"❌ [REFUTATION_FAIL] check_public_uv_boundary.py --build did not "
+                               f"reject undefined {symbol} in {lib}:\n{out}{err}")
+                        print(msg)
+                        failures.append(msg)
 
-    with open(
-        os.path.join(REPO_ROOT, "ci", "baseline", "architecture_graph.json"),
-        encoding="utf-8",
-    ) as handle:
-        unmarked_matrix = json.load(handle)
-    unmarked_matrix["allowed_component_edges"].append(
-        {
-            "from_layer": "modules",
-            "from_component": "edge_core",
-            "to_layer": "modules",
-            "to_component": "edge_stream",
-            "kinds": ["include"],
-            "reason": "selftest decoy: include permission without a provenance marker",
-        }
-    )
-    total_tests += 1
-    unmarked_failures = check_live_ledgers(unmarked_matrix)
-    if unmarked_failures and any(
-        "preprocessor_closure" in failure for failure in unmarked_failures
-    ):
-        print("  ✅ [PASS] an unmarked modules include permission is rejected")
-        passed_tests += 1
-    else:
-        msg = ("❌ [REFUTATION_FAIL] an include permission outside MODULE_ALLOWED "
-               f"without a provenance marker was accepted: {unmarked_failures}")
-        print(msg)
-        failures.append(msg)
+        print("\n" + "=" * 80)
+        print("🧾 [LEDGER_DECOY] A layer-decoy plane entry cannot buy a false clean ledger")
+        print("=" * 80)
+        with open(
+            os.path.join(REPO_ROOT, "ci", "baseline", "architecture_graph.json"),
+            encoding="utf-8",
+        ) as handle:
+            decoy_matrix = json.load(handle)
+        decoy_matrix["allowed_component_edges"].append(
+            {
+                "from_layer": "adapters",
+                "from_component": "edge_io",
+                "to_layer": "modules",
+                "to_component": "edge_core",
+                "kinds": ["include"],
+                "sources": ["plane_isolation"],
+                "reason": "selftest decoy: same component names, different layer",
+            }
+        )
+        total_tests += 1
+        decoy_failures = check_live_ledgers(decoy_matrix)
+        if decoy_failures and any("differs" in failure for failure in decoy_failures):
+            print("  ✅ [PASS] layer-qualified plane comparison rejects the adapters decoy")
+            passed_tests += 1
+        else:
+            msg = ("❌ [REFUTATION_FAIL] a decoy plane entry with the same component names "
+                   f"but a different layer was accepted: {decoy_failures}")
+            print(msg)
+            failures.append(msg)
 
-    print("\n" + "=" * 80)
-    print("🔬 [STRONG_MODE] Preprocessor closure catches what the text scan cannot see")
-    print("=" * 80)
-    strong_fixture = os.path.join(FIXTURES_DIR, "strong_mode_arch_graph")
-    strong_commands = os.path.join(strong_fixture, "compile_commands.json")
-    arch_script = os.path.join(SCRIPTS_DIR, "check_architecture_graph.py")
-    total_tests += 1
-    rc, out, err = run_cmd([sys.executable, arch_script, "--root", strong_fixture])
-    if rc == 0:
-        print("  ✅ [PASS] strong-mode fixture (text mode stays green on the angle include)")
-        passed_tests += 1
-    else:
-        msg = f"❌ [FAIL] strong-mode fixture text mode rejected a clean tree:\n{out}\n{err}"
-        print(msg)
-        failures.append(msg)
-    total_tests += 1
-    rc, out, err = run_cmd([
-        sys.executable, arch_script, "--root", strong_fixture,
-        "--compile-commands", strong_commands,
-    ])
-    if rc != 0 and "UNDECLARED_EDGE" in (out + err):
-        print("  ✅ [PASS] strong-mode fixture (preprocessor closure finds the first-party angle include)")
-        passed_tests += 1
-    else:
-        msg = ("❌ [REFUTATION_FAIL] strong mode did not reject the angle-bracket first-party "
-               f"include (rc={rc}):\n{out}\n{err}")
-        print(msg)
-        failures.append(msg)
+        with open(
+            os.path.join(REPO_ROOT, "ci", "baseline", "architecture_graph.json"),
+            encoding="utf-8",
+        ) as handle:
+            unmarked_matrix = json.load(handle)
+        unmarked_matrix["allowed_component_edges"].append(
+            {
+                "from_layer": "modules",
+                "from_component": "edge_core",
+                "to_layer": "modules",
+                "to_component": "edge_stream",
+                "kinds": ["include"],
+                "reason": "selftest decoy: include permission without a provenance marker",
+            }
+        )
+        total_tests += 1
+        unmarked_failures = check_live_ledgers(unmarked_matrix)
+        if unmarked_failures and any(
+            "preprocessor_closure" in failure for failure in unmarked_failures
+        ):
+            print("  ✅ [PASS] an unmarked modules include permission is rejected")
+            passed_tests += 1
+        else:
+            msg = ("❌ [REFUTATION_FAIL] an include permission outside MODULE_ALLOWED "
+                   f"without a provenance marker was accepted: {unmarked_failures}")
+            print(msg)
+            failures.append(msg)
 
-    with tempfile.TemporaryDirectory(prefix="strong-mf-") as tmp:
-        fixture = os.path.join(tmp, "fixture")
-        shutil.copytree(strong_fixture, fixture)
-        depfile = os.path.join(tmp, "deps.d")
-        commands = os.path.join(tmp, "compile_commands.json")
-        with open(commands, "w", encoding="utf-8") as handle:
-            json.dump(
-                [
-                    {
-                        "directory": fixture,
-                        "file": "foundation/src/base.c",
-                        "command": (
-                            "cc -I modules/alpha/include -MD -MF "
-                            f"{depfile} -MT base.o -c foundation/src/base.c"
-                        ),
-                    }
-                ],
-                handle,
-            )
+        print("\n" + "=" * 80)
+        print("🔬 [STRONG_MODE] Preprocessor closure catches what the text scan cannot see")
+        print("=" * 80)
+        strong_fixture = os.path.join(FIXTURES_DIR, "strong_mode_arch_graph")
+        strong_commands = os.path.join(strong_fixture, "compile_commands.json")
+        arch_script = os.path.join(SCRIPTS_DIR, "check_architecture_graph.py")
+        total_tests += 1
+        rc, out, err = run_cmd([sys.executable, arch_script, "--root", strong_fixture])
+        if rc == 0:
+            print("  ✅ [PASS] strong-mode fixture (text mode stays green on the angle include)")
+            passed_tests += 1
+        else:
+            msg = f"❌ [FAIL] strong-mode fixture text mode rejected a clean tree:\n{out}\n{err}"
+            print(msg)
+            failures.append(msg)
         total_tests += 1
         rc, out, err = run_cmd([
-            sys.executable, arch_script, "--root", fixture,
-            "--compile-commands", commands,
+            sys.executable, arch_script, "--root", strong_fixture,
+            "--compile-commands", strong_commands,
         ])
         if rc != 0 and "UNDECLARED_EDGE" in (out + err):
-            print("  ✅ [PASS] -MF/-MD/-MT stripped, dependencies still reach stdout")
+            print("  ✅ [PASS] strong-mode fixture (preprocessor closure finds the first-party angle include)")
             passed_tests += 1
         else:
-            msg = ("❌ [REFUTATION_FAIL] strong mode lost the closure when the command "
-                   f"carried -MF (rc={rc}):\n{out}\n{err}")
+            msg = ("❌ [REFUTATION_FAIL] strong mode did not reject the angle-bracket first-party "
+                   f"include (rc={rc}):\n{out}\n{err}")
             print(msg)
             failures.append(msg)
 
-        total_tests += 1
-        silent_commands = os.path.join(tmp, "silent_compile_commands.json")
-        with open(silent_commands, "w", encoding="utf-8") as handle:
-            json.dump(
-                [
-                    {
-                        "directory": fixture,
-                        "file": "foundation/src/base.c",
-                        "arguments": ["true"],
-                    }
-                ],
-                handle,
-            )
-        rc, out, err = run_cmd([
-            sys.executable, arch_script, "--root", fixture,
-            "--compile-commands", silent_commands,
-        ])
-        if rc != 0 and "does not contain the TU source" in (out + err):
-            print("  ✅ [PASS] a closure without the TU source fails closed")
-            passed_tests += 1
-        else:
-            msg = ("❌ [REFUTATION_FAIL] an empty dependency closure did not fail "
-                   f"closed (rc={rc}):\n{out}\n{err}")
-            print(msg)
-            failures.append(msg)
-
-    print("\n" + "=" * 80)
-    print("🧪 [FORMAL_ISOLATION_PATH] Testing the isolation guard under a path containing 'formal'")
-    print("=" * 80)
-    formal_guard = os.path.join(SCRIPTS_DIR, "check_formal_isolation.py")
-    with tempfile.TemporaryDirectory(prefix="formal-isolation-path-") as tmp:
-        shutil.copytree(os.path.join(FIXTURES_DIR, "good_formal_isolation"),
-                        os.path.join(tmp, "product"))
-        init_rc, _, init_err = run_cmd(["git", "-C", tmp, "init", "-q"])
-        add_rc, _, add_err = run_cmd(["git", "-C", tmp, "add", "."])
-        total_tests += 1
-        if init_rc != 0 or add_rc != 0:
-            msg = f"❌ [FIXTURE] cannot stage the formal isolation fixture: {init_err}{add_err}"
-            print(msg)
-            failures.append(msg)
-        else:
-            generated = os.path.join(tmp, "build-ci", "CMakeFiles")
-            os.makedirs(generated)
-            with open(os.path.join(generated, "CMakeSystem.cmake"), "w", encoding="utf-8") as f:
-                f.write(f'set(CMAKE_SOURCE_DIR "{tmp}")\n')
-            rc, out, err = run_cmd([sys.executable, formal_guard, "--root", tmp])
-            if rc == 0:
-                print("  ✅ [PASS] check_formal_isolation.py (generated tree under a 'formal' path ignored)")
+        with tempfile.TemporaryDirectory(prefix="strong-mf-") as tmp:
+            fixture = os.path.join(tmp, "fixture")
+            shutil.copytree(strong_fixture, fixture)
+            depfile = os.path.join(tmp, "deps.d")
+            commands = os.path.join(tmp, "compile_commands.json")
+            with open(commands, "w", encoding="utf-8") as handle:
+                json.dump(
+                    [
+                        {
+                            "directory": fixture,
+                            "file": "foundation/src/base.c",
+                            "command": (
+                                "cc -I modules/alpha/include -MD -MF "
+                                f"{depfile} -MT base.o -c foundation/src/base.c"
+                            ),
+                        }
+                    ],
+                    handle,
+                )
+            total_tests += 1
+            rc, out, err = run_cmd([
+                sys.executable, arch_script, "--root", fixture,
+                "--compile-commands", commands,
+            ])
+            if rc != 0 and "UNDECLARED_EDGE" in (out + err):
+                print("  ✅ [PASS] -MF/-MD/-MT stripped, dependencies still reach stdout")
                 passed_tests += 1
             else:
-                msg = ("❌ [FAIL] check_formal_isolation.py flagged a generated build tree in a "
-                       f"checkout whose path contains 'formal':\n{out}\n{err}")
+                msg = ("❌ [REFUTATION_FAIL] strong mode lost the closure when the command "
+                       f"carried -MF (rc={rc}):\n{out}\n{err}")
                 print(msg)
                 failures.append(msg)
 
             total_tests += 1
-            with open(os.path.join(tmp, "product", "main.c"), "a", encoding="utf-8") as f:
-                f.write('#include "formal/cbmc/modbus_decode.c"\n')
-            rc_bad, out_bad, err_bad = run_cmd([sys.executable, formal_guard, "--root", tmp])
-            if rc_bad != 0:
-                print("  ✅ [PASS] check_formal_isolation.py (tracked formal/ include still rejected)")
+            silent_commands = os.path.join(tmp, "silent_compile_commands.json")
+            with open(silent_commands, "w", encoding="utf-8") as handle:
+                json.dump(
+                    [
+                        {
+                            "directory": fixture,
+                            "file": "foundation/src/base.c",
+                            "arguments": ["true"],
+                        }
+                    ],
+                    handle,
+                )
+            rc, out, err = run_cmd([
+                sys.executable, arch_script, "--root", fixture,
+                "--compile-commands", silent_commands,
+            ])
+            if rc != 0 and "does not contain the TU source" in (out + err):
+                print("  ✅ [PASS] a closure without the TU source fails closed")
                 passed_tests += 1
             else:
-                msg = ("❌ [REFUTATION_FAIL] check_formal_isolation.py accepted a tracked "
-                       f"include of formal/:\n{out_bad}\n{err_bad}")
+                msg = ("❌ [REFUTATION_FAIL] an empty dependency closure did not fail "
+                       f"closed (rc={rc}):\n{out}\n{err}")
                 print(msg)
                 failures.append(msg)
 
-    print("\n" + "=" * 80)
-    print("🧪 [FORMAL_MANIFESTS] Testing manifest discovery, schema and registration refutations")
-    print("=" * 80)
-    total_tests += 1
-    rc, out, err = run_cmd([
-        sys.executable, os.path.join(SCRIPTS_DIR, "test_formal_manifests.py"),
-    ])
-    if rc == 0:
-        print("  ✅ [PASS] test_formal_manifests.py (all manifest refutations caught)")
-        passed_tests += 1
-    else:
-        msg = f"❌ [REFUTATION_FAIL] formal manifest tests failed:\n{out}\n{err}"
-        print(msg)
-        failures.append(msg)
-
-    # 目录门禁不能只用一把小夹具：生成器对 26 个类与 400 行以上有断言，小夹具
-    # 走不到那段逻辑。所以复制真实的 docs 到临时目录，改坏目录里一行，要求拒收。
-    print("\n" + "=" * 80)
-    print("📚 [CATALOG_GATE] Testing the 698 catalog gate on a real docs copy")
-    print("=" * 80)
-    catalog_guard = os.path.join(SCRIPTS_DIR, "check_dcu_698_catalog.py")
-    with tempfile.TemporaryDirectory(prefix="dcu698-catalog-") as tmp:
-        design = os.path.join(tmp, "docs", "design")
-        fixtures = os.path.join(tmp, "tests", "fixtures")
-        os.makedirs(design)
-        os.makedirs(fixtures)
-        for src, dst in (
-            (os.path.join(REPO_ROOT, "docs", "698_parsed.md"),
-             os.path.join(tmp, "docs", "698_parsed.md")),
-            (os.path.join(REPO_ROOT, "docs", "design", "DCU_698_OI_CATALOG.md"),
-             os.path.join(design, "DCU_698_OI_CATALOG.md")),
-            (os.path.join(REPO_ROOT, "docs", "design", "DCU_698_OI_CATALOG.json"),
-             os.path.join(design, "DCU_698_OI_CATALOG.json")),
-            (os.path.join(REPO_ROOT, "docs", "design", "DCU_698_CLASS_RECONCILIATION.md"),
-             os.path.join(design, "DCU_698_CLASS_RECONCILIATION.md")),
-            (os.path.join(REPO_ROOT, "tests", "fixtures", "dcu_698_catalog_expected.h"),
-             os.path.join(fixtures, "dcu_698_catalog_expected.h")),
-        ):
-            shutil.copyfile(src, dst)
-
-        total_tests += 1
-        rc, out, err = run_cmd([sys.executable, catalog_guard, "--root", tmp])
-        if rc == 0:
-            print("  ✅ [PASS] check_dcu_698_catalog.py (unmodified copy accepted)")
-            passed_tests += 1
-        else:
-            msg = f"❌ [FAIL] check_dcu_698_catalog.py rejected an unmodified copy:\n{out}\n{err}"
-            print(msg)
-            failures.append(msg)
-
-        total_tests += 1
-        catalog_md = os.path.join(design, "DCU_698_OI_CATALOG.md")
-        with open(catalog_md, encoding="utf-8") as f:
-            text = f.read()
-        corrupted = re.sub(r"Classes: \d+\.", "Classes: 99.", text, count=1)
-        if corrupted == text:
-            msg = "❌ [FIXTURE] catalog header line changed shape; the corruption no longer applies"
-            print(msg)
-            failures.append(msg)
-        else:
-            with open(catalog_md, "w", encoding="utf-8") as f:
-                f.write(corrupted)
-            rc_bad, out_bad, err_bad = run_cmd([sys.executable, catalog_guard, "--root", tmp])
-            if rc_bad != 0:
-                print("  ✅ [PASS] check_dcu_698_catalog.py (corrupted copy rejected)")
-                passed_tests += 1
-            else:
-                msg = "❌ [REFUTATION_FAIL] check_dcu_698_catalog.py accepted a corrupted catalog"
-                print(msg)
-                failures.append(msg)
-
-    with tempfile.TemporaryDirectory(prefix="dcu698-conflict-") as tmp2:
-        os.makedirs(os.path.join(tmp2, "docs"))
-        parsed_md = os.path.join(tmp2, "docs", "698_parsed.md")
-        shutil.copyfile(os.path.join(REPO_ROOT, "docs", "698_parsed.md"), parsed_md)
-
-        with open(parsed_md, encoding="utf-8") as f:
-            text = f.read()
-        changed = re.sub(r"^30 06\s+24\s", "30 06   3  ", text, count=1, flags=re.M)
-        total_tests += 1
-        if changed == text:
-            msg = "❌ [FIXTURE] 3006 row line changed shape; the conflict fixture no longer applies"
-            print(msg)
-            failures.append(msg)
-        else:
-            with open(parsed_md, "w", encoding="utf-8") as f:
-                f.write(changed)
-            rc_conf, out_conf, err_conf = run_cmd([sys.executable, catalog_guard, "--root", tmp2])
-            if rc_conf != 0 and "without a recorded decision" in (out_conf + err_conf):
-                print("  ✅ [PASS] check_dcu_698_catalog.py (unrecorded conflict rejected)")
-                passed_tests += 1
-            else:
-                msg = ("❌ [REFUTATION_FAIL] catalog gate accepted a class conflict with no "
-                       f"recorded decision:\n{out_conf}\n{err_conf}")
-                print(msg)
-                failures.append(msg)
-
-    # 生成器按附录标题定位表格：源文档行号整体平移后仍须解析出同一目录，
-    # 标题缺失或重复必须报错而不是静默丢行。
-    total_tests += 1
-    rc, out, err = run_cmd([
-        sys.executable, "-I",
-        os.path.join(REPO_ROOT, "tests", "test_dcu_698_catalog_source_window.py"),
-    ])
-    if rc == 0:
-        print("  ✅ [PASS] test_dcu_698_catalog_source_window.py "
-              "(shifted source accepted, broken titles rejected)")
-        passed_tests += 1
-    else:
-        msg = f"❌ [FAIL] 698 catalog source-window guard failed:\n{out}\n{err}"
-        print(msg)
-        failures.append(msg)
-
-    total_tests += 1
-    rc, out, err = run_cmd([
-        sys.executable, "-I",
-        os.path.join(REPO_ROOT, "tests", "test_dcu_698_catalog_method_sets.py"),
-    ])
-    if rc == 0:
-        print("  ✅ [PASS] test_dcu_698_catalog_method_sets.py "
-              "(method-set gaps rejected, real catalog unchanged)")
-        passed_tests += 1
-    else:
-        msg = f"❌ [FAIL] 698 catalog method-set guard failed:\n{out}\n{err}"
-        print(msg)
-        failures.append(msg)
-
-    total_tests += 1
-    rc, out, err = run_cmd([
-        sys.executable, "-I",
-        os.path.join(REPO_ROOT, "tests", "test_dcu_698_router_oad_catalog.py"),
-    ])
-    if rc == 0:
-        print("  ✅ [PASS] test_dcu_698_router_oad_catalog.py "
-              "(zero-sequence OAD absent, every OAD OI in the catalog)")
-        passed_tests += 1
-    else:
-        msg = f"❌ [FAIL] 698 router OAD catalog guard failed:\n{out}\n{err}"
-        print(msg)
-        failures.append(msg)
-
-    # W2-02 声明式注册表：真实 YAML 与三个生成头复制后改坏任意一处，必须变红。
-    print("\n" + "=" * 80)
-    print("📜 [DCU_698_REGISTRY] Testing the declarative registry drift guard on a real copy")
-    print("=" * 80)
-    registry_guard = os.path.join(SCRIPTS_DIR, "check_dcu_698_registry.py")
-    registry_files = (
-        "targets/dcu/mappings/dcu_698_registry.yaml",
-        "targets/dcu/generated/dcu_698_acl_gen.h",
-        "targets/dcu/generated/dcu_698_counts_gen.h",
-        "targets/dcu/generated/dcu_698_objects_gen.h",
-    )
-    with tempfile.TemporaryDirectory(prefix="dcu698-registry-") as tmp:
-        for rel in registry_files:
-            dst = os.path.join(tmp, rel)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copyfile(os.path.join(REPO_ROOT, rel), dst)
-        def registry_run():
-            rc, out, err = run_cmd([sys.executable, registry_guard, "--root", tmp])
-            return rc, out + err
-        def registry_reset(rel):
-            shutil.copyfile(os.path.join(REPO_ROOT, rel), os.path.join(tmp, rel))
-        def registry_mutate(rel, old, new):
-            path = os.path.join(tmp, rel)
-            with open(path, encoding="utf-8") as handle:
-                text = handle.read()
-            if text.count(old) != 1:
-                return False
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(text.replace(old, new, 1))
-            return True
-        def registry_expect(label, rel, old, new, marker):
-            nonlocal total_tests, passed_tests
+        print("\n" + "=" * 80)
+        print("🧪 [FORMAL_ISOLATION_PATH] Testing the isolation guard under a path containing 'formal'")
+        print("=" * 80)
+        formal_guard = os.path.join(SCRIPTS_DIR, "check_formal_isolation.py")
+        with tempfile.TemporaryDirectory(prefix="formal-isolation-path-") as tmp:
+            shutil.copytree(os.path.join(FIXTURES_DIR, "good_formal_isolation"),
+                            os.path.join(tmp, "product"))
+            init_rc, _, init_err = run_cmd(["git", "-C", tmp, "init", "-q"])
+            add_rc, _, add_err = run_cmd(["git", "-C", tmp, "add", "."])
             total_tests += 1
-            if not registry_mutate(rel, old, new):
-                msg = (f"❌ [FIXTURE] check_dcu_698_registry.py: {label} anchor "
-                       f"changed shape; the corruption no longer applies")
-                print(msg)
-                failures.append(msg)
-                return
-            rc, out = registry_run()
-            registry_reset(rel)
-            if rc != 0 and marker in out:
-                print(f"  ✅ [PASS] check_dcu_698_registry.py ({label} rejected)")
-                passed_tests += 1
-            elif rc == 0:
-                msg = f"❌ [REFUTATION_FAIL] check_dcu_698_registry.py accepted {label}"
+            if init_rc != 0 or add_rc != 0:
+                msg = f"❌ [FIXTURE] cannot stage the formal isolation fixture: {init_err}{add_err}"
                 print(msg)
                 failures.append(msg)
             else:
-                msg = (f"❌ [REGRESSION] check_dcu_698_registry.py rejected {label} "
-                       f"without {marker!r}:\n{out}")
-                print(msg)
-                failures.append(msg)
-        total_tests += 1
-        rc, out = registry_run()
-        if rc == 0:
-            print("  ✅ [PASS] check_dcu_698_registry.py (unmodified copy accepted)")
-            passed_tests += 1
-        else:
-            msg = (f"❌ [FAIL] check_dcu_698_registry.py rejected an unmodified "
-                   f"copy:\n{out}")
-            print(msg)
-            failures.append(msg)
-        registry_expect("generated counts drift",
-                        "targets/dcu/generated/dcu_698_counts_gen.h",
-                        "#define DCU_698_OBJECT_ROWS                (514u)",
-                        "#define DCU_698_OBJECT_ROWS                (513u)", "DRIFT")
-        registry_expect("generated ACL drift",
-                        "targets/dcu/generated/dcu_698_acl_gen.h",
-                        "k_dcu_698_acl_objects[150]", "k_dcu_698_acl_objects[149]", "DRIFT")
-        registry_expect("YAML OI drift", "targets/dcu/mappings/dcu_698_registry.yaml",
-                        "oi: 0x0010", "oi: 0x0011", "ERROR")
-    # ---- Coverage floor gate: good info passes, low info fails ---------------
-    print("\n" + "=" * 80)
-    print("📈 [COVERAGE_GATE] Testing coverage floor sensitivity")
-    print("=" * 80)
-    coverage_script = os.path.join(SCRIPTS_DIR, "check_coverage.py")
-    coverage_baseline = os.path.join(FIXTURES_DIR, "coverage_floor.txt")
-    for label, sources, expect_rc in (
-        ("good", [(os.path.join(REPO_ROOT, "ci", "coverage_fixture", "a.c"), 9, 10)], 0),
-        ("bad", [(os.path.join(REPO_ROOT, "ci", "coverage_fixture", "a.c"), 5, 10)], 1),
-        ("tests-excluded", [
-            (os.path.join(REPO_ROOT, "tests", "fake_test.c"), 10, 10),
-            (os.path.join(REPO_ROOT, "foundation", "src", "real.c"), 0, 10),
-        ], 1),
-    ):
-        fd, info_path = tempfile.mkstemp(suffix=".info")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            for path, hit, total in sources:
-                f.write(f"SF:{path}\n")
-                for i in range(total):
-                    f.write(f"DA:{i + 1},{1 if i < hit else 0}\n")
-                f.write("end_of_record\n")
-        total_tests += 1
-        rc, out, err = run_cmd([
-            sys.executable, coverage_script, "--info", info_path,
-            "--root", REPO_ROOT, "--baseline", coverage_baseline,
-        ])
-        os.unlink(info_path)
-        if (expect_rc == 0 and rc == 0) or (expect_rc != 0 and rc != 0):
-            print(f"  ✅ [PASS] check_coverage.py ({label} fixture, rc={rc})")
-            passed_tests += 1
-        else:
-            msg = f"❌ [FAIL] check_coverage.py misjudged {label} fixture (rc={rc}):\n{out}\n{err}"
-            print(msg)
-            failures.append(msg)
-
-    # ---- Backward compatibility: good fixture passes, bad fixture fails ------
-    print("\n" + "=" * 80)
-    print("🧬 [BACKWARD_COMPAT] Testing the single-root/frozen-contract guard")
-    print("=" * 80)
-    compat_guard = os.path.join(SCRIPTS_DIR, "check_backward_compat.py")
-    for label, fixture, expect_rc in (("good", "good_backward_compat", 0),
-                                      ("bad", "bad_backward_compat", 1)):
-        total_tests += 1
-        rc, out, err = run_cmd([
-            sys.executable, compat_guard, "--root", os.path.join(FIXTURES_DIR, fixture),
-        ])
-        if (expect_rc == 0 and rc == 0) or (expect_rc != 0 and rc != 0):
-            print(f"  ✅ [PASS] check_backward_compat.py ({label} fixture, rc={rc})")
-            passed_tests += 1
-        else:
-            msg = (f"❌ [FAIL] check_backward_compat.py misjudged {label} "
-                   f"fixture (rc={rc}):\n{out}\n{err}")
-            print(msg)
-            failures.append(msg)
-
-    # W2-07 IEMS 点表单源：YAML/生成头/三张产品表任意一处改坏必须变红。
-    print("\n" + "=" * 80)
-    print("📜 [IEMS_POINT_MAPPING] Testing the single-source point-map guard on a real copy")
-    print("=" * 80)
-    pointmap_guard = os.path.join(SCRIPTS_DIR, "check_iems_point_mapping.py")
-    pointmap_files = (
-        "targets/iems/mappings/iems_modbus_mapping.yaml",
-        "targets/iems/generated/iems_modbus_mapping_gen.h",
-        "targets/iems/app/points/iems_point_model.c",
-        "targets/iems/app/iems_driver_adapter.c",
-        "targets/iems/mappings/iems_product_profile.c",
-    )
-    with tempfile.TemporaryDirectory(prefix="iems-pointmap-") as tmp:
-        for rel in pointmap_files:
-            dst = os.path.join(tmp, rel)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copyfile(os.path.join(REPO_ROOT, rel), dst)
-        def pointmap_run():
-            rc, out, err = run_cmd([sys.executable, pointmap_guard, "--root", tmp])
-            return rc, out + err
-        def pointmap_reset(rel):
-            shutil.copyfile(os.path.join(REPO_ROOT, rel), os.path.join(tmp, rel))
-        def pointmap_expect(label, rel, old, new, marker):
-            nonlocal total_tests, passed_tests
-            total_tests += 1
-            path = os.path.join(tmp, rel)
-            with open(path, encoding="utf-8") as handle:
-                text = handle.read()
-            if text.count(old) != 1:
-                msg = (f"❌ [FIXTURE] check_iems_point_mapping.py: {label} anchor "
-                       f"changed shape; the corruption no longer applies")
-                print(msg)
-                failures.append(msg)
-                return
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(text.replace(old, new, 1))
-            rc, out = pointmap_run()
-            pointmap_reset(rel)
-            if rc == 0:
-                msg = f"❌ [REFUTATION_FAIL] check_iems_point_mapping.py accepted {label}"
-                print(msg)
-                failures.append(msg)
-            elif marker not in out:
-                msg = (f"❌ [REGRESSION] check_iems_point_mapping.py rejected {label} "
-                       f"without {marker!r}:\n{out}")
-                print(msg)
-                failures.append(msg)
-            else:
-                print(f"  ✅ [MUTATION] {label}: deletion silences {marker} (rc={rc})")
-                passed_tests += 1
-        pointmap_expect("YAML name drift",
-                        "targets/iems/mappings/iems_modbus_mapping.yaml",
-                        "name: VOLTAGE_PHASE_A", "name: VOLTAGE_PHASE_Z", "DRIFT")
-        pointmap_expect("generated header drift",
-                        "targets/iems/generated/iems_modbus_mapping_gen.h",
-                        ", 1001u, 1u,", ", 1002u, 1u,", "DRIFT")
-        pointmap_expect("point model dense drift",
-                        "targets/iems/app/points/iems_point_model.c",
-                        '.name = "VOLTAGE_PHASE_A", .tag_id = 1001, .dense_idx = 0',
-                        '.name = "VOLTAGE_PHASE_A", .tag_id = 1001, .dense_idx = 1', "XCHECK")
-        pointmap_expect("tag metadata name drift",
-                        "targets/iems/app/iems_driver_adapter.c",
-                        '.id = 1001, .name = "VOLTAGE_PHASE_A"',
-                        '.id = 1001, .name = "VOLTAGE_PHASE_Z"', "XCHECK")
-        pointmap_expect("product profile tag translation drift",
-                        "targets/iems/mappings/iems_product_profile.c",
-                        "*tag_id = 1001u;", "*tag_id = 9999u;", "XCHECK")
-        total_tests += 1
-        rc, out = pointmap_run()
-        if rc == 0:
-            print("  ✅ [PASS] check_iems_point_mapping.py (unmodified copy accepted)")
-            passed_tests += 1
-        else:
-            msg = (f"❌ [FAIL] check_iems_point_mapping.py rejected an unmodified "
-                   f"copy:\n{out}")
-            print(msg)
-            failures.append(msg)
-
-    # ---- Scaffold: every extension template passes the guards ---------------
-    print("\n" + "=" * 80)
-    print("🧰 [SCAFFOLD] Testing the one-command secondary-dev scaffold")
-    print("=" * 80)
-    scaffold = os.path.join(REPO_ROOT, "tools", "scaffold.py")
-    total_tests += 1
-    rc, out, err = run_cmd([sys.executable, scaffold, "--selftest"])
-    if rc == 0:
-        print("  ✅ [PASS] tools/scaffold.py --selftest")
-        passed_tests += 1
-    else:
-        msg = f"❌ [FAIL] tools/scaffold.py --selftest (rc={rc}):\n{out}\n{err}"
-        print(msg)
-        failures.append(msg)
-
-    # ---- fanalyzer scope: vendored/generated diagnostics are not ours --------
-    print("\n" + "=" * 80)
-    print("🔬 [FANALYZER_SCOPE] Testing the analyzer finding filter")
-    print("=" * 80)
-    analyzer_path = os.path.join(SCRIPTS_DIR, "run_fanalyzer.py")
-    spec = importlib.util.spec_from_file_location("run_fanalyzer_under_test", analyzer_path)
-    analyzer = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(analyzer)
-    diag = "{}:7:1: warning: unused parameter 'x' [-Wunused-parameter]"
-    with tempfile.TemporaryDirectory(prefix="fanalyzer-scope-") as tmp:
-        for label, path, expected in (
-            ("vendored build tree", os.path.join(tmp, "build", "third-party", "up.h"), 0),
-            ("vendored source", os.path.join(tmp, "third-party", "vendored.c"), 0),
-            ("first-party source", os.path.join(tmp, "foundation", "src", "ours.c"), 1),
-        ):
-            total_tests += 1
-            got = analyzer.findings(tmp, [("tu.c", diag.format(path))])
-            if len(got) == expected:
-                print(f"  ✅ [PASS] fanalyzer scope ({label} -> {expected} finding(s))")
-                passed_tests += 1
-            else:
-                msg = f"❌ [FAIL] fanalyzer scope misjudged {label}: {got}"
-                print(msg)
-                failures.append(msg)
-
-    print("\n" + "=" * 80)
-    print("🏗️  [BUILD_FRESHNESS] Testing the build-artifact freshness gate")
-    print("=" * 80)
-    freshness_guard = os.path.join(SCRIPTS_DIR, "check_build_freshness.py")
-    if not shutil.which("ninja"):
-        print("  ⚪ [SKIP] ninja is not installed; freshness fixtures need a real ninja")
-    else:
-        with tempfile.TemporaryDirectory(prefix="build-freshness-") as tmp:
-            root = os.path.join(tmp, "root")
-            build = os.path.join(root, "build")
-            other_root = os.path.join(tmp, "other-root")
-            os.makedirs(build)
-            os.makedirs(other_root)
-            source = os.path.join(root, "in.txt")
-            with open(source, "w", encoding="utf-8") as f:
-                f.write("source\n")
-            with open(os.path.join(build, "build.ninja"), "w", encoding="utf-8") as f:
-                f.write("rule stamp\n  command = cp ../in.txt out.txt\n"
-                        "build out.txt: stamp ../in.txt\n")
-
-            def write_cache(home):
-                with open(os.path.join(build, "CMakeCache.txt"), "w", encoding="utf-8") as f:
-                    f.write(f"CMAKE_HOME_DIRECTORY:INTERNAL={home}\n"
-                            "CMAKE_GENERATOR:INTERNAL=Ninja\n")
-
-            def check():
-                return run_cmd([sys.executable, freshness_guard, "--root", root,
-                                "--build", build])
-
-            write_cache(root)
-            total_tests += 1
-            build_rc, build_out, build_err = run_cmd(["ninja", "-C", build])
-            if build_rc != 0:
-                msg = (f"❌ [FIXTURE] cannot produce a ninja log for the freshness fixture:\n"
-                       f"{build_out}\n{build_err}")
-                print(msg)
-                failures.append(msg)
-            else:
-                rc, out, err = check()
+                generated = os.path.join(tmp, "build-ci", "CMakeFiles")
+                os.makedirs(generated)
+                with open(os.path.join(generated, "CMakeSystem.cmake"), "w", encoding="utf-8") as f:
+                    f.write(f'set(CMAKE_SOURCE_DIR "{tmp}")\n')
+                rc, out, err = run_cmd([sys.executable, formal_guard, "--root", tmp])
                 if rc == 0:
-                    print("  ✅ [PASS] check_build_freshness.py (build with no pending work accepted)")
+                    print("  ✅ [PASS] check_formal_isolation.py (generated tree under a 'formal' path ignored)")
                     passed_tests += 1
                 else:
-                    msg = f"❌ [FAIL] check_build_freshness.py rejected a current build:\n{out}\n{err}"
+                    msg = ("❌ [FAIL] check_formal_isolation.py flagged a generated build tree in a "
+                           f"checkout whose path contains 'formal':\n{out}\n{err}")
                     print(msg)
                     failures.append(msg)
 
-            total_tests += 1
-            write_cache(other_root)
-            rc_root, out_root, err_root = check()
-            if rc_root != 0 and "build artifacts are stale for the current tree" in (out_root + err_root):
-                print("  ✅ [PASS] check_build_freshness.py (build from another tree rejected)")
-                passed_tests += 1
-            else:
-                msg = ("❌ [REFUTATION_FAIL] check_build_freshness.py accepted a build configured "
-                       f"for another tree:\n{out_root}\n{err_root}")
-                print(msg)
-                failures.append(msg)
+                total_tests += 1
+                with open(os.path.join(tmp, "product", "main.c"), "a", encoding="utf-8") as f:
+                    f.write('#include "formal/cbmc/modbus_decode.c"\n')
+                rc_bad, out_bad, err_bad = run_cmd([sys.executable, formal_guard, "--root", tmp])
+                if rc_bad != 0:
+                    print("  ✅ [PASS] check_formal_isolation.py (tracked formal/ include still rejected)")
+                    passed_tests += 1
+                else:
+                    msg = ("❌ [REFUTATION_FAIL] check_formal_isolation.py accepted a tracked "
+                           f"include of formal/:\n{out_bad}\n{err_bad}")
+                    print(msg)
+                    failures.append(msg)
 
-            total_tests += 1
-            write_cache(root)
-            os.utime(source, (4102444800, 4102444800))
-            rc_bad, out_bad, err_bad = check()
-            if rc_bad != 0 and "build artifacts are stale for the current tree" in (out_bad + err_bad):
-                print("  ✅ [PASS] check_build_freshness.py (pending work rejected)")
-                passed_tests += 1
-            else:
-                msg = ("❌ [REFUTATION_FAIL] check_build_freshness.py accepted a build with "
-                       f"pending work:\n{out_bad}\n{err_bad}")
-                print(msg)
-                failures.append(msg)
-
-    print("\n" + "=" * 80)
-    print("🧱 [ARCH_BUILD_LINK] Testing the arch runner's stray-build guard")
-    print("=" * 80)
-    total_tests += 1
-    rc, out, err = run_cmd([os.path.join(SCRIPTS_DIR, "run_arch_gates.sh"), "--selftest"])
-    if rc == 0 and "stray build dir and symlink rejected" in (out + err):
-        print("  ✅ [PASS] run_arch_gates.sh (clean tree linked; stray build dir/symlink rejected)")
-        passed_tests += 1
-    else:
-        msg = ("❌ [REFUTATION_FAIL] run_arch_gates.sh stray-build selftest failed:\n"
-               f"{out}{err}")
-        print(msg)
-        failures.append(msg)
-
-    print("\n" + "=" * 80)
-    print("🔐 [FORMAL_OUT_DIR] Testing the required formal output directory")
-    print("=" * 80)
-    no_env = {key: value for key, value in os.environ.items() if key != "FORMAL_OUT_DIR"}
-    for script_name, extra in (
-        ("check_formal.sh", ["--owner", "__guard_selftest__"]),
-        ("check_formal_negative.sh", []),
-    ):
+        print("\n" + "=" * 80)
+        print("🧪 [FORMAL_MANIFESTS] Testing manifest discovery, schema and registration refutations")
+        print("=" * 80)
         total_tests += 1
-        rc, out, err = run_cmd(
-            [os.path.join(SCRIPTS_DIR, script_name), *extra], env=no_env)
-        if rc != 0 and "FORMAL_OUT_DIR is required" in (out + err):
-            print(f"  ✅ [PASS] {script_name} rejects a missing FORMAL_OUT_DIR")
+        rc, out, err = run_cmd([
+            sys.executable, os.path.join(SCRIPTS_DIR, "test_formal_manifests.py"),
+        ])
+        if rc == 0:
+            print("  ✅ [PASS] test_formal_manifests.py (all manifest refutations caught)")
             passed_tests += 1
         else:
-            msg = (f"❌ [REFUTATION_FAIL] {script_name} ran without FORMAL_OUT_DIR:\n"
+            msg = f"❌ [REFUTATION_FAIL] formal manifest tests failed:\n{out}\n{err}"
+            print(msg)
+            failures.append(msg)
+
+        # 目录门禁不能只用一把小夹具：生成器对 26 个类与 400 行以上有断言，小夹具
+        # 走不到那段逻辑。所以复制真实的 docs 到临时目录，改坏目录里一行，要求拒收。
+        print("\n" + "=" * 80)
+        print("📚 [CATALOG_GATE] Testing the 698 catalog gate on a real docs copy")
+        print("=" * 80)
+        catalog_guard = os.path.join(SCRIPTS_DIR, "check_dcu_698_catalog.py")
+        with tempfile.TemporaryDirectory(prefix="dcu698-catalog-") as tmp:
+            design = os.path.join(tmp, "docs", "design")
+            fixtures = os.path.join(tmp, "tests", "fixtures")
+            os.makedirs(design)
+            os.makedirs(fixtures)
+            for src, dst in (
+                (os.path.join(REPO_ROOT, "docs", "698_parsed.md"),
+                 os.path.join(tmp, "docs", "698_parsed.md")),
+                (os.path.join(REPO_ROOT, "docs", "design", "DCU_698_OI_CATALOG.md"),
+                 os.path.join(design, "DCU_698_OI_CATALOG.md")),
+                (os.path.join(REPO_ROOT, "docs", "design", "DCU_698_OI_CATALOG.json"),
+                 os.path.join(design, "DCU_698_OI_CATALOG.json")),
+                (os.path.join(REPO_ROOT, "docs", "design", "DCU_698_CLASS_RECONCILIATION.md"),
+                 os.path.join(design, "DCU_698_CLASS_RECONCILIATION.md")),
+                (os.path.join(REPO_ROOT, "tests", "fixtures", "dcu_698_catalog_expected.h"),
+                 os.path.join(fixtures, "dcu_698_catalog_expected.h")),
+            ):
+                shutil.copyfile(src, dst)
+
+            total_tests += 1
+            rc, out, err = run_cmd([sys.executable, catalog_guard, "--root", tmp])
+            if rc == 0:
+                print("  ✅ [PASS] check_dcu_698_catalog.py (unmodified copy accepted)")
+                passed_tests += 1
+            else:
+                msg = f"❌ [FAIL] check_dcu_698_catalog.py rejected an unmodified copy:\n{out}\n{err}"
+                print(msg)
+                failures.append(msg)
+
+            total_tests += 1
+            catalog_md = os.path.join(design, "DCU_698_OI_CATALOG.md")
+            with open(catalog_md, encoding="utf-8") as f:
+                text = f.read()
+            corrupted = re.sub(r"Classes: \d+\.", "Classes: 99.", text, count=1)
+            if corrupted == text:
+                msg = "❌ [FIXTURE] catalog header line changed shape; the corruption no longer applies"
+                print(msg)
+                failures.append(msg)
+            else:
+                with open(catalog_md, "w", encoding="utf-8") as f:
+                    f.write(corrupted)
+                rc_bad, out_bad, err_bad = run_cmd([sys.executable, catalog_guard, "--root", tmp])
+                if rc_bad != 0:
+                    print("  ✅ [PASS] check_dcu_698_catalog.py (corrupted copy rejected)")
+                    passed_tests += 1
+                else:
+                    msg = "❌ [REFUTATION_FAIL] check_dcu_698_catalog.py accepted a corrupted catalog"
+                    print(msg)
+                    failures.append(msg)
+
+        with tempfile.TemporaryDirectory(prefix="dcu698-conflict-") as tmp2:
+            os.makedirs(os.path.join(tmp2, "docs"))
+            parsed_md = os.path.join(tmp2, "docs", "698_parsed.md")
+            shutil.copyfile(os.path.join(REPO_ROOT, "docs", "698_parsed.md"), parsed_md)
+
+            with open(parsed_md, encoding="utf-8") as f:
+                text = f.read()
+            changed = re.sub(r"^30 06\s+24\s", "30 06   3  ", text, count=1, flags=re.M)
+            total_tests += 1
+            if changed == text:
+                msg = "❌ [FIXTURE] 3006 row line changed shape; the conflict fixture no longer applies"
+                print(msg)
+                failures.append(msg)
+            else:
+                with open(parsed_md, "w", encoding="utf-8") as f:
+                    f.write(changed)
+                rc_conf, out_conf, err_conf = run_cmd([sys.executable, catalog_guard, "--root", tmp2])
+                if rc_conf != 0 and "without a recorded decision" in (out_conf + err_conf):
+                    print("  ✅ [PASS] check_dcu_698_catalog.py (unrecorded conflict rejected)")
+                    passed_tests += 1
+                else:
+                    msg = ("❌ [REFUTATION_FAIL] catalog gate accepted a class conflict with no "
+                           f"recorded decision:\n{out_conf}\n{err_conf}")
+                    print(msg)
+                    failures.append(msg)
+
+        # 生成器按附录标题定位表格：源文档行号整体平移后仍须解析出同一目录，
+        # 标题缺失或重复必须报错而不是静默丢行。
+        total_tests += 1
+        rc, out, err = run_cmd([
+            sys.executable, "-I",
+            os.path.join(REPO_ROOT, "tests", "test_dcu_698_catalog_source_window.py"),
+        ])
+        if rc == 0:
+            print("  ✅ [PASS] test_dcu_698_catalog_source_window.py "
+                  "(shifted source accepted, broken titles rejected)")
+            passed_tests += 1
+        else:
+            msg = f"❌ [FAIL] 698 catalog source-window guard failed:\n{out}\n{err}"
+            print(msg)
+            failures.append(msg)
+
+        total_tests += 1
+        rc, out, err = run_cmd([
+            sys.executable, "-I",
+            os.path.join(REPO_ROOT, "tests", "test_dcu_698_catalog_method_sets.py"),
+        ])
+        if rc == 0:
+            print("  ✅ [PASS] test_dcu_698_catalog_method_sets.py "
+                  "(method-set gaps rejected, real catalog unchanged)")
+            passed_tests += 1
+        else:
+            msg = f"❌ [FAIL] 698 catalog method-set guard failed:\n{out}\n{err}"
+            print(msg)
+            failures.append(msg)
+
+        total_tests += 1
+        rc, out, err = run_cmd([
+            sys.executable, "-I",
+            os.path.join(REPO_ROOT, "tests", "test_dcu_698_router_oad_catalog.py"),
+        ])
+        if rc == 0:
+            print("  ✅ [PASS] test_dcu_698_router_oad_catalog.py "
+                  "(zero-sequence OAD absent, every OAD OI in the catalog)")
+            passed_tests += 1
+        else:
+            msg = f"❌ [FAIL] 698 router OAD catalog guard failed:\n{out}\n{err}"
+            print(msg)
+            failures.append(msg)
+
+        # W2-02 声明式注册表：真实 YAML 与三个生成头复制后改坏任意一处，必须变红。
+        print("\n" + "=" * 80)
+        print("📜 [DCU_698_REGISTRY] Testing the declarative registry drift guard on a real copy")
+        print("=" * 80)
+        registry_guard = os.path.join(SCRIPTS_DIR, "check_dcu_698_registry.py")
+        registry_files = (
+            "targets/dcu/mappings/dcu_698_registry.yaml",
+            "targets/dcu/generated/dcu_698_acl_gen.h",
+            "targets/dcu/generated/dcu_698_counts_gen.h",
+            "targets/dcu/generated/dcu_698_objects_gen.h",
+        )
+        with tempfile.TemporaryDirectory(prefix="dcu698-registry-") as tmp:
+            for rel in registry_files:
+                dst = os.path.join(tmp, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(os.path.join(REPO_ROOT, rel), dst)
+            def registry_run():
+                rc, out, err = run_cmd([sys.executable, registry_guard, "--root", tmp])
+                return rc, out + err
+            def registry_reset(rel):
+                shutil.copyfile(os.path.join(REPO_ROOT, rel), os.path.join(tmp, rel))
+            def registry_mutate(rel, old, new):
+                path = os.path.join(tmp, rel)
+                with open(path, encoding="utf-8") as handle:
+                    text = handle.read()
+                if text.count(old) != 1:
+                    return False
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(text.replace(old, new, 1))
+                return True
+            def registry_expect(label, rel, old, new, marker):
+                nonlocal total_tests, passed_tests
+                total_tests += 1
+                if not registry_mutate(rel, old, new):
+                    msg = (f"❌ [FIXTURE] check_dcu_698_registry.py: {label} anchor "
+                           f"changed shape; the corruption no longer applies")
+                    print(msg)
+                    failures.append(msg)
+                    return
+                rc, out = registry_run()
+                registry_reset(rel)
+                if rc != 0 and marker in out:
+                    print(f"  ✅ [PASS] check_dcu_698_registry.py ({label} rejected)")
+                    passed_tests += 1
+                elif rc == 0:
+                    msg = f"❌ [REFUTATION_FAIL] check_dcu_698_registry.py accepted {label}"
+                    print(msg)
+                    failures.append(msg)
+                else:
+                    msg = (f"❌ [REGRESSION] check_dcu_698_registry.py rejected {label} "
+                           f"without {marker!r}:\n{out}")
+                    print(msg)
+                    failures.append(msg)
+            total_tests += 1
+            rc, out = registry_run()
+            if rc == 0:
+                print("  ✅ [PASS] check_dcu_698_registry.py (unmodified copy accepted)")
+                passed_tests += 1
+            else:
+                msg = (f"❌ [FAIL] check_dcu_698_registry.py rejected an unmodified "
+                       f"copy:\n{out}")
+                print(msg)
+                failures.append(msg)
+            registry_expect("generated counts drift",
+                            "targets/dcu/generated/dcu_698_counts_gen.h",
+                            "#define DCU_698_OBJECT_ROWS                (514u)",
+                            "#define DCU_698_OBJECT_ROWS                (513u)", "DRIFT")
+            registry_expect("generated ACL drift",
+                            "targets/dcu/generated/dcu_698_acl_gen.h",
+                            "k_dcu_698_acl_objects[150]", "k_dcu_698_acl_objects[149]", "DRIFT")
+            registry_expect("YAML OI drift", "targets/dcu/mappings/dcu_698_registry.yaml",
+                            "oi: 0x0010", "oi: 0x0011", "ERROR")
+        # ---- Coverage floor gate: good info passes, low info fails ---------------
+        print("\n" + "=" * 80)
+        print("📈 [COVERAGE_GATE] Testing coverage floor sensitivity")
+        print("=" * 80)
+        coverage_script = os.path.join(SCRIPTS_DIR, "check_coverage.py")
+        coverage_baseline = os.path.join(FIXTURES_DIR, "coverage_floor.txt")
+        for label, sources, expect_rc in (
+            ("good", [(os.path.join(REPO_ROOT, "ci", "coverage_fixture", "a.c"), 9, 10)], 0),
+            ("bad", [(os.path.join(REPO_ROOT, "ci", "coverage_fixture", "a.c"), 5, 10)], 1),
+            ("tests-excluded", [
+                (os.path.join(REPO_ROOT, "tests", "fake_test.c"), 10, 10),
+                (os.path.join(REPO_ROOT, "foundation", "src", "real.c"), 0, 10),
+            ], 1),
+        ):
+            fd, info_path = tempfile.mkstemp(suffix=".info")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                for path, hit, total in sources:
+                    f.write(f"SF:{path}\n")
+                    for i in range(total):
+                        f.write(f"DA:{i + 1},{1 if i < hit else 0}\n")
+                    f.write("end_of_record\n")
+            total_tests += 1
+            rc, out, err = run_cmd([
+                sys.executable, coverage_script, "--info", info_path,
+                "--root", REPO_ROOT, "--baseline", coverage_baseline,
+            ])
+            os.unlink(info_path)
+            if (expect_rc == 0 and rc == 0) or (expect_rc != 0 and rc != 0):
+                print(f"  ✅ [PASS] check_coverage.py ({label} fixture, rc={rc})")
+                passed_tests += 1
+            else:
+                msg = f"❌ [FAIL] check_coverage.py misjudged {label} fixture (rc={rc}):\n{out}\n{err}"
+                print(msg)
+                failures.append(msg)
+
+        # ---- Backward compatibility: good fixture passes, bad fixture fails ------
+        print("\n" + "=" * 80)
+        print("🧬 [BACKWARD_COMPAT] Testing the single-root/frozen-contract guard")
+        print("=" * 80)
+        compat_guard = os.path.join(SCRIPTS_DIR, "check_backward_compat.py")
+        for label, fixture, expect_rc in (("good", "good_backward_compat", 0),
+                                          ("bad", "bad_backward_compat", 1)):
+            total_tests += 1
+            rc, out, err = run_cmd([
+                sys.executable, compat_guard, "--root", os.path.join(FIXTURES_DIR, fixture),
+            ])
+            if (expect_rc == 0 and rc == 0) or (expect_rc != 0 and rc != 0):
+                print(f"  ✅ [PASS] check_backward_compat.py ({label} fixture, rc={rc})")
+                passed_tests += 1
+            else:
+                msg = (f"❌ [FAIL] check_backward_compat.py misjudged {label} "
+                       f"fixture (rc={rc}):\n{out}\n{err}")
+                print(msg)
+                failures.append(msg)
+
+        # W2-07 IEMS 点表单源：YAML/生成头/三张产品表任意一处改坏必须变红。
+        print("\n" + "=" * 80)
+        print("📜 [IEMS_POINT_MAPPING] Testing the single-source point-map guard on a real copy")
+        print("=" * 80)
+        pointmap_guard = os.path.join(SCRIPTS_DIR, "check_iems_point_mapping.py")
+        pointmap_files = (
+            "targets/iems/mappings/iems_modbus_mapping.yaml",
+            "targets/iems/generated/iems_modbus_mapping_gen.h",
+            "targets/iems/app/points/iems_point_model.c",
+            "targets/iems/app/iems_driver_adapter.c",
+            "targets/iems/mappings/iems_product_profile.c",
+        )
+        with tempfile.TemporaryDirectory(prefix="iems-pointmap-") as tmp:
+            for rel in pointmap_files:
+                dst = os.path.join(tmp, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(os.path.join(REPO_ROOT, rel), dst)
+            def pointmap_run():
+                rc, out, err = run_cmd([sys.executable, pointmap_guard, "--root", tmp])
+                return rc, out + err
+            def pointmap_reset(rel):
+                shutil.copyfile(os.path.join(REPO_ROOT, rel), os.path.join(tmp, rel))
+            def pointmap_expect(label, rel, old, new, marker):
+                nonlocal total_tests, passed_tests
+                total_tests += 1
+                path = os.path.join(tmp, rel)
+                with open(path, encoding="utf-8") as handle:
+                    text = handle.read()
+                if text.count(old) != 1:
+                    msg = (f"❌ [FIXTURE] check_iems_point_mapping.py: {label} anchor "
+                           f"changed shape; the corruption no longer applies")
+                    print(msg)
+                    failures.append(msg)
+                    return
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(text.replace(old, new, 1))
+                rc, out = pointmap_run()
+                pointmap_reset(rel)
+                if rc == 0:
+                    msg = f"❌ [REFUTATION_FAIL] check_iems_point_mapping.py accepted {label}"
+                    print(msg)
+                    failures.append(msg)
+                elif marker not in out:
+                    msg = (f"❌ [REGRESSION] check_iems_point_mapping.py rejected {label} "
+                           f"without {marker!r}:\n{out}")
+                    print(msg)
+                    failures.append(msg)
+                else:
+                    print(f"  ✅ [MUTATION] {label}: deletion silences {marker} (rc={rc})")
+                    passed_tests += 1
+            pointmap_expect("YAML name drift",
+                            "targets/iems/mappings/iems_modbus_mapping.yaml",
+                            "name: VOLTAGE_PHASE_A", "name: VOLTAGE_PHASE_Z", "DRIFT")
+            pointmap_expect("generated header drift",
+                            "targets/iems/generated/iems_modbus_mapping_gen.h",
+                            ", 1001u, 1u,", ", 1002u, 1u,", "DRIFT")
+            pointmap_expect("point model dense drift",
+                            "targets/iems/app/points/iems_point_model.c",
+                            '.name = "VOLTAGE_PHASE_A", .tag_id = 1001, .dense_idx = 0',
+                            '.name = "VOLTAGE_PHASE_A", .tag_id = 1001, .dense_idx = 1', "XCHECK")
+            pointmap_expect("tag metadata name drift",
+                            "targets/iems/app/iems_driver_adapter.c",
+                            '.id = 1001, .name = "VOLTAGE_PHASE_A"',
+                            '.id = 1001, .name = "VOLTAGE_PHASE_Z"', "XCHECK")
+            pointmap_expect("product profile tag translation drift",
+                            "targets/iems/mappings/iems_product_profile.c",
+                            "*tag_id = 1001u;", "*tag_id = 9999u;", "XCHECK")
+            total_tests += 1
+            rc, out = pointmap_run()
+            if rc == 0:
+                print("  ✅ [PASS] check_iems_point_mapping.py (unmodified copy accepted)")
+                passed_tests += 1
+            else:
+                msg = (f"❌ [FAIL] check_iems_point_mapping.py rejected an unmodified "
+                       f"copy:\n{out}")
+                print(msg)
+                failures.append(msg)
+
+        # ---- Scaffold: every extension template passes the guards ---------------
+        print("\n" + "=" * 80)
+        print("🧰 [SCAFFOLD] Testing the one-command secondary-dev scaffold")
+        print("=" * 80)
+        scaffold = os.path.join(REPO_ROOT, "tools", "scaffold.py")
+        total_tests += 1
+        rc, out, err = run_cmd([sys.executable, scaffold, "--selftest"])
+        if rc == 0:
+            print("  ✅ [PASS] tools/scaffold.py --selftest")
+            passed_tests += 1
+        else:
+            msg = f"❌ [FAIL] tools/scaffold.py --selftest (rc={rc}):\n{out}\n{err}"
+            print(msg)
+            failures.append(msg)
+
+        # ---- fanalyzer scope: vendored/generated diagnostics are not ours --------
+        print("\n" + "=" * 80)
+        print("🔬 [FANALYZER_SCOPE] Testing the analyzer finding filter")
+        print("=" * 80)
+        analyzer_path = os.path.join(SCRIPTS_DIR, "run_fanalyzer.py")
+        spec = importlib.util.spec_from_file_location("run_fanalyzer_under_test", analyzer_path)
+        analyzer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(analyzer)
+        diag = "{}:7:1: warning: unused parameter 'x' [-Wunused-parameter]"
+        with tempfile.TemporaryDirectory(prefix="fanalyzer-scope-") as tmp:
+            for label, path, expected in (
+                ("vendored build tree", os.path.join(tmp, "build", "third-party", "up.h"), 0),
+                ("vendored source", os.path.join(tmp, "third-party", "vendored.c"), 0),
+                ("first-party source", os.path.join(tmp, "foundation", "src", "ours.c"), 1),
+            ):
+                total_tests += 1
+                got = analyzer.findings(tmp, [("tu.c", diag.format(path))])
+                if len(got) == expected:
+                    print(f"  ✅ [PASS] fanalyzer scope ({label} -> {expected} finding(s))")
+                    passed_tests += 1
+                else:
+                    msg = f"❌ [FAIL] fanalyzer scope misjudged {label}: {got}"
+                    print(msg)
+                    failures.append(msg)
+
+        print("\n" + "=" * 80)
+        print("🏗️  [BUILD_FRESHNESS] Testing the build-artifact freshness gate")
+        print("=" * 80)
+        freshness_guard = os.path.join(SCRIPTS_DIR, "check_build_freshness.py")
+        if not shutil.which("ninja"):
+            print("  ⚪ [SKIP] ninja is not installed; freshness fixtures need a real ninja")
+        else:
+            with tempfile.TemporaryDirectory(prefix="build-freshness-") as tmp:
+                root = os.path.join(tmp, "root")
+                build = os.path.join(root, "build")
+                other_root = os.path.join(tmp, "other-root")
+                os.makedirs(build)
+                os.makedirs(other_root)
+                source = os.path.join(root, "in.txt")
+                with open(source, "w", encoding="utf-8") as f:
+                    f.write("source\n")
+                with open(os.path.join(build, "build.ninja"), "w", encoding="utf-8") as f:
+                    f.write("rule stamp\n  command = cp ../in.txt out.txt\n"
+                            "build out.txt: stamp ../in.txt\n")
+
+                def write_cache(home):
+                    with open(os.path.join(build, "CMakeCache.txt"), "w", encoding="utf-8") as f:
+                        f.write(f"CMAKE_HOME_DIRECTORY:INTERNAL={home}\n"
+                                "CMAKE_GENERATOR:INTERNAL=Ninja\n")
+
+                def check():
+                    return run_cmd([sys.executable, freshness_guard, "--root", root,
+                                    "--build", build])
+
+                write_cache(root)
+                total_tests += 1
+                build_rc, build_out, build_err = run_cmd(["ninja", "-C", build])
+                if build_rc != 0:
+                    msg = (f"❌ [FIXTURE] cannot produce a ninja log for the freshness fixture:\n"
+                           f"{build_out}\n{build_err}")
+                    print(msg)
+                    failures.append(msg)
+                else:
+                    rc, out, err = check()
+                    if rc == 0:
+                        print("  ✅ [PASS] check_build_freshness.py (build with no pending work accepted)")
+                        passed_tests += 1
+                    else:
+                        msg = f"❌ [FAIL] check_build_freshness.py rejected a current build:\n{out}\n{err}"
+                        print(msg)
+                        failures.append(msg)
+
+                total_tests += 1
+                write_cache(other_root)
+                rc_root, out_root, err_root = check()
+                if rc_root != 0 and "build artifacts are stale for the current tree" in (out_root + err_root):
+                    print("  ✅ [PASS] check_build_freshness.py (build from another tree rejected)")
+                    passed_tests += 1
+                else:
+                    msg = ("❌ [REFUTATION_FAIL] check_build_freshness.py accepted a build configured "
+                           f"for another tree:\n{out_root}\n{err_root}")
+                    print(msg)
+                    failures.append(msg)
+
+                total_tests += 1
+                write_cache(root)
+                os.utime(source, (4102444800, 4102444800))
+                rc_bad, out_bad, err_bad = check()
+                if rc_bad != 0 and "build artifacts are stale for the current tree" in (out_bad + err_bad):
+                    print("  ✅ [PASS] check_build_freshness.py (pending work rejected)")
+                    passed_tests += 1
+                else:
+                    msg = ("❌ [REFUTATION_FAIL] check_build_freshness.py accepted a build with "
+                           f"pending work:\n{out_bad}\n{err_bad}")
+                    print(msg)
+                    failures.append(msg)
+
+        print("\n" + "=" * 80)
+        print("🧱 [ARCH_BUILD_LINK] Testing the arch runner's stray-build guard")
+        print("=" * 80)
+        total_tests += 1
+        rc, out, err = run_cmd([os.path.join(SCRIPTS_DIR, "run_arch_gates.sh"), "--selftest"])
+        if rc == 0 and "stray build dir and symlink rejected" in (out + err):
+            print("  ✅ [PASS] run_arch_gates.sh (clean tree linked; stray build dir/symlink rejected)")
+            passed_tests += 1
+        else:
+            msg = ("❌ [REFUTATION_FAIL] run_arch_gates.sh stray-build selftest failed:\n"
                    f"{out}{err}")
             print(msg)
             failures.append(msg)
 
-    with tempfile.TemporaryDirectory(prefix="formal-out-") as tmp:
-        build_before = os.path.exists(os.path.join(REPO_ROOT, "build"))
-        total_tests += 1
-        rc, out, err = run_cmd(
-            [os.path.join(SCRIPTS_DIR, "check_formal.sh"), "--owner", "__guard_selftest__"],
-            env=dict(os.environ, FORMAL_OUT_DIR=tmp),
-        )
-        combined = out + err
-        build_after = os.path.exists(os.path.join(REPO_ROOT, "build"))
-        if (rc != 0 and "no manifest rows" in combined
-                and "FORMAL_OUT_DIR is required" not in combined
-                and build_after == build_before):
-            print("  ✅ [PASS] check_formal.sh accepts an explicit FORMAL_OUT_DIR "
-                  "and does not create a repo build dir")
-            passed_tests += 1
-        else:
-            msg = ("❌ [REFUTATION_FAIL] check_formal.sh did not accept an explicit "
-                   f"FORMAL_OUT_DIR or touched the repo build dir:\n{combined}")
-            print(msg)
-            failures.append(msg)
-
-    print("=" * 80)
-    print(f"📊 Refutation Test Results: {passed_tests}/{total_tests} passed (100% sensitivity)")
-    print("=" * 80)
-
-    # ---- Injection regression: replay issue #410's eight probes --------------
-    print("\n" + "=" * 80)
-    print("🎯 [INJECTION_REGRESSION] Replaying the 8 probes from issue #410")
-    print("=" * 80)
-    caught_count = 0
-    gap_count = 0
-    for probe_id, desc, guard, fixture, expected, issue in INJECTION_MATRIX:
-        script = os.path.join(SCRIPTS_DIR, guard)
-        target = os.path.join(FIXTURES_DIR, "injection", fixture)
-        rc, out, err = run_cmd([sys.executable, script, "--root", target])
-        caught = rc != 0
-        if expected == "caught":
-            if caught:
-                print(f"  ✅ [CAUGHT]  {probe_id}  {desc}  -> {guard}")
-                caught_count += 1
+        print("\n" + "=" * 80)
+        print("🔐 [FORMAL_OUT_DIR] Testing the required formal output directory")
+        print("=" * 80)
+        no_env = {key: value for key, value in os.environ.items() if key != "FORMAL_OUT_DIR"}
+        for script_name, extra in (
+            ("check_formal.sh", ["--owner", "__guard_selftest__"]),
+            ("check_formal_negative.sh", []),
+        ):
+            total_tests += 1
+            rc, out, err = run_cmd(
+                [os.path.join(SCRIPTS_DIR, script_name), *extra], env=no_env)
+            if rc != 0 and "FORMAL_OUT_DIR is required" in (out + err):
+                print(f"  ✅ [PASS] {script_name} rejects a missing FORMAL_OUT_DIR")
+                passed_tests += 1
             else:
-                msg = (f"❌ [REGRESSION] {probe_id} {desc}: {guard} exited 0 on an injected "
-                       f"violation. A guard that cannot catch its own regression probe is decorative.")
+                msg = (f"❌ [REFUTATION_FAIL] {script_name} ran without FORMAL_OUT_DIR:\n"
+                       f"{out}{err}")
                 print(msg)
                 failures.append(msg)
-        else:
-            if caught:
-                msg = (f"❌ [GAP_CLOSED] {probe_id} {desc}: {guard} now catches it. Promote this "
-                       f"entry from 'gap' to 'caught' and drop the {issue} reference.")
+
+        with tempfile.TemporaryDirectory(prefix="formal-out-") as tmp:
+            build_before = os.path.exists(os.path.join(REPO_ROOT, "build"))
+            total_tests += 1
+            rc, out, err = run_cmd(
+                [os.path.join(SCRIPTS_DIR, "check_formal.sh"), "--owner", "__guard_selftest__"],
+                env=dict(os.environ, FORMAL_OUT_DIR=tmp),
+            )
+            combined = out + err
+            build_after = os.path.exists(os.path.join(REPO_ROOT, "build"))
+            if (rc != 0 and "no manifest rows" in combined
+                    and "FORMAL_OUT_DIR is required" not in combined
+                    and build_after == build_before):
+                print("  ✅ [PASS] check_formal.sh accepts an explicit FORMAL_OUT_DIR "
+                      "and does not create a repo build dir")
+                passed_tests += 1
+            else:
+                msg = ("❌ [REFUTATION_FAIL] check_formal.sh did not accept an explicit "
+                       f"FORMAL_OUT_DIR or touched the repo build dir:\n{combined}")
                 print(msg)
                 failures.append(msg)
-            else:
-                print(f"  ⚪ [GAP]     {probe_id}  {desc}  -> {guard}  ({issue}, tracked)")
-                gap_count += 1
-    print(f"📊 Injection coverage: {caught_count} caught / {gap_count} known gap(s) "
-          f"of {len(INJECTION_MATRIX)} probes")
 
-    if failures:
-        return 1
+        print("=" * 80)
+        print(f"📊 Refutation Test Results: {passed_tests}/{total_tests} passed (100% sensitivity)")
+        print("=" * 80)
+
+        # ---- Injection regression: replay issue #410's eight probes --------------
+        print("\n" + "=" * 80)
+        print("🎯 [INJECTION_REGRESSION] Replaying the 8 probes from issue #410")
+        print("=" * 80)
+        caught_count = 0
+        gap_count = 0
+        for probe_id, desc, guard, fixture, expected, issue in INJECTION_MATRIX:
+            script = os.path.join(SCRIPTS_DIR, guard)
+            target = os.path.join(FIXTURES_DIR, "injection", fixture)
+            rc, out, err = run_cmd([sys.executable, script, "--root", target])
+            caught = rc != 0
+            if expected == "caught":
+                if caught:
+                    print(f"  ✅ [CAUGHT]  {probe_id}  {desc}  -> {guard}")
+                    caught_count += 1
+                else:
+                    msg = (f"❌ [REGRESSION] {probe_id} {desc}: {guard} exited 0 on an injected "
+                           f"violation. A guard that cannot catch its own regression probe is decorative.")
+                    print(msg)
+                    failures.append(msg)
+            else:
+                if caught:
+                    msg = (f"❌ [GAP_CLOSED] {probe_id} {desc}: {guard} now catches it. Promote this "
+                           f"entry from 'gap' to 'caught' and drop the {issue} reference.")
+                    print(msg)
+                    failures.append(msg)
+                else:
+                    print(f"  ⚪ [GAP]     {probe_id}  {desc}  -> {guard}  ({issue}, tracked)")
+                    gap_count += 1
+        print(f"📊 Injection coverage: {caught_count} caught / {gap_count} known gap(s) "
+              f"of {len(INJECTION_MATRIX)} probes")
+
+        if failures:
+            return 1
 
     # Also run live check on actual codebase
     print("\n🔍 Running live architecture guards on active repository...")
