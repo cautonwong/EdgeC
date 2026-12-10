@@ -236,6 +236,7 @@ def run_manifest(args):
         return 2
 
     entries = parse_manifest(MANIFEST)
+    changed_file_list = os.environ.get("EDGEC_MUTATION_CHANGED_FILES", "").strip()
     if args.only:
         wanted = [name.strip() for name in args.only.split(",") if name.strip()]
         known = {entry.name for entry in entries}
@@ -244,6 +245,15 @@ def run_manifest(args):
             print(f"❌ unknown guard name(s): {', '.join(unknown)}")
             return 2
         entries = [entry for entry in entries if entry.name in wanted]
+    elif changed_file_list and os.path.isfile(changed_file_list):
+        with open(changed_file_list, encoding="utf-8") as handle:
+            changed = {line.strip() for line in handle if line.strip()}
+        full_triggers = {"ci/mutation_guards.tsv"}
+        if not (changed & full_triggers):
+            entries = [entry for entry in entries if entry.file in changed]
+            if not entries:
+                print("✅ [MUTATION_GUARDS] 0 guards matched changed files (incremental PR mode)")
+                return 0
 
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _raise_interrupt)

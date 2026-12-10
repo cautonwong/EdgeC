@@ -99,7 +99,7 @@ fi
 JAVA_BIN=""
 TLA_JAR=""
 TLA_READY=0
-if [ "$has_tla" -eq 1 ]; then
+if [ "$has_tla" -eq 1 ] && { [ "$STRICT" -eq 1 ] || [ "${FORMAL_SKIP_TLC:-0}" != "1" ]; }; then
     JAVA_BIN="$(formal_resolve_java)"
     TLA_JAR="$(formal_resolve_tla_jar)"
     if [ -z "$JAVA_BIN" ] || [ -z "$TLA_JAR" ] || [ ! -f "$TLA_JAR" ]; then

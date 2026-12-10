@@ -6,6 +6,21 @@ on:
     tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
+    types: [ opened, synchronize, reopened, labeled ]
+  schedule:
+    # Daily Nightly full verification at 19:00 UTC (03:00 CST)
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    inputs:
+      full_suite:
+        description: 'Run full matrix + acceptance + formal + mutation suite'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write
@@ -13,28 +28,90 @@ permissions:
   pull-requests: write
   issues: write
 
-# The complete non-WSL real-Linux window (coverage + ASan + strict UBSan +
-# TSan + privileged launcher + arch/formal/guard gates) runs as one command:
+# Tiered CI policy:
+#   L1 (routine PR, <= 3 min): x86_64 ccache build + parallel ctest + coverage +
+#       Go tests + static arch gates + changed-file mutation guards + AI gate
+#       (+ path-triggered WebUI / Formal when relevant files change).
+#   L2 (push to main / PR label `ci:full` / tags): full 6-target matrix +
+#       fanalyzer + fuzz + perf + privileged E2E + acceptance + formal + WebUI.
+#   L3 (Nightly schedule / workflow_dispatch): full L2 suite + auto issue alert.
+#
+# Local full real-Linux verification command:
 #   ./ci/scripts/run_real_linux_verification.sh
 
 jobs:
   # ==========================================
-  # Job 1: Build & Unit Test (Matrix with ASan/TSan)
+  # Job 0: Tiered CI Planner (~5s, no checkout)
+  # ==========================================
+  ci-plan:
+    name: CI Tier Planner
+    runs-on: ubuntu-22.04
+    outputs:
+      is_full: ${{ steps.plan.outputs.is_full }}
+      run_webui: ${{ steps.plan.outputs.run_webui }}
+      run_formal: ${{ steps.plan.outputs.run_formal }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Compute CI tier and matrix
+        id: plan
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const event = context.eventName;
+            const pr = context.payload.pull_request;
+            const labels = pr ? (pr.labels || []).map(l => l.name) : [];
+            const dispatchFull = context.payload.inputs?.full_suite !== 'false' && context.payload.inputs?.full_suite !== false;
+            const isFull = event !== 'pull_request'
+              ? (event === 'workflow_dispatch' ? dispatchFull : true)
+              : labels.includes('ci:full');
+
+            let runWebui = isFull;
+            let runFormal = isFull;
+
+            if (!isFull && pr) {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                per_page: 100,
+              });
+              const names = files.map(f => f.filename);
+              runWebui = names.some(n =>
+                /^(web\/|go\/cmd\/edge-webd\/|go\/internal\/web\/|acceptance\/run_webui)/.test(n)
+              );
+              runFormal = names.some(n =>
+                /^(formal\/|ci\/scripts\/check_formal)/.test(n)
+              );
+              core.info(`PR #${pr.number}: ${names.length} changed files -> is_full=${isFull}, run_webui=${runWebui}, run_formal=${runFormal}`);
+            } else {
+              core.info(`Event=${event} -> full suite enabled`);
+            }
+
+            const fullMatrix = [
+              { target: 'x86_64', cc: 'gcc', cxx: 'g++', cmake_args: '-DCOVERAGE=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON', run_tests: true },
+              { target: 'x86_64_asan', cc: 'gcc', cxx: 'g++', cmake_args: '-DENABLE_ASAN=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON', run_tests: true },
+              { target: 'x86_64_tsan', cc: 'gcc', cxx: 'g++', cmake_args: '-DENABLE_TSAN=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON', run_tests: true },
+              { target: 'x86_64_ubsan', cc: 'gcc', cxx: 'g++', cmake_args: '-DENABLE_UBSAN=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON', run_tests: true },
+              { target: 'x86_64_trimmed', cc: 'gcc', cxx: 'g++', cmake_args: '-DCONF_FILE=${GITHUB_WORKSPACE}/ci/prj_trimmed.conf', run_tests: false },
+              { target: 'arm64', cc: 'aarch64-linux-gnu-gcc', cxx: 'aarch64-linux-gnu-g++', cmake_args: '-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake', run_tests: false },
+            ];
+            const matrix = isFull ? fullMatrix : [fullMatrix[0]];
+
+            core.setOutput('is_full', String(isFull));
+            core.setOutput('run_webui', String(runWebui));
+            core.setOutput('run_formal', String(runFormal));
+            core.setOutput('matrix', JSON.stringify({ config: matrix }));
+
+  # ==========================================
+  # Job 1: Build & Unit Test (Tiered Matrix)
   # ==========================================
   build-and-test:
     name: Build & Test (${{ matrix.config.target }})
+    needs: [ci-plan]
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
-      matrix:
-        config:
-          - { target: x86_64, cc: gcc, cxx: g++, cmake_args: "-DCOVERAGE=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON", run_tests: true }
-          - { target: x86_64_asan, cc: gcc, cxx: g++, cmake_args: "-DENABLE_ASAN=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON", run_tests: true }
-          - { target: x86_64_tsan, cc: gcc, cxx: g++, cmake_args: "-DENABLE_TSAN=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON", run_tests: true }
-          - { target: x86_64_ubsan, cc: gcc, cxx: g++, cmake_args: "-DENABLE_UBSAN=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON", run_tests: true }
-          # #416: optional distributed backends compiled out must still link.
-          - { target: x86_64_trimmed, cc: gcc, cxx: g++, cmake_args: "-DCONF_FILE=${GITHUB_WORKSPACE}/ci/prj_trimmed.conf", run_tests: false }
-          - { target: arm64, cc: aarch64-linux-gnu-gcc, cxx: aarch64-linux-gnu-g++, cmake_args: "-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake", run_tests: false }
+      matrix: ${{ fromJson(needs.ci-plan.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v7
@@ -42,18 +119,27 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Setup Go Environment
+      - name: Setup Go Environment (full tier)
+        if: needs.ci-plan.outputs.is_full == 'true'
         uses: actions/setup-go@v7
         with:
           go-version: '1.25'
           cache: true
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ matrix.config.target }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ matrix.config.target }}-
 
       - name: Install System Dependencies
         run: |
           sudo apt-get update
           # mosquitto：test_mqtt_subscribe 要真跑 MQTT 集成。没有它这条用例只能跳过，
           # 而跳过等于永远没人验（cmocka 的 group setup 返回非 0 还会被判成失败）。
-          sudo apt-get install -y cmake ninja-build clang-tidy lcov valgrind libssl-dev mosquitto
+          sudo apt-get install -y --no-install-recommends ccache cmake ninja-build lcov libssl-dev mosquitto
           if [ "${{ matrix.config.target }}" == "arm64" ]; then
             sudo dpkg --add-architecture arm64
             echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports/ jammy main restricted universe multiverse" | sudo tee /etc/apt/sources.list.d/arm64.list
@@ -64,10 +150,8 @@ jobs:
               sudo sed -i 's/^Architectures:.*/Architectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources || true
             fi
             sudo apt-get update
-            sudo apt-get install -y libssl-dev:arm64 gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+            sudo apt-get install -y --no-install-recommends libssl-dev:arm64 gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
           fi
-
-
 
       - name: Verify HEAD Tree Completeness
         run: |
@@ -77,19 +161,28 @@ jobs:
 
       - name: Configure & Build
         shell: bash
+        env:
+          CCACHE_MAXSIZE: 1G
+          CCACHE_SLOPPINESS: time_macros
         run: |
           # pipefail keeps a failed compile from being masked by tee.
           set -o pipefail
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          mkdir -p "$CCACHE_DIR"
+          ccache -z || true
           mkdir build && cd build
-          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ${{ matrix.config.cmake_args }}
+          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            ${{ matrix.config.cmake_args }}
           cmake --build . -j$(nproc) 2>&1 | tee build.log
+          ccache -s || true
 
       - name: Check Build Warnings (x86_64 only)
         if: matrix.config.target == 'x86_64'
         run: python3 ci/scripts/check_build_warnings.py --log build/build.log --root .
 
-      - name: GCC Static Analyzer (x86_64 only)
-        if: matrix.config.target == 'x86_64'
+      - name: GCC Static Analyzer (x86_64 full tier)
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         run: python3 ci/scripts/run_fanalyzer.py --build-dir build --jobs 4
 
       - name: Relax ASLR entropy for TSAN (x86_64_tsan only)
@@ -105,7 +198,11 @@ jobs:
         if: matrix.config.run_tests
         run: |
           export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
-          cd build && ctest --output-on-failure -E '^app_platform_e2e$'
+          if [ "${{ needs.ci-plan.outputs.is_full }}" == "true" ]; then
+            cd build && ctest --output-on-failure -j$(nproc) -E '^app_platform_e2e$'
+          else
+            cd build && ctest --output-on-failure -j$(nproc) -E '^(app_platform_e2e|test_ci_architecture_guards)$'
+          fi
 
       - name: Non-root Notify Smoke (x86_64 only)
         if: matrix.config.target == 'x86_64'
@@ -113,8 +210,8 @@ jobs:
           export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
           python3 ci/scripts/smoke_nonroot_notify.py --build build
 
-      - name: Fuzz Corpus Regression (60s budget, x86_64 only)
-        if: matrix.config.target == 'x86_64'
+      - name: Fuzz Corpus Regression (60s budget, x86_64 full tier)
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -135,8 +232,8 @@ jobs:
             .local/linux-x86_64/lib/libuv.a -lm --coverage
           python3 tools/migration/parity/run_parity.py selftest
 
-      - name: Run Performance Gates (x86_64 only)
-        if: matrix.config.target == 'x86_64'
+      - name: Run Performance Gates (x86_64 full tier)
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         run: |
           # Wall-clock budgets run in their own step, with thresholds calibrated
           # for shared runners (4x the local default). The default suite prints
@@ -146,14 +243,13 @@ jobs:
           EDGE_PERF_GATE=1 EDGE_PERF_P99_MS=20 EDGE_PERF_AVG_US=20 \
             ctest -R '^(test_dcu_scale_benchmark|test_dds_shm_zerocopy_perf)$' --output-on-failure
 
-      - name: Run Privileged E2E (x86_64 only)
-        if: matrix.config.run_tests
+      - name: Run Privileged E2E (x86_64 full tier)
+        if: matrix.config.run_tests && needs.ci-plan.outputs.is_full == 'true'
         run: |
           export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
           cd build
           sudo -E env PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
             ctest -R '^(app_platform_e2e|test_edge_launcher)$' --output-on-failure
-
 
       - name: Generate Code Coverage (x86_64 only)
         if: matrix.config.target == 'x86_64'
@@ -165,39 +261,39 @@ jobs:
           python3 "${{ github.workspace }}/ci/scripts/check_coverage.py" \
             --info coverage_clean.info --root "${{ github.workspace }}"
 
-      - name: Run Go Unit Tests (x86_64 only)
-        if: matrix.config.target == 'x86_64'
+      - name: Run Go Unit Tests (x86_64 full tier)
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         run: |
           cd go && go test ./...
 
       # 门禁即结论:红了就是不合格,不再静音。
       # 曾经的 continue-on-error 已随 DCU/iEMS 转绿删除(PR #448)。
-      - name: Run Acceptance (test-platform)
-        if: matrix.config.target == 'x86_64'
+      - name: Run Acceptance (test-platform, full tier)
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         timeout-minutes: 30
         run: |
           TP="${RUNNER_TEMP}/test-platform"
           SHA="$(sed -n 's/^\([0-9a-f]\{7,40\}\)$/\1/p' acceptance/testplatform.sha | head -1)"
           git clone --quiet "https://x-access-token:${{ github.token }}@github.com/cautonwong/test-platform.git" "$TP"
           git -C "$TP" checkout --quiet "$SHA"
-          # 平台按源码布局跑：run.sh 自己会把 $TP/src 放进 PYTHONPATH，
-          # 所以**不需要** pip install 平台本身（它的后端也不支持可编辑安装）。
-          # 只补它声明为运行时依赖的两个包，再把平台路径交给 run.sh——
-          # 之前缺的就是 TESTPLATFORM，run.sh 找不到平台直接返回 4（平台错误）。
-          # 北向用例要用 paho-mqtt（平台的可选依赖组 mqtt）。只装 pytest/pyyaml 的话，
-          # iems_acceptance 的北向 3 条会因缺依赖失败，整轮判"未完成"。
           python3 -m pip install --quiet "pytest>=8.0" "pyyaml>=6.0" "paho-mqtt>=1.6"
           TESTPLATFORM="$TP" ./acceptance/run.sh
 
-      # 门禁红了必须能回答"哪个产品、哪条用例、证据在哪":报告与证据都在
-      # reports/acceptance,不传上去就只能翻原始日志。
       - name: Upload Acceptance Reports
-        if: always() && matrix.config.target == 'x86_64'
+        if: always() && matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: acceptance-reports
           path: reports/acceptance
           if-no-files-found: warn
+
+      - name: Prepare Incremental Mutation Filter (PR fast tier)
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full != 'true'
+        run: |
+          git diff --name-only origin/${{ github.base_ref || 'main' }}...HEAD > "${RUNNER_TEMP}/pr_changed_files.txt" || true
+          echo "EDGEC_MUTATION_CHANGED_FILES=${RUNNER_TEMP}/pr_changed_files.txt" >> "$GITHUB_ENV"
+          echo "EDGEC_GUARD_CHANGED_FILES=${RUNNER_TEMP}/pr_changed_files.txt" >> "$GITHUB_ENV"
+          echo "FORMAL_SKIP_TLC=1" >> "$GITHUB_ENV"
 
       - name: Run Architecture & Anti-Entropy Gates (x86_64 only)
         if: matrix.config.target == 'x86_64'
@@ -254,12 +350,12 @@ jobs:
           fi
 
       - name: Generate Packages
-        if: matrix.config.target != 'x86_64_asan'
+        if: matrix.config.target != 'x86_64_asan' && needs.ci-plan.outputs.is_full == 'true'
         run: |
           cd build && cpack -G TGZ && cpack -G DEB
 
       - name: Upload Artifacts
-        if: matrix.config.target != 'x86_64_asan'
+        if: matrix.config.target != 'x86_64_asan' && needs.ci-plan.outputs.is_full == 'true'
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -271,12 +367,33 @@ jobs:
             build/sbom/
 
   # ==========================================
-  # Job: Formal Verification (CBMC 5.12 + TLC, PR and push)
+  # Job 1.5: Go Unit Tests (parallel on fast PR)
+  # ==========================================
+  go-tests:
+    name: Go Unit Tests
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.is_full != 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Go Environment
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.25'
+          cache: true
+          cache-dependency-path: go/go.sum
+      - name: Run Go Unit Tests
+        run: cd go && go test ./...
+
+  # ==========================================
+  # Job 2: Formal Verification (Path-triggered on PR; always on full/nightly)
   # ==========================================
   formal:
     name: Formal Verification (CBMC 5.12 + TLC 2026.11.15.002146)
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.run_formal == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v7
@@ -323,15 +440,12 @@ jobs:
           if-no-files-found: warn
 
   # ==========================================
-  # Job 2.5: WebUI Platform Acceptance (test-platform tests_web)
-  #
-  # 平台侧判据（授权语义：权限/能力/许可/CSRF/配置事务状态机）。
-  # 浏览器呈现由同一条 run_webui.sh 里的 real_stack.spec.ts 覆盖（iems/dcu
-  # 两个真实产品实例），不再另起 mock-server 的 frontend-e2e 作业。
-  # 之前这套用例合进了平台仓库但 CI 里没人跑 —— 等于没有结论。
+  # Job 2.5: WebUI Platform Acceptance (Path-triggered on PR; always on full/nightly)
   # ==========================================
   webui-acceptance:
     name: WebUI Acceptance (real edge-webd + real products)
+    needs: [ci-plan]
+    if: needs.ci-plan.outputs.run_webui == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -358,10 +472,18 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-webui-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-webui-
+
       - name: Install System Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build libssl-dev
+          sudo apt-get install -y --no-install-recommends ccache cmake ninja-build libssl-dev
           python3 -m pip install --quiet "pyyaml>=6.0"
 
       - name: Install web deps, build WebUI and Playwright browsers
@@ -381,13 +503,16 @@ jobs:
           echo "平台版本: $(git -C "$TP" rev-parse --short HEAD)（锁定 ${SHA:0:8}）"
 
       - name: Build real product binaries
+        env:
+          CCACHE_MAXSIZE: 1G
         run: |
+          export CCACHE_DIR="$HOME/.cache/ccache"
+          mkdir -p "$CCACHE_DIR"
           mkdir build && cd build
-          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Release
+          cmake .. -GNinja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build . --target iems dcu appctl -j"$(nproc)"
 
-      # 红了必须能回答"哪条用例、为什么"：失败行同时变成 GitHub annotation
-      # （check-run annotations 走 API 可读，日志走 blob 存储不一定取得到）。
       - name: Run WebUI acceptance
         run: |
           set +e
@@ -430,7 +555,7 @@ jobs:
       - name: Setup System Linters & Python
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-tidy cppcheck python3-pip
+          sudo apt-get install -y --no-install-recommends clang-tidy cppcheck python3-pip
           pip3 install mcp
           sudo ln -sf $(pwd)/scripts/ci/code_review_graph.py /usr/local/bin/code-review-graph
 
@@ -499,16 +624,63 @@ jobs:
           '
 
   # ==========================================
-  # Job 4: Docker Build & Push
+  # Job 4: Nightly Failure Alert (schedule only)
+  # ==========================================
+  nightly-alert:
+    name: Nightly Failure Alert
+    needs: [build-and-test, webui-acceptance, formal]
+    if: github.event_name == 'schedule' && failure()
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Open or update Nightly failure issue
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const title = 'Nightly CI Full Verification Failed';
+            const body = [
+              `Nightly full CI run failed on commit \`${context.sha.slice(0, 7)}\`.`,
+              '',
+              `- **Run**: ${runUrl}`,
+              `- **Build & Test**: \`${{ needs.build-and-test.result }}\``,
+              `- **WebUI Acceptance**: \`${{ needs.webui-acceptance.result }}\``,
+              `- **Formal Verification**: \`${{ needs.formal.result }}\``,
+            ].join('\n');
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'ci-nightly-red',
+              per_page: 5,
+            });
+            if (issues.length > 0) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issues[0].number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['ci-nightly-red'],
+              });
+            }
+
+  # ==========================================
+  # Job 5: Docker Build & Push
   # ==========================================
   docker-publish:
     name: Build & Push Docker Image
     needs: [build-and-test, webui-acceptance, formal]
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 
@@ -545,7 +717,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   # ==========================================
-  # Job 4: GitHub Release
+  # Job 6: GitHub Release
   # ==========================================
   release:
     name: Create Release
