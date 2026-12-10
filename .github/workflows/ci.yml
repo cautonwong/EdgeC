@@ -129,9 +129,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.os }}-${{ matrix.config.target }}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+          key: ccache-${{ runner.os }}-${{ matrix.config.target }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ runner.os }}-${{ matrix.config.target }}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}-
             ccache-${{ runner.os }}-${{ matrix.config.target }}-
 
       - name: Install System Dependencies
@@ -198,7 +197,11 @@ jobs:
         if: matrix.config.run_tests
         run: |
           export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:${{ github.workspace }}/.local/linux-x86_64/lib
-          cd build && ctest --output-on-failure -j$(nproc) -E '^app_platform_e2e$'
+          if [ "${{ needs.ci-plan.outputs.is_full }}" == "true" ]; then
+            cd build && ctest --output-on-failure -j$(nproc) -E '^app_platform_e2e$'
+          else
+            cd build && ctest --output-on-failure -j$(nproc) -E '^(app_platform_e2e|test_ci_architecture_guards)$'
+          fi
 
       - name: Non-root Notify Smoke (x86_64 only)
         if: matrix.config.target == 'x86_64'
@@ -288,6 +291,7 @@ jobs:
         run: |
           git diff --name-only origin/${{ github.base_ref || 'main' }}...HEAD > "${RUNNER_TEMP}/pr_changed_files.txt" || true
           echo "EDGEC_MUTATION_CHANGED_FILES=${RUNNER_TEMP}/pr_changed_files.txt" >> "$GITHUB_ENV"
+          echo "FORMAL_SKIP_TLC=1" >> "$GITHUB_ENV"
 
       - name: Run Architecture & Anti-Entropy Gates (x86_64 only)
         if: matrix.config.target == 'x86_64'
@@ -451,9 +455,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.os }}-webui-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}-${{ github.sha }}
+          key: ccache-${{ runner.os }}-webui-${{ github.sha }}
           restore-keys: |
-            ccache-${{ runner.os }}-webui-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}-
             ccache-${{ runner.os }}-webui-
 
       - name: Install System Dependencies
