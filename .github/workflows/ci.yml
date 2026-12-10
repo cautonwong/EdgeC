@@ -37,7 +37,7 @@ jobs:
           - { target: arm64, cc: aarch64-linux-gnu-gcc, cxx: aarch64-linux-gnu-g++, cmake_args: "-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake", run_tests: false }
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
@@ -45,7 +45,7 @@ jobs:
       - name: Setup Go Environment
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24'
+          go-version: '1.25'
           cache: true
 
       - name: Install System Dependencies
@@ -279,7 +279,7 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
@@ -335,15 +335,15 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Setup Go 1.24
+      - name: Setup Go 1.25
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24'
+          go-version: '1.25'
           cache-dependency-path: go/go.sum
 
       - name: Setup Node.js 20
@@ -422,7 +422,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
@@ -507,7 +507,7 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4

@@ -132,12 +132,8 @@ def _connect_iec104_takeover(timeout: float = 10.0):
 
 
 def _wait_product_line(evidence, needle: str, timeout: float = 3.0) -> bool:
-    """产品输出由任务执行器落到证据目录的 product.out / product.err。
-
-    zlog 的默认配置写 stdout，但 acceptance 的产品壳未注入 EDGEC_LOG_CONF 时
-    zlog 会回落到 stderr；只读 product.out 会把真实告警判成“没打日志”。
-    """
-    paths = [evidence.directory / "product.out", evidence.directory / "product.err"]
+    """产品 stdout/stderr 由任务执行器落到证据目录的 product.out 与 product.err。"""
+    paths = (evidence.directory / "product.out", evidence.directory / "product.err")
     deadline = time.time() + timeout
     while time.time() < deadline:
         for path in paths:
@@ -237,25 +233,35 @@ def test_iec104_northbound_end_to_end(evidence_session):
             f"STOPDT 后 STARTDT ACT 的应答是 {frame.raw.hex()},期望 {STARTDT_CON.hex()}"
         )
 
-        # ---- 1c. 多客户端：第二路接入独立 APCI 会话，第一路不受影响 ----
-        second = _connect_iec104()
+        # ---- 1c. 并发会话上限(4 路隔离 APCI)：占满 4 路后第 5 路被拒，第一路仍答 TESTFR ----
+        extras = []
+        overflow = None
         try:
-            second.send_u(STARTDT_ACT)
-            second_frame = second.recv_frame(timeout=5.0)
-            assert second_frame.kind == "U" and second_frame.raw == STARTDT_CON, (
-                f"第二路 STARTDT ACT 的应答是 {second_frame.raw.hex()},"
-                f"期望 {STARTDT_CON.hex()} —— 多客户端模式必须为第二路建立独立会话"
+            for _ in range(3):
+                c = _connect_iec104()
+                extras.append(c)
+                c.send_u(TESTFR_ACT)
+                f = c.recv_frame(timeout=5.0)
+                assert f.kind == "U" and f.raw == TESTFR_CON, (
+                    f"并发会话槽位应独立可用，TESTFR 应答异常: {f.raw.hex()}"
+                )
+            overflow = _connect_iec104()
+            assert overflow.wait_peer_close(timeout=5.0), (
+                "第 5 路客户端没有被对端关闭 —— 超出 4 路隔离会话上限后必须拒绝新连接"
             )
-            assert _wait_product_line(evidence_session, "client attached to isolated session"), (
-                "第二路接入时产品没有记录独立会话(product.out/err 里找不到 "
-                "'client attached to isolated session')"
+            assert _wait_product_line(evidence_session, "APCI sessions busy; client rejected"), (
+                "超限客户端被拒时产品没有打 WARN(product.out/product.err 里找不到 "
+                "'APCI sessions busy; client rejected')"
             )
         finally:
-            second.close()
+            if overflow is not None:
+                overflow.close()
+            for c in extras:
+                c.close()
         client.send_u(TESTFR_ACT)
         frame = client.recv_frame(timeout=5.0)
         assert frame.kind == "U" and frame.raw == TESTFR_CON, (
-            f"第二路接入后第一路 TESTFR 失效: {frame.raw.hex()}"
+            f"超限客户端被拒后第一路 TESTFR 失效: {frame.raw.hex()}"
         )
 
         # ---- 2. 总召 QOI=20：ACT_CON → 数据 → ACT_TERM ----

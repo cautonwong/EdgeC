@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#define LAUNCHER_ENV_MAX 64
+#define LAUNCHER_ENV_MAX 512
 #define LAUNCHER_ENV_KEY_MAX 64
 #define LAUNCHER_ENV_VALUE_MAX 256
 

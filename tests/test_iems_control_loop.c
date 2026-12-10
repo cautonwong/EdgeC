@@ -122,15 +122,10 @@ static void test_gate_defaults_and_health(void **state) {
     assert_false(iems_control_loop_gate_open(f.node, true));
     fire->is_pcs_emergency_stop = false;
 
-    /* Drive the production watchdog path: a 1 us budget trips on the first
-     * dispatch cycle, and the gate must close. */
-    assert_int_equal(iems_node_set_watchdog_budget(f.node, 1), 0);
-    for (int i = 0; i < 64; i++) {
-        (void)iems_node_dispatch_power(f.node, 0.0, NULL);
-        iems_loop_watchdog_stats_t wd;
-        assert_int_equal(iems_node_get_watchdog_stats(f.node, &wd), 0);
-        if (wd.watchdog_degraded) break;
-    }
+    /* Drive the production watchdog path: a 0 us budget trips deterministically
+     * on the first dispatch cycle regardless of host speed, and the gate must close. */
+    assert_int_equal(iems_node_set_watchdog_budget(f.node, 0), 0);
+    (void)iems_node_dispatch_power(f.node, 0.0, NULL);
     iems_loop_watchdog_stats_t wd;
     assert_int_equal(iems_node_get_watchdog_stats(f.node, &wd), 0);
     assert_true(wd.watchdog_degraded);

@@ -24,8 +24,10 @@ const datahub_ops_t *datahub_get_backend(datahub_backend_type_t type) {
 
 static void _legacy_async_cb(uv_async_t *handle) {
     datahub_t *hub = (datahub_t *)handle->data;
-    if (hub && hub->legacy_cb) {
-        hub->legacy_cb(hub, hub->legacy_user_data);
+    datahub_on_data_cb cb = hub ? atomic_load_explicit(&hub->legacy_cb, memory_order_acquire) : NULL;
+    if (cb) {
+        void *user_data = atomic_load_explicit(&hub->legacy_user_data, memory_order_relaxed);
+        cb(hub, user_data);
     }
 }
 
@@ -187,7 +189,7 @@ int datahub_publish(datahub_t *hub, const pipe_msg_t *msg) {
 
     _dispatch_subscribers(hub, msg);
 
-    if (hub->legacy_cb) {
+    if (atomic_load_explicit(&hub->legacy_cb, memory_order_acquire)) {
         uv_async_send(&hub->legacy_async);
     }
     // Notify registered listeners (e.g. StreamEngine compute thread)
@@ -203,8 +205,8 @@ void datahub_subscribe(datahub_t *hub, datahub_on_data_cb cb, void *user_data) {
     if (hub->ops && hub->ops->subscribe) {
         hub->ops->subscribe(hub, cb, user_data);
     } else {
-        hub->legacy_cb = cb;
-        hub->legacy_user_data = user_data;
+        atomic_store_explicit(&hub->legacy_user_data, user_data, memory_order_relaxed);
+        atomic_store_explicit(&hub->legacy_cb, cb, memory_order_release);
     }
 }
 
@@ -312,8 +314,8 @@ void datahub_backend_count_drop(datahub_t *hub) { if (hub) atomic_fetch_add(&hub
 
 void datahub_backend_set_legacy(datahub_t *hub, datahub_on_data_cb cb, void *user_data) {
     if (!hub) return;
-    hub->legacy_cb = cb;
-    hub->legacy_user_data = user_data;
+    atomic_store_explicit(&hub->legacy_user_data, user_data, memory_order_relaxed);
+    atomic_store_explicit(&hub->legacy_cb, cb, memory_order_release);
 }
 
 void datahub_backend_get_stats(const datahub_t *hub, datahub_backend_stats_t *stats) {

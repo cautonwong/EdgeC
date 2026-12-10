@@ -9,13 +9,19 @@ import os
 import socket
 import subprocess
 import sys
+from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--port", type=int, required=True)
 parser.add_argument("--product", choices=("ftu", "dtu"), required=True)
 args = parser.parse_args()
 
-build = os.environ.get("EDGEC_BUILD_DIR", "build")
+repo_root = Path(__file__).resolve().parents[2]
+explicit_build = os.environ.get("EDGEC_BUILD_DIR")
+if explicit_build:
+    build = explicit_build if os.path.isabs(explicit_build) else str(repo_root / explicit_build)
+else:
+    build = str(repo_root / "build")
 binary = os.path.join(build, "products", args.product, "bin", f"edge-{args.product}")
 if not os.path.isfile(binary):
     sys.exit(f"missing product binary {binary}")

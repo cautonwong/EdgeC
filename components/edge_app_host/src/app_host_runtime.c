@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -572,7 +573,11 @@ static int ensure_launcher_target(app_host_runtime_t *rt, app_runtime_t *app) {
     const char *src = rt->app_host_path;
     if (access(src, X_OK) != 0) return -1;
     (void)chmod(dir, 0755);
-    if (link(src, target) != 0) {
+    /* Only hardlink when src is already root-owned; otherwise copy so target
+     * takes the current (root) owner required by edgeos-launcher. */
+    struct stat src_st;
+    int can_link = (stat(src, &src_st) == 0 && src_st.st_uid == 0);
+    if (!can_link || link(src, target) != 0) {
         FILE *in = fopen(src, "rb");
         FILE *out = in ? fopen(target, "wb") : NULL;
         if (in && out) {

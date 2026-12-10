@@ -25,9 +25,9 @@ static void _on_connect(uv_stream_t *server, int status) {
     iec104_transport_t *transport = (iec104_transport_t *)server->data;
     if (!transport) return;
 
-    /* The fd is duplicated by the backend; the heap handle only carries the
-     * accepted socket until it is closed by the loop. */
-    uv_tcp_t *client = calloc(1, sizeof(*client));
+    /* uv_close() is asynchronous and keeps the handle on loop->closing_handles
+     * until the next tick, so the temporary accept handle must live on the heap. */
+    uv_tcp_t *client = (uv_tcp_t *)malloc(sizeof(*client));
     if (!client) return;
     uv_tcp_init(server->loop, client);
     if (uv_accept(server, (uv_stream_t *)client) == 0) {

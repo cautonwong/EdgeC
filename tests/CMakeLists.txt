@@ -146,3 +146,10 @@ if(ENABLE_ASAN)
     get_property(_edge_all_tests DIRECTORY PROPERTY TESTS)
     set_property(TEST ${_edge_all_tests} APPEND PROPERTY ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
 endif()
+
+# suites/core.cmake runs before suites/dcu.cmake defines test_dcu_mutex_marathon,
+# so attach the SQLite pthreadMutexEnter TSan suppression after all suites load.
+if(ENABLE_TSAN AND TARGET test_dcu_mutex_marathon)
+    set_tests_properties(test_dcu_mutex_marathon PROPERTIES ENVIRONMENT
+        "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+endif()

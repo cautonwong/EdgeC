@@ -64,11 +64,35 @@ add_dependencies(test_iems_reactive_stub_app ems_reactive_stub_app)
 set_property(TEST test_iems_reactive_stub_app APPEND PROPERTY
     ENVIRONMENT "EDGEC_REACTIVE_STUB_APP=$<TARGET_FILE:ems_reactive_stub_app>")
 
-add_edge_test(test_edge_launcher test_edge_launcher.c)
-target_link_libraries(test_edge_launcher PRIVATE edge_linux_platform OpenSSL::Crypto)
+# Standalone link: test_edge_launcher copies itself as probe/app-host and runs
+# as an unprivileged sandbox UID with LD_LIBRARY_PATH stripped, so avoid pulling
+# in .local/ shared libraries (such as libddsc.so.11) from EDGE_TEST_GROUP.
+add_executable(test_edge_launcher
+    test_edge_launcher.c
+    ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_client.c
+    ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_spec.c)
+target_include_directories(test_edge_launcher PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include)
+target_link_libraries(test_edge_launcher PRIVATE
+    edge_common_interface
+    OpenSSL::Crypto
+    cmocka::cmocka
+    pthread dl rt m)
 add_dependencies(test_edge_launcher edgeos-launcher)
-set_property(TEST test_edge_launcher APPEND PROPERTY
-    ENVIRONMENT "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
+add_test(NAME test_edge_launcher COMMAND test_edge_launcher)
+set_tests_properties(test_edge_launcher PROPERTIES TIMEOUT 180)
+set(_launcher_test_env "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
+if(ENABLE_ASAN)
+    list(APPEND _launcher_test_env "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1")
+endif()
+if(ENABLE_TSAN)
+    list(APPEND _launcher_test_env "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
+endif()
+if(ENABLE_UBSAN)
+    list(APPEND _launcher_test_env "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
+endif()
+set_tests_properties(test_edge_launcher PROPERTIES ENVIRONMENT "${_launcher_test_env}")
+unset(_launcher_test_env)
 
 add_edge_test(test_no_exec_filter test_no_exec_filter.c
               ${CMAKE_SOURCE_DIR}/targets/app-host/no_exec_filter.c)
@@ -780,7 +804,6 @@ add_test(NAME test_iems_energy_strategy COMMAND test_iems_energy_strategy)
 
 
 add_edge_test(test_iems_connectivity test_iems_connectivity.c)
-
 add_edge_test(test_iems_north_iec104 test_iems_iec104_north.c)
 
 
