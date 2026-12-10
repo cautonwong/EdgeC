@@ -19,6 +19,7 @@
 #include "dcu_698_object_model.h"
 #include "dcu_698_var.h"
 #include "dcu_698_appconn.h"
+#include "dcu_app_host_ports.h"
 #include "dcu_north_source.h"
 #include "edge_latest_value_port.h"
 #include "dcu_router.h"
@@ -163,6 +164,61 @@ static void test_var_tag_width_and_appconn_bounds(void** state) {
     }
 }
 
+static void test_dcu_app_host_ports_contract(void** state) {
+    (void)state;
+    dcu_app_host_product_init(NULL);
+    dcu_app_host_ports_init(NULL, NULL);
+
+    dcu_app_host_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.app_id = "demo";
+    app_host_ports_t ports;
+    dcu_app_host_ports_init(&ports, &ctx);
+
+    assert_true(ctx.app_base > 0);
+    assert_true(ctx.tag_count >= 3);
+    assert_non_null(ctx.product.tag_map);
+    assert_non_null(ctx.product.subscribe);
+    assert_non_null(ctx.product.unsubscribe);
+    assert_non_null(ctx.product.publish);
+    assert_non_null(ctx.product.setting_get);
+    assert_non_null(ctx.product.kv_get);
+    assert_non_null(ctx.product.kv_set);
+    assert_non_null(ctx.product.log);
+    assert_non_null(ctx.product.now_ms);
+
+    uint32_t dense = 0;
+    assert_int_equal(ctx.product.tag_map(&ctx, OAD_VOLTAGE, &dense), 0);
+    assert_int_equal(ctx.product.tag_map(&ctx, 0xDEADBEEFu, &dense), -1);
+
+    char reason[32] = {0};
+    int32_t sub_id = 0;
+    assert_int_equal(ctx.product.subscribe(&ctx, OAD_VOLTAGE, NULL, NULL, &sub_id, reason,
+                                           sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "internal");
+    assert_int_equal(ctx.product.unsubscribe(&ctx, 0), -1);
+
+    app_host_sample_t sample = {.kind = APP_HOST_VALUE_FLOAT, .number = 1.0};
+    reason[0] = '\0';
+    assert_int_equal(ctx.product.publish(&ctx, OAD_VOLTAGE, &sample, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "internal");
+
+    char out[32] = {0};
+    assert_int_equal(ctx.product.setting_get(&ctx, "demo", "k", out, sizeof(out), reason,
+                                             sizeof(reason)),
+                     -1);
+    assert_int_equal(ctx.product.kv_get(&ctx, "demo", "k", out, sizeof(out), reason,
+                                        sizeof(reason)),
+                     -1);
+    assert_int_equal(ctx.product.kv_set(&ctx, "demo", "k", "v", reason, sizeof(reason)), -1);
+
+    ctx.product.log(&ctx, "demo", -1, "low");
+    ctx.product.log(&ctx, "demo", 99, "high");
+    ctx.product.log(&ctx, NULL, 1, NULL);
+    assert_true(ctx.product.now_ms(&ctx) > 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_name_maps_realtime_oads),
@@ -173,6 +229,7 @@ int main(void) {
         cmocka_unit_test(test_peek_delegates_to_latest_value_port),
         cmocka_unit_test(test_downlink_decodes_and_rejects_unmapped_control),
         cmocka_unit_test(test_var_tag_width_and_appconn_bounds),
+        cmocka_unit_test(test_dcu_app_host_ports_contract),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
