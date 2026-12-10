@@ -366,11 +366,11 @@ static void test_valid_sidecar_package(void **state) {
 
 static void test_sidecar_payload_must_be_executable(void **state) {
     (void)state;
-    static const uint8_t plain[] = "not an executable";
     uint8_t pub[32];
     uint8_t package[2048];
     public_key_from_seed(kSeedA, pub);
-    size_t len = build_package(kSidecarManifest, plain, sizeof(plain) - 1, kSeedA, package);
+    size_t len = build_package(kSidecarManifest, kScriptPayload, sizeof(kScriptPayload) - 1,
+                               kSeedA, package);
 
     edge_eapp_package_t out;
     char reason[EDGE_EAPP_REASON_SIZE];
