@@ -26,6 +26,47 @@
 #define OUT_PCT_SENTINEL 777.0
 #define OUT_Q_SENTINEL 888.0
 
+/* Byte determinism is a semantic check, so ignore compiler padding. GCC 11+
+ * provides __builtin_clear_padding; other compilers keep the raw memcmp. */
+#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ >= 11)
+#define TEST_CLEAR_PADDING(ptr) __builtin_clear_padding(ptr)
+#else
+#define TEST_CLEAR_PADDING(ptr) ((void)(ptr))
+#endif
+
+static int state_bytes_eq(const iems_pf_core_state_t *a, const iems_pf_core_state_t *b) {
+    iems_pf_core_state_t ca = *a, cb = *b;
+    TEST_CLEAR_PADDING(&ca);
+    TEST_CLEAR_PADDING(&cb);
+    return memcmp(&ca, &cb, sizeof ca) == 0;
+}
+
+static int decision_bytes_eq(const iems_pf_core_decision_t *a,
+                             const iems_pf_core_decision_t *b) {
+    iems_pf_core_decision_t ca = *a, cb = *b;
+    TEST_CLEAR_PADDING(&ca);
+    TEST_CLEAR_PADDING(&cb);
+    return memcmp(&ca, &cb, sizeof ca) == 0;
+}
+
+static int cycle_bytes_eq(const iems_pf_cycle_state_t *a, const iems_pf_cycle_state_t *b) {
+    iems_pf_cycle_state_t ca = *a, cb = *b;
+    TEST_CLEAR_PADDING(&ca);
+    TEST_CLEAR_PADDING(&cb);
+    return memcmp(&ca, &cb, sizeof ca) == 0;
+}
+
+static int out_array_bytes_eq(const iems_pf_alloc_out_t *a, const iems_pf_alloc_out_t *b,
+                              size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        iems_pf_alloc_out_t ca = a[i], cb = b[i];
+        TEST_CLEAR_PADDING(&ca);
+        TEST_CLEAR_PADDING(&cb);
+        if (memcmp(&ca, &cb, sizeof ca) != 0) return 0;
+    }
+    return 1;
+}
+
 static const iems_pf_core_cfg_t CFG = {
     .decision =
         {
@@ -468,7 +509,7 @@ static void test_fault_entry_tick(void **state) {
     assert_near(d.q_last_cmd, 12.0, "entry tick keeps the old delivery estimate");
     assert_near(f.out[0].pct, OUT_PCT_SENTINEL, "entry tick does not dispatch");
     assert_int_equal(d.next_state.decision.state, IEMS_PF_STATE_FAULT);
-    assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
+    assert_true(cycle_bytes_eq(&f.st.cycle, &before.cycle));
 
     /* The entry tick dispatches nothing, so it needs no unit array. */
     fix_t g;
@@ -561,7 +602,7 @@ static void test_meter_fault(void **state) {
     assert_near(d.q_cmd_model, 10.0, "FAULT entry keeps the model command");
     assert_near(d.q_last_cmd, 12.0, "FAULT entry keeps the delivery estimate");
     assert_int_equal(f.st.decision.state, IEMS_PF_STATE_FAULT);
-    assert_int_equal(memcmp(&f.st.cycle, &before.cycle, sizeof f.st.cycle), 0);
+    assert_true(cycle_bytes_eq(&f.st.cycle, &before.cycle));
 }
 
 /* PF-fix-B rule 1: the target-change reset clears only the command, overshoot
@@ -772,8 +813,8 @@ static void assert_bad_config_rollback(fix_t *f, const iems_pf_core_cfg_t *cfg, 
     assert_false(d.committed);
     assert_int_equal(d.out_count, 0);
     assert_q_zero(&d);
-    assert_int_equal(memcmp(&f->st, &before, sizeof before), 0);
-    assert_int_equal(memcmp(&d.next_state, &before, sizeof before), 0);
+    assert_true(state_bytes_eq(&f->st, &before));
+    assert_true(state_bytes_eq(&d.next_state, &before));
 }
 
 /* A9: every BAD_CONFIG path restores the whole input state. */
@@ -869,9 +910,9 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
         bad += count_violation(iter, "non-finite q output");
     }
     if (d->verdict == IEMS_PF_CYCLE_BAD_CONFIG) {
-        if (memcmp(&d->next_state, &before->st, sizeof before->st) != 0)
+        if (!state_bytes_eq(&d->next_state, &before->st))
             bad += count_violation(iter, "BAD_CONFIG next_state != input state");
-        if (memcmp(&after->st, &before->st, sizeof before->st) != 0)
+        if (!state_bytes_eq(&after->st, &before->st))
             bad += count_violation(iter, "BAD_CONFIG mutated *st");
         if (d->committed || d->out_count != 0)
             bad += count_violation(iter, "BAD_CONFIG committed or dispatched");
@@ -880,7 +921,7 @@ static int check_invariants(int iter, const fix_t *before, const iems_pf_core_de
         return bad;
     }
 
-    if (memcmp(&d->next_state, &after->st, sizeof after->st) != 0)
+    if (!state_bytes_eq(&d->next_state, &after->st))
         bad += count_violation(iter, "next_state != carried state");
     if (d->status != d->next_state.decision.state)
         bad += count_violation(iter, "status != next decision state");
@@ -1072,8 +1113,8 @@ static void test_property_10k(void **state) {
             replay.out[u].actual_q = OUT_Q_SENTINEL;
         }
         iems_pf_core_decision_t d2 = iems_pf_core_step(&replay.st, &cfg, &replay.in);
-        if (memcmp(&d, &d2, sizeof d) != 0 || memcmp(&f.st, &replay.st, sizeof f.st) != 0 ||
-            memcmp(f.out, replay.out, sizeof f.out) != 0) {
+        if (!decision_bytes_eq(&d, &d2) || !state_bytes_eq(&f.st, &replay.st) ||
+            !out_array_bytes_eq(f.out, replay.out, MAX_UNITS)) {
             violations += count_violation(iter, "replay produced different bytes");
         }
 
