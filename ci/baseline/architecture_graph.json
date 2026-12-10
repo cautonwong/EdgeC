@@ -3981,7 +3981,6 @@
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
     {
-      "from_layer": "components",
       "kind": "include-ambiguous",
       "file": "components/data_plane/stream_ring/src/stage_mpc_dispatcher.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
