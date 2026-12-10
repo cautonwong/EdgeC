@@ -811,6 +811,13 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_dlt698_decode_arena.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_dlt698_decode_arena.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_dlt698_decode_arena"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_dlt698_decode_arena"),
+        "arg_flag": "--root"
+    },
+    {
         "guard_name": "check_stage_registry.py",
         "script": os.path.join(SCRIPTS_DIR, "check_stage_registry.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_stage_registry"),
@@ -1786,6 +1793,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_public_uv_boundary.py",
     "check_uv_stack_close.py",
     "check_foundation_standalone.py",
+    "check_dlt698_decode_arena.py",
     "check_datahub_shadow_boundary.py",
     "check_architecture_graph.py",
     "check_app_isolation.py",
