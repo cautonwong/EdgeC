@@ -154,7 +154,7 @@ static bool build_spawn_env(const char *apps_root, char *entry, size_t entry_siz
                             char *env[], size_t env_cap) {
     size_t count = 0;
     while (environ && environ[count]) count++;
-    if (count + 1u > env_cap) return false;
+    if (count + 2u > env_cap) return false;
     int n = snprintf(entry, entry_size, "EDGEC_APPS_ROOT=%s", apps_root);
     if (n <= 0 || (size_t)n >= entry_size) return false;
     size_t out = 0;
