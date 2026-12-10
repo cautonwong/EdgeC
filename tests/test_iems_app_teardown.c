@@ -155,16 +155,22 @@ static iems_app_t *assemble_app(uv_loop_t *loop, const char *tag, const char *sh
     return iems_app_assemble(loop, &cfg);
 }
 
+static void on_stop_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void on_stop_timer(uv_timer_t *timer) {
+
     uv_stop(timer->loop);
 }
 
 static void run_loop_for(uv_loop_t *loop, uint64_t ms) {
-    uv_timer_t stop;
-    assert_int_equal(uv_timer_init(loop, &stop), 0);
-    assert_int_equal(uv_timer_start(&stop, on_stop_timer, ms, 0), 0);
+    uv_timer_t *stop = malloc(sizeof(*stop));
+    assert_non_null(stop);
+    assert_int_equal(uv_timer_init(loop, stop), 0);
+    assert_int_equal(uv_timer_start(stop, on_stop_timer, ms, 0), 0);
     uv_run(loop, UV_RUN_DEFAULT);
-    uv_close((uv_handle_t *)&stop, NULL);
+    uv_close((uv_handle_t *)stop, on_stop_handle_close);
     uv_run(loop, UV_RUN_NOWAIT);
 }
 
@@ -564,13 +570,14 @@ static void test_a20_rest_client_closing_inloop_destroy(void **state) {
 
     g_inloop_app = app;
     g_inloop_destroys = 0;
-    uv_check_t check;
-    assert_int_equal(uv_check_init(&loop, &check), 0);
-    assert_int_equal(uv_check_start(&check, on_inloop_destroy_check), 0);
+    uv_check_t *check = malloc(sizeof(*check));
+    assert_non_null(check);
+    assert_int_equal(uv_check_init(&loop, check), 0);
+    assert_int_equal(uv_check_start(check, on_inloop_destroy_check), 0);
     assert_int_equal(uv_run(&loop, UV_RUN_NOWAIT), 0);
     printf("A20 in-loop destroy calls=%d\n", g_inloop_destroys);
     assert_int_equal(g_inloop_destroys, 1);
-    uv_close((uv_handle_t *)&check, NULL);
+    uv_close((uv_handle_t *)check, on_stop_handle_close);
     run_loop_now(&loop, 10);
     assert_loop_closable(&loop);
 }

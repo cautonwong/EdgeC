@@ -49,8 +49,8 @@ static uint8_t g_test_data[] = {0xDE, 0xAD, 0xBE, 0xEF};
 
 static bool g_client_closed = false;
 static void on_client_closed(uv_handle_t* handle) {
-    (void)handle;
     g_client_closed = true;
+    free(handle);
 }
 
 /* orchestrator 用全局单例存储：每个用例各建一份会覆盖前一份，旧 engine/池
@@ -99,13 +99,14 @@ static void test_passthrough_basic(void** state) {
     assert_int_equal(passthrough_mgr_start(mgr, &cfg, 1), 1);
 
     // Connect a client to port 29988
-    uv_tcp_t client;
-    uv_tcp_init(loop, &client);
+    uv_tcp_t *client = malloc(sizeof(*client));
+    assert_non_null(client);
+    uv_tcp_init(loop, client);
     struct sockaddr_in dest;
     uv_ip4_addr("127.0.0.1", 29988, &dest);
 
     uv_connect_t conn_req;
-    int rc = uv_tcp_connect(&conn_req, &client, (const struct sockaddr*)&dest, NULL);
+    int rc = uv_tcp_connect(&conn_req, client, (const struct sockaddr*)&dest, NULL);
     assert_int_equal(rc, 0);
 
     // Run loop to establish connection (NOWAIT + safety sleep to prevent blocking)
@@ -116,7 +117,7 @@ static void test_passthrough_basic(void** state) {
 
     // Send data from client
     uv_buf_t buf = uv_buf_init((char*)g_test_data, 4);
-    uv_write(&g_write_req, (uv_stream_t*)&client, &buf, 1, NULL);
+    uv_write(&g_write_req, (uv_stream_t*)client, &buf, 1, NULL);
 
     // Run loop to process write and reach IO (NOWAIT + safety sleep to prevent blocking)
     for (int i = 0; i < 1000; i++) {
@@ -142,7 +143,7 @@ static void test_passthrough_basic(void** state) {
 
     // Close client
     g_client_closed = false;
-    uv_close((uv_handle_t*)&client, on_client_closed);
+    uv_close((uv_handle_t*)client, on_client_closed);
 
     // 💡 [Nexus Fix] 驱使事件循环分发事件，最多等待 2 秒（2000毫秒），直到客户端自身完全 close
     // 且服务端也完全处理完断开事件
@@ -241,12 +242,13 @@ static void _run_probe_session(bool fail_sync) {
 
     net_buf_pool_t* pool = bus_orchestrator_get_pool(g_fx.orch);
 
-    uv_tcp_t client;
-    uv_tcp_init(loop, &client);
+    uv_tcp_t *client = malloc(sizeof(*client));
+    assert_non_null(client);
+    uv_tcp_init(loop, client);
     struct sockaddr_in dest;
     uv_ip4_addr("127.0.0.1", port, &dest);
     uv_connect_t conn_req;
-    assert_int_equal(uv_tcp_connect(&conn_req, &client, (const struct sockaddr*)&dest, NULL), 0);
+    assert_int_equal(uv_tcp_connect(&conn_req, client, (const struct sockaddr*)&dest, NULL), 0);
     for (int i = 0; i < 1000; i++) {
         uv_run(loop, UV_RUN_NOWAIT);
         uv_sleep(1);
@@ -255,7 +257,7 @@ static void _run_probe_session(bool fail_sync) {
 
     uv_buf_t out = uv_buf_init((char*)g_test_data, (unsigned)sizeof(g_test_data));
     g_write_req.data = NULL;
-    assert_int_equal(uv_write(&g_write_req, (uv_stream_t*)&client, &out, 1, NULL), 0);
+    assert_int_equal(uv_write(&g_write_req, (uv_stream_t*)client, &out, 1, NULL), 0);
 
     for (int i = 0; i < 1000 && g_probe.writes == 0; i++) {
         uv_run(loop, UV_RUN_NOWAIT);
@@ -275,7 +277,7 @@ static void _run_probe_session(bool fail_sync) {
         assert_int_equal(_pool_free(pool), base);
     }
 
-    uv_close((uv_handle_t*)&client, NULL);
+    uv_close((uv_handle_t*)client, on_client_closed);
     for (int i = 0; i < 2000; i++) {
         uv_run(loop, UV_RUN_NOWAIT);
         uv_sleep(1);

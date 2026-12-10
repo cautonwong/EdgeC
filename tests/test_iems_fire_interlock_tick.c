@@ -257,6 +257,10 @@ static void close_handle(uv_handle_t *handle, void *arg) {
     if (!uv_is_closing(handle)) uv_close(handle, NULL);
 }
 
+static void on_stop_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void stop_loop_cb(uv_timer_t *timer) {
     uv_stop(timer->loop);
 }
@@ -319,11 +323,12 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
     assert_true(iems_app_connect_buses(app, &configured) >= 0);
     assert_int_equal(iems_app_start(app), 0);
 
-    uv_timer_t stop;
-    assert_int_equal(uv_timer_init(&loop, &stop), 0);
-    assert_int_equal(uv_timer_start(&stop, stop_loop_cb, 5000, 0), 0);
+    uv_timer_t *stop = malloc(sizeof(*stop));
+    assert_non_null(stop);
+    assert_int_equal(uv_timer_init(&loop, stop), 0);
+    assert_int_equal(uv_timer_start(stop, stop_loop_cb, 5000, 0), 0);
     uv_run(&loop, UV_RUN_DEFAULT);
-    uv_close((uv_handle_t *)&stop, NULL);
+    uv_close((uv_handle_t *)stop, on_stop_handle_close);
     uv_run(&loop, UV_RUN_NOWAIT);
 
     iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(iems_app_get_node(app));

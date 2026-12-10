@@ -14,6 +14,7 @@
 
 typedef struct {
     int records;
+    int fail_next;
     edge_paramset_audit_t last;
 } audit_env_t;
 
@@ -21,6 +22,10 @@ static int fake_record(void *ctx, const edge_paramset_audit_t *entry) {
     audit_env_t *env = (audit_env_t *)ctx;
     env->records++;
     env->last = *entry;
+    if (env->fail_next) {
+        env->fail_next = 0;
+        return -1;
+    }
     return 0;
 }
 
@@ -49,9 +54,29 @@ static void test_crc_gate_and_audit(void **state) {
     free(storage);
 }
 
+static void test_audit_failure_keeps_old_group(void **state) {
+    (void)state;
+    void *storage = malloc(edge_paramset_storage_size());
+    assert_non_null(storage);
+    audit_env_t env = {0};
+    edge_paramset_audit_port_t port = {.record = fake_record, .ctx = &env};
+    edge_paramset_t *ps = edge_paramset_init_in(storage, edge_paramset_storage_size(), &port);
+    assert_non_null(ps);
+    assert_int_equal(edge_paramset_activate(ps, 2, 7u, 7u, "op", 100), 0);
+    assert_int_equal(edge_paramset_active_group(ps), 2u);
+
+    env.fail_next = 1;
+    assert_int_equal(edge_paramset_activate(ps, 5, 9u, 9u, "op", 200), -1);
+    assert_int_equal(edge_paramset_active_group(ps), 2u);
+    assert_int_equal(env.last.old_group, 2u);
+    assert_int_equal(env.last.new_group, 5u);
+    free(storage);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_crc_gate_and_audit),
+        cmocka_unit_test(test_audit_failure_keeps_old_group),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

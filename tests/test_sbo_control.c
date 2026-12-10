@@ -88,11 +88,38 @@ static void test_cancel_and_target_mismatch(void **state) {
     free(sbo);
 }
 
+static void test_init_rejects_bad_ttl(void **state) {
+    (void)state;
+    sbo_env_t env = {.now = 1};
+    void *storage = malloc(edge_sbo_storage_size());
+    assert_non_null(storage);
+    edge_sbo_config_t cfg = {.select_ttl_ms = 0, .now_ms = fake_now, .now_ctx = &env};
+    assert_null(edge_sbo_init_in(storage, edge_sbo_storage_size(), &cfg));
+    cfg.select_ttl_ms = (uint32_t)INT32_MAX + 1u;
+    assert_null(edge_sbo_init_in(storage, edge_sbo_storage_size(), &cfg));
+    cfg.select_ttl_ms = (uint32_t)INT32_MAX;
+    assert_non_null(edge_sbo_init_in(storage, edge_sbo_storage_size(), &cfg));
+    free(storage);
+}
+
+static void test_cancel_expired_select(void **state) {
+    (void)state;
+    sbo_env_t env = {.now = 10};
+    edge_sbo_t *sbo = make_sbo(&env);
+    assert_int_equal(edge_sbo_select(sbo, 1, 1, 3), EDGE_SBO_OK);
+    env.now = 10 + 501;
+    assert_int_equal(edge_sbo_cancel(sbo, 1, 3), EDGE_SBO_ERR_EXPIRED);
+    assert_false(edge_sbo_selected(sbo, 1));
+    free(sbo);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_operate_requires_select),
         cmocka_unit_test(test_select_expiry_is_monotonic),
         cmocka_unit_test(test_cancel_and_target_mismatch),
+        cmocka_unit_test(test_init_rejects_bad_ttl),
+        cmocka_unit_test(test_cancel_expired_select),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

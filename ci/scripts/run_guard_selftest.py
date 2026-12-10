@@ -797,6 +797,13 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_uv_stack_close.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_uv_stack_close.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_uv_stack_close"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_uv_stack_close"),
+        "arg_flag": "--root"
+    },
+    {
         "guard_name": "check_stage_registry.py",
         "script": os.path.join(SCRIPTS_DIR, "check_stage_registry.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_stage_registry"),
@@ -1770,6 +1777,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_plane_isolation.py",
     "check_protocol_id_isolation.py",
     "check_public_uv_boundary.py",
+    "check_uv_stack_close.py",
     "check_datahub_shadow_boundary.py",
     "check_architecture_graph.py",
     "check_app_isolation.py",

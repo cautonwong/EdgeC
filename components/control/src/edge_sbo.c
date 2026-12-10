@@ -20,6 +20,9 @@ size_t edge_sbo_storage_size(void) {
 
 edge_sbo_t *edge_sbo_init_in(void *storage, size_t storage_size, const edge_sbo_config_t *cfg) {
     if (!storage || storage_size < sizeof(edge_sbo_t) || !cfg || !cfg->now_ms) return NULL;
+    /* 1 <= TTL <= INT32_MAX: zero disables the select forever and a value above
+     * INT32_MAX breaks the wrap-safe expiry comparison. */
+    if (cfg->select_ttl_ms == 0u || cfg->select_ttl_ms > (uint32_t)INT32_MAX) return NULL;
     edge_sbo_t *sbo = (edge_sbo_t *)storage;
     memset(sbo, 0, sizeof(*sbo));
     sbo->cfg = *cfg;
@@ -90,6 +93,11 @@ int edge_sbo_cancel(edge_sbo_t *sbo, uint16_t switch_id, uint32_t token) {
     if (!slot->active) {
         audit(sbo, switch_id, EDGE_SBO_CANCEL, token, EDGE_SBO_ERR_NO_SELECT);
         return EDGE_SBO_ERR_NO_SELECT;
+    }
+    if (!slot_live(sbo, slot)) {
+        slot->active = false;
+        audit(sbo, switch_id, EDGE_SBO_CANCEL, token, EDGE_SBO_ERR_EXPIRED);
+        return EDGE_SBO_ERR_EXPIRED;
     }
     if (slot->token != token) {
         audit(sbo, switch_id, EDGE_SBO_CANCEL, token, EDGE_SBO_ERR_TOKEN);

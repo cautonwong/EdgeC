@@ -14,6 +14,11 @@
 #include "iems_north_listener.h"
 #include "io_executor.h"
 
+static void on_north_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
+
 /* 引擎的 cb 先收到 ERROR,这里只改生命周期状态:句柄不能在此销毁,
  * 引擎与 orchestrator 仍持有它;下一次连接(或 listener 关闭)才真正释放。 */
 static void _on_north_link_event(io_handle_t *h, io_event_t evt, void *user_data) {
@@ -77,7 +82,7 @@ static void _on_north_connect(uv_stream_t *server, int status) {
             }
         }
     }
-    uv_close((uv_handle_t *)client, (uv_close_cb)free);
+    uv_close((uv_handle_t *)client, on_north_handle_close);
 }
 
 void iems_north_listener_start(iems_north_listener_t *l, uv_loop_t *loop, datahub_t *hub,
@@ -140,7 +145,7 @@ void iems_north_listener_start(iems_north_listener_t *l, uv_loop_t *loop, datahu
                       "IEMS-INIT: Northbound Slave FAILED at %s (bind=%s, listen=%s)", path,
                       uv_strerror(bind_rc), uv_strerror(listen_rc));
             if (bind_rc == 0) unlink(path);
-            uv_close((uv_handle_t *)srv, (uv_close_cb)free);
+            uv_close((uv_handle_t *)srv, on_north_handle_close);
         }
     }
 }
@@ -156,7 +161,7 @@ void iems_north_listener_close(iems_north_listener_t *l) {
             l->ctx[i].active_stale = false;
         }
         if (l->srv[i]) {
-            uv_close((uv_handle_t *)l->srv[i], (uv_close_cb)free);
+            uv_close((uv_handle_t *)l->srv[i], on_north_handle_close);
             l->srv[i] = NULL;
         }
     }
