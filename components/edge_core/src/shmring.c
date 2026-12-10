@@ -48,11 +48,9 @@ static size_t shmring_span(uint32_t slots) {
 }
 
 static void shmring_bind(shm_ring_t *ring, void *base, uint32_t slots) {
-    uint8_t *cursor = (uint8_t *)base + sizeof(ShmRingHeader);
     ring->hdr = (ShmRingHeader *)base;
-    ring->slot_seq = (atomic_uint_fast64_t *)cursor;
-    cursor += (size_t)slots * sizeof(atomic_uint_fast64_t);
-    ring->slots = (stream_event_t *)cursor;
+    ring->slot_seq = (atomic_uint_fast64_t *)(ring->hdr + 1);
+    ring->slots = (stream_event_t *)(ring->slot_seq + slots);
 }
 
 int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {

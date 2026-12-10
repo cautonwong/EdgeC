@@ -18,7 +18,9 @@
 
 #include "dcu_698_object_model.h"
 #include "dcu_698_var.h"
+#include "dcu_698_appconn.h"
 #include "dcu_north_source.h"
+#include "edge_latest_value_port.h"
 #include "dcu_router.h"
 
 static void test_name_maps_realtime_oads(void** state) {
@@ -101,6 +103,66 @@ static void test_peek_rejects_null_ctx(void** state) {
     assert_int_not_equal(ops->peek(NULL, OAD_VOLTAGE, NULL), 0);
 }
 
+static int fake_latest_read(void* ctx, uint32_t tag_id, PipeMsg* out) {
+    int* calls = (int*)ctx;
+    (*calls)++;
+    memset(out, 0, sizeof(*out));
+    out->tag_id = tag_id;
+    return 0;
+}
+
+static void test_peek_delegates_to_latest_value_port(void** state) {
+    (void)state;
+    const edge_north_source_ops_t* ops = dcu_north_source_ops();
+    int calls = 0;
+    edge_latest_value_port_t port = {.ctx = &calls, .read = fake_latest_read};
+    pipe_msg_t msg;
+
+    assert_int_equal(ops->peek(&port, OAD_VOLTAGE, &msg), 0);
+    assert_int_equal(calls, 1);
+    assert_int_equal(msg.tag_id, OAD_VOLTAGE);
+}
+
+static void test_downlink_decodes_and_rejects_unmapped_control(void** state) {
+    (void)state;
+    const edge_north_source_ops_t* ops = dcu_north_source_ops();
+    assert_non_null(ops->on_downlink);
+
+    const uint8_t bad[] = "not-json";
+    assert_int_equal(ops->on_downlink(NULL, "dev0", bad, sizeof(bad) - 1), -1);
+
+    const uint8_t valid[] = "{\"p\":\"VOLTAGE_A\",\"v\":220.5}";
+    assert_int_equal(ops->on_downlink(NULL, "dev0", valid, sizeof(valid) - 1), -1);
+}
+
+static void test_var_tag_width_and_appconn_bounds(void** state) {
+    (void)state;
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_BOOLEAN), 1);
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_UNSIGNED), 1);
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_ENUM), 1);
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_LONG), 2);
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_LONG_UNSIGNED), 2);
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_DOUBLE_LONG), 4);
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_DOUBLE_LONG_UNSIGNED), 4);
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_FLOAT32), 4);
+    assert_int_equal(dcu_698_tag_width(DCU_698_TAG_LONG64_UNSIGNED), 8);
+    assert_int_equal(dcu_698_tag_width(0xFFu), 0);
+
+    uint32_t resolved = 0;
+    assert_int_not_equal(dcu_698_var_metric_resolve(NULL, &resolved), 0);
+    assert_int_not_equal(dcu_698_var_metric_resolve("UNKNOWN_METRIC", &resolved), 0);
+    assert_true(dcu_698_var_is_oi(0x2000u));
+    assert_false(dcu_698_var_is_oi(0xFFFFu));
+
+    uint8_t buf[32];
+    size_t len = 0;
+    assert_int_equal(dcu_698_appconn_resolve(NULL, 0x00000000u, buf, sizeof(buf), &len), -1);
+    assert_int_equal(dcu_698_appconn_object_list(NULL, sizeof(buf), &len), -1);
+    for (size_t cap = 0; cap < 24; cap++) {
+        assert_int_equal(dcu_698_appconn_object_list(buf, cap, &len), -1);
+    }
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_name_maps_realtime_oads),
@@ -108,6 +170,9 @@ int main(void) {
         cmocka_unit_test(test_names_derive_from_point_model),
         cmocka_unit_test(test_names_exclude_points_absent_from_object_table),
         cmocka_unit_test(test_peek_rejects_null_ctx),
+        cmocka_unit_test(test_peek_delegates_to_latest_value_port),
+        cmocka_unit_test(test_downlink_decodes_and_rejects_unmapped_control),
+        cmocka_unit_test(test_var_tag_width_and_appconn_bounds),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
