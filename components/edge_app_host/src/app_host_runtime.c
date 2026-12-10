@@ -149,7 +149,7 @@ static int send_sidecar_hello(int fd, const char *app_id) {
  * bounded stack storage so the hot spawn path adds no heap calls. */
 extern char **environ;
 
-#define SPAWN_ENV_MAX 128u
+#define SPAWN_ENV_MAX 512u
 
 static bool build_spawn_env(const char *apps_root, char *entry, size_t entry_size,
                             char *env[], size_t env_cap) {

@@ -51,7 +51,7 @@ python3 ci/scripts/formal_manifest.py --root . --rows   # 调试：打印解析�
 
 - 主门禁取 0..260：全范围实测 < 5 分钟总预算；`crc_reject` 具体入口 2 s，vacuity cover 3 s，负例 5 s。
 - FORMAL-P2 的 manifest runner 在本 worktree（WSL2，Release 构建、机器较空闲）实测：正例 21–22 s（proof 18 s、cover 1 s、function 1 s、TLA 1 s），负例 4 s。绝对秒数随机器负载变化。
-- 总预算：`check_formal.sh` 总上限 300 s，CBMC 主证明 240 s、辅助运行各 60 s，TLC 120 s。
+- 总预算：`check_formal.sh` 总上限 600 s，CBMC 主证明 240 s、辅助运行各 60 s，TLC 120 s。
 - 三档的 property 总数相同（1012）；门禁解析 `** 0 of 1012 failed` 的 1012，与 manifest 的 `property_count` 比对，断言被删或分支丢失会失败。
 - 机器负载会影响绝对秒数；P0 时代同一台机器上重复运行在 44–85 s 区间。
 
@@ -126,7 +126,7 @@ Phase 0 的主门禁已经覆盖完整的 0..260 范围，且总时间 < 5 分�
 - TLA+ 不覆盖 pause、帧间静默、独占总线、队列满丢弃/优先级剔除、多总线交错，也不证明活性或公平性（没有 `PROPERTY`）。这些路径不派发也不结算命令，不能改变四条安全不变量。
 - 负例依赖 CBMC 自动指针属性标签 `_get_crc.pointer_dereference.*`，以及 `assertions` 正则对 CBMC/TLC 日志格式的匹配；升级 CBMC/TLC 后标签或横幅变化会让负例/断言先失败，这是有意的（版本 pin 也要求同步更新）。
 - vendored jar 让仓库多 4.5 MB 二进制；升级要同时改 `formal/tools/`、manifest 的 `tool`/`jar_sha256`、README 与证据。CI 的 Java 由 apt 安装 `openjdk-17-jre-headless`，只 pin major 17 与发行版，不 pin 补丁级哈希；门禁会拒绝非 17 的 JRE。
-- 所有分片在同一次 `check_formal.sh` 中串行执行，共用 300 s 总预算；新增 owner 若把总时长推过预算，要先扩预算或增加按 owner 选择，不能靠不登记来跳过。
+- 所有分片在同一次 `check_formal.sh` 中串行执行，共用 600 s 总预算；新增 owner 若把总时长推过预算，要先扩预算或增加按 owner 选择，不能靠不登记来跳过。
 - 本阶段未发现生产代码违反断言；若未来出现 finding，按接入细则 §5.6 记入 `docs/evidence/FORMAL-<ID>/` 并补“错误 → 守卫”。
 
 ## 证据

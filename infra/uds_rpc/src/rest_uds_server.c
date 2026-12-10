@@ -417,7 +417,6 @@ static void process_input(uds_client_t *client) {
 
 static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     uds_client_t *client = (uds_client_t *)stream->data;
-    if (client) client->last_active_ms = uv_now(stream->loop);
     if (nread < 0) {
         free(buf->base);
         client_close(client);
@@ -438,6 +437,7 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     client->in_len += (size_t)nread;
     client->in[client->in_len] = '\0';
     free(buf->base);
+    client->last_active_ms = uv_now(stream->loop);
     process_input(client);
 }
 
