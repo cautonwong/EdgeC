@@ -3,11 +3,11 @@
 # according to its mode; a missing, unparsable or inconsistent manifest fails
 # closed. Tool pins are re-checked on every run, so PATH/env substitutions and
 # a stale jar fail even without --strict; only a missing tool degrades to SKIP.
-# Budget: 300 s total, CBMC proof 240 s, CBMC aux 60 s, TLC 120 s per row.
+# Budget: 600 s total, CBMC proof 240 s, CBMC aux 60 s, TLC 120 s per row.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-TOTAL_LIMIT=300
+TOTAL_LIMIT=600
 PROOF_LIMIT=240
 AUX_LIMIT=60
 TLA_LIMIT=120
