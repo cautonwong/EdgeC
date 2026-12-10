@@ -433,8 +433,9 @@ static int _accept_discovery_action(uint32_t omd, const uint8_t *axdr, size_t ax
         if (!axdr || axdr_len == 0 || axdr_len > UINT16_MAX) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
         dlt698_data_t d;
         memset(&d, 0, sizeof(d));
+        dlt698_data_t pool[64] = {0};
         uint16_t off = 0;
-        if (dlt698_decode_data(axdr, (uint16_t)axdr_len, &off, &d, (dlt698_data_t[64]){0}, 64) != 0)
+        if (dlt698_decode_data(axdr, (uint16_t)axdr_len, &off, &d, pool, 64) != 0)
             return EDGE_SLAVE_SRC_TYPE_MISMATCH;
         /* 表 A.7：搜表时长∷=long-unsigned（分钟），0 = 不限时。 */
         if (d.tag != DLT698_TAG_LONG_UNSIGNED) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
@@ -1084,7 +1085,8 @@ int dcu_698_decode_action_param(uint8_t method, const uint8_t *buf, size_t len,
     uint16_t off = 0;
     dlt698_data_t d;
     memset(&d, 0, sizeof(d));
-    if (dlt698_decode_data(buf, (uint16_t)len, &off, &d, (dlt698_data_t[64]){0}, 64) != 0) {
+    dlt698_data_t pool[64] = {0};
+    if (dlt698_decode_data(buf, (uint16_t)len, &off, &d, pool, 64) != 0) {
         return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     }
     if (!_time_tag_absent(buf, off, len)) return EDGE_SLAVE_SRC_TYPE_MISMATCH;
@@ -1122,8 +1124,9 @@ static int _decode_axdr_scalar(const uint8_t *p, size_t len, int64_t *i, double 
 
     dlt698_data_t d;
     memset(&d, 0, sizeof(d));
+    dlt698_data_t pool[64] = {0};
     uint16_t off = 0;
-    if (dlt698_decode_data(p, (uint16_t)len, &off, &d, (dlt698_data_t[64]){0}, 64) != 0 || off != len) {
+    if (dlt698_decode_data(p, (uint16_t)len, &off, &d, pool, 64) != 0 || off != len) {
         dlt698_free_data(&d);
         return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     }
@@ -1307,7 +1310,8 @@ int dcu_698_decode_archive_op(uint8_t method, const uint8_t *buf, size_t len,
     uint16_t off = 0;
     dlt698_data_t d;
     memset(&d, 0, sizeof(d));
-    if (dlt698_decode_data(buf, (uint16_t)len, &off, &d, (dlt698_data_t[64]){0}, 64) != 0) {
+    dlt698_data_t pool[64] = {0};
+    if (dlt698_decode_data(buf, (uint16_t)len, &off, &d, pool, 64) != 0) {
         dlt698_free_data(&d);
         return EDGE_SLAVE_SRC_TYPE_MISMATCH;
     }
