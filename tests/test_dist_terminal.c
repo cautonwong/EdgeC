@@ -76,6 +76,10 @@ static void test_role_limits(void **state) {
         .role = DIST_ROLE_DTU, .max_bays = 0, .max_switches = 8};
     t = dist_terminal_init_in((void *)0x1, dist_terminal_storage_size(), &bad_dtu);
     assert_null(t);
+    dist_terminal_config_t bad_role = {
+        .role = (dist_terminal_role_t)7, .max_bays = 1, .max_switches = 1};
+    t = dist_terminal_init_in((void *)0x1, dist_terminal_storage_size(), &bad_role);
+    assert_null(t);
 }
 
 static void test_soe_ordering_and_ports(void **state) {

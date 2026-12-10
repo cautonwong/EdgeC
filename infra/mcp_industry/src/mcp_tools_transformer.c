@@ -1,6 +1,6 @@
 /**
  * @file mcp_tools_transformer.c
- * @brief SmartBox Transformer Life & Thermal Rise MCP Tool (AEP-508)
+ * @brief Transformer Life & Thermal Rise MCP Tool (AEP-508)
  * @copyright (c) 2026 EdgeOS Project. All rights reserved.
  *
  * Implements IEEE C57.91 / IEC 60076-7 thermal models for transformer hot-spot
@@ -16,14 +16,14 @@
 #include "edgeos/edge_mcp_industry_tools.h"
 #include "edge_log.h"
 
-int handle_smartbox_eval_transformer_life(edge_mcp_dispatcher_t *disp,
+int handle_transformer_eval_thermal_life(edge_mcp_dispatcher_t *disp,
                                          const cJSON *params,
                                          cJSON **out_result,
                                          char *err_msg,
                                          size_t err_len) {
     (void)disp;
     if (!params) {
-        snprintf(err_msg, err_len, "Missing required parameters for smartbox_eval_transformer_life");
+        snprintf(err_msg, err_len, "Missing required parameters for transformer_eval_thermal_life");
         return MCP_RPC_INVALID_PARAMS;
     }
 

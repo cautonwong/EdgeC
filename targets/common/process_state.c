@@ -18,7 +18,6 @@
 #include "edge_thread_port.h"
 #include "hal_crypto.h"
 #include "edge_dsp.h"
-#include "dlt698_codec.h"
 #include "contract_data_types.h"
 #include "arbiter.h"
 #include "edge_license.h"
@@ -35,7 +34,6 @@
 #include "components/edge_api/src/edge_api_priv.h"
 #include "components/edge_io/src/engines/engine_priv_internal.h"
 #include "components/edge_core/src/edge_metrics_priv.h"
-#include "components/edge_core/src/wasm_host_bridge_priv.h"
 #include "components/data_plane/stream_ring/src/pipeline_loader_priv.h"
 #include "infra/crypto/src/edge_guard_dpi_priv.h"
 #include "infra/platform/src/io_executor_linux_priv.h"
@@ -43,12 +41,6 @@
 #include "components/edge_mgmt/src/app_upgrade_grants.h"
 
 /* foundation */
-edge_log_t *g_default_logger = NULL;
-edge_thread_port_t g_thread_port;
-const crypto_ops_t *s_active_crypto_ops = NULL;
-dsp_fir_storage_t g_default_fir_storage;
-dsp_iir_storage_t g_default_iir_storage;
-_Thread_local dlt698_data_t g_dlt698_item_pool[64];
 
 /* components/edge_api */
 bus_orchestrator_t *g_orch = NULL;
@@ -65,8 +57,6 @@ uint32_t g_metric_count;
 edge_param_value_t *g_compact_cache = NULL;
 int g_compact_count;
 uint64_t g_edge_service_last_seq;
-wasm_host_table_entry_t g_wasm_datahub_table[32];
-uint32_t g_table_cnt;
 
 /* components/edge_io */
 bus_orchestrator_t *g_active_orch = NULL;

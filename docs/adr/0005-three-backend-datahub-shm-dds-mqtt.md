@@ -1,6 +1,6 @@
 # ADR-0005: Three-Backend Concurrent DataHub Architecture (SHM + DDS + MQTT)
 
-* Status: Accepted
+* Status: Superseded → ENDSTATE.md A2 / ADR-0010 / ADR-0019
 * Date: 2026-08-14
 * Authors: EdgeOS Core Architecture Team
 

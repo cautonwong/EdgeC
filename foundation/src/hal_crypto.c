@@ -1,6 +1,6 @@
 #include "hal_crypto.h"
 
-extern const crypto_ops_t *s_active_crypto_ops;
+static const crypto_ops_t *s_active_crypto_ops;
 
 void hal_crypto_register(const crypto_ops_t *ops) {
     s_active_crypto_ops = ops;

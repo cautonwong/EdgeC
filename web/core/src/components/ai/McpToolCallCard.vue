@@ -108,7 +108,7 @@ const isExpanded = ref(false);
 function getToolDomain(name: string): string {
   if (name.startsWith('datahub_')) return 'DataHub';
   if (name.startsWith('dcu_')) return 'Power Quality';
-  if (name.startsWith('smartbox_')) return 'Transformer';
+  if (name.startsWith('transformer_')) return 'Transformer';
   if (name.startsWith('iems_')) return 'Energy';
   if (name.startsWith('security_')) return 'Safety';
   return 'System';

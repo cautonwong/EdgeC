@@ -20,7 +20,7 @@ typedef struct {
 
 typedef struct {
     MQTTAsync client;
-    volatile bool connected;
+    bool connected;             /* acquire/release: readers must see resubscribe */
     volatile uint32_t inflight; /* 已入队、尚未被 broker 确认的条数 */
     volatile uint32_t failures; /* PUBACK 失败、尚未被上层取走的条数 */
     volatile uint32_t epoch;    /* 会话代数：每次重连 +1 */
@@ -61,15 +61,18 @@ static void _on_success(void* context, MQTTAsync_successData* response) {
     (void)response;
     mqtt_ctx_t* ctx = (mqtt_ctx_t*)context;
     if (!ctx) return;
-    ctx->connected = true;
-    LOG_INFO(LOG_CAT_NB, "[PRODUCER] MQTT connected.");
+    /* Publish readiness only after the SUBSCRIBEs are handed to Paho. A thread
+     * that sees connected=true then publishes, and the broker processes the
+     * connection's frames in order, so the subscription is already in place. */
     _resubscribe_all(ctx); /* 首次连接也要订：subscribe 可能在连接前就调用了 */
+    __atomic_store_n(&ctx->connected, true, __ATOMIC_RELEASE);
+    LOG_INFO(LOG_CAT_NB, "[PRODUCER] MQTT connected.");
 }
 
 static void _on_failure(void* context, MQTTAsync_failureData* response) {
     mqtt_ctx_t* ctx = (mqtt_ctx_t*)context;
     if (!ctx) return;
-    ctx->connected = false;
+    __atomic_store_n(&ctx->connected, false, __ATOMIC_RELEASE);
     LOG_ERROR(LOG_CAT_NB, "[PRODUCER] MQTT connect failed (code %d).",
               response ? response->code : -1);
 }
@@ -83,7 +86,7 @@ static void _on_failure(void* context, MQTTAsync_failureData* response) {
 static void _on_connection_lost(void* context, char* cause) {
     mqtt_ctx_t* ctx = (mqtt_ctx_t*)context;
     if (!ctx) return;
-    ctx->connected = false;
+    __atomic_store_n(&ctx->connected, false, __ATOMIC_RELEASE);
     LOG_ERROR(LOG_CAT_NB, "[PRODUCER] MQTT connection lost: %s", cause ? cause : "unknown");
 }
 
@@ -98,11 +101,11 @@ static void _on_reconnected(void* context, char* cause) {
     (void)cause;
     mqtt_ctx_t* ctx = (mqtt_ctx_t*)context;
     if (!ctx) return;
-    ctx->connected = true;
     __atomic_add_fetch(&ctx->epoch, 1, __ATOMIC_SEQ_CST);
+    _resubscribe_all(ctx);
+    __atomic_store_n(&ctx->connected, true, __ATOMIC_RELEASE);
     LOG_INFO(LOG_CAT_NB, "[PRODUCER] MQTT session re-established (epoch %u).",
              (unsigned)__atomic_load_n(&ctx->epoch, __ATOMIC_SEQ_CST));
-    _resubscribe_all(ctx);
 }
 
 /* ---- 下行 ---- */
@@ -156,7 +159,10 @@ static void _pub_failed(void* context, MQTTAsync_failureData* response) {
  */
 static int _mqtt_publish(void* ctx, const char* topic, const uint8_t* payload, size_t len) {
     mqtt_ctx_t* mctx = (mqtt_ctx_t*)ctx;
-    if (!mctx || !mctx->connected || !mctx->client) return -1;
+    if (!mctx || !mctx->client ||
+        !__atomic_load_n(&mctx->connected, __ATOMIC_ACQUIRE)) {
+        return -1;
+    }
 
     MQTTAsync_message pubmsg = MQTTAsync_message_initializer;
     pubmsg.payload = (void*)payload;
@@ -225,7 +231,7 @@ static int _mqtt_subscribe(void* ctx, const char* topic,
 
 static bool _mqtt_is_connected(void* ctx) {
     mqtt_ctx_t* mctx = (mqtt_ctx_t*)ctx;
-    return mctx ? mctx->connected : false;
+    return mctx ? __atomic_load_n(&mctx->connected, __ATOMIC_ACQUIRE) : false;
 }
 
 static uint32_t _mqtt_pending(void* ctx) {

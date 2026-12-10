@@ -12,6 +12,7 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 
 #include <cmocka.h>
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,6 +27,7 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 
 #include "datahub_priv.h"
 #include "edge_service.h"
+#include "edge_uds_security.h"
 #include "rest_control_port.h"
 #include "rest_uds_server.h"
 
@@ -223,6 +225,33 @@ static int child_http(const char *path, const char *method, const char *route, c
     return 0;
 }
 
+static int child_http_body_header(const char *path, int out_fd) {
+    int fd = connect_sock(path);
+    if (fd < 0) return 2;
+    const char *body = "X-Request-Id: body-spoof";
+    char head[512];
+    int n = snprintf(head, sizeof(head),
+                     "GET /api/v1/apps HTTP/1.1\r\nHost: localhost\r\n"
+                     "Connection: close\r\nContent-Type: application/json\r\n"
+                     "Content-Length: %zu\r\n\r\n",
+                     strlen(body));
+    if (n <= 0 || (size_t)n >= sizeof(head) || write_all(fd, head, (size_t)n) != 0 ||
+        write_all(fd, body, strlen(body)) != 0) {
+        close(fd);
+        return 3;
+    }
+    char buffer[4096];
+    ssize_t got;
+    while ((got = read(fd, buffer, sizeof(buffer))) > 0) {
+        if (write_all(out_fd, buffer, (size_t)got) != 0) {
+            close(fd);
+            return 5;
+        }
+    }
+    close(fd);
+    return 0;
+}
+
 static int child_unauthorized(const char *path) {
     if (setgid(65534) != 0 || setuid(65534) != 0) return 77;
     signal(SIGPIPE, SIG_IGN);
@@ -270,6 +299,23 @@ static char *http_request(uv_loop_t *loop, const char *sock, const char *method,
     if (pid == 0) {
         close(pipefd[0]);
         _exit(child_http(sock, method, route, body, request_id, pipefd[1]));
+    }
+    close(pipefd[1]);
+    int status = run_loop_until(loop, pid, 5000);
+    char *response = read_fd_all(pipefd[0]);
+    close(pipefd[0]);
+    assert_int_equal(WEXITSTATUS(status), 0);
+    return response;
+}
+
+static char *http_request_body_header(uv_loop_t *loop, const char *sock) {
+    int pipefd[2];
+    assert_int_equal(pipe(pipefd), 0);
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        close(pipefd[0]);
+        _exit(child_http_body_header(sock, pipefd[1]));
     }
     close(pipefd[1]);
     int status = run_loop_until(loop, pid, 5000);
@@ -335,7 +381,12 @@ static void test_uds_management_channel(void **state) {
     control.settings_set = fake_settings_set;
     service_set_control_port(svc, &control);
 
-    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems", getenv("EDGE_ALLOWED_PEER_UIDS"));
+    static const rest_uds_guard_ops_t k_ops = {
+        .bind_pipe = edge_uds_bind,
+        .peer_allowed = edge_uds_peer_allowed,
+    };
+    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems",
+                                                   getenv("EDGE_ALLOWED_PEER_UIDS"), &k_ops);
     assert_non_null(srv);
 
     /* The socket is created with the restrictive umask, never chmod'ed later. */
@@ -348,6 +399,12 @@ static void test_uds_management_channel(void **state) {
     assert_non_null(strstr(response, "HTTP/1.1 200"));
     assert_non_null(strstr(response, "\"data\":[\"demo\"]"));
     assert_non_null(strstr(response, "\"request_id\":\"req-apps-1\""));
+    free(response);
+
+    /* A body that mentions X-Request-Id must not spoof the request id. */
+    response = http_request_body_header(&loop, path);
+    assert_non_null(strstr(response, "\"request_id\":\"uds-"));
+    assert_null(strstr(response, "body-spoof"));
     free(response);
 
     response = http_request(&loop, path, "GET", "/api/v1/system/info", NULL, "req-info-1");
@@ -516,10 +573,71 @@ static void test_uds_management_channel(void **state) {
     free(hub);
 }
 
+static void test_uds_rejects_excess_connections(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+
+    char path[] = "/tmp/edgeos_ctl_XXXXXX";
+    int fd = mkstemp(path);
+    assert_true(fd >= 0);
+    close(fd);
+    unlink(path);
+
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    service_t *svc = service_new(&loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+    static const rest_uds_guard_ops_t k_ops = {
+        .bind_pipe = edge_uds_bind,
+        .peer_allowed = edge_uds_peer_allowed,
+    };
+    rest_uds_server_t *srv = rest_uds_server_start(&loop, svc, path, "iems", NULL, &k_ops);
+    assert_non_null(srv);
+
+    enum { EXTRA = 8 };
+    int clients[REST_UDS_MAX_CLIENTS + EXTRA];
+    const int total = (int)(REST_UDS_MAX_CLIENTS + EXTRA);
+    for (int i = 0; i < total; i++) {
+        clients[i] = socket(AF_UNIX, SOCK_STREAM, 0);
+        assert_true(clients[i] >= 0);
+        struct sockaddr_un addr = {.sun_family = AF_UNIX};
+        snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+        assert_int_equal(connect(clients[i], (struct sockaddr *)&addr, sizeof(addr)), 0);
+        for (int tick = 0; tick < 8; tick++) {
+            uv_run(&loop, UV_RUN_NOWAIT);
+            usleep(1000);
+        }
+    }
+
+    /* Every excess connection was accepted and closed by the server. Without
+     * the reject handle the pending connection stays readable and libuv spins. */
+    int rejected = 0;
+    for (int i = (int)REST_UDS_MAX_CLIENTS; i < total; i++) {
+        struct pollfd pfd = {.fd = clients[i], .events = POLLIN};
+        if (poll(&pfd, 1, 500) > 0 && (pfd.revents & (POLLIN | POLLHUP)) != 0) {
+            char byte;
+            if (recv(clients[i], &byte, sizeof(byte), MSG_DONTWAIT) == 0) {
+                rejected++;
+            }
+        }
+    }
+    assert_int_equal(rejected, EXTRA);
+
+    for (int i = 0; i < total; i++) {
+        close(clients[i]);
+    }
+    rest_uds_server_stop(srv);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    free(hub);
+}
+
 int main(void) {
     (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_uds_management_channel),
+        cmocka_unit_test(test_uds_rejects_excess_connections),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

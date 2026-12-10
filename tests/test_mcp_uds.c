@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -23,6 +24,7 @@
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "edgeos/edge_mcp_industry_tools.h"
 #include "edgeos/mcp_transport.h"
+#include "edge_uds_security.h"
 
 #define TEST_UDS_PATH "/tmp/test_edge_mcp_bus.sock"
 
@@ -277,6 +279,10 @@ static void *client_test_thread(void *arg) {
     return NULL;
 }
 
+static void on_stack_handle_close(uv_handle_t *handle) {
+    free(handle);
+}
+
 static void on_stop_async(uv_async_t *handle) {
     uv_stop(handle->loop);
 }
@@ -300,7 +306,11 @@ int main(void) {
     assert(disp != NULL);
     assert(edge_mcp_register_industry_tools(disp) == 0);
 
-    mcp_transport_t *uds_trans = mcp_transport_uds_create(&loop, disp, TEST_UDS_PATH);
+    static const mcp_uds_guard_ops_t k_ops = {
+        .bind_pipe = edge_uds_bind,
+        .peer_allowed = edge_uds_peer_allowed,
+    };
+    mcp_transport_t *uds_trans = mcp_transport_uds_create(&loop, disp, TEST_UDS_PATH, &k_ops);
     assert(uds_trans != NULL);
 
     int rc = uds_trans->start(uds_trans);
@@ -308,14 +318,23 @@ int main(void) {
     printf("  --> Server started and bound to %s\n", TEST_UDS_PATH);
     assert(access(TEST_UDS_PATH, F_OK) == 0);
 
-    uv_async_t stop_async;
-    uv_async_init(&loop, &stop_async, on_stop_async);
+    /* Shared helper binds in a private dir and renames with the final mode:
+     * 0660 (group access, never world), owned by this process. */
+    struct stat sock_st;
+    assert(stat(TEST_UDS_PATH, &sock_st) == 0);
+    assert((sock_st.st_mode & 0777) == 0660);
+    assert(sock_st.st_uid == geteuid());
 
-    uv_timer_t timeout_timer;
-    uv_timer_init(&loop, &timeout_timer);
-    uv_timer_start(&timeout_timer, on_timeout, 10000, 0);
+    uv_async_t *stop_async = malloc(sizeof(*stop_async));
+    uv_timer_t *timeout_timer = malloc(sizeof(*timeout_timer));
+    assert(stop_async != NULL);
+    assert(timeout_timer != NULL);
+    uv_async_init(&loop, stop_async, on_stop_async);
 
-    test_runner_ctx_t runner_ctx = {.stop_async = &stop_async, .status = -1};
+    uv_timer_init(&loop, timeout_timer);
+    uv_timer_start(timeout_timer, on_timeout, 10000, 0);
+
+    test_runner_ctx_t runner_ctx = {.stop_async = stop_async, .status = -1};
 
     pthread_t th;
     assert(pthread_create(&th, NULL, client_test_thread, &runner_ctx) == 0);
@@ -330,9 +349,9 @@ int main(void) {
     uds_trans->destroy(uds_trans);
     edge_mcp_dispatcher_destroy(disp);
 
-    uv_timer_stop(&timeout_timer);
-    uv_close((uv_handle_t *)&timeout_timer, NULL);
-    uv_close((uv_handle_t *)&stop_async, NULL);
+    uv_timer_stop(timeout_timer);
+    uv_close((uv_handle_t *)timeout_timer, on_stack_handle_close);
+    uv_close((uv_handle_t *)stop_async, on_stack_handle_close);
 
     while (uv_run(&loop, UV_RUN_NOWAIT))
         ;

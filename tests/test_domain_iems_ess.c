@@ -30,6 +30,12 @@ static void test_fire_interlock_tick_trips_on_active_input(void **state) {
 
     iems_fire_inputs_t clear = {.valid_mask = 0x3u, .active_mask = 0x0u};
     assert_int_equal(iems_fire_interlock_tick(&fire, &clear, 1100u), 0);
+    /* A partial-valid clear is not a confirmed all-clear sample. */
+    assert_true(fire.is_pcs_emergency_stop);
+
+    iems_fire_inputs_t full_clear = {.valid_mask = IEMS_FIRE_INPUT_MASK_ALL,
+                                     .active_mask = 0x0u};
+    assert_int_equal(iems_fire_interlock_tick(&fire, &full_clear, 1200u), 0);
     assert_false(fire.is_pcs_emergency_stop);
 }
 

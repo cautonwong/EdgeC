@@ -12,7 +12,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,7 +26,26 @@ type webd struct {
 	sessions *sessionManager
 	uds      *udsClient
 	static   http.Handler
+
+	loginGate  chan struct{}
+	loginMu    sync.Mutex
+	loginFails map[string][]time.Time
+
+	wsMu     sync.Mutex
+	wsActive int
+
+	dummyHashOnce sync.Once
+	dummyHash     string
 }
+
+const (
+	loginConcurrency = 2
+	loginWindow      = time.Minute
+	loginAttempts    = 5
+	maxWSConnections = 64
+)
+
+var handlesPattern = regexp.MustCompile(`^[0-9,]+$`)
 
 type ctxKey int
 
@@ -33,9 +56,20 @@ func newWebd(cfg config, store *authStore) (*webd, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &webd{cfg: cfg, store: store, sessions: sessions, uds: newUDSClient(cfg.uds)}
+	w := &webd{cfg: cfg, store: store, sessions: sessions, uds: newUDSClient(cfg.uds),
+		loginGate: make(chan struct{}, loginConcurrency), loginFails: make(map[string][]time.Time)}
 	if cfg.www != "" {
-		w.static = http.FileServer(http.Dir(cfg.www))
+		files := http.FileServer(http.Dir(cfg.www))
+		w.static = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			full := filepath.Join(cfg.www, filepath.Clean("/"+r.URL.Path))
+			if info, err := os.Stat(full); err == nil && info.IsDir() {
+				if _, err := os.Stat(filepath.Join(full, "index.html")); err != nil {
+					writeError(rw, r, http.StatusNotFound, "NOT_FOUND", "route not found")
+					return
+				}
+			}
+			files.ServeHTTP(rw, r)
+		})
 	}
 	return w, nil
 }
@@ -174,7 +208,7 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 		return true
 	}
 	path := r.URL.Path
-	if path == "/api/v1/auth/logout" || path == "/api/v1/auth/password" {
+	if path == "/api/v1/auth/logout" {
 		return true
 	}
 	if s.Role == "admin" {
@@ -234,6 +268,22 @@ func (w *webd) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		writeError(rw, r, http.StatusForbidden, denied, "request origin is not allowed")
 		return
 	}
+	ip := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(ip); err == nil {
+		ip = host
+	}
+	if w.loginRateLimited(ip) {
+		writeError(rw, r, http.StatusTooManyRequests, "LOGIN_RATE_LIMITED",
+			"too many failed login attempts")
+		return
+	}
+	select {
+	case w.loginGate <- struct{}{}:
+		defer func() { <-w.loginGate }()
+	default:
+		writeError(rw, r, http.StatusTooManyRequests, "LOGIN_BUSY", "login capacity exhausted")
+		return
+	}
 	var req loginRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil ||
 		req.Username == "" || req.Password == "" {
@@ -242,13 +292,17 @@ func (w *webd) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	}
 	user, ok := w.store.user(req.Username)
 	if !ok {
+		w.verifyDummy(req.Password)
+		w.recordLoginFailure(ip)
 		writeError(rw, r, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid credentials")
 		return
 	}
 	if err := verifyPassword(user.PasswordHash, req.Password); err != nil {
+		w.recordLoginFailure(ip)
 		writeError(rw, r, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid credentials")
 		return
 	}
+	w.clearLoginFailures(ip)
 	s, token, err := w.sessions.issue(user.Username, user.Role)
 	if err != nil {
 		writeError(rw, r, http.StatusInternalServerError, "SESSION_ERROR", "could not create session")
@@ -256,6 +310,51 @@ func (w *webd) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	}
 	w.setSessionCookie(rw, token)
 	writeOK(rw, r, map[string]interface{}{"user": authMe(user, s)})
+}
+
+func (w *webd) loginRateLimited(ip string) bool {
+	now := time.Now()
+	w.loginMu.Lock()
+	defer w.loginMu.Unlock()
+	kept := w.loginFails[ip][:0]
+	for _, at := range w.loginFails[ip] {
+		if now.Sub(at) < loginWindow {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) == 0 {
+		delete(w.loginFails, ip)
+	} else {
+		w.loginFails[ip] = kept
+	}
+	return len(kept) >= loginAttempts
+}
+
+func (w *webd) recordLoginFailure(ip string) {
+	now := time.Now()
+	w.loginMu.Lock()
+	defer w.loginMu.Unlock()
+	if len(w.loginFails) > 4096 {
+		w.loginFails = make(map[string][]time.Time)
+	}
+	w.loginFails[ip] = append(w.loginFails[ip], now)
+}
+
+func (w *webd) clearLoginFailures(ip string) {
+	w.loginMu.Lock()
+	defer w.loginMu.Unlock()
+	delete(w.loginFails, ip)
+}
+
+// verifyDummy spends the same Argon2id cost for an unknown user so the login
+// response time does not reveal whether the account exists.
+func (w *webd) verifyDummy(password string) {
+	w.dummyHashOnce.Do(func() {
+		w.dummyHash, _ = hashPasswordArgon2id("edgeos-dummy-password")
+	})
+	if w.dummyHash != "" {
+		_ = verifyPassword(w.dummyHash, password)
+	}
 }
 
 func authMe(user userRecord, s *session) map[string]interface{} {
@@ -353,7 +452,7 @@ func (w *webd) dispatchAuthenticated(rw http.ResponseWriter, r *http.Request, s 
 		}
 		w.proxyAppAction(rw, r)
 	case r.Method == http.MethodGet && path == "/api/v1/ws":
-		w.handleWebSocket(rw, r)
+		w.handleWebSocket(rw, r, s)
 	default:
 		writeError(rw, r, http.StatusNotFound, "NOT_FOUND", "route not found")
 	}
@@ -385,13 +484,35 @@ func canonicalAppPath(method, path string) bool {
 	return false
 }
 
-func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request) {
+func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *session) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") ||
 		!strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade") ||
 		r.Header.Get("Sec-WebSocket-Key") == "" {
 		writeError(rw, r, http.StatusBadRequest, "WEBSOCKET_UPGRADE_REQUIRED", "websocket upgrade required")
 		return
 	}
+	if denied := checkOrigin(r); denied != "" {
+		writeError(rw, r, http.StatusForbidden, denied, "request origin is not allowed")
+		return
+	}
+	handles := r.URL.Query().Get("handles")
+	if handles != "" && !handlesPattern.MatchString(handles) {
+		writeError(rw, r, http.StatusBadRequest, "INVALID_HANDLES", "handles must be comma-separated ids")
+		return
+	}
+	w.wsMu.Lock()
+	if w.wsActive >= maxWSConnections {
+		w.wsMu.Unlock()
+		writeError(rw, r, http.StatusServiceUnavailable, "WS_CAPACITY", "too many telemetry streams")
+		return
+	}
+	w.wsActive++
+	w.wsMu.Unlock()
+	defer func() {
+		w.wsMu.Lock()
+		w.wsActive--
+		w.wsMu.Unlock()
+	}()
 	hijacker, ok := rw.(http.Hijacker)
 	if !ok {
 		writeError(rw, r, http.StatusInternalServerError, "WEBSOCKET_UNSUPPORTED", "hijack unsupported")
@@ -422,7 +543,6 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	handles := r.URL.Query().Get("handles")
 	interval := 500 * time.Millisecond
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -436,6 +556,10 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request) {
 			_ = conn.Close()
 			return
 		case <-ticker.C:
+			if err := w.sessions.check(s); err != nil {
+				_ = conn.Close()
+				return
+			}
 			seq++
 			payload := map[string]interface{}{
 				"type": "telemetry",

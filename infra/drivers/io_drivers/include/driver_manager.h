@@ -118,7 +118,7 @@ void driver_instance_destroy(edge_driver_ctx_t *ctx, const char *protocol);
  * trigger_poll_now/feed_response/stop_auto_polling/reset_circuit_breaker）已删除。
  *
  * 它是第三套轮询实现：直接调驱动的 legacy 槽位 encode_request/decode_response，
- * 绕过请求层，与 dcu_poller（DCU）和 edge_api_read_tag（IEMS/SmartBox）完全重复，
+ * 绕过请求层，与 dcu_poller（DCU）和 edge_api_read_tag（IEMS）完全重复，
  * 且没有任何产品在用。保留它意味着每个驱动迁移都要额外照顾一条死路径。
  *
  * 需要轮询请用：DCU 走 dcu_poller，其余产品走 edge_api_read_tag / _ex。 */

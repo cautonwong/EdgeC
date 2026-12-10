@@ -63,6 +63,7 @@ static size_t g_allowed_count;
 static const char *g_apps_root = "/var/edgeos/apps";
 static const char *g_cgroup_root = "/sys/fs/cgroup";
 static const char *g_pubkey = EDGEC_LAUNCHER_PUBKEY_DEFAULT;
+static int g_allow_sidecar_experimental;
 static volatile sig_atomic_t g_terminate;
 
 static uint64_t mono_ms(void) {
@@ -373,6 +374,16 @@ static void handle_client(int fd) {
     char target[PATH_MAX];
     int target_fd = -1;
     int sidecar = strcmp(profile, "sidecar") == 0;
+    if (sidecar && !g_allow_sidecar_experimental) {
+        /* Tier B stays unchartered: no-exec after the launcher exec is not
+         * enforceable with the current seccomp filter, so fail closed unless
+         * an operator explicitly starts the launcher in experimental mode. */
+        log_msg("refusing sidecar profile without --allow-sidecar-experimental", spec.app_id);
+        for (size_t i = 0; i < received_count; i++) close(received[i]);
+        (void)report(fd, EDGEC_LAUNCH_ERR_PRIVILEGE, 0, 0);
+        close(fd);
+        return;
+    }
     int target_is_script = 0;
     if (sidecar) {
         target_is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
@@ -425,35 +436,70 @@ static int open_listen_socket(const char *path) {
         }
     }
     struct stat st;
-    if (lstat(path, &st) == 0) {
-        if (!S_ISSOCK(st.st_mode)) {
-            log_msg("refusing to unlink non-socket path", path);
-            return -1;
-        }
-        unlink(path);
+    if (lstat(path, &st) == 0 && !S_ISSOCK(st.st_mode)) {
+        log_msg("refusing to replace non-socket path", path);
+        return -1;
     }
     int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     if (fd < 0) return -1;
+    char tmp[PATH_MAX];
+    int tn = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
+    if (tn < 0 || (size_t)tn >= sizeof(tmp)) {
+        close(fd);
+        return -1;
+    }
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    size_t len = strlen(path);
+    size_t len = strlen(tmp);
     if (len >= sizeof(addr.sun_path)) {
         close(fd);
         return -1;
     }
-    memcpy(addr.sun_path, path, len + 1);
-    if (bind(fd, (struct sockaddr *)&addr,
-             (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1)) != 0 ||
-        chmod(path, 0660) != 0 || listen(fd, 16) != 0) {
+    memcpy(addr.sun_path, tmp, len + 1);
+    unlink(tmp);
+    /* Bind to a private temporary name with a restrictive umask, then rename
+     * over the public path. The socket is never briefly world-accessible and
+     * there is no lstat->unlink->bind race on the public name. */
+    mode_t old_umask = umask(0177);
+    int bind_rc = bind(fd, (struct sockaddr *)&addr,
+                       (socklen_t)(offsetof(struct sockaddr_un, sun_path) + len + 1));
+    umask(old_umask);
+    if (bind_rc != 0) {
         int saved = errno;
         close(fd);
+        unlink(tmp);
         errno = saved;
         return -1;
     }
+    /* The temp socket is still 0600 from umask(0177). Only widen it when the
+     * edge-launcher group exists and we can hand the socket to that group.
+     * Test/sudo environments without the group keep 0600 and must not fail. */
     struct group *group = getgrnam("edge-launcher");
-    if (group && geteuid() == 0 && chown(path, 0, group->gr_gid) != 0) {
-        log_msg("cannot chown launcher socket to root:edge-launcher", strerror(errno));
+    if (group && geteuid() == 0) {
+        if (chown(tmp, 0, group->gr_gid) != 0 || chmod(tmp, 0660) != 0) {
+            int saved = errno;
+            close(fd);
+            unlink(tmp);
+            errno = saved;
+            return -1;
+        }
+    }
+    /* Listen before publishing the path; a client must never see a socket
+     * that is bound but not accepting. */
+    if (listen(fd, 16) != 0) {
+        int saved = errno;
+        close(fd);
+        unlink(tmp);
+        errno = saved;
+        return -1;
+    }
+    if (rename(tmp, path) != 0) {
+        int saved = errno;
+        close(fd);
+        unlink(tmp);
+        errno = saved;
+        return -1;
     }
     return fd;
 }
@@ -469,7 +515,8 @@ static int setup_signals(void) {
 static void usage(const char *argv0) {
     fprintf(stderr,
             "usage: %s [--socket PATH] [--peers-file PATH] [--allowed-uid UID]... "
-            "[--pubkey PATH] [--apps-root PATH] [--cgroup-root PATH]\n",
+            "[--pubkey PATH] [--apps-root PATH] [--cgroup-root PATH] "
+            "[--allow-sidecar-experimental]\n",
             argv0);
 }
 
@@ -509,6 +556,8 @@ int main(int argc, char **argv) {
                 log_msg("bad --allowed-uid value", argv[i]);
                 return 2;
             }
+        } else if (strcmp(arg, "--allow-sidecar-experimental") == 0) {
+            g_allow_sidecar_experimental = 1;
         } else {
             usage(argv[0]);
             return 2;

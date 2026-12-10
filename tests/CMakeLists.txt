@@ -28,10 +28,15 @@ endif()
 # follows the declared closure; a test that truly uses the missing symbols still
 # fails at link time.
 
+# Strong override of the launcher env-bypass weak gate. Object files are always
+# linked, so the strong definition wins over the weak one in edge_common_interface.
+add_library(edge_test_launcher_bypass OBJECT support/launcher_bypass_test.c)
+
 # 统一测试构建宏。单产品构建只链接该产品闭包里已定义的 target；没有的
 # target（兄弟产品库、未纳入闭包的模块）跳过，测试源码若真依赖它会在链接期红。
 macro(add_edge_test TEST_NAME)
     add_executable(${TEST_NAME} ${ARGN})
+    target_sources(${TEST_NAME} PRIVATE $<TARGET_OBJECTS:edge_test_launcher_bypass>)
     if(NOT DEFINED TEST_DEPS)
         set(TEST_DEPS edge_runtime)
     endif()

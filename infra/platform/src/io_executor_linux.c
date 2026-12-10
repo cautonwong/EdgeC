@@ -114,6 +114,10 @@ static void _on_curl_poll(uv_poll_t* handle, int status, int events) {
     }
 }
 
+static void _on_poll_close(uv_handle_t* handle) {
+    free((curl_poll_ctx_t*)handle);
+}
+
 static int _curl_socket_cb(CURL* easy, curl_socket_t s, int action, void* userp, void* socketp) {
     (void)easy;
     curl_multi_ctx_t* ctx = (curl_multi_ctx_t*)userp;
@@ -135,7 +139,7 @@ static int _curl_socket_cb(CURL* easy, curl_socket_t s, int action, void* userp,
     } else if (action == CURL_POLL_REMOVE) {
         if (poll_ctx) {
             uv_poll_stop(&poll_ctx->poll_handle);
-            uv_close((uv_handle_t*)&poll_ctx->poll_handle, (uv_close_cb)free);
+            uv_close((uv_handle_t*)&poll_ctx->poll_handle, _on_poll_close);
             curl_multi_assign(ctx->multi, s, NULL);
         }
     }

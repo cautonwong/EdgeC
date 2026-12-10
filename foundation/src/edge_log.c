@@ -10,19 +10,21 @@ struct edge_logger_s {
     bool has_sink;
 };
 
-extern edge_log_t *g_default_logger;
+/* Foundation-owned default sink pointer. Registration happens at runtime;
+ * keeping it here removes the reverse extern into targets/common. */
+static edge_log_t *s_default_logger;
 
 edge_log_t *edge_log_create(void) {
     edge_log_t *logger = calloc(1, sizeof(struct edge_logger_s));
     if (!logger) return NULL;
-    if (!g_default_logger) g_default_logger = logger;
+    if (!s_default_logger) s_default_logger = logger;
     return logger;
 }
 
 void edge_log_destroy(edge_log_t *logger) {
     if (!logger) return;
     if (logger->has_sink && logger->sink.destroy) logger->sink.destroy(logger->sink.ctx);
-    if (logger == g_default_logger) g_default_logger = NULL;
+    if (logger == s_default_logger) s_default_logger = NULL;
     free(logger);
 }
 
@@ -33,7 +35,7 @@ void edge_log_set_sink(edge_log_t *logger, const edge_log_sink_t *sink) {
 }
 
 void edge_log_out(edge_log_t *logger, edge_log_cat_t cat, int level, const char *fmt, ...) {
-    edge_log_t *l = logger ? logger : g_default_logger;
+    edge_log_t *l = logger ? logger : s_default_logger;
     static const char *cat_names[] = {"CORE", "IO", "BUS", "SCHED", "UI", "NB"};
     const char *cat_str = cat_names[cat % LOG_CAT_MAX];
     /* 512 是 check_stack_usage 的自动数组上限；这一行日志远短于它，超长安全截断。 */

@@ -180,12 +180,13 @@ static void test_tick_valid_danger_wins_over_missing_inputs(void **state) {
     assert_true(fire.is_pcs_emergency_stop);
     assert_int_equal(fire.unavailable_ticks, 1u);
 
+    /* Sensor loss after the trip must not clear it (fail safe). */
     tick_masks(&fire, &now, 0, 0);
-    assert_false(fire.is_pcs_emergency_stop);
+    assert_true(fire.is_pcs_emergency_stop);
     assert_int_equal(fire.unavailable_ticks, 2u);
 }
 
-static void test_tick_unavailable_resets_trip(void **state) {
+static void test_tick_unavailable_keeps_trip_latched(void **state) {
     (void)state;
     iems_fire_safety_interlock_t fire;
     iems_fire_interlock_init(&fire);
@@ -195,8 +196,9 @@ static void test_tick_unavailable_resets_trip(void **state) {
     assert_true(fire.is_pcs_emergency_stop);
 
     tick_masks(&fire, &now, 0, IEMS_FIRE_INPUT_MASK_ALL);
-    assert_false(fire.is_pcs_emergency_stop);
+    assert_true(fire.is_pcs_emergency_stop);
     assert_int_equal(fire.unavailable_ticks, 1u);
+
 }
 
 static void remove_tree(const char *path) {
@@ -255,6 +257,10 @@ static int copy_file(const char *src, const char *dst) {
 static void close_handle(uv_handle_t *handle, void *arg) {
     (void)arg;
     if (!uv_is_closing(handle)) uv_close(handle, NULL);
+}
+
+static void on_stop_handle_close(uv_handle_t *handle) {
+    free(handle);
 }
 
 static void stop_loop_cb(uv_timer_t *timer) {
@@ -319,11 +325,12 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
     assert_true(iems_app_connect_buses(app, &configured) >= 0);
     assert_int_equal(iems_app_start(app), 0);
 
-    uv_timer_t stop;
-    assert_int_equal(uv_timer_init(&loop, &stop), 0);
-    assert_int_equal(uv_timer_start(&stop, stop_loop_cb, 5000, 0), 0);
+    uv_timer_t *stop = malloc(sizeof(*stop));
+    assert_non_null(stop);
+    assert_int_equal(uv_timer_init(&loop, stop), 0);
+    assert_int_equal(uv_timer_start(stop, stop_loop_cb, 5000, 0), 0);
     uv_run(&loop, UV_RUN_DEFAULT);
-    uv_close((uv_handle_t *)&stop, NULL);
+    uv_close((uv_handle_t *)stop, on_stop_handle_close);
     uv_run(&loop, UV_RUN_NOWAIT);
 
     iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(iems_app_get_node(app));
@@ -351,7 +358,7 @@ int main(void) {
         cmocka_unit_test(test_tick_never_sets_gas_released),
         cmocka_unit_test(test_tick_clock_regression_skips_without_trip_change),
         cmocka_unit_test(test_tick_valid_danger_wins_over_missing_inputs),
-        cmocka_unit_test(test_tick_unavailable_resets_trip),
+        cmocka_unit_test(test_tick_unavailable_keeps_trip_latched),
         cmocka_unit_test(test_fire_tick_runs_without_observe_host),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

@@ -85,7 +85,7 @@ typedef struct {
  * @brief 分布式 Provider 注册描述结构
  */
 typedef struct {
-    char provider_id[MCP_BUS_MAX_NAME_LEN];  /**< Provider 唯一服务标识 (e.g. "smartbox_service") */
+    char provider_id[MCP_BUS_MAX_NAME_LEN];  /**< Provider 唯一服务标识 (e.g. "transformer_service") */
     int pid;                                 /**< 宿主进程 PID */
     char security_domain[MCP_BUS_MAX_NAME_LEN]; /**< 所属安全域 (e.g. "grid_distribution", "ess_storage") */
     mcp_provider_tool_t tools[MCP_BUS_MAX_TOOLS_PER_PROVIDER]; /**< 挂载工具集合 */

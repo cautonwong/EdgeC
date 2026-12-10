@@ -11,6 +11,7 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <grp.h>
 #include <limits.h>
 #include <openssl/evp.h>
 #include <signal.h>
@@ -480,7 +481,15 @@ static void test_socket_mode_is_group_writable(void **state) {
     struct stat st;
     assert_int_equal(stat(g_socket, &st), 0);
     assert_true(S_ISSOCK(st.st_mode));
-    assert_int_equal((int)(st.st_mode & 0777), 0660);
+    mode_t mode = st.st_mode & 0777;
+    struct group *group = getgrnam("edge-launcher");
+    if (geteuid() == 0 && group) {
+        assert_int_equal((int)mode, 0660);
+        assert_int_equal(st.st_gid, group->gr_gid);
+    } else {
+        /* No edge-launcher group: the launcher keeps the private 0600 mode. */
+        assert_int_equal((int)mode, 0600);
+    }
 }
 
 static void test_rejects_corrupted_package(void **state) {

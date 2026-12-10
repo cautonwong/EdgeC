@@ -183,12 +183,12 @@ function executeCommand() {
   Watermark:      \x1b[32m4.8%\x1b[0m (196 / 4096 slots)
   Read Latency:   \x1b[32m42 ns\x1b[0m (Atomic POSIX SHM)
   Throughput:     \x1b[32m24,580 TPS\x1b[0m
-  Contract Tags:  \x1b[32m76 SmartBox / 30 IEMS / 7 DCU\x1b[0m
+  Contract Tags:  \x1b[32m76 Grid / 30 IEMS / 7 DCU\x1b[0m
   Buffer Drops:   \x1b[32m0 (Zero-Drop Guarantee)\x1b[0m`;
   } else if (lower.startsWith('dds')) {
     output = `\x1b[36m[Cyclone DDS Mesh Status]\x1b[0m
   Domain ID:      \x1b[32m0 (Industrial Default)\x1b[0m
-  Participants:   \x1b[32m4 Active Nodes\x1b[0m (DCU-01, IEMS-02, SmartBox-03, ScadaGW-01)
+  Participants:   \x1b[32m4 Active Nodes\x1b[0m (DCU-01, IEMS-02, GRID-03, ScadaGW-01)
   Loss Rate:      \x1b[32m0.00%\x1b[0m (Reliable Transient-Local QoS)
   Throughput:     \x1b[32mRX: 14.8 KB/s · TX: 12.2 KB/s\x1b[0m
   Liveliness:     \x1b[32mALIVE (Jitter: 28 µs)\x1b[0m`;

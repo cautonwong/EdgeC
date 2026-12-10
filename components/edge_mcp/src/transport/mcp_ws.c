@@ -48,6 +48,12 @@ static void on_client_close(uv_handle_t *handle) {
     }
 }
 
+static void on_write_done(uv_write_t *req, int status) {
+    (void)status;
+    free(req->data);
+    free(req);
+}
+
 static void send_raw(ws_client_t *client, const char *data, size_t len) {
     if (!client || !client->active) return;
     uv_buf_t buf = uv_buf_init((char *)malloc(len), (unsigned int)len);
@@ -60,7 +66,7 @@ static void send_raw(ws_client_t *client, const char *data, size_t len) {
         return;
     }
     req->data = buf.base;
-    uv_write(req, (uv_stream_t *)&client->handle, &buf, 1, (uv_write_cb)free);
+    uv_write(req, (uv_stream_t *)&client->handle, &buf, 1, on_write_done);
 }
 
 /* Base64 & SHA-1 Mock / Minimal RFC 6455 Handshake helper */

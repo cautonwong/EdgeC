@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <sys/types.h>
 typedef struct uv_loop_s uv_loop_t;
 #include "edgeos/edge_mcp_dispatcher.h"
 
@@ -17,6 +18,14 @@ extern "C" {
 #endif
 
 typedef struct mcp_transport_s mcp_transport_t;
+
+/* Consumer-owned port for the two privileged UDS operations the MCP bus needs.
+ * The composition root injects platform implementations; edge_mcp itself has
+ * no dependency on infra/platform. */
+typedef struct mcp_uds_guard_ops_s {
+    int (*bind_pipe)(void *pipe, const char *path, mode_t mode);
+    bool (*peer_allowed)(void *client, uid_t owner, const char *allowed_uids);
+} mcp_uds_guard_ops_t;
 
 struct mcp_transport_s {
     edge_mcp_dispatcher_t *disp;
@@ -53,11 +62,13 @@ mcp_transport_t *mcp_transport_ws_create(uv_loop_t *loop,
  * @param loop libuv event loop
  * @param disp MCP dispatcher
  * @param socket_path Path to unix domain socket (e.g. "/tmp/edge_mcp.sock")
+ * @param ops Privileged bind/peer-check operations, injected by the caller
  * @return Allocated transport handle or NULL
  */
 mcp_transport_t *mcp_transport_uds_create(uv_loop_t *loop,
                                          edge_mcp_dispatcher_t *disp,
-                                         const char *socket_path);
+                                         const char *socket_path,
+                                         const mcp_uds_guard_ops_t *ops);
 
 #ifdef __cplusplus
 }

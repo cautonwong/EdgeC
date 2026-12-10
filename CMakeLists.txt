@@ -251,6 +251,8 @@ endif()
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
 option(ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer" OFF)
+option(EDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS
+       "Let an unprivileged acceptance build honor the launcher env bypass" OFF)
 
 if(ENABLE_ASAN)
     target_compile_options(edge_common_interface INTERFACE -fsanitize=address -fno-omit-frame-pointer)

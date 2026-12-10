@@ -188,8 +188,8 @@ static void test_build_rejects_non_executable_sidecar(void **state) {
                                      &package_len, reason, sizeof(reason)),
                      -1);
     assert_null(package);
-    assert_int_equal(strncmp(reason, "sidecar: payload is not an executable entry",
-                             strlen("sidecar: payload is not an executable entry")),
+    assert_int_equal(strncmp(reason, "sidecar: payload is not an ELF executable",
+                             strlen("sidecar: payload is not an ELF executable")),
                      0);
 }
 

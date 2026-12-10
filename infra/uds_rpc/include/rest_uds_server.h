@@ -22,17 +22,29 @@
 #ifndef REST_UDS_SERVER_H
 #define REST_UDS_SERVER_H
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 #include "edge_service.h"
 
 typedef struct uv_loop_s uv_loop_t;
+
+/* Consumer-owned port for the privileged UDS operations; the composition root
+ * injects the platform implementation so infra/uds_rpc stays independent of
+ * infra/platform. Handles are void* to keep libuv out of this public header. */
+typedef struct rest_uds_guard_ops_s {
+    int (*bind_pipe)(void *pipe, const char *path, mode_t mode);
+    bool (*peer_allowed)(void *client, uid_t owner, const char *allowed_uids);
+} rest_uds_guard_ops_t;
 
 #define REST_UDS_MAX_HEADER 8192u
 #define REST_UDS_MAX_BODY (8u * 1024u * 1024u)
 #define REST_UDS_MAX_METHOD 16u
 #define REST_UDS_MAX_PATH 512u
 #define REST_UDS_MAX_REQUEST_ID 64u
+#define REST_UDS_MAX_CLIENTS 64u
+#define REST_UDS_IDLE_TIMEOUT_MS 30000u
 
 typedef struct rest_uds_server_s rest_uds_server_t;
 
@@ -42,11 +54,13 @@ typedef struct rest_uds_server_s rest_uds_server_t;
  * @param path Explicit socket path, or NULL/empty to use EDGE_UDS_SOCK and
  *             then /run/edgec/<product>.sock.
  * @param product Product id used for the default path and /system/info.
+ * @param ops Privileged bind/peer-check operations injected by the caller.
  *
  * Returns NULL when the directory is missing or the bind fails.
  */
 rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const char *path,
-                                         const char *product, const char *allowed_uids);
+                                         const char *product, const char *allowed_uids,
+                                         const rest_uds_guard_ops_t *ops);
 
 /** Close the listener and remove the socket path. Safe on NULL. */
 void rest_uds_server_stop(rest_uds_server_t *srv);

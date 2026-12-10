@@ -64,20 +64,25 @@ static void on_io_event(io_handle_t* h, io_event_t evt, void* payload, void* use
     }
 }
 
+static void on_stack_handle_close(uv_handle_t* handle) {
+    free(handle);
+}
+
 static void on_watchdog(uv_timer_t* timer) {
     uv_stop(timer->loop);
 }
 
 /* 有界跑 loop：事件到达时回调里 stop，否则 watchdog 到点 stop。 */
 static void run_loop_bounded(uv_loop_t* loop, uint64_t timeout_ms) {
-    uv_timer_t watchdog;
-    assert_int_equal(uv_timer_init(loop, &watchdog), 0);
-    assert_int_equal(uv_timer_start(&watchdog, on_watchdog, timeout_ms, 0), 0);
+    uv_timer_t* watchdog = malloc(sizeof(*watchdog));
+    assert_non_null(watchdog);
+    assert_int_equal(uv_timer_init(loop, watchdog), 0);
+    assert_int_equal(uv_timer_start(watchdog, on_watchdog, timeout_ms, 0), 0);
 
     uv_run(loop, UV_RUN_DEFAULT);
 
-    uv_timer_stop(&watchdog);
-    uv_close((uv_handle_t*)&watchdog, NULL);
+    uv_timer_stop(watchdog);
+    uv_close((uv_handle_t*)watchdog, on_stack_handle_close);
     uv_run(loop, UV_RUN_NOWAIT);
 }
 
@@ -1003,20 +1008,25 @@ static void test_io_tcp_create_does_not_block_loop(void** state) {
     net_buf_pool_t* pool = net_buf_pool_new(4, 256, 0);
     assert_non_null(pool);
 
-    startup_probe_t probe = {0};
-    assert_int_equal(uv_timer_init(&loop, &probe.timer), 0);
-    probe.timer.data = &probe;
+    startup_probe_t *probe = malloc(sizeof(*probe));
+    if (!probe) {
+        fail_msg("startup probe allocation failed");
+        return;
+    }
+    memset(probe, 0, sizeof(*probe));
+    assert_int_equal(uv_timer_init(&loop, &probe->timer), 0);
+    probe->timer.data = probe;
     uint64_t start_ns = uv_hrtime();
-    assert_int_equal(uv_timer_start(&probe.timer, on_startup_probe_timer, 10, 0), 0);
+    assert_int_equal(uv_timer_start(&probe->timer, on_startup_probe_timer, 10, 0), 0);
 
     io_handle_t* h = io_executor_create_tcp(&loop, "192.0.2.1", 65000, pool);
     uint64_t create_ns = uv_hrtime() - start_ns;
     assert_true(create_ns < 50ULL * 1000 * 1000); /* 旧实现会阻塞约 1000ms */
     assert_null(h);
     uv_run(&loop, UV_RUN_DEFAULT);
-    assert_true(probe.fired_ns != 0);
-    assert_true(probe.fired_ns - start_ns < 150ULL * 1000 * 1000);
-    uv_close((uv_handle_t*)&probe.timer, NULL);
+    assert_true(probe->fired_ns != 0);
+    assert_true(probe->fired_ns - start_ns < 150ULL * 1000 * 1000);
+    uv_close((uv_handle_t*)&probe->timer, on_stack_handle_close);
     uv_run(&loop, UV_RUN_DEFAULT);
 
     net_buf_pool_destroy(pool);

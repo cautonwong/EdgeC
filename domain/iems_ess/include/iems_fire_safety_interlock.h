@@ -83,11 +83,22 @@ int iems_fire_interlock_evaluate(iems_fire_safety_interlock_t* fire, double co, 
                                  double temp, bool smoke, bool water, double dt_s);
 
 /**
+ * @brief 清除已锁存的停机/断路器/气体释放状态
+ *
+ * 只有最近一次 evaluate 的读数处于安全范围 (有限值, CO<=30ppm, H2<=100ppm,
+ * 温度<=45℃, 无烟感/水浸) 时才允许清除；否则返回 -EBUSY，联锁保持锁存。
+ *
+ * @return 0 清除成功; -EBUSY 仍处于危险状态; -1 fire 为 NULL
+ */
+int iems_fire_interlock_reset(iems_fire_safety_interlock_t* fire);
+
+/**
  * @brief 按 v3 语义推进消防联锁 (100ms 周期执行)
  *
  * 险情 = valid_mask & active_mask & IEMS_FIRE_INPUT_MASK_ALL 非零。任一有效位为 true 时
- * 同一拍置 is_pcs_emergency_stop=true；无险情时置 false。不设倒计时，不置气体释放、
- * breaker/damper/fan 或声光报警。缺任何 valid 位计入 unavailable_ticks。
+ * 同一拍置 is_pcs_emergency_stop=true；只有确认全 valid 且无险情的采样才清除 trip。
+ * 已 trip 后丢失传感器 (valid 不全或全无) 保持锁存，绝不 fail-open。不设倒计时，
+ * 不置气体释放、breaker/damper/fan 或声光报警。缺任何 valid 位计入 unavailable_ticks。
  * now_ms <= last_tick_ms 的拍跳过并计入 clock_regressions，不改变 trip。
  *
  * @param fire 联锁控制器

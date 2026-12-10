@@ -52,8 +52,8 @@ int edge_app_payload_validate(const char *execution_profile, const void *payload
     const uint8_t *bytes = (const uint8_t *)payload;
     if (!bytes || payload_len == 0) return fail(reason, reason_size, "payload is empty");
     if (payload_len >= 4 && memcmp(bytes, "\x7f" "ELF", 4) == 0) return 0;
-    if (payload_len >= 2 && bytes[0] == '#' && bytes[1] == '!') return 0;
-    return fail(reason, reason_size, "payload is not an executable entry");
+    /* A shebang payload is an unverified script; sidecar packages are ELF only. */
+    return fail(reason, reason_size, "payload is not an ELF executable");
 }
 
 /* Read only the profile field; the full manifest schema was validated before. */

@@ -47,7 +47,7 @@
           <select v-model="filterDomain" class="bg-transparent text-slate-200 focus:outline-none cursor-pointer font-bold">
             <option value="ALL">全部域</option>
             <option value="IEMS_EMS">IEMS（微电网能量管理）</option>
-            <option value="SMARTBOX_SAFETY">SMARTBOX（智能箱变五防）</option>
+            <option value="GRID_SAFETY">GRID（电网五防）</option>
             <option value="DCU_CHANNEL">DCU（台区采集网关）</option>
             <option value="DDS_TOPOLOGY">DDS（分布式网状通信）</option>
           </select>
@@ -310,7 +310,7 @@ export interface SOEEvent {
   timestamp: string;
   relativeDelta: string;
   severity: 'CRITICAL' | 'WARNING' | 'INFO' | 'ACTION';
-  domain: 'IEMS_EMS' | 'SMARTBOX_SAFETY' | 'DCU_CHANNEL' | 'DDS_TOPOLOGY';
+  domain: 'IEMS_EMS' | 'GRID_SAFETY' | 'DCU_CHANNEL' | 'DDS_TOPOLOGY';
   deviceName: string;
   oadCode: string;
   description: string;
@@ -376,7 +376,7 @@ const events = ref<SOEEvent[]>([
     timestamp: '16:40:08.500',
     relativeDelta: '+3.81s',
     severity: 'CRITICAL',
-    domain: 'SMARTBOX_SAFETY',
+    domain: 'GRID_SAFETY',
     deviceName: 'TRANSFORMER_WINDING_01',
     oadCode: '0x3015 (OVERTEMPERATURE)',
     description: '箱变高压侧绕组油温越限告警',
@@ -390,7 +390,7 @@ const events = ref<SOEEvent[]>([
     timestamp: '16:40:05.120',
     relativeDelta: '+7.19s',
     severity: 'ACTION',
-    domain: 'SMARTBOX_SAFETY',
+    domain: 'GRID_SAFETY',
     deviceName: 'SAFETY_INTERLOCK_BOX',
     oadCode: '0x2001 (FOUR_EYES_AUTH)',
     description: '电气五防双人复核指令下发通过 (Four-Eyes Principle)',

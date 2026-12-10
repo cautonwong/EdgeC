@@ -93,13 +93,13 @@ int console_ws_dispatch_command(const char *cmd, console_cmd_result_t *out_resul
             "  Watermark:      \x1b[32m4.8%%\x1b[0m (196 / 4096 slots)\n"
             "  Read Latency:   \x1b[32m42 ns\x1b[0m (Atomic POSIX SHM)\n"
             "  Throughput:     \x1b[32m24,580 TPS\x1b[0m\n"
-            "  Contract Tags:  \x1b[32m76 SmartBox / 30 IEMS / 7 DCU\x1b[0m\n"
+            "  Contract Tags:  \x1b[32m76 Grid / 30 IEMS / 7 DCU\x1b[0m\n"
             "  Buffer Drops:   \x1b[32m0 (Zero-Drop Guarantee)\x1b[0m");
     } else if (strncmp(cmd, "dds", 3) == 0) {
         snprintf(out_result->output, sizeof(out_result->output),
             "\x1b[36m[Cyclone DDS Mesh Status]\x1b[0m\n"
             "  Domain ID:      \x1b[32m0 (Industrial Default)\x1b[0m\n"
-            "  Participants:   \x1b[32m4 Active Nodes\x1b[0m (DCU-01, IEMS-02, SmartBox-03, ScadaGW-01)\n"
+            "  Participants:   \x1b[32m4 Active Nodes\x1b[0m (DCU-01, IEMS-02, GRID-03, ScadaGW-01)\n"
             "  Loss Rate:      \x1b[32m0.00%%\x1b[0m (Reliable Transient-Local QoS)\n"
             "  Throughput:     \x1b[32mRX: 14.8 KB/s · TX: 12.2 KB/s\x1b[0m\n"
             "  Liveliness:     \x1b[32mALIVE (Jitter: 28 µs)\x1b[0m");

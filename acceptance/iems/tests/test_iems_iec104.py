@@ -7,8 +7,8 @@
 
 1. **链路层**:STARTDT / STOPDT / TESTFR 的 ACT → CON;STOPDT 之后 TESTFR 保活
    与 STARTDT 重激活都要逐字节对上。
-2. **单客户端**:第二路 TCP 连上后由对端关闭,第一路不受影响;第一路断开后新
-   客户端能接管(产品只在链路错误后才允许覆盖活动 io)。
+2. **多客户端**:第二路 TCP 接入独立 APCI 会话,第一路不受影响;第一路断开后新
+   客户端能接管(每路会话独立复位,关闭一路不清另一路)。
 3. **总召**:ACT_CON → 数据(IOA 16386 = 台架 231.7V)→ ACT_TERM。
    这条把「台架 → 南向采集 → datahub → IEC104 编码」整条链串起来。
 4. **否定面**:不支持的 QOI 回负 ACT_CON 且无数据/无 ACT_TERM;CA 不匹配回
@@ -23,7 +23,7 @@
 
 剩余缺口:
   - 正的 C_SC 路径还没有可验的控制点:产品控制点表只有哨兵行
-    (cmd/iems/iems_driver_adapter.c 的 s_iec104_controls),IOA 24577 必然回 47。
+    (targets/iems/app/iems_driver_adapter.c 的 s_iec104_controls),IOA 24577 必然回 47。
     表入库后这条用例要把"拒绝"改成"回 COT 7 + 南向写落到唯一从站"。
   - 平台门禁拿不到设备级结论:test-platform 没有 IEC104 驱动且只读,自定义
     客户端也不产生平台设备证据。任务按 smoke 跑,失败会单列但不算设备准入。

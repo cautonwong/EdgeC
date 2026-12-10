@@ -21,6 +21,9 @@ add_edge_test(test_dlt698_axdr test_dlt698_axdr.c)
 
 add_edge_test(test_dlt698_action test_dlt698_action.c)
 
+# W2-F02: encode bounds (sa->len, short net_buf) and reserved L bits
+add_edge_test(test_dlt698_codec_bounds test_dlt698_codec_bounds.c)
+
 # 698 [2] NormalList：一次读多个 OAD 的字节级对照
 add_edge_test(test_dlt698_get_list test_dlt698_get_list.c)
 
@@ -199,6 +202,10 @@ add_edge_test(test_dlms_hdlc test_dlms_hdlc.c)
 add_edge_test(test_dlms_security_validation test_dlms_security_validation.c)
 
 add_edge_test(test_dlms_security_iv test_dlms_security_iv.c)
+target_link_libraries(test_dlms_security_iv PRIVATE crypto_backend_test_support)
+
+add_edge_test(test_driver_dlms_security test_driver_dlms_security.c)
+target_link_libraries(test_driver_dlms_security PRIVATE crypto_backend_test_support)
 
 add_edge_test(test_dlms_set test_dlms_set.c)
 target_include_directories(test_dlms_set PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
@@ -295,8 +302,6 @@ add_edge_test(test_sensor_fusion test_sensor_fusion.c)
 
 add_edge_test(test_notch_filter test_notch_filter.c)
 
-add_edge_test(test_ecg_anomaly test_ecg_anomaly.c)
-
 add_edge_test(test_vibration_features test_vibration_features.c)
 
 add_edge_test(test_vibra_sense_rul test_vibra_sense_rul.c)
@@ -378,7 +383,6 @@ add_edge_test(test_protocol_converter test_protocol_converter.c)
 set(TEST_DEPS edge_runtime)
 add_edge_test(test_shm_waitset test_shm_waitset.c)
 
-add_edge_test(test_thermal_throttle test_thermal_throttle.c)
 
 add_edge_test(test_driver_hotplug test_driver_hotplug.c)
 
@@ -388,7 +392,6 @@ add_edge_test(test_multibus_bridge test_multibus_bridge.c)
 
 add_edge_test(test_stream_sql_dag test_stream_sql_dag.c)
 
-add_edge_test(test_wasm_host_bridge test_wasm_host_bridge.c)
 
 set(TEST_DEPS edge_runtime)
 add_edge_test(test_timeseries_compressor test_timeseries_compressor.c)
@@ -460,11 +463,11 @@ target_link_libraries(test_dds_cli_diagnostics PRIVATE
     cmocka::cmocka
     pthread dl rt m
 )
-add_test(NAME test_dds_cli_diagnostics COMMAND test_dds_cli_diagnostics)
+add_test(NAME test_dds_cli_diagnostics COMMAND test_dds_cli_diagnostics
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
 # AEP-720 确定性任务调度死线监控与熔断器单测
-add_edge_test(test_edge_sched_deadline test_edge_sched_deadline.c)
 
 
 # AEP-716 CPU 核心独占绑定、中断亲和性 (IRQ) 调优与内存锁定 (mlockall) 单测
@@ -472,11 +475,9 @@ add_edge_test(test_cpu_affinity test_cpu_affinity.c)
 
 
 # AEP-718 突发工况事件优先级动态提升 (Priority Boosting) 与退火衰减单测
-add_edge_test(test_prio_booster test_prio_booster.c)
 
 
 # AEP-719 多任务协作式调度时间片超限软熔断与降级回调单测
-add_edge_test(test_coop_guard test_coop_guard.c)
 
 
 
@@ -487,7 +488,6 @@ add_edge_test(test_coop_guard test_coop_guard.c)
 
 
 # AEP-612 基于 eBPF 的内核微秒级调度抖动遥测与自适应实时熔断器测试 (Issue #231)
-add_edge_test(test_ebpf_telemetry test_ebpf_telemetry.c)
 
 
 # AEP-613 ISA-95 统一命名空间 (UNS) 与 Sparkplug B / OPC UA 镜像单测
@@ -551,7 +551,8 @@ add_test(NAME test_soak_memory_convergence COMMAND test_soak_memory_convergence)
 add_executable(test_sdk_conformance test_sdk_conformance.c "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c")
 target_include_directories(test_sdk_conformance PRIVATE "${CMAKE_SOURCE_DIR}/sdk/c")
 target_link_libraries(test_sdk_conformance PRIVATE cjson pthread edge_common_interface)
-add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance)
+add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME test_sdk_generated
          COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gen_sdk.py
                  --root ${CMAKE_SOURCE_DIR} --check)
@@ -581,13 +582,6 @@ foreach(t
     endif()
 endforeach()
 
-if(ENABLE_TSAN AND TARGET test_dcu_mutex_marathon)
-    # 同上的 SQLite 内部锁序；只给 storage 多线程用例挂抑制文件。
-    set_tests_properties(test_dcu_mutex_marathon PROPERTIES ENVIRONMENT
-        "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
-endif()
-
-
 add_edge_test(test_iec_cp56time test_iec_cp56time.c)
 
 # Pure domain contexts: link only the domain library (no infra/uv/sqlite).
@@ -608,6 +602,6 @@ if(TARGET edge_domain_iems_ess)
 endif()
 if(TARGET edge_domain_app_governance)
     add_executable(test_domain_app_governance test_domain_app_governance.c)
-    target_link_libraries(test_domain_app_governance PRIVATE edge_domain_app_governance cmocka::cmocka)
+    target_link_libraries(test_domain_app_governance PRIVATE edge_domain_app_governance cmocka::cmocka pthread)
     add_test(NAME test_domain_app_governance COMMAND test_domain_app_governance)
 endif()

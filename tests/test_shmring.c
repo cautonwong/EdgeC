@@ -1,4 +1,5 @@
 #include <cmocka.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -100,10 +101,186 @@ static void test_multi_process_concurrency(void** state) {
     }
 }
 
+static void test_rejects_invalid_slot_counts(void** state) {
+    (void)state;
+    shm_ring_t ring;
+    assert_int_not_equal(shmring_create(&ring, "bad", 0), 0);
+    assert_int_not_equal(shmring_create(&ring, "bad", 1000), 0);
+    assert_int_not_equal(shmring_create(&ring, "bad", SHMRING_MAX_SLOTS * 2), 0);
+}
+
+static void test_init_from_fd_validates_header(void** state) {
+    shm_ring_t* ring = (shm_ring_t*)*state;
+    shm_ring_t attached;
+    memset(&attached, 0, sizeof(attached));
+    assert_int_not_equal(shmring_init_from_fd(&attached, shmring_get_fd(ring),
+                                              sizeof(ShmRingHeader)),
+                         0);
+    int dupfd = dup(shmring_get_fd(ring));
+    assert_true(dupfd >= 0);
+    memset(&attached, 0, sizeof(attached));
+    assert_int_equal(shmring_init_from_fd(&attached, dupfd, ring->map_size), 0);
+    assert_int_equal(attached.hdr->slot_count, ring->hdr->slot_count);
+    assert_int_equal(attached.event_fd, -1);
+    shmring_close(&attached);
+}
+
+static void test_init_from_fd_keeps_stdin_open(void** state) {
+    shm_ring_t* ring = (shm_ring_t*)*state;
+    int dupfd = dup(shmring_get_fd(ring));
+    assert_true(dupfd >= 0);
+    shm_ring_t attached;
+    memset(&attached, 0xff, sizeof(attached));
+    assert_int_equal(shmring_init_from_fd(&attached, dupfd, ring->map_size), 0);
+    assert_int_equal(attached.event_fd, -1);
+    int before = fcntl(STDIN_FILENO, F_GETFD);
+    shmring_close(&attached);
+    assert_int_equal(fcntl(STDIN_FILENO, F_GETFD), before);
+}
+
+static void test_init_from_fd_rejects_short_backing(void** state) {
+    (void)state;
+    char path[] = "/tmp/edgec-short-ring-XXXXXX";
+    int fd = mkstemp(path);
+    assert_true(fd >= 0);
+    unlink(path);
+    assert_int_equal(ftruncate(fd, 128), 0);
+    shm_ring_t attached;
+    memset(&attached, 0, sizeof(attached));
+    assert_int_not_equal(shmring_init_from_fd(&attached, fd, 4096), 0);
+    assert_int_equal(close(fd), 0);
+}
+
+static void test_stalled_writer_recovers(void** state) {
+    (void)state;
+    shm_ring_t ring;
+    assert_int_equal(shmring_create(&ring, "stall", 4), 0);
+
+    /* Reserve position 0 and mark it in flight: a producer stalled inside its
+     * write window. */
+    uint64_t pos0 = atomic_fetch_add_explicit(&ring.hdr->write_idx, 1, memory_order_relaxed);
+    assert_int_equal(pos0, 0);
+    atomic_store_explicit(&ring.slot_seq[0], 1, memory_order_release);
+
+    stream_event_t msg = {0};
+    for (int i = 1; i <= 4; i++) {
+        msg.payload.val.i = i;
+        shm_ring_write(&ring, &msg);
+    }
+
+    /* Finish the stalled producer, then prove later writes reclaim slot 0. */
+    memset(&ring.slots[0], 0, sizeof(ring.slots[0]));
+    atomic_store_explicit(&ring.slot_seq[0], 2, memory_order_release);
+    uint64_t drops_before = atomic_load_explicit(&ring.hdr->drop_count, memory_order_relaxed);
+    for (int i = 5; i <= 24; i++) {
+        msg.payload.val.i = i;
+        shm_ring_write(&ring, &msg);
+    }
+    assert_int_equal(atomic_load_explicit(&ring.hdr->drop_count, memory_order_relaxed),
+                     drops_before);
+    assert_int_equal(atomic_load_explicit(&ring.hdr->seq, memory_order_relaxed), 25u);
+
+    /* The high-water mark lets the reader drain the newest four values. */
+    uint64_t seq = 21;
+    stream_event_t out = {0};
+    int seen = 0;
+    int last = 20;
+    while (shm_ring_read(&ring, &seq, &out) >= 0) {
+        assert_true((int)out.payload.val.i > last);
+        last = (int)out.payload.val.i;
+        seen++;
+    }
+    assert_int_equal(seen, 4);
+    assert_int_equal(last, 24);
+    shmring_destroy(&ring);
+}
+
+static void test_name_is_nul_terminated(void** state) {
+    (void)state;
+    shm_ring_t ring;
+    char long_name[240];
+    memset(long_name, 'n', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = '\0';
+    assert_int_equal(shmring_create(&ring, long_name, 16), 0);
+    assert_int_equal(ring.name[sizeof(ring.name) - 1], '\0');
+    assert_int_equal(strlen(ring.name), sizeof(long_name) - 1);
+    shmring_destroy(&ring);
+}
+
+static void test_wraparound_small_ring(void** state) {
+    (void)state;
+    shm_ring_t ring;
+    assert_int_equal(shmring_create(&ring, "wrap", 4), 0);
+    uint64_t seq = 0;
+    stream_event_t msg = {0};
+    stream_event_t out = {0};
+    for (int i = 0; i < 100; i++) {
+        memset(&msg, 0, sizeof(msg));
+        msg.payload.val.i = i;
+        shm_ring_write(&ring, &msg);
+    }
+    int seen = 0;
+    int last = -1;
+    while (shm_ring_read(&ring, &seq, &out) >= 0) {
+        assert_true(out.payload.val.i > last);
+        last = (int)out.payload.val.i;
+        seen++;
+    }
+    assert_int_equal(seen, 4); /* only the newest ring window survives */
+    shmring_destroy(&ring);
+}
+
+static void test_multi_producer_positions(void** state) {
+    (void)state;
+    shm_ring_t* ring = (shm_ring_t*)*state;
+    enum { PER_WRITER = 200 };
+    for (int writer = 1; writer <= 2; writer++) {
+        pid_t pid = fork();
+        assert_true(pid >= 0);
+        if (pid == 0) {
+            for (int i = 0; i < PER_WRITER; i++) {
+                stream_event_t msg = {0};
+                msg.device_id = (uint32_t)writer;
+                msg.payload.val.i = i;
+                shm_ring_write(ring, &msg);
+            }
+            _exit(0);
+        }
+    }
+    int status = 0;
+    for (int i = 0; i < 2; i++) {
+        pid_t reaped = wait(&status);
+        assert_true(reaped > 0);
+        assert_int_equal(WEXITSTATUS(status), 0);
+    }
+    uint64_t seq = 0;
+    stream_event_t out = {0};
+    int last[3] = {-1, -1, -1};
+    int seen = 0;
+    while (shm_ring_read(ring, &seq, &out) >= 0) {
+        int writer = (int)out.device_id;
+        assert_true(writer == 1 || writer == 2);
+        assert_true((int)out.payload.val.i > last[writer]);
+        last[writer] = (int)out.payload.val.i;
+        seen++;
+    }
+    uint64_t written = atomic_load(&ring->hdr->total_writes);
+    assert_int_equal((uint64_t)seen, written);
+    assert_true(written >= 300);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_single_thread_read_write, setup, teardown),
         cmocka_unit_test_setup_teardown(test_multi_process_concurrency, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_rejects_invalid_slot_counts, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_init_from_fd_validates_header, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_init_from_fd_keeps_stdin_open, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_init_from_fd_rejects_short_backing, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_stalled_writer_recovers, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_name_is_nul_terminated, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_wraparound_small_ring, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_multi_producer_positions, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

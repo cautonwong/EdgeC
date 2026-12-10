@@ -299,7 +299,8 @@ target_link_libraries(test_web_dcu_power_quality PRIVATE
     cmocka::cmocka
     pthread dl rt m
 )
-add_test(NAME test_web_dcu_power_quality COMMAND test_web_dcu_power_quality)
+add_test(NAME test_web_dcu_power_quality COMMAND test_web_dcu_power_quality
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
 # AEP-497 全局实时 SOE 毫秒级事件流中心与告警瀑布流看板测试
@@ -311,7 +312,8 @@ target_link_libraries(test_web_event_stream PRIVATE
     cmocka::cmocka
     pthread dl rt m
 )
-add_test(NAME test_web_event_stream COMMAND test_web_event_stream)
+add_test(NAME test_web_event_stream COMMAND test_web_event_stream
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
 # 阶段 2：电网物联高韧性与型式试验实战战役测试套件
@@ -319,6 +321,13 @@ add_executable(test_dcu_mutex_marathon test_dcu_mutex_marathon.c)
 target_include_directories(test_dcu_mutex_marathon PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
 target_link_libraries(test_dcu_mutex_marathon PRIVATE -Wl,--start-group dcu_app_lib edge_core pthread edge_linux_platform -Wl,--end-group)
 add_test(NAME test_dcu_mutex_marathon COMMAND test_dcu_mutex_marathon)
+if(ENABLE_TSAN)
+    # SQLite internally takes G then C on the open path and C then G on close.
+    # The suppression covers only SQLite's pthreadMutexEnter wrapper; first-party
+    # pthread lock order is still reported.
+    set_tests_properties(test_dcu_mutex_marathon PROPERTIES ENVIRONMENT
+        "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+endif()
 
 
 
