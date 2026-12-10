@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -441,5 +442,203 @@ func TestStaticServing(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unknown api = %d, want 401 before auth", resp.StatusCode)
+	}
+}
+
+func wsStatusLine(t *testing.T, base, cookie, origin, query string) string {
+	t.Helper()
+	addr := strings.TrimPrefix(base, "http://")
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	request := "GET /api/v1/ws" + query + " HTTP/1.1\r\nHost: " + addr +
+		"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+	if origin != "" {
+		request += "Origin: " + origin + "\r\n"
+	}
+	if cookie != "" {
+		request += "Cookie: edgeos_session=" + cookie + "\r\n"
+	}
+	request += "\r\n"
+	if _, err := conn.Write([]byte(request)); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatalf("ws status read: %v", err)
+	}
+	return line
+}
+
+func TestWebSocketRejectsCrossOriginAndInvalidHandles(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	if line := wsStatusLine(t, server.URL, operator.cookie.Value,
+		"https://evil.attacker.invalid", ""); !strings.Contains(line, "403") {
+		t.Fatalf("cross-origin ws = %q, want 403", line)
+	}
+	if line := wsStatusLine(t, server.URL, operator.cookie.Value, "", "?handles=1%2Cabc"); !strings.Contains(line, "400") {
+		t.Fatalf("invalid handles ws = %q, want 400", line)
+	}
+}
+
+func TestWebSocketRejectsAtCapacity(t *testing.T) {
+	product := &fakeProduct{}
+	wd, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	wd.wsMu.Lock()
+	wd.wsActive = maxWSConnections
+	wd.wsMu.Unlock()
+	line := wsStatusLine(t, server.URL, operator.cookie.Value, "", "")
+	if !strings.Contains(line, "503") {
+		t.Fatalf("ws at capacity = %q, want 503", line)
+	}
+	wd.wsMu.Lock()
+	wd.wsActive = 0
+	wd.wsMu.Unlock()
+}
+
+func TestWebSocketClosesAfterSessionRevoked(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	addr := strings.TrimPrefix(server.URL, "http://")
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	request := "GET /api/v1/ws HTTP/1.1\r\nHost: " + addr + "\r\nUpgrade: websocket\r\n" +
+		"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+		"Cookie: edgeos_session=" + operator.cookie.Value + "\r\n\r\n"
+	if _, err := conn.Write([]byte(request)); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	if line, err := reader.ReadString('\n'); err != nil || !strings.Contains(line, "101") {
+		t.Fatalf("ws handshake %q err %v", line, err)
+	}
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/logout", nil)
+	req.AddCookie(operator.cookie)
+	req.Header.Set("X-CSRF-Token", operator.csrf)
+	resp, env := doJSON(t, req)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("logout = %d/%s", resp.StatusCode, env.Code)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buffer := make([]byte, 256)
+	for {
+		if _, err := conn.Read(buffer); err != nil {
+			return
+		}
+	}
+}
+
+func TestRequestBodyLimitReturns413(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	admin := login(t, server.URL, "admin", "Admin-Pass-2026")
+	body := bytes.Repeat([]byte("x"), maxRequestBody+1)
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/apps", bytes.NewReader(body))
+	req.AddCookie(admin.cookie)
+	req.Header.Set("X-CSRF-Token", admin.csrf)
+	req.Header.Set("Content-Type", "application/json")
+	resp, env := doJSON(t, req)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || env.Code != "PAYLOAD_TOO_LARGE" {
+		t.Fatalf("oversized body = %d/%s", resp.StatusCode, env.Code)
+	}
+}
+
+func TestStaticDirectoryListingDisabled(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>ok</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hidden := filepath.Join(dir, "secret")
+	if err := os.Mkdir(hidden, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hidden, "file.txt"), []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wd, err := newWebd(config{uds: "/nonexistent", listen: "127.0.0.1:0", www: dir, insecureLoopback: true},
+		testAuthStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(wd)
+	defer server.Close()
+	resp, err := http.Get(server.URL + "/secret/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("directory listing = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestLoginRateLimitAndSemaphore(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	for i := 0; i < loginAttempts; i++ {
+		body := `{"username":"admin","password":"wrong"}`
+		req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/login", strings.NewReader(body))
+		resp, env := doJSON(t, req)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("bad login %d = %d/%s", i, resp.StatusCode, env.Code)
+		}
+	}
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/login",
+		strings.NewReader(`{"username":"admin","password":"Admin-Pass-2026"}`))
+	resp, env := doJSON(t, req)
+	if resp.StatusCode != http.StatusTooManyRequests || env.Code != "LOGIN_RATE_LIMITED" {
+		t.Fatalf("rate limited login = %d/%s", resp.StatusCode, env.Code)
+	}
+
+	busy, err := newWebd(config{uds: "/nonexistent", insecureLoopback: true}, testAuthStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy.loginGate <- struct{}{}
+	busy.loginGate <- struct{}{}
+	rec := httptest.NewRecorder()
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
+		strings.NewReader(`{"username":"admin","password":"Admin-Pass-2026"}`))
+	busy.handleLogin(rec, loginReq)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("busy login = %d, want 429", rec.Code)
+	}
+	<-busy.loginGate
+	<-busy.loginGate
+}
+
+func TestDeadPasswordRouteRemoved(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/password", nil)
+	req.AddCookie(operator.cookie)
+	req.Header.Set("X-CSRF-Token", operator.csrf)
+	resp, env := doJSON(t, req)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "PERMISSION_DENIED" {
+		t.Fatalf("dead password route = %d/%s", resp.StatusCode, env.Code)
 	}
 }
