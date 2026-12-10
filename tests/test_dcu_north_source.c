@@ -189,7 +189,7 @@ static void test_dcu_app_host_ports_contract(void** state) {
 
     uint32_t dense = 0;
     assert_int_equal(ctx.product.tag_map(&ctx, OAD_VOLTAGE, &dense), 0);
-    assert_int_equal(ctx.product.tag_map(&ctx, 0xDEADBEEFu, &dense), -1);
+    assert_int_equal(ctx.product.tag_map(&ctx, 0u, &dense), -1);
 
     char reason[32] = {0};
     int32_t sub_id = 0;
