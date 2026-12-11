@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """W2-07: IEMS Modbus point mapping single-source guard.
 
-`targets/iems/mappings/iems_modbus_mapping.yaml` is the only source of the ten
-Modbus points. `hx schema verify --strict-stale` must reproduce
+`targets/iems/mappings/iems_modbus_mapping.yaml` is the only source of the
+declared Modbus points (legacy measurements + v3 DIDO_REG0..9). `hx schema
+verify --strict-stale` must reproduce
 `targets/iems/generated/iems_modbus_mapping_gen.h` byte-for-byte, and the
 generated table must agree with the product-side tables so name/tag/dense can
 never drift by hand:
@@ -139,7 +140,9 @@ def parse_point_model(text):
         tag = re.search(r"\.tag_id\s*=\s*(\d+|IEMS_POINT_TAG_NONE)", tail)
         dense = re.search(r"\.dense_idx\s*=\s*(\d+|IEMS_POINT_DENSE_NONE)", tail)
         if tag and dense:
-            entries[match.group(1)] = (tag.group(1), dense.group(1))
+            # The slotless sentinel is written as dense_idx: 65535 in the YAML.
+            dense_text = "65535" if dense.group(1) == "IEMS_POINT_DENSE_NONE" else dense.group(1)
+            entries[match.group(1)] = (tag.group(1), dense_text)
     return entries
 
 

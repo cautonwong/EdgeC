@@ -1,5 +1,7 @@
-# IEMS Modbus-family point mapping: the single declarative source for the ten
-# real Modbus points (was s_modbus_points[] in iems_driver_adapter.c).
+# IEMS Modbus-family point mapping: the single declarative source for the
+# Modbus points (was s_modbus_points[] in iems_driver_adapter.c). The legacy
+# ten measurement points keep their v3 addresses; DIDO_REG0..9 are the v3
+# north wire registers 40001..40010 (dense 65535 = no device slot).
 # hx schema gen emits targets/iems/generated/iems_modbus_mapping_gen.h; the
 # driver looks points up through the generated .rodata table.
 # Extra keys (dense_idx/unit/min/max) are hx-tolerated metadata cross-checked
@@ -121,3 +123,115 @@ points:
     max: 3276.7
     address: { unit_id: 1, fc: 4, addr: 30319, reg_type: U16, count: 1 }
     doc: "Grid apparent power (input register)"
+  # v3 DIDO.Reg0..9: north wire holding registers 40001..40010. Read-only and
+  # slotless until the runtime point registry owns DIDO slots.
+  - handle: 7001
+    name: DIDO_REG0
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40001, reg_type: U16, count: 1 }
+    doc: "DIDO register 0"
+  - handle: 7002
+    name: DIDO_REG1
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40002, reg_type: U16, count: 1 }
+    doc: "DIDO register 1"
+  - handle: 7003
+    name: DIDO_REG2
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40003, reg_type: U16, count: 1 }
+    doc: "DIDO register 2"
+  - handle: 7004
+    name: DIDO_REG3
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40004, reg_type: U16, count: 1 }
+    doc: "DIDO register 3"
+  - handle: 7005
+    name: DIDO_REG4
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40005, reg_type: U16, count: 1 }
+    doc: "DIDO register 4"
+  - handle: 7006
+    name: DIDO_REG5
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40006, reg_type: U16, count: 1 }
+    doc: "DIDO register 5"
+  - handle: 7007
+    name: DIDO_REG6
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40007, reg_type: U16, count: 1 }
+    doc: "DIDO register 6"
+  - handle: 7008
+    name: DIDO_REG7
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40008, reg_type: U16, count: 1 }
+    doc: "DIDO register 7"
+  - handle: 7009
+    name: DIDO_REG8
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40009, reg_type: U16, count: 1 }
+    doc: "DIDO register 8"
+  - handle: 7010
+    name: DIDO_REG9
+    value_type: U64
+    access: RO
+    scale: 1.0
+    dense_idx: 65535
+    unit: ""
+    min: 0.0
+    max: 65535.0
+    address: { unit_id: 1, fc: 3, addr: 40010, reg_type: U16, count: 1 }
+    doc: "DIDO register 9"

@@ -530,6 +530,12 @@ add_edge_test(test_iems_alarm_state test_iems_alarm_state.c)
 target_include_directories(test_iems_alarm_state PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 
 
+# IEMS-EDGEC-DIDO-ALARM：DIDO_REG0..9 点表/北向读 + 条件评估器 raise/recover/fail-closed
+add_edge_test(test_iems_dido_alarm test_iems_dido_alarm.c)
+target_include_directories(test_iems_dido_alarm PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_dido_alarm PRIVATE iems_app_lib SQLite::SQLite3)
+
+
 # P6-02b 硬件健康阈值门控：门控表/纯求值/源端口 + 真 DataHub 点位
 add_edge_test(test_iems_health_monitor test_iems_health_monitor.c)
 

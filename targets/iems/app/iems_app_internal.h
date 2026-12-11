@@ -17,6 +17,7 @@
 #include "iems_app_manager_adapter.h"
 #include "iems_app_observe.h"
 #include "iems_app_runtime.h"
+#include "iems_alarm_evaluator.h"
 #include "iems_control_loop.h"
 #include "iems_execution_adapter.h"
 #include "iems_health_monitor.h"
@@ -90,6 +91,10 @@ struct iems_app_s {
     bool buses_attempted;
     bool started;
     bool alarm_loaded;
+    iems_alarm_evaluator_t alarm_evaluator;
+    bool alarm_evaluator_ready;
+    bool alarm_timer_initialized;
+    uv_timer_t timer_alarm;
     bool destroy_failed;
     iems_bus_wiring_t wiring;
     bool monitor_initialized;

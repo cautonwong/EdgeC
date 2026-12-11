@@ -28,6 +28,17 @@ const iems_point_name_entry_t g_iems_point_names[] = {
     {.name = "EMS.EMSMemHigh", .tag_id = 9003, .dense_idx = IEMS_POINT_DENSE_NONE},
     {.name = "EMS.EmmcDiskHigh", .tag_id = 9004, .dense_idx = IEMS_POINT_DENSE_NONE},
     {.name = "EMS.SsdDiskHigh", .tag_id = 9005, .dense_idx = IEMS_POINT_DENSE_NONE},
+    /* DIDO Reg0..9：v3 北向线寄存器 40001..40010，只有 wire 身份，无设备槽。 */
+    {.name = "DIDO_REG0", .tag_id = 7001, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG1", .tag_id = 7002, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG2", .tag_id = 7003, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG3", .tag_id = 7004, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG4", .tag_id = 7005, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG5", .tag_id = 7006, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG6", .tag_id = 7007, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG7", .tag_id = 7008, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG8", .tag_id = 7009, .dense_idx = IEMS_POINT_DENSE_NONE},
+    {.name = "DIDO_REG9", .tag_id = 7010, .dense_idx = IEMS_POINT_DENSE_NONE},
     /* iems_v3 旧名样例：名字已确认，tag_id 待 B1-B4 模板/点表输入。
      * LC6..LC10.PCS.* 与 BMS2.* 是前缀类，不是可列表的完整名。 */
     {.name = "LC1.PCS.SmokeDetectStatus",

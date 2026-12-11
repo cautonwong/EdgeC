@@ -43,6 +43,18 @@ extern "C" {
 #define IEMS_TAG_SOLAR_RELAY         8004
 #define IEMS_TAG_PCS_CONTROL         8005
 
+/* DIDO Reg0..9：v3 北向线寄存器 40001..40010；只读、无设备槽。 */
+#define IEMS_TAG_DIDO_REG0           7001
+#define IEMS_TAG_DIDO_REG1           7002
+#define IEMS_TAG_DIDO_REG2           7003
+#define IEMS_TAG_DIDO_REG3           7004
+#define IEMS_TAG_DIDO_REG4           7005
+#define IEMS_TAG_DIDO_REG5           7006
+#define IEMS_TAG_DIDO_REG6           7007
+#define IEMS_TAG_DIDO_REG7           7008
+#define IEMS_TAG_DIDO_REG8           7009
+#define IEMS_TAG_DIDO_REG9           7010
+
 /* 系统级硬件健康点（device 0；无设备槽，DataHub 回退 idx=tag_id） */
 /* System-level health tags get eight reserved dense handles just below
  * the app region; they are explicit product handles, not a tag-id fallback. */
