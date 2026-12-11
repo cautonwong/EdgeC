@@ -379,11 +379,13 @@ static int _assemble_observe(iems_app_t* app) {
         return -1;
     }
     const iems_sample_cfg_t sample_cfg = iems_observe_sample_cfg_default();
+    /* C2a: no EV/PCS producer is linked yet; the zero port is the empty
+     * producer, so the default boot keeps p_ev 0 and the online placeholders. */
     if (iems_observe_init(
             &app->observe, app->observe_host,
             (iems_sample_read_port_t){iems_observe_read_latest,
                                       (void*)iems_node_get_latest_value_port(app->node)},
-            &sample_cfg) != IEMS_OBSERVE_OK) {
+            (iems_ev_input_port_t){0}, &sample_cfg) != IEMS_OBSERVE_OK) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS observe: init rejected the sample config; boot aborted");
         return -1;
     }
