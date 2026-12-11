@@ -765,6 +765,13 @@ target_link_libraries(test_dds_qos_matrix PRIVATE -Wl,--start-group
     cmocka::cmocka
     pthread dl rt m)
 add_test(NAME test_dds_qos_matrix COMMAND test_dds_qos_matrix)
+# Same Cyclone DDS third-party teardown race as test_datahub_dds_mesh
+# (ddsi_serdata_unref free vs ddsrt_sendmsg read); this test uses a bare
+# add_test, so it does not inherit add_edge_test's TSan policy.
+if(ENABLE_TSAN)
+    set_tests_properties(test_dds_qos_matrix PROPERTIES
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0")
+endif()
 
 # These targets include the generated IDL headers. Without the dependency,
 # ninja can compile them before generate_idls rewrites the headers, and the
