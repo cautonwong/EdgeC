@@ -2084,12 +2084,12 @@ def main():
     if changed_file_list and os.path.isfile(changed_file_list):
         with open(changed_file_list, encoding="utf-8") as handle:
             changed = {line.strip() for line in handle if line.strip()}
-        if not any(
-            p.startswith(("ci/", "scripts/", "tools/scaffold.py"))
+        if changed and not any(
+            p.startswith(("ci/", "scripts/", "tools/scaffold.py", "tests/guards/"))
             for p in changed
         ):
             skip_fixtures = True
-            print("⚡ [REFUTATION_TESTING] Skipped guard fixture selftests (no ci/ or scripts/ changes); running all live guards...")
+            print("⚡ [REFUTATION_TESTING] Skipped guard fixture selftests (no ci/, scripts/ or guard-fixture changes); running all live guards...")
 
     if not skip_fixtures:
         total_tests = 0

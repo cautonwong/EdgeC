@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   # ==========================================
-  # Job 0: Tiered CI Planner (~5s, no checkout)
+  # Job 0: Tiered CI Planner (sparse checkout: formal manifest only)
   # ==========================================
   ci-plan:
     name: CI Tier Planner
@@ -52,11 +52,19 @@ jobs:
       run_formal: ${{ steps.plan.outputs.run_formal }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          # The formal trigger is derived from the proof manifest's `covers`
+          # column instead of a hardcoded file list that drifts.
+          sparse-checkout: formal/manifest
+          sparse-checkout-cone-mode: false
       - name: Compute CI tier and matrix
         id: plan
         uses: actions/github-script@v9
         with:
           script: |
+            const fs = require('fs');
+            const path = require('path');
             const event = context.eventName;
             const pr = context.payload.pull_request;
             const labels = pr ? (pr.labels || []).map(l => l.name) : [];
@@ -76,12 +84,34 @@ jobs:
                 per_page: 100,
               });
               const names = files.map(f => f.filename);
+              const covered = new Set();
+              try {
+                const manifestDir = path.join(process.env.GITHUB_WORKSPACE || '.', 'formal', 'manifest');
+                for (const file of fs.readdirSync(manifestDir)) {
+                  if (!file.endsWith('.tsv')) continue;
+                  const rows = fs.readFileSync(path.join(manifestDir, file), 'utf8').split('\n');
+                  for (const row of rows.slice(1)) {
+                    if (!row.trim()) continue;
+                    for (const cover of (row.split('\t')[2] || '').split(';')) {
+                      const source = cover.split(':')[0].trim();
+                      if (source) covered.add(source);
+                    }
+                  }
+                }
+              } catch (err) {
+                // Without the manifest we cannot tell which PRs touch proof-covered
+                // code; fail closed and run the strict formal job.
+                core.warning(`formal manifest unavailable (${err.message}); running formal for this PR`);
+                runFormal = true;
+              }
               runWebui = names.some(n =>
                 /^(web\/|go\/cmd\/edge-webd\/|go\/internal\/web\/|acceptance\/run_webui)/.test(n)
               );
-              runFormal = names.some(n =>
-                /^(formal\/|ci\/scripts\/check_formal)/.test(n)
-              );
+              if (!runFormal) {
+                runFormal = names.some(n =>
+                  /^(formal\/|ci\/scripts\/(?:check_formal|formal_))/.test(n) || covered.has(n)
+                );
+              }
               core.info(`PR #${pr.number}: ${names.length} changed files -> is_full=${isFull}, run_webui=${runWebui}, run_formal=${runFormal}`);
             } else {
               core.info(`Event=${event} -> full suite enabled`);

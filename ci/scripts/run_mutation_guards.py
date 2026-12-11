@@ -26,8 +26,10 @@ Usage:
 """
 
 import argparse
+import glob
 import hashlib
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -81,6 +83,58 @@ def parse_manifest(path):
                 )
             )
     return entries
+
+
+# A change to the guard infrastructure invalidates per-file matching; the tests
+# that prove the defects are triggers too, mapped through the CMake test
+# registration. An unattributable test change or an empty changed-file set runs
+# the whole manifest: "cannot tell" and "verified nothing" must not look green.
+FULL_RUN_PREFIXES = ("ci/",)
+TEST_PATH_RE = re.compile(r"(tests/[A-Za-z0-9_./-]+\.(?:py|c))\b")
+CTEST_NAME_RE = re.compile(r"-R\s+['\"]?\^?([A-Za-z0-9_.]+)")
+
+
+def _test_sources(entries, root):
+    """Map each guard entry to the test files that back it (best effort)."""
+    registered = {}
+    for path in glob.glob(os.path.join(root, "tests", "suites", "*.cmake")):
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        for match in re.finditer(r"add_edge_test\(\s*([A-Za-z0-9_]+)\s+([^\s)]+)", text):
+            registered.setdefault(match.group(1), os.path.join("tests", match.group(2)))
+    sources = {}
+    for entry in entries:
+        match = TEST_PATH_RE.search(entry.test_cmd)
+        if match:
+            sources[entry.name] = {match.group(1)}
+            continue
+        match = CTEST_NAME_RE.search(entry.test_cmd)
+        test_name = match.group(1) if match else ""
+        source = registered.get(test_name)
+        if source is None and test_name:
+            candidate = os.path.join("tests", test_name + ".c")
+            if os.path.isfile(os.path.join(root, candidate)):
+                source = candidate
+        # Script-level guards have no test source; their entry.file and ci/
+        # changes still select them.
+        sources[entry.name] = {source} if source else set()
+    return sources
+
+
+def select_entries(entries, changed, root):
+    if not changed or any(p.startswith(FULL_RUN_PREFIXES) for p in changed):
+        return entries
+    changed_tests = {p for p in changed if p.startswith("tests/")}
+    if not changed_tests:
+        return [entry for entry in entries if entry.file in changed]
+    sources = _test_sources(entries, root)
+    known = set().union(*sources.values()) if sources else set()
+    if changed_tests - known:
+        return entries  # cannot attribute the test change: fail closed
+    return [
+        entry for entry in entries
+        if entry.file in changed or sources.get(entry.name, set()) & changed_tests
+    ]
 
 
 def _sha256(data):
@@ -248,12 +302,11 @@ def run_manifest(args):
     elif changed_file_list and os.path.isfile(changed_file_list):
         with open(changed_file_list, encoding="utf-8") as handle:
             changed = {line.strip() for line in handle if line.strip()}
-        full_triggers = {"ci/mutation_guards.tsv"}
-        if not (changed & full_triggers):
-            entries = [entry for entry in entries if entry.file in changed]
-            if not entries:
-                print("✅ [MUTATION_GUARDS] 0 guards matched changed files (incremental PR mode)")
-                return 0
+        entries = select_entries(entries, changed, REPO_ROOT)
+        if not entries:
+            print("✅ [MUTATION_GUARDS] 0 guards matched changed files (incremental PR mode)")
+            return 0
+        print(f"⚡ [MUTATION_GUARDS] incremental mode: {len(entries)} guard(s) selected")
 
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _raise_interrupt)
@@ -307,6 +360,34 @@ def run_manifest(args):
 
 def run_selftest():
     failures = []
+
+    sample = [
+        Entry("fire", "domain/iems_ess/src/iems_fire_safety_interlock.c", "", "", "",
+              "ctest --test-dir {build} -R '^test_iems_fire_interlock_tick$'", 30),
+        Entry("shmring", "components/edge_core/src/shmring.c", "", "", "",
+              "ctest --test-dir {build} -R '^test_shmring$'", 30),
+    ]
+    fire_test = "tests/test_iems_fire_interlock_tick.c"
+    filter_cases = [
+        ("empty change set runs all guards", select_entries(sample, set(), REPO_ROOT), sample),
+        ("ci change runs all guards",
+         select_entries(sample, {"ci/scripts/run_mutation_guards.py"}, REPO_ROOT), sample),
+        ("backing test change runs its guard",
+         select_entries(sample, {fire_test}, REPO_ROOT), [sample[0]]),
+        ("matching source runs its guard",
+         select_entries(sample, {"domain/iems_ess/src/iems_fire_safety_interlock.c"}, REPO_ROOT),
+         [sample[0]]),
+        ("unattributable test change runs all guards",
+         select_entries(sample, {"tests/test_unmapped_guard_dep.c"}, REPO_ROOT), sample),
+        ("unrelated change runs nothing",
+         select_entries(sample, {"docs/x.md"}, REPO_ROOT), []),
+    ]
+    for label, got, want in filter_cases:
+        if got == want:
+            print(f"  ✅ [SELFTEST] {label}")
+        else:
+            failures.append(label)
+            print(f"  ❌ [SELFTEST] {label}: got {[entry.name for entry in got]}")
 
     def red_on_mutation(path):
         return f"! grep -q MUTATED {shlex.quote(path)}"
