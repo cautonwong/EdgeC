@@ -80,6 +80,7 @@ static int can_req_decode(void *priv, void *session, const uint8_t *buf, size_t 
 
     struct net_buf_simple nb;
     net_buf_simple_init_with_data(&nb, (void *)buf, len);
+    nb.len = (uint16_t)len; /* init_with_data 只设 size，不设 len（同 cia402） */
 
     edge_can_frame_t frame;
     if (can_decode_frame(&nb, &frame) != 0) return EDGE_ERR_INCOMPLETE;

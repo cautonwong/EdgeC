@@ -388,6 +388,13 @@ add_edge_test(test_northbound_downlink_e2e test_northbound_downlink_e2e.c)
 target_include_directories(test_northbound_downlink_e2e PRIVATE
     ${CMAKE_SOURCE_DIR}/components/edge_north/src)
 
+# G3：MQTT 上行端到端（真 mosquitto + 真 Paho + MqttJson 驱动）
+add_edge_test(test_northbound_mqtt_e2e test_northbound_mqtt_e2e.c)
+
+# G3：OPC UA 服务端 E2E（真 open62541 UA_Server + UA_Client）
+add_edge_test(test_opcua_server_e2e test_opcua_server_e2e.c)
+target_link_libraries(test_opcua_server_e2e PRIVATE open62541::open62541)
+
 
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 
