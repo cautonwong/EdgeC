@@ -285,6 +285,13 @@ static void test_a3_tag_contract_beats_rating(void **state) {
     assert_float_equal(shadow_8005(f.node), 500.0, 0.001);
     assert_int_equal(iems_node_get_pcs(f.node)->hardware_clamp_count, 2u);
 
+    /* G2 range trap: the contract is symmetric, so -600 kW must clamp to -500. */
+    cmd = strategy_cmd(-600.0, now_ms(), 2);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_float_equal(f.exec.value, -500.0, 0.001);
+    assert_float_equal(shadow_8005(f.node), -500.0, 0.001);
+    assert_int_equal(iems_node_get_pcs(f.node)->hardware_clamp_count, 3u);
+
     fixture_down(&f);
 }
 

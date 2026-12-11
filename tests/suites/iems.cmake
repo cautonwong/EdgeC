@@ -401,6 +401,14 @@ add_edge_test(test_iems_execution_port test_iems_execution_port.c)
 # P5-03b c20：8005 单一 writer sink（来源/模式门、夹、死区、每源计数）
 add_edge_test(test_iems_pcs_sink test_iems_pcs_sink.c)
 
+# G2 pilot: PCS read capability state/coverage and the trap vectors.
+add_edge_test(test_iems_capability_state test_iems_capability_state.c)
+target_include_directories(test_iems_capability_state PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_capability_state PRIVATE iems_app_lib)
+add_edge_test(test_iems_pcs_traps test_iems_pcs_traps.c)
+target_include_directories(test_iems_pcs_traps PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_pcs_traps PRIVATE iems_app_lib)
+
 # W2-03：唯一 SOC 策略（默认值/夹/充放门/keep 阈值）
 add_edge_test(test_iems_soc_policy test_iems_soc_policy.c)
 
