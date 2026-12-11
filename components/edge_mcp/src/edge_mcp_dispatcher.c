@@ -54,8 +54,9 @@ static int handle_datahub_read_tags(edge_mcp_dispatcher_t *disp, const cJSON *pa
                     cJSON_AddStringToObject(tag_obj, "status", "not_found");
                 }
             } else {
-                cJSON_AddNumberToObject(tag_obj, "value", 0.0);
-                cJSON_AddNumberToObject(tag_obj, "quality", 0);
+                /* No read port means nothing was read; 0.0 would be a fake sample. */
+                cJSON_AddNullToObject(tag_obj, "value");
+                cJSON_AddStringToObject(tag_obj, "status", "not_found");
             }
             cJSON_AddItemToArray(tags_arr, tag_obj);
         }

@@ -1,0 +1,172 @@
+# IEMS G4 in-repo audit and gate evidence (2026-12-11)
+
+Status: **in-repo audit complete; G4 gate NOT PASSED.** Every result below is
+`Tested (synthetic)` unless it is a pure code/guard check. No `Verified` claim
+is made; real inputs, the v3 authority bench and field hardware are `BLOCKED`
+(ENDSTATE §4/§6, DEC-05).
+
+- Worktree: `/home/power/worktrees/iems-g4-business`
+- Branch: `feat/g4-business-platform`
+- Audit base: `1f0d61f9` (merge of `origin/main` into `integration/iems-morning`)
+- Build: `/tmp/edgec-build/iems-g4-business`, single-product IEMS closure,
+  `-DCMAKE_BUILD_TYPE=Debug -DENABLE_WEB_BUILD=OFF`
+- Authority: migration route §4 G4
+  (`/home/power/worktrees/migration/IEMS-V3-MIGRATION-ROUTE-2026-12-02.md`),
+  ADR-0018 (spec is the expected-value authority), ENDSTATE A5/A7.
+- Prerequisite: TASK-POOL `IEMS-G4` depends on `IEMS-G3`; `IEMS-G3` is still
+  `PROPOSED`, so G4 cannot close even if every in-repo item below is green.
+
+G4 gate as written in the route:
+
+> G4 范围内能力覆盖率 100%；shadow 差异 0；无 double-write。
+> app 点可订阅、grant generation/回滚/掉电事务通过；DataHub 只 bulk 的入口拒绝测试通过。
+
+## 1. Audit matrix
+
+| G4 line | Verdict | In-repo implementation | Focused evidence |
+| --- | --- | --- | --- |
+| BESS aggregation | implemented (synthetic site profile) | `domain/iems_ess/src/iems_bess_aggregate.c`, private `struct iems_bess_s`; `targets/iems/app/iems_control_loop.c` (`iems_control_loop_bess_create`) | `test_iems_bess_aggregate` (V1-V15/P1-P10 incl. 10k property), `test_iems_bess_cycle`, `test_iems_bess_expansion_state`, `test_iems_bess_expansion_power` |
+| Microgrid state machine | implemented (synthetic) | `domain/iems_ess/src/iems_tou_demand.c` (THRESHOLD latch state), `targets/iems/app/iems_microgrid_coordinator.c`, `targets/iems/app/iems_bess_expansion_state.c` | `test_iems_tou_demand`, `test_iems_coordinator_strategies`, `test_iems_energy_strategy`, `test_iems_bess_expansion_state` |
+| Strategy suite | implemented | five-slot host/group and adapters: `targets/iems/app/iems_strategy_host.c`, `iems_strategy_group.c`, `iems_strategy_priority.c`, `iems_strategy_exec*.c`, `iems_pf_*.c`, `iems_ev_*.c` | `test_iems_strategy_host`, `_host_cfg`, `_group`, `_priority`, `_priority_cfg`, `_exec`, `_exec_io`, `_samples`, `test_iems_coordinator_strategies` |
+| Alarm runtime | implemented with a synthetic rule table; real rules BLOCKED | `targets/iems/app/iems_alarm_registry.c`, `iems_alarm_state.c`, `iems_alarm_evaluator.c`; timer wiring in `iems_app.c` | `test_iems_alarm_registry` (real zh_CN/en_US fixtures), `test_iems_alarm_startup`, `test_iems_alarm_state`, `test_iems_dido_alarm` |
+| Product point store | implemented | `components/data_plane/point_store/src/point_store.c`, `include/point_store.h`; IEMS assembly in `iems_node.c` (product 131072 + app 4096 slots) | `test_point_store` (layout, app region, dirty drain, stale, seqlock, snapshot/WAL) |
+| ACL resolver | implemented; its 12-acceptance unit test is full-build-only | `components/data_plane/point_store/src/acl_resolver.c`; `components/edge_app_host/src/app_host_product_ports.c` wires resolve/snapshot; IEMS profile `targets/iems/mappings/iems_product_profile.c` | `test_acl_resolver` is in `tests/suites/full_only.cmake` (needs DCU profiles, not in the IEMS closure); IEMS resolution path is exercised by `test_iems_app_host_ports` (`app.demo.value`, product profile names) |
+| app-manager registry | implemented | `components/edge_mgmt/src/edge_app_mgr.c`; IEMS adapter `targets/iems/app/iems_app_manager_adapter.c`; registry snapshots in `infra/storage/sqlite_adapters/src/edge_registry_snapshot.c` | `test_edge_app_mgr`, `test_rest_apps`, `test_iems_app_runtime`, `test_registry_snapshot` |
+| Grant generation / rollback / power-loss | implemented | `infra/storage/sqlite_adapters/src/edge_authz_sqlite.c` (generation bump in the same transaction), `app_tx_sqlite.c`, `domain/app_governance/src/app_grant_cache.c` | `test_edge_authz_sqlite`, `test_app_grant_cache_zero_sql` (revoke bumps generation, old handle gets `DENIED_REVOKED`), `test_app_tx_crash` (SIGKILL before COMMIT leaves no rows and generation unchanged), `test_app_upgrade_grants`, `test_edge_app_mgr` crash-recovery grant tests |
+| DataHub bulk-only boundary | implemented | `components/edge_core/src/datahub.c` rejects BATCH/REF through `stream_event_from_msg`; `ci/scripts/check_datahub_shadow_boundary.py` with empty `ci/baseline/datahub_shadow_boundary.txt` | guard clean on repo, good fixture passes, bad fixture fails with the documented violations; `test_datahub` now asserts BATCH/REF are rejected before any ring write |
+| Double-write rejection / single writer | implemented | shadow hard gate in `iems_node.c` (`IEMS_WRITE_DENIED_SHADOW` on all control paths); c20 8005 sink rejects non-STRATEGY sources (`iems_node_apply_pcs_command`) | `test_iems_shadow_gate` (4 control paths denied, 0 execution calls, control mirror unchanged), `test_iems_pcs_sink` A10 (north rejected, strategy still single writer), `test_iems_control_loop`, `test_iems_execution_port` |
+| Consumer: north | implemented | `targets/iems/app/iems_north_adapter.c` reads through `edge_latest_value_port_t`; event transport uses the DataHub ring (bulk) | `test_iems_dido_alarm`, `test_northbound_*`, `test_iems_north_accept_block` |
+| Consumer: UI / Go | implemented | `targets/iems/app/iems_control_points.c` reads the point store for `/api/v1/points/latest`; `go/cmd/edge-webd` only proxies that UDS route and never touches `/dev/shm` or SQLite | `test_rest_apps`, `test_rest_uds` (full-only); new `test_iems_app_host_ports` case reads an app slot through the management port |
+| Consumer: strategy | implemented | observe read port `iems_app.c` uses `iems_observe_read_latest` over the latest-value port | `test_iems_app_observe`, `test_iems_app_observe_app` |
+| Consumer: MCP | **partial** | tool-port adapter exists at `infra/datahub_bridges/src/datahub_read_bridge.c` (`edge_mcp_point_store_tool_port`), but no product composition root wires it; `targets/iems/app/iems_cli.c` builds the dispatcher with a NULL env. A standalone `edge-mcp-server` is an ENDSTATE §6 non-goal. | `test_mcp_dispatcher` (new: a missing read port now reports `not_found` instead of fabricating `0.0`); no test can yet prove live MCP reads from the product store |
+| App point subscribable | implemented | app slots live in the same `point_store` and dirty drain; the management port reads the same slots. App-to-app subscription remains denied by A7/DEC-14 (`app_host_product_ports.c`). | new `test_iems_app_host_ports` case: write an app slot, drain a subscriber with that handle, read it back via `iems_control_points_latest_json` |
+| App point history keying | **partial** | contract implemented in `components/edge_mgmt/include/edgeos/point_history.h` / `src/point_history.c`: source query by `app_id` + `contract_version`, dedup by `(point_name, source_ts, seq)`. The `app_point_history` table, host write on `point_publish`, retention/quota and 1m downsampling from `docs/design/app-platform/06-data-and-configuration.md` are not implemented. | `test_app_backfill` now asserts the source is queried for the expected `app_id`/`contract_version` with `point == NULL`; no storage adapter exists |
+| Capability coverage 100% | **BLOCKED** | no G4 coverage artifact; G3 prerequisite is still `PROPOSED`; real v3 authority/inputs absent | see §3 |
+| Shadow diff 0 | **BLOCKED** | requires the bench with v3 authoritative and EdgeC shadow for each G4 capability | see §3 |
+| Field hardware | **BLOCKED** | PCS/BMS/fire panel/relays/meters/ESAM not in CI | see §3 |
+
+## 2. Proven in-repo items
+
+Build (focused IEMS closure):
+
+```sh
+cmake /home/power/worktrees/iems-g4-business -GNinja \
+  -DEDGEC_PRODUCT=iems -DCMAKE_BUILD_TYPE=Debug -DENABLE_WEB_BUILD=OFF
+ninja -j2 <focused test targets>
+```
+
+Result: build exit 0. `check_build_warnings.py` on the focused build log:
+`✅ No new violations. 0 tracked debt item(s) remain pinned.` (all 39 raw
+warnings are in `.local/` or `third-party/`, which the guard ignores).
+
+Focused ctest, run sequentially with `--output-on-failure`:
+
+```sh
+# Main G4 group (33 tests). This first run passed 32/33; test_iems_app_runtime
+# failed because the app-host target had not been built, not because of code.
+ctest --output-on-failure -R '^(test_app_backfill|test_app_grant_cache_zero_sql|test_app_host_server|test_app_points|test_app_tx_crash|test_app_upgrade_grants|test_datahub|test_iems_alarm_registry|test_iems_alarm_startup|test_iems_alarm_state|test_iems_app_host_ports|test_iems_app_runtime|test_iems_bess_aggregate|test_iems_bess_cycle|test_iems_bess_expansion_power|test_iems_bess_expansion_state|test_iems_business_engines|test_iems_control_loop|test_iems_coordinator_strategies|test_iems_dido_alarm|test_iems_energy_strategy|test_iems_execution_port|test_iems_node|test_iems_pcs_sink|test_iems_shadow_gate|test_iems_strategy_exec|test_iems_strategy_group|test_iems_strategy_host|test_iems_strategy_host_cfg|test_iems_strategy_priority|test_iems_tou_demand|test_point_store|test_rest_apps)$'
+
+# Build the missing app-host dependency, then rerun the one failed test.
+ninja -j2 app-host
+ctest --output-on-failure -R '^test_iems_app_runtime$'          # 1/1 passed
+
+# Grant/registry/stream/observe groups.
+ctest --output-on-failure -R '^(test_edge_app_mgr|test_edge_authz_sqlite)$'          # 2/2
+ctest --output-on-failure -R '^(test_registry_snapshot|test_stream_batch_ownership|test_domain_app_governance|test_iems_strategy_samples)$'  # 4/4
+ctest --output-on-failure -R '^(test_iems_app_observe|test_iems_app_observe_app|test_iems_control_route_e2e)$'  # 3/3
+ctest --output-on-failure -R '^test_mcp_dispatcher$'                                  # 1/1
+```
+
+Final result: **43/43 distinct focused tests passed**, 0 failed. Gate-specific
+cases:
+
+- `test_iems_shadow_gate`: all four control paths denied under shadow, execution
+  port calls 0, control mirror values unchanged; normal mode reaches the port once.
+- `test_iems_pcs_sink` A10: a north 8005 source is rejected while the strategy
+  sink stays the single writer; `test_iems_node`/`test_iems_execution_port`
+  cover the same aggregate write path.
+- `test_app_tx_crash`: SIGKILL before COMMIT leaves `app_registry`, `app_point`,
+  `app_grant` and `grant_generation` untouched; a normal transaction commits all
+  together and rollback leaves no rows.
+- `test_app_grant_cache_zero_sql`: revoke bumps the generation, an already
+  resolved handle gets `DENIED_REVOKED`, and the hot path executes zero SQL.
+- `test_edge_app_mgr`: upgrade crash recovery restores the full grant sidecar;
+  downgrade/rollback and uninstall transaction tests pass.
+- `test_datahub` (new case): BATCH and REF are rejected before any ring write;
+  a SCALAR publish still increments `total_writes`.
+- `test_iems_app_host_ports` (new case): an app slot write is delivered to a
+  dirty-drain subscriber with the app handle and is read back through
+  `iems_control_points_latest_json`.
+- `test_app_backfill`: the history source is queried with
+  `app_id="app.demo"`, `contract_version="cv1"` and `point=NULL`; dedup is by
+  `(point_name, source_ts, seq)`.
+- `test_mcp_dispatcher` (new case): with no read port,
+  `datahub_read_tags` reports `value=null, status=not_found` instead of `0.0`.
+- `test_iems_alarm_registry/startup/state/dido_alarm`, `test_point_store`,
+  `test_rest_apps`: registry real-file counts, startup fail-closed, raise/
+  recover/ack/suppress, app region/dirty drain/WAL, and app API transactions.
+
+DataHub bulk-only guard (run after the source/test edits):
+
+```sh
+python3 ci/scripts/check_datahub_shadow_boundary.py --root .
+python3 ci/scripts/check_datahub_shadow_boundary.py --root tests/guards/fixtures/good_datahub_shadow_boundary
+python3 ci/scripts/check_datahub_shadow_boundary.py --root tests/guards/fixtures/bad_datahub_shadow_boundary
+```
+
+Result: repo clean (0 pinned legacy shadow calls), good fixture exit 0, bad
+fixture exit 1 with the five expected violations (direct shadow read/write,
+count growth, stale entries). This is the "DataHub only bulk entry rejects"
+evidence in-repo.
+
+## 3. BLOCKED items (real inputs, bench, hardware)
+
+1. **Real site inputs are missing.** `DEC-05-INPUT-EXEMPTION-2026-12-11.md`
+   is `PROPOSED` and unsigned. E-01..E-10 accept synthetic stand-ins only
+   (templates, north maps, alarm_def); N-01..N-16 have no replacement and keep
+   the corresponding capabilities unverified. Synthetic files must not be
+   counted as real inputs or as `Verified` (ENDSTATE §4/§6).
+2. **G3 prerequisite not passed.** TASK-POOL row `IEMS-G4` depends on
+   `IEMS-G3` (devices and northbound), which is still `PROPOSED`. MQTT broker,
+   OPC UA history/multi-client, IEC104 control point table/clock sync and real
+   24-vendor traces remain external.
+3. **Shadow diff 0 and coverage 100%** need the bench in route §7: v3
+   authoritative, EdgeC read-only/shadow, per-capability old/shadow/new, with
+   real v3 traces or a real site. The in-repo evidence is synthetic and only
+   proves the local logic/guards.
+4. **Field hardware:** real PCS/BMS/fire panel/relay/ESAM/meter behavior,
+   timing and calibration are not in CI; HIL/EMC/type tests remain `BLOCKED`.
+
+## 4. Remaining in-repo gaps (ISSUES)
+
+1. **MCP live surface:** no product composition root calls
+   `edge_mcp_point_store_tool_port`; the CLI is a separate process with no
+   point-store access. Until a product-owned MCP call path (and its grant
+   enforcement) is decided, MCP consumer migration is incomplete. The read
+   path no longer fabricates a value when the port is absent.
+2. **App point history storage:** `app_point_history` (design 06) is not
+   created and `point_publish` does not append; retention/quota/downsampling
+   are absent. The backfill/dedup contract and its keying are implemented and
+   tested; the storage half is not.
+3. **ACL resolver acceptance tests:** the 12 checks in
+   `docs/design/app-platform/10-product-points.md` §8 live in
+   `tests/test_acl_resolver.c`, which is full-build-only because it links the
+   DCU profiles. The IEMS closure exercises the resolver through
+   `test_iems_app_host_ports`, but the standalone acceptance test was not run
+   here.
+4. **Alarm runtime exposure:** alarm state has raise/ack/recover/suppress and
+   the loaded registry, but there is no management/UI snapshot or alarm
+   history wiring; only a synthetic evaluator rule table is wired. Real rules
+   need the missing input package.
+5. **App point naming for UI:** the management read is handle-based
+   (`/api/v1/points/latest?handles=`); there is no name-addressed app point
+   endpoint. The registry snapshot exposes slots to the management plane, so
+   the UI can discover them, but the design says slots are infra IDs.
+
+## 5. Verdict
+
+- In-repo G4 business/platform pieces are implemented and focused tests cover
+  them, except the MCP live surface and app point history storage noted above.
+- **G4 gate: NOT PASSED.** Coverage 100%, shadow diff 0 and `Verified` require
+  G3, real inputs and the v3 authority bench; they are `BLOCKED`, not green.
+- Overall: **ISSUES + BLOCKED**. Synthetic-only evidence is not a gate pass.

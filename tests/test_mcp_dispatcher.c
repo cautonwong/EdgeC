@@ -251,6 +251,30 @@ static void test_write_unknown_tag_rejected(void) {
     printf("  --> Unknown-tag and no-port writes rejected without calling write.\n");
 }
 
+static void test_read_without_port_is_not_found(void) {
+    printf("[TEST] Testing reads without a tool port report not_found...\n");
+    edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(NULL);
+    assert(disp != NULL);
+
+    char *resp = edge_mcp_dispatch_json(
+        disp,
+        "{\"jsonrpc\":\"2.0\",\"id\":25,\"method\":\"tools/call\",\"params\":{\"name\":"
+        "\"datahub_read_tags\",\"arguments\":{\"tag_ids\":[4097]}}}");
+    assert(resp != NULL);
+    cJSON *payload = tool_text_payload(resp);
+    cJSON *tags = cJSON_GetObjectItem(payload, "tags");
+    assert(cJSON_IsArray(tags));
+    cJSON *tag = cJSON_GetArrayItem(tags, 0);
+    assert(cJSON_IsNull(cJSON_GetObjectItem(tag, "value")));
+    cJSON *status = cJSON_GetObjectItem(tag, "status");
+    assert(cJSON_IsString(status));
+    assert(strcmp(status->valuestring, "not_found") == 0);
+    cJSON_Delete(payload);
+    free(resp);
+    edge_mcp_dispatcher_destroy(disp);
+    printf("  --> Missing read port never fabricates a value.\n");
+}
+
 static void test_dispatcher_create_destroy(void) {
     printf("[TEST] Testing MCP Dispatcher lifecycle & default tools registration...\n");
     uv_loop_t *loop = uv_default_loop();
@@ -490,6 +514,7 @@ int main(void) {
     test_dispatcher_create_destroy();
     test_dispatcher_with_fake_tool_port();
     test_write_unknown_tag_rejected();
+    test_read_without_port_is_not_found();
     test_jsonrpc_initialize_and_ping();
     test_jsonrpc_tools_list_and_call();
     test_jsonrpc_error_handling();
