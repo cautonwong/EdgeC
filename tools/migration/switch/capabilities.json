@@ -1,0 +1,89 @@
+{
+  "schema": "iems-g5-capabilities/v1",
+  "note": "G5 capability manifest seeded from docs/evidence/IEMS-R1/R1-SCOPE.md. All rows stay old until the real bench switchover; synthetic parity evidence is not a lift. Owner: iems-dev.",
+  "capabilities": [
+    {
+      "id": "pcs_control",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_pcs_sink",
+        "test_iems_control_loop",
+        "ci/scripts/check_iems_control_slave.py"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "bms_aggregate",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_bms_cluster_engine",
+        "test_iems_node"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "grid_meter_southbound",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_driver_adapter",
+        "acceptance iems-control-route"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "fire_interlock",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_fire_interlock_tick",
+        "test_iems_control_loop",
+        "docs/evidence/IEMS-ARCH-D51-tick"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "anti_backflow_tou_demand",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_coordinator_strategies",
+        "test_iems_tou_demand",
+        "test_iems_demand"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "iec104_north_multiclient",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_iec104_north"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "mqtt_northbound",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_northbound",
+        "test_iems_north_adapter"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "soc_policy",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "iems_soc_policy.h",
+        "test_iems_soc_policy",
+        "test_iems_control_loop"
+      ],
+      "last_parity": null
+    }
+  ]
+}
