@@ -22,6 +22,9 @@ typedef struct {
     size_t queries;
     uint64_t last_end_ts;
     int fail;
+    char last_app_id[64];
+    char last_contract_version[32];
+    bool last_point_null;
 } fake_source_t;
 
 typedef struct {
@@ -45,9 +48,10 @@ static int _src_query(void *ctx, const char *app_id, const char *contract_versio
                       const char *point, uint64_t end_ts, size_t limit, edge_history_row_t *out,
                       size_t *count, char *next_cursor, size_t cursor_cap) {
     fake_source_t *source = (fake_source_t *)ctx;
-    (void)app_id;
-    (void)contract_version;
-    (void)point;
+    snprintf(source->last_app_id, sizeof(source->last_app_id), "%s", app_id ? app_id : "");
+    snprintf(source->last_contract_version, sizeof(source->last_contract_version), "%s",
+             contract_version ? contract_version : "");
+    source->last_point_null = point == NULL;
     if (source->fail) return -1;
 
     source->queries++;
@@ -129,6 +133,10 @@ static void test_boundary_dedup_and_live(void **state) {
 
     assert_int_equal(edge_backfill_step(&bf, 3000), EDGE_BACKFILL_OK);
     assert_int_equal(bf.state, EDGE_BACKFILL_LIVE);
+    /* The source is queried for one app and one contract version, all points. */
+    assert_string_equal(source.last_app_id, "app.demo");
+    assert_string_equal(source.last_contract_version, "cv1");
+    assert_true(source.last_point_null);
     assert_int_equal(bf.delivered, 7);
     assert_int_equal(bf.duplicates_dropped, 4);
     assert_int_equal(bf.buffered, 0);

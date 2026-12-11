@@ -146,9 +146,30 @@ static void test_destroy_after_vtable_init(void **state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
+/* The ring slot type has no pointer member: BATCH and REF fail the bulk-only
+ * entry before any write, instead of being silently coerced or dropped. */
+static void test_publish_rejects_non_bulk_payloads(void** state) {
+    test_ctx_t* ctx = (test_ctx_t*)*state;
+    pipe_msg_t msg = {0};
+    uint64_t before = datahub_get_ring_total_writes(&ctx->hub);
+
+    msg.type = PIPEMSG_TYPE_BATCH;
+    msg.tag_id = 1;
+    assert_int_equal(datahub_publish(&ctx->hub, &msg), -1);
+    msg.type = PIPEMSG_TYPE_REF;
+    assert_int_equal(datahub_publish(&ctx->hub, &msg), -1);
+    assert_int_equal(datahub_get_ring_total_writes(&ctx->hub), before);
+
+    msg.type = PIPEMSG_TYPE_SCALAR;
+    msg.payload.val.f = 1.0;
+    assert_int_equal(datahub_publish(&ctx->hub, &msg), 0);
+    assert_int_equal(datahub_get_ring_total_writes(&ctx->hub), before + 1);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_datahub_notify, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_publish_rejects_non_bulk_payloads, setup, teardown),
         cmocka_unit_test(test_destroy_after_vtable_init),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
