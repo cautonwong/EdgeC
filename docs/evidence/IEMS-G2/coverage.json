@@ -1,0 +1,77 @@
+{
+  "capability": "pcs-read",
+  "source": "targets/iems/mappings/iems_modbus_mapping.yaml",
+  "generated_by": "tools/migration/g2_pcs/coverage.py",
+  "selector": "access == RO && dense_idx != 65535",
+  "state": "shadow",
+  "total": 10,
+  "bound": 10,
+  "unbound": [],
+  "old": 0,
+  "shadow": 10,
+  "new": 0,
+  "covered": 0,
+  "coverage": 0.0,
+  "points": [
+    {
+      "tag": 1001,
+      "name": "VOLTAGE_PHASE_A",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 1003,
+      "name": "GRID_POWER",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 1004,
+      "name": "GRID_FREQUENCY",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 4001,
+      "name": "BATTERY_SOC",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 4003,
+      "name": "BATTERY_POWER",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 8001,
+      "name": "SOLAR_POWER",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 8003,
+      "name": "SOLAR_VOLTS",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 8004,
+      "name": "SOLAR_RELAY",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 1005,
+      "name": "GRID_REACTIVE_POWER",
+      "state": "shadow",
+      "bound": true
+    },
+    {
+      "tag": 1006,
+      "name": "GRID_APPARENT_POWER",
+      "state": "shadow",
+      "bound": true
+    }
+  ]
+}
