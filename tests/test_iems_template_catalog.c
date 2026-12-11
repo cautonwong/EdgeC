@@ -378,8 +378,8 @@ static void test_static_catalog_unchanged(void **state) {
     char err[256];
     err[0] = '\0';
     const iems_config_point_catalog_t *catalog = iems_config_static_catalog();
-    int count = catalog->list_points(catalog->ctx, 7, "ModbusRTUHiCRC", "IGNORED.json", out, 16,
-                                     err, sizeof(err));
+    int count = catalog->list_points(catalog->ctx, 7, "ModbusRTUHiCRC", "IGNORED.json", out,
+                                     IEMS_CONFIG_MAX_POINTS_PER_DEVICE, err, sizeof(err));
     assert_true(count > 0);
     assert_string_equal(err, "");
     int found = 0;

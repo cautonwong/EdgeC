@@ -1204,9 +1204,11 @@ int iems_config_catalog_static(void *ctx, uint16_t device_id, const char *protoc
         int known = _protocol_has_point(protocol, meta[i].id);
         if (known < 0) return -1;
         if (!known) continue;
-        uint32_t dense = 0;
-        /* DIDO is wire-only (no dense slot); other slotless tags fail closed. */
-        if (iems_point_slot(meta[i].id, &dense) != 0) { if (strcmp(meta[i].category, "DIDO") != 0) return -1; continue; }
+        uint32_t dense = IEMS_POINT_DENSE_NONE;
+        /* DIDO is wire-only (tag-keyed runtime handle); other slotless tags fail closed. */
+        if (iems_point_slot(meta[i].id, &dense) != 0 && strcmp(meta[i].category, "DIDO") != 0) {
+            return -1;
+        }
         if (count >= cap) return -1;
         out[count].tag_id = meta[i].id;
         out[count].name = meta[i].name;
@@ -1248,14 +1250,22 @@ static int _attach_points(iems_config_model_t *model, const iems_config_point_ca
             return iems_config_fail(err, err_size, "POINT_CAPACITY", device->source_path, device->protocol);
         }
         for (int p = 0; p < count; p++) {
+            bool wire_only = points[p].dense_idx == IEMS_POINT_DENSE_NONE;
             if (points[p].tag_id == IEMS_POINT_TAG_NONE || !points[p].name ||
-                points[p].dense_idx >= IEMS_POINT_DENSE_PER_DEVICE) {
+                (!wire_only && points[p].dense_idx >= IEMS_POINT_DENSE_PER_DEVICE)) {
+                return iems_config_fail(err, err_size, "INVALID_POINT_CATALOG", device->source_path,
+                             device->protocol);
+            }
+            /* Only DIDO may be wire-only; any other slotless tag is a catalog bug. */
+            const edge_tag_meta_t *pmeta =
+                wire_only ? iems_get_tag_meta(points[p].tag_id) : NULL;
+            if (wire_only && (!pmeta || strcmp(pmeta->category, "DIDO") != 0)) {
                 return iems_config_fail(err, err_size, "INVALID_POINT_CATALOG", device->source_path,
                              device->protocol);
             }
             for (int q = 0; q < p; q++) {
                 if (points[q].tag_id == points[p].tag_id ||
-                    points[q].dense_idx == points[p].dense_idx) {
+                    (!wire_only && points[q].dense_idx == points[p].dense_idx)) {
                     return iems_config_fail(err, err_size, "INVALID_POINT_CATALOG", device->source_path,
                                  "duplicate tag or dense index");
                 }

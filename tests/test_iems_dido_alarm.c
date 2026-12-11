@@ -22,6 +22,7 @@
 #include "iems_driver_adapter.h"
 #include "iems_north_adapter.h"
 #include "iems_point_model.h"
+#include "latest_value_fixture.h"
 #include "modbus_codec.h"
 
 #define DIDO_TAG_BASE 7001u
@@ -242,10 +243,53 @@ static void test_evaluator_fails_closed_without_evaluator_or_value(void **state)
     assert_true(iems_alarm_state_find(&ev.state, DIDO_TAG_BASE, SYNTHETIC_CODE, 0)->active);
 }
 
+/* ------------------------------------------------------------------ */
+/* Runtime value path: the southbound poll sample lands in the handle  */
+/* the north slave resolves; removing the DIDO map branch fails this.  */
+/* ------------------------------------------------------------------ */
+
+static int dido_test_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
+    (void)ctx;
+    return iems_tag_map_fn(tag_id, device_id);
+}
+
+static void test_polled_value_reaches_north_resolve(void **state) {
+    (void)state;
+    latest_value_fixture_t store;
+    assert_int_equal(latest_value_fixture_init(&store, 131072, 4096, dido_test_map, NULL), 0);
+
+    const uint32_t device_id = 1;
+    for (uint32_t i = 0; i < 10; i++) {
+        uint32_t tag = DIDO_TAG_BASE + i;
+        int handle = iems_tag_map_fn(tag, device_id);
+        assert_true(handle > 0);
+        pipe_msg_t sample;
+        pipe_msg_init_scalar(&sample, tag, 100.0 + (double)i, 1000);
+        /* The poll completion writes the device slot, then the device-0 view. */
+        sample.device_id = device_id;
+        assert_int_equal(latest_value_fixture_write_idx(&store, handle, &sample), 0);
+        sample.device_id = 0;
+        assert_int_equal(latest_value_fixture_write(&store, &sample), 0);
+    }
+
+    iems_north_ctx_t ctx = {0};
+    ctx.hub = (datahub_t *)&ctx; /* _resolve only checks for presence */
+    ctx.latest_value = store.port;
+    const edge_slave_source_ops_t *ops = iems_north_slave_ops();
+    for (uint32_t i = 0; i < 10; i++) {
+        edge_point_value_t out = {0};
+        assert_int_equal(ops->resolve(&ctx, MODBUS_NATIVE(DIDO_REG_BASE + i, 1), NULL, 0, &out), 0);
+        assert_int_equal(out.raw, 100 + (int)i);
+        assert_true(out.value == 100.0 + (double)i);
+    }
+    latest_value_fixture_destroy(&store);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_mapping_has_dido_registers),
         cmocka_unit_test(test_north_read_returns_dido_points),
+        cmocka_unit_test(test_polled_value_reaches_north_resolve),
         cmocka_unit_test(test_evaluator_raises_and_recovers),
         cmocka_unit_test(test_evaluator_fails_closed_without_definition),
         cmocka_unit_test(test_evaluator_fails_closed_without_evaluator_or_value),

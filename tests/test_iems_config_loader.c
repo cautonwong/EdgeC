@@ -250,7 +250,7 @@ static void test_golden_families_load(void **state) {
     assert_string_equal(d->protocol, "ModbusRTUHiCRC");
     assert_int_equal(d->addr, 1);
     assert_int_equal(d->bus_id, 0);
-    assert_int_equal(d->point_count, 10);
+    assert_int_equal(d->point_count, 20);
     assert_string_equal(d->source_path, "device_config.json");
     _assert_point(d, 1001, "VOLTAGE_PHASE_A", 0, 0.1, MODBUS_NATIVE(0, 1));
     _assert_point(d, 1003, "GRID_POWER", 2, 1.0, MODBUS_NATIVE(12, 2));
@@ -258,6 +258,10 @@ static void test_golden_families_load(void **state) {
     _assert_point(d, 4001, "BATTERY_SOC", 7, 1.0, MODBUS_NATIVE(261, 1));
     _assert_point(d, 1005, "GRID_REACTIVE_POWER", 14, 0.1, MODBUS_NATIVE(30315, 1));
     _assert_point(d, 1006, "GRID_APPARENT_POWER", 15, 0.1, MODBUS_NATIVE(30319, 1));
+    /* DIDO_REG0..9 are wire-only: catalogued for the device poll, no dense slot. */
+    _assert_point(d, 7001, "DIDO_REG0", IEMS_POINT_DENSE_NONE, 1.0, MODBUS_NATIVE(40001, 1));
+    _assert_point(d, 7010, "DIDO_REG9", IEMS_POINT_DENSE_NONE, 1.0, MODBUS_NATIVE(40010, 1));
+    assert_int_equal(iems_tag_map_fn(7001, d->device_id), (int)IEMS_DIDO_HANDLE_BASE);
     /* 槽位公式：device_id * 16 + dense_idx（P6-04b1 起 ingest 也按这个键落槽）。 */
     assert_int_equal(iems_tag_map_fn(1001, d->device_id), 16);
 
@@ -383,16 +387,21 @@ static void test_apply_sqlite_and_routes(void **state) {
     assert_int_equal(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM poll_tasks;", -1, &stmt, NULL),
                      SQLITE_OK);
     assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
-    assert_int_equal(sqlite3_column_int(stmt, 0), 12);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 22);
     sqlite3_finalize(stmt);
 
     /* 既有产品 API 直接看到加载结果。 */
     g_loaded_tasks = 0;
-    assert_int_equal(iems_poll_tasks_load(svc, _count_loaded_task, NULL), 12);
-    assert_int_equal(g_loaded_tasks, 12);
+    assert_int_equal(iems_poll_tasks_load(svc, _count_loaded_task, NULL), 22);
+    assert_int_equal(g_loaded_tasks, 22);
 
     memset(&route, 0, sizeof(route));
     assert_int_equal(iems_poll_task_route(svc, 1001, &route), 0);
+    assert_int_equal(route.bus_id, 0);
+    assert_int_equal(route.slave_id, 1);
+    assert_string_equal(route.protocol, "ModbusRTUHiCRC");
+    memset(&route, 0, sizeof(route));
+    assert_int_equal(iems_poll_task_route(svc, 7001, &route), 0);
     assert_int_equal(route.bus_id, 0);
     assert_int_equal(route.slave_id, 1);
     assert_string_equal(route.protocol, "ModbusRTUHiCRC");
@@ -429,7 +438,7 @@ static void test_load_apply_entry(void **state) {
     assert_int_equal(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM poll_tasks;", -1, &stmt, NULL),
                      SQLITE_OK);
     assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
-    assert_int_equal(sqlite3_column_int(stmt, 0), 12);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 22);
     sqlite3_finalize(stmt);
     sqlite_svc_destroy(svc);
     unlink(db_path);
@@ -1015,7 +1024,7 @@ static void test_apply_rollback_on_failure(void **state) {
     int inventory = _count_rows(db, "inventory");
     int tasks = _count_rows(db, "poll_tasks");
     assert_int_equal(inventory, 1);
-    assert_int_equal(tasks, 10);
+    assert_int_equal(tasks, 20);
 
     assert_int_equal(sqlite3_exec(db,
                                   "CREATE TRIGGER fail_insert BEFORE INSERT ON poll_tasks "
@@ -1129,7 +1138,7 @@ static void test_linked_converted_output(void **state) {
     const iems_config_device_t *d = _device_at(model, 0);
     assert_string_equal(d->protocol, "ModbusRTUHiCRC");
     assert_int_equal(d->bus_id, 0);
-    assert_int_equal(d->point_count, 10);
+    assert_int_equal(d->point_count, 20);
     d = _device_at(model, 4);
     assert_string_equal(d->protocol, "CAN");
     assert_int_equal(d->bus_id, 1);

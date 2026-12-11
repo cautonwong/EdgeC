@@ -22,9 +22,10 @@ extern "C" {
 #endif
 
 /* device_id 0 is the tag-level compact view; real devices start at 1 and the
- * DataHub slot formula device_id*16+dense must stay < 1024. */
+ * DataHub slot formula device_id*16+dense must stay < 1024. The per-device
+ * poll list may exceed the 16 dense slots: wire-only DIDO points have no slot. */
 #define IEMS_CONFIG_MAX_DEVICES 63u
-#define IEMS_CONFIG_MAX_POINTS_PER_DEVICE 16u
+#define IEMS_CONFIG_MAX_POINTS_PER_DEVICE 32u
 #define IEMS_CONFIG_MAX_PORTS 64u
 
 typedef enum {

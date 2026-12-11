@@ -246,11 +246,11 @@ static int _select_points(iems_template_catalog_t *catalog, cJSON *root, const c
         }
     }
 
-    selected_point_t picks[IEMS_CONFIG_MAX_POINTS_PER_DEVICE];
+    selected_point_t picks[IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE];
     uint16_t used = 0;
     size_t count = 0;
     size_t limit =
-        cap < IEMS_CONFIG_MAX_POINTS_PER_DEVICE ? cap : IEMS_CONFIG_MAX_POINTS_PER_DEVICE;
+        cap < IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE ? cap : IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE;
 
     /* Unknown names first: reserved tag id, lowest free dense slot. */
     for (int i = 0; i < entries && count < limit; i++) {

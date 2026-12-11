@@ -59,6 +59,9 @@ extern "C" {
 /* System-level health tags get eight reserved dense handles just below
  * the app region; they are explicit product handles, not a tag-id fallback. */
 #define IEMS_SYSTEM_HANDLE_BASE     131064u
+/* DIDO Reg0..9 are wire-only (no dense slot): ten reserved product handles
+ * just below the system health block, keyed by tag for every device. */
+#define IEMS_DIDO_HANDLE_BASE       131054u
 #define IEMS_TAG_EMS_POWER           9001
 #define IEMS_TAG_EMS_CPU_HIGH        9002
 #define IEMS_TAG_EMS_MEM_HIGH        9003

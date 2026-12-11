@@ -21,14 +21,17 @@ extern "C" {
 
 #define IEMS_TEMPLATE_NAME_MAX 48u
 #define IEMS_TEMPLATE_MAX_READ_ENTRIES 1024u
+/* Template picks own a dense DataHub slot, so they stay inside the fixed
+ * 16-per-device dense space even though the device poll list can be longer. */
+#define IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE 16u
 
 /* Reserved tag range, disjoint from the static 1001..9005 table. */
 #define IEMS_TEMPLATE_TAG_ID(device_id, dense) \
-    (0x00010000u + ((uint32_t)(device_id)*IEMS_CONFIG_MAX_POINTS_PER_DEVICE) + (uint32_t)(dense))
+    (0x00010000u + ((uint32_t)(device_id)*IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE) + (uint32_t)(dense))
 
 typedef struct {
     iems_config_source_t source;
-    char names[IEMS_CONFIG_MAX_DEVICES][IEMS_CONFIG_MAX_POINTS_PER_DEVICE][IEMS_TEMPLATE_NAME_MAX];
+    char names[IEMS_CONFIG_MAX_DEVICES][IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE][IEMS_TEMPLATE_NAME_MAX];
     iems_config_point_catalog_t port;
 } iems_template_catalog_t;
 
