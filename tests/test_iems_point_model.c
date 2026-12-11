@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "iems_point_model.h"
@@ -136,6 +137,26 @@ static void test_legacy_samples_are_listed_but_unmapped(void **state) {
     }
 }
 
+/* DIDO_REG0..9: v3 north wire registers, name/tag resolvable, no device slot. */
+static void test_dido_points_are_wire_only(void **state) {
+    (void)state;
+    for (uint32_t i = 0; i < 10; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "DIDO_REG%u", i);
+        uint32_t tag = 0;
+        assert_int_equal(iems_point_lookup_name(name, &tag), 0);
+        assert_int_equal(tag, 7001u + i);
+
+        const char *out = NULL;
+        assert_int_equal(iems_point_lookup_tag(7001u + i, &out), 0);
+        assert_string_equal(out, name);
+
+        uint32_t slot = 0xA5A5A5A5u;
+        assert_int_equal(iems_point_slot(7001u + i, &slot), -1);
+        assert_int_equal(slot, 0xA5A5A5A5u);
+    }
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_known_name_round_trip),
@@ -143,6 +164,7 @@ int main(void) {
         cmocka_unit_test(test_slot_boundaries),
         cmocka_unit_test(test_names_and_mapped_tags_are_unique),
         cmocka_unit_test(test_legacy_samples_are_listed_but_unmapped),
+        cmocka_unit_test(test_dido_points_are_wire_only),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

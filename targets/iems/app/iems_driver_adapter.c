@@ -122,7 +122,7 @@ static void _modbus_view_init(void) {
     for (size_t i = 0; i < IEMS_MODBUS_POINT_COUNT; i++) {
         const edge_point_map_entry_t *entry = &k_iems_modbus_entries[i];
         uint32_t slot = 0;
-        uint16_t dense = 0;
+        uint16_t dense = IEMS_POINT_DENSE_NONE;
         /* proto_key = (unit_id << 24) | (fc << 16) | addr (hx schema spec §3.3). */
         uint8_t fc = (uint8_t)((entry->proto_key >> 16) & 0xFFu);
         if (iems_point_slot((uint32_t)entry->handle, &slot) == 0) dense = (uint16_t)slot;
@@ -584,6 +584,16 @@ static const edge_tag_meta_t s_iems_tag_metadata[] = {
     { .id = 8003, .name = "SOLAR_VOLTS",       .type = "FLOAT",  .unit = "V",   .category = "SOLAR",    .min = 0,    .max = 1000,    .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 8004, .name = "SOLAR_RELAY",       .type = "INT32",  .unit = "",    .category = "SOLAR",    .min = 0,    .max = 1,       .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 8005, .name = "PCS_CONTROL",       .type = "FLOAT",  .unit = "kW",  .category = "PCS",      .min = -500, .max = 500,     .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7001, .name = "DIDO_REG0",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7002, .name = "DIDO_REG1",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7003, .name = "DIDO_REG2",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7004, .name = "DIDO_REG3",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7005, .name = "DIDO_REG4",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7006, .name = "DIDO_REG5",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7007, .name = "DIDO_REG6",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7008, .name = "DIDO_REG7",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7009, .name = "DIDO_REG8",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7010, .name = "DIDO_REG9",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 9001, .name = "EMS_POWER",         .type = "INT32",  .unit = "",    .category = "HEALTH",   .min = 0,    .max = 1,       .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 9002, .name = "EMS_CPU_HIGH",      .type = "INT32",  .unit = "",    .category = "HEALTH",   .min = 0,    .max = 1,       .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 9003, .name = "EMS_MEM_HIGH",      .type = "INT32",  .unit = "",    .category = "HEALTH",   .min = 0,    .max = 1,       .persist = false, .upload = true,  .poll_interval_ms = 1000 },

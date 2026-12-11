@@ -52,12 +52,12 @@ typedef struct {
 
 #endif /* EDGE_POINT_MAP_TYPES_DEFINED */
 
-/* EdgeC Point Mapping: iems_modbus_map | protocol=modbus | schema v1 | points=10 (pure .rodata, 0 mutable globals) */
+/* EdgeC Point Mapping: iems_modbus_map | protocol=modbus | schema v1 | points=20 (pure .rodata, 0 mutable globals) */
 #define IEMS_MODBUS_SCHEMA_VERSION (1u)
 #define IEMS_MODBUS_PROTOCOL       (EDGE_PROTO_MODBUS)
-#define IEMS_MODBUS_POINT_COUNT    (10u)
+#define IEMS_MODBUS_POINT_COUNT    (20u)
 
-static const uint64_t k_iems_modbus_proto_keys[10] = {
+static const uint64_t k_iems_modbus_proto_keys[20] = {
     UINT64_C(0x0000000001030000), /* handle=1001 name=VOLTAGE_PHASE_A */
     UINT64_C(0x000000000103000C), /* handle=1003 name=GRID_POWER */
     UINT64_C(0x000000000103000F), /* handle=4003 name=BATTERY_POWER */
@@ -66,11 +66,21 @@ static const uint64_t k_iems_modbus_proto_keys[10] = {
     UINT64_C(0x0000000001030100), /* handle=8003 name=SOLAR_VOLTS */
     UINT64_C(0x0000000001030102), /* handle=8004 name=SOLAR_RELAY */
     UINT64_C(0x0000000001030105), /* handle=4001 name=BATTERY_SOC */
+    UINT64_C(0x0000000001039C41), /* handle=7001 name=DIDO_REG0 */
+    UINT64_C(0x0000000001039C42), /* handle=7002 name=DIDO_REG1 */
+    UINT64_C(0x0000000001039C43), /* handle=7003 name=DIDO_REG2 */
+    UINT64_C(0x0000000001039C44), /* handle=7004 name=DIDO_REG3 */
+    UINT64_C(0x0000000001039C45), /* handle=7005 name=DIDO_REG4 */
+    UINT64_C(0x0000000001039C46), /* handle=7006 name=DIDO_REG5 */
+    UINT64_C(0x0000000001039C47), /* handle=7007 name=DIDO_REG6 */
+    UINT64_C(0x0000000001039C48), /* handle=7008 name=DIDO_REG7 */
+    UINT64_C(0x0000000001039C49), /* handle=7009 name=DIDO_REG8 */
+    UINT64_C(0x0000000001039C4A), /* handle=7010 name=DIDO_REG9 */
     UINT64_C(0x000000000104766B), /* handle=1005 name=GRID_REACTIVE_POWER */
     UINT64_C(0x000000000104766F), /* handle=1006 name=GRID_APPARENT_POWER */
 };
 
-static const edge_point_map_entry_t k_iems_modbus_entries[10] = {
+static const edge_point_map_entry_t k_iems_modbus_entries[20] = {
     { UINT64_C(0x0000000001030000), 1001u, 1u, 2u, (uint8_t)EDGE_VAL_F64, (uint8_t)EDGE_ACCESS_RO, 0.1, 0.0, 0.0, "VOLTAGE_PHASE_A", NULL },
     { UINT64_C(0x000000000103000C), 1003u, 2u, 4u, (uint8_t)EDGE_VAL_F64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "GRID_POWER", NULL },
     { UINT64_C(0x000000000103000F), 4003u, 1u, 3u, (uint8_t)EDGE_VAL_F64, (uint8_t)EDGE_ACCESS_RO, 0.01, 0.0, 0.0, "BATTERY_POWER", NULL },
@@ -79,11 +89,21 @@ static const edge_point_map_entry_t k_iems_modbus_entries[10] = {
     { UINT64_C(0x0000000001030100), 8003u, 1u, 2u, (uint8_t)EDGE_VAL_F64, (uint8_t)EDGE_ACCESS_RO, 0.1, 0.0, 0.0, "SOLAR_VOLTS", NULL },
     { UINT64_C(0x0000000001030102), 8004u, 1u, 2u, (uint8_t)EDGE_VAL_BOOL, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "SOLAR_RELAY", NULL },
     { UINT64_C(0x0000000001030105), 4001u, 1u, 2u, (uint8_t)EDGE_VAL_F64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "BATTERY_SOC", NULL },
+    { UINT64_C(0x0000000001039C41), 7001u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG0", NULL },
+    { UINT64_C(0x0000000001039C42), 7002u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG1", NULL },
+    { UINT64_C(0x0000000001039C43), 7003u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG2", NULL },
+    { UINT64_C(0x0000000001039C44), 7004u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG3", NULL },
+    { UINT64_C(0x0000000001039C45), 7005u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG4", NULL },
+    { UINT64_C(0x0000000001039C46), 7006u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG5", NULL },
+    { UINT64_C(0x0000000001039C47), 7007u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG6", NULL },
+    { UINT64_C(0x0000000001039C48), 7008u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG7", NULL },
+    { UINT64_C(0x0000000001039C49), 7009u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG8", NULL },
+    { UINT64_C(0x0000000001039C4A), 7010u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 1.0, 0.0, 0.0, "DIDO_REG9", NULL },
     { UINT64_C(0x000000000104766B), 1005u, 1u, 3u, (uint8_t)EDGE_VAL_I64, (uint8_t)EDGE_ACCESS_RO, 0.1, 0.0, 0.0, "GRID_REACTIVE_POWER", NULL },
     { UINT64_C(0x000000000104766F), 1006u, 1u, 2u, (uint8_t)EDGE_VAL_U64, (uint8_t)EDGE_ACCESS_RO, 0.1, 0.0, 0.0, "GRID_APPARENT_POWER", NULL },
 };
 
-static const uint32_t k_iems_modbus_handles[10] = {
+static const uint32_t k_iems_modbus_handles[20] = {
     1001u,
     1003u,
     1004u,
@@ -91,19 +111,39 @@ static const uint32_t k_iems_modbus_handles[10] = {
     1006u,
     4001u,
     4003u,
+    7001u,
+    7002u,
+    7003u,
+    7004u,
+    7005u,
+    7006u,
+    7007u,
+    7008u,
+    7009u,
+    7010u,
     8001u,
     8003u,
     8004u,
 };
 
-static const uint16_t k_iems_modbus_handle_to_idx[10] = {
+static const uint16_t k_iems_modbus_handle_to_idx[20] = {
     0u, /* handle 1001 */
     1u, /* handle 1003 */
     3u, /* handle 1004 */
-    8u, /* handle 1005 */
-    9u, /* handle 1006 */
+    18u, /* handle 1005 */
+    19u, /* handle 1006 */
     7u, /* handle 4001 */
     2u, /* handle 4003 */
+    8u, /* handle 7001 */
+    9u, /* handle 7002 */
+    10u, /* handle 7003 */
+    11u, /* handle 7004 */
+    12u, /* handle 7005 */
+    13u, /* handle 7006 */
+    14u, /* handle 7007 */
+    15u, /* handle 7008 */
+    16u, /* handle 7009 */
+    17u, /* handle 7010 */
     4u, /* handle 8001 */
     5u, /* handle 8003 */
     6u, /* handle 8004 */

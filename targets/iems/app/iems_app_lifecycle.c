@@ -246,6 +246,10 @@ void iems_app_destroy(iems_app_t *app) {
         uv_timer_stop(&app->timer_observe);
         uv_close((uv_handle_t *)&app->timer_observe, NULL);
     }
+    if (app->alarm_timer_initialized) {
+        uv_timer_stop(&app->timer_alarm);
+        uv_close((uv_handle_t *)&app->timer_alarm, NULL);
+    }
     if (app->persist_initialized) {
         uv_timer_stop(&app->timer_persist);
         uv_close((uv_handle_t *)&app->timer_persist, NULL);

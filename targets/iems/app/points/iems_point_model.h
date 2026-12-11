@@ -11,6 +11,8 @@
  * 名称表静态只读，无动态分配。条目分两类：
  *   - tag_id != IEMS_POINT_TAG_NONE：EdgeC 16 条元数据短名，名字与 tag
  *     双向可查，dense_idx 与 iems_tag_map_fn 一致；
+ *   - DIDO_REG0..9：v3 北向线寄存器 40001..40010，名字与 tag 可查但无设备槽
+ *     （dense_idx = NONE，等运行期点表接管 DIDO 槽）；
  *   - tag_id == IEMS_POINT_TAG_NONE：iems_v3 旧名样例，已确认存在但缺
  *     模板/点表输入，按未知名返回 -1；B1-B4 输入到位后再补 tag_id。
  * iems_v3 的 424 个 dev.node 全名与 16 条短名当前 0 匹配

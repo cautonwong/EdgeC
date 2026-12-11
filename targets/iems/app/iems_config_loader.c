@@ -1205,7 +1205,8 @@ int iems_config_catalog_static(void *ctx, uint16_t device_id, const char *protoc
         if (known < 0) return -1;
         if (!known) continue;
         uint32_t dense = 0;
-        if (iems_point_slot(meta[i].id, &dense) != 0) return -1;
+        /* DIDO is wire-only (no dense slot); other slotless tags fail closed. */
+        if (iems_point_slot(meta[i].id, &dense) != 0) { if (strcmp(meta[i].category, "DIDO") != 0) return -1; continue; }
         if (count >= cap) return -1;
         out[count].tag_id = meta[i].id;
         out[count].name = meta[i].name;

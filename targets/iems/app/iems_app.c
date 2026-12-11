@@ -79,6 +79,25 @@ static void _on_pressure_timer(uv_timer_t* timer) {
     iems_pressure_tick(&app->pressure, uv_now(app->loop));
 }
 
+/* Synthetic acceptance condition: v3 DIDO.Reg0 shares register 0 with
+ * VOLTAGE_PHASE_A on the north wire, and the parity harness drives 3000/100
+ * there (300 V / 10 V at scale 0.1). The definition (code 99001) still comes
+ * from the loaded alarm_def; without it the evaluator stays inert. */
+static const iems_alarm_rule_t s_synthetic_alarm_rules[] = {
+    {.tag_id = IEMS_TAG_VOLTAGE_PHASE_A,
+     .code = 99001,
+     .reason_code = 0,
+     .op = IEMS_ALARM_OP_GT,
+     .threshold = 264.0},
+};
+
+static void _on_alarm_timer(uv_timer_t* timer) {
+    iems_app_t* app = (iems_app_t*)timer->data;
+    if (!app || !app->alarm_evaluator_ready) return;
+    (void)iems_alarm_evaluator_step(&app->alarm_evaluator, &app->latest_value,
+                                    uv_hrtime() / 1000000ULL);
+}
+
 static int _reconcile_app_running(void* ctx, const char* app_id) {
     iems_app_t* app = (iems_app_t*)ctx;
     if (!app->app_runtime) return 1; /* without a runtime the registry is all we have */
@@ -306,6 +325,24 @@ static int _load_lc_user_cfgs(iems_app_t* app, const char* config_dir, char* err
     return iems_lc_user_cfgs_load(&lc_port, &app->lc_user_cfgs, err, err_size);
 }
 
+/* Wire the synthetic rule table to the loaded alarm_def and start the loop
+ * timer. A missing definition leaves the evaluator inert (fail-closed). */
+static void _start_alarm_evaluator(iems_app_t* app) {
+    size_t wired = 0;
+    const size_t count = sizeof(s_synthetic_alarm_rules) / sizeof(s_synthetic_alarm_rules[0]);
+    if (iems_alarm_evaluator_init(&app->alarm_evaluator, iems_alarm_catalog_get(),
+                                  s_synthetic_alarm_rules, count, &wired) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS alarm evaluator: init failed; alarms stay fail-closed");
+        return;
+    }
+    app->alarm_evaluator_ready = true;
+    LOG_INFO(LOG_CAT_CORE, "IEMS alarm evaluator: %zu rule(s) wired", wired);
+    uv_timer_init(app->loop, &app->timer_alarm);
+    app->timer_alarm.data = app;
+    uv_timer_start(&app->timer_alarm, _on_alarm_timer, 1000, 1000);
+    app->alarm_timer_initialized = true;
+}
+
 /* P6-04b/P2-02a/P1-07a/P5-04a-1: an explicit EDGE_CONFIG_DIR is fail-closed;
  * any loader error aborts boot so control writes never route from a
  * half-loaded config. */
@@ -351,6 +388,8 @@ static int _load_startup_configs(iems_app_t* app, const iems_app_config_t* cfg) 
     LOG_INFO(LOG_CAT_CORE, "IEMS alarm catalog: lang=%s defs=%u", iems_alarm_catalog_get()->lang,
              iems_alarm_catalog_get()->def_count);
     app->alarm_loaded = true;
+    /* Only rules with a definition in this alarm_def can ever raise. */
+    _start_alarm_evaluator(app);
     return 0;
 }
 
