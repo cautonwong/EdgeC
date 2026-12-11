@@ -152,6 +152,11 @@ int iems_config_load(const iems_config_source_t *source,
                      const iems_config_point_catalog_t *catalog, iems_config_model_t *out,
                      char *err, size_t err_size);
 
+/* Attach the catalog's points to every bussed device in the loaded model. */
+int iems_config_attach_points(iems_config_model_t *model,
+                              const iems_config_point_catalog_t *catalog, char *err,
+                              size_t err_size);
+
 /**
  * Replace inventory/poll_tasks with the model in one transaction. Devices
  * without a provisioned bus keep an inventory row but get no poll tasks.
