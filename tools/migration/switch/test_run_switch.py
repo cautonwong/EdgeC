@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Focused tests for the G5 switch controller and its simulated rollback drill."""
+
+import contextlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+
+import run_switch
+
+
+class SwitchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="iems-g5-test-", dir="/tmp"))
+        self.manifest_path = self.tmp / "capabilities.json"
+        self.audit_path = self.tmp / "switch-audit.jsonl"
+        self.launch_path = self.tmp / "launch.json"
+        self.write_manifest()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_manifest(self, overrides=None):
+        overrides = overrides or {}
+        caps = []
+        for cid in ("cap_a", "cap_b"):
+            cap = {
+                "id": cid,
+                "owner": "iems-dev",
+                "state": "old",
+                "evidence": [f"selftest:{cid}"],
+                "last_parity": None,
+            }
+            cap.update(overrides.get(cid, {}))
+            caps.append(cap)
+        self.manifest_path.write_text(
+            json.dumps({"schema": run_switch.CAPABILITY_SCHEMA, "capabilities": caps}),
+            encoding="utf-8",
+        )
+
+    def read_manifest(self):
+        return json.loads(self.manifest_path.read_text(encoding="utf-8"))
+
+    def states(self):
+        return {cap["id"]: cap["state"] for cap in self.read_manifest()["capabilities"]}
+
+    def run_switch(self, *argv):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        base = [
+            "--manifest",
+            str(self.manifest_path),
+            "--audit",
+            str(self.audit_path),
+            "--launch-config",
+            str(self.launch_path),
+        ]
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = run_switch.main(base + list(argv))
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def parity_report(self, name, **counts):
+        report = {"ok": True, "missing": 0, "extra": 0, "mismatches": 0}
+        report.update(counts)
+        path = self.tmp / name
+        path.write_text(json.dumps(report), encoding="utf-8")
+        return path
+
+    def test_selftest_drill(self):
+        result = run_switch.run_drill()
+        self.assertTrue(result["ok"], json.dumps(result["checks"], indent=2))
+        self.assertEqual(len(result["audit"]), 4)
+        self.assertTrue(result["checks"]["shadow_new_executions_zero"])
+        self.assertTrue(result["checks"]["no_double_write"])
+        self.assertTrue(result["checks"]["audit_append_only"])
+        self.assertTrue(result["checks"]["audit_complete"])
+        self.assertEqual(
+            [entry["coverage"]["new"] for entry in result["audit"]], [0, 1, 2, 0]
+        )
+
+    def test_new_requires_shadow_state(self):
+        code, _, stderr = self.run_switch("switch", "--to", "new", "--capability", "cap_a")
+        self.assertEqual(code, 1)
+        self.assertIn("only shadow->new", stderr)
+        self.assertEqual(self.states(), {"cap_a": "old", "cap_b": "old"})
+        self.assertFalse(self.audit_path.exists())
+
+    def test_new_requires_zero_shadow_diff(self):
+        self.write_manifest({"cap_a": {"state": "shadow", "last_parity": {"shadow_diff": 3}}})
+        code, _, stderr = self.run_switch("switch", "--to", "new", "--capability", "cap_a")
+        self.assertEqual(code, 1)
+        self.assertIn("shadow_diff=3", stderr)
+        self.assertEqual(self.states()["cap_a"], "shadow")
+
+        bad = self.parity_report("bad.json", ok=False, mismatches=1)
+        code, _, _ = self.run_switch(
+            "switch", "--to", "new", "--capability", "cap_a", "--parity-report", str(bad)
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(self.states()["cap_a"], "shadow")
+
+    def test_shadow_config_is_read_only_and_gate_waits_for_100(self):
+        code, _, _ = self.run_switch("switch", "--to", "shadow")
+        self.assertEqual(code, 0)
+        launch = json.loads(self.launch_path.read_text(encoding="utf-8"))
+        for cid in ("cap_a", "cap_b"):
+            self.assertEqual(launch["capabilities"][cid]["authority"], "old")
+            self.assertFalse(launch["capabilities"][cid]["new_write_enable"])
+            self.assertTrue(launch["capabilities"][cid]["new_read_only"])
+            self.assertEqual(run_switch._dispatch(launch, cid), (1, 0, 1))
+
+        code, out, _ = self.run_switch("gate")
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["status"], "OPEN")
+
+        self.write_manifest(
+            {
+                "cap_a": {"state": "shadow", "last_parity": {"shadow_diff": 0}},
+                "cap_b": {"state": "shadow", "last_parity": {"shadow_diff": 0}},
+            }
+        )
+        # Fresh audit because the manifest changed by hand; drop the old audit.
+        self.audit_path.unlink()
+        code, _, _ = self.run_switch("switch", "--to", "new", "--capability", "cap_a")
+        self.assertEqual(code, 0)
+        code, _, _ = self.run_switch("gate")
+        self.assertEqual(code, 1)
+        code, _, _ = self.run_switch("switch", "--to", "new", "--capability", "cap_b")
+        self.assertEqual(code, 0)
+        code, out, _ = self.run_switch("gate")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["status"], "PASS")
+        self.assertEqual(json.loads(out)["coverage"]["pct"], 100.0)
+
+    def test_manifest_drift_is_refused(self):
+        self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
+        audit_before = self.audit_path.read_text(encoding="utf-8")
+
+        doc = self.read_manifest()
+        doc["capabilities"][0]["state"] = "old"  # hand edit, no audit line
+        self.manifest_path.write_text(json.dumps(doc), encoding="utf-8")
+
+        code, _, stderr = self.run_switch("kill")
+        self.assertEqual(code, 2)
+        self.assertIn("drifted", stderr)
+        self.assertEqual(self.audit_path.read_text(encoding="utf-8"), audit_before)
+
+    def test_kill_is_one_command_and_audit_stays_append_only(self):
+        self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
+        for cid in ("cap_a", "cap_b"):
+            report = self.parity_report(f"{cid}.json")
+            code, _, _ = self.run_switch(
+                "switch", "--to", "new", "--capability", cid, "--parity-report", str(report)
+            )
+            self.assertEqual(code, 0)
+
+        before = self.audit_path.read_bytes()
+        code, _, _ = self.run_switch("kill")
+        self.assertEqual(code, 0)
+        after = self.audit_path.read_bytes()
+        self.assertTrue(after.startswith(before))
+        self.assertEqual(len(after.splitlines()), 4)
+        self.assertEqual(self.states(), {"cap_a": "old", "cap_b": "old"})
+        launch = json.loads(self.launch_path.read_text(encoding="utf-8"))
+        self.assertFalse(launch["services"]["new"]["enabled"])
+        for cid in ("cap_a", "cap_b"):
+            self.assertEqual(run_switch._dispatch(launch, cid), (1, 0, 0))
+
+        kill_entry = json.loads(after.splitlines()[-1])
+        self.assertTrue(kill_entry["rollback"])
+        self.assertIn("kill", kill_entry["rollback_cmd"])
+        for field in run_switch.AUDIT_FIELDS:
+            self.assertIn(field, kill_entry)
+        run_switch.validate_audit(
+            run_switch.load_audit(self.audit_path), ["cap_a", "cap_b"]
+        )
+
+    def test_validate_audit_rejects_backward_transition(self):
+        def entry(new, states, rollback=False):
+            return {
+                "time": "2026-12-11T00:00:00Z",
+                "capability": "ALL",
+                "transition": "x->y",
+                "coverage": {"new": new, "total": 2, "pct": new * 50.0},
+                "gate": "OPEN",
+                "rollback": rollback,
+                "rollback_cmd": "run_switch.py kill",
+                "states_after": states,
+            }
+
+        good = entry(1, {"cap_a": "new", "cap_b": "shadow"})
+        backward = entry(0, {"cap_a": "shadow", "cap_b": "shadow"})
+        with self.assertRaises(run_switch.SwitchError):
+            run_switch.validate_audit([good, backward], ["cap_a", "cap_b"])
+        rollback = entry(0, {"cap_a": "old", "cap_b": "old"}, rollback=True)
+        run_switch.validate_audit([good, rollback], ["cap_a", "cap_b"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
