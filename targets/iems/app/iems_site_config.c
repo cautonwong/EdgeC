@@ -30,7 +30,8 @@ static int _read_site_document(const char *config_dir, cJSON **out, char *err, s
         return iems_config_fail(err, err_size, "INVALID_JSON", IEMS_SITE_CONFIG_FILE,
                                 "source returned no buffer");
     }
-    if (memchr(data, '\0', len) == NULL) {
+    /* The source contract puts the terminator at data[len] and returns len bytes. */
+    if (data[len] != '\0') {
         free(data);
         return iems_config_fail(err, err_size, "INVALID_JSON", IEMS_SITE_CONFIG_FILE,
                                 "source did not NUL-terminate");
