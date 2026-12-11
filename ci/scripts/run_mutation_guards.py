@@ -154,7 +154,8 @@ def _run(argv, timeout, cwd, shell=False):
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
@@ -176,7 +177,8 @@ def _git_dirty(root, relpath):
         ["git", "-C", root, "status", "--porcelain", "--untracked-files=no", "--", relpath],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.returncode != 0:
         raise RuntimeError(f"git status failed for {relpath}: {proc.stdout.strip()}")
@@ -464,6 +466,24 @@ def run_selftest():
         red_on_mutation,
         False,
         "build failed under mutation",
+    )
+
+    def non_utf8_on_mutation(path):
+        code = (
+            "import sys; "
+            "sys.stdout.buffer.write(bytes([0x82, 0xFF, 0x0A])); "
+            f"sys.exit(1 if 'MUTATED' in open({path!r}, encoding='utf-8').read() else 0)"
+        )
+        return f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+
+    run_case(
+        "non-UTF-8 test output does not crash decoding",
+        "int guard = 1;\n",
+        "int guard = 1;",
+        "int guard = 0; /* MUTATED */",
+        ["true"],
+        non_utf8_on_mutation,
+        True,
     )
 
     if _decode(r"a\nb\tc") == "a\nb\tc":
