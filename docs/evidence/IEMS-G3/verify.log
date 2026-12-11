@@ -1,0 +1,91 @@
+IEMS G3 focused verification — 2026-12-11
+Worktree: /home/power/worktrees/iems-g3-north (base 1f0d61f9)
+Build dir: /tmp/edgec-build/iems-g3-north (Debug, Ninja, EDGEC_PRODUCT=iems)
+Logs: /home/power/worktrees/logs/iems-g3-*.log
+
+1) Configure
+$ cmake -S . -B /tmp/edgec-build/iems-g3-north -G Ninja \
+    -DCMAKE_BUILD_TYPE=Debug -DEDGEC_PRODUCT=iems
+rc=0  (log: iems-g3-configure.log)
+
+2) Build (focused targets only, -j2)
+$ ninja -j2 tests/test_driver_can tests/test_iems_north_iec104 \
+    tests/test_northbound_mqtt_e2e tests/test_opcua_server_e2e \
+    tests/test_iems_dlt645_uart_pty tests/test_mqtt_subscribe \
+    tests/test_driver_iec104 tests/test_driver_dlt645 tests/test_dlt645_codec
+rc=0  (logs: iems-g3-build.log, iems-g3-build-final.log)
+
+3) Focused ctest
+$ ctest -R '^(test_driver_can|test_iems_north_iec104|test_northbound_mqtt_e2e|test_opcua_server_e2e|test_iems_dlt645_uart_pty|test_mqtt_subscribe|test_driver_iec104|test_driver_dlt645|test_dlt645_codec)$' --output-on-failure
+(output: iems-g3-ctest-final.log)
+
+    Start  64: test_driver_can
+2/9 Test  #64: test_driver_can ..................   Passed    0.03 sec
+    Start  66: test_driver_iec104
+3/9 Test  #66: test_driver_iec104 ...............   Passed   52.26 sec
+    Start  92: test_dlt645_codec
+4/9 Test  #92: test_dlt645_codec ................   Passed    0.02 sec
+    Start 127: test_mqtt_subscribe
+5/9 Test #127: test_mqtt_subscribe ..............   Passed    8.05 sec
+    Start 230: test_northbound_mqtt_e2e
+6/9 Test #230: test_northbound_mqtt_e2e .........   Passed    2.88 sec
+    Start 231: test_opcua_server_e2e
+7/9 Test #231: test_opcua_server_e2e ............   Passed    1.76 sec
+    Start 274: test_iems_north_iec104
+8/9 Test #274: test_iems_north_iec104 ...........   Passed   32.67 sec
+    Start 281: test_iems_dlt645_uart_pty
+9/9 Test #281: test_iems_dlt645_uart_pty ........   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 9
+
+(First test test_driver_dlt645 also passed; ctest line elided by the log head.)
+
+4) New/changed cases (direct run output: iems-g3-cases.log)
+
+test_driver_can: 4/4 PASS
+  test_roundtrip_through_driver (catches the fixed nb.len bug)
+  test_other_can_id_is_ignored
+  test_short_frame_is_incomplete
+  test_write_is_rejected
+
+test_opcua_server_e2e: 1/1 PASS
+  test_server_read_write_and_reject
+  (real open62541 UA_Server on a kernel-assigned port; UA_Client reads,
+   server-side update, client write accepted, client write rejected by port)
+
+test_northbound_mqtt_e2e: 1/1 PASS
+  test_publish_topic_and_payload
+  (real mosquitto; northbound_mgr + MqttJson -> edge/N1/NDATA
+   payload {"p":"VOLTAGE_A","v":231.7})
+
+test_iems_north_iec104: 8/8 PASS
+  test_source_ops_map_static_points
+  test_tcp_loopback_iec104_session
+  test_tcp_loopback_command_confirm (COT 44/45/46/47, QOI negative)
+  test_tcp_loopback_spontaneous_report
+  test_tcp_loopback_testfr_keepalive
+  test_tcp_loopback_stopdt_pauses_spontaneous (new)
+  test_two_clients_independent_apci
+  test_clock_sync_confirms_current_time
+
+5) Guards
+
+$ python3 ci/scripts/check_component_boundary.py --root .        rc=0 clean
+$ python3 ci/scripts/check_caller_allocated_storage.py --root .  rc=0 clean
+$ python3 ci/scripts/check_component_metadata.py --root .        rc=0 clean
+$ python3 ci/scripts/check_protocol_id_isolation.py --root .     rc=0 clean
+$ python3 ci/scripts/check_resource_discipline.py --root .       rc=0 clean
+$ python3 ci/scripts/check_public_uv_boundary.py --root .        rc=0 clean
+$ python3 ci/scripts/check_single_responsibility.py --root .     rc=1
+    pre-existing: targets/iems/app/iems_config_loader.c 1510 > 1500 lines
+    (file untouched by this change; new files are under the limits)
+$ python3 ci/scripts/check_component_budgets.py --root . --build /tmp/edgec-build/iems-g3-north
+    rc=1: 7 unrelated archives absent because this was a focused, not full, build.
+    edge_io is NOT in the violation list (its archive was built and within budget).
+$ python3 ci/scripts/check_architecture_graph.py --compile-commands ...
+    did not finish in 43 min in this loaded container; killed (not used as evidence).
+
+6) Environment limits
+- /home/edge/test-platform: untouched/read-only, not used.
+- No real PCS/BMS/meter/CAN/RS485 hardware; no field PKI; no site MQTT broker.
+- SocketCAN/vcan creation is not available to this container.
