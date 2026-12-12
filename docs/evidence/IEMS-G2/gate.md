@@ -292,7 +292,9 @@ Results (fixture, measured):
 3. Real v3 target and traces: no v3 binary/trace pair on one input schedule,
    so replay 100%, first divergence and the two-run noise ledger cannot be
    produced (IEMS-G2-ORACLE).
-4. `IEMS-G2-DRIFT`: no pinned v3 tip/hash and no affected-case report.
+4. `IEMS-G2-DRIFT`: the pin/affected-case report now exists in the migration
+   workstream (`v3-pin.json` with 330 inputs, `drift_check.py --selftest`), but
+   there is no real v3-authoritative trace pair or DEC-05 input to mark stale.
 5. old/shadow/new bench: the in-repo startup switch is wired (launch.json ->
    boot gate, only `new` controls), but there is no v3-authoritative `old` run
    and no automatic switch/rollback on the bench; `IEMS_SHADOW_MODE` remains an
