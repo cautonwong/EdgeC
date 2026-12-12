@@ -112,10 +112,10 @@ python3 tools/migration/switch/run_switch.py \
   --audit /tmp/iems-g5-gate/switch-audit.jsonl gate
 ```
 
-Result: exit 1, `"status": "OPEN"`, `coverage 0/31`, 38 reasons: every row
-`no parity result` plus `missing evidence` for the 7 route rows that have no
-in-repo artifact. This is the expected real state: no bench shadow run has
-happened.
+Result: exit 1, `"status": "OPEN"`, `coverage 0/31`, 38 reasons: 31 rows
+`no parity result`, `missing evidence` for the 6 route rows that have no
+in-repo artifact, and one coverage reason (`route_g5_switch` carries its own
+evidence). This is the expected real state: no bench shadow run has happened.
 
 Synthetic lift + rollback on a `/tmp` copy of the same 8-capability manifest
 (parity reports were synthetic zero-diff JSON; staged partition copies in
