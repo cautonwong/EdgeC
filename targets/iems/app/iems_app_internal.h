@@ -18,6 +18,7 @@
 #include "iems_app_observe.h"
 #include "iems_app_runtime.h"
 #include "iems_alarm_evaluator.h"
+#include "iems_capability_launch.h"
 #include "iems_control_loop.h"
 #include "iems_execution_adapter.h"
 #include "iems_health_monitor.h"
@@ -82,6 +83,9 @@ struct iems_app_s {
     /* W2-03: schema-validated site config, one SOC policy instance and the
      * closed BESS control loop. */
     iems_site_config_t site;
+    /* G2: startup old/shadow/new per capability (missing file = all old). */
+    iems_capability_launch_t capability_launch;
+    iems_capability_coverage_t capability_coverage;
     iems_control_loop_ctx_t control_loop;
     iems_bess_storage_t bess_storage;
     iems_bess_t* bess;

@@ -7,7 +7,7 @@
  * new    = EdgeC is authoritative for the capability.
  *
  * Pure: parse and count only, no I/O and no mutable state. Startup wiring of
- * old/new is not part of this slice; see docs/evidence/IEMS-G2/gate.md.
+ * old/shadow/new lives in iems_capability_launch.[ch] and iems_app_assemble.
  */
 
 #ifndef IEMS_CAPABILITY_STATE_H

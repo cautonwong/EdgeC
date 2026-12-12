@@ -22,9 +22,9 @@ Labels used (route §4/§6, DEC-18):
 | Config (ems/lc/PF/EV/envelope) | Implemented, `Tested (fixture)` | `targets/iems/app/iems_pcs_settings.[ch]`; `tests/test_iems_pcs_settings.c` (17 cases); golden converted inputs under `tools/migration/golden/` | Real customer configs (DEC-05) absent → Blocked |
 | Reactive power strategy | Closed loop `Tested (fixture)`; hardware Q `Blocked` | 13 PF test binaries / 167 cases: `iems_pf_decision`, `iems_pf_core`, `iems_pf_strategy`, `iems_pf_alloc`, `iems_pf_dispatch`, `iems_pf_safety*`, `iems_pf_gate`, `iems_pf_cycle`, `iems_pf_gain`, `iems_pf_command`, `iems_pf_fault`, `iems_pf_overshoot`; new `iems_samples_add_reactive` path (`tests/test_iems_strategy_samples.c` A8-A10), `tests/test_iems_app_observe.c` C2a reactive, `tests/test_iems_control_loop.c` Q path, `tests/test_iems_pcs_sink.c` A13-A15 | q_avail/PF units now derive from the injected PCS roster (kW -> kvar, v3 formula) and the station `pcs_q_kvar` reaches the sink/PCS controller; the app has no PCS producer yet and no Q tag/register exists, so live q_avail and hardware Q egress stay Blocked |
 | Observed north | Partial, `Tested (fixture)` | Observe-only beat `iems_app_observe.[ch]` + timer in `iems_app_lifecycle.c:123-163`; `tests/test_iems_app_observe.c` (18 cases), sample boundary `tests/test_iems_strategy_samples.c` (8 cases) | Read path proven on fixtures; no v3 replay/parity → Blocked |
-| old/shadow/new bench | Partial | Shadow hard gate (`iems_node.c`, `iems_execution_adapter.c`, `iems_app.c`); `tests/test_iems_shadow_gate.c` (9 cases), `tests/test_iems_pcs_sink.c` A4 | New capability-state primitive added; no v3-authoritative `old` bench, no startup old/new switch, no v3 target → Blocked |
+| old/shadow/new bench | Startup wiring implemented, `Tested (fixture)` | Shadow hard gate (`iems_node.c`, `iems_execution_adapter.c`, `iems_app.c`); state primitive `tests/test_iems_capability_state.c` (4 cases); startup `launch.json` loader + boot gate `iems_capability_launch.[ch]`, `tests/test_iems_capability_launch.c` (6 cases); `tests/test_iems_shadow_gate.c` (9 cases), `tests/test_iems_pcs_sink.c` A4 | `old`/`shadow`/`new` now come from `EDGE_CONFIG_DIR/launch.json` at boot and only `new` controls. No v3-authoritative `old` run, no automatic switch, no v3 target → Blocked |
 | G2 traps | Implemented, `Tested (fixture)` | `tests/test_iems_pcs_traps.c` (8 classes) + range class in `tests/test_iems_pcs_sink.c` A3c | v3 baseline column absent → Blocked |
-| Coverage report | Implemented, generated | `tools/migration/g2_pcs/coverage.py`, output `docs/evidence/IEMS-G2/coverage.json` (10/10 bound, state shadow) | Counts are from the Modbus table only, not the absent v3 424-name table; state is a caller argument until startup wiring lands |
+| Coverage report | Implemented, generated | `tools/migration/g2_pcs/coverage.py`, output `docs/evidence/IEMS-G2/coverage.json` (10/10 bound, state shadow); startup capability coverage from `launch.json` via `iems_app_get_capability_coverage` | Counts are from the Modbus table only, not the absent v3 424-name table. The runtime gate state now comes from startup (`launch.json`); the coverage tool still takes `--state` (ISSUE §8.6) |
 
 ## 2. Gate lines
 
@@ -56,6 +56,14 @@ Labels used (route §4/§6, DEC-18):
 
 - `targets/iems/app/iems_capability_state.[ch]`: exact old/shadow/new parser,
   control gate (only `new` may control) and per-item coverage counter.
+- `targets/iems/app/iems_capability_launch.[ch]`: strict `launch.json`
+  (`iems-g5-launch/v1`) loader; missing file = all old; unknown keys, a
+  non-literal state or a G5-derived flag that disagrees with the state fail
+  boot. Wired in `iems_app_assemble` before node/execution-port creation; only
+  `pcs_control: new` leaves downlink control open.
+- `tests/test_iems_capability_launch.c`: missing/default, three states, the
+  invalid-config matrix, startup state + coverage, and the old/shadow/new
+  control gate with a wrapped execution port (0/0/1 writes).
 - `tests/test_iems_capability_state.c`: parser/name/gate/coverage cases.
 - `tests/test_iems_pcs_traps.c`: eight trap classes above, each asserting the
   correct decode and rejecting a realistic misport.
@@ -65,7 +73,7 @@ Labels used (route §4/§6, DEC-18):
   point table and cross-checks the point model + generated header; `--self-check`
   rejects a mutated name and an invalid state.
 - `docs/evidence/IEMS-G2/spec.md`, this file, and generated `coverage.json`.
-- CMake: new static source and two test targets.
+- CMake: new static sources and test targets.
 
 ## 5. Commands and focused results
 
@@ -169,6 +177,56 @@ Results (fixture, measured):
   `iems_ev_input_port_t`), and no Q command tag/register or vendor
   `set_repower`; see §6.6 and §8.
 
+### 5.2 Capability startup wiring (2026-12-12)
+
+Worktree `/home/power/worktrees/iems-g2-capability-startup`, branch
+`fix/g2-capability-startup`, base `b9cb8ea3`. Build root
+`/tmp/edgec-build/iems-g2-capability-startup`, Debug, `-j1`, `CCACHE_DISABLE=1`
+to avoid shared-cache contention with the parallel workers.
+
+```sh
+cmake -S . -B /tmp/edgec-build/iems-g2-capability-startup -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF \
+  -DPython3_EXECUTABLE=/home/edge/EdgeC/.venv/bin/python3
+CCACHE_DISABLE=1 cmake --build /tmp/edgec-build/iems-g2-capability-startup --target \
+  test_iems_capability_state test_iems_capability_launch test_iems_shadow_gate \
+  test_iems_pcs_sink test_iems_app_teardown test_iems_alarm_startup -j1
+flock /tmp/edgec-ctest.lock ctest --test-dir /tmp/edgec-build/iems-g2-capability-startup \
+  -R '^(test_iems_capability_state|test_iems_capability_launch|test_iems_shadow_gate|test_iems_pcs_sink|test_iems_app_teardown|test_iems_alarm_startup)$' \
+  --output-on-failure
+```
+
+Results (fixture, measured):
+
+- Configure rc 0; focused build 473/473 rc 0, 0 errors, 0 repository warnings
+  (the 39 raw `warning:` lines all come from the third-party
+  `.local/.../quickjs/quickjs.h`; `check_build_warnings.py` reports no new
+  violation).
+- Focused CTest **6/6 passed, 0 failed, 5.82 s**: `test_iems_capability_state`,
+  `test_iems_capability_launch`, `test_iems_shadow_gate`, `test_iems_pcs_sink`,
+  `test_iems_app_teardown`, `test_iems_alarm_startup`.
+- Direct `test_iems_capability_launch` run rc 0, 6/6 cases. Printed rejections:
+  state `NEW` (`INVALID_VALUE`), root `extra` key and entry `typo` key
+  (`UNKNOWN_KEY`), `state:new` with `new_write_enable:false`
+  (`INVALID_VALUE`), schema `v2` (`UNSUPPORTED_SCHEMA_VERSION`), missing
+  `capabilities` (`MISSING_REQUIRED`). Invalid `launch.json` makes
+  `iems_app_assemble` return NULL.
+- Startup log lines from the direct run:
+  `pcs_control=shadow control=denied coverage new=1/3 (old 1 shadow 1)`,
+  `pcs_control=old control=denied coverage new=0/1`,
+  `pcs_control=shadow control=denied coverage new=0/1`,
+  `pcs_control=new control=enabled coverage new=1/1`.
+- Control gate with a wrapped `edge_api_write_tag_ex`: `old` rc -100 / 0
+  writes, `shadow` rc -100 / 0 writes, `new` rc 0 / 1 write.
+- Guards rc 0: `check_single_responsibility.py`,
+  `check_composition_root_budget.py --root .`, `check_doc_references.py
+  --root .`, `check_iems_point_mapping.py`, `check_build_warnings.py
+  --log .../build.log --root .`.
+- Logs: `/home/power/worktrees/logs/iems-g2-capability-startup/{configure,
+  build,ctest,test_iems_capability_launch_direct,guard_*}.log`.
+- Still Blocked: no v3-authoritative `old` run, no automatic bench switch and
+  no v3 target; the G2 gate itself is not claimed.
+
 ## 6. BLOCKED items (exact)
 
 1. Field PCS hardware (feilton/xiankong): register names/values, units,
@@ -181,9 +239,10 @@ Results (fixture, measured):
    so replay 100%, first divergence and the two-run noise ledger cannot be
    produced (IEMS-G2-ORACLE).
 4. `IEMS-G2-DRIFT`: no pinned v3 tip/hash and no affected-case report.
-5. old/shadow/new bench: no v3-authoritative `old` run, no automatic switch;
-   the new state primitive is not wired to startup (`IEMS_SHADOW_MODE` bool is
-   still the runtime gate).
+5. old/shadow/new bench: the in-repo startup switch is wired (launch.json ->
+   boot gate, only `new` controls), but there is no v3-authoritative `old` run
+   and no automatic switch/rollback on the bench; `IEMS_SHADOW_MODE` remains an
+   independent runtime hard gate.
 6. Live reactive dispatch: the in-repo path is wired and fixture-proven
    (roster -> q_avail/PF units -> PF command -> Q-only sink -> controller),
    but no per-PCS telemetry producer is linked (the app passes the empty
@@ -195,18 +254,20 @@ Results (fixture, measured):
 
 ## 7. Remaining gaps and risks in this slice
 
-- The capability state is a tested primitive, not a runtime switch: old/new
-  selection, logging and rollback still need the switch harness.
-- `coverage.json` is generated, but its state is passed by the caller; the
-  10-point denominator is the Modbus table, not the missing v3 424-name table.
+- old/shadow/new comes from `EDGE_CONFIG_DIR/launch.json` at boot and only
+  `new` controls; the file is read once, so there is no runtime switch and no
+  benches-owned rollback path in the product.
+- `coverage.json` is generated, but its state is still passed by the caller;
+  the runtime gate state now comes from startup. The 10-point denominator is
+  the Modbus table, not the missing v3 424-name table.
 - Traps exercise the real decode pieces (driver, DLT645 codec, sample
   boundary, point model, PCS sink) but not one end-to-end PCS read function;
   the v3 baseline for each trap is Blocked.
 - Wiring range/pf: read-side range is not enforced; only the 8005 control
   contract clamp is proven.
-- `check_single_responsibility.py` reports one pre-existing violation
-  (`targets/iems/app/iems_config_loader.c` 1510 > 1500 lines), unrelated to
-  this slice; not modified.
+- `check_single_responsibility.py` is clean at this head (rc 0); the
+  `iems_config_loader.c` size violation recorded in the 2026-12-11 run is no
+  longer present.
 
 ## 8. Open ISSUES (reactive slice, spec-undefined decisions)
 
@@ -227,3 +288,23 @@ Results (fixture, measured):
 6. Q sign is carried unchanged from the PF meter coordinates. The field sign
    convention and scale are unverified (same residual as the P direction and
    `GRID_REACTIVE_POWER`).
+
+### 8.1 Open ISSUES (capability startup slice, spec-undefined decisions)
+
+1. The route/G2 spec do not name a product-side capability config file. This
+   slice consumes the G5 launch artifact `EDGE_CONFIG_DIR/launch.json`
+   (`iems-g5-launch/v1`) because it is the only defined per-capability state
+   artifact; a bench that defines a different product input must revisit this.
+2. The control gate uses the G5 manifest id `pcs_control`. The G2 coverage
+   report names its capability `pcs-read`; the spec does not state whether they
+   are one switch unit or how the two ids map. Other capability ids are parsed
+   and counted but gate nothing in this slice.
+3. `services.new.enabled`, `mode` and `generated_at` are accepted and
+   type-checked but not consumed: the product binary is already the new service
+   and the switch tool owns side selection. A bench relying on
+   `services.new.enabled=false` to stop execution is not honoured here.
+4. `old` and `shadow` share the existing `IEMS_WRITE_DENIED_SHADOW` return code
+   and log line; the spec requires denial, not a distinct old code.
+5. `coverage.py` still takes `--state` from its caller; the runtime state of
+   record is now `launch.json`. Linking the generated point coverage to the
+   startup config is not part of this slice.

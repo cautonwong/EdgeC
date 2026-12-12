@@ -425,6 +425,13 @@ add_edge_test(test_iems_pcs_sink test_iems_pcs_sink.c)
 add_edge_test(test_iems_capability_state test_iems_capability_state.c)
 target_include_directories(test_iems_capability_state PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_link_libraries(test_iems_capability_state PRIVATE iems_app_lib)
+# G2: launch.json startup old/shadow/new wiring and the boot-time control gate.
+add_edge_test(test_iems_capability_launch test_iems_capability_launch.c)
+target_include_directories(test_iems_capability_launch PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
+target_compile_definitions(test_iems_capability_launch PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_capability_launch PRIVATE iems_app_lib SQLite::SQLite3)
+target_link_options(test_iems_capability_launch PRIVATE -Wl,--wrap=edge_api_write_tag_ex)
 add_edge_test(test_iems_pcs_traps test_iems_pcs_traps.c)
 target_include_directories(test_iems_pcs_traps PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 target_link_libraries(test_iems_pcs_traps PRIVATE iems_app_lib)

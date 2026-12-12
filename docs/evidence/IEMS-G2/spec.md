@@ -162,13 +162,93 @@ Source anchors: v3 `src/ems/strategy/strategy_pf_ctrl.c:252-291` (availability),
 - No Q sink deadband or Q ramp is invented: the sink applies each Q-only
   command as-is; the PF command module owns clip/ramp.
 
+## G2 capability startup wiring (gap closure, 2026-12-12)
+
+Scope: close the in-repo gap "old/shadow/new has no startup wiring; the state is
+only a caller parameter". The real v3-authoritative `old` run and the automatic
+bench switch stay BLOCKED (see gate.md). Source anchor for the state semantics:
+G5 `tools/migration/switch/run_switch.py` `build_launch()`/`_dispatch()`.
+
+### 业务规则（输入 → 输出）
+
+1. Config source. `EDGE_CONFIG_DIR/launch.json` is the G5 launch artifact
+   (`"schema": "iems-g5-launch/v1"`). Its `capabilities` object maps a
+   capability id to an entry whose `state` is required and exactly `old`,
+   `shadow` or `new`. The G5-derived fields (`authority`,
+   `old_write_enable`, `new_write_enable`, `new_read_only`), when present, must
+   agree with `state`; a disagreeing field is an invalid config. Unknown keys at
+   the root and in a capability entry are rejected. A missing file (or unset
+   `EDGE_CONFIG_DIR`) means every capability is `old`; a present but invalid
+   file aborts boot (the process does not fall back to a half-parsed state).
+2. Startup selection. `iems_app_assemble` reads the file once, before the node
+   and the execution port are created. Every capability not listed is `old`.
+   There is no runtime per-command state argument on the control path.
+3. Control gate. Downlink control is gated by the `pcs_control` capability:
+   only `new` leaves it open. `old` and `shadow` deny at the aggregate root and
+   at the execution port: zero execution writes, the 8005 shadow value
+   unchanged. `IEMS_SHADOW_MODE=1` remains an independent hard gate.
+4. Coverage. The startup states are counted per capability
+   (`old_count`/`shadow_count`/`new_count`); the counter is the same
+   `iems_capability_coverage` used by the point coverage rule.
+
+### 不变量（任何时刻必须成立）
+
+- A missing or unset config never opens downlink control.
+- An invalid launch config aborts boot; no capability state is guessed.
+- The control gate value is fixed at startup; a command cannot pass a different
+  state as an argument.
+- In `old` and `shadow` a control write returns `IEMS_WRITE_DENIED_SHADOW` and
+  the execution port is not called; in `new` exactly one execution write is
+  issued for one accepted command.
+
+### 可观测输出
+
+- `IEMS capability start: pcs_control=<state> control=<enabled|denied>
+  coverage new=<n>/<total> (old <n> shadow <n>)` boot log line.
+- `iems_app_get_capability_state(app, id)` and
+  `iems_app_get_capability_coverage(app)`; an unknown id reads as `old`.
+- CTest assertions in `test_iems_capability_launch`.
+
+### 验收判据（期望值）
+
+| Case | Expected (spec) | Derivation |
+| --- | --- | --- |
+| launch.json missing (or config dir unset) | every capability `old`; control denied | rule 1 safe default |
+| parse three entries old/shadow/new | matching states; count 3 | rule 1, 4 |
+| unknown root key / unknown entry key | load fails, output untouched | rule 1 |
+| `state` `NEW`, `new `, `""`, absent | load fails, output untouched | exact literal |
+| `state:new` with `new_write_enable:false` | load fails | G5-derived agreement |
+| control write with `pcs_control:old` | `IEMS_WRITE_DENIED_SHADOW`, 0 execution writes | rule 3 |
+| control write with `pcs_control:shadow` | `IEMS_WRITE_DENIED_SHADOW`, 0 execution writes | rule 3 |
+| control write with `pcs_control:new` | rc 0, 1 execution write | rule 3 |
+| startup config old/shadow/new | coverage total 3, 1 each | rule 4 |
+| unknown capability id | reads `old` | rule 2 |
+
+### ISSUES（spec 未定义，未自行裁决）
+
+1. The route/G2 spec do not name a product-side capability config file. This
+   slice consumes the G5 launch artifact `launch.json` because it is the only
+   defined per-capability state artifact; if the bench later defines a
+   different product input, this mapping must be revisited.
+2. The control gate uses the G5 manifest id `pcs_control`. The G2 coverage
+   report names its capability `pcs-read`; the spec does not state whether they
+   are one switch unit or how the two ids map.
+3. `services.new.enabled`, `mode` and `generated_at` are type-checked but not
+   consumed. The product binary is already the new service; the switch tool
+   owns side selection. A bench that relies on `services.new.enabled=false` to
+   stop execution is not honoured by this product input.
+4. Other capability ids are parsed and counted but gate nothing; the spec
+   defines no product-side path for them in this slice.
+5. `old` and `shadow` share the existing typed denial
+   `IEMS_WRITE_DENIED_SHADOW`; the spec requires denial, not a distinct code.
+
 ## 非目标
 
 - No real v3 double-run, trace replay, first-divergence report or noise
   ledger; those need runnable v3 inputs and are BLOCKED.
 - No field PCS, real device inputs or DEC-05 templates (BLOCKED).
-- No startup wiring of old/new: this slice adds the tested state primitive and
-  coverage report, not the run_switch bench.
+- No runtime capability switch: `launch.json` is read once at startup; the G5
+  switch/rollback tool remains the only writer of the file.
 - No new northbound protocol behavior.
 - PF closed-loop reactive availability/units wiring is now in scope (see the
   G2 reactive Q closed loop section above); real PCS telemetry and hardware

@@ -521,8 +521,33 @@ static int _assemble_node(iems_app_t* app, uv_loop_t* loop, const iems_app_confi
 }
 
 /* W2-03: site write gate, BESS count and the one SOC policy. Absent file keeps
- * the safe-boot defaults (writes disabled). */
+ * the safe-boot defaults (writes disabled). G2: the G5 launch config is read
+ * here too, before the node/execution port exist, so old/shadow/new is fixed
+ * at startup: only `new` leaves the downlink control gate open. */
 static int _load_site_config(iems_app_t* app, const iems_app_config_t* cfg) {
+    char capability_err[256];
+    if (iems_capability_launch_load_dir(cfg ? cfg->config_dir : NULL, &app->capability_launch,
+                                        capability_err, sizeof(capability_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS capability launch refused at %s: %s; boot aborted",
+                  (cfg && cfg->config_dir) ? cfg->config_dir : "(unset)", capability_err);
+        return -1;
+    }
+    iems_capability_state_t states[IEMS_CAPABILITY_LAUNCH_MAX];
+    for (size_t i = 0; i < app->capability_launch.count; i++) {
+        states[i] = app->capability_launch.entries[i].state;
+    }
+    (void)iems_capability_coverage(states, app->capability_launch.count,
+                                   &app->capability_coverage);
+    const iems_capability_state_t pcs_state =
+        iems_capability_launch_state(&app->capability_launch, IEMS_CAPABILITY_PCS_CONTROL);
+    const bool control_allowed = iems_capability_control_allowed(pcs_state);
+    if (!control_allowed) app->exec_config.shadow_mode = true;
+    LOG_INFO(LOG_CAT_CORE,
+             "IEMS capability start: %s=%s control=%s coverage new=%u/%u (old %u shadow %u)",
+             IEMS_CAPABILITY_PCS_CONTROL, iems_capability_state_name(pcs_state),
+             control_allowed ? "enabled" : "denied", app->capability_coverage.new_count,
+             app->capability_coverage.total, app->capability_coverage.old_count,
+             app->capability_coverage.shadow_count);
     if (!cfg || !cfg->config_dir || !cfg->config_dir[0]) return 0;
     char site_err[256];
     if (iems_site_config_load_dir(cfg->config_dir, &app->site, site_err, sizeof(site_err)) != 0) {
@@ -567,9 +592,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->loop = loop;
     app->exec_config.shadow_mode = cfg && cfg->shadow_mode;
     iems_site_config_default(&app->site);
-    LOG_INFO(LOG_CAT_CORE, "IEMS startup: shadow mode %s (downlink control writes %s)",
-             app->exec_config.shadow_mode ? "ON" : "OFF",
-             app->exec_config.shadow_mode ? "DENIED" : "enabled");
+    LOG_INFO(LOG_CAT_CORE, "IEMS startup: IEMS_SHADOW_MODE %s (capability gate follows)",
+             app->exec_config.shadow_mode ? "ON" : "OFF");
     // =========================================================================
     // Phase 1: 实例化 IEMS 聚合根 (Aggregate Root)
     // =========================================================================
@@ -764,6 +788,15 @@ iems_node_t* iems_app_get_node(iems_app_t* app) {
 
 const iems_pcs_settings_t* iems_app_get_pcs_settings(iems_app_t* app) {
     return app ? &app->pcs_settings : NULL;
+}
+
+iems_capability_state_t iems_app_get_capability_state(iems_app_t* app, const char* id) {
+    return app ? iems_capability_launch_state(&app->capability_launch, id) : IEMS_CAPABILITY_OLD;
+}
+
+iems_capability_coverage_t iems_app_get_capability_coverage(iems_app_t* app) {
+    if (!app) return (iems_capability_coverage_t){0};
+    return app->capability_coverage;
 }
 
 const iems_lc_user_cfgs_t* iems_app_get_lc_user_cfgs(iems_app_t* app) {
