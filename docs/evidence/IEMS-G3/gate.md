@@ -22,7 +22,7 @@ some sub-items proven, named gaps remain; `Missing` = no implementation;
 | G3 line | Capability | Status | Evidence |
 |---|---|---|---|
 | 1 | 24-vendor semantic adapters (model/alias registry) | Implemented (synthetic) | `targets/iems/app/vendor/iems_vendor_semantics.c:723` (32 registry entries), `tests/test_iems_vendor_semantics.c` (32 cases) |
-| 1 | Per-vendor real/recorded read-write trace + disconnect | Blocked | No per-vendor device traces or hardware in the repository; route §5 "真实 v3 轨迹/设备/台架" |
+| 1 | Per-vendor real/recorded read-write trace + disconnect | Partial (synthetic) | 24/24 adapters captured as `v3-recorded/simulator` in iems_v3 branch `fix/vendor-traces-2026-12-12` @ `229ce15` (`x64/acceptance/traces/vendor-sim-2026-12-12/`): 20 with write frames, 3 read-only, 1 write path blocked by adapter defect. Simulator provenance only, not Verified. Real-device traces and disconnect remain BLOCKED (route §5). |
 | 2 | IEC104 multi-client (isolated APCI sessions) | Implemented | `infra/iec104_transport/include/iec104_transport.h` (4 sessions), `targets/iems/app/iems_north_transport.c:51`, `tests/test_iems_iec104_north.c::test_two_clients_independent_apci` |
 | 2 | IEC104 time sync / CP56Time2a | Implemented | `infra/drivers/io_drivers/src/driver_iec104.c:436-459`, `tests/test_iems_iec104_north.c::test_clock_sync_confirms_current_time` |
 | 2 | IEC104 STOPDT (ACT→CON, pause spontaneous, STARTDT resume) | Implemented | `driver_iec104.c:164-168,657`, `tests/test_driver_iec104.c::test_stopdt_acknowledged_and_pauses_spontaneous`, new TCP case `test_tcp_loopback_stopdt_pauses_spontaneous` |
