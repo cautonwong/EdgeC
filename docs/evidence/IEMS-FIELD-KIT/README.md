@@ -3,6 +3,7 @@
 Date: 2026-12-12
 Worktree: `/home/power/worktrees/iems-field-kit` (branch `fix/field-kit`,
 base `ca8e3c8a`)
+Tool commit: `605b6adc` (all selftests below were run at this HEAD)
 Scope: field tooling only. No product code, no `/home/edge` checkout, no
 test-platform changes. `/home/edge/iems_v3` was read only to build the adapter
 roster and the register/tag lists.
