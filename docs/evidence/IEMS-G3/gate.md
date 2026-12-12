@@ -9,6 +9,10 @@ processes; real devices, field PKI, field brokers and site maps are `BLOCKED`.
 **Gate verdict: not passed.** The software items below are `Tested (synthetic)`;
 the field items are `BLOCKED` (route §5). No `Verified` claim is made.
 
+The OPC UA rows were updated 2026-12-12 in
+`/home/power/worktrees/iems-g3-opcua` (branch `fix/g3-opcua-product`, base
+`fa9a6c8e`); see the run notes at the end of §2.
+
 ## 1. Audit matrix
 
 Status legend: `Implemented` = code + focused test at this HEAD; `Partial` =
@@ -25,10 +29,10 @@ some sub-items proven, named gaps remain; `Missing` = no implementation;
 | 2 | IEC104 real control point table (RemoteCtrl/RemoteRegu) | Blocked | `targets/iems/app/iems_driver_adapter.c:217-221` — only the sentinel row (IOA 0); field xlsx absent (route §5, DEC-05) |
 | 2 | IEC104 exception codes (COT 44/45/46/47, QOI negative) | Implemented | `driver_iec104.c:461-555`, `tests/test_iems_iec104_north.c::test_tcp_loopback_command_confirm` |
 | 2 | IEC104 comparison with the old master | Partial | `acceptance/iems/tests/test_iems_iec104.py` exists but needs the product + test-platform; not run in this focused session |
-| 3 | OPC UA server on real open62541 | Partial — engine + E2E, not product-wired | New `components/edge_io/src/engines/opcua_server_engine.c`, `tests/test_opcua_server_e2e.c`; no iems composition-root caller yet |
-| 3 | OPC UA dynamic port | Implemented (engine) | `opcua_server_start(server, 0)` picks a free port; E2E asserts `opcua_server_port() > 0` |
-| 3 | OPC UA history backend | Blocked | `third-party/CMakeLists.txt` forces `UA_ENABLE_HISTORIZING=OFF`; no history store backend |
-| 3 | OPC UA security endpoints | Blocked | `UA_ENABLE_ENCRYPTION=OFF` in `third-party/CMakeLists.txt`; no field PKI/certificates |
+| 3 | OPC UA server on real open62541 | Implemented (synthetic) — engine + product wiring | `components/edge_io/src/engines/opcua_server_engine.c`, `targets/iems/app/iems_opcua_service.c` (started by `iems_app_start`, gated by `opcua_cfg.json`), `tests/test_opcua_server_e2e.c`, `tests/test_iems_opcua_wiring.c` |
+| 3 | OPC UA dynamic port | Implemented (synthetic) | `opcua_cfg.json` `port: 0` lets the kernel assign; engine reads it back with `opcua_server_port()`, product test asserts `iems_app_get_opcua_port() > 0` |
+| 3 | OPC UA history backend | Implemented (synthetic) — in-repo memory backend | `third-party/CMakeLists.txt` builds `UA_ENABLE_HISTORIZING=ON`; engine registers each point with `UA_HistoryDatabase_default(UA_HistoryDataGathering_Default(...))`; `test_opcua_server_e2e` reads archived client writes with `UA_Client_HistoryRead_raw` |
+| 3 | OPC UA security endpoints | Partial — self-signed synthetic; field PKI BLOCKED | `third-party/CMakeLists.txt` builds `UA_ENABLE_ENCRYPTION=OPENSSL` (only when OpenSSL is found); engine adds a Basic256Sha256 SignAndEncrypt endpoint; `test_opcua_server_e2e` starts it with a generated self-signed cert and connects a secured client. Site trust list/PKI decision is BLOCKED |
 | 3 | OPC UA v3 node-tree/read-write/history comparison | Blocked | No v3 OPC UA server artifact or recorded node tree in the repository |
 | 4 | MQTT broker, topics, reconnect/resubscribe | Implemented | `infra/drivers/mqtt_transport/src/mqtt_producer.c`, `tests/test_mqtt_subscribe.c` (5 cases, real mosquitto) |
 | 4 | MQTT publish E2E (topic + payload through the northbound manager) | Implemented | New `tests/test_northbound_mqtt_e2e.c` (real mosquitto + Paho + MqttJson) |
@@ -57,7 +61,8 @@ See `docs/evidence/IEMS-G3/verify.log` for the exact captured output.
 | `test_mqtt_subscribe` (5 cases) | real broker subscribe/wildcard/duplicate/reconnect-resubscribe | PASS |
 | `test_iems_dlt645_uart_pty` (3 cases) | DLT645 read/write over PTY | PASS |
 | `test_driver_dlt645` (3 cases), `test_dlt645_codec` (13 cases) | DLT645 codec/frames/bad checksum | PASS |
-| `test_opcua_server_e2e` (1 case) | real open62541 server + UA_Client: dynamic port, ns=2 read, update, write accept/reject | PASS |
+| `test_opcua_server_e2e` (3 cases) | real open62541 server + UA_Client: dynamic port, ns=2 read, update, write accept/reject; UA_Client history read from the memory backend; self-signed Basic256Sha256 SignAndEncrypt endpoint starts and serves a secured client | PASS |
+| `test_iems_opcua_wiring` (3 cases) | product assembly path: `opcua_cfg.json` gates the server, port 0 is kernel-assigned, latest values are readable over ns=2, writes are rejected by the product gate and by aggregate-root route resolution; missing config disables the server | PASS |
 | `test_driver_can` (4 cases) | CAN codec roundtrip, wrong-ID ignore, short frame, write reject | PASS |
 | Static guards | component boundary, caller-allocated storage, component metadata, protocol-ID isolation, resource discipline, public-UV boundary | PASS |
 | `check_single_responsibility.py` | pre-existing violation only: `targets/iems/app/iems_config_loader.c` 1510 > 1500 lines (untouched by this change) | FAIL (pre-existing) |
@@ -72,6 +77,36 @@ See `docs/evidence/IEMS-G3/verify.log` for the exact captured output.
 could never return a value. The fix sets `nb.len = len` (same workaround already
 present in `driver_cia402.c`).
 
+### G3 OPC UA closure run (2026-12-12)
+
+Worktree `/home/power/worktrees/iems-g3-opcua` (branch `fix/g3-opcua-product`,
+base `fa9a6c8e`). Build `/tmp/edgec-build/iems-g3-opcua` (Debug, Ninja,
+`-DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF`). Logs:
+`/home/power/worktrees/logs/iems-g3-opcua/`.
+
+- Configure (`configure.log`): `cmake -S . -B /tmp/edgec-build/iems-g3-opcua -G
+  Ninja -DCMAKE_BUILD_TYPE=Debug -DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF
+  -DPython3_EXECUTABLE=/home/edge/EdgeC/.venv/bin/python3` → rc=0;
+  `UA_ENABLE_HISTORIZING=ON`, `UA_ENABLE_ENCRYPTION=OPENSSL` in `CMakeCache.txt`.
+- Build (`-j1`, `build.log`): `ninja -j1 tests/test_opcua_server_e2e
+  tests/test_iems_opcua_wiring tests/test_uns_sparkplug_opcua
+  tests/test_northbound_downlink_e2e tests/test_iems_app_teardown
+  tests/test_northbound_mqtt_e2e products/iems/bin/iems` → rc=0.
+- Focused `ctest` (`ctest.log`, run under `flock /tmp/edgec-ctest.lock`):
+  `test_uns_sparkplug_opcua`, `test_iems_app_teardown`,
+  `test_northbound_downlink_e2e`, `test_northbound_mqtt_e2e`,
+  `test_opcua_server_e2e` (32.5 s), `test_iems_opcua_wiring` (22.1 s) → 6/6
+  passed. `opcua_tests_direct.log` shows 3/3 and 3/3 cases.
+- Guards (all rc=0, `guard_*.log`): `check_single_responsibility.py --root .`,
+  `check_composition_root_budget.py --root .`, `check_doc_references.py --root
+  .`, `check_build_warnings.py --log .../build.log --root .`.
+
+Environment note: this container's DNS does not answer reverse (PTR) queries,
+so open62541's POSIX listen-socket `getnameinfo` stalls ~10 s per server start
+(the same class as the 180 s flake noted above). The server runs on its own
+thread, so product boot is not blocked; the tests retry client connects past
+the stall. Field DNS is not assumed.
+
 ## 3. BLOCKED items (exact)
 
 These cannot be closed from this repository/container and must not be counted as
@@ -83,11 +118,12 @@ passing G3:
    (`24577+20n`, `25089+500n`) comes from the field xlsx, which is not in the
    repository. The positive control path is therefore untestable; only the
    rejection path (COT 47, no southbound write) is proven.
-3. **Field PKI / OPC UA security endpoints**: vendored open62541 is built with
-   `UA_ENABLE_ENCRYPTION=OFF`; no site certificates, trust list or policy
-   decision exists.
-4. **OPC UA history backend**: vendored open62541 is built with
-   `UA_ENABLE_HISTORIZING=OFF`; no historian storage/retention decision.
+3. **Field PKI / OPC UA trust anchors**: the in-repo self-signed Basic256Sha256
+   endpoint is `Tested (synthetic)`; no site certificates, trust list, CRLs or
+   policy decision exists, so field security remains `BLOCKED`.
+4. **OPC UA historian storage/retention**: the in-repo memory backend is
+   `Tested (synthetic)`; the site historian choice, retention window and
+   persistence are not in the repository and remain `BLOCKED`.
 5. **v3 OPC UA node tree / history comparison**: no v3 OPC UA server artifact or
    recorded node tree is in the repository.
 6. **Field MQTT broker and site topics**: only a local `mosquitto` was used;
@@ -99,8 +135,8 @@ passing G3:
 
 ## 4. Remaining software gaps
 
-- OPC UA server engine is not started by the iems composition root; there is no
-  config key, point map enumeration or write-route wiring to the aggregate root.
+- OPC UA v3 node-tree/read-write/history comparison still needs a v3 server
+  artifact or recorded node tree (BLOCKED input above).
 - `IEMS-G2-DRIFT` device-config/template extension has no artifact in EdgeC.
 - The IEC104 control table has only the sentinel row (blocked input, but the
   software fill-in is also absent).

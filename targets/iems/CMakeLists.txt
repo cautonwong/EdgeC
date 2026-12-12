@@ -99,6 +99,7 @@ add_library(iems_app_lib STATIC
     app/iems_ui_channel.c
     app/iems_north_listener.c
     app/iems_north_transport.c
+    app/iems_opcua_service.c
     mappings/iems_product_profile.c
 )
 

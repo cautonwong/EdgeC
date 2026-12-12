@@ -15,13 +15,16 @@
  * `stop` 由同一个线程调用（open62541 服务端不开启多线程保护）。
  * `update_point` 可从任意线程调用，内部用锁保护点位值。
  *
- * 明确不做（G3 证据里按 BLOCKED/未实现记录）：
- *   - 历史后端：vendored open62541 构建 `UA_ENABLE_HISTORIZING=OFF`
- *   - 安全端点：vendored 构建 `UA_ENABLE_ENCRYPTION=OFF`，且无现场 PKI
+ * 明确不做（G3 证据里按 BLOCKED 记录）：
+ *   - 现场 PKI：信任列表/站点证书与安全策略决策不在仓库内；本引擎只用调用方
+ *     给的证书起一个自签端点，供就地验证（synthetic）。
+ *   - 历史存储保留策略：只提供 open62541 内存后端；站点 historian 选型/留存
+ *     不在本切片。
  */
 #ifndef EDGE_OPCUA_SERVER_ENGINE_H
 #define EDGE_OPCUA_SERVER_ENGINE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,6 +33,10 @@ extern "C" {
 #endif
 
 typedef struct opcua_server_s opcua_server_t;
+
+/** @brief 引擎容量上限：点位数量与点位名字节长度。 */
+#define OPCUA_SERVER_MAX_POINTS 64
+#define OPCUA_SERVER_NAME_MAX 64
 
 typedef struct {
     void *ctx;
@@ -46,8 +53,25 @@ size_t opcua_server_storage_size(void);
 opcua_server_t *opcua_server_init_in(void *storage, size_t storage_size,
                                      const opcua_server_io_port_t *port);
 
+/** @brief 服务端可选项。证书与私钥成对给出（DER 或 PEM），缺一即拒绝。 */
+typedef struct {
+    int port;              /* 0 = 内核分配端口，用 opcua_server_port 读回 */
+    bool history;          /* true = 内存历史后端，点位加入即 historizing */
+    const void *certificate; /* 服务端证书字节，可 NULL */
+    size_t certificate_size;
+    const void *private_key; /* 与服务端证书匹配的私钥字节，可 NULL */
+    size_t private_key_size;
+} opcua_server_options_t;
+
 /**
- * @brief 配置服务端。port==0 让内核分配端口，用 opcua_server_port 读回。
+ * @brief 按选项配置服务端（含历史/加密端点）。
+ *
+ * 未链接历史或加密支持时，请求对应能力会直接失败，不会静默降级。
+ */
+int opcua_server_start_ex(opcua_server_t *server, const opcua_server_options_t *options);
+
+/**
+ * @brief 配置服务端（无历史、无安全端点）。port==0 让内核分配端口。
  *
  * 真正的 bind/listen 在第一次 `opcua_server_iterate` 里（open62541 的
  * startup 与 iterate 必须同一个线程）。连接方应重试到端口可连。

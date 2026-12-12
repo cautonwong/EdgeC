@@ -315,6 +315,17 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     if (nb_proto && *nb_proto && northbound_mgr_set_protocol(app->north, nb_proto) != 0) {
         LOG_WARN(LOG_CAT_NB, "Northbound: unknown protocol '%s', keeping default", nb_proto);
     }
+    /* G3: OPC UA 北向族 B。opcua_cfg.json 门控；缺失即不监听，坏文件在
+     * iems_app_start 前拒绝启动。点位名取产品 tag 元数据，写入走聚合根。 */
+    iems_opcua_service_deps_t opcua_deps = {.config_dir = cfg ? cfg->config_dir : NULL,
+                                            .node = app->node,
+                                            .db = app->db_service,
+                                            .latest_value = app->latest_value};
+    char opcua_err[256];
+    if (iems_opcua_service_create(&opcua_deps, &app->opcua, opcua_err, sizeof(opcua_err)) != 0) {
+        LOG_ERROR(LOG_CAT_NB, "IEMS OPC UA config refused: %s", opcua_err);
+        app->opcua_config_invalid = true;
+    }
 }
 
 /* P1-07a: per-LC 点位覆盖同样从 EDGE_CONFIG_DIR 读；坏文件拒启，缺失继续。 */
@@ -765,4 +776,8 @@ const iems_alarm_registry_t* iems_app_get_alarm_registry(iems_app_t* app) {
 
 const iems_observe_ctx_t* iems_app_get_observe(iems_app_t* app) {
     return (app && app->observe_host) ? &app->observe : NULL;
+}
+
+int iems_app_get_opcua_port(iems_app_t* app) {
+    return (app && app->opcua) ? iems_opcua_service_port(app->opcua) : -1;
 }
