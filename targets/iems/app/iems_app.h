@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <uv.h>
 
+#include "iems_capability_state.h"
 #include "iems_node.h"
 #include "iems_alarm_registry.h"
 #include "iems_app_observe.h"
@@ -157,6 +158,18 @@ iems_node_t *iems_app_get_node(iems_app_t *app);
  * 只读：调用方不得修改；策略接线（SOC/功率）属 P2-03/P5-03。
  */
 const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app);
+
+/**
+ * @brief 启动期从 EDGE_CONFIG_DIR/launch.json 加载的 capability state（只读）。
+ *
+ * 未配置或文件缺失时每项都是 old。未知 id 也返回 old（安全默认）。
+ */
+iems_capability_state_t iems_app_get_capability_state(iems_app_t *app, const char *id);
+
+/**
+ * @brief 启动期 capability state 的 old/shadow/new 计数（只读）。
+ */
+iems_capability_coverage_t iems_app_get_capability_coverage(iems_app_t *app);
 
 /**
  * @brief 启动期加载的 per-LC 点位覆盖（只读）。

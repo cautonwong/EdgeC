@@ -39,6 +39,7 @@ add_library(iems_app_lib STATIC
     app/iems_pressure_adapter.c
     app/iems_execution_adapter.c
     app/iems_capability_state.c
+    app/iems_capability_launch.c
     app/iems_north_adapter.c
     app/iems_driver_adapter.c
     app/iems_microgrid_coordinator.c
