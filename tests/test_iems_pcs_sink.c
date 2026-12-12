@@ -114,6 +114,20 @@ static iems_pcs_command_t strategy_cmd(double p_kw, uint64_t ts_ms, uint64_t seq
     return cmd;
 }
 
+/* Q-only: station reactive kvar, no 8005 P bit. */
+static iems_pcs_command_t strategy_q_cmd(double q_kvar, uint64_t ts_ms, uint64_t seq) {
+    iems_pcs_command_t cmd = {
+        .source = IEMS_PCS_SOURCE_STRATEGY,
+        .seq = seq,
+        .ts_ms = ts_ms,
+        .q_kvar = q_kvar,
+        .valid_mask = IEMS_PCS_COMMAND_VALID_Q,
+        .ttl_ms = IEMS_PCS_COMMAND_TTL_MS,
+        .group_result = IEMS_STRAT_OK,
+    };
+    return cmd;
+}
+
 static int apply(fixture_t *f, const iems_pcs_command_t *cmd) {
     return iems_node_apply_pcs_command(f->node, cmd, ROUTE_BUS, ROUTE_SLAVE, ROUTE_PROTO);
 }
@@ -580,6 +594,118 @@ static void test_stats_null_guards(void **state) {
     assert_int_equal(iems_node_apply_pcs_command(NULL, NULL, 0, 1, ROUTE_PROTO), -1);
 }
 
+/* A13: Q is a station-level companion command. Positive and negative kvar
+ * reach the PCS controller unchanged, in either order; a Q-only command never
+ * writes 8005 or moves the P deadband baseline. */
+static void test_a13_reactive_q_applies_without_8005_write(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f, "A13", false);
+    assert_int_equal(iems_node_set_write_enable(f.node, true), 0);
+
+    iems_pcs_command_t cmd = strategy_cmd(100.0, now_ms() - 10, 1);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_float_equal(f.exec.value, 100.0, 0.001);
+
+    cmd = strategy_q_cmd(80.0, now_ms() - 5, 2);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_int_equal(f.exec.calls, 1); /* no 8005 execution write */
+    assert_float_equal(shadow_8005(f.node), 100.0, 0.001);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, 80.0, 0.001);
+
+    cmd = strategy_q_cmd(-40.0, now_ms(), 3);
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, -40.0, 0.001);
+
+    /* The Q-only commands did not touch the P deadband baseline: the same
+     * 100 kW demand inside the 0.5 kW deadband still drops. */
+    cmd = strategy_cmd(100.4, now_ms(), 4);
+    assert_int_equal(apply(&f, &cmd), IEMS_WRITE_DENIED_DEADBAND);
+    assert_int_equal(f.exec.calls, 1);
+
+    iems_pcs_command_stats_t stats;
+    assert_int_equal(iems_node_get_pcs_command_stats(f.node, &stats), 0);
+    assert_float_equal(stats.last_applied_kw, 100.0, 0.001);
+    assert_int_equal(stats.by_source[IEMS_PCS_SOURCE_STRATEGY].accepted, 3u);
+    assert_int_equal(stats.by_source[IEMS_PCS_SOURCE_STRATEGY].dropped, 1u);
+
+    fixture_down(&f);
+}
+
+/* A14: P and Q in one command apply both; the 8005 contract clamp stays on P
+ * and does not scale Q. Q NaN/missing P-only bit behavior is fail-closed. */
+static void test_a14_reactive_companion_and_validation(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f, "A14", false);
+    assert_int_equal(iems_node_set_write_enable(f.node, true), 0);
+
+    iems_pcs_command_t cmd = strategy_cmd(600.0, now_ms() - 10, 1);
+    cmd.q_kvar = 80.0;
+    cmd.valid_mask = IEMS_PCS_COMMAND_VALID_P | IEMS_PCS_COMMAND_VALID_Q;
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_float_equal(f.exec.value, 500.0, 0.001); /* 8005 contract */
+    assert_float_equal(shadow_8005(f.node), 500.0, 0.001);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, 80.0, 0.001);
+
+    /* A P bit alone ignores the q_kvar field but preserves the independently
+     * applied Q target; P and Q are separate channels. */
+    cmd = strategy_cmd(400.0, now_ms() - 5, 2);
+    cmd.q_kvar = 90.0;
+    assert_int_equal(apply(&f, &cmd), 0);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, 80.0, 0.001);
+
+    /* Q-only with a non-finite value is rejected, state unchanged. */
+    cmd = strategy_q_cmd(NAN, now_ms(), 3);
+    assert_int_equal(apply(&f, &cmd), IEMS_WRITE_DENIED_INVALID);
+    assert_int_equal(f.exec.calls, 2);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, 80.0, 0.001);
+
+    /* No P and no Q bit is not a command. */
+    cmd = strategy_cmd(0.0, now_ms(), 4);
+    cmd.valid_mask = 0u;
+    assert_int_equal(apply(&f, &cmd), IEMS_WRITE_DENIED_INVALID);
+    assert_int_equal(f.exec.calls, 2);
+
+    fixture_down(&f);
+}
+
+/* A15: shadow denies a Q-only command before the controller; zero execution,
+ * 8005 bytes unchanged. Operator/remote and stale Q commands are also denied. */
+static void test_a15_reactive_gates_and_shadow(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f, "A15", true);
+    assert_int_equal(iems_node_set_write_enable(f.node, true), 0);
+    seed_shadow_8005(f.node, 55.0);
+
+    iems_pcs_command_t cmd = strategy_q_cmd(80.0, now_ms() - 10, 1);
+    assert_int_equal(apply(&f, &cmd), IEMS_WRITE_DENIED_SHADOW);
+    assert_int_equal(f.exec.calls, 0);
+    assert_float_equal(shadow_8005(f.node), 55.0, 0.001);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, 0.0, 0.001);
+    fixture_down(&f);
+
+    fixture_t normal;
+    fixture_up(&normal, "A15b", false);
+    assert_int_equal(iems_node_set_write_enable(normal.node, true), 0);
+
+    cmd = strategy_q_cmd(80.0, now_ms() - 10, 1);
+    cmd.source = IEMS_PCS_SOURCE_OPERATOR;
+    assert_int_equal(apply(&normal, &cmd), IEMS_WRITE_DENIED_NOT_OWNER);
+    assert_float_equal(iems_node_get_pcs(normal.node)->current_reactive_kvar, 0.0, 0.001);
+
+    cmd = strategy_q_cmd(80.0, now_ms() - IEMS_PCS_COMMAND_TTL_MS - 1, 2);
+    assert_int_equal(apply(&normal, &cmd), IEMS_WRITE_DENIED_STALE);
+    assert_int_equal(normal.exec.calls, 0);
+    assert_float_equal(iems_node_get_pcs(normal.node)->current_reactive_kvar, 0.0, 0.001);
+
+    fixture_down(&normal);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_a0_write_disabled_by_default),
@@ -598,6 +724,9 @@ int main(void) {
         cmocka_unit_test(test_a10_north_rejected_strategy_still_single_writer),
         cmocka_unit_test(test_a11_island_pipeline_retired),
         cmocka_unit_test(test_a12_soc_bounds_follow_coordinator),
+        cmocka_unit_test(test_a13_reactive_q_applies_without_8005_write),
+        cmocka_unit_test(test_a14_reactive_companion_and_validation),
+        cmocka_unit_test(test_a15_reactive_gates_and_shadow),
         cmocka_unit_test(test_stats_null_guards),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

@@ -42,6 +42,11 @@
  * all_online stays true because C2a wires only any_pcs_online. Missing is
  * never offline and never a value.
  *
+ * The same fresh roster feeds iems_samples_add_reactive() after the six-sample
+ * build: q_avail_kvar and the PF unit arrays come from p_kw/p_max_kw/weight
+ * (v3 strategy_pf_ctrl.c:252-348), so a wired producer makes the reactive
+ * availability real. With the empty producer the tick keeps build()'s zeros.
+ *
  * Read port. iems_observe_read_latest is the DataHub adapter: it only reads
  * the shadow and converts msg.ts from monotonic nanoseconds to milliseconds.
  * A slot that was never written reads back with ts == 0; the adapter reports
@@ -76,6 +81,9 @@ typedef struct {
     iems_sample_cfg_t samples;  /* copied at init */
     iems_sample_read_port_t port; /* copied at init; port.ctx stays the caller's */
     iems_ev_input_port_t ev_port; /* copied at init; zero callbacks = no producer */
+    /* Caller-owned PF allocation units derived from the PCS roster each tick. */
+    iems_pf_alloc_unit_t pf_units[IEMS_EV_INPUT_MAX_PCS];
+    iems_pf_alloc_out_t pf_out_units[IEMS_EV_INPUT_MAX_PCS];
     uint64_t last_tick_ms;
     uint64_t last_log_ms;
     iems_observe_counters_t counters;

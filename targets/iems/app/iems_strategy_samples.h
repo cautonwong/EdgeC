@@ -35,9 +35,26 @@
  * Load. p_load_kw = p_grid_kw + p_pv_kw + p_battery_kw - p_ev_kw. It is not
  * clamped, so backfeed can make it negative.
  *
- * PF/EV are off. The tick writes zeros for q_avail_kvar, NULL/0 for the PF
- * arrays, and false/false/0 for the three EV fields. They must stay off until
- * c19 enables them.
+ * PF/EV are off in build(). build() writes zeros for q_avail_kvar, NULL/0 for
+ * the PF arrays and false/false/0 for the three EV fields. The caller adds the
+ * reactive capability with iems_samples_add_reactive() when a PCS roster is
+ * available; without one the tick keeps those zeros.
+ *
+ * Reactive capability (v3 strategy_pf_ctrl.c:252-291,324-348). The injected
+ * roster carries one row per PCS in kW. For an online, valid row with finite
+ * p_kw and a finite positive p_max_kw, the available reactive capacity is
+ *
+ *   p_cur = |p_kw|
+ *   c     = p_max > p_cur ? sqrt(p_max^2 - p_cur^2) : 0
+ *
+ * and q_avail_kvar is the sum of c over those rows (kvar). Each row also
+ * becomes one iems_pf_alloc_unit_t with weight = producer weight (<= 0 or
+ * non-finite reads as 1.0), p_max_kw, p_cur_kw = p_cur and eligible = true.
+ * An offline, invalid, non-finite or p_max <= 0 row is recorded as an
+ * ineligible unit with zero p_max/p_cur and contributes nothing: a missing
+ * rating is never replaced by v3's 50 kW fallback. The out array is zeroed so
+ * the allocator starts from a clean, caller-owned set. Units are kvar for Q
+ * and kW for P; the roster boundary already carries engineering units.
  *
  * QC status (2026-11-28 survey). DataHub quality is always 0; a failed poll
  * leaves the old ts; a successful read of a slot that was never written has
@@ -54,6 +71,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "iems_ev_input_port.h"
 #include "iems_strategy_host.h"
 
 #ifdef __cplusplus
@@ -89,6 +107,15 @@ iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
                                          uint16_t minute_of_day, bool all_online,
                                          bool any_pcs_online, double p_ev_kw,
                                          iems_strategy_host_tick_t *out);
+
+/* Fill the tick's reactive capability from the validated PCS roster (see the
+ * rules above). A NULL roster or count 0 clears the fields and returns OK.
+ * count > cap or NULL units/out_units/tick returns INVALID and leaves the
+ * tick untouched. The arrays are caller-owned and must hold cap entries. */
+iems_samples_status_t iems_samples_add_reactive(const iems_pcs_reading_t *pcs,
+                                                iems_pf_alloc_unit_t *units,
+                                                iems_pf_alloc_out_t *out_units, size_t cap,
+                                                iems_strategy_host_tick_t *tick);
 
 typedef struct {
     /* Returns 0 and fills *out on success; any other rc is recorded in

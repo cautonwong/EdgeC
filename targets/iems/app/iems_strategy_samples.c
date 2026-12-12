@@ -80,6 +80,8 @@ iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
     out->grid_online = true;
     out->all_online = all_online;
     out->any_pcs_online = any_pcs_online;
+    /* build() has no PCS roster; iems_samples_add_reactive() fills these when
+     * the caller has one. Without it they stay fail-closed at zero. */
     out->q_avail_kvar = 0.0;
     out->pf_units = NULL;
     out->pf_out_units = NULL;
@@ -87,6 +89,53 @@ iems_samples_status_t iems_samples_build(const iems_sample_cfg_t *cfg,
     out->ev_bess_active = false;
     out->ev_grid_power_stable = false;
     out->ev_max_grid_kw = 0.0;
+    return IEMS_SAMPLES_OK;
+}
+
+iems_samples_status_t iems_samples_add_reactive(const iems_pcs_reading_t *pcs,
+                                                iems_pf_alloc_unit_t *units,
+                                                iems_pf_alloc_out_t *out_units, size_t cap,
+                                                iems_strategy_host_tick_t *tick) {
+    if (tick == NULL) return IEMS_SAMPLES_INVALID;
+    if (pcs == NULL || pcs->count == 0u) {
+        tick->q_avail_kvar = 0.0;
+        tick->pf_units = NULL;
+        tick->pf_out_units = NULL;
+        tick->pf_unit_count = 0u;
+        return IEMS_SAMPLES_OK;
+    }
+    if (pcs->count > IEMS_EV_INPUT_MAX_PCS || pcs->count > cap || units == NULL ||
+        out_units == NULL) {
+        return IEMS_SAMPLES_INVALID;
+    }
+
+    double q_avail_kvar = 0.0;
+    for (size_t i = 0; i < pcs->count; ++i) {
+        const iems_pcs_snapshot_t *row = &pcs->pcs[i];
+        iems_pf_alloc_unit_t unit = {
+            /* v3 :324: scale <= 0 reads as 1. */
+            .weight = (isfinite(row->weight) && row->weight > 0.0) ? row->weight : 1.0,
+            .eligible = false,
+        };
+        /* v3 :271-281: only an online PCS contributes; p_cur is |p|. A row
+         * without a finite positive rating has no defined capacity. */
+        if (row->valid && row->online && isfinite(row->p_kw) && isfinite(row->p_max_kw) &&
+            row->p_max_kw > 0.0) {
+            unit.p_max_kw = row->p_max_kw;
+            unit.p_cur_kw = fabs(row->p_kw);
+            unit.eligible = true;
+            if (unit.p_max_kw > unit.p_cur_kw) {
+                q_avail_kvar +=
+                    sqrt(unit.p_max_kw * unit.p_max_kw - unit.p_cur_kw * unit.p_cur_kw);
+            }
+        }
+        units[i] = unit;
+        out_units[i] = (iems_pf_alloc_out_t){0};
+    }
+    tick->q_avail_kvar = q_avail_kvar;
+    tick->pf_units = units;
+    tick->pf_out_units = out_units;
+    tick->pf_unit_count = pcs->count;
     return IEMS_SAMPLES_OK;
 }
 

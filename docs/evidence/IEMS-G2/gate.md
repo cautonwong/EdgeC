@@ -20,7 +20,7 @@ Labels used (route §4/§6, DEC-18):
 | PCS adapter (feilton/xiankong) | Implemented, `Tested (fixture)` | `targets/iems/app/vendor/iems_vendor_pcs_a.c` (`feilton_ops`), `iems_vendor_pcs_b.c` (`xiankong_ops`), framework `iems_vendor_semantics.c`; `tests/test_iems_vendor_semantics.c` (32 cases); design audit `docs/design/pcs-vendor-capabilities.md` | Fake tag port only; register semantics, units, magic values UNCHECKED on hardware (§5 of that doc) → Blocked |
 | Point table | Implemented for 10 PCS read points, `Tested (fixture)` | Single source `targets/iems/mappings/iems_modbus_mapping.yaml` (20 rows = 10 measurements + 10 slotless DIDO), generated header, `targets/iems/app/iems_driver_adapter.c` view; guard `ci/scripts/check_iems_point_mapping.py` | v3 424 `dev.node` names and DEC-05 templates absent → Blocked; DIDO slots runtime-owned |
 | Config (ems/lc/PF/EV/envelope) | Implemented, `Tested (fixture)` | `targets/iems/app/iems_pcs_settings.[ch]`; `tests/test_iems_pcs_settings.c` (17 cases); golden converted inputs under `tools/migration/golden/` | Real customer configs (DEC-05) absent → Blocked |
-| Reactive power strategy | Partial, `Tested (fixture)` for the pure core | 13 PF test binaries / 167 cases: `iems_pf_decision`, `iems_pf_core`, `iems_pf_strategy`, `iems_pf_alloc`, `iems_pf_dispatch`, `iems_pf_safety*`, `iems_pf_gate`, `iems_pf_cycle`, `iems_pf_gain`, `iems_pf_command`, `iems_pf_fault`, `iems_pf_overshoot` | Closed loop feeds `q_avail_kvar = 0` and no PF units (`iems_strategy_samples.c:83-86`), and `iems_control_loop.c` has no `pcs_q` application; no live reactive dispatch |
+| Reactive power strategy | Closed loop `Tested (fixture)`; hardware Q `Blocked` | 13 PF test binaries / 167 cases: `iems_pf_decision`, `iems_pf_core`, `iems_pf_strategy`, `iems_pf_alloc`, `iems_pf_dispatch`, `iems_pf_safety*`, `iems_pf_gate`, `iems_pf_cycle`, `iems_pf_gain`, `iems_pf_command`, `iems_pf_fault`, `iems_pf_overshoot`; new `iems_samples_add_reactive` path (`tests/test_iems_strategy_samples.c` A8-A10), `tests/test_iems_app_observe.c` C2a reactive, `tests/test_iems_control_loop.c` Q path, `tests/test_iems_pcs_sink.c` A13-A15 | q_avail/PF units now derive from the injected PCS roster (kW -> kvar, v3 formula) and the station `pcs_q_kvar` reaches the sink/PCS controller; the app has no PCS producer yet and no Q tag/register exists, so live q_avail and hardware Q egress stay Blocked |
 | Observed north | Partial, `Tested (fixture)` | Observe-only beat `iems_app_observe.[ch]` + timer in `iems_app_lifecycle.c:123-163`; `tests/test_iems_app_observe.c` (18 cases), sample boundary `tests/test_iems_strategy_samples.c` (8 cases) | Read path proven on fixtures; no v3 replay/parity → Blocked |
 | old/shadow/new bench | Partial | Shadow hard gate (`iems_node.c`, `iems_execution_adapter.c`, `iems_app.c`); `tests/test_iems_shadow_gate.c` (9 cases), `tests/test_iems_pcs_sink.c` A4 | New capability-state primitive added; no v3-authoritative `old` bench, no startup old/new switch, no v3 target → Blocked |
 | G2 traps | Implemented, `Tested (fixture)` | `tests/test_iems_pcs_traps.c` (8 classes) + range class in `tests/test_iems_pcs_sink.c` A3c | v3 baseline column absent → Blocked |
@@ -123,6 +123,52 @@ Results (2026-12-11, Release, iems product, x86_64):
   `targets/iems/app/iems_config_loader.c` (1510 > 1500 lines); not touched by
   this slice.
 
+### 5.1 Reactive Q gap closure (2026-12-12)
+
+Build root `/tmp/edgec-build/iems-g2-reactive-q`, Debug, `-j1`, fresh
+directory, `CCACHE_DISABLE=1` to avoid shared-cache contention.
+
+```sh
+cmake -S . -B /tmp/edgec-build/iems-g2-reactive-q -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF \
+  -DPython3_EXECUTABLE=/home/edge/EdgeC/.venv/bin/python3
+CCACHE_DISABLE=1 ninja -j1 test_iems_strategy_samples test_iems_pcs_sink \
+  test_iems_control_loop test_iems_app_observe \
+  test_iems_pf_{alloc,command,core,cycle,decision,dispatch,fault,gain,gate,overshoot,safety,safety_loop,strategy}
+flock /tmp/edgec-ctest.lock ctest --test-dir /tmp/edgec-build/iems-g2-reactive-q \
+  -R '^(test_iems_strategy_samples|test_iems_pcs_sink|test_iems_control_loop|test_iems_app_observe|test_iems_pf_alloc|test_iems_pf_command|test_iems_pf_core|test_iems_pf_cycle|test_iems_pf_decision|test_iems_pf_dispatch|test_iems_pf_fault|test_iems_pf_gain|test_iems_pf_gate|test_iems_pf_overshoot|test_iems_pf_safety|test_iems_pf_safety_loop|test_iems_pf_strategy)$' \
+  --output-on-failure
+```
+
+Results (fixture, measured):
+
+- Configure rc 0; focused build 470/470 rc 0, 0 errors and 0 repository
+  warnings.
+- Focused CTest **17/17 passed, 0 failed, 0.89 s** (13 `iems_pf_*` plus the
+  four named binaries).
+- Direct runs rc 0: `test_iems_strategy_samples`, `test_iems_pcs_sink`,
+  `test_iems_control_loop`, `test_iems_app_observe`.
+- A8: q_avail 80 kvar from 100 kW rating at 60 kW (3-4-5); offline and
+  full-power rows add 0. A9: q_avail 140, a 200 kvar request clips to 140 with
+  weights 1/2 -> pct 70.0/100.0 and actual 116. A10: no roster clears, a
+  malformed/rating-less row is ineligible, q 0. Observe C2a prints 80 kvar.
+- Sink A13-A15: Q +80 and -40 reach `current_reactive_kvar` with 0 extra 8005
+  writes; P+Q keeps the ±500 kW clamp; shadow denies with 0 execution and
+  8005 unchanged; operator/stale Q denied.
+- Affected neighboring suites **5/5 passed**: `test_iems_strategy_host`,
+  `test_iems_coordinator_strategies`, `test_iems_runtime_port`,
+  `test_iems_ev_chain`, `test_iems_strategy_group`.
+- Guards rc 0: `check_single_responsibility.py --root .`,
+  `check_composition_root_budget.py --root .`,
+  `check_iems_point_mapping.py`, `check_doc_references.py --root .`,
+  `check_iems_command_egress.py`, and
+  `check_build_warnings.py --log .../build.log --root .`.
+- Logs: `/home/power/worktrees/logs/iems-g2-reactive-q/{configure,build,
+  build_incremental,ctest,guards_final}.log` and `test_iems_*_direct.log`.
+- Still Blocked: no production PCS roster producer (the app passes the empty
+  `iems_ev_input_port_t`), and no Q command tag/register or vendor
+  `set_repower`; see §6.6 and §8.
+
 ## 6. BLOCKED items (exact)
 
 1. Field PCS hardware (feilton/xiankong): register names/values, units,
@@ -138,8 +184,13 @@ Results (2026-12-11, Release, iems product, x86_64):
 5. old/shadow/new bench: no v3-authoritative `old` run, no automatic switch;
    the new state primitive is not wired to startup (`IEMS_SHADOW_MODE` bool is
    still the runtime gate).
-6. Live reactive dispatch: `q_avail_kvar` stays 0 and PF unit arrays stay
-   NULL/0; `output.pcs_q_kvar` is computed but not applied by the control loop.
+6. Live reactive dispatch: the in-repo path is wired and fixture-proven
+   (roster -> q_avail/PF units -> PF command -> Q-only sink -> controller),
+   but no per-PCS telemetry producer is linked (the app passes the empty
+   `iems_ev_input_port_t`), so production `q_avail_kvar` stays 0 until
+   P5-03e-C4. Hardware Q egress is also Blocked: the point table has no Q
+   command tag/register and feilton/xiankong `set_repower` is unsupported
+   (`docs/design/pcs-vendor-capabilities.md` §2-§5).
 7. Non-implementer review (`verify.md`, independent expected-value record).
 
 ## 7. Remaining gaps and risks in this slice
@@ -156,3 +207,23 @@ Results (2026-12-11, Release, iems product, x86_64):
 - `check_single_responsibility.py` reports one pre-existing violation
   (`targets/iems/app/iems_config_loader.c` 1510 > 1500 lines), unrelated to
   this slice; not modified.
+
+## 8. Open ISSUES (reactive slice, spec-undefined decisions)
+
+1. Per-cabinet scale weight is not present in the PCS roster producer yet; the
+   unit weight follows the producer field and falls back to v3's 1.0. A site
+   that needs unequal cabinet weights must supply `weight`.
+2. The roster has no "cabinet enabled" flag; eligibility is `valid && online`.
+   A disabled-but-online cabinet would still contribute q.
+3. v3's 50 kW per-PCS rating fallback is not ported: `p_max_kw <= 0` is
+   ineligible. The producer must supply the rating.
+4. Q is station-level at the PCS controller. Per-PCS Q percentage allocation
+   (`iems_pf_alloc` out_units) is not sent to devices; there is no Q tag or
+   register and both pilot vendors' `set_repower` returns -1. Blocked.
+5. The sink has no Q deadband or Q ramp of its own; the control loop sends a
+   Q-only command only when the value changes and sends one 0 when the Q bit
+   drops. v3 dispatches every cycle; this transport choice does not change the
+   command value.
+6. Q sign is carried unchanged from the PF meter coordinates. The field sign
+   convention and scale are unverified (same residual as the P direction and
+   `GRID_REACTIVE_POWER`).

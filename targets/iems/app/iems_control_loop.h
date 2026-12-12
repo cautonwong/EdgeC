@@ -6,8 +6,11 @@
  * the SOC window and splits it per cabinet; its PCS submit port is this
  * module's adapter, which resolves the cabinet's slave route from
  * poll_tasks/inventory and issues iems_node_apply_pcs_command (the one 8005
- * sink). The execution port's completion callback is the only source of a
- * "verified" result.
+ * sink). After the P allocation, the host's station-level pcs_q_kvar is sent
+ * through the same sink as a Q-only command, so it updates the PCS controller
+ * without a second 8005 writer; there is no Q tag/register egress yet. The
+ * execution port's completion callback is the only source of a "verified"
+ * result.
  *
  * Gate: the write path is open only when the schema-validated site config set
  * pcs_write_enable AND the loop watchdog is not degraded AND the fire
@@ -40,6 +43,8 @@ typedef struct {
     bool route_cached;
     iems_device_route_t route;
     uint64_t last_clock_ns; /* last now_ns the aggregate asked for */
+    double last_q_kvar;     /* last Q accepted by the sink */
+    bool q_applied;         /* last_q_kvar is valid */
 } iems_control_loop_ctx_t;
 
 void iems_control_loop_init(iems_control_loop_ctx_t *ctx, iems_node_t *node, sqlite_svc_t *db,

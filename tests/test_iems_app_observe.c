@@ -63,6 +63,9 @@ typedef struct {
  * are wired; ev_valid/pcs_valid model missing data without inventing a 0. */
 typedef struct {
     double p_ev_kw;
+    double pcs_p_kw;
+    double pcs_p_max_kw;
+    double pcs_weight;
     uint64_t ts_ms;
     bool ev_valid;
     int ev_rc;
@@ -88,7 +91,13 @@ static int fake_ev_read_pcs(void *ctx, iems_pcs_snapshot_t *out, size_t cap, siz
     if (f->pcs_rc != 0) return f->pcs_rc;
     if (cap < 1u) return -1;
     out[0] = (iems_pcs_snapshot_t){
-        .pcs_id = 1u, .p_kw = 0.0, .online = f->pcs_online, .ts_ms = f->ts_ms, .valid = f->pcs_valid};
+        .pcs_id = 1u,
+        .p_kw = f->pcs_p_kw,
+        .p_max_kw = f->pcs_p_max_kw,
+        .weight = f->pcs_weight,
+        .online = f->pcs_online,
+        .ts_ms = f->ts_ms,
+        .valid = f->pcs_valid};
     *out_count = 1u;
     return 0;
 }
@@ -703,6 +712,44 @@ static void test_c2a_pcs_missing_and_offline(void **state) {
     printf("C2a pcs offline: any=false, all=true; missing roster invalid\n");
 }
 
+/* G2 reactive: the fresh PCS roster feeds the tick's q availability and PF
+ * units. 100 kW rating at 60 kW gives sqrt(100^2 - 60^2) = 80 kvar. */
+static void test_c2a_pcs_reactive_availability(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    f->fake_ev = (fake_ev_t){.p_ev_kw = 0.0,
+                             .pcs_p_kw = 60.0,
+                             .pcs_p_max_kw = 100.0,
+                             .pcs_weight = 0.0,
+                             .ts_ms = 900,
+                             .ev_valid = true,
+                             .pcs_valid = true,
+                             .pcs_online = true};
+    init_with_ev(f);
+    f->fake.ts_ms = 900;
+
+    iems_observe_result_t res;
+    assert_int_equal(iems_observe_tick(&f->obs, 1000, 480, &res), IEMS_OBSERVE_OK);
+    assert_float_equal(res.tick.q_avail_kvar, 80.0, EPS);
+    assert_int_equal(res.tick.pf_unit_count, 1u);
+    assert_non_null(res.tick.pf_units);
+    assert_non_null(res.tick.pf_out_units);
+    assert_true(res.tick.pf_units[0].eligible);
+    assert_float_equal(res.tick.pf_units[0].p_max_kw, 100.0, EPS);
+    assert_float_equal(res.tick.pf_units[0].p_cur_kw, 60.0, EPS);
+    assert_float_equal(res.tick.pf_units[0].weight, 1.0, EPS);
+    assert_int_equal(res.host_rc, 0);
+
+    /* Offline is data: the row stays, but it is ineligible and adds no q. */
+    f->fake_ev.pcs_online = false;
+    init_with_ev(f);
+    f->fake.ts_ms = 1900;
+    assert_int_equal(iems_observe_tick(&f->obs, 2000, 480, &res), IEMS_OBSERVE_OK);
+    assert_float_equal(res.tick.q_avail_kvar, 0.0, EPS);
+    assert_int_equal(res.tick.pf_unit_count, 1u);
+    assert_false(res.tick.pf_units[0].eligible);
+    printf("C2a reactive q_avail=80 kvar from 100 kW @ 60 kW; offline adds 0\n");
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_a1_normal_tick, setup, teardown),
@@ -723,6 +770,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_c2a_ev_missing_is_invalid_not_zero, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c2a_ev_stale_is_invalid, setup, teardown),
         cmocka_unit_test_setup_teardown(test_c2a_pcs_missing_and_offline, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c2a_pcs_reactive_availability, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

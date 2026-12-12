@@ -71,6 +71,97 @@ pieces; it does not claim the G2 gate.
 | range: command 600 kW / -600 kW | execution 500 / -500 kW | 8005 tag contract min/max ±500 |
 | shadow: write 8005, apply command, dispatch, trip, write 1003 | all `IEMS_WRITE_DENIED_SHADOW`, 0 exec calls, 8005 remains 55 | rule 5 |
 
+## G2 reactive Q closed loop (gap closure, 2026-12-12)
+
+Scope: the in-repo half of the missing PF reactive closed loop. Real per-PCS
+telemetry, hardware Q egress and field sign/scale stay BLOCKED (see gate.md).
+Source anchors: v3 `src/ems/strategy/strategy_pf_ctrl.c:252-291` (availability),
+`:294-448` (allocation), `:819-880` (command/ramp/clip).
+
+### 业务规则（输入 → 输出）
+
+1. Q availability. The injected PCS roster (`iems_pcs_reading_t`, one row per
+   PCS) carries `p_kw` (signed kW), `p_max_kw` (per-PCS active rating, kW) and
+   `weight` (cabinet scale). For an online, valid row with finite `p_kw` and a
+   finite positive `p_max_kw`:
+   `p_cur = |p_kw|`; `c = p_max_kw > p_cur ? sqrt(p_max_kw^2 - p_cur^2) : 0`.
+   `q_avail_kvar = Σ c` over those rows. Inputs are kW, the result is kvar; the
+   producer owns wire-to-kW conversion. v3 sums the same per-PCS `c`.
+2. PF units. Each roster row becomes one `iems_pf_alloc_unit_t`:
+   `weight` = producer weight (`<= 0` or non-finite reads as 1.0, v3 :324),
+   `p_max_kw`, `p_cur_kw = |p_kw|`,
+   `eligible = valid && online && finite && p_max_kw > 0`. An ineligible row
+   contributes 0. A missing rating (`p_max_kw <= 0`) is not replaced by v3's
+   50 kW fallback: an unknown rating has no defined capacity.
+3. PF limits and deadband. PF target and deadband are dimensionless (target
+   default 0.97, deadband default 0.02 in 0.02..0.2). With `q_avail > 0.1`,
+   the command clips to `[-q_avail, q_avail]`, ramps by `q_avail * 0.03`, and
+   the allocator clamps each per-PCS percentage to `[-100, 100]`
+   (`iems_pf_command`, `iems_pf_alloc`; already Tested (fixture)).
+4. Q egress. The strategy host exposes `pcs_q_kvar` (kvar, PF meter sign) and
+   `has_pcs_q` (the group set the Q bit this beat). The control loop sends it
+   after the P allocation as a Q-only `iems_pcs_command_t` (Q bit, no P bit)
+   through the one 8005 sink. The sink validates it, applies it to the PCS
+   controller (`current_reactive_kvar`) and never writes the 8005 P tag. A P
+   command may carry both bits; the 8005 contract clamp and the 0.5 kW
+   deadband apply to P only. A P-only command preserves the independently
+   applied Q (the P safety ladder's internal Q=0 is restored); only an
+   explicit Q command or the SAFETY path changes Q. The Q command is sent when
+   the Q value changes; when the group drops the Q bit, one 0 is sent to clear
+   a previously applied target.
+5. Gates. Shadow denies any command before the controller: zero execution
+   writes, 8005 unchanged, `current_reactive_kvar` unchanged. Only STRATEGY
+   Q commands are accepted in auto; the SAFETY path is a zero-power P command
+   and leaves Q at 0.
+
+### 不变量（任何时刻必须成立）
+
+- No roster (NULL or count 0): `q_avail_kvar` 0 and PF pointers NULL/count 0
+  (fail-closed).
+- `q_avail_kvar >= 0`; charge and discharge of the same magnitude give the
+  same `c`.
+- An offline, invalid, non-finite or rating-less row is ineligible, never a
+  guessed value.
+- Q sign is carried unchanged from the PF meter coordinates to the controller.
+- Q never writes 8005; the only 8005 execution writer is the P path inside
+  `iems_node_apply_pcs_command`; shadow changes no controller state.
+- P contract ±500 kW, the 0.5 kW deadband and the heartbeat are unchanged.
+
+### 可观测输出
+
+- `tick.q_avail_kvar`, `tick.pf_units/out_units/pf_unit_count`.
+- `output.pcs_q_kvar`, `output.has_pcs_q` and
+  `iems_node_get_pcs(node)->current_reactive_kvar`.
+- Sink source counters (`accepted/rejected/dropped`) and the existing
+  `[IEMS-CTRL]` / shadow-gate log lines.
+
+### 验收判据（期望值）
+
+| Case | Expected (spec) | Derivation |
+| --- | --- | --- |
+| roster 100 kW @ 60 kW, 50 @ 50, one offline 100 | q_avail 80 kvar, 3 units | 3-4-5 triangle; 50-50 -> 0; offline excluded |
+| same magnitude charging (-60 kW) | q_avail 80 kvar | p_cur = |p_kw| |
+| 100 @ 60 (w 1) + 100 @ 80 (w 2) | q_avail 140; alloc q=200 -> available 140, pct 70.0/100.0, actual 116 | weighted c 80/120, per-unit clamp 100 |
+| missing p_max (0) or NaN p_kw | that unit ineligible, q 0 | rule 2 |
+| empty roster | q_avail 0, PF arrays NULL/0 | invariant |
+| grid q raw 30 x 0.1 | 3 kvar in tick | sample scale (existing test) |
+| sink Q +80 then -40 | controller +80 / -40, 0 extra 8005 writes | rule 4, sign unchanged |
+| sink P 600 + Q 80 | 8005/exec 500 kW, controller 80 kvar | P contract; Q independent |
+| shadow Q 80 | denied, exec 0, 8005 unchanged, controller 0 | rule 5 |
+| operator/stale Q | NOT_OWNER / STALE, controller unchanged | rule 5 |
+
+### 非目标
+
+- Real per-PCS telemetry producer, a live PCS roster, and field sign/scale
+  confirmation: BLOCKED (no producer is linked; the app passes the empty
+  port, so production q_avail stays 0).
+- Hardware Q egress: the point table has no Q command tag/register, and the
+  feilton/xiankong adapters return -1 from `set_repower`
+  (`docs/design/pcs-vendor-capabilities.md` §2-§5). Q stops at the PCS
+  controller; per-PCS Q percentage dispatch is BLOCKED.
+- No Q sink deadband or Q ramp is invented: the sink applies each Q-only
+  command as-is; the PF command module owns clip/ramp.
+
 ## 非目标
 
 - No real v3 double-run, trace replay, first-divergence report or noise
@@ -78,7 +169,7 @@ pieces; it does not claim the G2 gate.
 - No field PCS, real device inputs or DEC-05 templates (BLOCKED).
 - No startup wiring of old/new: this slice adds the tested state primitive and
   coverage report, not the run_switch bench.
-- No PF closed-loop reactive availability/units wiring (`q_avail_kvar` stays
-  0 in the observe tick); the PF decision/strategy cores are audited, not
-  re-wired.
 - No new northbound protocol behavior.
+- PF closed-loop reactive availability/units wiring is now in scope (see the
+  G2 reactive Q closed loop section above); real PCS telemetry and hardware
+  Q egress remain BLOCKED.

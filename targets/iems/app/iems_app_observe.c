@@ -88,7 +88,9 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
     /* all_online stays true in C2a: only any_pcs_online is wired, and a
      * missing roster already failed the beat instead of claiming offline. */
     if (iems_samples_build(&ctx->samples, raw, now_ms, minute_of_day, true, any_pcs_online,
-                           p_ev_kw, &out->tick) != IEMS_SAMPLES_OK) {
+                           p_ev_kw, &out->tick) != IEMS_SAMPLES_OK ||
+        iems_samples_add_reactive(&pcs, ctx->pf_units, ctx->pf_out_units,
+                                  IEMS_EV_INPUT_MAX_PCS, &out->tick) != IEMS_SAMPLES_OK) {
         ctx->counters.sample_invalid++;
         ctx->counters.ticks++;
         out->sample_status = IEMS_SAMPLES_INVALID;
