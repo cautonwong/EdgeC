@@ -1,0 +1,91 @@
+{
+  "schema": "iems-pcs-probe-profile/v1",
+  "vendor": "xiankong",
+  "source": "docs/design/pcs-vendor-capabilities.md §3 (tag table; no Modbus addresses in repo)",
+  "note": "Fill addr (0..65535 PDU address) from the site tag/register map. Scale/unit are UNCHECKED; record what the device manual says.",
+  "transport": {
+    "mode": "tcp",
+    "host": null,
+    "port": 502,
+    "unit_id": 1,
+    "timeout_s": 2.0
+  },
+  "probes": [
+    {
+      "tag": "StartReady",
+      "op": "read",
+      "fc": 3,
+      "addr": null,
+      "type": "s16",
+      "scale": 1,
+      "unit": "",
+      "expected": [1],
+      "source": "docs/design/pcs-vendor-capabilities.md §3 (xiankong set_onoff)",
+      "note": "UNCHECKED: v3 treats any non-zero as ready; record the live value"
+    },
+    {
+      "tag": "ModeOnOffStatus",
+      "op": "read",
+      "fc": 3,
+      "addr": null,
+      "type": "s16",
+      "scale": 1,
+      "unit": "",
+      "known_values": {
+        "0": "off",
+        "1": "on"
+      },
+      "source": "docs/design/pcs-vendor-capabilities.md §3 (xiankong get_onoff)",
+      "note": "UNCHECKED: values other than 0/1"
+    },
+    {
+      "tag": "CurWorkMode",
+      "op": "read",
+      "fc": 3,
+      "addr": null,
+      "type": "s16",
+      "scale": 1,
+      "unit": "",
+      "known_values": {
+        "1": "disconnected",
+        "2": "grid-connected"
+      },
+      "source": "docs/design/pcs-vendor-capabilities.md §3 (xiankong get_connect)",
+      "note": "UNCHECKED asymmetry: write side WorkMode 1 means grid-connected; 0 is not mapped on the read side"
+    },
+    {
+      "tag": "ActPowSet",
+      "op": "write",
+      "fc": 16,
+      "addr": null,
+      "type": "s32",
+      "scale": 1,
+      "unit": "UNCHECKED",
+      "value_arg": "power",
+      "source": "docs/design/pcs-vendor-capabilities.md §3 (xiankong set_power; int truncation)",
+      "note": "UNCHECKED: integer scaling/sign; fractional power is truncated; arm explicitly"
+    },
+    {
+      "tag": "OnOffSet",
+      "op": "write",
+      "fc": 6,
+      "addr": null,
+      "type": "u16",
+      "scale": 1,
+      "value_arg": "onoff",
+      "source": "docs/design/pcs-vendor-capabilities.md §3 (xiankong set_onoff)",
+      "note": "UNCHECKED polarity/confirmation; arm explicitly"
+    },
+    {
+      "tag": "WorkMode",
+      "op": "write",
+      "fc": 6,
+      "addr": null,
+      "type": "u16",
+      "scale": 1,
+      "value_arg": "workmode",
+      "source": "docs/design/pcs-vendor-capabilities.md §3 (xiankong set_connect)",
+      "note": "UNCHECKED asymmetry: 1=grid-connected, 0=disconnect; read side uses CurWorkMode"
+    }
+  ]
+}
