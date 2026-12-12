@@ -32,6 +32,8 @@
 #include <open62541/client.h>
 #include <open62541/client_config_default.h>
 #include <open62541/client_highlevel.h>
+#include <open62541/plugin/create_certificate.h>
+#include <open62541/plugin/log_stdout.h>
 #include <open62541/types.h>
 
 #include "opcua_server_engine.h"
@@ -70,7 +72,9 @@ static UA_Client *_connect(const char *url) {
     UA_ClientConfig_setDefault(cc);
     cc->timeout = 2000; /* 连不上时别让 ctest 等满 180s */
     UA_StatusCode st = UA_STATUSCODE_BADINTERNALERROR;
-    for (int i = 0; i < 10; i++) {
+    /* A container/field DNS that does not answer PTR queries makes open62541's
+     * listen-socket getnameinfo stall ~10s; retry well past that. */
+    for (int i = 0; i < 30; i++) {
         st = UA_Client_connect(client, url);
         if (st == UA_STATUSCODE_GOOD) break;
         usleep(100000);
@@ -151,9 +155,193 @@ static void test_server_read_write_and_reject(void **state) {
     free(server);
 }
 
+#ifdef UA_ENABLE_HISTORIZING
+typedef struct {
+    int values;
+    double last;
+} history_capture_t;
+
+static UA_Boolean _on_history_value(UA_Client *client, const UA_NodeId *node_id,
+                                    UA_Boolean more_data_available,
+                                    const UA_ExtensionObject *data, void *ctx) {
+    (void)client;
+    (void)node_id;
+    (void)more_data_available;
+    history_capture_t *capture = (history_capture_t *)ctx;
+    if (!data || data->encoding != UA_EXTENSIONOBJECT_DECODED ||
+        data->content.decoded.type != &UA_TYPES[UA_TYPES_HISTORYDATA]) {
+        return false;
+    }
+    UA_HistoryData *history = (UA_HistoryData *)data->content.decoded.data;
+    for (size_t i = 0; i < history->dataValuesSize; i++) {
+        UA_DataValue *value = &history->dataValues[i];
+        if (value->hasValue &&
+            UA_Variant_hasScalarType(&value->value, &UA_TYPES[UA_TYPES_DOUBLE])) {
+            capture->values++;
+            capture->last = *(UA_Double *)value->value.data;
+        }
+    }
+    return false; /* no continuation point */
+}
+
+/* G3 history: memory backend, client writes are archived, UA_Client reads them. */
+static void test_server_history_read(void **state) {
+    (void)state;
+    opcua_server_io_port_t io = {.ctx = NULL, .on_write = _on_write};
+    opcua_server_t *server = opcua_server_init_in(malloc(opcua_server_storage_size()),
+                                                  opcua_server_storage_size(), &io);
+    assert_non_null(server);
+    opcua_server_options_t opts = {.port = 0, .history = true};
+    assert_int_equal(opcua_server_start_ex(server, &opts), 0);
+    assert_int_equal(opcua_server_add_point(server, "VOLTAGE_A", 1001), 0);
+
+    iter_thread_t it = {.server = server, .stop = 0};
+    pthread_t tid;
+    assert_int_equal(pthread_create(&tid, NULL, _iterate, &it), 0);
+
+    char url[64];
+    snprintf(url, sizeof(url), "opc.tcp://127.0.0.1:%d", opcua_server_port(server));
+    UA_Client *client = _connect(url);
+    assert_non_null(client);
+    UA_NodeId node = UA_NODEID_STRING(2, "VOLTAGE_A");
+    assert_int_equal(_write_double(client, node, 11.1), UA_STATUSCODE_GOOD);
+    assert_int_equal(_write_double(client, node, 22.2), UA_STATUSCODE_GOOD);
+
+    history_capture_t capture = {0};
+    UA_DateTime end = UA_DateTime_now() + 86400LL * UA_DATETIME_SEC;
+    UA_StatusCode st =
+        UA_Client_HistoryRead_raw(client, &node, _on_history_value, 0, end, UA_STRING_NULL,
+                                  false, 0, UA_TIMESTAMPSTORETURN_BOTH, &capture);
+    assert_int_equal(st, UA_STATUSCODE_GOOD);
+    assert_true(capture.values >= 2);
+    assert_true(capture.last > 22.19 && capture.last < 22.21);
+
+    UA_Client_disconnect(client);
+    UA_Client_delete(client);
+    it.stop = 1;
+    pthread_join(tid, NULL);
+    opcua_server_stop(server);
+    free(server);
+}
+#endif /* UA_ENABLE_HISTORIZING */
+
+#ifdef UA_ENABLE_ENCRYPTION
+/* Self-signed certs only: site PKI (real trust lists/anchors) is out of repo. */
+static void _make_self_signed(UA_ByteString *cert, UA_ByteString *key) {
+    UA_String subject[] = {UA_STRING("C=DE"), UA_STRING("O=EdgeC"), UA_STRING("CN=localhost")};
+    /* open62541's default client/server ApplicationUri comes from
+     * ua_config_default.c; both sides use the same default, so the URI is
+     * identical. Real deployments replace this with the site PKI. */
+    UA_String san[] = {UA_STRING("DNS:localhost"),
+                       UA_STRING("URI:urn:open62541.unconfigured.application")};
+    UA_UInt16 key_bits = 2048; /* test speed; the default is 4096 */
+    UA_KeyValuePair param = {.key = UA_QUALIFIEDNAME(0, "key-size-bits")};
+    UA_Variant_setScalar(&param.value, &key_bits, &UA_TYPES[UA_TYPES_UINT16]);
+    UA_KeyValueMap params = {.mapSize = 1, .map = &param};
+    UA_StatusCode st = UA_CreateCertificate(UA_Log_Stdout, subject, 3, san, 2,
+                                            UA_CERTIFICATEFORMAT_DER, &params, key, cert);
+    assert_int_equal(st, UA_STATUSCODE_GOOD);
+}
+
+static UA_Client *_connect_secure(const char *url, UA_ByteString client_cert,
+                                  UA_ByteString client_key, UA_ByteString server_cert) {
+    UA_Client *client = UA_Client_new();
+    assert_non_null(client);
+    UA_ClientConfig *cc = UA_Client_getConfig(client);
+    UA_ByteString trust[1] = {server_cert};
+    assert_int_equal(UA_ClientConfig_setDefaultEncryption(cc, client_cert, client_key, trust, 1,
+                                                          NULL, 0),
+                     UA_STATUSCODE_GOOD);
+    cc->timeout = 2000;
+    UA_StatusCode st = UA_STATUSCODE_BADINTERNALERROR;
+    /* Same slow-PTR allowance as _connect. */
+    for (int i = 0; i < 30; i++) {
+        st = UA_Client_connect(client, url);
+        if (st == UA_STATUSCODE_GOOD) break;
+        usleep(100000);
+    }
+    if (st != UA_STATUSCODE_GOOD) {
+        UA_Client_delete(client);
+        return NULL;
+    }
+    return client;
+}
+
+/* G3 security: Basic256Sha256 SignAndEncrypt endpoint starts and serves reads. */
+static void test_server_secure_endpoint(void **state) {
+    (void)state;
+    UA_ByteString server_cert, server_key, client_cert, client_key;
+    _make_self_signed(&server_cert, &server_key);
+    _make_self_signed(&client_cert, &client_key);
+
+    opcua_server_io_port_t io = {.ctx = NULL, .on_write = _on_write};
+    opcua_server_t *server = opcua_server_init_in(malloc(opcua_server_storage_size()),
+                                                  opcua_server_storage_size(), &io);
+    assert_non_null(server);
+    opcua_server_options_t opts = {.port = 0,
+                                   .certificate = server_cert.data,
+                                   .certificate_size = server_cert.length,
+                                   .private_key = server_key.data,
+                                   .private_key_size = server_key.length};
+    assert_int_equal(opcua_server_start_ex(server, &opts), 0);
+    assert_int_equal(opcua_server_add_point(server, "VOLTAGE_A", 1001), 0);
+
+    iter_thread_t it = {.server = server, .stop = 0};
+    pthread_t tid;
+    assert_int_equal(pthread_create(&tid, NULL, _iterate, &it), 0);
+
+    char url[64];
+    snprintf(url, sizeof(url), "opc.tcp://127.0.0.1:%d", opcua_server_port(server));
+
+    /* The advertisement must expose the encrypted endpoint. */
+    UA_Client *probe = _connect(url);
+    assert_non_null(probe);
+    size_t endpoint_count = 0;
+    UA_EndpointDescription *endpoints = NULL;
+    assert_int_equal(UA_Client_getEndpoints(probe, url, &endpoint_count, &endpoints),
+                     UA_STATUSCODE_GOOD);
+    UA_String policy = UA_STRING("http://opcfoundation.org/UA/SecurityPolicy#Basic256Sha256");
+    bool secure_found = false;
+    for (size_t i = 0; i < endpoint_count; i++) {
+        if (UA_String_equal(&endpoints[i].securityPolicyUri, &policy) &&
+            endpoints[i].securityMode == UA_MESSAGESECURITYMODE_SIGNANDENCRYPT) {
+            secure_found = true;
+        }
+    }
+    UA_Array_delete(endpoints, endpoint_count, &UA_TYPES[UA_TYPES_ENDPOINTDESCRIPTION]);
+    UA_Client_disconnect(probe);
+    UA_Client_delete(probe);
+    assert_true(secure_found);
+
+    UA_Client *client = _connect_secure(url, client_cert, client_key, server_cert);
+    assert_non_null(client);
+    assert_true(_read_double(client, UA_NODEID_STRING(2, "VOLTAGE_A")) == 0.0);
+    assert_int_equal(opcua_server_update_point(server, 1001, 230.5), 0);
+    double updated = _read_double(client, UA_NODEID_STRING(2, "VOLTAGE_A"));
+    assert_true(updated > 230.49 && updated < 230.51);
+
+    UA_Client_disconnect(client);
+    UA_Client_delete(client);
+    it.stop = 1;
+    pthread_join(tid, NULL);
+    opcua_server_stop(server);
+    free(server);
+    UA_ByteString_clear(&server_cert);
+    UA_ByteString_clear(&server_key);
+    UA_ByteString_clear(&client_cert);
+    UA_ByteString_clear(&client_key);
+}
+#endif /* UA_ENABLE_ENCRYPTION */
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_server_read_write_and_reject),
+#ifdef UA_ENABLE_HISTORIZING
+        cmocka_unit_test(test_server_history_read),
+#endif
+#ifdef UA_ENABLE_ENCRYPTION
+        cmocka_unit_test(test_server_secure_endpoint),
+#endif
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

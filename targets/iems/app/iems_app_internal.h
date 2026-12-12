@@ -26,6 +26,7 @@
 #include "iems_north_adapter.h"
 #include "iems_north_transport.h"
 #include "iems_north_listener.h"
+#include "iems_opcua_service.h"
 #include "iems_pcs_settings.h"
 #include "iems_poll_scheduler.h"
 #include "iems_pressure_adapter.h"
@@ -124,6 +125,8 @@ struct iems_app_s {
     iems_ui_channel_t ui;
     iems_north_listener_t north_listener;
     iems_north_iec104_t north_iec104;
+    iems_opcua_service_t* opcua;
+    bool opcua_config_invalid; /* 配置了但被拒：iems_app_start 拒绝启动 */
     rest_uds_server_t* ctl_server;
     iems_app_runtime_t* app_runtime;
 };

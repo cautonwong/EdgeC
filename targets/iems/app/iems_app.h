@@ -183,6 +183,14 @@ const iems_alarm_registry_t *iems_app_get_alarm_registry(iems_app_t *app);
  */
 const iems_observe_ctx_t *iems_app_get_observe(iems_app_t *app);
 
+/**
+ * @brief OPC UA 北向服务端实际监听端口。
+ *
+ * opcua_cfg.json 缺失/disabled 或服务端未启动时返回 -1；配置 port=0 时返回
+ * 内核分配的端口。
+ */
+int iems_app_get_opcua_port(iems_app_t *app);
+
 
 /* DataHub 影子布局：产品 tag 在 app_base 以下，应用点位在其上；容量必须覆盖
  * 全部应用槽位，否则 host_publish 会被影子越界检查丢弃。 */

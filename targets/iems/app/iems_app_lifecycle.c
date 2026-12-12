@@ -189,6 +189,16 @@ int iems_app_start(iems_app_t *app) {
 
     if (iems_node_start(app->node) != 0) return -1;
 
+    /* G3: OPC UA 北向服务端。坏配置在装配期已标记；此时拒绝启动。 */
+    if (app->opcua_config_invalid) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS OPC UA: configured but rejected; boot aborted");
+        return -1;
+    }
+    if (iems_opcua_service_start(app->opcua) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS OPC UA: server start failed; boot aborted");
+        return -1;
+    }
+
     uv_timer_init(app->loop, &app->timer_observe);
     app->timer_observe.data = app;
     app->observe_timer_initialized = true;
@@ -263,6 +273,8 @@ void iems_app_destroy(iems_app_t *app) {
     app->orch = NULL;
 
     iems_ui_channel_close(&app->ui);
+    iems_opcua_service_destroy(app->opcua);
+    app->opcua = NULL;
     iems_north_listener_close(&app->north_listener);
     iems_north_iec104_close(&app->north_iec104);
     rest_uds_server_stop(app->ctl_server);

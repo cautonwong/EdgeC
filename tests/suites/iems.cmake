@@ -395,6 +395,15 @@ add_edge_test(test_northbound_mqtt_e2e test_northbound_mqtt_e2e.c)
 add_edge_test(test_opcua_server_e2e test_opcua_server_e2e.c)
 target_link_libraries(test_opcua_server_e2e PRIVATE open62541::open62541)
 
+# G3：OPC UA 产品接线（iems_app_assemble 起服务；配置门控/动态端口/写边界）
+add_edge_test(test_iems_opcua_wiring test_iems_opcua_wiring.c)
+target_include_directories(test_iems_opcua_wiring PRIVATE
+    "${CMAKE_SOURCE_DIR}/targets/iems/app")
+target_compile_definitions(test_iems_opcua_wiring PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_opcua_wiring PRIVATE
+    iems_app_lib SQLite::SQLite3 open62541::open62541)
+
 
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 
