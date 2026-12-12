@@ -31,6 +31,7 @@
 
 #include "edge_latest_value_port.h"
 #include "iems_node.h"
+#include "iems_vendor_control.h"
 #include "sqlite_service.h"
 
 #ifdef __cplusplus
@@ -44,6 +45,9 @@ typedef struct {
     iems_node_t *node;
     sqlite_svc_t *db;
     edge_latest_value_port_t latest_value;
+    /* Optional vendor control path: when enabled, expose the v3-aligned
+     * ua_set_function / ua_get_function expert methods. */
+    iems_vendor_control_t *vendor;
 } iems_opcua_service_deps_t;
 
 /**

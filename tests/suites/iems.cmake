@@ -409,6 +409,23 @@ target_compile_definitions(test_iems_opcua_wiring PRIVATE
 target_link_libraries(test_iems_opcua_wiring PRIVATE
     iems_app_lib SQLite::SQLite3 open62541::open62541)
 
+# Vendor product path: OPC UA expert methods -> vendor adapter -> aggregate root.
+add_edge_test(test_iems_vendor_product test_iems_vendor_product.c)
+target_include_directories(test_iems_vendor_product PRIVATE
+    "${CMAKE_SOURCE_DIR}/targets/iems/app"
+    "${CMAKE_SOURCE_DIR}/targets/iems/app/vendor")
+target_compile_definitions(test_iems_vendor_product PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_vendor_product PRIVATE
+    iems_app_lib SQLite::SQLite3 open62541::open62541)
+
+# Acceptance probe for the product-level vendor replay harness.
+add_executable(opcua_method_probe
+    ${CMAKE_SOURCE_DIR}/acceptance/vendor_product/opcua_method_probe.c)
+target_link_libraries(opcua_method_probe PRIVATE open62541::open62541)
+set_target_properties(opcua_method_probe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/acceptance/bin")
+
 
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 

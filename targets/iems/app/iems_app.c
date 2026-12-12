@@ -375,7 +375,8 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     iems_opcua_service_deps_t opcua_deps = {.config_dir = cfg ? cfg->config_dir : NULL,
                                             .node = app->node,
                                             .db = app->db_service,
-                                            .latest_value = app->latest_value};
+                                            .latest_value = app->latest_value,
+                                            .vendor = app->vendor};
     char opcua_err[256];
     if (iems_opcua_service_create(&opcua_deps, &app->opcua, opcua_err, sizeof(opcua_err)) != 0) {
         LOG_ERROR(LOG_CAT_NB, "IEMS OPC UA config refused: %s", opcua_err);
@@ -423,10 +424,21 @@ static void _start_alarm_evaluator(iems_app_t* app) {
 static int _load_startup_configs(iems_app_t* app, const iems_app_config_t* cfg) {
     const char* config_dir = cfg->config_dir;
     char config_err[256];
-    if (iems_config_load_apply(config_dir, app->db_service, config_err, sizeof(config_err)) != 0) {
+    if (iems_config_load_apply_ex(config_dir, app->db_service, &app->config_model, config_err,
+                                  sizeof(config_err)) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS config load failed at %s: %s; boot aborted", config_dir,
                   config_err);
         return -1;
+    }
+    char vendor_err[256];
+    if (iems_vendor_control_create(config_dir, &app->config_model, app->node, app->loop,
+                                   &app->vendor, vendor_err, sizeof(vendor_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS vendor control refused at %s: %s; boot aborted", config_dir,
+                  vendor_err);
+        return -1;
+    }
+    if (iems_vendor_control_enabled(app->vendor)) {
+        LOG_INFO(LOG_CAT_CORE, "IEMS vendor control: enabled (expert set/get wired)");
     }
     /* P2-02a: 转换后的 ems/lc 设置已在组合根最早阶段加载（A1 额定须在
      * node 创建前生效）；这里只消费，不再读取第二次。 */
@@ -901,4 +913,8 @@ const iems_observe_ctx_t* iems_app_get_observe(iems_app_t* app) {
 
 int iems_app_get_opcua_port(iems_app_t* app) {
     return (app && app->opcua) ? iems_opcua_service_port(app->opcua) : -1;
+}
+
+iems_vendor_control_t* iems_app_get_vendor(iems_app_t* app) {
+    return app ? app->vendor : NULL;
 }

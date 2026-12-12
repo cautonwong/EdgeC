@@ -826,6 +826,10 @@ bool iems_node_write_enabled(const iems_node_t *node) {
     return node ? node->write_enable : false;
 }
 
+bool iems_node_shadow_mode(const iems_node_t *node) {
+    return node ? node->execution.shadow_mode : true;
+}
+
 double iems_node_max_pcs_power_kw(const iems_node_t *node) {
     return node ? node->cfg.max_pcs_power_kw : 0.0;
 }

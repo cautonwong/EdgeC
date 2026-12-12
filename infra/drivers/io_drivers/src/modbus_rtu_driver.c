@@ -31,6 +31,7 @@ typedef struct {
     uint8_t slave_id;
     uint8_t fc;             /**< 读请求功能码：3 或 4；写请求不用 */
     bool signed_value;      /**< 单寄存器读按 int16 符号扩展 */
+    uint8_t value_type;     /**< MODBUS_READ_VALUE_* */
     uint16_t raw[MB_MAX_REGS];
     uint16_t raw_n;
     bool is_write;  /**< 写请求：编码成 FC06/FC16 而不是读 */
@@ -61,6 +62,7 @@ static int mb_rtu_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
     p->is_write = is_write;
     p->fc = MODBUS_FC_READ_HOLDING_REGS;
     p->signed_value = false;
+    p->value_type = MODBUS_READ_VALUE_DEFAULT;
     if (is_write) {
         /* 类型与字序是点位模型的知识，由消费方经 point_desc 给；描述只用于写，
          * 读忽略（与 DLMS 一致）。尺寸不对或半截描述一律拒绝，不按默认猜。 */
@@ -82,6 +84,7 @@ static int mb_rtu_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
         }
         p->fc = desc->fc;
         p->signed_value = desc->signed_value;
+        p->value_type = desc->value_type;
     }
     return 0;
 }
@@ -181,7 +184,13 @@ static int mb_rtu_req_decode_impl(void *priv, const uint8_t *buf, size_t len, si
     /* 只回原始值。32 位量（2 个寄存器）按 ABCD 合包，与旧实现一致；
      * 工程值由调用方按点位表换算。 */
     double v = 0.0;
-    if (p->raw_n >= 2 && p->quantity == 2) {
+    if (p->value_type == MODBUS_READ_VALUE_F32 && p->raw_n >= 2) {
+        /* Template float tags: 2 registers, IEEE-754 big-endian (ABCD). */
+        uint32_t bits = ((uint32_t)p->raw[0] << 16) | p->raw[1];
+        float f = 0.0f;
+        memcpy(&f, &bits, sizeof(f));
+        v = (double)f;
+    } else if (p->raw_n >= 2 && p->quantity == 2) {
         uint32_t v32 = ((uint32_t)p->raw[0] << 16) | p->raw[1];
         v = (double)v32;
     } else if (p->raw_n >= 1) {

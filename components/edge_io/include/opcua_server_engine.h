@@ -94,6 +94,17 @@ int opcua_server_port(const opcua_server_t *server);
 /** @brief 在 ns=2 的 Points 下加一个 Double 变量；start 之后调用。 */
 int opcua_server_add_point(opcua_server_t *server, const char *name, uint32_t point_id);
 
+/**
+ * @brief 在 ns=2 的 Vendor 对象下加一个字符串参数方法；start 之后调用。
+ *
+ * 回调收到 NUL 结尾的参数副本，把 JSON/结果写入 out 即作为唯一输出参数。
+ * 返回 0 = UA Good；非 0 = BadInternalError。
+ */
+typedef int (*opcua_server_method_fn)(void *ctx, const char *const *args, size_t arg_count,
+                                      char *out, size_t out_size);
+int opcua_server_add_method(opcua_server_t *server, const char *name, size_t input_count,
+                            opcua_server_method_fn fn, void *ctx);
+
 /** @brief 更新服务端读到的值。未知 point_id 返回 -1。 */
 int opcua_server_update_point(opcua_server_t *server, uint32_t point_id, double value);
 

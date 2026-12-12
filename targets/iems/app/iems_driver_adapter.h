@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 #include "edge_driver_registry_port.h"
 #include "edge_driver.h"
@@ -102,6 +103,24 @@ double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id);
 /* 点级 Modbus 读描述。返回三个静态常量之一（FC3-u / FC4-u / FC4-s）；
  * 未知或非 Modbus 点位返回 NULL。静态存储必须覆盖异步 setup 的生命周期。 */
 const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id);
+
+/* 模板点位运行时表：厂商控制路径把模板 read_reg/write_reg 注册到这里，
+ * 驱动翻译（native id / 标定 / 读描述 / 写描述）即可覆盖模板 tag。
+ * 只在组合根装配期单线程注册；注册后不再修改。 */
+typedef struct {
+    uint32_t tag_id;
+    uint16_t address;
+    uint16_t quantity;
+    uint8_t fc;          /* 3/4，读描述用 */
+    bool is_signed;      /* 1 寄存器 int16 */
+    bool is_float;       /* 2 寄存器 IEEE-754 F32 */
+    double scale;
+    modbus_read_desc_t read_desc; /* filled at registration */
+} iems_runtime_tag_t;
+
+int iems_driver_adapter_register_runtime_tag(const iems_runtime_tag_t *tag);
+const iems_runtime_tag_t *iems_driver_adapter_runtime_tag(uint32_t tag_id);
+void iems_driver_adapter_clear_runtime_tags(void);
 
 /**
  * @brief IEMS 本地测点到 DataHub 影子槽位的 O(1) 稠密映射函数

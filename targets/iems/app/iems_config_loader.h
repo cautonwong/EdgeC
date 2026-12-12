@@ -181,6 +181,12 @@ int iems_config_catalog_static(void *ctx, uint16_t device_id, const char *protoc
  */
 int iems_config_load_apply(const char *root, sqlite_svc_t *db, char *err, size_t err_size);
 
+/* Same load+apply, but also returns the validated device/port model to the
+ * composition root (vendor binding reads device no/template/route). The model
+ * name pointers are static catalog metadata and stay valid. */
+int iems_config_load_apply_ex(const char *root, sqlite_svc_t *db, iems_config_model_t *out_model,
+                              char *err, size_t err_size);
+
 #ifdef __cplusplus
 }
 #endif

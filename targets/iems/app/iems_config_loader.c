@@ -1355,6 +1355,11 @@ static void _sql_error(char *err, size_t err_size, const char *where, sqlite3 *d
 }
 
 int iems_config_load_apply(const char *root, sqlite_svc_t *db, char *err, size_t err_size) {
+    return iems_config_load_apply_ex(root, db, NULL, err, err_size);
+}
+
+int iems_config_load_apply_ex(const char *root, sqlite_svc_t *db, iems_config_model_t *out_model,
+                              char *err, size_t err_size) {
     if (!root || !root[0] || !db) {
         return iems_config_fail(err, err_size, "INVALID_ARGUMENT", "$", "root and db are required");
     }
@@ -1371,6 +1376,7 @@ int iems_config_load_apply(const char *root, sqlite_svc_t *db, char *err, size_t
     if (rc == 0) {
         LOG_INFO(LOG_CAT_CORE, "IEMS config: loaded %zu device(s), %zu port(s)",
                  model->device_count, model->port_count);
+        if (out_model) *out_model = *model;
     }
     free(model);
     return rc;

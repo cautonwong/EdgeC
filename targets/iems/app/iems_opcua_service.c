@@ -56,6 +56,7 @@ struct iems_opcua_service_s {
     void *server_storage;
     opcua_server_t *server;
     iems_control_write_ctx_t write_ctx;
+    iems_vendor_control_t *vendor;
     edge_latest_value_port_t latest;
     pthread_t thread;
     atomic_bool stop;
@@ -295,6 +296,7 @@ int iems_opcua_service_create(const iems_opcua_service_deps_t *deps,
     }
     svc->write_ctx = (iems_control_write_ctx_t){.node = deps->node, .db = deps->db};
     svc->latest = deps->latest_value;
+    svc->vendor = deps->vendor;
     *out = svc;
     return 0;
 }
@@ -304,6 +306,21 @@ static int _on_write(void *ctx, uint32_t point_id, double value) {
     if (!svc || !svc->write_enable || !svc->write_ctx.node) return -1;
     /* 外部写入是一等控制写：查轮询路由后过聚合根，不直接改点位值。 */
     return iems_control_submit_by_tag(&svc->write_ctx, -1, point_id, value, NULL);
+}
+
+/* v3 expert methods: (device, function[, value]) -> JSON string. */
+static int _vendor_set_method(void *ctx, const char *const *args, size_t arg_count, char *out,
+                              size_t out_size) {
+    iems_opcua_service_t *svc = (iems_opcua_service_t *)ctx;
+    if (!svc || !svc->vendor || arg_count < 3) return -1;
+    return iems_vendor_control_set(svc->vendor, args[0], args[1], args[2], out, out_size);
+}
+
+static int _vendor_get_method(void *ctx, const char *const *args, size_t arg_count, char *out,
+                              size_t out_size) {
+    iems_opcua_service_t *svc = (iems_opcua_service_t *)ctx;
+    if (!svc || !svc->vendor || arg_count < 2) return -1;
+    return iems_vendor_control_get(svc->vendor, args[0], args[1], out, out_size);
 }
 
 static void _push_values(iems_opcua_service_t *svc) {
@@ -372,10 +389,18 @@ int iems_opcua_service_start(iems_opcua_service_t *svc) {
                 }
             }
             if (i == svc->point_count) {
-                atomic_store(&svc->stop, false);
-                if (pthread_create(&svc->thread, NULL, _iterate_main, svc) == 0) {
-                    svc->thread_started = true;
-                    rc = 0;
+                if (iems_vendor_control_enabled(svc->vendor) &&
+                    (opcua_server_add_method(svc->server, "ua_set_function", 3,
+                                             _vendor_set_method, svc) != 0 ||
+                     opcua_server_add_method(svc->server, "ua_get_function", 2,
+                                             _vendor_get_method, svc) != 0)) {
+                    LOG_ERROR(LOG_CAT_NB, "IEMS OPC UA: vendor expert methods refused");
+                } else {
+                    atomic_store(&svc->stop, false);
+                    if (pthread_create(&svc->thread, NULL, _iterate_main, svc) == 0) {
+                        svc->thread_started = true;
+                        rc = 0;
+                    }
                 }
             }
         }
