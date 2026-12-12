@@ -75,6 +75,35 @@ static int fake_value_read(void *ctx, uint32_t tag_id, PipeMsg *out) {
     return 0;
 }
 
+typedef struct {
+    int raised;
+    int recovered;
+    uint32_t tag_id;
+    uint32_t code;
+    int32_t reason_code;
+    uint64_t now_ms;
+} fake_observer_t;
+
+static void fake_observer_raised(void *ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
+                                 uint64_t now_ms) {
+    fake_observer_t *observer = (fake_observer_t *)ctx;
+    observer->raised++;
+    observer->tag_id = tag_id;
+    observer->code = code;
+    observer->reason_code = reason_code;
+    observer->now_ms = now_ms;
+}
+
+static void fake_observer_recovered(void *ctx, uint32_t tag_id, uint32_t code,
+                                    int32_t reason_code, uint64_t now_ms) {
+    fake_observer_t *observer = (fake_observer_t *)ctx;
+    observer->recovered++;
+    observer->tag_id = tag_id;
+    observer->code = code;
+    observer->reason_code = reason_code;
+    observer->now_ms = now_ms;
+}
+
 static void test_north_read_returns_dido_points(void **state) {
     (void)state;
     fake_value_ctx_t fake = {0};
@@ -200,6 +229,51 @@ static void test_evaluator_raises_and_recovers(void **state) {
     assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 40), 0);
 }
 
+static void test_evaluator_observer_reports_edges(void **state) {
+    (void)state;
+    assert_int_equal(load_alarm_def(k_alarm_def), 0);
+
+    iems_alarm_evaluator_t ev;
+    size_t wired = 0;
+    assert_int_equal(iems_alarm_evaluator_init(&ev, &g_registry, &k_dido_rule, 1, &wired), 0);
+    assert_int_equal(wired, 1u);
+
+    /* The first evaluation is always reported so a restarted store reconciles
+     * stale rows: normal -> recovered, then rising/falling edges only. */
+    fake_value_ctx_t fake = {.tag_id = DIDO_TAG_BASE, .value = 100.0, .valid = true};
+    edge_latest_value_port_t values = {.ctx = &fake, .read = fake_value_read};
+    fake_observer_t observer = {0};
+    iems_alarm_evaluator_observer_t port = {
+        .raised = fake_observer_raised,
+        .recovered = fake_observer_recovered,
+        .ctx = &observer,
+    };
+    iems_alarm_evaluator_set_observer(&ev, &port);
+
+    assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 10), 0);
+    assert_int_equal(observer.raised, 0);
+    assert_int_equal(observer.recovered, 1);
+
+    fake.value = 3000.0;
+    assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 20), 1);
+    assert_int_equal(observer.raised, 1);
+    assert_int_equal(observer.tag_id, DIDO_TAG_BASE);
+    assert_int_equal(observer.code, SYNTHETIC_CODE);
+    assert_int_equal(observer.now_ms, 20u);
+
+    assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 30), 0);
+    assert_int_equal(observer.raised, 1);
+
+    fake.value = 100.0;
+    assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 40), 1);
+    assert_int_equal(observer.recovered, 2);
+
+    iems_alarm_evaluator_set_observer(&ev, NULL);
+    fake.value = 3000.0;
+    assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 50), 1);
+    assert_int_equal(observer.raised, 1);
+}
+
 static void test_evaluator_fails_closed_without_definition(void **state) {
     (void)state;
     assert_int_equal(load_alarm_def(k_alarm_def_without_code), 0);
@@ -291,6 +365,7 @@ int main(void) {
         cmocka_unit_test(test_north_read_returns_dido_points),
         cmocka_unit_test(test_polled_value_reaches_north_resolve),
         cmocka_unit_test(test_evaluator_raises_and_recovers),
+        cmocka_unit_test(test_evaluator_observer_reports_edges),
         cmocka_unit_test(test_evaluator_fails_closed_without_definition),
         cmocka_unit_test(test_evaluator_fails_closed_without_evaluator_or_value),
     };

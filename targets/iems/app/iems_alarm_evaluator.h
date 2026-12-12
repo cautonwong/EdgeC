@@ -17,6 +17,7 @@
 #ifndef IEMS_ALARM_EVALUATOR_H
 #define IEMS_ALARM_EVALUATOR_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -44,12 +45,32 @@ typedef struct {
     int32_t reason_code;
     uint8_t op; /* iems_alarm_op_t */
     double threshold;
+    bool observed;   /* the first step always reports to the observer */
+    bool last_holds; /* previous condition, for edge-only observer reports */
 } iems_alarm_rule_t;
+
+/**
+ * @brief Optional occurrence observer, used by the management store.
+ *
+ * raised fires on the first evaluation when the condition holds and then on
+ * every false->true edge; recovered fires on the first evaluation when the
+ * condition is normal (so a restarted store reconciles stale rows) and then on
+ * every true->false edge. State transitions are reported independently, so a
+ * suppressed raise still reports an occurrence.
+ */
+typedef struct {
+    void (*raised)(void *ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
+                   uint64_t now_ms);
+    void (*recovered)(void *ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
+                      uint64_t now_ms);
+    void *ctx;
+} iems_alarm_evaluator_observer_t;
 
 typedef struct {
     iems_alarm_rule_t rules[IEMS_ALARM_RULE_MAX];
     uint32_t rule_count;
     iems_alarm_table_t state;
+    iems_alarm_evaluator_observer_t observer;
 } iems_alarm_evaluator_t;
 
 /**
@@ -64,6 +85,10 @@ typedef struct {
  */
 int iems_alarm_evaluator_init(iems_alarm_evaluator_t *ev, const iems_alarm_registry_t *reg,
                               const iems_alarm_rule_t *rules, size_t count, size_t *wired);
+
+/** @brief Attach or (observer == NULL) detach the occurrence observer. */
+void iems_alarm_evaluator_set_observer(iems_alarm_evaluator_t *ev,
+                                       const iems_alarm_evaluator_observer_t *observer);
 
 /**
  * @brief Evaluate every wired rule once.

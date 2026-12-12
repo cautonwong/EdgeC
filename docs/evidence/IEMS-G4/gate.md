@@ -28,7 +28,7 @@ G4 gate as written in the route:
 | BESS aggregation | implemented (synthetic site profile) | `domain/iems_ess/src/iems_bess_aggregate.c`, private `struct iems_bess_s`; `targets/iems/app/iems_control_loop.c` (`iems_control_loop_bess_create`) | `test_iems_bess_aggregate` (V1-V15/P1-P10 incl. 10k property), `test_iems_bess_cycle`, `test_iems_bess_expansion_state`, `test_iems_bess_expansion_power` |
 | Microgrid state machine | implemented (synthetic) | `domain/iems_ess/src/iems_tou_demand.c` (THRESHOLD latch state), `targets/iems/app/iems_microgrid_coordinator.c`, `targets/iems/app/iems_bess_expansion_state.c` | `test_iems_tou_demand`, `test_iems_coordinator_strategies`, `test_iems_energy_strategy`, `test_iems_bess_expansion_state` |
 | Strategy suite | implemented | five-slot host/group and adapters: `targets/iems/app/iems_strategy_host.c`, `iems_strategy_group.c`, `iems_strategy_priority.c`, `iems_strategy_exec*.c`, `iems_pf_*.c`, `iems_ev_*.c` | `test_iems_strategy_host`, `_host_cfg`, `_group`, `_priority`, `_priority_cfg`, `_exec`, `_exec_io`, `_samples`, `test_iems_coordinator_strategies` |
-| Alarm runtime | implemented with a synthetic rule table; real rules and the ack/suppress/query management surface BLOCKED | `targets/iems/app/iems_alarm_registry.c`, `iems_alarm_state.c` (raise/ack/recover/suppress/resume), `iems_alarm_evaluator.c`; timer wiring in `iems_app.c`. No management route, service port or alarm history store exists (see §4.4). | `test_iems_alarm_registry` (real zh_CN/en_US fixtures), `test_iems_alarm_startup`, `test_iems_alarm_state`, `test_iems_dido_alarm` |
+| Alarm runtime | implemented with a synthetic rule table; the ack/silence/query management surface is implemented per the §4.4 proposal (operator ratification pending, BLOCKED for gate); real rules BLOCKED | `targets/iems/app/iems_alarm_registry.c`, `iems_alarm_state.c` (raise/ack/recover/suppress/resume), `iems_alarm_evaluator.c` (occurrence observer), `iems_alarm_management.c` (SQLite rows + id), `iems_control_points.c` (management adapter), `infra/uds_rpc/src/rest_server.c` (routes); timer/observer wiring in `iems_app.c` | `test_iems_alarm_registry` (real zh_CN/en_US fixtures), `test_iems_alarm_startup`, `test_iems_alarm_state`, `test_iems_dido_alarm` (observer edges), `test_iems_alarm_management` (state machine, persistence, REST/UDS) |
 | Product point store | implemented | `components/data_plane/point_store/src/point_store.c`, `include/point_store.h`; IEMS assembly in `iems_node.c` (product 131072 + app 4096 slots) | `test_point_store` (layout, app region, dirty drain, stale, seqlock, snapshot/WAL) |
 | ACL resolver | implemented; its 12-acceptance unit test is full-build-only | `components/data_plane/point_store/src/acl_resolver.c`; `components/edge_app_host/src/app_host_product_ports.c` wires resolve/snapshot; IEMS profile `targets/iems/mappings/iems_product_profile.c` | `test_acl_resolver` is in `tests/suites/full_only.cmake` (needs DCU profiles, not in the IEMS closure); IEMS resolution path is exercised by `test_iems_app_host_ports` (`app.demo.value`, product profile names) |
 | app-manager registry | implemented | `components/edge_mgmt/src/edge_app_mgr.c`; IEMS adapter `targets/iems/app/iems_app_manager_adapter.c`; registry snapshots in `infra/storage/sqlite_adapters/src/edge_registry_snapshot.c` | `test_edge_app_mgr`, `test_rest_apps`, `test_iems_app_runtime`, `test_registry_snapshot` |
@@ -156,8 +156,33 @@ tests passed (`test_iems_mcp_session`, `test_mcp_dispatcher`,
 `test_iems_alarm_state`, `test_iems_alarm_registry`, `test_iems_alarm_startup`,
 `test_iems_dido_alarm`, `test_iems_cli_mcp`, `test_iems_app_host_ports`,
 `test_rest_apps`). SRP, composition-root budget, doc-reference and
-build-warning guards green; see §4 for the remaining live-MCP and
-alarm-management limits.
+build-warning guards green; see §4 for the remaining live-MCP limits and the
+unratified alarm-management surface.
+
+Alarm management surface slice (2026-12-12, worktree
+`/home/power/worktrees/iems-alarm-mgmt`, branch `fix/alarm-mgmt-surface`, base
+`ca8e3c8a`). Focused Debug `iems` build and tests only; the full regression was
+deliberately not rerun:
+
+```sh
+cmake -S . -B /tmp/edgec-build/iems-alarm-mgmt -GNinja \
+  -DCMAKE_BUILD_TYPE=Debug -DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF \
+  -DPython3_EXECUTABLE=/home/edge/EdgeC/.venv/bin/python3
+ninja -j1 iems test_iems_alarm_management test_iems_alarm_state \
+  test_iems_alarm_registry test_iems_alarm_startup test_iems_dido_alarm \
+  test_iems_app_host_ports test_rest_apps
+flock /tmp/edgec-ctest.lock ctest --output-on-failure -R \
+  '^(test_iems_alarm_management|test_iems_alarm_state|test_iems_alarm_registry|test_iems_alarm_startup|test_iems_dido_alarm|test_iems_app_host_ports|test_rest_apps)$'
+```
+
+Result: build exit 0 (482/482 steps, no repo-source warnings); 7/7 focused
+tests passed (59 cases: `test_iems_alarm_management` 5,
+`test_iems_alarm_state` 9, `test_iems_alarm_registry` 14,
+`test_iems_alarm_startup` 5, `test_iems_dido_alarm` 7,
+`test_iems_app_host_ports` 8, `test_rest_apps` 11). `go test ./cmd/edge-webd`
+passed. SRP, composition-root budget, doc-reference and build-warning guards
+green. This is the §4 item 4 proposal implemented; operator ratification is
+pending and the gate verdict is unchanged.
 
 ## 3. BLOCKED items (real inputs, bench, hardware)
 
@@ -199,20 +224,23 @@ alarm-management limits.
    DCU profiles. The IEMS closure exercises the resolver through
    `test_iems_app_host_ports`, but the standalone acceptance test was not run
    here.
-4. **Alarm ack/suppress/query management surface: BLOCKED — no approved
-   contract.** The pure state machine (`iems_alarm_state.c`) already has
-   raise/ack/recover/suppress/resume and is tested, but there is no backend
-   route, service port, alarm history store or management snapshot. No
-   ack/suppress/query contract exists in `docs/design` or `docs/evidence`: the
-   only design mention is the one-line `alarms.raise` capability ("告警有级别、
-   确认、审计", `docs/design/app-platform/08-events.md`), which names no
-   transitions, routes or response shapes.
-   `web/core/src/modules/control/AlarmsView.vue` calls `/api/v1/alarms`,
-   `/api/v1/alarms/{id}/ack|silence|unsilence` and `/api/v1/alarms/archive`
-   with the `core.alarm:write` permission, but that is unratified consumer code
-   (no OpenAPI entry, no edge-webd proxy, no `alarm_def`-independent storage
-   decision). Per the five-column rule the proposal below is a design input,
-   not an implemented API:
+4. **Alarm ack/suppress/query management surface: implemented per the proposed
+   contract — operator ratification pending; this is not an approved
+   contract.** On 2026-12-12 (worktree
+   `/home/power/worktrees/iems-alarm-mgmt`, branch
+   `fix/alarm-mgmt-surface`, base `ca8e3c8a`) the five-column proposal below
+   was implemented with its three open decisions fixed by the decision table:
+   SQLite persistence, a monotonic uint64 row id (SQLite AUTOINCREMENT), and
+   the local UDS REST surface. The `edge-webd` proxy was added because the
+   existing proxy pattern was directly reusable. `iems_alarm_state.c` remains
+   the evaluator's in-memory transition table; a new SQLite-backed
+   `iems_alarm_management.{h,c}` owns the management rows, and the evaluator
+   reports raise/recover edges through a composition-root observer. Tests,
+   decisions and the spec gaps recorded as ISSUES are in
+   `docs/evidence/IEMS-G4/alarm-management.md`. The five-column text still
+   requires operator ratification: the management item stays **BLOCKED** for
+   gate purposes (synthetic, not `Verified`), and no `Verified` claim is made
+   here. The proposal, now implemented:
 
    | 栏 | 提案 |
    | --- | --- |
@@ -222,11 +250,18 @@ alarm-management limits.
    | 验收判据 | raise -> query `state=active`; ack -> `state=acked`, `ackBy`/`ackAt` set, a second ack is a no-op; silence 30 -> `silencedUntil = now+30m`, a same-code raise increments `count` and adds no row, query still returns the row; unsilence clears the window; restart persistence is asserted only after the storage decision is made. |
    | 非目标 | WebSocket alarm push, archive/CSV export (web-only today), real `alarm_def` rule content, control actions, MCP alarm tools. |
 
-   Open decisions: alarm rows live in `iems_alarm_evaluator_t` (in-memory,
-   private) today; the row id scheme, the persistent store (SQLite table versus
-   in-memory), and the route owner/auth mapping (REST UDS server plus edge-webd
-   proxy versus a UDS-only surface) are not decided. These are recorded as
-   ISSUES, not implemented.
+   Decisions taken (pending ratification): rows live in a dedicated SQLite
+   file `iems-alarm.db` beside the product database; `id` is SQLite
+   AUTOINCREMENT rendered as a decimal string; the evaluator reports
+   raise/recover edges through an observer; `source`/`message`/`level` come
+   from the `alarm_def` `entityTypeDisplay`/`alarmInfo`/`severityDisplay` with
+   a documented severity-to-level mapping. Remaining limits, recorded as
+   ISSUES in the slice evidence and not decided here: no actor propagation
+   (`ackBy` is `local`); the C plane relies on UDS peercred while `edge-webd`'s
+   existing role gate allows admin/operator and denies viewer (there is no
+   per-session `core.alarm:write` permission yet); a dedicated alarm database
+   is not in product backup/restore yet, and WebSocket/CSV/MCP alarm surfaces
+   stay non-goals.
 5. **App point naming for UI:** the management read is handle-based
    (`/api/v1/points/latest?handles=`); there is no name-addressed app point
    endpoint. The registry snapshot exposes slots to the management plane, so
@@ -236,8 +271,9 @@ alarm-management limits.
 
 - In-repo G4 business/platform pieces are implemented and focused tests cover
   them, including app point history storage and the MCP persisted-store view
-  (both synthetic). Live daemon-session MCP reads and the alarm management
-  surface remain ISSUES/BLOCKED as noted in §4.
+  (both synthetic). Live daemon-session MCP reads remain an ISSUE; the alarm
+  management surface is implemented per the proposal but unratified (operator
+  ratification pending), so it stays BLOCKED, as noted in §4.
 - **G4 gate: NOT PASSED.** Coverage 100%, shadow diff 0 and `Verified` require
   G3, real inputs and the v3 authority bench; they are `BLOCKED`, not green.
 - Overall: **ISSUES + BLOCKED**. Synthetic-only evidence is not a gate pass.

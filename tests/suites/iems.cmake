@@ -566,6 +566,13 @@ add_edge_test(test_iems_alarm_state test_iems_alarm_state.c)
 target_include_directories(test_iems_alarm_state PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
 
 
+# IEMS-G4 告警管理面（提案实现，待 operator ratification）：SQLite 状态机、
+# 重启持久化、REST 分发、UDS 信封与"不写控制面"边界
+add_edge_test(test_iems_alarm_management test_iems_alarm_management.c)
+target_include_directories(test_iems_alarm_management PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_alarm_management PRIVATE SQLite::SQLite3)
+
+
 # IEMS-EDGEC-DIDO-ALARM：DIDO_REG0..9 点表/北向读 + 条件评估器 raise/recover/fail-closed
 add_edge_test(test_iems_dido_alarm test_iems_dido_alarm.c)
 target_include_directories(test_iems_dido_alarm PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)

@@ -279,6 +279,8 @@ void iems_app_destroy(iems_app_t *app) {
     iems_north_iec104_close(&app->north_iec104);
     rest_uds_server_stop(app->ctl_server);
     app->ctl_server = NULL;
+    iems_alarm_store_close(app->alarm_store);
+    app->alarm_store = NULL;
     iems_tcp_link_close_all(app->wiring.link, IEMS_MAX_VBUS);
     uv_run(app->loop, UV_RUN_NOWAIT);
 

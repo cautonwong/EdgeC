@@ -38,10 +38,23 @@ int iems_alarm_evaluator_init(iems_alarm_evaluator_t *ev, const iems_alarm_regis
         const iems_alarm_rule_t *rule = &rules[i];
         if (rule->tag_id == IEMS_POINT_TAG_NONE || !isfinite(rule->threshold)) continue;
         if (!iems_alarm_registry_find_by_code(reg, rule->code, rule->reason_code)) continue;
-        ev->rules[ev->rule_count++] = *rule;
+        ev->rules[ev->rule_count] = *rule;
+        ev->rules[ev->rule_count].observed = false;
+        ev->rules[ev->rule_count].last_holds = false;
+        ev->rule_count++;
     }
     if (wired) *wired = ev->rule_count;
     return 0;
+}
+
+void iems_alarm_evaluator_set_observer(iems_alarm_evaluator_t *ev,
+                                       const iems_alarm_evaluator_observer_t *observer) {
+    if (!ev) return;
+    if (observer) {
+        ev->observer = *observer;
+    } else {
+        memset(&ev->observer, 0, sizeof(ev->observer));
+    }
 }
 
 int iems_alarm_evaluator_step(iems_alarm_evaluator_t *ev,
@@ -50,12 +63,31 @@ int iems_alarm_evaluator_step(iems_alarm_evaluator_t *ev,
 
     int transitions = 0;
     for (uint32_t i = 0; i < ev->rule_count; i++) {
-        const iems_alarm_rule_t *rule = &ev->rules[i];
+        iems_alarm_rule_t *rule = &ev->rules[i];
         PipeMsg msg = {0};
         if (values->read(values->ctx, rule->tag_id, &msg) != 0) continue;
         double value = msg.payload.val.f;
+        bool holds = _condition_holds(rule->op, value, rule->threshold);
 
-        if (_condition_holds(rule->op, value, rule->threshold)) {
+        if (!rule->observed) {
+            rule->observed = true;
+            if (holds && ev->observer.raised) {
+                ev->observer.raised(ev->observer.ctx, rule->tag_id, rule->code, rule->reason_code,
+                                    now_ms);
+            } else if (!holds && ev->observer.recovered) {
+                ev->observer.recovered(ev->observer.ctx, rule->tag_id, rule->code,
+                                       rule->reason_code, now_ms);
+            }
+        } else if (holds && !rule->last_holds && ev->observer.raised) {
+            ev->observer.raised(ev->observer.ctx, rule->tag_id, rule->code, rule->reason_code,
+                                now_ms);
+        } else if (!holds && rule->last_holds && ev->observer.recovered) {
+            ev->observer.recovered(ev->observer.ctx, rule->tag_id, rule->code, rule->reason_code,
+                                   now_ms);
+        }
+        rule->last_holds = holds;
+
+        if (holds) {
             if (iems_alarm_state_raise(&ev->state, rule->tag_id, rule->code,
                                        rule->reason_code) == 0) {
                 transitions++;
