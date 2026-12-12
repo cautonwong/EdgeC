@@ -181,6 +181,80 @@ class SwitchTest(unittest.TestCase):
             run_switch.load_audit(self.audit_path), ["cap_a", "cap_b"]
         )
 
+    def test_audit_hash_chain_verifies(self):
+        self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
+        entries = run_switch.load_audit(self.audit_path)
+        self.assertEqual(entries[0]["prev_hash"], run_switch.CHAIN_GENESIS)
+        for before, after in zip(entries, entries[1:]):
+            self.assertEqual(after["prev_hash"], before["hash"])
+        self.assertTrue(run_switch.verify_audit_chain(entries)["ok"])
+
+        code, out, _ = self.run_switch("verify")
+        self.assertEqual(code, 0)
+        doc = json.loads(out)
+        self.assertTrue(doc["ok"])
+        self.assertEqual(doc["head"], entries[-1]["hash"])
+
+    def test_verify_reports_tampered_line_and_refuses_switch(self):
+        self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
+        lines = self.audit_path.read_text(encoding="utf-8").splitlines()
+        entry = json.loads(lines[0])
+        entry["coverage"]["new"] = 1  # tamper without recomputing hash
+        lines[0] = json.dumps(entry)
+        self.audit_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        code, out, _ = self.run_switch("verify")
+        self.assertEqual(code, 1)
+        doc = json.loads(out)
+        self.assertFalse(doc["ok"])
+        self.assertFalse(doc["legacy"])
+        self.assertIn("line 1", doc["first_break"])
+
+        code, _, stderr = self.run_switch("kill")
+        self.assertEqual(code, 2)
+        self.assertIn("hash chain broken", stderr)
+
+    def test_verify_detects_deleted_line(self):
+        self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
+        for cid in ("cap_a", "cap_b"):
+            report = self.parity_report(f"{cid}.json")
+            code, _, _ = self.run_switch(
+                "switch", "--to", "new", "--capability", cid, "--parity-report", str(report)
+            )
+            self.assertEqual(code, 0)
+        lines = self.audit_path.read_text(encoding="utf-8").splitlines()
+        self.audit_path.write_text("\n".join([lines[0], lines[2]]) + "\n", encoding="utf-8")
+
+        code, out, _ = self.run_switch("verify")
+        self.assertEqual(code, 1)
+        self.assertIn("line 2", json.loads(out)["first_break"])
+
+    def test_verify_reports_legacy_format_without_crashing(self):
+        legacy = {
+            "time": "2026-12-11T00:00:00Z",
+            "capability": "ALL",
+            "transition": "old->shadow",
+            "coverage": {"new": 0, "total": 2, "pct": 0.0},
+            "gate": "OPEN",
+            "rollback": False,
+            "rollback_cmd": "run_switch.py kill",
+            "states_after": {"cap_a": "old", "cap_b": "old"},
+        }
+        self.audit_path.write_text(json.dumps(legacy) + "\n", encoding="utf-8")
+
+        code, out, _ = self.run_switch("verify")
+        self.assertEqual(code, 1)
+        doc = json.loads(out)
+        self.assertTrue(doc["legacy"])
+        self.assertIn("version 0", doc["first_break"])
+
+        # Legacy lines stay readable: the next switch starts a new chain root.
+        code, _, _ = self.run_switch("switch", "--to", "shadow")
+        self.assertEqual(code, 0)
+        entries = run_switch.load_audit(self.audit_path)
+        self.assertEqual(entries[-1]["prev_hash"], run_switch.CHAIN_GENESIS)
+        self.assertEqual(entries[-1]["hash"], run_switch.audit_hash(entries[-1]))
+
     def test_validate_audit_rejects_backward_transition(self):
         def entry(new, states, rollback=False):
             return {

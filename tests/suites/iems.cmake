@@ -871,6 +871,20 @@ add_test(NAME test_iems_north_accept_block COMMAND test_iems_north_accept_block)
 set_tests_properties(test_iems_north_accept_block PROPERTIES TIMEOUT 30)
 
 
+# edge_uds_bind: missing parent directory reports UV_ENOENT (handover §4.9),
+# and the mode-0660 bind path still works. Plain target like
+# test_iems_north_accept_block so the focused test does not pull the product
+# closure; edge_common_interface keeps the repo warning flags.
+add_executable(test_edge_uds_security test_edge_uds_security.c
+    ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_uds_security.c)
+target_include_directories(test_edge_uds_security PRIVATE
+    ${CMAKE_SOURCE_DIR}/infra/platform/include)
+target_link_libraries(test_edge_uds_security PRIVATE
+    edge_common_interface libuv::uv_a cmocka::cmocka pthread dl rt m)
+add_test(NAME test_edge_uds_security COMMAND test_edge_uds_security)
+set_tests_properties(test_edge_uds_security PROPERTIES TIMEOUT 30)
+
+
 add_edge_test(test_iems_southbound_transport test_iems_southbound_transport.c)
 
 add_edge_test(test_iems_southbound_uart_pty test_iems_southbound_uart_pty.c)

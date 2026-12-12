@@ -4,8 +4,10 @@ Status: **tooling is `Tested (synthetic)`; the G5 gate is NOT passed.**
 The real bench switchover, image copy-and-swap, and field hardware remain
 `BLOCKED` (section 6). Nothing here is `Verified`.
 
-Worktree: `/home/power/worktrees/iems-g5-switch` (EdgeC, branch
-`feat/g5-switchover`). Local commit only; never pushed.
+Initial tooling: `/home/power/worktrees/iems-g5-switch` (EdgeC, branch
+`feat/g5-switchover`). Hardening slice 2026-12-12:
+`/home/power/worktrees/iems-g5-audit-chain` (branch `fix/g5-audit-chain`, base
+`b9cb8ea3`). Local commits only; never pushed.
 
 ## 1. What this delivers
 
@@ -13,15 +15,19 @@ Worktree: `/home/power/worktrees/iems-g5-switch` (EdgeC, branch
 |---|---|
 | Switch controller | `tools/migration/switch/run_switch.py` |
 | Capability manifest (owner/state/evidence/last_parity) | `tools/migration/switch/capabilities.json` |
-| Focused tests (7) | `tools/migration/switch/test_run_switch.py` |
+| Focused tests (11) | `tools/migration/switch/test_run_switch.py` |
 | Generated launch config (runtime, next to the audit file) | `launch.json` |
-| Append-only audit (runtime) | `switch-audit.jsonl` |
+| Hash-chained audit (runtime) | `switch-audit.jsonl` |
+| Audit chain verifier | `python3 run_switch.py ... verify` |
 
-The manifest is seeded from `docs/evidence/IEMS-R1/R1-SCOPE.md` (8 runtime
-capabilities, owner `iems-dev`) and every row stays `old`: no real shadow run
-has happened, so no row carries `last_parity` and no row may be lifted. The
-real denominator must be extended with the G4 business capabilities and the
-`IEMS-V3-MIGRATION-ROUTE` five-column scope before the bench gate (gap 6.7).
+The manifest denominator is now the full in-repo capability set: the 8
+`docs/evidence/IEMS-R1/R1-SCOPE.md` runtime rows, 16 G4 business/platform rows mirroring the
+`docs/evidence/IEMS-G4/gate.md` audit matrix, and the 7
+`IEMS-V3-MIGRATION-ROUTE` §6 five-column tasks (31 rows; gap 6 closed in-repo).
+Every row stays `old` and none carries `last_parity`: no real shadow run has
+happened, so no row may be lifted. Route rows with no in-repo artifact carry
+empty `evidence` and therefore also report `missing evidence`; that is the
+honest state, not parity.
 
 State machine and gates (`run_switch.py`):
 
@@ -35,6 +41,11 @@ State machine and gates (`run_switch.py`):
 - `kill`: one command, every capability back to `old`, new service disabled.
 - `gate`: exit 0 only at coverage `new/total == 100%` **and** every
   `shadow_diff == 0` **and** evidence present.
+- `verify`: checks `prev_hash`/`hash` on every audit line and reports the first
+  break (edited field, reordered or middle-deleted line); exit 0 only for an
+  intact chain. Pre-chain version 0 lines are reported as legacy with a version
+  hint, not a crash. Mutating commands refuse a broken chained audit but still
+  read version 0 files.
 - Coverage may only stay flat or rise; the audit validator rejects any
   backward transition or coverage regression that is not a `rollback: true`
   entry.
@@ -45,25 +56,34 @@ State machine and gates (`run_switch.py`):
 Audit line fields: `time`, `capability`, `transition` (`old->shadow`,
 `shadow->new`, `new->old`), `coverage` (`new/total/pct`), `gate`
 (`OPEN|PASS`), `gate_reasons`, `shadow_diff_max`, `rollback` (bool),
-`rollback_cmd` (the exact one-command kill invocation), `states_after`.
-Appends use `open("a")` + `fsync`; the tool never rewrites the file.
-A manifest state that does not match the last `states_after` (hand edit without
-an audit line) is refused with exit 2.
+`rollback_cmd` (the exact one-command kill invocation), `states_after`,
+`prev_hash`, `hash`. `hash` is sha256 over the canonical JSON of the line
+without `hash` (`sort_keys=True`, compact separators); `prev_hash` is the
+previous line's `hash`, with a 64-zero genesis for the first line. Appends use
+`open("a")` + `fsync`; the tool never rewrites the file. An edited, reordered
+or middle-deleted line breaks the chain at that line (planted in selftest and
+unit tests). Truncating the tail is not detectable without an off-host anchor,
+so WORM/signed off-host evidence remains a gap. A manifest state that does not
+match the last `states_after` (hand edit without an audit line) is refused
+with exit 2.
 
 ## 2. Commands and results
 
-Focused tests:
+Focused tests (2026-12-12 hardening slice):
 
 ```sh
-cd /home/power/worktrees/iems-g5-switch
+cd /home/power/worktrees/iems-g5-audit-chain
 python3 -m unittest -v tools/migration/switch/test_run_switch.py
 ```
 
-Result: `Ran 7 tests in 0.601s / OK` (log:
-`/home/power/worktrees/logs/iems-g5-unittest.log`). The 7 tests cover the full
-rollback drill, shadow read-only launch config, gate at 100% coverage,
-nonzero/missing shadow-diff refusal, `old->new` refusal, manifest/audit drift
-refusal, and backward-audit rejection.
+Result: `Ran 11 tests / OK` (log:
+`/home/power/worktrees/logs/iems-g5-audit-chain/unittest.log`). The 11 tests
+cover the full rollback drill, shadow read-only launch config, gate at 100%
+coverage, nonzero/missing shadow-diff refusal, `old->new` refusal,
+manifest/audit drift refusal, backward-audit rejection, and the hash-chain
+cases: clean chain verification, first tampered line reported while mutating
+commands refuse the file, middle-line deletion detection, and the legacy
+version 0 hint with a new chain root on append.
 
 Simulated drill (staged copies under `/tmp`, stub services, switch ->
 shadow/new -> kill):
@@ -72,10 +92,11 @@ shadow/new -> kill):
 python3 tools/migration/switch/run_switch.py selftest
 ```
 
-Result: `ok: true`, 27/27 checks (log:
-`/home/power/worktrees/logs/iems-g5-selftest.json`), including
+Result: `ok: true`, 30/30 checks (log:
+`/home/power/worktrees/logs/iems-g5-audit-chain/selftest.json`), including
 `shadow_new_executions_zero`, `no_double_write`, `audit_append_only`,
-`audit_complete`, `audit_coverage_sequence` (`0,1,2,0`), and
+`audit_complete`, `audit_chain_ok`, `audit_tamper_detected`,
+`audit_legacy_version_reported`, `audit_coverage_sequence` (`0,1,2,0`), and
 `audit_gate_sequence` (`OPEN,OPEN,PASS,OPEN`) on a 2-capability manifest, plus
 `launch_release_dirs` proving the launch config points at the staged
 `partitions/A` and `partitions/B` copies.
@@ -91,13 +112,16 @@ python3 tools/migration/switch/run_switch.py \
   --audit /tmp/iems-g5-gate/switch-audit.jsonl gate
 ```
 
-Result: exit 1, `"status": "OPEN"`, `coverage 0/8`, reasons list every
-capability as `no parity result`. This is the expected real state: no bench
-shadow run has happened.
+Result: exit 1, `"status": "OPEN"`, `coverage 0/31`, 38 reasons: every row
+`no parity result` plus `missing evidence` for the 7 route rows that have no
+in-repo artifact. This is the expected real state: no bench shadow run has
+happened.
 
 Synthetic lift + rollback on a `/tmp` copy of the same 8-capability manifest
 (parity reports were synthetic zero-diff JSON; staged partition copies in
-`/tmp`; the repository manifest was not modified):
+`/tmp`; the repository manifest was not modified). This drill predates the hash
+chain and the 31-row denominator, so the sample lines below have no
+`prev_hash`/`hash` and are version 0 by today's format:
 
 ```sh
 D=/tmp/iems-g5-evidence
@@ -147,10 +171,32 @@ After `kill`, `launch.json` had `mode: old`, `services.old.enabled: true`,
 | control command executes exactly once (no double-write) | drill dispatches during shadow, new and kill; every dispatch has `old_exec+new_exec == 1` | pass (synthetic) |
 | coverage monotonic | audit validator rejects backward transitions and non-rollback coverage regressions; 8-cap sequence `0..8` | pass |
 | lift only on shadow diff 0 | `switch --to new` refuses `shadow_diff>0`, missing parity, `ok:false` reports (unit tests) | pass |
-| G5 gate only at 100% + diff 0 | `gate` OPEN at 4/8, PASS at 8/8; checked-in manifest OPEN at 0/8 | pass |
+| G5 gate only at 100% + diff 0 | `gate` OPEN at 4/8 and PASS at 8/8 in the historical 8-row drill; checked-in 31-row manifest OPEN at 0/31 | pass (synthetic) |
 | kill switch is one command | `... run_switch.py ... kill` resets all rows, disables the new service, and appends a `rollback: true` entry | pass (synthetic) |
-| audit append-only and complete | append mode + fsync; byte-prefix check after kill; every line has all 8 guard fields; manifest drift refused | pass |
+| audit tamper-evident and complete | append mode + fsync; every line carries `prev_hash`/`hash` checked by `verify`; selftest plants an edited line (detected at line 2) and a legacy line (version 0 hint); a broken chain is refused by mutating commands; byte-prefix check after kill | pass (synthetic) |
 | no v3 started during switch | not testable in-repo; the tool starts no process at all | BLOCKED on bench |
+
+### 3.1 Startup error for a missing `/run/edgec` parent (handover §4 item 9)
+
+`edge_uds_bind()` returned raw `-1` for every local failure; callers feed that
+to `uv_strerror()`, which maps `-1` to `UV_EPERM`/`operation not permitted`.
+A missing parent directory (`/run/edgec` absent) therefore produced a
+misleading error. The function now returns libuv error codes
+(`uv_translate_sys_error(errno)` for `mkdtemp`/`chmod`/`rename`,
+`UV_EINVAL`/`UV_ENAMETOOLONG` for bad input), and its header documents the
+contract. Callers already log `path` with `uv_strerror(rc)`, so the message is
+now actionable without touching the success path.
+
+```sh
+ninja -j1 test_edge_uds_security
+flock /tmp/edgec-ctest.lock ctest --output-on-failure -R '^test_edge_uds_security$'
+```
+
+Result: build exit 0; 2/2 cases pass (normal mode-0660 bind; missing parent
+returns `UV_ENOENT`, `uv_strerror` says `no such file or directory`, not
+`operation not permitted`). Logs:
+`/home/power/worktrees/logs/iems-g5-audit-chain/build-edge-uds.log` and
+`/home/power/worktrees/logs/iems-g5-audit-chain/ctest-edge-uds.log`.
 
 ## 4. Launch config contract
 
@@ -168,9 +214,22 @@ deployment step, not enforced by the EdgeC binary (gap 6.5).
 
 ## 5. Files changed
 
+Initial tooling slice:
+
 - `tools/migration/switch/run_switch.py` (new)
 - `tools/migration/switch/capabilities.json` (new, all `old`)
 - `tools/migration/switch/test_run_switch.py` (new)
+- `docs/evidence/IEMS-G5/gate.md` (this file)
+
+2026-12-12 hardening slice:
+
+- `tools/migration/switch/run_switch.py` (hash chain + `verify` + legacy hint)
+- `tools/migration/switch/test_run_switch.py` (11 focused tests)
+- `tools/migration/switch/capabilities.json` (31-row denominator)
+- `infra/platform/src/edge_uds_security.c` (libuv error codes)
+- `infra/platform/include/edge_uds_security.h` (contract comment)
+- `tests/test_edge_uds_security.c` (new focused test)
+- `tests/suites/iems.cmake` (wire the focused test)
 - `docs/evidence/IEMS-G5/gate.md` (this file)
 
 ## 6. BLOCKED / remaining gaps
@@ -194,12 +253,16 @@ deployment step, not enforced by the EdgeC binary (gap 6.5).
    per-capability read-only mode; the tool emits the launch config and relies
    on the deployment layer / write gate (`pcs_write_enable`) to enforce it. The
    shadow read-only proof is a config-level stub-service simulation.
-6. **Manifest denominator — GAP.** Seeded from the 8 R1-SCOPE capabilities
-   only. G4 business capabilities and the full route/G0 inventory still need
-   owner/evidence rows before a real 100% coverage claim.
-7. **Audit durability — GAP.** Append-only is filesystem-level (root can
-   truncate); no off-host/WORM copy, no hash chaining, no signed audit.
-8. **CI wiring — GAP.** The 7 tests run manually; no ctest/CI job was added
+6. **Manifest denominator — CLOSED in-repo (2026-12-12).** The checked-in
+   manifest now carries 31 rows: 8 R1-SCOPE runtime capabilities, 16 G4
+   business/platform rows from `docs/evidence/IEMS-G4/gate.md`, and the 7
+   `IEMS-V3-MIGRATION-ROUTE` §6 five-column tasks. All rows are `old` with no
+   `last_parity`; a real 100% coverage claim still needs bench parity.
+7. **Audit durability — PARTIAL.** Hash chaining is now in-repo and verified
+   line by line (`verify`, selftest tamper/legacy cases); append-only remains
+   filesystem-level. Tail truncation, an off-host/WORM copy and a signed audit
+   are still missing.
+8. **CI wiring — GAP.** The 11 tests run manually; no ctest/CI job was added
    (this task explicitly excluded full CI).
 9. **Drill realism — GAP.** The drill models services with
    `_dispatch()`; it does not start real v3/EdgeC processes, so it cannot catch
@@ -208,5 +271,6 @@ deployment step, not enforced by the EdgeC binary (gap 6.5).
     master, alarm definitions and TOU calendars are still missing; field
     parity and real coverage stay blocked with them.
 
-The G5 gate can only be declared after items 1-4 (and ideally 5-9) are closed
-on the bench and the audit is captured from real launches.
+The G5 gate can only be declared after items 1-4 (and ideally 5, 7-9) are
+closed on the bench and the audit is captured from real launches. The
+`/run/edgec` startup error (handover §4 item 9) is fixed in-repo; see §3.1.

@@ -3,8 +3,9 @@
 
 Reads the capability manifest (owner/state/evidence/last_parity), enforces the
 old -> shadow -> new state machine and the G5 gate (coverage 100%, shadow diff
-0), writes the launch config that selects each side, and appends to the
-append-only switch-audit.jsonl. `kill` is the one-command rollback to old.
+0), writes the launch config that selects each side, and appends hash-chained
+lines to switch-audit.jsonl. `verify` checks that chain line by line. `kill` is
+the one-command rollback to old.
 
 This tool sends no control commands and starts no services. Shadow is only a
 launch-config mode: every shadow capability gets authority=old and
@@ -42,6 +43,9 @@ AUDIT_FIELDS = (
     "rollback_cmd",
     "states_after",
 )
+# First link of the audit hash chain; every line's prev_hash points at the
+# previous line's hash, so an edited, reordered or deleted line breaks it.
+CHAIN_GENESIS = "0" * 64
 
 DEFAULT_OLD_DIR = "/srv/iems/old"
 DEFAULT_NEW_DIR = "/srv/iems/new"
@@ -232,6 +236,84 @@ def validate_audit(entries: list, capability_ids: list) -> None:
         previous = entry
 
 
+def audit_hash(entry: dict) -> str:
+    """Canonical sha256 of an audit entry, excluding the `hash` field itself."""
+    body = {key: value for key, value in entry.items() if key != "hash"}
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def verify_audit_chain(entries: list) -> dict:
+    """Check prev_hash/hash on every line and report the first break.
+
+    Lines written before the chain existed have no hash; they are reported as
+    legacy version 0 (not tamper-evident) instead of crashing.
+    """
+    previous = CHAIN_GENESIS
+    for lineno, entry in enumerate(entries, 1):
+        if "hash" not in entry or "prev_hash" not in entry:
+            return {
+                "ok": False,
+                "legacy": True,
+                "line": lineno,
+                "error": (
+                    f"audit line {lineno}: version 0 (pre-hash-chain) line without "
+                    "hash/prev_hash; no tamper evidence available"
+                ),
+            }
+        if entry["prev_hash"] != previous:
+            return {
+                "ok": False,
+                "legacy": False,
+                "line": lineno,
+                "error": (
+                    f"audit line {lineno}: prev_hash does not match the previous "
+                    f"line hash {previous}"
+                ),
+            }
+        expected = audit_hash(entry)
+        if entry["hash"] != expected:
+            return {
+                "ok": False,
+                "legacy": False,
+                "line": lineno,
+                "error": f"audit line {lineno}: content hash mismatch",
+            }
+        previous = entry["hash"]
+    return {
+        "ok": True,
+        "legacy": False,
+        "line": None,
+        "error": None,
+        "lines": len(entries),
+        "head": previous,
+    }
+
+
+def _audit_tail_hash(path: Path) -> str:
+    """Hash of the last audit line, or the genesis link for a new/legacy file."""
+    path = Path(path)
+    if not path.exists():
+        return CHAIN_GENESIS
+    last = ""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                if line.strip():
+                    last = line
+    except OSError as exc:
+        raise SwitchError(f"cannot read {path}: {exc}") from exc
+    if not last:
+        return CHAIN_GENESIS
+    try:
+        entry = json.loads(last)
+    except ValueError as exc:
+        raise SwitchError(f"{path}: invalid JSON in last audit line: {exc}") from exc
+    if not isinstance(entry, dict):
+        raise SwitchError(f"{path}: last audit line must be an object")
+    return entry.get("hash") or CHAIN_GENESIS
+
+
 def _check_manifest_matches_audit(entries: list, states: dict) -> None:
     if entries and entries[-1]["states_after"] != states:
         raise SwitchError(
@@ -243,8 +325,10 @@ def _check_manifest_matches_audit(entries: list, states: dict) -> None:
 def _append_audit(path: Path, entry: dict) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    entry["prev_hash"] = _audit_tail_hash(path)
+    entry["hash"] = audit_hash(entry)
     with open(path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
 
@@ -311,6 +395,10 @@ def _rollback_command(args) -> str:
 def _load_context(args):
     manifest = load_manifest(args.manifest)
     entries = load_audit(args.audit)
+    chain = verify_audit_chain(entries)
+    # Legacy version 0 audits stay readable; a broken chained audit is refused.
+    if not chain["ok"] and not chain["legacy"]:
+        raise SwitchError(f"switch-audit hash chain broken: {chain['error']}")
     validate_audit(entries, [cap["id"] for cap in manifest["capabilities"]])
     _check_manifest_matches_audit(entries, _states(manifest))
     return manifest, entries
@@ -498,6 +586,26 @@ def cmd_gate(args) -> int:
     return 0 if result["status"] == "PASS" else 1
 
 
+def cmd_verify(args) -> int:
+    entries = load_audit(args.audit)
+    chain = verify_audit_chain(entries)
+    print(
+        json.dumps(
+            {
+                "ok": chain["ok"],
+                "audit": str(Path(args.audit).resolve()),
+                "lines": len(entries),
+                "head": chain.get("head"),
+                "legacy": chain["legacy"],
+                "first_break": chain["error"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0 if chain["ok"] else 1
+
+
 def _dispatch(launch: dict, cid: str) -> tuple:
     """Drill-only model of how the stub services act on one control command.
 
@@ -647,6 +755,27 @@ def run_drill() -> dict:
         "PASS",
         "OPEN",
     ]
+    chain = verify_audit_chain(entries)
+    checks["audit_chain_ok"] = chain["ok"] and chain["head"] == entries[-1]["hash"]
+
+    lines = audit_path.read_text(encoding="utf-8").splitlines()
+    tampered = json.loads(lines[1])
+    tampered["gate"] = "PASS" if tampered["gate"] != "PASS" else "OPEN"
+    tampered_path = tmp / "switch-audit-tampered.jsonl"
+    tampered_path.write_text(
+        "\n".join([lines[0], json.dumps(tampered, ensure_ascii=False)] + lines[2:]) + "\n",
+        encoding="utf-8",
+    )
+    tamper = verify_audit_chain(load_audit(tampered_path))
+    checks["audit_tamper_detected"] = not tamper["ok"] and tamper["line"] == 2
+
+    legacy = {key: value for key, value in entries[0].items() if key not in ("hash", "prev_hash")}
+    legacy_path = tmp / "switch-audit-legacy.jsonl"
+    legacy_path.write_text(json.dumps(legacy, ensure_ascii=False) + "\n", encoding="utf-8")
+    old_format = verify_audit_chain(load_audit(legacy_path))
+    checks["audit_legacy_version_reported"] = (
+        not old_format["ok"] and old_format["legacy"] and "version 0" in old_format["error"]
+    )
     result = {
         "ok": all(checks.values()),
         "dir": str(tmp),
@@ -670,7 +799,7 @@ def cmd_selftest(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="G5 old/shadow/new switch controller")
     parser.add_argument("--manifest", default=None, help="capability manifest JSON")
-    parser.add_argument("--audit", default=None, help="append-only switch-audit.jsonl")
+    parser.add_argument("--audit", default=None, help="hash-chained switch-audit.jsonl")
     parser.add_argument("--launch-config", default=None, help="generated launch JSON")
     parser.add_argument("--old-dir", default=DEFAULT_OLD_DIR)
     parser.add_argument("--new-dir", default=DEFAULT_NEW_DIR)
@@ -684,6 +813,7 @@ def build_parser() -> argparse.ArgumentParser:
     kill = sub.add_parser("kill", help="kill switch: every capability back to old")
     kill.add_argument("--dry-run", action="store_true")
     sub.add_parser("gate", help="G5 gate: coverage 100% and shadow diff 0")
+    sub.add_parser("verify", help="verify the audit hash chain line by line")
     sub.add_parser("selftest", help="simulated switch + rollback drill")
     return parser
 
@@ -692,14 +822,18 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "selftest":
         return cmd_selftest(args)
-    if not args.manifest or not args.audit:
-        print("run_switch: --manifest and --audit are required", file=sys.stderr)
+    if not args.audit:
+        print("run_switch: --audit is required", file=sys.stderr)
+        return 2
+    if args.command != "verify" and not args.manifest:
+        print("run_switch: --manifest is required", file=sys.stderr)
         return 2
     handlers = {
         "status": cmd_status,
         "switch": cmd_switch,
         "kill": cmd_kill,
         "gate": cmd_gate,
+        "verify": cmd_verify,
     }
     try:
         return handlers[args.command](args)
