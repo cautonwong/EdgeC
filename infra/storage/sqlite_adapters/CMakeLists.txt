@@ -50,3 +50,9 @@ target_link_libraries(edge_sqlite_adapters PUBLIC
     edge_domain_app_governance
 )
 target_link_libraries(edge_sqlite_adapters PRIVATE SQLite::SQLite3 cjson OpenSSL::Crypto pthread)
+
+# open62541 history backend for the OPC UA server engine. Kept as its own
+# archive so products that link edge_sqlite_adapters do not also pull open62541.
+add_library(edge_opcua_history_sqlite STATIC src/opcua_history_sqlite.c)
+target_include_directories(edge_opcua_history_sqlite PUBLIC include)
+target_link_libraries(edge_opcua_history_sqlite PUBLIC SQLite::SQLite3 PRIVATE open62541::open62541)

@@ -15,11 +15,14 @@
  * `stop` 由同一个线程调用（open62541 服务端不开启多线程保护）。
  * `update_point` 可从任意线程调用，内部用锁保护点位值。
  *
+ * 历史后端：默认是 open62541 内存后端；组合根可传入一个持久化后端
+ * （仓内 SQLite 适配器），引擎只按点位注册，不拥有它。
+ *
  * 明确不做（G3 证据里按 BLOCKED 记录）：
  *   - 现场 PKI：信任列表/站点证书与安全策略决策不在仓库内；本引擎只用调用方
  *     给的证书起一个自签端点，供就地验证（synthetic）。
- *   - 历史存储保留策略：只提供 open62541 内存后端；站点 historian 选型/留存
- *     不在本切片。
+ *   - 站点 historian 选型/留存窗口：仓内 SQLite 后端只是默认实现，现场选型与
+ *     留存窗口不在本切片。
  */
 #ifndef EDGE_OPCUA_SERVER_ENGINE_H
 #define EDGE_OPCUA_SERVER_ENGINE_H
@@ -33,6 +36,9 @@ extern "C" {
 #endif
 
 typedef struct opcua_server_s opcua_server_t;
+
+/** open62541 history plugin ABI; opaque here so this header stays open62541-free. */
+struct UA_HistoryDataBackend;
 
 /** @brief 引擎容量上限：点位数量与点位名字节长度。 */
 #define OPCUA_SERVER_MAX_POINTS 64
@@ -56,7 +62,12 @@ opcua_server_t *opcua_server_init_in(void *storage, size_t storage_size,
 /** @brief 服务端可选项。证书与私钥成对给出（DER 或 PEM），缺一即拒绝。 */
 typedef struct {
     int port;              /* 0 = 内核分配端口，用 opcua_server_port 读回 */
-    bool history;          /* true = 内存历史后端，点位加入即 historizing */
+    bool history;          /* true = 点位加入即 historizing */
+    /**
+     * 可选的持久化历史后端（如 opcua_history_sqlite_backend()）。
+     * NULL = open62541 内存后端；调用方保留所有权，必须活到 stop 之后。
+     */
+    const struct UA_HistoryDataBackend *history_backend;
     const void *certificate; /* 服务端证书字节，可 NULL */
     size_t certificate_size;
     const void *private_key; /* 与服务端证书匹配的私钥字节，可 NULL */

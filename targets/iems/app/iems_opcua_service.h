@@ -6,7 +6,12 @@
  *
  *   enabled        required bool. false = no listener.
  *   port           required 1..65535; 0 = kernel-assigned.
- *   history        optional bool; memory history backend, all points historized.
+ *   history        optional bool; historize all points (memory backend default).
+ *   history_db     optional path, relative to EDGE_CONFIG_DIR; use the in-repo
+ *                  SQLite history backend. A corrupt or unopenable database
+ *                  refuses boot instead of falling back to memory.
+ *   history_max_rows  optional per-point retention cap for SQLite history
+ *                  (default 10000, 0 = unlimited).
  *   write_enable   optional bool; external writes go to the aggregate root,
  *                  default false (read-only server).
  *   certificate    optional path, relative to EDGE_CONFIG_DIR (DER or PEM).
