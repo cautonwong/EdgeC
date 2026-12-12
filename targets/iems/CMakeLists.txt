@@ -33,6 +33,7 @@ add_library(iems_app_lib STATIC
     app/iems_apps_json.c
     app/iems_app_package_store.c
     app/iems_control_points.c
+    app/iems_mcp_session.c
     app/iems_app_runtime.c
     app/iems_app_host_ports.c
     app/iems_pressure_adapter.c
