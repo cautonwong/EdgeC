@@ -279,8 +279,51 @@ const void *iems_lookup_can_by_tag(uint32_t tag_id) {
 /* [ADR-002] 产品的点位标识 → 驱动认识的原生标识。
  * 645 的 DI 已由 dcu_driver_adapter_oad_to_proto 换好；CAN 的 CAN ID 在这里换。
  * 翻译必须在产品侧完成——驱动拿不到点位表，也不该拿到。 */
+
+#define IEMS_RUNTIME_TAG_MAX 256
+static iems_runtime_tag_t s_runtime_tags[IEMS_RUNTIME_TAG_MAX];
+static size_t s_runtime_tag_count;
+
+int iems_driver_adapter_register_runtime_tag(const iems_runtime_tag_t *tag) {
+    if (!tag || tag->tag_id == 0 || tag->quantity == 0 || tag->quantity > 32 ||
+        (tag->fc != 3 && tag->fc != 4)) {
+        return -1;
+    }
+    for (size_t i = 0; i < s_runtime_tag_count; i++) {
+        if (s_runtime_tags[i].tag_id == tag->tag_id) {
+            s_runtime_tags[i] = *tag;
+            s_runtime_tags[i].read_desc = (modbus_read_desc_t){
+                .fc = tag->fc,
+                .signed_value = tag->is_signed,
+                .value_type = tag->is_float ? MODBUS_READ_VALUE_F32 : MODBUS_READ_VALUE_DEFAULT};
+            return 0;
+        }
+    }
+    if (s_runtime_tag_count >= IEMS_RUNTIME_TAG_MAX) return -1;
+    s_runtime_tags[s_runtime_tag_count] = *tag;
+    s_runtime_tags[s_runtime_tag_count].read_desc = (modbus_read_desc_t){
+        .fc = tag->fc,
+        .signed_value = tag->is_signed,
+        .value_type = tag->is_float ? MODBUS_READ_VALUE_F32 : MODBUS_READ_VALUE_DEFAULT};
+    s_runtime_tag_count++;
+    return 0;
+}
+
+const iems_runtime_tag_t *iems_driver_adapter_runtime_tag(uint32_t tag_id) {
+    for (size_t i = 0; i < s_runtime_tag_count; i++) {
+        if (s_runtime_tags[i].tag_id == tag_id) return &s_runtime_tags[i];
+    }
+    return NULL;
+}
+
+void iems_driver_adapter_clear_runtime_tags(void) {
+    s_runtime_tag_count = 0;
+}
+
 uint32_t iems_driver_adapter_native_id(const char *proto, uint32_t tag_id) {
     if (!proto) return tag_id;
+    const iems_runtime_tag_t *runtime = iems_driver_adapter_runtime_tag(tag_id);
+    if (runtime) return MODBUS_NATIVE(runtime->address, runtime->quantity);
     if (strcasecmp(proto, "CAN") == 0) {
         const modbus_map_t *m = (const modbus_map_t *)iems_lookup_can_by_tag(tag_id);
         if (m) return (uint32_t)m->key;
@@ -314,6 +357,8 @@ uint32_t iems_driver_adapter_native_id(const char *proto, uint32_t tag_id) {
  * legacy 驱动仍在驱动内部标定，这里返回 1.0，避免双重相乘。 */
 double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id) {
     if (!proto) return 1.0;
+    const iems_runtime_tag_t *runtime = iems_driver_adapter_runtime_tag(tag_id);
+    if (runtime) return runtime->scale > 0.0 ? runtime->scale : 1.0;
     if (strcasecmp(proto, "CAN") == 0) {
         const modbus_map_t *m = (const modbus_map_t *)iems_lookup_can_by_tag(tag_id);
         if (m && m->scaler > 0.0) return m->scaler;   /* CAN：工程值 = raw × scaler */
@@ -347,6 +392,8 @@ static const modbus_read_desc_t s_read_desc_fc4_signed = {.fc = MODBUS_FC_READ_I
                                                           .signed_value = true};
 
 const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id) {
+    const iems_runtime_tag_t *runtime = iems_driver_adapter_runtime_tag(tag_id);
+    if (runtime) return &runtime->read_desc;
     const modbus_map_t *m = (const modbus_map_t *)iems_lookup_modbus_by_tag(tag_id);
     if (!m) return NULL;
     if (m->read_fc == MODBUS_FC_READ_INPUT_REGS) {

@@ -198,6 +198,10 @@ int iems_app_start(iems_app_t *app) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS OPC UA: server start failed; boot aborted");
         return -1;
     }
+    if (iems_vendor_control_start(app->vendor) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS vendor control: template polling start failed");
+        return -1;
+    }
 
     uv_timer_init(app->loop, &app->timer_observe);
     app->timer_observe.data = app;
@@ -275,6 +279,8 @@ void iems_app_destroy(iems_app_t *app) {
     iems_ui_channel_close(&app->ui);
     iems_opcua_service_destroy(app->opcua);
     app->opcua = NULL;
+    iems_vendor_control_destroy(app->vendor);
+    app->vendor = NULL;
     iems_north_listener_close(&app->north_listener);
     iems_north_iec104_close(&app->north_iec104);
     rest_uds_server_stop(app->ctl_server);

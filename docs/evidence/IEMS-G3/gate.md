@@ -23,7 +23,8 @@ some sub-items proven, named gaps remain; `Missing` = no implementation;
 |---|---|---|---|
 | 1 | 24-vendor semantic adapters (model/alias registry) | Implemented (synthetic) | `targets/iems/app/vendor/iems_vendor_semantics.c:723` (32 registry entries), `tests/test_iems_vendor_semantics.c` (32 cases) |
 | 1 | Per-vendor real/recorded read-write trace + disconnect | Partial (synthetic) | 24/24 adapters captured as `v3-recorded/simulator` in iems_v3 branch `fix/vendor-traces-2026-12-12` @ `229ce15` (`x64/acceptance/traces/vendor-sim-2026-12-12/`): 20 with write frames, 3 read-only, 1 write path blocked by adapter defect. Simulator provenance only, not Verified. Real-device traces and disconnect remain BLOCKED (route §5). |
-| 1 | Adapter-library parity vs the 24 v3 traces | Partial (synthetic) | 24/24 replayed in iems_v3 `fix/vendor-parity-2026-12-12` @ `ebac2e1`: 10 PASS / 14 ISSUES / 0 BLOCKED. 12 ISSUES are v3 float-write truncation (v3 writes 120.0 for 120.5; EdgeC writes exact), 13-vendor UA get_mode gap (v3 info=3; EdgeC real value), coepo/kelong v3 tag nodes absent, inovance get_onoff mapping (v3 raw 1.0 vs EdgeC STANDBY=2). Scope: adapter-library replay (ctypes), not product-level; `iems_vendor_registry_lookup` has no production caller yet. |
+| 1 | Adapter-library parity vs the 24 v3 traces | Partial (synthetic) | 24/24 replayed in iems_v3 `fix/vendor-parity-2026-12-12` @ `ebac2e1`: 10 PASS / 14 ISSUES / 0 BLOCKED. 12 ISSUES are v3 float-write truncation (v3 writes 120.0 for 120.5; EdgeC writes exact), 13-vendor UA get_mode gap (v3 info=3; EdgeC real value), coepo/kelong v3 tag nodes absent, inovance get_onoff mapping (v3 raw 1.0 vs EdgeC STANDBY=2). Scope: adapter-library replay (ctypes); the product-level control path is recorded in the next row. |
+| 1 | Product-level replay of the 24 v3 traces | Tested (simulator) | 24/24 traces replayed through the real `iems` binary on 2026-12-12 (`acceptance/vendor_product/replay_vendor_product.py`): `vendor_cfg.json` binds device `VEND` to the trace adapter via `iems_vendor_registry_lookup` (unknown vendor aborts boot); the template `read_reg`/`write_reg` + `adapter[]` function aliases become runtime tags; OPC UA expert methods `ua_set_function`/`ua_get_function` (ns=2 `Vendor`, same names/args/JSON output as v3, node namespace differs from v3 ns=1) dispatch the adapter; writes pass the `iems_node_write_tag` shadow/old + `write_enable` gate and the execution port to a Modbus/TCP simulator. Result: **9 PASS / 15 ISSUES / 0 BLOCKED**. ISSUES are v3-side adapter quirks already seen in the library run: 11 float setpoint truncations (v3 truncates, EdgeC writes exact), 13 `get_mode` info=3 gaps, 3 vendors whose empty `set_connect`/`set_mode` return 0 in v3 but fail closed in EdgeC (livotek_hybrid, sinexcel, inovance), and 1 v3 wraparound of an out-of-range on/off value (feilton; EdgeC driver rejects it). Product tests `tests/test_iems_vendor_product.c` 6/6 (feilton, xiankong, forward alias, shadow deny, write gate closed, unknown vendor). Logs `/home/power/worktrees/logs/iems-vendor-product/replay-2026-12-12/`. Provenance `edgec-product/simulator`, not Verified. |
 | 2 | IEC104 multi-client (isolated APCI sessions) | Implemented | `infra/iec104_transport/include/iec104_transport.h` (4 sessions), `targets/iems/app/iems_north_transport.c:51`, `tests/test_iems_iec104_north.c::test_two_clients_independent_apci` |
 | 2 | IEC104 time sync / CP56Time2a | Implemented | `infra/drivers/io_drivers/src/driver_iec104.c:436-459`, `tests/test_iems_iec104_north.c::test_clock_sync_confirms_current_time` |
 | 2 | IEC104 STOPDT (ACT→CON, pause spontaneous, STARTDT resume) | Implemented | `driver_iec104.c:164-168,657`, `tests/test_driver_iec104.c::test_stopdt_acknowledged_and_pauses_spontaneous`, new TCP case `test_tcp_loopback_stopdt_pauses_spontaneous` |
@@ -64,11 +65,26 @@ See `docs/evidence/IEMS-G3/verify.log` for the exact captured output.
 | `test_driver_dlt645` (3 cases), `test_dlt645_codec` (13 cases) | DLT645 codec/frames/bad checksum | PASS |
 | `test_opcua_server_e2e` (5 cases) | real open62541 server + UA_Client: dynamic port, ns=2 read, update, write accept/reject; UA_Client history read from the memory backend; SQLite history survives engine+store restart and applies per-point retention; corrupt/unopenable history DB fails open; self-signed Basic256Sha256 SignAndEncrypt endpoint starts and serves a secured client | PASS |
 | `test_iems_opcua_wiring` (4 cases) | product assembly path: `opcua_cfg.json` gates the server, port 0 is kernel-assigned, latest values are readable over ns=2, writes are rejected by the product gate and by aggregate-root route resolution; missing config disables the server; a configured corrupt `history_db` aborts boot (fail-closed) | PASS |
+| `test_iems_vendor_product` (6 cases) | product-level vendor set/get through the OPC UA expert methods: feilton and xiankong dispatch, template `adapter[]` alias (absolute), shadow/old denies set before adapter execution while get stays readable, `write_enable=false` denies set, unknown vendor aborts boot | PASS (6/6) |
 | `test_driver_can` (4 cases) | CAN codec roundtrip, wrong-ID ignore, short frame, write reject | PASS |
 | Static guards | component boundary, caller-allocated storage, component metadata, protocol-ID isolation, resource discipline, public-UV boundary | PASS |
 | `check_single_responsibility.py` | pre-existing violation when this slice ran (`iems_config_loader.c` 1510 > 1500); fixed by the integration SRP extraction `fa9a6c8e` (loader 1462 lines), current guard rc 0 | PASS (fixed) |
 | `check_component_budgets.py` | `edge_io` not flagged; guard cannot finish without a full build (7 unrelated archives absent in a focused build) | NOT RUN (full build only) |
 | `check_architecture_graph.py` | launched but did not finish in 43 min in this loaded container; killed | NOT RUN |
+
+### Vendor product-path run (2026-12-12)
+
+Worktree `/home/power/worktrees/iems-vendor-product` (branch `fix/vendor-product-path`,
+base `20f3f5a3`), build `/tmp/edgec-build/iems-vendor-product` (Debug, Ninja,
+`-DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF`). The replay harness stages each
+v3 trace directory as a product config, starts `products/iems/bin/iems` against a
+Python Modbus/TCP simulator, and drives the schedule through
+`acceptance/bin/opcua_method_probe` (anonymous UA client, ns=2 `Vendor`
+methods). Set/get outputs, southbound write frames, polled read registers and
+the simulator's final registers are compared with the trace. Logs:
+`/home/power/worktrees/logs/iems-vendor-product/replay-2026-12-12/` (24
+per-vendor JSON reports + `summary.json`). Result 9 PASS / 15 ISSUES / 0
+BLOCKED; simulator provenance only, not Verified.
 
 ### Bug found and fixed by the new CAN test
 

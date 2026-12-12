@@ -310,6 +310,8 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
  * 组合根才打开（W2-03）。 */
 int iems_node_set_write_enable(iems_node_t *node, bool enable);
 bool iems_node_write_enabled(const iems_node_t *node);
+/* Shadow/old capability state: control writes are denied. */
+bool iems_node_shadow_mode(const iems_node_t *node);
 
 /* W2-03: the one resolved route for the mandatory safety stop. Injected by the
  * composition root from poll_tasks/inventory; without it emergency_trip

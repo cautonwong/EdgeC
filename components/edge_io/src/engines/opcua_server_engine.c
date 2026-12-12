@@ -34,6 +34,15 @@ typedef struct {
     char name[OPCUA_SERVER_NAME_MAX];
 } opcua_point_t;
 
+#define OPCUA_SERVER_MAX_METHODS 4
+typedef struct {
+    char name[OPCUA_SERVER_NAME_MAX];
+    size_t input_count;
+    opcua_server_method_fn fn;
+    void *ctx;
+    bool used;
+} opcua_method_t;
+
 struct opcua_server_s {
     UA_Server *server;
     UA_UInt16 ns; /* 注册得到的 ns=2 命名空间下标，不假设固定值 */
@@ -43,6 +52,9 @@ struct opcua_server_s {
     opcua_server_io_port_t io;
     pthread_mutex_t lock; /* 保护 points[]：read/write 回调与 update_point 并发 */
     opcua_point_t points[OPCUA_SERVER_MAX_POINTS];
+    UA_NodeId method_parent;
+    bool method_parent_used;
+    opcua_method_t methods[OPCUA_SERVER_MAX_METHODS];
 #ifdef UA_ENABLE_HISTORIZING
     bool history; /* 历史后端已启用；点位加入时注册 */
     bool history_external; /* 后端由调用方提供（持久化），引擎不释放 */
@@ -398,8 +410,129 @@ int opcua_server_add_point(opcua_server_t *s, const char *name, uint32_t point_i
     return 0;
 }
 
-int opcua_server_update_point(opcua_server_t *s, uint32_t point_id, double value) {
-    if (!s || !s->started) return -1;
+#ifdef UA_ENABLE_METHODCALLS
+static UA_StatusCode _method_trampoline(UA_Server *server, const UA_NodeId *session_id,
+                                        void *session_context, const UA_NodeId *method_id,
+                                        void *method_context, const UA_NodeId *object_id,
+                                        void *object_context, size_t input_size,
+                                        const UA_Variant *input, size_t output_size,
+                                        UA_Variant *output) {
+    (void)server;
+    (void)session_id;
+    (void)session_context;
+    (void)method_id;
+    (void)object_id;
+    (void)object_context;
+    opcua_method_t *m = (opcua_method_t *)method_context;
+    if (!m || !m->used || !output || output_size < 1 || input_size != m->input_count) {
+        return UA_STATUSCODE_BADINTERNALERROR;
+    }
+    if (input_size > 4) return UA_STATUSCODE_BADINTERNALERROR;
+    char argbuf[4][96];
+    const char *args[4] = {0};
+    for (size_t i = 0; i < input_size; i++) {
+        if (!input || !UA_Variant_hasScalarType(&input[i], &UA_TYPES[UA_TYPES_STRING])) {
+            return UA_STATUSCODE_BADTYPEMISMATCH;
+        }
+        const UA_String *s = (const UA_String *)input[i].data;
+        if (!s || s->length >= sizeof(argbuf[i])) return UA_STATUSCODE_BADINVALIDARGUMENT;
+        memcpy(argbuf[i], s->data, s->length);
+        argbuf[i][s->length] = '\0';
+        args[i] = argbuf[i];
+    }
+    char outbuf[512];
+    outbuf[0] = '\0';
+    if (m->fn(m->ctx, args, input_size, outbuf, sizeof(outbuf)) != 0) {
+        return UA_STATUSCODE_BADINTERNALERROR;
+    }
+    UA_String out = UA_STRING(outbuf);
+    UA_Variant_setScalarCopy(&output[0], &out, &UA_TYPES[UA_TYPES_STRING]);
+    return UA_STATUSCODE_GOOD;
+}
+
+static int _ensure_method_parent(opcua_server_t *s) {
+    if (s->method_parent_used) return 0;
+    UA_ObjectAttributes attr = UA_ObjectAttributes_default;
+    attr.displayName = UA_LOCALIZEDTEXT("en-US", "Vendor");
+    UA_StatusCode st = UA_Server_addObjectNode(
+        s->server, UA_NODEID_STRING(s->ns, "Vendor"),
+        UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER),
+        UA_NODEID_NUMERIC(0, UA_NS0ID_ORGANIZES), UA_QUALIFIEDNAME(s->ns, "Vendor"),
+        UA_NODEID_NUMERIC(0, UA_NS0ID_FOLDERTYPE), attr, NULL, &s->method_parent);
+    if (st != UA_STATUSCODE_GOOD) return -1;
+    s->method_parent_used = true;
+    return 0;
+}
+#endif
+
+int opcua_server_add_method(opcua_server_t *s, const char *name, size_t input_count,
+                            opcua_server_method_fn fn, void *ctx) {
+    if (!s || !s->started || !name || !name[0] || strlen(name) >= OPCUA_SERVER_NAME_MAX ||
+        !fn || input_count > 4) {
+        return -1;
+    }
+#ifdef UA_ENABLE_METHODCALLS
+    opcua_method_t *m = NULL;
+    pthread_mutex_lock(&s->lock);
+    for (size_t i = 0; i < OPCUA_SERVER_MAX_METHODS; i++) {
+        if (s->methods[i].used && strcmp(s->methods[i].name, name) == 0) {
+            pthread_mutex_unlock(&s->lock);
+            return -1;
+        }
+    }
+    for (size_t i = 0; i < OPCUA_SERVER_MAX_METHODS; i++) {
+        if (!s->methods[i].used) {
+            m = &s->methods[i];
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s->lock);
+    if (!m || _ensure_method_parent(s) != 0) return -1;
+    snprintf(m->name, sizeof(m->name), "%s", name);
+    m->input_count = input_count;
+    m->fn = fn;
+    m->ctx = ctx;
+
+    static const char *const arg_names[] = {"device", "function", "value", "arg4"};
+    UA_Argument in_args[4];
+    for (size_t i = 0; i < input_count; i++) {
+        UA_Argument_init(&in_args[i]);
+        in_args[i].name = UA_STRING((char *)arg_names[i]);
+        in_args[i].dataType = UA_TYPES[UA_TYPES_STRING].typeId;
+        in_args[i].valueRank = UA_VALUERANK_SCALAR;
+        in_args[i].description = UA_LOCALIZEDTEXT("en-US", (char *)arg_names[i]);
+    }
+    UA_Argument out_arg;
+    UA_Argument_init(&out_arg);
+    out_arg.name = UA_STRING("result");
+    out_arg.dataType = UA_TYPES[UA_TYPES_STRING].typeId;
+    out_arg.valueRank = UA_VALUERANK_SCALAR;
+    out_arg.description = UA_LOCALIZEDTEXT("en-US", "result");
+
+    UA_MethodAttributes attr = UA_MethodAttributes_default;
+    attr.displayName = UA_LOCALIZEDTEXT("en-US", m->name);
+    attr.executable = true;
+    attr.userExecutable = true;
+    UA_NodeId out_id;
+    UA_StatusCode st = UA_Server_addMethodNode(
+        s->server, UA_NODEID_STRING(s->ns, m->name), s->method_parent,
+        UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT), UA_QUALIFIEDNAME(s->ns, m->name), attr,
+        _method_trampoline, input_count, input_count ? in_args : NULL, 1, &out_arg, m, &out_id);
+    if (st != UA_STATUSCODE_GOOD) {
+        m->fn = NULL;
+        m->ctx = NULL;
+        return -1;
+    }
+    m->used = true;
+    UA_NodeId_clear(&out_id);
+    return 0;
+#else
+    (void)ctx;
+    return -1;
+#endif
+}
+
+int opcua_server_update_point(opcua_server_t *s, uint32_t point_id, double value) {    if (!s || !s->started) return -1;
     pthread_mutex_lock(&s->lock);
     opcua_point_t *p = _find_point(s, point_id);
     if (p) p->value = value;
@@ -425,6 +558,11 @@ void opcua_server_stop(opcua_server_t *s) {
     if (!s || !s->server) return;
     if (s->startup_done) UA_Server_run_shutdown(s->server);
     UA_Server_delete(s->server);
+    if (s->method_parent_used) {
+        UA_NodeId_clear(&s->method_parent);
+        s->method_parent_used = false;
+    }
+    memset(s->methods, 0, sizeof(s->methods));
 #ifdef UA_ENABLE_HISTORIZING
     /* gathering 的 deleteMembers 不释放每点位后端；副本由引擎自己收。
      * 调用方给的持久化后端不归引擎所有。 */

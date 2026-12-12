@@ -19,6 +19,7 @@
 #include "iems_app_runtime.h"
 #include "iems_alarm_evaluator.h"
 #include "iems_capability_launch.h"
+#include "iems_config_loader.h"
 #include "iems_control_loop.h"
 #include "iems_execution_adapter.h"
 #include "iems_health_monitor.h"
@@ -34,6 +35,7 @@
 #include "iems_southbound_adapter.h"
 #include "iems_strategy_host.h"
 #include "iems_ui_channel.h"
+#include "iems_vendor_control.h"
 #include "north_driver_adapter.h"
 #include "north_source_datahub_adapter.h"
 #include "northbound_mgr.h"
@@ -86,6 +88,9 @@ struct iems_app_s {
     /* G2: startup old/shadow/new per capability (missing file = all old). */
     iems_capability_launch_t capability_launch;
     iems_capability_coverage_t capability_coverage;
+    /* P6-04b model kept for the vendor binding (device no/template/route). */
+    iems_config_model_t config_model;
+    iems_vendor_control_t *vendor;
     iems_control_loop_ctx_t control_loop;
     iems_bess_storage_t bess_storage;
     iems_bess_t* bess;
