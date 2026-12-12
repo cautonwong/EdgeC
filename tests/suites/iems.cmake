@@ -29,7 +29,11 @@ target_compile_definitions(test_sdk_real_host_conformance PRIVATE
 add_edge_test(test_iems_app_host_ports test_iems_app_host_ports.c
               ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
 target_include_directories(test_iems_app_host_ports PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
-target_link_libraries(test_iems_app_host_ports PRIVATE cjson)
+target_link_libraries(test_iems_app_host_ports PRIVATE cjson edge_sqlite_adapters)
+
+# Design 06 app point history: separate DB, batch append, retention/quota, 1m rollup.
+add_edge_test(test_app_point_history test_app_point_history.c)
+target_link_libraries(test_app_point_history PRIVATE edge_sqlite_adapters)
 
 add_edge_test(test_app_host_process test_app_host_process.c)
 target_link_libraries(test_app_host_process PRIVATE edge_app_host)

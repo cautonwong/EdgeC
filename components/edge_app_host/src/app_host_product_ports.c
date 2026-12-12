@@ -20,6 +20,41 @@ static int fail(char *reason, size_t cap, const char *code) {
     return -1;
 }
 
+static int64_t wall_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+}
+
+/* Host sample quality order differs from the history/domain order. */
+static uint8_t history_quality(uint8_t quality) {
+    if (quality == APP_HOST_QUALITY_BAD) return 2;
+    return quality == APP_HOST_QUALITY_UNCERTAIN ? 1 : 0;
+}
+
+/* Queue the published sample for a latest+history point; never runs SQL. */
+static void write_history(app_host_product_ctx_t *ctx, uint32_t slot,
+                          const app_host_sample_t *sample, const char *name) {
+    const app_host_point_history_port_t *history = &ctx->product->history;
+    if (!history->append) return;
+    uint16_t contract_version = 0;
+    uint8_t retention = 0;
+    if (!app_grant_cache_point_meta(ctx->grants, slot, &contract_version, &retention) ||
+        retention != APP_POINT_LATEST_HISTORY) {
+        return;
+    }
+    char version[8];
+    snprintf(version, sizeof(version), "%u", (unsigned)contract_version);
+    double value = sample->kind == APP_HOST_VALUE_INTEGER
+                       ? (double)sample->integer
+                       : (sample->kind == APP_HOST_VALUE_BOOLEAN ? (sample->boolean ? 1.0 : 0.0)
+                                                                 : sample->number);
+    int64_t source_ts = sample->source_ts ? (int64_t)sample->source_ts : wall_ms();
+    /* History is best effort: the live publish already succeeded. */
+    (void)history->append(history->ctx, ctx->app_id, name, version, source_ts,
+                          ++ctx->publish_seq, value, history_quality(sample->quality));
+}
+
 static const app_host_tag_t *product_tag_by_id(const app_host_product_ports_t *product,
                                                uint32_t id) {
     if (!product || !product->tags) return NULL;
@@ -291,7 +326,9 @@ static int host_publish(void *ctx_v, uint32_t handle, const app_host_sample_t *s
                     reason_size) != 0) {
         return -1;
     }
-    return product->publish(product->ctx, handle, sample, reason, reason_size);
+    int rc = product->publish(product->ctx, handle, sample, reason, reason_size);
+    if (rc == 0) write_history(ctx, slot, sample, name);
+    return rc;
 }
 
 static int host_setting_get(void *ctx_v, const char *key, char *out, size_t cap, char *reason,

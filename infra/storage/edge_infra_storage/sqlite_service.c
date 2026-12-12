@@ -1285,6 +1285,9 @@ int sqlite_svc_exec(sqlite_svc_t *svc, const char *sql, sqlite_exec_cb cb, void 
 void *sqlite_svc_get_db_handle(sqlite_svc_t *svc) {
     return svc ? svc->db : NULL;
 }
+const char *sqlite_svc_db_path(const sqlite_svc_t *svc) {
+    return svc ? svc->config.db_path : NULL;
+}
 void sqlite_svc_set_crash_before_commit(sqlite_svc_t *svc, bool enabled) {
     if (svc) svc->crash_before_commit = enabled;
 }
