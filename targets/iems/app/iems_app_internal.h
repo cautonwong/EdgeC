@@ -18,6 +18,7 @@
 #include "iems_app_observe.h"
 #include "iems_app_runtime.h"
 #include "iems_alarm_evaluator.h"
+#include "iems_alarm_management.h"
 #include "iems_capability_launch.h"
 #include "iems_control_loop.h"
 #include "iems_execution_adapter.h"
@@ -97,6 +98,7 @@ struct iems_app_s {
     bool started;
     bool alarm_loaded;
     iems_alarm_evaluator_t alarm_evaluator;
+    iems_alarm_store_t *alarm_store; /**< persistent ack/silence rows; NULL disables the surface */
     bool alarm_evaluator_ready;
     bool alarm_timer_initialized;
     uv_timer_t timer_alarm;

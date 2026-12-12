@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <uv.h>
@@ -25,6 +26,7 @@
 #include "edge_params_sqlite_adapter.h"
 #include "edge_service.h"
 #include "edge_slave_plane.h"
+#include "edge_time_trust.h"
 #include "edgeos/edge_app_mgr.h"
 #include "iems_alarm_catalog.h"
 #include "iems_app_internal.h"
@@ -96,6 +98,59 @@ static void _on_alarm_timer(uv_timer_t* timer) {
     if (!app || !app->alarm_evaluator_ready) return;
     (void)iems_alarm_evaluator_step(&app->alarm_evaluator, &app->latest_value,
                                     uv_hrtime() / 1000000ULL);
+}
+
+/* The proposal does not name the severity->level mapping; the mapping below is
+ * recorded as an ISSUE in docs/evidence/IEMS-G4/alarm-management.md. */
+static const char* _alarm_level_from_severity(const char* severity) {
+    if (!severity || !severity[0]) return "info";
+    if (strcasecmp(severity, "critical") == 0 || strcmp(severity, "严重") == 0) return "critical";
+    if (strcasecmp(severity, "major") == 0 || strcmp(severity, "重要") == 0) return "major";
+    if (strcasecmp(severity, "minor") == 0 || strcmp(severity, "一般") == 0) return "minor";
+    if (strcasecmp(severity, "warning") == 0 || strcmp(severity, "警告") == 0) return "warning";
+    return "info"; /* 提示/Info and unknown severities */
+}
+
+static void _alarm_source_for(const iems_alarm_def_t* def, uint32_t tag_id, char* out,
+                              size_t cap) {
+    if (def && def->entity && def->entity[0]) {
+        snprintf(out, cap, "%s", def->entity);
+    } else {
+        snprintf(out, cap, "%u", tag_id);
+    }
+}
+
+static void _on_alarm_raised(void* ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
+                             uint64_t now_ms) {
+    (void)now_ms; /* the management surface timestamps with the wall clock */
+    iems_app_t* app = (iems_app_t*)ctx;
+    if (!app || !app->alarm_store) return;
+    const iems_alarm_registry_t* reg = iems_alarm_catalog_get();
+    const iems_alarm_def_t* def =
+        reg ? iems_alarm_registry_find_by_code(reg, code, reason_code) : NULL;
+    char source[IEMS_ALARM_MGMT_SOURCE_MAX];
+    _alarm_source_for(def, tag_id, source, sizeof(source));
+    int rc = iems_alarm_store_raise(app->alarm_store, source, code,
+                                    _alarm_level_from_severity(def ? def->severity : NULL),
+                                    def && def->name ? def->name : "",
+                                    (int64_t)edge_time_now_wall_ms());
+    if (rc != IEMS_ALARM_STORE_OK) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS alarm store: raise for code %u rejected (%d)", code, rc);
+    }
+}
+
+static void _on_alarm_recovered(void* ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
+                                uint64_t now_ms) {
+    (void)now_ms;
+    iems_app_t* app = (iems_app_t*)ctx;
+    if (!app || !app->alarm_store) return;
+    const iems_alarm_registry_t* reg = iems_alarm_catalog_get();
+    const iems_alarm_def_t* def =
+        reg ? iems_alarm_registry_find_by_code(reg, code, reason_code) : NULL;
+    char source[IEMS_ALARM_MGMT_SOURCE_MAX];
+    _alarm_source_for(def, tag_id, source, sizeof(source));
+    (void)iems_alarm_store_recover(app->alarm_store, source, code,
+                                   (int64_t)edge_time_now_wall_ms());
 }
 
 static int _reconcile_app_running(void* ctx, const char* app_id) {
@@ -347,6 +402,14 @@ static void _start_alarm_evaluator(iems_app_t* app) {
         return;
     }
     app->alarm_evaluator_ready = true;
+    if (app->alarm_store) {
+        iems_alarm_evaluator_observer_t observer = {
+            .raised = _on_alarm_raised,
+            .recovered = _on_alarm_recovered,
+            .ctx = app,
+        };
+        iems_alarm_evaluator_set_observer(&app->alarm_evaluator, &observer);
+    }
     LOG_INFO(LOG_CAT_CORE, "IEMS alarm evaluator: %zu rule(s) wired", wired);
     uv_timer_init(app->loop, &app->timer_alarm);
     app->timer_alarm.data = app;
@@ -576,6 +639,30 @@ static int _apply_site_policy(iems_app_t* app) {
     return 0;
 }
 
+/* The alarm management store is a dedicated SQLite file beside the product
+ * database, so alarm acks never contend with the measurement/control schema. */
+static void _iems_alarm_db_path(const char* db_path, char* out, size_t cap) {
+    const char* slash = db_path ? strrchr(db_path, '/') : NULL;
+    if (!slash) {
+        snprintf(out, cap, "iems-alarm.db");
+        return;
+    }
+    snprintf(out, cap, "%.*siems-alarm.db", (int)(slash - db_path + 1), db_path);
+}
+
+/* A failed alarm store only disables the management surface; alarms keep
+ * running in memory, matching the tolerant main-database path. */
+static void _open_alarm_store(iems_app_t* app) {
+    char alarm_db[512];
+    _iems_alarm_db_path(app->db_path, alarm_db, sizeof(alarm_db));
+    char err[160];
+    if (iems_alarm_store_open(alarm_db, &app->alarm_store, err, sizeof(err)) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS alarm management store unavailable: %s", err);
+        return;
+    }
+    LOG_INFO(LOG_CAT_CORE, "IEMS alarm management store: %s", alarm_db);
+}
+
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     (void)edge_crypto_openssl_register();
     if (!loop) return NULL;
@@ -648,12 +735,12 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     edge_api_init(app->orch);
 
     _setup_buses(app);
-
     // =========================================================================
     // Phase 4: 本地持久化与流计算引擎 (SQLite & StreamEngine)
     // =========================================================================
     const char* db_file = (cfg && cfg->db_path) ? cfg->db_path : "iems.db";
     app->db_path = strdup(db_file);
+    _open_alarm_store(app);
     sqlite_config_t db_conf = {.db_path = app->db_path, .strategy = STRATEGY_LITE};
     app->db_service = sqlite_svc_create(loop, &db_conf);
     if (app->db_service) {
@@ -712,6 +799,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     iems_control_port_init(&app->control, &app->control_ctx, app->app_mgr, app->stream_eng,
                            app->db_service, iems_node_get_point_store(app->node));
     /* REST 下行写策略由组合根在这里注入；适配器只问端口。 */
+    app->control_ctx.alarm_store = app->alarm_store;
     app->control_ctx.shadow_mode = app->exec_config.shadow_mode;
     app->control_ctx.rest_raw_io_enabled = cfg && cfg->rest_raw_io_enabled;
     service_set_control_port(app->svc, &app->control);

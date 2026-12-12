@@ -220,6 +220,9 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 	if path == "/api/v1/control" || path == "/api/v1/apps" {
 		return true
 	}
+	if strings.HasPrefix(path, "/api/v1/alarms/") {
+		return canonicalAlarmAction(path)
+	}
 	if strings.HasPrefix(path, "/api/v1/apps/") {
 		parts := strings.Split(strings.TrimPrefix(path, "/api/v1/apps/"), "/")
 		if len(parts) == 2 && (parts[1] == "start" || parts[1] == "stop" ||
@@ -441,6 +444,16 @@ func (w *webd) dispatchAuthenticated(rw http.ResponseWriter, r *http.Request, s 
 		w.proxyPoints(rw, r)
 	case r.Method == http.MethodGet && path == "/api/v1/devices":
 		w.proxyDevices(rw, r)
+	case r.Method == http.MethodGet && path == "/api/v1/alarms":
+		w.proxyAlarms(rw, r)
+	case r.Method == http.MethodGet && path == "/api/v1/alarms/archive":
+		w.proxyAlarms(rw, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/v1/alarms/"):
+		if !canonicalAlarmAction(path) {
+			writeError(rw, r, http.StatusNotFound, "NOT_FOUND", "route not found")
+			return
+		}
+		w.proxyAlarms(rw, r)
 	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && path == "/api/v1/apps":
 		w.proxyApps(rw, r)
 	case r.Method == http.MethodPost && path == "/api/v1/control":
@@ -480,6 +493,29 @@ func canonicalAppPath(method, path string) bool {
 		return len(segments) == 3 && segments[1] == "secrets" && segments[2] != ""
 	case http.MethodDelete:
 		return len(segments) == 2 && segments[1] == "grants"
+	}
+	return false
+}
+
+// canonicalAlarmAction admits only POST /api/v1/alarms/{numeric-id}/{verb}
+// from the proposed alarm-management contract.
+func canonicalAlarmAction(path string) bool {
+	rest := strings.TrimPrefix(path, "/api/v1/alarms/")
+	if rest == path || rest == "" {
+		return false
+	}
+	segments := strings.Split(rest, "/")
+	if len(segments) != 2 || segments[0] == "" {
+		return false
+	}
+	for _, c := range segments[0] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	switch segments[1] {
+	case "ack", "silence", "unsilence":
+		return true
 	}
 	return false
 }

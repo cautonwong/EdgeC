@@ -126,6 +126,21 @@ func (w *webd) proxyDevices(wr http.ResponseWriter, r *http.Request) {
 	w.proxy(wr, r, "/api/v1/devices", nil)
 }
 
+// proxyAlarms forwards the alarm management contract unchanged; the C product
+// owns the state machine, so the proxy only carries the path, query and body.
+func (w *webd) proxyAlarms(wr http.ResponseWriter, r *http.Request) {
+	body, err := readBody(r)
+	if err != nil {
+		writeBodyError(wr, r, err)
+		return
+	}
+	target := r.URL.Path
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	w.proxy(wr, r, target, body)
+}
+
 func (w *webd) proxyApps(wr http.ResponseWriter, r *http.Request) {
 	body, err := readBody(r)
 	if err != nil {

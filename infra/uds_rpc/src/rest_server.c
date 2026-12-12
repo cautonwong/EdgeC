@@ -101,6 +101,118 @@ static char *handle_points_latest(service_t *svc, const char *query) {
     return json ? json : strdup("{\"status\":\"error\",\"reason\":\"point_store_unavailable\"}");
 }
 
+/* --- Alarm management surface (IEMS-G4 gate §4 item 4 proposal; the proposal
+ * is implemented as written, operator ratification is still pending). --- */
+
+static char *_alarm_error(int status_code, const char *code, const char *message, int *status) {
+    if (status) *status = status_code;
+    cJSON *out = cJSON_CreateObject();
+    if (!out) return strdup("{\"status\":\"error\",\"code\":\"INTERNAL_ERROR\"}");
+    cJSON_AddStringToObject(out, "status", "error");
+    cJSON_AddStringToObject(out, "code", code);
+    cJSON_AddStringToObject(out, "reason", message);
+    char *json = cJSON_PrintUnformatted(out);
+    cJSON_Delete(out);
+    return json ? json : strdup("{\"status\":\"error\",\"code\":\"INTERNAL_ERROR\"}");
+}
+
+static bool _alarm_parse_limit(const char *path, uint32_t *limit) {
+    *limit = 50;
+    const char *query = strchr(path, '?');
+    if (!query) return true;
+    const char *p = query + 1;
+    while (*p) {
+        const char *amp = strchr(p, '&');
+        size_t len = amp ? (size_t)(amp - p) : strlen(p);
+        if (len >= 6 && strncmp(p, "limit=", 6) == 0) {
+            char *end = NULL;
+            unsigned long value = strtoul(p + 6, &end, 10);
+            if (end != p + len || value == 0 || value > 1000) return false;
+            *limit = (uint32_t)value;
+            return true;
+        }
+        if (!amp) break;
+        p = amp + 1;
+    }
+    return true;
+}
+
+static char *handle_alarms_get(service_t *svc, const char *path, int archived, int *status) {
+    const rest_control_port_t *port = rest_port(svc);
+    if (!port || !port->alarms_json) {
+        return _alarm_error(503, "ALARM_STORE_UNAVAILABLE", "alarm store unavailable", status);
+    }
+    uint32_t limit = 0;
+    if (!_alarm_parse_limit(path, &limit)) {
+        return _alarm_error(400, "INVALID_LIMIT", "limit must be 1..1000", status);
+    }
+    int inner = 200;
+    char *json = port->alarms_json(port->ctx, archived, limit, &inner);
+    if (status) *status = inner;
+    return json ? json : _alarm_error(500, "INTERNAL_ERROR", "alarm query failed", status);
+}
+
+static char *_alarm_silence_call(const rest_control_port_t *port, const char *id,
+                                 const char *body, int *inner) {
+    cJSON *root = cJSON_Parse(body && body[0] ? body : "{}");
+    cJSON *item = root ? cJSON_GetObjectItemCaseSensitive(root, "durationMinutes") : NULL;
+    double minutes = cJSON_IsNumber(item) ? item->valuedouble : 0;
+    bool valid = cJSON_IsNumber(item) && minutes >= 1.0 &&
+                 minutes <= (double)(INT64_MAX / 60000);
+    int64_t duration = valid ? (int64_t)minutes : 0;
+    if (valid && (double)duration != minutes) valid = false;
+    cJSON_Delete(root);
+    if (!valid) {
+        *inner = 400;
+        return strdup("{\"status\":\"error\",\"code\":\"INVALID_DURATION\","
+                      "\"reason\":\"durationMinutes must be a positive integer\"}");
+    }
+    return port->alarm_silence(port->ctx, id, duration, inner);
+}
+
+static char *handle_alarm_action(service_t *svc, const char *path, const char *body, int *status) {
+    const rest_control_port_t *port = rest_port(svc);
+    static const char prefix[] = "/api/v1/alarms/";
+    const char *rest = path + sizeof(prefix) - 1;
+    const char *slash = strchr(rest, '/');
+    if (!slash || slash == rest || (size_t)(slash - rest) >= 24) {
+        return _alarm_error(404, "NOT_FOUND", "unknown alarm id", status);
+    }
+    char id[24];
+    size_t id_len = (size_t)(slash - rest);
+    for (size_t i = 0; i < id_len; i++) {
+        if (!isdigit((unsigned char)rest[i])) {
+            return _alarm_error(404, "NOT_FOUND", "unknown alarm id", status);
+        }
+    }
+    memcpy(id, rest, id_len);
+    id[id_len] = '\0';
+    const char *action = slash + 1;
+    size_t action_len = strcspn(action, "?");
+    char verb[16];
+    if (action_len == 0 || action_len >= sizeof(verb)) {
+        return _alarm_error(404, "NOT_FOUND", "unknown alarm action", status);
+    }
+    memcpy(verb, action, action_len);
+    verb[action_len] = '\0';
+    if (!port || !port->alarm_ack) {
+        return _alarm_error(503, "ALARM_STORE_UNAVAILABLE", "alarm store unavailable", status);
+    }
+    int inner = 200;
+    char *json = NULL;
+    if (strcmp(verb, "ack") == 0) {
+        json = port->alarm_ack(port->ctx, id, "local", &inner);
+    } else if (strcmp(verb, "silence") == 0) {
+        json = _alarm_silence_call(port, id, body, &inner);
+    } else if (strcmp(verb, "unsilence") == 0) {
+        json = port->alarm_unsilence(port->ctx, id, &inner);
+    } else {
+        return _alarm_error(404, "NOT_FOUND", "unknown alarm action", status);
+    }
+    if (status) *status = inner;
+    return json ? json : _alarm_error(500, "INTERNAL_ERROR", "alarm mutation failed", status);
+}
+
 /* Control writes go through the edge_api control entry, which stamps the
  * command as CMD_ACTION_CONTROL; /io/raw is never a fallback. */
 static char *handle_control(service_t *svc, const char *body) {
@@ -981,6 +1093,8 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
         if (strncmp(path, "/api/v1/system/time", 19) == 0) return handle_system_time_set(svc, body);
         if (strncmp(path, "/api/v1/actor/set", 17) == 0) return handle_data_write(svc, body);
         if (strncmp(path, "/api/v1/io/raw", 14) == 0) return handle_io_raw(svc, body);
+        if (strncmp(path, "/api/v1/alarms/", 15) == 0)
+            return handle_alarm_action(svc, path, body, status);
         if (path_is(path, "/api/v1/apps/upload")) {
             if (!g_rest_legacy_upload) {
                 if (status) *status = 410;
@@ -1040,6 +1154,8 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
 
     if (path_is(path, "/api/v1/health")) return rest_system_health(svc);
     if (path_is(path, "/api/v1/system/info")) return rest_system_info(svc, product);
+    if (path_is(path, "/api/v1/alarms/archive")) return handle_alarms_get(svc, path, 1, status);
+    if (path_is(path, "/api/v1/alarms")) return handle_alarms_get(svc, path, 0, status);
     if (strncmp(path, "/api/v1/points/latest", 21) == 0)
         return handle_points_latest(svc, strchr(path, '?'));
     if (path_is(path, "/api/v1/apps")) return handle_apps_list(svc);
