@@ -18,7 +18,7 @@ Labels used (route §4/§6, DEC-18):
 | G2 work item | Status | File / test evidence | Gap |
 | --- | --- | --- | --- |
 | PCS adapter (feilton/xiankong) | Implemented, `Tested (fixture)` | `targets/iems/app/vendor/iems_vendor_pcs_a.c` (`feilton_ops`), `iems_vendor_pcs_b.c` (`xiankong_ops`), framework `iems_vendor_semantics.c`; `tests/test_iems_vendor_semantics.c` (32 cases); design audit `docs/design/pcs-vendor-capabilities.md` | Fake tag port only; register semantics, units, magic values UNCHECKED on hardware (§5 of that doc) → Blocked |
-| Point table | Implemented for 10 PCS read points, `Tested (fixture)` | Single source `targets/iems/mappings/iems_modbus_mapping.yaml` (20 rows = 10 measurements + 10 slotless DIDO), generated header, `targets/iems/app/iems_driver_adapter.c` view; guard `ci/scripts/check_iems_point_mapping.py` | v3 424 `dev.node` names and DEC-05 templates absent → Blocked; DIDO slots runtime-owned |
+| Point table | Implemented for 10 PCS read points, `Tested (fixture)` | Single source `targets/iems/mappings/iems_modbus_mapping.yaml` (20 rows = 10 measurements + 10 slotless DIDO), generated header, `targets/iems/app/iems_driver_adapter.c` view; template-scoped DIDO selection (`iems_template_scope_*`) polls the wire block only for devices whose template `read_reg[].tag` names `DIDO_REG0..9`; guard `ci/scripts/check_iems_point_mapping.py` | v3 424 `dev.node` names and DEC-05 templates absent → DIDO gate proven with synthetic templates only; DIDO slots runtime-owned |
 | Config (ems/lc/PF/EV/envelope) | Implemented, `Tested (fixture)` | `targets/iems/app/iems_pcs_settings.[ch]`; `tests/test_iems_pcs_settings.c` (17 cases); golden converted inputs under `tools/migration/golden/` | Real customer configs (DEC-05) absent → Blocked |
 | Reactive power strategy | Closed loop `Tested (fixture)`; hardware Q `Blocked` | 13 PF test binaries / 167 cases: `iems_pf_decision`, `iems_pf_core`, `iems_pf_strategy`, `iems_pf_alloc`, `iems_pf_dispatch`, `iems_pf_safety*`, `iems_pf_gate`, `iems_pf_cycle`, `iems_pf_gain`, `iems_pf_command`, `iems_pf_fault`, `iems_pf_overshoot`; new `iems_samples_add_reactive` path (`tests/test_iems_strategy_samples.c` A8-A10), `tests/test_iems_app_observe.c` C2a reactive, `tests/test_iems_control_loop.c` Q path, `tests/test_iems_pcs_sink.c` A13-A15 | q_avail/PF units now derive from the injected PCS roster (kW -> kvar, v3 formula) and the station `pcs_q_kvar` reaches the sink/PCS controller; the app has no PCS producer yet and no Q tag/register exists, so live q_avail and hardware Q egress stay Blocked |
 | Observed north | Partial, `Tested (fixture)` | Observe-only beat `iems_app_observe.[ch]` + timer in `iems_app_lifecycle.c:123-163`; `tests/test_iems_app_observe.c` (18 cases), sample boundary `tests/test_iems_strategy_samples.c` (8 cases) | Read path proven on fixtures; no v3 replay/parity → Blocked |
@@ -168,6 +168,61 @@ Results (fixture, measured):
 - Still Blocked: no production PCS roster producer (the app passes the empty
   `iems_ev_input_port_t`), and no Q command tag/register or vendor
   `set_repower`; see §6.6 and §8.
+
+### 5.2 Template-scoped DIDO selection (A-04 multi-device, 2026-12-12)
+
+Handover known issue 7: the static catalog emitted the 10 wire-only DIDO
+points for every Modbus device, so a multi-device site polled 40001..40010
+once per device. Selection now follows the device template: only a device
+whose `template/<name>.json` `read_reg[].tag` names a `DIDO_REG0..9` point
+keeps the fixed wire block. Missing, unreadable or malformed templates select
+no DIDO (DEC-05 templates absent); measurement selection, `iems_tag_map_fn`
+and every 40001..40010 address are unchanged.
+
+Build root `/tmp/edgec-build/iems-a04-dido-template-scope`, Debug, Ninja,
+`-j1`, same product flags as §5.1.
+
+```sh
+cmake -S . -B /tmp/edgec-build/iems-a04-dido-template-scope -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF \
+  -DPython3_EXECUTABLE=/home/edge/EdgeC/.venv/bin/python3
+cmake --build /tmp/edgec-build/iems-a04-dido-template-scope --target \
+  test_iems_template_catalog test_iems_config_loader test_iems_dido_alarm \
+  test_iems_point_model test_iems_tag_map -j1
+flock /tmp/edgec-ctest.lock ctest \
+  --test-dir /tmp/edgec-build/iems-a04-dido-template-scope \
+  -R '^(test_iems_template_catalog|test_iems_config_loader|test_iems_dido_alarm|test_iems_point_model|test_iems_tag_map)$' \
+  --output-on-failure
+```
+
+Results (synthetic fixtures, measured):
+
+- Configure rc 0; focused build 470/470 rc 0. The 39 build warnings are all
+  the pre-existing vendored `quickjs.h`; `check_build_warnings.py --log
+  .../build_focused.log --root .` rc 0 (0 new, 0 pinned). The `iems` product
+  binary builds and links rc 0 with 0 warnings, and the
+  `test_iems_config_loader_assembly` boot guard passes 1/1.
+- Focused CTest 5/5 passed, 0 failed, 1.75 s. Direct TAP runs: template
+  catalog 12/12, config loader 36/36 (includes both `test_load_apply*` cases).
+- Multi-device matrix (`test_scope_template_declares_dido`,
+  `test_scope_loader_multi_device`): DIDO-declaring template → 20 points
+  (10 measurements + 10 DIDO at `MODBUS_NATIVE(40001..40010, 1)`, dense NONE);
+  template without DIDO → 10 points, no DIDO; missing or malformed template →
+  10 points, no DIDO.
+- Single-device regression (`test_load_apply_single_device_dido`): one device
+  with a DIDO-declaring template still yields 20 poll tasks, and tags 7001/7010
+  route to bus 0, slave 1, `ModbusRTUHiCRC`.
+- Runtime entry (`test_load_apply_entry`): the golden tree carries no
+  `template/` files (DEC-05), so its poll tasks drop 22 → 12 (10 Modbus
+  measurements + 2 CAN); the extra DIDO rows are gone.
+- Guards rc 0: `check_single_responsibility.py --root .`,
+  `check_composition_root_budget.py --root .`, `check_iems_point_mapping.py`
+  (20 points verified), `check_doc_references.py --root .`,
+  `check_build_warnings.py --log .../build_focused.log --root .`.
+- Still Blocked: real DEC-05 DIDO templates are absent, so the declaration
+  names are proven with synthetic templates only (`Tested (synthetic)`), not
+  `Verified`; the production root without templates intentionally polls no
+  DIDO.
 
 ## 6. BLOCKED items (exact)
 

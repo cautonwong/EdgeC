@@ -173,9 +173,11 @@ int iems_config_catalog_static(void *ctx, uint16_t device_id, const char *protoc
                                char *err, size_t err_size);
 
 /**
- * @brief 组合根便捷入口：文件源 + 静态点位目录 + load + apply。
+ * @brief 组合根便捷入口：文件源 + 模板作用域点位目录 + load + apply。
  *
  * 装配期只调这一个函数；失败信息与 load/apply 相同，供启动链 fail closed。
+ * 模板作用域目录只为声明了 DIDO 的设备选择 wire-only DIDO 轮询；模板缺失
+ * （DEC-05 未到）时按无 DIDO 处理，不阻止其余点位加载。
  */
 int iems_config_load_apply(const char *root, sqlite_svc_t *db, char *err, size_t err_size);
 

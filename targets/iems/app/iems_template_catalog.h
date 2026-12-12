@@ -39,6 +39,19 @@ void iems_template_catalog_init(iems_template_catalog_t *catalog,
                                 const iems_config_source_t *source);
 const iems_config_point_catalog_t *iems_template_catalog_port(iems_template_catalog_t *catalog);
 
+/* Template-scoped selection for the runtime load: the static protocol points
+ * as before, with the wire-only DIDO block selected only when the device's
+ * template read_reg names a DIDO_REG0..9 point. A missing, unreadable or
+ * malformed template selects no DIDO (real templates are DEC-05-blocked). */
+typedef struct {
+    iems_config_source_t source;
+    iems_config_point_catalog_t port;
+} iems_template_scope_t;
+
+void iems_template_scope_init(iems_template_scope_t *scope,
+                              const iems_config_source_t *source);
+const iems_config_point_catalog_t *iems_template_scope_port(iems_template_scope_t *scope);
+
 #ifdef __cplusplus
 }
 #endif

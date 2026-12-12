@@ -51,6 +51,17 @@ static const char *k_uart_can_port =
     "\"stop_bit\":1,\"parity\":\"N\"}]},"
     "\"can\":{\"attr\":[{\"name\":\"CAN0\",\"baud\":500000,\"filter\":[]}]}}}";
 
+/* Single Modbus device whose template declares a v3 DIDO wire point. */
+static const char *k_dido_device =
+    "{\"schema_version\":\"1.0.0\",\"dev_class\":[{\"type\":\"OTHERS\",\"devs\":[{"
+    "\"no\":\"DIDO\",\"name\":\"dido\",\"channel\":\"RS485_1\",\"template\":\"DIDO.json\","
+    "\"protocol\":\"modbus_rtu\",\"addr\":\"1\"}]}]}";
+
+static const char *k_dido_template =
+    "{\"info\":{\"protocol\":[\"modbus_rtu\"]},\"read_reg\":["
+    "{\"tag\":\"DIDO_REG0\",\"name\":\"DI0\",\"property\":\"realdata\",\"scale\":1,"
+    "\"prot\":[3,\"0x9C40\",\"u16\",\"\",0,1,0]}]}";
+
 static const char *g_linked_root;
 
 /* ------------------------------------------------------------------ */
@@ -438,8 +449,53 @@ static void test_load_apply_entry(void **state) {
     assert_int_equal(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM poll_tasks;", -1, &stmt, NULL),
                      SQLITE_OK);
     assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
-    assert_int_equal(sqlite3_column_int(stmt, 0), 22);
+    /* Golden tree carries no template/ files (DEC-05 blocked), so the Modbus
+     * meter gets its 10 measurements but no DIDO block: 10 + 2 CAN = 12. */
+    assert_int_equal(sqlite3_column_int(stmt, 0), 12);
     sqlite3_finalize(stmt);
+    sqlite_svc_destroy(svc);
+    unlink(db_path);
+    _rm_tree(root);
+}
+
+/* Single device with a DIDO-declaring template keeps the v3 wire block. */
+static void test_load_apply_single_device_dido(void **state) {
+    (void)state;
+    char root[512];
+    _make_root(root, sizeof(root), k_valid_port, k_dido_device);
+    _mkdir_rel(root, "template");
+    _write_file(root, "template/DIDO.json", k_dido_template);
+
+    char db_path[128];
+    snprintf(db_path, sizeof(db_path), "/tmp/iems_cfg_apply_dido_%d.db", (int)getpid());
+    unlink(db_path);
+    uv_loop_t *loop = uv_default_loop();
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    char err[256];
+    assert_int_equal(iems_config_load_apply(root, svc, err, sizeof(err)), 0);
+
+    sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
+    sqlite3_stmt *stmt = NULL;
+    /* 10 measurements + the fixed 10-register DIDO block. */
+    assert_int_equal(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM poll_tasks;", -1, &stmt, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 20);
+    sqlite3_finalize(stmt);
+
+    /* The north wire registers 40001..40010 are polled on the device bus. */
+    iems_device_route_t route;
+    memset(&route, 0, sizeof(route));
+    assert_int_equal(iems_poll_task_route(svc, 7001, &route), 0);
+    assert_int_equal(route.bus_id, 0);
+    assert_int_equal(route.slave_id, 1);
+    assert_string_equal(route.protocol, "ModbusRTUHiCRC");
+    memset(&route, 0, sizeof(route));
+    assert_int_equal(iems_poll_task_route(svc, 7010, &route), 0);
+    assert_int_equal(route.bus_id, 0);
+
     sqlite_svc_destroy(svc);
     unlink(db_path);
     _rm_tree(root);
@@ -1159,6 +1215,7 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_golden_families_load),
         cmocka_unit_test(test_apply_sqlite_and_routes),
         cmocka_unit_test(test_load_apply_entry),
+        cmocka_unit_test(test_load_apply_single_device_dido),
         cmocka_unit_test(test_protocol_from_config),
         cmocka_unit_test(test_secret_reference_is_preserved),
         cmocka_unit_test(test_negative_missing_schema_version),
