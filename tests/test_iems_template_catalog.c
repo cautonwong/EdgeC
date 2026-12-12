@@ -395,6 +395,133 @@ static void test_static_catalog_unchanged(void **state) {
     assert_int_equal(found, 1);
 }
 
+/* ------------------------------------------------------------------ */
+/* Template-scoped selection over the static protocol tables          */
+/* ------------------------------------------------------------------ */
+
+static const char *k_scope_devices_json =
+    "{\"schema_version\":\"1.0.0\",\"dev_class\":[{\"type\":\"METER\",\"devs\":["
+    "{\"no\":\"A\",\"name\":\"dido_meter\",\"channel\":\"RS485_1\",\"template\":\"DIDO.json\","
+    "\"protocol\":\"modbus_rtu\",\"addr\":\"1\"},"
+    "{\"no\":\"B\",\"name\":\"plain_meter\",\"channel\":\"RS485_1\",\"template\":\"PLAIN.json\","
+    "\"protocol\":\"modbus_rtu\",\"addr\":\"2\"}]}]}";
+
+static const char *k_scope_dido_template =
+    "{\"info\":{\"protocol\":[\"modbus_rtu\"]},\"read_reg\":["
+    "{\"tag\":\"VOLTAGE_PHASE_A\",\"name\":\"Ua\",\"property\":\"realdata\",\"scale\":0.1,"
+    "\"prot\":[3,\"0x0000\",\"u16\",\"V\",0,1,0]},"
+    "{\"tag\":\"DIDO_REG0\",\"name\":\"DI0\",\"property\":\"realdata\",\"scale\":1,"
+    "\"prot\":[3,\"0x9C40\",\"u16\",\"\",0,1,0]}]}";
+
+static const char *k_scope_plain_template =
+    "{\"info\":{\"protocol\":[\"modbus_rtu\"]},\"read_reg\":["
+    "{\"tag\":\"VOLTAGE_PHASE_A\",\"name\":\"Ua\",\"property\":\"realdata\",\"scale\":0.1,"
+    "\"prot\":[3,\"0x0000\",\"u16\",\"V\",0,1,0]}]}";
+
+static iems_template_scope_t g_scope;
+
+static const iems_config_point_catalog_t *_scope_for_root(const char *root) {
+    iems_config_file_source_init(&g_file_source, root);
+    iems_config_source_t source = iems_config_file_source_port(&g_file_source);
+    iems_template_scope_init(&g_scope, &source);
+    return iems_template_scope_port(&g_scope);
+}
+
+static const iems_config_point_t *_find_point(const iems_config_point_t *points, int count,
+                                              uint32_t tag) {
+    for (int i = 0; i < count; i++) {
+        if (points[i].tag_id == tag) return &points[i];
+    }
+    return NULL;
+}
+
+static void test_scope_template_declares_dido(void **state) {
+    (void)state;
+    char root[512];
+    _make_root(root, sizeof(root));
+    _write_file(root, "template/DIDO.json", k_scope_dido_template);
+    _write_file(root, "template/PLAIN.json", k_scope_plain_template);
+    _write_file(root, "template/BAD.json", "{not json");
+    const iems_config_point_catalog_t *catalog = _scope_for_root(root);
+
+    iems_config_point_t out[IEMS_CONFIG_MAX_POINTS_PER_DEVICE];
+    char err[256];
+
+    /* DIDO template: 10 measurements + the fixed 10-register wire block. */
+    int count = _list_points(catalog, 1, "DIDO.json", out, IEMS_CONFIG_MAX_POINTS_PER_DEVICE,
+                             err, sizeof(err));
+    assert_int_equal(count, 20);
+    assert_string_equal(err, "");
+    for (uint32_t i = 0; i < 10; i++) {
+        const iems_config_point_t *point = _find_point(out, count, IEMS_TAG_DIDO_REG0 + i);
+        assert_non_null(point);
+        assert_int_equal(point->dense_idx, IEMS_POINT_DENSE_NONE);
+        assert_int_equal(point->native_id, MODBUS_NATIVE(40001u + i, 1));
+        assert_true(fabs(point->scale - 1.0) < 1e-9);
+    }
+    assert_non_null(_find_point(out, count, IEMS_TAG_VOLTAGE_PHASE_A));
+
+    /* Template without DIDO: measurements only, zero DIDO registers. */
+    count = _list_points(catalog, 2, "PLAIN.json", out, IEMS_CONFIG_MAX_POINTS_PER_DEVICE, err,
+                         sizeof(err));
+    assert_int_equal(count, 10);
+    assert_null(_find_point(out, count, IEMS_TAG_DIDO_REG0));
+
+    /* DEC-05 template source absent: fail closed to zero DIDO, keep the rest. */
+    count = _list_points(catalog, 3, "MISSING.json", out, IEMS_CONFIG_MAX_POINTS_PER_DEVICE, err,
+                         sizeof(err));
+    assert_int_equal(count, 10);
+    assert_null(_find_point(out, count, IEMS_TAG_DIDO_REG0));
+
+    /* Malformed template: same fail-closed selection. */
+    count = _list_points(catalog, 4, "BAD.json", out, IEMS_CONFIG_MAX_POINTS_PER_DEVICE, err,
+                         sizeof(err));
+    assert_int_equal(count, 10);
+    assert_null(_find_point(out, count, IEMS_TAG_DIDO_REG0));
+
+    _rm_tree(root);
+}
+
+static void test_scope_loader_multi_device(void **state) {
+    (void)state;
+    char root[512];
+    _make_root(root, sizeof(root));
+    _write_file(root, "port_config.json", k_port_json);
+    _write_file(root, "device_config.json", k_scope_devices_json);
+    _write_file(root, "template/DIDO.json", k_scope_dido_template);
+    _write_file(root, "template/PLAIN.json", k_scope_plain_template);
+
+    iems_config_file_source_t file_source;
+    iems_config_file_source_init(&file_source, root);
+    iems_config_source_t source = iems_config_file_source_port(&file_source);
+    iems_template_scope_t scope;
+    iems_template_scope_init(&scope, &source);
+    iems_config_model_t *model = calloc(1, sizeof(*model));
+    assert_non_null(model);
+    char err[256];
+    int rc = iems_config_load(&source, iems_template_scope_port(&scope), model, err, sizeof(err));
+    assert_int_equal(rc, 0);
+    assert_string_equal(err, "");
+    assert_int_equal(model->device_count, 2);
+
+    const iems_config_device_t *dido = &model->devices[0];
+    assert_int_equal(dido->point_count, 20);
+    const iems_config_point_t *point = _find_point(dido->points, dido->point_count, 7001);
+    assert_non_null(point);
+    assert_int_equal(point->dense_idx, IEMS_POINT_DENSE_NONE);
+    assert_int_equal(point->native_id, MODBUS_NATIVE(40001, 1));
+    point = _find_point(dido->points, dido->point_count, 7010);
+    assert_non_null(point);
+    assert_int_equal(point->native_id, MODBUS_NATIVE(40010, 1));
+
+    const iems_config_device_t *plain = &model->devices[1];
+    assert_int_equal(plain->point_count, 10);
+    assert_null(_find_point(plain->points, plain->point_count, 7001));
+
+    free(model);
+    _rm_tree(root);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_reg_points_get_reserved_tags),
@@ -407,6 +534,8 @@ int main(void) {
         cmocka_unit_test(test_loader_template_error_surfaces),
         cmocka_unit_test(test_loader_rejects_duplicate_dense),
         cmocka_unit_test(test_static_catalog_unchanged),
+        cmocka_unit_test(test_scope_template_declares_dido),
+        cmocka_unit_test(test_scope_loader_multi_device),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

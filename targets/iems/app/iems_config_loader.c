@@ -30,6 +30,7 @@
 #include "iems_config_loader_priv.h"
 #include "iems_driver_adapter.h"
 #include "iems_point_model.h"
+#include "iems_template_catalog.h"
 
 #define IEMS_CONFIG_VERSION "1.0.0"
 #define IEMS_CONFIG_MAX_FILE_BYTES (1024u * 1024u)
@@ -1360,10 +1361,12 @@ int iems_config_load_apply(const char *root, sqlite_svc_t *db, char *err, size_t
     iems_config_file_source_t file_source;
     iems_config_file_source_init(&file_source, root);
     iems_config_source_t source = iems_config_file_source_port(&file_source);
+    iems_template_scope_t scope;
+    iems_template_scope_init(&scope, &source);
     iems_config_model_t *model = (iems_config_model_t *)calloc(1, sizeof(*model));
     if (!model) return iems_config_fail(err, err_size, "OUT_OF_MEMORY", root, NULL);
 
-    int rc = iems_config_load(&source, iems_config_static_catalog(), model, err, err_size);
+    int rc = iems_config_load(&source, iems_template_scope_port(&scope), model, err, err_size);
     if (rc == 0) rc = iems_config_apply_sqlite(model, db, err, err_size);
     if (rc == 0) {
         LOG_INFO(LOG_CAT_CORE, "IEMS config: loaded %zu device(s), %zu port(s)",
