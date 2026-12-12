@@ -147,15 +147,25 @@ static int teardown(void **state) {
     return 0;
 }
 
-static void write_opcua_cfg(const char *write_enable, const char *points) {
+static void write_opcua_cfg(const char *write_enable, const char *points,
+                            const char *history_db) {
     char path[320];
     snprintf(path, sizeof(path), "%s/opcua_cfg.json", g_root);
     FILE *f = fopen(path, "wb");
     assert_non_null(f);
-    int n = fprintf(f,
+    int n;
+    if (history_db) {
+        n = fprintf(f,
+                    "{\"schema_version\":\"1.0.0\",\"enabled\":true,\"port\":0,"
+                    "\"history\":true,\"history_db\":\"%s\",\"write_enable\":%s,"
+                    "\"points\":%s}",
+                    history_db, write_enable, points);
+    } else {
+        n = fprintf(f,
                     "{\"schema_version\":\"1.0.0\",\"enabled\":true,\"port\":0,"
                     "\"history\":true,\"write_enable\":%s,\"points\":%s}",
                     write_enable, points);
+    }
     assert_true(n > 0);
     fclose(f);
 }
@@ -253,7 +263,7 @@ static UA_StatusCode write_double(UA_Client *client, char *name, double value) {
 /* Configured port 0 + product read path + write gate closed. */
 static void test_read_and_write_gate_closed(void **state) {
     (void)state;
-    write_opcua_cfg("false", "[1001,9005]");
+    write_opcua_cfg("false", "[1001,9005]", NULL);
 
     char db[320], wal[320], snap[320], ui[320], north[320], shm[64];
     snprintf(db, sizeof(db), "%s/wiring.db", g_root);
@@ -301,7 +311,7 @@ static void test_read_and_write_gate_closed(void **state) {
  * no write, so an unrouted product tag is rejected. */
 static void test_write_through_aggregate_root_rejects_unrouted(void **state) {
     (void)state;
-    write_opcua_cfg("true", "[1001,9005]");
+    write_opcua_cfg("true", "[1001,9005]", NULL);
 
     char db[320], wal[320], snap[320], ui[320], north[320], shm[64];
     snprintf(db, sizeof(db), "%s/wiring_b.db", g_root);
@@ -370,12 +380,51 @@ static void test_disabled_without_config(void **state) {
     assert_loop_closable(&loop);
 }
 
+/* A configured but corrupt history database refuses boot instead of silently
+ * falling back to the memory backend. */
+static void test_corrupt_history_db_aborts_boot(void **state) {
+    (void)state;
+    char corrupt[512];
+    snprintf(corrupt, sizeof(corrupt), "%s/corrupt_history.db", g_root);
+    FILE *f = fopen(corrupt, "wb");
+    assert_non_null(f);
+    for (int i = 0; i < 256; i++) assert_int_equal(fputc('X', f), 'X');
+    assert_int_equal(fclose(f), 0);
+    /* Relative to EDGE_CONFIG_DIR (g_root). */
+    write_opcua_cfg("false", "[1001]", "corrupt_history.db");
+
+    char db[320], wal[320], snap[320], ui[320], north[320], shm[64];
+    snprintf(db, sizeof(db), "%s/wiring_d.db", g_root);
+    snprintf(wal, sizeof(wal), "%s/wiring_d_wal.log", g_root);
+    snprintf(snap, sizeof(snap), "%s/wiring_d_snap.bin", g_root);
+    snprintf(ui, sizeof(ui), "%s/wiring_d_ui.sock", g_root);
+    snprintf(north, sizeof(north), "%s/wiring_d_north.sock", g_root);
+    snprintf(shm, sizeof(shm), "g3opcua_d_%d", (int)getpid());
+    iems_app_config_t cfg = {.db_path = db,
+                             .shm_name = shm,
+                             .wal_path = wal,
+                             .snap_path = snap,
+                             .ui_sock = ui,
+                             .north_sock = north,
+                             .config_dir = g_root};
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = iems_app_assemble(&loop, &cfg);
+    assert_non_null(app);
+    int configured = 0;
+    assert_true(iems_app_connect_buses(app, &configured) >= 0);
+    assert_int_not_equal(iems_app_start(app), 0);
+    iems_app_destroy(app);
+    assert_loop_closable(&loop);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_read_and_write_gate_closed, setup, teardown),
         cmocka_unit_test_setup_teardown(test_write_through_aggregate_root_rejects_unrouted, setup,
                                         teardown),
         cmocka_unit_test_setup_teardown(test_disabled_without_config, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_corrupt_history_db_aborts_boot, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

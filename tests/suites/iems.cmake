@@ -397,7 +397,8 @@ add_edge_test(test_northbound_mqtt_e2e test_northbound_mqtt_e2e.c)
 
 # G3：OPC UA 服务端 E2E（真 open62541 UA_Server + UA_Client）
 add_edge_test(test_opcua_server_e2e test_opcua_server_e2e.c)
-target_link_libraries(test_opcua_server_e2e PRIVATE open62541::open62541)
+target_link_libraries(test_opcua_server_e2e PRIVATE open62541::open62541
+    edge_opcua_history_sqlite)
 
 # G3：OPC UA 产品接线（iems_app_assemble 起服务；配置门控/动态端口/写边界）
 add_edge_test(test_iems_opcua_wiring test_iems_opcua_wiring.c)

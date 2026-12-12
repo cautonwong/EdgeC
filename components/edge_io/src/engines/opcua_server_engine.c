@@ -45,6 +45,8 @@ struct opcua_server_s {
     opcua_point_t points[OPCUA_SERVER_MAX_POINTS];
 #ifdef UA_ENABLE_HISTORIZING
     bool history; /* 历史后端已启用；点位加入时注册 */
+    bool history_external; /* 后端由调用方提供（持久化），引擎不释放 */
+    UA_HistoryDataBackend history_shared;
     UA_HistoryDataGathering gathering;
     /* 每个点位的后端副本：gathering 的 deleteMembers 不释放它们，stop 自己收。 */
     UA_HistoryDataBackend backends[OPCUA_SERVER_MAX_POINTS];
@@ -60,9 +62,11 @@ size_t opcua_server_storage_size(void) {
 /* 失败路径：config 清理已释放 gathering，副本指针必须清零。 */
 static void _history_reset(opcua_server_t *s) {
     memset(&s->gathering, 0, sizeof(s->gathering));
+    memset(&s->history_shared, 0, sizeof(s->history_shared));
     memset(s->backends, 0, sizeof(s->backends));
     memset(s->backend_used, 0, sizeof(s->backend_used));
     s->history = false;
+    s->history_external = false;
 }
 #endif
 
@@ -166,6 +170,18 @@ int opcua_server_start_ex(opcua_server_t *s, const opcua_server_options_t *opts)
     bool secure = opts->certificate && opts->certificate_size > 0 && opts->private_key &&
                   opts->private_key_size > 0;
     if ((opts->certificate || opts->private_key) && !secure) return -1;
+    /* A backend without history=true is a caller error, never silently ignored. */
+    if (!opts->history && opts->history_backend) return -1;
+#ifdef UA_ENABLE_HISTORIZING
+    if (opts->history_backend) {
+        const UA_HistoryDataBackend *hb = opts->history_backend;
+        if (!hb->context || !hb->serverSetHistoryData || !hb->getDateTimeMatch ||
+            !hb->getEnd || !hb->firstIndex || !hb->lastIndex || !hb->resultSize ||
+            !hb->copyDataValues || !hb->getDataValue || !hb->boundSupported ||
+            !hb->timestampsToReturnSupported)
+            return -1;
+    }
+#endif
 
     UA_Server *server = UA_Server_new();
     if (!server) return -1;
@@ -203,6 +219,10 @@ int opcua_server_start_ex(opcua_server_t *s, const opcua_server_options_t *opts)
                 cfg->historyDatabase = db;
                 s->gathering = gathering;
                 s->history = true;
+                if (opts->history_backend) {
+                    s->history_external = true;
+                    s->history_shared = *opts->history_backend;
+                }
             }
         }
 #else
@@ -345,7 +365,9 @@ int opcua_server_add_point(opcua_server_t *s, const char *name, uint32_t point_i
     if (s->history) {
         UA_HistorizingNodeIdSettings hs;
         memset(&hs, 0, sizeof(hs));
-        hs.historizingBackend = UA_HistoryDataBackend_Memory(8, 64);
+        hs.historizingBackend = s->history_external
+                                    ? s->history_shared
+                                    : UA_HistoryDataBackend_Memory(8, 64);
         hs.maxHistoryDataResponseSize = 100;
         hs.historizingUpdateStrategy = UA_HISTORIZINGUPDATESTRATEGY_VALUESET;
         UA_StatusCode hst = UA_STATUSCODE_BADOUTOFMEMORY;
@@ -353,7 +375,7 @@ int opcua_server_add_point(opcua_server_t *s, const char *name, uint32_t point_i
             hst = s->gathering.registerNodeId(s->server, s->gathering.context, &out_id, hs);
         }
         if (hst != UA_STATUSCODE_GOOD) {
-            if (hs.historizingBackend.context) {
+            if (hs.historizingBackend.context && !s->history_external) {
                 hs.historizingBackend.deleteMembers(&hs.historizingBackend);
             }
             UA_Server_deleteNode(s->server, out_id, true);
@@ -363,9 +385,11 @@ int opcua_server_add_point(opcua_server_t *s, const char *name, uint32_t point_i
             UA_NodeId_clear(&out_id);
             return -1;
         }
-        size_t slot = (size_t)(p - s->points);
-        s->backends[slot] = hs.historizingBackend;
-        s->backend_used[slot] = true;
+        if (!s->history_external) {
+            size_t slot = (size_t)(p - s->points);
+            s->backends[slot] = hs.historizingBackend;
+            s->backend_used[slot] = true;
+        }
         /* 设置节点 Historizing 属性，服务端写路径才会送进历史后端。 */
         (void)UA_Server_writeHistorizing(s->server, out_id, true);
     }
@@ -402,8 +426,9 @@ void opcua_server_stop(opcua_server_t *s) {
     if (s->startup_done) UA_Server_run_shutdown(s->server);
     UA_Server_delete(s->server);
 #ifdef UA_ENABLE_HISTORIZING
-    /* gathering 的 deleteMembers 不释放每点位后端；副本由引擎自己收。 */
-    for (size_t i = 0; i < OPCUA_SERVER_MAX_POINTS; i++) {
+    /* gathering 的 deleteMembers 不释放每点位后端；副本由引擎自己收。
+     * 调用方给的持久化后端不归引擎所有。 */
+    for (size_t i = 0; i < OPCUA_SERVER_MAX_POINTS && !s->history_external; i++) {
         if (s->backend_used[i] && s->backends[i].deleteMembers) {
             s->backends[i].deleteMembers(&s->backends[i]);
         }

@@ -31,7 +31,7 @@ some sub-items proven, named gaps remain; `Missing` = no implementation;
 | 2 | IEC104 comparison with the old master | Partial | `acceptance/iems/tests/test_iems_iec104.py` exists but needs the product + test-platform; not run in this focused session |
 | 3 | OPC UA server on real open62541 | Implemented (synthetic) — engine + product wiring | `components/edge_io/src/engines/opcua_server_engine.c`, `targets/iems/app/iems_opcua_service.c` (started by `iems_app_start`, gated by `opcua_cfg.json`), `tests/test_opcua_server_e2e.c`, `tests/test_iems_opcua_wiring.c` |
 | 3 | OPC UA dynamic port | Implemented (synthetic) | `opcua_cfg.json` `port: 0` lets the kernel assign; engine reads it back with `opcua_server_port()`, product test asserts `iems_app_get_opcua_port() > 0` |
-| 3 | OPC UA history backend | Implemented (synthetic) — in-repo memory backend | `third-party/CMakeLists.txt` builds `UA_ENABLE_HISTORIZING=ON`; engine registers each point with `UA_HistoryDatabase_default(UA_HistoryDataGathering_Default(...))`; `test_opcua_server_e2e` reads archived client writes with `UA_Client_HistoryRead_raw` |
+| 3 | OPC UA history backend | Implemented (synthetic) — in-repo SQLite backend (memory optional) | `third-party/CMakeLists.txt` builds `UA_ENABLE_HISTORIZING=ON`; the engine accepts a caller-owned backend (`opcua_server_options_t.history_backend`, `components/edge_io/src/engines/opcua_server_engine.c`); `infra/storage/sqlite_adapters/src/opcua_history_sqlite.c` persists Double values per node with bounded per-point retention, gated by `history_db` in `opcua_cfg.json` (absent = open62541 memory backend); `test_opcua_server_e2e` writes, restarts the engine/store, re-reads with `UA_Client_HistoryRead_raw`, and proves retention plus corrupt/unopenable-DB fail-closed |
 | 3 | OPC UA security endpoints | Partial — self-signed synthetic; field PKI BLOCKED | `third-party/CMakeLists.txt` builds `UA_ENABLE_ENCRYPTION=OPENSSL` (only when OpenSSL is found); engine adds a Basic256Sha256 SignAndEncrypt endpoint; `test_opcua_server_e2e` starts it with a generated self-signed cert and connects a secured client. Site trust list/PKI decision is BLOCKED |
 | 3 | OPC UA v3 node-tree/read-write/history comparison | Blocked | No v3 OPC UA server artifact or recorded node tree in the repository |
 | 4 | MQTT broker, topics, reconnect/resubscribe | Implemented | `infra/drivers/mqtt_transport/src/mqtt_producer.c`, `tests/test_mqtt_subscribe.c` (5 cases, real mosquitto) |
@@ -61,8 +61,8 @@ See `docs/evidence/IEMS-G3/verify.log` for the exact captured output.
 | `test_mqtt_subscribe` (5 cases) | real broker subscribe/wildcard/duplicate/reconnect-resubscribe | PASS |
 | `test_iems_dlt645_uart_pty` (3 cases) | DLT645 read/write over PTY | PASS |
 | `test_driver_dlt645` (3 cases), `test_dlt645_codec` (13 cases) | DLT645 codec/frames/bad checksum | PASS |
-| `test_opcua_server_e2e` (3 cases) | real open62541 server + UA_Client: dynamic port, ns=2 read, update, write accept/reject; UA_Client history read from the memory backend; self-signed Basic256Sha256 SignAndEncrypt endpoint starts and serves a secured client | PASS |
-| `test_iems_opcua_wiring` (3 cases) | product assembly path: `opcua_cfg.json` gates the server, port 0 is kernel-assigned, latest values are readable over ns=2, writes are rejected by the product gate and by aggregate-root route resolution; missing config disables the server | PASS |
+| `test_opcua_server_e2e` (5 cases) | real open62541 server + UA_Client: dynamic port, ns=2 read, update, write accept/reject; UA_Client history read from the memory backend; SQLite history survives engine+store restart and applies per-point retention; corrupt/unopenable history DB fails open; self-signed Basic256Sha256 SignAndEncrypt endpoint starts and serves a secured client | PASS |
+| `test_iems_opcua_wiring` (4 cases) | product assembly path: `opcua_cfg.json` gates the server, port 0 is kernel-assigned, latest values are readable over ns=2, writes are rejected by the product gate and by aggregate-root route resolution; missing config disables the server; a configured corrupt `history_db` aborts boot (fail-closed) | PASS |
 | `test_driver_can` (4 cases) | CAN codec roundtrip, wrong-ID ignore, short frame, write reject | PASS |
 | Static guards | component boundary, caller-allocated storage, component metadata, protocol-ID isolation, resource discipline, public-UV boundary | PASS |
 | `check_single_responsibility.py` | pre-existing violation when this slice ran (`iems_config_loader.c` 1510 > 1500); fixed by the integration SRP extraction `fa9a6c8e` (loader 1462 lines), current guard rc 0 | PASS (fixed) |
@@ -107,6 +107,27 @@ so open62541's POSIX listen-socket `getnameinfo` stalls ~10 s per server start
 thread, so product boot is not blocked; the tests retry client connects past
 the stall. Field DNS is not assumed.
 
+### In-repo SQLite history backend (2026-12-12)
+
+Worktree `/home/power/worktrees/iems-opcua-historian` (branch
+`fix/opcua-historian`, base `ca8e3c8a`). Build
+`/tmp/edgec-build/iems-opcua-historian` (Debug, Ninja,
+`-DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF`), `-j1`; focused `ctest` under
+`flock /tmp/edgec-ctest.lock`. The backend is
+`infra/storage/sqlite_adapters/{include,src}/opcua_history_sqlite.*`; the
+product gate is `opcua_cfg.json` `history_db` (+ `history_max_rows`). The
+existing memory backend remains the default when `history_db` is absent.
+Logs: `/home/power/worktrees/logs/iems-opcua-historian/`.
+
+- Build (`build.log`): `ninja -j1 tests/test_opcua_server_e2e
+  tests/test_iems_opcua_wiring products/iems/bin/iems` → rc=0.
+- Focused `ctest` (`ctest.log`): `test_opcua_server_e2e` 54.1 s,
+  `test_iems_opcua_wiring` 22.2 s → 2/2 passed. Direct runs
+  (`tests_direct.log`): 5/5 and 4/4 cases PASSED.
+- Guards (all rc=0): `check_single_responsibility.py`,
+  `check_composition_root_budget.py`, `check_doc_references.py`,
+  `check_build_warnings.py` (no new warnings in the new files).
+
 ## 3. BLOCKED items (exact)
 
 These cannot be closed from this repository/container and must not be counted as
@@ -121,9 +142,10 @@ passing G3:
 3. **Field PKI / OPC UA trust anchors**: the in-repo self-signed Basic256Sha256
    endpoint is `Tested (synthetic)`; no site certificates, trust list, CRLs or
    policy decision exists, so field security remains `BLOCKED`.
-4. **OPC UA historian storage/retention**: the in-repo memory backend is
-   `Tested (synthetic)`; the site historian choice, retention window and
-   persistence are not in the repository and remain `BLOCKED`.
+4. **Site OPC UA historian**: the in-repo SQLite backend (bounded per-point
+   retention, `history_db` config) is `Tested (synthetic)`; the site historian
+   product choice, the site retention window and site storage sizing are not in
+   the repository and remain `BLOCKED`.
 5. **v3 OPC UA node tree / history comparison**: no v3 OPC UA server artifact or
    recorded node tree is in the repository.
 6. **Field MQTT broker and site topics**: only a local `mosquitto` was used;

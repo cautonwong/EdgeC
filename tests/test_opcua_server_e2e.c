@@ -36,6 +36,7 @@
 #include <open62541/plugin/log_stdout.h>
 #include <open62541/types.h>
 
+#include "opcua_history_sqlite.h"
 #include "opcua_server_engine.h"
 
 static _Atomic int g_writes;
@@ -159,6 +160,8 @@ static void test_server_read_write_and_reject(void **state) {
 typedef struct {
     int values;
     double last;
+    bool have_first;
+    double first;
 } history_capture_t;
 
 static UA_Boolean _on_history_value(UA_Client *client, const UA_NodeId *node_id,
@@ -177,8 +180,13 @@ static UA_Boolean _on_history_value(UA_Client *client, const UA_NodeId *node_id,
         UA_DataValue *value = &history->dataValues[i];
         if (value->hasValue &&
             UA_Variant_hasScalarType(&value->value, &UA_TYPES[UA_TYPES_DOUBLE])) {
+            double scalar = *(UA_Double *)value->value.data;
+            if (capture->values == 0) {
+                capture->have_first = true;
+                capture->first = scalar;
+            }
             capture->values++;
-            capture->last = *(UA_Double *)value->value.data;
+            capture->last = scalar;
         }
     }
     return false; /* no continuation point */
@@ -222,6 +230,142 @@ static void test_server_history_read(void **state) {
     pthread_join(tid, NULL);
     opcua_server_stop(server);
     free(server);
+}
+
+typedef struct {
+    opcua_server_t *server;
+    iter_thread_t it;
+    pthread_t tid;
+    UA_Client *client;
+} history_rig_t;
+
+static void _history_rig_start(history_rig_t *rig, opcua_history_sqlite_t *store) {
+    opcua_server_io_port_t io = {.ctx = NULL, .on_write = _on_write};
+    rig->server = opcua_server_init_in(malloc(opcua_server_storage_size()),
+                                       opcua_server_storage_size(), &io);
+    assert_non_null(rig->server);
+    opcua_server_options_t opts = {.port = 0,
+                                   .history = true,
+                                   .history_backend =
+                                       opcua_history_sqlite_backend(store)};
+    assert_int_equal(opcua_server_start_ex(rig->server, &opts), 0);
+    assert_int_equal(opcua_server_add_point(rig->server, "VOLTAGE_A", 1001), 0);
+    rig->it.server = rig->server;
+    rig->it.stop = 0;
+    assert_int_equal(pthread_create(&rig->tid, NULL, _iterate, &rig->it), 0);
+    char url[64];
+    snprintf(url, sizeof(url), "opc.tcp://127.0.0.1:%d", opcua_server_port(rig->server));
+    rig->client = _connect(url);
+    assert_non_null(rig->client);
+}
+
+static void _history_rig_stop(history_rig_t *rig) {
+    UA_Client_disconnect(rig->client);
+    UA_Client_delete(rig->client);
+    rig->it.stop = 1;
+    pthread_join(rig->tid, NULL);
+    opcua_server_stop(rig->server);
+    free(rig->server);
+}
+
+static history_capture_t _read_history(UA_Client *client) {
+    history_capture_t capture = {0};
+    UA_NodeId node = UA_NODEID_STRING(2, "VOLTAGE_A");
+    UA_DateTime end = UA_DateTime_now() + 86400LL * UA_DATETIME_SEC;
+    UA_StatusCode st =
+        UA_Client_HistoryRead_raw(client, &node, _on_history_value, 0, end, UA_STRING_NULL,
+                                  false, 0, UA_TIMESTAMPSTORETURN_BOTH, &capture);
+    assert_int_equal(st, UA_STATUSCODE_GOOD);
+    return capture;
+}
+
+/* SQLite backend: values survive close/reopen of the engine and the store;
+ * a tighter per-point cap prunes on the next write. */
+static void test_history_sqlite_persists_and_retains(void **state) {
+    (void)state;
+    char db_path[160];
+    snprintf(db_path, sizeof(db_path), "/tmp/edgec_opcua_history_%d.db", (int)getpid());
+    (void)unlink(db_path);
+
+    opcua_history_sqlite_config_t cfg = {.db_path = db_path, .max_rows_per_node = 100};
+    opcua_history_sqlite_t *store = NULL;
+    char reason[160];
+    assert_int_equal(opcua_history_sqlite_open(&cfg, &store, reason, sizeof(reason)), 0);
+    assert_non_null(store);
+    assert_non_null(opcua_history_sqlite_backend(store));
+
+    history_rig_t rig;
+    _history_rig_start(&rig, store);
+    UA_NodeId node = UA_NODEID_STRING(2, "VOLTAGE_A");
+    assert_int_equal(_write_double(rig.client, node, 11.1), UA_STATUSCODE_GOOD);
+    assert_int_equal(_write_double(rig.client, node, 22.2), UA_STATUSCODE_GOOD);
+    history_capture_t first_run = _read_history(rig.client);
+    assert_int_equal(first_run.values, 2);
+    assert_true(first_run.have_first && first_run.first > 11.09 && first_run.first < 11.11);
+    assert_true(first_run.last > 22.19 && first_run.last < 22.21);
+    _history_rig_stop(&rig);
+    opcua_history_sqlite_close(store);
+
+    /* Reopen with retention 1: pre-restart rows are still there, then the next
+     * write prunes everything but the newest value. */
+    cfg.max_rows_per_node = 1;
+    assert_int_equal(opcua_history_sqlite_open(&cfg, &store, reason, sizeof(reason)), 0);
+    _history_rig_start(&rig, store);
+    history_capture_t after_restart = _read_history(rig.client);
+    assert_int_equal(after_restart.values, 2);
+    assert_true(after_restart.have_first && after_restart.first > 11.09 &&
+                after_restart.first < 11.11);
+    assert_true(after_restart.last > 22.19 && after_restart.last < 22.21);
+
+    assert_int_equal(_write_double(rig.client, node, 33.3), UA_STATUSCODE_GOOD);
+    history_capture_t pruned = _read_history(rig.client);
+    assert_int_equal(pruned.values, 1);
+    assert_true(pruned.last > 33.29 && pruned.last < 33.31);
+    _history_rig_stop(&rig);
+    opcua_history_sqlite_close(store);
+    (void)unlink(db_path);
+}
+
+/* Corrupt or unopenable history databases fail open; the engine refuses a
+ * backend when history is off. */
+static void test_history_sqlite_fail_closed(void **state) {
+    (void)state;
+    char path[192];
+    snprintf(path, sizeof(path), "/tmp/edgec_opcua_corrupt_%d.db", (int)getpid());
+    FILE *f = fopen(path, "wb");
+    assert_non_null(f);
+    for (int i = 0; i < 256; i++) assert_int_equal(fputc('X', f), 'X');
+    assert_int_equal(fclose(f), 0);
+
+    opcua_history_sqlite_config_t cfg = {.db_path = path, .max_rows_per_node = 0};
+    opcua_history_sqlite_t *store = NULL;
+    char reason[160];
+    assert_int_not_equal(opcua_history_sqlite_open(&cfg, &store, reason, sizeof(reason)), 0);
+    assert_null(store);
+    assert_true(reason[0] != '\0');
+    (void)unlink(path);
+
+    char missing[192];
+    snprintf(missing, sizeof(missing), "/nonexistent_edgec_%d/history.db", (int)getpid());
+    cfg.db_path = missing;
+    assert_int_not_equal(opcua_history_sqlite_open(&cfg, &store, reason, sizeof(reason)), 0);
+    assert_null(store);
+
+    snprintf(path, sizeof(path), "/tmp/edgec_opcua_valid_%d.db", (int)getpid());
+    (void)unlink(path);
+    cfg.db_path = path;
+    assert_int_equal(opcua_history_sqlite_open(&cfg, &store, reason, sizeof(reason)), 0);
+    opcua_server_t *server = opcua_server_init_in(malloc(opcua_server_storage_size()),
+                                                  opcua_server_storage_size(), NULL);
+    assert_non_null(server);
+    opcua_server_options_t opts = {.port = 0,
+                                   .history = false,
+                                   .history_backend = opcua_history_sqlite_backend(store)};
+    assert_int_not_equal(opcua_server_start_ex(server, &opts), 0);
+    opcua_server_stop(server);
+    free(server);
+    opcua_history_sqlite_close(store);
+    (void)unlink(path);
 }
 #endif /* UA_ENABLE_HISTORIZING */
 
@@ -338,6 +482,8 @@ int main(void) {
         cmocka_unit_test(test_server_read_write_and_reject),
 #ifdef UA_ENABLE_HISTORIZING
         cmocka_unit_test(test_server_history_read),
+        cmocka_unit_test(test_history_sqlite_persists_and_retains),
+        cmocka_unit_test(test_history_sqlite_fail_closed),
 #endif
 #ifdef UA_ENABLE_ENCRYPTION
         cmocka_unit_test(test_server_secure_endpoint),

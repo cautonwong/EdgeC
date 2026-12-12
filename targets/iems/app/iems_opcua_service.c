@@ -21,6 +21,7 @@
 #include "iems_config_loader_priv.h"
 #include "iems_driver_adapter.h"
 #include "iems_north_adapter.h"
+#include "opcua_history_sqlite.h"
 #include "opcua_server_engine.h"
 
 #define OPCUA_CONFIG_FILE "opcua_cfg.json"
@@ -45,6 +46,12 @@ struct iems_opcua_service_s {
     size_t certificate_size;
     char *private_key;
     size_t private_key_size;
+
+    /* history_db set = persistent SQLite backend; absent = memory backend. */
+    bool history_db_configured;
+    char history_db[512];
+    uint32_t history_max_rows;
+    opcua_history_sqlite_t *history_store;
 
     void *server_storage;
     opcua_server_t *server;
@@ -159,7 +166,8 @@ static int _parse_config(cJSON *root, iems_opcua_service_t *svc, bool *enabled_o
     if (iems_config_check_root(root, OPCUA_CONFIG_FILE, err, err_size) != 0) return -1;
     static const char *const k_keys[] = {"schema_version", "enabled",     "port",
                                          "history",        "write_enable", "certificate",
-                                         "private_key",    "points"};
+                                         "private_key",    "history_db",  "history_max_rows",
+                                         "points"};
     if (iems_config_check_keys(root, OPCUA_CONFIG_FILE, k_keys,
                                sizeof(k_keys) / sizeof(k_keys[0]), err, err_size) != 0) {
         return -1;
@@ -198,6 +206,24 @@ static int _parse_config(cJSON *root, iems_opcua_service_t *svc, bool *enabled_o
         return _fail(err, err_size, "MISSING_KEY", OPCUA_CONFIG_FILE,
                      "certificate and private_key must appear together");
     }
+    bool have_history_db = false;
+    if (_get_path(root, "history_db", svc->history_db, sizeof(svc->history_db),
+                  &have_history_db, err, err_size) != 0) {
+        return -1;
+    }
+    if (have_history_db && !svc->history) {
+        return _fail(err, err_size, "INVALID_VALUE", OPCUA_CONFIG_FILE ".history_db",
+                     "history_db requires history=true");
+    }
+    svc->history_db_configured = have_history_db;
+    int max_rows = 0;
+    if (iems_config_get_int_range(root, "history_max_rows", 0, 0, 1000000, OPCUA_CONFIG_FILE,
+                                  err, err_size, &max_rows) != 0) {
+        return -1;
+    }
+    svc->history_max_rows = cJSON_GetObjectItemCaseSensitive(root, "history_max_rows")
+                                ? (uint32_t)max_rows
+                                : OPCUA_HISTORY_DEFAULT_MAX_ROWS;
     return _parse_points(root, svc, err, err_size);
 }
 
@@ -244,6 +270,18 @@ int iems_opcua_service_create(const iems_opcua_service_deps_t *deps,
     if (parse_rc != 0 || !enabled) {
         free(svc);
         return parse_rc;
+    }
+    /* Relative paths in the config file are relative to EDGE_CONFIG_DIR. */
+    if (svc->history_db_configured && svc->history_db[0] != '/') {
+        char resolved[sizeof(svc->history_db)];
+        int n = snprintf(resolved, sizeof(resolved), "%s/%s", deps->config_dir,
+                         svc->history_db);
+        if (n < 0 || (size_t)n >= sizeof(resolved)) {
+            free(svc);
+            return _fail(err, err_size, "INVALID_VALUE", OPCUA_CONFIG_FILE ".history_db",
+                         "path too long");
+        }
+        memcpy(svc->history_db, resolved, (size_t)n + 1);
     }
     if (svc->cert_path[0]) {
         if (_load_blob(&source, svc->cert_path, &svc->certificate, &svc->certificate_size, err,
@@ -309,7 +347,23 @@ int iems_opcua_service_start(iems_opcua_service_t *svc) {
         opts.certificate_size = svc->certificate_size;
         opts.private_key = svc->private_key;
         opts.private_key_size = svc->private_key_size;
-        if (opcua_server_start_ex(svc->server, &opts) == 0) {
+        bool can_start = true;
+        if (svc->history && svc->history_db_configured) {
+            opcua_history_sqlite_config_t hcfg = {
+                .db_path = svc->history_db,
+                .max_rows_per_node = svc->history_max_rows,
+            };
+            char reason[160];
+            if (opcua_history_sqlite_open(&hcfg, &svc->history_store, reason,
+                                          sizeof(reason)) != 0) {
+                /* Configured persistence must not silently fall back to memory. */
+                LOG_ERROR(LOG_CAT_NB, "IEMS OPC UA: history database refused: %s", reason);
+                can_start = false;
+            } else {
+                opts.history_backend = opcua_history_sqlite_backend(svc->history_store);
+            }
+        }
+        if (can_start && opcua_server_start_ex(svc->server, &opts) == 0) {
             int i = 0;
             for (; i < svc->point_count; i++) {
                 if (opcua_server_add_point(svc->server, svc->points[i].name,
@@ -331,6 +385,8 @@ int iems_opcua_service_start(iems_opcua_service_t *svc) {
             opcua_server_stop(svc->server);
             svc->server = NULL;
         }
+        opcua_history_sqlite_close(svc->history_store);
+        svc->history_store = NULL;
         free(svc->server_storage);
         svc->server_storage = NULL;
         return -1;
@@ -358,6 +414,8 @@ void iems_opcua_service_destroy(iems_opcua_service_t *svc) {
         opcua_server_stop(svc->server);
         svc->server = NULL;
     }
+    opcua_history_sqlite_close(svc->history_store);
+    svc->history_store = NULL;
     free(svc->server_storage);
     free(svc->certificate);
     free(svc->private_key);
