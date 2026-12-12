@@ -28,7 +28,7 @@ G4 gate as written in the route:
 | BESS aggregation | implemented (synthetic site profile) | `domain/iems_ess/src/iems_bess_aggregate.c`, private `struct iems_bess_s`; `targets/iems/app/iems_control_loop.c` (`iems_control_loop_bess_create`) | `test_iems_bess_aggregate` (V1-V15/P1-P10 incl. 10k property), `test_iems_bess_cycle`, `test_iems_bess_expansion_state`, `test_iems_bess_expansion_power` |
 | Microgrid state machine | implemented (synthetic) | `domain/iems_ess/src/iems_tou_demand.c` (THRESHOLD latch state), `targets/iems/app/iems_microgrid_coordinator.c`, `targets/iems/app/iems_bess_expansion_state.c` | `test_iems_tou_demand`, `test_iems_coordinator_strategies`, `test_iems_energy_strategy`, `test_iems_bess_expansion_state` |
 | Strategy suite | implemented | five-slot host/group and adapters: `targets/iems/app/iems_strategy_host.c`, `iems_strategy_group.c`, `iems_strategy_priority.c`, `iems_strategy_exec*.c`, `iems_pf_*.c`, `iems_ev_*.c` | `test_iems_strategy_host`, `_host_cfg`, `_group`, `_priority`, `_priority_cfg`, `_exec`, `_exec_io`, `_samples`, `test_iems_coordinator_strategies` |
-| Alarm runtime | implemented with a synthetic rule table; real rules BLOCKED | `targets/iems/app/iems_alarm_registry.c`, `iems_alarm_state.c`, `iems_alarm_evaluator.c`; timer wiring in `iems_app.c` | `test_iems_alarm_registry` (real zh_CN/en_US fixtures), `test_iems_alarm_startup`, `test_iems_alarm_state`, `test_iems_dido_alarm` |
+| Alarm runtime | implemented with a synthetic rule table; real rules and the ack/suppress/query management surface BLOCKED | `targets/iems/app/iems_alarm_registry.c`, `iems_alarm_state.c` (raise/ack/recover/suppress/resume), `iems_alarm_evaluator.c`; timer wiring in `iems_app.c`. No management route, service port or alarm history store exists (see §4.4). | `test_iems_alarm_registry` (real zh_CN/en_US fixtures), `test_iems_alarm_startup`, `test_iems_alarm_state`, `test_iems_dido_alarm` |
 | Product point store | implemented | `components/data_plane/point_store/src/point_store.c`, `include/point_store.h`; IEMS assembly in `iems_node.c` (product 131072 + app 4096 slots) | `test_point_store` (layout, app region, dirty drain, stale, seqlock, snapshot/WAL) |
 | ACL resolver | implemented; its 12-acceptance unit test is full-build-only | `components/data_plane/point_store/src/acl_resolver.c`; `components/edge_app_host/src/app_host_product_ports.c` wires resolve/snapshot; IEMS profile `targets/iems/mappings/iems_product_profile.c` | `test_acl_resolver` is in `tests/suites/full_only.cmake` (needs DCU profiles, not in the IEMS closure); IEMS resolution path is exercised by `test_iems_app_host_ports` (`app.demo.value`, product profile names) |
 | app-manager registry | implemented | `components/edge_mgmt/src/edge_app_mgr.c`; IEMS adapter `targets/iems/app/iems_app_manager_adapter.c`; registry snapshots in `infra/storage/sqlite_adapters/src/edge_registry_snapshot.c` | `test_edge_app_mgr`, `test_rest_apps`, `test_iems_app_runtime`, `test_registry_snapshot` |
@@ -38,7 +38,7 @@ G4 gate as written in the route:
 | Consumer: north | implemented | `targets/iems/app/iems_north_adapter.c` reads through `edge_latest_value_port_t`; event transport uses the DataHub ring (bulk) | `test_iems_dido_alarm`, `test_northbound_*`, `test_iems_north_accept_block` |
 | Consumer: UI / Go | implemented | `targets/iems/app/iems_control_points.c` reads the point store for `/api/v1/points/latest`; `go/cmd/edge-webd` only proxies that UDS route and never touches `/dev/shm` or SQLite | `test_rest_apps`, `test_rest_uds` (full-only); new `test_iems_app_host_ports` case reads an app slot through the management port |
 | Consumer: strategy | implemented | observe read port `iems_app.c` uses `iems_observe_read_latest` over the latest-value port | `test_iems_app_observe`, `test_iems_app_observe_app` |
-| Consumer: MCP | **partial** | tool-port adapter exists at `infra/datahub_bridges/src/datahub_read_bridge.c` (`edge_mcp_point_store_tool_port`), but no product composition root wires it; `targets/iems/app/iems_cli.c` builds the dispatcher with a NULL env. A standalone `edge-mcp-server` is an ENDSTATE §6 non-goal. | `test_mcp_dispatcher` (new: a missing read port now reports `not_found` instead of fabricating `0.0`); no test can yet prove live MCP reads from the product store |
+| Consumer: MCP | implemented (persisted-store view; live cross-process read BLOCKED) | `targets/iems/app/iems_mcp_session.c` rebuilds the IEMS point-store layout over the daemon's persisted snapshot/WAL (`EDGE_SNAP_PATH`/`EDGE_WAL_PATH`, same defaults as `iems_app.c`); `targets/iems/app/iems_cli.c` injects `edge_mcp_point_store_tool_port` into its dispatcher and clears `write_tag`, so the CLI never reports a write to its disposable view and the daemon stays the single writer. The store is process-private, so values are the daemon's last fsynced WAL tick (<=1 s), not a live cross-process read. | `test_iems_mcp_session` (snapshot + WAL value read back through `datahub_read_tags`, product metadata, missing tag `not_found`, write rejected without a port); `test_mcp_dispatcher` (no-port read stays `not_found`) |
 | App point subscribable | implemented | app slots live in the same `point_store` and dirty drain; the management port reads the same slots. App-to-app subscription remains denied by A7/DEC-14 (`app_host_product_ports.c`). | new `test_iems_app_host_ports` case: write an app slot, drain a subscriber with that handle, read it back via `iems_control_points_latest_json` |
 | App point history keying and storage | implemented (synthetic) | contract in `components/edge_mgmt/include/edgeos/point_history.h` / `src/point_history.c`; storage in `infra/storage/sqlite_adapters/src/app_point_history_sqlite.c` (separate DB file, `app_point_history` + `app_point_history_1m`, dedup key `(app_id, point_name, contract_version, source_ts, seq)`); `host_publish` in `components/edge_app_host/src/app_host_product_ports.c` queues only `latest+history` points from the in-memory grant snapshot; `iems_app_runtime_create` opens `<control db>.history` | `test_app_point_history` (append/query/reopen, dedup, retention, quota, 1m last-good, kill-before-COMMIT rollback), `test_iems_app_host_ports` history case (host publish writes, latest-only point skipped), `test_app_backfill`; see `docs/evidence/IEMS-G4/app-point-history.md` |
 | Capability coverage 100% | **BLOCKED** | no G4 coverage artifact; G3 prerequisite is still `PROPOSED`; real v3 authority/inputs absent | see §3 |
@@ -135,6 +135,30 @@ Result: build exit 0; 3/3 test binaries passed (`test_app_point_history` 7/7,
 and build-warning guards green. Details, tables and the design ambiguities
 recorded as ISSUES are in `docs/evidence/IEMS-G4/app-point-history.md`.
 
+MCP product tool-port slice (2026-12-12, worktree
+`/home/power/worktrees/iems-g4-mcp-alarm`, branch `fix/g4-mcp-alarm`, base
+`b9cb8ea3`). Focused build and tests only; the full regression was deliberately
+not rerun:
+
+```sh
+cmake -S . -B /tmp/edgec-build/iems-g4-mcp-alarm -GNinja \
+  -DCMAKE_BUILD_TYPE=Debug -DEDGEC_PRODUCT=iems -DENABLE_WEB_BUILD=OFF \
+  -DPython3_EXECUTABLE=/home/edge/EdgeC/.venv/bin/python3
+ninja -j1 iems-cli test_iems_mcp_session test_mcp_dispatcher \
+  test_iems_alarm_state test_iems_alarm_registry test_iems_alarm_startup \
+  test_iems_dido_alarm test_iems_app_host_ports test_rest_apps
+flock /tmp/edgec-ctest.lock ctest --output-on-failure -R \
+  '^(test_mcp_dispatcher|test_iems_mcp_session|test_iems_alarm_state|test_iems_alarm_registry|test_iems_alarm_startup|test_iems_dido_alarm|test_iems_cli_mcp|test_iems_app_host_ports|test_rest_apps)$'
+```
+
+Result: build exit 0 (489/489 steps, no repo-source warnings); 9/9 focused
+tests passed (`test_iems_mcp_session`, `test_mcp_dispatcher`,
+`test_iems_alarm_state`, `test_iems_alarm_registry`, `test_iems_alarm_startup`,
+`test_iems_dido_alarm`, `test_iems_cli_mcp`, `test_iems_app_host_ports`,
+`test_rest_apps`). SRP, composition-root budget, doc-reference and
+build-warning guards green; see §4 for the remaining live-MCP and
+alarm-management limits.
+
 ## 3. BLOCKED items (real inputs, bench, hardware)
 
 1. **Real site inputs are missing.** `DEC-05-INPUT-EXEMPTION-2026-12-11.md`
@@ -155,11 +179,15 @@ recorded as ISSUES are in `docs/evidence/IEMS-G4/app-point-history.md`.
 
 ## 4. Remaining in-repo gaps (ISSUES)
 
-1. **MCP live surface:** no product composition root calls
-   `edge_mcp_point_store_tool_port`; the CLI is a separate process with no
-   point-store access. Until a product-owned MCP call path (and its grant
-   enforcement) is decided, MCP consumer migration is incomplete. The read
-   path no longer fabricates a value when the port is absent.
+1. **MCP live surface:** resolved in-repo for the CLI consumer (2026-12-12,
+   branch `fix/g4-mcp-alarm`): `iems_cli.c` now injects
+   `edge_mcp_point_store_tool_port` over a product-store view loaded from the
+   daemon's persisted snapshot/WAL, and the view is read-only. Remaining limit:
+   the point_store is process-private and no product MCP transport exists, so a
+   live daemon-session read is still out of reach (the CLI sees the last fsynced
+   WAL tick). A daemon-hosted MCP transport and its grant enforcement remain an
+   open design decision, not silently added here. The read path never fabricates
+   a value when the port or tag is absent.
 2. **App point history storage:** resolved in-repo for this slice (2026-12-12,
    branch `fix/g4-app-point-history`); see
    `docs/evidence/IEMS-G4/app-point-history.md`. Design ambiguities (audit sink
@@ -171,10 +199,34 @@ recorded as ISSUES are in `docs/evidence/IEMS-G4/app-point-history.md`.
    DCU profiles. The IEMS closure exercises the resolver through
    `test_iems_app_host_ports`, but the standalone acceptance test was not run
    here.
-4. **Alarm runtime exposure:** alarm state has raise/ack/recover/suppress and
-   the loaded registry, but there is no management/UI snapshot or alarm
-   history wiring; only a synthetic evaluator rule table is wired. Real rules
-   need the missing input package.
+4. **Alarm ack/suppress/query management surface: BLOCKED — no approved
+   contract.** The pure state machine (`iems_alarm_state.c`) already has
+   raise/ack/recover/suppress/resume and is tested, but there is no backend
+   route, service port, alarm history store or management snapshot. No
+   ack/suppress/query contract exists in `docs/design` or `docs/evidence`: the
+   only design mention is the one-line `alarms.raise` capability ("告警有级别、
+   确认、审计", `docs/design/app-platform/08-events.md`), which names no
+   transitions, routes or response shapes.
+   `web/core/src/modules/control/AlarmsView.vue` calls `/api/v1/alarms`,
+   `/api/v1/alarms/{id}/ack|silence|unsilence` and `/api/v1/alarms/archive`
+   with the `core.alarm:write` permission, but that is unratified consumer code
+   (no OpenAPI entry, no edge-webd proxy, no `alarm_def`-independent storage
+   decision). Per the five-column rule the proposal below is a design input,
+   not an implemented API:
+
+   | 栏 | 提案 |
+   | --- | --- |
+   | 业务规则 | Query returns current alarm rows newest-first. Ack applies only to an active unacked row and sets `acked`. Silence applies to a `(source, code)` for `durationMinutes`; same-code raises inside the window increment `count` without adding a row. Unsilence ends the window. Recover keeps the row as history. |
+   | 不变量 | Alarm mutations never touch measurements or control paths; shadow mode and the single strategy writer stay unchanged. Ack/silence are idempotent and never duplicate rows. A silenced alarm stays visible to query (`state=silenced`). Only an alarm that exists can be acked/silenced. |
+   | 可观测输出 | `GET /api/v1/alarms?limit=N` -> `{items:[{id,ts,level,source,code,message,state,count,lastAt,silencedUntil,ackBy,ackAt}]}`; `POST /api/v1/alarms/{id}/ack` (empty body) -> updated item; `POST /api/v1/alarms/{id}/silence` (`{durationMinutes}`) -> updated item; `POST /api/v1/alarms/{id}/unsilence` -> updated item; `GET /api/v1/alarms/archive?limit=N` -> `{items:[...]}`. Errors `{code,message}`: unknown id 404, bad duration 400, missing permission 403. |
+   | 验收判据 | raise -> query `state=active`; ack -> `state=acked`, `ackBy`/`ackAt` set, a second ack is a no-op; silence 30 -> `silencedUntil = now+30m`, a same-code raise increments `count` and adds no row, query still returns the row; unsilence clears the window; restart persistence is asserted only after the storage decision is made. |
+   | 非目标 | WebSocket alarm push, archive/CSV export (web-only today), real `alarm_def` rule content, control actions, MCP alarm tools. |
+
+   Open decisions: alarm rows live in `iems_alarm_evaluator_t` (in-memory,
+   private) today; the row id scheme, the persistent store (SQLite table versus
+   in-memory), and the route owner/auth mapping (REST UDS server plus edge-webd
+   proxy versus a UDS-only surface) are not decided. These are recorded as
+   ISSUES, not implemented.
 5. **App point naming for UI:** the management read is handle-based
    (`/api/v1/points/latest?handles=`); there is no name-addressed app point
    endpoint. The registry snapshot exposes slots to the management plane, so
@@ -183,8 +235,9 @@ recorded as ISSUES are in `docs/evidence/IEMS-G4/app-point-history.md`.
 ## 5. Verdict
 
 - In-repo G4 business/platform pieces are implemented and focused tests cover
-  them, including app point history storage (synthetic), except the MCP live
-  surface noted above.
+  them, including app point history storage and the MCP persisted-store view
+  (both synthetic). Live daemon-session MCP reads and the alarm management
+  surface remain ISSUES/BLOCKED as noted in §4.
 - **G4 gate: NOT PASSED.** Coverage 100%, shadow diff 0 and `Verified` require
   G3, real inputs and the v3 authority bench; they are `BLOCKED`, not green.
 - Overall: **ISSUES + BLOCKED**. Synthetic-only evidence is not a gate pass.

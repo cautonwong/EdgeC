@@ -898,7 +898,15 @@ endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME test_iems_cli_mcp
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_iems_cli_mcp.sh $<TARGET_FILE:iems-cli>)
-set_tests_properties(test_iems_cli_mcp PROPERTIES TIMEOUT 60)
+set_tests_properties(test_iems_cli_mcp PROPERTIES TIMEOUT 60
+    ENVIRONMENT "EDGE_SNAP_PATH=${CMAKE_BINARY_DIR}/test_iems_cli_mcp.snap;EDGE_WAL_PATH=${CMAKE_BINARY_DIR}/test_iems_cli_mcp.wal")
+
+# G4 Consumer: MCP reads the product's persisted point store through the
+# injected edge_mcp_point_store_tool_port, and never invents a missing value.
+add_edge_test(test_iems_mcp_session test_iems_mcp_session.c)
+target_include_directories(test_iems_mcp_session PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_mcp/include)
+target_link_libraries(test_iems_mcp_session PRIVATE edge_mcp cjson)
 
 
 # IEMS-EDGEC-DIDO-ALARM stage 1: template-backed point catalog, trim, fail-closed
