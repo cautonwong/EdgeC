@@ -157,6 +157,23 @@ int app_grant_cache_point_slot(const app_grant_cache_t *cache, uint32_t slot, ch
     return found;
 }
 
+int app_grant_cache_point_meta(const app_grant_cache_t *cache, uint32_t slot,
+                               uint16_t *contract_version, uint8_t *retention) {
+    if (!cache) return 0;
+    unsigned idx = snapshot_acquire(cache);
+    const grant_snapshot_t *snap = &cache->snapshots[idx];
+    int found = 0;
+    for (size_t i = 0; i < snap->point_count; i++) {
+        if (snap->points[i].slot != slot) continue;
+        if (contract_version) *contract_version = snap->points[i].contract_version;
+        if (retention) *retention = snap->points[i].retention;
+        found = 1;
+        break;
+    }
+    snapshot_release(cache, idx);
+    return found;
+}
+
 int app_grant_cache_find_point(const app_grant_cache_t *cache, const char *app_id,
                                const char *name, uint32_t *slot) {
     if (!cache || !app_id || !name || !slot) return 0;

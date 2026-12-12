@@ -30,6 +30,18 @@ typedef struct {
     const char *name;
 } app_host_tag_t;
 
+/**
+ * Optional app point history sink (design 06). The host queues one row after a
+ * successful publish of a latest+history point; the adapter decides how and
+ * when to persist it, so publish never runs SQL itself (D-11).
+ */
+typedef struct {
+    void *ctx;
+    int (*append)(void *ctx, const char *app_id, const char *point_name,
+                  const char *contract_version, int64_t source_ts, uint64_t seq, double value,
+                  uint8_t quality);
+} app_host_point_history_port_t;
+
 typedef struct app_host_product_ports {
     void *ctx; /**< product instance (datahub, settings DB, ...) */
     const product_profile_t *profile;
@@ -49,6 +61,8 @@ typedef struct app_host_product_ports {
     /** Publish one sample on a product point. */
     int (*publish)(void *ctx, uint32_t handle, const app_host_sample_t *sample, char *reason,
                    size_t reason_size);
+    /** Optional app point history sink; zero callbacks when history is off. */
+    app_host_point_history_port_t history;
     /** Read one setting of the calling app as JSON text. */
     int (*setting_get)(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
                        char *reason, size_t reason_size);
@@ -80,6 +94,8 @@ typedef struct {
     acl_resolver_t resolver;
     app_host_point_sub_t subscriptions[APP_HOST_MAX_SUBSCRIPTIONS];
     app_host_resolved_t resolved[APP_HOST_MAX_RESOLVED];
+    /** Orders app point publishes sharing one source_ts (history dedup key). */
+    uint64_t publish_seq;
 } app_host_product_ctx_t;
 
 /** Wire the Host ABI callbacks. ctx must outlive the server. */

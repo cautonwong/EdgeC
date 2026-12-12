@@ -40,7 +40,7 @@ G4 gate as written in the route:
 | Consumer: strategy | implemented | observe read port `iems_app.c` uses `iems_observe_read_latest` over the latest-value port | `test_iems_app_observe`, `test_iems_app_observe_app` |
 | Consumer: MCP | **partial** | tool-port adapter exists at `infra/datahub_bridges/src/datahub_read_bridge.c` (`edge_mcp_point_store_tool_port`), but no product composition root wires it; `targets/iems/app/iems_cli.c` builds the dispatcher with a NULL env. A standalone `edge-mcp-server` is an ENDSTATE §6 non-goal. | `test_mcp_dispatcher` (new: a missing read port now reports `not_found` instead of fabricating `0.0`); no test can yet prove live MCP reads from the product store |
 | App point subscribable | implemented | app slots live in the same `point_store` and dirty drain; the management port reads the same slots. App-to-app subscription remains denied by A7/DEC-14 (`app_host_product_ports.c`). | new `test_iems_app_host_ports` case: write an app slot, drain a subscriber with that handle, read it back via `iems_control_points_latest_json` |
-| App point history keying | **partial** | contract implemented in `components/edge_mgmt/include/edgeos/point_history.h` / `src/point_history.c`: source query by `app_id` + `contract_version`, dedup by `(point_name, source_ts, seq)`. The `app_point_history` table, host write on `point_publish`, retention/quota and 1m downsampling from `docs/design/app-platform/06-data-and-configuration.md` are not implemented. | `test_app_backfill` now asserts the source is queried for the expected `app_id`/`contract_version` with `point == NULL`; no storage adapter exists |
+| App point history keying and storage | implemented (synthetic) | contract in `components/edge_mgmt/include/edgeos/point_history.h` / `src/point_history.c`; storage in `infra/storage/sqlite_adapters/src/app_point_history_sqlite.c` (separate DB file, `app_point_history` + `app_point_history_1m`, dedup key `(app_id, point_name, contract_version, source_ts, seq)`); `host_publish` in `components/edge_app_host/src/app_host_product_ports.c` queues only `latest+history` points from the in-memory grant snapshot; `iems_app_runtime_create` opens `<control db>.history` | `test_app_point_history` (append/query/reopen, dedup, retention, quota, 1m last-good, kill-before-COMMIT rollback), `test_iems_app_host_ports` history case (host publish writes, latest-only point skipped), `test_app_backfill`; see `docs/evidence/IEMS-G4/app-point-history.md` |
 | Capability coverage 100% | **BLOCKED** | no G4 coverage artifact; G3 prerequisite is still `PROPOSED`; real v3 authority/inputs absent | see §3 |
 | Shadow diff 0 | **BLOCKED** | requires the bench with v3 authoritative and EdgeC shadow for each G4 capability | see §3 |
 | Field hardware | **BLOCKED** | PCS/BMS/fire panel/relays/meters/ESAM not in CI | see §3 |
@@ -119,6 +119,22 @@ fixture exit 1 with the five expected violations (direct shadow read/write,
 count growth, stale entries). This is the "DataHub only bulk entry rejects"
 evidence in-repo.
 
+App point history slice (2026-12-12, worktree
+`/home/power/worktrees/iems-g4-point-history`, branch
+`fix/g4-app-point-history`, base `fa9a6c8e`). Focused build and tests only; the
+full regression was deliberately not rerun:
+
+```sh
+ninja -j1 test_app_backfill test_app_point_history test_iems_app_host_ports
+flock /tmp/edgec-ctest.lock ctest --output-on-failure \
+  -R '^(test_app_backfill|test_app_point_history|test_iems_app_host_ports)$'
+```
+
+Result: build exit 0; 3/3 test binaries passed (`test_app_point_history` 7/7,
+`test_app_backfill` 3/3, `test_iems_app_host_ports` 8/8). SRP, doc-reference
+and build-warning guards green. Details, tables and the design ambiguities
+recorded as ISSUES are in `docs/evidence/IEMS-G4/app-point-history.md`.
+
 ## 3. BLOCKED items (real inputs, bench, hardware)
 
 1. **Real site inputs are missing.** `DEC-05-INPUT-EXEMPTION-2026-12-11.md`
@@ -144,10 +160,11 @@ evidence in-repo.
    point-store access. Until a product-owned MCP call path (and its grant
    enforcement) is decided, MCP consumer migration is incomplete. The read
    path no longer fabricates a value when the port is absent.
-2. **App point history storage:** `app_point_history` (design 06) is not
-   created and `point_publish` does not append; retention/quota/downsampling
-   are absent. The backfill/dedup contract and its keying are implemented and
-   tested; the storage half is not.
+2. **App point history storage:** resolved in-repo for this slice (2026-12-12,
+   branch `fix/g4-app-point-history`); see
+   `docs/evidence/IEMS-G4/app-point-history.md`. Design ambiguities (audit sink
+   for retention deletes, quota versus in-retention raw, product-profile
+   overrides) are recorded there as ISSUES, not silently decided.
 3. **ACL resolver acceptance tests:** the 12 checks in
    `docs/design/app-platform/10-product-points.md` §8 live in
    `tests/test_acl_resolver.c`, which is full-build-only because it links the
@@ -166,7 +183,8 @@ evidence in-repo.
 ## 5. Verdict
 
 - In-repo G4 business/platform pieces are implemented and focused tests cover
-  them, except the MCP live surface and app point history storage noted above.
+  them, including app point history storage (synthetic), except the MCP live
+  surface noted above.
 - **G4 gate: NOT PASSED.** Coverage 100%, shadow diff 0 and `Verified` require
   G3, real inputs and the v3 authority bench; they are `BLOCKED`, not green.
 - Overall: **ISSUES + BLOCKED**. Synthetic-only evidence is not a gate pass.
