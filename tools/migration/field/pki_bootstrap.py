@@ -98,6 +98,8 @@ def init_pki(out: Path, cn: str, hosts: list[str], uri: str | None = None,
     if out.exists() and any(out.iterdir()):
         if not force:
             raise PkiError(f"{out} is not empty; pass --force to replace the generated tree")
+        if not (out / "MANIFEST.json").is_file():
+            raise PkiError(f"{out}: refusing --force without MANIFEST.json")
         shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
     uri = uri or f"urn:{cn}:server"
@@ -394,6 +396,16 @@ def run_selftest() -> int:
         shutil.copy2(tampered / "client/client.crt", tampered / "server/server.crt")
         report = verify_pki(tampered)
         check("tampered server cert fails", report["ok"] is False)
+
+        foreign = root / "foreign-dir"
+        foreign.mkdir()
+        (foreign / "keep.txt").write_text("do not delete", encoding="utf-8")
+        try:
+            init_pki(foreign, "foreign", [], key_bits=2048, days=2, force=True)
+            check("force without MANIFEST refused", False)
+        except PkiError:
+            check("force without MANIFEST refused", True)
+            check("foreign file preserved", (foreign / "keep.txt").is_file())
 
         check("selftest flag parsed", build_parser().parse_args(["--selftest"]).selftest)
         with contextlib.redirect_stderr(io.StringIO()):

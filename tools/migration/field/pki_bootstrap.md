@@ -35,7 +35,8 @@ python3 pki_bootstrap.py --check /etc/iems/opcua_cfg.json
 ```
 
 `--init` refuses a non-empty output directory unless `--force` is given;
-`--force` replaces only the generated tree at `--out`.
+`--force` replaces only a tree that has the generated `MANIFEST.json`, so it
+cannot delete an unrelated user directory.
 
 Recognized config keys (case-insensitive, strings or string lists):
 `cert/cert_file/certificate/...`, `key/key_file/private_key/...`,

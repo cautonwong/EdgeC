@@ -45,8 +45,10 @@ python3 pcs_probe.py --profile profiles/xiankong.json \
     --out /tmp/xiankong-write.json
 ```
 
-Writes are executed in profile order. Arming `Start`/`Stop` sends the documented
-magic values; do that only with a site permit.
+Writes are executed in profile order. Every armed write's argument and encoded
+range is validated before the first I/O, so a typo cannot leave a
+half-executed sequence. Arming `Start`/`Stop` sends the documented magic
+values; do that only with a site permit.
 
 ## Output
 

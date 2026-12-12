@@ -455,14 +455,17 @@ def _read_record(link, probe: dict) -> dict:
     return record
 
 
-def _write_record(link, probe: dict, values: dict[str, float]) -> dict:
+def _write_value(probe: dict, values: dict[str, float]) -> float:
     if "value_arg" in probe:
         arg = probe["value_arg"]
         if arg not in values:
             raise UsageError(f"write {probe['tag']} needs --value {arg}=NUMBER")
-        value = values[arg] / float(probe.get("divisor", 1))
-    else:
-        value = float(probe["value"])
+        return values[arg] / float(probe.get("divisor", 1))
+    return float(probe["value"])
+
+
+def _write_record(link, probe: dict, values: dict[str, float]) -> dict:
+    value = _write_value(probe, values)
     words = encode_words(value, probe["type"], float(probe.get("scale", 1.0)),
                          probe.get("word_order", "big"))
     pdu = build_write_pdu(probe["fc"], probe["addr"], words)
@@ -485,6 +488,20 @@ def _write_record(link, probe: dict, values: dict[str, float]) -> dict:
 def execute(profile: dict, values: dict[str, float], allow_write: bool,
             profile_label: str = "", enabled_writes: set[str] | None = None) -> tuple[dict, int]:
     started = utc_now()
+    # Validate every armed write before touching the device, so a bad argument
+    # or out-of-range value cannot leave a half-executed sequence.
+    known_args = {probe["value_arg"] for probe in profile["probes"] if "value_arg" in probe}
+    unknown_args = set(values) - known_args
+    if unknown_args:
+        raise UsageError("--value names no profile argument: " + ", ".join(sorted(unknown_args)))
+    if allow_write:
+        for probe in profile["probes"]:
+            if probe["op"] != "write":
+                continue
+            if enabled_writes is not None and probe["tag"] not in enabled_writes:
+                continue
+            encode_words(_write_value(probe, values), probe["type"],
+                         float(probe.get("scale", 1.0)), probe.get("word_order", "big"))
     report = {
         "schema": SCHEMA,
         "status": "collected",
@@ -721,6 +738,17 @@ def run_selftest() -> int:
         check("unknown address tag rejected", True)
     merged = apply_addresses(profile, {"SetPwrMode": {"addr": 100, "scale": 1}})
     check("address map merges", merged["probes"][0]["addr"] == 100)
+
+    try:
+        execute(profile, {"pwoer": 1}, True, "selftest-precheck", {"WrtActPowSet"})
+        check("unknown --value rejected before I/O", False)
+    except UsageError:
+        check("unknown --value rejected before I/O", True)
+    try:
+        execute(profile, {}, True, "selftest-precheck", {"WrtActPowSet"})
+        check("missing --value rejected before I/O", False)
+    except UsageError:
+        check("missing --value rejected before I/O", True)
 
     # TCP positive + negative.
     registers = _mock_registers()
