@@ -36,7 +36,7 @@ Labels used (route §4/§6, DEC-18):
 | Independent expected value per slice | Partial | `docs/evidence/IEMS-G2/spec.md` derives every expectation from protocol/point-table rules; the independent verifier record (`verify.md`) is Blocked (non-implementer review) |
 | Control command executions = 0 (shadow) | `Tested (fixture)` PASS | `test_iems_shadow_gate`: north/REST, node write, dispatch, emergency trip → 0 bus calls, 8005 unchanged; `test_iems_pcs_sink` A4: PCS command → 0 execution calls |
 | Non-implementer review | Blocked | Owner iems-verifier; this evidence is implementer-produced |
-| Evidence labelled Verified vs Tested, never mixed | PASS for this file | No `Verified` claim; all proven lines are `Tested (fixture)` |
+| Evidence labelled Verified vs Tested, never mixed | PASS for this file | No `Verified` claim; proven lines are `Tested (fixture)` or `Tested (synthetic)` |
 
 ## 3. Trap matrix (spec expectations)
 
@@ -175,7 +175,7 @@ Results (fixture, measured):
   build_incremental,ctest,guards_final}.log` and `test_iems_*_direct.log`.
 - Still Blocked: no production PCS roster producer (the app passes the empty
   `iems_ev_input_port_t`), and no Q command tag/register or vendor
-  `set_repower`; see §6.6 and §8.
+  `set_repower`; see §6 and §8.
 
 ### 5.2 Template-scoped DIDO selection (A-04 multi-device, 2026-12-12)
 

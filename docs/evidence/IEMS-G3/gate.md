@@ -65,7 +65,7 @@ See `docs/evidence/IEMS-G3/verify.log` for the exact captured output.
 | `test_iems_opcua_wiring` (3 cases) | product assembly path: `opcua_cfg.json` gates the server, port 0 is kernel-assigned, latest values are readable over ns=2, writes are rejected by the product gate and by aggregate-root route resolution; missing config disables the server | PASS |
 | `test_driver_can` (4 cases) | CAN codec roundtrip, wrong-ID ignore, short frame, write reject | PASS |
 | Static guards | component boundary, caller-allocated storage, component metadata, protocol-ID isolation, resource discipline, public-UV boundary | PASS |
-| `check_single_responsibility.py` | pre-existing violation only: `targets/iems/app/iems_config_loader.c` 1510 > 1500 lines (untouched by this change) | FAIL (pre-existing) |
+| `check_single_responsibility.py` | pre-existing violation when this slice ran (`iems_config_loader.c` 1510 > 1500); fixed by the integration SRP extraction `fa9a6c8e` (loader 1462 lines), current guard rc 0 | PASS (fixed) |
 | `check_component_budgets.py` | `edge_io` not flagged; guard cannot finish without a full build (7 unrelated archives absent in a focused build) | NOT RUN (full build only) |
 | `check_architecture_graph.py` | launched but did not finish in 43 min in this loaded container; killed | NOT RUN |
 
