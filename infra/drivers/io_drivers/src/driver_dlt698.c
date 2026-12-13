@@ -49,6 +49,9 @@ typedef struct {
     double write_value; /**< 写入值（raw） */
 } dlt698_req_t;
 
+/* 会话类型在从站侧定义；PIID 赋值在 encode 时用完整定义。 */
+static void _assign_piid(dlt698_req_t *p, void *session);
+
 static void _fill_sa(dlt698_req_t *p, uint32_t slave_id) {
     memset(p->sa_addr, 0, sizeof(p->sa_addr));
     dlt645_u64_to_bcd_addr(slave_id, p->sa_addr);
@@ -99,16 +102,16 @@ static int dlt698_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id,
 
     p->oad = point_id;
     _fill_sa(p, slave_id);
-    /* PIID 是本次请求实例自己的服务序号；不再跨设备共享一个全局计数器。 */
-    ++p->piid;
     p->raw = 0;
     return 0;
 }
 
 static int dlt698_req_encode(void *priv, void *session, net_buf_t *out) {
-    (void)session; /* 无会话状态：这一帧自成一体 */
     dlt698_req_t *p = (dlt698_req_t *)priv;
     if (!p || !out) return -1;
+    /* PIID 是会话级服务序号：req_priv 每次请求都会清零，只有 ctx_size 会话
+     * 跨请求存活。没有会话时（测试/老调用点）退回请求实例自己的计数。 */
+    _assign_piid(p, session);
 
     dlt698_addr_t sa = {.len = p->sa_len, .type = 0};
     memcpy(sa.addr, p->sa_addr, p->sa_len);
@@ -311,6 +314,7 @@ typedef struct {
     uint8_t sa_len;
     bool report_pending;
     uint8_t report_piid;
+    uint8_t next_piid; /**< 下一帧 GET/SET 请求的服务序号（跨请求递增） */
     uint64_t report_sent_ms;
     dlt698_acl_t acl;
     /* 本会话独占的 A-XDR scratch：多路 698 从站并行时互不覆盖（ADR-0013 §3）。 */
@@ -319,6 +323,14 @@ typedef struct {
 
 _Static_assert(sizeof(dlt698_session_t) <= DRIVER_PRIV_SIZE,
                "DLT698 session exceeds DRIVER_PRIV_SIZE");
+
+static void _assign_piid(dlt698_req_t *p, void *session) {
+    if (session) {
+        p->piid = ++((dlt698_session_t *)session)->next_piid;
+    } else {
+        ++p->piid;
+    }
+}
 
 /* 对象列表结构（7.3.20 表182）：array { structure { OI, structure { attr[], method[] } } }，
  * 字段是 A-XDR Data；越界即不可用。 */

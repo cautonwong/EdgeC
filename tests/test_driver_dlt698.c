@@ -2145,40 +2145,38 @@ static void test_slave_set_4000_a2_dar_contract(void** state) {
     dcu_698_object_model_reset();
 }
 
-/* PIID 是请求实例自己的服务序号：同一 priv 递增，不同 priv 互不影响
- * （不再共享 process_state 里的全局 s_piid）。 */
-static void test_piid_is_per_request_instance(void** state) {
+/* PIID 是会话级服务序号：req_priv 每次请求都清零，只有 ctx_size 会话跨请求
+ * 存活。同一会话 1 -> 2，另一会话从 1 开始（不再共享全局 s_piid）。 */
+static void test_piid_is_per_session(void** state) {
     (void)state;
     net_buf_pool_t pool;
     assert_int_equal(net_buf_pool_init(&pool, 4, 512, 0, NULL, NULL), 0);
 
-    alignas(max_align_t) uint8_t priv_a[REQ_DRV_PRIV_MAX];
-    alignas(max_align_t) uint8_t priv_b[REQ_DRV_PRIV_MAX];
-    memset(priv_a, 0, sizeof(priv_a));
-    memset(priv_b, 0, sizeof(priv_b));
+    alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
+    alignas(max_align_t) uint8_t session_a[DRIVER_PRIV_SIZE];
+    alignas(max_align_t) uint8_t session_b[DRIVER_PRIV_SIZE];
+    memset(session_a, 0, sizeof(session_a));
+    memset(session_b, 0, sizeof(session_b));
 
+    for (uint8_t want = 1; want <= 2; want++) {
+        memset(priv, 0, sizeof(priv)); /* 请求层每次都清零 req_priv */
+        assert_int_equal(dlt698_driver.req_prepare(priv, 1, 0x20000200u, NULL, 0, NULL, 0, false,
+                                                   0.0),
+                         0);
+        net_buf_t* f = net_buf_alloc(&pool, 0);
+        assert_non_null(f);
+        assert_int_equal(dlt698_driver.req_encode(priv, session_a, f), 0);
+        assert_int_equal(f->b.data[APDU_OFF + 2], want);
+        net_buf_unref(f);
+    }
+
+    memset(priv, 0, sizeof(priv));
+    assert_int_equal(dlt698_driver.req_prepare(priv, 1, 0x20000200u, NULL, 0, NULL, 0, false, 0.0),
+                     0);
     net_buf_t* f = net_buf_alloc(&pool, 0);
     assert_non_null(f);
-    assert_int_equal(dlt698_driver.req_prepare(priv_a, 1, 0x20000200u, NULL, 0, NULL, 0, false, 0.0),
-                     0);
-    assert_int_equal(dlt698_driver.req_encode(priv_a, NULL, f), 0);
-    assert_int_equal(f->b.data[APDU_OFF + 2], 1);
-    net_buf_unref(f);
-
-    f = net_buf_alloc(&pool, 0);
-    assert_non_null(f);
-    assert_int_equal(dlt698_driver.req_prepare(priv_a, 1, 0x20000200u, NULL, 0, NULL, 0, false, 0.0),
-                     0);
-    assert_int_equal(dlt698_driver.req_encode(priv_a, NULL, f), 0);
-    assert_int_equal(f->b.data[APDU_OFF + 2], 2);
-    net_buf_unref(f);
-
-    f = net_buf_alloc(&pool, 0);
-    assert_non_null(f);
-    assert_int_equal(dlt698_driver.req_prepare(priv_b, 1, 0x20000200u, NULL, 0, NULL, 0, false, 0.0),
-                     0);
-    assert_int_equal(dlt698_driver.req_encode(priv_b, NULL, f), 0);
-    assert_int_equal(f->b.data[APDU_OFF + 2], 1);
+    assert_int_equal(dlt698_driver.req_encode(priv, session_b, f), 0);
+    assert_int_equal(f->b.data[APDU_OFF + 2], 1); /* 另一会话不受 A 影响 */
     net_buf_unref(f);
 
     net_buf_pool_destroy(&pool);
@@ -2186,7 +2184,7 @@ static void test_piid_is_per_request_instance(void** state) {
 
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_piid_is_per_request_instance),
+        cmocka_unit_test(test_piid_is_per_session),
         cmocka_unit_test(test_get_request_layout),
         cmocka_unit_test(test_set_long_unsigned),
         cmocka_unit_test(test_set_double_long),

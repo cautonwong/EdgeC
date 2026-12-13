@@ -14,6 +14,10 @@
 #define MAX_POLL_TARGETS 32
 #define MAX_DRIVER_INSTANCES 32
 #define MAX_STATELESS_INSTANCES 128
+/* 小会话层：TID/PIID 这类只需几个字节跨帧状态的 request-native 驱动
+ * （ModbusTCP 的 ctx_size 只有 sizeof(uint16_t)）走 128 槽轻量池，
+ * 不占 16 KiB 的有状态会话槽。 */
+#define DRIVER_SMALL_PRIV_SIZE 64
 #define MAX_POLL_TAGS 64
 #define MAX_DISPATCH_MSGS 64
 
@@ -26,10 +30,12 @@ typedef struct {
     bool in_use;
 } driver_inst_slot_t;
 
-/* 无会话状态（ctx_size == 0，如 DLT645/Modbus）的 request-native 驱动不需要会话 priv：
- * 单独池化，避免 40+ 只表把 32 个有状态会话槽打满。 */
+/* 无会话状态（ctx_size == 0）或小会话（ctx_size <= DRIVER_SMALL_PRIV_SIZE，
+ * 如 ModbusTCP）的 request-native 驱动不需要 16 KiB priv：单独池化，
+ * 避免 40+ 只表把 32 个有状态会话槽打满。 */
 typedef struct {
     edge_driver_ctx_t ctx;
+    alignas(max_align_t) uint8_t priv[DRIVER_SMALL_PRIV_SIZE];
     bool in_use;
 } driver_stateless_slot_t;
 
@@ -37,6 +43,8 @@ typedef struct {
  * 而结构体本身可能落在任意地址（calloc 保证的是 max_align_t，这里双保险）。 */
 _Static_assert(alignof(driver_inst_slot_t) >= alignof(max_align_t),
                "driver_inst_slot_t 必须按 max_align_t 对齐，否则驱动 priv 会 misaligned");
+_Static_assert(alignof(driver_stateless_slot_t) >= alignof(max_align_t),
+               "driver_stateless_slot_t 必须按 max_align_t 对齐，否则小会话 priv 会 misaligned");
 
 struct driver_manager_s {
     edge_driver_session_port_t session_port;
@@ -204,7 +212,7 @@ edge_driver_ctx_t *driver_instance_create(driver_manager_t *mgr, const char *pro
         return NULL;
     }
 
-    if (tmpl->ctx_size == 0) {
+    if (tmpl->ctx_size <= DRIVER_SMALL_PRIV_SIZE) {
         driver_stateless_slot_t *slot = NULL;
         if (mgr) {
             for (int i = 0; i < MAX_STATELESS_INSTANCES; i++) {
@@ -220,6 +228,7 @@ edge_driver_ctx_t *driver_instance_create(driver_manager_t *mgr, const char *pro
         slot->in_use = true;
         slot->ctx.driver = tmpl;
         slot->ctx.device_id = device_id;
+        slot->ctx.priv = (tmpl->ctx_size > 0) ? slot->priv : NULL;
         if (mgr && mgr->cfg.hub) {
             slot->ctx.user_data = mgr->cfg.hub;
         }
@@ -264,7 +273,7 @@ void driver_instance_destroy(edge_driver_ctx_t *ctx, const char *protocol) {
     (void)protocol;
     if (!ctx) return;
     if (ctx->driver && ctx->driver->on_cleanup) ctx->driver->on_cleanup(ctx);
-    if (ctx->driver && ctx->driver->ctx_size == 0) {
+    if (ctx->driver && ctx->driver->ctx_size <= DRIVER_SMALL_PRIV_SIZE) {
         driver_stateless_slot_t *slot = (driver_stateless_slot_t *)ctx;
         slot->in_use = false;
     } else {

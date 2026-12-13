@@ -80,6 +80,8 @@ static void _on_curl_timeout(uv_timer_t* handle) {
 static int _curl_timer_cb(CURLM* multi, long timeout_ms, void* userp) {
     (void)multi;
     curl_multi_ctx_t* ctx = (curl_multi_ctx_t*)userp;
+    /* 句柄销毁后 libcurl 仍可能回调：此时 timer 已 uv_close，不能再启动。 */
+    if (!ctx || ctx->closing) return 0;
     if (timeout_ms < 0) {
         uv_timer_stop(&ctx->timer);
     } else {
@@ -135,6 +137,8 @@ static int _curl_socket_cb(CURL* easy, curl_socket_t s, int action, void* userp,
     curl_multi_ctx_t* ctx = (curl_multi_ctx_t*)userp;
     curl_poll_ctx_t* poll_ctx = (curl_poll_ctx_t*)socketp;
     if (!ctx || !ctx->multi) return -1;
+    /* 销毁中只允许 REMOVE（关闭已有 poll）；不能再新建/启动 poll。 */
+    if (action != CURL_POLL_REMOVE && ctx->closing) return 0;
 
     if (action == CURL_POLL_IN || action == CURL_POLL_OUT || action == CURL_POLL_INOUT) {
         if (!poll_ctx) {
@@ -183,7 +187,11 @@ static int _ensure_curl_ctx(linux_io_handle_t* impl) {
 
 static void _on_curl_ctx_close(uv_handle_t* handle) {
     curl_multi_ctx_t* ctx = (curl_multi_ctx_t*)handle->data;
-    if (ctx->multi) curl_multi_cleanup(ctx->multi);
+    if (ctx->multi) {
+        /* cleanup 期间禁止 libcurl 再排 timer；socket REMOVE 仍要保留以关闭 poll。 */
+        curl_multi_setopt(ctx->multi, CURLMOPT_TIMERFUNCTION, NULL);
+        curl_multi_cleanup(ctx->multi);
+    }
     free(ctx);
 }
 
@@ -194,6 +202,7 @@ static void _release_curl_ctx(linux_io_handle_t* impl) {
     ctx->closing = true;
     uv_timer_stop(&ctx->timer);
     if (ctx->multi) {
+        curl_multi_setopt(ctx->multi, CURLMOPT_TIMERFUNCTION, NULL);
         curl_multi_cleanup(ctx->multi);
         ctx->multi = NULL;
     }

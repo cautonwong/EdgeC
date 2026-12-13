@@ -174,7 +174,9 @@ int dcu_assembly_run(void) {
 
     arbiter_t *arbiter_ctx = NULL;
     arbiter_init(&arbiter_ctx, loop);
-    edge_driver_runtime_t driver_runtime;
+    /* 驱动管理器含 32 个 16 KiB 会话槽 + 128 个小会话槽，超 560 KiB：
+     * 放静态存储，不占 dcu_assembly_run 的调用栈。 */
+    static edge_driver_runtime_t driver_runtime;
     if (edge_driver_runtime_init(&driver_runtime) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "Failed to create driver runtime");
         return -1;
