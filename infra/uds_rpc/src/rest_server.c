@@ -170,7 +170,8 @@ static char *_alarm_silence_call(const rest_control_port_t *port, const char *id
     return port->alarm_silence(port->ctx, id, duration, inner);
 }
 
-static char *handle_alarm_action(service_t *svc, const char *path, const char *body, int *status) {
+static char *handle_alarm_action(service_t *svc, const char *path, const char *body,
+                                 const char *actor, int *status) {
     const rest_control_port_t *port = rest_port(svc);
     static const char prefix[] = "/api/v1/alarms/";
     const char *rest = path + sizeof(prefix) - 1;
@@ -204,7 +205,7 @@ static char *handle_alarm_action(service_t *svc, const char *path, const char *b
     int inner = 200;
     char *json = NULL;
     if (strcmp(verb, "ack") == 0) {
-        json = port->alarm_ack(port->ctx, id, "local", &inner);
+        json = port->alarm_ack(port->ctx, id, actor && actor[0] ? actor : "local", &inner);
     } else if (strcmp(verb, "silence") == 0) {
         json = _alarm_silence_call(port, id, body, &inner);
     } else if (strcmp(verb, "unsilence") == 0) {
@@ -1080,7 +1081,7 @@ static bool path_is(const char *path, const char *want) {
 
 static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *latest_value,
                                 const char *product, const char *method, const char *path,
-                                const char *body, int *status) {
+                                const char *body, const char *actor, int *status) {
     // rt-alloc-ok: management-plane REST router, not an execution callback; cJSON allocates internally
     if (status) *status = 200;
     if (!svc) {
@@ -1097,7 +1098,7 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
         if (strncmp(path, "/api/v1/actor/set", 17) == 0) return handle_data_write(svc, body);
         if (strncmp(path, "/api/v1/io/raw", 14) == 0) return handle_io_raw(svc, body);
         if (strncmp(path, "/api/v1/alarms/", 15) == 0)
-            return handle_alarm_action(svc, path, body, status);
+            return handle_alarm_action(svc, path, body, actor, status);
         if (path_is(path, "/api/v1/apps/upload")) {
             if (!g_rest_legacy_upload) {
                 if (status) *status = 410;
@@ -1186,13 +1187,13 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
 
 char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, const char *body,
                        int *status) {
-    return rest_dispatch_impl(svc, NULL, "edgec", method, path, body, status);
+    return rest_dispatch_impl(svc, NULL, "edgec", method, path, body, NULL, status);
 }
 
 char *rest_dispatch_with_port(service_t *svc, const edge_latest_value_port_t *latest_value,
                               const char *method, const char *path, const char *body,
                               int *status) {
-    return rest_dispatch_impl(svc, latest_value, "edgec", method, path, body, status);
+    return rest_dispatch_impl(svc, latest_value, "edgec", method, path, body, NULL, status);
 }
 
 char *rest_dispatch(service_t *svc, const char *method, const char *path, const char *body) {
@@ -1200,6 +1201,6 @@ char *rest_dispatch(service_t *svc, const char *method, const char *path, const 
 }
 
 char *rest_dispatch_product(service_t *svc, const char *product, const char *method,
-                            const char *path, const char *body, int *status) {
-    return rest_dispatch_impl(svc, NULL, product, method, path, body, status);
+                            const char *path, const char *body, const char *actor, int *status) {
+    return rest_dispatch_impl(svc, NULL, product, method, path, body, actor, status);
 }

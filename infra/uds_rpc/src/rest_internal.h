@@ -26,7 +26,7 @@ char *rest_system_info(service_t *svc, const char *product);
 
 /** Dispatch the UDS route surface for one product (no envelope). */
 char *rest_dispatch_product(service_t *svc, const char *product, const char *method,
-                            const char *path, const char *body, int *status);
+                            const char *path, const char *body, const char *actor, int *status);
 
 /** Stats route: uptime proof plus DataHub, bus, and pipeline state. */
 char *rest_system_stats(service_t *svc);

@@ -121,7 +121,7 @@ static void _alarm_source_for(const iems_alarm_def_t* def, uint32_t tag_id, char
 }
 
 static void _on_alarm_raised(void* ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
-                             uint64_t now_ms) {
+                             uint64_t now_ms, bool initial) {
     (void)now_ms; /* the management surface timestamps with the wall clock */
     iems_app_t* app = (iems_app_t*)ctx;
     if (!app || !app->alarm_store) return;
@@ -130,10 +130,18 @@ static void _on_alarm_raised(void* ctx, uint32_t tag_id, uint32_t code, int32_t 
         reg ? iems_alarm_registry_find_by_code(reg, code, reason_code) : NULL;
     char source[IEMS_ALARM_MGMT_SOURCE_MAX];
     _alarm_source_for(def, tag_id, source, sizeof(source));
-    int rc = iems_alarm_store_raise(app->alarm_store, source, code,
-                                    _alarm_level_from_severity(def ? def->severity : NULL),
-                                    def && def->name ? def->name : "",
-                                    (int64_t)edge_time_now_wall_ms());
+    int rc;
+    if (initial) {
+        /* Startup reconciliation moves lastAt only; a boot while the row is
+         * silenced must not double-bump count. */
+        rc = iems_alarm_store_reconcile_raise(
+            app->alarm_store, source, code, _alarm_level_from_severity(def ? def->severity : NULL),
+            def && def->name ? def->name : "", (int64_t)edge_time_now_wall_ms());
+    } else {
+        rc = iems_alarm_store_raise(
+            app->alarm_store, source, code, _alarm_level_from_severity(def ? def->severity : NULL),
+            def && def->name ? def->name : "", (int64_t)edge_time_now_wall_ms());
+    }
     if (rc != IEMS_ALARM_STORE_OK) {
         LOG_WARN(LOG_CAT_CORE, "IEMS alarm store: raise for code %u rejected (%d)", code, rc);
     }

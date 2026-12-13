@@ -28,7 +28,7 @@ G4 gate as written in the route:
 | BESS aggregation | implemented (synthetic site profile) | `domain/iems_ess/src/iems_bess_aggregate.c`, private `struct iems_bess_s`; `targets/iems/app/iems_control_loop.c` (`iems_control_loop_bess_create`) | `test_iems_bess_aggregate` (V1-V15/P1-P10 incl. 10k property), `test_iems_bess_cycle`, `test_iems_bess_expansion_state`, `test_iems_bess_expansion_power` |
 | Microgrid state machine | implemented (synthetic) | `domain/iems_ess/src/iems_tou_demand.c` (THRESHOLD latch state), `targets/iems/app/iems_microgrid_coordinator.c`, `targets/iems/app/iems_bess_expansion_state.c` | `test_iems_tou_demand`, `test_iems_coordinator_strategies`, `test_iems_energy_strategy`, `test_iems_bess_expansion_state` |
 | Strategy suite | implemented | five-slot host/group and adapters: `targets/iems/app/iems_strategy_host.c`, `iems_strategy_group.c`, `iems_strategy_priority.c`, `iems_strategy_exec*.c`, `iems_pf_*.c`, `iems_ev_*.c` | `test_iems_strategy_host`, `_host_cfg`, `_group`, `_priority`, `_priority_cfg`, `_exec`, `_exec_io`, `_samples`, `test_iems_coordinator_strategies` |
-| Alarm runtime | implemented with a synthetic rule table; the ack/silence/query management surface is implemented per the §4.4 proposal (operator ratification pending, BLOCKED for gate); real rules BLOCKED | `targets/iems/app/iems_alarm_registry.c`, `iems_alarm_state.c` (raise/ack/recover/suppress/resume), `iems_alarm_evaluator.c` (occurrence observer), `iems_alarm_management.c` (SQLite rows + id), `iems_control_points.c` (management adapter), `infra/uds_rpc/src/rest_server.c` (routes); timer/observer wiring in `iems_app.c` | `test_iems_alarm_registry` (real zh_CN/en_US fixtures), `test_iems_alarm_startup`, `test_iems_alarm_state`, `test_iems_dido_alarm` (observer edges), `test_iems_alarm_management` (state machine, persistence, REST/UDS) |
+| Alarm runtime | implemented with a synthetic rule table; the ack/silence/query management surface implements the **RATIFIED v1.0** Alarm Management Surface Contract (planner ruling 2026-12-13 §2: actor propagation, `core.alarm:write`, bounded archive retention); field hardware/`real_inputs` remain BLOCKED for gate, no `Verified` claim | `targets/iems/app/iems_alarm_registry.c`, `iems_alarm_state.c` (raise/ack/recover/suppress/resume), `iems_alarm_evaluator.c` (occurrence observer), `iems_alarm_management.c` (SQLite rows + id, archive retention), `iems_control_points.c` (management adapter), `infra/uds_rpc/src/rest_server.c` + `rest_uds_server.c` (routes + `X-Edge-Actor`), `go/cmd/edge-webd` (proxy actor + permissions); timer/observer wiring in `iems_app.c` | `test_iems_alarm_registry` (real zh_CN/en_US fixtures), `test_iems_alarm_startup`, `test_iems_alarm_state`, `test_iems_dido_alarm` (observer edges + initial reconcile), `test_iems_alarm_management` (state machine, persistence, retention, restart reconcile, REST/UDS + actor header) |
 | Product point store | implemented | `components/data_plane/point_store/src/point_store.c`, `include/point_store.h`; IEMS assembly in `iems_node.c` (product 131072 + app 4096 slots) | `test_point_store` (layout, app region, dirty drain, stale, seqlock, snapshot/WAL) |
 | ACL resolver | implemented; its 12-acceptance unit test is full-build-only | `components/data_plane/point_store/src/acl_resolver.c`; `components/edge_app_host/src/app_host_product_ports.c` wires resolve/snapshot; IEMS profile `targets/iems/mappings/iems_product_profile.c` | `test_acl_resolver` is in `tests/suites/full_only.cmake` (needs DCU profiles, not in the IEMS closure); IEMS resolution path is exercised by `test_iems_app_host_ports` (`app.demo.value`, product profile names) |
 | app-manager registry | implemented | `components/edge_mgmt/src/edge_app_mgr.c`; IEMS adapter `targets/iems/app/iems_app_manager_adapter.c`; registry snapshots in `infra/storage/sqlite_adapters/src/edge_registry_snapshot.c` | `test_edge_app_mgr`, `test_rest_apps`, `test_iems_app_runtime`, `test_registry_snapshot` |
@@ -224,23 +224,24 @@ pending and the gate verdict is unchanged.
    DCU profiles. The IEMS closure exercises the resolver through
    `test_iems_app_host_ports`, but the standalone acceptance test was not run
    here.
-4. **Alarm ack/suppress/query management surface: implemented per the proposed
-   contract — operator ratification pending; this is not an approved
-   contract.** On 2026-12-12 (worktree
-   `/home/power/worktrees/iems-alarm-mgmt`, branch
-   `fix/alarm-mgmt-surface`, base `ca8e3c8a`) the five-column proposal below
-   was implemented with its three open decisions fixed by the decision table:
-   SQLite persistence, a monotonic uint64 row id (SQLite AUTOINCREMENT), and
-   the local UDS REST surface. The `edge-webd` proxy was added because the
-   existing proxy pattern was directly reusable. `iems_alarm_state.c` remains
-   the evaluator's in-memory transition table; a new SQLite-backed
-   `iems_alarm_management.{h,c}` owns the management rows, and the evaluator
-   reports raise/recover edges through a composition-root observer. Tests,
-   decisions and the spec gaps recorded as ISSUES are in
-   `docs/evidence/IEMS-G4/alarm-management.md`. The five-column text still
-   requires operator ratification: the management item stays **BLOCKED** for
-   gate purposes (synthetic, not `Verified`), and no `Verified` claim is made
-   here. The proposal, now implemented:
+4. **Alarm ack/suppress/query management surface: Alarm Management Surface
+   Contract v1.0 is RATIFIED** by `/home/power/worktrees/planner/DECISIONS-2026-12-13.md`
+   §2 with all eight parameters pinned. The implementation landed on
+   2026-12-13 in worktree `/home/power/worktrees/iems-alarm-ratification-v1`,
+   branch `feat/iems-alarm-ratification-v1`, base `d0ea921d`: authenticated
+   `s.Username` is forwarded over UDS as `X-Edge-Actor` (sanitized
+   `[A-Za-z0-9._@-]{1,63}`, invalid/missing falls back to `local`, header block
+   only) and persisted as `ackBy`; `/api/v1/auth/me` and the login payload
+   carry `permissions: ["core.alarm:write"]` for admin/operator (`[]` for
+   viewer); cleared archive rows are pruned on recover at 10,000 rows or 90
+   days; and the initial startup reconciliation moves `lastAt` without
+   bumping `count`, so a restart while silenced cannot double-bump. The five
+   columns below are unchanged in intent and now backed by the ratified
+   parameters. Tests, decisions and remaining limits are in
+   `docs/evidence/IEMS-G4/alarm-management.md`. Field hardware, site PKI and
+   `real_inputs` remain **BLOCKED**: the management item is `Tested
+   (synthetic)` and no result here is upgraded to `Verified`. The ratified
+   five-column surface:
 
    | 栏 | 提案 |
    | --- | --- |
@@ -250,18 +251,18 @@ pending and the gate verdict is unchanged.
    | 验收判据 | raise -> query `state=active`; ack -> `state=acked`, `ackBy`/`ackAt` set, a second ack is a no-op; silence 30 -> `silencedUntil = now+30m`, a same-code raise increments `count` and adds no row, query still returns the row; unsilence clears the window; restart persistence is asserted only after the storage decision is made. |
    | 非目标 | WebSocket alarm push, archive/CSV export (web-only today), real `alarm_def` rule content, control actions, MCP alarm tools. |
 
-   Decisions taken (pending ratification): rows live in a dedicated SQLite
-   file `iems-alarm.db` beside the product database; `id` is SQLite
-   AUTOINCREMENT rendered as a decimal string; the evaluator reports
-   raise/recover edges through an observer; `source`/`message`/`level` come
-   from the `alarm_def` `entityTypeDisplay`/`alarmInfo`/`severityDisplay` with
-   a documented severity-to-level mapping. Remaining limits, recorded as
-   ISSUES in the slice evidence and not decided here: no actor propagation
-   (`ackBy` is `local`); the C plane relies on UDS peercred while `edge-webd`'s
-   existing role gate allows admin/operator and denies viewer (there is no
-   per-session `core.alarm:write` permission yet); a dedicated alarm database
-   is not in product backup/restore yet, and WebSocket/CSV/MCP alarm surfaces
-   stay non-goals.
+   Ratified parameters (planner §2): rows live in a dedicated SQLite file
+   `iems-alarm.db` beside the product database; `id` is SQLite AUTOINCREMENT
+   rendered as a decimal string; `source`/`message`/`level` come from the
+   `alarm_def` `entityTypeDisplay`/`alarmInfo`/`severityDisplay` with the
+   pinned severity mapping, over-cap strings rejected and logged; the actor is
+   `s.Username` over `X-Edge-Actor` with `local` fallback; permissions are
+   `core.alarm:write` for admin/operator; query defaults are limit 50 / max
+   1000 with ISO-8601 UTC timestamps; archive retention is 10,000 rows / 90
+   days on recover. Remaining limits: WebSocket/CSV/MCP alarm surfaces stay
+   non-goals, and the dedicated alarm database is not yet in product
+   backup/restore scope (planner §2 item 7 makes that a future product scope
+   item, not a v1.0 change).
 5. **App point naming for UI:** the management read is handle-based
    (`/api/v1/points/latest?handles=`); there is no name-addressed app point
    endpoint. The registry snapshot exposes slots to the management plane, so
@@ -272,8 +273,9 @@ pending and the gate verdict is unchanged.
 - In-repo G4 business/platform pieces are implemented and focused tests cover
   them, including app point history storage and the MCP persisted-store view
   (both synthetic). Live daemon-session MCP reads remain an ISSUE; the alarm
-  management surface is implemented per the proposal but unratified (operator
-  ratification pending), so it stays BLOCKED, as noted in §4.
+  management surface implements the RATIFIED v1.0 contract, but its evidence
+  is synthetic only, so it stays BLOCKED for gate purposes (`Verified` is not
+  claimed), as noted in §4.
 - **G4 gate: NOT PASSED.** Coverage 100%, shadow diff 0 and `Verified` require
   G3, real inputs and the v3 authority bench; they are `BLOCKED`, not green.
 - Overall: **ISSUES + BLOCKED**. Synthetic-only evidence is not a gate pass.
