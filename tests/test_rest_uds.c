@@ -570,6 +570,7 @@ static void test_uds_management_channel(void **state) {
     rest_uds_server_stop(srv);
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     assert_int_equal(uv_loop_close(&loop), 0);
+    service_delete(svc);
     free(hub);
 }
 
@@ -630,6 +631,7 @@ static void test_uds_rejects_excess_connections(void **state) {
     rest_uds_server_stop(srv);
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     assert_int_equal(uv_loop_close(&loop), 0);
+    service_delete(svc);
     free(hub);
 }
 
@@ -678,6 +680,7 @@ static void test_uds_two_servers_isolate_legacy_upload(void **state) {
     rest_uds_server_stop(b);
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     assert_int_equal(uv_loop_close(&loop), 0);
+    service_delete(svc);
     free(hub);
 }
 

@@ -17,3 +17,8 @@ int edge_api_raw_io(int bus_id, void *tx_buf, void *cb) {
     (void)bus_id; (void)tx_buf; (void)cb;
     return 0;
 }
+
+int edge_api_raw_io_ex(int bus_id, void *tx_buf, void *cb, void *user_data) {
+    (void)bus_id; (void)tx_buf; (void)cb; (void)user_data;
+    return 0;
+}

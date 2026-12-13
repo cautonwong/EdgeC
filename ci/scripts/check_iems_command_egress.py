@@ -12,11 +12,12 @@ count table below rather than a "this file defines the symbol" skip, so a fake
 definition cannot blind the rest of a file. Pure extern prototype lines are
 declarations, not egress, and are exempt.
 
---selftest replays six round-2 bypass cases in memory plus a real symlink:
+--selftest replays seven round-2 bypass cases in memory plus a real symlink:
 `#if 0` fake definition, macro alias/function pointer, line continuation, second
-call in a whitelisted file, symlinked source, and inline-asm string. The
-baseline also covers the definition file with a nonstandard return type and
-extern prototypes outside the whitelist.
+call in a whitelisted file, symlinked source, inline-asm string, and a
+targets/iems call to edge_api_raw_io_ex. The baseline also covers the
+definition file with a nonstandard return type and extern prototypes outside
+the whitelist.
 
 8005 rule: execution.write_tag with IEMS_TAG_PCS_CONTROL/8005 must sit inside
 iems_node_apply_pcs_command; the 8005 pipe_msg_init_scalar publish must sit
@@ -41,16 +42,18 @@ ALLOWED_COUNTS = {
         "edge_api_write_tag_ex": 2,
         "edge_api_write_tag": 1,
         "edge_api_raw_io": 1,
+        "edge_api_raw_io_ex": 1,
     },
     "targets/iems/app/iems_execution_adapter.c": {"edge_api_write_tag_ex": 1},
     "infra/uds_rpc/src/rest_server.c": {
         "edge_api_write_tag": 1,
-        "edge_api_raw_io": 1,
+        "edge_api_raw_io_ex": 1,
     },
     "targets/dcu/app/dcu_node.c": {"edge_api_raw_io": 1},
 }
 
-SYMBOLS = ("edge_api_raw_io", "edge_api_write_tag", "edge_api_write_tag_ex")
+SYMBOLS = ("edge_api_raw_io", "edge_api_raw_io_ex", "edge_api_write_tag",
+           "edge_api_write_tag_ex")
 
 # Tests and fixtures are validated by their own suites; generated and vendored
 # trees are out of scope (same policy as check_aggregate_boundary.py).
@@ -315,6 +318,10 @@ SELFTEST_BASELINE = {
         "__typeof__(int) edge_api_raw_io(int bus_id) {\n"
         "    return bus_id;\n"
         "}\n"
+        "\n"
+        "int edge_api_raw_io_ex(int bus_id) {\n"
+        "    return bus_id;\n"
+        "}\n"
     ),
     "targets/iems/app/iems_execution_adapter.c": (
         "void execute_write(void) {\n"
@@ -327,7 +334,7 @@ SELFTEST_BASELINE = {
         "}\n"
         "\n"
         "void rest_raw(void) {\n"
-        "    edge_api_raw_io(0);\n"
+        "    edge_api_raw_io_ex(0);\n"
         "}\n"
     ),
     "targets/dcu/app/dcu_node.c": (
@@ -361,9 +368,10 @@ SELFTEST_BASELINE = {
 
 SELFTEST_EXPECTED_PASSES = [
     ("execution.write_tag", "targets/iems/app/iems_node.c", 6),
-    ("edge_api_raw_io", "infra/uds_rpc/src/rest_server.c", 6),
+    ("edge_api_raw_io_ex", "infra/uds_rpc/src/rest_server.c", 6),
     ("edge_api_raw_io", "targets/dcu/app/dcu_node.c", 2),
     ("edge_api_raw_io", "components/edge_api/src/edge_api.c", 9),
+    ("edge_api_raw_io_ex", "components/edge_api/src/edge_api.c", 13),
     ("edge_api_write_tag", "infra/uds_rpc/src/rest_server.c", 2),
     ("edge_api_write_tag", "components/edge_api/src/edge_api.c", 5),
     ("edge_api_write_tag_ex", "targets/iems/app/iems_execution_adapter.c", 2),
@@ -436,6 +444,19 @@ SELFTEST_CASES = [
             )
         },
         ["FAIL edge_api_raw_io targets/iems/app/asm_escape.c:2"],
+    ),
+    (
+        # The `_ex` raw-io entry must be whitelisted the same way as the
+        # legacy symbol; a targets/ call is egress and fails closed.
+        "raw_io_ex_from_target",
+        {
+            "targets/iems/app/raw_io_ex.c": (
+                "void raw_io_ex(void *tx) {\n"
+                "    edge_api_raw_io_ex(0, tx, NULL, NULL);\n"
+                "}\n"
+            )
+        },
+        ["FAIL edge_api_raw_io_ex targets/iems/app/raw_io_ex.c:2"],
     ),
     (
         # P5-03b c20: the 8005 sink is the only execution.write_tag caller.

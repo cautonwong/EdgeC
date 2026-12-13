@@ -1137,6 +1137,16 @@ TEST_MATRIX = [
         "expect_bad": "FAIL edge_api_write_tag_ex infra/uds_rpc/src/new_endpoint.c:2"
     },
     {
+        # The `_ex` raw-io entry is egress too: a targets/iems caller must be
+        # rejected, not silently allowed through the new API.
+        "guard_name": "check_iems_command_egress.py (raw_io_ex)",
+        "script": os.path.join(SCRIPTS_DIR, "check_iems_command_egress.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_iems_command_egress"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_command_egress"),
+        "arg_flag": "--root",
+        "expect_bad": "FAIL edge_api_raw_io_ex targets/iems/app/raw_io_ex.c:2"
+    },
+    {
         "guard_name": "check_acceptance_wrapper_signals.py",
         "script": os.path.join(SCRIPTS_DIR, "check_acceptance_wrapper_signals.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_acceptance_wrapper_signals"),

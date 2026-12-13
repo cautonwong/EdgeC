@@ -64,7 +64,8 @@ uint64_t s_next_id = 1;
 
 /* components/edge_north has no process-wide state (storage is manager-owned). */
 
-/* components/data_plane/stream_ring */int g_dsp_stage_current_fd = -1;
+/* components/data_plane/stream_ring */
+int g_dsp_stage_current_fd = -1;
 void *g_dsp_stage_map_ptr = NULL;
 uint64_t g_stage_rms_counter;
 custom_stage_factory_t g_custom_stage_factories[MAX_CUSTOM_STAGE_FACTORIES];
