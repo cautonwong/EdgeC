@@ -32,6 +32,7 @@ import json
 import math
 import os
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -43,6 +44,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_PORT = ROOT / "tools/migration/golden/port/port_config.json"
+
+_CHILDREN: list[subprocess.Popen] = []
+
+
+def _terminate_children(signum, _frame):
+    for child in list(_CHILDREN):
+        try:
+            child.terminate()
+        except OSError:
+            pass
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, _terminate_children)
+signal.signal(signal.SIGINT, _terminate_children)
 GOLDEN_EMS = ROOT / "tools/migration/golden/ems/ems_cfg.json"
 SKIP = {"coverage.json"}
 
@@ -334,6 +350,7 @@ def run_one(trace: dict, product: Path, probe: Path, work: Path) -> dict:
     log_path = work / vendor / "product.log"
     log = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen([str(product)], stdout=log, stderr=subprocess.STDOUT, env=env)
+    _CHILDREN.append(proc)
     commands, decoded, errors = [], {}, []
     try:
         if not wait_port(ua_port, proc, 20.0):
@@ -371,6 +388,8 @@ def run_one(trace: dict, product: Path, probe: Path, work: Path) -> dict:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5)
+        if proc in _CHILDREN:
+            _CHILDREN.remove(proc)
         log.close()
         final_regs = sim.snapshot()
         frames = sim.frame_copy()
