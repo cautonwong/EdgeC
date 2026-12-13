@@ -6,8 +6,10 @@ Two structural rules for POLISH-ARCH Phase A:
      (g_* / s_*). Its archives must link standalone without
      targets/common/process_state.c.
   2. targets/ may not add new private-header backdoors into
-     components/*/src or infra/*/src; the Phase A baseline pins the existing
-     eight and the ratchet forbids growth.
+     components/*/src or infra/*/src; the ratchet baseline pins the existing
+     six and forbids growth. An entry that no targets/ file includes any more
+     is stale and must be deleted (a pinned header that stopped being a
+     backdoor must not stay in the ledger).
 
 With --build, nm -u over the six foundation archives also rejects any
 undefined g_* / s_* symbol.
@@ -56,12 +58,17 @@ def check_sources(root):
     if os.path.isfile(baseline_path):
         baseline = {line.strip() for line in open(baseline_path, encoding="utf-8")
                     if line.strip() and not line.startswith("#")}
+    used = set()
     for path in _files(root, "targets"):
         text = _strip_comments(open(path, encoding="utf-8", errors="replace").read())
         rel = os.path.relpath(path, root)
         for match in PRIVATE_INCLUDE.finditer(text):
+            used.add(match.group(1))
             if match.group(1) not in baseline:
                 problems.append(f"{rel}: new private-header backdoor '{match.group(1)}'")
+    for stale in sorted(baseline - used):
+        problems.append(f"{BASELINE}: stale baseline entry '{stale}' "
+                        "(no targets/ include; delete it)")
     return problems
 
 
@@ -97,6 +104,30 @@ def selftest():
     if PRIVATE_INCLUDE.search(_strip_comments(good)) or not PRIVATE_INCLUDE.search(bad_include):
         print(f"❌ {PREFIX} selftest: include rule mismatch")
         return 1
+
+    # 陈旧 baseline：pinned header 已不再被 targets/ include 时必须失败。
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="foundation-standalone-") as tmp:
+        os.makedirs(os.path.join(tmp, "foundation", "src"))
+        os.makedirs(os.path.join(tmp, "targets"))
+        os.makedirs(os.path.join(tmp, "ci", "baseline"))
+        with open(os.path.join(tmp, "foundation", "src", "sample.c"), "w",
+                  encoding="utf-8") as handle:
+            handle.write(good)
+        target = os.path.join(tmp, "targets", "sample.c")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("int target(void) { return 0; }\n")
+        with open(os.path.join(tmp, BASELINE), "w", encoding="utf-8") as handle:
+            handle.write("components/edge_core/src/stale.h\n")
+        stale = check_sources(tmp)
+        if not any("stale baseline entry" in problem for problem in stale):
+            print(f"❌ {PREFIX} selftest: stale baseline entry accepted: {stale}")
+            return 1
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write('#include "components/edge_core/src/stale.h"\n')
+        if check_sources(tmp):
+            print(f"❌ {PREFIX} selftest: pinned include rejected: {check_sources(tmp)}")
+            return 1
     print(f"✅ {PREFIX} selftest passed.")
     return 0
 

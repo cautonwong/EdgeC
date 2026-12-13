@@ -242,7 +242,7 @@ static void _exchange_apdu(const uint8_t *apdu, size_t apdu_len, uint8_t expecte
     src.accept_axdr = dcu_north_accept_axdr;
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     static uint8_t backing[512];
     net_buf_t out;

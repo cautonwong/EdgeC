@@ -56,13 +56,6 @@ typedef struct {
 edge_agent_t *edge_agent_create_in(edge_agent_storage_t *storage, edge_agent_config_t cfg);
 
 /**
- * @brief Create Edge-Ops management agent
- * @param cfg Agent configuration
- * @return Agent handle, NULL on failure
- */
-edge_agent_t *edge_agent_create(edge_agent_config_t cfg);
-
-/**
  * @brief Start agent (connects to MQTT broker, begins heartbeat)
  */
 int edge_agent_start(edge_agent_t *agent, uv_loop_t *loop);

@@ -22,22 +22,17 @@
 #include "arbiter.h"
 #include "edge_license.h"
 #include "edge_guard.h"
-#include "edge_agent.h"
 #include "snf_manager.h"
 #include "stream_engine.h"
 #include "bus_orchestrator.h"
 #include "protocol_bridge.h"
 #include "edge_io_guard_port.h"
-#include "edge_slave_plane.h"
-#include "north_driver_adapter.h"
 
 #include "components/edge_api/src/edge_api_priv.h"
 #include "components/edge_io/src/engines/engine_priv_internal.h"
 #include "components/edge_core/src/edge_metrics_priv.h"
 #include "components/data_plane/stream_ring/src/pipeline_loader_priv.h"
 #include "infra/crypto/src/edge_guard_dpi_priv.h"
-#include "infra/platform/src/io_executor_linux_priv.h"
-#include "infra/edge_ports/src/edge_port_adapters_priv.h"
 #include "components/edge_mgmt/src/app_upgrade_grants.h"
 
 /* foundation */
@@ -90,22 +85,6 @@ edge_guard_dpi_storage_t g_default_dpi_storage;
 dpi_engine_ctx_t *g_dpi = NULL;
 bool g_license_active = false;
 edgec_tier_t g_runtime_tier = TIER_BASIC;
-
-/* infra/platform */
-curl_multi_ctx_t *g_curl_ctx = NULL;
-
-/* infra/drivers/io_drivers */
-_Thread_local uint8_t s_axdr_buf[EDGE_SLAVE_AXDR_MAX];
-uint8_t s_piid;
-uint16_t s_tid;
-_Thread_local uint8_t t_frame[NORTH_DRIVER_FRAME_BYTES];
-
-/* infra/drivers/mqtt_transport */
-edge_agent_storage_t g_default_agent_storage;
-
-/* infra/edge_ports */
-mock_ports_state_t s_mock_state;
-bool s_mock_init = false;
 
 /* infra/uds_rpc */
 uint8_t g_last_raw_rx[1024]; // stack-ok: composition-root-owned rx frame buffer
