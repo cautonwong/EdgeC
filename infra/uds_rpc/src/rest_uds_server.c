@@ -429,8 +429,12 @@ static void process_input(uds_client_t *client) {
     }
 
     char actor[64] = "local";
-    if (has_actor && valid_actor(actor_header, strlen(actor_header))) {
-        snprintf(actor, sizeof(actor), "%s", actor_header);
+    size_t actor_len = strlen(actor_header);
+    if (has_actor && valid_actor(actor_header, actor_len)) {
+        /* valid_actor 已把长度限制在 1..63；按长度复制，避免 GCC -O0 看不清
+         * 该上界而对 snprintf 报 -Wformat-truncation。 */
+        memcpy(actor, actor_header, actor_len);
+        actor[actor_len] = '\0';
     }
 
     handle_request(client, method, path, body, request_id, actor);

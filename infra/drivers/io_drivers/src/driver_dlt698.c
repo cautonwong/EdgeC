@@ -29,9 +29,8 @@
 /* 上报未确认的有界解锁时间：确认丢了不能把后续上报永远卡死（ADR-0017）。 */
 #define DLT698_REPORT_TIMEOUT_MS 5000u
 
-/* A-XDR 编码缓冲：单线程事件循环，一问一答串行复用；不进栈、不引入动态内存。
- * 同一线程并行处理多路 698 从站时，需改为调用方/池缓冲（ADR-0013 §3）。 */
-extern _Thread_local uint8_t s_axdr_buf[EDGE_SLAVE_AXDR_MAX];
+/* A-XDR 编码缓冲是每个会话自己的 scratch（见 dlt698_session_t）：不进栈、
+ * 不引入动态内存，也不再跨设备共享（ADR-0013 §3）。 */
 
 /* 逐字节提升到 uint32_t 再移位：0xF2 高字节左移 24 位在 int 里是 UB。 */
 static uint32_t _read_be32(const uint8_t *p) {
@@ -49,9 +48,6 @@ typedef struct {
     uint8_t write_type; /**< A-XDR 类型标签 */
     double write_value; /**< 写入值（raw） */
 } dlt698_req_t;
-
-/* PIID 是协议层序号，不依赖任何全局服务 */
-extern uint8_t s_piid;
 
 static void _fill_sa(dlt698_req_t *p, uint32_t slave_id) {
     memset(p->sa_addr, 0, sizeof(p->sa_addr));
@@ -103,7 +99,8 @@ static int dlt698_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id,
 
     p->oad = point_id;
     _fill_sa(p, slave_id);
-    p->piid = ++s_piid;
+    /* PIID 是本次请求实例自己的服务序号；不再跨设备共享一个全局计数器。 */
+    ++p->piid;
     p->raw = 0;
     return 0;
 }
@@ -316,9 +313,12 @@ typedef struct {
     uint8_t report_piid;
     uint64_t report_sent_ms;
     dlt698_acl_t acl;
+    /* 本会话独占的 A-XDR scratch：多路 698 从站并行时互不覆盖（ADR-0013 §3）。 */
+    uint8_t axdr_buf[EDGE_SLAVE_AXDR_MAX];
 } dlt698_session_t;
 
-_Static_assert(sizeof(dlt698_session_t) <= 4096, "DLT698 session exceeds DRIVER_PRIV_SIZE");
+_Static_assert(sizeof(dlt698_session_t) <= DRIVER_PRIV_SIZE,
+               "DLT698 session exceeds DRIVER_PRIV_SIZE");
 
 /* 对象列表结构（7.3.20 表182）：array { structure { OI, structure { attr[], method[] } } }，
  * 字段是 A-XDR Data；越界即不可用。 */
@@ -398,12 +398,12 @@ static bool _acl_load(dlt698_session_t *s, const edge_slave_source_ops_t *src, v
     s->acl.count = 0;
     if (!src || !src->object_list || src->object_list_oad == 0) return false;
     size_t len = 0;
-    if (src->object_list(src_ctx, src->object_list_oad, s_axdr_buf, sizeof(s_axdr_buf), &len) !=
+    if (src->object_list(src_ctx, src->object_list_oad, s->axdr_buf, sizeof(s->axdr_buf), &len) !=
             0 ||
-        len == 0 || len > sizeof(s_axdr_buf)) {
+        len == 0 || len > sizeof(s->axdr_buf)) {
         return false;
     }
-    return _acl_parse(s_axdr_buf, len, &s->acl);
+    return _acl_parse(s->axdr_buf, len, &s->acl);
 }
 
 static const dlt698_acl_object_t *_acl_find(const dlt698_session_t *s, uint16_t oi) {
@@ -618,6 +618,7 @@ static int _handle_set_request(const dlt698_addr_t *sa, uint8_t piid, const uint
 static int _handle_get_record(const dlt698_addr_t *sa, uint8_t piid, const uint8_t *payload,
                               size_t payload_len, const edge_slave_source_ops_t *src, void *src_ctx,
                               void *session, net_buf_t *out) {
+    dlt698_session_t *s = (dlt698_session_t *)session;
     uint32_t oad = 0;
     dlt698_record_sel_t sel;
     dlt698_rcsd_t rcsd;
@@ -658,7 +659,7 @@ static int _handle_get_record(const dlt698_addr_t *sa, uint8_t piid, const uint8
     }
     for (size_t i = 0; i < total; i++) {
         size_t row_len = 0;
-        rc = src->record.row(src_ctx, oad, i, s_axdr_buf, sizeof(s_axdr_buf), &row_len);
+        rc = src->record.row(src_ctx, oad, i, s->axdr_buf, sizeof(s->axdr_buf), &row_len);
         if (rc != 0 || row_len == 0) {
             src->record.end(src_ctx, oad);
             out->b.len = (uint16_t)stream.start_len;
@@ -666,7 +667,7 @@ static int _handle_get_record(const dlt698_addr_t *sa, uint8_t piid, const uint8
             return dlt698_encode_get_record_response_dar(sa, piid, oad, rcsd.items, rcsd.count, dar,
                                                          out);
         }
-        if (dlt698_encode_get_record_row(out, s_axdr_buf, row_len) != 0) {
+        if (dlt698_encode_get_record_row(out, s->axdr_buf, row_len) != 0) {
             src->record.end(src_ctx, oad);
             out->b.len = (uint16_t)stream.start_len;
             return dlt698_encode_get_record_response_dar(sa, piid, oad, rcsd.items, rcsd.count,
@@ -686,6 +687,7 @@ static int _handle_get_request(const dlt698_addr_t *sa, uint8_t piid, uint8_t ch
                                const uint8_t *payload, size_t payload_len,
                                const edge_slave_source_ops_t *src, void *src_ctx, void *session,
                                net_buf_t *out) {
+    dlt698_session_t *s = (dlt698_session_t *)session;
     /* [2] GetRequestNormalList：payload = count(1) | OAD(4)×n | 时间标签(1)。
      * 标准 6.3.8.1.2 表66。逐项都要给结果：读不到的回 DAR，不能少返一项 ——
      * 主站请求 2 个 OAD 只拿回 1 个读数还判通过，是最典型的假绿。 */
@@ -710,13 +712,13 @@ static int _handle_get_request(const dlt698_addr_t *sa, uint8_t piid, uint8_t ch
             if (src && src->resolve_axdr) {
                 /* A-XDR 通道：完整值（含类型标签）。实现后不再回落标量；
                  * 失败按产品给的失败原因映射 DAR，不截断。单缓冲逐项复用。 */
-                int rc = src->resolve_axdr(src_ctx, oad, s_axdr_buf, sizeof(s_axdr_buf), &dlen);
-                if (rc != 0 || dlen == 0 || dlen > sizeof(s_axdr_buf)) {
+                int rc = src->resolve_axdr(src_ctx, oad, s->axdr_buf, sizeof(s->axdr_buf), &dlen);
+                if (rc != 0 || dlen == 0 || dlen > sizeof(s->axdr_buf)) {
                     uint8_t dar = (rc != 0) ? _dar_for_source_rc(rc) : DLT698_DAR_TYPE_MISMATCH;
                     if (dlt698_encode_get_response_list_item_dar(out, oad, dar) != 0) return -1;
                     continue;
                 }
-                if (dlt698_encode_get_response_list_item(out, oad, s_axdr_buf, dlen) != 0) {
+                if (dlt698_encode_get_response_list_item(out, oad, s->axdr_buf, dlen) != 0) {
                     if (dlt698_encode_get_response_list_item_dar(
                             out, oad, DLT698_DAR_TEMPORARY_FAILURE) != 0) {
                         return -1;
@@ -758,13 +760,13 @@ static int _handle_get_request(const dlt698_addr_t *sa, uint8_t piid, uint8_t ch
     }
     if (src && src->resolve_axdr) {
         size_t dlen = 0;
-        int rc = src->resolve_axdr(src_ctx, oad, s_axdr_buf, sizeof(s_axdr_buf), &dlen);
-        if (rc != 0 || dlen == 0 || dlen > sizeof(s_axdr_buf)) {
+        int rc = src->resolve_axdr(src_ctx, oad, s->axdr_buf, sizeof(s->axdr_buf), &dlen);
+        if (rc != 0 || dlen == 0 || dlen > sizeof(s->axdr_buf)) {
             uint8_t dar = (rc != 0) ? _dar_for_source_rc(rc) : DLT698_DAR_TYPE_MISMATCH;
             dlt698_encode_get_response_dar(sa, piid, oad, dar, out);
             return 0;
         }
-        if (dlt698_encode_get_response(sa, piid, oad, s_axdr_buf, dlen, out) != 0) {
+        if (dlt698_encode_get_response(sa, piid, oad, s->axdr_buf, dlen, out) != 0) {
             /* 响应缓冲放不下（例如 106 项对象列表 4306 B）：不截断、不越界，
              * 回 DAR 2 让主站知道本次没取到。 */
             dlt698_encode_get_response_dar(sa, piid, oad, DLT698_DAR_TEMPORARY_FAILURE, out);
@@ -961,7 +963,7 @@ static int dlt698_req_tick(void *priv, const edge_north_source_ops_t *north, voi
     if (!slave || !slave->report.next || !s->sa_len) return 0;
 
     size_t blen = 0;
-    int rc = slave->report.next(slave->report.ctx, s_axdr_buf, sizeof(s_axdr_buf), &blen);
+    int rc = slave->report.next(slave->report.ctx, s->axdr_buf, sizeof(s->axdr_buf), &blen);
     if (rc != 0 || blen == 0) return 0;
     if (blen < 2) return -1; /* 体至少 CHOICE + PIID */
 
@@ -970,12 +972,12 @@ static int dlt698_req_tick(void *priv, const edge_north_source_ops_t *north, voi
 
     net_buf_t *tx = net_buf_alloc(pool, 0);
     if (!tx) return 0;
-    if (dlt698_encode_report_frame(&sa, s_axdr_buf, blen, tx) != 0) {
+    if (dlt698_encode_report_frame(&sa, s->axdr_buf, blen, tx) != 0) {
         net_buf_unref(tx);
         return 0;
     }
     s->report_pending = true;
-    s->report_piid = s_axdr_buf[1];
+    s->report_piid = s->axdr_buf[1];
     s->report_sent_ms = now;
     *out_tx = tx;
     return 0;

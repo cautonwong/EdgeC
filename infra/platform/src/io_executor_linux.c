@@ -22,14 +22,23 @@
 #include "edge_log.h"
 #include "io_executor.h"
 #include "io_executor_linux.h"
-#include "io_executor_linux_priv.h"
 #include "io_handle_priv.h"
 
 /* --- 0. Libcurl Multi-Socket 集成 --- */
 
+/* 每个 HTTP 句柄独占一份 multi：timer/socket 回调的 userp 指向它，句柄销毁时
+ * 随句柄关闭；不再有进程级 g_curl_ctx，所以两个 HTTP 句柄互不覆盖。 */
+typedef struct {
+    CURLM* multi;
+    uv_timer_t timer;
+    uv_loop_t* loop;
+    bool closing; /* curl_multi_cleanup 期间 socket 回调不得再写 multi */
+} curl_multi_ctx_t;
+
 typedef struct {
     uv_poll_t poll_handle;
     curl_socket_t sockfd;
+    CURLM* multi;
 } curl_poll_ctx_t;
 
 /* --- Linux 统一 IO Handle 内部实现 --- */
@@ -47,6 +56,7 @@ typedef struct linux_io_handle_s {
     net_buf_t* pending_tx;
     size_t tx_off; /* pending_tx 已发出的字节数：非阻塞 fd 允许部分写 */
     io_type_t type;
+    uv_loop_t* loop;
     /* 产品层的链路存亡观察者：与 base.cb（引擎消费数据）分开 */
     void (*link_cb)(io_handle_t* h, io_event_t evt, void* user_data);
     void* link_user_data;
@@ -57,12 +67,14 @@ typedef struct linux_io_handle_s {
     // HTTP 专用
     net_buf_t* http_rx_nb;
     struct curl_slist* http_hdrs;
+    curl_multi_ctx_t* curl_ctx; /* 懒创建；随本句柄销毁 */
 } linux_io_handle_t;
 
 static void _on_curl_timeout(uv_timer_t* handle) {
-    (void)handle;
+    curl_multi_ctx_t* ctx = (curl_multi_ctx_t*)handle->data;
+    if (!ctx || !ctx->multi) return;
     int running_handles;
-    curl_multi_socket_action(g_curl_ctx->multi, CURL_SOCKET_TIMEOUT, 0, &running_handles);
+    curl_multi_socket_action(ctx->multi, CURL_SOCKET_TIMEOUT, 0, &running_handles);
 }
 
 static int _curl_timer_cb(CURLM* multi, long timeout_ms, void* userp) {
@@ -82,36 +94,36 @@ static void _on_curl_poll(uv_poll_t* handle, int status, int events) {
     int running_handles;
     int flags = 0;
     curl_poll_ctx_t* poll_ctx = (curl_poll_ctx_t*)handle->data;
+    if (!poll_ctx || !poll_ctx->multi) return;
 
     if (events & UV_READABLE) flags |= CURL_CSELECT_IN;
     if (events & UV_WRITABLE) flags |= CURL_CSELECT_OUT;
 
-    curl_multi_socket_action(g_curl_ctx->multi, poll_ctx->sockfd, flags, &running_handles);
+    curl_multi_socket_action(poll_ctx->multi, poll_ctx->sockfd, flags, &running_handles);
 
     CURLMsg* msg;
     int msgs_left;
-    while ((msg = curl_multi_info_read(g_curl_ctx->multi, &msgs_left))) {
-        if (msg->msg == CURLMSG_DONE) {
-            CURL* easy = msg->easy_handle;
-            linux_io_handle_t* impl = NULL;
-            curl_easy_getinfo(easy, CURLINFO_PRIVATE, &impl);
+    msg = curl_multi_info_read(poll_ctx->multi, &msgs_left);
+    if (!msg || msg->msg != CURLMSG_DONE) return;
 
-            if (impl) {
-                /* 回调可能 destroy 句柄并释放 impl：先摘句柄、取走 pending，
-                 * 回调后只 unref 本地保存的那份，不再碰 impl/easy。 */
-                net_buf_t* pending = impl->pending_tx;
-                impl->pending_tx = NULL;
-                curl_multi_remove_handle(g_curl_ctx->multi, easy);
-                if (msg->data.result == CURLE_OK) {
-                    impl->base.cb(&impl->base, IO_EVENT_TX_DONE, NULL, impl->base.user_data);
-                } else {
-                    impl->base.cb(&impl->base, IO_EVENT_ERROR, (void*)(intptr_t)msg->data.result,
-                                  impl->base.user_data);
-                }
-                if (pending) net_buf_unref(pending);
-            }
-        }
+    CURL* easy = msg->easy_handle;
+    linux_io_handle_t* impl = NULL;
+    curl_easy_getinfo(easy, CURLINFO_PRIVATE, &impl);
+    if (!impl) return;
+
+    /* 回调可能 destroy 句柄（清理本 multi、释放 impl）：先摘句柄、取走 pending，
+     * 回调后只 unref 本地保存的那份，不再碰 impl/easy/multi。
+     * 一个 multi 只挂一个 easy（本句柄），所以处理完这一条即可返回。 */
+    net_buf_t* pending = impl->pending_tx;
+    impl->pending_tx = NULL;
+    curl_multi_remove_handle(poll_ctx->multi, easy);
+    if (msg->data.result == CURLE_OK) {
+        impl->base.cb(&impl->base, IO_EVENT_TX_DONE, NULL, impl->base.user_data);
+    } else {
+        impl->base.cb(&impl->base, IO_EVENT_ERROR, (void*)(intptr_t)msg->data.result,
+                      impl->base.user_data);
     }
+    if (pending) net_buf_unref(pending);
 }
 
 static void _on_poll_close(uv_handle_t* handle) {
@@ -122,12 +134,14 @@ static int _curl_socket_cb(CURL* easy, curl_socket_t s, int action, void* userp,
     (void)easy;
     curl_multi_ctx_t* ctx = (curl_multi_ctx_t*)userp;
     curl_poll_ctx_t* poll_ctx = (curl_poll_ctx_t*)socketp;
+    if (!ctx || !ctx->multi) return -1;
 
     if (action == CURL_POLL_IN || action == CURL_POLL_OUT || action == CURL_POLL_INOUT) {
         if (!poll_ctx) {
             poll_ctx = calloc(1, sizeof(curl_poll_ctx_t));
             if (!poll_ctx) return -1;
             poll_ctx->sockfd = s;
+            poll_ctx->multi = ctx->multi;
             uv_poll_init(ctx->loop, &poll_ctx->poll_handle, s);
             poll_ctx->poll_handle.data = poll_ctx;
             curl_multi_assign(ctx->multi, s, poll_ctx);
@@ -140,33 +154,51 @@ static int _curl_socket_cb(CURL* easy, curl_socket_t s, int action, void* userp,
         if (poll_ctx) {
             uv_poll_stop(&poll_ctx->poll_handle);
             uv_close((uv_handle_t*)&poll_ctx->poll_handle, _on_poll_close);
-            curl_multi_assign(ctx->multi, s, NULL);
+            /* cleanup 期间调 multi API 是未定义行为；此时 multi 即将消失，无需清 userp。 */
+            if (!ctx->closing) curl_multi_assign(ctx->multi, s, NULL);
         }
     }
     return 0;
 }
 
-static void _ensure_curl_init(uv_loop_t* loop) {
-    if (g_curl_ctx) return;
-    g_curl_ctx = calloc(1, sizeof(curl_multi_ctx_t));
-    if (!g_curl_ctx) return;
-    g_curl_ctx->loop = loop;
-    g_curl_ctx->multi = curl_multi_init();
-    if (!g_curl_ctx->multi) {
-        free(g_curl_ctx);
-        g_curl_ctx = NULL;
-        return;
+static int _ensure_curl_ctx(linux_io_handle_t* impl) {
+    if (impl->curl_ctx) return 0;
+    curl_multi_ctx_t* ctx = calloc(1, sizeof(curl_multi_ctx_t));
+    if (!ctx) return -1;
+    ctx->loop = impl->loop;
+    ctx->multi = curl_multi_init();
+    if (!ctx->multi) {
+        free(ctx);
+        return -1;
     }
-    uv_timer_init(loop, &g_curl_ctx->timer);
-    g_curl_ctx->timer.data = g_curl_ctx;
-    curl_multi_setopt(g_curl_ctx->multi, CURLMOPT_SOCKETFUNCTION, _curl_socket_cb);
-    curl_multi_setopt(g_curl_ctx->multi, CURLMOPT_SOCKETDATA, g_curl_ctx);
-    curl_multi_setopt(g_curl_ctx->multi, CURLMOPT_TIMERFUNCTION, _curl_timer_cb);
-    curl_multi_setopt(g_curl_ctx->multi, CURLMOPT_TIMERDATA, g_curl_ctx);
+    uv_timer_init(ctx->loop, &ctx->timer);
+    ctx->timer.data = ctx;
+    curl_multi_setopt(ctx->multi, CURLMOPT_SOCKETFUNCTION, _curl_socket_cb);
+    curl_multi_setopt(ctx->multi, CURLMOPT_SOCKETDATA, ctx);
+    curl_multi_setopt(ctx->multi, CURLMOPT_TIMERFUNCTION, _curl_timer_cb);
+    curl_multi_setopt(ctx->multi, CURLMOPT_TIMERDATA, ctx);
+    impl->curl_ctx = ctx;
+    return 0;
 }
 
 static void _on_curl_ctx_close(uv_handle_t* handle) {
-    free(handle->data);
+    curl_multi_ctx_t* ctx = (curl_multi_ctx_t*)handle->data;
+    if (ctx->multi) curl_multi_cleanup(ctx->multi);
+    free(ctx);
+}
+
+/* 创建失败路径：此时不在 curl 回调里，可同步 cleanup；timer 关闭后释放 ctx。 */
+static void _release_curl_ctx(linux_io_handle_t* impl) {
+    curl_multi_ctx_t* ctx = impl->curl_ctx;
+    if (!ctx) return;
+    ctx->closing = true;
+    uv_timer_stop(&ctx->timer);
+    if (ctx->multi) {
+        curl_multi_cleanup(ctx->multi);
+        ctx->multi = NULL;
+    }
+    uv_close((uv_handle_t*)&ctx->timer, _on_curl_ctx_close);
+    impl->curl_ctx = NULL;
 }
 
 int io_handle_enable_read(io_handle_t *h, bool enable) {
@@ -194,13 +226,8 @@ static void _notify_link(linux_io_handle_t *impl) {
 }
 
 void io_executor_cleanup(void) {
-    if (g_curl_ctx) {
-        uv_timer_stop(&g_curl_ctx->timer);
-        curl_multi_cleanup(g_curl_ctx->multi);
-        g_curl_ctx->multi = NULL;
-        uv_close((uv_handle_t*)&g_curl_ctx->timer, _on_curl_ctx_close);
-        g_curl_ctx = NULL;
-    }
+    /* 每个 HTTP 句柄在 destroy 时清理自己的 multi/timer。保留此入口仅为
+     * ABI 兼容（scripts/check_symbols_baseline.sh 校验该导出符号）。 */
 }
 
 /* --- 1. 基于 Poll (FD) 的通用处理 (UART, CAN, UDS) --- */
@@ -457,22 +484,24 @@ static size_t _on_curl_write(void* ptr, size_t size, size_t nmemb, void* userp) 
 
 static int _http_enable_read(io_handle_t* h, bool enable) {
     linux_io_handle_t* impl = (linux_io_handle_t*)h;
+    if (!impl->curl_ctx || !impl->curl_ctx->multi) return -1;
     if (enable)
-        curl_multi_add_handle(g_curl_ctx->multi, impl->handle.curl);
+        curl_multi_add_handle(impl->curl_ctx->multi, impl->handle.curl);
     else
-        curl_multi_remove_handle(g_curl_ctx->multi, impl->handle.curl);
+        curl_multi_remove_handle(impl->curl_ctx->multi, impl->handle.curl);
     return 0;
 }
 
 static int _http_write_async(io_handle_t* h, net_buf_t* buf) {
     linux_io_handle_t* impl = (linux_io_handle_t*)h;
+    if (!impl->curl_ctx || !impl->curl_ctx->multi) return -1;
     if (impl->pending_tx) return -EBUSY;
     if (buf && buf->b.len > 0) {
         curl_easy_setopt(impl->handle.curl, CURLOPT_POSTFIELDS, buf->b.data);
         curl_easy_setopt(impl->handle.curl, CURLOPT_POSTFIELDSIZE, (long)buf->b.len);
     }
     if (buf) impl->pending_tx = net_buf_ref(buf);
-    CURLMcode mrc = curl_multi_add_handle(g_curl_ctx->multi, impl->handle.curl);
+    CURLMcode mrc = curl_multi_add_handle(impl->curl_ctx->multi, impl->handle.curl);
     /* 句柄已在 multi（如 enable_read 已加入）：引用交给在途传输，完成时释放。 */
     if (mrc == CURLM_ADDED_ALREADY) return 0;
     if (mrc != CURLM_OK) {
@@ -508,8 +537,15 @@ static int _http_ioctl(io_handle_t* h, int cmd, void* arg) {
 
 static void _http_destroy(io_handle_t* h) {
     linux_io_handle_t* impl = (linux_io_handle_t*)h;
-    if (g_curl_ctx && g_curl_ctx->multi) {
-        curl_multi_remove_handle(g_curl_ctx->multi, impl->handle.curl);
+    curl_multi_ctx_t* ctx = impl->curl_ctx;
+    if (ctx) {
+        if (ctx->multi) curl_multi_remove_handle(ctx->multi, impl->handle.curl);
+        ctx->closing = true; /* cleanup 的 socket-remove 回调不得再写 multi */
+        uv_timer_stop(&ctx->timer);
+        /* destroy 可能发生在 curl 自己的 socket 回调里：multi 的 cleanup 推迟到
+         * uv_close 回调（loop 上下文），否则 libcurl 回调返回后会用到已释放的 multi。 */
+        uv_close((uv_handle_t*)&ctx->timer, _on_curl_ctx_close);
+        impl->curl_ctx = NULL;
     }
     curl_easy_cleanup(impl->handle.curl);
     if (impl->http_hdrs) curl_slist_free_all(impl->http_hdrs);
@@ -743,6 +779,7 @@ io_handle_t* io_executor_create(uv_loop_t* loop, const io_config_t* cfg, net_buf
     impl->pool = pool;
     impl->type = cfg->type;
     impl->fd = -1;
+    impl->loop = loop;
     switch (cfg->type) {
         case IO_TYPE_UART: {
             int fd = open(cfg->params.uart.dev, O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -815,13 +852,13 @@ io_handle_t* io_executor_create(uv_loop_t* loop, const io_config_t* cfg, net_buf
             break;
         }
         case IO_TYPE_HTTP: {
-            _ensure_curl_init(loop);
-            if (!g_curl_ctx) {
+            if (_ensure_curl_ctx(impl) != 0) {
                 free(impl);
                 return NULL;
             }
             impl->handle.curl = curl_easy_init();
             if (!impl->handle.curl) {
+                _release_curl_ctx(impl);
                 free(impl);
                 return NULL;
             }

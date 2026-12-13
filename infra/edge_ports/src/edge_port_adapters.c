@@ -4,7 +4,6 @@
  */
 
 #include "edge_port.h"
-#include "edge_port_adapters_priv.h"
 #include "datahub.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -169,6 +168,19 @@ int edge_port_adapter_from_console_logger(edge_logger_port_t *out_logger) {
 
 #define MOCK_TAG_TABLE_SIZE 128
 
+/* 每个调用方存储一份：mock 表与模拟时钟不再跨测试/设备共享。 */
+typedef struct mock_ports_state_s {
+    double tag_values[MOCK_TAG_TABLE_SIZE];
+    bool tag_set[MOCK_TAG_TABLE_SIZE];
+    uint64_t simulated_time_us;
+    uint8_t prealloc_buffer[4096];
+    bool buffer_in_use;
+    pthread_mutex_t lock;
+} mock_ports_state_t;
+
+_Static_assert(sizeof(struct mock_ports_state_s) <= sizeof(edge_mock_ports_storage_t),
+               "edge_mock_ports_storage_t is too small for mock_ports_state_t");
+
 static int mock_read_tag(void *ctx, uint32_t tag_id, double *out_val, uint64_t *out_ts_us) {
     mock_ports_state_t *st = (mock_ports_state_t *)ctx;
     if (!st || !out_val) return -1;
@@ -242,40 +254,46 @@ static void mock_log_msg(void *ctx, int level, const char *tag, const char *msg)
     /* Silent mock logger */
 }
 
-int edge_port_create_mock_ports(edge_consumer_ports_t *out_ports, double initial_tag_val) {
-    if (!out_ports) return -1;
+int edge_port_create_mock_ports_in(edge_mock_ports_storage_t *storage,
+                                   edge_consumer_ports_t *out_ports, double initial_tag_val) {
+    if (!storage || !out_ports) return -1;
 
-    if (!s_mock_init) {
-        memset(&s_mock_state, 0, sizeof(s_mock_state));
-        pthread_mutex_init(&s_mock_state.lock, NULL);
-        s_mock_init = true;
-    }
+    memset(storage, 0, sizeof(*storage));
+    mock_ports_state_t *st = (mock_ports_state_t *)storage->raw;
+    pthread_mutex_init(&st->lock, NULL);
 
     for (int i = 0; i < MOCK_TAG_TABLE_SIZE; i++) {
-        s_mock_state.tag_values[i] = initial_tag_val;
-        s_mock_state.tag_set[i] = true;
+        st->tag_values[i] = initial_tag_val;
+        st->tag_set[i] = true;
     }
-    s_mock_state.simulated_time_us = 10000000ULL;
-    s_mock_state.buffer_in_use = false;
+    st->simulated_time_us = 10000000ULL;
+    st->buffer_in_use = false;
 
     out_ports->reader.read_tag = mock_read_tag;
     out_ports->reader.read_batch = mock_read_batch;
-    out_ports->reader.ctx = &s_mock_state;
+    out_ports->reader.ctx = st;
 
     out_ports->writer.write_tag = mock_write_tag;
     out_ports->writer.write_batch = mock_write_batch;
-    out_ports->writer.ctx = &s_mock_state;
+    out_ports->writer.ctx = st;
 
     out_ports->clock.now_us = mock_now_us;
     out_ports->clock.now_ms = mock_now_ms;
-    out_ports->clock.ctx = &s_mock_state;
+    out_ports->clock.ctx = st;
 
     out_ports->memory.acquire_buffer = mock_acquire_buffer;
     out_ports->memory.release_buffer = mock_release_buffer;
-    out_ports->memory.ctx = &s_mock_state;
+    out_ports->memory.ctx = st;
 
     out_ports->logger.log_msg = mock_log_msg;
-    out_ports->logger.ctx = &s_mock_state;
+    out_ports->logger.ctx = st;
 
     return 0;
+}
+
+void edge_port_destroy_mock_ports(edge_mock_ports_storage_t *storage) {
+    if (!storage) return;
+    mock_ports_state_t *st = (mock_ports_state_t *)storage->raw;
+    pthread_mutex_destroy(&st->lock);
+    memset(storage, 0, sizeof(*storage));
 }

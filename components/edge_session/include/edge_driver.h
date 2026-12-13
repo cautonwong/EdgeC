@@ -72,6 +72,11 @@ typedef struct edge_driver_ctx_s {
  * 645 的 dlt645_req_t 只有 24B，CAN 的 can_req_t 只有 24B。 */
 #define REQ_DRV_PRIV_MAX 128
 
+/* 有状态驱动的会话私有上下文字节数（driver_manager 的 slot 与调用方
+ * session 缓冲共用此上限）。16 KiB 容纳 DLT698 的 10 KiB A-XDR scratch；
+ * IEC104 等驱动仍按自己的更小 ctx_size 使用。 */
+#define DRIVER_PRIV_SIZE 16384
+
 struct edge_driver_s {
     const char *name; /**< 协议名称，如 "IEC104" */
     size_t ctx_size;  /**< 协议栈需要的私有上下文大小 */

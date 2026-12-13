@@ -76,8 +76,9 @@ static void test_mpc_dispatcher_caller_allocated_storage(void **state) {
                                    .min_power_kw = -50.0};
 
     /* 2. Setup mock ports */
+    edge_mock_ports_storage_t mock_storage;
     edge_consumer_ports_t mock_ports;
-    assert_int_equal(edge_port_create_mock_ports(&mock_ports, 0.0), 0);
+    assert_int_equal(edge_port_create_mock_ports_in(&mock_storage, &mock_ports, 0.0), 0);
     mpc_dispatcher_ports_t ports = {
         .reader = mock_ports.reader, .writer = mock_ports.writer, .clock = mock_ports.clock};
 
@@ -103,6 +104,7 @@ static void test_mpc_dispatcher_caller_allocated_storage(void **state) {
     double read_p = 0.0;
     mock_ports.reader.read_tag(mock_ports.reader.ctx, tag_p_out, &read_p, NULL);
     assert_true(read_p != 0.0);
+    edge_port_destroy_mock_ports(&mock_storage);
 }
 
 static void test_composition_root_caller_allocated_storage(void **state) {

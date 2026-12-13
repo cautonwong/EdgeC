@@ -14,7 +14,6 @@
 #define MAX_POLL_TARGETS 32
 #define MAX_DRIVER_INSTANCES 32
 #define MAX_STATELESS_INSTANCES 128
-#define DRIVER_PRIV_SIZE 4096
 #define MAX_POLL_TAGS 64
 #define MAX_DISPATCH_MSGS 64
 
@@ -27,7 +26,7 @@ typedef struct {
     bool in_use;
 } driver_inst_slot_t;
 
-/* 无会话状态（ctx_size == 0，如 DLT645/Modbus）的 request-native 驱动不需要 4KB priv：
+/* 无会话状态（ctx_size == 0，如 DLT645/Modbus）的 request-native 驱动不需要会话 priv：
  * 单独池化，避免 40+ 只表把 32 个有状态会话槽打满。 */
 typedef struct {
     edge_driver_ctx_t ctx;

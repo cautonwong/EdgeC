@@ -811,6 +811,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_foundation_standalone.py (stale baseline entry)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_standalone.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_standalone"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_standalone_stale"),
+        "arg_flag": "--root",
+        "expect_bad": "stale baseline entry"
+    },
+    {
         "guard_name": "check_dlt698_decode_arena.py",
         "script": os.path.join(SCRIPTS_DIR, "check_dlt698_decode_arena.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_dlt698_decode_arena"),

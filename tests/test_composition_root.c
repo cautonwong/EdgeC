@@ -25,8 +25,9 @@
 static void test_consumer_ports_mock_isolation(void **state) {
     (void)state;
 
+    edge_mock_ports_storage_t mock_storage;
     edge_consumer_ports_t mock_ports;
-    assert_int_equal(edge_port_create_mock_ports(&mock_ports, 0.0), 0);
+    assert_int_equal(edge_port_create_mock_ports_in(&mock_storage, &mock_ports, 0.0), 0);
 
     /* Setup mock battery values */
     uint32_t tag_cur = 101;
@@ -47,6 +48,38 @@ static void test_consumer_ports_mock_isolation(void **state) {
     assert_int_equal(mock_ports.reader.read_tag(mock_ports.reader.ctx, tag_volt, &voltage, NULL), 0);
     assert_float_equal(current, -10.0, 0.001);
     assert_float_equal(voltage, 3.28, 0.001);
+
+    edge_port_destroy_mock_ports(&mock_storage);
+}
+
+/* Two caller-owned mock storages have independent tag tables and clocks:
+ * writing one must not be visible through the other, and destroying one must
+ * leave the other usable. */
+static void test_mock_ports_storage_isolation(void **state) {
+    (void)state;
+
+    edge_mock_ports_storage_t storage_a;
+    edge_mock_ports_storage_t storage_b;
+    edge_consumer_ports_t ports_a;
+    edge_consumer_ports_t ports_b;
+    assert_int_equal(edge_port_create_mock_ports_in(&storage_a, &ports_a, 1.0), 0);
+    assert_int_equal(edge_port_create_mock_ports_in(&storage_b, &ports_b, 2.0), 0);
+
+    assert_int_equal(ports_a.writer.write_tag(ports_a.writer.ctx, 101, 42.0, 0), 0);
+    double value_a = 0.0;
+    double value_b = 0.0;
+    assert_int_equal(ports_a.reader.read_tag(ports_a.reader.ctx, 101, &value_a, NULL), 0);
+    assert_int_equal(ports_b.reader.read_tag(ports_b.reader.ctx, 101, &value_b, NULL), 0);
+    assert_float_equal(value_a, 42.0, 0.001);
+    assert_float_equal(value_b, 2.0, 0.001);
+
+    edge_port_destroy_mock_ports(&storage_a);
+
+    assert_int_equal(ports_b.writer.write_tag(ports_b.writer.ctx, 101, 7.0, 0), 0);
+    assert_int_equal(ports_b.reader.read_tag(ports_b.reader.ctx, 101, &value_b, NULL), 0);
+    assert_float_equal(value_b, 7.0, 0.001);
+
+    edge_port_destroy_mock_ports(&storage_b);
 }
 
 static void test_composition_root_lifecycle(void **state) {
@@ -145,6 +178,7 @@ static void test_composition_root_zero_allocation_memory_port(void **state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_consumer_ports_mock_isolation),
+        cmocka_unit_test(test_mock_ports_storage_isolation),
         cmocka_unit_test(test_composition_root_lifecycle),
         cmocka_unit_test(test_composition_root_dependency_injection),
         cmocka_unit_test(test_composition_root_zero_allocation_memory_port),

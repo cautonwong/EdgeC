@@ -17,10 +17,9 @@ typedef struct {
     driver_manager_t *mgr;
     edge_driver_ctx_t *driver;
     char protocol[32];
+    /* 编码结果的持有缓冲：每实例独立，下一次 encode 前有效（端口契约）。 */
+    uint8_t frame_buf[NORTH_DRIVER_FRAME_BYTES];
 } north_driver_adapter_ctx_t;
-
-/* The Paho PUBACK path and the northbound loop can encode concurrently. */
-extern _Thread_local uint8_t t_frame[NORTH_DRIVER_FRAME_BYTES];
 
 _Static_assert(sizeof(north_driver_adapter_ctx_t) <= NORTH_DRIVER_ADAPTER_STORAGE_BYTES,
                "north driver adapter storage is too small");
@@ -79,9 +78,9 @@ static void _detach(void *ctx, north_driver_t *driver) {
 static int _copy_frame(north_driver_adapter_ctx_t *a, net_buf_t *nb,
                        const uint8_t **out_data, size_t *out_len) {
     if (!a || !nb || !out_data || !out_len) return -1;
-    if (nb->b.len > sizeof(t_frame)) return -1;
-    memcpy(t_frame, nb->b.data, nb->b.len);
-    *out_data = t_frame;
+    if (nb->b.len > sizeof(a->frame_buf)) return -1;
+    memcpy(a->frame_buf, nb->b.data, nb->b.len);
+    *out_data = a->frame_buf;
     *out_len = nb->b.len;
     return 0;
 }

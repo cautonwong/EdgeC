@@ -18,7 +18,9 @@ typedef struct datahub_s datahub_t;
 typedef struct driver_manager_s driver_manager_t;
 
 typedef struct {
-    alignas(max_align_t) uint8_t raw[147456];
+    /* 32 个有状态会话槽，每槽 DRIVER_PRIV_SIZE (16 KiB) + 上下文；
+     * 另有 128 个无状态槽。静态断言在 driver_manager.c 校验。 */
+    alignas(max_align_t) uint8_t raw[557056];
 } driver_manager_storage_t;
 
 /**

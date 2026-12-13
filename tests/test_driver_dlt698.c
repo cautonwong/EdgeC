@@ -346,7 +346,7 @@ static int run_record_case(const uint8_t* apdu, size_t apdu_len, fake_record_t* 
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));
     size_t consumed = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     return dlt698_driver.req_slave_exchange(priv, session, frame, flen, &src, f, out, &consumed);
 }
@@ -602,7 +602,7 @@ static void test_report_frame_layout(void** state) {
     (void)state;
     net_buf_pool_t pool;
     assert_int_equal(net_buf_pool_init(&pool, 4, 512, 0, NULL, NULL), 0);
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     fake_record_t f;
     memset(&f, 0, sizeof(f));
@@ -641,7 +641,7 @@ static void test_report_no_session_no_send(void** state) {
     (void)state;
     net_buf_pool_t pool;
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
 
     fake_report_t r;
@@ -660,7 +660,7 @@ static void test_report_confirm_clears_pending(void** state) {
     (void)state;
     net_buf_pool_t pool;
     assert_int_equal(net_buf_pool_init(&pool, 4, 512, 0, NULL, NULL), 0);
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     fake_record_t f;
     memset(&f, 0, sizeof(f));
@@ -694,7 +694,7 @@ static void test_report_timeout_unblocks(void** state) {
     (void)state;
     net_buf_pool_t pool;
     assert_int_equal(net_buf_pool_init(&pool, 4, 512, 0, NULL, NULL), 0);
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     fake_record_t f;
     memset(&f, 0, sizeof(f));
@@ -731,7 +731,7 @@ static void test_report_timeout_unblocks(void** state) {
  * 带 attr 2 只读，GET 应进入 resolve（返回 DAR 6）而不是被 ACL 拒绝。 */
 static void test_slave_parses_long_form_acl_224(void** state) {
     (void)state;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     net_buf_pool_t pool;
     assert_int_equal(net_buf_pool_init(&pool, 2, 256, 0, NULL, NULL), 0);
     memset(session, 0, sizeof(session));
@@ -793,7 +793,7 @@ static void test_get_maps_source_rc_to_dar(void** state) {
         {EDGE_SLAVE_SRC_CLASS_MISMATCH, DLT698_DAR_OBJECT_CLASS_MISMATCH},
         {EDGE_SLAVE_SRC_UNDEFINED, DLT698_DAR_OBJECT_UNDEFINED},
     };
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
 
     for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         net_buf_pool_t pool;
@@ -849,7 +849,7 @@ static int run_slave_apdu(const uint8_t* apdu, size_t apdu_len, const edge_slave
     size_t flen = build_slave_frame(frame, apdu, apdu_len);
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     size_t consumed = 0;
     return dlt698_driver.req_slave_exchange(priv, session, frame, flen, src, src_ctx, out,
@@ -2145,8 +2145,48 @@ static void test_slave_set_4000_a2_dar_contract(void** state) {
     dcu_698_object_model_reset();
 }
 
+/* PIID 是请求实例自己的服务序号：同一 priv 递增，不同 priv 互不影响
+ * （不再共享 process_state 里的全局 s_piid）。 */
+static void test_piid_is_per_request_instance(void** state) {
+    (void)state;
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 4, 512, 0, NULL, NULL), 0);
+
+    alignas(max_align_t) uint8_t priv_a[REQ_DRV_PRIV_MAX];
+    alignas(max_align_t) uint8_t priv_b[REQ_DRV_PRIV_MAX];
+    memset(priv_a, 0, sizeof(priv_a));
+    memset(priv_b, 0, sizeof(priv_b));
+
+    net_buf_t* f = net_buf_alloc(&pool, 0);
+    assert_non_null(f);
+    assert_int_equal(dlt698_driver.req_prepare(priv_a, 1, 0x20000200u, NULL, 0, NULL, 0, false, 0.0),
+                     0);
+    assert_int_equal(dlt698_driver.req_encode(priv_a, NULL, f), 0);
+    assert_int_equal(f->b.data[APDU_OFF + 2], 1);
+    net_buf_unref(f);
+
+    f = net_buf_alloc(&pool, 0);
+    assert_non_null(f);
+    assert_int_equal(dlt698_driver.req_prepare(priv_a, 1, 0x20000200u, NULL, 0, NULL, 0, false, 0.0),
+                     0);
+    assert_int_equal(dlt698_driver.req_encode(priv_a, NULL, f), 0);
+    assert_int_equal(f->b.data[APDU_OFF + 2], 2);
+    net_buf_unref(f);
+
+    f = net_buf_alloc(&pool, 0);
+    assert_non_null(f);
+    assert_int_equal(dlt698_driver.req_prepare(priv_b, 1, 0x20000200u, NULL, 0, NULL, 0, false, 0.0),
+                     0);
+    assert_int_equal(dlt698_driver.req_encode(priv_b, NULL, f), 0);
+    assert_int_equal(f->b.data[APDU_OFF + 2], 1);
+    net_buf_unref(f);
+
+    net_buf_pool_destroy(&pool);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_piid_is_per_request_instance),
         cmocka_unit_test(test_get_request_layout),
         cmocka_unit_test(test_set_long_unsigned),
         cmocka_unit_test(test_set_double_long),

@@ -46,10 +46,8 @@ typedef struct {
     bool is_write;  /**< 写请求：编码成 FC06/FC16 而不是读 */
 } modbus_tcp_req_t;
 
-/* 事务号：协议层序号，不依赖任何全局服务。应答匹配实际只用 slave_id，
- * 这里保持单调递增只是为了抓包时好对照。 */
-extern uint16_t s_tid;
-
+/* 事务号：本次请求实例自己的序号，应答匹配用同一份私有数据里的 tid，
+ * 不再跨设备共享一个全局计数器。 */
 static int _decode_native(uint32_t native_id, uint16_t *addr, uint16_t *quantity) {
     *addr = (uint16_t)(native_id & 0xFFFFu);
     *quantity = (uint16_t)((native_id >> 16) & 0xFFFFu);
@@ -71,7 +69,7 @@ static int mb_tcp_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
     if (slave_id > 255) return -1;
     if (_decode_native(point_id, &p->addr, &p->quantity) != 0) return -1;
     p->slave_id = (uint8_t)slave_id;
-    p->tid = ++s_tid;
+    ++p->tid;
     p->raw_n = 0;
     p->is_write = is_write;
     p->fc = MODBUS_FC_READ_HOLDING_REGS;

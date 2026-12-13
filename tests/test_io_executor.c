@@ -1063,6 +1063,80 @@ static void test_io_tcp_create_rejects_hostname(void** state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
+typedef struct {
+    uv_loop_t* loop;
+    unsigned* done;
+} http_two_cb_ctx_t;
+
+static void on_http_two_event(io_handle_t* h, io_event_t evt, void* payload, void* user_data) {
+    (void)h;
+    (void)payload;
+    http_two_cb_ctx_t* ctx = (http_two_cb_ctx_t*)user_data;
+    if (evt == IO_EVENT_TX_DONE || evt == IO_EVENT_ERROR) {
+        (*ctx->done)++;
+        if (*ctx->done >= 2) uv_stop(ctx->loop);
+    }
+}
+
+/* 两个 HTTP 句柄各自持有独立的 curl multi/timer：同一 loop 上并行时互不覆盖，
+ * destroy 后 timer/poll 全部关闭（uv_loop_close 成功），缓冲回到池基线（无泄漏）。 */
+static void test_io_http_two_handles_have_isolated_curl_contexts(void** state) {
+    (void)state;
+    curl_global_init(CURL_GLOBAL_ALL);
+
+    int probe_fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert_true(probe_fd >= 0);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert_int_equal(bind(probe_fd, (struct sockaddr*)&addr, sizeof(addr)), 0);
+    socklen_t addr_len = sizeof(addr);
+    assert_int_equal(getsockname(probe_fd, (struct sockaddr*)&addr, &addr_len), 0);
+    uint16_t port = ntohs(addr.sin_port);
+    close(probe_fd); /* 连接被拒绝：两条传输都走完成（错误）路径 */
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    net_buf_pool_t* pool = net_buf_pool_new(4, 256, 0);
+    assert_non_null(pool);
+
+    io_config_t cfg = {.type = IO_TYPE_HTTP};
+    snprintf(cfg.params.http.url, sizeof(cfg.params.http.url), "http://127.0.0.1:%u/",
+             (unsigned)port);
+    strncpy(cfg.params.http.method, "GET", sizeof(cfg.params.http.method) - 1);
+
+    io_handle_t* h1 = io_executor_create(&loop, &cfg, pool);
+    io_handle_t* h2 = io_executor_create(&loop, &cfg, pool);
+    assert_non_null(h1);
+    assert_non_null(h2);
+    assert_ptr_not_equal(h1, h2);
+
+    unsigned done = 0;
+    http_two_cb_ctx_t ctx1 = {.loop = &loop, .done = &done};
+    http_two_cb_ctx_t ctx2 = {.loop = &loop, .done = &done};
+    h1->cb = on_http_two_event;
+    h1->user_data = &ctx1;
+    h2->cb = on_http_two_event;
+    h2->user_data = &ctx2;
+    assert_int_equal(h1->ops->enable_read(h1, true), 0);
+    assert_int_equal(h2->ops->enable_read(h2, true), 0);
+
+    run_loop_bounded(&loop, 3000);
+    assert_int_equal(done, 2);
+
+    h1->ops->destroy(h1);
+    h2->ops->destroy(h2);
+    for (int i = 0; i < 50; i++) uv_run(&loop, UV_RUN_NOWAIT);
+
+    net_buf_pool_stats_t stats;
+    net_buf_pool_audit(pool, 600000, &stats);
+    assert_int_equal(stats.free_count, 4);
+
+    net_buf_pool_destroy(pool);
+    assert_int_equal(uv_loop_close(&loop), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_io_create_uart),
@@ -1083,6 +1157,7 @@ int main(void) {
         cmocka_unit_test(test_io_write_hard_error_releases_pending_tx),
         cmocka_unit_test(test_io_udp_write_async_holds_ref_until_send_done),
         cmocka_unit_test(test_io_http_write_async_holds_ref_until_complete),
+        cmocka_unit_test(test_io_http_two_handles_have_isolated_curl_contexts),
         cmocka_unit_test(test_io_http_callback_destroy_keeps_pending_ref_count),
         cmocka_unit_test(test_io_http_write_after_enable_read_keeps_ref),
     };

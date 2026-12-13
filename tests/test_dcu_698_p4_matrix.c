@@ -172,7 +172,7 @@ static void _exchange(const uint8_t *apdu, size_t apdu_len, uint8_t *backing, si
 
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
 
     net_buf_t out;

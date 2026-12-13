@@ -505,8 +505,51 @@ static void test_modbus_slave_id_width(void** state) {
                      -1);
 }
 
+/* TID 是请求实例自己的事务号：同一 priv 递增（回绕见 tid_wrap），
+ * 不同 priv 各自从 1 开始，不共享全局计数器。 */
+static void test_modbus_tcp_tid_is_per_request_instance(void** state) {
+    (void)state;
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 4, 256, 0, NULL, NULL), 0);
+
+    alignas(max_align_t) uint8_t priv_a[256];
+    alignas(max_align_t) uint8_t priv_b[256];
+    memset(priv_a, 0, sizeof(priv_a));
+    memset(priv_b, 0, sizeof(priv_b));
+
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(modbus_tcp_driver.req_prepare(priv_a, 1, MODBUS_NATIVE(5, 1), NULL, 0, NULL, 0,
+                                                   false, 0.0),
+                     0);
+    assert_int_equal(modbus_tcp_driver.req_encode(priv_a, NULL, out), 0);
+    assert_int_equal((out->b.data[0] << 8) | out->b.data[1], 1);
+    net_buf_unref(out);
+
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(modbus_tcp_driver.req_prepare(priv_a, 1, MODBUS_NATIVE(5, 1), NULL, 0, NULL, 0,
+                                                   false, 0.0),
+                     0);
+    assert_int_equal(modbus_tcp_driver.req_encode(priv_a, NULL, out), 0);
+    assert_int_equal((out->b.data[0] << 8) | out->b.data[1], 2);
+    net_buf_unref(out);
+
+    out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(modbus_tcp_driver.req_prepare(priv_b, 1, MODBUS_NATIVE(5, 1), NULL, 0, NULL, 0,
+                                                   false, 0.0),
+                     0);
+    assert_int_equal(modbus_tcp_driver.req_encode(priv_b, NULL, out), 0);
+    assert_int_equal((out->b.data[0] << 8) | out->b.data[1], 1);
+    net_buf_unref(out);
+
+    net_buf_pool_destroy(&pool);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_modbus_tcp_tid_is_per_request_instance),
         cmocka_unit_test(test_modbus_v3_master_cycle),
         cmocka_unit_test(test_modbus_rtu_write_encodes_fc06),
         cmocka_unit_test(test_modbus_rtu_read_encodes_fc03),
