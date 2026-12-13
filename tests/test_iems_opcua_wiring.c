@@ -29,8 +29,10 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include <cmocka.h>
 #include <dirent.h>
 #include <errno.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -194,6 +196,34 @@ static void run_loop_for(uv_loop_t *loop, uint64_t ms) {
     uv_run(loop, UV_RUN_NOWAIT);
 }
 
+/* OPC UA write callbacks hand node access to the main loop, so the test pumps
+ * it while the UA client call blocks on the handoff. */
+typedef struct {
+    uv_loop_t *loop;
+    atomic_bool stop;
+    pthread_t tid;
+} loop_pump_t;
+
+static void *_pump_loop(void *arg) {
+    loop_pump_t *pump = (loop_pump_t *)arg;
+    while (!atomic_load(&pump->stop)) {
+        uv_run(pump->loop, UV_RUN_NOWAIT);
+        usleep(500);
+    }
+    return NULL;
+}
+
+static void pump_start(loop_pump_t *pump, uv_loop_t *loop) {
+    pump->loop = loop;
+    atomic_init(&pump->stop, false);
+    assert_int_equal(pthread_create(&pump->tid, NULL, _pump_loop, pump), 0);
+}
+
+static void pump_stop(loop_pump_t *pump) {
+    atomic_store(&pump->stop, true);
+    assert_int_equal(pthread_join(pump->tid, NULL), 0);
+}
+
 static void count_handle(uv_handle_t *handle, void *arg) {
     (void)handle;
     int *count = (int *)arg;
@@ -292,6 +322,8 @@ static void test_read_and_write_gate_closed(void **state) {
     seed_latest(app, 1001, 231.7);
     run_loop_for(&loop, 500);
 
+    loop_pump_t pump;
+    pump_start(&pump, &loop);
     UA_Client *client = connect_client(port);
     assert_non_null(client);
     double value = read_double(client, "VOLTAGE_PHASE_A");
@@ -303,6 +335,7 @@ static void test_read_and_write_gate_closed(void **state) {
     UA_Client_disconnect(client);
     UA_Client_delete(client);
 
+    pump_stop(&pump);
     iems_app_destroy(app);
     assert_loop_closable(&loop);
 }
@@ -337,6 +370,8 @@ static void test_write_through_aggregate_root_rejects_unrouted(void **state) {
 
     const int port = iems_app_get_opcua_port(app);
     assert_true(port > 0);
+    loop_pump_t pump;
+    pump_start(&pump, &loop);
     UA_Client *client = connect_client(port);
     assert_non_null(client);
     /* 9005 has product metadata but no Modbus poll route. */
@@ -345,6 +380,7 @@ static void test_write_through_aggregate_root_rejects_unrouted(void **state) {
     UA_Client_disconnect(client);
     UA_Client_delete(client);
 
+    pump_stop(&pump);
     iems_app_destroy(app);
     assert_loop_closable(&loop);
 }

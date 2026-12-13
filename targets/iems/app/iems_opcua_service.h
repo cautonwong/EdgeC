@@ -42,6 +42,9 @@ typedef struct iems_opcua_service_s iems_opcua_service_t;
 
 typedef struct {
     const char *config_dir;
+    /* Main uv_loop: OPC UA write/method callbacks hand node and vendor writes
+     * to this loop instead of touching them on the OPC UA thread. */
+    uv_loop_t *loop;
     iems_node_t *node;
     sqlite_svc_t *db;
     edge_latest_value_port_t latest_value;

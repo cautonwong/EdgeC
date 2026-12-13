@@ -3,7 +3,7 @@
  * @brief G3 OPC UA 服务端 E2E：真 open62541 server + 真 UA_Client
  *
  * 没有 UaExpert 也能自证的三件事：
- *   1. 服务端起在内核分配的端口上（`opcua_server_port` 报回 > 0）；
+ *   1. 服务端起在测试探测到的空闲端口上（`opcua_server_port` 报回 > 0）；
  *   2. 客户端按 ns=2;s=<name> 读到服务端当前值，`update_point` 后读到新值；
  *   3. 客户端写入先过消费者端口：接受后节点值更新，拒绝时返回 BadNotWritable
  *      且节点值不变。
@@ -18,6 +18,7 @@
  */
 
 #include <cmocka.h>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -27,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <open62541/client.h>
@@ -38,6 +40,21 @@
 
 #include "opcua_history_sqlite.h"
 #include "opcua_server_engine.h"
+
+/* The engine no longer opens sockets; the test picks a concrete loopback port. */
+static int _pick_free_port(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert_true(fd >= 0);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert_int_equal(bind(fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
+    socklen_t len = sizeof(addr);
+    assert_int_equal(getsockname(fd, (struct sockaddr *)&addr, &len), 0);
+    close(fd);
+    return ntohs(addr.sin_port);
+}
 
 static _Atomic int g_writes;
 static _Atomic double g_last_write;
@@ -113,7 +130,7 @@ static void test_server_read_write_and_reject(void **state) {
     opcua_server_t *server = opcua_server_init_in(malloc(opcua_server_storage_size()),
                                                   opcua_server_storage_size(), &io);
     assert_non_null(server);
-    assert_int_equal(opcua_server_start(server, 0), 0);
+    assert_int_equal(opcua_server_start(server, _pick_free_port()), 0);
     assert_true(opcua_server_port(server) > 0);
     assert_int_equal(opcua_server_add_point(server, "VOLTAGE_A", 1001), 0);
 
@@ -199,7 +216,7 @@ static void test_server_history_read(void **state) {
     opcua_server_t *server = opcua_server_init_in(malloc(opcua_server_storage_size()),
                                                   opcua_server_storage_size(), &io);
     assert_non_null(server);
-    opcua_server_options_t opts = {.port = 0, .history = true};
+    opcua_server_options_t opts = {.port = _pick_free_port(), .history = true};
     assert_int_equal(opcua_server_start_ex(server, &opts), 0);
     assert_int_equal(opcua_server_add_point(server, "VOLTAGE_A", 1001), 0);
 
@@ -244,7 +261,7 @@ static void _history_rig_start(history_rig_t *rig, opcua_history_sqlite_t *store
     rig->server = opcua_server_init_in(malloc(opcua_server_storage_size()),
                                        opcua_server_storage_size(), &io);
     assert_non_null(rig->server);
-    opcua_server_options_t opts = {.port = 0,
+    opcua_server_options_t opts = {.port = _pick_free_port(),
                                    .history = true,
                                    .history_backend =
                                        opcua_history_sqlite_backend(store)};
@@ -358,7 +375,7 @@ static void test_history_sqlite_fail_closed(void **state) {
     opcua_server_t *server = opcua_server_init_in(malloc(opcua_server_storage_size()),
                                                   opcua_server_storage_size(), NULL);
     assert_non_null(server);
-    opcua_server_options_t opts = {.port = 0,
+    opcua_server_options_t opts = {.port = _pick_free_port(),
                                    .history = false,
                                    .history_backend = opcua_history_sqlite_backend(store)};
     assert_int_not_equal(opcua_server_start_ex(server, &opts), 0);
@@ -422,7 +439,7 @@ static void test_server_secure_endpoint(void **state) {
     opcua_server_t *server = opcua_server_init_in(malloc(opcua_server_storage_size()),
                                                   opcua_server_storage_size(), &io);
     assert_non_null(server);
-    opcua_server_options_t opts = {.port = 0,
+    opcua_server_options_t opts = {.port = _pick_free_port(),
                                    .certificate = server_cert.data,
                                    .certificate_size = server_cert.length,
                                    .private_key = server_key.data,

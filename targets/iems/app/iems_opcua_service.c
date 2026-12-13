@@ -6,15 +6,18 @@
 #include "iems_opcua_service.h"
 
 #include <math.h>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <cjson/cJSON.h>
+#include <uv.h>
 
 #include "edge_log.h"
 #include "iems_config_loader.h"
@@ -32,6 +35,25 @@ typedef struct {
     char name[OPCUA_SERVER_NAME_MAX];
     uint32_t tag_id;
 } opcua_service_point_t;
+
+/* open62541 callbacks run on the OPC UA thread; node writes and vendor control
+ * must run on the main uv_loop. The request is handed over whole and the caller
+ * blocks until the loop ran it (or shutdown cancels it). */
+enum { OPCUA_HANDOFF_WRITE, OPCUA_HANDOFF_VENDOR_SET };
+#define OPCUA_HANDOFF_ARG_MAX 96
+#define OPCUA_HANDOFF_RESULT_MAX 512
+
+typedef struct {
+    int kind;
+    uint32_t point_id;
+    double value;
+    char device[OPCUA_HANDOFF_ARG_MAX];
+    char function[OPCUA_HANDOFF_ARG_MAX];
+    char value_text[OPCUA_HANDOFF_ARG_MAX];
+    bool done;
+    int rc;
+    char result[OPCUA_HANDOFF_RESULT_MAX];
+} opcua_handoff_t;
 
 struct iems_opcua_service_s {
     int port;
@@ -61,6 +83,16 @@ struct iems_opcua_service_s {
     pthread_t thread;
     atomic_bool stop;
     bool thread_started;
+
+    /* Main-loop handoff: the async handle is heap-allocated so its typed close
+     * callback frees it after the loop has dropped it. */
+    uv_loop_t *loop;
+    uv_async_t *async;
+    pthread_mutex_t handoff_lock;
+    pthread_cond_t handoff_cond;
+    opcua_handoff_t handoff;
+    bool handoff_pending;
+    bool handoff_stopping;
 };
 
 static int _fail(char *err, size_t err_size, const char *kind, const char *path,
@@ -265,6 +297,9 @@ int iems_opcua_service_create(const iems_opcua_service_deps_t *deps,
         return _fail(err, err_size, "OUT_OF_MEMORY", OPCUA_CONFIG_FILE, "service allocation");
     }
     atomic_init(&svc->stop, false);
+    pthread_mutex_init(&svc->handoff_lock, NULL);
+    pthread_cond_init(&svc->handoff_cond, NULL);
+    svc->loop = deps->loop;
     bool enabled = false;
     int parse_rc = _parse_config(root, svc, &enabled, err, err_size);
     cJSON_Delete(root);
@@ -301,11 +336,66 @@ int iems_opcua_service_create(const iems_opcua_service_deps_t *deps,
     return 0;
 }
 
+/* Runs on the main loop thread: node/vendor writes touch the aggregate root,
+ * the driver executor and non-atomic node state, none of which belong to the
+ * OPC UA thread. */
+static void _handoff_execute(iems_opcua_service_t *svc, opcua_handoff_t *req) {
+    if (req->kind == OPCUA_HANDOFF_WRITE) {
+        req->rc = iems_control_submit_by_tag(&svc->write_ctx, -1, req->point_id, req->value, NULL);
+    } else {
+        req->rc = iems_vendor_control_set(svc->vendor, req->device, req->function,
+                                          req->value_text, req->result, sizeof(req->result));
+    }
+}
+
+static void _on_handoff(uv_async_t *handle) {
+    iems_opcua_service_t *svc = (iems_opcua_service_t *)handle->data;
+    if (!svc) return;
+    pthread_mutex_lock(&svc->handoff_lock);
+    if (svc->handoff_pending && !svc->handoff_stopping) {
+        _handoff_execute(svc, &svc->handoff);
+    }
+    svc->handoff.done = true;
+    pthread_cond_broadcast(&svc->handoff_cond);
+    pthread_mutex_unlock(&svc->handoff_lock);
+}
+
+static void _close_async(uv_handle_t *handle) {
+    free(handle);
+}
+
+/* Block the OPC UA thread until the main loop ran the request. -1 when the
+ * channel is closed (shutdown), never a silent direct call on this thread. */
+static int _handoff_submit(iems_opcua_service_t *svc, opcua_handoff_t *req) {
+    pthread_mutex_lock(&svc->handoff_lock);
+    if (!svc->async || svc->handoff_stopping) {
+        pthread_mutex_unlock(&svc->handoff_lock);
+        return -1;
+    }
+    svc->handoff = *req;
+    svc->handoff.done = false;
+    svc->handoff.rc = -1;
+    svc->handoff_pending = true;
+    if (uv_async_send(svc->async) != 0) {
+        /* Never block without a wakeup: the loop could not accept the request. */
+        svc->handoff_pending = false;
+        pthread_mutex_unlock(&svc->handoff_lock);
+        return -1;
+    }
+    while (!svc->handoff.done) pthread_cond_wait(&svc->handoff_cond, &svc->handoff_lock);
+    req->rc = svc->handoff.rc;
+    memcpy(req->result, svc->handoff.result, sizeof(req->result));
+    svc->handoff_pending = false;
+    pthread_mutex_unlock(&svc->handoff_lock);
+    return req->rc;
+}
+
 static int _on_write(void *ctx, uint32_t point_id, double value) {
     iems_opcua_service_t *svc = (iems_opcua_service_t *)ctx;
     if (!svc || !svc->write_enable || !svc->write_ctx.node) return -1;
     /* 外部写入是一等控制写：查轮询路由后过聚合根，不直接改点位值。 */
-    return iems_control_submit_by_tag(&svc->write_ctx, -1, point_id, value, NULL);
+    opcua_handoff_t req = {.kind = OPCUA_HANDOFF_WRITE, .point_id = point_id, .value = value};
+    return _handoff_submit(svc, &req);
 }
 
 /* v3 expert methods: (device, function[, value]) -> JSON string. */
@@ -313,7 +403,13 @@ static int _vendor_set_method(void *ctx, const char *const *args, size_t arg_cou
                               size_t out_size) {
     iems_opcua_service_t *svc = (iems_opcua_service_t *)ctx;
     if (!svc || !svc->vendor || arg_count < 3) return -1;
-    return iems_vendor_control_set(svc->vendor, args[0], args[1], args[2], out, out_size);
+    opcua_handoff_t req = {.kind = OPCUA_HANDOFF_VENDOR_SET};
+    snprintf(req.device, sizeof(req.device), "%s", args[0]);
+    snprintf(req.function, sizeof(req.function), "%s", args[1]);
+    snprintf(req.value_text, sizeof(req.value_text), "%s", args[2]);
+    int rc = _handoff_submit(svc, &req);
+    if (rc == 0 && out && out_size) snprintf(out, out_size, "%s", req.result);
+    return rc;
 }
 
 static int _vendor_get_method(void *ctx, const char *const *args, size_t arg_count, char *out,
@@ -347,8 +443,42 @@ static void *_iterate_main(void *arg) {
     return NULL;
 }
 
+/* Config port 0 asks for a kernel-assigned port. The engine no longer opens
+ * sockets, so the probe lives here in the composition root.
+ * shortcut: tiny race between probe and bind; a stolen port fails start. */
+static int _pick_free_port(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int rc = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
+    socklen_t len = sizeof(addr);
+    if (rc == 0) rc = getsockname(fd, (struct sockaddr *)&addr, &len);
+    close(fd);
+    if (rc != 0) return -1;
+    return ntohs(addr.sin_port);
+}
+
+/* The async handle must exist before the OPC UA thread can post a handoff. */
+static int _handoff_start(iems_opcua_service_t *svc) {
+    if (!svc->loop) return -1;
+    svc->async = calloc(1, sizeof(*svc->async));
+    if (!svc->async) return -1;
+    if (uv_async_init(svc->loop, svc->async, _on_handoff) != 0) {
+        free(svc->async);
+        svc->async = NULL;
+        return -1;
+    }
+    svc->async->data = svc;
+    return 0;
+}
+
 int iems_opcua_service_start(iems_opcua_service_t *svc) {
     if (!svc || svc->thread_started) return 0;
+    int port = svc->port > 0 ? svc->port : _pick_free_port();
+    if (port <= 0) return -1;
     svc->server_storage = calloc(1, opcua_server_storage_size());
     if (!svc->server_storage) return -1;
     opcua_server_io_port_t io = {.ctx = svc, .on_write = _on_write};
@@ -358,7 +488,7 @@ int iems_opcua_service_start(iems_opcua_service_t *svc) {
     if (svc->server) {
         opcua_server_options_t opts;
         memset(&opts, 0, sizeof(opts));
-        opts.port = svc->port;
+        opts.port = port;
         opts.history = svc->history;
         opts.certificate = svc->certificate;
         opts.certificate_size = svc->certificate_size;
@@ -397,7 +527,8 @@ int iems_opcua_service_start(iems_opcua_service_t *svc) {
                     LOG_ERROR(LOG_CAT_NB, "IEMS OPC UA: vendor expert methods refused");
                 } else {
                     atomic_store(&svc->stop, false);
-                    if (pthread_create(&svc->thread, NULL, _iterate_main, svc) == 0) {
+                    if (_handoff_start(svc) == 0 &&
+                        pthread_create(&svc->thread, NULL, _iterate_main, svc) == 0) {
                         svc->thread_started = true;
                         rc = 0;
                     }
@@ -417,7 +548,7 @@ int iems_opcua_service_start(iems_opcua_service_t *svc) {
         return -1;
     }
     LOG_INFO(LOG_CAT_NB, "IEMS OPC UA: server on port %d (%d point(s), history=%s, write=%s)",
-             svc->port, svc->point_count, svc->history ? "on" : "off",
+             port, svc->point_count, svc->history ? "on" : "off",
              svc->write_enable ? "on" : "off");
     return 0;
 }
@@ -429,10 +560,28 @@ int iems_opcua_service_port(const iems_opcua_service_t *svc) {
 
 void iems_opcua_service_destroy(iems_opcua_service_t *svc) {
     if (!svc) return;
+    atomic_store(&svc->stop, true);
+    /* Close the handoff channel and release a blocked OPC UA thread before
+     * joining: the main loop may already be stopped, so waiting on it would
+     * deadlock shutdown. */
+    pthread_mutex_lock(&svc->handoff_lock);
+    svc->handoff_stopping = true;
+    if (svc->handoff_pending) {
+        svc->handoff.done = true;
+        svc->handoff.rc = -1;
+        pthread_cond_broadcast(&svc->handoff_cond);
+    }
+    pthread_mutex_unlock(&svc->handoff_lock);
     if (svc->thread_started) {
-        atomic_store(&svc->stop, true);
         pthread_join(svc->thread, NULL);
         svc->thread_started = false;
+    }
+    if (svc->async) {
+        /* Drop the back-pointer first: a queued callback must not reach the
+         * service after this function frees it. */
+        svc->async->data = NULL;
+        uv_close((uv_handle_t *)svc->async, _close_async);
+        svc->async = NULL;
     }
     if (svc->server) {
         /* 线程已 stop 过时这里是空操作；未起线程的失败配置在这里收尾。 */
@@ -444,5 +593,7 @@ void iems_opcua_service_destroy(iems_opcua_service_t *svc) {
     free(svc->server_storage);
     free(svc->certificate);
     free(svc->private_key);
+    pthread_cond_destroy(&svc->handoff_cond);
+    pthread_mutex_destroy(&svc->handoff_lock);
     free(svc);
 }

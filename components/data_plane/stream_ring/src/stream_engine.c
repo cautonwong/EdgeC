@@ -451,6 +451,8 @@ void stream_engine_destroy(stream_engine_t *engine) {
             if (s->cleanup_state) s->cleanup_state(s->priv_state);
             if (s->cleanup_cfg) s->cleanup_cfg(s->priv_cfg);
             s->health = 99;
+            /* Pooled nodes are static; factory stages are heap and owned here. */
+            if (!s->node_pooled) free(s);
             s = next_s;
         }
         p->in_use = false;

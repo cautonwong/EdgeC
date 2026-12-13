@@ -61,7 +61,7 @@ opcua_server_t *opcua_server_init_in(void *storage, size_t storage_size,
 
 /** @brief 服务端可选项。证书与私钥成对给出（DER 或 PEM），缺一即拒绝。 */
 typedef struct {
-    int port;              /* 0 = 内核分配端口，用 opcua_server_port 读回 */
+    int port;              /* 1..65535；需要 0（内核分配）的产品先在组合根探端口 */
     bool history;          /* true = 点位加入即 historizing */
     /**
      * 可选的持久化历史后端（如 opcua_history_sqlite_backend()）。
@@ -82,7 +82,7 @@ typedef struct {
 int opcua_server_start_ex(opcua_server_t *server, const opcua_server_options_t *options);
 
 /**
- * @brief 配置服务端（无历史、无安全端点）。port==0 让内核分配端口。
+ * @brief 配置服务端（无历史、无安全端点）。port 必须是 1..65535。
  *
  * 真正的 bind/listen 在第一次 `opcua_server_iterate` 里（open62541 的
  * startup 与 iterate 必须同一个线程）。连接方应重试到端口可连。

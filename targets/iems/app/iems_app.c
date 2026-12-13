@@ -373,6 +373,7 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     /* G3: OPC UA 北向族 B。opcua_cfg.json 门控；缺失即不监听，坏文件在
      * iems_app_start 前拒绝启动。点位名取产品 tag 元数据，写入走聚合根。 */
     iems_opcua_service_deps_t opcua_deps = {.config_dir = cfg ? cfg->config_dir : NULL,
+                                            .loop = app->loop,
                                             .node = app->node,
                                             .db = app->db_service,
                                             .latest_value = app->latest_value,

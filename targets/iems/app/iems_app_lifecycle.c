@@ -270,6 +270,14 @@ void iems_app_destroy(iems_app_t *app) {
     }
     iems_internal_bus_stop(&app->internal_bus);
 
+    /* Stop the OPC UA thread (its main-loop handoff) and the vendor timer
+     * before the orchestrator detaches the io handles they borrow, so no
+     * callback can run against a half-dismantled bus. */
+    iems_opcua_service_destroy(app->opcua);
+    app->opcua = NULL;
+    iems_vendor_control_destroy(app->vendor);
+    app->vendor = NULL;
+
     /* The engines borrow io handles from the north/south planes. Detach them
      * while those io handles are still open; closing a listener or link first
      * would leave detach calling uv_poll_stop on an already-closing handle. */
@@ -277,10 +285,6 @@ void iems_app_destroy(iems_app_t *app) {
     app->orch = NULL;
 
     iems_ui_channel_close(&app->ui);
-    iems_opcua_service_destroy(app->opcua);
-    app->opcua = NULL;
-    iems_vendor_control_destroy(app->vendor);
-    app->vendor = NULL;
     iems_north_listener_close(&app->north_listener);
     iems_north_iec104_close(&app->north_iec104);
     rest_uds_server_stop(app->ctl_server);

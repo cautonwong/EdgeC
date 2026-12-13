@@ -195,7 +195,10 @@ static char *handle_alarm_action(service_t *svc, const char *path, const char *b
     }
     memcpy(verb, action, action_len);
     verb[action_len] = '\0';
-    if (!port || !port->alarm_ack) {
+    /* Every action needs its own callback: a port may expose ack only. */
+    if (!port || (strcmp(verb, "ack") == 0 && !port->alarm_ack) ||
+        (strcmp(verb, "silence") == 0 && !port->alarm_silence) ||
+        (strcmp(verb, "unsilence") == 0 && !port->alarm_unsilence)) {
         return _alarm_error(503, "ALARM_STORE_UNAVAILABLE", "alarm store unavailable", status);
     }
     int inner = 200;

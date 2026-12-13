@@ -3,18 +3,15 @@
  * @brief 最小 OPC UA 服务端：open62541 UA_Server + ns=2 点位变量
  *
  * 见 opcua_server_engine.h 的边界说明。这里只做 G3 能自证的一半：
- * 真 open62541 服务端、内核分配端口、节点树可被 UA_Client 读写。
+ * 真 open62541 服务端、组合根分配的端口、节点树可被 UA_Client 读写。
  */
 
 #include "opcua_server_engine.h"
 
-#include <netinet/in.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <open62541/server.h>
 #include <open62541/server_config_default.h>
@@ -148,23 +145,8 @@ static UA_StatusCode _socket_write(UA_Server *server, const UA_NodeId *session_i
     return rc == 0 ? UA_STATUSCODE_GOOD : UA_STATUSCODE_BADNOTWRITABLE;
 }
 
-/* open62541 支持 port 0，但不回读内核分配的端口。先在回环上探一个空闲端口；
- * shortcut: 探测与 bind 之间有极小的竞态窗口，端口冲突时 start 返回失败。 */
-static int _pick_free_port(void) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int rc = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
-    socklen_t len = sizeof(addr);
-    if (rc == 0) rc = getsockname(fd, (struct sockaddr *)&addr, &len);
-    close(fd);
-    if (rc != 0) return -1;
-    return ntohs(addr.sin_port);
-}
-
+/* open62541 支持 port 0，但不回读内核分配的端口；需要内核分配端口的产品
+ * 在组合根先探到具体端口再传进来，本组件不创建 socket。 */
 opcua_server_t *opcua_server_init_in(void *storage, size_t storage_size,
                                      const opcua_server_io_port_t *port) {
     if (!storage || storage_size < sizeof(opcua_server_t)) return NULL;
@@ -177,7 +159,6 @@ opcua_server_t *opcua_server_init_in(void *storage, size_t storage_size,
 int opcua_server_start_ex(opcua_server_t *s, const opcua_server_options_t *opts) {
     if (!s || s->started || !opts) return -1;
     int port = opts->port;
-    if (port == 0) port = _pick_free_port();
     if (port <= 0 || port > 65535) return -1;
     bool secure = opts->certificate && opts->certificate_size > 0 && opts->private_key &&
                   opts->private_key_size > 0;

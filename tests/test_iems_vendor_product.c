@@ -24,8 +24,10 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 
 #include <cmocka.h>
 #include <dirent.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -255,7 +257,23 @@ typedef struct {
     uv_loop_t loop;
     iems_app_t *app;
     write_recorder_t rec;
+    struct {
+        uv_loop_t *loop;
+        atomic_bool stop;
+        pthread_t tid;
+    } pump;
 } app_fixture_t;
+
+/* OPC UA write/method callbacks hand node access to the main loop, so the
+ * fixture pumps the loop while the test thread talks to the UA client. */
+static void *_pump_loop(void *arg) {
+    app_fixture_t *f = (app_fixture_t *)arg;
+    while (!atomic_load(&f->pump.stop)) {
+        uv_run(f->pump.loop, UV_RUN_NOWAIT);
+        usleep(500);
+    }
+    return NULL;
+}
 
 static void fixture_start(app_fixture_t *f, const char *name) {
     memset(f, 0, sizeof(*f));
@@ -284,9 +302,14 @@ static void fixture_start(app_fixture_t *f, const char *name) {
                                   .shadow_mode = iems_node_shadow_mode(node),
                                   .write_tag = rec_write};
     assert_int_equal(iems_node_set_execution_port(node, port), 0);
+    atomic_init(&f->pump.stop, false);
+    f->pump.loop = &f->loop;
+    assert_int_equal(pthread_create(&f->pump.tid, NULL, _pump_loop, f), 0);
 }
 
 static void fixture_stop(app_fixture_t *f) {
+    atomic_store(&f->pump.stop, true);
+    assert_int_equal(pthread_join(f->pump.tid, NULL), 0);
     iems_app_destroy(f->app);
     int handles = 0;
     (void)handles;
@@ -340,6 +363,16 @@ static UA_StatusCode call_method(UA_Client *client, const char *method,
     }
     for (size_t i = 0; i < arg_count; i++) UA_Variant_clear(&inputs[i]);
     if (outputs) UA_Array_delete(outputs, nout, &UA_TYPES[UA_TYPES_VARIANT]);
+    return st;
+}
+
+static UA_StatusCode write_double(UA_Client *client, char *name, double value) {
+    UA_NodeId node = UA_NODEID_STRING(2, name);
+    UA_Variant variant;
+    UA_Variant_init(&variant);
+    UA_Variant_setScalarCopy(&variant, &value, &UA_TYPES[UA_TYPES_DOUBLE]);
+    UA_StatusCode st = UA_Client_writeValueAttribute(client, node, &variant);
+    UA_Variant_clear(&variant);
     return st;
 }
 
@@ -545,6 +578,138 @@ static void test_write_gate_closed_denies_set(void **state) {
     fixture_stop(&f);
 }
 
+typedef struct {
+    UA_Client *client;
+    bool ok;
+} concurrent_client_t;
+
+/* VEND (vendor methods) sits on a TCP endpoint and gets no poll route, so add a
+ * metering device on RS485_1: tag 1001 then has one Modbus route for the write. */
+static void write_write_enabled_device_config(void) {
+    char path[320];
+    snprintf(path, sizeof(path), "%s/device_config.json", g_root);
+    write_text(path,
+               "{\"schema_version\":\"1.0.0\",\"dev_class\":["
+               "{\"type\":\"PCS\",\"devs\":[{\"no\":\"VEND\",\"name\":\"VendorSim\","
+               "\"channel\":\"127.0.0.1:1502\",\"protocol\":\"modbus_tcp\","
+               "\"template\":\"FEILTON_SIM.json\",\"addr\":\"1\",\"user_def\":\"\"}]},"
+               "{\"type\":\"GRID\",\"devs\":[{\"no\":\"METER_A\",\"name\":\"siteA\","
+               "\"channel\":\"RS485_1\",\"protocol\":\"modbus_rtu\","
+               "\"template\":\"METER_96j_MODBUS.json\",\"addr\":\"1\",\"user_def\":\"\"}]}]}");
+}
+
+/* Write-enabled OPC UA path (point 1001 + expert methods on the vendor). */
+static void start_write_enabled_fixture(app_fixture_t *f, const char *name) {
+    write_launch("new");
+    write_site(true);
+    write_write_enabled_device_config();
+    write_template("FEILTON_SIM.json", k_feilton_template);
+    write_vendor_cfg("feilton", 0);
+    char path[320];
+    snprintf(path, sizeof(path), "%s/opcua_cfg.json", g_root);
+    write_text(path, "{\"schema_version\":\"1.0.0\",\"enabled\":true,\"port\":0,"
+                     "\"history\":false,\"write_enable\":true,\"points\":[1001]}");
+    fixture_start(f, name);
+    assert_int_equal(iems_node_set_write_enable(iems_app_get_node(f->app), true), 0);
+    seed(f->app, "SetPwrMode", 0);
+    seed(f->app, "StartReady", 1);
+    seed(f->app, "StopState", 0);
+}
+
+static void *_concurrent_writer(void *arg) {
+    concurrent_client_t *c = (concurrent_client_t *)arg;
+    c->ok = true;
+    for (int i = 0; i < 20 && c->ok; i++) {
+        if (write_double(c->client, "VOLTAGE_PHASE_A", 10.0 + i) != UA_STATUSCODE_GOOD) {
+            c->ok = false;
+        }
+    }
+    return NULL;
+}
+
+static void *_concurrent_method(void *arg) {
+    concurrent_client_t *c = (concurrent_client_t *)arg;
+    char out[256];
+    const char *args[] = {"VEND", "set_power", "20.5"};
+    c->ok = true;
+    for (int i = 0; i < 20 && c->ok; i++) {
+        if (call_method(c->client, "ua_set_function", args, 3, out, sizeof(out)) !=
+                UA_STATUSCODE_GOOD ||
+            strcmp(out, "{\"data\":0,\"info\":0}") != 0) {
+            c->ok = false;
+        }
+    }
+    return NULL;
+}
+
+/* Cross-thread handoff under load: the main loop runs while two UA clients
+ * write a point and call the expert method; the app must shut down cleanly. */
+static void test_concurrent_write_and_method(void **state) {
+    (void)state;
+    app_fixture_t f;
+    start_write_enabled_fixture(&f, "concurrent");
+
+    UA_Client *writer = connect_client(iems_app_get_opcua_port(f.app));
+    UA_Client *caller = connect_client(iems_app_get_opcua_port(f.app));
+    assert_non_null(writer);
+    assert_non_null(caller);
+    concurrent_client_t cw = {.client = writer};
+    concurrent_client_t cm = {.client = caller};
+    pthread_t writer_tid, caller_tid;
+    assert_int_equal(pthread_create(&writer_tid, NULL, _concurrent_writer, &cw), 0);
+    assert_int_equal(pthread_create(&caller_tid, NULL, _concurrent_method, &cm), 0);
+    assert_int_equal(pthread_join(writer_tid, NULL), 0);
+    assert_int_equal(pthread_join(caller_tid, NULL), 0);
+    assert_true(cw.ok);
+    assert_true(cm.ok);
+    assert_true(f.rec.count >= 20);
+
+    UA_Client_disconnect(writer);
+    UA_Client_delete(writer);
+    UA_Client_disconnect(caller);
+    UA_Client_delete(caller);
+    fixture_stop(&f);
+}
+
+static void *_blocked_writer(void *arg) {
+    concurrent_client_t *c = (concurrent_client_t *)arg;
+    /* The main loop is stopped, so the server-side handoff must be cancelled
+     * by destroy instead of waiting forever. GOOD would mean it slipped through. */
+    c->ok = write_double(c->client, "VOLTAGE_PHASE_A", 42.0) != UA_STATUSCODE_GOOD;
+    return NULL;
+}
+
+/* Shutdown with a stopped main loop and a write blocked in the handoff must not
+ * deadlock: destroy cancels the waiter before joining the OPC UA thread. */
+static void test_shutdown_cancels_pending_handoff(void **state) {
+    (void)state;
+    app_fixture_t f;
+    start_write_enabled_fixture(&f, "shutdown");
+
+    UA_Client *client = connect_client(iems_app_get_opcua_port(f.app));
+    assert_non_null(client);
+    /* Stop pumping: the OPC UA thread's handoff now has no loop to run it. */
+    atomic_store(&f.pump.stop, true);
+    assert_int_equal(pthread_join(f.pump.tid, NULL), 0);
+
+    concurrent_client_t c = {.client = client};
+    pthread_t tid;
+    assert_int_equal(pthread_create(&tid, NULL, _blocked_writer, &c), 0);
+    usleep(200000); /* let the write reach the handoff wait */
+    iems_app_destroy(f.app); /* must cancel the waiter and return */
+    assert_int_equal(pthread_join(tid, NULL), 0);
+    assert_true(c.ok);
+
+    UA_Client_disconnect(client);
+    UA_Client_delete(client);
+    int rc = uv_loop_close(&f.loop);
+    for (int i = 0; i < 1000 && rc == UV_EBUSY; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        rc = uv_loop_close(&f.loop);
+    }
+    assert_int_equal(rc, 0);
+}
+
 static void test_unknown_vendor_fails_closed(void **state) {
     (void)state;
     write_launch("new");
@@ -581,6 +746,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_forward_adapter_uses_template_alias, setup, teardown),
         cmocka_unit_test_setup_teardown(test_shadow_denies_set_allows_get, setup, teardown),
         cmocka_unit_test_setup_teardown(test_write_gate_closed_denies_set, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_concurrent_write_and_method, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_shutdown_cancels_pending_handoff, setup, teardown),
         cmocka_unit_test_setup_teardown(test_unknown_vendor_fails_closed, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
