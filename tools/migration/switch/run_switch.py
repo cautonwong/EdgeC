@@ -247,11 +247,24 @@ def verify_audit_chain(entries: list) -> dict:
     """Check prev_hash/hash on every line and report the first break.
 
     Lines written before the chain existed have no hash; they are reported as
-    legacy version 0 (not tamper-evident) instead of crashing.
+    legacy version 0 (not tamper-evident) instead of crashing. A file where
+    some lines are chained and another line has the fields stripped is not
+    legacy; it is a tampered chain.
     """
+    chained = any("hash" in entry or "prev_hash" in entry for entry in entries)
     previous = CHAIN_GENESIS
     for lineno, entry in enumerate(entries, 1):
         if "hash" not in entry or "prev_hash" not in entry:
+            if chained:
+                return {
+                    "ok": False,
+                    "legacy": False,
+                    "line": lineno,
+                    "error": (
+                        f"audit line {lineno}: chained audit is missing hash/prev_hash "
+                        "(tampered)"
+                    ),
+                }
             return {
                 "ok": False,
                 "legacy": True,

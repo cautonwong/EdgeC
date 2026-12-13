@@ -467,7 +467,7 @@ static size_t _date_time_match(UA_Server *server, void *hdbContext,
     case MATCH_EQUAL:
         return equal > 0 ? less : count;
     case MATCH_AFTER:
-        return equal > 0 ? less + 1 : insert_at;
+        return insert_at;
     case MATCH_EQUAL_OR_AFTER:
         return equal > 0 ? less : insert_at;
     case MATCH_BEFORE:

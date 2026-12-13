@@ -214,6 +214,44 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("hash chain broken", stderr)
 
+    def test_verify_rejects_stripped_hash_in_chained_audit(self):
+        self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
+        for cid in ("cap_a", "cap_b"):
+            report = self.parity_report(f"{cid}.json")
+            code, _, _ = self.run_switch(
+                "switch", "--to", "new", "--capability", cid, "--parity-report", str(report)
+            )
+            self.assertEqual(code, 0)
+        lines = self.audit_path.read_text(encoding="utf-8").splitlines()
+        entry = json.loads(lines[0])
+        del entry["hash"]
+        del entry["prev_hash"]
+        lines[0] = json.dumps(entry)
+        self.audit_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        # Stripping the chain fields from line 1 must not downgrade to legacy.
+        chain = run_switch.verify_audit_chain(run_switch.load_audit(self.audit_path))
+        self.assertFalse(chain["ok"])
+        self.assertFalse(chain["legacy"])
+        self.assertIn("line 1", chain["error"])
+
+        code, out, _ = self.run_switch("verify")
+        self.assertEqual(code, 1)
+        doc = json.loads(out)
+        self.assertFalse(doc["ok"])
+        self.assertFalse(doc["legacy"])
+
+        report = self.parity_report("cap_a.json")
+        code, _, stderr = self.run_switch(
+            "switch", "--to", "new", "--capability", "cap_a", "--parity-report", str(report)
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("hash chain broken", stderr)
+
+        code, _, stderr = self.run_switch("kill")
+        self.assertEqual(code, 2)
+        self.assertIn("hash chain broken", stderr)
+
     def test_verify_detects_deleted_line(self):
         self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
         for cid in ("cap_a", "cap_b"):

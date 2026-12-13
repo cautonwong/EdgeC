@@ -7,6 +7,8 @@
 #include "iems_app_manager_adapter.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -220,7 +222,10 @@ static bool _alarm_parse_id(const char *text, uint64_t *out) {
     for (const char *p = text; *p; p++) {
         if (!isdigit((unsigned char)*p)) return false;
     }
-    *out = (uint64_t)strtoull(text, NULL, 10);
+    errno = 0;
+    unsigned long long v = strtoull(text, NULL, 10);
+    if (errno == ERANGE || v == 0 || v > (unsigned long long)INT64_MAX) return false;
+    *out = (uint64_t)v;
     return true;
 }
 

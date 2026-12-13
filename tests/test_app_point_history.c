@@ -6,6 +6,7 @@
 
 #include <cmocka.h>
 #include <setjmp.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -13,7 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sqlite3.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "app_point_history_sqlite.h"
@@ -234,6 +237,40 @@ static void test_quota_global_deletes_oldest_raw(void **state) {
     unlink(path);
 }
 
+/* A full/read-only disk leaves rows queued; close must not spin or hang on the
+ * writer thread. RLIMIT_FSIZE turns every growing write into EFBIG. */
+static void test_close_is_prompt_when_database_unwritable(void **state) {
+    (void)state;
+    const char *path = "test_app_point_history_full.db";
+    unlink(path);
+    app_point_history_port_t *port = open_port(path, NULL);
+
+    struct rlimit saved;
+    assert_int_equal(getrlimit(RLIMIT_FSIZE, &saved), 0);
+    struct rlimit zero = {.rlim_cur = 0, .rlim_max = saved.rlim_max};
+    assert_int_not_equal(signal(SIGXFSZ, SIG_IGN), SIG_ERR);
+    assert_int_equal(setrlimit(RLIMIT_FSIZE, &zero), 0);
+
+    for (int i = 0; i < 4; i++) {
+        append(port, "demo", "value", "1", 1000 + i, (uint64_t)(i + 1), (double)i, 0);
+    }
+    /* The write fails, so the rows stay queued for the writer thread to retry. */
+    assert_int_equal(app_point_history_flush(port), -1);
+
+    struct timespec start;
+    struct timespec end;
+    assert_int_equal(clock_gettime(CLOCK_MONOTONIC, &start), 0);
+    app_point_history_sqlite_close(port);
+    assert_int_equal(clock_gettime(CLOCK_MONOTONIC, &end), 0);
+    long elapsed_ms =
+        (end.tv_sec - start.tv_sec) * 1000L + (end.tv_nsec - start.tv_nsec) / 1000000L;
+    assert_true(elapsed_ms < 5000);
+
+    assert_int_equal(setrlimit(RLIMIT_FSIZE, &saved), 0);
+    (void)signal(SIGXFSZ, SIG_DFL);
+    unlink(path);
+}
+
 static void test_crash_before_commit_rolls_back(void **state) {
     (void)state;
     const char *path = "test_app_point_history_crash.db";
@@ -282,6 +319,7 @@ int main(void) {
         cmocka_unit_test(test_retention_raw_and_minute),
         cmocka_unit_test(test_quota_per_app_deletes_oldest_raw),
         cmocka_unit_test(test_quota_global_deletes_oldest_raw),
+        cmocka_unit_test(test_close_is_prompt_when_database_unwritable),
         cmocka_unit_test(test_crash_before_commit_rolls_back),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

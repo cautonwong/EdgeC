@@ -7,6 +7,7 @@
 
 #include <pthread.h>
 #include <sqlite3.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,7 +83,7 @@ struct app_point_history_port {
     size_t queue_head;
     size_t queue_count;
     uint64_t dropped;
-    uint64_t pruned;
+    _Atomic uint64_t pruned;
 };
 
 static int fail(char *reason, size_t cap, const char *text) {
@@ -269,7 +270,7 @@ static sqlite3_int64 delete_rows(app_point_history_port_t *port, const char *sql
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) return -1;
     sqlite3_int64 changed = sqlite3_changes(port->db);
-    if (changed > 0) port->pruned += (uint64_t)changed;
+    if (changed > 0) atomic_fetch_add(&port->pruned, (uint64_t)changed);
     return changed;
 }
 
@@ -377,14 +378,16 @@ static void *writer_main(void *arg) {
         size_t pending = port->queue_count;
         pthread_mutex_unlock(&port->queue_lock);
 
-        if (pending > 0) (void)app_point_history_flush(port);
+        int flush_rc = pending > 0 ? app_point_history_flush(port) : 0;
         int64_t now = now_ms();
         if (now - last_maintenance >= HISTORY_MAINTENANCE_MS) {
             (void)app_point_history_downsample(port, now);
             (void)app_point_history_retain(port, now);
             last_maintenance = now;
         }
-        if (stop && pending == 0) break;
+        /* A broken disk keeps the rows queued; stop must still break the loop
+         * or destroy would spin at 100% CPU and never join. */
+        if (stop && (pending == 0 || flush_rc != 0)) break;
     }
     return NULL;
 }
@@ -441,7 +444,7 @@ int app_point_history_retain(app_point_history_port_t *port, int64_t now_ms_valu
                         now_ms_value - port->policy.raw_retention_ms) != 0) {
             rc = -1;
         } else {
-            port->pruned += (uint64_t)sqlite3_changes(port->db);
+            atomic_fetch_add(&port->pruned, (uint64_t)sqlite3_changes(port->db));
         }
     }
     if (rc == 0 && port->policy.minute_retention_ms > 0) {
@@ -449,7 +452,7 @@ int app_point_history_retain(app_point_history_port_t *port, int64_t now_ms_valu
                         now_ms_value - port->policy.minute_retention_ms) != 0) {
             rc = -1;
         } else {
-            port->pruned += (uint64_t)sqlite3_changes(port->db);
+            atomic_fetch_add(&port->pruned, (uint64_t)sqlite3_changes(port->db));
         }
     }
     if (rc == 0 && enforce_quota(port) != 0) rc = -1;
@@ -458,7 +461,7 @@ int app_point_history_retain(app_point_history_port_t *port, int64_t now_ms_valu
 }
 
 uint64_t app_point_history_pruned_rows(const app_point_history_port_t *port) {
-    return port ? port->pruned : 0;
+    return port ? atomic_load(&port->pruned) : 0;
 }
 
 static void fill_source_row(edge_history_row_t *out, sqlite3_stmt *stmt,
