@@ -21,7 +21,10 @@
  * stay at the downstream iems_samples_build boundary and are not repeated
  * here. Producers own unit conversion; the port carries kW, with p_ev_kw
  * positive for EV consumption and p_kw positive for PCS discharge, negative
- * for charge.
+ * for charge. p_max_kw is the per-PCS active rating in kW (v3 divides a
+ * cabinet's discharge_max_cfg by its PCS count); the reactive availability is
+ * derived from p_kw and p_max_kw by the consumer, never read from a device Q
+ * register. weight is the cabinet allocation scale (v3 cab_cfg.scale).
  *
  * Read-only. The port has an opaque ctx and two read callbacks, no write,
  * command, dispatch or publish member. Snapshots are copied into caller
@@ -58,8 +61,10 @@ typedef struct {
 } iems_ev_power_snapshot_t;
 
 typedef struct {
-    uint8_t pcs_id; /* producer unit id */
-    double p_kw;    /* signed kW; positive discharge, negative charge */
+    uint8_t pcs_id;    /* producer unit id */
+    double p_kw;       /* signed kW; positive discharge, negative charge */
+    double p_max_kw;   /* per-PCS active rating, kW, non-negative; 0 = unknown */
+    double weight;     /* cabinet allocation scale; <= 0 or non-finite -> 1.0 */
     bool online;
     uint64_t ts_ms; /* 0 = never written */
     bool valid;     /* false = no measurement for this unit */

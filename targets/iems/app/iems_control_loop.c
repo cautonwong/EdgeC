@@ -235,6 +235,36 @@ int iems_control_loop_apply(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
                  "[IEMS-CTRL] BESS partial: requested=%.3f allocated=%.3f shortfall=%.3f",
                  result.requested_kw, result.allocated_kw, result.shortfall_kw);
     }
+    /* Station-level PF reactive target. It goes through the same 8005 sink but
+     * as a Q-only command: the P allocation above has already driven the
+     * controller Q to 0, and a Q-only command never writes the 8005 P tag.
+     * Send on change only; when the group stops setting the Q bit, send one 0
+     * to clear a previously applied target. */
+    const bool q_now = out->has_pcs_q || (ctx->q_applied && ctx->last_q_kvar != 0.0);
+    const double q_kvar = out->has_pcs_q ? out->pcs_q_kvar : 0.0;
+    if (q_now && (!ctx->q_applied || q_kvar != ctx->last_q_kvar)) {
+        iems_device_route_t route;
+        if (_resolve_route(ctx, &route) == 0) {
+            iems_pcs_command_t q_cmd = {
+                .source = IEMS_PCS_SOURCE_STRATEGY,
+                .seq = ++ctx->next_request_id,
+                .ts_ms = uv_hrtime() / 1000000ULL,
+                .q_kvar = q_kvar,
+                .valid_mask = IEMS_PCS_COMMAND_VALID_Q,
+                .ttl_ms = 0,
+                .group_result = IEMS_STRAT_OK,
+            };
+            int q_rc = iems_node_apply_pcs_command(ctx->node, &q_cmd, route.bus_id, route.slave_id,
+                                                   route.protocol);
+            if (q_rc != 0) {
+                LOG_WARN(LOG_CAT_CORE, "[IEMS-CTRL] reactive %.3f kvar refused rc=%d", q_kvar,
+                         q_rc);
+                return q_rc;
+            }
+            ctx->last_q_kvar = q_kvar;
+            ctx->q_applied = true;
+        }
+    }
     return 0;
 }
 

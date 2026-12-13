@@ -1382,6 +1382,7 @@ void iems_control_port_init(rest_control_port_t *port, iems_control_ctx_t *ctx,
     ctx->engine = engine;
     ctx->db = db;
     ctx->store = store;
+    ctx->alarm_store = NULL; /* the composition root injects it after init */
     ctx->app_runtime = NULL;
     ctx->shadow_mode = false;
     ctx->rest_raw_io_enabled = false;
@@ -1425,6 +1426,10 @@ void iems_control_port_init(rest_control_port_t *port, iems_control_ctx_t *ctx,
     port->registry_status_json = _control_registry_status;
     port->registry_snapshot = _control_registry_snapshot;
     port->consumer_heartbeat = _control_consumer_heartbeat;
+    port->alarms_json = iems_control_alarms_json;
+    port->alarm_ack = iems_control_alarm_ack;
+    port->alarm_silence = iems_control_alarm_silence;
+    port->alarm_unsilence = iems_control_alarm_unsilence;
 }
 
 void iems_control_set_app_runtime(iems_control_ctx_t *ctx, iems_app_runtime_t *runtime) {

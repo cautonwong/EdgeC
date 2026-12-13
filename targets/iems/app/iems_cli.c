@@ -17,6 +17,7 @@
 #include "edgeos/edge_mcp_dispatcher.h"
 #include "edgeos/edge_mcp_industry_tools.h"
 #include "config_load.h"
+#include "iems_mcp_session.h"
 
 static void print_usage(const char *prog) {
     printf("EdgeOS IEMS Industrial Management CLI & MCP Copilot Console\n");
@@ -50,23 +51,52 @@ static void print_usage(const char *prog) {
         prog);
 }
 
-static mcp_bus_hub_t *create_initialized_hub(const edge_mcp_env_t *env) {
-    mcp_bus_hub_t *hub = mcp_bus_hub_create(env);
-    if (!hub) return NULL;
-    edge_mcp_register_all_microservices(hub, env);
-    return hub;
+/* The daemon's point_store is process-private; the CLI reads the product's
+ * persisted snapshot/WAL through the same IEMS layout. */
+typedef struct {
+    iems_mcp_session_t *session;
+    mcp_bus_hub_t *hub;
+} cli_mcp_t;
+
+static const char *cli_store_path(const char *name, const char *fallback) {
+    const char *value = iems_config_get(name);
+    return (value && value[0]) ? value : fallback;
+}
+
+static int cli_mcp_open(cli_mcp_t *mcp) {
+    mcp->session =
+        iems_mcp_session_open(cli_store_path("EDGE_SNAP_PATH", "/tmp/edgeos_snapshot.bin"),
+                              cli_store_path("EDGE_WAL_PATH", "/tmp/edgeos_wal.log"));
+    if (!mcp->session) return -1;
+    edge_mcp_env_t env = {0};
+    env.tools = iems_mcp_session_tool_port(mcp->session);
+    mcp->hub = mcp_bus_hub_create(&env);
+    if (!mcp->hub) {
+        iems_mcp_session_close(mcp->session);
+        mcp->session = NULL;
+        return -1;
+    }
+    edge_mcp_register_all_microservices(mcp->hub, &env);
+    return 0;
+}
+
+static void cli_mcp_close(cli_mcp_t *mcp) {
+    if (mcp->hub) mcp_bus_hub_destroy(mcp->hub);
+    if (mcp->session) iems_mcp_session_close(mcp->session);
+    mcp->hub = NULL;
+    mcp->session = NULL;
 }
 
 static int handle_mcp_list(void) {
-    mcp_bus_hub_t *hub = create_initialized_hub(NULL);
-    if (!hub) {
+    cli_mcp_t mcp = {0};
+    if (cli_mcp_open(&mcp) != 0) {
         fprintf(stderr, "Error: Failed to initialize MCP bus hub.\n");
         return 1;
     }
 
     cJSON *providers = NULL;
-    int pcount = mcp_bus_get_providers_json(hub, &providers);
-    cJSON *tool_list = edge_mcp_list_tools_json(mcp_bus_get_dispatcher(hub));
+    int pcount = mcp_bus_get_providers_json(mcp.hub, &providers);
+    cJSON *tool_list = edge_mcp_list_tools_json(mcp_bus_get_dispatcher(mcp.hub));
     int tool_count = tool_list ? cJSON_GetArraySize(tool_list) : 0;
     cJSON_Delete(tool_list);
 
@@ -114,7 +144,7 @@ static int handle_mcp_list(void) {
     if (providers) cJSON_Delete(providers);
 
     /* Also list foundational built-in tools */
-    char *resp = edge_mcp_dispatch_json(mcp_bus_get_dispatcher(hub),
+    char *resp = edge_mcp_dispatch_json(mcp_bus_get_dispatcher(mcp.hub),
                                         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
     if (resp) {
         cJSON *root = cJSON_Parse(resp);
@@ -130,7 +160,7 @@ static int handle_mcp_list(void) {
         free(resp);
     }
 
-    mcp_bus_hub_destroy(hub);
+    cli_mcp_close(&mcp);
     return 0;
 }
 
@@ -238,24 +268,24 @@ static int handle_mcp_call(const char *tool_name, const char *args_json, const c
         return 1;
     }
 
-    mcp_bus_hub_t *hub = create_initialized_hub(NULL);
-    if (!hub) {
+    cli_mcp_t mcp = {0};
+    if (cli_mcp_open(&mcp) != 0) {
         fprintf(stderr, "Error: Failed to initialize MCP bus hub.\n");
         return 1;
     }
 
-    int rc = dispatch_and_report(hub, tool_name, args_json, operator_id, sec_level, false);
-    mcp_bus_hub_destroy(hub);
+    int rc = dispatch_and_report(mcp.hub, tool_name, args_json, operator_id, sec_level, false);
+    cli_mcp_close(&mcp);
     return rc;
 }
 
 static int handle_mcp_audit(int limit) {
     if (limit <= 0) limit = 20;
-    mcp_bus_hub_t *hub = create_initialized_hub(NULL);
-    if (!hub) return 1;
+    cli_mcp_t mcp = {0};
+    if (cli_mcp_open(&mcp) != 0) return 1;
 
     cJSON *logs = NULL;
-    int count = mcp_bus_get_audit_logs(hub, (size_t)limit, &logs);
+    int count = mcp_bus_get_audit_logs(mcp.hub, (size_t)limit, &logs);
 
     printf(
         "=========================================================================================="
@@ -290,7 +320,7 @@ static int handle_mcp_audit(int limit) {
         "==============\n");
 
     if (logs) cJSON_Delete(logs);
-    mcp_bus_hub_destroy(hub);
+    cli_mcp_close(&mcp);
     return 0;
 }
 

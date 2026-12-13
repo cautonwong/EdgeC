@@ -62,6 +62,18 @@ static void test_legacy_names_stay_unmapped(void **state) {
     }
 }
 
+static void test_dido_wire_tags_use_tag_keyed_handles(void **state) {
+    (void)state;
+    for (uint32_t i = 0; i < 10; i++) {
+        uint32_t tag = 7001u + i;
+        /* Wire-only: no dense slot, one reserved handle per tag for every device. */
+        uint32_t dense = 0xA5A5A5A5u;
+        assert_int_equal(iems_point_slot(tag, &dense), -1);
+        assert_int_equal(iems_tag_map_fn(tag, 0), (int)(IEMS_DIDO_HANDLE_BASE + i));
+        assert_int_equal(iems_tag_map_fn(tag, 7), (int)(IEMS_DIDO_HANDLE_BASE + i));
+    }
+}
+
 static void test_unknown_tag_is_an_error(void **state) {
     (void)state;
     assert_int_equal(iems_tag_map_fn(0, 5), -1);
@@ -77,6 +89,7 @@ int main(void) {
         cmocka_unit_test(test_short_names_share_dense_with_point_model),
         cmocka_unit_test(test_device_8191_uses_product_slot_math),
         cmocka_unit_test(test_legacy_names_stay_unmapped),
+        cmocka_unit_test(test_dido_wire_tags_use_tag_keyed_handles),
         cmocka_unit_test(test_unknown_tag_is_an_error),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

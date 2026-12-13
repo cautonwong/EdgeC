@@ -45,7 +45,8 @@ int app_grant_cache_sqlite_load(sqlite_svc_t *db, app_grant_cache_t *cache) {
     if (rc != SQLITE_DONE) return -1;
 
     if (sqlite3_prepare_v2(handle,
-                           "SELECT p.app_id, p.name, p.slot FROM app_point p "
+                           "SELECT p.app_id, p.name, p.slot, p.contract_version, p.retention "
+                           "FROM app_point p "
                            "JOIN app_registry r ON r.id = p.app_id WHERE r.state != 0;",
                            -1, &stmt, NULL) != SQLITE_OK)
         return -1;
@@ -57,6 +58,8 @@ int app_grant_cache_sqlite_load(sqlite_svc_t *db, app_grant_cache_t *cache) {
         snprintf(row->app_id, sizeof(row->app_id), "%s", app ? (const char *)app : "");
         snprintf(row->name, sizeof(row->name), "%s", name ? (const char *)name : "");
         row->slot = (uint32_t)sqlite3_column_int(stmt, 2);
+        row->contract_version = (uint16_t)sqlite3_column_int(stmt, 3);
+        row->retention = (uint8_t)sqlite3_column_int(stmt, 4);
         point_count++;
     }
     sqlite3_finalize(stmt);

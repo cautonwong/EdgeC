@@ -58,6 +58,55 @@ typedef struct {
     int reads;
 } fake_port_t;
 
+/* C2a: deterministic EV/PCS producer. No clock, allocation or randomness, so
+ * equal state yields equal snapshots. One PCS row is served when pcs callbacks
+ * are wired; ev_valid/pcs_valid model missing data without inventing a 0. */
+typedef struct {
+    double p_ev_kw;
+    double pcs_p_kw;
+    double pcs_p_max_kw;
+    double pcs_weight;
+    uint64_t ts_ms;
+    bool ev_valid;
+    int ev_rc;
+    bool pcs_valid;
+    bool pcs_online;
+    int pcs_rc;
+    int ev_reads;
+    int pcs_reads;
+} fake_ev_t;
+
+static int fake_ev_read(void *ctx, iems_ev_power_snapshot_t *out) {
+    fake_ev_t *f = (fake_ev_t *)ctx;
+    f->ev_reads++;
+    if (f->ev_rc != 0) return f->ev_rc;
+    *out = (iems_ev_power_snapshot_t){
+        .p_ev_kw = f->p_ev_kw, .ts_ms = f->ts_ms, .valid = f->ev_valid};
+    return 0;
+}
+
+static int fake_ev_read_pcs(void *ctx, iems_pcs_snapshot_t *out, size_t cap, size_t *out_count) {
+    fake_ev_t *f = (fake_ev_t *)ctx;
+    f->pcs_reads++;
+    if (f->pcs_rc != 0) return f->pcs_rc;
+    if (cap < 1u) return -1;
+    out[0] = (iems_pcs_snapshot_t){
+        .pcs_id = 1u,
+        .p_kw = f->pcs_p_kw,
+        .p_max_kw = f->pcs_p_max_kw,
+        .weight = f->pcs_weight,
+        .online = f->pcs_online,
+        .ts_ms = f->ts_ms,
+        .valid = f->pcs_valid};
+    *out_count = 1u;
+    return 0;
+}
+
+static iems_ev_input_port_t fake_ev_port(fake_ev_t *f) {
+    return (iems_ev_input_port_t){
+        .ctx = f, .read_ev_power = fake_ev_read, .read_pcs = fake_ev_read_pcs};
+}
+
 static int fake_read(void *ctx, uint32_t tag_id, iems_sample_raw_t *out) {
     fake_port_t *f = (fake_port_t *)ctx;
     f->reads++;
@@ -89,6 +138,7 @@ typedef struct {
     iems_strategy_host_t *host;
     iems_observe_ctx_t obs;
     fake_port_t fake;
+    fake_ev_t fake_ev;
     latest_value_fixture_t lv;
 } obs_fixture_t;
 
@@ -115,9 +165,17 @@ static int setup(void **state) {
     assert_null(err);
     iems_sample_cfg_t cfg = iems_observe_sample_cfg_default();
     iems_sample_read_port_t port = {.read = fake_read, .ctx = &f->fake};
-    assert_int_equal(iems_observe_init(&f->obs, f->host, port, &cfg), IEMS_OBSERVE_OK);
+    assert_int_equal(iems_observe_init(&f->obs, f->host, port, (iems_ev_input_port_t){0}, &cfg),
+                     IEMS_OBSERVE_OK);
     *state = f;
     return 0;
+}
+
+static void init_with_ev(obs_fixture_t *f) {
+    const iems_sample_cfg_t cfg = iems_observe_sample_cfg_default();
+    const iems_sample_read_port_t port = {.read = fake_read, .ctx = &f->fake};
+    assert_int_equal(iems_observe_init(&f->obs, f->host, port, fake_ev_port(&f->fake_ev), &cfg),
+                     IEMS_OBSERVE_OK);
 }
 
 static int teardown(void **state) {
@@ -392,24 +450,33 @@ static void test_a9_init_and_tick_guards(void **state) {
     memcpy(&probe_sentinel, &probe, sizeof(probe));
     const iems_sample_cfg_t cfg = iems_observe_sample_cfg_default();
     const iems_sample_read_port_t port = {.read = fake_read, .ctx = &f->fake};
+    const iems_ev_input_port_t no_ev = {0};
 
-    assert_int_equal(iems_observe_init(NULL, f->host, port, &cfg), IEMS_OBSERVE_BAD_INPUT);
-    assert_int_equal(iems_observe_init(&probe, NULL, port, &cfg), IEMS_OBSERVE_BAD_INPUT);
-    assert_int_equal(iems_observe_init(&probe, f->host, (iems_sample_read_port_t){NULL, NULL}, &cfg),
+    assert_int_equal(iems_observe_init(NULL, f->host, port, no_ev, &cfg),
                      IEMS_OBSERVE_BAD_INPUT);
-    assert_int_equal(iems_observe_init(&probe, f->host, port, NULL), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, NULL, port, no_ev, &cfg),
+                     IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(
+        iems_observe_init(&probe, f->host, (iems_sample_read_port_t){NULL, NULL}, no_ev, &cfg),
+        IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, f->host, port, no_ev, NULL),
+                     IEMS_OBSERVE_BAD_INPUT);
     iems_sample_cfg_t bad_age = cfg;
     bad_age.max_age_ms = 0;
-    assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_age), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, f->host, port, no_ev, &bad_age),
+                     IEMS_OBSERVE_BAD_INPUT);
     iems_sample_cfg_t bad_tag = cfg;
     bad_tag.battery_soc.tag_id = 0;
-    assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_tag), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, f->host, port, no_ev, &bad_tag),
+                     IEMS_OBSERVE_BAD_INPUT);
     iems_sample_cfg_t bad_q = cfg;
     bad_q.grid_reactive_power.tag_id = 0;
-    assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_q), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, f->host, port, no_ev, &bad_q),
+                     IEMS_OBSERVE_BAD_INPUT);
     iems_sample_cfg_t bad_s = cfg;
     bad_s.grid_apparent_power.tag_id = 0;
-    assert_int_equal(iems_observe_init(&probe, f->host, port, &bad_s), IEMS_OBSERVE_BAD_INPUT);
+    assert_int_equal(iems_observe_init(&probe, f->host, port, no_ev, &bad_s),
+                     IEMS_OBSERVE_BAD_INPUT);
     assert_memory_equal(&probe, &probe_sentinel, sizeof(probe));
 
     iems_observe_result_t out;
@@ -470,7 +537,9 @@ static void assert_shadow_tick_invalid_without_host_step(obs_fixture_t *f) {
     const iems_sample_cfg_t cfg = iems_observe_sample_cfg_default();
     const iems_sample_read_port_t port = {.read = iems_observe_read_latest, .ctx = &f->lv.port};
     iems_observe_ctx_t ctx;
-    assert_int_equal(iems_observe_init(&ctx, f->host, port, &cfg), IEMS_OBSERVE_OK);
+    assert_int_equal(
+        iems_observe_init(&ctx, f->host, port, (iems_ev_input_port_t){0}, &cfg),
+        IEMS_OBSERVE_OK);
     const uint64_t now_ms = uv_hrtime() / 1000000u;
     iems_observe_result_t res;
     assert_int_equal(iems_observe_tick(&ctx, now_ms, 480, &res), IEMS_OBSERVE_SAMPLE_INVALID);
@@ -543,6 +612,144 @@ static void test_adapter_tag(void **state) {
     printf("adapter tag=%u comes from the store handle\n", raw.tag_id);
 }
 
+/* C2a: a wired producer feeds the tick. Expected values come from the spec,
+ * not from a run: grid 10 + pv 2 + batt -3 - ev 12.5 = -3.5 kW load. */
+static void test_c2a_ev_power_follows_fake(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    f->fake_ev = (fake_ev_t){
+        .p_ev_kw = 12.5, .ts_ms = 900, .ev_valid = true, .pcs_valid = true, .pcs_online = true};
+    init_with_ev(f);
+    f->fake.ts_ms = 900;
+
+    iems_observe_result_t res;
+    assert_int_equal(iems_observe_tick(&f->obs, 1000, 480, &res), IEMS_OBSERVE_OK);
+    assert_float_equal(res.tick.p_ev_kw, 12.5, EPS);
+    assert_float_equal(res.tick.p_load_kw, -3.5, EPS);
+    assert_true(res.tick.all_online);
+    assert_true(res.tick.any_pcs_online);
+    assert_int_equal(f->fake_ev.ev_reads, 1);
+    assert_int_equal(f->fake_ev.pcs_reads, 1);
+    assert_int_equal(f->obs.counters.sample_ok, 1);
+    assert_int_equal(f->obs.counters.sample_invalid, 0);
+    assert_int_equal(res.output.ts_ms, 1000);
+    printf("C2a ev=%.3f load=%.3f any_online=%d\n", res.tick.p_ev_kw, res.tick.p_load_kw,
+           (int)res.tick.any_pcs_online);
+}
+
+/* Missing EV data is not 0: valid false, ts 0 and a producer error all take
+ * the sample_invalid path, and the leftover 99.0 kW never reaches the tick. */
+static void test_c2a_ev_missing_is_invalid_not_zero(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    const fake_ev_t missing[3] = {
+        {.p_ev_kw = 99.0, .ts_ms = 900, .ev_valid = false, .pcs_valid = true, .pcs_online = true},
+        {.p_ev_kw = 99.0, .ts_ms = 0, .ev_valid = true, .pcs_valid = true, .pcs_online = true},
+        {.p_ev_kw = 0.0, .ev_rc = -1, .pcs_valid = true, .pcs_online = true},
+    };
+    for (size_t i = 0; i < sizeof missing / sizeof missing[0]; i++) {
+        f->fake_ev = missing[i];
+        init_with_ev(f);
+        f->fake.ts_ms = 900;
+        iems_observe_result_t res;
+        memset(&res, 0xAA, sizeof(res));
+        assert_int_equal(iems_observe_tick(&f->obs, 1000, 480, &res),
+                         IEMS_OBSERVE_SAMPLE_INVALID);
+        assert_true(tick_is_zero(&res.tick));
+        assert_true(output_is_zero(&res.output));
+        assert_int_equal(f->obs.counters.sample_invalid, 1);
+        assert_int_equal(f->obs.counters.sample_ok, 0);
+        assert_int_equal(f->obs.counters.host_rejected, 0);
+    }
+    printf("C2a missing EV: 3 producer cases invalid, tick zero, host not stepped\n");
+}
+
+/* Age 3001 and a future ts are STALE; age exactly 3000 is fresh (<= rule). */
+static void test_c2a_ev_stale_is_invalid(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    iems_observe_result_t res;
+
+    f->fake_ev = (fake_ev_t){
+        .p_ev_kw = 12.5, .ts_ms = 999, .ev_valid = true, .pcs_valid = true, .pcs_online = true};
+    init_with_ev(f);
+    f->fake.ts_ms = 3999;
+    assert_int_equal(iems_observe_tick(&f->obs, 4000, 480, &res), IEMS_OBSERVE_SAMPLE_INVALID);
+    assert_true(tick_is_zero(&res.tick));
+
+    f->fake_ev.ts_ms = 2000; /* now 5000: age exactly 3000 */
+    init_with_ev(f);
+    f->fake.ts_ms = 4999;
+    assert_int_equal(iems_observe_tick(&f->obs, 5000, 480, &res), IEMS_OBSERVE_OK);
+    assert_float_equal(res.tick.p_ev_kw, 12.5, EPS);
+
+    f->fake_ev.ts_ms = 6001; /* future ts */
+    init_with_ev(f);
+    f->fake.ts_ms = 5999;
+    assert_int_equal(iems_observe_tick(&f->obs, 6000, 480, &res), IEMS_OBSERVE_SAMPLE_INVALID);
+    assert_true(tick_is_zero(&res.tick));
+    printf("C2a stale EV: age 3001 invalid, age 3000 fresh, future invalid\n");
+}
+
+/* Offline is data (any_pcs_online false); a missing roster fails the beat and
+ * never turns into a false offline claim. all_online stays true in C2a. */
+static void test_c2a_pcs_missing_and_offline(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    iems_observe_result_t res;
+
+    f->fake_ev = (fake_ev_t){
+        .p_ev_kw = 12.5, .ts_ms = 900, .ev_valid = true, .pcs_valid = true, .pcs_online = false};
+    init_with_ev(f);
+    f->fake.ts_ms = 900;
+    assert_int_equal(iems_observe_tick(&f->obs, 1000, 480, &res), IEMS_OBSERVE_OK);
+    assert_true(res.tick.all_online);
+    assert_false(res.tick.any_pcs_online);
+    assert_float_equal(res.tick.p_ev_kw, 12.5, EPS);
+
+    f->fake_ev.pcs_valid = false;
+    init_with_ev(f);
+    f->fake.ts_ms = 1900;
+    assert_int_equal(iems_observe_tick(&f->obs, 2000, 480, &res), IEMS_OBSERVE_SAMPLE_INVALID);
+    assert_true(tick_is_zero(&res.tick));
+    assert_int_equal(f->obs.counters.sample_invalid, 1);
+    printf("C2a pcs offline: any=false, all=true; missing roster invalid\n");
+}
+
+/* G2 reactive: the fresh PCS roster feeds the tick's q availability and PF
+ * units. 100 kW rating at 60 kW gives sqrt(100^2 - 60^2) = 80 kvar. */
+static void test_c2a_pcs_reactive_availability(void **state) {
+    obs_fixture_t *f = (obs_fixture_t *)*state;
+    f->fake_ev = (fake_ev_t){.p_ev_kw = 0.0,
+                             .pcs_p_kw = 60.0,
+                             .pcs_p_max_kw = 100.0,
+                             .pcs_weight = 0.0,
+                             .ts_ms = 900,
+                             .ev_valid = true,
+                             .pcs_valid = true,
+                             .pcs_online = true};
+    init_with_ev(f);
+    f->fake.ts_ms = 900;
+
+    iems_observe_result_t res;
+    assert_int_equal(iems_observe_tick(&f->obs, 1000, 480, &res), IEMS_OBSERVE_OK);
+    assert_float_equal(res.tick.q_avail_kvar, 80.0, EPS);
+    assert_int_equal(res.tick.pf_unit_count, 1u);
+    assert_non_null(res.tick.pf_units);
+    assert_non_null(res.tick.pf_out_units);
+    assert_true(res.tick.pf_units[0].eligible);
+    assert_float_equal(res.tick.pf_units[0].p_max_kw, 100.0, EPS);
+    assert_float_equal(res.tick.pf_units[0].p_cur_kw, 60.0, EPS);
+    assert_float_equal(res.tick.pf_units[0].weight, 1.0, EPS);
+    assert_int_equal(res.host_rc, 0);
+
+    /* Offline is data: the row stays, but it is ineligible and adds no q. */
+    f->fake_ev.pcs_online = false;
+    init_with_ev(f);
+    f->fake.ts_ms = 1900;
+    assert_int_equal(iems_observe_tick(&f->obs, 2000, 480, &res), IEMS_OBSERVE_OK);
+    assert_float_equal(res.tick.q_avail_kvar, 0.0, EPS);
+    assert_int_equal(res.tick.pf_unit_count, 1u);
+    assert_false(res.tick.pf_units[0].eligible);
+    printf("C2a reactive q_avail=80 kvar from 100 kW @ 60 kW; offline adds 0\n");
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_a1_normal_tick, setup, teardown),
@@ -559,6 +766,11 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_adapter_quality, setup, teardown),
         cmocka_unit_test_setup_teardown(test_adapter_type, setup, teardown),
         cmocka_unit_test_setup_teardown(test_adapter_tag, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c2a_ev_power_follows_fake, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c2a_ev_missing_is_invalid_not_zero, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c2a_ev_stale_is_invalid, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c2a_pcs_missing_and_offline, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_c2a_pcs_reactive_availability, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

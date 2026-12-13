@@ -143,22 +143,23 @@ static void _on_observe_timer(uv_timer_t *timer) {
         (void)iems_control_loop_apply(&app->control_loop, app->bess, &result.output);
     }
     if (!result.log_now) return;
-    /* The tick carries load, not the raw battery sample; with p_ev 0 the
-     * battery power is load - grid - pv, so the line keeps the ticket fields
-     * without stashing a stale raw value. */
-    const double batt_kw = result.tick.p_load_kw - result.tick.p_grid_kw - result.tick.p_pv_kw;
+    /* The tick carries load, not the raw battery sample; battery power is
+     * load - grid - pv + p_ev, so the line keeps the ticket fields without
+     * stashing a stale raw value. */
+    const double batt_kw =
+        result.tick.p_load_kw - result.tick.p_grid_kw - result.tick.p_pv_kw + result.tick.p_ev_kw;
     LOG_INFO(LOG_CAT_CORE,
              "[IEMS-OBSERVE] ticks=%llu sample_ok=%llu sample_invalid=%llu host_rejected=%llu "
-             "logs=%llu grid=%.3f pv=%.3f batt=%.3f soc=%.3f q=%.3f s=%.3f pf=%.3f pcs_p=%.3f "
-             "group_result=%d",
+             "logs=%llu grid=%.3f pv=%.3f batt=%.3f soc=%.3f q=%.3f s=%.3f pf=%.3f "
+             "p_ev=%.3f pcs_p=%.3f group_result=%d",
              (unsigned long long)app->observe.counters.ticks,
              (unsigned long long)app->observe.counters.sample_ok,
              (unsigned long long)app->observe.counters.sample_invalid,
              (unsigned long long)app->observe.counters.host_rejected,
              (unsigned long long)app->observe.counters.logs, result.tick.p_grid_kw,
              result.tick.p_pv_kw, batt_kw, result.tick.soc_pct, result.tick.grid_q_kvar,
-             result.tick.grid_s_kva, result.tick.grid_pf, result.output.pcs_p_kw,
-             (int)result.output.group_result);
+             result.tick.grid_s_kva, result.tick.grid_pf, result.tick.p_ev_kw,
+             result.output.pcs_p_kw, (int)result.output.group_result);
 }
 
 static void _monitor_latest_tick(uv_timer_t *handle) {
@@ -187,6 +188,20 @@ int iems_app_start(iems_app_t *app) {
     app->north_adapter.downlink_token = iems_config_get("IEMS_NORTH_DOWNLINK_TOKEN");
 
     if (iems_node_start(app->node) != 0) return -1;
+
+    /* G3: OPC UA 北向服务端。坏配置在装配期已标记；此时拒绝启动。 */
+    if (app->opcua_config_invalid) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS OPC UA: configured but rejected; boot aborted");
+        return -1;
+    }
+    if (iems_opcua_service_start(app->opcua) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS OPC UA: server start failed; boot aborted");
+        return -1;
+    }
+    if (iems_vendor_control_start(app->vendor) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS vendor control: template polling start failed");
+        return -1;
+    }
 
     uv_timer_init(app->loop, &app->timer_observe);
     app->timer_observe.data = app;
@@ -245,11 +260,23 @@ void iems_app_destroy(iems_app_t *app) {
         uv_timer_stop(&app->timer_observe);
         uv_close((uv_handle_t *)&app->timer_observe, NULL);
     }
+    if (app->alarm_timer_initialized) {
+        uv_timer_stop(&app->timer_alarm);
+        uv_close((uv_handle_t *)&app->timer_alarm, NULL);
+    }
     if (app->persist_initialized) {
         uv_timer_stop(&app->timer_persist);
         uv_close((uv_handle_t *)&app->timer_persist, NULL);
     }
     iems_internal_bus_stop(&app->internal_bus);
+
+    /* Stop the OPC UA thread (its main-loop handoff) and the vendor timer
+     * before the orchestrator detaches the io handles they borrow, so no
+     * callback can run against a half-dismantled bus. */
+    iems_opcua_service_destroy(app->opcua);
+    app->opcua = NULL;
+    iems_vendor_control_destroy(app->vendor);
+    app->vendor = NULL;
 
     /* The engines borrow io handles from the north/south planes. Detach them
      * while those io handles are still open; closing a listener or link first
@@ -262,6 +289,8 @@ void iems_app_destroy(iems_app_t *app) {
     iems_north_iec104_close(&app->north_iec104);
     rest_uds_server_stop(app->ctl_server);
     app->ctl_server = NULL;
+    iems_alarm_store_close(app->alarm_store);
+    app->alarm_store = NULL;
     iems_tcp_link_close_all(app->wiring.link, IEMS_MAX_VBUS);
     uv_run(app->loop, UV_RUN_NOWAIT);
 

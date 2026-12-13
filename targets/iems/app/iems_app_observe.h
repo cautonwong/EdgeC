@@ -5,9 +5,10 @@
  * The app runs one 100 ms timer that re-reads the six c18 samples, builds
  * one strategy tick and steps the c10 strategy host. It is observe-only: the
  * module has no DataHub write handle, no execution port and calls no write,
- * publish, node-write or dispatch API. The only inputs are the injected read
- * port and the borrowed host, so crossing the read boundary needs an explicit
- * interface change, not one added call.
+ * publish, node-write or dispatch API. The only inputs are the injected sample
+ * read port, the read-only EV/PCS producer port and the borrowed host, so
+ * crossing the read boundary needs an explicit interface change, not one
+ * added call.
  *
  * Data shape. One tick reads GRID_POWER, SOLAR_POWER, BATTERY_POWER,
  * BATTERY_SOC, GRID_REACTIVE_POWER and GRID_APPARENT_POWER in that fixed order
@@ -31,11 +32,20 @@
  * whenever now_ms - last_log_ms >= 1000; a true log_now advances last_log_ms
  * and logs++, so the caller logs at most once per second.
  *
- * Placeholders. all_online and any_pcs_online are passed as true (the
- * IEMS_COORDINATOR_CYCLE_PORT_INIT default): no DataHub online point exists
- * yet, so false would mean "offline" to every slot. p_ev_kw is 0.0 and the PF
- * and EV tick fields keep the zeros
- * iems_samples_build writes.
+ * EV/PCS input port (P5-03e-C2a). ctx copies an iems_ev_input_port_t at init
+ * and reads it in every tick before iems_samples_build. A zero port (both
+ * callbacks NULL) is the empty producer: p_ev_kw 0.0 and all_online/any
+ * true, the legacy placeholder, so a default boot is unchanged. With a wired
+ * producer, any non-OK EV or PCS read (missing, stale, bad input) takes the
+ * existing sample_invalid path: no host step and no fabricated 0. A fresh EV
+ * snapshot supplies p_ev_kw; any_pcs_online follows the roster, while
+ * all_online stays true because C2a wires only any_pcs_online. Missing is
+ * never offline and never a value.
+ *
+ * The same fresh roster feeds iems_samples_add_reactive() after the six-sample
+ * build: q_avail_kvar and the PF unit arrays come from p_kw/p_max_kw/weight
+ * (v3 strategy_pf_ctrl.c:252-348), so a wired producer makes the reactive
+ * availability real. With the empty producer the tick keeps build()'s zeros.
  *
  * Read port. iems_observe_read_latest is the DataHub adapter: it only reads
  * the shadow and converts msg.ts from monotonic nanoseconds to milliseconds.
@@ -50,6 +60,7 @@
 #include <stdint.h>
 
 #include "datahub.h"
+#include "iems_ev_input_port.h"
 #include "iems_strategy_host.h"
 #include "iems_strategy_samples.h"
 
@@ -69,6 +80,10 @@ typedef struct {
     iems_strategy_host_t *host; /* borrowed; the app owns create and destroy */
     iems_sample_cfg_t samples;  /* copied at init */
     iems_sample_read_port_t port; /* copied at init; port.ctx stays the caller's */
+    iems_ev_input_port_t ev_port; /* copied at init; zero callbacks = no producer */
+    /* Caller-owned PF allocation units derived from the PCS roster each tick. */
+    iems_pf_alloc_unit_t pf_units[IEMS_EV_INPUT_MAX_PCS];
+    iems_pf_alloc_out_t pf_out_units[IEMS_EV_INPUT_MAX_PCS];
     uint64_t last_tick_ms;
     uint64_t last_log_ms;
     iems_observe_counters_t counters;
@@ -109,6 +124,8 @@ iems_sample_cfg_t iems_observe_sample_cfg_default(void);
  * @param ctx     Target; unchanged on BAD_INPUT.
  * @param host    Borrowed strategy host; must already be created.
  * @param port    read must be non-NULL; the struct is copied.
+ * @param ev_port EV/PCS producer ops, copied by value; a zero port is the
+ *                empty producer (placeholder p_ev 0, online true).
  * @param samples Non-NULL copy; max_age_ms must be > 0 and all six tag_ids
  *                non-zero.
  * @return IEMS_OBSERVE_OK, or IEMS_OBSERVE_BAD_INPUT (NULL pointers, NULL
@@ -116,6 +133,7 @@ iems_sample_cfg_t iems_observe_sample_cfg_default(void);
  */
 iems_observe_status_t iems_observe_init(iems_observe_ctx_t *ctx, iems_strategy_host_t *host,
                                         iems_sample_read_port_t port,
+                                        iems_ev_input_port_t ev_port,
                                         const iems_sample_cfg_t *samples);
 
 /**

@@ -200,6 +200,7 @@ iems_strategy_result_t iems_coordinator_apply_group(iems_microgrid_coordinator_t
     coord->target_pcs_q_kvar = ((final.setpoints.valid_mask & IEMS_STRAT_OUT_PCS_Q) != 0u)
                                    ? final.setpoints.pcs_q_kvar
                                    : 0.0;
+    coord->has_pcs_q = (final.setpoints.valid_mask & IEMS_STRAT_OUT_PCS_Q) != 0u;
     if ((final.setpoints.valid_mask & IEMS_STRAT_OUT_EV_LIMIT) != 0u) {
         coord->target_ev_limit_kw = final.setpoints.ev_limit_kw;
         coord->has_ev_limit = true;

@@ -89,9 +89,13 @@ typedef struct {
  *
  * 描述必须是静态存储：请求层在总线异步 setup 时才读取它，栈对象会悬空。
  */
+#define MODBUS_READ_VALUE_DEFAULT 0 /**< 1 寄存器 u16，2 寄存器 u32 ABCD */
+#define MODBUS_READ_VALUE_F32 1     /**< 2 寄存器 IEEE-754 单精度（字序 ABCD） */
+
 typedef struct {
-    uint8_t fc;        /**< 3 或 4；只用于读 */
-    bool signed_value; /**< 单寄存器 int16 符号扩展 */
+    uint8_t fc;         /**< 3 或 4；只用于读 */
+    bool signed_value;  /**< 单寄存器 int16 符号扩展 */
+    uint8_t value_type; /**< MODBUS_READ_VALUE_*；0 保持旧默认 */
 } modbus_read_desc_t;
 
 /**

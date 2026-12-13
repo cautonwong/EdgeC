@@ -101,6 +101,7 @@ typedef struct {
 typedef struct {
     double pcs_p_kw, pcs_q_kvar, pv_limit_kw, ev_limit_kw;
     bool has_ev_limit;
+    bool has_pcs_q; /* this beat's group set the Q bit; pcs_q_kvar is a decision only then */
     iems_strategy_result_t group_result;
     bool anti_reverse_active, demand_shaving_active;
     double demand_15min_avg_kw;

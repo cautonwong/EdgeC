@@ -245,7 +245,9 @@ typedef enum {
 } iems_pcs_command_source_t;
 
 /* 命令记录（消费者定义）。seq/ts_ms/source 用于追踪唯一 producer；p_kw 正放负充，
- * 单位 kW；valid_mask 的 P 位必须置位；group_result 是产生该拍的上游 group 结果，
+ * 单位 kW；q_kvar 单位 kvar，符号沿用 PF 的 GRID_REACTIVE_POWER 坐标（不反转）。
+ * valid_mask 必须至少置 P 或 Q 位；Q-only 命令只更新 PCS 控制器的无功设定，
+ * 不写 8005。group_result 是产生该拍的上游 group 结果，
  * 非 IEMS_STRAT_OK 表示这不是一拍新决策，sink 不写并保留上一条有效目标。
  * ttl_ms 为 0 时用 IEMS_PCS_COMMAND_TTL_MS。 */
 typedef struct {
@@ -253,12 +255,14 @@ typedef struct {
     uint64_t seq;
     uint64_t ts_ms; /* 单调毫秒，命令决策时刻 */
     double p_kw;
+    double q_kvar;
     uint32_t valid_mask;
     uint32_t ttl_ms;
     iems_strategy_result_t group_result;
 } iems_pcs_command_t;
 
 #define IEMS_PCS_COMMAND_VALID_P (1u << 0)
+#define IEMS_PCS_COMMAND_VALID_Q (1u << 1)
 #define IEMS_PCS_COMMAND_TTL_MS 3000u
 #define IEMS_PCS_COMMAND_DEADBAND_KW 0.5
 #define IEMS_PCS_COMMAND_HEARTBEAT_MS 1000u
@@ -289,13 +293,15 @@ typedef struct {
 } iems_pcs_command_stats_t;
 
 /**
- * @brief 8005 的唯一执行写入口：过来源/模式/新鲜度/死区门，再走 dispatch 安全梯，
- *        对执行端口做一次写，dispatch 对 DataHub 做一次 shadow publish。
+ * @brief 8005 的唯一命令入口：P 位过来源/模式/新鲜度/死区门，再走 dispatch
+ *        安全梯，对执行端口做一次写，dispatch 对 DataHub 做一次 shadow publish；
+ *        Q 位只把 kvar 设定应用到 PCS 控制器，不写 8005。
  *
  * route (bus/slave/proto) 由调用方从 DB 轮询路由解析后传入（北向适配器同一模式）；
  * 不完整路由拒绝，不猜地址。write_enable 默认 false：本切片只建 sink 与守卫，
- * 不打开执行写。shadow 模式先拒绝，8005 字节不变、零 execution 调用。
- * @return 0 接受并写完；<0 拒绝/丢弃码见 IEMS_WRITE_DENIED_*，或 dispatch 安全梯码。
+ * 不打开执行写。shadow 模式先拒绝，8005 字节不变、零 execution 调用、控制器
+ * Q 不变。
+ * @return 0 接受并应用；<0 拒绝/丢弃码见 IEMS_WRITE_DENIED_*，或 dispatch 安全梯码。
  */
 int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd, int bus_id,
                                 uint32_t slave_id, const char *proto);
@@ -304,6 +310,8 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
  * 组合根才打开（W2-03）。 */
 int iems_node_set_write_enable(iems_node_t *node, bool enable);
 bool iems_node_write_enabled(const iems_node_t *node);
+/* Shadow/old capability state: control writes are denied. */
+bool iems_node_shadow_mode(const iems_node_t *node);
 
 /* W2-03: the one resolved route for the mandatory safety stop. Injected by the
  * composition root from poll_tasks/inventory; without it emergency_trip

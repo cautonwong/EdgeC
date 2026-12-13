@@ -32,6 +32,7 @@
 #include "edge_authz_sqlite.h"
 #include "edgeos/edge_authz.h"
 #include "iems_app_host_ports.h"
+#include "iems_app_manager_adapter.h"
 #include "iems_driver_adapter.h"
 #include "latest_value_fixture.h"
 #include "pipe_msg.h"
@@ -1227,6 +1228,150 @@ static void test_host_now_ms_is_monotonic_not_wall_clock(void **state) {
     assert_true(first < 1000000000000ULL);
 }
 
+static void record_app_point(void *ctx, uint32_t handle, const point_slot_t *slot) {
+    int *calls = (int *)ctx;
+    assert_int_equal(handle, APP_BASE);
+    assert_int_equal(slot->handle, handle);
+    (*calls)++;
+}
+
+/* App points share the product store: a platform consumer can subscribe to the
+ * dirty handle and the management read returns the same value. */
+static void test_app_point_visible_to_platform_consumers(void **state) {
+    (void)state;
+    _lv_begin();
+    int calls = 0;
+    int token = point_store_subscribe(s_lv.store, record_app_point, &calls);
+    assert_true(token > 0);
+
+    pipe_msg_t msg;
+    pipe_msg_init_scalar(&msg, APP_BASE, 12.5, 1000000ULL);
+    assert_int_equal(latest_value_fixture_write(&s_lv, &msg), 0);
+    assert_int_equal(point_store_drain_dirty(s_lv.store), 1);
+    assert_int_equal(calls, 1);
+
+    iems_control_ctx_t control = {.store = s_lv.store};
+    char *json = iems_control_points_latest_json(&control, "131072,131073");
+    assert_non_null(json);
+    cJSON *root = cJSON_Parse(json);
+    assert_non_null(root);
+    cJSON *items = cJSON_GetObjectItem(root, "items");
+    assert_true(cJSON_IsArray(items));
+    cJSON *first = cJSON_GetArrayItem(items, 0);
+    assert_true(cJSON_IsTrue(cJSON_GetObjectItem(first, "found")));
+    assert_float_equal(cJSON_GetObjectItem(first, "value")->valuedouble, 12.5, 0.001);
+    cJSON *second = cJSON_GetArrayItem(items, 1);
+    assert_false(cJSON_IsTrue(cJSON_GetObjectItem(second, "found")));
+    cJSON_Delete(root);
+    free(json);
+
+    assert_int_equal(point_store_unsubscribe(s_lv.store, token), 0);
+    latest_value_fixture_destroy(&s_lv);
+}
+
+/* Host point_publish queues latest+history points into the history database;
+ * a latest-only point must not create history rows. */
+static void test_host_ports_publish_writes_history(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+
+    const char *db_path = "test_iems_app_host_history.db";
+    const char *history_path = "test_iems_app_host_history.db.history";
+    unlink(db_path);
+    unlink(history_path);
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t *db = sqlite_svc_create(&loop, &cfg);
+    assert_non_null(db);
+    sqlite3 *raw = (sqlite3 *)sqlite_svc_get_db_handle(db);
+    sqlite3_stmt *stmt;
+    assert_int_equal(sqlite3_prepare_v2(
+                         raw, "INSERT INTO app_registry(id, version, state) VALUES('demo','1.0.0',1);",
+                         -1, &stmt, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_DONE);
+    sqlite3_finalize(stmt);
+
+    app_point_spec_t points[2];
+    memset(points, 0, sizeof(points));
+    snprintf(points[0].name, sizeof(points[0].name), "hist");
+    points[0].type = APP_POINT_NUMBER;
+    points[0].contract_version = 7;
+    points[0].retention = APP_POINT_LATEST_HISTORY;
+    snprintf(points[1].name, sizeof(points[1].name), "latest");
+    points[1].type = APP_POINT_NUMBER;
+    points[1].contract_version = 7;
+    points[1].retention = APP_POINT_LATEST;
+    char reason[160];
+    assert_int_equal(app_points_sync(db, "demo", points, 2, reason, sizeof(reason)), 0);
+    grant(db, "points.publish", "[\"app.demo.hist\",\"app.demo.latest\"]");
+
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    char shm_name[64];
+    snprintf(shm_name, sizeof(shm_name), "test_host_history_%d", (int)getpid());
+    char shm_path[96];
+    snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", shm_name);
+    shm_unlink(shm_path);
+    assert_int_equal(datahub_init(hub, &loop, shm_name, 64, NULL, 0, NULL), 0);
+    _lv_begin();
+
+    app_point_history_port_t *history = NULL;
+    assert_int_equal(app_point_history_sqlite_open(history_path, NULL, &history, reason,
+                                                   sizeof(reason)),
+                     0);
+    iems_app_host_ctx_t ctx = {
+        .app_id = "demo",
+        .hub = hub,
+        .store = s_lv.store,
+        .latest_value = s_lv.port,
+        .db = db,
+        .point_history = history,
+        .app_base = APP_BASE,
+    };
+    app_host_ports_t ports;
+    iems_app_host_ports_init(&ports, &ctx);
+
+    app_host_sample_t sample;
+    memset(&sample, 0, sizeof(sample));
+    sample.kind = APP_HOST_VALUE_FLOAT;
+    sample.number = 42.5;
+    sample.quality = APP_HOST_QUALITY_GOOD;
+    sample.source_ts = 123456;
+    assert_int_equal(ports.publish(ports.ctx, APP_BASE, &sample, reason, sizeof(reason)), 0);
+
+    app_host_sample_t latest;
+    memset(&latest, 0, sizeof(latest));
+    latest.kind = APP_HOST_VALUE_FLOAT;
+    latest.number = 1.0;
+    latest.source_ts = 123457;
+    assert_int_equal(ports.publish(ports.ctx, APP_BASE + 1, &latest, reason, sizeof(reason)), 0);
+
+    assert_int_equal(app_point_history_flush(history), 0);
+    edge_history_source_t source;
+    app_point_history_source(history, &source);
+    edge_history_row_t rows[4];
+    size_t count = 0;
+    char cursor[64] = "";
+    assert_int_equal(source.query(source.ctx, "demo", "7", NULL, 200000, 4, rows, &count, cursor,
+                                  sizeof(cursor)),
+                     0);
+    assert_int_equal(count, 1);
+    assert_string_equal(rows[0].point, "hist");
+    assert_float_equal(rows[0].value, 42.5, 0.0);
+    assert_int_equal(rows[0].source_ts, 123456);
+
+    app_point_history_sqlite_close(history);
+    free(ctx.grants);
+    datahub_destroy(hub);
+    free(hub);
+    latest_value_fixture_destroy(&s_lv);
+    sqlite_svc_destroy(db);
+    unlink(db_path);
+    unlink(history_path);
+    assert_int_equal(uv_loop_close(&loop), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_host_now_ms_is_monotonic_not_wall_clock),
@@ -1235,6 +1380,8 @@ int main(void) {
         cmocka_unit_test(test_host_ports_old_name_resolution),
         cmocka_unit_test(test_host_ports_end_to_end),
         cmocka_unit_test(test_host_ports_authz_loop_measure),
+        cmocka_unit_test(test_app_point_visible_to_platform_consumers),
+        cmocka_unit_test(test_host_ports_publish_writes_history),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

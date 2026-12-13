@@ -78,6 +78,14 @@ int iems_pcs_set_power_limits(iems_pcs_controller_t* pcs, double charge_kw, doub
 int iems_pcs_exec_pq_control(iems_pcs_controller_t* pcs, double target_p_kw, double target_q_kvar);
 
 /**
+ * @brief 只更新无功设定，不动有功/模式；夹到 ±max_reactive_kvar。
+ *
+ * 有功/无功分离下发路径使用：功率 sink 先过 P 的安全梯，再应用 Q，避免 Q
+ * 被 P 的安全梯以 0 覆盖。非有限值返回 -1 且状态不变。
+ */
+int iems_pcs_set_reactive_kvar(iems_pcs_controller_t* pcs, double target_q_kvar);
+
+/**
  * @brief VSG 虚拟同步机动态惯量与有功/无功下垂闭环 (VSG Dynamic Inertia & Droop Loop)
  * @param v_meas 实时测量网端线电压 (V)
  * @param f_meas 实时测量电网频率 (Hz)

@@ -192,6 +192,13 @@ static uint64_t iems_now_ms(void *ctx) {
     return iems_app_host_now_ms();
 }
 
+static int iems_history_append(void *ctx, const char *app_id, const char *point_name,
+                               const char *contract_version, int64_t source_ts, uint64_t seq,
+                               double value, uint8_t quality) {
+    return app_point_history_append((app_point_history_port_t *)ctx, app_id, point_name,
+                                    contract_version, source_ts, seq, value, quality);
+}
+
 uint64_t iems_app_host_now_ms(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
@@ -248,6 +255,10 @@ void iems_app_host_product_init(iems_app_host_ctx_t *ctx) {
         .log = iems_log,
         .now_ms = iems_now_ms,
     };
+    if (ctx->point_history) {
+        ctx->product.history.ctx = ctx->point_history;
+        ctx->product.history.append = iems_history_append;
+    }
 }
 
 void iems_app_host_ports_init(app_host_ports_t *ports, iems_app_host_ctx_t *ctx) {

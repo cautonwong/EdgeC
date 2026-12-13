@@ -224,6 +224,8 @@ add_edge_test(test_driver_dlt645 test_driver_dlt645.c)
 # 驱动私有头在 src/ 下（不进公开 include）
 target_include_directories(test_driver_dlt645 PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
 
+add_edge_test(test_driver_can test_driver_can.c)
+
 
 add_edge_test(test_dlt698_appconn test_dlt698_appconn.c)
 target_include_directories(test_dlt698_appconn PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)

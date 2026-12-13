@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <uv.h>
@@ -24,6 +25,7 @@
 #include "iems_control_loop.h"
 #include "iems_driver_adapter.h"
 #include "iems_node.h"
+#include "iems_site_config.h"
 #include "support/node_create_test.h"
 
 #define ROUTE_BUS 0
@@ -194,12 +196,69 @@ static void test_soc_full_blocks_charge(void **state) {
     fixture_down(&f);
 }
 
+/* The file source terminates at data[len]; a valid system_cfg.json must load. */
+/* W2-03 + G2 reactive: the station Q target follows the P command through the
+ * same sink. Q-only commands do not repeat the 8005 write; a changed Q is
+ * applied even while P sits inside the aggregate deadband. */
+static void test_strategy_closed_loop_applies_q(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f);
+    iems_strategy_host_output_t out = output(-100.0, IEMS_STRAT_OK);
+    out.has_pcs_q = true;
+    out.pcs_q_kvar = 80.0;
+    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_int_equal(f.exec.tag_id, IEMS_TAG_PCS_CONTROL);
+    assert_float_equal(f.exec.value, -100.0, 1e-6);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, 80.0, 1e-6);
+
+    out.pcs_q_kvar = -40.0;
+    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, -40.0, 1e-6);
+
+    /* The group stops setting the Q bit: the held target is cleared once, and
+     * no 8005 write is added. */
+    out.has_pcs_q = false;
+    out.pcs_q_kvar = 0.0;
+    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    assert_int_equal(f.exec.calls, 1);
+    assert_float_equal(iems_node_get_pcs(f.node)->current_reactive_kvar, 0.0, 1e-6);
+    fixture_down(&f);
+}
+
+static void test_site_config_file_is_accepted(void **state) {
+    (void)state;
+    char tmpl[] = "/tmp/iems-site-cfg-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_non_null(dir);
+    char path[256];
+    snprintf(path, sizeof(path), "%s/system_cfg.json", dir);
+    FILE *f = fopen(path, "wb");
+    assert_non_null(f);
+    const char doc[] = "{\"schema_version\":\"1.0.0\",\"bess_cabinet_count\":3}";
+    assert_int_equal(fwrite(doc, 1, sizeof(doc) - 1, f), sizeof(doc) - 1);
+    assert_int_equal(fclose(f), 0);
+
+    iems_site_config_t site;
+    char err[256] = {0};
+    assert_int_equal(iems_site_config_load_dir(dir, &site, err, sizeof(err)), 0);
+    assert_false(site.pcs_write_enable);
+    assert_int_equal(site.bess_cabinet_count, 3);
+
+    assert_int_equal(unlink(path), 0);
+    assert_int_equal(rmdir(dir), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_gate_defaults_and_health),
         cmocka_unit_test(test_strategy_closed_loop_verified),
         cmocka_unit_test(test_fire_trip_overrides_every_pcs_command),
         cmocka_unit_test(test_soc_full_blocks_charge),
+        cmocka_unit_test(test_strategy_closed_loop_applies_q),
+        cmocka_unit_test(test_site_config_file_is_accepted),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

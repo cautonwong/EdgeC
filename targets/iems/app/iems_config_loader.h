@@ -22,9 +22,10 @@ extern "C" {
 #endif
 
 /* device_id 0 is the tag-level compact view; real devices start at 1 and the
- * DataHub slot formula device_id*16+dense must stay < 1024. */
+ * DataHub slot formula device_id*16+dense must stay < 1024. The per-device
+ * poll list may exceed the 16 dense slots: wire-only DIDO points have no slot. */
 #define IEMS_CONFIG_MAX_DEVICES 63u
-#define IEMS_CONFIG_MAX_POINTS_PER_DEVICE 16u
+#define IEMS_CONFIG_MAX_POINTS_PER_DEVICE 32u
 #define IEMS_CONFIG_MAX_PORTS 64u
 
 typedef enum {
@@ -151,6 +152,11 @@ int iems_config_load(const iems_config_source_t *source,
                      const iems_config_point_catalog_t *catalog, iems_config_model_t *out,
                      char *err, size_t err_size);
 
+/* Attach the catalog's points to every bussed device in the loaded model. */
+int iems_config_attach_points(iems_config_model_t *model,
+                              const iems_config_point_catalog_t *catalog, char *err,
+                              size_t err_size);
+
 /**
  * Replace inventory/poll_tasks with the model in one transaction. Devices
  * without a provisioned bus keep an inventory row but get no poll tasks.
@@ -167,11 +173,19 @@ int iems_config_catalog_static(void *ctx, uint16_t device_id, const char *protoc
                                char *err, size_t err_size);
 
 /**
- * @brief 组合根便捷入口：文件源 + 静态点位目录 + load + apply。
+ * @brief 组合根便捷入口：文件源 + 模板作用域点位目录 + load + apply。
  *
  * 装配期只调这一个函数；失败信息与 load/apply 相同，供启动链 fail closed。
+ * 模板作用域目录只为声明了 DIDO 的设备选择 wire-only DIDO 轮询；模板缺失
+ * （DEC-05 未到）时按无 DIDO 处理，不阻止其余点位加载。
  */
 int iems_config_load_apply(const char *root, sqlite_svc_t *db, char *err, size_t err_size);
+
+/* Same load+apply, but also returns the validated device/port model to the
+ * composition root (vendor binding reads device no/template/route). The model
+ * name pointers are static catalog metadata and stay valid. */
+int iems_config_load_apply_ex(const char *root, sqlite_svc_t *db, iems_config_model_t *out_model,
+                              char *err, size_t err_size);
 
 #ifdef __cplusplus
 }

@@ -197,6 +197,7 @@ int iems_strategy_host_step(iems_strategy_host_t *host, const iems_strategy_host
 
     out->pcs_p_kw = host->coord->target_pcs_power_kw;
     out->pcs_q_kvar = host->coord->target_pcs_q_kvar;
+    out->has_pcs_q = host->coord->has_pcs_q;
     out->pv_limit_kw = host->coord->target_pv_limit_kw;
     out->ev_limit_kw = host->coord->target_ev_limit_kw;
     out->has_ev_limit = host->coord->has_ev_limit;

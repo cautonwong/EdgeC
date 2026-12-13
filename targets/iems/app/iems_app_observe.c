@@ -26,6 +26,7 @@ static bool tags_valid(const iems_sample_cfg_t *samples) {
 
 iems_observe_status_t iems_observe_init(iems_observe_ctx_t *ctx, iems_strategy_host_t *host,
                                         iems_sample_read_port_t port,
+                                        iems_ev_input_port_t ev_port,
                                         const iems_sample_cfg_t *samples) {
     if (ctx == NULL || host == NULL || port.read == NULL || samples == NULL) {
         return IEMS_OBSERVE_BAD_INPUT;
@@ -35,6 +36,7 @@ iems_observe_status_t iems_observe_init(iems_observe_ctx_t *ctx, iems_strategy_h
     ctx->host = host;
     ctx->samples = *samples;
     ctx->port = port;
+    ctx->ev_port = ev_port;
     ctx->last_tick_ms = 0u;
     ctx->last_log_ms = 0u;
     ctx->counters = (iems_observe_counters_t){0};
@@ -57,7 +59,22 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
     memset(out, 0, sizeof(*out));
 
     iems_sample_raw_t raw[6];
-    if (iems_samples_read(&ctx->port, &ctx->samples, raw) != IEMS_SAMPLES_OK) {
+    iems_ev_power_snapshot_t ev = {0};
+    iems_pcs_reading_t pcs = {0};
+    double p_ev_kw = 0.0;
+    bool any_pcs_online = true;
+    /* C2a: read the producer port before the six samples; an empty port (both
+     * callbacks NULL) keeps the legacy placeholder. A non-OK read is missing
+     * data, never 0 and never offline, so it fails the beat like a bad sample. */
+    const bool ev_ok =
+        ctx->ev_port.read_ev_power == NULL ||
+        iems_ev_input_read_ev_power(&ctx->ev_port, now_ms, ctx->samples.max_age_ms, &ev) ==
+            IEMS_EV_INPUT_OK;
+    const bool pcs_ok =
+        ctx->ev_port.read_pcs == NULL ||
+        iems_ev_input_read_pcs(&ctx->ev_port, now_ms, ctx->samples.max_age_ms, &pcs) ==
+            IEMS_EV_INPUT_OK;
+    if (!ev_ok || !pcs_ok || iems_samples_read(&ctx->port, &ctx->samples, raw) != IEMS_SAMPLES_OK) {
         ctx->counters.sample_invalid++;
         ctx->counters.ticks++;
         out->sample_status = IEMS_SAMPLES_INVALID;
@@ -65,11 +82,15 @@ iems_observe_status_t iems_observe_tick(iems_observe_ctx_t *ctx, uint64_t now_ms
         ctx->last_tick_ms = now_ms;
         return IEMS_OBSERVE_SAMPLE_INVALID;
     }
+    if (ctx->ev_port.read_ev_power != NULL) p_ev_kw = ev.p_ev_kw;
+    if (ctx->ev_port.read_pcs != NULL) any_pcs_online = pcs.any_pcs_online;
 
-    /* online flags are placeholders: no DataHub online point exists yet, and
-     * false would tell every slot "offline". p_ev_kw stays off (PF/EV off). */
-    if (iems_samples_build(&ctx->samples, raw, now_ms, minute_of_day, true, true, 0.0,
-                           &out->tick) != IEMS_SAMPLES_OK) {
+    /* all_online stays true in C2a: only any_pcs_online is wired, and a
+     * missing roster already failed the beat instead of claiming offline. */
+    if (iems_samples_build(&ctx->samples, raw, now_ms, minute_of_day, true, any_pcs_online,
+                           p_ev_kw, &out->tick) != IEMS_SAMPLES_OK ||
+        iems_samples_add_reactive(&pcs, ctx->pf_units, ctx->pf_out_units,
+                                  IEMS_EV_INPUT_MAX_PCS, &out->tick) != IEMS_SAMPLES_OK) {
         ctx->counters.sample_invalid++;
         ctx->counters.ticks++;
         out->sample_status = IEMS_SAMPLES_INVALID;

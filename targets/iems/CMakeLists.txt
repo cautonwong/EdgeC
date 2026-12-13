@@ -33,10 +33,13 @@ add_library(iems_app_lib STATIC
     app/iems_apps_json.c
     app/iems_app_package_store.c
     app/iems_control_points.c
+    app/iems_mcp_session.c
     app/iems_app_runtime.c
     app/iems_app_host_ports.c
     app/iems_pressure_adapter.c
     app/iems_execution_adapter.c
+    app/iems_capability_state.c
+    app/iems_capability_launch.c
     app/iems_north_adapter.c
     app/iems_driver_adapter.c
     app/iems_microgrid_coordinator.c
@@ -85,7 +88,9 @@ add_library(iems_app_lib STATIC
     app/iems_alarm_registry.c
     app/iems_alarm_catalog.c
     app/iems_alarm_state.c
-    app/iems_config_loader.c app/iems_template_catalog.c
+    app/iems_alarm_evaluator.c
+    app/iems_alarm_management.c
+    app/iems_config_loader.c app/iems_config_attach.c app/iems_template_catalog.c
     app/iems_site_config.c
     app/iems_control_loop.c
     app/iems_bmser_ipc.c
@@ -97,6 +102,8 @@ add_library(iems_app_lib STATIC
     app/iems_ui_channel.c
     app/iems_north_listener.c
     app/iems_north_transport.c
+    app/iems_opcua_service.c
+    app/vendor/iems_vendor_control.c
     mappings/iems_product_profile.c
 )
 
@@ -147,6 +154,7 @@ target_link_libraries(iems_app_lib PUBLIC
     edge_mgmt
     edge_app_host_runtime
     edge_sqlite_adapters
+    edge_opcua_history_sqlite
     edge_linux_platform
     iems_points
     iems_vendor

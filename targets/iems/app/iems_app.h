@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <uv.h>
 
+#include "iems_capability_state.h"
 #include "iems_node.h"
 #include "iems_alarm_registry.h"
 #include "iems_app_observe.h"
@@ -159,6 +160,18 @@ iems_node_t *iems_app_get_node(iems_app_t *app);
 const iems_pcs_settings_t *iems_app_get_pcs_settings(iems_app_t *app);
 
 /**
+ * @brief 启动期从 EDGE_CONFIG_DIR/launch.json 加载的 capability state（只读）。
+ *
+ * 未配置或文件缺失时每项都是 old。未知 id 也返回 old（安全默认）。
+ */
+iems_capability_state_t iems_app_get_capability_state(iems_app_t *app, const char *id);
+
+/**
+ * @brief 启动期 capability state 的 old/shadow/new 计数（只读）。
+ */
+iems_capability_coverage_t iems_app_get_capability_coverage(iems_app_t *app);
+
+/**
  * @brief 启动期加载的 per-LC 点位覆盖（只读）。
  *
  * 未配置 EDGE_CONFIG_DIR 或无 lc_devs 时 count 为 0；每项 state 区分缺失文件与
@@ -182,6 +195,19 @@ const iems_alarm_registry_t *iems_app_get_alarm_registry(iems_app_t *app);
  * 不得修改；app 销毁后失效。
  */
 const iems_observe_ctx_t *iems_app_get_observe(iems_app_t *app);
+
+/**
+ * @brief OPC UA 北向服务端实际监听端口。
+ *
+ * opcua_cfg.json 缺失/disabled 或服务端未启动时返回 -1；配置 port=0 时返回
+ * 内核分配的端口。
+ */
+int iems_app_get_opcua_port(iems_app_t *app);
+
+typedef struct iems_vendor_control_s iems_vendor_control_t;
+
+/** @brief Vendor control path (NULL when vendor_cfg.json is absent/disabled). */
+iems_vendor_control_t *iems_app_get_vendor(iems_app_t *app);
 
 
 /* DataHub 影子布局：产品 tag 在 app_base 以下，应用点位在其上；容量必须覆盖

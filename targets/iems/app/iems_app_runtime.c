@@ -16,11 +16,13 @@
 #include "config_load.h"
 #include "edge_launcher_client.h"
 #include "edge_launcher_env.h"
+#include "edge_log.h"
 
 struct iems_app_runtime_s {
     app_host_runtime_t *inner;
     iems_app_host_ctx_t host;
     app_grant_cache_t *owned_grants;
+    app_point_history_port_t *history;
 };
 
 static const char *config_or(const char *name, const char *fallback) {
@@ -55,6 +57,23 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
         }
         rt->host.grants = rt->owned_grants;
     }
+    const char *control_db_path = sqlite_svc_db_path(cfg->db);
+    if (control_db_path && strcmp(control_db_path, ":memory:") != 0) {
+        char history_path[512];
+        size_t path_len = strlen(control_db_path);
+        if (path_len + sizeof(".history") <= sizeof(history_path)) {
+            memcpy(history_path, control_db_path, path_len);
+            memcpy(history_path + path_len, ".history", sizeof(".history"));
+            char reason[128];
+            if (app_point_history_sqlite_open(history_path, NULL, &rt->history, reason,
+                                              sizeof(reason)) == 0) {
+                rt->host.point_history = rt->history;
+            } else {
+                edge_log_out(NULL, LOG_CAT_CORE, 2, "AppHost: point history unavailable: %s",
+                             reason);
+            }
+        }
+    }
     iems_app_host_product_init(&rt->host);
     if (rt->host.db) (void)iems_app_host_ports_refresh(&rt->host);
 
@@ -79,6 +98,7 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
     };
     rt->inner = app_host_runtime_create(loop, &shared);
     if (!rt->inner) {
+        app_point_history_sqlite_close(rt->history);
         free(rt->owned_grants);
         free(rt);
         return NULL;
@@ -89,6 +109,7 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
 void iems_app_runtime_destroy(iems_app_runtime_t *rt) {
     if (!rt) return;
     app_host_runtime_destroy(rt->inner);
+    app_point_history_sqlite_close(rt->history);
     free(rt->owned_grants);
     free(rt);
 }
