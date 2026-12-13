@@ -554,9 +554,6 @@ static const rest_uds_guard_ops_t k_rest_uds_guard_ops = {
 };
 
 static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* cfg) {
-    /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
-    rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
-
     const char* ctl_sock = iems_config_get("EDGE_UDS_SOCK");
     if (!ctl_sock || !ctl_sock[0]) ctl_sock = NULL;
     app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock, "iems",
@@ -566,6 +563,8 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
         LOG_ERROR(LOG_CAT_CORE, "uds: management socket unavailable; boot aborted");
         return -1;
     }
+    /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
+    rest_uds_server_set_legacy_upload(app->ctl_server, cfg && cfg->rest_legacy_upload);
 
     const char* ui_path =
         (cfg && cfg->ui_sock && cfg->ui_sock[0]) ? cfg->ui_sock : EDGE_UI_SOCKET_PATH;

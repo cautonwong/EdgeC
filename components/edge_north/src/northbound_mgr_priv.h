@@ -7,6 +7,7 @@
 
 #include "north_result_queue.h"
 #include "northbound_mgr.h"
+#include "snf_manager.h"
 
 /* 私有实现状态嵌在 northbound_mgr_t.priv_storage 中，由调用方随管理器一起分配。 */
 typedef struct {
@@ -21,6 +22,7 @@ typedef struct {
     uv_mutex_t req_lock;
     uv_mutex_t lifecycle_lock;
     north_result_queue_t receipts;
+    snf_manager_storage_t snf_storage; /* owned by this manager; no process global */
 } northbound_mgr_priv_t;
 
 _Static_assert(sizeof(northbound_mgr_priv_t) <= NORTHBOUND_MGR_PRIV_BYTES,

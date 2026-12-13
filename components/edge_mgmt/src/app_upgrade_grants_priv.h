@@ -1,5 +1,5 @@
-#ifndef EDGE_APP_UPGRADE_GRANTS_H
-#define EDGE_APP_UPGRADE_GRANTS_H
+#ifndef EDGE_APP_UPGRADE_GRANTS_PRIV_H
+#define EDGE_APP_UPGRADE_GRANTS_PRIV_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -26,6 +26,6 @@ int app_upgrade_grants_restore(const edge_authz_store_t *grants, const char *app
                                const app_capability_scope_t *capabilities,
                                const edge_app_grant_t *snapshots, const bool *found, size_t count);
 int app_upgrade_grants_restore_snapshot(const edge_authz_store_t *grants, const char *app_id,
-                                        const char *snapshot_path);
+                                        const char *snapshot_path, char *buf, size_t buf_cap);
 
-#endif /* EDGE_APP_UPGRADE_GRANTS_H */
+#endif /* EDGE_APP_UPGRADE_GRANTS_PRIV_H */

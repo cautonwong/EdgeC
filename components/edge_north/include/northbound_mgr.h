@@ -13,8 +13,9 @@
 #include "north_driver_port.h"
 #include "north_ipc_port.h"
 
-/* 私有实现状态容量；src/northbound_mgr_priv.h 静态断言实际大小不超过它。 */
-#define NORTHBOUND_MGR_PRIV_BYTES 4096
+/* 私有实现状态容量；src/northbound_mgr_priv.h 静态断言实际大小不超过它。
+ * 包含内嵌的 SnF 管理器存储（4 KiB），避免把 SnF 状态放回进程全局。 */
+#define NORTHBOUND_MGR_PRIV_BYTES 8192
 
 /* 结果回执状态。数值与 IEMS 执行端口的完成状态一致（0=OK,1=FAILED,2=TIMEOUT）；
  * 线路值（`<name>.result` 的 payload）= 1=OK / 0=FAILED / 2=TIMEOUT。 */

@@ -23,6 +23,8 @@ struct edge_composition_container {
     edge_consumer_ports_t ports;
     edge_datahub_port_storage_t datahub_adapter_storage;
     edge_composition_metrics_t metrics;
+    edge_guard_dpi_storage_t *dpi_storage;
+    dpi_engine_t *dpi;
     pthread_mutex_t lock;
     bool initialized;
     bool is_caller_allocated;
@@ -41,11 +43,12 @@ _Static_assert(_Alignof(struct edge_composition_container) <= _Alignof(edge_comp
 /* -------------------------------------------------------------------------- */
 
 static int _dpi_guard_telemetry(void *ctx, uint32_t tag_id, double value) {
-    (void)ctx;
-    return dpi_validate_telemetry(tag_id, value) == DPI_PASS ? 0 : -1;
+    return dpi_validate_telemetry((dpi_engine_t *)ctx, tag_id, value) == DPI_PASS ? 0 : -1;
 }
 
-static const edge_io_guard_port_t s_dpi_guard = {
+/* Registered pointer outlives this file's callers; ctx is cleared on destroy
+ * so a stray guard call after teardown degrades to pass-through, not a UAF. */
+static edge_io_guard_port_t s_dpi_guard = {
     .ctx = NULL,
     .validate_telemetry = _dpi_guard_telemetry,
 };
@@ -136,6 +139,18 @@ static int _init_container_resources(edge_composition_container_t *container, co
     container->metrics.initialized = true;
 
     container->initialized = true;
+    /* DPI engine storage is composition-root-owned; OOM degrades to the
+     * pass-through guard the product had before an engine was instantiated. */
+    container->dpi_storage =
+        (edge_guard_dpi_storage_t *)calloc(1, sizeof(*container->dpi_storage));
+    if (container->dpi_storage) {
+        container->dpi = dpi_engine_create_in(container->dpi_storage);
+        if (!container->dpi) {
+            free(container->dpi_storage);
+            container->dpi_storage = NULL;
+        }
+    }
+    s_dpi_guard.ctx = container->dpi;
     edge_io_set_guard_port(&s_dpi_guard);
     return 0;
 }
@@ -181,6 +196,14 @@ int edge_composition_root_destroy(edge_composition_container_t *container) {
         free(container->acl_engine);
         container->acl_engine = NULL;
     }
+
+    if (s_dpi_guard.ctx == container->dpi) s_dpi_guard.ctx = NULL;
+    if (container->dpi) {
+        dpi_engine_destroy(container->dpi);
+        container->dpi = NULL;
+    }
+    free(container->dpi_storage);
+    container->dpi_storage = NULL;
 
     datahub_t *hub = container->hub;
     if (hub) {

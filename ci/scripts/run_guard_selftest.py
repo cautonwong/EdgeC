@@ -819,6 +819,24 @@ TEST_MATRIX = [
         "expect_bad": "stale baseline entry"
     },
     {
+        # infra/ is zero-backdoor: pinning an infra private header in the
+        # baseline must not make the include acceptable.
+        "guard_name": "check_foundation_standalone.py (infra private header)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_standalone.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_standalone_pinned"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_standalone_infra"),
+        "arg_flag": "--root",
+        "expect_bad": "infra/ private-header backdoor"
+    },
+    {
+        "guard_name": "check_foundation_standalone.py (infra baseline entry)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_standalone.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_standalone"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_standalone_infra_baseline"),
+        "arg_flag": "--root",
+        "expect_bad": "infra/ entry"
+    },
+    {
         "guard_name": "check_dlt698_decode_arena.py",
         "script": os.path.join(SCRIPTS_DIR, "check_dlt698_decode_arena.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_dlt698_decode_arena"),

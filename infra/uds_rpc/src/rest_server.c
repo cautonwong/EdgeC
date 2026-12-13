@@ -5,6 +5,8 @@
 #include <cjson/cJSON.h>
 #include <ctype.h>
 #include <errno.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -360,12 +362,6 @@ static char *handle_app_path(service_t *svc, const char *method, const char *pat
     return result;
 }
 
-extern bool g_rest_legacy_upload;
-
-void rest_server_set_legacy_upload(bool enable) {
-    g_rest_legacy_upload = enable;
-}
-
 /* 下行写策略来自组合根注入的 control port；缺省关闭，适配器不读 IEMS env。 */
 static const char *control_write_denial(service_t *svc, const char *endpoint) {
     const rest_control_port_t *port =
@@ -421,18 +417,70 @@ static char *handle_data_write(service_t *svc, const char *body) {
     return strdup("{\"status\":\"ok\"}");
 }
 
-extern uint8_t g_last_raw_rx[1024];
-extern size_t g_last_raw_rx_len;
+/* Raw-I/O completion bridge.
+ *
+ * The bus callback runs on the IO thread while the server may be stopping on
+ * the loop thread. The bridge is refcounted (one owner reference for the
+ * server, one per submitted request) and the state pointer is cleared under
+ * its lock, so a late completion never touches a freed server. */
+typedef struct {
+    pthread_mutex_t lock;
+    _Atomic int refs;
+    rest_server_state_t *state;
+} rest_raw_bridge_t;
 
-static void on_raw_io_complete(int status, net_buf_t *rx_buf) {
-    if (status == 0 && rx_buf) {
-        g_last_raw_rx_len = rx_buf->b.len > 1024 ? 1024 : rx_buf->b.len;
-        memcpy(g_last_raw_rx, rx_buf->b.data, g_last_raw_rx_len);
-        printf("[REST-DEBUG] Captured Raw RX: %zu bytes\n", g_last_raw_rx_len);
+static rest_raw_bridge_t *_bridge_of(rest_server_state_t *state) {
+    return state ? (rest_raw_bridge_t *)state->raw_bridge : NULL;
+}
+
+static void bridge_release(rest_raw_bridge_t *bridge) {
+    if (!bridge) return;
+    if (atomic_fetch_sub(&bridge->refs, 1) == 1) {
+        pthread_mutex_destroy(&bridge->lock);
+        free(bridge);
     }
 }
 
-static char *handle_io_raw(service_t *svc, const char *body) {
+void rest_server_state_init(rest_server_state_t *state) {
+    if (!state || state->raw_bridge) return;
+    rest_raw_bridge_t *bridge = calloc(1, sizeof(*bridge));
+    if (!bridge) return;
+    pthread_mutex_init(&bridge->lock, NULL);
+    atomic_init(&bridge->refs, 1);
+    bridge->state = state;
+    state->raw_bridge = bridge;
+}
+
+void rest_server_state_close(rest_server_state_t *state) {
+    if (!state) return;
+    rest_raw_bridge_t *bridge = _bridge_of(state);
+    if (!bridge) return;
+    state->raw_bridge = NULL;
+    pthread_mutex_lock(&bridge->lock);
+    bridge->state = NULL;
+    pthread_mutex_unlock(&bridge->lock);
+    bridge_release(bridge);
+}
+
+static void on_raw_io_complete(int status, net_buf_t *rx_buf, void *user_data) {
+    rest_raw_bridge_t *bridge = user_data;
+    if (!bridge) return;
+
+    pthread_mutex_lock(&bridge->lock);
+    rest_server_state_t *state = bridge->state;
+    if (state && status == 0 && rx_buf) {
+        size_t len = rx_buf->b.len > sizeof(state->last_raw_rx)
+                         ? sizeof(state->last_raw_rx)
+                         : rx_buf->b.len;
+        memcpy(state->last_raw_rx, rx_buf->b.data, len);
+        state->last_raw_rx_len = len;
+        printf("[REST-DEBUG] Captured Raw RX: %zu bytes\n", len);
+    }
+    pthread_mutex_unlock(&bridge->lock);
+    bridge_release(bridge);
+}
+
+static char *handle_io_raw(service_t *svc, rest_server_state_t *state, const char *body) {
     const char *denied = control_write_denial(svc, "/api/v1/io/raw");
     if (denied) return control_write_denied_json(denied);
 
@@ -472,29 +520,44 @@ static char *handle_io_raw(service_t *svc, const char *body) {
         net_buf_simple_add_u8(&tx->b, (uint8_t)b);
     }
 
-    g_last_raw_rx_len = 0;  // Clear previous
-    edge_api_raw_io(bus_id, tx, on_raw_io_complete);
+    rest_raw_bridge_t *bridge = _bridge_of(state);
+    if (bridge) {
+        atomic_fetch_add(&bridge->refs, 1);
+        pthread_mutex_lock(&bridge->lock);
+        if (bridge->state) bridge->state->last_raw_rx_len = 0;
+        pthread_mutex_unlock(&bridge->lock);
+    }
+    int rc = edge_api_raw_io_ex(bus_id, tx, on_raw_io_complete, bridge);
+    (void)rc; /* the bridge reference is released by the completion callback */
 
     cJSON_Delete(root);
     return strdup("{\"status\":\"ok\"}");
 }
 
-static char *handle_io_raw_latest(void) {
+static char *handle_io_raw_latest(rest_server_state_t *state) {
     cJSON *root = cJSON_CreateObject();
-    if (g_last_raw_rx_len > 0) {
-        char *hex = malloc(g_last_raw_rx_len * 2 + 1);
-        if (!hex) {
-            cJSON_Delete(root);
-            return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
+    rest_raw_bridge_t *bridge = _bridge_of(state);
+    char *hex = NULL;
+    size_t len = 0;
+    if (bridge) pthread_mutex_lock(&bridge->lock);
+    if (state) len = state->last_raw_rx_len;
+    if (len > 0) {
+        if (len > sizeof(state->last_raw_rx)) len = sizeof(state->last_raw_rx);
+        hex = malloc(len * 2 + 1);
+        if (hex) {
+            for (size_t i = 0; i < len; i++) {
+                sprintf(hex + i * 2, "%02X", state->last_raw_rx[i]);
+            }
+            hex[len * 2] = '\0';
         }
-        for (size_t i = 0; i < g_last_raw_rx_len; i++) {
-            sprintf(hex + i * 2, "%02X", g_last_raw_rx[i]);
-        }
-        cJSON_AddStringToObject(root, "payload", hex);
-        free(hex);
-    } else {
-        cJSON_AddStringToObject(root, "payload", "");
     }
+    if (bridge) pthread_mutex_unlock(&bridge->lock);
+    if (len > 0 && !hex) {
+        cJSON_Delete(root);
+        return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
+    }
+    cJSON_AddStringToObject(root, "payload", hex ? hex : "");
+    free(hex);
     char *out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return out;
@@ -1080,8 +1143,9 @@ static bool path_is(const char *path, const char *want) {
 }
 
 static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *latest_value,
-                                const char *product, const char *method, const char *path,
-                                const char *body, const char *actor, int *status) {
+                                const char *product, rest_server_state_t *state,
+                                const char *method, const char *path, const char *body,
+                                const char *actor, int *status) {
     // rt-alloc-ok: management-plane REST router, not an execution callback; cJSON allocates internally
     if (status) *status = 200;
     if (!svc) {
@@ -1096,11 +1160,11 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
         if (path_is(path, "/api/v1/apps")) return rest_install_app(svc, body);
         if (strncmp(path, "/api/v1/system/time", 19) == 0) return handle_system_time_set(svc, body);
         if (strncmp(path, "/api/v1/actor/set", 17) == 0) return handle_data_write(svc, body);
-        if (strncmp(path, "/api/v1/io/raw", 14) == 0) return handle_io_raw(svc, body);
+        if (strncmp(path, "/api/v1/io/raw", 14) == 0) return handle_io_raw(svc, state, body);
         if (strncmp(path, "/api/v1/alarms/", 15) == 0)
             return handle_alarm_action(svc, path, body, actor, status);
         if (path_is(path, "/api/v1/apps/upload")) {
-            if (!g_rest_legacy_upload) {
+            if (!state || !state->legacy_upload) {
                 if (status) *status = 410;
                 return strdup("{\"status\":\"error\",\"reason\":\"legacy_upload_disabled\","
                               "\"hint\":\"use /api/v1/apps/package with a signed .eapp\"}");
@@ -1156,19 +1220,19 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
         return strdup("{\"status\":\"error\",\"reason\":\"method_not_allowed\"}");
     }
 
-    if (path_is(path, "/api/v1/health")) return rest_system_health(svc);
-    if (path_is(path, "/api/v1/system/info")) return rest_system_info(svc, product);
+    if (path_is(path, "/api/v1/health")) return rest_system_health(svc, state);
+    if (path_is(path, "/api/v1/system/info")) return rest_system_info(svc, product, state);
     if (path_is(path, "/api/v1/alarms/archive")) return handle_alarms_get(svc, path, 1, status);
     if (path_is(path, "/api/v1/alarms")) return handle_alarms_get(svc, path, 0, status);
     if (strncmp(path, "/api/v1/points/latest", 21) == 0)
         return handle_points_latest(svc, strchr(path, '?'));
     if (path_is(path, "/api/v1/apps")) return handle_apps_list(svc);
     if (strncmp(path, "/api/v1/system/time", 19) == 0) return handle_system_time_get(svc);
-    if (strncmp(path, "/api/v1/system/health", 21) == 0) return rest_system_health(svc);
-    if (strncmp(path, "/api/v1/system/stats", 20) == 0) return rest_system_stats(svc);
+    if (strncmp(path, "/api/v1/system/health", 21) == 0) return rest_system_health(svc, state);
+    if (strncmp(path, "/api/v1/system/stats", 20) == 0) return rest_system_stats(svc, state);
     if (strncmp(path, "/api/v1/contracts", 17) == 0) return handle_contracts_get(svc);
     if (strncmp(path, "/api/v1/devices", 15) == 0) return handle_devices_get(svc);
-    if (strncmp(path, "/api/v1/io/raw/latest", 21) == 0) return handle_io_raw_latest();
+    if (strncmp(path, "/api/v1/io/raw/latest", 21) == 0) return handle_io_raw_latest(state);
     if (strncmp(path, "/api/v1/stream/topology", 23) == 0) return handle_stream_topology(svc);
     if (strncmp(path, "/api/v1/stream/snapshot", 23) == 0) return handle_buffer_snapshot(svc);
     if (path_is(path, "/api/v1/apps/list")) return handle_apps_list(svc);
@@ -1185,22 +1249,28 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
     return strdup("{\"error\":\"not_found\"}");
 }
 
+char *rest_dispatch_with_state(service_t *svc, rest_server_state_t *state, const char *method,
+                               const char *path, const char *body, int *status) {
+    return rest_dispatch_impl(svc, NULL, "edgec", state, method, path, body, NULL, status);
+}
+
 char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, const char *body,
                        int *status) {
-    return rest_dispatch_impl(svc, NULL, "edgec", method, path, body, NULL, status);
+    return rest_dispatch_with_state(svc, NULL, method, path, body, status);
 }
 
 char *rest_dispatch_with_port(service_t *svc, const edge_latest_value_port_t *latest_value,
                               const char *method, const char *path, const char *body,
                               int *status) {
-    return rest_dispatch_impl(svc, latest_value, "edgec", method, path, body, NULL, status);
+    return rest_dispatch_impl(svc, latest_value, "edgec", NULL, method, path, body, NULL, status);
 }
 
 char *rest_dispatch(service_t *svc, const char *method, const char *path, const char *body) {
     return rest_dispatch_ex(svc, method, path, body, NULL);
 }
 
-char *rest_dispatch_product(service_t *svc, const char *product, const char *method,
-                            const char *path, const char *body, const char *actor, int *status) {
-    return rest_dispatch_impl(svc, NULL, product, method, path, body, actor, status);
+char *rest_dispatch_product(service_t *svc, const char *product, rest_server_state_t *state,
+                            const char *method, const char *path, const char *body,
+                            const char *actor, int *status) {
+    return rest_dispatch_impl(svc, NULL, product, state, method, path, body, actor, status);
 }

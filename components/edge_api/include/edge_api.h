@@ -91,4 +91,13 @@ int edge_api_control(int bus_id, const char *protocol, uint32_t slave_id,
  */
 int edge_api_raw_io(int bus_id, net_buf_t* tx_buf, raw_io_on_complete_cb cb);
 
+/**
+ * @brief Submits a raw I/O passthrough request with a caller-owned context.
+ *
+ * user_data is passed back to cb exactly once: on completion, or on teardown
+ * before completion with status < 0.
+ */
+int edge_api_raw_io_ex(int bus_id, net_buf_t* tx_buf, raw_io_on_complete_ex_cb cb,
+                       void* user_data);
+
 #endif

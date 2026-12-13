@@ -1,7 +1,7 @@
 /**
  * @file process_state.c
- * @brief Composition-root-owned process state for components, infra and
- * foundation singletons.
+ * @brief Composition-root-owned process state for components and foundation
+ * singletons.
  *
  * The writable-global wall says long-lived state is allocated by the
  * composition root (targets/), not hidden inside a library. This file is that
@@ -20,9 +20,6 @@
 #include "edge_dsp.h"
 #include "contract_data_types.h"
 #include "arbiter.h"
-#include "edge_license.h"
-#include "edge_guard.h"
-#include "snf_manager.h"
 #include "stream_engine.h"
 #include "bus_orchestrator.h"
 #include "protocol_bridge.h"
@@ -32,8 +29,6 @@
 #include "components/edge_io/src/engines/engine_priv_internal.h"
 #include "components/edge_core/src/edge_metrics_priv.h"
 #include "components/data_plane/stream_ring/src/pipeline_loader_priv.h"
-#include "infra/crypto/src/edge_guard_dpi_priv.h"
-#include "components/edge_mgmt/src/app_upgrade_grants.h"
 
 /* foundation */
 
@@ -61,37 +56,18 @@ const edge_io_guard_port_t *g_guard;
 protocol_bridge_storage_t g_default_bridge_storage;
 
 /* components/edge_mgmt */
-char snapshot_text[GRANT_SNAPSHOT_MAX];
 size_t s_audit_count;
 char s_audit_file[256];
 bool s_audit_initialized;
 pthread_mutex_t s_audit_lock = PTHREAD_MUTEX_INITIALIZER;
 uint64_t s_next_id = 1;
 
-/* components/edge_north */
-snf_manager_storage_t g_default_snf_storage;
+/* components/edge_north has no process-wide state (storage is manager-owned). */
 
-/* components/data_plane/stream_ring */
-int g_dsp_stage_current_fd = -1;
+/* components/data_plane/stream_ring */int g_dsp_stage_current_fd = -1;
 void *g_dsp_stage_map_ptr = NULL;
 uint64_t g_stage_rms_counter;
 custom_stage_factory_t g_custom_stage_factories[MAX_CUSTOM_STAGE_FACTORIES];
 size_t g_custom_stage_factory_count;
 stream_engine_storage_t g_default_engine_storage;
 uint32_t g_stage_pool_idx;
-
-/* infra/crypto */
-edge_guard_dpi_storage_t g_default_dpi_storage;
-dpi_engine_ctx_t *g_dpi = NULL;
-bool g_license_active = false;
-edgec_tier_t g_runtime_tier = TIER_BASIC;
-
-/* infra/uds_rpc */
-uint8_t g_last_raw_rx[1024]; // stack-ok: composition-root-owned rx frame buffer
-size_t g_last_raw_rx_len;
-bool g_rest_legacy_upload;
-uint64_t g_rest_process_start_ms;
-
-/* infra/storage/sqlite_adapters */
-int g_force_copy;
-uint32_t g_usage_percent;

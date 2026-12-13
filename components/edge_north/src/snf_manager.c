@@ -29,8 +29,6 @@ struct snf_manager_s {
 _Static_assert(sizeof(struct snf_manager_s) <= sizeof(snf_manager_storage_t),
                "snf_manager_storage_t is too small for struct snf_manager_s");
 
-extern snf_manager_storage_t g_default_snf_storage;
-
 typedef enum {
     SNF_CONFIRM_READY,
     SNF_CONFIRM_INFLIGHT,
@@ -186,10 +184,6 @@ snf_manager_t *snf_manager_create_in(snf_manager_storage_t *storage, const snf_c
 
     LOG_INFO(LOG_CAT_NB, "SnF: Manager initialized.");
     return mgr;
-}
-
-snf_manager_t *snf_manager_create(const snf_config_t *cfg) {
-    return snf_manager_create_in(&g_default_snf_storage, cfg);
 }
 
 void snf_manager_set_online(snf_manager_t *mgr, bool online) {

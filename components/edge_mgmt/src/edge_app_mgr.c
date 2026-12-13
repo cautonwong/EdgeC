@@ -5,7 +5,7 @@
  */
 
 #include "edgeos/edge_app_mgr.h"
-#include "app_upgrade_grants.h"
+#include "app_upgrade_grants_priv.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -75,6 +75,7 @@ struct edge_app_mgr_s {
     bool crash_after_registry_commit; /**< 仅测试注入使用 */
     app_job_t job; /**< 单槽；job_active 表示已入槽，只在 loop 线程读写。 */
     bool job_active;
+    char grant_snapshot_scratch[GRANT_SNAPSHOT_MAX]; /**< startup-only snapshot scratch */
 };
 
 static void app_log(edge_app_mgr_t *mgr, int level, const char *fmt, ...) {
@@ -95,7 +96,6 @@ void edge_app_mgr_set_logger(edge_app_mgr_t *mgr, const edge_app_logger_t *logge
         memset(&mgr->logger, 0, sizeof(mgr->logger));
     }
 }
-
 
 static bool _valid_app_id(const char *id) {
     if (!id || !id[0]) return false;
@@ -1395,8 +1395,9 @@ int edge_app_mgr_recover_packages(edge_app_mgr_t *mgr, const edge_authz_store_t 
                 /* Registry committed, grant phase did not. Put grants, package,
                  * and registry row back; a failed step keeps the markers so the
                  * next start retries. */
-                bool restored =
-                    app_upgrade_grants_restore_snapshot(grants, apps[i].id, grants_path) == 0;
+                bool restored = app_upgrade_grants_restore_snapshot(
+                    grants, apps[i].id, grants_path, mgr->grant_snapshot_scratch,
+                    sizeof(mgr->grant_snapshot_scratch)) == 0;
                 if (restored) {
                     if (have_version && strcmp(apps[i].version, pending_version) == 0) {
                         char reason[160];

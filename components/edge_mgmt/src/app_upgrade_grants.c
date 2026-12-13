@@ -1,4 +1,4 @@
-#include "app_upgrade_grants.h"
+#include "app_upgrade_grants_priv.h"
 
 #include "edge_fs_sync.h"
 
@@ -164,25 +164,25 @@ int app_upgrade_grants_restore(const edge_authz_store_t *grants, const char *app
     return 0;
 }
 
-/* Recovery runs once at startup and is single-threaded; a static buffer keeps
- * the snapshot reader out of the module heap ratchet. */
-extern char snapshot_text[GRANT_SNAPSHOT_MAX];
-
-static char *read_text_file(const char *path) {
+/* Recovery runs once at startup and is single-threaded. The caller owns the
+ * 64 KiB snapshot scratch: it must not live on the stack, and the module keeps
+ * no process-wide buffer. */
+static char *read_text_file(const char *path, char *buf, size_t buf_cap) {
+    if (!buf || buf_cap < 2) return NULL;
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
-    size_t n = fread(snapshot_text, 1, sizeof(snapshot_text) - 1, f);
+    size_t n = fread(buf, 1, buf_cap - 1, f);
     bool ok = !ferror(f);
     fclose(f);
     if (!ok) return NULL;
-    snapshot_text[n] = '\0';
-    return snapshot_text;
+    buf[n] = '\0';
+    return buf;
 }
 
 int app_upgrade_grants_restore_snapshot(const edge_authz_store_t *grants, const char *app_id,
-                                        const char *snapshot_path) {
+                                        const char *snapshot_path, char *buf, size_t buf_cap) {
     if (!grants) return -1;
-    char *json = read_text_file(snapshot_path);
+    char *json = read_text_file(snapshot_path, buf, buf_cap);
     if (!json) return -1;
     cJSON *root = cJSON_Parse(json);
     if (!root) return -1;

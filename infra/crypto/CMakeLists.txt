@@ -10,7 +10,8 @@ set(SEC_SOURCES
 )
 
 # Compile the DPI entry points unconditionally so optional guard-port wiring
-# always links. Enforcement still depends on dpi_engine_init() being called.
+# always links. Enforcement still depends on a composition root calling
+# dpi_engine_create_in().
 list(APPEND SEC_SOURCES src/edge_guard_dpi.c)
 
 add_library(edge_infra_security STATIC

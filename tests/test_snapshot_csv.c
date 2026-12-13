@@ -37,11 +37,6 @@ static const char kHeader[] =
     "\xEF\xBB\xBF"
     "time,voltage,count,reserved,P(kW)\n";
 
-static void reset_seams(void) {
-    edge_snapshot_retention_set_usage_percent(0);
-    edge_snapshot_retention_set_force_copy(0);
-}
-
 static void rm_rf(const char *path) {
     if (unlink(path) == 0 || errno == ENOENT) return;
     if (errno != EISDIR && errno != EPERM) return;
@@ -221,7 +216,6 @@ static edge_snapshot_retention_policy_t policy_at(const char *local, const char 
 
 static void test_new_file_bytes(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     join(local, sizeof(local), root, "local");
@@ -258,7 +252,6 @@ static void test_new_file_bytes(void **state) {
 
 static void test_append_existing(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     join(local, sizeof(local), root, "local");
@@ -304,7 +297,6 @@ static void test_append_existing(void **state) {
 
 static void test_header_escape(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     join(local, sizeof(local), root, "local");
@@ -346,7 +338,6 @@ static void test_header_escape(void **state) {
 
 static void test_half_line_repair(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -396,7 +387,6 @@ static void test_half_line_repair(void **state) {
 
 static void test_truncated_header_repair(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -438,7 +428,6 @@ static void test_truncated_header_repair(void **state) {
 
 static void test_header_mismatch(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -484,7 +473,6 @@ static void test_header_mismatch(void **state) {
 
 static void test_archived_dir_rejected(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -511,7 +499,6 @@ static void test_archived_dir_rejected(void **state) {
 
 static void test_cell_validation(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -560,7 +547,6 @@ static void test_cell_validation(void **state) {
 
 static void test_fail_after_rollback(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -621,7 +607,6 @@ static void test_fail_after_rollback(void **state) {
 
 static void test_float_format(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -665,7 +650,6 @@ static void test_float_format(void **state) {
 
 static void test_rotation_move(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char backup[TEST_PATH_MAX];
@@ -754,7 +738,6 @@ static void test_rotation_move(void **state) {
 
 static void test_backup_dedupe_and_conflict(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char backup[TEST_PATH_MAX];
@@ -816,7 +799,6 @@ static void test_backup_dedupe_and_conflict(void **state) {
 
 static void test_backup_unavailable(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -850,7 +832,6 @@ static void test_backup_unavailable(void **state) {
 
 static void test_same_root_rejected(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char dir[TEST_PATH_MAX];
@@ -872,7 +853,6 @@ static void test_same_root_rejected(void **state) {
 
 static void test_unknown_dirs_untouched(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char backup[TEST_PATH_MAX];
@@ -912,7 +892,6 @@ static void test_unknown_dirs_untouched(void **state) {
 
 static void test_force_copy(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char backup[TEST_PATH_MAX];
@@ -935,7 +914,7 @@ static void test_force_copy(void **state) {
     edge_snapshot_retention_policy_t policy = policy_at(local, backup, 0, 0, 0);
     edge_snapshot_retention_result_t result;
     char reason[EDGE_HISTORY_REASON_SIZE];
-    edge_snapshot_retention_set_force_copy(1);
+    policy.force_copy = true;
     assert_int_equal(edge_snapshot_maintain(&now, &policy, &result, reason, sizeof(reason)),
                      EDGE_HISTORY_OK);
     assert_int_equal(result.moved_dirs, 1);
@@ -962,14 +941,12 @@ static void test_force_copy(void **state) {
                      EDGE_HISTORY_OK);
     assert_missing(stale);
     assert_int_equal(result.moved_dirs, 0);
-    edge_snapshot_retention_set_force_copy(0);
     rm_rf(root);
     free(root);
 }
 
 static void test_quota_order(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char backup[TEST_PATH_MAX];
@@ -990,7 +967,7 @@ static void test_quota_order(void **state) {
     edge_snapshot_retention_policy_t policy = policy_at(local, backup, 0, 90, 10);
     edge_snapshot_retention_result_t result;
     char reason[EDGE_HISTORY_REASON_SIZE];
-    edge_snapshot_retention_set_usage_percent(91);
+    policy.usage_percent_override = 91;
     assert_int_equal(edge_snapshot_maintain(&now, &policy, &result, reason, sizeof(reason)),
                      EDGE_HISTORY_OK);
     assert_int_equal(result.deleted_backup_dirs, 10);
@@ -1018,7 +995,6 @@ static void test_quota_order(void **state) {
 
 static void test_quota_stop(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char backup[TEST_PATH_MAX];
@@ -1035,13 +1011,13 @@ static void test_quota_stop(void **state) {
     edge_snapshot_retention_policy_t policy = policy_at(local, backup, 0, 90, 10);
     edge_snapshot_retention_result_t result;
     char reason[EDGE_HISTORY_REASON_SIZE];
-    edge_snapshot_retention_set_usage_percent(80);
+    policy.usage_percent_override = 80;
     assert_int_equal(edge_snapshot_maintain(&now, &policy, &result, reason, sizeof(reason)),
                      EDGE_HISTORY_OK);
     assert_int_equal(result.deleted_backup_dirs, 0);
     assert_int_equal(result.usage_percent_after, 80);
     assert_int_equal(result.still_over_threshold, 0);
-    edge_snapshot_retention_set_usage_percent(91);
+    policy.usage_percent_override = 91;
     assert_int_equal(edge_snapshot_maintain(&now, &policy, &result, reason, sizeof(reason)),
                      EDGE_HISTORY_OK);
     assert_int_equal(result.deleted_backup_dirs, 10);
@@ -1052,7 +1028,6 @@ static void test_quota_stop(void **state) {
 
 static void test_quota_verification(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char backup[TEST_PATH_MAX];
@@ -1083,7 +1058,7 @@ static void test_quota_verification(void **state) {
     edge_snapshot_retention_policy_t policy = policy_at(local, backup, 0, 90, 10);
     edge_snapshot_retention_result_t result;
     char reason[EDGE_HISTORY_REASON_SIZE];
-    edge_snapshot_retention_set_usage_percent(91);
+    policy.usage_percent_override = 91;
     assert_int_equal(edge_snapshot_maintain(&now, &policy, &result, reason, sizeof(reason)),
                      EDGE_HISTORY_CONFLICT);
     assert_int_equal(result.deleted_backup_dirs, 1);
@@ -1103,7 +1078,6 @@ static void test_quota_verification(void **state) {
 
 static void test_quota_interrupted_cleanup(void **state) {
     (void)state;
-    reset_seams();
     char *root = temp_root();
     char local[TEST_PATH_MAX];
     char backup[TEST_PATH_MAX];
@@ -1122,7 +1096,7 @@ static void test_quota_interrupted_cleanup(void **state) {
     edge_snapshot_retention_policy_t policy = policy_at(local, backup, 0, 90, 10);
     edge_snapshot_retention_result_t result;
     char reason[EDGE_HISTORY_REASON_SIZE];
-    edge_snapshot_retention_set_usage_percent(80);
+    policy.usage_percent_override = 80;
     assert_int_equal(edge_snapshot_maintain(&now, &policy, &result, reason, sizeof(reason)),
                      EDGE_HISTORY_OK);
     assert_missing(stale);
@@ -1179,7 +1153,7 @@ static void assert_non_regular_marker_case(int use_fifo) {
     edge_snapshot_retention_policy_t policy = policy_at(local, backup, 0, 90, 2);
     edge_snapshot_retention_result_t result;
     char reason[EDGE_HISTORY_REASON_SIZE];
-    edge_snapshot_retention_set_usage_percent(91);
+    policy.usage_percent_override = 91;
     /* A blocking marker open must trip SIGALRM instead of hanging the suite. */
     alarm(10);
     edge_history_result_t rc =
@@ -1211,13 +1185,11 @@ static void assert_non_regular_marker_case(int use_fifo) {
 
 static void test_fifo_marker_no_block(void **state) {
     (void)state;
-    reset_seams();
     assert_non_regular_marker_case(1);
 }
 
 static void test_symlink_marker(void **state) {
     (void)state;
-    reset_seams();
     assert_non_regular_marker_case(0);
 }
 
