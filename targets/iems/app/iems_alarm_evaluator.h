@@ -55,12 +55,13 @@ typedef struct {
  * raised fires on the first evaluation when the condition holds and then on
  * every false->true edge; recovered fires on the first evaluation when the
  * condition is normal (so a restarted store reconciles stale rows) and then on
- * every true->false edge. State transitions are reported independently, so a
- * suppressed raise still reports an occurrence.
+ * every true->false edge. The first raised call has initial=true so the store
+ * can reconcile without double-bumping count. State transitions are reported
+ * independently, so a suppressed raise still reports an occurrence.
  */
 typedef struct {
-    void (*raised)(void *ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
-                   uint64_t now_ms);
+    void (*raised)(void *ctx, uint32_t tag_id, uint32_t code, int32_t reason_code, uint64_t now_ms,
+                   bool initial);
     void (*recovered)(void *ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
                       uint64_t now_ms);
     void *ctx;

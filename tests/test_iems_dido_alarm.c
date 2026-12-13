@@ -78,6 +78,7 @@ static int fake_value_read(void *ctx, uint32_t tag_id, PipeMsg *out) {
 typedef struct {
     int raised;
     int recovered;
+    int raised_initial;
     uint32_t tag_id;
     uint32_t code;
     int32_t reason_code;
@@ -85,9 +86,10 @@ typedef struct {
 } fake_observer_t;
 
 static void fake_observer_raised(void *ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
-                                 uint64_t now_ms) {
+                                 uint64_t now_ms, bool initial) {
     fake_observer_t *observer = (fake_observer_t *)ctx;
     observer->raised++;
+    if (initial) observer->raised_initial++;
     observer->tag_id = tag_id;
     observer->code = code;
     observer->reason_code = reason_code;
@@ -274,6 +276,35 @@ static void test_evaluator_observer_reports_edges(void **state) {
     assert_int_equal(observer.raised, 1);
 }
 
+static void test_evaluator_observer_marks_initial_raise(void **state) {
+    (void)state;
+    assert_int_equal(load_alarm_def(k_alarm_def), 0);
+
+    iems_alarm_evaluator_t ev;
+    size_t wired = 0;
+    assert_int_equal(iems_alarm_evaluator_init(&ev, &g_registry, &k_dido_rule, 1, &wired), 0);
+    fake_value_ctx_t fake = {.tag_id = DIDO_TAG_BASE, .value = 3000.0, .valid = true};
+    edge_latest_value_port_t values = {.ctx = &fake, .read = fake_value_read};
+    fake_observer_t observer = {0};
+    iems_alarm_evaluator_observer_t port = {
+        .raised = fake_observer_raised,
+        .recovered = fake_observer_recovered,
+        .ctx = &observer,
+    };
+    iems_alarm_evaluator_set_observer(&ev, &port);
+
+    /* First evaluation reconciles; a later false->true edge is a live raise. */
+    assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 10), 1);
+    assert_int_equal(observer.raised, 1);
+    assert_int_equal(observer.raised_initial, 1);
+    fake.value = 100.0;
+    assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 20), 1);
+    fake.value = 3000.0;
+    assert_int_equal(iems_alarm_evaluator_step(&ev, &values, 30), 1);
+    assert_int_equal(observer.raised, 2);
+    assert_int_equal(observer.raised_initial, 1);
+}
+
 static void test_evaluator_fails_closed_without_definition(void **state) {
     (void)state;
     assert_int_equal(load_alarm_def(k_alarm_def_without_code), 0);
@@ -366,6 +397,7 @@ int main(void) {
         cmocka_unit_test(test_polled_value_reaches_north_resolve),
         cmocka_unit_test(test_evaluator_raises_and_recovers),
         cmocka_unit_test(test_evaluator_observer_reports_edges),
+        cmocka_unit_test(test_evaluator_observer_marks_initial_raise),
         cmocka_unit_test(test_evaluator_fails_closed_without_definition),
         cmocka_unit_test(test_evaluator_fails_closed_without_evaluator_or_value),
     };

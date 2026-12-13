@@ -5,8 +5,9 @@
  * This implements the five-column proposal recorded in
  * docs/evidence/IEMS-G4/gate.md §4 item 4 with the three open decisions fixed
  * as: SQLite storage, a monotonic uint64 row id (SQLite AUTOINCREMENT), and the
- * local UDS REST surface. Operator ratification is still pending; this header
- * is an implementation of the proposal, not a ratified contract.
+ * local UDS REST surface. Ratified as the Alarm Management Surface Contract
+ * v1.0 (planner ruling 2026-12-13 §2); this header implements that contract.
+ * Evidence: docs/evidence/IEMS-G4/alarm-management.md.
  *
  * Identity: one current row per (source, code). A recovered row stays in the
  * table as history (active=0) and is listed by the archive query. Ack and
@@ -73,6 +74,10 @@ int iems_alarm_store_open(const char *db_path, iems_alarm_store_t **out, char *e
 /** @brief Close the store. Safe on NULL. */
 void iems_alarm_store_close(iems_alarm_store_t *store);
 
+/** Contract v1.0 bounded archive retention, enforced on recover. */
+#define IEMS_ALARM_MGMT_ARCHIVE_MAX_ROWS 10000u
+#define IEMS_ALARM_MGMT_ARCHIVE_RETENTION_MS (90LL * 86400LL * 1000LL)
+
 /**
  * @brief Record one raise.
  *
@@ -82,6 +87,16 @@ void iems_alarm_store_close(iems_alarm_store_t *store);
  */
 int iems_alarm_store_raise(iems_alarm_store_t *store, const char *source, uint32_t code,
                            const char *level, const char *message, int64_t now_ms);
+
+/**
+ * @brief Record the initial reconciliation raise after a process restart.
+ *
+ * Same as iems_alarm_store_raise for a missing current row, but an existing
+ * current row only moves lastAt: a boot while the row is silenced must not
+ * double-bump count. Live raises inside an open window still increment it.
+ */
+int iems_alarm_store_reconcile_raise(iems_alarm_store_t *store, const char *source, uint32_t code,
+                                     const char *level, const char *message, int64_t now_ms);
 
 /** @brief Mark the current (source, code) row recovered; no row is not an error. */
 int iems_alarm_store_recover(iems_alarm_store_t *store, const char *source, uint32_t code,

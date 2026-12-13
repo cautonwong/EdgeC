@@ -365,11 +365,15 @@ func authMe(user userRecord, s *session) map[string]interface{} {
 	if display == "" {
 		display = user.Username
 	}
+	permissions := []string{}
+	if user.Role == "admin" || user.Role == "operator" {
+		permissions = []string{"core.alarm:write"}
+	}
 	return map[string]interface{}{
 		"username":           user.Username,
 		"displayName":        display,
 		"roles":              []map[string]string{{"roleId": user.Role}},
-		"permissions":        []string{},
+		"permissions":        permissions,
 		"csrfToken":          s.CSRFToken,
 		"mustChangePassword": false,
 	}
@@ -400,7 +404,7 @@ func (w *webd) handleLogout(rw http.ResponseWriter, r *http.Request, s *session)
 
 func (w *webd) handleSystemInfo(rw http.ResponseWriter, r *http.Request) {
 	status, env, err := w.uds.do(r.Context(), http.MethodGet, "/api/v1/system/info", nil,
-		requestID(r))
+		requestID(r), "")
 	if err != nil || env == nil || status >= 400 {
 		message := "management plane unavailable"
 		if err != nil {
@@ -445,15 +449,15 @@ func (w *webd) dispatchAuthenticated(rw http.ResponseWriter, r *http.Request, s 
 	case r.Method == http.MethodGet && path == "/api/v1/devices":
 		w.proxyDevices(rw, r)
 	case r.Method == http.MethodGet && path == "/api/v1/alarms":
-		w.proxyAlarms(rw, r)
+		w.proxyAlarms(rw, r, s.Username)
 	case r.Method == http.MethodGet && path == "/api/v1/alarms/archive":
-		w.proxyAlarms(rw, r)
+		w.proxyAlarms(rw, r, s.Username)
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/v1/alarms/"):
 		if !canonicalAlarmAction(path) {
 			writeError(rw, r, http.StatusNotFound, "NOT_FOUND", "route not found")
 			return
 		}
-		w.proxyAlarms(rw, r)
+		w.proxyAlarms(rw, r, s.Username)
 	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && path == "/api/v1/apps":
 		w.proxyApps(rw, r)
 	case r.Method == http.MethodPost && path == "/api/v1/control":
@@ -604,7 +608,7 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 			}
 			if handles != "" {
 				status, env, err := w.uds.do(r.Context(), http.MethodGet,
-					"/api/v1/points/latest?handles="+handles, nil, requestID(r))
+					"/api/v1/points/latest?handles="+handles, nil, requestID(r), "")
 				if err == nil && env != nil && status < 400 {
 					var data interface{}
 					_ = json.Unmarshal(env.Data, &data)

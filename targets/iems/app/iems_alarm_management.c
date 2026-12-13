@@ -1,7 +1,6 @@
 /**
  * @file iems_alarm_management.c
- * @brief SQLite-backed alarm management rows (proposal contract; ratification
- *        pending).
+ * @brief SQLite-backed alarm management rows (ratified contract v1.0).
  */
 
 #include "iems_alarm_management.h"
@@ -163,8 +162,8 @@ static int _insert_row(iems_alarm_store_t *store, const char *source, const char
     return rc;
 }
 
-int iems_alarm_store_raise(iems_alarm_store_t *store, const char *source, uint32_t code,
-                           const char *level, const char *message, int64_t now_ms) {
+static int _raise(iems_alarm_store_t *store, const char *source, uint32_t code, const char *level,
+                  const char *message, int64_t now_ms, int initial) {
     if (!store || !_fits(source, sizeof(((iems_alarm_mgmt_row_t *)0)->source)) ||
         !_fits(level, sizeof(((iems_alarm_mgmt_row_t *)0)->level)) ||
         !_fits(message, sizeof(((iems_alarm_mgmt_row_t *)0)->message))) {
@@ -186,17 +185,30 @@ int iems_alarm_store_raise(iems_alarm_store_t *store, const char *source, uint32
         int64_t id = sqlite3_column_int64(stmt, 0);
         int64_t silenced_until = sqlite3_column_int64(stmt, 1);
         sqlite3_finalize(stmt);
-        int silenced = silenced_until > now_ms;
-        static const char update_sql[] =
-            "UPDATE iems_alarm_mgmt SET count = count + ?, last_at_ms = ?, silenced_until_ms = ? "
-            "WHERE id = ?";
-        if (sqlite3_prepare_v2(store->db, update_sql, -1, &stmt, NULL) != SQLITE_OK)
-            return IEMS_ALARM_STORE_ERROR;
-        sqlite3_bind_int(stmt, 1, silenced ? 1 : 0);
-        sqlite3_bind_int64(stmt, 2, (sqlite3_int64)now_ms);
-        sqlite3_bind_int64(stmt, 3, silenced ? (sqlite3_int64)silenced_until : 0);
-        sqlite3_bind_int64(stmt, 4, (sqlite3_int64)id);
-        int rc = sqlite3_step(stmt) == SQLITE_DONE ? IEMS_ALARM_STORE_OK : IEMS_ALARM_STORE_ERROR;
+        int rc = IEMS_ALARM_STORE_ERROR;
+        if (initial) {
+            /* Startup reconciliation moves lastAt only, so a boot while the
+             * row is silenced cannot double-bump count. */
+            static const char reconcile_sql[] =
+                "UPDATE iems_alarm_mgmt SET last_at_ms = ? WHERE id = ?";
+            if (sqlite3_prepare_v2(store->db, reconcile_sql, -1, &stmt, NULL) != SQLITE_OK)
+                return IEMS_ALARM_STORE_ERROR;
+            sqlite3_bind_int64(stmt, 1, (sqlite3_int64)now_ms);
+            sqlite3_bind_int64(stmt, 2, (sqlite3_int64)id);
+            rc = sqlite3_step(stmt) == SQLITE_DONE ? IEMS_ALARM_STORE_OK : IEMS_ALARM_STORE_ERROR;
+        } else {
+            int silenced = silenced_until > now_ms;
+            static const char update_sql[] =
+                "UPDATE iems_alarm_mgmt SET count = count + ?, last_at_ms = ?, "
+                "silenced_until_ms = ? WHERE id = ?";
+            if (sqlite3_prepare_v2(store->db, update_sql, -1, &stmt, NULL) != SQLITE_OK)
+                return IEMS_ALARM_STORE_ERROR;
+            sqlite3_bind_int(stmt, 1, silenced ? 1 : 0);
+            sqlite3_bind_int64(stmt, 2, (sqlite3_int64)now_ms);
+            sqlite3_bind_int64(stmt, 3, silenced ? (sqlite3_int64)silenced_until : 0);
+            sqlite3_bind_int64(stmt, 4, (sqlite3_int64)id);
+            rc = sqlite3_step(stmt) == SQLITE_DONE ? IEMS_ALARM_STORE_OK : IEMS_ALARM_STORE_ERROR;
+        }
         sqlite3_finalize(stmt);
         return rc;
     }
@@ -219,9 +231,42 @@ int iems_alarm_store_raise(iems_alarm_store_t *store, const char *source, uint32
     return _insert_row(store, source, code_text, level, message, now_ms, silenced_until);
 }
 
+int iems_alarm_store_raise(iems_alarm_store_t *store, const char *source, uint32_t code,
+                           const char *level, const char *message, int64_t now_ms) {
+    return _raise(store, source, code, level, message, now_ms, 0);
+}
+
+int iems_alarm_store_reconcile_raise(iems_alarm_store_t *store, const char *source, uint32_t code,
+                                     const char *level, const char *message, int64_t now_ms) {
+    return _raise(store, source, code, level, message, now_ms, 1);
+}
+
+/* Contract v1.0 bounded archive retention: expired cleared rows go first,
+ * then only the newest IEMS_ALARM_MGMT_ARCHIVE_MAX_ROWS cleared rows remain. */
+static int _prune_archive(iems_alarm_store_t *store, int64_t now_ms) {
+    static const char expired_sql[] =
+        "DELETE FROM iems_alarm_mgmt WHERE active = 0 AND last_at_ms < ?";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(store->db, expired_sql, -1, &stmt, NULL) != SQLITE_OK)
+        return IEMS_ALARM_STORE_ERROR;
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)(now_ms - IEMS_ALARM_MGMT_ARCHIVE_RETENTION_MS));
+    int rc = sqlite3_step(stmt) == SQLITE_DONE ? IEMS_ALARM_STORE_OK : IEMS_ALARM_STORE_ERROR;
+    sqlite3_finalize(stmt);
+    if (rc != IEMS_ALARM_STORE_OK) return rc;
+
+    static const char cap_sql[] =
+        "DELETE FROM iems_alarm_mgmt WHERE active = 0 AND id NOT IN "
+        "(SELECT id FROM iems_alarm_mgmt WHERE active = 0 ORDER BY id DESC LIMIT ?)";
+    if (sqlite3_prepare_v2(store->db, cap_sql, -1, &stmt, NULL) != SQLITE_OK)
+        return IEMS_ALARM_STORE_ERROR;
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)IEMS_ALARM_MGMT_ARCHIVE_MAX_ROWS);
+    rc = sqlite3_step(stmt) == SQLITE_DONE ? IEMS_ALARM_STORE_OK : IEMS_ALARM_STORE_ERROR;
+    sqlite3_finalize(stmt);
+    return rc;
+}
+
 int iems_alarm_store_recover(iems_alarm_store_t *store, const char *source, uint32_t code,
                              int64_t now_ms) {
-    (void)now_ms;
     if (!store || !source || source[0] == '\0') return IEMS_ALARM_STORE_INVALID;
     char code_text[IEMS_ALARM_MGMT_CODE_MAX];
     snprintf(code_text, sizeof(code_text), "%" PRIu32, code);
@@ -234,7 +279,8 @@ int iems_alarm_store_recover(iems_alarm_store_t *store, const char *source, uint
     sqlite3_bind_text(stmt, 2, code_text, -1, SQLITE_STATIC);
     int rc = sqlite3_step(stmt) == SQLITE_DONE ? IEMS_ALARM_STORE_OK : IEMS_ALARM_STORE_ERROR;
     sqlite3_finalize(stmt);
-    return rc;
+    if (rc != IEMS_ALARM_STORE_OK) return rc;
+    return _prune_archive(store, now_ms);
 }
 
 int iems_alarm_store_ack(iems_alarm_store_t *store, uint64_t id, const char *actor,

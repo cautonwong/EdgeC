@@ -73,14 +73,14 @@ int iems_alarm_evaluator_step(iems_alarm_evaluator_t *ev,
             rule->observed = true;
             if (holds && ev->observer.raised) {
                 ev->observer.raised(ev->observer.ctx, rule->tag_id, rule->code, rule->reason_code,
-                                    now_ms);
+                                    now_ms, true);
             } else if (!holds && ev->observer.recovered) {
                 ev->observer.recovered(ev->observer.ctx, rule->tag_id, rule->code,
                                        rule->reason_code, now_ms);
             }
         } else if (holds && !rule->last_holds && ev->observer.raised) {
             ev->observer.raised(ev->observer.ctx, rule->tag_id, rule->code, rule->reason_code,
-                                now_ms);
+                                now_ms, false);
         } else if (!holds && rule->last_holds && ev->observer.recovered) {
             ev->observer.recovered(ev->observer.ctx, rule->tag_id, rule->code, rule->reason_code,
                                    now_ms);

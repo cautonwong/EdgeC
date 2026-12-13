@@ -9,6 +9,7 @@
 #include <cmocka.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <sqlite3.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -250,6 +251,118 @@ static void test_store_persistence(void **state) {
     unlink(path);
 }
 
+static void test_store_restart_silenced_no_double_bump(void **state) {
+    (void)state;
+    char path[128];
+    temp_path(path, sizeof(path), "reconcile");
+    iems_alarm_store_t *store = open_store(path);
+    iems_alarm_mgmt_row_t rows[2];
+    iems_alarm_mgmt_row_t out;
+
+    assert_int_equal(iems_alarm_store_raise(store, TEST_SOURCE, TEST_CODE, TEST_LEVEL,
+                                            TEST_MESSAGE, 1000),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(query_rows(store, 0, 1000, rows, 2), 1u);
+    uint64_t id = rows[0].id;
+    assert_int_equal(iems_alarm_store_silence(store, id, 30, 1100, &out),
+                     IEMS_ALARM_STORE_OK);
+    iems_alarm_store_close(store);
+
+    /* Restart: the evaluator's first step reports the still-active rule.
+     * Reconciliation moves lastAt but must not bump count while silenced. */
+    store = open_store(path);
+    assert_int_equal(iems_alarm_store_reconcile_raise(store, TEST_SOURCE, TEST_CODE, TEST_LEVEL,
+                                                      TEST_MESSAGE, 1200),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(query_rows(store, 0, 1200, rows, 2), 1u);
+    assert_int_equal(rows[0].id, id);
+    assert_int_equal(rows[0].count, 1u);
+    assert_int_equal(rows[0].last_at_ms, 1200);
+    assert_int_equal(rows[0].state, IEMS_ALARM_MGMT_SILENCED);
+
+    /* A live raise inside the window still increments count. */
+    assert_int_equal(iems_alarm_store_raise(store, TEST_SOURCE, TEST_CODE, TEST_LEVEL,
+                                            TEST_MESSAGE, 1300),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(query_rows(store, 0, 1300, rows, 2), 1u);
+    assert_int_equal(rows[0].count, 2u);
+    assert_int_equal(rows[0].last_at_ms, 1300);
+
+    /* Reconciliation with no current row inserts a fresh row, count 1. */
+    assert_int_equal(iems_alarm_store_reconcile_raise(store, "BMS", 10001, "major", "bms", 1400),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(query_rows(store, 0, 1400, rows, 2), 2u);
+    assert_string_equal(rows[0].source, "BMS");
+    assert_int_equal(rows[0].count, 1u);
+    assert_int_equal(rows[0].last_at_ms, 1400);
+
+    iems_alarm_store_close(store);
+    unlink(path);
+}
+
+static void test_store_archive_prune(void **state) {
+    (void)state;
+    char path[128];
+    temp_path(path, sizeof(path), "prune");
+    iems_alarm_store_t *store = open_store(path);
+    iems_alarm_mgmt_row_t rows[4];
+    const int64_t now = 200LL * 86400 * 1000;
+    const int64_t stale = now - IEMS_ALARM_MGMT_ARCHIVE_RETENTION_MS - 1;
+
+    /* A cleared row older than 90 days is deleted on recover. */
+    assert_int_equal(iems_alarm_store_raise(store, "OLD", 1, TEST_LEVEL, TEST_MESSAGE, stale),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(iems_alarm_store_recover(store, "OLD", 1, stale + 1),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(iems_alarm_store_raise(store, "NEW", 2, TEST_LEVEL, TEST_MESSAGE, now),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(iems_alarm_store_recover(store, "NEW", 2, now + 1), IEMS_ALARM_STORE_OK);
+    assert_int_equal(query_rows(store, 1, now, rows, 4), 1u);
+    assert_string_equal(rows[0].source, "NEW");
+    iems_alarm_store_close(store);
+
+    /* More than 10,000 cleared rows: recover keeps only the newest 10,000. */
+    sqlite3 *raw = NULL;
+    assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(raw, "BEGIN", NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_stmt *ins = NULL;
+    assert_int_equal(sqlite3_prepare_v2(raw,
+                                        "INSERT INTO iems_alarm_mgmt(ts_ms, level, source, code, "
+                                        "message, active, acked, count, last_at_ms) "
+                                        "VALUES(?, 'info', 'BULK', ?, '', 0, 0, 1, ?)",
+                                        -1, &ins, NULL),
+                     SQLITE_OK);
+    for (uint32_t i = 0; i < IEMS_ALARM_MGMT_ARCHIVE_MAX_ROWS + 5u; i++) {
+        char code[16];
+        snprintf(code, sizeof(code), "b%u", i);
+        sqlite3_bind_int64(ins, 1, now);
+        sqlite3_bind_text(ins, 2, code, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(ins, 3, now);
+        assert_int_equal(sqlite3_step(ins), SQLITE_DONE);
+        sqlite3_reset(ins);
+    }
+    sqlite3_finalize(ins);
+    assert_int_equal(sqlite3_exec(raw, "COMMIT", NULL, NULL, NULL), SQLITE_OK);
+    sqlite3_close(raw);
+
+    store = open_store(path);
+    assert_int_equal(iems_alarm_store_recover(store, "NONE", 9, now + 1), IEMS_ALARM_STORE_OK);
+    iems_alarm_store_close(store);
+
+    assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
+    sqlite3_stmt *count_stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(
+                         raw, "SELECT COUNT(*) FROM iems_alarm_mgmt WHERE active = 0", -1,
+                         &count_stmt, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(count_stmt), SQLITE_ROW);
+    assert_int_equal(sqlite3_column_int64(count_stmt, 0),
+                     (sqlite3_int64)IEMS_ALARM_MGMT_ARCHIVE_MAX_ROWS);
+    sqlite3_finalize(count_stmt);
+    sqlite3_close(raw);
+    unlink(path);
+}
+
 /* --- REST / UDS fixture --- */
 
 typedef struct {
@@ -479,7 +592,7 @@ static int write_all(int fd, const char *data, size_t len) {
 }
 
 static int child_http(const char *path, const char *method, const char *route, const char *body,
-                      int out_fd) {
+                      const char *extra_headers, int out_fd) {
     signal(SIGPIPE, SIG_IGN);
     int fd = connect_sock(path);
     if (fd < 0) return 2;
@@ -488,8 +601,8 @@ static int child_http(const char *path, const char *method, const char *route, c
     int n = snprintf(head, sizeof(head),
                      "%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
                      "Content-Type: application/json\r\nContent-Length: %zu\r\n"
-                     "X-Request-Id: alarm-test\r\n\r\n",
-                     method, route, body_len);
+                     "X-Request-Id: alarm-test\r\n%s\r\n",
+                     method, route, body_len, extra_headers ? extra_headers : "");
     if (n <= 0 || (size_t)n >= sizeof(head) || write_all(fd, head, (size_t)n) != 0 ||
         (body_len && write_all(fd, body, body_len) != 0)) {
         close(fd);
@@ -533,14 +646,14 @@ static int run_loop_until(uv_loop_t *loop, pid_t pid, int timeout_ms) {
 }
 
 static char *http_request(uv_loop_t *loop, const char *sock, const char *method,
-                          const char *route, const char *body) {
+                          const char *route, const char *body, const char *extra_headers) {
     int pipefd[2];
     assert_int_equal(pipe(pipefd), 0);
     pid_t pid = fork();
     assert_true(pid >= 0);
     if (pid == 0) {
         close(pipefd[0]);
-        _exit(child_http(sock, method, route, body, pipefd[1]));
+        _exit(child_http(sock, method, route, body, extra_headers, pipefd[1]));
     }
     close(pipefd[1]);
     int status = run_loop_until(loop, pid, 5000);
@@ -563,11 +676,12 @@ static void test_uds_surface(void **state) {
     assert_int_equal(iems_alarm_store_raise(fx->store, TEST_SOURCE, TEST_CODE, TEST_LEVEL,
                                             TEST_MESSAGE, 1000),
                      IEMS_ALARM_STORE_OK);
-    iems_alarm_mgmt_row_t rows[2];
-    assert_int_equal(query_rows(fx->store, 0, 1000, rows, 2), 1u);
+    iems_alarm_mgmt_row_t rows[8];
+    assert_int_equal(query_rows(fx->store, 0, 1000, rows, 8), 1u);
     uint64_t id = rows[0].id;
 
-    char *resp = http_request(&fx->loop, fx->sock_path, "GET", "/api/v1/alarms?limit=5", NULL);
+    char *resp = http_request(&fx->loop, fx->sock_path, "GET", "/api/v1/alarms?limit=5", NULL,
+                              NULL);
     assert_non_null(strstr(resp, "HTTP/1.1 200"));
     assert_non_null(strstr(resp, "\"request_id\":\"alarm-test\""));
     assert_non_null(strstr(resp, "\"items\""));
@@ -576,18 +690,55 @@ static void test_uds_surface(void **state) {
 
     char route[128];
     snprintf(route, sizeof(route), "/api/v1/alarms/%llu/ack", (unsigned long long)id);
-    resp = http_request(&fx->loop, fx->sock_path, "POST", route, "");
+    resp = http_request(&fx->loop, fx->sock_path, "POST", route, "", NULL);
     assert_non_null(strstr(resp, "HTTP/1.1 200"));
-    assert_non_null(strstr(resp, "\"acked\""));
+    assert_non_null(strstr(resp, "\"ackBy\":\"local\""));
+    free(resp);
+
+    /* X-Edge-Actor end-to-end: the header block sets the persisted ackBy. */
+    assert_int_equal(iems_alarm_store_raise(fx->store, "BMS", 10001, "major", "bms", 1001),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(query_rows(fx->store, 0, 1001, rows, 8), 2u);
+    snprintf(route, sizeof(route), "/api/v1/alarms/%llu/ack",
+             (unsigned long long)rows[0].id);
+    resp = http_request(&fx->loop, fx->sock_path, "POST", route, "",
+                        "X-Edge-Actor: alice@ops\r\n");
+    assert_non_null(strstr(resp, "HTTP/1.1 200"));
+    assert_non_null(strstr(resp, "\"ackBy\":\"alice@ops\""));
+    free(resp);
+
+    /* A body that mentions X-Edge-Actor is never parsed as the actor. */
+    assert_int_equal(iems_alarm_store_raise(fx->store, "PCS2", 10002, "minor", "x", 1002),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(query_rows(fx->store, 0, 1002, rows, 8), 3u);
+    snprintf(route, sizeof(route), "/api/v1/alarms/%llu/ack",
+             (unsigned long long)rows[0].id);
+    resp = http_request(&fx->loop, fx->sock_path, "POST", route, "{\"X-Edge-Actor\":\"bob\"}",
+                        NULL);
+    assert_non_null(strstr(resp, "HTTP/1.1 200"));
+    assert_non_null(strstr(resp, "\"ackBy\":\"local\""));
+    free(resp);
+
+    /* An invalid actor header falls back to local instead of being echoed. */
+    assert_int_equal(iems_alarm_store_raise(fx->store, "PCS3", 10003, "minor", "x", 1003),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(query_rows(fx->store, 0, 1003, rows, 8), 4u);
+    snprintf(route, sizeof(route), "/api/v1/alarms/%llu/ack",
+             (unsigned long long)rows[0].id);
+    resp = http_request(&fx->loop, fx->sock_path, "POST", route, "",
+                        "X-Edge-Actor: bad actor!\r\n");
+    assert_non_null(strstr(resp, "HTTP/1.1 200"));
+    assert_non_null(strstr(resp, "\"ackBy\":\"local\""));
     free(resp);
 
     snprintf(route, sizeof(route), "/api/v1/alarms/%llu/silence", (unsigned long long)id);
-    resp = http_request(&fx->loop, fx->sock_path, "POST", route, "{\"durationMinutes\":-1}");
+    resp = http_request(&fx->loop, fx->sock_path, "POST", route, "{\"durationMinutes\":-1}",
+                        NULL);
     assert_non_null(strstr(resp, "HTTP/1.1 400"));
     assert_non_null(strstr(resp, "\"INVALID_DURATION\""));
     free(resp);
 
-    resp = http_request(&fx->loop, fx->sock_path, "POST", "/api/v1/alarms/404/ack", "");
+    resp = http_request(&fx->loop, fx->sock_path, "POST", "/api/v1/alarms/404/ack", "", NULL);
     assert_non_null(strstr(resp, "HTTP/1.1 404"));
     assert_non_null(strstr(resp, "\"NOT_FOUND\""));
     free(resp);
@@ -601,6 +752,8 @@ int main(void) {
         cmocka_unit_test(test_store_state_machine),
         cmocka_unit_test(test_store_invalid_transitions),
         cmocka_unit_test(test_store_persistence),
+        cmocka_unit_test(test_store_restart_silenced_no_double_bump),
+        cmocka_unit_test(test_store_archive_prune),
         cmocka_unit_test_setup_teardown(test_rest_dispatch, setup, teardown),
         cmocka_unit_test_setup_teardown(test_uds_surface, setup, teardown),
     };

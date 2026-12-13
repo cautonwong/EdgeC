@@ -203,10 +203,10 @@ static int error_status_for(const char *code) {
 }
 
 static void handle_request(uds_client_t *client, const char *method, const char *path,
-                           const char *body, const char *request_id) {
+                           const char *body, const char *request_id, const char *actor) {
     int status = 200;
     char *response = rest_dispatch_product(client->server->svc, client->server->product, method,
-                                           path, body ? body : "", &status);
+                                           path, body ? body : "", actor, &status);
     if (!response) {
         send_response(client, 500,
                       "{\"code\":\"INTERNAL_ERROR\",\"message\":\"no_response\",\"details\":null}");
@@ -288,6 +288,20 @@ static int header_value(const char *headers, const char *name, char *out, size_t
     return 0;
 }
 
+/* Contract v1.0: [A-Za-z0-9._@-]{1,63}; anything else falls back to "local". */
+static int valid_actor(const char *text, size_t len) {
+    if (len < 1 || len > 63) return 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = text[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '.' || c == '_' || c == '@' || c == '-') {
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
 static void process_input(uds_client_t *client) {
     if (client->responded) return;
     if (!client->in) return;
@@ -356,6 +370,10 @@ static void process_input(uds_client_t *client) {
     char request_id_header[128] = {0};
     int has_request_id =
         header_value(header_copy, "X-Request-Id", request_id_header, sizeof(request_id_header));
+    /* Parse the actor from the header block only; a body that mentions
+     * X-Edge-Actor must never become the acknowledged identity. */
+    char actor_header[128] = {0};
+    int has_actor = header_value(header_copy, "X-Edge-Actor", actor_header, sizeof(actor_header));
     free(header_copy);
     if (has_transfer) {
         send_response(client, 400,
@@ -410,7 +428,12 @@ static void process_input(uds_client_t *client) {
         if (!isprint((unsigned char)request_id[i])) request_id[i] = '_';
     }
 
-    handle_request(client, method, path, body, request_id);
+    char actor[64] = "local";
+    if (has_actor && valid_actor(actor_header, strlen(actor_header))) {
+        snprintf(actor, sizeof(actor), "%s", actor_header);
+    }
+
+    handle_request(client, method, path, body, request_id, actor);
     free(path);
     free(body);
 }
