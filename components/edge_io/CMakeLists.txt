@@ -6,7 +6,6 @@ file(GLOB REQUEST_SOURCES src/requests/*.c)
 
 set(IO_SOURCES
     src/bus_orchestrator.c
-    src/guard_port.c
     src/passthrough_mgr.c
     src/protocol_bridge.c
     src/ws_proto.c

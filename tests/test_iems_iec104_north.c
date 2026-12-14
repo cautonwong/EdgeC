@@ -36,6 +36,8 @@
 #include "support/node_create_test.h"
 #include "thread_port_uv.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+
 typedef struct {
     int calls;
     int bus_id;
@@ -106,8 +108,7 @@ static int setup(void **state) {
 
     assert_int_equal(arbiter_init(&f->arb, &f->loop), 0);
     arbiter_resume(f->arb);
-    f->orch = bus_orchestrator_create_hub_default(
-        f->hub, f->arb, driver_manager_session_port_ptr(f->mgr), 64, 256, 2048);
+    f->orch = bus_orchestrator_create_hub_default(&g_orch_storage, f->hub, f->arb, driver_manager_session_port_ptr(f->mgr), 64, 256, 2048);
     assert_non_null(f->orch);
     assert_int_equal(datahub_bind_io_pool(f->hub, bus_orchestrator_get_pool(f->orch)), 0);
 

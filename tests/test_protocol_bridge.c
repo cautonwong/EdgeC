@@ -16,6 +16,9 @@
 #include "protocol_bridge_datahub_adapter.h"
 #include "datahub_priv.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+static protocol_bridge_storage_t g_bridge_storage;
+
 static void test_bridge_downlink_routing(void** state) {
     (void)state;
     uv_loop_t* loop = uv_default_loop();
@@ -28,10 +31,10 @@ static void test_bridge_downlink_routing(void** state) {
     arbiter_init(&arb, loop);
     arbiter_resume(arb);
 
-    bus_orchestrator_t* orch = bus_orchestrator_create_hub_default(&hub, arb, NULL, 4, 32, 512);
+    bus_orchestrator_t* orch = bus_orchestrator_create_hub_default(&g_orch_storage, &hub, arb, NULL, 4, 32, 512);
 
     protocol_bridge_bus_port_t bus = protocol_bridge_datahub_port(&hub);
-    protocol_bridge_t* bridge = protocol_bridge_create((edge_loop_t *)loop, &bus, orch);
+    protocol_bridge_t* bridge = protocol_bridge_create_in(&g_bridge_storage, (edge_loop_t *)loop, &bus, orch);
     assert_non_null(bridge);
     protocol_bridge_start(bridge);
 

@@ -23,6 +23,8 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "iems_southbound_adapter.h"
 #include "io_handle_priv.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+
 /* 端到端约束：南向 UART 的 attach 路径此前只有纯函数与 IO 层单测间接覆盖。
  * PTY 让 iems_southbound_connect 走真实 open/tcsetattr/uv_poll，再把 handle 挂到
  * orchestrator；这条链任何一环断开，本用例都会红。 */
@@ -50,7 +52,7 @@ static void test_uart_bus_attaches_pty(void **state) {
     snprintf(shm_name, sizeof(shm_name), "iems_sb_uart_pty_%d", (int)getpid());
     assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, NULL, 0, NULL), 0);
 
-    bus_orchestrator_t *orch = bus_orchestrator_create_hub_default(&hub, NULL, NULL, 2, 8, 256);
+    bus_orchestrator_t *orch = bus_orchestrator_create_hub_default(&g_orch_storage, &hub, NULL, NULL, 2, 8, 256);
     assert_non_null(orch);
     /* 与 iems_app 的装配顺序一致：IO 池由 orchestrator 建，再交给 DataHub */
     datahub_bind_io_pool(&hub, bus_orchestrator_get_pool(orch));
@@ -123,7 +125,7 @@ static void test_uart_bus_rejects_invalid_baud(void **state) {
     snprintf(shm_name, sizeof(shm_name), "iems_sb_uart_baud_%d", (int)getpid());
     assert_int_equal(datahub_init(&hub, &loop, shm_name, 16, NULL, 0, NULL), 0);
 
-    bus_orchestrator_t *orch = bus_orchestrator_create_hub_default(&hub, NULL, NULL, 2, 8, 256);
+    bus_orchestrator_t *orch = bus_orchestrator_create_hub_default(&g_orch_storage, &hub, NULL, NULL, 2, 8, 256);
     assert_non_null(orch);
     datahub_bind_io_pool(&hub, bus_orchestrator_get_pool(orch));
 

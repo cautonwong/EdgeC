@@ -23,6 +23,7 @@
 typedef struct uv_loop_s uv_loop_t;
 #include "edge_port.h"
 #include "datahub.h"
+#include "edge_io_guard_port.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -115,6 +116,15 @@ int edge_composition_root_inject_consumer(edge_composition_container_t *containe
  * @brief Get DataHub handle owned by the Composition Root
  */
 datahub_t *edge_composition_root_get_datahub(edge_composition_container_t *container);
+
+/**
+ * @brief Get the container-owned telemetry guard port (DPI-backed).
+ *
+ * The pointer lives in the container's caller storage; inject it into the
+ * bus orchestrator with bus_orchestrator_set_guard_port().
+ */
+const edge_io_guard_port_t *edge_composition_root_get_guard_port(
+    edge_composition_container_t *container);
 
 /**
  * @brief Retrieve Composition Root runtime metrics

@@ -22,6 +22,8 @@
 #include "net_buf.h"
 #include "datahub_priv.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+
 /**
  * @file test_master_link_lifecycle.c
  * @brief 主站引擎在链路异常(对端关闭 / 只发不收)下必须活着并且每条命令都有结算。
@@ -132,7 +134,7 @@ static link_ctx_t *make_ctx(void) {
     assert_int_equal(net_buf_pool_init(&ctx->pool, 16, 256, 0, NULL, NULL), 0);
     ctx->drv_mgr = driver_manager_create_in(&ctx->drv_mgr_storage);
     assert_non_null(ctx->drv_mgr);
-    ctx->orch = bus_orchestrator_create_hub_default(&ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 4, 16, 256);
+    ctx->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 4, 16, 256);
     assert_non_null(ctx->orch);
 
     int fds[2];

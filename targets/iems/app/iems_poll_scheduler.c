@@ -69,7 +69,8 @@ static void on_poll_task_trigger(uv_periodic_t *handle) {
             iems_driver_adapter_modbus_read_desc(task->tag_id);
         /* 周期采集是后台任务：低优先级。device_id 是控制写/镜像槽的设备身份，
          * 由请求层原样贴回 result->device_id，回调不再从从站地址反推。 */
-        edge_api_read_tag_ex(task->bus_id, task->protocol, task->slave_id, task->device_id,
+        edge_api_read_tag_ex(iems_node_get_edge_api(task->agg_root), task->bus_id,
+                             task->protocol, task->slave_id, task->device_id,
                              native_id, task->tag_id, scale, read_desc,
                              read_desc ? sizeof(*read_desc) : 0, ARBITER_PRIO_LOW,
                              on_poll_complete, task->agg_root);

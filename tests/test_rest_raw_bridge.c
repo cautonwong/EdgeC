@@ -5,7 +5,7 @@
  * The bridge is refcounted: the server owns one reference, every submitted
  * request owns one, and the owner's state pointer is cleared under a mutex on
  * stop. These cases drive the three lifetimes directly:
- *   (a) submit failure (!g_orch) drops the request reference synchronously;
+ *   (a) submit failure (no bound orchestrator) drops the request reference;
  *   (b) a completion/teardown callback may run after the server state is gone;
  *   (c) a normal completion updates only the owning server state.
  */
@@ -40,17 +40,15 @@ typedef struct {
 static capture_t g_capture;
 static bool g_capture_mode;
 
-extern bus_orchestrator_t *g_orch;
-
-int __real_edge_api_raw_io_ex(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
+int __real_edge_api_raw_io_ex(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
                               void *user_data);
-int __wrap_edge_api_raw_io_ex(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
+int __wrap_edge_api_raw_io_ex(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
                               void *user_data);
 
-int __wrap_edge_api_raw_io_ex(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
+int __wrap_edge_api_raw_io_ex(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
                               void *user_data) {
     if (!g_capture_mode) {
-        return __real_edge_api_raw_io_ex(bus_id, tx_buf, cb, user_data);
+        return __real_edge_api_raw_io_ex(api, bus_id, tx_buf, cb, user_data);
     }
     g_capture.cb = cb;
     g_capture.user_data = user_data;
@@ -86,7 +84,6 @@ static int setup(void **state) {
     memset(&f->control, 0, sizeof(f->control));
     f->control.control_write_denial = allow_write;
     service_set_control_port(f->svc, &f->control);
-    g_orch = NULL; /* no high-level orchestrator: the real entry fails closed */
     memset(&g_capture, 0, sizeof(g_capture));
     g_capture_mode = false;
     *state = f;

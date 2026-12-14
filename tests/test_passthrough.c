@@ -20,6 +20,8 @@
 #include "passthrough_mgr.h"
 #include "datahub_priv.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+
 // Mock IO handle
 static int mock_write_count = 0;
 static uint8_t last_written[1024];
@@ -78,8 +80,7 @@ static void _fixture_ensure(void) {
     driver_manager_t* drv_mgr = driver_manager_create_in(&g_fx.drv_mgr_storage);
     extern const edge_driver_t dlt698_driver;
     driver_manager_register(drv_mgr, &dlt698_driver);
-    g_fx.orch = bus_orchestrator_create_hub_default(
-        g_fx.hub, g_fx.arb, driver_manager_session_port_ptr(drv_mgr), 1, 10, 1024);
+    g_fx.orch = bus_orchestrator_create_hub_default(&g_orch_storage, g_fx.hub, g_fx.arb, driver_manager_session_port_ptr(drv_mgr), 1, 10, 1024);
     assert_non_null(g_fx.orch);
     assert_int_equal(bus_orchestrator_setup_master(g_fx.orch, 0, "DLT698", 0), 0);
 }

@@ -43,9 +43,9 @@ check_archive_symbols() {
 echo "🔍 [ARCH-GATE] Checking edge_io and edge_north exported symbols..."
 
 check_archive_symbols "${BUILD_DIR}/components/edge_io/libedge_io.a" "libedge_io.a" \
-    "bus_orchestrator_create"
+    "bus_orchestrator_create_in"
 check_archive_symbols "${BUILD_DIR}/components/edge_api/libedge_api.a" "libedge_api.a" \
-    "edge_api_init"
+    "edge_api_create_in"
 
 check_archive_symbols "${BUILD_DIR}/infra/platform/libedge_linux_platform.a" \
     "libedge_linux_platform.a" \

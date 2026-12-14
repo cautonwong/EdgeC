@@ -22,6 +22,11 @@
 #include "iems_north_adapter.h"
 #include "io_handle_priv.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 /* B5 回归：仲裁器已接受（write 返回 0）但引擎在真正上线前失败（无 IO 的总线），
  * 请求完成回调必须恰好一次。旧实现只把 arbiter 置 IO_ERROR、不调 on_finish，
  * 执行适配器与北向结果槽永不释放：16 条后两个池全满。 */
@@ -66,11 +71,10 @@ static int setup(void **state) {
     extern int modbus_driver_register(driver_manager_t * mgr);
     assert_int_equal(modbus_driver_register(f->drv_mgr), 0);
 
-    f->orch = bus_orchestrator_create_hub_default(
-        &f->hub, f->arb, driver_manager_session_port_ptr(f->drv_mgr), 2, 8, 256);
+    f->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &f->hub, f->arb, driver_manager_session_port_ptr(f->drv_mgr), 2, 8, 256);
     assert_non_null(f->orch);
     datahub_bind_io_pool(&f->hub, bus_orchestrator_get_pool(f->orch));
-    edge_api_init(f->orch);
+    g_api = edge_api_create_in(&g_api_storage, f->orch);
 
     /* 生产形态：SOUTHBOUND 已配置、引擎已建，但 UART 打开失败 → 从未 attach_io。 */
     assert_int_equal(bus_orchestrator_setup_master(f->orch, 0, "ModbusRTU", 0), 0);
@@ -82,7 +86,7 @@ static int setup(void **state) {
 static int teardown(void **state) {
     fixture_t *f = (fixture_t *)*state;
     if (!f) return 0;
-    edge_api_init(NULL);
+    g_api = edge_api_create_in(&g_api_storage, NULL);
     bus_orchestrator_destroy(f->orch);
     arbiter_destroy(f->arb);
     driver_manager_destroy(f->drv_mgr);
@@ -96,7 +100,8 @@ static int teardown(void **state) {
 
 static void test_no_io_bus_completes_every_write(void **state) {
     fixture_t *f = (fixture_t *)*state;
-    iems_execution_port_t port = iems_execution_port_create(NULL);
+    iems_execution_port_t port =
+        iems_execution_port_create(&(iems_execution_config_t){.edge_api = g_api});
     assert_non_null(port.write_tag);
 
     atomic_store(&g_done, 0);

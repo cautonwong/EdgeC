@@ -6,6 +6,7 @@
 #include "arbiter.h"
 #include "contract_data_types.h"
 #include "edge_bus_datahub_port.h"
+#include "edge_io_guard_port.h"
 #include "edge_slave_plane.h"
 #include "io_executor.h"
 #include "edge_driver_session_port.h"
@@ -37,9 +38,12 @@ bus_orchestrator_t *bus_orchestrator_create_in(bus_orchestrator_storage_t *stora
                                                const edge_driver_session_port_t *driver_port,
                                                int max_buses, uint32_t pool_size, uint32_t buf_size);
 
-bus_orchestrator_t *bus_orchestrator_create(const edge_bus_datahub_port_t *bus, arbiter_t *arb,
-                                            const edge_driver_session_port_t *driver_port, int max_buses,
-                                            uint32_t pool_size, uint32_t buf_size);
+/** 注入遥测守卫端口（组合根提供）。对已创建的忙碌引擎同样生效。 */
+void bus_orchestrator_set_guard_port(bus_orchestrator_t *ctx,
+                                     const edge_io_guard_port_t *guard);
+
+/** 该编排器当前注入的守卫端口（诊断/隔离测试用）。 */
+const edge_io_guard_port_t *bus_orchestrator_get_guard_port(const bus_orchestrator_t *ctx);
 
 void bus_orchestrator_set_monitor_tags(bus_orchestrator_t *ctx,
                                        const bus_orch_monitor_tags_t *tags);

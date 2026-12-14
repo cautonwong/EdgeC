@@ -683,6 +683,22 @@ static void _open_alarm_store(iems_app_t* app) {
     LOG_INFO(LOG_CAT_CORE, "IEMS alarm management store: %s", alarm_db);
 }
 
+/* Instance-owned IO API and the orchestrator binding it submits to. */
+static void _init_edge_api(iems_app_t* app) {
+    app->edge_api = edge_api_create_in(&app->edge_api_storage, NULL);
+    iems_node_set_edge_api(app->node, app->edge_api);
+    app->exec_config.edge_api = app->edge_api;
+}
+
+static void _bring_up_bus(iems_app_t* app) {
+    app->orch = bus_orchestrator_create_hub_default(
+        &app->orch_storage, app->hub, app->arb, &app->driver_runtime.session, 256, 256, 2048);
+    datahub_bind_io_pool(app->hub, bus_orchestrator_get_pool(app->orch));
+    bus_orchestrator_set_guard_port(
+        app->orch, edge_composition_root_get_guard_port(iems_node_get_container(app->node)));
+    edge_api_set_orchestrator(app->edge_api, app->orch);
+}
+
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     (void)edge_crypto_openssl_register();
     if (!loop) return NULL;
@@ -730,6 +746,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->north_adapter.submit_control = iems_control_submit;
     app->north_adapter.submit_ctx = app->node;
     iems_north_results_reset(&app->north_adapter);
+    _init_edge_api(app);
     iems_node_set_execution_port(app->node, iems_execution_port_create(&app->exec_config));
 
     // =========================================================================
@@ -749,10 +766,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     }
     iems_driver_registry_init(&app->driver_runtime.registry);
 
-    app->orch = bus_orchestrator_create_hub_default(app->hub, app->arb,
-                                                    &app->driver_runtime.session, 256, 256, 2048);
-    datahub_bind_io_pool(app->hub, bus_orchestrator_get_pool(app->orch));
-    edge_api_init(app->orch);
+    _bring_up_bus(app);
 
     _setup_buses(app);
     // =========================================================================
@@ -814,6 +828,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     // Phase 6: 系统服务、REST API 与 UI 伴随通道
     // =========================================================================
     app->svc = service_new(loop, app->hub, app->arb, app->stream_eng, NULL);
+    service_set_edge_api(app->svc, app->edge_api);
     app->app_mgr =
         iems_app_manager_create(loop, app->db_service, app->stream_eng, &app->app_mgr_mem);
     iems_control_port_init(&app->control, &app->control_ctx, app->app_mgr, app->stream_eng,

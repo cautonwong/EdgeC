@@ -2,6 +2,7 @@
 #define IEMS_EXECUTION_ADAPTER_H
 
 #include "iems_node.h"
+#include "edge_api.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -10,6 +11,7 @@ extern "C" {
 /* 执行适配器组合根配置：ctx 指向本结构，生命周期须覆盖端口；NULL = 正常模式。 */
 typedef struct {
     bool shadow_mode;
+    edge_api_t *edge_api;
 } iems_execution_config_t;
 
 iems_execution_port_t iems_execution_port_create(void *ctx);

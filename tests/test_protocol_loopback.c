@@ -19,6 +19,11 @@
 #include "modbus_codec.h"
 #include "net_buf.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 extern const edge_driver_t modbus_rtu_driver;
 
 typedef struct {
@@ -100,8 +105,7 @@ static int setup(void** state) {
     assert_non_null(ctx->drv_mgr);
     assert_int_equal(driver_manager_register(ctx->drv_mgr, &modbus_rtu_driver), 0);
 
-    ctx->orch = bus_orchestrator_create_hub_default(
-        &ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 8, 32, 256);
+    ctx->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 8, 32, 256);
     assert_non_null(ctx->orch);
 
     int fds[2];
@@ -119,7 +123,7 @@ static int setup(void** state) {
     static const edge_slave_source_ops_t s_src = {.resolve = mock_resolve, .accept = NULL};
     assert_int_equal(bus_orchestrator_set_slave_source(ctx->orch, 1, &s_src, NULL), 0);
 
-    edge_api_init(ctx->orch);
+    g_api = edge_api_create_in(&g_api_storage, ctx->orch);
 
     assert_int_equal(uv_timer_init(&ctx->loop, &ctx->watchdog), 0);
     ctx->watchdog.data = ctx;
@@ -133,7 +137,7 @@ static void test_modbus_loopback_flow(void** state) {
     loopback_ctx_t* ctx = *state;
 
     /* 原生点位 0（寄存器 0，1 个寄存器），回调要拿回产品 tag 1001 */
-    assert_int_equal(edge_api_read_tag_ex(0, "ModbusRTU", 1, 0, MODBUS_NATIVE(0, 1), 1001, 1.0, NULL,
+    assert_int_equal(edge_api_read_tag_ex(g_api, 0, "ModbusRTU", 1, 0, MODBUS_NATIVE(0, 1), 1001, 1.0, NULL,
                                           0, ARBITER_PRIO_NORMAL, on_read_done, ctx),
                      0);
 

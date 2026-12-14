@@ -31,6 +31,11 @@
 #include "io_executor_linux.h"
 #include "modbus_codec.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 #define TCP_SLAVE 1
 #define TCP_REG 0
 #define TCP_RESULT_TAG 1002
@@ -362,11 +367,10 @@ static int _setup_common(void **state, bool with_listener, bool with_link) {
     assert_non_null(c->drv_mgr);
     assert_int_equal(modbus_tcp_driver_register(c->drv_mgr), 0);
 
-    c->orch = bus_orchestrator_create_hub_default(
-        &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 1, 8, 256);
+    c->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 1, 8, 256);
     assert_non_null(c->orch);
     datahub_bind_io_pool(&c->hub, bus_orchestrator_get_pool(c->orch));
-    edge_api_init(c->orch);
+    g_api = edge_api_create_in(&g_api_storage, c->orch);
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, "ModbusTCP", 0), 0);
 
     assert_int_equal(uv_timer_init(&c->loop, &c->slave_tick), 0);
@@ -470,7 +474,7 @@ static void test_tcp_link_reconnects_and_reads(void **state) {
     /* 重连后提交一笔读，必须走新句柄成功 */
     c->sent_command = true;
     assert_int_equal(
-        edge_api_read_tag_ex(0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
+        edge_api_read_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
                              0.1, NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done, c),
         0);
     c->timed_out = false;

@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """check_foundation_standalone.py - foundation must not depend on targets/.
 
-Two structural rules for POLISH-ARCH Phase A:
+Two structural rules for POLISH-ARCH Phase A/B:
   1. foundation/ contains no `extern` declaration of mutable process state
-     (g_* / s_*). Its archives must link standalone without
-     targets/common/process_state.c.
-  2. targets/ may not add new private-header backdoors into
-     components/*/src or infra/*/src; the ratchet baseline pins the existing
-     four component entries and forbids growth. infra/ is a zero-backdoor
-     layer: any targets/ include of an infra/*/src header and any infra/
-     entry in the baseline is rejected unconditionally. An entry that no
-     targets/ file includes any more is stale and must be deleted (a pinned
-     header that stopped being a backdoor must not stay in the ledger).
+     (g_* / s_*). Its archives must link standalone without any
+     targets/common/process_state.c (that file no longer exists).
+  2. targets/ may not include ANY components/*/src or infra/*/src private
+     header: the private-header backdoor ledger is zero by policy, and any
+     entry in ci/baseline/foundation_backdoors.txt is rejected
+     unconditionally.
 
 With --build, nm -u over the six foundation archives also rejects any
 undefined g_* / s_* symbol.
@@ -56,32 +53,19 @@ def check_sources(root):
             problems.append(f"{rel}: extern process state '{match.group(1)}'")
 
     baseline_path = os.path.join(root, BASELINE)
-    baseline = set()
     if os.path.isfile(baseline_path):
-        baseline = {line.strip() for line in open(baseline_path, encoding="utf-8")
-                    if line.strip() and not line.startswith("#")}
-    used = set()
+        for line in open(baseline_path, encoding="utf-8"):
+            entry = line.strip()
+            if entry and not entry.startswith("#"):
+                problems.append(f"{BASELINE}: baseline entry '{entry}' is forbidden "
+                                "(zero-backdoor policy)")
+
     for path in _files(root, "targets"):
         text = _strip_comments(open(path, encoding="utf-8", errors="replace").read())
         rel = os.path.relpath(path, root)
         for match in PRIVATE_INCLUDE.finditer(text):
-            used.add(match.group(1))
-            if match.group(1).startswith("infra/"):
-                # infra/ must stay free of composition-root backdoors: no
-                # baseline entry may ever pin one.
-                problems.append(f"{rel}: infra/ private-header backdoor "
-                                f"'{match.group(1)}' is forbidden unconditionally")
-            elif match.group(1) not in baseline:
-                problems.append(f"{rel}: new private-header backdoor '{match.group(1)}'")
-    for entry in sorted(baseline):
-        if entry.startswith("infra/"):
-            problems.append(f"{BASELINE}: infra/ entry '{entry}' is forbidden "
-                            "(infra/ must stay zero-backdoor)")
-    for stale in sorted(baseline - used):
-        if stale.startswith("infra/"):
-            continue  # already reported as a forbidden infra/ entry
-        problems.append(f"{BASELINE}: stale baseline entry '{stale}' "
-                        "(no targets/ include; delete it)")
+            problems.append(f"{rel}: private-header backdoor '{match.group(1)}' is "
+                            "forbidden unconditionally")
     return problems
 
 
@@ -118,7 +102,7 @@ def selftest():
         print(f"❌ {PREFIX} selftest: include rule mismatch")
         return 1
 
-    # 陈旧 baseline：pinned header 已不再被 targets/ include 时必须失败。
+    # Zero-backdoor ledger: any baseline entry fails, pinned or not.
     import tempfile
     with tempfile.TemporaryDirectory(prefix="foundation-standalone-") as tmp:
         os.makedirs(os.path.join(tmp, "foundation", "src"))
@@ -131,33 +115,38 @@ def selftest():
         with open(target, "w", encoding="utf-8") as handle:
             handle.write("int target(void) { return 0; }\n")
         with open(os.path.join(tmp, BASELINE), "w", encoding="utf-8") as handle:
-            handle.write("components/edge_core/src/stale.h\n")
-        stale = check_sources(tmp)
-        if not any("stale baseline entry" in problem for problem in stale):
-            print(f"❌ {PREFIX} selftest: stale baseline entry accepted: {stale}")
-            return 1
-        with open(target, "w", encoding="utf-8") as handle:
-            handle.write('#include "components/edge_core/src/stale.h"\n')
-        if check_sources(tmp):
-            print(f"❌ {PREFIX} selftest: pinned include rejected: {check_sources(tmp)}")
+            handle.write("components/edge_core/src/pinned.h\n")
+        baseline_only = check_sources(tmp)
+        if not any("baseline entry" in problem for problem in baseline_only):
+            print(f"❌ {PREFIX} selftest: baseline entry accepted: {baseline_only}")
             return 1
 
-        # infra/ is zero-backdoor: a pinned infra include is still rejected.
+        # ... and a pinned include is still a forbidden backdoor.
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write('#include "components/edge_core/src/pinned.h"\n')
+        pinned = check_sources(tmp)
+        if not any("private-header backdoor" in problem for problem in pinned):
+            print(f"❌ {PREFIX} selftest: pinned component include accepted: {pinned}")
+            return 1
+
+        # infra/ private headers are forbidden on the same terms.
         infra_include = '#include "infra/crypto/src/private.h"\n'
         with open(target, "w", encoding="utf-8") as handle:
             handle.write(infra_include)
         with open(os.path.join(tmp, BASELINE), "w", encoding="utf-8") as handle:
             handle.write("infra/crypto/src/private.h\n")
         infra = check_sources(tmp)
-        if not any("infra/ private-header backdoor" in problem for problem in infra):
+        if not any("private-header backdoor" in problem for problem in infra):
             print(f"❌ {PREFIX} selftest: pinned infra include accepted: {infra}")
             return 1
-        # ... and an infra/ baseline entry is rejected on its own.
+
+        # A clean tree with an empty (comment-only) ledger passes.
         with open(target, "w", encoding="utf-8") as handle:
             handle.write("int target(void) { return 0; }\n")
-        infra_baseline = check_sources(tmp)
-        if not any("infra/ entry" in problem for problem in infra_baseline):
-            print(f"❌ {PREFIX} selftest: infra baseline entry accepted: {infra_baseline}")
+        with open(os.path.join(tmp, BASELINE), "w", encoding="utf-8") as handle:
+            handle.write("# zero backdoors\n")
+        if check_sources(tmp):
+            print(f"❌ {PREFIX} selftest: clean tree rejected: {check_sources(tmp)}")
             return 1
     print(f"✅ {PREFIX} selftest passed.")
     return 0

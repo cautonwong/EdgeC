@@ -21,6 +21,8 @@
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+
 static stream_engine_storage_t g_se_storage;
 
 static const edge_tag_meta_t mock_metadata[] = {
@@ -69,7 +71,7 @@ static int setup(void** state) {
     net_buf_pool_init(&ctx->pool, 32, 256, 0, NULL, NULL);
     datahub_init(&ctx->hub, &ctx->loop, "omnis_bus", 64, mock_metadata, 2, &ctx->pool);
     arbiter_init(&ctx->arb, &ctx->loop);
-    ctx->orch = bus_orchestrator_create_hub_default(&ctx->hub, ctx->arb, NULL, 8, 16, 256);
+    ctx->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &ctx->hub, ctx->arb, NULL, 8, 16, 256);
     ctx->engine = stream_engine_create_datahub(&g_se_storage, &ctx->hub, uv_default_loop(), NULL, NULL);
 
     uv_timer_init(&ctx->loop, &ctx->timeout);

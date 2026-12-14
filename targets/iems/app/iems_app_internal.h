@@ -11,6 +11,7 @@
 #include "edge_driver_runtime.h"
 #include "edge_latest_value_port.h"
 #include "edge_params.h"
+#include "edge_api.h"
 #include "edge_params_sqlite_adapter.h"
 #include "edgeos/edge_app_mgr.h"
 #include "iems_app.h"
@@ -56,6 +57,9 @@ struct iems_app_s {
     edge_latest_value_port_t latest_value;
     arbiter_t* arb;
     bus_orchestrator_t* orch;
+    bus_orchestrator_storage_t orch_storage;
+    edge_api_storage_t edge_api_storage;
+    edge_api_t* edge_api;
     edge_driver_runtime_t driver_runtime;
     snf_store_port_t snf_store;
     stream_engine_t* stream_eng;

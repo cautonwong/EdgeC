@@ -354,6 +354,8 @@ add_edge_test(test_sdk_full_chain test_sdk_full_chain.c)
 
 add_edge_test(test_bus_orchestrator test_bus_orchestrator.c)
 
+add_edge_test(test_edge_api_isolation test_edge_api_isolation.c)
+
 add_edge_test(test_protocol_loopback test_protocol_loopback.c)
 
 add_edge_test(test_omnis_integration test_omnis_integration.c)

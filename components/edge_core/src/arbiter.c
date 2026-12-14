@@ -131,6 +131,7 @@ void arbiter_set_executor(arbiter_t *arb, arb_executor_ops_t ops) {
     if (ops.ctx) arb->executor.ctx = ops.ctx;
 }
 
+
 bool arbiter_owns_cmd(arbiter_t *arb, int bus_id, cmd_msg_t *cmd) {
     if (!arb || !cmd || bus_id < 0 || bus_id >= ARBITER_MAX_BUSES) return false;
     uv_mutex_lock(&arb->lock);

@@ -71,14 +71,15 @@ static int fake_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id,
 static int g_raw_io_calls;
 static int g_write_tag_calls;
 
-int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb);
-int __wrap_edge_api_raw_io_ex(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
+int __wrap_edge_api_raw_io(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb);
+int __wrap_edge_api_raw_io_ex(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
                               void *user_data);
-int __wrap_edge_api_write_tag(int bus_id, const char *protocol, uint32_t slave_id,
+int __wrap_edge_api_write_tag(edge_api_t *api, int bus_id, const char *protocol, uint32_t slave_id,
                               uint32_t physical_tag_id, double value, legacy_on_complete_cb cb,
                               void *user_data);
 
-int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
+int __wrap_edge_api_raw_io(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
+    (void)api;
     (void)bus_id;
     (void)cb;
     g_raw_io_calls++;
@@ -86,8 +87,9 @@ int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb 
     return 0;
 }
 
-int __wrap_edge_api_raw_io_ex(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
+int __wrap_edge_api_raw_io_ex(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
                               void *user_data) {
+    (void)api;
     (void)bus_id;
     (void)cb;
     (void)user_data;
@@ -96,9 +98,10 @@ int __wrap_edge_api_raw_io_ex(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_
     return 0;
 }
 
-int __wrap_edge_api_write_tag(int bus_id, const char *protocol, uint32_t slave_id,
+int __wrap_edge_api_write_tag(edge_api_t *api, int bus_id, const char *protocol, uint32_t slave_id,
                               uint32_t physical_tag_id, double value, legacy_on_complete_cb cb,
                               void *user_data) {
+    (void)api;
     (void)bus_id;
     (void)protocol;
     (void)slave_id;

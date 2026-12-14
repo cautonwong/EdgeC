@@ -25,6 +25,7 @@ struct edge_composition_container {
     edge_composition_metrics_t metrics;
     edge_guard_dpi_storage_t *dpi_storage;
     dpi_engine_t *dpi;
+    edge_io_guard_port_t dpi_guard;
     pthread_mutex_t lock;
     bool initialized;
     bool is_caller_allocated;
@@ -45,13 +46,6 @@ _Static_assert(_Alignof(struct edge_composition_container) <= _Alignof(edge_comp
 static int _dpi_guard_telemetry(void *ctx, uint32_t tag_id, double value) {
     return dpi_validate_telemetry((dpi_engine_t *)ctx, tag_id, value) == DPI_PASS ? 0 : -1;
 }
-
-/* Registered pointer outlives this file's callers; ctx is cleared on destroy
- * so a stray guard call after teardown degrades to pass-through, not a UAF. */
-static edge_io_guard_port_t s_dpi_guard = {
-    .ctx = NULL,
-    .validate_telemetry = _dpi_guard_telemetry,
-};
 
 static int _init_container_resources(edge_composition_container_t *container, const edge_composition_config_t *cfg) {
     container->config = *cfg;
@@ -153,8 +147,11 @@ static int _init_container_resources(edge_composition_container_t *container, co
             container->dpi_storage = NULL;
         }
     }
-    s_dpi_guard.ctx = container->dpi;
-    edge_io_set_guard_port(&s_dpi_guard);
+    /* Registered pointer lives in the container storage; ctx is cleared on
+     * destroy so a stray guard call after teardown degrades to pass-through,
+     * not a UAF. */
+    container->dpi_guard.ctx = container->dpi;
+    container->dpi_guard.validate_telemetry = _dpi_guard_telemetry;
     return 0;
 }
 
@@ -200,7 +197,7 @@ int edge_composition_root_destroy(edge_composition_container_t *container) {
         container->acl_engine = NULL;
     }
 
-    if (s_dpi_guard.ctx == container->dpi) s_dpi_guard.ctx = NULL;
+    if (container->dpi_guard.ctx == container->dpi) container->dpi_guard.ctx = NULL;
     if (container->dpi) {
         dpi_engine_destroy(container->dpi);
         container->dpi = NULL;
@@ -265,6 +262,12 @@ int edge_composition_root_inject_consumer(edge_composition_container_t *containe
 datahub_t *edge_composition_root_get_datahub(edge_composition_container_t *container) {
     if (!container) return NULL;
     return container->hub;
+}
+
+const edge_io_guard_port_t *edge_composition_root_get_guard_port(
+    edge_composition_container_t *container) {
+    if (!container || !container->initialized) return NULL;
+    return &container->dpi_guard;
 }
 
 int edge_composition_root_get_metrics(edge_composition_container_t *container,

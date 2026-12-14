@@ -63,6 +63,7 @@ struct service_s {
 
     // App Manager 模块
     void *control_port;
+    struct edge_api_s *edge_api;
     bool is_allocated;
 };
 
@@ -377,4 +378,10 @@ void *service_get_control_port(service_t *svc) {
 }
 void service_set_control_port(service_t *svc, void *port) {
     if (svc) svc->control_port = port;
+}
+void service_set_edge_api(service_t *svc, struct edge_api_s *api) {
+    if (svc) svc->edge_api = api;
+}
+struct edge_api_s *service_get_edge_api(service_t *svc) {
+    return svc ? svc->edge_api : NULL;
 }

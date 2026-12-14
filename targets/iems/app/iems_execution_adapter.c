@@ -127,7 +127,7 @@ int iems_exec_translate_write(const char *proto, uint32_t tag_id, double value,
 
 static int iems_exec_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id, double value,
                            const char *proto, iems_write_done_fn on_done, void *on_done_user) {
-    (void)ctx;
+    const iems_execution_config_t *cfg = (const iems_execution_config_t *)ctx;
     uint32_t native_id = tag_id;
     double raw = value;
     const void *point_desc = NULL;
@@ -150,8 +150,9 @@ static int iems_exec_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t ta
         slot->user = on_done_user;
     }
 
-    int rc = edge_api_write_tag_ex(bus_id, proto, slave_id, native_id, raw, point_desc,
-                                   point_desc_len, slot ? _iems_exec_on_complete : NULL, slot);
+    int rc = edge_api_write_tag_ex(cfg ? cfg->edge_api : NULL, bus_id, proto, slave_id, native_id,
+                                   raw, point_desc, point_desc_len,
+                                   slot ? _iems_exec_on_complete : NULL, slot);
     /* 非零 = 未入队：请求层不会再回调，槽必须在这里还回去。 */
     if (rc != 0) _release_done_slot(slot);
     return rc;

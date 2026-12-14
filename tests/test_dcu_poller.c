@@ -1073,15 +1073,16 @@ static void _wrap_reset(void) {
     g_wrap_ud = NULL;
 }
 
-int __wrap_edge_api_read_tag(int bus_id, const char* protocol, uint32_t slave_id,
+int __wrap_edge_api_read_tag(edge_api_t *api, int bus_id, const char* protocol, uint32_t slave_id,
                              uint32_t physical_tag_id, int priority, legacy_on_complete_cb cb,
                              void* user_data);
 int __wrap_dcu_698_rules_retry_with_spare(const char* protocol, uint32_t oad, int already_retried,
                                           uint32_t* spare_protocol_id);
 
-int __wrap_edge_api_read_tag(int bus_id, const char* protocol, uint32_t slave_id,
+int __wrap_edge_api_read_tag(edge_api_t *api, int bus_id, const char* protocol, uint32_t slave_id,
                              uint32_t physical_tag_id, int priority, legacy_on_complete_cb cb,
                              void* user_data) {
+    (void)api;
     (void)priority;
     g_wrap_reads++;
     g_wrap_bus = bus_id;
