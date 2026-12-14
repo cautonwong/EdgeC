@@ -40,6 +40,7 @@ struct rest_uds_server_s {
     uv_pipe_t handle;
     uv_timer_t idle;
     service_t *svc;
+    rest_server_state_t state;
     char product[32];
     char path[108];
     uds_client_t *clients;
@@ -205,8 +206,9 @@ static int error_status_for(const char *code) {
 static void handle_request(uds_client_t *client, const char *method, const char *path,
                            const char *body, const char *request_id, const char *actor) {
     int status = 200;
-    char *response = rest_dispatch_product(client->server->svc, client->server->product, method,
-                                           path, body ? body : "", actor, &status);
+    char *response = rest_dispatch_product(client->server->svc, client->server->product,
+                                           &client->server->state, method, path,
+                                           body ? body : "", actor, &status);
     if (!response) {
         send_response(client, 500,
                       "{\"code\":\"INTERNAL_ERROR\",\"message\":\"no_response\",\"details\":null}");
@@ -559,8 +561,13 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
     srv->idle.data = srv;
     uv_timer_start(&srv->idle, on_idle_tick, 1000, 1000);
     srv->idle_started = 1;
-    rest_system_mark_start(loop);
+    rest_server_state_init(&srv->state);
+    rest_system_mark_start(&srv->state, loop);
     return srv;
+}
+
+void rest_uds_server_set_legacy_upload(rest_uds_server_t *srv, bool enable) {
+    if (srv) srv->state.legacy_upload = enable;
 }
 
 void rest_uds_server_stop(rest_uds_server_t *srv) {
@@ -568,6 +575,7 @@ void rest_uds_server_stop(rest_uds_server_t *srv) {
     /* The server block backs every client's dispatch context, so it may only be
      * freed after the listener and all tracked clients have finished closing. */
     srv->stopping = true;
+    rest_server_state_close(&srv->state);
     unlink(srv->path);
     srv->pending_closes++;
     uv_close((uv_handle_t *)&srv->handle, on_server_close);

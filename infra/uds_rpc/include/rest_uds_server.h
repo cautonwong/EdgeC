@@ -65,4 +65,11 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
 /** Close the listener and remove the socket path. Safe on NULL. */
 void rest_uds_server_stop(rest_uds_server_t *srv);
 
+/**
+ * @brief Enable the legacy raw-wasm upload route for this server only.
+ *
+ * Defaults to closed. Must be called before the loop runs.
+ */
+void rest_uds_server_set_legacy_upload(rest_uds_server_t *srv, bool enable);
+
 #endif /* REST_UDS_SERVER_H */

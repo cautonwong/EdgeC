@@ -167,14 +167,7 @@ int edge_api_control(int bus_id, const char *protocol, uint32_t slave_id,
     return bus_orchestrator_submit_cmd(g_orch, bus_id, cmd);
 }
 
-int edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
-    if (!g_orch) {
-        if (tx_buf) net_buf_unref(tx_buf);
-        return -1;
-    }
-
-    edge_req_t *req = req_raw_io_create(tx_buf, cb);
-    if (tx_buf) net_buf_unref(tx_buf);  // req_raw_io_create internally refs it
+static int _submit_raw_req(int bus_id, edge_req_t *req) {
     if (!req) return -1;
 
     cmd_msg_t *cmd = calloc(1, sizeof(cmd_msg_t));
@@ -190,5 +183,39 @@ int edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
     cmd->on_cleanup = _on_api_cmd_cleanup;
     strncpy(cmd->req_id, "RAW_IO", sizeof(cmd->req_id) - 1);
 
-    return bus_orchestrator_submit_cmd(g_orch, bus_id, cmd);
+    int rc = bus_orchestrator_submit_cmd(g_orch, bus_id, cmd);
+    if (rc != 0) {
+        /* Rejected before admission: the arbiter did not take ownership. */
+        if (req->ops && req->ops->teardown) req->ops->teardown(req);
+        free(cmd);
+    }
+    return rc;
+}
+
+int edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
+    if (!g_orch) {
+        if (tx_buf) net_buf_unref(tx_buf);
+        return -1;
+    }
+
+    edge_req_t *req = req_raw_io_create(tx_buf, cb);
+    if (tx_buf) net_buf_unref(tx_buf);  // req_raw_io_create internally refs it
+    return _submit_raw_req(bus_id, req);
+}
+
+int edge_api_raw_io_ex(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
+                       void *user_data) {
+    if (!g_orch) {
+        if (tx_buf) net_buf_unref(tx_buf);
+        if (cb) cb(-1, NULL, user_data);
+        return -1;
+    }
+
+    edge_req_t *req = req_raw_io_create_ex(tx_buf, cb, user_data);
+    if (tx_buf) net_buf_unref(tx_buf);
+    if (!req) {
+        if (cb) cb(-1, NULL, user_data);
+        return -1;
+    }
+    return _submit_raw_req(bus_id, req);
 }

@@ -21,6 +21,7 @@
 #ifndef EDGE_SNAPSHOT_CSV_H
 #define EDGE_SNAPSHOT_CSV_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <time.h>
@@ -77,6 +78,10 @@ typedef struct {
     uint32_t usage_threshold_percent;
     /** Maximum backup date directories deleted per maintain; 0 means 10. */
     uint32_t max_delete_dirs;
+    /** Optional seam: non-zero overrides the backup usage reading (0 = statvfs). */
+    uint32_t usage_percent_override;
+    /** Optional seam: force the cross-filesystem copy path even on one filesystem. */
+    bool force_copy;
 } edge_snapshot_retention_policy_t;
 
 typedef struct {

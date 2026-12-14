@@ -55,7 +55,8 @@ target_link_libraries(test_dcu_node_pipeline PRIVATE dcu_app_lib edge_bootstrap)
 add_edge_test(test_dcu_control_path test_dcu_control_path.c)
 target_include_directories(test_dcu_control_path PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
 target_link_libraries(test_dcu_control_path PRIVATE dcu_app_lib edge_bootstrap)
-target_link_options(test_dcu_control_path PRIVATE -Wl,--wrap=edge_api_raw_io)
+target_link_options(test_dcu_control_path PRIVATE -Wl,--wrap=edge_api_raw_io
+                                                    -Wl,--wrap=edge_api_raw_io_ex)
 
 
 add_edge_test(test_dcu_runtime_health test_dcu_runtime_health.c)

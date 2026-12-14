@@ -4,16 +4,28 @@
  *
  * Recovery replays the snapshot through the injected grant store; a save or
  * delete failure must fail the restore (never leave a half-applied grant set).
+ * The snapshot scratch is caller-owned: 64 KiB must never live on the stack or
+ * in a process-wide buffer.
  */
 
+#define _GNU_SOURCE
+
 #include <cmocka.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
-#include "app_upgrade_grants.h"
+#include "app_upgrade_grants_priv.h"
+
+/* Stands in for the edge_app_mgr-owned scratch (never a function stack local:
+ * check_stack_usage.py rejects automatic buffers over 512 bytes). */
+static char g_scratch[GRANT_SNAPSHOT_MAX];
 
 typedef struct {
     int save_rc;
@@ -93,12 +105,42 @@ static void test_restore_applies_matching_sidecars(void **state) {
     assert_int_equal(fake.deletes, 1);
 }
 
+static void test_restore_snapshot_uses_caller_scratch(void **state) {
+    (void)state;
+    fake_store_t fake = {0};
+    edge_authz_store_t store = {.ctx = &fake, .save_grant = fake_save, .delete_grant = fake_delete};
+
+    char path[] = "/tmp/edgeos_grants_XXXXXX";
+    int fd = mkstemp(path);
+    assert_true(fd >= 0);
+    const char body[] =
+        "{\"version\":1,\"grants\":[{\"capability\":\"tags.read\",\"found\":false}]}";
+    assert_int_equal(write(fd, body, sizeof(body) - 1), (ssize_t)(sizeof(body) - 1));
+    close(fd);
+
+    assert_int_equal(app_upgrade_grants_restore_snapshot(&store, "app", path, g_scratch,
+                                                         sizeof(g_scratch)),
+                     0);
+    assert_int_equal(fake.deletes, 1);
+    assert_int_equal(fake.saves, 0);
+
+    /* Missing scratch, undersized scratch and missing file all fail closed. */
+    assert_int_equal(app_upgrade_grants_restore_snapshot(&store, "app", path, NULL, 0), -1);
+    assert_int_equal(app_upgrade_grants_restore_snapshot(&store, "app", path, g_scratch, 2), -1);
+    unlink(path);
+    assert_int_equal(app_upgrade_grants_restore_snapshot(&store, "app", path, g_scratch,
+                                                         sizeof(g_scratch)),
+                     -1);
+    assert_int_equal(fake.deletes, 1);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_restore_rejects_missing_store),
         cmocka_unit_test(test_restore_fails_closed_when_save_fails),
         cmocka_unit_test(test_restore_fails_closed_when_delete_fails),
         cmocka_unit_test(test_restore_applies_matching_sidecars),
+        cmocka_unit_test(test_restore_snapshot_uses_caller_scratch),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

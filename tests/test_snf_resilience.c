@@ -19,6 +19,7 @@ static int g_publish_count;
 static uv_loop_t* g_loop;
 static sqlite_svc_t* g_db;
 static snf_manager_t* g_mgr;
+static snf_manager_storage_t g_mgr_storage;
 static snf_store_port_t g_store;
 static const char* g_db_path = "snf_resilience.db";
 
@@ -84,7 +85,7 @@ static void test_snf_offline_buffering(void** state) {
                             .publish_fn = mock_publish,
                             .sync_batch_size = 10,
                             .sync_interval_ms = 100};
-    g_mgr = snf_manager_create(&snf_cfg);
+    g_mgr = snf_manager_create_in(&g_mgr_storage, &snf_cfg);
     assert_non_null(g_mgr);
 
     // 1. Go Offline

@@ -42,12 +42,6 @@ void snapshot_csv_writer_close(edge_snapshot_writer_port_t *port);
 void snapshot_csv_writer_set_fail_after(edge_snapshot_writer_port_t *port,
                                         unsigned long long bytes);
 
-/** Test seam: override the backup usage percentage; 0 reads statvfs. */
-void edge_snapshot_retention_set_usage_percent(uint32_t percent);
-
-/** Test seam: force the cross-filesystem copy path even on one filesystem. */
-void edge_snapshot_retention_set_force_copy(int on);
-
 #ifdef __cplusplus
 }
 #endif

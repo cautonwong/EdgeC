@@ -17,11 +17,29 @@
  */
 
 /**
- * @brief Legacy /api/v1/apps/upload (raw wasm) gate. Defaults to closed; closed returns 410.
+ * @brief Per-server REST state: legacy upload gate, uptime base and the last
+ * raw-I/O response. One instance belongs to each rest_uds_server_t; the
+ * identity-based dispatch entry points pass NULL and get closed defaults.
  */
-void rest_server_set_legacy_upload(bool enable);
+typedef struct rest_server_state_s {
+    uint64_t process_start_ms;
+    bool legacy_upload;
+    size_t last_raw_rx_len;
+    uint8_t last_raw_rx[1024];
+    /* Completion bridge for an in-flight raw I/O request; rest_server.c owns it. */
+    void *raw_bridge;
+} rest_server_state_t;
 
 char *rest_dispatch(service_t *svc, const char *method, const char *path, const char *body);
+
+/**
+ * @brief Dispatch against an explicit per-server state.
+ *
+ * @param state Out-of-line state owned by the calling server; NULL means the
+ *              closed defaults above.
+ */
+char *rest_dispatch_with_state(service_t *svc, rest_server_state_t *state, const char *method,
+                               const char *path, const char *body, int *status);
 
 /**
  * @brief Dispatch with the HTTP status the handler wants to return.

@@ -158,8 +158,7 @@ static void pump(uv_loop_t* loop, int iterations) {
     }
 }
 
-/* 每个用例独立的存储：snf_manager_create() 用的是全局 static 存储，
- * 用例之间会互相踩，所以这里一律用 create_in。 */
+/* 每个用例独立的存储：SnF 没有进程级默认存储，用例之间不会互相踩。 */
 static snf_manager_storage_t g_storage;
 static snf_store_port_t g_store;
 

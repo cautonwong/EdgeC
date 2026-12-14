@@ -39,6 +39,15 @@ static const char *test_device_key_path(void *ctx) {
 
 #define TEST_APPS_DIR "edgeos_test_apps"
 
+/* Per-server state for the legacy upload gate: production enables it per
+ * rest_uds_server_t, never process-wide. */
+static rest_server_state_t g_legacy_state;
+
+static char *dispatch_legacy(service_t *svc, const char *method, const char *path,
+                             const char *body) {
+    return rest_dispatch_with_state(svc, &g_legacy_state, method, path, body, NULL);
+}
+
 static const char *valid_manifest =
     "{\"abi\":1,\"id\":\"voltage-guard\",\"version\":\"1.0.0\",\"language\":\"c\","
     "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
@@ -187,11 +196,11 @@ static void test_rest_apps_api_endpoints(void **state) {
     free(resp);
 
     // Enabled explicitly for migration, the manifest-backed upload path still works.
-    rest_server_set_legacy_upload(true);
+    g_legacy_state.legacy_upload = true;
     unlink(TEST_APPS_DIR "/voltage-guard/app.wasm");
     char *body = _upload_body("voltage-guard", valid_manifest, "0061736d01000000", NULL);
     assert_non_null(body);
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -200,12 +209,12 @@ static void test_rest_apps_api_endpoints(void **state) {
     assert_int_equal(access(TEST_APPS_DIR "/voltage-guard/app.wasm", F_OK), 0);
 
     // 1b. Invalid field types and odd-length hex must be rejected, not crash.
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload",
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload",
                          "{\"name\":\"bad\",\"payload_hex\":123}");
     assert_non_null(resp);
     assert_non_null(strstr(resp, "invalid_payload"));
     free(resp);
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload",
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload",
                          "{\"name\":\"bad\",\"payload_hex\":\"abc\"}");
     assert_non_null(resp);
     assert_non_null(strstr(resp, "invalid_payload"));
@@ -709,7 +718,7 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     rest_control_port_t control;
     iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
-    rest_server_set_legacy_upload(true);
+    g_legacy_state.legacy_upload = true;
 
     const unsigned char bytes_a[] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00,
                                      0x00, 0x00, 0x00, 0x01, 'A'};
@@ -721,7 +730,7 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     assert_non_null(manifest_v1);
     char *body = _upload_body("swap-app", manifest_v1, "0061736d01000000000141", "install-key-1");
     assert_non_null(body);
-    char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
+    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -793,7 +802,7 @@ static void test_rest_apps_upgrade_swap_rollback(void **state) {
     free(resp);
 
     body = _upload_body("swap-app", manifest_v1, "0061736d0100000041", "install-fail-1");
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "install_failed"));
@@ -1007,12 +1016,12 @@ static void test_rest_apps_uninstall_purge(void **state) {
     rest_control_port_t control;
     iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
-    rest_server_set_legacy_upload(true);
+    g_legacy_state.legacy_upload = true;
 
     char *manifest = _manifest_for("purge-app", "1.0.0");
     char *body = _upload_body("purge-app", manifest, "0061736d01000000000141", "purge-install");
     assert_non_null(body);
-    char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
+    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -1084,7 +1093,7 @@ static void test_rest_apps_uninstall_purge(void **state) {
     unlink(export_path);
     body = _upload_body("purge-app", manifest, "0061736d01000000000141", "export-install");
     assert_non_null(body);
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -1132,12 +1141,12 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     rest_control_port_t control;
     iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
     service_set_control_port(svc, &control);
-    rest_server_set_legacy_upload(true);
+    g_legacy_state.legacy_upload = true;
 
     char *manifest = _manifest_for("clock-app", "1.0.0");
     char *body = _upload_body("clock-app", manifest, "0061736d01000000000141", "clock-key-1");
     assert_non_null(body);
-    char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
+    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"error\""));
@@ -1151,7 +1160,7 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     _trust_clock(db);
     body = _upload_body("clock-app", manifest, "0061736d01000000000141", "clock-key-2");
     assert_non_null(body);
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -1167,7 +1176,7 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     body = _upload_body("storage-app", storage_manifest, "0061736d01000000000141",
                         "clock-key-3");
     assert_non_null(body);
-    resp = rest_dispatch(svc, "POST", "/api/v1/apps/upload", body);
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
     free(body);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "\"status\":\"ok\""));
@@ -1190,6 +1199,60 @@ static char *inventory_probe_points(void *ctx, const char *handles_csv) {
     (void)handles_csv;
     g_last_points_ctx = ctx;
     return strdup("{\"items\":[]}");
+}
+
+static void test_rest_server_state_isolation(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    uv_update_time(loop);
+    uint64_t now = uv_now(loop);
+
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+
+    rest_server_state_t a;
+    rest_server_state_t b;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    a.legacy_upload = true;
+    a.process_start_ms = now > 5000 ? now - 5000 : (uint64_t)1;
+    a.last_raw_rx[0] = 0xAB;
+    a.last_raw_rx[1] = 0xCD;
+    a.last_raw_rx_len = 2;
+
+    int status = 0;
+    char *resp = rest_dispatch_with_state(svc, &a, "POST", "/api/v1/apps/upload", "{}", &status);
+    assert_non_null(resp);
+    assert_null(strstr(resp, "legacy_upload_disabled"));
+    free(resp);
+
+    resp = rest_dispatch_with_state(svc, &b, "POST", "/api/v1/apps/upload", "{}", &status);
+    assert_non_null(resp);
+    assert_int_equal(status, 410);
+    assert_non_null(strstr(resp, "legacy_upload_disabled"));
+    free(resp);
+
+    resp = rest_dispatch_with_state(svc, &a, "GET", "/api/v1/io/raw/latest", "", &status);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"payload\":\"ABCD\""));
+    free(resp);
+    resp = rest_dispatch_with_state(svc, &b, "GET", "/api/v1/io/raw/latest", "", &status);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"payload\":\"\""));
+    free(resp);
+
+    resp = rest_dispatch_with_state(svc, &a, "GET", "/api/v1/system/info", "", &status);
+    assert_non_null(resp);
+    assert_null(strstr(resp, "\"uptime\":0"));
+    free(resp);
+    resp = rest_dispatch_with_state(svc, &b, "GET", "/api/v1/system/info", "", &status);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"uptime\":0"));
+    free(resp);
+
+    service_delete(svc);
+    free(hub);
 }
 
 static void test_inventory_ctx_precedence(void **state) {
@@ -1256,6 +1319,7 @@ int main(void) {
         cmocka_unit_test(test_rest_apps_package_key_file),
         cmocka_unit_test_setup_teardown(test_rest_apps_contributed_points, setup, teardown),
         cmocka_unit_test_setup_teardown(test_inventory_ctx_precedence, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_rest_server_state_isolation, setup, teardown),
     };
     int rc = cmocka_run_group_tests(tests, NULL, NULL);
     unlink(key_path);

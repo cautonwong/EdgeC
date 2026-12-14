@@ -43,14 +43,26 @@ static inline edgec_tier_t _edgec_get_compiled_tier(void) {
 }
 
 /**
- * @brief Initialize the Licensing Engine during boot sequence
+ * @brief Caller-owned license state (one instance per booting process).
  */
-int license_engine_init(const char *license_key);
+typedef struct {
+    bool active;
+    edgec_tier_t tier;
+} edge_license_state_t;
 
 /**
- * @brief Verify if a specific feature is allowed by the current license
+ * @brief Initialize the Licensing Engine during boot sequence
+ *
+ * @param state Caller-owned state filled by this call
+ * @param license_key NULL or "" selects the explicit unlicensed BASIC tier
  */
-bool license_engine_check_feature(const char *feature_name);
+int license_engine_init_in(edge_license_state_t *state, const char *license_key);
+
+/**
+ * @brief Verify if a specific feature is allowed by the given license state
+ */
+bool license_engine_check_feature_in(const edge_license_state_t *state,
+                                     const char *feature_name);
 
 /**
  * @brief Check if the current binary tier supports WASM

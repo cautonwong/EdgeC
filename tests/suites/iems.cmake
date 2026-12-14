@@ -464,6 +464,7 @@ add_edge_test(test_iems_control_loop test_iems_control_loop.c)
 add_edge_test(test_iems_shadow_gate test_iems_shadow_gate.c)
 # REST 下行入口注入缝：被拒请求不得进入 edge_api 的 raw IO / write_tag。
 target_link_options(test_iems_shadow_gate PRIVATE -Wl,--wrap=edge_api_raw_io
+                                                    -Wl,--wrap=edge_api_raw_io_ex
                                                     -Wl,--wrap=edge_api_write_tag)
 
 # P4-03c1 B5 回归：无 IO 总线必须恰好一次完成，池不泄漏

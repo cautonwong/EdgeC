@@ -468,7 +468,7 @@ static void north_thread_entry(void* arg) {
                                 .user_data = mgr,
                                 .sync_batch_size = SNF_MAX_BATCH,
                                 .sync_interval_ms = 5000};
-        mgr->snf = snf_manager_create(&snf_cfg);
+        mgr->snf = snf_manager_create_in(&p->snf_storage, &snf_cfg);
     }
 
     /* 所有 async handle 都初始化完才发布 ready。start 后立刻 stop 时，

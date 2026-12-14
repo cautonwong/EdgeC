@@ -15,36 +15,33 @@
 #include "rest_internal.h"
 
 /* uv_now() 是 CLOCK_MONOTONIC,Linux 上等于机器开机时长。进程运行时长必须
- * 以 REST 服务启动时刻为基准;否则换机器/重启产品都看不出区别。 */
-extern uint64_t g_rest_process_start_ms;
-
-void rest_system_mark_start(uv_loop_t *loop) {
-    if (loop && g_rest_process_start_ms == 0) g_rest_process_start_ms = uv_now(loop);
+ * 以该 REST 服务启动时刻为基准;否则换机器/重启产品都看不出区别。 */
+void rest_system_mark_start(rest_server_state_t *state, uv_loop_t *loop) {
+    if (state && loop && state->process_start_ms == 0) state->process_start_ms = uv_now(loop);
 }
 
-static double _rest_uptime_sec(service_t *svc) {
+static double _rest_uptime_sec(service_t *svc, const rest_server_state_t *state) {
     uv_loop_t *loop = service_get_loop(svc);
-    if (!loop || g_rest_process_start_ms == 0) return 0.0;
+    if (!loop || !state || state->process_start_ms == 0) return 0.0;
     uint64_t now = uv_now(loop);
-    return now > g_rest_process_start_ms ? (double)(now - g_rest_process_start_ms) / 1000.0
-                                         : 0.0;
+    return now > state->process_start_ms ? (double)(now - state->process_start_ms) / 1000.0 : 0.0;
 }
 
-char *rest_system_info(service_t *svc, const char *product) {
+char *rest_system_info(service_t *svc, const char *product, const rest_server_state_t *state) {
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "product_id", product ? product : "edgec");
     cJSON_AddStringToObject(root, "display_name", product ? product : "EdgeC");
     cJSON_AddStringToObject(root, "version", edge_get_version()->version_str);
-    cJSON_AddNumberToObject(root, "uptime", _rest_uptime_sec(svc));
+    cJSON_AddNumberToObject(root, "uptime", _rest_uptime_sec(svc, state));
     char *out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return out;
 }
 
-char *rest_system_health(service_t *svc) {
+char *rest_system_health(service_t *svc, const rest_server_state_t *state) {
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "status", "ok");
-    cJSON_AddNumberToObject(root, "uptime", _rest_uptime_sec(svc));
+    cJSON_AddNumberToObject(root, "uptime", _rest_uptime_sec(svc, state));
     cJSON_AddStringToObject(root, "version", edge_get_version()->version_str);
 
     datahub_t *hub = service_get_datahub(svc);
@@ -63,12 +60,12 @@ char *rest_system_health(service_t *svc) {
     return out;
 }
 
-char *rest_system_stats(service_t *svc) {
+char *rest_system_stats(service_t *svc, const rest_server_state_t *state) {
     cJSON *root = cJSON_CreateObject();
 
     // 注入无法伪造的生命证明：高精度 Uptime
 
-    double uptime = _rest_uptime_sec(svc);
+    double uptime = _rest_uptime_sec(svc, state);
 
     cJSON_AddNumberToObject(root, "uptime_sec_proof", uptime);
 

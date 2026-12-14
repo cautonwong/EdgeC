@@ -7,9 +7,11 @@ Two structural rules for POLISH-ARCH Phase A:
      targets/common/process_state.c.
   2. targets/ may not add new private-header backdoors into
      components/*/src or infra/*/src; the ratchet baseline pins the existing
-     six and forbids growth. An entry that no targets/ file includes any more
-     is stale and must be deleted (a pinned header that stopped being a
-     backdoor must not stay in the ledger).
+     four component entries and forbids growth. infra/ is a zero-backdoor
+     layer: any targets/ include of an infra/*/src header and any infra/
+     entry in the baseline is rejected unconditionally. An entry that no
+     targets/ file includes any more is stale and must be deleted (a pinned
+     header that stopped being a backdoor must not stay in the ledger).
 
 With --build, nm -u over the six foundation archives also rejects any
 undefined g_* / s_* symbol.
@@ -64,9 +66,20 @@ def check_sources(root):
         rel = os.path.relpath(path, root)
         for match in PRIVATE_INCLUDE.finditer(text):
             used.add(match.group(1))
-            if match.group(1) not in baseline:
+            if match.group(1).startswith("infra/"):
+                # infra/ must stay free of composition-root backdoors: no
+                # baseline entry may ever pin one.
+                problems.append(f"{rel}: infra/ private-header backdoor "
+                                f"'{match.group(1)}' is forbidden unconditionally")
+            elif match.group(1) not in baseline:
                 problems.append(f"{rel}: new private-header backdoor '{match.group(1)}'")
+    for entry in sorted(baseline):
+        if entry.startswith("infra/"):
+            problems.append(f"{BASELINE}: infra/ entry '{entry}' is forbidden "
+                            "(infra/ must stay zero-backdoor)")
     for stale in sorted(baseline - used):
+        if stale.startswith("infra/"):
+            continue  # already reported as a forbidden infra/ entry
         problems.append(f"{BASELINE}: stale baseline entry '{stale}' "
                         "(no targets/ include; delete it)")
     return problems
@@ -127,6 +140,24 @@ def selftest():
             handle.write('#include "components/edge_core/src/stale.h"\n')
         if check_sources(tmp):
             print(f"❌ {PREFIX} selftest: pinned include rejected: {check_sources(tmp)}")
+            return 1
+
+        # infra/ is zero-backdoor: a pinned infra include is still rejected.
+        infra_include = '#include "infra/crypto/src/private.h"\n'
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(infra_include)
+        with open(os.path.join(tmp, BASELINE), "w", encoding="utf-8") as handle:
+            handle.write("infra/crypto/src/private.h\n")
+        infra = check_sources(tmp)
+        if not any("infra/ private-header backdoor" in problem for problem in infra):
+            print(f"❌ {PREFIX} selftest: pinned infra include accepted: {infra}")
+            return 1
+        # ... and an infra/ baseline entry is rejected on its own.
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("int target(void) { return 0; }\n")
+        infra_baseline = check_sources(tmp)
+        if not any("infra/ entry" in problem for problem in infra_baseline):
+            print(f"❌ {PREFIX} selftest: infra baseline entry accepted: {infra_baseline}")
             return 1
     print(f"✅ {PREFIX} selftest passed.")
     return 0

@@ -189,8 +189,10 @@ static void test_dpi_engine_caller_allocated_storage(void **state) {
     (void)state;
     edge_guard_dpi_storage_t storage;
     memset(&storage, 0xEE, sizeof(storage));
-    int rc = dpi_engine_init_in(&storage);
-    assert_int_equal(rc, 0);
+    dpi_engine_t *engine = dpi_engine_create_in(&storage);
+    assert_non_null(engine);
+    assert_ptr_equal(engine, (void *)storage.raw);
+    dpi_engine_destroy(engine);
 }
 
 static void test_bus_orchestrator_caller_allocated_storage(void **state) {
