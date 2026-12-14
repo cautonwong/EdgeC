@@ -11,29 +11,9 @@
 #include "edge_thread_port.h"
 #include "stream_engine_priv.h"
 
-// --- Stage Factory Declarations ---
-extern pipeline_stage_t *stage_filter_create(uint32_t tag_id);
-extern pipeline_stage_t *stage_filter_range_create(double min, double max);
-extern pipeline_stage_t *stage_transform_create(double alpha, double beta);
-extern pipeline_stage_t *stage_ema_create(double alpha);
-extern pipeline_stage_t *stage_clamp_create(double min, double max);
-extern pipeline_stage_t *stage_peak_shaving_create(double threshold_w, uint32_t ctrl_tag);
-extern pipeline_stage_t *stage_accumulate_create(void);
-extern pipeline_stage_t *stage_periodic_freeze_create(int kind);
-extern pipeline_stage_t *stage_time_guard_create(void);
-extern pipeline_stage_t *stage_sqlite_sink_create(const stream_sqlite_port_t *db,
-                                                   const char *table);
-extern pipeline_stage_t *stage_js_rule_create(js_engine_t *engine, const char *script_path,
-                                              bool is_async);
-extern pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits);
-extern pipeline_stage_t *stage_reflex_logic_create(stream_control_ops_t control_ops, uint32_t bus_id,
-                                                   const char *proto, uint32_t target_tag,
-                                                   double threshold, bool greater_than,
-                                                   double action_val);
-extern pipeline_stage_t *stage_moving_average_create(uint32_t window_size);
-extern pipeline_stage_t *stage_rbe_create(double threshold_pct);
-extern pipeline_stage_t *stage_energy_integrator_create(uint32_t state_tag_id);
-extern pipeline_stage_t *stage_dsp_rms_create(uint32_t output_tag_id);
+// --- Stage factory declarations live in stream_engine.h ---
+
+
 
 // --- 内部时间源默认实现 ---
 static uint64_t _default_get_monotonic_ms(void) {
@@ -151,34 +131,35 @@ static void _safe_close(uv_handle_t *handle, void *arg) {
     }
 }
 
-/* Legacy stage-factory arena. Factories have no engine handle, so their
- * assembly nodes come from this shared zero-alloc arena (as before); nodes
- * live for the process and are never freed. A node is free while its process
- * callback is still NULL, so allocation needs no global counter. Engine-owned
- * pipelines use the per-engine arena below. */
-static pipeline_stage_t s_factory_stage_pool[MAX_STREAM_STAGES];
-
-pipeline_stage_t *stream_stage_alloc_node(void) {
-    pipeline_stage_t *s = &s_factory_stage_pool[0];
-    for (uint32_t i = 0; i < MAX_STREAM_STAGES; i++) {
-        if (s_factory_stage_pool[i].process == NULL) {
-            s = &s_factory_stage_pool[i];
-            break;
-        }
+/* Zero-alloc arena owned by one engine: two engines never share a slot.
+ * Occupancy is tracked per slot, so consecutive allocations cannot collide
+ * and an allocation never overwrites a live stage; the arena fails closed
+ * (NULL) when all slots are genuinely in use. */
+static pipeline_stage_t *_engine_stage_alloc(stream_engine_t *engine) {
+    if (!engine) return NULL;
+    for (uint32_t n = 0; n < MAX_STREAM_STAGES; n++) {
+        uint32_t idx = (engine->stage_pool_idx + n) % MAX_STREAM_STAGES;
+        uint64_t bit = 1ULL << (idx % 64);
+        if (engine->stage_pool_used[idx / 64] & bit) continue;
+        engine->stage_pool_used[idx / 64] |= bit;
+        engine->stage_pool_idx = (idx + 1) % MAX_STREAM_STAGES;
+        pipeline_stage_t *s = &engine->stage_pool[idx];
+        memset(s, 0, sizeof(*s));
+        s->node_pooled = true;
+        return s;
     }
-    memset(s, 0, sizeof(*s));
-    s->node_pooled = true;
-    return s;
+    return NULL;
 }
 
-/* Zero-alloc arena owned by one engine: two engines never share a slot. */
-static pipeline_stage_t *_engine_stage_alloc(stream_engine_t *engine) {
-    if (!engine) return stream_stage_alloc_node();
-    uint32_t idx = (engine->stage_pool_idx++) % MAX_STREAM_STAGES;
-    pipeline_stage_t *s = &engine->stage_pool[idx];
-    memset(s, 0, sizeof(*s));
-    s->node_pooled = true;
-    return s;
+static void _engine_stage_release(stream_engine_t *engine, pipeline_stage_t *s) {
+    if (!engine || !s || !s->node_pooled) return;
+    ptrdiff_t idx = s - engine->stage_pool;
+    if (idx < 0 || idx >= MAX_STREAM_STAGES) return;
+    engine->stage_pool_used[idx / 64] &= ~(1ULL << (idx % 64));
+}
+
+pipeline_stage_t *stream_stage_alloc_node(stream_engine_t *engine) {
+    return _engine_stage_alloc(engine);
 }
 
 static void _stream_engine_thread_entry(void *arg) {
@@ -337,7 +318,8 @@ int stream_engine_clear_pipeline_stages(stream_engine_t *engine, const char *pip
         if (s->cleanup_state) s->cleanup_state(s->priv_state);
         if (s->cleanup_cfg) s->cleanup_cfg(s->priv_cfg);
         s->health = 99;
-        s->process = NULL; /* release a pooled arena slot for reuse */
+        _engine_stage_release(engine, s);
+        s->process = NULL; /* release the arena slot for reuse */
         if (!s->node_pooled) free(s);
         s = next_s;
     }
@@ -373,7 +355,8 @@ int stream_engine_replace_pipeline_stage(stream_engine_t *engine,
         if (s->cleanup_state) s->cleanup_state(s->priv_state);
         if (s->cleanup_cfg) s->cleanup_cfg(s->priv_cfg);
         s->health = 99;
-        s->process = NULL; /* release a pooled arena slot for reuse */
+        _engine_stage_release(engine, s);
+        s->process = NULL; /* release the arena slot for reuse */
         if (!s->node_pooled) free(s);
         s = next_s;
     }
@@ -469,7 +452,8 @@ void stream_engine_destroy(stream_engine_t *engine) {
             if (s->cleanup_state) s->cleanup_state(s->priv_state);
             if (s->cleanup_cfg) s->cleanup_cfg(s->priv_cfg);
             s->health = 99;
-            s->process = NULL; /* release a pooled arena slot for reuse */
+            _engine_stage_release(engine, s);
+            s->process = NULL; /* release the arena slot for reuse */
             /* Pooled nodes are static; heap factory stages are owned here. */
             if (!s->node_pooled) free(s);
             s = next_s;

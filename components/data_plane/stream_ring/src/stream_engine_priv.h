@@ -9,7 +9,7 @@
 #define MAX_PENDING_QUEUE 16
 #define MAX_EXTRA_TRIGGERS_PER_PIPE 16
 #define MAX_PIPELINES_PER_ENGINE 32
-#define MAX_STREAM_STAGES 512
+#define MAX_STREAM_STAGES STREAM_ENGINE_MAX_STAGES
 #define MAX_CUSTOM_STAGE_FACTORIES 32
 #define TIME_JUMP_THRESHOLD_MS 5000
 
@@ -70,6 +70,7 @@ struct stream_engine_s {
 
     /* Caller-allocated zero-alloc stage arena, owned by this engine. */
     uint32_t stage_pool_idx;
+    uint64_t stage_pool_used[(MAX_STREAM_STAGES + 63) / 64];
     pipeline_stage_t stage_pool[MAX_STREAM_STAGES];
 
     custom_stage_factory_t custom_stage_factories[MAX_CUSTOM_STAGE_FACTORIES];

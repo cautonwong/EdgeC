@@ -21,9 +21,15 @@ typedef struct {
     void *map;
 } dma_state_t;
 
+_Static_assert(sizeof(dma_state_t) <= sizeof(((pipeline_stage_t *)0)->storage_state),
+               "dma_state_t exceeds the stage inline storage");
+
 static void dma_state_cleanup(void *p) {
     dma_state_t *st = (dma_state_t *)p;
-    if (st && st->map) munmap(st->map, 4096);
+    if (!st) return;
+    if (st->map) munmap(st->map, 4096);
+    st->map = NULL;
+    st->fd = -1;
 }
 
 

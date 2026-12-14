@@ -107,11 +107,16 @@ struct pipeline_stage_s {
 
 /**
  * @brief 线程安全/循环重用的 Stage 节点静态分配器 (Zero-Alloc)
+ *
+ * 从调用方引擎的 stage arena 分配；无空闲槽时返回 NULL（调用方必须
+ * 检查），绝不覆盖仍在使用的槽。
  */
-pipeline_stage_t *stream_stage_alloc_node(void);
-
 typedef struct stream_engine_s stream_engine_t;
+pipeline_stage_t *stream_stage_alloc_node(stream_engine_t *engine);
+
 typedef struct pipeline_s pipeline_t;
+
+#define STREAM_ENGINE_MAX_STAGES 512
 
 typedef struct {
     alignas(max_align_t) uint8_t raw[1400832];
@@ -261,25 +266,29 @@ stage_health_t pipeline_stage_get_health(pipeline_stage_t *stage);
 stream_engine_t *pipeline_stage_get_engine(const pipeline_stage_t *stage);
 
 // --- Standard Stage Factories ---
-pipeline_stage_t *stage_filter_create(uint32_t tag_id);
-pipeline_stage_t *stage_filter_range_create(double min, double max);
-pipeline_stage_t *stage_transform_create(double alpha, double beta);
-pipeline_stage_t *stage_ema_create(double alpha);
-pipeline_stage_t *stage_clamp_create(double min, double max);
-pipeline_stage_t *stage_peak_shaving_create(double threshold_w, uint32_t ctrl_tag);
-pipeline_stage_t *stage_accumulate_create(void);
-pipeline_stage_t *stage_periodic_freeze_create(int kind);
-pipeline_stage_t *stage_time_guard_create(void);
-pipeline_stage_t *stage_sqlite_sink_create(const stream_sqlite_port_t *db, const char *table);
-pipeline_stage_t *stage_js_rule_create(js_engine_t *engine, const char *script_path, bool is_async);
+pipeline_stage_t *stage_filter_create(stream_engine_t *engine, uint32_t tag_id);
+pipeline_stage_t *stage_filter_range_create(stream_engine_t *engine, double min, double max);
+pipeline_stage_t *stage_transform_create(stream_engine_t *engine, double alpha, double beta);
+pipeline_stage_t *stage_ema_create(stream_engine_t *engine, double alpha);
+pipeline_stage_t *stage_clamp_create(stream_engine_t *engine, double min, double max);
+pipeline_stage_t *stage_peak_shaving_create(stream_engine_t *engine, double threshold_w,
+                                            uint32_t ctrl_tag);
+pipeline_stage_t *stage_accumulate_create(stream_engine_t *engine);
+pipeline_stage_t *stage_periodic_freeze_create(stream_engine_t *engine, int kind);
+pipeline_stage_t *stage_time_guard_create(stream_engine_t *engine);
+pipeline_stage_t *stage_sqlite_sink_create(stream_engine_t *stream_engine,
+                                           const stream_sqlite_port_t *db, const char *table);
+pipeline_stage_t *stage_js_rule_create(stream_engine_t *stream_engine, js_engine_t *engine,
+                                       const char *script_path, bool is_async);
 pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits);
-pipeline_stage_t *stage_reflex_logic_create(stream_control_ops_t control_ops, uint32_t bus_id,
+pipeline_stage_t *stage_reflex_logic_create(stream_engine_t *engine,
+                                            stream_control_ops_t control_ops, uint32_t bus_id,
                                             const char *proto, uint32_t target_tag,
                                             double threshold, bool greater_than, double action_val);
 
 // --- Sprint 3: 工业级算法库扩展 ---
-pipeline_stage_t *stage_moving_average_create(uint32_t window_size);
-pipeline_stage_t *stage_rbe_create(double threshold_pct);
+pipeline_stage_t *stage_moving_average_create(stream_engine_t *engine, uint32_t window_size);
+pipeline_stage_t *stage_rbe_create(stream_engine_t *engine, double threshold_pct);
 
 // --- Stage factories (declared so definitions and callers share one signature) ---
 void stream_engine_register_sim_pipeline(stream_engine_t *engine, const stream_bus_port_t *bus, uint32_t trigger_tag, uint32_t target_tag);
@@ -291,14 +300,15 @@ pipeline_stage_t *stage_advanced_pid_create(double kp, double ki, double kd, dou
 pipeline_stage_t *stage_ahrs_quaternion_create(uint32_t gyro_tag, uint32_t output_tag);
 pipeline_stage_t *stage_ahrs_quaternion_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx);
 pipeline_stage_t *stage_anomaly_baseline_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx);
-pipeline_stage_t *stage_compactor_create(uint32_t target_tag, uint32_t max_elements, uint32_t output_tag);
+pipeline_stage_t *stage_compactor_create(stream_engine_t *engine, uint32_t target_tag,
+                                         uint32_t max_elements, uint32_t output_tag);
 pipeline_stage_t *stage_compactor_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx);
 pipeline_stage_t *stage_dsp_rms_create(uint32_t output_tag_id);
 pipeline_stage_t *stage_dsp_rms_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_ekf_soc_create(uint32_t current_tag, uint32_t voltage_tag, uint32_t soc_out_tag);
 pipeline_stage_t *stage_ekf_soc_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_foc_core_create(uint32_t output_tag, double v_dc, double dt, double kp_i, double ki_i);
-pipeline_stage_t *stage_iir_filter_create(uint32_t order, const double *b, const double *a);
+pipeline_stage_t *stage_iir_filter_create(stream_engine_t *engine, uint32_t order, const double *b, const double *a);
 pipeline_stage_t *stage_kinematics_create(uint32_t output_tag, double l1, double l2);
 pipeline_stage_t *stage_kinematics_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_radar_tracker_create(uint32_t output_tag);
@@ -311,11 +321,12 @@ pipeline_stage_t *stage_rul_prediction_create(uint32_t rul_tag);
 pipeline_stage_t *stage_rul_prediction_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx);
 pipeline_stage_t *stage_sensor_fusion_create(uint32_t imu_tag, uint32_t gps_tag, uint32_t out_tag);
 pipeline_stage_t *stage_sensor_fusion_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
-pipeline_stage_t *stage_transfer_fn_create(const edge_stage_def_t *def);
+pipeline_stage_t *stage_transfer_fn_create(stream_engine_t *engine, const edge_stage_def_t *def);
 pipeline_stage_t *stage_vibration_features_create(size_t window_size, uint32_t rms_tag, uint32_t kurt_tag, uint32_t skew_tag);
 pipeline_stage_t *stage_vpp_logger_create(const char *secret, bool production);
 pipeline_stage_t *stage_vpp_logger_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx);
-pipeline_stage_t *stage_wavelet_anomaly_create(uint32_t alarm_tag, double threshold, size_t size, uint32_t level);
+pipeline_stage_t *stage_wavelet_anomaly_create(stream_engine_t *engine, uint32_t alarm_tag,
+                                               double threshold, size_t size, uint32_t level);
 
 pipeline_stage_t *stage_aggregator_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
 pipeline_stage_t *stage_linear_system_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);

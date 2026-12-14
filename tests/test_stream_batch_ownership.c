@@ -16,8 +16,8 @@ static stream_engine_storage_t g_se_storage;
 
 static local_batch_t s_test_batch;
 
-pipeline_stage_t *stage_compactor_create(uint32_t target_tag, uint32_t max_elements,
-                                         uint32_t output_tag);
+pipeline_stage_t *stage_compactor_create(stream_engine_t *engine, uint32_t target_tag,
+                                         uint32_t max_elements, uint32_t output_tag);
 
 typedef struct {
     int batches;
@@ -68,7 +68,7 @@ static void test_compactor_reuses_batch_buffer(void** state) {
     stream_engine_start(engine);
 
     pipeline_t *producer = stream_engine_add_pipeline(engine, "compactor", 1001);
-    pipeline_stage_t *compactor = stage_compactor_create(1001, 4, 5001);
+    pipeline_stage_t *compactor = stage_compactor_create(engine, 1001, 4, 5001);
     assert_non_null(compactor);
     assert_non_null(pipeline_add_stage_node(producer, compactor));
 

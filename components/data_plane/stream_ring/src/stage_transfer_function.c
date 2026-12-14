@@ -27,8 +27,9 @@ static stage_ret_t _transfer_fn_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
  * 参数映射: f1=fs, f2=s_num_b0, f3=s_num_b1, u1=s_den_a0 (a1固定为1.0)
  * 或通过更复杂的配置注入。
  */
-pipeline_stage_t *stage_transfer_fn_create(const edge_stage_def_t *def) {
-    pipeline_stage_t *s = stream_stage_alloc_node();
+pipeline_stage_t *stage_transfer_fn_create(stream_engine_t *engine, const edge_stage_def_t *def) {
+    pipeline_stage_t *s = stream_stage_alloc_node(engine);
+    if (!s) return NULL;
     transfer_fn_ctx_t *ctx = (transfer_fn_ctx_t *)s->storage_state;
     memset(ctx, 0, sizeof(*ctx));
 

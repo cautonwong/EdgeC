@@ -35,7 +35,8 @@ static pipeline_stage_t *scale_factory(const char *name, void *config_json,
     (void)ctx;
     cJSON *config = (cJSON *)config_json;
     cJSON *factor_item = config ? cJSON_GetObjectItem(config, "factor") : NULL;
-    pipeline_stage_t *stage = stream_stage_alloc_node();
+    pipeline_stage_t *stage = stream_stage_alloc_node(ctx ? ctx->engine : NULL);
+    if (!stage) return NULL;
     double *factor = (double *)stage->storage_state;
     *factor = factor_item ? factor_item->valuedouble : 1.0;
     snprintf(stage->name, sizeof(stage->name), "%s", name ? name : "test_scale");
@@ -57,7 +58,8 @@ static pipeline_stage_t *capture_factory(const char *name, void *config_json,
                                          pipeline_loader_ctx_t *ctx) {
     (void)config_json;
     (void)ctx;
-    pipeline_stage_t *stage = stream_stage_alloc_node();
+    pipeline_stage_t *stage = stream_stage_alloc_node(ctx ? ctx->engine : NULL);
+    if (!stage) return NULL;
     snprintf(stage->name, sizeof(stage->name), "%s", name ? name : "test_capture");
     stage->process = capture_proc;
     return stage;
@@ -72,7 +74,8 @@ static pipeline_stage_t *iso_factory(const char *name, void *config_json,
                                      pipeline_loader_ctx_t *ctx, double *factor) {
     (void)config_json;
     (void)ctx;
-    pipeline_stage_t *stage = stream_stage_alloc_node();
+    pipeline_stage_t *stage = stream_stage_alloc_node(ctx ? ctx->engine : NULL);
+    if (!stage) return NULL;
     snprintf(stage->name, sizeof(stage->name), "%s", name ? name : "iso_scale");
     stage->process = scale_proc;
     stage->priv_state = factor;

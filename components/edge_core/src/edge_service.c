@@ -176,6 +176,16 @@ void service_add_ipc_bridge(service_t *svc, const char *uds_path) {
     svc->datahub_port.subscribe(svc->datahub_port.ctx, _ipc_forward_cb, svc);
 }
 
+size_t service_forward_drain(service_t *svc) {
+    if (!svc || !svc->datahub_port.read_ring) return 0;
+    pipe_msg_t msg;
+    size_t drained = 0;
+    while (svc->datahub_port.read_ring(svc->datahub_port.ctx, &svc->ipc_forward_seq, &msg) == 0) {
+        drained++;
+    }
+    return drained;
+}
+
 // --- Utils ---
 
 static void _on_tunnel_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {

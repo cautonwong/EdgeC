@@ -4300,6 +4300,12 @@
     },
     {
       "kind": "include-ambiguous",
+      "file": "tests/test_stream_stage_arena.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
       "file": "tests/test_stream_yaml_assembly.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."

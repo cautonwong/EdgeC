@@ -7,23 +7,6 @@
 #include "edge_battery_types.h"
 #include "stream_engine_priv.h"
 
-extern pipeline_stage_t *stage_filter_create(uint32_t tag_id);
-extern pipeline_stage_t *stage_accumulate_create(void);
-extern pipeline_stage_t *stage_sqlite_sink_create(const stream_sqlite_port_t *db,
-                                                  const char *table);
-extern pipeline_stage_t *stage_transform_create(double alpha, double beta);
-extern pipeline_stage_t *stage_ema_create(double alpha);
-extern pipeline_stage_t *stage_clamp_create(double min, double max);
-extern pipeline_stage_t *stage_peak_shaving_create(double threshold_w, uint32_t ctrl_tag);
-extern pipeline_stage_t *stage_filter_range_create(double min, double max);
-extern pipeline_stage_t *stage_periodic_freeze_create(int kind);
-extern pipeline_stage_t *stage_time_guard_create(void);
-extern pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits);
-extern pipeline_stage_t *stage_reflex_logic_create(stream_control_ops_t control_ops,
-                                                   uint32_t bus_id, const char *proto,
-                                                   uint32_t target_tag, double threshold,
-                                                   bool greater_than, double action_val);
-
 // 辅助：JSON 优先，缺失时走消费者注入的全局配置端口。
 static double get_cfg_double(cJSON *json, const char *key, pipeline_loader_ctx_t *ctx,
                              const char *port_key, double def_val) {
@@ -74,19 +57,19 @@ static pipeline_stage_t *build_dsp_rms(cJSON *config, pipeline_loader_ctx_t *ctx
 static pipeline_stage_t *build_filter(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)ctx;
     cJSON *item = cJSON_GetObjectItem(config, "tag_id");
-    return stage_filter_create(item ? (uint32_t)item->valuedouble : 0);
+    return stage_filter_create(ctx ? ctx->engine : NULL, item ? (uint32_t)item->valuedouble : 0);
 }
 
 static pipeline_stage_t *build_periodic_freeze(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)ctx;
     cJSON *item = cJSON_GetObjectItem(config, "kind");
-    return stage_periodic_freeze_create(item ? (int)item->valuedouble : 1);
+    return stage_periodic_freeze_create(ctx ? ctx->engine : NULL, item ? (int)item->valuedouble : 1);
 }
 
 static pipeline_stage_t *build_time_guard(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)config;
     (void)ctx;
-    return stage_time_guard_create();
+    return stage_time_guard_create(ctx ? ctx->engine : NULL);
 }
 
 static pipeline_stage_t *build_battery_guard(cJSON *config, pipeline_loader_ctx_t *ctx) {
@@ -111,7 +94,7 @@ static pipeline_stage_t *build_transform(cJSON *config, pipeline_loader_ctx_t *c
     cJSON *beta_obj = cJSON_GetObjectItem(config, "beta");
     double alpha = alpha_obj ? alpha_obj->valuedouble : 1.0;
     double beta = beta_obj ? beta_obj->valuedouble : 0.0;
-    return stage_transform_create(alpha, beta);
+    return stage_transform_create(ctx ? ctx->engine : NULL, alpha, beta);
 }
 
 static pipeline_stage_t *build_ema(cJSON *config, pipeline_loader_ctx_t *ctx) {
@@ -119,7 +102,7 @@ static pipeline_stage_t *build_ema(cJSON *config, pipeline_loader_ctx_t *ctx) {
     double alpha = cJSON_GetObjectItem(config, "alpha")
                        ? cJSON_GetObjectItem(config, "alpha")->valuedouble
                        : 0.5;
-    return stage_ema_create(alpha);
+    return stage_ema_create(ctx ? ctx->engine : NULL, alpha);
 }
 
 static pipeline_stage_t *build_clamp(cJSON *config, pipeline_loader_ctx_t *ctx) {
@@ -128,7 +111,7 @@ static pipeline_stage_t *build_clamp(cJSON *config, pipeline_loader_ctx_t *ctx) 
         cJSON_GetObjectItem(config, "min") ? cJSON_GetObjectItem(config, "min")->valuedouble : -1e9;
     double max =
         cJSON_GetObjectItem(config, "max") ? cJSON_GetObjectItem(config, "max")->valuedouble : 1e9;
-    return stage_clamp_create(min, max);
+    return stage_clamp_create(ctx ? ctx->engine : NULL, min, max);
 }
 
 static pipeline_stage_t *build_peak_shave(cJSON *config, pipeline_loader_ctx_t *ctx) {
@@ -139,25 +122,27 @@ static pipeline_stage_t *build_peak_shave(cJSON *config, pipeline_loader_ctx_t *
     uint32_t ctrl_tag = cJSON_GetObjectItem(config, "ctrl_tag")
                             ? (uint32_t)cJSON_GetObjectItem(config, "ctrl_tag")->valuedouble
                             : 0;
-    return stage_peak_shaving_create(threshold, ctrl_tag);
+    return stage_peak_shaving_create(ctx ? ctx->engine : NULL, threshold, ctrl_tag);
 }
 
 static pipeline_stage_t *build_accumulate(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)config;
     (void)ctx;
-    return stage_accumulate_create();
+    return stage_accumulate_create(ctx ? ctx->engine : NULL);
 }
 
 static pipeline_stage_t *build_sqlite_sink(cJSON *config, pipeline_loader_ctx_t *ctx) {
     cJSON *item = cJSON_GetObjectItem(config, "table");
-    return stage_sqlite_sink_create(&ctx->db, item ? item->valuestring : "history");
+    return stage_sqlite_sink_create(ctx ? ctx->engine : NULL, &ctx->db,
+                                    item ? item->valuestring : "history");
 }
 
 static pipeline_stage_t *build_js_rule(cJSON *config, pipeline_loader_ctx_t *ctx) {
     cJSON *item = cJSON_GetObjectItem(config, "script_path");
     if (item && ctx->js_engine) {
         bool is_async = cJSON_IsTrue(cJSON_GetObjectItem(config, "async"));
-        return stage_js_rule_create(ctx->js_engine, item->valuestring, is_async);
+        return stage_js_rule_create(ctx ? ctx->engine : NULL, ctx->js_engine, item->valuestring,
+                                is_async);
     }
     return NULL;
 }
@@ -178,8 +163,8 @@ static pipeline_stage_t *build_reflex(cJSON *config, pipeline_loader_ctx_t *ctx)
     double action_val = cJSON_GetObjectItem(config, "action_value")
                             ? cJSON_GetObjectItem(config, "action_value")->valuedouble
                             : 1.0;
-    return stage_reflex_logic_create(ctx->control_ops, bus_id, proto, target, threshold, gt,
-                                     action_val);
+    return stage_reflex_logic_create(ctx ? ctx->engine : NULL, ctx->control_ops, bus_id, proto,
+                                    target, threshold, gt, action_val);
 }
 
 static const struct {

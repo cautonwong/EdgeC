@@ -52,9 +52,11 @@ static stage_ret_t _iir_filter_proc(pipeline_stage_t *stage, pipe_msg_t *ev) {
  * @param b 分子系数数组 (长度 order + 1)
  * @param a 分母系数数组 (长度 order + 1, a[0] 忽略)
  */
-pipeline_stage_t *stage_iir_filter_create(uint32_t order, const double *b, const double *a) {
+pipeline_stage_t *stage_iir_filter_create(stream_engine_t *engine, uint32_t order,
+                                          const double *b, const double *a) {
     if (order == 0 || order > IIR_MAX_ORDER || !b || !a) return NULL;
-    pipeline_stage_t *s = stream_stage_alloc_node();
+    pipeline_stage_t *s = stream_stage_alloc_node(engine);
+    if (!s) return NULL;
     iir_filter_ctx_t *ctx = (iir_filter_ctx_t *)s->storage_state;
     memset(ctx, 0, sizeof(*ctx));
 
