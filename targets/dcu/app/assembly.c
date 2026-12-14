@@ -226,8 +226,9 @@ int dcu_assembly_run(void) {
     uv_signal_init(loop, &sig_int);
     uv_signal_start(&sig_int, on_sig_async, SIGINT);
 
+    static stream_engine_storage_t se_storage;
     stream_engine_t *se = stream_engine_create_datahub_ex(
-        hub, dcu_node_get_latest_value_port(g_dcu_node), loop,
+        &se_storage, hub, dcu_node_get_latest_value_port(g_dcu_node), loop,
         (struct bus_orchestrator_s *)io_orch, NULL);
     g_running_se = se;
     dcu_pipelines_attach(se, hub, inv, g_dcu_node, storage);

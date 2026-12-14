@@ -55,8 +55,8 @@ void edge_params_destroy(edge_params_t *ctx);
  * @brief 高性能 ID 访问 (O(1) SHM 缓存)
  * 适用于控制回路、高频计算算子
  */
-float edge_params_get_float(edge_param_id_t id);
-int64_t edge_params_get_int(edge_param_id_t id);
+float edge_params_get_float(edge_params_t *ctx, edge_param_id_t id);
+int64_t edge_params_get_int(edge_params_t *ctx, edge_param_id_t id);
 
 // --- 运维管理接口 (String-based) ---
 double edge_param_get_float(edge_params_t *ctx, const char *key, double def_val);

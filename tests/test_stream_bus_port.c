@@ -107,7 +107,7 @@ static void test_engine_uses_only_the_port(void **state) {
     g_bus.next.payload.val.f = 1.0;
 
     stream_bus_port_t port = make_port(&g_bus);
-    stream_engine_storage_t storage;
+    static stream_engine_storage_t storage;
     stream_engine_t *engine =
         stream_engine_create_in(&storage, &port, (edge_loop_t *)uv_default_loop(), NULL, NULL);
     assert_non_null(engine);

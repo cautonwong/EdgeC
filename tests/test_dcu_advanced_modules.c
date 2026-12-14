@@ -33,6 +33,8 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include "stream_bus_datahub_adapter.h"
 #include "stream_engine.h"
 
+static stream_engine_storage_t g_se_storage;
+
 #define MK_OAD(oi, attr) (((uint32_t)(oi) << 16) | ((uint32_t)(attr) << 8))
 
 /* date_time_s 是设备本地民用时间：固定东八区，线上下发与回读才有确定语义。 */
@@ -288,7 +290,7 @@ static void test_dcu_advanced_features_dispatch(void** state) {
     // ==============================================================================
     // (hub已在上方初始化)
 
-    stream_engine_t* stream_engine = stream_engine_create_datahub(&hub, loop, NULL, NULL);
+    stream_engine_t* stream_engine = stream_engine_create_datahub(&g_se_storage, &hub, loop, NULL, NULL);
     pipeline_t* evt_pipeline = stream_engine_add_pipeline(stream_engine, "TEST_EVT_PIPELINE", 0);
 
     // 装配越限判定与快照记录管线
@@ -541,7 +543,7 @@ static void test_event_and_freeze_keep_slot_identity_after_archive_shift(void** 
                                    .archive_event = _test_archive_event,
                                    .archive_freeze = _test_archive_freeze};
 
-    stream_engine_t* se = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
+    stream_engine_t* se = stream_engine_create_datahub(&g_se_storage, &hub, &loop, NULL, NULL);
     pipeline_t* evt_pipeline = stream_engine_add_pipeline(se, "TEST_SLOT_EVT", 0);
     pipeline_stage_t* mon_stage = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
     pipeline_add_stage(evt_pipeline, mon_stage->name, mon_stage->process, mon_stage->priv_state,
@@ -729,7 +731,7 @@ static void test_event_recovery_start_time_is_per_slot(void** state) {
                                    .archive_event = _test_archive_event,
                                    .archive_freeze = _test_archive_freeze};
 
-    stream_engine_t* se = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
+    stream_engine_t* se = stream_engine_create_datahub(&g_se_storage, &hub, &loop, NULL, NULL);
     pipeline_t* evt_pipeline = stream_engine_add_pipeline(se, "TEST_EVT_START_SLOT", 0);
     pipeline_stage_t* mon_stage = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
     pipeline_add_stage(evt_pipeline, mon_stage->name, mon_stage->process, mon_stage->priv_state,

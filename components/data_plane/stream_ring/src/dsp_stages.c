@@ -8,14 +8,23 @@
 #include <unistd.h>
 
 #include "stream_engine.h"
-extern int g_dsp_stage_current_fd;
-extern void *g_dsp_stage_map_ptr;
 
 typedef struct {
     uint32_t target_tag;
     uint32_t thd_tag;
     stream_bus_port_t bus;
 } dsp_cfg_t;
+
+/* The DMA window is per-stage; two pipelines must never share a mapping. */
+typedef struct {
+    int fd;
+    void *map;
+} dma_state_t;
+
+static void dma_state_cleanup(void *p) {
+    dma_state_t *st = (dma_state_t *)p;
+    if (st && st->map) munmap(st->map, 4096);
+}
 
 
 /* File-local prototypes. */
@@ -67,15 +76,21 @@ stage_ret_t dsp_rms_proc(pipeline_stage_t *s, pipe_msg_t *ev) {    if (!ev->payl
     return STAGE_OK;
 }
 
-stage_ret_t dma_source_proc(pipeline_stage_t *s, pipe_msg_t *ev) {    (void)s;
-    if (ev->payload.ref.fd > 0 && ev->payload.ref.fd != g_dsp_stage_current_fd) {
-        if (g_dsp_stage_map_ptr) munmap(g_dsp_stage_map_ptr, 4096);
-        g_dsp_stage_map_ptr = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, ev->payload.ref.fd, 0);
-        g_dsp_stage_current_fd = ev->payload.ref.fd;
+stage_ret_t dma_source_proc(pipeline_stage_t *s, pipe_msg_t *ev) {    dma_state_t *st = (dma_state_t *)s->priv_state;
+    if (!st) return STAGE_DROP;
+    if (ev->payload.ref.fd > 0 && ev->payload.ref.fd != st->fd) {
+        if (st->map) munmap(st->map, 4096);
+        st->map = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, ev->payload.ref.fd, 0);
+        if (st->map == MAP_FAILED) {
+            st->map = NULL;
+            st->fd = -1;
+            return STAGE_DROP;
+        }
+        st->fd = ev->payload.ref.fd;
     }
-    if (g_dsp_stage_map_ptr) {
+    if (st->map) {
         ev->type = PIPEMSG_TYPE_REF;
-        ev->payload.ref.ptr = g_dsp_stage_map_ptr;
+        ev->payload.ref.ptr = st->map;
         ev->payload.ref.len = 1600;
         return STAGE_OK;
     }
@@ -87,7 +102,15 @@ void stream_engine_register_sim_pipeline(stream_engine_t *engine,
                                          const stream_bus_port_t *bus,
                                          uint32_t trigger_tag, uint32_t target_tag) {
     pipeline_t *p = stream_engine_add_pipeline(engine, "omnis_sim", trigger_tag);
-    pipeline_add_stage(p, "dma", dma_source_proc, NULL, NULL, NULL, NULL);
+    pipeline_stage_t *dma_stage =
+        pipeline_add_stage(p, "dma", dma_source_proc, NULL, NULL, NULL, NULL);
+    if (!dma_stage) return;
+    /* Per-stage DMA window lives in the stage's inline storage: no heap and
+     * no cross-stage sharing. */
+    dma_state_t *dma = (dma_state_t *)dma_stage->storage_state;
+    dma->fd = -1;
+    dma_stage->priv_state = dma;
+    dma_stage->cleanup_state = dma_state_cleanup;
 
     dsp_cfg_t *cfg = malloc(sizeof(dsp_cfg_t));
     if (!cfg) return;

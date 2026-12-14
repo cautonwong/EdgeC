@@ -10,6 +10,8 @@
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
 
+static stream_engine_storage_t g_se_storage;
+
 static void test_timeguard_anti_jump(void** state) {
     (void)state;
     uv_loop_t* loop = uv_default_loop();
@@ -17,7 +19,7 @@ static void test_timeguard_anti_jump(void** state) {
     // 适配新签名
     datahub_init(&hub, loop, "time_bus", 64, NULL, 0, NULL);
 
-    stream_engine_t* engine = stream_engine_create_datahub(&hub, loop, NULL, NULL);
+    stream_engine_t* engine = stream_engine_create_datahub(&g_se_storage, &hub, loop, NULL, NULL);
     stream_engine_start(engine);
     assert_non_null(engine);
 

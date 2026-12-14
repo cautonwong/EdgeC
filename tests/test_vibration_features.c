@@ -14,6 +14,8 @@
 #include "datahub_priv.h"
 #include "latest_value_fixture.h"
 
+static stream_engine_storage_t g_se_storage;
+
 // Forward declaration
 pipeline_stage_t* stage_vibration_features_create(size_t window_size, uint32_t rms_tag,
                                                   uint32_t kurt_tag, uint32_t skew_tag);
@@ -26,7 +28,7 @@ static void test_vibration_features_logic(void** state) {
     latest_value_fixture_t lv;
     assert_int_equal(latest_value_fixture_init(&lv, 131072, 0, latest_value_identity_map, &lv), 0);
 
-    stream_engine_t* se = stream_engine_create_datahub_ex(&hub, &lv.port, loop, NULL, NULL);
+    stream_engine_t* se = stream_engine_create_datahub_ex(&g_se_storage, &hub, &lv.port, loop, NULL, NULL);
     stream_engine_start(se);
 
     // Create stage: 128 sample window

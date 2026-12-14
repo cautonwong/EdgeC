@@ -13,7 +13,6 @@
 #include <unistd.h>
 
 #include "edge_log.h"
-extern uint64_t g_edge_service_last_seq;
 
 static void free_uv_handle(uv_handle_t *handle) {
     free(handle);
@@ -50,6 +49,7 @@ struct service_s {
 
     // S9: IPC 桥接
     uv_pipe_t *ipc_pipe;
+    uint64_t ipc_forward_seq;
 
     // S11: 自动发现报告
     char *last_discovery_report;
@@ -157,7 +157,7 @@ static void _ipc_forward_cb(datahub_t *hub, void *user_data) {
     service_t *svc = user_data;
     if (!svc->ipc_pipe || uv_is_closing((uv_handle_t *)svc->ipc_pipe)) return;
     pipe_msg_t msg;
-    while (svc->datahub_port.read_ring(svc->datahub_port.ctx, &g_edge_service_last_seq, &msg) == 0) {
+    while (svc->datahub_port.read_ring(svc->datahub_port.ctx, &svc->ipc_forward_seq, &msg) == 0) {
         uv_buf_t buf = uv_buf_init((char *)&msg, sizeof(msg));
         uv_write_t *req = malloc(sizeof(uv_write_t));
         uv_write(req, (uv_stream_t *)svc->ipc_pipe, &buf, 1, _on_ipc_write);

@@ -151,13 +151,31 @@ static void _safe_close(uv_handle_t *handle, void *arg) {
     }
 }
 
-#define MAX_STREAM_STAGES 512
-static pipeline_stage_t g_stage_pool[MAX_STREAM_STAGES];
-extern uint32_t g_stage_pool_idx;
+/* Legacy stage-factory arena. Factories have no engine handle, so their
+ * assembly nodes come from this shared zero-alloc arena (as before); nodes
+ * live for the process and are never freed. A node is free while its process
+ * callback is still NULL, so allocation needs no global counter. Engine-owned
+ * pipelines use the per-engine arena below. */
+static pipeline_stage_t s_factory_stage_pool[MAX_STREAM_STAGES];
 
 pipeline_stage_t *stream_stage_alloc_node(void) {
-    uint32_t idx = (g_stage_pool_idx++) % MAX_STREAM_STAGES;
-    pipeline_stage_t *s = &g_stage_pool[idx];
+    pipeline_stage_t *s = &s_factory_stage_pool[0];
+    for (uint32_t i = 0; i < MAX_STREAM_STAGES; i++) {
+        if (s_factory_stage_pool[i].process == NULL) {
+            s = &s_factory_stage_pool[i];
+            break;
+        }
+    }
+    memset(s, 0, sizeof(*s));
+    s->node_pooled = true;
+    return s;
+}
+
+/* Zero-alloc arena owned by one engine: two engines never share a slot. */
+static pipeline_stage_t *_engine_stage_alloc(stream_engine_t *engine) {
+    if (!engine) return stream_stage_alloc_node();
+    uint32_t idx = (engine->stage_pool_idx++) % MAX_STREAM_STAGES;
+    pipeline_stage_t *s = &engine->stage_pool[idx];
     memset(s, 0, sizeof(*s));
     s->node_pooled = true;
     return s;
@@ -192,12 +210,18 @@ static void _stream_engine_thread_entry(void *arg) {
 
 static pipeline_stage_t *_create_stage_by_type(stream_engine_t *engine, const edge_stage_def_t *def,
                                                pipeline_loader_ctx_t *ctx) {
+    /* Factories may build stages for this engine; make the engine visible
+     * without mutating the caller-owned context. */
+    pipeline_loader_ctx_t local = {0};
+    if (ctx) local = *ctx;
+    local.engine = engine;
+
     const edge_stage_factory_entry_t *reg = engine->registry;
     if (reg) {
         for (int i = 0; reg[i].type != NULL; i++) {
             if (strcasecmp(def->type, reg[i].type) == 0) {
                 if (reg[i].factory) {
-                    return reg[i].factory(def, ctx);
+                    return reg[i].factory(def, &local);
                 }
             }
         }
@@ -252,7 +276,9 @@ int stream_engine_load_static_metadata(stream_engine_t *engine, const edge_pipel
 pipeline_stage_t *pipeline_add_stage(pipeline_t *p, const char *name, stage_proc_fn proc,
                                      void *priv_state, stage_cleanup_fn cleanup_state,
                                      void *priv_cfg, stage_cleanup_fn cleanup_cfg) {
-    pipeline_stage_t *s = stream_stage_alloc_node();
+    if (!p) return NULL;
+    pipeline_stage_t *s = _engine_stage_alloc(p->engine);
+    if (!s) return NULL;
     strncpy(s->name, name, 31);
     s->name[sizeof(s->name) - 1] = '\0';
     s->pipeline = p;
@@ -310,6 +336,9 @@ int stream_engine_clear_pipeline_stages(stream_engine_t *engine, const char *pip
         pipeline_stage_t *next_s = s->next[0];
         if (s->cleanup_state) s->cleanup_state(s->priv_state);
         if (s->cleanup_cfg) s->cleanup_cfg(s->priv_cfg);
+        s->health = 99;
+        s->process = NULL; /* release a pooled arena slot for reuse */
+        if (!s->node_pooled) free(s);
         s = next_s;
     }
     p->head = NULL;
@@ -343,6 +372,9 @@ int stream_engine_replace_pipeline_stage(stream_engine_t *engine,
         pipeline_stage_t *next_s = s->next[0];
         if (s->cleanup_state) s->cleanup_state(s->priv_state);
         if (s->cleanup_cfg) s->cleanup_cfg(s->priv_cfg);
+        s->health = 99;
+        s->process = NULL; /* release a pooled arena slot for reuse */
+        if (!s->node_pooled) free(s);
         s = next_s;
     }
     p->head = NULL;
@@ -404,20 +436,6 @@ stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
     return engine;
 }
 
-extern stream_engine_storage_t g_default_engine_storage;
-
-stream_engine_t *stream_engine_create_ex(const stream_bus_port_t *bus, edge_loop_t *loop,
-                                         void *orch,
-                                         const edge_stage_factory_entry_t *registry) {
-    return stream_engine_create_in(&g_default_engine_storage, bus, loop, orch, registry);
-}
-
-stream_engine_t *stream_engine_create(const stream_bus_port_t *bus, edge_loop_t *loop,
-                                      void *orch,
-                                      const edge_stage_factory_entry_t *registry) {
-    return stream_engine_create_ex(bus, loop, orch, registry);
-}
-
 void stream_engine_start(stream_engine_t *engine) {
     if (!engine || engine->thread_started) return;
     if (edge_thread_create(&engine->thread, _stream_engine_thread_entry, engine) != 0) return;
@@ -451,7 +469,8 @@ void stream_engine_destroy(stream_engine_t *engine) {
             if (s->cleanup_state) s->cleanup_state(s->priv_state);
             if (s->cleanup_cfg) s->cleanup_cfg(s->priv_cfg);
             s->health = 99;
-            /* Pooled nodes are static; factory stages are heap and owned here. */
+            s->process = NULL; /* release a pooled arena slot for reuse */
+            /* Pooled nodes are static; heap factory stages are owned here. */
             if (!s->node_pooled) free(s);
             s = next_s;
         }

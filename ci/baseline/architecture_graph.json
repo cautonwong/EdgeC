@@ -3916,12 +3916,6 @@
     },
     {
       "kind": "include-ambiguous",
-      "file": "components/data_plane/stream_ring/src/pipeline_loader_priv.h",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
-      "kind": "include-ambiguous",
       "file": "components/data_plane/stream_ring/src/stage_advanced_pid.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
@@ -4061,12 +4055,6 @@
     {
       "kind": "include-ambiguous",
       "file": "infra/datahub_bridges/include/stream_bus_datahub_adapter.h",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
-      "kind": "include-ambiguous",
-      "file": "targets/common/process_state.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },

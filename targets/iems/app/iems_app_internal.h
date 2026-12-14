@@ -59,6 +59,7 @@ struct iems_app_s {
     edge_driver_runtime_t driver_runtime;
     snf_store_port_t snf_store;
     stream_engine_t* stream_eng;
+    stream_engine_storage_t stream_eng_storage;
     northbound_mgr_t* north;
     north_source_datahub_ctx_t nb_source_ctx;
     north_driver_adapter_storage_t north_driver_storage;

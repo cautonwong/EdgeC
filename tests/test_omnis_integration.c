@@ -21,6 +21,8 @@
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
 
+static stream_engine_storage_t g_se_storage;
+
 static const edge_tag_meta_t mock_metadata[] = {
     {.id = 1001, .name = "VOLTAGE_PHASE_A", .type = "float"},
     {.id = 8001, .name = "PROJECT_HUMIDITY", .type = "float"}};
@@ -68,7 +70,7 @@ static int setup(void** state) {
     datahub_init(&ctx->hub, &ctx->loop, "omnis_bus", 64, mock_metadata, 2, &ctx->pool);
     arbiter_init(&ctx->arb, &ctx->loop);
     ctx->orch = bus_orchestrator_create_hub_default(&ctx->hub, ctx->arb, NULL, 8, 16, 256);
-    ctx->engine = stream_engine_create_datahub(&ctx->hub, uv_default_loop(), NULL, NULL);
+    ctx->engine = stream_engine_create_datahub(&g_se_storage, &ctx->hub, uv_default_loop(), NULL, NULL);
 
     uv_timer_init(&ctx->loop, &ctx->timeout);
     ctx->timeout.data = ctx;

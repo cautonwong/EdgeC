@@ -5,7 +5,6 @@
 #include <string.h>
 
 #include "edge_battery_types.h"
-#include "pipeline_loader_priv.h"
 #include "stream_engine_priv.h"
 
 extern pipeline_stage_t *stage_filter_create(uint32_t tag_id);
@@ -36,21 +35,22 @@ static double get_cfg_double(cJSON *json, const char *key, pipeline_loader_ctx_t
     return def_val;
 }
 
-int stream_engine_register_stage_factory(const char *type_name,
+int stream_engine_register_stage_factory(stream_engine_t *engine, const char *type_name,
                                          stage_factory_create_fn factory_fn) {
-    if (!type_name || !factory_fn) return -1;
-    for (size_t i = 0; i < g_custom_stage_factory_count; i++) {
-        if (strcmp(g_custom_stage_factories[i].type_name, type_name) == 0) {
-            g_custom_stage_factories[i].factory_fn = factory_fn;
+    if (!engine || !type_name || !factory_fn) return -1;
+    for (size_t i = 0; i < engine->custom_stage_factory_count; i++) {
+        if (strcmp(engine->custom_stage_factories[i].type_name, type_name) == 0) {
+            engine->custom_stage_factories[i].factory_fn = factory_fn;
             return 0;
         }
     }
-    if (g_custom_stage_factory_count >= MAX_CUSTOM_STAGE_FACTORIES) return -2;
-    strncpy(g_custom_stage_factories[g_custom_stage_factory_count].type_name, type_name, 31);
-    g_custom_stage_factories[g_custom_stage_factory_count]
-        .type_name[sizeof(g_custom_stage_factories[0].type_name) - 1] = '\0';
-    g_custom_stage_factories[g_custom_stage_factory_count].factory_fn = factory_fn;
-    g_custom_stage_factory_count++;
+    if (engine->custom_stage_factory_count >= MAX_CUSTOM_STAGE_FACTORIES) return -2;
+    strncpy(engine->custom_stage_factories[engine->custom_stage_factory_count].type_name,
+            type_name, 31);
+    engine->custom_stage_factories[engine->custom_stage_factory_count]
+        .type_name[sizeof(engine->custom_stage_factories[0].type_name) - 1] = '\0';
+    engine->custom_stage_factories[engine->custom_stage_factory_count].factory_fn = factory_fn;
+    engine->custom_stage_factory_count++;
     return 0;
 }
 
@@ -205,9 +205,12 @@ static const struct {
 static pipeline_stage_t *build_stage(const char *type, cJSON *config, pipeline_loader_ctx_t *ctx) {
     if (!type) return NULL;
 
-    for (size_t i = 0; i < g_custom_stage_factory_count; i++) {
-        if (strcmp(g_custom_stage_factories[i].type_name, type) == 0) {
-            return g_custom_stage_factories[i].factory_fn(type, config, ctx);
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    if (engine) {
+        for (size_t i = 0; i < engine->custom_stage_factory_count; i++) {
+            if (strcmp(engine->custom_stage_factories[i].type_name, type) == 0) {
+                return engine->custom_stage_factories[i].factory_fn(type, config, ctx);
+            }
         }
     }
 
@@ -220,17 +223,19 @@ static pipeline_stage_t *build_stage(const char *type, cJSON *config, pipeline_l
 }
 
 static void _append_stage(pipeline_t *p, pipeline_stage_t *s) {
-    if (s->node_pooled) {
-        pipeline_add_stage_node(p, s);
-        return;
-    }
-    pipeline_add_stage(p, s->name, s->process, s->priv_state, s->cleanup_state, s->priv_cfg,
-                       s->cleanup_cfg);
-    free(s);
+    /* Attach as built: a factory's priv_state may point into the node's own
+     * inline storage, so copying the node by value would leave it dangling.
+     * Heap nodes are freed by stream_engine_destroy (node_pooled is false). */
+    pipeline_add_stage_node(p, s);
 }
 
 int stream_engine_load_config(stream_engine_t *engine, const char *json_path,
                               pipeline_loader_ctx_t *ctx) {
+    pipeline_loader_ctx_t local = {0};
+    if (ctx) local = *ctx;
+    local.engine = engine;
+    ctx = &local;
+
     FILE *f = fopen(json_path, "rb");
     if (!f) return -1;
     fseek(f, 0, SEEK_END);
@@ -327,6 +332,11 @@ int dag_validate_acyclic(dag_graph_t *graph) {
 int stream_engine_load_yaml_contract(stream_engine_t *engine, const char *yaml_content,
                                      pipeline_loader_ctx_t *ctx) {
     if (!engine || !yaml_content) return -1;
+
+    pipeline_loader_ctx_t local = {0};
+    if (ctx) local = *ctx;
+    local.engine = engine;
+    ctx = &local;
 
     cJSON *root = cJSON_Parse(yaml_content);
     if (!root) return -2;

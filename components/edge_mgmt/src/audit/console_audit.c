@@ -2,16 +2,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <pthread.h>
 #include <errno.h>
 
-static console_audit_entry_t s_audit_entries[CONSOLE_AUDIT_MAX_ENTRIES];
-extern size_t s_audit_count;
-extern uint64_t s_next_id;
-extern pthread_mutex_t s_audit_lock;
-extern bool s_audit_initialized;
-extern char s_audit_file[256];
+struct console_audit_s {
+    console_audit_entry_t entries[CONSOLE_AUDIT_MAX_ENTRIES];
+    size_t count;
+    uint64_t next_id;
+    bool initialized;
+    char file[256];
+    pthread_mutex_t lock;
+};
+
+_Static_assert(sizeof(struct console_audit_s) <= sizeof(console_audit_storage_t),
+               "console_audit_storage_t too small");
 
 /* Standard IEEE 802.3 CRC32 Implementation */
 static uint32_t calc_crc32(const uint8_t *data, size_t length)
@@ -44,78 +50,80 @@ static uint64_t get_current_time_ns(void)
     return ((uint64_t)ts.tv_sec * 1000000000ULL) + (uint64_t)ts.tv_nsec;
 }
 
-int console_audit_init(const char *db_file)
+console_audit_t *console_audit_create_in(console_audit_storage_t *storage, const char *db_file)
 {
-    pthread_mutex_lock(&s_audit_lock);
+    if (!storage) return NULL;
+    struct console_audit_s *audit = (struct console_audit_s *)storage;
+    memset(audit, 0, sizeof(*audit));
+    pthread_mutex_init(&audit->lock, NULL);
     if (db_file && *db_file) {
-        strncpy(s_audit_file, db_file, sizeof(s_audit_file) - 1);
-    } else {
-        s_audit_file[0] = '\0';
+        strncpy(audit->file, db_file, sizeof(audit->file) - 1);
     }
-    s_audit_initialized = true;
-    pthread_mutex_unlock(&s_audit_lock);
-    return 0;
+    audit->next_id = 1;
+    audit->initialized = true;
+    return audit;
 }
 
-int console_audit_log(const console_audit_entry_t *entry)
+int console_audit_log(console_audit_t *audit, const console_audit_entry_t *entry)
 {
-    if (!entry) return -EINVAL;
+    if (!audit || !entry) return -EINVAL;
 
-    pthread_mutex_lock(&s_audit_lock);
-    if (!s_audit_initialized) {
-        s_audit_initialized = true;
+    pthread_mutex_lock(&audit->lock);
+    if (!audit->initialized) {
+        audit->initialized = true;
     }
 
     size_t idx;
-    if (s_audit_count < CONSOLE_AUDIT_MAX_ENTRIES) {
-        idx = s_audit_count;
-        s_audit_count++;
+    if (audit->count < CONSOLE_AUDIT_MAX_ENTRIES) {
+        idx = audit->count;
+        audit->count++;
     } else {
         /* Ring shift or overwrite oldest */
-        memmove(&s_audit_entries[0], &s_audit_entries[1], sizeof(console_audit_entry_t) * (CONSOLE_AUDIT_MAX_ENTRIES - 1));
+        memmove(&audit->entries[0], &audit->entries[1], sizeof(console_audit_entry_t) * (CONSOLE_AUDIT_MAX_ENTRIES - 1));
         idx = CONSOLE_AUDIT_MAX_ENTRIES - 1;
     }
 
-    memcpy(&s_audit_entries[idx], entry, sizeof(console_audit_entry_t));
-    s_audit_entries[idx].id = s_next_id++;
-    if (s_audit_entries[idx].timestamp_ns == 0) {
-        s_audit_entries[idx].timestamp_ns = get_current_time_ns();
+    memcpy(&audit->entries[idx], entry, sizeof(console_audit_entry_t));
+    audit->entries[idx].id = audit->next_id++;
+    if (audit->entries[idx].timestamp_ns == 0) {
+        audit->entries[idx].timestamp_ns = get_current_time_ns();
     }
-    s_audit_entries[idx].checksum_crc32 = compute_entry_crc32(&s_audit_entries[idx]);
+    audit->entries[idx].checksum_crc32 = compute_entry_crc32(&audit->entries[idx]);
 
     /* If file persistence configured, write line */
-    if (s_audit_file[0] != '\0') {
-        FILE *fp = fopen(s_audit_file, "a");
+    if (audit->file[0] != '\0') {
+        FILE *fp = fopen(audit->file, "a");
         if (fp) {
             fprintf(fp, "%lu,%lu,%s,%d,%s,\"%s\",%d,%d,%s,%d,\"%s\",%08X\n",
-                    (unsigned long)s_audit_entries[idx].id,
-                    (unsigned long)s_audit_entries[idx].timestamp_ns,
-                    s_audit_entries[idx].username,
-                    (int)s_audit_entries[idx].role,
-                    s_audit_entries[idx].client_ip,
-                    s_audit_entries[idx].command,
-                    (int)s_audit_entries[idx].risk_level,
-                    s_audit_entries[idx].two_man_verified ? 1 : 0,
-                    s_audit_entries[idx].supervisor_user,
-                    s_audit_entries[idx].execution_status,
-                    s_audit_entries[idx].response_summary,
-                    s_audit_entries[idx].checksum_crc32);
+                    (unsigned long)audit->entries[idx].id,
+                    (unsigned long)audit->entries[idx].timestamp_ns,
+                    audit->entries[idx].username,
+                    (int)audit->entries[idx].role,
+                    audit->entries[idx].client_ip,
+                    audit->entries[idx].command,
+                    (int)audit->entries[idx].risk_level,
+                    audit->entries[idx].two_man_verified ? 1 : 0,
+                    audit->entries[idx].supervisor_user,
+                    audit->entries[idx].execution_status,
+                    audit->entries[idx].response_summary,
+                    audit->entries[idx].checksum_crc32);
             fclose(fp);
         }
     }
 
-    pthread_mutex_unlock(&s_audit_lock);
+    pthread_mutex_unlock(&audit->lock);
     return 0;
 }
 
-int console_audit_record(const char *username, 
-                         console_role_t role, 
+int console_audit_record(console_audit_t *audit,
+                         const char *username,
+                         console_role_t role,
                          const char *client_ip,
-                         const char *command, 
+                         const char *command,
                          console_risk_level_t risk_level,
-                         bool two_man_verified, 
+                         bool two_man_verified,
                          const char *supervisor_user,
-                         int execution_status, 
+                         int execution_status,
                          const char *response_summary)
 {
     console_audit_entry_t entry;
@@ -128,27 +136,29 @@ int console_audit_record(const char *username,
     entry.risk_level = risk_level;
     entry.two_man_verified = two_man_verified;
     if (supervisor_user) strncpy(entry.supervisor_user, supervisor_user, sizeof(entry.supervisor_user) - 1);
+
     entry.execution_status = execution_status;
     if (response_summary) strncpy(entry.response_summary, response_summary, sizeof(entry.response_summary) - 1);
 
-    return console_audit_log(&entry);
+    return console_audit_log(audit, &entry);
 }
 
-int console_audit_query(uint64_t start_time_ns, 
-                        uint64_t end_time_ns, 
-                        console_role_t role_filter, 
+int console_audit_query(console_audit_t *audit,
+                        uint64_t start_time_ns,
+                        uint64_t end_time_ns,
+                        console_role_t role_filter,
                         const char *user_filter,
-                        console_audit_entry_t *out_entries, 
-                        size_t max_entries, 
+                        console_audit_entry_t *out_entries,
+                        size_t max_entries,
                         size_t *out_count)
 {
-    if (!out_entries || !out_count || max_entries == 0) return -EINVAL;
+    if (!audit || !out_entries || !out_count || max_entries == 0) return -EINVAL;
 
-    pthread_mutex_lock(&s_audit_lock);
+    pthread_mutex_lock(&audit->lock);
     size_t matches = 0;
 
-    for (size_t i = 0; i < s_audit_count && matches < max_entries; i++) {
-        const console_audit_entry_t *e = &s_audit_entries[i];
+    for (size_t i = 0; i < audit->count && matches < max_entries; i++) {
+        const console_audit_entry_t *e = &audit->entries[i];
 
         if (start_time_ns > 0 && e->timestamp_ns < start_time_ns) continue;
         if (end_time_ns > 0 && e->timestamp_ns > end_time_ns) continue;
@@ -160,22 +170,23 @@ int console_audit_query(uint64_t start_time_ns,
     }
 
     *out_count = matches;
-    pthread_mutex_unlock(&s_audit_lock);
+    pthread_mutex_unlock(&audit->lock);
     return 0;
 }
 
-int console_audit_export_json(const char *user_filter, char *out_json, size_t max_len)
+int console_audit_export_json(console_audit_t *audit, const char *user_filter, char *out_json,
+                              size_t max_len)
 {
-    if (!out_json || max_len < 16) return -EINVAL;
+    if (!audit || !out_json || max_len < 16) return -EINVAL;
 
-    pthread_mutex_lock(&s_audit_lock);
+    pthread_mutex_lock(&audit->lock);
     size_t offset = 0;
-    int written = snprintf(out_json + offset, max_len - offset, "{\"total\":%zu,\"records\":[", s_audit_count);
+    int written = snprintf(out_json + offset, max_len - offset, "{\"total\":%zu,\"records\":[", audit->count);
     if (written > 0) offset += (size_t)written;
 
     bool first = true;
-    for (size_t i = 0; i < s_audit_count && offset < max_len - 64; i++) {
-        const console_audit_entry_t *e = &s_audit_entries[i];
+    for (size_t i = 0; i < audit->count && offset < max_len - 64; i++) {
+        const console_audit_entry_t *e = &audit->entries[i];
         if (user_filter && *user_filter && strcasecmp(e->username, user_filter) != 0) {
             continue;
         }
@@ -209,19 +220,21 @@ int console_audit_export_json(const char *user_filter, char *out_json, size_t ma
         snprintf(out_json + offset, max_len - offset, "]}");
     }
 
-    pthread_mutex_unlock(&s_audit_lock);
+    pthread_mutex_unlock(&audit->lock);
     return 0;
 }
 
-int console_audit_verify_integrity(size_t *out_valid_count, size_t *out_tampered_count)
+int console_audit_verify_integrity(console_audit_t *audit, size_t *out_valid_count,
+                                   size_t *out_tampered_count)
 {
-    pthread_mutex_lock(&s_audit_lock);
+    if (!audit) return -EINVAL;
+    pthread_mutex_lock(&audit->lock);
     size_t valid = 0;
     size_t tampered = 0;
 
-    for (size_t i = 0; i < s_audit_count; i++) {
-        uint32_t expected = compute_entry_crc32(&s_audit_entries[i]);
-        if (expected == s_audit_entries[i].checksum_crc32) {
+    for (size_t i = 0; i < audit->count; i++) {
+        uint32_t expected = compute_entry_crc32(&audit->entries[i]);
+        if (expected == audit->entries[i].checksum_crc32) {
             valid++;
         } else {
             tampered++;
@@ -231,29 +244,31 @@ int console_audit_verify_integrity(size_t *out_valid_count, size_t *out_tampered
     if (out_valid_count) *out_valid_count = valid;
     if (out_tampered_count) *out_tampered_count = tampered;
 
-    pthread_mutex_unlock(&s_audit_lock);
+    pthread_mutex_unlock(&audit->lock);
     return (tampered == 0) ? 0 : -1;
 }
 
-size_t console_audit_get_total_count(void)
+size_t console_audit_get_total_count(console_audit_t *audit)
 {
-    pthread_mutex_lock(&s_audit_lock);
-    size_t c = s_audit_count;
-    pthread_mutex_unlock(&s_audit_lock);
+    if (!audit) return 0;
+    pthread_mutex_lock(&audit->lock);
+    size_t c = audit->count;
+    pthread_mutex_unlock(&audit->lock);
     return c;
 }
 
-void console_audit_reset(void)
+void console_audit_reset(console_audit_t *audit)
 {
-    pthread_mutex_lock(&s_audit_lock);
-    s_audit_count = 0;
-    s_next_id = 1;
-    pthread_mutex_unlock(&s_audit_lock);
+    if (!audit) return;
+    pthread_mutex_lock(&audit->lock);
+    audit->count = 0;
+    audit->next_id = 1;
+    pthread_mutex_unlock(&audit->lock);
 }
 
-void console_audit_close(void)
+void console_audit_close(console_audit_t *audit)
 {
-    pthread_mutex_lock(&s_audit_lock);
-    s_audit_initialized = false;
-    pthread_mutex_unlock(&s_audit_lock);
+    if (!audit) return;
+    audit->initialized = false;
+    pthread_mutex_destroy(&audit->lock);
 }

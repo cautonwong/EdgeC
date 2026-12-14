@@ -9,19 +9,6 @@
 #include "edge_log.h"
 #include "edge_metrics.h"
 
-extern const datahub_ops_t *s_backend_registry[8];
-
-int datahub_register_backend(datahub_backend_type_t type, const datahub_ops_t *ops) {
-    if ((size_t)type >= sizeof(s_backend_registry)/sizeof(s_backend_registry[0])) return -1;
-    s_backend_registry[type] = ops;
-    return 0;
-}
-
-const datahub_ops_t *datahub_get_backend(datahub_backend_type_t type) {
-    if ((size_t)type >= sizeof(s_backend_registry)/sizeof(s_backend_registry[0])) return NULL;
-    return s_backend_registry[type];
-}
-
 static void _legacy_async_cb(uv_async_t *handle) {
     datahub_t *hub = (datahub_t *)handle->data;
     datahub_on_data_cb cb = hub ? atomic_load_explicit(&hub->legacy_cb, memory_order_acquire) : NULL;
@@ -48,11 +35,11 @@ static int _datahub_init_ring(datahub_t *hub, const char *name, uint32_t slots) 
     hub->next_sub_id = 1;
     memset(hub->subscribers, 0, sizeof(hub->subscribers));
 
-    edge_metrics_register(12001, "datahub.ring.watermark",
+    edge_metrics_register(hub, 12001, "datahub.ring.watermark",
                           "Ring buffer write_idx / slot_count ratio (0.0-1.0)");
-    edge_metrics_register(12002, "datahub.ring.drop_count",
+    edge_metrics_register(hub, 12002, "datahub.ring.drop_count",
                           "Cumulative dropped message count");
-    edge_metrics_register(12003, "datahub.ring.read_latency",
+    edge_metrics_register(hub, 12003, "datahub.ring.read_latency",
                           "Last shm_ring_read latency (ms)");
 
     if (hub->loop) {
@@ -88,7 +75,7 @@ int datahub_init_with_config(datahub_t *hub, uv_loop_t *loop, const datahub_conf
     hub->metadata_table = metadata;
     hub->metadata_count = metadata_len;
 
-    const datahub_ops_t *backend_ops = datahub_get_backend(config->backend_type);
+    const datahub_ops_t *backend_ops = config->backend_ops;
     if (backend_ops) {
         /* The subscription engine is backend-independent; a hub torn down
          * through datahub_destroy must not own an uninitialized mutex. */

@@ -12,6 +12,8 @@
 #include "stream_bus_port.h"
 #include "stream_engine.h"
 
+static stream_engine_storage_t g_se_storage;
+
 static local_batch_t s_test_batch;
 
 pipeline_stage_t *stage_compactor_create(uint32_t target_tag, uint32_t max_elements,
@@ -61,7 +63,7 @@ static void test_compactor_reuses_batch_buffer(void** state) {
     datahub_t hub;
     assert_int_equal(datahub_init(&hub, &loop, "test_batch_owner", 64, NULL, 0, NULL),
                      0);
-    stream_engine_t *engine = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_datahub(&g_se_storage, &hub, &loop, NULL, NULL);
     assert_non_null(engine);
     stream_engine_start(engine);
 
@@ -118,7 +120,7 @@ static void test_async_batch_is_rejected(void** state) {
     datahub_t hub;
     assert_int_equal(datahub_init(&hub, &loop, "test_batch_async", 64, NULL, 0, NULL),
                      0);
-    stream_engine_t *engine = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_datahub(&g_se_storage, &hub, &loop, NULL, NULL);
     assert_non_null(engine);
     stream_engine_start(engine);
 
@@ -151,7 +153,7 @@ static void test_malformed_batch_is_rejected(void** state) {
     assert_int_equal(uv_loop_init(&loop), 0);
     datahub_t hub;
     assert_int_equal(datahub_init(&hub, &loop, "test_batch_malformed", 64, NULL, 0, NULL), 0);
-    stream_engine_t *engine = stream_engine_create_datahub(&hub, &loop, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_datahub(&g_se_storage, &hub, &loop, NULL, NULL);
     assert_non_null(engine);
     stream_engine_start(engine);
 

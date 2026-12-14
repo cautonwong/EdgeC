@@ -15,6 +15,8 @@
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
 
+static stream_engine_storage_t g_se_storage;
+
 // --- Custom Gain Stage for Dynamic Factory Test ---
 
 typedef struct {
@@ -81,7 +83,7 @@ static void test_declarative_dag_assembly_and_execution(void **state) {
     int rc = datahub_init(&hub, NULL, "stream_dag_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
-    stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_datahub(&g_se_storage, &hub, NULL, NULL, NULL);
     assert_non_null(engine);
 
     const char *contract_json =
@@ -133,7 +135,7 @@ static void test_dag_cycle_detection_rejected(void **state) {
     int rc = datahub_init(&hub, NULL, "stream_cycle_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
-    stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_datahub(&g_se_storage, &hub, NULL, NULL, NULL);
     assert_non_null(engine);
 
     // 构造循环依赖有向图：node_A -> node_B -> node_A
@@ -168,11 +170,11 @@ static void test_custom_stage_factory_registration(void **state) {
         datahub_init(&hub, NULL, "stream_factory_test", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
-    stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_datahub(&g_se_storage, &hub, NULL, NULL, NULL);
     assert_non_null(engine);
 
     // 动态注册自定义算子工厂
-    rc = stream_engine_register_stage_factory("custom_gain", custom_gain_factory);
+    rc = stream_engine_register_stage_factory(engine, "custom_gain", custom_gain_factory);
     assert_int_equal(rc, 0);
 
     const char *custom_contract =
@@ -213,7 +215,7 @@ static void test_builtin_stage_types_load(void **state) {
     int rc = datahub_init(&hub, NULL, "stream_builtin_types", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
-    stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_datahub(&g_se_storage, &hub, NULL, NULL, NULL);
     assert_non_null(engine);
 
     static const struct {
@@ -268,7 +270,7 @@ static void test_context_dependent_stage_types_skip_without_ports(void **state) 
     int rc = datahub_init(&hub, NULL, "stream_builtin_skip", 64, NULL, 0, NULL);
     assert_int_equal(rc, 0);
 
-    stream_engine_t *engine = stream_engine_create_datahub(&hub, NULL, NULL, NULL);
+    stream_engine_t *engine = stream_engine_create_datahub(&g_se_storage, &hub, NULL, NULL, NULL);
     assert_non_null(engine);
 
     const char *contract =

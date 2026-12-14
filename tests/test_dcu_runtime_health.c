@@ -35,6 +35,8 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include "stream_bus_datahub_adapter.h"
 #include "stream_engine.h"
 
+static stream_engine_storage_t g_se_storage;
+
 static dcu_heartbeat_t g_hb; /* 定时器句柄生命周期需越过单个用例栈帧 */
 
 static void on_walk_close(uv_handle_t *handle, void *arg) {
@@ -325,7 +327,7 @@ static void test_demo_freeze_trigger_uses_slot_identity(void **state) {
         dcu_node_record_reading(node, 2, 0x02010100, (const uint8_t *)&value, sizeof(value)), 0);
 
     datahub_t *hub = dcu_node_get_datahub(node);
-    stream_engine_t *se = stream_engine_create_datahub(hub, loop, NULL, NULL);
+    stream_engine_t *se = stream_engine_create_datahub(&g_se_storage, hub, loop, NULL, NULL);
     assert_non_null(se);
     pipeline_t *pipeline = stream_engine_add_pipeline(se, "TEST_HEARTBEAT_FREEZE", 0);
     event_sink_ops_t sink = {.ctx = storage, .archive_freeze = _archive_freeze_to_storage};

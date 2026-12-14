@@ -488,7 +488,7 @@ static void test_raw_wasm_and_legacy_abi_rejected(void **state) {
     assert_non_null(mgr);
     edge_app_mgr_set_apps_dir(mgr, TEST_APPS_DIR);
 
-    stream_engine_storage_t engine_storage;
+    static stream_engine_storage_t engine_storage;
     stream_engine_t *engine = stream_engine_create_in(&engine_storage, NULL, (edge_loop_t *)loop, NULL, NULL);
     assert_non_null(engine);
 
@@ -877,6 +877,9 @@ static void test_rest_apps_package(void **state) {
     assert_non_null(resp);
     assert_non_null(strstr(resp, "app_manager_unavailable"));
     free(resp);
+
+    service_delete(svc);
+    free(hub);
 }
 
 static void test_rest_apps_package_key_env(void **state) {
@@ -987,6 +990,13 @@ static void test_rest_apps_contributed_points(void **state) {
     assert_non_null(strstr(resp, "sag_count"));
     assert_non_null(strstr(resp, "\"slot\":0"));
     free(resp);
+
+    service_delete(svc);
+    edge_app_mgr_destroy(app_mgr);
+    free(app_mgr_mem);
+    sqlite_svc_destroy(db);
+    free(hub);
+    unlink(db_path);
 }
 
 static void test_rest_apps_uninstall_purge(void **state) {
@@ -1114,6 +1124,14 @@ static void test_rest_apps_uninstall_purge(void **state) {
     assert_int_equal(edge_app_mgr_get_app(mgr, "purge-app", &m), 0);
     assert_int_equal(m.state, APP_STATE_UNINSTALLED);
     unlink(export_path);
+
+    service_delete(svc);
+    edge_app_mgr_destroy(mgr);
+    free(mgr_mem);
+    free(manifest);
+    sqlite_svc_destroy(db);
+    free(hub);
+    unlink(db_path);
 }
 
 static void test_rest_apps_install_requires_trusted_clock(void **state) {
@@ -1183,6 +1201,14 @@ static void test_rest_apps_install_requires_trusted_clock(void **state) {
     free(resp);
     _drain_app_jobs(mgr, loop);
     assert_int_equal(edge_app_mgr_get_app(mgr, "storage-app", &m), 0);
+
+    service_delete(svc);
+    edge_app_mgr_destroy(mgr);
+    free(mgr_mem);
+    free(manifest);
+    sqlite_svc_destroy(db);
+    free(hub);
+    unlink(db_path);
 }
 
 /* rest_control_port_t.inventory_ctx is the owner for inventory/telemetry

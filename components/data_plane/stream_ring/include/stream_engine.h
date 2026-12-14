@@ -114,7 +114,7 @@ typedef struct stream_engine_s stream_engine_t;
 typedef struct pipeline_s pipeline_t;
 
 typedef struct {
-    alignas(max_align_t) uint8_t raw[65536];
+    alignas(max_align_t) uint8_t raw[1400832];
 } stream_engine_storage_t;
 
 typedef struct dag_node_s {
@@ -156,6 +156,7 @@ struct pipeline_loader_ctx_s {
     stream_control_ops_t control_ops; /**< [IoC] 用于指令触发，消费者定义的接口 */
     const char *audit_secret;          /**< VPP 审计签名密钥，组合根注入 */
     bool production;                   /**< 是否生产环境，组合根注入 */
+    struct stream_engine_s *engine;    /**< 装配该管线的引擎，由加载器注入 */
 };
 
 stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
@@ -163,16 +164,6 @@ stream_engine_t *stream_engine_create_in(stream_engine_storage_t *storage,
                                          edge_loop_t *loop, void *orch,
                                          const edge_stage_factory_entry_t *registry);
 
-stream_engine_t *stream_engine_create(const stream_bus_port_t *bus, edge_loop_t *loop,
-                                      void *orch,
-                                      const edge_stage_factory_entry_t *registry);
-
-/**
- * @brief 在指定 Loop 上创建流引擎 (用于物理隔离 L2 线程)
- */
-stream_engine_t *stream_engine_create_ex(const stream_bus_port_t *bus, edge_loop_t *loop,
-                                         void *orch,
-                                         const edge_stage_factory_entry_t *registry);
 void stream_engine_destroy(stream_engine_t *engine);
 
 void stream_engine_start(stream_engine_t *engine);
@@ -217,7 +208,8 @@ typedef pipeline_stage_t *(*stage_factory_create_fn)(const char *name,
 /**
  * @brief 注册自定义算子工厂 (支持二开产品插件化算子扩展)
  */
-int stream_engine_register_stage_factory(const char *type_name, stage_factory_create_fn factory_fn);
+int stream_engine_register_stage_factory(stream_engine_t *engine, const char *type_name,
+                                         stage_factory_create_fn factory_fn);
 
 /**
  * @brief 从声明式 YAML / JSON 文本直接装配流计算 DAG (包含无环拓扑检查与自动连线)

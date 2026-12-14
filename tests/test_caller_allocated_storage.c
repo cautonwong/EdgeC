@@ -152,6 +152,7 @@ static void test_composition_root_caller_allocated_storage(void **state) {
 
     /* 6. Clean symmetric destruction */
     assert_int_equal(edge_composition_root_destroy(root), 0);
+    latest_value_fixture_destroy(&lv);
 }
 
 static void test_edge_cpu_affinity_caller_allocated_storage(void **state) {
@@ -506,6 +507,41 @@ static void test_edge_service_caller_allocated_storage(void **state) {
     uv_loop_close(&loop);
 }
 
+static void test_edge_service_two_instances_isolated(void **state) {
+    (void)state;
+    service_storage_t store_a;
+    service_storage_t store_b;
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    datahub_t dummy_hub;
+    memset(&dummy_hub, 0, sizeof(dummy_hub));
+    dummy_hub.loop = &loop;
+    arbiter_storage_t dummy_arb_store;
+    arbiter_t *dummy_arb = arbiter_create_in(&dummy_arb_store, &loop);
+
+    service_t *a = service_create_in(&store_a, &loop, &dummy_hub, dummy_arb, NULL, NULL);
+    service_t *b = service_create_in(&store_b, &loop, &dummy_hub, dummy_arb, NULL, NULL);
+    assert_non_null(a);
+    assert_non_null(b);
+
+    /* Per-instance discovery report and contract path. */
+    assert_int_equal(service_scan_bus(a, 1), 0);
+    char *report_a = service_get_discovery_report(a);
+    assert_non_null(report_a);
+    assert_null(service_get_discovery_report(b));
+    free(report_a);
+
+    service_set_contract_path(a, "/tmp/contracts_a.yaml");
+    assert_string_equal(service_get_contract_path(a), "/tmp/contracts_a.yaml");
+    assert_string_equal(service_get_contract_path(b), "./generated/contracts.yaml");
+
+    service_destroy(a);
+    service_destroy(b);
+    arbiter_destroy(dummy_arb);
+    uv_loop_close(&loop);
+}
+
 static void test_edge_telemetry_store_caller_allocated_storage(void **state) {
     (void)state;
     edge_telemetry_store_storage_t store_mem;
@@ -588,7 +624,7 @@ static void test_sqlite_svc_caller_allocated_storage(void **state) {
 
 static void test_stream_engine_caller_allocated_storage(void **state) {
     (void)state;
-    stream_engine_storage_t eng_store;
+    static stream_engine_storage_t eng_store;
     pipeline_stage_t *stage = stream_stage_alloc_node();
     assert_non_null(stage);
     assert_non_null(stage->storage_cfg);
@@ -622,6 +658,7 @@ int main(void) {
         cmocka_unit_test(test_edge_tensor_pipeline_caller_allocated_storage),
         cmocka_unit_test(test_edge_matrix_caller_allocated_storage),
         cmocka_unit_test(test_edge_service_caller_allocated_storage),
+        cmocka_unit_test(test_edge_service_two_instances_isolated),
         cmocka_unit_test(test_edge_telemetry_store_caller_allocated_storage),
         cmocka_unit_test(test_sqlite_svc_caller_allocated_storage),
         cmocka_unit_test(test_stream_engine_caller_allocated_storage),

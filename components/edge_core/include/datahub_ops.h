@@ -41,6 +41,7 @@ typedef enum {
  */
 typedef struct {
     datahub_backend_type_t backend_type;
+    const struct datahub_ops_s *backend_ops; /**< Injected by the composition root */
     uint32_t dds_domain_id;             /**< Default 0 */
     char dds_network_interface[64];     /**< e.g. "eth0" or "lo" */
     char shm_name[128];                 /**< ring name, e.g. "edgeos_bus" */
@@ -108,16 +109,6 @@ typedef struct datahub_ops_s {
      */
     void (*destroy)(datahub_t *hub);
 } datahub_ops_t;
-
-/**
- * @brief 动态注册 DataHub 后端协议实现 (Dependency Injection / Seam)
- */
-int datahub_register_backend(datahub_backend_type_t type, const datahub_ops_t *ops);
-
-/**
- * @brief 获取已注册的 DataHub 后端操作虚表
- */
-const datahub_ops_t *datahub_get_backend(datahub_backend_type_t type);
 
 #ifdef __cplusplus
 }
