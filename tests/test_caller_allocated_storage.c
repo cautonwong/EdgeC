@@ -152,6 +152,7 @@ static void test_composition_root_caller_allocated_storage(void **state) {
 
     /* 6. Clean symmetric destruction */
     assert_int_equal(edge_composition_root_destroy(root), 0);
+    latest_value_fixture_destroy(&lv);
 }
 
 static void test_edge_cpu_affinity_caller_allocated_storage(void **state) {
@@ -506,6 +507,55 @@ static void test_edge_service_caller_allocated_storage(void **state) {
     uv_loop_close(&loop);
 }
 
+static void test_edge_service_two_instances_isolated(void **state) {
+    (void)state;
+    service_storage_t store_a;
+    service_storage_t store_b;
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    datahub_t hub;
+    assert_int_equal(datahub_init(&hub, &loop, "svc_cursor_isolation", 64, NULL, 0, NULL), 0);
+    arbiter_storage_t dummy_arb_store;
+    arbiter_t *dummy_arb = arbiter_create_in(&dummy_arb_store, &loop);
+
+    service_t *a = service_create_in(&store_a, &loop, &hub, dummy_arb, NULL, NULL);
+    service_t *b = service_create_in(&store_b, &loop, &hub, dummy_arb, NULL, NULL);
+    assert_non_null(a);
+    assert_non_null(b);
+
+    /* Per-instance discovery report and contract path. */
+    assert_int_equal(service_scan_bus(a, 1), 0);
+    char *report_a = service_get_discovery_report(a);
+    assert_non_null(report_a);
+    assert_null(service_get_discovery_report(b));
+    free(report_a);
+
+    service_set_contract_path(a, "/tmp/contracts_a.yaml");
+    assert_string_equal(service_get_contract_path(a), "/tmp/contracts_a.yaml");
+    assert_string_equal(service_get_contract_path(b), "./generated/contracts.yaml");
+
+    /* Independent IPC forward cursors: A draining the ring must not skip B's
+     * messages, and each cursor advances only for its own instance. */
+    pipe_msg_t msg = {0};
+    msg.type = PIPEMSG_TYPE_SCALAR;
+    msg.payload.val.f = 1.0;
+    for (int i = 0; i < 3; i++) assert_int_equal(datahub_write_ring(&hub, &msg), 0);
+    assert_int_equal(service_forward_drain(a), 3);
+    assert_int_equal(service_forward_drain(b), 3);
+    assert_int_equal(datahub_write_ring(&hub, &msg), 0);
+    assert_int_equal(service_forward_drain(a), 1);
+    assert_int_equal(service_forward_drain(b), 1);
+    assert_int_equal(service_forward_drain(a), 0);
+
+    service_destroy(a);
+    service_destroy(b);
+    arbiter_destroy(dummy_arb);
+    datahub_destroy(&hub);
+    for (int i = 0; i < 200 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
 static void test_edge_telemetry_store_caller_allocated_storage(void **state) {
     (void)state;
     edge_telemetry_store_storage_t store_mem;
@@ -588,16 +638,17 @@ static void test_sqlite_svc_caller_allocated_storage(void **state) {
 
 static void test_stream_engine_caller_allocated_storage(void **state) {
     (void)state;
-    stream_engine_storage_t eng_store;
-    pipeline_stage_t *stage = stream_stage_alloc_node();
-    assert_non_null(stage);
-    assert_non_null(stage->storage_cfg);
-    assert_non_null(stage->storage_state);
+    static stream_engine_storage_t eng_store;
 
     uv_loop_t loop;
     uv_loop_init(&loop);
     stream_engine_t *eng = stream_engine_create_in_datahub(&eng_store, NULL, &loop, NULL, NULL);
     assert_non_null(eng);
+
+    pipeline_stage_t *stage = stream_stage_alloc_node(eng);
+    assert_non_null(stage);
+    assert_non_null(stage->storage_cfg);
+    assert_non_null(stage->storage_state);
 
     stream_engine_destroy(eng);
     uv_loop_close(&loop);
@@ -622,6 +673,7 @@ int main(void) {
         cmocka_unit_test(test_edge_tensor_pipeline_caller_allocated_storage),
         cmocka_unit_test(test_edge_matrix_caller_allocated_storage),
         cmocka_unit_test(test_edge_service_caller_allocated_storage),
+        cmocka_unit_test(test_edge_service_two_instances_isolated),
         cmocka_unit_test(test_edge_telemetry_store_caller_allocated_storage),
         cmocka_unit_test(test_sqlite_svc_caller_allocated_storage),
         cmocka_unit_test(test_stream_engine_caller_allocated_storage),

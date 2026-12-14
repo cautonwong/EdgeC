@@ -40,7 +40,7 @@ static void test_null_float_keeps_declared_default(void **state) {
 
     edge_params_register_metadata(params, k_params, 1);
     pump(&loop);
-    assert_float_equal(edge_params_get_float(0), 220.0f, 0.001);
+    assert_float_equal(edge_params_get_float(params, 0), 220.0f, 0.001);
     edge_params_destroy(params);
 
     sqlite_svc_destroy(db);
@@ -63,10 +63,10 @@ static void test_params_roundtrip_through_store(void **state) {
     assert_non_null(params);
     edge_params_register_metadata(params, k_params, 1);
     pump(&loop);
-    assert_float_equal(edge_params_get_float(0), 220.0f, 0.001);
+    assert_float_equal(edge_params_get_float(params, 0), 220.0f, 0.001);
     assert_int_equal(edge_param_set_float(params, "voltage_a", 231.0), EDGE_OK);
     pump(&loop);
-    assert_float_equal(edge_params_get_float(0), 231.0f, 0.001);
+    assert_float_equal(edge_params_get_float(params, 0), 231.0f, 0.001);
     edge_params_destroy(params);
 
     edge_params_storage_t reloaded_storage;
@@ -74,7 +74,7 @@ static void test_params_roundtrip_through_store(void **state) {
     assert_non_null(reloaded);
     edge_params_register_metadata(reloaded, k_params, 1);
     pump(&loop);
-    assert_float_equal(edge_params_get_float(0), 231.0f, 0.001);
+    assert_float_equal(edge_params_get_float(reloaded, 0), 231.0f, 0.001);
     edge_params_destroy(reloaded);
 
     sqlite_svc_destroy(db);
@@ -97,11 +97,32 @@ static void test_rejects_non_contiguous_ids(void **state) {
     edge_params_destroy(params);
 }
 
+static void test_params_instances_are_isolated(void **state) {
+    (void)state;
+    edge_params_storage_t storage_a;
+    edge_params_storage_t storage_b;
+    edge_params_t *a = edge_params_create_in(&storage_a, NULL, NULL);
+    edge_params_t *b = edge_params_create_in(&storage_b, NULL, NULL);
+    assert_non_null(a);
+    assert_non_null(b);
+
+    edge_params_register_metadata(a, k_params, 1);
+    edge_params_register_metadata(b, k_params, 1);
+    assert_int_equal(edge_param_set_float(a, "voltage_a", 231.0), EDGE_OK);
+    assert_float_equal(edge_params_get_float(a, 0), 231.0f, 0.001);
+    assert_float_equal(edge_params_get_float(b, 0), 220.0f, 0.001);
+
+    edge_params_destroy(a);
+    assert_float_equal(edge_params_get_float(b, 0), 220.0f, 0.001);
+    edge_params_destroy(b);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_params_roundtrip_through_store),
         cmocka_unit_test(test_null_float_keeps_declared_default),
         cmocka_unit_test(test_rejects_non_contiguous_ids),
+        cmocka_unit_test(test_params_instances_are_isolated),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

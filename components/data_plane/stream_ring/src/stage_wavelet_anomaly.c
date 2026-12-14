@@ -88,8 +88,10 @@ static void _wavelet_cleanup(void *priv) {
  * @brief 小波异常检测算子工厂
  * 参数: u1=alarm_tag, f1=threshold, f2=size(power of 2), f3=level
  */
-pipeline_stage_t *stage_wavelet_anomaly_create(uint32_t alarm_tag, double threshold, size_t size, uint32_t level) {
-    pipeline_stage_t *s = stream_stage_alloc_node();
+pipeline_stage_t *stage_wavelet_anomaly_create(stream_engine_t *engine, uint32_t alarm_tag,
+                                               double threshold, size_t size, uint32_t level) {
+    pipeline_stage_t *s = stream_stage_alloc_node(engine);
+    if (!s) return NULL;
     wavelet_st_t *ctx = (wavelet_st_t *)s->storage_state;
     memset(ctx, 0, sizeof(*ctx));
 
@@ -114,7 +116,8 @@ pipeline_stage_t *stage_wavelet_anomaly_create(uint32_t alarm_tag, double thresh
 
 /* File-local prototypes. */
 pipeline_stage_t *stage_wavelet_anomaly_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
-pipeline_stage_t *stage_wavelet_anomaly_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    (void)ctx;
-    return stage_wavelet_anomaly_create((uint32_t)def->params.u1, def->params.f1, 
-                                       (size_t)def->params.f2, (uint32_t)def->params.f3);
+pipeline_stage_t *stage_wavelet_anomaly_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    return stage_wavelet_anomaly_create(ctx ? ctx->engine : NULL, (uint32_t)def->params.u1,
+                                       def->params.f1, (size_t)def->params.f2,
+                                       (uint32_t)def->params.f3);
 }

@@ -13,6 +13,8 @@
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
 
+static stream_engine_storage_t g_se_storage;
+
 typedef struct {
     datahub_t hub;
     arbiter_t* arb;
@@ -26,7 +28,7 @@ static int setup(void** state) {
     uv_loop_init(&ctx->loop);
     datahub_init(&ctx->hub, &ctx->loop, "tdd_full", 256, NULL, 0, NULL);
     arbiter_init(&ctx->arb, &ctx->loop);
-    ctx->engine = stream_engine_create_datahub(&ctx->hub, uv_default_loop(), NULL, NULL);
+    ctx->engine = stream_engine_create_datahub(&g_se_storage, &ctx->hub, uv_default_loop(), NULL, NULL);
 
     ctx->svc = service_new(&ctx->loop, &ctx->hub, ctx->arb, ctx->engine, NULL);
     *state = ctx;

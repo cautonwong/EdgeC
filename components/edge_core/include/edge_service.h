@@ -99,6 +99,14 @@ int service_post_cmd(service_t *svc, cmd_msg_t *cmd);
 void service_add_ipc_bridge(service_t *svc, const char *uds_path);
 
 /**
+ * @brief 排空 DataHub 环中尚未转发的事件，返回排空条数。
+ *
+ * 只推进本实例的转发游标（svc->ipc_forward_seq）：两个 service_t 各自
+ * 拥有独立游标，A 的排空不会跳过 B 的消息。供 IPC 桥接与诊断使用。
+ */
+size_t service_forward_drain(service_t *svc);
+
+/**
  * @brief [S11] 触发总线扫描发现设备
  */
 int service_scan_bus(service_t *svc, int bus_id);

@@ -796,8 +796,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         return NULL;
     }
 
-    app->stream_eng = stream_engine_create_datahub_ex(app->hub, &app->latest_value, NULL, app->orch,
-                                                      edge_stage_factory_get_registry());
+    app->stream_eng = stream_engine_create_datahub_ex(&app->stream_eng_storage, app->hub,
+        &app->latest_value, NULL, app->orch, edge_stage_factory_get_registry());
     pipeline_loader_ctx_t loader_ctx = _iems_loader_ctx(app);
     uint32_t pipeline_count = 0;
     const edge_pipeline_def_t* pipelines = iems_get_pipelines(&pipeline_count);

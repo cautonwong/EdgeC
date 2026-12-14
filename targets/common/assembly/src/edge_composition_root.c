@@ -69,22 +69,24 @@ static int _init_container_resources(edge_composition_container_t *container, co
     uint32_t ring_cap = cfg->ring_capacity ? (uint32_t)cfg->ring_capacity : 4096;
     datahub_backend_type_t backend = cfg->backend_type;
 
-    /* Register available infra backends into the DataHub registry.
-     * Guarded on EDGE_HAVE_*_BACKEND, which edge_infra/CMakeLists.txt derives from the
-     * same condition that adds the backend source file. Guarding on the Kconfig macro
-     * instead is what broke the trimmed link: autoconf.h and the CMake source list can
-     * disagree, and then this file references a symbol nobody compiled (#416). */
+    /* Inject the available backend vtable. Guarded on EDGE_HAVE_*_BACKEND, which
+     * edge_infra/CMakeLists.txt derives from the same condition that adds the
+     * backend source file. Guarding on the Kconfig macro instead is what broke
+     * the trimmed link: autoconf.h and the CMake source list can disagree, and
+     * then this file references a symbol nobody compiled (#416). */
+    const datahub_ops_t *backend_ops = NULL;
 #if defined(EDGE_HAVE_DDS_BACKEND)
     {
         extern const datahub_ops_t g_datahub_dds_ops;
-        datahub_register_backend(DATAHUB_BACKEND_DDS, &g_datahub_dds_ops);
+        backend_ops = &g_datahub_dds_ops;
     }
 #else
     LOG_WARN(LOG_CAT_CORE, "DDS backend not compiled in; DATAHUB_BACKEND_DDS unavailable");
 #endif
 
     /* Degrade instead of failing the whole node when the requested backend is absent */
-    if (backend != DATAHUB_BACKEND_SHM && !datahub_get_backend(backend)) {
+    if (backend != DATAHUB_BACKEND_SHM &&
+        (backend != DATAHUB_BACKEND_DDS || !backend_ops)) {
         LOG_WARN(LOG_CAT_CORE, "DataHub backend %d unavailable, falling back to SHM", (int)backend);
         backend = DATAHUB_BACKEND_SHM;
     }
@@ -93,6 +95,7 @@ static int _init_container_resources(edge_composition_container_t *container, co
     if (backend != DATAHUB_BACKEND_SHM) {
         datahub_config_t hub_conf = {
             .backend_type = backend,
+            .backend_ops = backend_ops,
             .ring_slots = ring_cap
         };
         strncpy(hub_conf.shm_name, p_name, sizeof(hub_conf.shm_name) - 1);

@@ -10,14 +10,17 @@
 #include "stream_engine.h"
 
 // Forward declaration
-pipeline_stage_t* stage_wavelet_anomaly_create(uint32_t alarm_tag, double threshold, size_t size,
-                                               uint32_t level);
+pipeline_stage_t* stage_wavelet_anomaly_create(stream_engine_t* engine, uint32_t alarm_tag,
+                                               double threshold, size_t size, uint32_t level);
 
 static void test_wavelet_anomaly_detection(void** state) {
     (void)state;
+    static stream_engine_storage_t engine_storage;
+    stream_engine_t* engine = stream_engine_create_in(&engine_storage, NULL, NULL, NULL, NULL);
+    assert_non_null(engine);
 
     // Create stage: Alarm Tag 9999, Threshold 5.0, Window 256, Level 1
-    pipeline_stage_t* stage = stage_wavelet_anomaly_create(9999, 5.0, 256, 1);
+    pipeline_stage_t* stage = stage_wavelet_anomaly_create(engine, 9999, 5.0, 256, 1);
     assert_non_null(stage);
 
     pipe_msg_t ev = {0};
@@ -58,6 +61,7 @@ static void test_wavelet_anomaly_detection(void** state) {
 
     // Cleanup
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    stream_engine_destroy(engine);
 }
 
 int main(void) {

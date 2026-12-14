@@ -27,6 +27,8 @@
 #include "datahub_priv.h"
 #include "latest_value_fixture.h"
 
+static stream_engine_storage_t g_se_storage;
+
 typedef struct {
     uv_loop_t loop;
     datahub_t hub;
@@ -116,7 +118,7 @@ static int setup(void** state) {
     static const edge_stage_factory_entry_t test_stages[] = {
         {"mpc_dispatch", stage_mpc_dispatch_create_v2}, {NULL, NULL}};
     printf("[DEBUG] Setup: Creating StreamEngine...\n");
-    ctx->engine = stream_engine_create_datahub_ex(&ctx->hub, &ctx->lv.port, &ctx->loop, NULL,
+    ctx->engine = stream_engine_create_datahub_ex(&g_se_storage, &ctx->hub, &ctx->lv.port, &ctx->loop, NULL,
                                                  test_stages);
     if (!ctx->engine) {
         printf("[ERROR] Failed to create StreamEngine\n");
@@ -152,6 +154,7 @@ static int teardown(void** state) {
 
     printf("[DEBUG] Teardown: Destroying datahub...\n");
     datahub_destroy(&ctx->hub);
+    latest_value_fixture_destroy(&ctx->lv);
 
     if (ctx->arb) arbiter_destroy(ctx->arb);
 

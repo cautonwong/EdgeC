@@ -253,6 +253,8 @@ target_link_libraries(test_io_http PRIVATE CURL::libcurl)
 # 4. 流处理引擎测试 (Compute Plane)
 add_edge_test(test_stream_engine test_stream_engine.c)
 
+add_edge_test(test_stream_stage_arena test_stream_stage_arena.c)
+
 add_edge_test(test_stream_batch_ownership test_stream_batch_ownership.c)
 
 add_edge_test(test_stage_factory_extension test_stage_factory_extension.c)

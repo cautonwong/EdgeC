@@ -11,19 +11,19 @@
 #include <uv.h>
 
 #include "edge_log.h"
-// 紧凑型缓存：仅存放当前产品激活的参数
-extern edge_param_value_t *g_compact_cache;
-extern int g_compact_count;
 
 struct edge_params_s {
     const edge_params_store_t *store;
     edge_bus_datahub_port_t publish_port;
     const edge_param_info_t *meta_table;
     int meta_count;
+    // 紧凑型缓存：仅存放当前产品激活的参数
+    edge_param_value_t *compact_cache;
+    int compact_count;
 };
 
 static void _sync_to_datahub(edge_params_t *ctx, int idx) {
-    if (!ctx || !ctx->publish_port.publish || !g_compact_cache || idx >= g_compact_count) return;
+    if (!ctx || !ctx->publish_port.publish || !ctx->compact_cache || idx >= ctx->compact_count) return;
     const edge_param_info_t *meta = &ctx->meta_table[idx];
     if (meta->tag_id == 0) return;
     pipe_msg_t msg = {0};
@@ -31,10 +31,10 @@ static void _sync_to_datahub(edge_params_t *ctx, int idx) {
     msg.tag_id = meta->tag_id;
     if (meta->type == PARAM_TYPE_FLOAT) {
         msg.type = PIPEMSG_TYPE_SCALAR;
-        msg.payload.val.f = g_compact_cache[idx].f;
+        msg.payload.val.f = ctx->compact_cache[idx].f;
     } else {
         msg.type = PIPEMSG_TYPE_SCALAR;  // 统一用标量简化处理，或按需完善类型
-        msg.payload.val.i = g_compact_cache[idx].i;
+        msg.payload.val.i = ctx->compact_cache[idx].i;
     }
     ctx->publish_port.publish(ctx->publish_port.ctx, &msg);
 }
@@ -66,16 +66,16 @@ void edge_params_register_metadata(edge_params_t *ctx, const edge_param_info_t *
     ctx->meta_table = table;
     ctx->meta_count = count;
 
-    if (g_compact_cache) {
-        free(g_compact_cache);
+    if (ctx->compact_cache) {
+        free(ctx->compact_cache);
     }
-    g_compact_cache = calloc((size_t)count, sizeof(edge_param_value_t));
-    g_compact_count = count;
+    ctx->compact_cache = calloc((size_t)count, sizeof(edge_param_value_t));
+    ctx->compact_count = count;
 
     LOG_INFO(LOG_CAT_CORE, "Registering %d parameters into compact SHM cache...", count);
 
     for (int i = 0; i < count; i++) {
-        g_compact_cache[i] = table[i].def_val;
+        ctx->compact_cache[i] = table[i].def_val;
 
         if (ctx->store) {
             if (table[i].type == PARAM_TYPE_FLOAT) {
@@ -95,12 +95,12 @@ void edge_params_register_metadata(edge_params_t *ctx, const edge_param_info_t *
                 if (ctx->store->load_float) {
                     double value = 0;
                     if (ctx->store->load_float(ctx->store->ctx, table[i].name, &value) == 0)
-                        g_compact_cache[i].f = value;
+                        ctx->compact_cache[i].f = value;
                 }
             } else if (ctx->store->load_int) {
                 int64_t value = 0;
                 if (ctx->store->load_int(ctx->store->ctx, table[i].name, &value) == 0)
-                    g_compact_cache[i].i = value;
+                    ctx->compact_cache[i].i = value;
             }
         }
 
@@ -109,32 +109,32 @@ void edge_params_register_metadata(edge_params_t *ctx, const edge_param_info_t *
     }
 }
 
-float edge_params_get_float(edge_param_id_t id) {
-    if (!g_compact_cache || (int)id >= g_compact_count) return 0.0f;
-    return (float)g_compact_cache[id].f;
+float edge_params_get_float(edge_params_t *ctx, edge_param_id_t id) {
+    if (!ctx || !ctx->compact_cache || (int)id >= ctx->compact_count) return 0.0f;
+    return (float)ctx->compact_cache[id].f;
 }
 
-int64_t edge_params_get_int(edge_param_id_t id) {
-    if (!g_compact_cache || (int)id >= g_compact_count) return 0;
-    return g_compact_cache[id].i;
+int64_t edge_params_get_int(edge_params_t *ctx, edge_param_id_t id) {
+    if (!ctx || !ctx->compact_cache || (int)id >= ctx->compact_count) return 0;
+    return ctx->compact_cache[id].i;
 }
 
 double edge_param_get_float(edge_params_t *ctx, const char *key, double def_val) {
-    if (!ctx || !key || !g_compact_cache) return def_val;
+    if (!ctx || !key || !ctx->compact_cache) return def_val;
     for (int i = 0; i < ctx->meta_count; i++) {
-        if (strcmp(ctx->meta_table[i].name, key) == 0) return g_compact_cache[i].f;
+        if (strcmp(ctx->meta_table[i].name, key) == 0) return ctx->compact_cache[i].f;
     }
     return def_val;
 }
 
 edge_status_t edge_param_set_float(edge_params_t *ctx, const char *key, double val) {
-    if (!ctx || !key || !g_compact_cache) return EDGE_ERR_INVALID_PARAM;
+    if (!ctx || !key || !ctx->compact_cache) return EDGE_ERR_INVALID_PARAM;
     for (int i = 0; i < ctx->meta_count; i++) {
         if (strcmp(ctx->meta_table[i].name, key) == 0) {
             if (val < ctx->meta_table[i].min || val > ctx->meta_table[i].max) {
                 return EDGE_ERR_INVALID_PARAM;
             }
-            g_compact_cache[i].f = val;
+            ctx->compact_cache[i].f = val;
             if (ctx->store && ctx->store->save_float)
                 ctx->store->save_float(ctx->store->ctx, key, val);
             _sync_to_datahub(ctx, i);
@@ -145,25 +145,25 @@ edge_status_t edge_param_set_float(edge_params_t *ctx, const char *key, double v
 }
 
 int edge_params_restore_factory(edge_params_t *ctx) {
-    if (!ctx || !ctx->meta_table || !g_compact_cache) return -1;
+    if (!ctx || !ctx->meta_table || !ctx->compact_cache) return -1;
     for (int i = 0; i < ctx->meta_count; i++) {
-        g_compact_cache[i] = ctx->meta_table[i].def_val;
+        ctx->compact_cache[i] = ctx->meta_table[i].def_val;
     }
     return 0;
 }
 
 int edge_params_restore_single(edge_params_t *ctx, edge_param_id_t id) {
-    if (!ctx || (int)id >= ctx->meta_count || !g_compact_cache) return -1;
-    g_compact_cache[id] = ctx->meta_table[id].def_val;
+    if (!ctx || (int)id >= ctx->meta_count || !ctx->compact_cache) return -1;
+    ctx->compact_cache[id] = ctx->meta_table[id].def_val;
     return 0;
 }
 
 void edge_params_destroy(edge_params_t *ctx) {
     if (!ctx) return;
-    if (g_compact_cache) {
-        free(g_compact_cache);
-        g_compact_cache = NULL;
-        g_compact_count = 0;
+    if (ctx->compact_cache) {
+        free(ctx->compact_cache);
+        ctx->compact_cache = NULL;
+        ctx->compact_count = 0;
     }
     /* 存储由调用方持有，这里不释放 ctx。 */
 }
