@@ -126,6 +126,9 @@ static void test_destroy_releases_dangling_executor(void** state) {
     assert_int_equal(bus_orchestrator_setup_master(orch, 0, "ModbusRTU", 1), 0);
 
     bus_orchestrator_destroy(orch);
+    /* The embedded audit_timer closes asynchronously on the loop; let the
+     * close complete before reclaiming the storage it lives in. */
+    for (int i = 0; i < 2; i++) uv_run(&loop, UV_RUN_NOWAIT);
     free(storage);
 
     cmd_msg_t* done = calloc(1, sizeof(*done));

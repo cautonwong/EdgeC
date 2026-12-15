@@ -95,6 +95,12 @@ void bus_orchestrator_trigger_reload(bus_orchestrator_t *ctx);
  */
 struct net_buf_pool *bus_orchestrator_get_pool(bus_orchestrator_t *ctx);
 
+/**
+ * @brief 销毁编排器实例
+ * @note audit_timer 内嵌在 bus_orchestrator_storage_t 中，destroy 通过 uv_close
+ *       异步关闭。调用方若要释放或复用 storage，必须先排空事件循环
+ *       （uv_run(loop, UV_RUN_NOWAIT)），否则 libuv 关闭路径会访问已释放内存。
+ */
 void bus_orchestrator_destroy(bus_orchestrator_t *ctx);
 
 #endif
