@@ -98,6 +98,15 @@ static int iec104_on_init(edge_driver_ctx_t *ctx) {
     return 0;
 }
 
+/* 会话销毁时归还 APCI 未确认 I 帧的备份引用；槽位随后会被复用，不能把
+ * 这些缓冲的引用留在 unacked_frames 里泄漏 net_buf 池。 */
+static void iec104_on_cleanup(edge_driver_ctx_t *ctx) {
+    if (!ctx || !ctx->priv) return;
+    iec104_session_t *s = (iec104_session_t *)ctx->priv;
+    if (s->initialized && s->apci) iec104_apci_release_unacked(s->apci);
+    s->initialized = false;
+}
+
 /* 死区缓存：找 ioa 的槽位，找不到就占一个空槽 */
 static iec104_cache_slot_t *iec104_cache_find(iec104_session_t *s, uint32_t ioa, bool create) {
     iec104_cache_slot_t *free_slot = NULL;
@@ -700,6 +709,7 @@ const edge_driver_t iec104_driver = {
     .ctx_size = sizeof(iec104_session_t),  /* 序号与状态机必须跨帧 */
     .req_priv_size = sizeof(iec104_req_t), /* 请求 scratch 只放这一个点 */
     .on_init = iec104_on_init,
+    .on_cleanup = iec104_on_cleanup,
     .req_prepare = iec104_req_prepare,
     .req_encode = iec104_req_encode,
     .req_decode = iec104_req_decode,

@@ -41,6 +41,15 @@ static void* make_session(net_buf_pool_t* pool) {
     return make_session_role(pool, PROTOCOL_ROLE_MASTER);
 }
 
+/* Production session teardown runs on_cleanup before freeing priv; mirror it
+ * here so unacked APCI frames release their net_buf pool references. */
+static void free_session(void* session) {
+    if (!session) return;
+    edge_driver_ctx_t ctx = {.driver = &iec104_driver, .priv = session};
+    if (iec104_driver.on_cleanup) iec104_driver.on_cleanup(&ctx);
+    free(session);
+}
+
 /* 104 是面向连接的：encode 之前链路必须是 CONNECTED，
  * 用真实的 STARTDT CON 帧把状态推过去，而不是去戳驱动的私有字段。 */
 static void activate_link(void* session, net_buf_pool_t* pool) {
@@ -98,7 +107,7 @@ static void test_control_setpoint_encodes_act_asdu(void** state) {
     assert_int_equal(b.len, 8);
 
     net_buf_unref(out);
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -127,7 +136,7 @@ static void test_control_rejects_measurement_type(void** state) {
                                   false, 0.0),
         0);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -151,7 +160,7 @@ static void test_control_requires_connected_link(void** state) {
     assert_int_equal(out->b.len, 0);
 
     net_buf_unref(out);
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -252,7 +261,7 @@ static void test_stopdt_acknowledged_and_pauses_spontaneous(void** state) {
     assert_u_frame(out, 0x83);
     net_buf_unref(out);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -310,7 +319,7 @@ static void test_startdt_act_resumes_spontaneous(void** state) {
     assert_true(f > 1.99f && f < 2.01f);
     net_buf_unref(tx);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -337,6 +346,7 @@ static edge_driver_ctx_t* fake_session_create(void* ctx, const char* protocol,
 }
 
 static void fake_session_destroy(edge_driver_ctx_t* session) {
+    if (session->driver && session->driver->on_cleanup) session->driver->on_cleanup(session);
     free(session->priv);
     free(session);
 }
@@ -542,6 +552,7 @@ static void test_apci_t1_timeout_wins_over_t2_t3(void** state) {
     assert_int_equal(iec104_apci_tick(mgr, t0 + 14000), IEC104_EVENT_NONE);
     assert_int_equal(iec104_apci_tick(mgr, t0 + 16000), IEC104_EVENT_T1_TIMEOUT);
 
+    iec104_apci_release_unacked(mgr);
     net_buf_unref(asdu);
     net_buf_pool_destroy(pool);
 }
@@ -630,7 +641,7 @@ static void test_t1_timeout_closes_link_once(void** state) {
     assert_int_not_equal(iec104_driver.req_encode(priv, session, enc), 0);
 
     net_buf_unref(enc);
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -697,7 +708,7 @@ static void test_t1_timeout_fires_during_continuous_spontaneous(void** state) {
     assert_null(tx);
     assert_int_equal(g_close_calls, 1);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -738,7 +749,7 @@ static void test_spontaneous_frame_does_not_swallow_testfr(void** state) {
     assert_int_equal(tick_once(session, pool, &tx), -1);
     assert_null(tx);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 

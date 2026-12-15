@@ -396,7 +396,7 @@ static int _execute_archive_method(dcu_inventory_t *inv, const router_sink_ops_t
             const production_meter_t *m = dcu_inventory_by_seq(inv, op->config_seq);
             if (!m) return EDGE_SLAVE_SRC_NOT_FOUND;
             char address[MAX_ADDR_LEN];
-            strncpy(address, m->address, sizeof(address) - 1);
+            memcpy(address, m->address, sizeof(address) - 1);
             address[sizeof(address) - 1] = '\0';
             int del = _delete_addr(sink, address);
             if (del != 0) return del;
