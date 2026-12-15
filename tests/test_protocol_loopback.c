@@ -34,6 +34,8 @@ typedef struct {
     driver_manager_t* drv_mgr;
     driver_manager_storage_t drv_mgr_storage;
     net_buf_pool_t pool;
+    io_handle_t* master_io;
+    io_handle_t* slave_io;
     uv_timer_t watchdog;
 
     int received_count;
@@ -114,6 +116,8 @@ static int setup(void** state) {
     io_handle_t* slave_io = io_executor_create_from_fd(&ctx->loop, fds[1], &ctx->pool);
     assert_non_null(master_io);
     assert_non_null(slave_io);
+    ctx->master_io = master_io;
+    ctx->slave_io = slave_io;
 
     assert_int_equal(bus_orchestrator_attach_io(ctx->orch, 0, master_io), 0);
     assert_int_equal(bus_orchestrator_attach_io(ctx->orch, 1, slave_io), 0);
@@ -163,6 +167,8 @@ static int teardown(void** state) {
     if (ctx->orch) bus_orchestrator_destroy(ctx->orch);
     if (ctx->arb) arbiter_destroy(ctx->arb);
     if (ctx->drv_mgr) driver_manager_destroy(ctx->drv_mgr);
+    if (ctx->master_io) io_handle_destroy(ctx->master_io);
+    if (ctx->slave_io) io_handle_destroy(ctx->slave_io);
 
     uv_walk(&ctx->loop, on_walk_close, NULL);
     /* 有界排空：uv_run(DEFAULT/阻塞) 在残留句柄上会一直等，CI 就变成 180s 超时 */

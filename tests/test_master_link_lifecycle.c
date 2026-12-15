@@ -125,7 +125,6 @@ static link_ctx_t *make_ctx(void) {
     link_ctx_t *ctx = calloc(1, sizeof(link_ctx_t));
     assert_non_null(ctx);
     assert_int_equal(uv_loop_init(&ctx->loop), 0);
-    /* shortcut: io handle 关不掉(executor 没有 close API),用例跑完靠进程退出回收 */
 
     assert_int_equal(datahub_init(&ctx->hub, &ctx->loop, "/test_master_link_lifecycle", 8, NULL, 0, NULL),
                      0);
@@ -150,14 +149,16 @@ static link_ctx_t *make_ctx(void) {
 
 static void teardown_ctx(link_ctx_t *ctx) {
     if (ctx->peer_fd >= 0) close(ctx->peer_fd);
-    arbiter_destroy(ctx->arb);
+    /* Orchestrator borrows the arbiter, so it must go first; its destroy
+     * detaches the arbiter executor while the arbiter is still alive. */
     bus_orchestrator_destroy(ctx->orch);
+    arbiter_destroy(ctx->arb);
     driver_manager_destroy(ctx->drv_mgr);
-    /* 循环里还有没清的句柄(io handle 没有关闭 API),uv_loop_close 会返回 EBUSY,
-     * 这里不假装它成功;进程退出即回收 */
-    uv_run(&ctx->loop, UV_RUN_NOWAIT);
+    if (ctx->master_io) io_handle_destroy(ctx->master_io);
     datahub_destroy(&ctx->hub);
+    for (int i = 0; i < 200 && uv_loop_alive(&ctx->loop); i++) uv_run(&ctx->loop, UV_RUN_NOWAIT);
     net_buf_pool_destroy(&ctx->pool);
+    assert_int_equal(uv_loop_close(&ctx->loop), 0);
     free(ctx);
 }
 

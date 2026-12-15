@@ -348,6 +348,7 @@ static int rest_teardown(void **state) {
         if (f->arb) arbiter_destroy(f->arb);
         uv_run(&f->loop, UV_RUN_NOWAIT);
         uv_loop_close(&f->loop);
+        net_buf_pool_destroy(&f->pool);
         free(f->hub);
         free(f);
     }

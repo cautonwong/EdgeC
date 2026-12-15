@@ -178,6 +178,12 @@ struct net_buf_pool *bus_orchestrator_get_pool(bus_orchestrator_t *ctx) {
 
 void bus_orchestrator_destroy(bus_orchestrator_t *ctx) {
     if (!ctx) return;
+    /* The arbiter outlives this orchestrator; detach its executor so no
+     * callback can dereference freed orchestrator storage. */
+    if (ctx->arb) {
+        arbiter_clear_executor(ctx->arb, ctx);
+        ctx->arb = NULL;
+    }
     /* Engines live in orchestrator-owned slots and borrow their io handle from
      * the bus; detach closes each engine timer before the caller drops the io. */
     for (int i = 0; i < ctx->max_buses && i < ARBITER_MAX_BUSES; i++) {
