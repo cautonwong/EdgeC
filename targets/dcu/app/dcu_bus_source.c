@@ -114,7 +114,8 @@ static void _on_done(int status, const pipe_msg_t *result, void *user_data) {
             if (open) {
                 c->proto_id = spare;
                 c->retried = 1;
-                int retry_rc = edge_api_read_tag((int)m->channel_id, c->protocol, meter_idx,
+                int retry_rc = edge_api_read_tag(dcu_node_get_edge_api(bs->node),
+                                                 (int)m->channel_id, c->protocol, meter_idx,
                                                  spare, ARBITER_PRIO_LOW, _on_done, c);
                 if (retry_rc == 0 && poller) dcu_poller_note_tx(poller, c->task_mask);
                 if (retry_rc == 0) {
@@ -196,8 +197,9 @@ static int _submit(void *ctx, uint32_t meter_idx, uint32_t tag_id, uint32_t task
 
     /* 抄表是后台任务：低优先级，让交互式请求先过总线 */
     dcu_poller_t *poller = bs->node ? dcu_node_get_poller(bs->node) : NULL;
-    int submit_rc = edge_api_read_tag((int)m->channel_id, m->protocol, meter_idx, proto_id,
-                                      ARBITER_PRIO_LOW, _on_done, c);
+    int submit_rc = edge_api_read_tag(dcu_node_get_edge_api(bs->node), (int)m->channel_id,
+                                      m->protocol, meter_idx, proto_id, ARBITER_PRIO_LOW,
+                                      _on_done, c);
     if (submit_rc == 0 && poller) dcu_poller_note_tx(poller, task_mask);
     if (submit_rc != 0) {
         uv_mutex_lock(&bs->lock);

@@ -92,6 +92,11 @@ const char *service_get_contract_path(service_t *svc);
 void *service_get_control_port(service_t *svc);
 void service_set_control_port(service_t *svc, void *port);
 
+/** @brief Consumer-owned high-level IO API used by the REST raw path. */
+struct edge_api_s;
+void service_set_edge_api(service_t *svc, struct edge_api_s *api);
+struct edge_api_s *service_get_edge_api(service_t *svc);
+
 int service_post_cmd(service_t *svc, cmd_msg_t *cmd);
 /**
  * @brief [S9] 添加 IPC 桥接，将内部总线转发至外部 UDS 地址

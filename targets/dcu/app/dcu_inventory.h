@@ -11,6 +11,7 @@
 #include "contract_data_types.h"
 
 typedef struct sqlite3 sqlite3;
+struct edge_api_s;
 
 /**
  * @brief 6001 采集档案配置单元（标准 A.7 的 Basic + Extended）。
@@ -92,6 +93,7 @@ typedef struct {
      * 档案清空后第一只重新加入的表、或绑定表删除后仍存活的最小 slot 表接任。 */
     uint32_t terminal_slot;
     uint16_t next_config_seq;  // 下一个待分配的 6001 配置序号
+    struct edge_api_s *edge_api; /* 地址表 meta 登记的属主（组合根注入） */
 } dcu_inventory_t;
 
 /* --- 生产级 API 函数原型声明 --- */

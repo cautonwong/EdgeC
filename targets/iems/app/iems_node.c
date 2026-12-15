@@ -28,6 +28,7 @@ struct iems_node_s {
     iems_node_config_t cfg;
     edge_composition_container_storage_t comp_storage;
     edge_composition_container_t *comp_root;
+    struct edge_api_s *edge_api;
     datahub_t *hub;
     point_store_t *point_store;
     point_slot_t *point_slots;
@@ -311,6 +312,14 @@ point_store_t *iems_node_get_point_store(iems_node_t *node) {
 
 const edge_latest_value_port_t *iems_node_get_latest_value_port(iems_node_t *node) {
     return node ? &node->latest_value : NULL;
+}
+
+struct edge_api_s *iems_node_get_edge_api(iems_node_t *node) {
+    return node ? node->edge_api : NULL;
+}
+
+void iems_node_set_edge_api(iems_node_t *node, struct edge_api_s *api) {
+    if (node) node->edge_api = api;
 }
 
 edge_composition_container_t *iems_node_get_container(iems_node_t *node) {

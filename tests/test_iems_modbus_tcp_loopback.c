@@ -36,6 +36,11 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "io_handle_priv.h"
 #include "modbus_codec.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 /* 第二条真实设备协议路径：南向 TCP client 主动连本机监听端，Modbus TCP 主站
  * 读请求必须真的出现在这条连接上，11 字节 MBAP 响应沿同一连接回去。
  * UDS 模拟与纯函数单测都覆盖不到启动选路、TCP 连接与请求层的组合。 */
@@ -343,7 +348,7 @@ static void _on_reconnect_tick(uv_timer_t *handle) {
     if (c->second_sent) return;
     if (c->accept_count < 2 || c->wiring.state[0] != BUS_STATE_CONNECTED) return;
     c->second_sent = true;
-    c->second_rc = edge_api_read_tag_ex(0, "ModbusTCP", TCP_SLAVE, 0,
+    c->second_rc = edge_api_read_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, 0,
                                         MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG, TCP_SCALE, NULL,
                                         0, ARBITER_PRIO_NORMAL, _on_read_done, c);
     if (c->second_rc != 0) uv_stop(&c->loop);
@@ -394,12 +399,11 @@ static int setup_common(void **state, const char *protocol, bool rtu_frames) {
     assert_int_equal(modbus_rtu_driver_register(c->drv_mgr), 0);
     assert_int_equal(modbus_tcp_driver_register(c->drv_mgr), 0);
 
-    c->orch = bus_orchestrator_create_hub_default(
-        &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 2, 8, 256);
+    c->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 2, 8, 256);
     assert_non_null(c->orch);
     /* 与 iems_app 一致：IO 池由 orchestrator 建，再交给 DataHub 的 TCP 工厂用 */
     datahub_bind_io_pool(&c->hub, bus_orchestrator_get_pool(c->orch));
-    edge_api_init(c->orch);
+    g_api = edge_api_create_in(&g_api_storage, c->orch);
 
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, protocol, 0), 0);
 
@@ -448,7 +452,7 @@ static void test_modbus_tcp_read_over_loopback(void **state) {
     tcp_ctx_t *c = (tcp_ctx_t *)*state;
 
     assert_int_equal(
-        edge_api_read_tag_ex(0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
+        edge_api_read_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
                              TCP_SCALE, NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done, c),
         0);
 
@@ -478,7 +482,7 @@ static void test_modbus_tcp_reconnects_after_peer_close(void **state) {
     tcp_ctx_t *c = (tcp_ctx_t *)*state;
 
     assert_int_equal(
-        edge_api_read_tag_ex(0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
+        edge_api_read_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
                              TCP_SCALE, NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done, c),
         0);
     uv_run(&c->loop, UV_RUN_DEFAULT);
@@ -496,7 +500,7 @@ static void test_modbus_tcp_reconnects_after_peer_close(void **state) {
     /* 引擎在事务完成后会停读；对端关闭要等下一笔命令重新开读才可见
      * （写失败或 EOF 都行）。这笔探针命令预期失败，只用来触发链路错误。 */
     assert_int_equal(
-        edge_api_read_tag_ex(0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
+        edge_api_read_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
                              TCP_SCALE, NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done, c),
         0);
     c->timed_out = false;
@@ -530,7 +534,7 @@ static void test_modbus_tcp_reconnects_after_peer_close(void **state) {
 static void test_modbus_tcp_write_over_loopback(void **state) {
     tcp_ctx_t *c = (tcp_ctx_t *)*state;
 
-    assert_int_equal(edge_api_write_tag(0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 1),
+    assert_int_equal(edge_api_write_tag(g_api, 0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 1),
                                         (double)TCP_RAW, _on_read_done, c),
                      0);
 
@@ -555,7 +559,7 @@ static void test_modbus_rtu_over_tcp_read(void **state) {
     tcp_ctx_t *c = (tcp_ctx_t *)*state;
 
     assert_int_equal(
-        edge_api_read_tag_ex(0, "ModbusRTU", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1),
+        edge_api_read_tag_ex(g_api, 0, "ModbusRTU", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1),
                              RTU_TCP_RESULT_TAG, TCP_SCALE, NULL, 0, ARBITER_PRIO_NORMAL,
                              _on_read_done, c),
         0);
@@ -579,7 +583,7 @@ static void test_modbus_rtu_over_tcp_read(void **state) {
 static void test_modbus_tcp_write32_over_loopback(void **state) {
     tcp_ctx_t *c = (tcp_ctx_t *)*state;
 
-    assert_int_equal(edge_api_write_tag(0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 2),
+    assert_int_equal(edge_api_write_tag(g_api, 0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 2),
                                         0x12345678, _on_read_done, c),
                      0);
 
@@ -606,7 +610,7 @@ static void test_modbus_tcp_write_desc_u32_cdab_over_loopback(void **state) {
     c->write_regs[1] = 0x1234;
     modbus_write_desc_t desc = {.type = MODBUS_WRITE_U32, .order = MODBUS_WORD_ORDER_CDAB};
 
-    assert_int_equal(edge_api_write_tag_ex(0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 2),
+    assert_int_equal(edge_api_write_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 2),
                                            0x12345678, &desc, sizeof(desc), _on_read_done, c),
                      0);
 
@@ -636,7 +640,7 @@ static void test_modbus_tcp_write_u64_over_loopback(void **state) {
     c->ack_qty = 4;
     modbus_write_desc_t desc = {.type = MODBUS_WRITE_U64, .order = MODBUS_WORD_ORDER_ABCD};
 
-    assert_int_equal(edge_api_write_tag_ex(0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 4),
+    assert_int_equal(edge_api_write_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 4),
                                            0x123456789ABCD, &desc, sizeof(desc), _on_read_done, c),
                      0);
 
@@ -662,7 +666,7 @@ static void test_modbus_tcp_read_two_regs_combined(void **state) {
     c->read_regs[0] = 0x0001;
     c->read_regs[1] = 0x86A0;
 
-    assert_int_equal(edge_api_read_tag_ex(0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 2),
+    assert_int_equal(edge_api_read_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 2),
                                          1004, 1.0, NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done, c),
                      0);
 
@@ -685,7 +689,7 @@ static void test_modbus_tcp_read_split_response(void **state) {
     c->split_resp = true;
 
     assert_int_equal(
-        edge_api_read_tag_ex(0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
+        edge_api_read_tag_ex(g_api, 0, "ModbusTCP", TCP_SLAVE, 0, MODBUS_NATIVE(TCP_REG, 1), TCP_RESULT_TAG,
                              TCP_SCALE, NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done, c),
         0);
 
@@ -708,7 +712,7 @@ static void test_modbus_tcp_write32_ack_qty_mismatch(void **state) {
     tcp_ctx_t *c = (tcp_ctx_t *)*state;
     c->ack_qty = 3;
 
-    assert_int_equal(edge_api_write_tag(0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 2),
+    assert_int_equal(edge_api_write_tag(g_api, 0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 2),
                                         0x12345678, _on_read_done, c),
                      0);
 
@@ -727,7 +731,7 @@ static void test_modbus_tcp_write32_ack_addr_mismatch(void **state) {
     tcp_ctx_t *c = (tcp_ctx_t *)*state;
     c->ack_addr = TCP_REG + 1;
 
-    assert_int_equal(edge_api_write_tag(0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 2),
+    assert_int_equal(edge_api_write_tag(g_api, 0, "ModbusTCP", TCP_SLAVE, MODBUS_NATIVE(TCP_REG, 2),
                                         0x12345678, _on_read_done, c),
                      0);
 

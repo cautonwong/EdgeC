@@ -30,6 +30,7 @@ typedef struct {
     uv_timer_t timer;
     session_manager_t *session_mgr;
     net_buf_t *rx_acc;
+    const edge_io_guard_port_t *guard;
     slave_proto_t protocols[MAX_PROTO_PER_BUS];
     int proto_count;
 } slave_priv_t;
@@ -77,7 +78,7 @@ static void _slave_io_cb(io_handle_t *h, io_event_t evt, void *payload, void *us
                 for (int i=0; i<async_count; i++) {
                     // --- Edge-Guard: Deep Packet Inspection ---
                     if (async_msgs[i].type == PIPEMSG_TYPE_SCALAR) {
-                        const edge_io_guard_port_t *guard = edge_io_get_guard_port();
+                        const edge_io_guard_port_t *guard = priv->guard;
                         if (guard && guard->validate_telemetry &&
                             guard->validate_telemetry(guard->ctx, async_msgs[i].tag_id,
                                                       async_msgs[i].payload.val.f) != 0) {
@@ -148,6 +149,11 @@ static int _slave_set_source(bus_engine_t *self, const edge_slave_source_ops_t *
     return 0;
 }
 
+static void _slave_set_guard(bus_engine_t *self, const edge_io_guard_port_t *guard) {
+    if (!self || !self->user_data) return;
+    ((slave_priv_t *)self->user_data)->guard = guard;
+}
+
 bus_engine_t *engine_create_slave(const edge_driver_session_port_t *driver_port, int bus_id, const char *protocol,
                                   uint32_t device_id, uv_loop_t *loop, arbiter_t *arb,
                                   const edge_bus_datahub_port_t *bus, net_buf_pool_t *pool) {
@@ -181,6 +187,7 @@ bus_engine_t *engine_create_slave(const edge_driver_session_port_t *driver_port,
     self->detach = _slave_detach;
     self->run_command = _slave_run_command;
     self->set_slave_source = _slave_set_source;
+    self->set_guard = _slave_set_guard;
 
     return self;
 }

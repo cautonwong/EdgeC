@@ -98,6 +98,10 @@ int iems_node_wal_tick(iems_node_t *node);
 const edge_latest_value_port_t *iems_node_get_latest_value_port(iems_node_t *node);
 edge_composition_container_t *iems_node_get_container(iems_node_t *node);
 
+struct edge_api_s;
+struct edge_api_s *iems_node_get_edge_api(iems_node_t *node);
+void iems_node_set_edge_api(iems_node_t *node, struct edge_api_s *api);
+
 /** @brief The A1 clamped site PCS rating (kW) the node actually dispatches with. */
 double iems_node_max_pcs_power_kw(const iems_node_t *node);
 

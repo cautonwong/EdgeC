@@ -34,6 +34,11 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "io_handle_priv.h"
 #include "ydt1363_codec.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 /* PTY 对端扮演 YDT1363 设备：校验请求帧的 VER/ADR/CID1/CID2/INFO 与校验和，
  * 回一帧合法应答。驱动必须按 ydt1363_frame_len 切帧、校验并解出 AB 序的
  * 2 字节值；scale 0.1 后回调应当给出 53.0 V / 53.1 V。
@@ -205,7 +210,7 @@ static void _on_watchdog(uv_timer_t *handle) {
 
 static void _submit_read(pty_ctx_t *c) {
     c->submits++;
-    assert_int_equal(edge_api_read_tag_ex(0, "YDT1363", 0, 0, 0, YDT_TAG, YDT_SCALE, &c->desc,
+    assert_int_equal(edge_api_read_tag_ex(g_api, 0, "YDT1363", 0, 0, 0, YDT_TAG, YDT_SCALE, &c->desc,
                                           sizeof(c->desc), ARBITER_PRIO_NORMAL, _on_read_done, c),
                      0);
 }
@@ -240,11 +245,10 @@ static int setup(void **state) {
     assert_int_equal(ydt1363_driver_register(c->drv_mgr), 0);
     assert_non_null(driver_manager_find(c->drv_mgr, "YDT1363"));
 
-    c->orch = bus_orchestrator_create_hub_default(
-        &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 2, 8, 256);
+    c->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 2, 8, 256);
     assert_non_null(c->orch);
     datahub_bind_io_pool(&c->hub, bus_orchestrator_get_pool(c->orch));
-    edge_api_init(c->orch);
+    g_api = edge_api_create_in(&g_api_storage, c->orch);
 
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, "YDT1363", 0), 0);
 

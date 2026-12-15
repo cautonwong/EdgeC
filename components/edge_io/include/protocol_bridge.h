@@ -24,12 +24,6 @@ protocol_bridge_t *protocol_bridge_create_in(protocol_bridge_storage_t *storage,
                                               bus_orchestrator_t *orch);
 
 /**
- * @brief 创建协议桥接器
- */
-protocol_bridge_t *protocol_bridge_create(edge_loop_t *loop, const protocol_bridge_bus_port_t *bus,
-                                           bus_orchestrator_t *orch);
-
-/**
  * @brief 启动桥接逻辑 (订阅 DataHub 并开始路由)
  */
 int protocol_bridge_start(protocol_bridge_t *bridge);

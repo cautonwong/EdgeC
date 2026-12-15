@@ -1,2 +1,2 @@
-components/edge_api/src/edge_api_priv.h
-components/edge_io/src/engines/engine_priv_internal.h
+# Zero-backdoor policy: components/*/src and infra/*/src private headers
+# are never included from targets/. Any entry here is rejected.

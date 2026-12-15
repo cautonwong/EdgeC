@@ -434,6 +434,6 @@ int dcu_698_acq_6000_execute(const dcu_698_object_t *obj, uint8_t method_id, con
 
     int rc = _execute_archive_method(inv, sink, method_id, op);
     /* D-62：地址表是档案的投影，档案变更（含回滚）后重建，避免按旧下标寻址。 */
-    dcu_driver_adapter_set_meters(inv->meters, inv->count);
+    dcu_driver_adapter_set_meters(inv->meters, inv->count, inv->edge_api);
     return rc;
 }

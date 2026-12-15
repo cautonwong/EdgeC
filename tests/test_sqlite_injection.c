@@ -19,7 +19,10 @@ extern pipeline_stage_t* stage_sqlite_sink_create_v2(const edge_stage_def_t* def
 typedef struct {
     uv_loop_t* loop;
     sqlite_svc_t* svc;
+    stream_engine_t* engine;
 } test_state_t;
+
+static stream_engine_storage_t g_engine_storage;
 
 static int setup(void** state) {
     test_state_t* ts = malloc(sizeof(test_state_t));
@@ -28,6 +31,8 @@ static int setup(void** state) {
 
     sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = ":memory:"};
     ts->svc = sqlite_svc_create(ts->loop, &cfg);
+    ts->engine = stream_engine_create_in(&g_engine_storage, NULL, NULL, NULL, NULL);
+    assert_non_null(ts->engine);
 
     *state = ts;
     return 0;
@@ -35,6 +40,7 @@ static int setup(void** state) {
 
 static int teardown(void** state) {
     test_state_t* ts = (test_state_t*)*state;
+    stream_engine_destroy(ts->engine);
     sqlite_svc_destroy(ts->svc);
 
     uv_run(ts->loop, UV_RUN_DEFAULT);
@@ -56,6 +62,7 @@ static void test_sqlite_sink_injection_blocked(void** state) {
 
     pipeline_loader_ctx_t ctx = {0};
     ctx.db = stream_sqlite_port_from_sqlite(svc);
+    ctx.engine = ts->engine;
 
     pipeline_stage_t* sink = stage_sqlite_sink_create_v2(&def, &ctx);
     // 预期创建失败
@@ -92,6 +99,7 @@ static void test_sqlite_sink_valid_works(void** state) {
 
     pipeline_loader_ctx_t ctx = {0};
     ctx.db = stream_sqlite_port_from_sqlite(svc);
+    ctx.engine = ts->engine;
 
     pipeline_stage_t* sink = stage_sqlite_sink_create_v2(&def, &ctx);
     assert_non_null(sink);

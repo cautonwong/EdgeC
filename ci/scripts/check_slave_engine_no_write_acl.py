@@ -41,6 +41,7 @@ FUNCTION_ALLOWLIST = frozenset({
     "_slave_close_cb",
     "_slave_detach",
     "_slave_run_command",
+    "_slave_set_guard",
     "_slave_set_source",
     "engine_create_slave",
     "engine_slave_add_protocol",

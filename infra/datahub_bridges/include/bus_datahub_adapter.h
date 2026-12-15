@@ -11,7 +11,8 @@ bus_orchestrator_t *bus_orchestrator_create_hub(bus_orchestrator_storage_t *stor
                                                 const edge_driver_session_port_t *driver_port,
                                                 int max_buses, uint32_t pool_size, uint32_t buf_size);
 
-bus_orchestrator_t *bus_orchestrator_create_hub_default(datahub_t *hub, arbiter_t *arb,
+bus_orchestrator_t *bus_orchestrator_create_hub_default(bus_orchestrator_storage_t *storage,
+                                                        datahub_t *hub, arbiter_t *arb,
                                                         const edge_driver_session_port_t *driver_port,
                                                         int max_buses, uint32_t pool_size,
                                                         uint32_t buf_size);

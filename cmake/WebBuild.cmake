@@ -50,6 +50,12 @@ function(add_web_product PRODUCT_NAME WEB_SRC_DIR)
         "${WEB_SRC_DIR}/pages/*"
         "${WEB_SRC_DIR}/components/*"
     )
+    # src/generated is rewritten by the product's npm build (tooling registry)
+    # on every invocation. As a declared input it would make any build dir's
+    # web build invalidate every other build dir's stamp; the generator runs
+    # before vite build, so these are outputs, not inputs.
+    list(FILTER WEB_CORE_SOURCES EXCLUDE REGEX "/src/generated/")
+    list(FILTER PRODUCT_WEB_SOURCES EXCLUDE REGEX "/src/generated/")
     set(WEB_DEPS
         ${WEB_CORE_SOURCES}
         ${PRODUCT_WEB_SOURCES}

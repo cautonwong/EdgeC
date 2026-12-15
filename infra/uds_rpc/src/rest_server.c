@@ -239,8 +239,9 @@ static char *handle_control(service_t *svc, const char *body) {
         cJSON_Delete(root);
         return strdup("{\"status\":\"error\",\"reason\":\"invalid_payload\"}");
     }
-    int rc = edge_api_control(bus_item->valueint, proto_item->valuestring,
-                              (uint32_t)slave_item->valuedouble, desc, desc_len, NULL, NULL);
+    int rc = edge_api_control(service_get_edge_api(svc), bus_item->valueint,
+                              proto_item->valuestring, (uint32_t)slave_item->valuedouble, desc,
+                              desc_len, NULL, NULL);
     free(desc);
     cJSON_Delete(root);
     (void)svc;
@@ -411,7 +412,7 @@ static char *handle_data_write(service_t *svc, const char *body) {
 
     double val = val_item->valuedouble;
 
-    edge_api_write_tag(0, "ModbusRTU", 1, tag_id, val, NULL, NULL);
+    edge_api_write_tag(service_get_edge_api(svc), 0, "ModbusRTU", 1, tag_id, val, NULL, NULL);
 
     cJSON_Delete(root);
     return strdup("{\"status\":\"ok\"}");
@@ -527,7 +528,7 @@ static char *handle_io_raw(service_t *svc, rest_server_state_t *state, const cha
         if (bridge->state) bridge->state->last_raw_rx_len = 0;
         pthread_mutex_unlock(&bridge->lock);
     }
-    int rc = edge_api_raw_io_ex(bus_id, tx, on_raw_io_complete, bridge);
+    int rc = edge_api_raw_io_ex(service_get_edge_api(svc), bus_id, tx, on_raw_io_complete, bridge);
     (void)rc; /* the bridge reference is released by the completion callback */
 
     cJSON_Delete(root);

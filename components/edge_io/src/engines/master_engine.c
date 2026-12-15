@@ -10,14 +10,6 @@
 #include "session_manager.h"
 
 /**
- * @brief 按总线登记的主站引擎
- *
- * arbiter 的执行器回调只给 bus_id,而引擎是每总线一个实例,靠这张表把 bus_id
- * 翻译回引擎。只在 attach/detach 里增删,uv 单线程,不需要额外锁。
- */
-extern master_priv_t *g_engine_by_bus[ARBITER_MAX_BUSES];
-
-/**
  * @brief arbiter 自己结算了这条命令(到期扫描),引擎借此清状态并让驱动收尾
  *
  * arbiter_check_timeouts 会在锁内把 owner 摘空、派发下一条,然后才结算并 free。
@@ -25,11 +17,9 @@ extern master_priv_t *g_engine_by_bus[ARBITER_MAX_BUSES];
  * on_finish 也没人调用(两阶段 pending 的协议就永远等不到结果)。这里是唯一的
  * 通知点。返回 0 表示不接管释放,arbiter 照常走 on_complete/on_cleanup/free。
  */
-static int _on_arbiter_settled(void *ctx, int bus_id, cmd_msg_t *msg, int status) {
-    if (bus_id < 0 || bus_id >= ARBITER_MAX_BUSES) return 0;
-    master_priv_t *priv = g_engine_by_bus[bus_id];
-    // ctx 是注册时带上的 arbiter 身份:进程里可能存在多个 arbiter,不能只按总线号配
-    if (!priv || !msg || priv->arb != (arbiter_t *)ctx) return 0;
+static int _on_arbiter_settled(bus_engine_t *self, cmd_msg_t *msg, int status) {
+    master_priv_t *priv = self ? (master_priv_t *)self->user_data : NULL;
+    if (!priv || !msg) return 0;
 
     // 这个钩子**每次结算都会调**:正常成功/失败路径是引擎自己先调 on_finish 再调
     // arbiter_on_io_done,此时 current_cmd 已经不是 msg 了,不能再叫一遍 on_finish,
@@ -276,13 +266,7 @@ static void _master_attach(bus_engine_t *self, io_handle_t *io) {
 
     // 让 arbiter 到期结算时回头通知引擎:超时的唯一权威是 arbiter 的扫描,
     // 引擎只负责清状态并让驱动收尾,避免两份权威互相把对方的命令 free 掉
-    if (priv->bus_id >= 0 && priv->bus_id < ARBITER_MAX_BUSES) {
-        g_engine_by_bus[priv->bus_id] = priv;
-        arb_executor_ops_t ops = {0};
-        ops.ctx = priv->arb;
-        ops.on_io_done = _on_arbiter_settled;
-        arbiter_set_executor(priv->arb, ops);
-    }
+    // (orchestrator 把本引擎挂到自己的 arbiter executor 上,不需要全局总线表)
     LOG_INFO(LOG_CAT_BUS, "Bus %d: Physical I/O attached (Type: %d)", priv->bus_id, io->ops ? 0 : -1);
 }
 
@@ -295,10 +279,6 @@ static void _master_close_cb(uv_handle_t *handle) {
 
 static void _master_detach(bus_engine_t *self) {
     master_priv_t *priv = (master_priv_t *)self->user_data;
-    if (priv->bus_id >= 0 && priv->bus_id < ARBITER_MAX_BUSES &&
-        g_engine_by_bus[priv->bus_id] == priv) {
-        g_engine_by_bus[priv->bus_id] = NULL;
-    }
     if (!uv_is_closing((uv_handle_t *)&priv->timer)) {
         uv_timer_stop(&priv->timer);
         uv_close((uv_handle_t *)&priv->timer, _master_close_cb);
@@ -333,6 +313,7 @@ bus_engine_t *engine_create_master(const edge_driver_session_port_t *driver_port
     eng->user_data = priv;
     eng->attach = _master_attach;
     eng->run_command = _master_run_command;
+    eng->on_settled = _on_arbiter_settled;
     eng->detach = _master_detach;
     return eng;
 }

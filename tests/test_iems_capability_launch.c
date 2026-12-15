@@ -61,14 +61,15 @@ static void remove_tree(const char *path) {
     rmdir(path);
 }
 
-int __wrap_edge_api_write_tag_ex(int bus_id, const char *protocol, uint32_t slave_id,
+int __wrap_edge_api_write_tag_ex(edge_api_t *api, int bus_id, const char *protocol, uint32_t slave_id,
                                  uint32_t physical_tag_id, double value, const void *point_desc,
                                  size_t point_desc_len, legacy_on_complete_cb cb,
                                  void *user_data);
-int __wrap_edge_api_write_tag_ex(int bus_id, const char *protocol, uint32_t slave_id,
+int __wrap_edge_api_write_tag_ex(edge_api_t *api, int bus_id, const char *protocol, uint32_t slave_id,
                                  uint32_t physical_tag_id, double value, const void *point_desc,
                                  size_t point_desc_len, legacy_on_complete_cb cb,
                                  void *user_data) {
+    (void)api;
     (void)bus_id;
     (void)protocol;
     (void)slave_id;

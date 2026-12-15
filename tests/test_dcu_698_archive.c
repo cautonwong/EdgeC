@@ -35,15 +35,15 @@ static uint8_t g_addr_table[MAX_METERS][6];
 static uint32_t g_addr_table_count;
 static bool g_addr_table_seen;
 
-void __real_edge_api_set_protocol_meta(const char *protocol, const void *meta, uint32_t count);
-void __wrap_edge_api_set_protocol_meta(const char *protocol, const void *meta, uint32_t count);
-void __wrap_edge_api_set_protocol_meta(const char *protocol, const void *meta, uint32_t count) {
+void __real_edge_api_set_protocol_meta(edge_api_t *api, const char *protocol, const void *meta, uint32_t count);
+void __wrap_edge_api_set_protocol_meta(edge_api_t *api, const char *protocol, const void *meta, uint32_t count);
+void __wrap_edge_api_set_protocol_meta(edge_api_t *api, const char *protocol, const void *meta, uint32_t count) {
     if (protocol && strcmp(protocol, "DLT645") == 0) {
         g_addr_table_count = count > MAX_METERS ? MAX_METERS : count;
         if (meta && g_addr_table_count) memcpy(g_addr_table, meta, g_addr_table_count * 6);
         g_addr_table_seen = true;
     }
-    __real_edge_api_set_protocol_meta(protocol, meta, count);
+    __real_edge_api_set_protocol_meta(api, protocol, meta, count);
 }
 
 static int _save(void *ctx, const production_meter_t *m) {
@@ -218,7 +218,7 @@ static void test_645_addr_table_follows_archive_delete(void **state) {
     assert_int_equal(_call(127, &add), 0);
 
     /* 组合根在启动时登记一次；之后的档案变更必须自己刷新这张表。 */
-    dcu_driver_adapter_set_meters(g_inv.meters, g_inv.count);
+    dcu_driver_adapter_set_meters(g_inv.meters, g_inv.count, NULL);
     assert_true(g_addr_table_seen);
     assert_int_equal(g_addr_table_count, 2);
 

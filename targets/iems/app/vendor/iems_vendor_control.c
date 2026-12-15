@@ -736,7 +736,8 @@ static void _poll_timer_cb(uv_timer_t *timer) {
             vendor_tag_t *tag = &b->tags[j];
             if (!tag->poll_read) continue;
             const modbus_read_desc_t *desc = iems_driver_adapter_modbus_read_desc(tag->read_id);
-            (void)edge_api_read_tag_ex(b->bus, b->protocol, b->slave, b->device_id,
+            (void)edge_api_read_tag_ex(iems_node_get_edge_api(vc->node), b->bus, b->protocol,
+                                       b->slave, b->device_id,
                                        MODBUS_NATIVE(tag->r_addr, tag->r_qty), tag->read_id,
                                        tag->r_scale, desc, desc ? sizeof(*desc) : 0,
                                        ARBITER_PRIO_LOW, _poll_read_done, vc);

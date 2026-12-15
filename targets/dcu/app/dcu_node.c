@@ -43,6 +43,7 @@ struct dcu_node_s {
     dcu_node_config_t cfg;
     edge_composition_container_storage_t comp_storage;
     edge_composition_container_t *comp_root;
+    struct edge_api_s *edge_api;
     datahub_t *hub;
     point_store_t *point_store;
     point_slot_t *point_slots;
@@ -679,6 +680,16 @@ const edge_latest_value_port_t *dcu_node_get_latest_value_port(dcu_node_t *node)
     return node ? &node->latest_value : NULL;
 }
 
+struct edge_api_s *dcu_node_get_edge_api(dcu_node_t *node) {
+    return node ? node->edge_api : NULL;
+}
+
+void dcu_node_set_edge_api(dcu_node_t *node, struct edge_api_s *api) {
+    if (!node) return;
+    node->edge_api = api;
+    node->inventory.edge_api = api;
+}
+
 edge_composition_container_t *dcu_node_get_container(dcu_node_t *node) {
     return node ? node->comp_root : NULL;
 }
@@ -827,8 +838,8 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 
     /* 地址表按档案数组下标索引，与读路径的 meter_idx 一致。 */
     uint32_t meter_idx = (uint32_t)(meter - node->inventory.meters);
-    int rc = edge_api_control(meter->channel_id, meter->protocol, meter_idx, &desc, sizeof(desc),
-                              done, user_data);
+    int rc = edge_api_control(dcu_node_get_edge_api(node), meter->channel_id, meter->protocol,
+                              meter_idx, &desc, sizeof(desc), done, user_data);
     if (rc != 0) {
         LOG_ERROR(LOG_CAT_CORE, "DCU Control: 控制请求提交失败 meter=%s ch=%u rc=%d", meter_addr,
                   (unsigned)meter->channel_id, rc);

@@ -27,6 +27,8 @@
 #include "datahub_priv.h"
 #include "latest_value_fixture.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+
 static stream_engine_storage_t g_se_storage;
 
 typedef struct {
@@ -111,7 +113,7 @@ static int setup(void** state) {
     datahub_init(&ctx->hub, &ctx->loop, "iems_test", 128, g_tag_metadata, (uint32_t)g_tag_metadata_len, NULL);
     assert_int_equal(latest_value_fixture_init(&ctx->lv, 131072, 4096, _full_stack_map, NULL), 0);
 
-    ctx->orch = bus_orchestrator_create_hub_default(&ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 2, 64, 1024);
+    ctx->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 2, 64, 1024);
 
     extern pipeline_stage_t* stage_mpc_dispatch_create_v2(const edge_stage_def_t* def,
                                                           pipeline_loader_ctx_t* ctx);

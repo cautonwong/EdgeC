@@ -8,6 +8,7 @@ typedef struct uv_loop_s uv_loop_t;
 #include "net_buf.h"
 #include "edge_driver_session_port.h"
 #include "edge_bus_datahub_port.h"
+#include "edge_io_guard_port.h"
 
 // --- Forward Declarations (Decoupling Planes) ---
 typedef struct bus_engine_s bus_engine_t;
@@ -31,6 +32,12 @@ struct bus_engine_s {
     // [ADR-002 S3-0] 注入从站面端口（取当前值 / 收写入值）。
     // master 引擎为 NULL；从站引擎把它转交给 session_manager。
     int (*set_slave_source)(bus_engine_t* self, const edge_slave_source_ops_t* ops, void* ctx);
+
+    // [Consumer-Driven] 注入遥测守卫端口（组合根提供；从站引擎发布前校验）。
+    void (*set_guard)(bus_engine_t* self, const edge_io_guard_port_t* guard);
+
+    // arbiter 结算了引擎仍持有的命令时回调（返回非 0 表示已接管释放）。
+    int (*on_settled)(bus_engine_t* self, cmd_msg_t* cmd, int status);
 
     // 销毁
     void (*detach)(bus_engine_t* self);
