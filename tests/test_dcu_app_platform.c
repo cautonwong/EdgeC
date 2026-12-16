@@ -641,12 +641,14 @@ static void test_platform_grants_secrets_time_registry(void **state) {
     fixture_open(&f, 1);
     rest_control_port_t *p = &f.port;
 
-    /* Seed one registry row so registry generation starts above zero. */
-    char *seed_app = manifest_build("demo", "1.0.0", NULL, NULL, NULL, NULL, NULL);
-    assert_int_equal(p->install_app(p->ctx, seed_app, "x", 0, NULL, NULL, 0, "seed"), 0);
-    free(seed_app);
-
     /* Grants: approve, list, validation failures, revoke, idempotent revoke. */
+    char *gstatus = p->registry_status_json(p->ctx, NULL);
+    cJSON *greg = parse_json(gstatus);
+    int gen_before_grant = cJSON_GetObjectItemCaseSensitive(greg, "generation")->valueint;
+    assert_int_equal(gen_before_grant, 0);
+    cJSON_Delete(greg);
+    free(gstatus);
+
     char *empty = p->grants_json(p->ctx, "demo");
     cJSON *arr = parse_json(empty);
     assert_int_equal(cJSON_GetArraySize(arr), 0);
@@ -657,6 +659,12 @@ static void test_platform_grants_secrets_time_registry(void **state) {
                                       "[\"product.dcu.area.voltage.min\",\"product.dcu.area.voltage.avg\"]",
                                       "grid read", 0, 2, "tester"),
                      0);
+    gstatus = p->registry_status_json(p->ctx, NULL);
+    greg = parse_json(gstatus);
+    int gen_after_grant = cJSON_GetObjectItemCaseSensitive(greg, "generation")->valueint;
+    assert_true(gen_after_grant > gen_before_grant);
+    cJSON_Delete(greg);
+    free(gstatus);
     char *grants = p->grants_json(p->ctx, "demo");
     arr = parse_json(grants);
     assert_int_equal(cJSON_GetArraySize(arr), 1);
@@ -754,7 +762,7 @@ static void test_platform_grants_secrets_time_registry(void **state) {
     status = p->registry_status_json(p->ctx, NULL);
     cJSON *reg = parse_json(status);
     int generation = cJSON_GetObjectItemCaseSensitive(reg, "generation")->valueint;
-    assert_true(generation >= 1);
+    assert_true(generation >= gen_after_grant);
     assert_true(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(reg, "converged")));
     assert_string_equal(cJSON_GetObjectItemCaseSensitive(reg, "reason")->valuestring,
                         "no_consumers");

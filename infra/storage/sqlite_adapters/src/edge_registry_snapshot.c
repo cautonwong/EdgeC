@@ -98,8 +98,7 @@ static cJSON *build_grants(sqlite3 *db, const char *app_id) {
         long long granted_at = sqlite3_column_int64(stmt, 2);
         cJSON *granted = cJSON_GetObjectItemCaseSensitive(current, "granted_at");
         if (granted) {
-            granted->valuedouble = (double)granted_at;
-            granted->valueint = (int)granted_at;
+            (void)cJSON_SetNumberValue(granted, (double)granted_at);
         } else {
             cJSON_AddNumberToObject(current, "granted_at", (double)granted_at);
         }

@@ -95,12 +95,12 @@ static void test_v3_upgrade_preserves_edge_settings(void **state) {
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
 
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM edge_settings;"), 2);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_grant;"), 0);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_task;"), 0);
-    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 21);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 22);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('app_registry') "
                                  "WHERE name IN ('prev_version','prev_manifest_json',"
@@ -137,7 +137,7 @@ static void test_v4_upgrade_preserves_app_registry(void **state) {
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
 
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 1);
     assert_int_equal(_scalar_int(db, "SELECT trigger_tag FROM app_registry WHERE id='demo';"), 42);
     assert_int_equal(_scalar_int(db, "SELECT tick_ms FROM app_registry WHERE id='demo';"), 0);
@@ -146,6 +146,106 @@ static void test_v4_upgrade_preserves_app_registry(void **state) {
     char name[32];
     _scalar_text(db, "SELECT name FROM app_registry WHERE id='demo';", name, sizeof(name));
     assert_string_equal(name, "Demo App");
+
+    sqlite_svc_destroy(svc);
+    unlink(path);
+}
+
+/* v22：全新库上仅 grant 增删改（零 app_registry 写入）必须推进 generation。 */
+static void test_v22_fresh_db_grant_triggers(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    const char *path = "test_sqlite_migration_v22_fresh.db";
+    unlink(path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
+    sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 22);
+    assert_int_equal(_scalar_int(db,
+                                 "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND "
+                                 "name IN ('app_grant_gen_insert','app_grant_gen_update',"
+                                 "'app_grant_gen_delete');"),
+                     3);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     0);
+
+    _exec(db,
+          "INSERT INTO app_grant (app_id, capability, scope, granted_at) "
+          "VALUES ('grant-only', 'tags.read', 'U_A', 100);");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     1);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+    _exec(db, "UPDATE app_grant SET granted_at=200 WHERE app_id='grant-only';");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     2);
+    _exec(db, "DELETE FROM app_grant WHERE app_id='grant-only';");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     3);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+
+    sqlite_svc_destroy(svc);
+    unlink(path);
+}
+
+/* v22：从 v21（v20 重建后缺 grant 触发器）升级时必须恢复触发器并保留既有 grant 行。 */
+static void test_v21_upgrade_restores_app_grant_triggers(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    const char *path = "test_sqlite_migration_v21_upgrade.db";
+    unlink(path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
+    sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
+    _exec(db,
+          "DROP TRIGGER IF EXISTS app_grant_gen_insert;"
+          "DROP TRIGGER IF EXISTS app_grant_gen_update;"
+          "DROP TRIGGER IF EXISTS app_grant_gen_delete;"
+          "INSERT INTO app_grant (app_id, capability, scope, granted_at) "
+          "VALUES ('keep', 'tags.read', 'U_A', 111);"
+          "DELETE FROM schema_migration WHERE version=22;"
+          "PRAGMA user_version=21;");
+    sqlite_svc_destroy(svc);
+
+    svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 22);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_grant WHERE app_id='keep';"), 1);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+    assert_int_equal(_scalar_int(db,
+                                 "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND "
+                                 "name IN ('app_grant_gen_insert','app_grant_gen_update',"
+                                 "'app_grant_gen_delete');"),
+                     3);
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     0);
+
+    _exec(db, "UPDATE app_grant SET granted_at=222 WHERE app_id='keep';");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     1);
+    _exec(db,
+          "INSERT INTO app_grant (app_id, capability, scope, granted_at) "
+          "VALUES ('new', 'tags.read', 'U_B', 333);");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     2);
+    _exec(db, "DELETE FROM app_grant WHERE app_id='keep';");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     3);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_grant WHERE app_id='new';"), 1);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
 
     sqlite_svc_destroy(svc);
     unlink(path);
@@ -162,7 +262,7 @@ static void test_too_new_schema_rejected(void **state) {
     _exec(raw,
           "CREATE TABLE canary (v INT);"
           "INSERT INTO canary VALUES (7);"
-          "PRAGMA user_version=22;");
+          "PRAGMA user_version=23;");
     sqlite3_close(raw);
 
     sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
@@ -173,7 +273,7 @@ static void test_too_new_schema_rejected(void **state) {
     assert_null(sqlite_svc_create(loop, &cfg));
 
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 23);
     assert_int_equal(_scalar_int(raw, "SELECT v FROM canary;"), 7);
     assert_int_equal(_scalar_int(raw,
                                  "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
@@ -193,7 +293,7 @@ static void test_checksum_mismatch_rejected(void **state) {
     sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 21);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 22);
     sqlite_svc_destroy(svc);
 
     sqlite3 *raw = NULL;
@@ -207,7 +307,7 @@ static void test_checksum_mismatch_rejected(void **state) {
     assert_int_equal(err, -1);
 
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
     sqlite3_close(raw);
     unlink(path);
 }
@@ -239,7 +339,7 @@ static void test_v16_upgrade_adds_app_settings(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(
         _scalar_int(db,
                     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN "
@@ -274,7 +374,7 @@ static void test_v17_upgrade_rebuilds_telemetry_wall_key(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM telemetry;"), 0);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('telemetry') "
@@ -361,10 +461,12 @@ static void test_concurrent_migration_preserves_committed_row(void **state) {
     assert_true(WIFEXITED(status));
     assert_int_equal(WEXITSTATUS(status), 0);
 
+    sqlite3_close(raw);
+    raw = NULL;
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM telemetry WHERE tag_id = 0x77;"), 1);
-    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 21);
+    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 22);
     sqlite3_close(raw);
     unlink(path);
     unlink(ready);
@@ -400,8 +502,8 @@ static void test_concurrent_fresh_open_both_succeed(void **state) {
 
     sqlite3 *raw = NULL;
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
-    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 21);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
+    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 22);
     sqlite3_close(raw);
     unlink(path);
 }
@@ -429,7 +531,7 @@ static void test_v17_shard_upgrade_rebuilds_and_writes(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('telemetry_197001') "
                                  "WHERE name='wall_ts_us';"),
@@ -516,6 +618,9 @@ int main(int argc, char **argv) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_v3_upgrade_preserves_edge_settings, setup, teardown),
         cmocka_unit_test_setup_teardown(test_v4_upgrade_preserves_app_registry, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_v22_fresh_db_grant_triggers, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_v21_upgrade_restores_app_grant_triggers, setup,
+                                        teardown),
         cmocka_unit_test_setup_teardown(test_v16_upgrade_adds_app_settings, setup, teardown),
         cmocka_unit_test_setup_teardown(test_v17_upgrade_rebuilds_telemetry_wall_key, setup,
                                         teardown),
