@@ -15,6 +15,10 @@ add_edge_test(test_dcu_router test_dcu_router.c)
 
 add_edge_test(test_dcu_north_source test_dcu_north_source.c)
 
+add_edge_test(test_dcu_app_platform test_dcu_app_platform.c)
+target_link_libraries(test_dcu_app_platform PRIVATE crypto_backend_test_support)
+target_include_directories(test_dcu_app_platform PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
+
 add_edge_test(test_dcu_advanced_modules test_dcu_advanced_modules.c)
 
 add_edge_test(test_dcu_698_outage_bridge test_dcu_698_outage_bridge.c)

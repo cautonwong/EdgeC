@@ -153,6 +153,7 @@ static void test_composition_root_dependency_injection(void **state) {
     assert_int_equal(metrics.active_consumers, 1);
 
     assert_int_equal(edge_composition_root_destroy(root), 0);
+    latest_value_fixture_destroy(&lv);
 }
 
 static void test_composition_root_zero_allocation_memory_port(void **state) {

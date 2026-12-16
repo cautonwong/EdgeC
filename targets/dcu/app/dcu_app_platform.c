@@ -75,6 +75,22 @@ static const char *config_or(const char *name, const char *fallback) {
     return (value && value[0]) ? value : fallback;
 }
 
+static void scopes_to_json(const char scopes[][APP_SPEC_SCOPE_SIZE], size_t count, char *out,
+                           size_t capacity) {
+    out[0] = '\0';
+    cJSON *array = cJSON_CreateArray();
+    if (!array) return;
+    for (size_t i = 0; i < count; i++) {
+        cJSON_AddItemToArray(array, cJSON_CreateString(scopes[i]));
+    }
+    char *printed = cJSON_PrintUnformatted(array);
+    cJSON_Delete(array);
+    if (printed) {
+        snprintf(out, capacity, "%s", printed);
+        free(printed);
+    }
+}
+
 static int manifest_settings_json(const char *manifest_json, char **out, char *reason,
                                   size_t reason_size) {
     *out = NULL;
@@ -435,7 +451,10 @@ static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wa
     char *settings_json = NULL;
     if (app_points_check(platform->db, manifest.id, spec.points, spec.points_count, reason,
                          sizeof(reason)) != 0 ||
-        manifest_settings_json(manifest_json, &settings_json, reason, sizeof(reason)) < 0) {
+        manifest_settings_json(manifest_json, &settings_json, reason, sizeof(reason)) < 0 ||
+        app_settings_upgrade_check(platform->db, manifest.id, settings_json, reason,
+                                   sizeof(reason)) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppPlatform: upgrade denied: %s", reason);
         free(settings_json);
         return -1;
     }
@@ -443,9 +462,13 @@ static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wa
     memset(capabilities, 0, sizeof(capabilities));
     size_t count = 0;
     snprintf(capabilities[count].capability, sizeof(capabilities[count].capability), "tags.read");
+    scopes_to_json(spec.capabilities.read, spec.capabilities.read_count,
+                   capabilities[count].scope_json, sizeof(capabilities[count].scope_json));
     count++;
     snprintf(capabilities[count].capability, sizeof(capabilities[count].capability),
              "points.publish");
+    scopes_to_json(spec.capabilities.publish, spec.capabilities.publish_count,
+                   capabilities[count].scope_json, sizeof(capabilities[count].scope_json));
     count++;
     edge_authz_store_t store = edge_authz_sqlite_store(platform->db);
     int rc = app_tx_begin(platform->db);

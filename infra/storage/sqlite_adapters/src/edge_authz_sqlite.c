@@ -263,6 +263,11 @@ static int _list_grants(void *ctx, const char *app_id, edge_app_grant_t *out, si
         }
         size_t used = strlen(slot->scope_json);
         int first = used == 1;
+        if (!first && used > 1) {
+            /* Drop the closing bracket written after the previous row. */
+            used--;
+            slot->scope_json[used] = '\0';
+        }
         if (used + 1 < sizeof(slot->scope_json)) {
             if (_json_append_scope(slot->scope_json, sizeof(slot->scope_json), &used,
                                    (const char *)scope, first) == 0) {
