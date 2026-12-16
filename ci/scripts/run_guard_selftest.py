@@ -1235,6 +1235,14 @@ TEST_MATRIX = [
         "expect_bad": "absolute /workspaces/ path"
     },
     {
+        "guard_name": "check_no_edge_io_tombstones.py (tests workspaces path)",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_edge_io_tombstones.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_edge_io_tombstones"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_test_workspaces_path"),
+        "arg_flag": "--root",
+        "expect_bad": "absolute /workspaces/edgeos/ path in tests/*.c"
+    },
+    {
         "guard_name": "config_inventory.py (missing file)",
         "script": os.path.join(REPO_ROOT, "tools", "migration", "config_inventory.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_config_inventory"),

@@ -343,3 +343,5 @@ target_link_libraries(test_dcu_snf_wiring PRIVATE dcu_app_lib edge_sqlite_adapte
 add_edge_test(test_dcu_698_relay_control test_dcu_698_relay_control.c)
 target_include_directories(test_dcu_698_relay_control PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
 target_link_libraries(test_dcu_698_relay_control PRIVATE -Wl,--start-group dcu_app_lib edge_domain_dcu_grid edge_io_drivers m edge_linux_platform -Wl,--end-group)
+target_compile_definitions(test_web_dcu_power_quality PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_definitions(test_web_event_stream PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

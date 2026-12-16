@@ -18,7 +18,15 @@ static void read_file_content(const char *rel_path, char *buf, size_t max_len) {
     char path[512];
     FILE *fp = NULL;
 
-    const char *prefixes[] = {"", "../", "../../", "/workspaces/edgeos/EdgeC/", NULL};
+    const char *prefixes[] = {
+        "",
+        "../",
+        "../../",
+#ifdef EDGEC_SOURCE_DIR
+        EDGEC_SOURCE_DIR "/",
+#endif
+        NULL,
+    };
 
     for (int i = 0; prefixes[i] != NULL; i++) {
         snprintf(path, sizeof(path), "%s%s", prefixes[i], rel_path);
