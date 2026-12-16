@@ -3,7 +3,7 @@ project(EdgeC_Tests C)
 
 find_package(OpenSSL REQUIRED)
 # test_io_http links CURL::libcurl directly; the rest of the suite gets CURL
-# transitively through edge_io/edge_north.
+# transitively through edge_north.
 find_package(CURL REQUIRED)
 
 include_directories(${CMAKE_SOURCE_DIR}/components/edge_core/src)
