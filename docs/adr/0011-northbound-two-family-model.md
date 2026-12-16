@@ -47,7 +47,7 @@ OPC UA Server 没有 topic，它的地址是 NodeId。
    `publish` 返回 0 只代表入队。新增 `pending()` 在途计数，为 0 才把记录标 `synced`。
    允许重复，不允许丢。
 
-6. **第二协议选 OPC UA**，并救活 `opcua_engine_create()` 死代码。
+6. **第二协议选 OPC UA**，由 `opcua_server_engine`（真实 open62541 UA_Server）承担北向服务端。
 
 7. **MQTT over WebSocket 纳入范围**（`EDGE_OPS_PRD.md:7` 的控制面通道）。
 
@@ -59,7 +59,7 @@ OPC UA Server 没有 topic，它的地址是 NodeId。
 | C′ | 给 `edge_driver_t` 加 `req_topic`，topic 归驱动 | OPC UA 没有 topic；驱动会被迫拼假 topic，且 topic 前缀是部署配置不是协议知识 |
 | D | 把族 B 塞进 `nb_transport_ops_t`（从站也走 publish） | IEC104/Modbus 从站是"应答"不是"发布"，模型错位；且现有 `req_slave_exchange` 已能用 |
 | E | SnF 逐条序号确认（publish 带出 seq，DB 加列） | 语义最精确，但要改 `publish` 签名 + `telemetry` 表结构；第一期用整批确认即可满足"不丢" |
-| F | 第二协议用裸 MQTT JSON（最简单） | OPC UA 价值更高：本地 SCADA 刚需，且能把已编译但无人调用的 `opcua_engine` 救活 |
+| F | 第二协议用裸 MQTT JSON（最简单） | OPC UA 价值更高：本地 SCADA 刚需，且已由 `opcua_server_engine` 真实实现（早先无调用者的 opcua_engine 死代码已删除） |
 | G | 保留 `printf` 假成功（未连接时返回 0） | 与南向 OI 8000 的假成功同源：调用方以为成功，数据静默消失 |
 
 ## 后果

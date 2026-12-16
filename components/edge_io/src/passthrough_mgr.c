@@ -41,7 +41,7 @@ static void _on_client_close(uv_handle_t *handle) {
     }
     
     // Release exclusive hold
-    arbiter_set_exclusive(srv->mgr->arb, srv->bus_id, false);
+    if (srv->mgr) arbiter_set_exclusive(srv->mgr->arb, srv->bus_id, false);
     LOG_INFO(LOG_CAT_BUS, "Passthrough: Session closed on Bus %d. Regular polling resumed.", srv->bus_id);
 }
 
@@ -175,6 +175,8 @@ int passthrough_mgr_start(passthrough_mgr_t *mgr, const passthrough_config_t *cf
             started++;
         } else {
             LOG_ERROR(LOG_CAT_BUS, "Passthrough: Failed to start server on port %d", cfgs[i].port);
+            uv_close((uv_handle_t *)&srv->server, NULL);
+            mgr->server_count++;
         }
     }
     return started;
@@ -183,10 +185,27 @@ int passthrough_mgr_start(passthrough_mgr_t *mgr, const passthrough_config_t *cf
 void passthrough_mgr_destroy(passthrough_mgr_t *mgr) {
     if (!mgr) return;
     for (int i = 0; i < mgr->server_count; i++) {
-        uv_close((uv_handle_t *)&mgr->servers[i].server, NULL);
-        if (mgr->servers[i].session_active) {
-            uv_close((uv_handle_t *)&mgr->servers[i].client, NULL);
+        passthrough_server_t *srv = &mgr->servers[i];
+        if (!uv_is_closing((uv_handle_t *)&srv->server)) {
+            uv_close((uv_handle_t *)&srv->server, NULL);
+        }
+        /* Restore the bus IO and exclusive hold before closing the tunnel: an
+         * active tunnel must not keep the bus hijacked after its manager is gone. */
+        if (srv->hijacked_io) {
+            srv->hijacked_io->cb = srv->orig_cb;
+            srv->hijacked_io->user_data = srv->orig_user_data;
+            srv->hijacked_io = NULL;
+        }
+        if (srv->session_active) {
+            srv->session_active = false;
+            arbiter_set_exclusive(mgr->arb, srv->bus_id, false);
+            if (!uv_is_closing((uv_handle_t *)&srv->client)) {
+                uv_close((uv_handle_t *)&srv->client, NULL);
+            }
         }
     }
+    /* Handles are embedded in mgr; finish their pending close callbacks before
+     * releasing the storage so no libuv or session callback touches freed memory. */
+    uv_run(mgr->loop, UV_RUN_NOWAIT);
     free(mgr);
 }

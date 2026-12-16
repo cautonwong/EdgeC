@@ -322,6 +322,9 @@ add_edge_test(test_license_engine test_license_engine.c)
 
 add_edge_test(test_ws_binary test_ws_binary.c)
 
+add_edge_test(test_edge_io_protocol_paths test_edge_io_protocol_paths.c)
+add_edge_test(test_edge_io_engine_paths test_edge_io_engine_paths.c)
+
 add_edge_test(test_edge_guard test_edge_guard.c)
 
 add_edge_test(test_edge_params_store test_edge_params_store.c)
