@@ -4,8 +4,8 @@
 Five files there held a `// moved to /workspaces/...` comment left behind when
 the DCU sources moved to targets/dcu/app. They are not modules, no build file lists
 them, and the absolute path made the source tree non-relocatable. This guard
-fails when any path comes back, and when edge_io sources carry an absolute
-`/workspaces/` path again.
+fails when any path comes back, when edge_io sources carry an absolute
+`/workspaces/` path again, or when tests/*.c hardcode `/workspaces/edgeos/`.
 """
 import argparse
 import os
@@ -13,6 +13,7 @@ import sys
 
 GUARD_NAME = "EDGE_IO_TOMBSTONE"
 SRC = os.path.join("components", "edge_io", "src")
+TESTS_SRC = "tests"
 TOMBSTONES = (
     "dcu_poller.c",
     "dcu_dynamic_poller.c",
@@ -48,12 +49,37 @@ def check(root):
     return violations
 
 
+def check_test_workspace_paths(root):
+    base = os.path.join(root, TESTS_SRC)
+    if not os.path.isdir(base):
+        return []
+    violations = []
+    for name in sorted(os.listdir(base)):
+        if not name.endswith(".c"):
+            continue
+        path = os.path.join(base, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        if "/workspaces/edgeos/" in text:
+            violations.append(
+                f"tests/{name}: absolute /workspaces/edgeos/ path in tests/*.c "
+                "(use EDGEC_SOURCE_DIR)"
+            )
+    return violations
+
+
 def main():
     parser = argparse.ArgumentParser(description="edge_io DCU tombstone guard")
     parser.add_argument("--root", required=True)
     args = parser.parse_args()
 
     violations = check(args.root)
+    violations.extend(check_test_workspace_paths(args.root))
     if violations:
         print(f"❌ [{GUARD_NAME}] {len(violations)} violation(s):")
         for violation in violations:
