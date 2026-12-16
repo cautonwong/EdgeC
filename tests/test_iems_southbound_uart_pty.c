@@ -93,9 +93,7 @@ static void test_uart_bus_attaches_pty(void **state) {
     }
     for (int i = 0; i < 200 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
 
-    net_buf_pool_t *pool = bus_orchestrator_get_pool(orch);
     bus_orchestrator_destroy(orch);
-    net_buf_pool_destroy(pool);
     datahub_destroy(&hub);
 
     /* audit_timer 在 create 时初始化而 destroy 不关；剩余句柄统一关闭后
@@ -154,9 +152,7 @@ static void test_uart_bus_rejects_invalid_baud(void **state) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     close(master);
 
-    net_buf_pool_t *pool = bus_orchestrator_get_pool(orch);
     bus_orchestrator_destroy(orch);
-    net_buf_pool_destroy(pool);
     datahub_destroy(&hub);
 
     uv_walk(&loop, _close_handle, NULL);

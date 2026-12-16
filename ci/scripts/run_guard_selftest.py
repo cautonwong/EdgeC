@@ -3187,6 +3187,17 @@ def main():
             return 1
         print(f"  ✅ [LIVE_SELFTEST_PASS] {selftest_script} --selftest")
 
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(SCRIPTS_DIR, "run_sanitizer_gate.py"),
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] run_sanitizer_gate.py rejected its own synthetic cases:\n"
+              f"{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] run_sanitizer_gate.py --selftest")
+
     # AGENTS.md 点名的脚本必须存在：文档指向不存在的守卫时，规则等于没写。
     ledger_failures = check_live_ledgers()
     if ledger_failures:
