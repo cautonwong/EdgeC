@@ -33,7 +33,9 @@ void edge_metrics_report(datahub_t *hub, uint32_t tag_id, double value, uint64_t
     msg.tag_id = tag_id;
     msg.type = PIPEMSG_TYPE_METRIC;
     msg.payload.val.f = value;
-    msg.ts = ts > 0 ? ts : (uint64_t)uv_now(uv_default_loop());
+    msg.ts = ts > 0 ? ts
+                    : (hub->loop ? (uint64_t)uv_now(hub->loop)
+                                 : (uint64_t)(uv_hrtime() / 1000000ULL));
     msg.quality = 0xC0; // Metric 质量位：可靠
 
     datahub_publish(hub, &msg);

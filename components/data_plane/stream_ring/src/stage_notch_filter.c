@@ -15,6 +15,7 @@
 #endif
 
 typedef struct {
+    dsp_iir_storage_t iir_storage;
     dsp_iir_t *iir;
     uint32_t output_tag;
 } notch_filter_ctx_t;
@@ -94,8 +95,13 @@ pipeline_stage_t *stage_notch_filter_create(double f0, double fs, double q_facto
     double b[3], a[3];
     calc_notch_coeffs(f0, fs, q_factor, b, a);
     
-    // Order is 2, so arrays are size 3
-    ctx->iir = dsp_iir_create(2, b, a);
+    // Order is 2, so arrays are size 3; storage lives in this stage instance.
+    ctx->iir = dsp_iir_create_in(&ctx->iir_storage, 2, b, a);
+    if (!ctx->iir) {
+        free(ctx);
+        free(s);
+        return NULL;
+    }
 
     strncpy(s->name, "NOTCH_FILTER", 31);
     s->process = _notch_proc;

@@ -46,6 +46,14 @@ TEST_MATRIX = [
         "expect_bad": "module links libuv as PUBLIC"
     },
     {
+        "guard_name": "check_public_uv_boundary.py (uv_default_loop outside targets/*/app)",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_uv_default_loop"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_uv_default_loop"),
+        "arg_flag": "--root",
+        "expect_bad": "uv_default_loop() is forbidden outside targets/*/app/"
+    },
+    {
         "guard_name": "check_protocol_id_isolation.py",
         "script": os.path.join(SCRIPTS_DIR, "check_protocol_id_isolation.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_protocol_id_isolation"),

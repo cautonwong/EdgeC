@@ -27,7 +27,8 @@ static void test_dsp_iir_variance_reduction(void** state) {
     double b[] = {0.1367, 0.1367};
     double a[] = {1.0, -0.7265};
 
-    dsp_iir_t* filter = dsp_iir_create(1, b, a);
+    dsp_iir_storage_t filter_storage;
+    dsp_iir_t* filter = dsp_iir_create_in(&filter_storage, 1, b, a);
     assert_non_null(filter);
 
     int num_samples = 1000;

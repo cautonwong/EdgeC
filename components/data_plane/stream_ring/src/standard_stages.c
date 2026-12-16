@@ -538,13 +538,18 @@ pipeline_stage_t *stage_rbe_create_v2(const edge_stage_def_t *def, pipeline_load
     return s;
 }
 
+_Static_assert(sizeof(dsp_fir_storage_t) <= sizeof(((pipeline_stage_t *)0)->storage_state),
+               "dsp_fir_storage_t exceeds pipeline_stage_t inline storage_state");
+
 pipeline_stage_t *stage_fir_filter_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL; (void)def;
     double dummy_taps[] = {0.2, 0.2, 0.2, 0.2, 0.2};
-    dsp_fir_t *fir = dsp_fir_create(dummy_taps, 5);
     pipeline_stage_t *s = _stage_node(engine, "fir_filter", _fir_proc);
     if (!s) return NULL;
+    /* Own the FIR state inside the pooled stage's inline storage so two
+     * FIR stages never share filter state. */
+    dsp_fir_t *fir = dsp_fir_create_in((dsp_fir_storage_t *)s->storage_state, dummy_taps, 5);
+    if (!fir) return NULL;
     s->priv_state = fir;
-    s->cleanup_state = (stage_cleanup_fn)dsp_fir_free;
     return s;
 }
 

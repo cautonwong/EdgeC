@@ -276,11 +276,6 @@ dsp_fir_t* dsp_fir_create_in(dsp_fir_storage_t *storage, const double *taps, siz
     return f;
 }
 
-static dsp_fir_storage_t s_default_fir_storage;
-dsp_fir_t* dsp_fir_create(const double *taps, size_t num_taps) {
-    return dsp_fir_create_in(&s_default_fir_storage, taps, num_taps);
-}
-
 double dsp_fir_process(dsp_fir_t *f, double in) {
     if (!f) return 0.0;
     f->delay_line[f->head] = in;
@@ -318,11 +313,6 @@ dsp_iir_t* dsp_iir_create_in(dsp_iir_storage_t *storage, uint32_t order, const d
     memcpy(f->b, b, (order + 1) * sizeof(double));
     memcpy(f->a, a, (order + 1) * sizeof(double));
     return f;
-}
-
-static dsp_iir_storage_t s_default_iir_storage;
-dsp_iir_t* dsp_iir_create(uint32_t order, const double *b, const double *a) {
-    return dsp_iir_create_in(&s_default_iir_storage, order, b, a);
 }
 
 double dsp_iir_process(dsp_iir_t *f, double in) {

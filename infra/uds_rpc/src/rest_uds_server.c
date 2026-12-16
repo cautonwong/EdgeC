@@ -38,6 +38,7 @@ typedef struct uds_client_s {
 
 struct rest_uds_server_s {
     uv_pipe_t handle;
+    uv_loop_t *loop;
     uv_timer_t idle;
     service_t *svc;
     rest_server_state_t state;
@@ -417,8 +418,10 @@ static void process_input(uds_client_t *client) {
     char request_id[REST_UDS_MAX_REQUEST_ID];
     char header_id[128];
     if (!has_request_id || !request_id_header[0]) {
-        snprintf(header_id, sizeof(header_id), "uds-%d-%llu", (int)getpid(),
-                 (unsigned long long)uv_now(uv_default_loop()));
+        uv_loop_t *loop = client->server ? client->server->loop : NULL;
+        unsigned long long ts = loop ? (unsigned long long)uv_now(loop)
+                                     : (unsigned long long)(uv_hrtime() / 1000000ULL);
+        snprintf(header_id, sizeof(header_id), "uds-%d-%llu", (int)getpid(), ts);
     } else {
         snprintf(header_id, sizeof(header_id), "%s", request_id_header);
     }
@@ -540,6 +543,7 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
         snprintf(srv->allowed_uids, sizeof(srv->allowed_uids), "%s", allowed_uids);
     }
     resolve_path(path, srv->product, srv->path, sizeof(srv->path));
+    srv->loop = loop;
     srv->svc = svc;
     uv_pipe_init(loop, &srv->handle, 0);
     srv->handle.data = srv;

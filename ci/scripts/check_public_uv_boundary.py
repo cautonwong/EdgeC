@@ -13,6 +13,10 @@ ENDSTATE v2.3 Decision A3 (2026-12-03) is the authority this guard encodes:
   * foundation must link neither libuv nor zlog.
   * No modules/*/CMakeLists.txt may link libuv as PUBLIC; PRIVATE is the only
     legal visibility for a component's private libuv use.
+  * uv_default_loop() is forbidden in foundation/, components/ and infra/ and
+    in every target outside targets/*/app/: libraries and support code must
+    take a loop from their caller (only targets/*/app/ composition roots may
+    lazily create the process-global default loop).
 
 Strict zero baseline: the ARCH-UV-01 debt ledger is retired. Any violation
 fails, and a non-empty ci/baseline/check_public_uv_boundary.txt fails too, so
@@ -59,6 +63,20 @@ LINK_CALL = re.compile(r"(?:target_link_libraries|link_libraries)\s*\(([^)]*)\)"
 LINK_TARGET = re.compile(r"\b(?:libuv|zlog)::[A-Za-z0-9_.:+-]+")
 LIBUV_TARGET = re.compile(r"\blibuv::[A-Za-z0-9_.:+-]+")
 NM_UNDEFINED = re.compile(r"^\s*(?:[0-9a-fA-F]+\s+)?[Uw]\s+(\S+)\s*$")
+SOURCE_DEFAULT_LOOP_GLOBS = (
+    "foundation/**/*.c",
+    "components/**/*.c",
+    "infra/**/*.c",
+    "foundation/**/*.h",
+    "components/**/*.h",
+    "infra/**/*.h",
+)
+TARGET_DEFAULT_LOOP_GLOBS = (
+    "targets/**/*.c",
+    "targets/**/*.h",
+)
+ALLOWED_DEFAULT_LOOP_TARGET = re.compile(r"^targets/[^/]+/app/")
+UV_DEFAULT_LOOP = re.compile(r"\buv_default_loop\s*\(")
 
 
 def _violation(found, rel, line, token, detail):
@@ -134,6 +152,17 @@ def _scan_module_cmake(path, rel, found):
                            "module links libuv as PUBLIC; use PRIVATE")
 
 
+def _scan_default_loop(path, rel, found):
+    """uv_default_loop() is only legal in targets/*/app/ composition roots."""
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        text = c_source_scan.strip_comments(handle.read())
+    for match in UV_DEFAULT_LOOP.finditer(text):
+        lineno = text.count("\n", 0, match.start()) + 1
+        _violation(found, rel, lineno, "uv_default_loop",
+                   "uv_default_loop() is forbidden outside targets/*/app/ composition roots; "
+                   "take the loop from the caller")
+
+
 def _scan_foundation_archives(build_dir, found):
     """Prove zero undefined uv_*/zlog* symbols in every foundation archive."""
     for name in FOUNDATION_ARCHIVES:
@@ -187,6 +216,12 @@ def scan(root, build_dir=None):
             rel = os.path.relpath(path, root).replace(os.sep, "/")
             module_cmakes.append(rel)
             _scan_module_cmake(path, rel, raw)
+    for pattern in SOURCE_DEFAULT_LOOP_GLOBS + TARGET_DEFAULT_LOOP_GLOBS:
+        for path in glob.glob(os.path.join(root, pattern), recursive=True):
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if rel.startswith("targets/") and ALLOWED_DEFAULT_LOOP_TARGET.match(rel):
+                continue
+            _scan_default_loop(path, rel, raw)
     if build_dir:
         _scan_foundation_archives(build_dir, raw)
     return raw, sorted(headers), sorted(module_cmakes)

@@ -4144,6 +4144,12 @@
     },
     {
       "kind": "include-ambiguous",
+      "file": "tests/test_dsp_stage_isolation.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
       "file": "tests/test_ekf_soc.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."

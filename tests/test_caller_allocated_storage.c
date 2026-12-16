@@ -217,7 +217,9 @@ static void test_bus_orchestrator_caller_allocated_storage(void **state) {
 
     bus_orchestrator_destroy(orch);
     driver_manager_destroy(mgr);
-    uv_loop_close(&loop);
+    /* audit_timer closes asynchronously; drain before closing the loop. */
+    for (int i = 0; i < 2; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
 }
 
 static void test_driver_manager_caller_allocated_storage(void **state) {
