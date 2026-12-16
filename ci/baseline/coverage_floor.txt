@@ -54,6 +54,13 @@
 # 与 dcu_app_host_ports.c 100 行接入插桩，拉低目录均值），暂下调下限至 85.0
 # 以恢复 CI 绿灯，后续补齐 DCU app platform 单测后再上调。
 #
+# 2026-12-16（DCU-APP-PLATFORM-TESTS）：新增 tests/test_dcu_app_platform.c
+# 覆盖 dcu_app_platform.c 与 dcu_app_host_ports.c 后，CI 等价构建
+# （Release + -DCOVERAGE=ON -DENABLE_WEB_BUILD=OFF，全新目录，ctest 排除
+# ^app_platform_e2e$）实测 targets/dcu 8092/9036 = 89.5529%
+# （其中 dcu_app_platform.c 415/449 = 92.43%，dcu_app_host_ports.c 100/100）。
+# 按实测留约 1 点余量上调下限至 88.5（>= 86.8，严格 > 85.0）。
+#
 # Format: <scope>|<floor percent>
 ALL|74.5
 foundation|65.0
@@ -64,4 +71,4 @@ components/data_plane/stream_ring|65
 components/edge_mgmt|87.0
 infra|66.5
 targets|76.5
-targets/dcu|85.0
+targets/dcu|88.5
