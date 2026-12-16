@@ -4,6 +4,7 @@
  */
 
 #include <cmocka.h>
+#include <cjson/cJSON.h>
 #include <setjmp.h>
 #include <sqlite3.h>
 #include <stdarg.h>
@@ -191,11 +192,108 @@ static void test_sqlite_store_admin(void **state) {
     unlink(path);
 }
 
+/* list_grants must always emit valid JSON scope arrays, including when the
+ * fixed-size scope_json buffer truncates a large scope list. */
+static void test_sqlite_list_grants_scope_json(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    const char *path = "test_edge_authz_list_scope.db";
+    unlink(path);
+
+    sqlite_svc_t *svc = _open(loop, path);
+    edge_authz_store_t store = edge_authz_sqlite_store(svc);
+
+    edge_app_grant_t g;
+    memset(&g, 0, sizeof(g));
+    snprintf(g.app_id, sizeof(g.app_id), "app.demo");
+    snprintf(g.capability, sizeof(g.capability), "tags.read");
+    snprintf(g.scope_json, sizeof(g.scope_json), "[\"U_A\",\"U_B\",\"U_C\"]");
+    snprintf(g.purpose, sizeof(g.purpose), "test");
+    g.sensitivity_max = 1;
+    assert_int_equal(edge_authz_approve_grant(&store, &g, 100), EDGE_AUTHZ_OK);
+
+    memset(&g, 0, sizeof(g));
+    snprintf(g.app_id, sizeof(g.app_id), "app.demo");
+    snprintf(g.capability, sizeof(g.capability), "points.publish");
+    snprintf(g.scope_json, sizeof(g.scope_json), "[\"app.demo.p1\",\"app.demo.p2\"]");
+    snprintf(g.purpose, sizeof(g.purpose), "test");
+    g.sensitivity_max = 1;
+    assert_int_equal(edge_authz_approve_grant(&store, &g, 100), EDGE_AUTHZ_OK);
+
+    edge_app_grant_t listed[4];
+    size_t count = 0;
+    assert_int_equal(store.list_grants(store.ctx, "app.demo", listed, 4, &count), 0);
+    assert_int_equal(count, 2);
+    for (size_t i = 0; i < count; i++) {
+        cJSON *root = cJSON_Parse(listed[i].scope_json);
+        assert_non_null(root);
+        assert_true(cJSON_IsArray(root));
+        int expected = strcmp(listed[i].capability, "tags.read") == 0 ? 3 : 2;
+        assert_int_equal(cJSON_GetArraySize(root), expected);
+        for (cJSON *item = root->child; item; item = item->next) {
+            assert_true(cJSON_IsString(item));
+        }
+        cJSON_Delete(root);
+    }
+
+    /* Overflow the 512-byte scope_json with six 80-byte scopes. Output must
+     * stay parseable and contain a truncated prefix rather than malformed JSON. */
+    char overflow_json[EDGE_AUTHZ_SCOPE_JSON_SIZE];
+    size_t used = 0;
+    overflow_json[used++] = '[';
+    for (int i = 0; i < 6; i++) {
+        char scope[81];
+        int prefix = snprintf(scope, sizeof(scope), "s%02d", i);
+        memset(scope + prefix, 'a', 80 - (size_t)prefix);
+        scope[80] = '\0';
+        int n = snprintf(overflow_json + used, sizeof(overflow_json) - used, "%s\"%s\"",
+                         i == 0 ? "" : ",", scope);
+        assert_true(n > 0 && (size_t)n < sizeof(overflow_json) - used);
+        used += (size_t)n;
+    }
+    overflow_json[used++] = ']';
+    overflow_json[used] = '\0';
+
+    memset(&g, 0, sizeof(g));
+    snprintf(g.app_id, sizeof(g.app_id), "app.demo");
+    snprintf(g.capability, sizeof(g.capability), "kv");
+    snprintf(g.scope_json, sizeof(g.scope_json), "%s", overflow_json);
+    snprintf(g.purpose, sizeof(g.purpose), "test");
+    g.sensitivity_max = 1;
+    assert_int_equal(edge_authz_approve_grant(&store, &g, 200), EDGE_AUTHZ_OK);
+
+    edge_app_grant_t overflow_listed[4];
+    count = 0;
+    assert_int_equal(store.list_grants(store.ctx, "app.demo", overflow_listed, 4, &count), 0);
+    assert_int_equal(count, 3);
+    edge_app_grant_t *overflow_entry = NULL;
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(overflow_listed[i].capability, "kv") == 0) overflow_entry = &overflow_listed[i];
+    }
+    assert_non_null(overflow_entry);
+    size_t json_len = strlen(overflow_entry->scope_json);
+    assert_true(json_len > 2);
+    assert_int_equal(overflow_entry->scope_json[json_len - 1], ']');
+    cJSON *overflow_root = cJSON_Parse(overflow_entry->scope_json);
+    assert_non_null(overflow_root);
+    assert_true(cJSON_IsArray(overflow_root));
+    int overflow_count = cJSON_GetArraySize(overflow_root);
+    assert_true(overflow_count >= 1 && overflow_count < 6);
+    for (cJSON *item = overflow_root->child; item; item = item->next) {
+        assert_true(cJSON_IsString(item));
+        assert_int_equal(strlen(item->valuestring), 80);
+    }
+    cJSON_Delete(overflow_root);
+
+    sqlite_svc_destroy(svc);
+    unlink(path);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_sqlite_authz_roundtrip_and_revoke, setup, teardown),
         cmocka_unit_test_setup_teardown(test_sqlite_authz_absent_rows, setup, teardown),
         cmocka_unit_test_setup_teardown(test_sqlite_store_admin, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_sqlite_list_grants_scope_json, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }
