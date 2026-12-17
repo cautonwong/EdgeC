@@ -623,6 +623,21 @@
       "protocol": "iec104",
       "sha256": "87df3951a8764cb6748ec0086e95b258cb3060ad317e74fb880ed28464dfa123",
       "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.1.1 (VSQ count vs object bytes)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": false,
+      "expected": {
+        "fault": "asdu_count_short",
+        "reject_stage": "asdu"
+      },
+      "hex": "680e1c000a0001021400010001010001",
+      "id": "iec104_neg_asdu_count_short",
+      "length": 16,
+      "protocol": "iec104",
+      "sha256": "95309b44c459280946dc76a5fc88d2ff2eb772be816cdca649143193da251423",
+      "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.1.1 (VSQ count=2 with 1 object)"
     }
   ]
 }

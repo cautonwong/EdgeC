@@ -358,92 +358,101 @@ static int decode_104_asdu_fields(const uint8_t *asdu, size_t len, const cJSON *
         if (check_num_eq(exp, "casdu", (double)casdu, why, why_sz) != 0) return -1;
     }
 
+    if (count == 0) FAILF("ASDU count is zero");
     uint32_t ioa = 0;
-    switch (type) {
-        case IEC_TYPE_M_SP_NA_1: {
-            bool val = false;
-            iec_qds_t qds;
-            memset(&qds, 0, sizeof(qds));
-            if (iec_asdu_parse_m_sp_na_1(&b, &ioa, &val, &qds, false, true, &IEC_ADDR_CONF_104) !=
-                0) {
-                FAILF("iec_asdu_parse_m_sp_na_1 failed");
-            }
-            if (exp) {
-                if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
-                if (check_bool_eq(exp, "value", val, why, why_sz) != 0) return -1;
-                if (check_num_eq(exp, "qds", (double)(*(uint8_t *)&qds), why, why_sz) != 0) {
-                    return -1;
+    for (uint8_t i = 0; i < count; i++) {
+        bool is_first = (i == 0);
+        bool check_fields = exp && is_first;
+        switch (type) {
+            case IEC_TYPE_M_SP_NA_1: {
+                bool val = false;
+                iec_qds_t qds;
+                memset(&qds, 0, sizeof(qds));
+                if (iec_asdu_parse_m_sp_na_1(&b, &ioa, &val, &qds, sq, is_first,
+                                             &IEC_ADDR_CONF_104) != 0) {
+                    FAILF("iec_asdu_parse_m_sp_na_1 failed at object %u", (unsigned)i);
                 }
-            }
-            break;
-        }
-        case IEC_TYPE_M_ME_NC_1: {
-            float val = 0.0f;
-            iec_qds_t qds;
-            memset(&qds, 0, sizeof(qds));
-            if (iec_asdu_parse_m_me_nc_1(&b, &ioa, &val, &qds, false, true, &IEC_ADDR_CONF_104) !=
-                0) {
-                FAILF("iec_asdu_parse_m_me_nc_1 failed");
-            }
-            if (exp) {
-                if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
-                if (check_float_eq(exp, "value", (double)val, why, why_sz) != 0) return -1;
-                if (check_num_eq(exp, "qds", (double)(*(uint8_t *)&qds), why, why_sz) != 0) {
-                    return -1;
+                if (check_fields) {
+                    uint8_t qds_raw = 0;
+                    memcpy(&qds_raw, &qds, 1);
+                    if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
+                    if (check_bool_eq(exp, "value", val, why, why_sz) != 0) return -1;
+                    if (check_num_eq(exp, "qds", (double)qds_raw, why, why_sz) != 0) {
+                        return -1;
+                    }
                 }
+                break;
             }
-            break;
-        }
-        case IEC_TYPE_C_IC_NA_1: {
-            uint8_t qoi = 0;
-            if (iec_asdu_parse_c_ic_na_1(&b, &ioa, &qoi, &IEC_ADDR_CONF_104) != 0) {
-                FAILF("iec_asdu_parse_c_ic_na_1 failed");
-            }
-            if (exp) {
-                if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
-                if (check_num_eq(exp, "qoi", (double)qoi, why, why_sz) != 0) return -1;
-            }
-            break;
-        }
-        case IEC_TYPE_C_CS_NA_1: {
-            uint8_t time[7];
-            if (iec_asdu_parse_c_cs_na_1(&b, &ioa, time, &IEC_ADDR_CONF_104) != 0) {
-                FAILF("iec_asdu_parse_c_cs_na_1 failed");
-            }
-            if (exp) {
-                if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
-                if (check_hex_field(exp, "time_hex", time, sizeof(time), why, why_sz) != 0) {
-                    return -1;
+            case IEC_TYPE_M_ME_NC_1: {
+                float val = 0.0f;
+                iec_qds_t qds;
+                memset(&qds, 0, sizeof(qds));
+                if (iec_asdu_parse_m_me_nc_1(&b, &ioa, &val, &qds, sq, is_first,
+                                             &IEC_ADDR_CONF_104) != 0) {
+                    FAILF("iec_asdu_parse_m_me_nc_1 failed at object %u", (unsigned)i);
                 }
+                if (check_fields) {
+                    uint8_t qds_raw = 0;
+                    memcpy(&qds_raw, &qds, 1);
+                    if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
+                    if (check_float_eq(exp, "value", (double)val, why, why_sz) != 0) return -1;
+                    if (check_num_eq(exp, "qds", (double)qds_raw, why, why_sz) != 0) {
+                        return -1;
+                    }
+                }
+                break;
             }
-            break;
+            case IEC_TYPE_C_IC_NA_1: {
+                uint8_t qoi = 0;
+                if (iec_asdu_parse_c_ic_na_1(&b, &ioa, &qoi, &IEC_ADDR_CONF_104) != 0) {
+                    FAILF("iec_asdu_parse_c_ic_na_1 failed at object %u", (unsigned)i);
+                }
+                if (check_fields) {
+                    if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
+                    if (check_num_eq(exp, "qoi", (double)qoi, why, why_sz) != 0) return -1;
+                }
+                break;
+            }
+            case IEC_TYPE_C_CS_NA_1: {
+                uint8_t time[7];
+                if (iec_asdu_parse_c_cs_na_1(&b, &ioa, time, &IEC_ADDR_CONF_104) != 0) {
+                    FAILF("iec_asdu_parse_c_cs_na_1 failed at object %u", (unsigned)i);
+                }
+                if (check_fields) {
+                    if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
+                    if (check_hex_field(exp, "time_hex", time, sizeof(time), why, why_sz) != 0) {
+                        return -1;
+                    }
+                }
+                break;
+            }
+            case IEC_TYPE_C_SC_NA_1: {
+                uint8_t scs = 0;
+                if (iec_asdu_parse_c_sc_na_1(&b, &ioa, &scs, &IEC_ADDR_CONF_104) != 0) {
+                    FAILF("iec_asdu_parse_c_sc_na_1 failed at object %u", (unsigned)i);
+                }
+                if (check_fields) {
+                    if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
+                    if (check_num_eq(exp, "scs", (double)scs, why, why_sz) != 0) return -1;
+                }
+                break;
+            }
+            case IEC_TYPE_C_SE_NC_1: {
+                float val = 0.0f;
+                uint8_t qos = 0;
+                if (iec_asdu_parse_c_se_nc_1(&b, &ioa, &val, &qos, &IEC_ADDR_CONF_104) != 0) {
+                    FAILF("iec_asdu_parse_c_se_nc_1 failed at object %u", (unsigned)i);
+                }
+                if (check_fields) {
+                    if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
+                    if (check_float_eq(exp, "value", (double)val, why, why_sz) != 0) return -1;
+                    if (check_num_eq(exp, "qos", (double)qos, why, why_sz) != 0) return -1;
+                }
+                break;
+            }
+            default:
+                FAILF("unsupported IEC104 type_id %d", (int)type);
         }
-        case IEC_TYPE_C_SC_NA_1: {
-            uint8_t scs = 0;
-            if (iec_asdu_parse_c_sc_na_1(&b, &ioa, &scs, &IEC_ADDR_CONF_104) != 0) {
-                FAILF("iec_asdu_parse_c_sc_na_1 failed");
-            }
-            if (exp) {
-                if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
-                if (check_num_eq(exp, "scs", (double)scs, why, why_sz) != 0) return -1;
-            }
-            break;
-        }
-        case IEC_TYPE_C_SE_NC_1: {
-            float val = 0.0f;
-            uint8_t qos = 0;
-            if (iec_asdu_parse_c_se_nc_1(&b, &ioa, &val, &qos, &IEC_ADDR_CONF_104) != 0) {
-                FAILF("iec_asdu_parse_c_se_nc_1 failed");
-            }
-            if (exp) {
-                if (check_num_eq(exp, "ioa", (double)ioa, why, why_sz) != 0) return -1;
-                if (check_float_eq(exp, "value", (double)val, why, why_sz) != 0) return -1;
-                if (check_num_eq(exp, "qos", (double)qos, why, why_sz) != 0) return -1;
-            }
-            break;
-        }
-        default:
-            FAILF("unsupported IEC104 type_id %d", (int)type);
     }
     if (b.len != 0) FAILF("trailing ASDU bytes after parse: %u", (unsigned)b.len);
     return 0;

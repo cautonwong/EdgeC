@@ -169,10 +169,12 @@ int iec104_apci_build_u(iec104_u_type_t type, net_buf_t *out) {
 }
 
 int iec104_apci_parse_frame(const uint8_t *buf, size_t len, iec104_apci_frame_t *out) {
-    if (!buf || !out) return -1;
+    if (!out) return -1;
     memset(out, 0, sizeof(*out));
-    if (len < 6) return 1;
+    if (len == 0) return 1;
+    if (!buf) return -1;
     if (buf[0] != 0x68) return -1;
+    if (len < 2) return 1;
     size_t apci_len = buf[1];
     if (apci_len < 4 || apci_len > 253) return -1;
     size_t frame_len = apci_len + 2;

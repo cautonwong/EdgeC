@@ -225,6 +225,7 @@ void iec_asdu_set_cot(struct net_buf_simple *b, iec_cot_t cot, bool negative,
 
 int iec_asdu_parse_c_cs_na_1(struct net_buf_simple *b, uint32_t *ioa, uint8_t time[7],
                              const iec_addr_config_t *conf) {
+    if (!b || !ioa || !time || !conf) return -1;
     if (_decode_ioa(b, conf->ioa_len, ioa) != 0) return -1;
     if (b->len < 7) return -1;
     const uint8_t *p = net_buf_simple_pull(b, 7);

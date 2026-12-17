@@ -753,6 +753,72 @@ static void test_spontaneous_frame_does_not_swallow_testfr(void** state) {
     net_buf_pool_destroy(pool);
 }
 
+/* 前导垃圾里即便含有 0x07 也不能触发 STARTDT_CON：应答只认解析出的 U 帧。 */
+static void test_driver_ignores_garbage_without_u_reply(void** state) {
+    (void)state;
+    net_buf_pool_t* pool = net_buf_pool_new(8, 256, 0);
+    assert_non_null(pool);
+    void* session = make_session_role(pool, PROTOCOL_ROLE_SLAVE);
+    net_buf_t* out = net_buf_alloc(pool, 0);
+    assert_non_null(out);
+
+    static const uint8_t garbage[] = {0xAA, 0xBB, 0x07, 0x00, 0x00, 0x00};
+    size_t consumed = 0;
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, garbage, sizeof(garbage),
+                                                      NULL, NULL, out, &consumed),
+                     0);
+    assert_int_equal(consumed, sizeof(garbage));
+    assert_int_equal(out->b.len, 0);
+
+    net_buf_unref(out);
+    free_session(session);
+    net_buf_pool_destroy(pool);
+}
+
+/* 畸形 APCI：U 帧长度非 4、U 帧 ctrl2 非 0、I 帧 N(R) bit0 为奇数。 */
+static void test_driver_rejects_malformed_apci_frames(void** state) {
+    (void)state;
+    net_buf_pool_t* pool = net_buf_pool_new(8, 256, 0);
+    assert_non_null(pool);
+    void* session = make_session_role(pool, PROTOCOL_ROLE_SLAVE);
+    net_buf_t* out = net_buf_alloc(pool, 0);
+    assert_non_null(out);
+    size_t consumed = 0;
+
+    /* U 帧 total_len=5（非 4）：旧实现会把它当成 STARTDT ACT 并回 CON。 */
+    static const uint8_t u_len5[] = {0x68, 0x05, 0x07, 0x00, 0x00, 0x00, 0x00};
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, u_len5, sizeof(u_len5),
+                                                      NULL, NULL, out, &consumed),
+                     0);
+    assert_int_equal(consumed, sizeof(u_len5));
+    assert_int_equal(out->b.len, 0);
+
+    /* U 帧 total_len=4 但 ctrl2 非 0：旧实现只看 in[2] 就回 CON。 */
+    static const uint8_t u_bad_ctrl2[] = {0x68, 0x04, 0x07, 0x00, 0x01, 0x00};
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, u_bad_ctrl2,
+                                                      sizeof(u_bad_ctrl2), NULL, NULL, out,
+                                                      &consumed),
+                     0);
+    assert_int_equal(consumed, sizeof(u_bad_ctrl2));
+    assert_int_equal(out->b.len, 0);
+
+    /* I 帧 C_SC_NA_1 的 N(R) 控制字 bit0 为 1：旧实现右移吞掉并回 COT=47。 */
+    static const uint8_t odd_nr_i[] = {
+        0x68, 0x0E, 0x02, 0x00, 0x01, 0x00, 0x2D, 0x01,
+        0x06, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x01,
+    };
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, odd_nr_i,
+                                                      sizeof(odd_nr_i), NULL, NULL, out,
+                                                      &consumed),
+                     0);
+    assert_int_equal(consumed, sizeof(odd_nr_i));
+    assert_int_equal(out->b.len, 0);
+
+    net_buf_unref(out);
+    free_session(session);
+    net_buf_pool_destroy(pool);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_control_setpoint_encodes_act_asdu),
@@ -769,6 +835,8 @@ int main(void) {
         cmocka_unit_test(test_t1_timeout_closes_link_once),
         cmocka_unit_test(test_t1_timeout_fires_during_continuous_spontaneous),
         cmocka_unit_test(test_spontaneous_frame_does_not_swallow_testfr),
+        cmocka_unit_test(test_driver_ignores_garbage_without_u_reply),
+        cmocka_unit_test(test_driver_rejects_malformed_apci_frames),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

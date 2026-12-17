@@ -612,6 +612,18 @@ def _iec104_vectors():
         _i_apdu(4, 3, bad_asdu),
         {"reject_stage": "asdu", "fault": "asdu_count_length"},
     )
+
+    short_asdu = (
+        _asdu_header(1, False, 2, 20, 1) + _ioa3(0x000101) + bytes([0x01])
+    )  # count=2 but only one M_SP_NA_1 object
+    add(
+        "iec104_neg_asdu_count_short",
+        "server_to_client",
+        False,
+        "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.1.1 (VSQ count=2 with 1 object)",
+        _i_apdu(14, 5, short_asdu),
+        {"reject_stage": "asdu", "fault": "asdu_count_short"},
+    )
     return vectors
 
 
@@ -941,6 +953,7 @@ def validate_manifest(data):
         "iec104_neg_odd_bit0_i_format",
         "iec104_neg_odd_bit0_nr",
         "iec104_neg_asdu_count_length",
+        "iec104_neg_asdu_count_short",
     }
     missing = sorted(required_ids - seen)
     if missing:
