@@ -217,6 +217,11 @@ def execute_case(case, profile, build_dir, out_dir, timeout):
     stdout_path = os.path.join(logs_dir, f"{case.case_id}.stdout.log")
     stderr_path = _stderr_path(out_dir, case.case_id)
     log_prefix = os.path.join(logs_dir, f"{case.case_id}.sanitizer.log")
+    if os.path.exists(log_prefix):
+        os.remove(log_prefix)
+    for stale_log in glob.glob(log_prefix + ".*"):
+        if os.path.isfile(stale_log):
+            os.remove(stale_log)
     artifact_dir = os.path.join(out_dir, "artifacts", case.case_id)
     if os.path.exists(artifact_dir):
         shutil.rmtree(artifact_dir, ignore_errors=True)
@@ -359,7 +364,11 @@ def gate_out_dir(out_dir, expected_case_ids, profile=None):
                 case_failures.append("timeout")
             elif status != "PASS":
                 case_failures.append(f"status={status}")
-            if not isinstance(exit_code, int) or exit_code != 0:
+            if (
+                isinstance(exit_code, bool)
+                or not isinstance(exit_code, int)
+                or exit_code != 0
+            ):
                 case_failures.append(f"exit_code={exit_code}")
             stored_reasons = record.get("failure_reasons")
             if not isinstance(stored_reasons, list):
@@ -471,6 +480,24 @@ def run_selftest():
                "live clean artifact dir deleted")
         expect(not gate_out_dir(clean_out, ["synthetic_clean"], "asan"),
                "gate accepts clean result")
+
+        stale_out = os.path.join(tmp, "live-stale-log")
+        os.makedirs(os.path.join(stale_out, "logs"), exist_ok=True)
+        stale_log = os.path.join(
+            stale_out, "logs", "synthetic_stale.sanitizer.log.99999"
+        )
+        with open(stale_log, "w", encoding="utf-8") as handle:
+            handle.write("ERROR: LeakSanitizer: detected memory leaks\n")
+        stale_case = Case("synthetic_stale", clean_script, [], {}, "/tmp",
+                          "selftest stale log", "clean exit after stale fail")
+        stale_rec = execute_case(stale_case, "lsan", "", stale_out, 5.0)
+        write_results(stale_out, [stale_rec])
+        expect(stale_rec["status"] == "PASS" and stale_rec["exit_code"] == 0,
+               "rerun clean case with stale pid log -> PASS")
+        expect(not os.path.exists(stale_log),
+               "rerun removes stale pid sanitizer log")
+        expect(not gate_out_dir(stale_out, ["synthetic_stale"], "lsan"),
+               "gate accepts clean rerun after stale log removal")
 
         nonzero_script = os.path.join(tmp, "nonzero_case.sh")
         with open(nonzero_script, "w", encoding="utf-8") as handle:
@@ -587,6 +614,13 @@ def run_selftest():
         _write_synthetic_outdir(nonzero_out2, [rec])
         expect(bool(gate_out_dir(nonzero_out2, ["synthetic_nonzero"], "lsan")),
                "gate-only rejects non-zero exit_code record")
+
+        bool_out = os.path.join(tmp, "gate-bool-exit")
+        rec = _synthetic_record(bool_out, "synthetic_bool_exit", exit_code=False)
+        _write_synthetic_outdir(bool_out, [rec])
+        found = gate_out_dir(bool_out, ["synthetic_bool_exit"], "lsan")
+        expect(any("exit_code=False" in item for item in found),
+               "gate-only rejects boolean exit_code=False record")
 
         missing_out = os.path.join(tmp, "gate-missing")
         rec = _synthetic_record(missing_out, "synthetic_present")
