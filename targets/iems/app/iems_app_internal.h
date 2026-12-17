@@ -130,8 +130,8 @@ struct iems_app_s {
     bool observe_timer_initialized;
     bool persist_initialized;
     uv_timer_t timer_persist;
-    const char* wal_path;
-    const char* snap_path;
+    char wal_path[512];
+    char snap_path[512];
     uint32_t persist_tick_count;
     iems_strategy_host_storage_t observe_host_storage;
     iems_strategy_host_t* observe_host;

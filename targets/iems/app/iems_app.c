@@ -576,8 +576,10 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
  * aggregate root. Allocation stays in the composition root, not in
  * iems_node_create_in (the caller-allocated guard forbids it there). */
 static int _assemble_node(iems_app_t* app, uv_loop_t* loop, const iems_app_config_t* cfg) {
-    app->wal_path = (cfg && cfg->wal_path) ? cfg->wal_path : "/tmp/edgeos_wal.log";
-    app->snap_path = (cfg && cfg->snap_path) ? cfg->snap_path : "/tmp/edgeos_snapshot.bin";
+    const char* wal_src = (cfg && cfg->wal_path) ? cfg->wal_path : "/tmp/edgeos_wal.log";
+    const char* snap_src = (cfg && cfg->snap_path) ? cfg->snap_path : "/tmp/edgeos_snapshot.bin";
+    snprintf(app->wal_path, sizeof(app->wal_path), "%s", wal_src);
+    snprintf(app->snap_path, sizeof(app->snap_path), "%s", snap_src);
     iems_node_config_t node_cfg = {
         .product_name = "IEMS",
         .shm_name = (cfg && cfg->shm_name) ? cfg->shm_name : EDGE_SHM_BUS_NAME,

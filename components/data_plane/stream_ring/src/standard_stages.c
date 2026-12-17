@@ -471,8 +471,8 @@ static bool _is_safe_table_name(const char *name) {
 }
 
 pipeline_stage_t *stage_sqlite_sink_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
-    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    if (!ctx->db.exec || !def->params.s1) return NULL;
+    if (!ctx || !def || !ctx->db.exec || !def->params.s1) return NULL;
+    stream_engine_t *engine = ctx->engine;
     if (!_is_safe_table_name(def->params.s1)) {
         LOG_ERROR(LOG_CAT_CORE, "SQLite Sink: Invalid table name '%s'", def->params.s1);
         return NULL;
