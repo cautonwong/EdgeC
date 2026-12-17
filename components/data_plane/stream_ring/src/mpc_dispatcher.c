@@ -157,8 +157,8 @@ int mpc_dispatcher_step_ports(mpc_dispatcher_t *mpc, uint32_t tag_soc_in, uint32
     if (rc != 0) return rc;
 
     uint64_t now_us = 0;
-    if (mpc->ports.clock.now_us) {
-        now_us = mpc->ports.clock.now_us(mpc->ports.clock.ctx);
+    if (mpc->ports.clock.mono_ns) {
+        now_us = mpc->ports.clock.mono_ns(mpc->ports.clock.ctx) / 1000ULL;
     }
 
     if (mpc->ports.writer.write_tag && tag_p_out) {

@@ -36,10 +36,18 @@ struct iec104_apci_mgr {
 
     // 发送备份队列 (用于重发，逻辑上暂由 Engine 协助)
     net_buf_t *unacked_frames[32];
+    edge_clock_port_t clock; /**< mono_ns == NULL 时回退 CLOCK_MONOTONIC */
 };
 
 _Static_assert(sizeof(struct iec104_apci_mgr) <= sizeof(iec104_apci_mgr_storage_t),
                "iec104_apci_mgr_storage_t size is insufficient");
+
+static uint64_t _now_ms(const iec104_apci_mgr_t *mgr) {
+    if (mgr && mgr->clock.mono_ns) {
+        return mgr->clock.mono_ns(mgr->clock.ctx) / 1000000ull;
+    }
+    return monotonic_ms();
+}
 
 static bool _release_frame(iec104_apci_mgr_t *mgr, int slot) {
     if (!mgr->unacked_frames[slot]) return false;
@@ -91,7 +99,7 @@ void iec104_apci_set_state(iec104_apci_mgr_t *mgr, iec104_state_t state) {
         mgr->state = state;
         /* STARTDT 成功即进入空闲计时：此后即使没发过 I 帧，20s 无活动也要
          * 主动 TESTFR，否则从站在无数据链路上永远不保活。 */
-        if (state == IEC104_STATE_CONNECTED) mgr->t3_start_ts = monotonic_ms();
+        if (state == IEC104_STATE_CONNECTED) mgr->t3_start_ts = _now_ms(mgr);
     }
 }
 
@@ -108,7 +116,7 @@ void iec104_apci_set_nr(iec104_apci_mgr_t *mgr, uint16_t nr) {
         mgr->nr = nr;
         /* 收到 I 帧就欠一个确认：t2 到期还没有回 I 帧（I 帧自带 N(R)）就补 S 帧。
          * 以前这里不置位，t2 永远是 0，S 帧从不发出。 */
-        if (mgr->t2_start_ts == 0) mgr->t2_start_ts = monotonic_ms();
+        if (mgr->t2_start_ts == 0) mgr->t2_start_ts = _now_ms(mgr);
     }
 }
 
@@ -120,13 +128,24 @@ void iec104_apci_init(iec104_apci_mgr_t *mgr) {
     mgr->w = 8;
 }
 
+void iec104_apci_set_clock(iec104_apci_mgr_t *mgr, edge_clock_port_t clock) {
+    if (!mgr) return;
+    if (!clock.mono_ns) {
+        memset(&mgr->clock, 0, sizeof(mgr->clock));
+        return;
+    }
+    mgr->clock = clock;
+}
+
 void iec104_apci_release_unacked(iec104_apci_mgr_t *mgr) {
     if (!mgr) return;
+    edge_clock_port_t clock = mgr->clock;
     for (size_t i = 0; i < sizeof(mgr->unacked_frames) / sizeof(mgr->unacked_frames[0]); i++) {
         _release_frame(mgr, (int)i);
     }
     /* 序号必须从 0 重来：新主站接管后不认上一会话的 N(S)/N(R) */
     iec104_apci_init(mgr);
+    mgr->clock = clock;
 }
 
 static void _build_apci_header(uint8_t *p, uint8_t len, uint16_t control1, uint16_t control2) {
@@ -238,7 +257,7 @@ int iec104_apci_build_s(iec104_apci_mgr_t *mgr, net_buf_t *out) {
 
     // 发送 S 帧后，重置 t2 计时；链路有活动，t3 空闲计时也从头算
     mgr->t2_start_ts = 0;
-    mgr->t3_start_ts = monotonic_ms();
+    mgr->t3_start_ts = _now_ms(mgr);
     return 0;
 }
 
@@ -247,7 +266,7 @@ void iec104_apci_handle_nr(iec104_apci_mgr_t *mgr, uint16_t nr) {
 }
 
 void iec104_apci_note_activity(iec104_apci_mgr_t *mgr) {
-    if (mgr) mgr->t3_start_ts = monotonic_ms();
+    if (mgr) mgr->t3_start_ts = _now_ms(mgr);
 }
 
 int iec104_apci_wrap_i(iec104_apci_mgr_t *mgr, net_buf_t *asdu) {
@@ -272,8 +291,9 @@ int iec104_apci_wrap_i(iec104_apci_mgr_t *mgr, net_buf_t *asdu) {
     mgr->unacked_frames[slot] = net_buf_ref(asdu);
 
     // 4. 时序与序号
-    if (mgr->t1_start_ts == 0) mgr->t1_start_ts = monotonic_ms();
-    mgr->t3_start_ts = monotonic_ms();
+    uint64_t now = _now_ms(mgr);
+    if (mgr->t1_start_ts == 0) mgr->t1_start_ts = now;
+    mgr->t3_start_ts = now;
     /* 这个 I 帧的 N(R) 已经确认了收到的 I 帧，不需要再补 S 帧 */
     mgr->t2_start_ts = 0;
     mgr->ns = (uint16_t)((mgr->ns + 1) & 0x7FFF);

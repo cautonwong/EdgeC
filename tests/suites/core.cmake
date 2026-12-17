@@ -549,6 +549,8 @@ target_compile_definitions(test_protocol_golden_vectors PRIVATE EDGEC_SOURCE_DIR
 target_link_libraries(test_protocol_golden_vectors PRIVATE cjson OpenSSL::Crypto)
 set_tests_properties(test_protocol_golden_vectors PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+add_edge_test(test_tmpdir_helper test_tmpdir_helper.c)
+
 
 add_executable(test_storage_powercut_resilience test_storage_powercut_resilience.c "${CMAKE_SOURCE_DIR}/tools/fault_injector/storage_powercut_fault_injector.c")
 target_include_directories(test_storage_powercut_resilience PRIVATE "${CMAKE_SOURCE_DIR}/tools/fault_injector")

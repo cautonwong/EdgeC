@@ -132,7 +132,7 @@ static void test_composition_root_caller_allocated_storage(void **state) {
     assert_int_equal(edge_composition_root_get_ports(root, &ports), 0);
     assert_non_null(ports.reader.read_tag);
     assert_non_null(ports.writer.write_tag);
-    assert_non_null(ports.clock.now_us);
+    assert_non_null(ports.clock.mono_ns);
 
     /* 4. Telemetry write and read through DataHub shadow */
     uint32_t test_tag = 50;

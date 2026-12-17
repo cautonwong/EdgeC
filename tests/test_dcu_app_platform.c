@@ -6,7 +6,6 @@
 
 #include <cjson/cJSON.h>
 #include <cmocka.h>
-#include <dirent.h>
 #include <errno.h>
 #include <setjmp.h>
 #include <sqlite3.h>
@@ -49,6 +48,7 @@
 #include "point_store.h"
 #include "pipe_msg.h"
 #include "sqlite_service.h"
+#include "test_tmpdir.h"
 
 #define DCU_TAG_VMIN 0x20010200u
 #define DCU_TAG_VAVG 0x20010201u
@@ -80,6 +80,7 @@ typedef struct {
     char registry_dir[384];
     char key_path[256];
     char shm_name[96];
+    test_tmpdir_t tmpdir;
 } fixture_t;
 
 static int g_seq;
@@ -89,28 +90,6 @@ static int g_teardown_ok = 1;
 static void close_walk_cb(uv_handle_t *handle, void *arg) {
     (void)arg;
     if (!uv_is_closing(handle)) uv_close(handle, NULL);
-}
-
-static void remove_tree(const char *path) {
-    DIR *dir = opendir(path);
-    if (!dir) {
-        unlink(path);
-        return;
-    }
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
-        char child[512];
-        snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
-        struct stat st;
-        if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
-            remove_tree(child);
-        } else {
-            unlink(child);
-        }
-    }
-    closedir(dir);
-    rmdir(path);
 }
 
 static void write_fake_app_host(const char *path) {
@@ -123,9 +102,8 @@ static void write_fake_app_host(const char *path) {
 
 static void env_init(fixture_t *f) {
     memset(f, 0, sizeof(*f));
-    char tmpl[] = "/tmp/dcuplat_XXXXXX";
-    assert_non_null(mkdtemp(tmpl));
-    snprintf(f->root, sizeof(f->root), "%s", tmpl);
+    assert_int_equal(test_tmpdir_create(&f->tmpdir, "dcuplat"), 0);
+    snprintf(f->root, sizeof(f->root), "%s", test_tmpdir_path(&f->tmpdir));
     snprintf(f->apps_dir, sizeof(f->apps_dir), "%s/apps", f->root);
     snprintf(f->registry_dir, sizeof(f->registry_dir), "%s/registry", f->root);
     assert_int_equal(mkdir(f->apps_dir, 0755), 0);
@@ -233,7 +211,7 @@ static void fixture_close(fixture_t *f) {
     char shm_path[128];
     snprintf(shm_path, sizeof(shm_path), "/edgeos_shadow_%s", f->shm_name);
     unlink(shm_path);
-    remove_tree(f->root);
+    test_tmpdir_finish(&f->tmpdir, 1);
 }
 
 static cJSON *parse_json(const char *text) {

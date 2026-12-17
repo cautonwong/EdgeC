@@ -100,3 +100,4 @@ test_edge_io_engine_paths
 test_opcua_server_paths
 test_opcua_server_e2e
 test_protocol_golden_vectors
+test_tmpdir_helper
