@@ -421,7 +421,7 @@ static void test_stop_deadline_ignores_ack(void **state) {
     assert_int_equal(sent_after, sent_before + 1);
     assert_int_equal(acked_after, acked_before);
     assert_int_equal(expired_after, expired_before + 1);
-    assert_true(elapsed_ms >= 1000); /* the bounded wait really elapsed */
+    assert_true(elapsed_ms >= 990); /* bounded 1s wait elapsed (allow uv_now ms truncation) */
 
     iems_app_runtime_destroy(runtime);
     sqlite_svc_destroy(db);

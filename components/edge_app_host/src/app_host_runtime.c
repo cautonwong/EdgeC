@@ -427,6 +427,7 @@ void app_host_runtime_stop(app_host_runtime_t *rt, const char *app_id) {
     app_runtime_t *app = find_app(rt, app_id);
     if (!app || app->state != APP_RUNTIME_RUNNING) return;
     app->state = APP_RUNTIME_STOPPING;
+    uv_update_time(rt->loop);
     app->stop_deadline_ms = uv_now(rt->loop) + APP_HOST_STOP_GRACE_MS;
     snprintf(app->stop_reason, sizeof(app->stop_reason), "%s", "operator");
 
