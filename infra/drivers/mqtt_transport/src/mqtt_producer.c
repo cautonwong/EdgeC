@@ -215,7 +215,7 @@ static int _mqtt_subscribe(void* ctx, const char* topic,
     mctx->subs[mctx->sub_count].user = user;
     mctx->sub_count++;
 
-    bool connected = mctx->connected && mctx->client;
+    bool connected = __atomic_load_n(&mctx->connected, __ATOMIC_ACQUIRE) && mctx->client;
     pthread_mutex_unlock(&mctx->sub_lock);
 
     if (connected) {

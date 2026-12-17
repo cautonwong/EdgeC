@@ -494,8 +494,9 @@ pipeline_stage_t *stage_sqlite_sink_create_v2(const edge_stage_def_t *def, pipel
     return s;
 }
 
-pipeline_stage_t *stage_reflex_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    stream_engine_t *engine = ctx ? ctx->engine : NULL;
-    if (!ctx->control_ops.submit_control) return NULL;
+pipeline_stage_t *stage_reflex_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    if (!ctx || !def || !ctx->control_ops.submit_control) return NULL;
+    stream_engine_t *engine = ctx->engine;
     pipeline_stage_t *s = _stage_node(engine, "reflex", _reflex_proc);
     if (!s) return NULL;
     _reflex_cfg_t *c = (_reflex_cfg_t *)s->storage_cfg;
