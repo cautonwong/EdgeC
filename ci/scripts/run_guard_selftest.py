@@ -3198,6 +3198,19 @@ def main():
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] run_sanitizer_gate.py --selftest")
 
+    gen_protocol_golden = os.path.join(REPO_ROOT, "tools", "fixtures",
+                                       "gen_protocol_golden.py")
+    rc, out, err = run_cmd([sys.executable, gen_protocol_golden, "--check"])
+    if rc != 0:
+        print(f"❌ [PROTOCOL_GOLDEN_CHECK_FAIL] committed fixtures drifted:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_PASS] gen_protocol_golden.py --check")
+    rc, out, err = run_cmd([sys.executable, gen_protocol_golden, "--selftest"])
+    if rc != 0:
+        print(f"❌ [PROTOCOL_GOLDEN_SELFTEST_FAIL] generator rejected its own cases:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] gen_protocol_golden.py --selftest")
+
     # AGENTS.md 点名的脚本必须存在：文档指向不存在的守卫时，规则等于没写。
     ledger_failures = check_live_ledgers()
     if ledger_failures:

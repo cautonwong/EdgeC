@@ -99,3 +99,4 @@ test_edge_io_protocol_paths
 test_edge_io_engine_paths
 test_opcua_server_paths
 test_opcua_server_e2e
+test_protocol_golden_vectors

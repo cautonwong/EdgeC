@@ -223,6 +223,16 @@ void iec_asdu_set_cot(struct net_buf_simple *b, iec_cot_t cot, bool negative,
     b->data[off] = (uint8_t)(preserve | ((uint8_t)cot & 0x3F) | (negative ? 0x40 : 0x00));
 }
 
+int iec_asdu_parse_c_cs_na_1(struct net_buf_simple *b, uint32_t *ioa, uint8_t time[7],
+                             const iec_addr_config_t *conf) {
+    if (_decode_ioa(b, conf->ioa_len, ioa) != 0) return -1;
+    if (b->len < 7) return -1;
+    const uint8_t *p = net_buf_simple_pull(b, 7);
+    if (!p) return -1;
+    memcpy(time, p, 7);
+    return 0;
+}
+
 int iec_asdu_parse_header(struct net_buf_simple *b, iec_type_id_t *type, bool *sq, uint8_t *count,
                           iec_cot_t *cot, uint16_t *casdu, const iec_addr_config_t *conf) {
     size_t need = 2 + (conf->cot_len == 1 ? 1 : 2) + (conf->casdu_len == 1 ? 1 : 2);

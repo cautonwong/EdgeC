@@ -168,6 +168,65 @@ int iec104_apci_build_u(iec104_u_type_t type, net_buf_t *out) {
     return 0;
 }
 
+int iec104_apci_parse_frame(const uint8_t *buf, size_t len, iec104_apci_frame_t *out) {
+    if (!buf || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (len < 6) return 1;
+    if (buf[0] != 0x68) return -1;
+    size_t apci_len = buf[1];
+    if (apci_len < 4 || apci_len > 253) return -1;
+    size_t frame_len = apci_len + 2;
+    if (len < frame_len) return 1;
+    if (len != frame_len) return -1;
+
+    uint16_t ctrl1 = (uint16_t)(buf[2] | ((uint16_t)buf[3] << 8));
+    uint16_t ctrl2 = (uint16_t)(buf[4] | ((uint16_t)buf[5] << 8));
+    if ((ctrl1 & 0x0001u) == 0u) {
+        if ((ctrl2 & 0x0001u) != 0u) return -1;
+        if (apci_len <= 4u) return -1;
+        out->format = IEC104_FRAME_I;
+        out->ns = (uint16_t)(ctrl1 >> 1);
+        out->nr = (uint16_t)(ctrl2 >> 1);
+        out->asdu = buf + 6;
+        out->asdu_len = apci_len - 4u;
+        return 0;
+    }
+    if (ctrl1 == 0x0001u) {
+        if ((ctrl2 & 0x0001u) != 0u || apci_len != 4u) return -1;
+        out->format = IEC104_FRAME_S;
+        out->nr = (uint16_t)(ctrl2 >> 1);
+        return 0;
+    }
+    if ((ctrl1 & 0x0003u) == 0x0003u) {
+        if (ctrl2 != 0u || apci_len != 4u) return -1;
+        out->format = IEC104_FRAME_U;
+        switch (ctrl1) {
+            case 0x0007u:
+                out->u_type = IEC104_U_STARTDT_ACT;
+                break;
+            case 0x000Bu:
+                out->u_type = IEC104_U_STARTDT_CON;
+                break;
+            case 0x0013u:
+                out->u_type = IEC104_U_STOPDT_ACT;
+                break;
+            case 0x0023u:
+                out->u_type = IEC104_U_STOPDT_CON;
+                break;
+            case 0x0043u:
+                out->u_type = IEC104_U_TESTFR_ACT;
+                break;
+            case 0x0083u:
+                out->u_type = IEC104_U_TESTFR_CON;
+                break;
+            default:
+                return -1;
+        }
+        return 0;
+    }
+    return -1;
+}
+
 int iec104_apci_build_s(iec104_apci_mgr_t *mgr, net_buf_t *out) {
     struct net_buf_simple *b = &out->b;
     net_buf_simple_reset(b);

@@ -1,0 +1,628 @@
+{
+  "generator": "tools/fixtures/gen_protocol_golden.py",
+  "protocols": {
+    "dlt698": "DL/T 698.45",
+    "iec104": "IEC 60870-5-104 / DL/T 634.5104"
+  },
+  "schema": 1,
+  "vectors": [
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "apdu_tag": 5,
+        "ca": 16,
+        "choice": 1,
+        "ctrl": 67,
+        "oad": 1073807872,
+        "payload_hex": "4001020000",
+        "piid": 1,
+        "sa": "01",
+        "sa_type": 0,
+        "time_tag": 0
+      },
+      "hex": "681200430001104a870501014001020000c60716",
+      "id": "dlt698_get_request_normal",
+      "length": 20,
+      "protocol": "dlt698",
+      "sha256": "a0ff6d19429f92c88a7712dfdfc8e3194f6c19e11d5f07eea4580b8690cf2901",
+      "spec_ref": "DL/T 698.45 6.3.8.1.1, 5.1.2-5.1.5, Appendix H.3.1"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "apdu_tag": 5,
+        "ca": 16,
+        "choice": 2,
+        "count": 2,
+        "ctrl": 67,
+        "oads": [
+          536871424,
+          536936960
+        ],
+        "payload_hex": "02200002002001020000",
+        "piid": 2,
+        "sa": "01",
+        "sa_type": 0,
+        "time_tag": 0
+      },
+      "hex": "68170043000110cd930502020220000200200102000053d716",
+      "id": "dlt698_get_request_normal_list",
+      "length": 25,
+      "protocol": "dlt698",
+      "sha256": "84dd43279b46e8ff5bf1d15132fab61dd1c34543b4689f73607e2cb7ad4652ca",
+      "spec_ref": "DL/T 698.45 6.3.8.1.2 Table 66, Appendix H.3.2"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "apdu_tag": 6,
+        "ca": 16,
+        "choice": 1,
+        "ctrl": 67,
+        "data_hex": "1c07e00114101b0b",
+        "oad": 1073742336,
+        "payload_hex": "400002001c07e00114101b0b00",
+        "piid": 2,
+        "sa": "01",
+        "sa_type": 0,
+        "time_tag": 0
+      },
+      "hex": "681a004300011012a6060102400002001c07e00114101b0b00ef7c16",
+      "id": "dlt698_set_request_normal",
+      "length": 28,
+      "protocol": "dlt698",
+      "sha256": "4f47d19632085b602653b8ac073e4a55a293a9c13481b0da51c7a22000385f0a",
+      "spec_ref": "DL/T 698.45 6.3.9.1.1, Appendix H.4.1"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "apdu_tag": 7,
+        "arg_hex": "0f00",
+        "ca": 16,
+        "choice": 1,
+        "ctrl": 67,
+        "method": 1,
+        "mode": 0,
+        "oi": 16,
+        "payload_hex": "001001000f0000",
+        "piid": 5,
+        "sa": "01",
+        "sa_type": 0,
+        "time_tag": 0
+      },
+      "hex": "68140043000110b09f070105001001000f0000847d16",
+      "id": "dlt698_action_request_normal",
+      "length": 22,
+      "protocol": "dlt698",
+      "sha256": "3bf9ab8403b7c0ded06f58025bf2696cd3059c9d1c80d96e55a34df705d9f842",
+      "spec_ref": "DL/T 698.45 6.3.10.1.1, 6.3.3.12, Appendix H.5.1"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "apdu_max": 1024,
+        "apdu_tag": 2,
+        "ca": 16,
+        "choice": 0,
+        "conf_hex": "ffffffffffffffff",
+        "ctrl": 67,
+        "func_hex": "ffffffffffffffffffffffffffffffff",
+        "mechanism": 0,
+        "payload_hex": "0010ffffffffffffffffffffffffffffffffffffffffffffffff040004000104000000006400",
+        "payload_len": 38,
+        "piid": 0,
+        "recv_max": 1024,
+        "recv_window": 1,
+        "sa": "01",
+        "sa_type": 0,
+        "send_max": 1024,
+        "timeout": 100,
+        "version": 16
+      },
+      "hex": "683200430001102a0202000010ffffffffffffffffffffffffffffffffffffffffffffffff0400040001040000000064005dc316",
+      "id": "dlt698_connect_request",
+      "length": 52,
+      "protocol": "dlt698",
+      "sha256": "9e1c295b7a107d81639773fa12f28d0710eb8be8bc0f3f76718d13c73d21eca8",
+      "spec_ref": "DL/T 698.45 6.3.6.2 Table 59, 6.3.3.19 Table 42, Appendix H.2"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "expected": {
+        "apdu_tag": 133,
+        "ca": 16,
+        "choice": 1,
+        "ctrl": 195,
+        "data_hex": "0906123456789012",
+        "data_present": 1,
+        "follow_report": 0,
+        "oad": 1073807872,
+        "payload_hex": "400102000109061234567890120000",
+        "piid": 1,
+        "sa": "01",
+        "sa_type": 0,
+        "time_tag": 0
+      },
+      "hex": "681c00c30001108693850101400102000109061234567890120000cb8916",
+      "id": "dlt698_get_response_normal",
+      "length": 30,
+      "protocol": "dlt698",
+      "sha256": "87cc65c7903120d618b29128912966ed839ed994d6e69c7a7da4fcfd1cc0b61d",
+      "spec_ref": "DL/T 698.45 6.3.8.2.1, Appendix H.3.1"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "corrupted_hcs"
+      },
+      "hex": "681200430001104b870501014001020000e12b16",
+      "id": "dlt698_neg_corrupted_hcs",
+      "length": 20,
+      "protocol": "dlt698",
+      "sha256": "9622d96ca831fff091e9da723e6840f84c8b3e71fc12bfccd1b9add47e368804",
+      "spec_ref": "DL/T 698.45 5.1.5 (HCS covers length..CA)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "corrupted_fcs"
+      },
+      "hex": "681200430001104a870501014001020000c60616",
+      "id": "dlt698_neg_corrupted_fcs",
+      "length": 20,
+      "protocol": "dlt698",
+      "sha256": "eb0b973154eed8b16f6ce5f6caa5ee71ed513b65c59234664435ff79c7f4787c",
+      "spec_ref": "DL/T 698.45 5.1.6 (FCS covers length..APDU)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "truncated_frame"
+      },
+      "hex": "681200430001104a870501014001020000",
+      "id": "dlt698_neg_truncated_frame",
+      "length": 17,
+      "protocol": "dlt698",
+      "sha256": "ae7237eac2bfa6effe5dce674ac30790d79240f2d8d4b8596e25428f5a0533cd",
+      "spec_ref": "DL/T 698.45 5.1.2-5.1.3 (L declares frame length)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "length_mismatch"
+      },
+      "hex": "681100430001104a870501014001020000c60716",
+      "id": "dlt698_neg_length_mismatch",
+      "length": 20,
+      "protocol": "dlt698",
+      "sha256": "fd878e547c5ec2929183bed58413703de77f2fbd132d91fc971c2cfc677f68ac",
+      "spec_ref": "DL/T 698.45 5.1.2-5.1.3 (L = bytes between sentinels minus 1)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "sa_len_zero"
+      },
+      "hex": "681100430010e0890501014001020000c60716",
+      "id": "dlt698_neg_sa_len_zero",
+      "length": 19,
+      "protocol": "dlt698",
+      "sha256": "153434d5e287ee013f7a87886bcaa5602477ec3f5598f0aae982d1b5a2063a1c",
+      "spec_ref": "DL/T 698.45 5.1.4.2.1 (SA length N encodes 1..16 bytes)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "reserved_l_bits"
+      },
+      "hex": "6812c0430001103dcc0501014001020000c60716",
+      "id": "dlt698_neg_reserved_l_bits",
+      "length": 20,
+      "protocol": "dlt698",
+      "sha256": "0754d8c63b39765b0f61072ff37952fdd74f1b02411ee3d2609179699cbfb586",
+      "spec_ref": "DL/T 698.45 5.1.2 (L bits 14-15 reserved, must be 0)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "wrong_start_sentinel"
+      },
+      "hex": "671200430001104a870501014001020000c60716",
+      "id": "dlt698_neg_wrong_start_sentinel",
+      "length": 20,
+      "protocol": "dlt698",
+      "sha256": "4b912bb9fd5d391cbf63632528a502f020e025c2a1e9fdafcba4dff2ffa5487f",
+      "spec_ref": "DL/T 698.45 5.1.1 (start character 68H)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "wrong_end_sentinel"
+      },
+      "hex": "681200430001104a870501014001020000c60717",
+      "id": "dlt698_neg_wrong_end_sentinel",
+      "length": 20,
+      "protocol": "dlt698",
+      "sha256": "534160959eefaafcf336164b558670ca9a13e620fb0719985e7fa47aa024d651",
+      "spec_ref": "DL/T 698.45 5.1.7 (end character 16H)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "frame_type": "U",
+        "nr": 0,
+        "ns": 0,
+        "u_type": "STARTDT_ACT"
+      },
+      "hex": "680407000000",
+      "id": "iec104_startdt_act",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "92933e47b8e6d55397d8a0396a4257911276c9811be81b40e0edaa013bee24a0",
+      "spec_ref": "IEC 60870-5-104 5.1, APCI U-format; DL/T 634.5104"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "expected": {
+        "frame_type": "U",
+        "nr": 0,
+        "ns": 0,
+        "u_type": "STARTDT_CON"
+      },
+      "hex": "68040b000000",
+      "id": "iec104_startdt_con",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "723b42eff651c7b12c60c7d74f4567d2256694940bf814c0d9e2e7942edcf9a5",
+      "spec_ref": "IEC 60870-5-104 5.1, APCI U-format; DL/T 634.5104"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "frame_type": "U",
+        "nr": 0,
+        "ns": 0,
+        "u_type": "STOPDT_ACT"
+      },
+      "hex": "680413000000",
+      "id": "iec104_stopdt_act",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "9dfc071e1785e69a36c6baa4cb06d7747baf04eb1ed29d79cb2babbd5545806e",
+      "spec_ref": "IEC 60870-5-104 5.1, APCI U-format; DL/T 634.5104"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "expected": {
+        "frame_type": "U",
+        "nr": 0,
+        "ns": 0,
+        "u_type": "STOPDT_CON"
+      },
+      "hex": "680423000000",
+      "id": "iec104_stopdt_con",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "8f6e3acb539f1f622bc8d8cb1b8bd2c88e2975ab14f8389e430466526c2a9d38",
+      "spec_ref": "IEC 60870-5-104 5.1, APCI U-format; DL/T 634.5104"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "frame_type": "U",
+        "nr": 0,
+        "ns": 0,
+        "u_type": "TESTFR_ACT"
+      },
+      "hex": "680443000000",
+      "id": "iec104_testfr_act",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "7271cd771d19321d37f9a3252fd74cecd29cdfe1946a246024f4a8f30f4b8fdc",
+      "spec_ref": "IEC 60870-5-104 5.1, APCI U-format; DL/T 634.5104"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "expected": {
+        "frame_type": "U",
+        "nr": 0,
+        "ns": 0,
+        "u_type": "TESTFR_CON"
+      },
+      "hex": "680483000000",
+      "id": "iec104_testfr_con",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "54ea5a2733da8909fcac91ad2ac0763f45c0f70a0edfb50e593a30fee0277b6e",
+      "spec_ref": "IEC 60870-5-104 5.1, APCI U-format; DL/T 634.5104"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "expected": {
+        "frame_type": "S",
+        "nr": 3,
+        "ns": 0
+      },
+      "hex": "680401000600",
+      "id": "iec104_s_frame",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "a161b3d540c87ef2b428bc9e711a3a54733feecc69c8779ed29b60c2a5fa56eb",
+      "spec_ref": "IEC 60870-5-104 5.1, APCI S-format; DL/T 634.5104"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "expected": {
+        "casdu": 1,
+        "cot": 20,
+        "count": 1,
+        "frame_type": "I",
+        "ioa": 257,
+        "nr": 7,
+        "ns": 12,
+        "qds": 0,
+        "sq": false,
+        "type_id": 1,
+        "value": true
+      },
+      "hex": "680e18000e0001011400010001010001",
+      "id": "iec104_i_m_sp_na_1",
+      "length": 16,
+      "protocol": "iec104",
+      "sha256": "a0596b01dd5e67dbf4a4c481a98cae0ccd9f857e61f9547356641680c719b426",
+      "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.1.1 (M_SP_NA_1)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": true,
+      "expected": {
+        "casdu": 1,
+        "cot": 20,
+        "count": 1,
+        "frame_type": "I",
+        "ioa": 258,
+        "nr": 8,
+        "ns": 13,
+        "qds": 0,
+        "sq": false,
+        "type_id": 13,
+        "value": 230.5
+      },
+      "hex": "68121a0010000d01140001000201000080664300",
+      "id": "iec104_i_m_me_nc_1",
+      "length": 20,
+      "protocol": "iec104",
+      "sha256": "571a7b239f146244af1d9aec3d633060b6800eeca6ec1014f60c4271812c8931",
+      "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.1.12 (M_ME_NC_1)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "casdu": 1,
+        "cot": 6,
+        "count": 1,
+        "frame_type": "I",
+        "ioa": 0,
+        "nr": 9,
+        "ns": 5,
+        "qoi": 20,
+        "sq": false,
+        "type_id": 100
+      },
+      "hex": "680e0a00120064010600010000000014",
+      "id": "iec104_i_c_ic_na_1",
+      "length": 16,
+      "protocol": "iec104",
+      "sha256": "c7466a500928476326992c4fa7d262cdcada236fb57b4940c65c240baeb48748",
+      "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.4.1 (C_IC_NA_1)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "casdu": 1,
+        "cot": 6,
+        "count": 1,
+        "frame_type": "I",
+        "ioa": 0,
+        "nr": 10,
+        "ns": 6,
+        "sq": false,
+        "time_hex": "88130403020114",
+        "type_id": 103
+      },
+      "hex": "68140c00140067010600010000000088130403020114",
+      "id": "iec104_i_c_cs_na_1",
+      "length": 22,
+      "protocol": "iec104",
+      "sha256": "b894c1b811a0bf45c4324fa1e22e0bd5b246e2b710d99f99234f03acdccc7d65",
+      "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.4.4 (C_CS_NA_1)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "casdu": 1,
+        "cot": 6,
+        "count": 1,
+        "frame_type": "I",
+        "ioa": 513,
+        "nr": 11,
+        "ns": 7,
+        "scs": 1,
+        "sq": false,
+        "type_id": 45
+      },
+      "hex": "680e0e0016002d010600010001020001",
+      "id": "iec104_i_c_sc_na_1",
+      "length": 16,
+      "protocol": "iec104",
+      "sha256": "bdd45e95ae81df23bf297f179b0c95ab2a21a4a15394d107f5ec9ab5014b7d42",
+      "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.4.2 (C_SC_NA_1)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": true,
+      "expected": {
+        "casdu": 1,
+        "cot": 6,
+        "count": 1,
+        "frame_type": "I",
+        "ioa": 514,
+        "nr": 12,
+        "ns": 8,
+        "qos": 0,
+        "sq": false,
+        "type_id": 50,
+        "value": 12.5
+      },
+      "hex": "6812100018003201060001000202000000484100",
+      "id": "iec104_i_c_se_nc_1",
+      "length": 20,
+      "protocol": "iec104",
+      "sha256": "edf1a73f28622f85550bb927c0e260fbb7414ae67982c7102f5ebaa78f6b0a69",
+      "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.4.9 (C_SE_NC_1)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "bad_start",
+        "reject_stage": "apci"
+      },
+      "hex": "690407000000",
+      "id": "iec104_neg_bad_start",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "6f7717120a43e210d23f142d4e7c602b6a7002edab0f75d3244dea8614291f5b",
+      "spec_ref": "IEC 60870-5-104 5.1 (start byte 68H)"
+    },
+    {
+      "assumption": false,
+      "direction": "client_to_server",
+      "expect_valid": false,
+      "expected": {
+        "fault": "apdu_length_mismatch",
+        "reject_stage": "apci"
+      },
+      "hex": "680507000000",
+      "id": "iec104_neg_apdu_length_mismatch",
+      "length": 6,
+      "protocol": "iec104",
+      "sha256": "c79a2e2f1611e5ae0d66fc1bfe9e0668f5328677cac5e3247e10739e00b99247",
+      "spec_ref": "IEC 60870-5-104 5.1 (APDU length = 4 control + ASDU)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": false,
+      "expected": {
+        "fault": "truncated_i_frame",
+        "reject_stage": "apci"
+      },
+      "hex": "680e18000e000101140001000101",
+      "id": "iec104_neg_truncated_i_frame",
+      "length": 14,
+      "protocol": "iec104",
+      "sha256": "62b2f86002423f5b144a5f9c160ef53adbf6bb27df2d15c89fd3ef557be878ba",
+      "spec_ref": "IEC 60870-5-104 5.1 (declared APDU length must be present)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": false,
+      "expected": {
+        "fault": "odd_bit0_i_format",
+        "reject_stage": "apci"
+      },
+      "hex": "680e19000e0001011400010001010001",
+      "id": "iec104_neg_odd_bit0_i_format",
+      "length": 16,
+      "protocol": "iec104",
+      "sha256": "4754e58b09f603510914b9a30e3101bb66050c9e8f614e28af8173c2d35a1303",
+      "spec_ref": "IEC 60870-5-104 5.1 (I-format octet 1 bit 0 = 0)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": false,
+      "expected": {
+        "fault": "odd_bit0_nr",
+        "reject_stage": "apci"
+      },
+      "hex": "680e18000f0001011400010001010001",
+      "id": "iec104_neg_odd_bit0_nr",
+      "length": 16,
+      "protocol": "iec104",
+      "sha256": "2de281b7726269f8af0dc72afb8bb94979652de2e4dccb9cc2554e004ba75550",
+      "spec_ref": "IEC 60870-5-104 5.1 (N(R) occupies bits 1..15, bit 0 = 0)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_client",
+      "expect_valid": false,
+      "expected": {
+        "fault": "asdu_count_length",
+        "reject_stage": "asdu"
+      },
+      "hex": "680a08000600010214000100",
+      "id": "iec104_neg_asdu_count_length",
+      "length": 12,
+      "protocol": "iec104",
+      "sha256": "87df3951a8764cb6748ec0086e95b258cb3060ad317e74fb880ed28464dfa123",
+      "spec_ref": "IEC 60870-5-104 5.1 + IEC 60870-5-101 7.3.1.1 (VSQ count vs object bytes)"
+    }
+  ]
+}
