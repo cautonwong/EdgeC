@@ -4,43 +4,57 @@
  */
 
 #include "edge_guard.h"
-#include "edge_guard_dpi_priv.h"
 #include "edge_log.h"
 #include "edge_os_port.h"
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <uv.h>
 
-_Static_assert(sizeof(struct dpi_engine_ctx_s) <= sizeof(edge_guard_dpi_storage_t),
-               "dpi_engine_ctx_s size exceeds edge_guard_dpi_storage_t");
+#define MAX_DPI_TRACKED_TAGS 1024
 
-int dpi_engine_init_in(edge_guard_dpi_storage_t *storage) {
-    if (!storage) return -1;
-    if (g_dpi) return 0;
+typedef struct {
+    uint32_t tag_id;
+    double last_value;
+    uint64_t last_ts;
+} dpi_state_t;
 
-    g_dpi = (dpi_engine_ctx_t *)storage->raw;
-    memset(g_dpi, 0, sizeof(*g_dpi));
-    edge_mutex_init(&g_dpi->lock);
+struct dpi_engine_s {
+    dpi_state_t states[MAX_DPI_TRACKED_TAGS];
+    edge_mutex_t lock;
+    edge_guard_meta_lookup_fn meta_lookup;
+};
+
+_Static_assert(sizeof(struct dpi_engine_s) <= sizeof(edge_guard_dpi_storage_t),
+               "dpi_engine_s size exceeds edge_guard_dpi_storage_t");
+
+dpi_engine_t *dpi_engine_create_in(edge_guard_dpi_storage_t *storage) {
+    if (!storage) return NULL;
+
+    dpi_engine_t *engine = (dpi_engine_t *)storage->raw;
+    memset(engine, 0, sizeof(*engine));
+    edge_mutex_init(&engine->lock);
 
     LOG_INFO(LOG_CAT_CORE, "Edge-Guard: DPI Validation Engine active.");
+    return engine;
+}
+
+void dpi_engine_destroy(dpi_engine_t *engine) {
+    if (!engine) return;
+    edge_mutex_destroy(&engine->lock);
+}
+
+int dpi_engine_set_meta_lookup(dpi_engine_t *engine, edge_guard_meta_lookup_fn lookup) {
+    if (!engine) return -1;
+    engine->meta_lookup = lookup;
     return 0;
 }
 
-int dpi_engine_init(void) {
-    return dpi_engine_init_in(&g_default_dpi_storage);
-}
+dpi_result_t dpi_validate_telemetry(dpi_engine_t *engine, uint32_t tag_id, double val) {
+    if (!engine) return DPI_PASS;
 
-int dpi_engine_set_meta_lookup(edge_guard_meta_lookup_fn lookup) {
-    if (!g_dpi) return -1;
-    g_dpi->meta_lookup = lookup;
-    return 0;
-}
-
-dpi_result_t dpi_validate_telemetry(uint32_t tag_id, double val) {
-    if (!g_dpi) return DPI_PASS;
-
-    const edge_tag_meta_t *meta = g_dpi->meta_lookup ? g_dpi->meta_lookup(tag_id) : NULL;
+    const edge_tag_meta_t *meta = engine->meta_lookup ? engine->meta_lookup(tag_id) : NULL;
     if (!meta) return DPI_PASS;
 
     // 1. Range Check (Story 1)
@@ -50,10 +64,10 @@ dpi_result_t dpi_validate_telemetry(uint32_t tag_id, double val) {
     }
 
     // 2. Rate of Change Check (Story 2 - Detect Logic Bombs)
-    edge_mutex_lock(&g_dpi->lock);
+    edge_mutex_lock(&engine->lock);
     uint32_t state_slot = tag_id % MAX_DPI_TRACKED_TAGS;
-    dpi_state_t *st = &g_dpi->states[state_slot];
-    
+    dpi_state_t *st = &engine->states[state_slot];
+
     if (st->tag_id == tag_id && st->last_ts != 0) {
         uint64_t now = uv_hrtime() / 1000000;
         double dt = (double)(now - st->last_ts) / 1000.0;
@@ -63,29 +77,29 @@ dpi_result_t dpi_validate_telemetry(uint32_t tag_id, double val) {
             // 假设：单秒变化不得超过量程的 50%
             double max_rate = (meta->max - meta->min) * 0.5;
             if (max_rate > 0 && rate > max_rate) {
-                edge_mutex_unlock(&g_dpi->lock);
+                edge_mutex_unlock(&engine->lock);
                 dpi_audit_log(DPI_BLOCK_RATE, tag_id, val, "Unphysical rate of change detected");
                 return DPI_BLOCK_RATE;
             }
         }
     }
-    
+
     st->tag_id = tag_id;
     st->last_value = val;
     st->last_ts = uv_hrtime() / 1000000;
-    edge_mutex_unlock(&g_dpi->lock);
+    edge_mutex_unlock(&engine->lock);
 
     return DPI_PASS;
 }
 
-dpi_result_t dpi_validate_command(cmd_msg_t *cmd) {
+dpi_result_t dpi_validate_command(dpi_engine_t *engine, cmd_msg_t *cmd) {
     if (!cmd) return DPI_PASS;
 
     // 目前仅校验写操作
     if (cmd->action == CMD_ACTION_WRITE) {
-        return dpi_validate_telemetry(cmd->tag_id, cmd->value);
+        return dpi_validate_telemetry(engine, cmd->tag_id, cmd->value);
     }
-    
+
     return DPI_PASS;
 }
 

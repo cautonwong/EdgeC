@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdalign.h>
 
+#include "edge_clock_port.h"
 #include "net_buf.h"
 
 #ifdef __cplusplus
@@ -60,6 +61,13 @@ void iec104_apci_set_nr(iec104_apci_mgr_t *mgr, uint16_t nr);
 void iec104_apci_init(iec104_apci_mgr_t *mgr);
 
 /**
+ * @brief 注入单调时钟（clock.mono_ns == NULL 时回退 CLOCK_MONOTONIC）
+ *
+ * 安装的时钟在 iec104_apci_release_unacked() 的会话复位中保留。
+ */
+void iec104_apci_set_clock(iec104_apci_mgr_t *mgr, edge_clock_port_t clock);
+
+/**
  * @brief 释放全部未确认 I 帧的 net_buf 备份，并把窗口/定时器恢复到新建状态
  *
  * 会话复位（新主站接管）前必须调用：备份槽里的引用是这些缓冲的唯一持有者，
@@ -81,6 +89,30 @@ typedef enum {
 } iec104_u_type_t;
 
 int iec104_apci_build_u(iec104_u_type_t type, net_buf_t *out);
+
+/** APDU 帧格式（IEC 60870-5-104 5.1）。 */
+typedef enum {
+    IEC104_FRAME_I,
+    IEC104_FRAME_S,
+    IEC104_FRAME_U
+} iec104_frame_format_t;
+
+/** 单个完整 APDU 的解析视图（asdu 指向调用方输入缓冲区，不拥有内存）。 */
+typedef struct {
+    iec104_frame_format_t format;
+    iec104_u_type_t u_type; /**< 仅 U 帧有效 */
+    uint16_t ns;            /**< 仅 I 帧有效 */
+    uint16_t nr;            /**< I/S 帧有效 */
+    const uint8_t *asdu;    /**< 仅 I 帧非 NULL */
+    size_t asdu_len;        /**< 仅 I 帧非 0 */
+} iec104_apci_frame_t;
+
+/**
+ * @brief 严格解析一个完整 APDU 帧（起始字符、长度域与控制域均须合法）
+ *
+ * @return 0 成功；1 数据不完整；-1 非法格式或长度不符（含尾随多余字节）
+ */
+int iec104_apci_parse_frame(const uint8_t *buf, size_t len, iec104_apci_frame_t *out);
 
 /**
  * @brief 构建 S 帧 (确认帧)

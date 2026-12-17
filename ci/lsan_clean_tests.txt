@@ -1,0 +1,103 @@
+# Curated test binaries proven 0-leak under direct ASan+LSan
+# (ASAN_OPTIONS=detect_leaks=1:halt_on_error=1) across Phases B1-C and
+# Units 7-10, plus the Unit 10 edge_io coverage tests.
+#
+# Format (one case per line, shlex tokens):
+#   <binary> [env:KEY=VALUE]... [cwd:<path>] [requirement:<text>] [assumption:<text>]
+# <binary> resolves under <build>/tests/ unless it contains '/', in which
+# case it is relative to <build>. {build} expands to --build. Cases run from
+# /tmp unless cwd: overrides it; EDGEC_CASE_TMPDIR is set per case.
+#
+# Add one proven 0-leak binary per line; do not add known-leaking tests.
+test_io_executor
+test_driver_dlt698
+test_modbus_v3
+test_driver_manager
+test_edge_guard
+test_license_engine
+test_snapshot_csv
+test_app_upgrade_grants
+test_snf_delivery_confirm
+test_snf_resilience
+test_rest_raw_bridge
+test_rest_uds env:EDGEC_APPCTL_PATH={build}/tools/appctl/appctl assumption:"needs EDGEC_APPCTL_PATH from build"
+test_dcu_control_path
+test_web_console_rbac_audit
+test_datahub
+test_edge_params_store
+test_stage_factory_extension
+test_standard_stages_math
+test_adc_dsp_local
+test_stream_yaml_assembly
+test_stream_stage_arena
+test_stream_batch_ownership
+test_stream_engine
+test_pipeline_loader
+test_pipeline_hot_reload
+test_dcu_advanced_modules
+test_stream_bus_port
+test_aggregate_roots_governance
+test_wavelet_anomaly
+test_integration
+test_sdk_full_chain
+test_omnis_integration
+test_vibra_sense_rul
+test_vibration_features
+test_dcu_runtime_health
+test_stream_engine_industrial
+test_stream_engine_timeguard
+test_bus_orchestrator
+test_dcu_698_archive
+test_dcu_node
+test_dcu_poller
+test_edge_api_isolation
+test_iems_capability_launch
+test_iems_dlt645_uart_pty
+test_iems_modbus_rtu_uart_pty
+test_iems_modbus_tcp_loopback
+test_iems_noio_completion
+test_iems_shadow_gate
+test_iems_southbound_uart_pty
+test_iems_tcp_link
+test_iems_ydt1363_uart_pty
+test_master_link_lifecycle
+test_passthrough
+test_protocol_bridge
+test_protocol_loopback
+test_sqlite_injection
+test_dsp_stage_isolation
+test_proc_filter_pid
+test_notch_filter
+test_driver_iec104
+test_iec104_type_test_suite
+test_iems_full_stack
+test_iems_north_iec104
+test_caller_allocated_storage
+test_dcu_app_platform
+test_dcu_north_source
+test_composition_root
+test_sqlite_migration
+test_sqlite_service
+test_edge_authz
+test_edge_authz_sqlite
+test_registry_snapshot
+test_app_grant_cache_zero_sql
+test_web_design_tokens
+test_web_data_curves
+test_web_iems_energy_flow
+test_web_log_terminal
+test_web_metrics_matrix
+test_web_channel_topology
+test_web_app_store
+test_web_console_drawer
+test_web_cli_bridge
+test_web_protocol_sniffer
+test_web_ai_copilot
+test_web_dcu_power_quality
+test_web_event_stream
+test_edge_io_protocol_paths
+test_edge_io_engine_paths
+test_opcua_server_paths
+test_opcua_server_e2e
+test_protocol_golden_vectors
+test_tmpdir_helper

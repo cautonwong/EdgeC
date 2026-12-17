@@ -19,6 +19,11 @@
 #include "modbus_codec.h"
 #include "net_buf.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 extern const edge_driver_t modbus_rtu_driver;
 
 typedef struct {
@@ -29,6 +34,8 @@ typedef struct {
     driver_manager_t* drv_mgr;
     driver_manager_storage_t drv_mgr_storage;
     net_buf_pool_t pool;
+    io_handle_t* master_io;
+    io_handle_t* slave_io;
     uv_timer_t watchdog;
 
     int received_count;
@@ -100,8 +107,7 @@ static int setup(void** state) {
     assert_non_null(ctx->drv_mgr);
     assert_int_equal(driver_manager_register(ctx->drv_mgr, &modbus_rtu_driver), 0);
 
-    ctx->orch = bus_orchestrator_create_hub_default(
-        &ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 8, 32, 256);
+    ctx->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 8, 32, 256);
     assert_non_null(ctx->orch);
 
     int fds[2];
@@ -110,6 +116,8 @@ static int setup(void** state) {
     io_handle_t* slave_io = io_executor_create_from_fd(&ctx->loop, fds[1], &ctx->pool);
     assert_non_null(master_io);
     assert_non_null(slave_io);
+    ctx->master_io = master_io;
+    ctx->slave_io = slave_io;
 
     assert_int_equal(bus_orchestrator_attach_io(ctx->orch, 0, master_io), 0);
     assert_int_equal(bus_orchestrator_attach_io(ctx->orch, 1, slave_io), 0);
@@ -119,7 +127,7 @@ static int setup(void** state) {
     static const edge_slave_source_ops_t s_src = {.resolve = mock_resolve, .accept = NULL};
     assert_int_equal(bus_orchestrator_set_slave_source(ctx->orch, 1, &s_src, NULL), 0);
 
-    edge_api_init(ctx->orch);
+    g_api = edge_api_create_in(&g_api_storage, ctx->orch);
 
     assert_int_equal(uv_timer_init(&ctx->loop, &ctx->watchdog), 0);
     ctx->watchdog.data = ctx;
@@ -133,7 +141,7 @@ static void test_modbus_loopback_flow(void** state) {
     loopback_ctx_t* ctx = *state;
 
     /* 原生点位 0（寄存器 0，1 个寄存器），回调要拿回产品 tag 1001 */
-    assert_int_equal(edge_api_read_tag_ex(0, "ModbusRTU", 1, 0, MODBUS_NATIVE(0, 1), 1001, 1.0, NULL,
+    assert_int_equal(edge_api_read_tag_ex(g_api, 0, "ModbusRTU", 1, 0, MODBUS_NATIVE(0, 1), 1001, 1.0, NULL,
                                           0, ARBITER_PRIO_NORMAL, on_read_done, ctx),
                      0);
 
@@ -159,6 +167,8 @@ static int teardown(void** state) {
     if (ctx->orch) bus_orchestrator_destroy(ctx->orch);
     if (ctx->arb) arbiter_destroy(ctx->arb);
     if (ctx->drv_mgr) driver_manager_destroy(ctx->drv_mgr);
+    if (ctx->master_io) io_handle_destroy(ctx->master_io);
+    if (ctx->slave_io) io_handle_destroy(ctx->slave_io);
 
     uv_walk(&ctx->loop, on_walk_close, NULL);
     /* 有界排空：uv_run(DEFAULT/阻塞) 在残留句柄上会一直等，CI 就变成 180s 超时 */

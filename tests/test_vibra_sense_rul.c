@@ -15,6 +15,8 @@
 #include "latest_value_fixture.h"
 #include "thread_port_uv.h"
 
+static stream_engine_storage_t g_se_storage;
+
 extern pipeline_stage_t* stage_vibration_features_create(size_t window_size, uint32_t rms_tag,
                                                          uint32_t kurt_tag, uint32_t skew_tag);
 extern pipeline_stage_t* stage_rul_prediction_create(uint32_t rul_tag);
@@ -34,7 +36,7 @@ static int setup(void** state) {
     assert_int_equal(latest_value_fixture_init(&ctx->lv, 131072, 0, latest_value_identity_map,
                                                &ctx->lv),
                      0);
-    ctx->se = stream_engine_create_datahub_ex(&ctx->hub, &ctx->lv.port, ctx->loop, NULL, NULL);
+    ctx->se = stream_engine_create_datahub_ex(&g_se_storage, &ctx->hub, &ctx->lv.port, ctx->loop, NULL, NULL);
     stream_engine_start(ctx->se);
     *state = ctx;
     return 0;
@@ -55,14 +57,12 @@ static void test_simulated_wear_and_rul(void** state) {
 
     // Stage 1: Vibration Features (window=100) -> Output RMS to 2001
     pipeline_stage_t* st_feat = stage_vibration_features_create(100, 2001, 2002, 2003);
-    pipeline_add_stage(p, st_feat->name, st_feat->process, st_feat->priv_state,
-                       st_feat->cleanup_state, NULL, NULL);
+    pipeline_add_stage_node(p, st_feat);
 
     // Stage 2: RUL Prediction -> Output RUL to 3001
     pipeline_t* p2 = stream_engine_add_pipeline(ctx->se, "rul_pipe", 2001);
     pipeline_stage_t* st_rul = stage_rul_prediction_create(3001);
-    pipeline_add_stage(p2, st_rul->name, st_rul->process, st_rul->priv_state, st_rul->cleanup_state,
-                       NULL, NULL);
+    pipeline_add_stage_node(p2, st_rul);
 
     // Inject synthetic vibration signal purely via Hub (matching production)
     pipe_msg_t msg;

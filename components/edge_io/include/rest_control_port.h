@@ -168,6 +168,18 @@ typedef struct {
      * decides; the REST adapter never reads IEMS env.
      */
     const char *(*control_write_denial)(void *ctx, const char *endpoint);
+
+    /*
+     * Alarm management surface (IEMS-G4 gate §4 item 4 proposal; ratification
+     * pending). The callback owns the store and fills *status with the HTTP
+     * status (200/400/404/503). Returned JSON is malloc'd; caller frees.
+     * alarms_json returns {"items":[...]}; a mutation returns the updated item.
+     * These callbacks never touch measurements or control paths.
+     */
+    char *(*alarms_json)(void *ctx, int archived, uint32_t limit, int *status);
+    char *(*alarm_ack)(void *ctx, const char *id, const char *actor, int *status);
+    char *(*alarm_silence)(void *ctx, const char *id, int64_t duration_minutes, int *status);
+    char *(*alarm_unsilence)(void *ctx, const char *id, int *status);
 } rest_control_port_t;
 
 #endif /* REST_CONTROL_PORT_H */

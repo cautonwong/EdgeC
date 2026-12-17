@@ -6,5 +6,3 @@
 foundation/src/edge_log.c	s_default_logger	Phase A: foundation-owned default logger sink set by edge_log_create
 foundation/src/edge_thread_port.c	s_thread_port	Phase A: foundation-owned thread-port registration set by edge_thread_port_install
 foundation/src/hal_crypto.c	s_active_crypto_ops	Phase A: foundation-owned crypto-ops registration set by edge_crypto_register
-foundation/src/math/dsp_algo.c	s_default_fir_storage	Phase A: foundation-owned default FIR storage for the zero-alloc API
-foundation/src/math/dsp_algo.c	s_default_iir_storage	Phase A: foundation-owned default IIR storage for the zero-alloc API

@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 #include "edge_driver_registry_port.h"
 #include "edge_driver.h"
@@ -43,10 +44,25 @@ extern "C" {
 #define IEMS_TAG_SOLAR_RELAY         8004
 #define IEMS_TAG_PCS_CONTROL         8005
 
+/* DIDO Reg0..9：v3 北向线寄存器 40001..40010；只读、无设备槽。 */
+#define IEMS_TAG_DIDO_REG0           7001
+#define IEMS_TAG_DIDO_REG1           7002
+#define IEMS_TAG_DIDO_REG2           7003
+#define IEMS_TAG_DIDO_REG3           7004
+#define IEMS_TAG_DIDO_REG4           7005
+#define IEMS_TAG_DIDO_REG5           7006
+#define IEMS_TAG_DIDO_REG6           7007
+#define IEMS_TAG_DIDO_REG7           7008
+#define IEMS_TAG_DIDO_REG8           7009
+#define IEMS_TAG_DIDO_REG9           7010
+
 /* 系统级硬件健康点（device 0；无设备槽，DataHub 回退 idx=tag_id） */
 /* System-level health tags get eight reserved dense handles just below
  * the app region; they are explicit product handles, not a tag-id fallback. */
 #define IEMS_SYSTEM_HANDLE_BASE     131064u
+/* DIDO Reg0..9 are wire-only (no dense slot): ten reserved product handles
+ * just below the system health block, keyed by tag for every device. */
+#define IEMS_DIDO_HANDLE_BASE       131054u
 #define IEMS_TAG_EMS_POWER           9001
 #define IEMS_TAG_EMS_CPU_HIGH        9002
 #define IEMS_TAG_EMS_MEM_HIGH        9003
@@ -87,6 +103,24 @@ double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id);
 /* 点级 Modbus 读描述。返回三个静态常量之一（FC3-u / FC4-u / FC4-s）；
  * 未知或非 Modbus 点位返回 NULL。静态存储必须覆盖异步 setup 的生命周期。 */
 const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id);
+
+/* 模板点位运行时表：厂商控制路径把模板 read_reg/write_reg 注册到这里，
+ * 驱动翻译（native id / 标定 / 读描述 / 写描述）即可覆盖模板 tag。
+ * 只在组合根装配期单线程注册；注册后不再修改。 */
+typedef struct {
+    uint32_t tag_id;
+    uint16_t address;
+    uint16_t quantity;
+    uint8_t fc;          /* 3/4，读描述用 */
+    bool is_signed;      /* 1 寄存器 int16 */
+    bool is_float;       /* 2 寄存器 IEEE-754 F32 */
+    double scale;
+    modbus_read_desc_t read_desc; /* filled at registration */
+} iems_runtime_tag_t;
+
+int iems_driver_adapter_register_runtime_tag(const iems_runtime_tag_t *tag);
+const iems_runtime_tag_t *iems_driver_adapter_runtime_tag(uint32_t tag_id);
+void iems_driver_adapter_clear_runtime_tags(void);
 
 /**
  * @brief IEMS 本地测点到 DataHub 影子槽位的 O(1) 稠密映射函数

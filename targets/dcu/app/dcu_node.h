@@ -121,6 +121,10 @@ const edge_latest_value_port_t *dcu_node_get_latest_value_port(dcu_node_t *node)
  */
 edge_composition_container_t *dcu_node_get_container(dcu_node_t *node);
 
+struct edge_api_s;
+struct edge_api_s *dcu_node_get_edge_api(dcu_node_t *node);
+void dcu_node_set_edge_api(dcu_node_t *node, struct edge_api_s *api);
+
 /**
  * @brief Access Event Objects (Voltage Drop / Overcurrent)
  */

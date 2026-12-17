@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "iems_config_loader_priv.h"
+#include "iems_driver_adapter.h"
 #include "iems_point_model.h"
 
 #define IEMS_TEMPLATE_DIR "template"
@@ -246,11 +247,11 @@ static int _select_points(iems_template_catalog_t *catalog, cJSON *root, const c
         }
     }
 
-    selected_point_t picks[IEMS_CONFIG_MAX_POINTS_PER_DEVICE];
+    selected_point_t picks[IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE];
     uint16_t used = 0;
     size_t count = 0;
     size_t limit =
-        cap < IEMS_CONFIG_MAX_POINTS_PER_DEVICE ? cap : IEMS_CONFIG_MAX_POINTS_PER_DEVICE;
+        cap < IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE ? cap : IEMS_TEMPLATE_MAX_POINTS_PER_DEVICE;
 
     /* Unknown names first: reserved tag id, lowest free dense slot. */
     for (int i = 0; i < entries && count < limit; i++) {
@@ -363,4 +364,81 @@ void iems_template_catalog_init(iems_template_catalog_t *catalog,
 
 const iems_config_point_catalog_t *iems_template_catalog_port(iems_template_catalog_t *catalog) {
     return catalog ? &catalog->port : NULL;
+}
+
+static int _is_dido_tag(const char *tag) {
+    uint32_t tag_id = 0;
+    if (iems_point_lookup_name(tag, &tag_id) != 0) return 0;
+    return tag_id >= IEMS_TAG_DIDO_REG0 && tag_id <= IEMS_TAG_DIDO_REG9;
+}
+
+/* read_reg[].tag is the existing template schema field; only an explicit
+ * DIDO_REG0..9 name selects the fixed 40001..40010 wire block. */
+static int _template_declares_dido(const iems_config_source_t *source,
+                                   const char *template_name) {
+    if (!source || !source->read_file || !template_name || !template_name[0]) return 0;
+
+    char rel[160];
+    int n = snprintf(rel, sizeof(rel), IEMS_TEMPLATE_DIR "/%s", template_name);
+    if (n <= 0 || (size_t)n >= sizeof(rel)) return 0;
+
+    char *data = NULL;
+    size_t len = 0;
+    char err[128];
+    if (source->read_file(source->ctx, rel, &data, &len, err, sizeof(err)) !=
+        IEMS_CONFIG_SOURCE_OK) {
+        return 0;
+    }
+    cJSON *root = NULL;
+    int parsed = (data && data[len] == '\0')
+                     ? iems_config_strict_parse(data, len, rel, &root, err, sizeof(err))
+                     : -1;
+    free(data);
+    if (parsed != 0) return 0;
+
+    int declares = 0;
+    cJSON *read_reg = cJSON_GetObjectItemCaseSensitive(root, "read_reg");
+    if (cJSON_IsArray(read_reg)) {
+        cJSON *entry = NULL;
+        cJSON_ArrayForEach(entry, read_reg) {
+            cJSON *tag = cJSON_GetObjectItemCaseSensitive(entry, "tag");
+            if (cJSON_IsString(tag) && _is_dido_tag(tag->valuestring)) {
+                declares = 1;
+                break;
+            }
+        }
+    }
+    cJSON_Delete(root);
+    return declares;
+}
+
+static int _scope_list_points(void *ctx, uint16_t device_id, const char *protocol,
+                              const char *template_name, iems_config_point_t *out, size_t cap,
+                              char *err, size_t err_size) {
+    iems_template_scope_t *scope = (iems_template_scope_t *)ctx;
+    int count = iems_config_catalog_static(NULL, device_id, protocol, template_name, out, cap, err,
+                                           err_size);
+    if (count <= 0 || _template_declares_dido(scope ? &scope->source : NULL, template_name)) {
+        return count;
+    }
+    /* Only DIDO may be wire-only in the static catalog, so this drops exactly
+     * the extra per-device DIDO block that has no template declaration. */
+    int kept = 0;
+    for (int i = 0; i < count; i++) {
+        if (out[i].dense_idx != IEMS_POINT_DENSE_NONE) out[kept++] = out[i];
+    }
+    return kept;
+}
+
+void iems_template_scope_init(iems_template_scope_t *scope,
+                              const iems_config_source_t *source) {
+    if (!scope) return;
+    memset(scope, 0, sizeof(*scope));
+    if (source) scope->source = *source;
+    scope->port.list_points = _scope_list_points;
+    scope->port.ctx = scope;
+}
+
+const iems_config_point_catalog_t *iems_template_scope_port(iems_template_scope_t *scope) {
+    return scope ? &scope->port : NULL;
 }

@@ -5,25 +5,7 @@
 #include <string.h>
 
 #include "edge_battery_types.h"
-#include "pipeline_loader_priv.h"
 #include "stream_engine_priv.h"
-
-extern pipeline_stage_t *stage_filter_create(uint32_t tag_id);
-extern pipeline_stage_t *stage_accumulate_create(void);
-extern pipeline_stage_t *stage_sqlite_sink_create(const stream_sqlite_port_t *db,
-                                                  const char *table);
-extern pipeline_stage_t *stage_transform_create(double alpha, double beta);
-extern pipeline_stage_t *stage_ema_create(double alpha);
-extern pipeline_stage_t *stage_clamp_create(double min, double max);
-extern pipeline_stage_t *stage_peak_shaving_create(double threshold_w, uint32_t ctrl_tag);
-extern pipeline_stage_t *stage_filter_range_create(double min, double max);
-extern pipeline_stage_t *stage_periodic_freeze_create(int kind);
-extern pipeline_stage_t *stage_time_guard_create(void);
-extern pipeline_stage_t *stage_battery_guard_create(battery_limit_t *limits);
-extern pipeline_stage_t *stage_reflex_logic_create(stream_control_ops_t control_ops,
-                                                   uint32_t bus_id, const char *proto,
-                                                   uint32_t target_tag, double threshold,
-                                                   bool greater_than, double action_val);
 
 // 辅助：JSON 优先，缺失时走消费者注入的全局配置端口。
 static double get_cfg_double(cJSON *json, const char *key, pipeline_loader_ctx_t *ctx,
@@ -36,21 +18,22 @@ static double get_cfg_double(cJSON *json, const char *key, pipeline_loader_ctx_t
     return def_val;
 }
 
-int stream_engine_register_stage_factory(const char *type_name,
+int stream_engine_register_stage_factory(stream_engine_t *engine, const char *type_name,
                                          stage_factory_create_fn factory_fn) {
-    if (!type_name || !factory_fn) return -1;
-    for (size_t i = 0; i < g_custom_stage_factory_count; i++) {
-        if (strcmp(g_custom_stage_factories[i].type_name, type_name) == 0) {
-            g_custom_stage_factories[i].factory_fn = factory_fn;
+    if (!engine || !type_name || !factory_fn) return -1;
+    for (size_t i = 0; i < engine->custom_stage_factory_count; i++) {
+        if (strcmp(engine->custom_stage_factories[i].type_name, type_name) == 0) {
+            engine->custom_stage_factories[i].factory_fn = factory_fn;
             return 0;
         }
     }
-    if (g_custom_stage_factory_count >= MAX_CUSTOM_STAGE_FACTORIES) return -2;
-    strncpy(g_custom_stage_factories[g_custom_stage_factory_count].type_name, type_name, 31);
-    g_custom_stage_factories[g_custom_stage_factory_count]
-        .type_name[sizeof(g_custom_stage_factories[0].type_name) - 1] = '\0';
-    g_custom_stage_factories[g_custom_stage_factory_count].factory_fn = factory_fn;
-    g_custom_stage_factory_count++;
+    if (engine->custom_stage_factory_count >= MAX_CUSTOM_STAGE_FACTORIES) return -2;
+    strncpy(engine->custom_stage_factories[engine->custom_stage_factory_count].type_name,
+            type_name, 31);
+    engine->custom_stage_factories[engine->custom_stage_factory_count]
+        .type_name[sizeof(engine->custom_stage_factories[0].type_name) - 1] = '\0';
+    engine->custom_stage_factories[engine->custom_stage_factory_count].factory_fn = factory_fn;
+    engine->custom_stage_factory_count++;
     return 0;
 }
 
@@ -74,19 +57,19 @@ static pipeline_stage_t *build_dsp_rms(cJSON *config, pipeline_loader_ctx_t *ctx
 static pipeline_stage_t *build_filter(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)ctx;
     cJSON *item = cJSON_GetObjectItem(config, "tag_id");
-    return stage_filter_create(item ? (uint32_t)item->valuedouble : 0);
+    return stage_filter_create(ctx ? ctx->engine : NULL, item ? (uint32_t)item->valuedouble : 0);
 }
 
 static pipeline_stage_t *build_periodic_freeze(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)ctx;
     cJSON *item = cJSON_GetObjectItem(config, "kind");
-    return stage_periodic_freeze_create(item ? (int)item->valuedouble : 1);
+    return stage_periodic_freeze_create(ctx ? ctx->engine : NULL, item ? (int)item->valuedouble : 1);
 }
 
 static pipeline_stage_t *build_time_guard(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)config;
     (void)ctx;
-    return stage_time_guard_create();
+    return stage_time_guard_create(ctx ? ctx->engine : NULL);
 }
 
 static pipeline_stage_t *build_battery_guard(cJSON *config, pipeline_loader_ctx_t *ctx) {
@@ -111,7 +94,7 @@ static pipeline_stage_t *build_transform(cJSON *config, pipeline_loader_ctx_t *c
     cJSON *beta_obj = cJSON_GetObjectItem(config, "beta");
     double alpha = alpha_obj ? alpha_obj->valuedouble : 1.0;
     double beta = beta_obj ? beta_obj->valuedouble : 0.0;
-    return stage_transform_create(alpha, beta);
+    return stage_transform_create(ctx ? ctx->engine : NULL, alpha, beta);
 }
 
 static pipeline_stage_t *build_ema(cJSON *config, pipeline_loader_ctx_t *ctx) {
@@ -119,7 +102,7 @@ static pipeline_stage_t *build_ema(cJSON *config, pipeline_loader_ctx_t *ctx) {
     double alpha = cJSON_GetObjectItem(config, "alpha")
                        ? cJSON_GetObjectItem(config, "alpha")->valuedouble
                        : 0.5;
-    return stage_ema_create(alpha);
+    return stage_ema_create(ctx ? ctx->engine : NULL, alpha);
 }
 
 static pipeline_stage_t *build_clamp(cJSON *config, pipeline_loader_ctx_t *ctx) {
@@ -128,7 +111,7 @@ static pipeline_stage_t *build_clamp(cJSON *config, pipeline_loader_ctx_t *ctx) 
         cJSON_GetObjectItem(config, "min") ? cJSON_GetObjectItem(config, "min")->valuedouble : -1e9;
     double max =
         cJSON_GetObjectItem(config, "max") ? cJSON_GetObjectItem(config, "max")->valuedouble : 1e9;
-    return stage_clamp_create(min, max);
+    return stage_clamp_create(ctx ? ctx->engine : NULL, min, max);
 }
 
 static pipeline_stage_t *build_peak_shave(cJSON *config, pipeline_loader_ctx_t *ctx) {
@@ -139,25 +122,27 @@ static pipeline_stage_t *build_peak_shave(cJSON *config, pipeline_loader_ctx_t *
     uint32_t ctrl_tag = cJSON_GetObjectItem(config, "ctrl_tag")
                             ? (uint32_t)cJSON_GetObjectItem(config, "ctrl_tag")->valuedouble
                             : 0;
-    return stage_peak_shaving_create(threshold, ctrl_tag);
+    return stage_peak_shaving_create(ctx ? ctx->engine : NULL, threshold, ctrl_tag);
 }
 
 static pipeline_stage_t *build_accumulate(cJSON *config, pipeline_loader_ctx_t *ctx) {
     (void)config;
     (void)ctx;
-    return stage_accumulate_create();
+    return stage_accumulate_create(ctx ? ctx->engine : NULL);
 }
 
 static pipeline_stage_t *build_sqlite_sink(cJSON *config, pipeline_loader_ctx_t *ctx) {
     cJSON *item = cJSON_GetObjectItem(config, "table");
-    return stage_sqlite_sink_create(&ctx->db, item ? item->valuestring : "history");
+    return stage_sqlite_sink_create(ctx ? ctx->engine : NULL, &ctx->db,
+                                    item ? item->valuestring : "history");
 }
 
 static pipeline_stage_t *build_js_rule(cJSON *config, pipeline_loader_ctx_t *ctx) {
     cJSON *item = cJSON_GetObjectItem(config, "script_path");
     if (item && ctx->js_engine) {
         bool is_async = cJSON_IsTrue(cJSON_GetObjectItem(config, "async"));
-        return stage_js_rule_create(ctx->js_engine, item->valuestring, is_async);
+        return stage_js_rule_create(ctx ? ctx->engine : NULL, ctx->js_engine, item->valuestring,
+                                is_async);
     }
     return NULL;
 }
@@ -178,8 +163,8 @@ static pipeline_stage_t *build_reflex(cJSON *config, pipeline_loader_ctx_t *ctx)
     double action_val = cJSON_GetObjectItem(config, "action_value")
                             ? cJSON_GetObjectItem(config, "action_value")->valuedouble
                             : 1.0;
-    return stage_reflex_logic_create(ctx->control_ops, bus_id, proto, target, threshold, gt,
-                                     action_val);
+    return stage_reflex_logic_create(ctx ? ctx->engine : NULL, ctx->control_ops, bus_id, proto,
+                                    target, threshold, gt, action_val);
 }
 
 static const struct {
@@ -205,9 +190,12 @@ static const struct {
 static pipeline_stage_t *build_stage(const char *type, cJSON *config, pipeline_loader_ctx_t *ctx) {
     if (!type) return NULL;
 
-    for (size_t i = 0; i < g_custom_stage_factory_count; i++) {
-        if (strcmp(g_custom_stage_factories[i].type_name, type) == 0) {
-            return g_custom_stage_factories[i].factory_fn(type, config, ctx);
+    stream_engine_t *engine = ctx ? ctx->engine : NULL;
+    if (engine) {
+        for (size_t i = 0; i < engine->custom_stage_factory_count; i++) {
+            if (strcmp(engine->custom_stage_factories[i].type_name, type) == 0) {
+                return engine->custom_stage_factories[i].factory_fn(type, config, ctx);
+            }
         }
     }
 
@@ -220,17 +208,19 @@ static pipeline_stage_t *build_stage(const char *type, cJSON *config, pipeline_l
 }
 
 static void _append_stage(pipeline_t *p, pipeline_stage_t *s) {
-    if (s->node_pooled) {
-        pipeline_add_stage_node(p, s);
-        return;
-    }
-    pipeline_add_stage(p, s->name, s->process, s->priv_state, s->cleanup_state, s->priv_cfg,
-                       s->cleanup_cfg);
-    free(s);
+    /* Attach as built: a factory's priv_state may point into the node's own
+     * inline storage, so copying the node by value would leave it dangling.
+     * Heap nodes are freed by stream_engine_destroy (node_pooled is false). */
+    pipeline_add_stage_node(p, s);
 }
 
 int stream_engine_load_config(stream_engine_t *engine, const char *json_path,
                               pipeline_loader_ctx_t *ctx) {
+    pipeline_loader_ctx_t local = {0};
+    if (ctx) local = *ctx;
+    local.engine = engine;
+    ctx = &local;
+
     FILE *f = fopen(json_path, "rb");
     if (!f) return -1;
     fseek(f, 0, SEEK_END);
@@ -327,6 +317,11 @@ int dag_validate_acyclic(dag_graph_t *graph) {
 int stream_engine_load_yaml_contract(stream_engine_t *engine, const char *yaml_content,
                                      pipeline_loader_ctx_t *ctx) {
     if (!engine || !yaml_content) return -1;
+
+    pipeline_loader_ctx_t local = {0};
+    if (ctx) local = *ctx;
+    local.engine = engine;
+    ctx = &local;
 
     cJSON *root = cJSON_Parse(yaml_content);
     if (!root) return -2;

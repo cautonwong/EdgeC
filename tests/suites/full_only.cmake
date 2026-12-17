@@ -12,6 +12,13 @@ add_edge_test(test_rest_uds test_rest_uds.c)
 set_property(TEST test_rest_uds APPEND PROPERTY
     ENVIRONMENT "EDGEC_APPCTL_PATH=$<TARGET_FILE:appctl>")
 
+# B2: raw-I/O completion bridge lifetime (submit failure, late callback after
+# server stop, owner-only completion). The wrap captures the in-flight callback.
+add_edge_test(test_rest_raw_bridge test_rest_raw_bridge.c)
+target_include_directories(test_rest_raw_bridge PRIVATE
+    ${CMAKE_SOURCE_DIR}/infra/uds_rpc/src)
+target_link_options(test_rest_raw_bridge PRIVATE -Wl,--wrap=edge_api_raw_io_ex)
+
 
 
 

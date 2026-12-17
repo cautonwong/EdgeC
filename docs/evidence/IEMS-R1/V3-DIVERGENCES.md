@@ -108,3 +108,38 @@ every divergence matches an entry in
 - **Spec citation**: W2-03 §1.3 "config-gated write_enable (defaults false on
   safe-boot; enabled ONLY by schema-validated site config when watchdog & fire
   interlock are healthy)".
+
+## G3 — devices and northbound contracts (2026-12-11)
+
+### D10 — OPC UA server is new, and history/security endpoints are unavailable
+
+- **EdgeC**: `components/edge_io/src/engines/opcua_server_engine.c` is a new
+  open62541 `UA_Server` (ns=2 `Points` variables, dynamic port, client writes
+  gated by a consumer `on_write` port). It is **not wired into the iems product
+  composition root** yet; only the E2E test starts it.
+- **v3**: the route asks for a v3 node-tree/read-write/history comparison. No v3
+  OPC UA server artifact or recorded node tree is in this repository, and the
+  vendored open62541 build forces `UA_ENABLE_HISTORIZING=OFF` and
+  `UA_ENABLE_ENCRYPTION=OFF`, so the history backend and security endpoints
+  cannot be claimed from this tree.
+- **Consequence**: G3 OPC UA remains partial; see `docs/evidence/IEMS-G3/gate.md`.
+
+### D11 — IEC104 control point table
+
+- **EdgeC**: `targets/iems/app/iems_driver_adapter.c` has only the sentinel
+  control row (IOA 0). Commands in the RemoteCtrl/RemoteRegu address range that
+  are not in the table answer COT 47 and never reach a southbound write.
+- **v3**: the site map supplied the actual control IOAs; that field xlsx is not
+  in the repository (route §5, DEC-05 input exemption).
+- **Consequence**: the positive control path is `BLOCKED` until the site map
+  arrives; the negative path is covered by the TCP acceptance test.
+
+### D12 — CAN/DLT645 are codec-level closed loops
+
+- **EdgeC**: DLT645 has a PTY closed loop; the CAN driver is exercised by a
+  codec roundtrip (encode as bus frame, decode, wrong-ID and short-frame
+  negatives). No SocketCAN/vcan or RS485 transceiver is part of this tree.
+- **v3**: real bus/RS485 behaviour was device-dependent; no recorded traces are
+  in the repository.
+- **Consequence**: real SocketCAN/RS485 and per-vendor device traces are bench
+  `BLOCKED`, not `Verified`.

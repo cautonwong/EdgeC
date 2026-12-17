@@ -34,8 +34,6 @@ struct protocol_bridge_s {
 _Static_assert(sizeof(struct protocol_bridge_s) <= sizeof(protocol_bridge_storage_t),
                "protocol_bridge_storage_t is too small for struct protocol_bridge_s");
 
-extern protocol_bridge_storage_t g_default_bridge_storage;
-
 static void _bridge_cmd_cleanup(struct cmd_msg *cmd) {
     (void)cmd;
 }
@@ -76,16 +74,11 @@ protocol_bridge_t *protocol_bridge_create_in(protocol_bridge_storage_t *storage,
     bridge->loop = (uv_loop_t *)loop;
     bridge->bus = *bus;
     bridge->orch = orch;
-    
+
     uv_async_init((uv_loop_t *)loop, &bridge->notify, _on_data_async);
     bridge->notify.data = bridge;
-    
-    return bridge;
-}
 
-protocol_bridge_t *protocol_bridge_create(edge_loop_t *loop, const protocol_bridge_bus_port_t *bus,
-                                           bus_orchestrator_t *orch) {
-    return protocol_bridge_create_in(&g_default_bridge_storage, loop, bus, orch);
+    return bridge;
 }
 
 int protocol_bridge_start(protocol_bridge_t *bridge) {

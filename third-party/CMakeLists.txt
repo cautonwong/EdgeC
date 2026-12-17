@@ -38,9 +38,23 @@ endif()
 
 set(_edgec_c_flags_saved "${CMAKE_C_FLAGS}")
 set(UA_ENABLE_AMALGAMATION OFF CACHE BOOL "" FORCE)
-set(UA_ENABLE_HISTORIZING OFF CACHE BOOL "" FORCE)
+# G3: historical access + encrypted endpoints use the plugins vendored in
+# third-party/open62541 (memory history backend, OpenSSL policies). Encryption
+# stays available only when OpenSSL was found; the top-level project requires
+# it, but a standalone third-party build must not.
+option(EDGEC_OPCUA_HISTORIZING "Enable open62541 historical access" ON)
+find_package(OpenSSL QUIET)
+if(OPENSSL_FOUND)
+    set(_edgec_opcua_encryption OPENSSL)
+else()
+    set(_edgec_opcua_encryption OFF)
+endif()
+set(EDGEC_OPCUA_ENCRYPTION "${_edgec_opcua_encryption}" CACHE STRING
+    "open62541 encryption backend (OFF or OPENSSL)")
+set_property(CACHE EDGEC_OPCUA_ENCRYPTION PROPERTY STRINGS OFF OPENSSL)
+set(UA_ENABLE_HISTORIZING ${EDGEC_OPCUA_HISTORIZING} CACHE BOOL "" FORCE)
 set(UA_ENABLE_PUBSUB OFF CACHE BOOL "" FORCE)
-set(UA_ENABLE_ENCRYPTION OFF CACHE STRING "" FORCE)
+set(UA_ENABLE_ENCRYPTION "${EDGEC_OPCUA_ENCRYPTION}" CACHE STRING "" FORCE)
 set(UA_NAMESPACE_ZERO REDUCED CACHE STRING "" FORCE)
 set(UA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(UA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)

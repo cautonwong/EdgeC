@@ -189,7 +189,7 @@ static void test_get_normal_single(void **state) {
     (void)state;
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
 
     /* 表79（docs/698_parsed.md:2824）SetRequestNormal = PIID | OAD | Data | 时间标签；
      * 值 123456789012 取自 H.3.1 示例（:10210）。 */
@@ -218,7 +218,7 @@ static void test_get_normal_truncated_is_dropped(void **state) {
     (void)state;
     uint8_t backing[512];
     size_t out_len = 123;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     static const uint8_t truncated[] = {0x05, 0x01, 0x01, 0x40, 0x01};
     assert_int_equal(exchange(session, &k_product_src, NULL, truncated, sizeof(truncated), backing,
@@ -239,7 +239,7 @@ static void test_get_normal_list_per_item_dar(void **state) {
                                        0x00, 0xF2, 0x00, 0x03, 0x00, 0x00};
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     assert_int_equal(exchange(session, &k_product_src, NULL, get_list, sizeof(get_list), backing,
                               sizeof(backing), &out_len),
@@ -256,7 +256,7 @@ static void test_get_normal_list_count_mismatch_is_dropped(void **state) {
     (void)state;
     uint8_t backing[512];
     size_t out_len = 123;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     static const uint8_t bad[] = {0x05, 0x02, 0x01, 0x02, 0x45, 0x10, 0x05, 0x00, 0x00};
     assert_int_equal(exchange(session, &k_product_src, NULL, bad, sizeof(bad), backing,
@@ -269,7 +269,7 @@ static void test_set_success_and_type_error(void **state) {
     (void)state;
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
 
     /* H.4.1：SET 4000 A2（时钟）= date_time_s 2016-01-20 16:27:11。
@@ -372,7 +372,7 @@ static void dar_case(const uint8_t *apdu, size_t apdu_len, uint8_t oi_hi, uint8_
                      uint8_t attr, uint8_t dar) {
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     assert_int_equal(
         exchange(session, &k_dar_src, NULL, apdu, apdu_len, backing, sizeof(backing), &out_len), 0);
@@ -410,7 +410,7 @@ static void test_dar_unadvertised_attr_denied(void **state) {
     static const uint8_t get_0010_a5[] = {0x05, 0x01, 0x01, 0x00, 0x10, 0x05, 0x00, 0x00};
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     assert_int_equal(exchange(session, &k_dar_src, NULL, get_0010_a5, sizeof(get_0010_a5), backing,
                               sizeof(backing), &out_len),
@@ -440,7 +440,7 @@ static void test_action_6012_and_8000(void **state) {
     (void)state;
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
 
     /* 6012 方法 127 成功：表87 :2970 ActionRequest = PIID | OMD | Data | 时间标签；
@@ -494,7 +494,7 @@ static void test_action_6012_truncated_dar7(void **state) {
     (void)state;
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
 
     static const uint8_t truncated[] = {0x01, 0x01, 0x02, 0x0C, 0x11, 0x07, 0x54, 0x00, 0x00, 0x3C};
@@ -572,7 +572,7 @@ static void get_record_case(size_t selector, const uint8_t *sel_tail, size_t sel
 
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     assert_int_equal(exchange(session, &src, NULL, apdu, n, backing, sizeof(backing), &out_len), 0);
     assert_response(backing, out_len, want, want_len);
@@ -618,7 +618,7 @@ static void test_get_record_truncated_is_dropped(void **state) {
                                    0x00, 0x01, 0x20, 0x21, 0x02, 0x00};
     uint8_t backing[512];
     size_t out_len = 123;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     assert_int_equal(
         exchange(session, &src, NULL, apdu, sizeof(apdu), backing, sizeof(backing), &out_len), -1);
@@ -669,7 +669,7 @@ static size_t build_connect_apdu(uint8_t *apdu, uint8_t piid) {
     return o;
 }
 
-static uint8_t g_report_session[4096];
+static uint8_t g_report_session[DRIVER_PRIV_SIZE];
 
 static void report_confirm_case(uint8_t response_piid, bool expect_resent) {
     memset(g_report_session, 0, sizeof(g_report_session));
@@ -783,7 +783,7 @@ static void test_link_layer_bad_hcs_and_fcs_dropped(void **state) {
     assert_true(flen > 12);
 
     uint8_t backing[512];
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
 
     /* 1. 破坏 HCS 字节（帧头 68 | L(2) | 43 | SA_cfg(1) | SA(1) | CA(1) | HCS(2)，故 HCS 在
@@ -838,7 +838,7 @@ static void test_truncated_set_and_action_apdu(void **state) {
     (void)state;
     uint8_t backing[512];
     size_t out_len = 0;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
 
     /* 1. 截断 SET-Request-Normal：缺少 OAD 字节 → 丢弃不回帧 */
     static const uint8_t set_no_oad[] = {0x06, 0x01, 0x02, 0x40, 0x01};
@@ -919,7 +919,7 @@ static void test_get_record_rcsd_overflow_and_unsupported_selectors(void **state
         .record = {.begin = fake_record_begin, .row = fake_record_row, .end = fake_record_end},
     };
     static const uint8_t selectors[] = {0x03, 0x04, 0x05};
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     for (size_t i = 0; i < sizeof(selectors); i++) {
         uint8_t piid = (uint8_t)(0x10u + i);
         uint8_t apdu[] = {

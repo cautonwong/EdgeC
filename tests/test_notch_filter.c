@@ -66,6 +66,7 @@ static void test_notch_filter_60hz(void** state) {
 
     // Cleanup
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
 }
 
 static void test_notch_filter_rejects_bad_batch(void** state) {
@@ -85,6 +86,7 @@ static void test_notch_filter_rejects_bad_batch(void** state) {
     assert_int_equal(stage->process(stage, &ev), STAGE_ERROR);
 
     if (stage->cleanup_state) stage->cleanup_state(stage->priv_state);
+    free(stage);
 }
 
 int main(void) {

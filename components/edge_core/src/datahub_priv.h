@@ -1,9 +1,21 @@
 #ifndef DATAHUB_PRIV_H
 #define DATAHUB_PRIV_H
 
+#include <stdbool.h>
+
 #include <uv.h>
 
 #include "datahub.h"
+
+/* [ADR-0001] Metric registry. The DataHub aggregate owns it: registration
+ * happens during init and is read only by edge_metrics.c. */
+#define MAX_METRICS 128
+typedef struct {
+    uint32_t tag_id;
+    char name[64];
+    char desc[128];
+    bool registered;
+} metric_entry_t;
 
 struct datahub_s {
     datahub_backend_type_t backend_type;
@@ -36,6 +48,8 @@ struct datahub_s {
     // --- [ADR-0001] Metrics ---
     uv_timer_t metrics_timer;
     int metrics_active;
+    metric_entry_t metrics[MAX_METRICS];
+    uint32_t metric_count;
 
     // --- [ARCH-DEEP-01] Fine-Grained Subscription Engine ---
     datahub_subscriber_entry_t subscribers[DATAHUB_MAX_SUBSCRIBERS];

@@ -605,6 +605,161 @@ static void test_a7_property(void **state) {
     }
 }
 
+/* A8: reactive availability = sum sqrt(p_max^2 - |p|^2) over online rows
+ * (v3 strategy_pf_ctrl.c:252-291). Hand calculation: 100 kW at 60 kW gives
+ * sqrt(100^2 - 60^2) = 80 kvar; 50 kW at 50 kW gives 0; the offline row adds
+ * nothing. p_cur is |p|, so -60 kW has the same capacity. */
+static void test_a8_reactive_q_availability(void **state) {
+    (void)state;
+    iems_pcs_reading_t pcs;
+    memset(&pcs, 0, sizeof pcs);
+    pcs.count = 3u;
+    pcs.pcs[0] = (iems_pcs_snapshot_t){.pcs_id = 1u,
+                                       .p_kw = 60.0,
+                                       .p_max_kw = 100.0,
+                                       .weight = 0.0, /* v3 default: 1.0 */
+                                       .online = true,
+                                       .ts_ms = 1u,
+                                       .valid = true};
+    pcs.pcs[1] = (iems_pcs_snapshot_t){.pcs_id = 2u,
+                                       .p_kw = -50.0,
+                                       .p_max_kw = 50.0,
+                                       .online = true,
+                                       .ts_ms = 1u,
+                                       .valid = true};
+    pcs.pcs[2] = (iems_pcs_snapshot_t){.pcs_id = 3u,
+                                       .p_kw = 10.0,
+                                       .p_max_kw = 100.0,
+                                       .online = false,
+                                       .ts_ms = 1u,
+                                       .valid = true};
+
+    iems_pf_alloc_unit_t units[IEMS_EV_INPUT_MAX_PCS];
+    iems_pf_alloc_out_t out_units[IEMS_EV_INPUT_MAX_PCS];
+    iems_strategy_host_tick_t tick;
+    memset(&tick, 0, sizeof tick);
+    memset(units, 0xA5, sizeof units);
+    memset(out_units, 0xA5, sizeof out_units);
+
+    assert_int_equal(iems_samples_add_reactive(&pcs, units, out_units, IEMS_EV_INPUT_MAX_PCS, &tick),
+                     IEMS_SAMPLES_OK);
+    assert_close(tick.q_avail_kvar, 80.0);
+    assert_int_equal(tick.pf_unit_count, 3u);
+    assert_ptr_equal(tick.pf_units, units);
+    assert_ptr_equal(tick.pf_out_units, out_units);
+
+    assert_true(units[0].eligible);
+    assert_close(units[0].p_max_kw, 100.0);
+    assert_close(units[0].p_cur_kw, 60.0);
+    assert_close(units[0].weight, 1.0);
+    assert_true(units[1].eligible);
+    assert_close(units[1].p_cur_kw, 50.0); /* |−50| kW */
+    assert_false(units[2].eligible);
+    assert_close(units[2].p_max_kw, 0.0);
+    assert_close(units[2].p_cur_kw, 0.0);
+    assert_close(out_units[0].pct, 0.0);
+    assert_close(out_units[0].actual_q, 0.0);
+
+    /* Direction: the capacity depends on |P|, so charge and discharge at the
+     * same magnitude yield the same kvar. */
+    pcs.pcs[0].p_kw = -60.0;
+    assert_int_equal(iems_samples_add_reactive(&pcs, units, out_units, IEMS_EV_INPUT_MAX_PCS, &tick),
+                     IEMS_SAMPLES_OK);
+    assert_close(tick.q_avail_kvar, 80.0);
+}
+
+/* A9: the derived units feed the PF allocator. 100@60 -> c=80 (weight 1),
+ * 100@80 -> c=60 (weight 2), q_avail = 140. A 200 kvar request clips to 140;
+ * w_c = 80 and 120, so q_i = 56 and 84; pct = 70.0 and 84/60*100 = 140 ->
+ * the per-unit clamp is 100, leaving actual_q = 56 + 60 = 116. */
+static void test_a9_reactive_units_feed_allocator(void **state) {
+    (void)state;
+    iems_pcs_reading_t pcs;
+    memset(&pcs, 0, sizeof pcs);
+    pcs.count = 2u;
+    pcs.pcs[0] = (iems_pcs_snapshot_t){.pcs_id = 1u,
+                                       .p_kw = 60.0,
+                                       .p_max_kw = 100.0,
+                                       .weight = 1.0,
+                                       .online = true,
+                                       .ts_ms = 1u,
+                                       .valid = true};
+    pcs.pcs[1] = (iems_pcs_snapshot_t){.pcs_id = 2u,
+                                       .p_kw = 80.0,
+                                       .p_max_kw = 100.0,
+                                       .weight = 2.0,
+                                       .online = true,
+                                       .ts_ms = 1u,
+                                       .valid = true};
+
+    iems_pf_alloc_unit_t units[IEMS_EV_INPUT_MAX_PCS];
+    iems_pf_alloc_out_t out_units[IEMS_EV_INPUT_MAX_PCS];
+    iems_strategy_host_tick_t tick;
+    memset(&tick, 0, sizeof tick);
+    assert_int_equal(iems_samples_add_reactive(&pcs, units, out_units, IEMS_EV_INPUT_MAX_PCS, &tick),
+                     IEMS_SAMPLES_OK);
+    assert_close(tick.q_avail_kvar, 140.0);
+    assert_close(units[1].weight, 2.0);
+
+    iems_pf_alloc_result_t result;
+    assert_int_equal(iems_pf_alloc_plan(units, tick.pf_unit_count, 200.0, tick.q_avail_kvar,
+                                        out_units, &result),
+                     IEMS_PF_ALLOC_OK);
+    assert_true(result.clipped);
+    assert_close(result.available_q, 140.0);
+    assert_close(out_units[0].pct, 70.0);
+    assert_close(out_units[1].pct, 100.0);
+    assert_close(result.actual_q, 116.0);
+    assert_close(result.max_abs_pct, 100.0);
+    assert_int_equal(result.dispatch_ok, 2u);
+}
+
+/* A10: no roster keeps the fail-closed zeros; a malformed row is ineligible,
+ * and v3's 50 kW fallback is not invented for a missing rating. */
+static void test_a10_reactive_empty_and_bad_roster(void **state) {
+    (void)state;
+    iems_pf_alloc_unit_t units[1];
+    iems_pf_alloc_out_t out_units[1];
+    iems_strategy_host_tick_t tick;
+    memset(&tick, 0, sizeof tick);
+    tick.q_avail_kvar = 5.0;
+    tick.pf_unit_count = 7u;
+    assert_int_equal(iems_samples_add_reactive(NULL, units, out_units, 1u, &tick), IEMS_SAMPLES_OK);
+    assert_close(tick.q_avail_kvar, 0.0);
+    assert_int_equal(tick.pf_unit_count, 0u);
+    assert_null(tick.pf_units);
+    assert_null(tick.pf_out_units);
+
+    iems_pcs_reading_t pcs;
+    memset(&pcs, 0, sizeof pcs);
+    pcs.count = 2u;
+    tick.q_avail_kvar = 5.0;
+    tick.pf_unit_count = 7u;
+    assert_int_equal(iems_samples_add_reactive(&pcs, units, out_units, 1u, &tick),
+                     IEMS_SAMPLES_INVALID);
+    assert_close(tick.q_avail_kvar, 5.0);
+    assert_int_equal(tick.pf_unit_count, 7u);
+    assert_int_equal(iems_samples_add_reactive(&pcs, units, out_units, 1u, NULL),
+                     IEMS_SAMPLES_INVALID);
+
+    pcs.count = 1u;
+    pcs.pcs[0] = (iems_pcs_snapshot_t){.pcs_id = 1u,
+                                       .p_kw = NAN,
+                                       .p_max_kw = 100.0,
+                                       .online = true,
+                                       .ts_ms = 1u,
+                                       .valid = true};
+    assert_int_equal(iems_samples_add_reactive(&pcs, units, out_units, 1u, &tick), IEMS_SAMPLES_OK);
+    assert_close(tick.q_avail_kvar, 0.0);
+    assert_false(units[0].eligible);
+
+    pcs.pcs[0].p_kw = 10.0;
+    pcs.pcs[0].p_max_kw = 0.0;
+    assert_int_equal(iems_samples_add_reactive(&pcs, units, out_units, 1u, &tick), IEMS_SAMPLES_OK);
+    assert_close(tick.q_avail_kvar, 0.0);
+    assert_false(units[0].eligible);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_a1_normal),
@@ -615,6 +770,9 @@ int main(void) {
         cmocka_unit_test(test_a5_negative_load),
         cmocka_unit_test(test_a6_read_port),
         cmocka_unit_test(test_a7_property),
+        cmocka_unit_test(test_a8_reactive_q_availability),
+        cmocka_unit_test(test_a9_reactive_units_feed_allocator),
+        cmocka_unit_test(test_a10_reactive_empty_and_bad_roster),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -36,6 +36,11 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "northbound_mgr.h"
 #include "thread_port_uv.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 /* 端到端约束：UART/TCP 传输、协议选择、南向 attach 都有各自单测，但没有一条
  * 真实 Modbus RTU 主站读穿过 UART 的证据。这里用 PTY 模拟从站，请求帧必须
  * 真的从 iems_southbound_connect 打开的 UART 出来，响应沿同一个 fd 回去。
@@ -276,12 +281,11 @@ static int setup_common(void **state, const char *protocol, bool hi_crc) {
     assert_int_equal(modbus_driver_register(c->drv_mgr), 0);
     assert_int_equal(modbus_rtu_hicrc_driver_register(c->drv_mgr), 0);
 
-    c->orch = bus_orchestrator_create_hub_default(
-        &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 2, 8, 256);
+    c->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 2, 8, 256);
     assert_non_null(c->orch);
     /* 与 iems_app 一致：IO 池由 orchestrator 建，再交给 DataHub 的 UART 工厂用 */
     datahub_bind_io_pool(&c->hub, bus_orchestrator_get_pool(c->orch));
-    edge_api_init(c->orch);
+    g_api = edge_api_create_in(&g_api_storage, c->orch);
 
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, protocol, 0), 0);
 
@@ -321,7 +325,7 @@ static void test_modbus_rtu_read_over_uart_pty(void **state) {
     pty_ctx_t *c = (pty_ctx_t *)*state;
 
     assert_int_equal(
-        edge_api_read_tag_ex(0, "ModbusRTU", RTU_SLAVE, 0, MODBUS_NATIVE(RTU_REG, 1), RTU_RESULT_TAG,
+        edge_api_read_tag_ex(g_api, 0, "ModbusRTU", RTU_SLAVE, 0, MODBUS_NATIVE(RTU_REG, 1), RTU_RESULT_TAG,
                              RTU_SCALE, NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done, c),
         0);
 
@@ -348,7 +352,7 @@ static void test_modbus_rtu_read_over_uart_pty(void **state) {
 static void test_modbus_rtu_write_over_uart_pty(void **state) {
     pty_ctx_t *c = (pty_ctx_t *)*state;
 
-    assert_int_equal(edge_api_write_tag(0, "ModbusRTU", RTU_SLAVE, MODBUS_NATIVE(RTU_REG, 1),
+    assert_int_equal(edge_api_write_tag(g_api, 0, "ModbusRTU", RTU_SLAVE, MODBUS_NATIVE(RTU_REG, 1),
                                         (double)RTU_RAW, _on_read_done, c),
                      0);
 
@@ -370,7 +374,7 @@ static void test_modbus_rtu_write_over_uart_pty(void **state) {
 static void test_modbus_rtu_write32_over_uart_pty(void **state) {
     pty_ctx_t *c = (pty_ctx_t *)*state;
 
-    assert_int_equal(edge_api_write_tag(0, "ModbusRTU", RTU_SLAVE, MODBUS_NATIVE(RTU_REG, 2),
+    assert_int_equal(edge_api_write_tag(g_api, 0, "ModbusRTU", RTU_SLAVE, MODBUS_NATIVE(RTU_REG, 2),
                                         0x12345678, _on_read_done, c),
                      0);
 
@@ -397,7 +401,7 @@ static void test_modbus_rtu_write_desc_u32_cdab_over_uart_pty(void **state) {
     c->expect_write_regs[1] = 0x1234;
     modbus_write_desc_t desc = {.type = MODBUS_WRITE_U32, .order = MODBUS_WORD_ORDER_CDAB};
 
-    assert_int_equal(edge_api_write_tag_ex(0, "ModbusRTU", RTU_SLAVE, MODBUS_NATIVE(RTU_REG, 2),
+    assert_int_equal(edge_api_write_tag_ex(g_api, 0, "ModbusRTU", RTU_SLAVE, MODBUS_NATIVE(RTU_REG, 2),
                                            0x12345678, &desc, sizeof(desc), _on_read_done, c),
                      0);
 
@@ -427,7 +431,7 @@ static void test_modbus_rtu_write_u64_over_uart_pty(void **state) {
     c->expect_write_regs[3] = 0xABCD;
     modbus_write_desc_t desc = {.type = MODBUS_WRITE_U64, .order = MODBUS_WORD_ORDER_ABCD};
 
-    assert_int_equal(edge_api_write_tag_ex(0, "ModbusRTU", RTU_SLAVE, MODBUS_NATIVE(RTU_REG, 4),
+    assert_int_equal(edge_api_write_tag_ex(g_api, 0, "ModbusRTU", RTU_SLAVE, MODBUS_NATIVE(RTU_REG, 4),
                                            0x123456789ABCD, &desc, sizeof(desc), _on_read_done, c),
                      0);
 
@@ -452,7 +456,7 @@ static void test_modbus_rtu_hicrc_read_over_uart_pty(void **state) {
     pty_ctx_t *c = (pty_ctx_t *)*state;
 
     assert_int_equal(
-        edge_api_read_tag_ex(0, "ModbusRTUHiCRC", RTU_SLAVE, 0, MODBUS_NATIVE(RTU_REG, 1),
+        edge_api_read_tag_ex(g_api, 0, "ModbusRTUHiCRC", RTU_SLAVE, 0, MODBUS_NATIVE(RTU_REG, 1),
                              RTU_RESULT_TAG, RTU_SCALE, NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done,
                              c),
         0);
@@ -488,14 +492,15 @@ static void test_modbus_rtu_write_slave_route_over_uart_pty(void **state) {
     c->expect_write_value = 2201; /* 220.1 V / scaler 0.1 */
     c->done_status = -1;
 
-    iems_execution_port_t port = iems_execution_port_create(NULL);
+    iems_execution_port_t port =
+        iems_execution_port_create(&(iems_execution_config_t){.edge_api = g_api});
     assert_non_null(port.write_tag);
     /* 执行适配器按点位表翻译：1001 → 寄存器 0，1 个寄存器，raw 2201 */
     assert_int_equal(port.write_tag(port.ctx, 0, 3, IEMS_TAG_VOLTAGE_PHASE_A, 220.1, "ModbusRTU",
                                     _on_write_done, c),
                      0);
     /* 同一总线上的读作为屏障：写事务结算后才轮到它，循环在回调里停 */
-    assert_int_equal(edge_api_read_tag_ex(0, "ModbusRTU", 3, 0, MODBUS_NATIVE(RTU_REG, 1),
+    assert_int_equal(edge_api_read_tag_ex(g_api, 0, "ModbusRTU", 3, 0, MODBUS_NATIVE(RTU_REG, 1),
                                           RTU_RESULT_TAG, RTU_SCALE, NULL, 0, ARBITER_PRIO_NORMAL,
                                           _on_read_done, c),
                      0);
@@ -524,7 +529,7 @@ static void test_modbus_rtu_result_device_id(void **state) {
     pty_ctx_t *c = (pty_ctx_t *)*state;
     c->expect_slave = 3;
 
-    assert_int_equal(edge_api_read_tag_ex(0, "ModbusRTU", 3, 5, MODBUS_NATIVE(RTU_REG, 1),
+    assert_int_equal(edge_api_read_tag_ex(g_api, 0, "ModbusRTU", 3, 5, MODBUS_NATIVE(RTU_REG, 1),
                                           RTU_RESULT_TAG, RTU_SCALE, NULL, 0, ARBITER_PRIO_NORMAL,
                                           _on_read_done, c),
                      0);
@@ -545,7 +550,7 @@ static void test_modbus_rtu_result_device_id(void **state) {
     c->responded = false;
     c->req_len = 0;
     c->req_frames = 0;
-    assert_int_equal(edge_api_read_tag_ex(0, "ModbusRTU", 3, 0, MODBUS_NATIVE(RTU_REG, 1),
+    assert_int_equal(edge_api_read_tag_ex(g_api, 0, "ModbusRTU", 3, 0, MODBUS_NATIVE(RTU_REG, 1),
                                           RTU_RESULT_TAG, RTU_SCALE, NULL, 0, ARBITER_PRIO_NORMAL,
                                           _on_read_done, c),
                      0);
@@ -678,7 +683,8 @@ static int _north_route(void *ctx, uint32_t tag_id, iems_device_route_t *route) 
 static int _north_submit(void *ctx, const iems_device_route_t *route, uint32_t tag_id,
                          double value, iems_write_done_fn on_done, void *on_done_user) {
     (void)ctx;
-    iems_execution_port_t port = iems_execution_port_create(NULL);
+    iems_execution_port_t port =
+        iems_execution_port_create(&(iems_execution_config_t){.edge_api = g_api});
     return port.write_tag(port.ctx, route->bus_id, route->slave_id, tag_id, value,
                           route->protocol, on_done, on_done_user);
 }

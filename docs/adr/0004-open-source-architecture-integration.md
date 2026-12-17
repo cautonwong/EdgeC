@@ -19,7 +19,7 @@ EdgeOS / EdgeC 作为工业级边缘操作系统，已具备物理影子总线�
 
 ### 2.1 open62541 (C99 原生工业级 OPC UA 引擎)
 * **借鉴对象**：[open62541/open62541](https://github.com/open62541/open62541)
-* **应用场景**：`components/edge_io/src/engines/opcua_engine.c` 及工业主站对接。
+* **应用场景**：`components/edge_io/src/engines/opcua_server_engine.c`（北向 OPC UA 服务端）及工业主站对接。
 * **架构方案**：
   1. 将 open62541 作为 C99 纯标准库写入依赖层（`.local/` 与 CMake 联合构建）。
   2. 将 OPC UA VariableNode 的指针直接绑定至 DataHub `edge_lookup_tag()` 得到的物理内存偏移量，消除二次拷贝。（设计态）

@@ -29,7 +29,11 @@ target_compile_definitions(test_sdk_real_host_conformance PRIVATE
 add_edge_test(test_iems_app_host_ports test_iems_app_host_ports.c
               ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
 target_include_directories(test_iems_app_host_ports PRIVATE ${CMAKE_SOURCE_DIR}/sdk/c)
-target_link_libraries(test_iems_app_host_ports PRIVATE cjson)
+target_link_libraries(test_iems_app_host_ports PRIVATE cjson edge_sqlite_adapters)
+
+# Design 06 app point history: separate DB, batch append, retention/quota, 1m rollup.
+add_edge_test(test_app_point_history test_app_point_history.c)
+target_link_libraries(test_app_point_history PRIVATE edge_sqlite_adapters)
 
 add_edge_test(test_app_host_process test_app_host_process.c)
 target_link_libraries(test_app_host_process PRIVATE edge_app_host)
@@ -388,6 +392,44 @@ add_edge_test(test_northbound_downlink_e2e test_northbound_downlink_e2e.c)
 target_include_directories(test_northbound_downlink_e2e PRIVATE
     ${CMAKE_SOURCE_DIR}/components/edge_north/src)
 
+# G3：MQTT 上行端到端（真 mosquitto + 真 Paho + MqttJson 驱动）
+add_edge_test(test_northbound_mqtt_e2e test_northbound_mqtt_e2e.c)
+
+# G3：OPC UA 服务端 E2E（真 open62541 UA_Server + UA_Client）
+add_edge_test(test_opcua_server_e2e test_opcua_server_e2e.c)
+target_link_libraries(test_opcua_server_e2e PRIVATE open62541::open62541
+    edge_opcua_history_sqlite)
+
+# OPC UA 服务端校验/点位/方法/生命周期错误路径
+add_edge_test(test_opcua_server_paths test_opcua_server_paths.c)
+target_link_libraries(test_opcua_server_paths PRIVATE open62541::open62541)
+
+# G3：OPC UA 产品接线（iems_app_assemble 起服务；配置门控/动态端口/写边界）
+add_edge_test(test_iems_opcua_wiring test_iems_opcua_wiring.c)
+target_include_directories(test_iems_opcua_wiring PRIVATE
+    "${CMAKE_SOURCE_DIR}/targets/iems/app")
+target_compile_definitions(test_iems_opcua_wiring PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_opcua_wiring PRIVATE
+    iems_app_lib SQLite::SQLite3 open62541::open62541)
+
+# Vendor product path: OPC UA expert methods -> vendor adapter -> aggregate root.
+add_edge_test(test_iems_vendor_product test_iems_vendor_product.c)
+target_include_directories(test_iems_vendor_product PRIVATE
+    "${CMAKE_SOURCE_DIR}/targets/iems/app"
+    "${CMAKE_SOURCE_DIR}/targets/iems/app/vendor")
+target_compile_definitions(test_iems_vendor_product PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_vendor_product PRIVATE
+    iems_app_lib SQLite::SQLite3 open62541::open62541)
+
+# Acceptance probe for the product-level vendor replay harness.
+add_executable(opcua_method_probe
+    ${CMAKE_SOURCE_DIR}/acceptance/vendor_product/opcua_method_probe.c)
+target_link_libraries(opcua_method_probe PRIVATE open62541::open62541)
+set_target_properties(opcua_method_probe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/acceptance/bin")
+
 
 add_edge_test(test_iems_full_stack test_iems_full_stack.c)
 
@@ -401,6 +443,21 @@ add_edge_test(test_iems_execution_port test_iems_execution_port.c)
 # P5-03b c20：8005 单一 writer sink（来源/模式门、夹、死区、每源计数）
 add_edge_test(test_iems_pcs_sink test_iems_pcs_sink.c)
 
+# G2 pilot: PCS read capability state/coverage and the trap vectors.
+add_edge_test(test_iems_capability_state test_iems_capability_state.c)
+target_include_directories(test_iems_capability_state PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_capability_state PRIVATE iems_app_lib)
+# G2: launch.json startup old/shadow/new wiring and the boot-time control gate.
+add_edge_test(test_iems_capability_launch test_iems_capability_launch.c)
+target_include_directories(test_iems_capability_launch PRIVATE "${CMAKE_SOURCE_DIR}/targets/iems/app")
+target_compile_definitions(test_iems_capability_launch PRIVATE
+    IEMS_CONFIG_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tools/migration/golden")
+target_link_libraries(test_iems_capability_launch PRIVATE iems_app_lib SQLite::SQLite3)
+target_link_options(test_iems_capability_launch PRIVATE -Wl,--wrap=edge_api_write_tag_ex)
+add_edge_test(test_iems_pcs_traps test_iems_pcs_traps.c)
+target_include_directories(test_iems_pcs_traps PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_pcs_traps PRIVATE iems_app_lib)
+
 # W2-03：唯一 SOC 策略（默认值/夹/充放门/keep 阈值）
 add_edge_test(test_iems_soc_policy test_iems_soc_policy.c)
 
@@ -411,6 +468,7 @@ add_edge_test(test_iems_control_loop test_iems_control_loop.c)
 add_edge_test(test_iems_shadow_gate test_iems_shadow_gate.c)
 # REST 下行入口注入缝：被拒请求不得进入 edge_api 的 raw IO / write_tag。
 target_link_options(test_iems_shadow_gate PRIVATE -Wl,--wrap=edge_api_raw_io
+                                                    -Wl,--wrap=edge_api_raw_io_ex
                                                     -Wl,--wrap=edge_api_write_tag)
 
 # P4-03c1 B5 回归：无 IO 总线必须恰好一次完成，池不泄漏
@@ -528,6 +586,19 @@ target_link_libraries(test_iems_alarm_startup PRIVATE iems_app_lib SQLite::SQLit
 # P5-04a 实时告警表：raise/ack/recover/suppress 迁移、no-op、容量与映射端口
 add_edge_test(test_iems_alarm_state test_iems_alarm_state.c)
 target_include_directories(test_iems_alarm_state PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+
+
+# IEMS-G4 告警管理面（提案实现，待 operator ratification）：SQLite 状态机、
+# 重启持久化、REST 分发、UDS 信封与"不写控制面"边界
+add_edge_test(test_iems_alarm_management test_iems_alarm_management.c)
+target_include_directories(test_iems_alarm_management PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_alarm_management PRIVATE SQLite::SQLite3)
+
+
+# IEMS-EDGEC-DIDO-ALARM：DIDO_REG0..9 点表/北向读 + 条件评估器 raise/recover/fail-closed
+add_edge_test(test_iems_dido_alarm test_iems_dido_alarm.c)
+target_include_directories(test_iems_dido_alarm PRIVATE ${CMAKE_SOURCE_DIR}/targets/iems/app)
+target_link_libraries(test_iems_dido_alarm PRIVATE iems_app_lib SQLite::SQLite3)
 
 
 # P6-02b 硬件健康阈值门控：门控表/纯求值/源端口 + 真 DataHub 点位
@@ -837,6 +908,20 @@ add_test(NAME test_iems_north_accept_block COMMAND test_iems_north_accept_block)
 set_tests_properties(test_iems_north_accept_block PROPERTIES TIMEOUT 30)
 
 
+# edge_uds_bind: missing parent directory reports UV_ENOENT (handover §4.9),
+# and the mode-0660 bind path still works. Plain target like
+# test_iems_north_accept_block so the focused test does not pull the product
+# closure; edge_common_interface keeps the repo warning flags.
+add_executable(test_edge_uds_security test_edge_uds_security.c
+    ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_uds_security.c)
+target_include_directories(test_edge_uds_security PRIVATE
+    ${CMAKE_SOURCE_DIR}/infra/platform/include)
+target_link_libraries(test_edge_uds_security PRIVATE
+    edge_common_interface libuv::uv_a cmocka::cmocka pthread dl rt m)
+add_test(NAME test_edge_uds_security COMMAND test_edge_uds_security)
+set_tests_properties(test_edge_uds_security PROPERTIES TIMEOUT 30)
+
+
 add_edge_test(test_iems_southbound_transport test_iems_southbound_transport.c)
 
 add_edge_test(test_iems_southbound_uart_pty test_iems_southbound_uart_pty.c)
@@ -864,7 +949,15 @@ endif()
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME test_iems_cli_mcp
          COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test_iems_cli_mcp.sh $<TARGET_FILE:iems-cli>)
-set_tests_properties(test_iems_cli_mcp PROPERTIES TIMEOUT 60)
+set_tests_properties(test_iems_cli_mcp PROPERTIES TIMEOUT 60
+    ENVIRONMENT "EDGE_SNAP_PATH=${CMAKE_BINARY_DIR}/test_iems_cli_mcp.snap;EDGE_WAL_PATH=${CMAKE_BINARY_DIR}/test_iems_cli_mcp.wal")
+
+# G4 Consumer: MCP reads the product's persisted point store through the
+# injected edge_mcp_point_store_tool_port, and never invents a missing value.
+add_edge_test(test_iems_mcp_session test_iems_mcp_session.c)
+target_include_directories(test_iems_mcp_session PRIVATE
+    ${CMAKE_SOURCE_DIR}/components/edge_mcp/include)
+target_link_libraries(test_iems_mcp_session PRIVATE edge_mcp cjson)
 
 
 # IEMS-EDGEC-DIDO-ALARM stage 1: template-backed point catalog, trim, fail-closed

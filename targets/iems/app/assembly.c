@@ -17,6 +17,7 @@
 
 static iems_app_t *g_app = NULL;
 static uv_timer_t g_watchdog;
+static edge_license_state_t g_license_state;
 
 static void on_signal_exit(uv_signal_t *handle, int signum) {
     (void)signum;
@@ -46,7 +47,7 @@ int iems_assembly_run(void) {
 
     /* 1. SDK Tiering & License Engine */
     const char *lic_key = iems_config_get("EDGEC_LICENSE_KEY");
-    if (license_engine_init(lic_key) < 0) {
+    if (license_engine_init_in(&g_license_state, lic_key) < 0) {
         fprintf(stderr, "FATAL: License verification failed. Boot aborted.\n");
         return -1;
     }

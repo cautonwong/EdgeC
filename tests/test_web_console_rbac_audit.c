@@ -8,6 +8,10 @@
 
 static int g_tests_run = 0;
 static int g_tests_passed = 0;
+static console_audit_storage_t g_audit_storage;
+static console_audit_storage_t g_audit_storage_b;
+static console_audit_t *g_audit;
+static console_audit_t *g_audit_b;
 
 #define TEST_ASSERT(cond, msg)                                           \
     do {                                                                 \
@@ -158,29 +162,32 @@ static void test_two_man_rule_verification(void) {
 static void test_console_audit_logging(void) {
     printf("[Test 5/6] Immutable Console Audit Trail Logging & Query\n");
 
-    console_audit_reset();
-    console_audit_init(NULL);
+    g_audit = console_audit_create_in(&g_audit_storage, NULL);
+    TEST_ASSERT(g_audit != NULL, "Audit instance created in caller storage");
+    console_audit_reset(g_audit);
 
     /* Record 3 operations */
-    console_audit_record("op_user", CONSOLE_ROLE_OPERATOR, "192.168.1.101", "datahub stats",
-                         CONSOLE_RISK_LOW, false, NULL, 0, "Watermark: 4.8%");
-    console_audit_record("op_user", CONSOLE_ROLE_OPERATOR, "192.168.1.101", "tag write VOLTAGE 240",
-                         CONSOLE_RISK_HIGH, false, NULL, -13,
+    console_audit_record(g_audit, "op_user", CONSOLE_ROLE_OPERATOR, "192.168.1.101",
+                         "datahub stats", CONSOLE_RISK_LOW, false, NULL, 0,
+                         "Watermark: 4.8%");
+    console_audit_record(g_audit, "op_user", CONSOLE_ROLE_OPERATOR, "192.168.1.101",
+                         "tag write VOLTAGE 240", CONSOLE_RISK_HIGH, false, NULL, -13,
                          "RBAC Blocked: Operator write attempt");
-    console_audit_record("lead_eng", CONSOLE_ROLE_ENGINEER, "192.168.1.50",
+    console_audit_record(g_audit, "lead_eng", CONSOLE_ROLE_ENGINEER, "192.168.1.50",
                          "tag write PCS_POWER 200.0", CONSOLE_RISK_HIGH, true, "chief_supervisor",
                          0, "Committed to SHM");
 
-    TEST_ASSERT(console_audit_get_total_count() == 3, "Total audit records count == 3");
+    TEST_ASSERT(console_audit_get_total_count(g_audit) == 3, "Total audit records count == 3");
 
     /* Query by role */
     console_audit_entry_t query_results[10];
     size_t count = 0;
-    int qres = console_audit_query(0, 0, CONSOLE_ROLE_OPERATOR, NULL, query_results, 10, &count);
+    int qres = console_audit_query(g_audit, 0, 0, CONSOLE_ROLE_OPERATOR, NULL, query_results, 10,
+                                   &count);
     TEST_ASSERT(qres == 0 && count == 2, "Query by role Operator returned 2 records");
 
     /* Query by username */
-    qres = console_audit_query(0, 0, 0, "lead_eng", query_results, 10, &count);
+    qres = console_audit_query(g_audit, 0, 0, 0, "lead_eng", query_results, 10, &count);
     TEST_ASSERT(qres == 0 && count == 1, "Query by user lead_eng returned 1 record");
     TEST_ASSERT(query_results[0].two_man_verified == true,
                 "Lead engineer record has two_man_verified == true");
@@ -190,22 +197,47 @@ static void test_console_audit_logging(void) {
 
 /* 6. Test Audit Trail Cryptographic Integrity Verification & JSON Export */
 static void test_console_audit_integrity_and_export(void) {
-    printf("[Test 6/6] Audit Trail Cryptographic Integrity & JSON Export\n");
+    printf("[Test 6/7] Audit Trail Cryptographic Integrity & JSON Export\n");
 
     size_t valid_count = 0;
     size_t tampered_count = 0;
 
-    int vres = console_audit_verify_integrity(&valid_count, &tampered_count);
+    int vres = console_audit_verify_integrity(g_audit, &valid_count, &tampered_count);
     TEST_ASSERT(vres == 0, "Audit integrity check passed");
     TEST_ASSERT(valid_count == 3 && tampered_count == 0, "All 3 records valid with zero tampering");
 
     /* JSON Export */
     char json_buf[4096];
-    int eres = console_audit_export_json(NULL, json_buf, sizeof(json_buf));
+    int eres = console_audit_export_json(g_audit, NULL, json_buf, sizeof(json_buf));
     TEST_ASSERT(eres == 0, "Export audit JSON success");
     TEST_ASSERT(strstr(json_buf, "\"total\":3") != NULL, "JSON contains total count 3");
     TEST_ASSERT(strstr(json_buf, "\"two_man\":true") != NULL, "JSON contains Two-Man record");
     TEST_ASSERT(strstr(json_buf, "\"crc\":") != NULL, "JSON contains CRC32 seal");
+}
+
+/* 7. Two audit instances keep independent records and lifecycle. */
+static void test_console_audit_two_instances_isolated(void) {
+    printf("[Test 7/7] Two Audit Instances Are Isolated\n");
+
+    g_audit_b = console_audit_create_in(&g_audit_storage_b, NULL);
+    TEST_ASSERT(g_audit_b != NULL, "Second audit instance created");
+    console_audit_reset(g_audit_b);
+
+    console_audit_record(g_audit_b, "ops_b", CONSOLE_ROLE_OBSERVER, "10.0.0.2", "datahub stats",
+                         CONSOLE_RISK_LOW, false, NULL, 0, "instance B");
+
+    TEST_ASSERT(console_audit_get_total_count(g_audit_b) == 1, "Instance B has 1 record");
+    TEST_ASSERT(console_audit_get_total_count(g_audit) == 3, "Instance A keeps its 3 records");
+
+    console_audit_entry_t results[4];
+    size_t count = 0;
+    TEST_ASSERT(console_audit_query(g_audit_b, 0, 0, 0, "lead_eng", results, 4, &count) == 0 &&
+                    count == 0,
+                "Instance B cannot see instance A users");
+
+    console_audit_close(g_audit_b);
+    TEST_ASSERT(console_audit_get_total_count(g_audit) == 3,
+                "Closing instance B leaves instance A untouched");
 }
 
 int main(void) {
@@ -219,6 +251,9 @@ int main(void) {
     test_two_man_rule_verification();
     test_console_audit_logging();
     test_console_audit_integrity_and_export();
+    test_console_audit_two_instances_isolated();
+
+    console_audit_close(g_audit);
 
     printf("=================================================================\n");
     printf("📊 Result: %d / %d assertions passed (100%%)\n", g_tests_passed, g_tests_run);

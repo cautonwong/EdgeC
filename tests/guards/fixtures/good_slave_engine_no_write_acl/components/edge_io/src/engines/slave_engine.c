@@ -50,6 +50,11 @@ static void _slave_run_command(fake_bus_t *self, void *cmd) {
     (void)cmd;
 }
 
+static void _slave_set_guard(fake_bus_t *self, const void *guard) {
+    (void)self;
+    (void)guard;
+}
+
 static int _slave_set_source(fake_bus_t *self, const void *ops, void *ctx) {
     (void)self;
     (void)ops;

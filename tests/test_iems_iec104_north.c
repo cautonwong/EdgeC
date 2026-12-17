@@ -36,6 +36,8 @@
 #include "support/node_create_test.h"
 #include "thread_port_uv.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+
 typedef struct {
     int calls;
     int bus_id;
@@ -106,8 +108,7 @@ static int setup(void **state) {
 
     assert_int_equal(arbiter_init(&f->arb, &f->loop), 0);
     arbiter_resume(f->arb);
-    f->orch = bus_orchestrator_create_hub_default(
-        f->hub, f->arb, driver_manager_session_port_ptr(f->mgr), 64, 256, 2048);
+    f->orch = bus_orchestrator_create_hub_default(&g_orch_storage, f->hub, f->arb, driver_manager_session_port_ptr(f->mgr), 64, 256, 2048);
     assert_non_null(f->orch);
     assert_int_equal(datahub_bind_io_pool(f->hub, bus_orchestrator_get_pool(f->orch)), 0);
 
@@ -663,6 +664,55 @@ static void test_clock_sync_confirms_current_time(void **state) {
     uv_run(&f->loop, UV_RUN_NOWAIT);
 }
 
+/* STOPDT：ACT→CON 后暂停自发上报（链路与 TESTFR 保活保留）；STARTDT 重新
+ * 激活后恢复上报。判据是主站能观察到的帧：停期间收不到 I 帧，恢复后收得到。 */
+static void test_tcp_loopback_stopdt_pauses_spontaneous(void **state) {
+    fixture_t *f = (fixture_t *)*state;
+    int fd = tcp_connect_loopback(f->listener.port);
+    uint8_t rsp[128];
+
+    static const uint8_t startdt_act[6] = {0x68, 0x04, 0x07, 0x00, 0x00, 0x00};
+    static const uint8_t startdt_con[6] = {0x68, 0x04, 0x0B, 0x00, 0x00, 0x00};
+    static const uint8_t stopdt_act[6] = {0x68, 0x04, 0x13, 0x00, 0x00, 0x00};
+    static const uint8_t stopdt_con[6] = {0x68, 0x04, 0x23, 0x00, 0x00, 0x00};
+    send_all(fd, startdt_act, sizeof(startdt_act));
+    assert_int_equal(recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(startdt_con), 3000), 6);
+    assert_memory_equal(rsp, startdt_con, sizeof(startdt_con));
+
+    /* 从站 tick 是 1s 周期：先跑两个 tick 建自发上报基线（首帧只建基线不报），
+     * 再停传。 */
+    assert_int_equal(recv_until(&f->loop, fd, rsp, sizeof(rsp), 1, 2200), 0);
+
+    send_all(fd, stopdt_act, sizeof(stopdt_act));
+    assert_int_equal(recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(stopdt_con), 3000), 6);
+    assert_memory_equal(rsp, stopdt_con, sizeof(stopdt_con));
+
+    /* 停传期间改变电压（死区 0.5 之外），并跨过至少一个 1s tick：
+     * 不允许出现 I 帧。 */
+    pipe_msg_t msg;
+    pipe_msg_init_scalar(&msg, IEMS_TAG_VOLTAGE_PHASE_A, 240.0, 0);
+    publish_latest(f, &msg);
+    assert_int_equal(recv_until(&f->loop, fd, rsp, sizeof(rsp), 1, 1600), 0);
+
+    /* STARTDT 重新激活：同一条链路、同一 APCI 会话，上报恢复。 */
+    send_all(fd, startdt_act, sizeof(startdt_act));
+    assert_int_equal(recv_until(&f->loop, fd, rsp, sizeof(rsp), sizeof(startdt_con), 3000), 6);
+    assert_memory_equal(rsp, startdt_con, sizeof(startdt_con));
+
+    pipe_msg_init_scalar(&msg, IEMS_TAG_VOLTAGE_PHASE_A, 241.0, 0);
+    publish_latest(f, &msg);
+    /* 自发 ASDU：COT=3，IOA 16386，值 241.0。只断言能收到一帧 I 帧且
+     * 类型/IOA/COT 正确，值字节由驱动编码单测另行覆盖。 */
+    size_t got = recv_until(&f->loop, fd, rsp, sizeof(rsp), 20, 3000);
+    assert_true(got >= 16);
+    assert_int_equal(rsp[6], 0x0D); /* M_ME_NC_1 */
+    assert_int_equal(rsp[8], 0x03); /* COT SPONT */
+    assert_int_equal((uint32_t)rsp[12] | ((uint32_t)rsp[13] << 8), 16386u);
+
+    close(fd);
+    uv_run(&f->loop, UV_RUN_NOWAIT);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     edge_thread_port_install_uv();
@@ -673,6 +723,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_tcp_loopback_command_confirm, setup, teardown),
         cmocka_unit_test_setup_teardown(test_tcp_loopback_spontaneous_report, setup, teardown),
         cmocka_unit_test_setup_teardown(test_tcp_loopback_testfr_keepalive, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_tcp_loopback_stopdt_pauses_spontaneous, setup,
+                                       teardown),
         cmocka_unit_test_setup_teardown(test_two_clients_independent_apci, setup, teardown),
         cmocka_unit_test_setup_teardown(test_clock_sync_confirms_current_time, setup, teardown),
     };

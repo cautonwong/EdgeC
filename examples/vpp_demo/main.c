@@ -26,6 +26,8 @@
 extern int modbus_driver_register(driver_manager_t* mgr);
 
 static service_t* g_running_svc = NULL;
+static stream_engine_storage_t g_stream_engine_storage;
+static bus_orchestrator_storage_t g_orch_storage;
 static void on_sigterm(int sig) {
     (void)sig;
     if (g_running_svc) service_stop(g_running_svc);
@@ -46,13 +48,14 @@ int main(int argc, char** argv) {
     datahub_t hub;
     datahub_init(&hub, loop, "vpp_demo", 1024, g_tag_metadata, g_tag_metadata_len, NULL);
 
-    bus_orchestrator_t* io_orch = bus_orchestrator_create_hub_default(&hub, arbiter, driver_manager_session_port_ptr(drv_mgr), 8, 32, 2048);
+    bus_orchestrator_t* io_orch = bus_orchestrator_create_hub_default(&g_orch_storage, &hub, arbiter, driver_manager_session_port_ptr(drv_mgr), 8, 32, 2048);
     hub.io_pool = bus_orchestrator_get_pool(io_orch);
 
     sqlite_config_t db_conf = {.db_path = "vpp.db", .strategy = STRATEGY_LITE};
     sqlite_svc_t* db_service = sqlite_svc_create(loop, &db_conf);
     stream_engine_t* stream_engine =
-        stream_engine_create_datahub(&hub, uv_default_loop(), NULL, edge_stage_factory_get_registry());
+        stream_engine_create_datahub(&g_stream_engine_storage, &hub, uv_default_loop(), NULL,
+                                     edge_stage_factory_get_registry());
     edge_params_store_t param_store = edge_params_sqlite_store(db_service);
     edge_bus_datahub_port_t param_port = edge_bus_datahub_port(&hub);
     edge_params_storage_t param_storage;

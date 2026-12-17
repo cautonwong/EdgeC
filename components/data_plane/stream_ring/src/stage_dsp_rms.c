@@ -6,11 +6,11 @@
 #include "edge_log.h"
 #include "stream_engine.h"
 #include "stream_engine_priv.h"
-extern uint64_t g_stage_rms_counter;
 
 typedef struct {
     uint32_t output_tag_id;
     double last_rms;
+    uint64_t trace_counter;
 } dsp_rms_ctx_t;
 
 /**
@@ -47,7 +47,7 @@ static stage_ret_t _dsp_rms_proc(pipeline_stage_t *s, pipe_msg_t *msg) {
     pipe_msg_init_scalar(&out_msg, ctx->output_tag_id, rms, msg->ts);
 
     // [Trace] 高频算法日志（采样输出）
-    if (++g_stage_rms_counter % 50 == 0) {
+    if (++ctx->trace_counter % 50 == 0) {
         printf("\033[36m[DSP-RMS] Computed RMS from %zu samples: %.2f V\033[0m\n", count, rms);
     }
 

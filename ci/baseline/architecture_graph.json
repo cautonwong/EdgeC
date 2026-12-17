@@ -3916,12 +3916,6 @@
     },
     {
       "kind": "include-ambiguous",
-      "file": "components/data_plane/stream_ring/src/pipeline_loader_priv.h",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
-      "kind": "include-ambiguous",
       "file": "components/data_plane/stream_ring/src/stage_advanced_pid.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
@@ -4066,12 +4060,6 @@
     },
     {
       "kind": "include-ambiguous",
-      "file": "targets/common/process_state.c",
-      "detail": "stream_engine.h: stream_ring/ROOT",
-      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
-    },
-    {
-      "kind": "include-ambiguous",
       "file": "targets/common/assembly/src/edge_composition_root.c",
       "detail": "datahub_ops.h: edge_core/edge_infra",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
@@ -4150,7 +4138,19 @@
     },
     {
       "kind": "include-ambiguous",
+      "file": "tests/test_dcu_app_platform.c",
+      "detail": "config_load.h: dcu/dist_terminal/edgeos-launcher/iems",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
       "file": "tests/test_dcu_runtime_health.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_dsp_stage_isolation.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },
@@ -4307,6 +4307,12 @@
     {
       "kind": "include-ambiguous",
       "file": "tests/test_stream_engine_timeguard.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
+      "file": "tests/test_stream_stage_arena.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
     },

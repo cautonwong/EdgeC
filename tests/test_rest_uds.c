@@ -570,6 +570,7 @@ static void test_uds_management_channel(void **state) {
     rest_uds_server_stop(srv);
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     assert_int_equal(uv_loop_close(&loop), 0);
+    service_delete(svc);
     free(hub);
 }
 
@@ -630,6 +631,56 @@ static void test_uds_rejects_excess_connections(void **state) {
     rest_uds_server_stop(srv);
     for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
     assert_int_equal(uv_loop_close(&loop), 0);
+    service_delete(svc);
+    free(hub);
+}
+
+static void test_uds_two_servers_isolate_legacy_upload(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+
+    char path_a[] = "/tmp/edgeos_ctl_a_XXXXXX";
+    char path_b[] = "/tmp/edgeos_ctl_b_XXXXXX";
+    int fd_a = mkstemp(path_a);
+    int fd_b = mkstemp(path_b);
+    assert_true(fd_a >= 0 && fd_b >= 0);
+    close(fd_a);
+    close(fd_b);
+    unlink(path_a);
+    unlink(path_b);
+
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    assert_non_null(hub);
+    service_t *svc = service_new(&loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+
+    static const rest_uds_guard_ops_t k_ops = {
+        .bind_pipe = edge_uds_bind,
+        .peer_allowed = edge_uds_peer_allowed,
+    };
+    rest_uds_server_t *a = rest_uds_server_start(&loop, svc, path_a, "iems", NULL, &k_ops);
+    rest_uds_server_t *b = rest_uds_server_start(&loop, svc, path_b, "iems", NULL, &k_ops);
+    assert_non_null(a);
+    assert_non_null(b);
+    rest_uds_server_set_legacy_upload(b, true);
+
+    char *response = http_request(&loop, path_a, "POST", "/api/v1/apps/upload", "{}", "req-a");
+    assert_non_null(strstr(response, "HTTP/1.1 410"));
+    assert_non_null(strstr(response, "LEGACY_UPLOAD_DISABLED"));
+    free(response);
+
+    /* Server B's gate is independent: the same request reaches the handler. */
+    response = http_request(&loop, path_b, "POST", "/api/v1/apps/upload", "{}", "req-b");
+    assert_null(strstr(response, "LEGACY_UPLOAD_DISABLED"));
+    assert_non_null(strstr(response, "INVALID_PAYLOAD"));
+    free(response);
+
+    rest_uds_server_stop(a);
+    rest_uds_server_stop(b);
+    for (int i = 0; i < 20; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    service_delete(svc);
     free(hub);
 }
 
@@ -638,6 +689,7 @@ int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_uds_management_channel),
         cmocka_unit_test(test_uds_rejects_excess_connections),
+        cmocka_unit_test(test_uds_two_servers_isolate_legacy_upload),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

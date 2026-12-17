@@ -34,6 +34,11 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "iems_southbound_adapter.h"
 #include "io_handle_priv.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 /* DLT645 的电表地址来自协议元数据，DI 与量纲来自产品点表。这里用 PTY 模拟
  * 一台表计，请求帧必须带正确的 6 字节表地址与 DI，应答沿同一 fd 回去。
  * 表地址登记、DI 编码、BCD 解码、回调量纲任何一环断掉都会红。 */
@@ -261,13 +266,12 @@ static int setup(void **state) {
     extern int dlt645_driver_register(driver_manager_t * mgr);
     assert_int_equal(dlt645_driver_register(c->drv_mgr), 0);
 
-    c->orch = bus_orchestrator_create_hub_default(
-        &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 2, 8, 256);
+    c->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &c->hub, c->arb, driver_manager_session_port_ptr(c->drv_mgr), 2, 8, 256);
     assert_non_null(c->orch);
     datahub_bind_io_pool(&c->hub, bus_orchestrator_get_pool(c->orch));
-    edge_api_init(c->orch);
+    g_api = edge_api_create_in(&g_api_storage, c->orch);
     /* 表地址按 slave_id 索引；6 字节 BCD 数组只有一条，slave_id 0 */
-    edge_api_set_protocol_meta("DLT645", c->addr_bcd, 1);
+    edge_api_set_protocol_meta(g_api, "DLT645", c->addr_bcd, 1);
 
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, "DLT645", 0), 0);
 
@@ -303,7 +307,7 @@ static void test_dlt645_read_over_uart_pty(void **state) {
     pty_ctx_t *c = (pty_ctx_t *)*state;
 
     assert_int_equal(
-        edge_api_read_tag_ex(0, "DLT645", 0, 0, METER_DI, METER_TAG, METER_SCALE, NULL, 0,
+        edge_api_read_tag_ex(g_api, 0, "DLT645", 0, 0, METER_DI, METER_TAG, METER_SCALE, NULL, 0,
                              ARBITER_PRIO_NORMAL, _on_read_done, c),
         0);
     c->submitted = true;
@@ -329,12 +333,13 @@ static void test_dlt645_read_over_uart_pty(void **state) {
 static void test_dlt645_write_over_uart_pty(void **state) {
     pty_ctx_t *c = (pty_ctx_t *)*state;
 
-    iems_execution_port_t port = iems_execution_port_create(NULL);
+    iems_execution_port_t port =
+        iems_execution_port_create(&(iems_execution_config_t){.edge_api = g_api});
     assert_non_null(port.write_tag);
     assert_int_equal(port.write_tag(port.ctx, 0, 0, METER_TAG, 220.1, "DLT645", NULL, NULL), 0);
     c->submitted = true;
     /* 同一总线上的读作为屏障：写事务结算后才轮到它，循环在回调里停 */
-    assert_int_equal(edge_api_read_tag_ex(0, "DLT645", 0, 0, METER_DI, METER_TAG, METER_SCALE,
+    assert_int_equal(edge_api_read_tag_ex(g_api, 0, "DLT645", 0, 0, METER_DI, METER_TAG, METER_SCALE,
                                           NULL, 0, ARBITER_PRIO_NORMAL, _on_read_done, c),
                      0);
 
@@ -359,7 +364,8 @@ static void test_dlt645_write_over_uart_pty(void **state) {
 static void test_dlt645_write_rejects_unknown_width(void **state) {
     pty_ctx_t *c = (pty_ctx_t *)*state;
 
-    iems_execution_port_t port = iems_execution_port_create(NULL);
+    iems_execution_port_t port =
+        iems_execution_port_create(&(iems_execution_config_t){.edge_api = g_api});
     assert_non_null(port.write_tag);
     assert_int_equal(port.write_tag(port.ctx, 0, 0, IEMS_TAG_GRID_POWER, 12.3, "DLT645", NULL, NULL),
                      -1);

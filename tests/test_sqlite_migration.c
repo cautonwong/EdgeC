@@ -11,6 +11,7 @@
 #include <uv.h>
 
 #include "sqlite_service.h"
+#include "test_tmpdir.h"
 
 // 旧库在 schema_migration 表出现之前的状态：v3 不含 app_registry。
 #define LEGACY_V3_DDL                                                                       \
@@ -60,24 +61,50 @@ static void _on_close_cb(uv_handle_t *handle, void *arg) {
     if (!uv_is_closing(handle)) uv_close(handle, NULL);
 }
 
+typedef struct {
+    uv_loop_t loop;
+    test_tmpdir_t tmpdir;
+} migration_fixture_t;
+
 static int setup(void **state) {
-    uv_loop_t *loop = malloc(sizeof(uv_loop_t));
-    uv_loop_init(loop);
-    *state = loop;
+    migration_fixture_t *fx = calloc(1, sizeof(*fx));
+    if (!fx) return -1;
+    if (uv_loop_init(&fx->loop) != 0) {
+        free(fx);
+        return -1;
+    }
+    if (test_tmpdir_create(&fx->tmpdir, "sqlitemig") != 0) {
+        uv_loop_close(&fx->loop);
+        free(fx);
+        return -1;
+    }
+    if (chdir(fx->tmpdir.path) != 0) {
+        test_tmpdir_finish(&fx->tmpdir, 0);
+        uv_loop_close(&fx->loop);
+        free(fx);
+        return -1;
+    }
+    *state = fx;
     return 0;
 }
 
 static int teardown(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    if (!fx) return 0;
+    uv_loop_t *loop = &fx->loop;
     uv_walk(loop, _on_close_cb, NULL);
     while (uv_loop_close(loop) == UV_EBUSY) uv_run(loop, UV_RUN_ONCE);
-    free(loop);
+    /* A passing test clears `active` via test_tmpdir_finish(); a failed
+     * assertion longjmps out before that, so preserve and print its path. */
+    if (fx->tmpdir.active) test_tmpdir_finish(&fx->tmpdir, 0);
+    free(fx);
     return 0;
 }
 
 // 回归：v3 迁移曾 DROP edge_settings，升级后旧配置必须还在。
 static void test_v3_upgrade_preserves_edge_settings(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_migration_v3.db";
     unlink(path);
 
@@ -95,12 +122,12 @@ static void test_v3_upgrade_preserves_edge_settings(void **state) {
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
 
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM edge_settings;"), 2);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_grant;"), 0);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_task;"), 0);
-    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 21);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 22);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('app_registry') "
                                  "WHERE name IN ('prev_version','prev_manifest_json',"
@@ -113,11 +140,13 @@ static void test_v3_upgrade_preserves_edge_settings(void **state) {
 
     sqlite_svc_destroy(svc);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 // 回归：v4 升级到 v5 时 app_registry 既有行与 edge_settings 都不能丢。
 static void test_v4_upgrade_preserves_app_registry(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_migration_v4.db";
     unlink(path);
 
@@ -137,7 +166,7 @@ static void test_v4_upgrade_preserves_app_registry(void **state) {
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
 
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 1);
     assert_int_equal(_scalar_int(db, "SELECT trigger_tag FROM app_registry WHERE id='demo';"), 42);
     assert_int_equal(_scalar_int(db, "SELECT tick_ms FROM app_registry WHERE id='demo';"), 0);
@@ -149,11 +178,117 @@ static void test_v4_upgrade_preserves_app_registry(void **state) {
 
     sqlite_svc_destroy(svc);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
+}
+
+/* v22：全新库上仅 grant 增删改（零 app_registry 写入）必须推进 generation。 */
+static void test_v22_fresh_db_grant_triggers(void **state) {
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
+    const char *path = "test_sqlite_migration_v22_fresh.db";
+    unlink(path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
+    sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 22);
+    assert_int_equal(_scalar_int(db,
+                                 "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND "
+                                 "name IN ('app_grant_gen_insert','app_grant_gen_update',"
+                                 "'app_grant_gen_delete');"),
+                     3);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     0);
+
+    _exec(db,
+          "INSERT INTO app_grant (app_id, capability, scope, granted_at) "
+          "VALUES ('grant-only', 'tags.read', 'U_A', 100);");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     1);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+    _exec(db, "UPDATE app_grant SET granted_at=200 WHERE app_id='grant-only';");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     2);
+    _exec(db, "DELETE FROM app_grant WHERE app_id='grant-only';");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     3);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+
+    sqlite_svc_destroy(svc);
+    unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
+}
+
+/* v22：从 v21（v20 重建后缺 grant 触发器）升级时必须恢复触发器并保留既有 grant 行。 */
+static void test_v21_upgrade_restores_app_grant_triggers(void **state) {
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
+    const char *path = "test_sqlite_migration_v21_upgrade.db";
+    unlink(path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
+    sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
+    _exec(db,
+          "DROP TRIGGER IF EXISTS app_grant_gen_insert;"
+          "DROP TRIGGER IF EXISTS app_grant_gen_update;"
+          "DROP TRIGGER IF EXISTS app_grant_gen_delete;"
+          "INSERT INTO app_grant (app_id, capability, scope, granted_at) "
+          "VALUES ('keep', 'tags.read', 'U_A', 111);"
+          "DELETE FROM schema_migration WHERE version=22;"
+          "PRAGMA user_version=21;");
+    sqlite_svc_destroy(svc);
+
+    svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 22);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_grant WHERE app_id='keep';"), 1);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+    assert_int_equal(_scalar_int(db,
+                                 "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND "
+                                 "name IN ('app_grant_gen_insert','app_grant_gen_update',"
+                                 "'app_grant_gen_delete');"),
+                     3);
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     0);
+
+    _exec(db, "UPDATE app_grant SET granted_at=222 WHERE app_id='keep';");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     1);
+    _exec(db,
+          "INSERT INTO app_grant (app_id, capability, scope, granted_at) "
+          "VALUES ('new', 'tags.read', 'U_B', 333);");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     2);
+    _exec(db, "DELETE FROM app_grant WHERE app_id='keep';");
+    assert_int_equal(_scalar_int(db, "SELECT CAST(value AS INTEGER) FROM registry_meta "
+                                     "WHERE key='generation';"),
+                     3);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_grant WHERE app_id='new';"), 1);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM app_registry;"), 0);
+
+    sqlite_svc_destroy(svc);
+    unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 // 库版本高于程序支持版本：拒绝启动，返回明确错误码，且不得改动库。
 static void test_too_new_schema_rejected(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_migration_too_new.db";
     unlink(path);
 
@@ -162,7 +297,7 @@ static void test_too_new_schema_rejected(void **state) {
     _exec(raw,
           "CREATE TABLE canary (v INT);"
           "INSERT INTO canary VALUES (7);"
-          "PRAGMA user_version=22;");
+          "PRAGMA user_version=23;");
     sqlite3_close(raw);
 
     sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = path};
@@ -173,7 +308,7 @@ static void test_too_new_schema_rejected(void **state) {
     assert_null(sqlite_svc_create(loop, &cfg));
 
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 23);
     assert_int_equal(_scalar_int(raw, "SELECT v FROM canary;"), 7);
     assert_int_equal(_scalar_int(raw,
                                  "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
@@ -181,11 +316,13 @@ static void test_too_new_schema_rejected(void **state) {
                      0);
     sqlite3_close(raw);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 // 迁移记录被篡改（checksum 不符）：拒绝启动。
 static void test_checksum_mismatch_rejected(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_migration_checksum.db";
     unlink(path);
 
@@ -193,7 +330,7 @@ static void test_checksum_mismatch_rejected(void **state) {
     sqlite_svc_t *svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 21);
+    assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM schema_migration;"), 22);
     sqlite_svc_destroy(svc);
 
     sqlite3 *raw = NULL;
@@ -207,14 +344,16 @@ static void test_checksum_mismatch_rejected(void **state) {
     assert_int_equal(err, -1);
 
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
     sqlite3_close(raw);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 /* 回归：v16 库升级到 v17 时新增参数表，既有注册表行不丢。 */
 static void test_v16_upgrade_adds_app_settings(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_migration_v16.db";
     unlink(path);
 
@@ -239,7 +378,7 @@ static void test_v16_upgrade_adds_app_settings(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(
         _scalar_int(db,
                     "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN "
@@ -249,12 +388,14 @@ static void test_v16_upgrade_adds_app_settings(void **state) {
 
     sqlite_svc_destroy(svc);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 /* 回归：v17 旧 telemetry（主键 ts）升级到 v18 时按墙钟主键重建。
  * 旧库无 shipped 数据，迁移按裁决丢弃旧行；ts 列保留供排障。 */
 static void test_v17_upgrade_rebuilds_telemetry_wall_key(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_migration_v17.db";
     unlink(path);
 
@@ -274,7 +415,7 @@ static void test_v17_upgrade_rebuilds_telemetry_wall_key(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(db, "SELECT COUNT(*) FROM telemetry;"), 0);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('telemetry') "
@@ -290,6 +431,7 @@ static void test_v17_upgrade_rebuilds_telemetry_wall_key(void **state) {
 
     sqlite_svc_destroy(svc);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 /* 子进程模式：打开同一 DB。用于并发迁移与 TOCTOU 回归。 */
@@ -323,7 +465,8 @@ static bool _wait_ready(const char *ready_file) {
  * 把 user_version 改成 18 再提交；B 获得锁后必须看到 18。
  */
 static void test_concurrent_migration_preserves_committed_row(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_migration_toctou.db";
     const char *ready = "test_sqlite_migration_toctou.ready";
     unlink(path);
@@ -361,18 +504,21 @@ static void test_concurrent_migration_preserves_committed_row(void **state) {
     assert_true(WIFEXITED(status));
     assert_int_equal(WEXITSTATUS(status), 0);
 
+    sqlite3_close(raw);
+    raw = NULL;
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM telemetry WHERE tag_id = 0x77;"), 1);
-    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 21);
+    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 22);
     sqlite3_close(raw);
     unlink(path);
     unlink(ready);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 /* 两个 opener 同时迁移一个全新库：都必须成功，且只应用一遍。 */
 static void test_concurrent_fresh_open_both_succeed(void **state) {
-    (void)state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
     const char *path = "test_sqlite_migration_fresh_race.db";
     unlink(path);
 
@@ -400,16 +546,18 @@ static void test_concurrent_fresh_open_both_succeed(void **state) {
 
     sqlite3 *raw = NULL;
     assert_int_equal(sqlite3_open(path, &raw), SQLITE_OK);
-    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 21);
-    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 21);
+    assert_int_equal(_scalar_int(raw, "PRAGMA user_version;"), 22);
+    assert_int_equal(_scalar_int(raw, "SELECT COUNT(*) FROM schema_migration;"), 22);
     sqlite3_close(raw);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 /* 回归：v17 库里的旧形状分表 telemetry_YYYYMM 在 v18 升级时也要重建，
  * 否则 SHARDING 写入会因缺 wall_ts_us 静默丢失。 */
 static void test_v17_shard_upgrade_rebuilds_and_writes(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_migration_shard.db";
     unlink(path);
 
@@ -429,7 +577,7 @@ static void test_v17_shard_upgrade_rebuilds_and_writes(void **state) {
     svc = sqlite_svc_create(loop, &cfg);
     assert_non_null(svc);
     db = (sqlite3 *)sqlite_svc_get_db_handle(svc);
-    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 21);
+    assert_int_equal(_scalar_int(db, "PRAGMA user_version;"), 22);
     assert_int_equal(_scalar_int(db,
                                  "SELECT COUNT(*) FROM pragma_table_info('telemetry_197001') "
                                  "WHERE name='wall_ts_us';"),
@@ -453,11 +601,13 @@ static void test_v17_shard_upgrade_rebuilds_and_writes(void **state) {
                      1);
     sqlite_svc_destroy(svc);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 /* 旧形状分表若绕过迁移直接存在，flush 必须 fail closed 并保留批次，不能静默丢行。 */
 static void test_sharding_flush_fails_closed_on_stale_shard(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_stale_shard.db";
     unlink(path);
 
@@ -483,11 +633,13 @@ static void test_sharding_flush_fails_closed_on_stale_shard(void **state) {
                      1);
     sqlite_svc_destroy(svc);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 /* 分表存在但列不全时，prepare 失败必须让 flush_sync 返回失败，不能 COMMIT 假成功。 */
 static void test_sharding_flush_reports_prepare_failure(void **state) {
-    uv_loop_t *loop = (uv_loop_t *)*state;
+    migration_fixture_t *fx = (migration_fixture_t *)*state;
+    uv_loop_t *loop = &fx->loop;
     const char *path = "test_sqlite_bad_shard.db";
     unlink(path);
 
@@ -506,6 +658,7 @@ static void test_sharding_flush_reports_prepare_failure(void **state) {
     assert_int_equal(sqlite_svc_flush_sync(svc), -1);
     sqlite_svc_destroy(svc);
     unlink(path);
+    test_tmpdir_finish(&fx->tmpdir, 1);
 }
 
 int main(int argc, char **argv) {
@@ -516,6 +669,9 @@ int main(int argc, char **argv) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_v3_upgrade_preserves_edge_settings, setup, teardown),
         cmocka_unit_test_setup_teardown(test_v4_upgrade_preserves_app_registry, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_v22_fresh_db_grant_triggers, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_v21_upgrade_restores_app_grant_triggers, setup,
+                                        teardown),
         cmocka_unit_test_setup_teardown(test_v16_upgrade_adds_app_settings, setup, teardown),
         cmocka_unit_test_setup_teardown(test_v17_upgrade_rebuilds_telemetry_wall_key, setup,
                                         teardown),

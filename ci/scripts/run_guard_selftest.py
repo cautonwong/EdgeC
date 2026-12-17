@@ -46,6 +46,14 @@ TEST_MATRIX = [
         "expect_bad": "module links libuv as PUBLIC"
     },
     {
+        "guard_name": "check_public_uv_boundary.py (uv_default_loop outside targets/*/app)",
+        "script": os.path.join(SCRIPTS_DIR, "check_public_uv_boundary.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_public_uv_default_loop"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_public_uv_default_loop"),
+        "arg_flag": "--root",
+        "expect_bad": "uv_default_loop() is forbidden outside targets/*/app/"
+    },
+    {
         "guard_name": "check_protocol_id_isolation.py",
         "script": os.path.join(SCRIPTS_DIR, "check_protocol_id_isolation.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_protocol_id_isolation"),
@@ -811,6 +819,41 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_foundation_standalone.py (baseline entry)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_standalone.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_standalone"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_standalone_stale"),
+        "arg_flag": "--root",
+        "expect_bad": "baseline entry"
+    },
+    {
+        # Zero-backdoor policy: a pinned component private header is still
+        # a forbidden include from targets/.
+        "guard_name": "check_foundation_standalone.py (pinned component header)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_standalone.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_standalone"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_standalone_pinned"),
+        "arg_flag": "--root",
+        "expect_bad": "private-header backdoor"
+    },
+    {
+        # infra/ private headers are rejected on the same terms.
+        "guard_name": "check_foundation_standalone.py (infra private header)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_standalone.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_standalone"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_standalone_infra"),
+        "arg_flag": "--root",
+        "expect_bad": "private-header backdoor"
+    },
+    {
+        "guard_name": "check_foundation_standalone.py (infra baseline entry)",
+        "script": os.path.join(SCRIPTS_DIR, "check_foundation_standalone.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_foundation_standalone"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_foundation_standalone_infra_baseline"),
+        "arg_flag": "--root",
+        "expect_bad": "baseline entry"
+    },
+    {
         "guard_name": "check_dlt698_decode_arena.py",
         "script": os.path.join(SCRIPTS_DIR, "check_dlt698_decode_arena.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_dlt698_decode_arena"),
@@ -1111,6 +1154,16 @@ TEST_MATRIX = [
         "expect_bad": "FAIL edge_api_write_tag_ex infra/uds_rpc/src/new_endpoint.c:2"
     },
     {
+        # The `_ex` raw-io entry is egress too: a targets/iems caller must be
+        # rejected, not silently allowed through the new API.
+        "guard_name": "check_iems_command_egress.py (raw_io_ex)",
+        "script": os.path.join(SCRIPTS_DIR, "check_iems_command_egress.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_iems_command_egress"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_command_egress"),
+        "arg_flag": "--root",
+        "expect_bad": "FAIL edge_api_raw_io_ex targets/iems/app/raw_io_ex.c:2"
+    },
+    {
         "guard_name": "check_acceptance_wrapper_signals.py",
         "script": os.path.join(SCRIPTS_DIR, "check_acceptance_wrapper_signals.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_acceptance_wrapper_signals"),
@@ -1180,6 +1233,14 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_edge_io_workspaces_path"),
         "arg_flag": "--root",
         "expect_bad": "absolute /workspaces/ path"
+    },
+    {
+        "guard_name": "check_no_edge_io_tombstones.py (tests workspaces path)",
+        "script": os.path.join(SCRIPTS_DIR, "check_no_edge_io_tombstones.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_edge_io_tombstones"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_test_workspaces_path"),
+        "arg_flag": "--root",
+        "expect_bad": "absolute /workspaces/edgeos/ path in tests/*.c"
     },
     {
         "guard_name": "config_inventory.py (missing file)",
@@ -3125,6 +3186,30 @@ def main():
                   f"{out}{err}")
             return 1
         print(f"  ✅ [LIVE_SELFTEST_PASS] {selftest_script} --selftest")
+
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(SCRIPTS_DIR, "run_sanitizer_gate.py"),
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] run_sanitizer_gate.py rejected its own synthetic cases:\n"
+              f"{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] run_sanitizer_gate.py --selftest")
+
+    gen_protocol_golden = os.path.join(REPO_ROOT, "tools", "fixtures",
+                                       "gen_protocol_golden.py")
+    rc, out, err = run_cmd([sys.executable, gen_protocol_golden, "--check"])
+    if rc != 0:
+        print(f"❌ [PROTOCOL_GOLDEN_CHECK_FAIL] committed fixtures drifted:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_PASS] gen_protocol_golden.py --check")
+    rc, out, err = run_cmd([sys.executable, gen_protocol_golden, "--selftest"])
+    if rc != 0:
+        print(f"❌ [PROTOCOL_GOLDEN_SELFTEST_FAIL] generator rejected its own cases:\n{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] gen_protocol_golden.py --selftest")
 
     # AGENTS.md 点名的脚本必须存在：文档指向不存在的守卫时，规则等于没写。
     ledger_failures = check_live_ledgers()

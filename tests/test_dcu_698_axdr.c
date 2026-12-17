@@ -1669,7 +1669,7 @@ static int test_exchange_with(void *priv, const uint8_t *frame, size_t frame_len
     edge_slave_source_ops_t wrapped = *src;
     wrapped.object_list_oad = 0x44000200u;
     wrapped.object_list = object_list;
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     return dlt698_driver.req_slave_exchange(priv, session, frame, frame_len, &wrapped, (void *)src,
                                             out, consumed);

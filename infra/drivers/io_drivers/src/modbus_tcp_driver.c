@@ -40,14 +40,17 @@ typedef struct {
     uint8_t slave_id;
     uint8_t fc;        /**< 读请求功能码：3 或 4；写请求不用 */
     bool signed_value; /**< 单寄存器读按 int16 符号扩展 */
+    uint8_t value_type; /**< MODBUS_READ_VALUE_* */
     uint16_t raw[MB_MAX_REGS]; /**< 解码出的原始寄存器 / 写入寄存器序列 */
     uint16_t raw_n;
     bool is_write;  /**< 写请求：编码成 FC06/FC16 而不是读 */
 } modbus_tcp_req_t;
 
-/* 事务号：协议层序号，不依赖任何全局服务。应答匹配实际只用 slave_id，
- * 这里保持单调递增只是为了抓包时好对照。 */
-extern uint16_t s_tid;
+/* 会话级跨帧状态：req_priv 每次请求清零，事务号必须放在 ctx_size 会话里，
+ * 否则每帧 TID 都是 1，迟到的旧应答会被当成本次应答（modbus_tcp_driver.c:143）。 */
+typedef struct {
+    uint16_t next_tid;
+} modbus_tcp_session_t;
 
 static int _decode_native(uint32_t native_id, uint16_t *addr, uint16_t *quantity) {
     *addr = (uint16_t)(native_id & 0xFFFFu);
@@ -70,11 +73,11 @@ static int mb_tcp_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
     if (slave_id > 255) return -1;
     if (_decode_native(point_id, &p->addr, &p->quantity) != 0) return -1;
     p->slave_id = (uint8_t)slave_id;
-    p->tid = ++s_tid;
     p->raw_n = 0;
     p->is_write = is_write;
     p->fc = MODBUS_FC_READ_HOLDING_REGS;
     p->signed_value = false;
+    p->value_type = MODBUS_READ_VALUE_DEFAULT;
     if (is_write) {
         /* 类型与字序是点位模型的知识，由消费方经 point_desc 给；描述只用于写，
          * 读忽略（与 DLMS 一致）。尺寸不对或半截描述一律拒绝，不按默认猜。 */
@@ -96,14 +99,21 @@ static int mb_tcp_req_prepare(void *priv, uint32_t slave_id, uint32_t point_id, 
         }
         p->fc = desc->fc;
         p->signed_value = desc->signed_value;
+        p->value_type = desc->value_type;
     }
     return 0;
 }
 
 static int mb_tcp_req_encode(void *priv, void *session, net_buf_t *out) {
-    (void)session; /* 无会话状态：这一帧自成一体 */
     modbus_tcp_req_t *p = (modbus_tcp_req_t *)priv;
     if (!p || !out) return -1;
+    /* TID 来自跨请求存活的会话；req_priv 每次请求清零，不能作为计数器。
+     * 无会话的测试/老调用点退回请求实例自己的计数。 */
+    if (session) {
+        p->tid = ++((modbus_tcp_session_t *)session)->next_tid;
+    } else {
+        ++p->tid;
+    }
     if (p->is_write) {
         /* 写描述已在 req_prepare 编码进 raw[]；1 个寄存器走 FC06，其余走 FC16 */
         if (p->quantity == 1) {
@@ -190,7 +200,13 @@ static int mb_tcp_req_decode(void *priv, void *session, const uint8_t *buf, size
     /* 只回原始寄存器值。32 位量（2 个寄存器）按 ABCD 合包，与 RTU 驱动一致；
      * 工程值由调用方按点位表换算。 */
     if (out_value) {
-        if (p->raw_n >= 2 && p->quantity == 2) {
+        if (p->value_type == MODBUS_READ_VALUE_F32 && p->raw_n >= 2) {
+            /* Template float tags: 2 registers, IEEE-754 big-endian (ABCD). */
+            uint32_t bits = ((uint32_t)p->raw[0] << 16) | p->raw[1];
+            float f = 0.0f;
+            memcpy(&f, &bits, sizeof(f));
+            *out_value = (double)f;
+        } else if (p->raw_n >= 2 && p->quantity == 2) {
             *out_value = (double)(((uint32_t)p->raw[0] << 16) | p->raw[1]);
         } else if (p->raw_n >= 1) {
             *out_value = (p->signed_value && p->quantity == 1)
@@ -323,7 +339,7 @@ static int mb_tcp_req_slave_exchange(void *priv, void *session, const uint8_t *i
 
 const edge_driver_t modbus_tcp_driver = {
     .name = "ModbusTCP",
-    .ctx_size = 0, /* request-native：无 per-session 上下文 */
+    .ctx_size = sizeof(modbus_tcp_session_t), /* 小会话层：TID 跨请求递增 */
     .req_priv_size = sizeof(modbus_tcp_req_t),
     .req_prepare = mb_tcp_req_prepare,
     .req_encode = mb_tcp_req_encode,

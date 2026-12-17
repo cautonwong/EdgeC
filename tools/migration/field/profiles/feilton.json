@@ -1,0 +1,129 @@
+{
+  "schema": "iems-pcs-probe-profile/v1",
+  "vendor": "feilton",
+  "source": "docs/design/pcs-vendor-capabilities.md §2 (tag table; no Modbus addresses in repo)",
+  "note": "Fill addr (0..65535 PDU address) from the site tag/register map. Scale/unit are UNCHECKED; record what the device manual says.",
+  "transport": {
+    "mode": "tcp",
+    "host": null,
+    "port": 502,
+    "unit_id": 1,
+    "timeout_s": 2.0
+  },
+  "probes": [
+    {
+      "tag": "SetPwrMode",
+      "op": "read",
+      "fc": 3,
+      "addr": null,
+      "type": "s16",
+      "scale": 1,
+      "unit": "",
+      "expected": [0, 512],
+      "known_values": {
+        "0": "unified power setpoint",
+        "512": "per-phase power setpoint"
+      },
+      "source": "docs/design/pcs-vendor-capabilities.md §2 (feilton set_power)",
+      "note": "UNCHECKED: whether any other value is legal"
+    },
+    {
+      "tag": "StartReady",
+      "op": "read",
+      "fc": 3,
+      "addr": null,
+      "type": "s16",
+      "scale": 1,
+      "unit": "",
+      "expected": [1],
+      "source": "docs/design/pcs-vendor-capabilities.md §2 (feilton set_onoff)",
+      "note": "UNCHECKED: v3 only accepts 1; record 2 and other live values"
+    },
+    {
+      "tag": "StopState",
+      "op": "read",
+      "fc": 3,
+      "addr": null,
+      "type": "s16",
+      "scale": 1,
+      "unit": "",
+      "known_values": {
+        "0": "on",
+        "1": "off"
+      },
+      "source": "docs/design/pcs-vendor-capabilities.md §2 (feilton get_onoff)",
+      "note": "UNCHECKED: values other than 0/1"
+    },
+    {
+      "tag": "WrtActPowSet",
+      "op": "write",
+      "fc": 16,
+      "addr": null,
+      "type": "s32",
+      "scale": 1,
+      "unit": "UNCHECKED",
+      "value_arg": "power",
+      "source": "docs/design/pcs-vendor-capabilities.md §2 (feilton set_power, mode 0)",
+      "note": "UNCHECKED: power unit/sign/scale; arm with --enable WrtActPowSet"
+    },
+    {
+      "tag": "WrtActPowSetA",
+      "op": "write",
+      "fc": 16,
+      "addr": null,
+      "type": "s32",
+      "scale": 1,
+      "unit": "UNCHECKED",
+      "value_arg": "power",
+      "divisor": 3,
+      "source": "docs/design/pcs-vendor-capabilities.md §2 (feilton set_power, mode 512)",
+      "note": "UNCHECKED: exact 1/3 split on unbalanced sites"
+    },
+    {
+      "tag": "WrtActPowSetB",
+      "op": "write",
+      "fc": 16,
+      "addr": null,
+      "type": "s32",
+      "scale": 1,
+      "unit": "UNCHECKED",
+      "value_arg": "power",
+      "divisor": 3,
+      "source": "docs/design/pcs-vendor-capabilities.md §2"
+    },
+    {
+      "tag": "WrtActPowSetC",
+      "op": "write",
+      "fc": 16,
+      "addr": null,
+      "type": "s32",
+      "scale": 1,
+      "unit": "UNCHECKED",
+      "value_arg": "power",
+      "divisor": 3,
+      "source": "docs/design/pcs-vendor-capabilities.md §2"
+    },
+    {
+      "tag": "Start",
+      "op": "write",
+      "fc": 16,
+      "addr": null,
+      "type": "u32",
+      "scale": 1,
+      "value": 5395790,
+      "source": "docs/design/pcs-vendor-capabilities.md §2 (feilton magic Start=5395790)",
+      "note": "UNCHECKED: byte order and model scope; arm explicitly"
+    },
+    {
+      "tag": "Stop",
+      "op": "write",
+      "fc": 16,
+      "addr": null,
+      "type": "u32",
+      "scale": 1,
+      "value": 5461072,
+      "source": "docs/design/pcs-vendor-capabilities.md §2 (feilton magic Stop=5461072)",
+      "note": "UNCHECKED: byte order and model scope; arm explicitly"
+    }
+  ]
+}

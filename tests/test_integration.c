@@ -13,6 +13,8 @@
 #include "stream_bus_datahub_adapter.h"
 #include "datahub_priv.h"
 
+static stream_engine_storage_t g_se_storage;
+
 typedef struct {
     datahub_t data_hub;
     arbiter_t* arbiter;
@@ -28,7 +30,7 @@ static void test_end_to_end_flow(void** state) {
 
     datahub_init(&ctx.data_hub, ctx.loop, "test_integ", 128, NULL, 0, NULL);
     arbiter_init(&ctx.arbiter, ctx.loop);
-    ctx.stream_engine = stream_engine_create_datahub(&ctx.data_hub, uv_default_loop(), NULL, NULL);
+    ctx.stream_engine = stream_engine_create_datahub(&g_se_storage, &ctx.data_hub, uv_default_loop(), NULL, NULL);
 
     // 修正：注入所有核心组件
     ctx.svc =

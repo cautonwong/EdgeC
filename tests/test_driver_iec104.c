@@ -26,6 +26,23 @@ extern const edge_driver_t iec104_driver;
 
 #define NATIVE(type, ioa) ((((uint32_t)(type) & 0xFFu) << 24) | ((uint32_t)(ioa) & 0xFFFFFFu))
 
+typedef struct {
+    uint64_t now_ns;
+} iec104_vclock_t;
+
+static uint64_t iec104_vclock_ns(void* ctx) {
+    return ((iec104_vclock_t*)ctx)->now_ns;
+}
+
+static edge_slave_source_ops_t with_virtual_clock(const edge_slave_source_ops_t* base,
+                                                  iec104_vclock_t* clock) {
+    edge_slave_source_ops_t ops = *base;
+    ops.clock.ctx = clock;
+    ops.clock.mono_ns = iec104_vclock_ns;
+    ops.clock.wall_ms = NULL;
+    return ops;
+}
+
 /* 会话要能建起来：ctx_size 字节 + on_init */
 static void* make_session_role(net_buf_pool_t* pool, protocol_role_t role) {
     edge_driver_ctx_t ctx = {0};
@@ -39,6 +56,15 @@ static void* make_session_role(net_buf_pool_t* pool, protocol_role_t role) {
 
 static void* make_session(net_buf_pool_t* pool) {
     return make_session_role(pool, PROTOCOL_ROLE_MASTER);
+}
+
+/* Production session teardown runs on_cleanup before freeing priv; mirror it
+ * here so unacked APCI frames release their net_buf pool references. */
+static void free_session(void* session) {
+    if (!session) return;
+    edge_driver_ctx_t ctx = {.driver = &iec104_driver, .priv = session};
+    if (iec104_driver.on_cleanup) iec104_driver.on_cleanup(&ctx);
+    free(session);
 }
 
 /* 104 是面向连接的：encode 之前链路必须是 CONNECTED，
@@ -98,7 +124,7 @@ static void test_control_setpoint_encodes_act_asdu(void** state) {
     assert_int_equal(b.len, 8);
 
     net_buf_unref(out);
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -127,7 +153,7 @@ static void test_control_rejects_measurement_type(void** state) {
                                   false, 0.0),
         0);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -151,20 +177,25 @@ static void test_control_requires_connected_link(void** state) {
     assert_int_equal(out->b.len, 0);
 
     net_buf_unref(out);
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
 /* 从站收到一个 U 帧，应答放在 out 里。 */
-static void slave_exchange_u(void* session, net_buf_pool_t* pool, uint8_t c1, net_buf_t** out) {
+static void slave_exchange_u_src(void* session, net_buf_pool_t* pool, uint8_t c1,
+                                 const edge_slave_source_ops_t* src, net_buf_t** out) {
     uint8_t frame[6] = {0x68, 0x04, c1, 0x00, 0x00, 0x00};
     size_t consumed = 0;
     *out = net_buf_alloc(pool, 0);
     assert_non_null(*out);
-    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, frame, sizeof(frame), NULL,
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, frame, sizeof(frame), src,
                                                       NULL, *out, &consumed),
                      0);
     assert_int_equal(consumed, sizeof(frame));
+}
+
+static void slave_exchange_u(void* session, net_buf_pool_t* pool, uint8_t c1, net_buf_t** out) {
+    slave_exchange_u_src(session, pool, c1, NULL, out);
 }
 
 /* U 帧应答的线上字节：68 | 04 | 控制域首字节 | 0 0 0 */
@@ -252,7 +283,7 @@ static void test_stopdt_acknowledged_and_pauses_spontaneous(void** state) {
     assert_u_frame(out, 0x83);
     net_buf_unref(out);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -310,7 +341,7 @@ static void test_startdt_act_resumes_spontaneous(void** state) {
     assert_true(f > 1.99f && f < 2.01f);
     net_buf_unref(tx);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -337,6 +368,7 @@ static edge_driver_ctx_t* fake_session_create(void* ctx, const char* protocol,
 }
 
 static void fake_session_destroy(edge_driver_ctx_t* session) {
+    if (session->driver && session->driver->on_cleanup) session->driver->on_cleanup(session);
     free(session->priv);
     free(session);
 }
@@ -504,9 +536,12 @@ static void test_apci_t3_starts_on_connected(void** state) {
     iec104_apci_mgr_storage_t store;
     iec104_apci_mgr_t* mgr = iec104_apci_mgr_create_in(&store);
     assert_non_null(mgr);
+    iec104_vclock_t clock = {.now_ns = 1000000000ULL};
+    edge_clock_port_t port = {.ctx = &clock, .mono_ns = iec104_vclock_ns, .wall_ms = NULL};
+    iec104_apci_set_clock(mgr, port);
     assert_int_equal(iec104_apci_tick(mgr, 0), IEC104_EVENT_NONE); /* 未建链不计时 */
 
-    uint64_t t0 = uv_hrtime() / 1000000;
+    uint64_t t0 = clock.now_ns / 1000000ULL;
     iec104_apci_set_state(mgr, IEC104_STATE_CONNECTED);
     assert_int_equal(iec104_apci_tick(mgr, t0 + 15000), IEC104_EVENT_NONE);
     assert_int_equal(iec104_apci_tick(mgr, t0 + 21000), IEC104_EVENT_SEND_TESTFR);
@@ -514,7 +549,7 @@ static void test_apci_t3_starts_on_connected(void** state) {
     net_buf_t* out = net_buf_alloc(pool, 0);
     assert_non_null(out);
     assert_int_equal(iec104_apci_build_s(mgr, out), 0);
-    uint64_t t1 = uv_hrtime() / 1000000;
+    uint64_t t1 = clock.now_ns / 1000000ULL;
     assert_int_equal(iec104_apci_tick(mgr, t1 + 15000), IEC104_EVENT_NONE);
     assert_int_equal(iec104_apci_tick(mgr, t1 + 21000), IEC104_EVENT_SEND_TESTFR);
 
@@ -530,6 +565,9 @@ static void test_apci_t1_timeout_wins_over_t2_t3(void** state) {
     iec104_apci_mgr_storage_t store;
     iec104_apci_mgr_t* mgr = iec104_apci_mgr_create_in(&store);
     assert_non_null(mgr);
+    iec104_vclock_t clock = {.now_ns = 1000000000ULL};
+    edge_clock_port_t port = {.ctx = &clock, .mono_ns = iec104_vclock_ns, .wall_ms = NULL};
+    iec104_apci_set_clock(mgr, port);
     iec104_apci_set_state(mgr, IEC104_STATE_CONNECTED);
 
     net_buf_t* asdu = net_buf_alloc(pool, 0);
@@ -537,18 +575,18 @@ static void test_apci_t1_timeout_wins_over_t2_t3(void** state) {
     uint8_t* body = net_buf_simple_add(&asdu->b, 6);
     assert_non_null(body);
     assert_int_equal(iec104_apci_wrap_i(mgr, asdu), 0); /* 第一帧 I 帧，t1 起算 */
-    uint64_t t0 = uv_hrtime() / 1000000;
+    uint64_t t0 = clock.now_ns / 1000000ULL;
 
     assert_int_equal(iec104_apci_tick(mgr, t0 + 14000), IEC104_EVENT_NONE);
     assert_int_equal(iec104_apci_tick(mgr, t0 + 16000), IEC104_EVENT_T1_TIMEOUT);
 
+    iec104_apci_release_unacked(mgr);
     net_buf_unref(asdu);
     net_buf_pool_destroy(pool);
 }
 
 /* t1 到期后驱动必须经产品端口断开链路并复位会话；只断开一次，不产生帧。
- * 慢测：t1 基线来自 uv_hrtime，APCI 没有时间注入点，只能真等 15s；
- * 这条验证的是驱动消费路径，APCI 判定本身由上面那条覆盖。 */
+ * 通过注入虚拟单调时钟推进 t1 边界，不依赖真实等待。 */
 static int g_close_calls;
 
 static int mock_close_link(void* ctx) {
@@ -568,9 +606,11 @@ static void test_t1_timeout_closes_link_once(void** state) {
     net_buf_pool_t* pool = net_buf_pool_new(16, 512, 0);
     assert_non_null(pool);
     void* session = make_session_role(pool, PROTOCOL_ROLE_SLAVE);
+    iec104_vclock_t clock = {.now_ns = 1000000000ULL};
+    edge_slave_source_ops_t ops = with_virtual_clock(&k_slave_src_with_close, &clock);
 
     net_buf_t* out = NULL;
-    slave_exchange_u(session, pool, 0x07, &out); /* STARTDT ACT */
+    slave_exchange_u_src(session, pool, 0x07, &ops, &out); /* STARTDT ACT */
     assert_u_frame(out, 0x0B);
     net_buf_unref(out);
 
@@ -582,9 +622,8 @@ static void test_t1_timeout_closes_link_once(void** state) {
     net_buf_t* resp = net_buf_alloc(pool, 0);
     assert_non_null(resp);
     size_t consumed = 0;
-    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, gi, sizeof(gi),
-                                                      &k_slave_src_with_close, NULL, resp,
-                                                      &consumed),
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, gi, sizeof(gi), &ops, NULL,
+                                                      resp, &consumed),
                      0);
     assert_true(resp->b.len > 0);
     net_buf_unref(resp);
@@ -592,30 +631,29 @@ static void test_t1_timeout_closes_link_once(void** state) {
     /* 刚起算：不许断链，也不许把 t1 当成待发帧 */
     g_close_calls = 0;
     net_buf_t* tx = NULL;
-    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &k_slave_src_with_close, NULL,
-                                            pool, &tx),
-                     -1);
+    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx), -1);
     assert_int_equal(g_close_calls, 0);
     assert_null(tx);
 
-    int rc = -1;
-    uint64_t deadline = uv_hrtime() / 1000000 + 25000;
-    while (g_close_calls == 0 && uv_hrtime() / 1000000 < deadline) {
-        tx = NULL;
-        rc = iec104_driver.req_tick(session, NULL, NULL, &k_slave_src_with_close, NULL, pool, &tx);
-        assert_null(tx);
-        if (g_close_calls > 0) break;
-        uv_sleep(200);
-    }
+    /* 14s 未到 t1 阈值：仍不断链 */
+    clock.now_ns = 1000000000ULL + 14000000ULL * 1000ULL;
+    tx = NULL;
+    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx), -1);
+    assert_int_equal(g_close_calls, 0);
+    assert_null(tx);
+
+    /* 越过 15s 阈值：立即断链且不产生帧 */
+    clock.now_ns = 1000000000ULL + 16000000ULL * 1000ULL;
+    tx = NULL;
+    int rc = iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx);
+    assert_null(tx);
     assert_int_equal(g_close_calls, 1);
     assert_int_equal(rc, 0); /* t1 是状态事件，不产生帧 */
 
     /* 状态已复位：后续 tick 不会重复断链，链路也不再可发 */
-    uv_sleep(1200);
+    clock.now_ns += 1200000000ULL;
     tx = NULL;
-    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &k_slave_src_with_close, NULL,
-                                            pool, &tx),
-                     -1);
+    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx), -1);
     assert_null(tx);
     assert_int_equal(g_close_calls, 1);
 
@@ -630,58 +668,57 @@ static void test_t1_timeout_closes_link_once(void** state) {
     assert_int_not_equal(iec104_driver.req_encode(priv, session, enc), 0);
 
     net_buf_unref(enc);
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
 /* 持续自发（每个 tick 都有变化点）时 t1 仍要断链：不能因为自发分支每 tick
- * 都提前 return 就永远不消费 APCI 定时器。慢测：t1 基线来自 uv_hrtime，
- * APCI 没有时间注入点，只能真等 15s。 */
+ * 都提前 return 就永远不消费 APCI 定时器。虚拟时钟每步推进 200ms。 */
 static void test_t1_timeout_fires_during_continuous_spontaneous(void** state) {
     (void)state;
     net_buf_pool_t* pool = net_buf_pool_new(32, 512, 0);
     assert_non_null(pool);
     void* session = make_session_role(pool, PROTOCOL_ROLE_SLAVE);
+    iec104_vclock_t clock = {.now_ns = 1000000000ULL};
+    edge_slave_source_ops_t ops = with_virtual_clock(&k_slave_src_with_close, &clock);
 
     net_buf_t* out = NULL;
-    slave_exchange_u(session, pool, 0x07, &out); /* STARTDT ACT */
+    slave_exchange_u_src(session, pool, 0x07, &ops, &out); /* STARTDT ACT */
     assert_u_frame(out, 0x0B);
     net_buf_unref(out);
 
     g_close_calls = 0;
     g_slave_value = 1.0;
     net_buf_t* tx = NULL;
-    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &k_slave_src_with_close, NULL,
-                                            pool, &tx),
+    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx),
                      -1); /* 首帧只建基线 */
     assert_null(tx);
 
     int spont = 0;
     uint64_t first_ms = 0;
-    uint64_t deadline = uv_hrtime() / 1000000 + 25000;
-    while (uv_hrtime() / 1000000 < deadline && g_close_calls == 0) {
+    uint64_t close_ms = 0;
+    for (int step = 1; step <= 80; step++) {
+        clock.now_ns = 1000000000ULL + (unsigned long long)(step * 200) * 1000000ULL;
         g_slave_value += 1.0; /* 每 tick 都变化：自发分支一直有帧可报 */
         tx = NULL;
-        int rc = iec104_driver.req_tick(session, NULL, NULL, &k_slave_src_with_close, NULL, pool,
-                                        &tx);
+        int rc = iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx);
         if (g_close_calls > 0) {
             assert_int_equal(rc, 0); /* t1 是状态事件，不产生帧 */
             assert_null(tx);
+            close_ms = clock.now_ns / 1000000ULL;
             break;
         }
         if (tx) {
             assert_int_equal(rc, 0);
             assert_spontaneous_frame(tx);
-            if (spont == 0) first_ms = uv_hrtime() / 1000000;
+            if (spont == 0) first_ms = clock.now_ns / 1000000ULL;
             spont++;
             net_buf_unref(tx);
         } else {
             /* 12 帧滑窗满后组不出 I 帧，但定时器仍须继续被消费 */
             assert_int_equal(rc, -1);
         }
-        uv_sleep(200);
     }
-    uint64_t close_ms = uv_hrtime() / 1000000;
 
     assert_int_equal(g_close_calls, 1);
     assert_true(spont >= 12); /* 断链前自发帧确实一直在产出 */
@@ -689,41 +726,42 @@ static void test_t1_timeout_fires_during_continuous_spontaneous(void** state) {
     assert_true(close_ms - first_ms < 22000);
 
     /* 状态已复位：不会重复断链，也不再产生帧 */
+    clock.now_ns += 1200000000ULL;
     g_slave_value += 1.0;
     tx = NULL;
-    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &k_slave_src_with_close, NULL,
-                                            pool, &tx),
-                     -1);
+    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx), -1);
     assert_null(tx);
     assert_int_equal(g_close_calls, 1);
 
-    free(session);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
 /* t3 到点与自发 I 帧落在同一个 tick 时 TESTFR ACT 也不能丢：断言线上
- * 第二个 APDU 是 68 04 43 00 00 00。慢测：t3 基线是真实时钟，空转等 21s。 */
+ * 第二个 APDU 是 68 04 43 00 00 00。虚拟时钟直接推进 21s。 */
 static void test_spontaneous_frame_does_not_swallow_testfr(void** state) {
     (void)state;
     net_buf_pool_t* pool = net_buf_pool_new(16, 512, 0);
     assert_non_null(pool);
     void* session = make_session_role(pool, PROTOCOL_ROLE_SLAVE);
+    iec104_vclock_t clock = {.now_ns = 1000000000ULL};
+    edge_slave_source_ops_t ops = with_virtual_clock(&k_slave_src, &clock);
 
     net_buf_t* out = NULL;
-    slave_exchange_u(session, pool, 0x07, &out); /* STARTDT ACT */
+    slave_exchange_u_src(session, pool, 0x07, &ops, &out); /* STARTDT ACT */
     assert_u_frame(out, 0x0B);
     net_buf_unref(out);
 
-    /* 先建变化基线，再让链路空转超过 t3(20s) */
+    /* 先建变化基线，再让虚拟时钟越过 t3(20s) */
     g_slave_value = 1.0;
     net_buf_t* tx = NULL;
-    assert_int_equal(tick_once(session, pool, &tx), -1);
+    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx), -1);
     assert_null(tx);
-    uv_sleep(21000);
+    clock.now_ns += 21000000000ULL;
 
     g_slave_value = 2.0; /* 变化与 t3 到点同时发生 */
     tx = NULL;
-    assert_int_equal(tick_once(session, pool, &tx), 0);
+    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx), 0);
     assert_spontaneous_frame(tx);
 
     size_t off = (size_t)(tx->b.data[1] + 2); /* 跳过第一个 APDU（I 帧） */
@@ -735,10 +773,76 @@ static void test_spontaneous_frame_does_not_swallow_testfr(void** state) {
 
     /* TESTFR 只发一次：下一 tick 没有变化也不再重复 */
     tx = NULL;
-    assert_int_equal(tick_once(session, pool, &tx), -1);
+    assert_int_equal(iec104_driver.req_tick(session, NULL, NULL, &ops, NULL, pool, &tx), -1);
     assert_null(tx);
 
-    free(session);
+    free_session(session);
+    net_buf_pool_destroy(pool);
+}
+
+/* 前导垃圾里即便含有 0x07 也不能触发 STARTDT_CON：应答只认解析出的 U 帧。 */
+static void test_driver_ignores_garbage_without_u_reply(void** state) {
+    (void)state;
+    net_buf_pool_t* pool = net_buf_pool_new(8, 256, 0);
+    assert_non_null(pool);
+    void* session = make_session_role(pool, PROTOCOL_ROLE_SLAVE);
+    net_buf_t* out = net_buf_alloc(pool, 0);
+    assert_non_null(out);
+
+    static const uint8_t garbage[] = {0xAA, 0xBB, 0x07, 0x00, 0x00, 0x00};
+    size_t consumed = 0;
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, garbage, sizeof(garbage),
+                                                      NULL, NULL, out, &consumed),
+                     0);
+    assert_int_equal(consumed, sizeof(garbage));
+    assert_int_equal(out->b.len, 0);
+
+    net_buf_unref(out);
+    free_session(session);
+    net_buf_pool_destroy(pool);
+}
+
+/* 畸形 APCI：U 帧长度非 4、U 帧 ctrl2 非 0、I 帧 N(R) bit0 为奇数。 */
+static void test_driver_rejects_malformed_apci_frames(void** state) {
+    (void)state;
+    net_buf_pool_t* pool = net_buf_pool_new(8, 256, 0);
+    assert_non_null(pool);
+    void* session = make_session_role(pool, PROTOCOL_ROLE_SLAVE);
+    net_buf_t* out = net_buf_alloc(pool, 0);
+    assert_non_null(out);
+    size_t consumed = 0;
+
+    /* U 帧 total_len=5（非 4）：旧实现会把它当成 STARTDT ACT 并回 CON。 */
+    static const uint8_t u_len5[] = {0x68, 0x05, 0x07, 0x00, 0x00, 0x00, 0x00};
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, u_len5, sizeof(u_len5),
+                                                      NULL, NULL, out, &consumed),
+                     0);
+    assert_int_equal(consumed, sizeof(u_len5));
+    assert_int_equal(out->b.len, 0);
+
+    /* U 帧 total_len=4 但 ctrl2 非 0：旧实现只看 in[2] 就回 CON。 */
+    static const uint8_t u_bad_ctrl2[] = {0x68, 0x04, 0x07, 0x00, 0x01, 0x00};
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, u_bad_ctrl2,
+                                                      sizeof(u_bad_ctrl2), NULL, NULL, out,
+                                                      &consumed),
+                     0);
+    assert_int_equal(consumed, sizeof(u_bad_ctrl2));
+    assert_int_equal(out->b.len, 0);
+
+    /* I 帧 C_SC_NA_1 的 N(R) 控制字 bit0 为 1：旧实现右移吞掉并回 COT=47。 */
+    static const uint8_t odd_nr_i[] = {
+        0x68, 0x0E, 0x02, 0x00, 0x01, 0x00, 0x2D, 0x01,
+        0x06, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x01,
+    };
+    assert_int_equal(iec104_driver.req_slave_exchange(NULL, session, odd_nr_i,
+                                                      sizeof(odd_nr_i), NULL, NULL, out,
+                                                      &consumed),
+                     0);
+    assert_int_equal(consumed, sizeof(odd_nr_i));
+    assert_int_equal(out->b.len, 0);
+
+    net_buf_unref(out);
+    free_session(session);
     net_buf_pool_destroy(pool);
 }
 
@@ -758,6 +862,8 @@ int main(void) {
         cmocka_unit_test(test_t1_timeout_closes_link_once),
         cmocka_unit_test(test_t1_timeout_fires_during_continuous_spontaneous),
         cmocka_unit_test(test_spontaneous_frame_does_not_swallow_testfr),
+        cmocka_unit_test(test_driver_ignores_garbage_without_u_reply),
+        cmocka_unit_test(test_driver_rejects_malformed_apci_frames),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

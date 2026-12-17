@@ -92,11 +92,24 @@ const char *service_get_contract_path(service_t *svc);
 void *service_get_control_port(service_t *svc);
 void service_set_control_port(service_t *svc, void *port);
 
+/** @brief Consumer-owned high-level IO API used by the REST raw path. */
+struct edge_api_s;
+void service_set_edge_api(service_t *svc, struct edge_api_s *api);
+struct edge_api_s *service_get_edge_api(service_t *svc);
+
 int service_post_cmd(service_t *svc, cmd_msg_t *cmd);
 /**
  * @brief [S9] 添加 IPC 桥接，将内部总线转发至外部 UDS 地址
  */
 void service_add_ipc_bridge(service_t *svc, const char *uds_path);
+
+/**
+ * @brief 排空 DataHub 环中尚未转发的事件，返回排空条数。
+ *
+ * 只推进本实例的转发游标（svc->ipc_forward_seq）：两个 service_t 各自
+ * 拥有独立游标，A 的排空不会跳过 B 的消息。供 IPC 桥接与诊断使用。
+ */
+size_t service_forward_drain(service_t *svc);
 
 /**
  * @brief [S11] 触发总线扫描发现设备

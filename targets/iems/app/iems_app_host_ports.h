@@ -13,6 +13,7 @@
 
 #include "app_grant_cache.h"
 #include "app_host_product_ports.h"
+#include "app_point_history_sqlite.h"
 #include "contract_data_types.h"
 #include "datahub.h"
 #include "edge_app_host.h"
@@ -33,6 +34,8 @@ typedef struct {
     uint32_t app_base;
     /** Borrowed when set; otherwise init_in creates one and refresh loads it. */
     app_grant_cache_t *grants;
+    /** Borrowed latest+history sink; NULL leaves app point history off. */
+    app_point_history_port_t *point_history;
     app_host_tag_t tag_array[APP_HOST_MAX_TAGS];
     size_t tag_count;
     app_host_product_ports_t product;

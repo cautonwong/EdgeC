@@ -1,0 +1,10 @@
+# IEC104 control point template -> north map.
+# Columns are fixed; one row per point. Delete the leading '#' to use a row.
+# kind: point/meas/ctrl/regu (aliases RemotePoint/RemoteMeas/RemoteCtrl/RemoteRegu).
+# type: bool/int/float. change_report: 0 or 1. coefficient: > 0.
+# Control IOA ranges: RemoteCtrl 24577..25088, RemoteRegu 25089..65535.
+# IOA 0 is rejected; duplicate (ca, ioa) and duplicate names are rejected.
+ca,name,ioa,kind,type,change_report,coefficient
+# 1,EMS.PCS1.OnOff,24577,ctrl,bool,1,1.0
+# 1,EMS.PCS1.PowerSet,25089,regu,float,1,1.0
+# 2,EMS.PCS2.OnOff,24577,ctrl,bool,1,1.0

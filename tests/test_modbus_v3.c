@@ -339,45 +339,47 @@ static void test_modbus_tcp_read_split_and_coalesced(void** state) {
 }
 
 /* 事务号 uint16_t 回绕：0xFFFF 的下一笔是 0。TID 0 的应答必须结算，
- * 其余（包括 0xFFFF）都是迟到帧。 */
+ * 其余（包括 0xFFFF）都是迟到帧。TID 来自会话，req_priv 每请求清零。 */
 static void test_modbus_tcp_tid_wrap(void** state) {
     (void)state;
     net_buf_pool_t pool;
     assert_int_equal(net_buf_pool_init(&pool, 4, 256, 0, NULL, NULL), 0);
 
     alignas(max_align_t) uint8_t priv[256];
-    memset(priv, 0, sizeof(priv));
+    uint16_t session = 0; /* 与驱动 modbus_tcp_session_t 的 next_tid 同布局 */
 
     uint16_t tid = 0;
     for (int i = 0; i < 0x10000; i++) {
+        memset(priv, 0, sizeof(priv));
         assert_int_equal(modbus_tcp_driver.req_prepare(priv, 1, MODBUS_NATIVE(5, 1), NULL, 0, NULL,
                                                        0, false, 0.0),
                          0);
         net_buf_t* out = net_buf_alloc(&pool, 0);
         assert_non_null(out);
-        assert_int_equal(modbus_tcp_driver.req_encode(priv, NULL, out), 0);
+        assert_int_equal(modbus_tcp_driver.req_encode(priv, &session, out), 0);
         tid = (uint16_t)((out->b.data[0] << 8) | out->b.data[1]);
         net_buf_unref(out);
         if (tid == 0xFFFF) break;
     }
     assert_int_equal(tid, 0xFFFF);
 
+    memset(priv, 0, sizeof(priv));
     assert_int_equal(modbus_tcp_driver.req_prepare(priv, 1, MODBUS_NATIVE(5, 1), NULL, 0, NULL, 0,
                                                    false, 0.0),
                      0);
     net_buf_t* out = net_buf_alloc(&pool, 0);
-    assert_int_equal(modbus_tcp_driver.req_encode(priv, NULL, out), 0);
+    assert_int_equal(modbus_tcp_driver.req_encode(priv, &session, out), 0);
     assert_int_equal(out->b.data[0], 0);
     assert_int_equal(out->b.data[1], 0);
 
     size_t consumed = 0;
     double value = 0.0;
     uint8_t resp_ff[] = {0xFF, 0xFF, 0, 0, 0, 5, 1, 3, 2, 0x12, 0x34};
-    assert_int_equal(modbus_tcp_driver.req_decode(priv, NULL, resp_ff, sizeof(resp_ff), &consumed,
-                                                  &value),
+    assert_int_equal(modbus_tcp_driver.req_decode(priv, &session, resp_ff, sizeof(resp_ff),
+                                                  &consumed, &value),
                      EDGE_ERR_INCOMPLETE);
     uint8_t resp_0[] = {0x00, 0x00, 0, 0, 0, 5, 1, 3, 2, 0x12, 0x34};
-    assert_int_equal(modbus_tcp_driver.req_decode(priv, NULL, resp_0, sizeof(resp_0), &consumed,
+    assert_int_equal(modbus_tcp_driver.req_decode(priv, &session, resp_0, sizeof(resp_0), &consumed,
                                                   &value),
                      0);
     assert_true(value == 0x1234);
@@ -485,28 +487,86 @@ static void test_modbus_slave_id_width(void** state) {
     assert_int_equal(modbus_rtu_driver.req_prepare(priv, 247, MODBUS_NATIVE(5, 1), NULL, 0, NULL,
                                                    0, false, 0.0),
                      0);
+    memset(priv, 0, sizeof(priv));
     assert_int_equal(modbus_rtu_driver.req_prepare(priv, 248, MODBUS_NATIVE(5, 1), NULL, 0, NULL,
                                                    0, false, 0.0),
                      -1);
+    memset(priv, 0, sizeof(priv));
     assert_int_equal(modbus_rtu_driver.req_prepare(priv, 256, MODBUS_NATIVE(5, 1), NULL, 0, NULL,
                                                    0, false, 0.0),
                      -1);
+    memset(priv, 0, sizeof(priv));
     assert_int_equal(modbus_rtu_hicrc_driver.req_prepare(priv, 247, MODBUS_NATIVE(5, 1), NULL, 0,
                                                          NULL, 0, false, 0.0),
                      0);
+    memset(priv, 0, sizeof(priv));
     assert_int_equal(modbus_rtu_hicrc_driver.req_prepare(priv, 248, MODBUS_NATIVE(5, 1), NULL, 0,
                                                          NULL, 0, false, 0.0),
                      -1);
+    memset(priv, 0, sizeof(priv));
     assert_int_equal(modbus_tcp_driver.req_prepare(priv, 255, MODBUS_NATIVE(5, 1), NULL, 0, NULL,
                                                    0, false, 0.0),
                      0);
+    memset(priv, 0, sizeof(priv));
     assert_int_equal(modbus_tcp_driver.req_prepare(priv, 256, MODBUS_NATIVE(5, 1), NULL, 0, NULL,
                                                    0, false, 0.0),
                      -1);
 }
 
+/* TID 来自跨请求存活的会话（req_priv 每请求清零）：同一会话 1 -> 2，
+ * 另一会话从 1 开始；请求 #2 期待 tid=2 时，tid=1 的迟到应答必须拒绝。 */
+static void test_modbus_tcp_tid_is_per_session(void** state) {
+    (void)state;
+    net_buf_pool_t pool;
+    assert_int_equal(net_buf_pool_init(&pool, 4, 256, 0, NULL, NULL), 0);
+
+    alignas(max_align_t) uint8_t priv[256];
+    uint16_t session_a = 0; /* 与驱动 modbus_tcp_session_t 的 next_tid 同布局 */
+    uint16_t session_b = 0;
+
+    for (uint16_t want = 1; want <= 2; want++) {
+        memset(priv, 0, sizeof(priv)); /* 请求层每次都清零 req_priv */
+        assert_int_equal(modbus_tcp_driver.req_prepare(priv, 1, MODBUS_NATIVE(5, 1), NULL, 0, NULL,
+                                                       0, false, 0.0),
+                         0);
+        net_buf_t* out = net_buf_alloc(&pool, 0);
+        assert_non_null(out);
+        assert_int_equal(modbus_tcp_driver.req_encode(priv, &session_a, out), 0);
+        assert_int_equal((out->b.data[0] << 8) | out->b.data[1], want);
+        net_buf_unref(out);
+    }
+
+    /* 当前 priv 是请求 #2（期待 tid=2）：tid=1 是上一笔的迟到应答，必须跳过 */
+    size_t consumed = 0;
+    double value = 0.0;
+    uint8_t stale[] = {0x00, 0x01, 0, 0, 0, 5, 1, 3, 2, 0x12, 0x34};
+    assert_int_equal(modbus_tcp_driver.req_decode(priv, &session_a, stale, sizeof(stale), &consumed,
+                                                  &value),
+                     EDGE_ERR_INCOMPLETE);
+    assert_int_equal(consumed, sizeof(stale));
+    uint8_t match[] = {0x00, 0x02, 0, 0, 0, 5, 1, 3, 2, 0x12, 0x34};
+    assert_int_equal(modbus_tcp_driver.req_decode(priv, &session_a, match, sizeof(match), &consumed,
+                                                  &value),
+                     0);
+    assert_true(value == 0x1234);
+
+    /* 另一会话的 TID 不受 A 影响，从 1 开始 */
+    memset(priv, 0, sizeof(priv));
+    assert_int_equal(modbus_tcp_driver.req_prepare(priv, 1, MODBUS_NATIVE(5, 1), NULL, 0, NULL, 0,
+                                                   false, 0.0),
+                     0);
+    net_buf_t* out = net_buf_alloc(&pool, 0);
+    assert_non_null(out);
+    assert_int_equal(modbus_tcp_driver.req_encode(priv, &session_b, out), 0);
+    assert_int_equal((out->b.data[0] << 8) | out->b.data[1], 1);
+    net_buf_unref(out);
+
+    net_buf_pool_destroy(&pool);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_modbus_tcp_tid_is_per_session),
         cmocka_unit_test(test_modbus_v3_master_cycle),
         cmocka_unit_test(test_modbus_rtu_write_encodes_fc06),
         cmocka_unit_test(test_modbus_rtu_read_encodes_fc03),

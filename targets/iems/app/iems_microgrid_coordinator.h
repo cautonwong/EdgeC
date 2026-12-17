@@ -82,6 +82,7 @@ typedef struct {
     // 输出调度指令
     double target_pcs_power_kw;  // 建议下发 PCS 功率 (正放负充, kW)
     double target_pcs_q_kvar;    // 建议下发 PCS 无功 (kvar), 仅 Q 位存在时写入
+    bool has_pcs_q;              // 本拍 group 给出了 Q 位; false 时 target_pcs_q_kvar 不是决策
     double target_pv_limit_kw;   // 建议下发光伏出力限额 (kW)
     double target_ev_limit_kw;   // 建议下发 EV 容量限额 (kW), 仅 EV 位存在时有效
     bool has_ev_limit;           // target_ev_limit_kw 是否为本拍 EV 位给出的值

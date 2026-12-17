@@ -12,6 +12,7 @@
 
 #include "datahub.h"
 #include "datahub_priv.h"
+#include "edge_metrics.h"
 
 typedef struct {
     uv_loop_t loop;
@@ -134,10 +135,9 @@ static void test_destroy_after_vtable_init(void **state) {
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
     datahub_ops_t ops = {.init = _stub_backend_init, .destroy = _stub_backend_destroy};
-    assert_int_equal(datahub_register_backend(DATAHUB_BACKEND_DDS, &ops), 0);
 
     datahub_t hub;
-    datahub_config_t config = {.backend_type = DATAHUB_BACKEND_DDS};
+    datahub_config_t config = {.backend_type = DATAHUB_BACKEND_DDS, .backend_ops = &ops};
     assert_int_equal(datahub_init_with_config(&hub, &loop, &config, NULL, 0, NULL), 0);
     assert_false(hub.legacy_async_inited);
     datahub_destroy(&hub);
@@ -146,10 +146,54 @@ static void test_destroy_after_vtable_init(void **state) {
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
+/* The ring slot type has no pointer member: BATCH and REF fail the bulk-only
+ * entry before any write, instead of being silently coerced or dropped. */
+static void test_publish_rejects_non_bulk_payloads(void** state) {
+    test_ctx_t* ctx = (test_ctx_t*)*state;
+    pipe_msg_t msg = {0};
+    uint64_t before = datahub_get_ring_total_writes(&ctx->hub);
+
+    msg.type = PIPEMSG_TYPE_BATCH;
+    msg.tag_id = 1;
+    assert_int_equal(datahub_publish(&ctx->hub, &msg), -1);
+    msg.type = PIPEMSG_TYPE_REF;
+    assert_int_equal(datahub_publish(&ctx->hub, &msg), -1);
+    assert_int_equal(datahub_get_ring_total_writes(&ctx->hub), before);
+
+    msg.type = PIPEMSG_TYPE_SCALAR;
+    msg.payload.val.f = 1.0;
+    assert_int_equal(datahub_publish(&ctx->hub, &msg), 0);
+    assert_int_equal(datahub_get_ring_total_writes(&ctx->hub), before + 1);
+}
+
+/* The metric registry is part of the DataHub aggregate: hubs never share it. */
+static void test_metrics_registry_is_per_hub(void **state) {
+    (void)state;
+    datahub_t hub_a;
+    datahub_t hub_b;
+    shm_unlink("/test_hub_metrics_a");
+    shm_unlink("/test_hub_metrics_b");
+    assert_int_equal(datahub_init(&hub_a, NULL, "/test_hub_metrics_a", 16, NULL, 0, NULL), 0);
+    assert_int_equal(datahub_init(&hub_b, NULL, "/test_hub_metrics_b", 16, NULL, 0, NULL), 0);
+
+    assert_int_equal(edge_metrics_count(&hub_a), 3);
+    assert_int_equal(edge_metrics_count(&hub_b), 3);
+    assert_int_equal(edge_metrics_register(&hub_a, 12010, "test.metric", "isolation"), 0);
+    assert_int_equal(edge_metrics_count(&hub_a), 4);
+    assert_int_equal(edge_metrics_count(&hub_b), 3);
+
+    datahub_destroy(&hub_a);
+    datahub_destroy(&hub_b);
+    shm_unlink("/test_hub_metrics_a");
+    shm_unlink("/test_hub_metrics_b");
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_datahub_notify, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_publish_rejects_non_bulk_payloads, setup, teardown),
         cmocka_unit_test(test_destroy_after_vtable_init),
+        cmocka_unit_test(test_metrics_registry_is_per_hub),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

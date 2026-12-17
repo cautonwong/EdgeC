@@ -8,6 +8,7 @@
 typedef struct uv_loop_s uv_loop_t;
 
 #include "edge_common.h"
+#include "edge_clock_port.h"
 #include "edge_request.h"
 #include "arbiter_types.h"
 
@@ -43,6 +44,11 @@ void arbiter_set_exclusive(arbiter_t *arb, int bus_id, bool exclusive);
 void arbiter_set_bus_queue_limit(arbiter_t *arb, int bus_id, uint32_t max_queue);
 
 /**
+ * @brief 注入单调时钟（clock.mono_ns == NULL 时回退 uv_hrtime()）
+ */
+void arbiter_set_clock(arbiter_t *arb, edge_clock_port_t clock);
+
+/**
  * @brief 设置某条总线的帧间最小静默间隔（微秒），0 = 不限制。
  *
  * 半双工串口（DL/T 645、Modbus RTU）要求相邻两帧之间保持线路静默，否则从站
@@ -72,6 +78,13 @@ typedef struct {
  *       整份覆盖会把它装的 execute/ctx 一起抹掉。
  */
 void arbiter_set_executor(arbiter_t *arb, arb_executor_ops_t ops);
+
+/**
+ * @brief 卸载执行器钩子（组合根销毁路径用）
+ * @note expected_ctx == NULL 时无条件清除；否则仅当当前 executor.ctx 等于
+ *       expected_ctx 时清除，避免误清后来重新安装的其他执行器。
+ */
+void arbiter_clear_executor(arbiter_t *arb, void *expected_ctx);
 
 /**
  * @brief 这个 cmd 现在还是该总线的 owner 吗(只比较指针,不解引用)

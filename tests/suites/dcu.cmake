@@ -15,6 +15,10 @@ add_edge_test(test_dcu_router test_dcu_router.c)
 
 add_edge_test(test_dcu_north_source test_dcu_north_source.c)
 
+add_edge_test(test_dcu_app_platform test_dcu_app_platform.c)
+target_link_libraries(test_dcu_app_platform PRIVATE crypto_backend_test_support)
+target_include_directories(test_dcu_app_platform PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
+
 add_edge_test(test_dcu_advanced_modules test_dcu_advanced_modules.c)
 
 add_edge_test(test_dcu_698_outage_bridge test_dcu_698_outage_bridge.c)
@@ -55,7 +59,8 @@ target_link_libraries(test_dcu_node_pipeline PRIVATE dcu_app_lib edge_bootstrap)
 add_edge_test(test_dcu_control_path test_dcu_control_path.c)
 target_include_directories(test_dcu_control_path PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
 target_link_libraries(test_dcu_control_path PRIVATE dcu_app_lib edge_bootstrap)
-target_link_options(test_dcu_control_path PRIVATE -Wl,--wrap=edge_api_raw_io)
+target_link_options(test_dcu_control_path PRIVATE -Wl,--wrap=edge_api_raw_io
+                                                    -Wl,--wrap=edge_api_raw_io_ex)
 
 
 add_edge_test(test_dcu_runtime_health test_dcu_runtime_health.c)
@@ -338,3 +343,5 @@ target_link_libraries(test_dcu_snf_wiring PRIVATE dcu_app_lib edge_sqlite_adapte
 add_edge_test(test_dcu_698_relay_control test_dcu_698_relay_control.c)
 target_include_directories(test_dcu_698_relay_control PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app")
 target_link_libraries(test_dcu_698_relay_control PRIVATE -Wl,--start-group dcu_app_lib edge_domain_dcu_grid edge_io_drivers m edge_linux_platform -Wl,--end-group)
+target_compile_definitions(test_web_dcu_power_quality PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_definitions(test_web_event_stream PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

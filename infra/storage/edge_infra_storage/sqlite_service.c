@@ -15,8 +15,8 @@
 
 #include "edge_log.h"
 
-// 数据库架构版本 (V20: D-60 单事务注册表 + 固定 grant 模式)
-#define EDGE_DB_SCHEMA_VERSION 21
+// 数据库架构版本 (V22: restore app_grant generation triggers after v20 rebuild)
+#define EDGE_DB_SCHEMA_VERSION 22
 
 typedef struct {
     PipeMsg *buffer;
@@ -436,6 +436,17 @@ static const db_migration_t k_migrations[] = {
      "updated_at INTEGER NOT NULL, PRIMARY KEY(app_id, key));"},
     {21, "app_execution_profile",
      "ALTER TABLE app_registry ADD COLUMN execution_profile TEXT NOT NULL DEFAULT 'wasm';"},
+    /* v20 rebuild dropped app_grant and its v11 triggers; restore generation bumps. */
+    {22, "app_grant_registry_triggers",
+     "CREATE TRIGGER IF NOT EXISTS app_grant_gen_insert AFTER INSERT ON app_grant BEGIN "
+     "UPDATE registry_meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+     "WHERE key = 'generation'; END;"
+     "CREATE TRIGGER IF NOT EXISTS app_grant_gen_update AFTER UPDATE ON app_grant BEGIN "
+     "UPDATE registry_meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+     "WHERE key = 'generation'; END;"
+     "CREATE TRIGGER IF NOT EXISTS app_grant_gen_delete AFTER DELETE ON app_grant BEGIN "
+     "UPDATE registry_meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) "
+     "WHERE key = 'generation'; END;"},
 };
 
 int sqlite_service_schema_version(void) {
@@ -1284,6 +1295,9 @@ int sqlite_svc_exec(sqlite_svc_t *svc, const char *sql, sqlite_exec_cb cb, void 
 }
 void *sqlite_svc_get_db_handle(sqlite_svc_t *svc) {
     return svc ? svc->db : NULL;
+}
+const char *sqlite_svc_db_path(const sqlite_svc_t *svc) {
+    return svc ? svc->config.db_path : NULL;
 }
 void sqlite_svc_set_crash_before_commit(sqlite_svc_t *svc, bool enabled) {
     if (svc) svc->crash_before_commit = enabled;

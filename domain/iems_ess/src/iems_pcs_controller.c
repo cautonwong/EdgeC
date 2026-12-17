@@ -76,6 +76,14 @@ int iems_pcs_exec_pq_control(iems_pcs_controller_t* pcs, double target_p_kw, dou
     return 0;
 }
 
+int iems_pcs_set_reactive_kvar(iems_pcs_controller_t* pcs, double target_q_kvar) {
+    if (!pcs || !isfinite(target_q_kvar)) return -1;
+    if (target_q_kvar > pcs->max_reactive_kvar) target_q_kvar = pcs->max_reactive_kvar;
+    if (target_q_kvar < -pcs->max_reactive_kvar) target_q_kvar = -pcs->max_reactive_kvar;
+    pcs->current_reactive_kvar = target_q_kvar;
+    return 0;
+}
+
 int iems_pcs_exec_vsg_cycle(iems_pcs_controller_t* pcs, double v_meas, double f_meas, double df_dt,
                             double p_setpoint, double q_setpoint) {
     if (!pcs || pcs->mode != PCS_MODE_VSG) return -1;

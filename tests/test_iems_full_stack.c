@@ -27,6 +27,10 @@
 #include "datahub_priv.h"
 #include "latest_value_fixture.h"
 
+static bus_orchestrator_storage_t g_orch_storage;
+
+static stream_engine_storage_t g_se_storage;
+
 typedef struct {
     uv_loop_t loop;
     datahub_t hub;
@@ -109,14 +113,14 @@ static int setup(void** state) {
     datahub_init(&ctx->hub, &ctx->loop, "iems_test", 128, g_tag_metadata, (uint32_t)g_tag_metadata_len, NULL);
     assert_int_equal(latest_value_fixture_init(&ctx->lv, 131072, 4096, _full_stack_map, NULL), 0);
 
-    ctx->orch = bus_orchestrator_create_hub_default(&ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 2, 64, 1024);
+    ctx->orch = bus_orchestrator_create_hub_default(&g_orch_storage, &ctx->hub, ctx->arb, driver_manager_session_port_ptr(ctx->drv_mgr), 2, 64, 1024);
 
     extern pipeline_stage_t* stage_mpc_dispatch_create_v2(const edge_stage_def_t* def,
                                                           pipeline_loader_ctx_t* ctx);
     static const edge_stage_factory_entry_t test_stages[] = {
         {"mpc_dispatch", stage_mpc_dispatch_create_v2}, {NULL, NULL}};
     printf("[DEBUG] Setup: Creating StreamEngine...\n");
-    ctx->engine = stream_engine_create_datahub_ex(&ctx->hub, &ctx->lv.port, &ctx->loop, NULL,
+    ctx->engine = stream_engine_create_datahub_ex(&g_se_storage, &ctx->hub, &ctx->lv.port, &ctx->loop, NULL,
                                                  test_stages);
     if (!ctx->engine) {
         printf("[ERROR] Failed to create StreamEngine\n");
@@ -152,6 +156,7 @@ static int teardown(void** state) {
 
     printf("[DEBUG] Teardown: Destroying datahub...\n");
     datahub_destroy(&ctx->hub);
+    latest_value_fixture_destroy(&ctx->lv);
 
     if (ctx->arb) arbiter_destroy(ctx->arb);
 

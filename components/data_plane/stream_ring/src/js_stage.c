@@ -121,10 +121,11 @@ static void js_stage_cleanup(void *ptr) {
     JS_FreeValue(js_ctx, *ctx->persistent_state);
 }
 
-pipeline_stage_t *stage_js_rule_create(js_engine_t *engine, const char *script_path,
-                                       bool is_async) {
+pipeline_stage_t *stage_js_rule_create(stream_engine_t *stream_engine, js_engine_t *engine,
+                                       const char *script_path, bool is_async) {
     if (!engine) return NULL;
-    pipeline_stage_t *s = stream_stage_alloc_node();
+    pipeline_stage_t *s = stream_stage_alloc_node(stream_engine);
+    if (!s) return NULL;
     strncpy(s->name, "js_rule", 31);
     s->process = js_stage_proc;
 
@@ -151,5 +152,6 @@ pipeline_stage_t *stage_js_rule_create(js_engine_t *engine, const char *script_p
 
 /* File-local prototypes. */
 pipeline_stage_t *stage_js_rule_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx);
-pipeline_stage_t *stage_js_rule_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {    return stage_js_rule_create(ctx->js_engine, def->params.s1, false);
+pipeline_stage_t *stage_js_rule_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *ctx) {
+    return stage_js_rule_create(ctx ? ctx->engine : NULL, ctx->js_engine, def->params.s1, false);
 }

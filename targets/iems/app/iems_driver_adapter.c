@@ -122,7 +122,7 @@ static void _modbus_view_init(void) {
     for (size_t i = 0; i < IEMS_MODBUS_POINT_COUNT; i++) {
         const edge_point_map_entry_t *entry = &k_iems_modbus_entries[i];
         uint32_t slot = 0;
-        uint16_t dense = 0;
+        uint16_t dense = IEMS_POINT_DENSE_NONE;
         /* proto_key = (unit_id << 24) | (fc << 16) | addr (hx schema spec §3.3). */
         uint8_t fc = (uint8_t)((entry->proto_key >> 16) & 0xFFu);
         if (iems_point_slot((uint32_t)entry->handle, &slot) == 0) dense = (uint16_t)slot;
@@ -279,8 +279,51 @@ const void *iems_lookup_can_by_tag(uint32_t tag_id) {
 /* [ADR-002] 产品的点位标识 → 驱动认识的原生标识。
  * 645 的 DI 已由 dcu_driver_adapter_oad_to_proto 换好；CAN 的 CAN ID 在这里换。
  * 翻译必须在产品侧完成——驱动拿不到点位表，也不该拿到。 */
+
+#define IEMS_RUNTIME_TAG_MAX 256
+static iems_runtime_tag_t s_runtime_tags[IEMS_RUNTIME_TAG_MAX];
+static size_t s_runtime_tag_count;
+
+int iems_driver_adapter_register_runtime_tag(const iems_runtime_tag_t *tag) {
+    if (!tag || tag->tag_id == 0 || tag->quantity == 0 || tag->quantity > 32 ||
+        (tag->fc != 3 && tag->fc != 4)) {
+        return -1;
+    }
+    for (size_t i = 0; i < s_runtime_tag_count; i++) {
+        if (s_runtime_tags[i].tag_id == tag->tag_id) {
+            s_runtime_tags[i] = *tag;
+            s_runtime_tags[i].read_desc = (modbus_read_desc_t){
+                .fc = tag->fc,
+                .signed_value = tag->is_signed,
+                .value_type = tag->is_float ? MODBUS_READ_VALUE_F32 : MODBUS_READ_VALUE_DEFAULT};
+            return 0;
+        }
+    }
+    if (s_runtime_tag_count >= IEMS_RUNTIME_TAG_MAX) return -1;
+    s_runtime_tags[s_runtime_tag_count] = *tag;
+    s_runtime_tags[s_runtime_tag_count].read_desc = (modbus_read_desc_t){
+        .fc = tag->fc,
+        .signed_value = tag->is_signed,
+        .value_type = tag->is_float ? MODBUS_READ_VALUE_F32 : MODBUS_READ_VALUE_DEFAULT};
+    s_runtime_tag_count++;
+    return 0;
+}
+
+const iems_runtime_tag_t *iems_driver_adapter_runtime_tag(uint32_t tag_id) {
+    for (size_t i = 0; i < s_runtime_tag_count; i++) {
+        if (s_runtime_tags[i].tag_id == tag_id) return &s_runtime_tags[i];
+    }
+    return NULL;
+}
+
+void iems_driver_adapter_clear_runtime_tags(void) {
+    s_runtime_tag_count = 0;
+}
+
 uint32_t iems_driver_adapter_native_id(const char *proto, uint32_t tag_id) {
     if (!proto) return tag_id;
+    const iems_runtime_tag_t *runtime = iems_driver_adapter_runtime_tag(tag_id);
+    if (runtime) return MODBUS_NATIVE(runtime->address, runtime->quantity);
     if (strcasecmp(proto, "CAN") == 0) {
         const modbus_map_t *m = (const modbus_map_t *)iems_lookup_can_by_tag(tag_id);
         if (m) return (uint32_t)m->key;
@@ -314,6 +357,8 @@ uint32_t iems_driver_adapter_native_id(const char *proto, uint32_t tag_id) {
  * legacy 驱动仍在驱动内部标定，这里返回 1.0，避免双重相乘。 */
 double iems_driver_adapter_tag_scale(const char *proto, uint32_t tag_id) {
     if (!proto) return 1.0;
+    const iems_runtime_tag_t *runtime = iems_driver_adapter_runtime_tag(tag_id);
+    if (runtime) return runtime->scale > 0.0 ? runtime->scale : 1.0;
     if (strcasecmp(proto, "CAN") == 0) {
         const modbus_map_t *m = (const modbus_map_t *)iems_lookup_can_by_tag(tag_id);
         if (m && m->scaler > 0.0) return m->scaler;   /* CAN：工程值 = raw × scaler */
@@ -347,6 +392,8 @@ static const modbus_read_desc_t s_read_desc_fc4_signed = {.fc = MODBUS_FC_READ_I
                                                           .signed_value = true};
 
 const modbus_read_desc_t *iems_driver_adapter_modbus_read_desc(uint32_t tag_id) {
+    const iems_runtime_tag_t *runtime = iems_driver_adapter_runtime_tag(tag_id);
+    if (runtime) return &runtime->read_desc;
     const modbus_map_t *m = (const modbus_map_t *)iems_lookup_modbus_by_tag(tag_id);
     if (!m) return NULL;
     if (m->read_fc == MODBUS_FC_READ_INPUT_REGS) {
@@ -446,6 +493,11 @@ int iems_tag_map_fn(uint32_t tag_id, uint32_t device_id) {
     uint32_t dense = 0;
     if (iems_point_slot(tag_id, &dense) == 0) {
         return (int)(device_id * IEMS_POINT_DENSE_PER_DEVICE + dense);
+    }
+    /* Wire-only DIDO: one tag-keyed product handle shared by the device
+     * sample and the device-0 tag view the north slave reads. */
+    if (tag_id >= IEMS_TAG_DIDO_REG0 && tag_id <= IEMS_TAG_DIDO_REG9) {
+        return (int)(IEMS_DIDO_HANDLE_BASE + (tag_id - IEMS_TAG_DIDO_REG0));
     }
     if (tag_id >= IEMS_TAG_EMS_POWER && tag_id <= IEMS_TAG_EMS_SSD_HIGH) {
         return (int)(IEMS_SYSTEM_HANDLE_BASE + (tag_id - IEMS_TAG_EMS_POWER));
@@ -584,6 +636,16 @@ static const edge_tag_meta_t s_iems_tag_metadata[] = {
     { .id = 8003, .name = "SOLAR_VOLTS",       .type = "FLOAT",  .unit = "V",   .category = "SOLAR",    .min = 0,    .max = 1000,    .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 8004, .name = "SOLAR_RELAY",       .type = "INT32",  .unit = "",    .category = "SOLAR",    .min = 0,    .max = 1,       .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 8005, .name = "PCS_CONTROL",       .type = "FLOAT",  .unit = "kW",  .category = "PCS",      .min = -500, .max = 500,     .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7001, .name = "DIDO_REG0",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7002, .name = "DIDO_REG1",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7003, .name = "DIDO_REG2",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7004, .name = "DIDO_REG3",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7005, .name = "DIDO_REG4",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7006, .name = "DIDO_REG5",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7007, .name = "DIDO_REG6",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7008, .name = "DIDO_REG7",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7009, .name = "DIDO_REG8",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
+    { .id = 7010, .name = "DIDO_REG9",         .type = "INT32",  .unit = "",    .category = "DIDO",     .min = 0,    .max = 65535,   .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 9001, .name = "EMS_POWER",         .type = "INT32",  .unit = "",    .category = "HEALTH",   .min = 0,    .max = 1,       .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 9002, .name = "EMS_CPU_HIGH",      .type = "INT32",  .unit = "",    .category = "HEALTH",   .min = 0,    .max = 1,       .persist = false, .upload = true,  .poll_interval_ms = 1000 },
     { .id = 9003, .name = "EMS_MEM_HIGH",      .type = "INT32",  .unit = "",    .category = "HEALTH",   .min = 0,    .max = 1,       .persist = false, .upload = true,  .poll_interval_ms = 1000 },

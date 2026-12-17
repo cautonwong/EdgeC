@@ -30,6 +30,7 @@
 #include "iems_config_loader_priv.h"
 #include "iems_driver_adapter.h"
 #include "iems_point_model.h"
+#include "iems_template_catalog.h"
 
 #define IEMS_CONFIG_VERSION "1.0.0"
 #define IEMS_CONFIG_MAX_FILE_BYTES (1024u * 1024u)
@@ -1204,8 +1205,11 @@ int iems_config_catalog_static(void *ctx, uint16_t device_id, const char *protoc
         int known = _protocol_has_point(protocol, meta[i].id);
         if (known < 0) return -1;
         if (!known) continue;
-        uint32_t dense = 0;
-        if (iems_point_slot(meta[i].id, &dense) != 0) return -1;
+        uint32_t dense = IEMS_POINT_DENSE_NONE;
+        /* DIDO is wire-only (tag-keyed runtime handle); other slotless tags fail closed. */
+        if (iems_point_slot(meta[i].id, &dense) != 0 && strcmp(meta[i].category, "DIDO") != 0) {
+            return -1;
+        }
         if (count >= cap) return -1;
         out[count].tag_id = meta[i].id;
         out[count].name = meta[i].name;
@@ -1224,46 +1228,6 @@ static const iems_config_point_catalog_t k_static_catalog = {
 
 const iems_config_point_catalog_t *iems_config_static_catalog(void) {
     return &k_static_catalog;
-}
-
-static int _attach_points(iems_config_model_t *model, const iems_config_point_catalog_t *catalog,
-                          char *err, size_t err_size) {
-    if (!catalog) return 0;
-    for (size_t d = 0; d < model->device_count; d++) {
-        iems_config_device_t *device = &model->devices[d];
-        if (device->bus_id < 0) continue;
-
-        iems_config_point_t points[IEMS_CONFIG_MAX_POINTS_PER_DEVICE];
-        memset(points, 0, sizeof(points));
-        int count = catalog->list_points(catalog->ctx, device->device_id, device->protocol,
-                                         device->template_name, points,
-                                         IEMS_CONFIG_MAX_POINTS_PER_DEVICE, err, err_size);
-        if (count < 0) {
-            if (err && err_size && err[0]) return -1;
-            return iems_config_fail(err, err_size, "POINT_CATALOG_FAILED", device->source_path,
-                         device->protocol);
-        }
-        if ((size_t)count > IEMS_CONFIG_MAX_POINTS_PER_DEVICE) {
-            return iems_config_fail(err, err_size, "POINT_CAPACITY", device->source_path, device->protocol);
-        }
-        for (int p = 0; p < count; p++) {
-            if (points[p].tag_id == IEMS_POINT_TAG_NONE || !points[p].name ||
-                points[p].dense_idx >= IEMS_POINT_DENSE_PER_DEVICE) {
-                return iems_config_fail(err, err_size, "INVALID_POINT_CATALOG", device->source_path,
-                             device->protocol);
-            }
-            for (int q = 0; q < p; q++) {
-                if (points[q].tag_id == points[p].tag_id ||
-                    points[q].dense_idx == points[p].dense_idx) {
-                    return iems_config_fail(err, err_size, "INVALID_POINT_CATALOG", device->source_path,
-                                 "duplicate tag or dense index");
-                }
-            }
-        }
-        memcpy(device->points, points, (size_t)count * sizeof(points[0]));
-        device->point_count = (uint16_t)count;
-    }
-    return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1371,7 +1335,7 @@ int iems_config_load(const iems_config_source_t *source,
                      "explicit config dir must describe at least one device");
     }
 
-    if (_attach_points(out, catalog, err, err_size) != 0) return -1;
+    if (iems_config_attach_points(out, catalog, err, err_size) != 0) return -1;
 
     size_t unmapped = 0;
     for (size_t i = 0; i < out->device_count; i++) {
@@ -1391,20 +1355,28 @@ static void _sql_error(char *err, size_t err_size, const char *where, sqlite3 *d
 }
 
 int iems_config_load_apply(const char *root, sqlite_svc_t *db, char *err, size_t err_size) {
+    return iems_config_load_apply_ex(root, db, NULL, err, err_size);
+}
+
+int iems_config_load_apply_ex(const char *root, sqlite_svc_t *db, iems_config_model_t *out_model,
+                              char *err, size_t err_size) {
     if (!root || !root[0] || !db) {
         return iems_config_fail(err, err_size, "INVALID_ARGUMENT", "$", "root and db are required");
     }
     iems_config_file_source_t file_source;
     iems_config_file_source_init(&file_source, root);
     iems_config_source_t source = iems_config_file_source_port(&file_source);
+    iems_template_scope_t scope;
+    iems_template_scope_init(&scope, &source);
     iems_config_model_t *model = (iems_config_model_t *)calloc(1, sizeof(*model));
     if (!model) return iems_config_fail(err, err_size, "OUT_OF_MEMORY", root, NULL);
 
-    int rc = iems_config_load(&source, iems_config_static_catalog(), model, err, err_size);
+    int rc = iems_config_load(&source, iems_template_scope_port(&scope), model, err, err_size);
     if (rc == 0) rc = iems_config_apply_sqlite(model, db, err, err_size);
     if (rc == 0) {
         LOG_INFO(LOG_CAT_CORE, "IEMS config: loaded %zu device(s), %zu port(s)",
                  model->device_count, model->port_count);
+        if (out_model) *out_model = *model;
     }
     free(model);
     return rc;

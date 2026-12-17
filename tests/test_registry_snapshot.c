@@ -14,6 +14,7 @@
 #include <uv.h>
 
 #include "app_repo_sqlite.h"
+#include "edge_authz_sqlite.h"
 #include "edge_registry_snapshot.h"
 #include "sqlite_service.h"
 
@@ -35,6 +36,15 @@ static int teardown(void **state) {
     while (uv_loop_close(loop) == UV_EBUSY) uv_run(loop, UV_RUN_ONCE);
     free(loop);
     return 0;
+}
+
+static int _snapshot_scalar(sqlite3 *db, const char *sql) {
+    sqlite3_stmt *stmt = NULL;
+    int value = -1;
+    assert_int_equal(sqlite3_prepare_v2(db, sql, -1, &stmt, NULL), SQLITE_OK);
+    if (sqlite3_step(stmt) == SQLITE_ROW) value = sqlite3_column_int(stmt, 0);
+    sqlite3_finalize(stmt);
+    return value;
 }
 
 static char *_read_file(const char *path, size_t *length) {
@@ -113,7 +123,7 @@ static void test_snapshot_generation_and_status(void **state) {
     cJSON *generation = cJSON_GetObjectItem(root, "generation");
     assert_true(cJSON_IsNumber(generation));
     int first_generation = generation->valueint;
-    assert_true(first_generation >= 2); /* app row + point row (grants bump app_meta) */
+    assert_int_equal(first_generation, 3); /* app row + grant row + point row */
     cJSON *apps = cJSON_GetObjectItem(root, "apps");
     assert_true(cJSON_IsArray(apps));
     cJSON *first_app = cJSON_GetArrayItem(apps, 0);
@@ -199,6 +209,94 @@ static void test_snapshot_generation_and_status(void **state) {
     assert_non_null(status_root);
     assert_false(cJSON_IsTrue(cJSON_GetObjectItem(status_root, "converged")));
     cJSON_Delete(status_root);
+
+    /* v22: grant-only approve/revoke advances registry generation with zero
+     * app_registry writes and advances snapshot/consumer convergence. */
+    unsigned long long gen_before = 0;
+    unsigned long long gen_after = 0;
+    unsigned long long gen_revoked = 0;
+    assert_int_equal(edge_registry_generation(db, &gen_before), 0);
+    assert_int_equal(gen_before, (unsigned long long)second_generation);
+    edge_authz_store_t authz = edge_authz_sqlite_store(db);
+    edge_app_grant_t new_grant;
+    memset(&new_grant, 0, sizeof(new_grant));
+    snprintf(new_grant.app_id, sizeof(new_grant.app_id), "snap-app");
+    snprintf(new_grant.capability, sizeof(new_grant.capability), "tags.read");
+    snprintf(new_grant.scope_json, sizeof(new_grant.scope_json), "[\"U_A\",\"U_B\"]");
+    snprintf(new_grant.purpose, sizeof(new_grant.purpose), "snapshot test");
+    new_grant.sensitivity_max = 1;
+    assert_int_equal(edge_authz_approve_grant(&authz, &new_grant, 4102444800ULL),
+                     EDGE_AUTHZ_OK);
+    assert_int_equal(edge_registry_generation(db, &gen_after), 0);
+    assert_int_equal(gen_after - gen_before, 3); /* delete old row + insert 2 scopes */
+    assert_int_equal(_snapshot_scalar(handle, "SELECT COUNT(*) FROM app_registry;"), 1);
+
+    behind.stale = 0;
+    behind.applied_generation = gen_before;
+    status = edge_registry_status_json(db, &behind, 1);
+    assert_non_null(status);
+    status_root = cJSON_Parse(status);
+    free(status);
+    assert_non_null(status_root);
+    assert_false(cJSON_IsTrue(cJSON_GetObjectItem(status_root, "converged")));
+    assert_string_equal(cJSON_GetObjectItem(status_root, "reason")->valuestring, "pending");
+    cJSON_Delete(status_root);
+
+    behind.applied_generation = gen_after;
+    status = edge_registry_status_json(db, &behind, 1);
+    assert_non_null(status);
+    status_root = cJSON_Parse(status);
+    free(status);
+    assert_non_null(status_root);
+    assert_true(cJSON_IsTrue(cJSON_GetObjectItem(status_root, "converged")));
+    assert_string_equal(cJSON_GetObjectItem(status_root, "reason")->valuestring, "converged");
+    cJSON_Delete(status_root);
+
+    assert_int_equal(edge_registry_snapshot_publish(db, dir, path, sizeof(path), reason,
+                                                    sizeof(reason)),
+                     0);
+    char *third = _read_file(path, NULL);
+    assert_non_null(third);
+    cJSON *third_root = cJSON_Parse(third);
+    free(third);
+    assert_non_null(third_root);
+    assert_int_equal(cJSON_GetObjectItem(third_root, "generation")->valueint, (int)gen_after);
+    cJSON *third_app = cJSON_GetArrayItem(cJSON_GetObjectItem(third_root, "apps"), 0);
+    cJSON *third_grants = cJSON_GetObjectItem(third_app, "grants");
+    assert_int_equal(cJSON_GetArraySize(third_grants), 1);
+    cJSON *third_grant = cJSON_GetArrayItem(third_grants, 0);
+    cJSON *third_scopes = cJSON_GetObjectItem(third_grant, "scopes");
+    assert_true(cJSON_IsArray(third_scopes));
+    assert_int_equal(cJSON_GetArraySize(third_scopes), 2);
+    cJSON *granted_at = cJSON_GetObjectItem(third_grant, "granted_at");
+    assert_true(cJSON_IsNumber(granted_at));
+    assert_true(granted_at->valuedouble == 4102444800.0);
+    cJSON_Delete(third_root);
+
+    assert_int_equal(edge_authz_revoke_grant(&authz, "snap-app", "tags.read", 600), EDGE_AUTHZ_OK);
+    assert_int_equal(edge_registry_generation(db, &gen_revoked), 0);
+    assert_int_equal(gen_revoked - gen_after, 2); /* two grant rows deleted */
+    behind.applied_generation = gen_after;
+    status = edge_registry_status_json(db, &behind, 1);
+    assert_non_null(status);
+    status_root = cJSON_Parse(status);
+    free(status);
+    assert_non_null(status_root);
+    assert_false(cJSON_IsTrue(cJSON_GetObjectItem(status_root, "converged")));
+    cJSON_Delete(status_root);
+
+    assert_int_equal(edge_registry_snapshot_publish(db, dir, path, sizeof(path), reason,
+                                                    sizeof(reason)),
+                     0);
+    char *fourth = _read_file(path, NULL);
+    assert_non_null(fourth);
+    cJSON *fourth_root = cJSON_Parse(fourth);
+    free(fourth);
+    assert_non_null(fourth_root);
+    assert_int_equal(cJSON_GetObjectItem(fourth_root, "generation")->valueint, (int)gen_revoked);
+    cJSON *fourth_app = cJSON_GetArrayItem(cJSON_GetObjectItem(fourth_root, "apps"), 0);
+    assert_int_equal(cJSON_GetArraySize(cJSON_GetObjectItem(fourth_app, "grants")), 0);
+    cJSON_Delete(fourth_root);
 
     snprintf(command, sizeof(command), "rm -rf %s", dir);
     assert_int_equal(system(command), 0);

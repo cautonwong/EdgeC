@@ -1,0 +1,313 @@
+{
+  "schema": "iems-g5-capabilities/v1",
+  "note": "G5 capability manifest: 8 R1-SCOPE runtime rows + 16 G4 business/platform rows (docs/evidence/IEMS-G4/gate.md audit matrix) + 7 IEMS-V3-MIGRATION-ROUTE §6 five-column tasks. All rows stay old until the real bench switchover; synthetic parity evidence is not a lift. Owner: iems-dev.",
+  "capabilities": [
+    {
+      "id": "pcs_control",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_pcs_sink",
+        "test_iems_control_loop",
+        "ci/scripts/check_iems_control_slave.py"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "bms_aggregate",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_bms_cluster_engine",
+        "test_iems_node"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "grid_meter_southbound",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_driver_adapter",
+        "acceptance iems-control-route"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "fire_interlock",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_fire_interlock_tick",
+        "test_iems_control_loop",
+        "docs/evidence/IEMS-ARCH-D51-tick"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "anti_backflow_tou_demand",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_coordinator_strategies",
+        "test_iems_tou_demand",
+        "test_iems_demand"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "iec104_north_multiclient",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_iec104_north"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "mqtt_northbound",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_northbound",
+        "test_iems_north_adapter"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "soc_policy",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "iems_soc_policy.h",
+        "test_iems_soc_policy",
+        "test_iems_control_loop"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "bess_aggregation",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_bess_aggregate",
+        "test_iems_bess_cycle",
+        "test_iems_bess_expansion_state",
+        "test_iems_bess_expansion_power"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "microgrid_state_machine",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_tou_demand",
+        "test_iems_coordinator_strategies",
+        "test_iems_energy_strategy",
+        "test_iems_bess_expansion_state"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "strategy_suite",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_strategy_host",
+        "test_iems_strategy_group",
+        "test_iems_strategy_priority",
+        "test_iems_strategy_exec",
+        "test_iems_strategy_samples"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "alarm_runtime",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_alarm_registry",
+        "test_iems_alarm_startup",
+        "test_iems_alarm_state",
+        "test_iems_dido_alarm"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "product_point_store",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_point_store",
+        "test_iems_node"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "acl_resolver",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_app_host_ports",
+        "docs/design/app-platform/10-product-points.md"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "app_manager_registry",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_edge_app_mgr",
+        "test_iems_app_runtime",
+        "test_registry_snapshot"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "grant_generation",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_edge_authz_sqlite",
+        "test_app_grant_cache_zero_sql",
+        "test_app_tx_crash",
+        "test_app_upgrade_grants"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "datahub_bulk_boundary",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "ci/scripts/check_datahub_shadow_boundary.py",
+        "test_datahub"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "single_writer_gate",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_shadow_gate",
+        "test_iems_pcs_sink",
+        "test_iems_execution_port"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "consumer_north",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_north_accept_block",
+        "test_iems_dido_alarm"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "consumer_ui",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_rest_apps"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "consumer_strategy",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_app_observe",
+        "test_iems_app_observe_app"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "consumer_mcp",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_mcp_dispatcher",
+        "docs/evidence/IEMS-G4/gate.md"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "app_point_subscription",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_iems_app_host_ports"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "app_point_history",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "test_app_point_history",
+        "test_app_backfill",
+        "docs/evidence/IEMS-G4/app-point-history.md"
+      ],
+      "last_parity": null
+    },
+    {
+      "id": "route_g0_inputs",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [],
+      "last_parity": null
+    },
+    {
+      "id": "route_g0_trace",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [],
+      "last_parity": null
+    },
+    {
+      "id": "route_g2_oracle",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [],
+      "last_parity": null
+    },
+    {
+      "id": "dec_18",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [],
+      "last_parity": null
+    },
+    {
+      "id": "route_g2_drift",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [],
+      "last_parity": null
+    },
+    {
+      "id": "route_g2_traps",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [],
+      "last_parity": null
+    },
+    {
+      "id": "route_g5_switch",
+      "owner": "iems-dev",
+      "state": "old",
+      "evidence": [
+        "tools/migration/switch/run_switch.py",
+        "tools/migration/switch/test_run_switch.py"
+      ],
+      "last_parity": null
+    }
+  ]
+}

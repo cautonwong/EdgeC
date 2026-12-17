@@ -3,5 +3,5 @@ int rest_write_tag(unsigned tag_id, double value) {
 }
 
 int rest_raw_io(void *tx) {
-    return edge_api_raw_io(0, tx, NULL);
+    return edge_api_raw_io_ex(0, tx, NULL, NULL);
 }

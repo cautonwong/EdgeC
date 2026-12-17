@@ -92,9 +92,9 @@ declare -A CMAKE_ARGS=(
 )
 declare -A TEST_ENV=(
     [cov]=""
-    [asan]="ASAN_OPTIONS=detect_leaks=0:halt_on_error=1"
-    [ubsan]="UBSAN_OPTIONS=halt_on_error=1"
-    [tsan]="TSAN_OPTIONS=halt_on_error=1"
+    [asan]="ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:exitcode=66"
+    [ubsan]="UBSAN_OPTIONS=halt_on_error=1:exitcode=66"
+    [tsan]="TSAN_OPTIONS=halt_on_error=1:exitcode=66"
 )
 for cfg in cov asan ubsan tsan; do
     b="$BUILD_ROOT/$cfg"
@@ -142,7 +142,7 @@ mark coverage_check $?
 # ---------------------------------------------------------------------------
 if [ -f "$COV/CMakeCache.txt" ]; then
     ( cd "$COV" && sudo -E env PATH="$PATH" LD_LIBRARY_PATH="$LD_LIBRARY_PATH" \
-        ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
+        ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:exitcode=66 \
         ctest -R '^(app_platform_e2e|test_edge_launcher)$' --output-on-failure ) \
         >"$LOG_DIR/privileged_e2e.log" 2>&1
     mark privileged_e2e $?

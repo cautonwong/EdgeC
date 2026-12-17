@@ -14,6 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "edge_clock_port.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -38,12 +40,10 @@ typedef struct edge_writer_port {
 
 /**
  * @brief Consumer Port: Deterministic Wall-Clock & Monotonic Time Provider
+ *
+ * Uses the shared foundation edge_clock_port_t (mono_ns/wall_ms/ctx) so
+ * edge_core, drivers and adapters share one clock-port contract.
  */
-typedef struct edge_clock_port {
-    uint64_t (*now_us)(void *ctx);
-    uint64_t (*now_ms)(void *ctx);
-    void *ctx;
-} edge_clock_port_t;
 
 /**
  * @brief Consumer Port: Zero-Copy Preallocated Buffer / DMA-BUF Memory Allocator

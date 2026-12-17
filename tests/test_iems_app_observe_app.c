@@ -328,6 +328,10 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     assert_app_soc_bounds(app, 10.0, 90.0);
     const iems_observe_ctx_t *obs = iems_app_get_observe(app);
     assert_non_null(obs);
+    /* C2a: the composition root injects the empty producer, so the default
+     * boot keeps the p_ev 0 placeholder and the online flags true. */
+    assert_true(obs->ev_port.read_ev_power == NULL);
+    assert_true(obs->ev_port.read_pcs == NULL);
 
     datahub_t *hub = iems_node_get_datahub(iems_app_get_node(app));
     assert_non_null(hub);
@@ -375,6 +379,7 @@ static void test_a8_app_assembly_zero_write_sentinel(void **state) {
     assert_double_equal(s, 10.44, EPS);
     /* The log prints three decimals, so the check carries the log precision. */
     assert_double_equal(pf, 10.0 / 10.44, 1e-3);
+    assert_non_null(strstr(line, "p_ev=0.000"));
     free(observed);
 
     assert_true(obs->counters.sample_ok >= 1);

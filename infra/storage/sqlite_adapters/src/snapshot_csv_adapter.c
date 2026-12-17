@@ -32,17 +32,6 @@
 #define SNAP_DELETING_PREFIX ".deleting-"
 #define SNAP_COPY_PREFIX ".tmp-"
 
-extern uint32_t g_usage_percent;
-extern int g_force_copy;
-
-void edge_snapshot_retention_set_usage_percent(uint32_t percent) {
-    g_usage_percent = percent;
-}
-
-void edge_snapshot_retention_set_force_copy(int on) {
-    g_force_copy = on ? 1 : 0;
-}
-
 static edge_history_result_t fail(edge_history_result_t rc, char *reason, size_t reason_size,
                                   const char *text) {
     if (reason && reason_size) snprintf(reason, reason_size, "%s", text);
@@ -1080,8 +1069,9 @@ static edge_history_result_t copy_move(const char *local_dir, const char *backup
 }
 
 static edge_history_result_t move_one(const char *local_root, const char *backup_root,
-                                      const char *date, edge_snapshot_retention_result_t *result,
-                                      char *reason, size_t reason_size) {
+                                      const char *date, bool force_copy,
+                                      edge_snapshot_retention_result_t *result, char *reason,
+                                      size_t reason_size) {
     char local_dir[SNAP_PATH_MAX];
     char backup_dir[SNAP_PATH_MAX];
     char marker_tmp[SNAP_PATH_MAX];
@@ -1144,7 +1134,7 @@ static edge_history_result_t move_one(const char *local_root, const char *backup
             return rc;
         }
     }
-    if (g_force_copy) return copy_move(local_dir, backup_root, date, result, reason, reason_size);
+    if (force_copy) return copy_move(local_dir, backup_root, date, result, reason, reason_size);
     if (rename(local_dir, backup_dir) == 0) {
         if (fsync_dir(backup_root) != 0) {
             result->failed_dirs++;
@@ -1202,17 +1192,18 @@ typedef struct {
     const char *today;
     uint32_t threshold;
     uint32_t max_delete;
+    uint32_t usage_override;
     uint32_t deleted;
     int counted;
     edge_snapshot_retention_result_t *result;
 } snapshot_quota_t;
 
 static edge_history_result_t usage_state(const char *backup_root, uint32_t threshold,
-                                         uint32_t *percent, int *over, char *reason,
-                                         size_t reason_size) {
-    if (g_usage_percent != 0) {
-        *percent = g_usage_percent;
-        *over = g_usage_percent > threshold;
+                                         uint32_t override_percent, uint32_t *percent, int *over,
+                                         char *reason, size_t reason_size) {
+    if (override_percent != 0) {
+        *percent = override_percent;
+        *over = override_percent > threshold;
         return EDGE_HISTORY_OK;
     }
     struct statvfs info;
@@ -1237,7 +1228,8 @@ static edge_history_result_t quota_pass(snapshot_quota_t *quota, char *reason, s
     int over = 0;
     int report;
     edge_history_result_t rc =
-        usage_state(quota->backup_root, quota->threshold, &percent, &over, reason, reason_size);
+        usage_state(quota->backup_root, quota->threshold, quota->usage_override, &percent, &over,
+                    reason, reason_size);
     if (rc != EDGE_HISTORY_OK) return rc;
     quota->result->usage_known = 1;
     quota->result->usage_percent_after = percent;
@@ -1312,8 +1304,8 @@ static edge_history_result_t quota_pass(snapshot_quota_t *quota, char *reason, s
         }
         quota->deleted++;
         quota->result->deleted_backup_dirs++;
-        rc =
-            usage_state(quota->backup_root, quota->threshold, &percent, &over, reason, reason_size);
+        rc = usage_state(quota->backup_root, quota->threshold, quota->usage_override, &percent,
+                         &over, reason, reason_size);
         if (rc != EDGE_HISTORY_OK) break;
         quota->result->usage_percent_after = percent;
         quota->result->still_over_threshold = over ? 1 : 0;
@@ -1372,8 +1364,8 @@ static edge_history_result_t move_expired(const edge_snapshot_retention_policy_t
     keep = (size_t)policy->keep_local_days;
     limit = past.count > keep ? past.count - keep : 0;
     for (size_t i = 0; i < limit; i++) {
-        rc = move_one(policy->local_root, policy->backup_root, past.names[i], result, reason,
-                      reason_size);
+        rc = move_one(policy->local_root, policy->backup_root, past.names[i],
+                      policy->force_copy, result, reason, reason_size);
         if (rc != EDGE_HISTORY_OK) break;
     }
 out:
@@ -1429,6 +1421,7 @@ edge_history_result_t edge_snapshot_maintain(const struct tm *local_now,
     quota.today = today;
     quota.threshold = policy->usage_threshold_percent;
     quota.max_delete = policy->max_delete_dirs ? policy->max_delete_dirs : SNAP_DEFAULT_MAX_DELETE;
+    quota.usage_override = policy->usage_percent_override;
     quota.result = result;
 
     rc = quota_pass(&quota, reason, reason_size);

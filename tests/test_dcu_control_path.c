@@ -36,6 +36,11 @@
 #include "io_executor_linux.h"
 #include "io_handle_priv.h"
 
+static edge_api_storage_t g_api_storage;
+static edge_api_t *g_api;
+
+static bus_orchestrator_storage_t g_orch_storage;
+
 #define METER_ADDR "563412"
 #define METER_CHANNEL 0
 #define CONTROL_WATCHDOG_MS 5000
@@ -93,11 +98,25 @@ static const edge_driver_t g_mock_driver = {
     /* req_prepare_control 保持 NULL：没有控制能力。 */
 };
 
-int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb);
+int __wrap_edge_api_raw_io(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb);
+int __wrap_edge_api_raw_io_ex(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
+                              void *user_data);
 
-int __wrap_edge_api_raw_io(int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
+int __wrap_edge_api_raw_io(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_cb cb) {
+    (void)api;
     (void)bus_id;
     (void)cb;
+    g_raw_io_calls++;
+    if (tx_buf) net_buf_unref(tx_buf);
+    return -1;
+}
+
+int __wrap_edge_api_raw_io_ex(edge_api_t *api, int bus_id, net_buf_t *tx_buf, raw_io_on_complete_ex_cb cb,
+                              void *user_data) {
+    (void)api;
+    (void)bus_id;
+    (void)cb;
+    (void)user_data;
     g_raw_io_calls++;
     if (tx_buf) net_buf_unref(tx_buf);
     return -1;
@@ -289,8 +308,9 @@ static int setup(void **state) {
     dcu_inventory_t *inv = dcu_node_get_inventory(c->node);
     assert_non_null(inv);
     assert_int_equal(dcu_inventory_add(inv, METER_ADDR, "DLT645", 2400, METER_CHANNEL), 0);
-    /* 控制与读路径共用同一张 645 表地址表。 */
-    dcu_driver_adapter_set_meters(inv->meters, inv->count);
+    /* 实例先建好（尚未绑定总线），地址表 meta 才能落到本实例上。 */
+    g_api = edge_api_create_in(&g_api_storage, NULL);
+    dcu_driver_adapter_set_meters(inv->meters, inv->count, g_api);
 
     assert_int_equal(arbiter_init(&c->arb, &c->loop), 0);
     arbiter_resume(c->arb);
@@ -302,11 +322,12 @@ static int setup(void **state) {
 
     datahub_t *hub = dcu_node_get_datahub(c->node);
     assert_non_null(hub);
-    c->orch = bus_orchestrator_create_hub_default(
-        hub, c->arb, driver_manager_session_port_ptr(c->mgr), 2, 8, 256);
+    c->orch = bus_orchestrator_create_hub_default(&g_orch_storage, hub, c->arb, driver_manager_session_port_ptr(c->mgr), 2, 8, 256);
     assert_non_null(c->orch);
     datahub_bind_io_pool(hub, bus_orchestrator_get_pool(c->orch));
-    edge_api_init(c->orch);
+    assert_non_null(g_api);
+    edge_api_set_orchestrator(g_api, c->orch);
+    dcu_node_set_edge_api(c->node, g_api);
     assert_int_equal(bus_orchestrator_setup_master(c->orch, 0, "DLT645", 0), 0);
 
     int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -475,7 +496,7 @@ static void test_control_without_prepare_control_is_rejected(void **state) {
     memset(&desc, 0, sizeof(desc));
     desc.cmd_type = DLT645_CMD_TRIP;
 
-    int rc = edge_api_control(0, g_mock_driver.name, 0, &desc, sizeof(desc), _on_control_done, c);
+    int rc = edge_api_control(g_api, 0, g_mock_driver.name, 0, &desc, sizeof(desc), _on_control_done, c);
     assert_int_equal(rc, 0);
     c->submitted = true;
     uv_run(&c->loop, UV_RUN_DEFAULT);

@@ -366,7 +366,7 @@ static void test_record_page_overflow_returns_dar2(void **state) {
 
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     memset(g_slave_backing, 0xAA, sizeof(g_slave_backing));
     net_buf_t out;
@@ -443,7 +443,7 @@ static void assert_trailer_boundary_dar2(size_t total, size_t row_len) {
     src.record.end = fake_record_end;
     alignas(max_align_t) uint8_t priv[REQ_DRV_PRIV_MAX];
     memset(priv, 0, sizeof(priv));
-    static uint8_t session[4096];
+    static uint8_t session[DRIVER_PRIV_SIZE];
     memset(session, 0, sizeof(session));
     g_fake_record_total = total;
     g_fake_record_row_len = row_len;

@@ -44,6 +44,8 @@ static dcu_north_snf_store_t g_dcu_snf;
 static char g_dcu_snf_path[600];
 static void *g_dcu_node_mem = NULL;
 static service_t *g_running_svc = NULL;
+static edge_api_storage_t g_edge_api_storage;
+static edge_api_t *g_edge_api = NULL;
 void *g_running_se = NULL; /* Exported for poller */
 static uv_timer_t g_watchdog;
 
@@ -156,7 +158,9 @@ int dcu_assembly_run(void) {
     LOG_INFO(LOG_CAT_SCHED, "📖 [ARCHIVE] Loaded %d meters from Digital Twin database.", inv->count);
 
     /* 表档案必须在第一帧之前注入驱动。 */
-    dcu_driver_adapter_set_meters(inv->meters, inv->count);
+    g_edge_api = edge_api_create_in(&g_edge_api_storage, NULL);
+    dcu_node_set_edge_api(g_dcu_node, g_edge_api);
+    dcu_driver_adapter_set_meters(inv->meters, inv->count, g_edge_api);
 
     datahub_t *hub = dcu_node_get_datahub(g_dcu_node);
     if (!bus_source && src_ops.submit == NULL) {
@@ -174,17 +178,22 @@ int dcu_assembly_run(void) {
 
     arbiter_t *arbiter_ctx = NULL;
     arbiter_init(&arbiter_ctx, loop);
-    edge_driver_runtime_t driver_runtime;
+    /* 驱动管理器含 32 个 16 KiB 会话槽 + 128 个小会话槽，超 560 KiB：
+     * 放静态存储，不占 dcu_assembly_run 的调用栈。 */
+    static edge_driver_runtime_t driver_runtime;
     if (edge_driver_runtime_init(&driver_runtime) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "Failed to create driver runtime");
         return -1;
     }
     dcu_driver_registry_init(&driver_runtime.registry);
 
+    static bus_orchestrator_storage_t io_orch_storage;
     bus_orchestrator_t *io_orch = bus_orchestrator_create_hub_default(
-        hub, arbiter_ctx, &driver_runtime.session, 64, 8192, 4096);
+        &io_orch_storage, hub, arbiter_ctx, &driver_runtime.session, 64, 8192, 4096);
     datahub_bind_io_pool(hub, bus_orchestrator_get_pool(io_orch));
-    edge_api_init(io_orch);
+    bus_orchestrator_set_guard_port(
+        io_orch, edge_composition_root_get_guard_port(dcu_node_get_container(g_dcu_node)));
+    edge_api_set_orchestrator(g_edge_api, io_orch);
     arbiter_resume(arbiter_ctx);
 
     dcu_bus_attach_channels(loop, hub, io_orch, driver_runtime.manager, inv);
@@ -202,6 +211,7 @@ int dcu_assembly_run(void) {
     dcu_north_cloud_attach(hub, dcu_node_get_latest_value_port(g_dcu_node), snf_store);
 
     service_t *svc = g_running_svc = service_new(loop, hub, arbiter_ctx, NULL, NULL);
+    service_set_edge_api(svc, g_edge_api);
     char app_reason[160] = "";
     dcu_app_platform_t *app_platform =
         dcu_app_platform_create(loop, db_resolved_path, g_dcu_node, app_reason,
@@ -224,8 +234,9 @@ int dcu_assembly_run(void) {
     uv_signal_init(loop, &sig_int);
     uv_signal_start(&sig_int, on_sig_async, SIGINT);
 
+    static stream_engine_storage_t se_storage;
     stream_engine_t *se = stream_engine_create_datahub_ex(
-        hub, dcu_node_get_latest_value_port(g_dcu_node), loop,
+        &se_storage, hub, dcu_node_get_latest_value_port(g_dcu_node), loop,
         (struct bus_orchestrator_s *)io_orch, NULL);
     g_running_se = se;
     dcu_pipelines_attach(se, hub, inv, g_dcu_node, storage);

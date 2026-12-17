@@ -36,7 +36,13 @@ struct arbiter {
     bool gap_timer_initialized;
     uint64_t gap_timer_due_ns;
     arb_executor_ops_t executor;  // 💡 [Consumer-Driven] 注入的执行器
+    edge_clock_port_t clock;      /**< mono_ns == NULL 时回退 uv_hrtime() */
 };
+
+static uint64_t _arbiter_now_ns(const arbiter_t *arb) {
+    if (arb && arb->clock.mono_ns) return arb->clock.mono_ns(arb->clock.ctx);
+    return uv_hrtime();
+}
 
 #define ARBITER_AGING_INTERVAL_MS 50
 #define ARBITER_AGING_BOOST_PER_STEP 10
@@ -108,6 +114,17 @@ void arbiter_set_bus_queue_limit(arbiter_t *arb, int bus_id, uint32_t max_queue)
     }
 }
 
+void arbiter_set_clock(arbiter_t *arb, edge_clock_port_t clock) {
+    if (!arb) return;
+    uv_mutex_lock(&arb->lock);
+    if (clock.mono_ns) {
+        arb->clock = clock;
+    } else {
+        memset(&arb->clock, 0, sizeof(arb->clock));
+    }
+    uv_mutex_unlock(&arb->lock);
+}
+
 void arbiter_set_bus_min_gap(arbiter_t *arb, int bus_id, uint32_t gap_us) {
     if (!arb || bus_id < 0 || bus_id >= ARBITER_MAX_BUSES) return;
     uv_mutex_lock(&arb->lock);
@@ -130,6 +147,18 @@ void arbiter_set_executor(arbiter_t *arb, arb_executor_ops_t ops) {
     if (ops.on_io_done) arb->executor.on_io_done = ops.on_io_done;
     if (ops.ctx) arb->executor.ctx = ops.ctx;
 }
+
+void arbiter_clear_executor(arbiter_t *arb, void *expected_ctx) {
+    if (!arb) return;
+    uv_mutex_lock(&arb->lock);
+    if (expected_ctx == NULL || arb->executor.ctx == expected_ctx) {
+        arb->executor.execute = NULL;
+        arb->executor.on_io_done = NULL;
+        arb->executor.ctx = NULL;
+    }
+    uv_mutex_unlock(&arb->lock);
+}
+
 
 bool arbiter_owns_cmd(arbiter_t *arb, int bus_id, cmd_msg_t *cmd) {
     if (!arb || !cmd || bus_id < 0 || bus_id >= ARBITER_MAX_BUSES) return false;
@@ -161,7 +190,7 @@ static void _gap_timer_cb(uv_timer_t *handle) {
 static void _arm_gap_timer_locked(arbiter_t *arb, uint64_t delay_ms) {
     if (!arb->gap_timer_initialized) return;
     if (delay_ms == 0) delay_ms = 1;
-    uint64_t due = uv_hrtime() + delay_ms * 1000000ULL;
+    uint64_t due = _arbiter_now_ns(arb) + delay_ms * 1000000ULL;
     if (arb->gap_timer_due_ns != 0 && arb->gap_timer_due_ns <= due) return;
     arb->gap_timer_due_ns = due;
     uv_timer_start(&arb->gap_timer, _gap_timer_cb, delay_ms, 0);
@@ -176,7 +205,7 @@ static void _dispatch_next_locked(arbiter_t *arb, int bus_id) {
         return; // Exclusive bus blocks non-emergency commands
     }
 
-    uint64_t now_ns = uv_hrtime();
+    uint64_t now_ns = _arbiter_now_ns(arb);
 
     /* 超时恢复窗口：窗口内派发会让下一帧先上线，迟到应答随后到达就会被当成
      * 它的应答(RTU 读应答没有寄存器地址可校验)。等迟到字节全部落进内核 RX，
@@ -203,7 +232,7 @@ static void _dispatch_next_locked(arbiter_t *arb, int bus_id) {
     slot->owner = slot->queue;
     slot->queue = slot->queue->next;
     slot->queue_len--;
-    slot->owner_start_ts_ns = uv_hrtime();
+    slot->owner_start_ts_ns = _arbiter_now_ns(arb);
     cmd_msg_t *job = slot->owner;
 
     uv_mutex_unlock(&arb->lock);
@@ -277,12 +306,12 @@ int arbiter_submit_cmd(arbiter_t *arb, int bus_id, cmd_msg_t *cmd) {
     }
 
     // 1. 初始化时间维度与单调截止期 (Issue #215)
-    cmd->submit_ts = (cmd->submit_ts > 0) ? cmd->submit_ts : uv_hrtime();
+    cmd->submit_ts = (cmd->submit_ts > 0) ? cmd->submit_ts : _arbiter_now_ns(arb);
     cmd->timeout_ms = (cmd->timeout_ms > 0) ? cmd->timeout_ms : ARBITER_DEFAULT_TIMEOUT_MS;
     cmd->deadline_ns = (cmd->deadline_ns > 0) ? cmd->deadline_ns :
                        (cmd->submit_ts + (uint64_t)cmd->timeout_ms * 1000000ULL);
 
-    uint64_t now = uv_hrtime();
+    uint64_t now = _arbiter_now_ns(arb);
     uint16_t new_prio = _calc_effective_priority(cmd, now);
 
     // 2. 优先级 (含 Aging 防饿死) + 同级最早截止期优先 (EDF) 稳定排序入队
@@ -321,7 +350,7 @@ void arbiter_on_io_done(arbiter_t *arb, int bus_id, cmd_msg_t *msg, int status) 
         arb->buses[bus_id].owner = NULL;
     }
     /* 这一帧到此结束：帧间静默从这里开始计时 */
-    uint64_t now_ns = uv_hrtime();
+    uint64_t now_ns = _arbiter_now_ns(arb);
     arb->buses[bus_id].last_tx_end_ns = now_ns;
     /* 引擎自己的超时定时器也走这条结算路径：同样要给总线留出迟到应答的
      * 到达时间，否则紧接着派发的命令会把它当成自己的应答。 */
@@ -376,7 +405,7 @@ void arbiter_set_exclusive(arbiter_t *arb, int bus_id, bool exclusive) {
 
 int arbiter_check_timeouts(arbiter_t *arb) {
     if (!arb) return 0;
-    uint64_t now_ns = uv_hrtime();
+    uint64_t now_ns = _arbiter_now_ns(arb);
     int timed_out_count = 0;
 
     cmd_msg_t *expired_cmds[ARBITER_MAX_BUSES];

@@ -49,10 +49,31 @@ static void test_driver_instance_invalid(void** state) {
     assert_null(ctx);
 }
 
+/* ModbusTCP 的 ctx_size 只有 sizeof(uint16_t)：必须走 128 槽小会话池。
+ * 40 个实例能同时存活，证明没有落入 32 个 16 KiB 有状态槽。 */
+static void test_small_sessions_use_stateless_pool(void** state) {
+    test_state_t* ts = *state;
+    assert_int_equal(modbus_tcp_driver_register(ts->mgr), 0);
+
+    edge_driver_ctx_t* instances[40];
+    for (int i = 0; i < 40; i++) {
+        instances[i] = driver_instance_create(ts->mgr, "ModbusTCP", (uint32_t)(1000 + i));
+        assert_non_null(instances[i]);
+        assert_non_null(instances[i]->priv); /* 小会话仍有跨请求 TID 状态 */
+    }
+    for (int i = 0; i < 40; i++) driver_instance_destroy(instances[i], "ModbusTCP");
+
+    /* 槽位已归还：还能继续创建 */
+    edge_driver_ctx_t* again = driver_instance_create(ts->mgr, "ModbusTCP", 2000);
+    assert_non_null(again);
+    driver_instance_destroy(again, "ModbusTCP");
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_driver_instance_lifecycle),
         cmocka_unit_test(test_driver_instance_invalid),
+        cmocka_unit_test(test_small_sessions_use_stateless_pool),
     };
     return cmocka_run_group_tests(tests, setup, teardown);
 }

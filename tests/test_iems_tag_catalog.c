@@ -139,8 +139,11 @@ static tag_catalog_error_t tag_catalog_check(const edge_tag_meta_t *meta, size_t
             }
         }
         bool health = strcmp(meta_entry->category, "HEALTH") == 0;
+        /* DIDO_REG0..9 are wire-only north points until the runtime point
+         * registry owns their slots; they are deliberately slotless. */
+        bool slotless = health || strcmp(meta_entry->category, "DIDO") == 0;
         if (entry->dense_idx == IEMS_POINT_DENSE_NONE) {
-            if (!health) {
+            if (!slotless) {
                 return TAG_CATALOG_NONHEALTH_NONE;
             }
         } else if (health) {
@@ -183,7 +186,7 @@ static void test_real_catalog(void **state) {
     assert_non_null(g_iems_point_names);
 
     size_t mapped = 0;
-    size_t health = 0;
+    size_t slotless = 0;
     size_t unmapped = 0;
     for (size_t i = 0; i < g_iems_point_names_len; i++) {
         const iems_point_name_entry_t *entry = &g_iems_point_names[i];
@@ -192,17 +195,17 @@ static void test_real_catalog(void **state) {
             continue;
         }
         if (entry->dense_idx == IEMS_POINT_DENSE_NONE) {
-            health++;
+            slotless++;
         } else {
             mapped++;
         }
     }
-    printf("%u metadata / %zu mapped / %zu health / %zu unmapped legacy\n", (unsigned)meta_len,
-           mapped, health, unmapped);
+    printf("%u metadata / %zu mapped / %zu slotless / %zu unmapped legacy\n", (unsigned)meta_len,
+           mapped, slotless, unmapped);
 
-    assert_int_equal(meta_len, 21u);
+    assert_int_equal(meta_len, 31u);
     assert_int_equal(mapped, 16u);
-    assert_int_equal(health, 5u);
+    assert_int_equal(slotless, 15u);
     assert_int_equal(unmapped, 8u);
 
     tag_catalog_error_t got =

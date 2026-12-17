@@ -14,6 +14,11 @@
  * 因此按宽度用两份静态只读描述，避免栈上指针悬空。 */
 static const dlt645_write_desc_t k_dlt645_desc_len2 = {.data_len = 2};
 static const dlt645_write_desc_t k_dlt645_desc_len4 = {.data_len = 4};
+/* Template tags: float and signed 16-bit need an explicit write codec. */
+static const modbus_write_desc_t k_modbus_f32_abcd = {.type = MODBUS_WRITE_F32,
+                                                      .order = MODBUS_WORD_ORDER_ABCD};
+static const modbus_write_desc_t k_modbus_i16_abcd = {.type = MODBUS_WRITE_I16,
+                                                      .order = MODBUS_WORD_ORDER_ABCD};
 
 /* 完成回调上下文池：总线结算时回调只带一个 user_data，这里把领域回调与其用户指针
  * 寄存在定长槽里，legacy trampoline 用槽指针找回。16 路在途控制写远大于实际并发；
@@ -69,6 +74,22 @@ int iems_exec_translate_write(const char *proto, uint32_t tag_id, double value,
     *point_desc = NULL;
     *point_desc_len = 0;
 
+    /* 模板点位：类型/字序来自注册表（厂商控制路径），驱动不猜。 */
+    const iems_runtime_tag_t *runtime = iems_driver_adapter_runtime_tag(tag_id);
+    if (runtime) {
+        double sc = runtime->scale > 0.0 ? runtime->scale : 1.0;
+        /* F32 must keep the fraction; integer codecs truncate themselves. */
+        *raw = runtime->is_float ? value / sc : (double)lround(value / sc);
+        if (runtime->is_float) {
+            *point_desc = &k_modbus_f32_abcd;
+            *point_desc_len = sizeof(k_modbus_f32_abcd);
+        } else if (runtime->is_signed) {
+            *point_desc = &k_modbus_i16_abcd;
+            *point_desc_len = sizeof(k_modbus_i16_abcd);
+        }
+        return 0;
+    }
+
     if (proto && strcasecmp(proto, "DLT645") == 0) {
         /* 645 写的数据段宽度（2/4 字节）是点位模型的知识。宽度不对会把 BCD
          * 写到错误的字节位置，点表缺失时也不该让驱动去猜。 */
@@ -106,7 +127,7 @@ int iems_exec_translate_write(const char *proto, uint32_t tag_id, double value,
 
 static int iems_exec_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id, double value,
                            const char *proto, iems_write_done_fn on_done, void *on_done_user) {
-    (void)ctx;
+    const iems_execution_config_t *cfg = (const iems_execution_config_t *)ctx;
     uint32_t native_id = tag_id;
     double raw = value;
     const void *point_desc = NULL;
@@ -129,8 +150,9 @@ static int iems_exec_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t ta
         slot->user = on_done_user;
     }
 
-    int rc = edge_api_write_tag_ex(bus_id, proto, slave_id, native_id, raw, point_desc,
-                                   point_desc_len, slot ? _iems_exec_on_complete : NULL, slot);
+    int rc = edge_api_write_tag_ex(cfg ? cfg->edge_api : NULL, bus_id, proto, slave_id, native_id,
+                                   raw, point_desc, point_desc_len,
+                                   slot ? _iems_exec_on_complete : NULL, slot);
     /* 非零 = 未入队：请求层不会再回调，槽必须在这里还回去。 */
     if (rc != 0) _release_done_slot(slot);
     return rc;

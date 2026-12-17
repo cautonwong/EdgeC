@@ -95,9 +95,13 @@ static cJSON *build_grants(sqlite3 *db, const char *app_id) {
         if (scopes && scope) {
             cJSON_AddItemToArray(scopes, cJSON_CreateString((const char *)scope));
         }
-        cJSON_ReplaceItemInObjectCaseSensitive(current, "granted_at",
-                                               cJSON_CreateNumber(
-                                                   (double)sqlite3_column_int64(stmt, 2)));
+        long long granted_at = sqlite3_column_int64(stmt, 2);
+        cJSON *granted = cJSON_GetObjectItemCaseSensitive(current, "granted_at");
+        if (granted) {
+            (void)cJSON_SetNumberValue(granted, (double)granted_at);
+        } else {
+            cJSON_AddNumberToObject(current, "granted_at", (double)granted_at);
+        }
     }
     sqlite3_finalize(stmt);
     return grants;

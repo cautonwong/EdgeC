@@ -56,14 +56,16 @@ static void _cleanup(void *priv) {
     }
 }
 
-pipeline_stage_t *stage_compactor_create(uint32_t target_tag, uint32_t max_elements, uint32_t output_tag) {
+pipeline_stage_t *stage_compactor_create(stream_engine_t *engine, uint32_t target_tag,
+                                         uint32_t max_elements, uint32_t output_tag) {
     if (max_elements > COMPACTOR_MAX_ELEMENTS) {
         LOG_ERROR(LOG_CAT_CORE, "Compactor: max_elements %u exceeds %d", max_elements,
                   COMPACTOR_MAX_ELEMENTS);
         return NULL;
     }
 
-    pipeline_stage_t *s = stream_stage_alloc_node();
+    pipeline_stage_t *s = stream_stage_alloc_node(engine);
+    if (!s) return NULL;
     compactor_ctx_t *ctx = (compactor_ctx_t *)s->storage_state;
     memset(ctx, 0, sizeof(*ctx));
 
@@ -88,7 +90,8 @@ pipeline_stage_t *stage_compactor_create(uint32_t target_tag, uint32_t max_eleme
 }
 
 pipeline_stage_t *stage_compactor_create_v2(const edge_stage_def_t *def, pipeline_loader_ctx_t *loader_ctx) {
-    (void)loader_ctx;
     // f1 = target_tag, f2 = max_elements, u1 = output_tag
-    return stage_compactor_create((uint32_t)def->params.f1, (uint32_t)def->params.f2, (uint32_t)def->params.u1);
+    return stage_compactor_create(loader_ctx ? loader_ctx->engine : NULL,
+                                  (uint32_t)def->params.f1, (uint32_t)def->params.f2,
+                                  (uint32_t)def->params.u1);
 }

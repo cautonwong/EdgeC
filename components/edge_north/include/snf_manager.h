@@ -98,11 +98,6 @@ typedef struct {
 snf_manager_t *snf_manager_create_in(snf_manager_storage_t *storage, const snf_config_t *cfg);
 
 /**
- * @brief 创建 SnF 管理器
- */
-snf_manager_t *snf_manager_create(const snf_config_t *cfg);
-
-/**
  * @brief 更新连接状态 (触发或暂停转发)
  */
 void snf_manager_set_online(snf_manager_t *mgr, bool online);

@@ -99,8 +99,6 @@ static void on_heartbeat_timer(uv_timer_t *handle) {
 _Static_assert(sizeof(struct edge_agent_s) <= sizeof(edge_agent_storage_t),
                "edge_agent_storage_t is too small for struct edge_agent_s");
 
-extern edge_agent_storage_t g_default_agent_storage;
-
 edge_agent_t *edge_agent_create_in(edge_agent_storage_t *storage, edge_agent_config_t cfg) {
     if (!storage) return NULL;
     memset(storage, 0, sizeof(*storage));
@@ -109,10 +107,6 @@ edge_agent_t *edge_agent_create_in(edge_agent_storage_t *storage, edge_agent_con
     agent->state = AGENT_STATE_DISCONNECTED;
     agent->started = false;
     return agent;
-}
-
-edge_agent_t *edge_agent_create(edge_agent_config_t cfg) {
-    return edge_agent_create_in(&g_default_agent_storage, cfg);
 }
 
 int edge_agent_start(edge_agent_t *agent, uv_loop_t *loop) {

@@ -263,17 +263,21 @@ static int _list_grants(void *ctx, const char *app_id, edge_app_grant_t *out, si
         }
         size_t used = strlen(slot->scope_json);
         int first = used == 1;
-        if (used + 1 < sizeof(slot->scope_json)) {
-            if (_json_append_scope(slot->scope_json, sizeof(slot->scope_json), &used,
-                                   (const char *)scope, first) == 0) {
-                slot->scope_json[used++] = ']';
-                slot->scope_json[used] = '\0';
-                slot->granted_at = (uint64_t)sqlite3_column_int64(stmt, 3);
-            }
+        if (_json_append_scope(slot->scope_json, sizeof(slot->scope_json), &used,
+                               (const char *)scope, first) == 0) {
+            slot->granted_at = (uint64_t)sqlite3_column_int64(stmt, 3);
         }
     }
     sqlite3_finalize(stmt);
-    return rc == SQLITE_DONE || rc == SQLITE_ROW ? 0 : -1;
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) return -1;
+    for (size_t i = 0; i < *count; i++) {
+        size_t used = strlen(out[i].scope_json);
+        if (used + 1 < sizeof(out[i].scope_json)) {
+            out[i].scope_json[used++] = ']';
+            out[i].scope_json[used] = '\0';
+        }
+    }
+    return 0;
 }
 
 static int _delete_grant(void *ctx, const char *app_id, const char *capability) {

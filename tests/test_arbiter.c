@@ -15,6 +15,21 @@ typedef struct {
     int started_flags[2];
 } test_ctx_t;
 
+typedef struct {
+    uint64_t now_ns;
+} virtual_clock_t;
+
+static uint64_t virtual_clock_now_ns(void* ctx) {
+    return ((virtual_clock_t*)ctx)->now_ns;
+}
+
+static edge_clock_port_t virtual_clock_port(virtual_clock_t* clock) {
+    edge_clock_port_t port = {0};
+    port.ctx = clock;
+    port.mono_ns = virtual_clock_now_ns;
+    return port;
+}
+
 /* 签名与 cmd_msg_t.on_start 一致：靠"函数指针类型不兼容"的警告混过去就是 UB */
 static void on_start(cmd_msg_t* cmd) {
     if (!cmd) return;
@@ -239,6 +254,8 @@ static void test_arbiter_timeout_forced_release(void** state) {
     uv_loop_init(&loop);
     arbiter_t* arb = NULL;
     arbiter_init(&arb, &loop);
+    virtual_clock_t clock = {.now_ns = 1000000000ULL};
+    arbiter_set_clock(arb, virtual_clock_port(&clock));
     arbiter_resume(arb);
 
     timeout_test_ctx_t tctx = {0};
@@ -263,12 +280,9 @@ static void test_arbiter_timeout_forced_release(void** state) {
     arbiter_get_statuses(arb, &stats, 1);
     assert_true(stats.is_busy);
 
-    // 运行事件循环驱动定时器检测超时
-    for (int i = 0; i < 30; i++) {
-        uv_run(&loop, UV_RUN_NOWAIT);
-        if (tctx.completed > 0) break;
-        usleep(10000);  // 10ms
-    }
+    /* 虚拟时钟越过 40ms deadline，直接驱动超时扫描，无需真实等待。 */
+    clock.now_ns += 41000000ULL;
+    assert_int_equal(arbiter_check_timeouts(arb), 1);
 
     // 断言超时触发：收到 CMD_STATUS_TIMEOUT，总线被强制剥夺并释放
     assert_int_equal(tctx.completed, 1);
@@ -289,6 +303,7 @@ static void test_arbiter_timeout_forced_release(void** state) {
 typedef struct {
     int started;
     uint64_t started_ns;
+    virtual_clock_t* clock;
 } recovery_ctx_t;
 
 static int recovery_record_execute(void* ctx, int bus_id, cmd_msg_t* cmd) {
@@ -296,7 +311,7 @@ static int recovery_record_execute(void* ctx, int bus_id, cmd_msg_t* cmd) {
     (void)cmd;
     recovery_ctx_t* rec = (recovery_ctx_t*)ctx;
     rec->started++;
-    rec->started_ns = uv_hrtime();
+    rec->started_ns = rec->clock ? rec->clock->now_ns : uv_hrtime();
     return 0;
 }
 
@@ -306,6 +321,8 @@ static void test_arbiter_timeout_recovery_window(void** state) {
     uv_loop_init(&loop);
     arbiter_t* arb = NULL;
     arbiter_init(&arb, &loop);
+    virtual_clock_t clock = {.now_ns = 1000000000ULL};
+    arbiter_set_clock(arb, virtual_clock_port(&clock));
     arbiter_resume(arb);
 
     timeout_test_ctx_t tctx = {0};
@@ -321,15 +338,14 @@ static void test_arbiter_timeout_recovery_window(void** state) {
     assert_int_equal(arbiter_submit_cmd(arb, 0, hung), 0);
     assert_int_equal(tctx.started, 1);
 
-    for (int i = 0; i < 300 && tctx.completed == 0; i++) {
-        uv_run(&loop, UV_RUN_NOWAIT);
-        usleep(2000);
-    }
+    /* 100ms 超时由虚拟时钟触发；结算后恢复窗口 = 结算时刻 + 100ms。 */
+    clock.now_ns += 101000000ULL;
+    assert_int_equal(arbiter_check_timeouts(arb), 1);
     // 超时结算照常发生：窗口只延迟派发，不影响 on_complete(TIMEOUT)
     assert_int_equal(tctx.completed, 1);
     assert_int_equal(tctx.status, CMD_STATUS_TIMEOUT);
 
-    recovery_ctx_t rec = {0};
+    recovery_ctx_t rec = {.clock = &clock};
     arb_executor_ops_t rec_ops = {.ctx = &rec, .execute = recovery_record_execute};
     arbiter_set_executor(arb, rec_ops);
 
@@ -337,22 +353,18 @@ static void test_arbiter_timeout_recovery_window(void** state) {
     cmd_msg_init_read(next, 1002, ARBITER_PRIO_NORMAL);
     next->timeout_ms = 1000;
     next->on_cleanup = on_cleanup;
-    uint64_t submitted_at = uv_hrtime();
+    uint64_t submitted_at = clock.now_ns;
     assert_int_equal(arbiter_submit_cmd(arb, 0, next), 0);
 
-    // 窗口内不得派发
+    // 窗口内不得派发：虚拟时间推进 50ms 仍被恢复窗口挡住
     assert_int_equal(rec.started, 0);
-    for (int i = 0; i < 15; i++) {
-        uv_run(&loop, UV_RUN_NOWAIT);
-        usleep(2000);
-    }
+    clock.now_ns += 50000000ULL;
+    arbiter_resume(arb);
     assert_int_equal(rec.started, 0);
 
-    // 窗口过后必须派发（窗口 100ms，结算到检测之间最多一个 20ms 扫描周期）
-    for (int i = 0; i < 300 && rec.started == 0; i++) {
-        uv_run(&loop, UV_RUN_NOWAIT);
-        usleep(2000);
-    }
+    // 窗口（100ms）过后必须派发
+    clock.now_ns += 50000000ULL;
+    arbiter_resume(arb);
     assert_int_equal(rec.started, 1);
     assert_true(rec.started_ns - submitted_at >= 70000000ULL);
 
@@ -367,9 +379,11 @@ static void test_arbiter_on_io_done_timeout_sets_recovery(void** state) {
     uv_loop_init(&loop);
     arbiter_t* arb = NULL;
     arbiter_init(&arb, &loop);
+    virtual_clock_t clock = {.now_ns = 1000000000ULL};
+    arbiter_set_clock(arb, virtual_clock_port(&clock));
     arbiter_resume(arb);
 
-    recovery_ctx_t rec = {0};
+    recovery_ctx_t rec = {.clock = &clock};
     arb_executor_ops_t ops = {.ctx = &rec, .execute = recovery_record_execute};
     arbiter_set_executor(arb, ops);
 
@@ -387,19 +401,15 @@ static void test_arbiter_on_io_done_timeout_sets_recovery(void** state) {
     assert_int_equal(arbiter_submit_cmd(arb, 0, next), 0);
 
     // 引擎定时器路径：引擎自己结算超时，窗口必须在这次 on_io_done 里落下
-    uint64_t settled_at = uv_hrtime();
+    uint64_t settled_at = clock.now_ns;
     arbiter_on_io_done(arb, 0, winner, CMD_STATUS_TIMEOUT);
     assert_int_equal(rec.started, 1);
-    for (int i = 0; i < 15; i++) {
-        uv_run(&loop, UV_RUN_NOWAIT);
-        usleep(2000);
-    }
+    clock.now_ns += 50000000ULL;  // 窗口内（+50ms）
+    arbiter_resume(arb);
     assert_int_equal(rec.started, 1);
 
-    for (int i = 0; i < 300 && rec.started < 2; i++) {
-        uv_run(&loop, UV_RUN_NOWAIT);
-        usleep(2000);
-    }
+    clock.now_ns += 50000000ULL;  // 窗口到点（+100ms）
+    arbiter_resume(arb);
     assert_int_equal(rec.started, 2);
     assert_true(rec.started_ns - settled_at >= 70000000ULL);
 
@@ -594,6 +604,7 @@ typedef struct {
     uv_loop_t loop;
     uint64_t start_ts[4];
     int started;
+    uint64_t now_ns;
 } gap_ctx_t;
 
 static gap_ctx_t* g_gap_ctx;
@@ -601,7 +612,7 @@ static gap_ctx_t* g_gap_ctx;
 static void gap_on_start(cmd_msg_t* cmd) {
     (void)cmd;
     if (g_gap_ctx && g_gap_ctx->started < 4) {
-        g_gap_ctx->start_ts[g_gap_ctx->started++] = uv_hrtime();
+        g_gap_ctx->start_ts[g_gap_ctx->started++] = g_gap_ctx->now_ns;
     }
 }
 
@@ -618,11 +629,14 @@ static void test_arbiter_min_gap(void** state) {
     gap_ctx_t c;
     memset(&c, 0, sizeof(c));
     uv_loop_init(&c.loop);
+    virtual_clock_t clock = {.now_ns = 1000000000ULL};
+    c.now_ns = clock.now_ns;
 
     /* 用调用方分配存储：同时验证 5120 的 storage 契约成立 */
     arbiter_storage_t storage;
     arbiter_t* arb = arbiter_create_in(&storage, &c.loop);
     assert_non_null(arb);
+    arbiter_set_clock(arb, virtual_clock_port(&clock));
     arbiter_resume(arb);
     arbiter_set_bus_min_gap(arb, 0, 50000); /* 50ms */
     g_gap_ctx = &c;
@@ -640,13 +654,19 @@ static void test_arbiter_min_gap(void** state) {
     assert_int_equal(arbiter_submit_cmd(arb, 0, second), 0);
     assert_int_equal(c.started, 1);
 
-    /* 跑事件循环，等静默到期 */
-    for (int i = 0; i < 400 && c.started < 2; i++) {
-        uv_run(&c.loop, UV_RUN_ONCE);
-    }
+    /* 虚拟时钟推进 40ms，仍在 50ms 静默窗口内 */
+    clock.now_ns += 40000000ULL;
+    c.now_ns = clock.now_ns;
+    arbiter_resume(arb);
+    assert_int_equal(c.started, 1);
+
+    /* 到 50ms 静默到期，下一帧必须发出 */
+    clock.now_ns += 10000000ULL;
+    c.now_ns = clock.now_ns;
+    arbiter_resume(arb);
     assert_int_equal(c.started, 2);
 
-    /* 间隔必须 >= 50ms（允许少量时钟误差） */
+    /* 间隔必须 >= 50ms */
     uint64_t delta_ns = c.start_ts[1] - c.start_ts[0];
     assert_true(delta_ns >= 45000000ULL);
 

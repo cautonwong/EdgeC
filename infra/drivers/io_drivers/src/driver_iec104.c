@@ -98,6 +98,26 @@ static int iec104_on_init(edge_driver_ctx_t *ctx) {
     return 0;
 }
 
+/* 会话销毁时归还 APCI 未确认 I 帧的备份引用；槽位随后会被复用，不能把
+ * 这些缓冲的引用留在 unacked_frames 里泄漏 net_buf 池。 */
+static void iec104_on_cleanup(edge_driver_ctx_t *ctx) {
+    if (!ctx || !ctx->priv) return;
+    iec104_session_t *s = (iec104_session_t *)ctx->priv;
+    if (s->initialized && s->apci) iec104_apci_release_unacked(s->apci);
+    s->initialized = false;
+}
+
+static void iec104_apply_clock(iec104_session_t *s, const edge_slave_source_ops_t *slave) {
+    if (!s || !s->apci) return;
+    edge_clock_port_t clock = {0};
+    if (slave && slave->clock.mono_ns) {
+        clock.ctx = slave->clock.ctx;
+        clock.mono_ns = slave->clock.mono_ns;
+        clock.wall_ms = slave->clock.wall_ms;
+    }
+    iec104_apci_set_clock(s->apci, clock);
+}
+
 /* 死区缓存：找 ioa 的槽位，找不到就占一个空槽 */
 static iec104_cache_slot_t *iec104_cache_find(iec104_session_t *s, uint32_t ioa, bool create) {
     iec104_cache_slot_t *free_slot = NULL;
@@ -118,20 +138,26 @@ static iec104_cache_slot_t *iec104_cache_find(iec104_session_t *s, uint32_t ioa,
 /**
  * @brief 剥掉 APCI，把 ASDU 留在 `asdu` 里
  *
- * @return 0 = 是 I 帧，`asdu` 已指向 ASDU 起始；
- *         1 = 是 U/S 帧（已处理序号），没有 ASDU；
- *         3 = 长度域非法（已在边界丢掉，不应答）；
- *         EDGE_ERR_INCOMPLETE = 还没收全；<0 = 帧格式错
+ * @return 0 = 合法 I 帧，`asdu` 已指向 ASDU 起始，`parsed` 为解析结果；
+ *         1 = 合法非应答 U/S 帧已处理，或跳过前导垃圾（`parsed` 无效）；
+ *         2 = 合法 U 帧 ACT，需要回对应 CON（类型见 `parsed->u_type`）；
+ *         3 = APCI 畸形（不更新状态、不应答）；
+ *         EDGE_ERR_INCOMPLETE = 还没收全；<0 = 参数/帧格式错
  */
 static int iec104_consume_apci(iec104_session_t *s, const uint8_t *in, size_t in_len,
-                               struct net_buf_simple *asdu, size_t *consumed) {
+                               struct net_buf_simple *asdu, size_t *consumed,
+                               iec104_apci_frame_t *parsed) {
+    if (!s || !in || !asdu || !consumed || !parsed) return -1;
+    memset(parsed, 0, sizeof(*parsed));
+    *consumed = 0;
+
     size_t skip = 0;
     while (skip < in_len && in[skip] != 0x68) skip++;
     if (skip > 0) {
         *consumed = skip; /* 前导垃圾，让上层继续找帧头 */
         return 1;
     }
-    if (in_len < 6) return EDGE_ERR_INCOMPLETE;
+    if (in_len < 2) return EDGE_ERR_INCOMPLETE;
 
     uint8_t total_len = in[1];
     /* 长度域 = 4 字节控制域 + ASDU；ASDU 上限 249（见 iec104_apci_wrap_i），
@@ -143,53 +169,54 @@ static int iec104_consume_apci(iec104_session_t *s, const uint8_t *in, size_t in
         *consumed = 2;
         return 3;
     }
-    if (in_len < (size_t)total_len + 2) return EDGE_ERR_INCOMPLETE;
-    *consumed = (size_t)total_len + 2;
-    /* 收到完整 APDU 就是链路活动，t3 空闲基线前移（含 U/S 帧） */
+    size_t frame_len = (size_t)total_len + 2;
+    if (in_len < frame_len) return EDGE_ERR_INCOMPLETE;
+
+    int prc = iec104_apci_parse_frame(in, frame_len, parsed);
+    if (prc != 0) {
+        *consumed = frame_len;
+        return 3;
+    }
+    *consumed = frame_len;
+    /* 收到完整合法 APDU 才是链路活动，t3 空闲基线前移（含 U/S 帧）。 */
     iec104_apci_note_activity(s->apci);
 
-    uint8_t c1 = in[2];
-    if (c1 == 0x07) { /* STARTDT ACT */
-        iec104_apci_set_state(s->apci, IEC104_STATE_CONNECTED);
-        s->transfer_active = true;
-        LOG_INFO(LOG_CAT_IO, "IEC104: 收到 STARTDT ACT");
+    if (parsed->format == IEC104_FRAME_U) {
+        switch (parsed->u_type) {
+            case IEC104_U_STARTDT_ACT:
+                iec104_apci_set_state(s->apci, IEC104_STATE_CONNECTED);
+                s->transfer_active = true;
+                LOG_INFO(LOG_CAT_IO, "IEC104: 收到 STARTDT ACT");
+                return 2;
+            case IEC104_U_STARTDT_CON:
+                iec104_apci_set_state(s->apci, IEC104_STATE_CONNECTED);
+                s->transfer_active = true;
+                LOG_INFO(LOG_CAT_IO, "IEC104: 链路已激活");
+                return 1;
+            case IEC104_U_STOPDT_ACT:
+                s->transfer_active = false;
+                LOG_INFO(LOG_CAT_IO, "IEC104: 收到 STOPDT ACT");
+                return 2;
+            case IEC104_U_STOPDT_CON:
+                return 1;
+            case IEC104_U_TESTFR_ACT:
+                return 2;
+            case IEC104_U_TESTFR_CON:
+                return 1;
+        }
         return 1;
     }
-    if (c1 == 0x0B) { /* STARTDT CON */
-        iec104_apci_set_state(s->apci, IEC104_STATE_CONNECTED);
-        s->transfer_active = true;
-        LOG_INFO(LOG_CAT_IO, "IEC104: 链路已激活");
-        return 1;
-    }
-    if (c1 == 0x13) { /* STOPDT ACT：停数据传送，连接与 TESTFR 保活保留 */
-        s->transfer_active = false;
-        LOG_INFO(LOG_CAT_IO, "IEC104: 收到 STOPDT ACT");
-        return 1;
-    }
-    if (c1 == 0x43) { /* TESTFR ACT → 由调用方回 CON */
-        return 2;
-    }
-    if (c1 == 0x83) { /* TESTFR CON */
-        return 1;
-    }
-    if (c1 == 0x01) { /* S 帧：控制域 01，N(R) 在 4-5 字节 */
-        uint16_t nr = (uint16_t)((in[4] | (in[5] << 8)) >> 1);
-        iec104_apci_handle_nr(s->apci, nr);
-        return 1;
-    }
-    if ((c1 & 0x01) != 0) {
-        /* 其余 U 帧 / 未知控制域：吃掉，不猜 */
+    if (parsed->format == IEC104_FRAME_S) {
+        iec104_apci_handle_nr(s->apci, parsed->nr);
         return 1;
     }
 
     /* I 帧：更新收发序号 */
-    uint16_t ns = (uint16_t)((in[2] | (in[3] << 8)) >> 1);
-    uint16_t nr = (uint16_t)((in[4] | (in[5] << 8)) >> 1);
-    iec104_apci_set_nr(s->apci, (uint16_t)((ns + 1) & 0x7FFF));
-    iec104_apci_handle_nr(s->apci, nr);
+    iec104_apci_set_nr(s->apci, (uint16_t)((parsed->ns + 1) & 0x7FFF));
+    iec104_apci_handle_nr(s->apci, parsed->nr);
 
-    net_buf_simple_init_with_data(asdu, (void *)(in + 6), in_len - 6);
-    asdu->len = (uint16_t)(total_len - 4); /* 6 字节 APCI 之后是 ASDU */
+    net_buf_simple_init_with_data(asdu, (void *)parsed->asdu, parsed->asdu_len);
+    asdu->len = (uint16_t)parsed->asdu_len;
     return 0;
 }
 
@@ -266,9 +293,10 @@ static int iec104_req_decode(void *priv_v, void *session, const uint8_t *buf, si
     *consumed = 0;
 
     struct net_buf_simple asdu;
-    int rc = iec104_consume_apci(s, buf, len, &asdu, consumed);
+    iec104_apci_frame_t frame;
+    int rc = iec104_consume_apci(s, buf, len, &asdu, consumed, &frame);
     if (rc == EDGE_ERR_INCOMPLETE) return EDGE_ERR_INCOMPLETE;
-    if (rc != 0) return -1; /* U/S 帧不是测量值 */
+    if (rc != 0) return -1; /* U/S 帧、跳过垃圾或畸形 APCI 都不是测量值 */
 
     iec_type_id_t type;
     bool sq;
@@ -401,28 +429,35 @@ static int iec104_req_slave_exchange(void *priv_v, void *session, const uint8_t 
     iec104_session_t *s = (iec104_session_t *)session;
     if (!s || !in || !out || !consumed) return -1;
     *consumed = 0;
+    iec104_apply_clock(s, src);
 
     struct net_buf_simple asdu;
-    int rc = iec104_consume_apci(s, in, in_len, &asdu, consumed);
+    iec104_apci_frame_t frame;
+    int rc = iec104_consume_apci(s, in, in_len, &asdu, consumed, &frame);
     if (rc == EDGE_ERR_INCOMPLETE) return EDGE_ERR_INCOMPLETE;
-    if (rc == 3) return 0; /* 长度域非法：边界处已丢掉，不回任何帧 */
-    if (rc == 1) {
-        /* STARTDT/STOPDT ACT 要回 CON；其余 U/S 帧无需应答 */
-        if (in_len >= 6 && in[2] == 0x07) {
-            iec104_apci_build_u(IEC104_U_STARTDT_CON, out);
-        } else if (in_len >= 6 && in[2] == 0x13) {
-            iec104_apci_build_u(IEC104_U_STOPDT_CON, out);
+    if (rc == 3) return 0; /* APCI 畸形：已丢掉，不改状态、不回帧 */
+    if (rc == 1) return 0; /* 合法非应答 U/S 帧或跳过前导垃圾：不回帧 */
+    if (rc == 2) {
+        /* 只有解析出的 U 帧 ACT 才回对应 CON，不能拿输入字节猜。 */
+        switch (frame.u_type) {
+            case IEC104_U_STARTDT_ACT:
+                iec104_apci_build_u(IEC104_U_STARTDT_CON, out);
+                break;
+            case IEC104_U_STOPDT_ACT:
+                iec104_apci_build_u(IEC104_U_STOPDT_CON, out);
+                break;
+            case IEC104_U_TESTFR_ACT:
+                iec104_apci_build_u(IEC104_U_TESTFR_CON, out);
+                break;
+            default:
+                break;
         }
-        return 0;
-    }
-    if (rc == 2) { /* TESTFR ACT */
-        iec104_apci_build_u(IEC104_U_TESTFR_CON, out);
         return 0;
     }
     if (rc < 0) return -1;
 
-    const uint8_t *asdu_raw = in + 6;
-    size_t asdu_len = (size_t)in[1] - 4; /* in[1] = 控制域(4) + ASDU 字节数 */
+    const uint8_t *asdu_raw = frame.asdu;
+    size_t asdu_len = frame.asdu_len;
 
     iec_type_id_t type;
     bool sq;
@@ -615,7 +650,10 @@ static int iec104_req_tick(void *priv_v, const edge_north_source_ops_t *north, v
     iec104_session_t *s = (iec104_session_t *)priv_v;
     if (!s || !pool || !out_tx) return -1;
 
-    uint64_t now = uv_hrtime() / 1000000;
+    iec104_apply_clock(s, slave);
+    uint64_t now = (slave && slave->clock.mono_ns)
+                       ? slave->clock.mono_ns(slave->clock.ctx) / 1000000ULL
+                       : uv_hrtime() / 1000000ULL;
 
     /* 1. 主站建链 */
     if (iec104_apci_get_state(s->apci) == IEC104_STATE_DISCONNECTED && s->needs_gi) {
@@ -700,6 +738,7 @@ const edge_driver_t iec104_driver = {
     .ctx_size = sizeof(iec104_session_t),  /* 序号与状态机必须跨帧 */
     .req_priv_size = sizeof(iec104_req_t), /* 请求 scratch 只放这一个点 */
     .on_init = iec104_on_init,
+    .on_cleanup = iec104_on_cleanup,
     .req_prepare = iec104_req_prepare,
     .req_encode = iec104_req_encode,
     .req_decode = iec104_req_decode,

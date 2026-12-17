@@ -38,8 +38,10 @@ typedef struct uds_client_s {
 
 struct rest_uds_server_s {
     uv_pipe_t handle;
+    uv_loop_t *loop;
     uv_timer_t idle;
     service_t *svc;
+    rest_server_state_t state;
     char product[32];
     char path[108];
     uds_client_t *clients;
@@ -203,10 +205,11 @@ static int error_status_for(const char *code) {
 }
 
 static void handle_request(uds_client_t *client, const char *method, const char *path,
-                           const char *body, const char *request_id) {
+                           const char *body, const char *request_id, const char *actor) {
     int status = 200;
-    char *response = rest_dispatch_product(client->server->svc, client->server->product, method,
-                                           path, body ? body : "", &status);
+    char *response = rest_dispatch_product(client->server->svc, client->server->product,
+                                           &client->server->state, method, path,
+                                           body ? body : "", actor, &status);
     if (!response) {
         send_response(client, 500,
                       "{\"code\":\"INTERNAL_ERROR\",\"message\":\"no_response\",\"details\":null}");
@@ -288,6 +291,20 @@ static int header_value(const char *headers, const char *name, char *out, size_t
     return 0;
 }
 
+/* Contract v1.0: [A-Za-z0-9._@-]{1,63}; anything else falls back to "local". */
+static int valid_actor(const char *text, size_t len) {
+    if (len < 1 || len > 63) return 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = text[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '.' || c == '_' || c == '@' || c == '-') {
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
 static void process_input(uds_client_t *client) {
     if (client->responded) return;
     if (!client->in) return;
@@ -356,6 +373,10 @@ static void process_input(uds_client_t *client) {
     char request_id_header[128] = {0};
     int has_request_id =
         header_value(header_copy, "X-Request-Id", request_id_header, sizeof(request_id_header));
+    /* Parse the actor from the header block only; a body that mentions
+     * X-Edge-Actor must never become the acknowledged identity. */
+    char actor_header[128] = {0};
+    int has_actor = header_value(header_copy, "X-Edge-Actor", actor_header, sizeof(actor_header));
     free(header_copy);
     if (has_transfer) {
         send_response(client, 400,
@@ -397,8 +418,10 @@ static void process_input(uds_client_t *client) {
     char request_id[REST_UDS_MAX_REQUEST_ID];
     char header_id[128];
     if (!has_request_id || !request_id_header[0]) {
-        snprintf(header_id, sizeof(header_id), "uds-%d-%llu", (int)getpid(),
-                 (unsigned long long)uv_now(uv_default_loop()));
+        uv_loop_t *loop = client->server ? client->server->loop : NULL;
+        unsigned long long ts = loop ? (unsigned long long)uv_now(loop)
+                                     : (unsigned long long)(uv_hrtime() / 1000000ULL);
+        snprintf(header_id, sizeof(header_id), "uds-%d-%llu", (int)getpid(), ts);
     } else {
         snprintf(header_id, sizeof(header_id), "%s", request_id_header);
     }
@@ -410,7 +433,16 @@ static void process_input(uds_client_t *client) {
         if (!isprint((unsigned char)request_id[i])) request_id[i] = '_';
     }
 
-    handle_request(client, method, path, body, request_id);
+    char actor[64] = "local";
+    size_t actor_len = strlen(actor_header);
+    if (has_actor && valid_actor(actor_header, actor_len)) {
+        /* valid_actor 已把长度限制在 1..63；按长度复制，避免 GCC -O0 看不清
+         * 该上界而对 snprintf 报 -Wformat-truncation。 */
+        memcpy(actor, actor_header, actor_len);
+        actor[actor_len] = '\0';
+    }
+
+    handle_request(client, method, path, body, request_id, actor);
     free(path);
     free(body);
 }
@@ -511,6 +543,7 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
         snprintf(srv->allowed_uids, sizeof(srv->allowed_uids), "%s", allowed_uids);
     }
     resolve_path(path, srv->product, srv->path, sizeof(srv->path));
+    srv->loop = loop;
     srv->svc = svc;
     uv_pipe_init(loop, &srv->handle, 0);
     srv->handle.data = srv;
@@ -532,8 +565,13 @@ rest_uds_server_t *rest_uds_server_start(uv_loop_t *loop, service_t *svc, const 
     srv->idle.data = srv;
     uv_timer_start(&srv->idle, on_idle_tick, 1000, 1000);
     srv->idle_started = 1;
-    rest_system_mark_start(loop);
+    rest_server_state_init(&srv->state);
+    rest_system_mark_start(&srv->state, loop);
     return srv;
+}
+
+void rest_uds_server_set_legacy_upload(rest_uds_server_t *srv, bool enable) {
+    if (srv) srv->state.legacy_upload = enable;
 }
 
 void rest_uds_server_stop(rest_uds_server_t *srv) {
@@ -541,6 +579,7 @@ void rest_uds_server_stop(rest_uds_server_t *srv) {
     /* The server block backs every client's dispatch context, so it may only be
      * freed after the listener and all tracked clients have finished closing. */
     srv->stopping = true;
+    rest_server_state_close(&srv->state);
     unlink(srv->path);
     srv->pending_closes++;
     uv_close((uv_handle_t *)&srv->handle, on_server_close);

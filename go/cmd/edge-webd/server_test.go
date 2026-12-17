@@ -57,7 +57,10 @@ func testAuthStore(t *testing.T) *authStore {
 type fakeProduct struct {
 	mu        sync.Mutex
 	lastPath  string
+	lastQuery string
+	lastBody  string
 	lastReqID string
+	lastActor string
 }
 
 func newFakeUDS(t *testing.T, product *fakeProduct) string {
@@ -91,6 +94,30 @@ func newFakeUDS(t *testing.T, product *fakeProduct) string {
 		product.lastReqID = r.Header.Get("X-Request-Id")
 		product.mu.Unlock()
 		_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p4"}`)
+	})
+	mux.HandleFunc("/api/v1/alarms", func(w http.ResponseWriter, r *http.Request) {
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastQuery = r.URL.RawQuery
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.lastActor = r.Header.Get("X-Edge-Actor")
+		product.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"items":[{"id":"7","state":"active"}]},"request_id":"p5"}`)
+	})
+	mux.HandleFunc("/api/v1/alarms/", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastQuery = r.URL.RawQuery
+		product.lastBody = string(raw)
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.lastActor = r.Header.Get("X-Edge-Actor")
+		product.mu.Unlock()
+		if r.URL.Path == "/api/v1/alarms/archive" {
+			_, _ = io.WriteString(w, `{"data":{"items":[]},"request_id":"p6"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":{"id":"7","state":"silenced"},"request_id":"p7"}`)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -172,6 +199,23 @@ func login(t *testing.T, base, username, password string) loggedIn {
 func mutation(t *testing.T, base, path, csrf, origin string, cookie *http.Cookie) (*http.Response, testEnvelope) {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, base+path, strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	return doJSON(t, req)
+}
+
+func mutationWithBody(t *testing.T, base, path, csrf, origin string, cookie *http.Cookie,
+	body string) (*http.Response, testEnvelope) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, base+path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if cookie != nil {
 		req.AddCookie(cookie)
@@ -325,6 +369,151 @@ func mustReqWithCookie(t *testing.T, method, url string, cookie *http.Cookie) *h
 		req.AddCookie(cookie)
 	}
 	return req
+}
+
+func TestAlarmProxy(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+
+	req := mustReqWithCookie(t, http.MethodGet, server.URL+"/api/v1/alarms?limit=5", operator.cookie)
+	resp, env := doJSON(t, req)
+	if resp.StatusCode != 200 || !strings.Contains(string(env.Data), `"items"`) {
+		t.Fatalf("alarms proxy = %d %s", resp.StatusCode, env.Data)
+	}
+	product.mu.Lock()
+	gotPath, gotQuery, gotActor := product.lastPath, product.lastQuery, product.lastActor
+	product.mu.Unlock()
+	if gotPath != "/api/v1/alarms" || gotQuery != "limit=5" {
+		t.Fatalf("alarms proxy path/query = %q %q", gotPath, gotQuery)
+	}
+	if gotActor != "operator" {
+		t.Fatalf("alarms proxy actor = %q, want operator", gotActor)
+	}
+
+	req = mustReqWithCookie(t, http.MethodGet, server.URL+"/api/v1/alarms/archive?limit=2",
+		operator.cookie)
+	resp, env = doJSON(t, req)
+	if resp.StatusCode != 200 || !strings.Contains(string(env.Data), `"items"`) {
+		t.Fatalf("alarm archive proxy = %d %s", resp.StatusCode, env.Data)
+	}
+
+	// The silence body and numeric id reach the product unchanged.
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/alarms/7/silence", operator.csrf,
+		server.URL, operator.cookie, `{"durationMinutes":30}`)
+	if resp.StatusCode != 200 || !strings.Contains(string(env.Data), `"silenced"`) {
+		t.Fatalf("alarm silence proxy = %d %s", resp.StatusCode, env.Data)
+	}
+	product.mu.Lock()
+	gotPath, gotBody, gotActor := product.lastPath, product.lastBody, product.lastActor
+	product.mu.Unlock()
+	if gotPath != "/api/v1/alarms/7/silence" || gotBody != `{"durationMinutes":30}` {
+		t.Fatalf("alarm silence forwarded path/body = %q %q", gotPath, gotBody)
+	}
+	if gotActor != "operator" {
+		t.Fatalf("alarm silence actor = %q, want operator", gotActor)
+	}
+
+	// A client-supplied X-Edge-Actor is never trusted: the session username
+	// overwrites it on the UDS request.
+	req, _ = http.NewRequest(http.MethodPost, server.URL+"/api/v1/alarms/7/ack",
+		strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", operator.csrf)
+	req.Header.Set("Origin", server.URL)
+	req.Header.Set("X-Edge-Actor", "spoofed-admin")
+	req.AddCookie(operator.cookie)
+	resp, env = doJSON(t, req)
+	if resp.StatusCode != 200 {
+		t.Fatalf("spoofed alarm ack = %d/%s", resp.StatusCode, env.Code)
+	}
+	product.mu.Lock()
+	gotActor = product.lastActor
+	product.mu.Unlock()
+	if gotActor != "operator" {
+		t.Fatalf("spoofed actor reached product as %q, want operator", gotActor)
+	}
+
+	// The viewer role has no alarm management permission; the existing RBAC
+	// gate answers 403 before the product socket.
+	viewer := login(t, server.URL, "viewer", "Viewer-Pass-2026")
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/alarms/7/ack", viewer.csrf,
+		server.URL, viewer.cookie, `{}`)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "PERMISSION_DENIED" {
+		t.Fatalf("viewer alarm action = %d/%s", resp.StatusCode, env.Code)
+	}
+
+	// A non-canonical action is rejected by the role gate before the product
+	// socket (the same pattern as non-canonical app actions).
+	resp, env = mutation(t, server.URL, "/api/v1/alarms/seven/ack", operator.csrf, server.URL,
+		operator.cookie)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "PERMISSION_DENIED" {
+		t.Fatalf("bad alarm action = %d/%s", resp.StatusCode, env.Code)
+	}
+}
+
+func sameStrings(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestSessionPermissions(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	cases := []struct {
+		user string
+		pass string
+		want []string
+	}{
+		{"operator", "Operator-Pass-2026", []string{"core.alarm:write"}},
+		{"admin", "Admin-Pass-2026", []string{"core.alarm:write"}},
+		{"viewer", "Viewer-Pass-2026", []string{}},
+	}
+	for _, c := range cases {
+		body := fmt.Sprintf(`{"username":%q,"password":%q}`, c.user, c.pass)
+		req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/auth/login",
+			strings.NewReader(body))
+		resp, env := doJSON(t, req)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s login = %d/%s", c.user, resp.StatusCode, env.Code)
+		}
+		var loginPayload struct {
+			User struct {
+				Permissions []string `json:"permissions"`
+			} `json:"user"`
+		}
+		if err := json.Unmarshal(env.Data, &loginPayload); err != nil {
+			t.Fatal(err)
+		}
+		if !sameStrings(loginPayload.User.Permissions, c.want) {
+			t.Fatalf("%s login permissions = %v, want %v", c.user,
+				loginPayload.User.Permissions, c.want)
+		}
+
+		session := login(t, server.URL, c.user, c.pass)
+		req, _ = http.NewRequest(http.MethodGet, server.URL+"/api/v1/auth/me", nil)
+		req.AddCookie(session.cookie)
+		resp, env = doJSON(t, req)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s me = %d/%s", c.user, resp.StatusCode, env.Code)
+		}
+		var me struct {
+			Permissions []string `json:"permissions"`
+		}
+		if err := json.Unmarshal(env.Data, &me); err != nil {
+			t.Fatal(err)
+		}
+		if !sameStrings(me.Permissions, c.want) {
+			t.Fatalf("%s me permissions = %v, want %v", c.user, me.Permissions, c.want)
+		}
+	}
 }
 
 func TestLogoutRevokesAndMeRequiresSession(t *testing.T) {

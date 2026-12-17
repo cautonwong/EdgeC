@@ -39,6 +39,8 @@ typedef struct {
     char app_id[APP_GRANT_CACHE_APP_ID_SIZE];
     char name[APP_GRANT_CACHE_POINT_NAME_SIZE];
     uint32_t slot;
+    uint16_t contract_version;
+    uint8_t retention; /**< edge app point retention: 0 latest, 1 latest+history */
 } app_grant_cache_point_t;
 
 typedef enum {
@@ -82,6 +84,13 @@ app_grant_cache_result_t app_grant_cache_check(const app_grant_cache_t *cache,
 /** Returns 1 and fills owner/name when the slot belongs to a registered app point. */
 int app_grant_cache_point_slot(const app_grant_cache_t *cache, uint32_t slot, char *app_id,
                                size_t app_id_size, char *name, size_t name_size);
+
+/**
+ * Returns 1 and fills the point's contract version and retention policy when
+ * the slot belongs to a registered app point.
+ */
+int app_grant_cache_point_meta(const app_grant_cache_t *cache, uint32_t slot,
+                               uint16_t *contract_version, uint8_t *retention);
 
 /** Returns 1 and fills slot when the app owns the named point. */
 int app_grant_cache_find_point(const app_grant_cache_t *cache, const char *app_id,

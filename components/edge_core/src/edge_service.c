@@ -13,7 +13,6 @@
 #include <unistd.h>
 
 #include "edge_log.h"
-extern uint64_t g_edge_service_last_seq;
 
 static void free_uv_handle(uv_handle_t *handle) {
     free(handle);
@@ -50,6 +49,7 @@ struct service_s {
 
     // S9: IPC 桥接
     uv_pipe_t *ipc_pipe;
+    uint64_t ipc_forward_seq;
 
     // S11: 自动发现报告
     char *last_discovery_report;
@@ -63,6 +63,7 @@ struct service_s {
 
     // App Manager 模块
     void *control_port;
+    struct edge_api_s *edge_api;
     bool is_allocated;
 };
 
@@ -157,7 +158,7 @@ static void _ipc_forward_cb(datahub_t *hub, void *user_data) {
     service_t *svc = user_data;
     if (!svc->ipc_pipe || uv_is_closing((uv_handle_t *)svc->ipc_pipe)) return;
     pipe_msg_t msg;
-    while (svc->datahub_port.read_ring(svc->datahub_port.ctx, &g_edge_service_last_seq, &msg) == 0) {
+    while (svc->datahub_port.read_ring(svc->datahub_port.ctx, &svc->ipc_forward_seq, &msg) == 0) {
         uv_buf_t buf = uv_buf_init((char *)&msg, sizeof(msg));
         uv_write_t *req = malloc(sizeof(uv_write_t));
         uv_write(req, (uv_stream_t *)svc->ipc_pipe, &buf, 1, _on_ipc_write);
@@ -174,6 +175,16 @@ void service_add_ipc_bridge(service_t *svc, const char *uds_path) {
     uv_connect_t *conn = malloc(sizeof(uv_connect_t));
     uv_pipe_connect(conn, svc->ipc_pipe, uds_path, _on_ipc_connect);
     svc->datahub_port.subscribe(svc->datahub_port.ctx, _ipc_forward_cb, svc);
+}
+
+size_t service_forward_drain(service_t *svc) {
+    if (!svc || !svc->datahub_port.read_ring) return 0;
+    pipe_msg_t msg;
+    size_t drained = 0;
+    while (svc->datahub_port.read_ring(svc->datahub_port.ctx, &svc->ipc_forward_seq, &msg) == 0) {
+        drained++;
+    }
+    return drained;
 }
 
 // --- Utils ---
@@ -367,4 +378,10 @@ void *service_get_control_port(service_t *svc) {
 }
 void service_set_control_port(service_t *svc, void *port) {
     if (svc) svc->control_port = port;
+}
+void service_set_edge_api(service_t *svc, struct edge_api_s *api) {
+    if (svc) svc->edge_api = api;
+}
+struct edge_api_s *service_get_edge_api(service_t *svc) {
+    return svc ? svc->edge_api : NULL;
 }

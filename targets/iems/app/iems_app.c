@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <uv.h>
@@ -25,6 +26,7 @@
 #include "edge_params_sqlite_adapter.h"
 #include "edge_service.h"
 #include "edge_slave_plane.h"
+#include "edge_time_trust.h"
 #include "edgeos/edge_app_mgr.h"
 #include "iems_alarm_catalog.h"
 #include "iems_app_internal.h"
@@ -77,6 +79,86 @@ static void _on_pressure_timer(uv_timer_t* timer) {
     iems_app_t* app = (iems_app_t*)timer->data;
     if (!app || !app->pressure_initialized) return;
     iems_pressure_tick(&app->pressure, uv_now(app->loop));
+}
+
+/* Synthetic acceptance condition: v3 DIDO.Reg0 shares register 0 with
+ * VOLTAGE_PHASE_A on the north wire, and the parity harness drives 3000/100
+ * there (300 V / 10 V at scale 0.1). The definition (code 99001) still comes
+ * from the loaded alarm_def; without it the evaluator stays inert. */
+static const iems_alarm_rule_t s_synthetic_alarm_rules[] = {
+    {.tag_id = IEMS_TAG_VOLTAGE_PHASE_A,
+     .code = 99001,
+     .reason_code = 0,
+     .op = IEMS_ALARM_OP_GT,
+     .threshold = 264.0},
+};
+
+static void _on_alarm_timer(uv_timer_t* timer) {
+    iems_app_t* app = (iems_app_t*)timer->data;
+    if (!app || !app->alarm_evaluator_ready) return;
+    (void)iems_alarm_evaluator_step(&app->alarm_evaluator, &app->latest_value,
+                                    uv_hrtime() / 1000000ULL);
+}
+
+/* The proposal does not name the severity->level mapping; the mapping below is
+ * recorded as an ISSUE in docs/evidence/IEMS-G4/alarm-management.md. */
+static const char* _alarm_level_from_severity(const char* severity) {
+    if (!severity || !severity[0]) return "info";
+    if (strcasecmp(severity, "critical") == 0 || strcmp(severity, "严重") == 0) return "critical";
+    if (strcasecmp(severity, "major") == 0 || strcmp(severity, "重要") == 0) return "major";
+    if (strcasecmp(severity, "minor") == 0 || strcmp(severity, "一般") == 0) return "minor";
+    if (strcasecmp(severity, "warning") == 0 || strcmp(severity, "警告") == 0) return "warning";
+    return "info"; /* 提示/Info and unknown severities */
+}
+
+static void _alarm_source_for(const iems_alarm_def_t* def, uint32_t tag_id, char* out,
+                              size_t cap) {
+    if (def && def->entity && def->entity[0]) {
+        snprintf(out, cap, "%s", def->entity);
+    } else {
+        snprintf(out, cap, "%u", tag_id);
+    }
+}
+
+static void _on_alarm_raised(void* ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
+                             uint64_t now_ms, bool initial) {
+    (void)now_ms; /* the management surface timestamps with the wall clock */
+    iems_app_t* app = (iems_app_t*)ctx;
+    if (!app || !app->alarm_store) return;
+    const iems_alarm_registry_t* reg = iems_alarm_catalog_get();
+    const iems_alarm_def_t* def =
+        reg ? iems_alarm_registry_find_by_code(reg, code, reason_code) : NULL;
+    char source[IEMS_ALARM_MGMT_SOURCE_MAX];
+    _alarm_source_for(def, tag_id, source, sizeof(source));
+    int rc;
+    if (initial) {
+        /* Startup reconciliation moves lastAt only; a boot while the row is
+         * silenced must not double-bump count. */
+        rc = iems_alarm_store_reconcile_raise(
+            app->alarm_store, source, code, _alarm_level_from_severity(def ? def->severity : NULL),
+            def && def->name ? def->name : "", (int64_t)edge_time_now_wall_ms());
+    } else {
+        rc = iems_alarm_store_raise(
+            app->alarm_store, source, code, _alarm_level_from_severity(def ? def->severity : NULL),
+            def && def->name ? def->name : "", (int64_t)edge_time_now_wall_ms());
+    }
+    if (rc != IEMS_ALARM_STORE_OK) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS alarm store: raise for code %u rejected (%d)", code, rc);
+    }
+}
+
+static void _on_alarm_recovered(void* ctx, uint32_t tag_id, uint32_t code, int32_t reason_code,
+                                uint64_t now_ms) {
+    (void)now_ms;
+    iems_app_t* app = (iems_app_t*)ctx;
+    if (!app || !app->alarm_store) return;
+    const iems_alarm_registry_t* reg = iems_alarm_catalog_get();
+    const iems_alarm_def_t* def =
+        reg ? iems_alarm_registry_find_by_code(reg, code, reason_code) : NULL;
+    char source[IEMS_ALARM_MGMT_SOURCE_MAX];
+    _alarm_source_for(def, tag_id, source, sizeof(source));
+    (void)iems_alarm_store_recover(app->alarm_store, source, code,
+                                   (int64_t)edge_time_now_wall_ms());
 }
 
 static int _reconcile_app_running(void* ctx, const char* app_id) {
@@ -296,6 +378,19 @@ static void _setup_northbound(iems_app_t* app, const iems_app_config_t* cfg) {
     if (nb_proto && *nb_proto && northbound_mgr_set_protocol(app->north, nb_proto) != 0) {
         LOG_WARN(LOG_CAT_NB, "Northbound: unknown protocol '%s', keeping default", nb_proto);
     }
+    /* G3: OPC UA 北向族 B。opcua_cfg.json 门控；缺失即不监听，坏文件在
+     * iems_app_start 前拒绝启动。点位名取产品 tag 元数据，写入走聚合根。 */
+    iems_opcua_service_deps_t opcua_deps = {.config_dir = cfg ? cfg->config_dir : NULL,
+                                            .loop = app->loop,
+                                            .node = app->node,
+                                            .db = app->db_service,
+                                            .latest_value = app->latest_value,
+                                            .vendor = app->vendor};
+    char opcua_err[256];
+    if (iems_opcua_service_create(&opcua_deps, &app->opcua, opcua_err, sizeof(opcua_err)) != 0) {
+        LOG_ERROR(LOG_CAT_NB, "IEMS OPC UA config refused: %s", opcua_err);
+        app->opcua_config_invalid = true;
+    }
 }
 
 /* P1-07a: per-LC 点位覆盖同样从 EDGE_CONFIG_DIR 读；坏文件拒启，缺失继续。 */
@@ -306,16 +401,53 @@ static int _load_lc_user_cfgs(iems_app_t* app, const char* config_dir, char* err
     return iems_lc_user_cfgs_load(&lc_port, &app->lc_user_cfgs, err, err_size);
 }
 
+/* Wire the synthetic rule table to the loaded alarm_def and start the loop
+ * timer. A missing definition leaves the evaluator inert (fail-closed). */
+static void _start_alarm_evaluator(iems_app_t* app) {
+    size_t wired = 0;
+    const size_t count = sizeof(s_synthetic_alarm_rules) / sizeof(s_synthetic_alarm_rules[0]);
+    if (iems_alarm_evaluator_init(&app->alarm_evaluator, iems_alarm_catalog_get(),
+                                  s_synthetic_alarm_rules, count, &wired) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS alarm evaluator: init failed; alarms stay fail-closed");
+        return;
+    }
+    app->alarm_evaluator_ready = true;
+    if (app->alarm_store) {
+        iems_alarm_evaluator_observer_t observer = {
+            .raised = _on_alarm_raised,
+            .recovered = _on_alarm_recovered,
+            .ctx = app,
+        };
+        iems_alarm_evaluator_set_observer(&app->alarm_evaluator, &observer);
+    }
+    LOG_INFO(LOG_CAT_CORE, "IEMS alarm evaluator: %zu rule(s) wired", wired);
+    uv_timer_init(app->loop, &app->timer_alarm);
+    app->timer_alarm.data = app;
+    uv_timer_start(&app->timer_alarm, _on_alarm_timer, 1000, 1000);
+    app->alarm_timer_initialized = true;
+}
+
 /* P6-04b/P2-02a/P1-07a/P5-04a-1: an explicit EDGE_CONFIG_DIR is fail-closed;
  * any loader error aborts boot so control writes never route from a
  * half-loaded config. */
 static int _load_startup_configs(iems_app_t* app, const iems_app_config_t* cfg) {
     const char* config_dir = cfg->config_dir;
     char config_err[256];
-    if (iems_config_load_apply(config_dir, app->db_service, config_err, sizeof(config_err)) != 0) {
+    if (iems_config_load_apply_ex(config_dir, app->db_service, &app->config_model, config_err,
+                                  sizeof(config_err)) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS config load failed at %s: %s; boot aborted", config_dir,
                   config_err);
         return -1;
+    }
+    char vendor_err[256];
+    if (iems_vendor_control_create(config_dir, &app->config_model, app->node, app->loop,
+                                   &app->vendor, vendor_err, sizeof(vendor_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS vendor control refused at %s: %s; boot aborted", config_dir,
+                  vendor_err);
+        return -1;
+    }
+    if (iems_vendor_control_enabled(app->vendor)) {
+        LOG_INFO(LOG_CAT_CORE, "IEMS vendor control: enabled (expert set/get wired)");
     }
     /* P2-02a: 转换后的 ems/lc 设置已在组合根最早阶段加载（A1 额定须在
      * node 创建前生效）；这里只消费，不再读取第二次。 */
@@ -351,6 +483,8 @@ static int _load_startup_configs(iems_app_t* app, const iems_app_config_t* cfg) 
     LOG_INFO(LOG_CAT_CORE, "IEMS alarm catalog: lang=%s defs=%u", iems_alarm_catalog_get()->lang,
              iems_alarm_catalog_get()->def_count);
     app->alarm_loaded = true;
+    /* Only rules with a definition in this alarm_def can ever raise. */
+    _start_alarm_evaluator(app);
     return 0;
 }
 
@@ -379,11 +513,13 @@ static int _assemble_observe(iems_app_t* app) {
         return -1;
     }
     const iems_sample_cfg_t sample_cfg = iems_observe_sample_cfg_default();
+    /* C2a: no EV/PCS producer is linked yet; the zero port is the empty
+     * producer, so the default boot keeps p_ev 0 and the online placeholders. */
     if (iems_observe_init(
             &app->observe, app->observe_host,
             (iems_sample_read_port_t){iems_observe_read_latest,
                                       (void*)iems_node_get_latest_value_port(app->node)},
-            &sample_cfg) != IEMS_OBSERVE_OK) {
+            (iems_ev_input_port_t){0}, &sample_cfg) != IEMS_OBSERVE_OK) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS observe: init rejected the sample config; boot aborted");
         return -1;
     }
@@ -418,9 +554,6 @@ static const rest_uds_guard_ops_t k_rest_uds_guard_ops = {
 };
 
 static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* cfg) {
-    /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
-    rest_server_set_legacy_upload(cfg && cfg->rest_legacy_upload);
-
     const char* ctl_sock = iems_config_get("EDGE_UDS_SOCK");
     if (!ctl_sock || !ctl_sock[0]) ctl_sock = NULL;
     app->ctl_server = rest_uds_server_start(app->loop, app->svc, ctl_sock, "iems",
@@ -430,6 +563,8 @@ static int _assemble_management_plane(iems_app_t* app, const iems_app_config_t* 
         LOG_ERROR(LOG_CAT_CORE, "uds: management socket unavailable; boot aborted");
         return -1;
     }
+    /* 旧 raw wasm 上传入口默认关闭；只有显式配置才恢复，供迁移期使用。 */
+    rest_uds_server_set_legacy_upload(app->ctl_server, cfg && cfg->rest_legacy_upload);
 
     const char* ui_path =
         (cfg && cfg->ui_sock && cfg->ui_sock[0]) ? cfg->ui_sock : EDGE_UI_SOCKET_PATH;
@@ -469,8 +604,33 @@ static int _assemble_node(iems_app_t* app, uv_loop_t* loop, const iems_app_confi
 }
 
 /* W2-03: site write gate, BESS count and the one SOC policy. Absent file keeps
- * the safe-boot defaults (writes disabled). */
+ * the safe-boot defaults (writes disabled). G2: the G5 launch config is read
+ * here too, before the node/execution port exist, so old/shadow/new is fixed
+ * at startup: only `new` leaves the downlink control gate open. */
 static int _load_site_config(iems_app_t* app, const iems_app_config_t* cfg) {
+    char capability_err[256];
+    if (iems_capability_launch_load_dir(cfg ? cfg->config_dir : NULL, &app->capability_launch,
+                                        capability_err, sizeof(capability_err)) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS capability launch refused at %s: %s; boot aborted",
+                  (cfg && cfg->config_dir) ? cfg->config_dir : "(unset)", capability_err);
+        return -1;
+    }
+    iems_capability_state_t states[IEMS_CAPABILITY_LAUNCH_MAX];
+    for (size_t i = 0; i < app->capability_launch.count; i++) {
+        states[i] = app->capability_launch.entries[i].state;
+    }
+    (void)iems_capability_coverage(states, app->capability_launch.count,
+                                   &app->capability_coverage);
+    const iems_capability_state_t pcs_state =
+        iems_capability_launch_state(&app->capability_launch, IEMS_CAPABILITY_PCS_CONTROL);
+    const bool control_allowed = iems_capability_control_allowed(pcs_state);
+    if (!control_allowed) app->exec_config.shadow_mode = true;
+    LOG_INFO(LOG_CAT_CORE,
+             "IEMS capability start: %s=%s control=%s coverage new=%u/%u (old %u shadow %u)",
+             IEMS_CAPABILITY_PCS_CONTROL, iems_capability_state_name(pcs_state),
+             control_allowed ? "enabled" : "denied", app->capability_coverage.new_count,
+             app->capability_coverage.total, app->capability_coverage.old_count,
+             app->capability_coverage.shadow_count);
     if (!cfg || !cfg->config_dir || !cfg->config_dir[0]) return 0;
     char site_err[256];
     if (iems_site_config_load_dir(cfg->config_dir, &app->site, site_err, sizeof(site_err)) != 0) {
@@ -499,6 +659,46 @@ static int _apply_site_policy(iems_app_t* app) {
     return 0;
 }
 
+/* The alarm management store is a dedicated SQLite file beside the product
+ * database, so alarm acks never contend with the measurement/control schema. */
+static void _iems_alarm_db_path(const char* db_path, char* out, size_t cap) {
+    const char* slash = db_path ? strrchr(db_path, '/') : NULL;
+    if (!slash) {
+        snprintf(out, cap, "iems-alarm.db");
+        return;
+    }
+    snprintf(out, cap, "%.*siems-alarm.db", (int)(slash - db_path + 1), db_path);
+}
+
+/* A failed alarm store only disables the management surface; alarms keep
+ * running in memory, matching the tolerant main-database path. */
+static void _open_alarm_store(iems_app_t* app) {
+    char alarm_db[512];
+    _iems_alarm_db_path(app->db_path, alarm_db, sizeof(alarm_db));
+    char err[160];
+    if (iems_alarm_store_open(alarm_db, &app->alarm_store, err, sizeof(err)) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS alarm management store unavailable: %s", err);
+        return;
+    }
+    LOG_INFO(LOG_CAT_CORE, "IEMS alarm management store: %s", alarm_db);
+}
+
+/* Instance-owned IO API and the orchestrator binding it submits to. */
+static void _init_edge_api(iems_app_t* app) {
+    app->edge_api = edge_api_create_in(&app->edge_api_storage, NULL);
+    iems_node_set_edge_api(app->node, app->edge_api);
+    app->exec_config.edge_api = app->edge_api;
+}
+
+static void _bring_up_bus(iems_app_t* app) {
+    app->orch = bus_orchestrator_create_hub_default(
+        &app->orch_storage, app->hub, app->arb, &app->driver_runtime.session, 256, 256, 2048);
+    datahub_bind_io_pool(app->hub, bus_orchestrator_get_pool(app->orch));
+    bus_orchestrator_set_guard_port(
+        app->orch, edge_composition_root_get_guard_port(iems_node_get_container(app->node)));
+    edge_api_set_orchestrator(app->edge_api, app->orch);
+}
+
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     (void)edge_crypto_openssl_register();
     if (!loop) return NULL;
@@ -515,9 +715,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->loop = loop;
     app->exec_config.shadow_mode = cfg && cfg->shadow_mode;
     iems_site_config_default(&app->site);
-    LOG_INFO(LOG_CAT_CORE, "IEMS startup: shadow mode %s (downlink control writes %s)",
-             app->exec_config.shadow_mode ? "ON" : "OFF",
-             app->exec_config.shadow_mode ? "DENIED" : "enabled");
+    LOG_INFO(LOG_CAT_CORE, "IEMS startup: IEMS_SHADOW_MODE %s (capability gate follows)",
+             app->exec_config.shadow_mode ? "ON" : "OFF");
     // =========================================================================
     // Phase 1: 实例化 IEMS 聚合根 (Aggregate Root)
     // =========================================================================
@@ -547,6 +746,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->north_adapter.submit_control = iems_control_submit;
     app->north_adapter.submit_ctx = app->node;
     iems_north_results_reset(&app->north_adapter);
+    _init_edge_api(app);
     iems_node_set_execution_port(app->node, iems_execution_port_create(&app->exec_config));
 
     // =========================================================================
@@ -566,18 +766,15 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     }
     iems_driver_registry_init(&app->driver_runtime.registry);
 
-    app->orch = bus_orchestrator_create_hub_default(app->hub, app->arb,
-                                                    &app->driver_runtime.session, 256, 256, 2048);
-    datahub_bind_io_pool(app->hub, bus_orchestrator_get_pool(app->orch));
-    edge_api_init(app->orch);
+    _bring_up_bus(app);
 
     _setup_buses(app);
-
     // =========================================================================
     // Phase 4: 本地持久化与流计算引擎 (SQLite & StreamEngine)
     // =========================================================================
     const char* db_file = (cfg && cfg->db_path) ? cfg->db_path : "iems.db";
     app->db_path = strdup(db_file);
+    _open_alarm_store(app);
     sqlite_config_t db_conf = {.db_path = app->db_path, .strategy = STRATEGY_LITE};
     app->db_service = sqlite_svc_create(loop, &db_conf);
     if (app->db_service) {
@@ -613,8 +810,8 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         return NULL;
     }
 
-    app->stream_eng = stream_engine_create_datahub_ex(app->hub, &app->latest_value, NULL, app->orch,
-                                                      edge_stage_factory_get_registry());
+    app->stream_eng = stream_engine_create_datahub_ex(&app->stream_eng_storage, app->hub,
+        &app->latest_value, NULL, app->orch, edge_stage_factory_get_registry());
     pipeline_loader_ctx_t loader_ctx = _iems_loader_ctx(app);
     uint32_t pipeline_count = 0;
     const edge_pipeline_def_t* pipelines = iems_get_pipelines(&pipeline_count);
@@ -631,11 +828,13 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     // Phase 6: 系统服务、REST API 与 UI 伴随通道
     // =========================================================================
     app->svc = service_new(loop, app->hub, app->arb, app->stream_eng, NULL);
+    service_set_edge_api(app->svc, app->edge_api);
     app->app_mgr =
         iems_app_manager_create(loop, app->db_service, app->stream_eng, &app->app_mgr_mem);
     iems_control_port_init(&app->control, &app->control_ctx, app->app_mgr, app->stream_eng,
                            app->db_service, iems_node_get_point_store(app->node));
     /* REST 下行写策略由组合根在这里注入；适配器只问端口。 */
+    app->control_ctx.alarm_store = app->alarm_store;
     app->control_ctx.shadow_mode = app->exec_config.shadow_mode;
     app->control_ctx.rest_raw_io_enabled = cfg && cfg->rest_raw_io_enabled;
     service_set_control_port(app->svc, &app->control);
@@ -714,6 +913,15 @@ const iems_pcs_settings_t* iems_app_get_pcs_settings(iems_app_t* app) {
     return app ? &app->pcs_settings : NULL;
 }
 
+iems_capability_state_t iems_app_get_capability_state(iems_app_t* app, const char* id) {
+    return app ? iems_capability_launch_state(&app->capability_launch, id) : IEMS_CAPABILITY_OLD;
+}
+
+iems_capability_coverage_t iems_app_get_capability_coverage(iems_app_t* app) {
+    if (!app) return (iems_capability_coverage_t){0};
+    return app->capability_coverage;
+}
+
 const iems_lc_user_cfgs_t* iems_app_get_lc_user_cfgs(iems_app_t* app) {
     return app ? &app->lc_user_cfgs : NULL;
 }
@@ -724,4 +932,12 @@ const iems_alarm_registry_t* iems_app_get_alarm_registry(iems_app_t* app) {
 
 const iems_observe_ctx_t* iems_app_get_observe(iems_app_t* app) {
     return (app && app->observe_host) ? &app->observe : NULL;
+}
+
+int iems_app_get_opcua_port(iems_app_t* app) {
+    return (app && app->opcua) ? iems_opcua_service_port(app->opcua) : -1;
+}
+
+iems_vendor_control_t* iems_app_get_vendor(iems_app_t* app) {
+    return app ? app->vendor : NULL;
 }

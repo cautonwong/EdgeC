@@ -224,6 +224,8 @@ add_edge_test(test_driver_dlt645 test_driver_dlt645.c)
 # 驱动私有头在 src/ 下（不进公开 include）
 target_include_directories(test_driver_dlt645 PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
 
+add_edge_test(test_driver_can test_driver_can.c)
+
 
 add_edge_test(test_dlt698_appconn test_dlt698_appconn.c)
 target_include_directories(test_dlt698_appconn PRIVATE ${CMAKE_SOURCE_DIR}/components/edge_io/src)
@@ -250,6 +252,8 @@ target_link_libraries(test_io_http PRIVATE CURL::libcurl)
 
 # 4. 流处理引擎测试 (Compute Plane)
 add_edge_test(test_stream_engine test_stream_engine.c)
+
+add_edge_test(test_stream_stage_arena test_stream_stage_arena.c)
 
 add_edge_test(test_stream_batch_ownership test_stream_batch_ownership.c)
 
@@ -302,6 +306,8 @@ add_edge_test(test_sensor_fusion test_sensor_fusion.c)
 
 add_edge_test(test_notch_filter test_notch_filter.c)
 
+add_edge_test(test_dsp_stage_isolation test_dsp_stage_isolation.c)
+
 add_edge_test(test_vibration_features test_vibration_features.c)
 
 add_edge_test(test_vibra_sense_rul test_vibra_sense_rul.c)
@@ -315,6 +321,9 @@ add_edge_test(test_os_port test_os_port.c)
 add_edge_test(test_license_engine test_license_engine.c)
 
 add_edge_test(test_ws_binary test_ws_binary.c)
+
+add_edge_test(test_edge_io_protocol_paths test_edge_io_protocol_paths.c)
+add_edge_test(test_edge_io_engine_paths test_edge_io_engine_paths.c)
 
 add_edge_test(test_edge_guard test_edge_guard.c)
 
@@ -349,6 +358,8 @@ add_edge_test(test_integration test_integration.c)
 add_edge_test(test_sdk_full_chain test_sdk_full_chain.c)
 
 add_edge_test(test_bus_orchestrator test_bus_orchestrator.c)
+
+add_edge_test(test_edge_api_isolation test_edge_api_isolation.c)
 
 add_edge_test(test_protocol_loopback test_protocol_loopback.c)
 
@@ -531,6 +542,14 @@ add_test(NAME test_northbound_dual_track_snf COMMAND test_northbound_dual_track_
 add_executable(test_iec104_type_test_suite test_iec104_type_test_suite.c)
 target_link_libraries(test_iec104_type_test_suite PRIVATE -Wl,--start-group edge_codec edge_core edge_linux_platform -Wl,--end-group)
 add_test(NAME test_iec104_type_test_suite COMMAND test_iec104_type_test_suite)
+
+
+add_edge_test(test_protocol_golden_vectors test_protocol_golden_vectors.c)
+target_compile_definitions(test_protocol_golden_vectors PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_protocol_golden_vectors PRIVATE cjson OpenSSL::Crypto)
+set_tests_properties(test_protocol_golden_vectors PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+add_edge_test(test_tmpdir_helper test_tmpdir_helper.c)
 
 
 add_executable(test_storage_powercut_resilience test_storage_powercut_resilience.c "${CMAKE_SOURCE_DIR}/tools/fault_injector/storage_powercut_fault_injector.c")

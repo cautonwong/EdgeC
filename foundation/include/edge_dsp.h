@@ -47,7 +47,6 @@ typedef struct {
 // FIR 滤波器
 typedef struct dsp_fir_s dsp_fir_t;
 dsp_fir_t* dsp_fir_create_in(dsp_fir_storage_t *storage, const double *taps, size_t num_taps);
-dsp_fir_t* dsp_fir_create(const double *taps, size_t num_taps);
 void dsp_fir_free(dsp_fir_t *f);
 double dsp_fir_process(dsp_fir_t *f, double in);
 
@@ -60,7 +59,6 @@ typedef struct {
 // IIR 滤波器 (直接 II 型)
 typedef struct dsp_iir_s dsp_iir_t;
 dsp_iir_t* dsp_iir_create_in(dsp_iir_storage_t *storage, uint32_t order, const double *b, const double *a);
-dsp_iir_t* dsp_iir_create(uint32_t order, const double *b, const double *a);
 void dsp_iir_free(dsp_iir_t *f);
 double dsp_iir_process(dsp_iir_t *f, double in);
 

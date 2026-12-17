@@ -93,12 +93,32 @@ endif()
 add_library(edge_codec STATIC ${EDGE_CODEC_SOURCES})
 target_include_directories(edge_codec PUBLIC include)
 target_link_libraries(edge_codec PUBLIC edge_foundation edge_netbuf edge_crypto)
-# Foundation libraries do not link edge_common_interface, so the --coverage
-# flags set there do not reach them. Instrument every first-party foundation .c
-# library directly; otherwise lcov only sees incidental header lines and the
-# foundation floor measures a mirage (ci/baseline/coverage_floor.txt).
+# Foundation libraries do not link edge_common_interface, so the --coverage and
+# sanitizer flags set there do not reach them. Instrument every first-party
+# foundation .c library directly; otherwise lcov only sees incidental header
+# lines and the foundation floor measures a mirage (ci/baseline/coverage_floor.txt),
+# and the __asan_default_options / __tsan_default_options hooks in edge_log.c are
+# compiled out so the runtimes fall back to fail-open defaults.
+set(_foundation_libs edge_foundation edge_log edge_math edge_netbuf edge_crypto edge_codec)
 if(COVERAGE OR ENABLE_COVERAGE)
-    foreach(_foundation_lib edge_foundation edge_log edge_math edge_netbuf edge_crypto edge_codec)
+    foreach(_foundation_lib ${_foundation_libs})
         target_compile_options(${_foundation_lib} PRIVATE --coverage)
     endforeach()
 endif()
+if(ENABLE_ASAN)
+    foreach(_foundation_lib ${_foundation_libs})
+        target_compile_options(${_foundation_lib} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+    endforeach()
+endif()
+if(ENABLE_TSAN)
+    foreach(_foundation_lib ${_foundation_libs})
+        target_compile_options(${_foundation_lib} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+    endforeach()
+endif()
+if(ENABLE_UBSAN)
+    foreach(_foundation_lib ${_foundation_libs})
+        target_compile_options(${_foundation_lib} PRIVATE -fsanitize=undefined -fno-omit-frame-pointer -fsanitize=float-divide-by-zero -fsanitize=bounds-strict)
+    endforeach()
+endif()
+unset(_foundation_libs)
+unset(_foundation_lib)

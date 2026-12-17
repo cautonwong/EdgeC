@@ -12,21 +12,23 @@
 
 int edge_uds_bind(void *pipe_handle, const char *path, mode_t mode) {
     uv_pipe_t *pipe = (uv_pipe_t *)pipe_handle;
-    if (!pipe || !path || !path[0]) return -1;
-    if (mode != 0600 && mode != 0660) return -1;
+    if (!pipe || !path || !path[0]) return UV_EINVAL;
+    if (mode != 0600 && mode != 0660) return UV_EINVAL;
 
     char tmpdir[512];
     char tmpsock[512];
     int n = snprintf(tmpdir, sizeof(tmpdir), "%s.d.XXXXXX", path);
-    if (n < 0 || (size_t)n >= sizeof(tmpdir)) return -1;
+    if (n < 0 || (size_t)n >= sizeof(tmpdir)) return UV_ENAMETOOLONG;
 
     /* mkdtemp guarantees a fresh owner-0700 directory, so a pre-created
-     * '<path>.d.<pid>' in a world-writable parent cannot be reused. */
-    if (!mkdtemp(tmpdir)) return -1;
+     * '<path>.d.<pid>' in a world-writable parent cannot be reused. A missing
+     * parent directory surfaces here as UV_ENOENT (not the misleading
+     * "operation not permitted" that raw -1 maps to in uv_strerror). */
+    if (!mkdtemp(tmpdir)) return uv_translate_sys_error(errno);
     n = snprintf(tmpsock, sizeof(tmpsock), "%s/sock", tmpdir);
     if (n < 0 || (size_t)n >= sizeof(tmpsock)) {
         rmdir(tmpdir);
-        return -1;
+        return UV_ENAMETOOLONG;
     }
     unlink(tmpsock);
     int rc = uv_pipe_bind(pipe, tmpsock);
@@ -38,8 +40,7 @@ int edge_uds_bind(void *pipe_handle, const char *path, mode_t mode) {
         int saved = errno;
         unlink(tmpsock);
         rmdir(tmpdir);
-        errno = saved;
-        return -1;
+        return uv_translate_sys_error(saved);
     }
     rmdir(tmpdir);
     return 0;

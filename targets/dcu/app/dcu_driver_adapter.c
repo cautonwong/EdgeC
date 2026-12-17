@@ -45,7 +45,8 @@ static uint8_t s_meter_addr_bcd[MAX_METERS][6];
 /* 645 不再向驱动暴露任何查找：驱动只认 DI(协议号)，OAD↔DI 与 scale 都在 cmd 层。
  * 表地址 BCD 走 edge_api 的 meta 登记（物理寻址），也不再经过驱动注入。 */
 
-void dcu_driver_adapter_set_meters(const production_meter_t *meters, uint32_t count) {
+void dcu_driver_adapter_set_meters(const production_meter_t *meters, uint32_t count,
+                                   edge_api_t *edge_api) {
     if (!meters) return;
     if (count > MAX_METERS) count = MAX_METERS;
     for (uint32_t i = 0; i < count; i++) {
@@ -68,7 +69,7 @@ void dcu_driver_adapter_set_meters(const production_meter_t *meters, uint32_t co
     }
     /* [ADR-002] 表地址是物理寻址信息，不是语义映射：走 edge_api 的 meta 登记，
      * 由请求层在 req_prepare 时交给驱动，不再经过 ctx 注入。 */
-    edge_api_set_protocol_meta("DLT645", s_meter_addr_bcd, count);
+    edge_api_set_protocol_meta(edge_api, "DLT645", s_meter_addr_bcd, count);
 }
 
 static uint8_t _proto_of(const char *proto) {

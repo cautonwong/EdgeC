@@ -52,9 +52,22 @@ int edge_port_adapter_from_console_logger(edge_logger_port_t *out_logger);
 
 /**
  * @brief Create pure mock/fake ports for 100% isolated host unit tests
+ *
+ * Each storage owns an independent tag table and simulated clock, so two tests
+ * (or two devices) never share mock state.
  */
-int edge_port_create_mock_ports(edge_consumer_ports_t *out_ports,
-                                double initial_tag_val);
+typedef struct {
+    alignas(max_align_t) uint8_t raw[8192];
+} edge_mock_ports_storage_t;
+
+int edge_port_create_mock_ports_in(edge_mock_ports_storage_t *storage,
+                                   edge_consumer_ports_t *out_ports,
+                                   double initial_tag_val);
+
+/**
+ * @brief Release the mock instance created by edge_port_create_mock_ports_in
+ */
+void edge_port_destroy_mock_ports(edge_mock_ports_storage_t *storage);
 
 #ifdef __cplusplus
 }

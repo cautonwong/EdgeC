@@ -396,7 +396,7 @@ static int _execute_archive_method(dcu_inventory_t *inv, const router_sink_ops_t
             const production_meter_t *m = dcu_inventory_by_seq(inv, op->config_seq);
             if (!m) return EDGE_SLAVE_SRC_NOT_FOUND;
             char address[MAX_ADDR_LEN];
-            strncpy(address, m->address, sizeof(address) - 1);
+            memcpy(address, m->address, sizeof(address) - 1);
             address[sizeof(address) - 1] = '\0';
             int del = _delete_addr(sink, address);
             if (del != 0) return del;
@@ -434,6 +434,6 @@ int dcu_698_acq_6000_execute(const dcu_698_object_t *obj, uint8_t method_id, con
 
     int rc = _execute_archive_method(inv, sink, method_id, op);
     /* D-62：地址表是档案的投影，档案变更（含回滚）后重建，避免按旧下标寻址。 */
-    dcu_driver_adapter_set_meters(inv->meters, inv->count);
+    dcu_driver_adapter_set_meters(inv->meters, inv->count, inv->edge_api);
     return rc;
 }

@@ -69,6 +69,7 @@ static void test_datahub_aggregate_root(void) {
     assert(rmsg.payload.val.f == 123.456);
 
     datahub_destroy(&hub);
+    for (int i = 0; i < 200 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);
     printf("  -> PASS: datahub_t encapsulation verified.\n");
 }
@@ -81,7 +82,7 @@ static void test_stream_engine_aggregate_root(void) {
     datahub_t hub;
     datahub_init(&hub, &loop, "test_se_hub", 256, NULL, 0, NULL);
 
-    stream_engine_storage_t engine_storage;
+    static stream_engine_storage_t engine_storage;
     stream_engine_t *engine = stream_engine_create_in_datahub(&engine_storage, &hub, &loop, NULL, NULL);
     assert(engine != NULL);
 
@@ -120,6 +121,7 @@ static void test_stream_engine_aggregate_root(void) {
 
     stream_engine_destroy(engine);
     datahub_destroy(&hub);
+    for (int i = 0; i < 200 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);
     printf("  -> PASS: stream_engine_t stage management encapsulation verified.\n");
 }

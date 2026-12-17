@@ -168,6 +168,9 @@ int sqlite_svc_get_param(sqlite_svc_t *svc, const char *product, uint32_t tag_id
  */
 void *sqlite_svc_get_db_handle(sqlite_svc_t *svc);
 
+/** @brief Path this service was opened with; NULL for a NULL service. */
+const char *sqlite_svc_db_path(const sqlite_svc_t *svc);
+
 /**
  * @brief Arm/disarm the crash-before-COMMIT test seam on this service
  * instance (target config_load and crash tests only).

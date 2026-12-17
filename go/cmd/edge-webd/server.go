@@ -220,6 +220,9 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 	if path == "/api/v1/control" || path == "/api/v1/apps" {
 		return true
 	}
+	if strings.HasPrefix(path, "/api/v1/alarms/") {
+		return canonicalAlarmAction(path)
+	}
 	if strings.HasPrefix(path, "/api/v1/apps/") {
 		parts := strings.Split(strings.TrimPrefix(path, "/api/v1/apps/"), "/")
 		if len(parts) == 2 && (parts[1] == "start" || parts[1] == "stop" ||
@@ -362,11 +365,15 @@ func authMe(user userRecord, s *session) map[string]interface{} {
 	if display == "" {
 		display = user.Username
 	}
+	permissions := []string{}
+	if user.Role == "admin" || user.Role == "operator" {
+		permissions = []string{"core.alarm:write"}
+	}
 	return map[string]interface{}{
 		"username":           user.Username,
 		"displayName":        display,
 		"roles":              []map[string]string{{"roleId": user.Role}},
-		"permissions":        []string{},
+		"permissions":        permissions,
 		"csrfToken":          s.CSRFToken,
 		"mustChangePassword": false,
 	}
@@ -397,7 +404,7 @@ func (w *webd) handleLogout(rw http.ResponseWriter, r *http.Request, s *session)
 
 func (w *webd) handleSystemInfo(rw http.ResponseWriter, r *http.Request) {
 	status, env, err := w.uds.do(r.Context(), http.MethodGet, "/api/v1/system/info", nil,
-		requestID(r))
+		requestID(r), "")
 	if err != nil || env == nil || status >= 400 {
 		message := "management plane unavailable"
 		if err != nil {
@@ -441,6 +448,16 @@ func (w *webd) dispatchAuthenticated(rw http.ResponseWriter, r *http.Request, s 
 		w.proxyPoints(rw, r)
 	case r.Method == http.MethodGet && path == "/api/v1/devices":
 		w.proxyDevices(rw, r)
+	case r.Method == http.MethodGet && path == "/api/v1/alarms":
+		w.proxyAlarms(rw, r, s.Username)
+	case r.Method == http.MethodGet && path == "/api/v1/alarms/archive":
+		w.proxyAlarms(rw, r, s.Username)
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/v1/alarms/"):
+		if !canonicalAlarmAction(path) {
+			writeError(rw, r, http.StatusNotFound, "NOT_FOUND", "route not found")
+			return
+		}
+		w.proxyAlarms(rw, r, s.Username)
 	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && path == "/api/v1/apps":
 		w.proxyApps(rw, r)
 	case r.Method == http.MethodPost && path == "/api/v1/control":
@@ -480,6 +497,29 @@ func canonicalAppPath(method, path string) bool {
 		return len(segments) == 3 && segments[1] == "secrets" && segments[2] != ""
 	case http.MethodDelete:
 		return len(segments) == 2 && segments[1] == "grants"
+	}
+	return false
+}
+
+// canonicalAlarmAction admits only POST /api/v1/alarms/{numeric-id}/{verb}
+// from the proposed alarm-management contract.
+func canonicalAlarmAction(path string) bool {
+	rest := strings.TrimPrefix(path, "/api/v1/alarms/")
+	if rest == path || rest == "" {
+		return false
+	}
+	segments := strings.Split(rest, "/")
+	if len(segments) != 2 || segments[0] == "" {
+		return false
+	}
+	for _, c := range segments[0] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	switch segments[1] {
+	case "ack", "silence", "unsilence":
+		return true
 	}
 	return false
 }
@@ -568,7 +608,7 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 			}
 			if handles != "" {
 				status, env, err := w.uds.do(r.Context(), http.MethodGet,
-					"/api/v1/points/latest?handles="+handles, nil, requestID(r))
+					"/api/v1/points/latest?handles="+handles, nil, requestID(r), "")
 				if err == nil && env != nil && status < 400 {
 					var data interface{}
 					_ = json.Unmarshal(env.Data, &data)

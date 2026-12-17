@@ -28,6 +28,7 @@ struct iems_node_s {
     iems_node_config_t cfg;
     edge_composition_container_storage_t comp_storage;
     edge_composition_container_t *comp_root;
+    struct edge_api_s *edge_api;
     datahub_t *hub;
     point_store_t *point_store;
     point_slot_t *point_slots;
@@ -311,6 +312,14 @@ point_store_t *iems_node_get_point_store(iems_node_t *node) {
 
 const edge_latest_value_port_t *iems_node_get_latest_value_port(iems_node_t *node) {
     return node ? &node->latest_value : NULL;
+}
+
+struct edge_api_s *iems_node_get_edge_api(iems_node_t *node) {
+    return node ? node->edge_api : NULL;
+}
+
+void iems_node_set_edge_api(iems_node_t *node, struct edge_api_s *api) {
+    if (node) node->edge_api = api;
 }
 
 edge_composition_container_t *iems_node_get_container(iems_node_t *node) {
@@ -631,7 +640,10 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
         if (src) src->rejected++;
         return IEMS_WRITE_DENIED_WRITE_DISABLED;
     }
-    if ((cmd->valid_mask & IEMS_PCS_COMMAND_VALID_P) == 0 || !isfinite(cmd->p_kw)) {
+    const bool has_p = (cmd->valid_mask & IEMS_PCS_COMMAND_VALID_P) != 0u;
+    const bool has_q = (cmd->valid_mask & IEMS_PCS_COMMAND_VALID_Q) != 0u;
+    if ((!has_p && !has_q) || (has_p && !isfinite(cmd->p_kw)) ||
+        (has_q && !isfinite(cmd->q_kvar))) {
         if (src) src->rejected++;
         return IEMS_WRITE_DENIED_INVALID;
     }
@@ -652,34 +664,55 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
             if (src) src->rejected++;
             return IEMS_WRITE_DENIED_STALE;
         }
-        /* 0.5 kW 死区内不重写；心跳到期强制一次，保证设备有周期刷新。 */
-        bool heartbeat = node->last_written_ts_ms != 0 && cmd->ts_ms >= node->last_written_ts_ms &&
-                         cmd->ts_ms - node->last_written_ts_ms >= IEMS_PCS_COMMAND_HEARTBEAT_MS;
-        if (node->pcs_cmd_stats.by_source[IEMS_PCS_SOURCE_STRATEGY].accepted > 0 && !heartbeat &&
-            fabs(cmd->p_kw - node->last_written_kw) < IEMS_PCS_COMMAND_DEADBAND_KW) {
-            if (src) src->dropped++;
-            return IEMS_WRITE_DENIED_DEADBAND;
+        /* 0.5 kW 死区内不重写；心跳到期强制一次，保证设备有周期刷新。Q-only
+         * 命令不碰 8005，也不参与这个 P 死区。 */
+        if (has_p) {
+            bool heartbeat = node->last_written_ts_ms != 0 && cmd->ts_ms >= node->last_written_ts_ms &&
+                             cmd->ts_ms - node->last_written_ts_ms >= IEMS_PCS_COMMAND_HEARTBEAT_MS;
+            if (node->pcs_cmd_stats.by_source[IEMS_PCS_SOURCE_STRATEGY].accepted > 0 && !heartbeat &&
+                fabs(cmd->p_kw - node->last_written_kw) < IEMS_PCS_COMMAND_DEADBAND_KW) {
+                if (src) src->dropped++;
+                return IEMS_WRITE_DENIED_DEADBAND;
+            }
         }
     }
 
-    double permitted_kw = _iems_node_clamp_pcs_tag(node, cmd->p_kw);
+    double permitted_kw = 0.0;
     double actual_kw = 0.0;
-    int dispatch_rc = iems_node_dispatch_power(node, permitted_kw, &actual_kw);
+    int dispatch_rc = 0;
     int exec_rc = 0;
-    if (node->execution.write_tag) {
-        atomic_store(&node->verified_kw, actual_kw);
-        exec_rc =
-            node->execution.write_tag(node->execution.ctx, bus_id, slave_id, IEMS_TAG_PCS_CONTROL,
-                                      actual_kw, proto, _iems_pcs_write_done, node);
-        if (exec_rc != 0) node->pcs_cmd_stats.execution_errors++;
+    /* The P safety ladder passes Q=0 to the controller. A P-only command must
+     * not erase an independently applied Q target, so keep it and restore it
+     * after the P path. Safety zeroes Q on purpose and is not restored. */
+    const double q_keep = node->pcs_ctrl.current_reactive_kvar;
+    if (has_p) {
+        permitted_kw = _iems_node_clamp_pcs_tag(node, cmd->p_kw);
+        dispatch_rc = iems_node_dispatch_power(node, permitted_kw, &actual_kw);
+        if (node->execution.write_tag) {
+            atomic_store(&node->verified_kw, actual_kw);
+            exec_rc = node->execution.write_tag(node->execution.ctx, bus_id, slave_id,
+                                                IEMS_TAG_PCS_CONTROL, actual_kw, proto,
+                                                _iems_pcs_write_done, node);
+            if (exec_rc != 0) node->pcs_cmd_stats.execution_errors++;
+        }
+        if (dispatch_rc < 0 && !safety) {
+            /* 安全梯拒绝已经写 0：计数，不改上一次有效写入。 */
+            if (src) src->rejected++;
+            return dispatch_rc;
+        }
     }
-    if (dispatch_rc < 0 && !safety) {
-        /* 安全梯拒绝已经写 0：计数，不改上一次有效写入。 */
-        if (src) src->rejected++;
-        return dispatch_rc;
+    /* P 的安全梯把控制器 Q 归零，所以 Q 在 P 之后应用；Q-only 命令没有 8005
+     * 执行写。P-only 命令恢复原来的 Q；安全旁路是零功率命令，不设 Q。 */
+    if (has_q && !safety) {
+        if (iems_pcs_set_reactive_kvar(&node->pcs_ctrl, cmd->q_kvar) != 0) {
+            if (src) src->rejected++;
+            return IEMS_WRITE_DENIED_INVALID;
+        }
+    } else if (has_p && !safety) {
+        (void)iems_pcs_set_reactive_kvar(&node->pcs_ctrl, q_keep);
     }
     if (src) src->accepted++;
-    if (!safety) {
+    if (!safety && has_p) {
         /* 死区基线是最后真正写下的值，不是需求值：ramp/夹仍在收敛时，
          * 同一个需求下一拍要再写一次才能继续逼近。 */
         node->last_written_kw = actual_kw;
@@ -688,7 +721,7 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
     node->pcs_cmd_stats.last_source = (uint32_t)cmd->source;
     node->pcs_cmd_stats.last_seq = cmd->seq;
     node->pcs_cmd_stats.last_ts_ms = cmd->ts_ms;
-    node->pcs_cmd_stats.last_applied_kw = actual_kw;
+    if (has_p) node->pcs_cmd_stats.last_applied_kw = actual_kw;
     node->pcs_cmd_stats.last_apply_ms = cmd->ts_ms;
     return exec_rc != 0 ? exec_rc : 0;
 }
@@ -800,6 +833,10 @@ int iems_node_set_write_enable(iems_node_t *node, bool enable) {
 
 bool iems_node_write_enabled(const iems_node_t *node) {
     return node ? node->write_enable : false;
+}
+
+bool iems_node_shadow_mode(const iems_node_t *node) {
+    return node ? node->execution.shadow_mode : true;
 }
 
 double iems_node_max_pcs_power_kw(const iems_node_t *node) {

@@ -87,7 +87,8 @@ def _symbols(text):
         if len(parts) < 8 or parts[3] not in ("OBJECT", "TLS"):
             continue
         try:
-            size = int(parts[2])
+            # readelf prints symbol sizes >= 0x10000 in hexadecimal.
+            size = int(parts[2], 0)
         except ValueError:
             continue
         symbols.append((parts[6], parts[4], parts[7], size))
@@ -221,11 +222,12 @@ def _selftest():
         "     7: 0000000000000000     4 TLS     GLOBAL DEFAULT    6 tls_state",
         "     9: 0000000000000000     8 OBJECT  GLOBAL DEFAULT    5 __gcov0.foo",
         "    11: 0000000000000000    16 OBJECT  LOCAL  DEFAULT    7 k_ops",
+        "    13: 0000000000000000 0x138000 OBJECT  LOCAL  DEFAULT    3 big_arena",
     ])
     sections = _sections(section_text)
     symbols = _symbols(symbol_text)
     got = {name for name, _section, _size in _violations(sections, symbols)}
-    expected = {"g_space_state", "__g_state", "tls_state"}
+    expected = {"g_space_state", "__g_state", "tls_state", "big_arena"}
     failures = 0
 
     def check(label, ok):
@@ -242,6 +244,9 @@ def _selftest():
           and ("tls_state" in {symbol[2] for symbol in symbols}))
     check("writable .rodata-like, TLS and __-prefixed globals are flagged; "
           "RELRO and gcov pass", got == expected)
+    check("hexadecimal readelf sizes (>= 100 KB) are parsed, never skipped",
+          any(name == "big_arena" and size == 0x138000
+              for name, _section, size in _violations(sections, symbols)))
     check("cmd/, tests/ and third-party/ sources are not checked",
           not _checked_source("targets/dcu/app/main.c")
           and not _checked_source("tests/test_x.c")

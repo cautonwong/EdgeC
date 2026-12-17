@@ -150,7 +150,7 @@ static void test_dcu_node_domain_methods_and_events(void **state) {
 
     /* 6. 下行遥控动作 -> 派发 REMOTE_TRIP 事件，并提交控制请求。
      *
-     * 本测试没有总线（没调 edge_api_init），所以提交一定失败，返回 -5。
+     * 本测试没有给结点绑定 edge_api（没调 dcu_node_set_edge_api），所以提交一定失败，返回 -5。
      * 0 只表示"已受理"，执行结果只由完成回调报告；本用例不传回调。
      * 关键是**不能是 0**，否则上层会把"提交成功"当成"命令出了门"。 */
     rc = dcu_node_execute_control(node, "202610180001", OI_REMOTE_CONTROL, true, NULL, NULL);

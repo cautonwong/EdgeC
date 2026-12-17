@@ -11,12 +11,17 @@
 #include "edge_driver_runtime.h"
 #include "edge_latest_value_port.h"
 #include "edge_params.h"
+#include "edge_api.h"
 #include "edge_params_sqlite_adapter.h"
 #include "edgeos/edge_app_mgr.h"
 #include "iems_app.h"
 #include "iems_app_manager_adapter.h"
 #include "iems_app_observe.h"
 #include "iems_app_runtime.h"
+#include "iems_alarm_evaluator.h"
+#include "iems_alarm_management.h"
+#include "iems_capability_launch.h"
+#include "iems_config_loader.h"
 #include "iems_control_loop.h"
 #include "iems_execution_adapter.h"
 #include "iems_health_monitor.h"
@@ -25,12 +30,14 @@
 #include "iems_north_adapter.h"
 #include "iems_north_transport.h"
 #include "iems_north_listener.h"
+#include "iems_opcua_service.h"
 #include "iems_pcs_settings.h"
 #include "iems_poll_scheduler.h"
 #include "iems_pressure_adapter.h"
 #include "iems_southbound_adapter.h"
 #include "iems_strategy_host.h"
 #include "iems_ui_channel.h"
+#include "iems_vendor_control.h"
 #include "north_driver_adapter.h"
 #include "north_source_datahub_adapter.h"
 #include "northbound_mgr.h"
@@ -50,9 +57,13 @@ struct iems_app_s {
     edge_latest_value_port_t latest_value;
     arbiter_t* arb;
     bus_orchestrator_t* orch;
+    bus_orchestrator_storage_t orch_storage;
+    edge_api_storage_t edge_api_storage;
+    edge_api_t* edge_api;
     edge_driver_runtime_t driver_runtime;
     snf_store_port_t snf_store;
     stream_engine_t* stream_eng;
+    stream_engine_storage_t stream_eng_storage;
     northbound_mgr_t* north;
     north_source_datahub_ctx_t nb_source_ctx;
     north_driver_adapter_storage_t north_driver_storage;
@@ -80,6 +91,12 @@ struct iems_app_s {
     /* W2-03: schema-validated site config, one SOC policy instance and the
      * closed BESS control loop. */
     iems_site_config_t site;
+    /* G2: startup old/shadow/new per capability (missing file = all old). */
+    iems_capability_launch_t capability_launch;
+    iems_capability_coverage_t capability_coverage;
+    /* P6-04b model kept for the vendor binding (device no/template/route). */
+    iems_config_model_t config_model;
+    iems_vendor_control_t *vendor;
     iems_control_loop_ctx_t control_loop;
     iems_bess_storage_t bess_storage;
     iems_bess_t* bess;
@@ -90,6 +107,11 @@ struct iems_app_s {
     bool buses_attempted;
     bool started;
     bool alarm_loaded;
+    iems_alarm_evaluator_t alarm_evaluator;
+    iems_alarm_store_t *alarm_store; /**< persistent ack/silence rows; NULL disables the surface */
+    bool alarm_evaluator_ready;
+    bool alarm_timer_initialized;
+    uv_timer_t timer_alarm;
     bool destroy_failed;
     iems_bus_wiring_t wiring;
     bool monitor_initialized;
@@ -119,6 +141,8 @@ struct iems_app_s {
     iems_ui_channel_t ui;
     iems_north_listener_t north_listener;
     iems_north_iec104_t north_iec104;
+    iems_opcua_service_t* opcua;
+    bool opcua_config_invalid; /* 配置了但被拒：iems_app_start 拒绝启动 */
     rest_uds_server_t* ctl_server;
     iems_app_runtime_t* app_runtime;
 };

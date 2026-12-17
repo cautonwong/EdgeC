@@ -10,7 +10,7 @@ typedef struct uv_loop_s uv_loop_t;
 #include "shmring.h"
 #include "datahub_ops.h"
 
-#define DATAHUB_STORAGE_BYTES 12288
+#define DATAHUB_STORAGE_BYTES 45056
 
 typedef struct {
     alignas(max_align_t) uint8_t raw[DATAHUB_STORAGE_BYTES];

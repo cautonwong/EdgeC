@@ -7,10 +7,13 @@
 
 #include "stream_engine.h"
 
+static stream_engine_storage_t g_engine_storage;
+static stream_engine_t *g_engine;
+
 static void test_ema_smoothing(void** state) {
     (void)state;
     // 创建一个 alpha 为 0.5 的 EMA 算子
-    pipeline_stage_t* ema = stage_ema_create(0.5);
+    pipeline_stage_t* ema = stage_ema_create(g_engine, 0.5);
     pipe_msg_t ev = {.type = PIPEMSG_TYPE_SCALAR, .tag_id = 1001};
 
     // 1. 初始值
@@ -38,7 +41,7 @@ static void test_ema_smoothing(void** state) {
 static void test_clamp_bounds(void** state) {
     (void)state;
     // 限幅 0.0 ~ 100.0
-    pipeline_stage_t* clamp = stage_clamp_create(0.0, 100.0);
+    pipeline_stage_t* clamp = stage_clamp_create(g_engine, 0.0, 100.0);
     pipe_msg_t ev = {.type = PIPEMSG_TYPE_SCALAR, .tag_id = 1001};
 
     // 正常值
@@ -65,7 +68,7 @@ static void test_clamp_bounds(void** state) {
 static void test_peak_shaving_v2(void** state) {
     (void)state;
     // 门限 5000W，控制 Tag 2001
-    pipeline_stage_t* shave = stage_peak_shaving_create(5000.0, 2001);
+    pipeline_stage_t* shave = stage_peak_shaving_create(g_engine, 5000.0, 2001);
     pipe_msg_t ev = {.type = PIPEMSG_TYPE_SCALAR, .tag_id = 1001, .payload.val.f = 6000.0};
 
     // 执行削峰决策
@@ -82,10 +85,14 @@ static void test_peak_shaving_v2(void** state) {
 }
 
 int main(void) {
+    g_engine = stream_engine_create_in(&g_engine_storage, NULL, NULL, NULL, NULL);
+    if (!g_engine) return 1;
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_ema_smoothing),
         cmocka_unit_test(test_clamp_bounds),
         cmocka_unit_test(test_peak_shaving_v2),
     };
-    return cmocka_run_group_tests(tests, NULL, NULL);
+    int rc = cmocka_run_group_tests(tests, NULL, NULL);
+    stream_engine_destroy(g_engine);
+    return rc;
 }
