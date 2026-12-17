@@ -158,8 +158,8 @@ static char *_alarm_silence_call(const rest_control_port_t *port, const char *id
                                  const char *body, int *inner) {
     cJSON *root = cJSON_Parse(body && body[0] ? body : "{}");
     cJSON *item = root ? cJSON_GetObjectItemCaseSensitive(root, "durationMinutes") : NULL;
-    double minutes = cJSON_IsNumber(item) ? item->valuedouble : 0;
-    bool valid = cJSON_IsNumber(item) && minutes >= 1.0 &&
+    double minutes = (item && cJSON_IsNumber(item)) ? item->valuedouble : 0;
+    bool valid = item && cJSON_IsNumber(item) && minutes >= 1.0 &&
                  minutes <= (double)(INT64_MAX / 60000);
     int64_t duration = valid ? (int64_t)minutes : 0;
     if (valid && (double)duration != minutes) valid = false;
