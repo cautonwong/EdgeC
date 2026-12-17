@@ -87,12 +87,12 @@ void edge_log_out(edge_log_t *logger, edge_log_cat_t cat, int level, const char 
 
 #if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
 __attribute__((visibility("default"), used)) const char *__asan_default_options(void) {
-    return "detect_leaks=0:halt_on_error=1";
+    return "detect_leaks=0:halt_on_error=1:exitcode=66";
 }
 #endif
 
 #if defined(__SANITIZE_THREAD__) || __has_feature(thread_sanitizer)
 __attribute__((visibility("default"), used)) const char *__tsan_default_options(void) {
-    return "halt_on_error=0:suppress_equal_stacks=1:die_after_fork=0:exitcode=0";
+    return "halt_on_error=1:suppress_equal_stacks=1:die_after_fork=0:exitcode=66";
 }
 #endif
