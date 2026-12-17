@@ -99,7 +99,7 @@ static void test_composition_root_lifecycle(void **state) {
     assert_int_equal(edge_composition_root_get_ports(root, &ports), 0);
     assert_non_null(ports.reader.read_tag);
     assert_non_null(ports.writer.write_tag);
-    assert_non_null(ports.clock.now_us);
+    assert_non_null(ports.clock.mono_ns);
     assert_non_null(ports.logger.log_msg);
 
     edge_composition_metrics_t metrics;

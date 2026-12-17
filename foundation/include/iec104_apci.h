@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdalign.h>
 
+#include "edge_clock_port.h"
 #include "net_buf.h"
 
 #ifdef __cplusplus
@@ -58,6 +59,13 @@ void iec104_apci_set_nr(iec104_apci_mgr_t *mgr, uint16_t nr);
  * @brief 初始化 APCI 管理器
  */
 void iec104_apci_init(iec104_apci_mgr_t *mgr);
+
+/**
+ * @brief 注入单调时钟（clock.mono_ns == NULL 时回退 CLOCK_MONOTONIC）
+ *
+ * 安装的时钟在 iec104_apci_release_unacked() 的会话复位中保留。
+ */
+void iec104_apci_set_clock(iec104_apci_mgr_t *mgr, edge_clock_port_t clock);
 
 /**
  * @brief 释放全部未确认 I 帧的 net_buf 备份，并把窗口/定时器恢复到新建状态

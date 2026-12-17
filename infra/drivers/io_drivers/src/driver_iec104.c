@@ -107,6 +107,17 @@ static void iec104_on_cleanup(edge_driver_ctx_t *ctx) {
     s->initialized = false;
 }
 
+static void iec104_apply_clock(iec104_session_t *s, const edge_slave_source_ops_t *slave) {
+    if (!s || !s->apci) return;
+    edge_clock_port_t clock = {0};
+    if (slave && slave->clock.mono_ns) {
+        clock.ctx = slave->clock.ctx;
+        clock.mono_ns = slave->clock.mono_ns;
+        clock.wall_ms = slave->clock.wall_ms;
+    }
+    iec104_apci_set_clock(s->apci, clock);
+}
+
 /* 死区缓存：找 ioa 的槽位，找不到就占一个空槽 */
 static iec104_cache_slot_t *iec104_cache_find(iec104_session_t *s, uint32_t ioa, bool create) {
     iec104_cache_slot_t *free_slot = NULL;
@@ -418,6 +429,7 @@ static int iec104_req_slave_exchange(void *priv_v, void *session, const uint8_t 
     iec104_session_t *s = (iec104_session_t *)session;
     if (!s || !in || !out || !consumed) return -1;
     *consumed = 0;
+    iec104_apply_clock(s, src);
 
     struct net_buf_simple asdu;
     iec104_apci_frame_t frame;
@@ -638,7 +650,10 @@ static int iec104_req_tick(void *priv_v, const edge_north_source_ops_t *north, v
     iec104_session_t *s = (iec104_session_t *)priv_v;
     if (!s || !pool || !out_tx) return -1;
 
-    uint64_t now = uv_hrtime() / 1000000;
+    iec104_apply_clock(s, slave);
+    uint64_t now = (slave && slave->clock.mono_ns)
+                       ? slave->clock.mono_ns(slave->clock.ctx) / 1000000ULL
+                       : uv_hrtime() / 1000000ULL;
 
     /* 1. 主站建链 */
     if (iec104_apci_get_state(s->apci) == IEC104_STATE_DISCONNECTED && s->needs_gi) {
