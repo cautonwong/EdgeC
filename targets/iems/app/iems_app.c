@@ -611,10 +611,13 @@ static int _assemble_node(iems_app_t* app, uv_loop_t* loop, const iems_app_confi
  * at startup: only `new` leaves the downlink control gate open. */
 static int _load_site_config(iems_app_t* app, const iems_app_config_t* cfg) {
     char capability_err[256];
-    if (iems_capability_launch_load_dir(cfg ? cfg->config_dir : NULL, &app->capability_launch,
-                                        capability_err, sizeof(capability_err)) != 0) {
+    const char* launch_dir = (cfg && cfg->launch_config_dir && cfg->launch_config_dir[0])
+                                 ? cfg->launch_config_dir
+                                 : (cfg ? cfg->config_dir : NULL);
+    if (iems_capability_launch_load_dir(launch_dir, &app->capability_launch, capability_err,
+                                        sizeof(capability_err)) != 0) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS capability launch refused at %s: %s; boot aborted",
-                  (cfg && cfg->config_dir) ? cfg->config_dir : "(unset)", capability_err);
+                  launch_dir ? launch_dir : "(unset)", capability_err);
         return -1;
     }
     iems_capability_state_t states[IEMS_CAPABILITY_LAUNCH_MAX];
