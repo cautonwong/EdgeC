@@ -183,6 +183,10 @@ int iec_asdu_parse_c_sc_na_1(struct net_buf_simple *b, uint32_t *ioa, uint8_t *s
 int iec_asdu_parse_c_se_nc_1(struct net_buf_simple *b, uint32_t *ioa, float *val, uint8_t *qos,
                              const iec_addr_config_t *conf);
 
+/* C_CS_NA_1 (时钟同步命令) */
+int iec_asdu_parse_c_cs_na_1(struct net_buf_simple *b, uint32_t *ioa, uint8_t time[7],
+                             const iec_addr_config_t *conf);
+
 /* C_SE_NC_1 (设点命令, 短浮点数) */
 int iec_asdu_add_c_se_nc_1(net_buf_t *buf, uint32_t ioa, float val, uint8_t qos, bool select,
                            const iec_addr_config_t *conf);

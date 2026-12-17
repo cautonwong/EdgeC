@@ -544,6 +544,12 @@ target_link_libraries(test_iec104_type_test_suite PRIVATE -Wl,--start-group edge
 add_test(NAME test_iec104_type_test_suite COMMAND test_iec104_type_test_suite)
 
 
+add_edge_test(test_protocol_golden_vectors test_protocol_golden_vectors.c)
+target_compile_definitions(test_protocol_golden_vectors PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(test_protocol_golden_vectors PRIVATE cjson OpenSSL::Crypto)
+set_tests_properties(test_protocol_golden_vectors PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+
 add_executable(test_storage_powercut_resilience test_storage_powercut_resilience.c "${CMAKE_SOURCE_DIR}/tools/fault_injector/storage_powercut_fault_injector.c")
 target_include_directories(test_storage_powercut_resilience PRIVATE "${CMAKE_SOURCE_DIR}/tools/fault_injector")
 target_link_libraries(test_storage_powercut_resilience PRIVATE SQLite::SQLite3)
