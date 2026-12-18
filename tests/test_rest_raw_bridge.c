@@ -35,6 +35,7 @@ typedef struct {
     raw_io_on_complete_ex_cb cb;
     void *user_data;
     int submissions;
+    size_t tx_len;
 } capture_t;
 
 static capture_t g_capture;
@@ -53,6 +54,7 @@ int __wrap_edge_api_raw_io_ex(edge_api_t *api, int bus_id, net_buf_t *tx_buf, ra
     g_capture.cb = cb;
     g_capture.user_data = user_data;
     g_capture.submissions++;
+    g_capture.tx_len = tx_buf ? tx_buf->b.len : 0;
     if (tx_buf) net_buf_unref(tx_buf); /* the real entry takes ownership of tx */
     return 0;                          /* simulated in-flight; the test completes it */
 }
@@ -217,12 +219,78 @@ static void test_completion_updates_only_owner(void **state) {
     g_capture_mode = false;
 }
 
+static char *dispatch_raw_hex(bridge_fixture_t *f, rest_server_state_t *state, const char *hex) {
+    size_t body_size = strlen(hex) + 64;
+    char *body = malloc(body_size);
+    assert_non_null(body);
+    snprintf(body, body_size, "{\"bus_id\":0,\"payload\":\"%s\"}", hex);
+    int status = 0;
+    char *resp = rest_dispatch_with_state(f->svc, state, "POST", "/api/v1/io/raw", body, &status);
+    free(body);
+    assert_non_null(resp);
+    return resp;
+}
+
+static void test_raw_io_bounds_and_strict_hex(void **state) {
+    bridge_fixture_t *f = (bridge_fixture_t *)*state;
+    rest_server_state_t *st = calloc(1, sizeof(*st));
+    assert_non_null(st);
+    rest_server_state_init(st);
+    g_capture_mode = true;
+
+    /* Pool is 256 bytes, net_buf_alloc reserves 64 -> 192 bytes of tailroom. */
+    size_t big_bytes = 193;
+    char *hex = malloc(big_bytes * 2 + 1);
+    assert_non_null(hex);
+    memset(hex, 'a', big_bytes * 2);
+    hex[big_bytes * 2] = '\0';
+    memset(&g_capture, 0, sizeof(g_capture));
+    char *resp = dispatch_raw_hex(f, st, hex);
+    assert_non_null(strstr(resp, "\"status\":\"error\""));
+    assert_non_null(strstr(resp, "payload_too_large"));
+    assert_int_equal(g_capture.submissions, 0);
+    free(resp);
+
+    /* Exactly at the tailroom bound is accepted and forwarded. */
+    size_t fit_bytes = 192;
+    memset(hex, 'a', fit_bytes * 2);
+    hex[fit_bytes * 2] = '\0';
+    memset(&g_capture, 0, sizeof(g_capture));
+    resp = dispatch_raw_hex(f, st, hex);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    assert_int_equal(g_capture.submissions, 1);
+    assert_int_equal(g_capture.tx_len, fit_bytes);
+    assert_non_null(g_capture.cb);
+    g_capture.cb(-1, NULL, g_capture.user_data); /* release the request's bridge ref */
+    free(resp);
+    free(hex);
+
+    /* Non-hex characters must not decode via sscanf prefix acceptance. */
+    memset(&g_capture, 0, sizeof(g_capture));
+    resp = dispatch_raw_hex(f, st, "1g");
+    assert_non_null(strstr(resp, "\"status\":\"error\""));
+    assert_non_null(strstr(resp, "invalid_hex"));
+    assert_int_equal(g_capture.submissions, 0);
+    free(resp);
+
+    memset(&g_capture, 0, sizeof(g_capture));
+    resp = dispatch_raw_hex(f, st, " 1");
+    assert_non_null(strstr(resp, "invalid_hex"));
+    assert_int_equal(g_capture.submissions, 0);
+    free(resp);
+
+    rest_server_state_close(st);
+    free(st);
+    g_capture_mode = false;
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_submit_failure_releases_bridge, setup, teardown),
         cmocka_unit_test_setup_teardown(test_late_callback_after_state_free_is_safe, setup,
                                         teardown),
         cmocka_unit_test_setup_teardown(test_completion_updates_only_owner, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_raw_io_bounds_and_strict_hex, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

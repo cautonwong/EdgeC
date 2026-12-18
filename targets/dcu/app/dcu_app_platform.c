@@ -505,12 +505,19 @@ static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wa
 
 static int port_upgrade_package(void *ctx, const char *app_id, const uint8_t *data, size_t len,
                                 const char *idempotency_key) {
-    (void)app_id;
     dcu_app_platform_t *platform = (dcu_app_platform_t *)ctx;
     edge_eapp_package_t package;
     char reason[EDGE_EAPP_REASON_SIZE];
     if (edge_eapp_validate(data, len, platform->keys, platform->key_count, &package, reason,
                            sizeof(reason)) != 0) {
+        return -1;
+    }
+    app_manifest_t manifest;
+    if (!app_id || edge_app_mgr_parse_manifest_json(package.manifest_json, &manifest) != 0 ||
+        strcmp(manifest.id, app_id) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppPlatform: upgrade package id mismatch for %s",
+                 app_id ? app_id : "?");
+        edge_eapp_package_free(&package);
         return -1;
     }
     int rc = port_upgrade_app(ctx, package.manifest_json, package.wasm, package.wasm_len,
@@ -616,9 +623,11 @@ static char *port_grants_json(void *ctx, const char *app_id) {
 static int port_settings_set(void *ctx, const char *app_id, const char *key,
                              const char *value_json, char *reason, size_t reason_size) {
     dcu_app_platform_t *platform = (dcu_app_platform_t *)ctx;
-    if (platform->runtime) app_host_runtime_notify_settings_changed(platform->runtime, app_id,
-                                                                     key);
-    return app_settings_value_set(platform->db, app_id, key, value_json, reason, reason_size);
+    int rc = app_settings_value_set(platform->db, app_id, key, value_json, reason, reason_size);
+    if (rc == 0 && platform->runtime) {
+        app_host_runtime_notify_settings_changed(platform->runtime, app_id, key);
+    }
+    return rc;
 }
 
 static char *port_time_status_json(void *ctx) {

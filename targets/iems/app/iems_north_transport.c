@@ -72,13 +72,10 @@ static int _attach_client(void *ctx, int client_fd) {
         return -1;
     }
     io_handle_set_link_cb(h, _on_client_link_event, link);
-    /* 先 attach 新句柄（引擎已改指新句柄），再换槽位，最后销毁旧的：
-     * 反过来会留下悬垂的槽位句柄。attach 已复位该 bus 的 APCI 会话。 */
-    io_handle_t *old = link->io;
+    /* attach 已复位该 bus 的 APCI 会话，并把旧句柄切换到新句柄后销毁。 */
     link->io = h;
     link->fd = new_fd;
     link->stale = false;
-    if (old) io_handle_destroy(old);
     LOG_INFO(LOG_CAT_NB, "IEC104: client attached to isolated session bus %d", link->bus_id);
     return 0;
 }

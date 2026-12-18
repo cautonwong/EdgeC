@@ -1,6 +1,7 @@
 #ifndef EDGEOS_LAUNCHER_SANDBOX_H
 #define EDGEOS_LAUNCHER_SANDBOX_H
 
+#include <linux/filter.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -27,5 +28,8 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
                            const char *argv0, int target_is_script, const char *args[],
                            const char *env[], const int received[], int keep_fd, int result_fd,
                            uint32_t *degraded);
+
+/** Built-in seccomp filter for layout assertions in tests. */
+const struct sock_filter *launcher_seccomp_minimal_filter(size_t *len);
 
 #endif

@@ -13,7 +13,11 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include <ftw.h>
 #include <grp.h>
 #include <limits.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <openssl/evp.h>
+#include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -24,11 +28,13 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "edge_launcher_port.h"
+#include "sandbox.h"
 
 static char g_tmp[128];
 static char g_apps_root[256];
@@ -45,6 +51,11 @@ static uint8_t g_seed[32] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 
 static int g_root;
 
 /* ---- app-host fixture probes ------------------------------------------- */
+
+static void *launcher_probe_thread(void *arg) {
+    *(int *)arg = 1;
+    return NULL;
+}
 
 static int launcher_probe(const char *mode, const char *arg) {
     if (strcmp(mode, "socket") == 0) {
@@ -73,11 +84,64 @@ static int launcher_probe(const char *mode, const char *arg) {
         if (read(3, &byte, 1) != 1) return 3;
         return (unsigned char)byte;
     }
+    if (strcmp(mode, "pthread") == 0) {
+        pthread_t thread;
+        int ran = 0;
+        if (pthread_create(&thread, NULL, launcher_probe_thread, &ran) != 0) return 10;
+        if (pthread_join(thread, NULL) != 0) return 11;
+        return ran ? 0 : 12;
+    }
+    if (strcmp(mode, "mount-flags") == 0) {
+        if (!arg || !arg[0]) return 13;
+        FILE *file = fopen("/proc/self/mountinfo", "r");
+        if (!file) return 14;
+        char line[512];
+        int found = 0;
+        int ok = 0;
+        while (fgets(line, sizeof(line), file)) {
+            if (!strstr(line, arg)) continue;
+            found = 1;
+            if (strstr(line, "noexec") && strstr(line, "nosuid") && strstr(line, "nodev")) ok = 1;
+        }
+        fclose(file);
+        return !found ? 15 : (ok ? 0 : 16);
+    }
+    if (strcmp(mode, "fork-sleep") == 0) {
+        if (!arg || !arg[0]) return 17;
+        signal(SIGTERM, SIG_IGN);
+        pid_t child = fork();
+        if (child < 0) return 18;
+        if (child == 0) {
+            for (;;) pause();
+        }
+        FILE *file = fopen(arg, "w");
+        if (file) {
+            fprintf(file, "%d\n", (int)child);
+            fclose(file);
+        }
+        for (;;) pause();
+    }
     if (strcmp(mode, "sleep") == 0) {
         sleep(arg ? (unsigned)atoi(arg) : 30u);
         return 0;
     }
     return 6;
+}
+
+static int proc_running(pid_t pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    FILE *file = fopen(path, "r");
+    if (!file) return 0;
+    char buf[512];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, file);
+    fclose(file);
+    if (n == 0) return 0;
+    buf[n] = '\0';
+    char *close_paren = strrchr(buf, ')');
+    if (!close_paren || close_paren[1] != ' ') return 1;
+    char state = close_paren[2];
+    return !(state == 'Z' || state == 'X');
 }
 
 /* ---- Ed25519 fixture package ------------------------------------------- */
@@ -334,14 +398,16 @@ static int setup(void **state) {
     exe[len] = '\0';
     const char *sleep_bin = access("/bin/sleep", X_OK) == 0 ? "/bin/sleep" : "/usr/bin/sleep";
 
-    static const char *apps[] = {"demo", "probe", "evil", "cross", "nopath", "badpkg"};
+    static const char *apps[] = {"demo",   "probe",  "evil",     "cross",
+                                 "nopath", "badpkg", "crosspkg", "sympkg"};
     for (size_t i = 0; i < sizeof(apps) / sizeof(apps[0]); i++) {
         char dir[512];
         snprintf(dir, sizeof(dir), "%s/%s", g_apps_root, apps[i]);
         if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
         char target[1024];
         snprintf(target, sizeof(target), "%s/app-host", dir);
-        if (strcmp(apps[i], "demo") == 0) {
+        if (strcmp(apps[i], "demo") == 0 || strcmp(apps[i], "crosspkg") == 0 ||
+            strcmp(apps[i], "sympkg") == 0) {
             if (copy_file(sleep_bin, target) != 0) return -1;
         } else if (strcmp(apps[i], "probe") == 0) {
             if (copy_file(exe, target) != 0) return -1;
@@ -354,9 +420,21 @@ static int setup(void **state) {
         }
         if (strcmp(apps[i], "badpkg") == 0) {
             corrupt_package(apps[i]);
-        } else if (strcmp(apps[i], "nopath") != 0) {
+        } else if (strcmp(apps[i], "nopath") != 0 && strcmp(apps[i], "crosspkg") != 0 &&
+                   strcmp(apps[i], "sympkg") != 0) {
             write_package(apps[i]);
         }
+    }
+    /* crosspkg carries demo's validly signed package under another app id;
+     * sympkg points package.eapp at demo's package via a symlink. */
+    {
+        char src[512];
+        char dst[512];
+        snprintf(src, sizeof(src), "%s/demo/package.eapp", g_apps_root);
+        snprintf(dst, sizeof(dst), "%s/crosspkg/package.eapp", g_apps_root);
+        if (copy_file(src, dst) != 0) return -1;
+        snprintf(dst, sizeof(dst), "%s/sympkg/package.eapp", g_apps_root);
+        if (symlink("../demo/package.eapp", dst) != 0) return -1;
     }
     if (make_cgroup_leaf("demo") != 0 || make_cgroup_leaf("probe") != 0) return -1;
 
@@ -501,6 +579,22 @@ static void test_rejects_corrupted_package(void **state) {
     assert_int_equal(result.pid, 0);
 }
 
+static void test_rejects_cross_app_and_symlink_package(void **state) {
+    (void)state;
+    launch_spec_t spec = base_spec("crosspkg");
+    launch_result_t result;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL,
+                                         &result),
+                     EDGEC_LAUNCH_ERR_SIGNATURE);
+    assert_int_equal(result.pid, 0);
+
+    spec = base_spec("sympkg");
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, NULL, NULL, NULL,
+                                         &result),
+                     EDGEC_LAUNCH_ERR_SIGNATURE);
+    assert_int_equal(result.pid, 0);
+}
+
 /* Business rule: the app socketpair fd arrives over SCM_RIGHTS and lands at 3. */
 static void test_scm_rights_fd_mapping(void **state) {
     (void)state;
@@ -611,6 +705,106 @@ static int run_probe(const char *mode, launch_result_t *result, uint32_t *degrad
     return notice.exit_status;
 }
 
+/* Deterministic layout check: zero namespace flags must return ALLOW directly,
+ * not fall into the syscall allowlist with A == 0 (which depends on __NR_read). */
+static void test_seccomp_clone_filter_layout(void **state) {
+    (void)state;
+    size_t count = 0;
+    const struct sock_filter *filter = launcher_seccomp_minimal_filter(&count);
+    assert_non_null(filter);
+    assert_true(count > 12);
+
+    int clone_idx = -1;
+    int clone_matches = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (filter[i].code == (BPF_JMP | BPF_JEQ | BPF_K) &&
+            filter[i].k == (uint32_t)__NR_clone) {
+            clone_idx = (int)i;
+            clone_matches++;
+        }
+    }
+    assert_int_equal(clone_matches, 1);
+    assert_true(clone_idx >= 0 && (size_t)clone_idx + 6 < count);
+    assert_int_equal(filter[clone_idx].jt, 0);
+    assert_int_equal(filter[clone_idx].jf, 5);
+
+    const struct sock_filter *allow = &filter[clone_idx + 1];
+    assert_int_equal(allow[0].code, BPF_LD | BPF_W | BPF_ABS);
+    assert_int_equal(allow[0].k, (uint32_t)offsetof(struct seccomp_data, args[0]));
+    assert_int_equal(allow[1].code, BPF_ALU | BPF_AND | BPF_K);
+    assert_int_equal(allow[1].k,
+                     (uint32_t)(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWPID |
+                                CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP));
+    assert_int_equal(allow[2].code, BPF_JMP | BPF_JEQ | BPF_K);
+    assert_int_equal(allow[2].k, 0);
+    assert_int_equal(allow[2].jt, 0);
+    assert_int_equal(allow[2].jf, 1);
+    assert_int_equal(allow[3].code, BPF_RET | BPF_K);
+    assert_int_equal(allow[3].k, SECCOMP_RET_ALLOW);
+    assert_int_equal(allow[4].code, BPF_RET | BPF_K);
+    assert_int_equal(allow[4].k, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA));
+
+    size_t next = (size_t)clone_idx + 1 + filter[clone_idx].jf;
+    assert_true(next + 1 < count);
+#ifdef __NR_clone3
+    assert_int_equal(filter[next].code, BPF_JMP | BPF_JEQ | BPF_K);
+    assert_int_equal(filter[next].k, (uint32_t)__NR_clone3);
+    assert_int_equal(filter[next].jt, 0);
+    assert_int_equal(filter[next].jf, 1);
+    assert_int_equal(filter[next + 1].code, BPF_RET | BPF_K);
+    assert_int_equal(filter[next + 1].k, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA));
+    next += 2;
+#endif
+    size_t allowlist_start = next;
+    assert_true(allowlist_start + 1 < count);
+    assert_int_equal(filter[allowlist_start].code, BPF_JMP | BPF_JEQ | BPF_K);
+    assert_int_equal(filter[allowlist_start + 1].code, BPF_RET | BPF_K);
+    assert_int_equal(filter[allowlist_start + 1].k, SECCOMP_RET_ALLOW);
+}
+
+static void test_seccomp_allows_pthread(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    launch_result_t result;
+    uint32_t degraded = 0;
+    int rc = run_probe("pthread", &result, &degraded);
+    assert_int_equal(degraded & EDGEC_LAUNCH_DEGRADED_SECCOMP, 0);
+    assert_int_equal(rc, 0);
+}
+
+static void test_data_dir_mount_hardening(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    char data_dir[512];
+    snprintf(data_dir, sizeof(data_dir), "%s/data", g_tmp);
+    assert_int_equal(mkdir(data_dir, 0755), 0);
+    launch_spec_t spec = base_spec("probe");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_OFF;
+    size_t data_len = strlen(data_dir);
+    assert_true(data_len < sizeof(spec.data_dir));
+    memcpy(spec.data_dir, data_dir, data_len + 1);
+    const char *args[] = {"--launcher-probe", "mount-flags", data_dir};
+    spec.argv_count = 3;
+    launch_result_t result;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, NULL,
+                                         &result),
+                     EDGEC_LAUNCH_OK);
+    launch_exit_t notice;
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    if (result.degraded & EDGEC_LAUNCH_DEGRADED_MOUNT) {
+        skip();
+        return;
+    }
+    assert_int_equal(notice.exit_status, 0);
+}
+
 static void test_seccomp_denies_socket(void **state) {
     (void)state;
     if (!g_root) {
@@ -638,6 +832,54 @@ static void test_readonly_root(void **state) {
         return;
     }
     assert_int_equal(rc, 0);
+}
+
+static void test_grandchild_killed_with_process_group(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    char pidfile[512];
+    snprintf(pidfile, sizeof(pidfile), "%s/grandchild.pid", g_tmp);
+    int fd = open(pidfile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    assert_true(fd >= 0);
+    close(fd);
+    assert_int_equal(chmod(pidfile, 0666), 0);
+
+    launch_spec_t spec = base_spec("probe");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_OFF;
+    const char *args[] = {"--launcher-probe", "fork-sleep", pidfile};
+    spec.argv_count = 3;
+    launch_result_t result;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL, NULL,
+                                         &result),
+                     EDGEC_LAUNCH_OK);
+    pid_t app_pid = result.pid;
+    int grandchild = 0;
+    for (int i = 0; i < 300 && grandchild <= 0; i++) {
+        FILE *file = fopen(pidfile, "r");
+        if (file) {
+            if (fscanf(file, "%d", &grandchild) != 1) grandchild = 0;
+            fclose(file);
+        }
+        if (grandchild <= 0) usleep(10 * 1000);
+    }
+    assert_true(grandchild > 0);
+    assert_true(proc_running((pid_t)grandchild));
+
+    edge_launcher_release(&result);
+    int alive = 1;
+    for (int i = 0; i < 800 && alive; i++) {
+        alive = proc_running(app_pid) || proc_running((pid_t)grandchild);
+        if (alive) usleep(10 * 1000);
+    }
+    if (alive) {
+        kill(-app_pid, SIGKILL);
+        kill(app_pid, SIGKILL);
+        kill((pid_t)grandchild, SIGKILL);
+    }
+    assert_int_equal(alive, 0);
 }
 
 static void test_product_death_kills_app_host(void **state) {
@@ -724,6 +966,8 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_rejects_dangerous_env),
         cmocka_unit_test(test_rejects_missing_package_and_escaped_target),
         cmocka_unit_test(test_rejects_corrupted_package),
+        cmocka_unit_test(test_rejects_cross_app_and_symlink_package),
+        cmocka_unit_test(test_seccomp_clone_filter_layout),
         cmocka_unit_test(test_scm_rights_fd_mapping),
         cmocka_unit_test_setup_teardown(test_acl_rejects_unauthorized_uid, switch_socket,
                                         restore_socket),
@@ -731,8 +975,11 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_derives_fixed_target),
         cmocka_unit_test(test_sandbox_runtime_flags),
         cmocka_unit_test(test_require_isolation_fails_closed),
+        cmocka_unit_test(test_seccomp_allows_pthread),
+        cmocka_unit_test(test_data_dir_mount_hardening),
         cmocka_unit_test(test_seccomp_denies_socket),
         cmocka_unit_test(test_readonly_root),
+        cmocka_unit_test(test_grandchild_killed_with_process_group),
         cmocka_unit_test(test_product_death_kills_app_host),
     };
     return cmocka_run_group_tests(tests, setup, teardown);

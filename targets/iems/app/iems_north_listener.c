@@ -66,12 +66,10 @@ static void _on_north_connect(uv_stream_t *server, int status) {
                 if (h && bus_orchestrator_attach_io(ctx->orch, ctx->bus_id, h) == 0) {
                     io_handle_set_link_cb(h, _on_north_link_event, ctx);
                     io_handle_enable_read(h, true);
-                    /* 先挂新句柄再销毁旧句柄:旧句柄(已断)此时才无人引用 */
-                    io_handle_t *old = ctx->active_io;
+                    /* attach 已切到新句柄并销毁旧句柄 */
                     ctx->active_io = h;
                     ctx->active_fd = new_fd;
                     ctx->active_stale = false;
-                    if (old) io_handle_destroy(old);
                 } else {
                     if (h) {
                         io_handle_destroy(h);

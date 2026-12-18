@@ -30,6 +30,9 @@ struct io_handle_s {
 
 static int g_attach_calls;
 static int g_failures;
+static io_handle_t *g_stub_attached;
+
+void io_handle_destroy(io_handle_t *h);
 
 /* --- 被 iems_north_listener.c 引用的外部依赖桩 --- */
 
@@ -49,7 +52,8 @@ io_handle_t *io_executor_create_from_fd(uv_loop_t *loop, int fd, net_buf_pool_t 
 int bus_orchestrator_attach_io(bus_orchestrator_t *ctx, int bus_id, io_handle_t *io) {
     (void)ctx;
     (void)bus_id;
-    (void)io;
+    if (g_stub_attached && g_stub_attached != io) io_handle_destroy(g_stub_attached);
+    g_stub_attached = io;
     g_attach_calls++;
     return 0;
 }
@@ -178,11 +182,16 @@ static int fixture_up(fixture_t *f) {
     f->ctx.active_fd = -1;
     f->ctx.active_stale = false;
     g_attach_calls = 0;
+    g_stub_attached = NULL;
     return 0;
 }
 
 static void fixture_down(fixture_t *f) {
     if (f->ctx.active_io) io_handle_destroy(f->ctx.active_io);
+    if (g_stub_attached && g_stub_attached != f->ctx.active_io) {
+        io_handle_destroy(g_stub_attached);
+    }
+    g_stub_attached = NULL;
     f->ctx.active_io = NULL;
     uv_close((uv_handle_t *)&f->server, NULL);
     for (int i = 0; i < 100 && uv_loop_alive(&f->loop); i++) {

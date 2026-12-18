@@ -298,11 +298,69 @@ static void test_passthrough_write_async_sync_failure_ownership(void** state) {
     _run_probe_session(true);
 }
 
+static uint8_t g_big_payload[16384];
+static uv_write_t g_big_write_req;
+
+static void test_passthrough_oversized_chunk_clamped_to_tailroom(void** state) {
+    (void)state;
+    _fixture_ensure();
+    uv_loop_t* loop = g_fx.loop;
+    int port = _pick_tcp_port();
+    for (size_t i = 0; i < sizeof(g_big_payload); i++) g_big_payload[i] = (uint8_t)(i & 0xff);
+
+    /* The fixture pool is 1024 bytes, net_buf_alloc reserves 64 bytes headroom. */
+    static io_handle_t mock_io;
+    mock_io.ops = &mock_ops;
+    bus_orchestrator_attach_io(g_fx.orch, 0, &mock_io);
+    mock_write_count = 0;
+    last_written_len = 0;
+    memset(last_written, 0, sizeof(last_written));
+
+    passthrough_mgr_t* mgr = passthrough_mgr_create(loop, g_fx.orch, g_fx.arb);
+    passthrough_config_t cfg = {.port = (uint16_t)port, .target_bus_id = 0};
+    assert_int_equal(passthrough_mgr_start(mgr, &cfg, 1), 1);
+
+    uv_tcp_t* client = malloc(sizeof(*client));
+    assert_non_null(client);
+    uv_tcp_init(loop, client);
+    struct sockaddr_in dest;
+    uv_ip4_addr("127.0.0.1", port, &dest);
+    uv_connect_t conn_req;
+    assert_int_equal(uv_tcp_connect(&conn_req, client, (const struct sockaddr*)&dest, NULL), 0);
+    for (int i = 0; i < 1000; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        uv_sleep(1);
+    }
+
+    uv_buf_t out = uv_buf_init((char*)g_big_payload, (unsigned)sizeof(g_big_payload));
+    g_big_write_req.data = NULL;
+    assert_int_equal(uv_write(&g_big_write_req, (uv_stream_t*)client, &out, 1, NULL), 0);
+    for (int i = 0; i < 2000 && mock_write_count == 0; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        uv_sleep(1);
+    }
+    assert_true(mock_write_count >= 1);
+    assert_true(last_written_len > 0);
+    /* 1024 total payload minus 64 headroom = 960 tailroom. */
+    assert_true(last_written_len <= 1024 - 64);
+    assert_memory_equal(last_written, g_big_payload, last_written_len);
+
+    uv_close((uv_handle_t*)client, on_client_closed);
+    for (int i = 0; i < 2000; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        uv_sleep(1);
+    }
+    passthrough_mgr_destroy(mgr);
+    shm_unlink("/dev/shm/edgeos_shadow_passthrough_bus");
+    for (int i = 0; i < 50; i++) uv_run(loop, UV_RUN_NOWAIT);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_passthrough_basic),
         cmocka_unit_test(test_passthrough_write_async_delayed_completion_ownership),
         cmocka_unit_test(test_passthrough_write_async_sync_failure_ownership),
+        cmocka_unit_test(test_passthrough_oversized_chunk_clamped_to_tailroom),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

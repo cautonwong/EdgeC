@@ -58,7 +58,7 @@
         ALLOW_SYS(__NR_sigaltstack), ALLOW_SYS(__NR_set_robust_list),                    \
         ALLOW_SYS(__NR_get_robust_list), ALLOW_SYS(__NR_rseq),                           \
         ALLOW_SYS(__NR_set_tid_address), ALLOW_SYS(__NR_futex), ALLOW_SYS(__NR_sched_yield),\
-        ALLOW_SYS(__NR_sched_getaffinity), ALLOW_SYS(__NR_clone), ALLOW_SYS(__NR_execve), \
+        ALLOW_SYS(__NR_sched_getaffinity), ALLOW_SYS(__NR_execve), \
         ALLOW_SYS(__NR_execveat), ALLOW_SYS(__NR_clock_gettime),                         \
         ALLOW_SYS(__NR_clock_nanosleep), ALLOW_SYS(__NR_nanosleep),                      \
         ALLOW_SYS(__NR_gettimeofday), ALLOW_SYS(__NR_getrandom), ALLOW_SYS(__NR_uname),  \
