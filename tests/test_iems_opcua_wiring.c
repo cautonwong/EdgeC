@@ -52,6 +52,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "edge_latest_value_port.h"
 #include "iems_app.h"
 #include "iems_node.h"
+#include "iems_vendor_control.h"
 #include "pipe_msg.h"
 
 #ifndef IEMS_CONFIG_GOLDEN_DIR
@@ -290,6 +291,68 @@ static UA_StatusCode write_double(UA_Client *client, char *name, double value) {
     return st;
 }
 
+static UA_StatusCode call_method(UA_Client *client, const char *method,
+                                 const char *const *args, size_t arg_count, char *out,
+                                 size_t out_size) {
+    UA_Variant inputs[3];
+    memset(inputs, 0, sizeof(inputs));
+    for (size_t i = 0; i < arg_count; i++) {
+        UA_String s = UA_STRING((char *)args[i]);
+        UA_Variant_setScalarCopy(&inputs[i], &s, &UA_TYPES[UA_TYPES_STRING]);
+    }
+    UA_Variant *outputs = NULL;
+    size_t nout = 0;
+    UA_StatusCode st =
+        UA_Client_call(client, UA_NODEID_STRING(2, "Vendor"),
+                       UA_NODEID_STRING(2, (char *)method), arg_count, inputs, &nout, &outputs);
+    if (out && out_size) out[0] = '\0';
+    if (st == UA_STATUSCODE_GOOD && nout >= 1 && outputs &&
+        UA_Variant_hasScalarType(&outputs[0], &UA_TYPES[UA_TYPES_STRING])) {
+        UA_String *s = (UA_String *)outputs[0].data;
+        size_t n = s->length < out_size - 1 ? s->length : out_size - 1;
+        memcpy(out, s->data, n);
+        out[n] = '\0';
+    }
+    for (size_t i = 0; i < arg_count; i++) UA_Variant_clear(&inputs[i]);
+    if (outputs) UA_Array_delete(outputs, nout, &UA_TYPES[UA_TYPES_VARIANT]);
+    return st;
+}
+
+static void write_text_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "wb");
+    assert_non_null(f);
+    assert_true(fputs(text, f) >= 0);
+    fclose(f);
+}
+
+/* Enable vendor expert methods without touching the existing OPC UA config. */
+static void write_vendor_fixture(void) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/template", g_root);
+    assert_int_equal(mkdir(path, 0755), 0);
+    snprintf(path, sizeof(path), "%s/template/FEILTON_SIM.json", g_root);
+    write_text_file(
+        path,
+        "{\"info\":{\"adapter\":\"feilton\"},"
+        "\"read_reg\":[{\"tag\":\"SetPwrMode\",\"prot\":[3,\"0\",\"uint\",\"AB\"]},"
+        "{\"tag\":\"StartReady\",\"prot\":[3,\"1\",\"uint\",\"AB\"]},"
+        "{\"tag\":\"StopState\",\"prot\":[3,\"2\",\"uint\",\"AB\"]}],"
+        "\"write_reg\":[{\"tag\":\"WrtActPowSet\",\"prot\":[3,\"10\",\"float\",\"ABCD\"]},"
+        "{\"tag\":\"Stop\",\"prot\":[3,\"12\",\"uint\",\"AB\"]},"
+        "{\"tag\":\"Start\",\"prot\":[3,\"13\",\"uint\",\"AB\"]}]}");
+    snprintf(path, sizeof(path), "%s/device_config.json", g_root);
+    write_text_file(
+        path,
+        "{\"schema_version\":\"1.0.0\",\"dev_class\":[{\"type\":\"PCS\",\"devs\":[{"
+        "\"no\":\"VEND\",\"name\":\"VendorSim\",\"channel\":\"127.0.0.1:1502\","
+        "\"protocol\":\"modbus_tcp\",\"template\":\"FEILTON_SIM.json\",\"addr\":\"1\","
+        "\"user_def\":\"\"}]}]}");
+    snprintf(path, sizeof(path), "%s/vendor_cfg.json", g_root);
+    write_text_file(path,
+                    "{\"schema_version\":\"1.0.0\",\"enabled\":true,\"devices\":[{"
+                    "\"device\":\"VEND\",\"adapter\":\"feilton\",\"bus\":0}]}");
+}
+
 /* Configured port 0 + product read path + write gate closed. */
 static void test_read_and_write_gate_closed(void **state) {
     (void)state;
@@ -454,6 +517,108 @@ static void test_corrupt_history_db_aborts_boot(void **state) {
     assert_loop_closable(&loop);
 }
 
+/* Read-only OPC UA (write_enable=false) must not expose ua_set_function even
+ * when vendor control is enabled; ua_get_function stays available. */
+static void test_read_only_vendor_method_not_registered(void **state) {
+    (void)state;
+    write_vendor_fixture();
+    write_opcua_cfg("false", "[1001]", NULL);
+
+    char db[320], wal[320], snap[320], ui[320], north[320], shm[64];
+    snprintf(db, sizeof(db), "%s/wiring_v.db", g_root);
+    snprintf(wal, sizeof(wal), "%s/wiring_v_wal.log", g_root);
+    snprintf(snap, sizeof(snap), "%s/wiring_v_snap.bin", g_root);
+    snprintf(ui, sizeof(ui), "%s/wiring_v_ui.sock", g_root);
+    snprintf(north, sizeof(north), "%s/wiring_v_north.sock", g_root);
+    snprintf(shm, sizeof(shm), "g3opcua_v_%d", (int)getpid());
+    iems_app_config_t cfg = {.db_path = db,
+                             .shm_name = shm,
+                             .wal_path = wal,
+                             .snap_path = snap,
+                             .ui_sock = ui,
+                             .north_sock = north,
+                             .config_dir = g_root};
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = iems_app_assemble(&loop, &cfg);
+    assert_non_null(app);
+    int configured = 0;
+    assert_true(iems_app_connect_buses(app, &configured) >= 0);
+    assert_int_equal(iems_app_start(app), 0);
+
+    iems_vendor_control_t *vendor = iems_app_get_vendor(app);
+    assert_non_null(vendor);
+    assert_int_equal(iems_vendor_control_ingest(vendor, "VEND", "StartReady", 1.0), 0);
+    assert_int_equal(iems_vendor_control_ingest(vendor, "VEND", "StopState", 0.0), 0);
+
+    loop_pump_t pump;
+    pump_start(&pump, &loop);
+    UA_Client *client = connect_client(iems_app_get_opcua_port(app));
+    assert_non_null(client);
+    char out[128];
+    const char *set_power[] = {"VEND", "set_power", "10"};
+    assert_int_not_equal(
+        call_method(client, "ua_set_function", set_power, 3, out, sizeof(out)),
+        UA_STATUSCODE_GOOD);
+    const char *get_on[] = {"VEND", "get_onoff"};
+    assert_int_equal(call_method(client, "ua_get_function", get_on, 2, out, sizeof(out)),
+                     UA_STATUSCODE_GOOD);
+    assert_string_equal(out, "{\"data\":1.0,\"info\":0}");
+    UA_Client_disconnect(client);
+    UA_Client_delete(client);
+
+    pump_stop(&pump);
+    iems_app_destroy(app);
+    assert_loop_closable(&loop);
+}
+
+static int boot_with_history_db(const char *tag, const char *history_db) {
+    write_opcua_cfg("false", "[1001]", history_db);
+    char db[320], wal[320], snap[320], ui[320], north[320], shm[64];
+    snprintf(db, sizeof(db), "%s/%s.db", g_root, tag);
+    snprintf(wal, sizeof(wal), "%s/%s_wal.log", g_root, tag);
+    snprintf(snap, sizeof(snap), "%s/%s_snap.bin", g_root, tag);
+    snprintf(ui, sizeof(ui), "%s/%s_ui.sock", g_root, tag);
+    snprintf(north, sizeof(north), "%s/%s_north.sock", g_root, tag);
+    snprintf(shm, sizeof(shm), "g3opcua_%s_%d", tag, (int)getpid());
+    iems_app_config_t cfg = {.db_path = db,
+                             .shm_name = shm,
+                             .wal_path = wal,
+                             .snap_path = snap,
+                             .ui_sock = ui,
+                             .north_sock = north,
+                             .config_dir = g_root};
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = iems_app_assemble(&loop, &cfg);
+    assert_non_null(app);
+    int configured = 0;
+    assert_true(iems_app_connect_buses(app, &configured) >= 0);
+    int rc = iems_app_start(app);
+    iems_app_destroy(app);
+    assert_loop_closable(&loop);
+    return rc;
+}
+
+/* history_db must stay inside EDGE_CONFIG_DIR: absolute paths and ".." are
+ * rejected at config load, before SQLite can touch any outside file. */
+static void test_history_db_traversal_refused(void **state) {
+    (void)state;
+    char rel[128];
+    snprintf(rel, sizeof(rel), "../escape_abs_%d.db", (int)getpid());
+    char escape[512];
+    snprintf(escape, sizeof(escape), "%s/%s", g_root, rel);
+    (void)unlink(escape);
+    assert_int_not_equal(boot_with_history_db("trav", rel), 0);
+    assert_int_not_equal(access(escape, F_OK), 0);
+
+    char abs_path[512];
+    snprintf(abs_path, sizeof(abs_path), "/tmp/escape_opcua_%d.db", (int)getpid());
+    (void)unlink(abs_path);
+    assert_int_not_equal(boot_with_history_db("abs", abs_path), 0);
+    assert_int_not_equal(access(abs_path, F_OK), 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_read_and_write_gate_closed, setup, teardown),
@@ -461,6 +626,9 @@ int main(void) {
                                         teardown),
         cmocka_unit_test_setup_teardown(test_disabled_without_config, setup, teardown),
         cmocka_unit_test_setup_teardown(test_corrupt_history_db_aborts_boot, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_read_only_vendor_method_not_registered, setup,
+                                        teardown),
+        cmocka_unit_test_setup_teardown(test_history_db_traversal_refused, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

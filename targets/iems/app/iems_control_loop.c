@@ -151,7 +151,8 @@ bool iems_control_loop_gate_open(const iems_node_t *node, bool site_write_enable
     iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety((iems_node_t *)node);
     if (!fire) return false;
     if (fire->is_pcs_emergency_stop || fire->is_hv_breaker_tripped ||
-        fire->current_stage >= FIRE_STAGE_2_ALARM) {
+        fire->current_stage >= FIRE_STAGE_2_ALARM ||
+        fire->unavailable_ticks > IEMS_FIRE_UNAVAILABLE_MAX_TICKS) {
         return false;
     }
     return true;
@@ -178,6 +179,16 @@ iems_bess_t *iems_control_loop_bess_create(iems_control_loop_ctx_t *ctx,
     uint8_t count = site->bess_cabinet_count;
     if (count == 0) count = 1;
     if (count > IEMS_BESS_MAX_CABINETS) count = IEMS_BESS_MAX_CABINETS;
+    /* The one 8005 route resolves a single (bus, slave); per-cabinet destination
+     * routing does not exist yet, so multi-cabinet sites refuse startup rather
+     * than sending every cabinet's 1/N setpoint to the same PCS N times. */
+    if (count > 1) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "[IEMS-CTRL] bess_cabinet_count=%u refused: per-cabinet PCS routing not "
+                  "implemented",
+                  (unsigned)count);
+        return NULL;
+    }
 
     iems_bess_config_t cfg = {0};
     cfg.cabinet_count = count;

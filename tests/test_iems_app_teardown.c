@@ -663,6 +663,30 @@ static void test_a23_composition_root_drain_before_free(void **state) {
     assert_loop_closable(&loop);
 }
 
+/* Item 4: multi-cabinet BESS control is refused at startup until per-cabinet
+ * PCS routing exists; config parsing itself still accepts 1..20. */
+static void test_a24_multi_cabinet_startup_rejected(void **state) {
+    (void)state;
+    char path[320];
+    snprintf(path, sizeof(path), "%s/system_cfg.json", g_root);
+    FILE *f = fopen(path, "wb");
+    assert_non_null(f);
+    const char doc[] =
+        "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":false,\"bess_cabinet_count\":2}";
+    assert_true(fwrite(doc, 1, sizeof(doc) - 1, f) > 0);
+    assert_int_equal(fclose(f), 0);
+
+    char shm[64];
+    snprintf(shm, sizeof(shm), "c13a24_%d", (int)getpid());
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    iems_app_t *app = assemble_app(&loop, "a24", shm, 19324);
+    assert_null(app);
+    for (int i = 0; i < 500 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_loop_closable(&loop);
+    assert_int_equal(unlink(path), 0);
+}
+
 int main(void) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
@@ -687,6 +711,7 @@ int main(void) {
                                         teardown),
         cmocka_unit_test_setup_teardown(test_a23_composition_root_drain_before_free, setup,
                                         teardown),
+        cmocka_unit_test_setup_teardown(test_a24_multi_cabinet_startup_rejected, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

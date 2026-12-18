@@ -11,6 +11,10 @@
  *                        watchdog is healthy AND the fire interlock is not
  *                        tripped.
  *   bess_cabinet_count   BESS aggregate cabinet count (1..20, default 1).
+ *   fire_input_tags      20 fire input tag ids (LC1..LC10 smoke/temp pairs in
+ *                        iems_fire_inputs_t bit order). Required and all valid
+ *                        when pcs_write_enable=true; absent keeps the safe-boot
+ *                        all-zero map (fire tick fails closed).
  *   soc_policy           the one iems_soc_policy_t; absent keys keep the
  *                        defaults from iems_soc_policy.h.
  *
@@ -27,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "iems_fire_safety_interlock.h"
 #include "iems_soc_policy.h"
 
 #ifdef __cplusplus
@@ -39,6 +44,7 @@ extern "C" {
 typedef struct {
     bool pcs_write_enable;
     uint8_t bess_cabinet_count;
+    uint32_t fire_input_tags[IEMS_FIRE_INPUT_COUNT];
     iems_soc_policy_t soc_policy;
 } iems_site_config_t;
 

@@ -7,13 +7,16 @@
  *   enabled        required bool. false = no listener.
  *   port           required 1..65535; 0 = kernel-assigned.
  *   history        optional bool; historize all points (memory backend default).
- *   history_db     optional path, relative to EDGE_CONFIG_DIR; use the in-repo
- *                  SQLite history backend. A corrupt or unopenable database
- *                  refuses boot instead of falling back to memory.
+ *   history_db     optional path, strictly relative and contained inside
+ *                  EDGE_CONFIG_DIR (absolute paths, ".." and symlink escapes
+ *                  are rejected); use the in-repo SQLite history backend. A
+ *                  corrupt or unopenable database refuses boot instead of
+ *                  falling back to memory.
  *   history_max_rows  optional per-point retention cap for SQLite history
  *                  (default 10000, 0 = unlimited).
  *   write_enable   optional bool; external writes go to the aggregate root,
- *                  default false (read-only server).
+ *                  default false (read-only server; ua_set_function is not
+ *                  registered and ua_get_function remains available).
  *   certificate    optional path, relative to EDGE_CONFIG_DIR (DER or PEM).
  *   private_key    optional path, required with certificate; enables the
  *                  Basic256Sha256 SignAndEncrypt endpoint.

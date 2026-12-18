@@ -60,6 +60,13 @@ int iems_vendor_control_create(const char *config_dir, const iems_config_model_t
 /** @brief Start periodic template-tag polling (one timer on the app loop). */
 int iems_vendor_control_start(iems_vendor_control_t *vc);
 
+/** @brief Stop polling and close the timer while keeping vc alive.
+ *
+ * Shutdown ordering: stop the polling timer first, destroy the bus
+ * orchestrator (which clears the arbiter executor and detaches engines so no
+ * in-flight read completion can reach this object), then free vc. */
+void iems_vendor_control_stop(iems_vendor_control_t *vc);
+
 void iems_vendor_control_destroy(iems_vendor_control_t *vc);
 
 bool iems_vendor_control_enabled(const iems_vendor_control_t *vc);

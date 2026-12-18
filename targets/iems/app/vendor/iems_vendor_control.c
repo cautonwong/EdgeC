@@ -71,6 +71,7 @@ struct iems_vendor_control_s {
     size_t binding_count;
     uv_timer_t *timer;
     bool timer_started;
+    bool polling;
 };
 
 static vendor_binding_t *_find_binding(iems_vendor_control_t *vc, const char *device) {
@@ -713,7 +714,10 @@ int iems_vendor_control_create(const char *config_dir, const iems_config_model_t
 
 static void _poll_read_done(int status, const pipe_msg_t *result, void *user_data) {
     iems_vendor_control_t *vc = (iems_vendor_control_t *)user_data;
-    if (!vc || status != 0 || !result || result->type != PIPEMSG_TYPE_SCALAR) return;
+    if (!vc || !vc->polling || status != 0 || !result ||
+        result->type != PIPEMSG_TYPE_SCALAR) {
+        return;
+    }
     for (size_t i = 0; i < vc->binding_count; i++) {
         vendor_binding_t *b = &vc->bindings[i];
         for (size_t j = 0; j < b->tag_count; j++) {
@@ -729,7 +733,7 @@ static void _poll_read_done(int status, const pipe_msg_t *result, void *user_dat
 
 static void _poll_timer_cb(uv_timer_t *timer) {
     iems_vendor_control_t *vc = (iems_vendor_control_t *)timer->data;
-    if (!vc) return;
+    if (!vc || !vc->polling) return;
     for (size_t i = 0; i < vc->binding_count; i++) {
         vendor_binding_t *b = &vc->bindings[i];
         for (size_t j = 0; j < b->tag_count; j++) {
@@ -745,6 +749,8 @@ static void _poll_timer_cb(uv_timer_t *timer) {
     }
 }
 
+static void _timer_closed(uv_handle_t *handle);
+
 int iems_vendor_control_start(iems_vendor_control_t *vc) {
     if (!vc || vc->timer_started || !vc->loop) return 0;
     vc->timer = (uv_timer_t *)calloc(1, sizeof(*vc->timer));
@@ -756,8 +762,13 @@ int iems_vendor_control_start(iems_vendor_control_t *vc) {
     }
     vc->timer->data = vc;
     /* Traces poll at 100 ms; one timer covers every bound read tag. */
-    if (uv_timer_start(vc->timer, _poll_timer_cb, 100, 100) != 0) return -1;
+    if (uv_timer_start(vc->timer, _poll_timer_cb, 100, 100) != 0) {
+        uv_close((uv_handle_t *)vc->timer, _timer_closed);
+        vc->timer = NULL;
+        return -1;
+    }
     vc->timer_started = true;
+    vc->polling = true;
     return 0;
 }
 
@@ -765,14 +776,22 @@ static void _timer_closed(uv_handle_t *handle) {
     free(handle);
 }
 
+void iems_vendor_control_stop(iems_vendor_control_t *vc) {
+    if (!vc) return;
+    vc->polling = false;
+    if (vc->timer) {
+        if (!uv_is_closing((uv_handle_t *)vc->timer)) {
+            uv_timer_stop(vc->timer);
+            /* The close callback owns the handle memory; vc may be freed now. */
+            uv_close((uv_handle_t *)vc->timer, _timer_closed);
+        }
+        vc->timer = NULL;
+    }
+    vc->timer_started = false;
+}
+
 void iems_vendor_control_destroy(iems_vendor_control_t *vc) {
     if (!vc) return;
-    if (vc->timer) {
-        uv_timer_stop(vc->timer);
-        /* The close callback owns the handle memory; vc may be freed now. */
-        uv_close((uv_handle_t *)vc->timer, _timer_closed);
-        vc->timer = NULL;
-        vc->timer_started = false;
-    }
+    iems_vendor_control_stop(vc);
     free(vc);
 }
