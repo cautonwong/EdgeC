@@ -12,7 +12,12 @@ const pages = import.meta.glob('../pages/**/*.vue');
 createProductApp({ registry, pages }).catch((err) => {
   const root = document.getElementById('app');
   if (root) {
-    root.innerHTML = `<pre style="padding:24px;color:#c62828;white-space:pre-wrap">WebUI 启动失败：${String(err?.message ?? err)}</pre>`;
+    const pre = document.createElement('pre');
+    pre.style.padding = '24px';
+    pre.style.color = '#c62828';
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.textContent = `WebUI 启动失败：${String(err?.message ?? err)}`;
+    root.replaceChildren(pre);
   }
   console.error('[webui] bootstrap failed', err);
 });

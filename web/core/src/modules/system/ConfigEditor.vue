@@ -62,7 +62,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
-import axios from 'axios';
+import { request } from '../../sdk/http';
 
 interface Parameter {
   key: string;
@@ -76,8 +76,8 @@ const editValue = ref(0);
 
 const fetchParams = async () => {
   try {
-    const res = await axios.get('/api/v1/system/config');
-    parameters.value = res.data.params;
+    const res = await request<{ params?: Parameter[] }>('/api/v1/system/config');
+    parameters.value = res.params ?? [];
   } catch (e) {
     console.error('Failed to load system config:', e);
   }
@@ -91,9 +91,12 @@ const openEditor = (p: Parameter) => {
 const saveParam = async () => {
   if (!editingParam.value) return;
   try {
-    await axios.post('/api/v1/system/config', {
-      key: editingParam.value.key,
-      value: editValue.value
+    await request('/api/v1/system/config', {
+      method: 'POST',
+      body: {
+        key: editingParam.value.key,
+        value: editValue.value
+      }
     });
     editingParam.value = null;
     fetchParams(); // Refresh

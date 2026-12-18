@@ -133,7 +133,12 @@ func (w *webd) proxyHealth(wr http.ResponseWriter, r *http.Request) {
 }
 
 func (w *webd) proxyPoints(wr http.ResponseWriter, r *http.Request) {
-	w.proxy(wr, r, "/api/v1/points/latest?"+r.URL.RawQuery, nil, "")
+	handles := r.URL.Query()["handles"]
+	if len(handles) != 1 || !validHandles(handles[0]) {
+		writeError(wr, r, http.StatusBadRequest, "INVALID_HANDLES", "handles must be comma-separated ids")
+		return
+	}
+	w.proxy(wr, r, "/api/v1/points/latest?handles="+handles[0], nil, "")
 }
 
 func (w *webd) proxyDevices(wr http.ResponseWriter, r *http.Request) {
