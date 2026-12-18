@@ -413,6 +413,119 @@ static void test_gc_auto_vacuum_enabled(void** state) {
 
 /* Existing DBs were created before auto_vacuum; the constructor must VACUUM
  * once so incremental_vacuum can actually reclaim GC space. */
+static int count_rows_path(const char* db_path, const char* sql) {
+    sqlite3* db = NULL;
+    if (sqlite3_open(db_path, &db) != SQLITE_OK) {
+        if (db) sqlite3_close(db);
+        return -1;
+    }
+    sqlite3_busy_timeout(db, 5000);
+    sqlite3_stmt* stmt = NULL;
+    int rows = -1;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK &&
+        sqlite3_step(stmt) == SQLITE_ROW) {
+        rows = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return rows;
+}
+
+static int count_telemetry_live(sqlite3* db) {
+    sqlite3_stmt* stmt = NULL;
+    int rows = -1;
+    if (sqlite3_prepare_v2(db, "SELECT count(*) FROM telemetry;", -1, &stmt, NULL) == SQLITE_OK &&
+        sqlite3_step(stmt) == SQLITE_ROW) {
+        rows = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return rows;
+}
+
+/* flush_sync must not overwrite the async retry batch pointer; destroy must
+ * flush both active_buf and a non-empty flush_buf left by a failed worker. */
+static void test_flush_sync_preserves_failed_async_batch(void** state) {
+    uv_loop_t* loop = (uv_loop_t*)*state;
+    const char* db_path = "test_flush_sync_retry.db";
+    unlink(db_path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_SERIES,
+                           .db_path = db_path,
+                           .batch_size = 2,
+                           .flush_interval_ms = 1000000};
+    sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3* db = (sqlite3*)sqlite_svc_get_db_handle(svc);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TRIGGER block_insert BEFORE INSERT ON telemetry "
+                                  "BEGIN SELECT RAISE(ABORT, 'inject'); END;",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+
+    PipeMsg m = {.ts = 1, .tag_id = 1001, .type = PIPEMSG_TYPE_SCALAR};
+    m.payload.val.f = 1.0;
+    assert_int_equal(sqlite_svc_insert(svc, &m), 0);
+    m.ts = 2;
+    m.payload.val.f = 2.0;
+    assert_int_equal(sqlite_svc_insert(svc, &m), 0);
+    m.ts = 3;
+    assert_int_equal(sqlite_svc_insert(svc, &m), -1); /* buffer full -> async flush fails */
+    for (int i = 0; i < 100; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        usleep(2000);
+    }
+    assert_int_equal(sqlite3_exec(db, "DROP TRIGGER block_insert;", NULL, NULL, NULL),
+                     SQLITE_OK);
+
+    m.ts = 4;
+    m.payload.val.f = 4.0;
+    assert_int_equal(sqlite_svc_insert(svc, &m), 0);
+    assert_int_equal(sqlite_svc_flush_sync(svc), 0);
+    assert_int_equal(count_rows_path(db_path, "SELECT count(*) FROM telemetry;"), 1);
+
+    m.ts = 5;
+    m.payload.val.f = 5.0;
+    assert_int_equal(sqlite_svc_insert(svc, &m), 0);
+    sqlite_svc_destroy(svc);
+    assert_int_equal(count_rows_path(db_path, "SELECT count(*) FROM telemetry;"), 4);
+    unlink(db_path);
+}
+
+/* GC timer path runs in the uv worker pool; the observable quota behavior is
+ * unchanged, and destroy waits for an in-flight worker before freeing. */
+static void test_gc_async_trims_and_destroy_waits(void** state) {
+    uv_loop_t* loop = (uv_loop_t*)*state;
+    const char* db_path = "test_gc_async.db";
+    unlink(db_path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path, .max_db_size_mb = 1};
+    sqlite_svc_t* svc = sqlite_svc_create(loop, &cfg);
+    assert_non_null(svc);
+    sqlite3* db = (sqlite3*)sqlite_svc_get_db_handle(svc);
+    inflate_db(db);
+    for (int i = 0; i < 10; i++) {
+        char sql[160];
+        snprintf(sql, sizeof(sql),
+                 "INSERT INTO telemetry(wall_ts_us, tag_id, ts, val, q) VALUES(%d, 1, %d, 1.0, 0);",
+                 i + 1, i + 1);
+        assert_int_equal(sqlite3_exec(db, sql, NULL, NULL, NULL), SQLITE_OK);
+    }
+    assert_int_equal(count_telemetry_live(db), 10);
+    assert_int_equal(sqlite_svc_gc_async(svc), 0);
+    int rows = 10;
+    for (int i = 0; i < 300 && rows != 9; i++) {
+        uv_run(loop, UV_RUN_NOWAIT);
+        usleep(2000);
+        rows = count_telemetry_live(db);
+    }
+    assert_int_equal(rows, 9);
+
+    /* Schedule another worker and destroy immediately: destroy must wait. */
+    assert_int_equal(sqlite_svc_gc_async(svc), 0);
+    sqlite_svc_destroy(svc);
+    unlink(db_path);
+}
+
 static void test_gc_existing_db_enables_auto_vacuum(void** state) {
     uv_loop_t* loop = (uv_loop_t*)*state;
     const char* db_path = "test_gc_existing.db";
@@ -453,6 +566,9 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_gc_auto_vacuum_enabled, setup, teardown),
         cmocka_unit_test_setup_teardown(test_gc_existing_db_enables_auto_vacuum, setup,
                                         teardown),
+        cmocka_unit_test_setup_teardown(test_flush_sync_preserves_failed_async_batch, setup,
+                                        teardown),
+        cmocka_unit_test_setup_teardown(test_gc_async_trims_and_destroy_waits, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

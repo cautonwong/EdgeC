@@ -256,12 +256,6 @@ int modbus_rtu_decode_frame_ex(struct net_buf_simple *in, bool hi_crc, uint8_t *
     uint8_t func = p[1];
     size_t frame_len = 0;
 
-    fprintf(stderr, "🔍 [MODBUS_DECODE] Len: %u, Dump: ", (unsigned int)in->len);
-    for(size_t i=0; i<in->len && i<16; i++) {
-        fprintf(stderr, "%02X ", p[i]);
-    }
-    fprintf(stderr, "\n");
-    fflush(stderr);
     if (func & 0x80) {
         frame_len = 5; // Exception frame
     } else {

@@ -871,6 +871,8 @@ void dcu_node_destroy(dcu_node_t *node) {
         uv_close((uv_handle_t *)&node->freeze_timer, NULL);
         node->freeze_timer_inited = false;
     }
+    /* 698 上报队列绑定的是本节点存储连接；关闭数据库前解绑，避免 s_db 悬空。 */
+    if (node->storage.db) dcu_698_report_unbind_db(node->storage.db);
     dcu_storage_destroy(&node->storage);
     dcu_discovery_destroy(&node->discovery);
     edge_composition_root_destroy(node->comp_root);

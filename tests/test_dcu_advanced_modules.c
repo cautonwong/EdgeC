@@ -1103,6 +1103,123 @@ static void test_event_record_index_monotonic_after_eviction(void** state) {
     dcu_inventory_destroy(&inv);
 }
 
+typedef struct {
+    pipe_msg_t events[16];
+    int count;
+} monitor_event_capture_t;
+
+static stage_ret_t _capture_monitor_event(pipeline_stage_t* stage, pipe_msg_t* ev) {
+    monitor_event_capture_t* cap = (monitor_event_capture_t*)stage->priv_state;
+    if (cap && ev->type == PIPEMSG_TYPE_EVENT && cap->count < 16) {
+        cap->events[cap->count++] = *ev;
+    }
+    return STAGE_OK;
+}
+
+static void _push_monitor_reading(stream_engine_t* se, uint32_t slot, uint32_t tag, float value,
+                                  uint64_t ts) {
+    pipe_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.tag_id = tag;
+    msg.type = PIPEMSG_TYPE_SCALAR;
+    msg.device_id = slot;
+    msg.payload.val.f = value;
+    msg.ts = ts;
+    stream_engine_push(se, &msg);
+}
+
+static void test_event_monitor_tracks_three_phases(void** state) {
+    (void)state;
+    dcu_inventory_t inv;
+    dcu_inventory_init(&inv);
+
+    dcu_event_obj_t evt_3000;
+    memset(&evt_3000, 0, sizeof(evt_3000));
+    evt_3000.oi = OI_VOLTAGE_DROP;
+    evt_3000.threshold = 176.0f;
+    evt_3000.delay_s = 2;
+    evt_3000.is_enabled = true;
+    dcu_event_obj_t evt_3005;
+    memset(&evt_3005, 0, sizeof(evt_3005));
+    evt_3005.oi = OI_OVER_CURRENT;
+    evt_3005.threshold = 5.0f;
+    evt_3005.delay_s = 2;
+    evt_3005.is_enabled = true;
+
+    stream_engine_storage_t* se_store = calloc(1, sizeof(*se_store));
+    assert_non_null(se_store);
+    stream_engine_t* se = stream_engine_create_in(se_store, NULL, NULL, NULL, NULL);
+    assert_non_null(se);
+    pipeline_t* pipe = stream_engine_add_pipeline(se, "MON_PHASE_TEST", 0);
+    assert_non_null(pipe);
+    pipeline_stage_t* mon = stage_event_monitor_create(&inv, &evt_3000, &evt_3005);
+    assert_non_null(mon);
+    pipeline_add_stage(pipe, mon->name, mon->process, mon->priv_state, mon->cleanup_state, NULL,
+                       NULL);
+    free(mon);
+    monitor_event_capture_t cap;
+    memset(&cap, 0, sizeof(cap));
+    pipeline_add_stage(pipe, "capture", _capture_monitor_event, &cap, NULL, NULL, NULL);
+
+    const uint64_t sec = UINT64_C(1000000000);
+    /* A 相欠压期间 B 相正常轮询：不得清掉 A 相计时。 */
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 1000 * sec);
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_B, 220.0f, 1001 * sec);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 1002 * sec);
+    assert_int_equal(cap.count, 1);
+    assert_int_equal(cap.events[0].tag_id, OI_VOLTAGE_DROP);
+    assert_int_equal(cap.events[0].device_id, 0);
+    assert_int_equal(cap.events[0].ts, 1002 * sec);
+    assert_float_equal(cap.events[0].payload.val.f, 150.0f, 0.01f);
+
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_B, 220.0f, 1003 * sec);
+    assert_int_equal(cap.count, 1); /* B 正常不是恢复 */
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 220.0f, 1004 * sec);
+    assert_int_equal(cap.count, 2);
+    assert_int_equal(cap.events[1].tag_id, OI_VOLTAGE_DROP);
+    assert_true(cap.events[1].payload.val.f < 0.0f);
+
+    /* C 相欠压同样参与判定，且 B 相正常不干扰。 */
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_C, 140.0f, 2000 * sec);
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_B, 220.0f, 2001 * sec);
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_C, 140.0f, 2002 * sec);
+    assert_int_equal(cap.count, 3);
+    assert_int_equal(cap.events[2].ts, 2002 * sec);
+    assert_float_equal(cap.events[2].payload.val.f, 140.0f, 0.01f);
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_C, 220.0f, 2003 * sec);
+    assert_int_equal(cap.count, 4);
+    assert_true(cap.events[3].payload.val.f < 0.0f);
+
+    /* C 相过流也接入 TAG_CURRENT_C。 */
+    _push_monitor_reading(se, 0, TAG_CURRENT_C, 6.0f, 3000 * sec);
+    _push_monitor_reading(se, 0, TAG_CURRENT_B, 1.0f, 3001 * sec);
+    _push_monitor_reading(se, 0, TAG_CURRENT_C, 6.0f, 3002 * sec);
+    assert_int_equal(cap.count, 5);
+    assert_int_equal(cap.events[4].tag_id, OI_OVER_CURRENT);
+    assert_float_equal(cap.events[4].payload.val.f, 6.0f, 0.01f);
+    _push_monitor_reading(se, 0, TAG_CURRENT_C, 1.0f, 3003 * sec);
+    assert_int_equal(cap.count, 6);
+    assert_true(cap.events[5].payload.val.f < 0.0f);
+
+    /* 两相同时欠压：只发一次告警；先恢复的一相不能结束仍欠压的 slot 告警。 */
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 4000 * sec);
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_B, 150.0f, 4001 * sec);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 150.0f, 4002 * sec);
+    assert_int_equal(cap.count, 7);
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_B, 150.0f, 4003 * sec);
+    assert_int_equal(cap.count, 7);
+    _push_monitor_reading(se, 0, OAD_VOLTAGE, 220.0f, 4004 * sec);
+    assert_int_equal(cap.count, 7);
+    _push_monitor_reading(se, 0, TAG_VOLTAGE_B, 220.0f, 4005 * sec);
+    assert_int_equal(cap.count, 8);
+    assert_int_equal(cap.events[7].tag_id, OI_VOLTAGE_DROP);
+    assert_true(cap.events[7].payload.val.f < 0.0f);
+
+    stream_engine_destroy(se);
+    free(se_store);
+    dcu_inventory_destroy(&inv);
+}
+
 int main(void) {
     (void)dcu_config_load(0, NULL, NULL, 0);
     const struct CMUnitTest tests[] = {
@@ -1112,6 +1229,7 @@ int main(void) {
         cmocka_unit_test(test_event_archive_start_is_per_slot),
         cmocka_unit_test(test_event_recovery_evicted_occurrence_does_not_archive),
         cmocka_unit_test(test_event_record_index_monotonic_after_eviction),
+        cmocka_unit_test(test_event_monitor_tracks_three_phases),
     };
     return cmocka_run_group_tests(tests, setup_timezone, teardown_timezone);
 }
