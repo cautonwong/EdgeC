@@ -204,7 +204,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue';
-import axios from 'axios';
+import { request } from '../sdk/http';
 
 const isSimulating = ref(true);
 let simTimer: any = null;
@@ -240,16 +240,25 @@ function updateSimulation() {
   essSoc.value = Math.min(100, Math.max(10, essSoc.value - (essPower.value > 0 ? 0.02 : -0.02)));
 }
 
+interface TelemetrySnapshot {
+  pv_power?: number;
+  grid_power?: number;
+  ess_power?: number;
+  ess_soc?: number;
+  load_power?: number;
+  ev_power?: number;
+}
+
 async function fetchRealTelemetry() {
   try {
-    const res = await axios.get('/api/v1/iems/telemetry');
-    if (res.data) {
-      if (res.data.pv_power !== undefined) pvPower.value = Number(res.data.pv_power);
-      if (res.data.grid_power !== undefined) gridPower.value = Number(res.data.grid_power);
-      if (res.data.ess_power !== undefined) essPower.value = Number(res.data.ess_power);
-      if (res.data.ess_soc !== undefined) essSoc.value = Number(res.data.ess_soc);
-      if (res.data.load_power !== undefined) loadPower.value = Number(res.data.load_power);
-      if (res.data.ev_power !== undefined) evPower.value = Number(res.data.ev_power);
+    const res = await request<TelemetrySnapshot>('/api/v1/iems/telemetry');
+    if (res) {
+      if (res.pv_power !== undefined) pvPower.value = Number(res.pv_power);
+      if (res.grid_power !== undefined) gridPower.value = Number(res.grid_power);
+      if (res.ess_power !== undefined) essPower.value = Number(res.ess_power);
+      if (res.ess_soc !== undefined) essSoc.value = Number(res.ess_soc);
+      if (res.load_power !== undefined) loadPower.value = Number(res.load_power);
+      if (res.ev_power !== undefined) evPower.value = Number(res.ev_power);
     }
   } catch (e) {
     updateSimulation();

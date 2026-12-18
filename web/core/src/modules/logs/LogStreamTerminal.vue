@@ -307,8 +307,40 @@ const themeClasses = computed(() => {
   }
 });
 
-// ANSI SGR decoder to HTML spans
-function parseAnsi(text: string): string {
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function highlightText(text: string): string {
+  const query = searchQuery.value.trim();
+  if (!query) return escapeHtml(text);
+  try {
+    const regex = isRegexMode.value ? new RegExp(query, 'gi') : new RegExp(escapeRegExp(query), 'gi');
+    let html = '';
+    let last = 0;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      if (match[0].length === 0) {
+        regex.lastIndex++;
+        continue;
+      }
+      html += escapeHtml(text.slice(last, match.index));
+      html += `<mark class="bg-amber-400 text-slate-950 px-1 rounded font-black">${escapeHtml(match[0])}</mark>`;
+      last = match.index + match[0].length;
+    }
+    return html + escapeHtml(text.slice(last));
+  } catch (_e) {
+    return escapeHtml(text);
+  }
+}
+
+// ANSI SGR decoder to HTML spans. Text is escaped before markup is added.
+function parseAnsi(text: string, highlight = false): string {
   if (!text) return '';
 
   // Standard ANSI color mapping
@@ -330,42 +362,44 @@ function parseAnsi(text: string): string {
     '96': 'color: #06b6d4;',
     '97': 'color: #ffffff;',
   };
-
-  // Replace ANSI escape codes with styled spans
-  let html = text.replace(/\x1b\[([0-9;]+)m/g, (_match, p1) => {
-    const codes = p1.split(';');
+  const renderText = highlight ? highlightText : escapeHtml;
+  const ansi = /\x1b\[([0-9;]+)m/g;
+  let html = '';
+  let openSpan = false;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = ansi.exec(text)) !== null) {
+    html += renderText(text.slice(lastIndex, match.index));
+    const codes = match[1].split(';');
     if (codes.includes('0')) {
-      return '</span>';
-    }
-    let style = '';
-    let isBold = false;
-    for (const code of codes) {
-      if (code === '1') isBold = true;
-      if (colorMap[code]) {
-        style += colorMap[code];
+      if (openSpan) {
+        html += '</span>';
+        openSpan = false;
+      }
+    } else {
+      let style = '';
+      let isBold = false;
+      for (const code of codes) {
+        if (code === '1') isBold = true;
+        if (colorMap[code]) style += colorMap[code];
+      }
+      if (isBold) style += ' font-weight: 700;';
+      if (style) {
+        if (openSpan) html += '</span>';
+        html += `<span style="${style}">`;
+        openSpan = true;
       }
     }
-    if (isBold) style += ' font-weight: 700;';
-    return `<span style="${style}">`;
-  });
-
+    lastIndex = ansi.lastIndex;
+  }
+  html += renderText(text.slice(lastIndex));
+  if (openSpan) html += '</span>';
   return html;
 }
 
 // Search and Regex Highlighting
 function renderAnsiWithHighlight(rawMsg: string): string {
-  const decoded = parseAnsi(rawMsg);
-  if (!searchQuery.value.trim()) {
-    return decoded;
-  }
-
-  try {
-    const query = searchQuery.value.trim();
-    const regex = isRegexMode.value ? new RegExp(`(${query})`, 'gi') : new RegExp(`(${escapeRegExp(query)})`, 'gi');
-    return decoded.replace(regex, '<mark class="bg-amber-400 text-slate-950 px-1 rounded font-black">$1</mark>');
-  } catch (_e) {
-    return decoded;
-  }
+  return parseAnsi(rawMsg, true);
 }
 
 function escapeRegExp(string: string): string {
