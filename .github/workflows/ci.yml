@@ -23,16 +23,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: write
-  packages: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 # Tiered CI policy:
 #   L1 (routine PR, <= 3 min): x86_64 ccache build + parallel ctest + coverage +
 #       Go tests + static arch gates + changed-file mutation guards + AI gate
 #       (+ path-triggered WebUI / Formal when relevant files change).
-#   L2 (push to main / PR label `ci:full` / tags): full 6-target matrix +
+#   L2 (push to main / PR label `ci:full` / tags): full 7-target matrix +
 #       fanalyzer + fuzz + perf + privileged E2E + acceptance + formal + WebUI.
 #   L3 (Nightly schedule / workflow_dispatch): full L2 suite + auto issue alert.
 #
@@ -46,6 +43,9 @@ jobs:
   ci-plan:
     name: CI Tier Planner
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       is_full: ${{ steps.plan.outputs.is_full }}
       run_webui: ${{ steps.plan.outputs.run_webui }}
@@ -123,7 +123,8 @@ jobs:
               { target: 'x86_64_tsan', cc: 'gcc', cxx: 'g++', cmake_args: '-DENABLE_TSAN=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON', run_tests: true },
               { target: 'x86_64_ubsan', cc: 'gcc', cxx: 'g++', cmake_args: '-DENABLE_UBSAN=ON -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=ON', run_tests: true },
               { target: 'x86_64_trimmed', cc: 'gcc', cxx: 'g++', cmake_args: '-DCONF_FILE=${GITHUB_WORKSPACE}/ci/prj_trimmed.conf', run_tests: false },
-              { target: 'arm64', cc: 'aarch64-linux-gnu-gcc', cxx: 'aarch64-linux-gnu-g++', cmake_args: '-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake', run_tests: false },
+              { target: 'x86_64_release', cc: 'gcc', cxx: 'g++', cmake_args: '-DCOVERAGE=OFF -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=OFF', run_tests: false, package: true },
+              { target: 'arm64', cc: 'aarch64-linux-gnu-gcc', cxx: 'aarch64-linux-gnu-g++', cmake_args: '-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake -DCOVERAGE=OFF -DEDGEC_ALLOW_UNPRIVILEGED_TEST_BYPASS=OFF', run_tests: false, package: true },
             ];
             const matrix = isFull ? fullMatrix : [fullMatrix[0]];
 
@@ -296,15 +297,25 @@ jobs:
         run: |
           cd go && go test ./...
 
+      - name: Run Migration Switch Tests (x86_64 only)
+        if: matrix.config.target == 'x86_64'
+        run: python3 tools/migration/switch/test_run_switch.py
+
       # 门禁即结论:红了就是不合格,不再静音。
       # 曾经的 continue-on-error 已随 DCU/iEMS 转绿删除(PR #448)。
       - name: Run Acceptance (test-platform, full tier)
         if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         timeout-minutes: 30
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           TP="${RUNNER_TEMP}/test-platform"
           SHA="$(sed -n 's/^\([0-9a-f]\{7,40\}\)$/\1/p' acceptance/testplatform.sha | head -1)"
-          git clone --quiet "https://x-access-token:${{ github.token }}@github.com/cautonwong/test-platform.git" "$TP"
+          AUTH="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH}" \
+            git clone --quiet https://github.com/cautonwong/test-platform.git "$TP"
           git -C "$TP" checkout --quiet "$SHA"
           python3 -m pip install --quiet "pytest>=8.0" "pyyaml>=6.0" "paho-mqtt>=1.6"
           TESTPLATFORM="$TP" ./acceptance/run.sh
@@ -380,19 +391,27 @@ jobs:
           fi
 
       - name: Generate Packages
-        if: matrix.config.target != 'x86_64_asan' && needs.ci-plan.outputs.is_full == 'true'
+        if: matrix.config.package == true && needs.ci-plan.outputs.is_full == 'true'
         run: |
           cd build && cpack -G TGZ && cpack -G DEB
 
-      - name: Upload Artifacts
-        if: matrix.config.target != 'x86_64_asan' && needs.ci-plan.outputs.is_full == 'true'
+      - name: Upload Package Artifacts
+        if: matrix.config.package == true && needs.ci-plan.outputs.is_full == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: edgeos-package-${{ matrix.config.target }}
+          path: |
+            build/EdgeOS-*.tar.gz
+            build/EdgeOS-*.deb
+          if-no-files-found: error
+
+      - name: Upload Build Reports
+        if: matrix.config.target == 'x86_64' && needs.ci-plan.outputs.is_full == 'true'
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: edgeos-dist-${{ matrix.config.target }}
+          name: edgeos-reports-${{ matrix.config.target }}
           path: |
-            build/*.tar.gz
-            build/*.deb
             build/size_report.txt
             build/sbom/
 
@@ -524,10 +543,16 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Clone test-platform at pinned commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           TP="${RUNNER_TEMP}/test-platform"
           SHA="$(sed -n 's/^\([0-9a-f]\{7,40\}\)$/\1/p' acceptance/testplatform.sha | head -1)"
-          git clone --quiet "https://x-access-token:${{ github.token }}@github.com/cautonwong/test-platform.git" "$TP"
+          AUTH="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH}" \
+            git clone --quiet https://github.com/cautonwong/test-platform.git "$TP"
           git -C "$TP" checkout --quiet "$SHA"
           echo "TESTPLATFORM=$TP" >> "$GITHUB_ENV"
           echo "平台版本: $(git -C "$TP" rev-parse --short HEAD)（锁定 ${SHA:0:8}）"
@@ -576,6 +601,10 @@ jobs:
     # Advisory on pull requests only: it is not a release dependency.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -661,6 +690,8 @@ jobs:
     needs: [build-and-test, webui-acceptance, formal]
     if: github.event_name == 'schedule' && failure()
     runs-on: ubuntu-22.04
+    permissions:
+      issues: write
     steps:
       - name: Open or update Nightly failure issue
         uses: actions/github-script@v9
@@ -708,6 +739,9 @@ jobs:
     needs: [build-and-test, webui-acceptance, formal]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
 
@@ -754,6 +788,9 @@ jobs:
     needs: [build-and-test, webui-acceptance, formal]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -761,10 +798,37 @@ jobs:
           path: artifacts
 
       - name: Prepare Release Assets
+        shell: bash
         run: |
+          set -euo pipefail
+          version="1.0.0"
+          expected=(
+            "EdgeOS-${version}-Linux-x86_64.tar.gz"
+            "EdgeOS-${version}-Linux-x86_64.deb"
+            "EdgeOS-${version}-Linux-aarch64.tar.gz"
+            "EdgeOS-${version}-Linux-aarch64.deb"
+          )
+          rm -rf dist
           mkdir dist
-          find artifacts -name "*.tar.gz" -exec cp {} dist/ \;
-          find artifacts -name "*.deb" -exec cp {} dist/ \;
+          for name in "${expected[@]}"; do
+            mapfile -d '' matches < <(find artifacts -type f -name "$name" -print0)
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "::error::expected exactly one ${name} in artifacts, found ${#matches[@]}" >&2
+              exit 1
+            fi
+            cp "${matches[0]}" "dist/${name}"
+          done
+          while IFS= read -r -d '' path; do
+            base="$(basename "$path")"
+            matched=false
+            for name in "${expected[@]}"; do
+              if [ "$base" = "$name" ]; then matched=true; break; fi
+            done
+            if [ "$matched" != true ]; then
+              echo "::error::unexpected release archive: ${path}" >&2
+              exit 1
+            fi
+          done < <(find artifacts -type f \( -name '*.tar.gz' -o -name '*.deb' \) -print0)
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3

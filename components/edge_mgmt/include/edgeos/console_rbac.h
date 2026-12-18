@@ -72,22 +72,6 @@ console_risk_level_t console_rbac_evaluate_risk(const char *cmd, char *risk_reas
  */
 bool console_rbac_is_high_risk(const char *cmd, char *risk_reason, size_t max_len);
 
-/**
- * Verify Two-Man Rule authorization credentials
- *
- * @param operator_user Name of operator initiating command
- * @param operator_role Role of operator
- * @param supervisor_user Name of second operator / supervisor
- * @param supervisor_pwd_or_token Supervisor password or 6-digit TOTP / authorization token
- * @param action_cmd The command to be executed
- * @param out_err Error message buffer if verification fails
- * @param max_len Buffer length
- * @return true if verified, false if invalid
- */
-bool console_rbac_verify_two_man_rule(const char *operator_user, console_role_t operator_role,
-                                      const char *supervisor_user, const char *supervisor_pwd_or_token,
-                                      const char *action_cmd, char *out_err, size_t max_len);
-
 #ifdef __cplusplus
 }
 #endif

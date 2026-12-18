@@ -9,7 +9,7 @@
 - 生产镜像只启动一个 C 产品进程（`docker/Dockerfile.prod:70` 的 ENTRYPOINT 是产品可执行文件）；`go/cmd/edge-gateway` 只在 `scripts/start_mesh.sh` 的 dev mesh 里出现，无认证、无类型/版本、仓库内无客户端。
 - （历史，W1-02c 后不存在）DataHub 曾用扁平的 `PipeMsg[]` 影子表承载最新值；`map_fn` 返回 `<0` 时会回退为 `idx = tag_id`。该影子表、回退路径和 POSIX SHM 段已由 W1-02c 删除。
 - `edge_app_mgr` 没有被任何产品构造，`start/stop` 只改数据库状态，不加载 WASM。
-- `console_rbac`/`console_audit` 有定义、无调用；`console_rbac_verify_two_man_rule()` 接受任意 6 位数字和四个硬编码口令。
+- `console_rbac`/`console_audit` 有定义、无调用；原先的双人复核桩（接受任意 6 位数字和四个硬编码口令）已删除，待按设计重写。
 
 ## 决策
 

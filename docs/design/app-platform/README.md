@@ -27,7 +27,7 @@
 2. **主进程是产品进程（C 的 `dcu`），不是 Go 网关。** `go/cmd/edge-gateway` 只在 dev mesh 出现，生产镜像 ENTRYPOINT 是产品可执行文件；它无认证、无类型/版本、仓库内无客户端。
 3. **应用点位走"注册表名字 + point_store handle"（W1-02c 后）**：注册表分配槽位，`acl_resolver` 返回 `handle = app_base + slot`，产品进程直接索引进程内 `point_store` 应用区；未解析名字显式失败，不回退为 `idx = tag_id`。
 4. **进程拓扑是 2 个常驻 + 1 个命令行**：app-manager 并入产品进程；app-host 独立并由产品进程拉起；不单独写 supervisor。
-5. **授权身份以本机账号为准**，Edge-Ops 只做策略下发；现有 `console_rbac`/`console_audit` 是桩（双人复核接受任意 6 位数字和四个硬编码口令），不能复用，只能沿用角色名。
+5. **授权身份以本机账号为准**，Edge-Ops 只做策略下发；现有 `console_rbac`/`console_audit` 是桩（其中双人复核桩已删除），不能复用，只能沿用角色名。
 6. **界面注入用固定通用路由 + 注册表数据**，不动态加载应用前端代码；核心权限仍走构建期 `permissions/catalog.yaml`，应用权限点来自注册表快照，合并为 `permission_source`。应用历史按 `(app_id, point_name, contract_version)` 存独立历史表，不按 DataHub 槽位。
 
 运行态不进注册表：`restarting`/`faulted`/`isolated`/重启次数留在产品进程内存，经状态接口读取；只持久化一张很小的故障连击表，防整机重启清零。详见 11 号文档。

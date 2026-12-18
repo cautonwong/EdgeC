@@ -120,45 +120,7 @@ static void test_rbac_command_authorization(void) {
                 "'reboot' is classified as high risk");
 }
 
-/* 4. Test Two-Man Rule Dual Authorization */
-static void test_two_man_rule_verification(void) {
-    printf("[Test 4/6] Two-Man Rule Interlock Verification\n");
-
-    char err_buf[256];
-
-    /* Self-review forbidden */
-    bool res1 =
-        console_rbac_verify_two_man_rule("lead_eng", CONSOLE_ROLE_ENGINEER, "lead_eng", "624430",
-                                         "tag write POWER 100", err_buf, sizeof(err_buf));
-    TEST_ASSERT(res1 == false, "Self-review rejection");
-    TEST_ASSERT(strstr(err_buf, "cannot review and approve their own") != NULL,
-                "Self-review error message");
-
-    /* Empty supervisor */
-    bool res2 = console_rbac_verify_two_man_rule("lead_eng", CONSOLE_ROLE_ENGINEER, "", "624430",
-                                                 "reboot", err_buf, sizeof(err_buf));
-    TEST_ASSERT(res2 == false, "Empty supervisor rejection");
-
-    /* Invalid token */
-    bool res3 =
-        console_rbac_verify_two_man_rule("lead_eng", CONSOLE_ROLE_ENGINEER, "chief_supervisor",
-                                         "abc", "reboot", err_buf, sizeof(err_buf));
-    TEST_ASSERT(res3 == false, "Invalid short token rejection");
-
-    /* Valid 6-digit TOTP authorization code */
-    bool res4 =
-        console_rbac_verify_two_man_rule("lead_eng", CONSOLE_ROLE_ENGINEER, "chief_supervisor",
-                                         "892341", "tag write PCS_CMD 1", err_buf, sizeof(err_buf));
-    TEST_ASSERT(res4 == true, "Valid 6-digit TOTP token approved");
-
-    /* Valid industrial supervisor master passkey */
-    bool res5 =
-        console_rbac_verify_two_man_rule("lead_eng", CONSOLE_ROLE_ENGINEER, "supervisor_admin",
-                                         "624430", "reboot", err_buf, sizeof(err_buf));
-    TEST_ASSERT(res5 == true, "Valid supervisor master passkey approved");
-}
-
-/* 5. Test Audit Trail Logging & Querying */
+/* 4. Test Audit Trail Logging & Querying */
 static void test_console_audit_logging(void) {
     printf("[Test 5/6] Immutable Console Audit Trail Logging & Query\n");
 
@@ -248,7 +210,6 @@ int main(void) {
     test_rbac_roles();
     test_rbac_console_gate();
     test_rbac_command_authorization();
-    test_two_man_rule_verification();
     test_console_audit_logging();
     test_console_audit_integrity_and_export();
     test_console_audit_two_instances_isolated();

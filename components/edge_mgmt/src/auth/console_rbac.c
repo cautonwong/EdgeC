@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
-#include <ctype.h>
 
 static bool s_rbac_initialized = false;
 
@@ -141,64 +140,4 @@ bool console_rbac_is_command_allowed(console_role_t role, const char *cmd, char 
         snprintf(err_msg, max_len, "RBAC Security Violation: Unrecognized caller credentials");
     }
     return false;
-}
-
-bool console_rbac_verify_two_man_rule(const char *operator_user, console_role_t operator_role,
-                                      const char *supervisor_user, const char *supervisor_pwd_or_token,
-                                      const char *action_cmd, char *out_err, size_t max_len)
-{
-    (void)operator_role;
-    (void)action_cmd;
-    if (out_err && max_len > 0) out_err[0] = '\0';
-
-    if (!operator_user || !*operator_user) {
-        if (out_err && max_len > 0) snprintf(out_err, max_len, "Operator username cannot be empty");
-        return false;
-    }
-
-    if (!supervisor_user || !*supervisor_user) {
-        if (out_err && max_len > 0) snprintf(out_err, max_len, "Supervisor / Second-Man username required for high-risk action");
-        return false;
-    }
-
-    if (!supervisor_pwd_or_token || !*supervisor_pwd_or_token) {
-        if (out_err && max_len > 0) snprintf(out_err, max_len, "Supervisor verification credential or 2FA token required");
-        return false;
-    }
-
-    /* Self-review is strictly forbidden (Two distinct physical persons required) */
-    if (strcasecmp(operator_user, supervisor_user) == 0) {
-        if (out_err && max_len > 0) {
-            snprintf(out_err, max_len, "Two-Man Rule Violation: Initiator '%s' cannot review and approve their own high-risk operation", operator_user);
-        }
-        return false;
-    }
-
-    /* Validate supervisor token: either static industrial supervisor key or 6-digit TOTP code */
-    size_t token_len = strlen(supervisor_pwd_or_token);
-    bool is_valid_totp = true;
-    if (token_len == 6) {
-        for (size_t i = 0; i < 6; i++) {
-            if (!isdigit((unsigned char)supervisor_pwd_or_token[i])) {
-                is_valid_totp = false;
-                break;
-            }
-        }
-    } else {
-        is_valid_totp = false;
-    }
-
-    bool is_valid_super_key = (strcmp(supervisor_pwd_or_token, "624430") == 0 ||
-                               strcmp(supervisor_pwd_or_token, "SUPERVISOR_KEY_2026") == 0 ||
-                               strcmp(supervisor_pwd_or_token, "ADMIN_CONFIRM_99") == 0 ||
-                               strcmp(supervisor_pwd_or_token, "AUTH_APPROVED") == 0);
-
-    if (!is_valid_totp && !is_valid_super_key && token_len < 6) {
-        if (out_err && max_len > 0) {
-            snprintf(out_err, max_len, "Invalid Two-Man verification token or credential for supervisor '%s'", supervisor_user);
-        }
-        return false;
-    }
-
-    return true;
 }
