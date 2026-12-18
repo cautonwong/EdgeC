@@ -98,9 +98,21 @@ class AppSdk:
         request_id = self._next_id
         self._next_id += 1
         write_frame(self._sock, {"id": request_id, "fn": fn, "args": args})
-        response = read_frame(self._sock)
-        if response.get("id") != request_id:
-            raise SdkError("protocol")
+        events = []
+        while True:
+            response = read_frame(self._sock)
+            # Host event ids and call ids are independent sequences; match by fn.
+            if response.get("fn") == "app_on_event":
+                if len(events) == 16:
+                    events.pop(0)
+                events.append(response)
+                continue
+            if response.get("id") != request_id:
+                raise SdkError("protocol")
+            break
+        for event in events:
+            self.dispatch(event)
+            write_frame(self._sock, {"id": event.get("id")})
         if not response.get("ok"):
             raise SdkError(response.get("code", "internal"))
         return response.get("result", {})

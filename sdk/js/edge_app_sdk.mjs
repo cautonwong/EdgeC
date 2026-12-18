@@ -40,6 +40,8 @@ export class AppSdk {
     this.nextId = 1;
     this.pending = new Map();
     this.exports = {};
+    this.events = [];
+    this.draining = false;
     this.buffer = Buffer.alloc(0);
     socket.on("data", (chunk) => this._onData(chunk));
     socket.on("error", (err) => this._fail(err));
@@ -66,7 +68,7 @@ export class AppSdk {
     this.buffer = Buffer.concat([this.buffer, chunk]);
     while (this.buffer.length >= 4) {
       const size = this.buffer.readUInt32BE(0);
-      if (this.buffer.length < 4 + size) return;
+      if (this.buffer.length < 4 + size) break;
       const payload = this.buffer.subarray(4, 4 + size);
       this.buffer = this.buffer.subarray(4 + size);
 
@@ -75,13 +77,47 @@ export class AppSdk {
         response = JSON.parse(payload.toString("utf8"));
       } catch {
         this._fail(new SdkError("protocol"));
+        this._drainEvents();
         return;
+      }
+      // Host event ids and call ids are independent sequences; match by fn.
+      if (response.fn === "app_on_event") {
+        if (this.events.length === 16) this.events.shift();
+        this.events.push(response);
+        continue;
       }
       const pending = this.pending.get(response.id);
       if (!pending) continue;
       this.pending.delete(response.id);
       if (response.ok) pending.resolve(response.result ?? {});
       else pending.reject(new SdkError(response.code ?? "internal"));
+    }
+    this._drainEvents();
+  }
+
+  _sendAck(id) {
+    if (this.socket.destroyed) return;
+    const body = Buffer.from(JSON.stringify({ id }), "utf8");
+    const prefix = Buffer.alloc(4);
+    prefix.writeUInt32BE(body.length, 0);
+    this.socket.write(Buffer.concat([prefix, body]));
+  }
+
+  async _drainEvents() {
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      while (this.events.length > 0) {
+        const event = this.events.shift();
+        const result = this.exports.onEvent?.(event.args ?? {});
+        this._sendAck(event.id);
+        if (result && typeof result.then === "function") await result;
+      }
+    } catch (err) {
+      this._fail(err);
+    } finally {
+      this.draining = false;
+      if (this.events.length > 0) this._drainEvents();
     }
   }
 
