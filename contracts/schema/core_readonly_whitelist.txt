@@ -235,3 +235,9 @@ components/edge_core/include/edge_sched_deadline.h # W1-F05 deleted
 components/edge_core/include/edge_prio_booster.h # W1-F05 deleted
 components/edge_core/include/edge_coop_guard.h   # W1-F05 deleted
 components/edge_core/include/edge_ebpf_telemetry.h # W1-F05 deleted
+
+# 2026-12-18 review item 10 (fix/review-bus-protocol): dropped shmring writes
+# publish per-slot skip ranges (layout v4) so a stalled slot cannot wedge the
+# consumer. Only the ring layout comment and shmring.c are touched.
+components/edge_core/include/shmring.h           # review-10 layout v4 comment
+components/edge_core/src/shmring.c               # review-10 dropped-slot skip markers

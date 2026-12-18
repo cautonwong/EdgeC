@@ -121,8 +121,13 @@ int iec104_apci_build_s(iec104_apci_mgr_t *mgr, net_buf_t *out);
 
 /**
  * @brief 处理收到的确认号 N(R)
+ *
+ * 仅接受模 0x8000 下落在未确认发送窗口 [acked_nr, ns] 内的确认号；
+ * 越界（含窗口为空时的 N(R)=ns+1 或 acked_nr-1）不改任何状态。
+ *
+ * @return 0 已处理；-1 参数或 N(R) 越界，调用方应拒帧
  */
-void iec104_apci_handle_nr(iec104_apci_mgr_t *mgr, uint16_t nr);
+int iec104_apci_handle_nr(iec104_apci_mgr_t *mgr, uint16_t nr);
 
 /**
  * @brief 收到任意 APDU 时刷新 t3 空闲基线（链路活动）
