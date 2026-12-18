@@ -38,7 +38,7 @@ fi
 # 3. Paths
 export PYTHONPATH="$PROJECT_ROOT"
 # Support both local architectures
-export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$PROJECT_ROOT/.local/linux-x86_64/lib:$PROJECT_ROOT/.local/linux-aarch64/lib"
+export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$PROJECT_ROOT/.local/linux-x86_64/lib:$PROJECT_ROOT/.local/linux-aarch64/lib"
 
 # 4. Binary Permissions
 chmod +x "$PROJECT_ROOT"/.local/linux-*/bin/contract-compiler 2>/dev/null || true

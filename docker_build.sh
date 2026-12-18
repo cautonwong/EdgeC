@@ -33,9 +33,6 @@ docker run --rm -it \
     $IMAGE_NAME /bin/bash -c "
         set -e
 
-        echo \"[EdgeOS] Ensuring vendor libraries for $ARCH are built...\"
-        ./build_vendors.sh $ARCH
-
         mkdir -p $BUILD_DIR && cd $BUILD_DIR
 
         if [ '\''$ARCH'\' == 'arm64' ]; then

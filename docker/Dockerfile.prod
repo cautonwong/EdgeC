@@ -40,9 +40,9 @@ RUN mkdir -p build && cd build && \
     cmake --build . --target install && \
     mkdir -p /app/runtime/lib && \
     if [ "$TARGETARCH" = "arm64" ]; then \
-        cp -a /build/.local/linux-aarch64/lib/. /app/runtime/lib/; \
+        cp -a /build/.local/linux-aarch64/lib/*.so* /app/runtime/lib/; \
     else \
-        cp -a /build/.local/linux-x86_64/lib/. /app/runtime/lib/; \
+        cp -a /build/.local/linux-x86_64/lib/*.so* /app/runtime/lib/; \
     fi
 
 # ========================================== 
@@ -57,14 +57,23 @@ LABEL description="EdgeOS Production Runtime"
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl3 \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 10001 edgeos && \
+    useradd --uid 10001 --gid edgeos --no-create-home \
+        --home-dir /var/lib/edgec --shell /usr/sbin/nologin edgeos && \
+    install -d -o edgeos -g edgeos /var/lib/edgec /var/edgeos/apps /run/edgeos
 
 WORKDIR /app
 COPY --from=builder /app/runtime /app
 COPY --from=builder /build/config /app/config
+RUN chmod -R a+rX /app
 
 ENV LD_LIBRARY_PATH=/app/lib
 ENV PATH="/app/bin:${PATH}"
+ENV EDGEC_DATA_DIR=/var/lib/edgec
+ENV EDGE_DB_PATH=/var/lib/edgec/iems.db
+
+USER edgeos
 
 # Default entrypoint for IEMS
 ENTRYPOINT ["iems"]
