@@ -30,6 +30,7 @@ add_library(iems_app_lib STATIC
     app/iems_lc_user_cfg.c
     app/iems_wal_start.c
     app/iems_app_manager_adapter.c
+    app/iems_control_port.c
     app/iems_apps_json.c
     app/iems_app_package_store.c
     app/iems_control_points.c
@@ -90,7 +91,7 @@ add_library(iems_app_lib STATIC
     app/iems_alarm_state.c
     app/iems_alarm_evaluator.c
     app/iems_alarm_management.c
-    app/iems_config_loader.c app/iems_config_attach.c app/iems_template_catalog.c
+    app/iems_config_loader.c app/iems_config_document.c app/iems_config_attach.c app/iems_template_catalog.c
     app/iems_site_config.c
     app/iems_control_loop.c
     app/iems_bmser_ipc.c
