@@ -65,21 +65,10 @@ int iems_pcs_dispatcher_update_status(iems_multi_pcs_dispatcher_t* disp, uint8_t
 int iems_pcs_dispatcher_dispatch(iems_multi_pcs_dispatcher_t* disp, double total_demand_kw,
                                  double dt_s) {
     if (!disp || disp->unit_count == 0) return -1;
+    if (!isfinite(total_demand_kw) || !isfinite(dt_s)) return -1;
 
-    // 1. Ramp-Rate Limiting:
-    // Restrict change rate: |dPower| <= ramp_rate * dt
-    double max_delta_kw = disp->ramp_rate_limit_kw_per_sec * (dt_s > 0.0 ? dt_s : 0.1);
-    double target_ramp_kw = total_demand_kw;
-    double delta_demand = total_demand_kw - disp->last_total_dispatched_kw;
-
-    if (delta_demand > max_delta_kw) {
-        target_ramp_kw = disp->last_total_dispatched_kw + max_delta_kw;
-    } else if (delta_demand < -max_delta_kw) {
-        target_ramp_kw = disp->last_total_dispatched_kw - max_delta_kw;
-    }
-    disp->last_total_dispatched_kw = target_ramp_kw;
-
-    // 2. Compute Total Available Effective Capacity
+    // 1. Compute Total Available Effective Capacity before ramping so the
+    //    dispatched target can never exceed what the healthy units can carry.
     double total_effective_capacity = 0.0;
     for (uint8_t i = 0; i < disp->unit_count; i++) {
         iems_pcs_unit_t* u = &disp->units[i];
@@ -88,15 +77,35 @@ int iems_pcs_dispatcher_dispatch(iems_multi_pcs_dispatcher_t* disp, double total
         }
     }
 
-    // 3. Proportional Dispatch
+    // 2. No units available: clear state and reject.
     if (total_effective_capacity <= 0.001) {
-        // No units available
+        disp->last_total_dispatched_kw = 0.0;
         for (uint8_t i = 0; i < disp->unit_count; i++) {
             disp->units[i].target_power_kw = 0.0;
         }
         return -2;
     }
 
+    // 3. Ramp-Rate Limiting + capacity clamp:
+    //    |dPower| <= ramp_rate * dt and |target| <= total_effective_capacity.
+    double max_delta_kw = disp->ramp_rate_limit_kw_per_sec * (dt_s > 0.0 ? dt_s : 0.1);
+    double last_kw = isfinite(disp->last_total_dispatched_kw) ? disp->last_total_dispatched_kw : 0.0;
+    double target_ramp_kw = total_demand_kw;
+    double delta_demand = total_demand_kw - last_kw;
+
+    if (delta_demand > max_delta_kw) {
+        target_ramp_kw = last_kw + max_delta_kw;
+    } else if (delta_demand < -max_delta_kw) {
+        target_ramp_kw = last_kw - max_delta_kw;
+    }
+    if (target_ramp_kw > total_effective_capacity) {
+        target_ramp_kw = total_effective_capacity;
+    } else if (target_ramp_kw < -total_effective_capacity) {
+        target_ramp_kw = -total_effective_capacity;
+    }
+    disp->last_total_dispatched_kw = target_ramp_kw;
+
+    // 4. Proportional Dispatch
     for (uint8_t i = 0; i < disp->unit_count; i++) {
         iems_pcs_unit_t* u = &disp->units[i];
         if (u->is_online && !u->is_fault && u->derating_factor > 0.0) {

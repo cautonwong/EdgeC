@@ -40,6 +40,7 @@ typedef struct {
     double value;
     bool invoke_done;
     iems_write_done_status_t done_status;
+    int ret;
 } fake_exec_t;
 
 static int fake_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id, double value,
@@ -51,6 +52,7 @@ static int fake_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id,
     exec->slave_id = slave_id;
     exec->tag_id = tag_id;
     exec->value = value;
+    if (exec->ret != 0) return exec->ret;
     if (exec->invoke_done && on_done) on_done(on_done_user, exec->done_status);
     return 0;
 }
@@ -123,6 +125,13 @@ static void test_gate_defaults_and_health(void **state) {
     fire->is_pcs_emergency_stop = true;
     assert_false(iems_control_loop_gate_open(f.node, true));
     fire->is_pcs_emergency_stop = false;
+
+    /* Sensor loss beyond the short threshold closes the control gate. */
+    fire->unavailable_ticks = IEMS_FIRE_UNAVAILABLE_MAX_TICKS;
+    assert_true(iems_control_loop_gate_open(f.node, true));
+    fire->unavailable_ticks = IEMS_FIRE_UNAVAILABLE_MAX_TICKS + 1u;
+    assert_false(iems_control_loop_gate_open(f.node, true));
+    fire->unavailable_ticks = 0u;
 
     /* Drive the production watchdog path: a 0 us budget trips deterministically
      * on the first dispatch cycle regardless of host speed, and the gate must close. */
@@ -251,6 +260,119 @@ static void test_site_config_file_is_accepted(void **state) {
     assert_int_equal(rmdir(dir), 0);
 }
 
+static int write_site_doc(const char *path, const char *doc) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t len = strlen(doc);
+    int rc = fwrite(doc, 1, len, f) == len ? 0 : -1;
+    fclose(f);
+    return rc;
+}
+
+/* Fire input tags are mandatory when the site write gate is open, and each
+ * entry must be a unique positive integer tag id. */
+static void test_site_config_fire_input_tags_validation(void **state) {
+    (void)state;
+    char tmpl[] = "/tmp/iems-site-fire-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert_non_null(dir);
+    char path[256];
+    snprintf(path, sizeof(path), "%s/system_cfg.json", dir);
+    iems_site_config_t site;
+    char err[256] = {0};
+
+    assert_int_equal(write_site_doc(path,
+                                    "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":true,"
+                                    "\"bess_cabinet_count\":1}"),
+                     0);
+    assert_int_equal(iems_site_config_load_dir(dir, &site, err, sizeof(err)), -1);
+    assert_true(strstr(err, "fire_input_tags") != NULL);
+
+    assert_int_equal(write_site_doc(path,
+                                    "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":true,"
+                                    "\"fire_input_tags\":[7001,7002]}"),
+                     0);
+    assert_int_equal(iems_site_config_load_dir(dir, &site, err, sizeof(err)), -1);
+
+    assert_int_equal(write_site_doc(path,
+                                    "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":true,"
+                                    "\"fire_input_tags\":[7001,7002,7003,7004,7005,7006,7007,"
+                                    "7008,7009,7010,9001,9002,9003,9004,9005,2001,2002,3001,"
+                                    "4001,4001]}"),
+                     0);
+    assert_int_equal(iems_site_config_load_dir(dir, &site, err, sizeof(err)), -1);
+
+    assert_int_equal(write_site_doc(path,
+                                    "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":true,"
+                                    "\"fire_input_tags\":[7001,7002,7003,7004,7005,7006,7007,"
+                                    "7008,7009,7010,9001,9002,9003,9004,9005,2001,2002,3001,"
+                                    "4001,4002]}"),
+                     0);
+    assert_int_equal(iems_site_config_load_dir(dir, &site, err, sizeof(err)), 0);
+    assert_true(site.pcs_write_enable);
+    assert_int_equal(site.fire_input_tags[0], 7001u);
+    assert_int_equal(site.fire_input_tags[19], 4002u);
+
+    assert_int_equal(unlink(path), 0);
+    assert_int_equal(rmdir(dir), 0);
+}
+
+/* Multi-cabinet sites cannot be routed by the single-route adapter yet: refuse
+ * at startup instead of sending every cabinet's 1/N setpoint N times. */
+static void test_multi_cabinet_bess_create_refused(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f);
+    iems_site_config_t multi = f.site;
+    multi.bess_cabinet_count = 2;
+    iems_bess_storage_t storage;
+    assert_null(iems_control_loop_bess_create(&f.loop_ctx, &storage, &multi));
+    fixture_down(&f);
+}
+
+/* verified_kw is only advanced by a completion callback with OK for that write;
+ * timeout, failed, and synchronous submit/reject failures keep the last
+ * verified value. */
+static void test_verified_kw_only_on_ok(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_up(&f);
+    iems_strategy_host_output_t out = output(-100.0, IEMS_STRAT_OK);
+    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    iems_pcs_command_stats_t stats;
+    assert_int_equal(iems_node_get_pcs_command_stats(f.node, &stats), 0);
+    assert_int_equal(stats.verified_ok, 1u);
+    assert_float_equal(stats.last_verified_kw, -100.0, 1e-6);
+    const uint64_t first_verified_ts = stats.last_verified_ts_ms;
+
+    f.exec.done_status = IEMS_WRITE_DONE_TIMEOUT;
+    out.pcs_p_kw = -120.0;
+    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    assert_int_equal(iems_node_get_pcs_command_stats(f.node, &stats), 0);
+    assert_int_equal(stats.verified_timeout, 1u);
+    assert_int_equal(stats.verified_ok, 1u);
+    assert_float_equal(stats.last_verified_kw, -100.0, 1e-6);
+    assert_int_equal(stats.last_verified_ts_ms, first_verified_ts);
+
+    f.exec.done_status = IEMS_WRITE_DONE_FAILED;
+    out.pcs_p_kw = -140.0;
+    assert_int_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    assert_int_equal(iems_node_get_pcs_command_stats(f.node, &stats), 0);
+    assert_int_equal(stats.verified_failed, 1u);
+    assert_int_equal(stats.verified_ok, 1u);
+    assert_float_equal(stats.last_verified_kw, -100.0, 1e-6);
+
+    f.exec.invoke_done = false;
+    f.exec.ret = -5;
+    out.pcs_p_kw = -160.0;
+    assert_int_not_equal(iems_control_loop_apply(&f.loop_ctx, f.bess, &out), 0);
+    assert_int_equal(iems_node_get_pcs_command_stats(f.node, &stats), 0);
+    assert_int_equal(stats.verified_failed, 1u);
+    assert_int_equal(stats.verified_ok, 1u);
+    assert_float_equal(stats.last_verified_kw, -100.0, 1e-6);
+    fixture_down(&f);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_gate_defaults_and_health),
@@ -259,6 +381,9 @@ int main(void) {
         cmocka_unit_test(test_soc_full_blocks_charge),
         cmocka_unit_test(test_strategy_closed_loop_applies_q),
         cmocka_unit_test(test_site_config_file_is_accepted),
+        cmocka_unit_test(test_site_config_fire_input_tags_validation),
+        cmocka_unit_test(test_multi_cabinet_bess_create_refused),
+        cmocka_unit_test(test_verified_kw_only_on_ok),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

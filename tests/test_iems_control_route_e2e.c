@@ -87,6 +87,7 @@ static void test_control_write_route_end_to_end(void **state) {
     assert_int_equal(iems_node_set_execution_port(
                          node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
                      0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
 
     iems_control_write_ctx_t ctx = {.node = node, .db = db};
     assert_int_equal(iems_control_submit_by_tag(&ctx, 0, 1003, 42.5, "ModbusRTU"), 0);

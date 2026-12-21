@@ -1,4 +1,5 @@
 #include <cmocka.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -58,6 +59,7 @@ static void test_write_goes_through_injected_port(void **state) {
     assert_int_equal(iems_node_set_execution_port(
                          node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
                      0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
 
     assert_int_equal(iems_node_write_tag(node, 3, 7, 0, 0x1234u, 42.5, "ModbusRTU", NULL, NULL), 0);
     assert_int_equal(exec.calls, 1);
@@ -171,6 +173,14 @@ static void test_write_translation_carries_reg_count(void **state) {
     assert_int_equal(iems_exec_translate_write("DLT645", IEMS_TAG_GRID_POWER, 12.3, &native, &raw,
                                                &desc, &desc_len),
                      -1);
+
+    /* NaN/Inf 不能进入 lround(值/标定)：在翻译边界直接拒绝。 */
+    assert_int_equal(iems_exec_translate_write("ModbusRTU", IEMS_TAG_GRID_POWER, NAN, &native,
+                                               &raw, &desc, &desc_len),
+                     -1);
+    assert_int_equal(iems_exec_translate_write("DLT645", IEMS_TAG_VOLTAGE_PHASE_A, INFINITY,
+                                               &native, &raw, &desc, &desc_len),
+                     -1);
 }
 
 typedef struct {
@@ -206,6 +216,7 @@ static void test_node_passes_completion_callback_to_port(void **state) {
     assert_int_equal(iems_node_set_execution_port(
                          node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
                      0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
 
     done_probe_t probe = {0};
     assert_int_equal(
@@ -241,6 +252,78 @@ static void test_bus_status_maps_to_domain_status(void **state) {
     assert_int_equal(iems_exec_map_write_status(CMD_STATUS_RATE_LIMITED), IEMS_WRITE_DONE_FAILED);
 }
 
+/* Item 1 regression: every non-8005 tag shares the boundary guard. */
+static void test_non_8005_boundary_guards(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+
+    char shm_name[64];
+    snprintf(shm_name, sizeof(shm_name), "IEMS_EXEC_GUARD_%d", (int)getpid());
+    iems_node_config_t cfg = {
+        .product_name = "IEMS_TEST",
+        .shm_name = shm_name,
+        .datahub_capacity = 128,
+    };
+    iems_node_storage_t storage;
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
+    assert_non_null(node);
+
+    fake_exec_t exec = {0};
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
+                     0);
+    const uint32_t tag = 0x1234u;
+
+    /* write_enable=false by default: deny before execution port. */
+    assert_int_equal(iems_node_write_tag(node, 3, 7, 0, tag, 42.5, "ModbusRTU", NULL, NULL),
+                     IEMS_WRITE_DENIED_WRITE_DISABLED);
+    assert_int_equal(exec.calls, 0);
+
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
+    /* NaN / Inf are rejected before value translation. */
+    assert_int_equal(iems_node_write_tag(node, 3, 7, 0, tag, NAN, "ModbusRTU", NULL, NULL),
+                     IEMS_WRITE_DENIED_INVALID);
+    assert_int_equal(iems_node_write_tag(node, 3, 7, 0, tag, INFINITY, "ModbusRTU", NULL, NULL),
+                     IEMS_WRITE_DENIED_INVALID);
+    assert_int_equal(exec.calls, 0);
+
+    /* Fire interlock states deny non-8005 writes too. */
+    iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(node);
+    fire->is_pcs_emergency_stop = true;
+    assert_int_equal(iems_node_write_tag(node, 3, 7, 0, tag, 1.0, "ModbusRTU", NULL, NULL),
+                     IEMS_WRITE_DENIED_FIRE);
+    fire->is_pcs_emergency_stop = false;
+    fire->current_stage = FIRE_STAGE_2_ALARM;
+    assert_int_equal(iems_node_write_tag(node, 3, 7, 0, tag, 1.0, "ModbusRTU", NULL, NULL),
+                     IEMS_WRITE_DENIED_FIRE);
+    fire->current_stage = FIRE_STAGE_NORMAL;
+    fire->is_hv_breaker_tripped = true;
+    assert_int_equal(iems_node_write_tag(node, 3, 7, 0, tag, 1.0, "ModbusRTU", NULL, NULL),
+                     IEMS_WRITE_DENIED_FIRE);
+    fire->is_hv_breaker_tripped = false;
+    assert_int_equal(exec.calls, 0);
+
+    /* Watchdog degraded denies non-8005 writes. */
+    assert_int_equal(iems_node_set_watchdog_budget(node, 0), 0);
+    (void)iems_node_dispatch_power(node, 0.0, NULL);
+    iems_loop_watchdog_stats_t wd;
+    assert_int_equal(iems_node_get_watchdog_stats(node, &wd), 0);
+    assert_true(wd.watchdog_degraded);
+    assert_int_equal(iems_node_write_tag(node, 3, 7, 0, tag, 1.0, "ModbusRTU", NULL, NULL),
+                     IEMS_WRITE_DENIED_WATCHDOG);
+    assert_int_equal(exec.calls, 0);
+
+    assert_int_equal(iems_node_set_watchdog_budget(node, 10000), 0);
+    assert_int_equal(iems_node_reset_watchdog_degrade(node), 0);
+    assert_int_equal(iems_node_write_tag(node, 3, 7, 0, tag, 1.0, "ModbusRTU", NULL, NULL), 0);
+    assert_int_equal(exec.calls, 1);
+
+    iems_node_destroy(node);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_write_goes_through_injected_port),
@@ -248,6 +331,7 @@ int main(void) {
         cmocka_unit_test(test_write_translation_carries_reg_count),
         cmocka_unit_test(test_node_passes_completion_callback_to_port),
         cmocka_unit_test(test_bus_status_maps_to_domain_status),
+        cmocka_unit_test(test_non_8005_boundary_guards),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

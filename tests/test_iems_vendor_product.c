@@ -47,6 +47,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "iems_app.h"
 #include "iems_node.h"
 #include "iems_vendor_control.h"
+#include "pipe_msg.h"
 
 #ifndef IEMS_CONFIG_GOLDEN_DIR
 #error "IEMS_CONFIG_GOLDEN_DIR must point at tools/migration/golden"
@@ -135,12 +136,18 @@ static void write_launch(const char *state) {
     write_text(path, text);
 }
 
+static const uint32_t k_fire_tags[20] = {7001, 7002, 7003, 7004, 7005, 7006, 7007,
+                                         7008, 7009, 7010, 9001, 9002, 9003, 9004,
+                                         9005, 2001, 2002, 3001, 4001, 4002};
+
 static void write_site(bool write_enable) {
     char path[320];
     snprintf(path, sizeof(path), "%s/system_cfg.json", g_root);
-    char text[160];
+    char text[512];
     snprintf(text, sizeof(text),
-             "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":%s,\"bess_cabinet_count\":1}",
+             "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":%s,\"bess_cabinet_count\":1,"
+             "\"fire_input_tags\":[7001,7002,7003,7004,7005,7006,7007,7008,7009,7010,9001,9002,"
+             "9003,9004,9005,2001,2002,3001,4001,4002]}",
              write_enable ? "true" : "false");
     write_text(path, text);
 }
@@ -164,11 +171,15 @@ static void write_template(const char *name, const char *body) {
     write_text(path, body);
 }
 
-static void write_opcua_cfg(void) {
+static void write_opcua_cfg(bool write_enable) {
     char path[320];
     snprintf(path, sizeof(path), "%s/opcua_cfg.json", g_root);
-    write_text(path, "{\"schema_version\":\"1.0.0\",\"enabled\":true,\"port\":0,"
-                     "\"history\":false,\"write_enable\":false,\"points\":[1001]}");
+    char text[256];
+    snprintf(text, sizeof(text),
+             "{\"schema_version\":\"1.0.0\",\"enabled\":true,\"port\":0,"
+             "\"history\":false,\"write_enable\":%s,\"points\":[1001]}",
+             write_enable ? "true" : "false");
+    write_text(path, text);
 }
 
 static const char *k_feilton_template =
@@ -264,11 +275,27 @@ typedef struct {
     } pump;
 } app_fixture_t;
 
+static void seed_fire_inputs(app_fixture_t *f) {
+    const edge_latest_value_port_t *lv =
+        iems_node_get_latest_value_port(iems_app_get_node(f->app));
+    if (!lv || !lv->write) return;
+    const uint64_t ts = uv_hrtime();
+    for (size_t i = 0; i < 20; i++) {
+        pipe_msg_t msg;
+        pipe_msg_init_scalar(&msg, k_fire_tags[i], 0.0, ts);
+        (void)lv->write(lv->ctx, &msg);
+    }
+}
+
 /* OPC UA write/method callbacks hand node access to the main loop, so the
- * fixture pumps the loop while the test thread talks to the UA client. */
+ * fixture pumps the loop while the test thread talks to the UA client. Fresh
+ * all-clear fire inputs keep the fail-closed fire tick from tripping during
+ * otherwise-unrelated vendor tests. */
 static void *_pump_loop(void *arg) {
     app_fixture_t *f = (app_fixture_t *)arg;
+    unsigned tick = 0;
     while (!atomic_load(&f->pump.stop)) {
+        if (++tick % 20u == 0u) seed_fire_inputs(f);
         uv_run(f->pump.loop, UV_RUN_NOWAIT);
         usleep(500);
     }
@@ -304,6 +331,7 @@ static void fixture_start(app_fixture_t *f, const char *name) {
     assert_int_equal(iems_node_set_execution_port(node, port), 0);
     atomic_init(&f->pump.stop, false);
     f->pump.loop = &f->loop;
+    seed_fire_inputs(f);
     assert_int_equal(pthread_create(&f->pump.tid, NULL, _pump_loop, f), 0);
 }
 
@@ -387,7 +415,7 @@ static void test_feilton_product_set_get(void **state) {
     write_device_config("FEILTON_SIM.json");
     write_template("FEILTON_SIM.json", k_feilton_template);
     write_vendor_cfg("feilton", 0);
-    write_opcua_cfg();
+    write_opcua_cfg(true);
 
     app_fixture_t f;
     fixture_start(&f, "feilton");
@@ -445,7 +473,7 @@ static void test_xiankong_product_set_get(void **state) {
     write_device_config("XK_SIM.json");
     write_template("XK_SIM.json", k_xiankong_template);
     write_vendor_cfg("xiankong", 0);
-    write_opcua_cfg();
+    write_opcua_cfg(true);
 
     app_fixture_t f;
     fixture_start(&f, "xiankong");
@@ -490,7 +518,7 @@ static void test_forward_adapter_uses_template_alias(void **state) {
     write_device_config("ABS_SIM.json");
     write_template("ABS_SIM.json", k_absolute_template);
     write_vendor_cfg("absolute", 0);
-    write_opcua_cfg();
+    write_opcua_cfg(true);
 
     app_fixture_t f;
     fixture_start(&f, "absolute");
@@ -524,7 +552,7 @@ static void test_shadow_denies_set_allows_get(void **state) {
     write_device_config("FEILTON_SIM.json");
     write_template("FEILTON_SIM.json", k_feilton_template);
     write_vendor_cfg("feilton", 0);
-    write_opcua_cfg();
+    write_opcua_cfg(true);
 
     app_fixture_t f;
     fixture_start(&f, "shadow");
@@ -557,7 +585,7 @@ static void test_write_gate_closed_denies_set(void **state) {
     write_device_config("FEILTON_SIM.json");
     write_template("FEILTON_SIM.json", k_feilton_template);
     write_vendor_cfg("feilton", 0);
-    write_opcua_cfg();
+    write_opcua_cfg(true);
 
     app_fixture_t f;
     fixture_start(&f, "gate");
@@ -717,7 +745,7 @@ static void test_unknown_vendor_fails_closed(void **state) {
     write_device_config("FEILTON_SIM.json");
     write_template("FEILTON_SIM.json", k_feilton_template);
     write_vendor_cfg("no_such_adapter", 0);
-    write_opcua_cfg();
+    write_opcua_cfg(false);
 
     char db[320], wal[320], snap[320], ui[320], north[320], shm[64];
     snprintf(db, sizeof(db), "%s/unknown.db", g_root);

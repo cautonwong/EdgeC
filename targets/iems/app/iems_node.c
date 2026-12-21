@@ -23,6 +23,15 @@ static int _iems_node_tag_map(void *ctx, uint32_t tag_id, uint32_t device_id) {
     return iems_tag_map_fn(tag_id, device_id);
 }
 
+/* Per-write completion context: verified_kw is only advanced by the callback
+ * of the write that actually reached the driver with CMD_STATUS_SUCCESS. */
+#define IEMS_NODE_PW_SLOTS 16
+typedef struct iems_node_pending_write_s {
+    iems_node_t *node;
+    atomic_bool in_use;
+    _Atomic double kw;
+} iems_node_pending_write_t;
+
 struct iems_node_s {
     uv_loop_t *loop;
     iems_node_config_t cfg;
@@ -61,6 +70,7 @@ struct iems_node_s {
     _Atomic uint64_t verified_timeout;
     _Atomic double verified_kw;
     _Atomic uint64_t verified_ts_ms;
+    iems_node_pending_write_t pending_writes[IEMS_NODE_PW_SLOTS];
 
     bool running;
 };
@@ -83,6 +93,11 @@ iems_node_t *iems_node_create_in(iems_node_storage_t *storage, uv_loop_t *loop,
     node->loop = loop;
     node->cfg = *cfg;
     node->safety_bus = -1;
+    for (size_t i = 0; i < IEMS_NODE_PW_SLOTS; i++) {
+        atomic_init(&node->pending_writes[i].in_use, false);
+        atomic_init(&node->pending_writes[i].kw, 0.0);
+        node->pending_writes[i].node = node;
+    }
     if (!node->cfg.product_name) node->cfg.product_name = "IEMS";
     if (!node->cfg.shm_name) node->cfg.shm_name = "IEMS";
     if (!node->cfg.datahub_capacity) node->cfg.datahub_capacity = 1024;
@@ -250,8 +265,10 @@ int iems_node_start(iems_node_t *node) {
 int iems_node_stop(iems_node_t *node) {
     if (!node || !node->running) return -1;
     node->running = false;
+    /* pq control only executes in GRID_PQ; zero the power before switching. */
+    iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_GRID_PQ);
+    (void)iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
     iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_STANDBY);
-    iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
     LOG_INFO(LOG_CAT_CORE, "IEMS Node aggregate root stopped");
     return 0;
 }
@@ -461,6 +478,10 @@ int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32
                  IEMS_WRITE_DENIED_SHADOW);
         return IEMS_WRITE_DENIED_SHADOW;
     }
+    if (!isfinite(value)) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS write rejected: tag %u non-finite value", tag_id);
+        return IEMS_WRITE_DENIED_INVALID;
+    }
 
     if (tag_id == IEMS_TAG_PCS_CONTROL) {
         /* auto 模式下 operator/远程不持有 8005 命令写口：交给唯一 sink 计数拒绝。
@@ -475,7 +496,25 @@ int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32
             .group_result = IEMS_STRAT_OK,
         };
         return iems_node_apply_pcs_command(node, &cmd, bus_id, slave_id, proto);
-    } else if (node->hub) {
+    }
+    /* Shared boundary guard for every non-8005 control write (breakers, relays,
+     * PCS start/mode, vendor registers): the 8005 sink's ladder does not cover
+     * these tags, so write_enable/watchdog/fire must be enforced here. SAFETY
+     * emergency stops stay on the 8005 sink (apply_pcs_command source SAFETY). */
+    if (!node->write_enable) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS write rejected: tag %u write_enable=false", tag_id);
+        return IEMS_WRITE_DENIED_WRITE_DISABLED;
+    }
+    if (node->wd_stats.watchdog_degraded) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS write rejected: tag %u watchdog degraded", tag_id);
+        return IEMS_WRITE_DENIED_WATCHDOG;
+    }
+    if (node->fire_safety.is_pcs_emergency_stop || node->fire_safety.is_hv_breaker_tripped ||
+        node->fire_safety.current_stage >= FIRE_STAGE_2_ALARM) {
+        LOG_WARN(LOG_CAT_CORE, "IEMS write rejected: tag %u fire interlock active", tag_id);
+        return IEMS_WRITE_DENIED_FIRE;
+    }
+    if (node->hub) {
         /* 控制写以提交时刻为准：设备槽不设守卫；视图仍按 ts 守卫。
          * 影子写失败只记录，不拦截下发——镜像容量故障不能挡住控制动作。 */
         if (_iems_node_store_sample(node, device_id, tag_id, value, uv_hrtime(), false) != 0) {
@@ -567,20 +606,22 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
     }
 
     /* 5. 多 PCS 功率分摊调度：ramp 与分摊结果是结论，不能丢回原始需求。 */
+    const double requested_kw = permitted_kw;
     int rc = iems_pcs_dispatcher_dispatch(&node->pcs_dispatcher, permitted_kw, 1.0);
     permitted_kw = (rc == 0) ? node->pcs_dispatcher.last_total_dispatched_kw : 0.0;
 
-    /* 站点硬件额定夹（node max_pcs_power_kw），显式计数。 */
+    /* 站点硬件额定夹（node max_pcs_power_kw），显式计数。调度器已在有效容量
+     * 处钳位，因此用进入调度前的请求值判断额定超限，否则容量夹会吞掉额定计数。 */
     double rating_kw = node->cfg.max_pcs_power_kw;
-    if (permitted_kw > rating_kw) {
+    if (requested_kw > rating_kw || permitted_kw > rating_kw) {
         LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: %.1f kW exceeds PCS rating %.1f kW; clamped",
-                 permitted_kw, rating_kw);
-        permitted_kw = rating_kw;
+                 permitted_kw > requested_kw ? permitted_kw : requested_kw, rating_kw);
+        if (permitted_kw > rating_kw) permitted_kw = rating_kw;
         node->pcs_ctrl.hardware_clamp_count++;
-    } else if (permitted_kw < -rating_kw) {
+    } else if (requested_kw < -rating_kw || permitted_kw < -rating_kw) {
         LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: %.1f kW exceeds PCS rating %.1f kW; clamped",
-                 permitted_kw, rating_kw);
-        permitted_kw = -rating_kw;
+                 permitted_kw < requested_kw ? permitted_kw : requested_kw, rating_kw);
+        if (permitted_kw < -rating_kw) permitted_kw = -rating_kw;
         node->pcs_ctrl.hardware_clamp_count++;
     }
 
@@ -596,14 +637,32 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
     return 0;
 }
 
-/* 总线线程的完成回调：只有这里能把一次 PCS 控制写标成 verified。 */
+static iems_node_pending_write_t *_claim_pending_write(iems_node_t *node, double kw) {
+    for (size_t i = 0; i < IEMS_NODE_PW_SLOTS; i++) {
+        iems_node_pending_write_t *slot = &node->pending_writes[i];
+        bool expected = false;
+        if (atomic_compare_exchange_strong(&slot->in_use, &expected, true)) {
+            atomic_store(&slot->kw, kw);
+            return slot;
+        }
+    }
+    return NULL;
+}
+
+/* 总线线程的完成回调：只有这里能把一次 PCS 控制写标成 verified；verified_kw
+ * 只在该次写入驱动的应答为 OK 时更新，超时/失败保留上一条已验证值。 */
 static void _iems_pcs_write_done(void *user, iems_write_done_status_t status) {
-    iems_node_t *node = (iems_node_t *)user;
+    iems_node_pending_write_t *slot = (iems_node_pending_write_t *)user;
+    if (!slot) return;
+    iems_node_t *node = slot->node;
+    const double kw = atomic_load(&slot->kw);
+    atomic_store(&slot->in_use, false);
     if (!node) return;
-    const double kw = atomic_load(&node->verified_kw);
     const uint64_t ts_ms = uv_hrtime() / 1000000ULL;
     if (status == IEMS_WRITE_DONE_OK) {
         atomic_fetch_add(&node->verified_ok, 1u);
+        atomic_store(&node->verified_kw, kw);
+        atomic_store(&node->verified_ts_ms, ts_ms);
         LOG_INFO(LOG_CAT_CORE, "[IEMS-AUDIT] kind=pcs_write_result status=verified kw=%.3f", kw);
     } else if (status == IEMS_WRITE_DONE_TIMEOUT) {
         atomic_fetch_add(&node->verified_timeout, 1u);
@@ -612,7 +671,6 @@ static void _iems_pcs_write_done(void *user, iems_write_done_status_t status) {
         atomic_fetch_add(&node->verified_failed, 1u);
         LOG_ERROR(LOG_CAT_CORE, "[IEMS-AUDIT] kind=pcs_write_result status=failed kw=%.3f", kw);
     }
-    atomic_store(&node->verified_ts_ms, ts_ms);
 }
 
 int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd, int bus_id,
@@ -689,11 +747,15 @@ int iems_node_apply_pcs_command(iems_node_t *node, const iems_pcs_command_t *cmd
         permitted_kw = _iems_node_clamp_pcs_tag(node, cmd->p_kw);
         dispatch_rc = iems_node_dispatch_power(node, permitted_kw, &actual_kw);
         if (node->execution.write_tag) {
-            atomic_store(&node->verified_kw, actual_kw);
+            iems_node_pending_write_t *pw = _claim_pending_write(node, actual_kw);
+            if (!pw) LOG_ERROR(LOG_CAT_CORE, "IEMS control: pending write slots exhausted");
             exec_rc = node->execution.write_tag(node->execution.ctx, bus_id, slave_id,
                                                 IEMS_TAG_PCS_CONTROL, actual_kw, proto,
-                                                _iems_pcs_write_done, node);
-            if (exec_rc != 0) node->pcs_cmd_stats.execution_errors++;
+                                                pw ? _iems_pcs_write_done : NULL, pw);
+            if (exec_rc != 0) {
+                if (pw) atomic_store(&pw->in_use, false);
+                node->pcs_cmd_stats.execution_errors++;
+            }
         }
         if (dispatch_rc < 0 && !safety) {
             /* 安全梯拒绝已经写 0：计数，不改上一次有效写入。 */
@@ -742,8 +804,11 @@ int iems_node_emergency_trip(iems_node_t *node, const char *reason) {
     node->fire_safety.is_hv_breaker_tripped = true;
     node->fire_safety.current_stage = FIRE_STAGE_3_RELEASE;
     node->write_enable = false; /* close the strategy gate immediately */
-    iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_FAULT);
+    /* Zero the active power while still in GRID_PQ (exec_pq_control rejects any
+     * other mode), then latch the controller into FAULT. */
+    iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_GRID_PQ);
     (void)iems_pcs_exec_pq_control(&node->pcs_ctrl, 0.0, 0.0);
+    iems_pcs_set_mode(&node->pcs_ctrl, PCS_MODE_FAULT);
 
     /* 安全旁路也走唯一 sink：锁存后写 0，与 strategy 命令共用一次执行写。
      * 路由由组合根从 poll_tasks/inventory 解析；没有唯一路由就拒绝，

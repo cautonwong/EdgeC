@@ -59,6 +59,45 @@ static void test_iems_multi_pcs_load_sharing(void** state) {
     assert_true(fabs(disp.units[3].target_power_kw - 0.0) < 0.001);
 }
 
+/* Item 3 regression: effective capacity clamp and non-finite rejection. */
+static void test_iems_multi_pcs_capacity_clamp_and_invalid(void** state) {
+    (void)state;
+
+    iems_multi_pcs_dispatcher_t disp;
+    iems_pcs_dispatcher_init(&disp, 1000.0);
+    assert_int_equal(iems_pcs_dispatcher_register_unit(&disp, 1, "PCS_01", 250.0), 0);
+    assert_int_equal(iems_pcs_dispatcher_register_unit(&disp, 2, "PCS_02", 250.0), 0);
+
+    /* NaN / Inf demand and dt are rejected without polluting state. */
+    assert_int_equal(iems_pcs_dispatcher_dispatch(&disp, NAN, 1.0), -1);
+    assert_int_equal(iems_pcs_dispatcher_dispatch(&disp, INFINITY, 1.0), -1);
+    assert_int_equal(iems_pcs_dispatcher_dispatch(&disp, 100.0, NAN), -1);
+    assert_true(disp.last_total_dispatched_kw == 0.0);
+
+    /* Single-unit fault: demand 500 kW is clamped to the 250 kW capacity. */
+    assert_int_equal(iems_pcs_dispatcher_update_status(&disp, 2, true, true, 0.0, 45.0), 0);
+    assert_int_equal(iems_pcs_dispatcher_dispatch(&disp, 500.0, 1.0), 0);
+    assert_true(fabs(disp.last_total_dispatched_kw - 250.0) < 0.001);
+    assert_true(fabs(disp.units[0].target_power_kw - 250.0) < 0.001);
+    assert_true(fabs(disp.units[1].target_power_kw) < 0.001);
+
+    /* Derating overload: unit 2 at 83C -> factor 0.2 -> 50 kW; total 300. */
+    assert_int_equal(iems_pcs_dispatcher_update_status(&disp, 2, true, false, 0.0, 83.0), 0);
+    assert_true(fabs(disp.units[1].derating_factor - 0.2) < 0.001);
+    assert_int_equal(iems_pcs_dispatcher_dispatch(&disp, -500.0, 1.0), 0);
+    assert_true(fabs(disp.last_total_dispatched_kw + 300.0) < 0.001);
+    assert_true(fabs(disp.units[0].target_power_kw + 250.0) < 0.001);
+    assert_true(fabs(disp.units[1].target_power_kw + 50.0) < 0.001);
+
+    /* All units unavailable: reject and zero the ramp state. */
+    assert_int_equal(iems_pcs_dispatcher_update_status(&disp, 1, true, true, 0.0, 45.0), 0);
+    assert_int_equal(iems_pcs_dispatcher_update_status(&disp, 2, true, true, 0.0, 45.0), 0);
+    assert_int_equal(iems_pcs_dispatcher_dispatch(&disp, 100.0, 1.0), -2);
+    assert_true(disp.last_total_dispatched_kw == 0.0);
+    assert_true(disp.units[0].target_power_kw == 0.0);
+    assert_true(disp.units[1].target_power_kw == 0.0);
+}
+
 static void test_iems_fire_safety_3_stages(void** state) {
     (void)state;
 
@@ -204,11 +243,13 @@ static void test_iems_fire_safety_reset_refuses_tick_trip(void** state) {
     assert_true(fire.is_pcs_emergency_stop);
     assert_int_equal(iems_fire_interlock_reset(&fire), -EBUSY);
 
-    /* A confirmed all-valid all-clear clears the trip; reset is then allowed. */
+    /* A latched Stage-2 alarm is not auto-cleared by an all-valid clear tick;
+     * only the explicit safe reset clears it. */
     iems_fire_inputs_t clear = {.valid_mask = IEMS_FIRE_INPUT_MASK_ALL, .active_mask = 0u};
     assert_int_equal(iems_fire_interlock_tick(&fire, &clear, 1200u), 0);
-    assert_false(fire.is_pcs_emergency_stop);
+    assert_true(fire.is_pcs_emergency_stop);
     assert_int_equal(iems_fire_interlock_reset(&fire), 0);
+    assert_false(fire.is_pcs_emergency_stop);
 }
 
 static void test_iems_fire_safety_release_countdown(void** state) {
@@ -280,6 +321,7 @@ static void test_iems_site_commissioning_preflight(void** state) {
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_multi_pcs_load_sharing),
+        cmocka_unit_test(test_iems_multi_pcs_capacity_clamp_and_invalid),
         cmocka_unit_test(test_iems_fire_safety_3_stages),
         cmocka_unit_test(test_iems_fire_safety_non_finite_fails_safe),
         cmocka_unit_test(test_iems_fire_safety_latches_release_and_reset),

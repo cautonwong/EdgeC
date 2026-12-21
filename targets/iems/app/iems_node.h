@@ -204,6 +204,8 @@ typedef enum {
 #define IEMS_WRITE_DENIED_DEADBAND (-105)       /* 死区内且未到心跳：丢弃，不写 */
 #define IEMS_WRITE_DENIED_INVALID (-106)        /* NaN/Inf 或 P 位无效 */
 #define IEMS_WRITE_DENIED_GROUP_RESULT (-107)   /* group_result != IEMS_STRAT_OK */
+#define IEMS_WRITE_DENIED_WATCHDOG (-108)       /* 控制环路看门狗降级保护中 */
+#define IEMS_WRITE_DENIED_FIRE (-109)           /* 消防联锁急停/二级告警/断路器分断 */
 
 /* 完成回调可能在总线/IO 线程触发，实现方必须自己保证线程安全（北向用 uv_async 回投）。
  * on_done 为 NULL 时行为与旧接口一致：只提交，不要结果。 */
@@ -228,8 +230,11 @@ int iems_node_set_execution_port(iems_node_t *node, iems_execution_port_t port);
  *
  * slave_id 是点位的物理设备地址，由调用方的轮询路由决定；聚合根不猜默认值。
  * device_id 是 inventory 身份（影子槽键），0 表示只写 tag 级视图。
- * on_done/on_done_user 可选。8005 不再走本入口：auto 下 operator/远程写由
- * iems_node_apply_pcs_command 计数拒绝，命令写口只归 strategy sink（c20）。
+ * on_done/on_done_user 可选。8005 走 iems_node_apply_pcs_command（auto 下
+ * operator/远程写计数拒绝，命令写口只归 strategy sink；SAFETY 急停旁路保留）。
+ * 其余所有标签在进入 execution.write_tag 前统一经过边界守卫：isfinite、
+ * write_enable、看门狗降级、消防联锁（急停/断路器分断/二级告警），拒绝码
+ * 为 IEMS_WRITE_DENIED_INVALID / WRITE_DISABLED / WATCHDOG / FIRE。
  */
 int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32_t device_id,
                         uint32_t tag_id, double value, const char *proto,

@@ -1172,6 +1172,14 @@ TEST_MATRIX = [
         "expect_bad": "FAIL edge_api_raw_io_ex targets/iems/app/raw_io_ex.c:2"
     },
     {
+        "guard_name": "check_iems_safety_boundaries.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_iems_safety_boundaries.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_iems_safety_boundaries"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_iems_safety_boundaries"),
+        "arg_flag": "--root",
+        "expect_bad": "IEMS_WRITE_BOUNDARY targets/iems/app/iems_node.c"
+    },
+    {
         "guard_name": "check_acceptance_wrapper_signals.py",
         "script": os.path.join(SCRIPTS_DIR, "check_acceptance_wrapper_signals.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_acceptance_wrapper_signals"),
@@ -1915,6 +1923,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_backward_compat.py",
     "check_iems_control_slave.py",
     "check_iems_command_egress.py",
+    "check_iems_safety_boundaries.py",
     "check_iems_stdout_line_buffered.py",
     "check_slave_engine_no_write_acl.py",
     "check_iems_strategy_classification.py",

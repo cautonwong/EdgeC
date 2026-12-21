@@ -67,6 +67,9 @@ int iems_exec_translate_write(const char *proto, uint32_t tag_id, double value,
                               uint32_t *native_id, double *raw, const void **point_desc,
                               size_t *point_desc_len) {
     if (!native_id || !raw || !point_desc || !point_desc_len) return -1;
+    /* A non-finite engineering value would reach lround() (undefined) in any
+     * scaling path; reject it at the same boundary as iems_node_write_tag. */
+    if (!isfinite(value)) return -1;
     /* 驱动是纯 codec，不认识点位模型。原生标识复用读路径的翻译：Modbus 带
      * 寄存器个数、CAN 换 CAN ID、DLT645 换 DI；标定沿用原有口径。 */
     *native_id = iems_driver_adapter_native_id(proto, tag_id);

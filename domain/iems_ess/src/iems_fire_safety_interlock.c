@@ -163,18 +163,25 @@ int iems_fire_interlock_tick(iems_fire_safety_interlock_t* fire, const iems_fire
     fire->last_valid_mask = inputs->valid_mask;
     fire->last_active_mask = inputs->active_mask;
 
-    if ((inputs->valid_mask & IEMS_FIRE_INPUT_MASK_ALL) != IEMS_FIRE_INPUT_MASK_ALL) {
+    const uint32_t valid = inputs->valid_mask & IEMS_FIRE_INPUT_MASK_ALL;
+    if (valid != IEMS_FIRE_INPUT_MASK_ALL) {
         fire->unavailable_ticks++;
+        if (fire->unavailable_ticks > IEMS_FIRE_UNAVAILABLE_MAX_TICKS) {
+            fire->is_pcs_emergency_stop = true;
+        }
+    } else {
+        fire->unavailable_ticks = 0;
     }
 
-    const uint32_t valid = inputs->valid_mask & IEMS_FIRE_INPUT_MASK_ALL;
     const uint32_t danger = valid & inputs->active_mask & IEMS_FIRE_INPUT_MASK_ALL;
     if (danger != 0u) {
         fire->is_pcs_emergency_stop = true;
-    } else if (valid == IEMS_FIRE_INPUT_MASK_ALL) {
-        /* Only a confirmed all-valid, all-clear sample clears the trip. */
+    } else if (valid == IEMS_FIRE_INPUT_MASK_ALL &&
+               fire->current_stage < FIRE_STAGE_2_ALARM && !fire->is_gas_released) {
+        /* Only a confirmed all-valid, all-clear sample without a latched
+         * stage-2/release condition clears the trip. */
         fire->is_pcs_emergency_stop = false;
     }
-    /* Otherwise sensor loss keeps the tripped state latched (fail safe). */
+    /* Otherwise sensor loss or a latched alarm/release keeps the trip set. */
     return 0;
 }
