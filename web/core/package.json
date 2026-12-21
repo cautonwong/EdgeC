@@ -8,19 +8,19 @@
     "build": "tsc"
   },
   "peerDependencies": {
-    "vue": "^3.5.47",
-    "pinia": "4.1.0",
-    "vue-router": "5.6.1",
+    "vue": "^3.5.48",
+    "pinia": "4.1.1",
+    "vue-router": "5.7.5",
     "axios": "1.22.0",
-    "js-yaml": "5.5.0",
+    "js-yaml": "5.6.0",
     "echarts": "^6.1.0"
   },
   "devDependencies": {
-    "vue": "^3.5.47",
-    "pinia": "4.1.0",
-    "vue-router": "5.6.1",
+    "vue": "^3.5.48",
+    "pinia": "4.1.1",
+    "vue-router": "5.7.5",
     "axios": "1.22.0",
-    "js-yaml": "5.5.0",
+    "js-yaml": "5.6.0",
     "echarts": "^6.1.0",
     "typescript": "7.0.2"
   }
