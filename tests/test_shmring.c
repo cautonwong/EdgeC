@@ -195,6 +195,78 @@ static void test_stalled_writer_recovers(void** state) {
     shmring_destroy(&ring);
 }
 
+/* A stalled writer leaves its slot odd. Later positions on that slot drop;
+ * each drop must publish a skip marker so the reader advances past it instead
+ * of wedging until a full ring wrap. */
+static void test_dropped_slot_skip_markers(void** state) {
+    (void)state;
+    shm_ring_t ring;
+    assert_int_equal(shmring_create(&ring, "skip", 4), 0);
+
+    uint64_t pos0 = atomic_fetch_add_explicit(&ring.hdr->write_idx, 1, memory_order_relaxed);
+    assert_int_equal(pos0, 0);
+    atomic_store_explicit(&ring.slot_seq[0], 1, memory_order_release);
+
+    stream_event_t msg = {0};
+    uint64_t seq = 4;
+    stream_event_t out = {0};
+    int total_dropped = 0;
+
+    /* Batch 1: positions 1..3 publish, position 4 drops; write 5 to wake. */
+    for (int i = 1; i <= 5; i++) {
+        memset(&msg, 0, sizeof(msg));
+        msg.payload.val.i = i;
+        shm_ring_write(&ring, &msg);
+    }
+    assert_int_equal(atomic_load_explicit(&ring.hdr->drop_count, memory_order_relaxed), 1u);
+    assert_int_equal(atomic_load_explicit(&ring.hdr->total_writes, memory_order_relaxed), 4u);
+    int rc = shm_ring_read(&ring, &seq, &out);
+    assert_int_equal(rc, 1);
+    assert_int_equal((int)out.payload.val.i, 5);
+    assert_int_equal(seq, 6u);
+    total_dropped += rc;
+
+    /* Batch 2: position 8 drops on the same stalled slot; reader skips it. */
+    for (int i = 6; i <= 9; i++) {
+        memset(&msg, 0, sizeof(msg));
+        msg.payload.val.i = i;
+        shm_ring_write(&ring, &msg);
+    }
+    assert_int_equal(atomic_load_explicit(&ring.hdr->drop_count, memory_order_relaxed), 2u);
+    const int expected2[] = {6, 7, 9};
+    const int drops2[] = {0, 0, 1};
+    for (int i = 0; i < 3; i++) {
+        rc = shm_ring_read(&ring, &seq, &out);
+        assert_int_equal(rc, drops2[i]);
+        assert_int_equal((int)out.payload.val.i, expected2[i]);
+        total_dropped += rc;
+    }
+    assert_int_equal(seq, 10u);
+
+    /* Batch 3: position 12 drops too; skip range has accumulated 4/8/12. */
+    for (int i = 10; i <= 13; i++) {
+        memset(&msg, 0, sizeof(msg));
+        msg.payload.val.i = i;
+        shm_ring_write(&ring, &msg);
+    }
+    assert_int_equal(atomic_load_explicit(&ring.hdr->drop_count, memory_order_relaxed), 3u);
+    assert_int_equal(atomic_load_explicit(&ring.hdr->total_writes, memory_order_relaxed), 10u);
+    assert_int_equal(atomic_load_explicit(&ring.hdr->seq, memory_order_relaxed), 14u);
+    const int expected3[] = {10, 11, 13};
+    const int drops3[] = {0, 0, 1};
+    for (int i = 0; i < 3; i++) {
+        rc = shm_ring_read(&ring, &seq, &out);
+        assert_int_equal(rc, drops3[i]);
+        assert_int_equal((int)out.payload.val.i, expected3[i]);
+        total_dropped += rc;
+    }
+    assert_int_equal(shm_ring_read(&ring, &seq, &out), -1);
+    assert_int_equal(seq, 14u);
+    assert_int_equal(total_dropped, 3);
+    assert_int_equal(atomic_load_explicit(&ring.hdr->drop_count, memory_order_relaxed), 3u);
+    shmring_destroy(&ring);
+}
+
 static void test_name_is_nul_terminated(void** state) {
     (void)state;
     shm_ring_t ring;
@@ -278,6 +350,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_init_from_fd_keeps_stdin_open, setup, teardown),
         cmocka_unit_test_setup_teardown(test_init_from_fd_rejects_short_backing, setup, teardown),
         cmocka_unit_test_setup_teardown(test_stalled_writer_recovers, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_dropped_slot_skip_markers, setup, teardown),
         cmocka_unit_test_setup_teardown(test_name_is_nul_terminated, setup, teardown),
         cmocka_unit_test_setup_teardown(test_wraparound_small_ring, setup, teardown),
         cmocka_unit_test_setup_teardown(test_multi_producer_positions, setup, teardown),

@@ -36,6 +36,8 @@
 
 #include "edge_os_port.h"
 
+#define SHMRING_LAYOUT_VERSION 4u
+
 /* Positions are 64-bit; the slot index is a mask, so the count must be a power
  * of two and stay stable across the uint64 wrap. */
 static bool shmring_valid_slots(uint32_t slots) {
@@ -43,14 +45,53 @@ static bool shmring_valid_slots(uint32_t slots) {
 }
 
 static size_t shmring_span(uint32_t slots) {
-    return sizeof(ShmRingHeader) + (size_t)slots * sizeof(atomic_uint_fast64_t) +
-           (size_t)slots * sizeof(stream_event_t);
+    size_t seq_bytes = (size_t)slots * sizeof(atomic_uint_fast64_t);
+    size_t slot_bytes = (size_t)slots * sizeof(stream_event_t);
+    return sizeof(ShmRingHeader) + seq_bytes + slot_bytes + 2u * seq_bytes;
 }
 
 static void shmring_bind(shm_ring_t *ring, void *base, uint32_t slots) {
     ring->hdr = (ShmRingHeader *)base;
     ring->slot_seq = (atomic_uint_fast64_t *)(ring->hdr + 1);
     ring->slots = (stream_event_t *)(ring->slot_seq + slots);
+}
+
+/* Per-slot [lo, hi] dropped-position ranges follow the slot array (layout v4).
+ * Dropping writers widen them lock-free; readers use them to advance past a
+ * dropped position without waiting for the next ring wrap. */
+static atomic_uint_fast64_t *shmring_skip_lo(shm_ring_t *ring) {
+    return (atomic_uint_fast64_t *)(ring->slots + ring->hdr->slot_count);
+}
+
+static atomic_uint_fast64_t *shmring_skip_hi(shm_ring_t *ring) {
+    return shmring_skip_lo(ring) + ring->hdr->slot_count;
+}
+
+static bool shmring_pos_skipped(const shm_ring_t *ring, uint32_t idx, uint64_t pos) {
+    const atomic_uint_fast64_t *lo =
+        (const atomic_uint_fast64_t *)(ring->slots + ring->hdr->slot_count);
+    const atomic_uint_fast64_t *hi = lo + ring->hdr->slot_count;
+    /* Load hi first: a visible widened hi carries the earlier lo update. */
+    uint64_t top = atomic_load_explicit(&hi[idx], memory_order_acquire);
+    uint64_t bottom = atomic_load_explicit(&lo[idx], memory_order_acquire);
+    return bottom <= pos && pos <= top;
+}
+
+static void shmring_mark_skipped(shm_ring_t *ring, uint32_t idx, uint64_t pos) {
+    atomic_uint_fast64_t *lo = shmring_skip_lo(ring);
+    atomic_uint_fast64_t *hi = shmring_skip_hi(ring);
+    uint64_t bottom = atomic_load_explicit(&lo[idx], memory_order_acquire);
+    while (pos < bottom &&
+           !atomic_compare_exchange_weak_explicit(&lo[idx], &bottom, pos,
+                                                  memory_order_acq_rel,
+                                                  memory_order_acquire)) {
+    }
+    uint64_t top = atomic_load_explicit(&hi[idx], memory_order_relaxed);
+    while (pos > top &&
+           !atomic_compare_exchange_weak_explicit(&hi[idx], &top, pos,
+                                                  memory_order_release,
+                                                  memory_order_relaxed)) {
+    }
 }
 
 int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
@@ -114,13 +155,17 @@ int shmring_create(shm_ring_t *ring, const char *name, uint32_t slots) {
     // 5. 初始化元数据
     ring->hdr->magic = SHMRING_MAGIC;
     ring->hdr->slot_count = slots;
-    ring->hdr->layout_version = 3;
+    ring->hdr->layout_version = SHMRING_LAYOUT_VERSION;
     atomic_store_explicit(&ring->hdr->seq, 0, memory_order_relaxed);
     atomic_store_explicit(&ring->hdr->write_idx, 0, memory_order_relaxed);
     atomic_store_explicit(&ring->hdr->drop_count, 0, memory_order_relaxed);
     atomic_store_explicit(&ring->hdr->total_writes, 0, memory_order_relaxed);
+    atomic_uint_fast64_t *skip_lo = shmring_skip_lo(ring);
+    atomic_uint_fast64_t *skip_hi = shmring_skip_hi(ring);
     for (uint32_t i = 0; i < slots; i++) {
         atomic_store_explicit(&ring->slot_seq[i], 0, memory_order_relaxed);
+        atomic_store_explicit(&skip_lo[i], UINT64_MAX, memory_order_relaxed);
+        atomic_store_explicit(&skip_hi[i], 0, memory_order_relaxed);
     }
 
     // 6. [ADR-0001] eventfd 用于跨进程 O(1) 唤醒（Go watcher 通过 epoll 等待）
@@ -151,7 +196,7 @@ int shmring_init_from_fd(shm_ring_t *ring, int fd, size_t size) {
     }
 
     ShmRingHeader *hdr = (ShmRingHeader *)ptr;
-    if (hdr->magic != SHMRING_MAGIC || hdr->layout_version != 3 ||
+    if (hdr->magic != SHMRING_MAGIC || hdr->layout_version != SHMRING_LAYOUT_VERSION ||
         !shmring_valid_slots(hdr->slot_count) ||
         size < shmring_span(hdr->slot_count)) {
         LOG_ERROR(LOG_CAT_BUS, "ShmRing header rejected from FD: magic=0x%X slots=%u version=%u",
@@ -219,14 +264,20 @@ void shm_ring_write(shm_ring_t *ring, const stream_event_t *msg) {
     uint64_t pos = atomic_fetch_add_explicit(&ring->hdr->write_idx, 1, memory_order_relaxed);
     uint32_t idx = (uint32_t)(pos & (uint64_t)(count - 1u));
     uint64_t writing = pos * 2u + 1u;
+    if (shmring_pos_skipped(ring, idx, pos)) {
+        atomic_fetch_add_explicit(&ring->hdr->drop_count, 1u, memory_order_relaxed);
+        return;
+    }
     uint64_t current = atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire);
     bool claimed = false;
+    uint64_t previous = 0;
     for (unsigned spin = 0; spin < 64; spin++) {
         if (current >= writing) {
             /* A newer reservation already owns this slot. */
             break;
         }
         if ((current & 1u) == 0) {
+            previous = current;
             if (atomic_compare_exchange_weak_explicit(&ring->slot_seq[idx], &current, writing,
                                                       memory_order_acq_rel,
                                                       memory_order_relaxed)) {
@@ -241,6 +292,17 @@ void shm_ring_write(shm_ring_t *ring, const stream_event_t *msg) {
         current = atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire);
     }
     if (!claimed) {
+        /* Publish the dropped sequence so the reader can advance past it. */
+        shmring_mark_skipped(ring, idx, pos);
+        atomic_fetch_add_explicit(&ring->hdr->drop_count, 1u, memory_order_relaxed);
+        return;
+    }
+    if (shmring_pos_skipped(ring, idx, pos)) {
+        /* A later drop widened the skip range across this position while we
+         * claimed; give the slot back untouched so the reader stays consistent. */
+        uint64_t expected = writing;
+        atomic_compare_exchange_strong_explicit(&ring->slot_seq[idx], &expected, previous,
+                                                memory_order_release, memory_order_relaxed);
         atomic_fetch_add_explicit(&ring->hdr->drop_count, 1u, memory_order_relaxed);
         return;
     }
@@ -300,20 +362,30 @@ int shm_ring_read(shm_ring_t *ring, uint64_t *last_seq, stream_event_t *out) {
             tag = atomic_load_explicit(&ring->slot_seq[idx], memory_order_acquire);
         }
 
-        if (tag <= want) {
-            /* The reserved position has not published yet (or the write was
-             * dropped); let the caller retry after more commits. */
+        if (tag == want - 1u) {
+            /* This position's own write is still in flight. */
             return -1;
         }
-
-        uint64_t newer = (tag & 1u) ? (tag >> 1) : (tag >> 1) - 1u;
-        if (newer <= pos) {
-            return -1;
+        if (tag > want) {
+            uint64_t newer = (tag & 1u) ? (tag >> 1) : (tag >> 1) - 1u;
+            if (newer <= pos) {
+                return -1;
+            }
+            atomic_fetch_add_explicit(&ring->hdr->drop_count, (uint32_t)(newer - pos),
+                                      memory_order_relaxed);
+            dropped += (int)(newer - pos);
+            *last_seq = newer;
+            continue;
         }
-        atomic_fetch_add_explicit(&ring->hdr->drop_count, (uint32_t)(newer - pos),
-                                  memory_order_relaxed);
-        dropped += (int)(newer - pos);
-        *last_seq = newer;
+        if (shmring_pos_skipped(ring, idx, pos)) {
+            /* The write for this reserved position was dropped; the writer
+             * already accounted it in drop_count. */
+            (*last_seq)++;
+            dropped++;
+            continue;
+        }
+        /* The reserved position has not published yet; retry after more commits. */
+        return -1;
     }
     return -1;
 }

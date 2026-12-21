@@ -142,6 +142,7 @@ static iec104_cache_slot_t *iec104_cache_find(iec104_session_t *s, uint32_t ioa,
  *         1 = 合法非应答 U/S 帧已处理，或跳过前导垃圾（`parsed` 无效）；
  *         2 = 合法 U 帧 ACT，需要回对应 CON（类型见 `parsed->u_type`）；
  *         3 = APCI 畸形（不更新状态、不应答）；
+ *         4 = N(R) 越界（协议错误，不更新序号，调用方复位链路）；
  *         EDGE_ERR_INCOMPLETE = 还没收全；<0 = 参数/帧格式错
  */
 static int iec104_consume_apci(iec104_session_t *s, const uint8_t *in, size_t in_len,
@@ -178,10 +179,10 @@ static int iec104_consume_apci(iec104_session_t *s, const uint8_t *in, size_t in
         return 3;
     }
     *consumed = frame_len;
-    /* 收到完整合法 APDU 才是链路活动，t3 空闲基线前移（含 U/S 帧）。 */
-    iec104_apci_note_activity(s->apci);
 
     if (parsed->format == IEC104_FRAME_U) {
+        /* 收到完整合法 APDU 才是链路活动，t3 空闲基线前移（含 U/S 帧）。 */
+        iec104_apci_note_activity(s->apci);
         switch (parsed->u_type) {
             case IEC104_U_STARTDT_ACT:
                 iec104_apci_set_state(s->apci, IEC104_STATE_CONNECTED);
@@ -207,13 +208,15 @@ static int iec104_consume_apci(iec104_session_t *s, const uint8_t *in, size_t in
         return 1;
     }
     if (parsed->format == IEC104_FRAME_S) {
-        iec104_apci_handle_nr(s->apci, parsed->nr);
+        if (iec104_apci_handle_nr(s->apci, parsed->nr) != 0) return 4;
+        iec104_apci_note_activity(s->apci);
         return 1;
     }
 
-    /* I 帧：更新收发序号 */
+    /* I 帧：先校验 N(R) 再更新收发序号，越界帧不得污染会话状态 */
+    if (iec104_apci_handle_nr(s->apci, parsed->nr) != 0) return 4;
     iec104_apci_set_nr(s->apci, (uint16_t)((parsed->ns + 1) & 0x7FFF));
-    iec104_apci_handle_nr(s->apci, parsed->nr);
+    iec104_apci_note_activity(s->apci);
 
     net_buf_simple_init_with_data(asdu, (void *)parsed->asdu, parsed->asdu_len);
     asdu->len = (uint16_t)parsed->asdu_len;
@@ -436,6 +439,14 @@ static int iec104_req_slave_exchange(void *priv_v, void *session, const uint8_t 
     int rc = iec104_consume_apci(s, in, in_len, &asdu, consumed, &frame);
     if (rc == EDGE_ERR_INCOMPLETE) return EDGE_ERR_INCOMPLETE;
     if (rc == 3) return 0; /* APCI 畸形：已丢掉，不改状态、不回帧 */
+    if (rc == 4) {
+        /* N(R) 越界是协议错误：拒帧并复位链路，让重连从 N(S)=0 重来。 */
+        if (src && src->close_link) src->close_link(src_ctx);
+        iec104_apci_release_unacked(s->apci);
+        s->transfer_active = false;
+        LOG_WARN(LOG_CAT_IO, "IEC104: N(R) 越界，断开客户端并复位 APCI");
+        return 0;
+    }
     if (rc == 1) return 0; /* 合法非应答 U/S 帧或跳过前导垃圾：不回帧 */
     if (rc == 2) {
         /* 只有解析出的 U 帧 ACT 才回对应 CON，不能拿输入字节猜。 */
