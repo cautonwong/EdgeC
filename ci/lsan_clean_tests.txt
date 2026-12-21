@@ -90,7 +90,6 @@ test_web_metrics_matrix
 test_web_channel_topology
 test_web_app_store
 test_web_console_drawer
-test_web_cli_bridge
 test_web_protocol_sniffer
 test_web_ai_copilot
 test_web_dcu_power_quality

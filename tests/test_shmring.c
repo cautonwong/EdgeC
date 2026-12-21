@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <uv.h>
@@ -341,6 +343,25 @@ static void test_multi_producer_positions(void** state) {
     assert_true(written >= 300);
 }
 
+static void test_edge_fd_send_recv(void** state) {
+    (void)state;
+    int pair[2];
+    assert_int_equal(socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+    int fd = open("/dev/null", O_RDONLY);
+    assert_true(fd >= 0);
+    assert_int_equal(edge_fd_send(pair[0], fd), 0);
+    int received = edge_fd_recv(pair[1]);
+    assert_true(received >= 0);
+    struct stat expected, actual;
+    assert_int_equal(fstat(fd, &expected), 0);
+    assert_int_equal(fstat(received, &actual), 0);
+    assert_int_equal(actual.st_ino, expected.st_ino);
+    close(received);
+    close(fd);
+    close(pair[0]);
+    close(pair[1]);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_single_thread_read_write, setup, teardown),
@@ -354,6 +375,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_name_is_nul_terminated, setup, teardown),
         cmocka_unit_test_setup_teardown(test_wraparound_small_ring, setup, teardown),
         cmocka_unit_test_setup_teardown(test_multi_producer_positions, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_edge_fd_send_recv, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

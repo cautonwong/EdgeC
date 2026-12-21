@@ -92,21 +92,6 @@ add_test(NAME test_web_console_drawer COMMAND test_web_console_drawer
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 
-# AEP-502 交互式 CLI Shell 引擎与 WebSocket 双向协议通道测试
-add_executable(test_web_cli_bridge test_web_cli_bridge.c)
-target_include_directories(test_web_cli_bridge PRIVATE
-    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
-    ${CMAKE_SOURCE_DIR}/components/edge_core/include
-)
-target_link_libraries(test_web_cli_bridge PRIVATE
-    edge_mgmt
-    cmocka::cmocka
-    pthread dl rt m
-)
-add_test(NAME test_web_cli_bridge COMMAND test_web_cli_bridge
-         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-
-
 # AEP-503 工业协议原始报文抓包与实时十六进制解析器测试
 add_executable(test_web_protocol_sniffer test_web_protocol_sniffer.c)
 target_include_directories(test_web_protocol_sniffer PRIVATE
@@ -154,7 +139,6 @@ target_compile_definitions(test_web_metrics_matrix PRIVATE EDGEC_SOURCE_DIR="${C
 target_compile_definitions(test_web_channel_topology PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_definitions(test_web_app_store PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_definitions(test_web_console_drawer PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-target_compile_definitions(test_web_cli_bridge PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_definitions(test_web_protocol_sniffer PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_definitions(test_web_console_rbac_audit PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_definitions(test_web_ai_copilot PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

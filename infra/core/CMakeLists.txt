@@ -5,7 +5,6 @@
 set(INFRA_SOURCES
     src/edge_infra_base.c
     src/edge_anti_corruption.c
-    ../storage/edge_infra_storage/edge_telemetry_store.c
     ../storage/edge_infra_storage/timeseries_compressor.c
     ../storage/edge_infra_storage/point_store_persist.c
     ../storage/edge_infra_storage/edge_fs_sync.c

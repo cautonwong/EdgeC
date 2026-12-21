@@ -27,7 +27,6 @@ export { default as TwoManRuleModal } from './components/console/TwoManRuleModal
 export { default as EnergyFlowView } from './modules/energy/EnergyFlowView.vue';
 export { default as PacketCapture } from './modules/dcu/PacketCapture.vue';
 export { default as PowerQuality } from './modules/dcu/PowerQuality.vue';
-export { default as EventStreamHub } from './modules/events/EventStreamHub.vue';
 export { default as LogStreamTerminal } from './modules/logs/LogStreamTerminal.vue';
 export { default as MetricsMatrix } from './modules/metrics/MetricsMatrix.vue';
 export { default as ChannelTopologyHeatmap } from './modules/devices/ChannelTopologyHeatmap.vue';

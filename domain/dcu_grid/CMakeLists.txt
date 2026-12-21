@@ -1,9 +1,7 @@
-# Pure DCU grid invariants: topology/line-loss, outage and load control.
+# Pure DCU grid invariants: outage detection, relay control and power quality.
 add_library(edge_domain_dcu_grid STATIC
     src/dcu_relay_control.c
-    src/dcu_topology_lineloss.c
     src/dcu_outage_detector.c
-    src/dcu_load_control.c
     src/dcu_power_quality.c
 )
 target_include_directories(edge_domain_dcu_grid PUBLIC include)
