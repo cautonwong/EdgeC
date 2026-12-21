@@ -84,7 +84,7 @@ test.describe('AEP-504: Industrial Console RBAC & Two-Man Rule Interlock', () =>
 
     // Fill same name as initiator ('lead_eng')
     await supUserInput.fill('lead_eng');
-    await supTokenInput.fill('624430');
+    await supTokenInput.fill('test-supervisor-token');
     await authBtn.click();
     await page.waitForTimeout(300);
 
@@ -95,7 +95,7 @@ test.describe('AEP-504: Industrial Console RBAC & Two-Man Rule Interlock', () =>
 
     // 8. Test Valid Supervisor Approval
     await supUserInput.fill('chief_supervisor_wang');
-    await supTokenInput.fill('624430');
+    await supTokenInput.fill('test-supervisor-token');
     await authBtn.click();
     await page.waitForTimeout(500);
 
