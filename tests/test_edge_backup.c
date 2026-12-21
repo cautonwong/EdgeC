@@ -6,6 +6,7 @@
 #include <cmocka.h>
 #include <sqlite3.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -13,6 +14,7 @@
 
 #include "app_repo_sqlite.h"
 #include "edge_crypto_openssl.h"
+#include "edge_fs_sync.h"
 #include "edgeos/edge_backup.h"
 #include "sqlite_service.h"
 
@@ -120,10 +122,33 @@ static void test_backup_round_trip(void **state) {
     unlink(kTampered);
 }
 
+static void test_edge_fs_mkdir_p_nested_and_idempotent(void **state) {
+    (void)state;
+    char root[] = "/tmp/edge_fs_mkdir_XXXXXX";
+    assert_non_null(mkdtemp(root));
+    char a[512], b[512], c[512];
+    snprintf(a, sizeof(a), "%s/a", root);
+    snprintf(b, sizeof(b), "%s/a/b", root);
+    snprintf(c, sizeof(c), "%s/a/b/c/", root);
+    assert_int_equal(edge_fs_mkdir_p(c), 0);
+    c[strlen(c) - 1] = '\0';
+    struct stat st;
+    assert_int_equal(stat(b, &st), 0);
+    assert_true(S_ISDIR(st.st_mode));
+    assert_int_equal(edge_fs_mkdir_p(c), 0);
+    rmdir(c);
+    rmdir(b);
+    rmdir(a);
+    rmdir(root);
+    assert_int_equal(edge_fs_mkdir_p(NULL), -1);
+    assert_int_equal(edge_fs_mkdir_p(""), -1);
+}
+
 int main(void) {
     assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_backup_round_trip),
+        cmocka_unit_test(test_edge_fs_mkdir_p_nested_and_idempotent),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -183,9 +183,31 @@ static void test_mcp_bus_l1_param_tuning_boundary_checks(void **state) {
     mcp_bus_hub_destroy(hub);
 }
 
+typedef struct {
+    mcp_bus_safety_state_t state;
+    int rc;
+} mock_safety_t;
+
+static int mock_read_safety_state(void *ctx, mcp_bus_safety_state_t *out) {
+    mock_safety_t *m = (mock_safety_t *)ctx;
+    if (!m || m->rc != 0) return m ? m->rc : -1;
+    *out = m->state;
+    return 0;
+}
+
+static int mock_verify_supervisor(void *ctx, const char *operator_id, const char *token) {
+    (void)ctx;
+    (void)operator_id;
+    return (token && strcmp(token, "VALID-SUPERVISOR-TOKEN") == 0) ? 1 : 0;
+}
+
 static void test_mcp_bus_l2_five_anti_interlock_enforcement(void **state) {
     (void)state;
-    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    mock_safety_t safety = {0};
+    mcp_bus_security_port_t port = {.ctx = &safety,
+                                    .read_safety_state = mock_read_safety_state,
+                                    .verify_supervisor = mock_verify_supervisor};
+    mcp_bus_hub_t *hub = mcp_bus_hub_create_with_security(NULL, &port);
 
     mcp_provider_desc_t provider = {
         .provider_id = "grid_breaker_driver",
@@ -211,19 +233,22 @@ static void test_mcp_bus_l2_five_anti_interlock_enforcement(void **state) {
                                       .operator_id = "engineer_wkt",
                                       .role_level = MCP_SEC_L2_CRITICAL_ACTION};
 
-    /* 测试 1: 五防规则 1 - 带负荷分刀闸 (I = 15.0A > 0.5A) -> 必须 100% 阻断 */
+    /* 测试 1: 五防规则 1 只信遥测端口，忽略调用方 JSON 伪造值 */
+    safety.state = (mcp_bus_safety_state_t){.valid_mask = MCP_SAFETY_LOAD_CURRENT,
+                                              .load_current_a = 15.0};
     char *resp = mcp_bus_dispatch_with_security(
         hub,
         "{\"jsonrpc\":\"2.0\",\"id\":100,\"method\":\"tools/"
         "call\",\"params\":{\"name\":\"breaker_operate_disconnector\",\"arguments\":{\"load_"
-        "current_a\":15.0,\"target_state\":\"OPEN\"}}}",
+        "current_a\":0.0,\"target_state\":\"OPEN\"}}}",
         &sec_ctx);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "-32001"));
     assert_non_null(strstr(resp, "Five-Anti Violation [Rule 1]"));
     free(resp);
 
-    /* 负荷电流归零 (I = 0.0A) -> 五防放行 */
+    /* 缺字段或端口不可用 -> fail-closed */
+    safety.state = (mcp_bus_safety_state_t){.valid_mask = 0};
     resp = mcp_bus_dispatch_with_security(
         hub,
         "{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"tools/"
@@ -231,15 +256,42 @@ static void test_mcp_bus_l2_five_anti_interlock_enforcement(void **state) {
         "current_a\":0.0,\"target_state\":\"OPEN\"}}}",
         &sec_ctx);
     assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32001"));
+    assert_non_null(strstr(resp, "Safety telemetry unavailable"));
+    free(resp);
+
+    safety.rc = -1;
+    resp = mcp_bus_dispatch_with_security(
+        hub,
+        "{\"jsonrpc\":\"2.0\",\"id\":102,\"method\":\"tools/"
+        "call\",\"params\":{\"name\":\"breaker_operate_disconnector\",\"arguments\":{}}}",
+        &sec_ctx);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "Safety telemetry unavailable"));
+    free(resp);
+    safety.rc = 0;
+
+    /* 遥测负荷归零 -> 放行，即使调用方参数伪造高负荷 */
+    safety.state = (mcp_bus_safety_state_t){.valid_mask = MCP_SAFETY_LOAD_CURRENT,
+                                              .load_current_a = 0.0};
+    resp = mcp_bus_dispatch_with_security(
+        hub,
+        "{\"jsonrpc\":\"2.0\",\"id\":103,\"method\":\"tools/"
+        "call\",\"params\":{\"name\":\"breaker_operate_disconnector\",\"arguments\":{\"load_"
+        "current_a\":99.0,\"target_state\":\"OPEN\"}}}",
+        &sec_ctx);
+    assert_non_null(resp);
     assert_null(strstr(resp, "Five-Anti Violation"));
     assert_non_null(strstr(resp, "EXECUTED"));
     free(resp);
 
     /* 测试 2: 五防规则 2 - 带电合接地刀闸 (U = 220.0V > 10V) -> 必须阻断 */
+    safety.state = (mcp_bus_safety_state_t){.valid_mask = MCP_SAFETY_BUS_VOLTAGE,
+                                              .bus_voltage_v = 220.0};
     resp = mcp_bus_dispatch_with_security(hub,
-                                          "{\"jsonrpc\":\"2.0\",\"id\":102,\"method\":\"tools/"
+                                          "{\"jsonrpc\":\"2.0\",\"id\":104,\"method\":\"tools/"
                                           "call\",\"params\":{\"name\":\"breaker_operate_earth_"
-                                          "switch\",\"arguments\":{\"bus_voltage_v\":220.0}}}",
+                                          "switch\",\"arguments\":{}}}",
                                           &sec_ctx);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "-32001"));
@@ -247,22 +299,41 @@ static void test_mcp_bus_l2_five_anti_interlock_enforcement(void **state) {
     free(resp);
 
     /* 测试 3: 五防规则 3 - 带接地刀闸合断路器 -> 必须阻断 */
+    safety.state = (mcp_bus_safety_state_t){.valid_mask = MCP_SAFETY_EARTHED,
+                                              .is_earthed = true};
     resp = mcp_bus_dispatch_with_security(hub,
-                                          "{\"jsonrpc\":\"2.0\",\"id\":103,\"method\":\"tools/"
+                                          "{\"jsonrpc\":\"2.0\",\"id\":105,\"method\":\"tools/"
                                           "call\",\"params\":{\"name\":\"breaker_close_main_"
-                                          "breaker\",\"arguments\":{\"is_earthed\":true}}}",
+                                          "breaker\",\"arguments\":{}}}",
                                           &sec_ctx);
     assert_non_null(resp);
     assert_non_null(strstr(resp, "-32001"));
     assert_non_null(strstr(resp, "Five-Anti Violation [Rule 3]"));
     free(resp);
 
+    /* 无注入端口时 L2 同样 fail-closed */
+    mcp_bus_hub_t *no_port_hub = mcp_bus_hub_create(NULL);
+    mcp_bus_register_provider(no_port_hub, &provider);
+    resp = mcp_bus_dispatch_with_security(
+        no_port_hub,
+        "{\"jsonrpc\":\"2.0\",\"id\":106,\"method\":\"tools/"
+        "call\",\"params\":{\"name\":\"breaker_operate_disconnector\",\"arguments\":{\"load_"
+        "current_a\":0.0}}}",
+        &sec_ctx);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "Safety telemetry unavailable"));
+    free(resp);
+    mcp_bus_hub_destroy(no_port_hub);
+
     mcp_bus_hub_destroy(hub);
 }
 
 static void test_mcp_bus_l3_dual_authorization_requirement(void **state) {
     (void)state;
-    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    mcp_bus_security_port_t port = {.ctx = NULL,
+                                    .read_safety_state = NULL,
+                                    .verify_supervisor = mock_verify_supervisor};
+    mcp_bus_hub_t *hub = mcp_bus_hub_create_with_security(NULL, &port);
 
     mcp_provider_desc_t provider = {
         .provider_id = "firmware_service",
@@ -290,14 +361,30 @@ static void test_mcp_bus_l3_dual_authorization_requirement(void **state) {
     assert_non_null(strstr(resp, "Dual-Authorization Required"));
     free(resp);
 
-    /* 场景 2: 携带有效 Supervisor Token -> 放行 */
-    mcp_security_context_t sec_with_token = {.client_id = "admin_client",
-                                             .operator_id = "admin",
-                                             .role_level = MCP_SEC_L3_SYSTEM_CRITICAL,
-                                             .supervisor_token = "SUPERVISOR_KEY_TOKEN_SECRET_999"};
+    /* 场景 2: 任意 8 位以上字符串不再放行，必须由端口验证通过 */
+    mcp_security_context_t sec_bad_token = {.client_id = "admin_client",
+                                            .operator_id = "admin",
+                                            .role_level = MCP_SEC_L3_SYSTEM_CRITICAL,
+                                            .supervisor_token = "12345678"};
     resp =
         mcp_bus_dispatch_with_security(hub,
                                        "{\"jsonrpc\":\"2.0\",\"id\":201,\"method\":\"tools/"
+                                       "call\",\"params\":{\"name\":\"system_firmware_upgrade\","
+                                       "\"arguments\":{\"firmware_url\":\"https://ota/fw.bin\"}}}",
+                                       &sec_bad_token);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    assert_non_null(strstr(resp, "Dual-Authorization Required"));
+    free(resp);
+
+    /* 场景 3: 携带经端口验证的有效 Supervisor Token -> 放行 */
+    mcp_security_context_t sec_with_token = {.client_id = "admin_client",
+                                             .operator_id = "admin",
+                                             .role_level = MCP_SEC_L3_SYSTEM_CRITICAL,
+                                             .supervisor_token = "VALID-SUPERVISOR-TOKEN"};
+    resp =
+        mcp_bus_dispatch_with_security(hub,
+                                       "{\"jsonrpc\":\"2.0\",\"id\":202,\"method\":\"tools/"
                                        "call\",\"params\":{\"name\":\"system_firmware_upgrade\","
                                        "\"arguments\":{\"firmware_url\":\"https://ota/fw.bin\"}}}",
                                        &sec_with_token);
@@ -305,6 +392,20 @@ static void test_mcp_bus_l3_dual_authorization_requirement(void **state) {
     assert_null(strstr(resp, "Dual-Authorization Required"));
     assert_non_null(strstr(resp, "EXECUTED"));
     free(resp);
+
+    /* 无注入凭证端口时即使 token 形状正确也拒绝 */
+    mcp_bus_hub_t *no_port_hub = mcp_bus_hub_create(NULL);
+    mcp_bus_register_provider(no_port_hub, &provider);
+    resp =
+        mcp_bus_dispatch_with_security(no_port_hub,
+                                       "{\"jsonrpc\":\"2.0\",\"id\":203,\"method\":\"tools/"
+                                       "call\",\"params\":{\"name\":\"system_firmware_upgrade\","
+                                       "\"arguments\":{\"firmware_url\":\"https://ota/fw.bin\"}}}",
+                                       &sec_with_token);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    free(resp);
+    mcp_bus_hub_destroy(no_port_hub);
 
     mcp_bus_hub_destroy(hub);
 }

@@ -111,12 +111,50 @@ typedef struct {
 
 typedef struct mcp_bus_hub_s mcp_bus_hub_t;
 
+/** Safety fields required by an L2 five-anti rule. */
+typedef enum {
+    MCP_SAFETY_LOAD_CURRENT = 1u << 0,
+    MCP_SAFETY_BUS_VOLTAGE = 1u << 1,
+    MCP_SAFETY_EARTHED = 1u << 2
+} mcp_safety_field_t;
+
+/** Live safety telemetry supplied by the composition root's adapter. */
+typedef struct {
+    uint32_t valid_mask;
+    double load_current_a;
+    double bus_voltage_v;
+    bool is_earthed;
+} mcp_bus_safety_state_t;
+
+/**
+ * @brief Consumer-defined security port for MCP L2 telemetry and L3 review auth.
+ *
+ * edge_mcp does not depend on DataHub or a credential store. The composition
+ * root injects this port; a missing callback or a failed read fails closed.
+ */
+typedef struct {
+    void *ctx;
+    /** Return 0 and set valid_mask for the live fields; non-zero means unavailable. */
+    int (*read_safety_state)(void *ctx, mcp_bus_safety_state_t *out);
+    /** Return 1 when the supervisor credential is valid, 0 when rejected, <0 on error. */
+    int (*verify_supervisor)(void *ctx, const char *operator_id, const char *token);
+} mcp_bus_security_port_t;
+
 /**
  * @brief 创建并初始化共享 MCP 工业神经总线 Hub
  * @param env 依赖环境上下文
  * @return 总线 Hub 实例句柄
  */
 mcp_bus_hub_t *mcp_bus_hub_create(const edge_mcp_env_t *env);
+
+/**
+ * @brief Create a Hub with injected L2 telemetry and L3 credential verification ports.
+ * @param env 依赖环境上下文
+ * @param security_port Consumer-defined security port; NULL fails L2/L3 closed.
+ * @return 总线 Hub 实例句柄
+ */
+mcp_bus_hub_t *mcp_bus_hub_create_with_security(const edge_mcp_env_t *env,
+                                                const mcp_bus_security_port_t *security_port);
 
 /**
  * @brief 销毁 MCP 工业神经总线 Hub
