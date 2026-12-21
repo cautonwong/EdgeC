@@ -228,6 +228,10 @@ target_link_libraries(test_dcu_698_p4_matrix PRIVATE dcu_app_lib)
 
 add_edge_test(test_dcu_poller test_dcu_poller.c)
 
+add_edge_test(test_dcu_meter_closed_loop test_dcu_meter_closed_loop.c)
+target_include_directories(test_dcu_meter_closed_loop PRIVATE "${CMAKE_SOURCE_DIR}/targets/dcu/app" "${CMAKE_SOURCE_DIR}/targets/common/assembly/include")
+target_link_libraries(test_dcu_meter_closed_loop PRIVATE dcu_app_lib)
+
 add_edge_test(test_dcu_scale_benchmark test_dcu_scale_benchmark.c)
 
 add_edge_test(test_adc_dsp_local test_adc_dsp_local.c)

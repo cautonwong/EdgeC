@@ -21,8 +21,9 @@
 extern const edge_driver_t dlt645_driver;
 
 static void _prepare(dlt645_req_t* priv, uint32_t di) {
+    const uint8_t meta[1][6] = {{0x01, 0x00, 0x00, 0x00, 0x00, 0x00}};
     memset(priv, 0, sizeof(*priv));
-    assert_int_equal(dlt645_driver.req_prepare(priv, 0, di, NULL, 0, NULL, 0, false, 0.0), 0);
+    assert_int_equal(dlt645_driver.req_prepare(priv, 0, di, meta, 1, NULL, 0, false, 0.0), 0);
 }
 
 /* 验收台架的真实应答帧：68 010000000000 68 91 06 33343435 4a56 d8 16
