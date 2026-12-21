@@ -544,6 +544,12 @@ add_test(NAME test_iems_config_loader_assembly
                  -DWORK=${CMAKE_BINARY_DIR}/config_loader_assembly
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_config_loader_assembly.cmake)
 set_tests_properties(test_iems_config_loader_assembly PROPERTIES TIMEOUT 60)
+# The iems binary opens SQLite during assembly/teardown; attach the existing
+# SQLite pthreadMutexEnter suppression while keeping fail-closed halt_on_error=1.
+if(ENABLE_TSAN)
+    set_tests_properties(test_iems_config_loader_assembly PROPERTIES
+        ENVIRONMENT "TSAN_OPTIONS=halt_on_error=1:die_after_fork=0:suppressions=${CMAKE_SOURCE_DIR}/ci/tsan.supp")
+endif()
 
 
 # P3-00 厂商语义 vtable 框架：注册表、六类策略与 tag 端口行为

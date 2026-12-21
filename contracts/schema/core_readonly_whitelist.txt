@@ -236,6 +236,13 @@ components/edge_core/include/edge_prio_booster.h # W1-F05 deleted
 components/edge_core/include/edge_coop_guard.h   # W1-F05 deleted
 components/edge_core/include/edge_ebpf_telemetry.h # W1-F05 deleted
 
+# 2026-12-17 POLISH-ARCH (B3a/Phase C) & UNIT 13: move edge_metrics globals
+# into caller-owned instances and unify edge_clock_port_t in edge_port_types.h.
+components/edge_core/include/edge_metrics.h     # POLISH-ARCH B3a instance state
+components/edge_core/src/edge_metrics.c         # POLISH-ARCH B3a instance state
+components/edge_core/src/edge_metrics_priv.h    # POLISH-ARCH B3a instance state
+components/edge_core/include/edge_port_types.h  # POLISH-ARCH Phase C & UNIT 13 edge_clock_port_t
+
 # 2026-12-18 review item 10 (fix/review-bus-protocol): dropped shmring writes
 # publish per-slot skip ranges (layout v4) so a stalled slot cannot wedge the
 # consumer. Only the ring layout comment and shmring.c are touched.

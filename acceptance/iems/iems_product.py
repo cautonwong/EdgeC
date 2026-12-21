@@ -720,6 +720,16 @@ def main() -> int:
     iec104_port = _free_port()
     (RUN_DIR / "iec104_port.txt").write_text(str(iec104_port), encoding="utf-8")
 
+    # G2: 缺省无 launch.json 时产品按安全默认进入 old(拒绝下行控制)。
+    # 验收台架显式写一份合法的 iems-g5-launch/v1 (pcs_control=new)，通过
+    # IEMS_LAUNCH_CONFIG_DIR 交由产品严格校验加载，同时保留 SQLite 种子表。
+    launch_dir = RUN_DIR / "launch"
+    launch_dir.mkdir(parents=True, exist_ok=True)
+    _dump_json(launch_dir / "launch.json", {
+        "schema": "iems-g5-launch/v1",
+        "capabilities": {"pcs_control": {"state": "new"}},
+    })
+
     # Go 的 unix dial 对 sun_path[108] 是硬限制（108 字节即 EINVAL）。
     # 深 worktree 下 RUN_DIR 里的 UDS 路径会顶到 108，所以缺省放短名 /tmp；
     # 显式 EDGE_UDS_SOCK（run_webui.sh 用）原样保留。
@@ -727,6 +737,7 @@ def main() -> int:
         f"{tempfile.gettempdir()}/edgec-iems-{os.getpid()}-{args.port}.sock")
 
     env = {
+        "IEMS_LAUNCH_CONFIG_DIR": str(launch_dir),
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "EDGE_DB_PATH": str(DB_PATH),
         # 这三个不隔离,上一轮跑留下的 WAL 会被回放:日志里看到

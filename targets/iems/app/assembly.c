@@ -91,6 +91,7 @@ int iems_assembly_run(void) {
         .north_sock = north_sock,
         .ui_sock = ui_sock,
         .config_dir = config_or(file_cfg->config_dir, "EDGE_CONFIG_DIR"),
+        .launch_config_dir = iems_config_get("IEMS_LAUNCH_CONFIG_DIR"),
         .alarm_lang = config_or(file_cfg->alarm_lang, "IEMS_ALARM_LANG"),
         .shadow_mode = shadow_mode,
         .rest_raw_io_enabled = rest_raw_io_enabled};

@@ -48,6 +48,9 @@ typedef struct {
     // NULL/空串 = 不加载,沿用既有契约/数据库种子。由组合根从 EDGE_CONFIG_DIR
     // 读一次传进来。显式设置后加载失败会拒绝启动。
     const char *config_dir;
+    // G2: 可选的 launch.json 所在目录；NULL/空串时回退到 config_dir。
+    // 允许 SQLite 种子台架单独提供严格校验的 launch.json 而不触发 EDGE_CONFIG_DIR 覆盖。
+    const char *launch_config_dir;
     // P5-04a-1: 告警定义语言。由组合根从 IEMS_ALARM_LANG 读一次传进来；
     // NULL/空串 = zh_CN。只接受 zh_CN/en_US；config_dir 下
     // alarminfo/<lang>/alarm_def.json 缺失或损坏会拒绝启动。
