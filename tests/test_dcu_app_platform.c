@@ -6,7 +6,9 @@
 
 #include <cjson/cJSON.h>
 #include <cmocka.h>
+#include <dirent.h>
 #include <errno.h>
+#include <openssl/evp.h>
 #include <setjmp.h>
 #include <sqlite3.h>
 #include <stdarg.h>
@@ -14,8 +16,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <uv.h>
 
@@ -30,8 +34,10 @@
 #include "edge_crypto_openssl.h"
 #include "datahub.h"
 #include "dcu_app_host_ports.h"
+#include "bus_orchestrator.h"
 #include "dcu_app_platform.h"
 #include "dcu_node.h"
+#include "dcu_north_adapter.h"
 #include "dcu_product_profile.h"
 #include "dcu_router.h"
 #include "edgeos/edge_app_export.h"
@@ -45,6 +51,7 @@
 #include "edgeos/app_secret.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edgeos/edge_authz.h"
+#include "edgeos/edge_eapp.h"
 #include "point_store.h"
 #include "pipe_msg.h"
 #include "sqlite_service.h"
@@ -275,6 +282,34 @@ static char *manifest_build(const char *id, const char *version, const char *pro
     cJSON_Delete(root);
     assert_non_null(printed);
     return printed;
+}
+
+static const uint8_t kPackageSeed[32] = {
+    9,  8,  7,  6,  5,  4,  3,  2,  1,  0,  11, 12, 13, 14, 15, 16,
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+};
+
+static void package_public_hex(char out[65]) {
+    EVP_PKEY *key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, kPackageSeed, 32);
+    uint8_t pub[32];
+    size_t len = sizeof(pub);
+    assert_non_null(key);
+    assert_int_equal(EVP_PKEY_get_raw_public_key(key, pub, &len), 1);
+    EVP_PKEY_free(key);
+    assert_int_equal(len, sizeof(pub));
+    static const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < sizeof(pub); i++) {
+        out[i * 2] = digits[pub[i] >> 4];
+        out[i * 2 + 1] = digits[pub[i] & 0x0f];
+    }
+    out[64] = '\0';
+}
+
+static int build_signed_package(const char *manifest, void **package, size_t *package_len) {
+    const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    char reason[EDGE_EAPP_REASON_SIZE];
+    return edge_eapp_build(manifest, wasm, sizeof(wasm), kPackageSeed, package, package_len,
+                           reason, sizeof(reason));
 }
 
 static void exec_sql(sqlite_svc_t *db, const char *sql) {
@@ -610,6 +645,85 @@ static void test_platform_upgrade_and_grants(void **state) {
                      0);
 
     fixture_close(&f);
+    assert_int_equal(g_teardown_ok, 1);
+}
+
+static void test_platform_upgrade_package_id_must_match(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_open(&f, 0);
+    char pubhex[65];
+    package_public_hex(pubhex);
+    setenv("EDGEC_PACKAGE_PUBKEY", pubhex, 1);
+    assert_int_equal(dcu_config_load(0, NULL, NULL, 0), 0);
+    platform_open(&f);
+    rest_control_port_t *p = &f.port;
+    const char *read = "[\"product.dcu.area.voltage.min\"]";
+    const char *pub = "[\"app.dcu-demo.value\"]";
+    const char *pub_other = "[\"app.dcu-other.value\"]";
+
+    char *demo1 =
+        manifest_build("dcu-demo", "1.0.0", "[\"dcu@1\"]", read, pub, kPointsScalar, kSettingsV1);
+    char *other1 = manifest_build("dcu-other", "1.0.0", "[\"dcu@1\"]", read, pub_other,
+                                  kPointsScalar, kSettingsV1);
+    assert_int_equal(p->install_app(p->ctx, demo1, "x", 0, NULL, NULL, 0, "inst-demo"), 0);
+    assert_int_equal(p->install_app(p->ctx, other1, "x", 0, NULL, NULL, 0, "inst-other"), 0);
+    free(demo1);
+    free(other1);
+
+    /* A signed package whose manifest targets dcu-other must not upgrade dcu-demo. */
+    char *other2 = manifest_build("dcu-other", "1.1.0", "[\"dcu@1\"]", read, pub_other,
+                                  kPointsScalar, kSettingsV1);
+    void *package = NULL;
+    size_t package_len = 0;
+    assert_int_equal(build_signed_package(other2, &package, &package_len), 0);
+    assert_int_equal(p->upgrade_package(p->ctx, "dcu-demo", package, package_len, "idem-cross"),
+                     -1);
+    free(package);
+    free(other2);
+
+    char *apps = p->apps_json(p->ctx);
+    cJSON *arr = parse_json(apps);
+    assert_int_equal(cJSON_GetArraySize(arr), 2);
+    for (int i = 0; i < 2; i++) {
+        cJSON *app = cJSON_GetArrayItem(arr, i);
+        char *id = cJSON_GetObjectItemCaseSensitive(app, "id")->valuestring;
+        assert_non_null(id);
+        assert_string_equal(cJSON_GetObjectItemCaseSensitive(app, "version")->valuestring,
+                            "1.0.0");
+    }
+    cJSON_Delete(arr);
+    free(apps);
+
+    /* A package for the requested app still upgrades normally. */
+    char *demo2 =
+        manifest_build("dcu-demo", "1.1.0", "[\"dcu@1\"]", read, pub, kPointsScalar, kSettingsV1);
+    package = NULL;
+    package_len = 0;
+    assert_int_equal(build_signed_package(demo2, &package, &package_len), 0);
+    assert_int_equal(p->upgrade_package(p->ctx, "dcu-demo", package, package_len, "idem-own"), 0);
+    free(package);
+    free(demo2);
+    pump_loop(&f, 8);
+    apps = p->apps_json(p->ctx);
+    arr = parse_json(apps);
+    for (int i = 0; i < 2; i++) {
+        cJSON *app = cJSON_GetArrayItem(arr, i);
+        const char *id = cJSON_GetObjectItemCaseSensitive(app, "id")->valuestring;
+        const char *version = cJSON_GetObjectItemCaseSensitive(app, "version")->valuestring;
+        assert_non_null(id);
+        assert_non_null(version);
+        if (strcmp(id, "dcu-demo") == 0) {
+            assert_string_equal(version, "1.1.0");
+        } else {
+            assert_string_equal(version, "1.0.0");
+        }
+    }
+    cJSON_Delete(arr);
+    free(apps);
+
+    fixture_close(&f);
+    unsetenv("EDGEC_PACKAGE_PUBKEY");
     assert_int_equal(g_teardown_ok, 1);
 }
 
@@ -1188,6 +1302,107 @@ static void test_dcu_host_ports_authorized(void **state) {
     assert_int_equal(g_teardown_ok, 1);
 }
 
+static edge_loop_t *test_north_get_loop(void *ctx) {
+    return (edge_loop_t *)(void *)ctx;
+}
+
+static int test_north_publish(void *ctx, const PipeMsg *msg) {
+    (void)ctx;
+    (void)msg;
+    return 0;
+}
+
+static edge_driver_t g_north_fake_driver;
+
+static edge_driver_ctx_t *test_north_driver_create(void *ctx, const char *protocol,
+                                                   uint32_t device_id) {
+    (void)ctx;
+    (void)protocol;
+    (void)device_id;
+    edge_driver_ctx_t *session = calloc(1, sizeof(edge_driver_ctx_t));
+    if (session) session->driver = &g_north_fake_driver;
+    return session;
+}
+
+static void test_north_driver_destroy(edge_driver_ctx_t *session) {
+    free(session);
+}
+
+static int count_open_fds(void) {
+    DIR *dir = opendir("/proc/self/fd");
+    if (!dir) return -1;
+    int count = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0) count++;
+    }
+    closedir(dir);
+    return count;
+}
+
+static void test_dcu_north_reconnect_closes_old_handle(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_open(&f, 0);
+    char sock_path[400];
+    snprintf(sock_path, sizeof(sock_path), "%s/north.sock", f.root);
+    setenv("DCU_NORTH_SOCK", sock_path, 1);
+    assert_int_equal(dcu_config_load(0, NULL, NULL, 0), 0);
+
+    bus_orchestrator_storage_t storage;
+    memset(&storage, 0, sizeof(storage));
+    edge_bus_datahub_port_t bport = {
+        .ctx = &f.loop,
+        .get_loop = test_north_get_loop,
+        .publish = test_north_publish,
+    };
+    edge_driver_session_port_t drv_port = {
+        .ctx = NULL,
+        .create = test_north_driver_create,
+        .destroy = test_north_driver_destroy,
+    };
+    bus_orchestrator_t *orch =
+        bus_orchestrator_create_in(&storage, &bport, NULL, &drv_port, DCU_NORTH_BUS + 2, 1, 256);
+    assert_non_null(orch);
+    dcu_north_slave_attach(&f.loop, dcu_node_get_datahub(f.node), orch, NULL);
+    int baseline_fds = count_open_fds();
+    assert_true(baseline_fds > 0);
+
+    for (int cycle = 0; cycle < 5; cycle++) {
+        io_handle_t *prev = bus_orchestrator_get_io(orch, DCU_NORTH_BUS);
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        assert_true(fd >= 0);
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        size_t sock_len = strlen(sock_path);
+        assert_true(sock_len < sizeof(addr.sun_path));
+        memcpy(addr.sun_path, sock_path, sock_len + 1);
+        assert_int_equal(connect(fd, (struct sockaddr *)&addr, sizeof(addr)), 0);
+        io_handle_t *now = prev;
+        for (int i = 0; i < 500 && (now == NULL || now == prev); i++) {
+            uv_run(&f.loop, UV_RUN_NOWAIT);
+            now = bus_orchestrator_get_io(orch, DCU_NORTH_BUS);
+            if (now == NULL || now == prev) usleep(1000);
+        }
+        assert_non_null(now);
+        assert_true(now != prev);
+        close(fd);
+        pump_loop(&f, 16);
+    }
+    int after_fds = count_open_fds();
+    /* Only the current connection's handle may stay open; old reconnects are closed. */
+    assert_true(after_fds <= baseline_fds + 2);
+
+    io_handle_t *last = bus_orchestrator_get_io(orch, DCU_NORTH_BUS);
+    bus_orchestrator_destroy(orch);
+    if (last) io_handle_destroy(last);
+    pump_loop(&f, 32);
+    fixture_close(&f);
+    unsetenv("DCU_NORTH_SOCK");
+    assert_int_equal(g_teardown_ok, 1);
+}
+
 static void test_dcu_host_ports_revocation_fail_closed(void **state) {
     (void)state;
     fixture_t f;
@@ -1253,9 +1468,11 @@ int main(void) {
         cmocka_unit_test(test_platform_keyring_and_invalid_packages),
         cmocka_unit_test(test_platform_install_settings_lifecycle),
         cmocka_unit_test(test_platform_upgrade_and_grants),
+        cmocka_unit_test(test_platform_upgrade_package_id_must_match),
         cmocka_unit_test(test_platform_grants_secrets_time_registry),
         cmocka_unit_test(test_dcu_host_ports_authorized),
         cmocka_unit_test(test_dcu_host_ports_revocation_fail_closed),
+        cmocka_unit_test(test_dcu_north_reconnect_closes_old_handle),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

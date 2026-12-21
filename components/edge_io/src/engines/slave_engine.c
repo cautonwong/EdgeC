@@ -44,51 +44,69 @@ static void _slave_io_cb(io_handle_t *h, io_event_t evt, void *payload, void *us
     slave_priv_t *priv = (slave_priv_t *)user_data;
     /* IO_EVENT_RX 载荷是借用:所有权留在 io 句柄,回调返回后才释放;这里不 unref。 */
     if (!priv) return;
-    if (evt == IO_EVENT_RX) {
+    if (evt == IO_EVENT_ERROR) {
+        /* EOF/link error: drop any partial frame and detach; the handle owner
+         * replaces and destroys it (destroying inside the handle callback is not safe). */
+        if (priv->rx_acc) net_buf_simple_reset(&priv->rx_acc->b);
+        priv->io = NULL;
+        uv_timer_stop(&priv->timer);
+        return;
+    }
+    if (evt == IO_EVENT_RX && priv->io && priv->rx_acc && payload) {
         net_buf_t *rx = (net_buf_t *)payload;
-        if (priv->rx_acc) {
-            if (net_buf_simple_tailroom(&priv->rx_acc->b) < rx->b.len) {
-                LOG_WARN(LOG_CAT_BUS, "SlaveEngine: RX chunk larger than accumulator, dropping %zu bytes",
-                         (size_t)rx->b.len);
-                return;
-            }
-            net_buf_simple_add_mem(&priv->rx_acc->b, rx->b.data, rx->b.len);
-            
-            net_buf_t *resp = net_buf_alloc(priv->pool, 0);
-            if (resp) {
-                int async_count = 0;
-                pipe_msg_t async_msgs[8];
-                size_t consumed = 0;
-                
-                int rc = session_manager_handle_rx(priv->session_mgr, priv->rx_acc, resp, async_msgs, &async_count, &consumed);
-                if (rc >= 0 && consumed > 0) {
-                    net_buf_simple_pull(&priv->rx_acc->b, consumed);
-                }
+        if (net_buf_simple_tailroom(&priv->rx_acc->b) < rx->b.len) {
+            LOG_WARN(LOG_CAT_BUS, "SlaveEngine: RX chunk larger than accumulator, dropping %zu bytes",
+                     (size_t)rx->b.len);
+            return;
+        }
+        net_buf_simple_add_mem(&priv->rx_acc->b, rx->b.data, rx->b.len);
 
-                /* 契约：write_async 只接收已封口帧。rc<0 时驱动已清长度，这里再兜底，
-                 * 半帧（没有 L/HCS/FCS/END）绝不发上线。 */
-                if (rc < 0) resp->b.len = 0;
-                if (rc >= 0 && resp->b.len > 0) {
-                    priv->io->ops->write_async(priv->io, resp);
+        net_buf_t *resp = net_buf_alloc(priv->pool, 0);
+        if (resp) {
+            int async_count = 0;
+            pipe_msg_t async_msgs[8];
+            size_t consumed = 0;
+
+            int rc = session_manager_handle_rx(priv->session_mgr, priv->rx_acc, resp, async_msgs, &async_count, &consumed);
+            if (rc == EDGE_ERR_INCOMPLETE) {
+                /* Partial frame: keep accumulated bytes for the next chunk. */
+            } else if (rc < 0) {
+                /* Bad frame: discard dirty bytes instead of pinning them forever. */
+                net_buf_simple_reset(&priv->rx_acc->b);
+            } else {
+                if (consumed > 0) net_buf_simple_pull(&priv->rx_acc->b, consumed);
+                if (priv->rx_acc->b.len == 0) {
+                    net_buf_simple_reset(&priv->rx_acc->b);
+                } else if (net_buf_simple_headroom(&priv->rx_acc->b) > 0) {
+                    memmove(priv->rx_acc->b.__buf, priv->rx_acc->b.data, priv->rx_acc->b.len);
+                    priv->rx_acc->b.data = priv->rx_acc->b.__buf;
                 }
-                /* write_async 自己持有 tx 的引用并在发完/失败后释放；
-                 * 这里必须归还本次分配的引用，否则每次请求漏一个缓冲。 */
-                net_buf_unref(resp);
-                
-                for (int i=0; i<async_count; i++) {
-                    // --- Edge-Guard: Deep Packet Inspection ---
-                    if (async_msgs[i].type == PIPEMSG_TYPE_SCALAR) {
-                        const edge_io_guard_port_t *guard = priv->guard;
-                        if (guard && guard->validate_telemetry &&
-                            guard->validate_telemetry(guard->ctx, async_msgs[i].tag_id,
-                                                      async_msgs[i].payload.val.f) != 0) {
-                            LOG_WARN(LOG_CAT_CORE, "SlaveEngine: Telemetry for Tag %u BLOCKED by guard port",
-                                     async_msgs[i].tag_id);
-                            continue; // Skip publishing
-                        }
+            }
+
+            /* 契约：write_async 只接收已封口帧。rc<0 时驱动已清长度，这里再兜底，
+             * 半帧（没有 L/HCS/FCS/END）绝不发上线。 */
+            if (rc < 0) resp->b.len = 0;
+            if (rc >= 0 && resp->b.len > 0 && priv->io && priv->io->ops &&
+                priv->io->ops->write_async) {
+                priv->io->ops->write_async(priv->io, resp);
+            }
+            /* write_async 自己持有 tx 的引用并在发完/失败后释放；
+             * 这里必须归还本次分配的引用，否则每次请求漏一个缓冲。 */
+            net_buf_unref(resp);
+
+            for (int i=0; i<async_count; i++) {
+                // --- Edge-Guard: Deep Packet Inspection ---
+                if (async_msgs[i].type == PIPEMSG_TYPE_SCALAR) {
+                    const edge_io_guard_port_t *guard = priv->guard;
+                    if (guard && guard->validate_telemetry &&
+                        guard->validate_telemetry(guard->ctx, async_msgs[i].tag_id,
+                                                  async_msgs[i].payload.val.f) != 0) {
+                        LOG_WARN(LOG_CAT_CORE, "SlaveEngine: Telemetry for Tag %u BLOCKED by guard port",
+                                 async_msgs[i].tag_id);
+                        continue; // Skip publishing
                     }
-                    priv->bus.publish(priv->bus.ctx, &async_msgs[i]);
                 }
+                priv->bus.publish(priv->bus.ctx, &async_msgs[i]);
             }
         }
     }
@@ -129,6 +147,10 @@ static void _slave_close_cb(uv_handle_t *handle) {
 
 static void _slave_detach(bus_engine_t *self) {
     slave_priv_t *priv = (slave_priv_t *)self->user_data;
+    if (priv->io && priv->io->cb == _slave_io_cb) {
+        priv->io->cb = NULL;
+        priv->io->user_data = NULL;
+    }
     priv->io = NULL;
     if (!uv_is_closing((uv_handle_t *)&priv->timer)) {
         uv_timer_stop(&priv->timer);

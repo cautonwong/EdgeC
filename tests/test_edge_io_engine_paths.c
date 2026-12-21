@@ -89,6 +89,11 @@ typedef struct {
     int slave_rx_calls;
     int slave_rx_rc;
     int slave_resp_byte;
+    size_t slave_consume_max;
+    int slave_incomplete_calls;
+    int slave_frame_leave_tail;
+    size_t slave_rx_last_len;
+    uint8_t slave_rx_first_byte;
     int slave_msg_count;
     uint32_t slave_msg_tag[2];
     double slave_msg_val[2];
@@ -200,6 +205,14 @@ static int fake_handle_rx(edge_driver_ctx_t *ctx, net_buf_t *in, net_buf_t *resp
                           pipe_msg_t *async_msgs, int *async_count, size_t *consumed) {
     (void)ctx;
     g_fs.slave_rx_calls++;
+    g_fs.slave_rx_last_len = in ? (size_t)in->b.len : 0;
+    g_fs.slave_rx_first_byte = (in && in->b.len > 0) ? in->b.data[0] : 0;
+    if (consumed) *consumed = 0;
+    if (g_fs.slave_incomplete_calls > 0) {
+        g_fs.slave_incomplete_calls--;
+        return EDGE_ERR_INCOMPLETE;
+    }
+    if (g_fs.slave_frame_leave_tail && in && in->b.len < 2) return EDGE_ERR_INCOMPLETE;
     if (g_fs.slave_resp_byte >= 0 && resp_out) {
         uint8_t b = (uint8_t)g_fs.slave_resp_byte;
         (void)net_buf_append_bytes(resp_out, &b, 1);
@@ -214,7 +227,15 @@ static int fake_handle_rx(edge_driver_ctx_t *ctx, net_buf_t *in, net_buf_t *resp
         }
         *async_count = n;
     }
-    if (consumed) *consumed = in ? (size_t)in->b.len : 0;
+    if (consumed && in) {
+        size_t take = (size_t)in->b.len;
+        if (g_fs.slave_frame_leave_tail && take > 0) {
+            take--;
+        } else if (g_fs.slave_consume_max && take > g_fs.slave_consume_max) {
+            take = g_fs.slave_consume_max;
+        }
+        *consumed = take;
+    }
     return g_fs.slave_rx_rc;
 }
 
@@ -1445,9 +1466,104 @@ static void test_slave_engine_paths(void **state) {
     assert_int_equal(fio.last[0], 0x55);
     assert_true(g_fs.tick_calls >= 1);
 
+    /* Reconnect/replace: attaching a different handle destroys the old one,
+     * while re-attaching the same handle is an idempotent no-op. */
+    fake_io_t fio2;
+    _fio_init(&fio2);
+    assert_int_equal(bus_orchestrator_attach_io(orch, 1, &fio2.handle), 0);
+    assert_int_equal(fio.destroy_calls, 1);
+    assert_int_equal(fio2.destroy_calls, 0);
+    assert_ptr_equal(bus_orchestrator_get_io(orch, 1), &fio2.handle);
+    assert_int_equal(bus_orchestrator_attach_io(orch, 1, &fio2.handle), 0);
+    assert_int_equal(fio2.destroy_calls, 0);
+
     bus_orchestrator_destroy(orch);
     arbiter_destroy(arb);
     _drain_loop(&loop);
+    assert_int_equal(uv_loop_close(&loop), 0);
+}
+
+static void test_slave_rx_accumulator_compaction_and_error_recovery(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    fake_bus_t bus;
+    memset(&bus, 0, sizeof(bus));
+    bus.loop = &loop;
+    edge_bus_datahub_port_t bport = {
+        .ctx = &bus,
+        .get_loop = fake_get_loop,
+        .publish = fake_publish,
+    };
+    _fake_reset();
+    g_fake_driver.handle_rx = fake_handle_rx;
+    net_buf_pool_t *pool = net_buf_pool_new(8, 256, 0);
+    assert_non_null(pool);
+    bus_engine_t *eng =
+        engine_create_slave(&k_fake_port, 2, "SLAVE", 1, &loop, NULL, &bport, pool);
+    assert_non_null(eng);
+    fake_io_t fio1;
+    fake_io_t fio2;
+    _fio_init(&fio1);
+    _fio_init(&fio2);
+    eng->attach(eng, &fio1.handle);
+
+    /* 300 one-byte frames must all be processed: consumed bytes are reclaimed. */
+    g_fs.slave_consume_max = 1;
+    g_fs.slave_resp_byte = -1;
+    g_fs.slave_rx_rc = 0;
+    for (int i = 0; i < 300; i++) {
+        uint8_t b = (uint8_t)i;
+        _feed_rx(&fio1, pool, &b, 1);
+    }
+    assert_int_equal(g_fs.slave_rx_calls, 300);
+    assert_int_equal(fio1.writes, 0);
+
+    /* Partial frames stay buffered; consumed leftovers move back to the start. */
+    g_fs.slave_rx_calls = 0;
+    g_fs.slave_consume_max = 0;
+    g_fs.slave_frame_leave_tail = 1;
+    uint8_t prev = 0;
+    for (int i = 0; i < 300; i++) {
+        uint8_t b = (uint8_t)(0x40 + i);
+        _feed_rx(&fio1, pool, &b, 1);
+        if (i == 0) {
+            assert_int_equal(g_fs.slave_rx_last_len, 1);
+        } else {
+            assert_int_equal(g_fs.slave_rx_last_len, 2);
+            assert_int_equal(g_fs.slave_rx_first_byte, prev);
+        }
+        prev = b;
+    }
+    assert_int_equal(g_fs.slave_rx_calls, 300);
+    assert_int_equal(fio1.writes, 0);
+
+    /* Link error discards the partial frame and detaches the handle. */
+    uint8_t stale = 0x99;
+    _feed_rx(&fio1, pool, &stale, 1);
+    g_fs.slave_frame_leave_tail = 0;
+    g_fs.slave_rx_calls = 0;
+    fio1.handle.cb(&fio1.handle, IO_EVENT_ERROR, NULL, fio1.handle.user_data);
+    uint8_t ignored = 0x77;
+    _feed_rx(&fio1, pool, &ignored, 1);
+    assert_int_equal(g_fs.slave_rx_calls, 0);
+
+    /* Re-attach starts from a clean accumulator and routes output to the new handle. */
+    eng->attach(eng, &fio2.handle);
+    g_fs.slave_resp_byte = 0x5a;
+    g_fs.slave_rx_rc = 0;
+    uint8_t frame[2] = {0x01, 0x02};
+    _feed_rx(&fio2, pool, frame, sizeof(frame));
+    assert_int_equal(g_fs.slave_rx_calls, 1);
+    assert_int_equal(g_fs.slave_rx_last_len, 2);
+    assert_int_equal(fio2.writes, 1);
+    assert_int_equal(fio2.last_len, 1);
+    assert_int_equal(fio2.last[0], 0x5a);
+    assert_int_equal(fio1.writes, 0);
+
+    eng->detach(eng);
+    _drain_loop(&loop);
+    net_buf_pool_unref(pool);
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
@@ -1778,6 +1894,7 @@ int main(void) {
         cmocka_unit_test(test_master_engine_timeout_and_disconnected_paths),
         cmocka_unit_test(test_master_engine_stale_settlement_paths),
         cmocka_unit_test(test_slave_engine_paths),
+        cmocka_unit_test(test_slave_rx_accumulator_compaction_and_error_recovery),
         cmocka_unit_test(test_slave_engine_add_protocol),
         cmocka_unit_test(test_passthrough_tunnel_and_reject_paths),
         cmocka_unit_test(test_passthrough_no_io_reject_path),

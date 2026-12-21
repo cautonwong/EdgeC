@@ -29,6 +29,8 @@ LAUNCHER_BYPASS_GATE = re.compile(r"\bedge_launcher_env_bypass_allowed\s*\(")
 COMMENTS = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
 LAUNCHER_DIR = os.path.join("targets", "edgeos-launcher")
 ROOT_MOUNT = re.compile(r'mount\s*\(\s*NULL\s*,\s*"/"\s*,[^)]*\)')
+DATA_REMOUNT = re.compile(r"mount\s*\(\s*NULL\s*,\s*spec->data_dir\b[^;]*?\)", re.DOTALL)
+DATA_MOUNT_FLAGS = ("MS_NOEXEC", "MS_NOSUID", "MS_NODEV")
 
 
 def _source_files(root, target):
@@ -80,6 +82,12 @@ def scan(root):
                 if "MS_RDONLY" in call and "MS_REC" not in call:
                     violations.append(
                         f"{launcher}: read-only root remount must include MS_REC")
+            for match in DATA_REMOUNT.finditer(stripped):
+                call = match.group(0)
+                missing = [flag for flag in DATA_MOUNT_FLAGS if flag not in call]
+                if missing:
+                    violations.append(
+                        f"{launcher}: data dir remount must include {', '.join(missing)}")
     return violations
 
 

@@ -94,20 +94,24 @@ const edge_io_guard_port_t *bus_orchestrator_get_guard_port(const bus_orchestrat
 
 int bus_orchestrator_attach_io(bus_orchestrator_t *ctx, int bus_id, io_handle_t *io) {
     if (!ctx || bus_id < 0 || bus_id >= ctx->max_buses || !io) return -1;
-    
+    io_handle_t *old = ctx->io_handles[bus_id];
+
     // 💡 [Nexus Fix] 记录 IO 句柄，即使 Engine 还没准备好
     ctx->io_handles[bus_id] = io;
-    
+
     if (ctx->engines[bus_id]) {
         if (ctx->engines[bus_id]->attach) {
-            printf("🔗 [ORCHESTRATOR] Bus %d: Early-Attached IO %p to Engine %p\n", 
+            printf("🔗 [ORCHESTRATOR] Bus %d: Early-Attached IO %p to Engine %p\n",
                    bus_id, (void*)io, (void*)ctx->engines[bus_id]);
             ctx->engines[bus_id]->attach(ctx->engines[bus_id], io);
         }
     } else {
-        printf("⏳ [ORCHESTRATOR] Bus %d: IO %p registered, waiting for Engine...\n", 
+        printf("⏳ [ORCHESTRATOR] Bus %d: IO %p registered, waiting for Engine...\n",
                bus_id, (void*)io);
     }
+    /* The bus owns the active handle: a replacement closes the old fd once the
+     * engine has switched to the new one (old == io is an idempotent re-attach). */
+    if (old && old != io) io_handle_destroy(old);
     return 0;
 }
 

@@ -805,6 +805,14 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_app_host_no_exec.py (data dir mount flags)",
+        "script": os.path.join(SCRIPTS_DIR, "check_app_host_no_exec.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_launcher_data_mount"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_launcher_data_mount"),
+        "arg_flag": "--root",
+        "expect_bad": "MS_NOEXEC"
+    },
+    {
         "guard_name": "check_uv_stack_close.py",
         "script": os.path.join(SCRIPTS_DIR, "check_uv_stack_close.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_uv_stack_close"),

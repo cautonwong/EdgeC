@@ -86,10 +86,14 @@ static void _on_read(uv_stream_t *client, ssize_t nread, const uv_buf_t *buf) {
             net_buf_pool_t *pool = bus_orchestrator_get_pool(srv->mgr->orch);
             net_buf_t *nb = net_buf_alloc(pool, 0);
             if (nb) {
-                size_t to_copy = (size_t)nread < (size_t)nb->b.size ? (size_t)nread : (size_t)nb->b.size;
-                memcpy(nb->b.data, buf->base, to_copy);
-                nb->b.len = (uint16_t)to_copy;
-                srv->hijacked_io->ops->write_async(srv->hijacked_io, nb);
+                size_t n = (size_t)nread;
+                size_t tailroom = net_buf_simple_tailroom(&nb->b);
+                size_t to_copy = n < tailroom ? n : tailroom;
+                if (to_copy > 0) {
+                    memcpy(nb->b.data, buf->base, to_copy);
+                    nb->b.len = (uint16_t)to_copy;
+                    srv->hijacked_io->ops->write_async(srv->hijacked_io, nb);
+                }
                 net_buf_unref(nb);
             }
         }

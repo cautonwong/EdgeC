@@ -70,6 +70,32 @@ static int read_pubkey(const char *path, uint8_t key[32], char *reason, size_t s
     return -1;
 }
 
+/* The signed manifest must name the app directory it was installed under. */
+static int manifest_id_matches(const uint8_t *manifest, size_t len, const char *app_id) {
+    static const char needle[] = "\"id\"";
+    size_t needle_len = sizeof(needle) - 1;
+    for (size_t i = 0; i + needle_len <= len; i++) {
+        if (memcmp(manifest + i, needle, needle_len) != 0) continue;
+        size_t p = i + needle_len;
+        while (p < len && isspace((unsigned char)manifest[p])) p++;
+        if (p >= len || manifest[p] != ':') return -1;
+        p++;
+        while (p < len && isspace((unsigned char)manifest[p])) p++;
+        if (p >= len || manifest[p] != '"') return -1;
+        p++;
+        size_t start = p;
+        while (p < len && manifest[p] != '"') {
+            if (manifest[p] == '\\') return -1;
+            p++;
+        }
+        if (p >= len) return -1;
+        size_t id_len = p - start;
+        size_t app_len = strlen(app_id);
+        return id_len == app_len && memcmp(manifest + start, app_id, app_len) == 0 ? 0 : -1;
+    }
+    return -1;
+}
+
 /* The signed manifest decides the execution profile; absent means v1 wasm. */
 static int manifest_profile(const uint8_t *manifest, size_t len, char *out, size_t cap) {
     static const char needle[] = "\"execution_profile\"";
@@ -133,7 +159,7 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
         set_reason(reason, reason_size, "app package path too long");
         return -1;
     }
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         set_reason(reason, reason_size, "signed .eapp package missing");
         return -1;
@@ -202,6 +228,10 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
         goto out;
     }
     if (verify_signature(map, pos, map + pos, pubkey_path, reason, reason_size) != 0) goto out;
+    if (manifest_id_matches(manifest, manifest_len, app_id) != 0) {
+        set_reason(reason, reason_size, "manifest id does not match app_id");
+        goto out;
+    }
     if (manifest_profile(manifest, manifest_len, profile, profile_size) != 0) {
         set_reason(reason, reason_size, "manifest execution_profile is invalid");
         goto out;

@@ -73,10 +73,12 @@ set_property(TEST test_iems_reactive_stub_app APPEND PROPERTY
 # in .local/ shared libraries (such as libddsc.so.11) from EDGE_TEST_GROUP.
 add_executable(test_edge_launcher
     test_edge_launcher.c
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/sandbox.c
     ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_client.c
     ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_spec.c)
 target_include_directories(test_edge_launcher PRIVATE
-    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include)
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
 target_link_libraries(test_edge_launcher PRIVATE
     edge_common_interface
     OpenSSL::Crypto

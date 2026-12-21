@@ -503,7 +503,7 @@ static char *handle_io_raw(service_t *svc, rest_server_state_t *state, const cha
     int bus_id = bus_item->valueint;
     const char *hex = payload_item->valuestring;
     size_t hex_len = strlen(hex);
-    if (hex_len % 2 != 0) {
+    if (hex_len == 0 || hex_len % 2 != 0) {
         cJSON_Delete(root);
         return strdup("{\"status\":\"error\",\"reason\":\"invalid_hex\"}");
     }
@@ -514,12 +514,20 @@ static char *handle_io_raw(service_t *svc, rest_server_state_t *state, const cha
         cJSON_Delete(root);
         return strdup("{\"status\":\"error\",\"reason\":\"out_of_memory\"}");
     }
-
-    for (size_t i = 0; i < hex_len; i += 2) {
-        unsigned int b;
-        sscanf(hex + i, "%02x", &b);
-        net_buf_simple_add_u8(&tx->b, (uint8_t)b);
+    if (hex_len / 2 > net_buf_simple_tailroom(&tx->b)) {
+        net_buf_unref(tx);
+        cJSON_Delete(root);
+        return strdup("{\"status\":\"error\",\"reason\":\"payload_too_large\"}");
     }
+    size_t decoded_len = 0;
+    uint8_t *decoded = rest_hex_decode(hex, &decoded_len);
+    if (!decoded) {
+        net_buf_unref(tx);
+        cJSON_Delete(root);
+        return strdup("{\"status\":\"error\",\"reason\":\"invalid_hex\"}");
+    }
+    net_buf_simple_add_mem(&tx->b, decoded, decoded_len);
+    free(decoded);
 
     rest_raw_bridge_t *bridge = _bridge_of(state);
     if (bridge) {
@@ -668,6 +676,8 @@ static char *handle_apps_uninstall(service_t *svc, const char *body) {
                    : strdup("{\"status\":\"error\",\"reason\":\"uninstall_rejected\"}");
 }
 
+static int _hex_nibble(char c);
+
 /* Decode an even-length hex payload; caller frees. NULL when invalid. */
 uint8_t *rest_hex_decode(const char *hex, size_t *out_len) {
     *out_len = 0;
@@ -678,12 +688,13 @@ uint8_t *rest_hex_decode(const char *hex, size_t *out_len) {
     if (!buf) return NULL;
     size_t len = 0;
     for (size_t i = 0; i < hex_len; i += 2) {
-        unsigned int b = 0;
-        if (sscanf(hex + i, "%2x", &b) != 1) {
+        int hi = _hex_nibble(hex[i]);
+        int lo = _hex_nibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) {
             free(buf);
             return NULL;
         }
-        buf[len++] = (uint8_t)b;
+        buf[len++] = (uint8_t)((hi << 4) | lo);
     }
     *out_len = len;
     return buf;
