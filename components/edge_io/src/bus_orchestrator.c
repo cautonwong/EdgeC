@@ -5,6 +5,7 @@
 #include "engines/engine_priv_internal.h"
 #include "edge_log.h"
 #include "net_buf.h"
+#include "io_handle_priv.h"
 
 // --- Forward Declarations ---
 static void _on_pool_audit(uv_timer_t *handle);
@@ -110,8 +111,10 @@ int bus_orchestrator_attach_io(bus_orchestrator_t *ctx, int bus_id, io_handle_t 
                bus_id, (void*)io);
     }
     /* The bus owns the active handle: a replacement closes the old fd once the
-     * engine has switched to the new one (old == io is an idempotent re-attach). */
-    if (old && old != io) io_handle_destroy(old);
+     * engine has switched to the new one (old == io is an idempotent re-attach).
+     * edge_io is below platform in the link graph, so invoke the handle's own
+     * destroy op instead of the platform-level io_handle_destroy wrapper. */
+    if (old && old != io && old->ops && old->ops->destroy) old->ops->destroy(old);
     return 0;
 }
 
