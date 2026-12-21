@@ -33,13 +33,13 @@ pub struct AbiFunction {
 }
 
 pub const ABI_FUNCTIONS: [AbiFunction; 11] = [
-    AbiFunction { name: "point_publish_batch", wit: "point-publish-batch", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "health_report", wit: "health-report", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "command_ack", wit: "command-ack", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "command_submit", wit: "command-submit", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "stream_pull", wit: "stream-pull", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "stream_ack", wit: "stream-ack", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "secret_get", wit: "secret-get", wasm_symbol: None, implemented: false },
+    AbiFunction { name: "point_publish_batch", wit: "point-publish-batch", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "health_report", wit: "health-report", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "command_ack", wit: "command-ack", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "command_submit", wit: "command-submit", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "stream_pull", wit: "stream-pull", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "stream_ack", wit: "stream-ack", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "secret_get", wit: "secret-get", wasm_symbol: None, implemented: true },
     AbiFunction { name: "alarm_raise", wit: "alarm-raise", wasm_symbol: None, implemented: false },
     AbiFunction { name: "alarm_clear", wit: "alarm-clear", wasm_symbol: None, implemented: false },
     AbiFunction { name: "point_history_query", wit: "point-history-query", wasm_symbol: None, implemented: false },

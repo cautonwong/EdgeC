@@ -38,13 +38,13 @@ typedef struct {
 } edge_app_v2_abi_function_t;
 
 static const edge_app_v2_abi_function_t edge_app_v2_abi_functions[] = {
-    {"point_publish_batch", "point-publish-batch", NULL, false},
-    {"health_report", "health-report", NULL, false},
-    {"command_ack", "command-ack", NULL, false},
-    {"command_submit", "command-submit", NULL, false},
-    {"stream_pull", "stream-pull", NULL, false},
-    {"stream_ack", "stream-ack", NULL, false},
-    {"secret_get", "secret-get", NULL, false},
+    {"point_publish_batch", "point-publish-batch", NULL, true},
+    {"health_report", "health-report", NULL, true},
+    {"command_ack", "command-ack", NULL, true},
+    {"command_submit", "command-submit", NULL, true},
+    {"stream_pull", "stream-pull", NULL, true},
+    {"stream_ack", "stream-ack", NULL, true},
+    {"secret_get", "secret-get", NULL, true},
     {"alarm_raise", "alarm-raise", NULL, false},
     {"alarm_clear", "alarm-clear", NULL, false},
     {"point_history_query", "point-history-query", NULL, false},

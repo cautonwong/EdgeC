@@ -851,6 +851,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         .store = iems_node_get_point_store(app->node),
         .latest_value = app->latest_value,
         .db = app->db_service,
+        .node = app->node,
         .tags = app_tags,
         .tag_count = app_tag_count,
         .app_base = IEMS_APP_BASE,

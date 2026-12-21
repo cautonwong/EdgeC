@@ -15,6 +15,8 @@
 
 #include "point_store.h"
 
+static uint64_t host_now_ms(void *ctx_v);
+
 static int fail(char *reason, size_t cap, const char *code) {
     if (reason && cap) snprintf(reason, cap, "%s", code);
     return -1;
@@ -113,6 +115,12 @@ static int authz_check(app_host_product_ctx_t *ctx, const char *capability, cons
         case APP_GRANT_CACHE_NOT_GRANTED:
         default: return fail(reason, cap, "denied_not_granted");
     }
+}
+
+static int authz_check_capability(app_host_product_ctx_t *ctx, const char *capability, char *reason,
+                                  size_t cap) {
+    if (app_grant_cache_has_capability(ctx->grants, ctx->app_id, capability)) return 0;
+    return fail(reason, cap, "denied_not_granted");
 }
 
 static int host_resolve(void *ctx_v, const char *name, uint32_t *handle, uint8_t *access,
@@ -307,13 +315,14 @@ static int host_unsubscribe(void *ctx_v, int32_t sub_id) {
     return -1;
 }
 
-static int host_publish(void *ctx_v, uint32_t handle, const app_host_sample_t *sample,
-                        char *reason, size_t reason_size) {
-    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
-    if (!ctx || !ctx->product || !ctx->product->publish || !sample) {
+/* Validate one publish target with the in-memory grant cache only. */
+static int publish_target(app_host_product_ctx_t *ctx, uint32_t handle,
+                          const app_host_sample_t *sample, uint32_t *slot_out, char *name_out,
+                          size_t name_cap, char *reason, size_t reason_size) {
+    const app_host_product_ports_t *product = ctx->product;
+    if (!ctx || !product || !product->publish || !sample) {
         return fail(reason, reason_size, "internal");
     }
-    const app_host_product_ports_t *product = ctx->product;
     if (sample->kind == APP_HOST_VALUE_TEXT) return fail(reason, reason_size, "invalid");
     if (!is_app_handle(product, handle)) return fail(reason, reason_size, "denied_scope");
 
@@ -333,9 +342,190 @@ static int host_publish(void *ctx_v, uint32_t handle, const app_host_sample_t *s
                     reason_size) != 0) {
         return -1;
     }
-    int rc = product->publish(product->ctx, handle, sample, reason, reason_size);
+    if (slot_out) *slot_out = slot;
+    if (name_out && name_cap) snprintf(name_out, name_cap, "%s", name);
+    return 0;
+}
+
+static int host_publish(void *ctx_v, uint32_t handle, const app_host_sample_t *sample,
+                        char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    uint32_t slot = 0;
+    char name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
+    if (publish_target(ctx, handle, sample, &slot, name, sizeof(name), reason, reason_size) != 0) {
+        return -1;
+    }
+    int rc = ctx->product->publish(ctx->product->ctx, handle, sample, reason, reason_size);
     if (rc == 0) write_history(ctx, slot, sample, name);
     return rc;
+}
+
+/* Validate every item first so an invalid/unauthorized batch mutates nothing. */
+static int host_publish_batch(void *ctx_v, const app_host_batch_item_t *items, size_t count,
+                              uint32_t *accepted, char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->publish || !items || count == 0 || count > 64) {
+        return fail(reason, reason_size, "invalid");
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (publish_target(ctx, items[i].handle, &items[i].sample, NULL, NULL, 0, reason,
+                           reason_size) != 0) {
+            return -1;
+        }
+    }
+    uint32_t done = 0;
+    for (size_t i = 0; i < count; i++) {
+        char name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
+        uint32_t slot = 0;
+        if (publish_target(ctx, items[i].handle, &items[i].sample, &slot, name, sizeof(name),
+                           reason, reason_size) != 0) {
+            return -1;
+        }
+        if (ctx->product->publish(ctx->product->ctx, items[i].handle, &items[i].sample, reason,
+                                  reason_size) != 0) {
+            return -1;
+        }
+        write_history(ctx, slot, &items[i].sample, name);
+        done++;
+    }
+    if (accepted) *accepted = done;
+    return 0;
+}
+
+static void mark_owned_points_bad(app_host_product_ctx_t *ctx) {
+    if (!ctx || !ctx->product || !ctx->product->store) return;
+    for (uint32_t slot = 0; slot < APP_HOST_APP_SLOT_TOTAL; slot++) {
+        char owner[APP_GRANT_CACHE_APP_ID_SIZE] = "";
+        char name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
+        if (!app_grant_cache_point_slot(ctx->grants, slot, owner, sizeof(owner), name,
+                                        sizeof(name))) {
+            continue;
+        }
+        if (strcmp(owner, ctx->app_id) != 0) continue;
+        uint32_t handle = ctx->product->app_base + slot;
+        point_slot_t value;
+        bool stale = false;
+        if (point_store_read(ctx->product->store, handle, &value, &stale) == 0) {
+            value.quality = (uint8_t)EDGE_QUAL_BAD;
+            (void)point_store_write(ctx->product->store, handle, &value);
+        }
+    }
+}
+
+static int host_health_report(void *ctx_v, uint8_t status, uint32_t error_count,
+                              const char *detail, char *reason, size_t reason_size) {
+    (void)detail;
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || status > APP_HOST_HEALTH_OFFLINE) return fail(reason, reason_size, "invalid");
+    ctx->health_status = status;
+    ctx->health_error_count = error_count;
+    ctx->health_last_ms = host_now_ms(ctx);
+    if (status == APP_HOST_HEALTH_OFFLINE) {
+        mark_owned_points_bad(ctx);
+        ctx->health_expired = 1;
+    } else {
+        ctx->health_expired = 0;
+    }
+    return 0;
+}
+
+static uint64_t host_health_deadline(void *ctx_v) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || ctx->health_expired || ctx->health_last_ms == 0 || ctx->health_timeout_ms == 0) {
+        return 0;
+    }
+    return ctx->health_last_ms + ctx->health_timeout_ms;
+}
+
+static void host_health_tick(void *ctx_v) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || ctx->health_expired || ctx->health_last_ms == 0 || ctx->health_timeout_ms == 0) {
+        return;
+    }
+    uint64_t now = host_now_ms(ctx);
+    if (now >= ctx->health_last_ms && now - ctx->health_last_ms >= ctx->health_timeout_ms) {
+        mark_owned_points_bad(ctx);
+        ctx->health_expired = 1;
+    }
+}
+
+static int host_command_submit(void *ctx_v, uint32_t handle, const app_host_sample_t *value,
+                               const char *req_id, char *out_req_id, size_t out_req_id_cap,
+                               char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !value || !req_id || !req_id[0]) {
+        return fail(reason, reason_size, "invalid");
+    }
+    if (!ctx->product->command_submit) return fail(reason, reason_size, "not_supported");
+    char scope[APP_SPEC_POINT_FULL_SIZE];
+    if (read_scope(ctx, handle, scope, sizeof(scope), reason, reason_size) != 0) return -1;
+    if (authz_check(ctx, "command.submit", scope, resolved_generation(ctx, handle), reason,
+                    reason_size) != 0) {
+        return -1;
+    }
+    if (out_req_id && out_req_id_cap) snprintf(out_req_id, out_req_id_cap, "%s", req_id);
+    int rc = ctx->product->command_submit(ctx->product->ctx, ctx->app_id, handle, value, req_id,
+                                          out_req_id, out_req_id_cap, reason, reason_size);
+    return rc == 0 ? 0 : -1;
+}
+
+static int host_stream_pull(void *ctx_v, uint64_t after_cursor, uint32_t limit,
+                            app_host_stream_record_t *records, size_t cap, size_t *count,
+                            char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->stream_pull || !records || !count || limit == 0 ||
+        limit > 64) {
+        return fail(reason, reason_size, "invalid");
+    }
+    if (limit > cap) return fail(reason, reason_size, "invalid");
+    size_t total = 0;
+    if (ctx->product->stream_pull(ctx->product->ctx, ctx->app_id, after_cursor, limit, records,
+                                  cap, &total, reason, reason_size) != 0) {
+        return -1;
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < total; i++) {
+        char scope[APP_SPEC_POINT_FULL_SIZE];
+        char why[APP_HOST_REASON_SIZE] = "";
+        if (read_scope(ctx, records[i].handle, scope, sizeof(scope), why, sizeof(why)) != 0) {
+            continue;
+        }
+        if (authz_check(ctx, "stream.read", scope, resolved_generation(ctx, records[i].handle),
+                        why, sizeof(why)) != 0) {
+            continue;
+        }
+        if (authz_check(ctx, "tags.read", scope, resolved_generation(ctx, records[i].handle), why,
+                        sizeof(why)) != 0) {
+            continue;
+        }
+        if (kept != i) records[kept] = records[i];
+        kept++;
+    }
+    *count = kept;
+    return 0;
+}
+
+static int host_stream_ack(void *ctx_v, uint64_t cursor, char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->stream_ack) {
+        return fail(reason, reason_size, "not_supported");
+    }
+    if (authz_check_capability(ctx, "stream.read", reason, reason_size) != 0) return -1;
+    return ctx->product->stream_ack(ctx->product->ctx, ctx->app_id, cursor, reason, reason_size);
+}
+
+static int host_secret_get(void *ctx_v, const char *key, char *out, size_t cap, char *reason,
+                           size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->secret_get || !key || !key[0]) {
+        return fail(reason, reason_size, "not_supported");
+    }
+    if (authz_check(ctx, "secrets.read", key, app_grant_cache_generation(ctx->grants), reason,
+                    reason_size) != 0) {
+        return -1;
+    }
+    return ctx->product->secret_get(ctx->product->ctx, ctx->app_id, key, out, cap, reason,
+                                    reason_size);
 }
 
 static int host_setting_get(void *ctx_v, const char *key, char *out, size_t cap, char *reason,
@@ -403,7 +593,8 @@ static int app_point_snapshot(void *vctx, const char *app_id, const char *point_
 void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t *ctx) {
     if (!ports || !ctx || !ctx->product) return;
     (void)acl_resolver_init(&ctx->resolver, ctx->product->profile, 1, ctx->product->app_base,
-                            APP_HOST_APP_SLOT_TOTAL, app_point_snapshot, ctx);    memset(ports, 0, sizeof(*ports));
+                            APP_HOST_APP_SLOT_TOTAL, app_point_snapshot, ctx);
+    memset(ports, 0, sizeof(*ports));
     ports->ctx = ctx;
     ports->resolve = host_resolve;
     ports->read = host_read;
@@ -416,4 +607,13 @@ void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t
     ports->kv_set = host_kv_set;
     ports->log = host_log;
     ports->now_ms = host_now_ms;
+    ports->publish_batch = host_publish_batch;
+    ports->health_report = host_health_report;
+    ports->health_tick = host_health_tick;
+    ports->health_deadline_ms = host_health_deadline;
+    ports->command_submit = host_command_submit;
+    ports->stream_pull = host_stream_pull;
+    ports->stream_ack = host_stream_ack;
+    ports->secret_get = host_secret_get;
+    if (ctx->health_timeout_ms == 0) ctx->health_timeout_ms = 5000u;
 }

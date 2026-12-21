@@ -14,6 +14,8 @@
 #include "point_store.h"
 #include "sqlite_service.h"
 
+struct dcu_node_s;
+
 #define DCU_APP_HOST_SUBS APP_HOST_MAX_SUBSCRIPTIONS
 
 typedef struct {
@@ -22,6 +24,7 @@ typedef struct {
     point_store_t *store;
     edge_latest_value_port_t latest_value;
     sqlite_svc_t *db;
+    struct dcu_node_s *node;
     uint32_t app_base;
     app_grant_cache_t *grants; /**< borrowed; the platform owns it */
     app_host_tag_t tag_array[APP_HOST_MAX_TAGS];

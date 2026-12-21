@@ -81,6 +81,10 @@ app_grant_cache_result_t app_grant_cache_check(const app_grant_cache_t *cache,
                                                const char *app_id, const char *capability,
                                                const char *scope, uint64_t request_generation);
 
+/** Returns 1 when any grant row grants capability to app_id (scope-less ACL). */
+int app_grant_cache_has_capability(const app_grant_cache_t *cache, const char *app_id,
+                                   const char *capability);
+
 /** Returns 1 and fills owner/name when the slot belongs to a registered app point. */
 int app_grant_cache_point_slot(const app_grant_cache_t *cache, uint32_t slot, char *app_id,
                                size_t app_id_size, char *name, size_t name_size);

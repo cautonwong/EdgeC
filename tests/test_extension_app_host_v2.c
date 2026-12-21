@@ -1,0 +1,1036 @@
+/**
+ * @file test_extension_app_host_v2.c
+ * @brief EAP-3 unit verification for edgeos:app@2.0.0 host handlers.
+ *
+ * Covers AC-4 (point_publish_batch), AC-5 (command_submit/command_ack/
+ * command_write virtual-clock fail-closed) and AC-7 (durable SQLite-backed
+ * stream_pull/stream_ack + app-scoped secret_get).
+ */
+
+#define _POSIX_C_SOURCE 200809L
+
+#include <cjson/cJSON.h>
+#include <cmocka.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <setjmp.h>
+#include <sqlite3.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <uv.h>
+
+#include "app_grant_cache.h"
+#include "app_host_product_ports.h"
+#include "edge_app_host.h"
+#include "edgeos/app_secret.h"
+#include "point_store.h"
+
+#define APP_BASE 16u
+#define APP_CAP 4096u
+#define TEST_STREAM_DB "test_extension_app_host_v2_stream.db"
+#define TEST_SECRET_MAX 8
+
+static const product_point_t kNoPoints[1] = {{0}};
+
+typedef struct {
+    char app_id[EDGE_SECRET_APP_ID_SIZE];
+    char name[EDGE_SECRET_NAME_SIZE];
+    char value[256];
+    size_t len;
+} test_secret_entry_t;
+
+typedef struct {
+    uv_loop_t loop;
+    point_store_t store;
+    point_slot_t *slots;
+    app_grant_cache_t *grants;
+    product_profile_t profile;
+    app_host_tag_t tags[2];
+    app_host_product_ports_t product;
+    app_host_product_ctx_t ctx;
+    app_host_ports_t ports;
+    int fire_tripped;
+    int driver_frames;
+    int publish_calls;
+    int log_count;
+    uint64_t now_ms;
+    sqlite3 *stream_db;
+    char stream_path[256];
+    test_secret_entry_t secrets[TEST_SECRET_MAX];
+    size_t secret_count;
+    edge_secret_store_t secret_port;
+    int secret_logs;
+} fixture_t;
+
+typedef struct {
+    int calls;
+    int ok;
+    char req_id[64];
+    char code[APP_HOST_REASON_SIZE];
+    char detail[128];
+} command_obs_t;
+
+static int test_tag_map(void *ctx, uint32_t tag_id, uint32_t *dense) {
+    (void)ctx;
+    if (tag_id != 7 && tag_id != 8) return -1;
+    *dense = tag_id - 7;
+    return 0;
+}
+
+static uint64_t fixture_now_ms(void *ctx) {
+    fixture_t *f = ctx;
+    return f->now_ms;
+}
+
+static int test_publish(void *ctx, uint32_t handle, const app_host_sample_t *sample, char *reason,
+                        size_t reason_size) {
+    fixture_t *f = ctx;
+    if (sample->kind == APP_HOST_VALUE_TEXT) {
+        snprintf(reason, reason_size, "invalid");
+        return -1;
+    }
+    point_slot_t slot;
+    memset(&slot, 0, sizeof(slot));
+    slot.value_type = (uint8_t)EDGE_VAL_F64;
+    slot.quality = sample->quality == APP_HOST_QUALITY_BAD
+                       ? (uint8_t)EDGE_QUAL_BAD
+                       : (sample->quality == APP_HOST_QUALITY_UNCERTAIN
+                              ? (uint8_t)EDGE_QUAL_UNCERTAIN
+                              : (uint8_t)EDGE_QUAL_GOOD);
+    slot.flags = EDGE_POINT_FLAG_VALID;
+    slot.val.f64 = sample->kind == APP_HOST_VALUE_INTEGER ? (double)sample->integer
+                   : sample->kind == APP_HOST_VALUE_BOOLEAN ? (sample->boolean ? 1.0 : 0.0)
+                                                             : sample->number;
+    slot.source_ts_ns = sample->source_ts ? sample->source_ts * 1000000ULL : f->now_ms * 1000000ULL;
+    slot.server_ts_ns = slot.source_ts_ns;
+    if (point_store_write(&f->store, handle, &slot) != 0) {
+        snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    f->publish_calls++;
+    return 0;
+}
+
+static int test_command_submit(void *ctx, const char *app_id, uint32_t handle,
+                               const app_host_sample_t *value, const char *req_id,
+                               char *out_req_id, size_t out_cap, char *reason,
+                               size_t reason_size) {
+    fixture_t *f = ctx;
+    (void)app_id;
+    (void)handle;
+    (void)value;
+    if (f->fire_tripped) {
+        snprintf(reason, reason_size, "denied_policy");
+        return -1;
+    }
+    f->driver_frames++;
+    if (out_req_id && out_cap) snprintf(out_req_id, out_cap, "%s", req_id);
+    return 0;
+}
+
+static int stream_exec(sqlite3 *db, const char *sql) {
+    char *err = NULL;
+    int rc = sqlite3_exec(db, sql, NULL, NULL, &err);
+    if (rc != SQLITE_OK) fprintf(stderr, "stream sqlite: %s\n", err ? err : sql);
+    sqlite3_free(err);
+    return rc == SQLITE_OK ? 0 : -1;
+}
+
+static int stream_open(fixture_t *f) {
+    if (f->stream_db) return 0;
+    if (sqlite3_open(f->stream_path, &f->stream_db) != SQLITE_OK) {
+        sqlite3_close(f->stream_db);
+        f->stream_db = NULL;
+        return -1;
+    }
+    return stream_exec(f->stream_db,
+                       "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;"
+                       "CREATE TABLE IF NOT EXISTS stream_records("
+                       "cursor INTEGER PRIMARY KEY, handle INTEGER, ts_ms INTEGER,"
+                       "value REAL, quality TEXT, source_ts INTEGER);"
+                       "CREATE TABLE IF NOT EXISTS stream_ack("
+                       "app_id TEXT PRIMARY KEY, cursor INTEGER);");
+}
+
+static void stream_close(fixture_t *f) {
+    if (f->stream_db) sqlite3_close(f->stream_db);
+    f->stream_db = NULL;
+}
+
+static int stream_seed(fixture_t *f, int64_t cursor, int64_t handle, int64_t ts_ms, double value) {
+    if (stream_open(f) != 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(f->stream_db,
+                           "INSERT OR REPLACE INTO stream_records"
+                           "(cursor,handle,ts_ms,value,quality,source_ts) VALUES(?,?,?,?,?,?)",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int64(stmt, 1, cursor);
+    sqlite3_bind_int64(stmt, 2, handle);
+    sqlite3_bind_int64(stmt, 3, ts_ms);
+    sqlite3_bind_double(stmt, 4, value);
+    sqlite3_bind_text(stmt, 5, "good", -1, SQLITE_STATIC);
+    sqlite3_bind_int64(stmt, 6, ts_ms);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+static uint64_t stream_acked_cursor(fixture_t *f, const char *app_id) {
+    if (stream_open(f) != 0) return 0;
+    sqlite3_stmt *stmt = NULL;
+    uint64_t cursor = 0;
+    if (sqlite3_prepare_v2(f->stream_db, "SELECT cursor FROM stream_ack WHERE app_id=?", -1,
+                           &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
+        if (sqlite3_step(stmt) == SQLITE_ROW) cursor = (uint64_t)sqlite3_column_int64(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return cursor;
+}
+
+static int test_stream_pull(void *ctx, const char *app_id, uint64_t after_cursor, uint32_t limit,
+                            app_host_stream_record_t *records, size_t cap, size_t *count,
+                            char *reason, size_t reason_size) {
+    fixture_t *f = ctx;
+    if (stream_open(f) != 0) {
+        snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    uint64_t acked = stream_acked_cursor(f, app_id);
+    uint64_t floor = after_cursor > acked ? after_cursor : acked;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(f->stream_db,
+                           "SELECT cursor,handle,ts_ms,value,source_ts FROM stream_records "
+                           "WHERE cursor > ? ORDER BY cursor ASC LIMIT ?",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)floor);
+    sqlite3_bind_int(stmt, 2, (int)limit);
+    size_t out = 0;
+    while (out < cap && sqlite3_step(stmt) == SQLITE_ROW) {
+        app_host_stream_record_t *rec = &records[out];
+        memset(rec, 0, sizeof(*rec));
+        rec->cursor = (uint64_t)sqlite3_column_int64(stmt, 0);
+        rec->handle = (uint32_t)sqlite3_column_int64(stmt, 1);
+        rec->ts_ms = (uint64_t)sqlite3_column_int64(stmt, 2);
+        rec->sample.kind = APP_HOST_VALUE_FLOAT;
+        rec->sample.number = sqlite3_column_double(stmt, 3);
+        rec->sample.quality = APP_HOST_QUALITY_GOOD;
+        rec->sample.source_ts = (uint64_t)sqlite3_column_int64(stmt, 4);
+        out++;
+    }
+    sqlite3_finalize(stmt);
+    *count = out;
+    return 0;
+}
+
+static int test_stream_ack(void *ctx, const char *app_id, uint64_t cursor, char *reason,
+                           size_t reason_size) {
+    fixture_t *f = ctx;
+    if (stream_open(f) != 0) {
+        snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    if (cursor == 0) return 0;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(f->stream_db,
+                           "INSERT INTO stream_ack(app_id,cursor) VALUES(?,?) "
+                           "ON CONFLICT(app_id) DO UPDATE SET cursor="
+                           "CASE WHEN cursor < excluded.cursor THEN excluded.cursor ELSE cursor END",
+                           -1, &stmt, NULL) != SQLITE_OK) {
+        snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
+    sqlite3_bind_int64(stmt, 2, (sqlite3_int64)cursor);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        snprintf(reason, reason_size, "internal");
+        return -1;
+    }
+    return 0;
+}
+
+static test_secret_entry_t *secret_find(fixture_t *f, const char *app_id, const char *name) {
+    for (size_t i = 0; i < f->secret_count; i++) {
+        if (strcmp(f->secrets[i].app_id, app_id) == 0 && strcmp(f->secrets[i].name, name) == 0) {
+            return &f->secrets[i];
+        }
+    }
+    return NULL;
+}
+
+static int secret_get_cb(void *ctx, const char *app_id, const char *name, void *out, size_t cap,
+                         size_t *len) {
+    fixture_t *f = ctx;
+    test_secret_entry_t *entry = secret_find(f, app_id, name);
+    if (!entry) return 0;
+    if (len) *len = entry->len;
+    if (out && cap > 0) memcpy(out, entry->value, entry->len < cap ? entry->len : cap);
+    return 1;
+}
+
+static int secret_put_cb(void *ctx, const char *app_id, const char *name, const void *value,
+                         size_t len) {
+    fixture_t *f = ctx;
+    test_secret_entry_t *entry = secret_find(f, app_id, name);
+    if (!entry) {
+        if (f->secret_count >= TEST_SECRET_MAX) return -1;
+        entry = &f->secrets[f->secret_count++];
+        memset(entry, 0, sizeof(*entry));
+        snprintf(entry->app_id, sizeof(entry->app_id), "%s", app_id);
+        snprintf(entry->name, sizeof(entry->name), "%s", name);
+    }
+    if (len > sizeof(entry->value)) return -1;
+    memcpy(entry->value, value, len);
+    entry->len = len;
+    return 0;
+}
+
+static int secret_remove_cb(void *ctx, const char *app_id, const char *name) {
+    fixture_t *f = ctx;
+    test_secret_entry_t *entry = secret_find(f, app_id, name);
+    if (!entry) return 0;
+    size_t index = (size_t)(entry - f->secrets);
+    f->secrets[index] = f->secrets[--f->secret_count];
+    return 0;
+}
+
+static int secret_list_cb(void *ctx, const char *app_id, char names[][EDGE_SECRET_NAME_SIZE],
+                          size_t max, size_t *count) {
+    fixture_t *f = ctx;
+    size_t out = 0;
+    for (size_t i = 0; i < f->secret_count && out < max; i++) {
+        if (strcmp(f->secrets[i].app_id, app_id) == 0) {
+            snprintf(names[out++], EDGE_SECRET_NAME_SIZE, "%s", f->secrets[i].name);
+        }
+    }
+    if (count) *count = out;
+    return 0;
+}
+
+static int secret_count_cb(void *ctx, const char *app_id, size_t *count) {
+    fixture_t *f = ctx;
+    size_t total = 0;
+    for (size_t i = 0; i < f->secret_count; i++) {
+        if (strcmp(f->secrets[i].app_id, app_id) == 0) total++;
+    }
+    if (count) *count = total;
+    return 0;
+}
+
+static int test_secret_get(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
+                           char *reason, size_t reason_size) {
+    fixture_t *f = ctx;
+    size_t len = 0;
+    edge_secret_result_t rc = edge_secret_get_for_app(&f->secret_port, app_id, key, out, cap, &len);
+    if (rc == EDGE_SECRET_OK) {
+        if (len >= cap) {
+            snprintf(reason, reason_size, "too_large");
+            return -1;
+        }
+        out[len] = '\0';
+        return 0;
+    }
+    if (rc == EDGE_SECRET_TOO_LARGE) {
+        snprintf(reason, reason_size, "too_large");
+    } else if (rc == EDGE_SECRET_INVALID) {
+        snprintf(reason, reason_size, "not_found");
+    } else {
+        snprintf(reason, reason_size, "internal");
+    }
+    return -1;
+}
+
+static void test_log(void *ctx, const char *app_id, int level, const char *message) {
+    fixture_t *f = ctx;
+    (void)app_id;
+    (void)level;
+    (void)message;
+    f->log_count++;
+}
+
+static void fixture_init(fixture_t *f, const char *db_path) {
+    memset(f, 0, sizeof(*f));
+    assert_int_equal(uv_loop_init(&f->loop), 0);
+    size_t total = APP_BASE + APP_CAP;
+    assert_int_equal(posix_memalign((void **)&f->slots, 64, total * sizeof(point_slot_t)), 0);
+    memset(f->slots, 0, total * sizeof(point_slot_t));
+    assert_int_equal(point_store_init(&f->store, f->slots, APP_BASE, APP_CAP, NULL, NULL), 0);
+
+    f->grants = malloc(app_grant_cache_storage_size());
+    assert_non_null(f->grants);
+    assert_non_null(app_grant_cache_init_in(f->grants, app_grant_cache_storage_size()));
+    const app_grant_cache_grant_t grants[] = {
+        {"demo", "points.publish", "app.demo.value", 1},
+        {"demo", "command.submit", "U_A", 1},
+        {"demo", "stream.read", "U_A", 1},
+        {"demo", "tags.read", "U_A", 1},
+        {"demo", "secrets.read", "vendor.token", 1},
+    };
+    const app_grant_cache_point_t points[] = {
+        {"demo", "value", 0, 1, 0},
+        {"other", "secret", 1, 1, 0},
+    };
+    assert_int_equal(app_grant_cache_set(f->grants, grants,
+                                         sizeof(grants) / sizeof(grants[0]), points,
+                                         sizeof(points) / sizeof(points[0]), 1),
+                     0);
+
+    f->tags[0] = (app_host_tag_t){7, "U_A"};
+    f->tags[1] = (app_host_tag_t){8, "U_B"};
+    f->profile = (product_profile_t){.profile = "test@1", .points = kNoPoints, .count = 0};
+    f->product = (app_host_product_ports_t){
+        .ctx = f,
+        .profile = &f->profile,
+        .app_base = APP_BASE,
+        .tags = f->tags,
+        .tag_count = 2,
+        .store = &f->store,
+        .tag_map = test_tag_map,
+        .publish = test_publish,
+        .log = test_log,
+        .now_ms = fixture_now_ms,
+        .command_submit = test_command_submit,
+        .stream_pull = test_stream_pull,
+        .stream_ack = test_stream_ack,
+        .secret_get = test_secret_get,
+    };
+    f->ctx = (app_host_product_ctx_t){
+        .app_id = "demo",
+        .product = &f->product,
+        .grants = f->grants,
+    };
+    app_host_product_ports_init(&f->ports, &f->ctx);
+    f->ctx.health_timeout_ms = 1000;
+    f->now_ms = 1000;
+
+    f->secret_port = (edge_secret_store_t){
+        .ctx = f,
+        .get = secret_get_cb,
+        .put = secret_put_cb,
+        .remove = secret_remove_cb,
+        .list_names = secret_list_cb,
+        .count = secret_count_cb,
+    };
+    snprintf(f->stream_path, sizeof(f->stream_path), "%s",
+             db_path ? db_path : TEST_STREAM_DB);
+    if (!db_path) {
+        unlink(f->stream_path);
+        unlink("test_extension_app_host_v2_stream.db-wal");
+        unlink("test_extension_app_host_v2_stream.db-shm");
+    }
+    assert_int_equal(stream_open(f), 0);
+}
+
+static void fixture_close(fixture_t *f) {
+    stream_close(f);
+    if (f->stream_path[0]) {
+        unlink(f->stream_path);
+        char side[320];
+        snprintf(side, sizeof(side), "%s-wal", f->stream_path);
+        unlink(side);
+        snprintf(side, sizeof(side), "%s-shm", f->stream_path);
+        unlink(side);
+    }
+    for (int i = 0; i < 20; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&f->loop), 0);
+    free(f->slots);
+    free(f->grants);
+}
+
+static int send_frame_fd(int fd, const char *json) {
+    uint32_t len = (uint32_t)strlen(json);
+    unsigned char hdr[4] = {(unsigned char)(len >> 24), (unsigned char)(len >> 16),
+                            (unsigned char)(len >> 8), (unsigned char)len};
+    size_t sent = 0;
+    while (sent < 4) {
+        ssize_t n = write(fd, hdr + sent, 4 - sent);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    sent = 0;
+    while (sent < len) {
+        ssize_t n = write(fd, json + sent, len - sent);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        sent += (size_t)n;
+    }
+    return 0;
+}
+
+static int read_exact_loop(uv_loop_t *loop, int fd, unsigned char *buf, size_t len) {
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = read(fd, buf + got, len - got);
+        if (n > 0) {
+            got += (size_t)n;
+            continue;
+        }
+        if (n == 0) return -1;
+        if (errno != EAGAIN && errno != EINTR) return -1;
+        uv_run(loop, UV_RUN_NOWAIT);
+        struct pollfd pfd = {.fd = fd, .events = POLLIN};
+        (void)poll(&pfd, 1, 1);
+    }
+    return 0;
+}
+
+static int read_frame_loop(uv_loop_t *loop, int fd, char *out, size_t cap) {
+    unsigned char hdr[4];
+    if (read_exact_loop(loop, fd, hdr, 4) != 0) return -1;
+    uint32_t len = ((uint32_t)hdr[0] << 24) | ((uint32_t)hdr[1] << 16) |
+                   ((uint32_t)hdr[2] << 8) | (uint32_t)hdr[3];
+    if ((size_t)len + 1 > cap) return -1;
+    if (len > 0 && read_exact_loop(loop, fd, (unsigned char *)out, len) != 0) return -1;
+    out[len] = '\0';
+    return (int)len;
+}
+
+static app_host_server_t *start_server(fixture_t *f, int sockets[2]) {
+    assert_int_equal(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
+    int flags = fcntl(sockets[1], F_GETFL, 0);
+    assert_true(flags >= 0);
+    assert_int_equal(fcntl(sockets[1], F_SETFL, flags | O_NONBLOCK), 0);
+    app_host_server_t *srv = app_host_server_create(&f->loop, sockets[0], &f->ports);
+    assert_non_null(srv);
+    return srv;
+}
+
+static void stop_server(app_host_server_t *srv, fixture_t *f, int app_fd, int host_fd) {
+    (void)host_fd;
+    if (srv) app_host_server_destroy(srv);
+    for (int i = 0; i < 30; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
+    if (app_fd >= 0) close(app_fd);
+}
+
+static int app_call(fixture_t *f, int fd, int *next_id, const char *fn, const char *args,
+                    char *resp, size_t cap) {
+    int id = (*next_id)++;
+    size_t args_len = strlen(args ? args : "{}");
+    size_t request_cap = args_len + 256;
+    char *request = malloc(request_cap);
+    assert_non_null(request);
+    int n = snprintf(request, request_cap, "{\"id\":%d,\"fn\":\"%s\",\"args\":%s}", id, fn,
+                     args ? args : "{}");
+    assert_true(n > 0 && (size_t)n < request_cap);
+    int rc = send_frame_fd(fd, request);
+    free(request);
+    assert_int_equal(rc, 0);
+    for (int tries = 0; tries < 100; tries++) {
+        if (read_frame_loop(&f->loop, fd, resp, cap) < 0) return -1;
+        cJSON *root = cJSON_Parse(resp);
+        if (!root) return -1;
+        cJSON *rfn = cJSON_GetObjectItem(root, "fn");
+        cJSON *rid = cJSON_GetObjectItem(root, "id");
+        if (cJSON_IsString(rfn) && strcmp(rfn->valuestring, "app_on_event") == 0) {
+            cJSON_Delete(root);
+            continue;
+        }
+        int ok = cJSON_IsNumber(rid) && (int)rid->valuedouble == id;
+        cJSON_Delete(root);
+        if (ok) return 0;
+    }
+    return -1;
+}
+
+static void assert_success(cJSON *root) {
+    assert_true(cJSON_IsTrue(cJSON_GetObjectItem(root, "ok")));
+}
+
+static void assert_error(cJSON *root, const char *code) {
+    assert_true(cJSON_IsFalse(cJSON_GetObjectItem(root, "ok")));
+    cJSON *item = cJSON_GetObjectItem(root, "code");
+    assert_true(cJSON_IsString(item));
+    assert_string_equal(item->valuestring, code);
+}
+
+static void test_publish_batch_ac4(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[4096];
+
+    /* 10 valid samples -> count 10, last sample committed to point_store. */
+    cJSON *args = cJSON_CreateObject();
+    cJSON *items = cJSON_AddArrayToObject(args, "items");
+    for (int i = 0; i < 10; i++) {
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddNumberToObject(item, "handle", (double)(APP_BASE + 0));
+        cJSON *sample = cJSON_AddObjectToObject(item, "sample");
+        cJSON *value = cJSON_AddObjectToObject(sample, "value");
+        cJSON_AddNumberToObject(value, "float", (double)(i + 1) * 1.5);
+        cJSON_AddStringToObject(sample, "quality", "good");
+        cJSON_AddNumberToObject(sample, "source_ts", 1720000000000.0);
+        cJSON_AddItemToArray(items, item);
+    }
+    char *args_text = cJSON_PrintUnformatted(args);
+    cJSON_Delete(args);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", args_text, resp,
+                              sizeof(resp)),
+                     0);
+    free(args_text);
+    cJSON *root = cJSON_Parse(resp);
+    assert_success(root);
+    assert_int_equal(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "count")->valueint,
+                     10);
+    cJSON_Delete(root);
+
+    point_slot_t slot;
+    bool stale = false;
+    assert_int_equal(point_store_read(&f.store, APP_BASE + 0, &slot, &stale), 0);
+    assert_float_equal(slot.val.f64, 15.0, 0.0);
+    assert_int_equal(f.publish_calls, 10);
+
+    /* 0 items -> invalid; 65 items -> invalid; no extra mutation. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", "{\"items\":[]}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "invalid");
+    cJSON_Delete(root);
+    cJSON *big = cJSON_CreateObject();
+    cJSON *big_items = cJSON_AddArrayToObject(big, "items");
+    for (int i = 0; i < 65; i++) {
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddNumberToObject(item, "handle", (double)APP_BASE);
+        cJSON *sample = cJSON_AddObjectToObject(item, "sample");
+        cJSON *value = cJSON_AddObjectToObject(sample, "value");
+        cJSON_AddNumberToObject(value, "float", 1.0);
+        cJSON_AddStringToObject(sample, "quality", "good");
+        cJSON_AddNumberToObject(sample, "source_ts", 1.0);
+        cJSON_AddItemToArray(big_items, item);
+    }
+    char *big_text = cJSON_PrintUnformatted(big);
+    cJSON_Delete(big);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", big_text, resp,
+                              sizeof(resp)),
+                     0);
+    free(big_text);
+    root = cJSON_Parse(resp);
+    assert_error(root, "invalid");
+    cJSON_Delete(root);
+
+    /* Unauthorized handle (owned by another app) -> denied_scope, slot untouched. */
+    args = cJSON_CreateObject();
+    items = cJSON_AddArrayToObject(args, "items");
+    cJSON *unauth = cJSON_CreateObject();
+    cJSON_AddNumberToObject(unauth, "handle", (double)(APP_BASE + 1));
+    cJSON *sample = cJSON_AddObjectToObject(unauth, "sample");
+    cJSON *value = cJSON_AddObjectToObject(sample, "value");
+    cJSON_AddNumberToObject(value, "float", 9.0);
+    cJSON_AddStringToObject(sample, "quality", "good");
+    cJSON_AddNumberToObject(sample, "source_ts", 1.0);
+    cJSON_AddItemToArray(items, unauth);
+    char *unauth_text = cJSON_PrintUnformatted(args);
+    cJSON_Delete(args);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", unauth_text, resp,
+                              sizeof(resp)),
+                     0);
+    free(unauth_text);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_scope");
+    cJSON_Delete(root);
+    assert_int_not_equal(point_store_read(&f.store, APP_BASE + 1, &slot, &stale), 0);
+    assert_int_equal(f.publish_calls, 10);
+
+    const char *bad_handles[] = {"-1", "1.5", "4294967296", "1e300"};
+    for (size_t i = 0; i < sizeof(bad_handles) / sizeof(bad_handles[0]); i++) {
+        char bad_args[256];
+        snprintf(bad_args, sizeof(bad_args),
+                 "{\"items\":[{\"handle\":%s,\"sample\":{\"value\":{\"float\":2.0},"
+                 "\"quality\":\"good\",\"source_ts\":1}}]}",
+                 bad_handles[i]);
+        assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", bad_args, resp,
+                                  sizeof(resp)),
+                         0);
+        root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+    }
+    assert_int_equal(f.publish_calls, 10);
+
+    /* health_report offline / expiry marks owned app points QUALITY_BAD. */
+    f.ctx.health_timeout_ms = 30;
+    assert_int_equal(app_call(&f, app_fd, &next_id, "health_report",
+                              "{\"status\":\"online\",\"error_count\":0,\"detail\":null}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(point_store_read(&f.store, APP_BASE + 0, &slot, &stale), 0);
+    assert_int_equal(slot.quality, (uint8_t)EDGE_QUAL_GOOD);
+    /* Idle timer expiry: no follow-up frame, virtual clock passes the deadline. */
+    f.now_ms = 1030;
+    bool expired = false;
+    for (int i = 0; i < 500 && !expired; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        if (point_store_read(&f.store, APP_BASE + 0, &slot, &stale) == 0 &&
+            slot.quality == (uint8_t)EDGE_QUAL_BAD) {
+            expired = true;
+        } else {
+            usleep(1000);
+        }
+    }
+    assert_true(expired);
+
+    stop_server(srv, &f, app_fd, sockets[0]);
+    fixture_close(&f);
+}
+
+static void on_command_done(void *ctx, const char *req_id, int ok, const char *code,
+                            const char *detail) {
+    command_obs_t *obs = ctx;
+    obs->calls++;
+    obs->ok = ok;
+    snprintf(obs->req_id, sizeof(obs->req_id), "%s", req_id);
+    snprintf(obs->code, sizeof(obs->code), "%s", code ? code : "");
+    snprintf(obs->detail, sizeof(obs->detail), "%s", detail ? detail : "");
+}
+
+static void read_event_and_ack(fixture_t *f, int fd, const char *want_kind, const char *want_req,
+                               uint64_t *out_id) {
+    char frame[4096];
+    assert_true(read_frame_loop(&f->loop, fd, frame, sizeof(frame)) > 0);
+    cJSON *root = cJSON_Parse(frame);
+    assert_non_null(root);
+    assert_string_equal(cJSON_GetObjectItem(root, "fn")->valuestring, "app_on_event");
+    cJSON *args = cJSON_GetObjectItem(root, "args");
+    assert_string_equal(cJSON_GetObjectItem(args, "kind")->valuestring, want_kind);
+    cJSON *payload = cJSON_GetObjectItem(args, "payload");
+    assert_true(cJSON_IsString(payload));
+    cJSON *inner = cJSON_Parse(payload->valuestring);
+    assert_non_null(inner);
+    assert_string_equal(cJSON_GetObjectItem(inner, "req_id")->valuestring, want_req);
+    assert_true(cJSON_IsNumber(cJSON_GetObjectItem(inner, "handle")));
+    assert_true(cJSON_IsObject(cJSON_GetObjectItem(inner, "value")));
+    assert_true(cJSON_IsNumber(cJSON_GetObjectItem(inner, "deadline_ms")));
+    uint64_t event_id = (uint64_t)cJSON_GetObjectItem(root, "id")->valuedouble;
+    cJSON_Delete(inner);
+    cJSON_Delete(root);
+    char ack[64];
+    snprintf(ack, sizeof(ack), "{\"id\":%llu}", (unsigned long long)event_id);
+    assert_int_equal(send_frame_fd(fd, ack), 0);
+    for (int i = 0; i < 5; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
+    if (out_id) *out_id = event_id;
+}
+
+static void test_command_gating_ac5(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[4096];
+
+    const char *bad_handles[] = {"-1", "1.5", "4294967296", "1e300"};
+    for (size_t i = 0; i < sizeof(bad_handles) / sizeof(bad_handles[0]); i++) {
+        char bad_args[256];
+        snprintf(bad_args, sizeof(bad_args),
+                 "{\"handle\":%s,\"value\":{\"float\":230.25},\"req_id\":\"req-bad\"}",
+                 bad_handles[i]);
+        assert_int_equal(app_call(&f, app_fd, &next_id, "command_submit", bad_args, resp,
+                                  sizeof(resp)),
+                         0);
+        cJSON *bad_root = cJSON_Parse(resp);
+        assert_error(bad_root, "invalid");
+        cJSON_Delete(bad_root);
+    }
+    assert_int_equal(f.driver_frames, 0);
+
+    /* Fire interlock tripped -> core blocks before any driver frame. */
+    f.fire_tripped = 1;
+    assert_int_equal(app_call(&f, app_fd, &next_id, "command_submit",
+                              "{\"handle\":7,\"value\":{\"float\":230.25},\"req_id\":\"req-1\"}",
+                              resp, sizeof(resp)),
+                     0);
+    cJSON *root = cJSON_Parse(resp);
+    assert_error(root, "denied_policy");
+    cJSON_Delete(root);
+    assert_int_equal(f.driver_frames, 0);
+
+    /* Safe state + core acceptance settles with the request id. */
+    f.fire_tripped = 0;
+    assert_int_equal(app_call(&f, app_fd, &next_id, "command_submit",
+                              "{\"handle\":7,\"value\":{\"float\":230.25},\"req_id\":\"req-1\"}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    assert_string_equal(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "req_id")->valuestring,
+                        "req-1");
+    cJSON_Delete(root);
+    assert_int_equal(f.driver_frames, 1);
+
+    /* Core -> driver command_write: ok=true ack settles; ok=false fails closed. */
+    app_host_sample_t sample;
+    memset(&sample, 0, sizeof(sample));
+    sample.kind = APP_HOST_VALUE_FLOAT;
+    sample.number = 230.25;
+    sample.quality = APP_HOST_QUALITY_GOOD;
+
+    command_obs_t obs;
+    memset(&obs, 0, sizeof(obs));
+    f.now_ms = 1000;
+    assert_int_equal(app_host_server_send_command_write(srv, "req-2", 7, &sample, 1500,
+                                                        on_command_done, &obs),
+                     0);
+    read_event_and_ack(&f, app_fd, "command_write", "req-2", NULL);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "command_ack",
+                              "{\"ack\":{\"req_id\":\"req-2\",\"ok\":true,\"code\":null,"
+                              "\"detail\":\"applied\"}}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(obs.calls, 1);
+    assert_int_equal(obs.ok, 1);
+    assert_string_equal(obs.req_id, "req-2");
+
+    memset(&obs, 0, sizeof(obs));
+    assert_int_equal(app_host_server_send_command_write(srv, "req-3", 7, &sample, 1500,
+                                                        on_command_done, &obs),
+                     0);
+    read_event_and_ack(&f, app_fd, "command_write", "req-3", NULL);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "command_ack",
+                              "{\"ack\":{\"req_id\":\"req-3\",\"ok\":false,"
+                              "\"code\":\"denied_policy\",\"detail\":null}}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(obs.calls, 1);
+    assert_int_equal(obs.ok, 0);
+    assert_string_equal(obs.code, "denied_policy");
+
+    /* Virtual-clock deadline expiry settles fail-closed via the timer. */
+    memset(&obs, 0, sizeof(obs));
+    f.now_ms = 1000;
+    assert_int_equal(app_host_server_send_command_write(srv, "req-4", 7, &sample, 1030,
+                                                        on_command_done, &obs),
+                     0);
+    read_event_and_ack(&f, app_fd, "command_write", "req-4", NULL);
+    f.now_ms = 1030;
+    for (int i = 0; i < 500 && obs.calls == 0; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        if (obs.calls == 0) usleep(1000);
+    }
+    assert_int_equal(obs.calls, 1);
+    assert_int_equal(obs.ok, 0);
+    assert_string_equal(obs.code, "stale");
+
+    /* Disconnect while a command is in flight fails closed. */
+    memset(&obs, 0, sizeof(obs));
+    f.now_ms = 1300;
+    assert_int_equal(app_host_server_send_command_write(srv, "req-5", 7, &sample, 5000,
+                                                        on_command_done, &obs),
+                     0);
+    read_event_and_ack(&f, app_fd, "command_write", "req-5", NULL);
+    close(app_fd);
+    app_fd = -1;
+    for (int i = 0; i < 50 && obs.calls == 0; i++) uv_run(&f.loop, UV_RUN_NOWAIT);
+    assert_int_equal(obs.calls, 1);
+    assert_int_equal(obs.ok, 0);
+    assert_string_equal(obs.code, "stale");
+    assert_string_equal(obs.detail, "disconnected");
+
+    stop_server(srv, &f, -1, sockets[0]);
+    fixture_close(&f);
+}
+
+static void test_disconnect_marks_owned_points_bad(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[4096];
+    char args[256];
+    snprintf(args, sizeof(args),
+             "{\"handle\":%u,\"sample\":{\"value\":{\"float\":12.5},\"quality\":\"good\","
+             "\"source_ts\":1}}",
+             APP_BASE);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish", args, resp, sizeof(resp)),
+                     0);
+    cJSON *root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    point_slot_t slot;
+    bool stale = false;
+    assert_int_equal(point_store_read(&f.store, APP_BASE, &slot, &stale), 0);
+    assert_int_equal(slot.quality, (uint8_t)EDGE_QUAL_GOOD);
+
+    close(app_fd);
+    app_fd = -1;
+    bool marked = false;
+    for (int i = 0; i < 500 && !marked; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        if (point_store_read(&f.store, APP_BASE, &slot, &stale) == 0 &&
+            slot.quality == (uint8_t)EDGE_QUAL_BAD) {
+            marked = true;
+        } else {
+            usleep(1000);
+        }
+    }
+    assert_true(marked);
+    stop_server(srv, &f, -1, sockets[0]);
+    fixture_close(&f);
+}
+
+static void test_stream_and_secret_ac7(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    assert_int_equal(stream_seed(&f, 1, 7, 1720000000000LL, 1.5), 0);
+    assert_int_equal(stream_seed(&f, 2, 7, 1720000001000LL, 2.5), 0);
+    assert_int_equal(stream_seed(&f, 3, 7, 1720000002000LL, 3.5), 0);
+    assert_int_equal(stream_seed(&f, 4, 8, 1720000003000LL, 4.5), 0); /* unauthorized handle */
+
+    char reason[160];
+    assert_int_equal(edge_secret_set(&f.secret_port, "demo", "vendor.token", "s3cr3t", 6,
+                                     reason, sizeof(reason)),
+                     EDGE_SECRET_OK);
+
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[8192];
+
+    assert_int_equal(app_call(&f, app_fd, &next_id, "stream_pull",
+                              "{\"after_cursor\":0,\"limit\":64}", resp, sizeof(resp)),
+                     0);
+    cJSON *root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON *records = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "records");
+    assert_true(cJSON_IsArray(records));
+    assert_int_equal(cJSON_GetArraySize(records), 3); /* handles 7 only */
+    cJSON *first = cJSON_GetArrayItem(records, 0);
+    assert_int_equal(cJSON_GetObjectItem(first, "cursor")->valueint, 1);
+    assert_int_equal(cJSON_GetObjectItem(first, "handle")->valueint, 7);
+    assert_float_equal(cJSON_GetObjectItem(cJSON_GetObjectItem(first, "sample"), "value")
+                           ->child->valuedouble,
+                       1.5, 0.0);
+    cJSON_Delete(root);
+
+    /* Ack cursor 2 durably; simulate connector kill -9 by closing DB and reopening. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "stream_ack", "{\"cursor\":2}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    stop_server(srv, &f, app_fd, sockets[0]);
+    stream_close(&f);
+
+    assert_int_equal(stream_open(&f), 0);
+    assert_int_equal(stream_acked_cursor(&f, "demo"), 2);
+    srv = start_server(&f, sockets);
+    app_fd = sockets[1];
+    next_id = 1;
+    assert_int_equal(app_call(&f, app_fd, &next_id, "stream_pull",
+                              "{\"after_cursor\":0,\"limit\":64}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    records = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "records");
+    assert_int_equal(cJSON_GetArraySize(records), 1);
+    assert_int_equal(cJSON_GetObjectItem(cJSON_GetArrayItem(records, 0), "cursor")->valueint, 3);
+    cJSON_Delete(root);
+
+    assert_int_equal(app_call(&f, app_fd, &next_id, "stream_ack", "{\"cursor\":3}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "stream_pull",
+                              "{\"after_cursor\":0,\"limit\":64}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    assert_int_equal(cJSON_GetArraySize(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"),
+                                                           "records")),
+                     0);
+    cJSON_Delete(root);
+
+    /* stream_ack requires stream.read; removing it leaves the durable cursor intact. */
+    const app_grant_cache_grant_t restricted[] = {
+        {"demo", "points.publish", "app.demo.value", 1},
+        {"demo", "command.submit", "U_A", 1},
+        {"demo", "tags.read", "U_A", 1},
+        {"demo", "secrets.read", "vendor.token", 1},
+    };
+    const app_grant_cache_point_t points[] = {
+        {"demo", "value", 0, 1, 0},
+        {"other", "secret", 1, 1, 0},
+    };
+    assert_int_equal(app_grant_cache_set(f.grants, restricted, 4, points, 2, 2), 0);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "stream_ack", "{\"cursor\":99}", resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_not_granted");
+    cJSON_Delete(root);
+    assert_int_equal(stream_acked_cursor(&f, "demo"), 3);
+
+    /* secret_get returns the app-scoped provisioned value and blocks other keys. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "secret_get", "{\"key\":\"vendor.token\"}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    assert_string_equal(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "value")->valuestring,
+                        "s3cr3t");
+    cJSON_Delete(root);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "secret_get",
+                              "{\"key\":\"other.app.token\"}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_scope");
+    cJSON_Delete(root);
+    assert_int_equal(f.log_count, 0);
+
+    stop_server(srv, &f, app_fd, sockets[0]);
+    fixture_close(&f);
+    assert_int_equal(app_host_product_now_ms() > 0, 1);
+}
+
+int main(void) {
+    const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_publish_batch_ac4),
+        cmocka_unit_test(test_command_gating_ac5),
+        cmocka_unit_test(test_disconnect_marks_owned_points_bad),
+        cmocka_unit_test(test_stream_and_secret_ac7),
+    };
+    return cmocka_run_group_tests(tests, NULL, NULL);
+}

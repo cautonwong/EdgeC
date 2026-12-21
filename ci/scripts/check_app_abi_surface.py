@@ -16,6 +16,9 @@ import sys
 
 LEDGER = "sdk/abi_status.json"
 WIT = "sdk/wit/app.v1.wit"
+WIT_V2 = "sdk/wit/app.v2.wit"
+SPEC_V2 = "sdk/abi/functions.v2.json"
+HOST_V2 = "components/edge_app_host/src/app_host_v2.c"
 C_SDK = "sdk/c/edge_app_sdk.h"
 HOST = "components/edge_app_host/src/app_host_server.c"
 WASM_MAIN = "targets/app-host/main.c"
@@ -57,6 +60,56 @@ def braced_block(text, marker):
 def parse_wit(root):
     host = braced_block(read(root, WIT), "interface host")
     return {match.group(1) for match in WIT_FN.finditer(host)}
+
+
+def parse_wit_v2(root):
+    """Additive v2 host-v2 names; absent in legacy guard fixtures."""
+    path = os.path.join(root, WIT_V2)
+    if not os.path.isfile(path):
+        return set()
+    host = braced_block(read(root, WIT_V2), "interface host-v2")
+    return {match.group(1) for match in WIT_FN.finditer(host)}
+
+
+def parse_v2_spec(root):
+    path = os.path.join(root, SPEC_V2)
+    if not os.path.isfile(path):
+        return None
+    document = json.loads(read(root, SPEC_V2))
+    functions = document.get("functions")
+    if not isinstance(functions, list):
+        raise ValueError(f"{SPEC_V2} needs a functions list")
+    spec = {}
+    for entry in functions:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{SPEC_V2} has a non-object function entry")
+        name = entry.get("name")
+        wit = entry.get("wit")
+        status = entry.get("status")
+        if not isinstance(name, str) or not isinstance(wit, str) or status not in (
+            "implemented",
+            "not_supported",
+        ):
+            raise ValueError(f"{SPEC_V2} has an invalid function entry: {entry!r}")
+        if wit.replace("-", "_") != name:
+            raise ValueError(f"{SPEC_V2} '{name}': wit is {wit!r}")
+        spec[name] = status
+    return spec
+
+
+def parse_v2_host(root):
+    """Return (handler functions, dispatched names) from app_host_v2.c."""
+    path = os.path.join(root, HOST_V2)
+    if not os.path.isfile(path):
+        return set(), set()
+    text = strip_comments(read(root, HOST_V2))
+    handlers = set(re.findall(r"\bstatic\s+void\s+handle_([a-z0-9_]+)\s*\(", text))
+    try:
+        dispatch = braced_block(text, "app_host_v2_dispatch(")
+    except ValueError:
+        return handlers, set()
+    names = set(re.findall(r'strcmp\(\s*fn\s*,\s*"([^"]+)"\s*\)', dispatch))
+    return handlers, names
 
 
 def parse_c_sdk(root):
@@ -123,6 +176,7 @@ def check(root):
         return ["sdk/abi_status.json needs `functions` and `extra_host_json` objects"], []
 
     wit = parse_wit(root)
+    v2_dispatch = {name.replace("-", "_") for name in parse_wit_v2(root)}
     c_sdk = parse_c_sdk(root)
     host = parse_host(root)
     wasm_symbols = parse_wasm_symbols(root)
@@ -210,8 +264,34 @@ def check(root):
         elif extra[name] != host[name]:
             errors.append(f"'{name}': ledger extra_host_json is {status!r}, dispatch is {host[name]!r}")
     for name, status in sorted(host.items()):
+        if name in v2_dispatch:
+            continue
         if name not in wit_dispatch and name not in extra:
             errors.append(f"host dispatch branch '{name}' is in neither WIT nor extra_host_json")
+
+    v2_spec = parse_v2_spec(root)
+    if v2_spec is not None:
+        wit_v2 = {name.replace("-", "_") for name in parse_wit_v2(root)}
+        if wit_v2 != set(v2_spec):
+            errors.append(
+                f"{SPEC_V2}/{WIT_V2} mismatch; missing={sorted(wit_v2 - set(v2_spec))} "
+                f"extra={sorted(set(v2_spec) - wit_v2)}"
+            )
+        handlers, v2_handled = parse_v2_host(root)
+        for name, status in sorted(v2_spec.items()):
+            if status == "implemented":
+                if name not in v2_handled:
+                    errors.append(f"v2 '{name}': implemented in {SPEC_V2} but not dispatched")
+                if name not in handlers:
+                    errors.append(f"v2 '{name}': implemented but {HOST_V2} has no handle_{name}()")
+            elif name in v2_handled:
+                errors.append(
+                    f"v2 '{name}': {HOST_V2} dispatches it but {SPEC_V2} marks it not_supported"
+                )
+        for name in sorted(v2_handled - set(v2_spec)):
+            errors.append(f"v2 dispatch branch '{name}' is not in {SPEC_V2}")
+        for name in sorted(handlers - set(v2_spec)):
+            errors.append(f"v2 handler handle_{name}() is not in {SPEC_V2}")
 
     for name in sorted(vector_fns):
         if name not in abi_imports:

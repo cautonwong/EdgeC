@@ -5,6 +5,7 @@
 
 #include "dcu_app_host_ports.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,9 +16,16 @@
 #include "app_grant_cache_sqlite.h"
 #include "app_quota_sqlite.h"
 #include "app_settings_sqlite.h"
+#include "app_stream_sqlite.h"
+#include "config_load.h"
+#include "dcu_698_acl_gen.h"
+#include "dcu_node.h"
 #include "dcu_product_profile.h"
+#include "dcu_relay_control.h"
 #include "dcu_router.h"
 #include "edge_log.h"
+#include "edge_secret_sqlite.h"
+#include "edgeos/app_secret.h"
 
 #define DCU_APP_BASE_DEFAULT (MAX_METERS * DCU_SLOTS_PER_DEVICE)
 
@@ -172,6 +180,130 @@ static uint64_t dcu_now_ms(void *ctx) {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
 }
 
+static int dcu_sample_truthy(const app_host_sample_t *sample, int *out) {
+    if (sample->kind == APP_HOST_VALUE_BOOLEAN) {
+        *out = sample->boolean != 0;
+        return 0;
+    }
+    if (sample->kind == APP_HOST_VALUE_INTEGER) {
+        *out = sample->integer != 0;
+        return 0;
+    }
+    if (sample->kind == APP_HOST_VALUE_FLOAT && isfinite(sample->number)) {
+        *out = sample->number != 0.0;
+        return 0;
+    }
+    return -1;
+}
+
+static int dcu_acl_has_method(uint16_t oi, uint8_t method) {
+    int idx = dcu_698_acl_find_index(oi);
+    if (idx < 0) return 0;
+    const acl_object_t *obj = dcu_698_acl_object_at((size_t)idx);
+    if (!obj || !obj->methods) return 0;
+    for (uint8_t i = 0; i < obj->n_methods; i++) {
+        if (obj->methods[i] == method) return 1;
+    }
+    return 0;
+}
+
+static int dcu_command_submit(void *ctx, const char *app_id, uint32_t handle,
+                              const app_host_sample_t *value, const char *req_id,
+                              char *out_req_id, size_t out_req_cap, char *reason,
+                              size_t reason_size) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    (void)app_id;
+    if (!self || !self->node || !value || !req_id || !req_id[0]) {
+        return fail(reason, reason_size, "internal");
+    }
+    int trip = 0;
+    if (dcu_sample_truthy(value, &trip) != 0) return fail(reason, reason_size, "invalid");
+    uint8_t method = trip ? 129u : 131u;
+    if (!dcu_acl_has_method((uint16_t)OI_REMOTE_CONTROL, method)) {
+        return fail(reason, reason_size, "denied_policy");
+    }
+    const dcu_relay_entry_t *target = dcu_node_find_relay(self->node, handle);
+    if (!target) return fail(reason, reason_size, "denied_policy");
+    edge_relay_command_t command;
+    if (dcu_relay_control_plan(method, handle, target->meter_addr, target->do_channel, &command) !=
+        0) {
+        return fail(reason, reason_size, "denied_policy");
+    }
+    if (dcu_node_execute_control(self->node, target->meter_addr, (uint16_t)OI_REMOTE_CONTROL, trip,
+                                 NULL, NULL) != 0) {
+        return fail(reason, reason_size, "denied_policy");
+    }
+    if (out_req_id && out_req_cap) snprintf(out_req_id, out_req_cap, "%s", req_id);
+    return 0;
+}
+
+static int dcu_stream_pull(void *ctx, const char *app_id, uint64_t after_cursor, uint32_t limit,
+                           app_host_stream_record_t *records, size_t cap, size_t *count,
+                           char *reason, size_t reason_size) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    if (!self || !self->db || !app_id || !records || !count || cap == 0 || limit == 0 ||
+        limit > 64 || limit > cap) {
+        return fail(reason, reason_size, "invalid");
+    }
+    app_stream_sqlite_row_t *rows = calloc(limit, sizeof(*rows));
+    if (!rows) return fail(reason, reason_size, "denied_quota");
+    size_t total = 0;
+    int rc = app_stream_sqlite_pull(self->db, app_id, after_cursor, limit, rows, limit, &total,
+                                    reason, reason_size);
+    if (rc != 0) {
+        free(rows);
+        return -1;
+    }
+    for (size_t i = 0; i < total && i < cap; i++) {
+        app_host_stream_record_t *rec = &records[i];
+        memset(rec, 0, sizeof(*rec));
+        rec->cursor = rows[i].cursor;
+        rec->handle = rows[i].handle;
+        rec->ts_ms = rows[i].ts_ms;
+        rec->sample.kind = APP_HOST_VALUE_FLOAT;
+        rec->sample.number = rows[i].value;
+        rec->sample.quality = rows[i].quality;
+        rec->sample.source_ts = rows[i].source_ts;
+    }
+    free(rows);
+    *count = total < cap ? total : cap;
+    return 0;
+}
+
+static int dcu_stream_ack(void *ctx, const char *app_id, uint64_t cursor, char *reason,
+                          size_t reason_size) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    if (!self || !self->db || !app_id) return fail(reason, reason_size, "internal");
+    return app_stream_sqlite_ack(self->db, app_id, cursor, reason, reason_size);
+}
+
+static const char *dcu_device_key_path(void *ctx) {
+    (void)ctx;
+    return dcu_config_get("EDGEC_DEVICE_KEY_PATH");
+}
+
+static int dcu_secret_get(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
+                          char *reason, size_t reason_size) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    if (!self || !self->db || !app_id || !key || !out || cap == 0) {
+        return fail(reason, reason_size, "internal");
+    }
+    edge_secret_sqlite_storage_t storage;
+    edge_secret_store_t store = edge_secret_sqlite(self->db, dcu_device_key_path, NULL, &storage);
+    size_t len = 0;
+    edge_secret_result_t rc =
+        edge_secret_get_for_app(&store, app_id, key, out, cap - 1, &len);
+    if (rc == EDGE_SECRET_OK && len < cap) {
+        out[len] = '\0';
+        return 0;
+    }
+    if (rc == EDGE_SECRET_TOO_LARGE || (rc == EDGE_SECRET_OK && len >= cap)) {
+        return fail(reason, reason_size, "too_large");
+    }
+    if (rc == EDGE_SECRET_INVALID) return fail(reason, reason_size, "not_found");
+    return fail(reason, reason_size, "internal");
+}
+
 void dcu_app_host_product_init(dcu_app_host_ctx_t *ctx) {
     if (!ctx) return;
     if (ctx->app_base == 0) ctx->app_base = DCU_APP_BASE_DEFAULT;
@@ -211,6 +343,10 @@ void dcu_app_host_product_init(dcu_app_host_ctx_t *ctx) {
         .kv_set = dcu_kv_set,
         .log = dcu_log,
         .now_ms = dcu_now_ms,
+        .command_submit = dcu_command_submit,
+        .stream_pull = dcu_stream_pull,
+        .stream_ack = dcu_stream_ack,
+        .secret_get = dcu_secret_get,
     };
 }
 

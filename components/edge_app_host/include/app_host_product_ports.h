@@ -73,6 +73,17 @@ typedef struct app_host_product_ports {
                   size_t reason_size);
     void (*log)(void *ctx, const char *app_id, int level, const char *message);
     uint64_t (*now_ms)(void *ctx);
+    /* edgeos:app@2.0.0 product backends; NULL returns not_supported. */
+    int (*command_submit)(void *ctx, const char *app_id, uint32_t handle,
+                          const app_host_sample_t *value, const char *req_id, char *out_req_id,
+                          size_t out_req_id_cap, char *reason, size_t reason_size);
+    int (*stream_pull)(void *ctx, const char *app_id, uint64_t after_cursor, uint32_t limit,
+                       app_host_stream_record_t *records, size_t cap, size_t *count, char *reason,
+                       size_t reason_size);
+    int (*stream_ack)(void *ctx, const char *app_id, uint64_t cursor, char *reason,
+                      size_t reason_size);
+    int (*secret_get)(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
+                      char *reason, size_t reason_size);
 } app_host_product_ports_t;
 
 typedef struct {
@@ -96,6 +107,12 @@ typedef struct {
     app_host_resolved_t resolved[APP_HOST_MAX_RESOLVED];
     /** Orders app point publishes sharing one source_ts (history dedup key). */
     uint64_t publish_seq;
+    /* health_report state (in-memory, CLOCK_MONOTONIC via product now_ms). */
+    uint8_t health_status;
+    uint32_t health_error_count;
+    uint64_t health_last_ms;
+    uint32_t health_timeout_ms;
+    int health_expired;
 } app_host_product_ctx_t;
 
 /** Wire the Host ABI callbacks. ctx must outlive the server. */

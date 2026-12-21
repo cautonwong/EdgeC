@@ -1,0 +1,242 @@
+/**
+ * @file test_iems_app_host_v2_ports.c
+ * @brief EAP-3 wiring proof: IEMS product callbacks for command/stream/secret.
+ */
+
+#define _POSIX_C_SOURCE 200809L
+
+#include <cmocka.h>
+#include <setjmp.h>
+#include <sqlite3.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <uv.h>
+
+#include "app_grant_cache.h"
+#include "crypto_backend_test_support.h"
+#include "edge_app_host.h"
+#include "edge_secret_sqlite.h"
+#include "edgeos/app_secret.h"
+#include "iems_app_host_ports.h"
+#include "iems_driver_adapter.h"
+#include "iems_fire_safety_interlock.h"
+#include "iems_node.h"
+#include "sqlite_service.h"
+#include "support/node_create_test.h"
+
+#define APP_BASE 131072u
+
+typedef struct {
+    int calls;
+    int bus_id;
+    uint32_t slave_id;
+    uint32_t tag_id;
+    double value;
+    char proto[16];
+} fake_exec_t;
+
+static int fake_write(void *ctx, int bus_id, uint32_t slave_id, uint32_t tag_id, double value,
+                      const char *proto, iems_write_done_fn on_done, void *on_done_user) {
+    fake_exec_t *exec = (fake_exec_t *)ctx;
+    (void)on_done;
+    (void)on_done_user;
+    exec->calls++;
+    exec->bus_id = bus_id;
+    exec->slave_id = slave_id;
+    exec->tag_id = tag_id;
+    exec->value = value;
+    snprintf(exec->proto, sizeof(exec->proto), "%s", proto ? proto : "");
+    return 0;
+}
+
+static const char *test_key_path(void *ctx) {
+    (void)ctx;
+    extern char **environ;
+    const char *name = "EDGEC_DEVICE_KEY_PATH";
+    size_t len = strlen(name);
+    for (char **entry = environ; entry && *entry; entry++) {
+        if (strncmp(*entry, name, len) == 0 && (*entry)[len] == '=') return *entry + len + 1;
+    }
+    return NULL;
+}
+
+static const edge_tag_meta_t kProductTags[] = {
+    {.id = 1001, .name = "U_A", .type = "number", .unit = "V"},
+};
+
+static void test_iems_v2_ports_wired(void **state) {
+    (void)state;
+    char db_path[128];
+    snprintf(db_path, sizeof(db_path), "/tmp/test_iems_v2_ports_%d.db", (int)getpid());
+    unlink(db_path);
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t *db = sqlite_svc_create(&loop, &cfg);
+    assert_non_null(db);
+    sqlite3 *raw = (sqlite3 *)sqlite_svc_get_db_handle(db);
+    assert_non_null(raw);
+    const char *route_sql =
+        "CREATE TABLE IF NOT EXISTS poll_tasks (bus_id INTEGER, device_id INTEGER, "
+        "tag_id INTEGER);"
+        "INSERT INTO inventory (id, addr, protocol) VALUES (1, '7', 'MODBUS');"
+        "INSERT INTO poll_tasks (bus_id, device_id, tag_id) VALUES (0, 1, 1001);"
+        "INSERT INTO telemetry (wall_ts_us, tag_id, ts, val, q, synced) VALUES "
+        "(1000000, 1001, 1000000, 12.5, 0, 0),"
+        "(2000000, 1001, 2000000, 13.5, 0, 0);";
+    assert_int_equal(sqlite3_exec(raw, route_sql, NULL, NULL, NULL), SQLITE_OK);
+
+    char shm_name[64];
+    snprintf(shm_name, sizeof(shm_name), "IEMS_HOST_V2_%d", (int)getpid());
+    iems_node_config_t node_cfg = {
+        .product_name = "IEMS_TEST",
+        .shm_name = shm_name,
+        .datahub_capacity = 128,
+    };
+    iems_node_storage_t storage;
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &node_cfg);
+    assert_non_null(node);
+    fake_exec_t exec = {0};
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
+                     0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
+
+    char key_path[256];
+    test_crypto_register_openssl_gcm();
+    assert_int_equal(test_crypto_install_device_key(key_path, sizeof(key_path)), 0);
+    edge_secret_sqlite_storage_t secret_storage;
+    edge_secret_store_t secret_store =
+        edge_secret_sqlite(db, test_key_path, NULL, &secret_storage);
+    char secret_reason[128] = "";
+    assert_int_equal(edge_secret_set(&secret_store, "demo", "vendor.token", "s3cr3t", 6,
+                                     secret_reason, sizeof(secret_reason)),
+                     EDGE_SECRET_OK);
+
+    app_grant_cache_t *grants = calloc(1, app_grant_cache_storage_size());
+    assert_non_null(grants);
+    assert_non_null(app_grant_cache_init_in(grants, app_grant_cache_storage_size()));
+    const app_grant_cache_grant_t grants_init[] = {
+        {"demo", "command.submit", "U_A", 1},
+        {"demo", "stream.read", "U_A", 1},
+        {"demo", "tags.read", "U_A", 1},
+        {"demo", "secrets.read", "vendor.token", 1},
+    };
+    assert_int_equal(app_grant_cache_set(grants, grants_init, 4, NULL, 0, 1), 0);
+
+    iems_app_host_ctx_t ctx = {
+        .app_id = "demo",
+        .hub = iems_node_get_datahub(node),
+        .store = iems_node_get_point_store(node),
+        .latest_value = *iems_node_get_latest_value_port(node),
+        .db = db,
+        .node = node,
+        .product_tags = kProductTags,
+        .product_tag_count = 1,
+        .app_base = APP_BASE,
+        .grants = grants,
+    };
+    app_host_ports_t ports;
+    iems_app_host_ports_init(&ports, &ctx);
+    /* init refreshes the snapshot from SQLite; the test seeds the cache directly. */
+    assert_int_equal(app_grant_cache_set(grants, grants_init, 4, NULL, 0, 1), 0);
+    assert_non_null(ports.command_submit);
+    assert_non_null(ports.stream_pull);
+    assert_non_null(ports.stream_ack);
+    assert_non_null(ports.secret_get);
+
+    char reason[128] = "";
+    uint32_t handle = 0;
+    uint8_t access = 0;
+    assert_int_equal(ports.resolve(ports.ctx, "U_A", &handle, &access, reason, sizeof(reason)), 0);
+    assert_int_equal(handle, 1001u);
+    app_host_sample_t sample = {.kind = APP_HOST_VALUE_FLOAT, .number = 42.5};
+    char out_req[64] = "";
+    assert_int_equal(ports.command_submit(ports.ctx, handle, &sample, "req-1", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
+                     0);
+    assert_string_equal(out_req, "req-1");
+    assert_int_equal(exec.calls, 1);
+    assert_int_equal(exec.bus_id, 0);
+    assert_int_equal(exec.slave_id, 7u);
+    assert_int_equal(exec.tag_id, 1001u);
+    assert_float_equal(exec.value, 42.5, 0.0);
+    assert_string_equal(exec.proto, "ModbusRTU");
+
+    /* Shadow, disabled writes, and fire interlock all reject before execution. */
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){
+                                   .ctx = &exec, .write_tag = fake_write, .shadow_mode = true}),
+                     0);
+    assert_int_equal(ports.command_submit(ports.ctx, handle, &sample, "req-shadow", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_policy");
+    assert_int_equal(exec.calls, 1);
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
+                     0);
+    assert_int_equal(iems_node_set_write_enable(node, false), 0);
+    assert_int_equal(ports.command_submit(ports.ctx, handle, &sample, "req-off", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
+                     -1);
+    assert_int_equal(exec.calls, 1);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
+    iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(node);
+    assert_non_null(fire);
+    fire->current_stage = FIRE_STAGE_2_ALARM;
+    assert_int_equal(ports.command_submit(ports.ctx, handle, &sample, "req-fire", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
+                     -1);
+    assert_int_equal(exec.calls, 1);
+    fire->current_stage = FIRE_STAGE_NORMAL;
+
+    app_host_stream_record_t records[4];
+    size_t count = 0;
+    assert_int_equal(ports.stream_pull(ports.ctx, 0, 4, records, 4, &count, reason,
+                                       sizeof(reason)),
+                     0);
+    assert_int_equal(count, 2);
+    assert_int_equal(records[0].cursor, 1000000ull);
+    assert_int_equal(records[0].handle, 1001u);
+    assert_float_equal(records[0].sample.number, 12.5, 0.0);
+    assert_int_equal(ports.stream_ack(ports.ctx, 1000000ull, reason, sizeof(reason)), 0);
+    assert_int_equal(ports.stream_pull(ports.ctx, 0, 4, records, 4, &count, reason,
+                                       sizeof(reason)),
+                     0);
+    assert_int_equal(count, 1);
+    assert_int_equal(records[0].cursor, 2000000ull);
+    sqlite3_stmt *stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(raw, "SELECT cursor FROM app_stream_ack WHERE app_id='demo';",
+                                        -1, &stmt, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    assert_int_equal(sqlite3_column_int64(stmt, 0), 1000000);
+    sqlite3_finalize(stmt);
+
+    char out[64] = "";
+    assert_int_equal(ports.secret_get(ports.ctx, "vendor.token", out, sizeof(out), reason,
+                                      sizeof(reason)),
+                     0);
+    assert_string_equal(out, "s3cr3t");
+
+    iems_node_destroy(node);
+    sqlite_svc_destroy(db);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+    free(grants);
+    unlink(db_path);
+    unlink(key_path);
+}
+
+int main(void) {
+    const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_iems_v2_ports_wired),
+    };
+    return cmocka_run_group_tests(tests, NULL, NULL);
+}

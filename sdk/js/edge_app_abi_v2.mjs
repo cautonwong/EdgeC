@@ -26,13 +26,13 @@ export const FN_ACTION_ACK = "action_ack";
 export const WASM_ACTION_ACK = null;
 
 export const ABI_FUNCTIONS = [
-  { name: "point_publish_batch", wit: "point-publish-batch", wasmSymbol: null, implemented: false },
-  { name: "health_report", wit: "health-report", wasmSymbol: null, implemented: false },
-  { name: "command_ack", wit: "command-ack", wasmSymbol: null, implemented: false },
-  { name: "command_submit", wit: "command-submit", wasmSymbol: null, implemented: false },
-  { name: "stream_pull", wit: "stream-pull", wasmSymbol: null, implemented: false },
-  { name: "stream_ack", wit: "stream-ack", wasmSymbol: null, implemented: false },
-  { name: "secret_get", wit: "secret-get", wasmSymbol: null, implemented: false },
+  { name: "point_publish_batch", wit: "point-publish-batch", wasmSymbol: null, implemented: true },
+  { name: "health_report", wit: "health-report", wasmSymbol: null, implemented: true },
+  { name: "command_ack", wit: "command-ack", wasmSymbol: null, implemented: true },
+  { name: "command_submit", wit: "command-submit", wasmSymbol: null, implemented: true },
+  { name: "stream_pull", wit: "stream-pull", wasmSymbol: null, implemented: true },
+  { name: "stream_ack", wit: "stream-ack", wasmSymbol: null, implemented: true },
+  { name: "secret_get", wit: "secret-get", wasmSymbol: null, implemented: true },
   { name: "alarm_raise", wit: "alarm-raise", wasmSymbol: null, implemented: false },
   { name: "alarm_clear", wit: "alarm-clear", wasmSymbol: null, implemented: false },
   { name: "point_history_query", wit: "point-history-query", wasmSymbol: null, implemented: false },

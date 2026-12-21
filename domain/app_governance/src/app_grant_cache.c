@@ -136,6 +136,23 @@ app_grant_cache_result_t app_grant_cache_check(const app_grant_cache_t *cache,
     return result;
 }
 
+int app_grant_cache_has_capability(const app_grant_cache_t *cache, const char *app_id,
+                                   const char *capability) {
+    if (!cache || !app_id || !capability) return 0;
+    unsigned idx = snapshot_acquire(cache);
+    const grant_snapshot_t *snap = &cache->snapshots[idx];
+    int found = 0;
+    for (size_t i = 0; i < snap->grant_count; i++) {
+        const app_grant_cache_grant_t *grant = &snap->grants[i];
+        if (strcmp(grant->app_id, app_id) == 0 && strcmp(grant->capability, capability) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    snapshot_release(cache, idx);
+    return found;
+}
+
 int app_grant_cache_point_slot(const app_grant_cache_t *cache, uint32_t slot, char *app_id,
                                size_t app_id_size, char *name, size_t name_size) {
     if (!cache) return 0;
