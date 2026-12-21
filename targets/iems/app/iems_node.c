@@ -606,20 +606,22 @@ int iems_node_dispatch_power(iems_node_t *node, double target_kw, double *out_ac
     }
 
     /* 5. 多 PCS 功率分摊调度：ramp 与分摊结果是结论，不能丢回原始需求。 */
+    const double requested_kw = permitted_kw;
     int rc = iems_pcs_dispatcher_dispatch(&node->pcs_dispatcher, permitted_kw, 1.0);
     permitted_kw = (rc == 0) ? node->pcs_dispatcher.last_total_dispatched_kw : 0.0;
 
-    /* 站点硬件额定夹（node max_pcs_power_kw），显式计数。 */
+    /* 站点硬件额定夹（node max_pcs_power_kw），显式计数。调度器已在有效容量
+     * 处钳位，因此用进入调度前的请求值判断额定超限，否则容量夹会吞掉额定计数。 */
     double rating_kw = node->cfg.max_pcs_power_kw;
-    if (permitted_kw > rating_kw) {
+    if (requested_kw > rating_kw || permitted_kw > rating_kw) {
         LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: %.1f kW exceeds PCS rating %.1f kW; clamped",
-                 permitted_kw, rating_kw);
-        permitted_kw = rating_kw;
+                 permitted_kw > requested_kw ? permitted_kw : requested_kw, rating_kw);
+        if (permitted_kw > rating_kw) permitted_kw = rating_kw;
         node->pcs_ctrl.hardware_clamp_count++;
-    } else if (permitted_kw < -rating_kw) {
+    } else if (requested_kw < -rating_kw || permitted_kw < -rating_kw) {
         LOG_WARN(LOG_CAT_CORE, "IEMS Dispatch: %.1f kW exceeds PCS rating %.1f kW; clamped",
-                 permitted_kw, rating_kw);
-        permitted_kw = -rating_kw;
+                 permitted_kw < requested_kw ? permitted_kw : requested_kw, rating_kw);
+        if (permitted_kw < -rating_kw) permitted_kw = -rating_kw;
         node->pcs_ctrl.hardware_clamp_count++;
     }
 

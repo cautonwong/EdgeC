@@ -245,6 +245,7 @@ int iems_control_loop_apply(iems_control_loop_ctx_t *ctx, iems_bess_t *bess,
         LOG_WARN(LOG_CAT_CORE,
                  "[IEMS-CTRL] BESS partial: requested=%.3f allocated=%.3f shortfall=%.3f",
                  result.requested_kw, result.allocated_kw, result.shortfall_kw);
+        if (fabs(out->pcs_p_kw) > 0.0 && result.allocated_kw == 0.0) return -1;
     }
     /* Station-level PF reactive target. It goes through the same 8005 sink but
      * as a Q-only command: the P allocation above has already driven the
