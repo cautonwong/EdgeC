@@ -7,6 +7,7 @@ add_library(edge_mgmt STATIC
     src/auth/console_rbac.c
     src/audit/console_audit.c
     src/edge_app_mgr.c
+    src/edge_app_mgr_lifecycle.c
     src/app_upgrade_grants.c
     src/app_manifest.c
     src/app_settings.c

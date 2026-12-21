@@ -20,6 +20,7 @@ set(INFRA_PRIVATE_LIBS libuv::uv_a zlog::zlog)
 if(CONFIG_EDGE_INFRA_SQLITE)
     list(APPEND INFRA_SOURCES
         ../storage/edge_infra_storage/sqlite_service.c
+        ../storage/edge_infra_storage/sqlite_service_maint.c
         ../storage/edge_infra_storage/sqlite_storage_driver.c
         src/edge_time_trust.c
     )

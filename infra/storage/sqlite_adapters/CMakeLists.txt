@@ -18,6 +18,7 @@ add_library(edge_sqlite_adapters STATIC
     src/alarm_history_sqlite.c
     src/alarm_history_migration.c
     src/snapshot_csv_adapter.c
+    src/snapshot_csv_maintenance.c
     src/app_grant_cache_sqlite.c
     src/app_quota_sqlite.c
     src/app_tx_sqlite.c
