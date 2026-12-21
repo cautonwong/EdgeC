@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "edgeos/app_settings.h"
@@ -52,9 +53,10 @@ static int known_language(const char *value) {
     return 0;
 }
 
-static int known_profile(const char *value) {
-    return strcmp(value, "wasm") == 0 || strcmp(value, "sidecar") == 0 ||
-           strcmp(value, "shared") == 0;
+static int known_profile(const char *value, int abi) {
+    if (abi == 2) return strcmp(value, "wasm") == 0 || strcmp(value, "native") == 0;
+    return strcmp(value, "wasm") == 0 || strcmp(value, "native") == 0 ||
+           strcmp(value, "sidecar") == 0 || strcmp(value, "shared") == 0;
 }
 
 static int known_arch(const char *value) {
@@ -188,12 +190,38 @@ static int validate_capability_reason(cJSON *capability, const char *name, char 
     return 0;
 }
 
-static int validate_capabilities(cJSON *caps, const char *app_id, app_capabilities_t *out,
+static int validate_v2_capability(cJSON *caps, const char *name, int abi, int *out,
+                                  char *reason, size_t size) {
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(caps, name);
+    if (!item) return 0;
+    if (abi != 2) {
+        snprintf(reason, size, "capabilities.%s requires abi 2", name);
+        return -1;
+    }
+    if (cJSON_IsBool(item)) {
+        if (out && cJSON_IsTrue(item)) *out = 1;
+        return 0;
+    }
+    if (!cJSON_IsObject(item)) {
+        snprintf(reason, size, "capabilities.%s must be boolean or object", name);
+        return -1;
+    }
+    const char *keys[] = {"reason"};
+    if (reject_unknown(item, keys, 1, reason, size) != 0) return -1;
+    if (validate_capability_reason(item, name, NULL, reason, size) != 0) return -1;
+    if (out) *out = 1;
+    return 0;
+}
+
+static int validate_capabilities(cJSON *caps, const char *app_id, int abi, app_capabilities_t *out,
                                  char *reason, size_t size) {
     if (!caps) return 0;
     if (!cJSON_IsObject(caps)) return fail(reason, size, "capabilities must be an object");
-    const char *known[] = {"tags", "points", "kv", "log"};
-    if (reject_unknown(caps, known, 4, reason, size) != 0) return -1;
+    const char *known[] = {"tags", "points", "kv", "log", "device_io", "command.handle",
+                           "command.submit", "stream.read", "egress", "secrets.read",
+                           "alarms.emit", "history.read", "schedule.cron", "ui.pages",
+                           "mcp.tools", "actions"};
+    if (reject_unknown(caps, known, 16, reason, size) != 0) return -1;
 
     cJSON *tags = cJSON_GetObjectItemCaseSensitive(caps, "tags");
     if (tags) {
@@ -248,6 +276,27 @@ static int validate_capabilities(cJSON *caps, const char *app_id, app_capabiliti
     if (log) {
         if (!cJSON_IsBool(log)) return fail(reason, size, "capabilities.log must be boolean");
         if (out) out->log = cJSON_IsTrue(log) ? 1 : 0;
+    }
+    const struct {
+        const char *name;
+        size_t offset;
+    } v2_caps[] = {
+        {"device_io", offsetof(app_capabilities_t, device_io)},
+        {"command.handle", offsetof(app_capabilities_t, command_handle)},
+        {"command.submit", offsetof(app_capabilities_t, command_submit)},
+        {"stream.read", offsetof(app_capabilities_t, stream_read)},
+        {"egress", offsetof(app_capabilities_t, egress)},
+        {"secrets.read", offsetof(app_capabilities_t, secrets_read)},
+        {"alarms.emit", offsetof(app_capabilities_t, alarms_emit)},
+        {"history.read", offsetof(app_capabilities_t, history_read)},
+        {"schedule.cron", offsetof(app_capabilities_t, schedule_cron)},
+        {"ui.pages", offsetof(app_capabilities_t, ui_pages)},
+        {"mcp.tools", offsetof(app_capabilities_t, mcp_tools)},
+        {"actions", offsetof(app_capabilities_t, actions)},
+    };
+    for (size_t i = 0; i < sizeof(v2_caps) / sizeof(v2_caps[0]); i++) {
+        int *slot = out ? (int *)((char *)out + v2_caps[i].offset) : NULL;
+        if (validate_v2_capability(caps, v2_caps[i].name, abi, slot, reason, size) != 0) return -1;
     }
     return 0;
 }
@@ -596,11 +645,13 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
     if (out) spec_defaults(out);
 
     cJSON *abi = cJSON_GetObjectItemCaseSensitive(root, "abi");
+    int abi_number = 0;
     if (rc == 0) {
-        if (!cJSON_IsNumber(abi) || abi->valuedouble != 1.0) {
-            rc = fail(reason, reason_size, "abi must be 1");
-        } else if (out) {
-            out->abi = 1;
+        if (!cJSON_IsNumber(abi) || (abi->valuedouble != 1.0 && abi->valuedouble != 2.0)) {
+            rc = fail(reason, reason_size, "abi must be 1 or 2");
+        } else {
+            abi_number = (int)abi->valuedouble;
+            if (out) out->abi = abi_number;
         }
     }
     cJSON *id = cJSON_GetObjectItemCaseSensitive(root, "id");
@@ -633,7 +684,7 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
                           reason, reason_size);
     }
     cJSON *profile = cJSON_GetObjectItemCaseSensitive(root, "execution_profile");
-    if (rc == 0 && (!cJSON_IsString(profile) || !known_profile(profile->valuestring))) {
+    if (rc == 0 && (!cJSON_IsString(profile) || !known_profile(profile->valuestring, abi_number))) {
         rc = fail(reason, reason_size, "execution_profile is invalid");
     } else if (rc == 0 && out) {
         rc = store_string(out->execution_profile, APP_SPEC_PROFILE_SIZE, profile->valuestring,
@@ -661,8 +712,8 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
     }
     if (rc == 0) {
         rc = validate_capabilities(cJSON_GetObjectItemCaseSensitive(root, "capabilities"),
-                                   id ? id->valuestring : "", out ? &out->capabilities : NULL,
-                                   reason, reason_size);
+                                   id ? id->valuestring : "", abi_number,
+                                   out ? &out->capabilities : NULL, reason, reason_size);
     }
     if (rc == 0) {
         rc = validate_requires(cJSON_GetObjectItemCaseSensitive(root, "requires"),

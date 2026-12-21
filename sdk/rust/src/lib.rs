@@ -1,0 +1,84 @@
+//! Thin std-only client for the EdgeC edgeos:app@2.0.0 wire protocol.
+pub mod abi_v2;
+pub mod json;
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+
+use json::{parse, write, Json};
+
+pub struct Client {
+    stream: UnixStream,
+    next_id: u64,
+}
+
+impl Client {
+    pub fn new(stream: UnixStream) -> Client {
+        Client { stream, next_id: 1 }
+    }
+
+    pub fn into_inner(self) -> UnixStream {
+        self.stream
+    }
+
+    fn write_frame(&mut self, payload: &str) -> Result<(), String> {
+        let bytes = payload.as_bytes();
+        let len = u32::try_from(bytes.len()).map_err(|_| "frame too large".to_string())?;
+        self.stream
+            .write_all(&len.to_be_bytes())
+            .and_then(|_| self.stream.write_all(bytes))
+            .map_err(|_| "transport".to_string())
+    }
+
+    fn read_frame(&mut self) -> Result<String, String> {
+        let mut header = [0u8; 4];
+        self.stream
+            .read_exact(&mut header)
+            .map_err(|_| "transport".to_string())?;
+        let len = u32::from_be_bytes(header) as usize;
+        if len > (1 << 20) {
+            return Err("protocol".to_string());
+        }
+        let mut payload = vec![0u8; len];
+        self.stream
+            .read_exact(&mut payload)
+            .map_err(|_| "transport".to_string())?;
+        String::from_utf8(payload).map_err(|_| "protocol".to_string())
+    }
+
+    /// Call a host function (v1 or v2); returns the decoded result or the host
+    /// error code ("denied_scope", "protocol", "transport", ...).
+    pub fn call(&mut self, fn_name: &str, args: &Json) -> Result<Json, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let request = Json::obj(vec![
+            ("id", Json::Num(id as f64)),
+            ("fn", Json::Str(fn_name.to_string())),
+            ("args", args.clone()),
+        ]);
+        self.write_frame(&write(&request))?;
+        loop {
+            let payload = self.read_frame()?;
+            let response = parse(&payload).map_err(|_| "protocol".to_string())?;
+            if response.get("fn").and_then(Json::as_str) == Some("app_on_event") {
+                continue;
+            }
+            if response.get("id") != Some(&Json::Num(id as f64)) {
+                return Err("protocol".to_string());
+            }
+            match response.get("ok").and_then(Json::as_bool) {
+                Some(true) => {
+                    return Ok(response.get("result").cloned().unwrap_or(Json::Obj(Default::default())))
+                }
+                Some(false) => {
+                    return Err(response
+                        .get("code")
+                        .and_then(Json::as_str)
+                        .unwrap_or("protocol")
+                        .to_string())
+                }
+                None => return Err("protocol".to_string()),
+            }
+        }
+    }
+}

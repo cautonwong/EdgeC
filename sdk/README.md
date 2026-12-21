@@ -98,12 +98,25 @@ Language mappings: Python maps `int` to integer and `float` to float; Go maps
 integral numbers encode as integer and everything else as float. Use a
 non-integral float when the wire must say `float`.
 
+## v2 additive contract
+`sdk/wit/app.v2.wit` (`edgeos:app@2.0.0`) is an additive superset over the frozen
+`app.v1.wit`; `sdk/abi/functions.v2.json` lists the eleven `host-v2` functions
+(`point_publish_batch`, `health_report`, `command_ack`, `command_submit`,
+`stream_pull`, `stream_ack`, `secret_get`, `alarm_raise`, `alarm_clear`,
+`point_history_query`, `action_ack`). `tools/gen_sdk.py` validates the v2 WIT
+and generates v2 tables for C, Python, Go, JS, C++ and Rust alongside the frozen
+v1 tables (`--check` fails on drift). SDKs expose a generic `call(fn, args)` /
+`Call` / `call()` path for v2 functions plus typed v2 wrappers; C++ is the thin
+header-only `sdk/cpp/edge_app_sdk.hpp` and Rust is the zero-dependency std crate
+in `sdk/rust/`.
+
 ## Layout
 
-- `sdk/wit/app.v1.wit` is the frozen contract.
-- `sdk/c/`, `sdk/python/`, `sdk/go/`, `sdk/js/` are the four SDKs.
-- `sdk/conformance/vectors.json` is the shared scenario set: input event, steps,
+- `sdk/wit/app.v1.wit` is the frozen contract; `sdk/wit/app.v2.wit` is the additive v2 contract.
+- `sdk/c/`, `sdk/cpp/`, `sdk/python/`, `sdk/go/`, `sdk/js/`, `sdk/rust/` are the six SDKs.
+- `sdk/conformance/vectors.json` is the frozen v1 scenario set: input event, steps,
   expected results or error codes, and expected log lines.
+- `sdk/conformance/vectors_v2.json` is the shared v2 wire scenario set replayed by all six SDKs.
 
 ## Conformance
 
@@ -117,6 +130,11 @@ python3 sdk/python/test_conformance.py
 (cd sdk/go && go test -count=1 ./...)
 node sdk/js/test_conformance.mjs
 python3 ci/scripts/check_sdk_wit.py
+python3 sdk/python/test_conformance_v2.py
+(cd sdk/go && go test -race -count=1 ./...)
+node sdk/js/test_conformance_v2.mjs
+g++ -std=c++17 -pthread -I sdk/cpp -I .local/linux-x86_64/include sdk/cpp/test_conformance_v2.cpp .local/linux-x86_64/lib/libcjson.a -o /tmp/test_sdk_conf_cpp && /tmp/test_sdk_conf_cpp
+(cd sdk/rust && cargo test --offline)
 ```
 
 Runners look for `sdk/conformance/vectors.json` under `""`, `"../"`, and

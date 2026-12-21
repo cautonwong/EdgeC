@@ -8,6 +8,19 @@ import {
   FN_POINT_RESOLVE,
   FN_POINT_SUBSCRIBE,
 } from "./edge_app_abi.mjs";
+import {
+  FN_ACTION_ACK,
+  FN_ALARM_CLEAR,
+  FN_ALARM_RAISE,
+  FN_COMMAND_ACK,
+  FN_COMMAND_SUBMIT,
+  FN_HEALTH_REPORT,
+  FN_POINT_HISTORY_QUERY,
+  FN_POINT_PUBLISH_BATCH,
+  FN_SECRET_GET,
+  FN_STREAM_ACK,
+  FN_STREAM_PULL,
+} from "./edge_app_abi_v2.mjs";
 
 export const ABI_VERSION = "1.0.0";
 
@@ -193,5 +206,73 @@ export class AppSdk {
 
   async now() {
     return (await this._call(FN_NOW, {})).now_ms;
+  }
+
+  async call(fn, args) {
+    return await this._call(fn, args);
+  }
+
+  // edgeos:app@2.0.0 host-v2 methods (additive over frozen v1).
+  async pointPublishBatch(items) {
+    return (await this._call(FN_POINT_PUBLISH_BATCH, { items })).count;
+  }
+
+  async healthReport(status, errorCount, detail = null) {
+    await this._call(FN_HEALTH_REPORT, {
+      status,
+      error_count: errorCount,
+      detail,
+    });
+  }
+
+  async commandAck(ack) {
+    await this._call(FN_COMMAND_ACK, { ack });
+  }
+
+  async commandSubmit(handle, value, reqId) {
+    const result = await this._call(FN_COMMAND_SUBMIT, {
+      handle,
+      value: encodeValue(value),
+      req_id: reqId,
+    });
+    return result.req_id;
+  }
+
+  async streamPull(afterCursor, limit) {
+    const result = await this._call(FN_STREAM_PULL, {
+      after_cursor: afterCursor,
+      limit,
+    });
+    return result.records ?? [];
+  }
+
+  async streamAck(cursor) {
+    await this._call(FN_STREAM_ACK, { cursor });
+  }
+
+  async secretGet(key) {
+    return (await this._call(FN_SECRET_GET, { key })).value;
+  }
+
+  async alarmRaise(code, severity, detail) {
+    await this._call(FN_ALARM_RAISE, { code, severity, detail });
+  }
+
+  async alarmClear(code) {
+    await this._call(FN_ALARM_CLEAR, { code });
+  }
+
+  async pointHistoryQuery(handle, startMs, endMs, maxRows) {
+    const result = await this._call(FN_POINT_HISTORY_QUERY, {
+      handle,
+      start_ms: startMs,
+      end_ms: endMs,
+      max_rows: maxRows,
+    });
+    return result.rows ?? [];
+  }
+
+  async actionAck(ack) {
+    await this._call(FN_ACTION_ACK, { ack });
   }
 }

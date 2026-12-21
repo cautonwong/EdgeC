@@ -54,6 +54,19 @@ typedef struct {
     size_t publish_count;
     int kv;
     int log;
+    /* v2 capabilities (ABI 2); declared in app.yaml and granted by registry. */
+    int device_io;
+    int command_handle;
+    int command_submit;
+    int stream_read;
+    int egress;
+    int secrets_read;
+    int alarms_emit;
+    int history_read;
+    int schedule_cron;
+    int ui_pages;
+    int mcp_tools;
+    int actions;
     char tags_reason[APP_SPEC_REASON_SIZE];
     char points_reason[APP_SPEC_REASON_SIZE];
     char kv_reason[APP_SPEC_REASON_SIZE];
