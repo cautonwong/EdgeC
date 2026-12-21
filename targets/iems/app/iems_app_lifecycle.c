@@ -211,6 +211,10 @@ int iems_app_start(iems_app_t *app) {
         return -1;
     }
 
+    /* Assembly migrations run after uv_loop_init() set loop->time; refresh the
+     * cached clock before arming timers so their deadlines start from now. */
+    uv_update_time(app->loop);
+
     uv_timer_init(app->loop, &app->timer_observe);
     app->timer_observe.data = app;
     app->observe_timer_initialized = true;

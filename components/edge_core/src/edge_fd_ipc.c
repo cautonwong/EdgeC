@@ -11,18 +11,23 @@
 
 #include "edge_log.h"
 
+typedef union {
+    char buf[CMSG_SPACE(sizeof(int))];
+    struct cmsghdr align;
+} edge_fd_control_t;
+
 int edge_fd_send(int sock_fd, int fd_to_send) {
     if (sock_fd < 0 || fd_to_send < 0) return -1;
     struct msghdr msg = {0};
-    char buf[CMSG_SPACE(sizeof(int))];
-    memset(buf, 0, sizeof(buf));
+    edge_fd_control_t ctrl;
+    memset(&ctrl, 0, sizeof(ctrl));
 
     struct iovec io = {.iov_base = (void *)"FD", .iov_len = 2};
 
     msg.msg_iov = &io;
     msg.msg_iovlen = 1;
-    msg.msg_control = buf;
-    msg.msg_controllen = sizeof(buf);
+    msg.msg_control = ctrl.buf;
+    msg.msg_controllen = sizeof(ctrl.buf);
 
     struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
     cmsg->cmsg_level = SOL_SOCKET;
@@ -43,16 +48,21 @@ int edge_fd_recv(int sock_fd) {
     if (sock_fd < 0) return -1;
     struct msghdr msg = {0};
     char data[8];
-    char control[CMSG_SPACE(sizeof(int))];
+    edge_fd_control_t ctrl;
+    memset(&ctrl, 0, sizeof(ctrl));
     struct iovec io = {.iov_base = data, .iov_len = sizeof(data)};
 
     msg.msg_iov = &io;
     msg.msg_iovlen = 1;
-    msg.msg_control = control;
-    msg.msg_controllen = sizeof(control);
+    msg.msg_control = ctrl.buf;
+    msg.msg_controllen = sizeof(ctrl.buf);
 
     if (recvmsg(sock_fd, &msg, MSG_CMSG_CLOEXEC) < 0) {
         LOG_ERROR(LOG_CAT_BUS, "edge_fd_recv failed: %s", strerror(errno));
+        return -1;
+    }
+    if (msg.msg_flags & MSG_CTRUNC) {
+        LOG_ERROR(LOG_CAT_BUS, "edge_fd_recv control data truncated");
         return -1;
     }
 

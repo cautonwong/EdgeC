@@ -316,8 +316,20 @@ static void on_stop_handle_close(uv_handle_t *handle) {
     free(handle);
 }
 
-static void stop_loop_cb(uv_timer_t *timer) {
-    uv_stop(timer->loop);
+typedef struct {
+    iems_app_t *app;
+    uint32_t min_ticks;
+    bool require_emergency_stop;
+    uint64_t deadline_ms;
+} fire_tick_stop_watch_t;
+
+static void stop_loop_on_fire_tick(uv_timer_t *timer) {
+    fire_tick_stop_watch_t *watch = (fire_tick_stop_watch_t *)timer->data;
+    iems_fire_safety_interlock_t *fire =
+        iems_node_get_fire_safety(iems_app_get_node(watch->app));
+    bool done = fire && fire->tick_count >= watch->min_ticks &&
+                (!watch->require_emergency_stop || fire->is_pcs_emergency_stop);
+    if (done || uv_now(timer->loop) >= watch->deadline_ms) uv_stop(timer->loop);
 }
 
 /* No EMS/PCS config means observe_host is NULL; the fire tick must still run. */
@@ -378,10 +390,18 @@ static void test_fire_tick_runs_without_observe_host(void **state) {
     assert_true(iems_app_connect_buses(app, &configured) >= 0);
     assert_int_equal(iems_app_start(app), 0);
 
+    uv_update_time(&loop);
+    fire_tick_stop_watch_t watch = {
+        .app = app,
+        .min_ticks = 20u,
+        .require_emergency_stop = true,
+        .deadline_ms = uv_now(&loop) + 5000u,
+    };
     uv_timer_t *stop = malloc(sizeof(*stop));
     assert_non_null(stop);
     assert_int_equal(uv_timer_init(&loop, stop), 0);
-    assert_int_equal(uv_timer_start(stop, stop_loop_cb, 5000, 0), 0);
+    stop->data = &watch;
+    assert_int_equal(uv_timer_start(stop, stop_loop_on_fire_tick, 25, 25), 0);
     uv_run(&loop, UV_RUN_DEFAULT);
     uv_close((uv_handle_t *)stop, on_stop_handle_close);
     uv_run(&loop, UV_RUN_NOWAIT);
@@ -420,10 +440,6 @@ static void seed_wired_fire_tags(iems_app_t *app, uint32_t active_index) {
 static void on_fire_danger(uv_timer_t *timer) {
     iems_app_t *app = (iems_app_t *)timer->data;
     seed_wired_fire_tags(app, 0u);
-}
-
-static void stop_loop_timer(uv_timer_t *timer) {
-    uv_stop(timer->loop);
 }
 
 /* Item 2 regression: system_cfg.json fire_input_tags drive the live tick;
@@ -488,6 +504,13 @@ static void test_fire_tick_reads_site_config_tags(void **state) {
     assert_int_equal(iems_app_start(app), 0);
     seed_wired_fire_tags(app, UINT32_MAX);
 
+    uv_update_time(&loop);
+    fire_tick_stop_watch_t watch = {
+        .app = app,
+        .min_ticks = 5u,
+        .require_emergency_stop = true,
+        .deadline_ms = uv_now(&loop) + 3000u,
+    };
     uv_timer_t *danger = malloc(sizeof(*danger));
     uv_timer_t *stop = malloc(sizeof(*stop));
     assert_non_null(danger);
@@ -496,7 +519,8 @@ static void test_fire_tick_reads_site_config_tags(void **state) {
     danger->data = app;
     assert_int_equal(uv_timer_start(danger, on_fire_danger, 300, 0), 0);
     assert_int_equal(uv_timer_init(&loop, stop), 0);
-    assert_int_equal(uv_timer_start(stop, stop_loop_timer, 900, 0), 0);
+    stop->data = &watch;
+    assert_int_equal(uv_timer_start(stop, stop_loop_on_fire_tick, 25, 25), 0);
     uv_run(&loop, UV_RUN_DEFAULT);
     uv_close((uv_handle_t *)danger, on_stop_handle_close);
     uv_close((uv_handle_t *)stop, on_stop_handle_close);
