@@ -1603,6 +1603,14 @@ TEST_MATRIX = [
         "bad_target": os.path.join(FIXTURES_DIR, "bad_sdk_wit"),
         "arg_flag": "--root",
         "expect_bad": "not the WIT-derived bytes"
+    },
+    {
+        "guard_name": "check_hot_path_regressions.py",
+        "script": os.path.join(SCRIPTS_DIR, "check_hot_path_regressions.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_hot_path_regressions"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_hot_path_regressions"),
+        "arg_flag": "--root",
+        "expect_bad": "HOT_PATH_REGRESSION"
     }
 ]
 
@@ -1918,6 +1926,7 @@ LIVE_CHECK_SCRIPTS = [
     "check_sbom.py",
     "check_test_io_eintr.py",
     "check_iems_soc_policy.py",
+    "check_hot_path_regressions.py",
 ]
 
 LIVE_CHECK_EXEMPTIONS = {
@@ -3174,6 +3183,17 @@ def main():
               f"rejected its own negative cases:\n{out}{err}")
         return 1
     print("  ✅ [LIVE_SELFTEST_PASS] check_head_tree_completeness.py --selftest")
+
+    rc, out, err = run_cmd([
+        sys.executable,
+        os.path.join(SCRIPTS_DIR, "check_hot_path_regressions.py"),
+        "--selftest",
+    ])
+    if rc != 0:
+        print(f"❌ [LIVE_SELFTEST_FAIL] check_hot_path_regressions.py rejected its own cases:\n"
+              f"{out}{err}")
+        return 1
+    print("  ✅ [LIVE_SELFTEST_PASS] check_hot_path_regressions.py --selftest")
 
     for selftest_script in ("check_binary_hardening.py", "check_systemd_units.py"):
         rc, out, err = run_cmd([

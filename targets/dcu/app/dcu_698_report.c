@@ -8,10 +8,12 @@
  */
 #include "dcu_698_report.h"
 #include <sqlite3.h>
+#include <stdbool.h>
 #include <string.h>
 #include <time.h>
 #include "dcu_698_var.h"
 #include "dlt698_codec.h"
+#include "edge_log.h"
 #include "uv.h"
 /* 一次上报最多带几个对象：与 GET-Response-NormalList 的上限一致。 */
 #define DCU_698_REPORT_BATCH DLT698_GET_LIST_MAX
@@ -81,6 +83,12 @@ int dcu_698_report_bind(sqlite3 *db) {
 void dcu_698_report_unbind(void) {
     _lock();
     s_db = NULL;
+    _unlock();
+}
+
+void dcu_698_report_unbind_db(sqlite3 *db) {
+    _lock();
+    if (s_db == db) s_db = NULL;
     _unlock();
 }
 
@@ -200,6 +208,9 @@ void dcu_698_report_reset(void) {
 
 static int _encode_batch(const dcu_report_item_t *items, size_t n, uint8_t piid, uint8_t *body,
                          size_t cap, size_t *len) {
+    if (!len) return -1;
+    *len = 0;
+    if (!items || n == 0) return 0;
     if (items[0].kind == REPORT_KIND_RECORD) {
         dlt698_report_record_t recs[DCU_698_REPORT_BATCH];
         for (size_t i = 0; i < n; i++) {
@@ -218,6 +229,9 @@ static int _encode_batch(const dcu_report_item_t *items, size_t n, uint8_t piid,
             data = axdr[ok];
             if (_encode_scalar(items[i].type, items[i].raw, axdr[ok], sizeof(axdr[ok]), &dlen) !=
                 0) {
+                LOG_WARN(LOG_CAT_CORE,
+                         "698 report: dropping invalid scalar oad=0x%08X type=0x%02X in batch",
+                         items[i].oad, items[i].type);
                 continue;
             }
         }
@@ -229,52 +243,7 @@ static int _encode_batch(const dcu_report_item_t *items, size_t n, uint8_t piid,
     return dlt698_encode_report_notification(body, cap, DLT698_REPORT_LIST, piid, results, ok, len);
 }
 
-static int _next_db(uint8_t *body, size_t cap, size_t *len) {
-    if (!s_db) return -1;
-    sqlite3_stmt *head = NULL;
-    if (sqlite3_prepare_v2(s_db, "SELECT kind FROM dcu_698_report_queue ORDER BY seq LIMIT 1;", -1,
-                           &head, NULL) != SQLITE_OK) {
-        return -1;
-    }
-    int kind = -1;
-    if (sqlite3_step(head) == SQLITE_ROW) kind = sqlite3_column_int(head, 0);
-    sqlite3_finalize(head);
-    if (kind < 0) return 0;
-    sqlite3_stmt *sel = NULL;
-    if (sqlite3_prepare_v2(s_db,
-                           "SELECT seq, oad, type, raw, payload FROM dcu_698_report_queue "
-                           "WHERE kind = ? ORDER BY seq LIMIT ?;",
-                           -1, &sel, NULL) != SQLITE_OK) {
-        return -1;
-    }
-    sqlite3_bind_int(sel, 1, kind);
-    sqlite3_bind_int(sel, 2, DCU_698_REPORT_BATCH);
-    dcu_report_item_t items[DCU_698_REPORT_BATCH];
-    sqlite3_int64 seqs[DCU_698_REPORT_BATCH];
-    size_t n = 0;
-    int rc = 0;
-    while (n < DCU_698_REPORT_BATCH && sqlite3_step(sel) == SQLITE_ROW) {
-        memset(&items[n], 0, sizeof(items[n]));
-        seqs[n] = sqlite3_column_int64(sel, 0);
-        items[n].kind = (uint8_t)kind;
-        items[n].oad = (uint32_t)sqlite3_column_int64(sel, 1);
-        items[n].type = (uint8_t)sqlite3_column_int(sel, 2);
-        items[n].raw = sqlite3_column_int64(sel, 3);
-        const void *blob = sqlite3_column_blob(sel, 4);
-        int blen = sqlite3_column_bytes(sel, 4);
-        if (blob && blen > 0 && (size_t)blen <= DCU_698_REPORT_PAYLOAD_MAX) {
-            memcpy(items[n].payload, blob, (size_t)blen);
-            items[n].len = (size_t)blen;
-        }
-        n++;
-    }
-    sqlite3_finalize(sel);
-    if (n == 0) return 0;
-    uint8_t piid = ++s_piid;
-    rc = _encode_batch(items, n, piid, body, cap, len);
-    if (rc != 0) return rc;
-    if (*len == 0) return 0;
-    /* 编码成功后出队；未确认的报文由驱动 best-effort 重发策略处理（ADR-0017）。 */
+static int _delete_seqs(const sqlite3_int64 *seqs, size_t n) {
     sqlite3_stmt *del = NULL;
     if (sqlite3_prepare_v2(s_db, "DELETE FROM dcu_698_report_queue WHERE seq = ?;", -1, &del,
                            NULL) != SQLITE_OK) {
@@ -292,6 +261,72 @@ static int _next_db(uint8_t *body, size_t cap, size_t *len) {
     return 0;
 }
 
+static int _next_db(uint8_t *body, size_t cap, size_t *len) {
+    if (!s_db) return -1;
+    uint8_t piid = 0;
+    bool piid_taken = false;
+    for (;;) {
+        sqlite3_stmt *head = NULL;
+        if (sqlite3_prepare_v2(s_db, "SELECT kind FROM dcu_698_report_queue ORDER BY seq LIMIT 1;",
+                               -1, &head, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        int kind = -1;
+        if (sqlite3_step(head) == SQLITE_ROW) kind = sqlite3_column_int(head, 0);
+        sqlite3_finalize(head);
+        if (kind < 0) return 0;
+        sqlite3_stmt *sel = NULL;
+        if (sqlite3_prepare_v2(s_db,
+                               "SELECT seq, oad, type, raw, payload FROM dcu_698_report_queue "
+                               "WHERE kind = ? ORDER BY seq LIMIT ?;",
+                               -1, &sel, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_int(sel, 1, kind);
+        sqlite3_bind_int(sel, 2, DCU_698_REPORT_BATCH);
+        dcu_report_item_t items[DCU_698_REPORT_BATCH];
+        sqlite3_int64 seqs[DCU_698_REPORT_BATCH];
+        size_t n = 0;
+        while (n < DCU_698_REPORT_BATCH && sqlite3_step(sel) == SQLITE_ROW) {
+            memset(&items[n], 0, sizeof(items[n]));
+            seqs[n] = sqlite3_column_int64(sel, 0);
+            items[n].kind = (uint8_t)kind;
+            items[n].oad = (uint32_t)sqlite3_column_int64(sel, 1);
+            items[n].type = (uint8_t)sqlite3_column_int(sel, 2);
+            items[n].raw = sqlite3_column_int64(sel, 3);
+            const void *blob = sqlite3_column_blob(sel, 4);
+            int blen = sqlite3_column_bytes(sel, 4);
+            if (blob && blen > 0 && (size_t)blen <= DCU_698_REPORT_PAYLOAD_MAX) {
+                memcpy(items[n].payload, blob, (size_t)blen);
+                items[n].len = (size_t)blen;
+            }
+            n++;
+        }
+        sqlite3_finalize(sel);
+        if (n == 0) return 0;
+        if (!piid_taken) {
+            piid = ++s_piid;
+            piid_taken = true;
+        }
+
+        /* 整批编码失败或全为非法标量时退化为单条；队头坏条目记日志并出队，
+         * 不能让它永久卡住后面的条目。 */
+        int rc = _encode_batch(items, n, piid, body, cap, len);
+        if (rc == 0 && *len > 0) {
+            return _delete_seqs(seqs, n);
+        }
+        rc = _encode_batch(items, 1, piid, body, cap, len);
+        if (rc == 0 && *len > 0) {
+            return _delete_seqs(seqs, 1);
+        }
+        LOG_WARN(LOG_CAT_CORE,
+                 "698 report: dropping unencodable DB entry seq=%lld kind=%d oad=0x%08X rc=%d",
+                 (long long)seqs[0], kind, items[0].oad, rc);
+        if (_delete_seqs(seqs, 1) != 0) return -1;
+        *len = 0;
+    }
+}
+
 int dcu_698_report_next(void *ctx, uint8_t *body, size_t cap, size_t *len) {
     (void)ctx;
     if (!body || !len) return -1;
@@ -302,22 +337,46 @@ int dcu_698_report_next(void *ctx, uint8_t *body, size_t cap, size_t *len) {
         _unlock();
         return rc;
     }
-    dcu_report_item_t items[DCU_698_REPORT_BATCH];
-    size_t n = 0;
+    const size_t ring_cap = sizeof(s_ring) / sizeof(s_ring[0]);
+    uint8_t piid = 0;
+    bool piid_taken = false;
     if (s_tail != s_head) {
+        dcu_report_item_t items[DCU_698_REPORT_BATCH];
+        size_t n = 0;
+        size_t idx = s_tail;
         uint8_t kind = s_ring[s_tail].kind;
-        while (n < DCU_698_REPORT_BATCH && s_tail != s_head && s_ring[s_tail].kind == kind) {
-            items[n++] = s_ring[s_tail];
-            s_tail = (s_tail + 1) % (sizeof(s_ring) / sizeof(s_ring[0]));
+        while (n < DCU_698_REPORT_BATCH && idx != s_head && s_ring[idx].kind == kind) {
+            items[n++] = s_ring[idx];
+            idx = (idx + 1) % ring_cap;
+        }
+        piid = ++s_piid;
+        piid_taken = true;
+        int rc = _encode_batch(items, n, piid, body, cap, len);
+        if (rc == 0 && *len > 0) {
+            s_tail = idx;
+            _unlock();
+            return 0;
         }
     }
-    if (n == 0) {
-        _unlock();
-        return 0;
+    while (s_tail != s_head) {
+        dcu_report_item_t item = s_ring[s_tail];
+        if (!piid_taken) {
+            piid = ++s_piid;
+            piid_taken = true;
+        }
+        int rc = _encode_batch(&item, 1, piid, body, cap, len);
+        if (rc == 0 && *len > 0) {
+            s_tail = (s_tail + 1) % ring_cap;
+            _unlock();
+            return 0;
+        }
+        LOG_WARN(LOG_CAT_CORE,
+                 "698 report: dropping unencodable memory entry kind=%u oad=0x%08X rc=%d",
+                 item.kind, item.oad, rc);
+        s_tail = (s_tail + 1) % ring_cap;
+        *len = 0;
     }
-    uint8_t piid = ++s_piid;
-    int rc = _encode_batch(items, n, piid, body, cap, len);
-    if (rc == 0 && *len == 0) rc = 0;
+    *len = 0;
     _unlock();
-    return rc;
+    return 0;
 }

@@ -15,6 +15,8 @@
 #include <uv.h>
 
 #include "dcu_698_object_model.h"
+#include "dcu_698_report.h"
+#include "dcu_698_var.h"
 #include "dcu_inventory.h"
 #include "dcu_node.h"
 #include "support/node_create_test.h"
@@ -326,6 +328,65 @@ static void test_relay_map_resolution_keeps_execution_rejected(void **state) {
     unlink(db_path);
 }
 
+static void test_node_destroy_unbinds_report_queue(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    char db_a[96], db_b[96];
+    const char *path_a = unique_db_path(db_a, sizeof(db_a), "test_dcu_node_unbind_a");
+    const char *path_b = unique_db_path(db_b, sizeof(db_b), "test_dcu_node_unbind_b");
+    unlink(path_a);
+    unlink(path_b);
+
+    dcu_node_config_t cfg = {.product_name = "DCU_Unbind_Test",
+                             .db_path = path_a,
+                             .datahub_capacity = 1024,
+                             .poll_interval_ms = 100};
+    size_t size_a = dcu_node_storage_size(&cfg);
+    void *mem_a = malloc(size_a);
+    dcu_node_t *node_a = dcu_node_create_in_test(mem_a, size_a, loop, &cfg);
+    assert_non_null(node_a);
+    dcu_storage_t *storage_a = dcu_node_get_storage(node_a);
+    assert_non_null(storage_a->db);
+    assert_int_equal(dcu_698_report_bind(storage_a->db), 0);
+    dcu_698_report_reset();
+
+    uv_loop_t loop_b;
+    assert_int_equal(uv_loop_init(&loop_b), 0);
+    dcu_node_config_t cfg_b = {.product_name = "DCU_Unbind_Test_B",
+                               .db_path = path_b,
+                               .datahub_capacity = 1024,
+                               .poll_interval_ms = 100};
+    size_t size_b = dcu_node_storage_size(&cfg_b);
+    void *mem_b = malloc(size_b);
+    dcu_node_t *node_b = dcu_node_create_in_test(mem_b, size_b, &loop_b, &cfg_b);
+    assert_non_null(node_b);
+    /* Destroying another node must not unbind node A's database. */
+    dcu_node_destroy(node_b);
+    free(mem_b);
+    uv_run(&loop_b, UV_RUN_NOWAIT);
+    uv_loop_close(&loop_b);
+    dcu_698_report_enqueue(0x30000400u, DCU_698_TAG_LONG_UNSIGNED, 2);
+    sqlite3_stmt *stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(storage_a->db,
+                                        "SELECT count(*) FROM dcu_698_report_queue;", -1, &stmt,
+                                        NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    assert_int_equal(sqlite3_column_int(stmt, 0), 1);
+    sqlite3_finalize(stmt);
+
+    /* Destroying the owner unbinds before closing storage: no dangling s_db. */
+    dcu_node_destroy(node_a);
+    free(mem_a);
+    dcu_698_report_enqueue(0x30000400u, DCU_698_TAG_LONG_UNSIGNED, 3);
+    uint8_t body[64];
+    size_t len = 0;
+    assert_int_equal(dcu_698_report_next(NULL, body, sizeof(body), &len), 0);
+    assert_true(len > 0);
+    dcu_698_report_reset();
+    unlink(path_a);
+    unlink(path_b);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_dcu_node_lifecycle, setup, teardown),
@@ -334,6 +395,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_dcu_node_record_reading_uses_slot_id, setup, teardown),
         cmocka_unit_test_setup_teardown(test_relay_map_resolution_keeps_execution_rejected, setup,
                                         teardown),
+        cmocka_unit_test_setup_teardown(test_node_destroy_unbinds_report_queue, setup, teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

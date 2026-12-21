@@ -55,6 +55,7 @@ typedef struct {
     uint32_t quota_mb;        // 0 = no quota
 
     sqlite3_stmt* stmt_freeze;  // [Optimization] 预编译的冻结写入语句，避免 6000 次高频释放
+    sqlite3_stmt* stmt_trim_freeze;  // 预编译的冻结裁剪语句，避免逐点 prepare/finalize
 } dcu_storage_t;
 
 /* --- 生产级 API 函数原型声明 --- */

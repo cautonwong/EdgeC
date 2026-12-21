@@ -199,6 +199,105 @@ static void test_storage_existing_db_enables_auto_vacuum(void** state) {
     unlink(path);
 }
 
+static void test_flush_failure_rolls_back_and_keeps_cache(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    dcu_storage_t storage;
+    assert_int_equal(dcu_storage_init(&storage, &loop, ":memory:"), 0);
+    assert_int_equal(sqlite3_exec(storage.db,
+                                  "CREATE TRIGGER block_hist BEFORE INSERT ON telemetry "
+                                  "BEGIN SELECT RAISE(ABORT, 'inject'); END;",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(dcu_storage_write_telemetry(&storage, "10000001", 1, OAD_VOLTAGE, 220.4), 0);
+    assert_int_equal(storage.cache_count, 1);
+    int rc = dcu_storage_flush(&storage);
+    assert_true(rc < 0);
+    assert_int_equal(storage.cache_count, 1);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 0);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry;"), 0);
+
+    assert_int_equal(sqlite3_exec(storage.db, "DROP TRIGGER block_hist;", NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(dcu_storage_flush(&storage), 0);
+    assert_int_equal(storage.cache_count, 0);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM dcu_telemetry_latest;"), 1);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry;"), 1);
+    dcu_storage_destroy(&storage);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
+static void test_write_telemetry_propagates_flush_error(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    dcu_storage_t storage;
+    assert_int_equal(dcu_storage_init(&storage, &loop, ":memory:"), 0);
+    assert_int_equal(sqlite3_exec(storage.db,
+                                  "CREATE TRIGGER block_hist BEFORE INSERT ON telemetry "
+                                  "BEGIN SELECT RAISE(ABORT, 'inject'); END;",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    for (int i = 0; i < STORAGE_CACHE_MAX; i++) {
+        int rc = dcu_storage_write_telemetry(&storage, "10000001", 1, OAD_VOLTAGE, 220.0 + i);
+        if (i + 1 < STORAGE_CACHE_MAX) assert_int_equal(rc, 0);
+        else assert_true(rc < 0); /* cache full flush failed: caller sees the error */
+    }
+    assert_int_equal(storage.cache_count, STORAGE_CACHE_MAX);
+    assert_true(dcu_storage_write_telemetry(&storage, "10000001", 1, OAD_VOLTAGE, 99.0) < 0);
+    assert_int_equal(storage.cache_count, STORAGE_CACHE_MAX);
+
+    assert_int_equal(sqlite3_exec(storage.db, "DROP TRIGGER block_hist;", NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(dcu_storage_flush(&storage), 0);
+    assert_int_equal(storage.cache_count, 0);
+    assert_int_equal(count_rows(storage.db, "SELECT count(*) FROM telemetry;"),
+                     STORAGE_CACHE_MAX);
+    dcu_storage_destroy(&storage);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
+static void test_trim_freeze_reuses_statement(void** state) {
+    (void)state;
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    dcu_storage_t storage;
+    assert_int_equal(dcu_storage_init(&storage, &loop, ":memory:"), 0);
+    assert_non_null(storage.stmt_trim_freeze);
+    for (uint64_t t = 100; t <= 500; t += 100) {
+        assert_int_equal(dcu_storage_write_freeze(&storage, "10000001", OAD_DAILY_FREEZE, t,
+                                                  OAD_ACTIVE_ENERGY, (double)t),
+                         0);
+    }
+    assert_int_equal(dcu_storage_trim_freeze(&storage, "10000001", OAD_DAILY_FREEZE,
+                                             OAD_ACTIVE_ENERGY, 2),
+                     0);
+    dcu_freeze_record_t recs[8];
+    uint16_t n = 0;
+    assert_int_equal(dcu_storage_query_freeze(&storage, "10000001", OAD_DAILY_FREEZE, 0, 1000,
+                                              recs, 8, &n),
+                     0);
+    assert_int_equal(n, 2);
+    assert_int_equal(recs[0].freeze_time, 400);
+    assert_int_equal(recs[1].freeze_time, 500);
+
+    assert_int_equal(dcu_storage_trim_freeze(&storage, "10000001", OAD_DAILY_FREEZE,
+                                             OAD_ACTIVE_ENERGY, 1),
+                     0);
+    n = 0;
+    assert_int_equal(dcu_storage_query_freeze(&storage, "10000001", OAD_DAILY_FREEZE, 0, 1000,
+                                              recs, 8, &n),
+                     0);
+    assert_int_equal(n, 1);
+    assert_int_equal(recs[0].freeze_time, 500);
+    dcu_storage_destroy(&storage);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_storage_buffering),
@@ -206,6 +305,9 @@ int main(void) {
         cmocka_unit_test(test_storage_gc_retention),
         cmocka_unit_test(test_storage_gc_quota_keeps_last_row),
         cmocka_unit_test(test_storage_existing_db_enables_auto_vacuum),
+        cmocka_unit_test(test_flush_failure_rolls_back_and_keeps_cache),
+        cmocka_unit_test(test_write_telemetry_propagates_flush_error),
+        cmocka_unit_test(test_trim_freeze_reuses_statement),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

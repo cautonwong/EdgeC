@@ -249,6 +249,13 @@ int dcu_storage_init(dcu_storage_t* storage, uv_loop_t* loop, const char* db_pat
         "source_oad, frozen_value) VALUES (?, ?, ?, ?, ?);";
     sqlite3_prepare_v2(storage->db, freeze_sql, -1, &storage->stmt_freeze, NULL);
 
+    const char* trim_sql =
+        "DELETE FROM dcu_freeze_history WHERE meter_address = ? AND freeze_oad = ? "
+        "AND source_oad = ? AND freeze_time NOT IN (SELECT freeze_time FROM dcu_freeze_history "
+        "WHERE meter_address = ? AND freeze_oad = ? AND source_oad = ? "
+        "ORDER BY freeze_time DESC LIMIT ?);";
+    sqlite3_prepare_v2(storage->db, trim_sql, -1, &storage->stmt_trim_freeze, NULL);
+
     return 0;
 }
 
@@ -256,9 +263,14 @@ int dcu_storage_write_telemetry(dcu_storage_t* storage, const char* addr, uint32
                                 uint32_t oad, double value) {
     if (!storage || !addr) return -1;
 
+    int rc = 0;
     uv_mutex_lock(&storage->lock);
     if (storage->cache_count >= STORAGE_CACHE_MAX) {
-        _dcu_storage_flush_locked(storage);
+        rc = _dcu_storage_flush_locked(storage);
+        if (rc != 0) {
+            uv_mutex_unlock(&storage->lock);
+            return rc;
+        }
     }
 
     if (storage->cache_count < STORAGE_CACHE_MAX) {
@@ -274,11 +286,11 @@ int dcu_storage_write_telemetry(dcu_storage_t* storage, const char* addr, uint32
     }
 
     if (storage->cache_count >= STORAGE_CACHE_MAX) {
-        _dcu_storage_flush_locked(storage);
+        rc = _dcu_storage_flush_locked(storage);
     }
     uv_mutex_unlock(&storage->lock);
 
-    return 0;
+    return rc;
 }
 
 int dcu_storage_write_freeze(dcu_storage_t* storage, const char* addr, uint32_t freeze_oad,
@@ -298,13 +310,8 @@ int dcu_storage_write_freeze(dcu_storage_t* storage, const char* addr, uint32_t 
 int dcu_storage_trim_freeze(dcu_storage_t* storage, const char* addr, uint32_t freeze_oad,
                             uint32_t src_oad, uint32_t keep) {
     if (!storage || !storage->db || !addr || keep == 0) return -1;
-    sqlite3_stmt* stmt = NULL;
-    const char* sql =
-        "DELETE FROM dcu_freeze_history WHERE meter_address = ? AND freeze_oad = ? "
-        "AND source_oad = ? AND freeze_time NOT IN (SELECT freeze_time FROM dcu_freeze_history "
-        "WHERE meter_address = ? AND freeze_oad = ? AND source_oad = ? "
-        "ORDER BY freeze_time DESC LIMIT ?);";
-    if (sqlite3_prepare_v2(storage->db, sql, -1, &stmt, NULL) != SQLITE_OK) return -2;
+    sqlite3_stmt* stmt = storage->stmt_trim_freeze;
+    if (!stmt) return -2;
     sqlite3_bind_text(stmt, 1, addr, -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(stmt, 2, (sqlite3_int64)freeze_oad);
     sqlite3_bind_int64(stmt, 3, (sqlite3_int64)src_oad);
@@ -313,7 +320,7 @@ int dcu_storage_trim_freeze(dcu_storage_t* storage, const char* addr, uint32_t f
     sqlite3_bind_int64(stmt, 6, (sqlite3_int64)src_oad);
     sqlite3_bind_int64(stmt, 7, (sqlite3_int64)keep);
     int rc = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -3;
-    sqlite3_finalize(stmt);
+    sqlite3_reset(stmt);
     return rc;
 }
 
@@ -336,26 +343,28 @@ int dcu_storage_write_event(dcu_storage_t* storage, const char* addr, uint16_t o
 }
 
 static int _dcu_storage_flush_locked(dcu_storage_t* storage) {
-    if (!storage || storage->cache_count == 0) return 0;
+    if (!storage || !storage->db || storage->cache_count == 0) return 0;
 
-    sqlite3_exec(storage->db, "BEGIN IMMEDIATE TRANSACTION;", NULL, NULL, NULL);
+    if (sqlite3_exec(storage->db, "BEGIN IMMEDIATE TRANSACTION;", NULL, NULL, NULL) != SQLITE_OK) {
+        LOG_ERROR(LOG_CAT_SCHED, "DCU storage flush: BEGIN failed: %s",
+                  sqlite3_errmsg(storage->db));
+        return -1;
+    }
     const char* upsert_sql =
         "INSERT OR REPLACE INTO dcu_telemetry_latest (meter_address, oad, value, updated_at) "
         "VALUES (?, ?, ?, ?);";
     const char* hist_sql =
         "INSERT INTO telemetry (timestamp, tag_id, value, device_id, quality) VALUES (?, ?, ?, ?, "
         "?);";
-    sqlite3_stmt *stmt_up, *stmt_hist;
+    sqlite3_stmt *stmt_up = NULL, *stmt_hist = NULL;
+    int rc = 0;
     if (sqlite3_prepare_v2(storage->db, upsert_sql, -1, &stmt_up, NULL) != SQLITE_OK) {
-        sqlite3_exec(storage->db, "ROLLBACK;", NULL, NULL, NULL);
-        storage->cache_count = 0;
-        return -2;
+        rc = -2;
+        goto rollback;
     }
     if (sqlite3_prepare_v2(storage->db, hist_sql, -1, &stmt_hist, NULL) != SQLITE_OK) {
-        sqlite3_finalize(stmt_up);
-        sqlite3_exec(storage->db, "ROLLBACK;", NULL, NULL, NULL);
-        storage->cache_count = 0;
-        return -3;
+        rc = -3;
+        goto rollback;
     }
     for (uint16_t i = 0; i < storage->cache_count; i++) {
         telemetry_cache_entry_t* entry = &storage->cache[i];
@@ -363,21 +372,52 @@ static int _dcu_storage_flush_locked(dcu_storage_t* storage) {
         sqlite3_bind_int64(stmt_up, 2, (sqlite3_int64)entry->oad);
         sqlite3_bind_double(stmt_up, 3, entry->value);
         sqlite3_bind_int64(stmt_up, 4, (sqlite3_int64)entry->ts);
-        sqlite3_step(stmt_up);
+        if (sqlite3_step(stmt_up) != SQLITE_DONE) {
+            LOG_ERROR(LOG_CAT_SCHED, "DCU storage flush: latest insert failed: %s",
+                      sqlite3_errmsg(storage->db));
+            rc = -4;
+            goto rollback;
+        }
         sqlite3_reset(stmt_up);
         sqlite3_bind_int64(stmt_hist, 1, (sqlite3_int64)entry->ts);
         sqlite3_bind_int64(stmt_hist, 2, (sqlite3_int64)entry->oad);
         sqlite3_bind_double(stmt_hist, 3, entry->value);
         sqlite3_bind_int64(stmt_hist, 4, (sqlite3_int64)entry->device_id);
         sqlite3_bind_int(stmt_hist, 5, 0);
-        sqlite3_step(stmt_hist);
+        if (sqlite3_step(stmt_hist) != SQLITE_DONE) {
+            LOG_ERROR(LOG_CAT_SCHED, "DCU storage flush: history insert failed: %s",
+                      sqlite3_errmsg(storage->db));
+            rc = -5;
+            goto rollback;
+        }
         sqlite3_reset(stmt_hist);
     }
-    sqlite3_finalize(stmt_up);
-    sqlite3_finalize(stmt_hist);
-    sqlite3_exec(storage->db, "COMMIT;", NULL, NULL, NULL);
+    if (sqlite3_finalize(stmt_up) != SQLITE_OK) {
+        stmt_up = NULL;
+        rc = -4;
+        goto rollback;
+    }
+    stmt_up = NULL;
+    if (sqlite3_finalize(stmt_hist) != SQLITE_OK) {
+        stmt_hist = NULL;
+        rc = -5;
+        goto rollback;
+    }
+    stmt_hist = NULL;
+    if (sqlite3_exec(storage->db, "COMMIT;", NULL, NULL, NULL) != SQLITE_OK) {
+        LOG_ERROR(LOG_CAT_SCHED, "DCU storage flush: COMMIT failed: %s",
+                  sqlite3_errmsg(storage->db));
+        rc = -6;
+        goto rollback;
+    }
     storage->cache_count = 0;
     return 0;
+
+rollback:
+    if (stmt_up) sqlite3_finalize(stmt_up);
+    if (stmt_hist) sqlite3_finalize(stmt_hist);
+    sqlite3_exec(storage->db, "ROLLBACK;", NULL, NULL, NULL);
+    return rc;
 }
 
 int dcu_storage_flush(dcu_storage_t* storage) {
@@ -599,6 +639,10 @@ void dcu_storage_destroy(dcu_storage_t* storage) {
     if (storage->stmt_freeze) {
         sqlite3_finalize(storage->stmt_freeze);
         storage->stmt_freeze = NULL;
+    }
+    if (storage->stmt_trim_freeze) {
+        sqlite3_finalize(storage->stmt_trim_freeze);
+        storage->stmt_trim_freeze = NULL;
     }
     if (storage->db) {
         sqlite3_close(storage->db);

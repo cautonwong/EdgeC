@@ -36,7 +36,10 @@ struct sqlite_svc_s {
     data_batch_t static_active_buf;
     data_batch_t static_flush_buf;
     uv_mutex_t buf_lock;
+    uv_mutex_t shard_lock; /**< protects current_shard between flush worker and GC */
+    uv_mutex_t gc_lock;    /**< serializes GC work across sync call and worker */
     uv_work_t work_req;
+    uv_work_t gc_work_req;
     uv_timer_t flush_timer;
     uv_timer_t gc_timer; /**< [Phase 9] 存储审计定时器 */
     _Atomic uint64_t last_wall_us; /**< 本库最近一次写入的墙钟 (epoch µs) */
@@ -47,6 +50,8 @@ struct sqlite_svc_s {
 
     int is_flushing;
     int last_flush_rc; /**< 异步 worker 的最近结果；非 0 时保留批次重试 */
+    bool gc_busy;
+    int gc_result; /**< 异步 GC worker 的最近结果，仅在 loop 线程回调读取 */
     bool is_allocated;
     bool are_buffers_allocated;
     uint8_t *batch_block; /**< SERIES/SHARDING 的 PipeMsg+墙钟合并分配块 */
@@ -93,14 +98,14 @@ static uint64_t _db_total_bytes(const char *db_path) {
     return total;
 }
 
-static int _drop_oldest_shard(sqlite_svc_t *svc) {
+static int _drop_oldest_shard(sqlite3 *db, const char *db_path, const char *current_shard) {
     sqlite3_stmt *stmt = NULL;
     const char *sql =
         "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'telemetry_[0-9]*' "
         "ORDER BY name ASC;";
-    int rc = sqlite3_prepare_v2(svc->db, sql, -1, &stmt, NULL);
+    int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
     if (rc != SQLITE_OK) {
-        LOG_ERROR(LOG_CAT_CORE, "DB GC: shard list failed: %s", sqlite3_errmsg(svc->db));
+        LOG_ERROR(LOG_CAT_CORE, "DB GC: shard list failed: %s", sqlite3_errmsg(db));
         return -1;
     }
     char names[256][64];
@@ -114,31 +119,31 @@ static int _drop_oldest_shard(sqlite_svc_t *svc) {
     sqlite3_finalize(stmt);
     if (count <= 1) {
         LOG_WARN(LOG_CAT_CORE, "DB GC: refusing to drop the sole telemetry shard (%.2f MiB)",
-                 (double)_db_total_bytes(svc->config.db_path) / (1024.0 * 1024.0));
+                 (double)_db_total_bytes(db_path) / (1024.0 * 1024.0));
         return 0;
     }
     const char *victim = NULL;
     for (size_t i = 0; i < count; i++) {
-        if (svc->current_shard[0] && strcmp(names[i], svc->current_shard) == 0) continue;
+        if (current_shard && current_shard[0] && strcmp(names[i], current_shard) == 0) continue;
         victim = names[i];
         break;
     }
     if (!victim) return 0;
     char *drop_sql = sqlite3_mprintf("DROP TABLE \"%w\";", victim);
     if (!drop_sql) return -1;
-    rc = sqlite3_exec(svc->db, drop_sql, NULL, NULL, NULL);
+    rc = sqlite3_exec(db, drop_sql, NULL, NULL, NULL);
     sqlite3_free(drop_sql);
     if (rc != SQLITE_OK) {
-        LOG_ERROR(LOG_CAT_CORE, "DB GC: drop %s failed: %s", victim, sqlite3_errmsg(svc->db));
+        LOG_ERROR(LOG_CAT_CORE, "DB GC: drop %s failed: %s", victim, sqlite3_errmsg(db));
         return -1;
     }
     LOG_INFO(LOG_CAT_CORE, "DB GC: dropped oldest shard %s", victim);
     return 1;
 }
 
-static int _trim_telemetry_10pct(sqlite_svc_t *svc) {
+static int _trim_telemetry_10pct(sqlite3 *db) {
     sqlite3_stmt *stmt = NULL;
-    int rc = sqlite3_prepare_v2(svc->db, "SELECT count(*) FROM telemetry;", -1, &stmt, NULL);
+    int rc = sqlite3_prepare_v2(db, "SELECT count(*) FROM telemetry;", -1, &stmt, NULL);
     if (rc != SQLITE_OK) return -1;
     sqlite3_int64 rows = 0;
     if (sqlite3_step(stmt) == SQLITE_ROW) rows = sqlite3_column_int64(stmt, 0);
@@ -150,13 +155,13 @@ static int _trim_telemetry_10pct(sqlite_svc_t *svc) {
     const char *sql = "DELETE FROM telemetry WHERE (wall_ts_us, tag_id) IN "
                       "(SELECT wall_ts_us, tag_id FROM telemetry ORDER BY wall_ts_us ASC "
                       "LIMIT ?);";
-    rc = sqlite3_prepare_v2(svc->db, sql, -1, &stmt, NULL);
+    rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
     if (rc != SQLITE_OK) return -1;
     sqlite3_bind_int64(stmt, 1, batch);
     rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) {
-        LOG_ERROR(LOG_CAT_CORE, "DB GC: telemetry trim failed: %s", sqlite3_errmsg(svc->db));
+        LOG_ERROR(LOG_CAT_CORE, "DB GC: telemetry trim failed: %s", sqlite3_errmsg(db));
         return -1;
     }
     LOG_INFO(LOG_CAT_CORE, "DB GC: trimmed %lld oldest telemetry row(s)",
@@ -164,34 +169,116 @@ static int _trim_telemetry_10pct(sqlite_svc_t *svc) {
     return 1;
 }
 
-int sqlite_svc_gc_now(sqlite_svc_t *svc) {
-    if (!svc || !svc->db || !svc->config.db_path || svc->config.max_db_size_mb == 0) return 0;
-    uint64_t limit = (uint64_t)svc->config.max_db_size_mb * 1024ULL * 1024ULL;
-    uint64_t total = _db_total_bytes(svc->config.db_path);
+static int _gc_run_on(sqlite3 *db, const char *db_path, storage_strategy_t strategy,
+                      const char *current_shard, uint32_t max_db_size_mb) {
+    if (!db || !db_path || max_db_size_mb == 0) return 0;
+    uint64_t limit = (uint64_t)max_db_size_mb * 1024ULL * 1024ULL;
+    uint64_t total = _db_total_bytes(db_path);
     if (total <= limit) return 0;
 
     LOG_WARN(LOG_CAT_CORE, "DB: %.2f MiB (DB+WAL) exceeds limit %u MB; running GC",
-             (double)total / (1024.0 * 1024.0), svc->config.max_db_size_mb);
+             (double)total / (1024.0 * 1024.0), max_db_size_mb);
     int cleaned = 0;
-    if (svc->config.strategy == STRATEGY_SHARDING) {
-        cleaned = _drop_oldest_shard(svc);
+    if (strategy == STRATEGY_SHARDING) {
+        cleaned = _drop_oldest_shard(db, db_path, current_shard);
     } else {
-        cleaned = _trim_telemetry_10pct(svc);
+        cleaned = _trim_telemetry_10pct(db);
     }
     if (cleaned < 0) return -1;
     /* Flush the WAL first; without this the main file never shrinks and the
      * quota only sees the sidecar. */
-    (void)sqlite3_exec(svc->db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
-    int rc = sqlite3_exec(svc->db, "PRAGMA incremental_vacuum;", NULL, NULL, NULL);
+    (void)sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", NULL, NULL, NULL);
+    int rc = sqlite3_exec(db, "PRAGMA incremental_vacuum;", NULL, NULL, NULL);
     if (rc != SQLITE_OK) {
-        LOG_ERROR(LOG_CAT_CORE, "DB GC: incremental_vacuum failed: %s", sqlite3_errmsg(svc->db));
+        LOG_ERROR(LOG_CAT_CORE, "DB GC: incremental_vacuum failed: %s", sqlite3_errmsg(db));
         return -1;
     }
     return cleaned;
 }
 
+static void _gc_copy_current_shard(sqlite_svc_t *svc, char *out, size_t out_size) {
+    out[0] = '\0';
+    if (svc->config.strategy != STRATEGY_SHARDING) return;
+    uv_mutex_lock(&svc->shard_lock);
+    snprintf(out, out_size, "%s", svc->current_shard);
+    uv_mutex_unlock(&svc->shard_lock);
+}
+
+static void _gc_worker(uv_work_t *req) {
+    sqlite_svc_t *svc = (sqlite_svc_t *)req->data;
+    char current_shard[64];
+    _gc_copy_current_shard(svc, current_shard, sizeof(current_shard));
+    int result = 0;
+    const char *db_path = svc->config.db_path;
+    if (!db_path || db_path[0] == '\0' || strcmp(db_path, ":memory:") == 0) {
+        result = 0;
+    } else {
+        sqlite3 *db = NULL;
+        if (sqlite3_open(db_path, &db) != SQLITE_OK) {
+            LOG_ERROR(LOG_CAT_CORE, "DB GC: worker open failed: %s",
+                      db ? sqlite3_errmsg(db) : "out of memory");
+            if (db) sqlite3_close(db);
+            result = -1;
+        } else {
+            sqlite3_busy_timeout(db, 5000);
+            (void)sqlite3_exec(db, "PRAGMA temp_store=MEMORY;", NULL, NULL, NULL);
+            uv_mutex_lock(&svc->gc_lock);
+            result = _gc_run_on(db, db_path, svc->config.strategy, current_shard,
+                                svc->config.max_db_size_mb);
+            uv_mutex_unlock(&svc->gc_lock);
+            sqlite3_close(db);
+        }
+    }
+    svc->gc_result = result;
+}
+
+static void _gc_after(uv_work_t *req, int status) {
+    sqlite_svc_t *svc = (sqlite_svc_t *)req->data;
+    if (status != 0 && svc->gc_result == 0) svc->gc_result = -1;
+    if (svc->gc_result < 0) {
+        LOG_WARN(LOG_CAT_CORE, "DB GC: async worker failed (status=%d)", status);
+    }
+    svc->gc_busy = false;
+}
+
+static int _gc_start_async(sqlite_svc_t *svc) {
+    if (!svc || !svc->loop || !svc->db || !svc->config.db_path ||
+        svc->config.max_db_size_mb == 0) {
+        return 0;
+    }
+    if (svc->config.db_path[0] == '\0' || strcmp(svc->config.db_path, ":memory:") == 0) {
+        return 0; /* :memory: cannot be shared with a thread-pool connection */
+    }
+    if (svc->gc_busy) return 0;
+    svc->gc_busy = true;
+    svc->gc_result = 0;
+    svc->gc_work_req.data = svc;
+    int rc = uv_queue_work(svc->loop, &svc->gc_work_req, _gc_worker, _gc_after);
+    if (rc != 0) {
+        svc->gc_busy = false;
+        LOG_WARN(LOG_CAT_CORE, "DB GC: uv_queue_work failed: %s", uv_strerror(rc));
+        return -1;
+    }
+    return 0;
+}
+
+int sqlite_svc_gc_async(sqlite_svc_t *svc) {
+    return _gc_start_async(svc);
+}
+
+int sqlite_svc_gc_now(sqlite_svc_t *svc) {
+    if (!svc || !svc->db || !svc->config.db_path || svc->config.max_db_size_mb == 0) return 0;
+    char current_shard[64];
+    _gc_copy_current_shard(svc, current_shard, sizeof(current_shard));
+    uv_mutex_lock(&svc->gc_lock);
+    int rc = _gc_run_on(svc->db, svc->config.db_path, svc->config.strategy, current_shard,
+                        svc->config.max_db_size_mb);
+    uv_mutex_unlock(&svc->gc_lock);
+    return rc;
+}
+
 static void _on_storage_gc(uv_timer_t *handle) {
-    (void)sqlite_svc_gc_now((sqlite_svc_t *)handle->data);
+    (void)_gc_start_async((sqlite_svc_t *)handle->data);
 }
 
 // --- 1. 内部工具 ---
@@ -755,6 +842,14 @@ static int _flush_batch_internal(sqlite_svc_t *svc, sqlite3 *db, data_batch_t *b
     sqlite3_stmt *stmt = NULL;
     const char *current_table = NULL;
     uint64_t prev_wall_us = 0;
+    /* Keep the shard cache local until COMMIT succeeds: a rolled-back CREATE
+     * must not make the retry believe the shard already exists. */
+    char shard_cache[64];
+    if (svc->config.strategy == STRATEGY_SHARDING) {
+        _gc_copy_current_shard(svc, shard_cache, sizeof(shard_cache));
+    } else {
+        shard_cache[0] = '\0';
+    }
 
     for (int i = 0; i < batch->count && rc == 0; i++) {
         PipeMsg *msg = &batch->buffer[i];
@@ -765,8 +860,7 @@ static int _flush_batch_internal(sqlite_svc_t *svc, sqlite3 *db, data_batch_t *b
         char shard_name[64];
         if (svc->config.strategy == STRATEGY_SHARDING) {
             _get_shard_table_us(wall_ts_us, shard_name);
-            if (_ensure_shard_exists(db, shard_name, svc->current_shard,
-                                     sizeof(svc->current_shard)) != 0) {
+            if (_ensure_shard_exists(db, shard_name, shard_cache, sizeof(shard_cache)) != 0) {
                 rc = -1;
                 break;
             }
@@ -812,7 +906,15 @@ static int _flush_batch_internal(sqlite_svc_t *svc, sqlite3 *db, data_batch_t *b
         sqlite3_free(err);
         rc = -1;
     }
-    if (rc != 0) sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+    if (rc != 0) {
+        sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+        return rc;
+    }
+    if (svc->config.strategy == STRATEGY_SHARDING && shard_cache[0]) {
+        uv_mutex_lock(&svc->shard_lock);
+        snprintf(svc->current_shard, sizeof(svc->current_shard), "%s", shard_cache);
+        uv_mutex_unlock(&svc->shard_lock);
+    }
     return rc;
 }
 
@@ -868,7 +970,12 @@ static int _trigger_flush(sqlite_svc_t *svc) {
     svc->is_flushing = 1;
     atomic_store_explicit(&svc->is_busy, true, memory_order_release);
     svc->work_req.data = svc;
-    return uv_queue_work(svc->loop, &svc->work_req, _worker_flush_cb, _after_flush_cb);
+    int rc = uv_queue_work(svc->loop, &svc->work_req, _worker_flush_cb, _after_flush_cb);
+    if (rc != 0) {
+        svc->is_flushing = 0;
+        atomic_store_explicit(&svc->is_busy, false, memory_order_release);
+    }
+    return rc;
 }
 
 static void _on_timer(uv_timer_t *handle) {
@@ -919,6 +1026,7 @@ sqlite_svc_t *sqlite_svc_create_in(sqlite_svc_storage_t *storage, uv_loop_t *loo
         svc->flush_buf->wall_ts_us = NULL;
         svc->are_buffers_allocated = false;
         uv_mutex_init(&svc->buf_lock);
+        uv_mutex_init(&svc->shard_lock);
         uv_timer_init(loop, &svc->flush_timer);
         svc->flush_timer.data = svc;
         int interval = cfg->flush_interval_ms > 0 ? cfg->flush_interval_ms : 1000;
@@ -926,6 +1034,7 @@ sqlite_svc_t *sqlite_svc_create_in(sqlite_svc_storage_t *storage, uv_loop_t *loo
     }
 
     // 初始化 GC 定时器 (每分钟检查一次)
+    uv_mutex_init(&svc->gc_lock);
     uv_timer_init(loop, &svc->gc_timer);
     svc->gc_timer.data = svc;
     uv_timer_start(&svc->gc_timer, _on_storage_gc, 60000, 60000);
@@ -989,6 +1098,7 @@ sqlite_svc_t *sqlite_svc_create_ex(uv_loop_t *loop, sqlite_config_t *cfg, int *o
         svc->flush_buf->capacity = bsize;
         svc->are_buffers_allocated = true;
         uv_mutex_init(&svc->buf_lock);
+        uv_mutex_init(&svc->shard_lock);
         uv_timer_init(loop, &svc->flush_timer);
         svc->flush_timer.data = svc;
         int interval = cfg->flush_interval_ms > 0 ? cfg->flush_interval_ms : 1000;
@@ -996,6 +1106,7 @@ sqlite_svc_t *sqlite_svc_create_ex(uv_loop_t *loop, sqlite_config_t *cfg, int *o
     }
 
     // 初始化 GC 定时器 (每分钟检查一次)
+    uv_mutex_init(&svc->gc_lock);
     uv_timer_init(loop, &svc->gc_timer);
     svc->gc_timer.data = svc;
     uv_timer_start(&svc->gc_timer, _on_storage_gc, 60000, 60000);
@@ -1107,10 +1218,9 @@ int sqlite_svc_flush_sync(sqlite_svc_t *svc) {
     int rc = 0;
     uv_mutex_lock(&svc->buf_lock);
     if (svc->active_buf->count > 0) {
-        data_batch_t *old_flush = svc->flush_buf;
-        svc->flush_buf = svc->active_buf;
-        rc = _flush_batch_internal(svc, svc->db, svc->flush_buf);
-        svc->flush_buf = old_flush;
+        /* Flush active directly; never swap/overwrite flush_buf while the
+         * async worker may still own it (including its failed-retry batch). */
+        rc = _flush_batch_internal(svc, svc->db, svc->active_buf);
         if (rc == 0) svc->active_buf->count = 0;
     }
     uv_mutex_unlock(&svc->buf_lock);
@@ -1218,19 +1328,34 @@ void sqlite_svc_destroy(sqlite_svc_t *svc) {
         uv_close((uv_handle_t *)&svc->gc_timer, _on_svc_timer_close);
     }
 
+    if (svc->active_buf && !uv_is_closing((uv_handle_t *)&svc->flush_timer)) {
+        uv_timer_stop(&svc->flush_timer);
+        svc->flush_timer.data = &pending_closes;
+        pending_closes++;
+        uv_close((uv_handle_t *)&svc->flush_timer, _on_svc_timer_close);
+    }
+    while ((svc->gc_busy || svc->is_flushing) && svc->loop) {
+        uv_run(svc->loop, UV_RUN_ONCE);
+    }
     if (svc->active_buf) {
-        if (!uv_is_closing((uv_handle_t *)&svc->flush_timer)) {
-            uv_timer_stop(&svc->flush_timer);
-            svc->flush_timer.data = &pending_closes;
-            pending_closes++;
-            uv_close((uv_handle_t *)&svc->flush_timer, _on_svc_timer_close);
+        /* Retry buffer from a failed async flush first: dropping it here was
+         * silent data loss on every graceful shutdown after an I/O error. */
+        if (svc->flush_buf && svc->flush_buf->count > 0) {
+            int rc = _flush_batch_internal(svc, svc->db, svc->flush_buf);
+            if (rc != 0) {
+                LOG_ERROR(LOG_CAT_CORE, "DB: final flush failed; %d row(s) lost",
+                          svc->flush_buf->count);
+            } else {
+                svc->flush_buf->count = 0;
+            }
         }
-        while (svc->is_flushing) uv_run(svc->loop, UV_RUN_ONCE);
         if (svc->active_buf->count > 0) {
             int rc = _flush_batch_internal(svc, svc->db, svc->active_buf);
             if (rc != 0) {
                 LOG_ERROR(LOG_CAT_CORE, "DB: final flush failed; %d row(s) lost",
                           svc->active_buf->count);
+            } else {
+                svc->active_buf->count = 0;
             }
         }
         if (svc->are_buffers_allocated && svc->batch_block) {
@@ -1238,7 +1363,9 @@ void sqlite_svc_destroy(sqlite_svc_t *svc) {
             svc->batch_block = NULL;
         }
         uv_mutex_destroy(&svc->buf_lock);
+        uv_mutex_destroy(&svc->shard_lock);
     }
+    uv_mutex_destroy(&svc->gc_lock);
 
     while (pending_closes > 0 && svc->loop) {
         uv_run(svc->loop, UV_RUN_ONCE);

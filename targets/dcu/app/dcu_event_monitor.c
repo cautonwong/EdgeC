@@ -15,125 +15,101 @@
 // ==============================================================================
 // 1. 失压与过流流式监控判定算子 (stage_event_monitor) 实现
 // ==============================================================================
+enum { MONITOR_PHASE_A = 0, MONITOR_PHASE_B = 1, MONITOR_PHASE_C = 2, MONITOR_PHASE_COUNT = 3 };
+
 typedef struct {
     dcu_inventory_t* inv;
     dcu_event_obj_t* evt_3000;
     dcu_event_obj_t* evt_3005;
 
-    // [Industrial Scaling] 为 4096 只表提供独立的状态机
-    uint64_t v_overlimit_start_ts[MAX_METERS];
-    bool v_event_triggered[MAX_METERS];
-
-    uint64_t c_overlimit_start_ts[MAX_METERS];
-    bool c_event_triggered[MAX_METERS];
+    /* 每只表每相独立的越限计时与触发态：B 相正常不能清掉 A 相欠压，C 相也必须参与。
+     * 上报事件按 slot 汇总（3000/3005 事件对象与快照没有相别字段），
+     * 首个相越限达延时触发一次，所有相恢复后才上报一次恢复。 */
+    uint64_t overlimit_start_ts[MAX_METERS][MONITOR_PHASE_COUNT];
+    bool event_triggered[MAX_METERS][MONITOR_PHASE_COUNT];
 } monitor_stage_ctx_t;
+
+static int _tag_phase(uint32_t tag_id, uint32_t tag_a, uint32_t tag_b, uint32_t tag_c) {
+    if (tag_id == tag_a) return MONITOR_PHASE_A;
+    if (tag_id == tag_b) return MONITOR_PHASE_B;
+    if (tag_id == tag_c) return MONITOR_PHASE_C;
+    return -1;
+}
+
+static bool _slot_alarmed(const monitor_stage_ctx_t* ctx, uint32_t slot) {
+    for (int p = 0; p < MONITOR_PHASE_COUNT; p++) {
+        if (ctx->event_triggered[slot][p]) return true;
+    }
+    return false;
+}
+
+static void _monitor_update(monitor_stage_ctx_t* ctx, pipeline_stage_t* stage, uint32_t slot,
+                            int phase, dcu_event_obj_t* evt, bool voltage_drop, float value,
+                            uint64_t now_ns) {
+    if (!evt || !evt->is_enabled) return;
+    bool over = voltage_drop ? (value < evt->threshold) : (value > evt->threshold);
+    uint64_t* start = &ctx->overlimit_start_ts[slot][phase];
+    bool* triggered = &ctx->event_triggered[slot][phase];
+    if (over) {
+        if (*start == 0) {
+            *start = now_ns;
+            if (slot % 100 == 0)
+                printf("⚠️ [MONITOR] Dev %u phase %d: %.1f over threshold %.1f, starting %us\n",
+                       slot, phase, (double)value, (double)evt->threshold, evt->delay_s);
+        } else if (!*triggered &&
+                   now_ns - *start >= (uint64_t)evt->delay_s * 1000000000ULL) {
+            bool slot_alarmed = _slot_alarmed(ctx, slot);
+            *triggered = true;
+            if (!slot_alarmed) {
+                pipe_msg_t event_msg;
+                memset(&event_msg, 0, sizeof(pipe_msg_t));
+                event_msg.tag_id = voltage_drop ? OI_VOLTAGE_DROP : OI_OVER_CURRENT;
+                event_msg.type = PIPEMSG_TYPE_EVENT;
+                event_msg.ts = now_ns;
+                event_msg.device_id = slot;
+                event_msg.payload.val.f = value;
+                stream_engine_push(pipeline_stage_get_engine(stage), &event_msg);
+            }
+        }
+    } else {
+        *start = 0;
+        if (*triggered) {
+            *triggered = false;
+            if (!_slot_alarmed(ctx, slot)) {
+                pipe_msg_t event_msg;
+                memset(&event_msg, 0, sizeof(pipe_msg_t));
+                event_msg.tag_id = voltage_drop ? OI_VOLTAGE_DROP : OI_OVER_CURRENT;
+                event_msg.type = PIPEMSG_TYPE_EVENT;
+                event_msg.ts = now_ns;
+                event_msg.device_id = slot;
+                event_msg.payload.val.f = -value;
+                stream_engine_push(pipeline_stage_get_engine(stage), &event_msg);
+            }
+        }
+    }
+}
 
 static stage_ret_t _monitor_proc(pipeline_stage_t* stage, pipe_msg_t* ev) {
     monitor_stage_ctx_t* ctx = (monitor_stage_ctx_t*)stage->priv_state;
     if (!ctx || ev->device_id >= MAX_METERS) return STAGE_DROP;
 
-    uint64_t now_ns = ev->ts;  // 核心：这是纳秒 (uv_hrtime)
+    uint64_t now_ns = ev->ts;  // 纳秒 (uv_hrtime)
     /* pipe 消息的 device_id 是 slot_id（稳定设备身份）；档案下标删除即变，不能混用。 */
     uint32_t slot = ev->device_id;
+    if (ev->type != PIPEMSG_TYPE_SCALAR) return STAGE_OK;
 
-    // 💡 1. 拦截电压实时刷新事件 (OAD_VOLTAGE) -> 失压判定
-    if (ev->type == PIPEMSG_TYPE_SCALAR &&
-        (ev->tag_id == OAD_VOLTAGE || ev->tag_id == TAG_VOLTAGE_B)) {
-        dcu_event_obj_t* evt = ctx->evt_3000;
-        if (evt && evt->is_enabled) {
-            float voltage = (float)ev->payload.val.f;
-            if (voltage < evt->threshold) {
-                if (ctx->v_overlimit_start_ts[slot] == 0) {
-                    ctx->v_overlimit_start_ts[slot] = now_ns;
-                    if (slot % 100 == 0)
-                        printf(
-                            "⚠️ [MONITOR] Dev %u: Voltage %.1fV < %.1fV. Starting %us "
-                            "countdown...\n",
-                            slot, voltage, evt->threshold, evt->delay_s);
-                } else if (!ctx->v_event_triggered[slot] &&
-                           (now_ns - ctx->v_overlimit_start_ts[slot] >=
-                            (uint64_t)evt->delay_s * 1000000000ULL)) {
-                    ctx->v_event_triggered[slot] = true;
-
-                    const production_meter_t* meter = dcu_inventory_by_slot(ctx->inv, slot);
-                    const char* addr = meter ? meter->address : "Unknown";
-
-                    pipe_msg_t event_msg;
-                    memset(&event_msg, 0, sizeof(pipe_msg_t));
-                    event_msg.tag_id = OI_VOLTAGE_DROP;
-                    event_msg.type = PIPEMSG_TYPE_EVENT;
-                    event_msg.ts = now_ns;
-                    event_msg.device_id = slot;
-                    event_msg.payload.val.f = voltage;
-
-                    printf(
-                        "🚨🚨🚨 [ALARM TRIGGER] Dev %u (TSA: %s) Voltage %.1fV below threshold! "
-                        "Writing to DB...\n",
-                        slot, addr, voltage);
-                    stream_engine_push(pipeline_stage_get_engine(stage), &event_msg);
-                }
-            } else {
-                if (ctx->v_event_triggered[slot]) {
-                    ctx->v_event_triggered[slot] = false;
-                    pipe_msg_t event_msg;
-                    memset(&event_msg, 0, sizeof(pipe_msg_t));
-                    event_msg.tag_id = OI_VOLTAGE_DROP;
-                    event_msg.type = PIPEMSG_TYPE_EVENT;
-                    event_msg.ts = now_ns;
-                    event_msg.device_id = slot;
-                    event_msg.payload.val.f = -voltage;
-                    printf("💚 [RECOVER] Dev %u: Voltage Restored to %.1fV.\n", slot, voltage);
-                    stream_engine_push(pipeline_stage_get_engine(stage), &event_msg);
-                }
-                ctx->v_overlimit_start_ts[slot] = 0;
-            }
-        }
+    int phase = _tag_phase(ev->tag_id, OAD_VOLTAGE, TAG_VOLTAGE_B, TAG_VOLTAGE_C);
+    if (phase >= 0) {
+        _monitor_update(ctx, stage, slot, phase, ctx->evt_3000, true,
+                        (float)ev->payload.val.f, now_ns);
         return STAGE_OK;
     }
-
-    // 💡 2. 拦截电流实时刷新事件 (OAD_CURRENT) -> 过流判定
-    if (ev->type == PIPEMSG_TYPE_SCALAR &&
-        (ev->tag_id == OAD_CURRENT || ev->tag_id == TAG_CURRENT_B)) {
-        dcu_event_obj_t* evt = ctx->evt_3005;
-        if (evt && evt->is_enabled) {
-            float current = (float)ev->payload.val.f;
-
-            if (current > evt->threshold) {
-                if (ctx->c_overlimit_start_ts[slot] == 0) {
-                    ctx->c_overlimit_start_ts[slot] = now_ns;
-                } else if (!ctx->c_event_triggered[slot] &&
-                           (now_ns - ctx->c_overlimit_start_ts[slot] >=
-                            (uint64_t)evt->delay_s * 1000000000ULL)) {
-                    ctx->c_event_triggered[slot] = true;
-
-                    pipe_msg_t event_msg;
-                    memset(&event_msg, 0, sizeof(pipe_msg_t));
-                    event_msg.tag_id = OI_OVER_CURRENT;
-                    event_msg.type = PIPEMSG_TYPE_EVENT;
-                    event_msg.ts = now_ns;
-                    event_msg.device_id = slot;
-                    event_msg.payload.val.f = current;
-
-                    stream_engine_push(pipeline_stage_get_engine(stage), &event_msg);
-                }
-            } else {
-                if (ctx->c_event_triggered[slot]) {
-                    ctx->c_event_triggered[slot] = false;
-                    pipe_msg_t event_msg;
-                    memset(&event_msg, 0, sizeof(pipe_msg_t));
-                    event_msg.tag_id = OI_OVER_CURRENT;
-                    event_msg.type = PIPEMSG_TYPE_EVENT;
-                    event_msg.ts = now_ns;
-                    event_msg.device_id = slot;
-                    event_msg.payload.val.f = -current;
-                    stream_engine_push(pipeline_stage_get_engine(stage), &event_msg);
-                }
-                ctx->c_overlimit_start_ts[slot] = 0;
-            }
-        }
+    phase = _tag_phase(ev->tag_id, OAD_CURRENT, TAG_CURRENT_B, TAG_CURRENT_C);
+    if (phase >= 0) {
+        _monitor_update(ctx, stage, slot, phase, ctx->evt_3005, false,
+                        (float)ev->payload.val.f, now_ns);
         return STAGE_OK;
     }
-
     return STAGE_OK;
 }
 
