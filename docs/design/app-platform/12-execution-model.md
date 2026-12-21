@@ -11,7 +11,7 @@ EdgeC 有两个执行面，职责不重叠。
 | 数据流管道 | `components/data_plane/stream_ring` | 产品点位上的过滤、变换、聚合、落库、导出 | 应用安装、授权、生命周期 |
 | 应用运行时 | `targets/app-host` + `components/edge_app_host`（IEMS/DCU 共享 runtime 与 Host ABI 端口） | 每应用一个 app-host 进程的加载、Host ABI 转发、隔离与配额 | 产品数据流编排、直接访问 DataHub/SQLite |
 
-不新增第三个执行面。具体来说，不实现独立的 EdgeX 风格 App Functions SDK，也不引入 `pipe_fn(ctx, in, out)` 这套并行插件 ABI。（未实现）
+不新增第三个执行面。应用运行时内部只按清单 `execution_profile` 选择 `"wasm"`（`app-host` + WAMR）或 `"native"`（`edgeos-launcher` 隔离进程），两者共用同一 `fd 3` 线协议与 Host ABI（ADR-0020），不构成第三个执行面。具体来说，不实现独立的 EdgeX 风格 App Functions SDK，也不引入 `pipe_fn(ctx, in, out)` 这套并行插件 ABI，也不引入进程内 `.so` 插件。（未实现）
 
 ## 2. 数据流管道
 
@@ -28,10 +28,11 @@ EdgeC 有两个执行面，职责不重叠。
 
 `app-host` 是唯一的第三方应用运行时：
 
-- **每应用一个独立 app-host 进程**（DEC-13），只加载该应用的一个 WASM 实例，通过继承的 socketpair 与产品通信；进程崩溃/OOM 只杀死该应用的 PID，兄弟应用继续服务。
-- 只暴露 WIT `app.v1` 定义的 Host ABI：`point-resolve`、`point-read`、`point-subscribe`、`point-publish`、`log`、`now`，以及 `app-init`、`app-on-event`、`app-stop` 三个导出。
+- **每应用一个独立进程**（DEC-13）：`execution_profile: "wasm"` 由 `app-host` 只加载该应用的一个 WASM 实例；`execution_profile: "native"` 由 `edgeos-launcher` 在受限沙箱中启动已验签 `.eapp` 的原生入口。两种执行档都通过继承的 `fd 3` socketpair 与产品通信；进程崩溃/OOM 只杀死该应用的 PID，兄弟应用继续服务。
+- 统一 WIT 契约：冻结 `edgeos:app@1.0.0`（`sdk/wit/app.v1.wit`）定义基础 Host ABI（`point-resolve`、`point-read`、`point-subscribe`、`point-publish`、`log`、`now`）与 `app-init`/`app-on-event`/`app-stop` 导出；增量 `edgeos:app@2.0.0`（`sdk/wit/app.v2.wit`，ADR-0020）增加 `point-publish-batch`、`health-report`、`command-ack`、`command-submit`、`stream-pull`、`stream-ack`、`secret-get`、`alarm-raise`、`alarm-clear`、`point-history-query`、`action-ack`。
+- 敏感能力默认拒绝，必须在 `app.yaml` 声明并在注册表事务中 `app_grant` 授权；控制写必须经核心安全管线门控。宿主 KV、私有 `data_dir`（`MS_NOEXEC|MS_NOSUID|MS_NODEV` 绑定挂载 + 配额）与只读 `.eapp` 包构成三层存储，升级保留 `data_dir`/`app_kv`。
 - 不链接 DataHub 和 SQLite；所有数据访问经 `app_host_ports_t` 由组合根注入。
-- `point_subscribe` 与 `app_on_event` 的投递链路已实现：订阅、每应用事件队列、ack、keepalive、授权复查与平台事件（`grant_changed`、`settings_changed`、`app_will_stop`、`tick`）都在宿主完成。
+- `point_subscribe` 与 `app_on_event` 的投递链路已实现：订阅、每应用事件队列、ack、keepalive、授权复查与平台事件（`grant_changed`、`settings_changed`、`app_will_stop`、`tick`）都在宿主完成；v2 事件（`command_write`、`schedule_fire`、`action_invoke`）按 EAP 阶段接入。
 
 ## 4. 为什么不做 App Functions SDK
 
@@ -63,10 +64,10 @@ EdgeC 有两个执行面，职责不重叠。
 - `sdk/` 只做线协议编解码和导出分发，不实现业务逻辑，不直接访问 DataHub。
 - **A7 / DEC-14**：`point_subscribe` 对跨应用点位返回 `denied_scope`；跨应用只读走 `point_read`。
 - IEMS 与 DCU 共用 `components/edge_app_host` 的 runtime 与 Host ABI 端口，产品只注入 DataHub/点位/设置/KV 后端，禁止在 `targets/` 复制一份 app-manager 或 app-host 监督逻辑。
-- 新增执行面必须先改本文件，再写代码。
+- 新增执行面必须先改本文件，再写代码；第三方代码不得以进程内 `.so` / `dlopen` 形式进入核心进程。
 
 ## 7. 未决
 
-- 平台事件已实现 `grant_changed`、`settings_changed`、`app_will_stop` 与 `tick`；`upstream.*`、`registry.generation`、`action.invoke` 与完整信封 v2 仍未实现。
+- 平台事件已实现 `grant_changed`、`settings_changed`、`app_will_stop` 与 `tick`；`edgeos:app@2.0.0` 的 v2 Host ABI/事件（`command_write`、`schedule_fire`、`action_invoke` 等）按 ADR-0020 在 `EAP-2`..`EAP-6` 增量落地并验收；`upstream.*`、`registry.generation` 与完整信封 v2 仍未实现。
 - 应用清单的 `contributes.pipelines` 只是未来路径，没有字段、schema 或验收。
 - 管道的自定义 stage 是否能由应用包提供，取决于沙箱和授权模型，当前不允许。

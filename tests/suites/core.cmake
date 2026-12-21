@@ -395,7 +395,6 @@ set(TEST_DEPS edge_runtime)
 add_edge_test(test_shm_waitset test_shm_waitset.c)
 
 
-add_edge_test(test_driver_hotplug test_driver_hotplug.c)
 
 add_edge_test(test_simd_cdd_codec test_simd_cdd_codec.c)
 

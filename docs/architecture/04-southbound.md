@@ -38,7 +38,7 @@
 3. 驱动管理器拒绝 legacy 与 native 混用（`infra/drivers/io_drivers/src/driver_manager.c:115-152`），提供别名查找（`:174-180`），实例上下文上限 4096 字节（`:187`）。
 4. 会话生命周期在 `components/edge_session/src/session_manager.c:66`、`:92`、`:104`。
 
-热插拔与发现是空壳。`driver_hotplug_load` 接收已加载的 ops 指针，没有 `dlopen`，也没有调用者（`infra/drivers/io_drivers/src/driver_hotplug.c:47`）。`targets/dcu/app/dcu_discovery.c` 只有一个状态结构。`edge_poll_policy_t.max_retries` 有声明（`infra/drivers/io_drivers/include/driver_manager.h:30`），没有读取。唯一的设备级重试是 DCU 备用 DI（`targets/dcu/app/dcu_bus_source.c:110-120`）与每表 30 秒熔断（`targets/dcu/app/dcu_poller.h:30`、`targets/dcu/app/dcu_poller.c:340-379`）。
+进程内热插拔死桩（无调用者的空壳）已按 ADR-0020 删除；第三方南向驱动改由进程外 Extension App（`execution_profile: "wasm"|"native"`）承载，不进入核心地址空间。发现流程为空壳：`targets/dcu/app/dcu_discovery.c` 只有一个状态结构。`edge_poll_policy_t.max_retries` 有声明（`infra/drivers/io_drivers/include/driver_manager.h:30`），没有读取。唯一的设备级重试是 DCU 备用 DI（`targets/dcu/app/dcu_bus_source.c:110-120`）与每表 30 秒熔断（`targets/dcu/app/dcu_poller.h:30`、`targets/dcu/app/dcu_poller.c:340-379`）。
 
 ## 4. 请求调度
 
@@ -138,7 +138,7 @@ D-20 修复后：引擎不再持有写 ACL，逐点授权在 698 Class 20 ACL �
 | D-06 | 协议 ID 门禁只检查名字，裸数字与类型码可穿透 | `ci/scripts/check_protocol_id_isolation.py:22-44`、`:56-71` |
 | D-21 | CRC16 有四处实现；Modbus RTU 与 TCP 解码重复；产品驱动表重复 | `modbus_codec.c:6`、`foundation/include/edge_common_types.h:28`、`components/edge_mgmt/src/api/sniffer_ws.c:13`、`driver_radar_fmcw.c:7` |
 | D-22 | 重试与退避没有模型；`max_retries` 未使用；超时恢复窗口加倍占用总线 | `driver_manager.h:30`；`arbiter.c:181-190` |
-| D-23 | 死代码与测试专用驱动混在产品树；`protocol_bridge` 提交 `req == NULL` 必被拒绝 | `driver_hotplug.c:47`；`protocol_bridge.c:57-66`、`:94`；`master_engine.c:199-214` |
+| D-23 | 进程内热插拔死桩与测试已删除（已修复 2026-12-21，EAP-1，ADR-0020）；`protocol_bridge` 提交 `req == NULL` 仍必被拒绝 | 残余 `protocol_bridge.c:57-66`、`:94`；`master_engine.c:199-214` |
 | D-24 | 环境与阈值硬编码：`/tmp/rs485_%d.sock`、`/tmp/dcu_north_slave.sock`、GPIO sysfs、220.0/3300 | `targets/dcu/app/dcu_bus_adapter.c:28`；`dcu_north_adapter.c:106`；`dcu_node.c:299` |
 | D-25 | 进程级单例把一进程限制为一套总线表 | `bus_orchestrator.c:26`；`master_engine.c:18` |
 | D-55 | `io_executor_linux.c` 在启动路径同步 `getaddrinfo` 并 `poll(...,1000)`；若由事件循环回调触发会阻塞整个 libuv 循环；文件 1062 行，混装 UART、TCP、UDP、HTTP、MQTT | `infra/platform/src/io_executor_linux.c:687-719`、`:790` |
