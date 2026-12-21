@@ -180,7 +180,7 @@ npm run dev --prefix products/iems        # http://127.0.0.1:5173
   （服务端不保留积压，靠 resync 让消费者整体重取）。
 - 遥测订阅目前是**全局**的（登录即订阅），8 个点位 2s 一次没问题；点位规模上来后要改成
   按页面订阅，否则每个页面都在收自己用不到的数据。
-- **告警页**替换了旧 EventStreamHub 的数据面（旧组件文件仍在 `modules/events/`，不再挂路由）；
+- **告警页**替换了旧 EventStreamHub 的数据面（旧组件文件已删除）；
   告警的"抑制/归并/通知渠道"未做。
 - **旧页面数据面**仍走 `/api/v1/contracts`（标记 deprecated），随 WBUI-072/074 收敛到 Pack API。
 - **Pack 布局**沿用 `core` + `products/*` 两个 workspace（设计文档写的是 `packages/*`）：

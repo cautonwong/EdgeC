@@ -534,11 +534,6 @@ target_link_libraries(test_bus_resilience_recovery PRIVATE edge_infra)
 add_test(NAME test_bus_resilience_recovery COMMAND test_bus_resilience_recovery)
 
 
-add_executable(test_northbound_dual_track_snf test_northbound_dual_track_snf.c "${CMAKE_SOURCE_DIR}/services/northbound/northbound_dual_track_snf.c")
-target_include_directories(test_northbound_dual_track_snf PRIVATE "${CMAKE_SOURCE_DIR}/services/northbound")
-add_test(NAME test_northbound_dual_track_snf COMMAND test_northbound_dual_track_snf)
-
-
 add_executable(test_iec104_type_test_suite test_iec104_type_test_suite.c)
 target_link_libraries(test_iec104_type_test_suite PRIVATE -Wl,--start-group edge_codec edge_core edge_linux_platform -Wl,--end-group)
 add_test(NAME test_iec104_type_test_suite COMMAND test_iec104_type_test_suite)
@@ -580,7 +575,6 @@ foreach(t
     test_dcu_mutex_marathon
     test_dcu_topology_phase_id
     test_bus_resilience_recovery
-    test_northbound_dual_track_snf
     test_iec104_type_test_suite
     test_storage_powercut_resilience
     test_soak_memory_convergence

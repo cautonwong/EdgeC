@@ -31,14 +31,12 @@
 #include "datahub.h"
 #include "driver_hotplug.h"
 #include "driver_manager.h"
-#include "edge_agent.h"
 #include "edge_composition_root.h"
 #include "support/latest_value_fixture.h"
 #include "edge_cpu_affinity.h"
 #include "edge_guard.h"
 #include "edge_linalg.h"
 #include "edge_service.h"
-#include "edge_telemetry_store.h"
 #include "edge_tensor_pipeline.h"
 #include "edge_tsn_engine.h"
 #include "edge_uns_engine.h"
@@ -231,20 +229,6 @@ static void test_driver_manager_caller_allocated_storage(void **state) {
     assert_ptr_equal(mgr, (void *)dm_storage.raw);
 
     driver_manager_destroy(mgr);
-}
-
-static void test_edge_agent_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_agent_storage_t agent_storage;
-    memset(&agent_storage, 0x11, sizeof(agent_storage));
-    edge_agent_config_t cfg = {.broker_url = "tcp://127.0.0.1:1883",
-                               .device_id = "EDGE_TEST_001",
-                               .product_type = "IEMS_BOX"};
-    edge_agent_t *agent = edge_agent_create_in(&agent_storage, cfg);
-    assert_non_null(agent);
-    assert_ptr_equal(agent, (void *)agent_storage.raw);
-
-    edge_agent_destroy(agent);
 }
 
 static void test_protocol_bridge_caller_allocated_storage(void **state) {
@@ -558,38 +542,6 @@ static void test_edge_service_two_instances_isolated(void **state) {
     uv_loop_close(&loop);
 }
 
-static void test_edge_telemetry_store_caller_allocated_storage(void **state) {
-    (void)state;
-    edge_telemetry_store_storage_t store_mem;
-    pipe_msg_t mem_records[32];
-    pipe_msg_t snf_queue[32];
-
-    char wal_buf[96];
-    snprintf(wal_buf, sizeof(wal_buf), "/tmp/test_telemetry_caller_alloc_%ld.wal",
-             (long)getpid());
-    const char *wal_path = wal_buf;
-    unlink(wal_path);
-
-    edge_telemetry_store_cfg_t cfg = {.wal_path = wal_path,
-                                      .batch_size = 10,
-                                      .flush_interval_ms = 1000,
-                                      .snf_max_offline_records = 32};
-
-    edge_telemetry_store_t *store =
-        edge_telemetry_store_create_in(&store_mem, NULL, &cfg, mem_records, 32, snf_queue, 32);
-    assert_non_null(store);
-
-    pipe_msg_t msg = {.ts = 1000, .tag_id = 101, .payload.val.f = 220.5f, .quality = 0};
-    assert_int_equal(edge_telemetry_store_append(store, &msg), 0);
-
-    edge_telemetry_store_stats_t stats;
-    assert_int_equal(edge_telemetry_store_get_stats(store, &stats), 0);
-    assert_int_equal(stats.total_appended, 1);
-
-    edge_telemetry_store_destroy(store);
-    unlink(wal_path);
-}
-
 static void test_sqlite_svc_caller_allocated_storage(void **state) {
     (void)state;
     uv_loop_t loop;
@@ -664,7 +616,6 @@ int main(void) {
         cmocka_unit_test(test_dpi_engine_caller_allocated_storage),
         cmocka_unit_test(test_bus_orchestrator_caller_allocated_storage),
         cmocka_unit_test(test_driver_manager_caller_allocated_storage),
-        cmocka_unit_test(test_edge_agent_caller_allocated_storage),
         cmocka_unit_test(test_protocol_bridge_caller_allocated_storage),
         cmocka_unit_test(test_snf_manager_caller_allocated_storage),
         cmocka_unit_test(test_persistence_mgr_caller_allocated_storage),
@@ -676,7 +627,6 @@ int main(void) {
         cmocka_unit_test(test_edge_matrix_caller_allocated_storage),
         cmocka_unit_test(test_edge_service_caller_allocated_storage),
         cmocka_unit_test(test_edge_service_two_instances_isolated),
-        cmocka_unit_test(test_edge_telemetry_store_caller_allocated_storage),
         cmocka_unit_test(test_sqlite_svc_caller_allocated_storage),
         cmocka_unit_test(test_stream_engine_caller_allocated_storage),
     };

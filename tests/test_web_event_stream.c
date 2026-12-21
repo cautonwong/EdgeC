@@ -1,5 +1,5 @@
 /**
- * test_web_event_stream.c - Verification of Global SOE Event Stream & Alarm Waterfall Hub (AEP-497)
+ * test_web_event_stream.c - Verification of the SOE Event Engine (AEP-497)
  */
 
 #include <cmocka.h>
@@ -8,83 +8,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "dcu_soe_event_engine.h"
-
-static void read_file_content(const char *rel_path, char *buf, size_t max_len) {
-    char path[512];
-    FILE *fp = NULL;
-
-    const char *prefixes[] = {
-        "",
-        "../",
-        "../../",
-#ifdef EDGEC_SOURCE_DIR
-        EDGEC_SOURCE_DIR "/",
-#endif
-        NULL,
-    };
-
-    for (int i = 0; prefixes[i] != NULL; i++) {
-        snprintf(path, sizeof(path), "%s%s", prefixes[i], rel_path);
-        fp = fopen(path, "r");
-        if (fp) break;
-    }
-
-    assert_non_null(fp);
-    size_t n = fread(buf, 1, max_len - 1, fp);
-    buf[n] = '\0';
-    fclose(fp);
-}
-
-static void test_event_stream_hub_component_structure(void **state) {
-    (void)state;
-    char content[65536];
-    read_file_content("web/core/src/modules/events/EventStreamHub.vue", content, sizeof(content));
-
-    // Headers & High-Frequency Stream Metrics
-    assert_non_null(strstr(content, "告警与事件"));
-    assert_non_null(strstr(content, "streamRateEps"));
-    assert_non_null(strstr(content, "unackedCount"));
-    assert_non_null(strstr(content, "toggleStream"));
-
-    // Multi-domain and severity filters
-    assert_non_null(strstr(content, "filterDomain"));
-    assert_non_null(strstr(content, "filterSeverity"));
-    assert_non_null(strstr(content, "filterAck"));
-    assert_non_null(strstr(content, "searchQuery"));
-    assert_non_null(strstr(content, "IEMS_EMS"));
-    assert_non_null(strstr(content, "GRID_SAFETY"));
-    assert_non_null(strstr(content, "DCU_CHANNEL"));
-    assert_non_null(strstr(content, "DDS_TOPOLOGY"));
-
-    // Four severity states
-    assert_non_null(strstr(content, "CRITICAL"));
-    assert_non_null(strstr(content, "WARNING"));
-    assert_non_null(strstr(content, "INFO"));
-    assert_non_null(strstr(content, "ACTION"));
-
-    // Batch ACK & Export
-    assert_non_null(strstr(content, "batchAcknowledgeAll"));
-    assert_non_null(strstr(content, "exportEventsCSV"));
-    assert_non_null(strstr(content, "exportEventsJSON"));
-    assert_non_null(strstr(content, "selectedEvent"));
-}
-
-static void test_event_stream_hub_routing_and_exports(void **state) {
-    (void)state;
-    char router_content[8192];
-    read_file_content("web/core/modules.manifest.yaml", router_content, sizeof(router_content));
-    assert_non_null(strstr(router_content, "events"));
-    assert_non_null(strstr(router_content, "AlarmsView.vue"));
-
-    char index_content[8192];
-    read_file_content("web/core/src/index.ts", index_content, sizeof(index_content));
-    assert_non_null(strstr(index_content, "EventStreamHub"));
-}
 
 static void test_dcu_soe_c_engine_event_recording_and_active_alarms(void **state) {
     (void)state;
@@ -128,8 +53,6 @@ static void test_dcu_soe_event_state_machine_transitions(void **state) {
 
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_event_stream_hub_component_structure),
-        cmocka_unit_test(test_event_stream_hub_routing_and_exports),
         cmocka_unit_test(test_dcu_soe_c_engine_event_recording_and_active_alarms),
         cmocka_unit_test(test_dcu_soe_event_state_machine_transitions),
     };

@@ -12,6 +12,7 @@
 #include "edge_log.h"
 
 int edge_fd_send(int sock_fd, int fd_to_send) {
+    if (sock_fd < 0 || fd_to_send < 0) return -1;
     struct msghdr msg = {0};
     char buf[CMSG_SPACE(sizeof(int))];
     memset(buf, 0, sizeof(buf));
@@ -28,9 +29,10 @@ int edge_fd_send(int sock_fd, int fd_to_send) {
     cmsg->cmsg_type = SCM_RIGHTS;
     cmsg->cmsg_len = CMSG_LEN(sizeof(int));
 
-    *((int *)CMSG_DATA(cmsg)) = fd_to_send;
+    memcpy(CMSG_DATA(cmsg), &fd_to_send, sizeof(int));
 
-    if (sendmsg(sock_fd, &msg, 0) < 0) {
+    ssize_t sent = sendmsg(sock_fd, &msg, 0);
+    if (sent != (ssize_t)io.iov_len) {
         LOG_ERROR(LOG_CAT_BUS, "edge_fd_send failed: %s", strerror(errno));
         return -1;
     }
@@ -38,23 +40,28 @@ int edge_fd_send(int sock_fd, int fd_to_send) {
 }
 
 int edge_fd_recv(int sock_fd) {
+    if (sock_fd < 0) return -1;
     struct msghdr msg = {0};
-    char buf[CMSG_SPACE(sizeof(int))];
-    struct iovec io = {.iov_base = buf, .iov_len = sizeof(buf)};
+    char data[8];
+    char control[CMSG_SPACE(sizeof(int))];
+    struct iovec io = {.iov_base = data, .iov_len = sizeof(data)};
 
     msg.msg_iov = &io;
     msg.msg_iovlen = 1;
-    msg.msg_control = buf;
-    msg.msg_controllen = sizeof(buf);
+    msg.msg_control = control;
+    msg.msg_controllen = sizeof(control);
 
-    if (recvmsg(sock_fd, &msg, 0) < 0) {
+    if (recvmsg(sock_fd, &msg, MSG_CMSG_CLOEXEC) < 0) {
         LOG_ERROR(LOG_CAT_BUS, "edge_fd_recv failed: %s", strerror(errno));
         return -1;
     }
 
     struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
-    if (cmsg && cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
-        return *((int *)CMSG_DATA(cmsg));
+    if (cmsg && cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS &&
+        cmsg->cmsg_len >= CMSG_LEN(sizeof(int)) && cmsg->cmsg_len <= msg.msg_controllen) {
+        int fd = -1;
+        memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
+        return fd;
     }
     return -1;
 }
