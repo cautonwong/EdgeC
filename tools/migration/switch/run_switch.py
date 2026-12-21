@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fcntl
 import hashlib
 import io
 import json
@@ -335,12 +336,24 @@ def _check_manifest_matches_audit(entries: list, states: dict) -> None:
         )
 
 
-def _append_audit(path: Path, entry: dict) -> None:
+def _append_audit(path: Path, entry: dict, allow_broken_tail: bool = False) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    entry["prev_hash"] = _audit_tail_hash(path)
+    try:
+        entry["prev_hash"] = _audit_tail_hash(path)
+    except SwitchError:
+        if not allow_broken_tail:
+            raise
+        entry["prev_hash"] = CHAIN_GENESIS
     entry["hash"] = audit_hash(entry)
+    needs_newline = False
+    if path.exists() and path.stat().st_size > 0:
+        with open(path, "rb") as tail_handle:
+            tail_handle.seek(-1, os.SEEK_END)
+            needs_newline = tail_handle.read(1) != b"\n"
     with open(path, "a", encoding="utf-8") as handle:
+        if needs_newline:
+            handle.write("\n")
         handle.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
@@ -350,6 +363,21 @@ def _launch_path(args) -> Path:
     if args.launch_config:
         return Path(args.launch_config)
     return Path(args.audit).resolve().parent / "launch.json"
+
+
+@contextlib.contextmanager
+def _state_lock(args):
+    if getattr(args, "dry_run", False):
+        yield
+        return
+    lock_path = Path(f"{args.audit}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def build_launch(manifest: dict, old_dir: str, new_dir: str) -> dict:
@@ -528,68 +556,73 @@ def cmd_status(args) -> int:
 
 
 def cmd_switch(args) -> int:
-    manifest, _ = _load_context(args)
-    to = args.to
-    if to == "old":
-        raise PolicyError("switch --to old is the kill switch; run `run_switch.py ... kill`")
-    if args.parity_report and to != "new":
-        raise SwitchError("--parity-report is only valid with --to new")
-    targets = _select_targets(manifest, to, args.capability)
-    if to == "new":
-        _require_parity(args, targets)
-    before = _states(manifest)
-    for cap in targets:
-        cap["state"] = to
-    entry = _audit_entry(args, before, manifest, targets, to, rollback=False)
-    launch = build_launch(manifest, args.old_dir, args.new_dir)
-    if not args.dry_run:
-        _write_json_atomic(Path(args.manifest), manifest)
-        _write_json_atomic(_launch_path(args), launch)
-        _append_audit(Path(args.audit), entry)
-    summary = {
-        "ok": True,
-        "dry_run": bool(args.dry_run),
-        "manifest": str(Path(args.manifest).resolve()),
-        "audit": str(Path(args.audit).resolve()),
-        "launch_config": str(_launch_path(args).resolve()),
-        "transition": entry["transition"],
-        "coverage": entry["coverage"],
-        "gate": entry["gate"],
-        "capabilities": [cap["id"] for cap in targets],
-    }
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
-    return 0
+    with _state_lock(args):
+        manifest, _ = _load_context(args)
+        to = args.to
+        if to == "old":
+            raise PolicyError("switch --to old is the kill switch; run `run_switch.py ... kill`")
+        if args.parity_report and to != "new":
+            raise SwitchError("--parity-report is only valid with --to new")
+        targets = _select_targets(manifest, to, args.capability)
+        if to == "new":
+            _require_parity(args, targets)
+        before = _states(manifest)
+        for cap in targets:
+            cap["state"] = to
+        entry = _audit_entry(args, before, manifest, targets, to, rollback=False)
+        launch = build_launch(manifest, args.old_dir, args.new_dir)
+        if not args.dry_run:
+            _write_json_atomic(Path(args.manifest), manifest)
+            _write_json_atomic(_launch_path(args), launch)
+            _append_audit(Path(args.audit), entry)
+        summary = {
+            "ok": True,
+            "dry_run": bool(args.dry_run),
+            "manifest": str(Path(args.manifest).resolve()),
+            "audit": str(Path(args.audit).resolve()),
+            "launch_config": str(_launch_path(args).resolve()),
+            "transition": entry["transition"],
+            "coverage": entry["coverage"],
+            "gate": entry["gate"],
+            "capabilities": [cap["id"] for cap in targets],
+        }
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
 
 
 def cmd_kill(args) -> int:
-    manifest, _ = _load_context(args)
-    before = _states(manifest)
-    targets = [cap for cap in manifest["capabilities"] if cap["state"] != "old"]
-    if not targets:
-        targets = list(manifest["capabilities"])
-    for cap in manifest["capabilities"]:
-        cap["state"] = "old"
-    entry = _audit_entry(args, before, manifest, targets, "old", rollback=True)
-    launch = build_launch(manifest, args.old_dir, args.new_dir)
-    if not args.dry_run:
-        _write_json_atomic(Path(args.manifest), manifest)
-        _write_json_atomic(_launch_path(args), launch)
-        _append_audit(Path(args.audit), entry)
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "dry_run": bool(args.dry_run),
-                "transition": entry["transition"],
-                "coverage": entry["coverage"],
-                "gate": entry["gate"],
-                "rollback_cmd": entry["rollback_cmd"],
-            },
-            ensure_ascii=False,
-            indent=2,
+    with _state_lock(args):
+        # The kill switch must converge to old even after a crash left the
+        # manifest drifted or the audit hash chain broken. Only kill gets this
+        # recovery path; switch/status/gate still fail closed via _load_context.
+        manifest = load_manifest(args.manifest)
+        before = _states(manifest)
+        targets = [cap for cap in manifest["capabilities"] if cap["state"] != "old"]
+        if not targets:
+            targets = list(manifest["capabilities"])
+        for cap in manifest["capabilities"]:
+            cap["state"] = "old"
+        entry = _audit_entry(args, before, manifest, targets, "old", rollback=True)
+        launch = build_launch(manifest, args.old_dir, args.new_dir)
+        if not args.dry_run:
+            _write_json_atomic(Path(args.manifest), manifest)
+            _write_json_atomic(_launch_path(args), launch)
+            _append_audit(Path(args.audit), entry, allow_broken_tail=True)
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "dry_run": bool(args.dry_run),
+                    "transition": entry["transition"],
+                    "coverage": entry["coverage"],
+                    "gate": entry["gate"],
+                    "rollback_cmd": entry["rollback_cmd"],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
         )
-    )
-    return 0
+        return 0
 
 
 def cmd_gate(args) -> int:

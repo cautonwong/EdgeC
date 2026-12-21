@@ -21,17 +21,17 @@
 
 static iems_app_t *g_app_owner;
 
-/* LC1..LC10 PCS.SmokeDetectStatus/TempDetectStatus 输入表。真实 tag id 由 B1 提供;
- * 全 0 时每一位都不可用, tick 恒不 trip (失败安全)。 */
-static const uint32_t s_fire_input_tags[IEMS_FIRE_INPUT_COUNT] = {0};
-
+/* LC1..LC10 PCS.SmokeDetectStatus/TempDetectStatus 输入表来自 schema-validated
+ * 站点配置 (system_cfg.json fire_input_tags)。缺配时全 0: 每一位都不可用,
+ * tick 按 fail-closed 策略在超过阈值后锁存急停，而不是放行。 */
 static void _fire_inputs_read(iems_app_t *app, uint64_t now_ms, iems_fire_inputs_t *inputs) {
     inputs->valid_mask = 0u;
     inputs->active_mask = 0u;
     for (uint32_t i = 0u; i < IEMS_FIRE_INPUT_COUNT; i++) {
-        if (s_fire_input_tags[i] == 0u) continue;
+        const uint32_t tag_id = app->site.fire_input_tags[i];
+        if (tag_id == 0u) continue;
         pipe_msg_t msg;
-        if (app->latest_value.read(app->latest_value.ctx, s_fire_input_tags[i], &msg) != 0) {
+        if (app->latest_value.read(app->latest_value.ctx, tag_id, &msg) != 0) {
             continue;
         }
         if (msg.ts == 0u) continue;
@@ -176,6 +176,14 @@ static void _monitor_latest_tick(uv_timer_t *handle) {
 int iems_app_start(iems_app_t *app) {
     if (!app || app->started) return -1;
 
+    if (app->site.bess_cabinet_count > 1) {
+        LOG_ERROR(LOG_CAT_CORE,
+                  "IEMS start: bess_cabinet_count=%u refused; per-cabinet PCS routing not "
+                  "implemented",
+                  (unsigned)app->site.bess_cabinet_count);
+        return -1;
+    }
+
     if (!app->buses_attempted) {
         LOG_ERROR(LOG_CAT_CORE,
                   "IEMS start: iems_app_connect_buses() was never called; southbound buses are "
@@ -202,6 +210,10 @@ int iems_app_start(iems_app_t *app) {
         LOG_ERROR(LOG_CAT_CORE, "IEMS vendor control: template polling start failed");
         return -1;
     }
+
+    /* Assembly migrations run after uv_loop_init() set loop->time; refresh the
+     * cached clock before arming timers so their deadlines start from now. */
+    uv_update_time(app->loop);
 
     uv_timer_init(app->loop, &app->timer_observe);
     app->timer_observe.data = app;
@@ -270,19 +282,23 @@ void iems_app_destroy(iems_app_t *app) {
     }
     iems_internal_bus_stop(&app->internal_bus);
 
-    /* Stop the OPC UA thread (its main-loop handoff) and the vendor timer
-     * before the orchestrator detaches the io handles they borrow, so no
+    /* Stop the OPC UA thread (its main-loop handoff) and the vendor polling
+     * timer before the orchestrator detaches the io handles they borrow, so no
      * callback can run against a half-dismantled bus. */
     iems_opcua_service_destroy(app->opcua);
     app->opcua = NULL;
-    iems_vendor_control_destroy(app->vendor);
-    app->vendor = NULL;
+    iems_vendor_control_stop(app->vendor);
 
     /* The engines borrow io handles from the north/south planes. Detach them
      * while those io handles are still open; closing a listener or link first
-     * would leave detach calling uv_poll_stop on an already-closing handle. */
+     * would leave detach calling uv_poll_stop on an already-closing handle.
+     * bus_orchestrator_destroy clears the arbiter executor and detaches every
+     * engine, so pending vendor read completions can no longer fire; only then
+     * is it safe to free vc (its callbacks carry a raw vc pointer). */
     if (app->orch) bus_orchestrator_destroy(app->orch);
     app->orch = NULL;
+    iems_vendor_control_destroy(app->vendor);
+    app->vendor = NULL;
 
     iems_ui_channel_close(&app->ui);
     iems_north_listener_close(&app->north_listener);

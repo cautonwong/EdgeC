@@ -17,6 +17,9 @@ extern "C" {
 
 #define IEMS_FIRE_INPUT_COUNT 20u
 #define IEMS_FIRE_INPUT_MASK_ALL ((1u << IEMS_FIRE_INPUT_COUNT) - 1u)
+/* Consecutive ticks with an incomplete valid set tolerated before the tick
+ * controller fails closed (locks the PCS emergency stop). */
+#define IEMS_FIRE_UNAVAILABLE_MAX_TICKS 3u
 
 typedef enum {
     FIRE_STAGE_NORMAL = 0,
@@ -96,9 +99,12 @@ int iems_fire_interlock_reset(iems_fire_safety_interlock_t* fire);
  * @brief 按 v3 语义推进消防联锁 (100ms 周期执行)
  *
  * 险情 = valid_mask & active_mask & IEMS_FIRE_INPUT_MASK_ALL 非零。任一有效位为 true 时
- * 同一拍置 is_pcs_emergency_stop=true；只有确认全 valid 且无险情的采样才清除 trip。
- * 已 trip 后丢失传感器 (valid 不全或全无) 保持锁存，绝不 fail-open。不设倒计时，
- * 不置气体释放、breaker/damper/fan 或声光报警。缺任何 valid 位计入 unavailable_ticks。
+ * 同一拍置 is_pcs_emergency_stop=true。Fail-closed 策略（替代旧的传感器失联放行）：
+ * 缺任何 valid 位计入 unavailable_ticks，全 valid 采样清零该计数；
+ * unavailable_ticks > IEMS_FIRE_UNAVAILABLE_MAX_TICKS（连续 3 拍仍不完整）时同样锁存
+ * is_pcs_emergency_stop=true。只有确认全 valid 且无险情、且未达 FIRE_STAGE_2_ALARM
+ * 且未释放灭火气体 (is_gas_released) 的采样才清除 trip；其余情况保持锁存。
+ * 不设倒计时，不置气体释放、breaker/damper/fan 或声光报警。
  * now_ms <= last_tick_ms 的拍跳过并计入 clock_regressions，不改变 trip。
  *
  * @param fire 联锁控制器

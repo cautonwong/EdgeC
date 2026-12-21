@@ -23,6 +23,8 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "edge_fs_sync.h"
+
 _Static_assert(sizeof(launcher_child_result_t) == 8, "child result is pipe-stable");
 
 static uint32_t g_degraded;
@@ -47,17 +49,7 @@ static int write_text(const char *dir, const char *file, const char *text) {
 }
 
 int launcher_mkdir_p(const char *path) {
-    char tmp[PATH_MAX];
-    int n = snprintf(tmp, sizeof(tmp), "%s", path);
-    if (n < 0 || (size_t)n >= sizeof(tmp)) return -1;
-    for (char *p = tmp + 1; *p; p++) {
-        if (*p != '/') continue;
-        *p = '\0';
-        if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
-        *p = '/';
-    }
-    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
-    return 0;
+    return edge_fs_mkdir_p(path);
 }
 
 int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, char *out,
@@ -215,7 +207,8 @@ static int setup_mounts(const launch_spec_t *spec) {
             degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "data bind");
             return -1;
         }
-        if (mount(NULL, spec->data_dir, NULL, MS_BIND | MS_REMOUNT, NULL) != 0) {
+        if (mount(NULL, spec->data_dir, NULL,
+                  MS_BIND | MS_REMOUNT | MS_NOEXEC | MS_NOSUID | MS_NODEV, NULL) != 0) {
             degrade(EDGEC_LAUNCH_DEGRADED_MOUNT, "data read-write");
             return -1;
         }
@@ -254,33 +247,54 @@ static int drop_privileges(const launch_spec_t *spec) {
 #include "seccomp_allowlist.h"
 
 /* app-host locks exec down itself after startup; here only fexecve needs it. */
-static int install_seccomp_minimal(void) {
 #ifdef EDGE_AUDIT_ARCH
-    static const struct sock_filter filter[] = {
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)EDGE_AUDIT_ARCH, 1, 0),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
-        /* clone: reject namespace-creating flags so the mount sandbox cannot be undone. */
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_clone, 0, 4),
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, args[0])),
-        BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
-                 (uint32_t)(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWPID |
-                            CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0),
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
-        EDGE_SECCOMP_ALLOWLIST,
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
-    };
+static const struct sock_filter k_seccomp_minimal_filter[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)EDGE_AUDIT_ARCH, 1, 0),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
+    /* clone: allow only without namespace flags; zero flags returns ALLOW directly
+     * instead of falling into the allowlist with A still holding the masked args. */
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_clone, 0, 5),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, args[0])),
+    BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
+             (uint32_t)(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWPID |
+                        CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+#ifdef __NR_clone3
+    /* clone3 takes a pointer to clone_args; make glibc fall back to the filtered clone. */
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_clone3, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA)),
+#endif
+    EDGE_SECCOMP_ALLOWLIST,
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+};
+#endif
+
+const struct sock_filter *launcher_seccomp_minimal_filter(size_t *len) {
+#ifdef EDGE_AUDIT_ARCH
+    if (len) *len = sizeof(k_seccomp_minimal_filter) / sizeof(k_seccomp_minimal_filter[0]);
+    return k_seccomp_minimal_filter;
+#else
+    (void)len;
+    return NULL;
+#endif
+}
+
+static int install_seccomp_minimal(void) {
+    size_t filter_len = 0;
+    const struct sock_filter *filter = launcher_seccomp_minimal_filter(&filter_len);
+    if (!filter || filter_len == 0) {
+        errno = ENOSYS;
+        return -1;
+    }
     struct sock_fprog prog = {
-        .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+        .len = (unsigned short)filter_len,
         .filter = (struct sock_filter *)(uintptr_t)filter,
     };
     return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
-#else
-    errno = ENOSYS;
-    return -1;
-#endif
 }
 
 static void close_unneeded_fds(int target_fd, uint32_t fd_count, int keep_fd) {

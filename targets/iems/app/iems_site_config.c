@@ -90,6 +90,49 @@ static int _parse_soc_policy(cJSON *root, iems_soc_policy_t *out, char *err, siz
     return 0;
 }
 
+static int _parse_fire_tags(cJSON *root, iems_site_config_t *out, char *err, size_t err_size) {
+    static const char k_path[] = "system_cfg.json.fire_input_tags";
+    cJSON *tags = cJSON_GetObjectItemCaseSensitive(root, "fire_input_tags");
+    if (!tags) {
+        if (out->pcs_write_enable) {
+            return iems_config_fail(err, err_size, "MISSING_KEY", k_path,
+                                    "pcs_write_enable=true requires fire_input_tags");
+        }
+        return 0;
+    }
+    if (!cJSON_IsArray(tags)) {
+        return iems_config_fail(err, err_size, "INVALID_TYPE", k_path, "expected array");
+    }
+    if (cJSON_GetArraySize(tags) != (int)IEMS_FIRE_INPUT_COUNT) {
+        return iems_config_fail(err, err_size, "INVALID_VALUE", k_path,
+                                "must list exactly 20 tag ids");
+    }
+    uint32_t parsed[IEMS_FIRE_INPUT_COUNT] = {0};
+    for (int i = 0; i < (int)IEMS_FIRE_INPUT_COUNT; i++) {
+        char path[128];
+        iems_config_path_index(path, sizeof(path), k_path, (size_t)i);
+        cJSON *item = cJSON_GetArrayItem(tags, i);
+        if (!cJSON_IsNumber(item)) {
+            return iems_config_fail(err, err_size, "INVALID_TYPE", path, "expected tag id number");
+        }
+        double raw = item->valuedouble;
+        if (!isfinite(raw) || raw < 1.0 || raw > 4294967295.0 || raw != (double)(uint32_t)raw) {
+            return iems_config_fail(err, err_size, "INVALID_VALUE", path,
+                                    "expected positive integer tag id");
+        }
+        uint32_t tag_id = (uint32_t)raw;
+        for (int j = 0; j < i; j++) {
+            if (parsed[j] == tag_id) {
+                return iems_config_fail(err, err_size, "DUPLICATE_TAG", path,
+                                        "fire input tag id listed twice");
+            }
+        }
+        parsed[i] = tag_id;
+    }
+    memcpy(out->fire_input_tags, parsed, sizeof(parsed));
+    return 0;
+}
+
 static int _parse_site(cJSON *root, iems_site_config_t *out, char *err, size_t err_size) {
     if (iems_config_check_root(root, IEMS_SITE_CONFIG_FILE, err, err_size) != 0) return -1;
 
@@ -112,6 +155,7 @@ static int _parse_site(cJSON *root, iems_site_config_t *out, char *err, size_t e
     }
     if (cabinet_count > 0) parsed.bess_cabinet_count = (uint8_t)cabinet_count;
 
+    if (_parse_fire_tags(root, &parsed, err, err_size) != 0) return -1;
     if (_parse_soc_policy(root, &parsed.soc_policy, err, err_size) != 0) return -1;
     *out = parsed;
     return 0;
@@ -121,6 +165,7 @@ void iems_site_config_default(iems_site_config_t *out) {
     if (!out) return;
     out->pcs_write_enable = false;
     out->bess_cabinet_count = 1;
+    memset(out->fire_input_tags, 0, sizeof(out->fire_input_tags));
     iems_soc_policy_default(&out->soc_policy);
 }
 

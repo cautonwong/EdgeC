@@ -44,12 +44,7 @@ add_library(dcu_app_lib STATIC
     app/dcu_discovery.c
     app/dcu_event_monitor.c
     app/dcu_698_outage_bridge.c
-    app/dcu_vertical_tasks.c
-    app/dcu_horizontal_tasks.c
     app/dcu_soe_event_engine.c
-    app/dcu_peripheral_telecontrol.c
-    app/dcu_data_fusion_engine.c
-    app/dcu_dlt698_mgmt_engine.c
     app/dcu_app_daemon.c
     app/dcu_twin_source.c
     app/dcu_driver_adapter.c

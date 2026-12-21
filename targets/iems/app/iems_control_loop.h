@@ -14,7 +14,8 @@
  *
  * Gate: the write path is open only when the schema-validated site config set
  * pcs_write_enable AND the loop watchdog is not degraded AND the fire
- * interlock is not tripped. Default is closed.
+ * interlock is not tripped AND the fire inputs are not unavailable beyond
+ * IEMS_FIRE_UNAVAILABLE_MAX_TICKS. Default is closed.
  */
 
 #ifndef IEMS_CONTROL_LOOP_H
@@ -58,7 +59,8 @@ bool iems_control_loop_gate_open(const iems_node_t *node, bool site_write_enable
 int iems_control_loop_bind_safety_route(iems_control_loop_ctx_t *ctx);
 
 /* Build the BESS aggregate with the site policy window and this module's ports.
- * Returns NULL on invalid config/ports. */
+ * Returns NULL on invalid config/ports, and for bess_cabinet_count > 1 until
+ * per-cabinet PCS routing exists (startup refusal; parser keeps 1..20). */
 iems_bess_t *iems_control_loop_bess_create(iems_control_loop_ctx_t *ctx,
                                            iems_bess_storage_t *storage,
                                            const iems_site_config_t *site);

@@ -33,6 +33,8 @@ type Exports struct {
 	Stop    func()
 }
 
+const eventQueueCap = 16
+
 type Client struct {
 	r       *bufio.Reader
 	w       io.Writer
@@ -78,18 +80,19 @@ func (c *Client) Dispatch(request map[string]any) map[string]any {
 	return map[string]any{"id": id, "ok": true, "result": map[string]any{}}
 }
 
-func (c *Client) call(fn string, args any) (json.RawMessage, error) {
-	id := c.nextID
-	c.nextID++
-	body, err := json.Marshal(map[string]any{"id": id, "fn": fn, "args": args})
+func (c *Client) writeMessage(message any) error {
+	body, err := json.Marshal(message)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var prefix [4]byte
 	binary.BigEndian.PutUint32(prefix[:], uint32(len(body)))
-	if _, err := c.w.Write(append(prefix[:], body...)); err != nil {
-		return nil, err
-	}
+	_, err = c.w.Write(append(prefix[:], body...))
+	return err
+}
+
+func (c *Client) readFrame() ([]byte, error) {
+	var prefix [4]byte
 	if _, err := io.ReadFull(c.r, prefix[:]); err != nil {
 		return nil, err
 	}
@@ -98,22 +101,56 @@ func (c *Client) call(fn string, args any) (json.RawMessage, error) {
 	if _, err := io.ReadFull(c.r, payload); err != nil {
 		return nil, err
 	}
-	var response struct {
-		ID     uint64          `json:"id"`
-		OK     bool            `json:"ok"`
-		Result json.RawMessage `json:"result"`
-		Code   string          `json:"code"`
-	}
-	if err := json.Unmarshal(payload, &response); err != nil {
+	return payload, nil
+}
+
+func (c *Client) call(fn string, args any) (json.RawMessage, error) {
+	id := c.nextID
+	c.nextID++
+	if err := c.writeMessage(map[string]any{"id": id, "fn": fn, "args": args}); err != nil {
 		return nil, err
 	}
-	if response.ID != id {
-		return nil, &Error{Code: "protocol"}
+	var events []map[string]any
+	for {
+		payload, err := c.readFrame()
+		if err != nil {
+			return nil, err
+		}
+		var probe map[string]any
+		if err := json.Unmarshal(payload, &probe); err != nil {
+			return nil, err
+		}
+		// Host event ids and call ids are independent sequences; match by fn.
+		if frameFn, _ := probe["fn"].(string); frameFn == "app_on_event" {
+			if len(events) == eventQueueCap {
+				events = events[1:]
+			}
+			events = append(events, probe)
+			continue
+		}
+		var response struct {
+			ID     uint64          `json:"id"`
+			OK     bool            `json:"ok"`
+			Result json.RawMessage `json:"result"`
+			Code   string          `json:"code"`
+		}
+		if err := json.Unmarshal(payload, &response); err != nil {
+			return nil, err
+		}
+		if response.ID != id {
+			return nil, &Error{Code: "protocol"}
+		}
+		for _, event := range events {
+			c.Dispatch(event)
+			if err := c.writeMessage(map[string]any{"id": event["id"]}); err != nil {
+				return nil, err
+			}
+		}
+		if !response.OK {
+			return nil, &Error{Code: response.Code}
+		}
+		return response.Result, nil
 	}
-	if !response.OK {
-		return nil, &Error{Code: response.Code}
-	}
-	return response.Result, nil
 }
 
 func (c *Client) PointResolve(name string) (uint32, string, error) {

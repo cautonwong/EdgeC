@@ -51,7 +51,8 @@ static void test_edge_cli_dds_discovery(void **state) {
     int status = pclose(fp);
     assert_int_equal(status, 0);
 
-    assert_non_null(strstr(buffer, "Cyclone DDS Distributed Participants"));
+    assert_non_null(strstr(buffer, "SIMULATED"));
+    assert_non_null(strstr(buffer, "NOT LIVE"));
     assert_non_null(strstr(buffer, "IEMS_PCS_Controller"));
     assert_non_null(strstr(buffer, "DCU_Feeder_Gateway"));
 
@@ -88,7 +89,7 @@ static void test_edge_cli_dds_stats(void **state) {
     int status = pclose(fp);
     assert_int_equal(status, 0);
 
-    assert_non_null(strstr(buffer, "Cyclone DDS Real-Time Performance"));
+    assert_non_null(strstr(buffer, "SIMULATED Cyclone DDS RTPS Traffic Telemetry (NOT LIVE)"));
     assert_non_null(strstr(buffer, "Packets TX"));
     assert_non_null(strstr(buffer, "Fast-Track Zero-Copy Lat"));
 }
@@ -112,7 +113,7 @@ static void test_edge_cli_dds_dump(void **state) {
     int status = pclose(fp);
     assert_int_equal(status, 0);
 
-    assert_non_null(strstr(buffer, "Live RTPS CDR Packet Snooper"));
+    assert_non_null(strstr(buffer, "SIMULATED RTPS CDR Packet Snooper (NOT LIVE"));
     assert_non_null(strstr(buffer, "Topic: edgeos/telemetry/yc"));
 }
 

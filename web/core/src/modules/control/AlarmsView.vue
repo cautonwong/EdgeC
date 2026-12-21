@@ -2,8 +2,7 @@
 /**
  * 告警与事件（§8.3）。
  *
- * 与旧 EventStreamHub 的区别：数据面从"契约点位轮询"换成 `/api/v1/alarms`，
- * 新增告警靠 WebSocket `alarm` 主题推过来——页面不用轮询、也不用用户点刷新。
+ * 数据面使用 `/api/v1/alarms`，新增告警靠 WebSocket `alarm` 主题推过来——页面不用轮询、也不用用户点刷新。
  * 确认告警是写操作，按 core.alarm:write 判定（服务端也判）。
  */
 import { computed, onMounted, ref } from 'vue';

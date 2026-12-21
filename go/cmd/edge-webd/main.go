@@ -65,7 +65,14 @@ func main() {
 	if err != nil {
 		log.Fatalf("edge-webd: listen %s: %v", cfg.listen, err)
 	}
-	server := &http.Server{Handler: webd, ReadHeaderTimeout: 10 * time.Second}
+	// ReadTimeout still allows an 8 MiB proxy body on a slow link; login and
+	// WebSocket frames enforce their own shorter read deadlines.
+	server := &http.Server{
+		Handler:           webd,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       2 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+	}
 	if cfg.insecureLoopback {
 		log.Printf("edge-webd: plaintext loopback %s (UDS %s)", cfg.listen, cfg.uds)
 	} else {

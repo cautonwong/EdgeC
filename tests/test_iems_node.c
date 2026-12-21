@@ -254,6 +254,9 @@ static void test_iems_node_fire_safety_trip(void **state) {
     // 触发紧急停机
     int rc = iems_node_emergency_trip(node, "SMOKE_DETECTED_ZONE_1");
     assert_int_equal(rc, 0);
+    /* mode switches to FAULT only after GRID_PQ zeroing; current stays 0. */
+    assert_float_equal(iems_node_get_pcs(node)->current_active_kw, 0.0, 0.001);
+    assert_int_equal(iems_node_get_pcs(node)->mode, PCS_MODE_FAULT);
 
     // 停机后再次尝试调度功率必须被拒绝 (-2)
     rc = iems_node_dispatch_power(node, 100.0, &actual_kw);
@@ -265,6 +268,21 @@ static void test_iems_node_fire_safety_trip(void **state) {
     pipe_msg_t msg;
     assert_int_equal(_read_tag(hub, IEMS_TAG_PCS_CONTROL, &msg), 0);
     assert_float_equal(msg.payload.val.f, 0.0, 0.001);
+}
+
+/* 5b. stop 先把有功归零再切 STANDBY。 */
+static void test_iems_node_stop_zeroes_power(void **state) {
+    test_fixture_t *fix = (test_fixture_t *)*state;
+    iems_node_t *node = fix->node;
+
+    iems_node_update_bms_rack(node, 1, 750.0, 0.0, 50.0, 25.0);
+    double actual_kw = 0.0;
+    assert_int_equal(iems_node_dispatch_power(node, 120.0, &actual_kw), 0);
+    assert_float_equal(actual_kw, 120.0, 0.001);
+
+    assert_int_equal(iems_node_stop(node), 0);
+    assert_float_equal(iems_node_get_pcs(node)->current_active_kw, 0.0, 0.001);
+    assert_int_equal(iems_node_get_pcs(node)->mode, PCS_MODE_STANDBY);
 }
 
 /* 6. 验证控制环路延迟统计与看门狗超时降级 (AEP-407) */
@@ -367,6 +385,7 @@ static void test_iems_node_stale_sample_does_not_overwrite_control(void **state)
 
     iems_execution_port_t port = {.ctx = NULL, .write_tag = fake_write};
     assert_int_equal(iems_node_set_execution_port(node, port), 0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
 
     // 控制写先落 shadow,ts 是写提交时刻
     assert_int_equal(iems_node_write_tag(node, 0, 1, 0, IEMS_TAG_VOLTAGE_PHASE_A, 220.0,
@@ -463,6 +482,7 @@ static void test_iems_node_control_write_lands_in_device_slot(void **state) {
 
     iems_execution_port_t port = {.ctx = NULL, .write_tag = fake_write};
     assert_int_equal(iems_node_set_execution_port(node, port), 0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
 
     assert_int_equal(iems_node_write_tag(node, 0, 1, 1, IEMS_TAG_VOLTAGE_PHASE_A, 220.0,
                                          "ModbusRTU", NULL, NULL),
@@ -760,6 +780,8 @@ int main(void) {
         cmocka_unit_test(test_iems_node_no_soc_literal),
         cmocka_unit_test_setup_teardown(test_iems_node_bms_invariants, setup_node, teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_fire_safety_trip, setup_node, teardown_node),
+        cmocka_unit_test_setup_teardown(test_iems_node_stop_zeroes_power, setup_node,
+                                        teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_control_loop_latency_watchdog, setup_node,
                                         teardown_node),
         cmocka_unit_test_setup_teardown(test_iems_node_ingest_sample, setup_node, teardown_node),

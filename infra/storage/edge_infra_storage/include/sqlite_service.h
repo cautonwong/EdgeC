@@ -103,13 +103,21 @@ int sqlite_svc_insert_at(sqlite_svc_t *svc, const PipeMsg *msg, uint64_t wall_ts
 int sqlite_svc_flush_sync(sqlite_svc_t *svc);
 
 /**
- * @brief 立即执行一次容量回收（定时器每分钟也调用）。
+ * @brief 立即同步执行一次容量回收（定时器走 sqlite_svc_gc_async 线程池路径）。
  *
  * 以主库 + `-wal` 的总字节数对照 config.max_db_size_mb。分表策略只在存在
  * 多于一张分表且不删除 current_shard 时才 DROP 最旧表；单表策略按最旧 10%
  * 删除（至少保留 1 行）。返回 1 有回收、0 无需回收、负值失败。
  */
 int sqlite_svc_gc_now(sqlite_svc_t *svc);
+
+/**
+ * @brief 在 libuv 线程池异步执行一次容量回收（定时器走此路径）。
+ *
+ * 返回 0 表示已排队或无需执行；-1 表示排队失败。数据库生命周期内完成，
+ * destroy 会等待在途 worker 后再释放。
+ */
+int sqlite_svc_gc_async(sqlite_svc_t *svc);
 
 // 查询回调定义
 typedef int (*sqlite_svc_query_cb)(void *user_data, PipeMsg *msg);

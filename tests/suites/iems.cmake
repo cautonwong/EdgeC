@@ -73,10 +73,14 @@ set_property(TEST test_iems_reactive_stub_app APPEND PROPERTY
 # in .local/ shared libraries (such as libddsc.so.11) from EDGE_TEST_GROUP.
 add_executable(test_edge_launcher
     test_edge_launcher.c
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/sandbox.c
+    ${CMAKE_SOURCE_DIR}/infra/storage/edge_infra_storage/edge_fs_sync.c
     ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_client.c
     ${CMAKE_SOURCE_DIR}/infra/platform/src/edge_launcher_spec.c)
 target_include_directories(test_edge_launcher PRIVATE
-    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include)
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher)
 target_link_libraries(test_edge_launcher PRIVATE
     edge_common_interface
     OpenSSL::Crypto
@@ -763,20 +767,7 @@ add_test(NAME test_datahub_subscription COMMAND test_datahub_subscription)
 # 与 dcu_poller / edge_api 重复且无产品使用。
 
 # ARCH-DEEP-03 时序存储、WAL 崩溃一致性与 SnF 统一仓储测试
-add_executable(test_telemetry_store_crash test_telemetry_store_crash.c)
-target_link_libraries(test_telemetry_store_crash PRIVATE -Wl,--start-group
-    edge_infra
-    edge_io
-    edge_stream
-    edge_core
-    edge_runtime
-    iems_app_lib
-    edge_linux_platform -Wl,--end-group
-    edge_common_interface
-    cmocka::cmocka
-    pthread dl rt m)
-add_test(NAME test_telemetry_store_crash COMMAND test_telemetry_store_crash)
-
+# 已随 review #20 删除无生产调用的 edge_telemetry_store 与 test_telemetry_store_crash。
 
 # ARCH-DEEP-04 流计算 DAG 管道声明式自装配引擎测试
 add_executable(test_stream_yaml_assembly test_stream_yaml_assembly.c)

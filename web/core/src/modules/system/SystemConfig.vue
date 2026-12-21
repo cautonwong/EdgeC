@@ -36,14 +36,14 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
-import axios from 'axios';
+import { request } from '../../sdk/http';
 
 const parameters = ref<any[]>([]);
 
 const fetchParams = async () => {
   try {
-    const res = await axios.get('/api/v1/system/config');
-    parameters.value = (res.data.params || []).map((p: any) => ({
+    const res = await request<{ params?: any[] }>('/api/v1/system/config');
+    parameters.value = (res.params || []).map((p: any) => ({
       ...p,
       pendingValue: p.value
     }));
@@ -57,9 +57,12 @@ const fetchParams = async () => {
 
 const updateParam = async (param: any) => {
   try {
-    await axios.post('/api/v1/system/config', {
-      key: param.key,
-      value: parseFloat(param.pendingValue)
+    await request('/api/v1/system/config', {
+      method: 'POST',
+      body: {
+        key: param.key,
+        value: parseFloat(param.pendingValue)
+      }
     });
     alert(`Parameter ${param.key} queued for update.`);
     fetchParams();

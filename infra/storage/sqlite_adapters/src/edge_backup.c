@@ -20,6 +20,7 @@
 #include "sqlite_service.h"
 #include "edge_tar.h"
 #include "edge_digest.h"
+#include "edge_fs_sync.h"
 
 #define TAR_BLOCK 512u
 #define MANIFEST_MAX (64u * 1024u)
@@ -27,22 +28,6 @@
 static int fail(char *reason, size_t size, const char *text) {
     if (reason && size) snprintf(reason, size, "%s", text);
     return -1;
-}
-
-static void fsync_parent(const char *path) {
-    char dir[512];
-    snprintf(dir, sizeof(dir), "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (slash) {
-        *slash = '\0';
-    } else {
-        snprintf(dir, sizeof(dir), ".");
-    }
-    int fd = open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd >= 0) {
-        (void)fsync(fd);
-        close(fd);
-    }
 }
 
 static int write_padding(FILE *out, size_t size) {
@@ -209,7 +194,7 @@ int edge_backup_create(const char *db_path, const char *out_path, char *reason,
         unlink(bundle);
         return fail(reason, reason_size, "bundle rename failed");
     }
-    fsync_parent(out_path);
+    edge_fs_fsync_parent(out_path);
     return 0;
 }
 
@@ -309,6 +294,6 @@ int edge_backup_restore(const char *bundle_path, const char *db_path, char *reas
         if (moved_old) rename(previous, db_path);
         return fail(reason, reason_size, "cannot install the restored database");
     }
-    fsync_parent(db_path);
+    edge_fs_fsync_parent(db_path);
     return 0;
 }

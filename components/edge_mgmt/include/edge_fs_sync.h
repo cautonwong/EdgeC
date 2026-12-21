@@ -17,4 +17,7 @@ int edge_fs_write_file_sync(const char *path, const void *data, size_t len);
 /** fsync the parent directory of path (best effort; path is not modified). */
 void edge_fs_fsync_parent(const char *path);
 
+/** Recursively create path directories (0755). Returns 0 on success, -1 otherwise. */
+int edge_fs_mkdir_p(const char *path);
+
 #endif /* EDGE_FS_SYNC_H */

@@ -238,6 +238,7 @@ static void test_normal_mode_write_reaches_port_once(void **state) {
     fake_bus_t bus = {0};
     iems_execution_port_t port = {.ctx = &bus, .shadow_mode = false, .write_tag = fake_write};
     assert_int_equal(iems_node_set_execution_port(f->node, port), 0);
+    assert_int_equal(iems_node_set_write_enable(f->node, true), 0);
 
     assert_int_equal(iems_node_write_tag(f->node, 0, 7, 1, IEMS_TAG_GRID_POWER, 42.5,
                                          "ModbusRTU", NULL, NULL),

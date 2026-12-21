@@ -44,15 +44,15 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
-import axios from 'axios';
+import { request } from '../../sdk/http';
 
 const pipelines = ref<any[]>([]);
 
 const fetchPipelines = async () => {
   try {
-    const res = await axios.get('/api/v1/pipelines');
+    const res = await request<any>('/api/v1/pipelines');
     // 如果返回的是列表，直接赋值；如果是对象，提取 values
-    pipelines.value = Array.isArray(res.data) ? res.data : Object.values(res.data);
+    pipelines.value = Array.isArray(res) ? res : Object.values(res ?? {});
   } catch (e) {
     // Mock for development
     pipelines.value = [

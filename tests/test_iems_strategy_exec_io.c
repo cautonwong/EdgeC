@@ -87,6 +87,7 @@ static void fixture_up(fixture_t *f, const char *tag) {
     };
     f->node = iems_node_create_in_test(&f->storage, &f->loop, &cfg);
     assert_non_null(f->node);
+    assert_int_equal(iems_node_set_write_enable(f->node, true), 0);
 }
 
 static void fixture_down(fixture_t *f) {

@@ -39,7 +39,7 @@
 
 **策略文件（2026-11-09 已定）。** canonical JSON（JCS）+ 分离签名 `policy.sig`；字段 `policy_version`、`policy_seq`（单调）、`device_scope`（型号/序列号/分组）、`issued_at`、`expires_at`、`auto_grant_read`、`settings`。设备记 `last_policy_seq`，低于等于它的策略拒绝；`expires_at` 过期后回落到内置默认策略，不无限沿用。策略只能收紧或开启 `auto_grant_read` 白名单，不能新增清单外能力，不能自动批准 `tags.write`，违反即整份拒绝。应用顺序：验签 → 校验 scope/seq/expiry → 写控制库并 bump `policy_generation`；失败保留上一版并写审计。离线可用 U 盘导入，需 `app.trust.import` + 双人复核。
 
-**为什么不用现有实现。** `console_rbac.h` 有 IEC 62443 风格的角色与双人规则声明，但实现是桩：`console_rbac_verify_two_man_rule()` 接受任意 6 位数字（不校验 TOTP），并有四个硬编码口令（`624430`、`SUPERVISOR_KEY_2026`、`ADMIN_CONFIRM_99`、`AUTH_APPROVED`）；`console_audit` 是 1024 条内存环，从未初始化。角色名可以沿用，代码不能复用。
+**为什么不用现有实现。** `console_rbac.h` 有 IEC 62443 风格的角色与双人规则声明，但原有双人复核实现是桩：`console_rbac_verify_two_man_rule` 接受任意 6 位数字（不校验 TOTP），并有四个硬编码口令；该桩已删除，待按本节规则重写。`console_audit` 是 1024 条内存环，从未初始化。角色名可以沿用，代码不能复用。
 
 ## 2. 四层分离
 
@@ -92,7 +92,7 @@ v1 只开放 `tags.read`（单点位）、`points.publish`（仅自身 `app.<id>
 写能力不接受自动批准。批准写能力必须满足：
 
 1. 操作者具备 `app.approve_write` 权限。
-2. 触发**双人复核**。现有 `console_rbac_verify_two_man_rule()` 不能复用（见上节），必须重写为"两个不同的本机账号、各自可验证的凭据、5 分钟窗口、离线可用"。全文统一用"双人复核"，不再使用"二次确认"这类会与普通确认混淆的说法。
+2. 触发**双人复核**。`console_rbac_verify_two_man_rule` 的桩实现已删除（见上节），必须重写为"两个不同的本机账号、各自可验证的凭据、5 分钟窗口、离线可用"。全文统一用"双人复核"，不再使用"二次确认"这类会与普通确认混淆的说法。
 3. 记录工单号或原因，为空拒绝。
 4. 设备不处于"调试窗口期"以外的宽松模式。
 

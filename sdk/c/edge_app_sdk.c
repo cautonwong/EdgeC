@@ -10,6 +10,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#define EDGE_APP_SDK_EVENT_QUEUE_CAP 8
+
 struct edge_app_sdk {
     int fd;
     uint64_t next_id;
@@ -19,8 +21,10 @@ struct edge_app_sdk {
     void *ctx;
     char tx[8192];
     char rx[4096];
-    char stash[4096];
-    int has_stash;
+    char stash[EDGE_APP_SDK_EVENT_QUEUE_CAP][4096];
+    size_t stash_head;
+    size_t stash_tail;
+    size_t stash_count;
     char result[4096];
     char args[4096];
     char value[512];
@@ -411,13 +415,29 @@ int edge_app_sdk_dispatch(edge_app_sdk_t *sdk, const char *request_json,
     return (n < 0 || (size_t)n >= response_cap) ? -1 : 0;
 }
 
+static int stash_event(edge_app_sdk_t *sdk, const char *frame) {
+    size_t len = strlen(frame);
+    if (len + 1 > sizeof sdk->stash[0]) return -1;
+    /* Bounded FIFO: on overflow drop the oldest event, matching the host. */
+    if (sdk->stash_count == EDGE_APP_SDK_EVENT_QUEUE_CAP) {
+        sdk->stash_head = (sdk->stash_head + 1) % EDGE_APP_SDK_EVENT_QUEUE_CAP;
+        sdk->stash_count--;
+    }
+    memcpy(sdk->stash[sdk->stash_tail], frame, len + 1);
+    sdk->stash_tail = (sdk->stash_tail + 1) % EDGE_APP_SDK_EVENT_QUEUE_CAP;
+    sdk->stash_count++;
+    return 0;
+}
+
 int edge_app_sdk_next_frame(edge_app_sdk_t *sdk, char *out, size_t cap) {
     if (sdk == NULL || out == NULL || cap == 0) return -1;
-    if (sdk->has_stash) {
-        size_t len = strlen(sdk->stash);
+    if (sdk->stash_count > 0) {
+        const char *frame = sdk->stash[sdk->stash_head];
+        size_t len = strlen(frame);
         if (len + 1 > cap) return -1;
-        memcpy(out, sdk->stash, len + 1);
-        sdk->has_stash = 0;
+        memcpy(out, frame, len + 1);
+        sdk->stash_head = (sdk->stash_head + 1) % EDGE_APP_SDK_EVENT_QUEUE_CAP;
+        sdk->stash_count--;
         return 0;
     }
     if (recv_frame(sdk->fd, out, cap) < 0) return -1;
@@ -451,11 +471,7 @@ const char *edge_app_sdk_call(edge_app_sdk_t *sdk, const char *fn,
         int is_event = fn_pos != NULL && parse_string(&fn_pos, frame_fn, sizeof frame_fn) == 0 &&
                        strcmp(frame_fn, "app_on_event") == 0;
         if (is_event) {
-            if (sdk->has_stash) return set_error(sdk, "protocol");
-            size_t len = strlen(sdk->rx);
-            if (len + 1 > sizeof sdk->stash) return set_error(sdk, "protocol");
-            memcpy(sdk->stash, sdk->rx, len + 1);
-            sdk->has_stash = 1;
+            if (stash_event(sdk, sdk->rx) != 0) return set_error(sdk, "protocol");
             continue;
         }
         if (json_u64_field(sdk->rx, "id", &response_id) != 0 || response_id != id) {

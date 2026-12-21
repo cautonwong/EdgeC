@@ -28,6 +28,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 import os
@@ -72,7 +73,12 @@ def free_port() -> int:
 
 
 class Simulator:
-    """Minimal Modbus/TCP slave that records every request/response frame."""
+    """Modbus/TCP + Modbus-RTU (high-byte-first CRC) slave that records MBAP trace frames.
+
+    The trace traffic is MBAP; a second ModbusRTUHiCRC device on the same bus
+    polls static fire-input tags as RTU frames. RTU frames are answered but not
+    recorded, because the trace comparison ignores extra product polls.
+    """
 
     def __init__(self, seed: dict):
         self.regs = {int(k): int(v) & 0xFFFF for k, v in seed.items()}
@@ -99,39 +105,85 @@ class Simulator:
                 return
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
+    @staticmethod
+    def _rtu_crc(data: bytes) -> int:
+        crc = 0xFFFF
+        for byte in data:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+        return crc
+
+    def _handle_rtu(self, unit: int, pdu: bytes) -> bytes | None:
+        if not pdu:
+            return None
+        fc = pdu[0]
+        if fc in (3, 4) and len(pdu) == 5:
+            addr, count = struct.unpack(">HH", pdu[1:5])
+            words = [self.regs.get(addr + i, 0) for i in range(count)]
+            resp_pdu = bytes([fc, 2 * count]) + b"".join(struct.pack(">H", w) for w in words)
+        elif fc == 6 and len(pdu) == 5:
+            addr, value = struct.unpack(">HH", pdu[1:5])
+            self.regs[addr] = value
+            resp_pdu = pdu[:5]
+        elif fc == 16 and len(pdu) >= 6:
+            addr, count, _bc = struct.unpack(">HHB", pdu[1:6])
+            vals = [struct.unpack(">H", pdu[6 + 2 * i:8 + 2 * i])[0] for i in range(count)]
+            for i, value in enumerate(vals):
+                self.regs[addr + i] = value
+            resp_pdu = pdu[:5]
+        else:
+            resp_pdu = bytes([fc | 0x80, 1])
+        frame = bytes([unit]) + resp_pdu
+        return frame + struct.pack(">H", self._rtu_crc(frame))
+
     def _serve(self, conn: socket.socket):
+        buf = b""
         try:
             while not self.stop.is_set():
-                head = self._recv(conn, 7)
-                if not head:
+                chunk = conn.recv(4096)
+                if not chunk:
                     return
-                tid, proto, length, unit = struct.unpack(">HHHB", head)
-                body = self._recv(conn, length - 1)
-                if body is None:
-                    return
-                t_ms = int((time.monotonic() - self.t0) * 1000)
-                resp = self._handle(body, tid, unit)
-                with self.lock:
-                    self.frames.append(
-                        {"t_ms": t_ms,
-                         "request": (head + body).hex(),
-                         "response": resp.hex() if resp else None})
-                if resp:
-                    conn.sendall(resp)
+                buf += chunk
+                while True:
+                    if len(buf) >= 2 and buf[0] == 0xF7:
+                        if len(buf) < 8:
+                            break
+                        qty = struct.unpack(">H", buf[4:6])[0]
+                        total = 9 + 2 * qty if buf[1] == 16 else 8
+                        if len(buf) < total:
+                            break
+                        frame = buf[:total]
+                        buf = buf[total:]
+                        if self._rtu_crc(frame[:-2]) != struct.unpack(">H", frame[-2:])[0]:
+                            continue
+                        resp = self._handle_rtu(frame[0], frame[1:-2])
+                        if resp:
+                            conn.sendall(resp)
+                        continue
+                    if len(buf) < 7:
+                        break
+                    tid, proto, length, unit = struct.unpack(">HHHB", buf[:7])
+                    total = 6 + length
+                    if proto != 0 or length < 2 or length > 260:
+                        break
+                    if len(buf) < total:
+                        break
+                    frame = buf[:total]
+                    buf = buf[total:]
+                    t_ms = int((time.monotonic() - self.t0) * 1000)
+                    resp = self._handle(frame[7:], tid, unit)
+                    with self.lock:
+                        self.frames.append(
+                            {"t_ms": t_ms,
+                             "request": frame.hex(),
+                             "response": resp.hex() if resp else None})
+                    if resp:
+                        conn.sendall(resp)
         except OSError:
             pass
         finally:
             conn.close()
-
-    @staticmethod
-    def _recv(conn: socket.socket, size: int) -> bytes | None:
-        data = b""
-        while len(data) < size:
-            chunk = conn.recv(size - len(data))
-            if not chunk:
-                return None
-            data += chunk
-        return data
 
     def _handle(self, pdu: bytes, tid: int, unit: int) -> bytes | None:
         fc = pdu[0]
@@ -224,7 +276,14 @@ def stage(root: Path, trace: dict, sim_port: int, ua_port: int):
     shutil.copyfile(GOLDEN_EMS, root / "ems_cfg.json")
 
     template_name = f"{trace['vendor']}_SIM.json"
-    write_file(root / "template" / template_name, trace["config"]["template"])
+    template = copy.deepcopy(trace["config"]["template"])
+    # Declaring one DIDO tag selects the static 7001..7010 poll block. Those
+    # registers are zero in every simulator seed and are used as safe fire
+    # inputs; the trace comparison ignores extra product polls.
+    read_reg = template.setdefault("read_reg", [])
+    if not any(e.get("tag") == "DIDO_REG0" for e in read_reg):
+        read_reg.append({"tag": "DIDO_REG0", "prot": [3, "40001", "uint", "AB"]})
+    write_file(root / "template" / template_name, template)
     write_file(root / "device_config.json", {
         "schema_version": "1.0.0",
         "dev_class": [{
@@ -236,6 +295,17 @@ def stage(root: Path, trace: dict, sim_port: int, ua_port: int):
                 "protocol": "modbus_tcp",
                 "template": template_name,
                 "addr": "1",
+                "user_def": "",
+            }, {
+                # Symbolic RS485_1 channel maps to local bus 0 so the poll
+                # scheduler creates tasks for the static fire-input points.
+                # Unit 0xF7 lets the simulator distinguish RTU polls from MBAP.
+                "no": "FIRE",
+                "name": "FireInputs",
+                "channel": "RS485_1",
+                "protocol": "modbus_rtu",
+                "template": template_name,
+                "addr": "247",
                 "user_def": "",
             }],
         }],
@@ -249,11 +319,23 @@ def stage(root: Path, trace: dict, sim_port: int, ua_port: int):
         "schema": "iems-g5-launch/v1",
         "capabilities": {"pcs_control": {"state": "new"}},
     })
+    # The fail-closed fire interlock requires 20 live input tags: 7 Modbus
+    # points + 10 DIDO points (zero in every simulator seed) + 3 health gates
+    # refreshed every health tick with fresh timestamps.
     write_file(root / "system_cfg.json", {
-        "schema_version": "1.0.0", "pcs_write_enable": True, "bess_cabinet_count": 1})
+        "schema_version": "1.0.0",
+        "pcs_write_enable": True,
+        "bess_cabinet_count": 1,
+        "fire_input_tags": [
+            1004, 1005, 1006, 4001,
+            7001, 7002, 7003, 7004, 7005, 7006, 7007, 7008, 7009, 7010,
+            8001, 8003, 8004,
+            9001, 9002, 9003,
+        ],
+    })
     write_file(root / "opcua_cfg.json", {
         "schema_version": "1.0.0", "enabled": True, "port": ua_port,
-        "history": False, "write_enable": False, "points": [1001]})
+        "history": False, "write_enable": True, "points": [1001]})
     write_file(root / "alarminfo/zh_CN/alarm_def.json", {"lang": "zh_CN", "vendor_models": []})
 
 

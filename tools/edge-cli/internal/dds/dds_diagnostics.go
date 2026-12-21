@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+const SimulatedNotice = "SIMULATED SAMPLE DATA - NOT LIVE DDS"
+
 type ParticipantInfo struct {
 	ID            uint32 `json:"id"`
 	Name          string `json:"name"`
@@ -17,6 +19,8 @@ type ParticipantInfo struct {
 	LastHeartbeat string `json:"last_heartbeat"`
 	LeaseDuration string `json:"lease_duration"`
 	TagDomain     string `json:"tag_domain"`
+	Simulated     bool   `json:"simulated"`
+	Note          string `json:"note"`
 }
 
 type DDSStats struct {
@@ -39,9 +43,10 @@ type DDSMessageDump struct {
 	RawHex    string  `json:"raw_hex"`
 }
 
-// Mock/Default sample data for CLI diagnostics
+// Mock/Default sample data for CLI diagnostics. These entries are synthetic
+// and must never be presented as live field discovery.
 func GetSampleParticipants() []ParticipantInfo {
-	return []ParticipantInfo{
+	participants := []ParticipantInfo{
 		{
 			ID:            1,
 			Name:          "IEMS_PCS_Controller",
@@ -79,6 +84,11 @@ func GetSampleParticipants() []ParticipantInfo {
 			TagDomain:     "0x30000000 - 0x3000FFFF",
 		},
 	}
+	for i := range participants {
+		participants[i].Simulated = true
+		participants[i].Note = SimulatedNotice
+	}
+	return participants
 }
 
 func GetSampleStats() DDSStats {
@@ -105,7 +115,8 @@ func RunDiscovery(format string) (string, error) {
 
 	var buf bytes.Buffer
 	buf.WriteString("========================================================================================================\n")
-	buf.WriteString(" Cyclone DDS Distributed Participants & Topology Discovery Table\n")
+	buf.WriteString(" SIMULATED Cyclone DDS Participants & Topology Table (NOT LIVE)\n")
+	buf.WriteString(" Simulated sample data; no live DDS discovery was performed.\n")
 	buf.WriteString("========================================================================================================\n")
 	buf.WriteString(fmt.Sprintf("%-4s | %-24s | %-16s | %-8s | %-14s | %-24s\n", "ID", "Participant Name", "Partition", "Status", "Heartbeat", "Tag Domain Range"))
 	buf.WriteString("--------------------------------------------------------------------------------------------------------\n")
@@ -125,7 +136,8 @@ func RunStats() (string, error) {
 	stats := GetSampleStats()
 	var buf bytes.Buffer
 	buf.WriteString("================================================================================\n")
-	buf.WriteString(" Cyclone DDS Real-Time Performance & RTPS Traffic Telemetry\n")
+	buf.WriteString(" SIMULATED Cyclone DDS RTPS Traffic Telemetry (NOT LIVE)\n")
+	buf.WriteString(" Simulated sample counters; no live RTPS traffic was read.\n")
 	buf.WriteString("================================================================================\n")
 	buf.WriteString(fmt.Sprintf(" Packets TX (Sent)        : %d msgs\n", stats.PacketsTx))
 	buf.WriteString(fmt.Sprintf(" Packets RX (Received)    : %d msgs\n", stats.PacketsRx))
@@ -143,7 +155,7 @@ func RunDump(topic string, count int) (string, error) {
 		count = 5
 	}
 	var buf bytes.Buffer
-	buf.WriteString(fmt.Sprintf("--- Live RTPS CDR Packet Snooper (Topic: %s, Limit: %d) ---\n", topic, count))
+	buf.WriteString(fmt.Sprintf("--- SIMULATED RTPS CDR Packet Snooper (NOT LIVE; synthetic sample packets) (Topic: %s, Limit: %d) ---\n", topic, count))
 	for i := 1; i <= count; i++ {
 		now := time.Now().UnixNano()
 		val := 220.0 + float64(i)*0.2
@@ -153,7 +165,8 @@ func RunDump(topic string, count int) (string, error) {
 	return buf.String(), nil
 }
 
-// GeneratePCAP writes standard libpcap global header + RTPS packets for Wireshark
+// GeneratePCAP writes a synthetic libpcap file with sample RTPS packets for
+// Wireshark. It is simulated data, not a live capture.
 func GeneratePCAP(outputFile string, packetCount int) error {
 	f, err := os.Create(outputFile)
 	if err != nil {

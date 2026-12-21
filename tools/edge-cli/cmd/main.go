@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"edge-cli/internal/dds"
 	"edge-cli/internal/linter"
@@ -12,6 +13,46 @@ import (
 )
 
 const Version = "1.0.0"
+
+// parseInterspersed parses flags before or after positional arguments while
+// keeping space-separated flag values with their flag. The stdlib flag package
+// stops at the first positional argument, so collecting only "-" tokens used
+// to drop values such as `--dir path` and fail with a missing flag argument.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var flagArgs, positional []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		if len(arg) < 2 || arg[0] != '-' {
+			positional = append(positional, arg)
+			continue
+		}
+		flagArgs = append(flagArgs, arg)
+		name := strings.TrimPrefix(arg, "-")
+		name = strings.TrimPrefix(name, "-")
+		if name == "" || strings.Contains(name, "=") {
+			continue
+		}
+		f := fs.Lookup(name)
+		if f == nil {
+			continue
+		}
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			continue
+		}
+		if i+1 < len(args) {
+			i++
+			flagArgs = append(flagArgs, args[i])
+		}
+	}
+	if err := fs.Parse(flagArgs); err != nil {
+		return nil, err
+	}
+	return positional, nil
+}
 
 func printUsage() {
 	fmt.Printf(`EdgeOS Developer Experience Tool (edge-cli) v%s
@@ -25,7 +66,7 @@ Commands:
   create-driver <name>        Create an EdgeOS peripheral driver & binding template
   lint-contract <file.yaml>   Lint & validate an EdgeOS contract YAML file
   migrate [--dir=<path>]      Scan and auto-migrate legacy SDK headers and contract schemas
-  dds <subcommand>            DDS discovery, RTPS traffic telemetry, dump & Wireshark PCAP
+  dds <subcommand>            DDS diagnostics (currently simulated sample data, not live)
   version                     Display edge-cli version
   help                        Show help message
 
@@ -46,41 +87,34 @@ Examples:
 }
 
 func main() {
-	if len(os.Args) < 2 {
+	os.Exit(run(os.Args))
+}
+
+func run(args []string) int {
+	if len(args) < 2 {
 		printUsage()
-		os.Exit(1)
+		return 1
 	}
 
-	cmd := os.Args[1]
+	cmd := args[1]
 
 	switch cmd {
 	case "version", "--version", "-v":
 		fmt.Printf("edge-cli version %s (EdgeOS Clean Architecture Suite)\n", Version)
-		os.Exit(0)
+		return 0
 
 	case "help", "--help", "-h":
 		printUsage()
-		os.Exit(0)
+		return 0
 
 	case "create-product":
 		fs := flag.NewFlagSet("create-product", flag.ExitOnError)
 		baseDir := fs.String("base", ".", "Base project root directory")
-		
-		// Parse all args (extracting flags and non-flags)
-		var nonFlagArgs []string
-		var flagArgs []string
-		for _, arg := range os.Args[2:] {
-			if len(arg) > 0 && arg[0] == '-' {
-				flagArgs = append(flagArgs, arg)
-			} else {
-				nonFlagArgs = append(nonFlagArgs, arg)
-			}
-		}
-		_ = fs.Parse(flagArgs)
+		nonFlagArgs, _ := parseInterspersed(fs, args[2:])
 
 		if len(nonFlagArgs) < 1 {
 			fmt.Fprintf(os.Stderr, "Error: missing product name\nUsage: edge-cli create-product <name> [--base=<dir>]\n")
-			os.Exit(1)
+			return 1
 		}
 		prodName := nonFlagArgs[0]
 		err := scaffold.CreateProduct(scaffold.ProductOptions{
@@ -89,7 +123,7 @@ func main() {
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "❌ Error creating product '%s': %v\n", prodName, err)
-			os.Exit(1)
+			return 1
 		}
 
 	case "create-driver":
@@ -97,21 +131,11 @@ func main() {
 		baseDir := fs.String("base", ".", "Base project root directory")
 		drvType := fs.String("type", "serial", "Driver type (serial, tcp, can, custom)")
 		protocol := fs.String("protocol", "custom", "Protocol (modbus, dlt645, iec104, custom)")
-		
-		var nonFlagArgs []string
-		var flagArgs []string
-		for _, arg := range os.Args[2:] {
-			if len(arg) > 0 && arg[0] == '-' {
-				flagArgs = append(flagArgs, arg)
-			} else {
-				nonFlagArgs = append(nonFlagArgs, arg)
-			}
-		}
-		_ = fs.Parse(flagArgs)
+		nonFlagArgs, _ := parseInterspersed(fs, args[2:])
 
 		if len(nonFlagArgs) < 1 {
 			fmt.Fprintf(os.Stderr, "Error: missing driver name\nUsage: edge-cli create-driver <name> [--type=<type>] [--protocol=<protocol>]\n")
-			os.Exit(1)
+			return 1
 		}
 		drvName := nonFlagArgs[0]
 		err := scaffold.CreateDriver(scaffold.DriverOptions{
@@ -122,34 +146,24 @@ func main() {
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "❌ Error creating driver '%s': %v\n", drvName, err)
-			os.Exit(1)
+			return 1
 		}
 
 	case "lint-contract":
 		fs := flag.NewFlagSet("lint-contract", flag.ExitOnError)
 		baseDir := fs.String("base", ".", "Base project root directory")
 		strict := fs.Bool("strict", false, "Treat warnings as errors")
-
-		var nonFlagArgs []string
-		var flagArgs []string
-		for _, arg := range os.Args[2:] {
-			if len(arg) > 0 && arg[0] == '-' {
-				flagArgs = append(flagArgs, arg)
-			} else {
-				nonFlagArgs = append(nonFlagArgs, arg)
-			}
-		}
-		_ = fs.Parse(flagArgs)
+		nonFlagArgs, _ := parseInterspersed(fs, args[2:])
 
 		if len(nonFlagArgs) < 1 {
 			fmt.Fprintf(os.Stderr, "Error: missing YAML file path\nUsage: edge-cli lint-contract <file.yaml> [--strict]\n")
-			os.Exit(1)
+			return 1
 		}
 		yamlPath := nonFlagArgs[0]
 		result, err := linter.LintContractFile(yamlPath, *baseDir)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "❌ Error reading '%s': %v\n", yamlPath, err)
-			os.Exit(1)
+			return 1
 		}
 
 		fmt.Printf("🔍 Linting Contract: %s\n", yamlPath)
@@ -159,7 +173,7 @@ func main() {
 
 		if result.ErrorCount > 0 || (*strict && result.WarnCount > 0) {
 			fmt.Printf("❌ Lint FAILED: %d errors, %d warnings\n", result.ErrorCount, result.WarnCount)
-			os.Exit(1)
+			return 1
 		}
 		fmt.Printf("✅ Lint PASSED: 0 errors, %d warnings\n", result.WarnCount)
 
@@ -168,14 +182,7 @@ func main() {
 		dir := fs.String("dir", ".", "Target directory to scan and migrate")
 		fix := fs.Bool("fix", false, "Automatically apply migration changes")
 		verbose := fs.Bool("verbose", false, "Verbose output")
-
-		var flagArgs []string
-		for _, arg := range os.Args[2:] {
-			if len(arg) > 0 && arg[0] == '-' {
-				flagArgs = append(flagArgs, arg)
-			}
-		}
-		_ = fs.Parse(flagArgs)
+		_, _ = parseInterspersed(fs, args[2:])
 
 		res, err := migrate.RunMigration(migrate.MigrateOptions{
 			TargetDir: *dir,
@@ -184,32 +191,34 @@ func main() {
 		})
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "❌ Migration error: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 		migrate.PrintReport(res, *fix)
 
 	case "dds":
-		if len(os.Args) < 3 {
+		if len(args) < 3 {
 			fmt.Printf(`Usage: edge-cli dds <subcommand> [flags]
 
+NOTE: DDS diagnostics currently emit SIMULATED sample data, not live discovery/capture.
+
 Subcommands:
-  discovery [--format=table|json]   Discover active DDS participants & partitions
-  stats                             Show RTPS packet traffic, latency & loss telemetry
-  dump --topic=<name> [--count=N]   Snoop real-time RTPS CDR packets on specified topic
-  pcap --output=<file.pcap>         Generate Wireshark-compatible RTPS packet dump
+  discovery [--format=table|json]   SIMULATED sample participants & partitions (not live)
+  stats                             SIMULATED RTPS sample traffic, latency & loss (not live)
+  dump --topic=<name> [--count=N]   SIMULATED sample RTPS CDR packets (not live)
+  pcap --output=<file.pcap>         Write SIMULATED sample RTPS packets (not live)
 `)
-			os.Exit(1)
+			return 1
 		}
-		subCmd := os.Args[2]
+		subCmd := args[2]
 		switch subCmd {
 		case "discovery":
 			fs := flag.NewFlagSet("dds discovery", flag.ExitOnError)
 			format := fs.String("format", "table", "Output format (table or json)")
-			_ = fs.Parse(os.Args[3:])
+			_, _ = parseInterspersed(fs, args[3:])
 			out, err := dds.RunDiscovery(*format)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "❌ DDS Discovery error: %v\n", err)
-				os.Exit(1)
+				return 1
 			}
 			fmt.Print(out)
 
@@ -217,7 +226,7 @@ Subcommands:
 			out, err := dds.RunStats()
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "❌ DDS Stats error: %v\n", err)
-				os.Exit(1)
+				return 1
 			}
 			fmt.Print(out)
 
@@ -225,11 +234,11 @@ Subcommands:
 			fs := flag.NewFlagSet("dds dump", flag.ExitOnError)
 			topic := fs.String("topic", "edgeos/telemetry/yc", "Topic to snoop")
 			count := fs.Int("count", 5, "Number of packets to dump")
-			_ = fs.Parse(os.Args[3:])
+			_, _ = parseInterspersed(fs, args[3:])
 			out, err := dds.RunDump(*topic, *count)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "❌ DDS Dump error: %v\n", err)
-				os.Exit(1)
+				return 1
 			}
 			fmt.Print(out)
 
@@ -237,22 +246,24 @@ Subcommands:
 			fs := flag.NewFlagSet("dds pcap", flag.ExitOnError)
 			outFile := fs.String("output", "rtps_trace.pcap", "Output PCAP filename")
 			count := fs.Int("count", 10, "Number of packets to capture")
-			_ = fs.Parse(os.Args[3:])
+			_, _ = parseInterspersed(fs, args[3:])
 			err := dds.GeneratePCAP(*outFile, *count)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "❌ DDS PCAP capture error: %v\n", err)
-				os.Exit(1)
+				return 1
 			}
-			fmt.Printf("✅ RTPS Wireshark PCAP trace captured successfully: %s (%d packets)\n", *outFile, *count)
+			fmt.Printf("⚠️ SIMULATED RTPS sample PCAP written (NOT LIVE capture): %s (%d synthetic packets)\n", *outFile, *count)
 
 		default:
 			fmt.Fprintf(os.Stderr, "Unknown DDS subcommand: '%s'\n", subCmd)
-			os.Exit(1)
+			return 1
 		}
 
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: '%s'\n", cmd)
 		printUsage()
-		os.Exit(1)
+		return 1
 	}
+
+	return 0
 }

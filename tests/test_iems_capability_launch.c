@@ -124,6 +124,20 @@ static void write_launch(const char *json) {
     assert_int_equal(write_text(path, json), 0);
 }
 
+/* Write-enabled site config: the new-state control path now needs write_enable
+ * true in system_cfg.json (including the required fire input tag list). */
+static void write_site_write_enabled(void) {
+    char path[300];
+    snprintf(path, sizeof(path), "%s/system_cfg.json", g_root);
+    assert_int_equal(
+        write_text(path,
+                   "{\"schema_version\":\"1.0.0\",\"pcs_write_enable\":true,"
+                   "\"bess_cabinet_count\":1,\"fire_input_tags\":[7001,7002,7003,7004,7005,"
+                   "7006,7007,7008,7009,7010,9001,9002,9003,9004,9005,2001,2002,3001,4001,"
+                   "4002]}"),
+        0);
+}
+
 static int setup(void **state) {
     (void)state;
     snprintf(g_root, sizeof(g_root), "/tmp/g2_cap_launch_%d", (int)getpid());
@@ -309,6 +323,7 @@ static void test_control_gate_three_paths(void **state) {
         {"shadow", IEMS_WRITE_DENIED_SHADOW, 0},
         {"new", 0, 1},
     };
+    write_site_write_enabled();
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {

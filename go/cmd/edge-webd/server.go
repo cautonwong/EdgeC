@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -27,25 +28,38 @@ type webd struct {
 	uds      *udsClient
 	static   http.Handler
 
-	loginGate  chan struct{}
-	loginMu    sync.Mutex
-	loginFails map[string][]time.Time
+	loginGate        chan struct{}
+	loginMu          sync.Mutex
+	loginFails       map[string][]time.Time
+	loginReadTimeout time.Duration
 
-	wsMu     sync.Mutex
-	wsActive int
+	wsMu           sync.Mutex
+	wsActive       int
+	wsReadTimeout  time.Duration
+	wsPingInterval time.Duration
+	wsWriteTimeout time.Duration
 
 	dummyHashOnce sync.Once
 	dummyHash     string
 }
 
 const (
-	loginConcurrency = 2
-	loginWindow      = time.Minute
-	loginAttempts    = 5
-	maxWSConnections = 64
+	loginConcurrency        = 2
+	loginWindow             = time.Minute
+	loginAttempts           = 5
+	loginBodyLimit          = 64 << 10
+	defaultLoginReadTimeout = 5 * time.Second
+	maxWSConnections        = 64
+	maxWSClientFrame        = 64 << 10
+	defaultWSReadTimeout    = 45 * time.Second
+	defaultWSPingInterval   = 15 * time.Second
+	defaultWSWriteTimeout   = 5 * time.Second
 )
 
-var handlesPattern = regexp.MustCompile(`^[0-9,]+$`)
+var (
+	handlesPattern = regexp.MustCompile(`^[0-9]+(,[0-9]+)*$`)
+	pathIDPattern  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,63}$`)
+)
 
 type ctxKey int
 
@@ -57,7 +71,9 @@ func newWebd(cfg config, store *authStore) (*webd, error) {
 		return nil, err
 	}
 	w := &webd{cfg: cfg, store: store, sessions: sessions, uds: newUDSClient(cfg.uds),
-		loginGate: make(chan struct{}, loginConcurrency), loginFails: make(map[string][]time.Time)}
+		loginGate: make(chan struct{}, loginConcurrency), loginFails: make(map[string][]time.Time),
+		loginReadTimeout: defaultLoginReadTimeout, wsReadTimeout: defaultWSReadTimeout,
+		wsPingInterval: defaultWSPingInterval, wsWriteTimeout: defaultWSWriteTimeout}
 	if cfg.www != "" {
 		files := http.FileServer(http.Dir(cfg.www))
 		w.static = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -134,6 +150,10 @@ func (w *webd) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Cache-Control", "no-store")
 
 	path := r.URL.Path
+	if !validRequestPath(path) {
+		writeError(rw, r, http.StatusBadRequest, "INVALID_PATH", "invalid request path")
+		return
+	}
 
 	// Anonymous surface is exactly login plus the two read-only product
 	// identity endpoints the login page needs.
@@ -225,8 +245,8 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 	}
 	if strings.HasPrefix(path, "/api/v1/apps/") {
 		parts := strings.Split(strings.TrimPrefix(path, "/api/v1/apps/"), "/")
-		if len(parts) == 2 && (parts[1] == "start" || parts[1] == "stop" ||
-			parts[1] == "uninstall") {
+		if len(parts) == 2 && validPathID(parts[0]) && (parts[1] == "start" ||
+			parts[1] == "stop" || parts[1] == "uninstall") {
 			return true
 		}
 	}
@@ -280,17 +300,38 @@ func (w *webd) handleLogin(rw http.ResponseWriter, r *http.Request) {
 			"too many failed login attempts")
 		return
 	}
+	if w.loginReadTimeout > 0 {
+		_ = http.NewResponseController(rw).SetReadDeadline(time.Now().Add(w.loginReadTimeout))
+	}
+	var bodyReader io.ReadCloser = http.NoBody
+	if r.Body != nil {
+		bodyReader = r.Body
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(rw, bodyReader, loginBodyLimit))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		var netErr net.Error
+		switch {
+		case errors.As(err, &maxBytesErr):
+			writeError(rw, r, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE",
+				"login body exceeds 64 KiB")
+		case errors.Is(err, os.ErrDeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
+			writeError(rw, r, http.StatusRequestTimeout, "REQUEST_TIMEOUT", "login body read timed out")
+		default:
+			writeError(rw, r, http.StatusBadRequest, "INVALID_REQUEST", "could not read login body")
+		}
+		return
+	}
+	var req loginRequest
+	if err := json.Unmarshal(body, &req); err != nil || req.Username == "" || req.Password == "" {
+		writeError(rw, r, http.StatusBadRequest, "INVALID_REQUEST", "username and password required")
+		return
+	}
 	select {
 	case w.loginGate <- struct{}{}:
 		defer func() { <-w.loginGate }()
 	default:
 		writeError(rw, r, http.StatusTooManyRequests, "LOGIN_BUSY", "login capacity exhausted")
-		return
-	}
-	var req loginRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil ||
-		req.Username == "" || req.Password == "" {
-		writeError(rw, r, http.StatusBadRequest, "INVALID_REQUEST", "username and password required")
 		return
 	}
 	user, ok := w.store.user(req.Username)
@@ -475,8 +516,26 @@ func (w *webd) dispatchAuthenticated(rw http.ResponseWriter, r *http.Request, s 
 	}
 }
 
-// handleWebSocket implements the server side of RFC 6455 for one read-only
-// telemetry stream. It polls the product's batch query on a fixed interval.
+func validRequestPath(path string) bool {
+	if path == "" || path[0] != '/' || strings.Contains(path, "//") || strings.Contains(path, "\\") {
+		return false
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validPathID(id string) bool {
+	return id != "." && !strings.Contains(id, "..") && pathIDPattern.MatchString(id)
+}
+
+func validHandles(handles string) bool {
+	return len(handles) <= 1023 && handlesPattern.MatchString(handles)
+}
+
 // canonicalAppPath keeps edge-webd on the W1-03 route surface. The C product
 // still answers legacy appctl aliases (for the local CLI); the network plane
 // must not forward them.
@@ -488,15 +547,16 @@ func canonicalAppPath(method, path string) bool {
 	segments := strings.Split(rest, "/")
 	switch method {
 	case http.MethodPost:
-		return len(segments) == 2 &&
+		return len(segments) == 2 && validPathID(segments[0]) &&
 			(segments[1] == "start" || segments[1] == "stop" || segments[1] == "uninstall")
 	case http.MethodPut:
 		if len(segments) == 2 && segments[1] == "grants" {
-			return true
+			return validPathID(segments[0])
 		}
-		return len(segments) == 3 && segments[1] == "secrets" && segments[2] != ""
+		return len(segments) == 3 && segments[1] == "secrets" &&
+			validPathID(segments[0]) && validPathID(segments[2])
 	case http.MethodDelete:
-		return len(segments) == 2 && segments[1] == "grants"
+		return len(segments) == 2 && segments[1] == "grants" && validPathID(segments[0])
 	}
 	return false
 }
@@ -524,6 +584,8 @@ func canonicalAlarmAction(path string) bool {
 	return false
 }
 
+// handleWebSocket implements the server side of RFC 6455 for one read-only
+// telemetry stream. It polls the product's batch query on a fixed interval.
 func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *session) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") ||
 		!strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade") ||
@@ -535,8 +597,16 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 		writeError(rw, r, http.StatusForbidden, denied, "request origin is not allowed")
 		return
 	}
-	handles := r.URL.Query().Get("handles")
-	if handles != "" && !handlesPattern.MatchString(handles) {
+	queryHandles := r.URL.Query()["handles"]
+	if len(queryHandles) > 1 {
+		writeError(rw, r, http.StatusBadRequest, "INVALID_HANDLES", "handles must be comma-separated ids")
+		return
+	}
+	handles := ""
+	if len(queryHandles) == 1 {
+		handles = queryHandles[0]
+	}
+	if handles != "" && !validHandles(handles) {
 		writeError(rw, r, http.StatusBadRequest, "INVALID_HANDLES", "handles must be comma-separated ids")
 		return
 	}
@@ -565,6 +635,9 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 	key := r.Header.Get("Sec-WebSocket-Key")
 	sum := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
 	accept := base64.StdEncoding.EncodeToString(sum[:])
+	if w.wsWriteTimeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(w.wsWriteTimeout))
+	}
 	_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
 		"Connection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n")
 	if err := buf.Flush(); err != nil {
@@ -572,13 +645,41 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 		return
 	}
 
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var writeMu sync.Mutex
+	writeFrame := func(opcode byte, payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return writeWSFrame(conn, opcode, payload, w.wsWriteTimeout)
+	}
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		buffer := make([]byte, 512)
+		defer cancel()
+		defer func() { _ = conn.Close() }()
+		reader := buf.Reader
 		for {
-			if _, err := conn.Read(buffer); err != nil {
+			if w.wsReadTimeout > 0 {
+				_ = conn.SetReadDeadline(time.Now().Add(w.wsReadTimeout))
+			}
+			frame, err := readWSFrame(reader)
+			if err != nil {
 				return
+			}
+			switch frame.opcode {
+			case wsOpcodeClose:
+				payload := frame.payload
+				if len(payload) > 125 || len(payload) == 1 {
+					payload = nil
+				}
+				_ = writeFrame(wsOpcodeClose, payload)
+				return
+			case wsOpcodePing:
+				if err := writeFrame(wsOpcodePong, frame.payload); err != nil {
+					return
+				}
 			}
 		}
 	}()
@@ -586,6 +687,8 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 	interval := 500 * time.Millisecond
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	pingTicker := time.NewTicker(w.wsPingInterval)
+	defer pingTicker.Stop()
 	var seq uint64
 	for {
 		select {
@@ -595,6 +698,11 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 		case <-r.Context().Done():
 			_ = conn.Close()
 			return
+		case <-pingTicker.C:
+			if err := writeFrame(wsOpcodePing, nil); err != nil {
+				_ = conn.Close()
+				return
+			}
 		case <-ticker.C:
 			if err := w.sessions.check(s); err != nil {
 				_ = conn.Close()
@@ -607,7 +715,7 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 				"ts":   time.Now().UTC().Format(time.RFC3339Nano),
 			}
 			if handles != "" {
-				status, env, err := w.uds.do(r.Context(), http.MethodGet,
+				status, env, err := w.uds.do(ctx, http.MethodGet,
 					"/api/v1/points/latest?handles="+handles, nil, requestID(r), "")
 				if err == nil && env != nil && status < 400 {
 					var data interface{}
@@ -620,7 +728,7 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 				payload["payload"] = map[string]interface{}{}
 			}
 			raw, _ := json.Marshal(payload)
-			if err := writeWSFrame(conn, raw); err != nil {
+			if err := writeFrame(wsOpcodeText, raw); err != nil {
 				_ = conn.Close()
 				return
 			}
@@ -628,20 +736,79 @@ func (w *webd) handleWebSocket(rw http.ResponseWriter, r *http.Request, s *sessi
 	}
 }
 
-func writeWSFrame(conn net.Conn, payload []byte) error {
-	header := []byte{0x81}
+const (
+	wsOpcodeText  = 0x1
+	wsOpcodeClose = 0x8
+	wsOpcodePing  = 0x9
+	wsOpcodePong  = 0xA
+)
+
+type wsFrame struct {
+	opcode  byte
+	payload []byte
+}
+
+func readWSFrame(r io.Reader) (wsFrame, error) {
+	var header [2]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return wsFrame{}, err
+	}
+	opcode := header[0] & 0x0f
+	masked := header[1]&0x80 != 0
+	length := uint64(header[1] & 0x7f)
+	switch length {
+	case 126:
+		var ext [2]byte
+		if _, err := io.ReadFull(r, ext[:]); err != nil {
+			return wsFrame{}, err
+		}
+		length = uint64(ext[0])<<8 | uint64(ext[1])
+	case 127:
+		var ext [8]byte
+		if _, err := io.ReadFull(r, ext[:]); err != nil {
+			return wsFrame{}, err
+		}
+		length = 0
+		for _, b := range ext {
+			length = length<<8 | uint64(b)
+		}
+	}
+	if !masked || length > maxWSClientFrame {
+		return wsFrame{}, errors.New("invalid websocket frame")
+	}
+	if opcode >= 0x8 && (header[0]&0x80 == 0 || length > 125) {
+		return wsFrame{}, errors.New("invalid websocket control frame")
+	}
+	var mask [4]byte
+	if _, err := io.ReadFull(r, mask[:]); err != nil {
+		return wsFrame{}, err
+	}
+	payload := make([]byte, int(length))
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return wsFrame{}, err
+	}
+	for i := range payload {
+		payload[i] ^= mask[i%4]
+	}
+	return wsFrame{opcode: opcode, payload: payload}, nil
+}
+
+func writeWSFrame(conn net.Conn, opcode byte, payload []byte, timeout time.Duration) error {
+	if timeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+	}
+	frame := make([]byte, 0, len(payload)+10)
+	frame = append(frame, 0x80|opcode)
 	switch {
 	case len(payload) < 126:
-		header = append(header, byte(len(payload)))
+		frame = append(frame, byte(len(payload)))
 	case len(payload) <= 65535:
-		header = append(header, 126, byte(len(payload)>>8), byte(len(payload)))
+		frame = append(frame, 126, byte(len(payload)>>8), byte(len(payload)))
 	default:
-		header = append(header, 127, 0, 0, 0, 0,
+		frame = append(frame, 127, 0, 0, 0, 0,
 			byte(len(payload)>>24), byte(len(payload)>>16), byte(len(payload)>>8), byte(len(payload)))
 	}
-	if _, err := conn.Write(header); err != nil {
-		return err
-	}
-	_, err := conn.Write(payload)
+	frame = append(frame, payload...)
+	_, err := conn.Write(frame)
 	return err
 }

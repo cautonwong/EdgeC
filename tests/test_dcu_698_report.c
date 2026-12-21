@@ -163,6 +163,73 @@ static void test_queue_is_bounded(void **state) {
     close_db();
 }
 
+static void test_db_poison_scalar_is_dropped_and_queue_advances(void **state) {
+    (void)state;
+    open_db();
+    dcu_698_report_reset();
+    dcu_698_report_enqueue(EVENT_COUNT_OAD(0x3000), 0x00, 0); /* width 0: unencodable */
+    assert_int_equal(queue_rows(), 1);
+    uint8_t body[64];
+    size_t len = 1;
+    assert_int_equal(dcu_698_report_next(NULL, body, sizeof(body), &len), 0);
+    assert_int_equal(len, 0);
+    assert_int_equal(queue_rows(), 0); /* poison head must be dropped, not block */
+
+    dcu_698_report_enqueue(EVENT_COUNT_OAD(0x3000), 0x00, 0);
+    dcu_698_report_enqueue(EVENT_COUNT_OAD(0x3005), DCU_698_TAG_LONG_UNSIGNED, 9);
+    assert_int_equal(dcu_698_report_next(NULL, body, sizeof(body), &len), 0);
+    assert_true(len > 0);
+    assert_int_equal(body[0], DLT698_REPORT_LIST);
+    assert_int_equal(queue_rows(), 0);
+    close_db();
+}
+
+static void test_db_batch_falls_back_to_single_and_drops_oversized(void **state) {
+    (void)state;
+    open_db();
+    dcu_698_report_reset();
+    static const uint8_t small[] = {0x01, 0x01, 0x12, 0x00, 0x01};
+    uint8_t large[300];
+    memset(large, 0x12, sizeof(large));
+    assert_int_equal(dcu_698_report_enqueue_record(0x30000600u, small, sizeof(small)), 0);
+    assert_int_equal(dcu_698_report_enqueue_record(0x30000600u, large, sizeof(large)), 0);
+    assert_int_equal(queue_rows(), 2);
+
+    uint8_t body[64];
+    size_t len = 0;
+    /* Batch of two does not fit in 64 bytes; fall back to encoding the head alone. */
+    assert_int_equal(dcu_698_report_next(NULL, body, sizeof(body), &len), 0);
+    assert_true(len > 0);
+    assert_int_equal(queue_rows(), 1);
+
+    /* The oversized head cannot fit even alone: log, drop, and advance. */
+    len = 1;
+    assert_int_equal(dcu_698_report_next(NULL, body, sizeof(body), &len), 0);
+    assert_int_equal(len, 0);
+    assert_int_equal(queue_rows(), 0);
+    close_db();
+}
+
+static void test_memory_batch_falls_back_and_drops_oversized(void **state) {
+    (void)state;
+    dcu_698_report_unbind();
+    dcu_698_report_reset();
+    static const uint8_t small[] = {0x01, 0x01, 0x12, 0x00, 0x01};
+    uint8_t large[300];
+    memset(large, 0x12, sizeof(large));
+    assert_int_equal(dcu_698_report_enqueue_record(0x30000600u, small, sizeof(small)), 0);
+    assert_int_equal(dcu_698_report_enqueue_record(0x30000600u, large, sizeof(large)), 0);
+
+    uint8_t body[64];
+    size_t len = 0;
+    assert_int_equal(dcu_698_report_next(NULL, body, sizeof(body), &len), 0);
+    assert_true(len > 0);
+    len = 1;
+    assert_int_equal(dcu_698_report_next(NULL, body, sizeof(body), &len), 0);
+    assert_int_equal(len, 0);
+    dcu_698_report_reset();
+}
+
 /* 表96 的记录型外壳：新编码入口可用，旧 choice 参数入口保持显式拒绝。 */
 static void test_record_list_report_is_explicitly_unsupported(void **state) {
     (void)state;
@@ -189,6 +256,9 @@ int main(void) {
         cmocka_unit_test(test_raw_data_choice_is_supported),
         cmocka_unit_test(test_queue_is_bounded),
         cmocka_unit_test(test_record_list_report_is_explicitly_unsupported),
+        cmocka_unit_test(test_db_poison_scalar_is_dropped_and_queue_advances),
+        cmocka_unit_test(test_db_batch_falls_back_to_single_and_drops_oversized),
+        cmocka_unit_test(test_memory_batch_falls_back_and_drops_oversized),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

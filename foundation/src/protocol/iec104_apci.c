@@ -261,8 +261,13 @@ int iec104_apci_build_s(iec104_apci_mgr_t *mgr, net_buf_t *out) {
     return 0;
 }
 
-void iec104_apci_handle_nr(iec104_apci_mgr_t *mgr, uint16_t nr) {
+int iec104_apci_handle_nr(iec104_apci_mgr_t *mgr, uint16_t nr) {
+    if (!mgr || nr > 0x7FFFu) return -1;
+    uint16_t unacked = (uint16_t)((mgr->ns - mgr->acked_nr + 0x8000u) & 0x7FFFu);
+    uint16_t delta = (uint16_t)((nr - mgr->acked_nr + 0x8000u) & 0x7FFFu);
+    if (delta > unacked) return -1;
     _reclaim_acked_frames(mgr, nr);
+    return 0;
 }
 
 void iec104_apci_note_activity(iec104_apci_mgr_t *mgr) {

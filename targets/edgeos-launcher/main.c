@@ -52,6 +52,7 @@ typedef struct {
     pid_t peer_pid;
     int conn_fd;
     uint64_t kill_deadline_ms;
+    char cgroup_leaf[EDGEC_LAUNCH_PATH_MAX];
 } app_slot_t;
 
 static uint8_t g_wire[WIRE_BUFFER];
@@ -175,9 +176,33 @@ static void reap_children(void) {
     }
 }
 
+static void force_kill_slot(app_slot_t *slot) {
+    if (slot->pid <= 0) return;
+    if (slot->cgroup_leaf[0]) {
+        char path[PATH_MAX];
+        int n = snprintf(path, sizeof(path), "%s/%s/cgroup.kill", g_cgroup_root,
+                         slot->cgroup_leaf);
+        if (n > 0 && (size_t)n < sizeof(path)) {
+            int fd = open(path, O_WRONLY | O_CLOEXEC);
+            if (fd >= 0) {
+                ssize_t wrote = write(fd, "1\n", 2);
+                (void)wrote;
+                close(fd);
+            }
+        }
+    }
+    (void)kill(-slot->pid, SIGKILL);
+    (void)kill(slot->pid, SIGKILL);
+    (void)waitpid(slot->pid, NULL, 0);
+    slot->pid = 0;
+}
+
 static void terminate_slot(app_slot_t *slot) {
     if (!slot->used) return;
-    if (slot->pid > 0) (void)kill(slot->pid, SIGTERM);
+    if (slot->pid > 0) {
+        (void)kill(-slot->pid, SIGTERM);
+        (void)kill(slot->pid, SIGTERM);
+    }
     slot->kill_deadline_ms = mono_ms() + KILL_GRACE_MS;
     if (slot->conn_fd >= 0) {
         close(slot->conn_fd);
@@ -191,8 +216,7 @@ static void enforce_deadlines(void) {
         app_slot_t *slot = &g_apps[i];
         if (!slot->used || slot->kill_deadline_ms == 0 || now < slot->kill_deadline_ms) continue;
         if (slot->pid > 0) {
-            (void)kill(slot->pid, SIGKILL);
-            (void)waitpid(slot->pid, NULL, 0);
+            force_kill_slot(slot);
             if (slot->peer_pid > 0) (void)kill(slot->peer_pid, SIGCHLD);
         }
         memset(slot, 0, sizeof(*slot));
@@ -218,6 +242,12 @@ static int spawn_child(const launch_spec_t *spec, int target_fd, const char *arg
     if (pid == 0) {
         close(pipefd[0]);
         (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (setsid() < 0) {
+            launcher_child_result_t result = {EDGEC_LAUNCH_ERR_SYSTEM, 0};
+            ssize_t wrote = write(pipefd[1], &result, sizeof(result));
+            (void)wrote;
+            _exit(127);
+        }
         sigset_t empty;
         sigemptyset(&empty);
         (void)sigprocmask(SIG_SETMASK, &empty, NULL);
@@ -421,6 +451,11 @@ static void handle_client(int fd) {
     slot->peer_pid = cred.pid;
     slot->conn_fd = fd;
     slot->kill_deadline_ms = 0;
+    if (spec.cgroup_path[0]) {
+        snprintf(slot->cgroup_leaf, sizeof(slot->cgroup_leaf), "%s", spec.cgroup_path);
+    } else {
+        snprintf(slot->cgroup_leaf, sizeof(slot->cgroup_leaf), "edgeos/%s", spec.app_id);
+    }
     (void)report(fd, EDGEC_LAUNCH_OK, degraded, pid);
 }
 static int open_listen_socket(const char *path) {
@@ -650,10 +685,7 @@ int main(int argc, char **argv) {
     }
 
     for (int i = 0; i < MAX_APPS; i++) {
-        if (g_apps[i].used && g_apps[i].pid > 0) {
-            (void)kill(g_apps[i].pid, SIGKILL);
-            (void)waitpid(g_apps[i].pid, NULL, 0);
-        }
+        if (g_apps[i].used && g_apps[i].pid > 0) force_kill_slot(&g_apps[i]);
     }
     if (g_listen_fd >= 0) close(g_listen_fd);
     if (g_signal_fd >= 0) close(g_signal_fd);

@@ -71,23 +71,30 @@ if [ "$DO_PACKAGE" = true ]; then
     echo "=== [3/3] Cross-Packaging (aarch64) ==="
     cd "$PROJECT_ROOT"
     mkdir -p build_arm64 && cd build_arm64
-    
+
     cmake .. $GENERATOR -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake \
              -DCMAKE_BUILD_TYPE=Release
     cmake --build . -j$(nproc)
     cmake --build . --target package
     echo "=== Multi-platform Packaging Complete ==="
-fi
 
-# ==============================================================================
-# 4. 包验证
-# ==============================================================================
-cd "$PROJECT_ROOT/build"
-if [ -d "pkg_verify" ]; then rm -rf pkg_verify; fi
-mkdir -p pkg_verify
-LATEST_PKG=$(ls EdgeOS-*-linux-x86_64-IEMS.tar.gz 2>/dev/null | head -n 1)
-if [ -f "$LATEST_PKG" ]; then
+    # ==============================================================================
+    # 4. 包验证
+    # ==============================================================================
+    cd "$PROJECT_ROOT/build"
+    if [ -d "pkg_verify" ]; then rm -rf pkg_verify; fi
+    mkdir -p pkg_verify
+    LATEST_PKG=$(ls EdgeOS-*-Linux-x86_64.tar.gz 2>/dev/null | head -n 1)
+    if [ -z "$LATEST_PKG" ] || [ ! -f "$LATEST_PKG" ]; then
+        echo "[FATAL] No x86_64 package found in $PROJECT_ROOT/build"
+        exit 1
+    fi
     tar -xf "$LATEST_PKG" -C pkg_verify
-    ldd pkg_verify/bin/iems | grep "libzlog" || (echo "[FATAL] Package dependency missing!" && exit 1)
+    IEMS_BIN=$(find pkg_verify -type f -path '*/bin/iems' | head -n 1)
+    if [ -z "$IEMS_BIN" ]; then
+        echo "[FATAL] Package is missing bin/iems"
+        exit 1
+    fi
+    ldd "$IEMS_BIN" | grep "libzlog" || (echo "[FATAL] Package dependency missing!" && exit 1)
     echo "[CPack] Local package verified successfully."
 fi

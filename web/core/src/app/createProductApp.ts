@@ -51,7 +51,7 @@ export async function createProductApp(options: ProductAppOptions): Promise<Prod
   // glob 的键形如 `../modules/Dashboard.vue` / `../pages/MetersView.vue`，统一去掉前缀，
   // 只保留 Registry 里写的相对路径（`modules/...`、`pages/...`）作为查表键。
   const normalize = (key: string) => key.replace(/^\.\.?\//, '');
-  // Core 的 component 是相对 `core/src/modules/` 写的（如 `events/EventStreamHub.vue`），
+  // Core 的 component 是相对 `core/src/modules/` 写的（如 `control/AlarmsView.vue`），
   // 所以查表键要去掉 glob 带出来的 `modules/` 前缀。
   const coreMap = new Map(
     Object.entries(coreModules).map(([key, loader]) => [normalize(key).replace(/^modules\//, ''), loader]),

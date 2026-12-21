@@ -4,10 +4,12 @@ add_executable(edgeos-launcher
     sandbox.c
     wire.c
     eapp_verify.c
-    ../../infra/platform/src/edge_sd_notify.c)
+    ../../infra/platform/src/edge_sd_notify.c
+    ../../infra/storage/edge_infra_storage/edge_fs_sync.c)
 
 target_include_directories(edgeos-launcher PRIVATE
-    ${CMAKE_SOURCE_DIR}/infra/platform/include)
+    ${CMAKE_SOURCE_DIR}/infra/platform/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include)
 
 find_package(OpenSSL REQUIRED)
 target_link_libraries(edgeos-launcher PRIVATE

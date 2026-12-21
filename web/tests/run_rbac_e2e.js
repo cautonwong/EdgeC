@@ -154,7 +154,7 @@ async function runE2E() {
     const authBtn = page.locator('button:has-text("Dual Authorize & Execute")');
 
     await supUserInput.fill('lead_eng'); // Same as initiator
-    await supTokenInput.fill('624430');
+    await supTokenInput.fill('test-supervisor-token');
     await authBtn.click();
     await page.waitForTimeout(400);
 
@@ -164,7 +164,7 @@ async function runE2E() {
 
     // 9. Test Valid Supervisor Approval
     await supUserInput.fill('chief_engineer_wang');
-    await supTokenInput.fill('624430');
+    await supTokenInput.fill('test-supervisor-token');
     await authBtn.click();
     await page.waitForTimeout(600);
 

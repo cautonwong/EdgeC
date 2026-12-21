@@ -2,11 +2,14 @@
 """Focused tests for the G5 switch controller and its simulated rollback drill."""
 
 import contextlib
+import fcntl
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -138,18 +141,30 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(json.loads(out)["status"], "PASS")
         self.assertEqual(json.loads(out)["coverage"]["pct"], 100.0)
 
-    def test_manifest_drift_is_refused(self):
+    def test_manifest_drift_is_refused_except_by_kill(self):
         self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
-        audit_before = self.audit_path.read_text(encoding="utf-8")
 
         doc = self.read_manifest()
         doc["capabilities"][0]["state"] = "old"  # hand edit, no audit line
         self.manifest_path.write_text(json.dumps(doc), encoding="utf-8")
 
-        code, _, stderr = self.run_switch("kill")
+        code, _, stderr = self.run_switch("status")
         self.assertEqual(code, 2)
         self.assertIn("drifted", stderr)
-        self.assertEqual(self.audit_path.read_text(encoding="utf-8"), audit_before)
+        code, _, stderr = self.run_switch("switch", "--to", "shadow")
+        self.assertEqual(code, 2)
+        self.assertIn("drifted", stderr)
+
+        # Emergency kill converges to old and records a rollback audit line.
+        code, _, stderr = self.run_switch("kill")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(self.states(), {"cap_a": "old", "cap_b": "old"})
+        entries = run_switch.load_audit(self.audit_path)
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(entries[-1]["rollback"])
+        self.assertEqual(entries[-1]["states_after"], {"cap_a": "old", "cap_b": "old"})
+        run_switch.validate_audit(entries, ["cap_a", "cap_b"])
+        self.assertTrue(run_switch.verify_audit_chain(entries)["ok"])
 
     def test_kill_is_one_command_and_audit_stays_append_only(self):
         self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
@@ -210,9 +225,21 @@ class SwitchTest(unittest.TestCase):
         self.assertFalse(doc["legacy"])
         self.assertIn("line 1", doc["first_break"])
 
-        code, _, stderr = self.run_switch("kill")
+        code, _, stderr = self.run_switch("switch", "--to", "shadow")
         self.assertEqual(code, 2)
         self.assertIn("hash chain broken", stderr)
+
+        # Kill force-converges to old despite the broken chain and appends an
+        # audit record; verify still reports the original break.
+        code, _, stderr = self.run_switch("kill")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(self.states(), {"cap_a": "old", "cap_b": "old"})
+        entries = run_switch.load_audit(self.audit_path)
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(entries[-1]["rollback"])
+        code, out, _ = self.run_switch("verify")
+        self.assertEqual(code, 1)
+        self.assertIn("line 1", json.loads(out)["first_break"])
 
     def test_verify_rejects_stripped_hash_in_chained_audit(self):
         self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
@@ -249,8 +276,9 @@ class SwitchTest(unittest.TestCase):
         self.assertIn("hash chain broken", stderr)
 
         code, _, stderr = self.run_switch("kill")
-        self.assertEqual(code, 2)
-        self.assertIn("hash chain broken", stderr)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(self.states(), {"cap_a": "old", "cap_b": "old"})
+        self.assertEqual(len(self.audit_path.read_text(encoding="utf-8").splitlines()), 4)
 
     def test_verify_detects_deleted_line(self):
         self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
@@ -292,6 +320,61 @@ class SwitchTest(unittest.TestCase):
         entries = run_switch.load_audit(self.audit_path)
         self.assertEqual(entries[-1]["prev_hash"], run_switch.CHAIN_GENESIS)
         self.assertEqual(entries[-1]["hash"], run_switch.audit_hash(entries[-1]))
+
+    def test_kill_records_audit_when_audit_tail_is_corrupt(self):
+        self.assertEqual(self.run_switch("switch", "--to", "shadow")[0], 0)
+        with open(self.audit_path, "a", encoding="utf-8") as handle:
+            handle.write("not-json-tail\n")
+
+        code, _, stderr = self.run_switch("kill")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(self.states(), {"cap_a": "old", "cap_b": "old"})
+        last_line = self.audit_path.read_text(encoding="utf-8").splitlines()[-1]
+        entry = json.loads(last_line)
+        self.assertTrue(entry["rollback"])
+        self.assertEqual(entry["states_after"], {"cap_a": "old", "cap_b": "old"})
+        self.assertEqual(entry["hash"], run_switch.audit_hash(entry))
+
+    def test_switch_waits_for_state_lock(self):
+        lock_path = Path(f"{self.audit_path}.lock")
+        lock_file = open(lock_path, "a+", encoding="utf-8")
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        proc = None
+        try:
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(run_switch.__file__),
+                    "--manifest",
+                    str(self.manifest_path),
+                    "--audit",
+                    str(self.audit_path),
+                    "--launch-config",
+                    str(self.launch_path),
+                    "switch",
+                    "--to",
+                    "shadow",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            time.sleep(0.3)
+            self.assertIsNone(proc.poll(), "switch did not block on the state lock")
+            self.assertFalse(self.audit_path.exists())
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            _, stderr = proc.communicate(timeout=5)
+            self.assertEqual(proc.returncode, 0, stderr)
+            self.assertEqual(self.states(), {"cap_a": "shadow", "cap_b": "shadow"})
+            self.assertTrue(run_switch.verify_audit_chain(
+                run_switch.load_audit(self.audit_path)
+            )["ok"])
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            lock_file.close()
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait()
 
     def test_validate_audit_rejects_backward_transition(self):
         def entry(new, states, rollback=False):

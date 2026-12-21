@@ -82,13 +82,12 @@ static void _on_connected(iems_tcp_link_t *link, int fd) {
         _enter_backoff(link, "connect failed: adopt");
         return;
     }
-    /* 先挂新句柄再销毁旧句柄：BACKOFF 期间引擎仍指向旧句柄，反过来会悬垂 */
+    /* attach 先切引擎到新句柄，再销毁旧句柄（BACKOFF 期间引擎仍指向旧句柄） */
     if (bus_orchestrator_attach_io(link->orch, link->bus_id, h) != 0) {
         io_handle_destroy(h);
         _enter_backoff(link, "attach failed");
         return;
     }
-    io_handle_t *old = link->io;
     link->io = h;
     io_handle_set_link_cb(h, _on_link_event, link);
     io_handle_enable_read(h, true);
@@ -97,7 +96,6 @@ static void _on_connected(iems_tcp_link_t *link, int fd) {
     _set_state(link, IEMS_TCP_LINK_CONNECTED);
     printf("\033[32m[PHYSICS-SUCCESS] Bus %d CONNECTED via TCP: %s:%u\033[0m\n", link->bus_id,
            link->host, (unsigned)link->port);
-    if (old && old != h) io_handle_destroy(old);
 }
 
 static void _on_connect_done(void *user_data, int fd, int err) {

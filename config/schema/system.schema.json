@@ -131,6 +131,12 @@
       "minimum": 1,
       "maximum": 20
     },
+    "fire_input_tags": {
+      "type": "array",
+      "items": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+      "minItems": 20,
+      "maxItems": 20
+    },
     "soc_policy": {
       "type": "object",
       "properties": {

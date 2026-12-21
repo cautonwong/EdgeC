@@ -50,11 +50,12 @@ void iems_health_monitor_init(iems_health_monitor_t *mon, datahub_t *hub,
     mon->source = source;
     memcpy(mon->gates, k_health_gates, sizeof(mon->gates));
     /* Seed the implicit "not alarmed" value so a reader sees 0 before the
-     * first edge, matching the old zeroed-slot contract without a shadow. */
+     * first edge, matching the old zeroed-slot contract without a shadow.
+     * Use a real timestamp: fire-input readers reject ts=0 as unavailable. */
     if (mon->latest_value.write) {
         for (size_t i = 0; i < IEMS_HEALTH_GATE_COUNT; i++) {
             pipe_msg_t msg;
-            pipe_msg_init_scalar(&msg, mon->gates[i].tag_id, 0.0, 0);
+            pipe_msg_init_scalar(&msg, mon->gates[i].tag_id, 0.0, uv_hrtime());
             (void)mon->latest_value.write(mon->latest_value.ctx, &msg);
         }
     }
@@ -122,6 +123,15 @@ static void _health_tick(uv_timer_t *timer) {
 int iems_health_monitor_start(iems_health_monitor_t *mon, uv_loop_t *loop, uint64_t period_ms) {
     if (!mon || !loop || period_ms == 0) return -1;
     if (mon->timer_initialized) return 0;
+    if (mon->latest_value.write) {
+        uint64_t ts = uv_hrtime();
+        for (size_t i = 0; i < IEMS_HEALTH_GATE_COUNT; i++) {
+            pipe_msg_t msg;
+            pipe_msg_init_scalar(&msg, mon->gates[i].tag_id, mon->gates[i].alarm ? 1.0 : 0.0,
+                                 ts);
+            (void)mon->latest_value.write(mon->latest_value.ctx, &msg);
+        }
+    }
     uv_timer_init(loop, &mon->timer);
     mon->timer.data = mon;
     mon->timer_initialized = true;
@@ -145,15 +155,18 @@ int iems_health_monitor_step(iems_health_monitor_t *mon, uint64_t now_ns) {
     uint32_t changed =
         iems_health_evaluate(mon->gates, IEMS_HEALTH_GATE_COUNT, &metrics, now_ns);
     int rc = 0;
+    uint64_t sample_ts = uv_hrtime();
     for (size_t i = 0; i < IEMS_HEALTH_GATE_COUNT; i++) {
-        if ((changed & (1u << i)) == 0) continue;
+        /* Refresh the latest-value mirror every tick so health inputs used by
+         * the fail-closed fire interlock stay fresh even without an edge. */
         pipe_msg_t msg;
         pipe_msg_init_scalar(&msg, mon->gates[i].tag_id, mon->gates[i].alarm ? 1.0 : 0.0,
-                             uv_hrtime());
+                             sample_ts);
         if (mon->latest_value.write) {
             int write_rc = mon->latest_value.write(mon->latest_value.ctx, &msg);
             if (write_rc != 0) rc = -1;
         }
+        if ((changed & (1u << i)) == 0) continue;
         if (datahub_publish(mon->hub, &msg) != 0) rc = -1;
     }
     return rc;

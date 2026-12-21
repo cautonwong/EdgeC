@@ -21,6 +21,8 @@ extern "C" {
 int dcu_698_report_bind(sqlite3 *db);
 /** @brief 解绑持久化队列（不关闭连接）。 */
 void dcu_698_report_unbind(void);
+/** @brief 仅当当前绑定的是 db 时解绑；节点销毁时避免误伤其他节点。 */
+void dcu_698_report_unbind_db(sqlite3 *db);
 /**
  * @brief 入队一条待上报的对象属性（标量：类型标签 + 原始整数）。
  */

@@ -846,6 +846,143 @@ static void test_driver_rejects_malformed_apci_frames(void** state) {
     net_buf_pool_destroy(pool);
 }
 
+/* APCI N(R) 必须落在未确认窗口 [acked_nr, ns]（模 0x8000）内；越界确认号
+ * 不得释放槽位或推进 acked_nr，否则 wrap_i 会永久 EDGE_ERR_BUSY。 */
+static int apci_send_test_frame(iec104_apci_mgr_t* mgr, net_buf_t* asdu) {
+    net_buf_reserve(asdu, 64); /* net_buf_alloc 的初始 headroom，供 APCI push */
+    assert_non_null(net_buf_simple_add(&asdu->b, 6));
+    return iec104_apci_wrap_i(mgr, asdu);
+}
+
+static void test_apci_nr_window_validation(void** state) {
+    (void)state;
+    net_buf_pool_t* pool = net_buf_pool_new(8, 256, 0);
+    assert_non_null(pool);
+    iec104_apci_mgr_storage_t store;
+    iec104_apci_mgr_t* mgr = iec104_apci_mgr_create_in(&store);
+    assert_non_null(mgr);
+    net_buf_t* asdu = net_buf_alloc(pool, 0);
+    assert_non_null(asdu);
+
+    /* 空窗口：N(R)=acked_nr+1 与 acked_nr-1 都必须拒绝且不能把发送窗口锁死 */
+    assert_int_not_equal(iec104_apci_handle_nr(mgr, 1), 0);
+    assert_int_not_equal(iec104_apci_handle_nr(mgr, 0x7FFF), 0);
+    assert_int_equal(apci_send_test_frame(mgr, asdu), 0);
+    assert_int_equal(iec104_apci_get_ns(mgr), 1);
+    assert_int_equal(iec104_apci_handle_nr(mgr, 1), 0);
+
+    /* 推进到 15 位序号回绕边界前，每帧都合法确认 */
+    while (iec104_apci_get_ns(mgr) != 0x7FFEu) {
+        assert_int_equal(apci_send_test_frame(mgr, asdu), 0);
+        assert_int_equal(iec104_apci_handle_nr(mgr, iec104_apci_get_ns(mgr)), 0);
+    }
+    /* 回绕前的 3 个未确认帧各占一个池缓冲：N(S)=0x7FFE/0x7FFF/0 */
+    net_buf_t* frames[3];
+    for (int i = 0; i < 3; i++) {
+        frames[i] = net_buf_alloc(pool, 0);
+        assert_non_null(frames[i]);
+        assert_non_null(net_buf_simple_add(&frames[i]->b, 6));
+        assert_int_equal(iec104_apci_wrap_i(mgr, frames[i]), 0);
+        net_buf_unref(frames[i]); /* 只留 APCI 备份引用 */
+    }
+    assert_int_equal(iec104_apci_get_ns(mgr), 1);
+    uint32_t free_before = pool_free_count(pool);
+    assert_int_not_equal(iec104_apci_handle_nr(mgr, 2), 0);    /* 越过 ns */
+    assert_int_not_equal(iec104_apci_handle_nr(mgr, 0x7FFD), 0); /* 退到 acked 之前 */
+    assert_int_equal(pool_free_count(pool), free_before);
+    assert_int_equal(iec104_apci_handle_nr(mgr, 0x7FFF), 0);
+    assert_int_equal(pool_free_count(pool), free_before + 1);
+    assert_int_equal(iec104_apci_handle_nr(mgr, 0), 0);
+    assert_int_equal(iec104_apci_handle_nr(mgr, 1), 0); /* 跨 0x7FFF→0 回绕确认 */
+    assert_int_equal(pool_free_count(pool), free_before + 3);
+    assert_int_equal(apci_send_test_frame(mgr, asdu), 0);
+
+    iec104_apci_release_unacked(mgr);
+    net_buf_unref(asdu);
+    net_buf_pool_destroy(pool);
+}
+
+static int driver_send_s_frame(edge_driver_ctx_t* ctx, net_buf_pool_t* pool,
+                               const edge_slave_source_ops_t* ops, uint16_t nr) {
+    uint16_t c2 = (uint16_t)(nr << 1);
+    uint8_t s_frame[6] = {0x68, 0x04, 0x01, 0x00, (uint8_t)(c2 & 0xFF), (uint8_t)(c2 >> 8)};
+    net_buf_t* out = net_buf_alloc(pool, 0);
+    assert_non_null(out);
+    size_t consumed = 0;
+    int rc = iec104_driver.req_slave_exchange(NULL, ctx->priv, s_frame, sizeof(s_frame), ops, NULL,
+                                              out, &consumed);
+    assert_int_equal(consumed, sizeof(s_frame));
+    assert_int_equal(out->b.len, 0);
+    net_buf_unref(out);
+    return rc;
+}
+
+/* 越界 N(R) 帧被拒并复位链路：不释放错槽、不让后续发送永久 EDGE_ERR_BUSY。 */
+static void test_driver_invalid_nr_resets_link_without_wedge(void** state) {
+    (void)state;
+    net_buf_pool_t* pool = net_buf_pool_new(32, 512, 0);
+    assert_non_null(pool);
+    session_manager_t* sm = NULL;
+    edge_driver_ctx_t* ctx = make_managed_session(pool, &sm);
+    edge_slave_source_ops_t ops = k_slave_src_with_close;
+    session_manager_set_slave_source(sm, &ops, NULL);
+    uint32_t base = pool_free_count(pool);
+
+    /* 空窗口：ahead nr=1 原来会把 acked_nr 推过 ns 并永久 EDGE_ERR_BUSY */
+    activate_link(ctx->priv, pool);
+    g_close_calls = 0;
+    assert_int_equal(driver_send_s_frame(ctx, pool, &ops, 1), 0);
+    assert_int_equal(g_close_calls, 1);
+    assert_int_equal(pool_free_count(pool), base);
+
+    /* 复位后整条 k=12 发送窗口可用，第一帧 N(S) 从 0 重来 */
+    activate_link(ctx->priv, pool);
+    g_slave_value = 0.0;
+    net_buf_t* tx = NULL;
+    assert_int_equal(session_manager_tick(sm, 0, &tx, 1), 0);
+    assert_null(tx);
+    for (int i = 1; i <= 12; i++) {
+        g_slave_value = (double)i;
+        tx = NULL;
+        assert_int_equal(session_manager_tick(sm, 0, &tx, 1), 1);
+        assert_non_null(tx);
+        assert_int_equal(apci_ns(tx), i - 1);
+        net_buf_unref(tx);
+    }
+    /* 合法窗口内确认 nr=5：回收 5 帧，不断链 */
+    g_close_calls = 0;
+    assert_int_equal(driver_send_s_frame(ctx, pool, &ops, 5), 0);
+    assert_int_equal(g_close_calls, 0);
+    assert_int_equal(pool_free_count(pool), base - 7);
+
+    /* Behind：nr=0x7FFF（acked_nr-1 模 0x8000）拒帧并复位，剩余备份全归还 */
+    assert_int_equal(driver_send_s_frame(ctx, pool, &ops, 0x7FFF), 0);
+    assert_int_equal(g_close_calls, 1);
+    assert_int_equal(pool_free_count(pool), base);
+
+    /* 复位后再次从头发送，证明链路可恢复 */
+    activate_link(ctx->priv, pool);
+    g_slave_value = 12.0; /* 与复位前缓存值一致，只重建基线 */
+    tx = NULL;
+    assert_int_equal(session_manager_tick(sm, 0, &tx, 1), 0);
+    assert_null(tx);
+    g_slave_value = 13.0;
+    tx = NULL;
+    assert_int_equal(session_manager_tick(sm, 0, &tx, 1), 1);
+    assert_non_null(tx);
+    assert_int_equal(apci_ns(tx), 0);
+    net_buf_unref(tx);
+
+    /* 窗口 [0,1] 内 ahead nr=2 同样拒帧并复位 */
+    g_close_calls = 0;
+    assert_int_equal(driver_send_s_frame(ctx, pool, &ops, 2), 0);
+    assert_int_equal(g_close_calls, 1);
+    assert_int_equal(pool_free_count(pool), base);
+
+    session_manager_destroy(sm);
+    net_buf_pool_destroy(pool);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_control_setpoint_encodes_act_asdu),
@@ -864,6 +1001,8 @@ int main(void) {
         cmocka_unit_test(test_spontaneous_frame_does_not_swallow_testfr),
         cmocka_unit_test(test_driver_ignores_garbage_without_u_reply),
         cmocka_unit_test(test_driver_rejects_malformed_apci_frames),
+        cmocka_unit_test(test_apci_nr_window_validation),
+        cmocka_unit_test(test_driver_invalid_nr_resets_link_without_wedge),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

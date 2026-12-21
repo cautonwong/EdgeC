@@ -10,7 +10,7 @@
 #include "edge_common.h"
 #include "pipe_msg.h"
 
-#define SHMRING_MAGIC 0x53484D33u /* layout v3: per-slot seqlock + 64-bit positions */
+#define SHMRING_MAGIC 0x53484D33u /* layout v4: per-slot seqlock, 64-bit positions, skip ranges */
 #define CACHELINE_SIZE 64
 #define SHMRING_MAX_SLOTS 65536
 

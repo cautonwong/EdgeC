@@ -5,6 +5,8 @@
 
 #include "iems_opcua_service.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -98,6 +100,56 @@ struct iems_opcua_service_s {
 static int _fail(char *err, size_t err_size, const char *kind, const char *path,
                  const char *detail) {
     return iems_config_fail(err, err_size, kind, path, detail);
+}
+
+/* Same path boundary as iems_config_loader.c: relative, no '..', and the
+ * resolved target (existing file or existing parent directory) stays inside
+ * the realpath of the config root. */
+static int _safe_relative(const char *path) {
+    if (!path || !path[0] || path[0] == '/') return 0;
+    if (strstr(path, "..")) return 0;
+    return 1;
+}
+
+static int _within_root(const char *real_root, const char *target) {
+    size_t n = strlen(real_root);
+    return strncmp(target, real_root, n) == 0 && (target[n] == '/' || target[n] == '\0');
+}
+
+static int _resolve_history_db(const char *root, const char *relative, char *out, size_t cap) {
+    if (!root || !root[0] || !relative || !out || cap == 0) return -1;
+    if (!_safe_relative(relative)) return -1;
+    char full[1024];  // stack-ok: root[512] + relative path (<=512) + NUL
+    int n = snprintf(full, sizeof(full), "%s/%s", root, relative);
+    if (n <= 0 || (size_t)n >= sizeof(full)) return -1;
+    char real_root[PATH_MAX];  // stack-ok: realpath requires a PATH_MAX buffer
+    if (!realpath(root, real_root)) return -1;
+
+    char resolved[PATH_MAX];  // stack-ok: realpath requires a PATH_MAX buffer
+    if (realpath(full, resolved)) {
+        if (!_within_root(real_root, resolved)) return -1;
+        size_t len = strlen(resolved);
+        if (len + 1 > cap) return -1;
+        memcpy(out, resolved, len + 1);
+        return 0;
+    }
+    if (errno != ENOENT) return -1;
+    /* Target does not exist yet (new SQLite file): its parent must resolve
+     * inside the root. */
+    if ((size_t)n >= sizeof(resolved)) return -1;
+    memcpy(resolved, full, (size_t)n + 1);
+    char *slash = strrchr(resolved, '/');
+    if (!slash) return -1;
+    const char *base = slash + 1;
+    if (!base[0] || strcmp(base, ".") == 0) return -1;
+    *slash = '\0';
+    if (!resolved[0]) strcpy(resolved, "/");
+    char real_parent[PATH_MAX];  // stack-ok: realpath requires a PATH_MAX buffer
+    if (!realpath(resolved, real_parent)) return -1;
+    if (!_within_root(real_root, real_parent)) return -1;
+    if ((size_t)n + 1 > cap) return -1;
+    memcpy(out, full, (size_t)n + 1);
+    return 0;
 }
 
 /* 1 = absent (gate closed), 0 = parsed, -1 = error. */
@@ -307,17 +359,17 @@ int iems_opcua_service_create(const iems_opcua_service_deps_t *deps,
         free(svc);
         return parse_rc;
     }
-    /* Relative paths in the config file are relative to EDGE_CONFIG_DIR. */
-    if (svc->history_db_configured && svc->history_db[0] != '/') {
+    /* history_db must stay inside EDGE_CONFIG_DIR: reject absolute paths, '..'
+     * components, and symlink/parent escapes before SQLite opens it. */
+    if (svc->history_db_configured) {
         char resolved[sizeof(svc->history_db)];
-        int n = snprintf(resolved, sizeof(resolved), "%s/%s", deps->config_dir,
-                         svc->history_db);
-        if (n < 0 || (size_t)n >= sizeof(resolved)) {
+        if (_resolve_history_db(deps->config_dir, svc->history_db, resolved, sizeof(resolved)) !=
+            0) {
             free(svc);
-            return _fail(err, err_size, "INVALID_VALUE", OPCUA_CONFIG_FILE ".history_db",
-                         "path too long");
+            return _fail(err, err_size, "UNSAFE_PATH", OPCUA_CONFIG_FILE ".history_db",
+                         "must be a safe relative path within EDGE_CONFIG_DIR");
         }
-        memcpy(svc->history_db, resolved, (size_t)n + 1);
+        memcpy(svc->history_db, resolved, sizeof(svc->history_db));
     }
     if (svc->cert_path[0]) {
         if (_load_blob(&source, svc->cert_path, &svc->certificate, &svc->certificate_size, err,
@@ -402,7 +454,7 @@ static int _on_write(void *ctx, uint32_t point_id, double value) {
 static int _vendor_set_method(void *ctx, const char *const *args, size_t arg_count, char *out,
                               size_t out_size) {
     iems_opcua_service_t *svc = (iems_opcua_service_t *)ctx;
-    if (!svc || !svc->vendor || arg_count < 3) return -1;
+    if (!svc || !svc->write_enable || !svc->vendor || arg_count < 3) return -1;
     opcua_handoff_t req = {.kind = OPCUA_HANDOFF_VENDOR_SET};
     snprintf(req.device, sizeof(req.device), "%s", args[0]);
     snprintf(req.function, sizeof(req.function), "%s", args[1]);
@@ -519,13 +571,25 @@ int iems_opcua_service_start(iems_opcua_service_t *svc) {
                 }
             }
             if (i == svc->point_count) {
-                if (iems_vendor_control_enabled(svc->vendor) &&
-                    (opcua_server_add_method(svc->server, "ua_set_function", 3,
-                                             _vendor_set_method, svc) != 0 ||
-                     opcua_server_add_method(svc->server, "ua_get_function", 2,
-                                             _vendor_get_method, svc) != 0)) {
-                    LOG_ERROR(LOG_CAT_NB, "IEMS OPC UA: vendor expert methods refused");
-                } else {
+                bool methods_ok = true;
+                if (iems_vendor_control_enabled(svc->vendor)) {
+                    /* Read-only server: ua_get_function stays, ua_set_function is
+                     * not registered at all so a remote caller cannot see it. */
+                    if (svc->write_enable &&
+                        opcua_server_add_method(svc->server, "ua_set_function", 3,
+                                                _vendor_set_method, svc) != 0) {
+                        methods_ok = false;
+                    }
+                    if (methods_ok &&
+                        opcua_server_add_method(svc->server, "ua_get_function", 2,
+                                                _vendor_get_method, svc) != 0) {
+                        methods_ok = false;
+                    }
+                    if (!methods_ok) {
+                        LOG_ERROR(LOG_CAT_NB, "IEMS OPC UA: vendor expert methods refused");
+                    }
+                }
+                if (methods_ok) {
                     atomic_store(&svc->stop, false);
                     if (_handoff_start(svc) == 0 &&
                         pthread_create(&svc->thread, NULL, _iterate_main, svc) == 0) {

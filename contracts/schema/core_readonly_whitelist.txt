@@ -242,3 +242,14 @@ components/edge_core/include/edge_metrics.h     # POLISH-ARCH B3a instance state
 components/edge_core/src/edge_metrics.c         # POLISH-ARCH B3a instance state
 components/edge_core/src/edge_metrics_priv.h    # POLISH-ARCH B3a instance state
 components/edge_core/include/edge_port_types.h  # POLISH-ARCH Phase C & UNIT 13 edge_clock_port_t
+
+# 2026-12-18 review item 10 (fix/review-bus-protocol): dropped shmring writes
+# publish per-slot skip ranges (layout v4) so a stalled slot cannot wedge the
+# consumer. Only the ring layout comment and shmring.c are touched.
+components/edge_core/include/shmring.h           # review-10 layout v4 comment
+components/edge_core/src/shmring.c               # review-10 dropped-slot skip markers
+
+# 2026-12-21 review item 20: edge_fd_ipc is live (iems_ui_channel) and had
+# overlapping iovec/control buffers on recv; fix the SCM_RIGHTS receive path.
+components/edge_core/include/edge_fd_ipc.h       # review-20 live FD helper
+components/edge_core/src/edge_fd_ipc.c           # review-20 SCM_RIGHTS recv fix

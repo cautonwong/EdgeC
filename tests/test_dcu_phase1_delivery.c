@@ -1,7 +1,6 @@
 /**
  * @file test_dcu_phase1_delivery.c
- * @brief Production Unit Tests for Phase 1 Delivery: DLT698.45 Management (DFU/Tariffs), AppDaemon
- * & ESAM Security
+ * @brief Production Unit Tests for AppDaemon & ESAM Security
  */
 
 #include <cmocka.h>
@@ -15,69 +14,7 @@
 #include <string.h>
 
 #include "dcu_app_daemon.h"
-#include "dcu_dlt698_mgmt_engine.h"
 #include "edge_esam_driver.h"
-
-static void test_dcu_dlt698_dfu_and_tariffs(void** state) {
-    (void)state;
-
-    dcu_dlt698_mgmt_t mgmt;
-    dcu_mgmt_init(&mgmt);
-
-    assert_int_equal(mgmt.dfu.state, DFU_STATE_IDLE);
-    assert_int_equal(mgmt.dfu.active_bank, 0);  // Bank A
-
-    // 1. Initiate DFU transfer of a 1024-byte firmware image (2 blocks of 512)
-    uint8_t image[1024];
-    for (int i = 0; i < 1024; i++) image[i] = (uint8_t)(i & 0xFF);
-
-    // Compute expected CRC32
-    uint32_t expected_crc = 0xFFFFFFFF;
-    for (int i = 0; i < 1024; i++) {
-        expected_crc ^= image[i];
-        for (int j = 0; j < 8; j++) {
-            expected_crc = (expected_crc >> 1) ^ (0xEDB88320 & (-(expected_crc & 1)));
-        }
-    }
-    expected_crc = ~expected_crc;
-
-    int rc = dcu_mgmt_dfu_start(&mgmt, "v2.5.0_SGCC", 1024, expected_crc);
-    assert_int_equal(rc, 0);
-    assert_int_equal(mgmt.dfu.expected_blocks, 2);
-
-    // 2. Write block 0 and block 1
-    rc = dcu_mgmt_dfu_write_block(&mgmt, 0, &image[0], 512);
-    assert_int_equal(rc, 0);
-    assert_int_equal(mgmt.dfu.received_blocks, 1);
-
-    rc = dcu_mgmt_dfu_write_block(&mgmt, 1, &image[512], 512);
-    assert_int_equal(rc, 0);
-    assert_int_equal(mgmt.dfu.received_blocks, 2);
-    assert_int_equal(mgmt.dfu.state, DFU_STATE_VERIFYING);
-
-    // 3. Verify and activate Bank B
-    rc = dcu_mgmt_dfu_verify_and_activate(&mgmt);
-    assert_int_equal(rc, 0);
-    assert_int_equal(mgmt.dfu.active_bank, 1);  // Swapped to Bank B
-    assert_int_equal(mgmt.dfu.state, DFU_STATE_ACTIVATED);
-
-    // 4. Test TOU Tariff Slot Update
-    dcu_tou_slot_t new_slots[2] = {
-        {.slot_id = 1, .start_hour = 0, .start_minute = 0, .tariff_rate = 4},  // Valley
-        {.slot_id = 2, .start_hour = 12, .start_minute = 0, .tariff_rate = 1}  // Peak
-    };
-    rc = dcu_mgmt_set_tariff_table(&mgmt, new_slots, 2);
-    assert_int_equal(rc, 0);
-    assert_int_equal(mgmt.tariff_table.slot_count, 2);
-    assert_int_equal(mgmt.tariff_table.version, 2);
-
-    // 5. Test Security Session Authentication
-    uint64_t now_ms = 1750000000000ULL;
-    rc = dcu_mgmt_authenticate_session(&mgmt, 2, 3600, now_ms);
-    assert_int_equal(rc, 0);
-    assert_true(mgmt.sec_session.is_authenticated);
-    assert_int_equal(mgmt.sec_session.security_level, 2);
-}
 
 static void test_dcu_app_daemon_lifecycle_and_quota(void** state) {
     (void)state;
@@ -184,7 +121,6 @@ static void test_edge_esam_driver_apdu(void** state) {
 
 int main(void) {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_dcu_dlt698_dfu_and_tariffs),
         cmocka_unit_test(test_dcu_app_daemon_lifecycle_and_quota),
         cmocka_unit_test(test_edge_esam_driver_apdu),
     };

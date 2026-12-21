@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "edge_digest.h"
+#include "edge_fs_sync.h"
 
 #define MANIFEST_MAX (64u * 1024u)
 
@@ -36,22 +37,6 @@ static int is_sha256_hex(const char *text) {
         if (!((text[i] >= '0' && text[i] <= '9') || (text[i] >= 'a' && text[i] <= 'f'))) return 0;
     }
     return 1;
-}
-
-static void fsync_parent(const char *path) {
-    char dir[512];
-    snprintf(dir, sizeof(dir), "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (slash) {
-        *slash = '\0';
-    } else {
-        snprintf(dir, sizeof(dir), ".");
-    }
-    int fd = open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd >= 0) {
-        (void)fsync(fd);
-        close(fd);
-    }
 }
 
 static edge_history_result_t write_member(FILE *out, const edge_history_member_t *member,
@@ -267,7 +252,7 @@ edge_history_result_t edge_history_bundle_write(const char *out_path,
         unlink(tmp);
         return fail(io_result(), reason, reason_size, "bundle rename failed");
     }
-    fsync_parent(out_path);
+    edge_fs_fsync_parent(out_path);
     return EDGE_HISTORY_OK;
 }
 

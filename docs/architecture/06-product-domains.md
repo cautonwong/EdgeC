@@ -27,10 +27,10 @@
 | 从站 ACL | `targets/dcu/app/dcu_698_appconn.c` | 已接线 |
 | 四遥与遥控 | `targets/dcu/app/dcu_698_class_control.c`、`dcu_node.c:694-760` | OI 8000 遥控 fail-closed，只有演示模式写硬件；4300、组与 F001 ACTION 已接线，标准一致性见 AUDIT-02..04 |
 | 停电与 SOE | `domain/dcu_grid/src/dcu_outage_detector.c`、`dcu_soe_event_engine.c`、`dcu_698_outage_bridge.c` | 已接线 |
-| 台区线损与拓扑 | `domain/dcu_grid/src/dcu_topology_lineloss.c` | 仅测试 |
-| 负荷控制 | `domain/dcu_grid/src/dcu_load_control.c` | 仅自身与测试 |
 | 电能质量 | `domain/dcu_grid/src/dcu_power_quality.c` | 仅经 `dcu_698_harmonic.c`，其更新函数无调用者 |
-| 数据融合、纵向与横向任务、698 管理引擎、应用守护 | `dcu_data_fusion_engine.c`、`dcu_vertical_tasks.c`、`dcu_horizontal_tasks.c`、`dcu_dlt698_mgmt_engine.c`、`dcu_app_daemon.c` | 未接线 |
+| 应用守护 | `targets/dcu/app/dcu_app_daemon.c` | 未接线 |
+
+已删除（2026-12-21 review #20，无生产调用）：台区线损/拓扑、负荷控制、数据融合、纵向/横向任务、698 管理引擎及其测试。
 
 ### 698 对象模型
 
@@ -52,7 +52,6 @@ D-43 已由 W2-02 收口：对象表/ACL/白名单不再手写，由 `hx schema`
 | 遥控必须先在线、再查 OI 白名单、再交帧 | `targets/dcu/app/dcu_node.c:698-750` | 演示路径成立 |
 | OI 8000 遥控 ACTION 不得静默成功 | `targets/dcu/app/dcu_698_class_control.c:33-62` | 成立，OI 8000 全部拒绝；其他 ACTION 已接线 |
 | SOE 顺序与快照一致 | `targets/dcu/app/dcu_soe_event_engine.c:15-50` | 环形缓冲成立；活动计数未按 OAD 或地址建键 |
-| 线损 = 供入减供出 | `domain/dcu_grid/src/dcu_topology_lineloss.c:88-104` | 算法成立，产品不运行 |
 
 ### 地址表
 
@@ -71,7 +70,7 @@ D-43 已由 W2-02 收口：对象表/ACL/白名单不再手写，由 `hx schema`
 | 节点执行门 | `targets/iems/app/iems_node.c:446-512` | 已接线 |
 | 看门狗降级 | `targets/iems/app/iems_node.c:211-221`、`:350` | 已接线 |
 | 消防二级以上拒绝 | `targets/iems/app/iems_node.c:365` | 已接线 |
-| 消防 v3 立即 trip | `domain/iems_ess/src/iems_fire_safety_interlock.c:81-102`；`targets/iems/app/iems_app_lifecycle.c:45-71` | 2026-12-01 已接产品 tick；任一有效险情同拍置 `is_pcs_emergency_stop`；trip 仅标志位、无执行器；B1 未到，功能闭环待 B1 |
+| 消防 fail-closed tick | `domain/iems_ess/src/iems_fire_safety_interlock.c`；`targets/iems/app/iems_app_lifecycle.c` | 已接产品 tick；`system_cfg.json.fire_input_tags` 精确 20 点，缺配/断流/险情触发锁存急停并经 SAFETY 下发 0 |
 | SOC 截止（coordinator bounds） | `targets/iems/app/iems_node.c:402-414` | 已接线 |
 | 策略组固定顺序仲裁 | `targets/iems/app/iems_strategy_group.c:22` | 已接线，只观察 |
 | TOU 与需量 | `domain/iems_ess/src/iems_tou_demand.c:83`、`:151` | 已接线，只观察 |
@@ -98,7 +97,7 @@ SOC 限制只有一个事实源 `domain/iems_ess/include/iems_soc_policy.h`；no
 
 除控制链路外，外部复核在当前树复核出四条：
 
-1. 消防已按 v3 语义接线（`domain/iems_ess/src/iems_fire_safety_interlock.c:81-102`、`targets/iems/app/iems_app_lifecycle.c:45-71`，D-51）：产品 100ms timer 调 `iems_fire_interlock_tick`，任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位；trip 仅标志位、无执行器，evaluate 仍只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`）。B1 消防点表未到，输入恒不可用，功能闭环待 B1。
+1. 消防已收口（#2）：当 `system_cfg.json` 的 `pcs_write_enable=true` 时，`fire_input_tags` 必须列出 20 个有效 tag，缺配拒启（`targets/iems/app/iems_site_config.c`）；100ms timer 读取新鲜采样（>3s 或 ts=0 视为不可用），任一有效险情或连续超过 3 拍输入不完整都锁存 `is_pcs_emergency_stop`，经 `iems_node_emergency_trip` 关闭写闸并下发 SAFETY 0（`targets/iems/app/iems_app_lifecycle.c`、`domain/iems_ess/src/iems_fire_safety_interlock.c`）。系统健康点 9001..9005 每拍刷新时间戳，作为合法消防输入参与 fail-closed 判定（`targets/iems/app/iems_health_monitor.c`）。现场仍需按站点点表配置 `fire_input_tags`，缺配或采集断流按急停处理。
 2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`targets/iems/app/iems_north_adapter.c:169-238`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
 3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`targets/iems/app/iems_north_listener.c:30-41`、`targets/iems/app/iems_app_runtime.c:621-659`、`targets/iems/app/iems_app_host_ports.c:28-35`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
 4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`targets/iems/app/iems_alarm_catalog.c`、`targets/iems/app/iems_app.c:316`）。

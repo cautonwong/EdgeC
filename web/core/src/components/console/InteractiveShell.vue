@@ -145,7 +145,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick } from 'vue';
-import axios from 'axios';
+import { request } from '../../sdk/http';
 import TwoManRuleModal from './TwoManRuleModal.vue';
 
 export interface HistoryEntry {
@@ -294,9 +294,12 @@ async function handleTabCompletion() {
 
   let matches: string[] = [];
   try {
-    const res = await axios.get(`/api/v1/debug/cli/completions?prefix=${encodeURIComponent(trimmed)}`, { timeout: 300 });
-    if (res.data && Array.isArray(res.data.completions)) {
-      matches = res.data.completions;
+    const res = await request<{ completions?: string[] }>(
+      `/api/v1/debug/cli/completions?prefix=${encodeURIComponent(trimmed)}`,
+      { signal: AbortSignal.timeout(300) },
+    );
+    if (res && Array.isArray(res.completions)) {
+      matches = res.completions;
     }
   } catch (err) {
     // fallback to local available commands
@@ -428,15 +431,19 @@ async function dispatchCommand(cmd: string, twoManApproved: boolean, supervisorU
   const timestamp = new Date().toLocaleTimeString();
 
   try {
-    const res = await axios.post('/api/v1/debug/cli/exec', { 
-      command: cmd,
-      role: currentRole.value,
-      user: currentUser.value,
-      supervisor: supervisorUser
-    }, { timeout: 1000 });
+    const res = await request<{ output?: string }>('/api/v1/debug/cli/exec', {
+      method: 'POST',
+      body: {
+        command: cmd,
+        role: currentRole.value,
+        user: currentUser.value,
+        supervisor: supervisorUser
+      },
+      signal: AbortSignal.timeout(1000),
+    });
 
-    if (res.data && typeof res.data.output === 'string') {
-      output = res.data.output;
+    if (res && typeof res.output === 'string') {
+      output = res.output;
       channelMode.value = 'REST';
     } else {
       output = simulateLocalCommandDispatch(cmd);

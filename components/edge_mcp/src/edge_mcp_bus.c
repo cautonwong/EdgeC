@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
+#include <math.h>
 #include <uv.h>
 #include <cjson/cJSON.h>
 
@@ -17,6 +18,7 @@
 struct mcp_bus_hub_s {
     edge_mcp_dispatcher_t *disp;
     edge_mcp_env_t env;
+    mcp_bus_security_port_t security;
     mcp_provider_desc_t providers[MCP_BUS_MAX_PROVIDERS];
     size_t provider_count;
     mcp_audit_log_entry_t audit_logs[MCP_BUS_MAX_AUDIT_LOGS];
@@ -61,12 +63,16 @@ static void record_audit_log(mcp_bus_hub_t *hub,
     uv_mutex_unlock(&hub->lock);
 }
 
-mcp_bus_hub_t *mcp_bus_hub_create(const edge_mcp_env_t *env) {
+mcp_bus_hub_t *mcp_bus_hub_create_with_security(const edge_mcp_env_t *env,
+                                                const mcp_bus_security_port_t *security_port) {
     mcp_bus_hub_t *hub = (mcp_bus_hub_t *)calloc(1, sizeof(mcp_bus_hub_t));
     if (!hub) return NULL;
 
     if (env) {
         hub->env = *env;
+    }
+    if (security_port) {
+        hub->security = *security_port;
     }
     uv_mutex_init(&hub->lock);
 
@@ -110,6 +116,10 @@ mcp_bus_hub_t *mcp_bus_hub_create(const edge_mcp_env_t *env) {
     }
 
     return hub;
+}
+
+mcp_bus_hub_t *mcp_bus_hub_create(const edge_mcp_env_t *env) {
+    return mcp_bus_hub_create_with_security(env, NULL);
 }
 
 void mcp_bus_hub_destroy(mcp_bus_hub_t *hub) {
@@ -289,46 +299,71 @@ int mcp_bus_security_evaluate(mcp_bus_hub_t *hub,
         }
     }
 
-    /* 5. L2: 强制五防电气联锁预演核验 */
-    if (tool_level == MCP_SEC_L2_CRITICAL_ACTION) {
-        if (params) {
-            /* 规则 1: 防止带负荷分合隔离开关 (刀闸) */
-            if (interlock_rule == MCP_INTERLOCK_RULE_PREVENT_LOAD_DISCONNECT) {
-                const cJSON *curr = cJSON_GetObjectItem(params, "load_current_a");
-                const cJSON *target = cJSON_GetObjectItem(params, "target_state");
-                if (curr && cJSON_IsNumber(curr) && curr->valuedouble > 0.5) {
-                    snprintf(out_block_reason, reason_len,
-                             "Five-Anti Violation [Rule 1]: Cannot operate disconnector under active load (I=%.2fA > 0.5A)",
-                             curr->valuedouble);
-                    return -32001;
-                }
-                (void)target;
+    /* 5. L2: 强制五防电气联锁预演核验 (只信注入的实时遥测，缺失即拒绝) */
+    if (tool_level == MCP_SEC_L2_CRITICAL_ACTION &&
+        interlock_rule != MCP_INTERLOCK_RULE_NONE) {
+        mcp_bus_safety_state_t state;
+        memset(&state, 0, sizeof(state));
+        if (!hub->security.read_safety_state ||
+            hub->security.read_safety_state(hub->security.ctx, &state) != 0) {
+            snprintf(out_block_reason, reason_len,
+                     "Safety telemetry unavailable: L2 interlock fails closed");
+            return -32001;
+        }
+        /* 规则 1: 防止带负荷分合隔离开关 (刀闸) */
+        if (interlock_rule == MCP_INTERLOCK_RULE_PREVENT_LOAD_DISCONNECT) {
+            if ((state.valid_mask & MCP_SAFETY_LOAD_CURRENT) == 0 ||
+                !isfinite(state.load_current_a)) {
+                snprintf(out_block_reason, reason_len,
+                         "Safety telemetry unavailable: load current missing for L2 interlock");
+                return -32001;
             }
-            /* 规则 2: 防止带电合接地开关 */
-            else if (interlock_rule == MCP_INTERLOCK_RULE_PREVENT_LIVE_EARTHING) {
-                const cJSON *voltage = cJSON_GetObjectItem(params, "bus_voltage_v");
-                if (voltage && cJSON_IsNumber(voltage) && voltage->valuedouble > 10.0) {
-                    snprintf(out_block_reason, reason_len,
-                             "Five-Anti Violation [Rule 2]: Cannot close earth-switch while line is energized (U=%.2fV > 10.0V)",
-                             voltage->valuedouble);
-                    return -32001;
-                }
-            }
-            /* 规则 3: 防止带接地线合断路器 */
-            else if (interlock_rule == MCP_INTERLOCK_RULE_PREVENT_EARTHED_CLOSING) {
-                const cJSON *earth_closed = cJSON_GetObjectItem(params, "is_earthed");
-                if (earth_closed && cJSON_IsTrue(earth_closed)) {
-                    snprintf(out_block_reason, reason_len,
-                             "Five-Anti Violation [Rule 3]: Cannot close circuit breaker while earth-switch is grounded");
-                    return -32001;
-                }
+            if (state.load_current_a > 0.5) {
+                snprintf(out_block_reason, reason_len,
+                         "Five-Anti Violation [Rule 1]: Cannot operate disconnector under active load (I=%.2fA > 0.5A)",
+                         state.load_current_a);
+                return -32001;
             }
         }
+        /* 规则 2: 防止带电合接地开关 */
+        else if (interlock_rule == MCP_INTERLOCK_RULE_PREVENT_LIVE_EARTHING) {
+            if ((state.valid_mask & MCP_SAFETY_BUS_VOLTAGE) == 0 ||
+                !isfinite(state.bus_voltage_v)) {
+                snprintf(out_block_reason, reason_len,
+                         "Safety telemetry unavailable: bus voltage missing for L2 interlock");
+                return -32001;
+            }
+            if (state.bus_voltage_v > 10.0) {
+                snprintf(out_block_reason, reason_len,
+                         "Five-Anti Violation [Rule 2]: Cannot close earth-switch while line is energized (U=%.2fV > 10.0V)",
+                         state.bus_voltage_v);
+                return -32001;
+            }
+        }
+        /* 规则 3: 防止带接地线合断路器 */
+        else if (interlock_rule == MCP_INTERLOCK_RULE_PREVENT_EARTHED_CLOSING) {
+            if ((state.valid_mask & MCP_SAFETY_EARTHED) == 0) {
+                snprintf(out_block_reason, reason_len,
+                         "Safety telemetry unavailable: earth-switch state missing for L2 interlock");
+                return -32001;
+            }
+            if (state.is_earthed) {
+                snprintf(out_block_reason, reason_len,
+                         "Five-Anti Violation [Rule 3]: Cannot close circuit breaker while earth-switch is grounded");
+                return -32001;
+            }
+        }
+        (void)params;
     }
 
-    /* 6. L3: 强制双人复核 (Supervisor Token 校验) */
+    /* 6. L3: 强制双人复核 (由注入端口校验真实凭证) */
     if (tool_level == MCP_SEC_L3_SYSTEM_CRITICAL) {
-        if (!sec_ctx || !sec_ctx->supervisor_token || strlen(sec_ctx->supervisor_token) < 8) {
+        const char *token = sec_ctx ? sec_ctx->supervisor_token : NULL;
+        const char *operator_id = sec_ctx ? sec_ctx->operator_id : NULL;
+        int verified = hub->security.verify_supervisor && token && token[0] != '\0'
+                           ? hub->security.verify_supervisor(hub->security.ctx, operator_id, token)
+                           : 0;
+        if (verified != 1) {
             snprintf(out_block_reason, reason_len,
                      "Dual-Authorization Required: Valid supervisor token must be provided for %s",
                      mcp_security_level_to_str(tool_level));

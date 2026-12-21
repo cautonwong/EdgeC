@@ -63,6 +63,23 @@ static const char *cli_store_path(const char *name, const char *fallback) {
     return (value && value[0]) ? value : fallback;
 }
 
+static int cli_verify_supervisor(void *ctx, const char *operator_id, const char *token) {
+    (void)ctx;
+    (void)operator_id;
+    const char *expected = iems_config_get("EDGEOS_SUPERVISOR_TOKEN");
+    if (!expected || expected[0] == '\0' || !token || token[0] == '\0') return 0;
+    size_t expected_len = strlen(expected);
+    size_t token_len = strlen(token);
+    size_t n = expected_len > token_len ? expected_len : token_len;
+    unsigned char diff = (unsigned char)(expected_len ^ token_len);
+    for (size_t i = 0; i < n; i++) {
+        unsigned char a = i < expected_len ? (unsigned char)expected[i] : 0;
+        unsigned char b = i < token_len ? (unsigned char)token[i] : 0;
+        diff |= (unsigned char)(a ^ b);
+    }
+    return diff == 0 ? 1 : 0;
+}
+
 static int cli_mcp_open(cli_mcp_t *mcp) {
     mcp->session =
         iems_mcp_session_open(cli_store_path("EDGE_SNAP_PATH", "/tmp/edgeos_snapshot.bin"),
@@ -70,7 +87,13 @@ static int cli_mcp_open(cli_mcp_t *mcp) {
     if (!mcp->session) return -1;
     edge_mcp_env_t env = {0};
     env.tools = iems_mcp_session_tool_port(mcp->session);
-    mcp->hub = mcp_bus_hub_create(&env);
+    /* No live breaker telemetry source is attached to this disposable CLI
+     * snapshot, so L2 stays fail-closed; L3 verifies against the configured
+     * supervisor credential in constant time. */
+    mcp_bus_security_port_t security = {.ctx = NULL,
+                                        .read_safety_state = NULL,
+                                        .verify_supervisor = cli_verify_supervisor};
+    mcp->hub = mcp_bus_hub_create_with_security(&env, &security);
     if (!mcp->hub) {
         iems_mcp_session_close(mcp->session);
         mcp->session = NULL;

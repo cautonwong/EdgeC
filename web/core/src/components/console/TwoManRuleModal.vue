@@ -80,7 +80,7 @@
           <div>
             <label class="block text-slate-300 text-xs mb-1 font-bold flex items-center justify-between">
               <span>监护人口令 / 6 位动态码 <span class="text-rose-400">*</span></span>
-              <span class="text-slate-500 text-xs">(TOTP / 624430 / SUPERVISOR_KEY)</span>
+              <span class="text-slate-500 text-xs">(6 位动态码或监护人凭据)</span>
             </label>
             <input 
               v-model="supervisorToken" 
