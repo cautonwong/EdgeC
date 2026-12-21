@@ -113,24 +113,6 @@ static bool _valid_app_id(const char *id) {
     return true;
 }
 
-static void _mkdir_p(const char *dir) {
-    char tmp[256];
-    char *p = NULL;
-    size_t len;
-
-    snprintf(tmp, sizeof(tmp), "%s", dir);
-    len = strlen(tmp);
-    if (tmp[len - 1] == '/') tmp[len - 1] = 0;
-    for (p = tmp + 1; *p; p++) {
-        if (*p == '/') {
-            *p = 0;
-            mkdir(tmp, 0755);
-            *p = '/';
-        }
-    }
-    mkdir(tmp, 0755);
-}
-
 /* 应用目录与 wasm 落盘路径只有这一处定义：安装和默认清单必须算出同一条路径。 */
 static int _default_wasm_path(const char *apps_dir, const char *app_id, char *out, size_t cap) {
     if (!apps_dir || apps_dir[0] == '\0') apps_dir = "/var/edgeos/apps";
@@ -340,7 +322,7 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
     char *slash = strrchr(dir_path, '/');
     if (slash) {
         *slash = '\0';
-        _mkdir_p(dir_path);
+        (void)edge_fs_mkdir_p(dir_path);
     }
 
     if (wasm_data && wasm_len > 0) {
@@ -353,7 +335,7 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
                 char *s2 = strrchr(dir_path, '/');
                 if (s2) {
                     *s2 = '\0';
-                    _mkdir_p(dir_path);
+                    (void)edge_fs_mkdir_p(dir_path);
                 }
                 snprintf(new_path, sizeof(new_path), "%s.new", m.wasm_path);
             }

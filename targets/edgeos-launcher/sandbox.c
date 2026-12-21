@@ -23,6 +23,8 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "edge_fs_sync.h"
+
 _Static_assert(sizeof(launcher_child_result_t) == 8, "child result is pipe-stable");
 
 static uint32_t g_degraded;
@@ -47,17 +49,7 @@ static int write_text(const char *dir, const char *file, const char *text) {
 }
 
 int launcher_mkdir_p(const char *path) {
-    char tmp[PATH_MAX];
-    int n = snprintf(tmp, sizeof(tmp), "%s", path);
-    if (n < 0 || (size_t)n >= sizeof(tmp)) return -1;
-    for (char *p = tmp + 1; *p; p++) {
-        if (*p != '/') continue;
-        *p = '\0';
-        if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
-        *p = '/';
-    }
-    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
-    return 0;
+    return edge_fs_mkdir_p(path);
 }
 
 int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, char *out,

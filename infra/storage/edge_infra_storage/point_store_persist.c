@@ -19,6 +19,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "edge_fs_sync.h"
+
 #define PS_EMPTY_HANDLE UINT32_MAX
 #define PS_SNAPSHOT_MAGIC 0x50534e41u /* "PSNA" */
 #define PS_WAL_MAGIC 0x5053574cu      /* "PSWL" */
@@ -168,6 +170,7 @@ int point_store_save_snapshot(point_store_t *st, const char *path) {
         rc = -errno;
     }
     if (rc == 0) {
+        edge_fs_fsync_parent(path);
         /* Only a durable snapshot advances the generation; WAL frames below it
          * are now stale and replay skips them. */
         point_store_set_persist_epoch(st, header.epoch);

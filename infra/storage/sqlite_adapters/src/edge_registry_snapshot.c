@@ -19,6 +19,7 @@
 #include <cjson/cJSON.h>
 
 #include "edgeos/edge_authz.h"
+#include "edge_fs_sync.h"
 #include "sqlite_service.h"
 
 static const char *state_name(int state) {
@@ -30,21 +31,6 @@ static const char *state_name(int state) {
     case 4: return "faulted";
     default: return "unknown";
     }
-}
-
-static int mkdir_p(const char *path) {
-    char buffer[512];
-    snprintf(buffer, sizeof(buffer), "%s", path);
-    size_t length = strlen(buffer);
-    if (length == 0 || length >= sizeof(buffer)) return -1;
-    for (size_t i = 1; i < length; i++) {
-        if (buffer[i] != '/') continue;
-        buffer[i] = '\0';
-        if (mkdir(buffer, 0755) != 0 && errno != EEXIST) return -1;
-        buffer[i] = '/';
-    }
-    if (mkdir(buffer, 0755) != 0 && errno != EEXIST) return -1;
-    return 0;
 }
 
 static int read_generation(sqlite3 *db, long long *out) {
@@ -267,7 +253,7 @@ int edge_registry_snapshot_publish(sqlite_svc_t *db, const char *dir, char *out_
         return -1;
     }
 
-    if (mkdir_p(dir) != 0) {
+    if (edge_fs_mkdir_p(dir) != 0) {
         free(json);
         if (reason && reason_cap) snprintf(reason, reason_cap, "snapshot directory failed");
         return -1;
