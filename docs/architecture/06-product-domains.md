@@ -98,7 +98,7 @@ SOC 限制只有一个事实源 `domain/iems_ess/include/iems_soc_policy.h`；no
 
 除控制链路外，外部复核在当前树复核出四条：
 
-1. 消防已按 v3 语义接线（`domain/iems_ess/src/iems_fire_safety_interlock.c:81-102`、`targets/iems/app/iems_app_lifecycle.c:45-71`，D-51）：产品 100ms timer 调 `iems_fire_interlock_tick`，任一有效险情同拍置 `is_pcs_emergency_stop`，无险情同拍复位；trip 仅标志位、无执行器，evaluate 仍只被测试调用（`tests/test_iems_advanced_delivery.c:70`、`:79`、`:88`）。B1 消防点表未到，输入恒不可用，功能闭环待 B1。
+1. 消防已收口（#2）：当 `system_cfg.json` 的 `pcs_write_enable=true` 时，`fire_input_tags` 必须列出 20 个有效 tag，缺配拒启（`targets/iems/app/iems_site_config.c`）；100ms timer 读取新鲜采样（>3s 或 ts=0 视为不可用），任一有效险情或连续超过 3 拍输入不完整都锁存 `is_pcs_emergency_stop`，经 `iems_node_emergency_trip` 关闭写闸并下发 SAFETY 0（`targets/iems/app/iems_app_lifecycle.c`、`domain/iems_ess/src/iems_fire_safety_interlock.c`）。系统健康点 9001..9005 每拍刷新时间戳，作为合法消防输入参与 fail-closed 判定（`targets/iems/app/iems_health_monitor.c`）。现场仍需按站点点表配置 `fire_input_tags`，缺配或采集断流按急停处理。
 2. MQTT 下行 `{p,v}` 只解析名称与值，无应用层身份字段、无命令 ID 防重放（`targets/iems/app/iems_north_adapter.c:169-238`，D-52）。下行经 `submit_control` 到 `iems_node_write_tag`，聚合根路径完整；缺的是应用层鉴权与幂等，不是旁路。是否依赖 Broker 认证取决于部署。
 3. 三个阻塞或延迟点：北向 accept 路径 `poll(20ms)`；destroy 路径 `usleep(10ms)` 循环；每次 IPC 鉴权同步查 SQLite（`targets/iems/app/iems_north_listener.c:30-41`、`targets/iems/app/iems_app_runtime.c:621-659`、`targets/iems/app/iems_app_host_ports.c:28-35`，D-60）。前两项不在主循环同一路径；鉴权是否在主循环待测。
 4. 告警注册表已接线（D-61 已修复）：类型只剩控制块（sizeof 361,528 B），字符串由调用方静态 arena 承载，启动按站点语言加载 `alarminfo/<lang>/alarm_def.json`，失败拒启（`targets/iems/app/iems_alarm_catalog.c`、`targets/iems/app/iems_app.c:316`）。

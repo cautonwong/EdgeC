@@ -91,6 +91,13 @@ static double shadow_value(health_fixture_t *f, uint32_t tag_id) {
     return msg.payload.val.f;
 }
 
+static uint64_t shadow_ts(health_fixture_t *f, uint32_t tag_id) {
+    pipe_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    assert_int_equal(latest_value_fixture_read(&f->lv, tag_id, &msg), 0);
+    return msg.ts;
+}
+
 /* A1: 电源掉电一拍置位写 1，恢复一拍写 0；重复拍不重复写；源跳过时保留状态。 */
 static void test_power_alarm_sets_and_clears_once(void **state) {
     health_fixture_t *f = (health_fixture_t *)*state;
@@ -407,6 +414,18 @@ static void test_gate_order_does_not_change_tag_mapping(void **state) {
     assert_float_equal(shadow_value(f, IEMS_TAG_EMS_MEM_HIGH), 0.0, 0.0);
 }
 
+/* 无告警边沿时也刷新 latest_value：fire interlock 依赖新鲜时间戳。 */
+static void test_health_mirror_refreshes_without_edge(void **state) {
+    health_fixture_t *f = (health_fixture_t *)*state;
+    assert_int_equal(iems_health_monitor_step(&f->mon, 1000000000ULL), 0);
+    assert_int_equal(publish_count(f), 0);
+    for (size_t i = 0; i < IEMS_HEALTH_GATE_COUNT; i++) {
+        uint32_t tag = f->mon.gates[i].tag_id;
+        assert_float_equal(shadow_value(f, tag), 0.0, 0.0);
+        assert_true(shadow_ts(f, tag) > 0);
+    }
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test_setup_teardown(test_power_alarm_sets_and_clears_once, setup, teardown),
@@ -415,6 +434,8 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_disk_hold_present_and_absent, setup, teardown),
         cmocka_unit_test_setup_teardown(test_all_gates_publish_once_on_change, setup, teardown),
         cmocka_unit_test_setup_teardown(test_gate_order_does_not_change_tag_mapping, setup,
+                                        teardown),
+        cmocka_unit_test_setup_teardown(test_health_mirror_refreshes_without_edge, setup,
                                         teardown),
         cmocka_unit_test(test_parsers_and_real_source),
         cmocka_unit_test(test_health_points_metadata_and_names),
