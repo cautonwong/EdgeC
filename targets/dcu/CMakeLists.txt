@@ -10,6 +10,7 @@ add_library(dcu_app_lib STATIC
     app/dcu_storage.c
     app/dcu_task_store.c
     app/dcu_scheme_store.c
+    app/dcu_scheme_store_transparent.c
     app/dcu_report_scheme_store.c
     app/dcu_698_rules.c
     app/dcu_rule_store.c
@@ -21,6 +22,7 @@ add_library(dcu_app_lib STATIC
     app/dcu_698_devmgr.c
     app/dcu_698_file.c
     app/dcu_698_axdr.c
+    app/dcu_698_axdr_ops.c
     app/dcu_698_file_axdr.c
     app/dcu_698_scheme_axdr.c
     app/dcu_698_param.c

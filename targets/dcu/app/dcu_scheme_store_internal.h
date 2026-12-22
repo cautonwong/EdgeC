@@ -23,4 +23,6 @@ static inline int dcu_scheme_store_exec(sqlite3 *db, const char *sql) {
     return sqlite3_exec(db, sql, NULL, NULL, NULL) == SQLITE_OK ? 0 : -1;
 }
 
+dcu_storage_t *dcu_scheme_store_storage(void);
+
 #endif /* DCU_SCHEME_STORE_INTERNAL_H */
