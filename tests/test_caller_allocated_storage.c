@@ -29,7 +29,6 @@
 #include "bus_orchestrator.h"
 #include "bus_datahub_adapter.h"
 #include "datahub.h"
-#include "driver_hotplug.h"
 #include "driver_manager.h"
 #include "edge_composition_root.h"
 #include "support/latest_value_fixture.h"
@@ -319,38 +318,6 @@ static void test_persistence_mgr_caller_allocated_storage(void **state) {
     uv_loop_close(&loop);
 }
 
-static int _dummy_hp_init(void) {
-    return 0;
-}
-static void _dummy_hp_cleanup(void) {
-}
-
-static void test_driver_hotplug_caller_allocated_storage(void **state) {
-    (void)state;
-    driver_hotplug_mgr_storage_t store;
-    memset(&store, 0x44, sizeof(store));
-
-    driver_hotplug_mgr_t *mgr = driver_hotplug_mgr_create_in(&store);
-    assert_non_null(mgr);
-    assert_ptr_equal(mgr, (void *)store.raw);
-    assert_int_equal(driver_hotplug_get_active_count(mgr), 0);
-
-    driver_plugin_ops_t ops = {
-        .abi_magic = DRIVER_ABI_MAGIC,
-        .abi_version = DRIVER_ABI_VERSION,
-        .driver_name = "HotplugStorageTest",
-        .init_fn = _dummy_hp_init,
-        .cleanup_fn = _dummy_hp_cleanup,
-    };
-    uint32_t slot = 0;
-    assert_int_equal(driver_hotplug_load(mgr, "/lib/hp_test.so", &ops, &slot), 0);
-    assert_int_equal(slot, 1);
-    assert_int_equal(driver_hotplug_get_active_count(mgr), 1);
-
-    assert_int_equal(driver_hotplug_unload(mgr, slot), 0);
-    assert_int_equal(driver_hotplug_get_active_count(mgr), 0);
-}
-
 static void test_iec104_apci_caller_allocated_storage(void **state) {
     (void)state;
     iec104_apci_mgr_storage_t store;
@@ -619,7 +586,6 @@ int main(void) {
         cmocka_unit_test(test_protocol_bridge_caller_allocated_storage),
         cmocka_unit_test(test_snf_manager_caller_allocated_storage),
         cmocka_unit_test(test_persistence_mgr_caller_allocated_storage),
-        cmocka_unit_test(test_driver_hotplug_caller_allocated_storage),
         cmocka_unit_test(test_iec104_apci_caller_allocated_storage),
         cmocka_unit_test(test_edge_uns_caller_allocated_storage),
         cmocka_unit_test(test_edge_tsn_caller_allocated_storage),

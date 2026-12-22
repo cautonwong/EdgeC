@@ -24,6 +24,7 @@
 | 0017 | 698 从站主动上报端口 | Accepted | `docs/adr/0017-698-slave-report-port.md` |
 | 0018 | 规格是期望值的唯一权威 | Accepted | `docs/adr/0018-spec-authority-over-legacy-trace.md` |
 | 0019 | DataHub 归 infra，组件只通过端口访问 | Accepted | `docs/adr/0019-datahub-ownership.md` |
+| 0020 | 统一扩展应用平台 `edgeos:app@2.0.0` | Accepted | `docs/adr/0020-unified-extension-app-platform.md` |
 
 ## 编号历史
 

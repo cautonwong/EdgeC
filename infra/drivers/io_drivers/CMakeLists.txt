@@ -11,7 +11,6 @@ add_library(edge_io_drivers STATIC
     src/driver_dlms.c
     src/driver_dlt645.c
     src/driver_dlt698.c
-    src/driver_hotplug.c
     src/driver_manager.c
     src/driver_iec101.c
     src/driver_iec104.c
