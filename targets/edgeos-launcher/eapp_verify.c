@@ -2,7 +2,7 @@
 
 #include "eapp_verify.h"
 
-#include <ctype.h>
+#include <cjson/cJSON.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -70,54 +70,248 @@ static int read_pubkey(const char *path, uint8_t key[32], char *reason, size_t s
     return -1;
 }
 
-/* The signed manifest must name the app directory it was installed under. */
-static int manifest_id_matches(const uint8_t *manifest, size_t len, const char *app_id) {
-    static const char needle[] = "\"id\"";
-    size_t needle_len = sizeof(needle) - 1;
-    for (size_t i = 0; i + needle_len <= len; i++) {
-        if (memcmp(manifest + i, needle, needle_len) != 0) continue;
-        size_t p = i + needle_len;
-        while (p < len && isspace((unsigned char)manifest[p])) p++;
-        if (p >= len || manifest[p] != ':') return -1;
-        p++;
-        while (p < len && isspace((unsigned char)manifest[p])) p++;
-        if (p >= len || manifest[p] != '"') return -1;
-        p++;
-        size_t start = p;
-        while (p < len && manifest[p] != '"') {
-            if (manifest[p] == '\\') return -1;
-            p++;
-        }
-        if (p >= len) return -1;
-        size_t id_len = p - start;
-        size_t app_len = strlen(app_id);
-        return id_len == app_len && memcmp(manifest + start, app_id, app_len) == 0 ? 0 : -1;
+static int parse_positive_u32(cJSON *item, uint32_t *out, const char *message, char *reason,
+                              size_t size) {
+    if (!cJSON_IsNumber(item)) {
+        set_reason(reason, size, message);
+        return -1;
     }
-    return -1;
+    double value = item->valuedouble;
+    if (!(value >= 1.0) || !(value <= (double)UINT32_MAX) || value != (double)(uint32_t)value) {
+        set_reason(reason, size, message);
+        return -1;
+    }
+    *out = (uint32_t)value;
+    return 0;
 }
 
-/* The signed manifest decides the execution profile; absent means v1 wasm. */
-static int manifest_profile(const uint8_t *manifest, size_t len, char *out, size_t cap) {
-    static const char needle[] = "\"execution_profile\"";
-    size_t needle_len = sizeof(needle) - 1;
-    for (size_t i = 0; i + needle_len <= len; i++) {
-        if (memcmp(manifest + i, needle, needle_len) != 0) continue;
-        size_t p = i + needle_len;
-        while (p < len && isspace((unsigned char)manifest[p])) p++;
-        if (p >= len || manifest[p] != ':') return -1;
-        p++;
-        while (p < len && isspace((unsigned char)manifest[p])) p++;
-        if (p >= len || manifest[p] != '"') return -1;
-        p++;
-        size_t start = p;
-        while (p < len && manifest[p] != '"') p++;
-        if (p >= len || p == start || p - start >= cap) return -1;
-        memcpy(out, manifest + start, p - start);
-        out[p - start] = '\0';
+static int parse_manifest_identity(cJSON *root, const char *app_id, int *abi_out,
+                                   const char **profile_out, char *reason, size_t size) {
+    if (cJSON_GetObjectItemCaseSensitive(root, "egress") ||
+        cJSON_GetObjectItemCaseSensitive(root, "egress_allowlist")) {
+        set_reason(reason, size, "manifest egress must be declared under capabilities.egress");
+        return -1;
+    }
+    cJSON *id = cJSON_GetObjectItemCaseSensitive(root, "id");
+    if (!cJSON_IsString(id) || strcmp(id->valuestring, app_id) != 0) {
+        set_reason(reason, size, "manifest id does not match app_id");
+        return -1;
+    }
+    int abi = 1;
+    cJSON *abi_item = cJSON_GetObjectItemCaseSensitive(root, "abi");
+    if (abi_item) {
+        if (!cJSON_IsNumber(abi_item) ||
+            !(abi_item->valuedouble == 1.0 || abi_item->valuedouble == 2.0)) {
+            set_reason(reason, size, "manifest abi is invalid");
+            return -1;
+        }
+        abi = (int)abi_item->valuedouble;
+    }
+    cJSON *profile = cJSON_GetObjectItemCaseSensitive(root, "execution_profile");
+    const char *profile_value = "wasm";
+    if (!profile && abi == 2) {
+        set_reason(reason, size, "manifest execution_profile is required for abi 2");
+        return -1;
+    }
+    if (profile) {
+        if (!cJSON_IsString(profile)) {
+            set_reason(reason, size, "manifest execution_profile is invalid");
+            return -1;
+        }
+        profile_value = profile->valuestring;
+    }
+    int profile_ok;
+    if (abi == 2) {
+        profile_ok = strcmp(profile_value, "wasm") == 0 || strcmp(profile_value, "native") == 0;
+    } else {
+        profile_ok = strcmp(profile_value, "wasm") == 0 ||
+                     strcmp(profile_value, "sidecar") == 0 ||
+                     strcmp(profile_value, "shared") == 0;
+    }
+    if (!profile_ok) {
+        set_reason(reason, size, "manifest execution_profile is invalid");
+        return -1;
+    }
+    *abi_out = abi;
+    *profile_out = profile_value;
+    return 0;
+}
+
+static int parse_manifest_limits(cJSON *limits, int abi, eapp_manifest_info_t *out, char *reason,
+                                 size_t size) {
+    if (abi == 2 && !limits) {
+        set_reason(reason, size, "manifest limits.storage_kb is required for abi 2");
+        return -1;
+    }
+    if (!limits) return 0;
+    if (!cJSON_IsObject(limits)) {
+        set_reason(reason, size, "manifest limits must be an object");
+        return -1;
+    }
+    cJSON *storage_kb = cJSON_GetObjectItemCaseSensitive(limits, "storage_kb");
+    cJSON *storage_alias = cJSON_GetObjectItemCaseSensitive(limits, "storageKb");
+    if (abi == 2) {
+        if (storage_alias) {
+            set_reason(reason, size,
+                       "manifest limits.storageKb is a v1 alias; use limits.storage_kb");
+            return -1;
+        }
+        if (!storage_kb) {
+            set_reason(reason, size, "manifest limits.storage_kb is required for abi 2");
+            return -1;
+        }
+        if (parse_positive_u32(storage_kb, &out->storage_kb,
+                               "manifest limits.storage_kb must be a positive integer", reason,
+                               size) != 0) {
+            return -1;
+        }
+        out->has_storage_kb = 1;
         return 0;
     }
-    snprintf(out, cap, "%s", "wasm");
+    if (storage_kb && storage_alias) {
+        set_reason(reason, size, "manifest limits must not set both storage_kb and storageKb");
+        return -1;
+    }
+    cJSON *chosen = storage_kb ? storage_kb : storage_alias;
+    if (chosen) {
+        if (parse_positive_u32(chosen, &out->storage_kb,
+                               "manifest limits.storage_kb must be a positive integer", reason,
+                               size) != 0) {
+            return -1;
+        }
+        out->has_storage_kb = 1;
+    }
     return 0;
+}
+
+static int parse_manifest_egress(cJSON *caps, int abi, eapp_manifest_info_t *out, char *reason,
+                                 size_t size) {
+    if (!caps) return 0;
+    if (!cJSON_IsObject(caps)) {
+        set_reason(reason, size, "manifest capabilities must be an object");
+        return -1;
+    }
+    cJSON *egress = cJSON_GetObjectItemCaseSensitive(caps, "egress");
+    if (!egress) return 0;
+    if (abi != 2) {
+        set_reason(reason, size, "manifest capabilities.egress requires abi 2");
+        return -1;
+    }
+    if (cJSON_IsBool(egress)) return 0;
+    if (!cJSON_IsObject(egress)) {
+        set_reason(reason, size, "manifest capabilities.egress must be boolean or object");
+        return -1;
+    }
+    for (cJSON *field = egress->child; field; field = field->next) {
+        if (strcmp(field->string, "reason") != 0 && strcmp(field->string, "hosts") != 0) {
+            set_reason(reason, size, "manifest capabilities.egress has an unknown field");
+            return -1;
+        }
+    }
+    cJSON *egress_reason = cJSON_GetObjectItemCaseSensitive(egress, "reason");
+    if (egress_reason && (!cJSON_IsString(egress_reason) || !egress_reason->valuestring[0])) {
+        set_reason(reason, size,
+                   "manifest capabilities.egress.reason must be a non-empty string");
+        return -1;
+    }
+    cJSON *hosts = cJSON_GetObjectItemCaseSensitive(egress, "hosts");
+    if (!hosts) return 0;
+    if (!cJSON_IsArray(hosts)) {
+        set_reason(reason, size, "manifest capabilities.egress.hosts must be an array");
+        return -1;
+    }
+    for (cJSON *host = hosts->child; host; host = host->next) {
+        if (!cJSON_IsString(host) || !app_manifest_egress_host_valid(host->valuestring)) {
+            set_reason(reason, size,
+                       "manifest capabilities.egress.hosts contains an invalid host");
+            return -1;
+        }
+        if (out->egress_host_count >= APP_SPEC_MAX_EGRESS_HOSTS) {
+            set_reason(reason, size, "too many egress hosts");
+            return -1;
+        }
+        size_t host_len = strlen(host->valuestring);
+        memcpy(out->egress_hosts[out->egress_host_count], host->valuestring, host_len + 1);
+        out->egress_host_count++;
+    }
+    return 0;
+}
+
+int launcher_parse_eapp_manifest(const uint8_t *manifest, size_t len, const char *app_id,
+                                 eapp_manifest_info_t *out, char *reason, size_t reason_size) {
+    char dummy[1];
+    if (!reason || reason_size == 0) {
+        reason = dummy;
+        reason_size = sizeof(dummy);
+    }
+    reason[0] = '\0';
+    if (!manifest || len == 0 || !app_id || !out) {
+        set_reason(reason, reason_size, "bad manifest arguments");
+        return -1;
+    }
+    memset(out, 0, sizeof(*out));
+    if (memchr(manifest, '\0', len) != NULL) {
+        set_reason(reason, reason_size, "manifest is not valid JSON");
+        return -1;
+    }
+    char *json = malloc(len + 1u);
+    if (!json) {
+        set_reason(reason, reason_size, "out of memory");
+        return -1;
+    }
+    memcpy(json, manifest, len);
+    json[len] = '\0';
+    cJSON *root = cJSON_Parse(json);
+    free(json);
+    if (!root) {
+        set_reason(reason, reason_size, "manifest is not valid JSON");
+        return -1;
+    }
+    int rc = -1;
+    int abi = 1;
+    const char *profile_value = "wasm";
+    size_t profile_len = 0;
+    cJSON *entry_sha256 = NULL;
+    if (!cJSON_IsObject(root)) {
+        set_reason(reason, reason_size, "manifest is not valid JSON");
+        goto done;
+    }
+    if (parse_manifest_identity(root, app_id, &abi, &profile_value, reason, reason_size) != 0) {
+        goto done;
+    }
+    profile_len = strlen(profile_value);
+    if (profile_len >= sizeof(out->execution_profile)) {
+        set_reason(reason, reason_size, "manifest execution_profile is invalid");
+        goto done;
+    }
+    memcpy(out->execution_profile, profile_value, profile_len + 1);
+    entry_sha256 = cJSON_GetObjectItemCaseSensitive(root, "entry_sha256");
+    if (entry_sha256) {
+        if (!cJSON_IsString(entry_sha256) ||
+            !app_manifest_sha256_hex_valid(entry_sha256->valuestring)) {
+            set_reason(reason, reason_size, "manifest entry_sha256 is invalid");
+            goto done;
+        }
+        memcpy(out->entry_sha256, entry_sha256->valuestring, APP_SPEC_ENTRY_HASH_SIZE);
+        out->has_entry_sha256 = 1;
+    }
+    if (strcmp(profile_value, "native") == 0 && !entry_sha256) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
+        goto done;
+    }
+    if (parse_manifest_limits(cJSON_GetObjectItemCaseSensitive(root, "limits"), abi, out, reason,
+                              reason_size) != 0) {
+        goto done;
+    }
+    if (parse_manifest_egress(cJSON_GetObjectItemCaseSensitive(root, "capabilities"), abi, out,
+                              reason, reason_size) != 0) {
+        goto done;
+    }
+    rc = 0;
+done:
+    cJSON_Delete(root);
+    if (rc != 0) memset(out, 0, sizeof(*out));
+    return rc;
 }
 
 static int verify_signature(const uint8_t *message, size_t message_len,
@@ -196,6 +390,8 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
     const uint8_t *manifest = NULL;
     const uint8_t *body = NULL;
     uint8_t *copy = NULL;
+    eapp_manifest_info_t *info = NULL;
+    size_t profile_len = 0;
     if (memcmp(map, EAPP_MAGIC, EAPP_MAGIC_LEN) != 0) {
         set_reason(reason, reason_size, "bad .eapp magic");
         goto out;
@@ -228,14 +424,21 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
         goto out;
     }
     if (verify_signature(map, pos, map + pos, pubkey_path, reason, reason_size) != 0) goto out;
-    if (manifest_id_matches(manifest, manifest_len, app_id) != 0) {
-        set_reason(reason, reason_size, "manifest id does not match app_id");
+    info = calloc(1, sizeof(*info));
+    if (!info) {
+        set_reason(reason, reason_size, "out of memory");
         goto out;
     }
-    if (manifest_profile(manifest, manifest_len, profile, profile_size) != 0) {
+    if (launcher_parse_eapp_manifest(manifest, manifest_len, app_id, info, reason,
+                                     reason_size) != 0) {
+        goto out;
+    }
+    profile_len = strlen(info->execution_profile);
+    if (profile_len >= profile_size) {
         set_reason(reason, reason_size, "manifest execution_profile is invalid");
         goto out;
     }
+    memcpy(profile, info->execution_profile, profile_len + 1);
 
     copy = malloc(body_len ? body_len : 1u);
     if (!copy) {
@@ -247,6 +450,7 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
     *payload_len = body_len;
     rc = 0;
 out:
+    free(info);
     munmap(map, len);
     return rc;
 }

@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "edge_app_sdk.h"
+#include "edge_app_sdk_v2.h"
 
 #define LOG_LINES 8
 #define LOG_CHARS 256
@@ -26,29 +27,47 @@ static void set_failure(char *buf, size_t cap, const char *fmt, ...) {
     va_end(ap);
 }
 
+static char *read_text_file(const char *path) {
+    FILE *fp = fopen(path, "r");
+    if (fp == NULL) return NULL;
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (size < 0) {
+        fclose(fp);
+        return NULL;
+    }
+    char *text = malloc((size_t)size + 1);
+    if (text == NULL) {
+        fclose(fp);
+        return NULL;
+    }
+    size_t got = fread(text, 1, (size_t)size, fp);
+    text[got] = '\0';
+    fclose(fp);
+    return text;
+}
+
 static char *read_source_file(const char *rel_path) {
+    char path[1024];
+#ifdef EDGEC_SOURCE_DIR
+    if (EDGEC_SOURCE_DIR[0] != '\0') {
+        snprintf(path, sizeof path, "%s/%s", EDGEC_SOURCE_DIR, rel_path);
+        char *text = read_text_file(path);
+        if (text != NULL) return text;
+    }
+#endif
+    const char *source_dir = getenv("EDGEC_SOURCE_DIR");
+    if (source_dir != NULL && source_dir[0] != '\0') {
+        snprintf(path, sizeof path, "%s/%s", source_dir, rel_path);
+        char *text = read_text_file(path);
+        if (text != NULL) return text;
+    }
     static const char *prefixes[] = {"", "../", "../../"};
-    char path[512];
     for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
         snprintf(path, sizeof path, "%s%s", prefixes[i], rel_path);
-        FILE *fp = fopen(path, "r");
-        if (fp == NULL) continue;
-        fseek(fp, 0, SEEK_END);
-        long size = ftell(fp);
-        fseek(fp, 0, SEEK_SET);
-        if (size < 0) {
-            fclose(fp);
-            return NULL;
-        }
-        char *text = malloc((size_t)size + 1);
-        if (text == NULL) {
-            fclose(fp);
-            return NULL;
-        }
-        size_t got = fread(text, 1, (size_t)size, fp);
-        text[got] = '\0';
-        fclose(fp);
-        return text;
+        char *text = read_text_file(path);
+        if (text != NULL) return text;
     }
     return NULL;
 }
@@ -703,6 +722,139 @@ static int run_multi_stash_case(void) {
     return ok;
 }
 
+
+typedef struct {
+    int fd;
+    const cJSON *steps;
+    char failure[512];
+} v2_host_t;
+
+static void *v2_host_thread(void *arg) {
+    v2_host_t *host = arg;
+    char frame[4096];
+    int index = 0;
+    const cJSON *step = NULL;
+    cJSON_ArrayForEach(step, host->steps) {
+        if (recv_frame(host->fd, frame, sizeof frame) < 0) {
+            set_failure(host->failure, sizeof host->failure,
+                        "host timed out waiting for v2 step %d", index);
+            return NULL;
+        }
+        cJSON *request = cJSON_Parse(frame);
+        if (request == NULL) {
+            set_failure(host->failure, sizeof host->failure,
+                        "v2 step %d is not JSON", index);
+            return NULL;
+        }
+        const cJSON *want_fn = cJSON_GetObjectItem(step, "fn");
+        const cJSON *got_fn = cJSON_GetObjectItem(request, "fn");
+        if (!cJSON_IsString(got_fn) || strcmp(got_fn->valuestring, want_fn->valuestring) != 0) {
+            set_failure(host->failure, sizeof host->failure,
+                        "v2 step %d fn mismatch", index);
+            cJSON_Delete(request);
+            return NULL;
+        }
+        const cJSON *want_args = cJSON_GetObjectItem(step, "args");
+        const cJSON *got_args = cJSON_GetObjectItem(request, "args");
+        if (!cJSON_Compare(got_args, want_args, 1)) {
+            char *want = cJSON_PrintUnformatted(want_args);
+            char *got = cJSON_PrintUnformatted(got_args);
+            set_failure(host->failure, sizeof host->failure,
+                        "v2 step %d %s args got %s want %s", index,
+                        want_fn->valuestring, got ? got : "null", want ? want : "null");
+            free(want);
+            free(got);
+            cJSON_Delete(request);
+            return NULL;
+        }
+        const cJSON *expect = cJSON_GetObjectItem(step, "expect");
+        cJSON *response = cJSON_CreateObject();
+        cJSON_AddNumberToObject(response, "id",
+                                cJSON_GetObjectItem(request, "id")->valuedouble);
+        if (cJSON_IsTrue(cJSON_GetObjectItem(expect, "ok"))) {
+            cJSON_AddTrueToObject(response, "ok");
+            cJSON_AddItemToObject(response, "result",
+                                  cJSON_Duplicate(cJSON_GetObjectItem(expect, "result"), 1));
+        } else {
+            cJSON_AddFalseToObject(response, "ok");
+            cJSON_AddStringToObject(response, "code",
+                                    cJSON_GetObjectItem(expect, "code")->valuestring);
+        }
+        char *body = cJSON_PrintUnformatted(response);
+        int sent = body != NULL && send_frame(host->fd, body) == 0;
+        free(body);
+        cJSON_Delete(response);
+        cJSON_Delete(request);
+        if (!sent) {
+            set_failure(host->failure, sizeof host->failure,
+                        "v2 step %d response write failed", index);
+            return NULL;
+        }
+        index++;
+    }
+    return NULL;
+}
+
+static int run_v2_vector(const cJSON *vector) {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return 0;
+    struct timeval timeout = {2, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+
+    v2_host_t host = {0};
+    host.fd = sockets[1];
+    host.steps = cJSON_GetObjectItem(vector, "steps");
+    const char *name = cJSON_GetObjectItem(vector, "name")->valuestring;
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, v2_host_thread, &host) != 0) {
+        close(sockets[0]);
+        close(sockets[1]);
+        return 0;
+    }
+    edge_app_sdk_t *sdk = edge_app_sdk_create(sockets[0]);
+    int ok = sdk != NULL;
+    int index = 0;
+    const cJSON *step = NULL;
+    cJSON_ArrayForEach(step, host.steps) {
+        if (!ok) break;
+        const char *fn = cJSON_GetObjectItem(step, "fn")->valuestring;
+        char *args = cJSON_PrintUnformatted(cJSON_GetObjectItem(step, "args"));
+        char result[4096] = "";
+        const char *err = args != NULL
+                              ? edge_app_sdk_call(sdk, fn, args, result, sizeof result)
+                              : "protocol";
+        free(args);
+        const cJSON *expect = cJSON_GetObjectItem(step, "expect");
+        if (cJSON_IsTrue(cJSON_GetObjectItem(expect, "ok"))) {
+            const cJSON *want = cJSON_GetObjectItem(expect, "result");
+            cJSON *got = cJSON_Parse(result);
+            if (err != NULL || got == NULL || !cJSON_Compare(got, want, 1)) {
+                fprintf(stderr, "FAIL v2 %s step %d %s: result mismatch err=%s result=%s\n",
+                        name, index, fn, err != NULL ? err : "none", result);
+                ok = 0;
+            }
+            cJSON_Delete(got);
+        } else {
+            const char *code = cJSON_GetObjectItem(expect, "code")->valuestring;
+            if (err == NULL || strcmp(err, code) != 0) {
+                fprintf(stderr, "FAIL v2 %s step %d %s: error got %s want %s\n", name,
+                        index, fn, err != NULL ? err : "none", code);
+                ok = 0;
+            }
+        }
+        index++;
+    }
+    if (sdk != NULL) edge_app_sdk_destroy(sdk);
+    pthread_join(thread, NULL);
+    if (host.failure[0] != '\0') {
+        fprintf(stderr, "FAIL v2 %s host: %s\n", name, host.failure);
+        ok = 0;
+    }
+    close(sockets[1]);
+    return ok;
+}
+
 int main(void) {
     int rc = (run_stash_case() && run_multi_stash_case()) ? 0 : 1;
 
@@ -732,5 +884,29 @@ int main(void) {
     cJSON_Delete(root);
 
     printf("sdk conformance (c): %d/%d vectors passed\n", passed, total);
-    return (rc == 0 && passed == total) ? 0 : 1;
+
+    char *v2text = read_source_file("sdk/conformance/vectors_v2.json");
+    if (v2text == NULL) {
+        fprintf(stderr, "cannot find sdk/conformance/vectors_v2.json\n");
+        return 1;
+    }
+    cJSON *v2root = cJSON_Parse(v2text);
+    free(v2text);
+    if (v2root == NULL) {
+        fprintf(stderr, "vectors_v2.json is not valid JSON\n");
+        return 1;
+    }
+    int v2passed = 0;
+    int v2total = 0;
+    cJSON_ArrayForEach(vector, cJSON_GetObjectItem(v2root, "vectors")) {
+        v2total++;
+        const char *name = cJSON_GetObjectItem(vector, "name")->valuestring;
+        if (run_v2_vector(vector)) {
+            v2passed++;
+            printf("PASS v2 %s\n", name);
+        }
+    }
+    cJSON_Delete(v2root);
+    printf("sdk v2 conformance (c): %d/%d vectors passed\n", v2passed, v2total);
+    return (rc == 0 && passed == total && v2passed == v2total) ? 0 : 1;
 }

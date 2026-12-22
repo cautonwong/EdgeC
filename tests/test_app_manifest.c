@@ -6,6 +6,9 @@
 
 #include "edgeos/app_manifest.h"
 
+#define VALID_SHA256 \
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 static const char *valid_manifest =
     "{\"abi\":1,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"publisher_id\":\"acme\","
     "\"language\":\"c\",\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
@@ -294,15 +297,19 @@ static void test_rejects_old_abi_and_bad_publish_namespace(void **state) {
         "\"limits\":{\"heapKb\":1,\"storageKb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
         "\"publishPerSec\":1}}";
     assert_int_equal(edge_app_manifest_validate_json(missing_abi, reason, sizeof(reason)), -1);
-    assert_string_equal(reason, "abi must be 1");
+    assert_string_equal(reason, "abi must be 1 or 2");
 
-    const char *old_abi =
+    const char *v2_abi =
         "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
-        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
-        "\"limits\":{\"heapKb\":1,\"storageKb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"execution_profile\":\"native\",\"entry\":\"app\",\"entry_sha256\":\"" VALID_SHA256 "\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
         "\"publishPerSec\":1}}";
-    assert_int_equal(edge_app_manifest_validate_json(old_abi, reason, sizeof(reason)), -1);
-    assert_string_equal(reason, "abi must be 1");
+    app_spec_t v2_spec;
+    assert_int_equal(edge_app_manifest_parse(v2_abi, &v2_spec, reason, sizeof(reason)), 0);
+    assert_int_equal(v2_spec.abi, 2);
+    assert_string_equal(v2_spec.execution_profile, "native");
+    assert_string_equal(v2_spec.entry_sha256, VALID_SHA256);
+    assert_int_equal(v2_spec.limits.storage_kb, 1);
 
     const char *fractional_abi =
         "{\"abi\":1.5,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
@@ -310,7 +317,7 @@ static void test_rejects_old_abi_and_bad_publish_namespace(void **state) {
         "\"limits\":{\"heapKb\":1,\"storageKb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
         "\"publishPerSec\":1}}";
     assert_int_equal(edge_app_manifest_validate_json(fractional_abi, reason, sizeof(reason)), -1);
-    assert_string_equal(reason, "abi must be 1");
+    assert_string_equal(reason, "abi must be 1 or 2");
 
     const char *bad_publish =
         "{\"abi\":1,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
@@ -470,6 +477,126 @@ static void test_settings_schema_rejections(void **state) {
                              "invalid character");
 }
 
+static void test_accepts_v2_capabilities_and_enforces_abi_gate(void **state) {
+    (void)state;
+    char reason[160];
+    const char *v2 =
+        "{\"abi\":2,\"id\":\"driver-app\",\"version\":\"2.0.0\",\"language\":\"cpp\","
+        "\"execution_profile\":\"native\",\"entry\":\"bin/app\",\"entry_sha256\":\"" VALID_SHA256 "\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":64,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{"
+        "\"device_io\":true,\"command.handle\":{\"reason\":\"own channel\"},"
+        "\"command.submit\":true,\"stream.read\":true,"
+        "\"egress\":{\"reason\":\"vendor cloud\",\"hosts\":[\"api.example.com\",\"backup.example.com\"]},"
+        "\"secrets.read\":true,\"alarms.emit\":true,\"history.read\":true,"
+        "\"schedule.cron\":true,\"ui.pages\":true,\"mcp.tools\":true,\"actions\":true}}";
+    app_spec_t spec;
+    assert_int_equal(edge_app_manifest_parse(v2, &spec, reason, sizeof(reason)), 0);
+    assert_int_equal(spec.abi, 2);
+    assert_string_equal(spec.execution_profile, "native");
+    assert_string_equal(spec.entry_sha256, VALID_SHA256);
+    assert_int_equal(spec.limits.storage_kb, 64);
+    assert_int_equal(spec.capabilities.device_io, 1);
+    assert_int_equal(spec.capabilities.command_handle, 1);
+    assert_int_equal(spec.capabilities.command_submit, 1);
+    assert_int_equal(spec.capabilities.stream_read, 1);
+    assert_int_equal(spec.capabilities.egress, 1);
+    assert_int_equal(spec.capabilities.egress_host_count, 2);
+    assert_string_equal(spec.capabilities.egress_hosts[0], "api.example.com");
+    assert_string_equal(spec.capabilities.egress_hosts[1], "backup.example.com");
+    assert_int_equal(spec.capabilities.secrets_read, 1);
+    assert_int_equal(spec.capabilities.alarms_emit, 1);
+    assert_int_equal(spec.capabilities.history_read, 1);
+    assert_int_equal(spec.capabilities.schedule_cron, 1);
+    assert_int_equal(spec.capabilities.ui_pages, 1);
+    assert_int_equal(spec.capabilities.mcp_tools, 1);
+    assert_int_equal(spec.capabilities.actions, 1);
+
+    const char *v1_with_v2_cap =
+        "{\"abi\":1,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storageKb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{\"device_io\":true}}";
+    assert_int_equal(edge_app_manifest_validate_json(v1_with_v2_cap, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "capabilities.device_io requires abi 2");
+
+    const char *v2_sidecar =
+        "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"sidecar\",\"entry\":\"app\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1}}";
+    assert_int_equal(edge_app_manifest_validate_json(v2_sidecar, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "execution_profile is invalid");
+
+    const char *v1_native =
+        "{\"abi\":1,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"native\",\"entry\":\"app\",\"entry_sha256\":\"" VALID_SHA256 "\","
+        "\"limits\":{\"heapKb\":1,\"storageKb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1}}";
+    assert_int_equal(edge_app_manifest_validate_json(v1_native, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "execution_profile is invalid");
+
+    const char *native_no_sha =
+        "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"native\",\"entry\":\"app\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1}}";
+    assert_int_equal(edge_app_manifest_validate_json(native_no_sha, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "entry_sha256 is required for native execution_profile");
+
+    const char *native_bad_sha =
+        "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"native\",\"entry\":\"app\",\"entry_sha256\":\"abc\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1}}";
+    assert_int_equal(edge_app_manifest_validate_json(native_bad_sha, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "entry_sha256 must be a 64-character hex string");
+
+    const char *v2_storage_alias =
+        "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storageKb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1}}";
+    assert_int_equal(edge_app_manifest_validate_json(v2_storage_alias, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "limits.storageKb is a v1 alias; use limits.storage_kb");
+
+    const char *v2_no_storage =
+        "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1}}";
+    assert_int_equal(edge_app_manifest_validate_json(v2_no_storage, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "limits.storage_kb is required for abi 2");
+
+    const char *v2_egress_wildcard =
+        "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{\"egress\":"
+        "{\"reason\":\"vendor cloud\",\"hosts\":[\"*.example.com\"]}}}";
+    assert_int_equal(edge_app_manifest_validate_json(v2_egress_wildcard, reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "capabilities.egress.hosts contains an invalid host");
+
+    const char *v2_top_level_egress =
+        "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{\"egress\":true},"
+        "\"egress\":[\"api.example.com\"]}";
+    assert_int_equal(edge_app_manifest_validate_json(v2_top_level_egress, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "unknown field: egress");
+
+    const char *v2_egress_bool =
+        "{\"abi\":2,\"id\":\"demo-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{\"egress\":true}}";
+    assert_int_equal(edge_app_manifest_parse(v2_egress_bool, &spec, reason, sizeof(reason)), 0);
+    assert_int_equal(spec.capabilities.egress, 1);
+    assert_int_equal(spec.capabilities.egress_host_count, 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_valid_manifest),
@@ -492,6 +619,7 @@ int main(void) {
         cmocka_unit_test(test_contributed_points_rejections),
         cmocka_unit_test(test_settings_schema_parse),
         cmocka_unit_test(test_settings_schema_rejections),
+        cmocka_unit_test(test_accepts_v2_capabilities_and_enforces_abi_gate),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

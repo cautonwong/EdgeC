@@ -15,6 +15,19 @@ from edge_app_abi import (
     FN_POINT_RESOLVE,
     FN_POINT_SUBSCRIBE,
 )
+from edge_app_abi_v2 import (
+    FN_ACTION_ACK,
+    FN_ALARM_CLEAR,
+    FN_ALARM_RAISE,
+    FN_COMMAND_ACK,
+    FN_COMMAND_SUBMIT,
+    FN_HEALTH_REPORT,
+    FN_POINT_HISTORY_QUERY,
+    FN_POINT_PUBLISH_BATCH,
+    FN_SECRET_GET,
+    FN_STREAM_ACK,
+    FN_STREAM_PULL,
+)
 
 ABI_VERSION = "1.0.0"
 
@@ -155,3 +168,63 @@ class AppSdk:
 
     def now(self):
         return self._call(FN_NOW, {})["now_ms"]
+
+    def call(self, fn, args):
+        """Generic v2-capable host call; returns the JSON result object."""
+        return self._call(fn, args)
+
+    # edgeos:app@2.0.0 host-v2 methods (additive over frozen v1).
+    def point_publish_batch(self, items):
+        return self._call(FN_POINT_PUBLISH_BATCH, {"items": items})["count"]
+
+    def health_report(self, status, error_count, detail=None):
+        self._call(
+            FN_HEALTH_REPORT,
+            {"status": status, "error_count": error_count, "detail": detail},
+        )
+
+    def command_ack(self, ack):
+        self._call(FN_COMMAND_ACK, {"ack": ack})
+
+    def command_submit(self, handle, value, req_id):
+        result = self._call(
+            FN_COMMAND_SUBMIT,
+            {"handle": handle, "value": encode_value(value), "req_id": req_id},
+        )
+        return result["req_id"]
+
+    def stream_pull(self, after_cursor, limit):
+        result = self._call(
+            FN_STREAM_PULL, {"after_cursor": after_cursor, "limit": limit}
+        )
+        return result.get("records", [])
+
+    def stream_ack(self, cursor):
+        self._call(FN_STREAM_ACK, {"cursor": cursor})
+
+    def secret_get(self, key):
+        return self._call(FN_SECRET_GET, {"key": key})["value"]
+
+    def alarm_raise(self, code, severity, detail):
+        self._call(
+            FN_ALARM_RAISE,
+            {"code": code, "severity": severity, "detail": detail},
+        )
+
+    def alarm_clear(self, code):
+        self._call(FN_ALARM_CLEAR, {"code": code})
+
+    def point_history_query(self, handle, start_ms, end_ms, max_rows):
+        result = self._call(
+            FN_POINT_HISTORY_QUERY,
+            {
+                "handle": handle,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "max_rows": max_rows,
+            },
+        )
+        return result.get("rows", [])
+
+    def action_ack(self, ack):
+        self._call(FN_ACTION_ACK, {"ack": ack})

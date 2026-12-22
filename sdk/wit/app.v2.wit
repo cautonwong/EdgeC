@@ -1,0 +1,79 @@
+// EdgeC unified Extension App host ABI v2. Additive superset over frozen app.v1.
+package edgeos:app@2.0.0;
+
+interface types-v2 {
+  use edgeos:app@1.0.0/types.{error-code, point-handle, point-value, sample};
+
+  enum health-status {
+    online,
+    degraded,
+    offline,
+  }
+
+  enum alarm-severity {
+    info,
+    warn,
+    error,
+    critical,
+  }
+
+  record batch-item {
+    handle: point-handle,
+    sample: sample,
+  }
+
+  record history-row {
+    ts-ms: u64,
+    value: point-value,
+    quality: u8,
+  }
+
+  record stream-record {
+    cursor: u64,
+    handle: point-handle,
+    ts-ms: u64,
+    sample: sample,
+  }
+
+  record command-ack {
+    req-id: string,
+    ok: bool,
+    code: option<error-code>,
+    detail: option<string>,
+  }
+
+  record action-ack {
+    req-id: string,
+    ok: bool,
+    result-json: option<string>,
+    code: option<error-code>,
+  }
+}
+
+interface host-v2 {
+  use edgeos:app@1.0.0/types.{error-code, point-handle, point-value};
+  use types-v2.{action-ack, alarm-severity, batch-item, command-ack, health-status, history-row, stream-record};
+
+  point-publish-batch: func(items: list<batch-item>) -> result<u32, error-code>;
+  health-report: func(status: health-status, error-count: u32, detail: option<string>) -> result<_, error-code>;
+
+  command-ack: func(ack: command-ack) -> result<_, error-code>;
+  command-submit: func(handle: point-handle, value: point-value, req-id: string) -> result<string, error-code>;
+
+  stream-pull: func(after-cursor: u64, limit: u32) -> result<list<stream-record>, error-code>;
+  stream-ack: func(cursor: u64) -> result<_, error-code>;
+
+  secret-get: func(key: string) -> result<string, error-code>;
+  alarm-raise: func(code: string, severity: alarm-severity, detail: string) -> result<_, error-code>;
+  alarm-clear: func(code: string) -> result<_, error-code>;
+  point-history-query: func(handle: point-handle, start-ms: u64, end-ms: u64, max-rows: u32) -> result<list<history-row>, error-code>;
+  action-ack: func(ack: action-ack) -> result<_, error-code>;
+}
+
+world app-v2 {
+  import edgeos:app@1.0.0/host;
+  import host-v2;
+  export app-init: func();
+  export app-on-event: func(event: edgeos:app@1.0.0/types.event);
+  export app-stop: func();
+}

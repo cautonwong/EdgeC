@@ -1,0 +1,8 @@
+[package]
+name = "edgeos-app-sdk"
+version = "2.0.0"
+edition = "2021"
+description = "Thin std-only Rust client for the EdgeC edgeos:app@2.0.0 wire protocol"
+license = "MIT"
+
+[dependencies]

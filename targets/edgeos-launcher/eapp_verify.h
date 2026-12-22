@@ -4,6 +4,28 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "edgeos/app_manifest.h"
+
+/** Canonical manifest v2 fields parsed from a signed .eapp package. */
+typedef struct {
+    char execution_profile[APP_SPEC_PROFILE_SIZE];
+    char entry_sha256[APP_SPEC_ENTRY_HASH_SIZE];
+    int has_entry_sha256;
+    uint32_t storage_kb;
+    int has_storage_kb;
+    char egress_hosts[APP_SPEC_MAX_EGRESS_HOSTS][APP_SPEC_EGRESS_HOST_SIZE];
+    size_t egress_host_count;
+} eapp_manifest_info_t;
+
+/**
+ * Parse and validate the canonical manifest subset used by edgeos-launcher
+ * using structured JSON parsing. Rejects ambiguous legacy layouts (for
+ * example top-level "egress" arrays), native profiles on ABI 1, native
+ * profiles without entry_sha256, and ABI 2 manifests without limits.storage_kb.
+ */
+int launcher_parse_eapp_manifest(const uint8_t *manifest, size_t len, const char *app_id,
+                                 eapp_manifest_info_t *out, char *reason, size_t reason_size);
+
 /**
  * Verify `<apps_root>/<app_id>/package.eapp` against an external Ed25519
  * public key file and return the signed payload plus the manifest execution

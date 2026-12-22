@@ -293,3 +293,138 @@ func encodeValue(value any) (map[string]any, error) {
 	}
 	return nil, fmt.Errorf("unsupported point value %T", value)
 }
+
+// Call invokes any host function, including edgeos:app@2.0.0 host-v2 names,
+// and returns the decoded JSON result.
+func (c *Client) Call(fn string, args any) (any, error) {
+	raw, err := c.call(fn, args)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, &Error{Code: "protocol"}
+	}
+	return out, nil
+}
+
+// edgeos:app@2.0.0 host-v2 methods (additive over frozen v1).
+func (c *Client) PointPublishBatch(items []map[string]any) (uint32, error) {
+	raw, err := c.call(FnPointPublishBatch, map[string]any{"items": items})
+	if err != nil {
+		return 0, err
+	}
+	var result struct {
+		Count uint32 `json:"count"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return 0, &Error{Code: "protocol"}
+	}
+	return result.Count, nil
+}
+
+func (c *Client) HealthReport(status string, errorCount uint32, detail *string) error {
+	var detailValue any
+	if detail != nil {
+		detailValue = *detail
+	}
+	_, err := c.call(FnHealthReport, map[string]any{
+		"status":      status,
+		"error_count": errorCount,
+		"detail":      detailValue,
+	})
+	return err
+}
+
+func (c *Client) CommandAck(ack map[string]any) error {
+	_, err := c.call(FnCommandAck, map[string]any{"ack": ack})
+	return err
+}
+
+func (c *Client) CommandSubmit(handle uint32, value any, reqID string) (string, error) {
+	encoded, err := encodeValue(value)
+	if err != nil {
+		return "", err
+	}
+	raw, err := c.call(FnCommandSubmit, map[string]any{
+		"handle": handle,
+		"value":  encoded,
+		"req_id": reqID,
+	})
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		ReqID string `json:"req_id"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", &Error{Code: "protocol"}
+	}
+	return result.ReqID, nil
+}
+
+func (c *Client) StreamPull(afterCursor uint64, limit uint32) ([]map[string]any, error) {
+	raw, err := c.call(FnStreamPull, map[string]any{"after_cursor": afterCursor, "limit": limit})
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Records []map[string]any `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, &Error{Code: "protocol"}
+	}
+	return result.Records, nil
+}
+
+func (c *Client) StreamAck(cursor uint64) error {
+	_, err := c.call(FnStreamAck, map[string]any{"cursor": cursor})
+	return err
+}
+
+func (c *Client) SecretGet(key string) (string, error) {
+	raw, err := c.call(FnSecretGet, map[string]any{"key": key})
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		Value string `json:"value"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", &Error{Code: "protocol"}
+	}
+	return result.Value, nil
+}
+
+func (c *Client) AlarmRaise(code, severity, detail string) error {
+	_, err := c.call(FnAlarmRaise, map[string]any{
+		"code": code, "severity": severity, "detail": detail,
+	})
+	return err
+}
+
+func (c *Client) AlarmClear(code string) error {
+	_, err := c.call(FnAlarmClear, map[string]any{"code": code})
+	return err
+}
+
+func (c *Client) PointHistoryQuery(handle uint32, startMS, endMS uint64, maxRows uint32) ([]map[string]any, error) {
+	raw, err := c.call(FnPointHistoryQuery, map[string]any{
+		"handle": handle, "start_ms": startMS, "end_ms": endMS, "max_rows": maxRows,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, &Error{Code: "protocol"}
+	}
+	return result.Rows, nil
+}
+
+func (c *Client) ActionAck(ack map[string]any) error {
+	_, err := c.call(FnActionAck, map[string]any{"ack": ack})
+	return err
+}
