@@ -158,6 +158,8 @@ static int legacy_decode(edge_req_t *req, net_buf_t *buf, size_t *consumed) {
         int nrc = ctx->drv_ctx->driver->req_decode(ctx->drv_priv, ctx->drv_ctx->priv,
                                                    buf->b.data, buf->b.len, consumed, &value);
         if (nrc == EDGE_ERR_INCOMPLETE) return EDGE_ERR_INCOMPLETE;
+        /* 1 = leading wakeup/garbage bytes were consumed; stay pending for the real frame. */
+        if (nrc == 1 && consumed && *consumed > 0) return EDGE_ERR_INCOMPLETE;
         if (nrc != 0) return REQ_STATUS_ERROR;
         /* 控制没有值：驱动返回 0 即应答校验通过，成功只由 on_finish 报告。 */
         if (ctx->action == CMD_ACTION_CONTROL) return REQ_STATUS_DONE;

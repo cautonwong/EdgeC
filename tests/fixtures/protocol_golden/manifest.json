@@ -1,11 +1,185 @@
 {
   "generator": "tools/fixtures/gen_protocol_golden.py",
   "protocols": {
+    "dlt645": "DL/T 645-2007",
     "dlt698": "DL/T 698.45",
     "iec104": "IEC 60870-5-104 / DL/T 634.5104"
   },
   "schema": 1,
   "vectors": [
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": true,
+      "expected": {
+        "frames": [
+          {
+            "ctrl": 145,
+            "data_len": 2,
+            "di": 33620224,
+            "raw": 2317
+          }
+        ],
+        "leading_skip": 0,
+        "req_addr": "010000000000"
+      },
+      "hex": "68010000000000689106333434354a56d816",
+      "id": "dlt645_read_reply_2b",
+      "length": 18,
+      "protocol": "dlt645",
+      "sha256": "c8dc9a21eb8c26aec2ffd832c3e4bcf3c160c68b381c9d3f4aee2efdec17fe3c",
+      "spec_ref": "DL/T 645-2007 6.2/6.3 (frame 68H addr 68H C L data CS 16H, +33H offset)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": true,
+      "expected": {
+        "frames": [
+          {
+            "ctrl": 145,
+            "data_len": 4,
+            "di": 65536,
+            "raw": 12345678
+          }
+        ],
+        "leading_skip": 0,
+        "req_addr": "010000000000"
+      },
+      "hex": "6801000000000068910833333433ab8967451716",
+      "id": "dlt645_read_reply_4b",
+      "length": 20,
+      "protocol": "dlt645",
+      "sha256": "8bb287540dd3c4e57909464930f258127c0638c5d8823370b762a4abc4059a22",
+      "spec_ref": "DL/T 645-2007 6.2/6.3 (frame 68H addr 68H C L data CS 16H, +33H offset)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": true,
+      "expected": {
+        "frames": [
+          {
+            "ctrl": 145,
+            "data_len": 2,
+            "di": 33620224,
+            "raw": 2317
+          }
+        ],
+        "leading_skip": 4,
+        "req_addr": "010000000000"
+      },
+      "hex": "fefefefe68010000000000689106333434354a56d816",
+      "id": "dlt645_read_reply_2b_wakeup",
+      "length": 22,
+      "protocol": "dlt645",
+      "sha256": "c64d7ae0d2a5740f1094af92e03ea400a8acca96d09c87539d6a981267ae9232",
+      "spec_ref": "DL/T 645-2007 6.2/6.3 (frame 68H addr 68H C L data CS 16H, +33H offset)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": true,
+      "expected": {
+        "frames": [
+          {
+            "ctrl": 145,
+            "data_len": 2,
+            "di": 33620224,
+            "raw": 2317
+          },
+          {
+            "ctrl": 145,
+            "data_len": 4,
+            "di": 65536,
+            "raw": 12345678
+          }
+        ],
+        "leading_skip": 0,
+        "req_addr": "010000000000"
+      },
+      "hex": "68010000000000689106333434354a56d8166801000000000068910833333433ab8967451716",
+      "id": "dlt645_sticky_two_frames",
+      "length": 38,
+      "protocol": "dlt645",
+      "sha256": "e0774e15e6f0d3fa7ff84b3fa4635dcbf6d06e7dbbb23e616bc7b53e206d3a0a",
+      "spec_ref": "DL/T 645-2007 6.2/6.3 (frame 68H addr 68H C L data CS 16H, +33H offset)"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": false,
+      "expected": {
+        "reject": "checksum",
+        "req_addr": "010000000000"
+      },
+      "hex": "68010000000000689106333434354a56d916",
+      "id": "dlt645_neg_bad_checksum",
+      "length": 18,
+      "protocol": "dlt645",
+      "sha256": "ecdd4289a38216fd3e4ee8e47bebebb4675602049786b97a81a15389dff015b5",
+      "spec_ref": "DL/T 645-2007 6.2 CS = sum(68H..data) mod 256"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": false,
+      "expected": {
+        "reject": "address",
+        "req_addr": "010000000000"
+      },
+      "hex": "68aa0000000000689106333434354a568116",
+      "id": "dlt645_neg_wrong_address",
+      "length": 18,
+      "protocol": "dlt645",
+      "sha256": "fedb53edbd6ee827afce9840a628632e84a69e905604768ace7e15ede5ef3df4",
+      "spec_ref": "DL/T 645-2007 6.2 address field must match requested meter"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": false,
+      "expected": {
+        "reject": "abnormal",
+        "req_addr": "010000000000"
+      },
+      "hex": "6801000000000068d10134d716",
+      "id": "dlt645_neg_abnormal_0xd1",
+      "length": 13,
+      "protocol": "dlt645",
+      "sha256": "3e3c9f664f409d8d6892aae5bae9e3441ebd4ffdf904e64cdbea18ea7c7aa471",
+      "spec_ref": "DL/T 645-2007 6.4 abnormal response ctrl=0xD1 L=1 error code"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": false,
+      "expected": {
+        "reject": "incomplete",
+        "req_addr": "010000000000"
+      },
+      "hex": "68010000000000689106333434354a56d8",
+      "id": "dlt645_neg_truncated",
+      "length": 17,
+      "protocol": "dlt645",
+      "sha256": "34f296ce6b6c048750bdb651858eae7b2d3644cca5279e21d285940501aa64a7",
+      "spec_ref": "DL/T 645-2007 6.2 total frame length = L + 12"
+    },
+    {
+      "assumption": false,
+      "direction": "server_to_master",
+      "expect_valid": false,
+      "expected": {
+        "reject": "incomplete",
+        "req_addr": "010000000000"
+      },
+      "hex": "680100000000006891",
+      "id": "dlt645_neg_half_frame",
+      "length": 9,
+      "protocol": "dlt645",
+      "sha256": "e771868ea6559375ea58c2911da0bfbc00cd3236b9a9d14b30a7f99b06e9d6fb",
+      "spec_ref": "DL/T 645-2007 6.2 split frame must wait for remaining bytes"
+    },
     {
       "assumption": false,
       "direction": "client_to_server",

@@ -50,6 +50,7 @@ test_bus_orchestrator
 test_dcu_698_archive
 test_dcu_node
 test_dcu_poller
+test_dcu_meter_closed_loop
 test_edge_api_isolation
 test_iems_capability_launch
 test_iems_dlt645_uart_pty
