@@ -27,29 +27,47 @@ static void set_failure(char *buf, size_t cap, const char *fmt, ...) {
     va_end(ap);
 }
 
+static char *read_text_file(const char *path) {
+    FILE *fp = fopen(path, "r");
+    if (fp == NULL) return NULL;
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (size < 0) {
+        fclose(fp);
+        return NULL;
+    }
+    char *text = malloc((size_t)size + 1);
+    if (text == NULL) {
+        fclose(fp);
+        return NULL;
+    }
+    size_t got = fread(text, 1, (size_t)size, fp);
+    text[got] = '\0';
+    fclose(fp);
+    return text;
+}
+
 static char *read_source_file(const char *rel_path) {
+    char path[1024];
+#ifdef EDGEC_SOURCE_DIR
+    if (EDGEC_SOURCE_DIR[0] != '\0') {
+        snprintf(path, sizeof path, "%s/%s", EDGEC_SOURCE_DIR, rel_path);
+        char *text = read_text_file(path);
+        if (text != NULL) return text;
+    }
+#endif
+    const char *source_dir = getenv("EDGEC_SOURCE_DIR");
+    if (source_dir != NULL && source_dir[0] != '\0') {
+        snprintf(path, sizeof path, "%s/%s", source_dir, rel_path);
+        char *text = read_text_file(path);
+        if (text != NULL) return text;
+    }
     static const char *prefixes[] = {"", "../", "../../"};
-    char path[512];
     for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
         snprintf(path, sizeof path, "%s%s", prefixes[i], rel_path);
-        FILE *fp = fopen(path, "r");
-        if (fp == NULL) continue;
-        fseek(fp, 0, SEEK_END);
-        long size = ftell(fp);
-        fseek(fp, 0, SEEK_SET);
-        if (size < 0) {
-            fclose(fp);
-            return NULL;
-        }
-        char *text = malloc((size_t)size + 1);
-        if (text == NULL) {
-            fclose(fp);
-            return NULL;
-        }
-        size_t got = fread(text, 1, (size_t)size, fp);
-        text[got] = '\0';
-        fclose(fp);
-        return text;
+        char *text = read_text_file(path);
+        if (text != NULL) return text;
     }
     return NULL;
 }

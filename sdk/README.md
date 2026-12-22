@@ -110,6 +110,23 @@ v1 tables (`--check` fails on drift). SDKs expose a generic `call(fn, args)` /
 header-only `sdk/cpp/edge_app_sdk.hpp` and Rust is the zero-dependency std crate
 in `sdk/rust/`.
 
+Canonical manifest v2 schema (enforced by both `edge_mgmt` and `edgeos-launcher`):
+
+- `abi` is `1` or `2`. `execution_profile` accepts `wasm` or `native` for ABI 2
+  and `wasm`/`sidecar`/`shared` for ABI 1; `native` is rejected on ABI 1.
+- `execution_profile: "native"` requires `entry_sha256`, a 64-character hex
+  SHA-256 of the package payload.
+- `limits.storage_kb` (positive integer) is canonical and required for ABI 2.
+  `limits.storageKb` is accepted only as the documented ABI 1 alias.
+- `capabilities.egress` is either `true` (capability declared, no allowed host)
+  or an object `{"reason": "...", "hosts": ["api.example.com"]}`. Hosts are
+  exact hostnames without wildcards, ports, or commas. Top-level `egress`
+  allowlist arrays are rejected so capability declarations and target lists
+  cannot be confused.
+- `sdk/abi/functions.v2.json` records `not_supported` until the host-v2 handler
+  lands; the generator allows a v2 function to be marked `implemented` without a
+  `wasm_symbol` once the native JSON handler exists.
+
 ## Layout
 
 - `sdk/wit/app.v1.wit` is the frozen contract; `sdk/wit/app.v2.wit` is the additive v2 contract.
@@ -139,7 +156,9 @@ g++ -std=c++17 -pthread -I sdk/cpp -I .local/linux-x86_64/include sdk/cpp/test_c
 
 Runners look for `sdk/conformance/vectors.json` under `""`, `"../"`, and
 `"../../"` so they work from the repository root, the SDK directory, or the
-build tree.
+build tree. They also honor `EDGEC_SOURCE_DIR` for out-of-tree runs (such as
+`run_sanitizer_gate.py` from `/tmp`); the C test binary embeds the source path
+at configure time.
 
 After editing the WIT file, update `EDGE_APP_WIT_SHA256` in
 `sdk/c/edge_app_sdk.h`; the guard fails until the header and contract match.

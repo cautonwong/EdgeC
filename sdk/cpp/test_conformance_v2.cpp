@@ -57,6 +57,24 @@ bool recv_frame(int fd, std::string& out) {
 }
 
 std::string load_file(const std::string& rel) {
+#ifdef EDGEC_SOURCE_DIR
+    {
+        std::ifstream in(std::string(EDGEC_SOURCE_DIR) + "/" + rel, std::ios::binary);
+        if (in) {
+            std::ostringstream buffer;
+            buffer << in.rdbuf();
+            return buffer.str();
+        }
+    }
+#endif
+    if (const char* root = std::getenv("EDGEC_SOURCE_DIR")) {
+        std::ifstream in(std::string(root) + "/" + rel, std::ios::binary);
+        if (in) {
+            std::ostringstream buffer;
+            buffer << in.rdbuf();
+            return buffer.str();
+        }
+    }
     for (const char* prefix : {"", "../", "../../"}) {
         std::ifstream in(std::string(prefix) + rel, std::ios::binary);
         if (!in) continue;
@@ -130,9 +148,106 @@ void host_thread(HostState* host) {
         index++;
     }
 }
+
+bool check_spaced_json_and_escapes() {
+    const std::string expected_unicode =
+        std::string("x\b\f") + "A" + "\xc3\xa9" + "\xe4\xb8\xad" + "\xf0\x9f\x98\x80";
+    const std::string raw = "\"x\\b\\f\\u0041\\u00e9\\u4e2d\\uD83D\\uDE00\"";
+    if (edgeappsdk::detail::unquote(raw) != expected_unicode) {
+        std::cerr << "FAIL cpp unquote escapes\n";
+        return false;
+    }
+    if (edgeappsdk::detail::quote("a\"b\\c\n") != "\"a\\\"b\\\\c\\n\"") {
+        std::cerr << "FAIL cpp quote escapes\n";
+        return false;
+    }
+    std::vector<std::pair<std::string, std::string>> fields;
+    edgeappsdk::detail::top_level_fields(
+        "{\n \"id\" : 42 ,\n \"ok\" : true ,\n \"fn\" : \"now\" ,\n \"result\" : { \"x\" : 1 }\n}",
+        fields);
+    if (fields.size() != 4 || fields[0].second != "42" || fields[1].second != "true" ||
+        fields[2].second != "\"now\"" || fields[3].second != "{ \"x\" : 1 }") {
+        std::cerr << "FAIL cpp top_level_fields whitespace trim\n";
+        return false;
+    }
+
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {2, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    std::thread spaced_host([&]() {
+        std::string request;
+        if (!recv_frame(sockets[1], request)) return;
+        send_frame(sockets[1],
+                   "{\n \"id\" : 1 ,\n \"fn\" : \"app_on_event\" ,\n \"args\" : {\"kind\":\"tick\"}\n}");
+        send_frame(sockets[1],
+                   "{\n \"id\" : 1 ,\n \"ok\" : true ,\n \"result\" : {\"now_ms\" : 123}\n}");
+    });
+    edgeappsdk::Client client(sockets[0]);
+    std::string result;
+    std::string err = client.call("now", "{}", result);
+    ::close(sockets[0]);
+    spaced_host.join();
+    ::close(sockets[1]);
+    cJSON* got = cJSON_Parse(result.c_str());
+    bool ok = err.empty() && got != nullptr &&
+              cJSON_GetObjectItem(got, "now_ms") != nullptr &&
+              cJSON_GetObjectItem(got, "now_ms")->valuedouble == 123;
+    cJSON_Delete(got);
+    if (!ok) {
+        std::cerr << "FAIL cpp spaced JSON response err=" << err << " result=" << result << "\n";
+        return false;
+    }
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+    const std::string ugly_fn = "weird\"fn\\\n";
+    bool host_ok = false;
+    std::thread escape_host([&]() {
+        std::string request;
+        if (!recv_frame(sockets[1], request)) return;
+        cJSON* parsed = cJSON_Parse(request.c_str());
+        const cJSON* fn = parsed ? cJSON_GetObjectItem(parsed, "fn") : nullptr;
+        host_ok = cJSON_IsString(fn) && ugly_fn == fn->valuestring;
+        cJSON_Delete(parsed);
+        send_frame(sockets[1], "{\"id\":1,\"ok\":true,\"result\":{}}");
+    });
+    edgeappsdk::Client escape_client(sockets[0]);
+    result.clear();
+    err = escape_client.call(ugly_fn, "{}", result);
+    ::close(sockets[0]);
+    escape_host.join();
+    ::close(sockets[1]);
+    if (!host_ok || !err.empty()) {
+        std::cerr << "FAIL cpp outbound fn escape host_ok=" << host_ok << " err=" << err << "\n";
+        return false;
+    }
+    return true;
+}
+
+bool check_oversize_outbound_frame() {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) return false;
+    struct timeval timeout = {1, 0};
+    setsockopt(sockets[0], SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+    edgeappsdk::Client client(sockets[0]);
+    std::string big_args = "{\"blob\":\"" + std::string(1u << 20, 'a') + "\"}";
+    std::string result;
+    std::string err = client.call("now", big_args, result);
+    ::close(sockets[0]);
+    ::close(sockets[1]);
+    if (err != "protocol") {
+        std::cerr << "FAIL cpp oversize outbound frame err=" << err << "\n";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
+    if (!check_spaced_json_and_escapes() || !check_oversize_outbound_frame()) return 1;
+    std::cout << "PASS cpp parser and framing regressions\n";
     std::string text = load_file("sdk/conformance/vectors_v2.json");
     if (text.empty()) {
         std::cerr << "cannot find sdk/conformance/vectors_v2.json\n";

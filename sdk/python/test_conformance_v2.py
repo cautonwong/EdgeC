@@ -9,11 +9,15 @@ import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from edge_app_sdk import AppSdk, SdkError  # noqa: E402
+from edge_app_sdk import AppSdk, SdkError, decode_value  # noqa: E402
 
 
 def load_vectors():
-    for prefix in ("", "../", "../../"):
+    roots = []
+    if os.environ.get("EDGEC_SOURCE_DIR"):
+        roots.append(os.environ["EDGEC_SOURCE_DIR"])
+    roots.extend(["", "../", "../../"])
+    for prefix in roots:
         path = os.path.join(prefix, "sdk/conformance/vectors_v2.json")
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as fp:
@@ -71,6 +75,48 @@ class FakeHost(threading.Thread):
             self.error = exc
 
 
+def call_typed(sdk, step):
+    fn = step["fn"]
+    args = step["args"]
+    if fn == "point_publish_batch":
+        return {"count": sdk.point_publish_batch(args["items"])}
+    if fn == "health_report":
+        sdk.health_report(args["status"], args["error_count"], args.get("detail"))
+        return {}
+    if fn == "command_ack":
+        sdk.command_ack(args["ack"])
+        return {}
+    if fn == "command_submit":
+        return {
+            "req_id": sdk.command_submit(
+                args["handle"], decode_value(args["value"]), args["req_id"]
+            )
+        }
+    if fn == "stream_pull":
+        return {"records": sdk.stream_pull(args["after_cursor"], args["limit"])}
+    if fn == "stream_ack":
+        sdk.stream_ack(args["cursor"])
+        return {}
+    if fn == "secret_get":
+        return {"value": sdk.secret_get(args["key"])}
+    if fn == "alarm_raise":
+        sdk.alarm_raise(args["code"], args["severity"], args["detail"])
+        return {}
+    if fn == "alarm_clear":
+        sdk.alarm_clear(args["code"])
+        return {}
+    if fn == "point_history_query":
+        return {
+            "rows": sdk.point_history_query(
+                args["handle"], args["start_ms"], args["end_ms"], args["max_rows"]
+            )
+        }
+    if fn == "action_ack":
+        sdk.action_ack(args["ack"])
+        return {}
+    raise AssertionError("unknown typed v2 function %s" % fn)
+
+
 def run_vector(vector):
     app_sock, host_sock = socket.socketpair()
     app_sock.settimeout(2)
@@ -82,14 +128,14 @@ def run_vector(vector):
         try:
             expect = step["expect"]
             if expect["ok"]:
-                result = sdk.call(step["fn"], step["args"])
+                result = call_typed(sdk, step)
                 assert result == expect["result"], (
                     "step %d %s result got %r want %r"
                     % (index, step["fn"], result, expect["result"])
                 )
             else:
                 try:
-                    sdk.call(step["fn"], step["args"])
+                    call_typed(sdk, step)
                 except SdkError as exc:
                     assert exc.code == expect["code"], (
                         "step %d %s code got %s want %s"

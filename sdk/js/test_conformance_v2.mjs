@@ -4,11 +4,14 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-import { AppSdk, SdkError } from "./edge_app_sdk.mjs";
+import { AppSdk, SdkError, decodeValue } from "./edge_app_sdk.mjs";
 import { ABI_VERSION } from "./edge_app_abi_v2.mjs";
 
 function loadVectors() {
-  for (const prefix of ["", "../", "../../"]) {
+  const roots = [];
+  if (process.env.EDGEC_SOURCE_DIR) roots.push(process.env.EDGEC_SOURCE_DIR);
+  roots.push("", "../", "../../");
+  for (const prefix of roots) {
     const file = path.join(prefix, "sdk/conformance/vectors_v2.json");
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
   }
@@ -91,6 +94,55 @@ function listen(socketPath, steps, state) {
   });
 }
 
+async function callTyped(sdk, step) {
+  const { fn, args } = step;
+  switch (fn) {
+    case "point_publish_batch":
+      return { count: await sdk.pointPublishBatch(args.items) };
+    case "health_report":
+      await sdk.healthReport(args.status, args.error_count, args.detail ?? null);
+      return {};
+    case "command_ack":
+      await sdk.commandAck(args.ack);
+      return {};
+    case "command_submit":
+      return {
+        req_id: await sdk.commandSubmit(
+          args.handle,
+          decodeValue(args.value),
+          args.req_id,
+        ),
+      };
+    case "stream_pull":
+      return { records: await sdk.streamPull(args.after_cursor, args.limit) };
+    case "stream_ack":
+      await sdk.streamAck(args.cursor);
+      return {};
+    case "secret_get":
+      return { value: await sdk.secretGet(args.key) };
+    case "alarm_raise":
+      await sdk.alarmRaise(args.code, args.severity, args.detail);
+      return {};
+    case "alarm_clear":
+      await sdk.alarmClear(args.code);
+      return {};
+    case "point_history_query":
+      return {
+        rows: await sdk.pointHistoryQuery(
+          args.handle,
+          args.start_ms,
+          args.end_ms,
+          args.max_rows,
+        ),
+      };
+    case "action_ack":
+      await sdk.actionAck(args.ack);
+      return {};
+    default:
+      throw new Error(`unknown typed v2 function ${fn}`);
+  }
+}
+
 async function runVector(vector, socketPath) {
   const state = { index: 0, error: null };
   const server = await listen(socketPath, vector.steps, state);
@@ -100,7 +152,7 @@ async function runVector(vector, socketPath) {
       const step = vector.steps[index];
       const expect = step.expect;
       if (expect.ok) {
-        const result = await sdk.call(step.fn, step.args);
+        const result = await callTyped(sdk, step);
         if (!deepEqual(result, expect.result)) {
           throw new Error(
             `step ${index} ${step.fn} result got ${JSON.stringify(result)} want ${JSON.stringify(expect.result)}`,
@@ -108,7 +160,7 @@ async function runVector(vector, socketPath) {
         }
       } else {
         try {
-          await sdk.call(step.fn, step.args);
+          await callTyped(sdk, step);
           throw new Error(`step ${index} ${step.fn} expected ${expect.code}`);
         } catch (err) {
           if (!(err instanceof SdkError) || err.code !== expect.code) {

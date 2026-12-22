@@ -47,24 +47,143 @@ inline bool read_all(int fd, void* data, size_t len) {
     return true;
 }
 
+inline bool is_ws(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+inline int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+inline void append_utf8(std::string& out, uint32_t cp) {
+    if (cp <= 0x7f) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7ff) {
+        out.push_back(static_cast<char>(0xc0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else if (cp <= 0xffff) {
+        out.push_back(static_cast<char>(0xe0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else if (cp <= 0x10ffff) {
+        out.push_back(static_cast<char>(0xf0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else {
+        append_utf8(out, 0xfffd);
+    }
+}
+
 inline std::string unquote(const std::string& raw) {
     if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"') return "";
+    const size_t end = raw.size() - 1;
     std::string out;
-    for (size_t i = 1; i + 1 < raw.size(); i++) {
-        if (raw[i] == '\\' && i + 2 < raw.size()) {
-            ++i;
-            switch (raw[i]) {
-                case 'n': out.push_back('\n'); break;
-                case 'r': out.push_back('\r'); break;
-                case 't': out.push_back('\t'); break;
-                default: out.push_back(raw[i]); break;
+    for (size_t i = 1; i < end; i++) {
+        char c = raw[i];
+        if (c != '\\') {
+            out.push_back(c);
+            continue;
+        }
+        if (i + 1 >= end) break;
+        char esc = raw[++i];
+        switch (esc) {
+            case '"': out.push_back('"'); break;
+            case '\\': out.push_back('\\'); break;
+            case '/': out.push_back('/'); break;
+            case 'b': out.push_back('\b'); break;
+            case 'f': out.push_back('\f'); break;
+            case 'n': out.push_back('\n'); break;
+            case 'r': out.push_back('\r'); break;
+            case 't': out.push_back('\t'); break;
+            case 'u': {
+                if (i + 4 >= end) return out;
+                uint32_t cp = 0;
+                bool ok = true;
+                for (int k = 0; k < 4; k++) {
+                    int h = hex_digit(raw[i + 1 + static_cast<size_t>(k)]);
+                    if (h < 0) {
+                        ok = false;
+                        break;
+                    }
+                    cp = (cp << 4) | static_cast<uint32_t>(h);
+                }
+                if (!ok) {
+                    out.push_back('u');
+                    break;
+                }
+                i += 4;
+                if (cp >= 0xd800 && cp <= 0xdbff) {
+                    uint32_t low = 0;
+                    bool low_ok = false;
+                    if (i + 6 < end && raw[i + 1] == '\\' && raw[i + 2] == 'u') {
+                        low_ok = true;
+                        for (int k = 0; k < 4; k++) {
+                            int h = hex_digit(raw[i + 3 + static_cast<size_t>(k)]);
+                            if (h < 0) {
+                                low_ok = false;
+                                break;
+                            }
+                            low = (low << 4) | static_cast<uint32_t>(h);
+                        }
+                    }
+                    if (low_ok && low >= 0xdc00 && low <= 0xdfff) {
+                        cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+                        i += 6;
+                    } else {
+                        cp = 0xfffd;
+                    }
+                } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+                    cp = 0xfffd;
+                }
+                append_utf8(out, cp);
+                break;
             }
-        } else {
-            out.push_back(raw[i]);
+            default: out.push_back(esc); break;
         }
     }
     return out;
 }
+
+inline std::string quote(const std::string& value) {
+    static const char* hex = "0123456789abcdef";
+    std::string out = "\"";
+    for (unsigned char c : value) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    out += "\\u00";
+                    out.push_back(hex[c >> 4]);
+                    out.push_back(hex[c & 0x0f]);
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    out.push_back('"');
+    return out;
+}
+
+inline std::string trim_ws(const std::string& value) {
+    size_t begin = 0;
+    size_t end = value.size();
+    while (begin < end && is_ws(value[begin])) ++begin;
+    while (end > begin && is_ws(value[end - 1])) --end;
+    return value.substr(begin, end - begin);
+}
+
+inline constexpr size_t kMaxFrameBytes = 1u << 20;
 
 // Split a JSON object into top-level key -> raw value slices.
 inline void top_level_fields(const std::string& json, std::vector<std::pair<std::string, std::string>>& out) {
@@ -108,7 +227,7 @@ inline void top_level_fields(const std::string& json, std::vector<std::pair<std:
             if (c == ',' && depth == 0) break;
             ++i;
         }
-        out.emplace_back(key, json.substr(val_start, i - val_start));
+        out.emplace_back(key, trim_ws(json.substr(val_start, i - val_start)));
     }
 }
 }  // namespace detail
@@ -123,8 +242,9 @@ public:
     // host error code ("denied_scope", "protocol", "transport", ...).
     std::string call(const std::string& fn, const std::string& args_json, std::string& result_json) {
         const uint64_t id = next_id_++;
-        std::string body = "{\"id\":" + std::to_string(id) + ",\"fn\":\"" + fn + "\",\"args\":" +
-                           args_json + "}";
+        std::string body = "{\"id\":" + std::to_string(id) + ",\"fn\":" + detail::quote(fn) +
+                           ",\"args\":" + args_json + "}";
+        if (body.size() > detail::kMaxFrameBytes) return "protocol";
         uint32_t prefix = static_cast<uint32_t>(body.size());
         unsigned char header[4] = {static_cast<unsigned char>(prefix >> 24),
                                    static_cast<unsigned char>(prefix >> 16),

@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define APP_SPEC_ID_SIZE 64
 #define APP_SPEC_VERSION_SIZE 32
@@ -11,6 +12,9 @@
 #define APP_SPEC_LANGUAGE_SIZE 16
 #define APP_SPEC_PROFILE_SIZE 16
 #define APP_SPEC_ENTRY_SIZE 256
+#define APP_SPEC_ENTRY_HASH_SIZE 65
+#define APP_SPEC_MAX_EGRESS_HOSTS 32
+#define APP_SPEC_EGRESS_HOST_SIZE 256
 #define APP_SPEC_ARCH_SIZE 16
 #define APP_SPEC_LICENSE_SIZE 64
 #define APP_SPEC_MAX_SCOPES 32
@@ -32,6 +36,45 @@
 #define APP_SPEC_DEFAULT_LICENSE "proprietary"
 #define APP_SPEC_DEFAULT_PRIORITY 5u
 #define APP_SPEC_DEFAULT_PIDS_MAX 32u
+
+/* Canonical manifest v2 schema helpers shared by app_manifest.c and eapp_verify.c. */
+static inline int app_manifest_sha256_hex_valid(const char *value) {
+    if (!value || strlen(value) != 64) return 0;
+    for (size_t i = 0; i < 64; i++) {
+        char c = value[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Egress allowlist entries are exact lowercase/ASCII hostnames, no wildcards or ports. */
+static inline int app_manifest_egress_host_valid(const char *value) {
+    if (!value || !value[0]) return 0;
+    size_t len = strlen(value);
+    if (len > 253) return 0;
+    size_t label = 0;
+    int prev_dash = 0;
+    for (size_t i = 0; i < len; i++) {
+        char c = value[i];
+        if (c == '.') {
+            if (label == 0 || label > 63 || prev_dash) return 0;
+            label = 0;
+            prev_dash = 0;
+            continue;
+        }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '-')) {
+            return 0;
+        }
+        if (c == '-' && label == 0) return 0;
+        label++;
+        if (label > 63) return 0;
+        prev_dash = c == '-';
+    }
+    return label > 0 && !prev_dash;
+}
 
 /** Host policy for manifest features that ship disabled by default. */
 typedef struct {
@@ -60,6 +103,8 @@ typedef struct {
     int command_submit;
     int stream_read;
     int egress;
+    char egress_hosts[APP_SPEC_MAX_EGRESS_HOSTS][APP_SPEC_EGRESS_HOST_SIZE];
+    size_t egress_host_count;
     int secrets_read;
     int alarms_emit;
     int history_read;
@@ -120,6 +165,7 @@ typedef struct {
     char language[APP_SPEC_LANGUAGE_SIZE];
     char execution_profile[APP_SPEC_PROFILE_SIZE];
     char entry[APP_SPEC_ENTRY_SIZE];
+    char entry_sha256[APP_SPEC_ENTRY_HASH_SIZE];
     app_limits_t limits;
     app_capabilities_t capabilities;
     /** requires.points, exact point names; every entry must be covered by tags.read. */

@@ -63,6 +63,15 @@ target_include_directories(test_app_upgrade_grants PRIVATE
 
 add_edge_test(test_app_manifest test_app_manifest.c)
 
+add_edge_test(test_app_manifest_schema
+    test_app_manifest_schema.c
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher/eapp_verify.c)
+target_include_directories(test_app_manifest_schema PRIVATE
+    ${CMAKE_SOURCE_DIR}/targets/edgeos-launcher
+    ${CMAKE_SOURCE_DIR}/components/edge_app_host/include
+    ${CMAKE_SOURCE_DIR}/components/edge_mgmt/include)
+target_link_libraries(test_app_manifest_schema PRIVATE cjson OpenSSL::Crypto)
+
 add_edge_test(test_app_settings test_app_settings.c)
 
 add_edge_test(test_app_pressure test_app_pressure.c)
@@ -563,6 +572,7 @@ add_test(NAME test_soak_memory_convergence COMMAND test_soak_memory_convergence)
 
 add_executable(test_sdk_conformance test_sdk_conformance.c "${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c")
 target_include_directories(test_sdk_conformance PRIVATE "${CMAKE_SOURCE_DIR}/sdk/c")
+target_compile_definitions(test_sdk_conformance PRIVATE EDGEC_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(test_sdk_conformance PRIVATE cjson pthread edge_common_interface)
 add_test(NAME test_sdk_conformance COMMAND test_sdk_conformance
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -69,7 +69,7 @@ def wit_functions(root, rel=WIT, interface="host"):
     return {m.group(1) for m in WIT_FN.finditer(text[start:end])}
 
 
-def load_spec(root, rel=SPEC):
+def load_spec(root, rel=SPEC, require_wasm_symbol=True):
     spec = json.loads(read(root, rel))
     functions = spec.get("functions")
     if not isinstance(functions, list) or not functions:
@@ -84,7 +84,11 @@ def load_spec(root, rel=SPEC):
         seen.add(fn["name"])
         if fn["status"] not in ("implemented", "not_supported"):
             raise ValueError(f"bad status {fn['status']} for {fn['name']}")
-        if fn["status"] == "implemented" and not fn.get("wasm_symbol"):
+        if (
+            require_wasm_symbol
+            and fn["status"] == "implemented"
+            and not fn.get("wasm_symbol")
+        ):
             raise ValueError(f"implemented function {fn['name']} needs a wasm_symbol")
     return spec
 
@@ -415,7 +419,7 @@ def main():
     try:
         spec = load_spec(root)
         validate(root, spec)
-        spec_v2 = load_spec(root, SPEC_V2)
+        spec_v2 = load_spec(root, SPEC_V2, require_wasm_symbol=False)
         validate(root, spec_v2, SPEC_V2, WIT_V2, "host-v2")
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"gen_sdk: {exc}")

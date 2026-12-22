@@ -7,6 +7,12 @@ use edgeos_app_sdk::json::{parse, write, Json};
 use edgeos_app_sdk::Client;
 
 fn vectors_path() -> PathBuf {
+    if let Ok(root) = std::env::var("EDGEC_SOURCE_DIR") {
+        let candidate = PathBuf::from(root).join("sdk/conformance/vectors_v2.json");
+        if candidate.exists() {
+            return candidate;
+        }
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../conformance/vectors_v2.json")
 }
 
