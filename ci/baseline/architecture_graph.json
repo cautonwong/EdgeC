@@ -4108,6 +4108,12 @@
     },
     {
       "kind": "include-ambiguous",
+      "file": "targets/iems/app/iems_control_port.c",
+      "detail": "stream_engine.h: stream_ring/ROOT",
+      "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
+    },
+    {
+      "kind": "include-ambiguous",
       "file": "tests/test_adc_dsp_local.c",
       "detail": "stream_engine.h: stream_ring/ROOT",
       "reason": "Text-scan residual; the --compile-commands gate judges compiled branches."
