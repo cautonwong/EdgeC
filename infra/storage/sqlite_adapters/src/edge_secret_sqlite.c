@@ -142,17 +142,19 @@ static int _get(void *ctx, const char *app_id, const char *name, void *out, size
     if (!db || !app_id || !name) return -1;
 
     uint8_t key_data[SECRET_KEY_LEN] = {0};
-    int found = -1;
-    if (_device_key(ctx, key_data) != 0) goto done;
-    const crypto_ops_t *crypto = hal_crypto_get_ops();
-    if (!crypto || !crypto->aes_gcm_process) goto done;
-
+    const crypto_ops_t *crypto = NULL;
     uint8_t aad[EDGE_SECRET_APP_ID_SIZE + EDGE_SECRET_NAME_SIZE];
     size_t aad_len = 0;
+    crypto_key_t key = {.raw_data = key_data, .len = SECRET_KEY_LEN};
+    sqlite3_stmt *stmt = NULL;
+    int rc = 0;
+    int found = -1;
+    if (_device_key(ctx, key_data) != 0) goto done;
+    crypto = hal_crypto_get_ops();
+    if (!crypto || !crypto->aes_gcm_process) goto done;
+
     if (_aad(app_id, name, aad, &aad_len) != 0) goto done;
 
-    crypto_key_t key = {.raw_data = key_data, .len = SECRET_KEY_LEN};
-    sqlite3_stmt *stmt;
     if (sqlite3_prepare_v2(db,
                            "SELECT ciphertext, nonce FROM app_secret WHERE app_id = ? AND name = "
                            "? LIMIT 1;",
@@ -161,7 +163,7 @@ static int _get(void *ctx, const char *app_id, const char *name, void *out, size
     sqlite3_bind_text(stmt, 1, app_id, -1, SQLITE_STATIC);
     sqlite3_bind_text(stmt, 2, name, -1, SQLITE_STATIC);
 
-    int rc = sqlite3_step(stmt);
+    rc = sqlite3_step(stmt);
     found = 0;
     if (rc == SQLITE_ROW) {
         const void *ciphertext = sqlite3_column_blob(stmt, 0);
@@ -188,30 +190,32 @@ static int _put(void *ctx, const char *app_id, const char *name, const void *val
     if (!db || !app_id || !name || !value || len == 0) return -1;
 
     uint8_t key_data[SECRET_KEY_LEN] = {0};
+    const crypto_ops_t *crypto = NULL;
+    uint8_t aad[EDGE_SECRET_APP_ID_SIZE + EDGE_SECRET_NAME_SIZE];
+    size_t aad_len = 0;
+    uint8_t nonce[SECRET_NONCE_LEN];
+    uint8_t tag[SECRET_TAG_LEN];
+    crypto_key_t key = {.raw_data = key_data, .len = SECRET_KEY_LEN};
+    sqlite3_stmt *stmt = NULL;
+    int rc = 0;
     uint8_t *sealed = NULL;
     size_t sealed_len = 0;
     int result = -1;
     if (_device_key(ctx, key_data) != 0) goto done;
-    const crypto_ops_t *crypto = hal_crypto_get_ops();
+    crypto = hal_crypto_get_ops();
     if (!crypto || !crypto->aes_gcm_process) goto done;
 
-    uint8_t aad[EDGE_SECRET_APP_ID_SIZE + EDGE_SECRET_NAME_SIZE];
-    size_t aad_len = 0;
     if (_aad(app_id, name, aad, &aad_len) != 0) goto done;
 
-    uint8_t nonce[SECRET_NONCE_LEN];
     if (_random_nonce(nonce) != 0) goto done;
 
     sealed_len = len + SECRET_TAG_LEN;
     sealed = malloc(sealed_len);
     if (!sealed) goto done;
-    uint8_t tag[SECRET_TAG_LEN];
-    crypto_key_t key = {.raw_data = key_data, .len = SECRET_KEY_LEN};
     if (_seal(crypto, &key, aad, aad_len, value, len, nonce, sealed, tag) != 0) goto done;
     memcpy(sealed + len, tag, SECRET_TAG_LEN);
     secure_zero(tag, sizeof(tag));
 
-    sqlite3_stmt *stmt;
     if (sqlite3_prepare_v2(db,
                            "INSERT OR REPLACE INTO app_secret (app_id, name, ciphertext, nonce) "
                            "VALUES (?, ?, ?, ?);",
@@ -223,7 +227,7 @@ static int _put(void *ctx, const char *app_id, const char *name, const void *val
     sqlite3_bind_blob(stmt, 3, sealed, (int)sealed_len, SQLITE_STATIC);
     sqlite3_bind_blob(stmt, 4, nonce, SECRET_NONCE_LEN, SQLITE_STATIC);
 
-    int rc = sqlite3_step(stmt);
+    rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     result = rc == SQLITE_DONE ? 0 : -1;
 done:
