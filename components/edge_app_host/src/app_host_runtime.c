@@ -582,6 +582,22 @@ int app_host_runtime_notify_settings_changed(app_host_runtime_t *rt, const char 
     return app_host_server_post_settings_changed(app->server, key);
 }
 
+int app_host_runtime_send_command_write(app_host_runtime_t *rt, const char *app_id,
+                                        const char *req_id, uint32_t handle, double value,
+                                        uint64_t deadline_ms, app_host_command_done_cb_t cb,
+                                        void *ctx) {
+    if (!rt || !app_id || !req_id || !req_id[0]) return -1;
+    app_runtime_t *app = find_app(rt, app_id);
+    if (!app || !app->server) return -1;
+    app_host_sample_t sample;
+    memset(&sample, 0, sizeof(sample));
+    sample.kind = APP_HOST_VALUE_FLOAT;
+    sample.number = value;
+    sample.quality = APP_HOST_QUALITY_GOOD;
+    return app_host_server_send_command_write(app->server, req_id, handle, &sample, deadline_ms,
+                                              cb, ctx);
+}
+
 static void on_timer_close(uv_handle_t *handle) {
     free(handle->data);
 }

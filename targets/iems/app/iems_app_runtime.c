@@ -40,6 +40,10 @@ void iems_app_runtime_unregister_contributes(iems_app_runtime_t *rt, const char 
     if (rt) app_host_runtime_unregister_contributes(rt->inner, app_id);
 }
 
+int iems_app_runtime_restore_contributes(iems_app_runtime_t *rt, const char *app_id) {
+    return rt ? app_host_runtime_restore_contributes(rt->inner, app_id) : -1;
+}
+
 static const char *config_or(const char *name, const char *fallback) {
     const char *value = iems_config_get(name);
     return (value && value[0]) ? value : fallback;

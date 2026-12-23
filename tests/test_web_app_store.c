@@ -63,6 +63,9 @@ static void test_app_store_page_contract(void **state) {
     assert_non_null(strstr(content, "upgrade"));
     assert_non_null(strstr(content, "rollback"));
     assert_non_null(strstr(content, "'purge'"));
+    assert_non_null(strstr(content, "/api/v1/apps/catalog/verify"));
+    assert_non_null(strstr(content, "openUploadPicker"));
+    assert_null(strstr(content, "typeof parsed.signature"));
 }
 
 static void test_app_catalog_contract(void **state) {

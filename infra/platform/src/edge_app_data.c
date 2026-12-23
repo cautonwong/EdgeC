@@ -118,11 +118,38 @@ int edge_app_data_purge(const char *data_root, const char *app_id) {
     return rc;
 }
 
+static int mkdir_p_safe(const char *root) {
+    int fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    const char *p = root + 1;
+    for (;;) {
+        const char *slash = strchr(p, '/');
+        size_t len = slash ? (size_t)(slash - p) : strlen(p);
+        if (len == 0 || len >= 256) {
+            close(fd);
+            return -1;
+        }
+        char component[256];
+        memcpy(component, p, len);
+        component[len] = '\0';
+        if (mkdirat(fd, component, 0755) != 0 && errno != EEXIST) {
+            close(fd);
+            return -1;
+        }
+        int next = openat(fd, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(fd);
+        if (next < 0) return -1;
+        fd = next;
+        if (!slash) break;
+        p = slash + 1;
+    }
+    return fd;
+}
+
 int edge_app_data_prepare(const char *data_root, const char *app_id, uint32_t uid,
                           uint32_t gid) {
     if (!valid_data_root(data_root) || !valid_app_id(app_id)) return -1;
-    if (mkdir(data_root, 0755) != 0 && errno != EEXIST) return -1;
-    int root_fd = open(data_root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int root_fd = mkdir_p_safe(data_root);
     if (root_fd < 0) return -1;
     if (mkdirat(root_fd, app_id, 0700) != 0 && errno != EEXIST) {
         close(root_fd);
@@ -131,14 +158,58 @@ int edge_app_data_prepare(const char *data_root, const char *app_id, uint32_t ui
     int app_fd = openat(root_fd, app_id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     close(root_fd);
     if (app_fd < 0) return -1;
+    int chown_err = 0;
+    int chmod_err = 0;
+    if (fchown(app_fd, (uid_t)uid, (gid_t)gid) != 0) chown_err = errno;
+    if (fchmod(app_fd, 0700) != 0) chmod_err = errno;
     int rc = 0;
-    if (fchown(app_fd, (uid_t)uid, (gid_t)gid) != 0 || fchmod(app_fd, 0700) != 0) rc = -1;
+    if (chown_err != 0 || chmod_err != 0) {
+        struct stat st;
+        int owned_ok = 0;
+        if (fstat(app_fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+            mode_t mode = st.st_mode & 0777;
+            int same_req = st.st_uid == (uid_t)uid && st.st_gid == (gid_t)gid;
+            int same_caller = st.st_uid == geteuid();
+            owned_ok = mode == 0700 && (same_req || same_caller);
+        }
+        /* A non-root product cannot chown to the sandbox UID; the directory is
+         * already safely created/owned for the service and edgeos-launcher
+         * performs the privileged chown before spawning the app. */
+        int tolerated = geteuid() != 0 && owned_ok &&
+                        (chown_err == 0 || chown_err == EPERM) &&
+                        (chmod_err == 0 || chmod_err == EPERM);
+        rc = tolerated ? 0 : -1;
+    }
     close(app_fd);
     return rc;
 }
 
+static uint64_t stat_entry_bytes(const struct stat *st) {
+    uint64_t blocks = 0;
+    if (st->st_blocks > 0) {
+        if ((uint64_t)st->st_blocks > UINT64_MAX / 512ULL) {
+            blocks = UINT64_MAX;
+        } else {
+            blocks = (uint64_t)st->st_blocks * 512ULL;
+        }
+    }
+    uint64_t size = st->st_size > 0 ? (uint64_t)st->st_size : 0;
+    return blocks > size ? blocks : size;
+}
+
+static int add_bytes(uint64_t *total, uint64_t add) {
+    if (*total > UINT64_MAX - add) return -1;
+    *total += add;
+    return 0;
+}
+
 static int usage_fd(int dir_fd, unsigned depth, uint64_t *total) {
     if (depth > APP_DATA_MAX_DEPTH) {
+        close(dir_fd);
+        return -1;
+    }
+    struct stat root_st;
+    if (fstat(dir_fd, &root_st) != 0 || !S_ISDIR(root_st.st_mode)) {
         close(dir_fd);
         return -1;
     }
@@ -148,8 +219,9 @@ static int usage_fd(int dir_fd, unsigned depth, uint64_t *total) {
         return -1;
     }
     int dfd = dirfd(dir);
-    int rc = 0;
+    int rc = add_bytes(total, stat_entry_bytes(&root_st));
     for (;;) {
+        if (rc != 0) break;
         errno = 0;
         struct dirent *ent = readdir(dir);
         if (!ent) {
@@ -159,6 +231,10 @@ static int usage_fd(int dir_fd, unsigned depth, uint64_t *total) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         struct stat st;
         if (fstatat(dfd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+            rc = -1;
+            break;
+        }
+        if (S_ISLNK(st.st_mode)) {
             rc = -1;
             break;
         }
@@ -173,12 +249,11 @@ static int usage_fd(int dir_fd, unsigned depth, uint64_t *total) {
                 rc = -1;
                 break;
             }
-        } else if (S_ISREG(st.st_mode)) {
-            if (*total > UINT64_MAX - (uint64_t)st.st_size) {
+        } else {
+            if (add_bytes(total, stat_entry_bytes(&st)) != 0) {
                 rc = -1;
                 break;
             }
-            *total += (uint64_t)st.st_size;
         }
     }
     closedir(dir);

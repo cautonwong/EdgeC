@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import UiButton from '../../ui/components/Button.vue';
 import { useAuthz } from '../../app/composables/useAuthz';
 import { useDialogA11y } from '../../app/composables/useDialogA11y';
-import { request } from '../../sdk/http';
+import { ApiRequestError, request } from '../../sdk/http';
 import { APPS, CATEGORY_LABELS, type AppCategory, type StoreApp } from './catalog';
 
 type ServerState = 'uninstalled' | 'installed' | 'running' | 'stopped' | 'faulted';
@@ -114,7 +114,7 @@ function mapServerState(state?: number): ServerState {
     case 4:
       return 'faulted';
     default:
-      return 'installed';
+      return 'faulted';
   }
 }
 
@@ -163,12 +163,12 @@ function liveAppFromServer(row: ServerApp): AppCard {
     deployments: 0,
     glyph,
     protocols: caps.length ? caps : [profile || 'App ABI'],
-    grants: caps,
+    grants: [],
     triggerTag: typeof row.trigger_tag === 'number' ? String(row.trigger_tag) : '—',
     heapKb: 0,
     timeoutMs: 0,
     faultPolicy: row.fault_policy === 'isolate_and_alarm' ? 'isolate' : 'auto-restart',
-    highlights: caps.length ? caps : ['扩展应用'],
+    highlights: [],
     changelog: [],
     source: 'live',
     serverState: mapServerState(row.state),
@@ -411,14 +411,19 @@ async function uninstall(app: AppCard, disposition: 'keep' | 'purge'): Promise<v
   }
 }
 
+function openUploadPicker(): void {
+  if (!canInstall.value || uploadingId.value) return;
+  uploadMode.value = 'install';
+  uploadTargetId.value = null;
+  fileInput.value?.click();
+}
+
 function install(app: AppCard): void {
   if (!canInstall.value || uploadingId.value) return;
   if (app.source !== 'live' || app.serverState === 'uninstalled') {
     notify('danger', `${app.name} 需要从本地上传签名 .eapp 包`);
   }
-  uploadMode.value = 'install';
-  uploadTargetId.value = null;
-  fileInput.value?.click();
+  openUploadPicker();
 }
 
 function pickPackageForUpgrade(app: AppCard): void {
@@ -486,17 +491,25 @@ async function onCatalogSelected(event: Event): Promise<void> {
     return;
   }
   try {
-    const parsed = JSON.parse(await file.text()) as {
+    const envelope = JSON.parse(await file.text()) as {
+      payload?: unknown;
       signature?: unknown;
-      apps?: CatalogEntry[];
     };
-    if (!parsed || typeof parsed.signature !== 'string' || !parsed.signature ||
-        !Array.isArray(parsed.apps)) {
-      notify('danger', 'catalog.json 缺少签名或 apps 列表');
+    if (!envelope || typeof envelope.payload !== 'string' ||
+        typeof envelope.signature !== 'string' || !envelope.signature) {
+      notify('danger', 'catalog.json 缺少签名信封（payload/signature）');
+      return;
+    }
+    const verified = await request<{ verified?: boolean; apps?: CatalogEntry[] }>(
+      '/api/v1/apps/catalog/verify',
+      { method: 'POST', body: envelope },
+    );
+    if (!verified || verified.verified !== true || !Array.isArray(verified.apps)) {
+      notify('danger', 'catalog.json 验签未通过');
       return;
     }
     const cards: AppCard[] = [];
-    for (const entry of parsed.apps) {
+    for (const entry of verified.apps) {
       if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string' ||
           !APP_ID_PATTERN.test(entry.id)) {
         continue;
@@ -528,8 +541,14 @@ async function onCatalogSelected(event: Event): Promise<void> {
     }
     importedCatalog.value = cards;
     notify('success', `已导入 ${cards.length} 个目录应用`);
-  } catch {
-    notify('danger', 'catalog.json 解析失败');
+  } catch (error) {
+    if (error instanceof ApiRequestError) {
+      if (error.status === 503) notify('danger', 'catalog 验签公钥未配置，已拒绝导入');
+      else if (error.status === 403) notify('danger', 'catalog 签名无效或缺失，已拒绝导入');
+      else notify('danger', `catalog.json 验签失败：${error.message}`);
+    } else {
+      notify('danger', 'catalog.json 解析失败');
+    }
   }
 }
 
@@ -607,7 +626,7 @@ function resetFilters(): void {
           :disabled="!canInstall || !!uploadingId"
           :title="!canInstall ? '需要 core.app:execute 权限' : undefined"
           data-testid="app-upload-button"
-          @click="install(featured)"
+          @click="openUploadPicker"
         >
           上传 .eapp
         </UiButton>

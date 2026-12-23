@@ -4,32 +4,59 @@
  */
 #include "iems_apps_json.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cjson/cJSON.h>
 
 #include "edge_app_data.h"
+
+static int valid_manifest_app_id(const char *id) {
+    if (!id || !id[0] || strlen(id) >= 64 || strcmp(id, ".") == 0 || strchr(id, '/') ||
+        strstr(id, "..")) {
+        return 0;
+    }
+    return 1;
+}
 
 static void read_manifest_metadata(const char *apps_root, const char *app_id, int *abi,
                                    cJSON **capabilities, double *storage_kb) {
     *abi = 1;
     *capabilities = NULL;
     *storage_kb = 0.0;
-    if (!apps_root || !apps_root[0] || !app_id || !app_id[0]) return;
+    if (!apps_root || !apps_root[0] || !valid_manifest_app_id(app_id)) return;
     char path[512];
     int n = snprintf(path, sizeof(path), "%s/%s/manifest.json", apps_root, app_id);
     if (n <= 0 || (size_t)n >= sizeof(path)) return;
-    FILE *file = fopen(path, "rb");
-    if (!file) return;
-    char *buffer = malloc(65536);
-    if (!buffer) {
-        fclose(file);
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_size > 65535) {
+        close(fd);
         return;
     }
-    size_t got = fread(buffer, 1, 65535, file);
-    fclose(file);
+    char *buffer = malloc(65536);
+    if (!buffer) {
+        close(fd);
+        return;
+    }
+    size_t got = 0;
+    while (got < (size_t)st.st_size) {
+        ssize_t r = read(fd, buffer + got, (size_t)st.st_size - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    close(fd);
     if (got == 0) {
         free(buffer);
         return;

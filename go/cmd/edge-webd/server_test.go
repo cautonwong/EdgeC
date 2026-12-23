@@ -3,6 +3,9 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -508,8 +511,8 @@ func TestSessionPermissions(t *testing.T) {
 		pass string
 		want []string
 	}{
-		{"operator", "Operator-Pass-2026", []string{"core.alarm:write"}},
-		{"admin", "Admin-Pass-2026", []string{"core.alarm:write"}},
+		{"operator", "Operator-Pass-2026", []string{"core.alarm:write", "core.app:execute"}},
+		{"admin", "Admin-Pass-2026", []string{"core.alarm:write", "core.app:execute"}},
 		{"viewer", "Viewer-Pass-2026", []string{}},
 	}
 	for _, c := range cases {
@@ -549,6 +552,88 @@ func TestSessionPermissions(t *testing.T) {
 		if !sameStrings(me.Permissions, c.want) {
 			t.Fatalf("%s me permissions = %v, want %v", c.user, me.Permissions, c.want)
 		}
+	}
+}
+
+func TestCatalogVerifyEd25519(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "app.pub")
+	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(pub)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	product := &fakeProduct{}
+	sock := newFakeUDS(t, product)
+	wd, err := newWebd(config{uds: sock, listen: "127.0.0.1:0", insecureLoopback: true,
+		appPubkeyPath: keyPath}, testAuthStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(wd)
+	t.Cleanup(server.Close)
+
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+	payload := `{"apps":[{"id":"demo-app","name":"Demo","version":"1.0.0"}]}`
+	sig := ed25519.Sign(priv, []byte(payload))
+	envelope := fmt.Sprintf(`{"payload":%q,"signature":%q}`, payload, hex.EncodeToString(sig))
+	resp, env := mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie, envelope)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(env.Data), `"verified":true`) ||
+		!strings.Contains(string(env.Data), `"demo-app"`) {
+		t.Fatalf("valid catalog = %d %s", resp.StatusCode, env.Data)
+	}
+	product.mu.Lock()
+	proxied := product.lastPath
+	product.mu.Unlock()
+	if proxied != "" {
+		t.Fatalf("catalog verify reached product socket path %q", proxied)
+	}
+
+	// Fake signature and tampered payload are both rejected.
+	fake := fmt.Sprintf(`{"payload":%q,"signature":"fake"}`, payload)
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie, fake)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "CATALOG_SIGNATURE_INVALID" {
+		t.Fatalf("fake signature = %d/%s", resp.StatusCode, env.Code)
+	}
+	tampered := `{"apps":[{"id":"evil-app","name":"Evil","version":"1.0.0"}]}`
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie,
+		fmt.Sprintf(`{"payload":%q,"signature":%q}`, tampered, hex.EncodeToString(sig)))
+	if resp.StatusCode != http.StatusForbidden || env.Code != "CATALOG_SIGNATURE_INVALID" {
+		t.Fatalf("tampered payload = %d/%s", resp.StatusCode, env.Code)
+	}
+	badPayload := `{"apps":[{"id":"../bad"}]}`
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie,
+		fmt.Sprintf(`{"payload":%q,"signature":%q}`, badPayload,
+			hex.EncodeToString(ed25519.Sign(priv, []byte(badPayload)))))
+	if resp.StatusCode != http.StatusBadRequest || env.Code != "CATALOG_INVALID" {
+		t.Fatalf("bad payload = %d/%s", resp.StatusCode, env.Code)
+	}
+
+	// Viewer cannot call verify; missing trusted key fails closed.
+	viewer := login(t, server.URL, "viewer", "Viewer-Pass-2026")
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", viewer.csrf,
+		server.URL, viewer.cookie, envelope)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "PERMISSION_DENIED" {
+		t.Fatalf("viewer catalog verify = %d/%s", resp.StatusCode, env.Code)
+	}
+	t.Setenv("EDGEC_APP_PUBKEY_PATH", "")
+	noKey, err := newWebd(config{uds: sock, listen: "127.0.0.1:0", insecureLoopback: true},
+		testAuthStore(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noKeyServer := httptest.NewServer(noKey)
+	t.Cleanup(noKeyServer.Close)
+	noKeyOp := login(t, noKeyServer.URL, "operator", "Operator-Pass-2026")
+	resp, env = mutationWithBody(t, noKeyServer.URL, "/api/v1/apps/catalog/verify", noKeyOp.csrf,
+		noKeyServer.URL, noKeyOp.cookie, envelope)
+	if resp.StatusCode != http.StatusServiceUnavailable || env.Code != "CATALOG_PUBKEY_UNAVAILABLE" {
+		t.Fatalf("missing pubkey = %d/%s", resp.StatusCode, env.Code)
 	}
 }
 

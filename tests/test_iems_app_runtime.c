@@ -36,6 +36,8 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "iems_app_manager_adapter.h"
 #include "iems_app_internal.h"
 #include "iems_app_runtime.h"
+#include "iems_app_profile.h"
+#include "edgeos/app_manifest.h"
 #include "edgeos/edge_mcp_bus.h"
 #include "iems_driver_adapter.h"
 #include "latest_value_fixture.h"
@@ -818,6 +820,19 @@ static void test_product_mcp_hub_and_contributes(void **state) {
     _mcp_remove_tree(root);
 }
 
+static void test_profile_native_maps_to_native_launcher(void **state) {
+    (void)state;
+    app_manifest_t m;
+    memset(&m, 0, sizeof(m));
+    snprintf(m.execution_profile, sizeof(m.execution_profile), "native");
+    assert_int_equal(iems_app_profile_of(&m), APP_EXECUTION_PROFILE_SIDECAR);
+    snprintf(m.execution_profile, sizeof(m.execution_profile), "sidecar");
+    assert_int_equal(iems_app_profile_of(&m), APP_EXECUTION_PROFILE_SIDECAR);
+    snprintf(m.execution_profile, sizeof(m.execution_profile), "wasm");
+    assert_int_equal(iems_app_profile_of(&m), APP_EXECUTION_PROFILE_WASM);
+    assert_int_equal(iems_app_profile_of(NULL), APP_EXECUTION_PROFILE_WASM);
+}
+
 int main(void) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     /* 应用崩溃后 IPC 对端已关闭，写入不能把测试进程打死。 */
@@ -829,6 +844,7 @@ int main(void) {
         cmocka_unit_test(test_destroy_sigkills_term_ignorer),
         cmocka_unit_test(test_destroy_source_has_no_sleep),
         cmocka_unit_test(test_product_mcp_hub_and_contributes),
+        cmocka_unit_test(test_profile_native_maps_to_native_launcher),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

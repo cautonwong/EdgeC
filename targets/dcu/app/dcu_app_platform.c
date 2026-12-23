@@ -6,10 +6,12 @@
 #include "dcu_app_platform.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -30,11 +32,14 @@
 #include "edge_launcher_env.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edge_app_data.h"
+#include "edge_app_package_store.h"
+#include "edge_app_task_sqlite.h"
 #include "edge_authz_sqlite.h"
 #include "edgeos/edge_eapp.h"
 #include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_app_export.h"
 #include "edgeos/app_settings.h"
+#include "edgeos/app_task.h"
 #include "edge_log.h"
 #include "edge_registry_snapshot.h"
 #include "edge_secret_sqlite.h"
@@ -248,10 +253,53 @@ static int init_mcp_hub(dcu_app_platform_t *platform, uv_loop_t *loop) {
     return platform->mcp_hub ? 0 : -1;
 }
 
+app_execution_profile_t dcu_app_platform_execution_profile(const app_manifest_t *m) {
+    if (m && (strcmp(m->execution_profile, "sidecar") == 0 ||
+              strcmp(m->execution_profile, "native") == 0)) {
+        return APP_EXECUTION_PROFILE_SIDECAR;
+    }
+    return APP_EXECUTION_PROFILE_WASM;
+}
+
 static app_execution_profile_t execution_profile_of(const app_manifest_t *m) {
-    return (m && strcmp(m->execution_profile, "sidecar") == 0)
-               ? APP_EXECUTION_PROFILE_SIDECAR
-               : APP_EXECUTION_PROFILE_WASM;
+    return dcu_app_platform_execution_profile(m);
+}
+
+typedef enum {
+    DCU_TASK_RUN = 0,
+    DCU_TASK_REPLAY_OK,
+    DCU_TASK_REPLAY_FAIL,
+    DCU_TASK_ERROR,
+} dcu_task_begin_t;
+
+static int64_t dcu_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static dcu_task_begin_t dcu_task_begin(dcu_app_platform_t *platform, edge_app_task_kind_t kind,
+                                       const char *idempotency_key, edge_app_task_t *task) {
+    memset(task, 0, sizeof(*task));
+    if (!idempotency_key || !idempotency_key[0]) return DCU_TASK_RUN;
+    edge_app_task_store_t store = edge_app_task_sqlite(platform->db);
+    int replayed = 0;
+    if (edge_app_task_submit(&store, kind, idempotency_key, dcu_now_ms(), task, &replayed) !=
+        EDGE_APP_TASK_OK) {
+        return DCU_TASK_ERROR;
+    }
+    if (!replayed) return DCU_TASK_RUN;
+    if (task->state == EDGE_APP_TASK_FAILED) return DCU_TASK_REPLAY_FAIL;
+    return DCU_TASK_REPLAY_OK;
+}
+
+static void dcu_task_finish(dcu_app_platform_t *platform, const char *task_id,
+                            edge_app_task_state_t state, const char *reason) {
+    if (!task_id || !task_id[0]) return;
+    edge_app_task_store_t store = edge_app_task_sqlite(platform->db);
+    char result[256];
+    snprintf(result, sizeof(result), "{\"reason\":\"%s\"}", reason ? reason : "");
+    (void)edge_app_task_finish(&store, task_id, state, result, dcu_now_ms());
 }
 
 static int start_app(dcu_app_platform_t *platform, const char *app_id) {
@@ -288,8 +336,8 @@ static int stop_app(dcu_app_platform_t *platform, const char *app_id) {
 /* D-60 transactional install: registry row + point slots + settings schema +
  * limits commit as one BEGIN IMMEDIATE ... COMMIT. */
 static int install_locked(dcu_app_platform_t *platform, const char *manifest_json,
-                          const void *wasm, size_t wasm_len, const char *idempotency_key) {
-    (void)idempotency_key;
+                          const void *wasm, size_t wasm_len, const char *idempotency_key,
+                          const void *package_data, size_t package_len) {
     app_spec_t spec;
     char reason[APP_SPEC_REASON_SIZE];
     if (edge_app_manifest_parse(manifest_json, &spec, reason, sizeof(reason)) != 0) {
@@ -310,6 +358,31 @@ static int install_locked(dcu_app_platform_t *platform, const char *manifest_jso
         LOG_WARN(LOG_CAT_CORE, "AppPlatform: install denied: %s", reason);
         free(settings_json);
         return -1;
+    }
+
+    edge_app_task_t task;
+    dcu_task_begin_t begin =
+        dcu_task_begin(platform, EDGE_APP_TASK_INSTALL, idempotency_key, &task);
+    if (begin == DCU_TASK_ERROR || begin == DCU_TASK_REPLAY_FAIL) {
+        free(settings_json);
+        return -1;
+    }
+    if (begin == DCU_TASK_REPLAY_OK) {
+        free(settings_json);
+        return 0;
+    }
+
+    int package_staged = 0;
+    if (package_data && package_len > 0) {
+        if (edge_app_package_store_stage(platform->apps_dir, manifest.id, package_data,
+                                         package_len, 1) != 0) {
+            LOG_WARN(LOG_CAT_CORE, "AppPlatform: cannot persist signed package for %s",
+                     manifest.id);
+            dcu_task_finish(platform, task.id, EDGE_APP_TASK_FAILED, "package persist failed");
+            free(settings_json);
+            return -1;
+        }
+        package_staged = 1;
     }
 
     int rc = app_tx_begin(platform->db);
@@ -336,17 +409,27 @@ static int install_locked(dcu_app_platform_t *platform, const char *manifest_jso
     free(settings_json);
     if (rc != 0) {
         app_tx_rollback(platform->db);
+        if (package_staged) (void)edge_app_package_store_abort(platform->apps_dir, manifest.id);
         LOG_WARN(LOG_CAT_CORE, "AppPlatform: install rolled back for %s: %s", manifest.id,
                  tx_reason[0] ? tx_reason : "transaction failed");
+        dcu_task_finish(platform, task.id, EDGE_APP_TASK_FAILED,
+                        tx_reason[0] ? tx_reason : "transaction failed");
         return -1;
     }
+    if (package_staged) (void)edge_app_package_store_commit(platform->apps_dir, manifest.id, 0);
     refresh_grants(platform);
     if (platform->runtime) {
         (void)app_host_runtime_register_contributes_json(platform->runtime, manifest.id,
                                                          manifest_json);
     }
     publish_snapshot(platform);
-    return start_app(platform, manifest.id);
+    int start_rc = start_app(platform, manifest.id);
+    if (start_rc != 0) {
+        dcu_task_finish(platform, task.id, EDGE_APP_TASK_FAILED, "start failed");
+        return start_rc;
+    }
+    dcu_task_finish(platform, task.id, EDGE_APP_TASK_SUCCEEDED, NULL);
+    return 0;
 }
 
 static int approve_grant(dcu_app_platform_t *platform, const char *app_id, const char *capability,
@@ -436,24 +519,47 @@ static int uninstall_app(dcu_app_platform_t *platform, const char *app_id,
 
 /* ---- REST control port callbacks ---------------------------------------- */
 
+static int valid_manifest_app_id(const char *id) {
+    if (!id || !id[0] || strlen(id) >= 64 || strcmp(id, ".") == 0 || strchr(id, '/') ||
+        strstr(id, "..")) {
+        return 0;
+    }
+    return 1;
+}
+
 static void port_manifest_metadata(const char *apps_root, const char *app_id, int *abi,
                                    cJSON **capabilities, double *storage_kb) {
     *abi = 1;
     *capabilities = NULL;
     *storage_kb = 0.0;
-    if (!apps_root || !apps_root[0] || !app_id || !app_id[0]) return;
+    if (!apps_root || !apps_root[0] || !valid_manifest_app_id(app_id)) return;
     char path[512];
     int n = snprintf(path, sizeof(path), "%s/%s/manifest.json", apps_root, app_id);
     if (n <= 0 || (size_t)n >= sizeof(path)) return;
-    FILE *file = fopen(path, "rb");
-    if (!file) return;
-    char *buffer = malloc(65536);
-    if (!buffer) {
-        fclose(file);
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_size > 65535) {
+        close(fd);
         return;
     }
-    size_t got = fread(buffer, 1, 65535, file);
-    fclose(file);
+    char *buffer = malloc(65536);
+    if (!buffer) {
+        close(fd);
+        return;
+    }
+    size_t got = 0;
+    while (got < (size_t)st.st_size) {
+        ssize_t r = read(fd, buffer + got, (size_t)st.st_size - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    close(fd);
     if (got == 0) {
         free(buffer);
         return;
@@ -541,7 +647,7 @@ static int port_install_package(void *ctx, const uint8_t *data, size_t len,
         return -1;
     }
     int rc = install_locked(platform, package.manifest_json, package.wasm, package.wasm_len,
-                            idempotency_key);
+                            idempotency_key, data, len);
     edge_eapp_package_free(&package);
     return rc;
 }
@@ -554,7 +660,7 @@ static int port_install_app(void *ctx, const char *manifest_json, const char *na
     (void)entry_func;
     if (!manifest_json) return -1;
     return install_locked((dcu_app_platform_t *)ctx, manifest_json, wasm, wasm_len,
-                          idempotency_key);
+                          idempotency_key, NULL, 0);
 }
 
 static int port_start_app(void *ctx, const char *app_id) {
@@ -579,10 +685,9 @@ static int port_uninstall_app(void *ctx, const char *app_id, const char *disposi
     return uninstall_app(platform, app_id, disposition);
 }
 
-static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wasm,
-                            size_t wasm_len, const char *idempotency_key) {
-    (void)idempotency_key;
-    dcu_app_platform_t *platform = (dcu_app_platform_t *)ctx;
+static int upgrade_app_impl(dcu_app_platform_t *platform, const char *manifest_json,
+                            const void *wasm, size_t wasm_len, const char *idempotency_key,
+                            const void *package_data, size_t package_len) {
     app_spec_t spec;
     char reason[APP_SPEC_REASON_SIZE];
     if (edge_app_manifest_parse(manifest_json, &spec, reason, sizeof(reason)) != 0) return -1;
@@ -612,6 +717,25 @@ static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wa
     scopes_to_json(spec.capabilities.publish, spec.capabilities.publish_count,
                    capabilities[count].scope_json, sizeof(capabilities[count].scope_json));
     count++;
+    edge_app_task_t task;
+    dcu_task_begin_t begin =
+        dcu_task_begin(platform, EDGE_APP_TASK_UPGRADE, idempotency_key, &task);
+    if (begin == DCU_TASK_ERROR || begin == DCU_TASK_REPLAY_FAIL) {
+        free(settings_json);
+        return -1;
+    }
+    if (begin == DCU_TASK_REPLAY_OK) {
+        free(settings_json);
+        return 0;
+    }
+    if (edge_app_package_store_stage(platform->apps_dir, manifest.id, package_data, package_len,
+                                     1) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppPlatform: cannot persist signed package for %s", manifest.id);
+        dcu_task_finish(platform, task.id, EDGE_APP_TASK_FAILED, "package persist failed");
+        free(settings_json);
+        return -1;
+    }
+
     edge_authz_store_t store = edge_authz_sqlite_store(platform->db);
     int rc = app_tx_begin(platform->db);
     char tx_reason[160] = "";
@@ -632,8 +756,12 @@ static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wa
     free(settings_json);
     if (rc != 0) {
         app_tx_rollback(platform->db);
+        (void)edge_app_package_store_abort(platform->apps_dir, manifest.id);
+        dcu_task_finish(platform, task.id, EDGE_APP_TASK_FAILED,
+                        tx_reason[0] ? tx_reason : "upgrade transaction failed");
         return -1;
     }
+    (void)edge_app_package_store_commit(platform->apps_dir, manifest.id, 1);
     refresh_grants(platform);
     if (platform->runtime) {
         (void)app_host_runtime_register_contributes_json(platform->runtime, manifest.id,
@@ -646,7 +774,14 @@ static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wa
     } else {
         publish_snapshot(platform);
     }
+    dcu_task_finish(platform, task.id, EDGE_APP_TASK_SUCCEEDED, NULL);
     return 0;
+}
+
+static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wasm,
+                            size_t wasm_len, const char *idempotency_key) {
+    dcu_app_platform_t *platform = (dcu_app_platform_t *)ctx;
+    return upgrade_app_impl(platform, manifest_json, wasm, wasm_len, idempotency_key, NULL, 0);
 }
 
 static int port_upgrade_package(void *ctx, const char *app_id, const uint8_t *data, size_t len,
@@ -666,17 +801,60 @@ static int port_upgrade_package(void *ctx, const char *app_id, const uint8_t *da
         edge_eapp_package_free(&package);
         return -1;
     }
-    int rc = port_upgrade_app(ctx, package.manifest_json, package.wasm, package.wasm_len,
-                              idempotency_key);
+    int rc = upgrade_app_impl(platform, package.manifest_json, package.wasm, package.wasm_len,
+                              idempotency_key, data, len);
     edge_eapp_package_free(&package);
     return rc;
 }
 
+typedef struct {
+    dcu_app_platform_t *platform;
+    char app_id[64];
+} dcu_rollback_ctx_t;
+
+static void dcu_rollback_done(int rc, const char *app_id, const char *reason, void *ctx) {
+    dcu_rollback_ctx_t *job = (dcu_rollback_ctx_t *)ctx;
+    if (!job) return;
+    if (rc != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppPlatform: rollback failed for %s: %s", app_id, reason);
+        free(job);
+        return;
+    }
+    if (edge_app_package_store_restore(job->platform->apps_dir, job->app_id) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppPlatform: package restore failed for %s", job->app_id);
+    }
+    if (job->platform->runtime) {
+        app_host_runtime_stop_now(job->platform->runtime, job->app_id);
+        (void)app_host_runtime_restore_contributes(job->platform->runtime, job->app_id);
+        (void)refresh_grants(job->platform);
+    }
+    publish_snapshot(job->platform);
+    app_manifest_t manifest;
+    if (edge_app_mgr_get_app(job->platform->mgr, job->app_id, &manifest) == 0 &&
+        manifest.state == APP_STATE_RUNNING) {
+        if (start_app(job->platform, job->app_id) != 0) {
+            LOG_WARN(LOG_CAT_CORE, "AppPlatform: reload after rollback failed for %s", job->app_id);
+        }
+    }
+    LOG_INFO(LOG_CAT_CORE, "AppPlatform: rolled back %s", job->app_id);
+    free(job);
+}
+
 static int port_rollback_app(void *ctx, const char *app_id) {
     dcu_app_platform_t *platform = (dcu_app_platform_t *)ctx;
-    (void)platform;
-    (void)app_id;
-    return -1; /* rollback packaging is P1; not offered on DCU v1 */
+    if (!platform || !platform->mgr || !app_id || !app_id[0]) return -1;
+    app_manifest_t current;
+    if (edge_app_mgr_get_app(platform->mgr, app_id, &current) != 0 ||
+        current.state == APP_STATE_UNINSTALLED || !current.prev_version[0]) {
+        return -1;
+    }
+    dcu_rollback_ctx_t *job = calloc(1, sizeof(*job));
+    if (!job) return -1;
+    job->platform = platform;
+    snprintf(job->app_id, sizeof(job->app_id), "%s", app_id);
+    int rc = edge_app_mgr_rollback_async(platform->mgr, app_id, dcu_rollback_done, job);
+    if (rc != 0) free(job);
+    return rc;
 }
 
 static int port_approve_grant(void *ctx, const char *app_id, const char *capability,

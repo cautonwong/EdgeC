@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <sys/wait.h>
 #include "edge_app_data.h"
 
 static char g_tmp[128];
@@ -157,6 +158,14 @@ static void test_deep_nesting_capped(void **state) {
     assert_false(exists(ok_app));
 }
 
+static uint64_t entry_bytes(const char *path) {
+    struct stat st;
+    assert_int_equal(stat(path, &st), 0);
+    uint64_t blocks = st.st_blocks > 0 ? (uint64_t)st.st_blocks * 512ULL : 0;
+    uint64_t size = st.st_size > 0 ? (uint64_t)st.st_size : 0;
+    return blocks > size ? blocks : size;
+}
+
 static void test_prepare_and_usage(void **state) {
     (void)state;
     assert_int_equal(edge_app_data_prepare(NULL, "app", 12345, 12345), -1);
@@ -172,7 +181,7 @@ static void test_prepare_and_usage(void **state) {
     assert_int_equal(st.st_gid, 12345);
     uint64_t usage = 99;
     assert_int_equal(edge_app_data_usage(g_tmp, "app", &usage), 0);
-    assert_int_equal(usage, 0);
+    assert_int_equal(usage, entry_bytes(app));
     char file[600];
     assert_int_equal(path_join(file, sizeof(file), app, "a.db"), 0);
     assert_int_equal(write_byte(file), 0);
@@ -182,8 +191,9 @@ static void test_prepare_and_usage(void **state) {
     char leaf[600];
     assert_int_equal(path_join(leaf, sizeof(leaf), sub, "b.db"), 0);
     assert_int_equal(write_byte(leaf), 0);
+    uint64_t expected = entry_bytes(app) + entry_bytes(file) + entry_bytes(sub) + entry_bytes(leaf);
     assert_int_equal(edge_app_data_usage(g_tmp, "app", &usage), 0);
-    assert_int_equal(usage, 2);
+    assert_int_equal(usage, expected);
     assert_int_equal(edge_app_data_usage(g_tmp, "missing", &usage), 0);
     assert_int_equal(usage, 0);
     assert_int_equal(edge_app_data_usage(g_tmp, "app", NULL), -1);
@@ -192,12 +202,73 @@ static void test_prepare_and_usage(void **state) {
     assert_int_equal(usage, 0);
 }
 
+static void test_prepare_nested_missing_parents_and_symlink(void **state) {
+    (void)state;
+    char nested[512];
+    snprintf(nested, sizeof(nested), "%s/missing/a/b", g_tmp);
+    assert_int_equal(edge_app_data_prepare(nested, "app", 4321, 4321), 0);
+    char app[600];
+    assert_int_equal(path_join(app, sizeof(app), nested, "app"), 0);
+    struct stat st;
+    assert_int_equal(stat(app, &st), 0);
+    assert_true(S_ISDIR(st.st_mode));
+    assert_int_equal(st.st_mode & 0777, 0700);
+    assert_int_equal(st.st_uid, 4321);
+    assert_int_equal(st.st_gid, 4321);
+
+    char outside[512];
+    char link_root[512];
+    assert_int_equal(path_join(outside, sizeof(outside), g_tmp, "outside-root"), 0);
+    assert_int_equal(mkdir(outside, 0755), 0);
+    assert_int_equal(path_join(link_root, sizeof(link_root), g_tmp, "link-root"), 0);
+    assert_int_equal(symlink(outside, link_root), 0);
+    assert_int_equal(edge_app_data_prepare(link_root, "app", 4321, 4321), -1);
+    char escaped[600];
+    assert_int_equal(path_join(escaped, sizeof(escaped), outside, "app"), 0);
+    assert_false(exists(escaped));
+}
+
+static int nonroot_prepare_child(const char *root) {
+    if (setgid(65534) != 0 || setuid(65534) != 0) return 77;
+    return edge_app_data_prepare(root, "app", 12345, 12345) == 0 ? 0 : 1;
+}
+
+static void test_prepare_nonroot_tolerates_chown_eperm(void **state) {
+    (void)state;
+    if (geteuid() != 0) {
+        skip();
+        return;
+    }
+    assert_int_equal(chmod(g_tmp, 0755), 0);
+    char root[512];
+    assert_int_equal(path_join(root, sizeof(root), g_tmp, "nrt"), 0);
+    assert_int_equal(mkdir(root, 0700), 0);
+    assert_int_equal(chown(root, 65534, 65534), 0);
+    assert_int_equal(chmod(root, 0700), 0);
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) _exit(nonroot_prepare_child(root));
+    int status = 0;
+    assert_int_equal(waitpid(pid, &status, 0), pid);
+    assert_true(WIFEXITED(status));
+    assert_int_equal(WEXITSTATUS(status), 0);
+    char app[600];
+    assert_int_equal(path_join(app, sizeof(app), root, "app"), 0);
+    struct stat st;
+    assert_int_equal(stat(app, &st), 0);
+    assert_true(S_ISDIR(st.st_mode));
+    assert_int_equal(st.st_mode & 0777, 0700);
+    assert_int_equal(st.st_uid, 65534);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_negative_roots_rejected),
         cmocka_unit_test(test_symlinks_fail_closed_or_unlinked),
         cmocka_unit_test(test_deep_nesting_capped),
         cmocka_unit_test(test_prepare_and_usage),
+        cmocka_unit_test(test_prepare_nested_missing_parents_and_symlink),
+        cmocka_unit_test(test_prepare_nonroot_tolerates_chown_eperm),
     };
     return cmocka_run_group_tests(tests, setup, teardown);
 }

@@ -216,6 +216,8 @@ if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
     add_edge_test(test_extension_app_e2e test_extension_app_e2e.c)
     target_link_libraries(test_extension_app_e2e PRIVATE edge_app_host_runtime
                           edge_sqlite_adapters SQLite::SQLite3 cjson OpenSSL::Crypto)
+    target_include_directories(test_extension_app_e2e PRIVATE
+        ${CMAKE_SOURCE_DIR}/targets/iems/app)
     target_compile_definitions(test_extension_app_e2e PRIVATE
         EDGEC_REF_DRIVER_MANIFEST_PATH="${CMAKE_SOURCE_DIR}/examples/extension_apps/driver/app.yaml"
         EDGEC_REF_CONNECTOR_MANIFEST_PATH="${CMAKE_SOURCE_DIR}/examples/extension_apps/connector/app.yaml")

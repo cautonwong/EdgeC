@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -124,6 +125,61 @@ static int probe_secrets(edge_app_sdk_t *sdk, sqlite3 *db) {
     return 0;
 }
 
+static void probe_egress(sqlite3 *db) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    int err = fd < 0 ? errno : 0;
+    if (fd >= 0) close(fd);
+    (void)set_check_int(db, "egress_socket_errno", err);
+    const char *env = getenv("EDGEC_EGRESS_PROXY_FD");
+    char *end = NULL;
+    long proxy_fd = env ? strtol(env, &end, 10) : -1;
+    if (!env || !env[0] || !end || *end != '\0' || proxy_fd < 0) {
+        (void)set_check(db, "egress_proxy", "missing");
+        return;
+    }
+    const char request[] = "CONNECT evil.example.com 80\n";
+    ssize_t n;
+    do {
+        n = send((int)proxy_fd, request, sizeof(request) - 1, 0);
+    } while (n < 0 && errno == EINTR);
+    if (n != (ssize_t)(sizeof(request) - 1)) {
+        (void)set_check(db, "egress_proxy", "send_failed");
+        return;
+    }
+    char reply[64];
+    do {
+        n = read((int)proxy_fd, reply, sizeof(reply) - 1);
+    } while (n < 0 && errno == EINTR);
+    if (n <= 0) {
+        (void)set_check(db, "egress_proxy", "read_failed");
+        return;
+    }
+    reply[n] = '\0';
+    (void)set_check(db, "egress_proxy",
+                    strcmp(reply, "ERR denied\n") == 0 ? "denied" : "unexpected");
+}
+
+static void probe_command_submit(edge_app_sdk_t *sdk, sqlite3 *db) {
+    char result[512];
+    const char *err = edge_app_sdk_call(
+        sdk, "command_submit",
+        "{\"handle\":7,\"value\":{\"float\":12.5},\"req_id\":\"connector-req-1\"}", result,
+        sizeof(result));
+    if (err) {
+        (void)set_check(db, "command_submit_result", err);
+        return;
+    }
+    cJSON *root = cJSON_Parse(result);
+    cJSON *req = root ? cJSON_GetObjectItemCaseSensitive(root, "req_id") : NULL;
+    if (cJSON_IsString(req) && req->valuestring[0]) {
+        (void)set_check(db, "command_submit_result", "ok");
+        (void)set_check(db, "command_submit_req_id", req->valuestring);
+    } else {
+        (void)set_check(db, "command_submit_result", "invalid_result");
+    }
+    cJSON_Delete(root);
+}
+
 typedef struct {
     sqlite3 *db;
 } connector_state_t;
@@ -232,6 +288,8 @@ static int connector_ready(void *ctx, edge_app_sdk_t *sdk) {
     (void)probe_isolation(db, home);
     (void)probe_secrets(sdk, db);
     (void)probe_stream(sdk, db, home);
+    (void)probe_egress(db);
+    (void)probe_command_submit(sdk, db);
     sqlite3_stmt *count_stmt = NULL;
     int runs = 0;
     if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM runs", -1, &count_stmt, NULL) == SQLITE_OK) {

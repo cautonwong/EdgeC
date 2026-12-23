@@ -237,7 +237,8 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 	if s.Role != "operator" {
 		return false
 	}
-	if path == "/api/v1/control" || path == "/api/v1/apps" {
+	if path == "/api/v1/control" || path == "/api/v1/apps" ||
+		path == "/api/v1/apps/catalog/verify" {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/alarms/") {
@@ -409,7 +410,7 @@ func authMe(user userRecord, s *session) map[string]interface{} {
 	}
 	permissions := []string{}
 	if user.Role == "admin" || user.Role == "operator" {
-		permissions = []string{"core.alarm:write"}
+		permissions = []string{"core.alarm:write", "core.app:execute"}
 	}
 	return map[string]interface{}{
 		"username":           user.Username,
@@ -500,6 +501,8 @@ func (w *webd) dispatchAuthenticated(rw http.ResponseWriter, r *http.Request, s 
 			return
 		}
 		w.proxyAlarms(rw, r, s.Username)
+	case r.Method == http.MethodPost && path == "/api/v1/apps/catalog/verify":
+		w.handleCatalogVerify(rw, r)
 	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && path == "/api/v1/apps":
 		w.proxyApps(rw, r)
 	case r.Method == http.MethodPost && path == "/api/v1/control":

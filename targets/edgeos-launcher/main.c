@@ -670,6 +670,34 @@ static int setup_egress_broker(launch_spec_t *spec, int received[], size_t *tota
     return EDGEC_LAUNCH_OK;
 }
 
+static int prepare_data_dir_owner(const launch_spec_t *spec) {
+    if (!spec || spec->data_dir[0] == '\0') return 0;
+    int fd = open(spec->data_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        close(fd);
+        return -1;
+    }
+    int chown_err = 0;
+    int chmod_err = 0;
+    if (fchown(fd, (uid_t)spec->uid, (gid_t)spec->gid) != 0) chown_err = errno;
+    if (fchmod(fd, 0700) != 0) chmod_err = errno;
+    int rc = 0;
+    if (chown_err != 0 || chmod_err != 0) {
+        struct stat after;
+        int ok = fstat(fd, &after) == 0 && S_ISDIR(after.st_mode) &&
+                 after.st_uid == (uid_t)spec->uid && after.st_gid == (gid_t)spec->gid &&
+                 (after.st_mode & 0777) == 0700;
+        int tolerated = geteuid() != 0 && ok &&
+                        (chown_err == 0 || chown_err == EPERM) &&
+                        (chmod_err == 0 || chmod_err == EPERM);
+        rc = tolerated ? 0 : -1;
+    }
+    close(fd);
+    return rc;
+}
+
 static int validate_launch_policy(const launch_spec_t *spec, const eapp_manifest_info_t *info) {
     if (!egress_manifest_permitted(info)) {
         fprintf(stderr, "edgeos-launcher: refused %s: egress host not operator-allowlisted\n",
@@ -683,6 +711,11 @@ static int validate_launch_policy(const launch_spec_t *spec, const eapp_manifest
             fprintf(stderr,
                     "edgeos-launcher: audit %s: data_dir quota rejected (%llu bytes, limit %u kB)\n",
                     spec->app_id, (unsigned long long)usage, limit_kb);
+            return EDGEC_LAUNCH_ERR_PRIVILEGE;
+        }
+        if (prepare_data_dir_owner(spec) != 0) {
+            fprintf(stderr, "edgeos-launcher: refused %s: cannot prepare data_dir\n",
+                    spec->app_id);
             return EDGEC_LAUNCH_ERR_PRIVILEGE;
         }
     }

@@ -38,6 +38,18 @@
 #ifndef __NR_fchmodat
 #define __NR_fchmodat 0x7ffffff4u
 #endif
+#ifndef __NR_unlink
+#define __NR_unlink 0x7ffffff3u
+#endif
+#ifndef __NR_rename
+#define __NR_rename 0x7ffffff2u
+#endif
+#ifndef __NR_mkdir
+#define __NR_mkdir 0x7ffffff1u
+#endif
+#ifndef __NR_rmdir
+#define __NR_rmdir 0x7ffffff0u
+#endif
 
 /*
  * Allowlist for app-host/sidecar after the launcher's fexecve. socket/mount/

@@ -5,9 +5,12 @@
 
 /**
  * Persist the exact `.eapp` bytes that passed signature validation under
- * <apps_root>/<app_id>/package.eapp. The launcher re-verifies them at spawn.
- * Best effort: a failure is logged by the implementation, not returned.
+ * <apps_root>/<app_id>/package.eapp, preserving the previous package and
+ * manifest for rollback.
  */
-void iems_app_persist_verified_package(const char *app_id, const void *data, size_t len);
+int iems_app_package_stage(const char *app_id, const void *data, size_t len, int backup_manifest);
+int iems_app_package_commit(const char *app_id, int keep_previous);
+int iems_app_package_abort(const char *app_id);
+int iems_app_package_restore(const char *app_id);
 
 #endif

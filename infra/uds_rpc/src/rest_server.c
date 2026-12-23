@@ -1159,10 +1159,47 @@ static bool path_is(const char *path, const char *want) {
     return strncmp(path, want, n) == 0 && (path[n] == '\0' || path[n] == '?');
 }
 
-static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *latest_value,
-                                const char *product, rest_server_state_t *state,
-                                const char *method, const char *path, const char *body,
-                                const char *actor, int *status) {
+static int idempotent_app_route(const char *path) {
+    if (!path) return 0;
+    if (path_is(path, "/api/v1/apps") || path_is(path, "/api/v1/apps/package") ||
+        path_is(path, "/api/v1/apps/upgrade") || path_is(path, "/api/v1/apps/upgrade_package") ||
+        path_is(path, "/api/v1/apps/rollback") || path_is(path, "/api/v1/apps/start") ||
+        path_is(path, "/api/v1/apps/stop") || path_is(path, "/api/v1/apps/uninstall") ||
+        path_is(path, "/api/v1/apps/upload")) {
+        return 1;
+    }
+    if (strncmp(path, "/api/v1/apps/", 13) != 0) return 0;
+    const char *slash = strchr(path + 13, '/');
+    if (!slash) return 0;
+    const char *action = slash + 1;
+    return strcmp(action, "start") == 0 || strcmp(action, "stop") == 0 ||
+           strcmp(action, "uninstall") == 0 || strcmp(action, "upgrade") == 0 ||
+           strcmp(action, "rollback") == 0;
+}
+
+static char *body_with_idempotency_header(const char *body, const char *idempotency_key) {
+    if (!idempotency_key || !idempotency_key[0]) return NULL;
+    cJSON *root = body && body[0] ? cJSON_Parse(body) : cJSON_CreateObject();
+    if (!root || !cJSON_IsObject(root)) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    cJSON *existing = cJSON_GetObjectItemCaseSensitive(root, "idempotency_key");
+    if (cJSON_IsString(existing) && existing->valuestring && existing->valuestring[0]) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+    cJSON_DeleteItemFromObjectCaseSensitive(root, "idempotency_key");
+    cJSON_AddStringToObject(root, "idempotency_key", idempotency_key);
+    char *merged = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return merged;
+}
+
+static char *rest_dispatch_route(service_t *svc, const edge_latest_value_port_t *latest_value,
+                                 const char *product, rest_server_state_t *state,
+                                 const char *method, const char *path, const char *body,
+                                 const char *actor, int *status) {
     // rt-alloc-ok: management-plane REST router, not an execution callback; cJSON allocates internally
     if (status) *status = 200;
     if (!svc) {
@@ -1266,9 +1303,23 @@ static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *
     return strdup("{\"error\":\"not_found\"}");
 }
 
+static char *rest_dispatch_impl(service_t *svc, const edge_latest_value_port_t *latest_value,
+                                const char *product, rest_server_state_t *state,
+                                const char *method, const char *path, const char *body,
+                                const char *actor, const char *idempotency_key, int *status) {
+    char *merged = NULL;
+    if (method && strcmp(method, "POST") == 0 && idempotent_app_route(path)) {
+        merged = body_with_idempotency_header(body, idempotency_key);
+    }
+    char *result = rest_dispatch_route(svc, latest_value, product, state, method, path,
+                                       merged ? merged : body, actor, status);
+    free(merged);
+    return result;
+}
+
 char *rest_dispatch_with_state(service_t *svc, rest_server_state_t *state, const char *method,
                                const char *path, const char *body, int *status) {
-    return rest_dispatch_impl(svc, NULL, "edgec", state, method, path, body, NULL, status);
+    return rest_dispatch_impl(svc, NULL, "edgec", state, method, path, body, NULL, NULL, status);
 }
 
 char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, const char *body,
@@ -1279,7 +1330,8 @@ char *rest_dispatch_ex(service_t *svc, const char *method, const char *path, con
 char *rest_dispatch_with_port(service_t *svc, const edge_latest_value_port_t *latest_value,
                               const char *method, const char *path, const char *body,
                               int *status) {
-    return rest_dispatch_impl(svc, latest_value, "edgec", NULL, method, path, body, NULL, status);
+    return rest_dispatch_impl(svc, latest_value, "edgec", NULL, method, path, body, NULL, NULL,
+                              status);
 }
 
 char *rest_dispatch(service_t *svc, const char *method, const char *path, const char *body) {
@@ -1288,6 +1340,7 @@ char *rest_dispatch(service_t *svc, const char *method, const char *path, const 
 
 char *rest_dispatch_product(service_t *svc, const char *product, rest_server_state_t *state,
                             const char *method, const char *path, const char *body,
-                            const char *actor, int *status) {
-    return rest_dispatch_impl(svc, NULL, product, state, method, path, body, actor, status);
+                            const char *actor, const char *idempotency_key, int *status) {
+    return rest_dispatch_impl(svc, NULL, product, state, method, path, body, actor,
+                              idempotency_key, status);
 }

@@ -223,6 +223,14 @@ static void _iems_rollback_done(int rc, const char *app_id, const char *reason, 
         return;
     }
 
+    if (iems_app_package_restore(job->app_id) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: package restore failed for %s", job->app_id);
+    }
+    if (job->control->app_runtime) {
+        (void)iems_app_runtime_restore_contributes(job->control->app_runtime, job->app_id);
+        iems_ctrl_refresh_grants(job->control);
+    }
+
     app_manifest_t manifest;
     iems_ctrl_publish_snapshot(job->control);
     if (edge_app_mgr_get_app(job->control->mgr, job->app_id, &manifest) != 0 ||
@@ -246,9 +254,9 @@ static void _iems_rollback_done(int rc, const char *app_id, const char *reason, 
     free(job);
 }
 
-int iems_ctrl_upgrade_app(void *ctx, const char *manifest_json, const void *wasm,
-                                size_t wasm_len, const char *idempotency_key) {
-    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+static int _upgrade_app_impl(iems_control_ctx_t *control, const char *manifest_json,
+                             const void *wasm, size_t wasm_len, const char *idempotency_key,
+                             const void *package_data, size_t package_len) {
     if (!control || !control->mgr || !control->db || !manifest_json) return -1;
 
     char reason[160];
@@ -333,6 +341,12 @@ int iems_ctrl_upgrade_app(void *ctx, const char *manifest_json, const void *wasm
     job->settings_json = settings_json;
     snprintf(job->task_id, sizeof(job->task_id), "%s", task.id);
 
+    if (iems_app_package_stage(manifest.id, package_data, package_len, 1) != 0) {
+        LOG_WARN(LOG_CAT_CORE, "AppMgr: cannot persist signed package for %s", manifest.id);
+        _iems_upgrade_done(-1, manifest.id, "package persist failed", job);
+        return -1;
+    }
+
     edge_authz_store_t store = edge_authz_sqlite_store(control->db);
     /* D-60: package swap + registry row + points + grant inheritance + limits
      * commit together; any failure rolls the database back and the edge_app_mgr
@@ -361,10 +375,12 @@ int iems_ctrl_upgrade_app(void *ctx, const char *manifest_json, const void *wasm
     if (rc == 0 && app_tx_commit(control->db, reason_text, sizeof(reason_text)) != 0) rc = -1;
     if (rc != 0) {
         app_tx_rollback(control->db);
+        (void)iems_app_package_abort(manifest.id);
         _iems_upgrade_done(-1, manifest.id,
                            reason_text[0] ? reason_text : "upgrade transaction failed", job);
         return -1;
     }
+    (void)iems_app_package_commit(manifest.id, 1);
     iems_ctrl_refresh_grants(control);
     if (control->app_runtime) {
         (void)iems_app_runtime_register_contributes_json(control->app_runtime, manifest.id,
@@ -372,6 +388,19 @@ int iems_ctrl_upgrade_app(void *ctx, const char *manifest_json, const void *wasm
     }
     _iems_upgrade_done(0, manifest.id, "", job);
     return 0;
+}
+
+int iems_ctrl_upgrade_app(void *ctx, const char *manifest_json, const void *wasm,
+                          size_t wasm_len, const char *idempotency_key) {
+    return _upgrade_app_impl((iems_control_ctx_t *)ctx, manifest_json, wasm, wasm_len,
+                             idempotency_key, NULL, 0);
+}
+
+int iems_ctrl_upgrade_app_with_package(void *ctx, const char *manifest_json, const void *wasm,
+                                       size_t wasm_len, const char *idempotency_key,
+                                       const void *package_data, size_t package_len) {
+    return _upgrade_app_impl((iems_control_ctx_t *)ctx, manifest_json, wasm, wasm_len,
+                             idempotency_key, package_data, package_len);
 }
 
 static int _control_rollback_app(void *ctx, const char *app_id) {

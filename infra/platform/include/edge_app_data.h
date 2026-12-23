@@ -24,9 +24,11 @@ int edge_app_data_prepare(const char *data_root, const char *app_id, uint32_t ui
                           uint32_t gid);
 
 /**
- * Sum regular-file sizes under `<data_root>/<app_id>` without following
- * symlinks. Missing root or app directory reports 0 bytes and success.
- * Returns 0 on success, -1 for invalid arguments or traversal failures.
+ * Sum allocated disk usage under `<data_root>/<app_id>` without following
+ * symlinks (max(st_size, st_blocks * 512) for directories and files, matching
+ * launcher quota accounting). Missing root or app directory reports 0 bytes
+ * and success. Returns 0 on success, -1 for invalid arguments or traversal
+ * failures (including symlinks inside the tree).
  */
 int edge_app_data_usage(const char *data_root, const char *app_id, uint64_t *out_bytes);
 

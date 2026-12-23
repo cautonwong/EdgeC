@@ -48,6 +48,7 @@
 #include "edgeos/app_secret.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edgeos/edge_eapp.h"
+#include "iems_app_profile.h"
 #include "point_store.h"
 #include "sqlite_service.h"
 
@@ -113,6 +114,12 @@ typedef struct {
     int restart_count;
     int auto_restart;
     uint32_t restart_delay_ms;
+    int loop_ready;
+    int command_submit_calls;
+    int command_deny;
+    uint32_t last_command_handle;
+    double last_command_value;
+    char last_command_req[64];
 } fixture_t;
 
 typedef struct {
@@ -314,6 +321,30 @@ static int test_publish(void *ctx, uint32_t handle, const app_host_sample_t *sam
     }
     f->publish_calls++;
     f->last_published = slot.val.f64;
+    return 0;
+}
+
+static int test_command_submit(void *ctx, const char *app_id, uint32_t handle,
+                               const app_host_sample_t *value, const char *req_id,
+                               char *out_req_id, size_t out_cap, char *reason,
+                               size_t reason_size) {
+    fixture_t *f = ctx;
+    (void)app_id;
+    if (!f || !value || !req_id) {
+        snprintf(reason, reason_size, "invalid");
+        return -1;
+    }
+    if (f->command_deny) {
+        snprintf(reason, reason_size, "denied_policy");
+        return -1;
+    }
+    f->command_submit_calls++;
+    f->last_command_handle = handle;
+    f->last_command_value = value->kind == APP_HOST_VALUE_INTEGER
+                                ? (double)value->integer
+                                : value->number;
+    snprintf(f->last_command_req, sizeof(f->last_command_req), "%s", req_id);
+    if (out_req_id && out_cap) snprintf(out_req_id, out_cap, "%s", req_id);
     return 0;
 }
 
@@ -533,7 +564,7 @@ static void test_on_fault(void *ctx, const char *app_id, int64_t status, int ter
     uint32_t heap_kb = manifest.heap_limit_kb ? manifest.heap_limit_kb : 64;
     (void)app_host_runtime_restart_later_ex(
         f->runtime, app_id, manifest.wasm_path, f->restart_delay_ms ? f->restart_delay_ms : 200,
-        heap_kb, 64, 8, 0, 0, 0, 0, APP_EXECUTION_PROFILE_SIDECAR);
+        heap_kb, 64, 8, 0, 0, 0, 0, iems_app_profile_of(&manifest));
 }
 
 static void test_on_restarted(void *ctx, const char *app_id) {
@@ -543,6 +574,28 @@ static void test_on_restarted(void *ctx, const char *app_id) {
 }
 
 /* ---- fixture setup / teardown -------------------------------------------- */
+
+static void fixture_set_grants(fixture_t *f, int allow_command) {
+    const app_grant_cache_grant_t grants[] = {
+        {.app_id = DRIVER_ID, .capability = "points.publish", .scope = "app.ref-driver.value",
+         .granted_at = 1},
+        {.app_id = DRIVER_ID, .capability = "tags.read", .scope = "U_A", .granted_at = 1},
+        {.app_id = CONNECTOR_ID, .capability = "stream.read", .scope = "U_A", .granted_at = 1},
+        {.app_id = CONNECTOR_ID, .capability = "tags.read", .scope = "U_A", .granted_at = 1},
+        {.app_id = CONNECTOR_ID, .capability = "secrets.read", .scope = "cloud.token",
+         .granted_at = 1},
+        {.app_id = CONNECTOR_ID, .capability = "secrets.read", .scope = "driver.secret",
+         .granted_at = 1},
+        {.app_id = CONNECTOR_ID, .capability = "command.submit", .scope = "U_A", .granted_at = 2},
+    };
+    const app_grant_cache_point_t points[] = {
+        {.app_id = DRIVER_ID, .name = "value", .slot = 0, .contract_version = 1, .retention = 0},
+    };
+    size_t count = allow_command ? sizeof(grants) / sizeof(grants[0]) : 6;
+    assert_int_equal(app_grant_cache_set(f->grants, grants, count, points,
+                                         sizeof(points) / sizeof(points[0]), 1),
+                     0);
+}
 
 static void fixture_setup(fixture_t *f) {
     memset(f, 0, sizeof(*f));
@@ -575,6 +628,7 @@ static void fixture_setup(fixture_t *f) {
     assert_true(f->launcher_pid > 0);
 
     assert_int_equal(uv_loop_init(&f->loop), 0);
+    f->loop_ready = 1;
     char db_path[240];
     snprintf(db_path, sizeof(db_path), "%s/registry.db", f->root);
     sqlite_config_t db_cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
@@ -609,23 +663,7 @@ static void fixture_setup(fixture_t *f) {
     assert_non_null(f->grants_mem);
     f->grants = app_grant_cache_init_in(f->grants_mem, app_grant_cache_storage_size());
     assert_non_null(f->grants);
-    const app_grant_cache_grant_t grants[] = {
-        {.app_id = DRIVER_ID, .capability = "points.publish", .scope = "app.ref-driver.value",
-         .granted_at = 1},
-        {.app_id = DRIVER_ID, .capability = "tags.read", .scope = "U_A", .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "stream.read", .scope = "U_A", .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "tags.read", .scope = "U_A", .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "secrets.read", .scope = "cloud.token",
-         .granted_at = 1},
-        {.app_id = CONNECTOR_ID, .capability = "secrets.read", .scope = "driver.secret",
-         .granted_at = 1},
-    };
-    const app_grant_cache_point_t points[] = {
-        {.app_id = DRIVER_ID, .name = "value", .slot = 0, .contract_version = 1, .retention = 0},
-    };
-    assert_int_equal(app_grant_cache_set(f->grants, grants, sizeof(grants) / sizeof(grants[0]),
-                                         points, sizeof(points) / sizeof(points[0]), 1),
-                     0);
+    fixture_set_grants(f, 0);
 
     f->tags[0] = (app_host_tag_t){7, "U_A"};
     f->tags[1] = (app_host_tag_t){8, "U_B"};
@@ -643,6 +681,7 @@ static void fixture_setup(fixture_t *f) {
         .stream_pull = test_stream_pull,
         .stream_ack = test_stream_ack,
         .secret_get = test_secret_get,
+        .command_submit = test_command_submit,
     };
 
     app_host_runtime_config_t cfg = {
@@ -667,25 +706,72 @@ static void fixture_setup(fixture_t *f) {
 }
 
 static void fixture_close(fixture_t *f) {
+    if (!f) return;
     if (f->runtime) {
         app_host_runtime_destroy(f->runtime);
         f->runtime = NULL;
     }
-    for (int i = 0; i < 50; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
-    if (f->mgr) edge_app_mgr_destroy(f->mgr);
+    if (f->loop_ready) {
+        for (int i = 0; i < 50; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
+    }
+    if (f->mgr) {
+        edge_app_mgr_destroy(f->mgr);
+        f->mgr = NULL;
+    }
     free(f->mgr_mem);
-    if (f->db) sqlite_svc_destroy(f->db);
+    f->mgr_mem = NULL;
+    if (f->db) {
+        sqlite_svc_destroy(f->db);
+        f->db = NULL;
+    }
     stream_close(f);
     free(f->grants_mem);
+    f->grants_mem = NULL;
     free(f->slots);
-    for (int i = 0; i < 20; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
-    assert_int_equal(uv_loop_close(&f->loop), 0);
+    f->slots = NULL;
+    if (f->loop_ready) {
+        for (int i = 0; i < 50; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
+        (void)uv_loop_close(&f->loop);
+        f->loop_ready = 0;
+    }
     if (f->launcher_pid > 0) {
-        kill(f->launcher_pid, SIGTERM);
-        waitpid(f->launcher_pid, NULL, 0);
+        int reaped = 0;
+        (void)kill(f->launcher_pid, SIGTERM);
+        for (int i = 0; i < 100; i++) {
+            int status = 0;
+            pid_t rc = waitpid(f->launcher_pid, &status, WNOHANG);
+            if (rc == f->launcher_pid) {
+                reaped = 1;
+                break;
+            }
+            if (rc < 0) break;
+            usleep(10000);
+        }
+        if (!reaped) {
+            (void)kill(f->launcher_pid, SIGKILL);
+            (void)waitpid(f->launcher_pid, NULL, 0);
+        }
         f->launcher_pid = 0;
     }
-    remove_tree(f->root);
+    if (f->root[0]) remove_tree(f->root);
+}
+
+static int fixture_cmocka_setup(void **state) {
+    fixture_t *f = calloc(1, sizeof(*f));
+    assert_non_null(f);
+    *state = f;
+    fixture_setup(f);
+    return 0;
+}
+
+static int fixture_cmocka_teardown(void **state) {
+    fixture_t *f = *(fixture_t **)state;
+    if (f) {
+        fixture_close(f);
+        free(f);
+    }
+    *state = NULL;
+    return 0;
 }
 
 /* ---- packaging / signing helpers ----------------------------------------- */
@@ -780,8 +866,10 @@ static void upgrade_native_app(fixture_t *f, const char *app_id, built_app_t *ap
 /* ---- runtime / process helpers ------------------------------------------- */
 
 static int start_ref_app(fixture_t *f, const char *app_id, const char *package_path) {
+    app_manifest_t manifest;
+    assert_int_equal(edge_app_mgr_get_app(f->mgr, app_id, &manifest), 0);
     return app_host_runtime_start_ex(f->runtime, app_id, package_path, 64, 64, 8, 0, 0, 0, 0,
-                                     APP_EXECUTION_PROFILE_SIDECAR);
+                                     iems_app_profile_of(&manifest));
 }
 
 static void wait_no_running(fixture_t *f, const char *app_id) {
@@ -945,7 +1033,8 @@ static void connector_check(sqlite3 *db, const char *name, char *out, size_t cap
     sqlite3_finalize(stmt);
 }
 
-static void verify_connector_checks(sqlite3 *db, const char *expected_pulled) {
+static void verify_connector_checks(sqlite3 *db, const char *expected_pulled,
+                                    const char *expected_command) {
     char value[128];
     connector_check(db, "secret_cloud", value, sizeof(value));
     assert_string_equal(value, "ok");
@@ -967,6 +1056,16 @@ static void verify_connector_checks(sqlite3 *db, const char *expected_pulled) {
     assert_string_equal(value, "ok");
     connector_check(db, "stream_pulled", value, sizeof(value));
     assert_string_equal(value, expected_pulled);
+    connector_check(db, "egress_proxy", value, sizeof(value));
+    assert_string_equal(value, "denied");
+    connector_check(db, "egress_socket_errno", value, sizeof(value));
+    assert_int_equal(atoi(value), EPERM);
+    connector_check(db, "command_submit_result", value, sizeof(value));
+    assert_string_equal(value, expected_command);
+    if (strcmp(expected_command, "ok") == 0) {
+        connector_check(db, "command_submit_req_id", value, sizeof(value));
+        assert_string_equal(value, "connector-req-1");
+    }
 }
 
 static int data_dir_contains(const char *data_dir, const char *needle) {
@@ -984,69 +1083,108 @@ static int data_dir_contains(const char *data_dir, const char *needle) {
     return 0;
 }
 
+/* ---- command_write observation ------------------------------------------- */
+
+typedef struct {
+    int done;
+    int ok;
+    char req_id[64];
+    char code[64];
+    char detail[128];
+} command_obs_t;
+
+static void on_command_done(void *ctx, const char *req_id, int ok, const char *code,
+                            const char *detail) {
+    command_obs_t *obs = ctx;
+    obs->done = 1;
+    obs->ok = ok;
+    snprintf(obs->req_id, sizeof(obs->req_id), "%s", req_id ? req_id : "");
+    snprintf(obs->code, sizeof(obs->code), "%s", code ? code : "");
+    snprintf(obs->detail, sizeof(obs->detail), "%s", detail ? detail : "");
+}
+
+static void wait_command_done(fixture_t *f, command_obs_t *obs) {
+    for (int i = 0; i < 1000; i++) {
+        uv_run(&f->loop, UV_RUN_NOWAIT);
+        if (obs->done) return;
+        usleep(10000);
+    }
+    fail_msg("command_write ack timeout");
+}
+
 /* ---- tests --------------------------------------------------------------- */
 
 static void test_driver_ac4_and_crash_ac6(void **state) {
-    (void)state;
-    fixture_t f;
-    fixture_setup(&f);
+    fixture_t *f = *(fixture_t **)state;
     pid_t core_pid = getpid();
     built_app_t driver;
-    build_native_app(f.driver_manifest, "1.0.0", f.driver_bin, &driver);
+    build_native_app(f->driver_manifest, "1.0.0", f->driver_bin, &driver);
     char package_path[300];
-    install_native_app(&f, DRIVER_ID, &driver, package_path, sizeof(package_path));
+    install_native_app(f, DRIVER_ID, &driver, package_path, sizeof(package_path));
     built_app_free(&driver);
 
     app_manifest_t stored;
-    assert_int_equal(edge_app_mgr_get_app(f.mgr, DRIVER_ID, &stored), 0);
+    assert_int_equal(edge_app_mgr_get_app(f->mgr, DRIVER_ID, &stored), 0);
     assert_string_equal(stored.version, "1.0.0");
     assert_string_equal(stored.execution_profile, "native");
     assert_int_equal(stored.state, APP_STATE_INSTALLED);
 
-    assert_int_equal(edge_app_mgr_start(f.mgr, DRIVER_ID), 0);
-    f.auto_restart = 1;
-    f.restart_delay_ms = 300;
-    assert_int_equal(start_ref_app(&f, DRIVER_ID, package_path), 0);
-    wait_driver_ready(&f, 1);
-    pid_t pid1 = app_host_runtime_pid(f.runtime, DRIVER_ID);
+    assert_int_equal(edge_app_mgr_start(f->mgr, DRIVER_ID), 0);
+    f->auto_restart = 1;
+    f->restart_delay_ms = 300;
+    assert_int_equal(start_ref_app(f, DRIVER_ID, package_path), 0);
+    wait_driver_ready(f, 1);
+    pid_t pid1 = app_host_runtime_pid(f->runtime, DRIVER_ID);
     assert_true(pid1 > 0);
     assert_launcher_uid(pid1);
-    assert_string_equal(app_host_runtime_app_health(f.runtime, DRIVER_ID), "online");
+    assert_string_equal(app_host_runtime_app_health(f->runtime, DRIVER_ID), "online");
     point_slot_t slot;
-    read_point_slot(&f, APP_BASE, &slot);
+    read_point_slot(f, APP_BASE, &slot);
     assert_int_equal(slot.quality, (uint8_t)EDGE_QUAL_GOOD);
     assert_float_equal(slot.val.f64, 10.0, 0.0);
-    assert_int_equal(f.publish_calls, 10);
+    assert_int_equal(f->publish_calls, 10);
     assert_int_equal(getpid(), core_pid);
 
+    /* Core -> driver command_write settles through the app's command_ack. */
+    command_obs_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    uint64_t deadline = app_host_product_now_ms() + 5000;
+    assert_int_equal(app_host_runtime_send_command_write(f->runtime, DRIVER_ID, "e2e-cmd-1",
+                                                         APP_BASE, 42.5, deadline,
+                                                         on_command_done, &cmd),
+                     0);
+    wait_command_done(f, &cmd);
+    assert_int_equal(cmd.ok, 1);
+    assert_string_equal(cmd.req_id, "e2e-cmd-1");
+    assert_string_equal(cmd.detail, "driver applied");
+
     assert_int_equal(kill(pid1, SIGKILL), 0);
-    wait_no_running(&f, DRIVER_ID);
-    assert_int_equal(f.fault_count, 1);
-    assert_int_equal(f.last_fault_signal, SIGKILL);
+    wait_no_running(f, DRIVER_ID);
+    assert_int_equal(f->fault_count, 1);
+    assert_int_equal(f->last_fault_signal, SIGKILL);
     assert_int_equal(getpid(), core_pid);
     /* Offline marking happens on process exit; no manual health_tick() call. */
-    read_point_slot(&f, APP_BASE, &slot);
+    read_point_slot(f, APP_BASE, &slot);
     assert_int_equal(slot.quality, (uint8_t)EDGE_QUAL_BAD);
     assert_float_equal(slot.val.f64, 10.0, 0.0);
 
-    wait_driver_restarted(&f, pid1);
-    pid_t pid2 = app_host_runtime_pid(f.runtime, DRIVER_ID);
+    wait_driver_restarted(f, pid1);
+    pid_t pid2 = app_host_runtime_pid(f->runtime, DRIVER_ID);
     assert_true(pid2 > 0 && pid2 != pid1);
     assert_launcher_uid(pid2);
-    assert_true(f.publish_calls >= 20);
-    read_point_slot(&f, APP_BASE, &slot);
+    assert_true(f->publish_calls >= 20);
+    read_point_slot(f, APP_BASE, &slot);
     assert_int_equal(slot.quality, (uint8_t)EDGE_QUAL_GOOD);
     assert_float_equal(slot.val.f64, 10.0, 0.0);
-    assert_string_equal(app_host_runtime_app_health(f.runtime, DRIVER_ID), "online");
-    assert_int_equal(edge_app_mgr_get_app(f.mgr, DRIVER_ID, &stored), 0);
+    assert_string_equal(app_host_runtime_app_health(f->runtime, DRIVER_ID), "online");
+    assert_int_equal(edge_app_mgr_get_app(f->mgr, DRIVER_ID, &stored), 0);
     assert_int_equal(stored.state, APP_STATE_RUNNING);
     assert_true(stored.restart_count >= 1);
     assert_true(stored.last_fault_ms != 0);
     assert_int_equal(getpid(), core_pid);
 
-    stop_and_assert_grace(&f, DRIVER_ID);
-    assert_int_equal(f.fault_count, 1);
-    fixture_close(&f);
+    stop_and_assert_grace(f, DRIVER_ID);
+    assert_int_equal(f->fault_count, 1);
 }
 
 static void prepare_connector_fixtures(fixture_t *f) {
@@ -1066,7 +1204,8 @@ static void prepare_connector_fixtures(fixture_t *f) {
     assert_int_equal(stream_seed(f, 4, 8, 1720000003000LL, 4.5), 0);
 }
 
-static void verify_connector_data_dir(fixture_t *f, int expected_runs, const char *pulled) {
+static void verify_connector_data_dir(fixture_t *f, int expected_runs, const char *pulled,
+                                      const char *expected_command) {
     char data_dir[260];
     snprintf(data_dir, sizeof(data_dir), "%s/%s", f->data_root, CONNECTOR_ID);
     struct stat st;
@@ -1084,120 +1223,128 @@ static void verify_connector_data_dir(fixture_t *f, int expected_runs, const cha
     open_connector_snapshot(f, &db);
     assert_int_equal(sql_int(db, "SELECT COUNT(*) FROM runs"), expected_runs);
     assert_int_equal(sql_int(db, "SELECT COUNT(*) FROM deliveries"), 3);
-    verify_connector_checks(db, pulled);
+    verify_connector_checks(db, pulled, expected_command);
     close_connector_snapshot(f, db);
 }
 
 static void test_connector_ac7_ac9_upgrade(void **state) {
-    (void)state;
-    fixture_t f;
-    fixture_setup(&f);
+    fixture_t *f = *(fixture_t **)state;
     pid_t core_pid = getpid();
-    prepare_connector_fixtures(&f);
-    f.auto_restart = 0;
+    prepare_connector_fixtures(f);
+    f->auto_restart = 0;
 
     built_app_t connector_v1;
-    build_native_app(f.connector_manifest, "1.0.0", f.connector_bin, &connector_v1);
+    build_native_app(f->connector_manifest, "1.0.0", f->connector_bin, &connector_v1);
     char package_path[300];
-    install_native_app(&f, CONNECTOR_ID, &connector_v1, package_path, sizeof(package_path));
+    install_native_app(f, CONNECTOR_ID, &connector_v1, package_path, sizeof(package_path));
     built_app_free(&connector_v1);
     app_manifest_t stored;
-    assert_int_equal(edge_app_mgr_get_app(f.mgr, CONNECTOR_ID, &stored), 0);
+    assert_int_equal(edge_app_mgr_get_app(f->mgr, CONNECTOR_ID, &stored), 0);
     assert_string_equal(stored.version, "1.0.0");
     assert_string_equal(stored.execution_profile, "native");
 
     /* Run 1: persist records and secrets in data_dir, then die by kill -9
-     * before acking the stream. */
-    assert_int_equal(edge_app_mgr_start(f.mgr, CONNECTOR_ID), 0);
-    assert_int_equal(start_ref_app(&f, CONNECTOR_ID, package_path), 0);
-    wait_connector_run(&f, 1, 0);
-    pid_t pid1 = app_host_runtime_pid(f.runtime, CONNECTOR_ID);
+     * before acking the stream. command_submit is core-gated (no grant yet)
+     * and the unallowlisted egress probe is denied through the live broker. */
+    assert_int_equal(edge_app_mgr_start(f->mgr, CONNECTOR_ID), 0);
+    assert_int_equal(start_ref_app(f, CONNECTOR_ID, package_path), 0);
+    wait_connector_run(f, 1, 0);
+    pid_t pid1 = app_host_runtime_pid(f->runtime, CONNECTOR_ID);
     assert_true(pid1 > 0);
     assert_launcher_uid(pid1);
-    assert_int_equal(stream_acked_cursor(&f, CONNECTOR_ID), 0);
+    assert_int_equal(stream_acked_cursor(f, CONNECTOR_ID), 0);
     assert_int_equal(kill(pid1, SIGKILL), 0);
-    wait_no_running(&f, CONNECTOR_ID);
-    assert_int_equal(f.fault_count, 1);
-    assert_int_equal(f.last_fault_signal, SIGKILL);
+    wait_no_running(f, CONNECTOR_ID);
+    assert_int_equal(f->fault_count, 1);
+    assert_int_equal(f->last_fault_signal, SIGKILL);
     assert_int_equal(getpid(), core_pid);
-    assert_int_equal(stream_acked_cursor(&f, CONNECTOR_ID), 0);
-    assert_int_equal(edge_app_mgr_get_app(f.mgr, CONNECTOR_ID, &stored), 0);
+    assert_int_equal(stream_acked_cursor(f, CONNECTOR_ID), 0);
+    assert_int_equal(edge_app_mgr_get_app(f->mgr, CONNECTOR_ID, &stored), 0);
     assert_int_equal(stored.state, APP_STATE_FAULTED);
     assert_true(stored.restart_count >= 1);
     {
         char data_dir[260];
-        snprintf(data_dir, sizeof(data_dir), "%s/%s", f.data_root, CONNECTOR_ID);
+        snprintf(data_dir, sizeof(data_dir), "%s/%s", f->data_root, CONNECTOR_ID);
         sqlite3 *db = NULL;
-        open_connector_snapshot(&f, &db);
+        open_connector_snapshot(f, &db);
         assert_int_equal(sql_int(db, "SELECT COUNT(*) FROM runs"), 1);
         assert_int_equal(sql_int(db, "SELECT COUNT(*) FROM deliveries"), 3);
-        verify_connector_checks(db, "3");
-        close_connector_snapshot(&f, db);
+        verify_connector_checks(db, "3", "denied_not_granted");
+        close_connector_snapshot(f, db);
     }
+
+    /* Grant command.submit before run 2; the next run must reach the core gate. */
+    fixture_set_grants(f, 1);
 
     /* Run 2: unacked records redeliver and the durable cursor advances to 3. */
     char ack_path[320];
-    snprintf(ack_path, sizeof(ack_path), "%s/%s/ack_now", f.data_root, CONNECTOR_ID);
+    snprintf(ack_path, sizeof(ack_path), "%s/%s/ack_now", f->data_root, CONNECTOR_ID);
     assert_int_equal(write_file(ack_path, "1", 1, 0644), 0);
-    assert_int_equal(edge_app_mgr_start(f.mgr, CONNECTOR_ID), 0);
-    assert_int_equal(start_ref_app(&f, CONNECTOR_ID, package_path), 0);
-    wait_connector_run(&f, 2, 3);
-    pid_t pid2 = app_host_runtime_pid(f.runtime, CONNECTOR_ID);
+    assert_int_equal(edge_app_mgr_start(f->mgr, CONNECTOR_ID), 0);
+    assert_int_equal(start_ref_app(f, CONNECTOR_ID, package_path), 0);
+    wait_connector_run(f, 2, 3);
+    pid_t pid2 = app_host_runtime_pid(f->runtime, CONNECTOR_ID);
     assert_true(pid2 > 0 && pid2 != pid1);
     assert_launcher_uid(pid2);
-    assert_int_equal(stream_acked_cursor(&f, CONNECTOR_ID), 3);
-    stop_and_assert_grace(&f, CONNECTOR_ID);
-    assert_int_equal(f.fault_count, 1);
-    assert_int_equal(edge_app_mgr_stop(f.mgr, CONNECTOR_ID), 0);
-    verify_connector_data_dir(&f, 2, "3");
+    assert_int_equal(stream_acked_cursor(f, CONNECTOR_ID), 3);
+    assert_true(f->command_submit_calls >= 1);
+    assert_int_equal(f->last_command_handle, 7);
+    assert_float_equal(f->last_command_value, 12.5, 0.0);
+    assert_string_equal(f->last_command_req, "connector-req-1");
+    stop_and_assert_grace(f, CONNECTOR_ID);
+    assert_int_equal(f->fault_count, 1);
+    assert_int_equal(edge_app_mgr_stop(f->mgr, CONNECTOR_ID), 0);
+    verify_connector_data_dir(f, 2, "3", "ok");
 
     /* Upgrade to 2.0.0 while stopped; data_dir must survive the .eapp swap. */
     built_app_t connector_v2;
-    build_native_app(f.connector_manifest, "2.0.0", f.connector_bin, &connector_v2);
-    upgrade_native_app(&f, CONNECTOR_ID, &connector_v2, package_path, sizeof(package_path));
+    build_native_app(f->connector_manifest, "2.0.0", f->connector_bin, &connector_v2);
+    upgrade_native_app(f, CONNECTOR_ID, &connector_v2, package_path, sizeof(package_path));
     built_app_free(&connector_v2);
-    assert_int_equal(edge_app_mgr_get_app(f.mgr, CONNECTOR_ID, &stored), 0);
+    assert_int_equal(edge_app_mgr_get_app(f->mgr, CONNECTOR_ID, &stored), 0);
     assert_string_equal(stored.version, "2.0.0");
     assert_string_equal(stored.prev_version, "1.0.0");
     assert_string_equal(stored.execution_profile, "native");
 
     /* Run 3 under the upgraded package still sees the same private DB. */
-    assert_int_equal(edge_app_mgr_start(f.mgr, CONNECTOR_ID), 0);
-    assert_int_equal(start_ref_app(&f, CONNECTOR_ID, package_path), 0);
-    wait_connector_run(&f, 3, 3);
-    pid_t pid3 = app_host_runtime_pid(f.runtime, CONNECTOR_ID);
+    assert_int_equal(edge_app_mgr_start(f->mgr, CONNECTOR_ID), 0);
+    assert_int_equal(start_ref_app(f, CONNECTOR_ID, package_path), 0);
+    wait_connector_run(f, 3, 3);
+    pid_t pid3 = app_host_runtime_pid(f->runtime, CONNECTOR_ID);
     assert_true(pid3 > 0 && pid3 != pid2);
     assert_launcher_uid(pid3);
-    stop_and_assert_grace(&f, CONNECTOR_ID);
-    assert_int_equal(edge_app_mgr_stop(f.mgr, CONNECTOR_ID), 0);
-    verify_connector_data_dir(&f, 3, "0");
+    assert_true(f->command_submit_calls >= 2);
+    stop_and_assert_grace(f, CONNECTOR_ID);
+    assert_int_equal(edge_app_mgr_stop(f->mgr, CONNECTOR_ID), 0);
+    verify_connector_data_dir(f, 3, "0", "ok");
     assert_int_equal(getpid(), core_pid);
 
     /* AC-9 quota: exceeding limits.storage_kb refuses a new launch. */
     char big_path[320];
-    snprintf(big_path, sizeof(big_path), "%s/%s/oversize.bin", f.data_root, CONNECTOR_ID);
+    snprintf(big_path, sizeof(big_path), "%s/%s/oversize.bin", f->data_root, CONNECTOR_ID);
     uint8_t *big = malloc(512 * 1024);
     assert_non_null(big);
     memset(big, 'q', 512 * 1024);
     assert_int_equal(write_file(big_path, big, 512 * 1024, 0644), 0);
     free(big);
     uint64_t usage = 0;
-    assert_int_equal(edge_app_data_usage(f.data_root, CONNECTOR_ID, &usage), 0);
+    assert_int_equal(edge_app_data_usage(f->data_root, CONNECTOR_ID, &usage), 0);
     assert_true(usage > 256 * 1024);
-    assert_int_not_equal(start_ref_app(&f, CONNECTOR_ID, package_path), 0);
-    int logs_before = f.connector_logs;
-    for (int i = 0; i < 20; i++) uv_run(&f.loop, UV_RUN_NOWAIT);
-    assert_int_equal(app_host_runtime_is_running(f.runtime, CONNECTOR_ID), 0);
-    assert_int_equal(f.connector_logs, logs_before);
+    assert_int_not_equal(start_ref_app(f, CONNECTOR_ID, package_path), 0);
+    int logs_before = f->connector_logs;
+    for (int i = 0; i < 20; i++) uv_run(&f->loop, UV_RUN_NOWAIT);
+    assert_int_equal(app_host_runtime_is_running(f->runtime, CONNECTOR_ID), 0);
+    assert_int_equal(f->connector_logs, logs_before);
     assert_int_equal(unlink(big_path), 0);
-    fixture_close(&f);
 }
 
 int main(void) {
     assert_int_equal(edge_crypto_openssl_register(), 0);
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(test_driver_ac4_and_crash_ac6),
-        cmocka_unit_test(test_connector_ac7_ac9_upgrade),
+        cmocka_unit_test_setup_teardown(test_driver_ac4_and_crash_ac6, fixture_cmocka_setup,
+                                        fixture_cmocka_teardown),
+        cmocka_unit_test_setup_teardown(test_connector_ac7_ac9_upgrade, fixture_cmocka_setup,
+                                        fixture_cmocka_teardown),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

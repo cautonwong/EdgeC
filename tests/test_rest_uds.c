@@ -48,6 +48,7 @@ typedef struct {
     char handles[64];
     int install_calls;
     int install_app_calls;
+    int upgrade_calls;
     int uninstall_calls;
     int start_calls;
     int grant_calls;
@@ -70,6 +71,17 @@ static int fake_install_package(void *ctx, const uint8_t *data, size_t len, cons
         memcpy(fake->expected_pubkey, expected_pubkey, 32);
         fake->have_expected_pubkey = 1;
     }
+    return 0;
+}
+
+static int fake_upgrade_package(void *ctx, const char *app_id, const uint8_t *data, size_t len,
+                                const char *key) {
+    fake_ctl_t *fake = (fake_ctl_t *)ctx;
+    fake->upgrade_calls++;
+    fake->package_len = len;
+    if (len <= sizeof(fake->package)) memcpy(fake->package, data, len);
+    snprintf(fake->key, sizeof(fake->key), "%s", key ? key : "");
+    snprintf(fake->app_id, sizeof(fake->app_id), "%s", app_id ? app_id : "");
     return 0;
 }
 
@@ -198,16 +210,26 @@ static int connect_sock(const char *path) {
 }
 
 static int child_http(const char *path, const char *method, const char *route, const char *body,
-                      const char *request_id, int out_fd) {
+                      const char *request_id, const char *idempotency, int out_fd) {
     int fd = connect_sock(path);
     if (fd < 0) return 2;
     size_t body_len = body ? strlen(body) : 0;
     char head[512];
-    int n = snprintf(head, sizeof(head),
+    int n;
+    if (idempotency) {
+        n = snprintf(head, sizeof(head),
+                     "%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+                     "Content-Type: application/json\r\nContent-Length: %zu\r\n"
+                     "X-Request-Id: %s\r\nIdempotency-Key: %s\r\n\r\n",
+                     method, route, body_len, request_id ? request_id : "test-request",
+                     idempotency);
+    } else {
+        n = snprintf(head, sizeof(head),
                      "%s %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
                      "Content-Type: application/json\r\nContent-Length: %zu\r\n"
                      "X-Request-Id: %s\r\n\r\n",
                      method, route, body_len, request_id ? request_id : "test-request");
+    }
     if (n <= 0 || (size_t)n >= sizeof(head) || write_all(fd, head, (size_t)n) != 0 ||
         (body_len && write_all(fd, body, body_len) != 0)) {
         close(fd);
@@ -290,15 +312,16 @@ static char *read_fd_all(int fd) {
     return buffer;
 }
 
-static char *http_request(uv_loop_t *loop, const char *sock, const char *method, const char *route,
-                          const char *body, const char *request_id) {
+static char *http_request_idem(uv_loop_t *loop, const char *sock, const char *method,
+                               const char *route, const char *body, const char *request_id,
+                               const char *idempotency) {
     int pipefd[2];
     assert_int_equal(pipe(pipefd), 0);
     pid_t pid = fork();
     assert_true(pid >= 0);
     if (pid == 0) {
         close(pipefd[0]);
-        _exit(child_http(sock, method, route, body, request_id, pipefd[1]));
+        _exit(child_http(sock, method, route, body, request_id, idempotency, pipefd[1]));
     }
     close(pipefd[1]);
     int status = run_loop_until(loop, pid, 5000);
@@ -306,6 +329,11 @@ static char *http_request(uv_loop_t *loop, const char *sock, const char *method,
     close(pipefd[0]);
     assert_int_equal(WEXITSTATUS(status), 0);
     return response;
+}
+
+static char *http_request(uv_loop_t *loop, const char *sock, const char *method, const char *route,
+                          const char *body, const char *request_id) {
+    return http_request_idem(loop, sock, method, route, body, request_id, NULL);
 }
 
 static char *http_request_body_header(uv_loop_t *loop, const char *sock) {
@@ -370,6 +398,7 @@ static void test_uds_management_channel(void **state) {
     control.ctx = &fake;
     control.install_package = fake_install_package;
     control.install_app = fake_install_app;
+    control.upgrade_package = fake_upgrade_package;
     control.start_app = fake_start_app;
     control.uninstall_app = fake_uninstall_app;
     control.approve_grant = fake_approve_grant;
@@ -443,6 +472,33 @@ static void test_uds_management_channel(void **state) {
     assert_string_equal(fake.app_id, "demo");
     free(response);
 
+    /* Forwarded Idempotency-Key is the fallback when the body has no key. */
+    int installs_before = fake.install_calls;
+    response = http_request_idem(&loop, path, "POST", "/api/v1/apps",
+                                 "{\"package_hex\":\"45444745\"}", "req-hdr-install",
+                                 "hdr-install-1");
+    assert_non_null(strstr(response, "\"status\":\"ok\""));
+    free(response);
+    assert_int_equal(fake.install_calls, installs_before + 1);
+    assert_string_equal(fake.key, "hdr-install-1");
+
+    response = http_request_idem(&loop, path, "POST", "/api/v1/apps/demo/upgrade",
+                                 "{\"package_hex\":\"45444745\"}", "req-hdr-upgrade",
+                                 "hdr-upgrade-1");
+    assert_non_null(strstr(response, "\"status\":\"ok\""));
+    free(response);
+    assert_int_equal(fake.upgrade_calls, 1);
+    assert_string_equal(fake.key, "hdr-upgrade-1");
+    assert_string_equal(fake.app_id, "demo");
+
+    response = http_request_idem(&loop, path, "POST", "/api/v1/apps/demo/upgrade",
+                                 "{\"package_hex\":\"45444745\",\"idempotency_key\":\"body-key\"}",
+                                 "req-hdr-upgrade-2", "hdr-upgrade-2");
+    assert_non_null(strstr(response, "\"status\":\"ok\""));
+    free(response);
+    assert_int_equal(fake.upgrade_calls, 2);
+    assert_string_equal(fake.key, "body-key");
+
     response = http_request(&loop, path, "PUT", "/api/v1/apps/demo/grants",
                             "{\"capability\":\"tags.read\",\"scope\":\"[]\"}", "req-grant-1");
     assert_non_null(strstr(response, "\"status\":\"ok\""));
@@ -509,7 +565,7 @@ static void test_uds_management_channel(void **state) {
     assert_int_equal(run_appctl(&loop, path, install_args, &output), 0);
     assert_non_null(strstr(output, "\"status\":\"ok\""));
     free(output);
-    assert_int_equal(fake.install_calls, 1);
+    assert_int_equal(fake.install_calls, installs_before + 2);
     assert_int_equal(fake.package_len, sizeof(payload));
     assert_memory_equal(fake.package, payload, sizeof(payload));
     assert_string_equal(fake.key, "req-1");

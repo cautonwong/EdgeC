@@ -301,7 +301,9 @@ static int _install_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifest,
             if (reason) snprintf(reason, reason_cap, "wasm rename failed: %.120s", m.wasm_path);
             return -1;
         }
-        if (strcmp(m.execution_profile, "sidecar") == 0) (void)chmod(m.wasm_path, 0755);
+        if (strcmp(m.execution_profile, "sidecar") == 0 ||
+            strcmp(m.execution_profile, "native") == 0)
+            (void)chmod(m.wasm_path, 0755);
         edge_fs_fsync_parent(m.wasm_path);
     }
 

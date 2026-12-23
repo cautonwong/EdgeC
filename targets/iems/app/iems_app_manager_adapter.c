@@ -475,11 +475,10 @@ int iems_ctrl_limits_supported(const app_limits_t *limits, char *reason, size_t 
     return 0; /* storageKb is persisted and enforced by app_kv_put */
 }
 
-int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name,
-                                uint32_t trigger_tag, const char *entry_func,
-                                const void *wasm, size_t wasm_len,
-                                const char *idempotency_key) {
-    iems_control_ctx_t *control = (iems_control_ctx_t *)ctx;
+static int _install_app_impl(iems_control_ctx_t *control, const char *manifest_json,
+                             const char *name, uint32_t trigger_tag, const char *entry_func,
+                             const void *wasm, size_t wasm_len, const char *idempotency_key,
+                             const void *package_data, size_t package_len) {
     if (!control || !control->mgr || !control->db) return -1;
 
     char clock_reason[EDGE_TIME_TRUST_REASON_SIZE];
@@ -556,6 +555,19 @@ int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name
     }
     snprintf(job->task_id, sizeof(job->task_id), "%s", task.id);
 
+    int package_staged = 0;
+    if (package_data && package_len > 0) {
+        if (iems_app_package_stage(job->manifest.id, package_data, package_len, 1) != 0) {
+            LOG_WARN(LOG_CAT_CORE, "AppMgr: cannot persist signed package for %s",
+                     job->manifest.id);
+            iems_ctrl_finish_task(control, job->task_id, EDGE_APP_TASK_FAILED,
+                                  "package persist failed");
+            _install_job_free(job);
+            return -1;
+        }
+        package_staged = 1;
+    }
+
     /* D-60: registry + points + settings + limits commit as ONE transaction.
      * The async worker path cannot own that transaction, so install runs on
      * this thread; package bytes are still fsynced by edge_app_mgr first. */
@@ -584,6 +596,7 @@ int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name
     if (rc == 0 && app_tx_commit(control->db, reason_text, sizeof(reason_text)) != 0) rc = -1;
     if (rc != 0) {
         app_tx_rollback(control->db);
+        if (package_staged) (void)iems_app_package_abort(job->manifest.id);
         LOG_WARN(LOG_CAT_CORE, "AppMgr: install rolled back for %s: %s", job->manifest.id,
                  reason_text[0] ? reason_text : "transaction failed");
         iems_ctrl_finish_task(control, job->task_id, EDGE_APP_TASK_FAILED,
@@ -591,6 +604,7 @@ int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name
         _install_job_free(job);
         return -1;
     }
+    if (package_staged) (void)iems_app_package_commit(job->manifest.id, 0);
     iems_ctrl_refresh_grants(control);
     if (control->app_runtime) {
         (void)iems_app_runtime_register_contributes_json(control->app_runtime, job->manifest.id,
@@ -600,6 +614,13 @@ int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name
     _start_after_install(control, job->manifest.id, job->task_id);
     _install_job_free(job);
     return 0;
+}
+
+int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name,
+                          uint32_t trigger_tag, const char *entry_func, const void *wasm,
+                          size_t wasm_len, const char *idempotency_key) {
+    return _install_app_impl((iems_control_ctx_t *)ctx, manifest_json, name, trigger_tag,
+                             entry_func, wasm, wasm_len, idempotency_key, NULL, 0);
 }
 
 static int _parse_hex_key(const char *hex, uint8_t out[32]) {
@@ -722,10 +743,9 @@ int iems_ctrl_install_package(void *ctx, const uint8_t *data, size_t len,
             store.set_publisher_trust(store.ctx, signer.id, package.trust_level,
                                       package.verified);
         }
-        iems_app_persist_verified_package(signer.id, data, len);
     }
-    int rc = iems_ctrl_install_app(ctx, package.manifest_json, NULL, 0, NULL, package.wasm,
-                                  package.wasm_len, idempotency_key);
+    int rc = _install_app_impl(control, package.manifest_json, NULL, 0, NULL, package.wasm,
+                               package.wasm_len, idempotency_key, data, len);
     edge_eapp_package_free(&package);
     return rc;
 }
@@ -778,10 +798,8 @@ int iems_ctrl_upgrade_package(void *ctx, const char *app_id, const uint8_t *data
         edge_eapp_package_free(&package);
         return -1;
     }
-    iems_app_persist_verified_package(manifest.id, data, len);
-
-    int rc = iems_ctrl_upgrade_app(ctx, package.manifest_json, package.wasm, package.wasm_len,
-                                  idempotency_key);
+    int rc = iems_ctrl_upgrade_app_with_package(control, package.manifest_json, package.wasm,
+                                                package.wasm_len, idempotency_key, data, len);
     edge_eapp_package_free(&package);
     return rc;
 }
