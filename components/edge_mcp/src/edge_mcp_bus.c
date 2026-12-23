@@ -34,6 +34,7 @@ typedef struct {
     char names[MCP_BUS_MAX_TOOLS_PER_PROVIDER][MCP_BUS_MAX_NAME_LEN];
     char action_ids[MCP_BUS_MAX_TOOLS_PER_PROVIDER][MCP_BUS_MAX_NAME_LEN];
     mcp_app_tool_ctx_t tool_ctx[MCP_BUS_MAX_TOOLS_PER_PROVIDER];
+    uint64_t bridge_gen;
     int active_calls;
     int unregistering;
     int deferred_cleanup;
@@ -111,6 +112,18 @@ mcp_bus_hub_t *mcp_bus_hub_create_with_security(const edge_mcp_env_t *env,
                                                 const mcp_bus_security_port_t *security_port) {
     mcp_bus_hub_t *hub = (mcp_bus_hub_t *)calloc(1, sizeof(mcp_bus_hub_t));
     if (!hub) return NULL;
+    /* Action->hub and bridge tool contexts are immutable for the hub lifetime:
+     * late callbacks and handlers read them before taking hub->lock. */
+    for (int i = 0; i < MCP_BUS_MAX_APP_ACTIONS; i++) {
+        hub->actions[i].hub = hub;
+    }
+    for (int s = 0; s < MCP_BUS_MAX_APP_PROVIDERS; s++) {
+        for (int t = 0; t < MCP_BUS_MAX_TOOLS_PER_PROVIDER; t++) {
+            hub->app_bridges[s].tool_ctx[t].hub = hub;
+            hub->app_bridges[s].tool_ctx[t].bridge_slot = s;
+            hub->app_bridges[s].tool_ctx[t].tool_index = t;
+        }
+    }
 
     if (env) {
         hub->env = *env;
@@ -641,13 +654,16 @@ static void action_copy_locked(const mcp_app_action_t *action, mcp_app_action_re
 
 static void action_init_locked(mcp_bus_hub_t *hub, mcp_app_action_t *a, int bridge_slot,
                                const char *req_id) {
-    memset(a, 0, sizeof(*a));
     a->used = 1;
-    a->hub = hub;
     a->bridge_slot = bridge_slot;
     snprintf(a->req_id, sizeof(a->req_id), "%s", req_id);
     a->slot_gen = ++hub->next_action_gen;
     a->status = MCP_APP_ACTION_PENDING;
+    a->waiters = 0;
+    a->in_call = 0;
+    memset(&a->caller_thread, 0, sizeof(a->caller_thread));
+    memset(a->code, 0, sizeof(a->code));
+    memset(a->result_json, 0, sizeof(a->result_json));
 }
 
 static mcp_app_action_t *action_alloc_locked(mcp_bus_hub_t *hub, int bridge_slot,
@@ -705,6 +721,20 @@ static int result_from_settled_locked(const mcp_app_action_t *action, cJSON **ou
     return MCP_RPC_TOOL_EXEC_ERROR;
 }
 
+static void bridge_clear_mutable_locked(mcp_app_bridge_t *br) {
+    br->used = 0;
+    br->app_id[0] = '\0';
+    br->provider_id[0] = '\0';
+    memset(&br->port, 0, sizeof(br->port));
+    br->tool_count = 0;
+    memset(br->names, 0, sizeof(br->names));
+    memset(br->action_ids, 0, sizeof(br->action_ids));
+    br->active_calls = 0;
+    br->unregistering = 0;
+    br->deferred_cleanup = 0;
+    /* tool_ctx and bridge_gen stay immutable across recycling. */
+}
+
 static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params, void *ctx,
                                 cJSON **out_result, char *err_msg, size_t err_len) {
     (void)disp;
@@ -739,6 +769,7 @@ static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params
     char req_id[64] = "";
     mcp_app_action_t *action = NULL;
     uint64_t slot_gen = 0;
+    uint64_t bridge_gen = 0;
     uv_thread_t self = uv_thread_self();
     uv_mutex_lock(&hub->lock);
     mcp_app_bridge_t *br = &hub->app_bridges[tc->bridge_slot];
@@ -762,6 +793,7 @@ static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params
         return MCP_RPC_TOOL_EXEC_ERROR;
     }
     slot_gen = action->slot_gen;
+    bridge_gen = br->bridge_gen;
     action->waiters++;
     action->in_call = 1;
     action->caller_thread = self;
@@ -781,8 +813,12 @@ static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params
     uv_mutex_lock(&hub->lock);
     action->in_call = 0;
     br = &hub->app_bridges[tc->bridge_slot];
-    if (br->active_calls > 0) br->active_calls--;
-    if (br->deferred_cleanup && br->active_calls == 0) memset(br, 0, sizeof(*br));
+    if (br->used && br->bridge_gen == bridge_gen) {
+        if (br->active_calls > 0) br->active_calls--;
+        if (br->deferred_cleanup && br->active_calls == 0) {
+            bridge_clear_mutable_locked(br);
+        }
+    }
     uv_cond_broadcast(&hub->cond);
     if (rc != 0) {
         if (action_matches_locked(action, req_id, slot_gen) &&
@@ -855,6 +891,7 @@ static int bridge_self_active_locked(const mcp_bus_hub_t *hub, int slot, uv_thre
  * port call has returned before clearing the bridge. */
 static void bridge_unregister_slot_locked(mcp_bus_hub_t *hub, int slot) {
     mcp_app_bridge_t *br = &hub->app_bridges[slot];
+    uint64_t gen = br->bridge_gen;
     char provider_id[MCP_BUS_MAX_NAME_LEN];
     snprintf(provider_id, sizeof(provider_id), "%s", br->provider_id);
     br->unregistering = 1;
@@ -872,10 +909,12 @@ static void bridge_unregister_slot_locked(mcp_bus_hub_t *hub, int slot) {
         if (br->active_calls <= self_active) break;
         uv_cond_wait(&hub->cond, &hub->lock);
     }
-    if (br->active_calls == 0) {
-        memset(br, 0, sizeof(*br));
-    } else {
-        br->deferred_cleanup = 1;
+    if (br->used && br->unregistering && br->bridge_gen == gen) {
+        if (br->active_calls == 0) {
+            bridge_clear_mutable_locked(br);
+        } else {
+            br->deferred_cleanup = 1;
+        }
     }
 }
 
@@ -946,7 +985,9 @@ int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
         return -2;
     }
     mcp_app_bridge_t *br = &hub->app_bridges[slot];
-    memset(br, 0, sizeof(*br));
+    bridge_clear_mutable_locked(br);
+    br->bridge_gen++;
+    if (br->bridge_gen == 0) br->bridge_gen = 1;
     br->used = 1;
     snprintf(br->app_id, sizeof(br->app_id), "%s", app_id);
     snprintf(br->provider_id, sizeof(br->provider_id), "%s", provider_id);
@@ -962,9 +1003,6 @@ int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
         const char *action = tools[i].action_id && tools[i].action_id[0] ? tools[i].action_id
                                                                          : tools[i].name;
         snprintf(br->action_ids[i], sizeof(br->action_ids[i]), "%s", action);
-        br->tool_ctx[i].hub = hub;
-        br->tool_ctx[i].bridge_slot = slot;
-        br->tool_ctx[i].tool_index = (int)i;
         mcp_provider_tool_t *pt = &desc.tools[i];
         snprintf(pt->name, sizeof(pt->name), "%s", tools[i].name);
         snprintf(pt->description, sizeof(pt->description), "%s",
@@ -982,7 +1020,7 @@ int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
     int rc = register_provider_locked(hub, &desc);
     if (rc != 0) {
         (void)unregister_provider_locked(hub, provider_id);
-        memset(br, 0, sizeof(*br));
+        bridge_clear_mutable_locked(br);
     }
     uv_mutex_unlock(&hub->lock);
     return rc;

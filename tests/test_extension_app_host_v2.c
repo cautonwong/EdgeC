@@ -16,6 +16,7 @@
 #include <poll.h>
 #include <setjmp.h>
 #include <sqlite3.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -2436,11 +2437,13 @@ static void off_loop_mcp_worker(void *arg) {
 typedef struct {
     mcp_bus_hub_t *hub;
     app_host_server_t *srv;
+    _Atomic int entered;
     int closed;
 } mcp_close_ctx_t;
 
 static void on_mcp_server_closed(void *ctx) {
     mcp_close_ctx_t *close_ctx = (mcp_close_ctx_t *)ctx;
+    atomic_store(&close_ctx->entered, 1);
     app_host_mcp_unregister(close_ctx->hub, "demo");
     app_host_server_t *srv = close_ctx->srv;
     close_ctx->srv = NULL;
@@ -2553,6 +2556,7 @@ static void test_mcp_off_loop_live_server_disconnect_ac8(void **state) {
     mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
     assert_non_null(hub);
     mcp_close_ctx_t close_ctx = {.hub = hub, .srv = NULL, .closed = 0};
+    atomic_init(&close_ctx.entered, 0);
     int sockets[2];
     app_host_server_t *srv = start_server_ex(&f, sockets, on_mcp_server_closed, &close_ctx);
     close_ctx.srv = srv;
@@ -2586,6 +2590,127 @@ static void test_mcp_off_loop_live_server_disconnect_ac8(void **state) {
     fixture_close(&f);
 }
 
+typedef struct {
+    app_host_server_t *srv;
+    uv_mutex_t mu;
+    uv_cond_t cv;
+    int in_invoke;
+    int release;
+} gated_port_t;
+
+static void gated_port_init(gated_port_t *g, app_host_server_t *srv) {
+    memset(g, 0, sizeof(*g));
+    g->srv = srv;
+    uv_mutex_init(&g->mu);
+    uv_cond_init(&g->cv);
+}
+
+static void gated_port_destroy(gated_port_t *g) {
+    uv_cond_destroy(&g->cv);
+    uv_mutex_destroy(&g->mu);
+}
+
+static uint64_t gated_now_ms(void *ctx) {
+    (void)ctx;
+    return (uint64_t)(uv_hrtime() / 1000000ULL);
+}
+
+static int gated_can_block(void *ctx) {
+    (void)ctx;
+    return 1;
+}
+
+static int gated_invoke(void *ctx, const char *app_id, const char *action_id,
+                        const char *req_id, const char *args_json, uint64_t deadline_ms,
+                        mcp_app_action_t *action, char *reason, size_t reason_size) {
+    (void)app_id;
+    (void)action;
+    gated_port_t *g = (gated_port_t *)ctx;
+    uv_mutex_lock(&g->mu);
+    g->in_invoke = 1;
+    uv_cond_broadcast(&g->cv);
+    while (!g->release) uv_cond_wait(&g->cv, &g->mu);
+    uv_mutex_unlock(&g->mu);
+    int rc = app_host_server_send_action_invoke(g->srv, action_id, req_id, args_json, deadline_ms,
+                                                NULL, NULL);
+    if (rc != 0 && reason && reason_size) snprintf(reason, reason_size, "server closed");
+    return rc;
+}
+
+static void gated_wait_invoke(gated_port_t *g) {
+    uv_mutex_lock(&g->mu);
+    while (!g->in_invoke) uv_cond_wait(&g->cv, &g->mu);
+    uv_mutex_unlock(&g->mu);
+}
+
+typedef struct {
+    gated_port_t *port;
+    mcp_close_ctx_t *close_ctx;
+} gated_release_arg_t;
+
+static void gated_release_worker(void *arg) {
+    gated_release_arg_t *r = (gated_release_arg_t *)arg;
+    while (!atomic_load(&r->close_ctx->entered)) usleep(1000);
+    usleep(20000);
+    uv_mutex_lock(&r->port->mu);
+    r->port->release = 1;
+    uv_cond_broadcast(&r->port->cv);
+    uv_mutex_unlock(&r->port->mu);
+}
+
+static void test_mcp_off_loop_close_during_invoke_ac8(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    mcp_close_ctx_t close_ctx = {.hub = hub, .srv = NULL, .closed = 0};
+    atomic_init(&close_ctx.entered, 0);
+    int sockets[2];
+    app_host_server_t *srv = start_server_ex(&f, sockets, on_mcp_server_closed, &close_ctx);
+    close_ctx.srv = srv;
+    gated_port_t gated;
+    gated_port_init(&gated, srv);
+    mcp_app_action_port_t port = {.ctx = &gated,
+                                  .now_ms = gated_now_ms,
+                                  .can_block = gated_can_block,
+                                  .invoke = gated_invoke};
+    mcp_app_tool_t tool = {.name = "app.demo.gated", .description = "gated",
+                           .input_schema_json = "{\"type\":\"object\"}",
+                           .action_id = "act-gated",
+                           .security_level = MCP_SEC_L0_SAFE_READ,
+                           .interlock_rule = MCP_INTERLOCK_RULE_NONE};
+    assert_int_equal(mcp_bus_register_app_tools(hub, "demo", &tool, 1, &port), 0);
+    off_loop_call_arg_t call = {.hub = hub,
+                                .tool = "app.demo.gated",
+                                .args = "{}",
+                                .level = MCP_SEC_L0_SAFE_READ,
+                                .response = NULL};
+    uv_thread_t worker_tid;
+    assert_int_equal(uv_thread_create(&worker_tid, off_loop_mcp_worker, &call), 0);
+    gated_wait_invoke(&gated);
+    gated_release_arg_t rel = {.port = &gated, .close_ctx = &close_ctx};
+    uv_thread_t release_tid;
+    assert_int_equal(uv_thread_create(&release_tid, gated_release_worker, &rel), 0);
+    /* Close while port.invoke() is active; the callback's unregister must wait
+     * for active_calls and queue_lock must remain usable until after it. */
+    close(sockets[1]);
+    sockets[1] = -1;
+    for (int i = 0; i < 2000 && !close_ctx.closed; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        usleep(1000);
+    }
+    assert_true(close_ctx.closed);
+    assert_int_equal(uv_thread_join(&release_tid), 0);
+    assert_int_equal(uv_thread_join(&worker_tid), 0);
+    assert_non_null(call.response);
+    assert_non_null(strstr(call.response, "error"));
+    free(call.response);
+    gated_port_destroy(&gated);
+    mcp_bus_hub_destroy(hub);
+    fixture_close(&f);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_publish_batch_ac4),
@@ -2608,6 +2733,7 @@ int main(void) {
         cmocka_unit_test(test_mcp_action_timeout_result_ac8),
         cmocka_unit_test(test_mcp_off_loop_live_server_ack_ac8),
         cmocka_unit_test(test_mcp_off_loop_live_server_disconnect_ac8),
+        cmocka_unit_test(test_mcp_off_loop_close_during_invoke_ac8),
         cmocka_unit_test(test_value_range_validation_ac4),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

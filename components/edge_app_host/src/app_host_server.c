@@ -1227,7 +1227,6 @@ static void on_close(uv_handle_t *handle) {
     if (!srv) return;
     if (--srv->closes_outstanding > 0) return;
     srv->closed = 1;
-    uv_mutex_destroy(&srv->queue_lock);
     app_host_closed_cb_t on_closed = srv->on_closed;
     void *closed_ctx = srv->closed_ctx;
     if (on_closed) {
@@ -1237,6 +1236,7 @@ static void on_close(uv_handle_t *handle) {
         return;
     }
     if (!srv->returned || srv->destroy_requested) {
+        uv_mutex_destroy(&srv->queue_lock);
         free(srv->buffer);
         free(srv);
     }
@@ -1446,6 +1446,7 @@ app_host_server_t *app_host_server_create(uv_loop_t *loop, int fd, const app_hos
 void app_host_server_destroy(app_host_server_t *srv) {
     if (!srv) return;
     if (srv->closed) {
+        uv_mutex_destroy(&srv->queue_lock);
         free(srv->buffer);
         free(srv);
         return;
