@@ -404,7 +404,7 @@ static void listener_run(int notify_fd, const char *app_id) {
         struct seccomp_notif req;
         memset(&req, 0, sizeof(req));
         if (ioctl(notify_fd, SECCOMP_IOCTL_NOTIF_RECV, &req) != 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR || errno == ENOENT) continue;
             break;
         }
         struct seccomp_notif_resp resp;

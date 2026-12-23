@@ -450,7 +450,10 @@ static int allow_initial_native_exec(int listener_fd, pid_t pid) {
     do {
         pr = poll(&pfd, 1, SPAWN_TIMEOUT_MS);
     } while (pr < 0 && errno == EINTR);
-    if (pr <= 0) return -1;
+    if (pr <= 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) ||
+        !(pfd.revents & POLLIN)) {
+        return -1;
+    }
     struct seccomp_notif req;
     memset(&req, 0, sizeof(req));
     if (ioctl(listener_fd, SECCOMP_IOCTL_NOTIF_RECV, &req) != 0) return -1;

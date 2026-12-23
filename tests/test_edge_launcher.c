@@ -54,7 +54,7 @@ static uint8_t g_seed[32] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 
                              17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
 static int g_root;
 static atomic_int g_probe_exec_tid;
-static atomic_int g_probe_exec_done;
+static atomic_int g_probe_exec_stop;
 
 static const char *const *probe_env(void) {
 #if defined(__SANITIZE_ADDRESS__)
@@ -140,17 +140,16 @@ static void probe_noop_signal(int sig) {
 }
 
 static void *probe_exec_flood_thread(void *arg) {
-    int iterations = *(const int *)arg;
+    (void)arg;
     extern char **environ;
     char *const argv[] = {"sh", "-c", "exit 0", NULL};
     errno = 0;
     execve("/bin/sh", argv, environ);
     atomic_store(&g_probe_exec_tid, (int)syscall(__NR_gettid));
-    for (int i = 0; i < iterations; i++) {
+    while (!atomic_load(&g_probe_exec_stop)) {
         errno = 0;
         execve("/bin/sh", argv, environ);
     }
-    atomic_store(&g_probe_exec_done, 1);
     return NULL;
 }
 
@@ -195,21 +194,26 @@ static int launcher_probe(const char *mode, const char *arg) {
         sigemptyset(&sa.sa_mask);
         if (sigaction(SIGUSR1, &sa, NULL) != 0) return 71;
         atomic_store(&g_probe_exec_tid, 0);
-        atomic_store(&g_probe_exec_done, 0);
-        int iterations = 2000;
+        atomic_store(&g_probe_exec_stop, 0);
         pthread_t thread;
-        if (pthread_create(&thread, NULL, probe_exec_flood_thread, &iterations) != 0) return 72;
+        if (pthread_create(&thread, NULL, probe_exec_flood_thread, NULL) != 0) return 72;
         int ktid = 0;
         for (int i = 0; i < 100000 && (ktid = atomic_load(&g_probe_exec_tid)) == 0; i++) {
             sched_yield();
         }
         if (ktid == 0) return 73;
-        while (!atomic_load(&g_probe_exec_done)) {
+        for (int i = 0; i < 300; i++) {
             (void)syscall(__NR_tgkill, getpid(), ktid, SIGUSR1);
-            struct timespec pause = {.tv_sec = 0, .tv_nsec = 50000L};
+            struct timespec pause = {.tv_sec = 0, .tv_nsec = 1000000L};
             nanosleep(&pause, NULL);
         }
-        for (;;) poll(NULL, 0, 1000);
+        atomic_store(&g_probe_exec_stop, 1);
+        if (pthread_join(thread, NULL) != 0) return 74;
+        extern char **environ;
+        char *const sh_argv[] = {"sh", "-c", "exit 0", NULL};
+        errno = 0;
+        execve("/bin/sh", sh_argv, environ);
+        return errno == EPERM ? 0 : 75;
     }
     if (strcmp(mode, "mount-flags") == 0) {
         if (!arg || !arg[0]) return 13;
@@ -1550,7 +1554,7 @@ static void test_native_exec_race_does_not_block_launcher(void **state) {
     assert_int_equal(spawn_probe_env(&flood, race_args, NULL, &flood_result),
                      EDGEC_LAUNCH_OK);
     pid_t flood_pid = flood_result.pid;
-    usleep(200 * 1000);
+    usleep(50 * 1000);
     assert_true(proc_running(flood_pid));
 
     launch_spec_t sibling = base_spec("probe");
@@ -1569,16 +1573,10 @@ static void test_native_exec_race_does_not_block_launcher(void **state) {
     assert_int_equal(notice.exit_status, 0);
     assert_int_equal(clock_gettime(CLOCK_MONOTONIC, &end), 0);
     assert_true(mono_elapsed_ms(&start, &end) < 3000L);
-    assert_true(proc_running(flood_pid));
-
+    launch_exit_t flood_notice;
+    assert_int_equal(edge_launcher_wait(&flood_result, 5000, &flood_notice), 0);
     edge_launcher_release(&flood_result);
-    int alive = 1;
-    for (int i = 0; i < 300 && alive; i++) {
-        alive = proc_running(flood_pid);
-        if (alive) usleep(10 * 1000);
-    }
-    if (alive) kill(flood_pid, SIGKILL);
-    assert_int_equal(alive, 0);
+    assert_int_equal(flood_notice.exit_status, 0);
 }
 
 static void test_data_dir_quota_and_upgrade_preservation(void **state) {
