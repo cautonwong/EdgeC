@@ -257,6 +257,7 @@ static int broker_run(const eapp_manifest_info_t *manifest, const char *app_id,
         } while (n < 0 && errno == EINTR);
         if (n <= 0) break;
         if (msg.msg_flags & MSG_TRUNC) {
+            st.line_len = 0;
             if (broker_send_err(control_fd, "ERR invalid\n") != 0) break;
             continue;
         }
@@ -271,11 +272,8 @@ static int broker_drop_privileges(uint32_t uid, uint32_t gid) {
         if (setgroups(0, NULL) != 0 || setgid((gid_t)gid) != 0 || setuid((uid_t)uid) != 0) {
             return -1;
         }
-        return getuid() == (uid_t)uid && geteuid() == (uid_t)uid &&
-                       getgid() == (gid_t)gid && getegid() == (gid_t)gid
-                   ? 0
-                   : -1;
     }
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return -1;
     return getuid() == (uid_t)uid && geteuid() == (uid_t)uid && getgid() == (gid_t)gid &&
                    getegid() == (gid_t)gid
                ? 0
@@ -321,13 +319,21 @@ pid_t launcher_egress_broker_spawn(const eapp_manifest_info_t *manifest, const c
     }
     close(ready[1]);
     struct pollfd pfd = {.fd = ready[0], .events = POLLIN};
-    int pr = poll(&pfd, 1, 2000);
+    int pr;
+    do {
+        pr = poll(&pfd, 1, 2000);
+    } while (pr < 0 && errno == EINTR);
     char ready_byte = 0;
-    ssize_t got = pr > 0 ? read(ready[0], &ready_byte, 1) : -1;
+    ssize_t got = -1;
+    if (pr > 0) {
+        do {
+            got = read(ready[0], &ready_byte, 1);
+        } while (got < 0 && errno == EINTR);
+    }
     close(ready[0]);
     if (got != 1 || ready_byte != '1') {
         (void)kill(pid, SIGKILL);
-        (void)waitpid(pid, NULL, 0);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
         return -1;
     }
     return pid;

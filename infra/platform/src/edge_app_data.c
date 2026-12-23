@@ -25,12 +25,16 @@ static int valid_app_id(const char *id) {
     return 1;
 }
 
+#define APP_DATA_MAX_DEPTH 32u
+
 static int valid_data_root(const char *root) {
-    if (!root || root[0] != '/' || strcmp(root, "/") == 0) return 0;
-    const char *p = root;
-    while (*p) {
+    if (!root || root[0] != '/' || root[1] == '\0') return 0;
+    const char *p = root + 1;
+    for (;;) {
         const char *slash = strchr(p, '/');
         size_t len = slash ? (size_t)(slash - p) : strlen(p);
+        if (len == 0) return 0;
+        if (len == 1 && p[0] == '.') return 0;
         if (len == 2 && p[0] == '.' && p[1] == '.') return 0;
         if (!slash) break;
         p = slash + 1;
@@ -39,7 +43,11 @@ static int valid_data_root(const char *root) {
 }
 
 /* Remove one directory tree already opened with O_NOFOLLOW. Closes dir_fd. */
-static int remove_tree_fd(int dir_fd) {
+static int remove_tree_fd(int dir_fd, unsigned depth) {
+    if (depth > APP_DATA_MAX_DEPTH) {
+        close(dir_fd);
+        return -1;
+    }
     DIR *dir = fdopendir(dir_fd);
     if (!dir) {
         close(dir_fd);
@@ -48,7 +56,6 @@ static int remove_tree_fd(int dir_fd) {
     int dfd = dirfd(dir);
     int rc = 0;
     for (;;) {
-        rewinddir(dir);
         int removed = 0;
         for (;;) {
             errno = 0;
@@ -64,13 +71,17 @@ static int remove_tree_fd(int dir_fd) {
                 break;
             }
             if (S_ISDIR(st.st_mode)) {
+                if (depth >= APP_DATA_MAX_DEPTH) {
+                    rc = -1;
+                    break;
+                }
                 int child = openat(dfd, ent->d_name,
                                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
                 if (child < 0) {
                     rc = -1;
                     break;
                 }
-                if (remove_tree_fd(child) != 0) {
+                if (remove_tree_fd(child, depth + 1) != 0) {
                     rc = -1;
                     break;
                 }
@@ -83,9 +94,9 @@ static int remove_tree_fd(int dir_fd) {
                 break;
             }
             removed = 1;
-            break;
         }
         if (rc != 0 || !removed) break;
+        rewinddir(dir);
     }
     closedir(dir);
     return rc;
@@ -101,7 +112,7 @@ int edge_app_data_purge(const char *data_root, const char *app_id) {
         close(root_fd);
         return saved == ENOENT ? 0 : -1;
     }
-    int rc = remove_tree_fd(app_fd);
+    int rc = remove_tree_fd(app_fd, 0);
     if (rc == 0 && unlinkat(root_fd, app_id, AT_REMOVEDIR) != 0) rc = -1;
     close(root_fd);
     return rc;

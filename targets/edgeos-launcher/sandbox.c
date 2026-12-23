@@ -9,6 +9,7 @@
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#include <poll.h>
 #include <sched.h>
 #include <signal.h>
 #include <stddef.h>
@@ -16,12 +17,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
-#include <sys/syscall.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "edge_fs_sync.h"
@@ -354,6 +357,124 @@ static int install_seccomp_native(int *listener_out) {
     if (listener < 0) return -1;
     *listener_out = listener;
     return 0;
+}
+
+#define LISTENER_READY_TIMEOUT_MS 2000
+
+static uint64_t listener_mono_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+static int listener_drop_privileges(uint32_t uid, uint32_t gid) {
+    if (geteuid() == 0) {
+        if (setgroups(0, NULL) != 0 || setgid((gid_t)gid) != 0 || setuid((uid_t)uid) != 0) {
+            return -1;
+        }
+    }
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return -1;
+    return getuid() == (uid_t)uid && geteuid() == (uid_t)uid && getgid() == (gid_t)gid &&
+                   getegid() == (gid_t)gid
+               ? 0
+               : -1;
+}
+
+static void listener_close_other_fds(int notify_fd, int ready_fd) {
+    long max_fd = sysconf(_SC_OPEN_MAX);
+    if (max_fd < 0 || max_fd > 65536) max_fd = 65536;
+    for (int fd = 3; fd < (int)max_fd; fd++) {
+        if (fd == notify_fd || fd == ready_fd) continue;
+        close(fd);
+    }
+}
+
+static void listener_run(int notify_fd, const char *app_id) {
+    uint64_t last_audit = 0;
+    int logged = 0;
+    unsigned long denied = 0;
+    for (;;) {
+        struct pollfd pfd = {.fd = notify_fd, .events = POLLIN};
+        int pr;
+        do {
+            pr = poll(&pfd, 1, -1);
+        } while (pr < 0 && errno == EINTR);
+        if (pr <= 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+        if (!(pfd.revents & POLLIN)) continue;
+        struct seccomp_notif req;
+        memset(&req, 0, sizeof(req));
+        if (ioctl(notify_fd, SECCOMP_IOCTL_NOTIF_RECV, &req) != 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        struct seccomp_notif_resp resp;
+        memset(&resp, 0, sizeof(resp));
+        resp.id = req.id;
+        resp.error = -EPERM;
+        if (ioctl(notify_fd, SECCOMP_IOCTL_NOTIF_SEND, &resp) != 0) {
+            if (errno == ENOENT) continue; /* request canceled by the target */
+            break;
+        }
+        denied++;
+        uint64_t now = listener_mono_ms();
+        if (!logged || now - last_audit >= 1000) {
+            fprintf(stderr, "edgeos-launcher: audit %s: native post-exec denied (%lu)\n", app_id,
+                    denied);
+            last_audit = now;
+            logged = 1;
+        }
+    }
+    close(notify_fd);
+}
+
+pid_t launcher_seccomp_listener_spawn(int notify_fd, const char *app_id, uint32_t uid,
+                                      uint32_t gid) {
+    if (notify_fd < 0) return -1;
+    int ready[2];
+    if (pipe2(ready, O_CLOEXEC) != 0) return -1;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(ready[0]);
+        close(ready[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        close(ready[0]);
+        (void)signal(SIGPIPE, SIG_IGN);
+        sigset_t empty;
+        sigemptyset(&empty);
+        (void)sigprocmask(SIG_SETMASK, &empty, NULL);
+        listener_close_other_fds(notify_fd, ready[1]);
+        if (setsid() < 0) _exit(1);
+        if (listener_drop_privileges(uid, gid) != 0) _exit(1);
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) _exit(1);
+        if (getppid() == 1) _exit(1);
+        ssize_t wrote = write(ready[1], "1", 1);
+        (void)wrote;
+        close(ready[1]);
+        listener_run(notify_fd, app_id);
+        _exit(0);
+    }
+    close(ready[1]);
+    struct pollfd pfd = {.fd = ready[0], .events = POLLIN};
+    int pr;
+    do {
+        pr = poll(&pfd, 1, LISTENER_READY_TIMEOUT_MS);
+    } while (pr < 0 && errno == EINTR);
+    char ready_byte = 0;
+    ssize_t got = -1;
+    if (pr > 0) {
+        do {
+            got = read(ready[0], &ready_byte, 1);
+        } while (got < 0 && errno == EINTR);
+    }
+    close(ready[0]);
+    if (got != 1 || ready_byte != '1') {
+        (void)kill(pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        return -1;
+    }
+    return pid;
 }
 
 static int send_child_result(int fd, const launcher_child_result_t *result, int pass_fd) {
