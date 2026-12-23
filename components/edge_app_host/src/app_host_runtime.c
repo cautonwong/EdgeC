@@ -240,11 +240,21 @@ static void maybe_free_app(app_runtime_t *app) {
     if (app->process_closed && !app->server) free(app);
 }
 
+static void mark_app_points_offline(app_runtime_t *app) {
+    if (!app || app->ports_ctx.health_expired) return;
+    if (app->ports.health_report) {
+        char why[APP_HOST_REASON_SIZE] = "";
+        (void)app->ports.health_report(app->ports.ctx, APP_HOST_HEALTH_OFFLINE, 0, "disconnected",
+                                       why, sizeof(why));
+    }
+}
+
 static void on_abi_server_closed(void *ctx) {
     app_runtime_t *app = (app_runtime_t *)ctx;
     app_host_server_t *server = app->server;
     app->server = NULL;
     app->server_closing = 0;
+    mark_app_points_offline(app);
     if (!app->retired && app->owner && app->owner->cfg.mcp_hub) {
         app_host_mcp_unregister(app->owner->cfg.mcp_hub, app->app_id);
     }
@@ -261,6 +271,7 @@ static void on_process_close(uv_handle_t *handle) {
 
 static void finish_app(app_host_runtime_t *rt, app_runtime_t *app, int64_t exit_status,
                        int term_signal, int via_uv) {
+    mark_app_points_offline(app);
     if (app->state == APP_RUNTIME_RUNNING) {
         app_host_log("warn", "AppHost: %s exited unexpectedly (status=%lld signal=%d)",
                  app->app_id, (long long)exit_status, term_signal);
@@ -531,6 +542,24 @@ int app_host_runtime_pid(app_host_runtime_t *rt, const char *app_id) {
     return (int)app->process.pid;
 }
 
+const char *app_host_runtime_app_health(const app_host_runtime_t *rt, const char *app_id) {
+    if (!rt || !app_id) return NULL;
+    for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+        const app_runtime_t *app = rt->apps[i];
+        if (!app || strcmp(app->app_id, app_id) != 0 || !app->server) continue;
+        if (app->ports_ctx.health_expired) return "offline";
+        if (app->ports.health_deadline_ms) {
+            uint64_t deadline = app->ports.health_deadline_ms(app->ports.ctx);
+            uint64_t now = app->ports.now_ms ? app->ports.now_ms(app->ports.ctx) : 0;
+            if (deadline != 0 && deadline != UINT64_MAX && now >= deadline) return "offline";
+        }
+        if (app->ports_ctx.health_status == APP_HOST_HEALTH_DEGRADED) return "degraded";
+        if (app->ports_ctx.health_status == APP_HOST_HEALTH_OFFLINE) return "offline";
+        return "online";
+    }
+    return NULL;
+}
+
 int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,
                                    uint64_t *enqueued, uint64_t *skipped) {
     app_runtime_t *app = find_app(rt, app_id);
@@ -551,6 +580,22 @@ int app_host_runtime_notify_settings_changed(app_host_runtime_t *rt, const char 
     app_runtime_t *app = find_app(rt, app_id);
     if (!app || !app->server) return -1;
     return app_host_server_post_settings_changed(app->server, key);
+}
+
+int app_host_runtime_send_command_write(app_host_runtime_t *rt, const char *app_id,
+                                        const char *req_id, uint32_t handle, double value,
+                                        uint64_t deadline_ms, app_host_command_done_cb_t cb,
+                                        void *ctx) {
+    if (!rt || !app_id || !req_id || !req_id[0]) return -1;
+    app_runtime_t *app = find_app(rt, app_id);
+    if (!app || !app->server) return -1;
+    app_host_sample_t sample;
+    memset(&sample, 0, sizeof(sample));
+    sample.kind = APP_HOST_VALUE_FLOAT;
+    sample.number = value;
+    sample.quality = APP_HOST_QUALITY_GOOD;
+    return app_host_server_send_command_write(app->server, req_id, handle, &sample, deadline_ms,
+                                              cb, ctx);
 }
 
 static void on_timer_close(uv_handle_t *handle) {
@@ -686,6 +731,17 @@ static int start_via_launcher(app_host_runtime_t *rt, app_runtime_t *app, int ab
     spec.cpu_ms_per_sec = cpu_ms_per_sec;
     spec.mem_max_bytes = (uint64_t)(heap_kb ? heap_kb : 64) * 1024ULL + (64ULL << 20);
     spec.fd_count = 1;
+    if (rt->cfg.data_dir_root && rt->cfg.data_dir_root[0]) {
+        int dn = snprintf(spec.data_dir, sizeof(spec.data_dir), "%s/%s", rt->cfg.data_dir_root,
+                          app->app_id);
+        if (dn <= 0 || (size_t)dn >= sizeof(spec.data_dir)) return -1;
+        if (rt->cfg.prepare_data_dir &&
+            rt->cfg.prepare_data_dir(rt->cfg.prepare_data_dir_ctx, rt->cfg.data_dir_root,
+                                     app->app_id, spec.uid, spec.gid) != 0) {
+            app_host_log("warn", "AppHost: data_dir unavailable for %s", app->app_id);
+            return -1;
+        }
+    }
 
     const char *args[8];
     /* Keep the formatted numbers alive until the launcher spawn returns. */

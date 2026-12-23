@@ -406,7 +406,8 @@ int edge_app_mgr_upgrade_impl(edge_app_mgr_t *mgr, const app_manifest_t *manifes
             free(old_json);
             return -1;
         }
-        if (strcmp(profile, "sidecar") == 0) (void)chmod(target_path, 0755);
+        if (strcmp(profile, "sidecar") == 0 || strcmp(profile, "native") == 0)
+            (void)chmod(target_path, 0755);
         /* Crash-injection point: the new package is in place, the registry row
          * still holds the old version. Only tests set this env var. */
         if (mgr->crash_after_upgrade_swap) _exit(71);

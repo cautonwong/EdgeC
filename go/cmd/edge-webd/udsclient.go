@@ -61,6 +61,10 @@ type udsEnvelope struct {
 // do returns the C product's HTTP status and decoded envelope. The request
 // path keeps its query string so batch reads reach the product unchanged.
 func (c *udsClient) do(ctx context.Context, method, path string, body []byte, requestID, actor string) (int, *udsEnvelope, error) {
+	return c.doWithIdempotency(ctx, method, path, body, requestID, actor, "")
+}
+
+func (c *udsClient) doWithIdempotency(ctx context.Context, method, path string, body []byte, requestID, actor, idempotencyKey string) (int, *udsEnvelope, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://unix"+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
@@ -71,6 +75,9 @@ func (c *udsClient) do(ctx context.Context, method, path string, body []byte, re
 	}
 	if actor != "" {
 		req.Header.Set("X-Edge-Actor", actor)
+	}
+	if idempotencyKey != "" && len(idempotencyKey) <= 128 && sanitizeHeaderValue(idempotencyKey) {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -91,10 +98,24 @@ func (c *udsClient) do(ctx context.Context, method, path string, body []byte, re
 	return resp.StatusCode, &env, nil
 }
 
+// sanitizeHeaderValue keeps a forwarded idempotency key on one printable line.
+func sanitizeHeaderValue(value string) bool {
+	for _, c := range value {
+		if c < 0x20 || c > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // proxy passthrough keeps the product's data/code and replaces the request id.
 func (w *webd) proxy(wr http.ResponseWriter, r *http.Request, path string, body []byte, actor string) {
+	w.proxyWithIdempotency(wr, r, path, body, actor, "")
+}
+
+func (w *webd) proxyWithIdempotency(wr http.ResponseWriter, r *http.Request, path string, body []byte, actor, idempotencyKey string) {
 	reqID := requestID(r)
-	status, env, err := w.uds.do(r.Context(), r.Method, path, body, reqID, actor)
+	status, env, err := w.uds.doWithIdempotency(r.Context(), r.Method, path, body, reqID, actor, idempotencyKey)
 	if err != nil {
 		writeError(wr, r, http.StatusBadGateway, "UDS_UNAVAILABLE", err.Error())
 		return
@@ -167,7 +188,7 @@ func (w *webd) proxyApps(wr http.ResponseWriter, r *http.Request) {
 		writeBodyError(wr, r, err)
 		return
 	}
-	w.proxy(wr, r, r.URL.Path, body, "")
+	w.proxyWithIdempotency(wr, r, r.URL.Path, body, "", r.Header.Get("Idempotency-Key"))
 }
 
 func (w *webd) proxyAppAction(wr http.ResponseWriter, r *http.Request) {
@@ -176,7 +197,7 @@ func (w *webd) proxyAppAction(wr http.ResponseWriter, r *http.Request) {
 		writeBodyError(wr, r, err)
 		return
 	}
-	w.proxy(wr, r, r.URL.Path, body, "")
+	w.proxyWithIdempotency(wr, r, r.URL.Path, body, "", r.Header.Get("Idempotency-Key"))
 }
 
 func (w *webd) proxyControl(wr http.ResponseWriter, r *http.Request) {

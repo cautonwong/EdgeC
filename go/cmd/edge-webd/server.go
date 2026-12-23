@@ -237,7 +237,8 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 	if s.Role != "operator" {
 		return false
 	}
-	if path == "/api/v1/control" || path == "/api/v1/apps" {
+	if path == "/api/v1/control" || path == "/api/v1/apps" ||
+		path == "/api/v1/apps/catalog/verify" {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/alarms/") {
@@ -246,7 +247,8 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 	if strings.HasPrefix(path, "/api/v1/apps/") {
 		parts := strings.Split(strings.TrimPrefix(path, "/api/v1/apps/"), "/")
 		if len(parts) == 2 && validPathID(parts[0]) && (parts[1] == "start" ||
-			parts[1] == "stop" || parts[1] == "uninstall") {
+			parts[1] == "stop" || parts[1] == "uninstall" || parts[1] == "upgrade" ||
+			parts[1] == "rollback") {
 			return true
 		}
 	}
@@ -408,7 +410,7 @@ func authMe(user userRecord, s *session) map[string]interface{} {
 	}
 	permissions := []string{}
 	if user.Role == "admin" || user.Role == "operator" {
-		permissions = []string{"core.alarm:write"}
+		permissions = []string{"core.alarm:write", "core.app:execute"}
 	}
 	return map[string]interface{}{
 		"username":           user.Username,
@@ -499,6 +501,8 @@ func (w *webd) dispatchAuthenticated(rw http.ResponseWriter, r *http.Request, s 
 			return
 		}
 		w.proxyAlarms(rw, r, s.Username)
+	case r.Method == http.MethodPost && path == "/api/v1/apps/catalog/verify":
+		w.handleCatalogVerify(rw, r)
 	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && path == "/api/v1/apps":
 		w.proxyApps(rw, r)
 	case r.Method == http.MethodPost && path == "/api/v1/control":
@@ -548,7 +552,8 @@ func canonicalAppPath(method, path string) bool {
 	switch method {
 	case http.MethodPost:
 		return len(segments) == 2 && validPathID(segments[0]) &&
-			(segments[1] == "start" || segments[1] == "stop" || segments[1] == "uninstall")
+			(segments[1] == "start" || segments[1] == "stop" || segments[1] == "uninstall" ||
+				segments[1] == "upgrade" || segments[1] == "rollback")
 	case http.MethodPut:
 		if len(segments) == 2 && segments[1] == "grants" {
 			return validPathID(segments[0])

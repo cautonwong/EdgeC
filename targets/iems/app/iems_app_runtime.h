@@ -67,6 +67,8 @@ void iems_app_runtime_stop_counters(const iems_app_runtime_t *rt, uint64_t *sent
 
 int iems_app_runtime_pid(iems_app_runtime_t *rt, const char *app_id);
 const char *iems_app_runtime_app_host_path(const iems_app_runtime_t *rt);
+/** Health status ("online", "degraded", "offline") for a running app, or NULL. */
+const char *iems_app_runtime_health(const iems_app_runtime_t *rt, const char *app_id);
 
 int iems_app_runtime_restart_later(iems_app_runtime_t *rt, const char *app_id,
                                    const char *wasm_path, uint32_t delay_ms, uint32_t heap_kb,
@@ -96,6 +98,7 @@ int iems_app_runtime_register_contributes(iems_app_runtime_t *rt, const char *ap
                                           const app_spec_t *spec);
 int iems_app_runtime_register_contributes_json(iems_app_runtime_t *rt, const char *app_id,
                                                const char *manifest_json);
+int iems_app_runtime_restore_contributes(iems_app_runtime_t *rt, const char *app_id);
 void iems_app_runtime_unregister_contributes(iems_app_runtime_t *rt, const char *app_id);
 
 #endif /* IEMS_APP_RUNTIME_H */

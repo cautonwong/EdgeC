@@ -59,6 +59,9 @@ int iems_ctrl_upgrade_package(void *ctx, const char *app_id, const uint8_t *data
                               const char *idempotency_key);
 int iems_ctrl_upgrade_app(void *ctx, const char *manifest_json, const void *wasm,
                           size_t wasm_len, const char *idempotency_key);
+int iems_ctrl_upgrade_app_with_package(void *ctx, const char *manifest_json, const void *wasm,
+                                       size_t wasm_len, const char *idempotency_key,
+                                       const void *package_data, size_t package_len);
 int64_t iems_ctrl_now_ms(void);
 
 #ifdef __cplusplus

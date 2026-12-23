@@ -192,6 +192,46 @@ if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
     set_property(TEST test_sidecar_guardrail APPEND PROPERTY ENVIRONMENT "${_sidecar_env}")
 endif()
 
+# EAP-6: signed native reference apps launched through the real launcher.
+if(TARGET edge_app_host_runtime AND TARGET edge_mgmt AND TARGET app-host AND
+   TARGET edge_sqlite_adapters AND TARGET edgeos-launcher)
+    add_executable(ext_ref_driver
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/driver/driver_app.c
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/common/ref_app_common.c
+        ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
+    target_include_directories(ext_ref_driver PRIVATE
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/common
+        ${CMAKE_SOURCE_DIR}/sdk/c)
+    target_link_libraries(ext_ref_driver PRIVATE cjson)
+
+    add_executable(ext_ref_connector
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/connector/connector_app.c
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/common/ref_app_common.c
+        ${CMAKE_SOURCE_DIR}/sdk/c/edge_app_sdk.c)
+    target_include_directories(ext_ref_connector PRIVATE
+        ${CMAKE_SOURCE_DIR}/examples/extension_apps/common
+        ${CMAKE_SOURCE_DIR}/sdk/c)
+    target_link_libraries(ext_ref_connector PRIVATE cjson SQLite::SQLite3)
+
+    add_edge_test(test_extension_app_e2e test_extension_app_e2e.c)
+    target_link_libraries(test_extension_app_e2e PRIVATE edge_app_host_runtime
+                          edge_sqlite_adapters SQLite::SQLite3 cjson OpenSSL::Crypto)
+    target_include_directories(test_extension_app_e2e PRIVATE
+        ${CMAKE_SOURCE_DIR}/targets/iems/app)
+    target_compile_definitions(test_extension_app_e2e PRIVATE
+        EDGEC_REF_DRIVER_MANIFEST_PATH="${CMAKE_SOURCE_DIR}/examples/extension_apps/driver/app.yaml"
+        EDGEC_REF_CONNECTOR_MANIFEST_PATH="${CMAKE_SOURCE_DIR}/examples/extension_apps/connector/app.yaml")
+    add_dependencies(test_extension_app_e2e app-host edgeos-launcher ext_ref_driver
+                     ext_ref_connector)
+    set(_eap6_env
+        "EDGEC_REF_DRIVER=$<TARGET_FILE:ext_ref_driver>"
+        "EDGEC_REF_CONNECTOR=$<TARGET_FILE:ext_ref_connector>"
+        "EDGEC_APP_HOST_PATH=$<TARGET_FILE:app-host>"
+        "EDGEC_LAUNCHER_PATH=$<TARGET_FILE:edgeos-launcher>")
+    set_property(TEST test_extension_app_e2e APPEND PROPERTY ENVIRONMENT "${_eap6_env}")
+    unset(_eap6_env)
+endif()
+
 # C-tier guardrail: one shared host process hosting two apps, plus the measured
 # shared fault domain. Python-only runner; the example builds its QuickJS host.
 if(Python3_EXECUTABLE AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

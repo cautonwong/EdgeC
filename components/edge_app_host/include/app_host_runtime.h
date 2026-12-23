@@ -15,6 +15,7 @@
 
 #include "app_grant_cache.h"
 #include "app_host_product_ports.h"
+#include "edge_app_host.h"
 #include "edge_launcher_port.h"
 
 typedef struct uv_loop_s uv_loop_t;
@@ -33,6 +34,11 @@ typedef struct {
     app_grant_cache_t *grants;
     const char *app_host_path; /**< app-host binary; product decides the default */
     const char *apps_root;     /**< per-app package root, also the launcher target root */
+    const char *data_dir_root; /**< optional private data_dir root for launcher apps */
+    /** Ensure <data_dir_root>/<app_id> exists for uid/gid before launcher spawn. */
+    int (*prepare_data_dir)(void *ctx, const char *data_root, const char *app_id, uint32_t uid,
+                            uint32_t gid);
+    void *prepare_data_dir_ctx;
     const char *launcher_socket; /**< NULL lets the launcher client use its default */
     /** Launcher client implementation; required when use_launcher is set. */
     const edge_launcher_client_ops_t *launcher_ops;
@@ -88,6 +94,9 @@ void app_host_runtime_stop_counters(const app_host_runtime_t *rt, uint64_t *sent
 /** app-host pid for a running app, or -1. */
 int app_host_runtime_pid(app_host_runtime_t *rt, const char *app_id);
 
+/** Health status ("online", "degraded", "offline") for a running app, or NULL. */
+const char *app_host_runtime_app_health(const app_host_runtime_t *rt, const char *app_id);
+
 /** Platform app-host binary; the installer links it into each app directory. */
 const char *app_host_runtime_app_host_path(const app_host_runtime_t *rt);
 
@@ -101,6 +110,15 @@ int app_host_runtime_restart_later_ex(app_host_runtime_t *rt, const char *app_id
                                       uint32_t cpu_ms_per_sec, uint32_t calls_per_sec,
                                       uint32_t publish_per_sec, uint32_t tick_ms,
                                       app_execution_profile_t profile);
+
+/**
+ * Queue an ABI v2 command_write to a running app; cb settles on command_ack,
+ * timeout, or disconnect. deadline_ms is absolute CLOCK_MONOTONIC milliseconds.
+ */
+int app_host_runtime_send_command_write(app_host_runtime_t *rt, const char *app_id,
+                                        const char *req_id, uint32_t handle, double value,
+                                        uint64_t deadline_ms, app_host_command_done_cb_t cb,
+                                        void *ctx);
 
 /** Tick events queued and periods skipped; counters are 0 when absent. */
 int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,

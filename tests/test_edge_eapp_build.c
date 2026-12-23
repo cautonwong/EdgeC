@@ -27,6 +27,12 @@ static const char *kSidecarManifest =
     "\"execution_profile\":\"sidecar\",\"entry\":\"app\","
     "\"limits\":{\"heapKb\":64}}";
 
+static const char *kNativeManifest =
+    "{\"abi\":2,\"id\":\"native-app\",\"version\":\"1.0.0\",\"language\":\"c\","
+    "\"execution_profile\":\"native\",\"entry\":\"bin/app\","
+    "\"entry_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\","
+    "\"limits\":{\"heapKb\":64,\"storage_kb\":16}}";
+
 static const uint8_t kElfPayload[] = {0x7f, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00};
 
 static const uint8_t kSeed[32] = {
@@ -193,6 +199,40 @@ static void test_build_rejects_non_executable_sidecar(void **state) {
                      0);
 }
 
+static void test_build_native_round_trip_and_reject_non_elf(void **state) {
+    (void)state;
+    void *package = NULL;
+    size_t package_len = 0;
+    char reason[EDGE_EAPP_REASON_SIZE];
+    assert_int_equal(edge_eapp_build(kNativeManifest, kElfPayload, sizeof(kElfPayload), kSeed,
+                                     &package, &package_len, reason, sizeof(reason)),
+                     0);
+    uint8_t pub[32];
+    derive_public(kSeed, pub);
+    edge_eapp_key_t ring;
+    memset(&ring, 0, sizeof(ring));
+    snprintf(ring.publisher_id, sizeof(ring.publisher_id), "test");
+    memcpy(ring.public_key, pub, sizeof(pub));
+    edge_eapp_package_t verified;
+    assert_int_equal(
+        edge_eapp_validate(package, package_len, &ring, 1, &verified, reason, sizeof(reason)), 0);
+    assert_int_equal(verified.wasm_len, sizeof(kElfPayload));
+    assert_memory_equal(verified.wasm, kElfPayload, sizeof(kElfPayload));
+    edge_eapp_package_free(&verified);
+    free(package);
+
+    static const uint8_t plain[] = "plain payload";
+    package = NULL;
+    package_len = 0;
+    assert_int_equal(edge_eapp_build(kNativeManifest, plain, sizeof(plain) - 1, kSeed, &package,
+                                     &package_len, reason, sizeof(reason)),
+                     -1);
+    assert_null(package);
+    assert_int_equal(strncmp(reason, "native: payload is not an ELF executable",
+                             strlen("native: payload is not an ELF executable")),
+                     0);
+}
+
 static void test_build_bad_args(void **state) {
     (void)state;
     void *package = NULL;
@@ -213,6 +253,7 @@ int main(void) {
         cmocka_unit_test(test_build_rejects_denied_import),
         cmocka_unit_test(test_build_sidecar_round_trip),
         cmocka_unit_test(test_build_rejects_non_executable_sidecar),
+        cmocka_unit_test(test_build_native_round_trip_and_reject_non_elf),
         cmocka_unit_test(test_build_rejects_oversize_manifest),
         cmocka_unit_test(test_build_bad_args),
     };
