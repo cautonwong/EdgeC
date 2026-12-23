@@ -26,13 +26,13 @@ FN_ACTION_ACK = "action_ack"
 WASM_ACTION_ACK = None
 
 ABI_FUNCTIONS = [
-    {"name": 'point_publish_batch', "wit": 'point-publish-batch', "wasm_symbol": None, "implemented": False},
-    {"name": 'health_report', "wit": 'health-report', "wasm_symbol": None, "implemented": False},
-    {"name": 'command_ack', "wit": 'command-ack', "wasm_symbol": None, "implemented": False},
-    {"name": 'command_submit', "wit": 'command-submit', "wasm_symbol": None, "implemented": False},
-    {"name": 'stream_pull', "wit": 'stream-pull', "wasm_symbol": None, "implemented": False},
-    {"name": 'stream_ack', "wit": 'stream-ack', "wasm_symbol": None, "implemented": False},
-    {"name": 'secret_get', "wit": 'secret-get', "wasm_symbol": None, "implemented": False},
+    {"name": 'point_publish_batch', "wit": 'point-publish-batch', "wasm_symbol": None, "implemented": True},
+    {"name": 'health_report', "wit": 'health-report', "wasm_symbol": None, "implemented": True},
+    {"name": 'command_ack', "wit": 'command-ack', "wasm_symbol": None, "implemented": True},
+    {"name": 'command_submit', "wit": 'command-submit', "wasm_symbol": None, "implemented": True},
+    {"name": 'stream_pull', "wit": 'stream-pull', "wasm_symbol": None, "implemented": True},
+    {"name": 'stream_ack', "wit": 'stream-ack', "wasm_symbol": None, "implemented": True},
+    {"name": 'secret_get', "wit": 'secret-get', "wasm_symbol": None, "implemented": True},
     {"name": 'alarm_raise', "wit": 'alarm-raise', "wasm_symbol": None, "implemented": False},
     {"name": 'alarm_clear', "wit": 'alarm-clear', "wasm_symbol": None, "implemented": False},
     {"name": 'point_history_query', "wit": 'point-history-query', "wasm_symbol": None, "implemented": False},

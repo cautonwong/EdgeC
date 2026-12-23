@@ -38,13 +38,13 @@ struct ABIFunction {
 };
 
 inline constexpr ABIFunction ABIFunctions[] = {
-    {"point_publish_batch", "point-publish-batch", nullptr, false},
-    {"health_report", "health-report", nullptr, false},
-    {"command_ack", "command-ack", nullptr, false},
-    {"command_submit", "command-submit", nullptr, false},
-    {"stream_pull", "stream-pull", nullptr, false},
-    {"stream_ack", "stream-ack", nullptr, false},
-    {"secret_get", "secret-get", nullptr, false},
+    {"point_publish_batch", "point-publish-batch", nullptr, true},
+    {"health_report", "health-report", nullptr, true},
+    {"command_ack", "command-ack", nullptr, true},
+    {"command_submit", "command-submit", nullptr, true},
+    {"stream_pull", "stream-pull", nullptr, true},
+    {"stream_ack", "stream-ack", nullptr, true},
+    {"secret_get", "secret-get", nullptr, true},
     {"alarm_raise", "alarm-raise", nullptr, false},
     {"alarm_clear", "alarm-clear", nullptr, false},
     {"point_history_query", "point-history-query", nullptr, false},

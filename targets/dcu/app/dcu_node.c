@@ -59,6 +59,7 @@ struct dcu_node_s {
     bool outage_active_prev;  /* 上一电压样本是否全停电，用于取发生/恢复边沿 */
     dcu_discovery_t discovery;
     dcu_relay_map_t relay_map; /* 产品点位表：继电器 OAD → 表地址 + DO 通道 */
+    dcu_control_port_t control_port;
     relay_do_port_t relay_do;
     edge_relay_port_t relay_port; /* Do port injected into OI 8000; NULL execute = absent */
     dcu_outage_detector_t outage_detector;
@@ -590,6 +591,16 @@ const dcu_relay_entry_t *dcu_node_find_relay(const dcu_node_t *node, uint32_t re
     return node ? dcu_relay_map_find(&node->relay_map, relay_oad) : NULL;
 }
 
+const dcu_relay_map_t *dcu_node_relay_map(const dcu_node_t *node) {
+    return node ? &node->relay_map : NULL;
+}
+
+int dcu_node_set_control_port(dcu_node_t *node, dcu_control_port_t port) {
+    if (!node) return -1;
+    node->control_port = port;
+    return 0;
+}
+
 int dcu_node_start(dcu_node_t *node) {
     if (!node || node->running) return -1;
     node->running = true;
@@ -838,8 +849,14 @@ int dcu_node_execute_control(dcu_node_t *node, const char *meter_addr, uint16_t 
 
     /* 地址表按档案数组下标索引，与读路径的 meter_idx 一致。 */
     uint32_t meter_idx = (uint32_t)(meter - node->inventory.meters);
-    int rc = edge_api_control(dcu_node_get_edge_api(node), meter->channel_id, meter->protocol,
+    int rc;
+    if (node->control_port.submit) {
+        rc = node->control_port.submit(node->control_port.ctx, meter->channel_id, meter->protocol,
+                                       meter_idx, &desc, sizeof(desc), done, user_data);
+    } else {
+        rc = edge_api_control(dcu_node_get_edge_api(node), meter->channel_id, meter->protocol,
                               meter_idx, &desc, sizeof(desc), done, user_data);
+    }
     if (rc != 0) {
         LOG_ERROR(LOG_CAT_CORE, "DCU Control: 控制请求提交失败 meter=%s ch=%u rc=%d", meter_addr,
                   (unsigned)meter->channel_id, rc);

@@ -240,16 +240,28 @@ int iems_node_write_tag(iems_node_t *node, int bus_id, uint32_t slave_id, uint32
                         uint32_t tag_id, double value, const char *proto,
                         iems_write_done_fn on_done, void *on_done_user);
 
+/**
+ * @brief App-originated control write through the same safety gate.
+ *
+ * 8005 goes through dispatch_power (fire/watchdog/BMS/SOC/rating/shadow),
+ * other tags through write_tag (shadow/finite/write_enable/watchdog/fire).
+ */
+int iems_node_submit_app_command(iems_node_t *node, int bus_id, uint32_t slave_id,
+                                 uint32_t device_id, uint32_t tag_id, double value,
+                                 const char *proto);
+
 /* --- P5-03b c20: 8005 单一命令 sink (v3 auto 语义) --- */
 
 /* 8005 命令来源。auto 模式（本切片唯一的模式；ControlMode/manual 尚未实现）
- * 只接受 STRATEGY；SAFETY 是既有紧急停机旁路；OPERATOR 是北向/远程/REST/CLI，
- * auto 下拒绝并计数；ISLAND 不是写者，本切片没有 island 状态输入，来源一律拒绝。 */
+ * 只接受 STRATEGY，以及经 host ABI 授权/安全门控的 APP 命令；SAFETY 是既有
+ * 紧急停机旁路；OPERATOR 是北向/远程/REST/CLI，auto 下拒绝并计数；ISLAND
+ * 不是写者，本切片没有 island 状态输入，来源一律拒绝。 */
 typedef enum {
     IEMS_PCS_SOURCE_STRATEGY = 0,
     IEMS_PCS_SOURCE_OPERATOR,
     IEMS_PCS_SOURCE_ISLAND,
     IEMS_PCS_SOURCE_SAFETY,
+    IEMS_PCS_SOURCE_APP,
     IEMS_PCS_SOURCE_COUNT
 } iems_pcs_command_source_t;
 

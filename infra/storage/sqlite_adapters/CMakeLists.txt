@@ -2,6 +2,7 @@ add_library(edge_sqlite_adapters STATIC
     src/app_repo_sqlite.c
     src/app_points_sqlite.c
     src/app_point_history_sqlite.c
+    src/app_stream_sqlite.c
     src/app_settings_sqlite.c
     src/edge_authz_sqlite.c
     src/stream_sqlite_adapter.c

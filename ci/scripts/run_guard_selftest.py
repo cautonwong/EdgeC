@@ -883,6 +883,22 @@ TEST_MATRIX = [
         "arg_flag": "--root"
     },
     {
+        "guard_name": "check_app_abi_surface.py (v2 fixture)",
+        "script": os.path.join(SCRIPTS_DIR, "check_app_abi_surface.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_abi_surface_v2"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_abi_surface_v2"),
+        "arg_flag": "--root",
+        "expect_bad": "dispatches it but"
+    },
+    {
+        "guard_name": "check_app_abi_surface.py (v2 server dispatch)",
+        "script": os.path.join(SCRIPTS_DIR, "check_app_abi_surface.py"),
+        "good_target": os.path.join(FIXTURES_DIR, "good_abi_surface_v2"),
+        "bad_target": os.path.join(FIXTURES_DIR, "bad_abi_surface_v2_no_dispatch"),
+        "arg_flag": "--root",
+        "expect_bad": "does not call app_host_v2_dispatch()"
+    },
+    {
         "guard_name": "check_crypto_boundary.py",
         "script": os.path.join(SCRIPTS_DIR, "check_crypto_boundary.py"),
         "good_target": os.path.join(FIXTURES_DIR, "good_crypto_boundary"),

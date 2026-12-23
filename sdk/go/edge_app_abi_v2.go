@@ -35,13 +35,13 @@ type ABIFunctionV2 struct {
 }
 
 var ABIFunctionsV2 = []ABIFunctionV2{
-	{"point_publish_batch", "point-publish-batch", "", false},
-	{"health_report", "health-report", "", false},
-	{"command_ack", "command-ack", "", false},
-	{"command_submit", "command-submit", "", false},
-	{"stream_pull", "stream-pull", "", false},
-	{"stream_ack", "stream-ack", "", false},
-	{"secret_get", "secret-get", "", false},
+	{"point_publish_batch", "point-publish-batch", "", true},
+	{"health_report", "health-report", "", true},
+	{"command_ack", "command-ack", "", true},
+	{"command_submit", "command-submit", "", true},
+	{"stream_pull", "stream-pull", "", true},
+	{"stream_ack", "stream-ack", "", true},
+	{"secret_get", "secret-get", "", true},
 	{"alarm_raise", "alarm-raise", "", false},
 	{"alarm_clear", "alarm-clear", "", false},
 	{"point_history_query", "point-history-query", "", false},

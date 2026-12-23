@@ -6,43 +6,43 @@
       "name": "point_publish_batch",
       "wit": "point-publish-batch",
       "wasm_symbol": null,
-      "status": "not_supported"
+      "status": "implemented"
     },
     {
       "name": "health_report",
       "wit": "health-report",
       "wasm_symbol": null,
-      "status": "not_supported"
+      "status": "implemented"
     },
     {
       "name": "command_ack",
       "wit": "command-ack",
       "wasm_symbol": null,
-      "status": "not_supported"
+      "status": "implemented"
     },
     {
       "name": "command_submit",
       "wit": "command-submit",
       "wasm_symbol": null,
-      "status": "not_supported"
+      "status": "implemented"
     },
     {
       "name": "stream_pull",
       "wit": "stream-pull",
       "wasm_symbol": null,
-      "status": "not_supported"
+      "status": "implemented"
     },
     {
       "name": "stream_ack",
       "wit": "stream-ack",
       "wasm_symbol": null,
-      "status": "not_supported"
+      "status": "implemented"
     },
     {
       "name": "secret_get",
       "wit": "secret-get",
       "wasm_symbol": null,
-      "status": "not_supported"
+      "status": "implemented"
     },
     {
       "name": "alarm_raise",

@@ -21,6 +21,8 @@
 #include "point_store.h"
 #include "sqlite_service.h"
 
+struct iems_node_s;
+
 #define IEMS_MAX_POINT_SUBSCRIPTIONS APP_HOST_MAX_SUBSCRIPTIONS
 
 typedef struct {
@@ -29,6 +31,7 @@ typedef struct {
     point_store_t *store;
     edge_latest_value_port_t latest_value;
     sqlite_svc_t *db;
+    struct iems_node_s *node;
     const edge_tag_meta_t *product_tags;
     uint32_t product_tag_count;
     uint32_t app_base;

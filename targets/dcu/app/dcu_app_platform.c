@@ -801,6 +801,7 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
         .app_base = DCU_APP_BASE_DEFAULT,
         .grants = platform->grants,
     };
+    platform->host.node = node;
     dcu_app_host_product_init(&platform->host);
 
     launcher = edge_launcher_env_bypass_allowed() ? dcu_config_get("EDGEC_LAUNCHER") : NULL;

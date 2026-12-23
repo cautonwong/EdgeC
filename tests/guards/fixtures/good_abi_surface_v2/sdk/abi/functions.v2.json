@@ -1,0 +1,14 @@
+{
+  "functions": [
+    {
+      "name": "command_submit",
+      "wit": "command-submit",
+      "status": "implemented"
+    },
+    {
+      "name": "secret_get",
+      "wit": "secret-get",
+      "status": "implemented"
+    }
+  ]
+}

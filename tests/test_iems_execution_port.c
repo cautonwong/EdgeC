@@ -324,6 +324,72 @@ static void test_non_8005_boundary_guards(void **state) {
     uv_loop_close(&loop);
 }
 
+static void test_app_command_safety_gate(void **state) {
+    (void)state;
+    uv_loop_t loop;
+    uv_loop_init(&loop);
+    char shm_name[64];
+    snprintf(shm_name, sizeof(shm_name), "IEMS_EXEC_APPCMD_%d", (int)getpid());
+    iems_node_config_t cfg = {
+        .product_name = "IEMS_TEST",
+        .shm_name = shm_name,
+        .datahub_capacity = 128,
+        .max_pcs_power_kw = 500.0,
+        .transformer_capacity_kva = 630.0,
+        .demand_limit_kw = 500.0,
+    };
+    iems_node_storage_t storage;
+    iems_node_t *node = iems_node_create_in_test(&storage, &loop, &cfg);
+    assert_non_null(node);
+    fake_exec_t exec = {0};
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
+                     0);
+    assert_int_equal(iems_node_set_write_enable(node, true), 0);
+    assert_int_equal(iems_node_submit_app_command(node, 3, 7, 0, 0x1234u, 42.5, "ModbusRTU"),
+                     0);
+    assert_int_equal(exec.calls, 1);
+    assert_int_equal(exec.tag_id, 0x1234u);
+
+    exec.calls = 0;
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){
+                                   .ctx = &exec, .write_tag = fake_write, .shadow_mode = true}),
+                     0);
+    assert_int_equal(iems_node_submit_app_command(node, 3, 7, 0, 0x1234u, 42.5, "ModbusRTU"),
+                     IEMS_WRITE_DENIED_SHADOW);
+    assert_int_equal(exec.calls, 0);
+    assert_int_equal(iems_node_set_execution_port(
+                         node, (iems_execution_port_t){.ctx = &exec, .write_tag = fake_write}),
+                     0);
+    iems_fire_safety_interlock_t *fire = iems_node_get_fire_safety(node);
+    fire->current_stage = FIRE_STAGE_2_ALARM;
+    assert_int_equal(iems_node_submit_app_command(node, 3, 7, 0, 0x1234u, 42.5, "ModbusRTU"),
+                     IEMS_WRITE_DENIED_FIRE);
+    assert_int_equal(exec.calls, 0);
+    fire->current_stage = FIRE_STAGE_NORMAL;
+
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 750.0, 10.0, 50.0, 28.0), 0);
+    assert_int_equal(iems_node_submit_app_command(node, 0, 1, 0, IEMS_TAG_PCS_CONTROL, 900.0,
+                                                  "ModbusRTU"),
+                     0);
+    assert_int_equal(exec.calls, 1);
+    assert_int_equal(exec.tag_id, IEMS_TAG_PCS_CONTROL);
+    assert_float_equal(exec.value, 500.0, 0.001);
+
+    exec.calls = 0;
+    assert_int_equal(iems_node_update_bms_rack(node, 1, 620.0, 0.0, 3.0, 25.0), 0);
+    assert_int_equal(iems_node_submit_app_command(node, 0, 1, 0, IEMS_TAG_PCS_CONTROL, 100.0,
+                                                  "ModbusRTU"),
+                     0);
+    assert_int_equal(exec.calls, 1);
+    assert_float_equal(exec.value, 0.0, 0.001);
+
+    iems_node_destroy(node);
+    uv_run(&loop, UV_RUN_NOWAIT);
+    uv_loop_close(&loop);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_write_goes_through_injected_port),
@@ -332,6 +398,7 @@ int main(void) {
         cmocka_unit_test(test_node_passes_completion_callback_to_port),
         cmocka_unit_test(test_bus_status_maps_to_domain_status),
         cmocka_unit_test(test_non_8005_boundary_guards),
+        cmocka_unit_test(test_app_command_safety_gate),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

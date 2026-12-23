@@ -30,6 +30,7 @@ typedef struct {
     point_store_t *store;
     edge_latest_value_port_t latest_value;
     sqlite_svc_t *db;
+    struct iems_node_s *node;
     const edge_tag_meta_t *tags;
     uint32_t tag_count;
     uint32_t app_base;

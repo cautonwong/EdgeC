@@ -997,6 +997,7 @@ static void host_open(fixture_t *f) {
         .store = dcu_node_get_point_store(f->node),
         .latest_value = *lv,
         .db = f->host_db,
+        .node = f->node,
         .app_base = DCU_APP_BASE,
         .grants = f->cache,
     };
