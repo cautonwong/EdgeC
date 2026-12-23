@@ -197,7 +197,6 @@ static int is_app_handle(const app_host_product_ports_t *product, uint32_t handl
 static int read_scope(app_host_product_ctx_t *ctx, uint32_t handle, char *scope, size_t cap,
                       char *reason, size_t reason_size) {
     const app_host_product_ports_t *product = ctx->product;
-    refresh_tags(ctx);
     if (is_app_handle(product, handle)) {
         char owner[APP_GRANT_CACHE_APP_ID_SIZE] = "";
         char name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
@@ -229,6 +228,7 @@ static int host_read(void *ctx_v, uint32_t handle, app_host_sample_t *out, char 
         return fail(reason, reason_size, "internal");
     }
     const app_host_product_ports_t *product = ctx->product;
+    refresh_tags(ctx);
 
     char scope[APP_SPEC_POINT_FULL_SIZE];
     if (read_scope(ctx, handle, scope, sizeof(scope), reason, reason_size) != 0) return -1;
@@ -265,6 +265,7 @@ static int host_read(void *ctx_v, uint32_t handle, app_host_sample_t *out, char 
 static int host_allow(void *ctx_v, uint32_t handle, char *reason, size_t reason_size) {
     app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
     if (!ctx || !ctx->product) return fail(reason, reason_size, "internal");
+    refresh_tags(ctx);
     char scope[APP_SPEC_POINT_FULL_SIZE];
     if (read_scope(ctx, handle, scope, sizeof(scope), reason, reason_size) != 0) return -1;
     return authz_check(ctx, "tags.read", scope, resolved_generation(ctx, handle), reason,
@@ -447,7 +448,9 @@ static uint64_t host_health_deadline(void *ctx_v) {
     if (!ctx || ctx->health_expired || ctx->health_last_ms == 0 || ctx->health_timeout_ms == 0) {
         return 0;
     }
-    return ctx->health_last_ms + ctx->health_timeout_ms;
+    uint32_t timeout = ctx->health_timeout_ms;
+    if ((uint64_t)timeout > UINT64_MAX - ctx->health_last_ms) return UINT64_MAX;
+    return ctx->health_last_ms + (uint64_t)timeout;
 }
 
 static void host_health_tick(void *ctx_v) {
@@ -470,6 +473,7 @@ static int host_command_submit(void *ctx_v, uint32_t handle, const app_host_samp
         return fail(reason, reason_size, "invalid");
     }
     if (!ctx->product->command_submit) return fail(reason, reason_size, "not_supported");
+    refresh_tags(ctx);
     char scope[APP_SPEC_POINT_FULL_SIZE];
     if (read_scope(ctx, handle, scope, sizeof(scope), reason, reason_size) != 0) return -1;
     if (authz_check(ctx, "command.submit", scope, resolved_generation(ctx, handle), reason,
@@ -515,7 +519,8 @@ static int host_stream_pull(void *ctx_v, uint64_t after_cursor, uint32_t limit,
         char why[APP_HOST_REASON_SIZE] = "";
         if (read_scope(ctx, handle, scope, sizeof(scope), why, sizeof(why)) != 0) continue;
         uint64_t generation = resolved_generation(ctx, handle);
-        if (authz_check(ctx, "stream.read", scope, generation, why, sizeof(why)) != 0) continue;
+        /* stream.read is a boolean manifest capability; export rows are
+         * scoped strictly by the per-tag tags.read grants. */
         if (authz_check(ctx, "tags.read", scope, generation, why, sizeof(why)) != 0) continue;
         ctx->allowed_handles[allowed_count++] = handle;
     }

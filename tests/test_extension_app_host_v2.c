@@ -385,7 +385,7 @@ static void fixture_init(fixture_t *f, const char *db_path) {
     const app_grant_cache_grant_t grants[] = {
         {"demo", "points.publish", "app.demo.value", 1},
         {"demo", "command.submit", "U_A", 1},
-        {"demo", "stream.read", "U_A", 1},
+        {"demo", "stream.read", "", 1},
         {"demo", "tags.read", "U_A", 1},
         {"demo", "secrets.read", "vendor.token", 1},
     };
@@ -1314,6 +1314,29 @@ static void test_value_range_validation_ac4(void **state) {
                  "{\"handle\":16,\"sample\":{\"value\":{\"integer\":%s},\"quality\":\"good\","
                  "\"source_ts\":1}}",
                  bad_ints[i]);
+        assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish", args, resp,
+                                  sizeof(resp)),
+                         0);
+        root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+    }
+    const char *bad_floats[] = {"1e500", "-1e500"};
+    for (size_t i = 0; i < sizeof(bad_floats) / sizeof(bad_floats[0]); i++) {
+        char args[256];
+        snprintf(args, sizeof(args),
+                 "{\"handle\":7,\"value\":{\"float\":%s},\"req_id\":\"req-range\"}",
+                 bad_floats[i]);
+        assert_int_equal(app_call(&f, app_fd, &next_id, "command_submit", args, resp,
+                                  sizeof(resp)),
+                         0);
+        cJSON *root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+        snprintf(args, sizeof(args),
+                 "{\"handle\":16,\"sample\":{\"value\":{\"float\":%s},\"quality\":\"good\","
+                 "\"source_ts\":1}}",
+                 bad_floats[i]);
         assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish", args, resp,
                                   sizeof(resp)),
                          0);

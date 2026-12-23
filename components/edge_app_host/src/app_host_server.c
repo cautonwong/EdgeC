@@ -200,6 +200,7 @@ int ah_parse_sample(cJSON *sample_json, app_host_sample_t *out) {
     if (!cJSON_IsObject(value)) return -1;
     cJSON *item = cJSON_GetObjectItemCaseSensitive(value, "float");
     if (cJSON_IsNumber(item)) {
+        if (!isfinite(item->valuedouble)) return -1;
         out->kind = APP_HOST_VALUE_FLOAT;
         out->number = item->valuedouble;
     } else if ((item = cJSON_GetObjectItemCaseSensitive(value, "integer")) && cJSON_IsNumber(item)) {
@@ -268,6 +269,7 @@ int ah_parse_sample_value(cJSON *value, app_host_sample_t *out) {
     out->quality = APP_HOST_QUALITY_GOOD;
     cJSON *item = cJSON_GetObjectItemCaseSensitive(value, "float");
     if (cJSON_IsNumber(item)) {
+        if (!isfinite(item->valuedouble)) return -1;
         out->kind = APP_HOST_VALUE_FLOAT;
         out->number = item->valuedouble;
         return 0;

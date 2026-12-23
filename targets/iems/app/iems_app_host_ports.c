@@ -257,37 +257,60 @@ static int iems_command_submit(void *ctx, const char *app_id, uint32_t handle,
     return 0;
 }
 
+static uint32_t iems_stream_native_handle(uint32_t handle) {
+    uint32_t native = 0;
+    if (iems_product_native_tag((uint16_t)IEMS_NATIVE_KIND_REGISTER, handle, &native) == 0) {
+        return native;
+    }
+    return handle;
+}
+
 static int iems_stream_pull(void *ctx, const char *app_id, const uint32_t *allowed_handles,
                             size_t allowed_count, uint64_t after_cursor, uint32_t limit,
                             app_host_stream_record_t *records, size_t cap, size_t *count,
                             char *reason, size_t reason_size) {
     iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
     if (!self || !self->db || !app_id || !records || !count || cap == 0 || limit == 0 ||
-        limit > 64 || limit > cap) {
+        limit > 64 || limit > cap || !allowed_handles || allowed_count == 0) {
         return fail(reason, reason_size, "invalid");
     }
-    app_stream_sqlite_row_t *rows = calloc(limit, sizeof(*rows));
-    if (!rows) return fail(reason, reason_size, "denied_quota");
+    size_t row_bytes = limit * sizeof(app_stream_sqlite_row_t);
+    size_t map_offset = (row_bytes + sizeof(uint32_t) - 1) & ~(sizeof(uint32_t) - 1);
+    uint8_t *block = calloc(1, map_offset + allowed_count * sizeof(uint32_t));
+    if (!block) return fail(reason, reason_size, "denied_quota");
+    app_stream_sqlite_row_t *rows = (app_stream_sqlite_row_t *)block;
+    uint32_t *native = (uint32_t *)(block + map_offset);
+    for (size_t i = 0; i < allowed_count; i++) {
+        native[i] = iems_stream_native_handle(allowed_handles[i]);
+    }
     size_t total = 0;
     int rc = app_stream_sqlite_pull((sqlite3 *)sqlite_svc_get_db_handle(self->db),
-                                    APP_STREAM_SCHEMA_SNF, allowed_handles, allowed_count, app_id,
+                                    APP_STREAM_SCHEMA_SNF, native, allowed_count, app_id,
                                     after_cursor, limit, rows, limit, &total, reason, reason_size);
     if (rc != 0) {
-        free(rows);
+        free(block);
         return -1;
     }
     for (size_t i = 0; i < total && i < cap; i++) {
         app_host_stream_record_t *rec = &records[i];
         memset(rec, 0, sizeof(*rec));
         rec->cursor = rows[i].cursor;
-        rec->handle = rows[i].handle;
         rec->ts_ms = rows[i].ts_ms;
+        rec->handle = rows[i].handle;
+        for (size_t j = 0; j < allowed_count; j++) {
+            if (native[j] != rows[i].handle) continue;
+            if (allowed_handles[j] != native[j]) {
+                rec->handle = allowed_handles[j];
+                break;
+            }
+            rec->handle = allowed_handles[j];
+        }
         rec->sample.kind = APP_HOST_VALUE_FLOAT;
         rec->sample.number = rows[i].value;
         rec->sample.quality = rows[i].quality;
         rec->sample.source_ts = rows[i].source_ts;
     }
-    free(rows);
+    free(block);
     *count = total < cap ? total : cap;
     return 0;
 }

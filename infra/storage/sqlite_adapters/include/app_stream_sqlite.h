@@ -27,9 +27,10 @@ typedef struct {
 } app_stream_sqlite_row_t;
 
 /**
- * Read telemetry rows after max(after_cursor, durable app cursor), restricted
+ * Read telemetry rows after max(after_cursor, durable acked bookmark), restricted
  * in SQL to allowed_handles (SnF wall_ts_us schema or DCU timestamp schema).
- * The per-app cursor table is created lazily in the same database.
+ * Durable app_stream_state/app_stream_cursor tables map cursors to (ts,tie_key)
+ * bookmarks so GC/pruning cannot freeze the stream.
  */
 int app_stream_sqlite_pull(struct sqlite3 *db, app_stream_schema_t schema,
                            const uint32_t *allowed_handles, size_t allowed_count,

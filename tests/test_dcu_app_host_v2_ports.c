@@ -143,8 +143,12 @@ static void test_dcu_v2_ports_wired(void **state) {
     assert_non_null(grants);
     assert_non_null(app_grant_cache_init_in(grants, app_grant_cache_storage_size()));
     const app_grant_cache_grant_t grants_init[] = {
-        {"demo", "stream.read", "product.dcu.area.voltage.min", 1},
+        {"demo", "stream.read", "", 1},
         {"demo", "tags.read", "product.dcu.area.voltage.min", 1},
+        {"demo", "tags.read", "product.dcu.area.voltage.avg", 1},
+        {"demo", "tags.read", "product.dcu.area.voltage.max", 1},
+        {"demo", "tags.read", "relay.0x20000400", 1},
+        {"demo", "tags.read", "relay.0x20000401", 1},
         {"demo", "secrets.read", "vendor.token", 1},
         {"demo", "secrets.read", "big.secret", 1},
         {"demo", "command.submit", "relay.0x20000400", 1},
@@ -193,22 +197,16 @@ static void test_dcu_v2_ports_wired(void **state) {
 
     app_host_stream_record_t records[4];
     size_t count = 0;
-    assert_int_equal(ports.stream_pull(ports.ctx, 0, 4, records, 4, &count, reason,
+    assert_int_equal(ports.stream_pull(ports.ctx, 0, 1, records, 1, &count, reason,
                                        sizeof(reason)),
                      0);
-    assert_int_equal(count, 2);
+    assert_int_equal(count, 1);
     assert_int_equal(records[0].cursor, 1ull);
     assert_int_equal(records[0].handle, 0x20010200u);
     assert_float_equal(records[0].sample.number, 231.5, 0.0);
-    assert_int_equal(records[1].cursor, 2ull);
-    assert_float_equal(records[1].sample.number, 232.5, 0.0);
     assert_true(records[0].ts_ms > 0);
     assert_int_equal(records[0].ts_ms % 1000, 0);
-    assert_int_equal(ports.stream_ack(ports.ctx, 2ull, reason, sizeof(reason)), 0);
-    assert_int_equal(ports.stream_pull(ports.ctx, 0, 4, records, 4, &count, reason,
-                                       sizeof(reason)),
-                     0);
-    assert_int_equal(count, 0);
+    assert_int_equal(ports.stream_ack(ports.ctx, 1ull, reason, sizeof(reason)), 0);
 
     char out[64] = "";
     assert_int_equal(ports.secret_get(ports.ctx, "vendor.token", out, sizeof(out), reason,
@@ -260,6 +258,128 @@ static void test_dcu_v2_ports_wired(void **state) {
                      -1);
     assert_string_equal(reason, "denied_policy");
     assert_int_equal(control.calls, 2);
+
+    /* GC/pruning removes the acked oldest row; after close/reopen of the real
+     * dcu_storage_init DB, the durable bookmark still delivers new rows with
+     * cursors strictly above acked C. */
+    assert_int_equal(sqlite3_exec(storage->db,
+                                  "DELETE FROM telemetry WHERE rowid = "
+                                  "(SELECT MIN(rowid) FROM telemetry);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    assert_int_equal(
+        dcu_storage_write_telemetry(storage, "202610180001", 1, 0x20010200u, 233.5), 0);
+    assert_int_equal(dcu_storage_flush(storage), 0);
+    dcu_node_destroy(node);
+    free(node_mem);
+    node_mem = NULL;
+    node = NULL;
+    node_cfg.point_store = NULL;
+    node_cfg.point_slots = NULL;
+    char product_name2[64];
+    snprintf(product_name2, sizeof(product_name2), "DCU_HOST_V2_R3_%d", (int)getpid());
+    setenv("EDGE_SHM_NAME", product_name2, 1);
+    node_cfg.product_name = product_name2;
+    node_mem = malloc(storage_size);
+    assert_non_null(node_mem);
+    node = dcu_node_create_in_test(node_mem, storage_size, &loop, &node_cfg);
+    assert_non_null(node);
+    assert_int_equal(dcu_node_set_relay(node, 0x20000400u, "202610180001", 5), 0);
+    assert_int_equal(dcu_node_set_relay(node, 0x20000401u, "202610180001", 5), 0);
+    ctx = (dcu_app_host_ctx_t){
+        .app_id = "demo",
+        .hub = dcu_node_get_datahub(node),
+        .store = dcu_node_get_point_store(node),
+        .latest_value = *dcu_node_get_latest_value_port(node),
+        .db = db,
+        .node = node,
+        .app_base = APP_BASE,
+        .grants = grants,
+    };
+    dcu_app_host_ports_init(&ports, &ctx);
+    assert_int_equal(ports.stream_pull(ports.ctx, 0, 4, records, 4, &count, reason,
+                                       sizeof(reason)),
+                     0);
+    assert_int_equal(count, 2);
+    assert_true(records[0].cursor > 1ull);
+    assert_true(records[1].cursor > records[0].cursor);
+    assert_int_equal(records[0].handle, 0x20010200u);
+    assert_float_equal(records[0].sample.number, 232.5, 0.0);
+    assert_float_equal(records[1].sample.number, 233.5, 0.0);
+    assert_int_equal(ports.stream_ack(ports.ctx, records[1].cursor, reason, sizeof(reason)), 0);
+
+    /* 100 unauthorized rows before 5 authorized rows sharing one timestamp:
+     * tag filtering precedes LIMIT and the durable bookmark survives ack. */
+    dcu_storage_t *storage2 = dcu_node_get_storage(node);
+    assert_non_null(storage2);
+    assert_non_null(storage2->db);
+    sqlite3_stmt *ins = NULL;
+    assert_int_equal(sqlite3_prepare_v2(storage2->db,
+                                        "INSERT INTO telemetry"
+                                        "(timestamp, tag_id, value, device_id, quality) "
+                                        "VALUES(?, ?, ?, ?, 0);",
+                                        -1, &ins, NULL),
+                     SQLITE_OK);
+    for (int i = 0; i < 100; i++) {
+        sqlite3_bind_int64(ins, 1, 1900000000 + i);
+        sqlite3_bind_int64(ins, 2, 9);
+        sqlite3_bind_double(ins, 3, 1.0);
+        sqlite3_bind_int64(ins, 4, 0);
+        assert_int_equal(sqlite3_step(ins), SQLITE_DONE);
+        sqlite3_reset(ins);
+    }
+    static const uint32_t kSharedTags[5] = {0x20010200u, 0x20010201u, 0x20010202u,
+                                            0x20000400u, 0x20000401u};
+    for (int i = 0; i < 5; i++) {
+        sqlite3_bind_int64(ins, 1, 2000000000);
+        sqlite3_bind_int64(ins, 2, (sqlite3_int64)kSharedTags[i]);
+        sqlite3_bind_double(ins, 3, 100.0 + i);
+        sqlite3_bind_int64(ins, 4, 1);
+        assert_int_equal(sqlite3_step(ins), SQLITE_DONE);
+        sqlite3_reset(ins);
+    }
+    sqlite3_finalize(ins);
+    int seen = 0;
+    uint64_t last_cursor = 0;
+    for (int batch = 0; batch < 3; batch++) {
+        assert_int_equal(ports.stream_pull(ports.ctx, 0, 2, records, 2, &count, reason,
+                                           sizeof(reason)),
+                         0);
+        assert_true(count == (size_t)(batch < 2 ? 2 : 1));
+        for (size_t i = 0; i < count; i++) {
+            assert_int_equal(records[i].handle, kSharedTags[seen]);
+            assert_float_equal(records[i].sample.number, 100.0 + seen, 0.0);
+            assert_int_equal(records[i].ts_ms, 2000000000000ull);
+            assert_true(records[i].cursor > last_cursor);
+            last_cursor = records[i].cursor;
+            assert_int_equal(ports.stream_ack(ports.ctx, records[i].cursor, reason,
+                                              sizeof(reason)),
+                             0);
+            seen++;
+        }
+    }
+    assert_int_equal(seen, 5);
+    assert_int_equal(ports.stream_pull(ports.ctx, 0, 2, records, 2, &count, reason,
+                                       sizeof(reason)),
+                     0);
+    assert_int_equal(count, 0);
+    sqlite3_stmt *stmt = NULL;
+    assert_int_equal(sqlite3_prepare_v2(storage2->db,
+                                        "SELECT COUNT(*) FROM app_stream_cursor "
+                                        "WHERE app_id='demo';",
+                                        -1, &stmt, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    assert_int_equal(sqlite3_column_int64(stmt, 0), 0);
+    sqlite3_finalize(stmt);
+    assert_int_equal(sqlite3_prepare_v2(storage2->db,
+                                        "SELECT acked_cursor FROM app_stream_state "
+                                        "WHERE app_id='demo';",
+                                        -1, &stmt, NULL),
+                     SQLITE_OK);
+    assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
+    assert_int_equal((uint64_t)sqlite3_column_int64(stmt, 0), last_cursor);
+    sqlite3_finalize(stmt);
 
     dcu_node_destroy(node);
     free(node_mem);
