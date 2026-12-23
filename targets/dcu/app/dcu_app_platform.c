@@ -499,6 +499,9 @@ static int uninstall_app(dcu_app_platform_t *platform, const char *app_id,
         app_tx_rollback(platform->db);
         return -1;
     }
+    if (edge_app_package_store_purge(platform->apps_dir, app_id) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "AppPlatform: package purge incomplete for %s", app_id);
+    }
     if (opts.disposition == APP_UNINSTALL_PURGE) {
         app_settings_remove(platform->db, app_id);
         if (edge_app_data_purge(config_or("EDGEC_APP_DATA_ROOT", "/var/edgeos/data/apps"),

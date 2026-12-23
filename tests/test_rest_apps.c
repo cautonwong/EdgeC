@@ -1622,6 +1622,13 @@ static void test_rest_apps_package_persist_rollback(void **state) {
     assert_int_equal(edge_app_mgr_get_app(mgr, "pkg-app", &stored), 0);
     assert_string_equal(stored.version, "1.0.0");
 
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/pkg-app/uninstall",
+                         "{\"disposition\":\"purge\"}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    assert_int_equal(access(app_dir, F_OK), -1);
+
     free(hex1);
     free(hex2);
     free(hex3);

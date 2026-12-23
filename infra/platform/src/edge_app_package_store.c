@@ -40,13 +40,74 @@ static int file_path(const char *dir, const char *name, char *out, size_t cap) {
 }
 
 static int create_absent_marker(const char *path) {
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
     int rc = fsync(fd);
     int saved = errno;
     close(fd);
     errno = saved;
     return rc;
+}
+
+static int reject_symlink(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
+    return S_ISLNK(st.st_mode) ? -1 : 0;
+}
+
+/* Recursively create root without following symlinks; returns an open dir fd. */
+static int mkdir_p_safe(const char *root) {
+    if (!root || !root[0] || strlen(root) >= PKG_STORE_PATH_MAX) return -1;
+    int fd = open(root[0] == '/' ? "/" : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    const char *p = root[0] == '/' ? root + 1 : root;
+    if (!p[0]) {
+        close(fd);
+        return -1;
+    }
+    for (;;) {
+        const char *slash = strchr(p, '/');
+        size_t len = slash ? (size_t)(slash - p) : strlen(p);
+        if (len == 0 || len >= 256 || (len == 1 && p[0] == '.') ||
+            (len == 2 && p[0] == '.' && p[1] == '.')) {
+            close(fd);
+            return -1;
+        }
+        char component[256];
+        memcpy(component, p, len);
+        component[len] = '\0';
+        if (mkdirat(fd, component, 0755) != 0 && errno != EEXIST) {
+            close(fd);
+            return -1;
+        }
+        int next = openat(fd, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(fd);
+        if (next < 0) return -1;
+        fd = next;
+        if (!slash) break;
+        p = slash + 1;
+    }
+    return fd;
+}
+
+static int ensure_app_dir(const char *apps_root, const char *app_id, char *dir, size_t cap) {
+    if (app_dir_path(apps_root, app_id, dir, cap) != 0) return -1;
+    int root_fd = mkdir_p_safe(apps_root);
+    if (root_fd < 0) return -1;
+    if (mkdirat(root_fd, app_id, 0755) != 0 && errno != EEXIST) {
+        close(root_fd);
+        return -1;
+    }
+    struct stat st;
+    if (fstatat(root_fd, app_id, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode)) {
+        close(root_fd);
+        return -1;
+    }
+    int app_fd = openat(root_fd, app_id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(root_fd);
+    if (app_fd < 0) return -1;
+    close(app_fd);
+    return 0;
 }
 
 static void clear_backup(const char *dir, const char *name) {
@@ -74,6 +135,10 @@ static int backup_one(const char *dir, const char *name) {
         file_path(dir, name_noprev, noprev, sizeof(noprev)) != 0) {
         return -1;
     }
+    if (reject_symlink(target) != 0 || reject_symlink(prev) != 0 ||
+        reject_symlink(noprev) != 0) {
+        return -1;
+    }
     (void)unlink(prev);
     (void)unlink(noprev);
     if (link(target, prev) == 0) return 0;
@@ -99,6 +164,10 @@ static int restore_one(const char *dir, const char *name) {
         file_path(dir, name_noprev, noprev, sizeof(noprev)) != 0) {
         return -1;
     }
+    if (reject_symlink(target) != 0 || reject_symlink(prev) != 0 ||
+        reject_symlink(noprev) != 0) {
+        return -1;
+    }
     if (access(prev, F_OK) == 0) {
         if (rename(prev, target) != 0) return -1;
         (void)unlink(noprev);
@@ -116,10 +185,7 @@ int edge_app_package_store_stage(const char *apps_root, const char *app_id,
                                  int backup_manifest) {
     if ((package_len > 0 && !package_data)) return -1;
     char dir[PKG_STORE_PATH_MAX];
-    if (app_dir_path(apps_root, app_id, dir, sizeof(dir)) != 0) return -1;
-    if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
-    struct stat st;
-    if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return -1;
+    if (ensure_app_dir(apps_root, app_id, dir, sizeof(dir)) != 0) return -1;
     if (package_data && package_len > 0) {
         char pkg[PKG_STORE_PATH_MAX];
         if (file_path(dir, "package.eapp", pkg, sizeof(pkg)) != 0 ||
@@ -160,4 +226,27 @@ int edge_app_package_store_abort(const char *apps_root, const char *app_id) {
 
 int edge_app_package_store_restore(const char *apps_root, const char *app_id) {
     return edge_app_package_store_abort(apps_root, app_id);
+}
+
+int edge_app_package_store_purge(const char *apps_root, const char *app_id) {
+    if (!apps_root || !apps_root[0] || !valid_app_id(app_id)) return -1;
+    int root_fd = open(apps_root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (root_fd < 0) return errno == ENOENT ? 0 : -1;
+    int app_fd = openat(root_fd, app_id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (app_fd < 0) {
+        int saved = errno;
+        close(root_fd);
+        return saved == ENOENT ? 0 : -1;
+    }
+    static const char *const names[] = {
+        "package.eapp", "package.eapp.prev", "package.eapp.noprev",
+        "manifest.json", "manifest.json.prev", "manifest.json.noprev",
+    };
+    int rc = 0;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (unlinkat(app_fd, names[i], 0) != 0 && errno != ENOENT) rc = -1;
+    }
+    close(app_fd);
+    close(root_fd);
+    return rc;
 }

@@ -27,3 +27,7 @@ int iems_app_package_abort(const char *app_id) {
 int iems_app_package_restore(const char *app_id) {
     return edge_app_package_store_restore(iems_apps_root(), app_id);
 }
+
+int iems_app_package_purge(const char *app_id) {
+    return edge_app_package_store_purge(iems_apps_root(), app_id);
+}

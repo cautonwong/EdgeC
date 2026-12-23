@@ -156,6 +156,20 @@ int edge_app_data_prepare(const char *data_root, const char *app_id, uint32_t ui
         return -1;
     }
     int app_fd = openat(root_fd, app_id, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (app_fd < 0 && errno == EACCES && geteuid() != 0) {
+        /* The launcher chowns the dir to the sandbox UID after launch #1, so a
+         * non-root product cannot open it read-only on later launches. Inspect
+         * the metadata via O_PATH and accept only the exact sandbox directory. */
+        int path_fd = openat(root_fd, app_id, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(root_fd);
+        if (path_fd < 0) return -1;
+        struct stat st;
+        int ok = fstat(path_fd, &st) == 0 && S_ISDIR(st.st_mode) &&
+                 (st.st_mode & 0777) == 0700 && st.st_uid == (uid_t)uid &&
+                 st.st_gid == (gid_t)gid;
+        close(path_fd);
+        return ok ? 0 : -1;
+    }
     close(root_fd);
     if (app_fd < 0) return -1;
     int chown_err = 0;

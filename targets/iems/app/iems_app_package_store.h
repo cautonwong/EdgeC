@@ -12,5 +12,6 @@ int iems_app_package_stage(const char *app_id, const void *data, size_t len, int
 int iems_app_package_commit(const char *app_id, int keep_previous);
 int iems_app_package_abort(const char *app_id);
 int iems_app_package_restore(const char *app_id);
+int iems_app_package_purge(const char *app_id);
 
 #endif

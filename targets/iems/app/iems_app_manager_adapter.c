@@ -334,7 +334,9 @@ static int _purge_private_data(iems_control_ctx_t *control, const char *app_id) 
         }
     }
 
-    const char *apps_dir = iems_config_get("EDGE_APPS_DIR");
+    if (iems_app_package_purge(app_id) != 0) rc = -1;
+    const char *apps_dir = iems_config_get("EDGEC_APPS_ROOT");
+    if (!apps_dir || !apps_dir[0]) apps_dir = iems_config_get("EDGE_APPS_DIR");
     if (!apps_dir || !apps_dir[0]) apps_dir = "/var/edgeos/apps";
     char path[512];
     snprintf(path, sizeof(path), "%s/%s/app-host", apps_dir, app_id);

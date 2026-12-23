@@ -17,6 +17,7 @@
 
 #include <sys/wait.h>
 #include "edge_app_data.h"
+#include "edge_app_package_store.h"
 
 static char g_tmp[128];
 
@@ -233,6 +234,182 @@ static int nonroot_prepare_child(const char *root) {
     return edge_app_data_prepare(root, "app", 12345, 12345) == 0 ? 0 : 1;
 }
 
+static int run_nonroot_prepare(const char *root, uint32_t uid, uint32_t gid) {
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        if (setgid(65534) != 0 || setuid(65534) != 0) _exit(77);
+        _exit(edge_app_data_prepare(root, "app", uid, gid) == 0 ? 0 : 1);
+    }
+    int status = 0;
+    assert_int_equal(waitpid(pid, &status, 0), pid);
+    assert_true(WIFEXITED(status));
+    return WEXITSTATUS(status);
+}
+
+static void test_prepare_nonroot_second_launch_after_launcher_chown(void **state) {
+    (void)state;
+    if (geteuid() != 0) {
+        skip();
+        return;
+    }
+    assert_int_equal(chmod(g_tmp, 0755), 0);
+    char root[512];
+    assert_int_equal(path_join(root, sizeof(root), g_tmp, "nrt2"), 0);
+    assert_int_equal(mkdir(root, 0700), 0);
+    assert_int_equal(chown(root, 65534, 65534), 0);
+    assert_int_equal(chmod(root, 0700), 0);
+    assert_int_equal(run_nonroot_prepare(root, 12345, 12345), 0);
+    char app[600];
+    assert_int_equal(path_join(app, sizeof(app), root, "app"), 0);
+    struct stat st;
+    assert_int_equal(stat(app, &st), 0);
+    assert_int_equal(st.st_uid, 65534);
+
+    /* Launcher chowns the dir to the sandbox UID/GID after launch #1. */
+    assert_int_equal(chown(app, 12345, 12345), 0);
+    assert_int_equal(chmod(app, 0700), 0);
+    assert_int_equal(run_nonroot_prepare(root, 12345, 12345), 0);
+    assert_int_equal(stat(app, &st), 0);
+    assert_int_equal(st.st_uid, 12345);
+    assert_int_equal(st.st_gid, 12345);
+
+    /* Wrong owner and wrong mode remain fail-closed on the 2nd launch. */
+    assert_int_equal(chown(app, 12346, 12345), 0);
+    assert_int_equal(run_nonroot_prepare(root, 12345, 12345), 1);
+    assert_int_equal(chown(app, 12345, 12345), 0);
+    assert_int_equal(chmod(app, 0755), 0);
+    assert_int_equal(run_nonroot_prepare(root, 12345, 12345), 1);
+    assert_int_equal(chmod(app, 0700), 0);
+
+    /* A symlinked app dir fails closed even if its target matches ownership. */
+    char outside[512];
+    char root3[512];
+    char link_app[600];
+    assert_int_equal(path_join(outside, sizeof(outside), g_tmp, "nrt2-out"), 0);
+    assert_int_equal(mkdir(outside, 0700), 0);
+    assert_int_equal(chown(outside, 65534, 65534), 0);
+    assert_int_equal(path_join(root3, sizeof(root3), g_tmp, "nrt3"), 0);
+    assert_int_equal(mkdir(root3, 0700), 0);
+    assert_int_equal(chown(root3, 65534, 65534), 0);
+    assert_int_equal(path_join(link_app, sizeof(link_app), root3, "app"), 0);
+    assert_int_equal(symlink(outside, link_app), 0);
+    assert_int_equal(run_nonroot_prepare(root3, 12345, 12345), 1);
+}
+
+static int write_blob(const char *path, const void *data, size_t len) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return -1;
+    const uint8_t *p = data;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, p + off, len - off);
+        if (n <= 0) {
+            close(fd);
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return close(fd);
+}
+
+static void test_package_store_missing_root_symlinks_and_purge(void **state) {
+    (void)state;
+    assert_int_equal(chmod(g_tmp, 0755), 0);
+    const char blob[] = "EDGEAPP1-package-store-test";
+    const size_t blob_len = sizeof(blob) - 1;
+    char root[512];
+    snprintf(root, sizeof(root), "%s/pkg/nested/apps", g_tmp);
+    assert_int_equal(edge_app_package_store_stage(root, "app", blob, blob_len, 1), 0);
+    char pkg[700];
+    char manifest[700];
+    char noprev[700];
+    assert_int_equal(path_join(pkg, sizeof(pkg), root, "app/package.eapp"), 0);
+    assert_int_equal(path_join(manifest, sizeof(manifest), root, "app/manifest.json"), 0);
+    assert_int_equal(path_join(noprev, sizeof(noprev), root, "app/manifest.json.noprev"), 0);
+    assert_true(exists(pkg));
+    assert_true(exists(noprev));
+    uint8_t got[64];
+    int fd = open(pkg, O_RDONLY);
+    assert_true(fd >= 0);
+    ssize_t got_len = read(fd, got, sizeof(got));
+    close(fd);
+    assert_int_equal(got_len, (ssize_t)blob_len);
+    assert_memory_equal(got, blob, blob_len);
+    assert_int_equal(edge_app_package_store_commit(root, "app", 0), 0);
+    assert_false(exists(noprev));
+
+    /* Purge removes every package/manifest artifact so rmdir can succeed. */
+    char pkg_prev[700], pkg_noprev[700], manifest_prev[700], manifest_noprev[700];
+    assert_int_equal(path_join(pkg_prev, sizeof(pkg_prev), root, "app/package.eapp.prev"), 0);
+    assert_int_equal(path_join(pkg_noprev, sizeof(pkg_noprev), root, "app/package.eapp.noprev"), 0);
+    assert_int_equal(path_join(manifest_prev, sizeof(manifest_prev), root,
+                               "app/manifest.json.prev"), 0);
+    assert_int_equal(path_join(manifest_noprev, sizeof(manifest_noprev), root,
+                               "app/manifest.json.noprev"), 0);
+    assert_int_equal(write_blob(manifest, "{}", 2), 0);
+    assert_int_equal(write_blob(pkg_prev, "prev", 4), 0);
+    assert_int_equal(write_blob(pkg_noprev, "", 0), 0);
+    assert_int_equal(write_blob(manifest_prev, "{}", 2), 0);
+    assert_int_equal(write_blob(manifest_noprev, "", 0), 0);
+    assert_int_equal(edge_app_package_store_purge(root, "app"), 0);
+    assert_false(exists(pkg));
+    assert_false(exists(manifest));
+    assert_false(exists(pkg_prev));
+    assert_false(exists(pkg_noprev));
+    assert_false(exists(manifest_prev));
+    assert_false(exists(manifest_noprev));
+    char appdir[700];
+    assert_int_equal(path_join(appdir, sizeof(appdir), root, "app"), 0);
+    assert_int_equal(rmdir(appdir), 0);
+    assert_int_equal(edge_app_package_store_purge(root, "app"), 0);
+
+    /* Symlinked apps_root component and symlinked app dir fail closed. */
+    char outside[512];
+    char sentinel[600];
+    assert_int_equal(path_join(outside, sizeof(outside), g_tmp, "pkg-out"), 0);
+    assert_int_equal(mkdir(outside, 0755), 0);
+    assert_int_equal(path_join(sentinel, sizeof(sentinel), outside, "keep"), 0);
+    assert_int_equal(write_byte(sentinel), 0);
+    char link_root[512];
+    assert_int_equal(path_join(link_root, sizeof(link_root), g_tmp, "pkg-linkroot"), 0);
+    assert_int_equal(symlink(outside, link_root), 0);
+    assert_int_equal(edge_app_package_store_stage(link_root, "app", blob, blob_len, 1), -1);
+    char escaped[700];
+    assert_int_equal(path_join(escaped, sizeof(escaped), outside, "app/package.eapp"), 0);
+    assert_false(exists(escaped));
+    assert_true(exists(sentinel));
+
+    char root2[512];
+    char link_app[600];
+    assert_int_equal(path_join(root2, sizeof(root2), g_tmp, "pkg2"), 0);
+    assert_int_equal(mkdir(root2, 0755), 0);
+    assert_int_equal(path_join(link_app, sizeof(link_app), root2, "app"), 0);
+    assert_int_equal(symlink(outside, link_app), 0);
+    assert_int_equal(edge_app_package_store_stage(root2, "app", blob, blob_len, 1), -1);
+    assert_false(exists(escaped));
+
+    /* Symlinked .noprev marker fails closed and does not touch its target. */
+    char root3[512];
+    char app3[600];
+    char noprev_link[700];
+    char link_target[600];
+    assert_int_equal(path_join(root3, sizeof(root3), g_tmp, "pkg3"), 0);
+    assert_int_equal(mkdir(root3, 0755), 0);
+    assert_int_equal(path_join(app3, sizeof(app3), root3, "app"), 0);
+    assert_int_equal(mkdir(app3, 0755), 0);
+    assert_int_equal(path_join(link_target, sizeof(link_target), outside, "marker-target"), 0);
+    assert_int_equal(write_byte(link_target), 0);
+    assert_int_equal(path_join(noprev_link, sizeof(noprev_link), app3,
+                               "manifest.json.noprev"), 0);
+    assert_int_equal(symlink(link_target, noprev_link), 0);
+    assert_int_equal(edge_app_package_store_stage(root3, "app", blob, blob_len, 1), -1);
+    char staged[700];
+    assert_int_equal(path_join(staged, sizeof(staged), app3, "package.eapp"), 0);
+    assert_false(exists(staged));
+    assert_true(exists(link_target));
+}
+
 static void test_prepare_nonroot_tolerates_chown_eperm(void **state) {
     (void)state;
     if (geteuid() != 0) {
@@ -269,6 +446,8 @@ int main(void) {
         cmocka_unit_test(test_prepare_and_usage),
         cmocka_unit_test(test_prepare_nested_missing_parents_and_symlink),
         cmocka_unit_test(test_prepare_nonroot_tolerates_chown_eperm),
+        cmocka_unit_test(test_prepare_nonroot_second_launch_after_launcher_chown),
+        cmocka_unit_test(test_package_store_missing_root_symlinks_and_purge),
     };
     return cmocka_run_group_tests(tests, setup, teardown);
 }

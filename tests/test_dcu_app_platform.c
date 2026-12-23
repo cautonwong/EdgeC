@@ -1023,6 +1023,15 @@ static void test_platform_package_persist_rollback_idempotency(void **state) {
     assert_true(hub_has_tool(hub, "app.dcu-demo.alpha"));
     assert_false(hub_has_tool(hub, "app.dcu-demo.beta"));
 
+    assert_int_equal(p->uninstall_app(p->ctx, "dcu-demo", "purge", NULL), 0);
+    pump_loop(&f, 8);
+    assert_int_equal(access(pkg_path, F_OK), -1);
+    assert_int_equal(access(prev_path, F_OK), -1);
+    assert_int_equal(access(manifest_path, F_OK), -1);
+    char appdir[640];
+    snprintf(appdir, sizeof(appdir), "%s/dcu-demo", f.apps_dir);
+    assert_int_equal(rmdir(appdir), 0);
+
     free(pkg1);
     free(pkg2);
     fixture_close(&f);

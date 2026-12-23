@@ -31,4 +31,7 @@ int edge_app_package_store_abort(const char *apps_root, const char *app_id);
 /** Restore the package and manifest saved by the last upgrade. */
 int edge_app_package_store_restore(const char *apps_root, const char *app_id);
 
+/** Remove package and manifest artifacts without following symlinks (idempotent). */
+int edge_app_package_store_purge(const char *apps_root, const char *app_id);
+
 #endif /* EDGE_APP_PACKAGE_STORE_H */

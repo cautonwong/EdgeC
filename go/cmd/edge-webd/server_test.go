@@ -591,6 +591,14 @@ func TestCatalogVerifyEd25519(t *testing.T) {
 		t.Fatalf("catalog verify reached product socket path %q", proxied)
 	}
 
+	// Bodies above maxCatalogBytes are capped and rejected without full buffering.
+	oversized := strings.Repeat("x", maxCatalogBytes+2)
+	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,
+		server.URL, operator.cookie, oversized)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge || env.Code != "CATALOG_TOO_LARGE" {
+		t.Fatalf("oversized catalog = %d/%s", resp.StatusCode, env.Code)
+	}
+
 	// Fake signature and tampered payload are both rejected.
 	fake := fmt.Sprintf(`{"payload":%q,"signature":"fake"}`, payload)
 	resp, env = mutationWithBody(t, server.URL, "/api/v1/apps/catalog/verify", operator.csrf,

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"regexp"
@@ -103,9 +104,10 @@ func validateCatalogPayload(payload string) ([]catalogApp, bool) {
 }
 
 func (w *webd) handleCatalogVerify(rw http.ResponseWriter, r *http.Request) {
-	body, err := readBody(r)
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxCatalogBytes+1))
 	if err != nil {
-		writeBodyError(rw, r, err)
+		writeError(rw, r, http.StatusBadRequest, "CATALOG_INVALID",
+			"catalog body could not be read")
 		return
 	}
 	if len(body) > maxCatalogBytes {
