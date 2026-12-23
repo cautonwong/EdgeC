@@ -490,7 +490,7 @@ static void fixture_init(fixture_t *f, const char *db_path) {
         {"demo", "alarms.emit", "core.alarm", 1},
         {"demo", "history.read", "U_A", 1},
         {"demo", "schedule.cron", "task-daily", 1},
-        {"demo", "mcp.tools", "app_tool_write", 1},
+        {"demo", "mcp.tools", "app.demo.app_tool_write", 1},
     };
     const app_grant_cache_point_t points[] = {
         {"demo", "value", 0, 1, 0},
@@ -1445,6 +1445,43 @@ static void assert_no_event(fixture_t *f, int fd) {
     assert_null(event);
 }
 
+static cJSON *read_plain_event_no_ack(fixture_t *f, int fd, const char *want_kind,
+                                      int timeout_ms, uint64_t *event_id_out) {
+    char frame[32768];
+    int elapsed = 0;
+    while (elapsed < timeout_ms) {
+        struct pollfd pfd = {.fd = fd, .events = POLLIN};
+        int pr = poll(&pfd, 1, 0);
+        if (pr > 0 && (pfd.revents & POLLIN)) {
+            if (read_frame_loop(&f->loop, fd, frame, sizeof(frame)) <= 0) return NULL;
+            cJSON *root = cJSON_Parse(frame);
+            if (!root) return NULL;
+            cJSON *fn = cJSON_GetObjectItem(root, "fn");
+            cJSON *args = cJSON_GetObjectItem(root, "args");
+            cJSON *kind = args ? cJSON_GetObjectItem(args, "kind") : NULL;
+            cJSON *payload = args ? cJSON_GetObjectItem(args, "payload") : NULL;
+            cJSON *id = cJSON_GetObjectItem(root, "id");
+            if (!cJSON_IsString(fn) || strcmp(fn->valuestring, "app_on_event") != 0 ||
+                !cJSON_IsString(kind) || !cJSON_IsString(payload) || !cJSON_IsNumber(id)) {
+                cJSON_Delete(root);
+                return NULL;
+            }
+            if (want_kind && strcmp(kind->valuestring, want_kind) != 0) {
+                cJSON_Delete(root);
+                return NULL;
+            }
+            if (event_id_out) *event_id_out = (uint64_t)id->valuedouble;
+            cJSON *inner = cJSON_Parse(payload->valuestring);
+            cJSON_Delete(root);
+            return inner;
+        }
+        uv_run(&f->loop, UV_RUN_NOWAIT);
+        usleep(1000);
+        elapsed++;
+    }
+    return NULL;
+}
+
 static void test_alarm_history_ac8(void **state) {
     (void)state;
     fixture_t f;
@@ -1558,6 +1595,74 @@ static void test_alarm_history_ac8(void **state) {
     cJSON_Delete(root);
     assert_int_equal(f.history_calls, 1);
 
+    stop_server(srv, &f, app_fd, sockets[0]);
+    fixture_close(&f);
+}
+
+static void test_boolean_scope_grants_ac8(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    const app_grant_cache_grant_t grants[] = {
+        {"demo", "tags.read", "U_A", 1},
+        {"demo", "alarms.emit", "", 1},
+        {"demo", "history.read", "", 1},
+    };
+    assert_int_equal(app_grant_cache_set(f.grants, grants, 3, NULL, 0, 2), 0);
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[8192];
+    cJSON *root = NULL;
+
+    assert_int_equal(app_call(&f, app_fd, &next_id, "alarm_raise",
+                              "{\"code\":\"app.boolean\",\"severity\":\"warn\",\"detail\":\"ok\"}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(f.alarm_raise_calls, 1);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "alarm_raise",
+                              "{\"code\":\"core.alarm\",\"severity\":\"critical\",\"detail\":\"x\"}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_scope");
+    cJSON_Delete(root);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "alarm_clear", "{\"code\":\"app.boolean\"}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(f.alarm_clear_calls, 1);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "alarm_clear", "{\"code\":\"core.alarm\"}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_scope");
+    cJSON_Delete(root);
+    assert_int_equal(f.alarm_clear_calls, 1);
+
+    /* Boolean history.read grant works, but exact tags.read handle ACL remains. */
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_history_query",
+                              "{\"handle\":7,\"start_ms\":1000,\"end_ms\":5000,\"max_rows\":2}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(f.history_calls, 1);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_history_query",
+                              "{\"handle\":8,\"start_ms\":1000,\"end_ms\":5000,\"max_rows\":2}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_scope");
+    cJSON_Delete(root);
+    assert_int_equal(f.history_calls, 1);
     stop_server(srv, &f, app_fd, sockets[0]);
     fixture_close(&f);
 }
@@ -1825,6 +1930,9 @@ static void test_cron_parser_regressions_ac8(void **state) {
     assert_int_equal(app_host_cron_matches("bad expr", monday), 0);
     assert_int_equal(app_host_cron_should_fire("30 12 * * *", monday - 60000, monday), 1);
     assert_int_equal(app_host_cron_should_fire("30 12 * * *", monday, monday + 30000), 0);
+    /* Backward NTP jump must not double-fire the same UTC minute. */
+    assert_int_equal(app_host_cron_should_fire("30 12 * * *", monday, monday - 60000), 0);
+    assert_int_equal(app_host_cron_should_fire("30 12 * * *", monday, monday), 0);
 
     char payload[192];
     assert_int_equal(app_host_schedule_fire_payload("task-daily", (uint64_t)monday, payload,
@@ -1870,6 +1978,22 @@ static void test_schedule_timer_ac8(void **state) {
 
     /* Same UTC minute must not fire twice. */
     assert_null(read_plain_event_timeout(&f, app_fd, "schedule_fire", 250));
+    /* A backward wall-clock jump must not re-arm the same minute. */
+    f.wall_ms = (uint64_t)(monday - 60000);
+    for (int i = 0; i < 250; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        usleep(1000);
+    }
+    assert_null(read_plain_event_timeout(&f, app_fd, "schedule_fire", 40));
+    f.wall_ms = (uint64_t)monday;
+    assert_null(read_plain_event_timeout(&f, app_fd, "schedule_fire", 250));
+    /* The timer is still alive and fires on the next matching Monday. */
+    f.wall_ms = (uint64_t)(monday + 7LL * 86400000LL);
+    cJSON *next = read_plain_event_timeout(&f, app_fd, "schedule_fire", 1000);
+    assert_non_null(next);
+    assert_int_equal((int64_t)cJSON_GetObjectItem(next, "wall_ms")->valuedouble,
+                     monday + 7LL * 86400000LL);
+    cJSON_Delete(next);
     assert_int_equal(app_host_server_remove_schedule(srv, "task-daily"), 0);
     assert_int_equal(app_host_server_remove_schedule(srv, "task-daily"), -1);
 
@@ -1945,7 +2069,8 @@ static void test_mcp_actions_l0_five_anti_and_ack_ac8(void **state) {
     memset(&spec, 0, sizeof(spec));
     spec.capabilities.mcp_tools = 1;
     spec.mcp_tools_count = 2;
-    snprintf(spec.mcp_tools[0].name, sizeof(spec.mcp_tools[0].name), "%s", "app_tool_write");
+    snprintf(spec.mcp_tools[0].name, sizeof(spec.mcp_tools[0].name), "%s",
+             "app.demo.app_tool_write");
     snprintf(spec.mcp_tools[0].description, sizeof(spec.mcp_tools[0].description), "%s",
              "app write action");
     snprintf(spec.mcp_tools[0].input_schema, sizeof(spec.mcp_tools[0].input_schema), "%s",
@@ -1954,7 +2079,7 @@ static void test_mcp_actions_l0_five_anti_and_ack_ac8(void **state) {
     spec.mcp_tools[0].security_level = 2;
     spec.mcp_tools[0].interlock_rule = 1;
     snprintf(spec.mcp_tools[1].name, sizeof(spec.mcp_tools[1].name), "%s",
-             "app_tool_unapproved");
+             "app.demo.app_tool_unapproved");
     snprintf(spec.mcp_tools[1].action_id, sizeof(spec.mcp_tools[1].action_id), "%s", "act-no");
     spec.mcp_tools[1].security_level = 2;
     spec.mcp_tools[1].interlock_rule = 0;
@@ -1962,8 +2087,8 @@ static void test_mcp_actions_l0_five_anti_and_ack_ac8(void **state) {
     assert_int_equal(app_host_mcp_register_from_spec(hub, srv, "demo", f.grants, &spec), 0);
 
     /* L0 caller cannot reach an L2 tool; action_invoke never reaches the app. */
-    char *resp_str = mcp_call_json(hub, "app_tool_write", "{\"value\":1}", MCP_SEC_L0_SAFE_READ,
-                                   NULL);
+    char *resp_str = mcp_call_json(hub, "app.demo.app_tool_write", "{\"value\":1}",
+                                   MCP_SEC_L0_SAFE_READ, NULL);
     assert_non_null(resp_str);
     cJSON *root = cJSON_Parse(resp_str);
     assert_non_null(root);
@@ -1974,8 +2099,8 @@ static void test_mcp_actions_l0_five_anti_and_ack_ac8(void **state) {
 
     /* L2 caller blocked by five-anti preflight when load current exceeds 0.5 A. */
     safety.state.load_current_a = 1.0;
-    resp_str = mcp_call_json(hub, "app_tool_write", "{\"value\":1}", MCP_SEC_L2_CRITICAL_ACTION,
-                             NULL);
+    resp_str = mcp_call_json(hub, "app.demo.app_tool_write", "{\"value\":1}",
+                             MCP_SEC_L2_CRITICAL_ACTION, NULL);
     assert_non_null(resp_str);
     root = cJSON_Parse(resp_str);
     assert_non_null(root);
@@ -1986,7 +2111,8 @@ static void test_mcp_actions_l0_five_anti_and_ack_ac8(void **state) {
 
     /* Unapproved (ungranted) contributed tool is not registered at all. */
     safety.state.load_current_a = 0.1;
-    resp_str = mcp_call_json(hub, "app_tool_unapproved", "{}", MCP_SEC_L2_CRITICAL_ACTION, NULL);
+    resp_str = mcp_call_json(hub, "app.demo.app_tool_unapproved", "{}",
+                             MCP_SEC_L2_CRITICAL_ACTION, NULL);
     assert_non_null(resp_str);
     root = cJSON_Parse(resp_str);
     assert_non_null(root);
@@ -1995,9 +2121,9 @@ static void test_mcp_actions_l0_five_anti_and_ack_ac8(void **state) {
     free(resp_str);
     assert_no_event(&f, app_fd);
 
-    /* Approved L2 call reaches action_invoke and settles on action_ack. */
-    resp_str = mcp_call_json(hub, "app_tool_write", "{\"value\":1}", MCP_SEC_L2_CRITICAL_ACTION,
-                             NULL);
+    /* Approved L2 call queues action_invoke and returns pending, not accepted. */
+    resp_str = mcp_call_json(hub, "app.demo.app_tool_write", "{\"value\":1}",
+                             MCP_SEC_L2_CRITICAL_ACTION, NULL);
     assert_non_null(resp_str);
     root = cJSON_Parse(resp_str);
     assert_non_null(root);
@@ -2015,6 +2141,8 @@ static void test_mcp_actions_l0_five_anti_and_ack_ac8(void **state) {
     char req_id[64];
     snprintf(req_id, sizeof(req_id), "%s", cJSON_GetObjectItem(inner_result, "req_id")->valuestring);
     assert_string_equal(cJSON_GetObjectItem(inner_result, "action_id")->valuestring, "act-write");
+    assert_string_equal(cJSON_GetObjectItem(inner_result, "status")->valuestring, "pending");
+    assert_null(cJSON_GetObjectItem(inner_result, "accepted"));
     cJSON_Delete(inner_result);
     free(inner_text);
 
@@ -2040,7 +2168,152 @@ static void test_mcp_actions_l0_five_anti_and_ack_ac8(void **state) {
     assert_int_equal(f.action_ack_ok, 1);
     assert_string_equal(f.action_ack_req, req_id);
     assert_string_equal(f.action_ack_result, "{\"done\":1}");
+    mcp_app_action_result_t action_result;
+    assert_int_equal(mcp_bus_get_app_action_result(hub, req_id, &action_result), 0);
+    assert_int_equal(action_result.status, MCP_APP_ACTION_COMPLETED);
+    assert_true(action_result.ok);
+    assert_string_equal(action_result.result_json, "{\"done\":1}");
 
+    /* action_ack(ok:false) settles the exact failed terminal state. */
+    resp_str = mcp_call_json(hub, "app.demo.app_tool_write", "{\"value\":2}",
+                             MCP_SEC_L2_CRITICAL_ACTION, NULL);
+    assert_non_null(resp_str);
+    root = cJSON_Parse(resp_str);
+    cJSON *result2 = cJSON_GetObjectItem(root, "result");
+    cJSON *content2 = result2 ? cJSON_GetObjectItem(result2, "content") : NULL;
+    cJSON *text2 = content2 ? cJSON_GetObjectItem(cJSON_GetArrayItem(content2, 0), "text")
+                            : NULL;
+    assert_true(cJSON_IsString(text2));
+    char *inner_text2 = strdup(text2->valuestring);
+    cJSON_Delete(root);
+    free(resp_str);
+    cJSON *inner2 = cJSON_Parse(inner_text2);
+    assert_non_null(inner2);
+    char req_id2[64];
+    snprintf(req_id2, sizeof(req_id2), "%s",
+             cJSON_GetObjectItem(inner2, "req_id")->valuestring);
+    cJSON_Delete(inner2);
+    free(inner_text2);
+    cJSON *event2 = read_plain_event_timeout(&f, app_fd, "action_invoke", 500);
+    assert_non_null(event2);
+    assert_string_equal(cJSON_GetObjectItem(event2, "req_id")->valuestring, req_id2);
+    cJSON_Delete(event2);
+    char ack_args2[256];
+    snprintf(ack_args2, sizeof(ack_args2),
+             "{\"ack\":{\"req_id\":\"%s\",\"ok\":false,\"result_json\":\"{\\\"why\\\":1}\","
+             "\"code\":\"denied_policy\"}}",
+             req_id2);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "action_ack", ack_args2, resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(f.action_ack_calls, 2);
+    assert_int_equal(f.action_ack_ok, 0);
+    assert_string_equal(f.action_ack_code, "denied_policy");
+    assert_int_equal(mcp_bus_get_app_action_result(hub, req_id2, &action_result), 0);
+    assert_int_equal(action_result.status, MCP_APP_ACTION_FAILED);
+    assert_false(action_result.ok);
+    assert_string_equal(action_result.code, "denied_policy");
+    assert_string_equal(action_result.result_json, "{\"why\":1}");
+
+    /* Unregister/disconnect while an action is pending settles disconnected. */
+    resp_str = mcp_call_json(hub, "app.demo.app_tool_write", "{\"value\":3}",
+                             MCP_SEC_L2_CRITICAL_ACTION, NULL);
+    assert_non_null(resp_str);
+    root = cJSON_Parse(resp_str);
+    cJSON *result3 = cJSON_GetObjectItem(root, "result");
+    cJSON *content3 = result3 ? cJSON_GetObjectItem(result3, "content") : NULL;
+    cJSON *text3 = content3 ? cJSON_GetObjectItem(cJSON_GetArrayItem(content3, 0), "text")
+                            : NULL;
+    assert_true(cJSON_IsString(text3));
+    char *inner_text3 = strdup(text3->valuestring);
+    cJSON_Delete(root);
+    free(resp_str);
+    cJSON *inner3 = cJSON_Parse(inner_text3);
+    assert_non_null(inner3);
+    char req_id3[64];
+    snprintf(req_id3, sizeof(req_id3), "%s",
+             cJSON_GetObjectItem(inner3, "req_id")->valuestring);
+    cJSON_Delete(inner3);
+    free(inner_text3);
+    cJSON *event3 = read_plain_event_timeout(&f, app_fd, "action_invoke", 500);
+    assert_non_null(event3);
+    cJSON_Delete(event3);
+    app_host_mcp_unregister(hub, "demo");
+    assert_int_equal(mcp_bus_get_app_action_result(hub, req_id3, &action_result), 0);
+    assert_int_equal(action_result.status, MCP_APP_ACTION_DISCONNECTED);
+    assert_false(action_result.ok);
+
+    app_host_mcp_unregister(hub, "demo");
+    stop_server(srv, &f, app_fd, sockets[0]);
+    mcp_bus_hub_destroy(hub);
+    fixture_close(&f);
+}
+
+static void test_mcp_action_timeout_result_ac8(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    f.now_ms = 1000;
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    app_spec_t spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.capabilities.mcp_tools = 1;
+    spec.mcp_tools_count = 1;
+    snprintf(spec.mcp_tools[0].name, sizeof(spec.mcp_tools[0].name), "%s",
+             "app.demo.app_tool_write");
+    snprintf(spec.mcp_tools[0].action_id, sizeof(spec.mcp_tools[0].action_id), "%s",
+             "act-write");
+    snprintf(spec.mcp_tools[0].input_schema, sizeof(spec.mcp_tools[0].input_schema), "%s",
+             "{\"type\":\"object\"}");
+    spec.mcp_tools[0].security_level = 2;
+    spec.mcp_tools[0].interlock_rule = 0;
+    assert_int_equal(app_host_mcp_register_from_spec(hub, srv, "demo", f.grants, &spec), 0);
+    char *resp_str = mcp_call_json(hub, "app.demo.app_tool_write", "{}",
+                                   MCP_SEC_L2_CRITICAL_ACTION, NULL);
+    assert_non_null(resp_str);
+    cJSON *root = cJSON_Parse(resp_str);
+    cJSON *text = cJSON_GetObjectItem(
+        cJSON_GetArrayItem(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "content"),
+                           0),
+        "text");
+    assert_true(cJSON_IsString(text));
+    char *inner_text = strdup(text->valuestring);
+    cJSON_Delete(root);
+    free(resp_str);
+    cJSON *inner = cJSON_Parse(inner_text);
+    assert_non_null(inner);
+    char req_id[64];
+    snprintf(req_id, sizeof(req_id), "%s", cJSON_GetObjectItem(inner, "req_id")->valuestring);
+    cJSON_Delete(inner);
+    free(inner_text);
+    uint64_t event_id = 0;
+    cJSON *event = read_plain_event_no_ack(&f, app_fd, "action_invoke", 500, &event_id);
+    assert_non_null(event);
+    cJSON_Delete(event);
+    /* Advance the virtual clock past the 5000ms MCP deadline before acking the
+     * event; keepalive_rearm then arms with delay 0 and expires the action. */
+    f.now_ms = 7000;
+    char ack[64];
+    snprintf(ack, sizeof(ack), "{\"id\":%llu}", (unsigned long long)event_id);
+    assert_int_equal(send_frame_fd(app_fd, ack), 0);
+    mcp_app_action_result_t result;
+    memset(&result, 0, sizeof(result));
+    for (int i = 0; i < 500; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        if (mcp_bus_get_app_action_result(hub, req_id, &result) == 0 &&
+            result.status != MCP_APP_ACTION_PENDING) {
+            break;
+        }
+        usleep(1000);
+    }
+    assert_int_equal(result.status, MCP_APP_ACTION_TIMED_OUT);
+    assert_false(result.ok);
     app_host_mcp_unregister(hub, "demo");
     stop_server(srv, &f, app_fd, sockets[0]);
     mcp_bus_hub_destroy(hub);
@@ -2153,12 +2426,14 @@ int main(void) {
         cmocka_unit_test(test_destroy_inside_expire_commands_ac5),
         cmocka_unit_test(test_destroy_inside_command_ack_ac5),
         cmocka_unit_test(test_alarm_history_ac8),
+        cmocka_unit_test(test_boolean_scope_grants_ac8),
         cmocka_unit_test(test_action_invoke_ack_cross_settlement_ac8),
         cmocka_unit_test(test_action_timeout_and_keepalive_ac8),
         cmocka_unit_test(test_action_ack_destroy_closing_guard_ac8),
         cmocka_unit_test(test_cron_parser_regressions_ac8),
         cmocka_unit_test(test_schedule_timer_ac8),
         cmocka_unit_test(test_mcp_actions_l0_five_anti_and_ack_ac8),
+        cmocka_unit_test(test_mcp_action_timeout_result_ac8),
         cmocka_unit_test(test_value_range_validation_ac4),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

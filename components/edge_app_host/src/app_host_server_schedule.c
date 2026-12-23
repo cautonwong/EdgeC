@@ -26,6 +26,27 @@ uint64_t app_host_server_now_ms(const app_host_server_t *srv) {
     return 0;
 }
 
+int ah_server_is_loop_thread(const app_host_server_t *srv) {
+    if (!srv) return 0;
+    uv_thread_t self = uv_thread_self();
+    return uv_thread_equal(&srv->loop_thread, &self) ? 1 : 0;
+}
+
+void app_host_server_clear_schedules(app_host_server_t *srv) {
+    if (!srv) return;
+    memset(srv->schedule_jobs, 0, sizeof(srv->schedule_jobs));
+    uv_timer_stop(&srv->schedule);
+}
+
+size_t app_host_server_schedule_count(const app_host_server_t *srv) {
+    if (!srv) return 0;
+    size_t count = 0;
+    for (size_t i = 0; i < APP_HOST_MAX_SCHEDULE_JOBS; i++) {
+        if (srv->schedule_jobs[i].used) count++;
+    }
+    return count;
+}
+
 int app_host_server_send_schedule_fire(app_host_server_t *srv, const char *task_id,
                                        uint64_t wall_ms) {
     if (!srv || !task_id || !task_id[0] || srv->closing) return -1;
@@ -48,7 +69,7 @@ static void on_schedule_timer(uv_timer_t *handle) {
             (void)app_host_server_send_schedule_fire(srv, job->task_id, (uint64_t)now);
             if (srv->closing) return;
         }
-        job->last_wall_ms = now;
+        if (now > job->last_wall_ms) job->last_wall_ms = now;
     }
     if (active == 0) uv_timer_stop(&srv->schedule);
     if (!srv->closing) ah_keepalive_rearm(srv);

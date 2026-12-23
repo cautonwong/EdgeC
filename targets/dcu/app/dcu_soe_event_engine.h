@@ -15,7 +15,10 @@ extern "C" {
 #include <stdint.h>
 
 #define DCU_MAX_SOE_EVENTS 512
-#define DCU_MAX_APP_ALARMS 16
+#define DCU_MAX_APP_ALARMS 64
+#define DCU_MAX_APP_ALARMS_PER_SOURCE 8
+#define DCU_APP_ALARM_ERR_INVALID (-1)
+#define DCU_APP_ALARM_ERR_QUOTA (-2)
 
 typedef enum {
     OAD_EVT_OVERVOLTAGE = 0x3000,       // 3000: 过压事件 (Overvoltage)
@@ -46,7 +49,7 @@ typedef struct {
 } dcu_soe_event_record_t;
 
 typedef struct {
-    char source[64];
+    char source[96];
     char code[64];
     char level[16];
     char detail[128];
@@ -84,6 +87,8 @@ int dcu_soe_raise_app_alarm(dcu_soe_event_engine_t* engine, const char* source, 
                             const char* severity, const char* detail, uint64_t timestamp_ms);
 int dcu_soe_clear_app_alarm(dcu_soe_event_engine_t* engine, const char* source, const char* code,
                             uint64_t timestamp_ms);
+/** Clear every active alarm owned by source (e.g. on app uninstall). */
+int dcu_soe_clear_app_source(dcu_soe_event_engine_t* engine, const char* source);
 int dcu_soe_app_alarm_active(const dcu_soe_event_engine_t* engine, const char* source,
                              const char* code);
 

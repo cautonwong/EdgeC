@@ -661,6 +661,64 @@ static void test_contributes_mcp_tools_and_schedules(void **state) {
     assert_int_equal(edge_app_manifest_validate_json(duplicate_schedule, reason, sizeof(reason)),
                      -1);
     assert_non_null(strstr(reason, "duplicate schedule task_id"));
+
+    const char *abi1_contributes =
+        "{\"abi\":1,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"app.demo.t\"}]}}}";
+    assert_int_equal(edge_app_manifest_validate_json(abi1_contributes, reason, sizeof(reason)),
+                     -1);
+    assert_non_null(strstr(reason, "requires abi 2 and capabilities.mcp.tools"));
+
+    const char *missing_mcp_cap =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"app.demo.t\"}]}}}";
+    assert_int_equal(edge_app_manifest_validate_json(missing_mcp_cap, reason, sizeof(reason)),
+                     -1);
+    assert_non_null(strstr(reason, "requires abi 2 and capabilities.mcp.tools"));
+
+    const char *missing_sched_cap =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+        "\"contributes\":{\"schedules\":[{\"task_id\":\"t\",\"cron\":\"* * * * *\"}]}}";
+    assert_int_equal(edge_app_manifest_validate_json(missing_sched_cap, reason, sizeof(reason)),
+                     -1);
+    assert_non_null(strstr(reason, "requires abi 2 and capabilities.schedule.cron"));
+
+    const char *bad_crons[] = {"/5 * * * *", "30,bogus * * * *", "a b c d e", "60 * * * *",
+                               "30 12 * * 8", "30 12 * *", "*/5 * * * * extra"};
+    for (size_t i = 0; i < sizeof(bad_crons) / sizeof(bad_crons[0]); i++) {
+        char bad_cron_manifest[768];
+        snprintf(bad_cron_manifest, sizeof(bad_cron_manifest),
+                 "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+                 "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+                 "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+                 "\"capabilities\":{\"schedule.cron\":true},"
+                 "\"contributes\":{\"schedules\":[{\"task_id\":\"t\",\"cron\":\"%s\"}]}}",
+                 bad_crons[i]);
+        assert_int_equal(edge_app_manifest_validate_json(bad_cron_manifest, reason,
+                                                         sizeof(reason)),
+                         -1);
+    }
+    const char *bad_task_ids[] = {"bad\\\"id", "bad\\\\id", "bad\\u0001id"};
+    for (size_t i = 0; i < sizeof(bad_task_ids) / sizeof(bad_task_ids[0]); i++) {
+        char bad_task_manifest[768];
+        snprintf(bad_task_manifest, sizeof(bad_task_manifest),
+                 "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+                 "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+                 "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+                 "\"capabilities\":{\"schedule.cron\":true},"
+                 "\"contributes\":{\"schedules\":[{\"task_id\":\"%s\","
+                 "\"cron\":\"* * * * *\"}]}}",
+                 bad_task_ids[i]);
+        assert_int_equal(edge_app_manifest_validate_json(bad_task_manifest, reason,
+                                                         sizeof(reason)),
+                         -1);
+    }
 }
 
 int main(void) {

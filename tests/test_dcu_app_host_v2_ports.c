@@ -447,6 +447,56 @@ static void test_dcu_v2_ports_wired(void **state) {
     assert_int_equal((uint64_t)sqlite3_column_int64(stmt, 0), last_cursor);
     sqlite3_finalize(stmt);
 
+    /* Per-app alarm quota (max 8 active per source), 63-char app_id source
+     * width, and uninstall source cleanup. */
+    char long_id[64];
+    memset(long_id, 'd', 63);
+    long_id[63] = '\0';
+    app_grant_cache_grant_t quota_grants[3];
+    memset(quota_grants, 0, sizeof(quota_grants));
+    snprintf(quota_grants[0].app_id, sizeof(quota_grants[0].app_id), "demo");
+    snprintf(quota_grants[0].capability, sizeof(quota_grants[0].capability), "alarms.emit");
+    snprintf(quota_grants[1].app_id, sizeof(quota_grants[1].app_id), "otherapp");
+    snprintf(quota_grants[1].capability, sizeof(quota_grants[1].capability), "alarms.emit");
+    snprintf(quota_grants[2].app_id, sizeof(quota_grants[2].app_id), "%s", long_id);
+    snprintf(quota_grants[2].capability, sizeof(quota_grants[2].capability), "alarms.emit");
+    assert_int_equal(app_grant_cache_set(grants, quota_grants, 3, NULL, 0, 6), 0);
+    for (int i = 0; i < 8; i++) {
+        char code[24];
+        snprintf(code, sizeof(code), "quota.%d", i);
+        assert_int_equal(ports.alarm_raise(ports.ctx, code, "warn", "d", reason, sizeof(reason)),
+                         0);
+    }
+    assert_int_equal(ports.alarm_raise(ports.ctx, "quota.9", "warn", "d", reason,
+                                       sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_quota");
+    dcu_app_host_ctx_t other_ctx = ctx;
+    other_ctx.app_id = "otherapp";
+    app_host_ports_t other_ports;
+    dcu_app_host_ports_init(&other_ports, &other_ctx);
+    assert_int_equal(other_ports.alarm_raise(other_ports.ctx, "other.1", "warn", "d", reason,
+                                             sizeof(reason)),
+                     0);
+    dcu_app_host_ctx_t long_ctx = ctx;
+    long_ctx.app_id = long_id;
+    app_host_ports_t long_ports;
+    dcu_app_host_ports_init(&long_ports, &long_ctx);
+    assert_int_equal(long_ports.alarm_raise(long_ports.ctx, "long.code", "critical", "d", reason,
+                                            sizeof(reason)),
+                     0);
+    const dcu_soe_event_engine_t *soe2 = dcu_node_get_soe_engine(node);
+    assert_non_null(soe2);
+    char expected_source[96];
+    snprintf(expected_source, sizeof(expected_source), "app.%s", long_id);
+    assert_int_equal(dcu_soe_app_alarm_active(soe2, expected_source, "long.code"), 1);
+    uint32_t before_clear = dcu_soe_get_active_alarms(soe2);
+    assert_int_equal(dcu_node_app_alarm_clear_source(node, "app.otherapp"), 0);
+    assert_int_equal(dcu_soe_get_active_alarms(soe2), before_clear - 1);
+    assert_int_equal(long_ports.alarm_clear(long_ports.ctx, "long.code", reason, sizeof(reason)),
+                     0);
+    assert_int_equal(dcu_soe_app_alarm_active(soe2, expected_source, "long.code"), 0);
+
     dcu_node_destroy(node);
     free(node_mem);
     sqlite_svc_destroy(db);

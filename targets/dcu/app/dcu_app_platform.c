@@ -6,6 +6,7 @@
 #include "dcu_app_platform.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@
 #include "edge_app_data.h"
 #include "edge_authz_sqlite.h"
 #include "edgeos/edge_eapp.h"
+#include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_app_export.h"
 #include "edgeos/app_settings.h"
 #include "edge_log.h"
@@ -59,6 +61,7 @@ struct dcu_app_platform_s {
     edge_app_mgr_t *mgr;
     void *mgr_mem;
     app_host_runtime_t *runtime;
+    mcp_bus_hub_t *mcp_hub;
     app_grant_cache_t *grants;
     void *grants_mem;
     dcu_app_host_ctx_t host;
@@ -182,7 +185,60 @@ static void publish_snapshot(dcu_app_platform_t *platform) {
 
 static int refresh_grants(dcu_app_platform_t *platform) {
     if (!platform) return -1;
-    return app_grant_cache_sqlite_load(platform->db, platform->grants);
+    int rc = app_grant_cache_sqlite_load(platform->db, platform->grants);
+    if (rc == 0 && platform->runtime) app_host_runtime_refresh_contributes(platform->runtime);
+    return rc;
+}
+
+static int _dcu_mcp_read_safety_state(void *ctx, mcp_bus_safety_state_t *out) {
+    dcu_app_platform_t *platform = (dcu_app_platform_t *)ctx;
+    if (!platform || !platform->node || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    const edge_latest_value_port_t *lv = dcu_node_get_latest_value_port(platform->node);
+    if (!lv || !lv->read_device) return -1;
+    PipeMsg msg;
+    int any = 0;
+    if (lv->read_device(lv->ctx, OAD_CURRENT, 0, &msg) == 0 && isfinite(msg.payload.val.f)) {
+        out->load_current_a = msg.payload.val.f;
+        out->valid_mask |= MCP_SAFETY_LOAD_CURRENT;
+        any = 1;
+    }
+    if (lv->read_device(lv->ctx, OAD_VOLTAGE, 0, &msg) == 0 && isfinite(msg.payload.val.f)) {
+        out->bus_voltage_v = msg.payload.val.f;
+        out->valid_mask |= MCP_SAFETY_BUS_VOLTAGE;
+        any = 1;
+    }
+    return any ? 0 : -1;
+}
+
+static int _dcu_mcp_verify_supervisor(void *ctx, const char *operator_id, const char *token) {
+    (void)ctx;
+    (void)operator_id;
+    const char *expected = dcu_config_get("EDGEOS_SUPERVISOR_TOKEN");
+    if (!expected || !expected[0] || !token || !token[0]) return 0;
+    size_t expected_len = strlen(expected);
+    size_t token_len = strlen(token);
+    size_t n = expected_len > token_len ? expected_len : token_len;
+    unsigned char diff = (unsigned char)(expected_len ^ token_len);
+    for (size_t i = 0; i < n; i++) {
+        unsigned char a = i < expected_len ? (unsigned char)expected[i] : 0;
+        unsigned char b = i < token_len ? (unsigned char)token[i] : 0;
+        diff |= (unsigned char)(a ^ b);
+    }
+    return diff == 0 ? 1 : 0;
+}
+
+static int init_mcp_hub(dcu_app_platform_t *platform, uv_loop_t *loop) {
+    edge_mcp_env_t env;
+    memset(&env, 0, sizeof(env));
+    env.loop = loop;
+    mcp_bus_security_port_t security = {
+        .ctx = platform,
+        .read_safety_state = _dcu_mcp_read_safety_state,
+        .verify_supervisor = _dcu_mcp_verify_supervisor,
+    };
+    platform->mcp_hub = mcp_bus_hub_create_with_security(&env, &security);
+    return platform->mcp_hub ? 0 : -1;
 }
 
 static app_execution_profile_t execution_profile_of(const app_manifest_t *m) {
@@ -279,7 +335,8 @@ static int install_locked(dcu_app_platform_t *platform, const char *manifest_jso
     }
     refresh_grants(platform);
     if (platform->runtime) {
-        (void)app_host_runtime_register_contributes(platform->runtime, manifest.id, &spec);
+        (void)app_host_runtime_register_contributes_json(platform->runtime, manifest.id,
+                                                         manifest_json);
     }
     publish_snapshot(platform);
     return start_app(platform, manifest.id);
@@ -358,6 +415,12 @@ static int uninstall_app(dcu_app_platform_t *platform, const char *app_id,
                                 app_id) != 0) {
             LOG_ERROR(LOG_CAT_CORE, "AppPlatform: data_dir purge incomplete for %s", app_id);
         }
+    }
+    if (platform->runtime) app_host_runtime_unregister_contributes(platform->runtime, app_id);
+    char source[96];
+    int source_len = snprintf(source, sizeof(source), "app.%s", app_id);
+    if (source_len > 0 && (size_t)source_len < sizeof(source)) {
+        (void)dcu_node_app_alarm_clear_source(platform->node, source);
     }
     refresh_grants(platform);
     publish_snapshot(platform);
@@ -502,7 +565,8 @@ static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wa
     }
     refresh_grants(platform);
     if (platform->runtime) {
-        (void)app_host_runtime_register_contributes(platform->runtime, manifest.id, &spec);
+        (void)app_host_runtime_register_contributes_json(platform->runtime, manifest.id,
+                                                         manifest_json);
     }
     app_manifest_t current;
     if (edge_app_mgr_get_app(platform->mgr, manifest.id, &current) == 0 &&
@@ -814,6 +878,10 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
     };
     platform->host.node = node;
     dcu_app_host_product_init(&platform->host);
+    if (init_mcp_hub(platform, loop) != 0) {
+        snprintf(reason, reason_size, "mcp hub unavailable");
+        goto fail;
+    }
 
     launcher = edge_launcher_env_bypass_allowed() ? dcu_config_get("EDGEC_LAUNCHER") : NULL;
     require = edge_launcher_env_bypass_allowed()
@@ -822,6 +890,7 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
     runtime_cfg = (app_host_runtime_config_t){
         .product = &platform->host.product,
         .grants = platform->grants,
+        .mcp_hub = platform->mcp_hub,
         .app_host_path = config_or("EDGEC_APP_HOST_PATH", "/usr/libexec/edgeos/app-host"),
         .apps_root = platform->apps_dir,
         .launcher_socket = dcu_config_get("EDGEC_LAUNCHER_SOCKET"),
@@ -854,11 +923,22 @@ fail:
 void dcu_app_platform_destroy(dcu_app_platform_t *platform) {
     if (!platform) return;
     if (platform->runtime) app_host_runtime_destroy(platform->runtime);
+    if (platform->mcp_hub) mcp_bus_hub_destroy(platform->mcp_hub);
+    platform->mcp_hub = NULL;
     if (platform->mgr) edge_app_mgr_destroy(platform->mgr);
     free(platform->mgr_mem);
     free(platform->grants_mem);
     if (platform->db) sqlite_svc_destroy(platform->db);
     free(platform);
+}
+
+mcp_bus_hub_t *dcu_app_platform_get_mcp_hub(dcu_app_platform_t *platform) {
+    return platform ? platform->mcp_hub : NULL;
+}
+
+int dcu_app_platform_schedule_count(dcu_app_platform_t *platform, const char *app_id) {
+    if (!platform || !platform->runtime) return -1;
+    return app_host_runtime_active_schedule_count(platform->runtime, app_id);
 }
 
 void dcu_app_platform_fill_port(dcu_app_platform_t *platform, rest_control_port_t *port) {

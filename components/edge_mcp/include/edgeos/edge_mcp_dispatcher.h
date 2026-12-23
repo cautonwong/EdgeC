@@ -103,6 +103,17 @@ int edge_mcp_register_tool(edge_mcp_dispatcher_t *disp, const edge_mcp_tool_def_
  */
 int edge_mcp_unregister_tool(edge_mcp_dispatcher_t *disp, const char *tool_name);
 
+/** Return 1 when a tool with this exact name is registered. */
+int edge_mcp_has_tool(edge_mcp_dispatcher_t *disp, const char *tool_name);
+
+/**
+ * @brief Unregister a tool only when its handler/context still belong to the
+ * caller, so one provider can never delete another provider's tool.
+ */
+int edge_mcp_unregister_tool_owned(edge_mcp_dispatcher_t *disp, const char *tool_name,
+                                   edge_mcp_tool_handler_t handler,
+                                   edge_mcp_tool_ctx_handler_t ctx_handler, void *ctx);
+
 /**
  * @brief Dispatch a raw JSON-RPC 2.0 request string and return the response JSON string
  * @param disp Dispatcher instance

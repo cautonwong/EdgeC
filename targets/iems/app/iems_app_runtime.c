@@ -30,6 +30,15 @@ int iems_app_runtime_register_contributes(iems_app_runtime_t *rt, const char *ap
     return rt ? app_host_runtime_register_contributes(rt->inner, app_id, spec) : -1;
 }
 
+int iems_app_runtime_register_contributes_json(iems_app_runtime_t *rt, const char *app_id,
+                                               const char *manifest_json) {
+    return rt ? app_host_runtime_register_contributes_json(rt->inner, app_id, manifest_json) : -1;
+}
+
+void iems_app_runtime_unregister_contributes(iems_app_runtime_t *rt, const char *app_id) {
+    if (rt) app_host_runtime_unregister_contributes(rt->inner, app_id);
+}
+
 static const char *config_or(const char *name, const char *fallback) {
     const char *value = iems_config_get(name);
     return (value && value[0]) ? value : fallback;
@@ -198,7 +207,10 @@ int iems_app_runtime_notify_settings_changed(iems_app_runtime_t *rt, const char 
 }
 
 int iems_app_runtime_refresh_grants(iems_app_runtime_t *rt) {
-    return rt ? iems_app_host_ports_refresh(&rt->host) : -1;
+    if (!rt) return -1;
+    int rc = iems_app_host_ports_refresh(&rt->host);
+    if (rc == 0) app_host_runtime_refresh_contributes(rt->inner);
+    return rc;
 }
 
 const app_host_product_ports_t *iems_app_runtime_product(const iems_app_runtime_t *rt) {

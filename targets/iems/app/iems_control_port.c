@@ -367,7 +367,8 @@ int iems_ctrl_upgrade_app(void *ctx, const char *manifest_json, const void *wasm
     }
     iems_ctrl_refresh_grants(control);
     if (control->app_runtime) {
-        (void)iems_app_runtime_register_contributes(control->app_runtime, manifest.id, &spec);
+        (void)iems_app_runtime_register_contributes_json(control->app_runtime, manifest.id,
+                                                         manifest_json);
     }
     _iems_upgrade_done(0, manifest.id, "", job);
     return 0;

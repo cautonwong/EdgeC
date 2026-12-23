@@ -243,9 +243,11 @@ int mcp_bus_get_providers_json(mcp_bus_hub_t *hub, cJSON **out_providers);
 /**
  * @brief App-contributed MCP tool and its action dispatch port.
  *
- * The host registers contributes.mcp.tools through this API; dispatch goes
- * through the normal mcp_bus_dispatch_with_security L0..L3 + five-anti gate,
- * and only an approved call reaches port.invoke() (typically action_invoke).
+ * The host registers contributes.mcp.tools through this API; tool names must be
+ * namespaced as `app.<app_id>.<tool>`, and collisions with built-in or another
+ * provider's tools are rejected. Dispatch goes through the normal
+ * mcp_bus_dispatch_with_security L0..L3 + five-anti gate, and only an approved
+ * call reaches port.invoke() (typically action_invoke).
  */
 typedef struct {
     const char *name;
@@ -256,18 +258,66 @@ typedef struct {
     mcp_interlock_rule_t interlock_rule;
 } mcp_app_tool_t;
 
+/** Terminal settlement state of one app action invocation. */
+typedef enum {
+    MCP_APP_ACTION_PENDING = 0,
+    MCP_APP_ACTION_COMPLETED,
+    MCP_APP_ACTION_FAILED,
+    MCP_APP_ACTION_TIMED_OUT,
+    MCP_APP_ACTION_DISCONNECTED
+} mcp_app_action_status_t;
+
+#define MCP_APP_ACTION_CODE_MAX 64
+#define MCP_APP_ACTION_RESULT_MAX 1024
+
+typedef struct {
+    mcp_app_action_status_t status;
+    bool ok;
+    char code[MCP_APP_ACTION_CODE_MAX];
+    char result_json[MCP_APP_ACTION_RESULT_MAX];
+} mcp_app_action_result_t;
+
+/** Opaque handle to one pending action settlement slot owned by the hub. */
+typedef struct mcp_app_action_s mcp_app_action_t;
+
 typedef struct {
     void *ctx;
     /** Product monotonic clock for action deadlines; NULL uses uv_hrtime ms. */
     uint64_t (*now_ms)(void *ctx);
+    /** Return non-zero when the caller may block awaiting action_ack off-loop. */
+    int (*can_block)(void *ctx);
+    /**
+     * Start the app action and keep @p action for the eventual async settlement.
+     * The host callback must call mcp_app_action_settle() exactly once (or the
+     * runtime's deadline/disconnect path settles it).
+     */
     int (*invoke)(void *ctx, const char *app_id, const char *action_id, const char *req_id,
-                  const char *args_json, uint64_t deadline_ms, char *reason, size_t reason_size);
+                  const char *args_json, uint64_t deadline_ms, mcp_app_action_t *action,
+                  char *reason, size_t reason_size);
 } mcp_app_action_port_t;
 
 int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
                                const mcp_app_tool_t *tools, size_t count,
                                const mcp_app_action_port_t *port);
 int mcp_bus_unregister_app_tools(mcp_bus_hub_t *hub, const char *app_id);
+
+/** Settle an app action handle from an action_ack, timeout, or disconnect. */
+void mcp_app_action_settle(mcp_app_action_t *action, const char *req_id, int ok,
+                           const char *code, const char *result_json);
+
+/** Read the current settlement state for one req_id. 0 found, -1 unknown. */
+int mcp_bus_get_app_action_result(mcp_bus_hub_t *hub, const char *req_id,
+                                  mcp_app_action_result_t *out);
+
+/**
+ * Block until the action reaches a terminal state or @p timeout_ms elapses.
+ * Intended for off-loop callers; returns 0 when terminal (including timeout
+ * marked by this call), -1 unknown req_id, -2 timed out.
+ */
+int mcp_bus_wait_app_action_result(mcp_bus_hub_t *hub, const char *req_id, uint64_t timeout_ms,
+                                   mcp_app_action_result_t *out);
+
+const char *mcp_app_action_status_to_str(mcp_app_action_status_t status);
 
 /**
  * @brief 安全等级转字符串

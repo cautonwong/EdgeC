@@ -18,6 +18,7 @@
 #include <uv.h>
 
 #include "app_grant_cache.h"
+#include "app_stream_sqlite.h"
 #include "crypto_backend_test_support.h"
 #include "edge_app_host.h"
 #include "edge_time_trust.h"
@@ -344,7 +345,8 @@ static void test_iems_v2_ports_wired(void **state) {
     for (uint32_t i = 0; i < alarm_count; i++) {
         if (strcmp(alarm_rows[i].source, "app.demo") == 0 &&
             strcmp(alarm_rows[i].level, "critical") == 0 &&
-            strcmp(alarm_rows[i].message, "over temp") == 0) {
+            strstr(alarm_rows[i].message, "code=app.alarm.1") != NULL &&
+            strstr(alarm_rows[i].message, "over temp") != NULL) {
             found_app_alarm = 1;
         }
     }
@@ -525,6 +527,64 @@ static void test_iems_v2_ports_wired(void **state) {
     assert_int_equal(sqlite3_exec(raw, "DROP TRIGGER fail_stream_cursor;", NULL, NULL, NULL),
                      SQLITE_OK);
 
+    /* Per-app alarm quota (max 8 active) is isolated per source; a 63-char
+     * app_id fits app.<id> source and preserves the original code string. */
+    char long_id[64];
+    memset(long_id, 'a', 63);
+    long_id[63] = '\0';
+    app_grant_cache_grant_t quota_grants[3];
+    memset(quota_grants, 0, sizeof(quota_grants));
+    snprintf(quota_grants[0].app_id, sizeof(quota_grants[0].app_id), "demo");
+    snprintf(quota_grants[0].capability, sizeof(quota_grants[0].capability), "alarms.emit");
+    snprintf(quota_grants[1].app_id, sizeof(quota_grants[1].app_id), "otherapp");
+    snprintf(quota_grants[1].capability, sizeof(quota_grants[1].capability), "alarms.emit");
+    snprintf(quota_grants[2].app_id, sizeof(quota_grants[2].app_id), "%s", long_id);
+    snprintf(quota_grants[2].capability, sizeof(quota_grants[2].capability), "alarms.emit");
+    assert_int_equal(app_grant_cache_set(grants, quota_grants, 3, NULL, 0, 5), 0);
+    for (int i = 0; i < 8; i++) {
+        char code[24];
+        snprintf(code, sizeof(code), "quota.%d", i);
+        assert_int_equal(ports.alarm_raise(ports.ctx, code, "warn", "d", reason, sizeof(reason)),
+                         0);
+    }
+    assert_int_equal(ports.alarm_raise(ports.ctx, "quota.9", "warn", "d", reason,
+                                       sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_quota");
+    app_host_product_ctx_t other_shared = {
+        .app_id = "otherapp", .product = &ctx.product, .grants = grants};
+    app_host_ports_t other_ports;
+    app_host_product_ports_init(&other_ports, &other_shared);
+    assert_int_equal(other_ports.alarm_raise(other_ports.ctx, "other.1", "warn", "d", reason,
+                                             sizeof(reason)),
+                     0);
+    app_host_product_ctx_t long_shared = {
+        .app_id = long_id, .product = &ctx.product, .grants = grants};
+    app_host_ports_t long_ports;
+    app_host_product_ports_init(&long_ports, &long_shared);
+    assert_int_equal(long_ports.alarm_raise(long_ports.ctx, "long.code", "critical", "long detail",
+                                            reason, sizeof(reason)),
+                     0);
+    char expected_source[96];
+    snprintf(expected_source, sizeof(expected_source), "app.%s", long_id);
+    alarm_count = 0;
+    assert_int_equal(iems_alarm_store_query(alarm_store, 0, (int64_t)edge_time_now_wall_ms(),
+                                            100, alarm_rows, 8, &alarm_count),
+                     IEMS_ALARM_STORE_OK);
+    int found_long = 0;
+    int found_other = 0;
+    for (uint32_t i = 0; i < alarm_count; i++) {
+        if (strcmp(alarm_rows[i].source, expected_source) == 0 &&
+            strstr(alarm_rows[i].message, "code=long.code") != NULL) {
+            found_long = 1;
+        }
+        if (strcmp(alarm_rows[i].source, "app.otherapp") == 0) found_other = 1;
+    }
+    assert_int_equal(found_long, 1);
+    assert_int_equal(found_other, 1);
+    assert_int_equal(long_ports.alarm_clear(long_ports.ctx, "long.code", reason, sizeof(reason)),
+                     0);
+
     iems_alarm_store_close(alarm_store);
     iems_node_destroy(node);
     sqlite_svc_destroy(db);
@@ -546,9 +606,85 @@ static void test_iems_v2_ports_wired(void **state) {
     unlink(key_path);
 }
 
+static void drain_history_pages(sqlite3 *db, app_stream_schema_t schema, uint32_t tag,
+                                double first_value, int expect_count) {
+    app_stream_history_source_t storage;
+    edge_history_source_t source;
+    app_stream_sqlite_history_source(&storage, db, schema, tag, &source);
+    char cursor[64] = "";
+    edge_history_row_t rows[2];
+    double expected = first_value;
+    int total = 0;
+    while (total < expect_count + 2) {
+        size_t count = 0;
+        assert_int_equal(source.query(source.ctx, "demo", "1", "p", 200000, 2, rows, &count,
+                                      cursor, sizeof(cursor)),
+                         0);
+        if (count == 0) break;
+        for (size_t i = 0; i < count; i++) {
+            assert_float_equal(rows[i].value, expected, 0.0);
+            expected -= 1.0;
+            total++;
+        }
+        if (cursor[0] == '\0') break;
+    }
+    assert_int_equal(total, expect_count);
+    char bad_cursor[64] = "not-a-cursor";
+    size_t count = 99;
+    assert_int_equal(source.query(source.ctx, "demo", "1", "p", 200000, 2, rows, &count,
+                                  bad_cursor, sizeof(bad_cursor)),
+                     -1);
+}
+
+static void test_history_source_pagination_ac8(void **state) {
+    (void)state;
+    sqlite3 *db = NULL;
+    assert_int_equal(sqlite3_open(":memory:", &db), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TABLE telemetry (timestamp INTEGER, tag_id INTEGER, "
+                                  "value REAL, device_id INTEGER, quality INTEGER);"
+                                  "INSERT INTO telemetry VALUES "
+                                  "(100,7,10.0,0,0),(100,7,11.0,0,0),(100,7,12.0,0,0),"
+                                  "(100,7,13.0,0,0),(100,7,14.0,0,0);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    drain_history_pages(db, APP_STREAM_SCHEMA_DCU, 7, 14.0, 5);
+    sqlite3_close(db);
+
+    assert_int_equal(sqlite3_open(":memory:", &db), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TABLE telemetry (wall_ts_us INTEGER NOT NULL, "
+                                  "tag_id INT NOT NULL, ts INT, val REAL, q INT, "
+                                  "synced INT DEFAULT 0, PRIMARY KEY(wall_ts_us, tag_id)) "
+                                  "WITHOUT ROWID;"
+                                  "INSERT INTO telemetry VALUES "
+                                  "(1000000,7,0,10.0,0,0),(1000100,7,0,11.0,0,0),"
+                                  "(1000200,7,0,12.0,0,0),(1000300,7,0,13.0,0,0),"
+                                  "(1000400,7,0,14.0,0,0);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    drain_history_pages(db, APP_STREAM_SCHEMA_SNF, 7, 14.0, 5);
+    sqlite3_close(db);
+
+    assert_int_equal(sqlite3_open(":memory:", &db), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TABLE telemetry (wall_ts_us INTEGER NOT NULL, "
+                                  "tag_id INT NOT NULL, ts INT, val REAL, q INT, "
+                                  "synced INT DEFAULT 0);"
+                                  "INSERT INTO telemetry VALUES "
+                                  "(1000000,7,0,10.0,0,0),(1000100,7,0,11.0,0,0),"
+                                  "(1000200,7,0,12.0,0,0),(1000300,7,0,13.0,0,0),"
+                                  "(1000400,7,0,14.0,0,0);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    drain_history_pages(db, APP_STREAM_SCHEMA_SNF, 7, 14.0, 5);
+    sqlite3_close(db);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_v2_ports_wired),
+        cmocka_unit_test(test_history_source_pagination_ac8),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

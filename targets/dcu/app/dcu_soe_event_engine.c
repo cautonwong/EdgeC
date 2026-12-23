@@ -69,23 +69,29 @@ static int _app_alarm_find(dcu_soe_event_engine_t *engine, const char *source, c
 int dcu_soe_raise_app_alarm(dcu_soe_event_engine_t *engine, const char *source, const char *code,
                             const char *severity, const char *detail, uint64_t timestamp_ms) {
     if (!engine || !source || !source[0] || !code || !code[0] || !severity || !severity[0]) {
-        return -1;
+        return DCU_APP_ALARM_ERR_INVALID;
     }
     if (strlen(source) >= sizeof(engine->app_alarms[0].source) ||
         strlen(code) >= sizeof(engine->app_alarms[0].code) ||
         strlen(severity) >= sizeof(engine->app_alarms[0].level) ||
         (detail && strlen(detail) >= sizeof(engine->app_alarms[0].detail))) {
-        return -1;
+        return DCU_APP_ALARM_ERR_INVALID;
     }
     int idx = _app_alarm_find(engine, source, code);
     if (idx < 0) {
+        int source_active = 0;
+        int free_idx = -1;
         for (int i = 0; i < DCU_MAX_APP_ALARMS; i++) {
             if (!engine->app_alarms[i].active) {
-                idx = i;
-                break;
+                if (free_idx < 0) free_idx = i;
+                continue;
             }
+            if (strcmp(engine->app_alarms[i].source, source) == 0) source_active++;
         }
-        if (idx < 0) return -1;
+        if (source_active >= DCU_MAX_APP_ALARMS_PER_SOURCE || free_idx < 0) {
+            return DCU_APP_ALARM_ERR_QUOTA;
+        }
+        idx = free_idx;
         memset(&engine->app_alarms[idx], 0, sizeof(engine->app_alarms[idx]));
         engine->app_alarms[idx].active = 1;
         snprintf(engine->app_alarms[idx].source, sizeof(engine->app_alarms[idx].source), "%s",
@@ -109,6 +115,17 @@ int dcu_soe_clear_app_alarm(dcu_soe_event_engine_t *engine, const char *source, 
     engine->app_alarms[idx].active = 0;
     engine->app_alarms[idx].raised_ms = timestamp_ms;
     if (engine->active_alarm_count > 0) engine->active_alarm_count--;
+    return 0;
+}
+
+int dcu_soe_clear_app_source(dcu_soe_event_engine_t *engine, const char *source) {
+    if (!engine || !source || !source[0]) return -1;
+    for (int i = 0; i < DCU_MAX_APP_ALARMS; i++) {
+        dcu_app_alarm_t *slot = &engine->app_alarms[i];
+        if (!slot->active || strcmp(slot->source, source) != 0) continue;
+        slot->active = 0;
+        if (engine->active_alarm_count > 0) engine->active_alarm_count--;
+    }
     return 0;
 }
 

@@ -139,6 +139,7 @@ int dcu_node_app_alarm_raise(dcu_node_t *node, const char *source, const char *c
                              const char *severity, const char *detail, uint64_t timestamp_ms);
 int dcu_node_app_alarm_clear(dcu_node_t *node, const char *source, const char *code,
                              uint64_t timestamp_ms);
+int dcu_node_app_alarm_clear_source(dcu_node_t *node, const char *source);
 
 /**
  * @brief 领域事件类型定义 (微服务架构消息解耦)

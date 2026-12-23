@@ -286,6 +286,10 @@ int app_host_server_send_schedule_fire(app_host_server_t *srv, const char *task_
 int app_host_server_add_schedule(app_host_server_t *srv, const char *task_id,
                                  const char *cron_expr);
 int app_host_server_remove_schedule(app_host_server_t *srv, const char *task_id);
+/** Remove every registered cron job and stop the scheduler timer. */
+void app_host_server_clear_schedules(app_host_server_t *srv);
+/** Number of currently registered cron jobs (diagnostics/tests). */
+size_t app_host_server_schedule_count(const app_host_server_t *srv);
 
 /** Product-clock milliseconds from ports->now_ms (virtual clock in tests). */
 uint64_t app_host_server_now_ms(const app_host_server_t *srv);

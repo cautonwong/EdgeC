@@ -150,6 +150,7 @@ int app_host_cron_matches(const char *expr, int64_t wall_ms) {
 
 int app_host_cron_should_fire(const char *expr, int64_t prev_wall_ms, int64_t now_wall_ms) {
     if (!expr || now_wall_ms < 0) return 0;
+    if (prev_wall_ms >= 0 && now_wall_ms <= prev_wall_ms) return 0;
     if (prev_wall_ms >= 0 && now_wall_ms / 60000 == prev_wall_ms / 60000) return 0;
     return app_host_cron_matches(expr, now_wall_ms);
 }

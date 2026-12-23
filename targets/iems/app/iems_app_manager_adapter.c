@@ -392,6 +392,7 @@ int iems_ctrl_uninstall_app(void *ctx, const char *app_id, const char *dispositi
                  reason_text[0] ? reason_text : "transaction failed");
         return -1;
     }
+    if (control->app_runtime) iems_app_runtime_unregister_contributes(control->app_runtime, app_id);
     if (opts.disposition == APP_UNINSTALL_PURGE) {
         const char *data_root = iems_config_get("EDGEC_APP_DATA_ROOT");
         if (!data_root || !data_root[0]) data_root = "/var/edgeos/data/apps";
@@ -587,8 +588,8 @@ int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name
     }
     iems_ctrl_refresh_grants(control);
     if (control->app_runtime) {
-        (void)iems_app_runtime_register_contributes(control->app_runtime, job->manifest.id,
-                                                    &job->spec);
+        (void)iems_app_runtime_register_contributes_json(control->app_runtime, job->manifest.id,
+                                                         manifest_json);
     }
     iems_ctrl_publish_snapshot(control);
     _start_after_install(control, job->manifest.id, job->task_id);

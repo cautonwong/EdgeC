@@ -89,6 +89,7 @@ struct app_host_server_s {
     uv_timer_t keepalive;
     uv_timer_t tick;
     uv_timer_t schedule;
+    uv_thread_t loop_thread;
     const app_host_ports_t *ports;
     uint8_t *buffer;
     size_t len;
@@ -129,6 +130,7 @@ struct app_host_server_s {
     app_host_stream_record_t v2_records[64];
     app_host_history_row_t v2_history[500];
     app_host_schedule_job_t schedule_jobs[APP_HOST_MAX_SCHEDULE_JOBS];
+    app_host_queued_event_t drain_event; /* loop-thread scratch for server_drain */
     uint8_t handles_open;
     int closes_outstanding;
     /* Reused buffers for setting_get: no per-call allocation on the loop. */
@@ -159,6 +161,7 @@ int ah_json_u64(cJSON *item, uint64_t *out);
 int ah_json_i64(cJSON *item, int64_t *out);
 app_host_pending_command_t *ah_find_command(app_host_server_t *srv, const char *req_id,
                                             uint8_t kind);
+int ah_server_is_loop_thread(const app_host_server_t *srv);
 void ah_settle_command(app_host_server_t *srv, app_host_pending_command_t *slot, int ok,
                        const char *code, const char *detail);
 bool app_host_rate_debit(app_host_server_t *srv, uint32_t calls, uint32_t publishes);

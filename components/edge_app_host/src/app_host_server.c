@@ -17,14 +17,12 @@
 #include <cjson/cJSON.h>
 #include <uv.h>
 
-
 typedef struct {
     uv_write_t req;
     char *data;
     size_t len;
     uint8_t sensitive;
 } write_req_t;
-
 
 _Static_assert(APP_HOST_EVENT_QUEUE_CAP >= APP_HOST_MAX_SUBSCRIPTIONS,
                "merge-by-handle bounds the queue to the active subscription count");
@@ -462,8 +460,8 @@ int app_host_server_post_settings_changed(app_host_server_t *srv, const char *ke
     uv_mutex_unlock(&srv->queue_lock);
     if (!watched) return -1;
 
-    char escaped[APP_HOST_EVENT_PAYLOAD_SIZE];
-    char payload[APP_HOST_EVENT_PAYLOAD_SIZE];
+    char escaped[496];
+    char payload[512];
     if (ah_json_escape(key, escaped, sizeof(escaped)) != 0) return -1;
     int n = snprintf(payload, sizeof(payload), "{\"key\":\"%s\"}", escaped);
     if (n < 0 || (size_t)n >= sizeof(payload)) return -1;
@@ -621,43 +619,44 @@ static int send_platform_event_frame(app_host_server_t *srv,
  * its deadline expires. */
 static void server_drain(app_host_server_t *srv) {
     if (srv->closing || srv->pending_event_id != 0) return;
+    app_host_queued_event_t *event = &srv->drain_event;
     for (;;) {
         uv_mutex_lock(&srv->queue_lock);
         if (srv->queue_count == 0) {
             uv_mutex_unlock(&srv->queue_lock);
             return;
         }
-        app_host_queued_event_t event = srv->queue[srv->queue_head];
+        *event = srv->queue[srv->queue_head];
         srv->queue_head = (srv->queue_head + 1) % APP_HOST_EVENT_QUEUE_CAP;
         srv->queue_count--;
         uv_mutex_unlock(&srv->queue_lock);
 
-        if (event.platform) {
+        if (event->platform) {
             uint64_t event_id = srv->next_event_id;
             if (++srv->next_event_id == 0) srv->next_event_id = 1;
-            if (send_platform_event_frame(srv, &event, event_id) != 0) continue;
+            if (send_platform_event_frame(srv, event, event_id) != 0) continue;
             srv->pending_event_id = event_id;
             srv->pending_tick =
-                strcmp(event.data.platform_event.kind, "tick") == 0 ? 1 : 0;
+                strcmp(event->data.platform_event.kind, "tick") == 0 ? 1 : 0;
             snprintf(srv->pending_kind, sizeof(srv->pending_kind), "%s",
-                     event.data.platform_event.kind);
+                     event->data.platform_event.kind);
             srv->pending_since_ms = uv_now(srv->loop);
             keepalive_rearm(srv);
             return;
         }
 
-        app_host_subscription_t *sub = find_subscription(srv, event.handle);
+        app_host_subscription_t *sub = find_subscription(srv, event->handle);
         if (!sub) continue;
         if (srv->ports->allow) {
             char reason[APP_HOST_REASON_SIZE] = "";
-            if (srv->ports->allow(srv->ports->ctx, event.handle, reason, sizeof(reason)) != 0) {
+            if (srv->ports->allow(srv->ports->ctx, event->handle, reason, sizeof(reason)) != 0) {
                 /* The grant was revoked after subscribe. Tell the app why its
                  * stream stopped before releasing the data-source fan-out. */
-                char payload[APP_HOST_EVENT_PAYLOAD_SIZE];
+                char payload[512];
                 char escaped[APP_HOST_REASON_SIZE * 6];
                 if (ah_json_escape(reason, escaped, sizeof(escaped)) == 0) {
                     int n = snprintf(payload, sizeof(payload),
-                                     "{\"handle\":%u,\"reason\":\"%s\"}", event.handle, escaped);
+                                     "{\"handle\":%u,\"reason\":\"%s\"}", event->handle, escaped);
                     if (n > 0 && (size_t)n < sizeof(payload)) {
                         (void)app_host_server_post_platform_event(srv, "grant_changed", payload);
                     }
@@ -673,22 +672,22 @@ static void server_drain(app_host_server_t *srv) {
             }
         }
         uint64_t now = uv_now(srv->loop);
-        if (!event.keepalive) {
+        if (!event->keepalive) {
             if (sub->min_interval_ms > 0 && now - sub->last_send_ms < sub->min_interval_ms) {
                 continue;
             }
-            if (sub->has_last && sub->last.quality == event.data.sample.quality &&
-                sample_matches(&sub->last, &event.data.sample, sub->deadband)) {
+            if (sub->has_last && sub->last.quality == event->data.sample.quality &&
+                sample_matches(&sub->last, &event->data.sample, sub->deadband)) {
                 continue;
             }
         }
         uint64_t event_id = srv->next_event_id;
         if (++srv->next_event_id == 0) srv->next_event_id = 1;
-        if (send_event_frame(srv, sub, &event, event_id) != 0) continue;
+        if (send_event_frame(srv, sub, event, event_id) != 0) continue;
         srv->pending_event_id = event_id;
         srv->pending_kind[0] = '\0';
         srv->pending_since_ms = now;
-        sub->last = event.data.sample;
+        sub->last = event->data.sample;
         sub->has_last = 1;
         sub->last_send_ms = now;
         keepalive_rearm(srv);
@@ -1408,6 +1407,7 @@ app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
     srv->on_closed = on_closed;
     srv->closed_ctx = closed_ctx;
     srv->loop = loop;
+    srv->loop_thread = uv_thread_self();
     srv->next_event_id = 1;
     if (uv_mutex_init(&srv->queue_lock) != 0) {
         close(fd);

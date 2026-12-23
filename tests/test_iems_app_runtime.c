@@ -10,6 +10,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
  */
 
 #include <cmocka.h>
+#include <dirent.h>
 #include <errno.h>
 #include <math.h>
 #include <signal.h>
@@ -19,6 +20,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <uv.h>
@@ -32,7 +34,9 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include "edge_authz_sqlite.h"
 #include "edgeos/edge_authz.h"
 #include "iems_app_manager_adapter.h"
+#include "iems_app_internal.h"
 #include "iems_app_runtime.h"
+#include "edgeos/edge_mcp_bus.h"
 #include "iems_driver_adapter.h"
 #include "latest_value_fixture.h"
 #include "pipe_msg.h"
@@ -344,6 +348,7 @@ static void test_control_start_spawns_app_host(void **state) {
     iems_app_runtime_destroy(runtime);
     edge_app_mgr_destroy(mgr);
     free(mgr_mem);
+    service_delete(svc);
     sqlite_svc_destroy(db);
     datahub_destroy(hub);
     unlink(db_path);
@@ -608,6 +613,211 @@ static void test_destroy_source_has_no_sleep(void **state) {
     assert_null(sleep);
 }
 
+static void _mcp_remove_tree(const char *path) {
+    DIR *dir = opendir(path);
+    if (!dir) {
+        unlink(path);
+        return;
+    }
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        char child[512];
+        snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+        struct stat st;
+        if (lstat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
+            _mcp_remove_tree(child);
+        } else {
+            unlink(child);
+        }
+    }
+    closedir(dir);
+    rmdir(path);
+}
+
+static int _mcp_make_dir(const char *path) {
+    return mkdir(path, 0755) == 0 || errno == EEXIST ? 0 : -1;
+}
+
+static int hub_has_tool(mcp_bus_hub_t *hub, const char *name) {
+    if (!hub) return 0;
+    cJSON *tools = edge_mcp_list_tools_json(mcp_bus_get_dispatcher(hub));
+    if (!tools) return 0;
+    char *text = cJSON_PrintUnformatted(tools);
+    cJSON_Delete(tools);
+    if (!text) return 0;
+    char needle[128];
+    snprintf(needle, sizeof(needle), "\"%s\"", name);
+    int found = strstr(text, needle) != NULL;
+    free(text);
+    return found;
+}
+
+static char *hub_call_tool(mcp_bus_hub_t *hub, const char *tool, mcp_security_level_t level) {
+    mcp_security_context_t sec = {.client_id = "test",
+                                  .operator_id = "op",
+                                  .role_level = level,
+                                  .request_timestamp_ns = 1};
+    char req[512];
+    int n = snprintf(req, sizeof(req),
+                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":"
+                     "{\"name\":\"%s\",\"arguments\":{}}}",
+                     tool);
+    assert_true(n > 0 && (size_t)n < sizeof(req));
+    return mcp_bus_dispatch_with_security(hub, req, &sec);
+}
+
+static void test_product_mcp_hub_and_contributes(void **state) {
+    (void)state;
+    const char *fake_host = getenv("EDGEC_FAKE_APP_HOST_PATH");
+    assert_non_null(fake_host);
+    char root[256];
+    snprintf(root, sizeof(root), "/tmp/eap5_iems_mcp_%d", (int)getpid());
+    _mcp_remove_tree(root);
+    assert_int_equal(_mcp_make_dir(root), 0);
+    char path[512];
+    snprintf(path, sizeof(path), "%s/lc", root);
+    assert_int_equal(_mcp_make_dir(path), 0);
+    snprintf(path, sizeof(path), "%s/apps", root);
+    assert_int_equal(_mcp_make_dir(path), 0);
+    snprintf(path, sizeof(path), "%s/data", root);
+    assert_int_equal(_mcp_make_dir(path), 0);
+    snprintf(path, sizeof(path), "%s/alarminfo", root);
+    assert_int_equal(_mcp_make_dir(path), 0);
+    snprintf(path, sizeof(path), "%s/alarminfo/zh_CN", root);
+    assert_int_equal(_mcp_make_dir(path), 0);
+    snprintf(path, sizeof(path), "%s/device_config.json", root);
+    assert_int_equal(copy_file(IEMS_CONFIG_GOLDEN_DIR "/device/device_config.json", path), 0);
+    snprintf(path, sizeof(path), "%s/port_config.json", root);
+    assert_int_equal(copy_file(IEMS_CONFIG_GOLDEN_DIR "/port/port_config.json", path), 0);
+    snprintf(path, sizeof(path), "%s/ems_cfg.json", root);
+    assert_int_equal(copy_file(IEMS_CONFIG_GOLDEN_DIR "/ems/ems_cfg.json", path), 0);
+    snprintf(path, sizeof(path), "%s/lc/lc_cfg.json", root);
+    assert_int_equal(copy_file(IEMS_CONFIG_GOLDEN_DIR "/lc/lc/lc_cfg.json", path), 0);
+    snprintf(path, sizeof(path), "%s/alarminfo/zh_CN/alarm_def.json", root);
+    assert_int_equal(copy_file(IEMS_ALARM_REAL_DIR "/alarm_def.json", path), 0);
+
+    char apps_dir[300];
+    snprintf(apps_dir, sizeof(apps_dir), "%s/apps", root);
+    char data_dir[300];
+    snprintf(data_dir, sizeof(data_dir), "%s/data", root);
+    setenv("EDGEC_APPS_ROOT", apps_dir, 1);
+    setenv("EDGE_APPS_DIR", apps_dir, 1);
+    setenv("EDGEC_APP_DATA_ROOT", data_dir, 1);
+    setenv("EDGEC_APP_HOST_PATH", fake_host, 1);
+    setenv("EDGEC_LAUNCHER", "0", 1);
+    setenv("EDGEC_LAUNCHER_REQUIRE_ISOLATION", "0", 1);
+    setenv("EDGEC_FAKE_CLOSE_ON_USR1", "1", 1);
+    unsetenv("EDGEC_FAKE_IGNORE_SIGTERM");
+    char uds[300];
+    snprintf(uds, sizeof(uds), "%s/appctl.sock", root);
+    setenv("EDGE_UDS_SOCK", uds, 1);
+    setenv("IEMS_IEC104_HOST", "127.0.0.1", 1);
+    setenv("IEMS_IEC104_PORT", "0", 1);
+    (void)iems_target_config_load(0, NULL, NULL, 0);
+
+    uv_loop_t loop;
+    assert_int_equal(uv_loop_init(&loop), 0);
+    char db[320], wal[320], snap[320], ui[320], north[320], shm[64];
+    snprintf(db, sizeof(db), "%s/mcp.db", root);
+    snprintf(wal, sizeof(wal), "%s/mcp_wal.log", root);
+    snprintf(snap, sizeof(snap), "%s/mcp_snap.bin", root);
+    snprintf(ui, sizeof(ui), "%s/ui.sock", root);
+    snprintf(north, sizeof(north), "%s/north.sock", root);
+    snprintf(shm, sizeof(shm), "EAP5_IEMS_MCP_%d", (int)getpid());
+    iems_app_config_t cfg = {
+        .db_path = db,
+        .shm_name = shm,
+        .wal_path = wal,
+        .snap_path = snap,
+        .ui_sock = ui,
+        .north_sock = north,
+        .config_dir = root,
+        .alarm_lang = "zh_CN",
+    };
+    iems_app_t *app = iems_app_assemble(&loop, &cfg);
+    assert_non_null(app);
+    mcp_bus_hub_t *hub = iems_app_get_mcp_hub(app);
+    assert_non_null(hub);
+    assert_int_equal(app->control.time_mark(app->control.ctx, 0, NULL, 0), 0);
+
+    const char *manifest =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":64,\"storage_kb\":8,\"cpuMsPerSec\":50,"
+        "\"callsPerSec\":100,\"publishPerSec\":10,\"pidsMax\":4},"
+        "\"capabilities\":{\"mcp.tools\":true},\"products\":[\"iems@1\"],"
+        "\"settings\":{\"schemaVersion\":1,\"fields\":{"
+        "\"threshold\":{\"type\":\"number\",\"default\":1}}},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"app.demo.app_tool_write\","
+        "\"action_id\":\"act-write\",\"securityLevel\":\"L2\","
+        "\"interlockRule\":\"prevent_misclose_breaker\"}]}}}";
+    const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    assert_int_equal(app->control.install_app(app->control.ctx, manifest, "x", 0, NULL, wasm,
+                                              sizeof(wasm), "mcp-iems-1"),
+                     0);
+    for (int i = 0; i < 400; i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        if (app->app_runtime && iems_app_runtime_is_running(app->app_runtime, "demo")) break;
+        usleep(1000);
+    }
+    assert_true(app->app_runtime && iems_app_runtime_is_running(app->app_runtime, "demo"));
+    assert_false(hub_has_tool(hub, "app.demo.app_tool_write"));
+    assert_int_equal(app->control.approve_grant(app->control.ctx, "demo", "mcp.tools",
+                                                "[\"app.demo.app_tool_write\"]", "test", 0, 1,
+                                                "tester"),
+                     0);
+    /* Boolean scope="" grants are accepted by the real authz SQLite store. */
+    assert_int_equal(app->control.approve_grant(app->control.ctx, "demo", "alarms.emit",
+                                                "[\"\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_true(hub_has_tool(hub, "app.demo.app_tool_write"));
+    char *resp = hub_call_tool(hub, "app.demo.app_tool_write", MCP_SEC_L0_SAFE_READ);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    free(resp);
+    resp = hub_call_tool(hub, "app.demo.app_tool_write", MCP_SEC_L2_CRITICAL_ACTION);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32001"));
+    assert_non_null(strstr(resp, "interlock fails closed"));
+    free(resp);
+
+    /* Socket EOF / on_abi_server_closed before process exit must unregister MCP
+     * tools before freeing srv; a call fails as unknown with zero UAF. */
+    int app_pid = iems_app_runtime_pid(app->app_runtime, "demo");
+    assert_true(app_pid > 0);
+    assert_int_equal(kill((pid_t)app_pid, SIGUSR1), 0);
+    for (int i = 0; i < 2000 && hub_has_tool(hub, "app.demo.app_tool_write"); i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(1000);
+    }
+    assert_false(hub_has_tool(hub, "app.demo.app_tool_write"));
+    assert_true(iems_app_runtime_is_running(app->app_runtime, "demo"));
+    resp = hub_call_tool(hub, "app.demo.app_tool_write", MCP_SEC_L2_CRITICAL_ACTION);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32601"));
+    free(resp);
+
+    /* Uninstall stops the app and must unregister its MCP tools before the
+     * server is freed; a later call fails as unknown without UAF. */
+    assert_int_equal(app->control.uninstall_app(app->control.ctx, "demo", "purge", NULL), 0);
+    assert_false(hub_has_tool(hub, "app.demo.app_tool_write"));
+    resp = hub_call_tool(hub, "app.demo.app_tool_write", MCP_SEC_L2_CRITICAL_ACTION);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32601"));
+    free(resp);
+    for (int i = 0; i < 100; i++) {
+        uv_run(&loop, UV_RUN_NOWAIT);
+        usleep(1000);
+    }
+
+    iems_app_destroy(app);
+    uv_walk(&loop, close_handle, NULL);
+    for (int i = 0; i < 200 && uv_loop_alive(&loop); i++) uv_run(&loop, UV_RUN_NOWAIT);
+    assert_int_equal(uv_loop_close(&loop), 0);
+    _mcp_remove_tree(root);
+}
+
 int main(void) {
     (void)iems_target_config_load(0, NULL, NULL, 0);
     /* 应用崩溃后 IPC 对端已关闭，写入不能把测试进程打死。 */
@@ -618,6 +828,7 @@ int main(void) {
         cmocka_unit_test(test_destroy_reaps_exited_child),
         cmocka_unit_test(test_destroy_sigkills_term_ignorer),
         cmocka_unit_test(test_destroy_source_has_no_sleep),
+        cmocka_unit_test(test_product_mcp_hub_and_contributes),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

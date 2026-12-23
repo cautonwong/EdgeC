@@ -704,6 +704,93 @@ static void _bring_up_bus(iems_app_t* app) {
     edge_api_set_orchestrator(app->edge_api, app->orch);
 }
 
+static int _mcp_read_safety_state(void* ctx, mcp_bus_safety_state_t* out) {
+    iems_app_t* app = (iems_app_t*)ctx;
+    if (!app || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    int any = 0;
+    PipeMsg msg;
+    if (app->latest_value.read &&
+        app->latest_value.read(app->latest_value.ctx, IEMS_TAG_CURRENT_PHASE_A, &msg) == 0 &&
+        isfinite(msg.payload.val.f)) {
+        out->load_current_a = msg.payload.val.f;
+        out->valid_mask |= MCP_SAFETY_LOAD_CURRENT;
+        any = 1;
+    }
+    if (app->latest_value.read &&
+        app->latest_value.read(app->latest_value.ctx, IEMS_TAG_VOLTAGE_PHASE_A, &msg) == 0 &&
+        isfinite(msg.payload.val.f)) {
+        out->bus_voltage_v = msg.payload.val.f;
+        out->valid_mask |= MCP_SAFETY_BUS_VOLTAGE;
+        any = 1;
+    }
+    return any ? 0 : -1;
+}
+
+static int _mcp_verify_supervisor(void* ctx, const char* operator_id, const char* token) {
+    (void)ctx;
+    (void)operator_id;
+    const char* expected = iems_config_get("EDGEOS_SUPERVISOR_TOKEN");
+    if (!expected || !expected[0] || !token || !token[0]) return 0;
+    size_t expected_len = strlen(expected);
+    size_t token_len = strlen(token);
+    size_t n = expected_len > token_len ? expected_len : token_len;
+    unsigned char diff = (unsigned char)(expected_len ^ token_len);
+    for (size_t i = 0; i < n; i++) {
+        unsigned char a = i < expected_len ? (unsigned char)expected[i] : 0;
+        unsigned char b = i < token_len ? (unsigned char)token[i] : 0;
+        diff |= (unsigned char)(a ^ b);
+    }
+    return diff == 0 ? 1 : 0;
+}
+
+static int _init_mcp_hub(iems_app_t* app) {
+    if (!app) return -1;
+    edge_mcp_env_t env;
+    memset(&env, 0, sizeof(env));
+    env.loop = app->loop;
+    mcp_bus_security_port_t sec = {
+        .ctx = app,
+        .read_safety_state = _mcp_read_safety_state,
+        .verify_supervisor = _mcp_verify_supervisor,
+    };
+    app->mcp_hub = mcp_bus_hub_create_with_security(&env, &sec);
+    return app->mcp_hub ? 0 : -1;
+}
+
+static int _assemble_app_runtime(iems_app_t* app, uv_loop_t* loop, const iems_app_config_t* cfg) {
+    uint32_t app_tag_count = 0;
+    const edge_tag_meta_t* app_tags = iems_get_tag_metadata(&app_tag_count);
+    if (_init_mcp_hub(app) != 0) {
+        LOG_ERROR(LOG_CAT_CORE, "IEMS assembler: MCP hub creation failed");
+        return -1;
+    }
+    iems_app_runtime_config_t runtime_cfg = {
+        .hub = app->hub,
+        .store = iems_node_get_point_store(app->node),
+        .latest_value = app->latest_value,
+        .db = app->db_service,
+        .node = app->node,
+        .alarm_store = app->alarm_store,
+        .mcp_hub = app->mcp_hub,
+        .tags = app_tags,
+        .tag_count = app_tag_count,
+        .app_base = IEMS_APP_BASE,
+        .on_fault = _on_app_fault,
+        .on_fault_ctx = &app->control_ctx,
+        .on_restarted = _on_app_restarted,
+        .on_restarted_ctx = &app->control_ctx,
+    };
+    app->app_runtime = iems_app_runtime_create(loop, &runtime_cfg);
+    if (!app->app_runtime) {
+        LOG_WARN(LOG_CAT_CORE,
+                 "AppHost: runtime unavailable; apps fall back to the in-process stage");
+    }
+    iems_control_set_app_runtime(&app->control_ctx, app->app_runtime);
+    (void)cfg;
+    return 0;
+}
+
 iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     (void)edge_crypto_openssl_register();
     if (!loop) return NULL;
@@ -843,29 +930,10 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->control_ctx.shadow_mode = app->exec_config.shadow_mode;
     app->control_ctx.rest_raw_io_enabled = cfg && cfg->rest_raw_io_enabled;
     service_set_control_port(app->svc, &app->control);
-    uint32_t app_tag_count = 0;
-    const edge_tag_meta_t* app_tags = iems_get_tag_metadata(&app_tag_count);
-    iems_app_runtime_config_t runtime_cfg = {
-        .hub = app->hub,
-        .store = iems_node_get_point_store(app->node),
-        .latest_value = app->latest_value,
-        .db = app->db_service,
-        .node = app->node,
-        .alarm_store = app->alarm_store,
-        .tags = app_tags,
-        .tag_count = app_tag_count,
-        .app_base = IEMS_APP_BASE,
-        .on_fault = _on_app_fault,
-        .on_fault_ctx = &app->control_ctx,
-        .on_restarted = _on_app_restarted,
-        .on_restarted_ctx = &app->control_ctx,
-    };
-    app->app_runtime = iems_app_runtime_create(loop, &runtime_cfg);
-    if (!app->app_runtime) {
-        LOG_WARN(LOG_CAT_CORE,
-                 "AppHost: runtime unavailable; apps fall back to the in-process stage");
+    if (_assemble_app_runtime(app, loop, cfg) != 0) {
+        iems_app_destroy(app);
+        return NULL;
     }
-    iems_control_set_app_runtime(&app->control_ctx, app->app_runtime);
 
     iems_pressure_init(&app->pressure, &app->pressure_port, &app->pressure_ctx, app->app_mgr,
                        app->app_runtime, &app->control);
@@ -946,4 +1014,8 @@ int iems_app_get_opcua_port(iems_app_t* app) {
 
 iems_vendor_control_t* iems_app_get_vendor(iems_app_t* app) {
     return app ? app->vendor : NULL;
+}
+
+mcp_bus_hub_t* iems_app_get_mcp_hub(iems_app_t* app) {
+    return app ? app->mcp_hub : NULL;
 }

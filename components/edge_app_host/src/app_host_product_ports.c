@@ -610,8 +610,7 @@ static int host_alarm_raise(void *ctx_v, const char *code, const char *severity,
         strcmp(severity, "error") != 0 && strcmp(severity, "critical") != 0) {
         return fail(reason, reason_size, "invalid");
     }
-    if (authz_check(ctx, "alarms.emit", code, app_grant_cache_generation(ctx->grants), reason,
-                    reason_size) != 0) {
+    if (authz_check_scope_or_empty(ctx, "alarms.emit", code, reason, reason_size) != 0) {
         return -1;
     }
     char source[96];
@@ -629,8 +628,7 @@ static int host_alarm_clear(void *ctx_v, const char *code, char *reason, size_t 
         return fail(reason, reason_size,
                     code && strncmp(code, "core.", 5) == 0 ? "denied_scope" : "invalid");
     }
-    if (authz_check(ctx, "alarms.emit", code, app_grant_cache_generation(ctx->grants), reason,
-                    reason_size) != 0) {
+    if (authz_check_scope_or_empty(ctx, "alarms.emit", code, reason, reason_size) != 0) {
         return -1;
     }
     char source[96];
@@ -655,7 +653,9 @@ static int host_point_history_query(void *ctx_v, uint32_t handle, uint64_t start
     char scope[APP_SPEC_POINT_FULL_SIZE];
     if (read_scope(ctx, handle, scope, sizeof(scope), reason, reason_size) != 0) return -1;
     uint64_t generation = resolved_generation(ctx, handle);
-    if (authz_check(ctx, "history.read", scope, generation, reason, reason_size) != 0) return -1;
+    if (authz_check_scope_or_empty(ctx, "history.read", scope, reason, reason_size) != 0) {
+        return -1;
+    }
     if (authz_check(ctx, "tags.read", scope, generation, reason, reason_size) != 0) return -1;
     return ctx->product->history_query(ctx->product->ctx, ctx->app_id, handle, scope, start_ms,
                                        end_ms, max_rows, rows, cap, count, reason, reason_size);

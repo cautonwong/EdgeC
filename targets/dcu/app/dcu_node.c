@@ -729,6 +729,10 @@ int dcu_node_app_alarm_clear(dcu_node_t *node, const char *source, const char *c
     return node ? dcu_soe_clear_app_alarm(&node->soe_engine, source, code, timestamp_ms) : -1;
 }
 
+int dcu_node_app_alarm_clear_source(dcu_node_t *node, const char *source) {
+    return node ? dcu_soe_clear_app_source(&node->soe_engine, source) : -1;
+}
+
 int dcu_node_set_event_handler(dcu_node_t *node, dcu_event_handler_t handler, void *user_data) {
     if (!node) return -1;
     node->event_handler = handler;

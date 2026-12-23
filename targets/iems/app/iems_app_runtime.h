@@ -94,5 +94,8 @@ iems_app_host_ctx_t *iems_app_runtime_host_ctx(iems_app_runtime_t *rt);
 /** Register manifest contributions (MCP tools, cron schedules) with the runtime. */
 int iems_app_runtime_register_contributes(iems_app_runtime_t *rt, const char *app_id,
                                           const app_spec_t *spec);
+int iems_app_runtime_register_contributes_json(iems_app_runtime_t *rt, const char *app_id,
+                                               const char *manifest_json);
+void iems_app_runtime_unregister_contributes(iems_app_runtime_t *rt, const char *app_id);
 
 #endif /* IEMS_APP_RUNTIME_H */

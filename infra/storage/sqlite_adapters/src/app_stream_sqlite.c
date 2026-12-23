@@ -503,6 +503,13 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
     app_stream_history_source_t *src = (app_stream_history_source_t *)ctx;
     if (!src || !src->db || !contract_version || !count || (limit > 0 && !out)) return -1;
     *count = 0;
+    long long key_ts = 0;
+    unsigned long long key_seq = 0;
+    int has_cursor = 0;
+    if (next_cursor && next_cursor[0]) {
+        if (sscanf(next_cursor, "%lld:%llu", &key_ts, &key_seq) != 2) return -1;
+        has_cursor = 1;
+    }
     if (next_cursor && cursor_cap) next_cursor[0] = '\0';
     if (limit == 0) return 0;
     app_stream_schema_t resolved = src->schema;
@@ -512,12 +519,14 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
             return -1;
         }
     }
-    long long key_ts = 0;
-    unsigned long long key_seq = 0;
-    int has_cursor = 0;
-    if (next_cursor && next_cursor[0]) {
-        if (sscanf(next_cursor, "%lld:%llu", &key_ts, &key_seq) != 2) return -1;
-        has_cursor = 1;
+    int snf_rowid = 0;
+    if (resolved == APP_STREAM_SCHEMA_SNF) {
+        sqlite3_stmt *probe = NULL;
+        if (sqlite3_prepare_v2(src->db, "SELECT rowid FROM telemetry LIMIT 0", -1, &probe, NULL) ==
+            SQLITE_OK) {
+            snf_rowid = 1;
+        }
+        sqlite3_finalize(probe);
     }
     const char *sql =
         resolved == APP_STREAM_SCHEMA_DCU
@@ -527,11 +536,19 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
               "AND (?3 = 0 OR (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) < ?4 "
               "OR ((CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) = ?4 AND rowid < ?5)) "
               "ORDER BY 1 DESC, rowid DESC LIMIT ?6;"
-            : "SELECT CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END, 0, val, q "
-              "FROM telemetry WHERE tag_id = ?1 "
-              "AND (CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) <= ?2 "
-              "AND (?3 = 0 OR (CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) < ?4) "
-              "ORDER BY 1 DESC LIMIT ?5;";
+            : snf_rowid
+                  ? "SELECT CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END, rowid, "
+                    "val, q FROM telemetry WHERE tag_id = ?1 "
+                    "AND (CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) <= ?2 "
+                    "AND (?3 = 0 OR (CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) < ?4 "
+                    "OR ((CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) = ?4 AND rowid < ?5)) "
+                    "ORDER BY 1 DESC, rowid DESC LIMIT ?6;"
+                  : "SELECT CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END, "
+                    "wall_ts_us, val, q FROM telemetry WHERE tag_id = ?1 "
+                    "AND (CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) <= ?2 "
+                    "AND (?3 = 0 OR (CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) < ?4 "
+                    "OR ((CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) = ?4 AND wall_ts_us < ?5)) "
+                    "ORDER BY 1 DESC, wall_ts_us DESC LIMIT ?6;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(src->db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
     sqlite3_bind_int64(stmt, 1, (sqlite3_int64)src->handle);
@@ -539,15 +556,11 @@ static int history_source_query(void *ctx, const char *app_id, const char *contr
                        end_ts > (uint64_t)INT64_MAX ? INT64_MAX : (sqlite3_int64)end_ts);
     sqlite3_bind_int(stmt, 3, has_cursor ? 1 : 0);
     sqlite3_bind_int64(stmt, 4, (sqlite3_int64)key_ts);
-    if (resolved == APP_STREAM_SCHEMA_DCU) {
-        sqlite3_bind_int64(stmt, 5,
-                           (sqlite3_int64)(key_seq > (unsigned long long)INT64_MAX
-                                               ? (unsigned long long)INT64_MAX
-                                               : key_seq));
-        sqlite3_bind_int(stmt, 6, (int)(limit > 1000000 ? 1000001 : limit + 1));
-    } else {
-        sqlite3_bind_int(stmt, 5, (int)(limit > 1000000 ? 1000001 : limit + 1));
-    }
+    sqlite3_bind_int64(stmt, 5,
+                       key_seq > (unsigned long long)INT64_MAX
+                           ? (sqlite3_int64)INT64_MAX
+                           : (sqlite3_int64)key_seq);
+    sqlite3_bind_int(stmt, 6, (int)(limit > 1000000 ? 1000001 : limit + 1));
     size_t found = 0;
     int step = SQLITE_DONE;
     while (found < limit) {

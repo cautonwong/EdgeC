@@ -383,6 +383,8 @@ static uint32_t iems_alarm_code_for(const char *code) {
     return hash ? hash : 1u;
 }
 
+#define IEMS_APP_ALARM_MAX_ACTIVE 8u
+
 static int iems_alarm_raise(void *ctx, const char *source, const char *code, const char *severity,
                             const char *detail, char *reason, size_t reason_size) {
     iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
@@ -390,8 +392,29 @@ static int iems_alarm_raise(void *ctx, const char *source, const char *code, con
     if (!source || !source[0] || !code || !code[0] || !severity || !severity[0]) {
         return fail(reason, reason_size, "invalid");
     }
-    int rc = iems_alarm_store_raise(self->alarm_store, source, iems_alarm_code_for(code),
-                                    severity, detail ? detail : "",
+    uint32_t code_num = iems_alarm_code_for(code);
+    int active = 0;
+    if (iems_alarm_store_code_active(self->alarm_store, source, code_num, &active) !=
+        IEMS_ALARM_STORE_OK) {
+        return fail(reason, reason_size, "internal");
+    }
+    if (!active) {
+        uint32_t count = 0;
+        if (iems_alarm_store_active_count_source(self->alarm_store, source, &count) !=
+            IEMS_ALARM_STORE_OK) {
+            return fail(reason, reason_size, "internal");
+        }
+        if (count >= IEMS_APP_ALARM_MAX_ACTIVE) {
+            return fail(reason, reason_size, "denied_quota");
+        }
+    }
+    char message[IEMS_ALARM_MGMT_MESSAGE_MAX];
+    if (detail && detail[0]) {
+        snprintf(message, sizeof(message), "code=%s %s", code, detail);
+    } else {
+        snprintf(message, sizeof(message), "code=%s", code);
+    }
+    int rc = iems_alarm_store_raise(self->alarm_store, source, code_num, severity, message,
                                     (int64_t)edge_time_now_wall_ms());
     if (rc == IEMS_ALARM_STORE_OK) return 0;
     return fail(reason, reason_size, rc == IEMS_ALARM_STORE_INVALID ? "invalid" : "internal");

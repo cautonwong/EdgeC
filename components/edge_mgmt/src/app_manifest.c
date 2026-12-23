@@ -704,6 +704,97 @@ static int parse_mcp_tool(cJSON *item, app_mcp_tool_spec_t *out, char *reason, s
     return 0;
 }
 
+static int manifest_cron_value(const char *s, size_t len, int *out) {
+    if (len == 0 || len > 4) return -1;
+    int value = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] < '0' || s[i] > '9') return -1;
+        value = value * 10 + (s[i] - '0');
+    }
+    *out = value;
+    return 0;
+}
+
+static int manifest_cron_field_valid(const char *field, size_t len, int min, int max) {
+    if (len == 0 || field[len - 1] == ',') return 0;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t end = pos;
+        while (end < len && field[end] != ',') end++;
+        size_t item_len = end - pos;
+        if (item_len == 0) return 0;
+        const char *item = field + pos;
+        size_t slash = item_len;
+        for (size_t i = 0; i < item_len; i++) {
+            if (item[i] == '/') {
+                slash = i;
+                break;
+            }
+        }
+        int step = 1;
+        if (slash < item_len) {
+            if (slash == 0 || manifest_cron_value(item + slash + 1, item_len - slash - 1,
+                                                  &step) != 0 ||
+                step <= 0) {
+                return 0;
+            }
+        }
+        int start = min;
+        int stop = max;
+        if (slash == 1 && item[0] == '*') {
+            start = min;
+            stop = max;
+        } else if (slash == item_len && item_len == 1 && item[0] == '*') {
+            start = min;
+            stop = max;
+        } else {
+            int dash = -1;
+            for (size_t i = 0; i < slash; i++) {
+                if (item[i] == '-') {
+                    dash = (int)i;
+                    break;
+                }
+            }
+            if (dash >= 0) {
+                if (manifest_cron_value(item, (size_t)dash, &start) != 0 ||
+                    manifest_cron_value(item + dash + 1, slash - (size_t)dash - 1, &stop) != 0) {
+                    return 0;
+                }
+            } else {
+                int single = 0;
+                if (manifest_cron_value(item, slash, &single) != 0) return 0;
+                start = single;
+                stop = slash < item_len ? max : single;
+            }
+        }
+        if (start < min || stop > max || start > stop) return 0;
+        pos = end + 1;
+    }
+    return 1;
+}
+
+static int manifest_cron_valid(const char *expr) {
+    if (!expr) return 0;
+    const int mins[5] = {0, 0, 1, 1, 0};
+    const int maxs[5] = {59, 23, 31, 12, 7};
+    const char *p = expr;
+    for (int f = 0; f < 5; f++) {
+        while (*p == ' ' || *p == '\t') p++;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        size_t len = (size_t)(p - start);
+        if (len == 0 || !manifest_cron_field_valid(start, len, mins[f], maxs[f])) return 0;
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    return *p == '\0';
+}
+
+static int manifest_capability_true(cJSON *caps, const char *name) {
+    if (!caps || !cJSON_IsObject(caps)) return 0;
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(caps, name);
+    return cJSON_IsBool(item) && cJSON_IsTrue(item);
+}
+
 static int parse_schedule_item(cJSON *item, app_schedule_spec_t *out, char *reason, size_t size) {
     if (!cJSON_IsObject(item)) return fail(reason, size, "schedule entry must be an object");
     cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "task_id");
@@ -713,6 +804,12 @@ static int parse_schedule_item(cJSON *item, app_schedule_spec_t *out, char *reas
         strlen(id->valuestring) >= APP_SPEC_SCHEDULE_ID_SIZE) {
         return fail(reason, size, "schedule task_id is required and must fit 63 chars");
     }
+    for (const char *p = id->valuestring; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20 || c == '"' || c == '\\') {
+            return fail(reason, size, "schedule task_id has invalid characters");
+        }
+    }
     cJSON *cron = cJSON_GetObjectItemCaseSensitive(item, "cron");
     if (!cron) cron = cJSON_GetObjectItemCaseSensitive(item, "expression");
     if (!cron) cron = cJSON_GetObjectItemCaseSensitive(item, "expr");
@@ -720,14 +817,9 @@ static int parse_schedule_item(cJSON *item, app_schedule_spec_t *out, char *reas
         strlen(cron->valuestring) >= APP_SPEC_SCHEDULE_CRON_SIZE) {
         return fail(reason, size, "schedule cron expression is required");
     }
-    int fields = 0;
-    for (const char *p = cron->valuestring; *p;) {
-        while (*p == ' ' || *p == '\t') p++;
-        if (!*p) break;
-        fields++;
-        while (*p && *p != ' ' && *p != '\t') p++;
+    if (!manifest_cron_valid(cron->valuestring)) {
+        return fail(reason, size, "schedule cron must have 5 fields with valid syntax");
     }
-    if (fields != 5) return fail(reason, size, "schedule cron must have 5 fields");
     app_schedule_spec_t spec;
     memset(&spec, 0, sizeof(spec));
     snprintf(spec.task_id, sizeof(spec.task_id), "%s", id->valuestring);
@@ -736,8 +828,8 @@ static int parse_schedule_item(cJSON *item, app_schedule_spec_t *out, char *reas
     return 0;
 }
 
-static int validate_contributes_v2(cJSON *contributes, app_spec_t *out, char *reason,
-                                   size_t size) {
+static int validate_contributes_v2(cJSON *contributes, int abi, cJSON *capabilities,
+                                   app_spec_t *out, char *reason, size_t size) {
     if (out) {
         out->mcp_tools_count = 0;
         out->schedules_count = 0;
@@ -745,6 +837,9 @@ static int validate_contributes_v2(cJSON *contributes, app_spec_t *out, char *re
     if (!contributes) return 0;
     if (!cJSON_IsObject(contributes)) return fail(reason, size, "contributes must be an object");
     cJSON *mcp = cJSON_GetObjectItemCaseSensitive(contributes, "mcp");
+    if (mcp && (abi != 2 || !manifest_capability_true(capabilities, "mcp.tools"))) {
+        return fail(reason, size, "contributes.mcp requires abi 2 and capabilities.mcp.tools");
+    }
     cJSON *tools = NULL;
     if (mcp && cJSON_IsArray(mcp)) {
         tools = mcp;
@@ -775,11 +870,13 @@ static int validate_contributes_v2(cJSON *contributes, app_spec_t *out, char *re
     if (out) out->mcp_tools_count = count;
 
     cJSON *schedules = cJSON_GetObjectItemCaseSensitive(contributes, "schedules");
-    if (!schedules) {
-        cJSON *schedule = cJSON_GetObjectItemCaseSensitive(contributes, "schedule");
-        if (schedule && cJSON_IsObject(schedule)) {
-            schedules = cJSON_GetObjectItemCaseSensitive(schedule, "jobs");
-        }
+    cJSON *schedule_section = cJSON_GetObjectItemCaseSensitive(contributes, "schedule");
+    if (!schedules && schedule_section && cJSON_IsObject(schedule_section)) {
+        schedules = cJSON_GetObjectItemCaseSensitive(schedule_section, "jobs");
+    }
+    if ((schedules || schedule_section) &&
+        (abi != 2 || !manifest_capability_true(capabilities, "schedule.cron"))) {
+        return fail(reason, size, "contributes.schedules requires abi 2 and capabilities.schedule.cron");
     }
     if (schedules && !cJSON_IsArray(schedules)) {
         return fail(reason, size, "contributes.schedules must be an array");
@@ -1044,7 +1141,9 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
     }
     if (rc == 0) rc = check_contributes_covered(root, reason, reason_size);
     if (rc == 0) {
-        rc = validate_contributes_v2(cJSON_GetObjectItemCaseSensitive(root, "contributes"), out,
+        rc = validate_contributes_v2(cJSON_GetObjectItemCaseSensitive(root, "contributes"),
+                                     abi_number,
+                                     cJSON_GetObjectItemCaseSensitive(root, "capabilities"), out,
                                      reason, reason_size);
     }
 

@@ -291,6 +291,43 @@ int edge_mcp_unregister_tool(edge_mcp_dispatcher_t *disp, const char *tool_name)
     return -1;
 }
 
+int edge_mcp_has_tool(edge_mcp_dispatcher_t *disp, const char *tool_name) {
+    if (!disp || !tool_name) return 0;
+    uv_mutex_lock(&disp->lock);
+    int found = 0;
+    for (size_t i = 0; i < disp->tool_count; i++) {
+        if (strcmp(disp->tools[i].name, tool_name) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    uv_mutex_unlock(&disp->lock);
+    return found;
+}
+
+int edge_mcp_unregister_tool_owned(edge_mcp_dispatcher_t *disp, const char *tool_name,
+                                   edge_mcp_tool_handler_t handler,
+                                   edge_mcp_tool_ctx_handler_t ctx_handler, void *ctx) {
+    if (!disp || !tool_name) return -1;
+    uv_mutex_lock(&disp->lock);
+    for (size_t i = 0; i < disp->tool_count; i++) {
+        edge_mcp_tool_def_t *tool = &disp->tools[i];
+        if (strcmp(tool->name, tool_name) != 0) continue;
+        if (tool->handler != handler || tool->ctx_handler != ctx_handler || tool->ctx != ctx) {
+            uv_mutex_unlock(&disp->lock);
+            return -1;
+        }
+        for (size_t j = i; j < disp->tool_count - 1; j++) {
+            disp->tools[j] = disp->tools[j + 1];
+        }
+        disp->tool_count--;
+        uv_mutex_unlock(&disp->lock);
+        return 0;
+    }
+    uv_mutex_unlock(&disp->lock);
+    return -1;
+}
+
 cJSON *edge_mcp_list_tools_json(edge_mcp_dispatcher_t *disp) {
     if (!disp) return NULL;
     uv_mutex_lock(&disp->lock);

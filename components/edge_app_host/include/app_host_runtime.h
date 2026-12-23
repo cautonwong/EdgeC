@@ -119,5 +119,16 @@ int app_host_runtime_notify_settings_changed(app_host_runtime_t *rt, const char 
  */
 int app_host_runtime_register_contributes(app_host_runtime_t *rt, const char *app_id,
                                           const app_spec_t *spec);
+/** Parse manifest_json, persist it beside the app, and register contributions. */
+int app_host_runtime_register_contributes_json(app_host_runtime_t *rt, const char *app_id,
+                                               const char *manifest_json);
+/** Read the persisted manifest for app_id and register its contributions. */
+int app_host_runtime_restore_contributes(app_host_runtime_t *rt, const char *app_id);
+/** Forget contributions, unregister MCP tools, clear schedules, remove manifest file. */
+void app_host_runtime_unregister_contributes(app_host_runtime_t *rt, const char *app_id);
+/** Re-apply all remembered contributions (e.g. after grant refresh/revocation). */
+void app_host_runtime_refresh_contributes(app_host_runtime_t *rt);
+/** Active cron job count on the running app's server, or -1 when not running. */
+int app_host_runtime_active_schedule_count(const app_host_runtime_t *rt, const char *app_id);
 
 #endif /* APP_HOST_RUNTIME_H */

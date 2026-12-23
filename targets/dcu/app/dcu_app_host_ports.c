@@ -369,10 +369,10 @@ static int dcu_alarm_raise(void *ctx, const char *source, const char *code, cons
     if (!source || !source[0] || !code || !code[0] || !severity || !severity[0]) {
         return fail(reason, reason_size, "invalid");
     }
-    if (dcu_node_app_alarm_raise(self->node, source, code, severity, detail ? detail : "",
-                                 dcu_wall_ms(ctx)) != 0) {
-        return fail(reason, reason_size, "invalid");
-    }
+    int rc = dcu_node_app_alarm_raise(self->node, source, code, severity, detail ? detail : "",
+                                      dcu_wall_ms(ctx));
+    if (rc == DCU_APP_ALARM_ERR_QUOTA) return fail(reason, reason_size, "denied_quota");
+    if (rc != 0) return fail(reason, reason_size, "invalid");
     return 0;
 }
 
@@ -403,7 +403,7 @@ static int dcu_history_query(void *ctx, const char *app_id, uint32_t handle, con
     if (!history) return fail(reason, reason_size, "denied_quota");
     app_stream_history_source_t storage;
     edge_history_source_t source;
-    app_stream_sqlite_history_source(&storage, db, APP_STREAM_SCHEMA_DCU, handle, &source);
+    app_stream_sqlite_history_source(&storage, db, APP_STREAM_SCHEMA_AUTO, handle, &source);
     size_t found = 0;
     int rc = source.query(source.ctx, app_id, "1", scope, end_ms, max_rows, history, &found, NULL,
                           0);
