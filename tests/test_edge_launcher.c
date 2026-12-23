@@ -15,7 +15,10 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 #include <limits.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <openssl/evp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -35,6 +38,13 @@ __attribute__((weak)) int dcu_config_load(int argc, char **argv, char *reason, u
 
 #include "edge_launcher_port.h"
 #include "sandbox.h"
+
+#if defined(__SANITIZE_ADDRESS__)
+/* Launcher-build probe children run under seccomp without inherited env. */
+const char *__asan_default_options(void) {
+    return "detect_leaks=0:halt_on_error=1";
+}
+#endif
 
 static char g_tmp[128];
 static char g_apps_root[256];
@@ -112,17 +122,117 @@ static int launcher_probe(const char *mode, const char *arg) {
         pid_t child = fork();
         if (child < 0) return 18;
         if (child == 0) {
-            for (;;) pause();
+            for (;;) poll(NULL, 0, -1);
         }
         FILE *file = fopen(arg, "w");
         if (file) {
             fprintf(file, "%d\n", (int)child);
             fclose(file);
         }
-        for (;;) pause();
+        for (;;) poll(NULL, 0, -1);
     }
     if (strcmp(mode, "sleep") == 0) {
         sleep(arg ? (unsigned)atoi(arg) : 30u);
+        return 0;
+    }
+    if (strcmp(mode, "device-fds") == 0) {
+        const char *fds = getenv("EDGEC_DEVICE_FDS");
+        if (!fds || strcmp(fds, "4,5") != 0) return 20;
+        char b = 0;
+        char c = 0;
+        if (read(4, &b, 1) != 1 || read(5, &c, 1) != 1) return 21;
+        return (b == 'B' && c == 'C') ? 0 : 22;
+    }
+    if (strcmp(mode, "egress-empty") == 0) {
+        if (getenv("EDGEC_EGRESS_PROXY_FD")) return 3;
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd >= 0) {
+            close(fd);
+            return 4;
+        }
+        return errno == EPERM ? 0 : 5;
+    }
+    if (strcmp(mode, "egress-allow") == 0 || strcmp(mode, "egress-deny") == 0) {
+        const char *fds = getenv("EDGEC_EGRESS_PROXY_FD");
+        if (!fds || !fds[0]) return 30;
+        int pfd = atoi(fds);
+        if (pfd < 4 || pfd > 18) return 31;
+        int raw = socket(AF_INET, SOCK_STREAM, 0);
+        if (raw >= 0) {
+            close(raw);
+            return 32;
+        }
+        if (errno != EPERM) return 33;
+        char host[256];
+        unsigned port = 0;
+        if (!arg || sscanf(arg, "%255s %u", host, &port) != 2) return 34;
+        char req[320];
+        int n = snprintf(req, sizeof(req), "CONNECT %s %u\n", host, port);
+        if (n <= 0 || (size_t)n >= sizeof(req)) return 35;
+        size_t sent = 0;
+        while (sent < (size_t)n) {
+            ssize_t w = write(pfd, req + sent, (size_t)n - sent);
+            if (w <= 0) return 36;
+            sent += (size_t)w;
+        }
+        char line[64];
+        size_t len = 0;
+        while (len + 1 < sizeof(line)) {
+            char ch = 0;
+            ssize_t r = read(pfd, &ch, 1);
+            if (r != 1) return 37;
+            if (ch == '\n') break;
+            line[len++] = ch;
+        }
+        line[len] = '\0';
+        if (strcmp(mode, "egress-deny") == 0) {
+            return strncmp(line, "ERR denied", 10) == 0 ? 0 : 38;
+        }
+        if (strcmp(line, "OK") != 0) return 39;
+        char pong[4];
+        size_t got = 0;
+        while (got < sizeof(pong)) {
+            ssize_t r = read(pfd, pong + got, sizeof(pong) - got);
+            if (r <= 0) return 40;
+            got += (size_t)r;
+        }
+        return memcmp(pong, "PONG", 4) == 0 ? 0 : 41;
+    }
+    if (strcmp(mode, "data-write") == 0 || strcmp(mode, "data-file") == 0 ||
+        strcmp(mode, "data-write-big") == 0) {
+        const char *home = getenv("HOME");
+        if (!home || !home[0] || !arg || !arg[0]) return 50;
+        char name[128] = "";
+        unsigned kb = 0;
+        if (sscanf(arg, "%127s %u", name, &kb) < 1) return 51;
+        char path[512];
+        int n = snprintf(path, sizeof(path), "%s/%s", home, name);
+        if (n <= 0 || (size_t)n >= sizeof(path)) return 52;
+        if (strcmp(mode, "data-file") == 0) {
+            int fd = open(path, O_RDONLY);
+            if (fd < 0) return 53;
+            char byte = 0;
+            ssize_t r = read(fd, &byte, 1);
+            close(fd);
+            return r == 1 ? (int)(unsigned char)byte : 54;
+        }
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) return 55;
+        size_t total = kb ? (size_t)kb * 1024u : 1u;
+        char block[256];
+        memset(block, 'Z', sizeof(block));
+        size_t written = 0;
+        while (written < total) {
+            size_t chunk = total - written < sizeof(block) ? total - written : sizeof(block);
+            ssize_t w = write(fd, block, chunk);
+            if (w <= 0) {
+                close(fd);
+                return 56;
+            }
+            written += (size_t)w;
+        }
+        close(fd);
+        if (strcmp(mode, "data-write-big") == 0) sleep(30);
         return 0;
     }
     return 6;
@@ -161,30 +271,108 @@ static void put_u32(uint8_t *p, uint32_t v) {
     p[3] = (uint8_t)((v >> 24) & 0xff);
 }
 
-static void write_package(const char *app_id) {
+static uint8_t *read_file_bytes(const char *path, size_t *out_len) {
+    int fd = open(path, O_RDONLY);
+    assert_true(fd >= 0);
+    struct stat st;
+    assert_int_equal(fstat(fd, &st), 0);
+    size_t len = (size_t)st.st_size;
+    uint8_t *buf = malloc(len ? len : 1);
+    assert_non_null(buf);
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = read(fd, buf + off, len - off);
+        assert_true(n > 0);
+        off += (size_t)n;
+    }
+    close(fd);
+    *out_len = len;
+    return buf;
+}
+
+static void sha256_hex(const uint8_t *data, size_t len, char out[65]) {
+    uint8_t digest[32];
+    unsigned int dlen = 0;
+    assert_int_equal(EVP_Digest(data, len, digest, &dlen, EVP_sha256(), NULL), 1);
+    assert_int_equal(dlen, 32u);
+    for (size_t i = 0; i < sizeof(digest); i++) {
+        snprintf(out + i * 2, 65 - i * 2, "%02x", digest[i]);
+    }
+    out[64] = '\0';
+}
+
+static void write_package_full(const char *app_id, const char *profile, const uint8_t *body,
+                               size_t body_len, const char *sha_override, const char *egress_csv,
+                               uint32_t storage_kb, int omit_sha) {
     uint8_t pub[32];
     public_key_from_seed(g_seed, pub);
     uint8_t key_id[32];
     unsigned int key_len = 0;
     assert_int_equal(EVP_Digest(pub, sizeof(pub), key_id, &key_len, EVP_sha256(), NULL), 1);
 
-    char manifest[128];
-    int manifest_len = snprintf(manifest, sizeof(manifest), "{\"abi\":1,\"id\":\"%s\"}", app_id);
-    const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
-    uint8_t package[512];
+    char sha_hex[65] = "";
+    int need_sha = profile && strcmp(profile, "native") == 0;
+    if (need_sha && !omit_sha) {
+        if (sha_override) snprintf(sha_hex, sizeof(sha_hex), "%s", sha_override);
+        else sha256_hex(body, body_len, sha_hex);
+    }
+
+    char manifest[1024];
+    size_t mlen = 0;
+    int n = snprintf(manifest, sizeof(manifest),
+                     "{\"abi\":2,\"id\":\"%s\",\"execution_profile\":\"%s\","
+                     "\"limits\":{\"storage_kb\":%u}",
+                     app_id, profile ? profile : "wasm", storage_kb);
+    assert_true(n > 0);
+    mlen += (size_t)n;
+    if (need_sha && !omit_sha) {
+        n = snprintf(manifest + mlen, sizeof(manifest) - mlen, ",\"entry_sha256\":\"%s\"",
+                     sha_hex);
+        assert_true(n > 0);
+        mlen += (size_t)n;
+    }
+    if (egress_csv && egress_csv[0]) {
+        n = snprintf(manifest + mlen, sizeof(manifest) - mlen,
+                     ",\"capabilities\":{\"egress\":{\"reason\":\"test\",\"hosts\":[");
+        assert_true(n > 0);
+        mlen += (size_t)n;
+        const char *p = egress_csv;
+        int first = 1;
+        while (*p) {
+            const char *comma = strchr(p, ',');
+            size_t len = comma ? (size_t)(comma - p) : strlen(p);
+            n = snprintf(manifest + mlen, sizeof(manifest) - mlen, "%s\"%.*s\"",
+                         first ? "" : ",", (int)len, p);
+            assert_true(n > 0);
+            mlen += (size_t)n;
+            first = 0;
+            if (!comma) break;
+            p = comma + 1;
+        }
+        n = snprintf(manifest + mlen, sizeof(manifest) - mlen, "]}}");
+        assert_true(n > 0);
+        mlen += (size_t)n;
+    }
+    n = snprintf(manifest + mlen, sizeof(manifest) - mlen, "}");
+    assert_true(n > 0);
+    mlen += (size_t)n;
+
+    size_t cap = 9 + 32 + 4 + mlen + 4 + body_len + 4 + 64;
+    uint8_t *package = calloc(1, cap);
+    assert_non_null(package);
     size_t pos = 0;
     memcpy(package, "EDGEAPP1\n", 9);
     pos += 9;
     memcpy(package + pos, key_id, 32);
     pos += 32;
-    put_u32(package + pos, (uint32_t)manifest_len);
+    put_u32(package + pos, (uint32_t)mlen);
     pos += 4;
-    memcpy(package + pos, manifest, (size_t)manifest_len);
-    pos += (size_t)manifest_len;
-    put_u32(package + pos, sizeof(wasm));
+    memcpy(package + pos, manifest, mlen);
+    pos += mlen;
+    put_u32(package + pos, (uint32_t)body_len);
     pos += 4;
-    memcpy(package + pos, wasm, sizeof(wasm));
-    pos += sizeof(wasm);
+    if (body_len) memcpy(package + pos, body, body_len);
+    pos += body_len;
     put_u32(package + pos, 64);
     pos += 4;
 
@@ -202,6 +390,12 @@ static void write_package(const char *app_id) {
     assert_non_null(file);
     assert_int_equal((int)fwrite(package, 1, pos + 64, file), (int)(pos + 64));
     fclose(file);
+    free(package);
+}
+
+static void write_package(const char *app_id) {
+    const uint8_t wasm[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    write_package_full(app_id, "wasm", wasm, sizeof(wasm), NULL, NULL, 1024, 0);
 }
 
 static void corrupt_package(const char *app_id) {
@@ -314,7 +508,7 @@ static pid_t start_launcher(const char *socket_path, const char *peers, const ch
     if (pid == 0) {
         execl(g_launcher_path, "edgeos-launcher", "--socket", socket_path, "--peers-file", peers,
               "--pubkey", g_pubkey, "--apps-root", g_apps_root, "--cgroup-root", cgroup_root,
-              (char *)NULL);
+              "--allow-egress", "localhost,api.example.com", (char *)NULL);
         _exit(127);
     }
     if (wait_for_socket(socket_path, pid) != 0) {
@@ -437,6 +631,33 @@ static int setup(void **state) {
         if (symlink("../demo/package.eapp", dst) != 0) return -1;
     }
     if (make_cgroup_leaf("demo") != 0 || make_cgroup_leaf("probe") != 0) return -1;
+
+    size_t self_len = 0;
+    uint8_t *self_bytes = read_file_bytes("/proc/self/exe", &self_len);
+    static const char *native_apps[] = {"native",       "natbad", "natshamiss", "natscript",
+                                        "nategress",    "nategress_bad", "natempty",
+                                        "natquota",     "natquota2"};
+    for (size_t i = 0; i < sizeof(native_apps) / sizeof(native_apps[0]); i++) {
+        char dir[512];
+        snprintf(dir, sizeof(dir), "%s/%s", g_apps_root, native_apps[i]);
+        if (mkdir(dir, 0755) != 0 && errno != EEXIST) return -1;
+        if (make_cgroup_leaf(native_apps[i]) != 0) return -1;
+    }
+    write_package_full("native", "native", self_bytes, self_len, NULL, NULL, 1024, 0);
+    write_package_full("natbad", "native", self_bytes, self_len,
+                       "0000000000000000000000000000000000000000000000000000000000000000",
+                       NULL, 1024, 0);
+    write_package_full("natshamiss", "native", self_bytes, self_len, NULL, NULL, 1024, 1);
+    const char *script = "#!/bin/sh\necho hi\n";
+    write_package_full("natscript", "native", (const uint8_t *)script, strlen(script), NULL,
+                       NULL, 1024, 0);
+    write_package_full("nategress", "native", self_bytes, self_len, NULL, "localhost", 1024, 0);
+    write_package_full("nategress_bad", "native", self_bytes, self_len, NULL, "evil.example.com",
+                       1024, 0);
+    write_package_full("natempty", "native", self_bytes, self_len, NULL, NULL, 1024, 0);
+    write_package_full("natquota", "native", self_bytes, self_len, NULL, NULL, 1, 0);
+    write_package_full("natquota2", "native", self_bytes, self_len, NULL, NULL, 1, 0);
+    free(self_bytes);
 
     g_root = geteuid() == 0;
     g_launcher_pid = start_launcher(g_socket, g_peers, g_cgroup_root);
@@ -621,6 +842,338 @@ static void test_scm_rights_fd_mapping(void **state) {
     assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
     edge_launcher_release(&result);
     assert_int_equal(notice.exit_status, 'A');
+}
+
+static void test_fd_relocation_collision(void **state) {
+    (void)state;
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        int pa[2], pb[2];
+        if (pipe(pa) != 0 || pipe(pb) != 0) _exit(10);
+        if (write(pa[1], "A", 1) != 1 || write(pb[1], "B", 1) != 1) _exit(11);
+        close(pa[1]);
+        close(pb[1]);
+        int a = fcntl(pa[0], F_DUPFD_CLOEXEC, 20);
+        int b = fcntl(pb[0], F_DUPFD_CLOEXEC, 22);
+        close(pa[0]);
+        close(pb[0]);
+        if (a < 0 || b < 0) _exit(12);
+        if (dup2(a, 4) != 4 || dup2(b, 3) != 3) _exit(13);
+        close(a);
+        close(b);
+        int received[2] = {4, 3};
+        if (launcher_map_inherited_fds(received, 2) != EDGEC_LAUNCH_OK) _exit(14);
+        char first = 0, second = 0;
+        if (read(3, &first, 1) != 1 || read(4, &second, 1) != 1) _exit(15);
+        _exit((first == 'A' && second == 'B') ? 0 : 16);
+    }
+    int status = 0;
+    assert_int_equal(waitpid(pid, &status, 0), pid);
+    assert_true(WIFEXITED(status));
+    assert_int_equal(WEXITSTATUS(status), 0);
+}
+
+static void test_device_fds_env_and_mapping(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    int pipes[3][2];
+    static const char vals[3] = {'A', 'B', 'C'};
+    for (int i = 0; i < 3; i++) {
+        assert_int_equal(pipe(pipes[i]), 0);
+        assert_int_equal((int)write(pipes[i][1], &vals[i], 1), 1);
+        close(pipes[i][1]);
+    }
+    launch_spec_t spec = base_spec("probe");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.fd_count = 3;
+    const char *args[] = {"--launcher-probe", "device-fds"};
+    spec.argv_count = 2;
+    const int inherit_fds[] = {pipes[0][0], pipes[1][0], pipes[2][0]};
+    launch_result_t result;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, args, NULL,
+                                         inherit_fds, &result),
+                     EDGEC_LAUNCH_OK);
+    for (int i = 0; i < 3; i++) close(pipes[i][0]);
+    launch_exit_t notice;
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+
+    launch_spec_t too_many = base_spec("probe");
+    too_many.fd_count = EDGEC_LAUNCH_DEVICE_FD_MAX + 2u;
+    assert_int_equal(edge_launcher_validate_spec(&too_many), EDGEC_LAUNCH_ERR_ARG);
+    launch_spec_t max_ok = base_spec("probe");
+    max_ok.fd_count = EDGEC_LAUNCH_DEVICE_FD_MAX + 1u;
+    assert_int_equal(edge_launcher_validate_spec(&max_ok), EDGEC_LAUNCH_OK);
+}
+
+typedef struct {
+    int listen_fd;
+} pong_server_t;
+
+static void *pong_server_thread(void *arg) {
+    pong_server_t *srv = arg;
+    struct pollfd pfd = {.fd = srv->listen_fd, .events = POLLIN};
+    if (poll(&pfd, 1, 5000) <= 0) return NULL;
+    int client = accept(srv->listen_fd, NULL, NULL);
+    if (client >= 0) {
+        (void)send(client, "PONG", 4, MSG_NOSIGNAL);
+        close(client);
+    }
+    return NULL;
+}
+
+static int start_pong_server(pong_server_t *srv, pthread_t *thread, uint16_t *port) {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(fd, 4) != 0) {
+        close(fd);
+        return -1;
+    }
+    socklen_t slen = sizeof(addr);
+    if (getsockname(fd, (struct sockaddr *)&addr, &slen) != 0) {
+        close(fd);
+        return -1;
+    }
+    *port = ntohs(addr.sin_port);
+    srv->listen_fd = fd;
+    if (pthread_create(thread, NULL, pong_server_thread, srv) != 0) {
+        close(fd);
+        return -1;
+    }
+    return 0;
+}
+
+static void test_native_profile_policy_and_egress(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    launch_result_t result;
+    launch_exit_t notice;
+    launch_spec_t spec = base_spec("native");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    const char *sleep_args[] = {"--launcher-probe", "sleep", "0"};
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, sleep_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+
+    spec = base_spec("natbad");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, sleep_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_ERR_SIGNATURE);
+    assert_int_equal(result.pid, 0);
+    assert_int_equal(result.control_fd, -1);
+
+    spec = base_spec("natshamiss");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, sleep_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_ERR_SIGNATURE);
+    assert_int_equal(result.pid, 0);
+
+    spec = base_spec("natscript");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, sleep_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_ERR_SIGNATURE);
+    assert_int_equal(result.pid, 0);
+
+    /* Empty egress: no proxy fd and socket() is denied at runtime. */
+    spec = base_spec("natempty");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    const char *empty_args[] = {"--launcher-probe", "egress-empty"};
+    spec.argv_count = 2;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, empty_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+
+    /* Manifest host outside the operator allowlist fails before fork. */
+    spec = base_spec("nategress_bad");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, sleep_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_ERR_PRIVILEGE);
+    assert_int_equal(result.pid, 0);
+    assert_int_equal(result.control_fd, -1);
+
+    /* Allowlisted manifest host reaches the real backend through proxy fd. */
+    pong_server_t srv = {.listen_fd = -1};
+    pthread_t thread;
+    uint16_t port = 0;
+    assert_int_equal(start_pong_server(&srv, &thread, &port), 0);
+    char allow_arg[64];
+    snprintf(allow_arg, sizeof(allow_arg), "localhost %u", (unsigned)port);
+    spec = base_spec("nategress");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    const char *allow_args[] = {"--launcher-probe", "egress-allow", allow_arg};
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, allow_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+    pthread_join(thread, NULL);
+    close(srv.listen_fd);
+
+    /* Operator-allowed host absent from this app's manifest is blocked at runtime. */
+    spec = base_spec("nategress");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    const char *deny_args[] = {"--launcher-probe", "egress-deny", "api.example.com 80"};
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, deny_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+
+    spec = base_spec("native");
+    spec.argv_count = 3;
+    const char *env[] = {"LD_PRELOAD=/tmp/evil.so"};
+    spec.env_count = 1;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, sleep_args, env,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_ERR_ARG);
+    assert_int_equal(result.pid, 0);
+}
+
+static void test_data_dir_quota_and_upgrade_preservation(void **state) {
+    (void)state;
+    if (!g_root) {
+        skip();
+        return;
+    }
+    char data_dir[512];
+    snprintf(data_dir, sizeof(data_dir), "%s/natquota-data", g_tmp);
+    assert_int_equal(mkdir(data_dir, 0755), 0);
+    assert_int_equal(chown(data_dir, (uid_t)EDGEC_LAUNCH_UID_MIN, (gid_t)EDGEC_LAUNCH_UID_MIN),
+                     0);
+    char big[600];
+    snprintf(big, sizeof(big), "%s/big.bin", data_dir);
+    int fd = open(big, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    char block[4096];
+    memset(block, 'X', sizeof(block));
+    assert_int_equal((int)write(fd, block, sizeof(block)), (int)sizeof(block));
+    close(fd);
+
+    launch_result_t result;
+    launch_exit_t notice;
+    launch_spec_t spec = base_spec("natquota");
+    spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    assert_true(strlen(data_dir) < sizeof(spec.data_dir));
+    memcpy(spec.data_dir, data_dir, strlen(data_dir) + 1);
+    const char *sleep_args[] = {"--launcher-probe", "sleep", "0"};
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, sleep_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_ERR_PRIVILEGE);
+    assert_int_equal(result.pid, 0);
+    assert_int_equal(result.control_fd, -1);
+
+    /* Missing data_dir fails closed in lstat accounting. */
+    launch_spec_t missing = base_spec("natquota");
+    missing.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    snprintf(missing.data_dir, sizeof(missing.data_dir), "/tmp/edgec-launcher-missing-data");
+    missing.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &missing, sleep_args,
+                                         NULL, NULL, &result),
+                     EDGEC_LAUNCH_ERR_PRIVILEGE);
+    assert_int_equal(result.pid, 0);
+    assert_int_equal(unlink(big), 0);
+
+    /* Raise this fixture's quota above one 4 KiB filesystem block for the
+     * write and upgrade-preservation checks (max(st_size, st_blocks*512)). */
+    size_t self_len = 0;
+    uint8_t *self_bytes = read_file_bytes("/proc/self/exe", &self_len);
+    write_package_full("natquota", "native", self_bytes, self_len, NULL, NULL, 8, 0);
+
+    const char *write_args[] = {"--launcher-probe", "data-write", "wal.db"};
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, write_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 0);
+    char db_path[600];
+    snprintf(db_path, sizeof(db_path), "%s/wal.db", data_dir);
+    char db_byte = 0;
+    fd = open(db_path, O_RDONLY);
+    assert_true(fd >= 0);
+    assert_int_equal((int)read(fd, &db_byte, 1), 1);
+    close(fd);
+    assert_int_equal(db_byte, 'Z');
+
+    /* Upgrade replaces only package.eapp; data_dir survives. */
+    write_package_full("natquota", "native", self_bytes, self_len, NULL, NULL, 8, 0);
+    free(self_bytes);
+    const char *read_args[] = {"--launcher-probe", "data-file", "wal.db"};
+    spec.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &spec, read_args, NULL,
+                                         NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    edge_launcher_release(&result);
+    assert_int_equal(notice.exit_status, 'Z');
+
+    /* Periodic host-side quota enforcement faults an app that outgrows data_dir. */
+    char data_dir2[512];
+    snprintf(data_dir2, sizeof(data_dir2), "%s/natquota2-data", g_tmp);
+    assert_int_equal(mkdir(data_dir2, 0755), 0);
+    assert_int_equal(chown(data_dir2, (uid_t)EDGEC_LAUNCH_UID_MIN,
+                           (gid_t)EDGEC_LAUNCH_UID_MIN),
+                     0);
+    launch_spec_t growing = base_spec("natquota2");
+    growing.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    memcpy(growing.data_dir, data_dir2, strlen(data_dir2) + 1);
+    const char *grow_args[] = {"--launcher-probe", "data-write-big", "big.bin 64"};
+    growing.argv_count = 3;
+    assert_int_equal(edge_launcher_spawn(getenv("EDGEC_LAUNCHER_SOCKET"), &growing, grow_args,
+                                         NULL, NULL, &result),
+                     EDGEC_LAUNCH_OK);
+    pid_t app_pid = result.pid;
+    assert_int_equal(edge_launcher_wait(&result, 5000, &notice), 0);
+    assert_true(notice.exit_status < 0);
+    edge_launcher_release(&result);
+    int alive = proc_running(app_pid);
+    for (int i = 0; i < 300 && alive; i++) {
+        usleep(10 * 1000);
+        alive = proc_running(app_pid);
+    }
+    if (alive) kill(app_pid, SIGKILL);
+    assert_int_equal(alive, 0);
+    char grown[600];
+    snprintf(grown, sizeof(grown), "%s/big.bin", data_dir2);
+    struct stat st;
+    assert_int_equal(stat(grown, &st), 0);
+    assert_true(st.st_size > 1024);
 }
 
 static void test_derives_fixed_target(void **state) {
@@ -969,6 +1522,11 @@ int main(int argc, char **argv) {
         cmocka_unit_test(test_rejects_cross_app_and_symlink_package),
         cmocka_unit_test(test_seccomp_clone_filter_layout),
         cmocka_unit_test(test_scm_rights_fd_mapping),
+        cmocka_unit_test(test_fd_relocation_collision),
+        cmocka_unit_test(test_device_fds_env_and_mapping),
+        cmocka_unit_test(test_native_profile_policy_and_egress),
+        cmocka_unit_test(test_data_dir_quota_and_upgrade_preservation),
+        cmocka_unit_test(test_derives_fixed_target),
         cmocka_unit_test_setup_teardown(test_acl_rejects_unauthorized_uid, switch_socket,
                                         restore_socket),
         cmocka_unit_test(test_socket_mode_is_group_writable),

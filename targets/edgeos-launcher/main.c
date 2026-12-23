@@ -6,10 +6,12 @@
 #include "sandbox.h"
 #include "wire.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <limits.h>
+#include <netdb.h>
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>
@@ -34,6 +36,8 @@
 #define KILL_GRACE_MS 2000
 #define SPAWN_TIMEOUT_MS 5000
 #define WATCHDOG_INTERVAL_MS 5000
+#define QUOTA_INTERVAL_MS 250
+#define EGRESS_PROXY_BUF 256
 
 typedef struct {
     uint32_t magic;
@@ -50,7 +54,17 @@ typedef struct {
     int used;
     pid_t pid;
     pid_t peer_pid;
+    char app_id[EDGEC_LAUNCH_APP_ID_MAX];
     int conn_fd;
+    int proxy_fd;
+    int proxy_backend_fd;
+    char proxy_buf[EGRESS_PROXY_BUF];
+    size_t proxy_len;
+    char egress_hosts[APP_SPEC_MAX_EGRESS_HOSTS][APP_SPEC_EGRESS_HOST_SIZE];
+    size_t egress_host_count;
+    char data_dir[EDGEC_LAUNCH_PATH_MAX];
+    uint32_t storage_kb;
+    int quota_faulted;
     uint64_t kill_deadline_ms;
     char cgroup_leaf[EDGEC_LAUNCH_PATH_MAX];
 } app_slot_t;
@@ -65,6 +79,8 @@ static const char *g_apps_root = "/var/edgeos/apps";
 static const char *g_cgroup_root = "/sys/fs/cgroup";
 static const char *g_pubkey = EDGEC_LAUNCHER_PUBKEY_DEFAULT;
 static int g_allow_sidecar_experimental;
+static char g_egress_allow[1024];
+static uint64_t g_last_quota_ms;
 static volatile sig_atomic_t g_terminate;
 
 static uint64_t mono_ms(void) {
@@ -75,6 +91,230 @@ static uint64_t mono_ms(void) {
 
 static void log_msg(const char *text, const char *detail) {
     fprintf(stderr, "edgeos-launcher: %s%s%s\n", text, detail ? ": " : "", detail ? detail : "");
+}
+
+static int egress_operator_allows(const char *host) {
+    const char *p = g_egress_allow;
+    size_t host_len = strlen(host);
+    while (*p) {
+        const char *comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (len == host_len && memcmp(p, host, host_len) == 0) return 1;
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return 0;
+}
+
+static int egress_manifest_permitted(const eapp_manifest_info_t *info) {
+    for (size_t i = 0; i < info->egress_host_count; i++) {
+        if (!egress_operator_allows(info->egress_hosts[i])) return 0;
+    }
+    return 1;
+}
+
+/* Fail closed: any opendir/lstat/readdir error aborts the usage account. */
+static int dir_usage_depth(const char *path, unsigned depth, uint64_t *out) {
+    if (depth > 16) return -1;
+    DIR *dir = opendir(path);
+    if (!dir) return -1;
+    uint64_t total = 0;
+    errno = 0;
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        char child[PATH_MAX];
+        int n = snprintf(child, sizeof(child), "%s/%s", path, ent->d_name);
+        if (n < 0 || (size_t)n >= sizeof(child)) {
+            closedir(dir);
+            return -1;
+        }
+        struct stat st;
+        if (lstat(child, &st) != 0) {
+            closedir(dir);
+            return -1;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            uint64_t sub = 0;
+            if (dir_usage_depth(child, depth + 1, &sub) != 0) {
+                closedir(dir);
+                return -1;
+            }
+            if (sub > UINT64_MAX - total) total = UINT64_MAX;
+            else total += sub;
+        } else {
+            uint64_t blocks = st.st_blocks > 0 ? (uint64_t)st.st_blocks * 512ULL : 0;
+            uint64_t size = st.st_size > 0 ? (uint64_t)st.st_size : 0;
+            uint64_t add = size > blocks ? size : blocks;
+            if (add > UINT64_MAX - total) total = UINT64_MAX;
+            else total += add;
+        }
+        if (total == UINT64_MAX) break;
+    }
+    int read_err = errno;
+    closedir(dir);
+    if (read_err != 0) return -1;
+    *out = total;
+    return 0;
+}
+
+/* 0 = within quota, 1 = exceeded, -1 = fail closed (missing limit or lstat error). */
+static int data_dir_quota_state(const char *data_dir, uint32_t storage_kb, uint64_t *usage_out) {
+    if (!data_dir || data_dir[0] == '\0') return 0;
+    if (storage_kb == 0) return -1;
+    uint64_t usage = 0;
+    if (dir_usage_depth(data_dir, 0, &usage) != 0) return -1;
+    if (usage_out) *usage_out = usage;
+    return usage > (uint64_t)storage_kb * 1024ULL ? 1 : 0;
+}
+
+static void close_proxy_fds(app_slot_t *slot) {
+    if (!slot) return;
+    if (slot->proxy_fd >= 0) close(slot->proxy_fd);
+    if (slot->proxy_backend_fd >= 0) close(slot->proxy_backend_fd);
+    slot->proxy_fd = -1;
+    slot->proxy_backend_fd = -1;
+    slot->proxy_len = 0;
+}
+
+static void clear_slot(app_slot_t *slot) {
+    close_proxy_fds(slot);
+    memset(slot, 0, sizeof(*slot));
+    slot->conn_fd = -1;
+    slot->proxy_fd = -1;
+    slot->proxy_backend_fd = -1;
+}
+
+static int write_all_fd(int fd, const void *data, size_t len) {
+    const uint8_t *p = data;
+    while (len) {
+        ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) return -1;
+        p += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static int connect_tcp(const char *host, uint16_t port, int *out_fd) {
+    char service[8];
+    snprintf(service, sizeof(service), "%u", (unsigned)port);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, service, &hints, &res) != 0) return -1;
+    int connected = -1;
+    for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+        int fd = socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK,
+                        ai->ai_protocol);
+        if (fd < 0) continue;
+        int rc = connect(fd, ai->ai_addr, ai->ai_addrlen);
+        if (rc != 0 && errno == EINPROGRESS) {
+            struct pollfd pfd = {.fd = fd, .events = POLLOUT};
+            int pr = poll(&pfd, 1, 1000);
+            if (pr > 0) {
+                int soerr = 0;
+                socklen_t slen = sizeof(soerr);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &slen) == 0 && soerr == 0) {
+                    rc = 0;
+                }
+            }
+        }
+        if (rc == 0) {
+            int flags = fcntl(fd, F_GETFL, 0);
+            if (flags >= 0) (void)fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
+            connected = fd;
+            break;
+        }
+        close(fd);
+    }
+    freeaddrinfo(res);
+    if (connected < 0) return -1;
+    *out_fd = connected;
+    return 0;
+}
+
+static int slot_egress_allows(const app_slot_t *slot, const char *host) {
+    for (size_t i = 0; i < slot->egress_host_count; i++) {
+        if (strcmp(slot->egress_hosts[i], host) == 0) return 1;
+    }
+    return 0;
+}
+
+static void proxy_reply_close(app_slot_t *slot, const char *line) {
+    if (line && line[0]) (void)write_all_fd(slot->proxy_fd, line, strlen(line));
+    close_proxy_fds(slot);
+}
+
+static void handle_proxy_request(app_slot_t *slot) {
+    if (slot->proxy_len >= sizeof(slot->proxy_buf) - 1) {
+        proxy_reply_close(slot, "ERR invalid\n");
+        return;
+    }
+    ssize_t n = recv(slot->proxy_fd, slot->proxy_buf + slot->proxy_len,
+                     sizeof(slot->proxy_buf) - 1 - slot->proxy_len, MSG_DONTWAIT);
+    if (n < 0 && errno == EAGAIN) return;
+    if (n <= 0) {
+        close_proxy_fds(slot);
+        return;
+    }
+    slot->proxy_len += (size_t)n;
+    slot->proxy_buf[slot->proxy_len] = '\0';
+    char *nl = strchr(slot->proxy_buf, '\n');
+    if (!nl) {
+        if (slot->proxy_len >= sizeof(slot->proxy_buf) - 1) {
+            proxy_reply_close(slot, "ERR invalid\n");
+        }
+        return;
+    }
+    *nl = '\0';
+    char *cr = strchr(slot->proxy_buf, '\r');
+    if (cr) *cr = '\0';
+    char cmd[16];
+    char host[APP_SPEC_EGRESS_HOST_SIZE];
+    unsigned port = 0;
+    char extra = 0;
+    if (sscanf(slot->proxy_buf, "%15s %255s %u %c", cmd, host, &port, &extra) != 3 ||
+        strcmp(cmd, "CONNECT") != 0 || port == 0 || port > 65535 ||
+        !app_manifest_egress_host_valid(host)) {
+        proxy_reply_close(slot, "ERR invalid\n");
+        return;
+    }
+    if (!slot_egress_allows(slot, host)) {
+        fprintf(stderr, "edgeos-launcher: audit %s: egress denied %s\n", slot->app_id, host);
+        proxy_reply_close(slot, "ERR denied\n");
+        return;
+    }
+    int backend = -1;
+    if (connect_tcp(host, (uint16_t)port, &backend) != 0) {
+        fprintf(stderr, "edgeos-launcher: audit %s: egress connect failed %s:%u\n", slot->app_id,
+                host, port);
+        proxy_reply_close(slot, "ERR connect_failed\n");
+        return;
+    }
+    if (write_all_fd(slot->proxy_fd, "OK\n", 3) != 0) {
+        close(backend);
+        close_proxy_fds(slot);
+        return;
+    }
+    slot->proxy_backend_fd = backend;
+    slot->proxy_len = 0;
+}
+
+static void relay_proxy(app_slot_t *slot, int from, int to) {
+    char buf[256];
+    ssize_t n = recv(from, buf, sizeof(buf), 0);
+    if (n <= 0) {
+        close_proxy_fds(slot);
+        return;
+    }
+    if (write_all_fd(to, buf, (size_t)n) != 0) close_proxy_fds(slot);
 }
 
 static int report(int fd, int error_code, uint32_t degraded, pid_t pid) {
@@ -171,8 +411,7 @@ static void reap_children(void) {
         app_slot_t *slot = slot_for_pid(pid);
         if (!slot) continue;
         send_exit_notice(slot, status);
-        memset(slot, 0, sizeof(*slot));
-        slot->conn_fd = -1;
+        clear_slot(slot);
     }
 }
 
@@ -208,6 +447,7 @@ static void terminate_slot(app_slot_t *slot) {
         close(slot->conn_fd);
         slot->conn_fd = -1;
     }
+    close_proxy_fds(slot);
 }
 
 static void enforce_deadlines(void) {
@@ -219,14 +459,35 @@ static void enforce_deadlines(void) {
             force_kill_slot(slot);
             if (slot->peer_pid > 0) (void)kill(slot->peer_pid, SIGCHLD);
         }
-        memset(slot, 0, sizeof(*slot));
-        slot->conn_fd = -1;
+        clear_slot(slot);
+    }
+}
+
+static void enforce_quotas(void) {
+    uint64_t now = mono_ms();
+    if (g_last_quota_ms != 0 && now - g_last_quota_ms < QUOTA_INTERVAL_MS) return;
+    g_last_quota_ms = now;
+    for (int i = 0; i < MAX_APPS; i++) {
+        app_slot_t *slot = &g_apps[i];
+        if (!slot->used || slot->quota_faulted || slot->data_dir[0] == '\0' ||
+            slot->storage_kb == 0) {
+            continue;
+        }
+        uint64_t usage = 0;
+        int state = data_dir_quota_state(slot->data_dir, slot->storage_kb, &usage);
+        if (state == 0) continue;
+        fprintf(stderr, "edgeos-launcher: audit %s: data_dir quota enforced (%llu bytes > %llu)\n",
+                slot->app_id, (unsigned long long)usage,
+                (unsigned long long)slot->storage_kb * 1024ULL);
+        slot->quota_faulted = 1;
+        terminate_slot(slot);
     }
 }
 
 static int spawn_child(const launch_spec_t *spec, int target_fd, const char *argv0,
                        int target_is_script, const char *args[], const char *env[],
-                       const int received[], int *out_pid, uint32_t *out_degraded) {
+                       int egress_proxy_fd, const int received[], int *out_pid,
+                       uint32_t *out_degraded) {
     int pipefd[2];
     if (pipe2(pipefd, O_CLOEXEC) != 0) {
         for (uint32_t i = 0; i < spec->fd_count; i++) close(received[i]);
@@ -261,7 +522,7 @@ static int spawn_child(const launch_spec_t *spec, int target_fd, const char *arg
         launcher_child_result_t result;
         result.error = launcher_child_sandbox(spec, g_cgroup_root, target_fd, argv0,
                                               target_is_script, args, env, received, pipefd[1],
-                                              pipefd[1], &degraded);
+                                              pipefd[1], egress_proxy_fd, &degraded);
         result.degraded = degraded;
         ssize_t wrote = write(pipefd[1], &result, sizeof(result));
         (void)wrote;
@@ -342,6 +603,51 @@ static int receive_fds(int fd, struct msghdr *msg, int fds[], size_t cap, size_t
     return (int)n;
 }
 
+static int setup_egress_proxy(launch_spec_t *spec, int received[], size_t *total_fds,
+                              int *proxy_parent, int *proxy_child_fd) {
+    if (spec->fd_count >= EDGEC_LAUNCH_DEVICE_FD_MAX + 1u) return EDGEC_LAUNCH_ERR_ARG;
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (*total_fds == 0) {
+        /* Keep fd 3 as the reserved transport slot; the proxy lands at fd 4+. */
+        int placeholder = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (placeholder < 0) {
+            close(pair[0]);
+            close(pair[1]);
+            return EDGEC_LAUNCH_ERR_SYSTEM;
+        }
+        received[(*total_fds)++] = placeholder;
+        spec->fd_count = (uint32_t)*total_fds;
+    }
+    *proxy_parent = pair[0];
+    *proxy_child_fd = EDGEC_LAUNCH_FD_BASE + (int)*total_fds;
+    received[(*total_fds)++] = pair[1];
+    spec->fd_count = (uint32_t)*total_fds;
+    (void)fcntl(*proxy_parent, F_SETFD, FD_CLOEXEC);
+    return EDGEC_LAUNCH_OK;
+}
+
+static int validate_launch_policy(const launch_spec_t *spec, const eapp_manifest_info_t *info) {
+    if (!egress_manifest_permitted(info)) {
+        fprintf(stderr, "edgeos-launcher: refused %s: egress host not operator-allowlisted\n",
+                spec->app_id);
+        return EDGEC_LAUNCH_ERR_PRIVILEGE;
+    }
+    if (spec->data_dir[0] != '\0') {
+        uint64_t usage = 0;
+        uint32_t limit_kb = info->has_storage_kb ? info->storage_kb : 0;
+        if (data_dir_quota_state(spec->data_dir, limit_kb, &usage) != 0) {
+            fprintf(stderr,
+                    "edgeos-launcher: audit %s: data_dir quota rejected (%llu bytes, limit %u kB)\n",
+                    spec->app_id, (unsigned long long)usage, limit_kb);
+            return EDGEC_LAUNCH_ERR_PRIVILEGE;
+        }
+    }
+    return EDGEC_LAUNCH_OK;
+}
+
 static void handle_client(int fd) {
     struct timeval timeout = {.tv_sec = 5, .tv_usec = 0};
     (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -389,33 +695,60 @@ static void handle_client(int fd) {
     }
 
     char reason[200];
-    char profile[16];
+    eapp_manifest_info_t *minfo = calloc(1, sizeof(*minfo));
+    if (!minfo) {
+        for (size_t i = 0; i < received_count; i++) close(received[i]);
+        (void)report(fd, EDGEC_LAUNCH_ERR_SYSTEM, 0, 0);
+        close(fd);
+        return;
+    }
     uint8_t *payload = NULL;
     size_t payload_len = 0;
-    if (launcher_read_eapp(g_apps_root, spec.app_id, g_pubkey, profile, sizeof(profile), &payload,
-                           &payload_len, reason, sizeof(reason)) != 0) {
+    if (launcher_read_eapp(g_apps_root, spec.app_id, g_pubkey, minfo, &payload, &payload_len,
+                           reason, sizeof(reason)) != 0) {
         fprintf(stderr, "edgeos-launcher: refused %s: %s\n", spec.app_id, reason);
+        free(minfo);
         for (size_t i = 0; i < received_count; i++) close(received[i]);
         (void)report(fd, EDGEC_LAUNCH_ERR_SIGNATURE, 0, 0);
         close(fd);
         return;
     }
-
-    char target[PATH_MAX];
-    int target_fd = -1;
-    int sidecar = strcmp(profile, "sidecar") == 0;
-    if (sidecar && !g_allow_sidecar_experimental) {
-        /* Tier B stays unchartered: no-exec after the launcher exec is not
-         * enforceable with the current seccomp filter, so fail closed unless
-         * an operator explicitly starts the launcher in experimental mode. */
-        log_msg("refusing sidecar profile without --allow-sidecar-experimental", spec.app_id);
+    if (validate_launch_policy(&spec, minfo) != EDGEC_LAUNCH_OK) {
+        free(payload);
+        free(minfo);
         for (size_t i = 0; i < received_count; i++) close(received[i]);
         (void)report(fd, EDGEC_LAUNCH_ERR_PRIVILEGE, 0, 0);
         close(fd);
         return;
     }
+
+    int sidecar = strcmp(minfo->execution_profile, "sidecar") == 0;
+    int native = strcmp(minfo->execution_profile, "native") == 0;
+    if (sidecar && !g_allow_sidecar_experimental) {
+        /* Tier B stays unchartered: no-exec after the launcher exec is not
+         * enforceable with the current seccomp filter, so fail closed unless
+         * an operator explicitly starts the launcher in experimental mode. */
+        log_msg("refusing sidecar profile without --allow-sidecar-experimental", spec.app_id);
+        free(payload);
+        free(minfo);
+        for (size_t i = 0; i < received_count; i++) close(received[i]);
+        (void)report(fd, EDGEC_LAUNCH_ERR_PRIVILEGE, 0, 0);
+        close(fd);
+        return;
+    }
+    if (!sidecar) {
+        /* Native/wasm always keep the seccomp minimal filter: socket() is
+         * denied and allowlisted egress only leaves through the proxy fd. */
+        spec.seccomp_profile = EDGEC_LAUNCH_SECCOMP_MINIMAL;
+    }
+    char target[PATH_MAX];
+    int target_fd = -1;
     int target_is_script = 0;
-    if (sidecar) {
+    if (native) {
+        rc = launcher_materialize_native(g_apps_root, spec.app_id, payload, payload_len,
+                                         minfo->entry_sha256, target, sizeof(target), &target_fd,
+                                         reason, sizeof(reason));
+    } else if (sidecar) {
         target_is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
         rc = launcher_materialize_sidecar(g_apps_root, spec.app_id, payload, payload_len, target,
                                           sizeof(target), &target_fd, reason, sizeof(reason));
@@ -425,23 +758,46 @@ static void handle_client(int fd) {
     free(payload);
     app_slot_t *slot = rc == EDGEC_LAUNCH_OK ? free_slot() : NULL;
     if (rc != EDGEC_LAUNCH_OK || !slot) {
+        if (rc != EDGEC_LAUNCH_OK) {
+            fprintf(stderr, "edgeos-launcher: refused %s: %s\n", spec.app_id, reason);
+        }
         if (target_fd >= 0) close(target_fd);
+        free(minfo);
         for (size_t i = 0; i < received_count; i++) close(received[i]);
         (void)report(fd, rc != EDGEC_LAUNCH_OK ? rc : EDGEC_LAUNCH_ERR_SYSTEM, 0, 0);
         close(fd);
         return;
     }
-    if (sidecar) {
-        fprintf(stderr, "edgeos-launcher: sidecar %s target %s\n", spec.app_id, target);
+
+    size_t total_fds = received_count;
+    int proxy_parent = -1;
+    int proxy_child_fd = -1;
+    if (minfo->egress_host_count > 0) {
+        int proxy_rc = setup_egress_proxy(&spec, received, &total_fds, &proxy_parent,
+                                          &proxy_child_fd);
+        if (proxy_rc != EDGEC_LAUNCH_OK) {
+            close(target_fd);
+            free(minfo);
+            for (size_t i = 0; i < total_fds; i++) close(received[i]);
+            (void)report(fd, proxy_rc, 0, 0);
+            close(fd);
+            return;
+        }
+    }
+    if (sidecar || native) {
+        fprintf(stderr, "edgeos-launcher: %s %s target %s\n",
+                native ? "native" : "sidecar", spec.app_id, target);
     }
 
     pid_t pid = 0;
     uint32_t degraded = 0;
-    const char *argv0 = sidecar ? spec.app_id : "app-host";
+    const char *argv0 = (sidecar || native) ? spec.app_id : "app-host";
     rc = spawn_child(&spec, target_fd, argv0, target_is_script, (const char **)args,
-                     (const char **)env, received, &pid, &degraded);
+                     (const char **)env, proxy_child_fd, received, &pid, &degraded);
     close(target_fd);
     if (rc != EDGEC_LAUNCH_OK) {
+        if (proxy_parent >= 0) close(proxy_parent);
+        free(minfo);
         (void)report(fd, rc, degraded, 0);
         close(fd);
         return;
@@ -449,7 +805,19 @@ static void handle_client(int fd) {
     slot->used = 1;
     slot->pid = pid;
     slot->peer_pid = cred.pid;
+    snprintf(slot->app_id, sizeof(slot->app_id), "%s", spec.app_id);
     slot->conn_fd = fd;
+    slot->proxy_fd = proxy_parent;
+    slot->proxy_backend_fd = -1;
+    slot->proxy_len = 0;
+    slot->egress_host_count = minfo->egress_host_count;
+    for (size_t i = 0; i < minfo->egress_host_count; i++) {
+        snprintf(slot->egress_hosts[i], sizeof(slot->egress_hosts[i]), "%s",
+                 minfo->egress_hosts[i]);
+    }
+    snprintf(slot->data_dir, sizeof(slot->data_dir), "%s", spec.data_dir);
+    slot->storage_kb = minfo->has_storage_kb ? minfo->storage_kb : 0;
+    free(minfo);
     slot->kill_deadline_ms = 0;
     if (spec.cgroup_path[0]) {
         snprintf(slot->cgroup_leaf, sizeof(slot->cgroup_leaf), "%s", spec.cgroup_path);
@@ -551,8 +919,24 @@ static void usage(const char *argv0) {
     fprintf(stderr,
             "usage: %s [--socket PATH] [--peers-file PATH] [--allowed-uid UID]... "
             "[--pubkey PATH] [--apps-root PATH] [--cgroup-root PATH] "
-            "[--allow-sidecar-experimental]\n",
+            "[--allow-egress HOST[,HOST...]] [--allow-sidecar-experimental]\n",
             argv0);
+}
+
+static int validate_egress_csv(const char *list) {
+    const char *p = list;
+    while (*p) {
+        const char *comma = strchr(p, ',');
+        size_t len = comma ? (size_t)(comma - p) : strlen(p);
+        if (len == 0 || len >= APP_SPEC_EGRESS_HOST_SIZE) return -1;
+        char host[APP_SPEC_EGRESS_HOST_SIZE];
+        memcpy(host, p, len);
+        host[len] = '\0';
+        if (!app_manifest_egress_host_valid(host)) return -1;
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -591,6 +975,19 @@ int main(int argc, char **argv) {
                 log_msg("bad --allowed-uid value", argv[i]);
                 return 2;
             }
+        } else if (strcmp(arg, "--allow-egress") == 0 && i + 1 < argc) {
+            const char *list = argv[++i];
+            if (validate_egress_csv(list) != 0) {
+                log_msg("bad --allow-egress value", list);
+                return 2;
+            }
+            size_t used = strlen(g_egress_allow);
+            int n = snprintf(g_egress_allow + used, sizeof(g_egress_allow) - used, "%s%s",
+                             used && list[0] ? "," : "", list);
+            if (n < 0 || (size_t)n >= sizeof(g_egress_allow) - used) {
+                log_msg("--allow-egress list too long", list);
+                return 2;
+            }
         } else if (strcmp(arg, "--allow-sidecar-experimental") == 0) {
             g_allow_sidecar_experimental = 1;
         } else {
@@ -617,7 +1014,11 @@ int main(int argc, char **argv) {
         log_msg("cannot listen", strerror(errno));
         return 2;
     }
-    for (int i = 0; i < MAX_APPS; i++) g_apps[i].conn_fd = -1;
+    for (int i = 0; i < MAX_APPS; i++) {
+        g_apps[i].conn_fd = -1;
+        g_apps[i].proxy_fd = -1;
+        g_apps[i].proxy_backend_fd = -1;
+    }
     (void)edge_sd_notify_ready();
     log_msg("listening", socket_path);
 
@@ -625,18 +1026,36 @@ int main(int argc, char **argv) {
     while (!g_terminate || any_apps()) {
         if (g_terminate && !any_apps()) break;
 
-        struct pollfd pfds[2 + MAX_APPS];
-        int slot_index[2 + MAX_APPS];
+        struct pollfd pfds[2 + MAX_APPS * 3];
+        int slot_index[2 + MAX_APPS * 3];
+        uint8_t roles[2 + MAX_APPS * 3];
         int count = 0;
         pfds[count] = (struct pollfd){.fd = g_listen_fd, .events = POLLIN};
-        slot_index[count++] = -1;
+        slot_index[count] = -1;
+        roles[count++] = 0;
         pfds[count] = (struct pollfd){.fd = g_signal_fd, .events = POLLIN};
-        slot_index[count++] = -1;
+        slot_index[count] = -1;
+        roles[count++] = 0;
         for (int i = 0; i < MAX_APPS; i++) {
-            if (g_apps[i].used && g_apps[i].conn_fd >= 0) {
-                pfds[count] = (struct pollfd){.fd = g_apps[i].conn_fd,
+            app_slot_t *slot = &g_apps[i];
+            if (!slot->used) continue;
+            if (slot->conn_fd >= 0) {
+                pfds[count] = (struct pollfd){.fd = slot->conn_fd,
                                               .events = POLLIN | POLLRDHUP};
-                slot_index[count++] = i;
+                slot_index[count] = i;
+                roles[count++] = 1;
+            }
+            if (slot->proxy_fd >= 0) {
+                pfds[count] = (struct pollfd){.fd = slot->proxy_fd,
+                                              .events = POLLIN | POLLRDHUP};
+                slot_index[count] = i;
+                roles[count++] = 2;
+            }
+            if (slot->proxy_backend_fd >= 0) {
+                pfds[count] = (struct pollfd){.fd = slot->proxy_backend_fd,
+                                              .events = POLLIN | POLLRDHUP};
+                slot_index[count] = i;
+                roles[count++] = 3;
             }
         }
         int pr = poll(pfds, (nfds_t)count, 500);
@@ -668,15 +1087,38 @@ int main(int argc, char **argv) {
                 }
             }
             for (int i = 2; i < count; i++) {
-                int slot = slot_index[i];
-                if (slot < 0 || !(pfds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLRDHUP))) {
-                    continue;
+                int slot_idx = slot_index[i];
+                uint8_t role = roles[i];
+                if (slot_idx < 0) continue;
+                app_slot_t *slot = &g_apps[slot_idx];
+                if (role == 1) {
+                    if (pfds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLRDHUP)) {
+                        terminate_slot(slot);
+                    }
+                } else if (role == 2) {
+                    if (pfds[i].revents & (POLLERR | POLLNVAL)) {
+                        close_proxy_fds(slot);
+                    } else if (pfds[i].revents & (POLLIN | POLLHUP | POLLRDHUP)) {
+                        if (slot->proxy_backend_fd >= 0 && slot->proxy_fd >= 0) {
+                            relay_proxy(slot, slot->proxy_fd, slot->proxy_backend_fd);
+                        } else if (slot->proxy_fd >= 0) {
+                            handle_proxy_request(slot);
+                        }
+                    }
+                } else if (role == 3) {
+                    if (slot->proxy_fd >= 0 && slot->proxy_backend_fd >= 0 &&
+                        (pfds[i].revents & (POLLIN | POLLHUP | POLLRDHUP))) {
+                        relay_proxy(slot, slot->proxy_backend_fd, slot->proxy_fd);
+                    }
+                    if (slot->proxy_fd >= 0 && (pfds[i].revents & (POLLERR | POLLNVAL))) {
+                        close_proxy_fds(slot);
+                    }
                 }
-                terminate_slot(&g_apps[slot]);
             }
         }
         reap_children();
         enforce_deadlines();
+        enforce_quotas();
         uint64_t now = mono_ms();
         if (now - last_watchdog >= WATCHDOG_INTERVAL_MS) {
             (void)edge_sd_notify_watchdog();

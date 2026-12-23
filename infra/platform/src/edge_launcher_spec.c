@@ -63,7 +63,7 @@ int edge_launcher_validate_spec(const launch_spec_t *spec) {
         return EDGEC_LAUNCH_ERR_UID;
     }
     if (spec->argv_count > EDGEC_LAUNCH_ARG_MAX || spec->env_count > EDGEC_LAUNCH_ARG_MAX ||
-        spec->fd_count > EDGEC_LAUNCH_FD_MAX) {
+        spec->fd_count > EDGEC_LAUNCH_DEVICE_FD_MAX + 1u) {
         return EDGEC_LAUNCH_ERR_ARG;
     }
     if (spec->seccomp_profile > EDGEC_LAUNCH_SECCOMP_MINIMAL) return EDGEC_LAUNCH_ERR_ARG;

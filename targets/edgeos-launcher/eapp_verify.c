@@ -70,6 +70,17 @@ static int read_pubkey(const char *path, uint8_t key[32], char *reason, size_t s
     return -1;
 }
 
+static int digest_matches_hex(const uint8_t digest[32], const char *hex) {
+    if (!app_manifest_sha256_hex_valid(hex)) return 0;
+    for (size_t i = 0; i < 32; i++) {
+        int hi = hex_value(hex[i * 2]);
+        int lo = hex_value(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return 0;
+        if ((uint8_t)((hi << 4) | lo) != digest[i]) return 0;
+    }
+    return 1;
+}
+
 static int parse_positive_u32(cJSON *item, uint32_t *out, const char *message, char *reason,
                               size_t size) {
     if (!cJSON_IsNumber(item)) {
@@ -337,13 +348,13 @@ static int verify_signature(const uint8_t *message, size_t message_len,
 }
 
 int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pubkey_path,
-                       char *profile, size_t profile_size, uint8_t **payload,
+                       eapp_manifest_info_t *info_out, uint8_t **payload,
                        size_t *payload_len, char *reason, size_t reason_size) {
-    if (!apps_root || !app_id || !pubkey_path || !profile || !profile_size || !payload ||
-        !payload_len) {
+    if (!apps_root || !app_id || !pubkey_path || !info_out || !payload || !payload_len) {
         set_reason(reason, reason_size, "bad package arguments");
         return -1;
     }
+    memset(info_out, 0, sizeof(*info_out));
     *payload = NULL;
     *payload_len = 0;
 
@@ -391,7 +402,6 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
     const uint8_t *body = NULL;
     uint8_t *copy = NULL;
     eapp_manifest_info_t *info = NULL;
-    size_t profile_len = 0;
     if (memcmp(map, EAPP_MAGIC, EAPP_MAGIC_LEN) != 0) {
         set_reason(reason, reason_size, "bad .eapp magic");
         goto out;
@@ -433,13 +443,28 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
                                      reason_size) != 0) {
         goto out;
     }
-    profile_len = strlen(info->execution_profile);
-    if (profile_len >= profile_size) {
-        set_reason(reason, reason_size, "manifest execution_profile is invalid");
-        goto out;
+    if (strcmp(info->execution_profile, "native") == 0) {
+        if (!info->has_entry_sha256 || !app_manifest_sha256_hex_valid(info->entry_sha256)) {
+            set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
+            goto out;
+        }
+        uint8_t digest[32];
+        unsigned int digest_len = 0;
+        if (EVP_Digest(body, body_len, digest, &digest_len, EVP_sha256(), NULL) != 1 ||
+            digest_len != sizeof(digest)) {
+            set_reason(reason, reason_size, "cannot hash native payload");
+            goto out;
+        }
+        if (!digest_matches_hex(digest, info->entry_sha256)) {
+            set_reason(reason, reason_size, "native payload sha256 mismatch");
+            goto out;
+        }
+        if (body_len < 4 || memcmp(body, "\x7f" "ELF", 4) != 0) {
+            set_reason(reason, reason_size, "native payload must be an ELF binary");
+            goto out;
+        }
     }
-    memcpy(profile, info->execution_profile, profile_len + 1);
-
+    *info_out = *info;
     copy = malloc(body_len ? body_len : 1u);
     if (!copy) {
         set_reason(reason, reason_size, "out of memory");
@@ -486,31 +511,48 @@ static int write_all(int fd, const uint8_t *data, size_t len) {
     return 0;
 }
 
-int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
-                                 const uint8_t *payload, size_t payload_len, char *out,
-                                 size_t out_size, int *out_fd, char *reason,
-                                 size_t reason_size) {
+static int materialize_payload(const char *apps_root, const char *app_id,
+                               const uint8_t *payload, size_t payload_len,
+                               const char *expected_sha256, int require_elf, char *out,
+                               size_t out_size, int *out_fd, char *reason, size_t reason_size) {
     if (!apps_root || !app_id || !payload || payload_len == 0 || !out || !out_fd) {
-        set_reason(reason, reason_size, "bad sidecar payload arguments");
+        set_reason(reason, reason_size, "bad payload arguments");
         return EDGEC_LAUNCH_ERR_ARG;
     }
-    if (payload_len < 4 || (memcmp(payload, "\x7f" "ELF", 4) != 0 &&
-                            !(payload_len >= 2 && payload[0] == '#' && payload[1] == '!'))) {
+    int is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
+    if (require_elf) {
+        if (payload_len < 4 || memcmp(payload, "\x7f" "ELF", 4) != 0) {
+            set_reason(reason, reason_size, "native payload must be an ELF binary");
+            return EDGEC_LAUNCH_ERR_SIGNATURE;
+        }
+    } else if (payload_len < 4 || (memcmp(payload, "\x7f" "ELF", 4) != 0 && !is_script)) {
         set_reason(reason, reason_size, "sidecar payload is not an executable entry");
         return EDGEC_LAUNCH_ERR_PATH;
+    }
+
+    uint8_t payload_hash[32];
+    unsigned int hash_len = 0;
+    if (EVP_Digest(payload, payload_len, payload_hash, &hash_len, EVP_sha256(), NULL) != 1 ||
+        hash_len != sizeof(payload_hash)) {
+        set_reason(reason, reason_size, "cannot hash payload");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (expected_sha256 && !digest_matches_hex(payload_hash, expected_sha256)) {
+        set_reason(reason, reason_size, "native payload sha256 mismatch");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
     }
 
     char root_real[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
     char dir[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
     char expected[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
     if (!realpath(apps_root, root_real)) {
-        set_reason(reason, reason_size, "sidecar app directory escapes apps root");
+        set_reason(reason, reason_size, "app directory escapes apps root");
         return EDGEC_LAUNCH_ERR_PATH;
     }
     int n = snprintf(dir, sizeof(dir), "%s/%s", root_real, app_id);
     if (n < 0 || (size_t)n >= sizeof(dir) || !realpath(dir, expected) ||
         strcmp(dir, expected) != 0) {
-        set_reason(reason, reason_size, "sidecar app directory escapes apps root");
+        set_reason(reason, reason_size, "app directory escapes apps root");
         return EDGEC_LAUNCH_ERR_PATH;
     }
 
@@ -518,12 +560,12 @@ int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
     char tmp[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
     n = snprintf(target, sizeof(target), "%s/app.payload", expected);
     if (n < 0 || (size_t)n >= sizeof(target)) {
-        set_reason(reason, reason_size, "sidecar payload path too long");
+        set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
     n = snprintf(tmp, sizeof(tmp), "%s.tmp", target);
     if (n < 0 || (size_t)n >= sizeof(tmp)) {
-        set_reason(reason, reason_size, "sidecar payload path too long");
+        set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
 
@@ -534,55 +576,71 @@ int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
         if (fd >= 0) close(fd);
         unlink(tmp);
         errno = saved;
-        set_reason(reason, reason_size, "cannot write sidecar payload");
+        set_reason(reason, reason_size, "cannot write payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
     close(fd);
 
-    uint8_t expected_hash[32];
-    unsigned int hash_len = 0;
-    if (EVP_Digest(payload, payload_len, expected_hash, &hash_len, EVP_sha256(), NULL) != 1 ||
-        hash_len != sizeof(expected_hash)) {
-        unlink(tmp);
-        set_reason(reason, reason_size, "cannot hash sidecar payload");
-        return EDGEC_LAUNCH_ERR_SYSTEM;
-    }
     fd = open(tmp, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     uint8_t file_hash[32];
     int hash_rc = fd >= 0 ? hash_file(fd, file_hash) : -1;
     if (fd >= 0) close(fd);
-    if (hash_rc != 0 || CRYPTO_memcmp(expected_hash, file_hash, sizeof(file_hash)) != 0) {
+    int matches = hash_rc == 0 &&
+                  (expected_sha256 ? digest_matches_hex(file_hash, expected_sha256)
+                                   : CRYPTO_memcmp(payload_hash, file_hash,
+                                                   sizeof(file_hash)) == 0);
+    if (!matches) {
         unlink(tmp);
-        set_reason(reason, reason_size, "sidecar payload hash mismatch");
+        set_reason(reason, reason_size, "payload hash mismatch");
         return EDGEC_LAUNCH_ERR_SIGNATURE;
     }
     if (rename(tmp, target) != 0) {
         unlink(tmp);
-        set_reason(reason, reason_size, "cannot publish sidecar payload");
+        set_reason(reason, reason_size, "cannot publish payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
 
-    int is_script = payload[0] == '#' && payload[1] == '!';
-    int opened = open(target, (is_script ? O_RDONLY : O_PATH) | O_CLOEXEC);
+    int open_script = !require_elf && is_script;
+    int opened = open(target, (open_script ? O_RDONLY : O_PATH) | O_CLOEXEC);
     struct stat st;
     if (opened < 0 || fstat(opened, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
         (st.st_mode & (S_ISUID | S_ISGID)) || (st.st_mode & S_IXUSR) == 0) {
         if (opened >= 0) close(opened);
-        set_reason(reason, reason_size, "sidecar payload is not a root-owned executable");
+        set_reason(reason, reason_size, "payload is not a root-owned executable");
         return EDGEC_LAUNCH_ERR_PATH;
     }
     int high = fcntl(opened, F_DUPFD_CLOEXEC, 256);
     close(opened);
     if (high < 0) {
-        set_reason(reason, reason_size, "cannot hold sidecar payload fd");
+        set_reason(reason, reason_size, "cannot hold payload fd");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
     int path_len = snprintf(out, out_size, "%s", target);
     if (path_len < 0 || (size_t)path_len >= out_size) {
         close(high);
-        set_reason(reason, reason_size, "sidecar payload path too long");
+        set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
     *out_fd = high;
     return EDGEC_LAUNCH_OK;
+}
+
+int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
+                                 const uint8_t *payload, size_t payload_len, char *out,
+                                 size_t out_size, int *out_fd, char *reason,
+                                 size_t reason_size) {
+    return materialize_payload(apps_root, app_id, payload, payload_len, NULL, 0, out, out_size,
+                               out_fd, reason, reason_size);
+}
+
+int launcher_materialize_native(const char *apps_root, const char *app_id,
+                                const uint8_t *payload, size_t payload_len,
+                                const char *entry_sha256, char *out, size_t out_size,
+                                int *out_fd, char *reason, size_t reason_size) {
+    if (!entry_sha256 || !app_manifest_sha256_hex_valid(entry_sha256)) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    return materialize_payload(apps_root, app_id, payload, payload_len, entry_sha256, 1, out,
+                               out_size, out_fd, reason, reason_size);
 }

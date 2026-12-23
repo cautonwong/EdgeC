@@ -307,19 +307,50 @@ static void close_unneeded_fds(int target_fd, uint32_t fd_count, int keep_fd) {
     }
 }
 
+int launcher_map_inherited_fds(const int received[], uint32_t fd_count) {
+    if (fd_count > 0 && !received) return EDGEC_LAUNCH_ERR_SYSTEM;
+    if (fd_count > EDGEC_LAUNCH_FD_MAX) return EDGEC_LAUNCH_ERR_SYSTEM;
+    int fds[EDGEC_LAUNCH_FD_MAX];
+    uint8_t moved[EDGEC_LAUNCH_FD_MAX];
+    memset(moved, 0, sizeof(moved));
+    for (uint32_t i = 0; i < fd_count; i++) fds[i] = received[i];
+    int range_end = EDGEC_LAUNCH_FD_BASE + (int)fd_count;
+    for (uint32_t i = 0; i < fd_count; i++) {
+        if (fds[i] < EDGEC_LAUNCH_FD_BASE || fds[i] >= range_end) continue;
+        int relocated = fcntl(fds[i], F_DUPFD_CLOEXEC, range_end);
+        if (relocated < 0) {
+            for (uint32_t j = 0; j < i; j++) {
+                if (moved[j]) close(fds[j]);
+            }
+            return EDGEC_LAUNCH_ERR_SYSTEM;
+        }
+        fds[i] = relocated;
+        moved[i] = 1;
+    }
+    int rc = EDGEC_LAUNCH_OK;
+    for (uint32_t i = 0; i < fd_count; i++) {
+        int want = EDGEC_LAUNCH_FD_BASE + (int)i;
+        if (fds[i] != want && dup2(fds[i], want) < 0) {
+            rc = EDGEC_LAUNCH_ERR_SYSTEM;
+            break;
+        }
+        if (rc == EDGEC_LAUNCH_OK) (void)fcntl(want, F_SETFD, 0);
+    }
+    for (uint32_t i = 0; i < fd_count; i++) {
+        if (moved[i]) close(fds[i]);
+    }
+    return rc;
+}
+
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
                            const char *argv0, int target_is_script, const char *args[],
                            const char *env[], const int received[], int keep_fd, int result_fd,
-                           uint32_t *degraded) {
+                           int egress_proxy_fd, uint32_t *degraded) {
     int require = (spec->flags & EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION) != 0;
     g_degraded = 0;
-    for (uint32_t i = 0; i < spec->fd_count; i++) {
-        int want = EDGEC_LAUNCH_FD_BASE + (int)i;
-        if (received[i] != want && dup2(received[i], want) < 0) {
-            *degraded = g_degraded;
-            return EDGEC_LAUNCH_ERR_SYSTEM;
-        }
-        (void)fcntl(want, F_SETFD, 0);
+    if (launcher_map_inherited_fds(received, spec->fd_count) != EDGEC_LAUNCH_OK) {
+        *degraded = g_degraded;
+        return EDGEC_LAUNCH_ERR_SYSTEM;
     }
     if (setup_cgroup(spec, cgroup_root) != 0 && require) {
         *degraded = g_degraded;
@@ -356,7 +387,7 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
     exec_argv[0] = (char *)(argv0 && argv0[0] ? argv0 : "app-host");
     for (uint32_t i = 0; i < spec->argv_count; i++) exec_argv[i + 1] = (char *)args[i];
     exec_argv[spec->argv_count + 1] = NULL;
-    char *exec_env[EDGEC_LAUNCH_ARG_MAX + 5];
+    char *exec_env[EDGEC_LAUNCH_ARG_MAX + 8];
     uint32_t env_count = 0;
     for (uint32_t i = 0; i < spec->env_count; i++) exec_env[env_count++] = (char *)env[i];
     exec_env[env_count++] = (char *)"PATH=/usr/bin:/bin";
@@ -367,6 +398,26 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
         snprintf(tmpdir, sizeof(tmpdir), "TMPDIR=%s", spec->data_dir);
         exec_env[env_count++] = home;
         exec_env[env_count++] = tmpdir;
+    }
+    /* fd 3 is the ABI socketpair; granted device fds land at fd 4..15. */
+    char device_fds[96];
+    size_t dev_used = 0;
+    for (uint32_t i = 1; i < spec->fd_count; i++) {
+        int child_fd = EDGEC_LAUNCH_FD_BASE + (int)i;
+        if (child_fd == egress_proxy_fd) continue;
+        if (dev_used == 0) {
+            dev_used = (size_t)snprintf(device_fds, sizeof(device_fds), "EDGEC_DEVICE_FDS=");
+        }
+        if (dev_used + 8 >= sizeof(device_fds)) break;
+        dev_used += (size_t)snprintf(device_fds + dev_used, sizeof(device_fds) - dev_used, "%s%d",
+                                     dev_used == strlen("EDGEC_DEVICE_FDS=") ? "" : ",",
+                                     child_fd);
+    }
+    if (dev_used > 0) exec_env[env_count++] = device_fds;
+    char proxy_env[64];
+    if (egress_proxy_fd >= 0) {
+        snprintf(proxy_env, sizeof(proxy_env), "EDGEC_EGRESS_PROXY_FD=%d", egress_proxy_fd);
+        exec_env[env_count++] = proxy_env;
     }
     exec_env[env_count] = NULL;
     /* Report success before the exec closes the CLOEXEC pipe; the parent's

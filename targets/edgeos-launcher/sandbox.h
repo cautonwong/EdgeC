@@ -21,13 +21,21 @@ int launcher_resolve_target(const char *apps_root, const launch_spec_t *spec, ch
                             size_t out_size, int *out_fd);
 
 /**
+ * Map received fds to 3..3+fd_count-1. Sources that already sit inside the
+ * destination range are relocated above it first so one dup2 cannot clobber
+ * another source fd.
+ */
+int launcher_map_inherited_fds(const int received[], uint32_t fd_count);
+
+/**
  * Child side after fork: map inherited fds, apply cgroup/mount/uid/seccomp,
- * then fexecve(). Returns only on failure; *degraded carries applied-bit gaps.
+ * then fexecve(). egress_proxy_fd is the mapped proxy fd (or -1). Returns
+ * only on failure; *degraded carries applied-bit gaps.
  */
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
                            const char *argv0, int target_is_script, const char *args[],
                            const char *env[], const int received[], int keep_fd, int result_fd,
-                           uint32_t *degraded);
+                           int egress_proxy_fd, uint32_t *degraded);
 
 /** Built-in seccomp filter for layout assertions in tests. */
 const struct sock_filter *launcher_seccomp_minimal_filter(size_t *len);

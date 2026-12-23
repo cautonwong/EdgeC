@@ -21,6 +21,15 @@
  *   --pubkey <path>       default /etc/edgeos/launcher-ed25519.pub
  *   --apps-root <path>    default /var/edgeos/apps
  *   --cgroup-root <path>  default /sys/fs/cgroup
+ *   --allow-egress H[,H]  exact operator egress host allowlist; manifest
+ *                         capabilities.egress.hosts must be a subset.
+ *
+ * Native apps run the signed package ELF payload after entry_sha256 check.
+ * Inherited fds map to fd 3 (ABI transport) and fd 4..15 (device fds, exported
+ * in EDGEC_DEVICE_FDS). When the manifest declares allowlisted egress hosts,
+ * the launcher adds a host-side egress proxy fd in 4..15 and exports its
+ * number in EDGEC_EGRESS_PROXY_FD; apps talk only to the proxy (CONNECT host
+ * port), and the launcher enforces the per-app manifest host list at runtime.
  */
 
 #include <stddef.h>
@@ -35,6 +44,7 @@ extern "C" {
 #define EDGEC_LAUNCH_PATH_MAX 128u
 #define EDGEC_LAUNCH_ARG_MAX 64u
 #define EDGEC_LAUNCH_FD_MAX 16u
+#define EDGEC_LAUNCH_DEVICE_FD_MAX 12u /* fd 4..15; fd 3 is the ABI socket */
 #define EDGEC_LAUNCH_ARG_BYTES_MAX 4096u
 #define EDGEC_LAUNCH_WIRE_MAX 65536u
 #define EDGEC_LAUNCH_FD_BASE 3
