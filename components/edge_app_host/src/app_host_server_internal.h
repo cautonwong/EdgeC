@@ -8,17 +8,17 @@
 #include <cjson/cJSON.h>
 #include <uv.h>
 
+#include "app_host_schedule.h"
 #include "edge_app_host.h"
 
 #define APP_HOST_MAX_SUBSCRIPTIONS 32
 #define APP_HOST_EVENT_QUEUE_CAP 256
 #define APP_HOST_EVENT_KIND_SIZE 32
-#define APP_HOST_EVENT_PAYLOAD_SIZE 256
+#define APP_HOST_EVENT_PAYLOAD_SIZE 4096
 #define APP_HOST_ACK_TIMEOUT_MS 5000
-/* End-to-end cap on one serialized event frame. A builder returns -1 for a
- * frame that would exceed it, so the frame never reaches the write queue and
- * callers never mark it pending. */
-#define APP_HOST_EVENT_FRAME_CAP 4096
+/* End-to-end cap on one serialized event frame: a worst-case JSON-escaped
+ * payload plus the fixed envelope. */
+#define APP_HOST_EVENT_FRAME_CAP (APP_HOST_EVENT_PAYLOAD_SIZE * 6u + 1024u)
 /* shortcut: 2KB setting values; raise with the per-field size cap if apps need more. */
 #define APP_HOST_SETTING_SIZE 2048
 #define APP_HOST_MAX_PENDING_COMMANDS 16
@@ -56,10 +56,27 @@ enum {
     APP_HOST_HANDLE_WAKE = 1u << 1,
     APP_HOST_HANDLE_TIMER = 1u << 2,
     APP_HOST_HANDLE_TICK = 1u << 3,
+    APP_HOST_HANDLE_SCHEDULE = 1u << 4,
 };
+
+enum {
+    APP_INFLIGHT_COMMAND = 1u,
+    APP_INFLIGHT_ACTION = 2u,
+};
+
+#define APP_HOST_MAX_SCHEDULE_JOBS 8u
+#define APP_HOST_SCHEDULE_POLL_MS 100u
+
+typedef struct {
+    uint8_t used;
+    char task_id[APP_HOST_CRON_TASK_ID_SIZE];
+    char expr[128];
+    int64_t last_wall_ms;
+} app_host_schedule_job_t;
 
 typedef struct {
     int active;
+    uint8_t kind; /* APP_INFLIGHT_COMMAND or APP_INFLIGHT_ACTION */
     char req_id[APP_HOST_REQ_ID_SIZE];
     uint64_t deadline_ms;
     app_host_command_done_cb_t cb;
@@ -71,6 +88,7 @@ struct app_host_server_s {
     uv_async_t wake;
     uv_timer_t keepalive;
     uv_timer_t tick;
+    uv_timer_t schedule;
     const app_host_ports_t *ports;
     uint8_t *buffer;
     size_t len;
@@ -109,6 +127,8 @@ struct app_host_server_s {
     /* Reused loop-thread scratch for v2 batch/stream handlers (no hot-path heap). */
     app_host_batch_item_t v2_batch[64];
     app_host_stream_record_t v2_records[64];
+    app_host_history_row_t v2_history[500];
+    app_host_schedule_job_t schedule_jobs[APP_HOST_MAX_SCHEDULE_JOBS];
     uint8_t handles_open;
     int closes_outstanding;
     /* Reused buffers for setting_get: no per-call allocation on the loop. */
@@ -137,10 +157,14 @@ int ah_parse_sample_value(cJSON *value, app_host_sample_t *out);
 int ah_json_u32(cJSON *item, uint32_t *out);
 int ah_json_u64(cJSON *item, uint64_t *out);
 int ah_json_i64(cJSON *item, int64_t *out);
-app_host_pending_command_t *ah_find_command(app_host_server_t *srv, const char *req_id);
+app_host_pending_command_t *ah_find_command(app_host_server_t *srv, const char *req_id,
+                                            uint8_t kind);
 void ah_settle_command(app_host_server_t *srv, app_host_pending_command_t *slot, int ok,
                        const char *code, const char *detail);
 bool app_host_rate_debit(app_host_server_t *srv, uint32_t calls, uint32_t publishes);
 int app_host_v2_dispatch(app_host_server_t *srv, uint64_t id, const char *fn, cJSON *args);
+int ah_queue_platform_event(app_host_server_t *srv, const char *kind, const char *payload_json,
+                            int drop_oldest);
+void ah_keepalive_rearm(app_host_server_t *srv);
 
 #endif

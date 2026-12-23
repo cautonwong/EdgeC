@@ -134,6 +134,12 @@ dcu_event_obj_t *dcu_node_get_event_3005(dcu_node_t *node);
 /** @brief 只读访问器：采样缝产生的停上电 SOE 事件（3011/3106）。 */
 const dcu_soe_event_engine_t *dcu_node_get_soe_engine(const dcu_node_t *node);
 
+/** App-attributed alarm raise/clear through the node's real SOE alarm engine. */
+int dcu_node_app_alarm_raise(dcu_node_t *node, const char *source, const char *code,
+                             const char *severity, const char *detail, uint64_t timestamp_ms);
+int dcu_node_app_alarm_clear(dcu_node_t *node, const char *source, const char *code,
+                             uint64_t timestamp_ms);
+
 /**
  * @brief 领域事件类型定义 (微服务架构消息解耦)
  */

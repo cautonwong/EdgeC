@@ -278,6 +278,9 @@ static int install_locked(dcu_app_platform_t *platform, const char *manifest_jso
         return -1;
     }
     refresh_grants(platform);
+    if (platform->runtime) {
+        (void)app_host_runtime_register_contributes(platform->runtime, manifest.id, &spec);
+    }
     publish_snapshot(platform);
     return start_app(platform, manifest.id);
 }
@@ -498,6 +501,9 @@ static int port_upgrade_app(void *ctx, const char *manifest_json, const void *wa
         return -1;
     }
     refresh_grants(platform);
+    if (platform->runtime) {
+        (void)app_host_runtime_register_contributes(platform->runtime, manifest.id, &spec);
+    }
     app_manifest_t current;
     if (edge_app_mgr_get_app(platform->mgr, manifest.id, &current) == 0 &&
         current.state == APP_STATE_RUNNING) {

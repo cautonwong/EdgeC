@@ -29,6 +29,7 @@ static void app_host_log(const char *level, const char *fmt, ...) {
 }
 
 #include "edge_app_host.h"
+#include "app_host_mcp.h"
 #include "edge_launcher_port.h"
 #include "app_host_product_ports.h"
 
@@ -81,6 +82,16 @@ typedef struct {
     app_execution_profile_t profile;
 } restart_timer_t;
 
+typedef struct {
+    int used;
+    char app_id[64];
+    int mcp_capable;
+    app_mcp_tool_spec_t tools[APP_SPEC_MAX_MCP_TOOLS];
+    size_t tool_count;
+    app_schedule_spec_t schedules[APP_SPEC_MAX_SCHEDULES];
+    size_t schedule_count;
+} runtime_contributes_t;
+
 struct app_host_runtime_s {
     uv_loop_t *loop;
     app_host_runtime_config_t cfg;
@@ -99,6 +110,7 @@ struct app_host_runtime_s {
     unsigned unwind_closes; /**< handles still closing before a failed create frees rt */
     app_runtime_t *apps[APP_HOST_RUNTIME_MAX];
     restart_timer_t *restarts[APP_HOST_RUNTIME_MAX];
+    runtime_contributes_t contributes[APP_HOST_RUNTIME_MAX];
 };
 
 static void on_hello_acked(void *ctx) {
@@ -168,6 +180,35 @@ static bool build_spawn_env(const char *apps_root, char *entry, size_t entry_siz
     return true;
 }
 
+static runtime_contributes_t *find_contributes(app_host_runtime_t *rt, const char *app_id) {
+    if (!rt || !app_id) return NULL;
+    for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+        if (rt->contributes[i].used && strcmp(rt->contributes[i].app_id, app_id) == 0) {
+            return &rt->contributes[i];
+        }
+    }
+    return NULL;
+}
+
+static void apply_contributes(app_host_runtime_t *rt, app_runtime_t *app) {
+    if (!rt || !app || !app->server) return;
+    runtime_contributes_t *spec = find_contributes(rt, app->app_id);
+    if (!spec) return;
+    if (rt->cfg.mcp_hub && spec->mcp_capable && spec->tool_count > 0) {
+        if (app_host_mcp_register_tools(rt->cfg.mcp_hub, app->server, app->app_id,
+                                        rt->cfg.grants, spec->tools, spec->tool_count) != 0) {
+            app_host_log("warn", "AppHost: MCP tool registration failed for %s", app->app_id);
+        }
+    }
+    for (size_t i = 0; i < spec->schedule_count; i++) {
+        if (app_host_server_add_schedule(app->server, spec->schedules[i].task_id,
+                                         spec->schedules[i].cron) != 0) {
+            app_host_log("warn", "AppHost: schedule rejected for %s: %s", app->app_id,
+                         spec->schedules[i].task_id);
+        }
+    }
+}
+
 static app_runtime_t *find_app(app_host_runtime_t *rt, const char *app_id) {    if (!rt || !app_id) return NULL;
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
         if (rt->apps[i] && strcmp(rt->apps[i]->app_id, app_id) == 0) return rt->apps[i];
@@ -205,6 +246,7 @@ static void finish_app(app_host_runtime_t *rt, app_runtime_t *app, int64_t exit_
         }
     }
     app->state = APP_RUNTIME_STOPPED;
+    if (rt->cfg.mcp_hub) app_host_mcp_unregister(rt->cfg.mcp_hub, app->app_id);
     for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
         if (rt->apps[i] == app) rt->apps[i] = NULL;
     }
@@ -749,6 +791,7 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
             return -1;
         }
         rt->apps[slot] = app;
+        apply_contributes(rt, app);
         return 0;
     }
 
@@ -794,6 +837,7 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
             return -1;
         }
         rt->apps[slot] = app;
+        apply_contributes(rt, app);
         return 0;
     }
 
@@ -847,6 +891,39 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
         return -1;
     }
     rt->apps[slot] = app;
+    apply_contributes(rt, app);
+    return 0;
+}
+
+int app_host_runtime_register_contributes(app_host_runtime_t *rt, const char *app_id,
+                                          const app_spec_t *spec) {
+    if (!rt || !app_id || !app_id[0] || !spec) return -1;
+    runtime_contributes_t *slot = find_contributes(rt, app_id);
+    if (!slot) {
+        for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {
+            if (!rt->contributes[i].used) {
+                slot = &rt->contributes[i];
+                break;
+            }
+        }
+    }
+    if (!slot) return -1;
+    memset(slot, 0, sizeof(*slot));
+    slot->used = 1;
+    snprintf(slot->app_id, sizeof(slot->app_id), "%s", app_id);
+    slot->mcp_capable = spec->capabilities.mcp_tools != 0;
+    slot->tool_count = spec->mcp_tools_count > APP_SPEC_MAX_MCP_TOOLS
+                           ? APP_SPEC_MAX_MCP_TOOLS
+                           : spec->mcp_tools_count;
+    for (size_t i = 0; i < slot->tool_count; i++) slot->tools[i] = spec->mcp_tools[i];
+    slot->schedule_count = spec->schedules_count > APP_SPEC_MAX_SCHEDULES
+                               ? APP_SPEC_MAX_SCHEDULES
+                               : spec->schedules_count;
+    for (size_t i = 0; i < slot->schedule_count; i++) {
+        slot->schedules[i] = spec->schedules[i];
+    }
+    app_runtime_t *app = find_app(rt, app_id);
+    if (app) apply_contributes(rt, app);
     return 0;
 }
 

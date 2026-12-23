@@ -45,10 +45,10 @@ inline constexpr ABIFunction ABIFunctions[] = {
     {"stream_pull", "stream-pull", nullptr, true},
     {"stream_ack", "stream-ack", nullptr, true},
     {"secret_get", "secret-get", nullptr, true},
-    {"alarm_raise", "alarm-raise", nullptr, false},
-    {"alarm_clear", "alarm-clear", nullptr, false},
-    {"point_history_query", "point-history-query", nullptr, false},
-    {"action_ack", "action-ack", nullptr, false},
+    {"alarm_raise", "alarm-raise", nullptr, true},
+    {"alarm_clear", "alarm-clear", nullptr, true},
+    {"point_history_query", "point-history-query", nullptr, true},
+    {"action_ack", "action-ack", nullptr, true},
 };
 
 inline constexpr std::size_t ABIFunctionCount = 11;

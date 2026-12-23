@@ -25,6 +25,11 @@ struct iems_app_runtime_s {
     app_point_history_port_t *history;
 };
 
+int iems_app_runtime_register_contributes(iems_app_runtime_t *rt, const char *app_id,
+                                          const app_spec_t *spec) {
+    return rt ? app_host_runtime_register_contributes(rt->inner, app_id, spec) : -1;
+}
+
 static const char *config_or(const char *name, const char *fallback) {
     const char *value = iems_config_get(name);
     return (value && value[0]) ? value : fallback;
@@ -42,6 +47,7 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
         .latest_value = cfg->latest_value,
         .db = cfg->db,
         .node = cfg->node,
+        .alarm_store = cfg->alarm_store,
         .product_tags = cfg->tags,
         .product_tag_count = cfg->tag_count,
         .app_base = cfg->app_base,
@@ -92,6 +98,7 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
         .launcher_ops = &edge_launcher_client_ops,
         .use_launcher = !(launcher && strcmp(launcher, "0") == 0),
         .require_isolation = !(require && strcmp(require, "0") == 0),
+        .mcp_hub = cfg->mcp_hub,
         .on_fault = cfg->on_fault,
         .on_fault_ctx = cfg->on_fault_ctx,
         .on_restarted = cfg->on_restarted,

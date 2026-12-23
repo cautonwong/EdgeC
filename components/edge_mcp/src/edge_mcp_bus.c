@@ -15,12 +15,34 @@
 
 #define DEFAULT_MTT_NS() ((uint64_t)uv_hrtime())
 
+#define MCP_BUS_MAX_APP_PROVIDERS 8
+#define MCP_BUS_APP_ACTION_TIMEOUT_MS 5000ULL
+
+typedef struct {
+    struct mcp_bus_hub_s *hub;
+    int bridge_slot;
+    int tool_index;
+} mcp_app_tool_ctx_t;
+
+typedef struct {
+    int used;
+    char app_id[MCP_BUS_MAX_NAME_LEN];
+    char provider_id[MCP_BUS_MAX_NAME_LEN];
+    mcp_app_action_port_t port;
+    size_t tool_count;
+    char names[MCP_BUS_MAX_TOOLS_PER_PROVIDER][MCP_BUS_MAX_NAME_LEN];
+    char action_ids[MCP_BUS_MAX_TOOLS_PER_PROVIDER][MCP_BUS_MAX_NAME_LEN];
+    mcp_app_tool_ctx_t tool_ctx[MCP_BUS_MAX_TOOLS_PER_PROVIDER];
+    uint64_t seq;
+} mcp_app_bridge_t;
+
 struct mcp_bus_hub_s {
     edge_mcp_dispatcher_t *disp;
     edge_mcp_env_t env;
     mcp_bus_security_port_t security;
     mcp_provider_desc_t providers[MCP_BUS_MAX_PROVIDERS];
     size_t provider_count;
+    mcp_app_bridge_t app_bridges[MCP_BUS_MAX_APP_PROVIDERS];
     mcp_audit_log_entry_t audit_logs[MCP_BUS_MAX_AUDIT_LOGS];
     size_t audit_head;
     size_t audit_count;
@@ -169,7 +191,9 @@ int mcp_bus_register_provider(mcp_bus_hub_t *hub, const mcp_provider_desc_t *des
             .name = pt->name,
             .description = pt->description,
             .input_schema_json = pt->input_schema_json,
-            .handler = pt->local_handler
+            .handler = pt->local_handler,
+            .ctx_handler = pt->ctx_handler,
+            .ctx = pt->ctx
         };
         edge_mcp_register_tool(hub->disp, &tool_def);
     }
@@ -516,6 +540,166 @@ int mcp_bus_get_providers_json(mcp_bus_hub_t *hub, cJSON **out_providers) {
     uv_mutex_unlock(&hub->lock);
     *out_providers = arr;
     return (int)hub->provider_count;
+}
+
+static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params, void *ctx,
+                                cJSON **out_result, char *err_msg, size_t err_len) {
+    (void)disp;
+    mcp_app_tool_ctx_t *tc = (mcp_app_tool_ctx_t *)ctx;
+    if (!tc || !tc->hub || tc->bridge_slot < 0 || tc->bridge_slot >= MCP_BUS_MAX_APP_PROVIDERS ||
+        tc->tool_index < 0 || tc->tool_index >= MCP_BUS_MAX_TOOLS_PER_PROVIDER) {
+        snprintf(err_msg, err_len, "invalid app tool context");
+        return MCP_RPC_INTERNAL_ERROR;
+    }
+    mcp_bus_hub_t *hub = tc->hub;
+    mcp_app_bridge_t *br = &hub->app_bridges[tc->bridge_slot];
+    if (!br->used || !br->port.invoke || (size_t)tc->tool_index >= br->tool_count) {
+        snprintf(err_msg, err_len, "app tool provider is not registered");
+        return MCP_RPC_TOOL_EXEC_ERROR;
+    }
+    cJSON *empty = NULL;
+    const cJSON *arguments = params;
+    if (!arguments) {
+        empty = cJSON_CreateObject();
+        arguments = empty;
+    }
+    if (!cJSON_IsObject(arguments)) {
+        if (empty) cJSON_Delete(empty);
+        snprintf(err_msg, err_len, "arguments must be a JSON object");
+        return MCP_RPC_INVALID_PARAMS;
+    }
+    char *args_json = cJSON_PrintUnformatted(arguments);
+    if (empty) cJSON_Delete(empty);
+    if (!args_json) {
+        snprintf(err_msg, err_len, "argument serialization failed");
+        return MCP_RPC_INTERNAL_ERROR;
+    }
+    char req_id[64];
+    uint64_t seq;
+    uv_mutex_lock(&hub->lock);
+    seq = ++br->seq;
+    uv_mutex_unlock(&hub->lock);
+    snprintf(req_id, sizeof(req_id), "mcp-%d-%llu", tc->bridge_slot, (unsigned long long)seq);
+    uint64_t now = br->port.now_ms ? br->port.now_ms(br->port.ctx)
+                                   : (uint64_t)(uv_hrtime() / 1000000ULL);
+    uint64_t deadline = now > UINT64_MAX - MCP_BUS_APP_ACTION_TIMEOUT_MS
+                            ? UINT64_MAX
+                            : now + MCP_BUS_APP_ACTION_TIMEOUT_MS;
+    char reason[128] = "";
+    int rc = br->port.invoke(br->port.ctx, br->app_id, br->action_ids[tc->tool_index], req_id,
+                             args_json, deadline, reason, sizeof(reason));
+    free(args_json);
+    if (rc != 0) {
+        snprintf(err_msg, err_len, "%s", reason[0] ? reason : "action invoke rejected");
+        return MCP_RPC_TOOL_EXEC_ERROR;
+    }
+    cJSON *res = cJSON_CreateObject();
+    if (!res) {
+        snprintf(err_msg, err_len, "out of memory");
+        return MCP_RPC_INTERNAL_ERROR;
+    }
+    cJSON_AddStringToObject(res, "req_id", req_id);
+    cJSON_AddStringToObject(res, "action_id", br->action_ids[tc->tool_index]);
+    cJSON_AddBoolToObject(res, "accepted", 1);
+    *out_result = res;
+    return 0;
+}
+
+int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
+                               const mcp_app_tool_t *tools, size_t count,
+                               const mcp_app_action_port_t *port) {
+    if (!hub || !app_id || !app_id[0] || strlen(app_id) >= MCP_BUS_MAX_NAME_LEN || !tools ||
+        count == 0 || count > MCP_BUS_MAX_TOOLS_PER_PROVIDER || !port || !port->invoke) {
+        return -1;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (!tools[i].name || !tools[i].name[0] ||
+            strlen(tools[i].name) >= MCP_BUS_MAX_NAME_LEN) {
+            return -1;
+        }
+        const char *action = tools[i].action_id && tools[i].action_id[0] ? tools[i].action_id
+                                                                         : tools[i].name;
+        if (strlen(action) >= MCP_BUS_MAX_NAME_LEN) return -1;
+    }
+    (void)mcp_bus_unregister_app_tools(hub, app_id);
+    uv_mutex_lock(&hub->lock);
+    int slot = -1;
+    for (int i = 0; i < MCP_BUS_MAX_APP_PROVIDERS; i++) {
+        if (!hub->app_bridges[i].used) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        uv_mutex_unlock(&hub->lock);
+        return -2;
+    }
+    mcp_app_bridge_t *br = &hub->app_bridges[slot];
+    memset(br, 0, sizeof(*br));
+    br->used = 1;
+    snprintf(br->app_id, sizeof(br->app_id), "%s", app_id);
+    snprintf(br->provider_id, sizeof(br->provider_id), "app.%s", app_id);
+    br->port = *port;
+    br->tool_count = count;
+    for (size_t i = 0; i < count; i++) {
+        snprintf(br->names[i], sizeof(br->names[i]), "%s", tools[i].name);
+        const char *action = tools[i].action_id && tools[i].action_id[0] ? tools[i].action_id
+                                                                         : tools[i].name;
+        snprintf(br->action_ids[i], sizeof(br->action_ids[i]), "%s", action);
+        br->tool_ctx[i].hub = hub;
+        br->tool_ctx[i].bridge_slot = slot;
+        br->tool_ctx[i].tool_index = (int)i;
+    }
+    uv_mutex_unlock(&hub->lock);
+
+    mcp_provider_desc_t desc;
+    memset(&desc, 0, sizeof(desc));
+    snprintf(desc.provider_id, sizeof(desc.provider_id), "%s", br->provider_id);
+    snprintf(desc.security_domain, sizeof(desc.security_domain), "%s", "extension_app");
+    desc.tool_count = count;
+    for (size_t i = 0; i < count; i++) {
+        mcp_provider_tool_t *pt = &desc.tools[i];
+        snprintf(pt->name, sizeof(pt->name), "%s", tools[i].name);
+        snprintf(pt->description, sizeof(pt->description), "%s",
+                 tools[i].description ? tools[i].description : "");
+        const char *schema = tools[i].input_schema_json && tools[i].input_schema_json[0]
+                                 ? tools[i].input_schema_json
+                                 : "{\"type\":\"object\"}";
+        snprintf(pt->input_schema_json, sizeof(pt->input_schema_json), "%s", schema);
+        pt->security_level = tools[i].security_level;
+        pt->interlock_rule = tools[i].interlock_rule;
+        pt->local_handler = NULL;
+        pt->ctx_handler = app_tool_ctx_handler;
+        pt->ctx = &br->tool_ctx[i];
+    }
+    int rc = mcp_bus_register_provider(hub, &desc);
+    if (rc != 0) {
+        uv_mutex_lock(&hub->lock);
+        memset(br, 0, sizeof(*br));
+        uv_mutex_unlock(&hub->lock);
+    }
+    return rc;
+}
+
+int mcp_bus_unregister_app_tools(mcp_bus_hub_t *hub, const char *app_id) {
+    if (!hub || !app_id || !app_id[0]) return -1;
+    char provider_id[MCP_BUS_MAX_NAME_LEN] = "";
+    int slot = -1;
+    uv_mutex_lock(&hub->lock);
+    for (int i = 0; i < MCP_BUS_MAX_APP_PROVIDERS; i++) {
+        if (hub->app_bridges[i].used && strcmp(hub->app_bridges[i].app_id, app_id) == 0) {
+            slot = i;
+            snprintf(provider_id, sizeof(provider_id), "%s", hub->app_bridges[i].provider_id);
+            break;
+        }
+    }
+    uv_mutex_unlock(&hub->lock);
+    if (slot < 0) return 0;
+    (void)mcp_bus_unregister_provider(hub, provider_id);
+    uv_mutex_lock(&hub->lock);
+    memset(&hub->app_bridges[slot], 0, sizeof(hub->app_bridges[slot]));
+    uv_mutex_unlock(&hub->lock);
+    return 0;
 }
 
 const char *mcp_security_level_to_str(mcp_security_level_t level) {

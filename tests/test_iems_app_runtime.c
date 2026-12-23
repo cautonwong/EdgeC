@@ -346,12 +346,12 @@ static void test_control_start_spawns_app_host(void **state) {
     free(mgr_mem);
     sqlite_svc_destroy(db);
     datahub_destroy(hub);
-    free(hub);
     unlink(db_path);
     unlink(wasm_path);
     rmdir(app_dir);
     uv_walk(&loop, close_handle, NULL);
     for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    free(hub);
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
@@ -426,10 +426,10 @@ static void test_stop_deadline_ignores_ack(void **state) {
     iems_app_runtime_destroy(runtime);
     sqlite_svc_destroy(db);
     datahub_destroy(hub);
-    free(hub);
     unlink(db_path);
     uv_walk(&loop, close_handle, NULL);
     for (int i = 0; i < 100; i++) uv_run(&loop, UV_RUN_NOWAIT);
+    free(hub);
     assert_int_equal(uv_loop_close(&loop), 0);
 }
 
@@ -483,10 +483,10 @@ static void destroy_fixture_close(uv_loop_t *loop, sqlite_svc_t *db, datahub_t *
                                   const char *db_path) {
     sqlite_svc_destroy(db);
     datahub_destroy(hub);
-    free(hub);
     unlink(db_path);
     uv_walk(loop, close_handle, NULL);
     for (int i = 0; i < 100; i++) uv_run(loop, UV_RUN_NOWAIT);
+    free(hub);
     assert_int_equal(uv_loop_close(loop), 0);
 }
 

@@ -563,6 +563,133 @@ static int host_secret_get(void *ctx_v, const char *key, char *out, size_t cap, 
                                     reason_size);
 }
 
+static int authz_check_scope_or_empty(app_host_product_ctx_t *ctx, const char *capability,
+                                      const char *scope, char *reason, size_t cap) {
+    uint64_t generation = app_grant_cache_generation(ctx->grants);
+    app_grant_cache_result_t exact =
+        app_grant_cache_check(ctx->grants, ctx->app_id, capability, scope, generation);
+    if (exact == APP_GRANT_CACHE_OK) return 0;
+    app_grant_cache_result_t any =
+        app_grant_cache_check(ctx->grants, ctx->app_id, capability, "", generation);
+    if (any == APP_GRANT_CACHE_OK) return 0;
+    if (exact == APP_GRANT_CACHE_DENIED_SCOPE || any == APP_GRANT_CACHE_DENIED_SCOPE) {
+        return fail(reason, cap, "denied_scope");
+    }
+    if (exact == APP_GRANT_CACHE_REVOKED || any == APP_GRANT_CACHE_REVOKED) {
+        return fail(reason, cap, "denied_revoked");
+    }
+    return fail(reason, cap, "denied_not_granted");
+}
+
+static int alarm_source(const app_host_product_ctx_t *ctx, char *out, size_t cap,
+                        char *reason, size_t reason_size) {
+    if (!ctx || !ctx->app_id || !ctx->app_id[0] || strchr(ctx->app_id, '/') ||
+        strstr(ctx->app_id, "..")) {
+        return fail(reason, reason_size, "invalid");
+    }
+    int n = snprintf(out, cap, "app.%s", ctx->app_id);
+    return n > 0 && (size_t)n < cap ? 0 : fail(reason, reason_size, "invalid");
+}
+
+static int alarm_code_allowed(const char *code) {
+    return code && code[0] && strlen(code) < 64 && strncmp(code, "core.", 5) != 0;
+}
+
+static int host_alarm_raise(void *ctx_v, const char *code, const char *severity,
+                            const char *detail, char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->alarm_raise) {
+        return fail(reason, reason_size, "not_supported");
+    }
+    if (!code || !code[0] || strlen(code) >= 64) return fail(reason, reason_size, "invalid");
+    if (strncmp(code, "core.", 5) == 0) return fail(reason, reason_size, "denied_scope");
+    if (!severity || !severity[0] || !detail || strlen(detail) >= 128) {
+        return fail(reason, reason_size, "invalid");
+    }
+    if (strcmp(severity, "info") != 0 && strcmp(severity, "warn") != 0 &&
+        strcmp(severity, "error") != 0 && strcmp(severity, "critical") != 0) {
+        return fail(reason, reason_size, "invalid");
+    }
+    if (authz_check(ctx, "alarms.emit", code, app_grant_cache_generation(ctx->grants), reason,
+                    reason_size) != 0) {
+        return -1;
+    }
+    char source[96];
+    if (alarm_source(ctx, source, sizeof(source), reason, reason_size) != 0) return -1;
+    return ctx->product->alarm_raise(ctx->product->ctx, source, code, severity, detail, reason,
+                                     reason_size);
+}
+
+static int host_alarm_clear(void *ctx_v, const char *code, char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !ctx->product->alarm_clear) {
+        return fail(reason, reason_size, "not_supported");
+    }
+    if (!alarm_code_allowed(code)) {
+        return fail(reason, reason_size,
+                    code && strncmp(code, "core.", 5) == 0 ? "denied_scope" : "invalid");
+    }
+    if (authz_check(ctx, "alarms.emit", code, app_grant_cache_generation(ctx->grants), reason,
+                    reason_size) != 0) {
+        return -1;
+    }
+    char source[96];
+    if (alarm_source(ctx, source, sizeof(source), reason, reason_size) != 0) return -1;
+    return ctx->product->alarm_clear(ctx->product->ctx, source, code, reason, reason_size);
+}
+
+static int host_point_history_query(void *ctx_v, uint32_t handle, uint64_t start_ms,
+                                    uint64_t end_ms, uint32_t max_rows,
+                                    app_host_history_row_t *rows, size_t cap, size_t *count,
+                                    char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (count) *count = 0;
+    if (!ctx || !ctx->product || !ctx->product->history_query) {
+        return fail(reason, reason_size, "not_supported");
+    }
+    if (!rows || !count || max_rows == 0 || max_rows > 500 || cap < max_rows ||
+        end_ms < start_ms) {
+        return fail(reason, reason_size, "invalid");
+    }
+    refresh_tags(ctx);
+    char scope[APP_SPEC_POINT_FULL_SIZE];
+    if (read_scope(ctx, handle, scope, sizeof(scope), reason, reason_size) != 0) return -1;
+    uint64_t generation = resolved_generation(ctx, handle);
+    if (authz_check(ctx, "history.read", scope, generation, reason, reason_size) != 0) return -1;
+    if (authz_check(ctx, "tags.read", scope, generation, reason, reason_size) != 0) return -1;
+    return ctx->product->history_query(ctx->product->ctx, ctx->app_id, handle, scope, start_ms,
+                                       end_ms, max_rows, rows, cap, count, reason, reason_size);
+}
+
+static int host_action_ack(void *ctx_v, const char *req_id, int ok, const char *result_json,
+                           const char *code, char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !req_id || !req_id[0]) {
+        return fail(reason, reason_size, "invalid");
+    }
+    if (!ctx->product->action_ack) return 0;
+    return ctx->product->action_ack(ctx->product->ctx, ctx->app_id, req_id, ok,
+                                    result_json ? result_json : "", code ? code : "", reason,
+                                    reason_size);
+}
+
+static int host_schedule_cron(void *ctx_v, const char *task_id, const char *cron_expr,
+                              char *reason, size_t reason_size) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (!ctx || !ctx->product || !task_id || !task_id[0] || !cron_expr) {
+        return fail(reason, reason_size, "invalid");
+    }
+    return authz_check_scope_or_empty(ctx, "schedule.cron", task_id, reason, reason_size);
+}
+
+static uint64_t host_wall_ms(void *ctx_v) {
+    app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
+    if (ctx && ctx->product && ctx->product->wall_ms) {
+        return ctx->product->wall_ms(ctx->product->ctx);
+    }
+    return (uint64_t)wall_ms();
+}
+
 static int host_setting_get(void *ctx_v, const char *key, char *out, size_t cap, char *reason,
                             size_t reason_size) {
     app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
@@ -650,5 +777,11 @@ void app_host_product_ports_init(app_host_ports_t *ports, app_host_product_ctx_t
     ports->stream_pull = host_stream_pull;
     ports->stream_ack = host_stream_ack;
     ports->secret_get = host_secret_get;
+    ports->alarm_raise = host_alarm_raise;
+    ports->alarm_clear = host_alarm_clear;
+    ports->point_history_query = host_point_history_query;
+    ports->action_ack = host_action_ack;
+    ports->schedule_cron = host_schedule_cron;
+    ports->wall_ms = host_wall_ms;
     if (ctx->health_timeout_ms == 0) ctx->health_timeout_ms = 5000u;
 }

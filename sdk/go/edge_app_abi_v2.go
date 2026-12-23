@@ -42,8 +42,8 @@ var ABIFunctionsV2 = []ABIFunctionV2{
 	{"stream_pull", "stream-pull", "", true},
 	{"stream_ack", "stream-ack", "", true},
 	{"secret_get", "secret-get", "", true},
-	{"alarm_raise", "alarm-raise", "", false},
-	{"alarm_clear", "alarm-clear", "", false},
-	{"point_history_query", "point-history-query", "", false},
-	{"action_ack", "action-ack", "", false},
+	{"alarm_raise", "alarm-raise", "", true},
+	{"alarm_clear", "alarm-clear", "", true},
+	{"point_history_query", "point-history-query", "", true},
+	{"action_ack", "action-ack", "", true},
 }

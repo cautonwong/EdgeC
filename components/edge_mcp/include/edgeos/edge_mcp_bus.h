@@ -79,6 +79,8 @@ typedef struct {
     mcp_security_level_t security_level;
     mcp_interlock_rule_t interlock_rule;
     edge_mcp_tool_handler_t local_handler; /**< 本地进程直接处理函数 (非 NULL 时优先本地调用) */
+    edge_mcp_tool_ctx_handler_t ctx_handler; /**< Per-tool context handler for app bridges. */
+    void *ctx;
 } mcp_provider_tool_t;
 
 /**
@@ -237,6 +239,35 @@ int mcp_bus_get_audit_logs(mcp_bus_hub_t *hub, size_t limit, cJSON **out_logs);
  * @return Provider 总数
  */
 int mcp_bus_get_providers_json(mcp_bus_hub_t *hub, cJSON **out_providers);
+
+/**
+ * @brief App-contributed MCP tool and its action dispatch port.
+ *
+ * The host registers contributes.mcp.tools through this API; dispatch goes
+ * through the normal mcp_bus_dispatch_with_security L0..L3 + five-anti gate,
+ * and only an approved call reaches port.invoke() (typically action_invoke).
+ */
+typedef struct {
+    const char *name;
+    const char *description;
+    const char *input_schema_json;
+    const char *action_id;
+    mcp_security_level_t security_level;
+    mcp_interlock_rule_t interlock_rule;
+} mcp_app_tool_t;
+
+typedef struct {
+    void *ctx;
+    /** Product monotonic clock for action deadlines; NULL uses uv_hrtime ms. */
+    uint64_t (*now_ms)(void *ctx);
+    int (*invoke)(void *ctx, const char *app_id, const char *action_id, const char *req_id,
+                  const char *args_json, uint64_t deadline_ms, char *reason, size_t reason_size);
+} mcp_app_action_port_t;
+
+int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
+                               const mcp_app_tool_t *tools, size_t count,
+                               const mcp_app_action_port_t *port);
+int mcp_bus_unregister_app_tools(mcp_bus_hub_t *hub, const char *app_id);
 
 /**
  * @brief 安全等级转字符串

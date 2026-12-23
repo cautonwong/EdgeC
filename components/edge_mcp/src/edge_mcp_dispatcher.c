@@ -253,7 +253,10 @@ const edge_mcp_env_t *edge_mcp_dispatcher_get_env(const edge_mcp_dispatcher_t *d
 }
 
 int edge_mcp_register_tool(edge_mcp_dispatcher_t *disp, const edge_mcp_tool_def_t *tool_def) {
-    if (!disp || !tool_def || !tool_def->name || !tool_def->handler) return -1;
+    if (!disp || !tool_def || !tool_def->name ||
+        (!tool_def->handler && !tool_def->ctx_handler)) {
+        return -1;
+    }
     uv_mutex_lock(&disp->lock);
     for (size_t i = 0; i < disp->tool_count; i++) {
         if (strcmp(disp->tools[i].name, tool_def->name) == 0) {
@@ -324,23 +327,29 @@ int edge_mcp_call_tool(edge_mcp_dispatcher_t *disp,
     }
 
     edge_mcp_tool_handler_t handler = NULL;
+    edge_mcp_tool_ctx_handler_t ctx_handler = NULL;
+    void *tool_ctx = NULL;
     uv_mutex_lock(&disp->lock);
     for (size_t i = 0; i < disp->tool_count; i++) {
         if (strcmp(disp->tools[i].name, tool_name) == 0) {
             handler = disp->tools[i].handler;
+            ctx_handler = disp->tools[i].ctx_handler;
+            tool_ctx = disp->tools[i].ctx;
             break;
         }
     }
     uv_mutex_unlock(&disp->lock);
 
-    if (!handler) {
+    if (!handler && !ctx_handler) {
         if (params) cJSON_Delete(params);
         return MCP_RPC_METHOD_NOT_FOUND;
     }
 
     cJSON *result_obj = NULL;
     char err_msg[256] = {0};
-    int rc = handler(disp, params, &result_obj, err_msg, sizeof(err_msg));
+    int rc = ctx_handler ? ctx_handler(disp, params, tool_ctx, &result_obj, err_msg,
+                                       sizeof(err_msg))
+                         : handler(disp, params, &result_obj, err_msg, sizeof(err_msg));
     if (params) cJSON_Delete(params);
 
     if (rc == 0 && result_obj) {
@@ -438,16 +447,20 @@ char *edge_mcp_dispatch_json(edge_mcp_dispatcher_t *disp, const char *json_req) 
 
         const char *tool_name = name_item->valuestring;
         edge_mcp_tool_handler_t handler = NULL;
+        edge_mcp_tool_ctx_handler_t ctx_handler = NULL;
+        void *tool_ctx = NULL;
         uv_mutex_lock(&disp->lock);
         for (size_t i = 0; i < disp->tool_count; i++) {
             if (strcmp(disp->tools[i].name, tool_name) == 0) {
                 handler = disp->tools[i].handler;
+                ctx_handler = disp->tools[i].ctx_handler;
+                tool_ctx = disp->tools[i].ctx;
                 break;
             }
         }
         uv_mutex_unlock(&disp->lock);
 
-        if (!handler) {
+        if (!handler && !ctx_handler) {
             cJSON_Delete(resp);
             char *err_resp = build_error_response(id_item, MCP_RPC_METHOD_NOT_FOUND, "Tool not found");
             cJSON_Delete(root);
@@ -456,7 +469,9 @@ char *edge_mcp_dispatch_json(edge_mcp_dispatcher_t *disp, const char *json_req) 
 
         cJSON *tool_res = NULL;
         char err_msg[256] = {0};
-        int rc = handler(disp, args, &tool_res, err_msg, sizeof(err_msg));
+        int rc = ctx_handler ? ctx_handler(disp, args, tool_ctx, &tool_res, err_msg,
+                                           sizeof(err_msg))
+                             : handler(disp, args, &tool_res, err_msg, sizeof(err_msg));
         if (rc != 0) {
             cJSON_Delete(resp);
             char *err_resp = build_error_response(id_item, rc, (err_msg[0] != '\0') ? err_msg : "Tool execution failed");

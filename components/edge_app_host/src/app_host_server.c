@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <cjson/cJSON.h>
@@ -298,7 +299,19 @@ int ah_parse_sample_value(cJSON *value, app_host_sample_t *out) {
     return -1;
 }
 
-app_host_pending_command_t *ah_find_command(app_host_server_t *srv, const char *req_id) {
+app_host_pending_command_t *ah_find_command(app_host_server_t *srv, const char *req_id,
+                                            uint8_t kind) {
+    if (!srv || !req_id || kind == 0) return NULL;
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        if (srv->commands[i].active && srv->commands[i].kind == kind &&
+            strcmp(srv->commands[i].req_id, req_id) == 0) {
+            return &srv->commands[i];
+        }
+    }
+    return NULL;
+}
+
+static app_host_pending_command_t *find_any_pending(app_host_server_t *srv, const char *req_id) {
     if (!srv || !req_id) return NULL;
     for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
         if (srv->commands[i].active && strcmp(srv->commands[i].req_id, req_id) == 0) {
@@ -404,7 +417,7 @@ static int valid_platform_kind(const char *kind) {
 
 /* drop_oldest=0 is the tick path: a full queue skips the event instead of
  * displacing a point event. */
-static int queue_platform_event(app_host_server_t *srv, const char *kind,
+int ah_queue_platform_event(app_host_server_t *srv, const char *kind,
                                 const char *payload_json, int drop_oldest) {
     if (!srv || !kind || !payload_json || !valid_platform_kind(kind)) return -1;
     size_t payload_len = strlen(payload_json);
@@ -439,7 +452,7 @@ static int queue_platform_event(app_host_server_t *srv, const char *kind,
 
 int app_host_server_post_platform_event(app_host_server_t *srv, const char *kind,
                                         const char *payload_json) {
-    return queue_platform_event(srv, kind, payload_json, 1);
+    return ah_queue_platform_event(srv, kind, payload_json, 1);
 }
 
 int app_host_server_post_settings_changed(app_host_server_t *srv, const char *key) {
@@ -454,7 +467,7 @@ int app_host_server_post_settings_changed(app_host_server_t *srv, const char *ke
     if (ah_json_escape(key, escaped, sizeof(escaped)) != 0) return -1;
     int n = snprintf(payload, sizeof(payload), "{\"key\":\"%s\"}", escaped);
     if (n < 0 || (size_t)n >= sizeof(payload)) return -1;
-    return queue_platform_event(srv, "settings_changed", payload, 1);
+    return ah_queue_platform_event(srv, "settings_changed", payload, 1);
 }
 
 void app_host_server_set_event_ack_cb(app_host_server_t *srv, app_host_event_ack_cb_t cb,
@@ -500,7 +513,7 @@ static void on_tick(uv_timer_t *handle) {
     char payload[32];
     int n = snprintf(payload, sizeof(payload), "{\"tick_ms\":%u}", srv->tick_ms);
     if (n < 0 || (size_t)n >= sizeof(payload) ||
-        queue_platform_event(srv, "tick", payload, 0) != 0) {
+        ah_queue_platform_event(srv, "tick", payload, 0) != 0) {
         srv->ticks_skipped++;
         return;
     }
@@ -577,27 +590,31 @@ static int send_event_frame(app_host_server_t *srv, const app_host_subscription_
     return ok ? 0 : -1;
 }
 
-/* The event caps bound the escaped payload to 6 * 128 bytes and the rest of the
- * frame to a few hundred, so the fixed frame fits with room to spare. */
 static int send_platform_event_frame(app_host_server_t *srv,
                                      const app_host_queued_event_t *event, uint64_t event_id) {
-    char frame[2048]; // stack-ok: bounded by APP_HOST_EVENT_*_SIZE, loop thread only
-    int n = snprintf(frame, sizeof(frame),
-                     "{\"id\":%llu,\"fn\":\"app_on_event\",\"args\":{\"kind\":\"%s\","
-                     "\"point\":null,\"payload\":\"",
-                     (unsigned long long)event_id, event->data.platform_event.kind);
-    if (n < 0 || (size_t)n >= sizeof(frame)) return -1;
-    size_t used = (size_t)n;
-    if (ah_json_escape(event->data.platform_event.payload, frame + used, sizeof(frame) - used) != 0) {
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return -1;
+    cJSON_AddNumberToObject(root, "id", (double)event_id);
+    cJSON_AddStringToObject(root, "fn", "app_on_event");
+    cJSON *args = cJSON_AddObjectToObject(root, "args");
+    if (!args) {
+        cJSON_Delete(root);
         return -1;
     }
-    used += strlen(frame + used);
-    if (used + 4 > sizeof(frame) || used + 3 > APP_HOST_EVENT_FRAME_CAP) {
+    cJSON_AddStringToObject(args, "kind", event->data.platform_event.kind);
+    cJSON_AddNullToObject(args, "point");
+    cJSON_AddStringToObject(args, "payload", event->data.platform_event.payload);
+    char *frame = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!frame) return -1;
+    if (strlen(frame) > APP_HOST_EVENT_FRAME_CAP) {
+        free(frame);
         srv->oversize_frames++;
         return -1;
     }
-    memcpy(frame + used, "\"}}", 4);
-    return ah_send_json(srv, frame) == 0 ? 0 : -1;
+    int rc = ah_send_json(srv, frame) == 0 ? 0 : -1;
+    free(frame);
+    return rc;
 }
 
 /* Sends at most one event and stops until its ack clears pending_event_id or
@@ -769,6 +786,10 @@ static void keepalive_rearm(app_host_server_t *srv) {
         return;
     }
     uv_timer_start(&srv->keepalive, on_keepalive, earliest > now ? earliest - now : 0, 0);
+}
+
+void ah_keepalive_rearm(app_host_server_t *srv) {
+    keepalive_rearm(srv);
 }
 
 static void handle_resolve(app_host_server_t *srv, uint64_t id, cJSON *args) {
@@ -982,7 +1003,7 @@ int app_host_server_send_command_write(app_host_server_t *srv, const char *req_i
         }
     }
     if (!slot) return -2;
-    if (ah_find_command(srv, req_id)) return -1;
+    if (find_any_pending(srv, req_id)) return -1;
     char value_json[256];
     if (ah_sample_value_json(value, value_json, sizeof(value_json)) < 0) return -1;
     cJSON *payload = cJSON_CreateObject();
@@ -1000,12 +1021,65 @@ int app_host_server_send_command_write(app_host_server_t *srv, const char *req_i
     cJSON_Delete(payload);
     if (!payload_json) return -1;
     if (strlen(payload_json) >= APP_HOST_EVENT_PAYLOAD_SIZE ||
-        queue_platform_event(srv, "command_write", payload_json, 1) != 0) {
+        ah_queue_platform_event(srv, "command_write", payload_json, 1) != 0) {
         free(payload_json);
         return -1;
     }
     free(payload_json);
     slot->active = 1;
+    slot->kind = APP_INFLIGHT_COMMAND;
+    snprintf(slot->req_id, sizeof(slot->req_id), "%s", req_id);
+    slot->deadline_ms = deadline_ms;
+    slot->cb = cb;
+    slot->ctx = ctx;
+    server_drain(srv);
+    keepalive_rearm(srv);
+    return 0;
+}
+
+int app_host_server_send_action_invoke(app_host_server_t *srv, const char *action_id,
+                                       const char *req_id, const char *args_json,
+                                       uint64_t deadline_ms, app_host_command_done_cb_t cb,
+                                       void *ctx) {
+    if (!srv || !action_id || !action_id[0] || strlen(action_id) >= APP_HOST_REQ_ID_SIZE ||
+        !req_id || !req_id[0] || strlen(req_id) >= APP_HOST_REQ_ID_SIZE || !args_json ||
+        srv->closing) {
+        return -1;
+    }
+    app_host_pending_command_t *slot = NULL;
+    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
+        if (!srv->commands[i].active) {
+            slot = &srv->commands[i];
+            break;
+        }
+    }
+    if (!slot) return -2;
+    if (find_any_pending(srv, req_id)) return -1;
+    cJSON *parsed = cJSON_Parse(args_json);
+    if (!parsed || !cJSON_IsObject(parsed)) {
+        cJSON_Delete(parsed);
+        return -1;
+    }
+    cJSON *payload = cJSON_CreateObject();
+    if (!payload) {
+        cJSON_Delete(parsed);
+        return -1;
+    }
+    cJSON_AddStringToObject(payload, "action_id", action_id);
+    cJSON_AddStringToObject(payload, "req_id", req_id);
+    cJSON_AddItemToObject(payload, "args", parsed);
+    cJSON_AddNumberToObject(payload, "deadline_ms", (double)deadline_ms);
+    char *payload_json = cJSON_PrintUnformatted(payload);
+    cJSON_Delete(payload);
+    if (!payload_json) return -1;
+    if (strlen(payload_json) >= APP_HOST_EVENT_PAYLOAD_SIZE ||
+        ah_queue_platform_event(srv, "action_invoke", payload_json, 1) != 0) {
+        free(payload_json);
+        return -1;
+    }
+    free(payload_json);
+    slot->active = 1;
+    slot->kind = APP_INFLIGHT_ACTION;
     snprintf(slot->req_id, sizeof(slot->req_id), "%s", req_id);
     slot->deadline_ms = deadline_ms;
     slot->cb = cb;
@@ -1234,6 +1308,10 @@ static void close_initialized_handles(app_host_server_t *srv) {
         srv->handles_open &= (uint8_t)~APP_HOST_HANDLE_TICK;
         uv_close((uv_handle_t *)&srv->tick, on_close);
     }
+    if (srv->handles_open & APP_HOST_HANDLE_SCHEDULE) {
+        srv->handles_open &= (uint8_t)~APP_HOST_HANDLE_SCHEDULE;
+        uv_close((uv_handle_t *)&srv->schedule, on_close);
+    }
 }
 
 static void server_shutdown(app_host_server_t *srv) {
@@ -1259,6 +1337,7 @@ static void server_shutdown(app_host_server_t *srv) {
         memset(sub, 0, sizeof(*sub));
     }
     uv_timer_stop(&srv->keepalive);
+    uv_timer_stop(&srv->schedule);
     if (srv->handles_open & APP_HOST_HANDLE_TICK) uv_timer_stop(&srv->tick);
     uv_read_stop((uv_stream_t *)&srv->pipe);
     close_initialized_handles(srv);
@@ -1353,6 +1432,16 @@ app_host_server_t *app_host_server_create_ex(uv_loop_t *loop, int fd,
     }
     srv->keepalive.data = srv;
     srv->handles_open |= APP_HOST_HANDLE_TIMER;
+    srv->closes_outstanding++;
+    if (uv_timer_init(loop, &srv->schedule) != 0) {
+        srv->on_closed = NULL;
+        srv->closed_ctx = NULL;
+        close_initialized_handles(srv);
+        close(fd);
+        return NULL;
+    }
+    srv->schedule.data = srv;
+    srv->handles_open |= APP_HOST_HANDLE_SCHEDULE;
     srv->closes_outstanding++;
     srv->tick_ms = ports->tick_ms;
     if (srv->tick_ms > 0) {

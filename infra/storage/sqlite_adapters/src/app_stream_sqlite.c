@@ -494,3 +494,100 @@ int app_stream_sqlite_ack(struct sqlite3 *db, const char *app_id, uint64_t curso
     }
     return 0;
 }
+
+static int history_source_query(void *ctx, const char *app_id, const char *contract_version,
+                                const char *point, uint64_t end_ts, size_t limit,
+                                edge_history_row_t *out, size_t *count, char *next_cursor,
+                                size_t cursor_cap) {
+    (void)app_id;
+    app_stream_history_source_t *src = (app_stream_history_source_t *)ctx;
+    if (!src || !src->db || !contract_version || !count || (limit > 0 && !out)) return -1;
+    *count = 0;
+    if (next_cursor && cursor_cap) next_cursor[0] = '\0';
+    if (limit == 0) return 0;
+    app_stream_schema_t resolved = src->schema;
+    if (resolved == APP_STREAM_SCHEMA_AUTO) {
+        char why[64] = "";
+        if (detect_schema(src->db, APP_STREAM_SCHEMA_AUTO, &resolved, why, sizeof(why)) != 0) {
+            return -1;
+        }
+    }
+    long long key_ts = 0;
+    unsigned long long key_seq = 0;
+    int has_cursor = 0;
+    if (next_cursor && next_cursor[0]) {
+        if (sscanf(next_cursor, "%lld:%llu", &key_ts, &key_seq) != 2) return -1;
+        has_cursor = 1;
+    }
+    const char *sql =
+        resolved == APP_STREAM_SCHEMA_DCU
+            ? "SELECT CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END, "
+              "rowid, value, quality FROM telemetry WHERE tag_id = ?1 "
+              "AND (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) <= ?2 "
+              "AND (?3 = 0 OR (CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) < ?4 "
+              "OR ((CASE WHEN \"timestamp\" <= 0 THEN 0 ELSE \"timestamp\" * 1000 END) = ?4 AND rowid < ?5)) "
+              "ORDER BY 1 DESC, rowid DESC LIMIT ?6;"
+            : "SELECT CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END, 0, val, q "
+              "FROM telemetry WHERE tag_id = ?1 "
+              "AND (CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) <= ?2 "
+              "AND (?3 = 0 OR (CASE WHEN wall_ts_us <= 0 THEN 0 ELSE wall_ts_us / 1000 END) < ?4) "
+              "ORDER BY 1 DESC LIMIT ?5;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(src->db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)src->handle);
+    sqlite3_bind_int64(stmt, 2,
+                       end_ts > (uint64_t)INT64_MAX ? INT64_MAX : (sqlite3_int64)end_ts);
+    sqlite3_bind_int(stmt, 3, has_cursor ? 1 : 0);
+    sqlite3_bind_int64(stmt, 4, (sqlite3_int64)key_ts);
+    if (resolved == APP_STREAM_SCHEMA_DCU) {
+        sqlite3_bind_int64(stmt, 5,
+                           (sqlite3_int64)(key_seq > (unsigned long long)INT64_MAX
+                                               ? (unsigned long long)INT64_MAX
+                                               : key_seq));
+        sqlite3_bind_int(stmt, 6, (int)(limit > 1000000 ? 1000001 : limit + 1));
+    } else {
+        sqlite3_bind_int(stmt, 5, (int)(limit > 1000000 ? 1000001 : limit + 1));
+    }
+    size_t found = 0;
+    int step = SQLITE_DONE;
+    while (found < limit) {
+        step = sqlite3_step(stmt);
+        if (step != SQLITE_ROW) break;
+        edge_history_row_t *row = &out[found];
+        memset(row, 0, sizeof(*row));
+        if (point) snprintf(row->point, sizeof(row->point), "%s", point);
+        row->source_ts = sqlite3_column_int64(stmt, 0);
+        row->seq = (uint64_t)sqlite3_column_int64(stmt, 1);
+        row->value = sqlite3_column_double(stmt, 2);
+        int q = sqlite3_column_int(stmt, 3);
+        row->quality = q == 1 ? 2u : (q == 2 ? 1u : 0u);
+        snprintf(row->contract_version, sizeof(row->contract_version), "%s", contract_version);
+        found++;
+    }
+    if (found == limit) step = sqlite3_step(stmt);
+    int more = step == SQLITE_ROW;
+    if (step != SQLITE_ROW && step != SQLITE_DONE) {
+        sqlite3_finalize(stmt);
+        return -1;
+    }
+    sqlite3_finalize(stmt);
+    *count = found;
+    if (more && found > 0 && next_cursor && cursor_cap) {
+        snprintf(next_cursor, cursor_cap, "%lld:%llu", (long long)out[found - 1].source_ts,
+                 (unsigned long long)out[found - 1].seq);
+    }
+    return 0;
+}
+
+void app_stream_sqlite_history_source(app_stream_history_source_t *storage, struct sqlite3 *db,
+                                      app_stream_schema_t schema, uint32_t handle,
+                                      edge_history_source_t *out) {
+    if (!out) return;
+    if (storage) {
+        storage->db = db;
+        storage->schema = schema;
+        storage->handle = handle;
+    }
+    out->ctx = storage;
+    out->query = history_source_query;
+}

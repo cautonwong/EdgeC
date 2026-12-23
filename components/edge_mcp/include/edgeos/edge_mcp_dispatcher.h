@@ -47,6 +47,14 @@ typedef int (*edge_mcp_tool_handler_t)(edge_mcp_dispatcher_t *disp,
                                        char *err_msg,
                                        size_t err_msg_len);
 
+/** Handler variant that also receives the per-tool context pointer. */
+typedef int (*edge_mcp_tool_ctx_handler_t)(edge_mcp_dispatcher_t *disp,
+                                           const cJSON *params,
+                                           void *ctx,
+                                           cJSON **out_result,
+                                           char *err_msg,
+                                           size_t err_msg_len);
+
 /**
  * @brief Tool Definition Registration Struct
  */
@@ -55,6 +63,8 @@ typedef struct {
     const char *description;
     const char *input_schema_json;
     edge_mcp_tool_handler_t handler;
+    edge_mcp_tool_ctx_handler_t ctx_handler;
+    void *ctx;
 } edge_mcp_tool_def_t;
 
 /**

@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "edgeos/point_history.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -41,6 +43,22 @@ int app_stream_sqlite_pull(struct sqlite3 *db, app_stream_schema_t schema,
 /** Advance the durable per-app cursor monotonically (never moves backwards). */
 int app_stream_sqlite_ack(struct sqlite3 *db, const char *app_id, uint64_t cursor, char *reason,
                           size_t reason_size);
+
+/**
+ * Bounded product-telemetry history source implementing edge_history_source_t
+ * from point_history.h. Rows for one handle are returned newest first with
+ * source_ts <= end_ts; the result order is (source_ts DESC, seq DESC). The
+ * caller provides storage whose lifetime covers the source.
+ */
+typedef struct {
+    struct sqlite3 *db;
+    app_stream_schema_t schema;
+    uint32_t handle;
+} app_stream_history_source_t;
+
+void app_stream_sqlite_history_source(app_stream_history_source_t *storage, struct sqlite3 *db,
+                                      app_stream_schema_t schema, uint32_t handle,
+                                      edge_history_source_t *out);
 
 #ifdef __cplusplus
 }

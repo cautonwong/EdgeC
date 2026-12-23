@@ -27,6 +27,7 @@
 #include "edge_log.h"
 #include "edge_secret_sqlite.h"
 #include "edgeos/app_secret.h"
+#include "edgeos/point_history.h"
 #include "sqlite_service.h"
 
 #define DCU_APP_BASE_DEFAULT (MAX_METERS * DCU_SLOTS_PER_DEVICE)
@@ -354,6 +355,84 @@ static int dcu_secret_get(void *ctx, const char *app_id, const char *key, char *
     return fail(reason, reason_size, "internal");
 }
 
+static uint64_t dcu_wall_ms(void *ctx) {
+    (void)ctx;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+static int dcu_alarm_raise(void *ctx, const char *source, const char *code, const char *severity,
+                           const char *detail, char *reason, size_t reason_size) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    if (!self || !self->node) return fail(reason, reason_size, "not_supported");
+    if (!source || !source[0] || !code || !code[0] || !severity || !severity[0]) {
+        return fail(reason, reason_size, "invalid");
+    }
+    if (dcu_node_app_alarm_raise(self->node, source, code, severity, detail ? detail : "",
+                                 dcu_wall_ms(ctx)) != 0) {
+        return fail(reason, reason_size, "invalid");
+    }
+    return 0;
+}
+
+static int dcu_alarm_clear(void *ctx, const char *source, const char *code, char *reason,
+                           size_t reason_size) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    if (!self || !self->node) return fail(reason, reason_size, "not_supported");
+    if (!source || !source[0] || !code || !code[0]) return fail(reason, reason_size, "invalid");
+    if (dcu_node_app_alarm_clear(self->node, source, code, dcu_wall_ms(ctx)) != 0) {
+        return fail(reason, reason_size, "invalid");
+    }
+    return 0;
+}
+
+static int dcu_history_query(void *ctx, const char *app_id, uint32_t handle, const char *scope,
+                             uint64_t start_ms, uint64_t end_ms, uint32_t max_rows,
+                             app_host_history_row_t *rows, size_t cap, size_t *count, char *reason,
+                             size_t reason_size) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    if (count) *count = 0;
+    if (!self || !app_id || !scope || !rows || !count || max_rows == 0 || max_rows > 500 ||
+        cap < max_rows || end_ms < start_ms) {
+        return fail(reason, reason_size, "invalid");
+    }
+    sqlite3 *db = dcu_stream_db(self);
+    if (!db) return fail(reason, reason_size, "internal");
+    edge_history_row_t *history = calloc(max_rows, sizeof(*history));
+    if (!history) return fail(reason, reason_size, "denied_quota");
+    app_stream_history_source_t storage;
+    edge_history_source_t source;
+    app_stream_sqlite_history_source(&storage, db, APP_STREAM_SCHEMA_DCU, handle, &source);
+    size_t found = 0;
+    int rc = source.query(source.ctx, app_id, "1", scope, end_ms, max_rows, history, &found, NULL,
+                          0);
+    if (rc != 0) {
+        free(history);
+        return fail(reason, reason_size, "internal");
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < found && kept < max_rows; i++) {
+        int64_t ts = history[i].source_ts < 0 ? 0 : history[i].source_ts;
+        if ((uint64_t)ts < start_ms) break;
+        if ((uint64_t)ts > end_ms) continue;
+        app_host_history_row_t *row = &rows[kept];
+        memset(row, 0, sizeof(*row));
+        row->ts_ms = (uint64_t)ts;
+        row->sample.kind = APP_HOST_VALUE_FLOAT;
+        row->sample.number = history[i].value;
+        row->sample.quality = history[i].quality == 2
+                                  ? APP_HOST_QUALITY_BAD
+                                  : (history[i].quality == 1 ? APP_HOST_QUALITY_UNCERTAIN
+                                                             : APP_HOST_QUALITY_GOOD);
+        row->sample.source_ts = (uint64_t)ts;
+        kept++;
+    }
+    free(history);
+    *count = kept;
+    return 0;
+}
+
 void dcu_app_host_product_init(dcu_app_host_ctx_t *ctx) {
     if (!ctx) return;
     if (ctx->app_base == 0) ctx->app_base = DCU_APP_BASE_DEFAULT;
@@ -400,6 +479,10 @@ void dcu_app_host_product_init(dcu_app_host_ctx_t *ctx) {
         .stream_pull = dcu_stream_pull,
         .stream_ack = dcu_stream_ack,
         .secret_get = dcu_secret_get,
+        .alarm_raise = dcu_alarm_raise,
+        .alarm_clear = dcu_alarm_clear,
+        .history_query = dcu_history_query,
+        .wall_ms = dcu_wall_ms,
     };
     dcu_refresh_relay_tags(ctx);
 }

@@ -77,6 +77,8 @@ typedef struct app_host_product_ports {
                   size_t reason_size);
     void (*log)(void *ctx, const char *app_id, int level, const char *message);
     uint64_t (*now_ms)(void *ctx);
+    /** Wall-clock epoch ms for UTC cron evaluation; NULL uses CLOCK_REALTIME. */
+    uint64_t (*wall_ms)(void *ctx);
     /* edgeos:app@2.0.0 product backends; NULL returns not_supported. */
     int (*command_submit)(void *ctx, const char *app_id, uint32_t handle,
                           const app_host_sample_t *value, const char *req_id, char *out_req_id,
@@ -89,6 +91,17 @@ typedef struct app_host_product_ports {
                       size_t reason_size);
     int (*secret_get)(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
                       char *reason, size_t reason_size);
+    int (*alarm_raise)(void *ctx, const char *source, const char *code, const char *severity,
+                       const char *detail, char *reason, size_t reason_size);
+    int (*alarm_clear)(void *ctx, const char *source, const char *code, char *reason,
+                       size_t reason_size);
+    int (*history_query)(void *ctx, const char *app_id, uint32_t handle, const char *scope,
+                         uint64_t start_ms, uint64_t end_ms, uint32_t max_rows,
+                         app_host_history_row_t *rows, size_t cap, size_t *count, char *reason,
+                         size_t reason_size);
+    int (*action_ack)(void *ctx, const char *app_id, const char *req_id, int ok,
+                      const char *result_json, const char *code, char *reason,
+                      size_t reason_size);
 } app_host_product_ports_t;
 
 typedef struct {

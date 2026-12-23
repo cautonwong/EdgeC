@@ -586,6 +586,10 @@ int iems_ctrl_install_app(void *ctx, const char *manifest_json, const char *name
         return -1;
     }
     iems_ctrl_refresh_grants(control);
+    if (control->app_runtime) {
+        (void)iems_app_runtime_register_contributes(control->app_runtime, job->manifest.id,
+                                                    &job->spec);
+    }
     iems_ctrl_publish_snapshot(control);
     _start_after_install(control, job->manifest.id, job->task_id);
     _install_job_free(job);

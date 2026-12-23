@@ -45,10 +45,10 @@ static const edge_app_v2_abi_function_t edge_app_v2_abi_functions[] = {
     {"stream_pull", "stream-pull", NULL, true},
     {"stream_ack", "stream-ack", NULL, true},
     {"secret_get", "secret-get", NULL, true},
-    {"alarm_raise", "alarm-raise", NULL, false},
-    {"alarm_clear", "alarm-clear", NULL, false},
-    {"point_history_query", "point-history-query", NULL, false},
-    {"action_ack", "action-ack", NULL, false},
+    {"alarm_raise", "alarm-raise", NULL, true},
+    {"alarm_clear", "alarm-clear", NULL, true},
+    {"point_history_query", "point-history-query", NULL, true},
+    {"action_ack", "action-ack", NULL, true},
 };
 
 #define EDGE_APP_V2_ABI_FUNCTION_COUNT 11

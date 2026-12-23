@@ -843,7 +843,6 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
     app->control_ctx.shadow_mode = app->exec_config.shadow_mode;
     app->control_ctx.rest_raw_io_enabled = cfg && cfg->rest_raw_io_enabled;
     service_set_control_port(app->svc, &app->control);
-
     uint32_t app_tag_count = 0;
     const edge_tag_meta_t* app_tags = iems_get_tag_metadata(&app_tag_count);
     iems_app_runtime_config_t runtime_cfg = {
@@ -852,6 +851,7 @@ iems_app_t* iems_app_assemble(uv_loop_t* loop, const iems_app_config_t* cfg) {
         .latest_value = app->latest_value,
         .db = app->db_service,
         .node = app->node,
+        .alarm_store = app->alarm_store,
         .tags = app_tags,
         .tag_count = app_tag_count,
         .app_base = IEMS_APP_BASE,
