@@ -23,6 +23,7 @@
 #define APP_HOST_SETTING_SIZE 2048
 #define APP_HOST_MAX_PENDING_COMMANDS 16
 #define APP_HOST_REQ_ID_SIZE 64
+#define APP_HOST_MAX_PENDING_ACTION_SUBMITS 8u
 
 /* One active wire subscription. Owner: app_host_server_t, loop thread only. */
 typedef struct {
@@ -82,6 +83,17 @@ typedef struct {
     app_host_command_done_cb_t cb;
     void *ctx;
 } app_host_pending_command_t;
+
+/* Off-loop action_invoke handoff to the loop thread. Protected by queue_lock. */
+typedef struct {
+    uint8_t used;
+    char action_id[APP_HOST_REQ_ID_SIZE];
+    char req_id[APP_HOST_REQ_ID_SIZE];
+    uint64_t deadline_ms;
+    app_host_command_done_cb_t cb;
+    void *ctx;
+    char args_json[APP_HOST_EVENT_PAYLOAD_SIZE];
+} app_host_pending_action_submit_t;
 
 struct app_host_server_s {
     uv_pipe_t pipe;
@@ -143,6 +155,7 @@ struct app_host_server_s {
     size_t queue_head;
     size_t queue_count;
     uint64_t dropped_events;
+    app_host_pending_action_submit_t action_submits[APP_HOST_MAX_PENDING_ACTION_SUBMITS];
 };
 
 
@@ -169,5 +182,8 @@ int app_host_v2_dispatch(app_host_server_t *srv, uint64_t id, const char *fn, cJ
 int ah_queue_platform_event(app_host_server_t *srv, const char *kind, const char *payload_json,
                             int drop_oldest);
 void ah_keepalive_rearm(app_host_server_t *srv);
+void ah_server_drain(app_host_server_t *srv);
+void ah_drain_action_submits(app_host_server_t *srv);
+void ah_fail_action_submits(app_host_server_t *srv);
 
 #endif

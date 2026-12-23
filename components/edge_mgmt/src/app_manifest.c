@@ -792,7 +792,7 @@ static int manifest_cron_valid(const char *expr) {
 static int manifest_capability_true(cJSON *caps, const char *name) {
     if (!caps || !cJSON_IsObject(caps)) return 0;
     cJSON *item = cJSON_GetObjectItemCaseSensitive(caps, name);
-    return cJSON_IsBool(item) && cJSON_IsTrue(item);
+    return (cJSON_IsBool(item) && cJSON_IsTrue(item)) || cJSON_IsObject(item);
 }
 
 static int parse_schedule_item(cJSON *item, app_schedule_spec_t *out, char *reason, size_t size) {

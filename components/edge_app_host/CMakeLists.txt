@@ -1,6 +1,7 @@
 # Host ABI server (runs inside the sandboxed app-host process).
 add_library(edge_app_host STATIC
     src/app_host_server.c
+    src/app_host_server_actions.c
     src/app_host_v2.c
     src/app_host_schedule.c
     src/app_host_server_schedule.c

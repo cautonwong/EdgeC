@@ -697,7 +697,9 @@ static void server_drain(app_host_server_t *srv) {
 
 static void on_wake(uv_async_t *handle) {
     app_host_server_t *srv = (app_host_server_t *)handle->data;
-    if (!srv || srv->closing) return;
+    if (!srv) return;
+    ah_drain_action_submits(srv);
+    if (srv->closing) return;
     server_drain(srv);
 }
 
@@ -789,6 +791,10 @@ static void keepalive_rearm(app_host_server_t *srv) {
 
 void ah_keepalive_rearm(app_host_server_t *srv) {
     keepalive_rearm(srv);
+}
+
+void ah_server_drain(app_host_server_t *srv) {
+    server_drain(srv);
 }
 
 static void handle_resolve(app_host_server_t *srv, uint64_t id, cJSON *args) {
@@ -1036,58 +1042,6 @@ int app_host_server_send_command_write(app_host_server_t *srv, const char *req_i
     return 0;
 }
 
-int app_host_server_send_action_invoke(app_host_server_t *srv, const char *action_id,
-                                       const char *req_id, const char *args_json,
-                                       uint64_t deadline_ms, app_host_command_done_cb_t cb,
-                                       void *ctx) {
-    if (!srv || !action_id || !action_id[0] || strlen(action_id) >= APP_HOST_REQ_ID_SIZE ||
-        !req_id || !req_id[0] || strlen(req_id) >= APP_HOST_REQ_ID_SIZE || !args_json ||
-        srv->closing) {
-        return -1;
-    }
-    app_host_pending_command_t *slot = NULL;
-    for (size_t i = 0; i < APP_HOST_MAX_PENDING_COMMANDS; i++) {
-        if (!srv->commands[i].active) {
-            slot = &srv->commands[i];
-            break;
-        }
-    }
-    if (!slot) return -2;
-    if (find_any_pending(srv, req_id)) return -1;
-    cJSON *parsed = cJSON_Parse(args_json);
-    if (!parsed || !cJSON_IsObject(parsed)) {
-        cJSON_Delete(parsed);
-        return -1;
-    }
-    cJSON *payload = cJSON_CreateObject();
-    if (!payload) {
-        cJSON_Delete(parsed);
-        return -1;
-    }
-    cJSON_AddStringToObject(payload, "action_id", action_id);
-    cJSON_AddStringToObject(payload, "req_id", req_id);
-    cJSON_AddItemToObject(payload, "args", parsed);
-    cJSON_AddNumberToObject(payload, "deadline_ms", (double)deadline_ms);
-    char *payload_json = cJSON_PrintUnformatted(payload);
-    cJSON_Delete(payload);
-    if (!payload_json) return -1;
-    if (strlen(payload_json) >= APP_HOST_EVENT_PAYLOAD_SIZE ||
-        ah_queue_platform_event(srv, "action_invoke", payload_json, 1) != 0) {
-        free(payload_json);
-        return -1;
-    }
-    free(payload_json);
-    slot->active = 1;
-    slot->kind = APP_INFLIGHT_ACTION;
-    snprintf(slot->req_id, sizeof(slot->req_id), "%s", req_id);
-    slot->deadline_ms = deadline_ms;
-    slot->cb = cb;
-    slot->ctx = ctx;
-    server_drain(srv);
-    keepalive_rearm(srv);
-    return 0;
-}
-
 static void handle_subscribe(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *handle_item = args ? cJSON_GetObjectItemCaseSensitive(args, "handle") : NULL;
     cJSON *deadband_item = args ? cJSON_GetObjectItemCaseSensitive(args, "deadband") : NULL;
@@ -1324,6 +1278,7 @@ static void server_shutdown(app_host_server_t *srv) {
                                         "disconnected", why, sizeof(why));
     }
     fail_all_commands(srv, "stale", "disconnected");
+    ah_fail_action_submits(srv);
 
     /* Unsubscribe outside queue_lock: datahub_unsubscribe blocks on sub_lock,
      * which publisher callbacks hold while they queue. */

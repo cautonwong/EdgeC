@@ -621,14 +621,20 @@ static int read_frame_loop(uv_loop_t *loop, int fd, char *out, size_t cap) {
     return (int)len;
 }
 
-static app_host_server_t *start_server(fixture_t *f, int sockets[2]) {
+static app_host_server_t *start_server_ex(fixture_t *f, int sockets[2],
+                                          app_host_closed_cb_t cb, void *ctx) {
     assert_int_equal(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets), 0);
     int flags = fcntl(sockets[1], F_GETFL, 0);
     assert_true(flags >= 0);
     assert_int_equal(fcntl(sockets[1], F_SETFL, flags | O_NONBLOCK), 0);
-    app_host_server_t *srv = app_host_server_create(&f->loop, sockets[0], &f->ports);
+    app_host_server_t *srv =
+        app_host_server_create_ex(&f->loop, sockets[0], &f->ports, cb, ctx);
     assert_non_null(srv);
     return srv;
+}
+
+static app_host_server_t *start_server(fixture_t *f, int sockets[2]) {
+    return start_server_ex(f, sockets, NULL, NULL);
 }
 
 static void stop_server(app_host_server_t *srv, fixture_t *f, int app_fd, int host_fd) {
@@ -2414,6 +2420,172 @@ static void test_value_range_validation_ac4(void **state) {
     fixture_close(&f);
 }
 
+typedef struct {
+    mcp_bus_hub_t *hub;
+    const char *tool;
+    const char *args;
+    mcp_security_level_t level;
+    char *response;
+} off_loop_call_arg_t;
+
+static void off_loop_mcp_worker(void *arg) {
+    off_loop_call_arg_t *call = (off_loop_call_arg_t *)arg;
+    call->response = mcp_call_json(call->hub, call->tool, call->args, call->level, NULL);
+}
+
+typedef struct {
+    mcp_bus_hub_t *hub;
+    app_host_server_t *srv;
+    int closed;
+} mcp_close_ctx_t;
+
+static void on_mcp_server_closed(void *ctx) {
+    mcp_close_ctx_t *close_ctx = (mcp_close_ctx_t *)ctx;
+    app_host_mcp_unregister(close_ctx->hub, "demo");
+    app_host_server_t *srv = close_ctx->srv;
+    close_ctx->srv = NULL;
+    if (srv) app_host_server_destroy(srv);
+    close_ctx->closed = 1;
+}
+
+static void spec_one_tool(app_spec_t *spec, mcp_security_level_t level,
+                          mcp_interlock_rule_t rule) {
+    memset(spec, 0, sizeof(*spec));
+    spec->capabilities.mcp_tools = 1;
+    spec->mcp_tools_count = 1;
+    snprintf(spec->mcp_tools[0].name, sizeof(spec->mcp_tools[0].name), "%s",
+             "app.demo.app_tool_write");
+    snprintf(spec->mcp_tools[0].action_id, sizeof(spec->mcp_tools[0].action_id), "%s",
+             "act-write");
+    snprintf(spec->mcp_tools[0].input_schema, sizeof(spec->mcp_tools[0].input_schema), "%s",
+             "{\"type\":\"object\"}");
+    spec->mcp_tools[0].security_level = (uint8_t)level;
+    spec->mcp_tools[0].interlock_rule = (uint8_t)rule;
+}
+
+static void test_mcp_off_loop_live_server_ack_ac8(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[8192];
+    test_safety_t safety;
+    memset(&safety, 0, sizeof(safety));
+    safety.state.valid_mask = MCP_SAFETY_LOAD_CURRENT;
+    safety.state.load_current_a = 0.1;
+    edge_mcp_env_t env;
+    memset(&env, 0, sizeof(env));
+    mcp_bus_security_port_t security = {.ctx = &safety,
+                                        .read_safety_state = test_read_safety,
+                                        .verify_supervisor = test_verify_supervisor};
+    mcp_bus_hub_t *hub = mcp_bus_hub_create_with_security(&env, &security);
+    assert_non_null(hub);
+    app_spec_t spec;
+    spec_one_tool(&spec, MCP_SEC_L2_CRITICAL_ACTION, MCP_INTERLOCK_RULE_PREVENT_LOAD_DISCONNECT);
+    assert_int_equal(app_host_mcp_register_from_spec(hub, srv, "demo", f.grants, &spec), 0);
+
+    off_loop_call_arg_t call = {.hub = hub,
+                                .tool = "app.demo.app_tool_write",
+                                .args = "{\"value\":5}",
+                                .level = MCP_SEC_L2_CRITICAL_ACTION,
+                                .response = NULL};
+    uv_thread_t tid;
+    assert_int_equal(uv_thread_create(&tid, off_loop_mcp_worker, &call), 0);
+    cJSON *event = read_plain_event_timeout(&f, app_fd, "action_invoke", 1000);
+    assert_non_null(event);
+    assert_string_equal(cJSON_GetObjectItem(event, "action_id")->valuestring, "act-write");
+    char req_id[64];
+    snprintf(req_id, sizeof(req_id), "%s",
+             cJSON_GetObjectItem(event, "req_id")->valuestring);
+    assert_int_equal((int)cJSON_GetObjectItem(cJSON_GetObjectItem(event, "args"), "value")
+                         ->valuedouble,
+                     5);
+    cJSON_Delete(event);
+    char ack_args[256];
+    snprintf(ack_args, sizeof(ack_args),
+             "{\"ack\":{\"req_id\":\"%s\",\"ok\":true,\"result_json\":\"{\\\"offloop\\\":\\\"ok\\\"}\","
+             "\"code\":null}}",
+             req_id);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "action_ack", ack_args, resp, sizeof(resp)), 0);
+    cJSON *root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(uv_thread_join(&tid), 0);
+    assert_non_null(call.response);
+    assert_non_null(strstr(call.response, "offloop"));
+    free(call.response);
+
+    /* Off-loop await returns the app's failure code and error result. */
+    call.args = "{\"value\":6}";
+    call.response = NULL;
+    assert_int_equal(uv_thread_create(&tid, off_loop_mcp_worker, &call), 0);
+    event = read_plain_event_timeout(&f, app_fd, "action_invoke", 1000);
+    assert_non_null(event);
+    snprintf(req_id, sizeof(req_id), "%s",
+             cJSON_GetObjectItem(event, "req_id")->valuestring);
+    cJSON_Delete(event);
+    snprintf(ack_args, sizeof(ack_args),
+             "{\"ack\":{\"req_id\":\"%s\",\"ok\":false,\"result_json\":\"{\\\"why\\\":1}\","
+             "\"code\":\"denied_policy\"}}",
+             req_id);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "action_ack", ack_args, resp, sizeof(resp)), 0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(uv_thread_join(&tid), 0);
+    assert_non_null(call.response);
+    assert_non_null(strstr(call.response, "denied_policy"));
+    assert_non_null(strstr(call.response, "error"));
+    free(call.response);
+    app_host_mcp_unregister(hub, "demo");
+    stop_server(srv, &f, app_fd, sockets[0]);
+    mcp_bus_hub_destroy(hub);
+    fixture_close(&f);
+}
+
+static void test_mcp_off_loop_live_server_disconnect_ac8(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    mcp_bus_hub_t *hub = mcp_bus_hub_create(NULL);
+    assert_non_null(hub);
+    mcp_close_ctx_t close_ctx = {.hub = hub, .srv = NULL, .closed = 0};
+    int sockets[2];
+    app_host_server_t *srv = start_server_ex(&f, sockets, on_mcp_server_closed, &close_ctx);
+    close_ctx.srv = srv;
+    int app_fd = sockets[1];
+    app_spec_t spec;
+    spec_one_tool(&spec, MCP_SEC_L0_SAFE_READ, MCP_INTERLOCK_RULE_NONE);
+    assert_int_equal(app_host_mcp_register_from_spec(hub, srv, "demo", f.grants, &spec), 0);
+    off_loop_call_arg_t call = {.hub = hub,
+                                .tool = "app.demo.app_tool_write",
+                                .args = "{}",
+                                .level = MCP_SEC_L0_SAFE_READ,
+                                .response = NULL};
+    uv_thread_t tid;
+    assert_int_equal(uv_thread_create(&tid, off_loop_mcp_worker, &call), 0);
+    cJSON *event = read_plain_event_timeout(&f, app_fd, "action_invoke", 1000);
+    assert_non_null(event);
+    cJSON_Delete(event);
+    /* Peer closes while the worker is blocked awaiting action_ack. */
+    close(app_fd);
+    for (int i = 0; i < 2000 && !close_ctx.closed; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        usleep(1000);
+    }
+    assert_true(close_ctx.closed);
+    assert_int_equal(uv_thread_join(&tid), 0);
+    assert_non_null(call.response);
+    assert_non_null(strstr(call.response, "disconnected"));
+    assert_non_null(strstr(call.response, "error"));
+    free(call.response);
+    mcp_bus_hub_destroy(hub);
+    fixture_close(&f);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_publish_batch_ac4),
@@ -2434,6 +2606,8 @@ int main(void) {
         cmocka_unit_test(test_schedule_timer_ac8),
         cmocka_unit_test(test_mcp_actions_l0_five_anti_and_ack_ac8),
         cmocka_unit_test(test_mcp_action_timeout_result_ac8),
+        cmocka_unit_test(test_mcp_off_loop_live_server_ack_ac8),
+        cmocka_unit_test(test_mcp_off_loop_live_server_disconnect_ac8),
         cmocka_unit_test(test_value_range_validation_ac4),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

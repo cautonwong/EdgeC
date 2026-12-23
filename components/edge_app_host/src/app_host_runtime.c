@@ -214,6 +214,7 @@ static void apply_contributes(app_host_runtime_t *rt, app_runtime_t *app) {
                                             spec->tool_count) != 0) {
                 app_host_log("warn", "AppHost: MCP tool registration failed for %s",
                              app->app_id);
+                app_host_mcp_unregister(rt->cfg.mcp_hub, app->app_id);
             }
         } else {
             app_host_mcp_unregister(rt->cfg.mcp_hub, app->app_id);
@@ -928,6 +929,14 @@ int app_host_runtime_start_ex(app_host_runtime_t *rt, const char *app_id, const 
 int app_host_runtime_register_contributes(app_host_runtime_t *rt, const char *app_id,
                                           const app_spec_t *spec) {
     if (!rt || !app_id || !app_id[0] || !spec) return -1;
+    if (spec->mcp_tools_count == 0 && spec->schedules_count == 0) {
+        runtime_contributes_t *prior = find_contributes(rt, app_id);
+        if (prior) memset(prior, 0, sizeof(*prior));
+        if (rt->cfg.mcp_hub) app_host_mcp_unregister(rt->cfg.mcp_hub, app_id);
+        app_runtime_t *running = find_app(rt, app_id);
+        if (running && running->server) app_host_server_clear_schedules(running->server);
+        return 0;
+    }
     runtime_contributes_t *slot = find_contributes(rt, app_id);
     if (!slot) {
         for (int i = 0; i < APP_HOST_RUNTIME_MAX; i++) {

@@ -34,7 +34,9 @@ typedef struct {
     char names[MCP_BUS_MAX_TOOLS_PER_PROVIDER][MCP_BUS_MAX_NAME_LEN];
     char action_ids[MCP_BUS_MAX_TOOLS_PER_PROVIDER][MCP_BUS_MAX_NAME_LEN];
     mcp_app_tool_ctx_t tool_ctx[MCP_BUS_MAX_TOOLS_PER_PROVIDER];
-    uint64_t seq;
+    int active_calls;
+    int unregistering;
+    int deferred_cleanup;
 } mcp_app_bridge_t;
 
 struct mcp_app_action_s {
@@ -42,7 +44,11 @@ struct mcp_app_action_s {
     mcp_bus_hub_t *hub;
     int bridge_slot;
     char req_id[MCP_BUS_MAX_NAME_LEN];
+    uint64_t slot_gen;
     mcp_app_action_status_t status;
+    uint32_t waiters;
+    int in_call;
+    uv_thread_t caller_thread;
     char code[MCP_APP_ACTION_CODE_MAX];
     char result_json[MCP_APP_ACTION_RESULT_MAX];
 };
@@ -55,6 +61,9 @@ struct mcp_bus_hub_s {
     size_t provider_count;
     mcp_app_bridge_t app_bridges[MCP_BUS_MAX_APP_PROVIDERS];
     mcp_app_action_t actions[MCP_BUS_MAX_APP_ACTIONS];
+    uint64_t next_action_seq;
+    uint64_t next_action_gen;
+    size_t action_cursor;
     mcp_audit_log_entry_t audit_logs[MCP_BUS_MAX_AUDIT_LOGS];
     size_t audit_head;
     size_t audit_count;
@@ -279,10 +288,12 @@ static void core_tool_security_floor(const char *tool_name, mcp_security_level_t
     if (strcmp(tool_name, "datahub_write_tag") == 0) {
         floor = MCP_SEC_L1_PARAM_TUNING;
     } else if (strcmp(tool_name, "breaker_remote_trip") == 0 ||
-               strcmp(tool_name, "breaker_remote_close") == 0 ||
                strcmp(tool_name, "security_simulate_interlock") == 0) {
         floor = MCP_SEC_L2_CRITICAL_ACTION;
         floor_rule = MCP_INTERLOCK_RULE_PREVENT_LOAD_DISCONNECT;
+    } else if (strcmp(tool_name, "breaker_remote_close") == 0) {
+        floor = MCP_SEC_L2_CRITICAL_ACTION;
+        floor_rule = MCP_INTERLOCK_RULE_PREVENT_EARTHED_CLOSING;
     } else if (strcmp(tool_name, "system_firmware_upgrade") == 0 ||
                strcmp(tool_name, "system_factory_reset") == 0) {
         floor = MCP_SEC_L3_SYSTEM_CRITICAL;
@@ -290,7 +301,9 @@ static void core_tool_security_floor(const char *tool_name, mcp_security_level_t
         floor = MCP_SEC_L2_CRITICAL_ACTION;
     }
     if (*level < floor) *level = floor;
-    if (floor_rule != MCP_INTERLOCK_RULE_NONE) *rule = floor_rule;
+    if (*rule == MCP_INTERLOCK_RULE_NONE && floor_rule != MCP_INTERLOCK_RULE_NONE) {
+        *rule = floor_rule;
+    }
 }
 
 int mcp_bus_security_evaluate(mcp_bus_hub_t *hub,
@@ -626,18 +639,33 @@ static void action_copy_locked(const mcp_app_action_t *action, mcp_app_action_re
     snprintf(out->result_json, sizeof(out->result_json), "%s", action->result_json);
 }
 
+static void action_init_locked(mcp_bus_hub_t *hub, mcp_app_action_t *a, int bridge_slot,
+                               const char *req_id) {
+    memset(a, 0, sizeof(*a));
+    a->used = 1;
+    a->hub = hub;
+    a->bridge_slot = bridge_slot;
+    snprintf(a->req_id, sizeof(a->req_id), "%s", req_id);
+    a->slot_gen = ++hub->next_action_gen;
+    a->status = MCP_APP_ACTION_PENDING;
+}
+
 static mcp_app_action_t *action_alloc_locked(mcp_bus_hub_t *hub, int bridge_slot,
                                              const char *req_id) {
     for (int i = 0; i < MCP_BUS_MAX_APP_ACTIONS; i++) {
-        mcp_app_action_t *a = &hub->actions[i];
-        if (a->used && a->status == MCP_APP_ACTION_PENDING) continue;
-        memset(a, 0, sizeof(*a));
-        a->used = 1;
-        a->hub = hub;
-        a->bridge_slot = bridge_slot;
-        snprintf(a->req_id, sizeof(a->req_id), "%s", req_id);
-        a->status = MCP_APP_ACTION_PENDING;
-        return a;
+        if (!hub->actions[i].used) {
+            action_init_locked(hub, &hub->actions[i], bridge_slot, req_id);
+            return &hub->actions[i];
+        }
+    }
+    for (int step = 0; step < MCP_BUS_MAX_APP_ACTIONS; step++) {
+        size_t idx = (hub->action_cursor + (size_t)step) % MCP_BUS_MAX_APP_ACTIONS;
+        mcp_app_action_t *a = &hub->actions[idx];
+        if (a->status != MCP_APP_ACTION_PENDING && a->waiters == 0) {
+            hub->action_cursor = (idx + 1u) % MCP_BUS_MAX_APP_ACTIONS;
+            action_init_locked(hub, a, bridge_slot, req_id);
+            return a;
+        }
     }
     return NULL;
 }
@@ -649,6 +677,11 @@ static mcp_app_action_t *action_find_locked(mcp_bus_hub_t *hub, const char *req_
         }
     }
     return NULL;
+}
+
+static int action_matches_locked(const mcp_app_action_t *a, const char *req_id,
+                                 uint64_t slot_gen) {
+    return a->used && a->slot_gen == slot_gen && strcmp(a->req_id, req_id) == 0;
 }
 
 static int result_from_settled_locked(const mcp_app_action_t *action, cJSON **out_result,
@@ -705,10 +738,12 @@ static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params
     char action_id[MCP_BUS_MAX_NAME_LEN] = "";
     char req_id[64] = "";
     mcp_app_action_t *action = NULL;
-    int can_block = 0;
+    uint64_t slot_gen = 0;
+    uv_thread_t self = uv_thread_self();
     uv_mutex_lock(&hub->lock);
     mcp_app_bridge_t *br = &hub->app_bridges[tc->bridge_slot];
-    if (!br->used || !br->port.invoke || (size_t)tc->tool_index >= br->tool_count) {
+    if (!br->used || br->unregistering || !br->port.invoke ||
+        (size_t)tc->tool_index >= br->tool_count) {
         uv_mutex_unlock(&hub->lock);
         free(args_json);
         snprintf(err_msg, err_len, "app tool provider is not registered");
@@ -717,8 +752,8 @@ static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params
     port = br->port;
     snprintf(app_id, sizeof(app_id), "%s", br->app_id);
     snprintf(action_id, sizeof(action_id), "%s", br->action_ids[tc->tool_index]);
-    uint64_t seq = ++br->seq;
-    snprintf(req_id, sizeof(req_id), "mcp-%d-%llu", tc->bridge_slot, (unsigned long long)seq);
+    uint64_t seq = ++hub->next_action_seq;
+    snprintf(req_id, sizeof(req_id), "mcp-%llu", (unsigned long long)seq);
     action = action_alloc_locked(hub, tc->bridge_slot, req_id);
     if (!action) {
         uv_mutex_unlock(&hub->lock);
@@ -726,9 +761,14 @@ static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params
         snprintf(err_msg, err_len, "too many pending app actions");
         return MCP_RPC_TOOL_EXEC_ERROR;
     }
+    slot_gen = action->slot_gen;
+    action->waiters++;
+    action->in_call = 1;
+    action->caller_thread = self;
+    br->active_calls++;
     uv_mutex_unlock(&hub->lock);
-    can_block = port.can_block ? port.can_block(port.ctx) : 0;
 
+    int can_block = port.can_block ? port.can_block(port.ctx) : 0;
     uint64_t now = port.now_ms ? port.now_ms(port.ctx) : (uint64_t)(uv_hrtime() / 1000000ULL);
     uint64_t deadline = now > UINT64_MAX - MCP_BUS_APP_ACTION_TIMEOUT_MS
                             ? UINT64_MAX
@@ -737,50 +777,106 @@ static int app_tool_ctx_handler(edge_mcp_dispatcher_t *disp, const cJSON *params
     int rc = port.invoke(port.ctx, app_id, action_id, req_id, args_json, deadline, action, reason,
                          sizeof(reason));
     free(args_json);
+
+    uv_mutex_lock(&hub->lock);
+    action->in_call = 0;
+    br = &hub->app_bridges[tc->bridge_slot];
+    if (br->active_calls > 0) br->active_calls--;
+    if (br->deferred_cleanup && br->active_calls == 0) memset(br, 0, sizeof(*br));
+    uv_cond_broadcast(&hub->cond);
     if (rc != 0) {
-        uv_mutex_lock(&hub->lock);
-        if (action->used && action->status == MCP_APP_ACTION_PENDING) {
+        if (action_matches_locked(action, req_id, slot_gen) &&
+            action->status == MCP_APP_ACTION_PENDING) {
             action_settle_locked(action, MCP_APP_ACTION_FAILED,
                                  reason[0] ? reason : "action_invoke_failed", "");
         }
+        if (action->waiters > 0) action->waiters--;
         uv_mutex_unlock(&hub->lock);
         snprintf(err_msg, err_len, "%s", reason[0] ? reason : "action invoke rejected");
         return MCP_RPC_TOOL_EXEC_ERROR;
     }
-
-    if (can_block) {
-        uv_mutex_lock(&hub->lock);
-        int wait_rc = 0;
-        while (action->used && action->status == MCP_APP_ACTION_PENDING) {
-            uint64_t tnow = port.now_ms ? port.now_ms(port.ctx)
-                                        : (uint64_t)(uv_hrtime() / 1000000ULL);
-            if (tnow >= deadline) {
-                action_settle_locked(action, MCP_APP_ACTION_TIMED_OUT, "timeout", "");
-                break;
-            }
-            uint64_t rem_ms = deadline - tnow;
-            if (rem_ms > 60000) rem_ms = 60000;
-            wait_rc = uv_cond_timedwait(&hub->cond, &hub->lock, rem_ms * 1000000ULL);
-            if (wait_rc != 0 && action->status == MCP_APP_ACTION_PENDING) {
-                action_settle_locked(action, MCP_APP_ACTION_TIMED_OUT, "timeout", "");
-                break;
-            }
-        }
-        int result_rc = result_from_settled_locked(action, out_result, err_msg, err_len);
+    if (!can_block) {
+        if (action->waiters > 0) action->waiters--;
         uv_mutex_unlock(&hub->lock);
-        return result_rc;
+        cJSON *res = cJSON_CreateObject();
+        if (!res) {
+            snprintf(err_msg, err_len, "out of memory");
+            return MCP_RPC_INTERNAL_ERROR;
+        }
+        cJSON_AddStringToObject(res, "req_id", req_id);
+        cJSON_AddStringToObject(res, "action_id", action_id);
+        cJSON_AddStringToObject(res, "status", "pending");
+        *out_result = res;
+        return 0;
     }
 
-    cJSON *res = cJSON_CreateObject();
-    if (!res) {
-        snprintf(err_msg, err_len, "out of memory");
-        return MCP_RPC_INTERNAL_ERROR;
+    uint64_t wait_start = uv_hrtime();
+    uint64_t limit_ns = (uint64_t)MCP_BUS_APP_ACTION_TIMEOUT_MS * 1000000ULL;
+    while (action_matches_locked(action, req_id, slot_gen) &&
+           action->status == MCP_APP_ACTION_PENDING) {
+        uint64_t elapsed = uv_hrtime() - wait_start;
+        if (elapsed >= limit_ns) {
+            action_settle_locked(action, MCP_APP_ACTION_TIMED_OUT, "timeout", "");
+            break;
+        }
+        int wait_rc = uv_cond_timedwait(&hub->cond, &hub->lock, limit_ns - elapsed);
+        if (wait_rc != 0 && action_matches_locked(action, req_id, slot_gen) &&
+            action->status == MCP_APP_ACTION_PENDING) {
+            action_settle_locked(action, MCP_APP_ACTION_TIMED_OUT, "timeout", "");
+            break;
+        }
     }
-    cJSON_AddStringToObject(res, "req_id", req_id);
-    cJSON_AddStringToObject(res, "action_id", action_id);
-    cJSON_AddStringToObject(res, "status", "pending");
-    *out_result = res;
-    return 0;
+    int result_rc;
+    if (!action_matches_locked(action, req_id, slot_gen)) {
+        snprintf(err_msg, err_len, "action slot lost");
+        result_rc = MCP_RPC_TOOL_EXEC_ERROR;
+    } else {
+        result_rc = result_from_settled_locked(action, out_result, err_msg, err_len);
+    }
+    if (action->waiters > 0) action->waiters--;
+    uv_mutex_unlock(&hub->lock);
+    return result_rc;
+}
+
+static int bridge_self_active_locked(const mcp_bus_hub_t *hub, int slot, uv_thread_t self) {
+    int count = 0;
+    for (int i = 0; i < MCP_BUS_MAX_APP_ACTIONS; i++) {
+        const mcp_app_action_t *a = &hub->actions[i];
+        if (a->used && a->bridge_slot == slot && a->in_call &&
+            uv_thread_equal(&a->caller_thread, &self)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+/* Caller holds hub->lock. Marks the bridge unregistering, settles its
+ * pending actions, removes its provider tools, and waits until every active
+ * port call has returned before clearing the bridge. */
+static void bridge_unregister_slot_locked(mcp_bus_hub_t *hub, int slot) {
+    mcp_app_bridge_t *br = &hub->app_bridges[slot];
+    char provider_id[MCP_BUS_MAX_NAME_LEN];
+    snprintf(provider_id, sizeof(provider_id), "%s", br->provider_id);
+    br->unregistering = 1;
+    for (int a = 0; a < MCP_BUS_MAX_APP_ACTIONS; a++) {
+        mcp_app_action_t *action = &hub->actions[a];
+        if (action->used && action->bridge_slot == slot &&
+            action->status == MCP_APP_ACTION_PENDING) {
+            action_settle_locked(action, MCP_APP_ACTION_DISCONNECTED, "disconnected", "");
+        }
+    }
+    (void)unregister_provider_locked(hub, provider_id);
+    uv_cond_broadcast(&hub->cond);
+    for (;;) {
+        int self_active = bridge_self_active_locked(hub, slot, uv_thread_self());
+        if (br->active_calls <= self_active) break;
+        uv_cond_wait(&hub->cond, &hub->lock);
+    }
+    if (br->active_calls == 0) {
+        memset(br, 0, sizeof(*br));
+    } else {
+        br->deferred_cleanup = 1;
+    }
 }
 
 int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
@@ -805,24 +901,18 @@ int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
 
     uv_mutex_lock(&hub->lock);
     int old_slot = -1;
-    uint64_t old_seq = 0;
     for (int i = 0; i < MCP_BUS_MAX_APP_PROVIDERS; i++) {
         if (hub->app_bridges[i].used && strcmp(hub->app_bridges[i].app_id, app_id) == 0) {
             old_slot = i;
-            old_seq = hub->app_bridges[i].seq;
             break;
         }
     }
     if (old_slot >= 0) {
-        for (int a = 0; a < MCP_BUS_MAX_APP_ACTIONS; a++) {
-            if (hub->actions[a].used && hub->actions[a].bridge_slot == old_slot &&
-                hub->actions[a].status == MCP_APP_ACTION_PENDING) {
-                action_settle_locked(&hub->actions[a], MCP_APP_ACTION_DISCONNECTED,
-                                     "disconnected", "");
-            }
+        bridge_unregister_slot_locked(hub, old_slot);
+        if (hub->app_bridges[old_slot].used) {
+            uv_mutex_unlock(&hub->lock);
+            return -1;
         }
-        (void)unregister_provider_locked(hub, hub->app_bridges[old_slot].provider_id);
-        memset(&hub->app_bridges[old_slot], 0, sizeof(hub->app_bridges[old_slot]));
     }
     for (size_t p = 0; p < hub->provider_count; p++) {
         if (strcmp(hub->providers[p].provider_id, provider_id) == 0) {
@@ -862,7 +952,6 @@ int mcp_bus_register_app_tools(mcp_bus_hub_t *hub, const char *app_id,
     snprintf(br->provider_id, sizeof(br->provider_id), "%s", provider_id);
     br->port = *port;
     br->tool_count = count;
-    if (slot == old_slot) br->seq = old_seq;
     mcp_provider_desc_t desc;
     memset(&desc, 0, sizeof(desc));
     snprintf(desc.provider_id, sizeof(desc.provider_id), "%s", provider_id);
@@ -913,17 +1002,7 @@ int mcp_bus_unregister_app_tools(mcp_bus_hub_t *hub, const char *app_id) {
         uv_mutex_unlock(&hub->lock);
         return 0;
     }
-    char provider_id[MCP_BUS_MAX_NAME_LEN];
-    snprintf(provider_id, sizeof(provider_id), "%s", hub->app_bridges[slot].provider_id);
-    for (int a = 0; a < MCP_BUS_MAX_APP_ACTIONS; a++) {
-        if (hub->actions[a].used && hub->actions[a].bridge_slot == slot &&
-            hub->actions[a].status == MCP_APP_ACTION_PENDING) {
-            action_settle_locked(&hub->actions[a], MCP_APP_ACTION_DISCONNECTED, "disconnected",
-                                 "");
-        }
-    }
-    (void)unregister_provider_locked(hub, provider_id);
-    memset(&hub->app_bridges[slot], 0, sizeof(hub->app_bridges[slot]));
+    bridge_unregister_slot_locked(hub, slot);
     uv_mutex_unlock(&hub->lock);
     return 0;
 }
@@ -979,8 +1058,11 @@ int mcp_bus_wait_app_action_result(mcp_bus_hub_t *hub, const char *req_id, uint6
         uv_mutex_unlock(&hub->lock);
         return -1;
     }
+    uint64_t slot_gen = action->slot_gen;
+    action->waiters++;
     int timed_out = 0;
-    while (action->status == MCP_APP_ACTION_PENDING) {
+    while (action_matches_locked(action, req_id, slot_gen) &&
+           action->status == MCP_APP_ACTION_PENDING) {
         uint64_t elapsed = uv_hrtime() - start;
         if (elapsed >= limit_ns) {
             action_settle_locked(action, MCP_APP_ACTION_TIMED_OUT, "timeout", "");
@@ -989,15 +1071,18 @@ int mcp_bus_wait_app_action_result(mcp_bus_hub_t *hub, const char *req_id, uint6
         }
         uint64_t remain_ns = limit_ns - elapsed;
         int rc = uv_cond_timedwait(&hub->cond, &hub->lock, remain_ns);
-        if (rc != 0 && action->status == MCP_APP_ACTION_PENDING) {
+        if (rc != 0 && action_matches_locked(action, req_id, slot_gen) &&
+            action->status == MCP_APP_ACTION_PENDING) {
             action_settle_locked(action, MCP_APP_ACTION_TIMED_OUT, "timeout", "");
             timed_out = 1;
             break;
         }
     }
-    action_copy_locked(action, out);
+    int found = action_matches_locked(action, req_id, slot_gen);
+    if (found) action_copy_locked(action, out);
+    if (action->waiters > 0) action->waiters--;
     uv_mutex_unlock(&hub->lock);
-    return timed_out ? -2 : 0;
+    return found ? (timed_out ? -2 : 0) : -1;
 }
 
 const char *mcp_app_action_status_to_str(mcp_app_action_status_t status) {

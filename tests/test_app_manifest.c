@@ -624,6 +624,24 @@ static void test_contributes_mcp_tools_and_schedules(void **state) {
     assert_string_equal(spec.schedules[0].task_id, "task-daily");
     assert_string_equal(spec.schedules[0].cron, "30 12 * * 1");
 
+    const char *object_caps =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1,\"pidsMax\":8},"
+        "\"capabilities\":{\"mcp.tools\":{\"reason\":\"provides tools\"},"
+        "\"schedule.cron\":{\"reason\":\"provides schedules\"}},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"app.demo.tool\",\"action_id\":\"act\","
+        "\"securityLevel\":\"L0\"}]},"
+        "\"schedules\":[{\"task_id\":\"task-obj\",\"cron\":\"*/5 * * * *\"}]}}";
+    app_spec_t obj_spec;
+    assert_int_equal(edge_app_manifest_parse(object_caps, &obj_spec, reason, sizeof(reason)), 0);
+    assert_int_equal(obj_spec.capabilities.mcp_tools, 1);
+    assert_int_equal(obj_spec.capabilities.schedule_cron, 1);
+    assert_int_equal(obj_spec.mcp_tools_count, 1);
+    assert_int_equal(obj_spec.schedules_count, 1);
+    assert_string_equal(obj_spec.schedules[0].task_id, "task-obj");
+
     const char *duplicate_tool =
         "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
         "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
