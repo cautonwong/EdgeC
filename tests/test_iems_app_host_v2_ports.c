@@ -281,7 +281,7 @@ static void test_iems_v2_ports_wired(void **state) {
             assert_int_equal(records[i].handle, (uint32_t)(1001 + seen));
             assert_int_equal(records[i].cursor, (uint64_t)(3 + seen));
             assert_int_equal(records[i].ts_ms, 6000ull);
-            assert_float_equal(records[i].sample.number, 20.0 + seen, 0.0);
+            assert_float_equal(records[i].sample.number, 20.0f + (float)seen, 0.0f);
             assert_int_equal(ports.stream_ack(ports.ctx, records[i].cursor, reason,
                                               sizeof(reason)),
                              0);

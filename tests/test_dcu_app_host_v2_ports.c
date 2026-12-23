@@ -348,7 +348,7 @@ static void test_dcu_v2_ports_wired(void **state) {
         assert_true(count == (size_t)(batch < 2 ? 2 : 1));
         for (size_t i = 0; i < count; i++) {
             assert_int_equal(records[i].handle, kSharedTags[seen]);
-            assert_float_equal(records[i].sample.number, 100.0 + seen, 0.0);
+            assert_float_equal(records[i].sample.number, 100.0f + (float)seen, 0.0f);
             assert_int_equal(records[i].ts_ms, 2000000000000ull);
             assert_true(records[i].cursor > last_cursor);
             last_cursor = records[i].cursor;
