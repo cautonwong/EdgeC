@@ -29,6 +29,7 @@ static const char *_json_string(cJSON *root, const char *key);
 static char *handle_apps_start(service_t *svc, const char *body);
 static char *handle_apps_stop(service_t *svc, const char *body);
 static char *handle_apps_uninstall(service_t *svc, const char *body);
+static char *handle_apps_rollback(service_t *svc, const char *body);
 static char *handle_apps_grant(service_t *svc, const char *body);
 static char *handle_apps_revoke_grant(service_t *svc, const char *body);
 static char *handle_apps_secret_set(service_t *svc, const char *body);
@@ -339,6 +340,10 @@ static char *handle_app_path(service_t *svc, const char *method, const char *pat
         result = handle_apps_stop(svc, merged);
     } else if (strcmp(action, "uninstall") == 0 && strcmp(method, "POST") == 0) {
         result = handle_apps_uninstall(svc, merged);
+    } else if (strcmp(action, "upgrade") == 0 && strcmp(method, "POST") == 0) {
+        result = rest_apps_upgrade_package(svc, merged);
+    } else if (strcmp(action, "rollback") == 0 && strcmp(method, "POST") == 0) {
+        result = handle_apps_rollback(svc, merged);
     } else if (strcmp(action, "grants") == 0 && strcmp(method, "PUT") == 0) {
         result = handle_apps_grant(svc, merged);
     } else if (strcmp(action, "grants") == 0 && strcmp(method, "DELETE") == 0) {

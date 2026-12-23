@@ -14,6 +14,7 @@
 
 #include "app_grant_cache_sqlite.h"
 #include "config_load.h"
+#include "edge_app_data.h"
 #include "edge_launcher_client.h"
 #include "edge_launcher_env.h"
 #include "edge_log.h"
@@ -42,6 +43,12 @@ void iems_app_runtime_unregister_contributes(iems_app_runtime_t *rt, const char 
 static const char *config_or(const char *name, const char *fallback) {
     const char *value = iems_config_get(name);
     return (value && value[0]) ? value : fallback;
+}
+
+static int iems_prepare_data_dir(void *ctx, const char *root, const char *app_id, uint32_t uid,
+                                 uint32_t gid) {
+    (void)ctx;
+    return edge_app_data_prepare(root, app_id, uid, gid);
 }
 
 iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
@@ -103,6 +110,8 @@ iems_app_runtime_t *iems_app_runtime_create(uv_loop_t *loop,
                                             : config_or("EDGEC_APP_HOST_PATH",
                                                         "/usr/libexec/edgeos/app-host"),
         .apps_root = config_or("EDGEC_APPS_ROOT", config_or("EDGE_APPS_DIR", "/var/edgeos/apps")),
+        .data_dir_root = config_or("EDGEC_APP_DATA_ROOT", "/var/edgeos/data/apps"),
+        .prepare_data_dir = iems_prepare_data_dir,
         .launcher_socket = iems_config_get("EDGEC_LAUNCHER_SOCKET"),
         .launcher_ops = &edge_launcher_client_ops,
         .use_launcher = !(launcher && strcmp(launcher, "0") == 0),
@@ -174,6 +183,10 @@ int iems_app_runtime_pid(iems_app_runtime_t *rt, const char *app_id) {
 
 const char *iems_app_runtime_app_host_path(const iems_app_runtime_t *rt) {
     return rt ? app_host_runtime_app_host_path(rt->inner) : NULL;
+}
+
+const char *iems_app_runtime_health(const iems_app_runtime_t *rt, const char *app_id) {
+    return rt ? app_host_runtime_app_health(rt->inner, app_id) : NULL;
 }
 
 int iems_app_runtime_restart_later(iems_app_runtime_t *rt, const char *app_id,

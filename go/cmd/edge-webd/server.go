@@ -246,7 +246,8 @@ func (w *webd) authorized(s *session, r *http.Request) bool {
 	if strings.HasPrefix(path, "/api/v1/apps/") {
 		parts := strings.Split(strings.TrimPrefix(path, "/api/v1/apps/"), "/")
 		if len(parts) == 2 && validPathID(parts[0]) && (parts[1] == "start" ||
-			parts[1] == "stop" || parts[1] == "uninstall") {
+			parts[1] == "stop" || parts[1] == "uninstall" || parts[1] == "upgrade" ||
+			parts[1] == "rollback") {
 			return true
 		}
 	}
@@ -548,7 +549,8 @@ func canonicalAppPath(method, path string) bool {
 	switch method {
 	case http.MethodPost:
 		return len(segments) == 2 && validPathID(segments[0]) &&
-			(segments[1] == "start" || segments[1] == "stop" || segments[1] == "uninstall")
+			(segments[1] == "start" || segments[1] == "stop" || segments[1] == "uninstall" ||
+				segments[1] == "upgrade" || segments[1] == "rollback")
 	case http.MethodPut:
 		if len(segments) == 2 && segments[1] == "grants" {
 			return validPathID(segments[0])

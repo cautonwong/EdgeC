@@ -1,0 +1,40 @@
+{
+  "abi": 2,
+  "id": "ref-driver",
+  "version": "1.0.0",
+  "language": "c",
+  "execution_profile": "native",
+  "entry": "bin/ref-driver",
+  "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "limits": {
+    "heapKb": 64,
+    "storage_kb": 64,
+    "cpuMsPerSec": 500,
+    "callsPerSec": 100,
+    "publishPerSec": 100,
+    "pidsMax": 16
+  },
+  "capabilities": {
+    "tags": {"read": ["U_A"], "write": [], "reason": "reads voltage"},
+    "points": {"publish": ["app.ref-driver.value"], "reason": "publishes telemetry"},
+    "device_io": {"reason": "reference southbound channel"},
+    "command.handle": {"reason": "handles approved writes"},
+    "log": true
+  },
+  "contributes": {
+    "telemetry": {
+      "points": [
+        {
+          "name": "value",
+          "type": "number",
+          "unit": "V",
+          "contractVersion": 1,
+          "retention": "latest",
+          "staleAfterMs": 5000,
+          "stability": "stable",
+          "source": "measured"
+        }
+      ]
+    }
+  }
+}

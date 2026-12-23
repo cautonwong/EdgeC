@@ -1,6 +1,8 @@
 #ifndef EDGE_APP_DATA_H
 #define EDGE_APP_DATA_H
 
+#include <stdint.h>
+
 /**
  * Remove `<data_root>/<app_id>` without following symlinks anywhere in the
  * path or tree. The data root must be an absolute normalized path with no
@@ -12,5 +14,20 @@
  * never touched.
  */
 int edge_app_data_purge(const char *data_root, const char *app_id);
+
+/**
+ * Ensure `<data_root>/<app_id>` exists as a real directory (no symlink) owned
+ * by uid/gid with mode 0700, creating the data root when absent. Returns 0 on
+ * success, -1 for invalid arguments or any filesystem/chown failure.
+ */
+int edge_app_data_prepare(const char *data_root, const char *app_id, uint32_t uid,
+                          uint32_t gid);
+
+/**
+ * Sum regular-file sizes under `<data_root>/<app_id>` without following
+ * symlinks. Missing root or app directory reports 0 bytes and success.
+ * Returns 0 on success, -1 for invalid arguments or traversal failures.
+ */
+int edge_app_data_usage(const char *data_root, const char *app_id, uint64_t *out_bytes);
 
 #endif /* EDGE_APP_DATA_H */

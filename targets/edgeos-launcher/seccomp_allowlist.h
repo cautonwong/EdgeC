@@ -32,6 +32,12 @@
 #ifndef __NR_readlinkat
 #define __NR_readlinkat 0x7ffffff6u
 #endif
+#ifndef __NR_renameat2
+#define __NR_renameat2 0x7ffffff5u
+#endif
+#ifndef __NR_fchmodat
+#define __NR_fchmodat 0x7ffffff4u
+#endif
 
 /*
  * Allowlist for app-host/sidecar after the launcher's fexecve. socket/mount/
@@ -76,6 +82,10 @@
         ALLOW_SYS(__NR_open), ALLOW_SYS(__NR_access), ALLOW_SYS(__NR_faccessat2),        \
         ALLOW_SYS(__NR_openat2), ALLOW_SYS(__NR_readlink), ALLOW_SYS(__NR_readlinkat),  \
         ALLOW_SYS(__NR_getsockname), ALLOW_SYS(__NR_getpeername), ALLOW_SYS(__NR_getsockopt), \
-        ALLOW_SYS(__NR_shutdown)
+        ALLOW_SYS(__NR_shutdown), ALLOW_SYS(__NR_fsync), ALLOW_SYS(__NR_fdatasync),          \
+        ALLOW_SYS(__NR_sync_file_range), ALLOW_SYS(__NR_ftruncate), ALLOW_SYS(__NR_fchmod),  \
+        ALLOW_SYS(__NR_fchmodat), ALLOW_SYS(__NR_unlink), ALLOW_SYS(__NR_unlinkat),          \
+        ALLOW_SYS(__NR_rename), ALLOW_SYS(__NR_renameat), ALLOW_SYS(__NR_renameat2),         \
+        ALLOW_SYS(__NR_mkdir), ALLOW_SYS(__NR_mkdirat), ALLOW_SYS(__NR_rmdir)
 
 #endif

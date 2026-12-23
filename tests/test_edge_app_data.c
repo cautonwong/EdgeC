@@ -157,11 +157,47 @@ static void test_deep_nesting_capped(void **state) {
     assert_false(exists(ok_app));
 }
 
+static void test_prepare_and_usage(void **state) {
+    (void)state;
+    assert_int_equal(edge_app_data_prepare(NULL, "app", 12345, 12345), -1);
+    assert_int_equal(edge_app_data_prepare(g_tmp, "", 12345, 12345), -1);
+    assert_int_equal(edge_app_data_prepare(g_tmp, "app", 12345, 12345), 0);
+    char app[512];
+    assert_int_equal(path_join(app, sizeof(app), g_tmp, "app"), 0);
+    struct stat st;
+    assert_int_equal(stat(app, &st), 0);
+    assert_true(S_ISDIR(st.st_mode));
+    assert_int_equal(st.st_mode & 0777, 0700);
+    assert_int_equal(st.st_uid, 12345);
+    assert_int_equal(st.st_gid, 12345);
+    uint64_t usage = 99;
+    assert_int_equal(edge_app_data_usage(g_tmp, "app", &usage), 0);
+    assert_int_equal(usage, 0);
+    char file[600];
+    assert_int_equal(path_join(file, sizeof(file), app, "a.db"), 0);
+    assert_int_equal(write_byte(file), 0);
+    char sub[600];
+    assert_int_equal(path_join(sub, sizeof(sub), app, "sub"), 0);
+    assert_int_equal(mkdir(sub, 0700), 0);
+    char leaf[600];
+    assert_int_equal(path_join(leaf, sizeof(leaf), sub, "b.db"), 0);
+    assert_int_equal(write_byte(leaf), 0);
+    assert_int_equal(edge_app_data_usage(g_tmp, "app", &usage), 0);
+    assert_int_equal(usage, 2);
+    assert_int_equal(edge_app_data_usage(g_tmp, "missing", &usage), 0);
+    assert_int_equal(usage, 0);
+    assert_int_equal(edge_app_data_usage(g_tmp, "app", NULL), -1);
+    assert_int_equal(edge_app_data_purge(g_tmp, "app"), 0);
+    assert_int_equal(edge_app_data_usage(g_tmp, "app", &usage), 0);
+    assert_int_equal(usage, 0);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_negative_roots_rejected),
         cmocka_unit_test(test_symlinks_fail_closed_or_unlinked),
         cmocka_unit_test(test_deep_nesting_capped),
+        cmocka_unit_test(test_prepare_and_usage),
     };
     return cmocka_run_group_tests(tests, setup, teardown);
 }

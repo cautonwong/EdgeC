@@ -226,6 +226,11 @@ static void test_rest_apps_api_endpoints(void **state) {
     resp = rest_dispatch(svc, "GET", "/api/v1/apps/list", "");
     assert_non_null(resp);
     assert_non_null(strstr(resp, "voltage-guard"));
+    assert_non_null(strstr(resp, "\"abi\":"));
+    assert_non_null(strstr(resp, "\"capabilities\":"));
+    assert_non_null(strstr(resp, "\"health\":"));
+    assert_non_null(strstr(resp, "\"data_dir_usage_bytes\":"));
+    assert_non_null(strstr(resp, "\"restart_count\":"));
     free(resp);
 
     // 3. Test POST /api/v1/apps/stop
@@ -828,7 +833,10 @@ typedef struct {
     uint8_t data[16];
     size_t len;
     char key[32];
+    char app_id[64];
     int calls;
+    int upgrade_calls;
+    int rollback_calls;
 } package_capture_t;
 
 static int _capture_install_package(void *ctx, const uint8_t *data, size_t len, const char *key,
@@ -839,6 +847,24 @@ static int _capture_install_package(void *ctx, const uint8_t *data, size_t len, 
     capture->len = len;
     if (len <= sizeof(capture->data)) memcpy(capture->data, data, len);
     snprintf(capture->key, sizeof(capture->key), "%s", key ? key : "");
+    return 0;
+}
+
+static int _capture_upgrade_package(void *ctx, const char *app_id, const uint8_t *data,
+                                    size_t len, const char *key) {
+    package_capture_t *capture = (package_capture_t *)ctx;
+    capture->upgrade_calls++;
+    capture->len = len;
+    if (len <= sizeof(capture->data)) memcpy(capture->data, data, len);
+    snprintf(capture->key, sizeof(capture->key), "%s", key ? key : "");
+    snprintf(capture->app_id, sizeof(capture->app_id), "%s", app_id ? app_id : "");
+    return 0;
+}
+
+static int _capture_rollback_app(void *ctx, const char *app_id) {
+    package_capture_t *capture = (package_capture_t *)ctx;
+    capture->rollback_calls++;
+    snprintf(capture->app_id, sizeof(capture->app_id), "%s", app_id ? app_id : "");
     return 0;
 }
 
@@ -854,6 +880,8 @@ static void test_rest_apps_package(void **state) {
     memset(&control, 0, sizeof(control));
     control.ctx = &capture;
     control.install_package = _capture_install_package;
+    control.upgrade_package = _capture_upgrade_package;
+    control.rollback_app = _capture_rollback_app;
     service_set_control_port(svc, &control);
 
     char *resp = rest_dispatch(svc, "POST", "/api/v1/apps/package",
@@ -865,6 +893,25 @@ static void test_rest_apps_package(void **state) {
     assert_int_equal(capture.len, 4);
     assert_memory_equal(capture.data, "EDGE", 4);
     assert_string_equal(capture.key, "req-7");
+
+    /* Canonical per-app upgrade/rollback routes used by the App Store UI. */
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/swap-app/upgrade",
+                         "{\"package_hex\":\"45444745\",\"idempotency_key\":\"req-8\"}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    assert_int_equal(capture.upgrade_calls, 1);
+    assert_int_equal(capture.len, 4);
+    assert_memory_equal(capture.data, "EDGE", 4);
+    assert_string_equal(capture.key, "req-8");
+    assert_string_equal(capture.app_id, "swap-app");
+
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/swap-app/rollback", "{}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    assert_int_equal(capture.rollback_calls, 1);
+    assert_string_equal(capture.app_id, "swap-app");
 
     resp = rest_dispatch(svc, "POST", "/api/v1/apps/package", "{\"package_hex\":\"zz\"}");
     assert_non_null(resp);

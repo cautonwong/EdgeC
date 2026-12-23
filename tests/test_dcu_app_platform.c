@@ -534,6 +534,11 @@ static void test_platform_install_settings_lifecycle(void **state) {
     assert_int_equal(cJSON_GetObjectItemCaseSensitive(app, "state")->valueint,
                      APP_STATE_RUNNING);
     assert_true(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(app, "desired_state")));
+    assert_true(cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(app, "abi")));
+    assert_true(cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(app, "capabilities")));
+    assert_true(cJSON_IsString(cJSON_GetObjectItemCaseSensitive(app, "health")));
+    assert_true(cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(app, "data_dir_usage_bytes")));
+    assert_true(cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(app, "restart_count")));
     cJSON_Delete(arr);
     free(apps);
 

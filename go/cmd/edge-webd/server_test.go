@@ -55,12 +55,13 @@ func testAuthStore(t *testing.T) *authStore {
 }
 
 type fakeProduct struct {
-	mu        sync.Mutex
-	lastPath  string
-	lastQuery string
-	lastBody  string
-	lastReqID string
-	lastActor string
+	mu              sync.Mutex
+	lastPath        string
+	lastQuery       string
+	lastBody        string
+	lastReqID       string
+	lastActor       string
+	lastIdempotency string
 }
 
 func newFakeUDS(t *testing.T, product *fakeProduct) string {
@@ -125,6 +126,31 @@ func newFakeUDS(t *testing.T, product *fakeProduct) string {
 		product.lastQuery = r.URL.RawQuery
 		product.mu.Unlock()
 		_, _ = io.WriteString(w, `{"data":{"items":[]},"request_id":"p8"}`)
+	})
+	mux.HandleFunc("/api/v1/apps", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastBody = string(raw)
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.lastIdempotency = r.Header.Get("Idempotency-Key")
+		product.mu.Unlock()
+		_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p9"}`)
+	})
+	mux.HandleFunc("/api/v1/apps/", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		product.mu.Lock()
+		product.lastPath = r.URL.Path
+		product.lastBody = string(raw)
+		product.lastReqID = r.Header.Get("X-Request-Id")
+		product.lastIdempotency = r.Header.Get("Idempotency-Key")
+		product.mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/upgrade") || strings.HasSuffix(r.URL.Path, "/rollback") {
+			_, _ = io.WriteString(w, `{"data":{"status":"ok"},"request_id":"p10"}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"code":"NOT_FOUND","message":"not found","details":null,"request_id":"p404"}`)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		product.mu.Lock()
@@ -766,6 +792,64 @@ func TestRequestBodyLimitReturns413(t *testing.T) {
 	resp, env := doJSON(t, req)
 	if resp.StatusCode != http.StatusRequestEntityTooLarge || env.Code != "PAYLOAD_TOO_LARGE" {
 		t.Fatalf("oversized body = %d/%s", resp.StatusCode, env.Code)
+	}
+}
+
+func TestAppUpgradeRollbackAndIdempotencyForwarding(t *testing.T) {
+	product := &fakeProduct{}
+	_, server := newTestWebd(t, product)
+	operator := login(t, server.URL, "operator", "Operator-Pass-2026")
+
+	post := func(path, body, idem string, session loggedIn) (*http.Response, testEnvelope) {
+		req, _ := http.NewRequest(http.MethodPost, server.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", session.csrf)
+		req.Header.Set("Origin", server.URL)
+		req.AddCookie(session.cookie)
+		if idem != "" {
+			req.Header.Set("Idempotency-Key", idem)
+		}
+		return doJSON(t, req)
+	}
+
+	resp, env := post("/api/v1/apps/ref-connector/upgrade",
+		`{"package_hex":"0061736d01000000","idempotency_key":"body-idem"}`, "idem-upgrade-1", operator)
+	if resp.StatusCode != http.StatusOK || env.Code != "" {
+		t.Fatalf("upgrade proxy = %d/%s", resp.StatusCode, env.Code)
+	}
+	product.mu.Lock()
+	path, body, idem := product.lastPath, product.lastBody, product.lastIdempotency
+	product.mu.Unlock()
+	if path != "/api/v1/apps/ref-connector/upgrade" || body != `{"package_hex":"0061736d01000000","idempotency_key":"body-idem"}` || idem != "idem-upgrade-1" {
+		t.Fatalf("upgrade forwarded path=%q body=%q idem=%q", path, body, idem)
+	}
+
+	resp, env = post("/api/v1/apps/ref-connector/rollback", `{}`, "idem-rollback-1", operator)
+	if resp.StatusCode != http.StatusOK || env.Code != "" {
+		t.Fatalf("rollback proxy = %d/%s", resp.StatusCode, env.Code)
+	}
+	product.mu.Lock()
+	path, idem = product.lastPath, product.lastIdempotency
+	product.mu.Unlock()
+	if path != "/api/v1/apps/ref-connector/rollback" || idem != "idem-rollback-1" {
+		t.Fatalf("rollback forwarded path=%q idem=%q", path, idem)
+	}
+
+	resp, env = post("/api/v1/apps", `{"package_hex":"00"}`, "idem-install-1", operator)
+	if resp.StatusCode != http.StatusOK || env.Code != "" {
+		t.Fatalf("install proxy = %d/%s", resp.StatusCode, env.Code)
+	}
+	product.mu.Lock()
+	path, idem = product.lastPath, product.lastIdempotency
+	product.mu.Unlock()
+	if path != "/api/v1/apps" || idem != "idem-install-1" {
+		t.Fatalf("install forwarded path=%q idem=%q", path, idem)
+	}
+
+	viewer := login(t, server.URL, "viewer", "Viewer-Pass-2026")
+	resp, env = post("/api/v1/apps/ref-connector/upgrade", `{}`, "viewer-idem", viewer)
+	if resp.StatusCode != http.StatusForbidden || env.Code != "PERMISSION_DENIED" {
+		t.Fatalf("viewer upgrade = %d/%s", resp.StatusCode, env.Code)
 	}
 }
 

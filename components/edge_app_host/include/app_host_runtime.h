@@ -33,6 +33,11 @@ typedef struct {
     app_grant_cache_t *grants;
     const char *app_host_path; /**< app-host binary; product decides the default */
     const char *apps_root;     /**< per-app package root, also the launcher target root */
+    const char *data_dir_root; /**< optional private data_dir root for launcher apps */
+    /** Ensure <data_dir_root>/<app_id> exists for uid/gid before launcher spawn. */
+    int (*prepare_data_dir)(void *ctx, const char *data_root, const char *app_id, uint32_t uid,
+                            uint32_t gid);
+    void *prepare_data_dir_ctx;
     const char *launcher_socket; /**< NULL lets the launcher client use its default */
     /** Launcher client implementation; required when use_launcher is set. */
     const edge_launcher_client_ops_t *launcher_ops;
@@ -87,6 +92,9 @@ void app_host_runtime_stop_counters(const app_host_runtime_t *rt, uint64_t *sent
 
 /** app-host pid for a running app, or -1. */
 int app_host_runtime_pid(app_host_runtime_t *rt, const char *app_id);
+
+/** Health status ("online", "degraded", "offline") for a running app, or NULL. */
+const char *app_host_runtime_app_health(const app_host_runtime_t *rt, const char *app_id);
 
 /** Platform app-host binary; the installer links it into each app directory. */
 const char *app_host_runtime_app_host_path(const app_host_runtime_t *rt);

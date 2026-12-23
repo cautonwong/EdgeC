@@ -93,7 +93,12 @@ char *iems_ctrl_apps_json(void *ctx) {
     const edge_app_repo_t *repo = edge_app_mgr_get_repo(control->mgr);
     app_manifest_t apps[64];
     int count = (repo && repo->list_apps) ? repo->list_apps(repo->ctx, apps, 64) : 0;
-    char *json = iems_apps_json(apps, count);
+    const char *apps_root = iems_config_get("EDGEC_APPS_ROOT");
+    if (!apps_root || !apps_root[0]) apps_root = iems_config_get("EDGE_APPS_DIR");
+    if (!apps_root || !apps_root[0]) apps_root = "/var/edgeos/apps";
+    const char *data_root = iems_config_get("EDGEC_APP_DATA_ROOT");
+    if (!data_root || !data_root[0]) data_root = "/var/edgeos/data/apps";
+    char *json = iems_apps_json(apps, count, apps_root, data_root, control->app_runtime);
     return json ? json : strdup("[]");
 }
 typedef struct {

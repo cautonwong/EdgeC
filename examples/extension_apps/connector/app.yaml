@@ -1,0 +1,25 @@
+{
+  "abi": 2,
+  "id": "ref-connector",
+  "version": "1.0.0",
+  "language": "c",
+  "execution_profile": "native",
+  "entry": "bin/ref-connector",
+  "entry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "limits": {
+    "heapKb": 64,
+    "storage_kb": 256,
+    "cpuMsPerSec": 500,
+    "callsPerSec": 100,
+    "publishPerSec": 10,
+    "pidsMax": 16
+  },
+  "capabilities": {
+    "tags": {"read": ["U_A"], "write": [], "reason": "reads telemetry stream"},
+    "stream.read": true,
+    "secrets.read": true,
+    "egress": {"reason": "allowlisted northbound endpoint", "hosts": ["localhost"]},
+    "command.submit": true,
+    "log": true
+  }
+}

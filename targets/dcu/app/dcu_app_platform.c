@@ -71,12 +71,19 @@ struct dcu_app_platform_s {
     size_t consumer_count;
     char product_profile[APP_SPEC_PROFILE_SIZE];
     char apps_dir[512];
+    char data_root[512];
     char registry_dir[512];
 };
 
 static const char *config_or(const char *name, const char *fallback) {
     const char *value = dcu_config_get(name);
     return (value && value[0]) ? value : fallback;
+}
+
+static int dcu_prepare_data_dir(void *ctx, const char *root, const char *app_id, uint32_t uid,
+                                uint32_t gid) {
+    (void)ctx;
+    return edge_app_data_prepare(root, app_id, uid, gid);
 }
 
 static void scopes_to_json(const char scopes[][APP_SPEC_SCOPE_SIZE], size_t count, char *out,
@@ -429,6 +436,45 @@ static int uninstall_app(dcu_app_platform_t *platform, const char *app_id,
 
 /* ---- REST control port callbacks ---------------------------------------- */
 
+static void port_manifest_metadata(const char *apps_root, const char *app_id, int *abi,
+                                   cJSON **capabilities, double *storage_kb) {
+    *abi = 1;
+    *capabilities = NULL;
+    *storage_kb = 0.0;
+    if (!apps_root || !apps_root[0] || !app_id || !app_id[0]) return;
+    char path[512];
+    int n = snprintf(path, sizeof(path), "%s/%s/manifest.json", apps_root, app_id);
+    if (n <= 0 || (size_t)n >= sizeof(path)) return;
+    FILE *file = fopen(path, "rb");
+    if (!file) return;
+    char *buffer = malloc(65536);
+    if (!buffer) {
+        fclose(file);
+        return;
+    }
+    size_t got = fread(buffer, 1, 65535, file);
+    fclose(file);
+    if (got == 0) {
+        free(buffer);
+        return;
+    }
+    buffer[got] = '\0';
+    cJSON *root = cJSON_Parse(buffer);
+    free(buffer);
+    if (!root) return;
+    cJSON *abi_item = cJSON_GetObjectItemCaseSensitive(root, "abi");
+    if (cJSON_IsNumber(abi_item)) *abi = abi_item->valueint;
+    cJSON *caps = cJSON_GetObjectItemCaseSensitive(root, "capabilities");
+    if (cJSON_IsObject(caps)) *capabilities = cJSON_Duplicate(caps, 1);
+    cJSON *limits = cJSON_GetObjectItemCaseSensitive(root, "limits");
+    cJSON *storage = limits ? cJSON_GetObjectItemCaseSensitive(limits, "storage_kb") : NULL;
+    if (!cJSON_IsNumber(storage) && limits) {
+        storage = cJSON_GetObjectItemCaseSensitive(limits, "storageKb");
+    }
+    if (cJSON_IsNumber(storage) && storage->valuedouble > 0.0) *storage_kb = storage->valuedouble;
+    cJSON_Delete(root);
+}
+
 static char *port_apps_json(void *ctx) {
     dcu_app_platform_t *platform = (dcu_app_platform_t *)ctx;
     const edge_app_repo_t *repo = edge_app_mgr_get_repo(platform->mgr);
@@ -439,11 +485,36 @@ static char *port_apps_json(void *ctx) {
     for (int i = 0; i < count; i++) {
         cJSON *item = cJSON_CreateObject();
         if (!item) continue;
+        int abi = 1;
+        cJSON *capabilities = NULL;
+        double storage_kb = 0.0;
+        port_manifest_metadata(platform->apps_dir, apps[i].id, &abi, &capabilities, &storage_kb);
         cJSON_AddStringToObject(item, "id", apps[i].id);
+        cJSON_AddStringToObject(item, "name", apps[i].name);
         cJSON_AddStringToObject(item, "version", apps[i].version);
+        cJSON_AddStringToObject(item, "author", apps[i].author);
+        cJSON_AddStringToObject(item, "wasm_path", apps[i].wasm_path);
         cJSON_AddStringToObject(item, "execution_profile", apps[i].execution_profile);
+        cJSON_AddNumberToObject(item, "abi", abi);
+        cJSON_AddItemToObject(item, "capabilities",
+                              capabilities ? capabilities : cJSON_CreateObject());
+        const char *health =
+            platform->runtime ? app_host_runtime_app_health(platform->runtime, apps[i].id) : NULL;
+        if (!health) health = apps[i].state == APP_STATE_RUNNING ? "unknown" : "offline";
+        cJSON_AddStringToObject(item, "health", health);
+        uint64_t usage = 0;
+        if (edge_app_data_usage(platform->data_root, apps[i].id, &usage) != 0) usage = 0;
+        cJSON_AddNumberToObject(item, "data_dir_usage_bytes", (double)usage);
+        if (storage_kb > 0.0) cJSON_AddNumberToObject(item, "data_dir_quota_kb", storage_kb);
+        cJSON_AddNumberToObject(item, "trigger_tag", apps[i].trigger_tag);
+        cJSON_AddStringToObject(item, "entry_func", apps[i].entry_func);
+        cJSON_AddStringToObject(
+            item, "fault_policy",
+            apps[i].fault_policy == FAULT_POLICY_ISOLATE_AND_ALARM ? "isolate_and_alarm"
+                                                                  : "auto_restart");
         cJSON_AddNumberToObject(item, "state", apps[i].state);
         cJSON_AddNumberToObject(item, "restart_count", apps[i].restart_count);
+        cJSON_AddStringToObject(item, "prev_version", apps[i].prev_version);
         cJSON_AddBoolToObject(item, "desired_state", apps[i].desired_state);
         cJSON_AddItemToArray(arr, item);
     }
@@ -827,6 +898,8 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
              "dcu@1");
     snprintf(platform->apps_dir, sizeof(platform->apps_dir), "%s",
              config_or("EDGEC_APPS_ROOT", config_or("EDGE_APPS_DIR", "/var/edgeos/apps")));
+    snprintf(platform->data_root, sizeof(platform->data_root), "%s",
+             config_or("EDGEC_APP_DATA_ROOT", "/var/edgeos/data/apps"));
     snprintf(platform->registry_dir, sizeof(platform->registry_dir), "%s",
              config_or("EDGEC_REGISTRY_DIR", "/run/edgeos/registry"));
 
@@ -893,6 +966,8 @@ dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path
         .mcp_hub = platform->mcp_hub,
         .app_host_path = config_or("EDGEC_APP_HOST_PATH", "/usr/libexec/edgeos/app-host"),
         .apps_root = platform->apps_dir,
+        .data_dir_root = platform->data_root,
+        .prepare_data_dir = dcu_prepare_data_dir,
         .launcher_socket = dcu_config_get("EDGEC_LAUNCHER_SOCKET"),
         .launcher_ops = &edge_launcher_client_ops,
         .use_launcher = !(launcher && strcmp(launcher, "0") == 0),
