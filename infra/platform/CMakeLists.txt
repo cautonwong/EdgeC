@@ -7,6 +7,7 @@ add_library(edge_linux_platform STATIC
     src/edge_launcher_client.c
     src/edge_cpu_affinity.c
     src/edge_launcher_spec.c
+    src/edge_app_data.c
     src/edge_sd_notify.c
     src/edge_atomic_write.c
     src/edge_product_config.c

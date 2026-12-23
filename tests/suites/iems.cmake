@@ -108,6 +108,9 @@ endif()
 set_tests_properties(test_edge_launcher PROPERTIES ENVIRONMENT "${_launcher_test_env}")
 unset(_launcher_test_env)
 
+add_edge_test(test_edge_app_data test_edge_app_data.c)
+target_include_directories(test_edge_app_data PRIVATE ${CMAKE_SOURCE_DIR}/infra/platform/include)
+
 add_edge_test(test_no_exec_filter test_no_exec_filter.c
               ${CMAKE_SOURCE_DIR}/targets/app-host/no_exec_filter.c)
 target_include_directories(test_no_exec_filter PRIVATE ${CMAKE_SOURCE_DIR}/targets/app-host)
