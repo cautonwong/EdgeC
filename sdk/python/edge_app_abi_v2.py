@@ -33,8 +33,8 @@ ABI_FUNCTIONS = [
     {"name": 'stream_pull', "wit": 'stream-pull', "wasm_symbol": None, "implemented": True},
     {"name": 'stream_ack', "wit": 'stream-ack', "wasm_symbol": None, "implemented": True},
     {"name": 'secret_get', "wit": 'secret-get', "wasm_symbol": None, "implemented": True},
-    {"name": 'alarm_raise', "wit": 'alarm-raise', "wasm_symbol": None, "implemented": False},
-    {"name": 'alarm_clear', "wit": 'alarm-clear', "wasm_symbol": None, "implemented": False},
-    {"name": 'point_history_query', "wit": 'point-history-query', "wasm_symbol": None, "implemented": False},
-    {"name": 'action_ack', "wit": 'action-ack', "wasm_symbol": None, "implemented": False},
+    {"name": 'alarm_raise', "wit": 'alarm-raise', "wasm_symbol": None, "implemented": True},
+    {"name": 'alarm_clear', "wit": 'alarm-clear', "wasm_symbol": None, "implemented": True},
+    {"name": 'point_history_query', "wit": 'point-history-query', "wasm_symbol": None, "implemented": True},
+    {"name": 'action_ack', "wit": 'action-ack', "wasm_symbol": None, "implemented": True},
 ]

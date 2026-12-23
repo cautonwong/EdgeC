@@ -14,6 +14,7 @@
 #include "app_grant_cache.h"
 #include "app_host_product_ports.h"
 #include "app_point_history_sqlite.h"
+#include "iems_alarm_management.h"
 #include "contract_data_types.h"
 #include "datahub.h"
 #include "edge_app_host.h"
@@ -39,6 +40,8 @@ typedef struct {
     app_grant_cache_t *grants;
     /** Borrowed latest+history sink; NULL leaves app point history off. */
     app_point_history_port_t *point_history;
+    /** Borrowed persistent alarm store; NULL disables app alarms. */
+    iems_alarm_store_t *alarm_store;
     app_host_tag_t tag_array[APP_HOST_MAX_TAGS];
     size_t tag_count;
     app_host_product_ports_t product;

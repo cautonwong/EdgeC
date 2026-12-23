@@ -30,6 +30,13 @@
 #define APP_SPEC_POINT_STALE_MIN_MS 100u
 #define APP_SPEC_POINT_STALE_MAX_MS 3600000u
 #define APP_SPEC_POINT_STALE_DEFAULT_MS 5000u
+#define APP_SPEC_MAX_MCP_TOOLS 8
+#define APP_SPEC_MCP_NAME_SIZE 64
+#define APP_SPEC_MCP_DESC_SIZE 192
+#define APP_SPEC_MCP_SCHEMA_SIZE 512
+#define APP_SPEC_MAX_SCHEDULES 8
+#define APP_SPEC_SCHEDULE_ID_SIZE 64
+#define APP_SPEC_SCHEDULE_CRON_SIZE 128
 
 /** Defaults for optional fields; keep in sync with the manifest contract. */
 #define APP_SPEC_DEFAULT_ARCH "any"
@@ -151,6 +158,22 @@ typedef struct {
     uint32_t stale_after_ms;
 } app_point_spec_t;
 
+/** contributes.mcp.tools entry. */
+typedef struct {
+    char name[APP_SPEC_MCP_NAME_SIZE];
+    char description[APP_SPEC_MCP_DESC_SIZE];
+    char input_schema[APP_SPEC_MCP_SCHEMA_SIZE];
+    char action_id[APP_SPEC_MCP_NAME_SIZE];
+    uint8_t security_level; /* 0=L0 .. 3=L3 */
+    uint8_t interlock_rule; /* 0=none .. 5=five-anti rule */
+} app_mcp_tool_spec_t;
+
+/** contributes.schedules entry: cron job id + UTC 5-field expression. */
+typedef struct {
+    char task_id[APP_SPEC_SCHEDULE_ID_SIZE];
+    char cron[APP_SPEC_SCHEDULE_CRON_SIZE];
+} app_schedule_spec_t;
+
 /**
  * Typed app.yaml manifest. Covers the validated identity and resource fields;
  * optional sections without a consumer yet (contributes, requires) are accepted
@@ -182,6 +205,12 @@ typedef struct {
     /** contributes.telemetry.points; at most APP_SPEC_MAX_POINTS per app. */
     app_point_spec_t points[APP_SPEC_MAX_POINTS];
     size_t points_count;
+    /** contributes.mcp.tools; registered only with mcp.tools capability + grant. */
+    app_mcp_tool_spec_t mcp_tools[APP_SPEC_MAX_MCP_TOOLS];
+    size_t mcp_tools_count;
+    /** contributes.schedules; cron jobs gated by schedule.cron. */
+    app_schedule_spec_t schedules[APP_SPEC_MAX_SCHEDULES];
+    size_t schedules_count;
 } app_spec_t;
 
 /** Validate an app.yaml manifest before registry mutation. */

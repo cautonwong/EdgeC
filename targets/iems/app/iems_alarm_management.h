@@ -102,6 +102,14 @@ int iems_alarm_store_reconcile_raise(iems_alarm_store_t *store, const char *sour
 int iems_alarm_store_recover(iems_alarm_store_t *store, const char *source, uint32_t code,
                              int64_t now_ms);
 
+/** @brief Count active rows owned by source (for per-source quotas/tests). */
+int iems_alarm_store_active_count_source(iems_alarm_store_t *store, const char *source,
+                                         uint32_t *out_count);
+
+/** @brief Return 1 in *active when (source, code) has an active row, else 0. */
+int iems_alarm_store_code_active(iems_alarm_store_t *store, const char *source, uint32_t code,
+                                 int *active);
+
 /** @brief Ack a current unacked row; a no-op returns the unchanged row. */
 int iems_alarm_store_ack(iems_alarm_store_t *store, uint64_t id, const char *actor,
                          int64_t now_ms, iems_alarm_mgmt_row_t *out);

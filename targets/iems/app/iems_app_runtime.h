@@ -31,6 +31,8 @@ typedef struct {
     edge_latest_value_port_t latest_value;
     sqlite_svc_t *db;
     struct iems_node_s *node;
+    iems_alarm_store_t *alarm_store;
+    mcp_bus_hub_t *mcp_hub; /**< optional MCP bus for contributes.mcp.tools */
     const edge_tag_meta_t *tags;
     uint32_t tag_count;
     uint32_t app_base;
@@ -88,5 +90,12 @@ int iems_app_runtime_refresh_grants(iems_app_runtime_t *rt);
 /** Product callbacks shared with the Host ABI server (tests use this). */
 const app_host_product_ports_t *iems_app_runtime_product(const iems_app_runtime_t *rt);
 iems_app_host_ctx_t *iems_app_runtime_host_ctx(iems_app_runtime_t *rt);
+
+/** Register manifest contributions (MCP tools, cron schedules) with the runtime. */
+int iems_app_runtime_register_contributes(iems_app_runtime_t *rt, const char *app_id,
+                                          const app_spec_t *spec);
+int iems_app_runtime_register_contributes_json(iems_app_runtime_t *rt, const char *app_id,
+                                               const char *manifest_json);
+void iems_app_runtime_unregister_contributes(iems_app_runtime_t *rt, const char *app_id);
 
 #endif /* IEMS_APP_RUNTIME_H */

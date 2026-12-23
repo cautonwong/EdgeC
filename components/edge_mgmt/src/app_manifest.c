@@ -569,6 +569,339 @@ static int known_preview(const char *value) {    static const char *known[] = {"
     return 0;
 }
 
+static int parse_mcp_level(cJSON *item, uint8_t *out, char *reason, size_t size) {
+    if (!item) {
+        *out = 2;
+        return 0;
+    }
+    if (cJSON_IsNumber(item)) {
+        double value = item->valuedouble;
+        if (value < 0.0 || value > 3.0 || value != (double)(int)value) {
+            return fail(reason, size, "mcp tool securityLevel must be L0..L3");
+        }
+        *out = (uint8_t)value;
+        return 0;
+    }
+    if (!cJSON_IsString(item)) return fail(reason, size, "mcp tool securityLevel is invalid");
+    static const char *const names[] = {"L0", "L1", "L2", "L3"};
+    for (int i = 0; i < 4; i++) {
+        if (strcmp(item->valuestring, names[i]) == 0) {
+            *out = (uint8_t)i;
+            return 0;
+        }
+    }
+    static const struct {
+        const char *name;
+        uint8_t level;
+    } aliases[] = {{"L0_SAFE_READ", 0},
+                   {"L1_PARAM_TUNING", 1},
+                   {"L2_CRITICAL_ACTION", 2},
+                   {"L3_SYSTEM_CRITICAL", 3}};
+    for (size_t i = 0; i < sizeof(aliases) / sizeof(aliases[0]); i++) {
+        if (strcmp(item->valuestring, aliases[i].name) == 0) {
+            *out = aliases[i].level;
+            return 0;
+        }
+    }
+    return fail(reason, size, "mcp tool securityLevel must be L0..L3");
+}
+
+static int parse_mcp_interlock(cJSON *item, uint8_t *out, char *reason, size_t size) {
+    if (!item) {
+        *out = 0;
+        return 0;
+    }
+    if (cJSON_IsNumber(item)) {
+        double value = item->valuedouble;
+        if (value < 0.0 || value > 5.0 || value != (double)(int)value) {
+            return fail(reason, size, "mcp tool interlockRule must be 0..5");
+        }
+        *out = (uint8_t)value;
+        return 0;
+    }
+    if (!cJSON_IsString(item)) return fail(reason, size, "mcp tool interlockRule is invalid");
+    static const struct {
+        const char *name;
+        uint8_t rule;
+    } names[] = {{"none", 0},
+                 {"prevent_load_disconnect", 1},
+                 {"prevent_live_earthing", 2},
+                 {"prevent_earthed_closing", 3},
+                 {"prevent_misclose_breaker", 4},
+                 {"prevent_live_entry", 5}};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (strcmp(item->valuestring, names[i].name) == 0) {
+            *out = names[i].rule;
+            return 0;
+        }
+    }
+    return fail(reason, size, "mcp tool interlockRule is invalid");
+}
+
+static int parse_mcp_tool(cJSON *item, app_mcp_tool_spec_t *out, char *reason, size_t size) {
+    if (!cJSON_IsObject(item)) return fail(reason, size, "contributes.mcp.tools entry must be an object");
+    cJSON *name = cJSON_GetObjectItemCaseSensitive(item, "name");
+    if (!cJSON_IsString(name) || !name->valuestring[0] ||
+        strlen(name->valuestring) >= APP_SPEC_MCP_NAME_SIZE) {
+        return fail(reason, size, "mcp tool name is required and must fit 63 chars");
+    }
+    for (const char *p = name->valuestring; *p; p++) {
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '_' || c == '-' || c == '.')) {
+            return fail(reason, size, "mcp tool name has invalid characters");
+        }
+    }
+    app_mcp_tool_spec_t tool;
+    memset(&tool, 0, sizeof(tool));
+    snprintf(tool.name, sizeof(tool.name), "%s", name->valuestring);
+    snprintf(tool.action_id, sizeof(tool.action_id), "%s", name->valuestring);
+    cJSON *description = cJSON_GetObjectItemCaseSensitive(item, "description");
+    if (description) {
+        if (!cJSON_IsString(description) ||
+            strlen(description->valuestring) >= APP_SPEC_MCP_DESC_SIZE) {
+            return fail(reason, size, "mcp tool description is invalid");
+        }
+        snprintf(tool.description, sizeof(tool.description), "%s", description->valuestring);
+    }
+    cJSON *schema = cJSON_GetObjectItemCaseSensitive(item, "inputSchema");
+    if (!schema) schema = cJSON_GetObjectItemCaseSensitive(item, "input_schema");
+    if (!schema) {
+        snprintf(tool.input_schema, sizeof(tool.input_schema), "%s", "{\"type\":\"object\"}");
+    } else if (cJSON_IsString(schema)) {
+        if (strlen(schema->valuestring) >= APP_SPEC_MCP_SCHEMA_SIZE) {
+            return fail(reason, size, "mcp tool inputSchema is too long");
+        }
+        snprintf(tool.input_schema, sizeof(tool.input_schema), "%s", schema->valuestring);
+    } else if (cJSON_IsObject(schema)) {
+        char *printed = cJSON_PrintUnformatted(schema);
+        if (!printed || strlen(printed) >= APP_SPEC_MCP_SCHEMA_SIZE) {
+            free(printed);
+            return fail(reason, size, "mcp tool inputSchema is too long");
+        }
+        snprintf(tool.input_schema, sizeof(tool.input_schema), "%s", printed);
+        free(printed);
+    } else {
+        return fail(reason, size, "mcp tool inputSchema must be an object or string");
+    }
+    cJSON *action = cJSON_GetObjectItemCaseSensitive(item, "action_id");
+    if (!action) action = cJSON_GetObjectItemCaseSensitive(item, "actionId");
+    if (!action) action = cJSON_GetObjectItemCaseSensitive(item, "action");
+    if (action) {
+        if (!cJSON_IsString(action) || !action->valuestring[0] ||
+            strlen(action->valuestring) >= APP_SPEC_MCP_NAME_SIZE) {
+            return fail(reason, size, "mcp tool action_id is invalid");
+        }
+        snprintf(tool.action_id, sizeof(tool.action_id), "%s", action->valuestring);
+    }
+    cJSON *level = cJSON_GetObjectItemCaseSensitive(item, "securityLevel");
+    if (!level) level = cJSON_GetObjectItemCaseSensitive(item, "security_level");
+    if (parse_mcp_level(level, &tool.security_level, reason, size) != 0) return -1;
+    cJSON *interlock = cJSON_GetObjectItemCaseSensitive(item, "interlockRule");
+    if (!interlock) interlock = cJSON_GetObjectItemCaseSensitive(item, "interlock_rule");
+    if (parse_mcp_interlock(interlock, &tool.interlock_rule, reason, size) != 0) return -1;
+    if (out) *out = tool;
+    return 0;
+}
+
+static int manifest_cron_value(const char *s, size_t len, int *out) {
+    if (len == 0 || len > 4) return -1;
+    int value = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] < '0' || s[i] > '9') return -1;
+        value = value * 10 + (s[i] - '0');
+    }
+    *out = value;
+    return 0;
+}
+
+static int manifest_cron_field_valid(const char *field, size_t len, int min, int max) {
+    if (len == 0 || field[len - 1] == ',') return 0;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t end = pos;
+        while (end < len && field[end] != ',') end++;
+        size_t item_len = end - pos;
+        if (item_len == 0) return 0;
+        const char *item = field + pos;
+        size_t slash = item_len;
+        for (size_t i = 0; i < item_len; i++) {
+            if (item[i] == '/') {
+                slash = i;
+                break;
+            }
+        }
+        int step = 1;
+        if (slash < item_len) {
+            if (slash == 0 || manifest_cron_value(item + slash + 1, item_len - slash - 1,
+                                                  &step) != 0 ||
+                step <= 0) {
+                return 0;
+            }
+        }
+        int start = min;
+        int stop = max;
+        if (slash == 1 && item[0] == '*') {
+            start = min;
+            stop = max;
+        } else if (slash == item_len && item_len == 1 && item[0] == '*') {
+            start = min;
+            stop = max;
+        } else {
+            int dash = -1;
+            for (size_t i = 0; i < slash; i++) {
+                if (item[i] == '-') {
+                    dash = (int)i;
+                    break;
+                }
+            }
+            if (dash >= 0) {
+                if (manifest_cron_value(item, (size_t)dash, &start) != 0 ||
+                    manifest_cron_value(item + dash + 1, slash - (size_t)dash - 1, &stop) != 0) {
+                    return 0;
+                }
+            } else {
+                int single = 0;
+                if (manifest_cron_value(item, slash, &single) != 0) return 0;
+                start = single;
+                stop = slash < item_len ? max : single;
+            }
+        }
+        if (start < min || stop > max || start > stop) return 0;
+        pos = end + 1;
+    }
+    return 1;
+}
+
+static int manifest_cron_valid(const char *expr) {
+    if (!expr) return 0;
+    const int mins[5] = {0, 0, 1, 1, 0};
+    const int maxs[5] = {59, 23, 31, 12, 7};
+    const char *p = expr;
+    for (int f = 0; f < 5; f++) {
+        while (*p == ' ' || *p == '\t') p++;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        size_t len = (size_t)(p - start);
+        if (len == 0 || !manifest_cron_field_valid(start, len, mins[f], maxs[f])) return 0;
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    return *p == '\0';
+}
+
+static int manifest_capability_true(cJSON *caps, const char *name) {
+    if (!caps || !cJSON_IsObject(caps)) return 0;
+    cJSON *item = cJSON_GetObjectItemCaseSensitive(caps, name);
+    return (cJSON_IsBool(item) && cJSON_IsTrue(item)) || cJSON_IsObject(item);
+}
+
+static int parse_schedule_item(cJSON *item, app_schedule_spec_t *out, char *reason, size_t size) {
+    if (!cJSON_IsObject(item)) return fail(reason, size, "schedule entry must be an object");
+    cJSON *id = cJSON_GetObjectItemCaseSensitive(item, "task_id");
+    if (!id) id = cJSON_GetObjectItemCaseSensitive(item, "taskId");
+    if (!id) id = cJSON_GetObjectItemCaseSensitive(item, "id");
+    if (!cJSON_IsString(id) || !id->valuestring[0] ||
+        strlen(id->valuestring) >= APP_SPEC_SCHEDULE_ID_SIZE) {
+        return fail(reason, size, "schedule task_id is required and must fit 63 chars");
+    }
+    for (const char *p = id->valuestring; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20 || c == '"' || c == '\\') {
+            return fail(reason, size, "schedule task_id has invalid characters");
+        }
+    }
+    cJSON *cron = cJSON_GetObjectItemCaseSensitive(item, "cron");
+    if (!cron) cron = cJSON_GetObjectItemCaseSensitive(item, "expression");
+    if (!cron) cron = cJSON_GetObjectItemCaseSensitive(item, "expr");
+    if (!cJSON_IsString(cron) || !cron->valuestring[0] ||
+        strlen(cron->valuestring) >= APP_SPEC_SCHEDULE_CRON_SIZE) {
+        return fail(reason, size, "schedule cron expression is required");
+    }
+    if (!manifest_cron_valid(cron->valuestring)) {
+        return fail(reason, size, "schedule cron must have 5 fields with valid syntax");
+    }
+    app_schedule_spec_t spec;
+    memset(&spec, 0, sizeof(spec));
+    snprintf(spec.task_id, sizeof(spec.task_id), "%s", id->valuestring);
+    snprintf(spec.cron, sizeof(spec.cron), "%s", cron->valuestring);
+    if (out) *out = spec;
+    return 0;
+}
+
+static int validate_contributes_v2(cJSON *contributes, int abi, cJSON *capabilities,
+                                   app_spec_t *out, char *reason, size_t size) {
+    if (out) {
+        out->mcp_tools_count = 0;
+        out->schedules_count = 0;
+    }
+    if (!contributes) return 0;
+    if (!cJSON_IsObject(contributes)) return fail(reason, size, "contributes must be an object");
+    cJSON *mcp = cJSON_GetObjectItemCaseSensitive(contributes, "mcp");
+    if (mcp && (abi != 2 || !manifest_capability_true(capabilities, "mcp.tools"))) {
+        return fail(reason, size, "contributes.mcp requires abi 2 and capabilities.mcp.tools");
+    }
+    cJSON *tools = NULL;
+    if (mcp && cJSON_IsArray(mcp)) {
+        tools = mcp;
+    } else if (mcp) {
+        if (!cJSON_IsObject(mcp)) return fail(reason, size, "contributes.mcp must be an object");
+        tools = cJSON_GetObjectItemCaseSensitive(mcp, "tools");
+        if (tools && !cJSON_IsArray(tools)) {
+            return fail(reason, size, "contributes.mcp.tools must be an array");
+        }
+    }
+    app_mcp_tool_spec_t local_tools[APP_SPEC_MAX_MCP_TOOLS];
+    app_mcp_tool_spec_t *dst_tools = out ? out->mcp_tools : local_tools;
+    size_t count = 0;
+    for (cJSON *item = tools ? tools->child : NULL; item; item = item->next) {
+        if (count >= APP_SPEC_MAX_MCP_TOOLS) {
+            return fail(reason, size, "too many contributed mcp tools");
+        }
+        app_mcp_tool_spec_t tool;
+        if (parse_mcp_tool(item, &tool, reason, size) != 0) return -1;
+        for (size_t i = 0; i < count; i++) {
+            if (strcmp(dst_tools[i].name, tool.name) == 0) {
+                return fail(reason, size, "duplicate contributed mcp tool name");
+            }
+        }
+        dst_tools[count] = tool;
+        count++;
+    }
+    if (out) out->mcp_tools_count = count;
+
+    cJSON *schedules = cJSON_GetObjectItemCaseSensitive(contributes, "schedules");
+    cJSON *schedule_section = cJSON_GetObjectItemCaseSensitive(contributes, "schedule");
+    if (!schedules && schedule_section && cJSON_IsObject(schedule_section)) {
+        schedules = cJSON_GetObjectItemCaseSensitive(schedule_section, "jobs");
+    }
+    if ((schedules || schedule_section) &&
+        (abi != 2 || !manifest_capability_true(capabilities, "schedule.cron"))) {
+        return fail(reason, size, "contributes.schedules requires abi 2 and capabilities.schedule.cron");
+    }
+    if (schedules && !cJSON_IsArray(schedules)) {
+        return fail(reason, size, "contributes.schedules must be an array");
+    }
+    app_schedule_spec_t local_schedules[APP_SPEC_MAX_SCHEDULES];
+    app_schedule_spec_t *dst_schedules = out ? out->schedules : local_schedules;
+    count = 0;
+    for (cJSON *item = schedules ? schedules->child : NULL; item; item = item->next) {
+        if (count >= APP_SPEC_MAX_SCHEDULES) {
+            return fail(reason, size, "too many contributed schedules");
+        }
+        app_schedule_spec_t spec;
+        if (parse_schedule_item(item, &spec, reason, size) != 0) return -1;
+        for (size_t i = 0; i < count; i++) {
+            if (strcmp(dst_schedules[i].task_id, spec.task_id) == 0) {
+                return fail(reason, size, "duplicate schedule task_id");
+            }
+        }
+        dst_schedules[count] = spec;
+        count++;
+    }
+    if (out) out->schedules_count = count;
+    return 0;
+}
+
 static int validate_preview(cJSON *preview, const app_manifest_policy_t *policy, app_spec_t *out,
                             char *reason, size_t size) {
     if (!preview) return 0;
@@ -807,6 +1140,12 @@ int edge_app_manifest_parse_with_policy(const char *json, const app_manifest_pol
                                   out ? &out->points_count : NULL, reason, reason_size);
     }
     if (rc == 0) rc = check_contributes_covered(root, reason, reason_size);
+    if (rc == 0) {
+        rc = validate_contributes_v2(cJSON_GetObjectItemCaseSensitive(root, "contributes"),
+                                     abi_number,
+                                     cJSON_GetObjectItemCaseSensitive(root, "capabilities"), out,
+                                     reason, reason_size);
+    }
 
     cJSON *arch = cJSON_GetObjectItemCaseSensitive(root, "arch");
     if (rc == 0 && arch) {

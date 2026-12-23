@@ -33,8 +33,8 @@ export const ABI_FUNCTIONS = [
   { name: "stream_pull", wit: "stream-pull", wasmSymbol: null, implemented: true },
   { name: "stream_ack", wit: "stream-ack", wasmSymbol: null, implemented: true },
   { name: "secret_get", wit: "secret-get", wasmSymbol: null, implemented: true },
-  { name: "alarm_raise", wit: "alarm-raise", wasmSymbol: null, implemented: false },
-  { name: "alarm_clear", wit: "alarm-clear", wasmSymbol: null, implemented: false },
-  { name: "point_history_query", wit: "point-history-query", wasmSymbol: null, implemented: false },
-  { name: "action_ack", wit: "action-ack", wasmSymbol: null, implemented: false },
+  { name: "alarm_raise", wit: "alarm-raise", wasmSymbol: null, implemented: true },
+  { name: "alarm_clear", wit: "alarm-clear", wasmSymbol: null, implemented: true },
+  { name: "point_history_query", wit: "point-history-query", wasmSymbol: null, implemented: true },
+  { name: "action_ack", wit: "action-ack", wasmSymbol: null, implemented: true },
 ];

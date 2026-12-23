@@ -16,6 +16,7 @@
 typedef struct uv_loop_s uv_loop_t;
 struct dcu_node_s;
 typedef struct dcu_node_s dcu_node_t;
+typedef struct mcp_bus_hub_s mcp_bus_hub_t;
 typedef struct dcu_app_platform_s dcu_app_platform_t;
 
 dcu_app_platform_t *dcu_app_platform_create(uv_loop_t *loop, const char *db_path, dcu_node_t *node,
@@ -27,5 +28,10 @@ void dcu_app_platform_fill_port(dcu_app_platform_t *platform, rest_control_port_
 
 /** Start every desired_state=running app (boot restore). */
 int dcu_app_platform_restore(dcu_app_platform_t *platform);
+
+/** Product MCP bus hub owning contributes.mcp.tools (NULL if unavailable). */
+mcp_bus_hub_t *dcu_app_platform_get_mcp_hub(dcu_app_platform_t *platform);
+/** Active cron job count for a running app (diagnostics/tests), -1 if stopped. */
+int dcu_app_platform_schedule_count(dcu_app_platform_t *platform, const char *app_id);
 
 #endif /* DCU_APP_PLATFORM_H */

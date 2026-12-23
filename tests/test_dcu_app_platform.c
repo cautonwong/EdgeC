@@ -41,6 +41,7 @@
 #include "dcu_north_adapter.h"
 #include "dcu_product_profile.h"
 #include "dcu_router.h"
+#include "dcu_soe_event_engine.h"
 #include "edgeos/edge_app_export.h"
 #include "edge_app_host.h"
 #include "edge_authz_sqlite.h"
@@ -50,6 +51,7 @@
 #include "edge_time_trust.h"
 #include "edgeos/app_manifest.h"
 #include "edgeos/app_secret.h"
+#include "edgeos/edge_mcp_bus.h"
 #include "edgeos/edge_app_mgr.h"
 #include "edgeos/edge_authz.h"
 #include "edgeos/edge_eapp.h"
@@ -286,6 +288,64 @@ static char *manifest_build(const char *id, const char *version, const char *pro
     cJSON_Delete(root);
     assert_non_null(printed);
     return printed;
+}
+
+static char *manifest_build_v2(const char *id, const char *version, const char *contributes_json) {
+    cJSON *root = cJSON_CreateObject();
+    assert_non_null(root);
+    cJSON_AddNumberToObject(root, "abi", 2);
+    cJSON_AddStringToObject(root, "id", id);
+    cJSON_AddStringToObject(root, "version", version);
+    cJSON_AddStringToObject(root, "language", "c");
+    cJSON_AddStringToObject(root, "execution_profile", "wasm");
+    cJSON_AddStringToObject(root, "entry", "app.wasm");
+    cJSON *limits = cJSON_AddObjectToObject(root, "limits");
+    cJSON_AddNumberToObject(limits, "heapKb", 64);
+    cJSON_AddNumberToObject(limits, "storage_kb", 8);
+    cJSON_AddNumberToObject(limits, "cpuMsPerSec", 50);
+    cJSON_AddNumberToObject(limits, "callsPerSec", 100);
+    cJSON_AddNumberToObject(limits, "publishPerSec", 10);
+    cJSON_AddNumberToObject(limits, "pidsMax", 4);
+    cJSON *caps = cJSON_AddObjectToObject(root, "capabilities");
+    cJSON_AddBoolToObject(caps, "mcp.tools", true);
+    cJSON_AddBoolToObject(caps, "schedule.cron", true);
+    cJSON *products = cJSON_AddArrayToObject(root, "products");
+    cJSON_AddItemToArray(products, cJSON_CreateString("dcu@1"));
+    cJSON_AddItemToObject(root, "settings", cJSON_Parse(kSettingsV1));
+    if (contributes_json) cJSON_AddItemToObject(root, "contributes", cJSON_Parse(contributes_json));
+    char *printed = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    assert_non_null(printed);
+    return printed;
+}
+
+static int hub_has_tool(mcp_bus_hub_t *hub, const char *name) {
+    if (!hub) return 0;
+    cJSON *tools = edge_mcp_list_tools_json(mcp_bus_get_dispatcher(hub));
+    assert_non_null(tools);
+    char *text = cJSON_PrintUnformatted(tools);
+    cJSON_Delete(tools);
+    assert_non_null(text);
+    char needle[128];
+    snprintf(needle, sizeof(needle), "\"%s\"", name);
+    int found = strstr(text, needle) != NULL;
+    free(text);
+    return found;
+}
+
+static char *hub_dispatch_tool(mcp_bus_hub_t *hub, const char *tool, const char *args,
+                               mcp_security_level_t level) {
+    mcp_security_context_t sec = {.client_id = "test",
+                                  .operator_id = "op",
+                                  .role_level = level,
+                                  .request_timestamp_ns = 1};
+    char req[512];
+    int n = snprintf(req, sizeof(req),
+                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":"
+                     "{\"name\":\"%s\",\"arguments\":%s}}",
+                     tool, args ? args : "{}");
+    assert_true(n > 0 && (size_t)n < sizeof(req));
+    return mcp_bus_dispatch_with_security(hub, req, &sec);
 }
 
 static const uint8_t kPackageSeed[32] = {
@@ -1525,6 +1585,140 @@ static void test_dcu_host_ports_revocation_fail_closed(void **state) {
     assert_int_equal(g_teardown_ok, 1);
 }
 
+static void test_platform_mcp_hub_and_contributes_lifecycle(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_open(&f, 1);
+    rest_control_port_t *p = &f.port;
+    mcp_bus_hub_t *hub = dcu_app_platform_get_mcp_hub(f.platform);
+    assert_non_null(hub);
+    assert_null(dcu_app_platform_get_mcp_hub(NULL));
+
+    const char *contrib_v1 =
+        "{\"mcp\":{\"tools\":[{\"name\":\"app.dcu-demo.alpha\",\"description\":\"alpha\","
+        "\"action_id\":\"act-alpha\",\"securityLevel\":\"L2\","
+        "\"interlockRule\":\"prevent_misclose_breaker\"}]},"
+        "\"schedules\":[{\"task_id\":\"task-daily\",\"cron\":\"30 12 * * 1\"}]}";
+    char *manifest = manifest_build_v2("dcu-demo", "1.0.0", contrib_v1);
+    assert_int_equal(p->install_app(p->ctx, manifest, "x", 0, NULL, NULL, 0, "mcp-1"), 0);
+    free(manifest);
+    pump_loop(&f, 8);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.alpha"));
+
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "mcp.tools",
+                                      "[\"app.dcu-demo.alpha\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.alpha"));
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "schedule.cron",
+                                      "[\"task-daily\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 1);
+
+    /* Product hub enforces L0..L3 before any action_invoke reaches the app. */
+    char *resp = hub_dispatch_tool(hub, "app.dcu-demo.alpha", "{}", MCP_SEC_L0_SAFE_READ);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    free(resp);
+    resp = hub_dispatch_tool(hub, "app.dcu-demo.alpha", "{}", MCP_SEC_L1_PARAM_TUNING);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32002"));
+    free(resp);
+    resp = hub_dispatch_tool(hub, "app.dcu-demo.alpha", "{}", MCP_SEC_L2_CRITICAL_ACTION);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "-32001"));
+    assert_non_null(strstr(resp, "interlock fails closed"));
+    free(resp);
+
+    /* Upgrade replaces tools and clears/re-adds the same task_id schedule. */
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "mcp.tools",
+                                      "[\"app.dcu-demo.beta\"]", "test", 0, 1, "tester"),
+                     0);
+    const char *contrib_v11 =
+        "{\"mcp\":{\"tools\":[{\"name\":\"app.dcu-demo.beta\",\"description\":\"beta\","
+        "\"action_id\":\"act-beta\",\"securityLevel\":\"L2\","
+        "\"interlockRule\":\"none\"}]},"
+        "\"schedules\":[{\"task_id\":\"task-daily\",\"cron\":\"*/5 * * * *\"}]}";
+    char *upgrade = manifest_build_v2("dcu-demo", "1.1.0", contrib_v11);
+    assert_int_equal(p->upgrade_app(p->ctx, upgrade, NULL, 0, "mcp-up"), 0);
+    free(upgrade);
+    pump_loop(&f, 16);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.alpha"));
+    assert_true(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 1);
+
+    /* Revoking grants disarms cron and unregisters MCP tools immediately. */
+    assert_int_equal(p->revoke_grant(p->ctx, "dcu-demo", "mcp.tools"), 0);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 1);
+    assert_int_equal(p->revoke_grant(p->ctx, "dcu-demo", "schedule.cron"), 0);
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 0);
+
+    /* Restore grants, then boot restore from the persisted manifest JSON. */
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "mcp.tools",
+                                      "[\"app.dcu-demo.beta\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_int_equal(p->approve_grant(p->ctx, "dcu-demo", "schedule.cron",
+                                      "[\"task-daily\"]", "test", 0, 1, "tester"),
+                     0);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.beta"));
+    dcu_app_platform_destroy(f.platform);
+    f.platform = NULL;
+    pump_loop(&f, 16);
+    platform_open(&f);
+    p = &f.port;
+    hub = dcu_app_platform_get_mcp_hub(f.platform);
+    assert_non_null(hub);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_int_equal(dcu_app_platform_restore(f.platform), 1);
+    pump_loop(&f, 16);
+    assert_true(hub_has_tool(hub, "app.dcu-demo.beta"));
+    assert_int_equal(dcu_app_platform_schedule_count(f.platform, "dcu-demo"), 1);
+
+    /* Uninstall clears contributions and alarms; >8 cycles cannot exhaust slots. */
+    assert_int_equal(dcu_node_app_alarm_raise(f.node, "app.dcu-demo", "uninstall.alarm",
+                                              "warn", "d", 1),
+                     0);
+    assert_int_equal(p->uninstall_app(p->ctx, "dcu-demo", "purge", NULL), 0);
+    pump_loop(&f, 16);
+    assert_false(hub_has_tool(hub, "app.dcu-demo.beta"));
+    const dcu_soe_event_engine_t *soe = dcu_node_get_soe_engine(f.node);
+    assert_non_null(soe);
+    assert_int_equal(dcu_soe_app_alarm_active(soe, "app.dcu-demo", "uninstall.alarm"), 0);
+    for (int i = 0; i < 10; i++) {
+        char id[32];
+        char tool[64];
+        char scope[80];
+        char contrib[512];
+        snprintf(id, sizeof(id), "cycle-%d", i);
+        snprintf(tool, sizeof(tool), "app.%s.tool", id);
+        snprintf(scope, sizeof(scope), "[\"%s\"]", tool);
+        snprintf(contrib, sizeof(contrib),
+                 "{\"mcp\":{\"tools\":[{\"name\":\"%s\",\"action_id\":\"act\","
+                 "\"securityLevel\":\"L0\",\"interlockRule\":\"none\"}]},"
+                 "\"schedules\":[{\"task_id\":\"task-%d\",\"cron\":\"* * * * *\"}]}",
+                 tool, i);
+        char *m = manifest_build_v2(id, "1.0.0", contrib);
+        assert_int_equal(p->install_app(p->ctx, m, "x", 0, NULL, NULL, 0, "cyc"), 0);
+        free(m);
+        pump_loop(&f, 8);
+        assert_int_equal(p->approve_grant(p->ctx, id, "mcp.tools", scope, "test", 0, 1,
+                                          "tester"),
+                         0);
+        char task_scope[64];
+        snprintf(task_scope, sizeof(task_scope), "[\"task-%d\"]", i);
+        assert_int_equal(p->approve_grant(p->ctx, id, "schedule.cron", task_scope, "test", 0, 1,
+                                          "tester"),
+                         0);
+        assert_true(hub_has_tool(hub, tool));
+        assert_int_equal(dcu_app_platform_schedule_count(f.platform, id), 1);
+        assert_int_equal(p->uninstall_app(p->ctx, id, "purge", NULL), 0);
+        pump_loop(&f, 30);
+        assert_false(hub_has_tool(hub, tool));
+    }
+    fixture_close(&f);
+    assert_int_equal(g_teardown_ok, 1);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_platform_create_fail_closed),
@@ -1536,6 +1730,7 @@ int main(void) {
         cmocka_unit_test(test_platform_grants_secrets_time_registry),
         cmocka_unit_test(test_dcu_host_ports_authorized),
         cmocka_unit_test(test_dcu_host_ports_revocation_fail_closed),
+        cmocka_unit_test(test_platform_mcp_hub_and_contributes_lifecycle),
         cmocka_unit_test(test_dcu_north_reconnect_closes_old_handle),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

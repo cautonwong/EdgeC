@@ -146,7 +146,7 @@ static int _parse_scopes(const char *json, char scopes[][EDGE_AUTHZ_SCOPE_SIZE],
             used++;
             p++;
         }
-        if (*p != '"' || used == 0) return -1;
+        if (*p != '"') return -1;
         p++;
         if (*count < max) {
             scopes[*count][used] = '\0';

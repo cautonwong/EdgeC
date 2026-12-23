@@ -597,6 +597,148 @@ static void test_accepts_v2_capabilities_and_enforces_abi_gate(void **state) {
     assert_int_equal(spec.capabilities.egress_host_count, 0);
 }
 
+static void test_contributes_mcp_tools_and_schedules(void **state) {
+    (void)state;
+    char reason[160];
+    const char *manifest =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1,\"pidsMax\":8},"
+        "\"capabilities\":{\"mcp.tools\":true,\"schedule.cron\":true},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"app_tool_write\","
+        "\"description\":\"write action\",\"inputSchema\":{\"type\":\"object\"},"
+        "\"action_id\":\"act-write\",\"securityLevel\":\"L2\","
+        "\"interlockRule\":\"prevent_load_disconnect\"}]},"
+        "\"schedules\":[{\"task_id\":\"task-daily\",\"cron\":\"30 12 * * 1\"}]}}";
+    app_spec_t spec;
+    assert_int_equal(edge_app_manifest_parse(manifest, &spec, reason, sizeof(reason)), 0);
+    assert_int_equal(spec.mcp_tools_count, 1);
+    assert_string_equal(spec.mcp_tools[0].name, "app_tool_write");
+    assert_string_equal(spec.mcp_tools[0].description, "write action");
+    assert_non_null(strstr(spec.mcp_tools[0].input_schema, "\"type\""));
+    assert_string_equal(spec.mcp_tools[0].action_id, "act-write");
+    assert_int_equal(spec.mcp_tools[0].security_level, 2);
+    assert_int_equal(spec.mcp_tools[0].interlock_rule, 1);
+    assert_int_equal(spec.schedules_count, 1);
+    assert_string_equal(spec.schedules[0].task_id, "task-daily");
+    assert_string_equal(spec.schedules[0].cron, "30 12 * * 1");
+
+    const char *object_caps =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1,\"pidsMax\":8},"
+        "\"capabilities\":{\"mcp.tools\":{\"reason\":\"provides tools\"},"
+        "\"schedule.cron\":{\"reason\":\"provides schedules\"}},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"app.demo.tool\",\"action_id\":\"act\","
+        "\"securityLevel\":\"L0\"}]},"
+        "\"schedules\":[{\"task_id\":\"task-obj\",\"cron\":\"*/5 * * * *\"}]}}";
+    app_spec_t obj_spec;
+    assert_int_equal(edge_app_manifest_parse(object_caps, &obj_spec, reason, sizeof(reason)), 0);
+    assert_int_equal(obj_spec.capabilities.mcp_tools, 1);
+    assert_int_equal(obj_spec.capabilities.schedule_cron, 1);
+    assert_int_equal(obj_spec.mcp_tools_count, 1);
+    assert_int_equal(obj_spec.schedules_count, 1);
+    assert_string_equal(obj_spec.schedules[0].task_id, "task-obj");
+
+    const char *duplicate_tool =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{\"mcp.tools\":true},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"t\"},{\"name\":\"t\"}]}}}";
+    assert_int_equal(edge_app_manifest_validate_json(duplicate_tool, reason, sizeof(reason)), -1);
+    assert_non_null(strstr(reason, "duplicate contributed mcp tool"));
+
+    const char *bad_level =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{\"mcp.tools\":true},"
+        "\"contributes\":{\"mcp\":[{\"name\":\"t\",\"securityLevel\":\"L9\"}]}}";
+    assert_int_equal(edge_app_manifest_validate_json(bad_level, reason, sizeof(reason)), -1);
+    assert_non_null(strstr(reason, "securityLevel"));
+
+    const char *bad_cron =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{\"schedule.cron\":true},"
+        "\"contributes\":{\"schedules\":[{\"task_id\":\"t\",\"cron\":\"30 12 * *\"}]}}";
+    assert_int_equal(edge_app_manifest_validate_json(bad_cron, reason, sizeof(reason)), -1);
+    assert_non_null(strstr(reason, "5 fields"));
+
+    const char *duplicate_schedule =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1,\"cpuMsPerSec\":1,\"callsPerSec\":1,"
+        "\"publishPerSec\":1},\"capabilities\":{\"schedule.cron\":true},"
+        "\"contributes\":{\"schedules\":[{\"task_id\":\"t\",\"cron\":\"* * * * *\"},"
+        "{\"task_id\":\"t\",\"cron\":\"* * * * *\"}]}}";
+    assert_int_equal(edge_app_manifest_validate_json(duplicate_schedule, reason, sizeof(reason)),
+                     -1);
+    assert_non_null(strstr(reason, "duplicate schedule task_id"));
+
+    const char *abi1_contributes =
+        "{\"abi\":1,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"app.demo.t\"}]}}}";
+    assert_int_equal(edge_app_manifest_validate_json(abi1_contributes, reason, sizeof(reason)),
+                     -1);
+    assert_non_null(strstr(reason, "requires abi 2 and capabilities.mcp.tools"));
+
+    const char *missing_mcp_cap =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+        "\"contributes\":{\"mcp\":{\"tools\":[{\"name\":\"app.demo.t\"}]}}}";
+    assert_int_equal(edge_app_manifest_validate_json(missing_mcp_cap, reason, sizeof(reason)),
+                     -1);
+    assert_non_null(strstr(reason, "requires abi 2 and capabilities.mcp.tools"));
+
+    const char *missing_sched_cap =
+        "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+        "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+        "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+        "\"contributes\":{\"schedules\":[{\"task_id\":\"t\",\"cron\":\"* * * * *\"}]}}";
+    assert_int_equal(edge_app_manifest_validate_json(missing_sched_cap, reason, sizeof(reason)),
+                     -1);
+    assert_non_null(strstr(reason, "requires abi 2 and capabilities.schedule.cron"));
+
+    const char *bad_crons[] = {"/5 * * * *", "30,bogus * * * *", "a b c d e", "60 * * * *",
+                               "30 12 * * 8", "30 12 * *", "*/5 * * * * extra"};
+    for (size_t i = 0; i < sizeof(bad_crons) / sizeof(bad_crons[0]); i++) {
+        char bad_cron_manifest[768];
+        snprintf(bad_cron_manifest, sizeof(bad_cron_manifest),
+                 "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+                 "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+                 "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+                 "\"capabilities\":{\"schedule.cron\":true},"
+                 "\"contributes\":{\"schedules\":[{\"task_id\":\"t\",\"cron\":\"%s\"}]}}",
+                 bad_crons[i]);
+        assert_int_equal(edge_app_manifest_validate_json(bad_cron_manifest, reason,
+                                                         sizeof(reason)),
+                         -1);
+    }
+    const char *bad_task_ids[] = {"bad\\\"id", "bad\\\\id", "bad\\u0001id"};
+    for (size_t i = 0; i < sizeof(bad_task_ids) / sizeof(bad_task_ids[0]); i++) {
+        char bad_task_manifest[768];
+        snprintf(bad_task_manifest, sizeof(bad_task_manifest),
+                 "{\"abi\":2,\"id\":\"demo\",\"version\":\"1.0.0\",\"language\":\"c\","
+                 "\"execution_profile\":\"wasm\",\"entry\":\"app.wasm\","
+                 "\"limits\":{\"heapKb\":1,\"storage_kb\":1},"
+                 "\"capabilities\":{\"schedule.cron\":true},"
+                 "\"contributes\":{\"schedules\":[{\"task_id\":\"%s\","
+                 "\"cron\":\"* * * * *\"}]}}",
+                 bad_task_ids[i]);
+        assert_int_equal(edge_app_manifest_validate_json(bad_task_manifest, reason,
+                                                         sizeof(reason)),
+                         -1);
+    }
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_valid_manifest),
@@ -620,6 +762,7 @@ int main(void) {
         cmocka_unit_test(test_settings_schema_parse),
         cmocka_unit_test(test_settings_schema_rejections),
         cmocka_unit_test(test_accepts_v2_capabilities_and_enforces_abi_gate),
+        cmocka_unit_test(test_contributes_mcp_tools_and_schedules),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

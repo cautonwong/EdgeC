@@ -20,7 +20,9 @@
 #include "config_load.h"
 #include "edge_log.h"
 #include "edge_secret_sqlite.h"
+#include "edge_time_trust.h"
 #include "edgeos/app_secret.h"
+#include "edgeos/point_history.h"
 #include "iems_driver_adapter.h"
 #include "iems_node.h"
 #include "iems_point_model.h"
@@ -352,6 +354,132 @@ static int iems_secret_get(void *ctx, const char *app_id, const char *key, char 
     return fail(reason, reason_size, "internal");
 }
 
+static uint64_t iems_wall_ms(void *ctx) {
+    (void)ctx;
+    return edge_time_now_wall_ms();
+}
+
+static uint32_t iems_alarm_code_for(const char *code) {
+    uint32_t value = 0;
+    int numeric = code && code[0] != '\0';
+    for (const char *p = code ? code : ""; *p; p++) {
+        if (*p < '0' || *p > '9') {
+            numeric = 0;
+            break;
+        }
+        unsigned digit = (unsigned)(*p - '0');
+        if (value > (UINT32_MAX - digit) / 10u) {
+            numeric = 0;
+            break;
+        }
+        value = value * 10u + digit;
+    }
+    if (numeric) return value;
+    uint32_t hash = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)(code ? code : ""); *p; p++) {
+        hash ^= (uint32_t)*p;
+        hash *= 16777619u;
+    }
+    return hash ? hash : 1u;
+}
+
+#define IEMS_APP_ALARM_MAX_ACTIVE 8u
+
+static int iems_alarm_raise(void *ctx, const char *source, const char *code, const char *severity,
+                            const char *detail, char *reason, size_t reason_size) {
+    iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
+    if (!self || !self->alarm_store) return fail(reason, reason_size, "not_supported");
+    if (!source || !source[0] || !code || !code[0] || !severity || !severity[0]) {
+        return fail(reason, reason_size, "invalid");
+    }
+    uint32_t code_num = iems_alarm_code_for(code);
+    int active = 0;
+    if (iems_alarm_store_code_active(self->alarm_store, source, code_num, &active) !=
+        IEMS_ALARM_STORE_OK) {
+        return fail(reason, reason_size, "internal");
+    }
+    if (!active) {
+        uint32_t count = 0;
+        if (iems_alarm_store_active_count_source(self->alarm_store, source, &count) !=
+            IEMS_ALARM_STORE_OK) {
+            return fail(reason, reason_size, "internal");
+        }
+        if (count >= IEMS_APP_ALARM_MAX_ACTIVE) {
+            return fail(reason, reason_size, "denied_quota");
+        }
+    }
+    char message[IEMS_ALARM_MGMT_MESSAGE_MAX];
+    if (detail && detail[0]) {
+        snprintf(message, sizeof(message), "code=%s %s", code, detail);
+    } else {
+        snprintf(message, sizeof(message), "code=%s", code);
+    }
+    int rc = iems_alarm_store_raise(self->alarm_store, source, code_num, severity, message,
+                                    (int64_t)edge_time_now_wall_ms());
+    if (rc == IEMS_ALARM_STORE_OK) return 0;
+    return fail(reason, reason_size, rc == IEMS_ALARM_STORE_INVALID ? "invalid" : "internal");
+}
+
+static int iems_alarm_clear(void *ctx, const char *source, const char *code, char *reason,
+                            size_t reason_size) {
+    iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
+    if (!self || !self->alarm_store) return fail(reason, reason_size, "not_supported");
+    if (!source || !source[0] || !code || !code[0]) {
+        return fail(reason, reason_size, "invalid");
+    }
+    int rc = iems_alarm_store_recover(self->alarm_store, source, iems_alarm_code_for(code),
+                                      (int64_t)edge_time_now_wall_ms());
+    if (rc == IEMS_ALARM_STORE_OK) return 0;
+    return fail(reason, reason_size, rc == IEMS_ALARM_STORE_INVALID ? "invalid" : "internal");
+}
+
+static int iems_history_query(void *ctx, const char *app_id, uint32_t handle, const char *scope,
+                              uint64_t start_ms, uint64_t end_ms, uint32_t max_rows,
+                              app_host_history_row_t *rows, size_t cap, size_t *count,
+                              char *reason, size_t reason_size) {
+    iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
+    if (count) *count = 0;
+    if (!self || !self->db || !app_id || !scope || !rows || !count || max_rows == 0 ||
+        max_rows > 500 || cap < max_rows || end_ms < start_ms) {
+        return fail(reason, reason_size, "invalid");
+    }
+    sqlite3 *db = (sqlite3 *)sqlite_svc_get_db_handle(self->db);
+    if (!db) return fail(reason, reason_size, "internal");
+    edge_history_row_t *history = calloc(max_rows, sizeof(*history));
+    if (!history) return fail(reason, reason_size, "denied_quota");
+    app_stream_history_source_t storage;
+    edge_history_source_t source;
+    app_stream_sqlite_history_source(&storage, db, APP_STREAM_SCHEMA_SNF,
+                                     iems_stream_native_handle(handle), &source);
+    size_t found = 0;
+    int rc = source.query(source.ctx, app_id, "1", scope, end_ms, max_rows, history, &found, NULL,
+                          0);
+    if (rc != 0) {
+        free(history);
+        return fail(reason, reason_size, "internal");
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < found && kept < max_rows; i++) {
+        int64_t ts = history[i].source_ts < 0 ? 0 : history[i].source_ts;
+        if ((uint64_t)ts < start_ms) break;
+        if ((uint64_t)ts > end_ms) continue;
+        app_host_history_row_t *row = &rows[kept];
+        memset(row, 0, sizeof(*row));
+        row->ts_ms = (uint64_t)ts;
+        row->sample.kind = APP_HOST_VALUE_FLOAT;
+        row->sample.number = history[i].value;
+        row->sample.quality = history[i].quality == 2
+                                  ? APP_HOST_QUALITY_BAD
+                                  : (history[i].quality == 1 ? APP_HOST_QUALITY_UNCERTAIN
+                                                             : APP_HOST_QUALITY_GOOD);
+        row->sample.source_ts = (uint64_t)ts;
+        kept++;
+    }
+    free(history);
+    *count = kept;
+    return 0;
+}
+
 uint64_t iems_app_host_now_ms(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
@@ -411,6 +539,10 @@ void iems_app_host_product_init(iems_app_host_ctx_t *ctx) {
         .stream_pull = iems_stream_pull,
         .stream_ack = iems_stream_ack,
         .secret_get = iems_secret_get,
+        .alarm_raise = iems_alarm_raise,
+        .alarm_clear = iems_alarm_clear,
+        .history_query = iems_history_query,
+        .wall_ms = iems_wall_ms,
     };
     if (ctx->point_history) {
         ctx->product.history.ctx = ctx->point_history;

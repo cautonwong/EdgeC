@@ -18,8 +18,10 @@
 #include <uv.h>
 
 #include "app_grant_cache.h"
+#include "app_stream_sqlite.h"
 #include "crypto_backend_test_support.h"
 #include "edge_app_host.h"
+#include "edge_time_trust.h"
 #include "edge_secret_sqlite.h"
 #include "edgeos/app_secret.h"
 #include "iems_app_host_ports.h"
@@ -122,6 +124,15 @@ static void test_iems_v2_ports_wired(void **state) {
                                      secret_reason, sizeof(secret_reason)),
                      EDGE_SECRET_OK);
 
+    char alarm_db[128];
+    snprintf(alarm_db, sizeof(alarm_db), "/tmp/test_iems_v2_alarm_%d.db", (int)getpid());
+    unlink(alarm_db);
+    iems_alarm_store_t *alarm_store = NULL;
+    char alarm_err[128] = "";
+    assert_int_equal(iems_alarm_store_open(alarm_db, &alarm_store, alarm_err, sizeof(alarm_err)),
+                     IEMS_ALARM_STORE_OK);
+    assert_non_null(alarm_store);
+
     app_grant_cache_t *grants = calloc(1, app_grant_cache_storage_size());
     assert_non_null(grants);
     assert_non_null(app_grant_cache_init_in(grants, app_grant_cache_storage_size()));
@@ -135,6 +146,8 @@ static void test_iems_v2_ports_wired(void **state) {
         {"demo", "tags.read", "U_E", 1},
         {"demo", "secrets.read", "vendor.token", 1},
         {"demo", "secrets.read", "big.secret", 1},
+        {"demo", "alarms.emit", "app.alarm.1", 1},
+        {"demo", "alarms.emit", "core.alarm", 1},
     };
     assert_int_equal(app_grant_cache_set(grants, grants_init,
                                          sizeof(grants_init) / sizeof(grants_init[0]), NULL, 0,
@@ -152,6 +165,7 @@ static void test_iems_v2_ports_wired(void **state) {
         .product_tag_count = 5,
         .app_base = APP_BASE,
         .grants = grants,
+        .alarm_store = alarm_store,
     };
     app_host_ports_t ports;
     iems_app_host_ports_init(&ports, &ctx);
@@ -164,6 +178,10 @@ static void test_iems_v2_ports_wired(void **state) {
     assert_non_null(ports.stream_pull);
     assert_non_null(ports.stream_ack);
     assert_non_null(ports.secret_get);
+    assert_non_null(ports.alarm_raise);
+    assert_non_null(ports.alarm_clear);
+    assert_non_null(ports.point_history_query);
+    assert_non_null(ports.wall_ms);
 
     char reason[128] = "";
     uint32_t handle = 0;
@@ -313,6 +331,49 @@ static void test_iems_v2_ports_wired(void **state) {
     assert_string_equal(reason, "too_large");
     for (size_t i = 0; i < sizeof(small); i++) assert_int_equal((unsigned char)small[i], 0);
 
+    /* Real IEMS alarm management store wiring: app alarms carry source app.demo,
+     * core alarms stay isolated even when alarms.emit is granted. */
+    assert_int_equal(ports.alarm_raise(ports.ctx, "app.alarm.1", "critical", "over temp", reason,
+                                       sizeof(reason)),
+                     0);
+    iems_alarm_mgmt_row_t alarm_rows[8];
+    uint32_t alarm_count = 0;
+    assert_int_equal(iems_alarm_store_query(alarm_store, 0, (int64_t)edge_time_now_wall_ms(), 10,
+                                            alarm_rows, 8, &alarm_count),
+                     IEMS_ALARM_STORE_OK);
+    int found_app_alarm = 0;
+    for (uint32_t i = 0; i < alarm_count; i++) {
+        if (strcmp(alarm_rows[i].source, "app.demo") == 0 &&
+            strcmp(alarm_rows[i].level, "critical") == 0 &&
+            strstr(alarm_rows[i].message, "code=app.alarm.1") != NULL &&
+            strstr(alarm_rows[i].message, "over temp") != NULL) {
+            found_app_alarm = 1;
+        }
+    }
+    assert_int_equal(found_app_alarm, 1);
+    assert_int_equal(ports.alarm_raise(ports.ctx, "core.alarm", "critical", "spoof", reason,
+                                       sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_scope");
+    assert_int_equal(iems_alarm_store_raise(alarm_store, "PCS", 4242u, "critical", "core trip",
+                                            (int64_t)edge_time_now_wall_ms()),
+                     IEMS_ALARM_STORE_OK);
+    assert_int_equal(ports.alarm_clear(ports.ctx, "core.alarm", reason, sizeof(reason)), -1);
+    assert_string_equal(reason, "denied_scope");
+    assert_int_equal(ports.alarm_clear(ports.ctx, "app.alarm.1", reason, sizeof(reason)), 0);
+    alarm_count = 0;
+    assert_int_equal(iems_alarm_store_query(alarm_store, 0, (int64_t)edge_time_now_wall_ms(), 10,
+                                            alarm_rows, 8, &alarm_count),
+                     IEMS_ALARM_STORE_OK);
+    int core_still_active = 0;
+    for (uint32_t i = 0; i < alarm_count; i++) {
+        assert_true(strcmp(alarm_rows[i].source, "app.demo") != 0);
+        if (strcmp(alarm_rows[i].source, "PCS") == 0 && strcmp(alarm_rows[i].code, "4242") == 0) {
+            core_still_active = 1;
+        }
+    }
+    assert_int_equal(core_still_active, 1);
+
     /* GC/pruning removes oldest rows; after DB close/reopen the durable
      * bookmark still delivers new rows with cursors strictly above acked C. */
     assert_int_equal(sqlite3_exec(raw, "DELETE FROM telemetry WHERE wall_ts_us < 6000000;", NULL,
@@ -371,8 +432,9 @@ static void test_iems_v2_ports_wired(void **state) {
     const app_grant_cache_grant_t profile_grants[] = {
         {"profileapp", "stream.read", "", 1},
         {"profileapp", "tags.read", "product.iems.area.voltage.avg", 1},
+        {"profileapp", "history.read", "product.iems.area.voltage.avg", 1},
     };
-    assert_int_equal(app_grant_cache_set(grants, profile_grants, 2, NULL, 0, 3), 0);
+    assert_int_equal(app_grant_cache_set(grants, profile_grants, 3, NULL, 0, 3), 0);
     app_host_product_ctx_t shared2 = {
         .app_id = "profileapp", .product = &ctx.product, .grants = grants};
     app_host_ports_t ports2;
@@ -393,6 +455,50 @@ static void test_iems_v2_ports_wired(void **state) {
     assert_int_equal(recs2[0].cursor, 1ull);
     assert_int_equal(recs2[1].cursor, 2ull);
     assert_int_equal(recs2[2].cursor, 3ull);
+
+    /* point_history_query uses point_history.h over real SQLite telemetry with
+     * IEMS profile handle 40001 translated to product tag 1001 and bounded rows. */
+    app_host_history_row_t hist[16];
+    size_t hist_count = 0;
+    assert_int_equal(ports2.point_history_query(ports2.ctx, 40001u, 0, 8000, 2, hist, 16,
+                                                &hist_count, reason, sizeof(reason)),
+                     0);
+    assert_int_equal(hist_count, 2);
+    assert_int_equal(hist[0].ts_ms, 7000);
+    assert_float_equal(hist[0].sample.number, 30.0, 0.0);
+    assert_int_equal(hist[0].sample.quality, APP_HOST_QUALITY_GOOD);
+    assert_int_equal(hist[1].ts_ms, 6000);
+    assert_float_equal(hist[1].sample.number, 20.0, 0.0);
+    assert_int_equal(ports2.point_history_query(ports2.ctx, 40001u, 6000, 7000, 10, hist, 16,
+                                                &hist_count, reason, sizeof(reason)),
+                     0);
+    assert_int_equal(hist_count, 2);
+    assert_int_equal(hist[0].ts_ms, 7000);
+    assert_int_equal(hist[1].ts_ms, 6000);
+    assert_int_equal(ports2.point_history_query(ports2.ctx, 40001u, 0, 8000, 10, hist, 16,
+                                                &hist_count, reason, sizeof(reason)),
+                     0);
+    assert_int_equal(hist_count, 3);
+    assert_int_equal(hist[2].ts_ms, 0);
+    assert_float_equal(hist[2].sample.number, -1.0, 0.0);
+    hist_count = 99;
+    assert_int_equal(ports2.point_history_query(ports2.ctx, 40001u, 0, 8000, 0, hist, 16,
+                                                &hist_count, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "invalid");
+    assert_int_equal(hist_count, 0);
+    assert_int_equal(ports2.point_history_query(ports2.ctx, 40001u, 5000, 1000, 2, hist, 16,
+                                                &hist_count, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "invalid");
+    assert_int_equal(ports2.point_history_query(ports2.ctx, 40001u, 0, 8000, 501, hist, 16,
+                                                &hist_count, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "invalid");
+    assert_int_equal(ports2.point_history_query(ports2.ctx, 40002u, 0, 8000, 2, hist, 16,
+                                                &hist_count, reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_scope");
 
     /* A failing sqlite3_step (constraint here) must surface as internal, not
      * a successful empty/truncated pull. */
@@ -421,11 +527,76 @@ static void test_iems_v2_ports_wired(void **state) {
     assert_int_equal(sqlite3_exec(raw, "DROP TRIGGER fail_stream_cursor;", NULL, NULL, NULL),
                      SQLITE_OK);
 
+    /* Per-app alarm quota (max 8 active) is isolated per source; a 63-char
+     * app_id fits app.<id> source and preserves the original code string. */
+    char long_id[64];
+    memset(long_id, 'a', 63);
+    long_id[63] = '\0';
+    app_grant_cache_grant_t quota_grants[3];
+    memset(quota_grants, 0, sizeof(quota_grants));
+    snprintf(quota_grants[0].app_id, sizeof(quota_grants[0].app_id), "demo");
+    snprintf(quota_grants[0].capability, sizeof(quota_grants[0].capability), "alarms.emit");
+    snprintf(quota_grants[1].app_id, sizeof(quota_grants[1].app_id), "otherapp");
+    snprintf(quota_grants[1].capability, sizeof(quota_grants[1].capability), "alarms.emit");
+    snprintf(quota_grants[2].app_id, sizeof(quota_grants[2].app_id), "%s", long_id);
+    snprintf(quota_grants[2].capability, sizeof(quota_grants[2].capability), "alarms.emit");
+    assert_int_equal(app_grant_cache_set(grants, quota_grants, 3, NULL, 0, 5), 0);
+    for (int i = 0; i < 8; i++) {
+        char code[24];
+        snprintf(code, sizeof(code), "quota.%d", i);
+        assert_int_equal(ports.alarm_raise(ports.ctx, code, "warn", "d", reason, sizeof(reason)),
+                         0);
+    }
+    assert_int_equal(ports.alarm_raise(ports.ctx, "quota.9", "warn", "d", reason,
+                                       sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_quota");
+    app_host_product_ctx_t other_shared = {
+        .app_id = "otherapp", .product = &ctx.product, .grants = grants};
+    app_host_ports_t other_ports;
+    app_host_product_ports_init(&other_ports, &other_shared);
+    assert_int_equal(other_ports.alarm_raise(other_ports.ctx, "other.1", "warn", "d", reason,
+                                             sizeof(reason)),
+                     0);
+    app_host_product_ctx_t long_shared = {
+        .app_id = long_id, .product = &ctx.product, .grants = grants};
+    app_host_ports_t long_ports;
+    app_host_product_ports_init(&long_ports, &long_shared);
+    assert_int_equal(long_ports.alarm_raise(long_ports.ctx, "long.code", "critical", "long detail",
+                                            reason, sizeof(reason)),
+                     0);
+    char expected_source[96];
+    snprintf(expected_source, sizeof(expected_source), "app.%s", long_id);
+    alarm_count = 0;
+    assert_int_equal(iems_alarm_store_query(alarm_store, 0, (int64_t)edge_time_now_wall_ms(),
+                                            100, alarm_rows, 8, &alarm_count),
+                     IEMS_ALARM_STORE_OK);
+    int found_long = 0;
+    int found_other = 0;
+    for (uint32_t i = 0; i < alarm_count; i++) {
+        if (strcmp(alarm_rows[i].source, expected_source) == 0 &&
+            strstr(alarm_rows[i].message, "code=long.code") != NULL) {
+            found_long = 1;
+        }
+        if (strcmp(alarm_rows[i].source, "app.otherapp") == 0) found_other = 1;
+    }
+    assert_int_equal(found_long, 1);
+    assert_int_equal(found_other, 1);
+    assert_int_equal(long_ports.alarm_clear(long_ports.ctx, "long.code", reason, sizeof(reason)),
+                     0);
+
+    iems_alarm_store_close(alarm_store);
     iems_node_destroy(node);
     sqlite_svc_destroy(db);
     uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);
     free(grants);
+    unlink(alarm_db);
+    char alarm_side[160];
+    snprintf(alarm_side, sizeof(alarm_side), "%s-wal", alarm_db);
+    unlink(alarm_side);
+    snprintf(alarm_side, sizeof(alarm_side), "%s-shm", alarm_db);
+    unlink(alarm_side);
     unlink(db_path);
     char side[160];
     snprintf(side, sizeof(side), "%s-wal", db_path);
@@ -435,9 +606,85 @@ static void test_iems_v2_ports_wired(void **state) {
     unlink(key_path);
 }
 
+static void drain_history_pages(sqlite3 *db, app_stream_schema_t schema, uint32_t tag,
+                                double first_value, int expect_count) {
+    app_stream_history_source_t storage;
+    edge_history_source_t source;
+    app_stream_sqlite_history_source(&storage, db, schema, tag, &source);
+    char cursor[64] = "";
+    edge_history_row_t rows[2];
+    double expected = first_value;
+    int total = 0;
+    while (total < expect_count + 2) {
+        size_t count = 0;
+        assert_int_equal(source.query(source.ctx, "demo", "1", "p", 200000, 2, rows, &count,
+                                      cursor, sizeof(cursor)),
+                         0);
+        if (count == 0) break;
+        for (size_t i = 0; i < count; i++) {
+            assert_float_equal(rows[i].value, expected, 0.0);
+            expected -= 1.0;
+            total++;
+        }
+        if (cursor[0] == '\0') break;
+    }
+    assert_int_equal(total, expect_count);
+    char bad_cursor[64] = "not-a-cursor";
+    size_t count = 99;
+    assert_int_equal(source.query(source.ctx, "demo", "1", "p", 200000, 2, rows, &count,
+                                  bad_cursor, sizeof(bad_cursor)),
+                     -1);
+}
+
+static void test_history_source_pagination_ac8(void **state) {
+    (void)state;
+    sqlite3 *db = NULL;
+    assert_int_equal(sqlite3_open(":memory:", &db), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TABLE telemetry (timestamp INTEGER, tag_id INTEGER, "
+                                  "value REAL, device_id INTEGER, quality INTEGER);"
+                                  "INSERT INTO telemetry VALUES "
+                                  "(100,7,10.0,0,0),(100,7,11.0,0,0),(100,7,12.0,0,0),"
+                                  "(100,7,13.0,0,0),(100,7,14.0,0,0);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    drain_history_pages(db, APP_STREAM_SCHEMA_DCU, 7, 14.0, 5);
+    sqlite3_close(db);
+
+    assert_int_equal(sqlite3_open(":memory:", &db), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TABLE telemetry (wall_ts_us INTEGER NOT NULL, "
+                                  "tag_id INT NOT NULL, ts INT, val REAL, q INT, "
+                                  "synced INT DEFAULT 0, PRIMARY KEY(wall_ts_us, tag_id)) "
+                                  "WITHOUT ROWID;"
+                                  "INSERT INTO telemetry VALUES "
+                                  "(1000000,7,0,10.0,0,0),(1000100,7,0,11.0,0,0),"
+                                  "(1000200,7,0,12.0,0,0),(1000300,7,0,13.0,0,0),"
+                                  "(1000400,7,0,14.0,0,0);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    drain_history_pages(db, APP_STREAM_SCHEMA_SNF, 7, 14.0, 5);
+    sqlite3_close(db);
+
+    assert_int_equal(sqlite3_open(":memory:", &db), SQLITE_OK);
+    assert_int_equal(sqlite3_exec(db,
+                                  "CREATE TABLE telemetry (wall_ts_us INTEGER NOT NULL, "
+                                  "tag_id INT NOT NULL, ts INT, val REAL, q INT, "
+                                  "synced INT DEFAULT 0);"
+                                  "INSERT INTO telemetry VALUES "
+                                  "(1000000,7,0,10.0,0,0),(1000100,7,0,11.0,0,0),"
+                                  "(1000200,7,0,12.0,0,0),(1000300,7,0,13.0,0,0),"
+                                  "(1000400,7,0,14.0,0,0);",
+                                  NULL, NULL, NULL),
+                     SQLITE_OK);
+    drain_history_pages(db, APP_STREAM_SCHEMA_SNF, 7, 14.0, 5);
+    sqlite3_close(db);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_iems_v2_ports_wired),
+        cmocka_unit_test(test_history_source_pagination_ac8),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

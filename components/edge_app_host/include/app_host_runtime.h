@@ -18,6 +18,7 @@
 #include "edge_launcher_port.h"
 
 typedef struct uv_loop_s uv_loop_t;
+typedef struct mcp_bus_hub_s mcp_bus_hub_t;
 
 #define APP_HOST_RUNTIME_MAX 8
 
@@ -43,6 +44,8 @@ typedef struct {
     /** A scheduled restart spawned the app again. */
     void (*on_restarted)(void *ctx, const char *app_id);
     void *on_restarted_ctx;
+    /** Optional real edge_mcp_bus hub for contributes.mcp.tools registration. */
+    mcp_bus_hub_t *mcp_hub;
 } app_host_runtime_config_t;
 
 #define APP_HOST_RESTART_CAP 5
@@ -106,5 +109,26 @@ int app_host_runtime_tick_counters(app_host_runtime_t *rt, const char *app_id,
 /** Deliver settings_changed to an app that called setting_watch. */
 int app_host_runtime_notify_settings_changed(app_host_runtime_t *rt, const char *app_id,
                                              const char *key);
+
+/**
+ * Remember an app's manifest contributions (contributes.mcp.tools and
+ * contributes.schedules) and apply them to its running server immediately, or
+ * when it next starts. Schedules register through ports->schedule_cron and
+ * drive schedule_fire from the host libuv timer; MCP tools register only when
+ * cfg.mcp_hub is set and mcp.tools grants allow them.
+ */
+int app_host_runtime_register_contributes(app_host_runtime_t *rt, const char *app_id,
+                                          const app_spec_t *spec);
+/** Parse manifest_json, persist it beside the app, and register contributions. */
+int app_host_runtime_register_contributes_json(app_host_runtime_t *rt, const char *app_id,
+                                               const char *manifest_json);
+/** Read the persisted manifest for app_id and register its contributions. */
+int app_host_runtime_restore_contributes(app_host_runtime_t *rt, const char *app_id);
+/** Forget contributions, unregister MCP tools, clear schedules, remove manifest file. */
+void app_host_runtime_unregister_contributes(app_host_runtime_t *rt, const char *app_id);
+/** Re-apply all remembered contributions (e.g. after grant refresh/revocation). */
+void app_host_runtime_refresh_contributes(app_host_runtime_t *rt);
+/** Active cron job count on the running app's server, or -1 when not running. */
+int app_host_runtime_active_schedule_count(const app_host_runtime_t *rt, const char *app_id);
 
 #endif /* APP_HOST_RUNTIME_H */

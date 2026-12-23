@@ -40,8 +40,8 @@ pub const ABI_FUNCTIONS: [AbiFunction; 11] = [
     AbiFunction { name: "stream_pull", wit: "stream-pull", wasm_symbol: None, implemented: true },
     AbiFunction { name: "stream_ack", wit: "stream-ack", wasm_symbol: None, implemented: true },
     AbiFunction { name: "secret_get", wit: "secret-get", wasm_symbol: None, implemented: true },
-    AbiFunction { name: "alarm_raise", wit: "alarm-raise", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "alarm_clear", wit: "alarm-clear", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "point_history_query", wit: "point-history-query", wasm_symbol: None, implemented: false },
-    AbiFunction { name: "action_ack", wit: "action-ack", wasm_symbol: None, implemented: false },
+    AbiFunction { name: "alarm_raise", wit: "alarm-raise", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "alarm_clear", wit: "alarm-clear", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "point_history_query", wit: "point-history-query", wasm_symbol: None, implemented: true },
+    AbiFunction { name: "action_ack", wit: "action-ack", wasm_symbol: None, implemented: true },
 ];
