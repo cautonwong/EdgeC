@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -271,12 +272,52 @@ static const struct sock_filter k_seccomp_minimal_filter[] = {
     EDGE_SECCOMP_ALLOWLIST,
     BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
 };
+
+/* Native apps may never create memfd images or exec again after the launcher's
+ * initial fexecve; SECCOMP_RET_USER_NOTIF lets the parent allow that one exec
+ * and deny every later execve/execveat with EPERM. */
+static const struct sock_filter k_seccomp_native_filter[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, arch)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)EDGE_AUDIT_ARCH, 1, 0),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_clone, 0, 5),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, args[0])),
+    BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
+             (uint32_t)(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWPID |
+                        CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWCGROUP)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+#ifdef __NR_clone3
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_clone3, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA)),
+#endif
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_memfd_create, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_execve, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)__NR_execveat, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_USER_NOTIF),
+    EDGE_SECCOMP_ALLOWLIST,
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA)),
+};
 #endif
 
 const struct sock_filter *launcher_seccomp_minimal_filter(size_t *len) {
 #ifdef EDGE_AUDIT_ARCH
     if (len) *len = sizeof(k_seccomp_minimal_filter) / sizeof(k_seccomp_minimal_filter[0]);
     return k_seccomp_minimal_filter;
+#else
+    (void)len;
+    return NULL;
+#endif
+}
+
+const struct sock_filter *launcher_seccomp_native_filter(size_t *len) {
+#ifdef EDGE_AUDIT_ARCH
+    if (len) *len = sizeof(k_seccomp_native_filter) / sizeof(k_seccomp_native_filter[0]);
+    return k_seccomp_native_filter;
 #else
     (void)len;
     return NULL;
@@ -297,11 +338,57 @@ static int install_seccomp_minimal(void) {
     return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog);
 }
 
-static void close_unneeded_fds(int target_fd, uint32_t fd_count, int keep_fd) {
+static int install_seccomp_native(int *listener_out) {
+    size_t filter_len = 0;
+    const struct sock_filter *filter = launcher_seccomp_native_filter(&filter_len);
+    if (!filter || filter_len == 0) {
+        errno = ENOSYS;
+        return -1;
+    }
+    struct sock_fprog prog = {
+        .len = (unsigned short)filter_len,
+        .filter = (struct sock_filter *)(uintptr_t)filter,
+    };
+    int listener = (int)syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER,
+                                SECCOMP_FILTER_FLAG_NEW_LISTENER, &prog);
+    if (listener < 0) return -1;
+    *listener_out = listener;
+    return 0;
+}
+
+static int send_child_result(int fd, const launcher_child_result_t *result, int pass_fd) {
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    struct iovec iov = {.iov_base = (void *)(uintptr_t)result, .iov_len = sizeof(*result)};
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    union {
+        struct cmsghdr align;
+        char buf[CMSG_SPACE(sizeof(int))];
+    } control;
+    memset(&control, 0, sizeof(control));
+    if (pass_fd >= 0) {
+        msg.msg_control = control.buf;
+        msg.msg_controllen = sizeof(control.buf);
+        struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+        cmsg->cmsg_level = SOL_SOCKET;
+        cmsg->cmsg_type = SCM_RIGHTS;
+        cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(cmsg), &pass_fd, sizeof(pass_fd));
+        msg.msg_controllen = CMSG_SPACE(sizeof(int));
+    }
+    ssize_t n;
+    do {
+        n = sendmsg(fd, &msg, MSG_NOSIGNAL);
+    } while (n < 0 && errno == EINTR);
+    return n == (ssize_t)sizeof(*result) ? 0 : -1;
+}
+
+static void close_unneeded_fds(int target_fd, uint32_t fd_count, int keep_fd, int extra_keep) {
     long max_fd = sysconf(_SC_OPEN_MAX);
     if (max_fd < 0 || max_fd > 65536) max_fd = 65536;
     for (int fd = 3; fd < (int)max_fd; fd++) {
-        if (fd == target_fd || fd == keep_fd) continue;
+        if (fd == target_fd || fd == keep_fd || fd == extra_keep) continue;
         if (fd >= EDGEC_LAUNCH_FD_BASE && fd < EDGEC_LAUNCH_FD_BASE + (int)fd_count) continue;
         close(fd);
     }
@@ -345,7 +432,7 @@ int launcher_map_inherited_fds(const int received[], uint32_t fd_count) {
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
                            const char *argv0, int target_is_script, const char *args[],
                            const char *env[], const int received[], int keep_fd, int result_fd,
-                           int egress_proxy_fd, uint32_t *degraded) {
+                           int egress_proxy_fd, int native_no_exec, uint32_t *degraded) {
     int require = (spec->flags & EDGEC_LAUNCH_FLAG_REQUIRE_ISOLATION) != 0;
     g_degraded = 0;
     if (launcher_map_inherited_fds(received, spec->fd_count) != EDGEC_LAUNCH_OK) {
@@ -370,15 +457,23 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
         *degraded = g_degraded;
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-    if (spec->seccomp_profile == EDGEC_LAUNCH_SECCOMP_MINIMAL &&
-        install_seccomp_minimal() != 0) {
+    int listener_fd = -1;
+    if (native_no_exec) {
+        if (spec->seccomp_profile != EDGEC_LAUNCH_SECCOMP_MINIMAL ||
+            install_seccomp_native(&listener_fd) != 0) {
+            degrade(EDGEC_LAUNCH_DEGRADED_SECCOMP, "native seccomp");
+            *degraded = g_degraded;
+            return EDGEC_LAUNCH_ERR_SYSTEM;
+        }
+    } else if (spec->seccomp_profile == EDGEC_LAUNCH_SECCOMP_MINIMAL &&
+               install_seccomp_minimal() != 0) {
         degrade(EDGEC_LAUNCH_DEGRADED_SECCOMP, "seccomp");
         if (require) {
             *degraded = g_degraded;
             return EDGEC_LAUNCH_ERR_SYSTEM;
         }
     }
-    close_unneeded_fds(target_fd, spec->fd_count, keep_fd);
+    close_unneeded_fds(target_fd, spec->fd_count, keep_fd, listener_fd);
     /* binfmt_script reopens /dev/fd/<target_fd>; execveat(AT_EMPTY_PATH) keeps
      * the script fd only when it survives the interpreter exec. */
     if (target_is_script) (void)fcntl(target_fd, F_SETFD, 0);
@@ -420,11 +515,16 @@ int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, i
         exec_env[env_count++] = proxy_env;
     }
     exec_env[env_count] = NULL;
-    /* Report success before the exec closes the CLOEXEC pipe; the parent's
-     * read then returns a full record instead of EOF. */
+    /* Report success before the exec closes the CLOEXEC result socket; native
+     * also hands the seccomp listener fd to the parent so it can allow exactly
+     * this fexecve and deny all later execve/execveat with EPERM. */
     launcher_child_result_t ok = {EDGEC_LAUNCH_OK, g_degraded};
-    ssize_t wrote = write(result_fd, &ok, sizeof(ok));
-    (void)wrote;
+    if (send_child_result(result_fd, &ok, listener_fd) != 0) {
+        if (listener_fd >= 0) close(listener_fd);
+        *degraded = g_degraded;
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (listener_fd >= 0) close(listener_fd);
     fexecve(target_fd, exec_argv, exec_env);
     *degraded = g_degraded;
     return EDGEC_LAUNCH_ERR_EXEC;

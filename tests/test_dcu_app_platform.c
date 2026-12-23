@@ -8,6 +8,7 @@
 #include <cmocka.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <openssl/evp.h>
 #include <setjmp.h>
 #include <sqlite3.h>
@@ -85,6 +86,7 @@ typedef struct {
     char db_path[400];
     char apps_dir[384];
     char registry_dir[384];
+    char data_root[384];
     char key_path[256];
     char shm_name[96];
     test_tmpdir_t tmpdir;
@@ -113,6 +115,7 @@ static void env_init(fixture_t *f) {
     snprintf(f->root, sizeof(f->root), "%s", test_tmpdir_path(&f->tmpdir));
     snprintf(f->apps_dir, sizeof(f->apps_dir), "%s/apps", f->root);
     snprintf(f->registry_dir, sizeof(f->registry_dir), "%s/registry", f->root);
+    snprintf(f->data_root, sizeof(f->data_root), "%s/app-data", f->root);
     assert_int_equal(mkdir(f->apps_dir, 0755), 0);
     assert_int_equal(mkdir(f->registry_dir, 0755), 0);
     snprintf(f->db_path, sizeof(f->db_path), "%s/platform.db", f->root);
@@ -129,6 +132,7 @@ static void env_init(fixture_t *f) {
     setenv("EDGE_SHM_NAME", f->shm_name, 1);
     setenv("EDGEC_APPS_ROOT", f->apps_dir, 1);
     setenv("EDGEC_REGISTRY_DIR", f->registry_dir, 1);
+    setenv("EDGEC_APP_DATA_ROOT", f->data_root, 1);
     setenv("EDGEC_APP_HOST_PATH", host_path, 1);
     setenv("EDGEC_LAUNCHER", "0", 1);
     setenv("EDGEC_LAUNCHER_REQUIRE_ISOLATION", "0", 1);
@@ -565,6 +569,64 @@ static void test_platform_install_settings_lifecycle(void **state) {
                                      sizeof(reason)),
                      -1);
     assert_string_equal(reason, "no_schema");
+
+    fixture_close(&f);
+    assert_int_equal(g_teardown_ok, 1);
+}
+
+static void test_platform_uninstall_data_dir_purge(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_open(&f, 1);
+    rest_control_port_t *p = &f.port;
+
+    char *manifest =
+        manifest_build("dcu-demo", "1.0.0", "[\"dcu@1\"]",
+                       "[\"product.dcu.area.voltage.min\"]", "[\"app.dcu-demo.value\"]",
+                       kPointsScalar, kSettingsV1);
+    const uint8_t wasm_ok[8] = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00};
+    assert_int_equal(
+        p->install_app(p->ctx, manifest, "x", 0, NULL, wasm_ok, sizeof(wasm_ok), "data-1"), 0);
+    free(manifest);
+
+    assert_int_equal(mkdir(f.data_root, 0755), 0);
+    char appdir[1024];
+    char subdir[2048];
+    char datafile[2048];
+    char outside[1024];
+    char escape[2048];
+    snprintf(appdir, sizeof(appdir), "%s/dcu-demo", f.data_root);
+    snprintf(subdir, sizeof(subdir), "%s/sub", appdir);
+    snprintf(datafile, sizeof(datafile), "%s/sub/db.bin", appdir);
+    snprintf(outside, sizeof(outside), "%s/outside.txt", f.data_root);
+    snprintf(escape, sizeof(escape), "%s/escape", appdir);
+    assert_int_equal(mkdir(appdir, 0755), 0);
+    assert_int_equal(mkdir(subdir, 0755), 0);
+    int fd = open(datafile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    assert_int_equal((int)write(fd, "DATA", 4), 4);
+    close(fd);
+    fd = open(outside, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    assert_int_equal((int)write(fd, "KEEP", 4), 4);
+    close(fd);
+    assert_int_equal(symlink("../outside.txt", escape), 0);
+
+    assert_int_equal(p->uninstall_app(p->ctx, "dcu-demo", "keep", NULL), 0);
+    pump_loop(&f, 8);
+    assert_int_equal(access(datafile, F_OK), 0);
+    assert_int_equal(access(outside, F_OK), 0);
+
+    manifest = manifest_build("dcu-demo", "1.0.0", "[\"dcu@1\"]",
+                              "[\"product.dcu.area.voltage.min\"]", "[\"app.dcu-demo.value\"]",
+                              kPointsScalar, kSettingsV1);
+    assert_int_equal(
+        p->install_app(p->ctx, manifest, "x", 0, NULL, wasm_ok, sizeof(wasm_ok), "data-2"), 0);
+    free(manifest);
+    assert_int_equal(p->uninstall_app(p->ctx, "dcu-demo", "purge", NULL), 0);
+    pump_loop(&f, 8);
+    assert_int_equal(access(appdir, F_OK), -1);
+    assert_int_equal(access(outside, F_OK), 0);
 
     fixture_close(&f);
     assert_int_equal(g_teardown_ok, 1);
@@ -1468,6 +1530,7 @@ int main(void) {
         cmocka_unit_test(test_platform_create_fail_closed),
         cmocka_unit_test(test_platform_keyring_and_invalid_packages),
         cmocka_unit_test(test_platform_install_settings_lifecycle),
+        cmocka_unit_test(test_platform_uninstall_data_dir_purge),
         cmocka_unit_test(test_platform_upgrade_and_grants),
         cmocka_unit_test(test_platform_upgrade_package_id_must_match),
         cmocka_unit_test(test_platform_grants_secrets_time_registry),

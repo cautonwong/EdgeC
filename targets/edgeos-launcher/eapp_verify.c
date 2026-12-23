@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/memfd.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <stdint.h>
@@ -14,7 +15,27 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#endif
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x0002
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x0004
+#endif
+#ifndef F_SEAL_WRITE
+#define F_SEAL_WRITE 0x0008
+#endif
+#ifndef SYS_memfd_create
+#define SYS_memfd_create __NR_memfd_create
+#endif
 
 #include "edge_launcher_port.h"
 
@@ -70,15 +91,21 @@ static int read_pubkey(const char *path, uint8_t key[32], char *reason, size_t s
     return -1;
 }
 
-static int digest_matches_hex(const uint8_t digest[32], const char *hex) {
-    if (!app_manifest_sha256_hex_valid(hex)) return 0;
+static int hex_to_digest(const char *hex, uint8_t digest[32]) {
+    if (!app_manifest_sha256_hex_valid(hex)) return -1;
     for (size_t i = 0; i < 32; i++) {
         int hi = hex_value(hex[i * 2]);
         int lo = hex_value(hex[i * 2 + 1]);
-        if (hi < 0 || lo < 0) return 0;
-        if ((uint8_t)((hi << 4) | lo) != digest[i]) return 0;
+        if (hi < 0 || lo < 0) return -1;
+        digest[i] = (uint8_t)((hi << 4) | lo);
     }
-    return 1;
+    return 0;
+}
+
+static int digest_matches_hex(const uint8_t digest[32], const char *hex) {
+    uint8_t expected[32];
+    if (hex_to_digest(hex, expected) != 0) return 0;
+    return CRYPTO_memcmp(digest, expected, sizeof(expected)) == 0;
 }
 
 static int parse_positive_u32(cJSON *item, uint32_t *out, const char *message, char *reason,
@@ -504,28 +531,87 @@ static int hash_file(int fd, uint8_t out[32]) {
 static int write_all(int fd, const uint8_t *data, size_t len) {
     while (len) {
         ssize_t n = write(fd, data, len);
-        if (n <= 0) return -1;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) return -1;
         data += n;
         len -= (size_t)n;
     }
     return 0;
 }
 
-static int materialize_payload(const char *apps_root, const char *app_id,
-                               const uint8_t *payload, size_t payload_len,
-                               const char *expected_sha256, int require_elf, char *out,
-                               size_t out_size, int *out_fd, char *reason, size_t reason_size) {
+/* Native ELF runs from a sealed memfd verified in place, never a disk path. */
+int launcher_materialize_native(const char *apps_root, const char *app_id,
+                                const uint8_t *payload, size_t payload_len,
+                                const char *entry_sha256, char *out, size_t out_size,
+                                int *out_fd, char *reason, size_t reason_size) {
+    (void)apps_root;
+    (void)app_id;
+    if (!payload || payload_len == 0 || !out || !out_fd || !entry_sha256 ||
+        !app_manifest_sha256_hex_valid(entry_sha256)) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    uint8_t expected[32];
+    if (hex_to_digest(entry_sha256, expected) != 0) {
+        set_reason(reason, reason_size, "manifest entry_sha256 is invalid");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    if (payload_len < 4 || memcmp(payload, "\x7f" "ELF", 4) != 0) {
+        set_reason(reason, reason_size, "native payload must be an ELF binary");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    int fd = (int)syscall(SYS_memfd_create, "edgeos-native", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) {
+        set_reason(reason, reason_size, "cannot create sealed native memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    uint8_t memfd_hash[32];
+    if (write_all(fd, payload, payload_len) != 0 || lseek(fd, 0, SEEK_SET) != 0 ||
+        hash_file(fd, memfd_hash) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "cannot verify sealed native memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    if (CRYPTO_memcmp(expected, memfd_hash, sizeof(expected)) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "native payload sha256 mismatch");
+        return EDGEC_LAUNCH_ERR_SIGNATURE;
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0 ||
+        fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) {
+        close(fd);
+        set_reason(reason, reason_size, "cannot seal native memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    int high = fcntl(fd, F_DUPFD_CLOEXEC, 256);
+    close(fd);
+    if (high < 0) {
+        set_reason(reason, reason_size, "cannot hold sealed native memfd");
+        return EDGEC_LAUNCH_ERR_SYSTEM;
+    }
+    int path_len = snprintf(out, out_size, "memfd:edgeos-native");
+    if (path_len < 0 || (size_t)path_len >= out_size) {
+        close(high);
+        set_reason(reason, reason_size, "payload path too long");
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
+    *out_fd = high;
+    return EDGEC_LAUNCH_OK;
+}
+
+int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
+                                 const uint8_t *payload, size_t payload_len, char *out,
+                                 size_t out_size, int *out_fd, char *reason,
+                                 size_t reason_size) {
     if (!apps_root || !app_id || !payload || payload_len == 0 || !out || !out_fd) {
         set_reason(reason, reason_size, "bad payload arguments");
         return EDGEC_LAUNCH_ERR_ARG;
     }
     int is_script = payload_len >= 2 && payload[0] == '#' && payload[1] == '!';
-    if (require_elf) {
-        if (payload_len < 4 || memcmp(payload, "\x7f" "ELF", 4) != 0) {
-            set_reason(reason, reason_size, "native payload must be an ELF binary");
-            return EDGEC_LAUNCH_ERR_SIGNATURE;
-        }
-    } else if (payload_len < 4 || (memcmp(payload, "\x7f" "ELF", 4) != 0 && !is_script)) {
+    if (payload_len < 4 || (memcmp(payload, "\x7f" "ELF", 4) != 0 && !is_script)) {
         set_reason(reason, reason_size, "sidecar payload is not an executable entry");
         return EDGEC_LAUNCH_ERR_PATH;
     }
@@ -536,10 +622,6 @@ static int materialize_payload(const char *apps_root, const char *app_id,
         hash_len != sizeof(payload_hash)) {
         set_reason(reason, reason_size, "cannot hash payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;
-    }
-    if (expected_sha256 && !digest_matches_hex(payload_hash, expected_sha256)) {
-        set_reason(reason, reason_size, "native payload sha256 mismatch");
-        return EDGEC_LAUNCH_ERR_SIGNATURE;
     }
 
     char root_real[PATH_MAX]; // stack-ok: launcher is single-threaded, one spawn at a time
@@ -563,13 +645,14 @@ static int materialize_payload(const char *apps_root, const char *app_id,
         set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
-    n = snprintf(tmp, sizeof(tmp), "%s.tmp", target);
+    n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", target, (long)getpid());
     if (n < 0 || (size_t)n >= sizeof(tmp)) {
         set_reason(reason, reason_size, "payload path too long");
         return EDGEC_LAUNCH_ERR_PATH;
     }
 
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0755);
+    unlink(tmp);
+    int fd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
     if (fd < 0 || write_all(fd, payload, payload_len) != 0 || fchmod(fd, 0755) != 0 ||
         fsync(fd) != 0) {
         int saved = errno;
@@ -579,32 +662,37 @@ static int materialize_payload(const char *apps_root, const char *app_id,
         set_reason(reason, reason_size, "cannot write payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-    close(fd);
-
-    fd = open(tmp, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     uint8_t file_hash[32];
-    int hash_rc = fd >= 0 ? hash_file(fd, file_hash) : -1;
-    if (fd >= 0) close(fd);
-    int matches = hash_rc == 0 &&
-                  (expected_sha256 ? digest_matches_hex(file_hash, expected_sha256)
-                                   : CRYPTO_memcmp(payload_hash, file_hash,
-                                                   sizeof(file_hash)) == 0);
-    if (!matches) {
+    if (lseek(fd, 0, SEEK_SET) != 0 || hash_file(fd, file_hash) != 0 ||
+        CRYPTO_memcmp(payload_hash, file_hash, sizeof(file_hash)) != 0) {
+        close(fd);
         unlink(tmp);
         set_reason(reason, reason_size, "payload hash mismatch");
         return EDGEC_LAUNCH_ERR_SIGNATURE;
     }
+    struct stat written_st;
+    if (fstat(fd, &written_st) != 0 || !S_ISREG(written_st.st_mode) ||
+        written_st.st_uid != 0 || (written_st.st_mode & (S_ISUID | S_ISGID)) ||
+        (written_st.st_mode & S_IXUSR) == 0) {
+        close(fd);
+        unlink(tmp);
+        set_reason(reason, reason_size, "payload is not a root-owned executable");
+        return EDGEC_LAUNCH_ERR_PATH;
+    }
     if (rename(tmp, target) != 0) {
+        close(fd);
         unlink(tmp);
         set_reason(reason, reason_size, "cannot publish payload");
         return EDGEC_LAUNCH_ERR_SYSTEM;
     }
-
-    int open_script = !require_elf && is_script;
-    int opened = open(target, (open_script ? O_RDONLY : O_PATH) | O_CLOEXEC);
+    char proc_path[48];
+    snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", fd);
+    int opened = open(proc_path, (is_script ? O_RDONLY : O_PATH) | O_CLOEXEC);
+    close(fd);
     struct stat st;
-    if (opened < 0 || fstat(opened, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 ||
-        (st.st_mode & (S_ISUID | S_ISGID)) || (st.st_mode & S_IXUSR) == 0) {
+    if (opened < 0 || fstat(opened, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_dev != written_st.st_dev || st.st_ino != written_st.st_ino ||
+        st.st_uid != 0 || (st.st_mode & (S_ISUID | S_ISGID)) || (st.st_mode & S_IXUSR) == 0) {
         if (opened >= 0) close(opened);
         set_reason(reason, reason_size, "payload is not a root-owned executable");
         return EDGEC_LAUNCH_ERR_PATH;
@@ -623,24 +711,4 @@ static int materialize_payload(const char *apps_root, const char *app_id,
     }
     *out_fd = high;
     return EDGEC_LAUNCH_OK;
-}
-
-int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
-                                 const uint8_t *payload, size_t payload_len, char *out,
-                                 size_t out_size, int *out_fd, char *reason,
-                                 size_t reason_size) {
-    return materialize_payload(apps_root, app_id, payload, payload_len, NULL, 0, out, out_size,
-                               out_fd, reason, reason_size);
-}
-
-int launcher_materialize_native(const char *apps_root, const char *app_id,
-                                const uint8_t *payload, size_t payload_len,
-                                const char *entry_sha256, char *out, size_t out_size,
-                                int *out_fd, char *reason, size_t reason_size) {
-    if (!entry_sha256 || !app_manifest_sha256_hex_valid(entry_sha256)) {
-        set_reason(reason, reason_size, "manifest entry_sha256 is required for native");
-        return EDGEC_LAUNCH_ERR_SIGNATURE;
-    }
-    return materialize_payload(apps_root, app_id, payload, payload_len, entry_sha256, 1, out,
-                               out_size, out_fd, reason, reason_size);
 }

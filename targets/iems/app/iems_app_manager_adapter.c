@@ -20,6 +20,7 @@
 #include "iems_apps_json.h"
 #include "iems_app_package_store.h"
 #include "edge_app_task_sqlite.h"
+#include "edge_app_data.h"
 #include "edge_authz_sqlite.h"
 #include "edge_registry_snapshot.h"
 #include "edge_secret_sqlite.h"
@@ -390,6 +391,13 @@ int iems_ctrl_uninstall_app(void *ctx, const char *app_id, const char *dispositi
         LOG_WARN(LOG_CAT_CORE, "AppMgr: uninstall rolled back for %s: %s", app_id,
                  reason_text[0] ? reason_text : "transaction failed");
         return -1;
+    }
+    if (opts.disposition == APP_UNINSTALL_PURGE) {
+        const char *data_root = iems_config_get("EDGEC_APP_DATA_ROOT");
+        if (!data_root || !data_root[0]) data_root = "/var/edgeos/data/apps";
+        if (edge_app_data_purge(data_root, app_id) != 0) {
+            LOG_ERROR(LOG_CAT_CORE, "AppMgr: data_dir purge incomplete for %s", app_id);
+        }
     }
     iems_ctrl_refresh_grants(control);
     if (opts.disposition == APP_UNINSTALL_PURGE ||

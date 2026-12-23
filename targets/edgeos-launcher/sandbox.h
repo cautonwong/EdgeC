@@ -29,15 +29,18 @@ int launcher_map_inherited_fds(const int received[], uint32_t fd_count);
 
 /**
  * Child side after fork: map inherited fds, apply cgroup/mount/uid/seccomp,
- * then fexecve(). egress_proxy_fd is the mapped proxy fd (or -1). Returns
- * only on failure; *degraded carries applied-bit gaps.
+ * then fexecve(). egress_proxy_fd is the mapped proxy fd (or -1).
+ * native_no_exec installs the native no-exec filter and passes its
+ * SECCOMP_RET_USER_NOTIF listener fd to the parent on result_fd. Returns only
+ * on failure; *degraded carries applied-bit gaps.
  */
 int launcher_child_sandbox(const launch_spec_t *spec, const char *cgroup_root, int target_fd,
                            const char *argv0, int target_is_script, const char *args[],
                            const char *env[], const int received[], int keep_fd, int result_fd,
-                           int egress_proxy_fd, uint32_t *degraded);
+                           int egress_proxy_fd, int native_no_exec, uint32_t *degraded);
 
-/** Built-in seccomp filter for layout assertions in tests. */
+/** Built-in seccomp filters for layout assertions in tests. */
 const struct sock_filter *launcher_seccomp_minimal_filter(size_t *len);
+const struct sock_filter *launcher_seccomp_native_filter(size_t *len);
 
 #endif

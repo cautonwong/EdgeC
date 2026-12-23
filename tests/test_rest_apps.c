@@ -6,6 +6,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 
 #include <cjson/cJSON.h>
 #include <cmocka.h>
+#include <fcntl.h>
 #include <setjmp.h>
 #include <sqlite3.h>
 #include <stdarg.h>
@@ -13,6 +14,7 @@ __attribute__((weak)) int iems_target_config_load(int argc, char **argv, char *r
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <uv.h>
 
@@ -1134,6 +1136,110 @@ static void test_rest_apps_uninstall_purge(void **state) {
     unlink(db_path);
 }
 
+static void test_rest_apps_uninstall_data_dir(void **state) {
+    uv_loop_t *loop = (uv_loop_t *)*state;
+    const char *db_path = "test_rest_apps_data.db";
+    unlink(db_path);
+
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_svc_t *db = sqlite_svc_create(loop, &cfg);
+    assert_non_null(db);
+    _trust_clock(db);
+
+    size_t mgr_size = edge_app_mgr_storage_size();
+    void *mgr_mem = malloc(mgr_size);
+    edge_app_repo_t app_repo = app_repo_sqlite(db);
+    edge_app_mgr_t *mgr = edge_app_mgr_create_with_repo_in(mgr_mem, mgr_size, loop, &app_repo,
+                                                           NULL);
+    assert_non_null(mgr);
+    edge_app_mgr_set_apps_dir(mgr, TEST_APPS_DIR);
+
+    datahub_t *hub = calloc(1, sizeof(datahub_t));
+    service_t *svc = service_new(loop, hub, (arbiter_t *)0x1234, NULL, NULL);
+    assert_non_null(svc);
+    iems_control_ctx_t control_ctx;
+    rest_control_port_t control;
+    iems_control_port_init(&control, &control_ctx, mgr, NULL, db, NULL);
+    service_set_control_port(svc, &control);
+    g_legacy_state.legacy_upload = true;
+
+    char root_tmpl[] = "/tmp/edgec-iems-appdata-XXXXXX";
+    char *data_root = mkdtemp(root_tmpl);
+    assert_non_null(data_root);
+    assert_int_equal(setenv("EDGEC_APP_DATA_ROOT", data_root, 1), 0);
+
+    char *manifest = _manifest_for("data-app", "1.0.0");
+    char *body = _upload_body("data-app", manifest, "0061736d01000000000141", "data-keep-1");
+    assert_non_null(body);
+    char *resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    free(body);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+
+    char appdir[1024];
+    char subdir[2048];
+    char datafile[2048];
+    char outside[512];
+    char escape[2048];
+    snprintf(appdir, sizeof(appdir), "%s/data-app", data_root);
+    snprintf(subdir, sizeof(subdir), "%s/sub", appdir);
+    snprintf(datafile, sizeof(datafile), "%s/sub/db.bin", appdir);
+    snprintf(outside, sizeof(outside), "%s/outside.txt", data_root);
+    snprintf(escape, sizeof(escape), "%s/escape", appdir);
+    assert_int_equal(mkdir(appdir, 0755), 0);
+    assert_int_equal(mkdir(subdir, 0755), 0);
+    int fd = open(datafile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    assert_int_equal((int)write(fd, "DATA", 4), 4);
+    close(fd);
+    fd = open(outside, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert_true(fd >= 0);
+    assert_int_equal((int)write(fd, "KEEP", 4), 4);
+    close(fd);
+    assert_int_equal(symlink("../outside.txt", escape), 0);
+
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/uninstall",
+                         "{\"app_id\":\"data-app\",\"disposition\":\"keep\"}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+    assert_int_equal(access(datafile, F_OK), 0);
+    assert_int_equal(access(outside, F_OK), 0);
+
+    body = _upload_body("data-app", manifest, "0061736d01000000000141", "data-keep-2");
+    assert_non_null(body);
+    resp = dispatch_legacy(svc, "POST", "/api/v1/apps/upload", body);
+    free(body);
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+
+    resp = rest_dispatch(svc, "POST", "/api/v1/apps/uninstall",
+                         "{\"app_id\":\"data-app\",\"disposition\":\"purge\"}");
+    assert_non_null(resp);
+    assert_non_null(strstr(resp, "\"status\":\"ok\""));
+    free(resp);
+    _drain_app_jobs(mgr, loop);
+    assert_int_equal(access(appdir, F_OK), -1);
+    assert_int_equal(access(outside, F_OK), 0);
+
+    char cleanup[600];
+    snprintf(cleanup, sizeof(cleanup), "rm -rf %s", data_root);
+    assert_int_equal(system(cleanup), 0);
+    unsetenv("EDGEC_APP_DATA_ROOT");
+    service_delete(svc);
+    edge_app_mgr_destroy(mgr);
+    free(mgr_mem);
+    free(manifest);
+    sqlite_svc_destroy(db);
+    free(hub);
+    unlink(db_path);
+}
+
 static void test_rest_apps_install_requires_trusted_clock(void **state) {
     uv_loop_t *loop = (uv_loop_t *)*state;
     const char *db_path = "test_rest_apps_clock.db";
@@ -1340,6 +1446,7 @@ int main(void) {
         cmocka_unit_test_setup_teardown(test_rest_apps_package, setup, teardown),
         cmocka_unit_test(test_rest_apps_package_key_env),
         cmocka_unit_test_setup_teardown(test_rest_apps_uninstall_purge, setup, teardown),
+        cmocka_unit_test_setup_teardown(test_rest_apps_uninstall_data_dir, setup, teardown),
         cmocka_unit_test_setup_teardown(test_rest_apps_install_requires_trusted_clock, setup,
                                         teardown),
         cmocka_unit_test(test_rest_apps_package_key_file),

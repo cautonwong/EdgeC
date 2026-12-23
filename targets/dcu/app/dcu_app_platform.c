@@ -28,6 +28,7 @@
 #include "edge_launcher_client.h"
 #include "edge_launcher_env.h"
 #include "edgeos/edge_app_mgr.h"
+#include "edge_app_data.h"
 #include "edge_authz_sqlite.h"
 #include "edgeos/edge_eapp.h"
 #include "edgeos/edge_app_export.h"
@@ -350,6 +351,10 @@ static int uninstall_app(dcu_app_platform_t *platform, const char *app_id,
     }
     if (opts.disposition == APP_UNINSTALL_PURGE) {
         app_settings_remove(platform->db, app_id);
+        if (edge_app_data_purge(config_or("EDGEC_APP_DATA_ROOT", "/var/edgeos/data/apps"),
+                                app_id) != 0) {
+            LOG_ERROR(LOG_CAT_CORE, "AppPlatform: data_dir purge incomplete for %s", app_id);
+        }
     }
     refresh_grants(platform);
     publish_snapshot(platform);

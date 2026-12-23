@@ -2,6 +2,7 @@ add_executable(edgeos-launcher
     main.c
     config_load.c
     sandbox.c
+    egress_broker.c
     wire.c
     eapp_verify.c
     ../../infra/platform/src/edge_sd_notify.c

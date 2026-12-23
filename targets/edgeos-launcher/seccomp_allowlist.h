@@ -75,6 +75,7 @@
         ALLOW_SYS(__NR_sendmsg), ALLOW_SYS(__NR_recvmsg), ALLOW_SYS(__NR_arch_prctl), ALLOW_SYS(__NR_prctl),    \
         ALLOW_SYS(__NR_open), ALLOW_SYS(__NR_access), ALLOW_SYS(__NR_faccessat2),        \
         ALLOW_SYS(__NR_openat2), ALLOW_SYS(__NR_readlink), ALLOW_SYS(__NR_readlinkat),  \
-        ALLOW_SYS(__NR_getsockname), ALLOW_SYS(__NR_getpeername), ALLOW_SYS(__NR_getsockopt)
+        ALLOW_SYS(__NR_getsockname), ALLOW_SYS(__NR_getpeername), ALLOW_SYS(__NR_getsockopt), \
+        ALLOW_SYS(__NR_shutdown)
 
 #endif

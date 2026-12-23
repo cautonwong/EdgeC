@@ -90,7 +90,8 @@ int edge_launcher_env_entry_valid(const char *entry) {
     };
     static const char *deny_exact[] = {
         "PATH", "HOME", "TMPDIR", "IFS", "ENV", "BASH_ENV", "SHELLOPTS",
-        "RUBYOPT", "NODE_OPTIONS", "TZDIR", "HOSTALIASES", NULL
+        "RUBYOPT", "NODE_OPTIONS", "TZDIR", "HOSTALIASES",
+        "EDGEC_DEVICE_FDS", "EDGEC_EGRESS_PROXY_FD", NULL
     };
     if (!entry) return EDGEC_LAUNCH_ERR_ARG;
     const char *eq = strchr(entry, '=');

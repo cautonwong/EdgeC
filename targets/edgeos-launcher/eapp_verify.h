@@ -42,10 +42,11 @@ int launcher_read_eapp(const char *apps_root, const char *app_id, const char *pu
                        size_t *payload_len, char *reason, size_t reason_size);
 
 /**
- * Materialize a verified native ELF payload to the root-owned
- * `<apps_root>/<app_id>/app.payload`, verify its SHA-256 against the signed
- * manifest entry_sha256, and open the image for fexecve(). Rejects non-ELF
- * payloads (including #! scripts) with EDGEC_LAUNCH_ERR_SIGNATURE.
+ * Materialize a verified native ELF payload into a sealed memfd, verify its
+ * SHA-256 against the signed manifest entry_sha256 with CRYPTO_memcmp(), apply
+ * F_SEAL_WRITE|F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL, and return the sealed fd
+ * for fexecve(). No on-disk payload path exists. Rejects non-ELF payloads
+ * (including #! scripts) with EDGEC_LAUNCH_ERR_SIGNATURE.
  */
 int launcher_materialize_native(const char *apps_root, const char *app_id,
                                 const uint8_t *payload, size_t payload_len,
@@ -53,9 +54,10 @@ int launcher_materialize_native(const char *apps_root, const char *app_id,
                                 int *out_fd, char *reason, size_t reason_size);
 
 /**
- * Extract a sidecar payload to the root-owned `<apps_root>/<app_id>/app.payload`,
- * verify its SHA-256 against the signed payload bytes, and open the executable
- * image for fexecve(). The app directory must already exist and resolve inside
+ * Extract a sidecar payload to the root-owned `<apps_root>/<app_id>/app.payload`
+ * with O_EXCL|O_NOFOLLOW temp creation and an fd-anchored reopen, verify its
+ * SHA-256 against the signed payload bytes, and open the executable image for
+ * fexecve(). The app directory must already exist and resolve inside
  * apps_root. Returns 0 with out/out_fd, or a negative edge_launch_error_t.
  */
 int launcher_materialize_sidecar(const char *apps_root, const char *app_id,
