@@ -5,6 +5,7 @@
 
 #include "iems_app_host_ports.h"
 
+#include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,7 @@
 #include "iems_node.h"
 #include "iems_point_model.h"
 #include "iems_product_profile.h"
+#include "sqlite_service.h"
 #include "iems_task_loader.h"
 
 #define IEMS_APP_BASE_DEFAULT 131072u
@@ -31,6 +33,11 @@
 static int fail(char *reason, size_t cap, const char *code) {
     if (reason && cap) snprintf(reason, cap, "%s", code);
     return -1;
+}
+
+static void wipe_bytes(void *ptr, size_t len) {
+    volatile unsigned char *bytes = (volatile unsigned char *)ptr;
+    while (len--) *bytes++ = 0;
 }
 
 static int iems_tag_map(void *ctx, uint32_t tag_id, uint32_t *dense) {
@@ -250,7 +257,8 @@ static int iems_command_submit(void *ctx, const char *app_id, uint32_t handle,
     return 0;
 }
 
-static int iems_stream_pull(void *ctx, const char *app_id, uint64_t after_cursor, uint32_t limit,
+static int iems_stream_pull(void *ctx, const char *app_id, const uint32_t *allowed_handles,
+                            size_t allowed_count, uint64_t after_cursor, uint32_t limit,
                             app_host_stream_record_t *records, size_t cap, size_t *count,
                             char *reason, size_t reason_size) {
     iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
@@ -261,8 +269,9 @@ static int iems_stream_pull(void *ctx, const char *app_id, uint64_t after_cursor
     app_stream_sqlite_row_t *rows = calloc(limit, sizeof(*rows));
     if (!rows) return fail(reason, reason_size, "denied_quota");
     size_t total = 0;
-    int rc = app_stream_sqlite_pull(self->db, app_id, after_cursor, limit, rows, limit, &total,
-                                    reason, reason_size);
+    int rc = app_stream_sqlite_pull((sqlite3 *)sqlite_svc_get_db_handle(self->db),
+                                    APP_STREAM_SCHEMA_SNF, allowed_handles, allowed_count, app_id,
+                                    after_cursor, limit, rows, limit, &total, reason, reason_size);
     if (rc != 0) {
         free(rows);
         return -1;
@@ -287,7 +296,8 @@ static int iems_stream_ack(void *ctx, const char *app_id, uint64_t cursor, char 
                            size_t reason_size) {
     iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
     if (!self || !self->db || !app_id) return fail(reason, reason_size, "internal");
-    return app_stream_sqlite_ack(self->db, app_id, cursor, reason, reason_size);
+    return app_stream_sqlite_ack((sqlite3 *)sqlite_svc_get_db_handle(self->db), app_id, cursor,
+                                 reason, reason_size);
 }
 
 static const char *iems_device_key_path(void *ctx) {
@@ -297,6 +307,7 @@ static const char *iems_device_key_path(void *ctx) {
 
 static int iems_secret_get(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
                            char *reason, size_t reason_size) {
+    if (out && cap) wipe_bytes(out, cap);
     iems_app_host_ctx_t *self = (iems_app_host_ctx_t *)ctx;
     if (!self || !self->db || !app_id || !key || !out || cap == 0) {
         return fail(reason, reason_size, "internal");
@@ -310,6 +321,7 @@ static int iems_secret_get(void *ctx, const char *app_id, const char *key, char 
         out[len] = '\0';
         return 0;
     }
+    wipe_bytes(out, cap);
     if (rc == EDGE_SECRET_TOO_LARGE || (rc == EDGE_SECRET_OK && len >= cap)) {
         return fail(reason, reason_size, "too_large");
     }

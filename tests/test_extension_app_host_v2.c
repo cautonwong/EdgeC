@@ -37,6 +37,7 @@
 #define APP_CAP 4096u
 #define TEST_STREAM_DB "test_extension_app_host_v2_stream.db"
 #define TEST_SECRET_MAX 8
+#define TEST_MAX_PENDING_COMMANDS 16
 
 static const product_point_t kNoPoints[1] = {{0}};
 
@@ -62,6 +63,8 @@ typedef struct {
     int publish_calls;
     int log_count;
     uint64_t now_ms;
+    int now_calls;
+    int stream_pull_calls;
     sqlite3 *stream_db;
     char stream_path[256];
     test_secret_entry_t secrets[TEST_SECRET_MAX];
@@ -87,6 +90,7 @@ static int test_tag_map(void *ctx, uint32_t tag_id, uint32_t *dense) {
 
 static uint64_t fixture_now_ms(void *ctx) {
     fixture_t *f = ctx;
+    f->now_calls++;
     return f->now_ms;
 }
 
@@ -198,10 +202,14 @@ static uint64_t stream_acked_cursor(fixture_t *f, const char *app_id) {
     return cursor;
 }
 
-static int test_stream_pull(void *ctx, const char *app_id, uint64_t after_cursor, uint32_t limit,
+static int test_stream_pull(void *ctx, const char *app_id, const uint32_t *allowed_handles,
+                            size_t allowed_count, uint64_t after_cursor, uint32_t limit,
                             app_host_stream_record_t *records, size_t cap, size_t *count,
                             char *reason, size_t reason_size) {
+    (void)allowed_handles;
+    (void)allowed_count;
     fixture_t *f = ctx;
+    f->stream_pull_calls++;
     if (stream_open(f) != 0) {
         snprintf(reason, reason_size, "internal");
         return -1;
@@ -984,6 +992,15 @@ static void test_stream_and_secret_ac7(void **state) {
     cJSON_Delete(root);
 
     /* stream_ack requires stream.read; removing it leaves the durable cursor intact. */
+    assert_int_equal(f.stream_pull_calls, 3);
+    f.product.stream_pull = NULL;
+    assert_int_equal(app_call(&f, app_fd, &next_id, "stream_pull",
+                              "{\"after_cursor\":0,\"limit\":4}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "not_supported");
+    cJSON_Delete(root);
+    f.product.stream_pull = test_stream_pull;
     const app_grant_cache_grant_t restricted[] = {
         {"demo", "points.publish", "app.demo.value", 1},
         {"demo", "command.submit", "U_A", 1},
@@ -995,6 +1012,13 @@ static void test_stream_and_secret_ac7(void **state) {
         {"other", "secret", 1, 1, 0},
     };
     assert_int_equal(app_grant_cache_set(f.grants, restricted, 4, points, 2, 2), 0);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "stream_pull",
+                              "{\"after_cursor\":0,\"limit\":4}", resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "denied_not_granted");
+    cJSON_Delete(root);
+    assert_int_equal(f.stream_pull_calls, 3); /* pre-SQL ACL: callback never ran */
     assert_int_equal(app_call(&f, app_fd, &next_id, "stream_ack", "{\"cursor\":99}", resp,
                               sizeof(resp)),
                      0);
@@ -1025,12 +1049,329 @@ static void test_stream_and_secret_ac7(void **state) {
     assert_int_equal(app_host_product_now_ms() > 0, 1);
 }
 
+static void test_command_cap_ac5(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    app_host_sample_t sample = {.kind = APP_HOST_VALUE_FLOAT, .number = 1.0};
+    command_obs_t obs[TEST_MAX_PENDING_COMMANDS + 1];
+    memset(obs, 0, sizeof(obs));
+    for (int i = 0; i <= TEST_MAX_PENDING_COMMANDS; i++) {
+        char req[32];
+        snprintf(req, sizeof(req), "cap-%d", i);
+        int rc = app_host_server_send_command_write(
+            srv, req, 7, &sample, 5000, on_command_done,
+            &obs[i]);
+        if (i < TEST_MAX_PENDING_COMMANDS) {
+            assert_int_equal(rc, 0);
+        } else {
+            assert_int_equal(rc, -2);
+        }
+    }
+    for (int i = 0; i < TEST_MAX_PENDING_COMMANDS; i++) assert_int_equal(obs[i].calls, 0);
+    assert_int_equal(obs[TEST_MAX_PENDING_COMMANDS].calls, 0);
+    stop_server(srv, &f, app_fd, sockets[0]);
+    for (int i = 0; i < TEST_MAX_PENDING_COMMANDS; i++) {
+        assert_int_equal(obs[i].calls, 1);
+        assert_int_equal(obs[i].ok, 0);
+        assert_string_equal(obs[i].code, "stale");
+        assert_string_equal(obs[i].detail, "disconnected");
+    }
+    assert_int_equal(obs[TEST_MAX_PENDING_COMMANDS].calls, 0);
+    fixture_close(&f);
+}
+
+static char *make_batch_args(int count) {
+    cJSON *args = cJSON_CreateObject();
+    cJSON *items = cJSON_AddArrayToObject(args, "items");
+    for (int i = 0; i < count; i++) {
+        cJSON *item = cJSON_CreateObject();
+        cJSON_AddNumberToObject(item, "handle", (double)APP_BASE);
+        cJSON *sample = cJSON_AddObjectToObject(item, "sample");
+        cJSON *value = cJSON_AddObjectToObject(sample, "value");
+        cJSON_AddNumberToObject(value, "float", (double)(i + 1));
+        cJSON_AddStringToObject(sample, "quality", "good");
+        cJSON_AddNumberToObject(sample, "source_ts", 1.0);
+        cJSON_AddItemToArray(items, item);
+    }
+    char *text = cJSON_PrintUnformatted(args);
+    cJSON_Delete(args);
+    assert_non_null(text);
+    return text;
+}
+
+static void test_batch_rate_limit_ac4(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    f.ports.calls_per_sec = 10;
+    f.ports.publish_per_sec = 3;
+    f.now_ms = 1000;
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[4096];
+
+    char *batch = make_batch_args(4);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", batch, resp,
+                              sizeof(resp)),
+                     0);
+    free(batch);
+    cJSON *root = cJSON_Parse(resp);
+    assert_error(root, "rate_limited");
+    cJSON_Delete(root);
+    assert_int_equal(f.publish_calls, 0);
+
+    batch = make_batch_args(2);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", batch, resp,
+                              sizeof(resp)),
+                     0);
+    free(batch);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    assert_int_equal(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "count")->valueint,
+                     2);
+    cJSON_Delete(root);
+    assert_int_equal(f.publish_calls, 2);
+
+    batch = make_batch_args(2);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", batch, resp,
+                              sizeof(resp)),
+                     0);
+    free(batch);
+    root = cJSON_Parse(resp);
+    assert_error(root, "rate_limited");
+    cJSON_Delete(root);
+    assert_int_equal(f.publish_calls, 2);
+
+    const char *pub_args =
+        "{\"handle\":16,\"sample\":{\"value\":{\"float\":2.0},\"quality\":\"good\","
+        "\"source_ts\":1}}";
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish", pub_args, resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(f.publish_calls, 3);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish", pub_args, resp,
+                              sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_error(root, "rate_limited");
+    cJSON_Delete(root);
+    assert_int_equal(f.publish_calls, 3);
+
+    f.now_ms = 2000;
+    batch = make_batch_args(1);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish_batch", batch, resp,
+                              sizeof(resp)),
+                     0);
+    free(batch);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(f.publish_calls, 4);
+
+    stop_server(srv, &f, app_fd, sockets[0]);
+    fixture_close(&f);
+}
+
+static void test_keepalive_overflow_ac5(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    f.now_ms = 0;
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    usleep(2000);
+    uv_run(&f.loop, UV_RUN_NOWAIT);
+    app_host_sample_t sample = {.kind = APP_HOST_VALUE_FLOAT, .number = 1.0};
+    command_obs_t obs;
+    memset(&obs, 0, sizeof(obs));
+    assert_int_equal(app_host_server_send_command_write(srv, "far", 7, &sample, UINT64_MAX,
+                                                        on_command_done, &obs),
+                     0);
+    int calls_after_send = f.now_calls;
+    assert_true(calls_after_send >= 1 && calls_after_send <= 3);
+    for (int i = 0; i < 30; i++) {
+        usleep(1000);
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+    }
+    assert_int_equal(obs.calls, 0);
+    assert_int_equal(f.now_calls, calls_after_send);
+    stop_server(srv, &f, app_fd, sockets[0]);
+    assert_int_equal(obs.calls, 1);
+    assert_int_equal(obs.ok, 0);
+    assert_string_equal(obs.code, "stale");
+    fixture_close(&f);
+}
+
+typedef struct {
+    command_obs_t obs;
+    app_host_server_t *srv;
+} destroy_obs_t;
+
+static void on_command_done_destroy(void *ctx, const char *req_id, int ok, const char *code,
+                                    const char *detail) {
+    destroy_obs_t *d = ctx;
+    on_command_done(&d->obs, req_id, ok, code, detail);
+    if (d->srv) {
+        app_host_server_t *srv = d->srv;
+        d->srv = NULL;
+        app_host_server_destroy(srv);
+    }
+}
+
+static void test_destroy_inside_expire_commands_ac5(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    f.now_ms = 1000;
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    app_host_sample_t sample = {.kind = APP_HOST_VALUE_FLOAT, .number = 1.0};
+    destroy_obs_t d;
+    memset(&d, 0, sizeof(d));
+    d.srv = srv;
+    assert_int_equal(app_host_server_send_command_write(srv, "req-exp", 7, &sample, 1030,
+                                                        on_command_done_destroy, &d),
+                     0);
+    read_event_and_ack(&f, app_fd, "command_write", "req-exp", NULL);
+    f.now_ms = 1030;
+    for (int i = 0; i < 500 && d.obs.calls == 0; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        if (d.obs.calls == 0) usleep(1000);
+    }
+    assert_int_equal(d.obs.calls, 1);
+    assert_int_equal(d.obs.ok, 0);
+    assert_string_equal(d.obs.code, "stale");
+    for (int i = 0; i < 100; i++) uv_run(&f.loop, UV_RUN_NOWAIT);
+    close(app_fd);
+    fixture_close(&f);
+}
+
+static void test_destroy_inside_command_ack_ac5(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    f.now_ms = 1000;
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    app_host_sample_t sample = {.kind = APP_HOST_VALUE_FLOAT, .number = 1.0};
+    destroy_obs_t d;
+    memset(&d, 0, sizeof(d));
+    d.srv = srv;
+    assert_int_equal(app_host_server_send_command_write(srv, "req-ack", 7, &sample, 5000,
+                                                        on_command_done_destroy, &d),
+                     0);
+    read_event_and_ack(&f, app_fd, "command_write", "req-ack", NULL);
+    const char *frame =
+        "{\"id\":100,\"fn\":\"command_ack\",\"args\":{\"ack\":{\"req_id\":\"req-ack\","
+        "\"ok\":true,\"code\":null,\"detail\":\"applied\"}}}";
+    assert_int_equal(send_frame_fd(app_fd, frame), 0);
+    for (int i = 0; i < 500 && d.obs.calls == 0; i++) {
+        uv_run(&f.loop, UV_RUN_NOWAIT);
+        if (d.obs.calls == 0) usleep(1000);
+    }
+    assert_int_equal(d.obs.calls, 1);
+    assert_int_equal(d.obs.ok, 1);
+    assert_string_equal(d.obs.req_id, "req-ack");
+    for (int i = 0; i < 100; i++) uv_run(&f.loop, UV_RUN_NOWAIT);
+    close(app_fd);
+    fixture_close(&f);
+}
+
+static void test_value_range_validation_ac4(void **state) {
+    (void)state;
+    fixture_t f;
+    fixture_init(&f, NULL);
+    int sockets[2];
+    app_host_server_t *srv = start_server(&f, sockets);
+    int app_fd = sockets[1];
+    int next_id = 1;
+    char resp[4096];
+    const char *bad_ints[] = {"1e300", "-1e300", "1.5", "9223372036854775808"};
+    for (size_t i = 0; i < sizeof(bad_ints) / sizeof(bad_ints[0]); i++) {
+        char args[256];
+        snprintf(args, sizeof(args),
+                 "{\"handle\":7,\"value\":{\"integer\":%s},\"req_id\":\"req-range\"}",
+                 bad_ints[i]);
+        assert_int_equal(app_call(&f, app_fd, &next_id, "command_submit", args, resp,
+                                  sizeof(resp)),
+                         0);
+        cJSON *root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+        snprintf(args, sizeof(args),
+                 "{\"handle\":16,\"sample\":{\"value\":{\"integer\":%s},\"quality\":\"good\","
+                 "\"source_ts\":1}}",
+                 bad_ints[i]);
+        assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish", args, resp,
+                                  sizeof(resp)),
+                         0);
+        root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+    }
+    const char *bad_ts[] = {"-1", "1.5", "-1e300", "1e300"};
+    for (size_t i = 0; i < sizeof(bad_ts) / sizeof(bad_ts[0]); i++) {
+        char args[256];
+        snprintf(args, sizeof(args),
+                 "{\"handle\":16,\"sample\":{\"value\":{\"float\":1.0},\"quality\":\"good\","
+                 "\"source_ts\":%s}}",
+                 bad_ts[i]);
+        assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish", args, resp,
+                                  sizeof(resp)),
+                         0);
+        cJSON *root = cJSON_Parse(resp);
+        assert_error(root, "invalid");
+        cJSON_Delete(root);
+    }
+    assert_int_equal(f.driver_frames, 0);
+    assert_int_equal(f.publish_calls, 0);
+
+    assert_int_equal(app_call(&f, app_fd, &next_id, "command_submit",
+                              "{\"handle\":7,\"value\":{\"integer\":-5},\"req_id\":\"req-ok\"}",
+                              resp, sizeof(resp)),
+                     0);
+    cJSON *root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(f.driver_frames, 1);
+    assert_int_equal(app_call(&f, app_fd, &next_id, "point_publish",
+                              "{\"handle\":16,\"sample\":{\"value\":{\"integer\":-5},"
+                              "\"quality\":\"good\",\"source_ts\":1}}",
+                              resp, sizeof(resp)),
+                     0);
+    root = cJSON_Parse(resp);
+    assert_success(root);
+    cJSON_Delete(root);
+    assert_int_equal(f.publish_calls, 1);
+
+    stop_server(srv, &f, app_fd, sockets[0]);
+    fixture_close(&f);
+}
+
 int main(void) {
     const struct CMUnitTest tests[] = {
         cmocka_unit_test(test_publish_batch_ac4),
         cmocka_unit_test(test_command_gating_ac5),
         cmocka_unit_test(test_disconnect_marks_owned_points_bad),
         cmocka_unit_test(test_stream_and_secret_ac7),
+        cmocka_unit_test(test_command_cap_ac5),
+        cmocka_unit_test(test_batch_rate_limit_ac4),
+        cmocka_unit_test(test_keepalive_overflow_ac5),
+        cmocka_unit_test(test_destroy_inside_expire_commands_ac5),
+        cmocka_unit_test(test_destroy_inside_command_ack_ac5),
+        cmocka_unit_test(test_value_range_validation_ac4),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

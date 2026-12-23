@@ -21,8 +21,10 @@
 #include "../targets/dcu/app/config_load.h"
 #include "crypto_backend_test_support.h"
 #include "dcu_app_host_ports.h"
+#include "dcu_inventory.h"
 #include "dcu_node.h"
 #include "dcu_router.h"
+#include "dlt645_codec.h"
 #include "edge_app_host.h"
 #include "edge_secret_sqlite.h"
 #include "edgeos/app_secret.h"
@@ -30,6 +32,33 @@
 #include "support/node_create_test.h"
 
 #define APP_BASE (MAX_METERS * DCU_SLOTS_PER_DEVICE)
+
+typedef struct {
+    int calls;
+    int bus_id;
+    char protocol[16];
+    uint32_t meter_idx;
+    size_t desc_len;
+    dlt645_ctrl_desc_t desc;
+} fake_control_t;
+
+static int fake_control_submit(void *ctx, int bus_id, const char *protocol, uint32_t meter_idx,
+                               const void *desc, size_t desc_len, dcu_control_done_cb done,
+                               void *user_data) {
+    (void)done;
+    (void)user_data;
+    fake_control_t *f = ctx;
+    f->calls++;
+    f->bus_id = bus_id;
+    snprintf(f->protocol, sizeof(f->protocol), "%s", protocol ? protocol : "");
+    f->meter_idx = meter_idx;
+    f->desc_len = desc_len;
+    memset(&f->desc, 0, sizeof(f->desc));
+    if (desc && desc_len >= sizeof(dlt645_ctrl_desc_t)) {
+        memcpy(&f->desc, desc, sizeof(f->desc));
+    }
+    return 0;
+}
 
 static const char *test_key_path(void *ctx) {
     (void)ctx;
@@ -42,23 +71,28 @@ static const char *test_key_path(void *ctx) {
     return NULL;
 }
 
+static void unlink_db(const char *path) {
+    unlink(path);
+    char side[320];
+    snprintf(side, sizeof(side), "%s-wal", path);
+    unlink(side);
+    snprintf(side, sizeof(side), "%s-shm", path);
+    unlink(side);
+}
+
 static void test_dcu_v2_ports_wired(void **state) {
     (void)state;
-    char db_path[128];
-    snprintf(db_path, sizeof(db_path), "/tmp/test_dcu_v2_ports_%d.db", (int)getpid());
-    unlink(db_path);
+    char platform_db[128];
+    char node_db[128];
+    snprintf(platform_db, sizeof(platform_db), "/tmp/test_dcu_v2_platform_%d.db", (int)getpid());
+    snprintf(node_db, sizeof(node_db), "/tmp/test_dcu_v2_node_%d.db", (int)getpid());
+    unlink_db(platform_db);
+    unlink_db(node_db);
     uv_loop_t loop;
     assert_int_equal(uv_loop_init(&loop), 0);
-    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = db_path};
+    sqlite_config_t cfg = {.strategy = STRATEGY_LITE, .db_path = platform_db};
     sqlite_svc_t *db = sqlite_svc_create(&loop, &cfg);
     assert_non_null(db);
-    sqlite3 *raw = (sqlite3 *)sqlite_svc_get_db_handle(db);
-    assert_non_null(raw);
-    assert_int_equal(sqlite3_exec(raw,
-                                  "INSERT INTO telemetry (wall_ts_us, tag_id, ts, val, q, synced) "
-                                  "VALUES (3000000, 0x20010200, 3000000, 231.5, 0, 0);",
-                                  NULL, NULL, NULL),
-                     SQLITE_OK);
 
     char product_name[64];
     snprintf(product_name, sizeof(product_name), "DCU_HOST_V2_%d", (int)getpid());
@@ -74,15 +108,36 @@ static void test_dcu_v2_ports_wired(void **state) {
     assert_int_equal(edge_secret_set(&secret_store, "demo", "vendor.token", "dcu-secret", 10,
                                      secret_reason, sizeof(secret_reason)),
                      EDGE_SECRET_OK);
+    const char *big = "0123456789abcdefghijklmnop";
+    assert_int_equal(edge_secret_set(&secret_store, "demo", "big.secret", big, strlen(big),
+                                     secret_reason, sizeof(secret_reason)),
+                     EDGE_SECRET_OK);
 
-    dcu_node_config_t node_cfg = {.product_name = product_name, .db_path = NULL,
-                                  .datahub_capacity = 256, .ring_capacity = 256,
+    dcu_node_config_t node_cfg = {.product_name = product_name,
+                                  .db_path = node_db,
+                                  .datahub_capacity = 256,
+                                  .ring_capacity = 256,
                                   .poll_interval_ms = 100};
     size_t storage_size = dcu_node_storage_size(&node_cfg);
     void *node_mem = malloc(storage_size);
     assert_non_null(node_mem);
     dcu_node_t *node = dcu_node_create_in_test(node_mem, storage_size, &loop, &node_cfg);
     assert_non_null(node);
+
+    dcu_inventory_t *inv = dcu_node_get_inventory(node);
+    assert_int_equal(dcu_inventory_add(inv, "202610180001", "DLT645", 9600, 5), 0);
+    assert_int_equal(dcu_inventory_add(inv, "202610180002", "DLT645", 9600, 6), 0);
+    production_meter_t *offline = dcu_inventory_get(inv, "202610180002");
+    assert_non_null(offline);
+    offline->is_online = false;
+    assert_int_equal(dcu_node_set_relay(node, 0x20000400u, "202610180001", 5), 0);
+    assert_int_equal(dcu_node_set_relay(node, 0x20000401u, "202610180001", 5), 0);
+    assert_int_equal(dcu_node_set_relay(node, 0x20000402u, "202610180002", 6), 0);
+    fake_control_t control = {0};
+    assert_int_equal(dcu_node_set_control_port(
+                         node, (dcu_control_port_t){
+                                   .ctx = &control, .submit = fake_control_submit}),
+                     0);
 
     app_grant_cache_t *grants = calloc(1, app_grant_cache_storage_size());
     assert_non_null(grants);
@@ -91,8 +146,15 @@ static void test_dcu_v2_ports_wired(void **state) {
         {"demo", "stream.read", "product.dcu.area.voltage.min", 1},
         {"demo", "tags.read", "product.dcu.area.voltage.min", 1},
         {"demo", "secrets.read", "vendor.token", 1},
+        {"demo", "secrets.read", "big.secret", 1},
+        {"demo", "command.submit", "relay.0x20000400", 1},
+        {"demo", "command.submit", "relay.0x20000402", 1},
+        {"demo", "command.submit", "relay.0x20000499", 1},
     };
-    assert_int_equal(app_grant_cache_set(grants, grants_init, 3, NULL, 0, 1), 0);
+    assert_int_equal(app_grant_cache_set(grants, grants_init,
+                                         sizeof(grants_init) / sizeof(grants_init[0]), NULL, 0,
+                                         1),
+                     0);
 
     dcu_app_host_ctx_t ctx = {
         .app_id = "demo",
@@ -112,16 +174,37 @@ static void test_dcu_v2_ports_wired(void **state) {
     assert_non_null(ports.secret_get);
 
     char reason[128] = "";
+    uint32_t handle = 0;
+    uint8_t access = 0;
+    assert_int_equal(ports.resolve(ports.ctx, "relay.0x20000400", &handle, &access, reason,
+                                   sizeof(reason)),
+                     0);
+    assert_int_equal(handle, 0x20000400u);
+
+    /* Real dcu_storage_init schema (timestamp,tag_id,value,device_id,quality). */
+    dcu_storage_t *storage = dcu_node_get_storage(node);
+    assert_non_null(storage);
+    assert_non_null(storage->db);
+    assert_int_equal(
+        dcu_storage_write_telemetry(storage, "202610180001", 1, 0x20010200u, 231.5), 0);
+    assert_int_equal(
+        dcu_storage_write_telemetry(storage, "202610180001", 1, 0x20010200u, 232.5), 0);
+    assert_int_equal(dcu_storage_flush(storage), 0);
+
     app_host_stream_record_t records[4];
     size_t count = 0;
     assert_int_equal(ports.stream_pull(ports.ctx, 0, 4, records, 4, &count, reason,
                                        sizeof(reason)),
                      0);
-    assert_int_equal(count, 1);
-    assert_int_equal(records[0].cursor, 3000000ull);
+    assert_int_equal(count, 2);
+    assert_int_equal(records[0].cursor, 1ull);
     assert_int_equal(records[0].handle, 0x20010200u);
     assert_float_equal(records[0].sample.number, 231.5, 0.0);
-    assert_int_equal(ports.stream_ack(ports.ctx, 3000000ull, reason, sizeof(reason)), 0);
+    assert_int_equal(records[1].cursor, 2ull);
+    assert_float_equal(records[1].sample.number, 232.5, 0.0);
+    assert_true(records[0].ts_ms > 0);
+    assert_int_equal(records[0].ts_ms % 1000, 0);
+    assert_int_equal(ports.stream_ack(ports.ctx, 2ull, reason, sizeof(reason)), 0);
     assert_int_equal(ports.stream_pull(ports.ctx, 0, 4, records, 4, &count, reason,
                                        sizeof(reason)),
                      0);
@@ -132,20 +215,51 @@ static void test_dcu_v2_ports_wired(void **state) {
                                       sizeof(reason)),
                      0);
     assert_string_equal(out, "dcu-secret");
+    char small[8];
+    memset(small, 0xA5, sizeof(small));
+    assert_int_equal(ports.secret_get(ports.ctx, "big.secret", small, sizeof(small), reason,
+                                      sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "too_large");
+    for (size_t i = 0; i < sizeof(small); i++) assert_int_equal((unsigned char)small[i], 0);
 
-    /* DCU command goes through the generated OI 8000 ACL and relay map; an
-     * unmapped relay and an offline meter both fail closed. */
-    app_host_sample_t sample = {.kind = APP_HOST_VALUE_BOOLEAN, .boolean = true};
+    /* Command through the public host port (relay scope ACL + relay map + online). */
+    app_host_sample_t trip = {.kind = APP_HOST_VALUE_BOOLEAN, .boolean = true};
     char out_req[64] = "";
-    assert_int_equal(ctx.product.command_submit(&ctx, "demo", 0x20000400u, &sample, "req-1",
-                                                out_req, sizeof(out_req), reason, sizeof(reason)),
+    assert_int_equal(ports.command_submit(ports.ctx, 0x20000400u, &trip, "req-1", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
+                     0);
+    assert_string_equal(out_req, "req-1");
+    assert_int_equal(control.calls, 1);
+    assert_int_equal(control.bus_id, 5);
+    assert_int_equal(control.meter_idx, 0u);
+    assert_string_equal(control.protocol, "DLT645");
+    assert_int_equal(control.desc_len, sizeof(dlt645_ctrl_desc_t));
+    assert_int_equal(control.desc.cmd_type, DLT645_CMD_TRIP);
+
+    app_host_sample_t allow = {.kind = APP_HOST_VALUE_BOOLEAN, .boolean = false};
+    assert_int_equal(ports.command_submit(ports.ctx, 0x20000400u, &allow, "req-2", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
+                     0);
+    assert_int_equal(control.calls, 2);
+    assert_int_equal(control.desc.cmd_type, DLT645_CMD_ALLOW_CLOSE);
+
+    /* Unauthorized relay scope, unmapped relay, and offline meter all fail closed. */
+    assert_int_equal(ports.command_submit(ports.ctx, 0x20000401u, &trip, "req-3", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "denied_scope");
+    assert_int_equal(control.calls, 2);
+    assert_int_equal(ports.command_submit(ports.ctx, 0x20000499u, &trip, "req-4", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
                      -1);
     assert_string_equal(reason, "denied_policy");
-    assert_int_equal(dcu_node_set_relay(node, 0x20000400u, "202610180001", 5), 0);
-    assert_int_equal(ctx.product.command_submit(&ctx, "demo", 0x20000400u, &sample, "req-2",
-                                                out_req, sizeof(out_req), reason, sizeof(reason)),
+    assert_int_equal(control.calls, 2);
+    assert_int_equal(ports.command_submit(ports.ctx, 0x20000402u, &trip, "req-5", out_req,
+                                          sizeof(out_req), reason, sizeof(reason)),
                      -1);
     assert_string_equal(reason, "denied_policy");
+    assert_int_equal(control.calls, 2);
 
     dcu_node_destroy(node);
     free(node_mem);
@@ -153,7 +267,8 @@ static void test_dcu_v2_ports_wired(void **state) {
     uv_run(&loop, UV_RUN_NOWAIT);
     uv_loop_close(&loop);
     free(grants);
-    unlink(db_path);
+    unlink_db(platform_db);
+    unlink_db(node_db);
     unlink(key_path);
 }
 

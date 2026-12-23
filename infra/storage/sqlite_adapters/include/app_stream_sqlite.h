@@ -8,29 +8,37 @@
 extern "C" {
 #endif
 
-typedef struct sqlite_svc_s sqlite_svc_t;
+struct sqlite3;
 
-/** One SnF telemetry row exported through the app host stream port. */
+typedef enum {
+    APP_STREAM_SCHEMA_AUTO = 0,
+    APP_STREAM_SCHEMA_SNF,
+    APP_STREAM_SCHEMA_DCU,
+} app_stream_schema_t;
+
+/** One telemetry row exported through the app host stream port. */
 typedef struct {
-    uint64_t cursor;   /**< SnF wall_ts_us, monotonic per persisted record */
-    uint32_t handle;   /**< product tag id (SnF tag_id) */
-    uint64_t ts_ms;    /**< wall_ts_us converted to epoch milliseconds */
+    uint64_t cursor;   /**< monotonic row sequence over the allowed tag set */
+    uint32_t handle;   /**< product tag id (SnF tag_id / DCU OAD) */
+    uint64_t ts_ms;    /**< row wall timestamp converted to epoch milliseconds */
     double value;
     uint8_t quality;   /**< app_host_quality_t: 0 good, 1 bad, 2 uncertain */
     uint64_t source_ts;
 } app_stream_sqlite_row_t;
 
 /**
- * Read SnF telemetry rows after max(after_cursor, durable app cursor).
- * The per-app cursor table is created lazily in the product SQLite database.
- * The app host layer still filters every row through stream.read/tags.read.
+ * Read telemetry rows after max(after_cursor, durable app cursor), restricted
+ * in SQL to allowed_handles (SnF wall_ts_us schema or DCU timestamp schema).
+ * The per-app cursor table is created lazily in the same database.
  */
-int app_stream_sqlite_pull(sqlite_svc_t *db, const char *app_id, uint64_t after_cursor,
-                           uint32_t limit, app_stream_sqlite_row_t *out, size_t cap,
-                           size_t *count, char *reason, size_t reason_size);
+int app_stream_sqlite_pull(struct sqlite3 *db, app_stream_schema_t schema,
+                           const uint32_t *allowed_handles, size_t allowed_count,
+                           const char *app_id, uint64_t after_cursor, uint32_t limit,
+                           app_stream_sqlite_row_t *out, size_t cap, size_t *count, char *reason,
+                           size_t reason_size);
 
 /** Advance the durable per-app cursor monotonically (never moves backwards). */
-int app_stream_sqlite_ack(sqlite_svc_t *db, const char *app_id, uint64_t cursor, char *reason,
+int app_stream_sqlite_ack(struct sqlite3 *db, const char *app_id, uint64_t cursor, char *reason,
                           size_t reason_size);
 
 #ifdef __cplusplus

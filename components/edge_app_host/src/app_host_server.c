@@ -20,6 +20,8 @@
 typedef struct {
     uv_write_t req;
     char *data;
+    size_t len;
+    uint8_t sensitive;
 } write_req_t;
 
 
@@ -115,14 +117,26 @@ int ah_json_escape(const char *text, char *out, size_t cap) {
     return 0;
 }
 
-static void on_write(uv_write_t *req, int status) {
-    (void)status;
-    write_req_t *write = (write_req_t *)req;
+void ah_secure_zero(void *ptr, size_t len) {
+    volatile unsigned char *bytes = (volatile unsigned char *)ptr;
+    while (len--) *bytes++ = 0;
+}
+
+static void free_write_req(write_req_t *write) {
+    if (!write) return;
+    if (write->sensitive && write->data) ah_secure_zero(write->data, write->len);
     free(write->data);
     free(write);
 }
 
-int ah_send_json(app_host_server_t *srv, const char *json) {
+static void on_write(uv_write_t *req, int status) {
+    (void)status;
+    write_req_t *write = (write_req_t *)req;
+    free_write_req(write);
+}
+
+static int send_json_impl(app_host_server_t *srv, const char *json, int sensitive) {
+    if (!srv || !json) return -1;
     size_t len = strlen(json);
     write_req_t *write = calloc(1, sizeof(*write));
     if (!write) return -1;
@@ -131,15 +145,24 @@ int ah_send_json(app_host_server_t *srv, const char *json) {
         free(write);
         return -1;
     }
+    write->len = len + 4;
+    write->sensitive = (uint8_t)(sensitive ? 1 : 0);
     write_be32((uint8_t *)write->data, (uint32_t)len);
     memcpy(write->data + 4, json, len);
     uv_buf_t buf = uv_buf_init(write->data, (unsigned)(len + 4));
     if (uv_write(&write->req, (uv_stream_t *)&srv->pipe, &buf, 1, on_write) != 0) {
-        free(write->data);
-        free(write);
+        free_write_req(write);
         return -1;
     }
     return 0;
+}
+
+int ah_send_json(app_host_server_t *srv, const char *json) {
+    return send_json_impl(srv, json, 0);
+}
+
+int ah_send_json_sensitive(app_host_server_t *srv, const char *json) {
+    return send_json_impl(srv, json, 1);
 }
 
 void ah_send_error(app_host_server_t *srv, uint64_t id, const char *code) {
@@ -180,8 +203,10 @@ int ah_parse_sample(cJSON *sample_json, app_host_sample_t *out) {
         out->kind = APP_HOST_VALUE_FLOAT;
         out->number = item->valuedouble;
     } else if ((item = cJSON_GetObjectItemCaseSensitive(value, "integer")) && cJSON_IsNumber(item)) {
+        int64_t parsed = 0;
+        if (ah_json_i64(item, &parsed) != 0) return -1;
         out->kind = APP_HOST_VALUE_INTEGER;
-        out->integer = (int64_t)item->valuedouble;
+        out->integer = parsed;
         out->number = (double)out->integer;
     } else if ((item = cJSON_GetObjectItemCaseSensitive(value, "boolean")) && cJSON_IsBool(item)) {
         out->kind = APP_HOST_VALUE_BOOLEAN;
@@ -198,7 +223,11 @@ int ah_parse_sample(cJSON *sample_json, app_host_sample_t *out) {
         return -1;
     }
     cJSON *source_ts = cJSON_GetObjectItemCaseSensitive(sample_json, "source_ts");
-    if (cJSON_IsNumber(source_ts)) out->source_ts = (uint64_t)source_ts->valuedouble;
+    if (source_ts && !cJSON_IsNull(source_ts)) {
+        uint64_t ts = 0;
+        if (ah_json_u64(source_ts, &ts) != 0) return -1;
+        out->source_ts = ts;
+    }
     return 0;
 }
 
@@ -222,6 +251,17 @@ int ah_json_u64(cJSON *item, uint64_t *out) {
     return 0;
 }
 
+int ah_json_i64(cJSON *item, int64_t *out) {
+    if (item == NULL || !cJSON_IsNumber(item)) return -1;
+    double value = item->valuedouble;
+    const double limit = 9223372036854775808.0; /* 2^63; max int64 rounds up to this */
+    if (!isfinite(value) || value < -limit || value >= limit) return -1;
+    int64_t parsed = (int64_t)value;
+    if ((double)parsed != value) return -1;
+    *out = parsed;
+    return 0;
+}
+
 int ah_parse_sample_value(cJSON *value, app_host_sample_t *out) {
     if (!cJSON_IsObject(value)) return -1;
     memset(out, 0, sizeof(*out));
@@ -234,8 +274,10 @@ int ah_parse_sample_value(cJSON *value, app_host_sample_t *out) {
     }
     item = cJSON_GetObjectItemCaseSensitive(value, "integer");
     if (cJSON_IsNumber(item)) {
+        int64_t parsed = 0;
+        if (ah_json_i64(item, &parsed) != 0) return -1;
         out->kind = APP_HOST_VALUE_INTEGER;
-        out->integer = (int64_t)item->valuedouble;
+        out->integer = parsed;
         out->number = (double)out->integer;
         return 0;
     }
@@ -292,6 +334,7 @@ static void expire_commands(app_host_server_t *srv) {
         if (!slot->active) continue;
         if (slot->deadline_ms != 0 && now >= slot->deadline_ms) {
             ah_settle_command(srv, slot, 0, "stale", "deadline exceeded");
+            if (srv->closing) return;
         }
     }
 }
@@ -640,11 +683,24 @@ static void on_wake(uv_async_t *handle) {
     server_drain(srv);
 }
 
+static uint64_t saturating_add_u64(uint64_t a, uint64_t b) {
+    return b > UINT64_MAX - a ? UINT64_MAX : a + b;
+}
+
+static void keep_earliest(uint64_t *earliest, bool *has, uint64_t due) {
+    if (!*has || due < *earliest) {
+        *earliest = due;
+        *has = true;
+    }
+}
+
 static void on_keepalive(uv_timer_t *handle) {
     app_host_server_t *srv = (app_host_server_t *)handle->data;
     if (!srv || srv->closing) return;
     if (srv->ports->health_tick) srv->ports->health_tick(srv->ports->ctx);
+    if (srv->closing) return;
     expire_commands(srv);
+    if (srv->closing) return;
     uint64_t now = uv_now(srv->loop);
     /* A withheld ack must not stall the stream: drop the in-flight event once
      * its deadline passes and let the drain below send the next one. */
@@ -673,16 +729,19 @@ static void on_keepalive(uv_timer_t *handle) {
 }
 
 static void keepalive_rearm(app_host_server_t *srv) {
+    if (!srv || srv->closing) return;
     uint64_t now = uv_now(srv->loop);
     uint64_t earliest = 0;
+    bool has_earliest = false;
     if (srv->pending_event_id != 0) {
-        earliest = srv->pending_since_ms + APP_HOST_ACK_TIMEOUT_MS;
+        keep_earliest(&earliest, &has_earliest,
+                      saturating_add_u64(srv->pending_since_ms, APP_HOST_ACK_TIMEOUT_MS));
     }
     for (size_t i = 0; i < APP_HOST_MAX_SUBSCRIPTIONS; i++) {
         app_host_subscription_t *sub = &srv->subs[i];
         if (sub->hub_sub_id == 0 || sub->max_interval_ms == 0) continue;
-        uint64_t due = sub->last_send_ms + sub->max_interval_ms;
-        if (earliest == 0 || due < earliest) earliest = due;
+        keep_earliest(&earliest, &has_earliest,
+                      saturating_add_u64(sub->last_send_ms, sub->max_interval_ms));
     }
     uint64_t deadlines[2 + APP_HOST_MAX_PENDING_COMMANDS];
     size_t deadline_count = 0;
@@ -701,10 +760,9 @@ static void keepalive_rearm(app_host_server_t *srv) {
     }
     for (size_t i = 0; i < deadline_count; i++) {
         uint64_t delay = deadlines[i] > product_now ? deadlines[i] - product_now : 0;
-        uint64_t due = now + delay;
-        if (earliest == 0 || due < earliest) earliest = due;
+        keep_earliest(&earliest, &has_earliest, saturating_add_u64(now, delay));
     }
-    if (earliest == 0) {
+    if (!has_earliest) {
         uv_timer_stop(&srv->keepalive);
         return;
     }
@@ -1043,8 +1101,11 @@ static bool rate_allow(app_host_server_t *srv, const char *fn) {
 }
 
 static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
+    if (srv->closing) return;
     if (srv->ports->health_tick) srv->ports->health_tick(srv->ports->ctx);
+    if (srv->closing) return;
     expire_commands(srv);
+    if (srv->closing) return;
     char *copy = malloc(len + 1);
     if (!copy) return;
     memcpy(copy, json, len);
@@ -1086,9 +1147,9 @@ static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
             if (acked_kind[0] && srv->event_ack_cb) {
                 srv->event_ack_cb(srv->event_ack_ctx, acked_kind);
             }
-            server_drain(srv);
+            if (!srv->closing) server_drain(srv);
         }
-        keepalive_rearm(srv);
+        if (!srv->closing) keepalive_rearm(srv);
         cJSON_Delete(root);
         return;
     }
@@ -1122,7 +1183,7 @@ static void handle_frame(app_host_server_t *srv, const char *json, size_t len) {
         ah_send_error(srv, id, "invalid");
     }
     cJSON_Delete(root);
-    keepalive_rearm(srv);
+    if (!srv->closing) keepalive_rearm(srv);
 }
 
 static void on_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
@@ -1242,6 +1303,7 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
         }
         if (srv->len - offset < 4 + (size_t)frame_len) break;
         handle_frame(srv, (const char *)srv->buffer + offset + 4, frame_len);
+        if (srv->closing) return;
         offset += 4 + (size_t)frame_len;
     }
     if (offset > 0) {

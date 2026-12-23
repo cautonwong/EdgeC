@@ -271,6 +271,8 @@ def check(root):
 
     v2_spec = parse_v2_spec(root)
     if v2_spec is not None:
+        if "app_host_v2_dispatch(" not in strip_comments(read(root, HOST)):
+            errors.append(f"{HOST} does not call app_host_v2_dispatch()")
         wit_v2 = {name.replace("-", "_") for name in parse_wit_v2(root)}
         if wit_v2 != set(v2_spec):
             errors.append(

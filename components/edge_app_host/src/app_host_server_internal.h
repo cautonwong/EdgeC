@@ -125,7 +125,9 @@ struct app_host_server_s {
 
 
 /* Shared server helpers used by the host-v2 handler translation unit. */
+void ah_secure_zero(void *ptr, size_t len);
 int ah_send_json(app_host_server_t *srv, const char *json);
+int ah_send_json_sensitive(app_host_server_t *srv, const char *json);
 void ah_send_error(app_host_server_t *srv, uint64_t id, const char *code);
 const char *ah_quality_name(uint8_t quality);
 int ah_json_escape(const char *text, char *out, size_t cap);
@@ -134,6 +136,7 @@ int ah_parse_sample(cJSON *sample_json, app_host_sample_t *out);
 int ah_parse_sample_value(cJSON *value, app_host_sample_t *out);
 int ah_json_u32(cJSON *item, uint32_t *out);
 int ah_json_u64(cJSON *item, uint64_t *out);
+int ah_json_i64(cJSON *item, int64_t *out);
 app_host_pending_command_t *ah_find_command(app_host_server_t *srv, const char *req_id);
 void ah_settle_command(app_host_server_t *srv, app_host_pending_command_t *slot, int ok,
                        const char *code, const char *detail);

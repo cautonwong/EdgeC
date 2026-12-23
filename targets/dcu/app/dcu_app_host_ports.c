@@ -11,6 +11,7 @@
 #include <string.h>
 #include <time.h>
 
+#include <sqlite3.h>
 #include <uv.h>
 
 #include "app_grant_cache_sqlite.h"
@@ -26,12 +27,45 @@
 #include "edge_log.h"
 #include "edge_secret_sqlite.h"
 #include "edgeos/app_secret.h"
+#include "sqlite_service.h"
 
 #define DCU_APP_BASE_DEFAULT (MAX_METERS * DCU_SLOTS_PER_DEVICE)
 
 static int fail(char *reason, size_t cap, const char *code) {
     if (reason && cap) snprintf(reason, cap, "%s", code);
     return -1;
+}
+
+static void wipe_bytes(void *ptr, size_t len) {
+    volatile unsigned char *bytes = (volatile unsigned char *)ptr;
+    while (len--) *bytes++ = 0;
+}
+
+static void dcu_refresh_relay_tags(void *ctx) {
+    dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
+    if (!self) return;
+    self->tag_count = self->base_tag_count;
+    const dcu_relay_map_t *map = self->node ? dcu_node_relay_map(self->node) : NULL;
+    if (!map) return;
+    for (size_t i = 0; i < map->count && self->tag_count < APP_HOST_MAX_TAGS &&
+                       i < DCU_RELAY_MAP_CAPACITY;
+         i++) {
+        snprintf(self->relay_tag_names[i], sizeof(self->relay_tag_names[i]), "relay.0x%08x",
+                 map->entries[i].relay_oad);
+        self->tag_array[self->tag_count].id = map->entries[i].relay_oad;
+        self->tag_array[self->tag_count].name = self->relay_tag_names[i];
+        self->tag_count++;
+    }
+    self->product.tag_count = self->tag_count;
+}
+
+static int dcu_tag_scope(void *ctx, uint32_t handle, char *scope, size_t cap) {
+    (void)ctx;
+    /* Relay OADs live in the OI 8000 relay family; unmapped ones still need a
+     * scope string so command.submit authz can deny explicitly. */
+    if ((handle & 0xFFFFFF00u) != 0x20000400u) return -1;
+    int n = snprintf(scope, cap, "relay.0x%08x", handle);
+    return n > 0 && (size_t)n < cap ? 0 : -1;
 }
 
 static int dcu_tag_map(void *ctx, uint32_t tag_id, uint32_t *dense) {
@@ -237,19 +271,31 @@ static int dcu_command_submit(void *ctx, const char *app_id, uint32_t handle,
     return 0;
 }
 
-static int dcu_stream_pull(void *ctx, const char *app_id, uint64_t after_cursor, uint32_t limit,
+static sqlite3 *dcu_stream_db(dcu_app_host_ctx_t *self) {
+    if (self && self->node) {
+        dcu_storage_t *storage = dcu_node_get_storage(self->node);
+        if (storage && storage->db) return storage->db;
+    }
+    return self && self->db ? (sqlite3 *)sqlite_svc_get_db_handle(self->db) : NULL;
+}
+
+static int dcu_stream_pull(void *ctx, const char *app_id, const uint32_t *allowed_handles,
+                           size_t allowed_count, uint64_t after_cursor, uint32_t limit,
                            app_host_stream_record_t *records, size_t cap, size_t *count,
                            char *reason, size_t reason_size) {
     dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
-    if (!self || !self->db || !app_id || !records || !count || cap == 0 || limit == 0 ||
-        limit > 64 || limit > cap) {
+    if (!self || !app_id || !records || !count || cap == 0 || limit == 0 || limit > 64 ||
+        limit > cap) {
         return fail(reason, reason_size, "invalid");
     }
+    sqlite3 *stream_db = dcu_stream_db(self);
+    if (!stream_db) return fail(reason, reason_size, "internal");
     app_stream_sqlite_row_t *rows = calloc(limit, sizeof(*rows));
     if (!rows) return fail(reason, reason_size, "denied_quota");
     size_t total = 0;
-    int rc = app_stream_sqlite_pull(self->db, app_id, after_cursor, limit, rows, limit, &total,
-                                    reason, reason_size);
+    int rc = app_stream_sqlite_pull(stream_db, APP_STREAM_SCHEMA_AUTO, allowed_handles,
+                                    allowed_count, app_id, after_cursor, limit, rows, limit,
+                                    &total, reason, reason_size);
     if (rc != 0) {
         free(rows);
         return -1;
@@ -273,8 +319,10 @@ static int dcu_stream_pull(void *ctx, const char *app_id, uint64_t after_cursor,
 static int dcu_stream_ack(void *ctx, const char *app_id, uint64_t cursor, char *reason,
                           size_t reason_size) {
     dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
-    if (!self || !self->db || !app_id) return fail(reason, reason_size, "internal");
-    return app_stream_sqlite_ack(self->db, app_id, cursor, reason, reason_size);
+    if (!self || !app_id) return fail(reason, reason_size, "internal");
+    sqlite3 *stream_db = dcu_stream_db(self);
+    if (!stream_db) return fail(reason, reason_size, "internal");
+    return app_stream_sqlite_ack(stream_db, app_id, cursor, reason, reason_size);
 }
 
 static const char *dcu_device_key_path(void *ctx) {
@@ -284,6 +332,7 @@ static const char *dcu_device_key_path(void *ctx) {
 
 static int dcu_secret_get(void *ctx, const char *app_id, const char *key, char *out, size_t cap,
                           char *reason, size_t reason_size) {
+    if (out && cap) wipe_bytes(out, cap);
     dcu_app_host_ctx_t *self = (dcu_app_host_ctx_t *)ctx;
     if (!self || !self->db || !app_id || !key || !out || cap == 0) {
         return fail(reason, reason_size, "internal");
@@ -297,6 +346,7 @@ static int dcu_secret_get(void *ctx, const char *app_id, const char *key, char *
         out[len] = '\0';
         return 0;
     }
+    wipe_bytes(out, cap);
     if (rc == EDGE_SECRET_TOO_LARGE || (rc == EDGE_SECRET_OK && len >= cap)) {
         return fail(reason, reason_size, "too_large");
     }
@@ -326,6 +376,7 @@ void dcu_app_host_product_init(dcu_app_host_ctx_t *ctx) {
         ctx->tag_array[ctx->tag_count].name = kProductTags[i].name;
         ctx->tag_count++;
     }
+    ctx->base_tag_count = ctx->tag_count;
 
     ctx->product = (app_host_product_ports_t){
         .ctx = ctx,
@@ -335,6 +386,8 @@ void dcu_app_host_product_init(dcu_app_host_ctx_t *ctx) {
         .tags = ctx->tag_array,
         .tag_count = ctx->tag_count,
         .tag_map = dcu_tag_map,
+        .refresh_tags = dcu_refresh_relay_tags,
+        .tag_scope = dcu_tag_scope,
         .subscribe = dcu_subscribe,
         .unsubscribe = dcu_unsubscribe,
         .publish = dcu_publish,
@@ -348,6 +401,7 @@ void dcu_app_host_product_init(dcu_app_host_ctx_t *ctx) {
         .stream_ack = dcu_stream_ack,
         .secret_get = dcu_secret_get,
     };
+    dcu_refresh_relay_tags(ctx);
 }
 
 void dcu_app_host_ports_init(app_host_ports_t *ports, dcu_app_host_ctx_t *ctx) {

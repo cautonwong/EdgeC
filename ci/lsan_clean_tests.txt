@@ -102,3 +102,5 @@ test_opcua_server_e2e
 test_protocol_golden_vectors
 test_tmpdir_helper
 test_extension_app_host_v2
+test_dcu_app_host_v2_ports
+test_iems_app_host_v2_ports

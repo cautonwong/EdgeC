@@ -117,6 +117,12 @@ static int authz_check(app_host_product_ctx_t *ctx, const char *capability, cons
     }
 }
 
+static void refresh_tags(app_host_product_ctx_t *ctx) {
+    if (ctx && ctx->product && ctx->product->refresh_tags) {
+        ctx->product->refresh_tags(ctx->product->ctx);
+    }
+}
+
 static int authz_check_capability(app_host_product_ctx_t *ctx, const char *capability, char *reason,
                                   size_t cap) {
     if (app_grant_cache_has_capability(ctx->grants, ctx->app_id, capability)) return 0;
@@ -130,6 +136,7 @@ static int host_resolve(void *ctx_v, const char *name, uint32_t *handle, uint8_t
         return fail(reason, reason_size, "invalid");
     }
     const app_host_product_ports_t *product = ctx->product;
+    refresh_tags(ctx);
 
     int kind = acl_resolver_classify_name(name);
     if (kind > 0) {
@@ -190,6 +197,7 @@ static int is_app_handle(const app_host_product_ports_t *product, uint32_t handl
 static int read_scope(app_host_product_ctx_t *ctx, uint32_t handle, char *scope, size_t cap,
                       char *reason, size_t reason_size) {
     const app_host_product_ports_t *product = ctx->product;
+    refresh_tags(ctx);
     if (is_app_handle(product, handle)) {
         char owner[APP_GRANT_CACHE_APP_ID_SIZE] = "";
         char name[APP_GRANT_CACHE_POINT_NAME_SIZE] = "";
@@ -204,7 +212,12 @@ static int read_scope(app_host_product_ctx_t *ctx, uint32_t handle, char *scope,
         return 0;
     }
     const app_host_tag_t *tag = product_tag_by_id(product, handle);
-    if (!tag || !tag->name) return fail(reason, reason_size, "not_found");
+    if (!tag || !tag->name) {
+        if (product->tag_scope && product->tag_scope(product->ctx, handle, scope, cap) == 0) {
+            return 0;
+        }
+        return fail(reason, reason_size, "not_found");
+    }
     snprintf(scope, cap, "%s", tag->name);
     return 0;
 }
@@ -469,35 +482,52 @@ static int host_command_submit(void *ctx_v, uint32_t handle, const app_host_samp
     return rc == 0 ? 0 : -1;
 }
 
+static int handle_allowed(const app_host_product_ctx_t *ctx, size_t allowed_count,
+                          uint32_t handle) {
+    for (size_t i = 0; i < allowed_count; i++) {
+        if (ctx->allowed_handles[i] == handle) return 1;
+    }
+    return 0;
+}
+
 static int host_stream_pull(void *ctx_v, uint64_t after_cursor, uint32_t limit,
                             app_host_stream_record_t *records, size_t cap, size_t *count,
                             char *reason, size_t reason_size) {
     app_host_product_ctx_t *ctx = (app_host_product_ctx_t *)ctx_v;
-    if (!ctx || !ctx->product || !ctx->product->stream_pull || !records || !count || limit == 0 ||
-        limit > 64) {
+    if (count) *count = 0;
+    if (!ctx || !ctx->product || !records || !count || limit == 0 || limit > 64) {
         return fail(reason, reason_size, "invalid");
     }
     if (limit > cap) return fail(reason, reason_size, "invalid");
+    const app_host_product_ports_t *product = ctx->product;
+    if (!product->stream_pull) return fail(reason, reason_size, "not_supported");
+    /* Capability and scope ACL run before any product SQL so unauthorized rows
+     * can never starve authorized ones behind a SQL LIMIT. */
+    if (authz_check_capability(ctx, "stream.read", reason, reason_size) != 0) return -1;
+    refresh_tags(ctx);
+    size_t allowed_count = 0;
+    for (size_t i = 0; i < product->tag_count && allowed_count < APP_HOST_MAX_TAGS; i++) {
+        const app_host_tag_t *tag = &product->tags[i];
+        if (!tag->name) continue;
+        uint32_t handle = tag->id;
+        if (handle_allowed(ctx, allowed_count, handle)) continue;
+        char scope[APP_SPEC_POINT_FULL_SIZE];
+        char why[APP_HOST_REASON_SIZE] = "";
+        if (read_scope(ctx, handle, scope, sizeof(scope), why, sizeof(why)) != 0) continue;
+        uint64_t generation = resolved_generation(ctx, handle);
+        if (authz_check(ctx, "stream.read", scope, generation, why, sizeof(why)) != 0) continue;
+        if (authz_check(ctx, "tags.read", scope, generation, why, sizeof(why)) != 0) continue;
+        ctx->allowed_handles[allowed_count++] = handle;
+    }
+    if (allowed_count == 0) return 0;
     size_t total = 0;
-    if (ctx->product->stream_pull(ctx->product->ctx, ctx->app_id, after_cursor, limit, records,
-                                  cap, &total, reason, reason_size) != 0) {
+    if (product->stream_pull(product->ctx, ctx->app_id, ctx->allowed_handles, allowed_count,
+                             after_cursor, limit, records, cap, &total, reason, reason_size) != 0) {
         return -1;
     }
     size_t kept = 0;
     for (size_t i = 0; i < total; i++) {
-        char scope[APP_SPEC_POINT_FULL_SIZE];
-        char why[APP_HOST_REASON_SIZE] = "";
-        if (read_scope(ctx, records[i].handle, scope, sizeof(scope), why, sizeof(why)) != 0) {
-            continue;
-        }
-        if (authz_check(ctx, "stream.read", scope, resolved_generation(ctx, records[i].handle),
-                        why, sizeof(why)) != 0) {
-            continue;
-        }
-        if (authz_check(ctx, "tags.read", scope, resolved_generation(ctx, records[i].handle), why,
-                        sizeof(why)) != 0) {
-            continue;
-        }
+        if (!handle_allowed(ctx, allowed_count, records[i].handle)) continue;
         if (kept != i) records[kept] = records[i];
         kept++;
     }

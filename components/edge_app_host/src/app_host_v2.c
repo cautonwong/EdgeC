@@ -13,11 +13,6 @@
 
 #include "app_host_server_internal.h"
 
-static void secure_zero(void *ptr, size_t len) {
-    volatile unsigned char *bytes = (volatile unsigned char *)ptr;
-    while (len--) *bytes++ = 0;
-}
-
 static void handle_point_publish_batch(app_host_server_t *srv, uint64_t id, cJSON *args) {
     cJSON *items = args ? cJSON_GetObjectItemCaseSensitive(args, "items") : NULL;
     if (!cJSON_IsArray(items) || !srv->ports->publish_batch) {
@@ -152,6 +147,7 @@ static void handle_command_ack(app_host_server_t *srv, uint64_t id, cJSON *args)
     const char *code_text = cJSON_IsString(code) ? code->valuestring : "";
     const char *detail_text = cJSON_IsString(detail) ? detail->valuestring : "";
     ah_settle_command(srv, slot, cJSON_IsTrue(ok) ? 1 : 0, code_text, detail_text);
+    if (srv->closing) return;
     char buffer[128];
     snprintf(buffer, sizeof(buffer), "{\"id\":%llu,\"ok\":true,\"result\":{}}",
              (unsigned long long)id);
@@ -159,12 +155,16 @@ static void handle_command_ack(app_host_server_t *srv, uint64_t id, cJSON *args)
 }
 
 static void handle_stream_pull(app_host_server_t *srv, uint64_t id, cJSON *args) {
+    if (!srv->ports->stream_pull) {
+        ah_send_error(srv, id, "not_supported");
+        return;
+    }
     cJSON *after = args ? cJSON_GetObjectItemCaseSensitive(args, "after_cursor") : NULL;
     cJSON *limit_item = args ? cJSON_GetObjectItemCaseSensitive(args, "limit") : NULL;
     uint64_t after_cursor = 0;
     uint32_t limit = 0;
-    if (!srv->ports->stream_pull || ah_json_u64(after, &after_cursor) != 0 ||
-        ah_json_u32(limit_item, &limit) != 0 || limit == 0 || limit > 64) {
+    if (ah_json_u64(after, &after_cursor) != 0 || ah_json_u32(limit_item, &limit) != 0 ||
+        limit == 0 || limit > 64) {
         ah_send_error(srv, id, "invalid");
         return;
     }
@@ -255,13 +255,13 @@ static void handle_secret_get(app_host_server_t *srv, uint64_t id, cJSON *args) 
     char reason[APP_HOST_REASON_SIZE] = "";
     if (srv->ports->secret_get(srv->ports->ctx, key->valuestring, srv->setting_value,
                                sizeof(srv->setting_value), reason, sizeof(reason)) != 0) {
-        secure_zero(srv->setting_value, sizeof(srv->setting_value));
+        ah_secure_zero(srv->setting_value, sizeof(srv->setting_value));
         ah_send_error(srv, id, reason[0] ? reason : "internal");
         return;
     }
     if (ah_json_escape(srv->setting_value, escaped, sizeof(escaped)) != 0) {
-        secure_zero(srv->setting_value, sizeof(srv->setting_value));
-        secure_zero(escaped, sizeof(escaped));
+        ah_secure_zero(srv->setting_value, sizeof(srv->setting_value));
+        ah_secure_zero(escaped, sizeof(escaped));
         ah_send_error(srv, id, "too_large");
         return;
     }
@@ -273,18 +273,18 @@ static void handle_secret_get(app_host_server_t *srv, uint64_t id, cJSON *args) 
     size_t escaped_len = strlen(escaped);
     size_t total = (prefix_len < 0 ? 0 : (size_t)prefix_len) + escaped_len + sizeof(suffix);
     if (prefix_len < 0 || total > sizeof(srv->setting_frame)) {
-        secure_zero(srv->setting_value, sizeof(srv->setting_value));
-        secure_zero(escaped, sizeof(escaped));
+        ah_secure_zero(srv->setting_value, sizeof(srv->setting_value));
+        ah_secure_zero(escaped, sizeof(escaped));
         ah_send_error(srv, id, "too_large");
         return;
     }
     memcpy(srv->setting_frame, prefix, (size_t)prefix_len);
     memcpy(srv->setting_frame + prefix_len, escaped, escaped_len);
     memcpy(srv->setting_frame + prefix_len + escaped_len, suffix, sizeof(suffix));
-    (void)ah_send_json(srv, srv->setting_frame);
-    secure_zero(srv->setting_value, sizeof(srv->setting_value));
-    secure_zero(escaped, sizeof(escaped));
-    secure_zero(srv->setting_frame, sizeof(srv->setting_frame));
+    (void)ah_send_json_sensitive(srv, srv->setting_frame);
+    ah_secure_zero(srv->setting_value, sizeof(srv->setting_value));
+    ah_secure_zero(escaped, sizeof(escaped));
+    ah_secure_zero(srv->setting_frame, sizeof(srv->setting_frame));
 }
 
 int app_host_v2_dispatch(app_host_server_t *srv, uint64_t id, const char *fn, cJSON *args) {

@@ -67,6 +67,10 @@ static const char *test_key_path(void *ctx) {
 
 static const edge_tag_meta_t kProductTags[] = {
     {.id = 1001, .name = "U_A", .type = "number", .unit = "V"},
+    {.id = 1002, .name = "U_B", .type = "number", .unit = "V"},
+    {.id = 1003, .name = "U_C", .type = "number", .unit = "V"},
+    {.id = 1004, .name = "U_D", .type = "number", .unit = "V"},
+    {.id = 1005, .name = "U_E", .type = "number", .unit = "V"},
 };
 
 static void test_iems_v2_ports_wired(void **state) {
@@ -125,9 +129,21 @@ static void test_iems_v2_ports_wired(void **state) {
         {"demo", "command.submit", "U_A", 1},
         {"demo", "stream.read", "U_A", 1},
         {"demo", "tags.read", "U_A", 1},
+        {"demo", "stream.read", "U_B", 1},
+        {"demo", "tags.read", "U_B", 1},
+        {"demo", "stream.read", "U_C", 1},
+        {"demo", "tags.read", "U_C", 1},
+        {"demo", "stream.read", "U_D", 1},
+        {"demo", "tags.read", "U_D", 1},
+        {"demo", "stream.read", "U_E", 1},
+        {"demo", "tags.read", "U_E", 1},
         {"demo", "secrets.read", "vendor.token", 1},
+        {"demo", "secrets.read", "big.secret", 1},
     };
-    assert_int_equal(app_grant_cache_set(grants, grants_init, 4, NULL, 0, 1), 0);
+    assert_int_equal(app_grant_cache_set(grants, grants_init,
+                                         sizeof(grants_init) / sizeof(grants_init[0]), NULL, 0,
+                                         1),
+                     0);
 
     iems_app_host_ctx_t ctx = {
         .app_id = "demo",
@@ -137,14 +153,17 @@ static void test_iems_v2_ports_wired(void **state) {
         .db = db,
         .node = node,
         .product_tags = kProductTags,
-        .product_tag_count = 1,
+        .product_tag_count = 5,
         .app_base = APP_BASE,
         .grants = grants,
     };
     app_host_ports_t ports;
     iems_app_host_ports_init(&ports, &ctx);
     /* init refreshes the snapshot from SQLite; the test seeds the cache directly. */
-    assert_int_equal(app_grant_cache_set(grants, grants_init, 4, NULL, 0, 1), 0);
+    assert_int_equal(app_grant_cache_set(grants, grants_init,
+                                         sizeof(grants_init) / sizeof(grants_init[0]), NULL, 0,
+                                         1),
+                     0);
     assert_non_null(ports.command_submit);
     assert_non_null(ports.stream_pull);
     assert_non_null(ports.stream_ack);
@@ -202,28 +221,84 @@ static void test_iems_v2_ports_wired(void **state) {
                                        sizeof(reason)),
                      0);
     assert_int_equal(count, 2);
-    assert_int_equal(records[0].cursor, 1000000ull);
+    assert_int_equal(records[0].cursor, 1ull);
     assert_int_equal(records[0].handle, 1001u);
     assert_float_equal(records[0].sample.number, 12.5, 0.0);
-    assert_int_equal(ports.stream_ack(ports.ctx, 1000000ull, reason, sizeof(reason)), 0);
+    assert_int_equal(ports.stream_ack(ports.ctx, 1ull, reason, sizeof(reason)), 0);
     assert_int_equal(ports.stream_pull(ports.ctx, 0, 4, records, 4, &count, reason,
                                        sizeof(reason)),
                      0);
     assert_int_equal(count, 1);
-    assert_int_equal(records[0].cursor, 2000000ull);
+    assert_int_equal(records[0].cursor, 2ull);
     sqlite3_stmt *stmt = NULL;
     assert_int_equal(sqlite3_prepare_v2(raw, "SELECT cursor FROM app_stream_ack WHERE app_id='demo';",
                                         -1, &stmt, NULL),
                      SQLITE_OK);
     assert_int_equal(sqlite3_step(stmt), SQLITE_ROW);
-    assert_int_equal(sqlite3_column_int64(stmt, 0), 1000000);
+    assert_int_equal(sqlite3_column_int64(stmt, 0), 1);
     sqlite3_finalize(stmt);
+
+    /* 100 unauthorized rows before 5 authorized rows sharing one timestamp: the
+     * SQL filter runs before LIMIT (no starvation) and the sequence cursor keeps
+     * every shared-timestamp row across the 2-row batch boundary. */
+    sqlite3_stmt *ins = NULL;
+    assert_int_equal(sqlite3_prepare_v2(raw,
+                                        "INSERT INTO telemetry (wall_ts_us, tag_id, ts, val, q, "
+                                        "synced) VALUES (?, ?, ?, ?, 0, 0);",
+                                        -1, &ins, NULL),
+                     SQLITE_OK);
+    for (int i = 0; i < 100; i++) {
+        sqlite3_bind_int64(ins, 1, 5000000 + i);
+        sqlite3_bind_int64(ins, 2, 9);
+        sqlite3_bind_int64(ins, 3, 5000000 + i);
+        sqlite3_bind_double(ins, 4, 1.0);
+        assert_int_equal(sqlite3_step(ins), SQLITE_DONE);
+        sqlite3_reset(ins);
+    }
+    for (int i = 0; i < 5; i++) {
+        sqlite3_bind_int64(ins, 1, 6000000);
+        sqlite3_bind_int64(ins, 2, 1001 + i);
+        sqlite3_bind_int64(ins, 3, 6000000);
+        sqlite3_bind_double(ins, 4, 20.0 + i);
+        assert_int_equal(sqlite3_step(ins), SQLITE_DONE);
+        sqlite3_reset(ins);
+    }
+    sqlite3_finalize(ins);
+    uint64_t after = 2;
+    int seen = 0;
+    for (int batch = 0; batch < 3; batch++) {
+        assert_int_equal(ports.stream_pull(ports.ctx, after, 2, records, 2, &count, reason,
+                                           sizeof(reason)),
+                         0);
+        assert_true(count <= 2);
+        for (size_t i = 0; i < count; i++) {
+            assert_int_equal(records[i].handle, (uint32_t)(1001 + seen));
+            assert_int_equal(records[i].cursor, (uint64_t)(3 + seen));
+            assert_int_equal(records[i].ts_ms, 6000ull);
+            after = records[i].cursor;
+            seen++;
+        }
+    }
+    assert_int_equal(seen, 5);
 
     char out[64] = "";
     assert_int_equal(ports.secret_get(ports.ctx, "vendor.token", out, sizeof(out), reason,
                                       sizeof(reason)),
                      0);
     assert_string_equal(out, "s3cr3t");
+
+    /* Too-large and missing secrets cleanse the caller's out buffer. */
+    const char *big = "0123456789abcdefghijklmnop";
+    assert_int_equal(edge_secret_set(&secret_store, "demo", "big.secret", big, strlen(big),
+                                     secret_reason, sizeof(secret_reason)),
+                     EDGE_SECRET_OK);
+    char small[8];
+    memset(small, 0xA5, sizeof(small));
+    assert_int_equal(ports.secret_get(ports.ctx, "big.secret", small, sizeof(small), reason,
+                                      sizeof(reason)),
+                     -1);
+    assert_string_equal(reason, "too_large");
+    for (size_t i = 0; i < sizeof(small); i++) assert_int_equal((unsigned char)small[i], 0);
 
     iems_node_destroy(node);
     sqlite_svc_destroy(db);
