@@ -15,18 +15,27 @@
 // ==============================================================================
 // 1. 失压与过流流式监控判定算子 (stage_event_monitor) 实现
 // ==============================================================================
-enum { MONITOR_PHASE_A = 0, MONITOR_PHASE_B = 1, MONITOR_PHASE_C = 2, MONITOR_PHASE_COUNT = 3 };
+enum {
+    MONITOR_PHASE_A = 0,
+    MONITOR_PHASE_B = 1,
+    MONITOR_PHASE_C = 2,
+    MONITOR_PHASE_COUNT = 3,
+    MONITOR_EVENT_UNDERVOLTAGE = 0,
+    MONITOR_EVENT_OVERCURRENT = 1,
+    MONITOR_EVENT_COUNT = 2
+};
 
 typedef struct {
     dcu_inventory_t* inv;
     dcu_event_obj_t* evt_3000;
     dcu_event_obj_t* evt_3005;
 
-    /* 每只表每相独立的越限计时与触发态：B 相正常不能清掉 A 相欠压，C 相也必须参与。
-     * 上报事件按 slot 汇总（3000/3005 事件对象与快照没有相别字段），
-     * 首个相越限达延时触发一次，所有相恢复后才上报一次恢复。 */
-    uint64_t overlimit_start_ts[MAX_METERS][MONITOR_PHASE_COUNT];
-    bool event_triggered[MAX_METERS][MONITOR_PHASE_COUNT];
+    /* 每类事件、每只表、每相独立的越限计时与触发态：B 相正常不能清掉 A 相欠压，
+     * C 相也必须参与；同相的正常电压与正常电流也不能互相清零告警或伪造恢复。
+     * 上报事件按事件类型与 slot 汇总（3000/3005 事件对象与快照没有相别字段），
+     * 首个相越限达延时触发一次，同类型所有相恢复后才上报一次恢复。 */
+    uint64_t overlimit_start_ts[MONITOR_EVENT_COUNT][MAX_METERS][MONITOR_PHASE_COUNT];
+    bool event_triggered[MONITOR_EVENT_COUNT][MAX_METERS][MONITOR_PHASE_COUNT];
 } monitor_stage_ctx_t;
 
 static int _tag_phase(uint32_t tag_id, uint32_t tag_a, uint32_t tag_b, uint32_t tag_c) {
@@ -36,9 +45,9 @@ static int _tag_phase(uint32_t tag_id, uint32_t tag_a, uint32_t tag_b, uint32_t 
     return -1;
 }
 
-static bool _slot_alarmed(const monitor_stage_ctx_t* ctx, uint32_t slot) {
+static bool _slot_alarmed(const monitor_stage_ctx_t* ctx, int event_type, uint32_t slot) {
     for (int p = 0; p < MONITOR_PHASE_COUNT; p++) {
-        if (ctx->event_triggered[slot][p]) return true;
+        if (ctx->event_triggered[event_type][slot][p]) return true;
     }
     return false;
 }
@@ -47,9 +56,10 @@ static void _monitor_update(monitor_stage_ctx_t* ctx, pipeline_stage_t* stage, u
                             int phase, dcu_event_obj_t* evt, bool voltage_drop, float value,
                             uint64_t now_ns) {
     if (!evt || !evt->is_enabled) return;
+    int event_type = voltage_drop ? MONITOR_EVENT_UNDERVOLTAGE : MONITOR_EVENT_OVERCURRENT;
     bool over = voltage_drop ? (value < evt->threshold) : (value > evt->threshold);
-    uint64_t* start = &ctx->overlimit_start_ts[slot][phase];
-    bool* triggered = &ctx->event_triggered[slot][phase];
+    uint64_t* start = &ctx->overlimit_start_ts[event_type][slot][phase];
+    bool* triggered = &ctx->event_triggered[event_type][slot][phase];
     if (over) {
         if (*start == 0) {
             *start = now_ns;
@@ -58,7 +68,7 @@ static void _monitor_update(monitor_stage_ctx_t* ctx, pipeline_stage_t* stage, u
                        slot, phase, (double)value, (double)evt->threshold, evt->delay_s);
         } else if (!*triggered &&
                    now_ns - *start >= (uint64_t)evt->delay_s * 1000000000ULL) {
-            bool slot_alarmed = _slot_alarmed(ctx, slot);
+            bool slot_alarmed = _slot_alarmed(ctx, event_type, slot);
             *triggered = true;
             if (!slot_alarmed) {
                 pipe_msg_t event_msg;
@@ -75,7 +85,7 @@ static void _monitor_update(monitor_stage_ctx_t* ctx, pipeline_stage_t* stage, u
         *start = 0;
         if (*triggered) {
             *triggered = false;
-            if (!_slot_alarmed(ctx, slot)) {
+            if (!_slot_alarmed(ctx, event_type, slot)) {
                 pipe_msg_t event_msg;
                 memset(&event_msg, 0, sizeof(pipe_msg_t));
                 event_msg.tag_id = voltage_drop ? OI_VOLTAGE_DROP : OI_OVER_CURRENT;

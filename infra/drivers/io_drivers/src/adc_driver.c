@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,9 @@
 #include "edge_log.h"
 
 #define MAX_ADC_BUFFERS 16
+#define MAX_ADC_BLOCK_SIZE (1024u * 1024u)
+_Static_assert(MAX_ADC_BLOCK_SIZE <= SIZE_MAX / sizeof(float),
+               "MAX_ADC_BLOCK_SIZE must not overflow float byte size");
 
 typedef struct {
     int fds[MAX_ADC_BUFFERS];
@@ -52,6 +56,13 @@ void adc_driver_handle_connection(int sock_fd, const adc_bus_port_t *bus) {
         close(sock_fd);
         return;
     }
+    if (meta.block_size == 0 || meta.block_size > MAX_ADC_BLOCK_SIZE ||
+        meta.buffer_count == 0 || meta.buffer_count > MAX_ADC_BUFFERS) {
+        LOG_ERROR(LOG_CAT_BUS, "ADC Driver: invalid handshake (block_size=%u, buffer_count=%u)",
+                  meta.block_size, meta.buffer_count);
+        close(sock_fd);
+        return;
+    }
 
     // 握手成功后恢复无限等待 (由 g_adc_running 控制退出)
     tv.tv_sec = 0;
@@ -64,9 +75,11 @@ void adc_driver_handle_connection(int sock_fd, const adc_bus_port_t *bus) {
     // 2. 接收循环
     while (g_adc_running) {
         PipeMsg header_msg;
+        memset(&header_msg, 0, sizeof(header_msg));
         struct msghdr msg = {0};
         struct iovec iov[1];
         char control[CMSG_SPACE(sizeof(int))];
+        memset(control, 0, sizeof(control));
 
         iov[0].iov_base = &header_msg;
         iov[0].iov_len = sizeof(header_msg);
@@ -83,24 +96,37 @@ void adc_driver_handle_connection(int sock_fd, const adc_bus_port_t *bus) {
         } else if (n == 0) {
             LOG_INFO(LOG_CAT_BUS, "ADC Driver: Python simulator closed connection.");
             break;
+        } else if (n != (ssize_t)sizeof(header_msg)) {
+            LOG_WARN(LOG_CAT_BUS, "ADC Driver: truncated frame (%zd bytes)", n);
+            break;
         }
 
         // 提取传递的 FD
         struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
-        if (cmsg && cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS) {
-            int received_fd = *((int *)CMSG_DATA(cmsg));
+        if (cmsg && cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS &&
+            cmsg->cmsg_len >= CMSG_LEN(sizeof(int))) {
+            int received_fd = 0;
+            memcpy(&received_fd, CMSG_DATA(cmsg), sizeof(received_fd));
 
             // 我们通过 header_msg 最后的 4 字节负载传递 buffer_idx
-            int32_t buf_idx = 0;
-            memcpy(&buf_idx, ((uint8_t *)&header_msg) + 60, 4);
+            uint32_t buf_idx = 0;
+            memcpy(&buf_idx, ((const uint8_t *)&header_msg) + 60, sizeof(buf_idx));
             buf_idx %= MAX_ADC_BUFFERS;
 
             // [Nexus Fix] 回归一次性映射策略。在高频模式下，频繁 mmap 会导致严重性能问题。
             // 只有当该槽位从未被映射过时，才进行映射。
             if (ctx.ptrs[buf_idx] == NULL) {
+                void *mapped = mmap(NULL, ctx.block_size * sizeof(float), PROT_READ, MAP_SHARED,
+                                    received_fd, 0);
+                if (mapped == MAP_FAILED) {
+                    LOG_WARN(LOG_CAT_BUS, "ADC Driver: mmap failed (%s)", strerror(errno));
+                    ctx.ptrs[buf_idx] = NULL;
+                    ctx.fds[buf_idx] = -1;
+                    close(received_fd);
+                    continue;
+                }
                 ctx.fds[buf_idx] = received_fd;
-                ctx.ptrs[buf_idx] =
-                    mmap(NULL, ctx.block_size * 4, PROT_READ, MAP_SHARED, received_fd, 0);
+                ctx.ptrs[buf_idx] = mapped;
             } else {
                 // 已经映射过，直接关闭重复的 FD 避免资源耗尽。
                 // 注意：在 Linux SCM_RIGHTS 中，每次 recvmsg 都会产生一个新的 FD 指向相同文件。
@@ -116,7 +142,8 @@ void adc_driver_handle_connection(int sock_fd, const adc_bus_port_t *bus) {
             }
 
             // REF 回退路径：把 FD 注册到 DataHub，指针只在本进程内解释。
-            adc_bus_register_ref(bus, header_msg.tag_id, ctx.fds[buf_idx], ctx.block_size * 4);
+            adc_bus_register_ref(bus, header_msg.tag_id, ctx.fds[buf_idx],
+                                 ctx.block_size * sizeof(float));
             header_msg.type = PIPEMSG_TYPE_REF;
             header_msg.payload.ref.ptr = ctx.ptrs[buf_idx];
             header_msg.payload.ref.len = ctx.block_size;
@@ -129,7 +156,7 @@ void adc_driver_handle_connection(int sock_fd, const adc_bus_port_t *bus) {
 
     // 清理
     for (int i = 0; i < ctx.buffer_count; i++) {
-        if (ctx.ptrs[i]) munmap(ctx.ptrs[i], ctx.block_size * 4);
+        if (ctx.ptrs[i]) munmap(ctx.ptrs[i], ctx.block_size * sizeof(float));
         if (ctx.fds[i] >= 0) close(ctx.fds[i]);
     }
     close(sock_fd);
