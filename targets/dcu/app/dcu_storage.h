@@ -54,6 +54,12 @@ typedef struct {
     uint32_t retention_days;  // 0 = keep forever
     uint32_t quota_mb;        // 0 = no quota
 
+    uv_work_t gc_req;      // 后台增量回收请求（独立 SQLite 连接）
+    bool gc_in_flight;     // 防止并发 GC
+    int gc_result;         // 最近一次异步 GC 结果（仅 loop 回调读取）
+    uv_mutex_t gc_lock;    // 串行化同步/异步回收
+    char* db_path;         // 独立连接复用的数据库路径
+
     sqlite3_stmt* stmt_freeze;  // [Optimization] 预编译的冻结写入语句，避免 6000 次高频释放
     sqlite3_stmt* stmt_trim_freeze;  // 预编译的冻结裁剪语句，避免逐点 prepare/finalize
 } dcu_storage_t;
@@ -77,6 +83,14 @@ void dcu_storage_set_retention(dcu_storage_t* storage, uint32_t retention_days, 
  * 单表也至少保留 1 行。返回 1 有回收、0 无需回收、负值失败。
  */
 int dcu_storage_gc(dcu_storage_t* storage);
+
+/**
+ * @brief 在 libuv 工作线程上异步执行一次回收（独立 SQLite 连接）。
+ *
+ * 返回 1 已排队、0 跳过（:memory:、无保留/容量限制或已有 GC 在途）、负值失败。
+ * 仅在创建 storage 的 loop 线程调用。
+ */
+int dcu_storage_gc_async(dcu_storage_t* storage);
 
 /**
  * @brief 写入实时遥测数据进入内存缓冲队列 (双缓冲 Flash 保护)

@@ -205,12 +205,33 @@ static int _mcp_get_tag_meta(void *vctx, uint32_t tag_id, edge_mcp_tag_meta_t *o
     return -1;
 }
 
+static int _mcp_for_each_tag(void *vctx, edge_mcp_tag_iter_fn cb, void *cb_ctx) {
+    latest_value_store_ctx_t *ctx = (latest_value_store_ctx_t *)vctx;
+    if (!ctx || !cb) return -EINVAL;
+    for (uint32_t i = 0; i < ctx->metadata_count; i++) {
+        int rc = cb(cb_ctx, ctx->metadata[i].id);
+        if (rc != 0) return rc;
+    }
+    if (!ctx->store) return 0;
+    uint32_t end = ctx->product_cap + ctx->app_cap;
+    if (end > ctx->store->total_cap) end = ctx->store->total_cap;
+    for (uint32_t handle = ctx->product_cap; handle < end; handle++) {
+        point_slot_t slot;
+        bool stale = false;
+        if (point_store_read(ctx->store, handle, &slot, &stale) != 0) continue;
+        int rc = cb(cb_ctx, handle);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
 edge_mcp_tool_port_t edge_mcp_point_store_tool_port(latest_value_store_ctx_t *ctx) {
     edge_mcp_tool_port_t port = {
         .ctx = ctx,
         .read_tag = _mcp_read_tag,
         .write_tag = _mcp_write_tag,
         .get_tag_meta = _mcp_get_tag_meta,
+        .for_each_tag = _mcp_for_each_tag,
     };
     return port;
 }

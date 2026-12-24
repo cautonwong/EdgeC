@@ -1,6 +1,6 @@
 /**
  * @file mcp_transport.h
- * @brief Industrial Model Context Protocol (MCP) Transports (stdio & WebSocket/HTTP)
+ * @brief Industrial Model Context Protocol (MCP) Transports (stdio & UDS)
  * @copyright (c) 2026 EdgeOS Project. All rights reserved.
  */
 
@@ -43,19 +43,6 @@ struct mcp_transport_s {
  * @return Allocated transport handle or NULL
  */
 mcp_transport_t *mcp_transport_stdio_create(uv_loop_t *loop, edge_mcp_dispatcher_t *disp);
-
-/**
- * @brief Create WebSocket / HTTP JSON-RPC transport for Web UI / network clients
- * @param loop libuv event loop
- * @param disp MCP dispatcher
- * @param bind_ip IP address to bind (e.g. "0.0.0.0" or "127.0.0.1")
- * @param port TCP port (e.g. 8089)
- * @return Allocated transport handle or NULL
- */
-mcp_transport_t *mcp_transport_ws_create(uv_loop_t *loop,
-                                         edge_mcp_dispatcher_t *disp,
-                                         const char *bind_ip,
-                                         uint16_t port);
 
 /**
  * @brief Create Unix Domain Socket (UDS) IPC transport for local multi-client MCP bus

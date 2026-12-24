@@ -251,6 +251,93 @@ static void test_write_unknown_tag_rejected(void) {
     printf("  --> Unknown-tag and no-port writes rejected without calling write.\n");
 }
 
+typedef struct {
+    const uint32_t *ids;
+    size_t count;
+    size_t visits;
+} scan_tags_fixture_t;
+
+static int scan_tags_for_each(void *ctx, edge_mcp_tag_iter_fn cb, void *cb_ctx) {
+    scan_tags_fixture_t *tags = (scan_tags_fixture_t *)ctx;
+    if (!tags || !cb) return -1;
+    for (size_t i = 0; i < tags->count; i++) {
+        int rc = cb(cb_ctx, tags->ids[i]);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+static int scan_tags_read(void *ctx, uint32_t tag_id, edge_mcp_tag_value_t *out) {
+    scan_tags_fixture_t *tags = (scan_tags_fixture_t *)ctx;
+    if (!tags || !out) return -1;
+    for (size_t i = 0; i < tags->count; i++) {
+        if (tags->ids[i] != tag_id) continue;
+        tags->visits++;
+        *out = (edge_mcp_tag_value_t){
+            .tag_id = tag_id,
+            .value = tag_id == 0x20000200u ? 1.0 : 220.0,
+            .quality = tag_id == 1001 ? 1 : (tag_id == 0x20000200u ? 2 : 0),
+            .type = EDGE_MCP_TAG_TYPE_SCALAR,
+            .timestamp_ms = 1,
+        };
+        return 0;
+    }
+    return -1;
+}
+
+static void test_scan_abnormal_uses_enumerated_tags(void) {
+    printf("[TEST] Testing abnormal scan uses enumerated business tag IDs...\n");
+    static const uint32_t tag_ids[] = {1001, 0x20000200u, 42};
+    scan_tags_fixture_t tags = {.ids = tag_ids, .count = 3, .visits = 0};
+    edge_mcp_env_t env = {0};
+    env.tools.ctx = &tags;
+    env.tools.read_tag = scan_tags_read;
+    env.tools.for_each_tag = scan_tags_for_each;
+    edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(&env);
+    assert(disp);
+
+    char *resp = edge_mcp_dispatch_json(
+        disp,
+        "{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"tools/call\",\"params\":{\"name\":"
+        "\"datahub_scan_abnormal\",\"arguments\":{}}}");
+    assert(resp);
+    cJSON *payload = tool_text_payload(resp);
+    assert(cJSON_GetObjectItem(payload, "abnormal_count")->valueint == 2);
+    cJSON *list = cJSON_GetObjectItem(payload, "abnormal_tags");
+    assert(cJSON_IsArray(list));
+    assert(cJSON_GetArraySize(list) == 2);
+    cJSON *first = cJSON_GetArrayItem(list, 0);
+    cJSON *second = cJSON_GetArrayItem(list, 1);
+    assert(cJSON_GetObjectItem(first, "tag_id")->valueint == 1001);
+    assert(cJSON_GetObjectItem(first, "quality")->valueint == 1);
+    assert(cJSON_GetObjectItem(second, "tag_id")->valuedouble == 536871424.0);
+    assert(cJSON_GetObjectItem(second, "quality")->valueint == 2);
+    assert(tags.visits == 3);
+    cJSON_Delete(payload);
+    free(resp);
+    edge_mcp_dispatcher_destroy(disp);
+
+    /* Without the enumeration callback, scan never probes the old 1..255 range. */
+    size_t visits_before = tags.visits;
+    edge_mcp_env_t no_enum = {0};
+    no_enum.tools.ctx = &tags;
+    no_enum.tools.read_tag = scan_tags_read;
+    disp = edge_mcp_dispatcher_create(&no_enum);
+    assert(disp);
+    resp = edge_mcp_dispatch_json(
+        disp,
+        "{\"jsonrpc\":\"2.0\",\"id\":31,\"method\":\"tools/call\",\"params\":{\"name\":"
+        "\"datahub_scan_abnormal\",\"arguments\":{}}}");
+    assert(resp);
+    payload = tool_text_payload(resp);
+    assert(cJSON_GetObjectItem(payload, "abnormal_count")->valueint == 0);
+    assert(tags.visits == visits_before);
+    cJSON_Delete(payload);
+    free(resp);
+    edge_mcp_dispatcher_destroy(disp);
+    printf("  --> Enumerated abnormal scan catches 1001 and DCU OAD 0x20000200.\n");
+}
+
 static void test_read_without_port_is_not_found(void) {
     printf("[TEST] Testing reads without a tool port report not_found...\n");
     edge_mcp_dispatcher_t *disp = edge_mcp_dispatcher_create(NULL);
@@ -514,6 +601,7 @@ int main(void) {
     test_dispatcher_create_destroy();
     test_dispatcher_with_fake_tool_port();
     test_write_unknown_tag_rejected();
+    test_scan_abnormal_uses_enumerated_tags();
     test_read_without_port_is_not_found();
     test_jsonrpc_initialize_and_ping();
     test_jsonrpc_tools_list_and_call();

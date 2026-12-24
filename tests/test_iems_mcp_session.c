@@ -26,7 +26,7 @@ static uint64_t now_ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
-static int write_scalar(point_store_t *store, uint32_t tag_id, double value) {
+static int write_scalar(point_store_t *store, uint32_t tag_id, double value, uint8_t quality) {
     int mapped = iems_tag_map_fn(tag_id, 0);
     if (mapped < 0) return -1;
     point_slot_t slot = {
@@ -34,7 +34,7 @@ static int write_scalar(point_store_t *store, uint32_t tag_id, double value) {
         .source_ts_ns = now_ns(),
         .server_ts_ns = now_ns(),
         .value_type = (uint8_t)EDGE_VAL_F64,
-        .quality = (uint8_t)EDGE_QUAL_GOOD,
+        .quality = quality,
         .flags = (uint8_t)EDGE_POINT_FLAG_VALID,
     };
     slot.val.f64 = value;
@@ -75,10 +75,10 @@ static void test_product_snapshot_and_wal_read(void) {
     assert(slots);
     assert(point_store_init(&store, slots, IEMS_APP_BASE, IEMS_APP_SLOT_TOTAL, NULL, NULL) == 0);
 
-    /* The snapshot carries 1001; the WAL frame after it carries 1002. */
-    assert(write_scalar(&store, IEMS_TAG_VOLTAGE_PHASE_A, 220.5) == 0);
+    /* The snapshot carries abnormal 1001; the WAL frame after it carries good 1002. */
+    assert(write_scalar(&store, IEMS_TAG_VOLTAGE_PHASE_A, 220.5, (uint8_t)EDGE_QUAL_BAD) == 0);
     assert(point_store_save_snapshot(&store, snap) == 0);
-    assert(write_scalar(&store, IEMS_TAG_CURRENT_PHASE_A, 12.25) == 0);
+    assert(write_scalar(&store, IEMS_TAG_CURRENT_PHASE_A, 12.25, (uint8_t)EDGE_QUAL_GOOD) == 0);
     int current = iems_tag_map_fn(IEMS_TAG_CURRENT_PHASE_A, 0);
     assert(current >= 0);
     assert(point_store_wal_append(&store, wal, (uint32_t)current) == 0);
@@ -138,6 +138,23 @@ static void test_product_snapshot_and_wal_read(void) {
     cJSON *success = cJSON_GetObjectItem(payload, "success");
     assert(cJSON_IsBool(success));
     assert(!cJSON_IsTrue(success));
+    cJSON_Delete(payload);
+    free(resp);
+
+    /* Scanning abnormal tags enumerates registered metadata IDs, not 1..255. */
+    resp = edge_mcp_dispatch_json(
+        disp,
+        "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":"
+        "\"datahub_scan_abnormal\",\"arguments\":{}}}");
+    assert(resp);
+    payload = tool_payload(resp);
+    assert(cJSON_GetObjectItem(payload, "abnormal_count")->valueint == 1);
+    cJSON *abnormal = cJSON_GetObjectItem(payload, "abnormal_tags");
+    assert(cJSON_IsArray(abnormal));
+    assert(cJSON_GetArraySize(abnormal) == 1);
+    cJSON *abnormal_tag = cJSON_GetArrayItem(abnormal, 0);
+    assert(cJSON_GetObjectItem(abnormal_tag, "tag_id")->valueint == 1001);
+    assert(cJSON_GetObjectItem(abnormal_tag, "quality")->valueint == 1);
     cJSON_Delete(payload);
     free(resp);
 

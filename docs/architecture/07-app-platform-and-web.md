@@ -74,7 +74,7 @@ OpenAPI 在 `web/openapi/core.yaml`，只登记 `edge-webd` 真实实现的 19 �
 
 ## 5. MCP 与 AI
 
-`components/edge_mcp` 是 JSON-RPC 2.0 分发器，支持 `initialize`、`tools/list`、`tools/call`、`ping`（`components/edge_mcp/src/edge_mcp_dispatcher.c:402`、`:420`、`:426`、`:482`）。内置四个 DataHub 工具：`read_tags`、`write_tag`、`get_tag_meta`、`scan_abnormal`（`:28`、`:73`、`:130`、`:163`）。总线支持动态注册与审计（`edge_mcp_bus.c:81`、`:128`、`:224`、`:356`）。L2 五防遥测与 L3 复核凭证经消费者定义的 `mcp_bus_security_port_t` 注入，端口缺失、读取失败或校验失败一律 fail-closed。传输是手写 libuv 的 stdio、UDS 与 WebSocket（`components/edge_mcp/src/transport/mcp_ws.c:19-115`）。
+`components/edge_mcp` 是 JSON-RPC 2.0 分发器，支持 `initialize`、`tools/list`、`tools/call`、`ping`（`components/edge_mcp/src/edge_mcp_dispatcher.c:402`、`:420`、`:426`、`:482`）。内置四个 DataHub 工具：`read_tags`、`write_tag`、`get_tag_meta`、`scan_abnormal`（`:28`、`:73`、`:130`、`:163`）。总线支持动态注册与审计（`edge_mcp_bus.c:81`、`:128`、`:224`、`:356`）。L2 五防遥测与 L3 复核凭证经消费者定义的 `mcp_bus_security_port_t` 注入，端口缺失、读取失败或校验失败一律 fail-closed。传输是手写 libuv 的 stdio 与 UDS（`components/edge_mcp/src/transport/mcp_stdio.c`、`mcp_uds.c`）。
 
 `infra/mcp_industry` 注册四个本地计算工具：`dcu_analyze_power_quality`、`smartbox_eval_transformer_life`、`iems_optimize_tou_schedule`、`security_simulate_interlock`（`mcp_tools_registration.c:11-32`）。
 
